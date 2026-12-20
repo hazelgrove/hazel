@@ -1403,6 +1403,21 @@ let stepper_justification: step_kind => string =
   | BinOp(String(Concat)) => "string manipulation"
   | UnOp(Bool(Not))
   | BinOp(Bool(_)) => "boolean logic"
+  | UnOp(Int(BitNot) | Nat(BitNot) | Float(BitNot) | SInt(BitNot))
+  | BinOp(
+      Int(
+        BitAnd | BitOr | BitXor | ShiftLeft | ShiftRight | RotateLeft |
+        RotateRight,
+      ) |
+      SInt(
+        BitAnd | BitOr | BitXor | ShiftLeft | ShiftRight | RotateLeft |
+        RotateRight,
+      ) |
+      Nat(
+        BitAnd | BitOr | BitXor | ShiftLeft | ShiftRight | RotateLeft |
+        RotateRight,
+      ),
+    ) => "bit manipulation"
   | Conditional(_) => "conditional"
   | ListCons => "list manipulation"
   | ListConcat => "list manipulation"

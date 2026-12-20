@@ -4,6 +4,7 @@ type t =
   | IndexOutOfBounds
   | DivideByZero
   | NegativeExponent
+  | NegativeShift
   | NegativeNat
   | IntegerTooBig
   | Incomparable;
@@ -14,6 +15,7 @@ let err_msg = (err: t): string =>
   | IndexOutOfBounds => "Error: Index Out of Bounds"
   | DivideByZero => "Error: Divide by Zero"
   | NegativeExponent => "Error: Negative Exponent in Integer Exponentiation (Consider using **.)"
+  | NegativeShift => "Error: Negative Shift Count"
   | NegativeNat => "Error: Cannot convert negative number to Nat"
   | IntegerTooBig => "Error: Integer too big"
   | Incomparable => "Error: Incomparable Types"

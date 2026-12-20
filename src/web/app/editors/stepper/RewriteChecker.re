@@ -33,6 +33,9 @@ let rec print_exp_for_algebrite = (~name_other, exp: Exp.t): string =>
     ++ " ^ "
     ++ print_exp_for_algebrite(~name_other, exp_right)
     ++ ")"
+  // Algebrite has no bit operations, so they stay opaque.
+  | BinOp(Int(op) | SInt(op) | Nat(op), _, _) when Operators.is_bitwise(op) =>
+    name_other(exp)
   // The other operators should work fine as-is.
   | BinOp(op, exp_left, exp_right) =>
     "("

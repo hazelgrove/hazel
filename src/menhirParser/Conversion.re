@@ -67,6 +67,14 @@ module Operators = {
         | LessThanOrEqual => LessThanOrEqual
         | GreaterThan => GreaterThan
         | GreaterThanOrEqual => GreaterThanOrEqual
+        | BitAnd
+        | BitOr
+        | BitXor
+        | ShiftLeft
+        | ShiftRight
+        | RotateLeft
+        | RotateRight =>
+          raise(Failure("Bit operations not supported by the menhir parser"))
         },
       )
     | Float(op_float) =>
@@ -117,6 +125,8 @@ module Operators = {
       Int(
         switch (i) {
         | Minus => Minus
+        | BitNot =>
+          raise(Failure("Bit operations not supported by the menhir parser"))
         },
       )
     | Bool(b) =>

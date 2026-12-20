@@ -2057,8 +2057,12 @@ let clippable_guard_tests = {
            backup molds (Form.symbolic_delim_prefixes = `-`, `=`) reach
            the InfixDelimiterPrefix atomic, which molds at all four
            sorts. Re-decided: both frontiers stay far from vacuous, so
+           clippable_sort stands.
+           Exp 67 -> 74 of 88 -> 95: the seven bit-operation labels
+           (& .|. ~ << >> <<> <>>) are Exp-only. Re-decided: Exp stays
+           near-vacuous and the Pat/Typ/TPat frontiers are untouched, so
            clippable_sort stands. */
-        "Exp 67/88 | Pat 9/88 | Typ 15/88 | TPat 4/88 | Rul 1/88",
+        "Exp 74/95 | Pat 9/95 | Typ 15/95 | TPat 4/95 | Rul 1/95",
         table,
       )
     ),

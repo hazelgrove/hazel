@@ -75,7 +75,14 @@ type numeric_bin_op_examples =
   | GreaterThanFalse
   | GreaterThanEqualGreater
   | GreaterThanEqualEqual
-  | GreaterThanEqualFalse;
+  | GreaterThanEqualFalse
+  | BitAnd
+  | BitOr
+  | BitXor
+  | ShiftLeft
+  | ShiftRight
+  | RotateLeft
+  | RotateRight;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type example_id =
@@ -119,6 +126,7 @@ type example_id =
   | HintedTestTrue
   | HintedTestFalse
   | IntUnaryMinus
+  | IntBitNot
   | Int(numeric_bin_op_examples)
   | Float(numeric_bin_op_examples)
   | FloatEqualFalse

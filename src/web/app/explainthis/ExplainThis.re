@@ -1387,6 +1387,12 @@ let decide =
         | Int(Minus) =>
           let exp_id = IdTagged.rep_id(exp);
           get_message(OpExp.int_un_minus(~exp_id));
+        | Float(BitNot)
+        | SInt(BitNot)
+        | Nat(BitNot)
+        | Int(BitNot) =>
+          let exp_id = IdTagged.rep_id(exp);
+          get_message(OpExp.int_bit_not(~exp_id));
         }
       | BinOp(op, left, right) =>
         open OpExp;
@@ -1419,6 +1425,27 @@ let decide =
           | Nat(GreaterThanOrEqual)
           | SInt(GreaterThanOrEqual)
           | Int(GreaterThanOrEqual) => int_greater_than_equal
+          | Nat(BitAnd)
+          | SInt(BitAnd)
+          | Int(BitAnd) => int_bit_and
+          | Nat(BitOr)
+          | SInt(BitOr)
+          | Int(BitOr) => int_bit_or
+          | Nat(BitXor)
+          | SInt(BitXor)
+          | Int(BitXor) => int_bit_xor
+          | Nat(ShiftLeft)
+          | SInt(ShiftLeft)
+          | Int(ShiftLeft) => int_shift_left
+          | Nat(ShiftRight)
+          | SInt(ShiftRight)
+          | Int(ShiftRight) => int_shift_right
+          | Nat(RotateLeft)
+          | SInt(RotateLeft)
+          | Int(RotateLeft) => int_rotate_left
+          | Nat(RotateRight)
+          | SInt(RotateRight)
+          | Int(RotateRight) => int_rotate_right
           | Float(Plus) => float_plus
           | Float(Minus) => float_minus
           | Float(Times) => float_times

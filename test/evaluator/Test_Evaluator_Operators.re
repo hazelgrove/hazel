@@ -68,6 +68,74 @@ let tests = (
         {|case -1.5 | -2.5 => 1 | -1.5 => 2 | _ => 0 end|},
       )
     ),
+    /* Bit operations. Int is unbounded two's complement. */
+    test_case(
+      "Int bitwise and, or, xor",
+      `Quick,
+      () => {
+        parse_and_evaluate_test({|8|}, {|12 & 10|});
+        parse_and_evaluate_test({|14|}, {|12 .|. 10|});
+        parse_and_evaluate_test({|6|}, {|12 ~ 10|});
+        parse_and_evaluate_test({|255|}, {|-1 & 255|});
+        parse_and_evaluate_test({|true|}, {|(-8 .|. 3) == -5|});
+      },
+    ),
+    test_case(
+      "Int bitwise complement",
+      `Quick,
+      () => {
+        evaluation_test("~5", int(-6), un_op(Int(BitNot), int(5)));
+        parse_and_evaluate_test({|true|}, {|~5 == -6|});
+        parse_and_evaluate_test({|true|}, {|~(-1) == 0|});
+      },
+    ),
+    test_case(
+      "Int shifts are exact",
+      `Quick,
+      () => {
+        parse_and_evaluate_test({|48|}, {|3 << 4|});
+        parse_and_evaluate_test({|true|}, {|(-48 >> 4) == -3|});
+        parse_and_evaluate_test({|true|}, {|(-1 >> 100) == -1|});
+        parse_and_evaluate_test({|true|}, {|1 << 100 == 2 ** 100|});
+      },
+    ),
+    test_case(
+      "Bit operations bind tighter than + and *",
+      `Quick,
+      () => {
+        parse_and_evaluate_test({|9|}, {|1 + 2 << 2|});
+        parse_and_evaluate_test({|9|}, {|1 .|. 2 * 3|});
+        parse_and_evaluate_test({|true|}, {|(5 & 1 == 1) && (4 & 1 == 0)|});
+      },
+    ),
+    test_case(
+      "SInt bit operations, 64 bits",
+      `Quick,
+      () => {
+        parse_and_evaluate_test({|true|}, {|use SInt in (12 & 10) == 8|});
+        parse_and_evaluate_test({|true|}, {|use SInt in (12 .|. 10) == 14|});
+        parse_and_evaluate_test({|true|}, {|use SInt in (12 ~ 10) == 6|});
+        parse_and_evaluate_test({|true|}, {|use SInt in ~0 == -1|});
+        parse_and_evaluate_test({|true|}, {|use SInt in (-16 >> 2) == -4|});
+        /* counts are taken modulo 64 */
+        parse_and_evaluate_test({|true|}, {|use SInt in (1 << 65) == 2|});
+        parse_and_evaluate_test({|true|}, {|use SInt in (1 <<> 66) == 4|});
+        parse_and_evaluate_test({|true|}, {|use SInt in (8 <>> 3) == 1|});
+        parse_and_evaluate_test({|true|}, {|use SInt in (-1 <<> 17) == -1|});
+      },
+    ),
+    test_case(
+      "Nat bit operations",
+      `Quick,
+      () => {
+        parse_and_evaluate_test({|true|}, {|use Nat in (12 ~ 10) == 6|});
+        parse_and_evaluate_test({|true|}, {|use Nat in (1 << 3) == 8|});
+        parse_and_evaluate_test({|true|}, {|use Nat in (12 >> 2) == 3|});
+      },
+    ),
+    test_case("Bit operations stay Int under use Float", `Quick, () =>
+      parse_and_evaluate_test({|2|}, {|use Float in 6 & 3|})
+    ),
     test_case("Inconsistent type ascription in subterm", `Quick, () =>
       parse_and_evaluate_test(
         "1 + ((4 : String) : Int)",
@@ -105,6 +173,11 @@ let tests = (
         parse_and_evaluate_test("s1 /. s2", "(s1 /. s2) : Float");
         parse_and_evaluate_test("b1 && b2", "(b1 && b2) : Bool");
         parse_and_evaluate_test("b1 || b2", "(b1 || b2) : Bool");
+        parse_and_evaluate_test("x & y", "(x & y) : Int");
+        parse_and_evaluate_test("x .|. y", "(x .|. y) : Int");
+        parse_and_evaluate_test("x ~ y", "(x ~ y) : Int");
+        parse_and_evaluate_test("x << y", "(x << y) : Int");
+        parse_and_evaluate_test("x >> y", "(x >> y) : Int");
       },
     ),
   ],

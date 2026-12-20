@@ -325,6 +325,67 @@ let tests = (
         check(string, "Pause", serialized, {|pause 1 in 2|});
       },
     ),
+    /* Bit operations print with the parens their precedence needs
+       (Motoko's order: bit operations bind tighter than + and *) */
+    test_case(
+      "Bit operation parens",
+      `Quick,
+      () => {
+        let print = e => print_seg(exp_to_segment(e));
+        check(
+          string,
+          "+ inside & needs parens",
+          print(
+            IdTagged.FreshGrammar.Exp.(
+              bin_op(
+                Int(BitAnd),
+                bin_op(Int(Plus), int(1), int(2)),
+                int(3),
+              )
+            ),
+          ),
+          {|(1 + 2) & 3|},
+        );
+        check(
+          string,
+          "& inside + needs none",
+          print(
+            IdTagged.FreshGrammar.Exp.(
+              bin_op(
+                Int(Plus),
+                int(1),
+                bin_op(Int(BitAnd), int(2), int(3)),
+              )
+            ),
+          ),
+          {|1 + 2 & 3|},
+        );
+        check(
+          string,
+          "complement of a sum (AutoFormat spaces a prefix op)",
+          print(
+            IdTagged.FreshGrammar.Exp.(
+              un_op(Int(BitNot), bin_op(Int(Plus), var("a"), int(1)))
+            ),
+          ),
+          {|~ (a + 1)|},
+        );
+        check(
+          string,
+          "shifts associate left",
+          print(
+            IdTagged.FreshGrammar.Exp.(
+              bin_op(
+                Int(ShiftLeft),
+                int(1),
+                bin_op(Int(ShiftLeft), int(2), int(3)),
+              )
+            ),
+          ),
+          {|1 << (2 << 3)|},
+        );
+      },
+    ),
     test_case(
       "Right associativity",
       `Quick,
@@ -982,6 +1043,16 @@ end|}),
     roundtrip_test({|Forall: simple|}, {|forall a -> 1|}),
     roundtrip_test({|Forall: with spaces|}, {|forall a  ->  1|}),
     roundtrip_test({|Forall: compact|}, {|forall a->1|}),
+    /* Bit operations (FormId: & .|. ~ << >> <<> <>>, prefix ~) */
+    roundtrip_test({|BitAnd|}, {|6 & 3|}),
+    roundtrip_test({|BitOr|}, {|6 .|. 3|}),
+    roundtrip_test({|BitXor|}, {|6 ~ 3|}),
+    roundtrip_test({|BitNot|}, {|~x|}),
+    roundtrip_test({|ShiftLeft|}, {|1 << 3|}),
+    roundtrip_test({|ShiftRight|}, {|8 >> 1|}),
+    roundtrip_test({|RotateLeft|}, {|1 <<> 3|}),
+    roundtrip_test({|RotateRight|}, {|8 <>> 1|}),
+    roundtrip_test({|Bit ops: mixed|}, {|(a .|. b) & ~c ~ d << 2|}),
     /* Use expressions (use ... in) */
     roundtrip_test({|Use: simple|}, {|use Nat in 1|}),
     roundtrip_test({|Use: spaced|}, {|use Nat  in  1|}),

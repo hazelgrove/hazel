@@ -50,6 +50,93 @@ let tests =
       test_case("Floating operation", `Quick, () =>
         exp_check(bin_op(Float(Plus), float(1.0), float(2.0)), "1. +. 2.")
       ),
+      /* Bit operations, spelled after Motoko (see FormId.label_of_family) */
+      test_case(
+        "Bit operations parse",
+        `Quick,
+        () => {
+          exp_check(bin_op(Int(BitAnd), int(6), int(3)), "6 & 3");
+          exp_check(bin_op(Int(BitOr), int(6), int(3)), "6 .|. 3");
+          exp_check(bin_op(Int(BitXor), int(6), int(3)), "6 ~ 3");
+          exp_check(un_op(Int(BitNot), int(6)), "~6");
+          exp_check(bin_op(Int(ShiftLeft), int(1), int(3)), "1 << 3");
+          exp_check(bin_op(Int(ShiftRight), int(8), int(1)), "8 >> 1");
+          exp_check(bin_op(Int(RotateLeft), int(1), int(3)), "1 <<> 3");
+          exp_check(bin_op(Int(RotateRight), int(8), int(1)), "8 <>> 1");
+          exp_check(bin_op(Int(ShiftRight), int(8), int(1)), "8>>1");
+        },
+      ),
+      /* Motoko's order: ** > shifts > ~ (xor) > & > .|. > * > + */
+      test_case(
+        "Bit operation precedence",
+        `Quick,
+        () => {
+          exp_check(
+            bin_op(
+              Int(Plus),
+              int(1),
+              bin_op(Int(BitAnd), int(2), int(3)),
+            ),
+            "1 + 2 & 3",
+          );
+          exp_check(
+            bin_op(
+              Int(Times),
+              bin_op(Int(BitOr), int(1), int(2)),
+              int(3),
+            ),
+            "1 .|. 2 * 3",
+          );
+          exp_check(
+            bin_op(
+              Int(BitOr),
+              int(1),
+              bin_op(Int(BitAnd), int(2), int(3)),
+            ),
+            "1 .|. 2 & 3",
+          );
+          exp_check(
+            bin_op(
+              Int(BitAnd),
+              int(1),
+              bin_op(Int(BitXor), int(2), int(3)),
+            ),
+            "1 & 2 ~ 3",
+          );
+          exp_check(
+            bin_op(
+              Int(BitXor),
+              int(1),
+              bin_op(Int(ShiftLeft), int(2), int(3)),
+            ),
+            "1 ~ 2 << 3",
+          );
+          exp_check(
+            bin_op(
+              Int(ShiftLeft),
+              bin_op(Int(Power), int(2), int(3)),
+              int(1),
+            ),
+            "2 ** 3 << 1",
+          );
+          exp_check(
+            bin_op(
+              Int(ShiftLeft),
+              bin_op(Int(ShiftLeft), int(1), int(2)),
+              int(3),
+            ),
+            "1 << 2 << 3",
+          );
+          exp_check(
+            bin_op(Int(BitAnd), un_op(Int(BitNot), var("a")), var("b")),
+            "~a & b",
+          );
+          exp_check(
+            bin_op(Int(BitXor), var("a"), un_op(Int(BitNot), var("b"))),
+            "a ~ ~b",
+          );
+        },
+      ),
       test_case("Let Expression", `Quick, () =>
         exp_check(let_(Pat.var("x"), int(1), var("x")), "let x = 1 in x")
       ),
