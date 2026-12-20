@@ -42,17 +42,17 @@ let same = (a, b) =>
 
 let entry_name: Ctx.entry => string =
   fun
-  | VarEntry({name, _})
-  | ConstructorEntry({name, _})
-  | LivelitEntry({name, _}) => name
-  | TVarEntry({name, _}) => TyVar.written(name);
+  | VarEntry({ name, _ })
+  | ConstructorEntry({ name, _ })
+  | LivelitEntry({ name, _ }) => name
+  | TVarEntry({ name, _ }) => TyVar.written(name);
 
 /* Every ctx statics records for a program. */
 let ctxs_of = (name, text): list(Ctx.t) =>
   switch (PersistentZipper.parse_text(~source=name, ~root=Exp, text)) {
   | None => fail(name ++ ": failed to parse")
   | Some(z) =>
-    let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+    let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
     let (info_map, _) =
       Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
     Id.Map.data(info_map) |> List.map(~f=Info.ctx_of);
