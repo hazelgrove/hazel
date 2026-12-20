@@ -1,3 +1,6 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Virtual_dom.Vdom;
 open Node;
 open Util.WebUtil;

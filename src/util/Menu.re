@@ -1,3 +1,6 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Sexplib.Std;
 open Ppx_yojson_conv_lib.Yojson_conv;
 open Js_of_ocaml;

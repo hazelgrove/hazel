@@ -15,6 +15,9 @@
  * is how display and Tab drifted apart (a bubble reading "else ? end
  * in" while Tab typed end; zones leaking past a child segment). */
 
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Virtual_dom.Vdom;
 open Node;
 open Haz3lcore;
