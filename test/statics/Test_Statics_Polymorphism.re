@@ -79,6 +79,15 @@ let tests = (
       {| let f = fun x -> x in f == f |} |> parse_exp,
     ),
     inconsistent_typecheck(
+      "Polymorphic Equality at a type variable, which may be a function type",
+      {| typfun A -> fun (x : A) -> x == x |} |> parse_exp,
+    ),
+    fully_consistent_typecheck(
+      "Polymorphic Equality at a recursive type",
+      {| type L = + Nil + Cons(Int, L) in Nil == Cons(1, Nil) |},
+      Some(bool()),
+    ),
+    inconsistent_typecheck(
       "Polymorphic Equality type contains arrow 3",
       {| let f = fun x -> x in let a = (1, [f]) in a == a |} |> parse_exp,
     ),
