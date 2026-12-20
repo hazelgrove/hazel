@@ -56,7 +56,7 @@ jobs:
   Static:
     name: Static checks
     if: ${{ inputs.run-static }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 45
     permissions:
@@ -91,7 +91,7 @@ jobs:
   Fast:
     name: Fast checks
     if: ${{ inputs.run-fast }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 45
     permissions:
@@ -163,7 +163,7 @@ jobs:
   Full:
     name: Full tests
     if: ${{ inputs.run-full }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 90
     permissions:
