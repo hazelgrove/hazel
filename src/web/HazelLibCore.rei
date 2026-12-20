@@ -27,6 +27,17 @@ let apply_arg:
 /* A function applied to an argument, as a call from JS applies it */
 let apply: (Language.Exp.t, Language.Exp.t) => Language.Exp.t;
 
+/* A function's parameter type, under closures, if it declares one */
+let param_type: Language.Exp.t => option(Language.Typ.t);
+
+/* A handle (^ticket(551)): a JS object standing for a Hazel value, made by
+   Hazel.value (handle_of) */
+let handle_of: Js.Unsafe.any => Js.Unsafe.any;
+/* A handle's value read at a type, once per type */
+let handle_at:
+  (~recs: list((string, Language.Typ.t)), Language.Typ.t, Js.Unsafe.any) =>
+  Language.Exp.t;
+
 /* A JS value as a Hazel value */
 let of_js: Js.Unsafe.any => Language.Exp.t;
 

@@ -515,8 +515,10 @@ let tests = (
           bool,
           "read once a type: the same value at every call",
           true,
-          HazelLibCore.handle_at(~recs=[], ty, five)
-          === HazelLibCore.handle_at(~recs=[], ty, five),
+          phys_equal(
+            HazelLibCore.handle_at(~recs=[], ty, five),
+            HazelLibCore.handle_at(~recs=[], ty, five),
+          ),
         );
       },
     ),
