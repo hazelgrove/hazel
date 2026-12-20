@@ -25,6 +25,15 @@ on:
         description: Send Fast checks' coverage to Codecov. Off for forks, which get no token.
         type: boolean
         default: true
+      runs-on:
+        description: >
+          JSON array of runner labels for Static checks and Fast checks.
+          Defaults to GitHub's ubuntu-24.04-arm so fork-ci.yml and
+          pre-land-full-tests.yml never run on self-hosted runners. Full tests
+          always runs on ubuntu-24.04-arm so dev keeps the hosted fallback
+          switch cache warm.
+        type: string
+        default: '["ubuntu-24.04-arm"]'
     secrets:
       CODECOV_TOKEN:
         required: false
@@ -33,7 +42,7 @@ jobs:
   Static:
     name: Static checks
     if: ${{ inputs.run-static }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 45
     permissions:
@@ -68,7 +77,7 @@ jobs:
   Fast:
     name: Fast checks
     if: ${{ inputs.run-fast }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 45
     permissions:
@@ -117,7 +126,7 @@ jobs:
   Full:
     name: Full tests
     if: ${{ inputs.run-full }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 90
     permissions:
