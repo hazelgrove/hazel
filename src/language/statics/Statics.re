@@ -1050,8 +1050,10 @@ and uexp_to_info_map =
                 /* An unexpected label is marked on its entry, not on the
                    label as well. */
                 let (lab_name, label_invalid, entry_marks, m) =
-                  switch (label.term) {
-                  | Label(name) =>
+                  switch (
+                    LabeledTupleStaticsHelpers.exp_label_position(label)
+                  ) {
+                  | LabelName(name) =>
                     let (label_syn, label_marks, label_invalid) =
                       LabeledTupleStaticsHelpers.validate_label_name(
                         ~name,
@@ -1081,7 +1083,7 @@ and uexp_to_info_map =
                       label_invalid ? label_marks : [],
                       m,
                     );
-                  | EmptyHole =>
+                  | LabelHole =>
                     let (_, _, m) =
                       add(
                         ~user_term=label,
@@ -1100,7 +1102,7 @@ and uexp_to_info_map =
                         m,
                       );
                     (None, false, [], m);
-                  | _ =>
+                  | NotALabel =>
                     let (_, _, m) = go(~ana=labmode, label, m);
                     (
                       None,
@@ -1272,8 +1274,8 @@ and uexp_to_info_map =
         LabeledTupleStaticsHelpers.decompose_label_mode(ctx, ana);
       let (e, elab_child, m) = go(~ana=val_mode, e, m);
       let (lab_name, m) =
-        switch (label.term) {
-        | Label(name) =>
+        switch (LabeledTupleStaticsHelpers.exp_label_position(label)) {
+        | LabelName(name) =>
           let (_, _, m) =
             add(
               ~user_term=label,
@@ -1292,7 +1294,7 @@ and uexp_to_info_map =
               m,
             );
           (Some(name), m);
-        | EmptyHole =>
+        | LabelHole =>
           let (_, _, m) =
             add(
               ~user_term=label,
@@ -1311,7 +1313,7 @@ and uexp_to_info_map =
               m,
             );
           (None, m);
-        | _ =>
+        | NotALabel =>
           let (_, _, m) = go(~ana=labmode, label, m);
           (
             None,
@@ -3432,8 +3434,8 @@ and upat_to_info_map =
         LabeledTupleStaticsHelpers.decompose_label_mode(ctx, ana);
       let (p, _, m) = go(~ctx, ~ana=val_mode, ~duplicate_bindings, p, m);
       let (lab_name, m) =
-        switch (label.term) {
-        | Label(name) =>
+        switch (LabeledTupleStaticsHelpers.pat_label_position(label)) {
+        | LabelName(name) =>
           let (_, _, m) =
             add(
               ~user_term=label,
@@ -3452,7 +3454,7 @@ and upat_to_info_map =
               m,
             );
           (Some(name), m);
-        | EmptyHole =>
+        | LabelHole =>
           let (_, _, m) =
             add(
               ~user_term=label,
@@ -3471,7 +3473,7 @@ and upat_to_info_map =
               m,
             );
           (None, m);
-        | _ =>
+        | NotALabel =>
           let (p_info, p_elab, m) = go(~ctx, ~ana=labmode, label, m);
           let (_, _, m) =
             add(
@@ -3601,8 +3603,10 @@ and upat_to_info_map =
                 /* An unexpected label is marked on its entry, not on the
                    label as well. */
                 let (lab_name, label_invalid, entry_marks, m) =
-                  switch (label.term) {
-                  | Label(name) =>
+                  switch (
+                    LabeledTupleStaticsHelpers.pat_label_position(label)
+                  ) {
+                  | LabelName(name) =>
                     let (label_syn, label_marks, label_invalid) =
                       LabeledTupleStaticsHelpers.validate_label_name(
                         ~name,
@@ -3632,7 +3636,7 @@ and upat_to_info_map =
                       label_invalid ? label_marks : [],
                       m,
                     );
-                  | EmptyHole =>
+                  | LabelHole =>
                     let (_, _, m) =
                       add(
                         ~user_term=label,
@@ -3651,7 +3655,7 @@ and upat_to_info_map =
                         m,
                       );
                     (None, false, [], m);
-                  | _ =>
+                  | NotALabel =>
                     let (p_info, p_elab, m) =
                       go(~ctx, ~ana=labmode, label, m);
                     let (p_info, _, m) =

@@ -10,6 +10,84 @@ let decompose_label_mode = (ctx: Ctx.t, ana: Typ.t): (Typ.t, Typ.t) =>
   | _ => (Unknown(SynSwitch) |> Typ.temp, Unknown(Internal) |> Typ.temp)
   };
 
+/* What stands in the label position of a TupLabel. */
+type label_position =
+  | LabelName(string)
+  | LabelHole
+  | NotALabel;
+
+let exp_label_position = (label: Exp.t): label_position =>
+  switch (label.term) {
+  | Label(name) => LabelName(name)
+  | EmptyHole => LabelHole
+  | Invalid(_)
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Parens(_)
+  | Projector(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_)
+  | ModuleExp(_) => NotALabel
+  };
+
+let pat_label_position = (label: Pat.t): label_position =>
+  switch (label.term) {
+  | Label(name) => LabelName(name)
+  | EmptyHole => LabelHole
+  | Invalid(_)
+  | MultiHole(_)
+  | Wild
+  | ExplicitNonlabel
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Var(_)
+  | Tuple(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Ap(_)
+  | Asc(_) => NotALabel
+  };
+
 /* Validate a label name against expected/duplicate label lists.
    Returns (elab_syn_ty, marks, is_invalid) for the label itself. */
 let validate_label_name =
