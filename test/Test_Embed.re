@@ -227,7 +227,7 @@ let tests = (
             )
           ) {
           | _ => true
-          | exception Not_found => false
+          | exception Stdlib.Not_found => false
           },
         );
         check(
