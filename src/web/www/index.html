@@ -117,9 +117,10 @@
         /* Mirrors hsod.css. Colours: #e8e1cf --surface-sunken,
            #ded7c5 --surface-deep, #f2ebd9 --border-raised,
            #736131 --text-strong and --border-stronger,
-           #566d75 --text-default, #af9d6c --surface-shard-strong,
-           #fffcf3 --text-inverse, #ffd400 --surface-highlight-strong,
-           #907f4e --surface-accent. */
+           #566d75 --text-default, #fffcf3 --text-inverse.
+           The button uses darker shades than the theme's (#6b5727,
+           #53431d, #3f3315, border #4d3e1b) so its label meets WCAG AA
+           contrast in every state. */
         var css =
           ".hazel-bc{position:fixed;top:0;left:0;width:100%;height:100%;" +
           "z-index:2147483647;display:flex;align-items:center;" +
@@ -142,10 +143,12 @@
           "font:0.9em/1.5 'Source Code Pro',monospace}" +
           ".hazel-bc-button{color:#fffcf3;font-size:0.9em;" +
           "padding:0.65em 1em;border-radius:4px;font-weight:bold;" +
-          "cursor:pointer;border:0.75px solid #736131;background:#af9d6c;" +
+          "cursor:pointer;border:1px solid #4d3e1b;background:#6b5727;" +
           "font-family:inherit}" +
-          ".hazel-bc-button:hover{background:#ffd400}" +
-          ".hazel-bc-button:active{background:#907f4e}" +
+          ".hazel-bc-button:hover{background:#53431d;color:#fffcf3}" +
+          ".hazel-bc-button:active{background:#3f3315;color:#fffcf3}" +
+          ".hazel-bc-button:focus-visible{outline:2px solid #6b5727;" +
+          "outline-offset:2px}" +
           "@media (max-width:768px){" +
           ".hazel-bc-box{padding:1.5em}" +
           ".hazel-bc-inner{flex-direction:column;align-items:stretch}" +
@@ -158,10 +161,9 @@
            listeners. Registered now, before the app's, at the first point
            of dispatch; stopping propagation leaves the button's default
            actions (Enter, Space, Tab) alone. */
-        var blocking = true;
         var keyEvents = ["keydown", "keypress", "keyup"];
         function swallowKey(e) {
-          if (blocking) e.stopPropagation();
+          e.stopPropagation();
         }
         for (var k = 0; k < keyEvents.length; k++) {
           window.addEventListener(keyEvents[k], swallowKey, true);
@@ -204,7 +206,9 @@
             try {
               localStorage.setItem(key, advice);
             } catch (e) {}
-            blocking = false;
+            for (var k = 0; k < keyEvents.length; k++) {
+              window.removeEventListener(keyEvents[k], swallowKey, true);
+            }
             document.removeEventListener("focusin", keepFocus, true);
             overlay.parentNode.removeChild(overlay);
             style.parentNode.removeChild(style);

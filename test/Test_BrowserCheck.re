@@ -60,21 +60,27 @@ let modern = {
   dismissed: None,
 };
 
-/* What the script did: modals shown, window key listeners installed, all
-   text in the first modal, whether it is a labelled alertdialog showing the
-   crash-screen picture, whether its injected CSS avoids the gated features,
-   whether its button had focus, whether a keydown was stopped before and
-   let through after clicking "Try Hazel anyway", whether that click removed
-   the modal and its style, and the dismissal key afterwards. */
+/* What the script did: modals shown, window key listeners installed (and
+   whether all are capturing), all text in the first modal, whether it is a
+   labelled alertdialog showing the crash-screen picture, whether its
+   injected CSS avoids the gated features, whether its button had focus,
+   whether key events were stopped and outside focus redirected before
+   clicking "Try Hazel anyway" but not after, how many key listeners that
+   click left behind, whether it removed the modal and its style, and the
+   dismissal key afterwards. */
 type outcome = {
   shown: int,
   listening: int,
+  capturing: bool,
   text: option(string),
   dialog: bool,
   plain_css: bool,
   focused: bool,
   keys_blocked: bool,
   keys_freed: bool,
+  focus_trapped: bool,
+  focus_freed: bool,
+  left_listening: int,
   removed: bool,
   stored: option(string),
 };
@@ -104,12 +110,18 @@ let harness =
   var HTMLElement = {
     prototype: env.popover ? { showPopover: function () {} } : {},
   };
+  /* As in the DOM, a listener is identified by its function and capture
+     flag, so removal must pass the same flag as registration. */
   function on(table) {
-    return function (type, f) { (table[type] = table[type] || []).push(f); };
+    return function (type, f, capture) {
+      (table[type] = table[type] || []).push({ f: f, capture: !!capture });
+    };
   }
   function off(table) {
-    return function (type, f) {
-      table[type] = (table[type] || []).filter(function (g) { return g !== f; });
+    return function (type, f, capture) {
+      table[type] = (table[type] || []).filter(function (l) {
+        return l.f !== f || l.capture !== !!capture;
+      });
     };
   }
   var windowListeners = {};
@@ -119,11 +131,12 @@ let harness =
   };
   var documentListeners = {};
   function node(tag) {
+    var listeners = {};
     var el = {
       tagName: tag, className: "", id: "", textContent: "",
-      attrs: {}, children: [], listeners: {}, parentNode: null,
+      attrs: {}, children: [], listeners: listeners, parentNode: null,
       setAttribute: function (k, v) { el.attrs[k] = String(v); },
-      addEventListener: on(null),
+      addEventListener: on(listeners),
       appendChild: function (c) { el.children.push(c); c.parentNode = el; },
       removeChild: function (c) {
         el.children = el.children.filter(function (d) { return d !== c; });
@@ -135,7 +148,6 @@ let harness =
       },
       focus: function () { document.activeElement = el; },
     };
-    el.addEventListener = on(el.listeners);
     return el;
   }
   var document = {
@@ -156,22 +168,38 @@ let harness =
     return all(el).filter(function (d) { return d.tagName === tag; })[0];
   }
   function fire(table, type, ev) {
-    (table[type] || []).forEach(function (f) { f(ev); });
+    (table[type] || []).forEach(function (l) { l.f(ev); });
   }
-  function keyStopped() {
+  var keyTypes = ["keydown", "keypress", "keyup"];
+  function keyStopped(type) {
     var stopped = false;
-    fire(windowListeners, "keydown",
+    fire(windowListeners, type,
       { stopPropagation: function () { stopped = true; } });
     return stopped;
+  }
+  function keyListeners() {
+    return [].concat.apply([], keyTypes.map(function (type) {
+      return windowListeners[type] || [];
+    }));
+  }
+  /* Moves focus to an element outside the modal, then reports where it
+     ends up once the focusin listeners have run. */
+  function focusOutside() {
+    var outside = node("input");
+    outside.focus();
+    fire(documentListeners, "focusin", { target: outside });
+    return { outside: outside, active: document.activeElement };
   }
   fire(documentListeners, "DOMContentLoaded");
   var overlay = document.body.children[0];
   var style = document.head.children[0];
   var out = {
     shown: document.body.children.length,
-    listening: (windowListeners.keydown || []).length,
+    listening: keyListeners().length,
+    capturing: keyListeners().every(function (l) { return l.capture; }),
     text: null, dialog: false, plainCss: false, focused: false,
-    keysBlocked: false, keysFreed: false, removed: false,
+    keysBlocked: false, keysFreed: false, focusTrapped: false,
+    focusFreed: false, leftListening: 0, removed: false,
   };
   if (overlay) {
     var title = find(overlay, "h1");
@@ -187,13 +215,17 @@ let harness =
     out.plainCss = !!style && style.tagName === "style"
       && !/oklch|color-mix|:has\(|var\(|gap\s*:/.test(style.textContent);
     out.focused = !!button && document.activeElement === button;
-    out.keysBlocked = keyStopped();
+    out.keysBlocked = keyTypes.every(keyStopped);
+    out.focusTrapped = !!button && focusOutside().active === button;
     if (button) {
       fire(button.listeners, "click");
       out.removed = document.body.children.length === 0
         && document.head.children.length === 0;
     }
-    out.keysFreed = !keyStopped();
+    out.keysFreed = !keyTypes.some(keyStopped);
+    var after = focusOutside();
+    out.focusFreed = after.active === after.outside;
+    out.leftListening = keyListeners().length;
   }
   out.stored = key in store ? store[key] : null;
   return out;
@@ -246,12 +278,16 @@ let run = (browser: browser): outcome => {
   {
     shown: Js.Unsafe.get(out, "shown"),
     listening: Js.Unsafe.get(out, "listening"),
+    capturing: bool_field(out, "capturing"),
     text: opt_string(Js.Unsafe.get(out, "text")),
     dialog: bool_field(out, "dialog"),
     plain_css: bool_field(out, "plainCss"),
     focused: bool_field(out, "focused"),
     keys_blocked: bool_field(out, "keysBlocked"),
     keys_freed: bool_field(out, "keysFreed"),
+    focus_trapped: bool_field(out, "focusTrapped"),
+    focus_freed: bool_field(out, "focusFreed"),
+    left_listening: Js.Unsafe.get(out, "leftListening"),
     removed: bool_field(out, "removed"),
     stored: opt_string(Js.Unsafe.get(out, "stored")),
   };
@@ -265,14 +301,17 @@ let mentions = (out: outcome, s: string): bool =>
 
 /* The checks every shown modal must pass: one modal, an accessible dialog
    with the crash-screen picture, CSS that works without the missing
-   features, focus on the button, keys held back from the app, and the
-   required browsers named. */
+   features, focus on the button and kept in the modal, keys held back from
+   the app by capturing listeners, and the required browsers named. */
 let check_modal = (what: string, out: outcome): unit => {
   check(int, what ++ ": one modal", 1, out.shown);
   check(bool, what ++ ": alertdialog labelled by heading", true, out.dialog);
   check(bool, what ++ ": CSS avoids gated features", true, out.plain_css);
   check(bool, what ++ ": button focused", true, out.focused);
   check(bool, what ++ ": keys held from the app", true, out.keys_blocked);
+  check(int, what ++ ": one listener per key event", 3, out.listening);
+  check(bool, what ++ ": key listeners capture", true, out.capturing);
+  check(bool, what ++ ": focus kept in the modal", true, out.focus_trapped);
   List.iter(
     ~f=
       browser =>
@@ -378,6 +417,13 @@ let try_anyway_removes_and_is_remembered = () => {
     });
   check(bool, "Try Hazel anyway removes the modal", true, first.removed);
   check(bool, "Try Hazel anyway frees the keys", true, first.keys_freed);
+  check(
+    int,
+    "Try Hazel anyway removes the key listeners",
+    0,
+    first.left_listening,
+  );
+  check(bool, "Try Hazel anyway frees focus", true, first.focus_freed);
   check(
     bool,
     "Try Hazel anyway writes localStorage",
