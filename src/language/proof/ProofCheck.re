@@ -565,15 +565,25 @@ module Axiom = {
       | Direction.Right => r
       };
     };
-    /* A goal the rule doesn't rewrite may still be an instance of the
-     * whole statement, which a forward citation proves. */
+    /* A goal the rule doesn't rewrite, or rewrites leaving a binder
+     * unassigned (a bare-variable side matches anything), may still be an
+     * instance of the whole statement, which a forward citation proves. */
+    let ordinary = rewrite(rule) |> Option.map(~f=m => (rule, m));
+    let determined =
+      switch (ordinary) {
+      | Some((_, (_, mctx))) => !ProofRule.Rewrite.has_unassigned(mctx)
+      | None => false
+      };
     let matched =
-      switch (rewrite(rule), direction, ProofRule.whole_statement(rule)) {
-      | (Some(m), _, _) => Some((rule, m))
-      | (None, Direction.Right, Some(whole)) =>
-        rewrite(whole) |> Option.map(~f=m => (whole, m))
-      | (None, Direction.Left, _)
-      | (None, Direction.Right, None) => None
+      switch (determined, direction, ProofRule.whole_statement(rule)) {
+      | (false, Direction.Right, Some(whole)) =>
+        switch (rewrite(whole)) {
+        | Some(m) => Some((whole, m))
+        | None => ordinary
+        }
+      | (true, _, _)
+      | (false, Direction.Left, _)
+      | (false, Direction.Right, None) => ordinary
       };
     switch (matched) {
     | None =>

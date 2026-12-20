@@ -161,6 +161,11 @@ let test_whole_statement_instance = () => {
     "theorem lem = forall x: Int -> x * 0 == 0 proof ? in ",
     "theorem t = forall y: Int -> y * 0 == 0 proof rewrite lem end in t",
   );
+  check_rule_use(
+    "an instance of an implication concluding `a == b`",
+    "theorem lem = forall a: Int -> forall b: Int -> a > b ==> b > a ==> a == b proof ? in ",
+    "theorem t = forall x: Int -> forall y: Int -> x > y ==> y > x ==> x == y proof rewrite lem end in t",
+  );
 };
 
 /* --- Recursive-ADT inductive hypotheses ------------------------------- */
