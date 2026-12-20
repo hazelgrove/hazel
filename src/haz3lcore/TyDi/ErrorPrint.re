@@ -195,6 +195,8 @@ let exp_mark_to_string =
   | BadLivelitModel(_) => "Bad internal livelit model"
   | BadTheorem(typ) =>
     prn("Theorem pattern is not of the form p : t, got %s", Print.typ(typ))
+  | FilterSelectorOutsideFilter => "Filter selector ($e/$v) can only be used inside a debug filter"
+  | InvalidFilter => "Expected a filter action (eval, hide, step, or stop)"
   | LabelNotFound(_, _) => "Label not found"
   | IsLivelitName({name, _}) =>
     switch (Ctx.lookup_livelit(ctx, name)) {

@@ -6,6 +6,125 @@ exception Found(Exp.t);
 // Find a subexpression by id (delegates to Exp.find_by_id)
 let find_exp_id = Exp.find_by_id;
 
+// Equality used to compare candidate occurrences against the target. We keep
+// every tolerance of `Equality.ignoring_ascriptions` (alpha-equivalence,
+// parens, ascriptions, function names, hole provenance, …) so the proof/axiom
+// call sites keep locating user-selected subexpressions as before, and flip
+// only `ignore_filters`. `ignore_filters` is precisely what made the
+// `Filter(Residue(...))` bookkeeping wrapper compare equal to the expression
+// underneath it: the search matched the wrapper and stopped before reaching the
+// real target id. With filters no longer transparent, nested same-kind wrappers
+// (`eval ... in pause ... in ...`) likewise stop matching spuriously.
+let structurally_equal: (Exp.t, Exp.t) => bool =
+  Equality.equality({
+    ...Equality.semantic_settings,
+    ignore_ascriptions: true,
+    ignore_filters: false,
+  }).
+    exp;
+
+/* `exp_idx` and `nth_exp` must enumerate the occurrences of `e1` in `e2` in
+   the same order: the index computed by one is later used by the other on a
+   differently-id'd copy of the expression (see `EvaluatorStep.persist` /
+   `refresh_step`).
+
+   The equality above treats some wrapper forms (parens, projectors,
+   ascriptions, explicit unlabelling) as transparent: such a wrapper compares
+   equal to `e1` exactly when the expression underneath it does. If an
+   occurrence were anchored at the wrapper, the walk would count the wrapper
+   and skip its subtree, never reaching a target that sits underneath it —
+   the same disease as hazelgrove/hazel#2331, with `Asc` in place of
+   `Residue`. So both walks step through transparent wrappers without
+   counting them and anchor each occurrence at the innermost non-wrapper
+   node — unless `e1` is itself such a wrapper (`RemoveParens` and
+   `Ascription` steps), in which case a wrapper with the same head
+   constructor stays matchable so the anchor keeps `e1`'s shape. It is still
+   stepped through when it has more wrappers of that head stacked on it than
+   `e1` has (counting through the other transparent wrappers): `Asc(Asc(d))`
+   compares equal to `Asc(d)`, so anchoring at the outer one would hide an
+   `Asc(d)` target directly underneath it.
+
+   Filters need no special case: `ignore_filters: false` above already
+   makes a filter differ from the expression it wraps (hazelgrove/hazel#2332). */
+[@deriving eq]
+type wrapper_head =
+  | Parens
+  | Projector
+  | Asc
+  | ExplicitNonlabel;
+
+let wrapped = (exp: Exp.t): option((wrapper_head, Exp.t)) =>
+  switch (exp |> Exp.term_of) {
+  | Parens(e) => Some((Parens, e))
+  | Projector(_, e) => Some((Projector, e))
+  | Asc(e, _) => Some((Asc, e))
+  | TupLabel({term: ExplicitNonlabel, _}, e) => Some((ExplicitNonlabel, e))
+  | TupLabel(_, _)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | FilterAction(_)
+  | FilterSelector(_)
+  | Module(_)
+  | ModuleExp(_) => None
+  };
+
+// How many wrappers with `head` are stacked on top of `exp`, looking through
+// the other transparent wrappers.
+let rec head_depth = (head: wrapper_head, exp: Exp.t): int =>
+  switch (wrapped(exp)) {
+  | Some((h, inner)) =>
+    (equal_wrapper_head(head, h) ? 1 : 0) + head_depth(head, inner)
+  | None => 0
+  };
+
+let skip_transparent = (target: Exp.t, exp: Exp.t): bool =>
+  switch (wrapped(exp), wrapped(target)) {
+  | (None, _) => false
+  | (Some(_), None) => true
+  | (Some((exp_head, _)), Some((target_head, _))) =>
+    !equal_wrapper_head(exp_head, target_head)
+    || head_depth(target_head, exp) > head_depth(target_head, target)
+  };
+
 // Given an expression e1 that appears in e2, count how many
 // times e1 appears with a different id before e1 in e2.
 let exp_idx = (e1: Exp.t, e2: Exp.t) => {
@@ -16,7 +135,9 @@ let exp_idx = (e1: Exp.t, e2: Exp.t) => {
         (cont, exp) =>
           if (Id.equal(Exp.rep_id(exp), Exp.rep_id(e1))) {
             raise(Found(exp));
-          } else if (Equality.ignoring_ascriptions.exp(exp, e1)) {
+          } else if (skip_transparent(e1, exp)) {
+            cont(exp);
+          } else if (structurally_equal(exp, e1)) {
             n := n^ + 1;
             exp;
           } else {
@@ -42,7 +163,9 @@ let nth_exp = (e1: Exp.t, n: int, e2: Exp.t) => {
     Exp.map_term(
       ~f_exp=
         (cont, exp) =>
-          if (Equality.ignoring_ascriptions.exp(exp, e1)) {
+          if (skip_transparent(e1, exp)) {
+            cont(exp);
+          } else if (structurally_equal(exp, e1)) {
             if (count^ == n) {
               raise(Found(exp));
             } else {
@@ -126,6 +249,8 @@ let rec exp_to_pat = (exp: Exp.t): Pat.t => {
   | BuiltinFun(_)
   | Match(_)
   | TupleExtension(_)
+  | FilterAction(_)
+  | FilterSelector(_)
   | Module(_)
   | ModuleExp(_) => MultiHole([Exp(exp)]) |> Pat.fresh
   };
@@ -515,6 +640,8 @@ let rec replace_exp =
         | ProofObject(_)
         | Asc(_, _)
         | ExplicitNonlabel
+        | FilterAction(_)
+        | FilterSelector(_)
         | Module(_)
         | ModuleExp(_) => continue(exp)
         };

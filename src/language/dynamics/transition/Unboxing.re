@@ -71,10 +71,6 @@ let ( let* ) = (x: unboxed('a), f: 'a => unboxed('b)): unboxed('b) =>
 let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
   (request, expr) => {
     switch (request, DHExp.term_of(expr)) {
-    /* $e and $v could have any type, but are indet */
-    | (_, Constructor(c, _)) when String.is_prefix(c, ~prefix="$") =>
-      IndetMatch
-
     /* proofs can also have any type, but are indet */
     | (_, ProofObject(_)) => IndetMatch
 
@@ -225,6 +221,8 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
         Invalid(_) | Undefined | EmptyHole | MultiHole(_) | DynamicErrorHole(_) |
         ExplicitNonlabel |
         Var(_) |
+        FilterAction(_) |
+        FilterSelector(_) |
         Let(_) |
         Theorem(_) |
         Forall(_) |
