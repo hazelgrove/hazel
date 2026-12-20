@@ -39,6 +39,26 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "a quantified module literal's type alias does not escape (2955/F12)",
+      `Quick,
+      () => {
+        let explicit = {|module M : { let x : [a] } = typfun a -> { type T = a; let x = [] } in (true : M.T) + 1|};
+        let implicit = {|module M : { let x : [a] } = { type T = a; let x = [] } in (true : M.T) + 1|};
+        /* Evaluates as under the explicit typfun. Both leave `M.T`
+           unknown at run time; that both are rejected statically is
+           pinned in Statics.ImplicitQuantification. */
+        evaluation_test(
+          implicit,
+          evaluate(elaborate(parse_exp(explicit))),
+          elaborate(parse_exp(implicit)),
+        );
+        parse_and_evaluate_test(
+          "[]",
+          {|module M : { let x : [a] } = { type T = a; let x : [T] = [] } in (M@<Int>).x|},
+        );
+      },
+    ),
     test_case("a specialized inline sum matches its concrete type", `Quick, () =>
       parse_and_evaluate_test(
         "0",

@@ -699,6 +699,34 @@ y@<Int>|},
       },
     ),
     test_case(
+      "a quantified module literal exports no type alias past its binder (2955/F12)",
+      `Quick,
+      () => {
+        /* `T = a` would escape as `?`, letting `true + 1` through. The
+           explicit typfun exports nothing, and neither does the implicit. */
+        has_error(
+          {|module M : { let x : [a] } = { type T = a; let x = [] } in (true : M.T) + 1|},
+        );
+        has_error(
+          {|module M : { let x : [a] } = typfun a -> { type T = a; let x = [] } in (true : M.T) + 1|},
+        );
+        has_error(
+          {|module M : { let x : [a] } = { type T = Int; let x = [] } in (1 : M.T) + 1|},
+        );
+        /* The alias is still usable inside the module. */
+        no_errors(
+          {|module M : { let x : [a] } = { type T = a; let x : [T] = [] } in (M@<Int>).x|},
+        );
+        /* An unquantified module still exports its aliases. */
+        no_errors(
+          {|module M : { let x : Int } = { type T = Int; let x = 1 } in (1 : M.T) + M.x|},
+        );
+        no_errors(
+          {|module M = { type T = Int; let x = 1 } in (1 : M.T) + M.x|},
+        );
+      },
+    ),
+    test_case(
       "free variables are quantified around deferred type arguments",
       `Quick,
       () => {

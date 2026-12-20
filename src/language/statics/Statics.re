@@ -2661,6 +2661,9 @@ and uexp_to_info_map_core =
       /* Inject module type exports into body context */
       let p_ana_ctx =
         switch (module_items) {
+        /* Under an implicit `typfun`, a module literal exports no type
+           aliases, just as under an explicit one (2955/F12). */
+        | Some(_) when ImplicitQuantification.is_implicit_typfun(def_elab) => p_ana_ctx
         | Some(items) =>
           switch (ModuleHelpers.single_bound_var(p)) {
           | Some(name) =>
