@@ -278,7 +278,10 @@ let slice_step_budget = 5000;
  *
  * Units are trampoline TRANSITIONS (one per Bind/Next/Done), not evaluator
  * steps — hundreds of transitions per reduction, roughly 1M transitions ≈ 2s
- * of sliced evaluation in-browser. The backstop must sit well beyond the 20s
+ * of sliced evaluation in-browser when this was sized. #2793 roughly halved
+ * the transitions the same work takes (206,834 to 96,438 on PerfBudgets),
+ * so both this limit and slice_step_budget now allow about twice the
+ * work they did. The backstop must sit well beyond the 20s
  * client timer or ordinary heavy programs (e.g. range(1,5000)) get killed at
  * ~2s and surface as spurious "Evaluation timed out". */
 let total_step_limit = 100_000_000;
@@ -338,8 +341,7 @@ let predict_reuse_for_request = ((key, req_value): (key, Request.value)) => {
     };
   /* a superseded request's plan is never taken: keep only the newest
      few so abandoned plans (whole reuse streams) don't accumulate */
-  planned_reuse :=
-    [(expr, stream), ...Util.ListUtil.take(3, planned_reuse^)];
+  planned_reuse := [(expr, stream), ...List.take(planned_reuse^, 3)];
   (key, stream);
 };
 

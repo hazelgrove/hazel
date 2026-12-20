@@ -88,15 +88,16 @@ let gap_pieces = (gap: string): list(Piece.t) => {
         go(i + 1, [Piece.Secondary(Secondary.mk_newline(Id.mk())), ...acc])
       | '\r' => go(i + 1, acc)
       | '#' =>
-        /* single-line comment: consume through the closing # */
+        /* A comment is one secondary, including its internal linebreaks. */
         let j = ref(i + 1);
-        while (j^ < n
-               && !Char.equal(gap.[j^], '#')
-               && !Char.equal(gap.[j^], '\n')) {
+        while (j^ < n && !Char.equal(gap.[j^], '#')) {
           incr(j);
         };
         if (j^ < n && Char.equal(gap.[j^], '#')) {
           let comment = String.sub(gap, ~pos=i, ~len=j^ - i + 1);
+          if (String.contains(comment, '\r')) {
+            raise(Mismatch);
+          };
           go(
             j^ + 1,
             [Piece.Secondary(Secondary.mk(Id.mk(), comment)), ...acc],
@@ -270,15 +271,14 @@ let weave =
       ~f=Language.ProjectorKind.of_name_opt,
     );
   let trigger_is_refractor = (trigger: string): bool =>
-    switch (trigger_kind(trigger)) {
-    | Some(kind) => Language.ProjectorKind.is_refractor(kind)
-    | None => false
-    };
+    Option.exists(
+      trigger_kind(trigger),
+      ~f=Language.ProjectorKind.is_refractor,
+    );
   let trigger_is_projector = (trigger: string): bool =>
-    switch (trigger_kind(trigger)) {
-    | Some(kind) => !Language.ProjectorKind.is_refractor(kind)
-    | None => false
-    };
+    Option.exists(trigger_kind(trigger), ~f=kind =>
+      !Language.ProjectorKind.is_refractor(kind)
+    );
   let rec weave_seg = (seg: Segment.t): Segment.t => {
     switch (weave_trigger(seg)) {
     | Some((head, rest)) =>

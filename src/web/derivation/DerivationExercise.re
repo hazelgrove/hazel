@@ -215,8 +215,7 @@ let switch_rule = (m: p('a), ~pos: pos, ~rule): p('a) => {
     tree
     |> Tree.nth(_, pos)
     |> Abbr.get_just_opt
-    |> Option.map(~f=d => d.jdmt)
-    |> Option.value(~default=init(~root))
+    |> Option.value_map(~default=init(~root), ~f=d => d.jdmt)
     |> (
       jdmt =>
         Abbr.Just({
@@ -366,8 +365,7 @@ let editors = (eds: p('a)) =>
   [eds.prelude, eds.setup]
   @ (
     eds.trees
-    |> List.map(~f=Tree.flatten)
-    |> List.concat
+    |> List.concat_map(~f=Tree.flatten)
     |> List.filter_map(~f=Abbr.get_just_opt)
     |> List.map(~f=d => d.jdmt)
   );
@@ -377,8 +375,7 @@ let editor_positions = eds =>
   @ (
     eds.trees
     |> List.mapi(~f=i => Tree.mapi(pos => map_jdmt(_ => Trees(i, pos))))
-    |> List.map(~f=Tree.flatten)
-    |> List.concat
+    |> List.concat_map(~f=Tree.flatten)
     |> List.filter_map(~f=Abbr.get_just_opt)
     |> List.map(~f=d => d.jdmt)
   );
@@ -429,8 +426,8 @@ let get_stitched = (pos, s: stitched('a)): 'a =>
     s.trees
     |> List.nth_exn(_, i)
     |> Tree.nth(_, pos)
-    |> OptUtil.value_exn(
-         ~none=Invalid_argument("DerivationExercise.get_stitched"),
+    |> OptUtil.get_or_raise(
+         Invalid_argument("DerivationExercise.get_stitched"),
        )
   };
 
@@ -512,25 +509,15 @@ let pos_of_key = (key: string): pos =>
   | _ when String.equal(key, prelude_key) => Prelude
   | _ when String.equal(key, setup_key) => Setup
   | _ when String.is_prefix(key, ~prefix="derivation_") =>
-    let i = Stdlib.String.index(key, '_');
-    let key = String.sub(key, ~pos=i + 1, ~len=String.length(key) - i - 1);
-    try({
-      let i = Stdlib.String.index(key, '_');
-      let n = String.sub(key, ~pos=0, ~len=i) |> int_of_string;
-      let key = String.sub(key, ~pos=i + 1, ~len=String.length(key) - i - 1);
-      let rec aux = (key: string): Tree.pos =>
-        try({
-          let i = Stdlib.String.index(key, '_');
-          let n = String.sub(key, ~pos=0, ~len=i) |> int_of_string;
-          let key =
-            String.sub(key, ~pos=i + 1, ~len=String.length(key) - i - 1);
-          Children(n, aux(key));
-        }) {
-        | Stdlib.Not_found => Children(key |> int_of_string, Value)
-        };
-      Trees(n, aux(key));
-    }) {
-    | Stdlib.Not_found => Trees(key |> int_of_string, Value)
+    let rec aux = (key: string): Tree.pos =>
+      switch (String.lsplit2(key, ~on='_')) {
+      | Some((n, key)) => Children(int_of_string(n), aux(key))
+      | None => Children(int_of_string(key), Value)
+      };
+    let key = String.chop_prefix_exn(key, ~prefix="derivation_");
+    switch (String.lsplit2(key, ~on='_')) {
+    | Some((n, key)) => Trees(int_of_string(n), aux(key))
+    | None => Trees(int_of_string(key), Value)
     };
   | _ => failwith("invalid key")
   };
