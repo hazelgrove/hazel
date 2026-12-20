@@ -353,5 +353,12 @@ let tests = (
         "let f = fun (v : rec x -> rec y -> + A + B(y)) -> case v | A => 0 | B(_) => 1 end in f(B(A))",
       )
     ),
+    test_case(
+      "A shared constructor runs at the declaration ana chose", `Quick, () =>
+      parse_and_evaluate_test(
+        "2",
+        "type A = + C(Int) in type B = + C(Bool) in let f = fun (a : A) -> case a | C(n) => n + 1 end in f(C(1))",
+      )
+    ),
   ],
 );
