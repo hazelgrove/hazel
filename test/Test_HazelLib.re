@@ -63,7 +63,7 @@ let hazel = (v: Js.Unsafe.any): string =>
 let contains = (s: string, sub: string): bool =>
   switch (Str.search_forward(Str.regexp_string(sub), s, 0)) {
   | _ => true
-  | exception Not_found => false
+  | exception Stdlib.Not_found => false
   };
 
 /* A function holding a list of n it built, called with k */
