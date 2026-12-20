@@ -5,7 +5,7 @@
 # needs no update when they change.
 set -euo pipefail
 
-scripts=$(cd "$(dirname "$0")" && pwd)
+scripts=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 check="$scripts/check-interfaces.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -55,30 +55,38 @@ fixture
 expect_failure bash "$check" "$root"
 expect_named src/foo/Orphan.re
 
+first_allowed=$(printf '%s\n' "$allowed" | head -n 1)
+first_shared=$(printf '%s\n' "$shared" | head -n 1)
+
 what="missing shared interface"
 fixture
-rm "$root/src/web/util/CoverageHook.rei"
+rm "$root/$first_shared"
 expect_failure bash "$check" "$root"
-expect_named src/web/util/CoverageHook.rei
+expect_named "$first_shared"
 
 what="allowlisted module deleted"
 fixture
-rm "$root/src/web/Main.re"
+rm "$root/$first_allowed"
 expect_failure bash "$check" "$root"
-expect_named "src/web/Main.re (no such file)"
+expect_named "$first_allowed (no such file)"
 
 what="allowlisted module gained an interface"
 fixture
-: > "$root/src/web/Main.rei"
+: > "$root/${first_allowed}i"
 expect_failure bash "$check" "$root"
-expect_named "src/web/Main.re (has src/web/Main.rei)"
+expect_named "$first_allowed (has ${first_allowed}i)"
 
 # find lists a valid tree but fails: the check must not trust the partial list.
 what="failing find"
 fixture
 mkdir -p "$tmp/bin"
-printf '#!/bin/sh\necho src/web/Main.re\nexit 1\n' > "$tmp/bin/find"
+printf '#!/bin/sh\necho %s\nexit 1\n' "$first_allowed" > "$tmp/bin/find"
 chmod +x "$tmp/bin/find"
 expect_failure env PATH="$tmp/bin:$PATH" bash "$check" "$root"
+
+# Exported CDPATH must not pollute $(cd ... && pwd) in either script.
+what="exported CDPATH"
+fixture
+CDPATH=".:$tmp" bash "$check" "$root" > "$tmp/out" 2>&1 || { cat "$tmp/out" >&2; fail "$what: check failed"; }
 
 echo OK

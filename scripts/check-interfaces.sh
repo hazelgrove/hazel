@@ -11,8 +11,8 @@
 # no associative arrays, no mapfile.
 set -euo pipefail
 
-ROOT=${1:-$(cd "$(dirname "$0")/.." && pwd)}
-cd "$ROOT"
+ROOT=${1:-$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)}
+CDPATH= cd -- "$ROOT"
 
 # The .re files that deliberately have no .rei of their own, one per line.
 ALLOWLIST='
