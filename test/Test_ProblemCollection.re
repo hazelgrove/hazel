@@ -110,10 +110,10 @@ let ctr_pat_missing_arg = () => {
             List.exists(
               ~f=
                 m =>
-                  switch (m) {
-                  | Language.Mark.CtrPatMissingArg("B") => true
-                  | _ => false
-                  },
+                  Test_Statics_Prelude.equal_mark(
+                    m,
+                    Language.Mark.CtrPatMissingArg("B"),
+                  ),
               Language.Info.marks_of(ci),
             )
           | Structural(_)
