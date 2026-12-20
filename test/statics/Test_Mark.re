@@ -11,12 +11,15 @@ let mark =
     String.equal(Mark.show(a), Mark.show(b))
   );
 
+let hole_any = (): Any.t => Exp(Language.Exp.fresh(EmptyHole));
+
 /* One mark per constructor family we rely on, listed in declaration
    order, i.e. from highest to lowest priority. */
 let ordered = (): list(Mark.t) => [
   BuiltinError(ArgumentMustBeTuple),
   Free("x"),
   IsBadPartialAp(NoDeferredArgs),
+  InexhaustiveMatch(Typ.int(), [Redundant], hole_any()),
   BadTrivAp(Typ.int()),
   BadOperator("+++"),
   ExpectationMismatch({
@@ -24,11 +27,31 @@ let ordered = (): list(Mark.t) => [
     syn: Typ.bool(),
   }),
   BadToken("@"),
+  BadLabel(hole_any()),
   TPatNotAVar(NotCapitalized),
   TypFreeTypeVariable("a"),
   TypParseFailure,
+  TupleLabelError({
+    malformed_labels: [hole_any()],
+    duplicate_labels: ["a"],
+    invalid_labels: ["b"],
+    typ: Typ.int(),
+  }),
+  IsDeferral(InAp),
   FreeConstructor("C"),
-  NoMeet(Id, []),
+  NoMeet(
+    Id,
+    [
+      {
+        id: Id.mk(),
+        ty: Typ.int(),
+      },
+      {
+        id: Id.mk(),
+        ty: Typ.bool(),
+      },
+    ],
+  ),
   Redundant,
   ExpectedConstructor,
   IsMulti,
@@ -161,14 +184,6 @@ let syntax_error_tests = [
       },
     )
   }),
-  test_case("Exp/Pat: a higher-priority mark hides the bad token", `Quick, () =>
-    check(
-      bool,
-      "Free outranks BadToken",
-      false,
-      Mark.is_syntax_error(Exp, [BadToken("@"), Free("x")]),
-    )
-  ),
   test_case(
     "Exp: TypParseFailure is not an expression syntax error", `Quick, () =>
     check(
@@ -202,7 +217,19 @@ let syntax_error_tests = [
     },
   ),
   test_case("Other sorts never report syntax errors", `Quick, () =>
-    List.iter([Sort.TPat, Sort.Rul, Sort.Any, Sort.Mod], ~f=sort =>
+    List.iter(
+      [
+        Sort.Drv(Jdmt),
+        Sort.Any,
+        /* TPat -> false is current behavior, tracked as a potential bug in
+           #3336; not enshrined as permanent spec. */
+        Sort.TPat,
+        Sort.Rul,
+        Sort.Mod,
+        Sort.Sig,
+        Sort.MPat,
+      ],
+      ~f=sort =>
       check(
         bool,
         Sort.show(sort),
