@@ -5,6 +5,10 @@ open Poly;
 
 let ellipsis = "…";
 
+/* Display columns, as ProbeUtil.len_seg measures a rendering: a wide
+   glyph such as `界` takes two. */
+let display_width = Util.Unicode.Width.columns_of_string;
+
 /* Settings matching what ProbeProj uses for rendering abbreviated terms.
    project_tables is disabled here to mirror ProjectorInfo.utility.term_to_seg —
    auto-table-projection is a downstream display concern and would wrap output
@@ -41,9 +45,9 @@ let abbreviate_term_and_render = (~available: int, term: Exp.t): string => {
 let abbreviate_and_render = (~available: int, src: string): string =>
   abbreviate_term_and_render(~available, parse(src));
 
-/* Measure rendered string length (display chars, matching ProbeProj.len_seg) */
+/* Measure rendered string length (display columns, matching ProbeUtil.len_seg) */
 let rendered_length = (~available: int, src: string): int => {
-  Util.Unicode.length(abbreviate_and_render(~available, src));
+  display_width(abbreviate_and_render(~available, src));
 };
 
 /* Full-length render (no abbreviation) */
@@ -54,14 +58,14 @@ let full_render = (src: string): string => render_exp(parse(src));
 let check_monotonicity = (name: string, src: string): unit => {
   /* Parsed once: the sweep varies only the budget */
   let term = parse(src);
-  let max_budget = Util.Unicode.length(render_exp(term)) + 5;
+  let max_budget = display_width(render_exp(term)) + 5;
   let violation = ref(None);
   let rec sweep = (budget: int, prev_len: int): unit =>
     if (budget > max_budget) {
       ();
     } else {
       let rendered = abbreviate_term_and_render(~available=budget, term);
-      let len = Util.Unicode.length(rendered);
+      let len = display_width(rendered);
       if (len < prev_len && violation^ == None) {
         violation :=
           Some(
@@ -297,14 +301,14 @@ let budget_tests = [
 let check_hard_cap = (name: string, src: string): unit => {
   /* Parsed once: the sweep varies only the budget */
   let term = parse(src);
-  let max_budget = Util.Unicode.length(render_exp(term)) + 5;
+  let max_budget = display_width(render_exp(term)) + 5;
   let violation = ref(None);
   let rec sweep = (budget: int): unit =>
     if (budget > max_budget) {
       ();
     } else {
       let rendered = abbreviate_term_and_render(~available=budget, term);
-      let len = Util.Unicode.length(rendered);
+      let len = display_width(rendered);
       if (len > budget && violation^ == None) {
         violation :=
           Some(
@@ -397,16 +401,16 @@ let type_argument_tests = {
       "grouped type arguments render within every budget",
       `Quick,
       () => {
-        let full = Util.Unicode.length(render(typ()));
+        let full = display_width(render(typ()));
         check(Alcotest.int, "full width", 21, full);
         for (budget in 1 to full) {
           let rendered = abbreviated(~available=budget);
-          if (Util.Unicode.length(rendered) > budget) {
+          if (display_width(rendered) > budget) {
             failf(
               "budget %d: %S is %d columns",
               budget,
               rendered,
-              Util.Unicode.length(rendered),
+              display_width(rendered),
             );
           };
         };
@@ -785,7 +789,7 @@ let typ_width_tests = {
   let render = (ty: Typ.t): string =>
     ExpToSegment.any_to_segment(~settings=abbrev_settings, Typ(ty))
     |> seg_to_str;
-  let width = Util.Unicode.length;
+  let width = display_width;
   let abbreviated = (~available: int, ty: Typ.t): (string, int) => {
     let (ty', consumed) = Abbreviate.abbreviate_typ(~available, ty);
     (render(ty'), consumed);
@@ -837,8 +841,7 @@ let typ_width_tests = {
     check(Alcotest.int, name ++ " width", width(expected), consumed);
   };
   /* `check_sweep` for an expression. */
-  let check_exp_sweep = (src: string): unit => {
-    let exp = parse(src);
+  let check_exp_term_sweep = (exp: Exp.t): unit => {
     let full = render_exp(exp);
     for (budget in 0 to width(full) + 3) {
       let (exp', consumed) =
@@ -858,6 +861,14 @@ let typ_width_tests = {
         check(Alcotest.string, "full rendering", full, rendered);
       };
     };
+  };
+  let check_exp_sweep = (src: string): unit =>
+    check_exp_term_sweep(parse(src));
+  let check_exp_term_at =
+      (name: string, ~available: int, ~expected: string, exp: Exp.t): unit => {
+    let (exp', consumed) = Abbreviate.abbreviate_exp(~available, exp);
+    check(Alcotest.string, name, expected, render_exp(exp'));
+    check(Alcotest.int, name ++ " width", width(expected), consumed);
   };
   let check_exp_at =
       (name: string, ~available: int, ~expected: string, src: string): unit => {
@@ -1007,10 +1018,29 @@ let typ_width_tests = {
           ~expected="(A + B(Int)) -> Int",
           arrow(sum2(), atom(Int)),
         );
-        /* ExpToSegment drops the space before a second `+`, which is
-           charged anyway: still never wider than the budget. */
+        /* ExpToSegment drops the space before a second `+`, and before
+           a `+` after a `…`: neither is charged. */
+        check_full(
+          "three variants",
+          ~expected="Cons(Int, list) + Nil+ Some((A + B(Int)))",
+          t(
+            Sum([
+              variant("Cons", Some(prod([atom(Int), var("list")]))),
+              variant("Nil", None),
+              variant("Some", Some(sum2())),
+            ]),
+          ),
+        );
         check_sweep(
-          ~exact=false,
+          t(
+            Sum([
+              variant("Abcdef", None),
+              variant("Nil", None),
+              variant("Ghijkl", None),
+            ]),
+          ),
+        );
+        check_sweep(
           t(
             Sum([
               variant("Cons", Some(prod([atom(Int), var("list")]))),
@@ -1344,6 +1374,239 @@ let typ_width_tests = {
           ~expected="(a=1)",
           "(`a`=1)",
         );
+      },
+    ),
+    /* 2254/F102 */
+    test_case(
+      "a kept one-field record is charged the parentheses printed around it",
+      `Quick,
+      () => {
+        let e = (term: Exp.term): Exp.t => IdTagged.fresh(term);
+        let record = (name: string, value: Exp.t): Exp.t =>
+          e(Tuple([e(TupLabel(e(Label(name)), value))]));
+        let one = () => record("x", parse("1"));
+        check(Alcotest.string, "printed", "(x=1)", render_exp(one()));
+        check_exp_term_at("at 3", ~available=3, ~expected="…", one());
+        check_exp_term_at("at 4", ~available=4, ~expected="…", one());
+        check_exp_term_at("at 5", ~available=5, ~expected="(x=1)", one());
+        /* Already in parentheses, it is charged no others. */
+        check_exp_term_at(
+          "in parentheses",
+          ~available=5,
+          ~expected="(x=1)",
+          e(Parens(one())),
+        );
+        List.iter(
+          ~f=check_exp_term_sweep,
+          [
+            one(),
+            e(Parens(one())),
+            record("abcdef", e(Var("value"))),
+            record("界", e(Var("界界"))),
+            /* Likewise any tuple ExpToSegment parenthesizes. */
+            e(Tuple([parse("1"), parse("2")])),
+            e(Tuple([e(Var("abc")), e(Var("defgh")), e(Var("ij"))])),
+            e(Tuple([e(Var("x"))])),
+          ],
+        );
+        check_exp_term_at(
+          "a pair at 6",
+          ~available=6,
+          ~expected="(1, 2)",
+          e(Tuple([parse("1"), parse("2")])),
+        );
+      },
+    ),
+    /* 2254/F103 */
+    test_case(
+      "wildcard patterns are charged their underscore",
+      `Quick,
+      () => {
+        check_full(
+          "wildcard",
+          ~expected="{ let _:Bool }",
+          parse_typ("{ let _ : Bool }"),
+        );
+        List.iter(
+          ~f=
+            (p: Pat.t) => {
+              let (p', consumed) =
+                Abbreviate.abbreviate_pat(~available=1, p);
+              let rendered =
+                ExpToSegment.any_to_segment(
+                  ~settings=abbrev_settings,
+                  Pat(p'),
+                )
+                |> seg_to_str;
+              check(Alcotest.string, "underscore", "_", rendered);
+              check(Alcotest.int, "underscore width", 1, consumed);
+            },
+          [
+            IdTagged.fresh(Wild: Pat.term),
+            IdTagged.fresh(ExplicitNonlabel: Pat.term),
+          ],
+        );
+      },
+    ),
+    /* 2254/F104 */
+    test_case(
+      "constructor patterns are charged and shortened by their names",
+      `Quick,
+      () => {
+        let sig_let = (c: string): Typ.t =>
+          t(
+            Sig([
+              IdTagged.fresh(
+                SigLet(IdTagged.fresh(Constructor(c, None): Pat.term)): Sig.term,
+              ),
+            ]),
+          );
+        check_full("None", ~expected="{ let None }", sig_let("None"));
+        check_at(
+          "None at 10",
+          ~available=10,
+          ~expected="{ let N…}",
+          sig_let("None"),
+        );
+        check_full("wide name", ~expected="{ let 界界界 }", sig_let("界界界"));
+      },
+    ),
+    /* 2254/F105 */
+    test_case(
+      "projections are charged the spaces printed around their dot",
+      `Quick,
+      () => {
+        check_exp_at(
+          "quoted label at its width",
+          ~available=12,
+          ~expected="x.`my label`",
+          "x.`my label`",
+        );
+        List.iter(
+          ~f=check_exp_sweep,
+          ["x.`my label`", "x.abc", "(1, 2).abc", "x.界界", "[1].abc"],
+        );
+        /* A compound target is printed in parentheses, a projection
+           included. */
+        let e = (term: Exp.term): Exp.t => IdTagged.fresh(term);
+        let label = (l: string): Exp.t => e(Label(l));
+        List.iter(
+          ~f=check_exp_term_sweep,
+          [
+            e(Dot(parse("f@<Int>"), label("abc"))),
+            e(Dot(e(Tuple([parse("1"), parse("2")])), label("abc"))),
+            e(Dot(e(Dot(e(Var("x")), label("a"))), label("bcd"))),
+            e(Dot(e(Var("abcdef")), label("ghijkl"))),
+          ],
+        );
+      },
+    ),
+    /* 2254/F106 */
+    test_case(
+      "a shortened label is spaced off its dot as the printer does",
+      `Quick,
+      () => {
+        let projection = (label: string): Typ.t =>
+          t(ProdProjection(var("t"), t(Label(label))));
+        check_at(
+          "type at 5",
+          ~available=5,
+          ~expected="t.:a…",
+          projection(":abc"),
+        );
+        check_exp_at(
+          "expression at 5",
+          ~available=5,
+          ~expected="t.:a…",
+          "t.`:abc`",
+        );
+        List.iter(
+          ~f=label => check_sweep(projection(label)),
+          [":abc", "my label", ",abc", ";abc", ")abc", "]abc", "(abc", "界界界"],
+        );
+        List.iter(
+          ~f=check_exp_sweep,
+          ["t.`:abc`", "t.`my label`", "t.`,abc`", "t.`(abc`", "t.界界界"],
+        );
+      },
+    ),
+    /* 2254/F107 */
+    test_case(
+      "an operator loses its space after a projection ending in …",
+      `Quick,
+      () => {
+        let projection = () =>
+          t(ProdProjection(var("t"), t(Label("abcdef"))));
+        check_at(
+          "arrow at 9",
+          ~available=9,
+          ~expected="t.a…-> ?",
+          arrow(projection(), atom(Int)),
+        );
+        List.iter(
+          ~f=check_sweep,
+          [
+            arrow(projection(), atom(Int)),
+            t(ProdExtension(projection(), var("u"))),
+            arrow(arrow(projection(), atom(Int)), atom(Bool)),
+            arrow(
+              t(ProdProjection(var("t"), t(Label("my label")))),
+              atom(Int),
+            ),
+          ],
+        );
+      },
+    ),
+    /* 2254/F108 */
+    test_case(
+      "a signature multi-hole ending in … loses the space before }",
+      `Quick,
+      () => {
+        let multi = (things: list(Any.t)): Typ.t =>
+          t(Sig([IdTagged.fresh(MultiHole(things): Sig.term)]));
+        let abc = () => multi([Exp(IdTagged.fresh(Var("abc"): Exp.term))]);
+        check_full("multi-hole", ~expected="{ abc }", abc());
+        check_at("multi-hole at 6", ~available=6, ~expected="{ a…}", abc());
+        check_sweep(multi([(Typ(var("abcdef")): Any.t)]));
+        check_sweep(
+          multi([(Pat(IdTagged.fresh(Var("界界界"): Pat.term)): Any.t)]),
+        );
+      },
+    ),
+    /* 2254/F109 */
+    test_case(
+      "wide characters are charged their display columns",
+      `Quick,
+      () => {
+        check(Alcotest.int, "a wide glyph", 2, width("界"));
+        let tvar_sig = (name: string): Typ.t =>
+          t(
+            Sig([
+              IdTagged.fresh(SigType(tvar(name), atom(Int)): Sig.term),
+            ]),
+          );
+        List.iter(
+          ~f=check_sweep,
+          [
+            var("界界界"),
+            arrow(var("界界"), var("界界界")),
+            t(TupLabel(t(Label("界界")), atom(Int))),
+            prod([var("界"), var("界界")]),
+            t(Sum([variant("界界", None), variant("B", Some(var("界")))])),
+            tvar_sig("界界界"),
+            t(ProdProjection(var("界"), t(Label("界界")))),
+          ],
+        );
+        let e = (term: Exp.term): Exp.t => IdTagged.fresh(term);
+        List.iter(
+          ~f=check_exp_term_sweep,
+          [
+            e(Var("界界界")),
+            e(Atom(String("界界界"))),
+            e(ListLit([e(Var("界界")), e(Var("界"))])),
+          ],
+        );
+        check_exp_sweep("\"界界界界\"");
       },
     ),
   ];
