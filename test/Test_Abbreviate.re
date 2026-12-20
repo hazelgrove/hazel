@@ -766,6 +766,405 @@ let module_abbreviation_tests = [
   ),
 ];
 
+/* ===== Type width accounting tests ===== */
+
+/* Every type form is charged exactly the columns ExpToSegment prints for
+   it, so the width `abbreviate_typ` reports is the rendered width and the
+   rendering never outgrows its budget. */
+let typ_width_tests = {
+  let t = (term: Typ.term): Typ.t => Typ.fresh(term);
+  let atom = (c: Atom.cls): Typ.t => t(Atom(c));
+  let var = (s: string): Typ.t => t(Var(TyVar.of_written(s)));
+  let tvar = (s: string): TPat.t => TPat.fresh(Var(TyVar.of_written(s)));
+  let arrow = (t1, t2) => t(Arrow(t1, t2));
+  let prod = (ts: list(Typ.t)): Typ.t => t(Prod(ts));
+  let variant = (c: string, arg: option(Typ.t)) =>
+    ConstructorMap.Variant(c, ConstructorMap.empty_variant_ann, arg);
+  let sum2 = (): Typ.t =>
+    t(Sum([variant("A", None), variant("B", Some(atom(Int)))]));
+  let render = (ty: Typ.t): string =>
+    ExpToSegment.any_to_segment(~settings=abbrev_settings, Typ(ty))
+    |> seg_to_str;
+  let width = Util.Unicode.length;
+  let abbreviated = (~available: int, ty: Typ.t): (string, int) => {
+    let (ty', consumed) = Abbreviate.abbreviate_typ(~available, ty);
+    (render(ty'), consumed);
+  };
+  /* At every budget from 0 past the full width: the rendering fits (a
+     budget of 0 still shows one `?`), and, if `exact`, is as wide as the
+     width charged for it. Given what it is charged in full, it is the
+     full rendering. */
+  let check_sweep = (~exact: bool=true, ty: Typ.t): unit => {
+    let full = render(ty);
+    let full_cost = snd(abbreviated(~available=width(full) + 100, ty));
+    for (budget in 0 to full_cost + 3) {
+      let (rendered, consumed) = abbreviated(~available=budget, ty);
+      if (width(rendered) > max(budget, 1)) {
+        failf(
+          "%S at budget %d renders %S, %d columns",
+          full,
+          budget,
+          rendered,
+          width(rendered),
+        );
+      };
+      if (exact && width(rendered) != consumed) {
+        failf(
+          "%S at budget %d renders %S, %d columns, but is charged %d",
+          full,
+          budget,
+          rendered,
+          width(rendered),
+          consumed,
+        );
+      };
+      if (budget >= full_cost) {
+        check(Alcotest.string, "full rendering", full, rendered);
+      };
+    };
+  };
+  let check_full = (name: string, ~expected: string, ty: Typ.t): unit => {
+    let (rendered, consumed) =
+      abbreviated(~available=width(expected) + 10, ty);
+    check(Alcotest.string, name ++ " rendering", expected, rendered);
+    check(Alcotest.int, name ++ " width", width(expected), consumed);
+    check_sweep(ty);
+  };
+  let check_at =
+      (name: string, ~available: int, ~expected: string, ty: Typ.t): unit => {
+    let (rendered, consumed) = abbreviated(~available, ty);
+    check(Alcotest.string, name, expected, rendered);
+    check(Alcotest.int, name ++ " width", width(expected), consumed);
+  };
+  [
+    /* 2254/F87 */
+    test_case(
+      "SInt is charged its 4 columns",
+      `Quick,
+      () => {
+        check_full("SInt", ~expected="SInt", atom(SInt));
+        check_at("SInt at 3", ~available=3, ~expected="?", atom(SInt));
+        check_at("SInt at 4", ~available=4, ~expected="SInt", atom(SInt));
+      },
+    ),
+    test_case("every base type is charged its token's width", `Quick, () =>
+      List.iter(Atom.all_of_cls, ~f=c =>
+        check_full(
+          BaseAtom.atom_token(c),
+          ~expected=BaseAtom.atom_token(c),
+          atom(c),
+        )
+      )
+    ),
+    /* 2254/F88 */
+    test_case(
+      "unknown and deferred types are charged a column",
+      `Quick,
+      () => {
+        check_full("unknown", ~expected="?", t(Unknown(Internal)));
+        check_full("synswitch", ~expected="?", t(Unknown(SynSwitch)));
+        check_full("hole", ~expected="?", t(Unknown(Hole(EmptyHole))));
+        check_full("deferred", ~expected="_", t(ExplicitNonlabel));
+        check_full(
+          "in an arrow",
+          ~expected="? -> _",
+          arrow(t(Unknown(Internal)), t(ExplicitNonlabel)),
+        );
+        check_full(
+          "as type arguments",
+          ~expected="F(?, _)",
+          t(
+            TypParamAp(
+              var("F"),
+              t(TypTuple([t(Unknown(Internal)), t(ExplicitNonlabel)])),
+            ),
+          ),
+        );
+      },
+    ),
+    /* 2254/F89 */
+    test_case(
+      "arrows are charged the spaces around ->",
+      `Quick,
+      () => {
+        let int_bool = () => arrow(atom(Int), atom(Bool));
+        check_full("arrow", ~expected="Int -> Bool", int_bool());
+        check_at(
+          "arrow at 10",
+          ~available=10,
+          ~expected="Int -> ?",
+          int_bool(),
+        );
+        check_full(
+          "right-nested arrow",
+          ~expected="Int -> Int -> Bool",
+          arrow(atom(Int), int_bool()),
+        );
+        /* The parentheses the printer adds are charged too. */
+        check_full(
+          "left-nested arrow",
+          ~expected="(Int -> Bool) -> Bool",
+          arrow(int_bool(), atom(Bool)),
+        );
+      },
+    ),
+    /* 2254/F90 */
+    test_case(
+      "nested tuples are charged their separators",
+      `Quick,
+      () => {
+        let nested = () =>
+          prod([atom(Int), prod([atom(Bool), atom(String)])]);
+        check_full(
+          "pair",
+          ~expected="(Int, Bool)",
+          prod([atom(Int), atom(Bool)]),
+        );
+        check_full("nested", ~expected="(Int, (Bool, String))", nested());
+        check_full(
+          "deeply nested",
+          ~expected="(SInt, (SInt, (Bool, SInt)))",
+          prod([
+            atom(SInt),
+            prod([atom(SInt), prod([atom(Bool), atom(SInt)])]),
+          ]),
+        );
+        check_at(
+          "nested at 16",
+          ~available=16,
+          ~expected="(Int, (Bool, …))",
+          nested(),
+        );
+        /* A product whose first item cannot be shown is not a one-tuple. */
+        check_at("nested at 4", ~available=4, ~expected="?", nested());
+        check_full("unit", ~expected="()", prod([]));
+        check_full("one-tuple", ~expected="(_=Int)", prod([atom(Int)]));
+      },
+    ),
+    /* 2254/F91 */
+    test_case(
+      "the empty sum is charged as Void",
+      `Quick,
+      () => {
+        check_full("Void", ~expected="Void", t(Sum([])));
+        check_at("Void at 3", ~available=3, ~expected="?", t(Sum([])));
+        check_full(
+          "Void in an arrow",
+          ~expected="Int -> Void",
+          arrow(atom(Int), t(Sum([]))),
+        );
+      },
+    ),
+    test_case(
+      "sums are charged names, payloads and separators",
+      `Quick,
+      () => {
+        check_full("binary sum", ~expected="A + B(Int)", sum2());
+        check_full(
+          "single variant",
+          ~expected="+ A",
+          t(Sum([variant("A", None)])),
+        );
+        check_at("binary sum at 6", ~available=6, ~expected="A + …", sum2());
+        check_full(
+          "sum operand",
+          ~expected="(A + B(Int)) -> Int",
+          arrow(sum2(), atom(Int)),
+        );
+        /* ExpToSegment drops the space before a second `+`, which is
+           charged anyway: still never wider than the budget. */
+        check_sweep(
+          ~exact=false,
+          t(
+            Sum([
+              variant("Cons", Some(prod([atom(Int), var("list")]))),
+              variant("Nil", None),
+              variant("Some", Some(sum2())),
+            ]),
+          ),
+        );
+      },
+    ),
+    /* 2254/F92 */
+    test_case(
+      "quotation types are charged their names",
+      `Quick,
+      () => {
+        List.iter(DrvSort.all, ~f=s =>
+          check_full(
+            DrvSort.to_string(s),
+            ~expected=DrvSort.to_string(s),
+            t(DrvQuoteTy(s)),
+          )
+        );
+        check_at(
+          "ALFAExp at 6",
+          ~available=6,
+          ~expected="?",
+          t(DrvQuoteTy(Exp)),
+        );
+        check_full(
+          "quotation in an arrow",
+          ~expected="ALFATyp -> Void",
+          arrow(t(DrvQuoteTy(Typ)), t(Sum([]))),
+        );
+      },
+    ),
+    test_case("every type form renders as wide as it is charged", `Quick, () =>
+      List.iter(
+        ~f=((expected, ty)) => check_full(expected, ~expected, ty),
+        [
+          ("[Int]", t(List(atom(Int)))),
+          ("[[[String]]]", t(List(t(List(t(List(atom(String)))))))),
+          ("[(A + B(Int))]", t(List(sum2()))),
+          ("(Int)", t(Parens(atom(Int)))),
+          ("x=Int", t(TupLabel(t(Label("x")), atom(Int)))),
+          ("lbl=(A + B(Int))", t(TupLabel(t(Label("lbl")), sum2()))),
+          ("rec a -> a", t(Rec(tvar("a"), var("a")))),
+          ("poly a -> a", t(Poly(tvar("a"), var("a")))),
+          ("abs a -> a", t(TypAbs(tvar("a"), var("a")))),
+          (
+            "rec a -> (rec b -> a)",
+            t(Rec(tvar("a"), t(Rec(tvar("b"), var("a"))))),
+          ),
+          ("rec ? -> Int", t(Rec(TPat.fresh(EmptyHole), atom(Int)))),
+          (
+            "abs F(a, b) -> Int",
+            t(
+              TypAbs(
+                TPat.fresh(Param(tvar("F"), [tvar("a"), tvar("b")])),
+                atom(Int),
+              ),
+            ),
+          ),
+          (
+            "abs a, b -> Int",
+            t(
+              TypAbs(
+                TPat.fresh(Tuple([tvar("a"), tvar("b")])),
+                atom(Int),
+              ),
+            ),
+          ),
+          (
+            "F(Int, Bool)",
+            t(
+              TypParamAp(var("F"), t(TypTuple([atom(Int), atom(Bool)]))),
+            ),
+          ),
+          (
+            "Option((Int, Bool))",
+            t(TypParamAp(var("Option"), prod([atom(Int), atom(Bool)]))),
+          ),
+          (
+            "(Int -> Int)(Int)",
+            t(TypParamAp(arrow(atom(Int), atom(Int)), atom(Int))),
+          ),
+          ("t.x", t(ProdProjection(var("t"), t(Label("x"))))),
+          (
+            "(Int -> Bool).x",
+            t(
+              ProdProjection(
+                arrow(atom(Int), atom(Bool)),
+                t(Label("x")),
+              ),
+            ),
+          ),
+          ("t ... u", t(ProdExtension(var("t"), var("u")))),
+          (
+            "verylongname ... anotherlongname",
+            t(ProdExtension(var("verylongname"), var("anotherlongname"))),
+          ),
+          (
+            "verylongname -> anotherlongname",
+            arrow(var("verylongname"), var("anotherlongname")),
+          ),
+          (
+            "((A + B(Int)), Int -> Bool, (abs a -> a))",
+            prod([
+              sum2(),
+              arrow(atom(Int), atom(Bool)),
+              t(TypAbs(tvar("a"), var("a"))),
+            ]),
+          ),
+          ("{}", t(Sig([]))),
+          (
+            "proof_of x end",
+            t(ProofOf(IdTagged.fresh(Var("x"): Exp.term))),
+          ),
+        ],
+      )
+    ),
+    /* 2254/F93 */
+    test_case(
+      "expression type applications are charged their spacing",
+      `Quick,
+      () => {
+        let check_exp_sweep = (src: string): unit => {
+          let exp = parse(src);
+          let full = render_exp(exp);
+          for (budget in 0 to width(full) + 3) {
+            let (exp', consumed) =
+              Abbreviate.abbreviate_exp(~available=budget, exp);
+            let rendered = render_exp(exp');
+            if (width(rendered) > max(budget, 1)
+                || width(rendered) != consumed) {
+              failf(
+                "%S at budget %d renders %S, %d columns, charged %d",
+                full,
+                budget,
+                rendered,
+                width(rendered),
+                consumed,
+              );
+            };
+            if (budget >= width(full)) {
+              check(Alcotest.string, "full rendering", full, rendered);
+            };
+          };
+        };
+        check(
+          Alcotest.string,
+          "auto-formatted",
+          "f @< Int >",
+          full_render("f@<Int>"),
+        );
+        check(
+          Alcotest.int,
+          "charged its full width",
+          10,
+          snd(Abbreviate.abbreviate_exp(~available=10, parse("f@<Int>"))),
+        );
+        check(
+          Alcotest.string,
+          "at 9",
+          "f @< ? >",
+          abbreviate_and_render(~available=9, "f@<Int>"),
+        );
+        check(
+          Alcotest.string,
+          "at 7",
+          "…@<…>",
+          abbreviate_and_render(~available=7, "f@<Int>"),
+        );
+        List.iter(
+          ~f=check_exp_sweep,
+          [
+            "f@<Int>",
+            "f@<SInt>",
+            "f@<?>",
+            "f@<Int -> Bool>",
+            "f@<Int -> SInt -> Bool>",
+            "f@<(Int, Bool)>",
+            "foo@<Int>@<Bool>",
+            "longfunctionname@<Int>",
+          ],
+        );
+      },
+    ),
+  ];
+};
+
 let tests = (
   "Abbreviate",
   structural_tests
@@ -775,5 +1174,6 @@ let tests = (
   @ type_argument_tests
   @ count_annotation_tests
   @ unit_cost_atom_tests
-  @ module_abbreviation_tests,
+  @ module_abbreviation_tests
+  @ typ_width_tests,
 );
