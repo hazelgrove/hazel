@@ -297,7 +297,7 @@ let typ_mark_string: Mark.t => string =
       TypKind.to_string(expected),
       TypKind.to_string(actual),
     )
-  | TypParamApplyNonArrowKind(_) => "Only type functions take type arguments; to instantiate a poly value, write e@<T>"
+  | TypParamApplyNonArrowKind(_) => "Only type functions take type arguments"
   | TypParamApplyArityMismatch({expected, actual, _}) =>
     prn(
       "The type function expects %d type argument%s, got %d",

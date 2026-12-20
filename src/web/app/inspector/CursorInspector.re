@@ -645,10 +645,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
       code(TypKind.to_string(actual)),
     ]
   | TypParamApplyNonArrowKind(_) => [
-      text("Only type functions take type arguments; to instantiate a "),
-      code("poly"),
-      text(" value, write "),
-      code("e@<T>"),
+      text("Only type functions take type arguments"),
     ]
   | TypParamApplyArityMismatch({callee, expected, actual, _}) => [
       code(Typ.pretty_print(callee)),

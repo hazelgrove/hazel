@@ -603,13 +603,14 @@ let tests = (
         let non_arrow_text = render_typ(non_arrow_ap);
         check(
           bool,
-          "Int(Bool) suggests e@<T>: " ++ non_arrow_text,
+          "Int(Bool) explains only type functions take arguments: "
+          ++ non_arrow_text,
           true,
           String.is_substring(
             non_arrow_text,
             ~substring="Only type functions take type arguments",
           )
-          && String.is_substring(non_arrow_text, ~substring="e@<T>"),
+          && !String.is_substring(non_arrow_text, ~substring="e@<T>"),
         );
         /* Value-level TypAp arity mismatch reports TypFunApplyArityMismatch */
         let typap_arity_infos =

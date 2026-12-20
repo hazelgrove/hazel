@@ -244,7 +244,7 @@ let d : IntRes(String) = Done(3) in
 
 # 16. abs vs poly: abs a -> T is a type function, applied in types: F(Int). #
 # poly a -> T is the type of polymorphic values (typfun), instantiated #
-# in expressions: e@<Int>. They combine freely (see Polymorphism): #
+# in expressions: e@<Int> (see Polymorphism): #
 let swap : poly a -> Pair(a) -> Pair(a) =
   typfun a -> fun (x, y) -> (y, x) in
 test swap@<Int>(p) == (2, 1) end;
