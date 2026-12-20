@@ -40,10 +40,10 @@ module Js = {
   let box_of = (elem: Js.t(Dom_html.element)): box => {
     let container_rect = elem##getBoundingClientRect;
     {
-      top: container_rect##.top,
-      left: container_rect##.left,
-      height: Js.Optdef.get(container_rect##.height, _ => 0.0),
-      width: Js.Optdef.get(container_rect##.width, _ => 0.0),
+      top: Js.to_float(container_rect##.top),
+      left: Js.to_float(container_rect##.left),
+      height: Js.to_float(container_rect##.height),
+      width: Js.to_float(container_rect##.width),
     };
   };
 
@@ -69,7 +69,8 @@ module Js = {
     |> Array.of_list
     |> Js.array;
 
-  let options_unsafe = ({duration, easing}: options): Js.t(Js.js_array('a)) =>
+  let options_unsafe =
+      ({ duration, easing }: options): Js.t(Js.js_array('a)) =>
     [
       ("duration", Js.Unsafe.inject(duration)),
       ("easing", Js.Unsafe.inject(Js.string(easing))),
@@ -92,7 +93,7 @@ module Js = {
       |],
     );
 
-  let animate = ({options, keyframes}, elem: Js.t(Dom_html.element)) =>
+  let animate = ({ options, keyframes }, elem: Js.t(Dom_html.element)) =>
     if (!List.is_empty(keyframes)) {
       switch (animate_unsafe(keyframes, options, elem)) {
       | exception exn => print_endline("Animation: " ++ Exn.to_string(exn))
@@ -134,7 +135,7 @@ type transition_internal = {
  * when the animation is executed (`go`) */
 let tracked_elems: ref(list(transition_internal)) = ref([]);
 
-let animate_elem = (({box, animate, _}, elem, new_box)): unit =>
+let animate_elem = (({ box, animate, _ }, elem, new_box)): unit =>
   switch (box, new_box) {
   | (Some(init), Some(final)) =>
     Js.animate(animate(Existing(init, final)), elem)
@@ -190,7 +191,7 @@ let request = (transitions: list(transition)): unit => {
   tracked_elems :=
     List.map(
       ~f=
-        ({id, animate}: transition) =>
+        ({ id, animate }: transition) =>
           {
             id,
             box: Option.map(~f=box_of, JsUtil.get_elem_by_id_opt(id)),

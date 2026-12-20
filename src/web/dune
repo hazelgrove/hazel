@@ -32,6 +32,7 @@
  (js_of_ocaml)
  (preprocess
   (pps
+   ppx_fuse_fun
    js_of_ocaml-ppx
    ppx_yojson_conv
    ppx_sexp_conv
@@ -42,6 +43,12 @@
  (name web)
  (flags
   (:standard -open Core))
+ ; Warning 58 (no-cmx-file): ezjs_idb is built in byte mode only (it is only
+ ; ever used through js_of_ocaml), so it installs no .cmx files and ocamlopt
+ ; warns on every module that uses it (HazelDB). Harmless; scoped here
+ ; rather than to the whole workspace.
+ (ocamlopt_flags
+  (:standard -w -58))
  (instrumentation
   (backend bisect_ppx))
  (modules
@@ -57,7 +64,8 @@
   ezjs_idb
   workerServer
   bonsai
-  bonsai.web
+  bonsai_web
+  bonsai_web.proc
   virtual_dom.input_widgets
   util
   ppx_yojson_conv.expander
@@ -69,6 +77,7 @@
  (js_of_ocaml)
  (preprocess
   (pps
+   ppx_fuse_fun
    js_of_ocaml-ppx
    ppx_let
    ppx_sexp_conv
@@ -92,6 +101,7 @@
  (modes js)
  (preprocess
   (pps
+   ppx_fuse_fun
    ppx_yojson_conv
    js_of_ocaml-ppx
    ppx_let
@@ -109,7 +119,7 @@
  (libraries core workerServer)
  (modes js)
  (preprocess
-  (pps js_of_ocaml-ppx)))
+  (pps ppx_fuse_fun js_of_ocaml-ppx)))
 
 ; Example-module exporter (dev tool, not shipped): regenerates the example
 ; exercise modules' persistent literals. Run under node; see the header of
@@ -124,6 +134,7 @@
  (modes js)
  (preprocess
   (pps
+   ppx_fuse_fun
    ppx_yojson_conv
    js_of_ocaml-ppx
    ppx_let

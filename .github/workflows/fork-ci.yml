@@ -9,8 +9,9 @@
 # reading: this workflow is the fork path and it did not apply.
 #
 # Draft fork PRs run only `Fast checks`; marking a PR `ready_for_review` runs
-# both `Static checks` and `Fast checks`. `Full tests` runs only in the merge
-# queue and on `dev` (via ci.yml).
+# both `Static checks` and `Fast checks`. `Full tests` runs automatically only
+# in the merge queue and on `dev` (via ci.yml), or on demand via
+# pre-land-full-tests.yml.
 name: Fork CI
 
 on:
