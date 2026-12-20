@@ -116,7 +116,7 @@ module Utils = {
       (~start_point: Info.t, ~info_map: Id.Map.t(Info.t)): option(Info.t) => {
     let initial_nominee =
       switch (start_point) {
-      | InfoExp({user_term: term, _}) =>
+      | InfoExp({ user_term: term, _ }) =>
         switch (Exp.term_of(term)) {
         | Let(_) => Some(start_point) // if it is a let binding, then this term is a nominee
         | TyAlias(_) => Some(start_point) // if it is a type binding, then this term is a nominee
@@ -137,7 +137,7 @@ module Utils = {
         let candidate = Id.Map.find_exn(info_map, candidate);
         let nominee =
           switch (candidate) {
-          | InfoExp({user_term: term, _}) =>
+          | InfoExp({ user_term: term, _ }) =>
             switch (Exp.term_of(term)) {
             | Let(pat, def, body) =>
               let pat_id = Pat.rep_id(pat);
@@ -202,15 +202,9 @@ module Utils = {
 
   let get_oldest_ancestor =
       (info: Info.t, info_map: Id.Map.t(Info.t)): Info.t => {
-    switch (
-      {
-        let* id = ListUtil.hd_opt(List.rev(Info.ancestors_of(info)));
-        Id.Map.find(info_map, id);
-      }
-    ) {
-    | Some(info) => info
-    | None => info
-    };
+    List.last(Info.ancestors_of(info))
+    |> Option.bind(~f=Id.Map.find(info_map))
+    |> Option.value(~default=info);
   };
 };
 
@@ -272,7 +266,7 @@ module Namer = {
 
   let mk_name = (info: Info.t): string => {
     switch (info) {
-    | InfoExp({user_term: term, _}) =>
+    | InfoExp({ user_term: term, _ }) =>
       switch (Exp.term_of(term)) {
       | Let(pat, _, _) => mk_name_from_pat(pat)
       | TyAlias(tpat, _, _) => mk_name_from_tpat(tpat)
@@ -293,7 +287,7 @@ module MoveOffWhitespaceHelper = {
   let is_on_whitespace = (z: Zipper.t): bool => {
     // Use for_index which only ignores secondary pieces, not grout pieces
     switch (Indicated.for_index(z)) {
-    | Some({piece, _}) =>
+    | Some({ piece, _ }) =>
       Piece.is_secondary(piece)
       || Piece.is_grout(piece)
       || Piece.is_convex(piece)
@@ -323,10 +317,10 @@ module MoveOffWhitespaceHelper = {
   };
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type node = HighLevelNodeMapModel.node;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = HighLevelNodeMapModel.t;
 
 let id_of = (node: node) => {
@@ -361,12 +355,8 @@ let parent_id_of = (node: node): option(Id.t) => {
   );
 };
 
-let parent_of = (node_map: t, node: node): option(node) => {
-  switch (parent_id_of(node)) {
-  | Some(p_id) => Some(find(node_map, p_id))
-  | None => None
-  };
-};
+let parent_of = (node_map: t, node: node): option(node) =>
+  Option.map(parent_id_of(node), ~f=find(node_map));
 
 let children_of = (node_map: t, node: node): list(node) => {
   List.map(~f=(id: Id.t) => find(node_map, id), node.children);
@@ -383,8 +373,7 @@ let descendants_of = (node_map: t, node: node): list(list(Id.t)) => {
       let next_level =
         current_level
         |> List.map(~f=(id: Id.t) => find(node_map, id))
-        |> List.map(~f=(node: node) => node.children)
-        |> List.concat;
+        |> List.concat_map(~f=(node: node) => node.children);
 
       // Add current level to accumulator and recurse
       build_levels(next_level, [current_level, ...acc]);
@@ -480,7 +469,7 @@ let rec build_children =
     Utils.typ_to_info(term, info_map);
 
   switch (candidate) {
-  | InfoExp({user_term: term, _}) =>
+  | InfoExp({ user_term: term, _ }) =>
     switch (Exp.term_of(term)) {
     | Let(_, def, body) =>
       // Add this node to the node map
@@ -549,11 +538,8 @@ let rec build_children =
 };
 
 let sibling_idx_of = (path: list(Id.t), self: Id.t): int => {
-  path
-  |> List.mapi(~f=(i, id) => (i, id))
-  |> List.find(~f=((_, id)) => id == self)
-  |> Option.map(~f=fst)
-  |> Option.value(~default=-1);
+  List.findi(path, ~f=(_, id) => id == self)
+  |> Option.value_map(~default=-1, ~f=fst);
 };
 
 let build_siblings_and_trim = (node_map: t): t => {
@@ -695,7 +681,7 @@ let binding_id_to_syntax_projector_target_id =
   | None => None
   | Some(node) =>
     switch (node.info) {
-    | InfoExp({user_term: term, _}) =>
+    | InfoExp({ user_term: term, _ }) =>
       switch (Exp.term_of(term)) {
       | Let(_, def, _) => Some(Exp.rep_id(def))
       | TyAlias(_, typ, _) => Some(Typ.rep_id(typ))
@@ -722,13 +708,12 @@ let closest_valid_path_to_ill_path = (node_map: t, path: string): string => {
   let path_names = split_path(path);
 
   let path_str = path;
-  let want_last = ListUtil.last_opt(path_names) |> Option.value(~default="");
+  let want_last = List.last(path_names) |> Option.value(~default="");
 
   /* suffix_dist, list_dist, char_dist, neg_depth (deeper wins on tie). */
   let distance_for_node = (node: node): (int, int, int, int) => {
     let candidate_names = id_path_to_name_path(node.path, node_map);
-    let cand_last =
-      ListUtil.last_opt(candidate_names) |> Option.value(~default="");
+    let cand_last = List.last(candidate_names) |> Option.value(~default="");
     let suffix_dist = StringUtil.levenshtein_distance(want_last, cand_last);
     let list_dist =
       StringUtil.levenshtein_list_distance(path_names, candidate_names);
@@ -818,7 +803,7 @@ let unique_suffix_match = (node_map: t, path: string): option(string) =>
       |> List.filter_map(~f=((_, node: node)) => {
            let names =
              List.map(~f=(id: Id.t) => id_to_name(node_map, id), node.path);
-           switch (ListUtil.last_opt(names)) {
+           switch (List.last(names)) {
            | Some(last) when String.equal(last, path) =>
              Some(String.concat(~sep="/", names))
            | _ => None
