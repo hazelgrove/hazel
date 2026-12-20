@@ -83,8 +83,7 @@ module Model = {
       highlight: NoHighlight,
     },
     sidebar: {
-      panel: LanguageDocumentation,
-      show: false,
+      by_mode: SidebarModel.Settings.init_by_mode,
       problems: {
         collapsed: [],
         collapsed_editors: [],
@@ -183,8 +182,15 @@ module Update = {
     | SetShortcutOverrides(list((string, option(string))))
     | SimpleIndication;
 
+  /* `mode` is the current editor mode, whose sidebar ToggleShow and
+     SwitchPanel act on. */
   let update =
-      (~tutorial_reference_available: bool, ~action, ~settings: Model.t)
+      (
+        ~mode: EditorMode.t,
+        ~tutorial_reference_available: bool,
+        ~action,
+        ~settings: Model.t,
+      )
       : Updated.t(Model.t) => {
     (
       switch (action) {
@@ -334,44 +340,54 @@ module Update = {
             evaluation,
           },
         };
-      | Sidebar(ToggleShow) => {
+      | Sidebar(ToggleShow) =>
+        let current = SidebarModel.Settings.current(~mode, settings.sidebar);
+        let toggled: SidebarModel.Settings.panel_state =
+          switch (current.panel) {
+          /* When TaskReference has no reference panel to display, the
+             sidebar is visually closed regardless of `show`; toggling
+             opens LanguageDocumentation instead of silently flipping an
+             invisible panel. */
+          | TaskReference when !tutorial_reference_available => {
+              panel: LanguageDocumentation,
+              show: true,
+            }
+          | TaskReference
+          | LanguageDocumentation
+          | HelpfulAssistant
+          | Probes
+          | LogControl
+          | Problems
+          | DebugInfo
+          | Settings => {
+              ...current,
+              show: !current.show,
+            }
+          };
+        {
           ...settings,
           sidebar:
-            switch (settings.sidebar.panel) {
-            /* When TaskReference has no reference panel to display, the
-               sidebar is visually closed regardless of `show`; toggling
-               opens LanguageDocumentation instead of silently flipping an
-               invisible panel. */
-            | TaskReference when !tutorial_reference_available => {
-                ...settings.sidebar,
-                panel: LanguageDocumentation,
-                show: true,
-              }
-            | TaskReference
-            | LanguageDocumentation
-            | HelpfulAssistant
-            | Probes
-            | LogControl
-            | Problems
-            | DebugInfo
-            | Settings => {
-                ...settings.sidebar,
-                show: !settings.sidebar.show,
-              }
-            },
-        }
-      | Sidebar(SwitchPanel(windowToSwitchTo)) => {
+            SidebarModel.Settings.set_current(
+              ~mode,
+              toggled,
+              settings.sidebar,
+            ),
+        };
+      | Sidebar(SwitchPanel(panel)) =>
+        let current = SidebarModel.Settings.current(~mode, settings.sidebar);
+        {
           ...settings,
-          sidebar: {
-            ...settings.sidebar,
-            show:
-              !settings.sidebar.show
-                ? true
-                : Poly.equal(settings.sidebar.panel, windowToSwitchTo)
-                    ? false : true,
-            panel: windowToSwitchTo,
-          },
-        }
+          sidebar:
+            SidebarModel.Settings.set_current(
+              ~mode,
+              {
+                panel,
+                /* Clicking the open panel's tab closes the sidebar */
+                show: !current.show || !Poly.equal(current.panel, panel),
+              },
+              settings.sidebar,
+            ),
+        };
       | Sidebar(Problems(ToggleCollapsed(label, cat))) => {
           ...settings,
           sidebar: {

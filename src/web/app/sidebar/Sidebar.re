@@ -28,6 +28,7 @@ let tab_of =
       ~icon: Node.t,
       ~tooltip: string,
       ~globals: Globals.t,
+      ~state: SidebarModel.Settings.panel_state,
     )
     : Node.t =>
   div(
@@ -37,64 +38,75 @@ let tab_of =
         icon,
         ~tooltip,
         switch_to(~globals, panel),
-        globals.settings.sidebar.panel == panel
-        && globals.settings.sidebar.show,
+        state.panel == panel && state.show,
       ),
     ],
   );
 
-let explain_this_tab = (~globals: Globals.t): Node.t =>
+let explain_this_tab =
+    (~globals: Globals.t, ~state: SidebarModel.Settings.panel_state): Node.t =>
   tab_of(
     ~panel=LanguageDocumentation,
     ~cls=["explain-this-button"],
     ~icon=Icons.explain_this,
     ~tooltip="Switch to Language Documentation",
     ~globals,
+    ~state,
   );
 
-let assistant_tab = (~globals: Globals.t): Node.t =>
+let assistant_tab =
+    (~globals: Globals.t, ~state: SidebarModel.Settings.panel_state): Node.t =>
   tab_of(
     ~panel=HelpfulAssistant,
     ~cls=["assistant-button"],
     ~icon=Icons.hazelnut_agent,
     ~tooltip="Open Hazel Coding Agent",
     ~globals,
+    ~state,
   );
 
-let probes_tab = (~globals: Globals.t): Node.t =>
+let probes_tab =
+    (~globals: Globals.t, ~state: SidebarModel.Settings.panel_state): Node.t =>
   tab_of(
     ~panel=Probes,
     ~cls=["probes-button"],
     ~icon=Icons.microscope2,
     ~tooltip="Switch to Probes Panel",
     ~globals,
+    ~state,
   );
 
-let log_control_tab = (~globals: Globals.t): Node.t =>
+let log_control_tab =
+    (~globals: Globals.t, ~state: SidebarModel.Settings.panel_state): Node.t =>
   tab_of(
     ~panel=LogControl,
     ~cls=["log-control-button"],
     ~icon=Icons.gear,
     ~tooltip="Switch to Log Control Panel",
     ~globals,
+    ~state,
   );
 
-let settings_tab = (~globals: Globals.t): Node.t =>
+let settings_tab =
+    (~globals: Globals.t, ~state: SidebarModel.Settings.panel_state): Node.t =>
   tab_of(
     ~panel=Settings,
     ~cls=["settings-button"],
     ~icon=Icons.gear,
     ~tooltip="Switch to Settings",
     ~globals,
+    ~state,
   );
 
-let debug_info_tab = (~globals: Globals.t): Node.t =>
+let debug_info_tab =
+    (~globals: Globals.t, ~state: SidebarModel.Settings.panel_state): Node.t =>
   tab_of(
     ~panel=DebugInfo,
     ~cls=["debug-info-button"],
     ~icon=Icons.info,
     ~tooltip="Switch to Debug Info Panel",
     ~globals,
+    ~state,
   );
 
 /* Not a panel: a click saves the session's coverage. Only coverage builds
@@ -171,6 +183,7 @@ let problems_tab_icon =
 let problems_tab =
     (
       ~globals: Globals.t,
+      ~state: SidebarModel.Settings.panel_state,
       ~counts: list((SidebarModel.Settings.problem_category, int)),
     )
     : Node.t =>
@@ -180,20 +193,24 @@ let problems_tab =
     ~icon=problems_tab_icon(counts),
     ~tooltip="Switch to Problems Panel",
     ~globals,
+    ~state,
   );
 
-let task_reference_tab = (~globals: Globals.t): Node.t =>
+let task_reference_tab =
+    (~globals: Globals.t, ~state: SidebarModel.Settings.panel_state): Node.t =>
   tab_of(
     ~panel=TaskReference,
     ~cls=["task-reference-button"],
     ~icon=Icons.info,
     ~tooltip="Switch to Task Reference",
     ~globals,
+    ~state,
   );
 
 let persistent_view =
     (
       ~globals: Globals.t,
+      ~state: SidebarModel.Settings.panel_state,
       ~counts: list((SidebarModel.Settings.problem_category, int)),
       ~tutorial_reference: option(TutorialReferencePanel.context),
     ) =>
@@ -204,20 +221,22 @@ let persistent_view =
         ~attrs=[clss(["tabs"])],
         (
           Option.is_some(tutorial_reference)
-            ? [task_reference_tab(~globals)] : []
+            ? [task_reference_tab(~globals, ~state)] : []
         )
         @ [
-          explain_this_tab(~globals),
-          assistant_tab(~globals),
-          probes_tab(~globals),
-          problems_tab(~globals, ~counts),
-          settings_tab(~globals),
+          explain_this_tab(~globals, ~state),
+          assistant_tab(~globals, ~state),
+          probes_tab(~globals, ~state),
+          problems_tab(~globals, ~state, ~counts),
+          settings_tab(~globals, ~state),
         ]
         @ (
-          globals.settings.show_log_panel ? [log_control_tab(~globals)] : []
+          globals.settings.show_log_panel
+            ? [log_control_tab(~globals, ~state)] : []
         )
         @ (
-          globals.settings.show_debug_panel ? [debug_info_tab(~globals)] : []
+          globals.settings.show_debug_panel
+            ? [debug_info_tab(~globals, ~state)] : []
         )
         @ Option.to_list(coverage_tab),
       ),
@@ -326,14 +345,14 @@ type resolved_panel =
 
 let resolve_panel =
     (
-      ~sidebar: SidebarModel.Settings.t,
+      ~state: SidebarModel.Settings.panel_state,
       ~tutorial_reference: option(TutorialReferencePanel.context),
     )
     : option(resolved_panel) =>
-  if (!sidebar.show) {
+  if (!state.show) {
     None;
   } else {
-    switch (sidebar.panel) {
+    switch (state.panel) {
     | TaskReference =>
       switch (tutorial_reference) {
       | Some(context) => Some(TaskReference(context))
@@ -350,17 +369,20 @@ let resolve_panel =
   };
 
 /* The panel to render, or None when the sidebar is closed or the selected
-   panel is TaskReference with no tutorial reference available (e.g. a lesson
-   without a reference panel, or settings persisted before leaving Tutorial
-   closed TaskReference). Never falls back to LanguageDocumentation. */
+   panel is TaskReference with no tutorial reference available (a lesson
+   without a reference panel). Never falls back to LanguageDocumentation. */
 let active_panel =
     (
+      ~mode: EditorMode.t,
       ~sidebar: SidebarModel.Settings.t,
       ~tutorial_reference: option(TutorialReferencePanel.context),
     )
     : option(SidebarModel.Settings.panel) =>
   Option.map(
-    resolve_panel(~sidebar, ~tutorial_reference),
+    resolve_panel(
+      ~state=SidebarModel.Settings.current(~mode, sidebar),
+      ~tutorial_reference,
+    ),
     ~f=
       fun
       | TaskReference(_) => SidebarModel.Settings.TaskReference
@@ -417,10 +439,13 @@ let view =
      doesn't show up as "in a derivation" via the stale model.pos. */
   let derivation_info =
     Editors.Selection.get_derivation_info(~selection, editors);
+  let state =
+    SidebarModel.Settings.current(
+      ~mode=Editors.Model.mode_of(editors),
+      globals.settings.sidebar,
+    );
   let sub =
-    switch (
-      resolve_panel(~sidebar=globals.settings.sidebar, ~tutorial_reference)
-    ) {
+    switch (resolve_panel(~state, ~tutorial_reference)) {
     | Some(panel) =>
       div(
         ~attrs=[Attr.id("side-bar"), Attr.tabindex(1)],
@@ -476,6 +501,6 @@ let view =
     };
   div(
     ~attrs=[Attr.id("sidebars")],
-    [sub, persistent_view(~globals, ~counts, ~tutorial_reference)],
+    [sub, persistent_view(~globals, ~state, ~counts, ~tutorial_reference)],
   );
 };

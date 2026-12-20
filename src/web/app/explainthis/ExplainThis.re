@@ -727,25 +727,33 @@ let color_map_deduction = (~globals: Globals.t, d: decision_deduction) =>
    so. `harvest` is passed as a thunk so nothing is computed when highlighting is
    off or the sidebar is collapsed. */
 let narrow_color_map =
-    (~globals: Globals.t, harvest: unit => ColorSteps.colorMap) =>
+    (
+      ~globals: Globals.t,
+      ~mode: EditorMode.t,
+      harvest: unit => ColorSteps.colorMap,
+    ) => {
+  let sidebar_shown =
+    SidebarModel.Settings.current(~mode, globals.settings.sidebar).show;
   switch (globals.settings.explainThis.highlight) {
-  | All when globals.settings.sidebar.show => Some(harvest())
-  | One(id) when globals.settings.sidebar.show =>
+  | All when sidebar_shown => Some(harvest())
+  | One(id) when sidebar_shown =>
     Some(Id.Map.filter((id', _) => id == id', harvest()))
   | _ => None
   };
+};
 
-/* Keys on `sidebar.show` via `narrow_color_map`, the same setting `get_color_map`
-   uses, so collapsing the sidebar stops highlighting for derivation terms and
+/* Keys on the current mode's sidebar `show` via `narrow_color_map`, the same
+   setting `get_color_map` uses, so collapsing the sidebar stops highlighting for derivation terms and
    ordinary ones alike. Not `explainThis.show`: nothing toggles it and it defaults
    to true, so keying on it would leave derivation highlighting on. */
 let get_color_map_deduction =
     (
       ~globals: Globals.t,
+      ~mode: EditorMode.t,
       ~explainThisModel: ExplainThisModel.t,
       info_deduction: info_deduction,
     ) =>
-  narrow_color_map(~globals, () =>
+  narrow_color_map(~globals, ~mode, () =>
     fst(
       color_map_deduction(
         ~globals,
@@ -1784,8 +1792,13 @@ let section = (~section_clss: string, ~title: string, contents: list(Node.t)) =>
   );
 
 let get_color_map =
-    (~globals: Globals.t, ~explainThisModel: ExplainThisModel.t, info) =>
-  narrow_color_map(~globals, () =>
+    (
+      ~globals: Globals.t,
+      ~mode: EditorMode.t,
+      ~explainThisModel: ExplainThisModel.t,
+      info,
+    ) =>
+  narrow_color_map(~globals, ~mode, () =>
     fst(color_map_of(~globals, decide(~docs=explainThisModel, info)))
   );
 

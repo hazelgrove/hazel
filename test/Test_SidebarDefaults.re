@@ -7,521 +7,67 @@ let panel_testable =
     SidebarModel.Settings.equal_panel,
   );
 
-let default_settings_closed = () => {
-  check(
-    bool,
-    "Settings.Model.init starts with sidebar closed",
-    false,
-    Settings.Model.init.sidebar.show,
+let state_testable =
+  testable(
+    Fmt.of_to_string(SidebarModel.Settings.show_panel_state),
+    SidebarModel.Settings.equal_panel_state,
   );
-  check(
-    panel_testable,
-    "Settings.Model.init defaults panel to LanguageDocumentation",
-    LanguageDocumentation,
-    Settings.Model.init.sidebar.panel,
-  );
+
+let mode_testable =
+  testable(Fmt.of_to_string(EditorMode.show), EditorMode.equal);
+
+let state =
+    (panel: SidebarModel.Settings.panel, show: bool)
+    : SidebarModel.Settings.panel_state => {
+  panel,
+  show,
 };
 
-let first_visit_by_mode = () => {
-  let tutorial = Page.Model.default_settings_for_mode(Tutorial);
-  check(bool, "Tutorial opens sidebar", true, tutorial.sidebar.show);
-  check(
-    panel_testable,
-    "Tutorial opens TaskReference",
-    TaskReference,
-    tutorial.sidebar.panel,
-  );
-  let non_tutorial_modes: list((string, Editors.Model.mode)) = [
-    ("Scratch", Scratch),
-    ("Documentation", Documentation),
-    ("Exercises", Exercises),
-    ("Config", Config),
-  ];
-  List.iter(
-    non_tutorial_modes,
-    ~f=((name, mode)) => {
-      let settings = Page.Model.default_settings_for_mode(mode);
-      check(
-        bool,
-        name ++ " starts with no sidebar open",
-        false,
-        settings.sidebar.show,
-      );
-    },
-  );
+let task_reference_open = state(TaskReference, true);
+let closed = state(LanguageDocumentation, false);
+
+let default_for = (mode: EditorMode.t) =>
+  switch (mode) {
+  | Tutorial => task_reference_open
+  | Scratch
+  | Documentation
+  | Exercises
+  | Config => closed
+  };
+
+let state_in = (mode: EditorMode.t, settings: Settings.Model.t) =>
+  SidebarModel.Settings.current(~mode, settings.sidebar);
+
+let with_state =
+    (
+      mode: EditorMode.t,
+      s: SidebarModel.Settings.panel_state,
+      settings: Settings.Model.t,
+    )
+    : Settings.Model.t => {
+  ...settings,
+  sidebar: SidebarModel.Settings.set_current(~mode, s, settings.sidebar),
 };
 
-let saved_settings_respected = () => {
-  let tutorial_closed = {
-    ...Settings.Model.init,
-    sidebar: {
-      ...Settings.Model.init.sidebar,
-      panel: TaskReference,
-      show: false,
-    },
-  };
-  let resolved_tutorial =
-    Page.Model.resolve_initial_settings(
-      ~saved=Some(tutorial_closed),
-      ~mode=Tutorial,
-    );
-  check(
-    bool,
-    "saved closed sidebar stays closed in Tutorial",
-    false,
-    resolved_tutorial.sidebar.show,
-  );
-
-  let scratch_probes = {
-    ...Settings.Model.init,
-    sidebar: {
-      ...Settings.Model.init.sidebar,
-      panel: Probes,
-      show: true,
-    },
-  };
-  let resolved_scratch =
-    Page.Model.resolve_initial_settings(
-      ~saved=Some(scratch_probes),
-      ~mode=Scratch,
-    );
-  check(
-    bool,
-    "saved open sidebar stays open in Scratch",
-    true,
-    resolved_scratch.sidebar.show,
-  );
-  check(
-    panel_testable,
-    "saved panel stays Probes in Scratch",
-    Probes,
-    resolved_scratch.sidebar.panel,
-  );
-
-  let fresh_tutorial =
-    Page.Model.resolve_initial_settings(~saved=None, ~mode=Tutorial);
-  check(
-    bool,
-    "fresh visit to Tutorial opens sidebar",
-    true,
-    fresh_tutorial.sidebar.show,
-  );
-  check(
-    panel_testable,
-    "fresh visit to Tutorial opens TaskReference",
-    TaskReference,
-    fresh_tutorial.sidebar.panel,
-  );
-
-  let fresh_scratch =
-    Page.Model.resolve_initial_settings(~saved=None, ~mode=Scratch);
-  check(
-    bool,
-    "fresh visit to Scratch starts with no sidebar",
-    false,
-    fresh_scratch.sidebar.show,
-  );
-
-  /* Saved TaskReference from Tutorial must be normalized outside Tutorial
-     (e.g. share links forcing Scratch, or importing a Tutorial export). */
-  let tutorial_open = {
-    ...Settings.Model.init,
-    sidebar: {
-      ...Settings.Model.init.sidebar,
-      panel: TaskReference,
-      show: true,
-    },
-  };
-  let non_tutorial_modes: list((string, Editors.Model.mode)) = [
-    ("Scratch", Scratch),
-    ("Documentation", Documentation),
-    ("Exercises", Exercises),
-    ("Config", Config),
-  ];
-  List.iter(
-    non_tutorial_modes,
-    ~f=((name, mode)) => {
-      let resolved_open =
-        Page.Model.resolve_initial_settings(
-          ~saved=Some(tutorial_open),
-          ~mode,
-        );
+/* Every mode's state, so a check can show that one action or mode switch
+   touched exactly the entries it should. */
+let check_all_modes =
+    (msg: string, expected: EditorMode.t => SidebarModel.Settings.panel_state)
+    : (Settings.Model.t => unit) =>
+  settings =>
+    List.iter(EditorMode.all, ~f=mode =>
       check(
-        bool,
-        "saved open TaskReference closes in " ++ name,
-        false,
-        resolved_open.sidebar.show,
-      );
-      check(
-        panel_testable,
-        "saved open TaskReference resets panel in " ++ name,
-        LanguageDocumentation,
-        resolved_open.sidebar.panel,
-      );
-      let resolved_closed =
-        Page.Model.resolve_initial_settings(
-          ~saved=Some(tutorial_closed),
-          ~mode,
-        );
-      check(
-        bool,
-        "saved closed TaskReference stays closed in " ++ name,
-        false,
-        resolved_closed.sidebar.show,
-      );
-      check(
-        panel_testable,
-        "saved closed TaskReference resets panel in " ++ name,
-        LanguageDocumentation,
-        resolved_closed.sidebar.panel,
-      );
-    },
-  );
-};
-
-let store_load_opt_roundtrip = () => {
-  HazelDB.kv_clear();
-  Exn.protect(
-    ~f=
-      () => {
-        check(
-          bool,
-          "empty store has no saved settings",
-          true,
-          Option.is_none(Settings.Store.load_opt()),
-        );
-        let custom = {
-          ...Settings.Model.init,
-          sidebar: {
-            ...Settings.Model.init.sidebar,
-            panel: Problems,
-            show: true,
-          },
-        };
-        Settings.Store.save(custom);
-        switch (Settings.Store.load_opt()) {
-        | None => fail("expected saved settings to load")
-        | Some(loaded) =>
-          check(bool, "loaded show", true, loaded.sidebar.show);
-          check(
-            panel_testable,
-            "loaded panel",
-            Problems,
-            loaded.sidebar.panel,
-          );
-        };
-        /* Corrupt or unparseable sexp data returns None rather than throwing */
-        HazelDB.kv_save(
-          Store.key_to_string(Store.Settings),
-          "((not valid sexp",
-        );
-        check(
-          bool,
-          "unparseable sexp returns None",
-          true,
-          Option.is_none(Settings.Store.load_opt()),
-        );
-        HazelDB.kv_save(
-          Store.key_to_string(Store.Settings),
-          "(unknown_field 123)",
-        );
-        check(
-          bool,
-          "invalid settings sexp returns None",
-          true,
-          Option.is_none(Settings.Store.load_opt()),
-        );
-      },
-    ~finally=() => HazelDB.kv_clear(),
-  );
-};
-
-let mode_transitions = () => {
-  let task_ref_open = {
-    ...Settings.Model.init.sidebar,
-    panel: TaskReference,
-    show: true,
-  };
-  let non_tutorial_modes: list((string, Editors.Model.mode)) = [
-    ("Scratch", Scratch),
-    ("Documentation", Documentation),
-    ("Exercises", Exercises),
-    ("Config", Config),
-  ];
-  List.iter(
-    non_tutorial_modes,
-    ~f=((name, to_mode)) => {
-      let after =
-        Page.Update.sidebar_on_mode_change(
-          ~from_mode=Tutorial,
-          ~to_mode,
-          task_ref_open,
-        );
-      check(
-        bool,
-        "leaving Tutorial to " ++ name ++ " closes TaskReference",
-        false,
-        after.show,
-      );
-      check(
-        panel_testable,
-        "leaving Tutorial to " ++ name ++ " resets panel off TaskReference",
-        LanguageDocumentation,
-        after.panel,
-      );
-      let task_ref_closed = {
-        ...task_ref_open,
-        show: false,
-      };
-      let after_closed =
-        Page.Update.sidebar_on_mode_change(
-          ~from_mode=Tutorial,
-          ~to_mode,
-          task_ref_closed,
-        );
-      check(
-        bool,
-        "leaving Tutorial to "
-        ++ name
-        ++ " with closed TaskReference stays closed",
-        false,
-        after_closed.show,
-      );
-      check(
-        panel_testable,
-        "leaving Tutorial to "
-        ++ name
-        ++ " with closed TaskReference still resets panel",
-        LanguageDocumentation,
-        after_closed.panel,
-      );
-    },
-  );
-
-  let probes_open = {
-    ...Settings.Model.init.sidebar,
-    panel: Probes,
-    show: true,
-  };
-  let after_probes =
-    Page.Update.sidebar_on_mode_change(
-      ~from_mode=Tutorial,
-      ~to_mode=Scratch,
-      probes_open,
+        state_testable,
+        msg ++ " (" ++ EditorMode.show(mode) ++ ")",
+        expected(mode),
+        state_in(mode, settings),
+      )
     );
-  check(
-    bool,
-    "leaving Tutorial with Probes open keeps sidebar open",
-    true,
-    after_probes.show,
-  );
-  check(
-    panel_testable,
-    "leaving Tutorial with Probes open keeps Probes",
-    Probes,
-    after_probes.panel,
-  );
 
-  /* Entering Tutorial opens TaskReference even from closed or already-TaskReference state */
-  List.iter(
-    [Settings.Model.init.sidebar, probes_open, task_ref_open],
-    ~f=before => {
-      let after =
-        Page.Update.sidebar_on_mode_change(
-          ~from_mode=Scratch,
-          ~to_mode=Tutorial,
-          before,
-        );
-      check(bool, "entering Tutorial opens sidebar", true, after.show);
-      check(
-        panel_testable,
-        "entering Tutorial selects TaskReference",
-        TaskReference,
-        after.panel,
-      );
-    },
-  );
+let mode_of = (page: Page.Model.t) => Editors.Model.mode_of(page.editors);
 
-  /* Staying in Tutorial preserves user's closed state */
-  let task_ref_closed = {
-    ...task_ref_open,
-    show: false,
-  };
-  let stayed =
-    Page.Update.sidebar_on_mode_change(
-      ~from_mode=Tutorial,
-      ~to_mode=Tutorial,
-      task_ref_closed,
-    );
-  check(bool, "same-mode Tutorial update keeps closed", false, stayed.show);
-
-  /* Switching between non-Tutorial modes keeps sidebar state */
-  let switched_closed =
-    Page.Update.sidebar_on_mode_change(
-      ~from_mode=Scratch,
-      ~to_mode=Documentation,
-      Settings.Model.init.sidebar,
-    );
-  check(
-    bool,
-    "Scratch -> Documentation keeps closed",
-    false,
-    switched_closed.show,
-  );
-  let switched_open =
-    Page.Update.sidebar_on_mode_change(
-      ~from_mode=Scratch,
-      ~to_mode=Exercises,
-      probes_open,
-    );
-  check(
-    bool,
-    "Scratch -> Exercises keeps Probes open",
-    true,
-    switched_open.show,
-  );
-  check(
-    panel_testable,
-    "Scratch -> Exercises keeps Probes panel",
-    Probes,
-    switched_open.panel,
-  );
-};
-
-let active_panel_no_fallback = () => {
-  let sample_ctx =
-    Some(
-      TutorialReferencePanel.{
-        reference: Some("ref"),
-        probe_config: None,
-      },
-    );
-  let task_ref_open = {
-    ...Settings.Model.init.sidebar,
-    panel: TaskReference,
-    show: true,
-  };
-  check(
-    option(panel_testable),
-    "TaskReference with no tutorial reference renders closed (no ExplainThis fallback)",
-    None,
-    Sidebar.active_panel(~sidebar=task_ref_open, ~tutorial_reference=None),
-  );
-  check(
-    option(panel_testable),
-    "TaskReference with tutorial reference renders TaskReference",
-    Some(TaskReference),
-    Sidebar.active_panel(
-      ~sidebar=task_ref_open,
-      ~tutorial_reference=sample_ctx,
-    ),
-  );
-  check(
-    option(panel_testable),
-    "closed sidebar renders None",
-    None,
-    Sidebar.active_panel(
-      ~sidebar=Settings.Model.init.sidebar,
-      ~tutorial_reference=sample_ctx,
-    ),
-  );
-  let explain_open = {
-    ...Settings.Model.init.sidebar,
-    panel: LanguageDocumentation,
-    show: true,
-  };
-  check(
-    option(panel_testable),
-    "explicit LanguageDocumentation renders outside Tutorial",
-    Some(LanguageDocumentation),
-    Sidebar.active_panel(~sidebar=explain_open, ~tutorial_reference=None),
-  );
-};
-
-let toggling_works = () => {
-  let step = (~tutorial_reference_available=false, settings, action) =>
-    Settings.Update.update(~tutorial_reference_available, ~action, ~settings).
-      model;
-  let s0 = Settings.Model.init;
-  let s1 = step(s0, Sidebar(ToggleShow));
-  check(bool, "ToggleShow opens default sidebar", true, s1.sidebar.show);
-  let s2 = step(s1, Sidebar(ToggleShow));
-  check(bool, "ToggleShow closes sidebar again", false, s2.sidebar.show);
-
-  let task_ref_open = {
-    ...s0,
-    sidebar: {
-      ...s0.sidebar,
-      panel: TaskReference,
-      show: true,
-    },
-  };
-  let fallback =
-    step(
-      ~tutorial_reference_available=false,
-      task_ref_open,
-      Sidebar(ToggleShow),
-    );
-  check(
-    bool,
-    "ToggleShow on unavailable TaskReference opens sidebar",
-    true,
-    fallback.sidebar.show,
-  );
-  check(
-    panel_testable,
-    "ToggleShow on unavailable TaskReference switches to LanguageDocumentation",
-    LanguageDocumentation,
-    fallback.sidebar.panel,
-  );
-  let closed_ref =
-    step(
-      ~tutorial_reference_available=true,
-      task_ref_open,
-      Sidebar(ToggleShow),
-    );
-  check(
-    bool,
-    "ToggleShow on available TaskReference closes sidebar",
-    false,
-    closed_ref.sidebar.show,
-  );
-  check(
-    panel_testable,
-    "ToggleShow on available TaskReference keeps TaskReference",
-    TaskReference,
-    closed_ref.sidebar.panel,
-  );
-
-  let s3 = step(s0, Sidebar(SwitchPanel(Probes)));
-  check(bool, "SwitchPanel opens from closed", true, s3.sidebar.show);
-  check(
-    panel_testable,
-    "SwitchPanel selects Probes",
-    Probes,
-    s3.sidebar.panel,
-  );
-  let s4 = step(s3, Sidebar(SwitchPanel(Problems)));
-  check(
-    bool,
-    "SwitchPanel to different panel keeps open",
-    true,
-    s4.sidebar.show,
-  );
-  check(
-    panel_testable,
-    "SwitchPanel switches to Problems",
-    Problems,
-    s4.sidebar.panel,
-  );
-  let s5 = step(s4, Sidebar(SwitchPanel(Problems)));
-  check(
-    bool,
-    "SwitchPanel on active panel closes sidebar",
-    false,
-    s5.sidebar.show,
-  );
-};
+let current_state = (page: Page.Model.t) =>
+  state_in(mode_of(page), page.globals.settings);
 
 let page_update = (action: Page.Update.t, model: Page.Model.t): Page.Model.t =>
   Page.Update.update(
@@ -533,11 +79,21 @@ let page_update = (action: Page.Update.t, model: Page.Model.t): Page.Model.t =>
   ).
     model;
 
-let mode_testable =
-  testable(
-    Fmt.of_to_string(Editors.Model.show_mode),
-    Editors.Model.equal_mode,
-  );
+let switch_mode = (mode: EditorMode.t) =>
+  page_update(Editors(SwitchMode(mode)));
+let sidebar = (action: SidebarModel.Settings.action) =>
+  page_update(Globals(Set(Sidebar(action))));
+
+let check_page =
+    (
+      msg: string,
+      ~mode: EditorMode.t,
+      ~expected: SidebarModel.Settings.panel_state,
+      page: Page.Model.t,
+    ) => {
+  check(mode_testable, msg ++ ": mode", mode, mode_of(page));
+  check(state_testable, msg ++ ": sidebar", expected, current_state(page));
+};
 
 let with_clean_tutorial_state = f => {
   let saved_probe_settings = Haz3lcore.ProbeProj.Settings.s^;
@@ -556,181 +112,322 @@ let with_clean_tutorial_state = f => {
   );
 };
 
-let page_store_load_and_mode_switches = () => {
+/* Defaults */
+
+let init_per_mode_defaults = () =>
+  check_all_modes(
+    "Settings.Model.init: only Tutorial opens a sidebar (TaskReference)",
+    default_for,
+    Settings.Model.init,
+  );
+
+let fresh_visit_by_mode = () =>
   with_clean_tutorial_state(() => {
-    /* 1. Fresh store defaults to Tutorial with TaskReference open */
-    let fresh_page = Page.Store.load();
-    check(
-      mode_testable,
-      "fresh Page.Store.load starts in Tutorial",
-      Tutorial,
-      Editors.Model.mode_of(fresh_page.editors),
+    let fresh = Page.Store.load();
+    check_page(
+      "fresh Page.Store.load",
+      ~mode=Tutorial,
+      ~expected=task_reference_open,
+      fresh,
     );
-    check(
-      bool,
-      "fresh Tutorial page opens sidebar",
-      true,
-      fresh_page.globals.settings.sidebar.show,
+    check_all_modes(
+      "fresh Page.Store.load",
+      default_for,
+      fresh.globals.settings,
     );
-    check(
-      panel_testable,
-      "fresh Tutorial page selects TaskReference",
-      TaskReference,
-      fresh_page.globals.settings.sidebar.panel,
+    check_all_modes(
+      "Page.Model.reset",
+      default_for,
+      Page.Model.reset().globals.settings,
     );
-
-    /* 2. SwitchMode out of Tutorial closes TaskReference and resets panel */
-    let scratch_page =
-      page_update(Editors(SwitchMode(Scratch)), fresh_page);
-    check(
-      mode_testable,
-      "SwitchMode(Scratch) switches editors to Scratch",
-      Scratch,
-      Editors.Model.mode_of(scratch_page.editors),
-    );
-    check(
-      bool,
-      "SwitchMode(Scratch) closes TaskReference sidebar",
-      false,
-      scratch_page.globals.settings.sidebar.show,
-    );
-    check(
-      panel_testable,
-      "SwitchMode(Scratch) resets panel to LanguageDocumentation",
-      LanguageDocumentation,
-      scratch_page.globals.settings.sidebar.panel,
-    );
-
-    /* 3. SwitchMode back into Tutorial opens TaskReference */
-    let back_to_tutorial =
-      page_update(Editors(SwitchMode(Tutorial)), scratch_page);
-    check(
-      mode_testable,
-      "SwitchMode(Tutorial) switches editors to Tutorial",
-      Tutorial,
-      Editors.Model.mode_of(back_to_tutorial.editors),
-    );
-    check(
-      bool,
-      "SwitchMode(Tutorial) opens sidebar",
-      true,
-      back_to_tutorial.globals.settings.sidebar.show,
-    );
-    check(
-      panel_testable,
-      "SwitchMode(Tutorial) selects TaskReference",
-      TaskReference,
-      back_to_tutorial.globals.settings.sidebar.panel,
-    );
-
-    /* 4. ShowConfig leaving Tutorial closes TaskReference */
-    let config_page =
-      page_update(Editors(ShowConfig(Shortcuts)), back_to_tutorial);
-    check(
-      mode_testable,
-      "ShowConfig switches editors to Config",
-      Config,
-      Editors.Model.mode_of(config_page.editors),
-    );
-    check(
-      bool,
-      "ShowConfig from Tutorial TaskReference closes sidebar",
-      false,
-      config_page.globals.settings.sidebar.show,
-    );
-    check(
-      panel_testable,
-      "ShowConfig from Tutorial TaskReference resets panel",
-      LanguageDocumentation,
-      config_page.globals.settings.sidebar.panel,
-    );
-
-    /* 5. ShowConfig preserves an explicitly chosen non-TaskReference panel */
-    let tutorial_with_settings =
-      page_update(
-        Globals(Set(Sidebar(SwitchPanel(Settings)))),
-        back_to_tutorial,
-      );
-    let config_with_settings =
-      page_update(Editors(ShowConfig(Shortcuts)), tutorial_with_settings);
-    check(
-      bool,
-      "ShowConfig keeps explicitly open Settings sidebar",
-      true,
-      config_with_settings.globals.settings.sidebar.show,
-    );
-    check(
-      panel_testable,
-      "ShowConfig keeps Settings panel",
-      Settings,
-      config_with_settings.globals.settings.sidebar.panel,
-    );
-
-    /* 6. Page.Store.load normalizes saved Tutorial TaskReference when loading Scratch */
-    HazelDB.kv_clear();
-    Editors.StoreMode.save(Scratch);
-    Settings.Store.save({
-      ...Settings.Model.init,
-      sidebar: {
-        ...Settings.Model.init.sidebar,
-        panel: TaskReference,
-        show: true,
+    /* Starting in each mode (as a share link or a saved MODE would) shows
+       that mode's own default. */
+    List.iter(
+      EditorMode.all,
+      ~f=mode => {
+        HazelDB.kv_clear();
+        Editors.StoreMode.save(mode);
+        check_page(
+          "fresh visit starting in " ++ EditorMode.show(mode),
+          ~mode,
+          ~expected=default_for(mode),
+          Page.Store.load(),
+        );
       },
-    });
-    let loaded_scratch = Page.Store.load();
-    check(
-      mode_testable,
-      "Page.Store.load loads saved Scratch mode",
-      Scratch,
-      Editors.Model.mode_of(loaded_scratch.editors),
-    );
-    check(
-      bool,
-      "Page.Store.load closes leaked TaskReference in Scratch",
-      false,
-      loaded_scratch.globals.settings.sidebar.show,
-    );
-    check(
-      panel_testable,
-      "Page.Store.load resets leaked TaskReference panel in Scratch",
-      LanguageDocumentation,
-      loaded_scratch.globals.settings.sidebar.panel,
-    );
-    let toggled_scratch =
-      page_update(Globals(Set(Sidebar(ToggleShow))), loaded_scratch);
-    check(
-      bool,
-      "ToggleShow after loading Scratch opens sidebar",
-      true,
-      toggled_scratch.globals.settings.sidebar.show,
-    );
-    check(
-      option(panel_testable),
-      "ToggleShow after loading Scratch renders LanguageDocumentation",
-      Some(LanguageDocumentation),
-      Sidebar.active_panel(
-        ~sidebar=toggled_scratch.globals.settings.sidebar,
-        ~tutorial_reference=None,
-      ),
     );
   });
+
+/* Mode switches */
+
+let scratch_panel_survives_tutorial = () =>
+  with_clean_tutorial_state(() => {
+    let scratch = Page.Store.load() |> switch_mode(Scratch);
+    check_page(
+      "Scratch starts closed",
+      ~mode=Scratch,
+      ~expected=closed,
+      scratch,
+    );
+    let probes = scratch |> sidebar(SwitchPanel(Probes));
+    check_page(
+      "Scratch opens Probes",
+      ~mode=Scratch,
+      ~expected=state(Probes, true),
+      probes,
+    );
+    let tutorial = probes |> switch_mode(Tutorial);
+    check_page(
+      "Tutorial still shows its TaskReference",
+      ~mode=Tutorial,
+      ~expected=task_reference_open,
+      tutorial,
+    );
+    check_page(
+      "back in Scratch, Probes is still open",
+      ~mode=Scratch,
+      ~expected=state(Probes, true),
+      tutorial |> switch_mode(Scratch),
+    );
+  });
+
+let tutorial_closed_survives_scratch = () =>
+  with_clean_tutorial_state(() => {
+    let fresh = Page.Store.load();
+    /* Clicking the open TaskReference tab closes the sidebar whether or not
+       this slide has a reference panel. */
+    let tutorial_closed = fresh |> sidebar(SwitchPanel(TaskReference));
+    check_page(
+      "Tutorial closed",
+      ~mode=Tutorial,
+      ~expected=state(TaskReference, false),
+      tutorial_closed,
+    );
+    let scratch_probes =
+      tutorial_closed
+      |> switch_mode(Scratch)
+      |> sidebar(SwitchPanel(Probes));
+    check_page(
+      "Scratch opens Probes",
+      ~mode=Scratch,
+      ~expected=state(Probes, true),
+      scratch_probes,
+    );
+    check_page(
+      "back in Tutorial, the sidebar stays closed",
+      ~mode=Tutorial,
+      ~expected=state(TaskReference, false),
+      scratch_probes |> switch_mode(Tutorial),
+    );
+  });
+
+let config_round_trip_keeps_both_sidebars = () =>
+  with_clean_tutorial_state(() => {
+    let tutorial_settings =
+      Page.Store.load() |> sidebar(SwitchPanel(Settings));
+    check_page(
+      "Tutorial opens Settings",
+      ~mode=Tutorial,
+      ~expected=state(Settings, true),
+      tutorial_settings,
+    );
+    let config =
+      tutorial_settings |> page_update(Editors(ShowConfig(Shortcuts)));
+    check_page(
+      "Edit Shortcuts shows Config's own (default) sidebar",
+      ~mode=Config,
+      ~expected=closed,
+      config,
+    );
+    let config_problems = config |> sidebar(SwitchPanel(Problems));
+    let back = config_problems |> switch_mode(Tutorial);
+    check_page(
+      "back in Tutorial, Settings is still open",
+      ~mode=Tutorial,
+      ~expected=state(Settings, true),
+      back,
+    );
+    check_page(
+      "Config remembers its own Problems sidebar",
+      ~mode=Config,
+      ~expected=state(Problems, true),
+      back |> page_update(Editors(ShowConfig(Shortcuts))),
+    );
+  });
+
+let scratch_documentation_round_trip = () =>
+  with_clean_tutorial_state(() => {
+    let scratch_probes =
+      Page.Store.load()
+      |> switch_mode(Scratch)
+      |> sidebar(SwitchPanel(Probes));
+    let documentation = scratch_probes |> switch_mode(Documentation);
+    check_page(
+      "Documentation shows its own (closed) sidebar",
+      ~mode=Documentation,
+      ~expected=closed,
+      documentation,
+    );
+    let documentation_open = documentation |> sidebar(ToggleShow);
+    check_page(
+      "ToggleShow in Documentation opens LanguageDocumentation",
+      ~mode=Documentation,
+      ~expected=state(LanguageDocumentation, true),
+      documentation_open,
+    );
+    let scratch = documentation_open |> switch_mode(Scratch);
+    check_page(
+      "back in Scratch, Probes is still open",
+      ~mode=Scratch,
+      ~expected=state(Probes, true),
+      scratch,
+    );
+    check_page(
+      "Documentation kept its open LanguageDocumentation",
+      ~mode=Documentation,
+      ~expected=state(LanguageDocumentation, true),
+      scratch |> switch_mode(Documentation),
+    );
+    let exercises = scratch |> switch_mode(Exercises);
+    check_page(
+      "Exercises shows its own (closed) sidebar",
+      ~mode=Exercises,
+      ~expected=closed,
+      exercises,
+    );
+  });
+
+/* Sidebar actions */
+
+let actions_update_only_current_mode = () => {
+  let step = (~mode, ~tutorial_reference_available=false, action, settings) =>
+    Settings.Update.update(
+      ~mode,
+      ~tutorial_reference_available,
+      ~action=Sidebar(action),
+      ~settings,
+    ).
+      model;
+  let only = (mode, s, m) => EditorMode.equal(m, mode) ? s : default_for(m);
+  let s0 = Settings.Model.init;
+
+  let s1 = s0 |> step(~mode=Scratch, ToggleShow);
+  check_all_modes(
+    "ToggleShow in Scratch opens only Scratch",
+    only(Scratch, state(LanguageDocumentation, true)),
+    s1,
+  );
+  check_all_modes(
+    "second ToggleShow closes it again",
+    default_for,
+    s1 |> step(~mode=Scratch, ToggleShow),
+  );
+
+  let s3 = s0 |> step(~mode=Exercises, SwitchPanel(Probes));
+  check_all_modes(
+    "SwitchPanel opens a closed sidebar",
+    only(Exercises, state(Probes, true)),
+    s3,
+  );
+  let s4 = s3 |> step(~mode=Exercises, SwitchPanel(Problems));
+  check_all_modes(
+    "SwitchPanel to another panel keeps it open",
+    only(Exercises, state(Problems, true)),
+    s4,
+  );
+  check_all_modes(
+    "SwitchPanel to the open panel closes it",
+    only(Exercises, state(Problems, false)),
+    s4 |> step(~mode=Exercises, SwitchPanel(Problems)),
+  );
+
+  check_all_modes(
+    "ToggleShow on an available TaskReference closes Tutorial",
+    only(Tutorial, state(TaskReference, false)),
+    s0 |> step(~mode=Tutorial, ~tutorial_reference_available=true, ToggleShow),
+  );
+  check_all_modes(
+    "ToggleShow on an unavailable TaskReference opens LanguageDocumentation",
+    only(Tutorial, state(LanguageDocumentation, true)),
+    s0 |> step(~mode=Tutorial, ToggleShow),
+  );
+
+  /* TaskReference cannot be selected outside Tutorial */
+  List.iter([EditorMode.Scratch, Documentation, Exercises, Config], ~f=mode =>
+    check_all_modes(
+      "SwitchPanel(TaskReference) in "
+      ++ EditorMode.show(mode)
+      ++ " leaves it closed",
+      default_for,
+      s0 |> step(~mode, SwitchPanel(TaskReference)),
+    )
+  );
+
+  /* Shared sub-panel settings are not per mode */
+  let flat = s0 |> step(~mode=Scratch, Problems(ToggleFlat));
+  check(
+    bool,
+    "Problems settings are shared",
+    true,
+    flat.sidebar.problems.flat,
+  );
+  check_all_modes("ToggleFlat leaves every sidebar alone", default_for, flat);
 };
 
-let toggle_show_on_referenceless_tutorial_slide = () => {
+let active_panel_no_fallback = () => {
+  let sample_ctx =
+    Some(
+      TutorialReferencePanel.{
+        reference: Some("ref"),
+        probe_config: None,
+      },
+    );
+  let active = (~mode, ~tutorial_reference, settings: Settings.Model.t) =>
+    Sidebar.active_panel(
+      ~mode,
+      ~sidebar=settings.sidebar,
+      ~tutorial_reference,
+    );
+  let init = Settings.Model.init;
+  check(
+    option(panel_testable),
+    "TaskReference with no tutorial reference renders closed (no ExplainThis fallback)",
+    None,
+    active(~mode=Tutorial, ~tutorial_reference=None, init),
+  );
+  check(
+    option(panel_testable),
+    "TaskReference with tutorial reference renders TaskReference",
+    Some(TaskReference),
+    active(~mode=Tutorial, ~tutorial_reference=sample_ctx, init),
+  );
+  check(
+    option(panel_testable),
+    "closed sidebar renders None",
+    None,
+    active(~mode=Scratch, ~tutorial_reference=None, init),
+  );
+  check(
+    option(panel_testable),
+    "explicit LanguageDocumentation renders outside Tutorial",
+    Some(LanguageDocumentation),
+    active(
+      ~mode=Scratch,
+      ~tutorial_reference=None,
+      init |> with_state(Scratch, state(LanguageDocumentation, true)),
+    ),
+  );
+};
+
+let toggle_show_on_referenceless_tutorial_slide = () =>
   with_clean_tutorial_state(() => {
     let find_lesson = title =>
       List.find_exn(TutorialSettings.lessons, ~f=(s: Tutorial.spec) =>
         String.equal(s.title, title)
       );
     let make_tutorial_page = (spec: Tutorial.spec, ~show: bool): Page.Model.t => {
-      let settings = {
-        ...Settings.Model.init,
-        sidebar: {
-          ...Settings.Model.init.sidebar,
-          panel: TaskReference,
-          show,
-        },
-      };
+      let settings =
+        Settings.Model.init
+        |> with_state(Tutorial, state(TaskReference, show));
       let globals = Globals.Model.init(~settings, ());
       let editors: Editors.Model.t =
         Tutorial({
@@ -750,6 +447,12 @@ let toggle_show_on_referenceless_tutorial_slide = () => {
         selection: Editors.Selection.default_selection(editors),
       };
     };
+    let active_panel = (page: Page.Model.t) =>
+      Sidebar.active_panel(
+        ~mode=mode_of(page),
+        ~sidebar=page.globals.settings.sidebar,
+        ~tutorial_reference=Page.Model.tutorial_reference_of(page.editors),
+      );
 
     /* Slide without a reference panel: ToggleShow opens LanguageDocumentation
        instead of silently toggling an invisible TaskReference. */
@@ -764,106 +467,284 @@ let toggle_show_on_referenceless_tutorial_slide = () => {
       [true, false],
       ~f=initial_show => {
         let page = make_tutorial_page(no_ref_spec, ~show=initial_show);
-        let after_open =
-          page_update(Globals(Set(Sidebar(ToggleShow))), page);
         check(
-          bool,
-          "ToggleShow on referenceless slide opens sidebar",
-          true,
-          after_open.globals.settings.sidebar.show,
+          option(panel_testable),
+          "TaskReference on referenceless slide renders nothing",
+          None,
+          active_panel(page),
         );
-        check(
-          panel_testable,
-          "ToggleShow on referenceless slide switches to LanguageDocumentation",
-          LanguageDocumentation,
-          after_open.globals.settings.sidebar.panel,
+        let after_open = page |> sidebar(ToggleShow);
+        check_page(
+          "ToggleShow on referenceless slide",
+          ~mode=Tutorial,
+          ~expected=state(LanguageDocumentation, true),
+          after_open,
         );
         check(
           option(panel_testable),
           "ToggleShow on referenceless slide yields visible active_panel",
           Some(LanguageDocumentation),
-          Sidebar.active_panel(
-            ~sidebar=after_open.globals.settings.sidebar,
-            ~tutorial_reference=None,
-          ),
+          active_panel(after_open),
         );
-        let after_close =
-          page_update(Globals(Set(Sidebar(ToggleShow))), after_open);
-        check(
-          bool,
+        check_page(
           "second ToggleShow closes sidebar again",
-          false,
-          after_close.globals.settings.sidebar.show,
+          ~mode=Tutorial,
+          ~expected=state(LanguageDocumentation, false),
+          after_open |> sidebar(ToggleShow),
+        );
+        check_all_modes(
+          "referenceless ToggleShow leaves other modes alone",
+          m =>
+            EditorMode.equal(m, Tutorial)
+              ? state(LanguageDocumentation, true) : default_for(m),
+          after_open.globals.settings,
         );
       },
     );
 
     /* Slide with a reference panel: ToggleShow toggles TaskReference normally. */
     let with_ref_spec = find_lesson("Probes / Arithmetic and Holes");
-    let with_ref_ctx = TutorialReferencePanel.of_lesson(with_ref_spec);
     check(
       bool,
       "Probes / Arithmetic and Holes has a tutorial reference panel",
       true,
-      Option.is_some(with_ref_ctx),
+      Option.is_some(TutorialReferencePanel.of_lesson(with_ref_spec)),
     );
     let ref_page = make_tutorial_page(with_ref_spec, ~show=true);
-    let closed = page_update(Globals(Set(Sidebar(ToggleShow))), ref_page);
     check(
-      bool,
+      option(panel_testable),
+      "reference slide renders TaskReference",
+      Some(TaskReference),
+      active_panel(ref_page),
+    );
+    let closed_ref = ref_page |> sidebar(ToggleShow);
+    check_page(
       "ToggleShow on reference slide closes TaskReference",
-      false,
-      closed.globals.settings.sidebar.show,
+      ~mode=Tutorial,
+      ~expected=state(TaskReference, false),
+      closed_ref,
     );
-    check(
-      panel_testable,
-      "ToggleShow on reference slide keeps panel as TaskReference",
-      TaskReference,
-      closed.globals.settings.sidebar.panel,
-    );
-    let reopened = page_update(Globals(Set(Sidebar(ToggleShow))), closed);
-    check(
-      bool,
+    check_page(
       "second ToggleShow on reference slide reopens TaskReference",
-      true,
-      reopened.globals.settings.sidebar.show,
-    );
-    check(
-      panel_testable,
-      "second ToggleShow keeps TaskReference",
-      TaskReference,
-      reopened.globals.settings.sidebar.panel,
+      ~mode=Tutorial,
+      ~expected=task_reference_open,
+      closed_ref |> sidebar(ToggleShow),
     );
   });
+
+/* Persistence */
+
+let settings_key = Store.key_to_string(Store.Settings);
+
+/* Every mode set to something other than its default */
+let customized =
+  Settings.Model.init
+  |> with_state(Tutorial, state(Settings, true))
+  |> with_state(Scratch, state(Probes, true))
+  |> with_state(Documentation, state(LogControl, false))
+  |> with_state(Exercises, state(Problems, true))
+  |> with_state(Config, state(HelpfulAssistant, true));
+
+let store_round_trip = () => {
+  HazelDB.kv_clear();
+  Exn.protect(
+    ~f=
+      () => {
+        check_all_modes(
+          "empty store loads per-mode defaults",
+          default_for,
+          Settings.Store.load(),
+        );
+        Settings.Store.save(customized);
+        check_all_modes(
+          "saved per-mode sidebars round-trip",
+          mode => state_in(mode, customized),
+          Settings.Store.load(),
+        );
+        /* Corrupt data falls back to the defaults rather than throwing */
+        HazelDB.kv_save(settings_key, "((not valid sexp");
+        check_all_modes(
+          "unparseable sexp loads defaults",
+          default_for,
+          Settings.Store.load(),
+        );
+      },
+    ~finally=() => HazelDB.kv_clear(),
+  );
 };
+
+/* The persisted SETTINGS sexp, with its sidebar's fields rewritten by `f` */
+let with_sidebar_fields =
+    (f: list(Sexplib.Sexp.t) => list(Sexplib.Sexp.t), settings) => {
+  open Sexplib.Sexp;
+  let rewrite = (field: t) =>
+    switch (field) {
+    | List([Atom("sidebar"), List(fields)]) =>
+      List([Atom("sidebar"), List(f(fields))])
+    | Atom(_)
+    | List(_) => field
+    };
+  switch (Settings.Store.sexp_of_t(settings)) {
+  | List(fields) => List(List.map(fields, ~f=rewrite)) |> to_string
+  | Atom(_) => fail("settings should serialize to a record")
+  };
+};
+
+let is_by_mode_field = (field: Sexplib.Sexp.t) =>
+  switch (field) {
+  | List([Atom("by_mode"), _]) => true
+  | Atom(_)
+  | List(_) => false
+  };
+
+let legacy_settings_load = () => {
+  HazelDB.kv_clear();
+  Exn.protect(
+    ~f=
+      () => {
+        /* A blob from before per-mode sidebars: one global `show`/`panel`,
+           no `by_mode`. It still loads, keeping its other settings, with
+           every mode at its default sidebar. */
+        let other = {
+          ...Settings.Model.init,
+          captions: false,
+        };
+        HazelDB.kv_save(
+          settings_key,
+          other
+          |> with_sidebar_fields(fields =>
+               Sexplib.Sexp.[
+                 List([Atom("show"), Atom("true")]),
+                 List([Atom("panel"), Atom("Probes")]),
+                 ...List.filter(fields, ~f=f => !is_by_mode_field(f)),
+               ]
+             ),
+        );
+        let loaded = Settings.Store.load();
+        check(
+          bool,
+          "legacy blob keeps other settings",
+          false,
+          loaded.captions,
+        );
+        check_all_modes(
+          "legacy blob loads per-mode defaults",
+          default_for,
+          loaded,
+        );
+
+        /* A blob whose by_mode lacks some modes defaults just those */
+        HazelDB.kv_save(
+          settings_key,
+          customized
+          |> with_sidebar_fields(
+               List.map(~f=(field: Sexplib.Sexp.t) =>
+                 is_by_mode_field(field)
+                   ? Sexplib.Sexp.(
+                       List([
+                         Atom("by_mode"),
+                         List([
+                           List([
+                             Atom("scratch"),
+                             SidebarModel.Settings.sexp_of_panel_state(
+                               state(Probes, true),
+                             ),
+                           ]),
+                         ]),
+                       ])
+                     )
+                   : field
+               ),
+             ),
+        );
+        check_all_modes(
+          "partial by_mode defaults missing modes",
+          m =>
+            EditorMode.equal(m, Scratch)
+              ? state(Probes, true) : default_for(m),
+          Settings.Store.load(),
+        );
+      },
+    ~finally=() => HazelDB.kv_clear(),
+  );
+};
+
+let leaked_task_reference_normalized_on_load = () =>
+  with_clean_tutorial_state(() => {
+    /* TaskReference persisted outside Tutorial (hand-edited, or written by
+       an older build) loads as a closed LanguageDocumentation */
+    let leaked = {
+      ...customized,
+      sidebar: {
+        ...customized.sidebar,
+        by_mode: {
+          tutorial: task_reference_open,
+          scratch: task_reference_open,
+          documentation: state(TaskReference, false),
+          exercises: task_reference_open,
+          config: task_reference_open,
+        },
+      },
+    };
+    Settings.Store.save(leaked);
+    check_all_modes(
+      "leaked TaskReference is normalized on load",
+      default_for,
+      Settings.Store.load(),
+    );
+    Editors.StoreMode.save(Scratch);
+    let scratch = Page.Store.load();
+    check_page(
+      "Page.Store.load in Scratch",
+      ~mode=Scratch,
+      ~expected=closed,
+      scratch,
+    );
+    check_page(
+      "ToggleShow then opens LanguageDocumentation",
+      ~mode=Scratch,
+      ~expected=state(LanguageDocumentation, true),
+      scratch |> sidebar(ToggleShow),
+    );
+  });
 
 let tests = (
   "SidebarDefaults",
   [
     test_case(
-      "Settings.Model.init sidebar is closed",
+      "Settings.Model.init has per-mode defaults",
       `Quick,
-      default_settings_closed,
+      init_per_mode_defaults,
     ),
     test_case(
-      "only Tutorial opens a sidebar on first visit",
+      "a fresh visit shows each mode's default",
       `Quick,
-      first_visit_by_mode,
+      fresh_visit_by_mode,
     ),
     test_case(
-      "saved settings are respected",
+      "Scratch's panel survives a trip to Tutorial",
       `Quick,
-      saved_settings_respected,
+      scratch_panel_survives_tutorial,
     ),
     test_case(
-      "Settings.Store.load_opt distinguishes empty vs saved",
+      "Tutorial's closed sidebar survives a trip to Scratch",
       `Quick,
-      store_load_opt_roundtrip,
+      tutorial_closed_survives_scratch,
     ),
     test_case(
-      "mode transitions open/close TaskReference appropriately",
+      "Tutorial -> Edit Shortcuts -> Tutorial keeps both sidebars",
       `Quick,
-      mode_transitions,
+      config_round_trip_keeps_both_sidebars,
+    ),
+    test_case(
+      "Scratch -> Documentation -> Scratch keeps both sidebars",
+      `Quick,
+      scratch_documentation_round_trip,
+    ),
+    test_case(
+      "sidebar actions update only the current mode",
+      `Quick,
+      actions_update_only_current_mode,
     ),
     test_case(
       "Sidebar.active_panel does not fall back to ExplainThis",
@@ -871,19 +752,24 @@ let tests = (
       active_panel_no_fallback,
     ),
     test_case(
-      "sidebar toggling works from default closed state",
-      `Quick,
-      toggling_works,
-    ),
-    test_case(
-      "Page.Store.load and mode switches update sidebar end-to-end",
-      `Quick,
-      page_store_load_and_mode_switches,
-    ),
-    test_case(
       "ToggleShow on referenceless Tutorial slide opens LanguageDocumentation",
       `Quick,
       toggle_show_on_referenceless_tutorial_slide,
+    ),
+    test_case(
+      "Settings.Store round-trips per-mode sidebars",
+      `Quick,
+      store_round_trip,
+    ),
+    test_case(
+      "legacy and partial settings blobs load",
+      `Quick,
+      legacy_settings_load,
+    ),
+    test_case(
+      "TaskReference outside Tutorial is normalized on load",
+      `Quick,
+      leaked_task_reference_normalized_on_load,
     ),
   ],
 );

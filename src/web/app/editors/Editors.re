@@ -3,11 +3,7 @@ open Util;
 module Model = {
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type mode =
-    | Scratch
-    | Documentation
-    | Exercises
-    | Config
-    | Tutorial;
+    EditorMode.t = | Scratch | Documentation | Exercises | Config | Tutorial;
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =

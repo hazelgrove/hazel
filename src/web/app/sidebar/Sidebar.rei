@@ -1,7 +1,10 @@
 /* The sidebar: its tab bar and whichever panel is open. */
 
+/* The panel showing in `mode`, or None if its sidebar is closed or it has
+   TaskReference selected with no tutorial reference to show. */
 let active_panel:
   (
+    ~mode: EditorMode.t,
     ~sidebar: SidebarModel.Settings.t,
     ~tutorial_reference: option(TutorialReferencePanel.context)
   ) =>
