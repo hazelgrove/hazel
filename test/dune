@@ -18,7 +18,7 @@
 
 (rule
  (alias runtest)
- (deps ../src/web/www/index.html)
+ (deps ../src/web/www/index.html ../src/web/www/prebundle.js)
  (action
   (setenv
    IDB_STUB
@@ -30,7 +30,7 @@
 
 (rule
  (alias test-quick)
- (deps ../src/web/www/index.html)
+ (deps ../src/web/www/index.html ../src/web/www/prebundle.js)
  (action
   (setenv
    IDB_STUB

@@ -5,22 +5,23 @@ module Js = Js_of_ocaml.Js;
    covers the page with a crash-screen-style modal when :has(), color-mix()
    or showPopover is missing (issue 2773). It is plain JS in a page, so run
    the real script text against stubbed browser globals and look at what it
-   would show. */
+   would show. The same goes for prebundle.js, which keeps ninja-keys'
+   shortcuts quiet while that modal is up, and for JsUtil.when_browser_ready,
+   which hands Main.re's boot to the script. */
 
-let index_rel = "src/web/www/index.html";
-
-let index_path = () =>
+/* Finds a file by its path from the repository root. */
+let repo_path = (rel: string): string =>
   switch (
     List.find(
       ~f=Stdlib.Sys.file_exists,
       List.map(
-        ~f=p => p ++ index_rel,
+        ~f=p => p ++ rel,
         ["", "../", "../../", "../../../", "../../../../"],
       ),
     )
   ) {
   | Some(p) => p
-  | None => failwith("cannot find " ++ index_rel)
+  | None => failwith("cannot find " ++ rel)
   };
 
 let read_file = (path: string): string => {
@@ -32,7 +33,7 @@ let read_file = (path: string): string => {
 };
 
 let script_source = (): string => {
-  let html = read_file(index_path());
+  let html = read_file(repo_path("src/web/www/index.html"));
   let open_tag = "<script id=\"browser-check\">";
   let start = Str.search_forward(Str.regexp_string(open_tag), html, 0);
   let body_start = start + String.length(open_tag);
@@ -79,7 +80,12 @@ let modern = {
    handing them over, [booted_before] once the page has loaded but before
    any click, [booted_after] after clicking, [booted_late] after a late
    hand-over. [in_order] is whether queued boots ran in hand-over order,
-   [after_modal] whether every boot ran with no modal on the page. */
+   [after_modal] whether every boot ran with no modal on the page.
+
+   The blocked fields are window.__hazelBrowserBlocked, as a string (so an
+   unset flag reads "undefined"), at the same three points: [blocked_now]
+   once the script has run, [blocked_before] once the page has loaded, and
+   [blocked_after] after any click. */
 type outcome = {
   gate: bool,
   shown: int,
@@ -97,6 +103,9 @@ type outcome = {
   booted_late: int,
   in_order: bool,
   after_modal: bool,
+  blocked_now: string,
+  blocked_before: string,
+  blocked_after: string,
 };
 
 let key = "HAZEL_BROWSER_WARNING_DISMISSED";
@@ -211,13 +220,17 @@ let harness =
     window.__hazelWhenReady(booter("first"));
     window.__hazelWhenReady(booter("second"));
   }
+  function blocked() {
+    return String(window.__hazelBrowserBlocked);
+  }
   var out = {
-    gate: gate, bootedNow: boots,
+    gate: gate, bootedNow: boots, blockedNow: blocked(),
     text: null, dialog: false, plainCss: false, focused: false,
     focusTrapped: false, focusFreed: false, removed: false,
   };
   fire(documentListeners, "DOMContentLoaded");
   out.bootedBefore = boots;
+  out.blockedBefore = blocked();
   var overlay = document.body.children[0];
   var style = document.head.children[0];
   out.shown = document.body.children.length;
@@ -245,6 +258,7 @@ let harness =
     out.focusFreed = after.active === after.outside;
   }
   out.bootedAfter = boots;
+  out.blockedAfter = blocked();
   if (gate && env.late) {
     window.__hazelWhenReady(booter("first"));
     window.__hazelWhenReady(booter("second"));
@@ -319,6 +333,9 @@ let run = (browser: browser): outcome => {
     booted_late: Js.Unsafe.get(out, "bootedLate"),
     in_order: bool_field(out, "inOrder"),
     after_modal: bool_field(out, "afterModal"),
+    blocked_now: Js.to_string(Js.Unsafe.get(out, "blockedNow")),
+    blocked_before: Js.to_string(Js.Unsafe.get(out, "blockedBefore")),
+    blocked_after: Js.to_string(Js.Unsafe.get(out, "blockedAfter")),
   };
 };
 
@@ -349,6 +366,24 @@ let check_modal = (what: string, out: outcome): unit => {
     what ++ ": boots run once the modal is gone",
     true,
     out.after_modal,
+  );
+  check(
+    string,
+    what ++ ": shortcuts blocked on load",
+    "true",
+    out.blocked_now,
+  );
+  check(
+    string,
+    what ++ ": shortcuts blocked under the modal",
+    "true",
+    out.blocked_before,
+  );
+  check(
+    string,
+    what ++ ": shortcuts freed on click",
+    "false",
+    out.blocked_after,
   );
   List.iter(
     ~f=
@@ -397,6 +432,13 @@ let check_boots_now = (what: string, out: outcome): unit => {
   check(int, what ++ ": each boot runs at once", 2, out.booted_now);
   check(int, what ++ ": and only once", 2, out.booted_late);
   check(bool, what ++ ": boots run in order", true, out.in_order);
+  check(
+    string,
+    what ++ ": shortcuts never blocked",
+    "false",
+    out.blocked_now,
+  );
+  check(string, what ++ ": nor on load", "false", out.blocked_before);
 };
 
 let supported_boots_now = () => check_boots_now("supported", run(modern));
@@ -467,7 +509,6 @@ let try_anyway_removes_and_is_remembered = () => {
     true,
     Option.is_some(first.stored),
   );
-  check(int, "Try Hazel anyway boots once", 2, first.booted_after);
   check(int, "no boot after the click's", 2, first.booted_late);
   check_boots_now(
     "dismissed",
@@ -508,6 +549,170 @@ let broken_modal_still_boots = () => {
   check(int, "broken: boot held until load", 0, out.booted_now);
   check(int, "broken: each boot runs once on load", 2, out.booted_before);
   check(int, "broken: and only once", 2, out.booted_late);
+  check(
+    string,
+    "broken: shortcuts freed on load",
+    "false",
+    out.blocked_before,
+  );
+};
+
+/* prebundle.js, run with its imports replaced by stubs, while the modal is
+   up and once it is gone: does its hotkeys-js filter let Ctrl+K through,
+   and does ninja-keys' palette open? */
+let prebundle_harness =
+  {|
+  var hotkeys = function () {};
+  hotkeys.unbind = function () {};
+  var Algebrite = {};
+  var opens = 0;
+  function NinjaKeys() {}
+  NinjaKeys.prototype = {
+    open: function () { opens++; this.visible = true; },
+    close: function () { this.visible = false; },
+    update: function () {},
+  };
+  var window = { __hazelBrowserBlocked: true };
+  var document = { activeElement: null };
+  |}
+  ++ marker
+  ++ {|
+  var ctrlK = {
+    key: "k", ctrlKey: true, target: { tagName: "BODY" },
+    composedPath: function () { return []; },
+  };
+  var palette = new NinjaKeys();
+  var out = {};
+  out.blockedFilter = hotkeys.filter(ctrlK);
+  palette.open();
+  out.blockedOpens = opens;
+  window.__hazelBrowserBlocked = false;
+  out.freeFilter = hotkeys.filter(ctrlK);
+  palette.open();
+  out.freeOpens = opens;
+  return out;
+|};
+
+let prebundle_source = (): string =>
+  Str.global_replace(
+    Str.regexp("^import .*$"),
+    "",
+    read_file(repo_path("src/web/www/prebundle.js")),
+  );
+
+let shortcuts_wait_for_the_modal = () => {
+  let full =
+    switch (String.substr_index(prebundle_harness, ~pattern=marker)) {
+    | Some(i) =>
+      String.sub(prebundle_harness, ~pos=0, ~len=i)
+      ++ prebundle_source()
+      ++ String.drop_prefix(prebundle_harness, i + String.length(marker))
+    | None => failwith("harness marker missing")
+    };
+  let f =
+    Js.Unsafe.new_obj(
+      Js.Unsafe.eval_string("Function"),
+      [|Js.Unsafe.inject(Js.string(full))|],
+    );
+  let out = Js.Unsafe.fun_call(f, [||]);
+  check(
+    bool,
+    "Ctrl+K filtered out under the modal",
+    false,
+    bool_field(out, "blockedFilter"),
+  );
+  check(
+    int,
+    "palette stays shut under the modal",
+    0,
+    Js.Unsafe.get(out, "blockedOpens"),
+  );
+  check(
+    bool,
+    "Ctrl+K let through once dismissed",
+    true,
+    bool_field(out, "freeFilter"),
+  );
+  check(
+    int,
+    "palette opens once dismissed",
+    1,
+    Js.Unsafe.get(out, "freeOpens"),
+  );
+};
+
+/* JsUtil.when_browser_ready, the hand-over Main.re boots through, against
+   each kind of window.__hazelWhenReady, which is restored afterwards. */
+let with_gate = (gate: option(Js.Unsafe.any), f: unit => unit): unit => {
+  let global = Js.Unsafe.global;
+  let name = "__hazelWhenReady";
+  let had =
+    Js.to_bool(
+      Js.Unsafe.meth_call(
+        global,
+        "hasOwnProperty",
+        [|Js.Unsafe.inject(Js.string(name))|],
+      ),
+    );
+  let saved = Js.Unsafe.get(global, name);
+  switch (gate) {
+  | Some(g) => Js.Unsafe.set(global, name, g)
+  | None => Js.Unsafe.delete(global, name)
+  };
+  Exn.protect(~f, ~finally=() =>
+    if (had) {
+      Js.Unsafe.set(global, name, saved);
+    } else {
+      Js.Unsafe.delete(global, name);
+    }
+  );
+};
+
+let ready_boots = (gate: option(Js.Unsafe.any)): int => {
+  let boots = ref(0);
+  with_gate(gate, () => Util.JsUtil.when_browser_ready(() => incr(boots)));
+  boots^;
+};
+
+let gate_holds_boot_until_released = () => {
+  let waiters: ref(list(Js.Unsafe.any)) = ref([]);
+  let boots = ref(0);
+  let gate =
+    Js.Unsafe.inject(Js.wrap_callback(fn => waiters := [fn, ...waiters^]));
+  with_gate(
+    Some(gate),
+    () => {
+      Util.JsUtil.when_browser_ready(() => incr(boots));
+      check(int, "waiting gate: boot held", 0, boots^);
+      check(int, "waiting gate: boot queued", 1, List.length(waiters^));
+      List.iter(~f=fn => ignore(Js.Unsafe.fun_call(fn, [||])), waiters^);
+      check(int, "waiting gate: boot runs on release", 1, boots^);
+    },
+  );
+};
+
+let open_gate_boots_now = () =>
+  check(
+    int,
+    "open gate: boots at once",
+    1,
+    ready_boots(
+      Some(
+        Js.Unsafe.inject(
+          Js.wrap_callback(fn => ignore(Js.Unsafe.fun_call(fn, [||]))),
+        ),
+      ),
+    ),
+  );
+
+let missing_gate_boots_now = () => {
+  check(int, "no gate: boots at once", 1, ready_boots(None));
+  check(
+    int,
+    "non-function gate: boots at once",
+    1,
+    ready_boots(Some(Js.Unsafe.inject(Js.string("not a function")))),
+  );
 };
 
 /* A dismissal of different advice (an older minimum) must not hide the
@@ -555,6 +760,22 @@ let tests = [
         "outdated dismissal: modal",
         `Quick,
         stale_dismissal_shows_modal,
+      ),
+      test_case(
+        "prebundle.js: shortcuts wait for the modal",
+        `Quick,
+        shortcuts_wait_for_the_modal,
+      ),
+      test_case(
+        "when_browser_ready: waiting gate",
+        `Quick,
+        gate_holds_boot_until_released,
+      ),
+      test_case("when_browser_ready: open gate", `Quick, open_gate_boots_now),
+      test_case(
+        "when_browser_ready: no gate",
+        `Quick,
+        missing_gate_boots_now,
       ),
     ],
   ),

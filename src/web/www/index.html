@@ -110,10 +110,13 @@
         var key = "HAZEL_BROWSER_WARNING_DISMISSED";
         /* Boot at once unless the modal below takes over the gate. Set
            first, so every early return (and any error before the modal
-           takes over) leaves Hazel free to boot. */
+           takes over) leaves Hazel free to boot. While
+           __hazelBrowserBlocked is true, prebundle.js keeps ninja-keys'
+           global shortcuts (e.g. Ctrl+K) from firing under the modal. */
         window.__hazelWhenReady = function (fn) {
           fn();
         };
+        window.__hazelBrowserBlocked = false;
         var missing = [];
         for (var i = 0; i < needs.length; i++) {
           var ok;
@@ -172,7 +175,9 @@
           ".hazel-bc h1{font-size:1.5em}" +
           ".hazel-bc-button{width:100%;text-align:center}}";
 
-        /* Hold Hazel's boot until the user clicks through. */
+        /* Hold Hazel's boot, and its shortcuts, until the user clicks
+           through. */
+        window.__hazelBrowserBlocked = true;
         var ready = false;
         var waiters = [];
         window.__hazelWhenReady = function (fn) {
@@ -185,6 +190,7 @@
         function release() {
           if (ready) return;
           ready = true;
+          window.__hazelBrowserBlocked = false;
           var q = waiters;
           waiters = [];
           for (var w = 0; w < q.length; w++) {

@@ -364,14 +364,13 @@ let start = default_model => {
 
 CoverageExport.install();
 
-/* Boot Hazel only once the browser check in index.html allows it: at once
-   on a supported browser or once its warning was dismissed, otherwise when
-   the user clicks "Try Hazel anyway". Without the gate (e.g. a page that
-   lacks the check), boot at once. */
+/* Booted through JsUtil.when_browser_ready (below), so only once the
+   browser check in index.html allows it. */
 let boot = (): unit =>
   switch (JsUtil.Fragment.get_current()) {
   | Some("debug") => DebugMode.go()
-  | _ =>
+  | None
+  | Some(_) =>
     /* Start the eval worker now, while the page is idle waiting on
        IndexedDB, not on first use. First use comes in the middle of a
        calculation, and a worker created while the main thread is busy does
@@ -406,11 +405,4 @@ let boot = (): unit =>
     });
   };
 
-let gate = Js.Unsafe.get(Js.Unsafe.global, "__hazelWhenReady");
-if (String.equal(Js.to_string(Js.typeof(gate)), "function")) {
-  ignore(
-    Js.Unsafe.fun_call(gate, [|Js.Unsafe.inject(Js.wrap_callback(boot))|]),
-  );
-} else {
-  boot();
-};
+JsUtil.when_browser_ready(boot);
