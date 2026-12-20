@@ -145,7 +145,20 @@ jobs:
 
       - uses: ./.github/actions/setup-hazel-toolchain
 
+      # New QCheck draws per run (test/run_node.sh's default seed is fixed).
+      # From the run id, so a re-run keeps the seed and a counterexample fails
+      # again rather than being re-run away.
+      - name: Choose the QCheck seed
+        id: seed
+        run: |
+          seed=$(( GITHUB_RUN_ID % 2147483647 ))
+          echo "seed=$seed" >> "$GITHUB_OUTPUT"
+          printf 'QCheck seed `%s`; replay with `QCHECK_SEED=%s ./run_tests`.\n' \
+            "$seed" "$seed" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Run tests
+        env:
+          QCHECK_SEED: ${{ steps.seed.outputs.seed }}
         run: make ci
         timeout-minutes: 60
 
