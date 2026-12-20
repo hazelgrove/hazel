@@ -56,24 +56,41 @@ let of_targets = (targets: Sample.targets): t => {
 let of_info_map =
     (~probe_all: bool, ~targets: Sample.targets, info_map: StaticsBase.Map.t)
     : t => {
-  statics:
-    Id.Map.filter_map(info_map, ~f=info =>
-      switch (info) {
-      | Info.InfoExp({elab_term, co_ctx, probe_targets, _}) =>
-        Some({
-          elab_term,
-          co_ctx,
-          probe_targets: probe_all ? ProbeAll : ProbeTargets(probe_targets),
-        })
-      | InfoDrv(_)
-      | InfoPat(_)
-      | InfoTyp(_)
-      | InfoTPat(_)
-      | InfoMod(_)
-      | InfoSig(_)
-      | InfoMPat(_)
-      | Secondary(_) => None
-      }
-    ),
-  targets,
+  let full =
+    Id.Map.fold(
+      targets,
+      ~init=[],
+      ~f=(~key as id, ~data as spec: Sample.capture_spec, acc) =>
+      spec.full ? [id, ...acc] : acc
+    );
+  /* a term holding a full-capture probe gets a witness of its own, so
+     its samples are retaken rather than replayed with elided values */
+  let witness = (pt: SubexpProbeTargets.t) =>
+    if (List.exists(full, ~f=id => MerkleSet.mem(id, pt.probe_ids))) {
+      ProbeTargets(SubexpProbeTargets.mark_full(pt));
+    } else {
+      probe_all ? ProbeAll : ProbeTargets(pt);
+    };
+  {
+    statics:
+      Id.Map.filter_map(info_map, ~f=info =>
+        switch (info) {
+        | Info.InfoExp({elab_term, co_ctx, probe_targets, _}) =>
+          Some({
+            elab_term,
+            co_ctx,
+            probe_targets: witness(probe_targets),
+          })
+        | InfoDrv(_)
+        | InfoPat(_)
+        | InfoTyp(_)
+        | InfoTPat(_)
+        | InfoMod(_)
+        | InfoSig(_)
+        | InfoMPat(_)
+        | Secondary(_) => None
+        }
+      ),
+    targets,
+  };
 };
