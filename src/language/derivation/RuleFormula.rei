@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type ctx_t = list(DrvTermBase.exp_t);
 module M:
   (
@@ -168,9 +168,9 @@ module M_Annotated: {
   let yojson_of_term: ('a, 'b, 'c) => 'd;
   let pp_term: ('a, 'b, 'c, 'd) => 'e;
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = M_Annotated.t('a, IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type term('a) = M_Annotated.term('a, IdTagged.IdTag.t);
 let get_symbols: t('a) => list(string);
 module M_Id: {

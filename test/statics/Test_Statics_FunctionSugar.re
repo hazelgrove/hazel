@@ -76,18 +76,13 @@ let binder_info_shape = (name, src, expected_arrow) =>
       let (asc_id_opt, ap_id) = binder_wrapper_ids(exp);
       let check_at = (~label, id) =>
         switch (Statics.Map.lookup(id, m)) {
-        | Some(InfoPat({cls, ty, ana, _})) =>
+        | Some(InfoPat({ cls, ty, ana, _ })) =>
           Alcotest.(check(string))(
             label ++ " — cls",
             Cls.show(Cls.Pat(ApFunc)),
             Cls.show(cls),
           );
-          Alcotest.check(
-            testable_typ,
-            label ++ " — ty",
-            expected_arrow,
-            ty,
-          );
+          Alcotest.check(testable_typ, label ++ " — ty", expected_arrow, ty);
           Alcotest.check(
             testable_typ,
             label ++ " — ana",

@@ -8,20 +8,20 @@ let traverse = (f: 'a => option('b), l: list('a)): option(list('b)) =>
 
 let replace = (f: 'a => option('a), o: 'a): 'a =>
   Option.value(f(o), ~default=o);
-let fold_left_opt:
-  type a acc. ((acc, a) => option(acc), list(a), acc) => option(acc) =
-  (f, list, init) => {
-    let rec aux = (acc, rest) =>
-      switch (rest) {
-      | [] => Some(acc)
-      | [x, ...xs] =>
-        switch (f(acc, x)) {
-        | None => None
-        | Some(nextAcc) => aux(nextAcc, xs)
-        }
-      };
-    aux(init, list);
-  };
+let fold_left_opt
+    : type a acc. ((acc, a) => option(acc), list(a), acc) => option(acc) =
+    (f, list, init) => {
+  let rec aux = (acc, rest) =>
+    switch (rest) {
+    | [] => Some(acc)
+    | [x, ...xs] =>
+      switch (f(acc, x)) {
+      | None => None
+      | Some(nextAcc) => aux(nextAcc, xs)
+      }
+    };
+  aux(init, list);
+};
 
 module Syntax = {
   let ( let* ) = (o, f) => Option.bind(o, ~f);

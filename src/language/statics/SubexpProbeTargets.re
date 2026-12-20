@@ -1,9 +1,9 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {probe_ids: MerkleSet.t(Id.t)};
 
-let empty: t = {probe_ids: MerkleSet.empty};
+let empty: t = { probe_ids: MerkleSet.empty };
 
 let union = (a: t, b: t): t => {
   probe_ids: MerkleSet.union(a.probe_ids, b.probe_ids),
@@ -19,4 +19,5 @@ let equal = (a: t, b: t): bool => MerkleSet.equal(a.probe_ids, b.probe_ids);
  * change that doesn't already show up in the elaboration. */
 let add_self = (~is_probed: bool, id: Id.t, t: t): t =>
   is_probed
-    ? {probe_ids: MerkleSet.union(MerkleSet.singleton(id), t.probe_ids)} : t;
+    ? { probe_ids: MerkleSet.union(MerkleSet.singleton(id), t.probe_ids) }
+    : t;

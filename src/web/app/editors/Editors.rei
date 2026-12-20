@@ -1,12 +1,12 @@
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type mode =
     | Scratch
     | Documentation
     | Exercises
     | Config
     | Tutorial;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Scratch(ScratchMode.Model.t)
     | Documentation(ScratchMode.Model.t)
@@ -19,7 +19,7 @@ module Model: {
   let extra_main_classes: t => list(string);
 };
 module StoreMode: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Model.mode;
   let key_string: string;
   let default: unit => Model.mode;
@@ -42,7 +42,7 @@ module Store: {
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
 };
 module Update: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | SwitchMode(Model.mode)
     | ShowConfig(ConfigurationMode.Model.config_type)
@@ -70,7 +70,7 @@ module Update: {
     Model.t;
 };
 module Selection: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Scratch(ScratchMode.Selection.t)
     | Exercises(ExercisesMode.Selection.t)

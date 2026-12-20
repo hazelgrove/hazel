@@ -1,10 +1,10 @@
 include (module type of {
   include CaretBase;
 });
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type caret = CaretBase.t;
 module Refractor = Refractors;
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   selection: Selection.t,
   relatives: Relatives.t,

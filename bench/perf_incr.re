@@ -136,7 +136,7 @@ let last_literal =
   List.find_map(
     id =>
       switch (Id.Map.find(parsed.terms, id)) {
-      | Some(Exp({term: Atom(a), _} as e)) =>
+      | Some(Exp({ term: Atom(a), _ } as e)) =>
         Option.map(a' => (Exp.rep_id(e), a, a'), bumped(a))
       /* All tiles except expression atoms are ineligible for the edit. */
       | _ => None
@@ -388,7 +388,7 @@ let json_of_outcome = (path: string, outcome: outcome): Yojson.Safe.t => {
     [("program", `String(path)), ("status", `String(status(outcome)))]
     @ (
       switch (outcome) {
-      | Measured({literal, reps, counts: r}) => [
+      | Measured({ literal, reps, counts: r }) => [
           ("literal", `String(literal)),
           ("statics", `Int(r.statics)),
           ("prev_steps", `Int(r.prev_steps)),
@@ -457,7 +457,7 @@ let () = {
          Printf.eprintf(
            "%s\n%!",
            switch (outcome) {
-           | Measured({reps, counts, _}) =>
+           | Measured({ reps, counts, _ }) =>
              Printf.sprintf(
                "%d steps from scratch, %d incremental (%d reps)",
                counts.scratch_steps,

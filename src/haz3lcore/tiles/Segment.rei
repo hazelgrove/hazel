@@ -1,5 +1,5 @@
 exception Empty_segment;
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = Base.segment;
 let equiv_mod_grout:
   (~mold_sorts: bool=?, Piece.segment, Piece.segment) => bool;

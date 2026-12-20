@@ -29,10 +29,10 @@ module Event: {
   let mk:
     Js_of_ocaml.Js.t({
       ..
-      altKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool)}),
-      clientX: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.number_t}),
-      clientY: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.number_t}),
-      ctrlKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool)}),
+      altKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool) }),
+      clientX: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.number_t }),
+      clientY: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.number_t }),
+      ctrlKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool) }),
       currentTarget:
         Js_of_ocaml.Js.gen_prop({
           ..
@@ -41,21 +41,21 @@ module Event: {
               Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element),
             ),
         }),
-      metaKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool)}),
-      shiftKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool)}),
+      metaKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool) }),
+      shiftKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool) }),
     }) =>
     t;
 };
 module MkState:
   () =>
    {
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type count = int;
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type button =
       | Up
       | Down;
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type state = {
       mutable button,
       mutable count: int,
@@ -63,7 +63,7 @@ module MkState:
       mutable has_left_down_loc: bool,
       mutable skip_count: bool,
     };
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type timer = option((state, state));
     let state: state;
     let delay_ms: float;

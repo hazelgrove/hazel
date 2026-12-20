@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type syntax = Base.piece;
 type external_action =
   | SampleFocus(Action.sample_focus)
@@ -9,7 +9,7 @@ type external_action =
   | SetSyntax(Base.segment)
   | JoinTextLines(int, int, Util.Direction.t)
   | FocusById(Util.Id.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type utility = {
   seg_to_term: Base.segment => option(Language.Any.t),
   term_to_seg: (~inline: bool, Language.Any.t) => Base.segment,
@@ -27,18 +27,18 @@ type utility = {
     option(Base.segment),
 };
 module Focusable: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type focus_keyboard = (Language.Id.t, Util.Direction.t) => unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type focus_pointer = Language.Id.t => unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     pointer: option(focus_pointer),
     keyboard: option(focus_keyboard),
   };
   let non: t;
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type info = {
   id: Language.Id.t,
   syntax: Base.segment,
@@ -56,7 +56,7 @@ module View: {
     below: option(Virtual_dom.Vdom.Node.t),
     error: bool,
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type status = {
     kind: ProjectorCore.Kind.t,
     sort: Language.Sort.t,
@@ -65,7 +65,7 @@ module View: {
     error: bool,
     warning: bool,
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type seg =
     (
       ~background: bool=?,
@@ -75,7 +75,7 @@ module View: {
       list(syntax)
     ) =>
     Virtual_dom.Vdom.Node.t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type args('model, 'action) = {
     model: 'model,
     info,
@@ -96,9 +96,9 @@ module View: {
     t;
 };
 module type Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action;
   let init: Language.Any.t => option(model);
   let focusable: Focusable.t;
