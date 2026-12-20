@@ -2,9 +2,10 @@ open Alcotest;
 module Js = Js_of_ocaml.Js;
 
 /* index.html carries an inline script that feature-detects the browser and
-   shows a dismissible banner when :has(), color-mix() or showPopover is
-   missing (issue 2773). It is plain JS in a page, so run the real script
-   text against stubbed browser globals and look at what it would show. */
+   covers the page with a crash-screen-style modal when :has(), color-mix()
+   or showPopover is missing (issue 2773). It is plain JS in a page, so run
+   the real script text against stubbed browser globals and look at what it
+   would show. */
 
 let index_rel = "src/web/www/index.html";
 
@@ -59,11 +60,21 @@ let modern = {
   dismissed: None,
 };
 
-/* What the script did: banners shown, the first one's text, whether clicking
-   its Dismiss button removed it, and the dismissal key afterwards. */
+/* What the script did: modals shown, window key listeners installed, all
+   text in the first modal, whether it is a labelled alertdialog showing the
+   crash-screen picture, whether its injected CSS avoids the gated features,
+   whether its button had focus, whether a keydown was stopped before and
+   let through after clicking "Try Hazel anyway", whether that click removed
+   the modal and its style, and the dismissal key afterwards. */
 type outcome = {
   shown: int,
+  listening: int,
   text: option(string),
+  dialog: bool,
+  plain_css: bool,
+  focused: bool,
+  keys_blocked: bool,
+  keys_freed: bool,
   removed: bool,
   stored: option(string),
 };
@@ -77,7 +88,6 @@ let marker = "/*SCRIPT*/";
 
 let harness =
   {|
-  var shown = [];
   var store = {};
   if (env.dismissed !== null) store[key] = env.dismissed;
   var localStorage = {
@@ -94,31 +104,96 @@ let harness =
   var HTMLElement = {
     prototype: env.popover ? { showPopover: function () {} } : {},
   };
-  var listeners = [];
+  function on(table) {
+    return function (type, f) { (table[type] = table[type] || []).push(f); };
+  }
+  function off(table) {
+    return function (type, f) {
+      table[type] = (table[type] || []).filter(function (g) { return g !== f; });
+    };
+  }
+  var windowListeners = {};
+  var window = {
+    addEventListener: on(windowListeners),
+    removeEventListener: off(windowListeners),
+  };
+  var documentListeners = {};
+  function node(tag) {
+    var el = {
+      tagName: tag, className: "", id: "", textContent: "",
+      attrs: {}, children: [], listeners: {}, parentNode: null,
+      setAttribute: function (k, v) { el.attrs[k] = String(v); },
+      addEventListener: on(null),
+      appendChild: function (c) { el.children.push(c); c.parentNode = el; },
+      removeChild: function (c) {
+        el.children = el.children.filter(function (d) { return d !== c; });
+        c.parentNode = null;
+      },
+      contains: function (c) {
+        if (c === el) return true;
+        return el.children.some(function (d) { return d.contains(c); });
+      },
+      focus: function () { document.activeElement = el; },
+    };
+    el.addEventListener = on(el.listeners);
+    return el;
+  }
   var document = {
-    addEventListener: function (_, f) { listeners.push(f); },
-    createElement: function (tag) {
-      var el = {
-        tag: tag, style: {}, children: [],
-        setAttribute: function () {},
-        addEventListener: function (_, f) { el.click = f; },
-        appendChild: function (c) { el.children.push(c); },
-        remove: function () { el.removed = true; },
-      };
-      return el;
-    },
-    body: { appendChild: function (b) { shown.push(b); } },
+    addEventListener: on(documentListeners),
+    removeEventListener: off(documentListeners),
+    createElement: node,
+    head: node("head"),
+    body: node("body"),
+    activeElement: null,
   };
   |}
   ++ marker
   ++ {|
-  listeners.forEach(function (f) { f(); });
-  var banner = shown[0];
-  var out = { shown: shown.length, text: null, removed: false };
-  if (banner) {
-    out.text = banner.children[0].textContent;
-    banner.children[1].click();
-    out.removed = !!banner.removed;
+  function all(el) {
+    return [el].concat.apply([el], el.children.map(all));
+  }
+  function find(el, tag) {
+    return all(el).filter(function (d) { return d.tagName === tag; })[0];
+  }
+  function fire(table, type, ev) {
+    (table[type] || []).forEach(function (f) { f(ev); });
+  }
+  function keyStopped() {
+    var stopped = false;
+    fire(windowListeners, "keydown",
+      { stopPropagation: function () { stopped = true; } });
+    return stopped;
+  }
+  fire(documentListeners, "DOMContentLoaded");
+  var overlay = document.body.children[0];
+  var style = document.head.children[0];
+  var out = {
+    shown: document.body.children.length,
+    listening: (windowListeners.keydown || []).length,
+    text: null, dialog: false, plainCss: false, focused: false,
+    keysBlocked: false, keysFreed: false, removed: false,
+  };
+  if (overlay) {
+    var title = find(overlay, "h1");
+    var button = find(overlay, "button");
+    var img = find(overlay, "img");
+    out.text = all(overlay).map(function (d) { return d.textContent; })
+      .join("\n");
+    out.dialog = overlay.attrs.role === "alertdialog"
+      && overlay.attrs["aria-modal"] === "true"
+      && !!title && title.id !== ""
+      && overlay.attrs["aria-labelledby"] === title.id
+      && !!img && img.attrs.src === "img/dead-hazel.png";
+    out.plainCss = !!style && style.tagName === "style"
+      && !/oklch|color-mix|:has\(|var\(|gap\s*:/.test(style.textContent);
+    out.focused = !!button && document.activeElement === button;
+    out.keysBlocked = keyStopped();
+    if (button) {
+      fire(button.listeners, "click");
+      out.removed = document.body.children.length === 0
+        && document.head.children.length === 0;
+    }
+    out.keysFreed = !keyStopped();
   }
   out.stored = key in store ? store[key] : null;
   return out;
@@ -127,7 +202,11 @@ let harness =
 let opt_string = (v): option(string) =>
   Js.Opt.to_option(v) |> Option.map(~f=Js.to_string);
 
-/* Runs the real script in [browser], then clicks Dismiss if a banner shows. */
+let bool_field = (o, name: string): bool =>
+  Js.to_bool(Js.Unsafe.get(o, name));
+
+/* Runs the real script in [browser], then clicks "Try Hazel anyway" if a
+   modal shows. */
 let run = (browser: browser): outcome => {
   let full =
     switch (String.substr_index(harness, ~pattern=marker)) {
@@ -166,79 +245,142 @@ let run = (browser: browser): outcome => {
     );
   {
     shown: Js.Unsafe.get(out, "shown"),
+    listening: Js.Unsafe.get(out, "listening"),
     text: opt_string(Js.Unsafe.get(out, "text")),
-    removed: Js.to_bool(Js.Unsafe.get(out, "removed")),
+    dialog: bool_field(out, "dialog"),
+    plain_css: bool_field(out, "plainCss"),
+    focused: bool_field(out, "focused"),
+    keys_blocked: bool_field(out, "keysBlocked"),
+    keys_freed: bool_field(out, "keysFreed"),
+    removed: bool_field(out, "removed"),
     stored: opt_string(Js.Unsafe.get(out, "stored")),
   };
 };
 
-/* How many banners the script shows in [browser]. */
-let banners = (browser: browser): int => run(browser).shown;
+let mentions = (out: outcome, s: string): bool =>
+  switch (out.text) {
+  | Some(t) => String.is_substring(t, ~substring=s)
+  | None => false
+  };
 
-let supported_shows_nothing = () =>
-  check(int, "no banner on a supported browser", 0, banners(modern));
+/* The checks every shown modal must pass: one modal, an accessible dialog
+   with the crash-screen picture, CSS that works without the missing
+   features, focus on the button, keys held back from the app, and the
+   required browsers named. */
+let check_modal = (what: string, out: outcome): unit => {
+  check(int, what ++ ": one modal", 1, out.shown);
+  check(bool, what ++ ": alertdialog labelled by heading", true, out.dialog);
+  check(bool, what ++ ": CSS avoids gated features", true, out.plain_css);
+  check(bool, what ++ ": button focused", true, out.focused);
+  check(bool, what ++ ": keys held from the app", true, out.keys_blocked);
+  List.iter(
+    ~f=
+      browser =>
+        check(
+          bool,
+          what ++ ": names " ++ browser,
+          true,
+          mentions(out, browser),
+        ),
+    ["Chrome", "Edge 114+", "Safari 17+", "iOS 17+", "Firefox 125+"],
+  );
+  check(
+    bool,
+    what ++ ": offers Try Hazel anyway",
+    true,
+    mentions(out, "Try Hazel anyway"),
+  );
+};
 
-let missing_has_shows_banner = () => {
+/* Which feature names the modal lists as missing. */
+let features = [
+  ("has", "CSS :has()"),
+  ("colors", "color-mix()"),
+  ("popover", "showPopover"),
+];
+
+let check_missing = (what: string, out: outcome, missing: list(string)) =>
+  List.iter(
+    ~f=
+      ((id, name)) =>
+        check(
+          bool,
+          what ++ ": lists " ++ name ++ " iff missing",
+          List.mem(missing, id, ~equal=String.equal),
+          mentions(out, "Missing: ") && mentions(out, name),
+        ),
+    features,
+  );
+
+let supported_shows_nothing = () => {
+  let out = run(modern);
+  check(int, "no modal on a supported browser", 0, out.shown);
+  check(int, "no key listeners on a supported browser", 0, out.listening);
+};
+
+let missing_has_shows_modal = () => {
   let out =
     run({
       ...modern,
       has: false,
     });
-  check(int, "banner without :has()", 1, out.shown);
-  check(
-    bool,
-    "banner names the required browsers",
-    true,
-    switch (out.text) {
-    | Some(t) => Str.string_match(Str.regexp(".*Safari 17.*"), t, 0)
-    | None => false
-    },
-  );
+  check_modal("no :has()", out);
+  check_missing("no :has()", out, ["has"]);
 };
 
-let missing_colors_shows_banner = () =>
-  check(
-    int,
-    "banner without color-mix()",
-    1,
-    banners({
+let missing_colors_shows_modal = () => {
+  let out =
+    run({
       ...modern,
       colors: false,
-    }),
-  );
+    });
+  check_modal("no color-mix()", out);
+  check_missing("no color-mix()", out, ["colors"]);
+};
 
-let missing_popover_shows_banner = () =>
-  check(
-    int,
-    "banner without showPopover",
-    1,
-    banners({
+let missing_popover_shows_modal = () => {
+  let out =
+    run({
       ...modern,
       popover: false,
-    }),
-  );
+    });
+  check_modal("no showPopover", out);
+  check_missing("no showPopover", out, ["popover"]);
+};
 
-let throwing_check_shows_banner = () =>
-  check(
-    int,
-    "a check that throws (no CSS global) counts as missing",
-    1,
-    banners({
+let several_missing_listed = () => {
+  let out =
+    run({
+      ...modern,
+      has: false,
+      popover: false,
+    });
+  check_modal("no :has() or showPopover", out);
+  check_missing("no :has() or showPopover", out, ["has", "popover"]);
+};
+
+/* Without a CSS global both CSS.supports checks throw. */
+let throwing_check_shows_modal = () => {
+  let out =
+    run({
       ...modern,
       css: false,
-    }),
-  );
+    });
+  check_modal("checks throw", out);
+  check_missing("checks throw", out, ["has", "colors"]);
+};
 
-let dismiss_removes_and_is_remembered = () => {
+let try_anyway_removes_and_is_remembered = () => {
   let first =
     run({
       ...modern,
       popover: false,
     });
-  check(bool, "clicking dismiss removes the banner", true, first.removed);
+  check(bool, "Try Hazel anyway removes the modal", true, first.removed);
+  check(bool, "Try Hazel anyway frees the keys", true, first.keys_freed);
   check(
     bool,
-    "clicking dismiss writes localStorage",
+    "Try Hazel anyway writes localStorage",
     true,
     Option.is_some(first.stored),
   );
@@ -248,17 +390,16 @@ let dismiss_removes_and_is_remembered = () => {
       popover: false,
       dismissed: first.stored,
     });
-  check(int, "no banner once dismissed", 0, again.shown);
+  check(int, "no modal once dismissed", 0, again.shown);
+  check(int, "no key listeners once dismissed", 0, again.listening);
 };
 
 /* A dismissal of different advice (an older minimum) must not hide the
-   banner when the browser fails the current checks. */
-let stale_dismissal_shows_banner = () =>
-  check(
-    int,
-    "banner despite an outdated dismissal",
-    1,
-    banners({
+   modal when the browser fails the current checks. */
+let stale_dismissal_shows_modal = () =>
+  check_modal(
+    "outdated dismissal",
+    run({
       ...modern,
       popover: false,
       dismissed: Some("1"),
@@ -270,27 +411,24 @@ let tests = [
     "BrowserCheck",
     [
       test_case("supported browser: silent", `Quick, supported_shows_nothing),
-      test_case("no :has(): banner", `Quick, missing_has_shows_banner),
+      test_case("no :has(): modal", `Quick, missing_has_shows_modal),
+      test_case("no color-mix(): modal", `Quick, missing_colors_shows_modal),
+      test_case("no showPopover: modal", `Quick, missing_popover_shows_modal),
       test_case(
-        "no color-mix(): banner",
+        "several missing: all listed",
         `Quick,
-        missing_colors_shows_banner,
+        several_missing_listed,
+      ),
+      test_case("check throws: modal", `Quick, throwing_check_shows_modal),
+      test_case(
+        "Try Hazel anyway removes and persists",
+        `Quick,
+        try_anyway_removes_and_is_remembered,
       ),
       test_case(
-        "no showPopover: banner",
+        "outdated dismissal: modal",
         `Quick,
-        missing_popover_shows_banner,
-      ),
-      test_case("check throws: banner", `Quick, throwing_check_shows_banner),
-      test_case(
-        "dismiss removes and persists",
-        `Quick,
-        dismiss_removes_and_is_remembered,
-      ),
-      test_case(
-        "outdated dismissal: banner",
-        `Quick,
-        stale_dismissal_shows_banner,
+        stale_dismissal_shows_modal,
       ),
     ],
   ),
