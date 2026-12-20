@@ -16,7 +16,7 @@ let printed_with_ascriptions = (exp: Language.Exp.t): string =>
       ~settings={
         ...
           Settings.of_core(
-            ~inline=true,
+            ~inline=Inline,
             ~fold_fn_bodies=`NoFold,
             Language.CoreSettings.off,
           ),
@@ -77,7 +77,7 @@ map@<T>@<Int>(fun e -> string_length(e), ["hello","bar"])|},
         Haz3lcore.ExpToSegment.(
           exp_to_segment(
             ~settings=
-              Settings.of_core(~inline=true, Language.CoreSettings.off),
+              Settings.of_core(~inline=Inline, Language.CoreSettings.off),
             parse_exp({|typfun T1 -> (fun (x : Int) : T -> x, (? : T1))|}),
           )
         )
@@ -85,7 +85,7 @@ map@<T>@<Int>(fun e -> string_length(e), ["hello","bar"])|},
         Haz3lcore.ExpToSegment.(
           exp_to_segment(
             ~settings=
-              Settings.of_core(~inline=true, Language.CoreSettings.off),
+              Settings.of_core(~inline=Inline, Language.CoreSettings.off),
             parse_and_evaluate(
               {|type T = Int in let f = fun (x : T) -> x in typfun T -> (f, (? : T))|},
             ),

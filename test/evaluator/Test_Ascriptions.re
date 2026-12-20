@@ -23,7 +23,7 @@ let result = (src: string): string =>
     Printer.of_segment(
       ExpToSegment.exp_to_segment(
         ~settings={
-          ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on),
+          ...ExpToSegment.Settings.of_core(~inline=Inline, CoreSettings.on),
           show_ascriptions: true,
         },
         parse_and_evaluate(src),
