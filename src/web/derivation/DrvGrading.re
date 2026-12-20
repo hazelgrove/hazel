@@ -13,7 +13,7 @@ open Util;
 /* Errors that arise from the surrounding exercise context rather than from
    rule verification itself (missing rule choice, unparseable conclusion, …). */
 module ExternalError = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | NoRule
     | NotAvailable
@@ -29,7 +29,7 @@ module ExternalError = {
     | NotAJudgment => "Conclusion is not a judgement"
     | NoResult => "No result";
 
-  let show = e => show(e) |> Printf.sprintf("❓ %s");
+  let show = e => show(e) |> sprintf("❓ %s");
 };
 
 open DerivationExercise;
@@ -57,21 +57,22 @@ module ProofTree = {
 
   let mk =
       (eds: p(Editor.t), ~stitched_results: stitched(option(Exp.t))): t => {
-    List.map2(Tree.combine, stitched_results.trees, eds.trees)
+    List.map2_exn(stitched_results.trees, eds.trees, ~f=Tree.combine)
     |> List.map(
-         Tree.map(
-           fun
-           | (Some(result), Abbr.Just({rule, _})) =>
-             Abbr.Just({
-               jdmt: conclusion_of_result(result),
-               rule,
-             })
-           | (None, Abbr(i)) => Abbr(i)
-           | _ =>
-             failwith(
-               "DrvGrading.ProofTree.mk: editors/results inconsistent",
-             ),
-         ),
+         ~f=
+           Tree.map(
+             fun
+             | (Some(result), Abbr.Just({ rule, _ })) =>
+               Abbr.Just({
+                 jdmt: conclusion_of_result(result),
+                 rule,
+               })
+             | (None, Abbr(i)) => Abbr(i)
+             | _ =>
+               failwith(
+                 "DrvGrading.ProofTree.mk: editors/results inconsistent",
+               ),
+           ),
        );
   };
 };
@@ -79,7 +80,7 @@ module ProofTree = {
 /* Verified trees: each node carries the rule the user selected (if any) and
    a per-node verification result. */
 module VerifiedTree = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = list(Tree.p(info))
   and info = {
     rule: option(rule),
@@ -106,19 +107,19 @@ module VerifiedTree = {
         concl: abbr(ProofTree.res),
         prems: list((tree(info), option(Drv.Exp.t))),
       ) => {
-    let (sub_trees, prems) = List.split(prems);
+    let (sub_trees, prems) = List.unzip(prems);
     let res =
       switch (concl) {
-      | Abbr(Some(i)) => List.nth(acc, i) |> fst |> Tree.value
+      | Abbr(Some(i)) => List.nth_exn(acc, i) |> fst |> Tree.value
       | Abbr(None) => {
           res: Pending(NoAbbr),
           rule: None,
         }
-      | Just({rule: None, _}) => {
+      | Just({ rule: None, _ }) => {
           res: Pending(NoRule),
           rule: None,
         }
-      | Just({rule: Some(rule), jdmt: concl}) =>
+      | Just({ rule: Some(rule), jdmt: concl }) =>
         switch (RuleImage.to_rule(rule_set, rule)) {
         | None => {
             res: Pending(NotAvailable),
@@ -132,9 +133,10 @@ module VerifiedTree = {
               let prems =
                 prems
                 |> List.map(
-                     fun
-                     | Some(prem) => prem
-                     | None => Drv.Exp.fresh(Hole(DrvGrammar.EmptyHole)),
+                     ~f=
+                       fun
+                       | Some(prem) => prem
+                       | None => Drv.Exp.fresh(Hole(DrvGrammar.EmptyHole)),
                    );
               let res = RuleVerify.verify(spec, (concl, prems));
               switch (res) {
@@ -142,7 +144,7 @@ module VerifiedTree = {
               | _ =>
                 switch (RuleVerify.all_partial_correct(res)) {
                 | Some(specced) => PartialCorrect(specced)
-                | None => Incorrect(res |> List.rev |> List.hd)
+                | None => Incorrect(List.last_exn(res))
                 }
               };
             | Error(e) => Pending(e)
@@ -159,24 +161,24 @@ module VerifiedTree = {
       };
     let concl =
       switch (concl) {
-      | Abbr(Some(i)) => List.nth(acc, i) |> snd
-      | Just({jdmt: Ok(jdmt), _}) => Some(jdmt)
+      | Abbr(Some(i)) => List.nth_exn(acc, i) |> snd
+      | Just({ jdmt: Ok(jdmt), _ }) => Some(jdmt)
       | _ => None
       };
     (Tree.Node(res, sub_trees), concl);
   };
 
-  let verify: (RuleImage.rule_set, ProofTree.t) => t =
-    (rule_set, ts) => {
-      let folded =
-        List.fold_left(
+  let verify: (RuleImage.rule_set, ProofTree.t) => t = (rule_set, ts) => {
+    let folded =
+      List.fold_left(
+        ~f=
           (acc, tree) =>
             acc @ [Tree.fold_deep(verify_single(rule_set, acc), tree)],
-          [],
-          ts,
-        );
-      List.map(fst, folded);
-    };
+        ~init=[],
+        ts,
+      );
+    List.map(~f=fst, folded);
+  };
 
   let mk =
       (eds: p(Editor.t), ~stitched_results: stitched(option(Exp.t))): t => {

@@ -2,10 +2,7 @@ open Util;
 open HighLevelNodeMap.Public;
 open Language;
 open OptUtil.Syntax;
-
-/* phase timers for the journal's perf lines */
-let build = (z, info_map) =>
-  PerfTimer.time("node-map", () => build(z, info_map));
+open Poly;
 
 type node_map = HighLevelNodeMap.t;
 type node = HighLevelNodeMap.node;
@@ -27,7 +24,7 @@ module Local = {
        calling get_inner_term_id(curr_node_info, Body) will return the id of the body "100 + 200".
        */
       switch (node.info) {
-      | InfoExp({user_term: term, _}) =>
+      | InfoExp({ user_term: term, _ }) =>
         switch (Exp.term_of(term)) {
         | Let(pat, def, body) =>
           switch (inner_term) {
@@ -69,7 +66,7 @@ module Local = {
        the members), which must never be an edit target. */
     let is_module_member = (node: node): bool =>
       switch (node.info) {
-      | InfoExp({cls: Mod(_), _}) => true
+      | InfoExp({ cls: Mod(_), _ }) => true
       | _ => false
       };
 
@@ -119,14 +116,8 @@ module Local = {
       : option((Segment.t, option(Segment.t))) => {
     switch (action) {
     | Insert(_, _, _) =>
-      let* old_segment =
-        PerfTimer.time("diff/segment", () =>
-          segment_of_term(old_zipper, None, old_syntax)
-        );
-      let new_segment =
-        PerfTimer.time("diff/segment", () =>
-          segment_of_term(new_zipper, None, new_syntax)
-        );
+      let* old_segment = segment_of_term(old_zipper, None, old_syntax);
+      let new_segment = segment_of_term(new_zipper, None, new_syntax);
       Some((old_segment, new_segment));
     | Update(_, path, _)
     | Delete(_, path) =>
@@ -138,34 +129,17 @@ module Local = {
          raising. Historical bug: using [[path_to_id]] here raised
          "Path X not found in node map" after every successful delete,
          surfacing to the agent as a spurious tool-call failure. */
-      let old_statics =
-        PerfTimer.time("diff/statics", () => mk_statics(old_zipper));
-      let* old_node_map =
-        PerfTimer.time("diff/node-map", () =>
-          HighLevelNodeMap.build(old_zipper, old_statics)
-        );
-      let new_statics =
-        PerfTimer.time("diff/statics", () => mk_statics(new_zipper));
-      let* new_node_map =
-        PerfTimer.time("diff/node-map", () =>
-          HighLevelNodeMap.build(new_zipper, new_statics)
-        );
-      let old_target_id =
-        PerfTimer.time("diff/path", () => path_to_id(old_node_map, path));
+      let old_statics = mk_statics(old_zipper);
+      let* old_node_map = HighLevelNodeMap.build(old_zipper, old_statics);
+      let new_statics = mk_statics(new_zipper);
+      let* new_node_map = HighLevelNodeMap.build(new_zipper, new_statics);
+      let old_target_id = path_to_id(old_node_map, path);
       let* old_segment =
-        PerfTimer.time("diff/segment", () =>
-          segment_of_term(old_zipper, Some(old_target_id), old_syntax)
-        );
+        segment_of_term(old_zipper, Some(old_target_id), old_syntax);
       let new_segment =
-        switch (
-          PerfTimer.time("diff/path", () =>
-            path_to_id_opt(new_node_map, path)
-          )
-        ) {
+        switch (path_to_id_opt(new_node_map, path)) {
         | Some(new_target_id) =>
-          PerfTimer.time("diff/segment", () =>
-            segment_of_term(new_zipper, Some(new_target_id), new_syntax)
-          )
+          segment_of_term(new_zipper, Some(new_target_id), new_syntax)
         | None => None
         };
       Some((old_segment, new_segment));
@@ -219,7 +193,7 @@ module Local = {
               ~of_def,
               ~of_body,
             );
-          PerfTimer.time("errors", () => ErrorPrint.all(initial_subtree));
+          ErrorPrint.all(initial_subtree);
         };
       let new_subtree =
         GeneralTreeUtils.subtree_of(
@@ -229,12 +203,11 @@ module Local = {
           ~of_def,
           ~of_body,
         );
-      let new_errors =
-        PerfTimer.time("errors", () => ErrorPrint.all(new_subtree));
+      let new_errors = ErrorPrint.all(new_subtree);
       if (List.length(new_errors) > List.length(initial_errors)) {
         Some(
           "Not applying the action you requested as it would have the following static error(s): "
-          ++ String.concat(", ", new_errors),
+          ++ String.concat(~sep=", ", new_errors),
         );
       } else {
         None;
@@ -252,28 +225,22 @@ module Local = {
     let pad_fusing_edges = (z: Zipper.t, seg: Segment.t): Segment.t => {
       let edge_token = (d: Direction.t, p: Piece.t): option(Token.t) =>
         switch (p) {
-        | Secondary({content: Whitespace(s) | Comment(s), _}) => Some(s)
+        | Secondary({ content: Whitespace(s) | Comment(s), _ }) => Some(s)
         | Grout(_)
         | Projector(_) => None
         | Tile(t) =>
-          let* shard =
-            d == Left
-              ? ListUtil.hd_opt(t.shards) : ListUtil.last_opt(t.shards);
-          List.nth_opt(Tile.label(t), shard);
+          let* shard = d == Left ? List.hd(t.shards) : List.last(t.shards);
+          List.nth(Tile.label(t), shard);
         };
       let outer_token = (d: Direction.t): option(Token.t) => {
         let (l_sibs, r_sibs) = z.relatives.siblings;
-        switch (
-          d == Left ? ListUtil.last_opt(l_sibs) : ListUtil.hd_opt(r_sibs)
-        ) {
+        switch (d == Left ? List.last(l_sibs) : List.hd(r_sibs)) {
         | Some(p) => edge_token(Direction.toggle(d), p)
         | None =>
           let* a = Ancestors.parent(z.relatives.ancestors);
           let* shard =
-            d == Left
-              ? ListUtil.last_opt(fst(a.shards))
-              : ListUtil.hd_opt(snd(a.shards));
-          List.nth_opt(Ancestor.label(a), shard);
+            d == Left ? List.last(fst(a.shards)) : List.hd(snd(a.shards));
+          List.nth(Ancestor.label(a), shard);
         };
       };
       let fuses = (l: option(Token.t), r: option(Token.t)): bool =>
@@ -287,7 +254,7 @@ module Local = {
           content: Secondary.Whitespace(Token.space),
         });
       let seg_edge = (d: Direction.t, seg: Segment.t) => {
-        let* p = d == Left ? ListUtil.hd_opt(seg) : ListUtil.last_opt(seg);
+        let* p = d == Left ? List.hd(seg) : List.last(seg);
         edge_token(d, p);
       };
       let seg =
@@ -304,7 +271,8 @@ module Local = {
        the run's linebreak ids and allocate only missing pieces. */
     let is_linebreak = (p: Piece.t): bool =>
       switch (p) {
-      | Secondary({content: Whitespace(s), _}) => s == Token.linebreak
+      | Secondary({ content: Whitespace(s), _ }) =>
+        String.equal(s, Token.linebreak)
       | _ => false
       };
     let is_binding_tile = (p: Piece.t): bool =>
@@ -333,7 +301,7 @@ module Local = {
                   || module_body
                   && (
                     switch (p) {
-                    | Secondary({content: Whitespace(_), _}) => true
+                    | Secondary({ content: Whitespace(_), _ }) => true
                     | _ => false
                     }
                   ) =>
@@ -345,10 +313,10 @@ module Local = {
             switch (prev) {
             | Some(Piece.Tile(t)) when Tile.is_semi(t) =>
               Option.to_list(member)
-            | _ => Option.to_list(Option.map(Piece.id, prev))
+            | _ => Option.to_list(Option.map(prev, ~f=Piece.id))
             };
           [
-            `Run((prev, run, List.nth_opt(rest, 0), witness)),
+            `Run((prev, run, List.hd(rest), witness)),
             ...runs(prev, member, rest),
           ];
         | [p, ...rest] =>
@@ -363,82 +331,82 @@ module Local = {
             };
           [`Tok(p), ...runs(Some(p), member, rest)];
         };
-      let id = Option.map(Piece.id);
+      let id = Option.map(~f=Piece.id);
       let old_runs =
         runs(None, None, before)
         |> List.filter_map(
-             fun
-             | `Run(_, [p, ..._] as run, r, witness) =>
-               Some((Piece.id(p), (witness, run, id(r))))
-             | _ => None,
+             ~f=
+               fun
+               | `Run(_, [p, ..._] as run, r, witness) =>
+                 Some((Piece.id(p), (witness, run, id(r))))
+               | _ => None,
            )
-        |> List.to_seq
-        |> Id.Map.of_seq;
+        |> Id.Map.of_list;
       runs(None, None, seg)
       |> List.concat_map(
-           fun
-           | `Tok(p) => [p]
-           | `Run(left, run, right, witness) => {
-               let preserved =
-                 switch (Id.Map.find_opt(Piece.id(List.hd(run)), old_runs)) {
-                 | Some((l, old, r)) =>
-                   l == witness && r == id(right) && old == run
-                 | None => false
-                 };
-               if (preserved) {
-                 run;
-               } else {
-                 let n =
-                   module_body
-                     ? switch (left) {
-                       | Some(Piece.Tile(t)) when Tile.is_semi(t) => 2
-                       | _ => 1
-                       }
-                     : (
-                       switch (left, right) {
-                       | (None, _) => 0
-                       | (Some(l), Some(r))
-                           when is_binding_tile(l) && is_binding_tile(r) => 2
-                       | _ => 1
-                       }
-                     );
-                 if (module_body) {
-                   /* A retained newline keeps its indent pieces too. The
-                      region reindenter only visits newly allocated lines. */
-                   let rec lines = ps =>
-                     switch (ps) {
-                     | [] => []
-                     | [lb, ...rest] =>
-                       let rec spaces = (acc, ps) =>
-                         switch (ps) {
-                         | [p, ...rest] when !is_linebreak(p) =>
-                           spaces([p, ...acc], rest)
-                         | _ => (List.rev(acc), ps)
-                         };
-                       let (indent, rest) = spaces([], rest);
-                       [(lb, indent), ...lines(rest)];
-                     };
-                   let existing = lines(run);
-                   let last_indent = snd(List.hd(List.rev(existing)));
-                   List.init(n, i =>
-                     switch (List.nth_opt(existing, i)) {
-                     | Some((lb, indent)) => [
-                         lb,
-                         ...i == n - 1 ? last_indent : indent,
-                       ]
-                     | None => [linebreak()]
-                     }
-                   )
-                   |> List.concat;
+           ~f=
+             fun
+             | `Tok(p) => [p]
+             | `Run(left, run, right, witness) => {
+                 let preserved =
+                   Id.Map.find(old_runs, Piece.id(List.hd_exn(run)))
+                   |> Option.exists(~f=((l, old, r)) =>
+                        l == witness && r == id(right) && old == run
+                      );
+                 if (preserved) {
+                   run;
                  } else {
-                   let kept = List.filteri((i, _) => i < n, run);
-                   kept
-                   @ List.init(max(0, n - List.length(kept)), _ =>
-                       linebreak()
-                     );
+                   let n =
+                     module_body
+                       ? switch (left) {
+                         | Some(Piece.Tile(t)) when Tile.is_semi(t) => 2
+                         | _ => 1
+                         }
+                       : (
+                         switch (left, right) {
+                         | (None, _) => 0
+                         | (Some(l), Some(r))
+                             when is_binding_tile(l) && is_binding_tile(r) => 2
+                         | _ => 1
+                         }
+                       );
+                   if (module_body) {
+                     /* A retained newline keeps its indent pieces too. The
+                        region reindenter only visits newly allocated lines. */
+                     let rec lines = ps =>
+                       switch (ps) {
+                       | [] => []
+                       | [lb, ...rest] =>
+                         let rec spaces = (acc, ps) =>
+                           switch (ps) {
+                           | [p, ...rest] when !is_linebreak(p) =>
+                             spaces([p, ...acc], rest)
+                           | _ => (List.rev(acc), ps)
+                           };
+                         let (indent, rest) = spaces([], rest);
+                         [(lb, indent), ...lines(rest)];
+                       };
+                     let existing = lines(run);
+                     let last_indent = snd(List.last_exn(existing));
+                     List.init(n, ~f=i =>
+                       switch (List.nth(existing, i)) {
+                       | Some((lb, indent)) => [
+                           lb,
+                           ...i == n - 1 ? last_indent : indent,
+                         ]
+                       | None => [linebreak()]
+                       }
+                     )
+                     |> List.concat;
+                   } else {
+                     let kept = List.filteri(run, ~f=(i, _) => i < n);
+                     kept
+                     @ List.init(max(0, n - List.length(kept)), ~f=_ =>
+                         linebreak()
+                       );
+                   };
                  };
-               };
-             },
+               },
          );
     };
     let normalize_top_level_whitespace =
@@ -460,7 +428,7 @@ module Local = {
       };
     let is_space = (p: Piece.t): bool =>
       switch (p) {
-      | Secondary({content: Whitespace(w), _}) => w != Token.linebreak
+      | Secondary({ content: Whitespace(w), _ }) => w != Token.linebreak
       | _ => false
       };
     let is_mod_body = (t: Tile.t): bool =>
@@ -474,13 +442,17 @@ module Local = {
         };
       /* Cleanup is confined to new joins. Even an incomplete old member or
          hand-spaced separator elsewhere in this module is outside the edit. */
-      let id = Option.map(Piece.id);
+      let id = Option.map(~f=Piece.id);
       let rec boundaries = (prev, ps, acc) =>
         switch (ps) {
         | [] => acc
         | [p, ...rest] =>
           let acc =
-            Id.Map.add(Piece.id(p), (id(prev), id(next_tok(rest))), acc);
+            Id.Map.set(
+              acc,
+              ~key=Piece.id(p),
+              ~data=(id(prev), id(next_tok(rest))),
+            );
           let prev =
             switch (p) {
             | Piece.Secondary(_) => prev
@@ -490,7 +462,7 @@ module Local = {
         };
       let old_boundaries = boundaries(None, before, Id.Map.empty);
       let unchanged = (prev, p, rest) =>
-        Id.Map.find_opt(Piece.id(p), old_boundaries)
+        Id.Map.find(old_boundaries, Piece.id(p))
         == Some((id(prev), id(next_tok(rest))));
       /* Deleting a member leaves a convex grout in its slot (destruct
          replaces, it does not remove); a hole standing alone between
@@ -498,10 +470,7 @@ module Local = {
          separator collapse below. Holes INSIDE a member (e.g. `let x = ?`)
          have a non-separator neighbor and are kept. */
       let is_member_boundary = (tok: option(Piece.t)): bool =>
-        switch (tok) {
-        | None => true
-        | Some(t) => is_semi(t)
-        };
+        Option.for_all(tok, ~f=is_semi);
       let rec drop_hole_members = (prev_tok: option(Piece.t), ps) =>
         switch (ps) {
         | [] => []
@@ -564,12 +533,12 @@ module Local = {
     let normalize_module_bodies = (~before=[], seg: Segment.t): Segment.t => {
       let originals = EditIdentity.index(before);
       let rec walk = ps => {
-        let next = List.map(piece, ps);
+        let next = List.map(ps, ~f=piece);
         Segment.ptr_eq(next, ps) ? ps : next;
       }
       and piece = (p: Piece.t) =>
-        switch (Id.Map.find_opt(Piece.id(p), originals)) {
-        | Some(old) when old === p || compare(old, p) == 0 => old
+        switch (Id.Map.find(originals, Piece.id(p))) {
+        | Some(old) when phys_equal(old, p) || Poly.compare(old, p) == 0 => old
         | previous =>
           switch (p) {
           | Tile(t) =>
@@ -578,11 +547,13 @@ module Local = {
               | Some(Tile(old))
                   when List.length(old.children) == List.length(t.children) =>
                 old.children
-              | _ => List.map(_ => [], t.children)
+              | _ => List.map(t.children, ~f=_ => [])
               };
             let children =
-              List.map2(
-                (old, child) => {
+              List.map2_exn(
+                old_children,
+                t.children,
+                ~f=(old, child) => {
                   let child = walk(child);
                   is_mod_body(t)
                     ? normalize_member_whitespace(
@@ -591,14 +562,8 @@ module Local = {
                       )
                     : child;
                 },
-                old_children,
-                t.children,
               );
-            List.for_all2(
-              (a, b) => Segment.ptr_eq(a, b),
-              children,
-              t.children,
-            )
+            List.for_all2_exn(children, t.children, ~f=Segment.ptr_eq)
               ? p
               : Piece.Tile({
                   ...t,
@@ -616,13 +581,12 @@ module Local = {
     let normalize_top_level = (~before=?, z: Zipper.t): Zipper.t => {
       let after = Zipper.unselect_and_zip(z);
       let old =
-        Option.map(Zipper.unselect_and_zip, before)
-        |> Option.value(~default=[]);
+        Option.value_map(before, ~default=[], ~f=Zipper.unselect_and_zip);
       let next =
         after
         |> normalize_top_level_whitespace(~before=old)
         |> normalize_module_bodies(~before=old)
-        |> EditIdentity.restore(before == None ? after : old, _);
+        |> EditIdentity.restore(Option.is_none(before) ? after : old, _);
       Segment.ptr_eq(next, after)
         ? z
         : {
@@ -634,7 +598,7 @@ module Local = {
     /* Form delimiters that lex like identifiers; using one as a variable
        name makes the surrounding code misparse. */
     let reserved_words: list(Token.t) =
-      List.filter(Token.is_var, Form.delims);
+      List.filter(~f=Token.is_var, Form.delims);
 
     let identifier_words = (s: string): list(string) => {
       let is_id_char = c =>
@@ -644,33 +608,32 @@ module Local = {
         && c <= 'Z'
         || c >= '0'
         && c <= '9'
-        || c == '_'
-        || c == '\'';
+        || Char.equal(c, '_')
+        || Char.equal(c, '\'');
       let (words, last) =
-        String.fold_left(
-          ((words, cur), c) =>
-            is_id_char(c)
-              ? (words, cur ++ String.make(1, c))
-              : cur == "" ? (words, "") : ([cur, ...words], ""),
-          ([], ""),
-          s,
+        String.fold(s, ~init=([], ""), ~f=((words, cur), c) =>
+          is_id_char(c)
+            ? (words, cur ++ String.make(1, c))
+            : String.equal(cur, "") ? (words, "") : ([cur, ...words], "")
         );
-      List.rev(last == "" ? words : [last, ...words]);
+      List.rev(String.equal(last, "") ? words : [last, ...words]);
     };
 
     /* Reserved word in binder position (after let/fun/type), or as the
        entire code string: the misuse behind most agent paste failures,
        e.g. `let eval = ...` where `eval` opens a filter form. */
     let find_reserved_binder = (code: string): option(string) => {
-      let reserved = w => List.mem(w, reserved_words);
-      let trimmed = String.trim(code);
+      let reserved = w => List.mem(reserved_words, w, ~equal=Poly.equal);
+      let trimmed = String.strip(code);
       if (reserved(trimmed)) {
         Some(trimmed);
       } else {
         let rec scan = words =>
           switch (words) {
           | [intro, w, ..._]
-              when List.mem(intro, ["let", "fun", "type"]) && reserved(w) =>
+              when
+                List.mem(["let", "fun", "type"], intro, ~equal=Poly.equal)
+                && reserved(w) =>
             Some(w)
           | [_, ...rest] => scan(rest)
           | [] => None
@@ -707,8 +670,7 @@ module Local = {
        attach it to rejections. */
     let parse_hint = (): string =>
       switch (FastParse.bail_note^) {
-      | Some(n)
-          when String.length(n) >= 7 && String.sub(n, 0, 7) == "menhir:" =>
+      | Some(n) when String.is_prefix(n, ~prefix="menhir:") =>
         "\nSyntax hint (batch parser): "
         ++ n
         ++ " — if the code was meant to be complete, start there."
@@ -720,8 +682,8 @@ module Local = {
        must survive the fast path's trim: re-attach it as Secondary. */
     let ws_secondaries = (ws: string): Segment.t =>
       ws
-      |> String.to_seq
-      |> Seq.filter_map(c =>
+      |> String.to_list
+      |> List.filter_map(~f=c =>
            switch (c) {
            | ' '
            | '\t' =>
@@ -740,17 +702,16 @@ module Local = {
              )
            | _ => None
            }
-         )
-      |> List.of_seq;
+         );
     let edge_ws = (code: string): (string, string) => {
-      let trimmed = String.trim(code);
+      let trimmed = String.strip(code);
       switch (Util.StringUtil.plain_search(trimmed, code, 0)) {
       | i when i >= 0 => (
-          String.sub(code, 0, i),
+          String.sub(code, ~pos=0, ~len=i),
           String.sub(
             code,
-            i + String.length(trimmed),
-            String.length(code) - i - String.length(trimmed),
+            ~pos=i + String.length(trimmed),
+            ~len=String.length(code) - i - String.length(trimmed),
           ),
         )
       | _ => ("", "")
@@ -768,18 +729,18 @@ module Local = {
     let split_separators =
         (code: string): (option(string), string, option(string)) => {
       let is_ws = c => c == ' ' || c == '\t' || c == '\n' || c == '\r';
-      let t = String.trim(code);
+      let t = String.strip(code);
       let n = String.length(t);
       let (lead, t) =
         if (n > 0 && t.[0] == ';') {
-          let rest = String.sub(t, 1, n - 1);
+          let rest = String.sub(t, ~pos=1, ~len=n - 1);
           let k = ref(0);
           while (k^ < String.length(rest) && is_ws(rest.[k^])) {
             incr(k);
           };
           (
-            Some(String.sub(rest, 0, k^)),
-            String.sub(rest, k^, String.length(rest) - k^),
+            Some(String.sub(rest, ~pos=0, ~len=k^)),
+            String.sub(rest, ~pos=k^, ~len=String.length(rest) - k^),
           );
         } else {
           (None, t);
@@ -787,14 +748,14 @@ module Local = {
       let n = String.length(t);
       let (trail, t) =
         if (n > 0 && t.[n - 1] == ';') {
-          let rest = String.sub(t, 0, n - 1);
+          let rest = String.sub(t, ~pos=0, ~len=n - 1);
           let k = ref(String.length(rest));
           while (k^ > 0 && is_ws(rest.[k^ - 1])) {
             decr(k);
           };
           (
-            Some(String.sub(rest, k^, String.length(rest) - k^)),
-            String.sub(rest, 0, k^),
+            Some(String.sub(rest, ~pos=k^, ~len=String.length(rest) - k^)),
+            String.sub(rest, ~pos=0, ~len=k^),
           );
         } else {
           (None, t);
@@ -815,7 +776,7 @@ module Local = {
       | Some(w) =>
         let rec has_opener = (sg: Segment.t): bool =>
           sg
-          |> List.exists((p: Piece.t) =>
+          |> List.exists(~f=(p: Piece.t) =>
                switch (p) {
                | Tile(t) =>
                  (
@@ -824,7 +785,7 @@ module Local = {
                    | _ => false
                    }
                  )
-                 || List.exists(has_opener, t.children)
+                 || List.exists(~f=has_opener, t.children)
                | _ => false
                }
              );
@@ -841,7 +802,9 @@ module Local = {
               code: string,
             )
             : result(Zipper.t, Action.Failure.t) => {
-      let code = StringUtil.trim_leading(code) |> Unicode.nfc_outside_strings;
+      let code =
+        Token.trim_leading_code_whitespace(code)
+        |> Unicode.nfc_outside_strings;
       /* module-member chunks carry their `;` separator (insert_member:
          `;\n` ++ m / m ++ `;\n`); the wrap parse cannot take a bare
          separator, so it is split off here and spliced back as a tile
@@ -851,17 +814,16 @@ module Local = {
         root == Sort.Mod ? split_separators(code) : (None, code, None);
       switch (
         fast
-          ? PerfTimer.time("fast-parse", () =>
-              FastParse.of_text(
-                ~materialize=Triggers.invoked_projector,
-                ~collect_refractors=false,
-                ~root,
-                String.trim(core),
-              )
+          ? FastParse.of_text(
+              ~materialize=Triggers.invoked_projector,
+              ~collect_refractors=false,
+              ~root,
+              String.strip(core),
             )
           : None
       ) {
-      | Some(segment) when reserved_binder_garbage(code, segment) != None =>
+      | Some(segment)
+          when Option.is_some(reserved_binder_garbage(code, segment)) =>
         Error(
           Action.Failure.Composition_action_failure(
             "Inserted code does not parse as intended."
@@ -896,25 +858,22 @@ module Local = {
           } else {
             segment;
           };
+        /* Keep a generated terminal hole after the inserted separator
+           newline, matching the typing parser's fragment insertion. */
         let z' =
-          PerfTimer.time("splice", ()
-            /* Keep a generated terminal hole after the inserted separator
-               newline, matching the typing parser's fragment insertion. */
-            =>
-              Zipper.replace_selection(
-                Right,
-                pad_fusing_edges(
-                  z,
-                  EditIdentity.reuse(z.selection.content, segment),
-                ),
-                z,
-              )
-              |> Zipper.unselect
-              |> Zipper.remold_regrout(
-                   keep_edge_ws ? Left : Right,
-                   ~root=splice_root,
-                 )
-            );
+          Zipper.replace_selection(
+            Right,
+            pad_fusing_edges(
+              z,
+              EditIdentity.reuse(z.selection.content, segment),
+            ),
+            z,
+          )
+          |> Zipper.unselect
+          |> Zipper.remold_regrout(
+               keep_edge_ws ? Left : Right,
+               ~root=splice_root,
+             );
         Ok(z');
       | None =>
         if (fast) {
@@ -946,10 +905,9 @@ module Local = {
           ),
         );
       } else {
-        switch (
-          PerfTimer.time("typing-parse", () => Parser.to_segment(code, ~root))
-        ) {
-        | Some(segment) when reserved_binder_garbage(code, segment) != None =>
+        switch (Parser.to_segment(code, ~root)) {
+        | Some(segment)
+            when Option.is_some(reserved_binder_garbage(code, segment)) =>
           Error(
             Action.Failure.Composition_action_failure(
               "Inserted code does not parse as intended."
@@ -958,15 +916,13 @@ module Local = {
           )
         | Some(segment) =>
           Ok(
-            PerfTimer.time("splice", () =>
-              Zipper.insert_segment(
+            Zipper.insert_segment(
+              z,
+              pad_fusing_edges(
                 z,
-                pad_fusing_edges(
-                  z,
-                  EditIdentity.reuse(z.selection.content, segment),
-                ),
-                ~root=splice_root,
-              )
+                EditIdentity.reuse(z.selection.content, segment),
+              ),
+              ~root=splice_root,
             ),
           )
         | None =>
@@ -1068,17 +1024,18 @@ module Local = {
           | ']'
           | '}' => decr(depth)
           | ';' when depth^ == 0 =>
-            parts := [String.sub(code, start^, i^ - start^), ...parts^];
+            parts :=
+              [String.sub(code, ~pos=start^, ~len=i^ - start^), ...parts^];
             start := i^ + 1;
           | _ => ()
           };
         };
         incr(i);
       };
-      let last = String.sub(code, start^, n - start^);
+      let last = String.sub(code, ~pos=start^, ~len=n - start^);
       List.rev([last, ...parts^])
-      |> List.map(String.trim)
-      |> List.filter(m => m != "");
+      |> List.map(~f=String.strip)
+      |> List.filter(~f=m => !String.is_empty(m));
     };
 
     let insert_member =
@@ -1115,21 +1072,18 @@ module Local = {
           | [] => [code]
           | ms => ms
           };
-        List.fold_left(
-          (acc, m) =>
-            switch (acc) {
-            | Error(e) => Error(e)
-            | Ok(z) =>
-              introduce(
-                ~root,
-                ~fast,
-                ~keep_edge_ws=true,
-                z,
-                d == Left ? m ++ ";\n" : ";\n" ++ m,
-              )
-            },
-          Ok(z_caret),
-          members,
+        List.fold(members, ~init=Ok(z_caret), ~f=(acc, m) =>
+          switch (acc) {
+          | Error(e) => Error(e)
+          | Ok(z) =>
+            introduce(
+              ~root,
+              ~fast,
+              ~keep_edge_ws=true,
+              z,
+              d == Left ? m ++ ";\n" : ";\n" ++ m,
+            )
+          }
         );
       };
     };
@@ -1176,15 +1130,7 @@ module Local = {
       let initial_node = path_to_node(initial_node_map, path);
       let target_id = Utils.get_inner_term_id(Def, initial_node);
       switch (
-        PerfTimer.time("overwrite", () =>
-          PerformUtils.overwrite_term(
-            initial_z,
-            target_id,
-            code,
-            false,
-            syntax,
-          )
-        )
+        PerformUtils.overwrite_term(initial_z, target_id, code, false, syntax)
       ) {
       | Error(e) => Error(e)
       | Ok(new_z) =>
@@ -1251,15 +1197,7 @@ module Local = {
       let initial_node = path_to_node(initial_node_map, path);
       let target_id = Utils.get_inner_term_id(Body, initial_node);
       switch (
-        PerfTimer.time("overwrite", () =>
-          PerformUtils.overwrite_term(
-            initial_z,
-            target_id,
-            code,
-            false,
-            syntax,
-          )
-        )
+        PerformUtils.overwrite_term(initial_z, target_id, code, false, syntax)
       ) {
       | Error(e) => Error(e)
       | Ok(new_z) =>
@@ -1297,15 +1235,7 @@ module Local = {
              "Failed trying to rename all occurences of the pattern. Could not find the old pattern in the statics map.",
            );
       switch (
-        PerfTimer.time("overwrite", () =>
-          PerformUtils.overwrite_term(
-            initial_z,
-            target_id,
-            code,
-            false,
-            syntax,
-          )
-        )
+        PerformUtils.overwrite_term(initial_z, target_id, code, false, syntax)
       ) {
       | Error(e) => Error(e)
       | Ok(new_z) =>
@@ -1344,18 +1274,18 @@ module Local = {
                rewrite; any other bound-name count change makes old→new use
                site mapping ambiguous, so reject rather than silently leaving
                stale references. */
-            if (old_names != []
+            if (!List.is_empty(old_names)
                 && List.length(old_names) != List.length(new_names)) {
               Error(
                 Action.Failure.Composition_action_failure(
                   "Cannot rewrite use sites: the old pattern binds "
                   ++ string_of_int(List.length(old_names))
                   ++ " name(s) ("
-                  ++ String.concat(", ", old_names)
+                  ++ String.concat(~sep=", ", old_names)
                   ++ ") but the new pattern binds "
                   ++ string_of_int(List.length(new_names))
                   ++ " ("
-                  ++ String.concat(", ", new_names)
+                  ++ String.concat(~sep=", ", new_names)
                   ++ "). Keep the same number of bound names, or update the definition and body references explicitly.",
                 ),
               );
@@ -1365,14 +1295,18 @@ module Local = {
                  occur anywhere in this binding's scope. Conservative:
                  over-rejects some shadow-safe cases. */
               let added_names =
-                List.filter(n => !List.mem(n, old_names), new_names);
+                List.filter(
+                  ~f=n => !List.mem(old_names, n, ~equal=Poly.equal),
+                  new_names,
+                );
               let scope_root = id_of(initial_node);
               let taken_name =
-                List.find_opt(
-                  GeneralTreeUtils.name_occurs_within(
-                    ~root_id=scope_root,
-                    ~info_map=initial_info_map,
-                  ),
+                List.find(
+                  ~f=
+                    GeneralTreeUtils.name_occurs_within(
+                      ~root_id=scope_root,
+                      ~info_map=initial_info_map,
+                    ),
                   added_names,
                 );
               switch (taken_name) {
@@ -1390,7 +1324,7 @@ module Local = {
                    spellings but paths stay consistent after follow-up edits
                    (see [[GeneralTreeUtils.get_refs_to_after_pattern_edit]]). */
                 let final_z =
-                  old_names == []
+                  List.is_empty(old_names)
                     ? new_z
                     : GeneralTreeUtils.update_use_sites_of_pat(
                         ~z=new_z,
@@ -1405,19 +1339,13 @@ module Local = {
                       );
                 /* Belt-and-suspenders: re-validate after the use-site rewrite;
                    anything the pre-checks missed must not grow the error count. */
-                let initial_errors =
-                  PerfTimer.time("errors", () =>
-                    ErrorPrint.all(initial_info_map)
-                  );
-                let final_errors =
-                  PerfTimer.time("errors", () =>
-                    ErrorPrint.all(mk_statics(final_z))
-                  );
+                let initial_errors = ErrorPrint.all(initial_info_map);
+                let final_errors = ErrorPrint.all(mk_statics(final_z));
                 if (List.length(final_errors) > List.length(initial_errors)) {
                   Error(
                     Action.Failure.Composition_action_failure(
                       "Not applying the rename: rewriting the use sites would introduce new static error(s): "
-                      ++ String.concat(", ", final_errors),
+                      ++ String.concat(~sep=", ", final_errors),
                     ),
                   );
                 } else {
@@ -1494,15 +1422,13 @@ module Local = {
       | Error(e) => Error(e)
       | Ok(new_z) =>
         let new_info_map = mk_statics(new_z);
-        let old_errors =
-          PerfTimer.time("errors", () => ErrorPrint.all(initial_info_map));
-        let new_errors =
-          PerfTimer.time("errors", () => ErrorPrint.all(new_info_map));
+        let old_errors = ErrorPrint.all(initial_info_map);
+        let new_errors = ErrorPrint.all(new_info_map);
         if (List.length(new_errors) > List.length(old_errors)) {
           Error(
             Action.Failure.Composition_action_failure(
               "Not applying the action you requested as it would introduce new static error(s): "
-              ++ String.concat(", ", new_errors)
+              ++ String.concat(~sep=", ", new_errors)
               ++ PerformUtils.reserved_word_note(code),
             ),
           );
@@ -1535,15 +1461,13 @@ module Local = {
       | Error(e) => Error(e)
       | Ok(new_z) =>
         let new_info_map = mk_statics(new_z);
-        let old_errors =
-          PerfTimer.time("errors", () => ErrorPrint.all(initial_info_map));
-        let new_errors =
-          PerfTimer.time("errors", () => ErrorPrint.all(new_info_map));
+        let old_errors = ErrorPrint.all(initial_info_map);
+        let new_errors = ErrorPrint.all(new_info_map);
         if (List.length(new_errors) > List.length(old_errors)) {
           Error(
             Action.Failure.Composition_action_failure(
               "Not applying the action you requested as it would introduce new static error(s): "
-              ++ String.concat(", ", new_errors)
+              ++ String.concat(~sep=", ", new_errors)
               ++ PerformUtils.reserved_word_note(code),
             ),
           );
@@ -1625,11 +1549,9 @@ module Local = {
         ) {
         | Ok(new_z) =>
           Ok(
-            PerfTimer.time("normalize", () =>
-              PerformUtils.normalize_top_level(
-                ~before=z,
-                Materialize.all(new_z, ~root=Exp),
-              )
+            PerformUtils.normalize_top_level(
+              ~before=z,
+              Materialize.all(new_z, ~root=Exp),
             ),
           )
         | Error(e) => Error(e)
@@ -1639,7 +1561,7 @@ module Local = {
         /* an exception out of a structural action is OUR bug: dump the
            pre-action program and the action so it can be replayed in a test */
         Js_of_ocaml.(
-          Firebug.console##error_3(
+          Console.console##error_3(
             Js.string("[structural action] Failure: " ++ e),
             Js.string(Action.Structural.show(a)),
             Js.string(Printer.of_zipper(~holes="?", z)),
@@ -1665,11 +1587,7 @@ module Public = {
     );
   let mk_statics = (z: Zipper.t): Language.StaticsBase.Map.t =>
     mk_statics_with(Language.CoreSettings.on, z);
-  let go =
-    Local.go(
-      ~mk_statics=z => PerfTimer.time("statics", () => mk_statics(z)),
-      ~initial_info_map=None,
-    );
+  let go = Local.go(~mk_statics, ~initial_info_map=None);
   /* With the editor's statics for this zipper in hand (CachedStatics.
      for_zipper), both maps of the error check are computed the editor's
      way — same settings — so the comparison stays fair while the initial
@@ -1678,22 +1596,21 @@ module Public = {
       (~settings: Language.CoreSettings.t, ~initial: CachedStatics.t) =>
     Local.go(
       ~mk_statics=
-        z =>
-          PerfTimer.time("statics", () => {
-            /* The full record, computed with the editor's settings and
-               offered: the editor's recompute for this program takes it
-               instead of running statics again */
-            let full =
-              CachedStatics.init(
-                ~settings,
-                ~is_dynamic_term=false,
-                ~stitch=x => x,
-                ~root=Sort.Exp,
-                z,
-              );
-            CachedStatics.offer(~settings, z, full);
-            full.info_map;
-          }),
+        z => {
+          /* The full record, computed with the editor's settings and
+             offered: the editor's recompute for this program takes it
+             instead of running statics again */
+          let full =
+            CachedStatics.init(
+              ~settings,
+              ~is_dynamic_term=false,
+              ~stitch=x => x,
+              ~root=Sort.Exp,
+              z,
+            );
+          CachedStatics.offer(~settings, z, full);
+          full.info_map;
+        },
       ~initial_info_map=Some(initial.info_map),
     );
 };

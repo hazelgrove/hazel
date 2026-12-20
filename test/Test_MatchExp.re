@@ -27,12 +27,13 @@ let match_check =
         | Some(x) => Language.MatchExp.show_match_ctx(x),
         Fmt.string,
       ),
-      Option.equal(
-        List.for_all2(((str1, (typ1, opt1)), (str2, (typ2, opt2))) =>
-          str1 == str2
+      Option.equal((l1, l2) =>
+        List.for_all2_exn(
+          l1, l2, ~f=((str1, (typ1, opt1)), (str2, (typ2, opt2))) =>
+          String.equal(str1, str2)
           && Language.Typ.fast_equal(typ1, typ2)
           && Option.equal(Language.Exp.fast_equal, opt1, opt2)
-        ),
+        )
       ),
     ),
     exp_r ++ " against " ++ exp,
@@ -57,6 +58,44 @@ let tests = [
   (
     "MatchExp",
     [
+      test_case(
+        "A term matches a variable only if what it is expected to be fits too",
+        `Quick,
+        () => {
+          let program = parse_exp("fun f -> (f : Int)");
+          let info_map = Test_Statics_Prelude.statics(program);
+          /* `f` is a ?, expected to be an Int. */
+          let f =
+            Test_Statics_Prelude.info_where(
+              info_map,
+              fun
+              | Var("f") => true
+              | _ => false,
+            ).
+              user_term;
+          let matches = typ =>
+            Language.MatchExp.match_exp(
+              ~info_map,
+              ~exp_env=Language.Environment.empty,
+              ~exp_r_ctx=[("x", (typ, None))],
+              var("x"),
+              f,
+            )
+            |> Option.is_some;
+          check(
+            Alcotest.bool,
+            "matches an Int variable",
+            true,
+            matches(Typ.int()),
+          );
+          check(
+            Alcotest.bool,
+            "matches a Bool variable",
+            false,
+            matches(Typ.bool()),
+          );
+        },
+      ),
       test_case(
         "Match a variable",
         `Quick,

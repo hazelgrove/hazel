@@ -32,9 +32,9 @@ module Model = {
   [@deriving (sexp, yojson)]
   type t = {model: state};
 
-  let equal = (===);
+  let equal = phys_equal;
 
-  let load = () => {model: Logged.Model.load()};
+  let load = () => { model: Logged.Model.load() };
 };
 
 module Update = {
@@ -65,7 +65,7 @@ module Update = {
       | Some(good_model) =>
         clear_last_exception();
         clear_current_exception();
-        Model.{model: good_model} |> Updated.return_quiet;
+        Model.{ model: good_model } |> Updated.return_quiet;
       | None =>
         /* No known-good state (e.g. first render crashed).
            Redirect to #debug so the user can reset. */
@@ -75,7 +75,7 @@ module Update = {
         Js_of_ocaml.Dom_html.window##.location##reload;
         model |> Updated.return_quiet;
       }
-    | _ when current_exception^ == None =>
+    | _ when Option.is_none(current_exception^) =>
       try({
         let updated =
           Logged.Update.update(
@@ -93,7 +93,7 @@ module Update = {
         };
       }) {
       | Haz3lcore.Action.Failure.Exception(t) =>
-        Printf.printf(
+        printf(
           "ERROR: Action.Failure: %s\n",
           t |> Haz3lcore.Action.Failure.show,
         );
@@ -103,7 +103,7 @@ module Update = {
         model |> Updated.return_quiet;
       | exn =>
         set_last_exception(exn);
-        let msg = Printexc.to_string(exn);
+        let msg = Exn.to_string(exn);
         print_endline("CrashHandling: Caught exception in update: " ++ msg);
         set_current_exception(Update(msg));
         model |> Updated.return_quiet;
@@ -127,7 +127,7 @@ module Update = {
     }) {
     | exn =>
       set_last_exception(exn);
-      let msg = Printexc.to_string(exn);
+      let msg = Exn.to_string(exn);
       print_endline("CrashHandling: Caught exception in calculate: " ++ msg);
       set_current_exception(Calculate(msg));
       previous_model;
@@ -192,7 +192,7 @@ module View = {
                               "hsod-button",
                               "hsod-button-primary",
                             ]),
-                            Attr.on_click(_ => inject_backtrack),
+                            Attr.on_click_js_of_ocaml(_ => inject_backtrack),
                           ],
                           [Node.text("Revert to previous state")],
                         ),
@@ -200,7 +200,7 @@ module View = {
                           ~attrs=[
                             Attr.create("type", "button"),
                             Attr.class_("hsod-button"),
-                            Attr.on_click(_ => inject_rethrow),
+                            Attr.on_click_js_of_ocaml(_ => inject_rethrow),
                           ],
                           [Node.text("Rethrow exception")],
                         ),
@@ -226,7 +226,7 @@ module View = {
       }) {
       | exn =>
         set_last_exception(exn);
-        let msg = Printexc.to_string(exn);
+        let msg = Exn.to_string(exn);
         set_current_exception(View(msg));
         hsod_view(
           ~title="Exception during View",

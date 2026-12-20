@@ -1,0 +1,6 @@
+# Formatting-only commits for `git blame` to skip. GitHub's blame view reads
+# this file; locally, run once:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# Reason 3.18 reformat (#3124)
+9c023673f08fdcf94ab91ebec8218c1b353c9d3f
