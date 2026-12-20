@@ -312,14 +312,9 @@ let info_classes = () => {
   check(
     list(string),
     "only error is free y",
-    ["Free y"],
+    [Mark.show(Mark.Free("y"))],
     List.concat_map(infos, ~f=Info.marks_of)
-    |> List.map(
-         ~f=
-           fun
-           | Mark.Free(x) => "Free " ++ x
-           | m => Mark.show(m),
-       )
+    |> List.map(~f=Mark.show)
     |> List.dedup_and_sort(~compare=String.compare),
   );
   check(
