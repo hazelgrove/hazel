@@ -147,7 +147,7 @@ module F =
           ...model,
           cases: model.cases @ [new_case],
         }
-        |> return;
+        |> return(~history_label="Add induction case");
       | RemoveCase(i) =>
         switch (ListUtil.remove_nth(i, model.cases)) {
         | Some(new_cases) =>
@@ -155,7 +155,7 @@ module F =
             ...model,
             cases: new_cases,
           }
-          |> return
+          |> return(~history_label="Remove induction case")
         | None => model |> raise_invalid_action
         }
       }

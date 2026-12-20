@@ -235,7 +235,7 @@ module Update = {
         ~is_edit=true,
       )
     | AddBuggyImplementation =>
-      Updated.return({
+      {
         ...model,
         editors: CodeExercise.add_buggy_impl({eds: model.editors}).eds,
         cells: {
@@ -246,9 +246,10 @@ module Update = {
               CellEditor.Model.mk(Editor.Model.mk(Zipper.init(), ~root=Exp)),
             ],
         },
-      })
+      }
+      |> Updated.return(~history_label="Add buggy implementation")
     | DeleteBuggyImplementation(i) =>
-      Updated.return({
+      {
         ...model,
         editors: CodeExercise.delete_buggy_impl({eds: model.editors}, i).eds,
         cells: {
@@ -256,16 +257,18 @@ module Update = {
           hidden_bugs:
             List.filteri(~f=(j, _) => j != i, model.cells.hidden_bugs),
         },
-      })
+      }
+      |> Updated.return(~history_label="Delete buggy implementation")
     | UpdatePrompt(prompt) =>
-      Updated.return({
+      {
         ...model,
         editors:
           CodeExercise.update_exercise_prompt({eds: model.editors}, prompt).
             eds,
-      })
+      }
+      |> Updated.return(~history_label="Edit exercise prompt")
     | UpdateTestValRep(test_num, dist) =>
-      Updated.return({
+      {
         ...model,
         editors:
           CodeExercise.update_test_val_rep(
@@ -274,9 +277,10 @@ module Update = {
             dist,
           ).
             eds,
-      })
+      }
+      |> Updated.return(~history_label="Edit test validation settings")
     | UpdateMutTestRep(test_num, new_hints) =>
-      Updated.return({
+      {
         ...model,
         editors:
           CodeExercise.update_mut_test_rep(
@@ -285,16 +289,18 @@ module Update = {
             new_hints,
           ).
             eds,
-      })
+      }
+      |> Updated.return(~history_label="Edit mutation test hints")
     | UpdateSyntaxRep(new_hints) =>
-      Updated.return({
+      {
         ...model,
         editors:
           CodeExercise.update_syntax_rep({eds: model.editors}, new_hints).
             eds,
-      })
+      }
+      |> Updated.return(~history_label="Edit syntax hints")
     | UpdateImplGrdRep(test_num, new_hints) =>
-      Updated.return({
+      {
         ...model,
         editors:
           CodeExercise.update_impl_grd_rep(
@@ -303,14 +309,16 @@ module Update = {
             new_hints,
           ).
             eds,
-      })
+      }
+      |> Updated.return(~history_label="Edit implementation grading hints")
     | UpdateModuleName(module_name) =>
-      Updated.return({
+      {
         ...model,
         editors:
           CodeExercise.update_module_name({eds: model.editors}, module_name).
             eds,
-      })
+      }
+      |> Updated.return(~history_label="Rename exercise module")
     };
 
   let instructor_update =
@@ -410,7 +418,7 @@ module Update = {
             new_editor,
           ),
       }
-      |> Updated.return;
+      |> Updated.return(~history_label="Reset exercise editor");
     | ResetExercise =>
       let new_editors =
         CodeExercise.map(
@@ -422,7 +430,7 @@ module Update = {
         ...model,
         editors: new_editors,
       }
-      |> Updated.return;
+      |> Updated.return(~history_label="Reset exercise");
     | Instructor(action) => instructor_update(~settings, action, model)
     };
   };

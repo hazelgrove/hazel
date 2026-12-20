@@ -183,6 +183,66 @@ module Update = {
     | SetShortcutOverrides(list((string, option(string))))
     | SimpleIndication;
 
+  let history_label = (action: t) =>
+    switch (action) {
+    | Captions => "Toggle captions"
+    | SecondaryIcons => "Toggle secondary icons"
+    | Statics => "Toggle statics"
+    | Dynamics => "Toggle dynamics"
+    | ProbeAll => "Toggle probing all expressions"
+    | AutoReindent => "Toggle automatic reindentation"
+    | FormatShortcut(_) => "Change format shortcut"
+    | SelectionChunkiness => "Change selection granularity"
+    | Assist => "Toggle editor assistance"
+    | Elaborate => "Toggle elaboration"
+    | Benchmark => "Toggle benchmarks"
+    | ContextInspector => "Toggle context inspector"
+    | InstructorMode => "Toggle instructor mode"
+    | ShowLogPanel => "Toggle log panel"
+    | ShowDebugPanel => "Toggle debug panel"
+    | Evaluation(ShowRecord) => "Toggle stepper history"
+    | Evaluation(ForceShowRecord) => "Show stepper history"
+    | Evaluation(EnableProof) => "Toggle proofs"
+    | Evaluation(ProjectTables) => "Toggle table projection"
+    | Evaluation(ShowCaseClauses) => "Toggle case clauses"
+    | Evaluation(ShowFnBodies) => "Toggle function bodies"
+    | Evaluation(ShowAscriptionSteps) => "Toggle ascription steps"
+    | Evaluation(ShowAscriptions) => "Toggle ascriptions"
+    | Evaluation(ShowCaseSteps) => "Toggle case steps"
+    | Evaluation(ShowFixpoints) => "Toggle fixpoints"
+    | Evaluation(ShowLookups) => "Toggle lookup steps"
+    | Evaluation(ShowFilters) => "Toggle stepper filters"
+    | Evaluation(ShowSettings) => "Toggle evaluation settings panel"
+    | Evaluation(ShowHiddenSteps) => "Toggle hidden evaluation steps"
+    | Sidebar(ToggleShow) => "Toggle sidebar"
+    | Sidebar(SwitchPanel(_)) => "Switch sidebar panel"
+    | Sidebar(Problems(ToggleCollapsed(_))) => "Toggle problem category"
+    | Sidebar(Problems(ToggleEditorCollapsed(_))) => "Toggle editor problems"
+    | Sidebar(Problems(ToggleFlat)) => "Toggle flat problems list"
+    | Sidebar(Problems(ToggleExpanded(_))) => "Toggle problem details"
+    | Sidebar(
+        ToggleDebugRaw | ToggleDebugExpanded(_) | ToggleWorkerEncoding(_),
+      ) => "Change sidebar debug settings"
+    | Sidebar(ToggleSettingsFolded(_)) => "Toggle settings section"
+    | ExplainThis(ToggleShowFeedback) => "Toggle explanation feedback"
+    | ExplainThis(SetHighlight(Toggle)) => "Toggle explanation highlights"
+    | ExplainThis(SetHighlight(Hover(_))) => "Highlight explanation"
+    | ExplainThis(SetHighlight(UnsetHover)) => "Clear explanation hover highlight"
+    | DisplayWarnings => "Toggle warnings"
+    | FlipAnimations => "Toggle editor animations"
+    | CompletionDisplay(_) => "Change completion display"
+    | AutoprobeMode
+    | SetAutoprobe(_) => "Change automatic probe mode"
+    | SampleStickyInPlace => "Toggle sticky samples"
+    | ToggleLineNumbers => "Toggle line numbers"
+    | ToggleRelativeLineNumbers => "Toggle relative line numbers"
+    | CapUndoStack => "Toggle undo history limit"
+    | ShowRowLines => "Toggle row guides"
+    | ShowIncrementalDeco => "Toggle incremental decorations"
+    | SetShortcutOverrides(_) => "Change keyboard shortcuts"
+    | SimpleIndication => "Toggle simple indication"
+    };
+
   let update = (~action, ~settings: Model.t): Updated.t(Model.t) => {
     (
       switch (action) {
@@ -539,6 +599,7 @@ module Update = {
     )
     |> Updated.return(
          ~scroll=Never,
+         ~history_label=history_label(action),
          ~historic=
            switch (action) {
            | Evaluation(ShowSettings) => false
