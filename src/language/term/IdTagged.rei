@@ -43,6 +43,10 @@ module IdTag: {
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = Annotated.t('a, IdTag.t);
+/* Count of term nodes built (see IdTagged.re): bumped by the constructors
+   here, by FreshGrammar and by TermBase's map_term; read around one
+   evaluation by Test_PerfBudgets. */
+let built: ref(int);
 let fresh: 'a => t('a);
 let fresh_deterministic: (Util.Id.t, 'a) => t('a);
 let mk_internal: (list(Util.Id.t), 'a) => t('a);
