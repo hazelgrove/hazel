@@ -1,6 +1,11 @@
 /* Hazel as a JS library (HazelLibCore, window.Hazel): what a page gets
    back from a program, as JS values, and a Hazel function called from JS. */
 open Alcotest;
+open Poly;
+/* Written against Stdlib's lists, strings and arrays */
+module List = Stdlib.List;
+module String = Stdlib.String;
+module Array = Stdlib.Array;
 open Js_of_ocaml;
 
 let json = (v: Js.Unsafe.any): string =>
