@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   zipper: string,
   backup_text: string,
@@ -60,7 +60,7 @@ let parse_text = (~source: string, ~root, text: string): option(Zipper.t) => {
       text,
     )
   ) {
-  | Ok({segment, refractors}) =>
+  | Ok({ segment, refractors }) =>
     /* Caret starts at the TOP: unzip's default direction (Right) leaves
        the caret after the whole program, and the editor scrolls the caret
        into view on display — a freshly loaded slide would open at the
