@@ -1,6 +1,11 @@
 /* Hazel as a JS library (HazelLibCore, window.Hazel): what a page gets
    back from a program, as JS values, and a Hazel function called from JS. */
 open Alcotest;
+open Poly;
+/* Written against Stdlib's lists, strings and arrays */
+module List = Stdlib.List;
+module String = Stdlib.String;
+module Array = Stdlib.Array;
 open Js_of_ocaml;
 
 let json = (v: Js.Unsafe.any): string =>
@@ -885,7 +890,7 @@ let tests = (
           | None => fail("does not parse")
           };
         let steps = n => {
-          let items = List.init(n, string_of_int) |> String.concat(",");
+          let items = List.init(n, Int.to_string) |> String.concat(",");
           let arg = HazelLibCore.of_js(as_js("[" ++ items ++ "]"));
           snd(HazelLibCore.apply_arg(f, arg)).step_count;
         };

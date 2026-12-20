@@ -3,6 +3,11 @@
    programs are Dress Up's Scripting panel's (Test_ModuleProgram has the
    texts). */
 open Alcotest;
+open Poly;
+/* Written against Stdlib's lists, strings and arrays */
+module List = Stdlib.List;
+module String = Stdlib.String;
+module Array = Stdlib.Array;
 open Haz3lcore;
 open Js_of_ocaml;
 open Web;
@@ -45,7 +50,7 @@ let messages = (ms: list(EmbedModel.Outbox.message)): list(string) =>
     (m: EmbedModel.Outbox.message) =>
       switch (m) {
       | Ready(_) => "ready"
-      | Size(h) => "size " ++ string_of_int(h)
+      | Size(h) => "size " ++ Int.to_string(h)
       | Status(_) => "status"
       | Crash(_) => "crash"
       },
@@ -252,13 +257,13 @@ let tests = (
           bool,
           "Common, unchanged, as it was read",
           true,
-          read(m, "Common") === read(m', "Common"),
+          phys_equal(read(m, "Common"), read(m', "Common")),
         );
         check(
           bool,
           "TrapRoom, changed, read again",
           false,
-          read(m, "TrapRoom") === read(m', "TrapRoom"),
+          phys_equal(read(m, "TrapRoom"), read(m', "TrapRoom")),
         );
         check(
           string,
@@ -286,7 +291,7 @@ let tests = (
           bool,
           "the same model",
           true,
-          EmbedModel.Update.update(Set(parts()), m) === m,
+          phys_equal(EmbedModel.Update.update(Set(parts()), m), m),
         );
         let m' =
           EmbedModel.Update.update(
@@ -300,7 +305,7 @@ let tests = (
           bool,
           "font metrics leave the cell be",
           true,
-          m'.cell === m.cell && m'.font_metrics.row_height == 20.,
+          phys_equal(m'.cell, m.cell) && m'.font_metrics.row_height == 20.,
         );
       },
     ),

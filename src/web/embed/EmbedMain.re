@@ -52,7 +52,7 @@ let update = (~link, action: EmbedModel.Update.t): unit =>
   Bonsai.Var.update(model, ~f=m =>
     try(EmbedModel.Update.update(action, m)) {
     | exn =>
-      crash(~link, Printexc.to_string(exn));
+      crash(~link, Exn.to_string(exn));
       m;
     }
   );
@@ -87,7 +87,7 @@ let on_message = (~link, event: Js.Unsafe.any): unit =>
     | None => ()
     }
   ) {
-  | exn => crash(~link, Printexc.to_string(exn))
+  | exn => crash(~link, Exn.to_string(exn))
   };
 
 let listen = (name: string, f: Js.Unsafe.any => unit): unit =>
@@ -122,7 +122,7 @@ let report = (~link, model: EmbedModel.Model.t): unit =>
 let set_font_metrics = (~link, ~col_width: float, ~row_height: float): unit => {
   JsUtil.set_css_custom_property(
     "--row-height-px",
-    Printf.sprintf("%fpx", row_height),
+    sprintf("%fpx", row_height),
   );
   update(
     ~link,
@@ -176,7 +176,8 @@ let app = (~link, ~standalone: bool) => {
     );
   let%sub () =
     Bonsai.Edge.on_change(
-      (module BonsaiUtil.SizeObserver.Size),
+      ~sexp_of_model=BonsaiUtil.SizeObserver.Size.sexp_of_t,
+      ~equal=BonsaiUtil.SizeObserver.Size.equal,
       size,
       ~callback=
         Bonsai.Value.return((rect: BonsaiUtil.SizeObserver.Size.t) =>
@@ -215,7 +216,7 @@ let app = (~link, ~standalone: bool) => {
         Bonsai.Effect.of_sync_fun(
           () =>
             try(report(~link, model)) {
-            | exn => crash(~link, Printexc.to_string(exn))
+            | exn => crash(~link, Exn.to_string(exn))
             },
           (),
         );
@@ -224,7 +225,7 @@ let app = (~link, ~standalone: bool) => {
   let%arr model = Bonsai.Var.value(model);
   try(view(~standalone, model)) {
   | exn =>
-    crash(~link, Printexc.to_string(exn));
+    crash(~link, Exn.to_string(exn));
     page([Node.text("This program could not be shown.")]);
   };
 };

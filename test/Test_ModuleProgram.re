@@ -3,6 +3,11 @@
    per module. The texts are Dress Up's Scripting panel's as it ships them
    (kids-choice-games, dress-up/js/25-scripting.js). */
 open Alcotest;
+open Poly;
+/* Written against Stdlib's lists, strings and arrays */
+module List = Stdlib.List;
+module String = Stdlib.String;
+module Array = Stdlib.Array;
 open Haz3lcore;
 open Language;
 
@@ -375,13 +380,19 @@ let tests = (
           bool,
           "Common, unchanged, is the term read before",
           true,
-          List.assoc("Common", first) === List.assoc("Common", second),
+          phys_equal(
+            List.assoc("Common", first),
+            List.assoc("Common", second),
+          ),
         );
         check(
           bool,
           "TrapRoom, changed, is read again",
           false,
-          List.assoc("TrapRoom", first) === List.assoc("TrapRoom", second),
+          phys_equal(
+            List.assoc("TrapRoom", first),
+            List.assoc("TrapRoom", second),
+          ),
         );
         check(
           bool,
@@ -410,7 +421,7 @@ let tests = (
           int,
           "a module gone from the program is gone from the cache",
           3,
-          Hashtbl.length(cache),
+          Core.Hashtbl.length(cache),
         );
       },
     ),
