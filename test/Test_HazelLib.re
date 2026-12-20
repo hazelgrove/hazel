@@ -323,6 +323,248 @@ let tests = (
         );
       },
     ),
+    /* ^ticket(551): a handle carries a value converted once */
+    test_case(
+      "a handle stands for its value, in a call and in a tuple of arguments",
+      `Quick,
+      () => {
+        let h = HazelLibCore.handle_of(as_js("[5, 6, 7]"));
+        let len =
+          value(
+            "let len = fun xs -> case xs | [] => 0 | _ :: t => 1 + len(t) end in len",
+          );
+        check(string, "len of the handle", "3", json(call(len, [h])));
+        check(string, "again", "3", json(call(len, [h])));
+        let f =
+          value("fun (xs, i) -> case xs | [] => i | x :: _ => x + i end");
+        check(
+          string,
+          "with a number beside it",
+          "42",
+          json(call(f, [h, num(37.)])),
+        );
+        let obj = as_js("{\"x\":1,\"y\":2}");
+        check(
+          string,
+          "an object without the key is converted as before",
+          "3",
+          json(
+            call(value("fun r : (x = Int, y = Int) -> r.x + r.y"), [obj]),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a handle nests in an object or array, in a handle, and in a typed parameter",
+      `Quick,
+      () => {
+        let h = HazelLibCore.handle_of(as_js("[5, 6, 7]"));
+        let first =
+          value(
+            "fun r : (xs = [Int], n = Int) -> case r.xs | x :: _ => x + r.n end",
+          );
+        let o = HazelLibCore.js_object([("xs", h), ("n", num(1.))]);
+        check(string, "in an object", "6", json(call(first, [o])));
+        let head = value("fun xs -> case xs | [] => 0 | x :: _ => x end");
+        let h2 = HazelLibCore.handle_of(h);
+        check(string, "a handle of a handle", "5", json(call(head, [h2])));
+        let hr = HazelLibCore.handle_of(as_js("{\"x\":1,\"y\":2}"));
+        check(
+          string,
+          "a labeled record to a typed parameter",
+          "3",
+          json(
+            call(value("fun r : (x = Int, y = Int) -> r.x + r.y"), [hr]),
+          ),
+        );
+        check(
+          string,
+          "a function is ()",
+          "null",
+          json(
+            call(
+              value("fun u -> u"),
+              [
+                HazelLibCore.handle_of(
+                  Js.Unsafe.js_expr("(function () { return 1; })"),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+    /* One handle given twice in one call is the same term, with the same
+       node ids, in both places (2809/F4) */
+    test_case(
+      "one handle twice in one call counts as two values",
+      `Quick,
+      () => {
+        let h = HazelLibCore.handle_of(as_js("[5, 6, 7]"));
+        let tot = "let tot = fun xs -> case xs | [] => 0 | x :: t => x + tot(t) end in ";
+        check(
+          string,
+          "as both arguments",
+          "36",
+          json(
+            call(value(tot ++ "fun (xs, ys) -> tot(xs) + tot(ys)"), [h, h]),
+          ),
+        );
+        check(
+          string,
+          "as both fields of a labeled record",
+          "36",
+          json(
+            call(
+              value(
+                tot ++ "fun r : (a = [Int], b = [Int]) -> tot(r.a) + tot(r.b)",
+              ),
+              [HazelLibCore.js_object([("a", h), ("b", h)])],
+            ),
+          ),
+        );
+        check(
+          string,
+          "as two elements of a typed list",
+          "36",
+          json(
+            call(
+              value(
+                tot
+                ++ "fun ps : [[Int]] -> case ps | a :: b :: _ => tot(a) + tot(b) | _ => 0 end",
+              ),
+              [HazelLibCore.js_array([h, h])],
+            ),
+          ),
+        );
+        check(
+          string,
+          "handed back as a pair",
+          "[[5,6,7],[5,6,7]]",
+          json(call(value("fun (xs, ys) -> (xs, ys)"), [h, h])),
+        );
+      },
+    ),
+    /* a handle is converted with no type, and read at the parameter's type
+       where a call has one, as the JS value would have been (^ticket(736)) */
+    test_case(
+      "a handle is read at a typed parameter as its JS value is",
+      `Quick,
+      () => {
+        let pair = value("fun (m, t) : (Int, Bool) -> if t then m else 0");
+        let h = HazelLibCore.handle_of(as_js("[3, true]"));
+        check(
+          string,
+          "a list as a typed tuple",
+          "3",
+          json(call(pair, [h])),
+        );
+        check(string, "again", "3", json(call(pair, [h])));
+        let inc = value("fun x : Float -> x +. 1.");
+        let five = HazelLibCore.handle_of(num(5.));
+        check(string, "an Int as a Float", "6", json(call(inc, [five])));
+        check(
+          string,
+          "as one of several arguments",
+          "8",
+          json(
+            call(
+              value("fun (a, b) : (Float, Float) -> a +. b"),
+              [five, num(3.)],
+            ),
+          ),
+        );
+        let ps = HazelLibCore.handle_of(as_js("[[1, true], [2, false]]"));
+        check(
+          string,
+          "tuples in a list, inside an object argument",
+          "2",
+          json(
+            call(
+              value(
+                "fun r : (ps = [(Int, Bool)], n = Int) -> case r.ps | (m, t) :: _ => if t then m + r.n else 0 | _ => 0 end",
+              ),
+              [HazelLibCore.js_object([("ps", ps), ("n", num(1.))])],
+            ),
+          ),
+        );
+        let tree =
+          HazelLibCore.handle_of(
+            as_js(
+              "{\"tag\":\"Flip\",\"value\":[2,{\"tag\":\"Flip\",\"value\":[3,{\"tag\":\"Done\"}]}]}",
+            ),
+          );
+        let sum =
+          value(
+            "type Cmd = + Done + Flip(Int, Cmd) in\n"
+            ++ "let sum = fun c : Cmd -> case c | Done => 0 | Flip(l, rest) => l + sum(rest) end in sum",
+          );
+        check(string, "a recursive type", "5", json(call(sum, [tree])));
+        check(
+          string,
+          "with no type, still a list",
+          "[3,true]",
+          json(call(value("fun x -> x"), [h])),
+        );
+        let ty =
+          switch (HazelLibCore.param_type(evaluated("fun x : Float -> x"))) {
+          | Some(ty) => ty
+          | None => fail("no parameter type")
+          };
+        check(
+          bool,
+          "read once a type: the same value at every call",
+          true,
+          phys_equal(
+            HazelLibCore.handle_at(~recs=[], ty, five),
+            HazelLibCore.handle_at(~recs=[], ty, five),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "no key of its own makes an object a handle",
+      `Quick,
+      () => {
+        let f =
+          value(
+            "fun r : (__hazelValue = Int, y = Int) -> r.__hazelValue + r.y",
+          );
+        check(
+          string,
+          "an object with a __hazelValue key, as handles once had",
+          "3",
+          json(call(f, [as_js("{\"__hazelValue\":1,\"y\":2}")])),
+        );
+        let g = value("fun x -> x");
+        check(
+          string,
+          "a bare __hazelValue is not read as a Hazel value",
+          "{\"__hazelValue\":7}",
+          json(call(g, [as_js("{\"__hazelValue\":7}")])),
+        );
+      },
+    ),
+    test_case(
+      "a handle shows nothing of its Hazel value and cannot be forged",
+      `Quick,
+      () => {
+        let h = HazelLibCore.handle_of(as_js("[5, 6, 7]"));
+        check(string, "a handle has no reachable properties", "{}", json(h));
+        let g = value("fun x -> x");
+        let copy =
+          Js.Unsafe.fun_call(
+            Js.Unsafe.js_expr("(h) => Object.assign({}, h)"),
+            [|h|],
+          );
+        check(
+          string,
+          "a copy of a handle is no handle",
+          "null",
+          json(call(g, [copy])),
+        );
+      },
+    ),
     /* (2808/F6) The same for a function inside a list or a tuple: to_js
        takes each element as it takes a value, so a function there is a JS
        function over the same closure, and what a call of it costs does not

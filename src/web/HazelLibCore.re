@@ -163,6 +163,33 @@ let apply_arg = (f: Exp.t, arg: Exp.t): (Exp.t, EvaluatorState.t) => {
   );
 };
 
+/* A handle (^ticket(551)): a JS object standing for a Hazel value,
+   made by Hazel.value (handle_of). Given to a call, the value it
+   carries is bound with no conversion from JS (read at the parameter's
+   type once, where there is one: handle_at): a world that changes rarely
+   is converted once, not at every call, and is the same object at every
+   call, so what Hazel remembers about it by identity (#2681's has_type)
+   holds across calls. */
+let handles: Js.Unsafe.any = Js.Unsafe.js_expr("new WeakMap()");
+
+/* What makes an object a handle is its membership in this private
+   WeakMap, which maps it to the value it carries: the handle itself has
+   no properties, so JSON.stringify and spreading show nothing of the Hazel
+   term, and no key or copy makes another object a handle. */
+let is_handle = (j: Js.Unsafe.any): bool =>
+  Js.to_bool(Js.Unsafe.meth_call(handles, "has", [|j|]));
+
+/* What a handle carries: its value, converted once with no type to go by
+   (of_js), and that value read at each parameter type a call has given it
+   (handle_at), kept in a WeakMap by the type's identity. */
+type handle = {
+  value: Exp.t,
+  typed: Js.Unsafe.any,
+};
+
+let handle_entry = (j: Js.Unsafe.any): handle =>
+  Js.Unsafe.meth_call(handles, "get", [|j|]);
+
 let apply = (f: Exp.t, arg: Exp.t): Exp.t => fst(apply_arg(f, arg));
 
 let js_string = (s: string): Js.Unsafe.any =>
@@ -225,6 +252,63 @@ and arrow_domain = (t: Typ.t): option(Typ.t) =>
   | Arrow(a, _) => Some(a)
   | _ => None
   };
+
+/* How a value is read at a type, the same for a JS value (of_js_at) and a
+   handle's (exp_at). A number as the number type asks: a whole number for a
+   Float is a Float, a fraction is no Int. */
+let number_at = (c: Atom.cls, f: float): option(Exp.t) => {
+  let whole = Float.is_integer(f);
+  let big = () => Bigint.of_string(Printf.sprintf("%.0f", f));
+  switch (c) {
+  | Float => Some(Exp.fresh(Atom(Float(f))))
+  | Int when whole => Some(Exp.fresh(Atom(Int(big()))))
+  | Nat when whole && f >= 0. => Some(Exp.fresh(Atom(Nat(big()))))
+  | SInt when whole => Some(Exp.fresh(Atom(SInt(int_of_float(f)))))
+  | Int
+  | Nat
+  | SInt
+  | Bool
+  | String => None
+  };
+};
+
+/* A labeled tuple of the product ts, in the type's order, each field found
+   by its label and read at its type; None if one is missing. */
+let labeled_at =
+    (ts: list(Typ.t), field: string => option('a), at: (Typ.t, 'a) => Exp.t)
+    : option(Exp.t) => {
+  let fields =
+    List.map(
+      (t: Typ.t) =>
+        switch (Typ.term_of(t)) {
+        | TupLabel(l, t) =>
+          switch (Typ.term_of(l)) {
+          | Label(name) =>
+            Option.map(
+              x => Exp.fresh(TupLabel(Exp.fresh(Label(name)), at(t, x))),
+              field(name),
+            )
+          | _ => None
+          }
+        | _ => None
+        },
+      ts,
+    );
+  List.for_all(Option.is_some, fields)
+    ? Some(Exp.fresh(Tuple(List.filter_map(x => x, fields)))) : None;
+};
+
+/* The type of the value a sum's constructor name carries, if it has one */
+let variant_arg =
+    (variants: ConstructorMap.t(Typ.t), name: string): option(Typ.t) =>
+  List.find_map(
+    v =>
+      switch (v) {
+      | ConstructorMap.Variant(c, _, Some(t)) when c == name => Some(t)
+      | _ => None
+      },
+    variants,
+  );
 
 /* A Hazel value as a JS value: a function as a JS function (is_function
    decides), anything else by its form. */
@@ -323,6 +407,12 @@ and of_js = (j: Js.Unsafe.any): Exp.t => {
   | "string" => Exp.fresh(Atom(String(Js.to_string(Js.Unsafe.coerce(j)))))
   | "undefined" => Exp.fresh(Tuple([]))
   | "object" when Js.Unsafe.equals(j, Js.null) => Exp.fresh(Tuple([]))
+  | "object" when is_handle(j) => handle_entry(j).value
+  /* No Hazel value stands for a JS function, symbol or bigint: like
+     undefined, they are () */
+  | "function"
+  | "symbol"
+  | "bigint" => Exp.fresh(Tuple([]))
   | _
       when
         Js.to_bool(
@@ -380,34 +470,34 @@ and of_js = (j: Js.Unsafe.any): Exp.t => {
    number for a Float is a Float). Where the type gives nothing to go by
    (?, a type variable, a recursive type's own name), of_js as before. */
 and of_js_at =
+    (~recs: list((string, Typ.t)), ty: Typ.t, j: Js.Unsafe.any): Exp.t =>
+  is_handle(j) ? handle_at(~recs, ty, j) : js_at(~recs, ty, j)
+/* (a JS value that is not a handle) */
+and js_at =
     (~recs: list((string, Typ.t)), ty: Typ.t, j: Js.Unsafe.any): Exp.t => {
   /* (a recursive type's own name, Cmd in Flip(Int, Cmd), is read as the
      whole recursive type again: recs, the names bound around here) */
   let at = (t: Typ.t, x: Js.Unsafe.any): Exp.t => of_js_at(~recs, t, x);
   let kind = js_kind(j);
-  let number = () => Js.float_of_number(Js.Unsafe.coerce(j));
-  let whole = () => kind == "number" && Float.is_integer(number());
+  let present = (x: Js.Unsafe.any) =>
+    js_kind(x) == "undefined" ? None : Some(x);
   switch (Typ.term_of(ty)) {
   | Parens(t) => at(t, j)
   | Rec(tp, t) =>
     switch (tp.term) {
     | Var(name) =>
       of_js_at(~recs=[(TyVar.written(name), ty), ...recs], t, j)
-    | _ => at(t, j)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => at(t, j)
     }
   | Var(name) when List.mem_assoc(TyVar.written(name), recs) =>
     at(List.assoc(TyVar.written(name), recs), j)
-  | Atom(Float) when kind == "number" => Exp.fresh(Atom(Float(number())))
-  | Atom(Int) when whole() =>
-    Exp.fresh(
-      Atom(Int(Bigint.of_string(Printf.sprintf("%.0f", number())))),
-    )
-  | Atom(Nat) when whole() && number() >= 0. =>
-    Exp.fresh(
-      Atom(Nat(Bigint.of_string(Printf.sprintf("%.0f", number())))),
-    )
-  | Atom(SInt) when whole() =>
-    Exp.fresh(Atom(SInt(int_of_float(number()))))
+  | Atom(c) when kind == "number" =>
+    switch (number_at(c, Js.float_of_number(Js.Unsafe.coerce(j)))) {
+    | Some(e) => e
+    | None => of_js(j)
+    }
   | List(t) when js_is_array(j) =>
     Exp.fresh(ListLit(List.map(x => at(t, x), js_elements(j))))
   | Prod(ts)
@@ -415,52 +505,130 @@ and of_js_at =
     Exp.fresh(Tuple(List.map2(at, ts, js_elements(j))))
   | Prod(ts) when kind == "object" && !Js.Unsafe.equals(j, Js.null) =>
     /* a labeled tuple, every field there: in the type's order */
-    let fields =
-      List.map(
-        (t: Typ.t) =>
-          switch (Typ.term_of(t)) {
-          | TupLabel(l, t) =>
-            switch (Typ.term_of(l)) {
-            | Label(name)
-                when js_kind(Js.Unsafe.get(j, name)) != "undefined" =>
-              Some(
-                Exp.fresh(
-                  TupLabel(
-                    Exp.fresh(Label(name)),
-                    at(t, Js.Unsafe.get(j, name)),
-                  ),
-                ),
-              )
-            | _ => None
-            }
-          | _ => None
-          },
-        ts,
-      );
-    List.for_all(Option.is_some, fields)
-      ? Exp.fresh(Tuple(List.filter_map(x => x, fields))) : of_js(j);
+    switch (labeled_at(ts, name => present(Js.Unsafe.get(j, name)), at)) {
+    | Some(e) => e
+    | None => of_js(j)
+    }
   | Sum(variants)
       when
         kind == "object"
         && !Js.Unsafe.equals(j, Js.null)
         && js_kind(Js.Unsafe.get(j, "tag")) == "string" =>
     let name = Js.to_string(Js.Unsafe.coerce(Js.Unsafe.get(j, "tag")));
-    let value = Js.Unsafe.get(j, "value");
-    let arg =
-      List.find_map(
-        v =>
-          switch (v) {
-          | ConstructorMap.Variant(c, _, Some(t)) when c == name => Some(t)
-          | _ => None
-          },
-        variants,
-      );
-    switch (arg) {
-    | Some(t) when js_kind(value) != "undefined" =>
-      constructor_of(name, Some(at(t, value)))
-    | _ => of_js(j)
+    switch (
+      variant_arg(variants, name),
+      present(Js.Unsafe.get(j, "value")),
+    ) {
+    | (Some(t), Some(value)) => constructor_of(name, Some(at(t, value)))
+    | (Some(_), None)
+    | (None, _) => of_js(j)
     };
   | _ => of_js(j)
+  };
+}
+/* (^ticket(551)) A handle at the type ty. Its value was converted once,
+   with no type (of_js), so an array in it is a list and a whole number an
+   Int: it is read at ty as of_js_at would have read the JS value (exp_at),
+   once, and kept by the type's identity. function_of reads a function's
+   parameter type once, so every call of the function gives the handle the
+   same type and gets the same value back. Under a recursive type's name
+   (recs) the reading depends on more than ty, so it is not kept. */
+and handle_at =
+    (~recs: list((string, Typ.t)), ty: Typ.t, j: Js.Unsafe.any): Exp.t => {
+  let { value, typed } = handle_entry(j);
+  switch (recs) {
+  | [_, ..._] => exp_at(~recs, ty, value)
+  | [] =>
+    let kept: Js.Optdef.t(Exp.t) =
+      Js.Unsafe.meth_call(typed, "get", [|Js.Unsafe.inject(ty)|]);
+    Js.Optdef.get(
+      kept,
+      () => {
+        let v = exp_at(~recs=[], ty, value);
+        ignore(
+          Js.Unsafe.meth_call(
+            typed,
+            "set",
+            [|Js.Unsafe.inject(ty), Js.Unsafe.inject(v)|],
+          ),
+        );
+        v;
+      },
+    );
+  };
+}
+/* A handle's value read at the type ty, by of_js_at's rules, on the forms
+   of_js made of the JS value: a list for an array, a labeled tuple for an
+   object, an Int or a Float for a number, a constructor for {tag, value}.
+   A handle's value is only ever of_js's output, so any other form is one
+   no JS value gave, and is left as it is, as is a value where the type
+   gives nothing to go by. */
+and exp_at = (~recs: list((string, Typ.t)), ty: Typ.t, e: Exp.t): Exp.t => {
+  let at = (t: Typ.t, x: Exp.t): Exp.t => exp_at(~recs, t, x);
+  switch (Typ.term_of(ty)) {
+  | Parens(t) => at(t, e)
+  | Rec(tp, t) =>
+    switch (tp.term) {
+    | Var(name) =>
+      exp_at(~recs=[(TyVar.written(name), ty), ...recs], t, e)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => at(t, e)
+    }
+  | Var(name) when List.mem_assoc(TyVar.written(name), recs) =>
+    at(List.assoc(TyVar.written(name), recs), e)
+  | Atom(c) =>
+    let number =
+      switch (e.term) {
+      | Atom(Int(b)) => Some(float_of_string(Bigint.to_string(b)))
+      | Atom(Float(f)) => Some(f)
+      | _ => None
+      };
+    Option.value(Option.bind(number, number_at(c)), ~default=e);
+  | List(t) =>
+    switch (e.term) {
+    | ListLit(xs) => Exp.fresh(ListLit(List.map(at(t), xs)))
+    | _ => e
+    }
+  | Prod(ts) =>
+    switch (e.term) {
+    | ListLit(xs) when List.length(xs) == List.length(ts) =>
+      Exp.fresh(Tuple(List.map2(at, ts, xs)))
+    | Tuple(fields) =>
+      let field = name =>
+        List.find_map(
+          (x: Exp.t) =>
+            switch (x.term) {
+            | TupLabel({ term: Label(l), _ }, v) when l == name => Some(v)
+            | _ => None
+            },
+          fields,
+        );
+      Option.value(labeled_at(ts, field, at), ~default=e);
+    | _ => e
+    }
+  | Sum(variants) =>
+    switch (e.term) {
+    | Ap(_, { term: Constructor(name, _), _ }, v) =>
+      switch (variant_arg(variants, name)) {
+      | Some(t) => constructor_of(name, Some(at(t, v)))
+      | None => e
+      }
+    | _ => e
+    }
+  | Var(_)
+  | Unknown(_)
+  | DrvQuoteTy(_)
+  | Arrow(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Projector(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => e
   };
 }
 /* A constructor from JS, applied to its value or not. A constructor carries
@@ -484,6 +652,20 @@ and constructor_of = (name: string, value: option(Exp.t)): Exp.t => {
       ),
     )
   };
+};
+
+/* Hazel.value(x): x as a Hazel value, converted once, in a handle a call
+   can be given in x's place (^ticket(551)) */
+let handle_of = (j: Js.Unsafe.any): Js.Unsafe.any => {
+  let h = js_object([]);
+  let entry = {
+    value: of_js(j),
+    typed: Js.Unsafe.js_expr("new WeakMap()"),
+  };
+  ignore(
+    Js.Unsafe.meth_call(handles, "set", [|h, Js.Unsafe.inject(entry)|]),
+  );
+  h;
 };
 
 let errors_js = (errs: list(string)): Js.Unsafe.any =>
