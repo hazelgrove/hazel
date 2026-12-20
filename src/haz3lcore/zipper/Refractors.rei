@@ -1,23 +1,23 @@
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type entry = {
   kind: ProjectorCore.Kind.t,
   model: string,
 };
 module Map: {
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = Util.Id.Map.t(entry);
 };
 module RefractorList: {
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = list((Util.Id.t, entry));
 };
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type multi_state = {
   ids: Util.Id.Map.t(unit),
   suppressed: Util.Id.Map.t(unit),
   ephemerals: Map.t,
 };
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   manuals: RefractorList.t,
   multis: multi_state,

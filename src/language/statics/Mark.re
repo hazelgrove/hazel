@@ -3,13 +3,13 @@ open Util;
 /* MARK.re — error marks from statics (unified Mark.t).
    Statics passes elab_syn_ty + list(t); principal type is elab_syn_ty, not carried on marks. */
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type meet_type =
   | Id
   | List
   | PolyEq;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type error_partial_ap =
   | NoDeferredArgs
   | ArityMismatch({
@@ -17,7 +17,7 @@ type error_partial_ap =
       actual: int,
     });
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type error_builtin =
   | ToLvsMissingLabelsOnTuple(Typ.t)
   | ProjectLabelsMissingLabels(list(string))
@@ -28,13 +28,13 @@ type error_builtin =
   | AtLeast2Arguments
   | Exactly2Arguments;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type tpat_shadow_src =
   | BaseTyp
   | TyAlias
   | TyVar;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type tpat_var_err =
   | Other
   | NotCapitalized;
@@ -46,7 +46,7 @@ type tpat_var_err =
    `Variants.to_rank` (derived by ppx_variants_conv), which returns the
    zero-based declaration index — so reordering this type reorders priority.
    Do not reorder without understanding the impact on error selection. */
-[@deriving (show({with_path: false}), sexp, yojson, variants)]
+[@deriving (show({ with_path: false }), sexp, yojson, variants)]
 type t =
   | BuiltinError(error_builtin)
   | Free(Var.t)

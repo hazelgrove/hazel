@@ -15,13 +15,13 @@
 open DrvTermBase;
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type ctx_t = list(exp_t);
 
 module M =
        (
          W: {
-           [@deriving (show({with_path: false}), sexp, yojson, eq)]
+           [@deriving (show({ with_path: false }), sexp, yojson, eq)]
            type t('a, 'b);
          },
        ) => {
@@ -84,16 +84,14 @@ module M =
 
 module M_Annotated = M(Annotated);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = M_Annotated.t('a, IdTagged.IdTag.t);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type term('a) = M_Annotated.term('a, IdTagged.IdTag.t);
 
-
-let rec get_symbols: type a. t(a) => list(string) = {
-  ({term, _}) => term |> get_symbols_term;
-}
+let rec get_symbols: type a. t(a) => list(string) = ({ term, _ }) =>
+  term |> get_symbols_term
 
 and get_symbols_term: type a. term(a) => list(string) =
   fun
@@ -138,11 +136,10 @@ and get_symbols_term: type a. term(a) => list(string) =
 module M_Id = {
   module M_Id =
     M({
-      [@deriving (show({with_path: false}), sexp, yojson, eq)]
+      [@deriving (show({ with_path: false }), sexp, yojson, eq)]
       type t('a, 'b) = 'a;
     });
   include M_Id;
-
 
   let rec tag_term:
     type a. term(a, unit) => M_Annotated.term(a, IdTagged.IdTag.t) =
@@ -185,6 +182,6 @@ module M_Id = {
     | Mem(a, b) => Mem(a |> tag, b |> tag)
     | Subset(a, b) => Subset(a |> tag, b |> tag)
 
-  and tag: type a. t(a, unit) => M_Annotated.t(a, IdTagged.IdTag.t) =
-    e => e |> tag_term |> IdTagged.fresh;
+  and tag: type a. t(a, unit) => M_Annotated.t(a, IdTagged.IdTag.t) = e =>
+    e |> tag_term |> IdTagged.fresh;
 };
