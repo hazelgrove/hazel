@@ -1,3 +1,6 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Js_of_ocaml;
 open Virtual_dom.Vdom;
 open Node;
@@ -8,11 +11,11 @@ open Poly;
 
 /* This file follows conventions in [docs/ui-architecture.md] */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type selection = Editors.Selection.t;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     globals: Globals.Model.t,
     editors: Editors.Model.t,
@@ -77,7 +80,7 @@ module Update = {
     let get_scratchpad_editor = (m: ScratchMode.Model.t) => {
       let sp = List.nth_exn(m.scratchpads, m.current);
       switch (sp.kind) {
-      | Code({editor, _}) => editor.editor
+      | Code({ editor, _ }) => editor.editor
       /* For Drv scratch slides, expose the Setup editor so the sidebar's
          problem panel reflects errors from Setup only and ignores problems
          inside the derivation trees themselves. */
@@ -103,7 +106,7 @@ module Update = {
         : list((option(string), list(CodeEditable.Model.t))) => {
       let sp = List.nth_exn(m.scratchpads, m.current);
       switch (sp.kind) {
-      | Code({editor, _}) => [(None, [editor.editor])]
+      | Code({ editor, _ }) => [(None, [editor.editor])]
       | Drv(dm) =>
         /* Scratch/documentation Drv slides don't render the Prelude. */
         DerivationExerciseMode.Model.get_problem_editors(
@@ -132,12 +135,12 @@ module Update = {
     };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type benchmark_action =
     | Start
     | Finish;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Globals(Globals.Update.t)
     | Editors(Editors.Update.t)
@@ -158,6 +161,36 @@ module Update = {
         action: Globals.Update.t,
         model: Model.t,
       ) => {
+    let jump_to_tile = id => {
+      let jump =
+        Editors.Selection.jump_to_tile(
+          ~settings=model.globals.settings,
+          id,
+          model.editors,
+        );
+      switch (jump) {
+      | None => model |> Updated.raise_invalid_action
+      | Some((action, selection)) =>
+        let* editors =
+          Editors.Update.update(
+            ~globals,
+            ~schedule_action=a => schedule_action(Editors(a)),
+            ~schedule_global=a => schedule_action(Globals(a)),
+            action,
+            model.editors,
+          );
+        /* The jump moves the model selection to the target cell but not DOM
+           focus (which stays on the clicked sidebar row). Schedule a focus
+           of the now-active cell after render so the editor receives
+           keystrokes and the caret (gated on :focus) shows there. */
+        Haz3lcore.FocusEffect.schedule_cell();
+        {
+          ...model,
+          editors,
+          selection,
+        };
+      };
+    };
     switch (action) {
     /* Measuring the font happens at load, again when web fonts settle (the
        #font-specimen size observer), and on zoom, none of which is the user
@@ -201,16 +234,27 @@ module Update = {
         },
       }
       |> Updated.return(~scroll=Never);
-    | JumpToTile(id) =>
-      let jump =
-        Editors.Selection.jump_to_tile(
-          ~settings=model.globals.settings,
-          id,
+    | JumpToTile(id) => jump_to_tile(id)
+    | JumpToTileInActiveEditor(id) =>
+      let cursor_info =
+        Editors.Selection.get_cursor_info(
+          ~inject=_ => Ui_effect.Ignore,
+          ~selection=model.selection,
           model.editors,
         );
-      switch (jump) {
-      | None => model |> Updated.raise_invalid_action
-      | Some((action, selection)) =>
+      let move =
+        switch (cursor_info.editor) {
+        | Some(editor)
+            when
+              Option.is_some(
+                Haz3lcore.TermData.root_piece(id, editor.syntax.term_data),
+              ) =>
+          cursor_info.editor_action(Move(Goal(TileId(id))))
+        | _ => None
+        };
+      switch (move) {
+      | None => jump_to_tile(id)
+      | Some(action) =>
         let* editors =
           Editors.Update.update(
             ~globals,
@@ -219,15 +263,11 @@ module Update = {
             action,
             model.editors,
           );
-        /* The jump moves the model selection to the target cell but not DOM
-           focus (which stays on the clicked sidebar row). Schedule a focus
-           of the now-active cell after render so the editor receives
-           keystrokes and the caret (gated on :focus) shows there. */
-        Haz3lcore.FocusEffect.schedule_cell();
+        /* DOM focus stays on the clicked link; return it to the editor */
+        Haz3lcore.FocusEffect.schedule_editor();
         {
           ...model,
           editors,
-          selection,
         };
       };
     | InitImportAll(file) =>
@@ -283,7 +323,7 @@ module Update = {
          edit, as a Set is, so the panel it opens is saved with the
          settings. */
       |> return(~historic=false, ~scroll=Never, ~logged=false);
-    | CopyDeepLink({position, text}) =>
+    | CopyDeepLink({ position, text }) =>
       /* A documentation slide has a name to point at. Anywhere else the link
          carries the editor's text, and lands in a new scratchpad. */
       let target: DeepLink.target =
@@ -372,7 +412,7 @@ module Update = {
           let current = List.nth_exn(model.scratchpads, model.current);
           let (ext, contents) =
             switch (current.kind) {
-            | Code({editor, _}) =>
+            | Code({ editor, _ }) =>
               /* Slides are text-backed: export the committed-.hz form
                  (marker-printed content + one final newline). */
               (
@@ -395,7 +435,7 @@ module Update = {
           let contents =
             Tutorial.export_module(
               current.editors.module_name,
-              {eds: current.editors},
+              { eds: current.editors },
             );
           (filename, contents);
         | Exercises(model) =>
@@ -839,7 +879,7 @@ module View = {
       Key.listener(~f=handle_key_event),
       /* A press on plain text leaves focus on #page itself. Don't move it
          on from here: that would cancel the text selection being started. */
-      Attr.on_blur(_ =>
+      Attr.on_blur_js_of_ocaml(_ =>
         model.globals.meta_down
           ? Effect.Many([inject(Globals(SetMetaDown(false)))])
           : Effect.Ignore
@@ -985,7 +1025,7 @@ module View = {
         ~log_model,
         ~inject: Update.t => Ui_effect.t(unit),
         ~cursor: Cursor.cursor(Editors.Update.t),
-        {globals, editors, explain_this: explainThisModel, selection} as model: Model.t,
+        { globals, editors, explain_this: explainThisModel, selection } as model: Model.t,
       ) => {
     let log_count = LogCount.get();
     let globals = {
@@ -1094,7 +1134,7 @@ module View = {
             [Editors.Model.mode_string(editors)]
             @ Editors.Model.extra_main_classes(editors),
           ),
-          Attr.on_scroll(on_scroll),
+          Attr.on_scroll_js_of_ocaml(on_scroll),
         ],
         editors_view,
       ),

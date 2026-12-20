@@ -84,7 +84,7 @@ module AbbrevSequence = {
     switch (item.term) {
     | Atom(String(_)) => 3 /* "…" */
     | TupLabel(_, _) => 3 /* …=… (label 1 + "=" 1 + value 1) */
-    | Ap(Forward, {term: Constructor(_, _), _}, _) => 4 /* …(…) */
+    | Ap(Forward, { term: Constructor(_, _), _ }, _) => 4 /* …(…) */
     | Parens(_) => 3 /* (…) */
     | ListLit([_, ..._]) => 3 /* […] */
     | Tuple([_, _, ..._]) => 1 /* bare tuple has no parens */
@@ -388,6 +388,13 @@ let abbreviate_string_token = (~min_len: int, s: string): string => {
 let abbreviate_str = (min_len: int, s: string): string =>
   abbreviate_string_token(~min_len, s);
 
+/* A type variable keeps its identity unless its name is shortened. */
+let abbreviate_tyvar = (min_len: int, x: TyVar.t): TyVar.t => {
+  let written = TyVar.written(x);
+  let shown = abbreviate_str(min_len, written);
+  String.equal(shown, written) ? x : TyVar.of_written(shown);
+};
+
 /* Abbreviate a label. Returns `Label(s) if the full label fits,
    or `Invalid(s) if truncated. Using Invalid for truncated labels
    avoids backtick-quoting by ExpToSegment (which quotes labels
@@ -582,7 +589,7 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
              longer than the abbreviated content. Extract the text from the
              single Invalid element to preserve count annotations (…+N). */
           switch (abbreviated) {
-          | [{term: Invalid(s), _}] => Invalid(s)
+          | [{ term: Invalid(s), _ }] => Invalid(s)
           | [single] => single.term
           | _ => Tuple(abbreviated)
           };
@@ -622,7 +629,7 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           available := available^ - 3;
           Dot(abbreviate_exp(e1), abbreviate_exp(e2));
         }
-      | Ap(Forward, {term: Constructor(_str, _), _} as konst, arg) =>
+      | Ap(Forward, { term: Constructor(_str, _), _ } as konst, arg) =>
         if (available^ < 4) {
           /* Min: 1 name + ( + 1 arg + ) = 4 */
           available := available^ - ellipsis_cost;
@@ -841,8 +848,7 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           let pool = available^;
           let budgets = AbbrevBudget.split_evenly(~total=pool, ~parts=3);
           let (p', _) =
-            AbbrevBudget.with_budget(
-              ~budget=List.nth_exn(budgets, 0), ~run=() =>
+            AbbrevBudget.with_budget(~budget=List.hd_exn(budgets), ~run=() =>
               abbreviate_pat(p)
             );
           let (e1', _) =
@@ -880,8 +886,7 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           let pool = available^;
           let budgets = AbbrevBudget.split_evenly(~total=pool, ~parts=3);
           let (p', _) =
-            AbbrevBudget.with_budget(
-              ~budget=List.nth_exn(budgets, 0), ~run=() =>
+            AbbrevBudget.with_budget(~budget=List.hd_exn(budgets), ~run=() =>
               abbreviate_pat(p)
             );
           let (e1', _) =
@@ -1583,7 +1588,7 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
         } else {
           Atom(String);
         }
-      | Var(v) => Var(abbreviate_str(available^, v))
+      | Var(v) => Var(abbreviate_tyvar(available^, v))
       | ExplicitNonlabel => ExplicitNonlabel
       | Label(v) =>
         /* Typ has no Invalid constructor; keep as Label even when truncated.
@@ -1785,7 +1790,7 @@ and abbreviate_tpat = (tpat: TPat.t): TPat.t =>
             ? abbreviate_string_token(~min_len=available^, str)
             : abbreviate_str(available^, str);
         Invalid(abbreviated);
-      | Var(v) => Var(abbreviate_str(available^, v))
+      | Var(v) => Var(abbreviate_tyvar(available^, v))
       | MultiHole(things) =>
         if (available^ <= 1) {
           indet_term_tpat;

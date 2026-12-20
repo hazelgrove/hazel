@@ -16,7 +16,7 @@ module Sidebar = SidebarModel.Settings;
  * selection needs a slide or a share to be in: without one it is ignored.
  * After landing, everything is ordinary state, saved as usual. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type target =
   /* A slide in the documentation deck, by name. It follows later edits to
      the slide, in whatever build the link is opened in. */
@@ -27,7 +27,7 @@ type target =
       text: string,
     });
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type position =
   | Caret(Point.t)
   | Select({
@@ -37,18 +37,18 @@ type position =
 
 /* A position only means something inside a target, so it lives here and
    nowhere else. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type place = {
   target,
   position: option(position),
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type panel_request =
   | Closed
   | Open(Sidebar.panel);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type request = {
   place: option(place),
   panel: option(panel_request),
@@ -170,13 +170,13 @@ let current = (): request => parse(JsUtil.QueryParams.get_param);
    the name of the documentation slide that opened, if one did. */
 let landed = (~slide: option(string), request: request): request =>
   switch (request.place, slide) {
-  | (Some({target: Documentation(wanted), _}), Some(opened))
+  | (Some({ target: Documentation(wanted), _ }), Some(opened))
       when String.equal(loose_name(wanted), loose_name(opened)) => request
-  | (Some({target: Documentation(_), _}), _) => {
+  | (Some({ target: Documentation(_), _ }), _) => {
       ...request,
       place: None,
     }
-  | (Some({target: Scratchpad(_), _}), _)
+  | (Some({ target: Scratchpad(_), _ }), _)
   | (None, _) => request
   };
 
@@ -209,11 +209,11 @@ let settings =
 
 /* The editor action for the request's position, once the target is open. */
 let action = (request: request): option(Action.t) => {
-  let* {position, _} = request.place;
+  let* { position, _ } = request.place;
   let+ position = position;
   switch (position) {
   | Caret(p) => Action.Move(Action.Point(p, None))
-  | Select({from, to_}) => Action.Select(Action.PointToPoint((from, to_)))
+  | Select({ from, to_ }) => Action.Select(Action.PointToPoint((from, to_)))
   };
 };
 
@@ -240,8 +240,8 @@ let to_params = (request: request): list((string, string)) => {
   let target =
     switch (request.place) {
     | None => []
-    | Some({target: Documentation(slide), _}) => [("slide", slug(slide))]
-    | Some({target: Scratchpad({name, text}), _}) => [
+    | Some({ target: Documentation(slide), _ }) => [("slide", slug(slide))]
+    | Some({ target: Scratchpad({ name, text }), _ }) => [
         ("name", name),
         ("share", StringUtil.compress(text)),
       ]
@@ -254,12 +254,12 @@ let to_params = (request: request): list((string, string)) => {
     };
   let position =
     switch (request.place) {
-    | Some({position: Some(Caret(p)), _}) => [("caret", point_param(p))]
-    | Some({position: Some(Select({from, to_})), _}) => [
+    | Some({ position: Some(Caret(p)), _ }) => [("caret", point_param(p))]
+    | Some({ position: Some(Select({ from, to_ })), _ }) => [
         ("select", point_param(from) ++ "-" ++ point_param(to_)),
       ]
     | None
-    | Some({position: None, _}) => []
+    | Some({ position: None, _ }) => []
     };
   target @ panel @ position;
 };

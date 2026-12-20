@@ -162,19 +162,28 @@ let qcheck_pattern_equivalence_test =
         open Exp;
         let first = asc(uexp, typ);
         let second = let_(Pat.asc(Pat.var("x"), typ), uexp, var("x"));
+        // The let-bound form only needs a constant number of extra steps over
+        // the ascription, so the second evaluation gets the first's limit plus
+        // a fixed allowance. Anything the first completes within the limit must
+        // then complete here too, so overhead that grew with the value or type
+        // size would show up as a failure. The small limit avoids retaining up
+        // to a million steps of intermediates per case (which pushed the run
+        // toward node's heap limit; #2397).
+        let step_limit = 10000;
+        let let_overhead_steps = 100;
         let elaborated_first = elaborate(first);
         let elaborated_second = elaborate(second);
 
         let evaluated_first =
           Evaluator.evaluate_and_limit(
             ~env=Builtins.env_init,
-            ~step_limit=10000,
+            ~step_limit,
             elaborated_first,
           );
         let evaluated_second =
           Evaluator.evaluate_and_limit(
             ~env=Builtins.env_init,
-            ~step_limit=1000000,
+            ~step_limit=step_limit + let_overhead_steps,
             elaborated_second,
           );
         switch (evaluated_first, evaluated_second) {
@@ -336,12 +345,9 @@ let eval_limited =
 
 /* Check that incremental eval and fresh eval agree on `exp` with one of its int
    literals bumped by one — `literal_index`, taken modulo how many there are.
-   Skips and `require_comparison` as above. With `values_only`, a program
-   whose fresh result is not a value (it got stuck) is skipped too: the
-   shape of #2457, which is pinned by its own test below. */
+   Skips and `require_comparison` as above. */
 let check_incremental_against_fresh_after_edit =
     (
-      ~values_only: bool=false,
       ~step_limit: int=10000,
       ~compared: option(ref(int))=?,
       ~literal_index: int,
@@ -414,13 +420,6 @@ let check_incremental_against_fresh_after_edit =
         | (
             Some(LimitedCompleted((e_fresh, _))),
             Some(LimitedCompleted((e_incr, _))),
-          )
-            when values_only && !ValueChecker.is_value(e_fresh) =>
-          ignore(e_incr);
-          no_comparison("the edited program got stuck (not a value)");
-        | (
-            Some(LimitedCompleted((e_fresh, _))),
-            Some(LimitedCompleted((e_incr, _))),
           ) =>
           Option.iter(compared, ~f=incr);
           check(testable, msg, e_fresh, e_incr);
@@ -435,58 +434,19 @@ let check_incremental_against_fresh_after_edit =
   };
 };
 
-/* Disabled: fails on any seed that draws the shape below — known bug
-   https://github.com/hazelgrove/hazel/issues/2457. The test below pins that
-   counterexample and goes red once it is fixed. */
-let qcheck_incremental_matches_fresh_after_edit_disabled =
-  test_case(
-    "Incremental eval agrees with fresh eval after a literal edit (disabled, #2457)",
-    `Quick,
-    () => {
-    [@warning "-21"]
-    {
-      Alcotest.skip();
-      ignore(
-        QCheck_alcotest.to_alcotest(
-          QCheck.Test.make(
-            ~name=
-              "Incremental eval agrees with fresh eval after a literal edit",
-            ~count=2000,
-            QCheck.pair(
-              QCheck.small_nat,
-              QCheck_Util.arb_exp(~minimal_idents=true, 30),
-            ),
-            ((seed, exp)) => {
-              check_incremental_against_fresh_after_edit(
-                ~literal_index=seed,
-                ~testable=testable_core_exp,
-                ~msg="Incremental eval and fresh eval agree",
-                ~require_comparison=false,
-                exp,
-              );
-              true;
-            },
-          ),
-        ),
-      );
-    }
-  });
-
-/* The property above with stuck results set aside (#2457's shape): every
-   program that evaluates to a value both ways must agree, after any
-   literal edit. */
-let qcheck_incremental_matches_fresh_for_values =
+/* Stuck results are compared too (formerly disabled, then restricted to
+   values, for #2457): a stuck result keeps its residual environment, which
+   incremental reuse must reproduce. */
+let qcheck_incremental_matches_fresh_after_edit =
   QCheck.Test.make(
-    ~name=
-      "Incremental eval agrees with fresh eval after a literal edit, when the result is a value",
+    ~name="Incremental eval agrees with fresh eval after a literal edit",
     ~count=2000,
     QCheck.pair(
-      QCheck.small_nat,
+      QCheck.nat_small,
       QCheck_Util.arb_exp(~minimal_idents=true, 30),
     ),
     ((seed, exp)) => {
       check_incremental_against_fresh_after_edit(
-        ~values_only=true,
         ~literal_index=seed,
         ~testable=testable_core_exp,
         ~msg="Incremental eval and fresh eval agree",
@@ -557,7 +517,6 @@ let incremental_recursive_lets_tests =
             ) {
             | Some((literal_index, _)) =>
               check_incremental_against_fresh_after_edit(
-                ~values_only=true,
                 ~literal_index,
                 ~testable=testable_core_exp,
                 ~msg=
@@ -578,16 +537,17 @@ let incremental_recursive_lets_tests =
     )
   );
 
-let incremental_literal_edit_known_bug_test =
+/* #2457: the edit is to `4`, and the program gets stuck on `let true = A`.
+   The residual keeps `x`'s binding, which reuse must not lose. */
+let incremental_literal_edit_stuck_result_test =
   test_case(
-    "Known bug #2457: incremental eval disagrees with fresh after a literal edit",
+    "Incremental eval agrees with fresh eval on a stuck result after a literal edit",
     `Quick,
     () =>
     check_incremental_against_fresh_after_edit(
       ~literal_index=0,
-      ~testable=neg(testable_core_exp),
-      ~msg=
-        "#2457 looks fixed: re-enable `Incremental eval agrees with fresh eval after a literal edit`, delete this test",
+      ~testable=testable_core_exp,
+      ~msg="Incremental eval and fresh eval agree",
       ~require_comparison=true,
       parse_exp("{ let x = (); let _ = 4; let true = A }"),
     )
@@ -689,16 +649,15 @@ let yielding_streaming_outbox_test =
       check(
         int,
         "streamed entry count matches final entries",
-        Id.Map.cardinal(final_state.incr_eval.entries),
-        Id.Map.cardinal(stream.entries),
+        Id.Map.length(final_state.incr_eval.entries),
+        Id.Map.length(stream.entries),
       );
       check(
         bool,
         "every streamed id appears in final entries",
         true,
-        Id.Map.for_all(
-          (id, _) => Id.Map.mem(id, final_state.incr_eval.entries),
-          stream.entries,
+        Id.Map.for_alli(stream.entries, ~f=(~key as id, ~data as _) =>
+          Id.Map.mem(final_state.incr_eval.entries, id)
         ),
       );
     },
@@ -746,7 +705,7 @@ let yielding_streaming_current_state_test =
         );
       let outbox = yield_until_current(~remaining_slices=1000, evaluation);
       switch (outbox.current) {
-      | Some({state, _}) =>
+      | Some({ state, _ }) =>
         let collected = StreamCollector.collect_stream_state(outbox, exp);
         check(
           bool,
@@ -799,7 +758,7 @@ let rec check_streaming_tests_monotonic =
     | EvaluationYielded(evaluation) =>
       let update = Evaluator.drain_streaming_outbox(evaluation);
       switch (update.current) {
-      | Some({id, _}) =>
+      | Some({ id, _ }) =>
         check(
           bool,
           "current is never keyed by Id.invalid",
@@ -882,9 +841,8 @@ let tests = (
     QCheck_alcotest.to_alcotest(qcheck_evaluator_does_not_crash_test),
     qcheck_stepper_confluence_disabled,
     QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test),
-    qcheck_incremental_matches_fresh_after_edit_disabled,
-    QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_for_values),
-    incremental_literal_edit_known_bug_test,
+    QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edit),
+    incremental_literal_edit_stuck_result_test,
     /* Preservation does not currently hold: stepping can produce a type that
        is not more precise than the original. */
     test_case("Preservation of types (disabled)", `Quick, () => {

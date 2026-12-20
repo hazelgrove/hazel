@@ -68,12 +68,12 @@ let rec id_shard_pairs = (seg: Segment.t): list((Id.t, int)) =>
 
 let duplicate_pairs = (seg: Segment.t): list((Id.t, int)) => {
   let pairs = id_shard_pairs(seg);
-  let tbl = Stdlib.Hashtbl.create(64);
+  let tbl = Hash_set.Poly.create(~size=64, ());
   List.filter(
     ~f=
       pair => {
-        let seen = Stdlib.Hashtbl.mem(tbl, pair);
-        Stdlib.Hashtbl.replace(tbl, pair, ());
+        let seen = Hash_set.mem(tbl, pair);
+        Hash_set.add(tbl, pair);
         seen;
       },
     pairs,
@@ -293,8 +293,7 @@ let sample_to_seg = (v: Language.Exp.t): Segment.t =>
   ExpToSegment.any_to_segment(~settings=projector_display_settings, Exp(v));
 
 let check_sample_values = (msg: string, probes: Language.Sample.Map.t) => {
-  let all: list(Language.Sample.t) =
-    Id.Map.fold((_, ss, acc) => acc @ ss, probes, []);
+  let all: list(Language.Sample.t) = List.concat(Id.Map.data(probes));
   List.iteri(
     ~f=
       (n, sample: Language.Sample.t) => {
@@ -442,12 +441,12 @@ let zipper_pairs = (z: Zipper.t): list((Id.t, int)) =>
 
 let zipper_dups = (z: Zipper.t): list((Id.t, int)) => {
   let pairs = zipper_pairs(z);
-  let tbl = Stdlib.Hashtbl.create(256);
+  let tbl = Hash_set.Poly.create(~size=256, ());
   List.filter(
     ~f=
       pair => {
-        let seen = Stdlib.Hashtbl.mem(tbl, pair);
-        Stdlib.Hashtbl.replace(tbl, pair, ());
+        let seen = Hash_set.mem(tbl, pair);
+        Hash_set.add(tbl, pair);
         seen;
       },
     pairs,
@@ -624,8 +623,7 @@ let drawer_seg_of_value = (v: Language.Exp.t): Segment.t =>
   );
 
 let check_sample_values_drawer = (msg: string, probes: Language.Sample.Map.t) => {
-  let all: list(Language.Sample.t) =
-    Id.Map.fold((_, ss, acc) => acc @ ss, probes, []);
+  let all: list(Language.Sample.t) = List.concat(Id.Map.data(probes));
   List.iteri(
     ~f=
       (n, sample: Language.Sample.t) => {
