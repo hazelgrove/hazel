@@ -1,13 +1,13 @@
 open Sexplib.Std;
 
-[@deriving (show({with_path: false}), sexp, qcheck, eq)]
+[@deriving (show({ with_path: false }), sexp, qcheck, eq)]
 type filter_action =
   | Pause
   | Debug
   | Hide
   | Eval;
 
-[@deriving (show({with_path: false}), sexp, qcheck, eq)]
+[@deriving (show({ with_path: false }), sexp, qcheck, eq)]
 type op_bin_float =
   | Plus
   | Minus
@@ -21,12 +21,12 @@ type op_bin_float =
   | Equals
   | NotEquals;
 
-[@deriving (show({with_path: false}), sexp, qcheck, eq)]
+[@deriving (show({ with_path: false }), sexp, qcheck, eq)]
 type op_bin_bool =
   | And
   | Or;
 
-[@deriving (show({with_path: false}), sexp, qcheck, eq)]
+[@deriving (show({ with_path: false }), sexp, qcheck, eq)]
 type op_bin_int =
   | Plus
   | Minus
@@ -38,16 +38,16 @@ type op_bin_int =
   | GreaterThan
   | GreaterThanOrEqual;
 
-[@deriving (show({with_path: false}), sexp, qcheck, eq)]
+[@deriving (show({ with_path: false }), sexp, qcheck, eq)]
 type op_bin_string =
   | Concat;
 
-[@deriving (show({with_path: false}), sexp, qcheck, eq)]
+[@deriving (show({ with_path: false }), sexp, qcheck, eq)]
 type op_bin_poly =
   | Equals
   | NotEquals;
 
-[@deriving (show({with_path: false}), sexp, qcheck, eq)]
+[@deriving (show({ with_path: false }), sexp, qcheck, eq)]
 type bin_op =
   | IntOp(op_bin_int)
   | FloatOp(op_bin_float)
@@ -55,32 +55,32 @@ type bin_op =
   | BoolOp(op_bin_bool)
   | PolyOp(op_bin_poly);
 
-[@deriving (show({with_path: false}), sexp, qcheck, eq)]
+[@deriving (show({ with_path: false }), sexp, qcheck, eq)]
 type op_un_int =
   | Minus;
 
-[@deriving (show({with_path: false}), sexp, qcheck, eq)]
+[@deriving (show({ with_path: false }), sexp, qcheck, eq)]
 type op_un_bool =
   | Not;
 
-[@deriving (show({with_path: false}), sexp, qcheck, eq)]
+[@deriving (show({ with_path: false }), sexp, qcheck, eq)]
 type op_un =
   | Int(op_un_int)
   | Bool(op_un_bool);
 
-[@deriving (show({with_path: false}), sexp, qcheck, eq)]
+[@deriving (show({ with_path: false }), sexp, qcheck, eq)]
 type typ_provenance =
   | Internal
   | EmptyHole;
 
-[@deriving (show({with_path: false}), sexp, eq)]
+[@deriving (show({ with_path: false }), sexp, eq)]
 type tpat =
   | InvalidTPat(string)
   | EmptyHoleTPat
   | BinHoleTPat(tpat, tpat) /* concave grout (the `⧖` marker) */
   | VarTPat(string);
 
-[@deriving (show({with_path: false}), sexp, eq)]
+[@deriving (show({ with_path: false }), sexp, eq)]
 type typ =
   | ParenTyp(typ)
   | IntType
@@ -196,19 +196,21 @@ and sig_item =
  * of a multi-byte character, so `Ć…` lexes as an identifier there while the
  * editor calls it a constructor — a known divergence, not worth generating. */
 let nonascii_name_chars = [
-  "\xc3\xa9", /* é */
-  "\xc3\x9f", /* ß */
-  "\xce\xbb", /* λ */
-  "\xe6\x97\xa5", /* 日 */
-  "\xc2\xa9", /* ©, a symbol rather than a letter -- still a name */
-  "\xf0\x9f\x98\x80", /* 😀 */
-  "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7" /* 👨‍👩‍👧 */
+  "é",
+  "ß",
+  "λ",
+  "日",
+  "©" /* a symbol rather than a letter -- still a name */,
+  "😀",
+  /* man, ZWJ, woman, ZWJ, girl: one grapheme. Escaped so the invisible
+     joiners, which are what this entry tests, can't be lost in an edit. */
+  "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7",
 ];
 
 /* Usually empty, so most generated names stay ASCII and shrink well. */
 let nonascii_name_suffix: QCheck.Gen.t(string) =
   QCheck.Gen.(
-    frequency([(4, pure("")), (1, oneofl(nonascii_name_chars))])
+    oneof_weighted([(4, pure("")), (1, oneof_list(nonascii_name_chars))])
   );
 
 /**
@@ -220,25 +222,25 @@ let nonascii_name_suffix: QCheck.Gen.t(string) =
  */
 // TODO handle full constructor ident including nums and '
 let gen_constructor_ident: (~minimal_idents: bool) => QCheck.Gen.t(string) =
-  (~minimal_idents) =>
-    QCheck.Gen.(
-      if (minimal_idents) {
-        oneof([pure("A"), pure("B")]);
+    (~minimal_idents) =>
+  QCheck.Gen.(
+    if (minimal_idents) {
+      oneof([pure("A"), pure("B")]);
+    } else {
+      let* leading = char_range('A', 'Z');
+      let* tail = string_size(~gen=char_range('a', 'z'), int_range(1, 4));
+      let+ suffix = nonascii_name_suffix;
+      let ident = String.make(1, leading) ++ tail ++ suffix;
+      /* every capitalized token Lexer.mll reserves; a collision lexes
+         as a type keyword and fails the parse (seed-dependent flake) */
+      let reserved = Language.Token.base_typs @ ["Unknown", "Internal"];
+      if (List.mem(reserved, ident, ~equal=String.equal)) {
+        "Keyword";
       } else {
-        let* leading = char_range('A', 'Z');
-        let* tail = string_size(~gen=char_range('a', 'z'), int_range(1, 4));
-        let+ suffix = nonascii_name_suffix;
-        let ident = String.make(1, leading) ++ tail ++ suffix;
-        /* every capitalized token Lexer.mll reserves; a collision lexes
-           as a type keyword and fails the parse (seed-dependent flake) */
-        let reserved = Language.Token.base_typs @ ["Unknown", "Internal"];
-        if (List.mem(reserved, ident, ~equal=String.equal)) {
-          "Keyword";
-        } else {
-          ident;
-        };
-      }
-    );
+        ident;
+      };
+    }
+  );
 
 /**
  * Generates a random IDENT string. Used for IDENT in the lexer.
@@ -248,22 +250,22 @@ let gen_constructor_ident: (~minimal_idents: bool) => QCheck.Gen.t(string) =
  * ['a'-'z' '_'] ['a'-'z' 'A'-'Z' '0'-'9' '_']*
  */
 let gen_ident: (~minimal_idents: bool) => QCheck.Gen.t(string) =
-  (~minimal_idents) =>
-    // Currently there is an issue if the keyword is a prefix of another word.
-    // `let ? = ina in ?`
-    // Temporarily doing single char identifiers as a fix
-    QCheck.Gen.(
-      if (minimal_idents) {
-        oneof([pure("x"), pure("y")]);
-      } else {
-        /* Non-ASCII names are single graphemes, so like the single-character
-         * ASCII ones they cannot be a prefix of a keyword. */
-        frequency([
-          (4, string_size(~gen=char_range('a', 'z'), int_range(1, 1))),
-          (1, oneofl(nonascii_name_chars)),
-        ]);
-      }
-    );
+    (~minimal_idents) =>
+  // Currently there is an issue if the keyword is a prefix of another word.
+  // `let ? = ina in ?`
+  // Temporarily doing single char identifiers as a fix
+  QCheck.Gen.(
+    if (minimal_idents) {
+      oneof([pure("x"), pure("y")]);
+    } else {
+      /* Non-ASCII names are single graphemes, so like the single-character
+       * ASCII ones they cannot be a prefix of a keyword. */
+      oneof_weighted([
+        (4, string_size(~gen=char_range('a', 'z'), int_range(1, 1))),
+        (1, oneof_list(nonascii_name_chars)),
+      ]);
+    }
+  );
 
 /**
  * Generates an array of natural numbers of a given size.
@@ -295,7 +297,10 @@ let gen_sized_array = (n: int): QCheck.Gen.t(array(int)) =>
 let gen_non_singleton_array = (n: int): QCheck.Gen.t(array(int)) =>
   QCheck.Gen.(
     let* list_size =
-      frequency([(1, pure(0)), (n, n <= 1 ? pure(0) : int_range(2, n))]);
+      oneof_weighted([
+        (1, pure(0)),
+        (n, n <= 1 ? pure(0) : int_range(2, n)),
+      ]);
 
     switch (list_size) {
     | 0 => pure([||])
@@ -328,14 +333,14 @@ let gen_non_empty_array = (n: int): QCheck.Gen.t(array(int)) =>
  * @return A generator for `tpat` values.
  */
 let gen_tpat: (~minimal_idents: bool) => QCheck.Gen.t(tpat) =
-  (~minimal_idents) =>
-    QCheck.Gen.(
-      let gen_ident = gen_ident(~minimal_idents);
-      let gen_var = map(x => VarTPat(x), gen_ident);
-      let gen_empty = pure(EmptyHoleTPat);
-      // let gen_invalid = map(x => InvalidTPat(x), gen_ident); // Menhir parser doesn't actually support invalid tpat
-      oneof([gen_var, gen_empty])
-    );
+    (~minimal_idents) =>
+  QCheck.Gen.(
+    let gen_ident = gen_ident(~minimal_idents);
+    let gen_var = map(x => VarTPat(x), gen_ident);
+    let gen_empty = pure(EmptyHoleTPat);
+    // let gen_invalid = map(x => InvalidTPat(x), gen_ident); // Menhir parser doesn't actually support invalid tpat
+    oneof([gen_var, gen_empty])
+  );
 
 /**
  * Generates a string literal for use in the program.
@@ -374,9 +379,9 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
   let gen_tpat = gen_tpat(~minimal_idents);
   let leaf =
     oneof([
-      map(x => Atom(Int(x |> Bigint.of_int)), small_int),
+      map(x => Atom(Int(x |> Bigint.of_int)), nat_small),
       map(x => Atom(String(x)), gen_string_literal),
-      map(x => Atom(Float(x)), QCheck.pos_float.gen), // Floats are positive because we use UnOp minus
+      map(x => Atom(Float(x)), QCheck.float_pos.gen), // Floats are positive because we use UnOp minus
       map(x => Var(x), gen_ident),
       map(x => Atom(Bool(x)), bool),
       pure(EmptyHole),
@@ -394,13 +399,13 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
           {
             let* sizes = gen_sized_array(n);
             let+ exps =
-              flatten_a(Array.map(~f=(n: int) => self(n), sizes));
+              flatten_array(Array.map(~f=(n: int) => self(n), sizes));
             ListExp(Array.to_list(exps));
           },
           {
             let* sizes = gen_non_singleton_array(n);
             let+ exps =
-              flatten_a(
+              flatten_array(
                 Array.map(
                   ~f=
                     (n: int) =>
@@ -467,13 +472,16 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
             };
             let* e = self((n - 1) / 2);
             let* sizes = gen_sized_array((n - 1) / 2);
-            let+ cases = flatten_a(Array.map(~f=case, sizes));
+            let+ cases = flatten_array(Array.map(~f=case, sizes));
             CaseExp(e, Array.to_list(cases));
           },
           {
             let* e1 = self((n - 1) / 2);
             let+ e2 =
-              frequency([(5, self((n - 1) / 2)), (1, return(Deferral))]);
+              oneof_weighted([
+                (5, self((n - 1) / 2)),
+                (1, return(Deferral)),
+              ]);
             ApExp(e1, e2);
           },
           {
@@ -525,7 +533,7 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
             let* name = gen_ident;
             let* sizes = gen_sized_array((n - 1) / 2);
             let* items =
-              flatten_a(
+              flatten_array(
                 Array.map(
                   ~f=
                     (size: int) =>
@@ -570,111 +578,111 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
  * so it's not currently set up to generate every possible type.
  */
 and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
-  (~minimal_idents, n) =>
-    QCheck.Gen.(
-      let gen_ident = gen_ident(~minimal_idents);
-      let gen_constructor_ident = gen_constructor_ident(~minimal_idents);
-      let gen_tpat = gen_tpat(~minimal_idents);
-      let leaf_nodes =
-        oneof([
-          return(StringType),
-          return(FloatType),
-          return(BoolType),
-          return(VoidType),
-          return(TupleType([])),
-          return(UnknownType(EmptyHole)), // Only doing emptyhole because internal doesn't have a distinct representation in ExpToSegment
-          map(x => SumTyp([Variant(x, None)]), gen_constructor_ident),
-        ]);
-      fix(
-        (self, n) =>
-          switch (n) {
-          | n when n <= 1 => leaf_nodes
-          | _ =>
-            oneof([
-              leaf_nodes,
-              {
-                let* sizes = gen_non_singleton_array(n - 1);
-                let+ typs =
-                  flatten_a(
-                    Array.map(
-                      ~f=
-                        (size: int) =>
-                          oneof([
-                            self(size),
+    (~minimal_idents, n) =>
+  QCheck.Gen.(
+    let gen_ident = gen_ident(~minimal_idents);
+    let gen_constructor_ident = gen_constructor_ident(~minimal_idents);
+    let gen_tpat = gen_tpat(~minimal_idents);
+    let leaf_nodes =
+      oneof([
+        return(StringType),
+        return(FloatType),
+        return(BoolType),
+        return(VoidType),
+        return(TupleType([])),
+        return(UnknownType(EmptyHole)), // Only doing emptyhole because internal doesn't have a distinct representation in ExpToSegment
+        map(x => SumTyp([Variant(x, None)]), gen_constructor_ident),
+      ]);
+    fix(
+      (self, n) =>
+        switch (n) {
+        | n when n <= 1 => leaf_nodes
+        | _ =>
+          oneof([
+            leaf_nodes,
+            {
+              let* sizes = gen_non_singleton_array(n - 1);
+              let+ typs =
+                flatten_array(
+                  Array.map(
+                    ~f=
+                      (size: int) =>
+                        oneof([
+                          self(size),
+                          {
+                            let* l = gen_label;
+                            let+ t = self(size);
+                            TupLabelType(LabelType(l), t);
+                          },
+                        ]),
+                    sizes,
+                  ),
+                );
+              TupleType(Array.to_list(typs));
+            },
+            {
+              let+ t = self(n - 1);
+              ArrayType(t);
+            },
+            {
+              let* t1 = self((n - 1) / 2);
+              let+ t2 = self((n - 1) / 2);
+              ArrowType(t1, t2);
+            },
+            {
+              let+ ident = gen_ident;
+              TypVar(ident);
+            },
+            {
+              let* gen_tpat = gen_tpat;
+              let+ t = self(n - 1);
+              PolyType(gen_tpat, t);
+            },
+            {
+              let* gen_tpat = gen_tpat;
+              let+ t = self(n - 1);
+              RecType(gen_tpat, t);
+            },
+            {
+              let* sizes = gen_non_empty_array(n - 1);
+              let+ sumterms =
+                flatten_array(
+                  Array.map(
+                    ~f=
+                      (n: int) => {
+                        oneof_weighted([
+                          (1, return(BadEntry(UnknownType(EmptyHole)))),
+                          (
+                            5,
                             {
-                              let* l = gen_label;
-                              let+ t = self(size);
-                              TupLabelType(LabelType(l), t);
+                              let* optional_typ = option(self(n - 1));
+                              let+ constructor = gen_constructor_ident;
+                              Variant(constructor, optional_typ);
                             },
-                          ]),
-                      sizes,
-                    ),
-                  );
-                TupleType(Array.to_list(typs));
-              },
-              {
-                let+ t = self(n - 1);
-                ArrayType(t);
-              },
-              {
-                let* t1 = self((n - 1) / 2);
-                let+ t2 = self((n - 1) / 2);
-                ArrowType(t1, t2);
-              },
-              {
-                let+ ident = gen_ident;
-                TypVar(ident);
-              },
-              {
-                let* gen_tpat = gen_tpat;
-                let+ t = self(n - 1);
-                PolyType(gen_tpat, t);
-              },
-              {
-                let* gen_tpat = gen_tpat;
-                let+ t = self(n - 1);
-                RecType(gen_tpat, t);
-              },
-              {
-                let* sizes = gen_non_empty_array(n - 1);
-                let+ sumterms =
-                  flatten_a(
-                    Array.map(
-                      ~f=
-                        (n: int) => {
-                          frequency([
-                            (1, return(BadEntry(UnknownType(EmptyHole)))),
-                            (
-                              5,
-                              {
-                                let* optional_typ = option(self(n - 1));
-                                let+ constructor = gen_constructor_ident;
-                                Variant(constructor, optional_typ);
-                              },
-                            ),
-                          ])
-                        },
-                      sizes,
-                    ),
-                  );
+                          ),
+                        ])
+                      },
+                    sizes,
+                  ),
+                );
 
-                SumTyp(Array.to_list(sumterms));
-              },
-              {
-                let* t1 = self((n - 1) / 2);
-                let+ t2 = self((n - 1) / 2);
-                ProdProjection(t1, t2);
-              },
-              {
-                let* t1 = self((n - 1) / 2);
-                let+ t2 = self((n - 1) / 2);
-                ProdExtension(t1, t2);
-              },
-            ])
-          },
-        n,
-      )
+              SumTyp(Array.to_list(sumterms));
+            },
+            {
+              let* t1 = self((n - 1) / 2);
+              let+ t2 = self((n - 1) / 2);
+              ProdProjection(t1, t2);
+            },
+            {
+              let* t1 = self((n - 1) / 2);
+              let+ t2 = self((n - 1) / 2);
+              ProdExtension(t1, t2);
+            },
+          ])
+        },
+      n,
     )
+  )
 
 /**
  * Generates an pattern of a given size.
@@ -686,84 +694,94 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
  * so it's not currently set up to generate every possible pattern.
  */
 and gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat) =
-  (~minimal_idents, n) =>
-    QCheck.Gen.(
-      let gen_ident = gen_ident(~minimal_idents);
-      let gen_constructor_ident = gen_constructor_ident(~minimal_idents);
-      let gen_typ_sized = n => gen_typ_sized(~minimal_idents, n);
-      fix(
-        (self, n) => {
-          let leaf_nodes =
-            oneof([
-              return(WildPat),
-              return(EmptyHolePat),
-              map(x => AtomPat(Int(x |> Bigint.of_int)), small_int),
-              map(x => AtomPat(Float(x)), QCheck.pos_float.gen),
-              map(x => VarPat(x), gen_ident),
-              map(x => AtomPat(String(x)), gen_string_literal),
-              map(x => AtomPat(Bool(x)), bool),
-              map(x => ConstructorPat(x, None), gen_constructor_ident),
-              return(TuplePat([])),
-              return(ListPat([])),
-            ]);
+    (~minimal_idents, n) =>
+  QCheck.Gen.(
+    let gen_ident = gen_ident(~minimal_idents);
+    let gen_constructor_ident = gen_constructor_ident(~minimal_idents);
+    let gen_typ_sized = n => gen_typ_sized(~minimal_idents, n);
+    fix(
+      (self, n) => {
+        let leaf_nodes =
+          oneof([
+            return(WildPat),
+            return(EmptyHolePat),
+            map(x => AtomPat(Int(x |> Bigint.of_int)), nat_small),
+            map(x => AtomPat(Float(x)), QCheck.float_pos.gen),
+            map(x => VarPat(x), gen_ident),
+            map(x => AtomPat(String(x)), gen_string_literal),
+            map(x => AtomPat(Bool(x)), bool),
+            map(x => ConstructorPat(x, None), gen_constructor_ident),
+            return(TuplePat([])),
+            return(ListPat([])),
+          ]);
 
-          switch (n) {
-          | n when n <= 1 => leaf_nodes
-          | _ =>
-            oneof([
-              leaf_nodes,
-              {
-                let* p1 = self((n - 1) / 2);
-                let+ p2 = self((n - 1) / 2);
-                ConsPat(p1, p2);
-              },
-              {
-                let* sizes = gen_non_singleton_array(n - 1);
-                let+ pats =
-                  flatten_a(
-                    Array.map(
-                      ~f=
-                        (n: int) =>
-                          oneof([
-                            self(n),
-                            {
-                              let* l = gen_label;
-                              let+ p = self(n - 1);
-                              TupLabelPat(LabelPat(l), p);
-                            },
-                          ]),
-                      sizes,
-                    ),
-                  );
-                TuplePat(Array.to_list(pats));
-              },
-              {
-                let* sizes = gen_sized_array(n - 1);
-                let+ pats =
-                  flatten_a(
-                    Array.map(~f=(size: int) => self(size), sizes),
-                  );
-                ListPat(Array.to_list(pats));
-              },
-              {
-                let* constructor = gen_constructor_ident;
-                let+ p = self(n - 1);
-                ApPat(ConstructorPat(constructor, None), p);
-              }, // The parser only handles ApPat with a constructor
-              {
-                let* p = self((n - 1) / 2);
-                let+ t1 = gen_typ_sized((n - 1) / 2);
-                AscPat(p, t1);
-              },
-            ])
-          };
-        },
-        n,
-      )
-    );
+        switch (n) {
+        | n when n <= 1 => leaf_nodes
+        | _ =>
+          oneof([
+            leaf_nodes,
+            {
+              let* p1 = self((n - 1) / 2);
+              let+ p2 = self((n - 1) / 2);
+              ConsPat(p1, p2);
+            },
+            {
+              let* sizes = gen_non_singleton_array(n - 1);
+              let+ pats =
+                flatten_array(
+                  Array.map(
+                    ~f=
+                      (n: int) =>
+                        oneof([
+                          self(n),
+                          {
+                            let* l = gen_label;
+                            let+ p = self(n - 1);
+                            TupLabelPat(LabelPat(l), p);
+                          },
+                        ]),
+                    sizes,
+                  ),
+                );
+              TuplePat(Array.to_list(pats));
+            },
+            {
+              let* sizes = gen_sized_array(n - 1);
+              let+ pats =
+                flatten_array(
+                  Array.map(~f=(size: int) => self(size), sizes),
+                );
+              ListPat(Array.to_list(pats));
+            },
+            {
+              let* constructor = gen_constructor_ident;
+              let+ p = self(n - 1);
+              ApPat(ConstructorPat(constructor, None), p);
+            }, // The parser only handles ApPat with a constructor
+            {
+              let* p = self((n - 1) / 2);
+              let+ t1 = gen_typ_sized((n - 1) / 2);
+              AscPat(p, t1);
+            },
+          ])
+        };
+      },
+      n,
+    )
+  );
 
-let shrink_non_empty_string: QCheck.Shrink.t(string) =
-  x => QCheck.Shrink.(filter(x => String.length(x) != 0, string, x));
+/* Shrinks a string by dropping whole grapheme clusters, so a shrink never
+   splits what a user sees as one character (an emoji ZWJ sequence, say). */
+let shrink_string_literal: QCheck.Shrink.t(string) = s =>
+  QCheck.Iter.map(
+    String.concat,
+    QCheck.Shrink.list(Util.Unicode.to_list(s)),
+  );
+
+/* A generated name is a single character (see gen_ident), so the one shrink
+   worth trying is the plainest valid name. */
+let shrink_ident: QCheck.Shrink.t(string) = x =>
+  String.equal(x, "x") ? QCheck.Iter.empty : QCheck.Iter.return("x");
 
 let pat_typ_opt = (p: pat): option(typ) =>
   switch (p) {
@@ -789,7 +807,7 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
               | None => Iter.empty
               }
             | String(s) =>
-              Shrink.string(s) >|= ((s: string) => Atom(String(s)))
+              shrink_string_literal(s) >|= ((s: string) => Atom(String(s)))
             | Bool(b) => Shrink.bool(b) >|= ((b: bool) => Atom(Bool(b)))
             | Nat(n) =>
               if (Bigint.(<)(n, Bigint.of_int(2))) {
@@ -803,7 +821,7 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
           )
         | Var(x) =>
           return(TupleExp([]))
-          <+> (shrink_non_empty_string(x) >|= ((x: string) => Var(x))) // TODO This isn't great for vars
+          <+> (shrink_ident(x) >|= ((x: string) => Var(x)))
         | Constructor(_, _) => return(TupleExp([])) // Constructor ident format is preserved; only allow collapse to unit
         | ListExp(l) =>
           let* shrunk = Shrink.list(l, ~shrink=shrink_exp);
@@ -945,9 +963,8 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
             let* shrunk = Shrink.list(cases, ~shrink=shrink_case);
             return(CaseExp(e, shrunk));
           }
-        | Label(l) =>
-          shrink_non_empty_string(l) >|= ((l: string) => Label(l))
-        | ExplicitNonlabel => return(ExplicitNonlabel: exp)
+        | Label(l) => shrink_ident(l) >|= ((l: string) => Label(l))
+        | ExplicitNonlabel => Iter.empty
         | TupLabel(e1, e2) =>
           {
             return(
@@ -1208,7 +1225,8 @@ and shrink_pat: QCheck.Shrink.t(pat) =
               | None => Iter.empty
               }
             | String(s) =>
-              Shrink.string(s) >|= ((s: string) => AtomPat(String(s)))
+              shrink_string_literal(s)
+              >|= ((s: string) => AtomPat(String(s)))
             | Bool(b) => Shrink.bool(b) >|= ((b: bool) => AtomPat(Bool(b)))
             | Nat(n) =>
               if (Bigint.(<)(n, Bigint.of_int(2))) {
@@ -1222,7 +1240,7 @@ and shrink_pat: QCheck.Shrink.t(pat) =
           )
         | VarPat(x) =>
           return(WildPat)
-          <+> (shrink_non_empty_string(x) >|= ((x: string) => VarPat(x)))
+          <+> (shrink_ident(x) >|= ((x: string) => VarPat(x)))
         | ConstructorPat(_) => return(WildPat) // Constructor ident format is preserved; only allow collapse to wild
         | ListPat(l) =>
           let* shrunk = Shrink.list(l, ~shrink=shrink_pat);
@@ -1285,9 +1303,8 @@ and shrink_pat: QCheck.Shrink.t(pat) =
             let* shrunk = shrink_pat(p2);
             return(TupLabelPat(p1, shrunk));
           }
-        | LabelPat(l) =>
-          shrink_non_empty_string(l) >|= ((l: string) => LabelPat(l))
-        | ExplicitNonlabel => return(ExplicitNonlabel: pat)
+        | LabelPat(l) => shrink_ident(l) >|= ((l: string) => LabelPat(l))
+        | ExplicitNonlabel
         | InvalidPat(_)
         | IndicationPat(_)
         | WildPat
@@ -1356,7 +1373,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             let* shrunk2 = shrink_typ(t2);
             return(ArrowType(t1, shrunk2));
           }
-        | TypVar(x) => Shrink.string(x) >|= ((x: string) => TypVar(x))
+        | TypVar(x) => shrink_ident(x) >|= ((x: string) => TypVar(x))
         | PolyType(tpat, t) =>
           return(t)
           <+> {
@@ -1369,12 +1386,11 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             let* shrunk = shrink_typ(t);
             return(RecType(tpat, shrunk));
           }
-        | ExplicitNonlabel => return(ExplicitNonlabel: typ)
+        | ExplicitNonlabel => Iter.empty
         | ProofOfType(e) =>
           let* shrunk = shrink_exp(e);
           return(ProofOfType(shrunk));
-        | LabelType(x) =>
-          shrink_non_empty_string(x) >|= ((x: string) => LabelType(x))
+        | LabelType(x) => shrink_ident(x) >|= ((x: string) => LabelType(x))
         | TupLabelType(t1, t2) =>
           return(t2)
           <+> {

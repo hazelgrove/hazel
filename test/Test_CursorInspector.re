@@ -9,10 +9,10 @@ module H = Virtual_dom_test_helpers.Node_helpers;
 /* Each info statics gives [code], once. */
 let infos = (code: string): list(Info.t) =>
   Id.Map.fold(
-    (id, info, infos) =>
-      Id.equal(id, Info.id_of(info)) ? [info, ...infos] : infos,
     statics(parse_exp(code)),
-    [],
+    ~init=[],
+    ~f=(~key as id, ~data as info, infos) =>
+    Id.equal(id, Info.id_of(info)) ? [info, ...infos] : infos
   );
 
 /* The one info in [infos] that [f] holds of. Ids are minted at parsing, so
@@ -34,7 +34,7 @@ type token = {
 
 let token: testable(token) =
   testable(
-    (fmt, {text, jumps_to, tag}) =>
+    (fmt, { text, jumps_to, tag }) =>
       Format.fprintf(
         fmt,
         "%s (jumps to %s, tag %s)",
@@ -84,9 +84,10 @@ let inspect = (~expanded=false, info: Info.t): list(token) => {
         {
           ...Web.Cursor.empty,
           info: Some(info),
+          inspected: Some(info),
         },
       )
-    | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
+    | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
       Web.CursorInspector.typ_view(
         ~globals,
         ~draw=Web.CursorInspector.bar_draw(),
@@ -96,7 +97,7 @@ let inspect = (~expanded=false, info: Info.t): list(token) => {
         ~message,
         ~warnings,
       )
-    | InfoTPat({cls, marks, message, ctx, warnings, user_term, _}) =>
+    | InfoTPat({ cls, marks, message, ctx, warnings, user_term, _ }) =>
       Web.CursorInspector.tpat_view(
         ~globals,
         ~draw=Web.CursorInspector.bar_draw(),
@@ -142,7 +143,7 @@ let inspect = (~expanded=false, info: Info.t): list(token) => {
     switch (node) {
     | Text(_)
     | Widget => []
-    | Element({children, _}) =>
+    | Element({ children, _ }) =>
       let link =
         H.has_class(node, ~cls="binding-link")
           ? Some(jumps_to(node)) : link;
@@ -175,13 +176,14 @@ let binder = (infos: list(Info.t), name: string, ~shadows: bool): Id.t =>
     switch (info) {
     /* a type alias's binder says what it stands for (Alias); any other
        binder, only its name (Var) */
-    | InfoTPat({message: Some(TPatOk(Var(n) | Alias(n, _))), ctx, _})
+    | InfoTPat({ message: Some(TPatOk(Var(n) | Alias(n, _))), ctx, _ })
         when String.equal(n, name) =>
       Bool.equal(
         shadows,
         List.exists(ctx.entries, ~f=entry =>
           switch (entry) {
-          | TVarEntry({name: x, _}) => String.equal(TyVar.written(x), name)
+          | TVarEntry({ name: x, _ }) =>
+            String.equal(TyVar.written(x), name)
           | VarEntry(_)
           | ConstructorEntry(_)
           | LivelitEntry(_) => false
@@ -218,6 +220,7 @@ let caret_on =
     (info: option(Info.t)): Web.Cursor.cursor(Web.Editors.Update.t) => {
   ...Web.Cursor.empty,
   info,
+  inspected: info,
 };
 
 /* The elements of [view] with class [cls], outermost first */
@@ -286,7 +289,7 @@ let tests = (
         let outer_t =
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(name, _))), _}) =>
+            | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
             | _ => false
             }
@@ -320,7 +323,7 @@ let tests = (
             ),
             ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(name, _))), _}) =>
+            | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
             | _ => false
             }
@@ -354,7 +357,7 @@ let tests = (
           Some(Id.str3(first_t)),
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(name, _))), _}) =>
+            | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
             | _ => false
             }
@@ -375,7 +378,7 @@ let tests = (
         plain("Foo"),
         find(infos(shadowed_foo), ~f=info =>
           switch (info) {
-          | InfoTyp({message: Some(TypOk(Variant("Foo", _))), _}) => true
+          | InfoTyp({ message: Some(TypOk(Variant("Foo", _))), _ }) => true
           | _ => false
           }
         )
@@ -412,7 +415,7 @@ let tests = (
         plain("T"),
         find(infos("type T = Int in type T = T in 1"), ~f=info =>
           switch (info) {
-          | InfoTPat({warnings: [_, ..._], _}) => true
+          | InfoTPat({ warnings: [_, ..._], _ }) => true
           | _ => false
           }
         )
@@ -435,7 +438,7 @@ let tests = (
           },
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(_))), _}) => true
+            | InfoTyp({ message: Some(TypOk(TypeAlias(_))), _ }) => true
             | _ => false
             }
           )

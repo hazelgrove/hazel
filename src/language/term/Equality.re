@@ -152,10 +152,10 @@ let equality =
     | (_, Asc(x, _)) when ignore_ascriptions => exp'(e1, x)
     | (Filter(_, x), _) when ignore_filters => exp'(x, e2)
     | (_, Filter(_, x)) when ignore_filters => exp'(e1, x)
-    | (TupLabel({term: ExplicitNonlabel, _}, e1), _)
+    | (TupLabel({ term: ExplicitNonlabel, _ }, e1), _)
         when ignore_explicit_unlabelling =>
       exp'(e1, e2)
-    | (_, TupLabel({term: ExplicitNonlabel, _}, e2))
+    | (_, TupLabel({ term: ExplicitNonlabel, _ }, e2))
         when ignore_explicit_unlabelling =>
       exp'(e1, e2)
 
@@ -184,7 +184,7 @@ let equality =
             let* env1 = env1;
             let v = Environment.lookup(env1, x);
             switch (v) {
-            | Some({term: Var(v), _}) when String.equal(v, x) => None
+            | Some({ term: Var(v), _ }) when String.equal(v, x) => None
             | _ => v
             };
           };
@@ -192,7 +192,7 @@ let equality =
             let* env2 = env2;
             let v = Environment.lookup(env2, y);
             switch (v) {
-            | Some({term: Var(v), _}) when String.equal(v, y) => None
+            | Some({ term: Var(v), _ }) when String.equal(v, y) => None
             | _ => v
             };
           };
@@ -228,10 +228,7 @@ let equality =
         let* env2 = env2;
         Environment.lookup(env2, y);
       };
-      switch (lookup2) {
-      | Some(v2) => exp'(e1, v2)
-      | None => false
-      };
+      Option.exists(lookup2, ~f=v2 => exp'(e1, v2));
 
     // Wrappers otherwise: compare.
     | (DynamicErrorHole(x, err1), DynamicErrorHole(y, err2)) =>
@@ -592,19 +589,19 @@ let equality =
     | (Label(l1), Label(l2)) when String.equal(l1, l2) => Some(Alphas.empty)
     | (Label(_), _) => None
     | (Tuple(xs1), Tuple(xs2)) when List.length(xs1) == List.length(xs2) =>
-      ListUtil.fold_left_opt(
+      OptUtil.fold_left_opt(
         (alphas, (x, y)) =>
           pat'(x, y) |> Option.map(~f=Alphas.combine(_, alphas)),
-        Alphas.empty,
         List.zip_exn(xs1, xs2),
+        Alphas.empty,
       )
     | (Tuple(_), _) => None
     | (ListLit(xs1), ListLit(xs2)) when List.length(xs1) == List.length(xs2) =>
-      ListUtil.fold_left_opt(
+      OptUtil.fold_left_opt(
         (alphas, (x, y)) =>
           pat'(x, y) |> Option.map(~f=Alphas.combine(_, alphas)),
-        Alphas.empty,
         List.zip_exn(xs1, xs2),
+        Alphas.empty,
       )
     | (ListLit(_), _) => None
     | (Cons(p1, p2), Cons(p3, p4)) =>
@@ -649,10 +646,10 @@ let equality =
     | (_, Parens(x)) when ignore_parens => typ'(t1, x)
     | (Projector(_, x), _) when ignore_projectors => typ'(x, t2)
     | (_, Projector(_, x)) when ignore_projectors => typ'(t1, x)
-    | (TupLabel({term: ExplicitNonlabel, _}, t1), _)
+    | (TupLabel({ term: ExplicitNonlabel, _ }, t1), _)
         when ignore_explicit_unlabelling =>
       typ'(t1, t2)
-    | (_, TupLabel({term: ExplicitNonlabel, _}, t2))
+    | (_, TupLabel({ term: ExplicitNonlabel, _ }, t2))
         when ignore_explicit_unlabelling =>
       typ'(t1, t2)
 
@@ -879,7 +876,7 @@ let equality =
       : bool => {
     let exp' = exp(alphas_exp, alphas_typ);
     switch (f1, f2) {
-    | (Filter({pat: pat1, act: act1}), Filter({pat: pat2, act: act2})) =>
+    | (Filter({ pat: pat1, act: act1 }), Filter({ pat: pat2, act: act2 })) =>
       exp'(pat1, pat2) && act1 == act2
     | (Filter(_), _) => false
     | (Residue(_), Residue(_)) => f1 == f2
@@ -988,3 +985,77 @@ let ignoring_ascriptions =
     ...semantic_settings,
     ignore_ascriptions: true,
   });
+
+/* In-order trace of the display-significant annotation fields (lexemes and
+   shard-provenance masks) across every IdTagged node of any term sort.
+   Paired with structural equality (which guarantees aligned structure),
+   comparing traces detects lexeme-only edits (e.g. @@ -> @@@) and
+   tile-completion-only edits (e.g. typing `)` in `Water(5`, `[x`, `[Int`)
+   for every sort. */
+let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
+  let acc = ref([]);
+  let f = (continue, t: IdTagged.t(_)) => {
+    acc := [IdTagged.annotation_entry_of(t), ...acc^];
+    continue(t);
+  };
+  let f_any = (continue, a: Any.t) =>
+    switch (a) {
+    | Drv(d) =>
+      let _ =
+        DrvTermBase.Any.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, d);
+      a;
+    | Exp(_)
+    | Pat(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Mod(_)
+    | Sig(_)
+    | MPat(_)
+    | Any () => continue(a)
+    };
+  let _ =
+    TermBase.Any.map_term(
+      ~f_exp=f,
+      ~f_pat=f,
+      ~f_typ=f,
+      ~f_tpat=f,
+      ~f_rul=f,
+      ~f_mod=f,
+      ~f_sig=f,
+      ~f_mpat=f,
+      ~f_any,
+      any,
+    );
+  acc^;
+};
+
+/* Lift any Equality.equality record so every sort also compares
+   display-significant annotations (lexemes and shard-provenance masks).
+   Recompute/caching gates comparing terms must use an annotation-aware
+   equality (e.g. `fast_equal_with_annotations`) rather than annotation-blind
+   structural equality. */
+let with_annotations = (eq: equality): equality => {
+  let lift: 'a. ('a => Any.t, ('a, 'a) => bool, 'a, 'a) => bool =
+      (wrap, cmp, a, b) =>
+    IdTagged.with_annotation_trace(
+      ~trace=x => annotation_trace(wrap(x)),
+      ~eq=cmp,
+      a,
+      b,
+    );
+  {
+    exp: lift(e => Exp(e), eq.exp),
+    pat: lift(p => Pat(p), eq.pat),
+    typ: lift(t => Typ(t), eq.typ),
+    tpat: lift(tp => TPat(tp), eq.tpat),
+    rul: lift(r => Rul(r), eq.rul),
+    mod_: lift(m => Mod(m), eq.mod_),
+    sig_: lift(s => Sig(s), eq.sig_),
+    mpat: lift(mp => MPat(mp), eq.mpat),
+    any: lift(Fn.id, eq.any),
+  };
+};
+
+let syntactic_with_annotations = with_annotations(syntactic);
+let semantic_with_annotations = with_annotations(semantic);

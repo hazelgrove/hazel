@@ -1,0 +1,17 @@
+let create_new_task: Util.API.Json.t;
+let unset_active_task: Util.API.Json.t;
+let set_active_task: Util.API.Json.t;
+let unset_active_subtask: Util.API.Json.t;
+let set_active_subtask: Util.API.Json.t;
+let mark_active_task_complete: Util.API.Json.t;
+let mark_active_task_incomplete: Util.API.Json.t;
+let mark_active_subtask_complete: Util.API.Json.t;
+let mark_active_subtask_incomplete: Util.API.Json.t;
+let add_new_subtask_to_active_task: Util.API.Json.t;
+let mark_active_subtask_failed: Util.API.Json.t;
+let mark_active_task_failed: Util.API.Json.t;
+let reorder_subtasks_in_active_task: Util.API.Json.t;
+let update_active_task: Util.API.Json.t;
+let update_active_subtask: Util.API.Json.t;
+let delete_task: Util.API.Json.t;
+let delete_subtask: Util.API.Json.t;
