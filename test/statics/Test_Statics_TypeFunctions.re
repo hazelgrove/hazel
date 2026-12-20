@@ -100,9 +100,9 @@ let y : PResult(String)(Bool) = E("no") in
           let found = ref("not found");
           Id.Map.iter(info_map, ~f=info =>
             switch (info) {
-            | Info.InfoExp({ctx, _}) =>
+            | Info.InfoExp({ ctx, _ }) =>
               switch (Ctx.lookup_ctr(ctx, "D")) {
-              | Some({typ, _}) when String.equal(found^, "not found") =>
+              | Some({ typ, _ }) when String.equal(found^, "not found") =>
                 found := Typ.pretty_print(typ)
               | _ => ()
               }
@@ -647,7 +647,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
           find_kind(
             (ti: Info.typ) =>
               switch (ti.user_term.term) {
-              | TypAbs(_, {term: TypAbs(_, _), _}) => true
+              | TypAbs(_, { term: TypAbs(_, _), _ }) => true
               | _ => false
               },
             "curried abs",
@@ -660,7 +660,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
           find_kind(
             (ti: Info.typ) =>
               switch (ti.user_term.term) {
-              | TypParamAp({term: Var(v), _}, _) =>
+              | TypParamAp({ term: Var(v), _ }, _) =>
                 String.equal(TyVar.written(v), "C")
               | _ => false
               },
@@ -674,7 +674,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
           find_kind(
             (ti: Info.typ) =>
               switch (ti.user_term.term) {
-              | TypParamAp({term: Var(v), _}, _) =>
+              | TypParamAp({ term: Var(v), _ }, _) =>
                 String.equal(TyVar.written(v), "C1")
               | _ => false
               },
@@ -689,7 +689,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
             (ti: Info.typ) =>
               switch (ti.user_term.term) {
               | Parens({
-                  term: ProdProjection(_, {term: Label("Box"), _}),
+                  term: ProdProjection(_, { term: Label("Box"), _ }),
                   _,
                 }) =>
                 true
@@ -705,7 +705,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
           find_kind(
             (ti: Info.typ) =>
               switch (ti.user_term.term) {
-              | TypParamAp({term: Unknown(_), _}, _) => true
+              | TypParamAp({ term: Unknown(_), _ }, _) => true
               | _ => false
               },
             "?(Int)",
@@ -763,7 +763,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
             both_marks,
             ~f=
               fun
-              | Mark.TypKindMismatch({expected: Type, actual}) =>
+              | Mark.TypKindMismatch({ expected: Type, actual }) =>
                 TypKind.equal(actual, type_to_type)
               | _ => false,
           ),
@@ -776,7 +776,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
             both_marks,
             ~f=
               fun
-              | Mark.TypKindMismatch({expected: Type, actual}) =>
+              | Mark.TypKindMismatch({ expected: Type, actual }) =>
                 TypKind.equal(actual, two_arg_kind)
               | _ => false,
           ),

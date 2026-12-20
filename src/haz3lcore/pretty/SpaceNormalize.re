@@ -25,7 +25,7 @@ let is_symbolic = (t: Token.t): bool =>
 
 let sort_of_piece = (p: Piece.t): Sort.t =>
   switch (p) {
-  | Tile({sort, _}) => sort
+  | Tile({ sort, _ }) => sort
   | Grout(_)
   | Secondary(_)
   | Projector(_) => Sort.Exp

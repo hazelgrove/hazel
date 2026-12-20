@@ -98,7 +98,7 @@ let count_fallback_constructors = (src, name): int => {
 
 let is_typ_ap_of_constructor = (name, e: TermBase.Exp.t): bool =>
   switch (e.term) {
-  | TypAp({term: Constructor(c, _), _}, _) => String.equal(c, name)
+  | TypAp({ term: Constructor(c, _), _ }, _) => String.equal(c, name)
   | _ => false
   };
 
@@ -396,9 +396,9 @@ let x : List(Int) = Cons(3, Cons((4, 4), Cons((5, (6, 7)), Nil))) in x
         let typ_ap_nil_count = ref(0);
         walk_elaboration(src, e =>
           switch (e.term) {
-          | TypAp({term: Constructor("Cons", _), _}, _) =>
+          | TypAp({ term: Constructor("Cons", _), _ }, _) =>
             incr(typ_ap_cons_count)
-          | TypAp({term: Constructor("Nil", _), _}, _) =>
+          | TypAp({ term: Constructor("Nil", _), _ }, _) =>
             incr(typ_ap_nil_count)
           | _ => ()
           }
@@ -495,7 +495,7 @@ let xs : List(Int) = Cons(0, Cons(1, Cons(2, Nil))) in xs
         let count_typ_ap_cons = ref(0);
         walk_elaboration(src, e =>
           switch (e.term) {
-          | TypAp({term: Constructor("Cons", _), _}, _) =>
+          | TypAp({ term: Constructor("Cons", _), _ }, _) =>
             incr(count_typ_ap_cons)
           | _ => ()
           }
@@ -570,7 +570,7 @@ let x : Either(Int) = A(3) in x
           List.exists(
             ~f=
               fun
-              | Mark.TypParamApplyArityMismatch({expected: 2, actual: 1, _}) =>
+              | Mark.TypParamApplyArityMismatch({ expected: 2, actual: 1, _ }) =>
                 true
               | _ => false,
             marks,
@@ -600,7 +600,7 @@ let x : Either((Int, Bool)) = A(0) in x
           List.exists(
             ~f=
               fun
-              | Mark.TypParamApplyArityMismatch({expected: 2, actual: 1, _}) =>
+              | Mark.TypParamApplyArityMismatch({ expected: 2, actual: 1, _ }) =>
                 true
               | _ => false,
             marks,
@@ -761,7 +761,10 @@ let x : Either(Int, Bool) = A(3) in x
         let typ_ap_with_tuple = ref(0);
         walk_elaboration(src, e =>
           switch (e.term) {
-          | TypAp({term: Constructor("A", _), _}, {term: TypTuple(_), _}) =>
+          | TypAp(
+              { term: Constructor("A", _), _ },
+              { term: TypTuple(_), _ },
+            ) =>
             incr(typ_ap_with_tuple)
           | _ => ()
           }
@@ -798,10 +801,10 @@ let pair : poly a, b -> a -> b -> (a, b) =
         let nested_abs = ref(0);
         let rec walk_typ = (t: Typ.t): unit => {
           switch (t.term) {
-          | Poly({term: Tuple([_, _]), _}, body) =>
+          | Poly({ term: Tuple([_, _]), _ }, body) =>
             incr(poly_tuple_binders);
             walk_typ(body);
-          | Poly(_, {term: Poly(_), _}) => incr(nested_poly)
+          | Poly(_, { term: Poly(_), _ }) => incr(nested_poly)
           | Poly(_, body) => walk_typ(body)
           | _ => ()
           };
@@ -816,10 +819,10 @@ let pair : poly a, b -> a -> b -> (a, b) =
           };
         let rec walk_exp = (e: Exp.t): unit => {
           switch (e.term) {
-          | TypFun({term: Tuple([_, _]), _}, body, _) =>
+          | TypFun({ term: Tuple([_, _]), _ }, body, _) =>
             incr(abs_tuple_binders);
             walk_exp(body);
-          | TypFun(_, {term: TypFun(_), _}, _) => incr(nested_abs)
+          | TypFun(_, { term: TypFun(_), _ }, _) => incr(nested_abs)
           | TypFun(_, body, _) => walk_exp(body)
           | Let(p, def, body) =>
             walk_pat(p);
@@ -1139,7 +1142,7 @@ B@<Int>(0)
             ~f=
               (m: Mark.t) =>
                 switch (m) {
-                | TypFunApplyArityMismatch({expected: 2, actual: 1}) => true
+                | TypFunApplyArityMismatch({ expected: 2, actual: 1 }) => true
                 | _ => false
                 },
             marks,
@@ -1186,9 +1189,9 @@ A
         Id.Map.iter(info_map, ~f=info =>
           if (Option.is_none(ctr_schema^)) {
             switch (info) {
-            | Info.InfoExp({ctx, _}) =>
+            | Info.InfoExp({ ctx, _ }) =>
               switch (Ctx.lookup_ctr(ctx, "A")) {
-              | Some({typ, _}) => ctr_schema := Some(typ)
+              | Some({ typ, _ }) => ctr_schema := Some(typ)
               | None => ()
               }
             | _ => ()
@@ -1264,7 +1267,7 @@ A
         Id.Map.iter(info_map, ~f=info =>
           if (Option.is_none(alias_ty^)) {
             switch (info) {
-            | Info.InfoExp({ctx, _}) =>
+            | Info.InfoExp({ ctx, _ }) =>
               switch (Ctx.lookup_tvar(ctx, TyVar.of_written("MyEither"))) {
               | Some(Singleton(t)) => alias_ty := Some(t)
               | Some(Abstract)
@@ -1460,7 +1463,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         let has_non_contractive =
           Id.Map.exists(info_map, ~f=info =>
             switch (info) {
-            | Info.InfoTyp({warnings, _}) =>
+            | Info.InfoTyp({ warnings, _ }) =>
               List.exists(
                 ~f=
                   fun
@@ -1494,7 +1497,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         let inner_var_ids =
           Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
             switch (info) {
-            | Info.InfoTPat({user_term: {term: Var(v), _}, _})
+            | Info.InfoTPat({ user_term: { term: Var(v), _ }, _ })
                 when
                   Id.equal(id, Info.id_of(info))
                   && String.equal(TyVar.written(v), "L") => [
@@ -1508,7 +1511,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
             switch (info) {
             | Info.InfoTPat({
-                user_term: {term: Parens({term: Var(v), _}), _},
+                user_term: { term: Parens({ term: Var(v), _ }), _ },
                 _,
               })
                 when
@@ -1523,7 +1526,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         let l_refs =
           Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
             switch (info) {
-            | Info.InfoTyp({user_term: {term: Var(v), _}, _})
+            | Info.InfoTyp({ user_term: { term: Var(v), _ }, _ })
                 when
                   Id.equal(id, Info.id_of(info))
                   && String.equal(TyVar.written(v), "L") => [
@@ -1605,7 +1608,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
             switch (info) {
             | Info.InfoExp(
-                {user_term: {term: Constructor("None", _), _}, _} as exp_info,
+                { user_term: { term: Constructor("None", _), _ }, _ } as exp_info,
               )
                 when Id.equal(id, Info.id_of(info)) => [
                 exp_info,
@@ -1618,7 +1621,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         let none_syn = List.hd_exn(none_infos).syn_ty;
         let has_myint =
           switch (none_syn.term) {
-          | TypParamAp(_, {term: Var(v), _}) =>
+          | TypParamAp(_, { term: Var(v), _ }) =>
             String.equal(TyVar.written(v), "MyInt")
           | _ => false
           };
@@ -1760,7 +1763,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           Id.Map.fold(foo_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
             switch (info) {
             | Info.InfoExp(
-                {user_term: {term: Constructor("None", _), _}, _} as exp_info,
+                { user_term: { term: Constructor("None", _), _ }, _ } as exp_info,
               )
                 when Id.equal(id, Info.id_of(info)) => [
                 exp_info,
@@ -1772,7 +1775,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         check(int, "1 None info", 1, List.length(none_infos));
         let none_arg_is_unknown =
           switch (List.hd_exn(none_infos).syn_ty.term) {
-          | TypParamAp(_, {term: Unknown(_), _}) => true
+          | TypParamAp(_, { term: Unknown(_), _ }) => true
           | _ => false
           };
         check(
@@ -1793,7 +1796,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             shadow_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
             switch (info) {
             | Info.InfoExp(
-                {user_term: {term: Constructor("A", _), _}, _} as exp_info,
+                { user_term: { term: Constructor("A", _), _ }, _ } as exp_info,
               )
                 when Id.equal(id, Info.id_of(info)) => [
                 exp_info,
@@ -1805,7 +1808,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         check(int, "1 A info", 1, List.length(a_infos));
         let a_arg_is_unknown =
           switch (List.hd_exn(a_infos).syn_ty.term) {
-          | Arrow({term: Unknown(_), _}, _) => true
+          | Arrow({ term: Unknown(_), _ }, _) => true
           | _ => false
           };
         check(

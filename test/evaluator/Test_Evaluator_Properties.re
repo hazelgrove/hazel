@@ -696,7 +696,7 @@ let yielding_streaming_current_state_test =
         );
       let outbox = yield_until_current(~remaining_slices=1000, evaluation);
       switch (outbox.current) {
-      | Some({state, _}) =>
+      | Some({ state, _ }) =>
         let collected = StreamCollector.collect_stream_state(outbox, exp);
         check(
           bool,
@@ -749,7 +749,7 @@ let rec check_streaming_tests_monotonic =
     | EvaluationYielded(evaluation) =>
       let update = Evaluator.drain_streaming_outbox(evaluation);
       switch (update.current) {
-      | Some({id, _}) =>
+      | Some({ id, _ }) =>
         check(
           bool,
           "current is never keyed by Id.invalid",

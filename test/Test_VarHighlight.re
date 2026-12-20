@@ -24,7 +24,8 @@ let find_var_refs =
     (info_map: Statics.Map.t, name: string): list((Id.t, Info.t)) =>
   Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (info) {
-    | InfoExp({user_term: {term: Var(n), _}, _}) when String.equal(n, name) => [
+    | InfoExp({ user_term: { term: Var(n), _ }, _ })
+        when String.equal(n, name) => [
         (id, info),
         ...acc,
       ]
@@ -42,7 +43,7 @@ let find_var_binding =
     | Some(_) => acc
     | None =>
       switch (info) {
-      | InfoPat({user_term: {term: Var(n), _}, _})
+      | InfoPat({ user_term: { term: Var(n), _ }, _ })
           when String.equal(n, name) =>
         Some((id, info))
       | _ => None
@@ -59,7 +60,7 @@ let find_tvar_binding =
     | Some(_) => acc
     | None =>
       switch (info) {
-      | InfoTPat({user_term: {term: Var(n), _}, _})
+      | InfoTPat({ user_term: { term: Var(n), _ }, _ })
           when TyVar.equal(n, TyVar.of_written(name)) =>
         Some((id, info))
       | _ => None
@@ -72,7 +73,7 @@ let find_tvar_refs =
     (info_map: Statics.Map.t, name: string): list((Id.t, Info.t)) =>
   Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (info) {
-    | InfoTyp({user_term: {term: Var(n), _}, _})
+    | InfoTyp({ user_term: { term: Var(n), _ }, _ })
         when TyVar.equal(n, TyVar.of_written(name)) => [
         (id, info),
         ...acc,
@@ -222,7 +223,7 @@ let test_shadowing =
         Id.Map.fold(
           info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
           switch (info) {
-          | InfoPat({user_term: {term: Var("x"), _}, _})
+          | InfoPat({ user_term: { term: Var("x"), _ }, _ })
               when has_id(ids, id) => [
               id,
               ...acc,
@@ -339,12 +340,12 @@ let find_ctr_refs =
     (info_map: Statics.Map.t, name: string): list((Id.t, Info.t)) =>
   Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (info) {
-    | InfoExp({user_term: {term: Constructor(n, _), _}, _})
+    | InfoExp({ user_term: { term: Constructor(n, _), _ }, _ })
         when String.equal(n, name) => [
         (id, info),
         ...acc,
       ]
-    | InfoPat({user_term: {term: Constructor(n, _), _}, _})
+    | InfoPat({ user_term: { term: Constructor(n, _), _ }, _ })
         when String.equal(n, name) => [
         (id, info),
         ...acc,
@@ -364,7 +365,7 @@ let find_ctr_def =
     | None =>
       switch (info) {
       | InfoTyp({
-          user_term: {term: Var(n), _},
+          user_term: { term: Var(n), _ },
           expects: ConstructorExpected(_, _) | VariantExpected(_),
           _,
         })
@@ -653,7 +654,7 @@ let test_qualified_type_label_highlight_parameterized =
           | None =>
             switch (info) {
             | InfoTyp({
-                user_term: {term: Label("PList"), _},
+                user_term: { term: Label("PList"), _ },
                 expects: LabelProjectionExpected(_),
                 _,
               }) =>
@@ -685,7 +686,7 @@ let test_qualified_type_label_highlight_parameterized =
           ~f=
             id =>
               switch (Id.Map.find(info_map, id)) {
-              | Some(InfoTPat({user_term: {term: Var(v), _}, _}))
+              | Some(InfoTPat({ user_term: { term: Var(v), _ }, _ }))
                   when String.equal(TyVar.written(v), "PList") =>
                 true
               | _ => false
@@ -725,7 +726,7 @@ let test_qualified_type_label_highlight =
           | None =>
             switch (info) {
             | InfoTyp({
-                user_term: {term: Label("T"), _},
+                user_term: { term: Label("T"), _ },
                 expects: LabelProjectionExpected(_),
                 _,
               }) =>
@@ -771,7 +772,7 @@ let test_ctr_type_directed_disambiguation =
         ~f=((_, info)) => {
           let ctx =
             switch (info) {
-            | InfoExp({ctx, _}) => ctx
+            | InfoExp({ ctx, _ }) => ctx
             | _ => fail("missing expression")
             };
           let ids = highlight_ids(info_map, info);

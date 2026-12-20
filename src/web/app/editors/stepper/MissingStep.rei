@@ -1,5 +1,5 @@
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type open_box =
     | AxiomsOpen(AxiomsBox.Model.t)
     | RewritesOpen({
@@ -8,9 +8,9 @@ module Model: {
         cached_result: option(bool),
       })
     | NoneOpen;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type assumptions = list(AssumptionBox.Model.t);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     next_steps: Util.Calc.saved(Language.EvaluatorStep.status),
     refls: Util.Calc.saved(list(Language.Exp.t)),
@@ -22,13 +22,13 @@ module Model: {
     cached_env: Util.Calc.saved(Language.Environment.t(Language.Exp.t)),
   };
   let init: t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = unit;
   let persist: t => persistent;
   let unpersist: persistent => t;
 };
 module Update: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | ToggleAxioms
     | ProposeRewrite
@@ -49,7 +49,7 @@ module Update: {
     Model.t;
 };
 module Selection: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | RewriteEditor(CodeEditable.Selection.t)
     | AxiomBoxSelection(AxiomsBox.Selection.t);

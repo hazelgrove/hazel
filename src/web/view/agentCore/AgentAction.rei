@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t =
   | ChatSystemAction(ChatSystem.Update.Action.t)
   | SendMessage(Message.Model.t, Haz3lcore.Id.t)

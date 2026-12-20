@@ -3,7 +3,7 @@
 
 module Reply: {
   module Model: {
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type usage = {
       prompt_tokens: int,
       completion_tokens: int,
@@ -15,13 +15,13 @@ module Reply: {
       cache_write_tokens: option(int),
       model_id: option(string),
     };
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type tool_call = {
       id: string,
       name: string,
       args: API.Json.t,
     };
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = {
       content: string,
       tool_calls: list(tool_call),
@@ -32,14 +32,14 @@ module Reply: {
 };
 module Message: {
   module Model: {
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type role =
       | System
       | Developer
       | User
       | Assistant
       | Tool(Reply.Model.tool_call);
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = {
       role,
       content: string,
@@ -59,17 +59,17 @@ module Message: {
 };
 module Payload: {
   module Model: {
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type effort_level =
       | Low
       | Medium
       | High;
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type reasoning =
       | Effort(effort_level)
       | MaxTokens(int)
       | Exclude(bool);
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = {
       model_id: string,
       reasoning: option(reasoning),
@@ -96,7 +96,7 @@ module Payload: {
   };
 };
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type error = {
     message: string,
     code: int,
@@ -138,12 +138,12 @@ module Utils: {
 };
 module AvailableLLMs: {
   module Model: {
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type pricing = {
       prompt: string,
       completion: string,
     };
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type llm_info = {
       id: string,
       name: string,
@@ -151,7 +151,7 @@ module AvailableLLMs: {
       context_length: option(int),
       supports_reasoning: bool,
     };
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = list(llm_info);
   };
   let recommended_entries: list((string, string));
@@ -165,7 +165,7 @@ module AvailableLLMs: {
 };
 module Credits: {
   module Model: {
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = {
       total_credits: float,
       total_usage: float,
@@ -179,7 +179,7 @@ module Credits: {
 };
 module KeyInfo: {
   module Model: {
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = {
       label: option(string),
       limit: option(float),

@@ -169,7 +169,7 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
 let labeled_tuple_exp = (exports: list(value_export)): Exp.t => {
   let fields =
     exports
-    |> List.map(~f=({name, _}) =>
+    |> List.map(~f=({ name, _ }) =>
          Exp.fresh(
            TupLabel(Exp.fresh(Label(name)), Exp.fresh(Var(name))),
          )
@@ -199,7 +199,7 @@ let type_exports_type = (exports: list(type_export)): Typ.t => {
     |> snd;
   Prod(
     deduped
-    |> List.map(~f=({name, typ, binding_id}) =>
+    |> List.map(~f=({ name, typ, binding_id }) =>
          TupLabel(
            IdTagged.mk_internal([binding_id], Label(name): Typ.term),
            typ,
@@ -462,7 +462,7 @@ let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
 let rec strip_module_sig_pats = (exp: Exp.t): Exp.t => {
   let (term, rewrap) = Exp.unwrap(exp);
   switch (term) {
-  | Let({term: Asc(p, _), _}, def, body) =>
+  | Let({ term: Asc(p, _), _ }, def, body) =>
     Let(
       strip_module_sig_pats_in_pat(p),
       strip_module_sig_pats(def),
@@ -539,10 +539,10 @@ let module_actual_type =
     : Typ.t => {
   let fields =
     value_exports
-    |> List.map(~f=({name, pat}) => {
+    |> List.map(~f=({ name, pat }) => {
          let ty =
            switch (StaticsBase.Map.lookup_pat(Pat.rep_id(pat), m)) {
-           | Some({ty, ctx: pat_ctx, _}) =>
+           | Some({ ty, ctx: pat_ctx, _ }) =>
              /* Scope escape: only module-LOCAL aliases must be inlined
                 (they are unbound outside the braces); globals/builtins
                 stay compact per the type-normalization invariant. */
@@ -550,7 +550,7 @@ let module_actual_type =
                List.filter_map(
                  ~f=
                    fun
-                   | Ctx.TVarEntry({name, _}) => Some(name)
+                   | Ctx.TVarEntry({ name, _ }) => Some(name)
                    | _ => None,
                  Ctx.added_bindings(pat_ctx, ctx).entries,
                );

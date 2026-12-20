@@ -1,22 +1,22 @@
 module IdTag: {
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type secondary_runs = (list(Secondary.t), list(Secondary.t));
   let empty_secondary: secondary_runs;
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type shard_prefix = {
     shard: int,
     len: int,
     token_id: Util.Id.t,
     debris: option(Util.Id.t),
   };
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type incomplete_mask = {
     present: list(int),
     prefixes: list(shard_prefix),
   };
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type incomplete_tiles = list((Util.Id.t, incomplete_mask));
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = {
     ids: list(Util.Id.t),
     secondary: secondary_runs,
@@ -41,7 +41,7 @@ module IdTag: {
     masks: list((list(int), list((int, int)))),
   };
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = Annotated.t('a, IdTag.t);
 let fresh: 'a => t('a);
 let fresh_deterministic: (Util.Id.t, 'a) => t('a);

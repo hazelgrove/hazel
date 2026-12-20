@@ -38,8 +38,8 @@ type table_data = (list(option(string)), list(list(Exp.t)));
 let rec extract_entry = (e: Exp.t): option((option(string), Exp.t)) =>
   switch (e.term) {
   | Parens(inner) => extract_entry(inner)
-  | TupLabel({term: Label(l), _}, v) => Some((Some(l), v))
-  | TupLabel({term: EmptyHole, _}, v) => Some((None, v))
+  | TupLabel({ term: Label(l), _ }, v) => Some((Some(l), v))
+  | TupLabel({ term: EmptyHole, _ }, v) => Some((None, v))
   | _ => None
   };
 

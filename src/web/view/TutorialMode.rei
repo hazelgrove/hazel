@@ -1,5 +1,5 @@
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     spec: Tutorial.spec,
     editors: Tutorial.p(Haz3lcore.Editor.t),
@@ -8,7 +8,7 @@ module Model: {
   let of_spec:
     (~settings: 'a, ~instructor_mode: bool, Tutorial.p(Haz3lcore.Zipper.t)) =>
     t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = Tutorial.persistent_tutorial_mode;
   let persist:
     (t, ~instructor_mode: bool) =>
@@ -25,7 +25,7 @@ module Model: {
   let return_title: t => string;
 };
 module Update: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Editor(Tutorial.pos, CellEditor.Update.t)
     | RefreshStatics
@@ -48,7 +48,7 @@ module Update: {
     Model.t;
 };
 module Selection: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Cell(Tutorial.pos, CellEditor.Selection.t)
     | TextBox;

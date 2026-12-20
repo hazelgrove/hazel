@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Invalid
   | EmptyHole
@@ -77,11 +77,10 @@ let show_cls: cls => string =
   | Tuple => "Type binder tuple"
   | Parens => "Parenthesized type pattern";
 
-let temp: term => t =
-  term => {
-    term,
-    annotation: IdTagged.IdTag.temp(),
-  };
+let temp: term => t = term => {
+  term,
+  annotation: IdTagged.IdTag.temp(),
+};
 
 let rec unwrap_parens = (tp: t): t =>
   switch (tp.term) {

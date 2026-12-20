@@ -1,5 +1,5 @@
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type current_view =
     | Messages
     | Workbench
@@ -8,7 +8,7 @@ module Model: {
     | Prompt
     | DeveloperNotes
     | Tools;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     id: Haz3lcore.Id.t,
     title: string,
@@ -61,7 +61,7 @@ module Utils: {
 };
 module Update: {
   module Action: {
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t =
       | AppendMessage(Message.Model.t)
       | SwitchBranch(Haz3lcore.Id.t, Haz3lcore.Id.t)

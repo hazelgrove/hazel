@@ -498,7 +498,7 @@ let tests = (
           is_deferred_ap(info)
           && (
             switch (info.user_term.term) {
-            | TypParamAp({term: Var(x), _}, _) =>
+            | TypParamAp({ term: Var(x), _ }, _) =>
               String.equal(TyVar.written(x), name)
             | _ => false
             }
@@ -1088,7 +1088,7 @@ let tests = (
         );
         let is_bad_ap = (info: Info.typ) =>
           switch (info.user_term.term) {
-          | TypParamAp({term: Var(x), _}, _) =>
+          | TypParamAp({ term: Var(x), _ }, _) =>
             String.equal(TyVar.written(x), "Bad")
           | _ => false
           };

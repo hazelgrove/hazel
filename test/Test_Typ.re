@@ -623,7 +623,7 @@ let unshadow_tests = {
     let (_, shown) = Typ.show_vars_in(~ctx?, [ty], ty);
     List.map(ids, ~f=id =>
       Id.Map.find(shown, id)
-      |> Option.map(~f=({written, tag, _}: Typ.shown_var) =>
+      |> Option.map(~f=({ written, tag, _ }: Typ.shown_var) =>
            written ++ Option.value(tag, ~default="")
          )
     );
@@ -717,8 +717,8 @@ let unshadow_tests = {
               )
             ) {
             | Arrow(
-                {term: Unknown(Internal), _},
-                {term: List({term: Unknown(Internal), _}), _},
+                { term: Unknown(Internal), _ },
+                { term: List({ term: Unknown(Internal), _ }), _ },
               ) =>
               true
             | _ => false
@@ -1210,7 +1210,7 @@ let written_apart_tests = {
   /* What each variable in [ty] refers to, in order: `#n` for the nth
      binder of [ty], or its written name where no binder binds it. */
   let refers_to = (ty: Typ.t): list(string) =>
-    List.map(references(ty), ~f=({var, binder, _}) =>
+    List.map(references(ty), ~f=({ var, binder, _ }) =>
       switch (binder) {
       | Some(n) => "#" ++ Int.to_string(n)
       | None => TyVar.written(var)
@@ -1262,7 +1262,7 @@ let show_vars_in_tests = {
     );
   /* Whether a variable's written name, read where it is, refers to what
      the variable does. */
-  let reads_as_itself = ({var, binder, read, _}) =>
+  let reads_as_itself = ({ var, binder, read, _ }) =>
     switch (binder, read) {
     | (Some(n), Some(m)) => n == m
     | (None, None) => means_in_ctx(var)
@@ -2407,7 +2407,7 @@ let type_function_tests = {
           switch (Typ.get_sum_constructors(ctx, nu_at("Bool"))) {
           | Some(sm) =>
             switch (ConstructorMap.get_entry("Cons", sm)) {
-            | Some(Some({term: Prod([_, tail]), _})) =>
+            | Some(Some({ term: Prod([_, tail]), _ })) =>
               Typ.fast_equal(tail, nu_at("(Int, Bool)"))
             | _ => false
             }

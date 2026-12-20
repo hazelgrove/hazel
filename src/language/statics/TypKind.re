@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | Unknown /* unconstrained — used for unbound type variables and
               wherever we'd otherwise have to assume a kind without

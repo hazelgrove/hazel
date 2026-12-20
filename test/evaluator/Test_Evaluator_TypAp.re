@@ -489,7 +489,7 @@ let x : List(Int) = Cons(3, Cons((4, 4), Cons((5, (6, 7)), Nil))) in x|};
         let stuck_typ_aps = ref(0);
         let rec walk = (e: Exp.t): unit => {
           switch (e.term) {
-          | TypAp({term: Constructor(_), _}, _) => incr(stuck_typ_aps)
+          | TypAp({ term: Constructor(_), _ }, _) => incr(stuck_typ_aps)
           | Ap(_, f, a) =>
             walk(f);
             walk(a);
@@ -518,7 +518,7 @@ let x : List(Int) = Cons(3, Cons((4, 4), Cons((5, (6, 7)), Nil))) in x|};
           Id.Map.fold(
             restatics_map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
             switch (info) {
-            | Info.InfoExp({marks, _}) => marks @ acc
+            | Info.InfoExp({ marks, _ }) => marks @ acc
             | _ => acc
             }
           );
@@ -556,7 +556,7 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
           Id.Map.fold(
             restatics_map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
             switch (info) {
-            | Info.InfoExp({marks, _}) => marks @ acc
+            | Info.InfoExp({ marks, _ }) => marks @ acc
             | _ => acc
             }
           );

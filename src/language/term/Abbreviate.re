@@ -84,7 +84,7 @@ module AbbrevSequence = {
     switch (item.term) {
     | Atom(String(_)) => 3 /* "…" */
     | TupLabel(_, _) => 3 /* …=… (label 1 + "=" 1 + value 1) */
-    | Ap(Forward, {term: Constructor(_, _), _}, _) => 4 /* …(…) */
+    | Ap(Forward, { term: Constructor(_, _), _ }, _) => 4 /* …(…) */
     | Parens(_) => 3 /* (…) */
     | ListLit([_, ..._]) => 3 /* […] */
     | Tuple([_, _, ..._]) => 1 /* bare tuple has no parens */
@@ -589,7 +589,7 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
              longer than the abbreviated content. Extract the text from the
              single Invalid element to preserve count annotations (…+N). */
           switch (abbreviated) {
-          | [{term: Invalid(s), _}] => Invalid(s)
+          | [{ term: Invalid(s), _ }] => Invalid(s)
           | [single] => single.term
           | _ => Tuple(abbreviated)
           };
@@ -629,7 +629,7 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           available := available^ - 3;
           Dot(abbreviate_exp(e1), abbreviate_exp(e2));
         }
-      | Ap(Forward, {term: Constructor(_str, _), _} as konst, arg) =>
+      | Ap(Forward, { term: Constructor(_str, _), _ } as konst, arg) =>
         if (available^ < 4) {
           /* Min: 1 name + ( + 1 arg + ) = 4 */
           available := available^ - ellipsis_cost;

@@ -82,7 +82,7 @@ let tests = [
               ~init=[],
               ~f=(~key as _, ~data as info: Info.t, renamed) =>
               switch (info) {
-              | InfoTPat({user_term, _}) =>
+              | InfoTPat({ user_term, _ }) =>
                 switch (TPat.tyvar_of_utpat(user_term)) {
                 | Some(x) when Option.is_none(TyVar.as_written(x)) => [
                     TyVar.show(x),

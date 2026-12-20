@@ -1,14 +1,14 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type list_examples =
   | Int
   | Tuple
   | Cons1
   | Cons2;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type typfun_examples =
   | Basic
   | Multi;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type fun_examples =
   | Basic
   | Wild
@@ -29,7 +29,7 @@ type fun_examples =
   | Tuple3
   | Ctr
   | Ap;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type let_examples =
   | Basic
   | Wild
@@ -48,7 +48,7 @@ type let_examples =
   | Tuple3
   | Ctr
   | Ap;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type numeric_bin_op_examples =
   | Plus
   | Minus
@@ -65,7 +65,7 @@ type numeric_bin_op_examples =
   | GreaterThanEqualGreater
   | GreaterThanEqualEqual
   | GreaterThanEqualFalse;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type example_id =
   | RecTyp
   | Deferral
@@ -156,7 +156,7 @@ type example = {
   term: Core.Lazy.t(Haz3lcore.Segment.t),
   message: string,
 };
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type pat_sub_form_id =
   | Base
   | EmptyHole
@@ -179,7 +179,7 @@ type pat_sub_form_id =
   | Ctr
   | ApFunc
   | ApCons;
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type form_id =
   | Derivation
   | EmptyHoleExp
@@ -308,7 +308,7 @@ type form = {
   explanation: string,
   examples: list(example),
 };
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type group_id = form_id;
 type group = {
   id: group_id,

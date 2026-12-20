@@ -1,6 +1,6 @@
 /* Kinds: `Type` for proper types, `Arrow(args, result)` for type
    functions, and `Unknown` where there is no evidence either way. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | Unknown /* consistent with every other kind */
   | Type

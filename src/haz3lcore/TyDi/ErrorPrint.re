@@ -40,7 +40,7 @@ module Print = {
       fun
       | Tile(t) as piece =>
         switch (Id.Map.find(shown, t.id)) {
-        | Some({written, tag: Some(tag), _}) =>
+        | Some({ written, tag: Some(tag), _ }) =>
           let (form, sort) = Form.classify_label(t.sort, [written ++ tag]);
           [
             Tile({
@@ -49,7 +49,7 @@ module Print = {
               sort,
             }),
           ];
-        | Some({tag: None, _})
+        | Some({ tag: None, _ })
         | None => [piece]
         }
       | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece];
@@ -96,7 +96,7 @@ let core_mark_string =
     )
   | DuplicateLabel(_, _) => "Duplicate label"
   | DuplicateVar(_, _) => "Duplicate variable"
-  | TupleLabelError({malformed_labels: [], duplicate_labels: [], typ, _}) =>
+  | TupleLabelError({ malformed_labels: [], duplicate_labels: [], typ, _ }) =>
     LabeledTupleStaticsHelpers.shape_mismatch_message(ctx, ~ana, ~syn=typ)
     |> Option.value(~default="Invalid tuple label")
   | TupleLabelError(_) => "Invalid tuple label"
@@ -108,7 +108,7 @@ let core_mark_string =
   | FreeConstructor(_name) => prn("Constructor is not defined")
   | CtrPatMissingArg(name) =>
     prn("Constructor %s needs an argument in a pattern", name)
-  | ExpectationMismatch({ana, syn}) => expectation(ana, syn)
+  | ExpectationMismatch({ ana, syn }) => expectation(ana, syn)
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
     prn(
@@ -218,7 +218,7 @@ let exp_mark_to_string =
   | BuiltinError(ArgumentMustBeListOfTuples) => "Argument must be a list of labeled tuples"
   | BuiltinError(PivotLabelIsNotString(ty)) =>
     prn("Pivot column must be a string, but got: %s", Print.typ(ty))
-  | InvalidUseMode({bad_typ, _}) =>
+  | InvalidUseMode({ bad_typ, _ }) =>
     prn(
       "Cannot use type %s for number operators and literals.",
       Print.typ(bad_typ),
@@ -232,12 +232,12 @@ let exp_mark_to_string =
   | BadTheorem(typ) =>
     prn("Theorem pattern is not of the form p : t, got %s", Print.typ(typ))
   | LabelNotFound(_, _) => "Label not found"
-  | IsLivelitName({name, _}) =>
+  | IsLivelitName({ name, _ }) =>
     switch (Ctx.lookup_livelit(ctx, name)) {
     | None => "Livelit unbound and not found"
     | Some(_) => "(internal)"
     }
-  | TypFunApplyArityMismatch({expected, actual}) =>
+  | TypFunApplyArityMismatch({ expected, actual }) =>
     prn(
       "The polymorphic value takes %d type argument%s, got %d",
       expected,
@@ -322,19 +322,19 @@ let typ_mark_string: Mark.t => string =
   | DuplicateLabel(name, _) => prn("Type %s is already defined", name)
   | TypWantProduct(ty) =>
     prn("Expected a tuple type, found type %s", Print.typ(ty))
-  | TypKindMismatch({expected: Type, actual: Arrow(_) as actual}) =>
+  | TypKindMismatch({ expected: Type, actual: Arrow(_) as actual }) =>
     prn(
       "Expected a type, but found a type function of kind %s; apply it to type arguments, e.g. T(Int)",
       TypKind.to_string(actual),
     )
-  | TypKindMismatch({expected, actual}) =>
+  | TypKindMismatch({ expected, actual }) =>
     prn(
       "Expected kind %s, found kind %s",
       TypKind.to_string(expected),
       TypKind.to_string(actual),
     )
   | TypParamApplyNonArrowKind(_) => "Only type functions take type arguments"
-  | TypParamApplyArityMismatch({expected, actual, _}) =>
+  | TypParamApplyArityMismatch({ expected, actual, _ }) =>
     prn(
       "The type function expects %d type argument%s, got %d",
       expected,
@@ -362,12 +362,13 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
     | Some(err) => drv_error(err)
     | None => "(static error)"
     }
-  | InfoExp({ctx, ana, cls, _}) =>
+  | InfoExp({ ctx, ana, cls, _ }) =>
     switch (Mark.highest(marks)) {
     | Some(m) => exp_mark_to_string(~cls, ctx, ana, m)
     | None => "(static error)"
     }
-  | InfoPat({ctx, ana, cls, _}) => pat_marks_to_string(~cls, ctx, ana, marks)
+  | InfoPat({ ctx, ana, cls, _ }) =>
+    pat_marks_to_string(~cls, ctx, ana, marks)
   | InfoTyp(_) =>
     switch (marks) {
     | [] => "(static error)"
@@ -394,14 +395,14 @@ let format_error = (term, error) =>
 
 let term_string_of: Info.t => string =
   fun
-  | InfoDrv({term, _}) => Print.term(Drv(term))
-  | InfoExp({user_term, _}) => Print.term(Exp(user_term))
-  | InfoPat({user_term, _}) => Print.term(Pat(user_term))
-  | InfoTyp({user_term, _}) => Print.term(Typ(user_term))
-  | InfoTPat({user_term, _}) => Print.term(TPat(user_term))
-  | InfoMod({user_term, _}) => Print.term(Mod(user_term))
-  | InfoSig({user_term, _}) => Print.term(Sig(user_term))
-  | InfoMPat({user_term, _}) => Print.term(MPat(user_term))
+  | InfoDrv({ term, _ }) => Print.term(Drv(term))
+  | InfoExp({ user_term, _ }) => Print.term(Exp(user_term))
+  | InfoPat({ user_term, _ }) => Print.term(Pat(user_term))
+  | InfoTyp({ user_term, _ }) => Print.term(Typ(user_term))
+  | InfoTPat({ user_term, _ }) => Print.term(TPat(user_term))
+  | InfoMod({ user_term, _ }) => Print.term(Mod(user_term))
+  | InfoSig({ user_term, _ }) => Print.term(Sig(user_term))
+  | InfoMPat({ user_term, _ }) => Print.term(MPat(user_term))
   | Secondary(_) => failwith("ChatLSP: term_string_of: Secondary");
 
 let all = (info_map: Statics.Map.t): list(string) => {
