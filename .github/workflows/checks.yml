@@ -62,6 +62,10 @@ jobs:
       - name: Checkout the hazel repo
         uses: actions/checkout@v4
 
+      # Offline and instant, so it runs before the toolchain setup.
+      - name: Check interface files
+        run: bash scripts/check-interfaces.sh
+
       - uses: ./.github/actions/setup-hazel-toolchain
 
       # No --auto-promote: a misformatted commit should fail, not be rewritten
