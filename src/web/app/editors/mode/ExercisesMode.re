@@ -587,7 +587,44 @@ module Selection = {
     switch (selection, current) {
     | (Derivation(sel), Derivation(e)) =>
       DerivationExerciseMode.Selection.get_derivation_info(~selection=sel, e)
-    | _ => None
+    /* code and theorem exercises carry no derivation tree */
+    | (Code(_) | TheoremExercise(_), Code(_) | Derivation(_) | Theorem(_))
+    | (Derivation(_), Code(_) | Theorem(_)) => None
+    };
+  };
+
+  /* The cell a fresh visit to the current exercise selects: the first one
+     a student can edit (the read-only Prelude comes before it). */
+  let default_selection = (model: Model.t): t => {
+    let current = List.nth_exn(model.exercises, model.current);
+    switch (current) {
+    | Code(_) =>
+      Code(
+        Cell(
+          CodeExercise.YourTestsValidation,
+          CellEditor.Selection.MainEditor,
+        ),
+      )
+    | Derivation(_) =>
+      Derivation(
+        InCell(DerivationExercise.Setup, CellEditor.Selection.MainEditor),
+      )
+    | Theorem(_) => TheoremExercise(Lemmas(CellEditor.Selection.MainEditor))
+    };
+  };
+
+  /* Whether [selection] can point into the current exercise: a selection
+     for one exercise kind reaches no editor in another (e.g. after moving
+     from a code exercise to a derivation one). */
+  let fits = (selection: t, model: Model.t): bool => {
+    let current = List.nth_exn(model.exercises, model.current);
+    switch (selection, current) {
+    | (Code(_), Code(_))
+    | (Derivation(_), Derivation(_))
+    | (TheoremExercise(_), Theorem(_)) => true
+    | (Code(_), Derivation(_) | Theorem(_))
+    | (Derivation(_), Code(_) | Theorem(_))
+    | (TheoremExercise(_), Code(_) | Derivation(_)) => false
     };
   };
 };
