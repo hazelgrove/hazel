@@ -830,7 +830,15 @@ module Transition = (EV: EV_MODE) => {
                   RecordStackFrame(Some(ident), Some(d2'), None),
                 ],
                 kind: BuiltinAp(ident),
-                is_value: false,
+                /* An off-domain application (`int_of_string("abc")`)
+                   steps to a `DynamicErrorHole` around itself. Mark that
+                   step final, as the UnOp/BinOp error branches do, or the
+                   builtin would be re-applied forever. */
+                is_value:
+                  switch (DHExp.term_of(expr)) {
+                  | DynamicErrorHole(_) => true
+                  | _ => false
+                  },
               })
             | None => Indet
             };
@@ -941,6 +949,9 @@ module Transition = (EV: EV_MODE) => {
           expr,
           side_effects: [],
           kind: UnOp(op),
+          /* An error hole is indet, not a value, but the step must be
+             final: otherwise the hole's payload steps to a fresh error
+             hole forever. */
           is_value: true,
         });
       };
@@ -1029,6 +1040,9 @@ module Transition = (EV: EV_MODE) => {
           expr,
           side_effects: [],
           kind: BinOp(op),
+          /* An error hole is indet, not a value, but the step must be
+             final: otherwise the hole's payload steps to a fresh error
+             hole forever. */
           is_value: true,
         });
       };
