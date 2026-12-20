@@ -10,6 +10,9 @@ window.Algebrite = Algebrite;
 const ninjaOpen = NinjaKeys.prototype.open;
 const ninjaClose = NinjaKeys.prototype.close;
 NinjaKeys.prototype.open = function (...args) {
+  // The browser check in index.html covers the page with a modal on an
+  // unsupported browser; the palette must not open behind it.
+  if (window.__hazelBrowserBlocked) return;
   if (!this.visible) this._returnFocus = document.activeElement;
   return ninjaOpen.apply(this, args);
 };
@@ -25,6 +28,10 @@ NinjaKeys.prototype.close = function (...args) {
 // This is the default behavior for the hotkeys module but I'm overriding it for the
 // ninja-keys command palette (which lives inside a shadow DOM).
 hotkeys.filter = event => {
+  // While index.html's browser-check modal is up, no shortcut may fire:
+  // ninja-keys binds its own (e.g. Ctrl+K) independently of Main.re, which
+  // has not booted yet.
+  if (window.__hazelBrowserBlocked) return false;
   // composedPath() lets us see the original target even when the event has been
   // retargeted across a shadow DOM boundary (e.g. the <input> inside ninja-keys).
   const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
