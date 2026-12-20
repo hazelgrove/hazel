@@ -94,19 +94,102 @@ jobs:
               core.setOutput('run-static', 'true');
             }
 
+  # Prefer an online, idle self-hosted `batcat` Linux ARM64 runner for same-repo
+  # runs, automatically falling back to GitHub's `ubuntu-24.04-arm` whenever
+  # `batcat` is offline, busy, or unreachable (or when RUNNER_CHECK_TOKEN is not
+  # configured). Fork pull requests run via fork-ci.yml and never call this job.
+  choose-runner:
+    name: Choose runner
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runs-on: ${{ steps.pick.outputs.runs-on }}
+    steps:
+      - name: Check self-hosted batcat runner availability
+        id: pick
+        uses: actions/github-script@v7
+        env:
+          RUNNER_CHECK_TOKEN: ${{ secrets.RUNNER_CHECK_TOKEN }}
+        with:
+          script: |
+            const fallback = JSON.stringify(['ubuntu-24.04-arm']);
+            const selfHosted = JSON.stringify(['self-hosted', 'Linux', 'ARM64', 'batcat']);
+            const token = process.env.RUNNER_CHECK_TOKEN;
+            if (!token) {
+              core.info('RUNNER_CHECK_TOKEN is not set; using GitHub ubuntu-24.04-arm.');
+              core.setOutput('runs-on', fallback);
+              return;
+            }
+            const { owner, repo } = context.repo;
+            try {
+              const res = await fetch(
+                `https://api.github.com/repos/${owner}/${repo}/actions/runners?per_page=100`,
+                {
+                  headers: {
+                    Authorization: `Bearer ${token}`,
+                    Accept: 'application/vnd.github+json',
+                    'X-GitHub-Api-Version': '2022-11-28',
+                  },
+                }
+              );
+              if (!res.ok) {
+                core.warning(
+                  `Runner status query returned HTTP ${res.status}; falling back to ubuntu-24.04-arm.`
+                );
+                core.setOutput('runs-on', fallback);
+                return;
+              }
+              const data = await res.json();
+              const runners = Array.isArray(data.runners) ? data.runners : [];
+              const idleBatcat = runners.filter(
+                (r) =>
+                  r.status === 'online' &&
+                  !r.busy &&
+                  Array.isArray(r.labels) &&
+                  r.labels.some((l) => String(l.name || '').toLowerCase() === 'batcat')
+              );
+              if (idleBatcat.length > 0) {
+                core.info(
+                  `Found ${idleBatcat.length} online idle batcat runner(s): ${idleBatcat.map((r) => r.name).join(', ')}.`
+                );
+                core.setOutput('runs-on', selfHosted);
+              } else {
+                const onlineCount = runners.filter(
+                  (r) =>
+                    r.status === 'online' &&
+                    Array.isArray(r.labels) &&
+                    r.labels.some((l) => String(l.name || '').toLowerCase() === 'batcat')
+                ).length;
+                core.info(
+                  `No idle batcat runner available (online=${onlineCount}); falling back to ubuntu-24.04-arm.`
+                );
+                core.setOutput('runs-on', fallback);
+              }
+            } catch (err) {
+              core.warning(
+                `Failed to query self-hosted runners (${err.message}); falling back to ubuntu-24.04-arm.`
+              );
+              core.setOutput('runs-on', fallback);
+            }
+
   # Check names (for the dev ruleset's required checks) are reported as
   # "checks / Static checks", "checks / Fast checks" and "checks / Full tests".
   # `Full tests` runs automatically only in `merge_group` and on `dev` (and on
   # demand via pre-land-full-tests.yml) so feature branches
   # do not saturate the repository's concurrent runner limit.
   checks:
-    needs: classify
+    needs: [classify, choose-runner]
     if: >-
       !cancelled() &&
       (needs.classify.result == 'success' || needs.classify.result == 'skipped') &&
+      (needs.choose-runner.result == 'success' || needs.choose-runner.result == 'skipped') &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     uses: ./.github/workflows/checks.yml
     with:
       run-static: ${{ needs.classify.outputs.run-static != 'false' }}
       run-full: ${{ github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
+      runs-on: ${{ needs.choose-runner.outputs.runs-on || '["ubuntu-24.04-arm"]' }}
     secrets: inherit
