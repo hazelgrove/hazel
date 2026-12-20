@@ -12,7 +12,7 @@ let format_duration_ms = (milliseconds: float): string => {
   } else if (milliseconds < 60000.0) {
     sprintf("%.1fs", total_seconds);
   } else {
-    let minutes = Stdlib.floor(total_seconds /. 60.0);
+    let minutes = Float.round_down(total_seconds /. 60.0);
     let remaining_seconds = total_seconds -. minutes *. 60.0;
     sprintf("%.0fm %.0fs", minutes, remaining_seconds);
   };
