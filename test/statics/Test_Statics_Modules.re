@@ -980,6 +980,246 @@ let test_sig_annotation_not_captured_by_module_item =
     {|type T = Int in let m : { let x : T } = { type T = Bool; let x = 1 } in m.x + 1|},
   );
 
+/* ===== GO TO DEFINITION ON MODULE PATHS (#2252) ===== */
+
+open Language;
+
+/* Binding sites (Info.get_binding_site, which go to definition follows) of
+   the infos at the ids `ids_of` picks out, deduplicated. */
+let binding_sites = (m: Statics.Map.t, ids_of: Info.t => list(Id.t)) =>
+  Id.Map.fold(m, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+    ids_of(info) @ acc
+  )
+  |> List.filter_map(~f=id => Statics.Map.lookup(id, m))
+  |> List.map(~f=Info.get_binding_site)
+  |> List.dedup_and_sort(~compare=Option.compare(Id.compare));
+
+/* The ids of the labels [name] projected by a Dot (M.x, p.a) or a type
+   path (M.T). */
+let projected_labels = (name, info: Info.t): list(Id.t) =>
+  switch (info) {
+  | InfoExp({
+      user_term: {term: Dot(_, {term: Label(l), _} as label), _},
+      _,
+    })
+      when String.equal(l, name) => [
+      Exp.rep_id(label),
+    ]
+  | InfoTyp({
+      user_term: {term: ProdProjection(_, {term: Label(l), _} as label), _},
+      _,
+    })
+      when String.equal(l, name) => [
+      Typ.rep_id(label),
+    ]
+  | _ => []
+  };
+
+let testable_site = Alcotest.(list(option(testable(Id.pp, Id.equal))));
+
+/* The member [name] of a module path (the x in M.x, the T in M.T) goes to
+   where the module binds it: the binding a reference to [name] inside the
+   module resolves to. */
+let member_goes_to_definition = (title, program, name) =>
+  Alcotest.test_case(
+    title,
+    `Quick,
+    () => {
+      let m = program |> parse_exp |> statics;
+      let members = binding_sites(m, projected_labels(name));
+      let inner_references =
+        binding_sites(m, (info: Info.t) =>
+          switch (info) {
+          | InfoExp({
+              user_term: {term: Var(n) | Constructor(n, _), _} as e,
+              _,
+            })
+              when String.equal(n, name) => [
+              Exp.rep_id(e),
+            ]
+          | InfoTyp({user_term: {term: Var(n), _} as t, _})
+              when String.equal(TyVar.written(n), name) => [
+              Typ.rep_id(t),
+            ]
+          | _ => []
+          }
+        );
+      switch (inner_references) {
+      | [Some(_)] =>
+        Alcotest.check(
+          testable_site,
+          "member's binding site",
+          inner_references,
+          members,
+        )
+      | _ => Alcotest.fail("expected one resolved reference to " ++ name)
+      };
+    },
+  );
+
+let test_goto_def_value_member =
+  member_goes_to_definition(
+    "Go to definition: a value member (M.x)",
+    {|module M = { let x = 1; let y = x } in M.x + 1|},
+    "x",
+  );
+
+let test_goto_def_function_member =
+  member_goes_to_definition(
+    "Go to definition: a function member (M.f)",
+    {|module M = { let f(a) = a; let g = f } in M.f(1)|},
+    "f",
+  );
+
+let test_goto_def_shadowed_member =
+  member_goes_to_definition(
+    "Go to definition: a shadowed member goes to its last binding",
+    {|module M = { let x = 1; let x = true; let y = x } in M.x|},
+    "x",
+  );
+
+let test_goto_def_member_through_module_alias =
+  member_goes_to_definition(
+    "Go to definition: a member through a module alias (N.x, N = M)",
+    {|module M = { let x = 1; let y = x } in module N = M in N.x|},
+    "x",
+  );
+
+let test_goto_def_member_through_variable_alias =
+  member_goes_to_definition(
+    "Go to definition: a member through a variable alias (n.x, n = M)",
+    {|module M = { let x = 1; let y = x } in let n = M in n.x|},
+    "x",
+  );
+
+let test_goto_def_type_member_through_alias =
+  member_goes_to_definition(
+    "Go to definition: a type member through a module alias (N.T, N = M)",
+    {|module M = { type T = Int; let y : T = 1 } in module N = M in let z : N.T = 6 in z|},
+    "T",
+  );
+
+let test_goto_def_nested_module_member =
+  member_goes_to_definition(
+    "Go to definition: a nested module member (M.N in M.N.z)",
+    {|module M = { module N = { let z = 1 }; let w = N.z } in M.N.z + 1|},
+    "N",
+  );
+
+let test_goto_def_type_member =
+  member_goes_to_definition(
+    "Go to definition: a type member (M.T)",
+    {|module M = { type T = Int; let y : T = 1 } in let z : M.T = 6 in z|},
+    "T",
+  );
+
+let test_goto_def_nested_type_path =
+  member_goes_to_definition(
+    "Go to definition: a nested module in a type path (M.P in M.P.S)",
+    {|module M = { module P = { type S = Int }; let y : P.S = 1 } in let x : M.P.S = 5 in x|},
+    "P",
+  );
+
+let test_goto_def_destructured_member =
+  member_goes_to_definition(
+    "Go to definition: a destructured member (M.a, let (a, b) = ...)",
+    {|module M = { let (a, b) = (1, 2); let c = a } in M.a + 1|},
+    "a",
+  );
+
+/* A projected label [name] (the a in p.a) goes to the label [name] where
+   the product's type declares it: the one type label of that name in
+   [program] (an annotation or a type alias). */
+let projection_goes_to_type_label = (title, program, name) =>
+  Alcotest.test_case(
+    title,
+    `Quick,
+    () => {
+      let m = program |> parse_exp |> statics;
+      let type_labels =
+        Id.Map.fold(m, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+          switch (info) {
+          | InfoTyp({
+              user_term:
+                {term: TupLabel({term: Label(l), _} as label, _), _},
+              _,
+            })
+              when String.equal(l, name) => [
+              Typ.rep_id(label),
+              ...acc,
+            ]
+          | _ => acc
+          }
+        )
+        |> List.dedup_and_sort(~compare=Id.compare);
+      switch (type_labels) {
+      | [site] =>
+        Alcotest.check(
+          testable_site,
+          "projected label's binding site",
+          [Some(site)],
+          binding_sites(m, projected_labels(name)),
+        )
+      | _ => Alcotest.fail("expected one type label " ++ name)
+      };
+    },
+  );
+
+/* A projected label [name] whose product type does not record where the
+   label is declared has no binding site. */
+let projection_has_no_site = (title, program, name) =>
+  Alcotest.test_case(
+    title,
+    `Quick,
+    () => {
+      let m = program |> parse_exp |> statics;
+      Alcotest.check(
+        testable_site,
+        "projected label's binding site",
+        [None],
+        binding_sites(m, projected_labels(name)),
+      );
+    },
+  );
+
+let test_goto_def_annotated_tuple_label =
+  projection_goes_to_type_label(
+    "Go to definition: an annotated tuple's label (p.a) goes to the annotation",
+    {|let p : (a = Int) = (a = 1) in p.a + 1|},
+    "a",
+  );
+
+let test_goto_def_aliased_tuple_label =
+  projection_goes_to_type_label(
+    "Go to definition: a tuple's label through a type alias (p.a, p : P)",
+    {|type P = (a = Int) in let p : P = (a = 1) in p.a + 1|},
+    "a",
+  );
+
+let test_goto_def_list_column_label =
+  projection_goes_to_type_label(
+    "Go to definition: a list column projection (xs.a) goes to the annotation",
+    {|let xs : [(a = Int)] = [(a = 1)] in xs.a|},
+    "a",
+  );
+
+let test_goto_def_unannotated_tuple_label =
+  projection_has_no_site(
+    "Go to definition: an unannotated tuple's label ((a = 1).a) has no site",
+    {|(a = 1).a + 1|},
+    "a",
+  );
+
+/* A sealed module's type comes from its signature, whose labels record no
+   binding (see PR 3184: whether this should go to the signature or to the
+   implementation is still open). */
+let test_goto_def_sealed_member =
+  projection_has_no_site(
+    "Go to definition: a sealed module's member (M.x) has no site",
+    {|module M : { let x : Int } = { let x = 1 } in M.x + 1|},
+    "x",
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -1099,5 +1339,20 @@ let tests = (
     test_let_of_variable_aliases_shadowed_type,
     test_module_sig_rechecked_unresolved,
     test_sig_annotation_not_captured_by_module_item,
+    test_goto_def_value_member,
+    test_goto_def_function_member,
+    test_goto_def_shadowed_member,
+    test_goto_def_member_through_module_alias,
+    test_goto_def_member_through_variable_alias,
+    test_goto_def_type_member_through_alias,
+    test_goto_def_nested_module_member,
+    test_goto_def_type_member,
+    test_goto_def_nested_type_path,
+    test_goto_def_destructured_member,
+    test_goto_def_annotated_tuple_label,
+    test_goto_def_aliased_tuple_label,
+    test_goto_def_list_column_label,
+    test_goto_def_unannotated_tuple_label,
+    test_goto_def_sealed_member,
   ],
 );

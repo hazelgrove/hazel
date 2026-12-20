@@ -3,6 +3,8 @@
 type value_export = {
   name: Var.t,
   pat: Pat.t,
+  /* The pattern that binds the name, where going to its definition lands */
+  site: Id.t,
 };
 
 type lowered = {
@@ -129,25 +131,40 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
              FunctionSugar.add_binder_infos). Searching it by name could
              land on a parameter that shadows the function, e.g.
              `let g(x)(g) = …`. */
-          let is_funlet = Option.is_some(FunctionSugar.detect(pat));
+          let funlet_name =
+            Option.map(FunctionSugar.detect(pat), ~f=((f_name, _, _)) =>
+              f_name
+            );
           modlet_bound_vars(pat)
           |> List.filter(~f=keep)
           |> List.map(~f=name =>
-               {
-                 name,
-                 pat: is_funlet ? pat : pat_for_bound_name(name, pat),
+               switch (funlet_name) {
+               | Some(f_name) => {
+                   name,
+                   pat,
+                   site: Pat.rep_id(pat_for_bound_name(name, f_name)),
+                 }
+               | None =>
+                 let pat = pat_for_bound_name(name, pat);
+                 {
+                   name,
+                   pat,
+                   site: Pat.rep_id(pat),
+                 };
                }
              );
         | ModuleMod(mp, _) =>
           let pat = mpat_to_pat(mp);
           MPat.names(mp)
           |> List.filter(~f=keep)
-          |> List.map(~f=name =>
+          |> List.map(~f=name => {
+               let pat = pat_for_bound_name(name, pat);
                {
                  name,
-                 pat: pat_for_bound_name(name, pat),
-               }
-             );
+                 pat,
+                 site: Pat.rep_id(pat),
+               };
+             });
         | ModType(_, _)
         | ModExp(_)
         | Invalid(_)
@@ -176,15 +193,29 @@ let extract_ana_labels = (ana: Typ.t): list((Var.t, Typ.t)) =>
   | _ => []
   };
 
-let type_exports_type = (exports: list((Var.t, Typ.t))): Typ.t => {
+/* A member's label in its module's type, carrying the id of the binding
+   that defines the member, so a path to it (M.x, M.T) can go to its
+   definition (Typ.label_site). */
+let member_label = (~site: Id.t, name: Var.t): Typ.t =>
+  IdTagged.fast_copy(site, Label(name) |> Typ.temp);
+
+/* A type item a module exports: its written name, the id of its binder,
+   and the type it stands for. */
+type type_export = {
+  name: Var.t,
+  site: Id.t,
+  ty: Typ.t,
+};
+
+let type_exports_type = (exports: list(type_export)): Typ.t => {
   let deduped =
     List.fold_right(
       ~f=
-        ((name, ty), (seen, acc)) =>
-          if (List.mem(seen, name, ~equal=String.equal)) {
+        (export, (seen, acc)) =>
+          if (List.mem(seen, export.name, ~equal=String.equal)) {
             (seen, acc);
           } else {
-            ([name, ...seen], [(name, ty), ...acc]);
+            ([export.name, ...seen], [export, ...acc]);
           },
       ~init=([], []),
       exports,
@@ -192,15 +223,14 @@ let type_exports_type = (exports: list((Var.t, Typ.t))): Typ.t => {
     |> snd;
   Prod(
     deduped
-    |> List.map(~f=((name, ty)) =>
-         TupLabel(Label(name) |> Typ.temp, ty) |> Typ.temp
+    |> List.map(~f=({name, site, ty}) =>
+         TupLabel(member_label(~site, name), ty) |> Typ.temp
        ),
   )
   |> Typ.temp;
 };
 
-let type_exports_alias_type =
-    (exports: list((Var.t, Typ.t))): option(Typ.t) =>
+let type_exports_alias_type = (exports: list(type_export)): option(Typ.t) =>
   switch (exports) {
   | [] => None
   | _ => Some(type_exports_type(exports))
@@ -213,7 +243,7 @@ let type_exports_alias_type =
    are exported under their written names, with the module's own earlier
    items expanded. */
 let rec collect_type_exports =
-        (ctx: Ctx.t, items: list(Mod.t)): list((Var.t, Typ.t)) =>
+        (ctx: Ctx.t, items: list(Mod.t)): list(type_export) =>
   items
   |> List.fold(
        ~f=
@@ -246,7 +276,14 @@ let rec collect_type_exports =
                (
                  ctx,
                  [name, ...locals],
-                 [(TyVar.written(written), resolved), ...acc],
+                 [
+                   {
+                     name: TyVar.written(written),
+                     site: TPat.rep_id(tpat),
+                     ty: resolved,
+                   },
+                   ...acc,
+                 ],
                );
              | _ => (ctx, locals, acc)
              }
@@ -269,7 +306,18 @@ let rec collect_type_exports =
                let local = TyVar.of_written(name);
                let ctx =
                  Typ.extend_alias(ctx, local, MPat.rep_id(mp), exports_ty);
-               (ctx, [local, ...locals], [(name, exports_ty), ...acc]);
+               (
+                 ctx,
+                 [local, ...locals],
+                 [
+                   {
+                     name,
+                     site: MPat.rep_id(mp),
+                     ty: exports_ty,
+                   },
+                   ...acc,
+                 ],
+               );
              | _ => (ctx, locals, acc)
              };
            | _ => (ctx, locals, acc)
@@ -466,7 +514,7 @@ let module_actual_type =
     : Typ.t => {
   let fields =
     value_exports
-    |> List.map(~f=({name, pat}) => {
+    |> List.map(~f=({name, pat, site}) => {
          let ty =
            switch (StaticsBase.Map.lookup_pat(Pat.rep_id(pat), m)) {
            | Some({ty, ctx: pat_ctx, _}) =>
@@ -488,7 +536,7 @@ let module_actual_type =
              );
            | None => Typ.temp(Unknown(Internal))
            };
-         TupLabel(Label(name) |> Typ.temp, ty) |> Typ.temp;
+         TupLabel(member_label(~site, name), ty) |> Typ.temp;
        });
   Prod(fields) |> Typ.temp;
 };
