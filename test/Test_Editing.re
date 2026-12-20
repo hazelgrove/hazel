@@ -4058,6 +4058,26 @@ let sel_l = (n: int): list(Action.t) =>
   List.init(n, ~f=_ => Action.Select(Resize(Local(Left, ByChar))));
 
 let char_selection_tests = [
+  test_case(
+    "Token selection preserves existing partial selection",
+    `Quick,
+    () => {
+      let z = mk_zipper("§x + #1¦+2#\n1");
+      let result = perform(z, [Select(Resize(Local(Left, ByToken)))]);
+      check(
+        bool,
+        "selection remains non-empty",
+        false,
+        List.is_empty(result.selection.content),
+      );
+      check(
+        bool,
+        "selection retains the first line",
+        true,
+        String.is_substring(printer(result), ~substring="§x"),
+      );
+    },
+  ),
   /* A. Intra-token selections */
   test(
     ~name="Select 1 char right from start of identifier",

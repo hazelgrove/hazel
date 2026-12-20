@@ -32,7 +32,7 @@ let classify = (seg: Segment.t): line_class => {
 };
 
 /* Extract text from a comment-classified selection, stripping comment
- * delimiters. insert_text auto-indents each linebreak it inserts, so row
+ * delimiters. replace_selected_content auto-indents each linebreak it inserts, so row
  * indentation after a linebreak is dropped: both the space pieces and the
  * leading spaces of a multiline comment's continuation rows. Spaces just
  * inside a delimiter are content and stay. */
@@ -68,7 +68,7 @@ let uncommented_text = (seg: Segment.t): string => {
 };
 
 /* The old caret may point inside a piece that the replacement removes. */
-let replace_selected_lines = (z: t, text: string, ~root): t => {
+let replace_selected_content = (z: t, text: string, ~root): t => {
   let z = Zipper.destroy_selection(z) |> Caret.set(Outer);
   if (String.length(text) == 0) {
     z;
@@ -113,7 +113,7 @@ let select_line = (z: t): t => {
  * selection, and re-insert the content as code. */
 let uncomment = (z: t, ~root): option(t) => {
   let text = uncommented_text(z.selection.content);
-  Some(replace_selected_lines(z, text, ~root));
+  Some(replace_selected_content(z, text, ~root));
 };
 
 /* A blank row inside a multiline comment selects nothing; take the
@@ -264,7 +264,7 @@ let toggle_multi = (z: t, ~root): option(t) => {
       lines
       |> List.map(~f=line => "#" ++ line ++ "#")
       |> String.concat(~sep="\n");
-    let z = replace_selected_lines(z, commented, ~root);
+    let z = replace_selected_content(z, commented, ~root);
     let z = maybe_reassoc(z);
     Some(reselect_lines(z, num_newlines));
   | Comment =>
@@ -272,7 +272,7 @@ let toggle_multi = (z: t, ~root): option(t) => {
      * from each comment, re-insert with newlines between */
     let text = uncommented_text(content);
     let num_newlines = List.length(String.split(text, ~on='\n')) - 1;
-    let z = replace_selected_lines(z, text, ~root);
+    let z = replace_selected_content(z, text, ~root);
     let z = maybe_reassoc(z);
     Some(reselect_lines(z, num_newlines));
   };
