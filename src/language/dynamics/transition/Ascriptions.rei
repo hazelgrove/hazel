@@ -11,3 +11,4 @@ let consistent_by_hash: (Typ.t, Typ.t) => bool;
 /* has_type: what each value is already known to have, by type hash. */
 let forget_known_types: unit => unit;
 let known_to_have: (DHExp.t, Typ.t) => bool;
+let remember_has: (Obj.t, TypHash.t) => unit;
