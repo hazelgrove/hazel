@@ -73,9 +73,9 @@ let around =
     | [_, ...rest] => after(rest)
     | [] => None;
   {
-    first: ListUtil.hd_opt(uses_of_def(here)),
+    first: List.hd(uses_of_def(here)),
     next: Option.is_some(site) ? after(uses_of_def(def)) : None,
-    wrap: ListUtil.hd_opt(uses_of_def(def)),
+    wrap: List.hd(uses_of_def(def)),
   };
 };
 
