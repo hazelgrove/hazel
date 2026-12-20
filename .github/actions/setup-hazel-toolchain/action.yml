@@ -190,10 +190,14 @@ runs:
       if: >-
         steps.opam-local-cache.outputs.cache-hit != 'true' &&
         steps.opam-key.outputs.use-local-cache == 'true' &&
+        github.event_name == 'push' &&
         github.ref == 'refs/heads/dev'
       shell: bash
       run: |
         set -uo pipefail
+        # GitHub Actions expressions compare strings case-insensitively; enforce
+        # exact case-sensitive refs/heads/dev here so a branch like Dev cannot evict dev.
+        [ "${GITHUB_REF:-}" = "refs/heads/dev" ] || exit 0
         PREFIX="${{ steps.opam-key.outputs.prefix }}"
         DEST="/var/cache/hazel-ci/${{ steps.opam-key.outputs.key }}"
         TMP=""
