@@ -568,9 +568,9 @@ let tests = (
       `Quick,
       () => {
         let m = Util.ValueHash.Pairs.create();
-        let a = [1, 2];
-        let b = [1, 2];
-        let c = [1, 2];
+        let a = List.init(2, ~f=i => i + 1);
+        let b = List.init(2, ~f=i => i + 1);
+        let c = List.init(2, ~f=i => i + 1);
         check(
           option(bool),
           "unknown",
