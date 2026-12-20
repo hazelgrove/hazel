@@ -84,13 +84,19 @@ printf '#!/bin/sh\necho %s\nexit 1\n' "$first_allowed" > "$tmp/bin/find"
 chmod +x "$tmp/bin/find"
 expect_failure env PATH="$tmp/bin:$PATH" bash "$check" "$root"
 
-# Exported CDPATH must not pollute relative `cd` lookups (both the default
-# repo-root derivation and a relative ROOT argument).
-what="exported CDPATH (relative root and default root)"
+# Exported CDPATH must not pollute relative `cd` lookups in either script:
+# 1. check-interfaces.sh explicit relative ROOT arg (decoy dir of same name in CDPATH)
+# 2. check-interfaces.sh default repo-root lookup (relative script path)
+# 3. test-check-interfaces.sh own script-dir lookup (relative script path)
+what="exported CDPATH"
 fixture
-mkdir -p "$root/scripts"
+mkdir -p "$root/scripts" "$tmp/decoy/$(basename "$root")/src"
 cp "$check" "$root/scripts/check-interfaces.sh"
-(cd "$tmp" && env CDPATH="$tmp" bash "$check" "$(basename "$root")") > "$tmp/out" 2>&1 || { cat "$tmp/out" >&2; fail "$what (relative arg): check failed"; }
+(cd "$tmp" && env CDPATH="$tmp/decoy" bash "$check" "$(basename "$root")") > "$tmp/out" 2>&1 || { cat "$tmp/out" >&2; fail "$what (relative arg): check failed"; }
 (cd "$root" && env CDPATH="$root" bash scripts/check-interfaces.sh) > "$tmp/out" 2>&1 || { cat "$tmp/out" >&2; fail "$what (default root): check failed"; }
+if [ -z "${TEST_CHECK_INTERFACES_NESTED:-}" ]; then
+  cp "$0" "$root/scripts/test-check-interfaces.sh"
+  (cd "$root" && env TEST_CHECK_INTERFACES_NESTED=1 CDPATH="$root" bash scripts/test-check-interfaces.sh) > "$tmp/out" 2>&1 || { cat "$tmp/out" >&2; fail "$what (test script self-lookup): check failed"; }
+fi
 
 echo OK
