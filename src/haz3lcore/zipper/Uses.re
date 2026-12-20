@@ -92,7 +92,7 @@ let next = (~order, info_map, ci): option(Id.t) =>
    use; from a use, the next use of the same definition, wrapping from the
    last back to the first. */
 let cycle = (~order, info_map, ci): option(Id.t) => {
-  let {next, wrap, _} = around(~order, info_map, ci);
+  let { next, wrap, _ } = around(~order, info_map, ci);
   switch (next) {
   | Some(_) => next
   | None => wrap
