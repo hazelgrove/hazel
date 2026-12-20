@@ -16,7 +16,6 @@
    First use: Messed Up Dress Up's Scripting panel (an editor per module,
    📚 Common and one per room), through hazel-lib.js's analyzeProgram and
    runProgram. */
-open Util;
 open Language;
 
 /* Text read the way a saved editor is loaded (FastParse, then the
@@ -242,9 +241,7 @@ let module_pat = (name: string): MPat.t =>
 let stitch =
     (~preamble: Exp.t, ~modules: list((string, Exp.t)), ~tail: Exp.t): t => {
   let modules =
-    List.map(modules, ~f=((name, body)) =>
-      (name, module_pat(name), body)
-    );
+    List.map(modules, ~f=((name, body)) => (name, module_pat(name), body));
   let chain =
     List.fold_right(modules, ~init=tail, ~f=((_, pat, body), rest) =>
       Exp.fresh(ModuleExp(pat, body, rest))
@@ -261,7 +258,9 @@ let stitch =
      error, and a second module of one name hides the first */
   let (_, problems) =
     List.fold(
-      modules, ~init=([], []), ~f=((seen, problems), (name, pat: MPat.t, _)) => {
+      modules,
+      ~init=([], []),
+      ~f=((seen, problems), (name, pat: MPat.t, _)) => {
         let problem = message => [
           {
             module_: Some(name),
@@ -281,7 +280,7 @@ let stitch =
               ? problem("another module is also named " ++ name) : []
           ),
         );
-      }
+      },
     );
   {
     term: fill_tail(preamble, chain),
@@ -516,7 +515,8 @@ let zipper_of_parts =
     let filled = fill(Zipper.unselect_and_zip(~erase_buffer=true, layout));
     /* the probes each part was read with */
     let manuals =
-      List.concat_map([layout, ...List.map(bodies, ~f=snd)], ~f=(z: Zipper.t) =>
+      List.concat_map(
+        [layout, ...List.map(bodies, ~f=snd)], ~f=(z: Zipper.t) =>
         z.refractors.manuals
       );
     Some(
@@ -565,7 +565,8 @@ let of_term = (~names: option(list(string))=?, term: Exp.t): t => {
   let owners =
     List.fold(
       modules, ~init=Id.Map.empty, ~f=(owners, (name, mp: MPat.t, def)) =>
-      List.fold(IdTagged.ids(mp) @ ids_of(def), ~init=owners, ~f=(owners, id) =>
+      List.fold(
+        IdTagged.ids(mp) @ ids_of(def), ~init=owners, ~f=(owners, id) =>
         Id.Map.set(owners, ~key=id, ~data=name)
       )
     );

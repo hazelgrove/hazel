@@ -17,6 +17,7 @@
 open Js_of_ocaml;
 open Util;
 open Virtual_dom.Vdom;
+module Bonsai = Bonsai_web_proc.Bonsai;
 open Bonsai.Let_syntax;
 
 let window: Js.Unsafe.any = Js.Unsafe.inject(Dom_html.window);

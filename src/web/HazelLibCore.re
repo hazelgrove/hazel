@@ -485,13 +485,14 @@ and js_at =
   | Parens(t) => at(t, j)
   | Rec(tp, t) =>
     switch (tp.term) {
-    | Var(name) => of_js_at(~recs=[(name, ty), ...recs], t, j)
+    | Var(name) =>
+      of_js_at(~recs=[(TyVar.written(name), ty), ...recs], t, j)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_) => at(t, j)
     }
-  | Var(name) when List.mem_assoc(name, recs) =>
-    at(List.assoc(name, recs), j)
+  | Var(name) when List.mem_assoc(TyVar.written(name), recs) =>
+    at(List.assoc(TyVar.written(name), recs), j)
   | Atom(c) when kind == "number" =>
     switch (number_at(c, Js.float_of_number(Js.Unsafe.coerce(j)))) {
     | Some(e) => e
@@ -568,13 +569,14 @@ and exp_at = (~recs: list((string, Typ.t)), ty: Typ.t, e: Exp.t): Exp.t => {
   | Parens(t) => at(t, e)
   | Rec(tp, t) =>
     switch (tp.term) {
-    | Var(name) => exp_at(~recs=[(name, ty), ...recs], t, e)
+    | Var(name) =>
+      exp_at(~recs=[(TyVar.written(name), ty), ...recs], t, e)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_) => at(t, e)
     }
-  | Var(name) when List.mem_assoc(name, recs) =>
-    at(List.assoc(name, recs), e)
+  | Var(name) when List.mem_assoc(TyVar.written(name), recs) =>
+    at(List.assoc(TyVar.written(name), recs), e)
   | Atom(c) =>
     let number =
       switch (e.term) {
