@@ -7,24 +7,20 @@ open Util;
 
 /* These gapless pairs are single atomic tokens, with no child hole. */
 let fuses_empty = (left: Segment.t, text: string): bool =>
-  switch (List.rev(left)) {
-  | [p, ..._] =>
-    switch (SpaceNormalize.last_token(p)) {
-    | Some(token) =>
-      List.mem(
-        [
-          Token.empty_tuple,
-          Token.empty_list,
-          Token.empty_module,
-          Token.empty_string,
-        ],
-        token ++ text,
-        ~equal=String.equal,
-      )
-    | None => false
-    }
-  | [] => false
-  };
+  List.last(left)
+  |> Option.bind(~f=SpaceNormalize.last_token)
+  |> Option.exists(~f=token =>
+       List.mem(
+         [
+           Token.empty_tuple,
+           Token.empty_list,
+           Token.empty_module,
+           Token.empty_string,
+         ],
+         token ++ text,
+         ~equal=String.equal,
+       )
+     );
 
 /* Every obligation whose insertion zone contains the caret, in ENGINE
    order — landing-site order in the completed program, which is both
@@ -47,10 +43,9 @@ let chips_at_caret =
     /* ~seg: the caller's already-zipped engine segment (the view
        zips once per frame); the memoized completion is shared */
     let seg =
-      switch (seg) {
-      | Some(seg) => seg
-      | None => Zipper.unselect_and_zip(~erase_buffer=true, z)
-      };
+      Option.value_or_thunk(seg, ~default=() =>
+        Zipper.unselect_and_zip(~erase_buffer=true, z)
+      );
     let result = CanonicalCompletion.for_editor(seg);
     let indexed = List.mapi(~f=(i, ins) => (i, ins), result.insertions);
     /* a witness in progress (typed prefix of a delimiter): its Tab
@@ -251,16 +246,6 @@ let accepts_right_hole = (z: Zipper.t): bool =>
     };
   | _ => false
   };
-
-let obligation_at_caret = (z: Zipper.t): option(Id.t) =>
-  chip_at_caret(z)
-  |> Option.map(~f=(ins: CanonicalCompletion.insertion) =>
-       switch (ins.delimiters) {
-       | [{of_shard: Some((tid, _)), _}, ..._] => Some(tid)
-       | _ => None
-       }
-     )
-  |> Option.join;
 
 /* Padding is shared by Tab and the caret's preview. Existing whitespace
    belongs to the buffer; only missing padding belongs to the chip. The

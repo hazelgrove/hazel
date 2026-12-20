@@ -17,24 +17,12 @@ let has_same_labels: (option((label, 'a)), option((label, 'b))) => bool =
 
 let label_of = (get_label, e) => Option.map(get_label(e), ~f=fst);
 
-// returns a pair containing a list of option(label) and a list of 'a
-// if 'a is a tuplabel, extracts the label but keeps the tuplabel together
-let separate_and_keep_labels:
+// The label of each element, or None for an unlabeled one.
+let get_labels:
   'a 'b.
-  ('a => option((label, 'b)), list('a)) =>
-  (list(option(label)), list('a))
+  ('a => option((label, 'b)), list('a)) => list(option(label))
  =
-  (get_label, es) => {
-    // Cons onto the front and reverse once: appending to the end is quadratic.
-    let (ls, ns) =
-      List.fold_left(
-        ~f=
-          ((ls, ns), e) => ([label_of(get_label, e), ...ls], [e, ...ns]),
-        ~init=([], []),
-        es,
-      );
-    (List.rev(ls), List.rev(ns));
-  };
+  (get_label, es) => List.map(es, ~f=label_of(get_label));
 
 // Keeps the labels in x that exist in y. Maintains the order from x.
 let intersect = (xs: list(label), ys: list(label)) => {
@@ -90,7 +78,7 @@ let rec rearrange_base:
   list((option(label), 'b))
  =
   (~show_b=?, l1: list(option(label)), l2: list((option(label), 'b))) => {
-    let l1_labels = List.filter_map(~f=Fn.id, l1);
+    let l1_labels = List.filter_opt(l1);
     let l2_labels = List.filter_map(~f=fst, l2);
     let common_labels = intersect(l1_labels, l2_labels);
 
@@ -119,11 +107,9 @@ let rec rearrange_base:
           post: list((option(label), 'b)),
         ) =
           ListUtil.split(remaining, ((label: option(label), _)) => {
-            switch (label) {
-            | Some(label) =>
+            Option.for_all(label, ~f=label =>
               !List.mem(common_labels, label, ~equal=String.equal)
-            | None => true
-            }
+            )
           });
 
         switch (current) {
@@ -141,11 +127,9 @@ let rec rearrange_base:
         post: list((option(label), 'b)),
       ) =
         ListUtil.split(remaining, ((label: option(label), _)) => {
-          switch (label) {
-          | Some(label) =>
+          Option.for_all(label, ~f=label =>
             !List.mem(common_labels, label, ~equal=String.equal)
-          | None => true
-          }
+          )
         });
       switch (current) {
       | Some((_existing_label, b)) =>
@@ -179,9 +163,8 @@ let rearrange:
       l2;
     } else {
       // TODO: Error handling in case of bad arguments
-      let l1' = fst(separate_and_keep_labels(get_label1, l1));
-      let (l2_labels, l2_vals) = separate_and_keep_labels(get_label2, l2);
-      let l2' = List.zip_exn(l2_labels, l2_vals);
+      let l1' = get_labels(get_label1, l1);
+      let l2' = List.zip_exn(get_labels(get_label2, l2), l2);
       let l2_reordered = rearrange_base(l1', l2');
       List.map(
         ~f=
@@ -203,10 +186,7 @@ let find_label: ('a => option((label, 'a)), list('a), label) => option('a) =
     List.find(
       ~f=
         e => {
-          switch (filt(e)) {
-          | Some((s, _)) => String.equal(s, label)
-          | None => false
-          }
+          Option.exists(filt(e), ~f=((s, _)) => String.equal(s, label))
         },
       es,
     );

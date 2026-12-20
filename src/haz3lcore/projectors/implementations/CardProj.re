@@ -69,7 +69,7 @@ module SyntaxTerm = {
     switch (
       info.syntax
       |> info.utility.seg_to_term
-      |> OptUtil.and_then(CardSyntax.any_to_state)
+      |> Option.bind(~f=CardSyntax.any_to_state)
     ) {
     | None => 0
     | Some((_, Card(_)))
@@ -145,7 +145,7 @@ module Singleton = {
             }
           ),
         ),
-        Attr.on_mousedown(on_mousedown),
+        Attr.on_mousedown_js_of_ocaml(on_mousedown),
       ],
       [
         switch (mode) {
@@ -198,7 +198,7 @@ module CardInHand = {
             }
           ),
         ),
-        Attr.on_mousedown(on_mousedown),
+        Attr.on_mousedown_js_of_ocaml(on_mousedown),
       ],
       [
         switch (mode) {

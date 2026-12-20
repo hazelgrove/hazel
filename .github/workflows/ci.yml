@@ -96,7 +96,8 @@ jobs:
 
   # Check names (for the dev ruleset's required checks) are reported as
   # "checks / Static checks", "checks / Fast checks" and "checks / Full tests".
-  # `Full tests` runs only in `merge_group` and on `dev` so feature branches
+  # `Full tests` runs automatically only in `merge_group` and on `dev` (and on
+  # demand via pre-land-full-tests.yml) so feature branches
   # do not saturate the repository's concurrent runner limit.
   checks:
     needs: classify

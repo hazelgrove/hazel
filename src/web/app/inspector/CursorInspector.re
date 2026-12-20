@@ -1,7 +1,6 @@
 open Virtual_dom.Vdom;
 open Node;
 open Util.WebUtil;
-open Util;
 open Language;
 open Poly;
 
@@ -19,20 +18,15 @@ let div_ok_or_neutral = (ok: Message.ok_common) =>
   | Syn(_)
   | Ana(Consistent(_) | InternallyInconsistent(_)) => div_ok
   };
-let code_box_container = x =>
-  div(~attrs=[clss(["code-box-container"])], [x]);
+let code_box_container = x => div_c("code-box-container", [x]);
 /* When true, prefixes type displays with ":" (e.g. ": Int").
    Appropriate in the cursor inspector but not in the error sidebar. */
 let colon_prefix = show_type_colon => show_type_colon ? [text(":")] : [];
 
-let code = (code: string): Node.t =>
-  div(~attrs=[clss(["code"])], [text(code)]);
+let code = (code: string): Node.t => div_c("code", [text(code)]);
 
 let label_view = (label: string): Node.t =>
-  div(
-    ~attrs=[clss(["code"])],
-    [text(Haz3lcore.Token.quote_label_when_necessary(label))],
-  );
+  div_c("code", [text(Haz3lcore.Token.quote_label_when_necessary(label))]);
 
 let cls_view = (ci: Info.t): Node.t => {
   let cls = ci |> Info.cls_of;
@@ -48,13 +42,15 @@ let cls_view = (ci: Info.t): Node.t => {
       }
     };
 
-  div(~attrs=[clss(["syntax-class"])], [text(cls_text)]);
+  div_c("syntax-class", [text(cls_text)]);
 };
 
 let ctx_toggle = (~globals: Globals.t): Node.t =>
   div(
     ~attrs=[
-      Attr.on_click(_ => globals.inject_global(Set(ContextInspector))),
+      Attr.on_click_js_of_ocaml(_ =>
+        globals.inject_global(Set(ContextInspector))
+      ),
       clss(
         ["gamma"] @ (globals.settings.context_inspector ? ["visible"] : []),
       ),
@@ -92,8 +88,8 @@ let term_view = (~globals: Globals.t, ~force_error=false, ci) => {
     ],
     [
       ctx_toggle(~globals),
-      div(~attrs=[clss(["term-tag"])], [text(sort_text)]),
-      div(~attrs=[clss(["divider"])], [text("/")]),
+      div_c("term-tag", [text(sort_text)]),
+      div_c("divider", [text("/")]),
       cls_view(ci),
     ],
   );
@@ -215,9 +211,9 @@ let core_mark_err_view =
         | [a] => [text("after automatically added label "), code(a)]
         | _ => [
             text("after automatically added labels "),
-            ...ListUtil.join(
-                 text(","),
+            ...List.intersperse(
                  List.map(~f=code, introduced_labels),
+                 ~sep=text(","),
                ),
           ]
         }
@@ -232,6 +228,10 @@ let core_mark_err_view =
       }
     | BadLabel(label) => [text("Malformed Label: "), view_any(label)]
     | FreeConstructor(name) => [code(name), text("not found")]
+    | CtrPatMissingArg(name) => [
+        code(name),
+        text("needs an argument in a pattern"),
+      ]
 
     | InvalidLabel(name, expected_labels) =>
       switch (expected_labels) {
@@ -300,14 +300,14 @@ let core_mark_err_view =
     | CompareFun(ty) => [text("values cannot be compared:"), view_type(ty)]
     | ExpectationMismatch({ana, syn}) => expectation_view(~ana, ~syn)
     | NoMeet(PolyEq, tys)
-    | NoMeet(_, tys) when ana.term == Unknown(SynSwitch) => [
+    | NoMeet(_, tys) when Typ.is_syn_switch(ana) => [
         text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
-        ...ListUtil.join(
-             text(","),
+        ...List.intersperse(
              {
                let tys = Typ.of_source(tys);
                List.map(~f=ty => view_type(~together=tys, ty), tys);
              },
+             ~sep=text(","),
            ),
       ]
     | NoMeet(wrap, _) =>
@@ -458,9 +458,9 @@ let common_ok_view =
           | [a] => [text("by automatically adding label "), label_view(a)]
           | _ => [
               text("by automatically adding labels "),
-              ...ListUtil.join(
-                   text(","),
+              ...List.intersperse(
                    List.map(~f=label_view, introduced_labels),
+                   ~sep=text(","),
                  ),
             ]
           }
@@ -494,9 +494,9 @@ let common_ok_view =
         | [a] => [text("by automatically adding label "), label_view(a)]
         | _ => [
             text("by automatically adding labels "),
-            ...ListUtil.join(
-                 text(","),
+            ...List.intersperse(
                  List.map(~f=label_view, introduced_labels),
+                 ~sep=text(","),
                ),
           ]
         }
@@ -517,9 +517,9 @@ let common_ok_view =
     | (_, Ana(InternallyInconsistent({ana, nomeet: tys}))) =>
       [
         text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
-        ...ListUtil.join(
-             text(","),
+        ...List.intersperse(
              List.map(~f=ty => view_type(~together=tys, ty), tys),
+             ~sep=text(","),
            ),
       ]
       @ [text("but consistent with expected"), view_type(ana)]
@@ -539,7 +539,7 @@ let underdetermined_typ_view =
   switch (underdetermined) {
   | ProdExtensionUnderdetermined(tys) => [
       text("Cannot determine type of product extension with argument types:"),
-      ...ListUtil.join(text(","), List.map(~f=view_type, tys)),
+      ...List.intersperse(List.map(~f=view_type, tys), ~sep=text(",")),
     ]
   | ProdProjectionMissingLabel(label, labels) => [
       text("Cannot project label "),
@@ -569,9 +569,9 @@ let underdetermined_typ_view =
 
     [text("Cannot determine projected type because ")]
     @ (
-      ListUtil.join(
-        [text(" and ")],
+      List.intersperse(
         [product_error, label_error] |> List.filter(~f=x => x != []),
+        ~sep=[text(" and ")],
       )
       |> List.concat
     );
@@ -715,14 +715,51 @@ let exp_mark_err_view =
   | InexhaustiveMatch(_, inner_marks, example) =>
     let cls_str = Cls.show(cls);
     let additional =
-      switch (
-        Mark.highest(inner_marks),
-        Statics.ana_skip_explicit_nonlabel(ana).term,
-      ) {
-      | (Some(NoMeet(PolyEq, tys)), _) => Some(Typ.of_source(tys))
-      | (Some(NoMeet(_, tys)), Unknown(SynSwitch)) =>
-        Some(Typ.of_source(tys))
-      | _ => None
+      switch (Mark.highest(inner_marks)) {
+      | Some(NoMeet(PolyEq, tys)) => Some(Typ.of_source(tys))
+      | Some(NoMeet(Id | List, tys)) =>
+        Typ.is_syn_switch(Statics.ana_skip_explicit_nonlabel(ana))
+          ? Some(Typ.of_source(tys)) : None
+      | Some(
+          BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
+          InvalidUseMode(_) |
+          BadTrivAp(_) |
+          DotOperatorRequiresTuple |
+          TupleExtensionRequiresTuples |
+          LabelNotFound(_) |
+          BadOperator(_) |
+          BadLivelitModel(_) |
+          BadTheorem(_) |
+          IsLivelitName(_) |
+          ExpectationMismatch(_) |
+          BadToken(_) |
+          BadLabel(_) |
+          InvalidLabel(_) |
+          UnexpectedLabelSort(_) |
+          ExplicitNonlabel |
+          TPatShadowsType(_) |
+          TPatNotAVar(_) |
+          TypFreeTypeVariable(_) |
+          TypDuplicateConstructor(_) |
+          TypDuplicateLabels(_) |
+          TypWantTypeFoundAp |
+          TypWantLabel |
+          TypWantProduct(_) |
+          TypWantConstructorFoundType(_) |
+          TypWantConstructorFoundAp |
+          TypParseFailure |
+          TupleLabelError(_) |
+          IsDeferral(_) |
+          FreeConstructor(_) |
+          CtrPatMissingArg(_) |
+          CompareFun(_) |
+          Redundant |
+          ExpectedConstructor |
+          IsMulti |
+          DuplicateLabel(_) |
+          DuplicateVar(_),
+        )
+      | None => None
       };
     switch (additional) {
     | None =>
@@ -737,9 +774,9 @@ let exp_mark_err_view =
       div_err([
         div_err([
           text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
-          ...ListUtil.join(
-               text(","),
+          ...List.intersperse(
                List.map(~f=ty => view_type(~together=tys, ty), tys),
+               ~sep=text(","),
              ),
         ])
         |> code_box_container,
@@ -857,7 +894,8 @@ let exp_mark_err_view =
   | TPatNotAVar(_) =>
     div_err([text("(internal) typ/tpat mark on expression")])
   | Redundant
-  | ExpectedConstructor =>
+  | ExpectedConstructor
+  | CtrPatMissingArg(_) =>
     div_err([text("(internal) pattern-only mark on expression")])
   | FreeConstructor(_)
   | BadToken(_)
@@ -1235,17 +1273,15 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
     bar_view([
       div(
         ~attrs=[Attr.id("cursor-inspector"), clss(["no-info"])],
-        [div(~attrs=[clss(["icon"])], [Icons.magnify]), text(err)],
+        [div_c("icon", [Icons.magnify]), text(err)],
       ),
     ]);
   /* Look up projector error for the indicated piece */
   let projector_err =
     switch (cursor.indicated_piece, cursor.editor) {
     | (Some(Projector({id, kind, _})), Some(editor)) =>
-      switch (Id.Map.find(editor.syntax.projector_errors, id)) {
-      | Some(err) => Some((kind, err))
-      | None => None
-      }
+      Id.Map.find(editor.syntax.projector_errors, id)
+      |> Option.map(~f=err => (kind, err))
     | _ => None
     };
   switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
