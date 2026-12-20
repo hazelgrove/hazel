@@ -11,10 +11,7 @@ let settings = {
 };
 
 let type_all = (s: string): list(Action.t) =>
-  s
-  |> String.to_seq
-  |> List.of_seq
-  |> List.map(c => Action.Insert(String.make(1, c)));
+  s |> String.to_list |> List.map(~f=c => Action.Insert(String.make(1, c)));
 
 let text_of = (z: Zipper.t): string =>
   Printer.of_segment(~holes="?", ~refractors=[], Zipper.unselect_and_zip(z));
@@ -131,6 +128,24 @@ let paste_tests = [
         string,
         "children re-indented on completion-by-paste",
         "(\n  1\n  + 2)",
+        got,
+      );
+    },
+  ),
+  test_case(
+    "a copied fragment's absolute indentation is re-derived on paste",
+    `Quick,
+    () => {
+      /* copied from deep inside a let: later lines carry that depth */
+      let got =
+        run(
+          Test_Editing.mk("let a = ¦ in a")
+          @ [Action.Paste("let b =\n      1\n    in b")],
+        );
+      check(
+        string,
+        "pasted at the target's depth",
+        "let a = let b =\n  1\nin b in a",
         got,
       );
     },

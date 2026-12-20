@@ -1,4 +1,5 @@
 open Util;
+open Poly;
 
 type t = ZipperBase.t;
 
@@ -11,11 +12,12 @@ type t = ZipperBase.t;
    stale history. */
 
 module ShardKey = {
+  [@deriving sexp_of]
   type t = (Id.t, list(int));
-  let compare = compare;
+  let compare = Poly.compare;
 };
 
-module ShardKeySet = Set.Make(ShardKey);
+module ShardKeySet = Set.Make_plain(ShardKey);
 
 type request = {
   left: list(Token.t),
@@ -37,7 +39,7 @@ let token_of_shard = (shard: Tile.t): option(Token.t) =>
   };
 
 let tokens_of_shards = (shards: list(Tile.t)): list(Token.t) =>
-  List.filter_map(token_of_shard, shards);
+  List.filter_map(~f=token_of_shard, shards);
 
 let rec local_missing_tokens_segment =
         (~side: Direction.t, seg: Segment.t): list(Token.t) =>
@@ -48,35 +50,36 @@ let rec local_missing_tokens_segment =
     }
   )
   |> List.concat_map(
-       fun
-       | Piece.Tile(tile) => {
-           let self =
-             if (!Tile.is_complete(tile) && Tile.is_multidelimiter(tile)) {
+       ~f=
+         fun
+         | Piece.Tile(tile) => {
+             let self =
+               if (!Tile.is_complete(tile) && Tile.is_multidelimiter(tile)) {
+                 (
+                   switch (side) {
+                   | Left => Tile.right_missing_shards(tile)
+                   | Right => Tile.left_missing_shards(tile)
+                   }
+                 )
+                 |> tokens_of_shards;
+               } else {
+                 [];
+               };
+             let children =
                (
                  switch (side) {
-                 | Left => Tile.right_missing_shards(tile)
-                 | Right => Tile.left_missing_shards(tile)
+                 | Left => List.rev(tile.children)
+                 | Right => tile.children
                  }
                )
-               |> tokens_of_shards;
-             } else {
-               [];
-             };
-           let children =
-             (
-               switch (side) {
-               | Left => List.rev(tile.children)
-               | Right => tile.children
-               }
-             )
-             |> List.concat_map(local_missing_tokens_segment(~side));
-           self @ children;
-         }
-       | _ => [],
+               |> List.concat_map(~f=local_missing_tokens_segment(~side));
+             self @ children;
+           }
+         | _ => [],
      );
 
 let request_of_relatives =
-    ({siblings: (pre, suf), ancestors}: Relatives.t): option(request) => {
+    ({ siblings: (pre, suf), ancestors }: Relatives.t): option(request) => {
   let left =
     local_missing_tokens_segment(~side=Left, pre)
     @ tokens_of_shards(Ancestors.local_missing_shards(ancestors));
@@ -114,12 +117,12 @@ let consume_tokens_in_order =
 };
 
 let rec tokens_of_segment = (seg: Segment.t): list(Token.t) =>
-  List.concat_map(tokens_of_piece, seg)
+  List.concat_map(~f=tokens_of_piece, seg)
 
 and tokens_of_piece = (piece: Piece.t): list(Token.t) =>
   switch (piece) {
   | Piece.Tile(tile)
-      when List.length(tile.shards) == 1 && tile.children == [] =>
+      when List.length(tile.shards) == 1 && List.is_empty(tile.children) =>
     tokens_of_shards([tile])
   | Piece.Tile(tile) => tokens_of_segment(Tile.disassemble(tile))
   | _ => []
@@ -161,52 +164,56 @@ let rec any_generation_consumes_request =
 
 let shard_pieces = (tile: Tile.t): list(Piece.t) =>
   List.map(
-    shard =>
-      Piece.Tile({
-        ...tile,
-        shards: [shard],
-        children: [],
-      }),
+    ~f=
+      shard =>
+        Piece.Tile({
+          ...tile,
+          shards: [shard],
+          children: [],
+        }),
     tile.shards,
   );
 
 let rec has_incomplete_multi_deep = (seg: Segment.t): bool =>
   List.exists(
-    fun
-    | Piece.Tile(tile) =>
-      !Tile.is_complete(tile)
-      && Tile.is_multidelimiter(tile)
-      || List.exists(has_incomplete_multi_deep, tile.children)
-    | _ => false,
+    ~f=
+      fun
+      | Piece.Tile(tile) =>
+        !Tile.is_complete(tile)
+        && Tile.is_multidelimiter(tile)
+        || List.exists(~f=has_incomplete_multi_deep, tile.children)
+      | _ => false,
     seg,
   );
 
 let rec flatten_tiles_with_incomplete = (seg: Segment.t): Segment.t =>
   List.concat_map(
-    fun
-    | Piece.Tile(tile)
-        when
-          Tile.is_complete(tile)
-          && Tile.is_multidelimiter(tile)
-          && List.exists(has_incomplete_multi_deep, tile.children) =>
-      Aba.mk(
-        shard_pieces(tile),
-        List.map(flatten_tiles_with_incomplete, tile.children),
-      )
-      |> Aba.join(piece => [piece], Fun.id)
-      |> List.flatten
-    | Piece.Tile(tile) => [
-        Piece.Tile({
-          ...tile,
-          children: List.map(flatten_tiles_with_incomplete, tile.children),
-        }),
-      ]
-    | piece => [piece],
+    ~f=
+      fun
+      | Piece.Tile(tile)
+          when
+            Tile.is_complete(tile)
+            && Tile.is_multidelimiter(tile)
+            && List.exists(~f=has_incomplete_multi_deep, tile.children) =>
+        Aba.mk(
+          shard_pieces(tile),
+          List.map(~f=flatten_tiles_with_incomplete, tile.children),
+        )
+        |> Aba.join(piece => [piece], Fn.id)
+        |> List.concat
+      | Piece.Tile(tile) => [
+          Piece.Tile({
+            ...tile,
+            children:
+              List.map(~f=flatten_tiles_with_incomplete, tile.children),
+          }),
+        ]
+      | piece => [piece],
     seg,
   );
 
 let crack_siblings = ((pre, suf): Siblings.t): Siblings.t =>
-  TupleUtil.map2(flatten_tiles_with_incomplete, (pre, suf));
+  Tuple2.map((pre, suf), ~f=flatten_tiles_with_incomplete);
 
 /* Repair-scope crack: also explode incomplete multi-delimiter tiles
    into shard singletons (children interleaved) — rescan only matches
@@ -215,25 +222,26 @@ let crack_siblings = ((pre, suf): Siblings.t): Siblings.t =>
    mid-entry state pay a rescan. */
 let rec explode_incomplete = (seg: Segment.t): Segment.t =>
   List.concat_map(
-    fun
-    | Piece.Tile(tile)
-        when
-          !Tile.is_complete(tile)
-          && Tile.is_multidelimiter(tile)
-          && List.length(tile.shards) > 1 =>
-      Aba.mk(
-        shard_pieces(tile),
-        List.map(explode_incomplete, tile.children),
-      )
-      |> Aba.join(piece => [piece], Fun.id)
-      |> List.flatten
-    | Piece.Tile(tile) => [
-        Piece.Tile({
-          ...tile,
-          children: List.map(explode_incomplete, tile.children),
-        }),
-      ]
-    | piece => [piece],
+    ~f=
+      fun
+      | Piece.Tile(tile)
+          when
+            !Tile.is_complete(tile)
+            && Tile.is_multidelimiter(tile)
+            && List.length(tile.shards) > 1 =>
+        Aba.mk(
+          shard_pieces(tile),
+          List.map(~f=explode_incomplete, tile.children),
+        )
+        |> Aba.join(piece => [piece], Fn.id)
+        |> List.concat
+      | Piece.Tile(tile) => [
+          Piece.Tile({
+            ...tile,
+            children: List.map(~f=explode_incomplete, tile.children),
+          }),
+        ]
+      | piece => [piece],
     seg,
   );
 
@@ -250,24 +258,29 @@ let freshen_ancestor_shards =
     )
     : (Segment.t, Id.Map.t((Id.t, list(int)))) =>
   List.fold_right(
-    (piece, (acc_seg, acc_map)) =>
-      switch (piece) {
-      | Piece.Tile(tile) when tile.id == ancestor_id =>
-        let fresh_id = Id.mk();
-        (
-          [
-            Piece.Tile({
-              ...tile,
-              id: fresh_id,
-            }),
-            ...acc_seg,
-          ],
-          Id.Map.add(fresh_id, (ancestor_id, tile.shards), acc_map),
-        );
-      | _ => ([piece, ...acc_seg], acc_map)
-      },
+    ~f=
+      (piece, (acc_seg, acc_map)) =>
+        switch (piece) {
+        | Piece.Tile(tile) when tile.id == ancestor_id =>
+          let fresh_id = Id.mk();
+          (
+            [
+              Piece.Tile({
+                ...tile,
+                id: fresh_id,
+              }),
+              ...acc_seg,
+            ],
+            Id.Map.set(
+              acc_map,
+              ~key=fresh_id,
+              ~data=(ancestor_id, tile.shards),
+            ),
+          );
+        | _ => ([piece, ...acc_seg], acc_map)
+        },
+    ~init=([], fresh_map),
     seg,
-    ([], fresh_map),
   );
 
 /* Flatten one ancestor generation into the sibling scope, freshening the
@@ -334,30 +347,34 @@ let repair_fresh_ids =
   } else {
     let stolen_originals =
       List.fold_left(
-        (acc, piece) =>
-          switch (piece) {
-          | Piece.Tile(tile) => ShardKeySet.add((tile.id, tile.shards), acc)
-          | _ => acc
-          },
-        ShardKeySet.empty,
+        ~f=
+          (acc, piece) =>
+            switch (piece) {
+            | Piece.Tile(tile) => Set.add(acc, (tile.id, tile.shards))
+            | Grout(_)
+            | Secondary(_)
+            | Projector(_) => acc
+            },
+        ~init=ShardKeySet.empty,
         fst(siblings) @ snd(siblings),
       );
     let repair =
       List.map(
-        fun
-        | Piece.Tile(tile) =>
-          switch (Id.Map.find_opt(tile.id, fresh_map)) {
-          | Some((original_id, shards))
-              when !ShardKeySet.mem((original_id, shards), stolen_originals) =>
-            Piece.Tile({
-              ...tile,
-              id: original_id,
-            })
-          | _ => Piece.Tile(tile)
-          }
-        | piece => piece,
+        ~f=
+          fun
+          | Piece.Tile(tile) =>
+            switch (Id.Map.find(fresh_map, tile.id)) {
+            | Some((original_id, shards))
+                when !Set.mem(stolen_originals, (original_id, shards)) =>
+              Piece.Tile({
+                ...tile,
+                id: original_id,
+              })
+            | _ => Piece.Tile(tile)
+            }
+          | (Piece.Grout(_) | Secondary(_) | Projector(_)) as piece => piece,
       );
-    TupleUtil.map2(repair, siblings);
+    Tuple2.map(siblings, ~f=repair);
   };
 
 /* The standard candidate-construction step over a flattened sibling scope:
@@ -369,7 +386,7 @@ let crack_rescan_repair =
     : Siblings.t => {
   let cracked = crack_siblings(siblings);
   let cracked =
-    explode ? TupleUtil.map2(explode_incomplete, cracked) : cracked;
+    explode ? Tuple2.map(cracked, ~f=explode_incomplete) : cracked;
   cracked |> Siblings.rescan |> repair_fresh_ids(fresh_map);
 };
 
@@ -380,28 +397,31 @@ let crack_rescan_repair =
    base scope and a candidate are scored from this single pass. */
 let rec collect_multitiles = (seg: Segment.t): (list(Id.t), int) =>
   List.fold_left(
-    ((complete_ids, incomplete), piece) =>
-      switch (piece) {
-      | Piece.Tile(tile) =>
-        let (complete_ids, incomplete) =
-          List.fold_left(
-            ((complete_ids, incomplete), child) => {
-              let (child_ids, child_incomplete) = collect_multitiles(child);
-              (child_ids @ complete_ids, child_incomplete + incomplete);
-            },
-            (complete_ids, incomplete),
-            tile.children,
-          );
-        if (!Tile.is_multidelimiter(tile)) {
-          (complete_ids, incomplete);
-        } else if (Tile.is_complete(tile)) {
-          ([tile.id, ...complete_ids], incomplete);
-        } else {
-          (complete_ids, incomplete + 1);
-        };
-      | _ => (complete_ids, incomplete)
-      },
-    ([], 0),
+    ~f=
+      ((complete_ids, incomplete), piece) =>
+        switch (piece) {
+        | Piece.Tile(tile) =>
+          let (complete_ids, incomplete) =
+            List.fold_left(
+              ~f=
+                ((complete_ids, incomplete), child) => {
+                  let (child_ids, child_incomplete) =
+                    collect_multitiles(child);
+                  (child_ids @ complete_ids, child_incomplete + incomplete);
+                },
+              ~init=(complete_ids, incomplete),
+              tile.children,
+            );
+          if (!Tile.is_multidelimiter(tile)) {
+            (complete_ids, incomplete);
+          } else if (Tile.is_complete(tile)) {
+            ([tile.id, ...complete_ids], incomplete);
+          } else {
+            (complete_ids, incomplete + 1);
+          };
+        | _ => (complete_ids, incomplete)
+        },
+    ~init=([], 0),
     seg,
   );
 
@@ -413,7 +433,7 @@ let stats_of = (~anchors: Id.Map.t(unit), seg: Segment.t): repair_stats => {
     complete_multitiles: List.length(complete_ids),
     incomplete_multitiles,
     preserved_anchors:
-      List.length(List.filter(id => Id.Map.mem(id, anchors), complete_ids)),
+      List.count(complete_ids, ~f=id => Id.Map.mem(anchors, id)),
   };
 };
 
@@ -438,8 +458,8 @@ let accept_candidate =
      trivially preserved in the base itself. */
   let anchors =
     List.fold_left(
-      (m, id) => Id.Map.add(id, (), m),
-      Id.Map.empty,
+      ~f=(m, id) => Id.Map.set(m, ~key=id, ~data=()),
+      ~init=Id.Map.empty,
       base_complete_ids,
     );
   let base_stats = {
@@ -492,13 +512,14 @@ let siblings_have_incomplete = ((pre, suf): Siblings.t): bool =>
    spine-flattening path. */
 let rec has_orphaned_trailing_shard = (seg: Segment.t): bool =>
   List.exists(
-    fun
-    | Piece.Tile(tile) =>
-      !Tile.is_complete(tile)
-      && Tile.is_multidelimiter(tile)
-      && Tile.left_missing_shards(tile) != []
-      || List.exists(has_orphaned_trailing_shard, tile.children)
-    | _ => false,
+    ~f=
+      fun
+      | Piece.Tile(tile) =>
+        !Tile.is_complete(tile)
+        && Tile.is_multidelimiter(tile)
+        && !List.is_empty(Tile.left_missing_shards(tile))
+        || List.exists(~f=has_orphaned_trailing_shard, tile.children)
+      | _ => false,
     seg,
   );
 
@@ -557,7 +578,8 @@ let go_request = (z: t): t =>
          retry. This handles cascading reassociation where completing
          one layer reveals that an outer ancestor also needs work. */
       let (siblings, affected_ancestors, outer_ancestors) =
-        if (siblings_have_incomplete(siblings) && outer_ancestors != []) {
+        if (siblings_have_incomplete(siblings)
+            && !List.is_empty(outer_ancestors)) {
           let (siblings, more_affected, outer, more_fresh) =
             flatten_to_depth(
               ~fresh_map,
@@ -638,7 +660,7 @@ let flatten_and_repair = (z: t): t => {
           ~outer_ancestors,
           z,
         );
-      result !== z ? result : ascend(depth + 1);
+      !phys_equal(result, z) ? result : ascend(depth + 1);
     };
   /* depth 0 = the sibling scope: the orphan's match can be a sibling
      (top level has no ancestors to flatten) */
@@ -661,7 +683,7 @@ let flatten_and_repair = (z: t): t => {
    rejects any flatten that would not strictly improve completeness. */
 let go_with = (~thorough: bool, z: t): t => {
   let repaired = go_request(z);
-  if (repaired !== z) {
+  if (!phys_equal(repaired, z)) {
     repaired;
   } else {
     let needs_repair =

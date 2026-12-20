@@ -32,70 +32,111 @@ let default_settings = {
   statics: true,
 };
 
-let perform =
-    (~settings=default_settings, zip: Zipper.t, actions: list(Action.t))
-    : Zipper.t => {
-  let perform = (a: Action.t, z: Zipper.t) => {
-    let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-    let statics =
-      CachedStatics.init_from_term(~settings, ~is_dynamic_term=true, term);
-    Perform.go(
-      ~settings,
-      ~statics,
-      ~syntax=CachedSyntax.init(z),
-      a,
-      {
-        zipper: z,
-        col_target: None,
-      },
-    );
-  };
-  List.fold_left(
-    (z: Zipper.t, a: Action.t) =>
-      switch (perform(a, z, ~root=Exp)) {
-      | Ok(z) =>
-        /* Term construction must be total on every reachable editor state
-         * (statics/display consume it after every action). Checking here
-         * (rather than only on the pre-state of the NEXT action) means the
-         * final state of every test is covered too. */
-        switch (MakeTerm.from_zip_for_sem(z, ~root=Exp)) {
-        | _ => z
-        | exception e =>
-          print_endline("Zipper: " ++ Zipper.show(z));
-          Alcotest.fail(
-            "Malformed state after action "
-            ++ Action.show(a)
-            ++ ": "
-            ++ Printexc.to_string(e),
-          );
-        }
-      | Error(err) =>
-        print_endline("Zipper: " ++ Zipper.show(z));
-        Alcotest.fail("Failed on action: " ++ Action.Failure.show(err));
-      },
-    zip,
-    actions,
-  );
+/* An action reads its pre-state's statics. The semantic term, and so its
+ * statics, depend only on the caret-free source, so a state with the same
+ * source as the last one derived (after a move or a selection) reuses its
+ * statics, as the editor does. The last state outlives a perform call
+ * because tests often chain states one action per call. */
+type derived = {
+  source: Segment.t,
+  statics: Lazy.t(CachedStatics.t),
 };
 
+let last_derived: ref(option((Language.CoreSettings.t, Zipper.t, derived))) =
+  ref(None);
+
+let derive = (~settings: Language.CoreSettings.t, z: Zipper.t): derived => {
+  let source = lazy(MakeTerm.semantic_source(z));
+  let derived =
+    switch (last_derived^) {
+    | Some((s, last_z, last))
+        when
+          Poly.equal(s, settings)
+          && (
+            phys_equal(last_z, z)
+            || Segment.equal(last.source, Lazy.force(source))
+          ) => last
+    | _ =>
+      let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+      {
+        source: Lazy.force(source),
+        statics:
+          lazy(
+            CachedStatics.init_from_term(
+              ~settings,
+              ~is_dynamic_term=true,
+              term,
+            )
+          ),
+      };
+    };
+  last_derived := Some((settings, z, derived));
+  derived;
+};
+
+let perform_one = (~settings=default_settings, a: Action.t, z: Zipper.t) =>
+  Perform.go(
+    ~settings,
+    ~statics=Lazy.force(derive(~settings, z).statics),
+    ~syntax=CachedSyntax.init(z),
+    a,
+    {
+      zipper: z,
+      col_target: None,
+    },
+    ~root=Exp,
+  );
+
+let perform =
+    (~settings=default_settings, zip: Zipper.t, actions: list(Action.t))
+    : Zipper.t =>
+  List.fold_left(
+    ~f=
+      (z: Zipper.t, a: Action.t) =>
+        switch (perform_one(~settings, a, z)) {
+        | Ok(z) =>
+          /* Term construction must be total on every reachable editor state
+           * (statics/display consume it after every action). Checking here
+           * (rather than only on the pre-state of the NEXT action) means the
+           * final state of every test is covered too. derive builds the term
+           * unless the source is unchanged from the last state derived. */
+          switch (derive(~settings, z)) {
+          | _ => z
+          | exception e =>
+            print_endline("Zipper: " ++ Zipper.show(z));
+            Alcotest.fail(
+              "Malformed state after action "
+              ++ Action.show(a)
+              ++ ": "
+              ++ Exn.to_string(e),
+            );
+          }
+        | Error(err) =>
+          print_endline("Zipper: " ++ Zipper.show(z));
+          Alcotest.fail("Failed on action: " ++ Action.Failure.show(err));
+        },
+    ~init=zip,
+    actions,
+  );
+
 let string_to_ltr_actions = (s: string): list(Action.t) =>
-  s |> Token.to_list |> List.map(c => Action.Insert(c));
+  s |> Token.to_list |> List.map(~f=c => Action.Insert(c));
 
 let mv_l = (n: int): list(Action.t) =>
-  List.init(n, _ => Action.Move(Local(Left, ByChar)));
+  List.init(n, ~f=_ => Action.Move(Local(Left, ByChar)));
 
 let mv_r = (n: int): list(Action.t) =>
-  List.init(n, _ => Action.Move(Local(Right, ByChar)));
+  List.init(n, ~f=_ => Action.Move(Local(Right, ByChar)));
 
 let mv_l_token = (n: int): list(Action.t) =>
-  List.init(n, _ => Action.Move(Local(Left, ByToken)));
+  List.init(n, ~f=_ => Action.Move(Local(Left, ByToken)));
 
 let mv_r_token = (n: int): list(Action.t) =>
-  List.init(n, _ => Action.Move(Local(Right, ByToken)));
+  List.init(n, ~f=_ => Action.Move(Local(Right, ByToken)));
 
 /* ByChar movement for use in mk — moves through Inner positions */
 let mv_l_char = (n: int): list(Action.t) =>
-  List.init(n, _ => Action.Move(Local(Left, ByChar)));
+  List.init(n, ~f=_ => Action.Move(Local(Left, ByChar)));
 
 /* Compact constructors for Point-based actions. Tests routinely
  * span 10+ lines on the nested `Action.Select(Resize(Point({row,
@@ -129,28 +170,23 @@ let move_point = (~row: int=0, ~col: int, ()): Action.t =>
     ),
   );
 
+/* Split on the one caret: the text, and how many chars follow the caret */
+let split_one_caret = (init: string): (string, int) =>
+  switch (StringUtil.plain_split(init, caret_char)) {
+  | [before, after] => (before ++ after, List.length(Token.to_list(after)))
+  | _ => Alcotest.fail("Expected exactly one caret in: " ++ init)
+  };
+
 let mk = (init: string): list(Action.t) => {
   /* Builds actions from a string with ¦ for caret position.
    * Does not support § — use mk_zipper for selections. */
-  let chars = Token.to_list(init);
-  if (List.exists(c => c == selection_char, chars)) {
+  if (List.exists(
+        ~f=c => String.equal(c, selection_char),
+        Token.to_list(init),
+      )) {
     Alcotest.fail("mk() does not support §. Use mk_zipper(): " ++ init);
   };
-  let rec split =
-          (before: list(string), rest: list(string))
-          : (list(string), list(string)) =>
-    switch (rest) {
-    | [] => Alcotest.fail("Failed to find caret in: " ++ init)
-    | [hd, ...tl] =>
-      if (hd == caret_char) {
-        (List.rev(before), tl);
-      } else {
-        split([hd, ...before], tl);
-      }
-    };
-  let (before, after) = split([], chars);
-  let clean = Token.of_list(before @ after);
-  let chars_after_caret = List.length(after);
+  let (clean, chars_after_caret) = split_one_caret(init);
   string_to_ltr_actions(clean) @ mv_l_char(chars_after_caret);
 };
 
@@ -161,12 +197,14 @@ let mk = (init: string): list(Action.t) => {
  * 1. Create two single-caret versions of the input string
  *    - version_a: caret at the § position (anchor)
  *    - version_b: caret at the ¦ position (focus)
- * 2. Build zippers from both via mk + perform
+ * 2. Build zippers for both: type their shared text once, then move
+ *    the caret left to each version's caret
  * 3. Get Point.t coordinates from each via Measured
  * 4. Apply Select(PointToPoint) to create the selection */
 let mk_zipper = (~settings=default_settings, init: string): Zipper.t => {
   let chars = Token.to_list(init);
-  let has_anchor = List.exists(c => c == selection_char, chars);
+  let has_anchor =
+    List.exists(~f=c => String.equal(c, selection_char), chars);
   if (!has_anchor) {
     /* No selection — just use mk */
     mk(init) |> perform(~settings, Zipper.init());
@@ -174,23 +212,29 @@ let mk_zipper = (~settings=default_settings, init: string): Zipper.t => {
     /* version_a: replace § with ¦, remove original ¦ */
     let version_a =
       chars
-      |> List.map(c =>
-           if (c == selection_char) {
+      |> List.map(~f=c =>
+           if (String.equal(c, selection_char)) {
              caret_char;
-           } else if (c == caret_char) {
+           } else if (String.equal(c, caret_char)) {
              "";
            } else {
              c;
            }
          )
-      |> List.filter(c => c != "")
+      |> List.filter(~f=c => !String.equal(c, ""))
       |> Token.of_list;
     /* version_b: remove §, keep ¦ */
     let version_b =
-      chars |> List.filter(c => c != selection_char) |> Token.of_list;
+      chars
+      |> List.filter(~f=c => !String.equal(c, selection_char))
+      |> Token.of_list;
     /* Build zippers */
-    let z_a = mk(version_a) |> perform(~settings, Zipper.init());
-    let z_b = mk(version_b) |> perform(~settings, Zipper.init());
+    let (text, after_anchor) = split_one_caret(version_a);
+    let (_, after_focus) = split_one_caret(version_b);
+    let typed =
+      string_to_ltr_actions(text) |> perform(~settings, Zipper.init());
+    let z_a = mv_l_char(after_anchor) |> perform(~settings, typed);
+    let z_b = mv_l_char(after_focus) |> perform(~settings, typed);
     /* Get caret Points from each */
     let measured_a = CachedSyntax.init(z_a).measured;
     let measured_b = CachedSyntax.init(z_b).measured;
@@ -201,19 +245,6 @@ let mk_zipper = (~settings=default_settings, init: string): Zipper.t => {
     |> perform(~settings, z_b);
   };
 };
-
-/* Printer that includes indentation. mk_zipper produces Points in
- * Measured space (which includes indentation), so round-trip tests
- * must use a printer that also includes indentation for consistency. */
-let printer_indented = (z: Zipper.t): string =>
-  Printer.of_zipper(
-    ~holes=convex_char,
-    ~concave_holes=concave_char,
-    ~caret=caret_char,
-    ~selection_anchor=selection_char,
-    ~indent=" ",
-    z,
-  );
 
 let test = (~name, ~acts, ~goal): test_case(_) =>
   test_case(name, `Quick, () =>
@@ -228,22 +259,16 @@ let test = (~name, ~acts, ~goal): test_case(_) =>
 /* Parse a string with caret position using Parser.to_zipper (no auto-indent).
  * This is useful for tests that need to start from a specific state
  * without the double-indentation issue from mk(). */
-let parse_with_caret = (init: string): Zipper.t => {
-  /* Split on caret to get before and after */
-  let parts = StringUtil.plain_split(init, caret_char);
-  switch (parts) {
-  | [before, after] =>
-    let full_str = before ++ after;
-    switch (Parser.to_zipper(~root=Exp, full_str)) {
-    | None => Alcotest.fail("Failed to parse: " ++ full_str)
-    | Some(z) =>
-      /* Move cursor to the caret position (count chars in 'after') */
-      let chars_after = List.length(Token.to_list(after));
-      /* Use mv_l to generate move actions, then perform them */
-      mv_l(chars_after) |> perform(z);
-    };
-  | _ => Alcotest.fail("Expected exactly one caret in: " ++ init)
+let parse_text = (text: string): Zipper.t =>
+  switch (Parser.to_zipper(~root=Exp, text)) {
+  | None => Alcotest.fail("Failed to parse: " ++ text)
+  | Some(z) => z
   };
+
+let parse_with_caret = (init: string): Zipper.t => {
+  let (text, chars_after) = split_one_caret(init);
+  /* Use mv_l to generate move actions, then perform them */
+  mv_l(chars_after) |> perform(parse_text(text));
 };
 
 /* Like mk_zipper but builds the buffer via Parser (no auto-indent), so it
@@ -253,29 +278,36 @@ let parse_with_caret = (init: string): Zipper.t => {
  * once auto-indent has inserted spaces the literal doesn't contain. */
 let parse_zipper = (~settings=default_settings, init: string): Zipper.t => {
   let chars = Token.to_list(init);
-  let has_anchor = List.exists(c => c == selection_char, chars);
+  let has_anchor =
+    List.exists(~f=c => String.equal(c, selection_char), chars);
   if (!has_anchor) {
     parse_with_caret(init);
   } else {
     /* version_a: replace § with ¦, remove original ¦ */
     let version_a =
       chars
-      |> List.map(c =>
-           if (c == selection_char) {
+      |> List.map(~f=c =>
+           if (String.equal(c, selection_char)) {
              caret_char;
-           } else if (c == caret_char) {
+           } else if (String.equal(c, caret_char)) {
              "";
            } else {
              c;
            }
          )
-      |> List.filter(c => c != "")
+      |> List.filter(~f=c => !String.equal(c, ""))
       |> Token.of_list;
     /* version_b: remove §, keep ¦ */
     let version_b =
-      chars |> List.filter(c => c != selection_char) |> Token.of_list;
-    let z_a = parse_with_caret(version_a);
-    let z_b = parse_with_caret(version_b);
+      chars
+      |> List.filter(~f=c => !String.equal(c, selection_char))
+      |> Token.of_list;
+    /* the same text with the caret in two places: parsed once */
+    let (text, after_anchor) = split_one_caret(version_a);
+    let (_, after_focus) = split_one_caret(version_b);
+    let parsed = parse_text(text);
+    let z_a = mv_l(after_anchor) |> perform(parsed);
+    let z_b = mv_l(after_focus) |> perform(parsed);
     let measured_a = CachedSyntax.init(z_a).measured;
     let measured_b = CachedSyntax.init(z_b).measured;
     let anchor_pt = Zipper.Caret.point(measured_a, z_a);
@@ -309,10 +341,15 @@ let test_copy = (~name, ~z: Zipper.t, ~expected: string): test_case(_) =>
     name,
     `Quick,
     () => {
-      let actual = Printer.selected_text(~holes=convex_char, ~indent="", z);
+      let actual = Printer.selected_text(~holes=convex_char, z);
       check(testable(Fmt.string, String.equal), name, expected, actual);
     },
   );
+
+/* What Cmd+C writes to the clipboard: CodeEditable.copy_selection's
+ * Printer call, trimmed the same way. */
+let copied_text = (z: Zipper.t): string =>
+  Printer.selected_text(~refractors=z.refractors.manuals, z);
 
 let test_with_settings = (~settings, ~name, ~acts, ~goal): test_case(_) =>
   test_case(name, `Quick, () =>
@@ -385,6 +422,17 @@ let basic_tests = [
     ~name="Paste multiline body-less chain keeps layout",
     ~acts=mk("¦") @ [Paste("let a = 1 in\nlet b = 2 in")],
     ~goal="let a = 1 in\nlet b = 2 in¦?",
+  ),
+  /* A linebreak at either edge of the clipboard is pasted too */
+  test(
+    ~name="Paste ending in a linebreak keeps it",
+    ~acts=mk("¦x") @ [Paste("let a = 1 in\n")],
+    ~goal="let a = 1 in\n¦x",
+  ),
+  test(
+    ~name="Paste starting with a linebreak keeps it",
+    ~acts=mk("let a = 1 in¦") @ [Paste("\na")],
+    ~goal="let a = 1 in\na¦",
   ),
   test(
     ~name="Paste plaintext into token at Inner caret",
@@ -1597,20 +1645,14 @@ let move_tests = [
 ];
 
 let selection_tests = [
-  /* mk_zipper round-trip tests. Use printer_indented because Points
-   * from Measured include indentation columns. */
+  /* mk_zipper round-trip tests. */
   test_case(
     "mk_zipper: single-line anchor left",
     `Quick,
     () => {
       let z = mk_zipper({|let x = §1 in¦ x|});
       let goal = {|let x = §1 in¦ x|};
-      check(
-        testable(Fmt.string, String.equal),
-        goal,
-        goal,
-        printer_indented(z),
-      );
+      check(testable(Fmt.string, String.equal), goal, goal, printer(z));
     },
   ),
   test_case(
@@ -1619,12 +1661,7 @@ let selection_tests = [
     () => {
       let z = mk_zipper({|let x = ¦1 in§ x|});
       let goal = {|let x = ¦1 in§ x|};
-      check(
-        testable(Fmt.string, String.equal),
-        goal,
-        goal,
-        printer_indented(z),
-      );
+      check(testable(Fmt.string, String.equal), goal, goal, printer(z));
     },
   ),
   test_case(
@@ -1637,12 +1674,7 @@ x + y|});
       let goal = {|let x = 1 in
 §let y = 2 in¦
 x + y|};
-      check(
-        testable(Fmt.string, String.equal),
-        goal,
-        goal,
-        printer_indented(z),
-      );
+      check(testable(Fmt.string, String.equal), goal, goal, printer(z));
     },
   ),
   test_case(
@@ -1653,12 +1685,18 @@ x + y|};
 §fun b ->
 if c then d ¦else e
 else f|});
-      let result = printer_indented(z);
+      let result = printer(z);
       /* Check selection was created (has both markers) */
       let has_anchor =
-        List.exists(c => c == selection_char, Token.to_list(result));
+        List.exists(
+          ~f=c => String.equal(c, selection_char),
+          Token.to_list(result),
+        );
       let has_caret =
-        List.exists(c => c == caret_char, Token.to_list(result));
+        List.exists(
+          ~f=c => String.equal(c, caret_char),
+          Token.to_list(result),
+        );
       if (!has_anchor || !has_caret) {
         Alcotest.fail("mk_zipper failed to create selection");
       };
@@ -1666,8 +1704,7 @@ else f|});
   ),
   test(
     ~name="Move to right from selection",
-    ~acts=
-      mk({|¦(1,2,3,4,5)|}) @ [Action.Select(Term(Current))] @ mv_r(1),
+    ~acts=mk({|¦(1,2,3,4,5)|}) @ [Action.Select(Term(Current))] @ mv_r(1),
     ~goal={|(1,2,3,4,5)¦|},
   ),
   test(
@@ -1692,32 +1729,27 @@ else f|});
   ),
   test(
     ~name="Select term when on comma in tuple selects whole tuple",
-    ~acts=
-      mk({|let x = 1 in (x, 1,¦ ?)|}) @ [Action.Select(Term(Current))],
+    ~acts=mk({|let x = 1 in (x, 1,¦ ?)|}) @ [Action.Select(Term(Current))],
     ~goal={|let x = 1 in §(x, 1, ?)¦|},
   ),
   test(
     ~name="Move to left from selection starting at left",
-    ~acts=
-      mk({|¦(1,2,3,4,5)|}) @ [Action.Select(Term(Current))] @ mv_l(1),
+    ~acts=mk({|¦(1,2,3,4,5)|}) @ [Action.Select(Term(Current))] @ mv_l(1),
     ~goal={|¦(1,2,3,4,5)|},
   ),
   test(
     ~name="Move to left from selection starting at right",
-    ~acts=
-      mk({|(1,2,3,4,5)¦|}) @ [Action.Select(Term(Current))] @ mv_l(1),
+    ~acts=mk({|(1,2,3,4,5)¦|}) @ [Action.Select(Term(Current))] @ mv_l(1),
     ~goal={|¦(1,2,3,4,5)|},
   ),
   test(
     ~name="Move to right from selection starting at right",
-    ~acts=
-      mk({|(1,2,3,4,5)¦|}) @ [Action.Select(Term(Current))] @ mv_r(1),
+    ~acts=mk({|(1,2,3,4,5)¦|}) @ [Action.Select(Term(Current))] @ mv_r(1),
     ~goal={|(1,2,3,4,5)¦|},
   ),
   test(
     ~name="Move to right from selection starting at right",
-    ~acts=
-      mk({|¦(1,2,3,4,5)|}) @ [Action.Select(Term(Current))] @ mv_r(1),
+    ~acts=mk({|¦(1,2,3,4,5)|}) @ [Action.Select(Term(Current))] @ mv_r(1),
     ~goal={|(1,2,3,4,5)¦|},
   ),
   test(
@@ -1762,6 +1794,75 @@ else f|});
   45678,
   ¦56789)|},
   ),
+  /* A line of only spaces has no content for Home/End to skip to */
+  test_from_parse(
+    ~name="End on a whitespace-only line goes to its end",
+    ~init="x +\n  ¦  \n  y",
+    ~acts=[Action.Move(Line(Right))],
+    ~goal="x +\n    ¦\n  y",
+  ),
+  test_from_parse(
+    ~name="Home on a whitespace-only line goes to its start",
+    ~init="x +\n  ¦  \n  y",
+    ~acts=[Action.Move(Line(Left))],
+    ~goal="x +\n¦    \n  y",
+  ),
+  test_case(
+    "End on a whitespace-only line goes to its end (indentation UX)",
+    `Quick,
+    () =>
+    check(
+      testable(Fmt.string, String.equal),
+      "End",
+      "x +\n    ¦\n  y",
+      perform(
+        ~settings={
+          ...default_settings,
+          indentation_ux: true,
+        },
+        parse_with_caret("x +\n  ¦  \n  y"),
+        [Action.Move(Line(Right))],
+      )
+      |> printer,
+    )
+  ),
+  test_case(
+    "Home on a whitespace-only line stays at its end (indentation UX)",
+    `Quick,
+    () =>
+    check(
+      testable(Fmt.string, String.equal),
+      "Home",
+      "x +\n    ¦\n  y",
+      perform(
+        ~settings={
+          ...default_settings,
+          indentation_ux: true,
+        },
+        parse_with_caret("x +\n  ¦  \n  y"),
+        [Action.Move(Line(Left))],
+      )
+      |> printer,
+    )
+  ),
+  test_from_parse(
+    ~name="End from the start of a whitespace-only line goes to its end",
+    ~init="x +\n¦    \n  y",
+    ~acts=[Action.Move(Line(Right))],
+    ~goal="x +\n    ¦\n  y",
+  ),
+  test_from_parse(
+    ~name="End on a whitespace-only first line goes to its end",
+    ~init="  ¦  \nx",
+    ~acts=[Action.Move(Line(Right))],
+    ~goal="    ¦\nx",
+  ),
+  test_from_parse(
+    ~name="End on a line of spaces then a comment goes past the comment",
+    ~init="x +\n  ¦  # c #\n  y",
+    ~acts=[Action.Move(Line(Right))],
+    ~goal="x +\n    # c #¦\n  y",
+  ),
   test(
     ~name="Extend selection left by token",
     ~acts=
@@ -1795,8 +1896,7 @@ else f|});
   test(
     ~name="Triple-click on single-char infix: select full expression",
     ~acts=
-      mk({|1 ¦+ 2|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|1 ¦+ 2|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
     ~goal={|§1 + 2¦|},
   ),
   /* --- Tile edge Smart(2): select indicated child, not delimiter --- */
@@ -1829,8 +1929,7 @@ else f|});
   test(
     ~name="Triple-click outside nested parens: select outer term",
     ~acts=
-      mk({|((c))¦|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|((c))¦|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
     ~goal={|§((c))¦|},
   ),
   test(
@@ -1951,15 +2050,13 @@ else f|});
   test(
     ~name="Triple-click on operand in binary op: select expression",
     ~acts=
-      mk({|1 + ¦2|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|1 + ¦2|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
     ~goal={|§1 + 2¦|},
   ),
   test(
     ~name="Triple-click on left operand: select expression",
     ~acts=
-      mk({|¦1 + 2|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|¦1 + 2|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
     ~goal={|§1 + 2¦|},
   ),
   test(
@@ -1972,8 +2069,7 @@ else f|});
   test(
     ~name="Triple-click on identifier in binary op: select expression",
     ~acts=
-      mk({|¦x + y|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|¦x + y|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
     ~goal={|§x + y¦|},
   ),
   /* --- Smart(3) for let expressions --- */
@@ -2002,8 +2098,7 @@ else f|});
   test(
     ~name="Triple-click on inner term in nested parens: select inner paren",
     ~acts=
-      mk({|((¦c))|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|((¦c))|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
     ~goal={|(§(c)¦)|},
   ),
   /* --- Smart(2) and Smart(3) for function application --- */
@@ -2130,14 +2225,12 @@ else f|});
   ),
   test(
     ~name="Cmd+D on function name: select fn, then escalate to app",
-    ~acts=
-      mk({|¦f(x)|}) @ [Select(Term(Current)), Select(Term(Current))],
+    ~acts=mk({|¦f(x)|}) @ [Select(Term(Current)), Select(Term(Current))],
     ~goal={|§f(x)¦|},
   ),
   test(
     ~name="Cmd+D on arg inside app: select arg, then app",
-    ~acts=
-      mk({|f(¦x)|}) @ [Select(Term(Current)), Select(Term(Current))],
+    ~acts=mk({|f(¦x)|}) @ [Select(Term(Current)), Select(Term(Current))],
     ~goal={|§f(x)¦|},
   ),
   test(
@@ -2196,8 +2289,7 @@ else f|});
   test(
     ~name="Cmd+D inside tuple element: select element, then parens",
     ~acts=
-      mk({|(1, ¦2, 3)|})
-      @ [Select(Term(Current)), Select(Term(Current))],
+      mk({|(1, ¦2, 3)|}) @ [Select(Term(Current)), Select(Term(Current))],
     ~goal={|§(1, 2, 3)¦|},
   ),
   test(
@@ -2468,8 +2560,7 @@ else f|});
   test(
     ~name="Cmd+D in chained binop: x to x+y (left assoc)",
     ~acts=
-      mk({|¦x + y + z|})
-      @ [Select(Term(Current)), Select(Term(Current))],
+      mk({|¦x + y + z|}) @ [Select(Term(Current)), Select(Term(Current))],
     ~goal={|§x + y¦ + z|},
   ),
   test(
@@ -2500,10 +2591,12 @@ else f|});
 /* Check that no incomplete tiles exist anywhere in a segment (recursive). */
 let rec seg_has_incomplete = (seg: Segment.t): bool =>
   List.exists(
-    fun
-    | Piece.Tile(t) =>
-      !Tile.is_complete(t) || List.exists(seg_has_incomplete, t.children)
-    | _ => false,
+    ~f=
+      fun
+      | Piece.Tile(t) =>
+        !Tile.is_complete(t)
+        || List.exists(~f=seg_has_incomplete, t.children)
+      | _ => false,
     seg,
   );
 
@@ -2906,10 +2999,10 @@ let shard_theft_tests = [
         | Tile(t) =>
           let eff = Tile.effective_label(t);
           let sstr =
-            t.shards |> List.map(string_of_int) |> String.concat(",");
+            t.shards |> List.map(~f=string_of_int) |> String.concat(~sep=",");
           Printf.sprintf(
             "T(%s shards=[%s]%s)",
-            String.concat(" ", eff),
+            String.concat(~sep=" ", eff),
             sstr,
             Tile.is_complete(t) ? "" : " INCOMPLETE",
           );
@@ -2928,8 +3021,8 @@ let shard_theft_tests = [
       let (l0, r0) = z0.relatives.siblings;
       Printf.printf(
         "INIT left=[%s] right=[%s]\n",
-        l0 |> List.map(piece_summary) |> String.concat(", "),
-        r0 |> List.map(piece_summary) |> String.concat(", "),
+        l0 |> List.map(~f=piece_summary) |> String.concat(~sep=", "),
+        r0 |> List.map(~f=piece_summary) |> String.concat(~sep=", "),
       );
       let (lt0, rt0) = Zipper.neighbor_tokens(z0);
       Printf.printf(
@@ -2946,47 +3039,55 @@ let shard_theft_tests = [
       let chars = Token.to_list("let y = 2 in ");
       let _ =
         List.fold_left(
-          (z, c) => {
-            let z' = perform(z, [Action.Insert(c)]);
-            let text = printer(z');
-            let bp = Zipper.local_missing_shards(z');
-            let bp_labels =
-              bp
-              |> List.map((t: Tile.t) => String.concat(",", Tile.label(t)))
-              |> String.concat("; ");
-            let global_seg = Relatives.zip(z'.relatives);
-            let global_bp =
-              Segment.global_missing_shards(global_seg)
-              |> List.map((t: Tile.t) => String.concat(",", Tile.label(t)))
-              |> String.concat("; ");
-            let anc_info =
-              switch (z'.relatives.ancestors) {
-              | [] => "no ancestor"
-              | [(a, _), ..._] =>
-                let label = String.concat(",", Ancestor.label(a));
-                let (sl, sr) = a.shards;
-                let shards =
-                  sl @ sr |> List.map(string_of_int) |> String.concat(",");
-                Printf.sprintf("ancestor: %s shards=[%s]", label, shards);
-              };
-            let (ls, rs) = z'.relatives.siblings;
-            let l_summary =
-              ls |> List.map(piece_summary) |> String.concat(", ");
-            let r_summary =
-              rs |> List.map(piece_summary) |> String.concat(", ");
-            Printf.printf(
-              "After '%s': %s | local=[%s] | global=[%s] | %s\n  L=[%s]\n  R=[%s]\n",
-              c,
-              text,
-              bp_labels,
-              global_bp,
-              anc_info,
-              l_summary,
-              r_summary,
-            );
-            z';
-          },
-          z0,
+          ~f=
+            (z, c) => {
+              let z' = perform(z, [Action.Insert(c)]);
+              let text = printer(z');
+              let bp = Zipper.local_missing_shards(z');
+              let bp_labels =
+                bp
+                |> List.map(~f=(t: Tile.t) =>
+                     String.concat(~sep=",", Tile.label(t))
+                   )
+                |> String.concat(~sep="; ");
+              let global_seg = Relatives.zip(z'.relatives);
+              let global_bp =
+                Segment.global_missing_shards(global_seg)
+                |> List.map(~f=(t: Tile.t) =>
+                     String.concat(~sep=",", Tile.label(t))
+                   )
+                |> String.concat(~sep="; ");
+              let anc_info =
+                switch (z'.relatives.ancestors) {
+                | [] => "no ancestor"
+                | [(a, _), ..._] =>
+                  let label = String.concat(~sep=",", Ancestor.label(a));
+                  let (sl, sr) = a.shards;
+                  let shards =
+                    sl
+                    @ sr
+                    |> List.map(~f=string_of_int)
+                    |> String.concat(~sep=",");
+                  Printf.sprintf("ancestor: %s shards=[%s]", label, shards);
+                };
+              let (ls, rs) = z'.relatives.siblings;
+              let l_summary =
+                ls |> List.map(~f=piece_summary) |> String.concat(~sep=", ");
+              let r_summary =
+                rs |> List.map(~f=piece_summary) |> String.concat(~sep=", ");
+              Printf.printf(
+                "After '%s': %s | local=[%s] | global=[%s] | %s\n  L=[%s]\n  R=[%s]\n",
+                c,
+                text,
+                bp_labels,
+                global_bp,
+                anc_info,
+                l_summary,
+                r_summary,
+              );
+              z';
+            },
+          ~init=z0,
           chars,
         );
       let z_final =
@@ -3030,8 +3131,7 @@ let shard_theft_tests = [
   test_complete(
     ~name="Prepend type before existing type",
     ~acts=
-      mk({|¦type T = Int in T|})
-      @ string_to_ltr_actions("type S = Bool in "),
+      mk({|¦type T = Int in T|}) @ string_to_ltr_actions("type S = Bool in "),
     ~goal={|type S = Bool in ¦type T = Int in T|},
   ),
   /* Delete leading char of keyword, retype it.
@@ -3118,6 +3218,22 @@ let segment_cache_tests = [
     ~paste_text="bar",
     ~expect=`Miss,
   ),
+  test_case(
+    "Cache hit: paste over a selection whose edges would merge",
+    `Quick,
+    () => {
+      /* Cmd+A, Cmd+C, Cmd+V: the selected `foo` is replaced, not a
+         neighbor, so the copy pastes back as its segment */
+      let z = perform(Zipper.init(), mk("foo¦") @ [Select(All)]);
+      Parser.set_segment_cache(Parser.to_segment("foo", ~root=Exp), "foo");
+      check(
+        bool,
+        "hit",
+        true,
+        Option.is_some(Parser.try_segment_paste("foo", z, ~root=Exp)),
+      );
+    },
+  ),
   segment_cache_test(
     ~name="Cache miss: inner caret",
     ~setup="fo¦o",
@@ -3156,14 +3272,15 @@ let segment_cache_tests = [
 let rec find_tiles_by_label =
         (label: list(string), seg: Segment.t): list(Tile.t) =>
   List.concat_map(
-    fun
-    | Piece.Tile(t) => {
-        let matches = Tile.has_label(t, label) ? [t] : [];
-        let child_matches =
-          List.concat_map(find_tiles_by_label(label), t.children);
-        matches @ child_matches;
-      }
-    | _ => [],
+    ~f=
+      fun
+      | Piece.Tile(t) => {
+          let matches = Tile.has_label(t, label) ? [t] : [];
+          let child_matches =
+            List.concat_map(~f=find_tiles_by_label(label), t.children);
+          matches @ child_matches;
+        }
+      | _ => [],
     seg,
   );
 
@@ -3183,15 +3300,16 @@ let remold_sort_tests = [
       | [] => Alcotest.fail("No paren tiles found in segment")
       | _ =>
         List.iter(
-          (t: Tile.t) =>
-            if (Tile.mold(t).out != Sort.Typ) {
-              Alcotest.fail(
-                Printf.sprintf(
-                  "Paren tile has mold.out=%s, expected Typ",
-                  Sort.show(Tile.mold(t).out),
-                ),
-              );
-            },
+          ~f=
+            (t: Tile.t) =>
+              if (!Sort.equal(Tile.mold(t).out, Sort.Typ)) {
+                Alcotest.fail(
+                  Printf.sprintf(
+                    "Paren tile has mold.out=%s, expected Typ",
+                    Sort.show(Tile.mold(t).out),
+                  ),
+                );
+              },
           paren_tiles,
         )
       };
@@ -3209,15 +3327,16 @@ let remold_sort_tests = [
       | [] => Alcotest.fail("No paren tiles found in segment")
       | _ =>
         List.iter(
-          (t: Tile.t) =>
-            if (Tile.mold(t).out != Sort.Typ) {
-              Alcotest.fail(
-                Printf.sprintf(
-                  "Paren tile has mold.out=%s, expected Typ",
-                  Sort.show(Tile.mold(t).out),
-                ),
-              );
-            },
+          ~f=
+            (t: Tile.t) =>
+              if (!Sort.equal(Tile.mold(t).out, Sort.Typ)) {
+                Alcotest.fail(
+                  Printf.sprintf(
+                    "Paren tile has mold.out=%s, expected Typ",
+                    Sort.show(Tile.mold(t).out),
+                  ),
+                );
+              },
           paren_tiles,
         )
       };
@@ -3363,9 +3482,7 @@ let wrap_selection_tests = [
   test(
     ~name="Wrap single number in brackets",
     ~acts=
-      mk({|¦42|})
-      @ [Action.Select(Term(Current))]
-      @ [Action.Insert("[")],
+      mk({|¦42|}) @ [Action.Select(Term(Current))] @ [Action.Insert("[")],
     ~goal={|[§42¦]|},
   ),
   test(
@@ -3481,9 +3598,7 @@ let unwrap_quote_tests = [
   test(
     ~name="Delete at closing delimiter boundary unwraps",
     ~acts=
-      mk({|"hello"¦|})
-      @ mv_l(1)
-      @ [Action.Destruct(Local(Right, ByChar))],
+      mk({|"hello"¦|}) @ mv_l(1) @ [Action.Destruct(Local(Right, ByChar))],
     ~goal={|hello¦|},
   ),
   /* --- Roundtrip with wrapping --- */
@@ -3617,15 +3732,15 @@ let comment_toggle_tests = [
 
 /* Collect (token, sort) pairs from all tiles in a segment, recursively */
 let rec tile_sorts_of_seg = (seg: Segment.t): list((string, Sort.t)) =>
-  List.concat_map(tile_sorts_of_piece, seg)
+  List.concat_map(~f=tile_sorts_of_piece, seg)
 and tile_sorts_of_piece = (p: Piece.t): list((string, Sort.t)) =>
   switch (p) {
   | Tile(t) =>
     let label_sorts =
-      List.map(tok => (tok, Tile.mold(t).out), Tile.label(t));
-    let child_sorts = List.concat_map(tile_sorts_of_seg, t.children);
+      List.map(~f=tok => (tok, Tile.mold(t).out), Tile.label(t));
+    let child_sorts = List.concat_map(~f=tile_sorts_of_seg, t.children);
     label_sorts @ child_sorts;
-  | Projector({syntax, _}) => tile_sorts_of_piece(syntax)
+  | Projector({ syntax, _ }) => tile_sorts_of_piece(syntax)
   | Grout(_)
   | Secondary(_) => []
   };
@@ -3635,8 +3750,8 @@ let tile_sorts_of_zip = (z: Zipper.t): list((string, Sort.t)) =>
 
 let show_tile_sorts = (sorts: list((string, Sort.t))): string =>
   sorts
-  |> List.map(((tok, sort)) => tok ++ ":" ++ Sort.show(sort))
-  |> String.concat(" ");
+  |> List.map(~f=((tok, sort)) => tok ++ ":" ++ Sort.show(sort))
+  |> String.concat(~sep=" ");
 
 /* Test that molds match between fresh typing and comment roundtrip */
 let remold_test = (~name, ~fresh_acts, ~roundtrip_acts) =>
@@ -3785,7 +3900,7 @@ else 2¦|})
 ];
 
 let sel_r_token = (n: int): list(Action.t) =>
-  List.init(n, _ => Action.Select(Resize(Local(Right, ByToken))));
+  List.init(n, ~f=_ => Action.Select(Resize(Local(Right, ByToken))));
 
 let cross_boundary_paste_tests = [
   /* Select `comparison = (0` from `let comparison = (0 == 0) in comparison`,
@@ -3800,11 +3915,7 @@ let cross_boundary_paste_tests = [
         |> perform(Zipper.init());
       let z = perform(z, sel_r_token(6));
       let clipboard =
-        Printer.of_segment(
-          ~holes=convex_char,
-          ~indent="",
-          z.selection.content,
-        );
+        Printer.of_segment(~holes=convex_char, z.selection.content);
       let z = perform(z, [Cut, Paste(clipboard)]);
       let seg = Zipper.unselect_and_zip(z);
       let inc = Segment.incomplete_tiles(seg);
@@ -3812,9 +3923,9 @@ let cross_boundary_paste_tests = [
         Alcotest.int,
         "no incomplete tiles (labels: "
         ++ String.concat(
-             "; ",
+             ~sep="; ",
              List.map(
-               (t: Tile.t) => String.concat(",", Tile.label(t)),
+               ~f=(t: Tile.t) => String.concat(~sep=",", Tile.label(t)),
                inc,
              ),
            )
@@ -3857,10 +3968,10 @@ let wrap_calculate_test = [
 
 /* Test helpers for char-level selection */
 let sel_r = (n: int): list(Action.t) =>
-  List.init(n, _ => Action.Select(Resize(Local(Right, ByChar))));
+  List.init(n, ~f=_ => Action.Select(Resize(Local(Right, ByChar))));
 
 let sel_l = (n: int): list(Action.t) =>
-  List.init(n, _ => Action.Select(Resize(Local(Left, ByChar))));
+  List.init(n, ~f=_ => Action.Select(Resize(Local(Left, ByChar))));
 
 let char_selection_tests = [
   /* A. Intra-token selections */
@@ -4194,6 +4305,27 @@ let char_selection_tests = [
     ~z=mk_zipper({|le§t x = tr¦ue|}),
     ~expected="t x = tr",
   ),
+  /* focus Left: the caret's offset is in the first piece, the anchor's
+     in the last */
+  test_case(
+    "Copy cross-token backward, both ends inside: t x = tr",
+    `Quick,
+    () => {
+      let z = mk_zipper({|le¦t x = tr§ue|});
+      check(
+        testable(Fmt.string, String.equal),
+        "focus",
+        "Left",
+        Direction.show(z.selection.focus),
+      );
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        "t x = tr",
+        Printer.selected_text(~holes=convex_char, z),
+      );
+    },
+  ),
   test_copy(
     ~name="Copy cross-token ending inside string: x ++ \"wo",
     ~z=mk_zipper({|§x ++ "wo¦rld"|}),
@@ -4208,6 +4340,110 @@ let char_selection_tests = [
     ~name="Copy ascii char before emoji in string",
     ~z=mk_zipper({|"§a¦😀"|}),
     ~expected="a",
+  ),
+  /* Indentation is real space pieces: printing adds nothing on top. */
+  test_case(
+    "Copy multi-line selection keeps its indentation",
+    `Quick,
+    () => {
+      let text = "let x =\n  1\nin x";
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        text,
+        copied_text(parse_zipper("§" ++ text ++ "¦")),
+      );
+    },
+  ),
+  test_case(
+    "Copy nested multi-line selection keeps its indentation",
+    `Quick,
+    () => {
+      let text = "let x =\n  let y =\n    1\n  in y\nin x";
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        text,
+        copied_text(parse_zipper("§" ++ text ++ "¦")),
+      );
+    },
+  ),
+  test_case(
+    "Copy selection starting mid-line keeps later lines' indentation",
+    `Quick,
+    () => {
+      let before = "let x =\n  let y =\n    ";
+      let selected = "1\n  in y\nin x";
+      let after = "";
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        selected,
+        copied_text(parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after)),
+      );
+    },
+  ),
+  test_case(
+    "Copy multi-line tuple keeps its indentation",
+    `Quick,
+    () => {
+      let before = "let t = ";
+      let selected = "(\n  1,\n  2\n)";
+      let after = " in t";
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        selected,
+        copied_text(parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after)),
+      );
+    },
+  ),
+  test_case(
+    "Copy multi-line module keeps its indentation",
+    `Quick,
+    () => {
+      let before = "let m = ";
+      let selected = "{\n  let x = 1;\n  let y = 2\n}";
+      let after = " in m";
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        selected,
+        copied_text(parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after)),
+      );
+    },
+  ),
+  test_case(
+    "Copy selection through a module starting mid-line",
+    `Quick,
+    () => {
+      let before = "let m = {\n  let x = ";
+      let selected = "1;\n  let y = 2\n} in m";
+      let after = "";
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        selected,
+        copied_text(parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after)),
+      );
+    },
+  ),
+  test_case(
+    "Probe text keeps the program's indentation",
+    `Quick,
+    () => {
+      let z =
+        perform(
+          parse_zipper("let x =\n  ¦1\nin x"),
+          [Probe(ToggleManual)],
+        );
+      check(
+        testable(Fmt.string, String.equal),
+        "probe text",
+        "let x =\n  ⟦1⟧     ≡ ∅\nin x",
+        ProbeText.of_zipper(~probe_map=Language.Sample.Map.empty, z),
+      );
+    },
   ),
   /* P. Cut and paste with char-level selections */
   test_case(
@@ -4242,6 +4478,205 @@ let char_selection_tests = [
     },
   ),
 ];
+
+/* Paste over a selection (#2707). A paste replaces exactly the selected
+   text, whichever path it takes: the segment cache (a matching copy), the
+   FastParse splice, the typing-parser splice, or char-by-char typing.
+   A char-level selection (an edge inside a token) must keep the token's
+   unselected characters; a whole-piece selection's own edge tokens are
+   not neighbors the pasted text can merge with. */
+
+/* Mirror CodeEditable.copy_selection: the clipboard text of the selection,
+   cached as a segment when nothing was trimmed */
+let copy_selection = (z: Zipper.t): string => {
+  let segment = Printer.copied_segment(z);
+  let full = Printer.of_segment(~refractors=z.refractors.manuals, segment);
+  let str = Zipper.trim_selected_text(~printed=segment, z, full);
+  if (String.equal(str, full) && List.is_empty(z.refractors.manuals)) {
+    Parser.set_segment_cache(Some(segment), str);
+  };
+  str;
+};
+
+/* Paste [text] after [acts], with the segment cache cold, or warm with
+   [text] (as when it was just copied); the cache is set inside the test
+   so other tests' copies cannot interfere. */
+let paste_test = (~cache, ~name, ~acts, ~text, ~goal): test_case(_) =>
+  test_case(
+    name ++ (cache ? " (warm cache)" : " (cold cache)"),
+    `Quick,
+    () => {
+      let z = perform(Zipper.init(), acts);
+      if (cache) {
+        Parser.set_segment_cache(Parser.to_segment(text, ~root=Exp), text);
+      } else {
+        Parser.segment_cache := None;
+      };
+      check(
+        testable(Fmt.string, String.equal),
+        name,
+        goal,
+        perform(z, [Paste(text)]) |> printer,
+      );
+    },
+  );
+
+let paste_both = (~name, ~acts, ~text, ~goal): list(test_case(_)) => [
+  paste_test(~cache=false, ~name, ~acts, ~text, ~goal),
+  paste_test(~cache=true, ~name, ~acts, ~text, ~goal),
+];
+
+let crop_plotter_select_all_copy_paste = () => {
+  let lesson =
+    List.find_exn(Web.TutorialText.all, ~f=(spec: Web.Tutorial.spec) =>
+      String.is_suffix(~suffix="Task - Crop Plotter", spec.title)
+    );
+  let z0 = lesson.your_impl;
+  let z1 = perform(z0, [Select(All)]);
+  let clipboard = copy_selection(z1);
+  let z2 = perform(z1, [Paste(StringUtil.trim_leading(clipboard))]);
+  /* Paste re-indents the pasted region (known: it also re-indents the
+     `update` case arms, out of scope for #2707, see #2708), so compare
+     the lines' content rather than the exact text */
+  let lines = z =>
+    MarkerParse.to_text(z)
+    |> String.split(~on='\n')
+    |> List.map(~f=String.strip);
+  let set_col = "let setCol(grove: Grove, col: Col, plant: Plant): Grove =";
+  let rec after = (l: string) =>
+    fun
+    | [x, y, ..._] when String.equal(x, l) => Some(y)
+    | [_, ...rest] => after(l, rest)
+    | [] => None;
+  check(
+    option(string),
+    "the setCol stub's hole stays on its own line",
+    Some("¿"),
+    after(set_col, lines(z2)),
+  );
+  check(list(string), "same lines", lines(z0), lines(z2));
+};
+
+/* boundary_merges on a char-level selection: Perform normalizes first, so
+   this guard is only reachable by calling it directly */
+let boundary_merges_char_selection = () => {
+  let z = perform(Zipper.init(), mk({|foo¦bar|}) @ sel_r(3));
+  check(bool, "char selection merges", true, Parser.boundary_merges("1", z));
+  check(
+    bool,
+    "whole-piece selection does not",
+    false,
+    Parser.boundary_merges(
+      "1 +",
+      perform(Zipper.init(), mk({|x = ¦foo + bar|}) @ sel_r(3)),
+    ),
+  );
+};
+
+let paste_over_selection_tests =
+  [
+    test_case(
+      "Crop Plotter: select all, copy, paste keeps the program",
+      `Quick,
+      crop_plotter_select_all_copy_paste,
+    ),
+    test_case(
+      "boundary_merges treats a char selection as a merge",
+      `Quick,
+      boundary_merges_char_selection,
+    ),
+  ]
+  /* Char-level selections: the unselected rest of the word survives */
+  @ paste_both(
+      ~name="Paste over the end of a word",
+      ~acts=mk({|foo¦bar|}) @ sel_r(3),
+      ~text="qux",
+      ~goal={|fooqux¦|},
+    )
+  @ paste_both(
+      ~name="Paste over the start of a word",
+      ~acts=mk({|foo¦bar|}) @ sel_l(3),
+      ~text="qux",
+      ~goal={|qux¦bar|},
+    )
+  @ paste_both(
+      ~name="Paste over the end of a bound word",
+      ~acts=mk({|let foobar = 1 in foo¦bar|}) @ sel_r(3),
+      ~text="baz",
+      ~goal={|let foobar = 1 in foobaz¦|},
+    )
+  @ paste_both(
+      ~name="Paste over the middle of a word",
+      ~acts=mk({|fo¦obar|}) @ sel_r(2),
+      ~text="x",
+      ~goal={|fox¦ar|},
+    )
+  @ paste_both(
+      ~name="Paste over part of a string literal's text",
+      ~acts=mk({|"he¦llo"|}) @ sel_r(2),
+      ~text="x",
+      ~goal={|"hex¦o"|},
+    )
+  @ paste_both(
+      ~name="Paste non-merging text over a selection from inside a word",
+      ~acts=mk({|foob¦ar + baz|}) @ sel_r(8),
+      ~text="(1 + 2)",
+      ~goal={|foob(1 + 2)¦|},
+    )
+  /* Selection starting inside a keyword shard */
+  @ paste_both(
+      ~name="Paste over a selection starting inside a keyword",
+      ~acts=mk({|le¦t x = 1 in x|}) @ sel_r(4),
+      ~text="y",
+      ~goal={|ley¦= 1 in x|},
+    )
+  /* Clipboards the splice path rejects (unbalanced) or that span lines,
+     pasted over a char-level selection */
+  @ paste_both(
+      ~name="Paste unbalanced text over a char selection",
+      ~acts=mk({|foo¦bar + 1|}) @ sel_r(3),
+      ~text="(1 +",
+      ~goal={|foo(1 +¦? + 1|},
+    )
+  @ paste_both(
+      ~name="Paste multi-line text over a char selection",
+      ~acts=mk({|foo¦bar + 1|}) @ sel_r(3),
+      ~text="1 +\n2",
+      ~goal="foo1 +\n2¦ + 1",
+    )
+  /* No selection */
+  @ paste_both(
+      ~name="Paste with no selection",
+      ~acts=mk({|1 + ¦|}),
+      ~text="2 * 3",
+      ~goal={|1 + 2 * 3¦|},
+    )
+  @ paste_both(
+      ~name="Paste with no selection merging into the word on the left",
+      ~acts=mk({|foo¦|}),
+      ~text="bar",
+      ~goal={|foobar¦|},
+    )
+  /* Whole-word selections: the selection's edge words are replaced, not
+     merged with */
+  @ paste_both(
+      ~name="Paste over a whole word",
+      ~acts=mk({|let x = ¦foo + bar in x|}) @ sel_r(3),
+      ~text="baz",
+      ~goal={|let x = baz¦ + bar in x|},
+    )
+  @ paste_both(
+      ~name="Paste over whole words spanning an operator",
+      ~acts=mk({|let x = ¦foo + bar in x|}) @ sel_r(9),
+      ~text="qux",
+      ~goal={|let x = qux¦ in x|},
+    )
+  @ paste_both(
+      ~name="Select all, paste the same word back",
+      ~acts=mk({|foo¦|}) @ [Select(All)],
+      ~text="foo",
+      ~goal={|foo¦|},
+    );
 
 /* Regression tests for Inner-caret/multi-shard interactions: shift-
  * arrow extension and plain-arrow break-out from positions inside the
@@ -4370,8 +4805,7 @@ let multi_delim_selection_bug_tests = [
   test(
     ~name=
       "Bug B5: Move(Right) after multi-char grow from Inner(2) lands at Inner(5)",
-    ~acts=
-      mk({|var¦iable + 1|}) @ sel_r(3) @ [Move(Local(Right, ByChar))],
+    ~acts=mk({|var¦iable + 1|}) @ sel_r(3) @ [Move(Local(Right, ByChar))],
     ~goal={|variab¦le + 1|},
   ),
   test(
@@ -4434,8 +4868,8 @@ let test_caret_and_backpack = (~name, ~acts, ~goal): test_case(_) =>
         Alcotest.int,
         "backpack empty (labels: "
         ++ String.concat(
-             ",",
-             List.map(t => String.concat("", Tile.label(t)), bp),
+             ~sep=",",
+             List.map(~f=t => String.concat(Tile.label(t)), bp),
            )
         ++ ")",
         0,
@@ -4448,9 +4882,9 @@ let test_caret_and_backpack = (~name, ~acts, ~goal): test_case(_) =>
  * (selection_chunkiness=false); option+shift uses ByChar. Both paths
  * should produce empty backpacks after a break. */
 let sel_smart_r_bp = (n: int): list(Action.t) =>
-  List.init(n, _ => Action.Select(Resize(Local(Right, BySmart))));
+  List.init(n, ~f=_ => Action.Select(Resize(Local(Right, BySmart))));
 let sel_smart_l_bp = (n: int): list(Action.t) =>
-  List.init(n, _ => Action.Select(Resize(Local(Left, BySmart))));
+  List.init(n, ~f=_ => Action.Select(Resize(Local(Left, BySmart))));
 let multi_delim_backpack_tests = [
   test_caret_and_backpack(
     ~name="Backpack ByChar: Inner(1) of 'then' + sel_l(1) + Move(Right)",
@@ -4472,9 +4906,7 @@ let multi_delim_backpack_tests = [
   test_caret_and_backpack(
     ~name="Backpack ByChar: Inner(2) of 'then' + sel_r(1) + Move(Left)",
     ~acts=
-      mk({|if x the¦n y else z|})
-      @ sel_r(1)
-      @ [Move(Local(Left, ByChar))],
+      mk({|if x the¦n y else z|}) @ sel_r(1) @ [Move(Local(Left, ByChar))],
     ~goal={|if x the¦n y else z|},
   ),
   test_caret_and_backpack(
@@ -4555,12 +4987,7 @@ let test_cut_paste =
     () => {
       let z = mk_zipper(init);
       /* Get the selected text (what would go to clipboard) */
-      let full =
-        Printer.of_segment(
-          ~holes=convex_char,
-          ~indent="",
-          z.selection.content,
-        );
+      let full = Printer.of_segment(~holes=convex_char, z.selection.content);
       let clipboard = Zipper.trim_selected_text(z, full);
       /* Cut then paste */
       let z = perform(z, [Cut, Paste(clipboard)]);
@@ -4574,7 +5001,9 @@ let test_cut_paste =
            * the pasted text ends, which is at the original focus position */
           let chars = Token.to_list(init);
           let clean =
-            chars |> List.filter(c => c != selection_char) |> Token.of_list;
+            chars
+            |> List.filter(~f=c => !String.equal(c, selection_char))
+            |> Token.of_list;
           clean;
         };
       let bp = Zipper.local_missing_shards(z);
@@ -4586,9 +5015,9 @@ let test_cut_paste =
         Alcotest.int,
         "backpack empty (labels: "
         ++ String.concat(
-             "; ",
+             ~sep="; ",
              List.map(
-               (t: Tile.t) => String.concat(",", Tile.label(t)),
+               ~f=(t: Tile.t) => String.concat(~sep=",", Tile.label(t)),
                bp,
              ),
            )
@@ -4600,9 +5029,9 @@ let test_cut_paste =
         Alcotest.int,
         "no incomplete tiles (labels: "
         ++ String.concat(
-             "; ",
+             ~sep="; ",
              List.map(
-               (t: Tile.t) => String.concat(",", Tile.label(t)),
+               ~f=(t: Tile.t) => String.concat(~sep=",", Tile.label(t)),
                inc,
              ),
            )
@@ -4712,12 +5141,7 @@ let cross_boundary_tests = [
     `Quick,
     () => {
       let z = mk_zipper({|let §comparison = (0¦ == 0) in comparison|});
-      let full =
-        Printer.of_segment(
-          ~holes=convex_char,
-          ~indent="",
-          z.selection.content,
-        );
+      let full = Printer.of_segment(~holes=convex_char, z.selection.content);
       let clipboard = Zipper.trim_selected_text(z, full);
       let z = perform(z, [Cut, Paste(clipboard)]);
       /* Zip the whole thing and check for incomplete tiles anywhere */
@@ -4727,9 +5151,9 @@ let cross_boundary_tests = [
         Alcotest.int,
         "no incomplete tiles in full segment (labels: "
         ++ String.concat(
-             "; ",
+             ~sep="; ",
              List.map(
-               (t: Tile.t) => String.concat(",", Tile.label(t)),
+               ~f=(t: Tile.t) => String.concat(~sep=",", Tile.label(t)),
                inc,
              ),
            )
@@ -4797,11 +5221,12 @@ let cross_boundary_tests = [
       let seg = Zipper.unselect_and_zip(z);
       let has_comment =
         List.exists(
-          (p: Piece.t) =>
-            switch (p) {
-            | Secondary(s) => Secondary.is_comment(s)
-            | _ => false
-            },
+          ~f=
+            (p: Piece.t) =>
+              switch (p) {
+              | Secondary(s) => Secondary.is_comment(s)
+              | _ => false
+              },
           seg,
         );
       check(Alcotest.bool, "comment piece exists", true, has_comment);
@@ -4816,11 +5241,12 @@ let cross_boundary_tests = [
       let seg = Zipper.unselect_and_zip(z);
       let has_comment =
         List.exists(
-          (p: Piece.t) =>
-            switch (p) {
-            | Secondary(s) => Secondary.is_comment(s)
-            | _ => false
-            },
+          ~f=
+            (p: Piece.t) =>
+              switch (p) {
+              | Secondary(s) => Secondary.is_comment(s)
+              | _ => false
+              },
           seg,
         );
       check(Alcotest.bool, "comment piece exists", true, has_comment);
@@ -4835,11 +5261,12 @@ let cross_boundary_tests = [
       let seg = Zipper.unselect_and_zip(z);
       let has_comment =
         List.exists(
-          (p: Piece.t) =>
-            switch (p) {
-            | Secondary(s) => Secondary.is_comment(s)
-            | _ => false
-            },
+          ~f=
+            (p: Piece.t) =>
+              switch (p) {
+              | Secondary(s) => Secondary.is_comment(s)
+              | _ => false
+              },
           seg,
         );
       check(Alcotest.bool, "comment piece exists", true, has_comment);
@@ -4935,10 +5362,10 @@ let test_terminates = (~name, ~acts): test_case(_) =>
 /* Helpers for smart-mode selection tests. Smart mode: char-granular
  * while inside the starting token, whole-piece-granular beyond. */
 let sel_smart_r = (n: int): list(Action.t) =>
-  List.init(n, _ => Action.Select(Resize(Local(Right, BySmart))));
+  List.init(n, ~f=_ => Action.Select(Resize(Local(Right, BySmart))));
 
 let sel_smart_l = (n: int): list(Action.t) =>
-  List.init(n, _ => Action.Select(Resize(Local(Left, BySmart))));
+  List.init(n, ~f=_ => Action.Select(Resize(Local(Left, BySmart))));
 
 let smart_selection_tests = [
   /* A. Inside starting token: char-granular (Inner anchor preserved). */
@@ -4997,26 +5424,22 @@ let smart_selection_tests = [
   /* D. Shrinking */
   test(
     ~name="smart: shrink from token-phase pops whole piece",
-    ~acts=
-      mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_smart_l(1),
+    ~acts=mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_smart_l(1),
     ~goal={|let §hello ¦= 1 in hello|},
   ),
   test(
     ~name="smart: shrink back to single-piece restores original anchor",
-    ~acts=
-      mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_smart_l(2),
+    ~acts=mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_smart_l(2),
     ~goal={|let he§llo¦ = 1 in hello|},
   ),
   test(
     ~name="smart: char-shrink continues with restored anchor",
-    ~acts=
-      mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_smart_l(3),
+    ~acts=mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_smart_l(3),
     ~goal={|let he§ll¦o = 1 in hello|},
   ),
   test(
     ~name="smart: full grow+shrink round-trips through round-up",
-    ~acts=
-      mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_smart_l(5),
+    ~acts=mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_smart_l(5),
     ~goal={|let he¦llo = 1 in hello|},
   ),
   test(
@@ -5579,8 +6002,7 @@ let grapheme_tests = [
   ),
   test(
     ~name="Backspace the emoji itself, string with left sibling",
-    ~acts=
-      mk({|1 + "a😀"¦|}) @ mv_l(1) @ [Destruct(Local(Left, ByChar))],
+    ~acts=mk({|1 + "a😀"¦|}) @ mv_l(1) @ [Destruct(Local(Left, ByChar))],
     ~goal={|1 + "a¦"|},
   ),
   test(
@@ -5648,9 +6070,9 @@ let grapheme_tests = [
       let tiles = acts => {
         let z = acts |> perform(Zipper.init());
         Zipper.unselect_and_zip(~erase_buffer=true, z)
-        |> List.filter_map((p: Piece.t) =>
+        |> List.filter_map(~f=(p: Piece.t) =>
              switch (p) {
-             | Tile(t) => Some(String.concat("", Tile.label(t)))
+             | Tile(t) => Some(String.concat(Tile.label(t)))
              | _ => None
              }
            );
@@ -5667,12 +6089,7 @@ let grapheme_tests = [
         [{|café|}],
         tiles(mk({|café¦|})),
       );
-      check(
-        list(string),
-        "CJK name",
-        [{|日本語|}],
-        tiles(mk({|日本語¦|})),
-      );
+      check(list(string), "CJK name", [{|日本語|}], tiles(mk({|日本語¦|})));
       check(
         list(string),
         "name led by an emoji",
@@ -5714,18 +6131,8 @@ let grapheme_tests = [
       };
       /* `#a😀b#` is five clusters but six columns */
       check(pair(int, int), "comment", (6, 7), cols({|#a😀b#¦|}));
-      check(
-        pair(int, int),
-        "cjk comment",
-        (8, 9),
-        cols({|#日本語#¦|}),
-      );
-      check(
-        pair(int, int),
-        "string literal",
-        (6, 6),
-        cols({|"a😀b"¦|}),
-      );
+      check(pair(int, int), "cjk comment", (8, 9), cols({|#日本語#¦|}));
+      check(pair(int, int), "string literal", (6, 6), cols({|"a😀b"¦|}));
     },
   ),
 ];
@@ -5793,21 +6200,14 @@ let pending_delim_tests = [
  * delimiter by its backup mold, so a `-` or `=` carrying a real infix mold
  * must not read as one. */
 let rec find_tile = (tok: string, seg: Segment.t): option(Tile.t) =>
-  List.fold_left(
-    (acc, p: Piece.t) =>
-      switch (acc, p) {
-      | (Some(_), _) => acc
-      | (None, Tile(t)) when Tile.has_label(t, [tok]) => Some(t)
-      | (None, Tile(t)) =>
-        List.fold_left(
-          (acc, kid) => acc == None ? find_tile(tok, kid) : acc,
-          None,
-          t.children,
-        )
-      | (None, _) => None
-      },
-    None,
-    seg,
+  List.find_map(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Tile(t) when Tile.has_label(t, [tok]) => Some(t)
+    | Tile(t) => List.find_map(t.children, ~f=find_tile(tok))
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => None
+    }
   );
 
 let test_delim_prefix = (~name, ~acts, ~tok, ~expect): test_case(_) =>
@@ -5857,7 +6257,60 @@ let delim_prefix_class_tests = [
   ),
 ];
 
+let fold = Action.Project(SetIndicated(Specific(Fold)));
+
+let has_fold = (z: Zipper.t): bool =>
+  List.exists(
+    ~f=
+      (p: Piece.t) =>
+        switch (p) {
+        | Projector(pr) => Poly.equal(pr.kind, Fold)
+        | Tile(_)
+        | Grout(_)
+        | Secondary(_) => false
+        },
+    Zipper.unselect_and_zip(z),
+  );
+
+let fold_tests = [
+  /* A projector stands for a whole term, and a header has no body for
+     the `in` to take. */
+  test_case(
+    "A let header without its body doesn't fold",
+    `Quick,
+    () => {
+      let z = parse_zipper("let x = 1 in\n§let y = 2 in¦\nx + y");
+      check(
+        bool,
+        "fold refused",
+        true,
+        switch (perform_one(fold, z)) {
+        | Error(Cant_project) => true
+        | Ok(_)
+        | Error(_) => false
+        },
+      );
+    },
+  ),
+  test_case(
+    "A whole selected term folds",
+    `Quick,
+    () => {
+      let z = parse_zipper("let x = 1 in\nlet y = 2 in\n§x + y¦");
+      check(bool, "folded", true, has_fold(perform(z, [fold])));
+    },
+  ),
+  test_case(
+    "The let at the caret folds",
+    `Quick,
+    () => {
+      let z = parse_zipper("let x = 1 in\n¦let y = 2 in\nx + y");
+      check(bool, "folded", true, has_fold(perform(z, [fold])));
+    },
+  ),
+];
 let tests = [
+  ("Editing.Fold", fold_tests),
   ("Editing.PendingDelim", pending_delim_tests),
   ("Editing.DelimPrefixClass", delim_prefix_class_tests),
   ("Editing.DragToZeroWidth", drag_to_zero_width_tests),
@@ -5889,6 +6342,7 @@ let tests = [
   ("Editing.IncompleteListDump", incomplete_list_dump_tests),
   ("Editing.CrossBoundaryPaste", cross_boundary_paste_tests),
   ("Editing.CharSelection", char_selection_tests),
+  ("Editing.PasteOverSelection", paste_over_selection_tests),
   ("Editing.MultiDelimSelectionBugs", multi_delim_selection_bug_tests),
   ("Editing.MultiDelimBackpackBugs", multi_delim_backpack_tests),
   ("Editing.CrossBoundary", cross_boundary_tests),

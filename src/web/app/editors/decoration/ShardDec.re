@@ -57,23 +57,23 @@ let chevronf = (run: float, rise: float): list(SvgUtil.Path.cmd) =>
 let chevron = (direction: option(Direction.t), drawing_from: Direction.t) =>
   chevronf(
     caret_run(direction),
-    drawing_from == Left ? -. tip_height : tip_height,
+    Direction.equal(drawing_from, Left) ? -. tip_height : tip_height,
   );
 
 let chonky_path_base =
     ((l, r), x_offset, length: float, height: float): list(SvgUtil.Path.cmd) => {
-  List.flatten(
+  List.concat(
     SvgUtil.Path.[
       [
         M({
           x: -. x_offset,
           y: 0.,
         }),
-        H_({dx: length}),
-        V({y: height}),
+        H_({ dx: length }),
+        V({ y: height }),
       ],
       chevron(r, Right),
-      [H_({dx: -. length}), v(~y=1)],
+      [H_({ dx: -. length }), v(~y=1)],
       chevron(l, Left),
       [Z],
     ],
@@ -97,7 +97,7 @@ let path = ((d_l, d_r), length: int, height: int): list(SvgUtil.Path.cmd) =>
 
 let simple =
     (
-      {font_metrics, tips: (l, r), measurement}: shard_dims,
+      { font_metrics, tips: (l, r), measurement }: shard_dims,
       ~absolute=true,
       ~attr=[],
       classes,
@@ -112,8 +112,8 @@ let simple =
     ~attr,
     path(
       (
-        Option.map(Nib.Shape.direction_of(Left), l),
-        Option.map(Nib.Shape.direction_of(Right), r),
+        Option.map(~f=Nib.Shape.direction_of(Left), l),
+        Option.map(~f=Nib.Shape.direction_of(Right), r),
       ),
       measurement.last.col - measurement.origin.col,
       measurement.last.row - measurement.origin.row,

@@ -3180,8 +3180,8 @@ let go: ([?], [?], [?]) -> [?] =
   // De-alias all aliases
   |> Util.ListUtil.map_with_history((prev, curr) =>
        switch (curr.imp) {
-       | {term: Var(v), _} =>
-         switch (List.find_opt(b => b.name == v, prev)) {
+       | { term: Var(v), _ } =>
+         switch (List.find(~f=b => String.equal(b.name, v), prev)) {
          | Some(b: hazel_fn) => {
              ...curr,
              imp: b.imp,

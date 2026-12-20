@@ -16,10 +16,8 @@ let rezip = (z: Zipper.t, seg: Segment.t): Zipper.t => {
   };
   switch (anchor) {
   | Some((p, d)) =>
-    switch (Move.jump_to_side_of_id(Direction.toggle(d), z0, Piece.id(p))) {
-    | Some(z) => z
-    | None => z0
-    }
+    Move.jump_to_side_of_id(Direction.toggle(d), z0, Piece.id(p))
+    |> Option.value(~default=z0)
   | None => z0
   };
 };
@@ -43,5 +41,5 @@ let all = (z: Zipper.t, ~root: Sort.t): Zipper.t =>
 
 let one = (z: Zipper.t, ~root: Sort.t, id: Id.t): option(Zipper.t) =>
   CanonicalCompletion.materialize_one(~sort=root, prepared(z), id)
-  |> Option.map(SpaceNormalize.go)
-  |> Option.map(rezip(z));
+  |> Option.map(~f=SpaceNormalize.go)
+  |> Option.map(~f=rezip(z));

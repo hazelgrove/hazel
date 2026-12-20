@@ -107,6 +107,39 @@ let tests = (
         (None, 2),
       ],
     ),
+    test_rearrange(
+      "Repeated label keeps every entry",
+      [Some("a"), Some("b")],
+      [(Some("a"), 1), (Some("a"), 2)],
+      [(Some("a"), 1), (Some("b"), 2)],
+    ),
+    test_case(
+      "extension: repeated label in e2, last binding wins",
+      `Quick,
+      () => {
+        let actual =
+          LabeledTuple.extension(
+            [(Some("a"), 1), (Some("b"), 2)],
+            [
+              (Some("a"), 10),
+              (Some("a"), 20),
+              (Some("c"), 30),
+              (None, 40),
+            ],
+          );
+        check(
+          list(pair(option(string), int)),
+          "extension",
+          [
+            (Some("a"), 20),
+            (Some("b"), 2),
+            (Some("c"), 30),
+            (None, 40),
+          ],
+          actual,
+        );
+      },
+    ),
     test_case(
       "LabeledTuple get_duplicate_and_unique_labels",
       `Quick,
@@ -116,6 +149,61 @@ let tests = (
 
         check(list(string), "duplicates", ["a", "b"], duplicates);
       },
+    ),
+    test_case(
+      "get_duplicate_labels_base: triple duplicate is reported once",
+      `Quick,
+      () =>
+      check(
+        list(string),
+        "duplicates",
+        ["a"],
+        LabeledTuple.get_duplicate_labels_base(["a", "a", "a"]),
+      )
+    ),
+    test_case(
+      "get_duplicate_labels_base: order of second occurrences", `Quick, () =>
+      check(
+        list(string),
+        "duplicates",
+        ["b", "a"],
+        LabeledTuple.get_duplicate_labels_base(["a", "b", "b", "a", "c"]),
+      )
+    ),
+    test_case("get_duplicate_labels skips unlabeled elements", `Quick, () =>
+      check(
+        list(string),
+        "duplicates",
+        ["a", "b"],
+        LabeledTuple.get_duplicate_labels(
+          fst,
+          [
+            (Some(("a", ())), 0),
+            (None, 1),
+            (Some(("b", ())), 2),
+            (Some(("a", ())), 3),
+            (None, 4),
+            (Some(("b", ())), 5),
+            (Some(("a", ())), 6),
+          ],
+        ),
+      )
+    ),
+    test_case("get_labels keeps order and alignment", `Quick, () =>
+      check(
+        list(option(string)),
+        "labels",
+        [Some("a"), None, Some("b"), Some("a")],
+        LabeledTuple.get_labels(
+          fst,
+          [
+            (Some(("a", ())), 0),
+            (None, 1),
+            (Some(("b", ())), 2),
+            (Some(("a", ())), 3),
+          ],
+        ),
+      )
     ),
   ],
 );

@@ -1,11 +1,12 @@
 open Util;
+open Poly;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type shape =
   | Convex
   | Concave;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   id: Id.t,
   shape,
@@ -52,14 +53,6 @@ let fits_shape = (g: t, s: Nib.Shape.t) =>
   | (Concave, Convex) => true
   };
 
-let fits = (g: t, g': t) =>
-  switch (g.shape, g'.shape) {
-  | (Convex, Convex)
-  | (Concave, Concave) => false
-  | (Convex, Concave)
-  | (Concave, Convex) => true
-  };
-
 /* Tracks a grout inserted in lieu of a user-typed space.
  * When consumed, a space should be emitted in its place. */
 let suppressed_space: ref(option(Id.t)) = ref(None);
@@ -80,7 +73,7 @@ let redeem_space_from = (gs: list(t)): option(Secondary.t) =>
   switch (suppressed_space^) {
   | None => None
   | Some(owed_id) =>
-    if (List.exists((g: t) => g.id == owed_id, gs)) {
+    if (List.exists(~f=(g: t) => g.id == owed_id, gs)) {
       suppressed_space := None;
       Some(Secondary.mk_space(Id.mk()));
     } else {

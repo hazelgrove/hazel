@@ -4,12 +4,15 @@
 
 (library
  (name tutorialslides)
- (libraries haz3lcore)
+ (flags
+  (:standard -open Core))
+ (libraries core haz3lcore)
  (js_of_ocaml)
  (instrumentation
   (backend bisect_ppx))
  (preprocess
   (pps
+   ppx_fuse_fun
    ppx_yojson_conv
    js_of_ocaml-ppx
    ppx_let

@@ -9,11 +9,11 @@ open Node;
    grading lives in [TutorialGrading.re]. Each kind is free to plug its own
    reports into the common [score] / [percentage] currency defined here. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type percentage = float;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type points = float;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type score = (points, points);
 
 let score_of_percent = (percent, max_points) => {
@@ -29,7 +29,7 @@ let score_view = ((earned: points, max: points)) => {
         Float.equal(earned, max) ? "all-pass" : "some-fail",
       ]),
     ],
-    [text(Printf.sprintf("%.1f / %.1f pts", earned, max))],
+    [text(sprintf("%.1f / %.1f pts", earned, max))],
   );
 };
 
@@ -47,6 +47,6 @@ let percentage_view = (p: percentage) => {
         Float.equal(p, 1.) ? "all-pass" : "some-fail",
       ]),
     ],
-    [text(Printf.sprintf("%.0f%%", 100. *. p))],
+    [text(sprintf("%.0f%%", 100. *. p))],
   );
 };

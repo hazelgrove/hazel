@@ -33,7 +33,7 @@ let introduction_test = (before: string, expected: string) => {
   let serialized = {
     open Haz3lcore;
     let* zip = Parser.to_zipper(before, ~root=Exp);
-    let MakeTerm.{term: exp, term_data, _} =
+    let MakeTerm.{ term: exp, term_data, _ } =
       MakeTerm.from_zip_for_sem(zip, ~root=Exp);
     let* hole_id = find_hole_id(exp);
     let* zip = Move.jump_to_side_of_id(Left, zip, hole_id);
@@ -65,7 +65,7 @@ let introduce_expression = (x: Typ.t): option(Exp.t) =>
       x,
     ),
   )
-  |> Option.map(((a, _b, _c)) => a);
+  |> Option.map(~f=((a, _b, _c)) => a);
 
 let tests =
   IdTagged.FreshGrammar.[
@@ -272,6 +272,28 @@ let tests =
             );
           },
         ),
+        test_case(
+          "Recursive type",
+          `Quick,
+          () => {
+            introduction_test(
+              "type S = (Int, S) in let x : S = ? in x",
+              "type S = (Int, S) in let x : S = (?, ?) in x",
+            );
+            introduction_test(
+              "type F = Int -> F in let x : F = ? in x",
+              "type F = Int -> F in let x : F = fun ? -> ? in x",
+            );
+            introduction_test(
+              "let x : rec t -> (Int, t) = ? in x",
+              "let x : rec t -> (Int, t) = (?, ?) in x",
+            );
+            introduction_test(
+              "type W = +Wrap(W) in let x : W = ? in x",
+              "type W = +Wrap(W) in let x : W = Wrap(?) in x",
+            );
+          },
+        ),
       ],
     ),
     (
@@ -309,6 +331,20 @@ let tests =
             introduction_test(
               "let ? : +A(Int) = A(1) in 1",
               "let A(?) : +A(Int) = A(1) in 1",
+            );
+          },
+        ),
+        test_case(
+          "Recursive type",
+          `Quick,
+          () => {
+            introduction_test(
+              "type S = (Int, S) in let x : S -> Int = fun ? -> 1 in x",
+              "type S = (Int, S) in let x : S -> Int = fun (?, ?) -> 1 in x",
+            );
+            introduction_test(
+              "type W = +Wrap(W) in let x : W -> Int = fun ? -> 1 in x",
+              "type W = +Wrap(W) in let x : W -> Int = fun Wrap(?) -> 1 in x",
             );
           },
         ),

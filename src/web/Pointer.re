@@ -1,5 +1,6 @@
 open Util;
 open Js_of_ocaml;
+open Poly;
 
 /* This provides various utility data structures and
  * functions for dealing with Mouse and Pointer Events */
@@ -54,8 +55,8 @@ module Event = {
   let mk = (evt): t => {
     sys: Os.is_mac^ ? Mac : PC,
     loc: {
-      row: evt##.clientY,
-      col: evt##.clientX,
+      row: int_of_float(Js.to_float(evt##.clientY)),
+      col: int_of_float(Js.to_float(evt##.clientX)),
     },
     current_target: evt##.currentTarget,
     button: button(evt),
@@ -90,15 +91,15 @@ module MkState = () => {
    * pixel coordinates, but we might want to relax this to allow a larger
    * radius if we notice multi-clicks failing to register. */
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type count = int;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type button =
     | Up
     | Down;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type state = {
     mutable button,
     mutable count: int,
@@ -115,7 +116,7 @@ module MkState = () => {
     mutable skip_count: bool,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type timer = option((state, state));
 
   let state: state = {

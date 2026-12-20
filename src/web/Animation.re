@@ -1,5 +1,6 @@
 open Util;
 open Js_of_ocaml;
+open Poly;
 
 /* This implements arbitrary gpu-accelerated css position
  * and scale transition animations via the the FLIP technique
@@ -39,10 +40,10 @@ module Js = {
   let box_of = (elem: Js.t(Dom_html.element)): box => {
     let container_rect = elem##getBoundingClientRect;
     {
-      top: container_rect##.top,
-      left: container_rect##.left,
-      height: Js.Optdef.get(container_rect##.height, _ => 0.0),
-      width: Js.Optdef.get(container_rect##.width, _ => 0.0),
+      top: Js.to_float(container_rect##.top),
+      left: Js.to_float(container_rect##.left),
+      height: Js.to_float(container_rect##.height),
+      width: Js.to_float(container_rect##.width),
     };
   };
 
@@ -56,19 +57,20 @@ module Js = {
     Js.Optdef.get(Js.Unsafe.get(Dom_html.window, "innerHeight"), _ => 0.0);
 
   let check_visible = (client_height, inner_height, box: box): bool => {
-    let viewHeight = max(client_height, inner_height);
-    !(box.top +. box.height < 0.0 || box.top -. viewHeight >= 0.0);
+    let viewHeight = Float.max(client_height, inner_height);
+    !Float.(box.top +. box.height < 0.0 || box.top -. viewHeight >= 0.0);
   };
 
   let keyframes_unsafe = (keyframes: list(keyframe)): Js.t(Js.js_array('a)) =>
     keyframes
-    |> List.map(((prop: string, value: string)) =>
+    |> List.map(~f=((prop: string, value: string)) =>
          Js.Unsafe.obj([|(prop, Js.Unsafe.inject(Js.string(value)))|])
        )
     |> Array.of_list
     |> Js.array;
 
-  let options_unsafe = ({duration, easing}: options): Js.t(Js.js_array('a)) =>
+  let options_unsafe =
+      ({ duration, easing }: options): Js.t(Js.js_array('a)) =>
     [
       ("duration", Js.Unsafe.inject(duration)),
       ("easing", Js.Unsafe.inject(Js.string(easing))),
@@ -91,11 +93,10 @@ module Js = {
       |],
     );
 
-  let animate = ({options, keyframes}, elem: Js.t(Dom_html.element)) =>
-    if (keyframes != []) {
+  let animate = ({ options, keyframes }, elem: Js.t(Dom_html.element)) =>
+    if (!List.is_empty(keyframes)) {
       switch (animate_unsafe(keyframes, options, elem)) {
-      | exception exn =>
-        print_endline("Animation: " ++ Printexc.to_string(exn))
+      | exception exn => print_endline("Animation: " ++ Exn.to_string(exn))
       | () => ()
       };
     };
@@ -134,7 +135,7 @@ type transition_internal = {
  * when the animation is executed (`go`) */
 let tracked_elems: ref(list(transition_internal)) = ref([]);
 
-let animate_elem = (({box, animate, _}, elem, new_box)): unit =>
+let animate_elem = (({ box, animate, _ }, elem, new_box)): unit =>
   switch (box, new_box) {
   | (Some(init), Some(final)) =>
     Js.animate(animate(Existing(init, final)), elem)
@@ -149,15 +150,16 @@ let filter_visible_elements = (tracked_elems: list(transition_internal)) => {
   let client_height = client_height();
   let inner_height = inner_height();
   List.filter_map(
-    (tr: transition_internal) => {
-      switch (JsUtil.get_elem_by_id_opt(tr.id)) {
-      | None => None
-      | Some(elem) =>
-        let new_box = box_of(elem);
-        check_visible(client_height, inner_height, new_box)
-          ? Some((tr, elem, Some(new_box))) : None;
-      }
-    },
+    ~f=
+      (tr: transition_internal) => {
+        switch (JsUtil.get_elem_by_id_opt(tr.id)) {
+        | None => None
+        | Some(elem) =>
+          let new_box = box_of(elem);
+          check_visible(client_height, inner_height, new_box)
+            ? Some((tr, elem, Some(new_box))) : None;
+        }
+      },
     tracked_elems,
   );
 };
@@ -166,20 +168,35 @@ let filter_visible_elements = (tracked_elems: list(transition_internal)) => {
  * render phase, after recalc but before repaint */
 let go = (): unit =>
   if (tracked_elems^ != []) {
-    tracked_elems^ |> filter_visible_elements |> List.iter(animate_elem);
+    tracked_elems^ |> filter_visible_elements |> List.iter(~f=animate_elem);
     tracked_elems := [];
   };
+
+/* the caret glide is 125ms (Actions.move); a new request while the
+   previous glide is still in flight reads as decoration lag */
+let last_caret_glide: ref(float) = ref(0.);
+let caret_glide_available = (): bool => {
+  let now: float = Js_of_ocaml.Js.Unsafe.global##.Date##now();
+  if (now -. last_caret_glide^ > 170.) {
+    last_caret_glide := now;
+    true;
+  } else {
+    last_caret_glide := now; /* keep suppressing until input pauses */
+    false;
+  };
+};
 
 /* Request animations. Call this during the MVU update */
 let request = (transitions: list(transition)): unit => {
   tracked_elems :=
     List.map(
-      ({id, animate}: transition) =>
-        {
-          id,
-          box: Option.map(box_of, JsUtil.get_elem_by_id_opt(id)),
-          animate,
-        },
+      ~f=
+        ({ id, animate }: transition) =>
+          {
+            id,
+            box: Option.map(~f=box_of, JsUtil.get_elem_by_id_opt(id)),
+            animate,
+          },
       transitions,
     )
     @ tracked_elems^;
@@ -188,7 +205,7 @@ let request = (transitions: list(transition)): unit => {
 module Keyframes = {
   let transform_translate = (top: float, left: float): keyframe => (
     "transform",
-    Printf.sprintf("translate(%fpx, %fpx)", left, top),
+    sprintf("translate(%fpx, %fpx)", left, top),
   );
 
   let translate = (init: box, final: box): list(keyframe) => {
@@ -200,7 +217,7 @@ module Keyframes = {
 
   let transform_scale_uniform = (scale: float): keyframe => (
     "transform",
-    Printf.sprintf("scale(%f, %f)", scale, scale),
+    sprintf("scale(%f, %f)", scale, scale),
   );
 
   let scale_from_zero: list(keyframe) = [

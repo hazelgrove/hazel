@@ -66,11 +66,13 @@ let whitespace = [' ' '\t']+
    of lexing as a name. The editor's regexes work on decoded codepoints, so
    malformed bytes were never a name there either.
 
-   The implicit-hole marker `¿` (c2 bf) is subtracted for the same reason:
-   the editor puts it in neither class, so it is always its own token there,
-   and the QUESTION rule below must win over `identifier` even when the
-   marker abuts a name (`x¿`). Without the subtraction the fast path would
-   lex that as one IDENT and silently disagree with the editor.
+   The hole markers are subtracted for the same reason: the implicit-hole
+   marker `¿` (c2 bf) and the operator-hole marker `⧖` (e2 a7 96). The
+   editor puts them in neither class, so each is always its own token
+   there, and the QUESTION and CONCAVE_HOLE rules below must win over
+   `identifier` even when a marker abuts a name (`x¿`, `x⧖y`). Without
+   the subtraction the fast path would lex that as one IDENT and silently
+   disagree with the editor.
 
    Known divergences, all rooted in the same limitation: ocamllex cannot
    test the case of a multi-byte character, so a name starting with a
@@ -84,10 +86,11 @@ let utf8_2 = ['\195'-'\223'] cont | '\194' (cont # ['\191'])
 let utf8_4 = ['\240'-'\244'] cont cont cont
 let utf8_3 =
     (['\224'-'\239'] # ['\226']) cont cont
-  | '\226' (cont # ['\136' '\137' '\138']) cont
+  | '\226' (cont # ['\136' '\137' '\138' '\167']) cont
   | '\226' '\136' (cont # ['\136'])
   | '\226' '\137' (cont # ['\160' '\174' '\175'])
   | '\226' '\138' (cont # ['\134'])
+  | '\226' '\167' (cont # ['\150'])
 let nonascii = utf8_2 | utf8_3 | utf8_4
 let name_start = ['a'-'z' '_'] | nonascii
 let name_rest = ['a'-'z' 'A'-'Z' '0'-'9' '_'] | nonascii
@@ -101,18 +104,38 @@ let projector_invoke = "^^" ['a'-'z' 'A'-'Z' '0'-'9' '_']+
 (* Same name alphabet as `identifier`, minus `'`, matching Token.is_livelit:
    `^é` is a livelit in the editor, so it must be one token here too. *)
 let livelit_ident = '^' name_start name_rest*
-let comment = '#' [^ '#' '\n']* '#'
+let comment = '#' [^ '#']* '#'
 
 rule token = 
     parse 
-    | "undef" { UNDEF}
+    | "undefined" { UNDEF }
     | whitespace {token lexbuf }
-    | comment { token lexbuf }
+    | comment as text {
+        (* The lexer consumes the whole block at once. Keep diagnostics for
+           the following token on the correct line (including CRLF input). *)
+        let n = String.length text in
+        let rec lines i count bol =
+          if i >= n then (count, bol) else
+          match text.[i] with
+          | '\r' when i + 1 < n && Char.equal text.[i + 1] '\n' ->
+              lines (i + 2) (count + 1) (i + 2)
+          | '\r' | '\n' -> lines (i + 1) (count + 1) (i + 1)
+          | _ -> lines (i + 1) count bol
+        in
+        let count, bol = lines 0 0 0 in
+        if count > 0 then begin
+          let pos = lexbuf.lex_curr_p in
+          lexbuf.lex_curr_p <- { pos with
+            pos_lnum = pos.pos_lnum + count;
+            pos_bol = pos.pos_cnum - n + bol }
+        end;
+        token lexbuf
+      }
     | newline { advance_line lexbuf; token lexbuf}
     | ints as i { INT (Bigint.of_string i) }
     | float as f { FLOAT (parse_float_string f )}
-    | string as s { STRING (String.sub s 1 (String.length s - 2)) }
-    | quoted_label as l { QUOTED_LABEL (String.sub l 1 (String.length l - 2)) }
+    | string as s { STRING (String.sub s ~pos:1 ~len:(String.length s - 2)) }
+    | quoted_label as l { QUOTED_LABEL (String.sub l ~pos:1 ~len:(String.length l - 2)) }
     | projector_invoke as p { PROJECTOR_INVOKE p }
     | livelit_ident as l { LIVELIT_IDENT l }
     | "true" { TRUE }
@@ -200,6 +223,7 @@ rule token =
     | "@" {AT_SYMBOL}
     | "?" {QUESTION}
     | "\xc2\xbf" {QUESTION} (* ¿ implicit-hole marker (TextRoundtrip) *)
+    | "\xe2\xa7\x96" {CONCAVE_HOLE} (* ⧖ concave-grout marker: an OPERATOR hole *)
     | "_" {WILD}
     | "use" {USE}
     | "fix" {FIX}

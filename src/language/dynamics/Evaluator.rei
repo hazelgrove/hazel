@@ -6,7 +6,7 @@ type yielding_result =
   | EvaluationCompleted((Exp.t, EvaluatorState.t))
   | EvaluationYielded(yielding_evaluation);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type limited_result =
   | LimitedCompleted((Exp.t, EvaluatorState.t))
   | StepLimitExceeded;
@@ -36,6 +36,32 @@ let passes: ref(int);
 /* What evaluate does to a final value: the environment written in, ids
    replaced. */
 let finish: (~env: Environment.t(Exp.t), Exp.t) => Exp.t;
+
+/* evaluate, also returning the work done: the steps the trampoline
+   actually took, a reused result counting as one. Unlike the state's
+   step_count, it drops when results are reused. For Test_PerfBudgets. */
+let evaluate_counting_work:
+  (
+    ~prev: EvaluatorState.incr_eval=?,
+    ~eval_info: EvalInfo.t=?,
+    ~env: Environment.t(Exp.t),
+    Exp.t
+  ) =>
+  ((Exp.t, EvaluatorState.t), int);
+
+/* evaluate_counting_work under a step limit: None if the program has not
+   finished after step_limit steps. One evaluation both guards against a
+   program that diverges and counts the work of one that does not
+   (bench/perf_work.re). */
+let evaluate_counting_work_limited:
+  (
+    ~step_limit: int,
+    ~prev: EvaluatorState.incr_eval=?,
+    ~eval_info: EvalInfo.t=?,
+    ~env: Environment.t(Exp.t),
+    Exp.t
+  ) =>
+  option(((Exp.t, EvaluatorState.t), int));
 
 let evaluate_and_limit:
   (

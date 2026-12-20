@@ -23,8 +23,6 @@ type anchor = {
   primary: string,
   fallback: string,
   top: float,
-  left: float,
-  right: float,
 };
 
 let pending: ref(option(anchor)) = ref(None);
@@ -38,10 +36,8 @@ let find_anchor = (a: anchor): option(Js.t(Dom_html.element)) =>
   | None => find(a.fallback)
   };
 
-let rect_of = (el: Js.t(Dom_html.element)): (float, float, float) => {
-  let r = el##getBoundingClientRect;
-  (r##.top, r##.left, r##.right);
-};
+let top_of = (el: Js.t(Dom_html.element)): float =>
+  Js.to_float(el##getBoundingClientRect##.top);
 
 let capture =
     (~scope: option(string)=?, ~sample_id: option(int)=?, ()): unit => {
@@ -51,20 +47,15 @@ let capture =
     primary,
     fallback,
     top: 0.,
-    left: 0.,
-    right: 0.,
   };
   switch (find_anchor(a)) {
   | None => pending := None
   | Some(el) =>
-    let (top, left, right) = rect_of(el);
     pending :=
       Some({
         ...a,
-        top,
-        left,
-        right,
-      });
+        top: top_of(el),
+      })
   };
 };
 
@@ -81,22 +72,28 @@ let scroll_horizontally = (el: Js.t(Dom_html.element)): unit => {
       let main_rect = main##getBoundingClientRect;
       let vp_left = main_rect##.left;
       let vp_right = main_rect##.right;
-      let width = vp_right -. vp_left;
+      let width = Js.to_float(vp_right) -. Js.to_float(vp_left);
       let pad = 16.;
       let lookahead = width *. 0.10;
-      let el_width = el_rect##.right -. el_rect##.left;
+      let el_width =
+        Js.to_float(el_rect##.right) -. Js.to_float(el_rect##.left);
       let m = Float.max(pad, Float.min(lookahead, width -. el_width -. pad));
       let delta =
-        if (el_width > width -. 2. *. pad) {
-          el_rect##.left -. (vp_left +. pad);
-        } else if (el_rect##.left < vp_left +. m) {
-          el_rect##.left -. (vp_left +. m);
-        } else if (el_rect##.right > vp_right -. m) {
-          el_rect##.right -. (vp_right -. m);
+        if (Float.(el_width > width -. 2. *. pad)) {
+          Js.to_float(el_rect##.left) -. (Js.to_float(vp_left) +. pad);
+        } else if (Float.(
+                     Js.to_float(el_rect##.left) < Js.to_float(vp_left) +. m
+                   )) {
+          Js.to_float(el_rect##.left) -. (Js.to_float(vp_left) +. m);
+        } else if (Float.(
+                     Js.to_float(el_rect##.right) > Js.to_float(vp_right)
+                     -. m
+                   )) {
+          Js.to_float(el_rect##.right) -. (Js.to_float(vp_right) -. m);
         } else {
           0.;
         };
-      if (delta != 0.0) {
+      if (Float.(delta != 0.0)) {
         let sl: float = Js.Unsafe.get(main, Js.string("scrollLeft"));
         Js.Unsafe.set(
           main,
@@ -116,9 +113,8 @@ let consume = (): unit =>
     switch (find_anchor(a)) {
     | None => ()
     | Some(el) =>
-      let (new_top, _, _) = rect_of(el);
-      let delta = new_top -. a.top;
-      if (delta != 0.0) {
+      let delta = top_of(el) -. a.top;
+      if (Float.(delta != 0.0)) {
         let doc = Dom_html.document;
         Js.Opt.iter(
           doc##getElementById(Js.string("main")),

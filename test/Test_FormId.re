@@ -4,6 +4,7 @@
  * (Form.forms / Form.defs_of / Form.compound_defs). */
 open Alcotest;
 open Haz3lcore;
+open Poly;
 
 let mold_testable: testable(Mold.t) =
   testable(Fmt.using(Mold.show, Fmt.string), Mold.equal);
@@ -19,10 +20,10 @@ let family_testable: testable(Form.family) =
 /* All sorts, including Drv sorts. (Sort.all omits Mod/Sig/MPat.) */
 let all_sorts: list(Sort.t) =
   [Sort.Any, Pat, Typ, TPat, Rul, Exp, Mod, Sig, MPat]
-  @ List.map(s => Sort.Drv(s), Language.DrvSort.all);
+  @ List.map(~f=s => Sort.Drv(s), Language.DrvSort.all);
 
 let all_labels: list(Label.t) =
-  Form.forms |> List.map(snd) |> List.map((f: Form.def) => f.label);
+  Form.forms |> List.map(~f=snd) |> List.map(~f=(f: Form.def) => f.label);
 
 let token_corpus: list(Token.t) = [
   "x",
@@ -50,54 +51,74 @@ let token_corpus: list(Token.t) = [
   "then",
 ];
 
-let corpus_labels: list(Label.t) = List.map(t => [t], token_corpus);
+let corpus_labels: list(Label.t) = List.map(~f=t => [t], token_corpus);
 
 let case_name = (sort: Sort.t, label: Label.t): string =>
   Sort.to_string(sort) ++ " / " ++ Label.show(label);
 
 let is_compound_label = (label: Label.t): bool =>
-  Form.compound_defs(label) != [];
-
-/* The outer-nib shape-role of a mold, precedence-erased. */
-let shape_role = (m: Mold.t): (bool, bool) => {
-  let (l, r) = m.nibs;
-  let conv = (n: Nib.t) =>
-    switch (n.shape) {
-    | Convex => true
-    | Concave(_) => false
-    };
-  (conv(l), conv(r));
-};
+  !List.is_empty(Form.compound_defs(label));
 
 /* family construction: the family key is exactly the quotient of the
-   definition rows by (label, outer-nib shape-role). */
-let check_family_grouping = (): unit =>
-  List.iter(
-    ((fam1, d1): (Form.family, Form.def)) =>
-      List.iter(
-        ((fam2, d2): (Form.family, Form.def)) => {
-          let same_family = fam1 == fam2;
-          let same_key =
-            d1.label == d2.label
-            && shape_role(d1.mold) == shape_role(d2.mold);
-          check(
-            bool,
-            "grouping is (label, shape-role) quotient: "
-            ++ Form.show_family(fam1)
-            ++ " "
-            ++ Label.show(d1.label)
-            ++ " vs "
-            ++ Form.show_family(fam2)
-            ++ " "
-            ++ Label.show(d2.label),
-            same_key,
-            same_family,
-          );
-        },
-        Form.forms,
-      ),
-    Form.forms,
+   definition rows by (label, outer-nib shape-role), checked both ways: no
+   family spans two keys and no key spans two families. */
+let check_family_grouping = (): unit => {
+  /* A nib's shape-role is its shape with the precedence erased */
+  let shape_role = (n: Nib.t): Grout.shape =>
+    switch (n.shape) {
+    | Convex => Convex
+    | Concave(_) => Concave
+    };
+  let shape_role_testable: testable(Grout.shape) =
+    testable(Grout.pp_shape, Grout.equal_shape);
+  let key_testable =
+    pair(label_testable, pair(shape_role_testable, shape_role_testable));
+  let key =
+      ((_, d): (Form.family, Form.def))
+      : (Label.t, (Grout.shape, Grout.shape)) => (
+    d.label,
+    Tuple2.map(d.mold.nibs, ~f=shape_role),
   );
+  /* Fails listing each value of [by] whose rows disagree on [other] */
+  let check_determines =
+      (
+        type k,
+        type v,
+        msg: string,
+        by_t: testable(k),
+        by: ((Form.family, Form.def)) => k,
+        other_t: testable(v),
+        other: ((Form.family, Form.def)) => v,
+      )
+      : unit =>
+    check(
+      list(pair(by_t, list(other_t))),
+      msg,
+      [],
+      Form.forms
+      |> Util.ListUtil.group_by(by)
+      |> List.filter_map(~f=((k, rows)) =>
+           switch (List.map(rows, ~f=other) |> Util.ListUtil.dedup) {
+           | [_, _, ..._] as others => Some((k, others))
+           | _ => None
+           }
+         ),
+    );
+  check_determines(
+    "each family has one (label, shape-role) key",
+    family_testable,
+    fst,
+    key_testable,
+    key,
+  );
+  check_determines(
+    "each (label, shape-role) key has one family",
+    key_testable,
+    key,
+    family_testable,
+    fst,
+  );
+};
 
 /* family uniqueness: within a family, (out sort -> mold) is a
    function — rows sharing an out sort must have identical molds
@@ -105,52 +126,57 @@ let check_family_grouping = (): unit =>
    DotTyp/ProdProjection pair — is the one such case). */
 let check_family_uniqueness = (): unit =>
   List.iter(
-    (fam: Form.family) => {
-      let defs = Form.defs_of(fam);
-      check(
-        bool,
-        "every family is inhabited: " ++ Form.show_family(fam),
-        true,
-        defs != [],
-      );
-      List.iter(
-        (d1: Form.def) =>
-          List.iter(
-            (d2: Form.def) =>
-              if (d1.mold.out == d2.mold.out) {
-                check(
-                  mold_testable,
-                  "out->mold is a function in "
-                  ++ Form.show_family(fam)
-                  ++ " at "
-                  ++ Sort.to_string(d1.mold.out),
-                  d1.mold,
-                  d2.mold,
-                );
-              },
-            defs,
-          ),
-        defs,
-      );
-      List.iter(
-        (d: Form.def) =>
-          check(
-            label_testable,
-            "family label is row label: " ++ Form.show_family(fam),
-            Form.label_of_family(fam),
-            d.label,
-          ),
-        defs,
-      );
-    },
+    ~f=
+      (fam: Form.family) => {
+        let defs = Form.defs_of(fam);
+        check(
+          bool,
+          "every family is inhabited: " ++ Form.show_family(fam),
+          true,
+          defs != [],
+        );
+        List.iter(
+          ~f=
+            (d1: Form.def) =>
+              List.iter(
+                ~f=
+                  (d2: Form.def) =>
+                    if (d1.mold.out == d2.mold.out) {
+                      check(
+                        mold_testable,
+                        "out->mold is a function in "
+                        ++ Form.show_family(fam)
+                        ++ " at "
+                        ++ Sort.to_string(d1.mold.out),
+                        d1.mold,
+                        d2.mold,
+                      );
+                    },
+                defs,
+              ),
+          defs,
+        );
+        List.iter(
+          ~f=
+            (d: Form.def) =>
+              check(
+                label_testable,
+                "family label is row label: " ++ Form.show_family(fam),
+                Form.label_of_family(fam),
+                d.label,
+              ),
+          defs,
+        );
+      },
     Form.all_of_family,
   );
 
 /* classify_label is total and label-preserving; it picks the first
    remold candidate when one fits the sort (storing that sort), and
-   otherwise falls back to stored-sort Any with the Any-fallback mold
-   (Parens: op wrapping one child; bin for operator-shaped tokens, op
-   otherwise). It emits TokInfix only where nothing else fits. */
+   otherwise falls back to stored-sort Any with the fallback mold
+   (Parens: op wrapping one child; a multi-token family with rows: one
+   of its own rows; bin for operator-shaped tokens, op otherwise). It
+   emits TokInfix only where nothing else fits. */
 let check_classify = (sort: Sort.t, label: Label.t): unit => {
   let name = case_name(sort, label);
   let (id, stored) = Form.classify_label(sort, label);
@@ -168,9 +194,10 @@ let check_classify = (sort: Sort.t, label: Label.t): unit => {
     | Form.TokInfix(_) =>
       Form.remold_candidates(label, sort)
       |> List.for_all(
-           fun
-           | (Form.TokInfix(_), _) => true
-           | _ => false,
+           ~f=
+             fun
+             | (Form.TokInfix(_), _) => true
+             | _ => false,
          )
     | _ => true
     },
@@ -194,21 +221,49 @@ let check_classify = (sort: Sort.t, label: Label.t): unit => {
       | TokInfix(_) => false
       };
     check(bool, "fallback class: " ++ name, true, fallback_ok);
-    let fallback_mold =
-      switch (id, label) {
-      | (Compound(Parens), _) => Mold.mk_op(Sort.Any, [Sort.Any])
-      | (_, [t])
-          when
-            Token.is_potential_operator(t) && !Token.is_potential_operand(t) =>
-        Mold.mk_bin(Precedence.max, Sort.Any, [])
-      | _ => Mold.mk_op(Sort.Any, [])
-      };
-    check(
-      mold_testable,
-      "fallback mold: " ++ name,
-      fallback_mold,
-      Form.mold_of(id, stored),
-    );
+    let mold = Form.mold_of(id, stored);
+    switch (id, label) {
+    | (Compound(Parens), _) =>
+      check(
+        mold_testable,
+        "fallback mold: " ++ name,
+        Mold.mk_op(Sort.Any, [Sort.Any]),
+        mold,
+      )
+    /* A multi-token family always keeps one of its OWN row molds rather
+       than the childless Any fallback (Form.mold_of), so that a tile
+       with children never wears a mold without inner sorts (and a
+       row-less multi-token family fails loudly rather than matching the
+       childless fallback below). */
+    | (Compound(fam), [_, _, ..._]) =>
+      check(
+        bool,
+        "fallback mold is a row of the family: " ++ name,
+        true,
+        List.exists(Form.defs_of(fam), ~f=(def: Form.def) =>
+          Mold.equal(def.mold, mold)
+        ),
+      );
+      check(
+        int,
+        "fallback mold arity: " ++ name,
+        List.length(label) - 1,
+        List.length(mold.in_),
+      );
+    | (Compound(_), [] | [_])
+    | (Tok(_), _)
+    | (TokInfix(_), _) =>
+      let fallback_mold =
+        switch (label) {
+        | [t]
+            when
+              Token.is_potential_operator(t)
+              && !Token.is_potential_operand(t) =>
+          Mold.mk_bin(Precedence.max, Sort.Any, [])
+        | _ => Mold.mk_op(Sort.Any, [])
+        };
+      check(mold_testable, "fallback mold: " ++ name, fallback_mold, mold);
+    };
   };
 };
 
@@ -225,41 +280,43 @@ let check_remold = (sort: Sort.t, label: Label.t): unit => {
   let name = case_name(sort, label);
   let cands = Form.remold_candidates(label, sort);
   List.iter(
-    ((c, st)) => {
-      check(sort_testable, "candidate sort: " ++ name, sort, st);
-      check(
-        sort_testable,
-        "candidate mold sort: " ++ name,
-        sort,
-        Form.mold_of(c, st).out,
-      );
-      check(
-        label_testable,
-        "candidate label: " ++ name,
-        label,
-        Form.label_of(c),
-      );
-    },
+    ~f=
+      ((c, st)) => {
+        check(sort_testable, "candidate sort: " ++ name, sort, st);
+        check(
+          sort_testable,
+          "candidate mold sort: " ++ name,
+          sort,
+          Form.mold_of(c, st).out,
+        );
+        check(
+          label_testable,
+          "candidate label: " ++ name,
+          label,
+          Form.label_of(c),
+        );
+      },
     cands,
   );
   let expected_compounds =
     Form.forms
-    |> List.filter(((_, def): (Form.family, Form.def)) =>
+    |> List.filter(~f=((_, def): (Form.family, Form.def)) =>
          def.label == label && def.mold.out == sort
        )
-    |> List.map(fst);
+    |> List.map(~f=fst);
   let actual_compounds =
     cands
     |> List.filter_map(
-         fun
-         | (Form.Compound(fam), _) => Some(fam)
-         | _ => None,
+         ~f=
+           fun
+           | (Form.Compound(fam), _) => Some(fam)
+           | _ => None,
        );
   check(
     list(family_testable),
     "compound families (multiset): " ++ name,
-    List.sort(compare, expected_compounds),
-    List.sort(compare, actual_compounds),
+    List.sort(~compare, expected_compounds),
+    List.sort(~compare, actual_compounds),
   );
   let rec phases_ok = (cands, phase) =>
     switch (cands) {
@@ -278,15 +335,16 @@ let check_remold = (sort: Sort.t, label: Label.t): unit => {
     switch (label) {
     | [t] =>
       Form.is_infix_delimiter_op_prefix(t)
-      && List.mem(sort, [Sort.Exp, Pat, Typ, TPat])
+      && List.mem([Sort.Exp, Pat, Typ, TPat], sort, ~equal=Sort.equal)
     | _ => false
     };
   let tok_infix =
     cands
     |> List.filter(
-         fun
-         | (Form.TokInfix(_), _) => true
-         | _ => false,
+         ~f=
+           fun
+           | (Form.TokInfix(_), _) => true
+           | _ => false,
        );
   check(
     bool,
@@ -295,13 +353,14 @@ let check_remold = (sort: Sort.t, label: Label.t): unit => {
     tok_infix != [],
   );
   List.iter(
-    ((c, st)) =>
-      check(
-        mold_testable,
-        "TokInfix mold is the concave-grout bin: " ++ name,
-        Mold.mk_bin(Precedence.concave_grout, sort, []),
-        Form.mold_of(c, st),
-      ),
+    ~f=
+      ((c, st)) =>
+        check(
+          mold_testable,
+          "TokInfix mold is the concave-grout bin: " ++ name,
+          Mold.mk_bin(Precedence.concave_grout, sort, []),
+          Form.mold_of(c, st),
+        ),
     tok_infix,
   );
 };
@@ -314,9 +373,10 @@ let check_same_label_order = (): unit => {
   let compounds = (label: Label.t, sort: Sort.t): list(Form.family) =>
     Form.remold_candidates(label, sort)
     |> List.filter_map(
-         fun
-         | (Form.Compound(fam), _) => Some(fam)
-         | _ => None,
+         ~f=
+           fun
+           | (Form.Compound(fam), _) => Some(fam)
+           | _ => None,
        );
   let pin = (name, label, sort, expected) =>
     check(list(family_testable), name, expected, compounds(label, sort));
@@ -371,27 +431,260 @@ let tests = (
       `Quick,
       () =>
       List.iter(
-        (fam: Form.family) =>
-          List.iter(
-            (def: Form.def) => {
-              let name = Form.show_family(fam);
-              check(
-                label_testable,
-                name ++ " label",
-                def.label,
-                Form.label_of(Form.Compound(fam)),
-              );
-              check(
-                mold_testable,
-                name ++ " mold at " ++ Sort.to_string(def.mold.out),
-                def.mold,
-                Form.mold_of(Form.Compound(fam), def.mold.out),
-              );
-            },
-            Form.defs_of(fam),
-          ),
+        ~f=
+          (fam: Form.family) =>
+            List.iter(
+              ~f=
+                (def: Form.def) => {
+                  let name = Form.show_family(fam);
+                  check(
+                    label_testable,
+                    name ++ " label",
+                    def.label,
+                    Form.label_of(Form.Compound(fam)),
+                  );
+                  check(
+                    mold_testable,
+                    name ++ " mold at " ++ Sort.to_string(def.mold.out),
+                    def.mold,
+                    Form.mold_of(Form.Compound(fam), def.mold.out),
+                  );
+                },
+              Form.defs_of(fam),
+            ),
         Form.all_of_family,
       )
+    ),
+    test_case(
+      "a rowless multi-token family keeps an own row mold, not a childless one",
+      `Quick,
+      () => {
+        /* Rule has rows only at Rul and Drv(Exp), Case only at Exp and
+           Drv(Exp); classify_label stamps Sort.Any when nothing fits.
+           Such a tile still has children, so its mold must have inner
+           sorts — a childless operand mold made MakeTerm and
+           Segment.remold_tile index past `in_`
+           (Invalid_argument("List.nth_exn ..."), formerly Failure("nth")). */
+        let check_row = (fam: Form.family, sort: Sort.t) => {
+          let name = Form.show_family(fam) ++ " at " ++ Sort.to_string(sort);
+          let mold = Form.mold_of(Form.Compound(fam), sort);
+          check(
+            int,
+            name ++ ": mold arity",
+            List.length(Form.label_of(Form.Compound(fam))) - 1,
+            List.length(mold.in_),
+          );
+          check(
+            bool,
+            name ++ ": mold is a row of the family",
+            true,
+            List.exists(Form.defs_of(fam), ~f=(def: Form.def) =>
+              Mold.equal(def.mold, mold)
+            ),
+          );
+        };
+        check_row(Rule, Sort.Any);
+        check_row(Case, Sort.Mod);
+        check_row(If, Sort.Any);
+        check_row(Let, Sort.Any);
+        /* and it stays in the requested language layer */
+        check(
+          sort_testable,
+          "Rule at Drv(Pat) takes the Drv row",
+          Sort.Drv(Exp),
+          Form.mold_of(Form.Compound(Rule), Sort.Drv(Pat)).out,
+        );
+      },
+    ),
+    test_case(
+      "multi-token fallback stays in requested language layer (never Drv unless Drv requested)",
+      `Quick,
+      () =>
+      List.iter(
+        ~f=
+          fam =>
+            if (fam != Form.Parens
+                && List.length(Form.label_of(Form.Compound(fam))) >= 2) {
+              let defs = Form.defs_of(fam);
+              let first = List.hd_exn(defs);
+              let first_non_drv =
+                List.find(defs, ~f=(d: Form.def) =>
+                  !Sort.is_drv(d.mold.out)
+                );
+              let first_drv =
+                List.find(defs, ~f=(d: Form.def) => Sort.is_drv(d.mold.out));
+              let expected_non_drv =
+                Option.value(first_non_drv, ~default=first).mold;
+              let expected_drv = Option.value(first_drv, ~default=first).mold;
+              let any_mold = Form.mold_of(Form.Compound(fam), Sort.Any);
+              check(
+                mold_testable,
+                Form.show_family(fam) ++ " at Any",
+                expected_non_drv,
+                any_mold,
+              );
+              if (Option.is_some(first_non_drv)) {
+                check(
+                  bool,
+                  Form.show_family(fam) ++ " at Any is non-Drv",
+                  false,
+                  Sort.is_drv(any_mold.out),
+                );
+              };
+              List.iter(
+                ~f=
+                  sort => {
+                    let has_row =
+                      List.exists(defs, ~f=(d: Form.def) =>
+                        Sort.equal(d.mold.out, sort)
+                      );
+                    if (!has_row) {
+                      let expected =
+                        Sort.is_drv(sort) ? expected_drv : expected_non_drv;
+                      check(
+                        mold_testable,
+                        Form.show_family(fam)
+                        ++ " fallback at "
+                        ++ Sort.to_string(sort),
+                        expected,
+                        Form.mold_of(Form.Compound(fam), sort),
+                      );
+                    };
+                  },
+                all_sorts,
+              );
+            },
+        Form.all_of_family,
+      )
+    ),
+    test_case(
+      "mold_of prefers matching row, else first row in layer (If, Let, Ap, Rule pins)",
+      `Quick,
+      () => {
+        /* If and Let declare Drv(Exp) before Exp in rows_of; non-Drv /
+           Sort.Any fallbacks must still select the Exp row (never Drv
+           unless the requested sort is Drv). Ap declares Exp, Pat, Typ,
+           Drv(Exp), Drv(Pat); pinning catches silent changes to child
+           parsing if rows_of is reordered within a layer. */
+        let check_mold = (label, fam, requested, expected_out, expected_in) => {
+          let mold = Form.mold_of(Form.Compound(fam), requested);
+          check(sort_testable, label ++ ": out", expected_out, mold.out);
+          check(
+            list(sort_testable),
+            label ++ ": in_",
+            expected_in,
+            mold.in_,
+          );
+        };
+        check_mold(
+          "If at Exp",
+          Form.If,
+          Sort.Exp,
+          Sort.Exp,
+          [Sort.Exp, Sort.Exp],
+        );
+        check_mold(
+          "If at Drv(Exp)",
+          Form.If,
+          Sort.Drv(Exp),
+          Sort.Drv(Exp),
+          [Sort.Drv(Exp), Sort.Drv(Exp)],
+        );
+        check_mold(
+          "If at Any falls back to Exp (non-Drv)",
+          Form.If,
+          Sort.Any,
+          Sort.Exp,
+          [Sort.Exp, Sort.Exp],
+        );
+        check_mold(
+          "If at Pat falls back to Exp (non-Drv)",
+          Form.If,
+          Sort.Pat,
+          Sort.Exp,
+          [Sort.Exp, Sort.Exp],
+        );
+        check_mold(
+          "If at Drv(Pat) falls back to Drv(Exp)",
+          Form.If,
+          Sort.Drv(Pat),
+          Sort.Drv(Exp),
+          [Sort.Drv(Exp), Sort.Drv(Exp)],
+        );
+        check_mold(
+          "Let at Exp",
+          Form.Let,
+          Sort.Exp,
+          Sort.Exp,
+          [Sort.Pat, Sort.Exp],
+        );
+        check_mold(
+          "Let at Drv(Exp)",
+          Form.Let,
+          Sort.Drv(Exp),
+          Sort.Drv(Exp),
+          [Sort.Drv(Pat), Sort.Drv(Exp)],
+        );
+        check_mold(
+          "Let at Any falls back to Exp (non-Drv)",
+          Form.Let,
+          Sort.Any,
+          Sort.Exp,
+          [Sort.Pat, Sort.Exp],
+        );
+        check_mold(
+          "Let at Pat falls back to Exp (non-Drv)",
+          Form.Let,
+          Sort.Pat,
+          Sort.Exp,
+          [Sort.Pat, Sort.Exp],
+        );
+        check_mold(
+          "Let at Drv(Pat) falls back to Drv(Exp)",
+          Form.Let,
+          Sort.Drv(Pat),
+          Sort.Drv(Exp),
+          [Sort.Drv(Pat), Sort.Drv(Exp)],
+        );
+        check_mold("Ap at Exp", Form.Ap, Sort.Exp, Sort.Exp, [Sort.Exp]);
+        check_mold("Ap at Pat", Form.Ap, Sort.Pat, Sort.Pat, [Sort.Pat]);
+        check_mold("Ap at Typ", Form.Ap, Sort.Typ, Sort.Typ, [Sort.Typ]);
+        check_mold(
+          "Ap at Any falls back to first non-Drv row",
+          Form.Ap,
+          Sort.Any,
+          Sort.Exp,
+          [Sort.Exp],
+        );
+        check_mold(
+          "Ap at Mod falls back to first non-Drv row",
+          Form.Ap,
+          Sort.Mod,
+          Sort.Exp,
+          [Sort.Exp],
+        );
+        check_mold(
+          "Ap at Drv(Typ) falls back to first Drv row",
+          Form.Ap,
+          Sort.Drv(Typ),
+          Sort.Drv(Exp),
+          [Sort.Drv(Exp)],
+        );
+        check_mold(
+          "Rule at Any falls back to Rul (non-Drv)",
+          Form.Rule,
+          Sort.Any,
+          Sort.Rul,
+          [Sort.Pat],
+        );
+        check_mold(
+          "Rule at Drv(Pat) falls back to Drv(Exp)",
+          Form.Rule,
+          Sort.Drv(Pat),
+          Sort.Drv(Exp),
+          [Sort.Drv(Pat)],
+        );
+      },
     ),
     test_case(
       "classify_label on all form labels x all sorts: label-preserving, "
@@ -399,27 +692,29 @@ let tests = (
       `Quick,
       () =>
       List.iter(
-        label =>
-          List.iter(
-            sort => {
-              check_classify(sort, label);
-              let (id, stored) = Form.classify_label(sort, label);
-              /* a registered label may classify as Tok when an atomic
-                 class wins (e.g. "let" as a Var at Exp), but never as
-                 the (Tok, Any) unregistered fallback */
-              check(
-                bool,
-                "registered label never (Tok, Any): "
-                ++ case_name(sort, label),
-                true,
-                switch (id, stored) {
-                | (Form.Tok(_), Sort.Any) => false
-                | _ => true
+        ~f=
+          label =>
+            List.iter(
+              ~f=
+                sort => {
+                  check_classify(sort, label);
+                  let (id, stored) = Form.classify_label(sort, label);
+                  /* a registered label may classify as Tok when an atomic
+                     class wins (e.g. "let" as a Var at Exp), but never as
+                     the (Tok, Any) unregistered fallback */
+                  check(
+                    bool,
+                    "registered label never (Tok, Any): "
+                    ++ case_name(sort, label),
+                    true,
+                    switch (id, stored) {
+                    | (Form.Tok(_), Sort.Any) => false
+                    | _ => true
+                    },
+                  );
                 },
-              );
-            },
-            all_sorts,
-          ),
+              all_sorts,
+            ),
         all_labels,
       )
     ),
@@ -429,33 +724,39 @@ let tests = (
       `Quick,
       () =>
       List.iter(
-        t =>
-          List.iter(
-            sort => {
-              check_classify(sort, [t]);
-              let (id, stored) = Form.classify_label(sort, [t]);
-              check(
-                bool,
-                "mold sort in {sort, Any}: " ++ case_name(sort, [t]),
-                true,
-                List.mem(Form.mold_of(id, stored).out, [sort, Sort.Any]),
-              );
-              if (!is_compound_label([t])) {
-                check(
-                  bool,
-                  "unregistered token never Compound: "
-                  ++ case_name(sort, [t]),
-                  true,
-                  switch (id) {
-                  | Form.Compound(_) => false
-                  | Form.Tok(_)
-                  | Form.TokInfix(_) => true
-                  },
-                );
-              };
-            },
-            all_sorts,
-          ),
+        ~f=
+          t =>
+            List.iter(
+              ~f=
+                sort => {
+                  check_classify(sort, [t]);
+                  let (id, stored) = Form.classify_label(sort, [t]);
+                  check(
+                    bool,
+                    "mold sort in {sort, Any}: " ++ case_name(sort, [t]),
+                    true,
+                    List.mem(
+                      [sort, Sort.Any],
+                      Form.mold_of(id, stored).out,
+                      ~equal=Sort.equal,
+                    ),
+                  );
+                  if (!is_compound_label([t])) {
+                    check(
+                      bool,
+                      "unregistered token never Compound: "
+                      ++ case_name(sort, [t]),
+                      true,
+                      switch (id) {
+                      | Form.Compound(_) => false
+                      | Form.Tok(_)
+                      | Form.TokInfix(_) => true
+                      },
+                    );
+                  };
+                },
+              all_sorts,
+            ),
         token_corpus,
       )
     ),
@@ -465,9 +766,42 @@ let tests = (
       `Quick,
       () =>
       List.iter(
-        label => List.iter(sort => check_remold(sort, label), all_sorts),
+        ~f=
+          label =>
+            List.iter(~f=sort => check_remold(sort, label), all_sorts),
         all_labels @ corpus_labels,
       )
+    ),
+    test_case(
+      "is_infix_delimiter_op_prefix matches exactly the prefix tokens",
+      `Quick,
+      () => {
+        let all_prefixes =
+          Form.infix_delimiter_ops_prefixes @ Form.symbolic_delim_prefixes;
+        let expected_set = String.Set.of_list(all_prefixes);
+        List.iter(
+          ~f=
+            t =>
+              check(
+                bool,
+                "prefix token is a member: " ++ t,
+                true,
+                Form.is_infix_delimiter_op_prefix(t),
+              ),
+          all_prefixes,
+        );
+        List.iter(
+          ~f=
+            t =>
+              check(
+                bool,
+                "token membership agrees with prefix set: " ++ t,
+                Set.mem(expected_set, t),
+                Form.is_infix_delimiter_op_prefix(t),
+              ),
+          ["", "->", "=>", "let", "foo", ...token_corpus],
+        );
+      },
     ),
   ],
 );

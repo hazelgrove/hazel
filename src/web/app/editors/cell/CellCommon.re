@@ -1,3 +1,6 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Virtual_dom.Vdom;
 open Node;
 
@@ -9,7 +12,8 @@ let simple_cell_item = (content: list(Node.t)) =>
 let caption = (~rest: option(string)=?, bolded: string) =>
   div(
     ~attrs=[Attr.classes(["cell-caption"])],
-    [strong([text(bolded)])] @ (rest |> Option.map(text) |> Option.to_list),
+    [strong([text(bolded)])]
+    @ (rest |> Option.map(~f=text) |> Option.to_list),
   );
 
 let simple_cell_view = (items: list(t)) =>
@@ -45,7 +49,7 @@ let wrong_impl_caption = (~inject_delete, sub: string, n: int) => {
       div(
         ~attrs=[
           Attr.class_("instructor-edit-icon"),
-          Attr.on_mousedown(_ =>
+          Attr.on_mousedown_js_of_ocaml(_ =>
             Virtual_dom.Vdom.Effect.(
               Many([Prevent_default, Stop_propagation])
             )

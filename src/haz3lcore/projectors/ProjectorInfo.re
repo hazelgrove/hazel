@@ -48,9 +48,7 @@ let utility: ProjectorBase.utility = {
       };
     };
   };
-  /* NOTE: Setting indent to anything other than "" has serious
-   * perf implications when there are lots of probes on the screen */
-  let seg_to_string = Printer.of_segment(~holes="?", ~indent="");
+  let seg_to_string = Printer.of_segment(~holes="?");
   {
     term_to_seg: (~inline, any) => term_to_seg(inline, any),
     typ_to_seg_with_diff_ids: (~inline, ~ctx, ~against, typ) =>
@@ -82,8 +80,8 @@ let mk_info =
         | Some(r) =>
           Dynamics.Map.lookup(r.probe_id, dynamics)
           |> Option.value(~default=[])
-          |> List.find_opt(s => Sample.ref_matches(r, s))
-          |> Option.map((s: Sample.t) => (s.step_start, s.step_end))
+          |> List.find(~f=s => Sample.ref_matches(r, s))
+          |> Option.map(~f=(s: Sample.t) => (s.step_start, s.step_end))
         };
       Some({
         samples,
@@ -100,8 +98,8 @@ let mk_info =
         try(Some(Segment.root_id(Segment.skel(seg), seg))) {
         | _ => None
         };
-      Option.bind(inner_id, id =>
-        Option.bind(elaborated, Exp.find_by_id(id))
+      Option.bind(inner_id, ~f=id =>
+        Option.bind(elaborated, ~f=Exp.find_by_id(id))
       );
     } else {
       None;
@@ -136,16 +134,17 @@ module ShapeMapSemantics = {
       : (Id.Map.t(ProjectorCore.Shape.t), Id.Map.t(ProjectorBase.error)) => {
     let both =
       Id.Map.map(
-        from_semantics(
-          refractors.sample_focus,
-          statics,
-          dynamics,
-          ~elaborated,
-        ),
         proj_map,
+        ~f=
+          from_semantics(
+            refractors.sample_focus,
+            statics,
+            dynamics,
+            ~elaborated,
+          ),
       );
-    let shapes = Id.Map.map(((shape, _)) => shape, both);
-    let errors = Id.Map.filter_map((_, (_, err)) => err, both);
+    let shapes = Id.Map.map(both, ~f=((shape, _)) => shape);
+    let errors = Id.Map.filter_map(both, ~f=((_, err)) => err);
     (shapes, errors);
   };
 };
