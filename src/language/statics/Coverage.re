@@ -120,10 +120,12 @@ module Ctr = {
         |> List.filter_map(
              ~f=
                fun
-               | ConstructorMap.Variant(ctr, _, None) =>
-                 Some((mk(ctr, 0), []))
-               | Variant(ctr, _, Some(arg_ty)) =>
-                 Some((mk(ctr, 1), [arg_ty]))
+               | ConstructorMap.Variant(ctr, _, arg_ty)
+                   when Token.is_semantic_ctr(ctr) => {
+                   let args = Option.to_list(arg_ty);
+                   Some((mk(ctr, List.length(args)), args));
+                 }
+               | Variant(_)
                | BadEntry(_) => None,
            )
         |> Map.of_list,

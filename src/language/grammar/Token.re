@@ -446,6 +446,15 @@ let capitalized_name_regexp =
   unicode_regexp("^" ++ uppercase_start ++ name_rest_class ++ "*$");
 let is_ctr = unicode_match(capitalized_name_regexp);
 
+/* The builtin $Meta sum uses two reserved names outside the source
+   constructor naming rule. */
+let is_semantic_ctr = s =>
+  switch (s) {
+  | "$e"
+  | "$v" => true
+  | _ => is_ctr(s)
+  };
+
 /* Keywords pass is_var but cannot lex as an identifier in label position,
    so they need the quotes too (#2512). */
 let quote_label_when_necessary = (l: string): string =>
