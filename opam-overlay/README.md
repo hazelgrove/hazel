@@ -2,7 +2,8 @@
 
 A tiny opam repository that `scripts/opam-repos.sh` (run by `make deps` and
 `make change-deps`) selects for the current switch as
-`hazel-overlay-<checkout id>`, ranked first. Each entry shadows the same package version from the upstream
+`hazel-overlay-<switch>`, ranked first, pointing at the checkout it last ran
+from. Each entry shadows the same package version from the upstream
 repositories (opam.ocaml.org, and Jane Street's repository for the
 `v0.18~preview` packages) and adds one patch:
 
