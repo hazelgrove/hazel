@@ -63,8 +63,14 @@ with the incremental cache after an edit beats evaluating from scratch, on
 every program in `hazel-programs/` (tutorial lessons, `.hzt`, as their
 `@solution`, or their `@code` if they have none) and `bench/eval-bench.hz`.
 The harness edits the last numeric or string expression literal in source
-order, keeping every id as a text edit would. It adds one to a number or
-appends `!` to a string. Programs without such a literal are skipped.
+order (including the syntax inside projectors), keeping every id as a text
+edit would. It adds one to a number or appends `!` to a string; a float
+that adding one leaves unchanged (`nan`, an infinity, or one too large for
+one to register) is passed over for the literal before it. Programs without
+such a literal are skipped as `no-literal`, and programs that are already a
+value (no steps from scratch, such as a lesson that is a bare `0`) as
+`zero-steps`: there is nothing to re-evaluate, and the overheads of two
+empty runs would skew the ratios.
 
 Each repetition evaluates the original program to seed the cache. The two
 timed runs use independent parses of the edited program, so memoized
@@ -82,7 +88,10 @@ with the same streaming bookkeeping as the eval worker.
   worker's size threshold (`WorkerServer.wants_incremental`).
 
 After both timers stop, the harness compares the final expressions with
-`Equality.semantic.exp` and checks the results of every test instance.
+`Equality.semantic.exp` (counting a `nan` on both sides at the same place
+as equal) and checks the results of every test instance. A final result
+counts as finished when it is a value in substitution mode, the form the
+evaluator returns it in.
 Disagreement produces a `mismatch` status naming the differing result.
 Indeterminate results (including dynamic error holes) or unfinished tests
 produce `indet`. Matching failed assertions produce `failed-test`. These
@@ -198,7 +207,9 @@ node --test bench/test_perf_comment.js
 ```
 
 After building `bench/perf_incr.bc.js`, the same Python command also runs
-the harness smoke tests in `bench/test_perf_incr.py`.
+the harness smoke tests in `bench/test_perf_incr.py` (skipped without the
+bundle). CI runs them after building the head's bundle, with
+`PERF_INCR_BUNDLE` pointing at it, which makes a missing bundle a failure.
 
 ### Running it locally
 

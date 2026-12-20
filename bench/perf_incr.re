@@ -109,7 +109,7 @@ let parse = (path: string): option((MakeTerm.t, list(Id.t))) => {
   |> Option.map(z => {
        let (parsed, snapshot) =
          MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp);
-       (parsed, Segment.ids(snapshot.source));
+       (parsed, Segment.IDs.all(snapshot.source));
      });
 };
 
@@ -118,19 +118,22 @@ let parse = (path: string): option((MakeTerm.t, list(Id.t))) => {
 /* The literal the edit changes, and what it becomes: the same type, so the
    edited program typechecks as the original did. Bool is not one: there
    are two of them, and a flipped condition is a different program rather
-   than a different value. */
+   than a different value. Nor is a float that adding 1 leaves as it was
+   (nan, an infinity, or one too large for 1 to register): that "edit"
+   would not change the program. */
 let bumped = (a: Atom.t): option(Atom.t) =>
   switch (a) {
   | Int(n) => Some(Int(Util.Bigint.(n + of_int(1))))
   | SInt(n) => Some(SInt(n + 1))
   | Nat(n) => Some(Nat(Util.Bigint.(n + of_int(1))))
-  | Float(f) => Some(Float(f +. 1.0))
+  | Float(f) => Float.equal(f +. 1.0, f) ? None : Some(Float(f +. 1.0))
   | String(s) => Some(String(s ++ "!"))
   | Bool(_) => None
   };
 
-/* Segment.ids visits sibling tiles and their children in source order.
-   Look up expression literals from the end, skipping e.g. patterns. */
+/* Segment.IDs.all visits sibling tiles and their children in source order,
+   including the syntax inside projectors. Look up expression literals from
+   the end, skipping e.g. patterns. */
 let last_literal =
     ((parsed: MakeTerm.t, ids)): option((Id.t, Atom.t, Atom.t)) =>
   List.find_map(
@@ -198,6 +201,7 @@ type outcome =
       counts,
     })
   | NoLiteral
+  | ZeroSteps
   | OverLimit
   | Unparsed
   | Indeterminate
@@ -253,13 +257,46 @@ let timed_evaluation = (~step_limit, ~prev, (elab, eval_info)) => {
   };
 };
 
+/* A finished result in the form the evaluator returns it: functions
+   substituted into, not closed over, so checked in substitution mode. In
+   environment mode a substituted function would still step to a closure,
+   and a finished program would count as indeterminate. */
+let rec check_value = (~in_closure=?, env, d) =>
+  ValueChecker.CV.transition(
+    check_value,
+    ~mode=`Substitution,
+    ~in_closure?,
+    env,
+    d,
+  );
+let is_value = (exp: Exp.t): bool =>
+  check_value(Environment.empty, exp) == ValueChecker.Value;
+
+/* Equality.semantic compares literals with (==), under which nan is not
+   nan. Both sides computing nan at the same place is agreement, so each
+   nan becomes the same token, one no parse can produce (it has a space),
+   before comparing. */
+let nan_token = "perf_incr nan";
+let without_nans = (exp: Exp.t): Exp.t => {
+  let f_exp = (continue, e: Exp.t): Exp.t =>
+    switch (e.term) {
+    | Atom(Float(f)) when Float.is_nan(f) => {
+        ...e,
+        term: Invalid(nan_token),
+      }
+    /* not a nan, whatever form it is: keep it, and look inside */
+    | _ => continue(e)
+    };
+  TermBase.Exp.map_term(~f_exp, exp);
+};
+let same_exp = (a: Exp.t, b: Exp.t): bool =>
+  Equality.semantic.exp(without_nans(a), without_nans(b));
+
 /* The parses have different ids. Match test sites by source position and
    compare every instance, including repeated executions of the same test. */
 let same_tests = (ids, other_ids, tests: TestMap.t, other_tests: TestMap.t) => {
   let same_instance = (a: TestMap.instance_report, b: TestMap.instance_report) =>
-    a.status == b.status
-    && a.hint == b.hint
-    && Equality.semantic.exp(a.exp, b.exp);
+    a.status == b.status && a.hint == b.hint && same_exp(a.exp, b.exp);
   List.equal(
     ((id, reports), (other_id, other_reports)) =>
       List.find_index(Id.equal(id), ids)
@@ -272,9 +309,8 @@ let same_tests = (ids, other_ids, tests: TestMap.t, other_tests: TestMap.t) => {
 
 let check_results =
     (scratch_ids, incr_ids, (scratch, tests), (incr, incr_tests)) => {
-  let is_value = ValueChecker.is_value(scratch);
-  if (is_value != ValueChecker.is_value(incr)
-      || !Equality.semantic.exp(scratch, incr)) {
+  let finished = is_value(scratch);
+  if (finished != is_value(incr) || !same_exp(scratch, incr)) {
     raise(Unmeasured(Mismatch("final result")));
   };
   if (!same_tests(scratch_ids, incr_ids, tests, incr_tests)) {
@@ -283,10 +319,13 @@ let check_results =
   let has_status = status =>
     List.exists(
       ((_, reports)) =>
-        List.exists(r => TestMap.get_status(r) == status, reports),
+        List.exists(
+          (r: TestMap.instance_report) => r.status == status,
+          reports,
+        ),
       tests,
     );
-  if (!is_value || has_status(Indet)) {
+  if (!finished || has_status(Indet)) {
     raise(Unmeasured(Indeterminate));
   };
   if (has_status(Fail)) {
@@ -307,6 +346,11 @@ let rep = (~step_limit, ~fresh): rep => {
     timed_evaluation(~step_limit, ~prev, incr);
   check_results(scratch_ids, incr_ids, scratch_result, incr_result);
   let (_, scratch_steps) = count_work(~step_limit, scratch);
+  /* Already a value (a lesson that is a bare 0): nothing to re-evaluate,
+     and a ratio of two empty runs' overheads would only skew the report. */
+  if (scratch_steps == 0) {
+    raise(Unmeasured(ZeroSteps));
+  };
   let (_, incr_steps) = count_work(~step_limit, ~prev, incr);
   let (_, eval_info) = incr;
   {
@@ -373,6 +417,7 @@ let status = outcome =>
   switch (outcome) {
   | Measured(_) => "ok"
   | NoLiteral => "no-literal"
+  | ZeroSteps => "zero-steps"
   | OverLimit => "over-limit"
   | Unparsed => "unparsed"
   | Indeterminate => "indet"
@@ -400,7 +445,14 @@ let json_of_outcome = (path: string, outcome: outcome): Yojson.Safe.t => {
           ("incr_ms", floats(r => r.incr_ms, reps)),
           ("pass_ms", floats(r => r.pass_ms, reps)),
         ]
-      | _ => []
+      | NoLiteral
+      | ZeroSteps
+      | OverLimit
+      | Unparsed
+      | Indeterminate
+      | FailedTest
+      | Mismatch(_)
+      | Failed(_) => []
       }
     ),
   );
@@ -422,7 +474,8 @@ let () = {
       switch (int_of_string_opt(n)) {
       | Some(n) when n > 0 =>
         parse_args((n, budget_ms, step_limit, out, paths), rest)
-      | _ => invalid_reps()
+      | Some(_)
+      | None => invalid_reps()
       }
     | ["--budget-ms", n, ...rest] =>
       parse_args((reps, float_of_string(n), step_limit, out, paths), rest)
@@ -437,7 +490,8 @@ let () = {
       );
   let (reps, budget_ms, step_limit, out, roots) =
     parse_args(
-      (5, 1000.0, default_step_limit, None, []),
+      /* As INCR_REPS in perf_report.py */
+      (3, 1000.0, default_step_limit, None, []),
       List.tl(Array.to_list(Sys.argv)),
     );
   List.iter(
@@ -464,7 +518,14 @@ let () = {
                counts.incr_steps,
                List.length(reps),
              )
-           | _ => status(outcome)
+           | NoLiteral
+           | ZeroSteps
+           | OverLimit
+           | Unparsed
+           | Indeterminate
+           | FailedTest
+           | Mismatch(_)
+           | Failed(_) => status(outcome)
            },
          );
          json_of_outcome(path, outcome);

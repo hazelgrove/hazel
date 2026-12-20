@@ -1,21 +1,31 @@
-"""Smoke tests for the incremental harness. Build bench/perf_incr.bc.js first.
+"""Smoke tests for the incremental harness, against a built perf_incr.bc.js.
 
-The report workflow runs Python discovery before building any bundles,
-so these tests run only when the local bundle is present.
+PERF_INCR_BUNDLE names the bundle, as the report workflow does once it has
+built the head's: then a missing bundle is a failure, not a skip. Without
+it they run against this checkout's _build/default/bench/perf_incr.bc.js
+(`dune build --profile release ./bench/perf_incr.bc.js`) and are skipped if
+there is none, as in the workflow's first test step, which runs before any
+bundle is built.
 """
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 
-HARNESS = Path(__file__).resolve().parents[1] / "_build/default/bench/perf_incr.bc.js"
+LOCAL = Path(__file__).resolve().parents[1] / "_build/default/bench/perf_incr.bc.js"
+REQUIRED = os.environ.get("PERF_INCR_BUNDLE")
+HARNESS = Path(REQUIRED).resolve() if REQUIRED else LOCAL
 COMMAND = ["node", "--expose-gc", "--stack-size=8192", str(HARNESS)]
 
 
-@unittest.skipUnless(HARNESS.is_file(), "build bench/perf_incr.bc.js first")
+@unittest.skipUnless(REQUIRED or HARNESS.is_file(), "build bench/perf_incr.bc.js first")
 class PerfIncr(unittest.TestCase):
+    def setUp(self):
+        self.assertTrue(HARNESS.is_file(), f"no bundle at {HARNESS}")
+
     def test_reps_must_be_positive(self):
         for n in ("0", "-1"):
             with self.subTest(reps=n):
@@ -33,6 +43,10 @@ class PerfIncr(unittest.TestCase):
             "unfinished.hz": "test 2 + 2 == ? end",
             "error.hz": "let zero = 0 in 9 / zero",
             "none.hz": "true",
+            "zero.hz": "0",
+            "big.hz": "let a = 2.5 in (a, 100000000000000000000.0, infinity)",
+            "nan.hz": "(nan, 2.5)",
+            "lambda.hz": "let k = 5 in fun x -> x + k",
         }
         with tempfile.TemporaryDirectory() as tmp:
             for name, source in programs.items():
@@ -45,7 +59,12 @@ class PerfIncr(unittest.TestCase):
         self.assertEqual(results["last.hz"]["literal"], "41 -> 42")
         self.assertEqual(results["branch.hz"]["literal"], "8 -> 9")
         self.assertEqual(results["string.hz"]["literal"], '"last" -> "last!"')
-        for name in ("last.hz", "branch.hz", "string.hz", "tests.hz"):
+        # Adding 1.0 leaves 1e20 as it was: the edit goes to the one before.
+        self.assertEqual(results["big.hz"]["literal"], "2.5 -> 3.5")
+        self.assertEqual(results["nan.hz"]["literal"], "2.5 -> 3.5")
+        self.assertEqual(results["lambda.hz"]["literal"], "5 -> 6")
+        for name in ("last.hz", "branch.hz", "string.hz", "tests.hz",
+                     "big.hz", "nan.hz", "lambda.hz"):
             p = results[name]
             self.assertEqual(p["status"], "ok", name)
             for field in ("scratch_ms", "incr_ms", "pass_ms"):
@@ -53,7 +72,8 @@ class PerfIncr(unittest.TestCase):
             for prepass, total in zip(p["pass_ms"], p["incr_ms"]):
                 self.assertLessEqual(prepass, total)
         for name, status in (("failed.hz", "failed-test"), ("unfinished.hz", "indet"),
-                             ("error.hz", "indet"), ("none.hz", "no-literal")):
+                             ("error.hz", "indet"), ("none.hz", "no-literal"),
+                             ("zero.hz", "zero-steps")):
             self.assertEqual(results[name]["status"], status, name)
             self.assertNotIn("incr_ms", results[name])
 
