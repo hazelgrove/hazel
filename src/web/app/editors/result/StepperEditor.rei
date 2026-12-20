@@ -1,5 +1,5 @@
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     editor: CodeSelectable.Model.t,
     taken_steps: list(Haz3lcore.Id.t),
@@ -8,11 +8,11 @@ module Model: {
   };
 };
 module Update: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = CodeSelectable.Update.t;
 };
 module Selection: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = CodeSelectable.Selection.t;
   let get_cursor_info:
     (

@@ -1,5 +1,5 @@
 module TypeHole = {
-  [@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
   type cls =
     | AbbrNotVar
     | AbbrNotFound
@@ -28,7 +28,7 @@ module TypeHole = {
 };
 
 module Exp = {
-  [@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
   type cls =
     | Hole(TypeHole.cls)
     | Var
@@ -129,7 +129,7 @@ module Exp = {
 
   include DrvTermBase.Exp;
 
-  let rep_id = ({annotation: {ids, _}, _}: t) => {
+  let rep_id = ({ annotation: { ids, _ }, _ }: t) => {
     List.hd_exn(ids);
   };
 
@@ -193,7 +193,7 @@ module Exp = {
 };
 
 module Pat = {
-  [@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
   type cls =
     | Hole(TypeHole.cls)
     | Quote
@@ -219,7 +219,7 @@ module Pat = {
 
   include DrvTermBase.Pat;
 
-  let rep_id = ({annotation: {ids, _}, _}: t) => {
+  let rep_id = ({ annotation: { ids, _ }, _ }: t) => {
     List.hd_exn(ids);
   };
 
@@ -247,7 +247,7 @@ module Pat = {
 };
 
 module Typ = {
-  [@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
   type cls =
     | Hole(TypeHole.cls)
     | Quote
@@ -279,7 +279,7 @@ module Typ = {
 
   include DrvTermBase.Typ;
 
-  let rep_id = ({annotation: {ids, _}, _}: t) => {
+  let rep_id = ({ annotation: { ids, _ }, _ }: t) => {
     List.hd_exn(ids);
   };
 
@@ -311,7 +311,7 @@ module Typ = {
 };
 
 module TPat = {
-  [@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
   type cls =
     | Hole(TypeHole.cls)
     | Quote
@@ -325,7 +325,7 @@ module TPat = {
 
   include DrvTermBase.TPat;
 
-  let rep_id = ({annotation: {ids, _}, _}: t) => {
+  let rep_id = ({ annotation: { ids, _ }, _ }: t) => {
     List.hd_exn(ids);
   };
 
@@ -348,7 +348,7 @@ module TPat = {
 };
 
 module Any = {
-  [@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
   type cls =
     | Exp(Exp.cls)
     | Pat(Pat.cls)
@@ -373,10 +373,10 @@ module Any = {
 
   let ids: t => list(Id.t) =
     fun
-    | Exp({annotation: {ids, _}, _})
-    | Pat({annotation: {ids, _}, _})
-    | Typ({annotation: {ids, _}, _})
-    | TPat({annotation: {ids, _}, _}) => ids;
+    | Exp({ annotation: { ids, _ }, _ })
+    | Pat({ annotation: { ids, _ }, _ })
+    | Typ({ annotation: { ids, _ }, _ })
+    | TPat({ annotation: { ids, _ }, _ }) => ids;
 
   let cls_of: t => cls =
     fun
@@ -392,45 +392,44 @@ module Any = {
     | Typ(typ) => Typ.is_hole(typ.term)
     | TPat(tpat) => TPat.is_hole(tpat.term);
 
-  let contains_hole: t => bool =
-    any => {
-      exception HoleFound;
-      try(
-        {
-          ignore(
-            DrvTermBase.Any.map_term(
-              ~f_exp=
-                (cont, exp) =>
-                  switch (exp.term) {
-                  | Hole(_) => raise(HoleFound)
-                  | _ => cont(exp)
-                  },
-              ~f_pat=
-                (cont, pat) =>
-                  switch (pat.term) {
-                  | Hole(_) => raise(HoleFound)
-                  | _ => cont(pat)
-                  },
-              ~f_typ=
-                (cont, typ) =>
-                  switch (typ.term) {
-                  | Hole(_) => raise(HoleFound)
-                  | _ => cont(typ)
-                  },
-              ~f_tpat=
-                (cont, tpat) =>
-                  switch (tpat.term) {
-                  | Hole(_) => raise(HoleFound)
-                  | _ => cont(tpat)
-                  },
-              ~f_any=Fn.id,
-              any,
-            ),
-          );
-          false;
-        }
-      ) {
-      | HoleFound => true
-      };
+  let contains_hole: t => bool = any => {
+    exception HoleFound;
+    try(
+      {
+        ignore(
+          DrvTermBase.Any.map_term(
+            ~f_exp=
+              (cont, exp) =>
+                switch (exp.term) {
+                | Hole(_) => raise(HoleFound)
+                | _ => cont(exp)
+                },
+            ~f_pat=
+              (cont, pat) =>
+                switch (pat.term) {
+                | Hole(_) => raise(HoleFound)
+                | _ => cont(pat)
+                },
+            ~f_typ=
+              (cont, typ) =>
+                switch (typ.term) {
+                | Hole(_) => raise(HoleFound)
+                | _ => cont(typ)
+                },
+            ~f_tpat=
+              (cont, tpat) =>
+                switch (tpat.term) {
+                | Hole(_) => raise(HoleFound)
+                | _ => cont(tpat)
+                },
+            ~f_any=Fn.id,
+            any,
+          ),
+        );
+        false;
+      }
+    ) {
+    | HoleFound => true
     };
+  };
 };

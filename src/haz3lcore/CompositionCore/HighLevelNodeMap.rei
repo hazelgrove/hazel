@@ -47,9 +47,9 @@ module MoveOffWhitespaceHelper: {
   let move_to_non_whitespace:
     (Zipper.t, Util.Direction.t) => option(Zipper.t);
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type node = HighLevelNodeMapModel.node;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = HighLevelNodeMapModel.t;
 let id_of: node => Util.Id.t;
 let find: (t, Language.Id.t) => HighLevelNodeMapModel.node;

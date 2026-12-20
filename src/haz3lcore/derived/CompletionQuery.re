@@ -55,7 +55,7 @@ let chips_at_caret =
        when adjacent. */
     let is_witness = (ins: CanonicalCompletion.insertion) =>
       switch (ins.delimiters) {
-      | [{typed_len: Some(n), text, _}, ..._] => n < String.length(text)
+      | [{ typed_len: Some(n), text, _ }, ..._] => n < String.length(text)
       | _ => false
       };
     let matching = (~adjacent: bool, id: Id.t, sides: list(Direction.t)) =>
@@ -180,7 +180,7 @@ let chips_at_caret =
            Keep holes BETWEEN delimiters: they belong to the completion. */
         let right_hole =
           switch (List.find(~f=p => !Piece.is_secondary(p), r)) {
-          | Some(Grout({shape, _})) => Some(shape)
+          | Some(Grout({ shape, _ })) => Some(shape)
           | Some(Tile(t)) when Tile.is_explicit_hole(t) =>
             Some(Grout.Convex)
           | _ => None
@@ -230,7 +230,7 @@ let chip_at_caret =
    Closers with convex right nibs consume trailing grout instead. */
 let accepts_right_hole = (z: Zipper.t): bool =>
   switch (chip_at_caret(z)) {
-  | Some({delimiters: [{of_shard: Some((id, shard)), _}, ..._], _}) =>
+  | Some({ delimiters: [{ of_shard: Some((id, shard)), _ }, ..._], _ }) =>
     let result =
       CanonicalCompletion.for_editor(
         Zipper.unselect_and_zip(~erase_buffer=true, z),
@@ -312,7 +312,7 @@ let tab_text =
 /* An opener: the tile's LEADING shard, not a witness in progress */
 let is_opener = (ins: CanonicalCompletion.insertion): bool =>
   switch (ins.delimiters) {
-  | [{of_shard: Some((_, 0)), typed_len: None, _}, ..._] => true
+  | [{ of_shard: Some((_, 0)), typed_len: None, _ }, ..._] => true
   | _ => false
   };
 
@@ -331,11 +331,11 @@ let tab_action = (~seg: option(Segment.t)=?, z: Zipper.t): option(Action.t) =>
   | None => None
   | Some(ins) when is_opener(ins) =>
     switch (ins.delimiters) {
-    | [{of_shard: Some((tid, _)), _}, ..._] =>
+    | [{ of_shard: Some((tid, _)), _ }, ..._] =>
       Some(Action.ApplyCompletion(One(tid)))
     | _ => None
     }
-  | Some({delimiters: [{text, typed_len: None, _}, ..._], _})
+  | Some({ delimiters: [{ text, typed_len: None, _ }, ..._], _ })
       when !fuses_empty(fst(z.relatives.siblings), text) =>
     Some(Action.ApplyCompletion(Next))
   | Some(ins) =>

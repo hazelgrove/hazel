@@ -1,8 +1,8 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type conclusion =
   | Equality(Exp.t, Exp.t)
   | Other(Exp.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   bindings: list(Ctx.entry),
   conclusion,

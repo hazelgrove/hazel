@@ -3,24 +3,23 @@ open OptUtil.Syntax;
 open Poly;
 include ZipperBase;
 
-let init: unit => t =
-  () => {
-    selection: Selection.mk([]),
-    relatives: {
-      siblings: (
-        [],
-        [
-          Grout({
-            id: Id.mk(),
-            shape: Convex,
-          }),
-        ],
-      ),
-      ancestors: [],
-    },
-    caret: Outer,
-    refractors: Refractor.init,
-  };
+let init: unit => t = () => {
+  selection: Selection.mk([]),
+  relatives: {
+    siblings: (
+      [],
+      [
+        Grout({
+          id: Id.mk(),
+          shape: Convex,
+        }),
+      ],
+    ),
+    ancestors: [],
+  },
+  caret: Outer,
+  refractors: Refractor.init,
+};
 
 let zip = (z: t): Segment.t =>
   Relatives.zip(~sel=z.selection.content, z.relatives);
@@ -307,12 +306,11 @@ let mk_remainder_piece = (tok: Token.t): Piece.t =>
     });
   };
 
-let destroy_selection: t => t =
-  z =>
-    unselect({
-      ...z,
-      selection: Selection.empty,
-    });
+let destroy_selection: t => t = z =>
+  unselect({
+    ...z,
+    selection: Selection.empty,
+  });
 
 /* Inner offsets of a char selection's boundaries, in the frame of the first
  * and last selected pieces; `None` means that side reaches the piece's outer
@@ -358,7 +356,7 @@ let splittable_token = (p: Piece.t): option(Token.t) =>
  * have no mold to reuse and fall back to the generic monotile. */
 let split_piece = (p: Piece.t, tok: Token.t): Piece.t =>
   switch (p) {
-  | Tile({shards: [0], _} as t) when Tile.arity(t) == 1 =>
+  | Tile({ shards: [0], _ } as t) when Tile.arity(t) == 1 =>
     /* Tok at the source tile's stored sort, so mold_of lands on that
      * sort's mold rather than the Any fallback mk_remainder_piece gives */
     Tile({
@@ -968,9 +966,9 @@ let delete = (d: Direction.t, z: t): option(t) =>
 
 let adjacent_monotile_id = (d: Direction.t, z: t): option(Id.t) =>
   switch (Siblings.neighbors(z.relatives.siblings)) {
-  | (Some(Tile({id, _} as t)), _) when d == Left && Tile.arity(t) == 1 =>
+  | (Some(Tile({ id, _ } as t)), _) when d == Left && Tile.arity(t) == 1 =>
     Some(id)
-  | (_, Some(Tile({id, _} as t))) when d == Right && Tile.arity(t) == 1 =>
+  | (_, Some(Tile({ id, _ } as t))) when d == Right && Tile.arity(t) == 1 =>
     Some(id)
   | _ => None
   };
@@ -1255,7 +1253,7 @@ let do_towards_point =
   let caret_point = Caret.point(measured);
 
   let is_at_side_of_row = (d: Direction.t, z: t) => {
-    let Point.{row, col} = caret_point(z);
+    let Point.{ row, col } = caret_point(z);
     /* Use the same caret step as the search. A structural move preserves
      * Inner's character offset while changing its token, which can both
      * miss a comment's internal row boundary and index past the next token
@@ -1263,7 +1261,7 @@ let do_towards_point =
     Option.for_all(
       f(d, z),
       ~f=z => {
-        let Point.{row: rowp, col: colp} = caret_point(z);
+        let Point.{ row: rowp, col: colp } = caret_point(z);
         row != rowp || col == colp;
       },
     );
