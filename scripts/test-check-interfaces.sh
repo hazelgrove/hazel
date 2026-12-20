@@ -55,16 +55,17 @@ fixture
 expect_failure bash "$check" "$root"
 expect_named src/foo/Orphan.re
 
-what="unpaired module with glob characters"
-fixture
-: > "$root/src/language/I*.re"
-expect_failure bash "$check" "$root"
-expect_named 'src/language/I*.re'
-
 nl='
 '
 first_allowed=${allowed%%"$nl"*}
 first_shared=${shared%%"$nl"*}
+
+what="unpaired module with glob characters"
+fixture
+glob_name="${first_allowed%/*.re}/*.re"
+: > "$root/$glob_name"
+expect_failure bash "$check" "$root"
+expect_named "$glob_name"
 
 what="missing shared interface"
 fixture
