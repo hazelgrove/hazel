@@ -610,10 +610,17 @@ let test_ctr_def_named_like_its_type =
         false,
         has_id(ctr_ids, tpat_id),
       );
-      /* The annotation `Foo` refers to the alias, not the constructor */
+      /* The annotation `Foo` refers to the alias, not the constructor. It
+         is the one `Foo` not in constructor position: picked by that, not
+         by map order, which follows the ids minted before this test. */
       let (_, ann_info) =
         List.find_exn(
-          ~f=((id, _)) => !Id.equal(id, ctr_def_id),
+          ~f=
+            ((_, info: Info.t)) =>
+              switch (info) {
+              | InfoTyp(ti) => !Info.typ_is_constructor_expected(ti)
+              | _ => false
+              },
           find_tvar_refs(info_map, "Foo"),
         );
       let ann_ids = highlight_ids(info_map, ann_info);

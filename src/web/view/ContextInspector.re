@@ -37,13 +37,19 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
        `type Name(a, b) = body` for parameterized aliases,
        `type Name = body` for non-parameterized,
        `Name :: Type` for abstract type variables.
-     Strip the outer `Rec(_, _)` (for self-referential aliases) —
-     the displayed name binds the recursive reference implicitly.
+     Strip the outer `Rec(_, _)` of a self-referential alias, whose
+     displayed name binds the recursive reference implicitly — but only
+     when the `Rec` binds this very entry (same type variable, same
+     binding id). Any other `Rec` (one copied from another alias, say)
+     is shown as written, as stripping it would leave its binder's
+     references unbound.
      Emit the `type` keyword and the alias name in a single
      `div_name` flex child so the parent's `gap: 0.5em` doesn't
      widen the gap between them. */
   let typ_keyword = span_c("typ-keyword", [text("type ")]);
-  let view_tvar_entry = (name: string, kind: Language.Ctx.kind): list(Node.t) =>
+  let view_tvar_entry =
+      ({ name: tvar, id, kind, _ }: Language.Ctx.tvar_entry): list(Node.t) => {
+    let name = Language.TyVar.written(tvar);
     switch (kind) {
     | Abstract => [
         div_name([alias_view(name)]),
@@ -53,7 +59,14 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
     | Singleton(ty) =>
       let unwrapped =
         switch (Language.Typ.term_of(ty)) {
-        | Rec(_, body) => body
+        | Rec(binder, body)
+            when
+              Option.equal(
+                Language.TyVar.equal,
+                Language.TPat.tyvar_of_utpat(binder),
+                Some(tvar),
+              )
+              && Language.Id.equal(Language.TPat.rep_id(binder), id) => body
         | _ => ty
         };
       switch (Language.Typ.term_of(unwrapped)) {
@@ -74,6 +87,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
         ]
       };
     };
+  };
   let attrs = [
     Attr.on_click_js_of_ocaml(_ => globals.inject_global(jump_to(entry))),
     clss(["context-entry", "code"]),
@@ -89,8 +103,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
         view_type(typ),
       ],
     )
-  | TVarEntry({ name, kind, _ }) =>
-    div(~attrs, view_tvar_entry(Language.TyVar.written(name), kind))
+  | TVarEntry(tvar_entry) => div(~attrs, view_tvar_entry(tvar_entry))
   | LivelitEntry({ name, expansion_t, _ }) =>
     div(
       ~attrs=[

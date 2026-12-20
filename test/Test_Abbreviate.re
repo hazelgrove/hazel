@@ -369,6 +369,70 @@ let hard_cap_tests =
     ],
   );
 
+/* ===== Grouped type argument tests ===== */
+
+/* The arguments of `F(a, b, …)` share one budget: each kept argument and
+   each ", " between them is charged, so a type application in a probed
+   value never renders wider than its budget. */
+let type_argument_tests = {
+  /* `F(Int, Int, Int, Int)`: 21 columns in full. */
+  let typ = (): Typ.t =>
+    Typ.fresh(
+      TypParamAp(
+        Typ.fresh(Var(TyVar.of_written("F"))),
+        Typ.fresh(TypTuple(List.init(4, ~f=_ => Typ.fresh(Atom(Int))))),
+      ),
+    );
+  let render = (t: Typ.t): string =>
+    ExpToSegment.any_to_segment(~settings=abbrev_settings, Typ(t))
+    |> seg_to_str;
+  let abbreviated = (~available: int): string =>
+    render(fst(Abbreviate.abbreviate_typ(~available, typ())));
+  let ints = (rendered: string): int =>
+    List.length(
+      String.substr_index_all(rendered, ~may_overlap=false, ~pattern="Int"),
+    );
+  [
+    test_case(
+      "grouped type arguments render within every budget",
+      `Quick,
+      () => {
+        let full = Util.Unicode.length(render(typ()));
+        check(Alcotest.int, "full width", 21, full);
+        for (budget in 1 to full) {
+          let rendered = abbreviated(~available=budget);
+          if (Util.Unicode.length(rendered) > budget) {
+            failf(
+              "budget %d: %S is %d columns",
+              budget,
+              rendered,
+              Util.Unicode.length(rendered),
+            );
+          };
+        };
+      },
+    ),
+    test_case(
+      "grouped type arguments at budget 12 keep only what fits",
+      `Quick,
+      () => {
+        let rendered = abbreviated(~available=12);
+        /* A second `Int` would need `F(Int, Int, …)`, 14 columns. */
+        check(Alcotest.string, "rendered", "F(Int, …)", rendered);
+        check(Alcotest.int, "Int arguments kept", 1, ints(rendered));
+      },
+    ),
+    test_case("grouped type arguments are all kept when they fit", `Quick, () =>
+      check(
+        Alcotest.string,
+        "rendered in full",
+        "F(Int, Int, Int, Int)",
+        abbreviated(~available=21),
+      )
+    ),
+  ];
+};
+
 /* ===== Count annotation tests ===== */
 
 let count_annotation_tests = [
@@ -708,6 +772,7 @@ let tests = (
   @ monotonicity_tests
   @ budget_tests
   @ hard_cap_tests
+  @ type_argument_tests
   @ count_annotation_tests
   @ unit_cost_atom_tests
   @ module_abbreviation_tests,

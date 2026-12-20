@@ -1551,6 +1551,7 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
           available := available^ - 1;
           indet_term_typ;
         } else {
+          available := available^ - 3;
           Atom(Int);
         }
       | Atom(SInt) =>
@@ -1558,6 +1559,7 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
           available := available^ - 1;
           indet_term_typ;
         } else {
+          available := available^ - 3;
           Atom(SInt);
         }
       | Atom(Nat) =>
@@ -1565,6 +1567,7 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
           available := available^ - 1;
           indet_term_typ;
         } else {
+          available := available^ - 3;
           Atom(Nat);
         }
       | Atom(Float) =>
@@ -1572,6 +1575,7 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
           available := available^ - 1;
           indet_term_typ;
         } else {
+          available := available^ - 5;
           Atom(Float);
         }
       | Atom(Bool) =>
@@ -1579,6 +1583,7 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
           available := available^ - 1;
           indet_term_typ;
         } else {
+          available := available^ - 4;
           Atom(Bool);
         }
       | Atom(String) =>
@@ -1586,6 +1591,7 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
           available := available^ - 1;
           indet_term_typ;
         } else {
+          available := available^ - 6;
           Atom(String);
         }
       | Var(v) => Var(abbreviate_tyvar(available^, v))
@@ -1640,17 +1646,54 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
           available := available^ - 1;
           indet_term_typ;
         } else {
-          available := available^ - 2;
-          TypParamAp(abbreviate_typ(t1), abbreviate_typ(t2));
+          available := available^ - 2; // "()"
+          /* Bound first: constructor arguments are evaluated right to
+             left, which would charge the arguments before the head. */
+          let t1' = abbreviate_typ(t1);
+          TypParamAp(t1', abbreviate_typ(t2));
         }
       | TypTuple(ts) =>
-        if (available^ <= List.length(ts) + 1) {
-          available := available^ - 1;
-          indet_term_typ;
-        } else {
-          available := available^ - List.length(ts);
-          TypTuple(List.map(~f=abbreviate_typ, ts));
-        }
+        /* The arguments `a, b, c` of `T(a, b, c)`, left to right, each
+           charged for what it keeps and the ", " before it. An argument
+           is kept only while one `…` standing for all after it still
+           fits; the first that collapses ends the list with `…`. */
+        let elided = (): Typ.t =>
+          Typ.fresh(Var(TyVar.of_written(flat_ellipses)));
+        let rec go = (~first: bool, ts: list(Typ.t)): list(Typ.t) =>
+          switch (ts) {
+          | [] => []
+          | [t, ...rest] =>
+            let sep = first ? 0 : AbbrevSequence.separator_cost;
+            let reserve =
+              List.is_empty(rest)
+                ? 0 : AbbrevSequence.separator_cost + ellipsis_cost;
+            available := available^ - sep;
+            let t' =
+              available^ - reserve < 1
+                ? None
+                : {
+                  let (t', consumed) =
+                    AbbrevBudget.with_budget(
+                      ~budget=available^ - reserve, ~run=() =>
+                      abbreviate_typ(t)
+                    );
+                  switch (Typ.term_of(t'), Typ.term_of(t)) {
+                  | (Unknown(_), Unknown(_)) => Some(t')
+                  | (Unknown(_), _) =>
+                    /* Collapsed: refund it, as the `…` replaces it. */
+                    available := available^ + consumed;
+                    None;
+                  | _ => Some(t')
+                  };
+                };
+            switch (t') {
+            | Some(t') => [t', ...go(~first=false, rest)]
+            | None =>
+              available := available^ - ellipsis_cost;
+              [elided()];
+            };
+          };
+        TypTuple(go(~first=true, ts));
       | TupLabel(t1, t2) =>
         if (available^ < 3) {
           available := available^ - 1;
@@ -1885,4 +1928,10 @@ let abbreviate_pat = (~available as a=12, pat: Pat.t): (Pat.t, int) => {
   } else {
     (pat, length_pat);
   };
+};
+
+let abbreviate_typ = (~available as a=12, typ: Typ.t): (Typ.t, int) => {
+  available := a;
+  let typ = abbreviate_typ(typ);
+  (typ, a - available^);
 };

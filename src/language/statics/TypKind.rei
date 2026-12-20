@@ -16,7 +16,10 @@ let arrows: (list(t), t) => t;
    argument slots, each the kind of a supplied argument or None for a
    deferred one (`_`): `Unknown` for a callee of kind `Type` or `Unknown`
    or an arity mismatch, else an arrow from the deferred slots to the
-   callee's result. Supplied argument kinds are not checked here (a
+   callee's result. When every slot is supplied (no deferred slots) the
+   result is the callee's result kind itself, not a nullary arrow: an
+   `Arrow([Type, Type], Type)` callee applied to two supplied arguments
+   has kind `Type`. Supplied argument kinds are not checked here (a
    wrongly-kinded argument still yields that result kind); use
    [apply_slots] to validate them. */
 let apply_slots_kind: (t, list(option(t))) => t;

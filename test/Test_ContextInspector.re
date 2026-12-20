@@ -1,0 +1,127 @@
+/* The context panel as rendered: how it shows a type alias entry. */
+
+open Alcotest;
+open Language;
+open Test_Statics_Prelude;
+module H = Virtual_dom_test_helpers.Node_helpers;
+
+let globals = Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
+
+/* The text of [node], as the code view writes it: its text nodes in order,
+   with no space added between them. */
+let rec text = (node: H.t): string =>
+  switch (node) {
+  | Text(s) => s
+  | Widget => ""
+  | Element({ children, _ }) => String.concat(List.map(children, ~f=text))
+  };
+
+/* The text the context panel shows for [entry], alone in its context: its
+   columns (name, separator, type), each trimmed, a space apart. */
+let render = (entry: Ctx.entry): string =>
+  switch (
+    Web.ContextInspector.ctx_view(
+      ~globals,
+      {
+        use_mode: None,
+        entries: [entry],
+      },
+    )
+    |> H.unsafe_convert_exn
+  ) {
+  | Element({ children: [Element({ children: columns, _ })], _ }) =>
+    columns
+    |> List.map(~f=column =>
+         text(column)
+         /* The code view ends a line with a zero-width space. */
+         |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
+         |> String.strip
+       )
+    |> String.concat(~sep=" ")
+  | _ => fail("the context panel shows one entry")
+  };
+
+/* The alias entry [code] binds [name] to, as seen in any context. */
+let alias_entry = (code: string, name: string): Ctx.tvar_entry =>
+  Id.Map.fold(
+    statics(parse_exp(code)),
+    ~init=None,
+    ~f=(~key as _, ~data as info, found) =>
+    switch (found) {
+    | Some(_) => found
+    | None =>
+      List.find_map(Info.ctx_of(info).entries, ~f=entry =>
+        switch (entry) {
+        | TVarEntry({ name: x, kind: Singleton(_), _ } as entry)
+            when String.equal(TyVar.written(x), name) =>
+          Some(entry)
+        | TVarEntry(_)
+        | VarEntry(_)
+        | ConstructorEntry(_)
+        | LivelitEntry(_) => None
+        }
+      )
+    }
+  )
+  |> Option.value_or_thunk(~default=() =>
+       failf("no alias entry for %s", name)
+     );
+
+/* A recursive alias of two parameters: stored as
+   `Rec(Tree, TypAbs((a, b), body))`. */
+let tree = "type Tree(a, b) = + Leaf(a) + Node(b, Tree(a, b)) in 1";
+
+let tests = (
+  "ContextInspector",
+  [
+    test_case(
+      "a multi-binder recursive alias shows its head and its self-reference",
+      `Quick,
+      () => {
+        let entry = alias_entry(tree, "Tree");
+        check(
+          string,
+          "rendered entry",
+          "type Tree(a, b) = + Leaf(a) + Node(b, Tree(a, b))",
+          render(TVarEntry(entry)),
+        );
+      },
+    ),
+    test_case(
+      "a recursive binder other than the alias's own is kept",
+      `Quick,
+      () => {
+        let entry = alias_entry(tree, "Tree");
+        /* The same definition under another name: its `Rec` binds `Tree`,
+           not `Other`, so stripping it would leave `Tree` unbound. */
+        let other = {
+          ...entry,
+          name: TyVar.of_written("Other"),
+        };
+        check(
+          string,
+          "rendered entry",
+          "type Other = rec Tree -> (abs a, b -> (+ Leaf(a) + Node(b, Tree(a, b))))",
+          render(TVarEntry(other)),
+        );
+      },
+    ),
+    test_case(
+      "a recursive binder of the alias's name but another binding is kept",
+      `Quick,
+      () => {
+        let entry = alias_entry(tree, "Tree");
+        let other = {
+          ...entry,
+          id: Util.Id.mk(),
+        };
+        check(
+          string,
+          "rendered entry",
+          "type Tree = rec Tree -> (abs a, b -> (+ Leaf(a) + Node(b, Tree(a, b))))",
+          render(TVarEntry(other)),
+        );
+      },
+    ),
+  ],
+);
