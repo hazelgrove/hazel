@@ -229,7 +229,7 @@ let with_class = (cls: string, view: Virtual_dom.Vdom.Node.t): list(H.t) => {
     switch (node) {
     | Text(_)
     | Widget => []
-    | Element({children, _}) =>
+    | Element({ children, _ }) =>
       (H.has_class(node, ~cls) ? [node] : [])
       @ List.concat_map(children, ~f=go)
     };
@@ -242,14 +242,15 @@ let rec raw_text = (node: H.t): string =>
   switch (node) {
   | Text(s) => s
   | Widget => ""
-  | Element({children, _}) => String.concat(List.map(children, ~f=raw_text))
+  | Element({ children, _ }) =>
+    String.concat(List.map(children, ~f=raw_text))
   };
 
 /* The panel's view of the alias named [name] where the program uses it */
 let alias_use = (code: string, name: string): Info.t =>
   find(infos(code), ~f=info =>
     switch (info) {
-    | InfoTyp({message: Some(TypOk(TypeAlias(n, _))), _}) =>
+    | InfoTyp({ message: Some(TypOk(TypeAlias(n, _))), _ }) =>
       String.equal(TyVar.written(n), name)
     | _ => false
     }
@@ -453,7 +454,7 @@ let tests = (
         let alias =
           find(infos("type T = Int in 1"), ~f=info =>
             switch (info) {
-            | InfoTPat({message: Some(TPatOk(Alias("T", _))), _}) => true
+            | InfoTPat({ message: Some(TPatOk(Alias("T", _))), _ }) => true
             | _ => false
             }
           );
@@ -616,7 +617,7 @@ let tests = (
         let u =
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTPat({message: Some(TPatOk(Alias("U", _))), _}) => true
+            | InfoTPat({ message: Some(TPatOk(Alias("U", _))), _ }) => true
             | _ => false
             }
           );
@@ -688,7 +689,7 @@ let tests = (
             caret_on(None),
           );
         switch (alias_use(long_shape, "P")) {
-        | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
+        | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
           check(
             int,
             "in a type drawn after",
@@ -725,7 +726,7 @@ let tests = (
           "the toggle is a button",
           "button",
           switch (toggle) {
-          | Element({tag_name, _}) => tag_name
+          | Element({ tag_name, _ }) => tag_name
           | Text(_)
           | Widget => ""
           },
@@ -749,9 +750,9 @@ let tests = (
             Poly.equal(entry.id, Web.ShortcutAction.ToggleInspectorExpanded)
           )
         ) {
-        | Some({update_action: Some(effect), _}) =>
-          Ui_effect.Expert.handle(effect)
-        | Some({update_action: None, _})
+        | Some({ update_action: Some(effect), _ }) =>
+          Ui_effect.Expert.handle(~on_exn=raise, effect)
+        | Some({ update_action: None, _ })
         | None => fail("the palette has Toggle Full Type View")
         };
         check(
@@ -773,13 +774,13 @@ let tests = (
         let p =
           find(infos(long_shape), ~f=info =>
             switch (info) {
-            | InfoExp({cls: Exp(Var), _}) => true
+            | InfoExp({ cls: Exp(Var), _ }) => true
             | _ => false
             }
           );
         let view =
           switch (p) {
-          | InfoExp({cls, message, _} as ie) =>
+          | InfoExp({ cls, message, _ } as ie) =>
             at_window_width(480, () =>
               Web.CursorInspector.exp_view(
                 ~globals=panel_globals(~expanded=true, ()),
@@ -822,7 +823,7 @@ let tests = (
         let tokens =
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTPat({message: Some(TPatOk(Alias("U", _))), _}) => true
+            | InfoTPat({ message: Some(TPatOk(Alias("U", _))), _ }) => true
             | _ => false
             }
           )
@@ -856,7 +857,7 @@ let tests = (
         let chain =
           find(chain_infos, ~f=info =>
             switch (info) {
-            | InfoTPat({message: Some(TPatOk(Alias("Chain", _))), _}) =>
+            | InfoTPat({ message: Some(TPatOk(Alias("Chain", _))), _ }) =>
               true
             | _ => false
             }
@@ -890,7 +891,8 @@ let tests = (
           expansions(
             find(infos("type U = [Missing] in 1"), ~f=info =>
               switch (info) {
-              | InfoTPat({message: Some(TPatOk(Alias("U", _))), _}) => true
+              | InfoTPat({ message: Some(TPatOk(Alias("U", _))), _ }) =>
+                true
               | _ => false
               }
             ),
@@ -909,7 +911,7 @@ let tests = (
         let p =
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(n, _))), _}) =>
+            | InfoTyp({ message: Some(TypOk(TypeAlias(n, _))), _ }) =>
               String.equal(TyVar.written(n), "P")
             | _ => false
             }

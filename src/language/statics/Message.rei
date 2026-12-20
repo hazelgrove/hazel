@@ -48,7 +48,8 @@ type ok_typ =
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type ok_tpat =
   | Empty
-  | Var(string);
+  | Var(string)
+  | Alias(string, Typ.t);
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | Exp(exp)
