@@ -1,4 +1,3 @@
-open Sexplib.Std;
 open Ppx_yojson_conv_lib.Yojson_conv;
 
 /* Merkle-hashed set, used as an equality witness for subexpression-level
@@ -24,7 +23,7 @@ open Ppx_yojson_conv_lib.Yojson_conv;
  *   - cross-version equality requires construction-shape equality, which
  *     the caller arranges by mirroring traversal order. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type node('a) =
   | Empty
   | Leaf('a)
@@ -58,12 +57,12 @@ let union = (a: t('a), b: t('a)): t('a) =>
   };
 
 let rec equal = (a: t('a), b: t('a)): bool =>
-  a === b
+  phys_equal(a, b)
   || a.hash == b.hash
   && (
     switch (a.node, b.node) {
     | (Empty, Empty) => true
-    | (Leaf(x), Leaf(y)) => x == y
+    | (Leaf(x), Leaf(y)) => Poly.equal(x, y)
     | (Branch(la, ra), Branch(lb, rb)) => equal(la, lb) && equal(ra, rb)
     | (Empty | Leaf(_) | Branch(_), _) => false
     }

@@ -27,10 +27,10 @@ let concave_char = "~";
 /* --- Test harness (adapted from Test_Editing) --- */
 
 let string_to_ltr_actions = (s: string): list(Action.t) =>
-  s |> Token.to_list |> List.map(c => Action.Insert(c));
+  s |> Token.to_list |> List.map(~f=c => Action.Insert(c));
 
 let mv_l = (n: int): list(Action.t) =>
-  List.init(n, _ => Action.Move(Local(Left, ByChar)));
+  List.init(n, ~f=_ => Action.Move(Local(Left, ByChar)));
 
 let perform = (zip: Zipper.t, actions: list(Action.t)): Zipper.t => {
   let perform = (a: Action.t, z: Zipper.t) =>
@@ -46,13 +46,14 @@ let perform = (zip: Zipper.t, actions: list(Action.t)): Zipper.t => {
       },
     );
   List.fold_left(
-    (z: Zipper.t, a: Action.t) =>
-      switch (perform(a, z)) {
-      | Ok(z) => z
-      | Error(err) =>
-        Alcotest.fail("Failed on action: " ++ Action.Failure.show(err))
-      },
-    zip,
+    ~f=
+      (z: Zipper.t, a: Action.t) =>
+        switch (perform(a, z)) {
+        | Ok(z) => z
+        | Error(err) =>
+          Alcotest.fail("Failed on action: " ++ Action.Failure.show(err))
+        },
+    ~init=zip,
     actions,
   );
 };
@@ -64,7 +65,7 @@ let mk = (init: string): list(Action.t) => {
     switch (rest) {
     | [] => Alcotest.fail("No caret in: " ++ init)
     | [hd, ...tl] =>
-      hd == caret_char
+      String.equal(hd, caret_char)
         ? (List.rev(before), tl) : split([hd, ...before], tl)
     };
   let (before, after) = split([], Token.to_list(init));
@@ -86,7 +87,7 @@ let piece_to_string = (p: Piece.t): string =>
 /* Format the indication result as "piece_string [D,R]" */
 let indicated_str = (z: Zipper.t): string =>
   switch (Indicated.for_decoration(z)) {
-  | Some({piece: p, side, relation}) =>
+  | Some({ piece: p, side, relation }) =>
     let dir_s =
       switch (side) {
       | Left => "L"
@@ -151,11 +152,7 @@ let literal_tests = [
     ~input={|¦123|},
     ~indicated="123 [R,S]",
   ),
-  ind(
-    ~name="After multi-digit int",
-    ~input={|123¦|},
-    ~indicated="123 [L,S]",
-  ),
+  ind(~name="After multi-digit int", ~input={|123¦|}, ~indicated="123 [L,S]"),
   /* --- Booleans --- */
   ind(~name="Before true", ~input={|¦true|}, ~indicated="true [R,S]"),
   ind(~name="After true", ~input={|true¦|}, ~indicated="true [L,S]"),
@@ -228,11 +225,7 @@ let binary_op_with_spaces_tests = [
     ~input={|1¦ + 2|},
     ~indicated="1 [L,S]",
   ),
-  ind(
-    ~name="Plus: before operator",
-    ~input={|1 ¦+ 2|},
-    ~indicated="+ [R,S]",
-  ),
+  ind(~name="Plus: before operator", ~input={|1 ¦+ 2|}, ~indicated="+ [R,S]"),
   ind(~name="Plus: after operator", ~input={|1 +¦ 2|}, ~indicated="+ [L,S]"),
   ind(
     ~name="Plus: before right operand",
@@ -255,11 +248,7 @@ let binary_op_with_spaces_tests = [
     ~input={|3 ¦- 1|},
     ~indicated="- [R,S]",
   ),
-  ind(
-    ~name="Minus: after operator",
-    ~input={|3 -¦ 1|},
-    ~indicated="- [L,S]",
-  ),
+  ind(~name="Minus: after operator", ~input={|3 -¦ 1|}, ~indicated="- [L,S]"),
   ind(
     ~name="Minus: before right operand",
     ~input={|3 - ¦1|},
@@ -293,11 +282,7 @@ let binary_op_with_spaces_tests = [
   ),
   /* --- Comparison: == (multi-char) --- */
   ind(~name="Equals: after left", ~input={|1¦ == 2|}, ~indicated="1 [L,S]"),
-  ind(
-    ~name="Equals: before right",
-    ~input={|1 == ¦2|},
-    ~indicated="2 [R,S]",
-  ),
+  ind(~name="Equals: before right", ~input={|1 == ¦2|}, ~indicated="2 [R,S]"),
   /* --- Logical operators --- */
   ind(
     ~name="And: before operator",
@@ -324,11 +309,7 @@ let binary_op_with_spaces_tests = [
     ~indicated="[2] [R,S]",
   ),
   /* --- Pipeline --- */
-  ind(
-    ~name="Pipeline: after left",
-    ~input={|1¦ |> f|},
-    ~indicated="1 [L,S]",
-  ),
+  ind(~name="Pipeline: after left", ~input={|1¦ |> f|}, ~indicated="1 [L,S]"),
   ind(
     ~name="Pipeline: before right",
     ~input={|1 |> ¦f|},
@@ -678,11 +659,7 @@ let prefix_op_tests = [
     ~input={|!¦true|},
     ~indicated="true [R,S]",
   ),
-  ind(
-    ~name="Not: after operand",
-    ~input={|!true¦|},
-    ~indicated="true [L,S]",
-  ),
+  ind(~name="Not: after operand", ~input={|!true¦|}, ~indicated="true [L,S]"),
 ];
 
 let precedence_tests = [
@@ -836,11 +813,7 @@ let semicolon_tests = [
     ~input={|1; ¦2|},
     ~indicated="2 [R,S]",
   ),
-  ind(
-    ~name="Semi: after right expr",
-    ~input={|1; 2¦|},
-    ~indicated="2 [L,S]",
-  ),
+  ind(~name="Semi: after right expr", ~input={|1; 2¦|}, ~indicated="2 [L,S]"),
 ];
 
 /* ==================================================================

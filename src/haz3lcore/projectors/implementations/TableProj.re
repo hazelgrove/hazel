@@ -11,8 +11,8 @@ let table_of =
   switch (any) {
   | Exp(exp) =>
     parse_table(exp)
-    |> Option.bind(_, ((headers, rows)) =>
-         OptUtil.traverse(Fun.id, headers) |> Option.map(hs => (hs, rows))
+    |> Option.bind(_, ~f=((headers, rows)) =>
+         OptUtil.traverse(Fn.id, headers) |> Option.map(~f=hs => (hs, rows))
        )
   | _ => None
   };
@@ -21,11 +21,7 @@ let get =
     (info: info): option((list(LabeledTuple.label), list(list(Exp.t)))) =>
   switch (info.elaborated) {
   | Some(elab_exp) => table_of(Exp(elab_exp))
-  | None =>
-    switch (info.syntax |> info.utility.seg_to_term) {
-    | Some(s) => table_of(s)
-    | None => None
-    }
+  | None => Option.bind(info.syntax |> info.utility.seg_to_term, ~f=table_of)
   };
 
 let table =
@@ -42,29 +38,26 @@ let table =
        code color, 22 points of lightness off the header's own fill. */
     ~header_cells=
       List.map(
-        h =>
-          Node.th([
-            Node.span(
-              ~attrs=[Attr.classes(["column-label"])],
-              [Node.text(h)],
-            ),
-          ]),
+        ~f=
+          h =>
+            Node.th([
+              Node.span(
+                ~attrs=[Attr.classes(["column-label"])],
+                [Node.text(h)],
+              ),
+            ]),
         headers,
       ),
-    ~rows=List.map(row_cells(info.utility, view_seg), rows),
+    ~rows=List.map(~f=row_cells(info.utility, view_seg), rows),
   );
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = unit;
 
-  let init = (any: Any.t) =>
-    switch (table_of(any)) {
-    | Some(_) => Some()
-    | None => None
-    };
+  let init = (any: Any.t) => Option.map(table_of(any), ~f=ignore);
 
   let focusable =
     Focusable.{
@@ -76,7 +69,7 @@ module M: Projector = {
     switch (get(info)) {
     | None =>
       let s = info.utility.seg_to_string(info.syntax);
-      let lines = String.split_on_char('\n', s);
+      let lines = String.split(s, ~on='\n');
       let n_lines = List.length(lines);
       let max_width = Unicode.Width.max_columns(lines);
       /* +1 vertical line reserved for the inline error banner
@@ -98,20 +91,16 @@ module M: Projector = {
       let scroll_threshold_rows = 10;
 
       let header_row_chars =
-        header
-        |> List.map(Unicode.Width.columns_of_string)
-        |> List.fold_left((+), 0);
+        List.sum((module Int), header, ~f=Unicode.Width.columns_of_string);
       let widest_row_chars =
         rows
-        |> List.map(row =>
-             row
-             |> List.map(e =>
-                  Abbreviate.abbreviate_exp(~available=max_column_length, e)
-                  |> snd
-                )
-             |> List.fold_left((+), 0, _)
+        |> List.map(~f=row =>
+             List.sum((module Int), row, ~f=e =>
+               Abbreviate.abbreviate_exp(~available=max_column_length, e)
+               |> snd
+             )
            )
-        |> List.fold_left(max, 0, _);
+        |> List.fold_left(~f=max, ~init=0, _);
       let content_chars = max(header_row_chars, widest_row_chars);
 
       let num_rows = List.length(rows);
@@ -129,10 +118,11 @@ module M: Projector = {
   let error = (_, info) =>
     switch (get(info)) {
     | Some(_) => None
-    | None => Some(ProjectorBase.{message: error_message})
+    | None => Some(ProjectorBase.{ message: error_message })
     };
 
-  let view = ({info, parent, view_seg, _}: View.args(model, action)): View.t =>
+  let view =
+      ({ info, parent, view_seg, _ }: View.args(model, action)): View.t =>
     switch (get(info)) {
     | None =>
       let seg = Segment.unparenthesize(info.syntax);

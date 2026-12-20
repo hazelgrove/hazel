@@ -1,8 +1,9 @@
 open Util;
+open Poly;
 
 include CaretBase;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type caret = CaretBase.t;
 
 /* Refractor state extracted to Refractors.re - see state location docs there */
@@ -10,7 +11,7 @@ module Refractor = Refractors;
 
 // shards may appear in the selection or siblings; "missing" shards
 // (the derived missing-shard set) are those an incomplete tile still lacks
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   selection: Selection.t,
   relatives: Relatives.t,
@@ -40,7 +41,7 @@ let add_manual = (~model=?, id: Id.t, kind: ProjectorCore.Kind.t, z: t): t =>
     x =>
       [
         (id, Refractors.mk_entry(~model?, kind)),
-        ...List.filter(((id', _)) => id' != id, x),
+        ...List.filter(~f=((id', _)) => id' != id, x),
       ],
     z,
   );
@@ -76,21 +77,20 @@ let update_refractor =
     : t =>
   z
   |> update_manuals(map => ListUtil.assoc_update(id, f, map))
-  |> update_ephemerals(map => Id.Map.update(id, f, map));
+  |> update_ephemerals(map => Id.Map.change(map, id, ~f));
 
 let update_relatives = (f: Relatives.t => Relatives.t, z: t): t => {
   ...z,
   relatives: f(z.relatives),
 };
 
-let update_siblings: (Siblings.t => Siblings.t, t) => t =
-  f =>
-    update_relatives(rs =>
-      {
-        ...rs,
-        siblings: f(rs.siblings),
-      }
-    );
+let update_siblings: (Siblings.t => Siblings.t, t) => t = f =>
+  update_relatives(rs =>
+    {
+      ...rs,
+      siblings: f(rs.siblings),
+    }
+  );
 
 let put_siblings = (siblings, z: t): t => update_siblings(_ => siblings, z);
 
@@ -100,8 +100,8 @@ let parent = (z: t): option(Piece.t) =>
 let sibs_with_sel =
     (
       {
-        selection: {content, focus, _},
-        relatives: {siblings: (l_sibs, r_sibs), _},
+        selection: { content, focus, _ },
+        relatives: { siblings: (l_sibs, r_sibs), _ },
         _,
       }: t,
     )
@@ -115,7 +115,7 @@ module MapPiece = {
   type updater = Piece.t => Segment.t;
 
   let rec of_segment = (f: updater, seg: Segment.t): Segment.t => {
-    seg |> List.concat_map(p => f(p)) |> List.map(of_piece(f));
+    seg |> List.concat_map(~f=p => f(p)) |> List.map(~f=of_piece(f));
   }
   and of_piece = (f: updater, piece: Piece.t): Piece.t => {
     switch (piece) {
@@ -128,7 +128,7 @@ module MapPiece = {
   and of_tile = (f: updater, t: Tile.t): Tile.t => {
     {
       ...t,
-      children: List.map(of_segment(f), t.children),
+      children: List.map(~f=of_segment(f), t.children),
     };
   };
 
@@ -141,8 +141,8 @@ module MapPiece = {
     {
       ...ancestor,
       children: (
-        List.map(of_segment(f), fst(ancestor.children)),
-        List.map(of_segment(f), snd(ancestor.children)),
+        List.map(~f=of_segment(f), fst(ancestor.children)),
+        List.map(~f=of_segment(f), snd(ancestor.children)),
       ),
     };
   };
@@ -154,7 +154,7 @@ module MapPiece = {
   );
 
   let of_ancestors = (f: updater, ancestors: Ancestors.t): Ancestors.t =>
-    List.map(of_generation(f), ancestors);
+    List.map(~f=of_generation(f), ancestors);
 
   let of_selection = (f: updater, selection: Selection.t): Selection.t => {
     {
@@ -187,7 +187,7 @@ module MapPiece = {
 
   let update_left_sib = (f: Piece.t => Segment.t, z: t) => {
     let (l, r) = z.relatives.siblings;
-    let sibs = (List.concat_map(f, l), List.concat_map(f, r));
+    let sibs = (List.concat_map(~f, l), List.concat_map(~f, r));
     put_siblings(sibs, z);
   };
 
@@ -234,8 +234,8 @@ module MapSegment = {
     {
       ...ancestor,
       children: (
-        List.map(of_segment(f), fst(ancestor.children)),
-        List.map(of_segment(f), snd(ancestor.children)),
+        List.map(~f=of_segment(f), fst(ancestor.children)),
+        List.map(~f=of_segment(f), snd(ancestor.children)),
       ),
     };
   };
@@ -247,7 +247,7 @@ module MapSegment = {
   );
 
   let of_ancestors = (f: updater, ancestors: Ancestors.t): Ancestors.t =>
-    List.map(of_generation(f), ancestors);
+    List.map(~f=of_generation(f), ancestors);
 
   let of_selection = (f: updater, selection: Selection.t): Selection.t => {
     {

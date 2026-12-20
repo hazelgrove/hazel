@@ -1,3 +1,6 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Virtual_dom.Vdom;
 open Node;
 open Util.WebUtil;
@@ -7,21 +10,22 @@ open Util.WebUtil;
    descriptions */
 
 /* clicks act without taking focus from the editor */
-let keep_focus = Attr.on_mousedown(_ => Effect.Prevent_default);
+let keep_focus = Attr.on_mousedown_js_of_ocaml(_ => Effect.Prevent_default);
 
 let colors_and_keys =
     (~editors_inject: Editors.Update.t => Effect.t(unit)): NutMenu.section => {
   s_name: "Colors and keys",
   s_rows:
     List.map(
-      config_type => {
-        let name = ConfigurationMode.Model.config_name_of_type(config_type);
-        NutMenu.Action(
-          "Edit " ++ String.lowercase_ascii(name) ++ {js|…|js},
-          "Open the " ++ String.lowercase_ascii(name) ++ " as Hazel code",
-          editors_inject(Editors.Update.ShowConfig(config_type)),
-        );
-      },
+      ~f=
+        config_type => {
+          let name = ConfigurationMode.Model.config_name_of_type(config_type);
+          NutMenu.Action(
+            "Edit " ++ String.lowercase(name) ++ {js|…|js},
+            "Open the " ++ String.lowercase(name) ++ " as Hazel code",
+            editors_inject(Editors.Update.ShowConfig(config_type)),
+          );
+        },
       ConfigurationMode.Model.all_of_config_type,
     ),
 };
@@ -39,7 +43,7 @@ let sections = (~globals, ~editors_inject): list(NutMenu.section) =>
 
 let row_text = (row: NutMenu.row): string =>
   switch (row) {
-  | Toggle({name, tooltip, _}) =>
+  | Toggle({ name, tooltip, _ }) =>
     name ++ " " ++ Option.value(tooltip, ~default="")
   | Choice(name, desc, choices) =>
     name
@@ -47,26 +51,29 @@ let row_text = (row: NutMenu.row): string =>
     ++ desc
     ++ " "
     ++ String.concat(
-         " ",
-         List.map((c: NutMenu.choice) => c.c_label, choices),
+         ~sep=" ",
+         List.map(~f=(c: NutMenu.choice) => c.c_label, choices),
        )
   | Action(label, desc, _) => label ++ " " ++ desc
   };
 
 let matches = (query: string, text: string): bool => {
-  let q = String.lowercase_ascii(query)
-  and t = String.lowercase_ascii(text);
+  let q = String.lowercase(query)
+  and t = String.lowercase(text);
   let (n, m) = (String.length(q), String.length(t));
-  let rec go = i => i + n <= m && (String.sub(t, i, n) == q || go(i + 1));
+  let rec go = i =>
+    i
+    + n <= m
+    && (String.equal(String.sub(t, ~pos=i, ~len=n), q) || go(i + 1));
   n == 0 || go(0);
 };
 
 let desc = (text: string): Node.t =>
-  div(~attrs=[clss(["settings-desc"])], [Node.text(text)]);
+  div_c("settings-desc", [Node.text(text)]);
 
 let row_view = (~globals: Globals.t, row: NutMenu.row): Node.t =>
   switch (row) {
-  | Toggle({name, active, setting, tooltip}) =>
+  | Toggle({ name, active, setting, tooltip }) =>
     Node.button(
       ~attrs=[
         Attr.create("type", "button"),
@@ -74,22 +81,22 @@ let row_view = (~globals: Globals.t, row: NutMenu.row): Node.t =>
         Attr.create("role", "switch"),
         Attr.create("aria-checked", string_of_bool(active)),
         keep_focus,
-        Attr.on_click(_ => globals.inject_global(Set(setting))),
+        Attr.on_click_js_of_ocaml(_ => globals.inject_global(Set(setting))),
       ],
       [
-        span(~attrs=[clss(["settings-name"])], [Node.text(name)]),
+        span_c("settings-name", [Node.text(name)]),
         div(
           ~attrs=[clss(["toggle-switch"] @ (active ? ["active"] : []))],
-          [div(~attrs=[clss(["toggle-knob"])], [])],
+          [div_c("toggle-knob", [])],
         ),
       ]
-      @ Option.to_list(Option.map(desc, tooltip)),
+      @ Option.to_list(Option.map(~f=desc, tooltip)),
     )
   | Choice(name, description, choices) =>
     div(
       ~attrs=[clss(["settings-row", "settings-choice"])],
       [
-        span(~attrs=[clss(["settings-name"])], [Node.text(name)]),
+        span_c("settings-name", [Node.text(name)]),
         div(
           ~attrs=[
             clss(["segmented-control"]),
@@ -97,18 +104,19 @@ let row_view = (~globals: Globals.t, row: NutMenu.row): Node.t =>
             Attr.create("aria-label", name),
           ],
           List.map(
-            (c: NutMenu.choice) =>
-              Node.button(
-                ~attrs=[
-                  Attr.create("type", "button"),
-                  clss(["segment"] @ (c.c_active ? ["active"] : [])),
-                  Attr.create("aria-pressed", string_of_bool(c.c_active)),
-                  Attr.title(c.c_tooltip),
-                  keep_focus,
-                  Attr.on_click(_ => c.c_set),
-                ],
-                [Node.text(c.c_label)],
-              ),
+            ~f=
+              (c: NutMenu.choice) =>
+                Node.button(
+                  ~attrs=[
+                    Attr.create("type", "button"),
+                    clss(["segment"] @ (c.c_active ? ["active"] : [])),
+                    Attr.create("aria-pressed", string_of_bool(c.c_active)),
+                    Attr.title(c.c_tooltip),
+                    keep_focus,
+                    Attr.on_click_js_of_ocaml(_ => c.c_set),
+                  ],
+                  [Node.text(c.c_label)],
+                ),
             choices,
           ),
         ),
@@ -124,7 +132,7 @@ let row_view = (~globals: Globals.t, row: NutMenu.row): Node.t =>
             Attr.create("type", "button"),
             clss(["settings-button"]),
             keep_focus,
-            Attr.on_click(_ => effect),
+            Attr.on_click_js_of_ocaml(_ => effect),
           ],
           [Node.text(label)],
         ),
@@ -136,8 +144,8 @@ let row_view = (~globals: Globals.t, row: NutMenu.row): Node.t =>
 let section_view =
     (~globals: Globals.t, ~query: string, sec: NutMenu.section)
     : option(Node.t) => {
-  let rows = List.filter(r => matches(query, row_text(r)), sec.s_rows);
-  let filtering = query != "";
+  let rows = List.filter(~f=r => matches(query, row_text(r)), sec.s_rows);
+  let filtering = !String.is_empty(query);
   /* a filter opens every section with a match */
   let folded =
     !filtering
@@ -145,7 +153,7 @@ let section_view =
          sec.s_name,
          globals.settings.sidebar,
        );
-  rows == []
+  List.is_empty(rows)
     ? None
     : Some(
         div(
@@ -157,7 +165,7 @@ let section_view =
                 clss(["settings-section-header"]),
                 Attr.create("aria-expanded", string_of_bool(!folded)),
                 keep_focus,
-                Attr.on_click(_ =>
+                Attr.on_click_js_of_ocaml(_ =>
                   filtering
                     ? Effect.Ignore
                     : globals.inject_global(
@@ -166,11 +174,8 @@ let section_view =
                 ),
               ],
               [
-                span(~attrs=[clss(["settings-chevron"])], []),
-                span(
-                  ~attrs=[clss(["settings-section-name"])],
-                  [Node.text(sec.s_name)],
-                ),
+                span_c("settings-chevron", []),
+                span_c("settings-section-name", [Node.text(sec.s_name)]),
               ],
             ),
           ]
@@ -178,9 +183,9 @@ let section_view =
             folded
               ? []
               : [
-                div(
-                  ~attrs=[clss(["settings-rows"])],
-                  List.map(row_view(~globals), rows),
+                div_c(
+                  "settings-rows",
+                  List.map(~f=row_view(~globals), rows),
                 ),
               ]
           ),
@@ -194,10 +199,10 @@ let view =
       ~editors_inject: Editors.Update.t => Effect.t(unit),
     )
     : Node.t => {
-  let query = String.trim(globals.settings_filter);
+  let query = String.strip(globals.settings_filter);
   let body =
     List.filter_map(
-      section_view(~globals, ~query),
+      ~f=section_view(~globals, ~query),
       sections(~globals, ~editors_inject),
     );
   div(
@@ -205,13 +210,13 @@ let view =
       Attr.id("settings-panel"),
       /* the page pulls bubbled focus to its clipboard shim; keep it on
          the filter and the panel's buttons */
-      Attr.on_focus(_ => Effect.Stop_propagation),
+      Attr.on_focus_js_of_ocaml(_ => Effect.Stop_propagation),
     ],
     [
-      div(
-        ~attrs=[clss(["settings-title-bar"])],
+      div_c(
+        "settings-title-bar",
         [
-          span(~attrs=[clss(["settings-title"])], [Node.text("Settings")]),
+          span_c("settings-title", [Node.text("Settings")]),
           input(
             ~attrs=[
               clss(["settings-filter"]),
@@ -222,25 +227,25 @@ let view =
                 Js_of_ocaml.Js.Unsafe.inject("off"),
               ),
               Attr.value(globals.settings_filter),
-              Attr.on_input((_, v) =>
+              Attr.on_input_js_of_ocaml((_, v) =>
                 globals.inject_global(SetSettingsFilter(v))
               ),
               /* its own keys (undo, copy, paste) stay in the field */
-              Attr.on_keydown(_ => Effect.Stop_propagation),
-              Attr.on_copy(_ => Effect.Stop_propagation),
-              Attr.on_paste(_ => Effect.Stop_propagation),
-              Attr.on_cut(_ => Effect.Stop_propagation),
+              Attr.on_keydown_js_of_ocaml(_ => Effect.Stop_propagation),
+              Attr.on_copy_js_of_ocaml(_ => Effect.Stop_propagation),
+              Attr.on_paste_js_of_ocaml(_ => Effect.Stop_propagation),
+              Attr.on_cut_js_of_ocaml(_ => Effect.Stop_propagation),
             ],
             (),
           ),
         ],
       ),
-      div(
-        ~attrs=[clss(["settings-body"])],
-        body == []
+      div_c(
+        "settings-body",
+        List.is_empty(body)
           ? [
-            div(
-              ~attrs=[clss(["settings-empty"])],
+            div_c(
+              "settings-empty",
               [
                 Node.text(
                   "No settings match " ++ {js|“|js} ++ query ++ {js|”|js},

@@ -13,25 +13,28 @@ let migrate_snapshots = (fields, sexp) => {
   | List(xs) =>
     List(
       List.map(
-        field =>
-          switch (field) {
-          | List([Atom(name), value]) =>
-            switch (
-              List.find_opt(((old_name, _, _)) => old_name == name, fields)
-            ) {
-            | Some((_, name, optional)) =>
-              let value =
-                optional
-                  ? switch (value) {
-                    | List(values) => List(List.map(text, values))
-                    | _ => value
-                    }
-                  : text(value);
-              List([Atom(name), value]);
-            | None => field
-            }
-          | _ => field
-          },
+        ~f=
+          field =>
+            switch (field) {
+            | List([Atom(name), value]) =>
+              switch (
+                List.find(fields, ~f=((old_name, _, _)) =>
+                  String.equal(old_name, name)
+                )
+              ) {
+              | Some((_, name, optional)) =>
+                let value =
+                  optional
+                    ? switch (value) {
+                      | List(values) => List(List.map(values, ~f=text))
+                      | _ => value
+                      }
+                    : text(value);
+                List([Atom(name), value]);
+              | None => field
+              }
+            | _ => field
+            },
         xs,
       ),
     )
@@ -43,7 +46,7 @@ let migrate_snapshots = (fields, sexp) => {
    Segment.t (ids, molds, shapes per piece) an insert's whole-program diff
    was ~0.8 MB per side in the persisted conversation — 97% of a 17 MB
    autosave by the end of a 28-tool run. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type diff = {
   old_text: string,
   new_text: option(string),
@@ -62,7 +65,7 @@ let diff_of_sexp = sexp =>
 
 let skipped_due_to_prior_failure_message = "This tool was not executed because an earlier tool call in the same assistant turn failed.";
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tool_result = {
   tool_call: OpenRouter.Reply.Model.tool_call,
   success: bool,

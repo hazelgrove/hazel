@@ -2,7 +2,7 @@ open Util;
 open HighLevelNodeMap.Public;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     // Store paths, not ids, as ids may change with binding edits
     // Definitely a thought experiment, can revisit in future
@@ -12,7 +12,7 @@ module Model = {
 
 module Utils = {
   let init = (): Model.t => {
-    {expanded_paths: []};
+    { expanded_paths: [] };
   };
 
   let add_paths = (paths: list(string), agent_view: Model.t): Model.t => {
@@ -21,7 +21,10 @@ module Utils = {
 
   let remove_paths = (paths: list(string), agent_view: Model.t): Model.t => {
     expanded_paths:
-      List.filter(p => !List.mem(p, paths), agent_view.expanded_paths),
+      List.filter(
+        ~f=p => !List.mem(paths, p, ~equal=Poly.equal),
+        agent_view.expanded_paths,
+      ),
   };
 
   let freshen_paths = (model: Model.t, node_map: HighLevelNodeMap.t): Model.t => {
@@ -30,12 +33,9 @@ module Utils = {
 
       expanded_paths:
         List.filter(
-          (path: string) => {
-            switch (path_to_id_opt(node_map, path)) {
-            | Some(_) => true
-            | None => false
-            }
-          },
+          ~f=
+            (path: string) =>
+              Option.is_some(path_to_id_opt(node_map, path)),
           model.expanded_paths,
         ),
     };
@@ -43,7 +43,7 @@ module Utils = {
 };
 
 module Update = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | Expand(list(string))
     | Collapse(list(string));
