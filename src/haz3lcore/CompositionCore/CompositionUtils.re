@@ -2,14 +2,14 @@ open Util;
 open CompositionActions;
 open Language;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action_wrapper =
   | Action(action)
   | DocsRequest(string) /* read_docs: answered from DocPacks, no editor change */
   | Failure(string);
 
 module Local = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = list(API.Json.t);
 
   /* read_docs is offered only when the pack registry is non-empty */

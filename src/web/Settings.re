@@ -1,7 +1,7 @@
 open Util;
 
 module CompletionDisplay = {
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t =
     | Quiver
     | Flag
@@ -9,7 +9,7 @@ module CompletionDisplay = {
 };
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     captions: bool,
     secondary_icons: bool,
@@ -38,8 +38,9 @@ module Model = {
        (NinjaKeys.initialize), so it survives palette rebuilds and reloads. */
     shortcut_overrides: list((string, option(string))),
     simple_indication: bool,
-    /* The panel over the cursor inspector that shows what it inspects
-       with its types printed whole, on several lines (#2674). */
+    /* The panel above the cursor inspector that shows what it inspects
+       with its types printed whole, on several lines (#2674): a row of the
+       page between the editor and the bar. */
     [@sexp.default false]
     inspector_expanded: bool,
   };
@@ -124,20 +125,20 @@ module Model = {
   let completion_display = (settings: t): CompletionDisplay.t =>
     !settings.quiver ? Hidden : settings.quiver_flagpole ? Flag : Quiver;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = t;
 };
 
 module Store =
   Store.F({
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = Model.persistent;
     let key = Store.Settings;
     let default = () => Model.init;
   });
 
 module Update = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type evaluation =
     | ShowRecord
     | ForceShowRecord
@@ -154,7 +155,7 @@ module Update = {
     | ShowHiddenSteps
     | ProjectTables;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Captions
     | SecondaryIcons
@@ -548,7 +549,43 @@ module Update = {
       }
     )
     |> Updated.return(
-         ~scroll=Never,
+         ~scroll=
+           switch (action) {
+           /* the full view is a row of the page: opening or closing it
+              resizes the editor, so a caret in view stays in view */
+           | InspectorExpanded => IfCaretVisible
+           | Captions
+           | SecondaryIcons
+           | Statics
+           | Dynamics
+           | ProbeAll
+           | AutoReindent
+           | FormatShortcut(_)
+           | SelectionChunkiness
+           | Assist
+           | Elaborate
+           | Benchmark
+           | ContextInspector
+           | InstructorMode
+           | ShowLogPanel
+           | ShowDebugPanel
+           | Evaluation(_)
+           | Sidebar(_)
+           | ExplainThis(_)
+           | DisplayWarnings
+           | FlipAnimations
+           | CompletionDisplay(_)
+           | AutoprobeMode
+           | SetAutoprobe(_)
+           | SampleStickyInPlace
+           | ToggleLineNumbers
+           | ToggleRelativeLineNumbers
+           | CapUndoStack
+           | ShowRowLines
+           | ShowIncrementalDeco
+           | SetShortcutOverrides(_)
+           | SimpleIndication => Never
+           },
          ~historic=
            switch (action) {
            | Evaluation(ShowSettings) => false
@@ -558,5 +595,5 @@ module Update = {
   };
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = Model.t;

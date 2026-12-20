@@ -1,3 +1,6 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Js_of_ocaml;
 open Virtual_dom.Vdom;
 open Node;
@@ -8,11 +11,11 @@ open Poly;
 
 /* This file follows conventions in [docs/ui-architecture.md] */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type selection = Editors.Selection.t;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     globals: Globals.Model.t,
     editors: Editors.Model.t,
@@ -71,7 +74,7 @@ module Update = {
     let get_scratchpad_editor = (m: ScratchMode.Model.t) => {
       let sp = List.nth_exn(m.scratchpads, m.current);
       switch (sp.kind) {
-      | Code({editor, _}) => editor.editor
+      | Code({ editor, _ }) => editor.editor
       /* For Drv scratch slides, expose the Setup editor so the sidebar's
          problem panel reflects errors from Setup only and ignores problems
          inside the derivation trees themselves. */
@@ -97,7 +100,7 @@ module Update = {
         : list((option(string), list(CodeEditable.Model.t))) => {
       let sp = List.nth_exn(m.scratchpads, m.current);
       switch (sp.kind) {
-      | Code({editor, _}) => [(None, [editor.editor])]
+      | Code({ editor, _ }) => [(None, [editor.editor])]
       | Drv(dm) =>
         /* Scratch/documentation Drv slides don't render the Prelude. */
         DerivationExerciseMode.Model.get_problem_editors(
@@ -126,12 +129,12 @@ module Update = {
     };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type benchmark_action =
     | Start
     | Finish;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Globals(Globals.Update.t)
     | Editors(Editors.Update.t)
@@ -339,7 +342,7 @@ module Update = {
           let current = List.nth_exn(model.scratchpads, model.current);
           let (ext, contents) =
             switch (current.kind) {
-            | Code({editor, _}) =>
+            | Code({ editor, _ }) =>
               /* Slides are text-backed: export the committed-.hz form
                  (marker-printed content + one final newline). */
               (
@@ -362,7 +365,7 @@ module Update = {
           let contents =
             Tutorial.export_module(
               current.editors.module_name,
-              {eds: current.editors},
+              { eds: current.editors },
             );
           (filename, contents);
         | Exercises(model) =>
@@ -620,6 +623,10 @@ module Selection = {
          /* Settings */
          of_shortcut(~action=inject(Globals(Set(Statics))), ToggleStatics),
          of_shortcut(
+           ~action=inject(Globals(Set(InspectorExpanded))),
+           ToggleInspectorExpanded,
+         ),
+         of_shortcut(
            ~action=inject(Globals(Set(Assist))),
            ToggleCompletion,
          ),
@@ -806,7 +813,7 @@ module View = {
       Key.listener(~f=handle_key_event),
       /* A press on plain text leaves focus on #page itself. Don't move it
          on from here: that would cancel the text selection being started. */
-      Attr.on_blur(_ =>
+      Attr.on_blur_js_of_ocaml(_ =>
         model.globals.meta_down
           ? Effect.Many([inject(Globals(SetMetaDown(false)))])
           : Effect.Ignore
@@ -952,7 +959,7 @@ module View = {
         ~log_model,
         ~inject: Update.t => Ui_effect.t(unit),
         ~cursor: Cursor.cursor(Editors.Update.t),
-        {globals, editors, explain_this: explainThisModel, selection} as model: Model.t,
+        { globals, editors, explain_this: explainThisModel, selection } as model: Model.t,
       ) => {
     let log_count = LogCount.get();
     let globals = {
@@ -1061,13 +1068,13 @@ module View = {
             [Editors.Model.mode_string(editors)]
             @ Editors.Model.extra_main_classes(editors),
           ),
-          Attr.on_scroll(on_scroll),
+          Attr.on_scroll_js_of_ocaml(on_scroll),
         ],
         editors_view,
       ),
       sidebar,
-      bottom_bar,
       CursorInspector.expanded_view(~globals, cursor),
+      bottom_bar,
       ContextInspector.view(~globals, cursor.info),
       HoverRuleSpec.view(~globals),
     ];

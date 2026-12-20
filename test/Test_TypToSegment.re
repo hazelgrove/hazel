@@ -108,7 +108,7 @@ let classify_regions =
       ~against=static_typ,
       dynamic_typ,
     );
-  let classes = id => Id.Set.mem(id, dynamic_ids) ? ["dynamic"] : [];
+  let classes = id => Id.Set.mem(dynamic_ids, id) ? ["dynamic"] : [];
   segment_fragments(classes, segment) |> group_regions;
 };
 
@@ -369,9 +369,9 @@ let qcheck_dynamic_ids_are_emitted =
       QCheck_Util.arb_typ(~minimal_idents=false, 12),
     ),
     ((static_typ, dynamic_typ)) => {
-      let {dynamic_ids, emitted, _} =
+      let { dynamic_ids, emitted, _ } =
         dynamic_ids_and_printed(~static_typ, ~dynamic_typ);
-      Id.Set.subset(dynamic_ids, emitted);
+      Id.Set.is_subset(dynamic_ids, ~of_=emitted);
     },
   );
 
@@ -391,12 +391,12 @@ let qcheck_fully_dynamic_colours_everything =
         | _ => true
         },
       );
-      let {dynamic_ids, tiles, _} =
+      let { dynamic_ids, tiles, _ } =
         dynamic_ids_and_printed(
           ~static_typ=Typ.fresh(Unknown(Internal)),
           ~dynamic_typ,
         );
-      Id.Set.subset(tiles, dynamic_ids);
+      Id.Set.is_subset(tiles, ~of_=dynamic_ids);
     },
   );
 
@@ -407,7 +407,7 @@ let qcheck_identical_colours_nothing =
     ~count=300,
     QCheck_Util.arb_typ(~minimal_idents=false, 12),
     typ => {
-      let {dynamic_ids, _} =
+      let { dynamic_ids, _ } =
         dynamic_ids_and_printed(~static_typ=typ, ~dynamic_typ=typ);
       Id.Set.is_empty(dynamic_ids);
     },
@@ -497,8 +497,8 @@ let printed_vars = (~ctx=?, typ: Typ.t): list((string, string)) => {
       typ,
     );
   List.filter_map(token_tiles(segment), ~f=((id, token)) =>
-    Id.Map.find_opt(id, shown)
-    |> Option.map(~f=({written, tag, _}: Typ.shown_var) =>
+    Id.Map.find(shown, id)
+    |> Option.map(~f=({ written, tag, _ }: Typ.shown_var) =>
          (token, written ++ Option.value(tag, ~default=""))
        )
   );

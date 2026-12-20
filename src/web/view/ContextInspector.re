@@ -2,8 +2,7 @@ open Virtual_dom.Vdom;
 open Node;
 open Util.WebUtil;
 
-let alias_view = (s: string): Node.t =>
-  div(~attrs=[clss(["typ-alias-view"])], [text(s)]);
+let alias_view = (s: string): Node.t => div_c("typ-alias-view", [text(s)]);
 
 let jump_to = entry => Globals.Update.JumpToTile(Language.Ctx.get_id(entry));
 
@@ -182,8 +181,8 @@ let typ_entry_view =
 let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
   let div_name = div(~attrs=[clss(["name"])]);
   switch (entry) {
-  | VarEntry({name, typ, _})
-  | ConstructorEntry({name, typ, _}) =>
+  | VarEntry({ name, typ, _ })
+  | ConstructorEntry({ name, typ, _ }) =>
     typ_entry_view(
       ~globals,
       ~name,
@@ -192,7 +191,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
       entry,
       typ,
     )
-  | TVarEntry({name, kind: Singleton(ty), _}) =>
+  | TVarEntry({ name, kind: Singleton(ty), _ }) =>
     /* an alias, with what it stands for */
     let name = Language.TyVar.written(name);
     typ_entry_view(
@@ -203,10 +202,12 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
       entry,
       ty,
     );
-  | TVarEntry({name, kind: Abstract, _}) =>
+  | TVarEntry({ name, kind: Abstract, _ }) =>
     div(
       ~attrs=[
-        Attr.on_click(_ => globals.inject_global(jump_to(entry))),
+        Attr.on_click_js_of_ocaml(_ =>
+          globals.inject_global(jump_to(entry))
+        ),
         clss(["context-entry", "code"]),
       ],
       [
@@ -216,7 +217,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
         div(~attrs=[clss(["kind-view"])], [text("Type")]),
       ],
     )
-  | LivelitEntry({name, expansion_t, _}) =>
+  | LivelitEntry({ name, expansion_t, _ }) =>
     typ_entry_view(
       ~globals,
       ~classes=["livelit-entry"],
@@ -230,8 +231,8 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
 };
 
 let ctx_view = (~globals, ctx: Language.Ctx.t): Node.t =>
-  div(
-    ~attrs=[clss(["context-inspector"])],
+  div_c(
+    "context-inspector",
     List.map(
       ~f=context_entry_view(~globals),
       ctx

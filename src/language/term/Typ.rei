@@ -3,7 +3,7 @@
    them, binding and resolving type variables, substitution, normalizing,
    meet and consistency, and showing them to the user. */
 
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Atom(Atom.cls)
   | DrvQuoteTy
@@ -70,9 +70,11 @@ let is_arrow: t => bool;
 
 let has_fun: t => bool;
 
+let is_sig: t => bool;
+
 let is_void: t => bool;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type source = {
   id: Id.t,
   ty: t,
@@ -144,8 +146,9 @@ let bind_tvar:
 /* Where a type alias's definition is read: ctx with the alias [tp],
    named [name], bound through bind_tvar as an abstract type, since the
    definition may refer to the alias itself. Statics resolves the
-   definition's names here (TyAlias), and the cursor inspector reads the
-   definition here, so the two agree on what each name refers to. */
+   definition's names here (TyAlias, and a module's type items in
+   ModuleHelpers.collect_type_exports), and the cursor inspector reads the
+   definition here, so they agree on what each name refers to. */
 let bind_alias_self:
   (Ctx.t, ~name: TyVar.t, TPat.t) => (Ctx.t, TyVar.t, TPat.t);
 
@@ -239,7 +242,11 @@ let unroll: t => option(t);
    Other types may be equivalent but this will not detect so if they are not normalized. */
 let fast_equal: (t, t) => bool;
 
+let fast_equal_with_annotations: (t, t) => bool;
+
 let equal: (t, t) => bool;
+
+let equal_with_annotations: (t, t) => bool;
 
 let project_type: (list(t), string) => option(t);
 
@@ -298,7 +305,7 @@ let equal_up_to_aliases: (Ctx.t, t, t) => bool;
    `type T = T` is Recursive, with the non-contractive `rec T -> T`. Only
    [def]'s own free variables are read, so a definition reaching the alias
    through another alias, as in `type y = x in type x = y`, is Plain. */
-[@deriving show({with_path: false})]
+[@deriving show({ with_path: false })]
 type alias_def =
   | Plain
   | Recursive(t);
@@ -335,6 +342,8 @@ let is_more_precise: (Ctx.t, t, t) => bool;
 let get_sum_constructors: (Ctx.t, t) => option(sum_map);
 
 let is_syn: t => bool;
+/* Exactly Unknown(SynSwitch), without is_syn's look-through. */
+let is_syn_switch: t => bool;
 
 let is_ana_atom: t => option(Atom.cls);
 

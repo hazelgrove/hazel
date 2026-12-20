@@ -1,7 +1,6 @@
 open Virtual_dom.Vdom;
 open Node;
 open Util.WebUtil;
-open Util;
 open Language;
 open Poly;
 
@@ -11,20 +10,23 @@ let okc = "ok";
 let div_err = div(~attrs=[clss(["status", errc])]);
 let div_ok = div(~attrs=[clss(["status", okc])]);
 let div_warn = div(~attrs=[clss(["status", warnc])]);
-let code_box_container = x =>
-  div(~attrs=[clss(["code-box-container"])], [x]);
+/* Unmarked, but what is written does not fit what is expected: the error is
+   marked further down. */
+let div_ok_or_neutral = (ok: Message.ok_common) =>
+  switch (ok) {
+  | Ana(Inconsistent(_)) => div(~attrs=[clss(["status", "neutral"])])
+  | Syn(_)
+  | Ana(Consistent(_) | InternallyInconsistent(_)) => div_ok
+  };
+let code_box_container = x => div_c("code-box-container", [x]);
 /* When true, prefixes type displays with ":" (e.g. ": Int").
    Appropriate in the cursor inspector but not in the error sidebar. */
 let colon_prefix = show_type_colon => show_type_colon ? [text(":")] : [];
 
-let code = (code: string): Node.t =>
-  div(~attrs=[clss(["code"])], [text(code)]);
+let code = (code: string): Node.t => div_c("code", [text(code)]);
 
 let label_view = (label: string): Node.t =>
-  div(
-    ~attrs=[clss(["code"])],
-    [text(Haz3lcore.Token.quote_label_when_necessary(label))],
-  );
+  div_c("code", [text(Haz3lcore.Token.quote_label_when_necessary(label))]);
 
 let cls_view = (ci: Info.t): Node.t => {
   let cls = ci |> Info.cls_of;
@@ -40,13 +42,15 @@ let cls_view = (ci: Info.t): Node.t => {
       }
     };
 
-  div(~attrs=[clss(["syntax-class"])], [text(cls_text)]);
+  div_c("syntax-class", [text(cls_text)]);
 };
 
 let ctx_toggle = (~globals: Globals.t): Node.t =>
   div(
     ~attrs=[
-      Attr.on_click(_ => globals.inject_global(Set(ContextInspector))),
+      Attr.on_click_js_of_ocaml(_ =>
+        globals.inject_global(Set(ContextInspector))
+      ),
       clss(
         ["gamma"] @ (globals.settings.context_inspector ? ["visible"] : []),
       ),
@@ -84,21 +88,12 @@ let term_view = (~globals: Globals.t, ~force_error=false, ci) => {
     ],
     [
       ctx_toggle(~globals),
-      div(~attrs=[clss(["term-tag"])], [text(sort_text)]),
-      div(~attrs=[clss(["divider"])], [text("/")]),
+      div_c("term-tag", [text(sort_text)]),
+      div_c("divider", [text("/")]),
       cls_view(ci),
     ],
   );
 };
-
-let elements_noun: Cls.t => string =
-  fun
-  | Exp(Match | If) => "Branches"
-  | Exp(ListLit)
-  | Pat(ListLit) => "Elements"
-  | Exp(ListConcat)
-  | Exp(BinOp(Poly(_))) => "Operands"
-  | _ => "Sub-expressions";
 
 let code_view_settings: Haz3lcore.ExpToSegment.Settings.t = {
   secondary: AutoFormat,
@@ -116,13 +111,37 @@ let code_view_settings: Haz3lcore.ExpToSegment.Settings.t = {
   project_tables: false,
 };
 
-/* The bar prints on one line, and cuts off what does not fit; the panel
-   over it (expanded_view) prints the same things whole, broken over lines
-   and indented, so a big type -- a module's, a livelit's -- can be read.
-   Which one is being drawn is the globals' inspector_expanded: the bar is
-   drawn with it off (see `view`). */
-let print_settings = (globals: Globals.t) =>
-  globals.settings.inspector_expanded
+/* One drawing of the inspector's views. The bar prints on one line, and
+   cuts off what does not fit; the panel over it (expanded_view) prints the
+   same things whole, broken over lines and indented, so a big type -- a
+   module's, a livelit's -- can be read. [panel] says which is drawing:
+   the bar, the problems sidebar and the panel all share the views below.
+   [shown] is what the panel has printed so far, types and their alias
+   expansions, each on one line, so that an expansion showing twice
+   ("Picture is equal to [Shape]") shows once. [toggle] is
+   the bar's toggle until a type takes it: the first type the bar prints
+   takes it, so it sits beside the type it shows whole; `view` puts it at
+   the bar's end when no type took it. */
+type draw = {
+  panel: bool,
+  shown: ref(list(string)),
+  toggle: ref(option(Node.t)),
+};
+
+let bar_draw = (~toggle=?, ()): draw => {
+  panel: false,
+  shown: ref([]),
+  toggle: ref(toggle),
+};
+
+let panel_draw = (): draw => {
+  panel: true,
+  shown: ref([]),
+  toggle: ref(Stdlib.Option.none),
+};
+
+let print_settings = (~draw: draw) =>
+  draw.panel
     ? {
       ...code_view_settings,
       inline: false,
@@ -139,35 +158,18 @@ let panel_columns = (globals: Globals.t): int =>
    that fails leaves it on one line (see CodeViewable.lay_out). Layout
    keeps each tile's id, so [extras], looked up by tile, still find their
    tiles. */
-let view_segment = (~extras=?, ~globals: Globals.t, seg) => {
+let view_segment = (~extras=?, ~globals: Globals.t, ~draw: draw, seg) => {
   let seg =
-    globals.settings.inspector_expanded
+    draw.panel
       ? CodeViewable.lay_out(~width=panel_columns(globals), seg) : seg;
   CodeViewable.view_segment(~extras?, ~globals, seg);
 };
 
-let view_any = (~globals, any: Any.t) =>
+let view_any = (~globals, ~draw, any: Any.t) =>
   any
-  |> Haz3lcore.ExpToSegment.any_to_segment(
-       ~settings=print_settings(globals),
-     )
-  |> view_segment(~globals)
+  |> Haz3lcore.ExpToSegment.any_to_segment(~settings=print_settings(~draw))
+  |> view_segment(~globals, ~draw)
   |> code_box_container;
-
-/* Whether the full view is drawing: set by expanded_view while it draws.
-   view_type has many callers, all drawn inside a view, so the view sets
-   this rather than threading it through; false elsewhere, so the bar never
-   expands. */
-let expanding: ref(bool) = ref(false);
-
-/* The expansions the full view has shown while drawing, so that one
-   showing twice ("Picture is equal to [Shape]") shows once */
-let expansions_shown: ref(list(string)) = ref([]);
-
-/* The bar's toggle while the bar is drawn: the first type the bar prints
-   takes it, so it sits beside the type it shows whole. `view` puts it at
-   the bar's end when no type took it. */
-let bar_toggle: ref(option(Node.t)) = ref(Stdlib.Option.none);
 
 /* A type on one line, to tell whether expanding its aliases changed it */
 let type_text = (typ: Typ.t): string =>
@@ -180,22 +182,22 @@ let type_text = (typ: Typ.t): string =>
    the aliases in that, and so on (Typ.normalize). Only aliases are
    expanded: a type variable ctx binds otherwise, such as a recursive
    alias's own name in its definition, or one it does not bind, stays as
-   it is written. None when the expansion reads as the type does, or the
-   view has shown it already. */
-let alias_expansion =
-    (~globals: Globals.t, ~ctx: Ctx.t, typ: Typ.t): option(Typ.t) =>
-  if (expanding^ && globals.settings.inspector_expanded) {
+   it is written. None when the expansion reads as the type does, or as
+   something the view has printed already: an expansion, or a type itself
+   ("T is equal to (a = Int)": T's expansion would print the record
+   twice). The type is recorded as printed, since view_type prints it. */
+let alias_expansion = (~draw: draw, ~ctx: Ctx.t, typ: Typ.t): option(Typ.t) =>
+  if (draw.panel) {
     /* normalize does not raise: past 1000 nested expansions it gives the
        type back unexpanded */
     let expanded = Typ.normalize(~expand=Ctx.is_alias(ctx), ctx, typ);
+    let plain = type_text(typ);
     let shown = type_text(expanded);
-    if (String.equal(shown, type_text(typ))
-        || List.mem(expansions_shown^, shown, ~equal=String.equal)) {
-      None;
-    } else {
-      expansions_shown := [shown, ...expansions_shown^];
-      Some(expanded);
-    };
+    let repeats =
+      String.equal(shown, plain)
+      || List.mem(draw.shown^, shown, ~equal=String.equal);
+    draw.shown := (repeats ? [plain] : [shown, plain]) @ draw.shown^;
+    repeats ? None : Some(expanded);
   } else {
     None;
   };
@@ -204,11 +206,17 @@ let alias_expansion =
    [together] (see Typ.show_vars_in). Each type variable the program binds
    is a link to where it is bound. */
 let view_type_segment =
-    (~globals: Globals.t, ~ctx: Ctx.t, ~together: list(Typ.t), typ: Typ.t)
+    (
+      ~globals: Globals.t,
+      ~draw: draw,
+      ~ctx: Ctx.t,
+      ~together: list(Typ.t),
+      typ: Typ.t,
+    )
     : Node.t => {
   let (segment, vars) =
     Haz3lcore.TypToSegment.typ_to_segment_shown(
-      ~settings=print_settings(globals),
+      ~settings=print_settings(~draw),
       ~show=Typ.show_vars_in(~ctx, together),
       typ,
     );
@@ -225,27 +233,28 @@ let view_type_segment =
   ];
   let after_tag = tag => [span_c("binder-tag", [text(tag)])];
   let extras = (tile: Id.t): option(Code.extras) =>
-    switch (Id.Map.find_opt(tile, vars)) {
-    | Some({site: None, tag: None, _})
+    switch (Id.Map.find(vars, tile)) {
+    | Some({ site: None, tag: None, _ })
     | None => None
-    | Some({site, tag, _}) =>
+    | Some({ site, tag, _ }) =>
       Some({
         attrs: Option.value_map(site, ~default=[], ~f=link),
         after: Option.value_map(tag, ~default=[], ~f=after_tag),
       })
     };
-  view_segment(~extras, ~globals, segment);
+  view_segment(~extras, ~globals, ~draw, segment);
 };
 
 /* A type as it reads at the cursor among the types shown with it,
    [together] (by default just itself; see Typ.show_vars_in), and in the
    full view, what its aliases stand for, which is read with them. */
 let view_type =
-    (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, typ: Typ.t): Node.t => {
-  let expansion = alias_expansion(~globals, ~ctx, typ);
+    (~globals: Globals.t, ~draw: draw, ~ctx: Ctx.t, ~together=?, typ: Typ.t)
+    : Node.t => {
+  let expansion = alias_expansion(~draw, ~ctx, typ);
   let together =
     Option.value(together, ~default=[typ]) @ Option.to_list(expansion);
-  let view = view_type_segment(~globals, ~ctx, ~together);
+  let view = view_type_segment(~globals, ~draw, ~ctx, ~together);
   let box = view(typ) |> code_box_container;
   let box =
     switch (expansion) {
@@ -262,9 +271,9 @@ let view_type =
         ],
       )
     };
-  switch (bar_toggle^) {
+  switch (draw.toggle^) {
   | Some(toggle) =>
-    bar_toggle := None;
+    draw.toggle := None;
     div(~attrs=[clss(["ci-type-with-expand"])], [box, toggle]);
   | None => box
   };
@@ -282,6 +291,7 @@ let view_typ_name = (~globals, name: string): Node.t =>
 let core_mark_err_view =
     (
       ~globals,
+      ~draw,
       ~show_type_colon=true,
       ~introduced_labels: list(LabeledTuple.label),
       ~lifted_ty: option(Typ.t),
@@ -291,17 +301,21 @@ let core_mark_err_view =
       cls: Cls.t,
       m: Mark.t,
     ) => {
-  let view_type = view_type(~globals, ~ctx);
-  let view_any = view_any(~globals);
+  let view_type = view_type(~globals, ~draw, ~ctx);
+  let view_any = view_any(~globals, ~draw);
   let ana = Statics.ana_skip_explicit_nonlabel(ana);
+  let shape_mismatch = (~ana, ~syn) =>
+    LabeledTupleStaticsHelpers.shape_mismatch_message(ctx, ~ana, ~syn)
+    |> Option.map(~f=message => [text(message)]);
   let expectation_view = (~ana: Typ.t, ~syn: Typ.t) =>
-    switch (syn.term, ana.term) {
-    | (Label(syn_l), Label(an_label)) => [
+    switch (shape_mismatch(~ana, ~syn), syn.term, ana.term) {
+    | (Some(message), _, _) => message
+    | (None, Label(syn_l), Label(an_label)) => [
         code(syn_l),
         text("but expected label"),
         code(an_label),
       ]
-    | _ =>
+    | (None, _, _) =>
       let together = [syn, ana, ...Option.to_list(lifted_ty)];
       colon_prefix(show_type_colon)
       @ [
@@ -324,9 +338,9 @@ let core_mark_err_view =
         | [a] => [text("after automatically added label "), code(a)]
         | _ => [
             text("after automatically added labels "),
-            ...ListUtil.join(
-                 text(","),
+            ...List.intersperse(
                  List.map(~f=code, introduced_labels),
+                 ~sep=text(","),
                ),
           ]
         }
@@ -341,6 +355,10 @@ let core_mark_err_view =
       }
     | BadLabel(label) => [text("Malformed Label: "), view_any(label)]
     | FreeConstructor(name) => [code(name), text("not found")]
+    | CtrPatMissingArg(name) => [
+        code(name),
+        text("needs an argument in a pattern"),
+      ]
 
     | InvalidLabel(name, expected_labels) =>
       switch (expected_labels) {
@@ -363,44 +381,60 @@ let core_mark_err_view =
       ]
     | IsMulti => [text("Broken expression")]
 
-    | TupleLabelError({malformed_labels, duplicate_labels, invalid_labels, _}) =>
-      (
-        List.is_empty(malformed_labels)
-          ? []
-          : [
-            text("Malformed labels: "),
-            ...List.map(~f=view_any, malformed_labels),
-          ]
-      )
-      @ (
-        List.is_empty(duplicate_labels)
-          ? []
-          : [
-            text("Duplicate labels: "),
-            ...List.map(~f=code, duplicate_labels),
-          ]
-      )
-      @ (
-        List.is_empty(invalid_labels)
-          ? []
-          : [text("Invalid labels: "), ...List.map(~f=code, invalid_labels)]
-      )
+    | TupleLabelError({
+        malformed_labels,
+        duplicate_labels,
+        invalid_labels,
+        typ,
+      }) =>
+      switch (
+        malformed_labels,
+        duplicate_labels,
+        shape_mismatch(~ana, ~syn=typ),
+      ) {
+      | ([], [], Some(message)) => message
+      | _ =>
+        (
+          List.is_empty(malformed_labels)
+            ? []
+            : [
+              text("Malformed labels: "),
+              ...List.map(~f=view_any, malformed_labels),
+            ]
+        )
+        @ (
+          List.is_empty(duplicate_labels)
+            ? []
+            : [
+              text("Duplicate labels: "),
+              ...List.map(~f=code, duplicate_labels),
+            ]
+        )
+        @ (
+          List.is_empty(invalid_labels)
+            ? []
+            : [
+              text("Invalid labels: "),
+              ...List.map(~f=code, invalid_labels),
+            ]
+        )
+      }
     | DuplicateVar(name, _) => [text("Duplicate Variable:"), code(name)]
     | DuplicateLabel(name, _) => [
         text("Duplicate Label:"),
         label_view(name),
       ]
     | CompareFun(ty) => [text("values cannot be compared:"), view_type(ty)]
-    | ExpectationMismatch({ana, syn}) => expectation_view(~ana, ~syn)
+    | ExpectationMismatch({ ana, syn }) => expectation_view(~ana, ~syn)
     | NoMeet(PolyEq, tys)
-    | NoMeet(_, tys) when ana.term == Unknown(SynSwitch) => [
-        text(elements_noun(cls) ++ " have inconsistent types:"),
-        ...ListUtil.join(
-             text(","),
+    | NoMeet(_, tys) when Typ.is_syn_switch(ana) => [
+        text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
+        ...List.intersperse(
              {
                let tys = Typ.of_source(tys);
                List.map(~f=ty => view_type(~together=tys, ty), tys);
              },
+             ~sep=text(","),
            ),
       ]
     | NoMeet(wrap, _) =>
@@ -474,6 +508,7 @@ let common_warn_view = (~globals, warning: Warning.list_item): list(Node.t) =>
 let warn_or_ok_view =
     (
       ~globals: Globals.t,
+      ~ok_div=div_ok,
       warnings: list(Warning.list_item),
       ok: list(Node.t),
     )
@@ -481,11 +516,12 @@ let warn_or_ok_view =
   switch (warnings) {
   | [_, ..._] when globals.settings.core.display_warnings =>
     div_warn(List.concat_map(warnings, ~f=common_warn_view(~globals)))
-  | _ => div_ok(ok)
+  | _ => ok_div(ok)
   };
 let common_ok_view =
     (
       ~globals,
+      ~draw,
       ~ctx: Ctx.t,
       ~show_type_colon=true,
       ~reordered: bool,
@@ -496,7 +532,7 @@ let common_ok_view =
       cls: Cls.t,
       ok: Message.ok_common,
     ) => {
-  let view_type = view_type(~globals, ~ctx);
+  let view_type = view_type(~globals, ~draw, ~ctx);
   (
     switch (cls, ok) {
     | (Pat(EmptyHole), _) when label_sort => []
@@ -512,11 +548,11 @@ let common_ok_view =
       ]
     | (Exp(EmptyHole), Syn(_)) => [text("Fillable by any expression")]
     | (Pat(EmptyHole), Syn(_)) => [text("Fillable by any pattern")]
-    | (Exp(EmptyHole), Ana(Consistent({ana, _}))) => [
+    | (Exp(EmptyHole), Ana(Consistent({ ana, _ }))) => [
         text("Fillable by any expression of type"),
         view_type(ana),
       ]
-    | (Pat(EmptyHole), Ana(Consistent({ana, _}))) => [
+    | (Pat(EmptyHole), Ana(Consistent({ ana, _ }))) => [
         text("Fillable by any pattern of type"),
         view_type(ana),
       ]
@@ -525,12 +561,12 @@ let common_ok_view =
       | Label(l) => [label_view(l)]
       | _ => colon_prefix(show_type_colon) @ [view_type(syn)]
       }
-    | (Pat(Var) | Pat(Wild) | Pat(ApFunc), Ana(Consistent({ana, _}))) =>
+    | (Pat(Var) | Pat(Wild) | Pat(ApFunc), Ana(Consistent({ ana, _ }))) =>
       /* Pat(ApFunc) is only produced by the `let f(args) = ...` function
          sugar (see FunctionSugar.re), where it denotes the function binder
          as a whole. Render it the same way as a plain variable binder. */
       colon_prefix(show_type_colon) @ [view_type(ana)]
-    | (_, Ana(Consistent({ana, syn, _})))
+    | (_, Ana(Consistent({ ana, syn, _ })))
         when Equality.semantic.typ(ana, syn) =>
       switch (syn.term) {
       | Label(l) => [label_view(l), text(" is a valid label")]
@@ -550,9 +586,9 @@ let common_ok_view =
           | [a] => [text("by automatically adding label "), label_view(a)]
           | _ => [
               text("by automatically adding labels "),
-              ...ListUtil.join(
-                   text(","),
+              ...List.intersperse(
                    List.map(~f=label_view, introduced_labels),
+                   ~sep=text(","),
                  ),
             ]
           }
@@ -564,7 +600,7 @@ let common_ok_view =
           }
         )
       }
-    | (_, Ana(Consistent({ana, syn, _}))) =>
+    | (_, Ana(Consistent({ ana, syn, _ }))) =>
       (
         switch (syn.term) {
         | Label(l) => [code(l), text(" is a valid label")]
@@ -586,9 +622,9 @@ let common_ok_view =
         | [a] => [text("by automatically adding label "), label_view(a)]
         | _ => [
             text("by automatically adding labels "),
-            ...ListUtil.join(
-                 text(","),
+            ...List.intersperse(
                  List.map(~f=label_view, introduced_labels),
+                 ~sep=text(","),
                ),
           ]
         }
@@ -599,12 +635,19 @@ let common_ok_view =
         | true => [text(" after reordering by labels ")]
         }
       )
-    | (_, Ana(InternallyInconsistent({ana, nomeet: tys}))) =>
+    | (_, Ana(Inconsistent({ ana, syn }))) =>
+      colon_prefix(show_type_colon)
+      @ [
+        view_type(~together=[syn, ana], syn),
+        text("inconsistent with expected type"),
+        view_type(~together=[syn, ana], ana),
+      ]
+    | (_, Ana(InternallyInconsistent({ ana, nomeet: tys }))) =>
       [
-        text(elements_noun(cls) ++ " have inconsistent types:"),
-        ...ListUtil.join(
-             text(","),
+        text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
+        ...List.intersperse(
              List.map(~f=ty => view_type(~together=tys, ty), tys),
+             ~sep=text(","),
            ),
       ]
       @ [text("but consistent with expected"), view_type(ana)]
@@ -619,12 +662,17 @@ let common_ok_view =
 };
 
 let underdetermined_typ_view =
-    (~globals, ~ctx: Ctx.t, underdetermined: Message.underdetermined_typ) => {
-  let view_type = view_type(~globals, ~ctx);
+    (
+      ~globals,
+      ~draw,
+      ~ctx: Ctx.t,
+      underdetermined: Message.underdetermined_typ,
+    ) => {
+  let view_type = view_type(~globals, ~draw, ~ctx);
   switch (underdetermined) {
   | ProdExtensionUnderdetermined(tys) => [
       text("Cannot determine type of product extension with argument types:"),
-      ...ListUtil.join(text(","), List.map(~f=view_type, tys)),
+      ...List.intersperse(List.map(~f=view_type, tys), ~sep=text(",")),
     ]
   | ProdProjectionMissingLabel(label, labels) => [
       text("Cannot project label "),
@@ -632,7 +680,7 @@ let underdetermined_typ_view =
       text(". Valid labels are: "),
       ...List.map(~f=code, labels),
     ]
-  | ProdProjectionBadArgs({product, label}) =>
+  | ProdProjectionBadArgs({ product, label }) =>
     let product_error =
       switch (product) {
       | Some(ty) => [
@@ -654,17 +702,29 @@ let underdetermined_typ_view =
 
     [text("Cannot determine projected type because ")]
     @ (
-      ListUtil.join(
-        [text(" and ")],
+      List.intersperse(
         [product_error, label_error] |> List.filter(~f=x => x != []),
+        ~sep=[text(" and ")],
       )
       |> List.concat
     );
   };
 };
 
-let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
-  let view_type = view_type(~globals, ~ctx);
+let typ_ok_view =
+    (~globals, ~draw, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
+  let view_type = view_type(~globals, ~draw, ~ctx);
+  /* "[short] is equal to [long]". The long side is drawn first, in a
+     binding of its own, so that in the full view it is the one that takes
+     the alias expansion ("T is equal to [S] = [Int]"), and the short side
+     does not repeat what the long side has printed; in the bar it is the
+     one that takes the toggle. A list of the two calls would leave which
+     is drawn first to the compiler. */
+  let equal_types = (short: Typ.t, long: Typ.t) => {
+    let long = view_type(long);
+    let short = view_type(short);
+    [short, text("is equal to"), long];
+  };
   switch (ok) {
   | EmptyLabel => []
   | Type(_) when cls == Typ(EmptyHole) => [text("Fillable by any type")]
@@ -677,28 +737,22 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
       }
     )
 
-  | TypeAlias(name, ty_lookup) => [
-      view_type(Var(name) |> Typ.fresh),
-      text("is equal to"),
-      view_type(ty_lookup),
-    ]
-  | WHNormalizedTo({unnormalized, whnormalized}) => [
-      view_type(unnormalized),
-      text("is equal to"),
-      view_type(whnormalized),
-    ]
+  | TypeAlias(name, ty_lookup) =>
+    equal_types(Var(name) |> Typ.fresh, ty_lookup)
+  | WHNormalizedTo({ unnormalized, whnormalized }) =>
+    equal_types(unnormalized, whnormalized)
   | Variant(name, sum_ty) => [
       view_typ_name(~globals, name),
       text("is a sum type constuctor of type"),
       view_type(sum_ty),
     ]
   | TypeUnderdetermined(underdetermined) =>
-    underdetermined_typ_view(~globals, ~ctx, underdetermined)
+    underdetermined_typ_view(~globals, ~draw, ~ctx, underdetermined)
   };
 };
 
-let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
-  let view_type = view_type(~globals, ~ctx);
+let typ_mark_err_view = (~globals, ~draw, ~ctx: Ctx.t, m: Mark.t) => {
+  let view_type = view_type(~globals, ~draw, ~ctx);
   switch (m) {
   | TypFreeTypeVariable(name) => [
       view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
@@ -747,8 +801,8 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
 let rec automatic_inserted_labels_exp =
         (info: option(Info.exp)): list(string) =>
   switch (Option.bind(info, ~f=i => i.label_inference)) {
-  | Some(MultiLabelInference({introduced_labels, _})) => introduced_labels
-  | Some(SingletonLabelInference({label, pre_labeled_info})) =>
+  | Some(MultiLabelInference({ introduced_labels, _ })) => introduced_labels
+  | Some(SingletonLabelInference({ label, pre_labeled_info })) =>
     [label] @ automatic_inserted_labels_exp(Some(pre_labeled_info))
   | _ => []
   };
@@ -756,35 +810,43 @@ let rec automatic_inserted_labels_exp =
 let rec automatic_inserted_labels_pat =
         (info: option(Info.pat)): list(string) =>
   switch (Option.bind(info, ~f=i => i.label_inference)) {
-  | Some(MultiLabelInference({introduced_labels, _})) => introduced_labels
-  | Some(SingletonLabelInference({label, pre_labeled_info})) =>
+  | Some(MultiLabelInference({ introduced_labels, _ })) => introduced_labels
+  | Some(SingletonLabelInference({ label, pre_labeled_info })) =>
     [label] @ automatic_inserted_labels_pat(Some(pre_labeled_info))
   | _ => []
   };
 
 let exp_mark_err_view =
-    (~globals, ~show_type_colon=true, cls: Cls.t, m: Mark.t, info: Info.exp) => {
+    (
+      ~globals,
+      ~draw,
+      ~show_type_colon=true,
+      cls: Cls.t,
+      m: Mark.t,
+      info: Info.exp,
+    ) => {
   let introduced_labels =
     switch (info.label_inference) {
-    | Some(MultiLabelInference({introduced_labels, _})) => introduced_labels
-    | Some(SingletonLabelInference({label, pre_labeled_info})) =>
+    | Some(MultiLabelInference({ introduced_labels, _ })) => introduced_labels
+    | Some(SingletonLabelInference({ label, pre_labeled_info })) =>
       [label] @ automatic_inserted_labels_exp(Some(pre_labeled_info))
     | _ => []
     };
   let lifted_ty =
     switch (info.label_inference) {
-    | Some(SingletonLabelInference(_)) => Some(info.ty)
+    | Some(SingletonLabelInference(_)) => Some(Statics.refined_by_ana(info))
     | _ => None
     };
   let inferred_label = info.inferred_label;
-  let view_type = view_type(~globals, ~ctx=info.ctx);
-  let view_any = view_any(~globals);
+  let view_type = view_type(~globals, ~draw, ~ctx=info.ctx);
+  let view_any = view_any(~globals, ~draw);
   let ctx = info.ctx;
   let ana = info.ana;
   let common_from_core = () =>
     div_err(
       core_mark_err_view(
         ~globals,
+        ~draw,
         ~show_type_colon,
         ~introduced_labels,
         ~lifted_ty,
@@ -800,14 +862,51 @@ let exp_mark_err_view =
   | InexhaustiveMatch(_, inner_marks, example) =>
     let cls_str = Cls.show(cls);
     let additional =
-      switch (
-        Mark.highest(inner_marks),
-        Statics.ana_skip_explicit_nonlabel(ana).term,
-      ) {
-      | (Some(NoMeet(PolyEq, tys)), _) => Some(Typ.of_source(tys))
-      | (Some(NoMeet(_, tys)), Unknown(SynSwitch)) =>
-        Some(Typ.of_source(tys))
-      | _ => None
+      switch (Mark.highest(inner_marks)) {
+      | Some(NoMeet(PolyEq, tys)) => Some(Typ.of_source(tys))
+      | Some(NoMeet(Id | List, tys)) =>
+        Typ.is_syn_switch(Statics.ana_skip_explicit_nonlabel(ana))
+          ? Some(Typ.of_source(tys)) : None
+      | Some(
+          BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
+          InvalidUseMode(_) |
+          BadTrivAp(_) |
+          DotOperatorRequiresTuple |
+          TupleExtensionRequiresTuples |
+          LabelNotFound(_) |
+          BadOperator(_) |
+          BadLivelitModel(_) |
+          BadTheorem(_) |
+          IsLivelitName(_) |
+          ExpectationMismatch(_) |
+          BadToken(_) |
+          BadLabel(_) |
+          InvalidLabel(_) |
+          UnexpectedLabelSort(_) |
+          ExplicitNonlabel |
+          TPatShadowsType(_) |
+          TPatNotAVar(_) |
+          TypFreeTypeVariable(_) |
+          TypDuplicateConstructor(_) |
+          TypDuplicateLabels(_) |
+          TypWantTypeFoundAp |
+          TypWantLabel |
+          TypWantProduct(_) |
+          TypWantConstructorFoundType(_) |
+          TypWantConstructorFoundAp |
+          TypParseFailure |
+          TupleLabelError(_) |
+          IsDeferral(_) |
+          FreeConstructor(_) |
+          CtrPatMissingArg(_) |
+          CompareFun(_) |
+          Redundant |
+          ExpectedConstructor |
+          IsMulti |
+          DuplicateLabel(_) |
+          DuplicateVar(_),
+        )
+      | None => None
       };
     switch (additional) {
     | None =>
@@ -821,10 +920,10 @@ let exp_mark_err_view =
       let cls_str = String.uncapitalize(cls_str);
       div_err([
         div_err([
-          text(elements_noun(cls) ++ " have inconsistent types:"),
-          ...ListUtil.join(
-               text(","),
+          text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
+          ...List.intersperse(
                List.map(~f=ty => view_type(~together=tys, ty), tys),
+               ~sep=text(","),
              ),
         ])
         |> code_box_container,
@@ -844,7 +943,7 @@ let exp_mark_err_view =
     div_err([text("Deferral must appear as a function argument")])
   | IsBadPartialAp(NoDeferredArgs) =>
     div_err([text("Expected at least one non-deferred argument")])
-  | IsBadPartialAp(ArityMismatch({expected, actual})) =>
+  | IsBadPartialAp(ArityMismatch({ expected, actual })) =>
     div_err([
       text(
         "Arity mismatch: expected "
@@ -887,7 +986,7 @@ let exp_mark_err_view =
         view_type(ty),
       ])
     }
-  | InvalidUseMode({bad_typ, _}) =>
+  | InvalidUseMode({ bad_typ, _ }) =>
     div_err([
       text("Cannot use type "),
       view_type(bad_typ) |> code_box_container,
@@ -904,7 +1003,7 @@ let exp_mark_err_view =
     div_err([text("Tuple extension requires tuple")])
   | DotOperatorRequiresTuple =>
     div_err([text("Requires tuple for first argument")])
-  | IsLivelitName({name, _}) =>
+  | IsLivelitName({ name, _ }) =>
     switch (Ctx.lookup_livelit(ctx, name)) {
     | None =>
       div_err([
@@ -942,7 +1041,8 @@ let exp_mark_err_view =
   | TPatNotAVar(_) =>
     div_err([text("(internal) typ/tpat mark on expression")])
   | Redundant
-  | ExpectedConstructor =>
+  | ExpectedConstructor
+  | CtrPatMissingArg(_) =>
     div_err([text("(internal) pattern-only mark on expression")])
   | FreeConstructor(_)
   | BadToken(_)
@@ -963,6 +1063,7 @@ let exp_mark_err_view =
 let exp_view =
     (
       ~globals,
+      ~draw,
       ~show_type_colon=true,
       cls: Cls.t,
       message: Message.t,
@@ -970,19 +1071,19 @@ let exp_view =
     ) => {
   let introduced_labels =
     switch (info.label_inference) {
-    | Some(MultiLabelInference({introduced_labels, _})) => introduced_labels
-    | Some(SingletonLabelInference({label, pre_labeled_info})) =>
+    | Some(MultiLabelInference({ introduced_labels, _ })) => introduced_labels
+    | Some(SingletonLabelInference({ label, pre_labeled_info })) =>
       [label] @ automatic_inserted_labels_exp(Some(pre_labeled_info))
     | _ => []
     };
   let reordered =
     switch (info.label_inference) {
-    | Some(MultiLabelInference({reordered, _})) => reordered
+    | Some(MultiLabelInference({ reordered, _ })) => reordered
     | _ => false
     };
   let lifted_ty =
     switch (info.label_inference) {
-    | Some(SingletonLabelInference(_)) => Some(info.ty)
+    | Some(SingletonLabelInference(_)) => Some(Statics.refined_by_ana(info))
     | _ => None
     };
   let inferred_label = info.inferred_label;
@@ -994,6 +1095,7 @@ let exp_view =
       div_ok(
         common_ok_view(
           ~globals,
+          ~draw,
           ~ctx=info.ctx,
           ~show_type_colon,
           ~lifted_ty,
@@ -1002,18 +1104,20 @@ let exp_view =
           ~inferred_label,
           ~label_sort=info.label_sort,
           cls,
-          Message.Syn(info.elab_syn_ty),
+          Message.Syn(info.syn_ty),
         ),
       )
     | Exp(AnaDeferralConsistent(ana)) =>
       div_ok([
         text("Expecting type"),
-        view_type(~globals, ~ctx=info.ctx, ana),
+        view_type(~globals, ~draw, ~ctx=info.ctx, ana),
       ])
     | Exp(Common(ok)) =>
-      div_ok(
+      div_ok_or_neutral(
+        ok,
         common_ok_view(
           ~globals,
+          ~draw,
           ~ctx=info.ctx,
           ~show_type_colon,
           ~lifted_ty,
@@ -1032,7 +1136,8 @@ let exp_view =
     }
   | true =>
     switch (Mark.highest(marks)) {
-    | Some(m) => exp_mark_err_view(~globals, ~show_type_colon, cls, m, info)
+    | Some(m) =>
+      exp_mark_err_view(~globals, ~draw, ~show_type_colon, cls, m, info)
     | None =>
       div_err([
         text("(internal) expression marks indicate error but no syn mark"),
@@ -1044,6 +1149,7 @@ let exp_view =
 let pat_marks_err_view =
     (
       ~globals,
+      ~draw,
       ~show_type_colon=true,
       cls: Cls.t,
       marks: list(Mark.t),
@@ -1059,8 +1165,8 @@ let pat_marks_err_view =
   let inferred_label = info.inferred_label;
   let introduced_labels =
     switch (info.label_inference) {
-    | Some(MultiLabelInference({introduced_labels, _})) => introduced_labels
-    | Some(SingletonLabelInference({label, pre_labeled_info})) =>
+    | Some(MultiLabelInference({ introduced_labels, _ })) => introduced_labels
+    | Some(SingletonLabelInference({ label, pre_labeled_info })) =>
       [label] @ automatic_inserted_labels_pat(Some(pre_labeled_info))
     | _ => []
     };
@@ -1075,6 +1181,7 @@ let pat_marks_err_view =
         div_err(
           core_mark_err_view(
             ~globals,
+            ~draw,
             ~show_type_colon,
             ~inferred_label,
             ~introduced_labels,
@@ -1097,6 +1204,7 @@ let pat_marks_err_view =
       div_err(
         core_mark_err_view(
           ~globals,
+          ~draw,
           ~show_type_colon,
           ~inferred_label,
           ~introduced_labels,
@@ -1114,6 +1222,7 @@ let pat_marks_err_view =
 let pat_view =
     (
       ~globals,
+      ~draw,
       ~show_type_colon=true,
       cls: Cls.t,
       message: Message.t,
@@ -1127,19 +1236,19 @@ let pat_view =
   let inferred_label = info.inferred_label;
   let introduced_labels =
     switch (info.label_inference) {
-    | Some(MultiLabelInference({introduced_labels, _})) => introduced_labels
-    | Some(SingletonLabelInference({label, pre_labeled_info})) =>
+    | Some(MultiLabelInference({ introduced_labels, _ })) => introduced_labels
+    | Some(SingletonLabelInference({ label, pre_labeled_info })) =>
       [label] @ automatic_inserted_labels_pat(Some(pre_labeled_info))
     | _ => []
     };
 
   let marks = info.marks;
   marks != []
-    ? pat_marks_err_view(~globals, ~show_type_colon, cls, marks, info)
+    ? pat_marks_err_view(~globals, ~draw, ~show_type_colon, cls, marks, info)
     : {
       let ok =
         switch (message) {
-        | Pat(Default) => Message.Syn(info.elab_syn_ty)
+        | Pat(Default) => Message.Syn(info.syn_ty)
         | Pat(Common(ok)) => ok
         | Exp(_)
         | TypOk(_)
@@ -1149,12 +1258,13 @@ let pat_view =
       let ok_view =
         common_ok_view(
           ~globals,
+          ~draw,
           ~ctx=info.ctx,
           ~show_type_colon,
           ~lifted_ty,
           ~reordered=
             switch (info.label_inference) {
-            | Some(MultiLabelInference({reordered, _})) => reordered
+            | Some(MultiLabelInference({ reordered, _ })) => reordered
             | _ => false
             },
           ~introduced_labels,
@@ -1163,13 +1273,19 @@ let pat_view =
           cls,
           ok,
         );
-      warn_or_ok_view(~globals, info.warnings, ok_view);
+      warn_or_ok_view(
+        ~globals,
+        ~ok_div=div_ok_or_neutral(ok),
+        info.warnings,
+        ok_view,
+      );
     };
 };
 
 let typ_view =
     (
       ~globals: Globals.t,
+      ~draw: draw,
       ~ctx: Ctx.t,
       cls: Cls.t,
       ~marks: list(Mark.t),
@@ -1184,7 +1300,7 @@ let typ_view =
       warn_or_ok_view(
         ~globals,
         warnings,
-        typ_ok_view(~globals, ~ctx, cls, o),
+        typ_ok_view(~globals, ~draw, ~ctx, cls, o),
       )
     | Some(Pat(_) | Exp(_) | TPatOk(_)) =>
       div_err([text("(internal) expected TypOk")])
@@ -1192,7 +1308,7 @@ let typ_view =
     }
   | ms =>
     switch (Mark.highest(ms)) {
-    | Some(m) => div_err(typ_mark_err_view(~globals, ~ctx, m))
+    | Some(m) => div_err(typ_mark_err_view(~globals, ~draw, ~ctx, m))
     | None => div_err([text("(internal) missing type mark")])
     }
   };
@@ -1200,6 +1316,7 @@ let typ_view =
 let tpat_view =
     (
       ~globals: Globals.t,
+      ~draw: draw,
       ~ctx: Ctx.t,
       ~binder: TPat.t,
       _: Cls.t,
@@ -1208,8 +1325,8 @@ let tpat_view =
       ~warnings: list(Warning.list_item),
     )
     : Node.t => {
-  let view_type_in = view_type(~globals);
-  let view_type = view_type(~globals, ~ctx);
+  let view_type_in = view_type(~globals, ~draw);
+  let view_type = view_type(~globals, ~draw, ~ctx);
   switch (marks) {
   | [] =>
     switch (message) {
@@ -1230,7 +1347,7 @@ let tpat_view =
       warn_or_ok_view(
         ~globals,
         warnings,
-        globals.settings.inspector_expanded
+        draw.panel
           ? {
             let ctx_def =
               switch (TPat.tyvar_of_utpat(binder)) {
@@ -1284,19 +1401,22 @@ let tpat_view =
 
 /* What the inspector says of the item: its types, and what is wrong. The
    bar puts it after the header (view_of_info); the panel shows it alone. */
-let status_of_info = (~globals, ci: Info.t): Node.t =>
+let status_of_info = (~globals, ~draw, ci: Info.t): Node.t =>
   switch (ci) {
   | Secondary(_) => div([])
-  | InfoMod({cls, _}) => div_ok([text(cls |> Cls.show)])
-  | InfoSig({cls, _}) => div_ok([text(cls |> Cls.show)])
-  | InfoMPat({cls, _}) => div_ok([text(cls |> Cls.show)])
-  | InfoExp({cls, message, _} as ie) => exp_view(~globals, cls, message, ie)
-  | InfoPat({cls, message, _} as ip) => pat_view(~globals, cls, message, ip)
-  | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
-    typ_view(~globals, ~ctx, cls, ~marks, ~message, ~warnings)
-  | InfoTPat({cls, marks, message, ctx, warnings, user_term, _}) =>
+  | InfoMod({ cls, _ }) => div_ok([text(cls |> Cls.show)])
+  | InfoSig({ cls, _ }) => div_ok([text(cls |> Cls.show)])
+  | InfoMPat({ cls, _ }) => div_ok([text(cls |> Cls.show)])
+  | InfoExp({ cls, message, _ } as ie) =>
+    exp_view(~globals, ~draw, cls, message, ie)
+  | InfoPat({ cls, message, _ } as ip) =>
+    pat_view(~globals, ~draw, cls, message, ip)
+  | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
+    typ_view(~globals, ~draw, ~ctx, cls, ~marks, ~message, ~warnings)
+  | InfoTPat({ cls, marks, message, ctx, warnings, user_term, _ }) =>
     tpat_view(
       ~globals,
+      ~draw,
       ~ctx,
       ~binder=user_term,
       cls,
@@ -1307,12 +1427,12 @@ let status_of_info = (~globals, ci: Info.t): Node.t =>
   | InfoDrv(ci) => DrvCursorInspector.drv_view(~globals, ci)
   };
 
-let view_of_info = (~globals, ci): list(Node.t) => [
+let view_of_info = (~globals, ~draw, ci): list(Node.t) => [
   term_view(~globals, ci),
-  status_of_info(~globals, ci),
+  status_of_info(~globals, ~draw, ci),
 ];
 
-let inspector_view = (~globals: Globals.t, ci): Node.t =>
+let inspector_view = (~globals: Globals.t, ~draw, ci): Node.t =>
   div(
     ~attrs=[
       Attr.id("cursor-inspector"),
@@ -1323,7 +1443,7 @@ let inspector_view = (~globals: Globals.t, ci): Node.t =>
               ? warnc : okc,
       ]),
     ],
-    view_of_info(~globals, ci),
+    view_of_info(~globals, ~draw, ci),
   );
 
 let projector_error_inspector =
@@ -1346,15 +1466,17 @@ let info_for_view = (~quiver: bool, cursor: Cursor.cursor('action)) =>
       ? Lazy.force(cursor.implied_hole) : None
   ) {
   | Some(_) as info => info
-  | None => cursor.info
+  | None => cursor.inspected
   };
 
 /* The bar's toggle for the panel above it: shows the inspected item with
-   its types whole (#2674). */
+   its types whole (#2674). A button, so it takes focus and the keyboard;
+   the command palette's Toggle Full Type View does the same. */
 let expand_toggle = (~globals: Globals.t): Node.t => {
   let open_ = globals.settings.inspector_expanded;
-  div(
+  button(
     ~attrs=[
+      Attr.type_("button"),
       clss(["ci-expand"] @ (open_ ? ["open"] : [])),
       Attr.title(
         open_
@@ -1367,62 +1489,42 @@ let expand_toggle = (~globals: Globals.t): Node.t => {
 };
 
 let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
-  let toggle = expand_toggle(~globals);
-  bar_toggle := Some(toggle);
   /* the bar prints on one line, however the panel prints */
-  let globals = {
-    ...globals,
-    settings: {
-      ...globals.settings,
-      inspector_expanded: false,
-    },
-  };
+  let draw = bar_draw(~toggle=expand_toggle(~globals), ());
   /* children are built first, so a type among them has taken the toggle;
      if none did, it goes at the bar's end */
   let bar_view = children => {
-    let rest =
-      switch (bar_toggle^) {
-      | Some(toggle) =>
-        bar_toggle := None;
-        [toggle];
-      | None => []
-      };
+    let rest = Option.to_list(draw.toggle^);
+    draw.toggle := None;
     div(~attrs=[Attr.id("bottom-bar")], children @ rest);
   };
   let err_view = err =>
     bar_view([
       div(
         ~attrs=[Attr.id("cursor-inspector"), clss(["no-info"])],
-        [div(~attrs=[clss(["icon"])], [Icons.magnify]), text(err)],
+        [div_c("icon", [Icons.magnify]), text(err)],
       ),
     ]);
   /* Look up projector error for the indicated piece */
   let projector_err =
     switch (cursor.indicated_piece, cursor.editor) {
-    | (Some(Projector({id, kind, _})), Some(editor)) =>
-      switch (Id.Map.find_opt(id, editor.syntax.projector_errors)) {
-      | Some(err) => Some((kind, err))
-      | None => None
-      }
+    | (Some(Projector({ id, kind, _ })), Some(editor)) =>
+      Id.Map.find(editor.syntax.projector_errors, id)
+      |> Option.map(~f=err => (kind, err))
     | _ => None
     };
-  let bar =
-    switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
-    | _ when !globals.settings.core.statics => div_empty
-    | None => err_view("Whitespace or Comment")
-    | Some(ci) =>
-      /* Show projector error instead of normal status,
-       * unless there's a statics error (which takes priority) */
-      switch (projector_err) {
-      | Some((_, err)) when !Info.is_error(ci) =>
-        bar_view([projector_error_inspector(~globals, ci, err)])
-      | _ => bar_view([inspector_view(~globals, ci)])
-      }
-    };
-  /* with statics off no bar_view ran, so the toggle is still set: clear it,
-     or the next type printed elsewhere would take it */
-  bar_toggle := Stdlib.Option.none;
-  bar;
+  switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
+  | _ when !globals.settings.core.statics => div_empty
+  | None => err_view("Whitespace or Comment")
+  | Some(ci) =>
+    /* Show projector error instead of normal status,
+     * unless there's a statics error (which takes priority) */
+    switch (projector_err) {
+    | Some((_, err)) when !Info.is_error(ci) =>
+      bar_view([projector_error_inspector(~globals, ci, err)])
+    | _ => bar_view([inspector_view(~globals, ~draw, ci)])
+    }
+  };
 };
 
 /* The panel's height once its top edge has been dragged, in pixels. Until
@@ -1436,12 +1538,18 @@ let panel_height: ref(option(int)) = ref(Stdlib.Option.none);
 let grip_listeners: ref(list(Js_of_ocaml.Dom_html.event_listener_id)) =
   ref([]);
 
-/* The panel's top edge: drag it to make the panel any height, up to the
-   top of the window. The drag sets the panel's style directly, as the
-   sidebar's resize handle does, and panel_height keeps it for redraws. */
+/* The panel's top edge: drag it to make the panel any height that leaves
+   the editor, which it takes the room from, editor_room to show the caret
+   in. The drag sets the panel's style directly, as the sidebar's resize
+   handle does, and panel_height keeps it for redraws. */
+let editor_room = 120.;
+
 let resize_grip = (): Node.t => {
   open Js_of_ocaml;
   let bottom = ref(0.);
+  /* the tallest the panel can be: from its bottom to the editor's top,
+     less the editor's room */
+  let tallest = ref(0.);
   let stop_listening = () => {
     List.iter(grip_listeners^, ~f=Dom_html.removeEventListener);
     grip_listeners := [];
@@ -1449,7 +1557,7 @@ let resize_grip = (): Node.t => {
   let handle_mousemove = (event: Js.t(Dom_html.mouseEvent)) => {
     let y = float_of_int(event##.clientY);
     let h =
-      max(60, min(int_of_float(bottom^ -. y), int_of_float(bottom^)));
+      max(60, min(int_of_float(bottom^ -. y), int_of_float(tallest^)));
     panel_height := Some(h);
     switch (JsUtil.get_elem_by_id_opt("ci-expanded")) {
     | Some(elem) =>
@@ -1458,8 +1566,10 @@ let resize_grip = (): Node.t => {
     };
     Js._true;
   };
+  /* the editor is shorter now: keep the caret in it */
   let handle_mouseup = _ => {
     stop_listening();
+    JsUtil.scroll_cursor_into_view_if_needed();
     Js._true;
   };
   let handle_mousedown = _ => {
@@ -1467,6 +1577,14 @@ let resize_grip = (): Node.t => {
     | Some(elem) => bottom :=  elem##getBoundingClientRect##.bottom
     | None => ()
     };
+    tallest :=
+      (
+        switch (JsUtil.get_elem_by_id_opt("main")) {
+        | Some(main) =>
+          bottom^ -. main##getBoundingClientRect##.top -. editor_room
+        | None => bottom^
+        }
+      );
     /* a drag whose mouseup was missed (released outside the window) has
        left its listeners: one drag listens at a time */
     stop_listening();
@@ -1499,8 +1617,10 @@ let resize_grip = (): Node.t => {
 };
 
 /* The panel over the bar, while it is open: what the bar inspects, its
-   types and terms printed whole, on several lines (#2674). It follows the
-   caret, and closes from the bar's toggle. */
+   types and terms printed whole, on several lines (#2674). It is a row of
+   the page, between the editor and the bar, so it never covers the
+   caret. It follows the caret, and closes from the bar's toggle or the
+   command palette. */
 let expanded_view =
     (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)): Node.t =>
   switch (globals.settings.inspector_expanded, globals.settings.core.statics) {
@@ -1509,21 +1629,14 @@ let expanded_view =
        must not inherit a panel taller than it */
     panel_height := Stdlib.Option.none;
     div_empty;
-  | (_, false) => div_empty
+  | (true, false) => div_empty
   | (true, true) =>
     switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
     | None => div_empty
     | Some(ci) =>
       /* the status -- the types, and what is wrong -- not the header,
          which the bar still shows */
-      bar_toggle := None;
-      expanding := true;
-      expansions_shown := [];
-      let status =
-        Fun.protect(
-          ~finally=() => expanding := false,
-          () => status_of_info(~globals, ci),
-        );
+      let status = status_of_info(~globals, ~draw=panel_draw(), ci);
       let height =
         switch (panel_height^) {
         | Some(h) => [

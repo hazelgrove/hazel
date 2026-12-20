@@ -67,7 +67,7 @@ let section_label = (s: section): string =>
   | Settings => "Settings"
   };
 
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type t =
   | Undo
   | Redo
@@ -103,6 +103,7 @@ type t =
   | RunBenchmark
   | ReparseCurrentEditor
   | ToggleStatics
+  | ToggleInspectorExpanded
   | ToggleCompletion
   | ToggleWarnings
   | CompletionDisplayQuiver
@@ -337,6 +338,12 @@ let meta = (a: t): action_meta =>
       label: "Toggle Statics",
       section: Settings,
       mdIcon: "tune",
+      default_binding: Unbound,
+    }
+  | ToggleInspectorExpanded => {
+      label: "Toggle Full Type View",
+      section: Settings,
+      mdIcon: "open_in_full",
       default_binding: Unbound,
     }
   | ToggleCompletion => {

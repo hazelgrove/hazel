@@ -9,10 +9,10 @@ module H = Virtual_dom_test_helpers.Node_helpers;
 /* Each info statics gives [code], once. */
 let infos = (code: string): list(Info.t) =>
   Id.Map.fold(
-    (id, info, infos) =>
-      Id.equal(id, Info.id_of(info)) ? [info, ...infos] : infos,
     statics(parse_exp(code)),
-    [],
+    ~init=[],
+    ~f=(~key as id, ~data as info, infos) =>
+    Id.equal(id, Info.id_of(info)) ? [info, ...infos] : infos
   );
 
 /* The one info in [infos] that [f] holds of. Ids are minted at parsing, so
@@ -34,7 +34,7 @@ type token = {
 
 let token: testable(token) =
   testable(
-    (fmt, {text, jumps_to, tag}) =>
+    (fmt, { text, jumps_to, tag }) =>
       Format.fprintf(
         fmt,
         "%s (jumps to %s, tag %s)",
@@ -84,20 +84,23 @@ let inspect = (~expanded=false, info: Info.t): list(token) => {
         {
           ...Web.Cursor.empty,
           info: Some(info),
+          inspected: Some(info),
         },
       )
-    | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
+    | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
       Web.CursorInspector.typ_view(
         ~globals,
+        ~draw=Web.CursorInspector.bar_draw(),
         ~ctx,
         cls,
         ~marks,
         ~message,
         ~warnings,
       )
-    | InfoTPat({cls, marks, message, ctx, warnings, user_term, _}) =>
+    | InfoTPat({ cls, marks, message, ctx, warnings, user_term, _ }) =>
       Web.CursorInspector.tpat_view(
         ~globals,
+        ~draw=Web.CursorInspector.bar_draw(),
         ~ctx,
         ~binder=user_term,
         cls,
@@ -140,7 +143,7 @@ let inspect = (~expanded=false, info: Info.t): list(token) => {
     switch (node) {
     | Text(_)
     | Widget => []
-    | Element({children, _}) =>
+    | Element({ children, _ }) =>
       let link =
         H.has_class(node, ~cls="binding-link")
           ? Some(jumps_to(node)) : link;
@@ -173,13 +176,14 @@ let binder = (infos: list(Info.t), name: string, ~shadows: bool): Id.t =>
     switch (info) {
     /* a type alias's binder says what it stands for (Alias); any other
        binder, only its name (Var) */
-    | InfoTPat({message: Some(TPatOk(Var(n) | Alias(n, _))), ctx, _})
+    | InfoTPat({ message: Some(TPatOk(Var(n) | Alias(n, _))), ctx, _ })
         when String.equal(n, name) =>
       Bool.equal(
         shadows,
         List.exists(ctx.entries, ~f=entry =>
           switch (entry) {
-          | TVarEntry({name: x, _}) => String.equal(TyVar.written(x), name)
+          | TVarEntry({ name: x, _ }) =>
+            String.equal(TyVar.written(x), name)
           | VarEntry(_)
           | ConstructorEntry(_)
           | LivelitEntry(_) => false
@@ -216,6 +220,7 @@ let caret_on =
     (info: option(Info.t)): Web.Cursor.cursor(Web.Editors.Update.t) => {
   ...Web.Cursor.empty,
   info,
+  inspected: info,
 };
 
 /* The elements of [view] with class [cls], outermost first */
@@ -284,7 +289,7 @@ let tests = (
         let outer_t =
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(name, _))), _}) =>
+            | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
             | _ => false
             }
@@ -318,7 +323,7 @@ let tests = (
             ),
             ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(name, _))), _}) =>
+            | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
             | _ => false
             }
@@ -352,7 +357,7 @@ let tests = (
           Some(Id.str3(first_t)),
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(name, _))), _}) =>
+            | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
             | _ => false
             }
@@ -373,7 +378,7 @@ let tests = (
         plain("Foo"),
         find(infos(shadowed_foo), ~f=info =>
           switch (info) {
-          | InfoTyp({message: Some(TypOk(Variant("Foo", _))), _}) => true
+          | InfoTyp({ message: Some(TypOk(Variant("Foo", _))), _ }) => true
           | _ => false
           }
         )
@@ -410,7 +415,7 @@ let tests = (
         plain("T"),
         find(infos("type T = Int in type T = T in 1"), ~f=info =>
           switch (info) {
-          | InfoTPat({warnings: [_, ..._], _}) => true
+          | InfoTPat({ warnings: [_, ..._], _ }) => true
           | _ => false
           }
         )
@@ -433,7 +438,7 @@ let tests = (
           },
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(_))), _}) => true
+            | InfoTyp({ message: Some(TypOk(TypeAlias(_))), _ }) => true
             | _ => false
             }
           )
@@ -509,6 +514,51 @@ let tests = (
           ),
         )
       ),
+    test_case(
+      "the panel does not repeat an alias's definition as its expansion",
+      `Quick,
+      () => {
+        /* 2676/F25. `T is equal to (a = Int, b = Bool)`: T expands to the
+           record the panel prints beside it, so no expansion is shown */
+        let panel = code =>
+          Web.CursorInspector.expanded_view(
+            ~globals=panel_globals(~expanded=true, ()),
+            caret_on(Some(alias_use(code, "T"))),
+          );
+        check(
+          int,
+          "a definition with no alias in it has no expansion",
+          0,
+          List.length(
+            with_class(
+              "ci-alias-expansion",
+              panel(
+                "type T = (a = Int, b = Bool) in let x : T = (a = 1, b = true) in x",
+              ),
+            ),
+          ),
+        );
+        /* `T is equal to [S] = [Int]`: the one expansion follows the
+           definition, not T */
+        let expanded =
+          with_class(
+            "ci-type-expanded",
+            panel("type S = Int in type T = [S] in let x : T = [] in x"),
+          );
+        check(int, "one expansion", 1, List.length(expanded));
+        check(
+          bool,
+          "under the definition",
+          true,
+          String.is_prefix(
+            String.filter(raw_text(List.hd_exn(expanded)), ~f=c =>
+              !Char.is_whitespace(c)
+            ),
+            ~prefix="[S]",
+          ),
+        );
+      },
+    ),
     test_case(
       "a long expansion is laid out over several lines in the panel",
       `Quick,
@@ -646,6 +696,7 @@ let tests = (
             toggles(
               Web.CursorInspector.typ_view(
                 ~globals=panel_globals(~expanded=false, ()),
+                ~draw=Web.CursorInspector.bar_draw(),
                 ~ctx,
                 cls,
                 ~marks,
@@ -656,6 +707,108 @@ let tests = (
           )
         | _ => fail("expected a type")
         };
+      },
+    ),
+    test_case(
+      "the full view opens from the keyboard: a button, and a command",
+      `Quick,
+      () => {
+        let toggle =
+          Web.CursorInspector.view(
+            ~globals=panel_globals(~expanded=false, ()),
+            caret_on(None),
+          )
+          |> with_class("ci-expand")
+          |> List.hd_exn;
+        check(
+          string,
+          "the toggle is a button",
+          "button",
+          switch (toggle) {
+          | Element({tag_name, _}) => tag_name
+          | Text(_)
+          | Widget => ""
+          },
+        );
+        /* the command palette's entry sets the same setting */
+        let fired = ref([]);
+        let model = Web.Page.Model.reset();
+        let cursor =
+          Web.Page.Selection.get_cursor_info(
+            ~inject=
+              action =>
+                Ui_effect.of_sync_fun(
+                  () => fired := [action, ...fired^],
+                  (),
+                ),
+            ~selection=model.selection,
+            model,
+          );
+        switch (
+          List.find(cursor.contextual_actions, ~f=entry =>
+            Poly.equal(entry.id, Web.ShortcutAction.ToggleInspectorExpanded)
+          )
+        ) {
+        | Some({update_action: Some(effect), _}) =>
+          Ui_effect.Expert.handle(effect)
+        | Some({update_action: None, _})
+        | None => fail("the palette has Toggle Full Type View")
+        };
+        check(
+          bool,
+          "it toggles the full view",
+          true,
+          switch (fired^) {
+          | [Globals(Set(InspectorExpanded))] => true
+          | _ => false
+          },
+        );
+      },
+    ),
+    test_case(
+      "a bar drawing prints on one line with the panel open",
+      `Quick,
+      () => {
+        /* the last `p`, of type P: the panel would expand P */
+        let p =
+          find(infos(long_shape), ~f=info =>
+            switch (info) {
+            | InfoExp({cls: Exp(Var), _}) => true
+            | _ => false
+            }
+          );
+        let view =
+          switch (p) {
+          | InfoExp({cls, message, _} as ie) =>
+            at_window_width(480, () =>
+              Web.CursorInspector.exp_view(
+                ~globals=panel_globals(~expanded=true, ()),
+                ~draw=Web.CursorInspector.bar_draw(),
+                cls,
+                message,
+                ie,
+              )
+            )
+          | _ => fail("expected an expression")
+          };
+        check(
+          int,
+          "no expansion",
+          0,
+          List.length(with_class("ci-alias-expansion", view)),
+        );
+        check(
+          int,
+          "no toggle",
+          0,
+          List.length(with_class("ci-expand", view)),
+        );
+        check(
+          bool,
+          "on one line",
+          false,
+          String.mem(raw_text(H.unsafe_convert_exn(view)), '\n'),
+        );
       },
     ),
     test_case(
@@ -749,7 +902,10 @@ let tests = (
       "a type variable in an expansion links to its binding",
       `Quick,
       () => {
-        let infos = infos("typfun A -> type P = [A] in fun (x : P) -> x");
+        let infos =
+          infos(
+            "typfun A -> type S = [A] in type P = (S, Int) in fun (x : P) -> x",
+          );
         let p =
           find(infos, ~f=info =>
             switch (info) {
@@ -758,8 +914,8 @@ let tests = (
             | _ => false
             }
           );
-        /* `P = [A] is equal to [A]`: the expansion's A, and the
-           definition's */
+        /* `P is equal to (S, Int) = ([A], Int)`: the only A is the
+           expansion's */
         let a = {
           text: "A",
           jumps_to: Some(binder(infos, "A", ~shadows=false)),
@@ -768,7 +924,7 @@ let tests = (
         check(
           list(token),
           "each A",
-          [a, a],
+          [a],
           inspect(~expanded=true, p)
           |> List.filter(~f=t => String.equal(t.text, "A")),
         );
