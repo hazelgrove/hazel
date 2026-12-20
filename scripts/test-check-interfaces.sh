@@ -55,8 +55,16 @@ fixture
 expect_failure bash "$check" "$root"
 expect_named src/foo/Orphan.re
 
-first_allowed=$(printf '%s\n' "$allowed" | head -n 1)
-first_shared=$(printf '%s\n' "$shared" | head -n 1)
+what="unpaired module with glob characters"
+fixture
+: > "$root/src/language/I*.re"
+expect_failure bash "$check" "$root"
+expect_named 'src/language/I*.re'
+
+nl='
+'
+first_allowed=${allowed%%"$nl"*}
+first_shared=${shared%%"$nl"*}
 
 what="missing shared interface"
 fixture

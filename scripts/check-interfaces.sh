@@ -45,9 +45,16 @@ src/web/util/CoverageHook.rei
 '
 
 allowed=$(printf '%s\n' "$ALLOWLIST" | sed -e '/^#/d' -e '/^[[:space:]]*$/d')
+nl='
+'
 
+# Match in-process rather than piping to `grep -q`, which closes stdin on the
+# first hit and can trigger SIGPIPE under `set -o pipefail`.
 is_allowed() {
-  printf '%s\n' "$allowed" | grep -Fqx -- "$1"
+  case "${nl}${allowed}${nl}" in
+    *"${nl}$1${nl}"*) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 status=0
