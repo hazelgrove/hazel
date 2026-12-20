@@ -376,6 +376,8 @@ CoverageExport.install();
 let boot = (): unit =>
   switch (JsUtil.Fragment.get_current()) {
   | Some("debug") => DebugMode.go()
+  /* Hazel in another page's frame (src/web/embed) */
+  | Some("embed") => EmbedMain.go()
   | None
   | Some(_) =>
     /* Start the eval worker now, while the page is idle waiting on
