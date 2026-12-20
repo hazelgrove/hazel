@@ -94,41 +94,82 @@ got=$(LOCK=new SKIP_OPAM_REPO_BUMP=1 change_deps)
 
 # opam-repos.sh, against an opam stub that keeps the global repository list
 # and each switch's selection in $OPAMSTATE, behaving as opam 2.5 does for the
-# commands the script runs. Two checkouts (A, B) of the script and three
-# switches; afterwards, every hazel-* repository must be selected by some
-# switch, and each switch's overlay must point at the checkout last run in it.
+# commands the script runs (down to the padded columns of its tables, which
+# print URLs and local switches' paths verbatim, spaces and all). Two
+# checkouts (A, B) of the script and three switches; afterwards, every hazel-*
+# repository must be selected by some switch, and each switch's overlay must
+# point at the checkout last run in it.
 mkdir -p "$tmp/opambin" "$tmp/A/scripts" "$tmp/A/opam-overlay" \
   "$tmp/B/scripts" "$tmp/B/opam-overlay"
 cp "$scripts/opam-repos.sh" "$tmp/A/scripts/"
 cp "$scripts/opam-repos.sh" "$tmp/B/scripts/"
 cat > "$tmp/opambin/opam" <<'STUB'
 #!/usr/bin/env bash
-# Global repositories: $OPAMSTATE/repos, "NAME URL" lines. A switch's
-# selection: $OPAMSTATE/sel/<cksum of its name>, names in rank order, with
-# its name in .../<cksum>.name.
+# Global repositories: $OPAMSTATE/repos, "NAME URL" lines (URL may contain
+# spaces). A switch's selection: $OPAMSTATE/sel/<cksum of its name>, names in
+# rank order, with its name in .../<cksum>.name. The default selection (for
+# new switches): $OPAMSTATE/default, names in rank order.
 set -euo pipefail
 st=$OPAMSTATE sw=${OPAMSWITCH:?}
-mkdir -p "$st/sel"; touch "$st/repos"
+mkdir -p "$st/sel"; touch "$st/repos" "$st/default"
 key() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
 sel="$st/sel/$(key "$sw")"; [ -f "$sel" ] || { : > "$sel"; echo "$sw" > "$sel.name"; }
-url_of() { awk -v n="$1" '$1 == n { print $2 }' "$st/repos"; }
+url_of() { awk -v n="$1" '$1 == n { print substr($0, length(n) + 2) }' "$st/repos"; }
 norm() { case $1 in /*) echo "file://$1" ;; *) echo "$1" ;; esac; }
 deselect() { grep -vx "$2" "$1" > "$1.tmp" || true; mv "$1.tmp" "$1"; }
+# Prints tab-separated rows as opam's tables: every column but the last padded.
+table() {
+  awk -F '\t' '
+    { for (i = 1; i <= NF; i++) { c[NR, i] = $i; if (length($i) > w[i]) w[i] = length($i) }
+      n[NR] = NF }
+    END { for (r = 1; r <= NR; r++) {
+      line = ""
+      for (i = 1; i < n[r]; i++) line = line sprintf("%-" w[i] "s ", c[r, i])
+      print line c[r, n[r]] } }'
+}
 case "$1 $2" in
-  "var ocaml:version") echo 5.4.1 ;;
+  "var ocaml:version") echo "${STUB_OCAML_VERSION:?}" ;;
   "switch show") echo "$sw" ;;
+  "switch list")
+    [ "${3:-}" = --short ] || exit 2
+    for f in "$st"/sel/*.name; do cat "$f"; done | sort ;;
   "repository list")
-    if [ "${3:-}" = --all ]; then
-      echo '# Repository # Url # Switches(rank)'
-      while read -r name url; do
-        line="$name $url"
-        while IFS= read -r f; do  # switches in name order
-          s=${f%.name}; r=$(grep -nx "$name" "$s" | cut -d: -f1 || true)
-          [ -z "$r" ] || line="$line $(cat "$f")($r/$(wc -l < "$s" | tr -d ' '))"
-        done < <(for f in "$st"/sel/*.name; do printf '%s\t%s\n' "$(cat "$f")" "$f"; done | sort | cut -f2)
-        echo "$line"
-      done < "$st/repos"
-    else cat "$sel"; fi ;;
+    all=no short=no dflt=no target=$sw
+    for a in "${@:3}"; do
+      case $a in
+        --all) all=yes ;; --short) short=yes ;; --this-switch) ;; --set-default) dflt=yes ;;
+        --switch=*) target=${a#--switch=} ;; *) exit 2 ;;
+      esac
+    done
+    if [ $dflt = yes ]; then
+      [ $short = yes ] || exit 2
+      cat "$st/default"
+    elif [ $all = yes ]; then
+      { printf '# Repository\t# Url\t# Switches(rank)\n'
+        while read -r name url; do
+          # The default selection first: just `<default>` if it has one
+          # repository, `<default>(RANK/COUNT)` if more.
+          sels="" n=$(wc -l < "$st/default" | tr -d ' ')
+          r=$(grep -nx "$name" "$st/default" | cut -d: -f1 || true)
+          [ -z "$r" ] || { sels="<default>"; [ "$n" = 1 ] || sels="$sels($r/$n)"; }
+          while IFS= read -r f; do  # switches in name order
+            s=${f%.name}; r=$(grep -nx "$name" "$s" | cut -d: -f1 || true)
+            [ -z "$r" ] || sels="${sels:+$sels }$(cat "$f")($r/$(wc -l < "$s" | tr -d ' '))"
+          done < <(for f in "$st"/sel/*.name; do printf '%s\t%s\n' "$(cat "$f")" "$f"; done | sort | cut -f2)
+          printf '%s\t%s\t%s\n' "$name" "$url" "$sels"
+        done < "$st/repos"
+      } | table
+    else
+      f="$st/sel/$(key "$target")"
+      [ -f "$f.name" ] || { echo "no switch $target" >&2; exit 2; }
+      if [ $short = yes ]; then cat "$f"
+      else
+        echo; echo "<><> Repository configuration for switch $target ><><><><>"
+        r=0; while read -r name; do
+          r=$((r + 1)); printf ' %s\t%s\t%s\n' "$r" "$name" "$(url_of "$name")"
+        done < "$f" | table
+      fi
+    fi ;;
   "repository add")
     name=$3; url=""; rank=""
     for a in "${@:4}"; do
@@ -146,13 +187,14 @@ case "$1 $2" in
     else echo "$name" >> "$sel"; fi ;;
   "repository set-url")
     [ -n "$(url_of "$3")" ] || exit 2
-    awk -v n="$3" -v u="$(norm "$4")" '$1 == n { $2 = u } 1' "$st/repos" > "$st/repos.tmp"
+    awk -v n="$3" -v u="$(norm "$4")" '$1 == n { $0 = n " " u } 1' "$st/repos" > "$st/repos.tmp"
     mv "$st/repos.tmp" "$st/repos" ;;
   "repository remove")
     case $4 in
       --this-switch) deselect "$sel" "$3" ;;
       --all-switches)
         for f in "$st"/sel/*.name; do deselect "${f%.name}" "$3"; done
+        deselect "$st/default" "$3"
         awk -v n="$3" '$1 != n' "$st/repos" > "$st/repos.tmp"; mv "$st/repos.tmp" "$st/repos" ;;
       *) exit 2 ;;
     esac ;;
@@ -161,9 +203,14 @@ esac
 STUB
 chmod +x "$tmp/opambin/opam"
 export OPAMSTATE="$tmp/opamstate"
+# The stub's switches have the OCaml version the script requires.
+STUB_OCAML_VERSION=$(sed -n 's/^OCAML_VERSION=\([0-9][0-9.]*\).*/\1/p' "$scripts/opam-repos.sh")
+[ -n "$STUB_OCAML_VERSION" ] || fail "no OCAML_VERSION in opam-repos.sh"
+export STUB_OCAML_VERSION
 js="hazel-janestreet-$(sed -n 's/^JANESTREET_COMMIT=\([0-9a-f]\{12\}\).*/\1/p' "$scripts/opam-repos.sh")"
 [ "$js" != hazel-janestreet- ] || fail "no JANESTREET_COMMIT in opam-repos.sh"
-repos() { PATH="$tmp/opambin:$PATH" OPAMSWITCH=x opam repository list --all | sed 1d | sort; }
+# The `opam repository list --all` rows, padding squeezed out.
+repos() { PATH="$tmp/opambin:$PATH" OPAMSWITCH=x opam repository list --all | sed 1d | tr -s ' ' | sed 's/ $//' | sort; }
 run() { # run CHECKOUT SWITCH
   PATH="$tmp/opambin:$PATH" OPAMSWITCH="$2" "$tmp/$1/scripts/opam-repos.sh" > "$tmp/repos.log" 2>&1 \
     || { cat "$tmp/repos.log" >&2; return 1; }
@@ -221,11 +268,48 @@ run A "$tmp/local switch" || fail "A in a local switch"
 repos | grep -qx "hazel-overlay-$id $A $tmp/local switch(1/2)" \
   || { repos >&2; fail "local switch overlay, repointed"; }
 
+# A checkout whose path has a space in it, which opam prints verbatim in its
+# overlay's URL: run twice in a row (the second run must see that the URL is
+# already this checkout's), in a named and a local switch. A repository no
+# switch selects is pruned whatever its URL.
+mkdir -p "$tmp/hazel work/scripts" "$tmp/hazel work/opam-overlay"
+cp "$scripts/opam-repos.sh" "$tmp/hazel work/scripts/"
+W="file://$tmp/hazel work/opam-overlay"
+echo "hazel-overlay-stale $W" >> "$OPAMSTATE/repos"
+for sw in sw4 "$tmp/local switch"; do
+  run "hazel work" "$sw" || fail "hazel work in $sw"
+  run "hazel work" "$sw" || fail "hazel work in $sw, again"
+done
+repos | grep -qxF "hazel-overlay-sw4 $W sw4(1/2)" || { repos >&2; fail "hazel work overlay"; }
+repos | grep -qxF "hazel-overlay-$id $W $tmp/local switch(1/2)" \
+  || { repos >&2; fail "hazel work overlay in a local switch"; }
+[ "$(repos | grep -c '^hazel-overlay-stale ')" = 0 ] || fail "kept an unused overlay with a space in its URL"
+[ "$(repos | grep -c ' work/opam-overlay ')" = 2 ] || { repos >&2; fail "hazel work: unexpected repositories"; }
+
+# A switch with another OCaml version is refused, changing nothing.
+before=$(repos)
+! STUB_OCAML_VERSION=0.0 run A sw5 2> /dev/null || fail "accepted the wrong OCaml version"
+[ "$(repos)" = "$before" ] || fail "changed repositories with the wrong OCaml version"
+
 # A name some other switch selects is never repointed.
 echo hazel-overlay-sw3 >> "$(selection sw2)"
 echo "hazel-overlay-sw3 $B" >> "$OPAMSTATE/repos"
 before=$(repos)
 ! run A sw3 2> /dev/null || fail "repointed an overlay another switch selects"
 [ "$(repos)" = "$before" ] || fail "changed repositories on refusing"
+
+# The default selection (for new switches) counts as a switch: a name only it
+# selects is never repointed or pruned, whether opam prints it as `<default>`
+# (the only default repository) or `<default>(RANK/COUNT)` (one of several).
+echo "hazel-overlay-sw6 $B" >> "$OPAMSTATE/repos"
+for d in "hazel-overlay-sw6:<default>" "default hazel-overlay-sw6:<default>(2/2)"; do
+  printf '%s\n' ${d%:*} > "$OPAMSTATE/default"
+  repos | grep -qxF "hazel-overlay-sw6 $B ${d#*:}" || { repos >&2; fail "stub: ${d#*:}"; }
+  before=$(repos)
+  ! run A sw6 2> /dev/null || fail "repointed an overlay selected by ${d#*:}"
+  [ "$(repos)" = "$before" ] || fail "changed repositories on refusing (${d#*:})"
+  run A sw7 || fail "A in sw7 (${d#*:})"
+  repos | grep -qxF "hazel-overlay-sw6 $B ${d#*:}" || { repos >&2; fail "pruned an overlay selected by ${d#*:}"; }
+done
 
 echo OK
