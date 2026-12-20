@@ -1,11 +1,12 @@
-# The checks themselves, called by ci.yml (in-repo pushes and the merge queue)
-# and by fork-ci.yml (pull requests from forks). Defined once here so the two
-# entry points differ only in what triggers them.
+# The checks themselves, called by ci.yml (in-repo pushes and the merge queue),
+# fork-ci.yml (pull requests from forks), and pre-land-full-tests.yml (manual
+# workflow_dispatch before landing). Defined once here so the entry points
+# differ only in what triggers them.
 #
 # Three jobs, no `needs:` between them: they start together, and any can be
-# re-run alone. Callers toggle `Static checks` and `Full tests` via inputs
-# (draft PRs run only `Fast checks`; `Full tests` runs only on `dev` and in the
-# merge queue). `Static checks` (formatting and strict warnings) is split from
+# re-run alone. Callers toggle `Static checks`, `Fast checks`, and `Full tests`
+# via inputs (draft PRs run only `Fast checks`; `Full tests` runs automatically
+# only on `dev` and in the merge queue, or on demand via pre-land-full-tests.yml). `Static checks` (formatting and strict warnings) is split from
 # `Fast checks` (the quick suite) even though each job re-installs the
 # toolchain: the warnings check builds in the release profile and the quick
 # suite in the dev profile, so they share no build output, and running them
@@ -21,6 +22,12 @@ on:
         description: >
           Run Static checks (formatting and strict warnings). Off for draft
           PRs; re-run when a PR is marked ready for review.
+        type: boolean
+        default: true
+      run-fast:
+        description: >
+          Run Fast checks (the quick test suite). On by default; turned off by
+          pre-land-full-tests.yml which only needs Full tests.
         type: boolean
         default: true
       run-full:
@@ -72,6 +79,7 @@ jobs:
 
   Fast:
     name: Fast checks
+    if: ${{ inputs.run-fast }}
     runs-on: ubuntu-latest
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 45
@@ -80,6 +88,10 @@ jobs:
     steps:
       - name: Checkout the hazel repo
         uses: actions/checkout@v4
+
+      # Offline and about a second, so it runs before the toolchain setup.
+      - name: Test opam repository pinning
+        run: bash scripts/test-opam-repositories.sh
 
       - uses: ./.github/actions/setup-hazel-toolchain
 
@@ -91,8 +103,8 @@ jobs:
         run: make ci-quick
         timeout-minutes: 20
 
-      # Here and not in `Full tests`, which runs only in the merge queue and on
-      # dev (#3024): a PR gets its coverage report while it is being worked
+      # Here and not in `Full tests`, which runs automatically only in the
+      # merge queue and on dev (or on demand via pre-land-full-tests.yml) (#3024): a PR gets its coverage report while it is being worked
       # on. The numbers are the quick suite's, on dev as on every PR, so a PR
       # is compared against a base measured the same way.
       # Coverage is informational (codecov.yml), and Fast checks is required:
