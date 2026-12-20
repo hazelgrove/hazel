@@ -719,7 +719,7 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
             {
               /* An argument slot may be deferred, `T(String, _)`. */
               let gen_slot = size =>
-                frequency([
+                oneof_weighted([
                   (1, return(ExplicitNonlabel)),
                   (4, self(size)),
                 ]);
