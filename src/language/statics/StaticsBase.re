@@ -34,6 +34,19 @@ module Map = {
         Info.is_error(info) && Id.equal(id, Info.id_of(info))
           ? [id, ...acc] : acc
       );
+
+  /* Ids whose info in the live run carries a live-reportable mark and
+     that are not already static errors. */
+  let live_typing_error_ids =
+      (~static_error_ids: list(Id.t), live_map: t): list(Id.t) => {
+    let static_error_ids = Id.Set.of_list(static_error_ids);
+    Id.Map.fold(live_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+      Info.has_live_reportable_mark(info)
+      && Id.equal(id, Info.id_of(info))
+      && !Id.Set.mem(static_error_ids, id)
+        ? [id, ...acc] : acc
+    );
+  };
   let warning_ids = (info_map: t): list(Id.t) =>
     Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
       acc

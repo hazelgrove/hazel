@@ -1,5 +1,7 @@
-open Util.WebUtil;
+open Util;
 open Haz3lcore;
+open Language;
+open WebUtil;
 open Poly;
 
 /* Read-only code viewer with statics, but no interaction. Notably,
@@ -21,22 +23,25 @@ module Model = {
     editor: Editor.t,
     context_menu: context_menu_state,
     statics: CachedStatics.t,
-    dynamics: Language.Dynamics.Map.t,
+    dynamics: Dynamics.t,
+    /* Wall-clock time of the last live typing pass, whose results are in
+     * statics; None if it has not run since live typing was turned on. */
+    live_typing_ran_at: option(float),
+    sample_focus: Calc.saved(Language.Sample.Focus.t),
   };
 
   let context_menu_is_open = (model: t): bool =>
     Util.Menu.is_open(model.context_menu);
 
-  let mk =
-      (
-        ~dynamics=Language.Dynamics.Map.empty,
-        ~statics=CachedStatics.empty,
-        editor,
-      ) => {
-    editor,
-    statics,
-    dynamics,
-    context_menu: None,
+  let mk = (~dynamics=Dynamics.empty, ~statics=CachedStatics.empty, editor) => {
+    {
+      editor,
+      statics,
+      dynamics,
+      context_menu: None,
+      live_typing_ran_at: None,
+      sample_focus: Calc.Pending,
+    };
   };
 
   let mk_from_exp =
@@ -58,31 +63,41 @@ module Model = {
   let get_statics = (model: t) => model.statics;
 
   let get_cursor_info = (model: t): Cursor.cursor(Action.t) => {
-    info: Indicated.ci_of(model.editor.state.zipper, model.statics.info_map),
-    inspected:
-      Indicated.presented_ci(
+    let info =
+      Indicated.ci_of(model.editor.state.zipper, model.statics.info_map);
+    let live_typing_info =
+      Indicated.ci_of(
         model.editor.state.zipper,
-        model.statics.info_map,
-      ),
-    implied_hole: Lazy.from_val(None),
-    indicated_piece:
-      Indicated.for_decoration(model.editor.state.zipper)
-      |> Option.map(~f=({piece, _}: Indicated.piece) => piece),
-    selected_text:
-      Some(
-        () => {
-          let z = model.editor.state.zipper;
-          Printer.selected_text(~refractors=z.refractors.manuals, z);
-        },
-      ),
-    selection: Some(model.editor.state.zipper.selection.content),
-    editor: Some(model.editor),
-    editor_read_only: true,
-    editor_action: x => Some(x),
-    undo_action: None,
-    redo_action: None,
-    error_ids: model.statics.error_ids,
-    contextual_actions: [],
+        model.statics.live_typing_info_map,
+      );
+    {
+      info,
+      live_typing_info,
+      inspected:
+        Indicated.presented_ci(
+          model.editor.state.zipper,
+          model.statics.info_map,
+        ),
+      implied_hole: Lazy.from_val(None),
+      indicated_piece:
+        Indicated.for_decoration(model.editor.state.zipper)
+        |> Option.map(~f=({piece, _}: Indicated.piece) => piece),
+      selected_text:
+        Some(
+          () => {
+            let z = model.editor.state.zipper;
+            Printer.selected_text(~refractors=z.refractors.manuals, z);
+          },
+        ),
+      selection: Some(model.editor.state.zipper.selection.content),
+      editor: Some(model.editor),
+      editor_read_only: true,
+      editor_action: x => Some(x),
+      undo_action: None,
+      redo_action: None,
+      error_ids: model.statics.error_ids,
+      contextual_actions: [],
+    };
   };
 
   [@deriving (show({with_path: false}), sexp, yojson)]
@@ -146,6 +161,11 @@ module Update = {
   // There are no events for a read-only editor
   type t;
 
+  /* While the worker streams partial results, run the live-typing pass at
+   * most once per this window; a settled result always runs it (the caller
+   * passes ~eval_pending=false once evaluation completes). */
+  let live_typing_stream_throttle_ms = 500.0;
+
   /* Calculates the statics for the editor. */
   let calculate =
       (
@@ -155,12 +175,22 @@ module Update = {
         ~statics_mode: StaticsMode.t=Normal,
         ~ctx=?,
         ~stitch,
-        ~dynamics: Language.Dynamics.Map.t,
+        ~dynamics: Calc.t(Dynamics.t),
+        ~eval_pending=false,
         ~is_dynamic_term,
         ~ana=?,
-        {editor, statics, context_menu, _}: Model.t,
+        {
+          editor,
+          statics,
+          live_typing_ran_at,
+          sample_focus,
+          context_menu,
+          dynamics: _,
+        }: Model.t,
       )
       : Model.t => {
+    let prev_statics = statics;
+
     /* Throttle gate for full statics recompute. Bypass the debounce when probe
      * ids change, else stale info_map probe_targets let IncrEval.reuse_check
      * reuse old probes and a new probe shows ∅ until the next refresh. */
@@ -169,7 +199,7 @@ module Update = {
         Language.Id.Map.equal(
           (==),
           CachedStatics.probe_ids_of_zipper(z),
-          Language.Id.Map.map(statics.targets, ~f=_ => ()),
+          statics.probe_ids,
         );
     /* editor passed as a param so this reads the *new* (post-autoprobe) zipper,
      * not a stale captured one. A recompute first takes the statics the agent
@@ -228,7 +258,7 @@ module Update = {
           ~autoprobe_mode,
           ~is_edited,
           statics,
-          dynamics,
+          Calc.get_value(dynamics).probe_map,
           editor,
         )
       );
@@ -245,10 +275,72 @@ module Update = {
      * statics stays valid) */
     let statics =
       CachedStatics.with_targets(~settings, editor.state.zipper, statics);
+    /* The live pass reruns when the sample focus moves, when it has not run
+     * since live typing was turned on, or when new dynamics arrive. While the
+     * worker is still streaming, new dynamics rerun it at most once per
+     * throttle window (a full Statics.mk per stream slice would swamp the
+     * main thread); the settled result arrives with eval_pending=false, so
+     * the final pass is never skipped. Otherwise the last pass's results are
+     * kept, across a statics recompute too. */
+    let sample_focus_calc =
+      Calc.set(
+        ~eq=Sample.Focus.equal,
+        editor.state.zipper.refractors.sample_focus,
+        sample_focus,
+      );
+    let live_throttled =
+      switch (live_typing_ran_at) {
+      | Some(ran_at) =>
+        eval_pending
+        && JsUtil.timestamp()
+        -. ran_at < live_typing_stream_throttle_ms
+      | None => false
+      };
+    let live_due =
+      Calc.is_new(sample_focus_calc)
+      || Option.is_none(live_typing_ran_at)
+      || Calc.is_new(dynamics)
+      && !live_throttled;
+    let (statics, live_typing_ran_at, outcome) =
+      if (!settings.live_typing) {
+        (
+          CachedStatics.with_live_typing_of(
+            ~from=CachedStatics.empty,
+            statics,
+          ),
+          None,
+          PerfMetrics.Off,
+        );
+      } else if (live_due) {
+        (
+          PerfMetrics.time_live_typing(() =>
+            CachedStatics.with_live_typing(
+              ~settings,
+              ~is_dynamic_term,
+              ~ctx?,
+              ~ana?,
+              ~sample_focus=Calc.get_value(sample_focus_calc),
+              ~dynamics=Calc.get_value(dynamics),
+              statics,
+            )
+          ),
+          Some(JsUtil.timestamp()),
+          Ran,
+        );
+      } else {
+        (
+          CachedStatics.with_live_typing_of(~from=prev_statics, statics),
+          live_typing_ran_at,
+          live_throttled ? Throttled : Reused,
+        );
+      };
+    PerfMetrics.record_live_typing_counts(~outcome, statics);
     {
       editor,
       statics,
-      dynamics,
+      dynamics: Calc.get_value(dynamics),
+      live_typing_ran_at,
+      sample_focus: Calc.save(sample_focus_calc),
       context_menu,
     };
   };
@@ -311,8 +403,8 @@ module View = {
       globals.settings.core.display_warnings ? model.statics.warning_ids : [];
     let warning_decos =
       Arms.Errors.of_ids(
+        ~kind=Warning,
         ~refine_sort,
-        ~is_warning=true,
         ~simple_indication=globals.settings.simple_indication,
         ~font_metrics=globals.font_metrics,
         ~syntax=model.editor.syntax,
@@ -322,6 +414,15 @@ module View = {
           ~measured=model.editor.syntax.measured,
           warning_ids,
         ),
+      );
+    let live_typing_decos =
+      Arms.Errors.of_ids(
+        ~kind=LiveTypingError,
+        ~refine_sort,
+        ~font_metrics=globals.font_metrics,
+        ~syntax=model.editor.syntax,
+        ~completion,
+        model.statics.live_typing_error_ids,
       );
     let container_classes =
       ["code-container"]
@@ -337,7 +438,8 @@ module View = {
         ProbeStagger.row_ends_attr(measured),
       ],
       // errors after warnings to prioritize errors over warnings
-      [code_text_view, warning_decos, error_decos] @ overlays,
+      [code_text_view, warning_decos, error_decos, live_typing_decos]
+      @ overlays,
     );
   };
 };

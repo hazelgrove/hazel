@@ -24,6 +24,7 @@ type t = {
   theorems: list((Id.t, string, Environment.t(Exp.t), Exp.t)),
   tests: TestMap.t,
   probes: Sample.Map.t,
+  type_insts: Dynamics.TypeInstMap.t,
   /* In-flight observation spans (the trace fold's bracket stack).
    * Pushed at SpanOpen, enriched by CallEnter, popped+minted into
    * `probes` at SpanClose — see ObsTrace.fold_step, the only minting
@@ -56,6 +57,9 @@ type effect =
       rhs: DHExp.t,
       samples: PatternMatch.sample_closures,
     })
+  /* A type application instantiated the type variable bound by this TPat
+     id to this type. */
+  | RecordTypeInstantiation(Id.t, Typ.t)
   | RecordTheorem(Id.t, string, Environment.t(Exp.t), Exp.t)
   | RecordPrint(DHExp.t); /* Println for probes study */
 
@@ -63,6 +67,7 @@ let empty: t = {
   initial_step_count: 0,
   tests: TestMap.empty,
   probes: Sample.Map.empty,
+  type_insts: Dynamics.TypeInstMap.empty,
   obs_opens: [],
   obs_trace: [],
   step_count: 0,
@@ -119,6 +124,8 @@ let append = (base: t, ext: t): t => {
       ~init=base.tests,
       ext.tests,
     );
+  let type_insts =
+    Dynamics.TypeInstMap.append(base.type_insts, ext.type_insts);
   let obs_trace =
     switch (ext.obs_trace) {
     | [] => base.obs_trace
@@ -129,6 +136,7 @@ let append = (base: t, ext: t): t => {
     step_count: base.step_count + (ext.step_count - ext.initial_step_count),
     probes,
     tests,
+    type_insts,
     theorems: ext.theorems @ base.theorems,
     /* ext's spans are balanced by the time it is appended (spans never
      * cross top-level segment boundaries); the base's in-flight opens
@@ -176,6 +184,7 @@ let get_tests = ({tests, _}) => tests;
 
 let get_probes = ({probes, _}) => probes;
 
+let get_type_insts = ({type_insts, _}) => type_insts;
 let get_theorems = ({theorems, _}) => theorems;
 
 let get_incr_eval = ({incr_eval, _}: t) => incr_eval;
@@ -280,6 +289,21 @@ let update =
             step_count: state.step_count + 1,
           };
           (call_stack, state);
+        | RecordTypeInstantiation(tpat_id, typ) => (
+            call_stack,
+            {
+              ...state,
+              type_insts:
+                Dynamics.TypeInstMap.extend(
+                  tpat_id,
+                  {
+                    typ,
+                    call_stack: CallStack.ids_of_stack(call_stack),
+                  },
+                  state.type_insts,
+                ),
+            },
+          )
         | RecordPrint(value) =>
           /* Print happens in a single step */
           let step = state.step_count;

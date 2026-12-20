@@ -101,7 +101,7 @@ module Update = {
           ~settings=settings.core,
           action,
           model.statics,
-          model.dynamics,
+          model.dynamics.probe_map,
           model.editor,
         )
       )
@@ -109,9 +109,8 @@ module Update = {
         fun
         | Ok(editor) =>
           Model.{
+            ...model,
             editor,
-            statics: model.statics,
-            dynamics: model.dynamics,
             context_menu: None,
           }
         | Error(err) => raise(Action.Failure.Exception(err))

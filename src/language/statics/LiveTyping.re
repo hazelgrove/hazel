@@ -1,0 +1,97 @@
+open Util;
+
+/* This file exists to define data structures that statics uses during the live typing phase.
+ * Importantly Statics cannot depend on Dynamics due to recursive dependencies, so we define these types here
+ * in a way that both Statics can depend on and can be constructed from Dynamics.
+ */
+
+module Map = {
+  /* Per term id, the closed values observed there; per TPat id, the types
+     its type variable was instantiated to. */
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type t = {
+    exp_probes: Id.Map.t(list(Exp.t)),
+    type_inst_probes: Id.Map.t(list(Typ.t)),
+  };
+
+  let empty = {
+    exp_probes: Id.Map.empty,
+    type_inst_probes: Id.Map.empty,
+  };
+
+  let lookup = (id, map) => Id.Map.find(map.exp_probes, id);
+  let lookup_type_inst = (id, map) => Id.Map.find(map.type_inst_probes, id);
+};
+
+/* [ty], met with the types of the samples observed at [term_id] when it
+   still has unknowns to fill. [type_of] types a closed sample. */
+let refine_typ_with_dynamics =
+    (
+      ~dynamics: Map.t,
+      ~type_of: Exp.t => Typ.t,
+      ~ctx,
+      ~term_id: Id.t,
+      ty: Typ.t,
+    )
+    : Typ.t =>
+  switch (Map.lookup(term_id, dynamics)) {
+  | Some(samples) when Typ.contains_unknown(ty) =>
+    List.map(~f=type_of, samples)
+    |> Typ.meet_all(~empty=ty, ctx)
+    |> Option.value(~default=ty)
+  | _ => ty
+  };
+
+/* Helper to extend Ctx with type instantiations from probes */
+let extend_ctx_with_instantiations =
+    (ctx: Ctx.t, name, tpat_id: Id.t, insts: list(Typ.t)): Ctx.t => {
+  let new_ty =
+    Typ.join_all(ctx, insts)
+    |> Option.value(~default=Unknown(Internal) |> Typ.temp);
+  Ctx.extend_tvar(
+    ctx,
+    {
+      name,
+      id: tpat_id,
+      kind: Singleton(new_ty),
+    },
+  );
+};
+
+/* Re-generalize a live-refined typfun body type against the annotation's
+   body slice (`slice` = the typfun's mode_body, already binder-renamed).
+   Live refinement substitutes runtime instantiations (e.g. r := (m=Int))
+   into synthesized types; rewrapping such a type in Poly(r, ·) would yield
+   a scheme in which r is simultaneously quantified and concretized, which
+   spuriously fails Poly/Poly meets (the alpha-renamed binder is Abstract,
+   so `Var r` no longer resolves). Wherever the annotation prescribes a
+   type variable and the refined subtree is consistent with what that
+   variable denotes under `ctx` (the live Singleton for instantiated
+   binders), restore the variable; keep the refined type everywhere else.
+   Under that Singleton the replacement is a semantic no-op — it changes
+   only how the type is presented once the binder leaves scope.
+   Note: the slice must NOT be weak-head-normalized here — resolving
+   `Var r` through its Singleton would destroy the restoration point. */
+let rec reabstract = (ctx: Ctx.t, slice: Typ.t, syn: Typ.t): Typ.t => {
+  let (syn_term, rewrap) = Annotated.unwrap(syn);
+  switch (Typ.term_of(slice), syn_term) {
+  | (Parens(slice), _) => reabstract(ctx, slice, syn)
+  | (_, Parens(syn)) =>
+    Grammar.Parens(reabstract(ctx, slice, syn)) |> rewrap
+  | (Var(_), _) => Typ.is_consistent(ctx, slice, syn) ? slice : syn
+  | (Arrow(s1, s2), Arrow(t1, t2)) =>
+    Grammar.Arrow(reabstract(ctx, s1, t1), reabstract(ctx, s2, t2))
+    |> rewrap
+  | (List(s), List(t)) => Grammar.List(reabstract(ctx, s, t)) |> rewrap
+  | (TupLabel(sl, s), TupLabel(tl, t)) when Typ.is_consistent(ctx, sl, tl) =>
+    Grammar.TupLabel(tl, reabstract(ctx, s, t)) |> rewrap
+  | (Prod(ss), Prod(ts)) when List.length(ss) == List.length(ts) =>
+    Grammar.Prod(List.map2_exn(ss, ts, ~f=reabstract(ctx))) |> rewrap
+  | (Poly(sx, s), Poly(tx, t)) =>
+    let (tp, s', t') = Typ.shared_binder(ctx, sx, s, tx, t);
+    Grammar.Poly(tp, reabstract(Typ.bind_apart(ctx, tp), s', t')) |> rewrap;
+  /* Structural mismatch, Unknown slice, Sum, Rec, aliases, …: keep the
+     refined type. Conservative — identical to today's behavior. */
+  | _ => syn
+  };
+};

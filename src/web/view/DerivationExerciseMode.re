@@ -389,10 +389,8 @@ module Update = {
               let cell = DerivationExercise.get_stitched(pos, model.cells);
               {
                 editor: {
+                  ...cell.editor,
                   editor,
-                  statics: cell.editor.statics,
-                  dynamics: cell.editor.dynamics,
-                  context_menu: cell.editor.context_menu,
                 },
                 result: cell.result,
               };
@@ -451,13 +449,13 @@ module Update = {
         prelude:
           calculate(
             cells.prelude.editor.statics,
-            cells.prelude.editor.dynamics,
+            cells.prelude.editor.dynamics.probe_map,
             model.editors.prelude,
           ),
         setup:
           calculate(
             cells.setup.editor.statics,
-            cells.setup.editor.dynamics,
+            cells.setup.editor.dynamics.probe_map,
             model.editors.setup,
           ),
         trees: {
@@ -481,7 +479,7 @@ module Update = {
                            jdmt:
                              calculate(
                                di.editor.statics,
-                               di.editor.dynamics,
+                               di.editor.dynamics.probe_map,
                                jdmt,
                              ),
                            rule,

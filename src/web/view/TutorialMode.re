@@ -3,7 +3,6 @@ open Virtual_dom.Vdom;
 open Node;
 open Poly;
 // open ExplainThisUpdate;
-// open Util;
 /* The exercises mode interface for a single exercise. Composed of multiple editors and results. */
 /* This file follows conventions in [docs/ui-architecture.md] */
 module Model = {
@@ -238,10 +237,9 @@ module Update = {
         (pos, {term, editor}: Tutorial.TermItem.t, cell: CellEditor.Model.t) =>
           {
             editor: {
+              ...cell.editor,
               editor,
-              statics: cell.editor.statics,
               dynamics: EvalResult.Model.dynamics(cell.result),
-              context_menu: cell.editor.context_menu,
             },
             result: cell.result,
           }
@@ -294,7 +292,7 @@ module Update = {
         your_impl:
           calculate(
             cells.user_impl.editor.statics,
-            cells.user_impl.editor.dynamics,
+            cells.user_impl.editor.dynamics.probe_map,
             model.editors.your_impl,
           ),
         display_hint: model.editors.display_hint,
@@ -303,7 +301,7 @@ module Update = {
           tests:
             calculate(
               cells.hidden_tests.editor.statics,
-              cells.hidden_tests.editor.dynamics,
+              cells.hidden_tests.editor.dynamics.probe_map,
               model.editors.hidden_tests.tests,
             ),
           hints: model.editors.hidden_tests.hints,

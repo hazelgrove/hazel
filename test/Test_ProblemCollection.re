@@ -42,15 +42,13 @@ let count_by_category = (cat: ProblemCollection.problem_category, problems) =>
 
 let has_structural =
     (desc: string, problems: list(ProblemCollection.problem)) =>
-  List.exists(
-    ~f=
-      (p: ProblemCollection.problem) =>
-        switch (p.source) {
-        | Structural(d) => String.equal(d, desc)
-        | FromInfo(_)
-        | FromProjector(_) => false
-        },
-    problems,
+  List.exists(problems, ~f=(p: ProblemCollection.problem) =>
+    switch (p.source) {
+    | Structural(d) => d == desc
+    | FromInfo(_)
+    | FromLiveTyping(_)
+    | FromProjector(_) => false
+    }
   );
 
 let has_multihole_error = (problems: list(ProblemCollection.problem)) =>
@@ -374,9 +372,9 @@ let error_arms = (src: string) => {
     List.partition_tf(statics.error_ids, ~f=id =>
       Haz3lcore.Measured.find_by_id(id, editor.syntax.measured) != None
     );
-  let nodes = (~is_warning, ~simple_indication, id) =>
+  let nodes = (~kind, ~simple_indication, id) =>
     Web.Arms.Errors.nodes_of_id(
-      ~is_warning,
+      ~kind,
       ~simple_indication,
       ~font_metrics=Web.FontMetrics.init,
       ~syntax=editor.syntax,
@@ -386,11 +384,11 @@ let error_arms = (src: string) => {
   (measured_ids, unmeasured_ids, nodes);
 };
 
-/* Check [f] under every error colour and indication style. */
+/* Check [f] under every error kind and indication style. */
 let each_error_style = f =>
-  List.iter([false, true], ~f=is_warning =>
+  List.iter(Web.Arms.Errors.[Error, Warning, LiveTypingError], ~f=kind =>
     List.iter([false, true], ~f=simple_indication =>
-      f(~is_warning, ~simple_indication)
+      f(~kind, ~simple_indication)
     )
   );
 
@@ -398,13 +396,13 @@ let each_error_style = f =>
 let error_arms_measured = () => {
   let (measured_ids, _, nodes) = error_arms("let g = f in 1");
   check(bool, "a measured error id", true, measured_ids != []);
-  each_error_style((~is_warning, ~simple_indication) =>
+  each_error_style((~kind, ~simple_indication) =>
     List.iter(measured_ids, ~f=id =>
       check(
         bool,
         "a measured error draws nodes",
         true,
-        nodes(~is_warning, ~simple_indication, id) != [],
+        nodes(~kind, ~simple_indication, id) != [],
       )
     )
   );
@@ -414,13 +412,13 @@ let error_arms_measured = () => {
 let error_arms_inside_fold = () => {
   let (_, unmeasured_ids, nodes) = error_arms("let g = ^^fold(f) in 1");
   check(bool, "an error id is not measured", true, unmeasured_ids != []);
-  each_error_style((~is_warning, ~simple_indication) =>
+  each_error_style((~kind, ~simple_indication) =>
     List.iter(unmeasured_ids, ~f=id =>
       check(
         int,
         "an unmeasured error draws no nodes",
         0,
-        List.length(nodes(~is_warning, ~simple_indication, id)),
+        List.length(nodes(~kind, ~simple_indication, id)),
       )
     )
   );
@@ -474,6 +472,21 @@ let make_empty_inputs = () => {
   let coll = ProblemCollection.make(~display_warnings=true, []);
   check(int, "no groups", 0, List.length(coll.groups));
   check(int, "all aggregated counts zero", 0, total_count(coll.counts));
+};
+
+let make_counts_every_category = () => {
+  let coll = ProblemCollection.make(~display_warnings=true, []);
+  check(
+    list(string),
+    "counted categories",
+    List.map(
+      ProblemCollection.all_of_problem_category,
+      ~f=ProblemCollection.show_problem_category,
+    ),
+    List.map(coll.counts, ~f=((cat, _)) =>
+      ProblemCollection.show_problem_category(cat)
+    ),
+  );
 };
 
 /* Every static error is listed once, however many share one fold. */
@@ -859,6 +872,11 @@ let nearest_measured_id_cases = [
 
 let make_cases = [
   test_case("make: empty inputs", `Quick, make_empty_inputs),
+  test_case(
+    "make: counts every category",
+    `Quick,
+    make_counts_every_category,
+  ),
   test_case(
     "make: counts each error inside one fold",
     `Quick,

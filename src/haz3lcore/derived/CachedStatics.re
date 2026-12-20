@@ -9,7 +9,14 @@ type t = {
   error_ids: list(Id.t),
   warning_ids: list(Id.t),
   completion: option(MakeTerm.completion_snapshot),
-  targets: Sample.targets /* Maps expr/pat IDs to capture specs for sampling */
+  targets: Sample.targets, /* Maps expr/pat IDs to capture specs for sampling */
+  /* The PLACED probe ids (manuals + ephemerals) these targets were built from.
+     `targets` also holds ids derived from the program -- probe_all's, and live
+     typing's unknown-typed ids -- so it cannot be compared against the
+     zipper's probes to detect a probe-set change. This can. */
+  probe_ids: Id.Map.t(unit),
+  live_typing_info_map: Statics.Map.t,
+  live_typing_error_ids: list(Id.t),
 };
 
 let empty: t = {
@@ -26,6 +33,9 @@ let empty: t = {
   warning_ids: [],
   completion: None,
   targets: Sample.no_targets,
+  probe_ids: Id.Map.empty,
+  live_typing_info_map: Id.Map.empty,
+  live_typing_error_ids: [],
 };
 
 let dh_err = (error: string): DHExp.t => Var(error) |> DHExp.fresh;
@@ -46,10 +56,28 @@ let all_probeable_ids = (info_map: Statics.Map.t): Id.Map.t(unit) =>
     should_probe(info) ? Id.Map.set(acc, ~key=id, ~data=()) : acc
   );
 
+/* Collect IDs of expressions/patterns with partially unknown types.
+ * Used for live_typing to automatically probe terms that need dynamic type feedback.
+ * Note: We check elab_syn_ty (synthesized) rather than the fixed ty, because
+ * an expression like `1 : ?` analyzed against String would have ty=String
+ * but elab_syn_ty=Unknown - we need dynamic feedback for the Unknown part. */
+let ids_with_unknown_types = (info_map: Statics.Map.t): Id.Map.t(unit) =>
+  Id.Map.fold(
+    info_map, ~init=Id.Map.empty, ~f=(~key as id, ~data as info, acc) =>
+    switch (info) {
+    | Info.InfoExp({elab_syn_ty: ty, _}) when Typ.contains_unknown(ty) =>
+      Id.Map.set(acc, ~key=id, ~data=())
+    | Info.InfoPat({elab_syn_ty: ty, _}) when Typ.contains_unknown(ty) =>
+      Id.Map.set(acc, ~key=id, ~data=())
+    | _ => acc
+    }
+  );
+
 /* Compute targets from probe_ids. For each ID, determine whether it's
  * an expression or pattern target, then look up the appropriate refs to capture.
  * When probe_all is enabled, we target everything in info_map that passes
- * should_probe, ignoring the passed probe_ids (which are a subset anyway). */
+ * should_probe, ignoring the passed probe_ids (which are a subset anyway).
+ * When live_typing is enabled, we also include expressions with unknown types. */
 let compute_targets =
     (
       ~settings: CoreSettings.t,
@@ -57,8 +85,26 @@ let compute_targets =
       ~probe_ids: Id.Map.t(unit),
     )
     : Sample.targets => {
+  /* Start with explicit probe IDs */
+  let base_ids = probe_ids;
+  /* If probe_all is enabled, include all probeable expressions */
+  let base_ids =
+    settings.probe_all
+      ? Id.Map.merge_skewed(
+          base_ids, all_probeable_ids(info_map), ~combine=(~key as _, (), ()) =>
+          ()
+        )
+      : base_ids;
+  /* If live_typing is enabled, include expressions with unknown types */
   let effective_probe_ids =
-    settings.probe_all ? all_probeable_ids(info_map) : probe_ids;
+    settings.live_typing
+      ? Id.Map.merge_skewed(
+          base_ids,
+          ids_with_unknown_types(info_map),
+          ~combine=(~key as _, (), ()) =>
+          ()
+        )
+      : base_ids;
   /* AMBIENT sites (probe_all, not an explicit probe) capture no
      environment: only the probe context menu displays it, and a
      sample's env copy of the enclosing bindings was ~80% of the
@@ -96,6 +142,13 @@ let probe_ids_of_zipper = (z: Zipper.t): Id.Map.t(unit) =>
     ()
   );
 
+/* The context statics runs under when the editor supplies none. */
+let ctx_or_default = (~is_dynamic_term, ctx: option(Ctx.t)): Ctx.t =>
+  Option.value(
+    ~default=Builtins.ctx_init(is_dynamic_term ? None : Some(Int)),
+    ctx,
+  );
+
 let init_from_term =
     (
       ~settings,
@@ -106,13 +159,14 @@ let init_from_term =
       term,
     )
     : t => {
-  let ctx_init =
-    Option.value(
-      ~default=Builtins.ctx_init(is_dynamic_term ? None : Some(Int)),
-      ctx,
-    );
   let (info_map, elaborated) =
-    Statics.mk(~ana?, ~probe_ids, settings, ctx_init, term);
+    Statics.mk(
+      ~ana?,
+      ~probe_ids,
+      settings,
+      ctx_or_default(~is_dynamic_term, ctx),
+      term,
+    );
   let error_ids = Statics.Map.error_ids(info_map);
   let warning_ids = Statics.Map.warning_ids(info_map);
   let elaborated =
@@ -131,7 +185,55 @@ let init_from_term =
     warning_ids,
     completion: None,
     targets,
+    probe_ids,
+    live_typing_info_map: Statics.Map.empty,
+    live_typing_error_ids: [],
   };
+};
+
+/* The live typing pass: statics over the same term, ctx, ana and probes
+ * as the static pass that built [s], with [dynamics]' samples narrowed to
+ * [sample_focus]. Its errors are the live-reportable marks that pass finds
+ * and the static one did not. [ctx], [ana] and [is_dynamic_term] must be
+ * the ones [s] was built with. */
+let with_live_typing =
+    (
+      ~settings: CoreSettings.t,
+      ~is_dynamic_term,
+      ~ctx=?,
+      ~ana=?,
+      ~sample_focus: Sample.Focus.t,
+      ~dynamics: Dynamics.t,
+      s: t,
+    )
+    : t => {
+  let (live_typing_info_map, _) =
+    Statics.mk(
+      ~dynamics=
+        Dynamics.filter_by_focus(sample_focus, dynamics)
+        |> Dynamics.to_live_typing_map,
+      ~ana?,
+      ~probe_ids=s.probe_ids,
+      settings,
+      ctx_or_default(~is_dynamic_term, ctx),
+      s.term,
+    );
+  {
+    ...s,
+    live_typing_info_map,
+    live_typing_error_ids:
+      Statics.Map.live_typing_error_ids(
+        ~static_error_ids=s.error_ids,
+        live_typing_info_map,
+      ),
+  };
+};
+
+/* [s] carrying [from]'s live typing results. */
+let with_live_typing_of = (~from: t, s: t): t => {
+  ...s,
+  live_typing_info_map: from.live_typing_info_map,
+  live_typing_error_ids: from.live_typing_error_ids,
 };
 
 /* Recompute only `targets` from the zipper's current refractors, reusing the
@@ -144,6 +246,7 @@ let with_targets = (~settings: CoreSettings.t, z: Zipper.t, s: t): t => {
   {
     ...s,
     targets,
+    probe_ids,
   };
 };
 
