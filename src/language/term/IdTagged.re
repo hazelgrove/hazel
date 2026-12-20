@@ -156,7 +156,10 @@ type t('a) = Annotated.t('a, IdTag.t);
    a step count does not, a step that copies a whole value (an ascription
    pushed through a list, before #2679).
 
-   Not counted: `mk` and `replace_temp`. Nor is a node built by hand,
+   Not counted: `mk`, `replace_temp` and `derived` (statics builds its
+   elaboration casts with `derived`, in StaticsBase.cast_unless_equal:
+   before an evaluation, so outside what the budgets read around it).
+   Nor is a node built by hand,
    as a record literal `{term, annotation}` or `{...x, term}` outside this
    file: a copy written that way is invisible to the budgets, so build terms
    with the constructors here. The count is global: read it around one

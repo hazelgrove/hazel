@@ -252,6 +252,55 @@ let limited_test = () => {
   check(option(int), "over the limit: none", None, limited(steps / 2));
 };
 
+/* The node budgets above count what FreshGrammar builds (a few hundred of
+   their nodes), too few to fail them if that count went missing: check it
+   exactly. One node per constructor, whether the annotation is the default
+   (a fresh id) or given, as Grammar.Factory asks for the default either
+   way. */
+let fresh_grammar_test = () => {
+  let delta = (build: unit => _): int => {
+    let before = IdTagged.built^;
+    ignore(build());
+    IdTagged.built^ - before;
+  };
+  let ann = IdTagged.IdTag.fresh();
+  check(
+    int,
+    "an expression, default annotation",
+    1,
+    delta(() => IdTagged.FreshGrammar.Exp.int(1)),
+  );
+  check(
+    int,
+    "an expression, given annotation",
+    1,
+    delta(() => IdTagged.FreshGrammar.Exp.int(~ann, 1)),
+  );
+  check(
+    int,
+    "a type, default annotation",
+    1,
+    delta(() => IdTagged.FreshGrammar.Typ.bool()),
+  );
+  check(
+    int,
+    "a type, given annotation",
+    1,
+    delta(() => IdTagged.FreshGrammar.Typ.bool(~ann, ())),
+  );
+  check(
+    int,
+    "an ascription and its type, defaults",
+    3,
+    delta(() =>
+      IdTagged.FreshGrammar.Exp.asc(
+        IdTagged.FreshGrammar.Exp.bool(true),
+        IdTagged.FreshGrammar.Typ.bool(),
+      )
+    ),
+  );
+};
+
 let tests = (
   "PerfBudgets",
   [
@@ -267,6 +316,11 @@ let tests = (
       "Counting under a step limit: same count, or none",
       `Quick,
       limited_test,
+    ),
+    test_case(
+      "FreshGrammar: one node per constructor, any annotation",
+      `Quick,
+      fresh_grammar_test,
     ),
   ],
 );
