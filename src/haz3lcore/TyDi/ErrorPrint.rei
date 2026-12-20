@@ -14,3 +14,5 @@ module Print: {
 let string_of_marks: (Language.Info.t, list(Language.Mark.t)) => string;
 let term_string_of: Language.Info.t => string;
 let all: Language.Statics.Map.t => list(string);
+/* Every error, once each, with the id of the term it is on */
+let all_with_ids: Language.Statics.Map.t => list((Util.Id.t, string));

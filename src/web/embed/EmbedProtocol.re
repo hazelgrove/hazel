@@ -34,8 +34,7 @@ let dev_hosts = ["localhost", "127.0.0.1"];
 
 let without_prefix = (prefix: string, s: string): option(string) => {
   let n = String.length(prefix);
-  String.length(s) >= n && String.sub(s, 0, n) == prefix
-    ? Some(String.sub(s, n, String.length(s) - n)) : None;
+  String.is_prefix(s, ~prefix) ? Some(String.drop_prefix(s, n)) : None;
 };
 
 let is_dev_origin = (origin: string): bool =>
@@ -48,34 +47,27 @@ let is_dev_origin = (origin: string): bool =>
   | None => false
   | Some(rest) =>
     let (host, port) =
-      switch (String.index_opt(rest, ':')) {
-      | Some(i) => (
-          String.sub(rest, 0, i),
-          Some(String.sub(rest, i + 1, String.length(rest) - i - 1)),
-        )
+      switch (String.lsplit2(rest, ~on=':')) {
+      | Some((host, port)) => (host, Some(port))
       | None => (rest, None)
       };
-    List.mem(host, dev_hosts)
+    List.mem(dev_hosts, host, ~equal=String.equal)
     && (
       switch (port) {
       | None => true
       | Some(port) =>
-        port != ""
-        && String.for_all(
-             fun
-             | '0' .. '9' => true
-             | _ => false,
-             port,
-           )
+        !String.is_empty(port) && String.for_all(port, ~f=Char.is_digit)
       }
     );
   };
 
 /* own: the frame's own origin. An opaque origin ("null") is no page's. */
 let origin_allowed = (~own: string, origin: string): bool =>
-  origin != "null"
+  !String.equal(origin, "null")
   && (
-    origin == own || List.mem(origin, site_origins) || is_dev_origin(origin)
+    String.equal(origin, own)
+    || List.mem(site_origins, origin, ~equal=String.equal)
+    || is_dev_origin(origin)
   );
 
 type incoming =
@@ -85,7 +77,7 @@ type incoming =
 /* j[key] when it is a string */
 let string_field = (j: Js.Unsafe.any, key: string): option(string) =>
   HazelLibCore.js_is_object(j)
-  && Js.to_string(Js.typeof(Js.Unsafe.get(j, key))) == "string"
+  && String.equal(Js.to_string(Js.typeof(Js.Unsafe.get(j, key))), "string")
     ? Some(Js.to_string(Js.Unsafe.get(j, key))) : None;
 
 /* A message the frame acts on, or None for anything else (another
@@ -120,7 +112,7 @@ let decode = (data: Js.Unsafe.any): option(incoming) =>
 
 let encode = (message: EmbedModel.Outbox.message): Js.Unsafe.any => {
   let number = (n: int) =>
-    Js.Unsafe.inject(Js.number_of_float(float_of_int(n)));
+    Js.Unsafe.inject(Js.number_of_float(Float.of_int(n)));
   let string = HazelLibCore.js_string;
   HazelLibCore.js_object(
     switch (message) {
@@ -133,7 +125,7 @@ let encode = (message: EmbedModel.Outbox.message): Js.Unsafe.any => {
         ("type", string("size")),
         ("height", number(height)),
       ]
-    | Status({errors, holes, program_holes, incomplete, program_incomplete}) => [
+    | Status({ errors, holes, program_holes, incomplete, program_incomplete }) => [
         ("type", string("status")),
         ...HazelLibCore.analysis_fields(
              ~errors,
