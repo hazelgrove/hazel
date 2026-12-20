@@ -275,7 +275,19 @@ let destruct = (z: t): option(t) =>
     let last =
       switch (kind, syntax) {
       | (Livelit, Tile({ children: [[name, ..._]], _ })) => [name]
-      | _ => Piece.unparenthesize(syntax)
+      | (Livelit, _) => Piece.unparenthesize(syntax)
+      | (Fold, _)
+      | (Probe, _)
+      | (Statics, _)
+      | (Checkbox, _)
+      | (Slider, _)
+      | (SliderF, _)
+      | (Card, _)
+      | (TextArea, _)
+      | (Table, _)
+      | (Csv, _)
+      | (Keybinding, _)
+      | (Color, _) => Piece.unparenthesize(syntax)
       };
     Some(Zipper.update_siblings(((_, r)) => (l @ last, r), z));
   | _ => None
