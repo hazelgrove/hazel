@@ -615,9 +615,12 @@ let label_tests = [
     "pre_labeled_info unwraps nested singleton labels in an expression",
     `Quick,
     () => {
-      /* Analyzing `1` against `(a=(b=Int))` lifts it twice. The info map keeps
-         only the innermost info under the shared ids, so call statics directly
-         to get the lifted info. */
+      /* Analyzing `1` against `(a=(b=Int))` lifts it twice. The info map's
+         entry for the source id is the inner info, which still carries the
+         inner `b` inference but not the outer `a` one (Statics.re adds
+         `inner_for_source` under the source ids). Only the value returned
+         directly by statics has the outer `a` inference, so call statics
+         directly to start the chain at `a`. */
       let (ascribed, def) = ascribed_let("let x : (a=(b=Int)) = 1 in x");
       let (lifted, _, _) =
         Statics.uexp_to_info_map(
