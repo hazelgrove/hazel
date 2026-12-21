@@ -694,6 +694,8 @@ let equality =
         typ(alphas_exp, Alphas.combine(alphas_typ', alphas_typ), t1, t2)
       | None => false
       }
+    /* Two `TypAbs`es are paired just above, and types of unlike forms are never
+       equal. */
     | (TypAbs(_, _), _) => false
 
     // Type variables: special case depending on alpha equivalence.
@@ -730,10 +732,13 @@ let equality =
     | (List(_), _) => false
     | (TypParamAp(t11, t12), TypParamAp(t21, t22)) =>
       typ'(t11, t21) && typ'(t12, t22)
+    /* Two applications are paired just above, and types of unlike forms are
+       never equal. */
     | (TypParamAp(_, _), _) => false
     | (TypTuple(ts1), TypTuple(ts2))
         when List.length(ts1) == List.length(ts2) =>
       List.equal(typ', ts1, ts2)
+    /* Only a tuple of the same width can be equal to a tuple. */
     | (TypTuple(_), _) => false
     | (Prod(tys1), Prod(tys2)) when List.length(tys1) == List.length(tys2) =>
       List.equal(typ', tys1, tys2)
@@ -834,6 +839,7 @@ let equality =
     | (Parens(t1), _) when ignore_parens => tpat(t1, tp2)
     | (_, Parens(t2)) when ignore_parens => tpat(tp1, t2)
     | (Parens(t1), Parens(t2)) => tpat(t1, t2)
+    /* Parentheses that are not ignored match only parentheses. */
     | (Parens(_), _) => None
 
     // Variables: special case depending on alpha equivalence.
@@ -853,6 +859,7 @@ let equality =
         )
       | None => None
       }
+    /* A parameterized head matches only one with as many parameters. */
     | (Param(_, _), _) => None
 
     | (Tuple(ts1), Tuple(ts2)) when List.length(ts1) == List.length(ts2) =>
@@ -862,6 +869,7 @@ let equality =
         List.zip_exn(ts1, ts2),
         Alphas.empty,
       )
+    /* A tuple binder matches only a tuple binder of the same width. */
     | (Tuple(_), _) => None
 
     // Holes: equal if provenance is ignored

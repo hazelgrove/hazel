@@ -92,6 +92,7 @@ let tests = (
             bigstep_exp,
             smallstep_exp,
           )
+        /* A step limit on either side leaves no pair of results to compare. */
         | (StepLimitExceeded, _)
         | (_, StepLimitExceeded) =>
           Alcotest.fail("evaluation hit step limit")
@@ -124,6 +125,7 @@ let tests = (
             bigstep_exp,
             smallstep_exp,
           )
+        /* A step limit on either side leaves no pair of results to compare. */
         | (StepLimitExceeded, _)
         | (_, StepLimitExceeded) =>
           Alcotest.fail("evaluation hit step limit")

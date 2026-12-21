@@ -300,6 +300,8 @@ let tests = (
             (cls: TPat.cls) =>
               switch (cls) {
               | Parens => () // Parens is transparent (returns inner cls)
+              /* Only `Parens` is transparent, so every other class, new ones
+                 included, must come back from its own sample. */
               | _ =>
                 check(
                   cls_testable,

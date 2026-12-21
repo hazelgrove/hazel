@@ -1048,8 +1048,10 @@ let elaboration_tests = [
               body,
             ),
           );
+        /* Any other binder count means the substitution changed the pattern. */
         | _ => fail("expected two binders")
         }
+      /* Substitution must keep a `TypFun`; any other result is a failure. */
       | _ => fail("expected a typfun")
       };
     },

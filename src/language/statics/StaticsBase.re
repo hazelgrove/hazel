@@ -78,6 +78,8 @@ module Map = {
      `Label`'s id — which `ModuleHelpers.collect_type_exports`
      populates with the original type-alias declaration's tile id. */
   let label_binding_site = (m: t, info: Info.t): option(Id.t) => {
+    /* Each `_ => None` below: only a `Label` projected out of a labeled type
+       has a declaring label to point to, so any other shape has none. */
     let* (label_name, ctx) =
       switch (info) {
       | InfoTyp({

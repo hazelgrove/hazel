@@ -65,6 +65,7 @@ let typ_infos = (src: string, pred: Info.typ => bool): list(Info.typ) => {
         info,
         ...acc,
       ]
+    /* Only type infos are collected. */
     | _ => acc
     }
   );
@@ -73,6 +74,7 @@ let typ_infos = (src: string, pred: Info.typ => bool): list(Info.typ) => {
 let the_info = (src, pred): Info.typ =>
   switch (typ_infos(src, pred)) {
   | [info] => info
+  /* None or several matches mean the predicate does not pick out one type. */
   | infos =>
     failf("expected 1 matching info in %s, got %d", src, List.length(infos))
   };
@@ -80,12 +82,14 @@ let the_info = (src, pred): Info.typ =>
 let is_deferred_ap = (info: Info.typ) =>
   switch (info.user_term.term) {
   | TypParamAp(_, arg) => TypDeferral.has_deferral(arg)
+  /* Only an application has arguments to defer. */
   | _ => false
   };
 
 let is_explicit_nonlabel = (info: Info.typ) =>
   switch (info.user_term.term) {
   | ExplicitNonlabel => true
+  /* Only the `_` node itself matches. */
   | _ => false
   };
 
@@ -103,6 +107,7 @@ let ap = (fn: Typ.t, args: list(Typ.t)): Typ.t =>
       fn,
       switch (args) {
       | [arg] => arg
+      /* Any other number of arguments is bundled into one `TypTuple`. */
       | _ => t(TypTuple(args))
       },
     ),
@@ -448,6 +453,7 @@ let tests = (
           |> List.exists(~f=(m: Mark.t) =>
                switch (m) {
                | InexhaustiveMatch(_) => true
+               /* Only an inexhaustiveness mark is looked for. */
                | _ => false
                }
              );
@@ -469,6 +475,7 @@ let tests = (
           switch (app.message) {
           | Some(TypOk(TypeFunction(_, kind))) =>
             TypKind.equal(kind, type_to_type)
+          /* The message must name a type function, or the check fails. */
           | _ => false
           },
         );
@@ -500,6 +507,7 @@ let tests = (
             switch (info.user_term.term) {
             | TypParamAp({ term: Var(x), _ }, _) =>
               String.equal(TyVar.written(x), name)
+            /* Only an application of the named variable is sought. */
             | _ => false
             }
           );
@@ -902,6 +910,7 @@ let tests = (
           |> List.exists(~f=(m: Mark.t) =>
                switch (m) {
                | InexhaustiveMatch(_) => true
+               /* Only an inexhaustiveness mark is looked for. */
                | _ => false
                }
              );
@@ -1090,6 +1099,7 @@ let tests = (
           switch (info.user_term.term) {
           | TypParamAp({ term: Var(x), _ }, _) =>
             String.equal(TyVar.written(x), "Bad")
+          /* Only an application of `Bad` is sought. */
           | _ => false
           };
         let bad_ap = the_info(src, is_bad_ap);

@@ -906,6 +906,8 @@ let parameterized_types_vdom_case =
               docs,
             );
           node |> H.unsafe_convert_exn |> H.inner_text;
+        /* The test reads rendered documentation, so any decision without it is
+           a failure. */
         | _ => Alcotest.fail("expected ExplainThis Doc decision")
         };
       let find_info = (src: string, pred: Info.t => bool): Info.t => {
@@ -917,6 +919,7 @@ let parameterized_types_vdom_case =
           );
         switch (found) {
         | [info] => info
+        /* The test is meaningful only when exactly one info matches. */
         | _ =>
           Alcotest.failf(
             "expected 1 matching info in %s, found %d",
@@ -931,6 +934,7 @@ let parameterized_types_vdom_case =
             "let swap : poly a, b -> (a, b) -> (b, a) = typfun a, b -> fun (x, y) -> (y, x) in swap@<Int, Bool>",
             fun
             | InfoExp({ user_term: { term: TypFun(_), _ }, _ }) => true
+            /* Only the `typfun` is sought. */
             | _ => false,
           ),
         );
@@ -947,6 +951,7 @@ let parameterized_types_vdom_case =
             "type F = abs a -> [a] in let x : F(Int) = [1] in x",
             fun
             | InfoTyp({ user_term: { term: TypAbs(_), _ }, _ }) => true
+            /* Only the `abs` type is sought. */
             | _ => false,
           ),
         );
@@ -966,6 +971,7 @@ let parameterized_types_vdom_case =
             "type F = abs a, b -> (a, b) in let x : F(Int, Bool) = (1, true) in x",
             fun
             | InfoTyp({ user_term: { term: TypAbs(_), _ }, _ }) => true
+            /* Only the `abs` type is sought. */
             | _ => false,
           ),
         );
@@ -1003,6 +1009,7 @@ let parameterized_types_vdom_case =
             "type T(a, b) = (a, b) in let x : T(Int, Bool) = (1, true) in x",
             fun
             | InfoTyp({ user_term: { term: TypParamAp(_), _ }, _ }) => true
+            /* Only the type application is sought. */
             | _ => false,
           ),
         );
@@ -1014,6 +1021,7 @@ let parameterized_types_vdom_case =
             "let f : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, _) -> x in f@<Int, Bool>",
             fun
             | InfoExp({ user_term: { term: TypAp(_), _ }, _ }) => true
+            /* Only the `@<…>` application is sought. */
             | _ => false,
           ),
         );
@@ -1028,6 +1036,7 @@ let parameterized_types_vdom_case =
             fun
             | InfoTyp({ user_term: { term: TypParamAp(_, arg), _ }, _ }) =>
               TypDeferral.has_deferral(arg)
+            /* Only the application with a deferred argument is sought. */
             | _ => false,
           ),
         );
@@ -1056,6 +1065,7 @@ let parameterized_types_vdom_case =
             fun
             | InfoTyp({ user_term: { term: ExplicitNonlabel, _ }, _ }) =>
               true
+            /* Only the `_` argument is sought. */
             | _ => false,
           ),
         );
@@ -1074,6 +1084,7 @@ let parameterized_types_vdom_case =
             fun
             | InfoTyp({ user_term: { term: TypParamAp(_, arg), _ }, _ }) =>
               TypDeferral.has_deferral(arg)
+            /* Only the application with a deferred argument is sought. */
             | _ => false,
           ),
         );
@@ -1091,6 +1102,7 @@ let parameterized_types_vdom_case =
             "let f : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, _) -> x in f@<Int, Bool>",
             fun
             | InfoTyp({ user_term: { term: Poly(_), _ }, _ }) => true
+            /* Only the `poly` type is sought. */
             | _ => false,
           ),
         );
@@ -1129,18 +1141,21 @@ let parameterized_types_vdom_case =
         "typfun a -> fun x : a -> x",
         fun
         | InfoExp({ user_term: { term: TypFun(_), _ }, _ }) => true
+        /* Only the `typfun` is sought. */
         | _ => false,
       );
       check_examples(
         "type F = abs a -> [a] in 1",
         fun
         | InfoTyp({ user_term: { term: TypAbs(_), _ }, _ }) => true
+        /* Only the `abs` type is sought. */
         | _ => false,
       );
       check_examples(
         "type T(a, b) = (a, b) in let x : T(Int, Bool) = (1, true) in x",
         fun
         | InfoExp({ user_term: { term: TyAlias(_), _ }, _ }) => true
+        /* Only the type alias expression is sought. */
         | _ => false,
       );
     },

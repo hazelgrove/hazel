@@ -370,6 +370,7 @@ let tests = (
             find(infos(code), ~f=info =>
               switch (info) {
               | InfoExp({ user_term: { term: Var("abs"), _ }, _ }) => true
+              /* Only the info of the `abs` variable is sought. */
               | _ => false
               }
             );
@@ -386,6 +387,8 @@ let tests = (
               true,
               String.is_substring(rendered, ~substring="abs_int"),
             );
+          /* The hint under test is shown for an expression, so any other info
+             is a failure. */
           | _ => fail("expected InfoExp")
           };
         };
@@ -486,6 +489,7 @@ let tests = (
             )
             |> H.unsafe_convert_exn
             |> H.inner_text
+          /* The renderer handles only the two infos this test passes it. */
           | _ => fail("expected InfoTyp or InfoTPat")
           };
         /* Type-level function shows its kind */
@@ -494,6 +498,7 @@ let tests = (
           find(abs_infos, ~f=info =>
             switch (info) {
             | InfoTyp({ user_term: { term: TypAbs(_), _ }, _ }) => true
+            /* Only the info of the type function itself is sought. */
             | _ => false
             }
           );
@@ -512,6 +517,7 @@ let tests = (
             switch (info) {
             | InfoTyp({ user_term: { term: Var(v), _ }, _ }) =>
               String.equal(TyVar.written(v), "Option")
+            /* Only the info of the `Option` reference is sought. */
             | _ => false
             }
           );
@@ -532,6 +538,7 @@ let tests = (
           find(arity_infos, ~f=info =>
             switch (info) {
             | InfoTyp({ user_term: { term: TypParamAp(_), _ }, _ }) => true
+            /* Only the info of the type application is sought. */
             | _ => false
             }
           );
@@ -555,6 +562,7 @@ let tests = (
             switch (info) {
             | InfoTPat({ user_term: { term: Var(v), _ }, _ }) =>
               String.equal(TyVar.written(v), "a")
+            /* Only the info of the binder `a` is sought. */
             | _ => false
             }
           );
@@ -569,6 +577,7 @@ let tests = (
             switch (info) {
             | InfoTPat({ user_term: { term: Var(v), _ }, _ }) =>
               String.equal(TyVar.written(v), "Pair")
+            /* Only the info of the binder `Pair` is sought. */
             | _ => false
             }
           );
@@ -601,6 +610,7 @@ let tests = (
           find(non_arrow_infos, ~f=info =>
             switch (info) {
             | InfoTyp({ user_term: { term: TypParamAp(_), _ }, _ }) => true
+            /* Only the info of the type application is sought. */
             | _ => false
             }
           );
@@ -625,6 +635,7 @@ let tests = (
           find(typap_arity_infos, ~f=info =>
             switch (info) {
             | InfoExp({ user_term: { term: TypAp(_), _ }, _ }) => true
+            /* Only the info of the `@<…>` application is sought. */
             | _ => false
             }
           );
@@ -634,6 +645,7 @@ let tests = (
             Web.CursorInspector.exp_view(~globals, cls, message, ie)
             |> H.unsafe_convert_exn
             |> H.inner_text
+          /* `f@<Int>` is an expression, so any other info is a failure. */
           | _ => fail("expected InfoExp")
           };
         check(
@@ -656,6 +668,7 @@ let tests = (
           find(mod_infos, ~f=info =>
             switch (info) {
             | InfoPat({ user_term: { term: Var("M"), _ }, _ }) => true
+            /* Only the info of the pattern binding `M` is sought. */
             | _ => false
             }
           )
@@ -665,6 +678,7 @@ let tests = (
             switch (info) {
             | InfoTyp({ user_term: { term: Var(v), _ }, _ }) =>
               String.equal(TyVar.written(v), "M")
+            /* Only the info of the type reference `M` is sought. */
             | _ => false
             }
           );
@@ -679,6 +693,7 @@ let tests = (
             switch (info) {
             | InfoTyp({ user_term: { term: ProdProjection(_), _ }, _ }) =>
               true
+            /* Only the info of the projection `M.L` is sought. */
             | _ => false
             }
           );
@@ -716,6 +731,7 @@ let tests = (
             switch (info) {
             | InfoTPat({ user_term: { term: Var(v), _ }, _ }) =>
               String.equal(TyVar.written(v), "L")
+            /* Only the info of the binder `L` is sought. */
             | _ => false
             }
           )
@@ -729,6 +745,7 @@ let tests = (
                 _,
               }) =>
               true
+            /* Only the info of the projected label `L` is sought. */
             | _ => false
             }
           )
@@ -737,6 +754,7 @@ let tests = (
           find(all_infos, ~f=info =>
             switch (info) {
             | InfoPat({ user_term: { term: Var("M"), _ }, _ }) => true
+            /* Only the info of the pattern binding `M` is sought. */
             | _ => false
             }
           )
@@ -746,6 +764,7 @@ let tests = (
             switch (info) {
             | InfoTyp({ user_term: { term: Var(v), _ }, _ }) =>
               String.equal(TyVar.written(v), "M")
+            /* Only the info of the type reference `M` is sought. */
             | _ => false
             }
           )

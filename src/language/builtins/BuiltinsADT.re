@@ -848,8 +848,12 @@ let constructors: Ctx.t = {
           | Rec(_, tbody) =>
             switch (Typ.term_of(tbody)) {
             | Sum(cons_map) => cons_map
+            /* Builtin ADTs are all sum types, so any other body under `rec` is
+               a mistake in the builtin's definition. */
             | _ => failwith("Type alias body must be a sum type")
             }
+          /* Builtin ADTs are all sum types, so any other body is a mistake in
+             the builtin's definition. */
           | _ => failwith("Type alias body must be a sum type")
           };
         Ctx.add_ctrs_with_params(

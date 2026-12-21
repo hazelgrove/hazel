@@ -2556,6 +2556,7 @@ let rec meet =
   | (Projector(_, ty1), _) => meet'(ty1, ty2)
   | (TupLabel({ term: ExplicitNonlabel, _ }, ty1'), _) => meet'(ty1', ty2)
   | (_, TupLabel({ term: ExplicitNonlabel, _ }, ty2')) => meet'(ty1, ty2')
+  /* Identical types are their own meet, whatever their form. */
   | _ when Equality.syntactic.typ(ty1, ty2) => Some(ty1)
   | (Unknown(p1), Unknown(p2)) =>
     Some(Unknown(meet_type_provenance(p1, p2)) |> temp)
@@ -2620,12 +2621,14 @@ let rec meet =
       let+ a = meet'(a1, a2);
       TypParamAp(f, a) |> temp;
     | _ when equal(ty1', ty1) && equal(ty2', ty2) => None
+    /* Otherwise a side reduced, so it is the reducts that must meet. */
     | _ => meet'(ty1', ty2')
     };
   | (TypTuple(ts1), TypTuple(ts2)) when List.length(ts1) == List.length(ts2) =>
     let* tys = ListUtil.map2_opt(meet', ts1, ts2);
     let+ tys = Option.all(tys);
     TypTuple(tys) |> temp;
+  /* A tuple has a meet only with a tuple of the same width. */
   | (TypTuple(_), _) => None
   | (Rec(tp1, body1), Rec(tp2, body2)) =>
     let (tp, body1, body2) = shared_binder(ctx, tp1, body1, tp2, body2);
@@ -2645,6 +2648,7 @@ let rec meet =
     let* (tp, body1, body2) = shared_binders(ctx, tp1, body1, tp2, body2);
     let+ ty_body = meet(~seen, bind_apart(ctx, tp), body1, body2);
     TypAbs(tp, ty_body) |> temp;
+  /* A type function has no meet with a type of another form. */
   | (TypAbs(_), _) => None
   | (Poly(_), _) => None
   | (Atom(c1), Atom(c2)) when Atom.equal_cls(c1, c2) => Some(ty1)
@@ -2730,9 +2734,13 @@ let rec match_synswitch = (t1: t, t2: t) => {
   | (TypParamAp(t1a, t1b), TypParamAp(t2a, t2b)) =>
     TypParamAp(match_synswitch(t1a, t2a), match_synswitch(t1b, t2b))
     |> rewrap1
+  /* A type of another form has no matching parts to fill an application's
+     synswitches from. */
   | (TypParamAp(_), _) => t1
   | (TypTuple(ts1), TypTuple(ts2)) when List.length(ts1) == List.length(ts2) =>
     TypTuple(List.map2_exn(ts1, ts2, ~f=match_synswitch)) |> rewrap1
+  /* Without a tuple of the same width there are no matching parts to fill
+     synswitches from. */
   | (TypTuple(_), _) => t1
   | (Arrow(ty1, ty2), Arrow(ty1', ty2')) =>
     Arrow(match_synswitch(ty1, ty1'), match_synswitch(ty2, ty2')) |> rewrap1
@@ -3270,13 +3278,16 @@ let rec diff =
   | (TypAbs(tp1, t1), TypAbs(tp2, t2))
       when Equality.syntactic.tpat(tp1, tp2) =>
     diff(~ctx?, t1, t2)
+  /* A type of another form differs as a whole. */
   | (TypAbs(_), _) => get_ids()
   | (TypParamAp(t1a, t1b), TypParamAp(t2a, t2b)) =>
     diff(~ctx?, t1a, t2a) @ diff(~ctx?, t1b, t2b)
+  /* A type of another form differs as a whole. */
   | (TypParamAp(_), _) => get_ids()
   | (TypTuple(tys1), TypTuple(tys2))
       when List.length(tys1) == List.length(tys2) =>
     List.map2_exn(tys1, tys2, ~f=diff(~ctx?)) |> List.concat
+  /* A type of another form, or a tuple of another width, differs as a whole. */
   | (TypTuple(_), _) => get_ids()
   | (ProofOf(e1), ProofOf(e2)) =>
     Equality.syntactic.exp(e1, e2) ? [] : get_ids()

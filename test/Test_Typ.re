@@ -2290,6 +2290,8 @@ let type_function_tests = {
       |> Option.map(~f=Haz3lcore.MakeTerm.for_projection)
     ) {
     | Some(Some(Typ(t))) => t
+    /* Only a parsed type is usable; any other result means the test's source is
+       wrong. */
     | _ => Alcotest.failf("could not parse the type `%s`", src)
     };
   let ctx = Builtins.ctx_init(Some(Int));
@@ -2361,6 +2363,8 @@ let type_function_tests = {
               term
           ) {
           | TypParamAp(_) => true
+          /* Stuck means still an application, so any other form means it
+             reduced. */
           | _ => false
           },
         )
@@ -2395,6 +2399,7 @@ let type_function_tests = {
           true,
           switch (Typ.normalize(ctx, parse("Option(Int)")).term) {
           | Sum(_) => true
+          /* The alias must expand to a sum, so any other form is a failure. */
           | _ => false
           },
         )
@@ -2409,6 +2414,8 @@ let type_function_tests = {
             switch (ConstructorMap.get_entry("Cons", sm)) {
             | Some(Some({ term: Prod([_, tail]), _ })) =>
               Typ.fast_equal(tail, nu_at("(Int, Bool)"))
+            /* `Cons` must carry a pair ending in the family, so any other
+               payload is a failure. */
             | _ => false
             }
           | None => false

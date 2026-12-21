@@ -484,6 +484,7 @@ let typ_prec_min = 49;
 let is_tup_label = (t: Typ.t): bool =>
   switch (Typ.term_of(t)) {
   | TupLabel(_) => true
+  /* The predicate asks for a `TupLabel` node itself, which no other form is. */
   | _ => false
   };
 
@@ -528,6 +529,8 @@ let tpat_ends_in_ellipsis = (tp: TPat.t): bool =>
   switch (tp.term) {
   | Var(v) => ends_in_ellipsis(TyVar.written(v))
   | Invalid(s) => ends_in_ellipsis(s)
+  /* Answering false charges the space after the pattern, which at worst
+     overestimates the width. */
   | _ => false
   };
 
@@ -908,6 +911,8 @@ let rec abbreviate_exp = (~in_parens: bool=false, exp: Exp.t): Exp.t => {
         | TupLabel(_) =>
           available := available^ - parens;
           Tuple([e']);
+        /* Only a field that kept its label needs the one-tuple to print as
+           `(x=e)`; anything it collapsed to stands alone. */
         | term => term
         };
       | Tuple([e]) =>
@@ -1533,6 +1538,8 @@ let rec abbreviate_exp = (~in_parens: bool=false, exp: Exp.t): Exp.t => {
           switch (e'.term) {
           | Var(s)
           | Invalid(s) when ends_in_ellipsis(s) => available := available^ + 1
+          /* Any other head stays charged for its space, which at worst
+             overestimates the width. */
           | _ => ()
           };
           let t' =
@@ -2217,6 +2224,8 @@ and abbreviate_typ_ctx = (~in_parens: bool, typ: Typ.t): Typ.t => {
             let t' = abbreviate_typ(t);
             switch (Typ.term_of(t'), Typ.term_of(t)) {
             | (Unknown(_), Unknown(_)) => Some(ConstructorMap.BadEntry(t'))
+            /* A type that collapsed to unknown shows nothing of the entry, so
+               it is dropped. */
             | (Unknown(_), _) => None
             /* The entry still shows something of its type: keep it. */
             | _ => Some(ConstructorMap.BadEntry(t'))
@@ -2448,6 +2457,7 @@ and abbreviate_typ_ctx = (~in_parens: bool, typ: Typ.t): Typ.t => {
           | [] =>
             available := before;
             indet();
+          /* Any non-empty result still shows a variant, so it stays a sum. */
           | variants' =>
             if (lead_reserved > 0 && !leading(List.length(variants'))) {
               available := available^ + lead_reserved;

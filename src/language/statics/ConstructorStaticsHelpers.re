@@ -148,6 +148,7 @@ let schema_arity = (ty: Typ.t): int => {
     | Poly(b, body) =>
       let arity = List.length(TPat.binders_of(b));
       go(body, n + arity);
+    /* Only a `Poly` quantifies, so the count ends at any other type. */
     | _ => n
     };
   go(ty, 0);

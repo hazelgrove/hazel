@@ -81,6 +81,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
           div_c("seperator", [text("=")]),
           view_type(body),
         ]
+      /* Only a type function has parameters to show beside the name. */
       | _ => [
           div_name([typ_keyword, alias_view(name)]),
           div_c("seperator", [text("=")]),

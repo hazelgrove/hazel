@@ -1865,6 +1865,8 @@ and uexp_to_info_map =
               | (_, None) => ctor_ty_for_ann
               };
             Constructor(ctr, Some(Some(annotation))) |> rewrap;
+          /* Any type argument means the constructor is instantiated, so it is
+             wrapped in a type application. */
           | _ =>
             let schema =
               switch (poly_schema) {
@@ -1909,6 +1911,8 @@ and uexp_to_info_map =
             } else {
               (ctor_ty, syn_res);
             };
+          /* Without both type arguments and a `Poly` schema there is nothing to
+             substitute, so the constructor keeps its own type. */
           | _ => (ctor_ty, syn_res)
           };
         /* The elaboration carries the type normalized; the recorded type
@@ -2088,6 +2092,8 @@ and uexp_to_info_map =
           let args =
             switch (Typ.term_of(arg_ty)) {
             | TypTuple(ts) => ts
+            /* Only a `TypTuple` supplies several arguments; any other type is
+               one. */
             | _ => [arg_ty]
             };
           let (n_expected, n_actual) = (
@@ -3175,6 +3181,8 @@ and uexp_to_info_map =
         let (param_groups, def_body) = Typ.typabs_binders(ty_def_inner);
         let ctrs =
           switch (param_groups) {
+          /* A definition that is not a sum has no constructors, however many
+             parameters it takes. */
           | _ when !defines_sum(def_body) => None
           | [] => Typ.get_sum_constructors(ctx, ty_def)
           | [_, ..._] =>
@@ -4294,6 +4302,7 @@ and upat_to_info_map =
             );
           List.length(args) == List.length(binders)
             ? Typ.subst_many(args, binders, body) : syn_ctr;
+        /* Only an unascribed `poly` schema needs type arguments filled in. */
         | _ => syn_ctr
         };
       /* Only the head of a constructor application pattern may have an
@@ -4314,6 +4323,8 @@ and upat_to_info_map =
           Some(Typ.normalize(ctx, ana_ty) |> Typ.all_ids_temp)
         | (_, Some(_)) =>
           Some(Typ.normalize(ctx, syn_ctr) |> Typ.all_ids_temp)
+        /* With neither an expected type nor a constructor in scope, there is no
+           type to record. */
         | _ => None
         };
       add(
@@ -4728,6 +4739,8 @@ and resolved_utyp_to_info_map =
           };
         };
       };
+    /* Where a type is expected, a form with no rule of its own above is judged
+       by its kind alone. */
     | (TypeExpected | AnyKindExpected, _) =>
       switch (kind_marks_for_expected_type(~expects, typ_kind)) {
       | [] =>

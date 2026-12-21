@@ -711,6 +711,8 @@ module Transition = (EV: EV_MODE) => {
           kind: TypFunAp,
           is_value: true,
         });
+      /* Only a polymorphic constructor is specialized in place; anything else
+         must be a type function, which the unboxing below checks. */
       | _ =>
         let-unbox typfun = (TypFun, d');
         switch (typfun) {

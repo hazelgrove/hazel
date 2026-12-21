@@ -22,9 +22,12 @@ let evaluated_is_self_typed_ctr = (src: string, name: string): (bool, Exp.t) => 
     | Constructor(c, Some(Some(t))) when String.equal(c, name) =>
       switch (t.term) {
       | Poly(_) => ()
+      /* A type that is not a `Poly` is no longer quantified, so the constructor
+         is specialized. */
       | _ => found := true
       }
     | TypAp(_) => () /* stuck TypAp: not self-typed */
+    /* Only a typed constructor of that name can count. */
     | _ => ()
     };
     switch (e.term) {
@@ -116,6 +119,8 @@ let tests = (
       | (Atom(Bool(actual)), Some(value)) =>
         check(bool, src, value, actual)
       | (BinOp(_), None) => ()
+      /* A case expects its boolean or, for incomparable values, a stuck
+         `BinOp`, so any other result is wrong. */
       | _ => fail("Unexpected equality result for " ++ src)
       }
     )
@@ -693,6 +698,8 @@ let g = fun (y : T) -> y in
               name
               ++ ": unexpectedly reduced to a Bool instead of staying indeterminate",
             )
+          /* Only reducing to a boolean is this failure; the comparison above
+             covers every other result. */
           | _ => ()
           };
         };

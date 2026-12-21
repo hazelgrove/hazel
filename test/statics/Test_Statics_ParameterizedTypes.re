@@ -69,6 +69,7 @@ let count_fallback_constructors = (src, name): int => {
     | Constructor(c, Some(Some(_)))
         when String.equal(c, name) && !inside_typ_ap =>
       incr(count)
+    /* Only a typed constructor of that name is counted. */
     | _ => ()
     };
     switch (e.term) {
@@ -99,6 +100,7 @@ let count_fallback_constructors = (src, name): int => {
 let is_typ_ap_of_constructor = (name, e: TermBase.Exp.t): bool =>
   switch (e.term) {
   | TypAp({ term: Constructor(c, _), _ }, _) => String.equal(c, name)
+  /* Only a type application can apply a constructor to a type. */
   | _ => false
   };
 
@@ -112,6 +114,8 @@ let tests = (
       switch (static_errors(src), expected) {
       | ([], Some(_))
       | ([CompareFun(_)], None) => ()
+      /* A case expects no errors or a lone `CompareFun`, so any other outcome
+         is a failure. */
       | (marks, _) =>
         failf("Unexpected static errors for %s: %d", src, List.length(marks))
       }
@@ -133,6 +137,7 @@ let tests = (
               map,
               fun
               | Var("x") => true
+              /* Only the variable `x` is sought. */
               | _ => false,
             );
           let visits = ref(0);
@@ -335,6 +340,7 @@ type List(a) = + Nil + Cons(Int, List) in ?
               ~f=
                 fun
                 | Mark.TypKindMismatch(_) => true
+                /* Only kind mismatch marks are counted. */
                 | _ => false,
               marks,
             ),
@@ -400,6 +406,7 @@ let x : List(Int) = Cons(3, Cons((4, 4), Cons((5, (6, 7)), Nil))) in x
             incr(typ_ap_cons_count)
           | TypAp({ term: Constructor("Nil", _), _ }, _) =>
             incr(typ_ap_nil_count)
+          /* Only applications of `Cons` and `Nil` are counted. */
           | _ => ()
           }
         );
@@ -497,6 +504,7 @@ let xs : List(Int) = Cons(0, Cons(1, Cons(2, Nil))) in xs
           switch (e.term) {
           | TypAp({ term: Constructor("Cons", _), _ }, _) =>
             incr(count_typ_ap_cons)
+          /* Only applications of `Cons` are counted. */
           | _ => ()
           }
         );
@@ -572,6 +580,7 @@ let x : Either(Int) = A(3) in x
               fun
               | Mark.TypParamApplyArityMismatch({ expected: 2, actual: 1, _ }) =>
                 true
+              /* Only an arity mismatch with these counts satisfies this. */
               | _ => false,
             marks,
           ),
@@ -602,6 +611,7 @@ let x : Either((Int, Bool)) = A(0) in x
               fun
               | Mark.TypParamApplyArityMismatch({ expected: 2, actual: 1, _ }) =>
                 true
+              /* Only an arity mismatch with these counts satisfies this. */
               | _ => false,
             marks,
           ),
@@ -616,6 +626,7 @@ let x : Either((Int, Bool)) = A(0) in x
             ~f=
               fun
               | Mark.TypKindMismatch(_) => true
+              /* Only a kind mismatch is ruled out here. */
               | _ => false,
             marks,
           ),
@@ -638,6 +649,7 @@ let x : List(Int, Bool) = ? in x
             ~f=
               fun
               | Mark.TypParamApplyArityMismatch(_) => true
+              /* Only arity mismatch marks are collected. */
               | _ => false,
             marks,
           );
@@ -686,6 +698,7 @@ type List(a) = + Nil + Cons(a, A(B)(a)) in ?
             ~f=
               fun
               | Mark.TypFreeTypeVariable(n) => Some(n)
+              /* Only free type variable marks name a variable. */
               | _ => None,
             marks,
           );
@@ -727,6 +740,7 @@ type List(a) = + Nil + Cons(a, L(a)) in ?
             ~f=
               fun
               | Mark.TypFreeTypeVariable("L") => true
+              /* Only the mark that says `L` is free counts. */
               | _ => false,
             marks,
           ),
@@ -740,6 +754,7 @@ type List(a) = + Nil + Cons(a, L(a)) in ?
               fun
               | Mark.TypParamApplyNonArrowKind(_)
               | Mark.TypParamApplyArityMismatch(_) => true
+              /* Only the two cannot-apply marks are ruled out here. */
               | _ => false,
             marks,
           ),
@@ -766,6 +781,7 @@ let x : Either(Int, Bool) = A(3) in x
               { term: TypTuple(_), _ },
             ) =>
             incr(typ_ap_with_tuple)
+          /* Only `A` applied to a `TypTuple` is counted. */
           | _ => ()
           }
         );
@@ -882,6 +898,7 @@ let f : poly A(a) -> Int = ? in f
             ~f=
               fun
               | Mark.TPatParamNotAtAliasHead("A") => true
+              /* Only the mark on the binder `A` satisfies the check. */
               | _ => false,
             marks,
           ),
@@ -903,6 +920,7 @@ let f = typfun A(a) -> ? in f
             ~f=
               fun
               | Mark.TPatParamNotAtAliasHead("A") => true
+              /* Only the mark on the binder `A` satisfies the check. */
               | _ => false,
             marks,
           ),
@@ -929,6 +947,7 @@ type T(B(a)) = a in ?
             ~f=
               fun
               | Mark.TPatParamNotAtAliasHead("B") => true
+              /* Only the mark on the binder `B` satisfies the check. */
               | _ => false,
             marks,
           ),
@@ -992,6 +1011,7 @@ type T(a, b) = (a, b) in ?
             ~f=
               fun
               | Mark.TPatParamNotAtAliasHead(_) => true
+              /* Only the alias-head mark is ruled out here. */
               | _ => false,
             marks,
           ),
@@ -1143,6 +1163,7 @@ B@<Int>(0)
               (m: Mark.t) =>
                 switch (m) {
                 | TypFunApplyArityMismatch({ expected: 2, actual: 1 }) => true
+                /* Only an arity mismatch with these counts satisfies this. */
                 | _ => false
                 },
             marks,
@@ -1157,6 +1178,7 @@ B@<Int>(0)
               (m: Mark.t) =>
                 switch (m) {
                 | ExpectationMismatch(_) => true
+                /* Only an expectation mismatch is ruled out here. */
                 | _ => false
                 },
             marks,
@@ -1194,6 +1216,8 @@ A
               | Some({ typ, _ }) => ctr_schema := Some(typ)
               | None => ()
               }
+            /* An expression's context holds the constructor, so no other info
+               is needed. */
             | _ => ()
             };
           }
@@ -1208,8 +1232,12 @@ A
             | Poly(_, body) =>
               switch (body.term) {
               | Arrow(_, out) => out
+              /* A constructor without an argument has the result type as its
+                 whole body. */
               | _ => body
               }
+            /* Without a `Poly` the whole type is inspected, and the shape check
+               below still applies. */
             | _ => t
             };
           switch (result.term) {
@@ -1222,14 +1250,19 @@ A
                 2,
                 List.length(args),
               )
+            /* A curried callee is the regression under test, whatever its
+               argument. */
             | (TypParamAp(_, _), _) =>
               Alcotest.fail(
                 "result type is curried (TypParamAp(TypParamAp(_, _), _)) "
                 ++ "instead of uncurried (TypParamAp(_, TypTuple([_, _])))",
               )
+            /* Any other callee and argument pair is not the uncurried form. */
             | _ =>
               Alcotest.fail("result type's TypParamAp arg is not a TypTuple")
             }
+          /* The constructor must build an application, so any other type is a
+             failure. */
           | _ => Alcotest.fail("result type is not a TypParamAp")
           };
         };
@@ -1273,6 +1306,8 @@ A
               | Some(Abstract)
               | None => ()
               }
+            /* An expression's context holds the alias, so no other info is
+               needed. */
             | _ => ()
             };
           }
@@ -1287,6 +1322,7 @@ A
           let inner =
             switch (t.term) {
             | Rec(_, body) => body
+            /* Only a `Rec` wraps the alias body. */
             | _ => t
             };
           let n_top_binders =
@@ -1298,8 +1334,12 @@ A
                   "alias body is curried `TypAbs(a, TypAbs(b, _))` "
                   ++ "instead of uncurried `TypAbs(Tuple([a, b]), _)`",
                 )
+              /* Only a nested `TypAbs` is currying; any other body belongs to
+                 this one binder list. */
               | _ => List.length(TPat.binders_of(p))
               }
+            /* The alias must elaborate to a type function, so any other form is
+               a failure. */
             | _ =>
               Alcotest.fail("alias body is not a TypAbs: " ++ Typ.show(t))
             };
@@ -1454,6 +1494,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             ~f=
               fun
               | Mark.TPatShadowsType("Int", BaseTyp) => true
+              /* Only the shadowing mark on `Int` counts. */
               | _ => false,
             editor_errors({|type (Int) = Bool in 1|}),
           ),
@@ -1468,9 +1509,11 @@ let xs : List(Int) = Cons((1, Nil)) in xs
                 ~f=
                   fun
                   | Warning.Typ(NonContractive("L")) => true
+                  /* Only the non-contractive warning on `L` counts. */
                   | _ => false,
                 warnings,
               )
+            /* Only type infos are searched for the warning. */
             | _ => false
             }
           );
@@ -1504,6 +1547,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
                 id,
                 ...acc,
               ]
+            /* Only binders named `L` are collected. */
             | _ => acc
             }
           );
@@ -1520,6 +1564,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
                 id,
                 ...acc,
               ]
+            /* Only parenthesized binders of `L` are collected. */
             | _ => acc
             }
           );
@@ -1533,6 +1578,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
                 info,
                 ...acc,
               ]
+            /* Only type references to `L` are collected. */
             | _ => acc
             }
           );
@@ -1614,6 +1660,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
                 exp_info,
                 ...acc,
               ]
+            /* Only the `None` expression is collected. */
             | _ => acc
             }
           );
@@ -1623,6 +1670,8 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           switch (none_syn.term) {
           | TypParamAp(_, { term: Var(v), _ }) =>
             String.equal(TyVar.written(v), "MyInt")
+          /* The argument must be `MyInt` under an application, so any other
+             type is a failure. */
           | _ => false
           };
         check(
@@ -1769,6 +1818,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
                 exp_info,
                 ...acc,
               ]
+            /* Only the `None` expression is collected. */
             | _ => acc
             }
           );
@@ -1776,6 +1826,8 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         let none_arg_is_unknown =
           switch (List.hd_exn(none_infos).syn_ty.term) {
           | TypParamAp(_, { term: Unknown(_), _ }) => true
+          /* The argument must be unknown under an application, so any other
+             type is a failure. */
           | _ => false
           };
         check(
@@ -1802,6 +1854,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
                 exp_info,
                 ...acc,
               ]
+            /* Only the `A` expression is collected. */
             | _ => acc
             }
           );
@@ -1809,6 +1862,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         let a_arg_is_unknown =
           switch (List.hd_exn(a_infos).syn_ty.term) {
           | Arrow({ term: Unknown(_), _ }, _) => true
+          /* `A` must take an unknown argument; any other type fails. */
           | _ => false
           };
         check(

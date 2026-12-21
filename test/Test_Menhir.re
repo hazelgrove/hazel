@@ -1464,6 +1464,7 @@ let shrink_and_convert_group = {
             "abs a -> t",
             fun
             | TypAbsType(VarTPat(_), _) => true
+            /* The generator is searched for this shape alone. */
             | _ => false,
           );
           check_type(
@@ -1471,18 +1472,21 @@ let shrink_and_convert_group = {
             fun
             | TypParamAp(_, TypTuple(_)) => false
             | TypParamAp(_) => true
+            /* Nothing else is a type application. */
             | _ => false,
           );
           check_type(
             "F(A, B)",
             fun
             | TypParamAp(_, TypTuple([_, _, ..._])) => true
+            /* The generator is searched for this shape alone. */
             | _ => false,
           );
           check_type(
             "F(_)",
             fun
             | TypParamAp(_, ExplicitNonlabel) => true
+            /* The generator is searched for this shape alone. */
             | _ => false,
           );
           check_type(
@@ -1493,6 +1497,7 @@ let shrink_and_convert_group = {
               && List.exists(args, ~f=arg =>
                    !equal_typ(arg, ExplicitNonlabel)
                  )
+            /* The generator is searched for this shape alone. */
             | _ => false,
           );
           roundtrip(
@@ -1501,6 +1506,7 @@ let shrink_and_convert_group = {
               exprs,
               fun
               | TypAp(_, TypTuple([_, _, ..._])) => true
+              /* The generator is searched for this shape alone. */
               | _ => false,
             ),
           );
@@ -1555,6 +1561,8 @@ let shrink_and_convert_group = {
               | TypTuple(_) => fail("bare argument tuple")
               | TypParamAp(_, TypTuple([] | [_])) =>
                 fail("short argument tuple")
+              /* Only a bare or undersized argument tuple is ill-formed, so any
+                 other candidate is acceptable. */
               | _ => (),
           );
         },
