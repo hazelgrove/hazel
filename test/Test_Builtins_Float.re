@@ -8,11 +8,8 @@ open IdTagged.FreshGrammar;
    so these pin what Hazel computes for the cases where Stdlib's and Core's
    Float (or a careless swap) could differ. */
 
-let imp_of = (name: string): (DHExp.t => option(DHExp.t)) =>
-  switch (BuiltinFun.of_string(name)) {
-  | Some(f) => Builtins.fn_of(f).imp
-  | None => failwith("unknown builtin: " ++ name)
-  };
+let imp_of = (f: BuiltinFun.t): (DHExp.t => option(DHExp.t)) =>
+  Builtins.fn_of(f).imp;
 
 let as_float = (d: option(DHExp.t)): float =>
   switch (d) {
@@ -57,87 +54,91 @@ let rounding_tests = [
   pins(
     "ceil",
     [
-      ("ceil(1.2)", 2., call1("ceil", 1.2)),
-      ("ceil(-1.2)", (-1.), call1("ceil", -1.2)),
-      ("ceil(-0.5) keeps the sign", (-0.), call1("ceil", -0.5)),
-      ("ceil(nan)", nan, call1("ceil", nan)),
-      ("ceil(infinity)", inf, call1("ceil", inf)),
-      ("ceil(neg_infinity)", neg_inf, call1("ceil", neg_inf)),
+      ("ceil(1.2)", 2., call1(Num(Ceil), 1.2)),
+      ("ceil(-1.2)", (-1.), call1(Num(Ceil), -1.2)),
+      ("ceil(-0.5) keeps the sign", (-0.), call1(Num(Ceil), -0.5)),
+      ("ceil(nan)", nan, call1(Num(Ceil), nan)),
+      ("ceil(infinity)", inf, call1(Num(Ceil), inf)),
+      ("ceil(neg_infinity)", neg_inf, call1(Num(Ceil), neg_inf)),
     ],
   ),
   pins(
     "floor",
     [
-      ("floor(1.8)", 1., call1("floor", 1.8)),
-      ("floor(-0.5)", (-1.), call1("floor", -0.5)),
-      ("floor(0.5)", 0., call1("floor", 0.5)),
-      ("floor(-0.)", (-0.), call1("floor", -0.)),
-      ("floor(nan)", nan, call1("floor", nan)),
-      ("floor(neg_infinity)", neg_inf, call1("floor", neg_inf)),
+      ("floor(1.8)", 1., call1(Num(Floor), 1.8)),
+      ("floor(-0.5)", (-1.), call1(Num(Floor), -0.5)),
+      ("floor(0.5)", 0., call1(Num(Floor), 0.5)),
+      ("floor(-0.)", (-0.), call1(Num(Floor), -0.)),
+      ("floor(nan)", nan, call1(Num(Floor), nan)),
+      ("floor(neg_infinity)", neg_inf, call1(Num(Floor), neg_inf)),
     ],
   ),
   pins(
     "round rounds halves away from zero",
     [
-      ("round(0.5)", 1., call1("round", 0.5)),
-      ("round(-0.5)", (-1.), call1("round", -0.5)),
-      ("round(1.5)", 2., call1("round", 1.5)),
-      ("round(-1.5)", (-2.), call1("round", -1.5)),
-      ("round(2.5)", 3., call1("round", 2.5)),
-      ("round(-2.5)", (-3.), call1("round", -2.5)),
+      ("round(0.5)", 1., call1(Num(Round), 0.5)),
+      ("round(-0.5)", (-1.), call1(Num(Round), -0.5)),
+      ("round(1.5)", 2., call1(Num(Round), 1.5)),
+      ("round(-1.5)", (-2.), call1(Num(Round), -1.5)),
+      ("round(2.5)", 3., call1(Num(Round), 2.5)),
+      ("round(-2.5)", (-3.), call1(Num(Round), -2.5)),
     ],
   ),
   pins(
     "round just below a half, and signed zeros",
     [
-      ("round(0.49999999999999994)", 0., call1("round", 0.49999999999999994)),
+      (
+        "round(0.49999999999999994)",
+        0.,
+        call1(Num(Round), 0.49999999999999994),
+      ),
       (
         "round(-0.49999999999999994)",
         (-0.),
-        call1("round", -0.49999999999999994),
+        call1(Num(Round), -0.49999999999999994),
       ),
-      ("round(-0.4) keeps the sign", (-0.), call1("round", -0.4)),
-      ("round(0.)", 0., call1("round", 0.)),
-      ("round(-0.)", (-0.), call1("round", -0.)),
+      ("round(-0.4) keeps the sign", (-0.), call1(Num(Round), -0.4)),
+      ("round(0.)", 0., call1(Num(Round), 0.)),
+      ("round(-0.)", (-0.), call1(Num(Round), -0.)),
     ],
   ),
   pins(
     "round on nan, infinities and large integers",
     [
-      ("round(nan)", nan, call1("round", nan)),
-      ("round(infinity)", inf, call1("round", inf)),
-      ("round(neg_infinity)", neg_inf, call1("round", neg_inf)),
+      ("round(nan)", nan, call1(Num(Round), nan)),
+      ("round(infinity)", inf, call1(Num(Round), inf)),
+      ("round(neg_infinity)", neg_inf, call1(Num(Round), neg_inf)),
       /* 2^52 + 1 and 2^53 + 2 are exact integers; 2^53 + 1 is not a float
          (it rounds to 2^53 at parse time), so round must return it as is. */
       (
         "round(4503599627370497.)",
         4503599627370497.,
-        call1("round", 4503599627370497.),
+        call1(Num(Round), 4503599627370497.),
       ),
       (
         "round(-4503599627370497.)",
         (-4503599627370497.),
-        call1("round", -4503599627370497.),
+        call1(Num(Round), -4503599627370497.),
       ),
       (
         "round(4503599627370495.5)",
         4503599627370496.,
-        call1("round", 4503599627370495.5),
+        call1(Num(Round), 4503599627370495.5),
       ),
       (
         "round(9007199254740992.)",
         9007199254740992.,
-        call1("round", 9007199254740992.),
+        call1(Num(Round), 9007199254740992.),
       ),
       (
         "round(2^53 +. 1.)",
         9007199254740992. +. 1.,
-        call1("round", 9007199254740992. +. 1.),
+        call1(Num(Round), 9007199254740992. +. 1.),
       ),
       (
         "round(9007199254740994.)",
         9007199254740994.,
-        call1("round", 9007199254740994.),
+        call1(Num(Round), 9007199254740994.),
       ),
     ],
   ),
@@ -147,9 +148,9 @@ let mod_tests = [
   pins(
     "float_mod takes the sign of the dividend",
     [
-      ("float_mod(7.5, 2.)", 1.5, call2("float_mod", 7.5, 2.)),
-      ("float_mod(-7.5, 2.)", (-1.5), call2("float_mod", -7.5, 2.)),
-      ("float_mod(7.5, -2.)", 1.5, call2("float_mod", 7.5, -2.)),
+      ("float_mod(7.5, 2.)", 1.5, call2(Mod(Float), 7.5, 2.)),
+      ("float_mod(-7.5, 2.)", (-1.5), call2(Mod(Float), -7.5, 2.)),
+      ("float_mod(7.5, -2.)", 1.5, call2(Mod(Float), 7.5, -2.)),
     ],
   ),
   /* float_mod uses IEEE fmod (Float.mod_float), except on zero divisors which
@@ -159,27 +160,27 @@ let mod_tests = [
   pins(
     "float_mod precision on large and non-dyadic finite inputs",
     [
-      ("float_mod(1e20, 3.)", 1., call2("float_mod", 1e20, 3.)),
-      ("float_mod(1e16 +. 1., 3.)", 1., call2("float_mod", 1e16 +. 1., 3.)),
+      ("float_mod(1e20, 3.)", 1., call2(Mod(Float), 1e20, 3.)),
+      ("float_mod(1e16 +. 1., 3.)", 1., call2(Mod(Float), 1e16 +. 1., 3.)),
       (
         "float_mod(0.3, 0.1)",
         0.3 -. 2. *. 0.1,
-        call2("float_mod", 0.3, 0.1),
+        call2(Mod(Float), 0.3, 0.1),
       ),
     ],
   ),
   pins(
     "float_mod with nan and infinities",
     [
-      ("float_mod(nan, 2.)", nan, call2("float_mod", nan, 2.)),
-      ("float_mod(7., nan)", nan, call2("float_mod", 7., nan)),
-      ("float_mod(infinity, 2.)", nan, call2("float_mod", inf, 2.)),
-      ("float_mod(neg_infinity, 2.)", nan, call2("float_mod", neg_inf, 2.)),
-      ("float_mod(7., infinity)", 7., call2("float_mod", 7., inf)),
-      ("float_mod(7., neg_infinity)", 7., call2("float_mod", 7., neg_inf)),
-      ("float_mod(0., 2.)", 0., call2("float_mod", 0., 2.)),
-      ("float_mod(-0., 2.)", (-0.), call2("float_mod", -0., 2.)),
-      ("float_mod(0., infinity)", 0., call2("float_mod", 0., inf)),
+      ("float_mod(nan, 2.)", nan, call2(Mod(Float), nan, 2.)),
+      ("float_mod(7., nan)", nan, call2(Mod(Float), 7., nan)),
+      ("float_mod(infinity, 2.)", nan, call2(Mod(Float), inf, 2.)),
+      ("float_mod(neg_infinity, 2.)", nan, call2(Mod(Float), neg_inf, 2.)),
+      ("float_mod(7., infinity)", 7., call2(Mod(Float), 7., inf)),
+      ("float_mod(7., neg_infinity)", 7., call2(Mod(Float), 7., neg_inf)),
+      ("float_mod(0., 2.)", 0., call2(Mod(Float), 0., 2.)),
+      ("float_mod(-0., 2.)", (-0.), call2(Mod(Float), -0., 2.)),
+      ("float_mod(0., infinity)", 0., call2(Mod(Float), 0., inf)),
     ],
   ),
   test_case("float_mod by either zero is a divide-by-zero error", `Quick, () =>
@@ -195,7 +196,7 @@ let mod_tests = [
         let is_div_by_zero =
           Option.equal(
             DHExp.fast_equal,
-            imp_of("float_mod", args),
+            imp_of(Mod(Float), args),
             Some(expected),
           );
         check(bool, Fmt.str("float_mod(7., %g)", n), true, is_div_by_zero);
@@ -208,19 +209,19 @@ let min_max_tests = [
   pins(
     "float_min and float_max on signed zeros and nan",
     [
-      ("float_min(-0., 0.)", (-0.), call2("float_min", -0., 0.)),
-      ("float_min(0., -0.)", (-0.), call2("float_min", 0., -0.)),
-      ("float_max(0., -0.)", 0., call2("float_max", 0., -0.)),
-      ("float_max(-0., 0.)", 0., call2("float_max", -0., 0.)),
-      ("float_min(nan, 1.)", nan, call2("float_min", nan, 1.)),
-      ("float_min(1., nan)", nan, call2("float_min", 1., nan)),
-      ("float_max(nan, 1.)", nan, call2("float_max", nan, 1.)),
-      ("float_max(1., nan)", nan, call2("float_max", 1., nan)),
-      ("float_min(nan, infinity)", nan, call2("float_min", nan, inf)),
+      ("float_min(-0., 0.)", (-0.), call2(Num(FloatMin), -0., 0.)),
+      ("float_min(0., -0.)", (-0.), call2(Num(FloatMin), 0., -0.)),
+      ("float_max(0., -0.)", 0., call2(Num(FloatMax), 0., -0.)),
+      ("float_max(-0., 0.)", 0., call2(Num(FloatMax), -0., 0.)),
+      ("float_min(nan, 1.)", nan, call2(Num(FloatMin), nan, 1.)),
+      ("float_min(1., nan)", nan, call2(Num(FloatMin), 1., nan)),
+      ("float_max(nan, 1.)", nan, call2(Num(FloatMax), nan, 1.)),
+      ("float_max(1., nan)", nan, call2(Num(FloatMax), 1., nan)),
+      ("float_min(nan, infinity)", nan, call2(Num(FloatMin), nan, inf)),
       (
         "float_max(neg_infinity, nan)",
         nan,
-        call2("float_max", neg_inf, nan),
+        call2(Num(FloatMax), neg_inf, nan),
       ),
     ],
   ),
@@ -230,26 +231,30 @@ let min_max_tests = [
       (
         "float_min(neg_infinity, 1.)",
         neg_inf,
-        call2("float_min", neg_inf, 1.),
+        call2(Num(FloatMin), neg_inf, 1.),
       ),
       (
         "float_min(1., neg_infinity)",
         neg_inf,
-        call2("float_min", 1., neg_inf),
+        call2(Num(FloatMin), 1., neg_inf),
       ),
-      ("float_min(infinity, 1.)", 1., call2("float_min", inf, 1.)),
-      ("float_max(infinity, 1.)", inf, call2("float_max", inf, 1.)),
-      ("float_max(1., infinity)", inf, call2("float_max", 1., inf)),
-      ("float_max(neg_infinity, 1.)", 1., call2("float_max", neg_inf, 1.)),
+      ("float_min(infinity, 1.)", 1., call2(Num(FloatMin), inf, 1.)),
+      ("float_max(infinity, 1.)", inf, call2(Num(FloatMax), inf, 1.)),
+      ("float_max(1., infinity)", inf, call2(Num(FloatMax), 1., inf)),
+      (
+        "float_max(neg_infinity, 1.)",
+        1.,
+        call2(Num(FloatMax), neg_inf, 1.),
+      ),
       (
         "float_min(neg_infinity, infinity)",
         neg_inf,
-        call2("float_min", neg_inf, inf),
+        call2(Num(FloatMin), neg_inf, inf),
       ),
       (
         "float_max(neg_infinity, infinity)",
         inf,
-        call2("float_max", neg_inf, inf),
+        call2(Num(FloatMax), neg_inf, inf),
       ),
     ],
   ),
@@ -258,49 +263,61 @@ let min_max_tests = [
   pins(
     "float_clamp on signed zeros and nan",
     [
-      ("float_clamp(-0., 0., 1.)", 0., call3("float_clamp", -0., 0., 1.)),
+      ("float_clamp(-0., 0., 1.)", 0., call3(Num(FloatClamp), -0., 0., 1.)),
       (
         "float_clamp(0., -1., -0.)",
         (-0.),
-        call3("float_clamp", 0., -1., -0.),
+        call3(Num(FloatClamp), 0., -1., -0.),
       ),
-      ("float_clamp(5., 1., 0.)", 1., call3("float_clamp", 5., 1., 0.)),
-      ("float_clamp(-5., 0., 1.)", 0., call3("float_clamp", -5., 0., 1.)),
-      ("float_clamp(nan, 0., 1.)", nan, call3("float_clamp", nan, 0., 1.)),
-      ("float_clamp(0.5, nan, 1.)", nan, call3("float_clamp", 0.5, nan, 1.)),
-      ("float_clamp(0.5, 0., nan)", nan, call3("float_clamp", 0.5, 0., nan)),
+      ("float_clamp(5., 1., 0.)", 1., call3(Num(FloatClamp), 5., 1., 0.)),
+      ("float_clamp(-5., 0., 1.)", 0., call3(Num(FloatClamp), -5., 0., 1.)),
+      (
+        "float_clamp(nan, 0., 1.)",
+        nan,
+        call3(Num(FloatClamp), nan, 0., 1.),
+      ),
+      (
+        "float_clamp(0.5, nan, 1.)",
+        nan,
+        call3(Num(FloatClamp), 0.5, nan, 1.),
+      ),
+      (
+        "float_clamp(0.5, 0., nan)",
+        nan,
+        call3(Num(FloatClamp), 0.5, 0., nan),
+      ),
       (
         "float_clamp(0.5, 1., 0.) with swapped bounds",
         0.5,
-        call3("float_clamp", 0.5, 1., 0.),
+        call3(Num(FloatClamp), 0.5, 1., 0.),
       ),
-      ("float_clamp(-5., 1., 0.)", 0., call3("float_clamp", -5., 1., 0.)),
+      ("float_clamp(-5., 1., 0.)", 0., call3(Num(FloatClamp), -5., 1., 0.)),
       (
         "float_clamp(-0., -0., 0.)",
         (-0.),
-        call3("float_clamp", -0., -0., 0.),
+        call3(Num(FloatClamp), -0., -0., 0.),
       ),
-      ("float_clamp(0., -0., 0.)", 0., call3("float_clamp", 0., -0., 0.)),
+      ("float_clamp(0., -0., 0.)", 0., call3(Num(FloatClamp), 0., -0., 0.)),
       (
         "float_clamp(-0., 0., -0.)",
         (-0.),
-        call3("float_clamp", -0., 0., -0.),
+        call3(Num(FloatClamp), -0., 0., -0.),
       ),
-      ("float_clamp(-1., 0., 1.)", 0., call3("float_clamp", -1., 0., 1.)),
+      ("float_clamp(-1., 0., 1.)", 0., call3(Num(FloatClamp), -1., 0., 1.)),
       (
         "float_clamp(-1., -0., 1.)",
         (-0.),
-        call3("float_clamp", -1., -0., 1.),
+        call3(Num(FloatClamp), -1., -0., 1.),
       ),
       (
         "float_clamp(infinity, 0., 1.)",
         1.,
-        call3("float_clamp", inf, 0., 1.),
+        call3(Num(FloatClamp), inf, 0., 1.),
       ),
       (
         "float_clamp(neg_infinity, 0., 1.)",
         0.,
-        call3("float_clamp", neg_inf, 0., 1.),
+        call3(Num(FloatClamp), neg_inf, 0., 1.),
       ),
     ],
   ),
