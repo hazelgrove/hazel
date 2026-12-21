@@ -113,7 +113,7 @@ let self_typed = (name, program) =>
 let elab_ids = (map: Statics.Map.t): list(Id.t) =>
   Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
     switch (info) {
-    | InfoExp({elab_term, _}) =>
+    | InfoExp({ elab_term, _ }) =>
       let ids = ref([]);
       let _ =
         Exp.map_term(
@@ -166,7 +166,7 @@ let ascribes_var = (name, program, var) =>
           ~f_exp=
             (cont, e) => {
               switch (e.term) {
-              | Asc({term: Var(v), _}, _) when String.equal(v, var) =>
+              | Asc({ term: Var(v), _ }, _) when String.equal(v, var) =>
                 ascribed := true
               | _ => ()
               };
@@ -197,7 +197,7 @@ let ascribes_constructor = (name, program, ctr) =>
           ~f_exp=
             (cont, e) => {
               switch (e.term) {
-              | Asc({term: Constructor(c, _), _}, _)
+              | Asc({ term: Constructor(c, _), _ }, _)
                   when String.equal(c, ctr) =>
                 ascribed := true
               | _ => ()
@@ -405,7 +405,7 @@ let tests = (
       () => {
         let map = statics(parse_exp("[fun 1 -> 2] : [Int]"));
         switch (infos(map)) {
-        | [{user_term: {term: Fun(_), _}, marks, _}] =>
+        | [{ user_term: { term: Fun(_), _ }, marks, _ }] =>
           check(
             list(string),
             "marks",
@@ -511,7 +511,7 @@ let tests = (
                }
              );
         switch (marked) {
-        | [(id, {user_term: {term: Prod(_), _}, _} as info)] =>
+        | [(id, { user_term: { term: Prod(_), _ }, _ } as info)] =>
           check(
             string,
             "message",
@@ -525,7 +525,8 @@ let tests = (
             switch (Haz3lcore.ErrorSites.enclosing_parens(~info_map=map, id)) {
             | Some(parens) =>
               switch (Statics.Map.lookup(parens, map)) {
-              | Some(InfoTyp({user_term: {term: Parens(_), _}, _})) => true
+              | Some(InfoTyp({ user_term: { term: Parens(_), _ }, _ })) =>
+                true
               | _ => false
               }
             | None => false
@@ -743,12 +744,12 @@ let tests = (
         switch (marked) {
         | [
             InfoTyp({
-              user_term: {term: Atom(String), _},
+              user_term: { term: Atom(String), _ },
               marks:
                 [
                   ExpectationMismatch({
-                    ana: {term: Var(ana_var), _},
-                    syn: {term: Atom(String), _},
+                    ana: { term: Var(ana_var), _ },
+                    syn: { term: Atom(String), _ },
                   }),
                 ],
               _,
@@ -902,7 +903,7 @@ let tests = (
       "A shadowing type alias's syn type keeps the outer alias it does not bind",
       "type T = Int in let a : T = 1 in let x : T = (type T = String in a) in x",
       fun
-      | TyAlias(_, {term: Atom(String), _}, _) => true
+      | TyAlias(_, { term: Atom(String), _ }, _) => true
       | _ => false,
       ~syn=T.var("T"),
       ~elab_syn=T.var("T"),
@@ -1139,7 +1140,7 @@ let tests = (
       "Parentheses pass up the syn type of what they enclose",
       "((a=1, b=1)) : Int",
       fun
-      | Parens({term: Parens(_), _}) => true
+      | Parens({ term: Parens(_), _ }) => true
       | _ => false,
       ~syn=
         T.(

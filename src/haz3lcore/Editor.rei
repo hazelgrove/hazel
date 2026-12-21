@@ -1,14 +1,14 @@
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type state = Perform.state;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     root: Language.Sort.t,
     state,
     syntax: CachedSyntax.t,
   };
   let mk: (Zipper.t, ~root: Language.Sort.t) => t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     root: Language.Sort.t,
     zipper: PersistentZipper.t,
@@ -58,5 +58,5 @@ module Update: {
     ) =>
     Model.t;
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = Model.t;

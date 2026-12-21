@@ -1,13 +1,13 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type instance_report = {
   exp: DHExp.t,
   status: TestStatus.t,
   hint: string,
 };
 let joint_status: list(instance_report) => TestStatus.t;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type report = (Util.Id.t, list(instance_report));
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = list(report);
 let hints: list(report) => list(string);
 let empty: t;

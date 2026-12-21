@@ -1,6 +1,6 @@
 module Model = CodeWithStatics.Model;
 module Update: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Perform(Haz3lcore.Action.t)
     | TAB
@@ -28,7 +28,7 @@ module Update: {
     CodeWithStatics.Model.t;
 };
 module Selection: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = unit;
   let is_command_palette_open: unit => bool;
   let get_cursor_info:

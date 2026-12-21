@@ -22,7 +22,7 @@ let rec any_to_info_map =
         : (CoCtx.t, Any.t, Map.t) =>
   switch (any) {
   | Exp(e) =>
-    let ({co_ctx, _}: Info.exp, elab, m) =
+    let ({ co_ctx, _ }: Info.exp, elab, m) =
       uexp_to_info_map(~ctx, ~ancestors, ~probe_ids, e, m);
     (co_ctx, Exp(elab), m);
   | Pat(p) =>
@@ -77,10 +77,11 @@ and drv_to_info_map =
     let info = DrvInfo.derived(drv, ~ancestors, ~sort);
     let add_quote = (x, m) =>
       switch (Ctx.lookup_var(ctx, x)) {
-      | Some({typ: {term: DrvQuoteTy(s), _}, _}) when DrvSort.equal(sort, s) =>
+      | Some({ typ: { term: DrvQuoteTy(s), _ }, _ })
+          when DrvSort.equal(sort, s) =>
         m |> add(info)
-      | Some({typ: {term: Unknown(_), _}, _}) => m |> add(info)
-      | Some({typ, _}) =>
+      | Some({ typ: { term: Unknown(_), _ }, _ }) => m |> add(info)
+      | Some({ typ, _ }) =>
         m
         |> add({
              ...info,
@@ -946,13 +947,11 @@ and uexp_to_info_map =
         Typ.weak_head_normalize(ctx, t2.elab_syn_ty).term,
       ) {
       | (Prod(ts1), Prod(ts2)) =>
-        let extract_entry: Typ.t => (option(string), Typ.t) = (
-          t =>
-            switch (Typ.match_tup_label(t)) {
-            | Some((name, t)) => (Some(name), t)
-            | None => (None, t)
-            }
-        );
+        let extract_entry: Typ.t => (option(string), Typ.t) = t =>
+          switch (Typ.match_tup_label(t)) {
+          | Some((name, t)) => (Some(name), t)
+          | None => (None, t)
+          };
         let e1_entries = List.map(~f=extract_entry, ts1);
         let e2_entries = List.map(~f=extract_entry, ts2);
 
@@ -1030,7 +1029,7 @@ and uexp_to_info_map =
           ~f=
             ((es, es_elab, m), ana, (inferred_label, e: Exp.t)) =>
               switch (e.term) {
-              | TupLabel({term: ExplicitNonlabel, _}, _) =>
+              | TupLabel({ term: ExplicitNonlabel, _ }, _) =>
                 let (e_info, elab, m) = go(~ana, e, m);
                 let (e_info, m) =
                   LabeledTupleStaticsHelpers.apply_inferred_label_exp(
@@ -1236,7 +1235,7 @@ and uexp_to_info_map =
           ),
         m,
       );
-    | TupLabel({term: ExplicitNonlabel, _} as label, e) =>
+    | TupLabel({ term: ExplicitNonlabel, _ } as label, e) =>
       let (e, elab_inner, m) = go(~ana, e, m);
       /* Add info for the ExplicitNonlabel directly */
       let (_, elab_label, m) =
@@ -1396,7 +1395,7 @@ and uexp_to_info_map =
         switch (ty.term) {
         | Prod(ts) =>
           List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst)
-        | List({term: Prod(ts), _}) =>
+        | List({ term: Prod(ts), _ }) =>
           List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst)
         | _ => []
         };
@@ -1473,7 +1472,7 @@ and uexp_to_info_map =
           let element: option(Typ.t) =
             LabeledTuple.find_label(Typ.match_tup_label, ts, name);
           switch (element) {
-          | Some({term: TupLabel(_, typ), _})
+          | Some({ term: TupLabel(_, typ), _ })
           | Some(typ) =>
             add(
               ~elab_term=dot_elab,
@@ -1516,7 +1515,7 @@ and uexp_to_info_map =
             m,
           )
         };
-      | List({term: Prod(ts), _}) =>
+      | List({ term: Prod(ts), _ }) =>
         let labels =
           List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst);
 
@@ -1525,7 +1524,7 @@ and uexp_to_info_map =
           let element: option(Typ.t) =
             LabeledTuple.find_label(Typ.match_tup_label, ts, name);
           switch (element) {
-          | Some({term: TupLabel(_, typ), _})
+          | Some({ term: TupLabel(_, typ), _ })
           | Some(typ) =>
             add(
               ~elab_term=dot_elab,
@@ -1568,7 +1567,7 @@ and uexp_to_info_map =
             m,
           )
         };
-      | List({term: Unknown(_), _}) =>
+      | List({ term: Unknown(_), _ }) =>
         add(
           ~elab_term=dot_elab,
           ~elab_syn_ty=List(Unknown(Internal) |> Typ.temp) |> Typ.temp,
@@ -1611,7 +1610,7 @@ and uexp_to_info_map =
           SubexpProbeTargets.union_all([e.probe_targets, hint.probe_targets]),
         m,
       );
-    | Filter(Filter({pat: cond, act}), body) =>
+    | Filter(Filter({ pat: cond, act }), body) =>
       let (cond, cond_elab, m) = go(~ana=syn, cond, m, ~is_in_filter=true);
       let (body, body_elab, m) = go(~ana, body, m);
       add(
@@ -1676,12 +1675,12 @@ and uexp_to_info_map =
         };
       switch (marks_res, shadowing_var) {
       | ([FreeConstructor(name)], _)
-      | (_, Some({name, _})) =>
+      | (_, Some({ name, _ })) =>
         /* If not a known constructor, try looking up as a variable.
            This supports capitalized module names like M.x where M is
            parsed as Constructor but is actually a variable binding. */
         switch (Ctx.lookup_var(ctx, name)) {
-        | Some({typ, _}) =>
+        | Some({ typ, _ }) =>
           let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
           let (info, elab_term, m) =
             add(
@@ -1742,7 +1741,7 @@ and uexp_to_info_map =
       | LivelitName(s) =>
         // refer to livelit context to find types
         switch (Ctx.lookup_livelit(ctx, s)) {
-        | Some({expansion_t, model_t, expand, _}) =>
+        | Some({ expansion_t, model_t, expand, _ }) =>
           let (fn, fn_elab, m) = go(~ana=expansion_t, fn, m);
           let (arg, arg_elab, m) = go(~ana=model_t, arg, m);
 
@@ -2042,7 +2041,7 @@ and uexp_to_info_map =
         if (Coverage.Constraint.is_irrefutable(p_constraint)) {
           [];
         } else {
-          let Coverage.CheckMatrix.{exhaustiveness, _} =
+          let Coverage.CheckMatrix.{ exhaustiveness, _ } =
             Coverage.check([p_constraint], Typ.normalize(ctx, p.ty));
           switch (exhaustiveness) {
           | Exhaustive => []
@@ -2396,7 +2395,7 @@ and uexp_to_info_map =
         if (Coverage.Constraint.is_irrefutable(p_constraint)) {
           [];
         } else {
-          let Coverage.CheckMatrix.{exhaustiveness, _} =
+          let Coverage.CheckMatrix.{ exhaustiveness, _ } =
             Coverage.check([p_constraint], Typ.normalize(ctx, p_ana.ty));
           switch (exhaustiveness) {
           | Exhaustive => []
@@ -2504,7 +2503,7 @@ and uexp_to_info_map =
           ]),
         m,
       );
-    | Theorem({term: Var(_), _} as p, e1, e2) =>
+    | Theorem({ term: Var(_), _ } as p, e1, e2) =>
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
       let (p', _, _) =
@@ -2712,7 +2711,7 @@ and uexp_to_info_map =
       let (constraints, ps_elabs) = List.unzip(constraints_and_elabs);
 
       let normalized_scrut_ty = Typ.normalize(ctx, scrut.elab_syn_ty);
-      let Coverage.CheckMatrix.{exhaustiveness, redundant_rows} =
+      let Coverage.CheckMatrix.{ exhaustiveness, redundant_rows } =
         Coverage.check(constraints, normalized_scrut_ty);
 
       let marks_match' =
@@ -3031,13 +3030,13 @@ and uexp_to_info_map =
   // This is for lifting single values into a singleton labeled tuple when the label is not present
 
   switch (Typ.weak_head_normalize(ctx, ana).term) {
-  | Prod([{term: TupLabel({term: Label(l1), _}, ana_ty), _}]) =>
+  | Prod([{ term: TupLabel({ term: Label(l1), _ }, ana_ty), _ }]) =>
     // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
     // So for performance reasons we'll just do it here.
     let (e, _, m) = go(~ana=syn, uexp, m);
 
     switch (Typ.weak_head_normalize(ctx, e.elab_syn_ty).term) {
-    | Prod([{term: TupLabel({term: Label(l2), _}, _), _}])
+    | Prod([{ term: TupLabel({ term: Label(l2), _ }, _), _ }])
         when String.equal(l1, l2) =>
       default_case()
     | Unknown(_) => default_case() // TODO I don't know if this is correct
@@ -3482,7 +3481,7 @@ and upat_to_info_map =
             m,
           );
 
-    | TupLabel({term: ExplicitNonlabel, _} as label, p) =>
+    | TupLabel({ term: ExplicitNonlabel, _ } as label, p) =>
       let (p, p_elab, m) = go(~ana, ~ctx, p, m);
       /* Add info for the ExplicitNonlabel directly */
       let (_, _, m) =
@@ -3646,7 +3645,7 @@ and upat_to_info_map =
               ana,
             ) =>
               switch (e.term) {
-              | TupLabel({term: ExplicitNonlabel, _}, _) =>
+              | TupLabel({ term: ExplicitNonlabel, _ }, _) =>
                 let (info, elab, m) =
                   go(
                     ~ctx,
@@ -3948,7 +3947,7 @@ and upat_to_info_map =
           Ctx.lookup_ctr(ctx, ctr),
         ) {
         | (Some(ana_ty), _) => Some(Typ.normalize(ctx, ana_ty))
-        | (_, Some({typ, _})) => Some(Typ.normalize(ctx, typ))
+        | (_, Some({ typ, _ })) => Some(Typ.normalize(ctx, typ))
         | (None, None) => None
         };
       add(
@@ -4049,13 +4048,13 @@ and upat_to_info_map =
     default_case();
   } else {
     switch (Typ.weak_head_normalize(ctx, ana).term) {
-    | Prod([{term: TupLabel({term: Label(l1), _}, ana_ty), _}]) =>
+    | Prod([{ term: TupLabel({ term: Label(l1), _ }, ana_ty), _ }]) =>
       // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
       // So for performance reasons we'll just do it here.
       let (e, _, m) = go(~ana=syn, ~ctx, upat, m);
 
       switch (Typ.weak_head_normalize(ctx, e.ty).term) {
-      | Prod([{term: TupLabel({term: Label(l2), _}, _), _}])
+      | Prod([{ term: TupLabel({ term: Label(l2), _ }, _), _ }])
           when String.equal(l1, l2) =>
         default_case()
       | Unknown(_) =>
@@ -4139,7 +4138,7 @@ and resolved_utyp_to_info_map =
       ok(Message.EmptyLabel)
     | (TypeExpected | ProductExpected, ProdProjection(pty, l)) =>
       switch (Typ.weak_head_normalize(ctx, pty), l.term) {
-      | ({term: Prod(tys), _}, Label(l)) =>
+      | ({ term: Prod(tys), _ }, Label(l)) =>
         switch (Typ.project_type(tys, l)) {
         | Some(ty') =>
           ok(
@@ -4212,7 +4211,7 @@ and resolved_utyp_to_info_map =
       }
     | (ProductExpected, _) =>
       switch (Typ.weak_head_normalize(ctx, utyp)) {
-      | {term: Prod(_), _} as ty_prod => ok(Message.Type(ty_prod))
+      | { term: Prod(_), _ } as ty_prod => ok(Message.Type(ty_prod))
       | ty_n => err(TypWantProduct(ty_n))
       }
     | (_, Unknown(Hole(EmptyHole))) => ok(Message.Type(utyp))
@@ -4363,7 +4362,7 @@ and resolved_utyp_to_info_map =
       warnings: [],
     };
     (info, add_info(ids, InfoTyp(info), m));
-  | TupLabel({term: ExplicitNonlabel, _} as label, t) =>
+  | TupLabel({ term: ExplicitNonlabel, _ } as label, t) =>
     let (_, m) = go(t, m);
 
     let label_info: Info.typ = {
@@ -4402,7 +4401,7 @@ and resolved_utyp_to_info_map =
         variants,
       );
     add(m);
-  | Poly({term: Var(name), _} as utpat, tbody) =>
+  | Poly({ term: Var(name), _ } as utpat, tbody) =>
     /* The binder's own info shows it as written. */
     let m =
       utpat_to_info_map(
@@ -4446,7 +4445,7 @@ and resolved_utyp_to_info_map =
         m,
       );
     add(m);
-  | Rec({term: Var(name), _} as utpat, tbody) =>
+  | Rec({ term: Var(name), _ } as utpat, tbody) =>
     let m =
       utpat_to_info_map(
         ~ctx,
@@ -4781,7 +4780,7 @@ let mk =
       let m_ref = ref(m);
       let _ =
         Grammar.map_exp_annotation(
-          ({ids, _}: IdTagged.IdTag.t) => {
+          ({ ids, _ }: IdTagged.IdTag.t) => {
             let info_opt =
               List.find_map(~f=id => Id.Map.find(m_ref^, id), ids);
             switch (info_opt) {

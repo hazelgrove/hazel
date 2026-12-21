@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_bin =
   | Plus
   | Minus
@@ -120,7 +120,7 @@ module M:
       | Quote(Var.t)
       | Var(Var.t)
     and tpat_t('a) = W.t(tpat_term('a), 'a)
-    [@deriving (show({with_path: false}), sexp, yojson, eq)]
+    [@deriving (show({ with_path: false }), sexp, yojson, eq)]
     and type_hole('a) =
       | AbbrNotVar
       | AbbrNotFound

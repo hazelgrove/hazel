@@ -4,7 +4,7 @@ open Util;
    with Hazel's implementation. (As opposed to InvalidOperationErrors
    which indicate something wrong with the user's code.) */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t =
   | InvalidBuiltin(string);
 
