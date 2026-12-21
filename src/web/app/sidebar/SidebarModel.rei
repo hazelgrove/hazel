@@ -1,5 +1,5 @@
 module Settings: {
-  [@deriving (show({ with_path: false }), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type panel =
     | LanguageDocumentation
     | HelpfulAssistant
@@ -42,16 +42,33 @@ module Settings: {
     | ToggleEditorCollapsed(string)
     | ToggleFlat
     | ToggleExpanded(Util.Id.t);
+  /* Which panel is selected, and whether the sidebar is open, in one editor
+     mode. */
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+  type panel_state = {
+    panel,
+    show: bool,
+  };
+  type by_mode = {
+    tutorial: panel_state,
+    scratch: panel_state,
+    documentation: panel_state,
+    exercises: panel_state,
+    config: panel_state,
+  };
+  let init_by_mode: by_mode;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
-    show: bool,
-    panel,
+    by_mode,
     problems: problems_settings,
     debug_show_raw: bool,
     debug_expanded: list(string),
     worker_encodings: list(WorkerServer.encoding),
     settings_folded: list(string),
   };
+  let current: (~mode: EditorMode.t, t) => panel_state;
+  /* Also drops a TaskReference selection outside Tutorial. */
+  let set_current: (~mode: EditorMode.t, panel_state, t) => t;
   let is_debug_expanded: (string, t) => bool;
   let toggle_debug_expanded: (string, t) => t;
   let is_settings_folded: (string, t) => bool;
