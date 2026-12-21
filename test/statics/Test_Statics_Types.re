@@ -486,7 +486,7 @@ let uses_of = (map: Statics.Map.t, var: string): list(Info.exp) => {
   let use = Exp.fresh(Var(var));
   Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
     switch (info) {
-    | InfoExp(info) when Exp.fast_equal(info.user_term, use) => [
+    | InfoExp(info) when Equality.syntactic.exp(info.user_term, use) => [
         info,
         ...acc,
       ]
