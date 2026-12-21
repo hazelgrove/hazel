@@ -6,13 +6,11 @@ open Language;
 open Test_Statics_Prelude;
 
 /* Each info statics gives [code], once. */
-let infos = (code: string): list(Info.t) =>
-  Id.Map.fold(
-    statics(parse_exp(code)),
-    ~init=[],
-    ~f=(~key as id, ~data as info, infos) =>
+let infos_of_term = (term): list(Info.t) =>
+  Id.Map.fold(statics(term), ~init=[], ~f=(~key as id, ~data as info, infos) =>
     Id.equal(id, Info.id_of(info)) ? [info, ...infos] : infos
   );
+let infos = (code: string): list(Info.t) => infos_of_term(parse_exp(code));
 
 let find = (infos: list(Info.t), ~f: Info.t => bool): Info.t =>
   switch (List.filter(infos, ~f)) {
@@ -21,12 +19,14 @@ let find = (infos: list(Info.t), ~f: Info.t => bool): Info.t =>
     failf("expected one matching info, found %d", List.length(found))
   };
 
+/* The `| _ => false` arms below are intentional: each helper selects the
+   infos of one sort, so every other sort simply doesn't match. */
 let exp_where = (infos, f) =>
   find(
     infos,
     ~f=
       fun
-      | InfoExp({user_term, _}) => f(Exp.term_of(user_term))
+      | InfoExp({ user_term, _ }) => f(Exp.term_of(user_term))
       | _ => false,
   );
 let pat_where = (infos, f) =>
@@ -34,7 +34,7 @@ let pat_where = (infos, f) =>
     infos,
     ~f=
       fun
-      | InfoPat({user_term, _}) => f(IdTagged.term_of(user_term))
+      | InfoPat({ user_term, _ }) => f(IdTagged.term_of(user_term))
       | _ => false,
   );
 let typ_where = (infos, f) =>
@@ -42,7 +42,7 @@ let typ_where = (infos, f) =>
     infos,
     ~f=
       fun
-      | InfoTyp({user_term, _}) => f(IdTagged.term_of(user_term))
+      | InfoTyp({ user_term, _ }) => f(IdTagged.term_of(user_term))
       | _ => false,
   );
 let tpat_where = (infos, f) =>
@@ -50,13 +50,22 @@ let tpat_where = (infos, f) =>
     infos,
     ~f=
       fun
-      | InfoTPat({user_term, _}) => f(IdTagged.term_of(user_term))
+      | InfoTPat({ user_term, _ }) => f(IdTagged.term_of(user_term))
       | _ => false,
   );
+
+/* The InfoTyp payload of the one type info [f] matches. */
+let typ_info = (infos, f): Info.typ =>
+  switch (typ_where(infos, f)) {
+  | InfoTyp(t) => t
+  | _ => fail("expected an InfoTyp")
+  };
 
 let id = testable(Fmt.using(Id.to_string, Fmt.string), Id.equal);
 let sort = testable(Fmt.using(Sort.show, Fmt.string), Sort.equal);
 
+/* Term matchers. Each `| _ => false` is intentional: a matcher is true of
+   exactly the one constructor it names. */
 let is_int = (n: int, a: Atom.t) =>
   switch (a) {
   | Int(m) => Bigint.equal(m, Bigint.of_int(n))
@@ -65,6 +74,66 @@ let is_int = (n: int, a: Atom.t) =>
 let is_var = (x, t: Exp.term) =>
   switch (t) {
   | Var(y) => String.equal(x, y)
+  | _ => false
+  };
+let is_atom = (t: Exp.term) =>
+  switch (t) {
+  | Atom(_) => true
+  | _ => false
+  };
+let is_int_atom = (n, t: Exp.term) =>
+  switch (t) {
+  | Atom(a) => is_int(n, a)
+  | _ => false
+  };
+let is_binop = (t: Exp.term) =>
+  switch (t) {
+  | BinOp(_) => true
+  | _ => false
+  };
+let is_unop = (t: Exp.term) =>
+  switch (t) {
+  | UnOp(_) => true
+  | _ => false
+  };
+let is_tyalias = (t: Exp.term) =>
+  switch (t) {
+  | TyAlias(_) => true
+  | _ => false
+  };
+let is_label_term = (l, t: Exp.term) =>
+  switch (t) {
+  | Label(m) => String.equal(l, m)
+  | _ => false
+  };
+let is_pat_var = (x, t: Pat.term) =>
+  switch (t) {
+  | Var(y) => String.equal(x, y)
+  | _ => false
+  };
+let is_pat_any_var = (t: Pat.term) =>
+  switch (t) {
+  | Var(_) => true
+  | _ => false
+  };
+let is_tpat_var = (t: TPat.term) =>
+  switch (t) {
+  | Var(_) => true
+  | _ => false
+  };
+let is_tyvar = (x, t: Typ.term) =>
+  switch (t) {
+  | Var(v) => String.equal(TyVar.written(v), x)
+  | _ => false
+  };
+let is_typ_atom = (t: Typ.term) =>
+  switch (t) {
+  | Atom(_) => true
+  | _ => false
+  };
+let is_typ_sum = (t: Typ.term) =>
+  switch (t) {
+  | Sum(_) => true
   | _ => false
   };
 
@@ -84,49 +153,16 @@ let sort_tests = [
         );
       };
       check_sort("exp", Exp, exp_where(is, is_var("x")));
-      check_sort(
-        "pat",
-        Pat,
-        pat_where(
-          is,
-          fun
-          | Var("x") => true
-          | _ => false,
-        ),
-      );
-      check_sort(
-        "typ",
-        Typ,
-        typ_where(
-          is,
-          fun
-          | Var(v) => String.equal(TyVar.written(v), "T")
-          | _ => false,
-        ),
-      );
-      check_sort(
-        "tpat",
-        TPat,
-        tpat_where(
-          is,
-          fun
-          | Var(_) => true
-          | _ => false,
-        ),
-      );
+      check_sort("pat", Pat, pat_where(is, is_pat_var("x")));
+      check_sort("typ", Typ, typ_where(is, is_tyvar("T")));
+      check_sort("tpat", TPat, tpat_where(is, is_tpat_var));
     },
   ),
   test_case(
     "refine_sort_from_mold keeps non-derivation molds",
     `Quick,
     () => {
-      let info =
-        exp_where(
-          infos("1"),
-          fun
-          | Atom(_) => true
-          | _ => false,
-        );
+      let info = exp_where(infos("1"), is_atom);
       let info_map = Id.Map.singleton(Info.id_of(info), info);
       List.iter([Sort.Exp, Sort.Pat, Sort.Typ, Sort.Any], ~f=s =>
         check(
@@ -142,13 +178,7 @@ let sort_tests = [
     "refine_sort_from_mold defers to a Drv mold without InfoDrv",
     `Quick,
     () => {
-      let info =
-        exp_where(
-          infos("1"),
-          fun
-          | Atom(_) => true
-          | _ => false,
-        );
+      let info = exp_where(infos("1"), is_atom);
       let info_map = Id.Map.singleton(Info.id_of(info), info);
       let mold: Sort.t = Drv(Exp);
       check(
@@ -167,20 +197,97 @@ let sort_tests = [
   ),
 ];
 
+let drv_infos = (code: string): list(Info.t) => {
+  let term =
+    switch (Haz3lcore.Parser.to_zipper(~root=Drv(Exp), code)) {
+    | None => failf("Parser.to_zipper failed for %S", code)
+    | Some(z) => Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Drv(Exp)).term
+    };
+  infos_of_term(term);
+};
+
+/* The outermost derivation info of a small entailment. */
+let drv_info = () =>
+  drv_infos("[] |- A /\\ B")
+  |> List.filter(
+       ~f=
+         fun
+         | Info.InfoDrv(_) => true
+         /* Intentional: we want the derivation infos only. */
+         | _ => false,
+     )
+  |> List.min_elt(~compare=(a, b) =>
+       Int.compare(
+         List.length(Info.ancestors_of(a)),
+         List.length(Info.ancestors_of(b)),
+       )
+     )
+  |> Option.value_exn;
+
+let drv_tests = [
+  test_case(
+    "sort_of and class_of of an InfoDrv follow its Drv sub-sort",
+    `Quick,
+    () => {
+      let info = drv_info();
+      switch (info) {
+      | InfoDrv(d) =>
+        check(sort, "sort", Drv(DrvInfo.sort_of(d)), Info.sort_of(info));
+        check(
+          string,
+          "class",
+          DrvSort.class_of(DrvInfo.sort_of(d)),
+          Info.class_of(info),
+        );
+      | _ => fail("expected an InfoDrv")
+      };
+    },
+  ),
+  test_case(
+    "refine_sort_from_mold refines a Drv mold from InfoDrv",
+    `Quick,
+    () => {
+      let info = drv_info();
+      let info_map = Id.Map.singleton(Info.id_of(info), info);
+      check(
+        sort,
+        "refined",
+        Info.sort_of(info),
+        Info.refine_sort_from_mold(
+          ~info_map,
+          ~id=Info.id_of(info),
+          Sort.Drv(Exp),
+        ),
+      );
+    },
+  ),
+  test_case(
+    "sort_of is Mod for an expanded module item's InfoExp",
+    `Quick,
+    () => {
+      let info =
+        find(
+          infos("module M = { let a = 1 } in M.a"),
+          ~f=
+            fun
+            | InfoExp({ cls: Mod(_), _ }) => true
+            /* Intentional: only module-classed expressions qualify. */
+            | _ => false,
+        );
+      check(sort, "sort", Mod, Info.sort_of(info));
+      check(string, "class", Sort.show(Mod), Info.class_of(info));
+    },
+  ),
+];
+
 let structure_tests = [
   test_case(
     "id_of is the term's representative id",
     `Quick,
     () => {
-      let info =
-        exp_where(
-          infos("1 + 2"),
-          fun
-          | BinOp(_) => true
-          | _ => false,
-        );
+      let info = exp_where(infos("1 + 2"), is_binop);
       switch (info) {
-      | InfoExp({user_term, _}) =>
+      | InfoExp({ user_term, _ }) =>
         check(id, "rep id", Exp.rep_id(user_term), Info.id_of(info))
       | _ => fail("expected an InfoExp")
       };
@@ -191,20 +298,8 @@ let structure_tests = [
     `Quick,
     () => {
       let is = infos("1 + 2");
-      let sum =
-        exp_where(
-          is,
-          fun
-          | BinOp(_) => true
-          | _ => false,
-        );
-      let one =
-        exp_where(
-          is,
-          fun
-          | Atom(a) => is_int(1, a)
-          | _ => false,
-        );
+      let sum = exp_where(is, is_binop);
+      let one = exp_where(is, is_int_atom(1));
       check(
         option(id),
         "parent of 1",
@@ -229,16 +324,7 @@ let structure_tests = [
       | Some(Exp(_)) => ()
       | _ => fail("expected Some(Exp(_))")
       };
-      switch (
-        Info.any_of(
-          pat_where(
-            is,
-            fun
-            | Var(_) => true
-            | _ => false,
-          ),
-        )
-      ) {
+      switch (Info.any_of(pat_where(is, is_pat_any_var))) {
       | Some(Pat(_)) => ()
       | _ => fail("expected Some(Pat(_))")
       };
@@ -256,13 +342,7 @@ let structure_tests = [
         true,
         Option.is_some(Ctx.lookup_var(Info.ctx_of(body), "x")),
       );
-      let def =
-        exp_where(
-          is,
-          fun
-          | Atom(_) => true
-          | _ => false,
-        );
+      let def = exp_where(is, is_atom);
       check(
         bool,
         "x not in scope in its definition",
@@ -290,16 +370,34 @@ let error_tests = [
     },
   ),
   test_case(
+    "A bad token is a syntax error",
+    `Quick,
+    () => {
+      let bad =
+        find(
+          infos("1 + $$"),
+          ~f=
+            fun
+            | InfoExp(_) as info =>
+              List.exists(Info.marks_of(info), ~f=m =>
+                switch (m) {
+                | Mark.BadToken(_) => true
+                /* Intentional: only a BadToken mark qualifies. */
+                | _ => false
+                }
+              )
+            /* Intentional: only expression infos are searched. */
+            | _ => false,
+        );
+      check(bool, "is_error", true, Info.is_error(bad));
+      check(bool, "is_syntax_error", true, Info.is_syntax_error(bad));
+    },
+  ),
+  test_case(
     "A well-typed term has no marks",
     `Quick,
     () => {
-      let info =
-        exp_where(
-          infos("1 + 2"),
-          fun
-          | BinOp(_) => true
-          | _ => false,
-        );
+      let info = exp_where(infos("1 + 2"), is_binop);
       check(bool, "is_error", false, Info.is_error(info));
       check(int, "marks", 0, List.length(Info.marks_of(info)));
     },
@@ -309,21 +407,9 @@ let error_tests = [
     `Quick,
     () => {
       let is = infos("let x = 1 in 2");
-      let x =
-        pat_where(
-          is,
-          fun
-          | Var("x") => true
-          | _ => false,
-        );
+      let x = pat_where(is, is_pat_var("x"));
       check(bool, "is_warning", true, Info.is_warning(x));
-      let body =
-        exp_where(
-          is,
-          fun
-          | Atom(a) => is_int(2, a)
-          | _ => false,
-        );
+      let body = exp_where(is, is_int_atom(2));
       check(bool, "body has no warning", false, Info.is_warning(body));
     },
   ),
@@ -345,31 +431,13 @@ let typable_tests = [
         bool,
         "pat",
         true,
-        Info.is_typable_term(
-          Some(
-            pat_where(
-              is,
-              fun
-              | Var("x") => true
-              | _ => false,
-            ),
-          ),
-        ),
+        Info.is_typable_term(Some(pat_where(is, is_pat_var("x")))),
       );
       check(
         bool,
         "typ",
         false,
-        Info.is_typable_term(
-          Some(
-            typ_where(
-              is,
-              fun
-              | Atom(_) => true
-              | _ => false,
-            ),
-          ),
-        ),
+        Info.is_typable_term(Some(typ_where(is, is_typ_atom))),
       );
       check(bool, "no info", false, Info.is_typable_term(None));
     },
@@ -383,16 +451,7 @@ let typable_tests = [
         bool,
         "alias",
         false,
-        Info.is_typable_term(
-          Some(
-            exp_where(
-              is,
-              fun
-              | TyAlias(_) => true
-              | _ => false,
-            ),
-          ),
-        ),
+        Info.is_typable_term(Some(exp_where(is, is_tyalias))),
       );
       check(
         bool,
@@ -410,40 +469,160 @@ let label_tests = [
     `Quick,
     () => {
       let is = infos("(a=1, b=2)");
-      let a =
-        exp_where(
+      check(
+        bool,
+        "label a",
+        true,
+        Info.is_label(exp_where(is, is_label_term("a"))),
+      );
+      check(
+        bool,
+        "value 1",
+        false,
+        Info.is_label(exp_where(is, is_int_atom(1))),
+      );
+    },
+  ),
+  test_case(
+    "is_label holds of label-sorted expressions and patterns",
+    `Quick,
+    () => {
+      let labeled = (info: Info.t, label_sort) =>
+        switch (info) {
+        | InfoExp(e) =>
+          Info.InfoExp({
+            ...e,
+            label_sort,
+          })
+        | InfoPat(p) =>
+          Info.InfoPat({
+            ...p,
+            label_sort,
+          })
+        | _ => fail("expected an InfoExp or InfoPat")
+        };
+      let is = infos("let x = 1 in x");
+      let body = exp_where(is, is_var("x"));
+      let binder = pat_where(is, is_pat_var("x"));
+      check(
+        bool,
+        "exp, not label sort",
+        false,
+        Info.is_label(labeled(body, false)),
+      );
+      check(
+        bool,
+        "exp, label sort",
+        true,
+        Info.is_label(labeled(body, true)),
+      );
+      check(
+        bool,
+        "pat, not label sort",
+        false,
+        Info.is_label(labeled(binder, false)),
+      );
+      check(
+        bool,
+        "pat, label sort",
+        true,
+        Info.is_label(labeled(binder, true)),
+      );
+    },
+  ),
+  test_case(
+    "is_label holds of a label pattern",
+    `Quick,
+    () => {
+      let is = infos("let (a=x, b=y) = (a=1, b=2) in x");
+      let label_pat =
+        pat_where(
           is,
           fun
           | Label("a") => true
+          /* Intentional: matches only the `a` label pattern. */
           | _ => false,
         );
-      check(bool, "label a", true, Info.is_label(a));
-      let one =
-        exp_where(
-          is,
-          fun
-          | Atom(a) => is_int(1, a)
-          | _ => false,
+      check(bool, "label a", true, Info.is_label(label_pat));
+      check(
+        bool,
+        "var x",
+        false,
+        Info.is_label(pat_where(is, is_pat_var("x"))),
+      );
+    },
+  ),
+  test_case(
+    "is_label holds of an empty type label",
+    `Quick,
+    () => {
+      /* The `_=` label's info is keyed by the label's own id, which is not its
+         info's representative id, so search the raw map rather than [infos]. */
+      let empty_label =
+        find(
+          Id.Map.data(statics(parse_exp("let x : (_=Int) = (_=1) in x"))),
+          ~f=
+            fun
+            | InfoTyp({
+                message: Some(Message.TypOk(Message.EmptyLabel)),
+                _,
+              }) =>
+              true
+            /* Intentional: only the EmptyLabel message qualifies. */
+            | _ => false,
         );
-      check(bool, "value 1", false, Info.is_label(one));
+      check(bool, "empty label", true, Info.is_label(empty_label));
     },
   ),
   test_case(
     "pre_labeled_info is the identity without label inference",
     `Quick,
     () => {
-      let info =
-        exp_where(
-          infos("1 + 2"),
-          fun
-          | BinOp(_) => true
-          | _ => false,
-        );
+      let info = exp_where(infos("1 + 2"), is_binop);
       check(
         id,
         "same info",
         Info.id_of(info),
         Info.id_of(Info.pre_labeled_info(info)),
+      );
+    },
+  ),
+  test_case(
+    "pre_labeled_info unwraps a singleton label inference",
+    `Quick,
+    () => {
+      /* Analyzing `1` against `(a=Int)` lifts it to a one-labeled Tuple. The
+         info map keeps only the inner info under the shared ids, so call
+         statics directly to get the lifted info. */
+      let (ascribed, def) =
+        switch (Exp.term_of(parse_exp("let x : (a=Int) = 1 in x"))) {
+        | Let({ term: Asc(_, ty), _ }, def, _) => (ty, def)
+        | _ => fail("expected a let with an ascribed pattern")
+        };
+      let (lifted, _, _) =
+        Statics.uexp_to_info_map(
+          ~ctx=Builtins.ctx_init(Some(Int)),
+          ~ana=ascribed,
+          ~ancestors=[],
+          def,
+          Statics.Map.empty,
+        );
+      switch (Exp.term_of(lifted.user_term)) {
+      | Tuple(_) => ()
+      | _ => fail("expected the lifted info to be a Tuple")
+      };
+      let lifted = Info.InfoExp(lifted);
+      let inner = Info.pre_labeled_info(lifted);
+      check(
+        bool,
+        "unwrapped to the plain Atom 1 info",
+        true,
+        switch (inner) {
+        | InfoExp({ user_term, label_inference: None, _ }) =>
+          is_int_atom(1, Exp.term_of(user_term))
+        /* Intentional: anything but the plain `1` info is a failure. */
+        | _ => false
+        },
       );
     },
   ),
@@ -455,13 +634,7 @@ let binding_tests = [
     `Quick,
     () => {
       let is = infos("let x = 1 in x");
-      let binder =
-        pat_where(
-          is,
-          fun
-          | Var("x") => true
-          | _ => false,
-        );
+      let binder = pat_where(is, is_pat_var("x"));
       check(
         option(id),
         "x",
@@ -499,14 +672,68 @@ let binding_tests = [
         option(id),
         "T",
         Some(Info.id_of(tpat_where(is, _ => true))),
+        Info.get_binding_site(typ_where(is, is_tyvar("T"))),
+      );
+    },
+  ),
+  test_case(
+    "get_binding_site: a sum constructor points at its definition",
+    `Quick,
+    () => {
+      let is = infos("type T = A + B in A");
+      let def = typ_where(is, is_tyvar("A"));
+      check(
+        option(id),
+        "exp",
+        Some(Info.id_of(def)),
         Info.get_binding_site(
-          typ_where(
+          exp_where(
             is,
             fun
-            | Var(v) => String.equal(TyVar.written(v), "T")
+            | Constructor("A", _) => true
+            /* Intentional: matches only the `A` constructor use. */
             | _ => false,
           ),
         ),
+      );
+      let is = infos("type T = A + B in let A = A in 1");
+      let def = typ_where(is, is_tyvar("A"));
+      check(
+        option(id),
+        "pat",
+        Some(Info.id_of(def)),
+        Info.get_binding_site(
+          pat_where(
+            is,
+            fun
+            | Constructor("A", _) => true
+            /* Intentional: matches only the `A` constructor pattern. */
+            | _ => false,
+          ),
+        ),
+      );
+    },
+  ),
+  test_case(
+    "get_binding_site: a capitalized module name falls back to its var binding",
+    `Quick,
+    () => {
+      let is = infos("module M = { let a = 1 } in M.a");
+      let use =
+        find(
+          is,
+          ~f=
+            fun
+            | InfoExp({ user_term: { term: Constructor("M", _), _ }, _ }) =>
+              true
+            /* Intentional: matches only the `M` use. */
+            | _ => false,
+        );
+      check(
+        bool,
+        "has a binding site",
+        true,
+        Option.is_some(Info.get_binding_site(use)),
       );
     },
   ),
@@ -515,14 +742,7 @@ let binding_tests = [
       option(id),
       "literal",
       None,
-      Info.get_binding_site(
-        exp_where(
-          infos("1"),
-          fun
-          | Atom(_) => true
-          | _ => false,
-        ),
-      ),
+      Info.get_binding_site(exp_where(infos("1"), is_atom)),
     )
   ),
 ];
@@ -533,51 +753,25 @@ let typ_expectation_tests = [
     `Quick,
     () => {
       let is = infos("type T = A + B in 1");
-      let typ_info = (f: Typ.term => bool): Info.typ =>
-        switch (typ_where(is, f)) {
-        | InfoTyp(t) => t
-        | _ => fail("expected an InfoTyp")
-        };
+      let in_sum = typ_info(is);
       check(
         bool,
         "a variant",
         true,
-        Info.typ_is_constructor_expected(
-          typ_info(
-            fun
-            | Var(v) => String.equal(TyVar.written(v), "A")
-            | _ => false,
-          ),
-        ),
+        Info.typ_is_constructor_expected(in_sum(is_tyvar("A"))),
       );
       check(
         bool,
         "the sum",
         false,
-        Info.typ_is_constructor_expected(
-          typ_info(
-            fun
-            | Sum(_) => true
-            | _ => false,
-          ),
-        ),
+        Info.typ_is_constructor_expected(in_sum(is_typ_sum)),
       );
       check(
         bool,
         "an ascription type",
         false,
         Info.typ_is_constructor_expected(
-          switch (
-            typ_where(
-              infos("let x : Int = 1 in x"),
-              fun
-              | Atom(_) => true
-              | _ => false,
-            )
-          ) {
-          | InfoTyp(t) => t
-          | _ => fail("expected an InfoTyp")
-          },
+          typ_info(infos("let x : Int = 1 in x"), is_typ_atom),
         ),
       );
     },
@@ -588,14 +782,7 @@ let typ_expectation_tests = [
       "literal",
       true,
       Option.is_none(
-        Info.projector_kind_of(
-          exp_where(
-            infos("1"),
-            fun
-            | Atom(_) => true
-            | _ => false,
-          ),
-        ),
+        Info.projector_kind_of(exp_where(infos("1"), is_atom)),
       ),
     )
   ),
@@ -606,13 +793,7 @@ let cls_label_tests = [
     "cls_label names float negation by its elaborated op",
     `Quick,
     () => {
-      let neg = code =>
-        exp_where(
-          infos(code),
-          fun
-          | UnOp(_) => true
-          | _ => false,
-        );
+      let neg = code => exp_where(infos(code), is_unop);
       check(
         string,
         "float",
@@ -631,13 +812,7 @@ let cls_label_tests = [
     "cls_label of other forms is the cls name",
     `Quick,
     () => {
-      let info =
-        exp_where(
-          infos("1 + 2"),
-          fun
-          | BinOp(_) => true
-          | _ => false,
-        );
+      let info = exp_where(infos("1 + 2"), is_binop);
       check(
         string,
         "binop",
@@ -651,6 +826,7 @@ let cls_label_tests = [
 let tests = (
   "Statics.Info",
   sort_tests
+  @ drv_tests
   @ structure_tests
   @ error_tests
   @ typable_tests
