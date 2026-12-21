@@ -119,6 +119,30 @@ let key_bits = e =>
     e,
   );
 
+let has_zero = e => FloatLitBits.has_signed_zero(key_bits(e));
+
+let has_signed_zero_predicate =
+  test_case(
+    "has_signed_zero: false on zero-free keys, true on 0.0 and -0.0",
+    `Quick,
+    () => {
+      module E = IdTagged.FreshGrammar.Exp;
+      check(bool, "int", false, has_zero(E.int(3)));
+      check(bool, "nonzero float", false, has_zero(E.float(1.5)));
+      check(bool, "negative float", false, has_zero(E.float(-2.5)));
+      check(bool, "nan", false, has_zero(E.float(Float.nan)));
+      check(bool, "empty key", false, has_zero(E.empty_hole()));
+      check(bool, "0.0", true, has_zero(E.float(0.0)));
+      check(bool, "-0.0", true, has_zero(E.float(-0.0)));
+      check(
+        bool,
+        "nested -0.0",
+        true,
+        has_zero(E.tuple([E.int(1), E.float(-0.0)])),
+      );
+    },
+  );
+
 /* `closure(env_n, body)`, where env_0 is empty and env_(i+1) extends env_i
    with a closure over env_i whose body is the literal `lit(i)`. */
 let closure_chain = (~n, ~body: float, ~lit: int => float): Exp.t => {
@@ -291,6 +315,47 @@ let reuse_index_distinguished =
     },
   );
 
+/* The same [A,B,A] / [A,B,B] keys through `Statics.mk` itself: the keys are
+   compare-equal (same ids throughout, and 0.0 = -0.0), so only the cache's
+   environment comparison stops the second call reusing the first's result. */
+let reuse_index_through_mk =
+  test_case(
+    "Statics.mk recomputes for [A,B,B] after [A,B,A]",
+    `Quick,
+    () => {
+      module E = IdTagged.FreshGrammar.Exp;
+      let id = Id.mk();
+      let float_tag = IdTagged.IdTag.fresh();
+      let node = x =>
+        Environment.extend(
+          ~id,
+          Environment.empty,
+          ("v", E.float(~ann=float_tag, x)),
+        );
+      let a = node(0.0);
+      let b = node(-0.0);
+      let tuple_tag = IdTagged.IdTag.fresh();
+      let first = E.closure(a, E.empty_hole());
+      let second = E.closure(b, E.empty_hole());
+      let c3_tag = IdTagged.IdTag.fresh();
+      let body = E.empty_hole();
+      let key = third =>
+        E.tuple(
+          ~ann=tuple_tag,
+          [first, second, E.closure(~ann=c3_tag, third, body)],
+        );
+      let run = e => {
+        let (_, elab) = Statics.mk(CoreSettings.on, ctx_init(), e);
+        key_bits(elab).envs;
+      };
+      let aba = key(a);
+      let abb = key(b);
+      check(int, "same polymorphic key", 0, Poly.compare(aba, abb));
+      check(list(int), "[A,B,A] reuses walk 0", [0, (-1), (-1)], run(aba));
+      check(list(int), "[A,B,B] reuses walk 1", [1, (-1), (-1)], run(abb));
+    },
+  );
+
 let tests = (
   "Statics.MemoKey",
   [
@@ -298,8 +363,10 @@ let tests = (
     closure_chain_linear(2000),
     closure_chain_signed_zero,
     same_id_copy_walked,
+    has_signed_zero_predicate,
     sharing_recorded,
     reuse_index_distinguished,
+    reuse_index_through_mk,
     ana_signed_zero(~from=0.0, ~to_=-0.0),
     ana_signed_zero(~from=-0.0, ~to_=0.0),
     ctx_signed_zero(~from=0.0, ~to_=-0.0),
