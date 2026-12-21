@@ -323,29 +323,26 @@ let reuse_index_through_mk =
     "Statics.mk recomputes for [A,B,B] after [A,B,A]",
     `Quick,
     () => {
+      module E = IdTagged.FreshGrammar.Exp;
       let id = Id.mk();
+      let float_tag = IdTagged.IdTag.fresh();
       let node = x =>
         Environment.extend(
           ~id,
           Environment.empty,
-          ("v", IdTagged.FreshGrammar.Exp.float(x)),
+          ("v", E.float(~ann=float_tag, x)),
         );
       let a = node(0.0);
       let b = node(-0.0);
       let tuple_tag = IdTagged.IdTag.fresh();
-      let c1_tag = IdTagged.IdTag.fresh();
-      let c2_tag = IdTagged.IdTag.fresh();
+      let first = E.closure(a, E.empty_hole());
+      let second = E.closure(b, E.empty_hole());
       let c3_tag = IdTagged.IdTag.fresh();
+      let body = E.empty_hole();
       let key = third =>
-        IdTagged.FreshGrammar.Exp.(
-          tuple(
-            ~ann=tuple_tag,
-            [
-              closure(~ann=c1_tag, a, empty_hole()),
-              closure(~ann=c2_tag, b, empty_hole()),
-              closure(~ann=c3_tag, third, empty_hole()),
-            ],
-          )
+        E.tuple(
+          ~ann=tuple_tag,
+          [first, second, E.closure(~ann=c3_tag, third, body)],
         );
       let run = e => {
         let (_, elab) = Statics.mk(CoreSettings.on, ctx_init(), e);
@@ -353,6 +350,7 @@ let reuse_index_through_mk =
       };
       let aba = key(a);
       let abb = key(b);
+      check(int, "same polymorphic key", 0, Poly.compare(aba, abb));
       check(list(int), "[A,B,A] reuses walk 0", [0, (-1), (-1)], run(aba));
       check(list(int), "[A,B,B] reuses walk 1", [1, (-1), (-1)], run(abb));
     },
