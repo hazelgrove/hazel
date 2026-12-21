@@ -253,6 +253,44 @@ let sharing_recorded =
     },
   );
 
+/* Closures over [A,B,A] and [A,B,B]: three closures in a tuple, over the env
+   nodes A, B and then a reuse of A (first key) or of B (second). A and B
+   share one id and hold opposite signed zeros, and both keys walk exactly
+   A and B, so only the index each reuse records tells the keys apart; a
+   reuse recorded as index 0 for both would let them alias. */
+let reuse_index_distinguished =
+  test_case(
+    "closures over [A,B,A] vs [A,B,B] record distinct reuse indices",
+    `Quick,
+    () => {
+      let id = Id.mk();
+      let node = x =>
+        Environment.extend(
+          ~id,
+          Environment.empty,
+          ("v", IdTagged.FreshGrammar.Exp.float(x)),
+        );
+      let a = node(0.0);
+      let b = node(-0.0);
+      let key = third =>
+        key_bits(
+          IdTagged.FreshGrammar.Exp.(
+            tuple([
+              closure(a, empty_hole()),
+              closure(b, empty_hole()),
+              closure(third, empty_hole()),
+            ])
+          ),
+        );
+      let aba = key(a);
+      let abb = key(b);
+      check(list(bits_testable), "same float bits", aba.bits, abb.bits);
+      check(int, "A, B walked once each", 2, List.length(aba.bits));
+      check(list(int), "[A,B,A] reuses walk 0", [0, (-1), (-1)], aba.envs);
+      check(list(int), "[A,B,B] reuses walk 1", [1, (-1), (-1)], abb.envs);
+    },
+  );
+
 let tests = (
   "Statics.MemoKey",
   [
@@ -261,6 +299,7 @@ let tests = (
     closure_chain_signed_zero,
     same_id_copy_walked,
     sharing_recorded,
+    reuse_index_distinguished,
     ana_signed_zero(~from=0.0, ~to_=-0.0),
     ana_signed_zero(~from=-0.0, ~to_=0.0),
     ctx_signed_zero(~from=0.0, ~to_=-0.0),

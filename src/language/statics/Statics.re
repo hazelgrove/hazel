@@ -4778,8 +4778,11 @@ and mpat_to_info_map =
    also carries `FloatLitBits.of_key`, the bits of every float literal in
    `ana`, `ctx` and `e`: else an id-preserving edit 0.0 -> -0.0 (in the
    program, or in a proof type or context binding) would hit the cache and
-   return the old elaboration. It walks each shared closure environment
-   once, so its cost is linear in the key's size as a DAG. */
+   return the old elaboration. It walks each physically shared closure
+   environment node once, which avoids the exponential re-traversal of shared
+   suffixes that walking every closure's environment in full would cost. It
+   makes no strict linear-time claim: it still does map lookups and scans of
+   the previously walked nodes that share an env id. */
 let mk =
   Core.Memo.general(
     ~hashable=Core.Hashtbl.Hashable.poly,
