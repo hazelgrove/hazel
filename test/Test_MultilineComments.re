@@ -361,6 +361,33 @@ let tests = (
       let z = at("#1 +\n2#", 1, 1) |> perform(_, [ToggleLineComment]);
       check(string, "uncommented", "1 +\n2", printed(z));
     }),
+    run("toggle a selected interior comment row", () => {
+      List.iter(
+        ["", " + 3"],
+        ~f=tail => {
+          let z = at("#a\nb\nc#" ++ tail, 1, 0);
+          let z =
+            Select.to_point(
+              ~measured=measure(z),
+              ~goal=
+                Point.{
+                  row: 1,
+                  col: 1,
+                },
+              z,
+            )
+            |> Option.value_exn;
+          let z = perform(z, [ToggleLineComment]);
+          check(
+            string,
+            "interior row only",
+            "#a#\nb\n#c#" ++ tail,
+            printed(z),
+          );
+          check(string, "selected row", "b", Insert.selected_text(z));
+        },
+      )
+    }),
     run(
       "toggle just before a multiline comment unwraps the entire comment", () => {
       let z = at("#1 +\n2# + 3", 0, 0) |> perform(_, [ToggleLineComment]);

@@ -214,6 +214,40 @@ let reselect_lines = (z: t, num_newlines: int): t => {
   );
 };
 
+/* Keep the surrounding rows commented when both ends are inside a comment. */
+let uncomment_interior_rows = (z: t, ~root): option(t) =>
+  switch (z.selection.content, Zipper.char_selection_offsets(z)) {
+  | (
+      [Piece.Secondary({content: Language.Secondary.Comment(token), _})],
+      (Some(left), Some(right)),
+    ) =>
+    let (before, rest) = Token.split_nth(token, left + 1);
+    let (selected, after) = Token.split_nth(rest, right - left);
+    switch (
+      String.rsplit2(before, ~on='\n'),
+      String.lsplit2(after, ~on='\n'),
+    ) {
+    | (Some((head, start)), Some((finish, tail))) =>
+      let rows = start ++ selected ++ finish;
+      let replacement = head ++ "#\n" ++ rows ++ "\n#" ++ tail;
+      let z =
+        replace_selected_content(z, replacement, ~root) |> Reassociate.go;
+      /* Move back over the retained comment before selecting the code rows. */
+      let z =
+        String.split(tail, ~on='\n')
+        |> List.fold_left(~init=z, ~f=(z, _) =>
+             Move.to_linebreak_raw(Left, z)
+             |> Option.bind(~f=Move.by_char(Left))
+             |> Option.value(~default=z)
+           );
+      Some(
+        reselect_lines(z, List.length(String.split(rows, ~on='\n')) - 1),
+      );
+    | _ => None
+    };
+  | _ => None
+  };
+
 /* Toggle comment for multiple lines spanned by the current selection.
  * Extends selection to cover full lines, then processes each line
  * individually from top to bottom. Result remains selected. */
@@ -282,5 +316,11 @@ let toggle_multi = (z: t, ~root): option(t) => {
  * No selection → toggle current line.
  * With selection → toggle all lines the selection spans. */
 let go = (z: t, ~root): option(t) =>
-  z.selection.content != []
-    ? toggle_multi(z, ~root) : toggle_single(z, ~root);
+  if (z.selection.content == []) {
+    toggle_single(z, ~root);
+  } else {
+    switch (uncomment_interior_rows(z, ~root)) {
+    | Some(_) as result => result
+    | None => toggle_multi(z, ~root)
+    };
+  };
