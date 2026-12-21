@@ -27,62 +27,7 @@ let gc = (): unit =>
     Js_of_ocaml.Js.Unsafe.global##gc;
   };
 
-let settings = CoreSettings.on;
-
-/* --- Programs --- */
-
-/* let x0 = 0 in let x1 = x0 + 1 in ... in x{n-1} + 0. The trailing 0 is
-   what the edit scenario changes. */
-let let_chain = (n: int): string => {
-  let buf = Stdlib.Buffer.create(n * 24);
-  for (i in 0 to n - 1) {
-    Stdlib.Buffer.add_string(
-      buf,
-      i == 0
-        ? "let x0 = 0 in\n"
-        : Printf.sprintf("let x%d = x%d + 1 in\n", i, i - 1),
-    );
-  };
-  Stdlib.Buffer.add_string(buf, Printf.sprintf("x%d + 0", n - 1));
-  Stdlib.Buffer.contents(buf);
-};
-
-/* A zipper with the caret after the whole program, as if just typed. */
-let zipper_of = (text: string): Zipper.t =>
-  switch (FastParse.of_text(~root=Exp, text)) {
-  | Some(seg) =>
-    Zipper.unzip(~direction=Right, seg)
-    |> Zipper.remold_regrout(Left, ~root=Exp)
-  | None => failwith("hazel_bench: cannot parse a generated program")
-  };
-
-/* The same program with every id fresh. Every memo table along the
-   pipeline is keyed on syntax that includes ids, so this is a program
-   none of them has seen, without clearing anything. */
-let fresh_copy = (z: Zipper.t): Zipper.t =>
-  ZipperBase.MapPiece.go(p => [Segment.IDs.replace_piece(p)], z);
-
-/* --- The pipeline --- */
-
-let statics = (z: Zipper.t): CachedStatics.t =>
-  CachedStatics.init(
-    ~settings,
-    ~is_dynamic_term=true,
-    ~stitch=Fun.id,
-    ~root=Exp,
-    z,
-  );
-
-let syntax = (z: Zipper.t, st: CachedStatics.t): CachedSyntax.t =>
-  CachedSyntax.mk(
-    ~info_map=st.info_map,
-    ~dyn_map=Id.Map.empty,
-    ~elaborated=Some(st.elaborated),
-    z,
-  );
-
-let prime = (z: Zipper.t): unit => ignore(syntax(z, statics(z)));
-
+open EditorWork;
 /* One timed pass: (statics ms, syntax ms). */
 let timed_pass = (z: Zipper.t): (float, float) => {
   gc();
@@ -93,33 +38,6 @@ let timed_pass = (z: Zipper.t): (float, float) => {
   let t2 = now();
   (t1 -. t0, t2 -. t1);
 };
-
-let perform = (z: Zipper.t, actions: list(Action.t)): Zipper.t =>
-  List.fold_left(
-    (z, a) =>
-      switch (
-        Perform.go(
-          ~settings,
-          ~statics=CachedStatics.empty,
-          ~syntax=CachedSyntax.init(z),
-          ~root=Exp,
-          a,
-          {
-            zipper: z,
-            col_target: None,
-          },
-        )
-      ) {
-      | Ok(z) => z
-      | Error(_) => failwith("hazel_bench: an editor action failed")
-      },
-    z,
-    actions,
-  );
-
-let move: list(Action.t) = [Move(Local(Left, ByChar))];
-/* the trailing `+ 0` becomes `+ 1` */
-let edit: list(Action.t) = [Destruct(Local(Left, ByChar)), Insert("1")];
 
 /* --- Statistics --- */
 
@@ -169,6 +87,60 @@ let program_benches = (label: string, z: Zipper.t): list(bench) => [
     },
   ),
 ];
+
+let rich =
+  "module Numbers = {let answer = 42} in\n"
+  ++ "let identity = typfun A -> fun x : A -> x in\n"
+  ++ "type Choice = +Empty +Full(Int) in\n"
+  ++ "let get = fun c : Choice -> case c | Empty => 0 | Full(n) => identity@<Int>(n) end in\n"
+  ++ String.concat(
+       "",
+       List.init(12, i =>
+         Printf.sprintf("let value%d = get(Full(Numbers.answer)) in\n", i)
+       ),
+     );
+
+let rich_benches = () => {
+  let complete = zipper_of(rich ++ "value11");
+  let partial = zipper_of(rich ++ "Numbers.an");
+  [
+    pipeline_bench("rich/cold", () => fresh_copy(complete)),
+    {
+      name: "rich/tydi",
+      run: () => {
+        let z = fresh_copy(partial);
+        let st = statics(z);
+        gc();
+        let start = now();
+        let ci = Indicated.ci_for_completion(z, st.info_map);
+        let result = TyDi.set_buffer(~ci, z);
+        let elapsed = now() -. start;
+        if (Option.is_none(result)) {
+          failwith("missing module completion");
+        };
+        [("completion", elapsed)];
+      },
+    },
+  ];
+};
+
+let paste_bench = (label, left, right, n) => {
+  let text =
+    left ++ String.concat(", ", List.init(n, string_of_int)) ++ right;
+  {
+    name: "paste/" ++ label ++ string_of_int(n),
+    run: () => {
+      let z = Zipper.init();
+      gc();
+      let start = now();
+      let pasted = perform(z, [Paste(text)]);
+      let mid = now();
+      ignore(MakeTerm.from_zip_for_sem(pasted, ~root=Exp));
+      let finish = now();
+      [("paste", mid -. start), ("makeTerm", finish -. mid)];
+    },
+  };
+};
 
 let read_file = (path: string): string => {
   let ic = open_in_bin(path);
@@ -264,6 +236,15 @@ let () = {
         ),
       [("let100", 100), ("let500", 500)],
     )
+    @ guard("rich", rich_benches, ~default=[])
+    @ List.concat_map(
+        n =>
+          [
+            paste_bench("list", "[", "]", n),
+            paste_bench("tuple", "(", ")", n),
+          ],
+        [64, 256],
+      )
     @ (
       switch (eval_bench) {
       | Some(path) =>
