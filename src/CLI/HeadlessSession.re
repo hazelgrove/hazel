@@ -12,12 +12,6 @@ let string_field = (name, json) =>
   | _ => None
   };
 
-let int_field = (name, json) =>
-  switch (field(name, json)) {
-  | Some(`Int(value)) => Some(value)
-  | _ => None
-  };
-
 /* Flush after every row: an interactive client (commands on stdin) reads
  * each reply before sending the next command, so a buffered stdout would
  * deadlock the pair. */
@@ -56,7 +50,7 @@ let open_let_holes = zipper => {
             ~init=[],
             ~f=(~key as id, ~data as node: HighLevelNodeMap.node, acc) =>
             switch (node.info) {
-            | Statics.Info.InfoExp({user_term, _}) =>
+            | Statics.Info.InfoExp({ user_term, _ }) =>
               switch (Exp.term_of(user_term)) {
               | Let(_, def, _) =>
                 switch (Exp.term_of(def)) {

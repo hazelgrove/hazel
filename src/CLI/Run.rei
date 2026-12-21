@@ -1,3 +1,4 @@
+let elaborate: Language.Exp.t => Language.Exp.t;
 let evaluate: Language.Exp.t => Language.Exp.t;
 let elab_and_eval_info:
   Language.Exp.t => (Language.Exp.t, Language.EvalInfo.t);
