@@ -26,12 +26,28 @@ type ok_common =
   | Syn(Typ.t)
   | Ana(ok_ana);
 
+/* What implicit type application found for one binder of a call's callee
+   (see Instantiation). */
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
+type type_argument =
+  | Solved(Typ.t)
+  /* Nothing in the call says what it is: it is `?`. */
+  | Undetermined
+  /* The call uses it at types that do not meet: it is `?`. */
+  | Conflict(list(Typ.t));
+
 /* Non-error inspector payload for expressions / patterns: syn_ty against ana.
    Default is synthesis-only (no Ana payload). */
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type exp =
   | Default
   | AnaDeferralConsistent(Typ.t)
+  /* The callee of a call that writes no type arguments: its `poly` type,
+     and what was found for each binder, by name. */
+  | Instance({
+      poly: Typ.t,
+      args: list((string, type_argument)),
+    })
   | Common(ok_common);
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]

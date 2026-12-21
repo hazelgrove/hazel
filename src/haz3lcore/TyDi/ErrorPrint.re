@@ -220,6 +220,15 @@ let exp_mark_to_string =
       expected == 1 ? "" : "s",
       actual,
     )
+  | InstantiationConflict(conflicts) =>
+    List.map(conflicts, ~f=((name, tys)) =>
+      prn(
+        "This call uses type variable %s at inconsistent types: %s",
+        name,
+        String.concat(~sep=", ", List.map(tys, ~f=Print.typ)),
+      )
+    )
+    |> String.concat(~sep="; ")
   | TypFreeTypeVariable(_)
   | TypKindMismatch(_)
   | TypParamApplyNonArrowKind(_)

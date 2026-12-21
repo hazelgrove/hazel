@@ -137,6 +137,13 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
         TypFunApplyArityMismatch({expected: e2, actual: a2}),
       ) =>
       e1 == e2 && a1 == a2
+    | (InstantiationConflict(cs1), InstantiationConflict(cs2)) =>
+      List.equal(
+        ((x1, tys1), (x2, tys2)) =>
+          String.equal(x1, x2) && List.equal(Typ.fast_equal, tys1, tys2),
+        cs1,
+        cs2,
+      )
     | (
         TypParamApplyArityMismatch({expected: e1, actual: a1, _}),
         TypParamApplyArityMismatch({expected: e2, actual: a2, _}),

@@ -371,6 +371,7 @@ let core_mark_err_view =
     | TypParamApplyNonArrowKind(_)
     | TypParamApplyArityMismatch(_)
     | TypFunApplyArityMismatch(_)
+    | InstantiationConflict(_)
     | TypDuplicateConstructor(_)
     | TypDuplicateLabels(_, _)
     | TypWantTypeFoundAp
@@ -960,6 +961,24 @@ let exp_mark_err_view =
       text(" type argument" ++ (expected == 1 ? "" : "s") ++ ", got "),
       code(string_of_int(actual)),
     ])
+  | InstantiationConflict(conflicts) =>
+    div_err(
+      ListUtil.join(
+        [text(";")],
+        List.map(conflicts, ~f=((name, tys)) =>
+          [
+            text("This call uses type variable"),
+            code(name),
+            text("at inconsistent types:"),
+            ...ListUtil.join(
+                 text(","),
+                 List.map(tys, ~f=view_type(~together=tys)),
+               ),
+          ]
+        ),
+      )
+      |> List.concat,
+    )
   | Redundant
   | ExpectedConstructor =>
     div_err([text("(internal) pattern-only mark on expression")])
@@ -1029,6 +1048,32 @@ let exp_view =
         text("Expecting type"),
         view_type(~globals, ~ctx=info.ctx, ana),
       ])
+    | Exp(Instance({poly, args})) =>
+      let view_type = view_type(~globals, ~ctx=info.ctx);
+      div_ok(
+        colon_prefix(show_type_colon)
+        @ [view_type(poly), text("with")]
+        @ (
+          List.map(args, ~f=((name, arg)) =>
+            switch (arg) {
+            | Message.Solved(ty) => [
+                code(name ++ " = "),
+                view_type(~show_implicit=true, ty),
+              ]
+            | Undetermined => [
+                code(name ++ " = ?"),
+                text("(not determined by this call)"),
+              ]
+            | Conflict(_) => [
+                code(name ++ " = ?"),
+                text("(used at inconsistent types)"),
+              ]
+            }
+          )
+          |> ListUtil.join([text(",")])
+          |> List.concat
+        ),
+      );
     | Exp(Common(ok)) =>
       div_ok_or_neutral(
         ok,

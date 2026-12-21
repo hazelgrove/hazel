@@ -111,6 +111,11 @@ type t =
       expected: int,
       actual: int,
     })
+  /* A call that writes no type arguments uses some of its callee's type
+     variables at types that do not meet: each one's name, and the types.
+     The mark sits on the callee; the arguments are not blamed, and those
+     variables stand for `?`. */
+  | InstantiationConflict(list((string, list(Typ.t))))
   | TypDuplicateConstructor(Constructor.t)
   | TypDuplicateLabels(list(LabeledTuple.label), Typ.t)
   | TypWantTypeFoundAp
