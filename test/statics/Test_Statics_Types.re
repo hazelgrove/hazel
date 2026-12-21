@@ -482,19 +482,26 @@ let mismatch = (ana, syn) =>
   );
 
 /* The Info of every use of the variable [var] in [map]. */
-let uses_of = (map: Statics.Map.t, var: string): list(Info.exp) =>
+let uses_of = (map: Statics.Map.t, var: string): list(Info.exp) => {
+  let use = Exp.fresh(Var(var));
   Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
     switch (info) {
-    | InfoExp(info) =>
-      switch (info.user_term.term) {
-      | Var(name) when String.equal(name, var) => [info, ...acc]
-      /* A filter: no other expression form is a use of [var]. */
-      | _ => acc
-      }
-    /* A filter: only expressions can be uses of a variable. */
-    | _ => acc
+    | InfoExp(info) when Exp.fast_equal(info.user_term, use) => [
+        info,
+        ...acc,
+      ]
+    | InfoExp(_)
+    | InfoDrv(_)
+    | InfoPat(_)
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | Secondary(_) => acc
     }
   );
+};
 
 /* [var] is used once, with a type written as the alias `T`, which in the
    use's context stands for [expected]. */
@@ -503,13 +510,13 @@ let check_alias_at_use = (map: Statics.Map.t, var: string, expected: Typ.t) => {
   check(int, "number of uses of " ++ var, 1, List.length(uses));
   let info = List.hd_exn(uses);
   let ty = info.elab_syn_ty;
-  let written =
-    switch (Typ.term_of(ty)) {
-    | Var(name) => TyVar.written(name)
-    /* Any other type form means the alias was already expanded. */
-    | _ => fail(var ++ ": expected an alias reference, got " ++ Typ.show(ty))
-    };
-  check(string, var ++ ": alias as written", "T", written);
+  /* No variable here means the alias was already expanded. */
+  check(
+    option(string),
+    var ++ ": alias as written in " ++ Typ.show(ty),
+    Some("T"),
+    Option.map(~f=TyVar.written, Typ.var_of(ty)),
+  );
   check(
     testable_typ,
     var ++ ": alias meaning at the use",
