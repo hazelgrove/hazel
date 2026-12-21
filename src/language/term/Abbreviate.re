@@ -1007,6 +1007,7 @@ let rec abbreviate_exp = (~in_parens: bool=false, exp: Exp.t): Exp.t => {
           switch (abbreviated) {
           | [{ term: Invalid(s), _ }] => Invalid(s)
           | [single] => single.term
+          /* Any other count prints as a tuple, so keeps its parentheses. */
           | _ =>
             available := available^ - parens;
             Tuple(abbreviated);
@@ -1686,6 +1687,7 @@ and abbreviate_exp_label =
       | `Invalid(s) => Invalid(s)
       },
     );
+  /* Only a `Label` is in label position; anything else is a term. */
   | _ => abbreviate_exp(l)
   }
 and abbreviate_mod_item = (item: Mod.t): Mod.t => {
@@ -2009,6 +2011,7 @@ and abbreviate_pat_label = (~label_position: bool, l: Pat.t): Pat.t =>
       | `Invalid(s) => Invalid(s)
       },
     );
+  /* Only a `Label` is in label position; anything else is a pattern. */
   | _ => abbreviate_pat(l)
   }
 and abbreviate_typ = (typ: Typ.t): Typ.t =>
@@ -2030,6 +2033,7 @@ and abbreviate_typ_label =
       | `Invalid(s) => Unknown(Hole(Invalid(s)))
       },
     );
+  /* Only a `Label` is in label position; anything else is a type. */
   | _ => abbreviate_typ(l)
   }
 /* A type in an operand slot of precedence `at` (see `typ_precedence`),
@@ -2183,6 +2187,7 @@ and abbreviate_typ_ctx = (~in_parens: bool, typ: Typ.t): Typ.t => {
                   /* Collapsed: refund it, as the `…` replaces it. */
                   available := available^ + consumed;
                   None;
+                /* Still shows something of the argument: keep it and its charge. */
                 | _ => Some(t')
                 };
               };
@@ -2208,6 +2213,7 @@ and abbreviate_typ_ctx = (~in_parens: bool, typ: Typ.t): Typ.t => {
             switch (Typ.term_of(t'), Typ.term_of(t)) {
             | (Unknown(_), Unknown(_)) => Some(ConstructorMap.BadEntry(t'))
             | (Unknown(_), _) => None
+            /* The entry still shows something of its type: keep it. */
             | _ => Some(ConstructorMap.BadEntry(t'))
             };
           | Variant(c, ann, None) =>
@@ -2293,6 +2299,7 @@ and abbreviate_typ_ctx = (~in_parens: bool, typ: Typ.t): Typ.t => {
               switch (Typ.term_of(t)) {
               | Label(_) =>
                 abbreviate_typ_label(~label_position=true, ~after_dot=true, t)
+              /* Any other right-hand side is an ordinary operand of the `.`. */
               | _ => operand(~at=typ_prec_dot, t)
               },
           ~make=(t1, t2) => ProdProjection(t1, t2),

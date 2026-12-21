@@ -67,6 +67,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
                 Some(tvar),
               )
               && Language.Id.equal(Language.TPat.rep_id(binder), id) => body
+        /* Not this alias's own `rec` wrapper: show the type as it is. */
         | _ => ty
         };
       switch (Language.Typ.term_of(unwrapped)) {

@@ -38,6 +38,7 @@ let render = (entry: Ctx.entry): string =>
          |> String.strip
        )
     |> String.concat(~sep=" ")
+  /* Any other layout is not the one-entry panel under test. */
   | _ => fail("the context panel shows one entry")
   };
 

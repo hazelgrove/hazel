@@ -619,6 +619,7 @@ let test_ctr_def_named_like_its_type =
             ((_, info: Info.t)) =>
               switch (info) {
               | InfoTyp(ti) => !Info.typ_is_constructor_expected(ti)
+              /* Only type info can be the annotation sought. */
               | _ => false
               },
           find_tvar_refs(info_map, "Foo"),

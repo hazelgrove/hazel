@@ -881,6 +881,7 @@ let typ_width_tests = {
   let parse_typ = (src: string): Typ.t =>
     switch (parse("type T = " ++ src ++ " in 0").term) {
     | TyAlias(_, ty, _) => ty
+    /* The source was not read as an alias, so there is no type. */
     | _ => failwith("Failed to parse type: " ++ src)
     };
   [
