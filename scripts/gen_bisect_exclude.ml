@@ -39,7 +39,11 @@ let not_a_definition name =
 (* The percent signs of a quoted extension must be followed by a
    dotted identifier. Only horizontal blanks can precede its delimiter. *)
 let quoted_extension =
-  let ident = "[a-zA-Z_\192-\255][a-zA-Z_0-9'\128-\255]*" in
+  (* As in both comment lexers, continuation bytes must follow a lead byte. *)
+  let utf8 = "[\192-\255][\128-\191]*" in
+  let ident =
+    "\\([a-zA-Z_]\\|" ^ utf8 ^ "\\)\\([a-zA-Z_0-9']\\|" ^ utf8 ^ "\\)*"
+  in
   Str.regexp ("%%?" ^ ident ^ "\\(\\." ^ ident ^ "\\)*[ \t\012]*")
 
 let is_ident_char = function

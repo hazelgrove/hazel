@@ -163,7 +163,9 @@ delimiter uses U+00E9 and the closing one uses e followed by U+0301.
   ]
 
 Only a valid quoted opener can carry a string across a comment boundary.
-A missing extension name or an uppercase delimiter is ordinary comment text.
+A missing extension name, a stray continuation byte in it, or an uppercase
+delimiter leaves the opener as ordinary comment text. A valid Unicode
+extension spans the apparent definition of t_of_yojson.
 
   $ rm src/*
   $ cat > src/a.re <<'END'
@@ -184,15 +186,18 @@ A missing extension name or an uppercase delimiter is ordinary comment text.
   > (* {É| *)
   > let t_of_sexp x = x
   > (* |É} *)
+  > (* {%détail.nom| *)
+  > let t_of_yojson x = x
+  > (* |} *)
   > END
+  $ printf '/* {%%foo\200| */\nlet yojson_of_t = x => x;\n/* |} */\n' >> src/a.re
+  $ printf '(* {%%foo\200| *)\nlet yojson_of_t x = x\n(* |} *)\n' >> src/b.ml
   $ ./gen_bisect_exclude.exe src
   file "src/a.re" [
     name "__t_of_sexp__";
     name "t_of_yojson";
-    name "yojson_of_t";
   ]
   file "src/b.ml" [
     name "__t_of_sexp__";
     name "t_of_yojson";
-    name "yojson_of_t";
   ]
