@@ -109,8 +109,8 @@ This can be combined with using `make hot` rather than `make serve` to add hot r
 - If that doesn't work, your opam switch may be out of sync. Remove and recreate it, then reinstall deps:
   
   ```sh
-  # Replace 5.2.0 with the name of your switch
-  opam switch remove 5.2.0
+  # Replace hazel with the name of your switch (INSTALL.md creates one named hazel)
+  opam switch remove hazel
   ```
   
   Then recreate the switch following the steps in this guide (see "Install OCaml" and "Install Library Dependencies"), run `eval $(opam env)`, `make deps`, and rebuild.
@@ -163,10 +163,11 @@ PR is marked ready for review, and in the merge queue. It calls
 - **Static checks** — formatting and the strict-warning gate (`make ci-check`).
   Skipped on draft PRs and run when a PR is marked ready for review.
 - **Fast checks** — the suite under alcotest's `-q` filter, which skips the
-  `Slow`-tagged cases. Always runs, including on draft PRs.
-- **Full tests** — the full suite including the `Slow` QCheck property tests,
-  plus the Codecov upload. Runs only in the merge queue (`merge_group`) and on
-  `dev` so active feature branches do not saturate the runner limit.
+  `Slow`-tagged cases, plus the Codecov upload of that run's coverage. Always
+  runs, including on draft PRs.
+- **Full tests** — the full suite including the `Slow` QCheck property tests.
+  Runs only in the merge queue (`merge_group`) and on `dev` so active feature
+  branches do not saturate the runner limit.
 
 `Full tests` takes an order of magnitude longer than `Fast checks`, because the
 `Slow`-tagged cases are the large majority of the suite's runtime. If you want

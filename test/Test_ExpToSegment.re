@@ -1686,7 +1686,7 @@ let perturb_spaces = (seed: int, text: string): string => {
       },
     text,
   );
-  String.concat(~sep="", List.rev(out^));
+  String.concat(List.rev(out^));
 };
 
 let arb_perturbed_fixpoint =
@@ -1696,7 +1696,7 @@ let arb_perturbed_fixpoint =
     ~count=50,
     QCheck.pair(
       QCheck_Util.arb_exp(~minimal_idents=true, 5),
-      QCheck.small_nat,
+      QCheck.nat_small,
     ),
     ((exp, seed)) => {
       let text =

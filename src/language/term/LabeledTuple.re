@@ -15,27 +15,14 @@ let has_same_labels: (option((label, 'a)), option((label, 'b))) => bool =
     };
   };
 
-// returns a pair containing a list of option(label) and a list of 'a
-// if 'a is a tuplabel, extracts the label but keeps the tuplabel together
-let separate_and_keep_labels:
+let label_of = (get_label, e) => Option.map(get_label(e), ~f=fst);
+
+// The label of each element, or None for an unlabeled one.
+let get_labels:
   'a 'b.
-  ('a => option((label, 'b)), list('a)) =>
-  (list(option(label)), list('a))
+  ('a => option((label, 'b)), list('a)) => list(option(label))
  =
-  (get_label, es) => {
-    let results =
-      List.fold_left(
-        ~f=
-          ((ls, ns), e) =>
-            switch (get_label(e)) {
-            | Some((s1, _)) => (ls @ [Some(s1)], ns @ [e])
-            | None => (ls @ [None], ns @ [e])
-            },
-        ~init=([], []),
-        es,
-      );
-    results;
-  };
+  (get_label, es) => List.map(es, ~f=label_of(get_label));
 
 // Keeps the labels in x that exist in y. Maintains the order from x.
 let intersect = (xs: list(label), ys: list(label)) => {
@@ -46,20 +33,23 @@ let intersect = (xs: list(label), ys: list(label)) => {
 // Can also be modified to get unique labels.
 let get_duplicate_labels_base: list(label) => list(label) =
   labels => {
-    let (duplicates, _seen) =
+    // Duplicates are returned in the order each is first seen again;
+    // sets track membership in O(n log n) while the list preserves order.
+    let (duplicates, _dupe_set, _seen) =
       List.fold_left(
         ~f=
-          ((dupes, seen), label) =>
-            if (List.exists(~f=l => String.equal(label, l), seen)) {
-              List.exists(~f=l => String.equal(label, l), dupes)
-                ? (dupes, seen) : (dupes @ [label], seen);
+          ((dupes, dupe_set, seen), label) =>
+            if (Set.mem(seen, label)) {
+              Set.mem(dupe_set, label)
+                ? (dupes, dupe_set, seen)
+                : ([label, ...dupes], Set.add(dupe_set, label), seen);
             } else {
-              (dupes, seen @ [label]);
+              (dupes, dupe_set, Set.add(seen, label));
             },
-        ~init=([], []),
+        ~init=([], String.Set.empty, String.Set.empty),
         labels,
       );
-    duplicates;
+    List.rev(duplicates);
   };
 
 let get_duplicate_labels:
@@ -67,9 +57,8 @@ let get_duplicate_labels:
   ('a => option((label, 'b)), list('a)) => list(label)
  =
   (get_label, es) => {
-    separate_and_keep_labels(get_label, es)
-    |> fst
-    |> List.filter_map(~f=Fn.id)
+    es
+    |> List.filter_map(~f=label_of(get_label))
     |> get_duplicate_labels_base;
   };
 
@@ -89,7 +78,7 @@ let rec rearrange_base:
   list((option(label), 'b))
  =
   (~show_b=?, l1: list(option(label)), l2: list((option(label), 'b))) => {
-    let l1_labels = List.filter_map(~f=Fn.id, l1);
+    let l1_labels = List.filter_opt(l1);
     let l2_labels = List.filter_map(~f=fst, l2);
     let common_labels = intersect(l1_labels, l2_labels);
 
@@ -118,11 +107,9 @@ let rec rearrange_base:
           post: list((option(label), 'b)),
         ) =
           ListUtil.split(remaining, ((label: option(label), _)) => {
-            switch (label) {
-            | Some(label) =>
+            Option.for_all(label, ~f=label =>
               !List.mem(common_labels, label, ~equal=String.equal)
-            | None => true
-            }
+            )
           });
 
         switch (current) {
@@ -140,11 +127,9 @@ let rec rearrange_base:
         post: list((option(label), 'b)),
       ) =
         ListUtil.split(remaining, ((label: option(label), _)) => {
-          switch (label) {
-          | Some(label) =>
+          Option.for_all(label, ~f=label =>
             !List.mem(common_labels, label, ~equal=String.equal)
-          | None => true
-          }
+          )
         });
       switch (current) {
       | Some((_existing_label, b)) =>
@@ -178,9 +163,8 @@ let rearrange:
       l2;
     } else {
       // TODO: Error handling in case of bad arguments
-      let l1' = fst(separate_and_keep_labels(get_label1, l1));
-      let (l2_labels, l2_vals) = separate_and_keep_labels(get_label2, l2);
-      let l2' = List.zip_exn(l2_labels, l2_vals);
+      let l1' = get_labels(get_label1, l1);
+      let l2' = List.zip_exn(get_labels(get_label2, l2), l2);
       let l2_reordered = rearrange_base(l1', l2');
       List.map(
         ~f=
@@ -202,10 +186,7 @@ let find_label: ('a => option((label, 'a)), list('a), label) => option('a) =
     List.find(
       ~f=
         e => {
-          switch (filt(e)) {
-          | Some((s, _)) => String.equal(s, label)
-          | None => false
-          }
+          Option.exists(filt(e), ~f=((s, _)) => String.equal(s, label))
         },
       es,
     );

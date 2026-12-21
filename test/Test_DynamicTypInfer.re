@@ -66,7 +66,7 @@ let typ_to_string = (ty: Typ.t): string =>
     ~settings=ProjectorInfo.seg_settings(~inline=true),
     ty,
   )
-  |> Printer.of_segment(~holes="?", ~indent="", ~is_single_line=true);
+  |> Printer.of_segment(~holes="?");
 
 let testable_typ_string = testable(Fmt.string, String.equal);
 
@@ -221,7 +221,7 @@ let uncoloured_tiles_test = (name: string, code: string) =>
         [],
         Test_TypToSegment.tile_ids(seg)
         |> List.filter(~f=id => !Id.Set.mem(dynamic_ids, id))
-        |> List.map(~f=id => Id.str8(id)),
+        |> List.map(~f=Id.str8),
       );
     },
   );

@@ -18,7 +18,7 @@ let abbrev_settings: ExpToSegment.Settings.t = {
 };
 
 let exp_to_seg = ExpToSegment.exp_to_segment(~settings=abbrev_settings);
-let seg_to_str = Printer.of_segment(~holes="?", ~indent="");
+let seg_to_str = Printer.of_segment(~holes="?");
 
 /* Render an expression to string using the same pipeline as ProbeProj */
 let render_exp = (exp: Exp.t): string => {
@@ -191,7 +191,7 @@ let structural_tests = [
       switch (abbreviated_12.term) {
       | Tuple(elements) =>
         check(Alcotest.int, "element count at 12", 2, List.length(elements));
-        switch (List.nth_exn(elements, 0)) {
+        switch (List.hd_exn(elements)) {
         | {term: TupLabel(label_exp, _), _} =>
           switch (label_exp.term) {
           | Label(name) =>

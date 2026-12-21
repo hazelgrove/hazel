@@ -246,19 +246,6 @@ let mk_zipper = (~settings=default_settings, init: string): Zipper.t => {
   };
 };
 
-/* Printer that includes indentation. mk_zipper produces Points in
- * Measured space (which includes indentation), so round-trip tests
- * must use a printer that also includes indentation for consistency. */
-let printer_indented = (z: Zipper.t): string =>
-  Printer.of_zipper(
-    ~holes=convex_char,
-    ~concave_holes=concave_char,
-    ~caret=caret_char,
-    ~selection_anchor=selection_char,
-    ~indent=" ",
-    z,
-  );
-
 let test = (~name, ~acts, ~goal): test_case(_) =>
   test_case(name, `Quick, () =>
     check(
@@ -354,10 +341,15 @@ let test_copy = (~name, ~z: Zipper.t, ~expected: string): test_case(_) =>
     name,
     `Quick,
     () => {
-      let actual = Printer.selected_text(~holes=convex_char, ~indent="", z);
+      let actual = Printer.selected_text(~holes=convex_char, z);
       check(testable(Fmt.string, String.equal), name, expected, actual);
     },
   );
+
+/* What Cmd+C writes to the clipboard: CodeEditable.copy_selection's
+ * Printer call, trimmed the same way. */
+let copied_text = (z: Zipper.t): string =>
+  Printer.selected_text(~refractors=z.refractors.manuals, z);
 
 let test_with_settings = (~settings, ~name, ~acts, ~goal): test_case(_) =>
   test_case(name, `Quick, () =>
@@ -1653,20 +1645,14 @@ let move_tests = [
 ];
 
 let selection_tests = [
-  /* mk_zipper round-trip tests. Use printer_indented because Points
-   * from Measured include indentation columns. */
+  /* mk_zipper round-trip tests. */
   test_case(
     "mk_zipper: single-line anchor left",
     `Quick,
     () => {
       let z = mk_zipper({|let x = §1 in¦ x|});
       let goal = {|let x = §1 in¦ x|};
-      check(
-        testable(Fmt.string, String.equal),
-        goal,
-        goal,
-        printer_indented(z),
-      );
+      check(testable(Fmt.string, String.equal), goal, goal, printer(z));
     },
   ),
   test_case(
@@ -1675,12 +1661,7 @@ let selection_tests = [
     () => {
       let z = mk_zipper({|let x = ¦1 in§ x|});
       let goal = {|let x = ¦1 in§ x|};
-      check(
-        testable(Fmt.string, String.equal),
-        goal,
-        goal,
-        printer_indented(z),
-      );
+      check(testable(Fmt.string, String.equal), goal, goal, printer(z));
     },
   ),
   test_case(
@@ -1693,12 +1674,7 @@ x + y|});
       let goal = {|let x = 1 in
 §let y = 2 in¦
 x + y|};
-      check(
-        testable(Fmt.string, String.equal),
-        goal,
-        goal,
-        printer_indented(z),
-      );
+      check(testable(Fmt.string, String.equal), goal, goal, printer(z));
     },
   ),
   test_case(
@@ -1709,7 +1685,7 @@ x + y|};
 §fun b ->
 if c then d ¦else e
 else f|});
-      let result = printer_indented(z);
+      let result = printer(z);
       /* Check selection was created (has both markers) */
       let has_anchor =
         List.exists(
@@ -3960,11 +3936,7 @@ let cross_boundary_paste_tests = [
         |> perform(Zipper.init());
       let z = perform(z, sel_r_token(6));
       let clipboard =
-        Printer.of_segment(
-          ~holes=convex_char,
-          ~indent="",
-          z.selection.content,
-        );
+        Printer.of_segment(~holes=convex_char, z.selection.content);
       let z = perform(z, [Cut, Paste(clipboard)]);
       let seg = Zipper.unselect_and_zip(z);
       let inc = Segment.incomplete_tiles(seg);
@@ -4354,6 +4326,27 @@ let char_selection_tests = [
     ~z=mk_zipper({|le§t x = tr¦ue|}),
     ~expected="t x = tr",
   ),
+  /* focus Left: the caret's offset is in the first piece, the anchor's
+     in the last */
+  test_case(
+    "Copy cross-token backward, both ends inside: t x = tr",
+    `Quick,
+    () => {
+      let z = mk_zipper({|le¦t x = tr§ue|});
+      check(
+        testable(Fmt.string, String.equal),
+        "focus",
+        "Left",
+        Direction.show(z.selection.focus),
+      );
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        "t x = tr",
+        Printer.selected_text(~holes=convex_char, z),
+      );
+    },
+  ),
   test_copy(
     ~name="Copy cross-token ending inside string: x ++ \"wo",
     ~z=mk_zipper({|§x ++ "wo¦rld"|}),
@@ -4368,6 +4361,118 @@ let char_selection_tests = [
     ~name="Copy ascii char before emoji in string",
     ~z=mk_zipper({|"§a¦😀"|}),
     ~expected="a",
+  ),
+  /* Indentation is real space pieces: printing adds nothing on top. */
+  test_case(
+    "Copy multi-line selection keeps its indentation",
+    `Quick,
+    () => {
+      let text = "let x =\n  1\nin x";
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        text,
+        copied_text(parse_zipper("§" ++ text ++ "¦")),
+      );
+    },
+  ),
+  test_case(
+    "Copy nested multi-line selection keeps its indentation",
+    `Quick,
+    () => {
+      let text = "let x =\n  let y =\n    1\n  in y\nin x";
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        text,
+        copied_text(parse_zipper("§" ++ text ++ "¦")),
+      );
+    },
+  ),
+  test_case(
+    "Copy selection starting mid-line keeps later lines' indentation",
+    `Quick,
+    () => {
+      let before = "let x =\n  let y =\n    ";
+      let selected = "1\n  in y\nin x";
+      let after = "";
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        selected,
+        copied_text(
+          parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after),
+        ),
+      );
+    },
+  ),
+  test_case(
+    "Copy multi-line tuple keeps its indentation",
+    `Quick,
+    () => {
+      let before = "let t = ";
+      let selected = "(\n  1,\n  2\n)";
+      let after = " in t";
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        selected,
+        copied_text(
+          parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after),
+        ),
+      );
+    },
+  ),
+  test_case(
+    "Copy multi-line module keeps its indentation",
+    `Quick,
+    () => {
+      let before = "let m = ";
+      let selected = "{\n  let x = 1;\n  let y = 2\n}";
+      let after = " in m";
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        selected,
+        copied_text(
+          parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after),
+        ),
+      );
+    },
+  ),
+  test_case(
+    "Copy selection through a module starting mid-line",
+    `Quick,
+    () => {
+      let before = "let m = {\n  let x = ";
+      let selected = "1;\n  let y = 2\n} in m";
+      let after = "";
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        selected,
+        copied_text(
+          parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after),
+        ),
+      );
+    },
+  ),
+  test_case(
+    "Probe text keeps the program's indentation",
+    `Quick,
+    () => {
+      let z =
+        perform(
+          parse_zipper("let x =\n  ¦1\nin x"),
+          [Probe(ToggleManual)],
+        );
+      check(
+        testable(Fmt.string, String.equal),
+        "probe text",
+        "let x =\n  ⟦1⟧     ≡ ∅\nin x",
+        ProbeText.of_zipper(~probe_map=Language.Sample.Map.empty, z),
+      );
+    },
   ),
   /* P. Cut and paste with char-level selections */
   test_case(
@@ -4413,14 +4518,9 @@ let char_selection_tests = [
 /* Mirror CodeEditable.copy_selection: the clipboard text of the selection,
    cached as a segment when nothing was trimmed */
 let copy_selection = (z: Zipper.t): string => {
-  let segment = z.selection.content;
-  let full =
-    Printer.of_segment(
-      ~indent=" ",
-      ~refractors=z.refractors.manuals,
-      segment,
-    );
-  let str = Zipper.trim_selected_text(z, full);
+  let segment = Printer.copied_segment(z);
+  let full = Printer.of_segment(~refractors=z.refractors.manuals, segment);
+  let str = Zipper.trim_selected_text(~printed=segment, z, full);
   if (String.equal(str, full) && List.is_empty(z.refractors.manuals)) {
     Parser.set_segment_cache(Some(segment), str);
   };
@@ -4799,7 +4899,7 @@ let test_caret_and_backpack = (~name, ~acts, ~goal): test_case(_) =>
         "backpack empty (labels: "
         ++ String.concat(
              ~sep=",",
-             List.map(~f=t => String.concat(~sep="", Tile.label(t)), bp),
+             List.map(~f=t => String.concat(Tile.label(t)), bp),
            )
         ++ ")",
         0,
@@ -4919,12 +5019,7 @@ let test_cut_paste =
     () => {
       let z = mk_zipper(init);
       /* Get the selected text (what would go to clipboard) */
-      let full =
-        Printer.of_segment(
-          ~holes=convex_char,
-          ~indent="",
-          z.selection.content,
-        );
+      let full = Printer.of_segment(~holes=convex_char, z.selection.content);
       let clipboard = Zipper.trim_selected_text(z, full);
       /* Cut then paste */
       let z = perform(z, [Cut, Paste(clipboard)]);
@@ -5078,12 +5173,7 @@ let cross_boundary_tests = [
     `Quick,
     () => {
       let z = mk_zipper({|let §comparison = (0¦ == 0) in comparison|});
-      let full =
-        Printer.of_segment(
-          ~holes=convex_char,
-          ~indent="",
-          z.selection.content,
-        );
+      let full = Printer.of_segment(~holes=convex_char, z.selection.content);
       let clipboard = Zipper.trim_selected_text(z, full);
       let z = perform(z, [Cut, Paste(clipboard)]);
       /* Zip the whole thing and check for incomplete tiles anywhere */
@@ -6019,7 +6109,7 @@ let grapheme_tests = [
         Zipper.unselect_and_zip(~erase_buffer=true, z)
         |> List.filter_map(~f=(p: Piece.t) =>
              switch (p) {
-             | Tile(t) => Some(String.concat(~sep="", Tile.label(t)))
+             | Tile(t) => Some(String.concat(Tile.label(t)))
              | _ => None
              }
            );
@@ -6162,23 +6252,14 @@ let pending_delim_tests = [
  * delimiter by its backup mold, so a `-` or `=` carrying a real infix mold
  * must not read as one. */
 let rec find_tile = (tok: string, seg: Segment.t): option(Tile.t) =>
-  List.fold_left(
-    ~f=
-      (acc, p: Piece.t) =>
-        switch (acc, p) {
-        | (Some(_), _) => acc
-        | (None, Tile(t)) when Tile.has_label(t, [tok]) => Some(t)
-        | (None, Tile(t)) =>
-          List.fold_left(
-            ~f=
-              (acc, kid) => Option.is_none(acc) ? find_tile(tok, kid) : acc,
-            ~init=None,
-            t.children,
-          )
-        | (None, _) => None
-        },
-    ~init=None,
-    seg,
+  List.find_map(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Tile(t) when Tile.has_label(t, [tok]) => Some(t)
+    | Tile(t) => List.find_map(t.children, ~f=find_tile(tok))
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => None
+    }
   );
 
 let test_delim_prefix = (~name, ~acts, ~tok, ~expect): test_case(_) =>

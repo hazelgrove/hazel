@@ -46,14 +46,16 @@ let has_unknown_expectation = (ci: Info.t): bool =>
   | _ => false
   };
 
-let suggest = (ci: Info.t, z: Zipper.t): list(t) => {
+/* ~prefix: the caller keeps only suggestions starting with it, so the
+ * expensive ones that cannot are not computed. */
+let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
   /* NOTE: Sorting ensures that if we have an exact match already,
    * we won't suggest extending it, but straight-up lexical sorting
    * may not be desirable in other ways, for example maybe we want
    * recency bias in ctx. Revisit this later. I'm sorting before
    * combination because we want missing-shard suggestions to show up first */
   switch (ci) {
-  | InfoExp({dot_labels, _}) when dot_labels != [] =>
+  | InfoExp({dot_labels, _}) when !List.is_empty(dot_labels) =>
     List.map(
       ~f=
         label =>
@@ -67,7 +69,7 @@ let suggest = (ci: Info.t, z: Zipper.t): list(t) => {
       expects: TypExpectation.LabelProjectionExpected(Some(labels)),
       _,
     })
-      when labels != [] =>
+      when !List.is_empty(labels) =>
     List.map(
       ~f=
         label =>
@@ -94,8 +96,8 @@ let suggest = (ci: Info.t, z: Zipper.t): list(t) => {
       @ TyDiForms.suggest_operand(ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     let ctx_suggestions =
-      TyDiCtx.suggest_variable(ci)
-      @ TyDiCtx.suggest_lookahead_variable(ci)
+      TyDiCtx.suggest_variable(~prefix?, ci)
+      @ TyDiCtx.suggest_lookahead_variable(~prefix?, ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     let operators =
       TyDiForms.suggest_operator(ci)
@@ -170,7 +172,7 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
      states they serve (completion consumed the prefix token) */
   let suggestions =
     switch (ci) {
-    | Some(ci) => suggest(ci, z)
+    | Some(ci) => suggest(~prefix=tok_to_left, ci, z)
     | None => suggest_witnesses(z)
     };
   let suggestions =
@@ -203,7 +205,7 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
       suggestions,
     );
   let* _ = has_exact_match ? None : Some();
-  let* top_suggestion = suggestions |> Util.ListUtil.hd_opt;
+  let* top_suggestion = suggestions |> List.hd;
   let* suggestion_suffix = suffix_of(top_suggestion.content, tok_to_left);
   let content = mk_unparsed_buffer(suggestion_suffix);
   let z = Zipper.set_buffer(z, ~content, ~mode=Unparsed);

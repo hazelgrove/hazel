@@ -1,0 +1,90 @@
+module Model: {
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type cells = {
+    prelude: CellEditor.Model.t,
+    lemmas: CellEditor.Model.t,
+    theorem: CellEditor.Model.t,
+  };
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type editing_flags = {
+    editing_title: bool,
+    editing_module_name: bool,
+    editing_prompt: bool,
+  };
+  let editing_flags_false: editing_flags;
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type t = {
+    id: Util.Id.t,
+    title: string,
+    module_name: string,
+    prompt: string,
+    max_points: int,
+    cells,
+    editing_flags,
+  };
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type persistent = {
+    lemmas: CellEditor.Model.persistent,
+    theorem: EvalResult.Model.persistent,
+  };
+  let persist: t => persistent;
+  let unpersist: (~settings: 'a, TheoremExercise.spec, persistent) => t;
+  let of_spec: TheoremExercise.spec => t;
+  let spec_of_t: t => TheoremExercise.spec;
+  let export_module: t => string;
+  let get_problem_editors:
+    t => list((option(string), list(CodeEditable.Model.t)));
+};
+module Update: {
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type instructor =
+    | EditingTitle
+    | EditingModuleName
+    | EditingPrompt
+    | UpdateTitle(string)
+    | UpdateModuleName(string)
+    | UpdatePrompt(string);
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type t =
+    | Instructor(instructor)
+    | Prelude(CellEditor.Update.t)
+    | Lemmas(CellEditor.Update.t)
+    | Theorem(CellEditor.Update.t)
+    | RefreshStatics;
+  let instructor_update:
+    (~settings: Settings.t, instructor, Model.t) => Updated.t(Model.t);
+  let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
+  let calculate:
+    (
+      ~settings: Language.CoreSettings.t,
+      ~autoprobe_mode: Haz3lcore.AutoProbe.t,
+      ~is_edited: bool,
+      ~schedule_action: t => unit,
+      Model.t
+    ) =>
+    Model.t;
+};
+module Selection: {
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type t =
+    | TextBox
+    | Prelude(CellEditor.Selection.t)
+    | Lemmas(CellEditor.Selection.t)
+    | Theorem(CellEditor.Selection.t);
+  let get_cursor_info:
+    (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
+    Cursor.cursor(Update.t);
+  let jump_to_tile: (Util.Id.t, Model.t) => option((Update.t, t));
+};
+module View: {
+  let view:
+    (
+      ~globals: Globals.t,
+      ~take_focus: Selection.t => Ui_effect.t(unit),
+      ~inject: Update.t => Ui_effect.t(unit),
+      ~inject_explainthis: ExplainThisUpdate.update => Ui_effect.t(unit),
+      ~selection: option(Selection.t),
+      Model.t
+    ) =>
+    list(Virtual_dom.Vdom.Node.t);
+};

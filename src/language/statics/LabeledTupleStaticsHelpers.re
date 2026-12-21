@@ -386,7 +386,7 @@ let match_entries =
             List.map2_exn(matched, tys, ~f=((_, e), ty) =>
               unexpected(e) ? own_label_on(e, ty) : Some(ty)
             )
-            |> Util.OptUtil.sequence
+            |> Option.all
             |> Option.map(~f=tys => (matched, tys))
           | (_, None) => None
           };
