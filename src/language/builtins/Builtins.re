@@ -18,10 +18,14 @@ let make_fn: BuiltinFun.t => fn =
   | Mod(cls) => mod_fn(cls);
 
 /* Every builtin is built once, at startup, and shared after that, so a
-   builtin call doesn't rebuild its record, closures and types. */
+   builtin call doesn't rebuild its record, closures and types. Keyed by
+   name: each builtin has its own (Test_BuiltinFun pins that). */
 let fn_of: BuiltinFun.t => fn = {
-  let built = Hashtbl.Poly.create();
-  let fn_of = f => Hashtbl.findi_or_add(built, f, ~default=make_fn);
+  let built = Hashtbl.create((module String));
+  let fn_of = f =>
+    Hashtbl.find_or_add(built, BuiltinFun.to_string(f), ~default=() =>
+      make_fn(f)
+    );
   List.iter(BuiltinFun.all, ~f=f => ignore(fn_of(f): fn));
   fn_of;
 };
