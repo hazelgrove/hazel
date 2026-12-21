@@ -18,3 +18,10 @@ type t = {
 };
 
 let of_key: (~ana: TermBase.typ_t, ~ctx: Ctx.t, TermBase.exp_t) => t;
+
+/* Whether any float literal reached is 0.0 or -0.0. Keys equal under
+   polymorphic compare agree on the presence of zero, even when its sign
+   differs. Sharing closure environments differently can change how often
+   a literal is collected, so even zero-free keys may have different
+   `bits` lists. */
+let has_signed_zero: t => bool;
