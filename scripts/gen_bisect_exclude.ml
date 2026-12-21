@@ -8,7 +8,10 @@
    A name that is both derived and handwritten in one file stays instrumented.
 
    [@@deriving show] needs no entry (bisect_ppx already skips its output), and
-   equal/compare are deliberately left in: their hand-written versions count. *)
+   equal/compare are deliberately left in: their hand-written versions count.
+
+   Names are found by regexp, over text whose comments and literals have been
+   blanked out first (see [code_of]). *)
 
 (* A type declaration, in Reason or OCaml syntax. [and] also matches value
    bindings; those only add names that nothing is derived under. *)
@@ -32,6 +35,104 @@ let value_binding =
    re-export such as [let sexp_of_t = sexp_of_t;]. *)
 let not_a_definition name =
   Str.regexp ("[ \t\n]*\\(,\\|=[ \t\n]*" ^ Str.quote name ^ "[ \t\n]*;\\)")
+
+let is_ident_char = function
+  | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '\'' -> true
+  | _ -> false
+
+(* [text] with comments and the contents of string and character literals
+   turned into spaces, so that neither hides a binding name from the regexps
+   above nor looks like one. [reason] selects the comment syntax. Block comments
+   nest, and a string inside one may hold its closing delimiter. *)
+let code_of ~reason text =
+  let length = String.length text in
+  let code = Bytes.of_string text in
+  let at i prefix =
+    let n = String.length prefix in
+    i + n <= length && String.sub text i n = prefix
+  in
+  let blank start stop =
+    for i = start to min stop length - 1 do
+      if text.[i] <> '\n' then Bytes.set code i ' '
+    done
+  in
+  let opening, closing = if reason then ("/*", "*/") else ("(*", "*)") in
+  (* Each [skip_] function returns the position following what starts at [i]. *)
+  let rec skip_string i =
+    if i >= length then length
+    else
+      match text.[i] with
+      | '"' -> i + 1
+      | '\\' -> skip_string (i + 2)
+      | _ -> skip_string (i + 1)
+  in
+  (* [{|...|}] or [{id|...|id}], if one starts at [i]. *)
+  let skip_quoted i =
+    let rec bar j =
+      if j >= length then None
+      else
+        match text.[j] with
+        | 'a' .. 'z' | '_' -> bar (j + 1)
+        | '|' -> Some j
+        | _ -> None
+    in
+    match bar (i + 1) with
+    | None -> None
+    | Some j ->
+        let close = "|" ^ String.sub text (i + 1) (j - i - 1) ^ "}" in
+        let rec find k =
+          if k >= length then None
+          else if at k close then Some (k + String.length close)
+          else find (k + 1)
+        in
+        find (j + 1)
+  in
+  (* A character literal, as opposed to a type variable or a primed name. *)
+  let skip_char i =
+    if i > 0 && is_ident_char text.[i - 1] then None
+    else if at (i + 1) "\\" then
+      Option.map succ (String.index_from_opt text (min (i + 3) length) '\'')
+    else if i + 2 < length && text.[i + 2] = '\'' then Some (i + 3)
+    else None
+  in
+  let skip_literal i =
+    match text.[i] with
+    | '"' -> Some (skip_string (i + 1))
+    | '{' -> skip_quoted i
+    | '\'' -> skip_char i
+    | _ -> None
+  in
+  let rec skip_block depth i =
+    if i >= length then length
+    else if at i opening then skip_block (depth + 1) (i + 2)
+    else if at i closing then
+      if depth = 1 then i + 2 else skip_block (depth - 1) (i + 2)
+    else
+      match skip_literal i with
+      | Some stop -> skip_block depth stop
+      | None -> skip_block depth (i + 1)
+  in
+  let rec scan i =
+    if i < length then
+      if at i opening then (
+        let stop = skip_block 1 (i + 2) in
+        blank i stop;
+        scan stop)
+      else if reason && at i "//" then (
+        let stop =
+          Option.value (String.index_from_opt text i '\n') ~default:length
+        in
+        blank i stop;
+        scan stop)
+      else
+        match skip_literal i with
+        | Some stop ->
+            blank (i + 1) (stop - 1);
+            scan stop
+        | None -> scan (i + 1)
+  in
+  scan 0;
+  Bytes.to_string code
 
 let matches regexp group text =
   let rec from pos acc =
@@ -59,7 +160,10 @@ let derived_names ty =
   ]
 
 let exclude path =
-  let text = In_channel.with_open_bin path In_channel.input_all in
+  let text =
+    In_channel.with_open_bin path In_channel.input_all
+    |> code_of ~reason:(Filename.check_suffix path ".re")
+  in
   match Str.search_forward (Str.regexp_string "deriving") text 0 with
   | exception Not_found -> ()
   | _ -> (
@@ -73,7 +177,7 @@ let exclude path =
       (* [file "path"] with no list would exclude the whole file. *)
       match names with
       | [] -> ()
-      | _ ->
+      | _ :: _ ->
           Printf.printf "file \"%s\" [\n" path;
           List.iter (Printf.printf "  name \"%s\";\n") names;
           print_string "]\n")

@@ -31,4 +31,4 @@
   (:standard -linkall)))
 
 (cram
- (deps check_test_linkage.exe show_ppx.exe))
+ (deps check_test_linkage.exe gen_bisect_exclude.exe show_ppx.exe))

@@ -1,0 +1,90 @@
+Every serializer a file's types may derive is excluded, in both syntaxes. A
+file that derives nothing gets no entry.
+
+  $ mkdir src
+  $ cat > src/a.re <<'END'
+  > [@deriving (sexp, yojson)]
+  > type t = int;
+  > END
+  $ cat > src/b.ml <<'END'
+  > type 'a box = 'a list [@@deriving sexp]
+  > END
+  $ echo 'type u = int;' > src/c.re
+  $ ./gen_bisect_exclude.exe src
+  file "src/a.re" [
+    name "__t_of_sexp__";
+    name "sexp_of_t";
+    name "t_of_sexp";
+    name "t_of_yojson";
+    name "yojson_of_t";
+  ]
+  file "src/b.ml" [
+    name "__box_of_sexp__";
+    name "box_of_sexp";
+    name "box_of_yojson";
+    name "sexp_of_box";
+    name "yojson_of_box";
+  ]
+
+A handwritten definition keeps its probes, whatever sits between the keyword
+and its name. A re-export is not a definition, so it stays excluded. (A binding after [and]
+is also read as a possible type name; the extra names match nothing.)
+
+  $ rm src/*
+  $ cat > src/a.re <<'END'
+  > [@deriving (sexp, yojson)]
+  > type /* the type */ t = int;
+  > let /* block /* nested */ */ sexp_of_t = x => x;
+  > let // line
+  >   t_of_sexp = x => x;
+  > let /* before rec */ rec /* after rec */ t_of_yojson = x => x
+  > and /* after and */ yojson_of_t = x => x;
+  > let __t_of_sexp__ = /* re-export */ __t_of_sexp__;
+  > END
+  $ cat > src/b.ml <<'END'
+  > type t = int [@@deriving sexp, yojson]
+  > let (* block (* nested *) "*)" *) sexp_of_t x = x
+  > let (* before rec *) rec (* after rec *) t_of_sexp x = x
+  > and
+  >   (* after and *) t_of_yojson x = x
+  > END
+  $ ./gen_bisect_exclude.exe src
+  file "src/a.re" [
+    name "__t_of_sexp__";
+    name "__yojson_of_t_of_sexp__";
+    name "sexp_of_yojson_of_t";
+    name "yojson_of_t_of_sexp";
+    name "yojson_of_t_of_yojson";
+    name "yojson_of_yojson_of_t";
+  ]
+  file "src/b.ml" [
+    name "__t_of_sexp__";
+    name "__t_of_yojson_of_sexp__";
+    name "sexp_of_t_of_yojson";
+    name "t_of_yojson_of_sexp";
+    name "t_of_yojson_of_yojson";
+    name "yojson_of_t";
+    name "yojson_of_t_of_yojson";
+  ]
+
+Comment markers inside a literal do not start a comment, and a definition
+written inside a comment or a string is not one.
+
+  $ rm src/*
+  $ cat > src/a.re <<'END'
+  > [@deriving sexp]
+  > type t = int;
+  > let url = "http://x /*";
+  > let quote = '"';
+  > let raw = {js|" //|js};
+  > let sexp_of_t = x => x;
+  > /* let t_of_sexp = x => x; */
+  > let doc = "let __t_of_sexp__ = 1";
+  > END
+  $ ./gen_bisect_exclude.exe src
+  file "src/a.re" [
+    name "__t_of_sexp__";
+    name "t_of_sexp";
+    name "t_of_yojson";
+    name "yojson_of_t";
+  ]
