@@ -129,3 +129,16 @@ test('draft with no comment, or a resolved one: nothing', async () => {
   const gh = mockGitHub({ comments: [{ id: 1, user: BOT, body: resolved, html_url: 'u' }] });
   assert.strictEqual(await pc.onDraft(gh), 'nothing');
 });
+
+test('editor work alone creates a sticky report', async () => {
+  const gh = mockGitHub();
+  const report = '### Editor work (V8 function calls)\nlet500/move +50%';
+  const dir = reportDir(true, report);
+  try {
+    await pc.run({ ...gh, reportDir: dir });
+    assert.deepStrictEqual(gh.calls, ['create']);
+    assert.ok(gh.comments[0].body.includes(report));
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});

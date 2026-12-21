@@ -59,6 +59,15 @@ class PerfIncr(unittest.TestCase):
                            cwd=tmp, check=True, capture_output=True)
             data = json.loads((Path(tmp) / "results.json").read_text())
         results = {Path(p["program"]).name: p for p in data["programs"]}
+        for case, edit in (("early-literal", "2 -> 3"), ("structural", "2 -> (2 + 1)")):
+            row = results[case]
+            self.assertEqual(row["status"], "ok")
+            self.assertEqual(row["literal"], edit)
+            self.assertGreater(row["reused_nodes"], 0)
+            self.assertGreater(row["incr_steps"], 0)
+            self.assertEqual(len(row["incr_ms"]), 2)
+        self.assertGreater(results["structural"]["scratch_steps"],
+                           results["early-literal"]["scratch_steps"])
         self.assertEqual(results["last.hz"]["literal"], "41 -> 42")
         self.assertEqual(results["branch.hz"]["literal"], "8 -> 9")
         self.assertEqual(results["string.hz"]["literal"], '"last" -> "last!"')

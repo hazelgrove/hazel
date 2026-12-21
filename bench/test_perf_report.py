@@ -76,6 +76,31 @@ def report(work, timings, incr=NO_INCR):
 
 
 class CompareWork(unittest.TestCase):
+    def test_editor_work_independent_of_timing(self):
+        timings = pr.compare_timings(time_side({"move": [1, 3]}),
+                                     time_side({"move": [2, 4]}), 2, 1)
+        for name in ("let100/move", "let500/move", "let100/edit", "let500/edit"):
+            base = dict(work_side(a=42), editor_calls={name: 10000})
+            head = dict(work_side(a=42), editor_calls={name: 15000})
+            result = report(pr.compare_work(base, head), timings)
+            self.assertTrue(result["significant"])
+            comment = pr.render(result, full=False)
+            self.assertIn(name, comment)
+            self.assertIn("editor work", comment)
+            self.assertNotIn("0 programs)", comment)
+            self.assertEqual(result["work"]["total_head"], 42)
+            self.assertFalse(pr.compare_work(work_side(a=42), head)["significant"])
+            self.assertTrue(pr.compare_work(base, work_side(a=42))["significant"])
+            head["editor_calls"][name] = 10001
+            self.assertFalse(pr.compare_work(base, head)["significant"])
+
+    def test_memo_hit_ast_walk(self):
+        # Release builds with and without FloatLitBits.of_key on every hit.
+        base = dict(work_side(), editor_calls={"let100/move": 20782, "let500/move": 97317})
+        head = dict(work_side(), editor_calls={"let100/move": 26966, "let500/move": 106706})
+        work = pr.compare_work(base, head)
+        self.assertEqual([r["significant"] for r in work["editor_calls"]], [True, True])
+
     def test_identical_counts(self):
         w = pr.compare_work(work_side(a=1000, b=5), work_side(a=1000, b=5))
         self.assertFalse(w["significant"])

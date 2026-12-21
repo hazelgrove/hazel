@@ -103,6 +103,66 @@ let write_json = (out: option(string), json: Yojson.Safe.t): unit =>
     close_out(oc);
   };
 
+/* js_of_ocaml stubs Gc.counters. V8 precise coverage counts calls even
+   for hot functions. Local Inspector commands complete synchronously.
+   Sum only this bundle's function ranges, excluding Node and its GC. */
+let editor_calls = () => {
+  open Js_of_ocaml;
+  let count =
+    Js.Unsafe.pure_js_expr(
+      {|(function(run) {
+    const session = new (require("node:inspector").Session)();
+    session.connect();
+    function post(method, params) {
+      let response;
+      session.post("Profiler." + method, params || {}, function(error, data) {
+        response = {error, data};
+      });
+      if (!response || response.error) throw new Error("Inspector failed: " + method);
+      return response.data;
+    }
+    try {
+      post("enable");
+      post("startPreciseCoverage", {callCount:true, detailed:false});
+      run();
+      const scripts = post("takePreciseCoverage").result;
+      post("stopPreciseCoverage");
+      const bundle = scripts.find(s => s.url === require("node:url").pathToFileURL(__filename).href);
+      return bundle.functions.reduce((sum, f) => sum + f.ranges[0].count, 0);
+    } finally {
+      session.disconnect();
+    }
+  })|},
+    );
+  EditorWork.(
+    List.concat_map(
+      n => {
+        let z = zipper_of(let_chain(n));
+        List.map(
+          ((label, actions)) => {
+            let copy = fresh_copy(z);
+            prime(copy);
+            let changed = perform(copy, actions);
+            let calls: int =
+              Js.Unsafe.fun_call(
+                count,
+                [|
+                  Js.Unsafe.inject(Js.wrap_callback(() => prime(changed))),
+                |],
+              );
+            if (calls <= 0) {
+              failwith("missing editor work counts");
+            };
+            (Printf.sprintf("let%d/%s", n, label), `Int(calls));
+          },
+          [("move", move), ("edit", edit)],
+        );
+      },
+      [100, 500],
+    )
+  );
+};
+
 let () = {
   let rec parse_args = ((step_limit, out, paths)) =>
     fun
@@ -128,6 +188,8 @@ let () = {
       },
     roots,
   );
+  /* Keep editor ids and memo state independent of corpus contents. */
+  let calls = editor_calls();
   let programs = List.concat_map(find_hz, roots);
   let results =
     List.map(
@@ -154,6 +216,7 @@ let () = {
     `Assoc([
       ("step_limit", `Int(step_limit)),
       ("programs", `List(results)),
+      ("editor_calls", `Assoc(calls)),
     ]),
   );
 };

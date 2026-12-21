@@ -42,6 +42,22 @@ commented. Forks get the check but not the comment.
 
 ### What it measures
 
+**Editor work** (`bench/perf_work.re`). The four `editor_calls` entries
+measure the same primed `let100` and `let500` move and edit passes as the
+timing harness. Each starts after the action and counts calls through
+`CachedStatics` and `CachedSyntax`. The js_of_ocaml runtime stubs OCaml's GC
+counters, so the harness uses Node's local Inspector with V8 precise coverage
+and sums function entry counts in the bundle. Timing runs use a separate
+process without profiling. Calls measure work such as recursive AST visits.
+They cannot detect every allocation or extra work inside a single call.
+
+Changes of at least `EDITOR_CALL_PCT` percent in either direction, or a
+missing head counter, trigger the advisory comment even if timing ranges
+overlap. Small variations in runtime bookkeeping are ignored. Compare
+like builds on the same Node version, since compiler inlining can change
+call counts. The raw field is separate from evaluator steps and their totals.
+When the fallback base harness predates counters, there is no comparison.
+
 **Evaluator work** (deterministic, `bench/perf_work.re`). The steps the
 evaluator's trampoline takes (`Evaluator.evaluate_counting_work_limited`, the
 count the budgets use) on a cold run of every program in `hazel-programs/` and
@@ -72,6 +88,13 @@ such a literal are skipped as `no-literal`, and programs that are already a
 value (no steps from scratch, such as a lesson that is a bare `0`) as
 `zero-steps`: there is nothing to re-evaluate, and the overheads of two
 empty runs would skew the ratios.
+
+Two additional rows use a small program with two independent chains of
+24 additions. `generated/early-literal` changes the first seed from 2 to 3
+with its id intact. `generated/structural` wraps that seed in a fresh
+addition, `2 + 1`, retaining the original operand. Both edits should
+propagate through one chain while leaving the other reusable. They run
+once per suite of programs with the same repetition and validation rules.
 
 Each repetition evaluates the original program to seed the cache. The two
 timed runs use independent parses of the edited program, so memoized
@@ -133,15 +156,28 @@ in the steps when it matters.
   `move` and `edit` most of the pass is memo hits, so they also show a
   regression in the memo tables. (An earlier `warm` scenario, a pass over an
   unchanged primed program, showed nothing `move` does not, and was dropped.)
+- `rich/cold` checks a module, a polymorphic identity and a sum type with
+  exhaustive case analysis, exercising pattern coverage. `rich/tydi` times
+  completion of a partial module member after statics.
+- `paste/list64`, `paste/list256` and their tuple counterparts measure the
+  editor paste action and subsequent MakeTerm pass separately. Compare
+  growth across the two sizes when investigating quadratic behavior.
 - evaluating `bench/eval-bench.hz` the way `hazel bench-eval` times it: plain
   and incremental (seeding the incremental cache).
 
-Every scenario is a whole pass, not what the editor does per action: the
+Each let-chain scenario is a whole pass, not what the editor does per action: the
 editor updates through `Editor.Update.calculate` with the previous state, and
 these do not go through it. So `move` and `edit` show what a whole pass costs
 after an action, not what the action costs. Timing the editor's real update
 path is part of the follow-up plan in
 [#2771](https://github.com/hazelgrove/hazel/issues/2771).
+
+The PR defaults retain five timing rounds per side with one measured run
+after warmup, and one incremental round with one repetition over the full
+corpus. The report lets V8 schedule collections during incremental runs
+to avoid hundreds of forced collections. Treat individual incremental
+times as diagnostic and use the step counts for regression detection.
+Standalone runs can still force collections with `--expose-gc`.
 
 Each round runs every benchmark `--reps` times after an untimed run and keeps
 the median. The report runs `--rounds` rounds per side (both default to

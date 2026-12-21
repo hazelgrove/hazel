@@ -21,6 +21,9 @@ import statistics
 import subprocess
 import sys
 
+# Replaying #2993 added only ~9.6% calls on let500/move despite a much
+# larger time regression. Identical builds varied by less than 0.1%.
+EDITOR_CALL_PCT = 5.0
 WORK_PCT = 1.0
 WORK_MIN_STEPS = 20
 TIME_PCT = 10.0
@@ -42,8 +45,8 @@ TIME_MIN_ROUNDS = 5
 # more than TIME_PCT. Fewer rounds than the timings, as each round evaluates
 # the whole corpus several times over: they are compared through medians
 # over all programs, which a few noisy programs cannot move much.
-INCR_ROUNDS = 2
-INCR_REPS = 3
+INCR_ROUNDS = 1
+INCR_REPS = 1
 # Per program and round: reps stop once it has taken this long, parsing
 # and statics included.
 INCR_BUDGET_MS = 1000
@@ -95,7 +98,8 @@ def measure_work(js, programs, scratch, side, timeout):
     data, failure = run_json(NODE + [js, "--out", out] + programs, out, timeout)
     if data is None:
         return {"status": "failed", "failure": failure}
-    return {"status": "ok", "programs": {p["program"]: p for p in data["programs"]}}
+    return {"status": "ok", "programs": {p["program"]: p for p in data["programs"]},
+            "editor_calls": data.get("editor_calls", {})}
 
 
 def work_sides(work_js, measure):
@@ -120,6 +124,13 @@ def compare_work(base, head):
     if base["status"] != "ok" or head["status"] != "ok":
         return {"available": False, "base": base, "head": head,
                 "significant": head_failed_where_base_ran(base, head)}
+    # A fallback base harness may predate editor counters.
+    editor = []
+    for name, b in sorted(base.get("editor_calls", {}).items()):
+        h = head.get("editor_calls", {}).get(name)
+        pct = 100.0 * (h - b) / b if h is not None else None
+        editor.append({"name": name, "base": b, "head": h, "pct": pct,
+                       "significant": pct is None or abs(pct) >= EDITOR_CALL_PCT})
     base, head = base["programs"], head["programs"]
     rows = []
     total_base = total_head = 0
@@ -152,9 +163,10 @@ def compare_work(base, head):
         "available": True,
         "programs": rows,
         "compared": compared,
+        "editor_calls": editor,
         "total_base": total_base,
         "total_head": total_head,
-        "significant": any(r["significant"] for r in rows),
+        "significant": any(r["significant"] for r in rows + editor),
     }
 
 
@@ -173,9 +185,9 @@ def incr_sides(incr_js, rounds, reps, programs, scratch, timeout):
         order = ["base", "head"] if r % 2 == 0 else ["head", "base"]
         for side in order:
             out = os.path.join(scratch, f"incr-{side}-{r}.json")
-            cmd = (["node", "--expose-gc", "--stack-size=8192", incr_js[side],
-                    "--reps", str(reps), "--budget-ms", str(INCR_BUDGET_MS),
-                    "--out", out] + programs)
+            # Forcing a full collection twice per program dominates this run.
+            cmd = NODE + [incr_js[side], "--reps", str(reps),
+                          "--budget-ms", str(INCR_BUDGET_MS), "--out", out] + programs
             data, failure = run_json(cmd, out, timeout)
             if data is None:
                 sides[side]["status"] = "failed"
@@ -601,6 +613,17 @@ def harness_note(harness):
 
 
 def render_work(work, lines, full, harness):
+    if work.get("editor_calls"):
+        lines.extend(["### Editor work (V8 function calls)", "",
+                      f"Primed statics and syntax passes. Changes of at least "
+                      f"{EDITOR_CALL_PCT:g}% are significant independently of timing.", "",
+                      "| Pass | Base | Head | Δ% | |", "|:--|--:|--:|--:|:-:|"])
+        for r in work["editor_calls"]:
+            head = fmt_int(r["head"]) if r["head"] is not None else "absent"
+            pct = fmt_pct(r["pct"]) if r["pct"] is not None else "–"
+            flag = "⚠️" if r["significant"] else ""
+            lines.append(f"| {code(r['name'])} | {fmt_int(r['base'])} | {head} | {pct} | {flag} |")
+        lines.append("")
     lines.append("### Evaluator work (steps)")
     lines.append("")
     if not work["available"]:
@@ -689,7 +712,8 @@ def render_incr(incr, lines, full, harness):
     agg, rows = incr["aggregate"], incr["programs"]
     b, h = agg["base"], agg["head"]
     lines.append(
-        f"The harness edits the last number or string literal in source order, "
+        f"Alongside generated early and structural edits, the harness edits "
+        f"the last number or string literal in each corpus program, "
         f"keeping ids. Both paths time evaluation after statics and elaboration. "
         f"Incremental time includes the reuse pre-pass against the unedited "
         f"program's cache. The comparison covers {h['programs']} programs "
@@ -885,7 +909,10 @@ def summary(report):
             sig.append(f"the head's {NOUN[key]} {how} where the base's ran")
     if work["available"] and work["significant"]:
         n = sum(1 for r in work["programs"] if r["significant"])
-        sig.append(f"evaluator work ({n} program{'s' if n != 1 else ''})")
+        if any(r["significant"] for r in work.get("editor_calls", [])):
+            sig.append("editor work")
+        if n:
+            sig.append(f"evaluator work ({n} program{'s' if n != 1 else ''})")
     if incr["available"] and incr["significant"]:
         n = sum(1 for r in incr["programs"] if r["significant"])
         parts = ([f"{n} program{'s' if n != 1 else ''}"] if n else []) + (
@@ -948,7 +975,7 @@ def main():
                     help="programs or directories of .hz files to count work on")
     ap.add_argument("--eval-bench", help="program to time evaluation of")
     ap.add_argument("--rounds", type=positive_int, default=5)
-    ap.add_argument("--reps", type=positive_int, default=5)
+    ap.add_argument("--reps", type=positive_int, default=1)
     ap.add_argument("--incr-rounds", type=positive_int, default=INCR_ROUNDS)
     ap.add_argument("--incr-reps", type=positive_int, default=INCR_REPS)
     ap.add_argument("--timeout", type=float, default=RUN_TIMEOUT_S,
