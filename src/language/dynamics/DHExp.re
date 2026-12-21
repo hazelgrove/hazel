@@ -126,6 +126,8 @@ let rec ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
             | Some(_)
             | None => continue(exp)
             }
+          | Constructor(_) =>
+            continue(map_constructor_typ(Typ.subst(s, tpat), exp))
           | Asc(_)
           | FixF(_)
           | Fun(_)
@@ -153,8 +155,6 @@ let rec ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
           | Match(_)
           | LivelitName(_)
           | DynamicErrorHole(_)
-          | Constructor(_) =>
-            continue(map_constructor_typ(Typ.subst(s, tpat), exp))
           | Filter(_)
           | If(_)
           | EmptyHole

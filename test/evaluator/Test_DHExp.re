@@ -722,18 +722,7 @@ let ty_comparable_tests = [
         Typ.sum([variant("A", None), variant("B", Some(b_ty))]);
       let a_unknown = () => ctr("A", ab_with(Typ.unknown(Internal)));
       let a_fn = () => ctr("A", ab_with(Typ.arrow(Typ.int(), Typ.int())));
-      check(
-        bool,
-        "A_unknown == A_fn",
-        false,
-        DHExp.ty_comparable(a_unknown(), a_fn()),
-      );
-      check(
-        bool,
-        "A_fn == A_unknown",
-        false,
-        DHExp.ty_comparable(a_fn(), a_unknown()),
-      );
+      comparable("A_unknown == A_fn", false, a_unknown(), a_fn());
       comparable(
         "untyped constructor",
         false,
