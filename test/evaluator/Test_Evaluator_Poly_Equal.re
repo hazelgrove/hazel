@@ -171,6 +171,38 @@ let tests = (
             ),
           ),
         );
+        /* A generic sum instantiated with a function type: the stored
+           constructor types must be instantiated too, or the guard misses
+           the function and different constructors are judged unequal. The
+           comparison is incomparable, so it is stuck rather than decided. */
+        let generic_sum =
+          "let a = typfun X -> fun (x : X) -> let y : +A(X)+B(X) = A(x) in y in "
+          ++ "let b = typfun X -> fun (x : X) -> let y : +A(X)+B(X) = B(x) in y in ";
+        let stuck = (msg, s) =>
+          check(
+            Alcotest.bool,
+            msg,
+            true,
+            switch (DHExp.term_of(parse_and_evaluate(s))) {
+            | BinOp(Poly(Equals), _, _) => true
+            | _ => false
+            },
+          );
+        stuck(
+          "Generic sum at a function type, different constructors",
+          generic_sum
+          ++ "a@<Int -> Int>(fun x -> x) == b@<Int -> Int>(fun x -> x)",
+        );
+        stuck(
+          "Generic sum at a function type, same constructor",
+          generic_sum
+          ++ "a@<Int -> Int>(fun x -> x) == a@<Int -> Int>(fun x -> x)",
+        );
+        evaluation_test(
+          "Generic sum at Int, different constructors",
+          bool(false),
+          elaborate(parse_exp(generic_sum ++ "a@<Int>(1) == b@<Int>(2)")),
+        );
       },
     ),
   ],

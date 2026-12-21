@@ -59,25 +59,39 @@ let assign_name_if_none = (t, name) =>
     t,
   );
 
-/* The type variables free in some type embedded in [exp]. Those bound by a
-   `TypFun` in [exp] are included, which is harmless when picking a name
-   apart from all of them. */
+/* The type stored on a constructor, which `Exp.map_term` does not visit:
+   [f_typ] does not see it, so callers that rewrite types must handle it. */
+let map_constructor_typ = (f: Typ.t => Typ.t, exp: t): t =>
+  switch (term_of(exp)) {
+  | Constructor(c, Some(Some(ty))) =>
+    let (_, rewrap) = IdTagged.unwrap(exp);
+    (Constructor(c, Some(Some(f(ty)))): term) |> rewrap;
+  | _ => exp
+  };
+
+/* The type variables free in some type embedded in [exp], including the
+   types stored on constructors. Those bound by a `TypFun` in [exp] are
+   included, which is harmless when picking a name apart from all of them. */
 let embedded_ty_vars = (exp: t): list(TyVar.t) => {
   let vars = ref([]);
+  let collect = typ => {
+    vars := Typ.free_vars(typ) @ vars^;
+    typ;
+  };
   let _: t =
     Exp.map_term(
-      ~f_typ=
-        (_, typ) => {
-          vars := Typ.free_vars(typ) @ vars^;
-          typ;
-        },
+      ~f_typ=(_, typ) => collect(typ),
+      ~f_exp=(continue, exp) => continue(map_constructor_typ(collect, exp)),
       exp,
     );
   vars^;
 };
 
 /* Capture-avoiding: a binder that would capture a type variable free in [s]
-   is renamed, here for `TypFun` and by `Typ.subst` inside embedded types. */
+   is renamed, here for `TypFun` and by `Typ.subst` inside embedded types.
+   The types stored on constructors are substituted too: the comparability
+   guard of `==` reads them, so a generic sum instantiated with a function
+   type must show that function type there. */
 let rec ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
   switch (TPat.tyvar_of_utpat(tpat)) {
   | None => exp
@@ -137,11 +151,12 @@ let rec ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
           | LivelitName(_)
           | DynamicErrorHole(_)
           | Filter(_)
+          | Constructor(_) =>
+            continue(map_constructor_typ(Typ.subst(s, tpat), exp))
           | If(_)
           | EmptyHole
           | Invalid(_)
           | Undefined
-          | Constructor(_)
           | Var(_)
           | Atom(_)
           | DrvQuote(_)

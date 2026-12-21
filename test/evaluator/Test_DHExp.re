@@ -242,6 +242,9 @@ let assign_name_tests = [
   ),
 ];
 
+let variant = (c, payload) =>
+  ConstructorMap.Variant(c, ConstructorMap.empty_variant_ann, payload);
+
 let ty_subst_tests = [
   test_case("ty_subst replaces the type variable in ascriptions", `Quick, () =>
     check(
@@ -384,6 +387,83 @@ let ty_subst_tests = [
     },
   ),
   test_case(
+    "ty_subst substitutes into the types stored on constructors",
+    `Quick,
+    () => {
+      /* +A(a) +B(a), instantiated at Int -> Int */
+      let sum = arg =>
+        Typ.sum([variant("A", Some(arg)), variant("B", Some(arg))]);
+      let fn_ty = () => Typ.arrow(Typ.int(), Typ.int());
+      let ap = (c, arg_ty, arg) =>
+        Exp.ap(
+          Forward,
+          Exp.constructor(c, Some(Some(Typ.arrow(arg_ty, sum(arg_ty))))),
+          arg,
+        );
+      let id = () => Exp.fn(Pat.var("x"), Exp.var("x"), None, None);
+      let inst = d => DHExp.ty_subst(fn_ty(), tp_a(), d);
+      check(
+        exp,
+        "A(id)[Int -> Int/a]",
+        ap("A", fn_ty(), id()),
+        inst(ap("A", ty_a(), id())),
+      );
+      check(
+        exp,
+        "nullary constructor",
+        Exp.constructor("A", Some(Some(sum(fn_ty())))),
+        inst(Exp.constructor("A", Some(Some(sum(ty_a()))))),
+      );
+      /* So the comparability guard of `==` sees the function payload. */
+      check(
+        bool,
+        "A(id) and B(id) are not comparable once instantiated",
+        false,
+        DHExp.ty_comparable(
+          inst(ap("A", ty_a(), id())),
+          inst(ap("B", ty_a(), id())),
+        ),
+      );
+      check(
+        bool,
+        "A(1) and B(2) are comparable once instantiated at Int",
+        true,
+        DHExp.ty_comparable(
+          DHExp.ty_subst(Typ.int(), tp_a(), ap("A", ty_a(), Exp.int(1))),
+          DHExp.ty_subst(Typ.int(), tp_a(), ap("B", ty_a(), Exp.int(2))),
+        ),
+      );
+    },
+  ),
+  test_case(
+    "ty_subst avoids capture of a variable free in a constructor type",
+    `Quick,
+    () => {
+      /* (typfun b -> A : +A(b/1 -> a))[b/a]: the binder is renamed, and
+         clear of `b/1`, which occurs only in the constructor's type. */
+      let b1 = () => Language.Typ.temp(Var(TyVar_Util.renamed("b", 1)));
+      let ctr = ty =>
+        Exp.constructor(
+          "A",
+          Some(Some(Typ.sum([variant("A", Some(ty))]))),
+        );
+      check(
+        exp_type_alpha,
+        "(typfun b -> A : +A(b/1 -> a))[b/a]",
+        Exp.typ_fun(
+          TPat.var("c"),
+          ctr(Typ.arrow(b1(), Typ.var("b"))),
+          None,
+        ),
+        DHExp.ty_subst(
+          Typ.var("b"),
+          tp_a(),
+          Exp.typ_fun(tp_b(), ctr(Typ.arrow(b1(), ty_a())), None),
+        ),
+      );
+    },
+  ),
+  test_case(
     "ty_subst with a non-variable type pattern is the identity",
     `Quick,
     () => {
@@ -411,9 +491,6 @@ let drv = (v, sort) =>
     Language.DrvGrammar.Exp(Drv.Exp.fresh(Language.DrvGrammar.Var(v))),
     sort,
   );
-
-let variant = (c, payload) =>
-  ConstructorMap.Variant(c, ConstructorMap.empty_variant_ann, payload);
 
 let ty_comparable_tests = [
   test_case(
