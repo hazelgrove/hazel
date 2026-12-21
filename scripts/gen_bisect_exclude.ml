@@ -43,7 +43,8 @@ let is_ident_char = function
 (* [text] with comments and the contents of string and character literals
    turned into spaces, so that neither hides a binding name from the regexps
    above nor looks like one. [reason] selects the comment syntax. Block comments
-   nest, and a string inside one may hold its closing delimiter. *)
+   nest, and a string inside one may hold its closing delimiter, but an
+   apostrophe inside one is ordinary text. *)
 let code_of ~reason text =
   let length = String.length text in
   let code = Bytes.of_string text in
@@ -66,26 +67,34 @@ let code_of ~reason text =
       | '\\' -> skip_string (i + 2)
       | _ -> skip_string (i + 1)
   in
-  (* [{|...|}] or [{id|...|id}], if one starts at [i]. *)
+  let rec skip_while accepts i =
+    if i < length && accepts text.[i] then skip_while accepts (i + 1) else i
+  in
+  (* [{|...|}] or [{id|...|id}], or a quoted extension such as
+     [{%name id|...|id}], if one starts at [i]. *)
   let skip_quoted i =
-    let rec bar j =
-      if j >= length then None
-      else
-        match text.[j] with
-        | 'a' .. 'z' | '_' -> bar (j + 1)
-        | '|' -> Some j
-        | _ -> None
+    let delimiter =
+      if at (i + 1) "%" then
+        skip_while (( = ) '%') (i + 1)
+        |> skip_while (fun c -> is_ident_char c || c = '.' || c >= '\128')
+        |> skip_while (fun c -> String.contains " \t\r\n" c)
+      else i + 1
     in
-    match bar (i + 1) with
-    | None -> None
-    | Some j ->
-        let close = "|" ^ String.sub text (i + 1) (j - i - 1) ^ "}" in
-        let rec find k =
-          if k >= length then None
-          else if at k close then Some (k + String.length close)
-          else find (k + 1)
-        in
-        find (j + 1)
+    (* Bytes past ASCII are the UTF-8 letters a delimiter may contain. *)
+    let bar =
+      skip_while
+        (function 'a' .. 'z' | '_' | '\128' .. '\255' -> true | _ -> false)
+        delimiter
+    in
+    if not (at bar "|") then None
+    else
+      let close = "|" ^ String.sub text delimiter (bar - delimiter) ^ "}" in
+      let rec find k =
+        if k >= length then None
+        else if at k close then Some (k + String.length close)
+        else find (k + 1)
+      in
+      find (bar + 1)
   in
   (* A character literal, as opposed to a type variable or a primed name. *)
   let skip_char i =
@@ -95,20 +104,26 @@ let code_of ~reason text =
     else if i + 2 < length && text.[i + 2] = '\'' then Some (i + 3)
     else None
   in
-  let skip_literal i =
+  let skip_string_literal i =
     match text.[i] with
     | '"' -> Some (skip_string (i + 1))
     | '{' -> skip_quoted i
-    | '\'' -> skip_char i
     | _ -> None
   in
+  let skip_literal i =
+    if text.[i] = '\'' then skip_char i else skip_string_literal i
+  in
+  (* The compilers read ['"'] and ['\"'] as characters even in a comment, so the
+     quote in either opens no string. *)
   let rec skip_block depth i =
     if i >= length then length
     else if at i opening then skip_block (depth + 1) (i + 2)
     else if at i closing then
       if depth = 1 then i + 2 else skip_block (depth - 1) (i + 2)
+    else if at i "'\"'" then skip_block depth (i + 3)
+    else if at i "'\\\"'" then skip_block depth (i + 4)
     else
-      match skip_literal i with
+      match skip_string_literal i with
       | Some stop -> skip_block depth stop
       | None -> skip_block depth (i + 1)
   in

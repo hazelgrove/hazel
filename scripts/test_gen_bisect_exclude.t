@@ -88,3 +88,69 @@ written inside a comment or a string is not one.
     name "t_of_yojson";
     name "yojson_of_t";
   ]
+
+An apostrophe in a block comment starts no character literal, so a backslash
+after it cannot run on past the end of the comment. A quote written as a
+character there opens no string.
+
+  $ rm src/*
+  $ cat > src/a.re <<'END'
+  > [@deriving sexp]
+  > type t = int;
+  > /* it's '\ */
+  > let sexp_of_t = x => x;
+  > let c = 'c';
+  > /* '"' and '\"' */
+  > let t_of_sexp = x => x;
+  > END
+  $ cat > src/b.ml <<'END'
+  > type t = int [@@deriving sexp]
+  > (* it's '\ *)
+  > let sexp_of_t x = x
+  > let c = 'c'
+  > (* '"' and '\"' *)
+  > let t_of_sexp x = x
+  > END
+  $ ./gen_bisect_exclude.exe src
+  file "src/a.re" [
+    name "__t_of_sexp__";
+    name "t_of_yojson";
+    name "yojson_of_t";
+  ]
+  file "src/b.ml" [
+    name "__t_of_sexp__";
+    name "t_of_yojson";
+    name "yojson_of_t";
+  ]
+
+A quote inside a quoted string or a quoted extension, whatever its delimiter,
+hides none of the bindings after it.
+
+  $ rm src/*
+  $ cat > src/a.re <<'END'
+  > [@deriving sexp]
+  > type t = int;
+  > let plain = {|a " b|};
+  > let sexp_of_t = x => x;
+  > let unicode = {é|a " |} b|é};
+  > let t_of_sexp = x => x;
+  > END
+  $ cat > src/b.ml <<'END'
+  > type t = int [@@deriving sexp]
+  > let named = {some_id|a " |} b|some_id}
+  > let sexp_of_t x = x
+  > let extension = {%foo|a " b|}
+  > let t_of_sexp x = x
+  > {%%foo.bar délim|a " b|délim}
+  > let __t_of_sexp__ x = x
+  > END
+  $ ./gen_bisect_exclude.exe src
+  file "src/a.re" [
+    name "__t_of_sexp__";
+    name "t_of_yojson";
+    name "yojson_of_t";
+  ]
+  file "src/b.ml" [
+    name "t_of_yojson";
+    name "yojson_of_t";
+  ]
