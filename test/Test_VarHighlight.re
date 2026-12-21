@@ -548,6 +548,20 @@ let test_ctr_pat_in_case =
     },
   );
 
+/* Whether a type-level Var entry is a constructor definition in a sum. */
+let is_ctr_def = (info: Info.t): bool =>
+  switch (info) {
+  | InfoTyp(ti) => Info.typ_is_constructor_expected(ti)
+  | InfoDrv(_)
+  | InfoExp(_)
+  | InfoPat(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | Secondary(_) => false
+  };
+
 let test_ctr_def_named_like_its_type =
   test_case(
     "Constructor: definition sharing its type's name is not a type reference",
@@ -575,10 +589,12 @@ let test_ctr_def_named_like_its_type =
         false,
         has_id(ctr_ids, tpat_id),
       );
-      /* The annotation `Foo` refers to the alias, not the constructor */
+      /* The annotation `Foo` refers to the alias, not the constructor. The
+         sum has more than one entry for its `Foo`, and find_tvar_refs lists
+         them in an order that depends on how many ids earlier tests made. */
       let (_, ann_info) =
         List.find_exn(
-          ~f=((id, _)) => !Id.equal(id, ctr_def_id),
+          ~f=((_, info)) => !is_ctr_def(info),
           find_tvar_refs(info_map, "Foo"),
         );
       let ann_ids = highlight_ids(info_map, ann_info);
@@ -606,12 +622,7 @@ let test_bare_ctr_def_named_like_its_type =
       let info_map = statics(exp);
       let defs =
         List.filter(
-          ~f=
-            ((_, info: Info.t)) =>
-              switch (info) {
-              | InfoTyp(ti) => Info.typ_is_constructor_expected(ti)
-              | _ => false
-              },
+          ~f=((_, info)) => is_ctr_def(info),
           find_tvar_refs(info_map, "Foo"),
         );
       check(bool, "found bare constructor definition", true, defs != []);
