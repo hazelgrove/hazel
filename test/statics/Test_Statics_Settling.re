@@ -950,9 +950,10 @@ let tests = (
       "type T = A(Int) + B in case 1 | (A(x)) => x | _ => 0 end",
       "Expecting type Int but got inconsistent type T",
     ),
-    unmarked(
+    marks_anywhere(
       "A constructor application pattern that fits is unmarked",
       "type T = A(Int) + B in case A(1) | A(x) => x | B => 0 end",
+      [],
     ),
     marks_by_sort(
       "An applied nullary constructor pattern is marked on its head and matches as a hole",
