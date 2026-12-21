@@ -250,11 +250,14 @@ and in_pat =
         listed(x) || List.mem(avoid, x, ~equal=String.equal)
           ? fresh(Var.next_name(x)) : x;
       let x' = fresh(Var.next_name(x));
+      /* The renamed binder keeps its ids: a path root naming it (`x.T`)
+         names it by its site, and in_typ renames the root along with it */
+      let (_, rewrap) = Pat.unwrap(p);
       (
         env_acc
         |> Environment.extend(_, (x, Exp.fresh(Var(x'))))
         |> Environment.extend(_, (x', Exp.fresh(Var(x')))),
-        Var(x') |> Pat.fresh,
+        rewrap(Var(x')),
       );
     };
 
@@ -302,6 +305,15 @@ and in_pat =
   };
 }
 
+/* The name in_pat renamed [x] to, if it did: the environment lists x as
+   another variable */
+and renamed = (env: Environment.t(Exp.t), x: Var.t): option(Var.t) =>
+  switch (Environment.lookup(env, x)) {
+  | Some({ term: Var(x'), _ }) when !String.equal(x, x') => Some(x')
+  | Some(_)
+  | None => None
+  }
+
 and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
   Typ.map_term(
     ~f_exp=_ => go(avoid, env),
@@ -327,10 +339,47 @@ and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
         | Projector(_)
         | Rec(_, _)
         | Poly(_, _)
-        | ProdProjection(_, _)
         | ProdExtension(_, _)
         | ProofOf(_)
         | DrvQuoteTy(_) => cont(t)
+        /* A path's root names a value binder, by its site. One in_pat
+           renamed away from capture (m to m') takes the new name too, so
+           the path reads as rooted at the binder it names (`m'.T`), not
+           at an outer `m`. Only roots: a type variable of the same name
+           is another binding. */
+        | ProdProjection(root, label) =>
+          let (root_term, rewrap_root) = Typ.unwrap(root);
+          switch (root_term) {
+          | Var(y) =>
+            switch (renamed(env, TyVar.written(y))) {
+            | Some(y') =>
+              let y' =
+                switch (TyVar.site(y)) {
+                | Some(site) => TyVar.at(y', site)
+                | None => TyVar.of_written(y')
+                };
+              cont(ProdProjection(rewrap_root(Var(y')), label) |> rewrap);
+            | None => cont(t)
+            }
+          | Unknown(_)
+          | Atom(_)
+          | List(_)
+          | Arrow(_, _)
+          | Sum(_)
+          | Prod(_)
+          | ExplicitNonlabel
+          | Label(_)
+          | TupLabel(_, _)
+          | Parens(_)
+          | Projector(_)
+          | Rec(_, _)
+          | Poly(_, _)
+          | ProdProjection(_, _)
+          | ProdExtension(_, _)
+          | ProofOf(_)
+          | DrvQuoteTy(_)
+          | Sig(_) => cont(t)
+          };
         // The item types only: the generic traversal would also visit the
         // item patterns
         | Sig(Open(items)) =>

@@ -169,6 +169,63 @@ let rec step_to_end = (fuel, exp) =>
   | _ => exp
   };
 
+/* The path roots in [exp] written apart from the value binder they name:
+   (written, binder's name) for each */
+let misnamed_roots = (exp: Exp.t): list((string, string)) => {
+  let names = ref([]);
+  let roots = ref([]);
+  ignore(
+    Exp.map_term(
+      ~f_pat=
+        (cont, p: Pat.t) => {
+          Pat.is_var(p)
+          |> Option.iter(~f=x => names := [(Pat.rep_id(p), x), ...names^]);
+          cont(p);
+        },
+      ~f_typ=
+        (cont, ty: Typ.t) => {
+          switch (ty.term) {
+          | ProdProjection({ term: Var(y), _ }, _) =>
+            switch (TyVar.site(y)) {
+            | Some(Binder(site)) =>
+              roots := [(site, TyVar.written(y)), ...roots^]
+            | Some(Builtin | Opened(_))
+            | None => ()
+            }
+          | Unknown(_)
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | Var(_)
+          | List(_)
+          | Arrow(_)
+          | Sum(_)
+          | Prod(_)
+          | ExplicitNonlabel
+          | Label(_)
+          | TupLabel(_)
+          | Parens(_)
+          | Projector(_)
+          | Rec(_)
+          | Poly(_)
+          | ProofOf(_)
+          | ProdProjection(_)
+          | ProdExtension(_)
+          | Sig(_) => ()
+          };
+          cont(ty);
+        },
+      exp,
+    ),
+  );
+  List.filter_map(roots^, ~f=((site, written)) =>
+    switch (List.Assoc.find(names^, site, ~equal=Id.equal)) {
+    | Some(name) when !String.equal(name, written) => Some((written, name))
+    | Some(_)
+    | None => None
+    }
+  );
+};
+
 /* Evaluated and stepped, a program whose result holds two copies of
    something with binders: no site its types name lacks a binder, no two
    binders share an id, and the copies name [sites] different binders. */
@@ -538,6 +595,42 @@ let tests = (
       "Each copy of a module has its own type binder",
       ~sites=2,
       "let m = { type T = Int; let f = fun (x : T) -> x } in (m, m)",
+    ),
+    /* Unrolling a recursive function puts a copy of it under its own
+       binders, which substitution renames away from capture (m to m'). A
+       path rooted at a renamed binder still names it, and reads as it:
+       `m'.T`, not the outer `m.T` */
+    test_case(
+      "A path rooted at a binder renamed away from capture follows it",
+      `Quick,
+      () => {
+        let program = "let f = fun (m : { ? }) -> fun (x : m.T) -> if false then f(m)(x) else x in f";
+        List.iter(
+          [
+            ("evaluated", parse_and_evaluate(program)),
+            (
+              "stepped",
+              elaborate(parse_exp(program))
+              |> Exp.replace_all_ids
+              |> step_to_end(10),
+            ),
+          ],
+          ~f=((how, result)) => {
+            check(
+              list(id),
+              how ++ ": dangling sites",
+              [],
+              dangling(result),
+            );
+            check(
+              list(pair(string, string)),
+              how ++ ": roots written apart from their binders",
+              [],
+              misnamed_roots(result),
+            );
+          },
+        );
+      },
     ),
     /* A type application copies the type for each mention, all ids shared
        (#2493/F36) */
