@@ -5,8 +5,6 @@
 open Alcotest;
 open Language;
 
-module Fresh = IdTagged.FreshGrammar;
-
 let t = (term: Typ.term): Typ.t => Typ.fresh(term);
 let tp = (term: TPat.term): TPat.t => TPat.fresh(term);
 let name = TyVar.of_written;
@@ -357,16 +355,18 @@ let ctx_in = (src: string): Ctx.t => {
   let rec body = (e: Exp.t) =>
     switch (e.term) {
     | TyAlias(_, _, e) => body(e)
-    /* Past the aliases: the final body. */
+    /* A wildcard on purpose: the first expression that is not a type alias,
+       whatever its form, is the body being looked for. */
     | _ => e
     };
   Info.ctx_of(Language.Id.Map.find_exn(map, Exp.rep_id(body(parsed))));
 };
 
-let aliases = "type Option(a) = None + Some(a) in type Both(a, b) = + Two(a, b) in type Flip(a, b) = Both(b, a) in type Flag = Option(Bool) in type Again = Flag";
+let aliases = "type Color = Red + Green in type Option(a) = None + Some(a) in type Both(a, b) = + Two(a, b) in type Flip(a, b) = Both(b, a) in type Flag = Option(Bool) in type Again = Flag";
 
 let ap = (f, args) =>
   switch (args) {
+  | [] => failf("%s is applied to no arguments", f)
   | [arg] => t(TypParamAp(var(f), arg))
   /* Several arguments are applied as one group. */
   | _ => t(TypParamAp(var(f), t(TypTuple(args))))
@@ -427,7 +427,8 @@ let constructor_tests = [
         unknown(),
         [unknown(), unknown()],
       );
-      check_args("monomorphic", "Unbound", int_(), []);
+      check_args("monomorphic", "Red", var("Color"), []);
+      check_args("undeclared", "Unbound", int_(), []);
       /* Against any form, one argument per parameter, except that a `poly`
          expected type leaves the constructor polymorphic. */
       each((n, ana) => {
@@ -491,7 +492,8 @@ let constructor_tests = [
       | (TypAp(_, one), TypAp(_, { term: TypTuple(two), _ })) =>
         same("one", int_(), one);
         check(int, "two", 2, List.length(two));
-      /* Any other shape is not the application under test. */
+      /* A wildcard on purpose: any shape but the two applications means the
+         arguments were not bundled as expected. */
       | _ => fail("expected type applications")
       };
     },
@@ -730,17 +732,11 @@ let abbreviate_tests = [
     "each type form fits its budget, alone and as an operand",
     `Quick,
     () => {
-      /* A group is only ever an application's argument, and no source writes
-         a bad entry or a projector inside a type. */
+      /* A projector is left out: the editor can fold a type, but
+         abbreviation keeps the projector without charging for its
+         `^^fold(…)`, so it can exceed the budget. */
       let shown =
-        List.filter(forms(), ~f=((n, _)) =>
-          !
-            List.mem(
-              ["group", "bad sum", "projector"],
-              n,
-              ~equal=String.equal,
-            )
-        );
+        List.filter(forms(), ~f=((n, _)) => !String.equal(n, "projector"));
       List.iter(
         shown,
         ~f=((_, ty)) => {
@@ -798,14 +794,7 @@ let menhir_tests = [
         let ast = Interface.parse_program(source);
         let again =
           Conversion.Exp.of_core(Conversion.Exp.of_menhir_ast(ast));
-        check(
-          string,
-          source,
-          AST.show_exp(
-            Conversion.Exp.of_core(Conversion.Exp.of_menhir_ast(again)),
-          ),
-          AST.show_exp(again),
-        );
+        check(string, source, AST.show_exp(ast), AST.show_exp(again));
       },
     )
   ),
@@ -925,12 +914,14 @@ let elaboration_tests = [
     `Quick,
     () => {
       let binders = [tvar("a"), tvar("b"), tp(EmptyHole)];
-      /* `fun (x : (a, b, c)) -> x`, with a `typfun` naming the first fresh
-         candidate. */
+      /* `(x : (a, b, c))` under a `typfun` binding the first name a renaming
+         of the binder `a` would try. */
+      let first_candidate =
+        TyVar.fresh(~taken=x => TyVar.equal(x, name("a")), name("a"));
       let body = (a, b) =>
         exp(
           TypFun(
-            tvar("a'"),
+            tp(Var(first_candidate)),
             exp(Asc(exp(Var("x")), t(Prod([a, b, var("c")])))),
             None,
           ),
@@ -1048,13 +1039,27 @@ let show_any = (any: Any.t): string =>
     |> Test_Abbreviate.seg_to_str
   );
 
-/* Every budget yields a rendering, and an ample one the whole term. */
+/* Every budget yields a rendering, and an ample one the whole term, except
+   that a function the printer folds is shown as `<function>`. */
 let sweep_exp = (e: Exp.t) => {
   let full = show_any(Exp(e));
   for (budget in 0 to String.length(full) + 3) {
     let (kept, _) = Abbreviate.abbreviate_exp(~available=budget, e);
     check(bool, full, true, !String.is_empty(show_any(Exp(kept))));
   };
+  /* `<function>` is invalid text, so a space sets it off from a `.`. */
+  let whole =
+    List.fold(
+      [
+        ("^^fold((fun x -> x)).", "<function> ."),
+        ("^^fold(fun x -> x)", "<function>"),
+      ],
+      ~init=full,
+      ~f=(shown, (folded, abbreviated)) =>
+      String.substr_replace_all(shown, ~pattern=folded, ~with_=abbreviated)
+    );
+  let (kept, _) = Abbreviate.abbreviate_exp(~available=200, e);
+  check(string, "ample budget", whole, show_any(Exp(kept)));
 };
 
 let coverage_tests = [
@@ -1164,9 +1169,18 @@ let coverage_tests = [
           bool,
           ty,
           false,
-          List.exists(errors, ~f=Test_ErrorPrint.contains("Inexhaustive")),
+          List.exists(
+            errors,
+            ~f=Test_ErrorPrint.contains("Match is not exhaustive"),
+          ),
         );
       },
+    )
+  ),
+  test_case("a type projection abbreviates", `Quick, () =>
+    abbreviated_typ(
+      ~exact=false,
+      t(ProdProjection(var("t"), label("abc"))),
     )
   ),
   test_case(
@@ -1178,10 +1192,6 @@ let coverage_tests = [
         sweep_exp(exp(Dot(e, exp(Label("abc")))));
         sweep_exp(
           exp(Module([mod_item(ModExp(e)), mod_item(EmptyHole)])),
-        );
-        abbreviated_typ(
-          ~exact=false,
-          t(ProdProjection(var("t"), label("abc"))),
         );
       },
     )

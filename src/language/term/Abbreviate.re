@@ -1007,7 +1007,9 @@ let rec abbreviate_exp = (~in_parens: bool=false, exp: Exp.t): Exp.t => {
           switch (abbreviated) {
           | [{ term: Invalid(s), _ }] => Invalid(s)
           | [single] => single.term
-          /* Any other count prints as a tuple, so keeps its parentheses. */
+          /* A wildcard on purpose: the arm above unwraps every singleton,
+             labeled or not. Any other count prints as a tuple, so keeps its
+             parentheses. */
           | _ =>
             available := available^ - parens;
             Tuple(abbreviated);
@@ -2187,7 +2189,10 @@ and abbreviate_typ_ctx = (~in_parens: bool, typ: Typ.t): Typ.t => {
                   /* Collapsed: refund it, as the `…` replaces it. */
                   available := available^ + consumed;
                   None;
-                /* Still shows something of the argument: keep it and its charge. */
+                /* A wildcard on purpose: the refund above is only for an
+                   argument that was replaced by an unknown. Any other result
+                   still shows something of the argument, so it is kept and
+                   stays charged. */
                 | _ => Some(t')
                 };
               };
@@ -2380,6 +2385,8 @@ and abbreviate_typ_ctx = (~in_parens: bool, typ: Typ.t): Typ.t => {
                one-tuple `(_=…)`, so the whole product becomes `?`. */
             available := before;
             indet();
+          /* Only a non-label singleton is unwrapped above: a one-field
+             record and any longer product print as products. */
           | ts' => Prod(ts')
           };
         };
