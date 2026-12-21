@@ -121,7 +121,7 @@ module M: Projector = {
           content,
           with_headers: !with_headers,
         })
-      | _ => m
+      | NoFile => m
       }
     | Reset => NoFile
     };

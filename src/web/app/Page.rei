@@ -9,6 +9,9 @@ module Model: {
     selection,
   };
   let equal: (t, t) => bool;
+  /* The current lesson's reference panel, if in Tutorial and it has one. */
+  let tutorial_reference_of:
+    Editors.Model.t => option(TutorialReferencePanel.context);
   let reset: (~font_metrics: FontMetrics.t=?, unit) => t;
 };
 module Store: {
