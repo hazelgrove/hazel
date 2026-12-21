@@ -32,7 +32,7 @@ let shard_svg =
 let multiline_shard =
     (
       num_lb: int,
-      {origin, last}: Measured.measurement,
+      { origin, last }: Measured.measurement,
       tips: (option(Nib.Shape.t), option(Nib.Shape.t)),
     ) =>
   List.init(num_lb + 1, ~f=i =>
@@ -152,7 +152,7 @@ let rows_of_segment =
     let next_start_shape =
       switch (Piece.nibs(p)) {
       | None => start_shape
-      | Some((_, {shape, _})) => Some(shape)
+      | Some((_, { shape, _ })) => Some(shape)
       };
     (next_start_shape, shard_data);
   }
@@ -322,7 +322,7 @@ let outline_path =
   switch (rows) {
   | [] => []
   | [first, ..._] =>
-    let last = ListUtil.last(rows);
+    let last = List.last_exn(rows);
     let n = List.length(rows);
 
     let lx = (row: row_data) => left_x(row) -. origin_col;
@@ -335,7 +335,7 @@ let outline_path =
           x: lx(first),
           y: ty(first),
         }),
-        H({x: rx(first)}),
+        H({ x: rx(first) }),
       ];
 
     let right_side =
@@ -350,7 +350,7 @@ let outline_path =
                if (Float.equal(rx_cur, rx_next)) {
                  [];
                } else {
-                 [SvgUtil.Path.H({x: rx_next})];
+                 [SvgUtil.Path.H({ x: rx_next })];
                };
              } else {
                [];
@@ -359,7 +359,7 @@ let outline_path =
          })
       |> List.concat;
 
-    let bottom = [SvgUtil.Path.H({x: lx(last)})];
+    let bottom = [SvgUtil.Path.H({ x: lx(last) })];
 
     let rows_rev = List.rev(rows);
     let left_side =
@@ -374,7 +374,7 @@ let outline_path =
                if (Float.equal(lx_cur, lx_next)) {
                  [];
                } else {
-                 [SvgUtil.Path.H({x: lx_next})];
+                 [SvgUtil.Path.H({ x: lx_next })];
                };
              } else {
                [];
@@ -400,9 +400,9 @@ let bbox_of = (rows: list(row_data)): option(bbox) =>
   | [first, ...rest] =>
     let row_bounds = (row: row_data) => {
       let l_tip_x =
-        left_x(row) -. Stdlib.abs_float(ShardDec.caret_run(row.left_tip));
+        left_x(row) -. Float.abs(ShardDec.caret_run(row.left_tip));
       let r_tip_x =
-        right_x(row) +. Stdlib.abs_float(ShardDec.caret_run(row.right_tip));
+        right_x(row) +. Float.abs(ShardDec.caret_run(row.right_tip));
       (Float.min(left_x(row), l_tip_x), Float.max(right_x(row), r_tip_x));
     };
     let (l0, r0) = row_bounds(first);
@@ -564,7 +564,7 @@ let clip_char_selection =
       let shards = Piece.disassemble(piece);
       let shard =
         Direction.equal(d, Left)
-          ? List.hd_exn(shards) : ListUtil.last(shards);
+          ? List.hd_exn(shards) : List.last_exn(shards);
       let m = Measured.find_p(shard, measured);
       switch (inner, Piece.token_of(shard)) {
       | (Some(n), Some(tok)) => Measured.point_in_token(m, tok, n + 1)
@@ -572,7 +572,7 @@ let clip_char_selection =
       };
     };
     let left = boundary(left_inner, List.hd_exn(content), Left);
-    let right = boundary(right_inner, ListUtil.last(content), Right);
+    let right = boundary(right_inner, List.last_exn(content), Right);
     let rows =
       rows
       |> List.filter(~f=r => r.row_num >= left.row && r.row_num <= right.row)
@@ -771,12 +771,8 @@ let incr_eval =
     ids
     |> List.dedup_and_sort(~compare=Id.compare)
     |> List.filter_map(~f=id =>
-         switch (
-           TermData.extreme_measures(id, syntax.term_data, syntax.measured)
-         ) {
-         | Some(range) => Some((id, range))
-         | None => None
-         }
+         TermData.extreme_measures(id, syntax.term_data, syntax.measured)
+         |> Option.map(~f=range => (id, range))
        );
   let range_compare = ((_, (o1, l1)), (_, (o2, l2))) =>
     switch (Point.compare(o1, o2)) {
@@ -805,7 +801,7 @@ let incr_eval =
     pending_eval_ids |> ranged_ids_of |> List.sort(~compare=range_compare);
   let active_ids =
     if (show_active_eval) {
-      pending_eval_ranges |> ListUtil.hd_opt |> Option.to_list;
+      List.hd(pending_eval_ranges) |> Option.to_list;
     } else {
       [];
     };

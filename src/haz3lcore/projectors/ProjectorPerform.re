@@ -113,7 +113,7 @@ let string_range = (z: Zipper.t) => {
     | _ => None
     };
   switch (candidate) {
-  | Some((Tile({form: Tok(token), _} as tile), start, finish))
+  | Some((Tile({ form: Tok(token), _ } as tile), start, finish))
       when Token.is_string(token) =>
     let body = Token.strip_quotes(token);
     if (start >= 0 && finish <= Token.length(body)) {

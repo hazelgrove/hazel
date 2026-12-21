@@ -65,7 +65,10 @@ let entry_at_hole = (code, name): option(Ctx.var_entry) => {
   let ctxs =
     Id.Map.fold(s, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
       switch (info) {
-      | InfoExp({user_term: {term: EmptyHole, _}, ctx, _}) => [ctx, ...acc]
+      | InfoExp({ user_term: { term: EmptyHole, _ }, ctx, _ }) => [
+          ctx,
+          ...acc,
+        ]
       | _ => acc
       }
     );
@@ -133,7 +136,7 @@ let binder_repaired_everywhere_inside = (name, code, kinds) =>
         switch (info) {
         | InfoExp({
             label_inference:
-              Some(SingletonLabelInference({pre_labeled_info, _})),
+              Some(SingletonLabelInference({ pre_labeled_info, _ })),
             _,
           }) => [
             (info, "exp"),
@@ -142,17 +145,23 @@ let binder_repaired_everywhere_inside = (name, code, kinds) =>
           ]
         | InfoPat({
             label_inference:
-              Some(SingletonLabelInference({pre_labeled_info, _})),
+              Some(SingletonLabelInference({ pre_labeled_info, _ })),
             _,
           }) => [
             (info, "pat"),
             ...infos(InfoPat(pre_labeled_info))
                |> List.map(~f=((i, _)) => (i, "pre_labeled_info")),
           ]
-        | InfoExp({label_inference: Some(MultiLabelInference(_)) | None, _}) => [
+        | InfoExp({
+            label_inference: Some(MultiLabelInference(_)) | None,
+            _,
+          }) => [
             (info, "exp"),
           ]
-        | InfoPat({label_inference: Some(MultiLabelInference(_)) | None, _}) => [
+        | InfoPat({
+            label_inference: Some(MultiLabelInference(_)) | None,
+            _,
+          }) => [
             (info, "pat"),
           ]
         | InfoTyp(_) => [(info, "typ")]
