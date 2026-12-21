@@ -338,26 +338,53 @@ and label_name = (label: Typ.t): option(string) =>
   | Sig(_) => None
   }
 
-/* The items of the module a path's prefix denotes, when its root names a
-   binder [env] puts a module value in for: `m`, or `m.N` for a sub-module
-   N of it, which evaluation leaves as a value item. A binder in_pat
-   renamed, or one [env] lists as itself, has no value here. */
-and inserted_module =
-    (env: Environment.t(Exp.t), path: Typ.t): option(list(Mod.t)) =>
+/* What a path whose root names a binder [env] puts a value in for stands
+   for, once that binder is gone: a module, whose items a longer path reads
+   on through (a sub-module is a value item, as evaluation leaves it); a
+   type, its type member's definition, which elaboration has already
+   written out in full, so it mentions no other member, and which a longer
+   path projects out of; or nothing, when the value has no such member or
+   is no module, as statics then reads the path, unknown. None when [env]
+   puts no value in for the root: a binder in_pat renamed, one [env] lists
+   as itself, or one [env] does not list. */
+and inserted =
+    (env: Environment.t(Exp.t), path: Typ.t)
+    : option(
+        [
+          | `Module(list(Mod.t))
+          | `Type(Typ.t)
+          | `Gone
+        ],
+      ) =>
   switch (path.term) {
   | Var(y) =>
-    switch (Environment.lookup(env, TyVar.written(y))) {
-    | Some({ term: Var(_), _ })
-    | None => None
-    | Some(v) => Exp.module_items(v)
+    switch (TyVar.site(y), Environment.lookup(env, TyVar.written(y))) {
+    | (Some(Binder(_)), Some({ term: Var(_), _ }))
+    | (Some(Binder(_)), None)
+    | (Some(Builtin | Opened(_)) | None, _) => None
+    | (Some(Binder(_)), Some(v)) =>
+      switch (Exp.module_items(v)) {
+      | Some(items) => Some(`Module(items))
+      | None => Some(`Gone)
+      }
     }
   | ProdProjection(prefix, label) =>
-    switch (inserted_module(env, prefix), label_name(label)) {
-    | (Some(items), Some(l)) => sub_module(items, l)
-    | (None, _)
-    | (_, None) => None
+    switch (inserted(env, prefix)) {
+    | None => None
+    | Some(`Gone) => Some(`Gone)
+    | Some(`Type(ty)) => Some(`Type(ProdProjection(ty, label) |> Typ.temp))
+    | Some(`Module(items)) =>
+      switch (label_name(label)) {
+      | None => Some(`Gone)
+      | Some(l) =>
+        switch (sub_module(items, l), member_type(items, l)) {
+        | (Some(items), _) => Some(`Module(items))
+        | (None, Some(ty)) => Some(`Type(ty))
+        | (None, None) => Some(`Gone)
+        }
+      }
     }
-  | Parens(path) => inserted_module(env, path)
+  | Parens(path) => inserted(env, path)
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -392,42 +419,28 @@ and sub_module = (items: list(Mod.t), label: string): option(list(Mod.t)) =>
     }
   )
 
-/* What the newest type member of [items] named [label] stands for: its
-   definition, with each earlier type member it mentions replaced by that
-   member's own, as sealing replaces the type items it drops, and each path
-   into an earlier sub-module resolved the same way, so it mentions no
-   binder of the module. */
-and member_type = (items: list(Mod.t), label: string): option(Typ.t) => {
-  let (_, _, found) =
-    List.fold(
-      items,
-      ~init=(Environment.empty, [], None),
-      ~f=((values, defs, found), item: Mod.t) =>
-      switch (item.term) {
-      | ModType(tp, ty) =>
-        let def =
-          List.fold(defs, ~init=ty, ~f=(ty, (tp, def)) =>
-            Typ.subst(def, tp, ty)
-          )
-          |> in_typ([], values);
-        let named =
+/* The definition of the newest type member of [items] named [label] */
+and member_type = (items: list(Mod.t), label: string): option(Typ.t) =>
+  List.fold(items, ~init=None, ~f=(found, item: Mod.t) =>
+    switch (item.term) {
+    | ModType(tp, ty)
+        when
           Option.equal(
             String.equal,
             Option.map(TPat.tyvar_of_utpat(tp), ~f=TyVar.written),
             Some(label),
-          );
-        (values, [(tp, def), ...defs], named ? Some(def) : found);
-      | ModVal(x, v) => (Environment.extend(values, (x, v)), defs, found)
-      | ModLet(_)
-      | ModExp(_)
-      | ModuleMod(_)
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_) => (values, defs, found)
-      }
-    );
-  found;
-}
+          ) =>
+      Some(ty)
+    | ModType(_)
+    | ModVal(_)
+    | ModLet(_)
+    | ModExp(_)
+    | ModuleMod(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => found
+    }
+  )
 
 and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
   Typ.map_term(
@@ -464,17 +477,13 @@ and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
            is another binding. */
         | ProdProjection(root, label) =>
           let (root_term, rewrap_root) = Typ.unwrap(root);
-          /* A path into a module value [env] puts in for its root (a
-             call's argument, say) is the member's type: the binder it was
-             rooted at is gone. */
-          switch (
-            Option.bind(
-              Option.both(inserted_module(env, root), label_name(label)),
-              ~f=((items, l)) =>
-              member_type(items, l)
-            )
-          ) {
-          | Some(member) => member
+          /* A path into a value [env] puts in for its root (a call's
+             argument, say) no longer has the binder it was rooted at: it
+             is the member's type, or unknown when the value has no such
+             member. */
+          switch (inserted(env, t)) {
+          | Some(`Type(member)) => member
+          | Some(`Module(_) | `Gone) => rewrap(Unknown(Internal))
           | None =>
             switch (root_term) {
             | Var(y) =>

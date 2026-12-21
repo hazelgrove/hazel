@@ -671,10 +671,24 @@ let tests = (
             "(fun (m : { ? }) -> fun (x : m.T) -> x)({ type T = Int })",
             "Int",
           ),
-          /* A member written with an earlier one reads as its definition */
+          /* Elaboration has already written U's definition out */
           (
             "(fun (m : { ? }) -> fun (x : m.U) -> x)({ type T = Int; type U = T -> T })",
             "Int -> Int",
+          ),
+          /* A value with no such member, or no module at all: unknown, as
+             statics reads the path */
+          ("(fun (m : { ? }) -> fun (x : m.T) -> x)({ let y = 2 })", "?"),
+          ("(fun (m : ?) -> fun (x : m.T) -> x)(5)", "?"),
+          (
+            "(fun (m : { ? }) -> fun (x : m.N.T) -> x)({ module N = { let z = 1 } })",
+            "?",
+          ),
+          ("(fun (m : { ? }) -> fun (x : m.N.T) -> x)({ let y = 2 })", "?"),
+          /* A label of a member's tuple type still projects */
+          (
+            "(fun (m : { ? }) -> fun (x : m.P.a) -> x)({ type P = (a=Int, b=Bool) })",
+            "(a=Int, b=Bool).a",
           ),
           (
             "(fun (m : { ? }) -> fun (x : m.N.S) -> x)({ module N = { type S = Int } })",
