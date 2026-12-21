@@ -12,10 +12,15 @@
  (alias default)
  (action (progn)))
 
+(library
+ (name editorWork)
+ (modules editorWork)
+ (libraries haz3lcore))
+
 (executable
  (name perf_work)
  (modules perf_work)
- (libraries haz3lcore yojson)
+ (libraries editorWork haz3lcore yojson js_of_ocaml)
  (modes js))
 
 (executable
@@ -29,7 +34,7 @@
 (executable
  (name hazel_bench)
  (modules hazel_bench)
- (libraries haz3lcore yojson js_of_ocaml)
+ (libraries editorWork haz3lcore yojson js_of_ocaml)
  (modes js)
  (preprocess
   (pps js_of_ocaml-ppx)))
