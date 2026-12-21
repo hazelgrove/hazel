@@ -262,9 +262,8 @@ let check_pattern_equivalence =
    definition can be lifted into such a tuple where an ascription's body is
    not, so the two forms differ: see `pattern_equivalence_singleton_label_test`. */
 let is_singleton_labeled_tuple = (typ: Typ.t): bool => {
-  let head = Typ.weak_head_normalize(Ctx.empty);
-  switch (Option.map(Typ.unroll(head(typ)), ~f=t => head(t).term)) {
-  | Some(Prod([elt])) => Option.is_some(Typ.match_tup_label(elt))
+  switch (MatchedTyp.head(Ctx.empty, typ).term) {
+  | Prod([elt]) => Option.is_some(Typ.match_tup_label(elt))
   | _ => false
   };
 };
