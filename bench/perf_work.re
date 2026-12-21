@@ -177,7 +177,8 @@ let () = {
       `Assoc([("editor_calls", `Assoc(editor_calls()))]),
     );
     exit(0);
-  /* Anything else is a corpus run, parsed below. */
+  /* Wildcard on purpose: command lines are open-ended, and every one but the
+     above is a corpus run, which parse_args below reads and validates. */
   | _ => ()
   };
   let rec parse_args = ((step_limit, out, paths)) =>

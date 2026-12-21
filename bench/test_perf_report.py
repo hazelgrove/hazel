@@ -8,6 +8,8 @@ Run by the performance report's workflow before it measures anything.
 """
 
 import argparse
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -15,9 +17,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import perf_report as pr  # noqa: E402
+import test_perf_incr as smoke  # noqa: E402
 
 
 def work_side(**programs):
@@ -536,6 +540,35 @@ class CompareIncr(unittest.TestCase):
                      pr.compare_timings(time_side({}), time_side({}), 5, 5), i)
         self.assertIn("Incremental measurements unavailable: the harness did "
                       "not build on the head.", pr.render(rep))
+
+
+class EditorSmokeCheck(unittest.TestCase):
+    def test_profiler_failure_does_not_fail_the_report_job(self):
+        harnesses = {
+            "crashed": "process.exit(3);",
+            "timed out": "setInterval(() => {}, 1000);",
+            "exit code 0": "",  # no output file
+        }
+        for how, source in harnesses.items():
+            with self.subTest(how=how), tempfile.TemporaryDirectory() as tmp:
+                js = Path(tmp) / "perf_work.bc.js"
+                js.write_text(source)
+                case = smoke.PerfWorkEditor("test_editor_counts")
+                out = io.StringIO()
+                with mock.patch.object(smoke, "WORK_HARNESS", js), \
+                        mock.patch.object(pr, "EDITOR_TIMEOUT_S", 2), \
+                        contextlib.redirect_stdout(out), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    # in CI: reported, and skipped
+                    with mock.patch.object(smoke, "REQUIRED", str(js)), \
+                            self.assertRaises(unittest.SkipTest):
+                        case.calls()
+                    self.assertIn("::warning::editor profiling", out.getvalue())
+                    self.assertIn(how, out.getvalue())
+                    # run by hand: still a failure
+                    with mock.patch.object(smoke, "REQUIRED", None), \
+                            self.assertRaises(AssertionError):
+                        case.calls()
 
 
 class Rendering(unittest.TestCase):

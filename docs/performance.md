@@ -49,8 +49,8 @@ timing harness. Each starts after the action and counts calls through
 counters, so the harness uses Node's local Inspector with V8 precise coverage
 and sums function entry counts in the bundle. Timing runs use a separate
 process without profiling, and so does the profiling itself, apart from the
-evaluator's counts (`perf_work.bc.js --editor-calls`, stopped after
-`EDITOR_TIMEOUT_S`). Calls measure work such as recursive AST visits.
+evaluator's counts (`perf_work.bc.js --editor-calls --out FILE`,
+stopped after `EDITOR_TIMEOUT_S`). Calls measure work such as recursive AST visits.
 They cannot detect every allocation or extra work inside a single call.
 
 Changes of at least `EDITOR_CALL_PCT` percent (as shown, to one decimal) in
@@ -61,8 +61,10 @@ call counts. The raw field is separate from evaluator steps and their totals.
 When the fallback base harness predates counters, there is no comparison.
 
 A profiling failure leaves the other measurements as they are. On the head,
-where the base's ran, it is significant. On the base, the report is marked
-incomplete: a comment showing a change gets a note and is not marked resolved.
+where the base's ran, it is significant. On the base, editor work is not
+compared. If another measurement is significant, the new report replaces the
+comment as usual. Otherwise the report is marked incomplete: a comment showing
+a change keeps its previous report, gets a note and is not marked resolved.
 
 **Evaluator work** (deterministic, `bench/perf_work.re`). The steps the
 evaluator's trampoline takes (`Evaluator.evaluate_counting_work_limited`, the
@@ -255,7 +257,9 @@ including the editor counts (each skipped without its bundle). CI runs them afte
 `PERF_INCR_BUNDLE` pointing at it, which makes a missing bundle a failure
 rather than a skip. If the head's harness did not build at all, CI skips
 these tests with a warning instead of failing: the report already says the
-build failed.
+build failed. Likewise, an editor profiler that crashes or runs longer than
+`EDITOR_TIMEOUT_S` in these CI tests is a warning, not a failure, so that it
+cannot keep the report's comment from being posted.
 
 ### Running it locally
 

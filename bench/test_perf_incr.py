@@ -6,6 +6,10 @@ it they run against this checkout's _build/default/bench/perf_incr.bc.js
 (`dune build --profile release ./bench/perf_incr.bc.js`) and are skipped if
 there is none, as in the workflow's first test step, which runs before any
 bundle is built.
+
+With PERF_INCR_BUNDLE set, an editor profiler that crashes or hangs is a
+warning and a skip rather than a failure: the report has already run, and a
+failing job would keep its alert from being commented.
 """
 
 import json
@@ -14,6 +18,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+
+import perf_report
 
 LOCAL = Path(__file__).resolve().parents[1] / "_build/default/bench/perf_incr.bc.js"
 REQUIRED = os.environ.get("PERF_INCR_BUNDLE")
@@ -132,10 +138,17 @@ WORK_HARNESS = HARNESS.with_name("perf_work.bc.js")
 class PerfWorkEditor(unittest.TestCase):
     def calls(self):
         with tempfile.TemporaryDirectory() as tmp:
-            subprocess.run(["node", "--stack-size=8192", str(WORK_HARNESS),
-                            "--editor-calls", "--out", "editor.json"],
-                           cwd=tmp, check=True, capture_output=True)
-            return json.loads((Path(tmp) / "editor.json").read_text())["editor_calls"]
+            run = perf_report.measure_editor(str(WORK_HARNESS), tmp, "smoke",
+                                             perf_report.EDITOR_TIMEOUT_S)
+        if run["status"] == "ok":
+            return run["calls"]
+        failure = run["failure"]
+        message = (f"editor profiling {perf_report.fmt_failure(failure)}: "
+                   f"{failure['last_line']}")
+        if not REQUIRED:
+            self.fail(message)
+        print(f"::warning::{message}", flush=True)
+        self.skipTest(message)
 
     def test_editor_counts(self):
         first, second = self.calls(), self.calls()
