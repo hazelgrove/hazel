@@ -388,6 +388,27 @@ let tests = (
         },
       )
     }),
+    run("toggling an interior row preserves retained comment indentation", () => {
+      let z = at("#a\n  b\nc\nd\ne\n  f\ng#", 3, 0);
+      let z =
+        Select.to_point(
+          ~measured=measure(z),
+          ~goal=
+            Point.{
+              row: 3,
+              col: 1,
+            },
+          z,
+        )
+        |> Option.value_exn;
+      let z = perform(z, [ToggleLineComment]);
+      check(
+        string,
+        "retained rows",
+        "#a\n  b\nc#\nd\n#e\n  f\ng#",
+        printed(z),
+      );
+    }),
     run(
       "toggle just before a multiline comment unwraps the entire comment", () => {
       let z = at("#1 +\n2# + 3", 0, 0) |> perform(_, [ToggleLineComment]);

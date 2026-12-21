@@ -68,27 +68,18 @@ let uncommented_text = (seg: Segment.t): string => {
 };
 
 /* The old caret may point inside a piece that the replacement removes. */
-let replace_selected_content = (z: t, text: string, ~root): t => {
+let replace_selected_content =
+    (~before="", ~after="", z: t, text: string, ~root): t => {
   let z = Zipper.destroy_selection(z) |> Caret.set(Outer);
-  if (String.length(text) == 0) {
-    z;
-  } else {
-    let result =
-      Token.to_list(text)
-      |> List.fold_left(
-           ~f=
-             (z_opt, c) =>
-               switch (z_opt) {
-               | None => None
-               | Some(z) => Insert.go(c, z, ~root)
-               },
-           ~init=Some(z),
-         );
-    switch (result) {
-    | Some(z) => z
-    | None => z
-    };
-  };
+  /* Retained comment fragments already contain their original indentation. */
+  [(before, false), (text, true), (after, false)]
+  |> List.fold_left(~init=Some(z), ~f=(state, (chunk, auto_indent)) =>
+       Token.to_list(chunk)
+       |> List.fold_left(~init=state, ~f=(state, c) =>
+            Option.bind(state, ~f=z => Insert.go(~auto_indent, c, z, ~root))
+          )
+     )
+  |> Option.value(~default=z);
 };
 
 /* Select the current line's content, excluding line breaks.
@@ -229,9 +220,15 @@ let uncomment_interior_rows = (z: t, ~root): option(t) =>
     ) {
     | (Some((head, start)), Some((finish, tail))) =>
       let rows = start ++ selected ++ finish;
-      let replacement = head ++ "#\n" ++ rows ++ "\n#" ++ tail;
       let z =
-        replace_selected_content(z, replacement, ~root) |> Reassociate.go;
+        replace_selected_content(
+          ~before=head ++ "#",
+          ~after="#" ++ tail,
+          z,
+          "\n" ++ rows ++ "\n",
+          ~root,
+        )
+        |> Reassociate.go;
       /* Move back over the retained comment before selecting the code rows. */
       let z =
         String.split(tail, ~on='\n')
