@@ -193,9 +193,13 @@ rules are in `.github/scripts/plan-checks.js`, tested by
 `node --test .github/scripts/plan-checks.test.js` (part of Static checks). Test
 results are in each job's summary.
 
-Static and Fast checks run on the self-hosted `batcat` ARM64 runners when enough
-of them are idle, and otherwise on GitHub's `ubuntu-24.04-arm`; Full tests,
-fork PRs and pre-land runs always use `ubuntu-24.04-arm`.
+Static and Fast checks share one runner pool, picked by the **Choose runner** job
+in `ci.yml`: the self-hosted `batcat` ARM64 runners if enough of them are idle to
+run the planned checks in parallel, else the self-hosted `fplab` X64 runners on
+the same condition, else GitHub's `ubuntu-24.04-arm`. Full tests, fork PRs and
+pre-land runs always use `ubuntu-24.04-arm`. The choice is tested by
+`.github/scripts/choose-runner.test.js`, which the planner's test command above
+also runs.
 
 `.github/workflows/fork-ci.yml` runs the same checks for **pull requests from
 forks**, without the Codecov upload (forks get no secrets).
