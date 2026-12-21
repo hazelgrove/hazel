@@ -166,7 +166,8 @@ let literal =
       switch (Id.Map.find(parsed.terms, id)) {
       | Some(Exp({ term: Atom(a), _ } as e)) =>
         Option.map(a' => (Exp.rep_id(e), a, a'), bumped(a))
-      /* All tiles except expression atoms are ineligible for the edit. */
+      /* Skip patterns, types and non-atom expressions: only an expression
+         atom has a value that can be bumped in place. */
       | _ => None
       },
     scenario == Last ? List.rev(ids) : ids,
@@ -184,7 +185,8 @@ let edit = (scenario, ~target: Id.t, ~to_: Atom.t, exp: Exp.t): Exp.t => {
         ...e,
         term: Atom(to_),
       }
-    /* not the literal, whatever form it is: keep it, and look inside */
+    /* Not the edit's target: leave this node's own form to the recursive
+       expression mapper, which visits its children. */
     | _ => continue(e)
     };
   TermBase.Exp.map_term(~f_exp, exp);
@@ -527,7 +529,8 @@ let same_result_of_files = (a: string, b: string) => {
 let () = {
   switch (List.tl(Array.to_list(Sys.argv))) {
   | ["--same-result", a, b] => same_result_of_files(a, b)
-  /* All other arguments go through the regular option parser. */
+  /* Only the comparison mode is special: leave any other argv untouched
+     for the option parser below. */
   | _ => ()
   };
   let invalid_reps = () => {

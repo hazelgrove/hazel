@@ -48,15 +48,21 @@ timing harness. Each starts after the action and counts calls through
 `CachedStatics` and `CachedSyntax`. The js_of_ocaml runtime stubs OCaml's GC
 counters, so the harness uses Node's local Inspector with V8 precise coverage
 and sums function entry counts in the bundle. Timing runs use a separate
-process without profiling. Calls measure work such as recursive AST visits.
+process without profiling, and so does the profiling itself, apart from the
+evaluator's counts (`perf_work.bc.js --editor-calls`, stopped after
+`EDITOR_TIMEOUT_S`). Calls measure work such as recursive AST visits.
 They cannot detect every allocation or extra work inside a single call.
 
-Changes of at least `EDITOR_CALL_PCT` percent in either direction, or a
-missing head counter, trigger the advisory comment even if timing ranges
+Changes of at least `EDITOR_CALL_PCT` percent (as shown, to one decimal) in
+either direction, or a missing head counter, trigger the advisory comment even if timing ranges
 overlap. Small variations in runtime bookkeeping are ignored. Compare
 like builds on the same Node version, since compiler inlining can change
 call counts. The raw field is separate from evaluator steps and their totals.
 When the fallback base harness predates counters, there is no comparison.
+
+A profiling failure leaves the other measurements as they are. On the head,
+where the base's ran, it is significant. On the base, the report is marked
+incomplete: a comment showing a change gets a note and is not marked resolved.
 
 **Evaluator work** (deterministic, `bench/perf_work.re`). The steps the
 evaluator's trampoline takes (`Evaluator.evaluate_counting_work_limited`, the
@@ -209,8 +215,8 @@ build is not an option, as the core libraries call JavaScript (for instance
 ### How the comparison is built
 
 The measurement code is the PR's whenever it can be. `bench/perf-compare.sh`
-copies the head's `bench/dune`, `bench/perf_work.re`, `bench/perf_incr.re` and
-`bench/hazel_bench.re` into the base checkout and builds each executable there
+copies the head's `bench/dune`, `bench/editorWork.re`, `bench/editorWork.rei`,
+`bench/perf_work.re`, `bench/perf_incr.re` and `bench/hazel_bench.re` into the base checkout and builds each executable there
 and in the head; both sides run on the head's programs.
 
 If the head's harness does not compile against the base, typically because
@@ -243,9 +249,9 @@ python3 -m unittest discover -s bench -p 'test_*.py'
 node --test bench/test_perf_comment.js
 ```
 
-After building `bench/perf_incr.bc.js`, the same Python command also runs
-the harness smoke tests in `bench/test_perf_incr.py` (skipped without the
-bundle). CI runs them after building the head's bundle, with
+After building `bench/perf_incr.bc.js` and `bench/perf_work.bc.js`, the same
+Python command also runs the harness smoke tests in `bench/test_perf_incr.py`,
+including the editor counts (each skipped without its bundle). CI runs them after building the head's bundle, with
 `PERF_INCR_BUNDLE` pointing at it, which makes a missing bundle a failure
 rather than a skip. If the head's harness did not build at all, CI skips
 these tests with a warning instead of failing: the report already says the
@@ -292,8 +298,11 @@ benchmark as JSON the same way.
 
 ### When the report flags something
 
-- **Work counts went up:** the evaluator does more steps on those programs. If
-  it is intended (a semantics change, say), say so in the PR. If the budget
+- **Editor work went up:** a primed editor pass makes more function calls,
+  e.g. a memo table hits less or does more work on each hit. Profile that
+  `move` or `edit` pass for the extra calls and allocations.
+- **Evaluator work counts went up:** the evaluator does more steps on those
+  programs. If it is intended (a semantics change, say), say so in the PR. If the budget
   programs moved too, `Test_PerfBudgets` will already have asked you to raise
   a budget with the reason in the commit.
 - **A timing went up:** check it locally with more rounds

@@ -143,6 +143,9 @@ let editor_calls = () => {
             let copy = fresh_copy(z);
             prime(copy);
             let changed = perform(copy, actions);
+            let name = Printf.sprintf("let%d/%s", n, label);
+            /* so that a crash or hang names the pass */
+            Printf.eprintf("editor calls: %s\n%!", name);
             let calls: int =
               Js.Unsafe.fun_call(
                 count,
@@ -153,7 +156,7 @@ let editor_calls = () => {
             if (calls <= 0) {
               failwith("missing editor work counts");
             };
-            (Printf.sprintf("let%d/%s", n, label), `Int(calls));
+            (name, `Int(calls));
           },
           [("move", move), ("edit", edit)],
         );
@@ -164,6 +167,19 @@ let editor_calls = () => {
 };
 
 let () = {
+  /* A mode of its own, run as a separate process: a profiling crash or hang
+     cannot take the evaluator's counts with it, and the corpus cannot affect
+     editor ids or memo state. */
+  switch (List.tl(Array.to_list(Sys.argv))) {
+  | ["--editor-calls", "--out", path] =>
+    write_json(
+      Some(path),
+      `Assoc([("editor_calls", `Assoc(editor_calls()))]),
+    );
+    exit(0);
+  /* Anything else is a corpus run, parsed below. */
+  | _ => ()
+  };
   let rec parse_args = ((step_limit, out, paths)) =>
     fun
     | [] => (step_limit, out, List.rev(paths))
@@ -188,8 +204,6 @@ let () = {
       },
     roots,
   );
-  /* Keep editor ids and memo state independent of corpus contents. */
-  let calls = editor_calls();
   let programs = List.concat_map(find_hz, roots);
   let results =
     List.map(
@@ -216,7 +230,8 @@ let () = {
     `Assoc([
       ("step_limit", `Int(step_limit)),
       ("programs", `List(results)),
-      ("editor_calls", `Assoc(calls)),
+      /* tells perf_report.py this harness has --editor-calls */
+      ("editor_calls_supported", `Bool(true)),
     ]),
   );
 };

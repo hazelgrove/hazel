@@ -123,5 +123,33 @@ class PerfIncr(unittest.TestCase):
                 self.assertEqual(self.same_result(a, b), same)
 
 
+# The work counter is built beside the incremental harness. Tested here
+# because this is the file the workflow runs once the head's bundles exist.
+WORK_HARNESS = HARNESS.with_name("perf_work.bc.js")
+
+
+@unittest.skipUnless(WORK_HARNESS.is_file(), "build bench/perf_work.bc.js first")
+class PerfWorkEditor(unittest.TestCase):
+    def calls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["node", "--stack-size=8192", str(WORK_HARNESS),
+                            "--editor-calls", "--out", "editor.json"],
+                           cwd=tmp, check=True, capture_output=True)
+            return json.loads((Path(tmp) / "editor.json").read_text())["editor_calls"]
+
+    def test_editor_counts(self):
+        first, second = self.calls(), self.calls()
+        names = {f"let{n}/{a}" for n in (100, 500) for a in ("move", "edit")}
+        self.assertEqual(set(first), names)
+        self.assertEqual(set(second), names)
+        for name in names:
+            # every binding is visited at least once
+            self.assertGreater(first[name], int(name[3:6]), name)
+            self.assertLess(abs(second[name] - first[name]), first[name] / 100, name)
+        for action in ("move", "edit"):
+            # a chain five times as long: counts follow the program's size
+            self.assertGreater(first[f"let500/{action}"], 3 * first[f"let100/{action}"])
+
+
 if __name__ == "__main__":
     unittest.main()

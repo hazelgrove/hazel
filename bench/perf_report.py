@@ -10,7 +10,7 @@ missing, which makes that measurement unavailable rather than an error.
 
 Writes OUT/report.json, OUT/report.md (for the job summary), OUT/comment.md
 (the same without the per-program list, for the PR comment) and
-OUT/significant ("true" or "false"). Standard library only; tested by
+OUT/significant ("true", "false" or "incomplete"). Standard library only; tested by
 bench/test_perf_report.py.
 """
 
@@ -35,6 +35,8 @@ TIME_MIN_MS = 1.0
 # this is only hit by a hang; three of them (work, incremental and timings)
 # still leave the job inside its 60-minute limit.
 RUN_TIMEOUT_S = 10 * 60
+# Editor profiling takes seconds and runs once a side, so it gets less.
+EDITOR_TIMEOUT_S = 2 * 60
 # Fewer rounds than this and timings are shown but never flagged. With 5
 # rounds a side, two identical builds have disjoint ranges for a benchmark
 # 2 times in 252 (0.8%); with 2 a side, 1 time in 3.
@@ -99,7 +101,56 @@ def measure_work(js, programs, scratch, side, timeout):
     if data is None:
         return {"status": "failed", "failure": failure}
     return {"status": "ok", "programs": {p["program"]: p for p in data["programs"]},
-            "editor_calls": data.get("editor_calls", {})}
+            "editor_supported": data.get("editor_calls_supported", False)}
+
+
+def measure_editor(js, scratch, side, timeout):
+    """One side's editor call counts, in a process of their own so that no
+    failure here touches the evaluator's counts."""
+    out = os.path.join(scratch, f"editor-{side}.json")
+    try:
+        data, failure = run_json(NODE + [js, "--editor-calls", "--out", out], out, timeout)
+        if data is not None:
+            return {"status": "ok", "calls": dict(data["editor_calls"])}
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        # exited 0 without writing usable counts
+        failure = {"kind": "crash", "exit": 0, "last_line": repr(e)}
+    return {"status": "failed", "failure": failure}
+
+
+def editor_sides(base, head, measure):
+    """Both sides' editor counts, measure(side) running one, or (None, None)
+    where there is nothing to compare: a side's evaluator run did not finish,
+    or the base's harness predates the counters. A head without them counts
+    as measuring nothing, so that dropping a counter shows."""
+    if not (base["status"] == head["status"] == "ok" and base.get("editor_supported")):
+        return None, None
+    b = measure("base")
+    if b["status"] != "ok":
+        return b, {"status": "not-run"}
+    if not head.get("editor_supported"):
+        return b, {"status": "ok", "calls": {}}
+    return b, measure("head")
+
+
+def compare_editor(base, head):
+    """Rows, and which side's profiling failed, if either did."""
+    result = {"editor_calls": [], "editor_failed": None, "editor_failure": None}
+    if base is None or head is None:
+        return result
+    for side, m in (("base", base), ("head", head)):
+        if m["status"] == "failed":
+            result.update(editor_failed=side, editor_failure=m["failure"])
+            return result
+    for name, b in sorted(base["calls"].items()):
+        h = head["calls"].get(name)
+        pct = 100.0 * (h - b) / b if h is not None else None
+        # Held to the threshold as displayed, so that two rows which read the
+        # same are flagged the same.
+        result["editor_calls"].append(
+            {"name": name, "base": b, "head": h, "pct": pct,
+             "significant": pct is None or abs(float(f"{pct:.1f}")) >= EDITOR_CALL_PCT})
+    return result
 
 
 def work_sides(work_js, measure):
@@ -124,13 +175,7 @@ def compare_work(base, head):
     if base["status"] != "ok" or head["status"] != "ok":
         return {"available": False, "base": base, "head": head,
                 "significant": head_failed_where_base_ran(base, head)}
-    # A fallback base harness may predate editor counters.
-    editor = []
-    for name, b in sorted(base.get("editor_calls", {}).items()):
-        h = head.get("editor_calls", {}).get(name)
-        pct = 100.0 * (h - b) / b if h is not None else None
-        editor.append({"name": name, "base": b, "head": h, "pct": pct,
-                       "significant": pct is None or abs(pct) >= EDITOR_CALL_PCT})
+    editor = compare_editor(base.get("editor"), head.get("editor"))
     base, head = base["programs"], head["programs"]
     rows = []
     total_base = total_head = 0
@@ -163,10 +208,11 @@ def compare_work(base, head):
         "available": True,
         "programs": rows,
         "compared": compared,
-        "editor_calls": editor,
+        **editor,
         "total_base": total_base,
         "total_head": total_head,
-        "significant": any(r["significant"] for r in rows + editor),
+        "significant": editor["editor_failed"] == "head"
+        or any(r["significant"] for r in rows + editor["editor_calls"]),
     }
 
 
@@ -612,8 +658,19 @@ def harness_note(harness):
             f"Where the two harnesses differ, their numbers may not be comparable.")
 
 
-def render_work(work, lines, full, harness):
-    if work.get("editor_calls"):
+def render_editor(work, lines):
+    side = work.get("editor_failed")
+    if side:
+        f = work["editor_failure"]
+        lines.extend(["### Editor work (V8 function calls)", ""])
+        if side == "head":
+            lines.append(f"**⚠️ The head's editor profiling {fmt_failure(f)}**, where "
+                         f"the base's ran to the end.{fmt_last_line(f)}")
+        else:
+            lines.append(f"**⚠️ Editor work was not compared:** editor profiling "
+                         f"{fmt_failure(f)} on the base.{fmt_last_line(f)}")
+        lines.extend(["The other measurements are unaffected.", ""])
+    elif work.get("editor_calls"):
         lines.extend(["### Editor work (V8 function calls)", "",
                       f"Primed statics and syntax passes. Changes of at least "
                       f"{EDITOR_CALL_PCT:g}% are significant independently of timing.", "",
@@ -624,6 +681,10 @@ def render_work(work, lines, full, harness):
             flag = "⚠️" if r["significant"] else ""
             lines.append(f"| {code(r['name'])} | {fmt_int(r['base'])} | {head} | {pct} | {flag} |")
         lines.append("")
+
+
+def render_work(work, lines, full, harness):
+    render_editor(work, lines)
     lines.append("### Evaluator work (steps)")
     lines.append("")
     if not work["available"]:
@@ -711,8 +772,15 @@ def render_incr(incr, lines, full, harness):
         lines.append("")
     agg, rows = incr["aggregate"], incr["programs"]
     b, h = agg["base"], agg["head"]
+    # A base's or older branch's harness may emit corpus rows only.
+    names = [r["program"] for r in rows] + [p for ps in incr["skipped"].values() for p in ps]
+    generated = [label for label, name in (("early", "generated/early-literal"),
+                                           ("structural", "generated/structural"))
+                 if name in names]
+    intro = (f"Alongside generated {' and '.join(generated)} "
+             f"edit{'s' if len(generated) > 1 else ''}, the" if generated else "The")
     lines.append(
-        f"Alongside generated early and structural edits, the harness edits "
+        f"{intro} harness edits "
         f"the last number or string literal in each corpus program, "
         f"keeping ids. Both paths time evaluation after statics and elaboration. "
         f"Incremental time includes the reuse pre-pass against the unedited "
@@ -911,6 +979,10 @@ def summary(report):
         n = sum(1 for r in work["programs"] if r["significant"])
         if any(r["significant"] for r in work.get("editor_calls", [])):
             sig.append("editor work")
+        if work.get("editor_failed") == "head":
+            how = ("timed out" if failure_kind(work["editor_failure"]) == "timeout"
+                   else "crashed")
+            sig.append(f"the head's editor profiling {how} where the base's ran")
         if n:
             sig.append(f"evaluator work ({n} program{'s' if n != 1 else ''})")
     if incr["available"] and incr["significant"]:
@@ -937,6 +1009,10 @@ def render(report, full=True):
                      "Advisory only: this check never blocks a merge. The "
                      "deterministic budgets in `test/evaluator/Test_PerfBudgets.re` "
                      "are the gate.")
+    elif report["work"].get("editor_failed"):
+        lines.append("**⚠️ Incomplete: editor work was not compared.** No significant "
+                     "change in what was. Advisory only: this check never blocks a "
+                     "merge.")
     else:
         lines.append("No significant change. Advisory only: this check never "
                      "blocks a merge.")
@@ -991,9 +1067,13 @@ def main():
     dirs = {"base": args.base_bundles, "head": args.head_bundles}
 
     work_js = {s: bundle(d, "perf_work.bc.js") for s, d in dirs.items()}
-    work = compare_work(*work_sides(
+    base_work, head_work = work_sides(
         work_js, lambda side: measure_work(work_js[side], args.programs, scratch,
-                                           side, args.timeout)))
+                                           side, args.timeout))
+    base_work["editor"], head_work["editor"] = editor_sides(
+        base_work, head_work, lambda side: measure_editor(
+            work_js[side], scratch, side, min(args.timeout, EDITOR_TIMEOUT_S)))
+    work = compare_work(base_work, head_work)
 
     incr_js = {s: bundle(d, "perf_incr.bc.js") for s, d in dirs.items()}
     incr = compare_incr(*incr_sides(incr_js, args.incr_rounds, args.incr_reps,
@@ -1032,7 +1112,10 @@ def main():
     with open(os.path.join(args.out, "comment.md"), "w") as f:
         f.write(render(report, full=False))
     with open(os.path.join(args.out, "significant"), "w") as f:
-        f.write("true\n" if report["significant"] else "false\n")
+        # "incomplete": nothing significant in what was compared, but editor
+        # work was not, so perf_comment.js must not resolve an alert.
+        f.write("true\n" if report["significant"] else
+                "incomplete\n" if work.get("editor_failed") else "false\n")
     print(render(report))
 
 
