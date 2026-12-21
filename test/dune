@@ -8,6 +8,8 @@
   core
   web
   menhirParser
+  alcotest
+  cmdliner
   junit_alcotest
   bisect_ppx.runtime
   str

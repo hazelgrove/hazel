@@ -134,41 +134,6 @@ let rerun_qcheck = () => {
   );
 };
 
-let information_only = () => {
-  let asks = args =>
-    SuiteShard.asks_only_for_information(["haz3ltest", ...args]);
-  List.iter(
-    [
-      ["list"],
-      ["tags"],
-      ["list", "--color=never"],
-      ["tags", "--color", "always"],
-      ["list", "--help"],
-      ["--help"],
-      ["test", "--help=plain"],
-    ],
-    ~f=args =>
-    check(bool, String.concat(~sep=" ", args), true, asks(args))
-  );
-  List.iter(
-    [
-      [],
-      ["-q"],
-      ["-q", "-q"],
-      ["--quick-only"],
-      ["--bogus"],
-      ["test", "list"],
-      ["list", "--bogus"],
-      ["list", "extra"],
-      ["tags", "--color"],
-      ["tags", "--color=bogus"],
-      ["list", "--", "--help"],
-    ],
-    ~f=args =>
-    check(bool, String.concat(~sep=" ", args), false, asks(args))
-  );
-};
-
 let more_shards_than_cases = () =>
   check(
     int,
@@ -176,23 +141,6 @@ let more_shards_than_cases = () =>
     5,
     List.count(shards(List.length(all) + 5), ~f=List.is_empty),
   );
-
-let running_nothing = () => {
-  let may = (sharded, args) =>
-    SuiteShard.may_run_no_case(~sharded, ["haz3ltest", ...args]);
-  List.iter(
-    [[], ["-q"], ["--quick-tests"]],
-    ~f=args => {
-      check(bool, "a shard of a split run", true, may(true, args));
-      check(bool, "the whole suite", false, may(false, args));
-    },
-  );
-  List.iter(
-    [["-q", "-q"], ["--bogus"], ["list", "--bogus"], ["test", "x"]],
-    ~f=args =>
-    check(bool, String.concat(~sep=" ", args), false, may(true, args))
-  );
-};
 
 let tests = (
   "SuiteShard",
@@ -204,12 +152,10 @@ let tests = (
     test_case("malformed shards are rejected", `Quick, malformed),
     test_case("rerun command", `Quick, rerun),
     test_case("rerun command keeps QCheck's settings", `Quick, rerun_qcheck),
-    test_case("only help and lists run nothing", `Quick, information_only),
     test_case(
       "more shards than cases leave some empty",
       `Quick,
       more_shards_than_cases,
     ),
-    test_case("only a shard may run nothing", `Quick, running_nothing),
   ],
 );

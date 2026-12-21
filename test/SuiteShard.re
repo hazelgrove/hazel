@@ -66,48 +66,6 @@ let quote_regex = title =>
      )
   |> String.concat;
 
-let is_help_option = arg =>
-  String.equal(arg, "--help") || String.is_prefix(arg, ~prefix="--help=");
-
-/* Help wins over whatever else is wrong with a command line, but after "--"
-   nothing is an option. */
-let asks_for_help = argv =>
-  List.take_while(argv, ~f=arg => !String.equal(arg, "--"))
-  |> List.exists(~f=is_help_option);
-
-/* Everything [list] and [tags] accept besides --help, spelled out in full. */
-let list_options = [
-  [],
-  ...List.concat_map(["auto", "always", "never"], ~f=color =>
-       [["--color=" ++ color], ["--color", color]]
-     ),
-];
-
-let asks_for_a_list = argv =>
-  Option.exists(List.nth(argv, 1), ~f=command =>
-    List.mem(["list", "tags"], command, ~equal=String.equal)
-  )
-  && List.mem(
-       list_options,
-       List.drop(argv, 2),
-       ~equal=List.equal(String.equal),
-     );
-
-let asks_only_for_information = argv =>
-  asks_for_help(argv) || asks_for_a_list(argv);
-
-/* The arguments run_node.sh splits the suite with. */
-let split_arguments = [[], ["-q"], ["--quick-tests"]];
-
-let may_run_no_case = (~sharded, argv) =>
-  asks_only_for_information(argv)
-  || sharded
-  && List.mem(
-       split_arguments,
-       List.drop(argv, 1),
-       ~equal=List.equal(String.equal),
-     );
-
 /* What QCheck reads to decide which cases it draws, and how many. */
 let qcheck_variables = [
   "QCHECK_SEED",

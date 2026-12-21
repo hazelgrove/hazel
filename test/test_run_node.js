@@ -306,7 +306,7 @@ function runReal(args, env = {}) {
   // Files, as in run_node.sh: a write to a full pipe fails with EAGAIN.
   const stderr = path.join(cwd, 'stderr');
   const fd = fs.openSync(stderr, 'w');
-  const { status } = spawnSync(
+  const { status, signal } = spawnSync(
     process.execPath,
     ['--stack-size=8192', '--require', path.resolve(REAL_IDB_STUB),
       path.resolve(REAL_TEST_JS), ...args],
@@ -318,35 +318,61 @@ function runReal(args, env = {}) {
   fs.closeSync(fd);
   return {
     status,
+    signal,
     stderr: fs.readFileSync(stderr, 'utf8').slice(-2000),
     xml: fs.existsSync(report) ? fs.readFileSync(report, 'utf8') : null,
   };
 }
 
+// Alcotest's statuses: 124 for arguments or an environment it rejects, and 1 if
+// a test fails or the filter matches none. haz3ltest exits with 2 if no test ran.
+const REJECTED = 124;
+
+function expectReal(expected, args, env = {}) {
+  const result = runReal(args, env);
+  const { status, signal, stderr } = result;
+  assert.equal(status, expected,
+    `${JSON.stringify(env)} ${JSON.stringify(args)}: status ${status}, ` +
+    `signal ${signal}, not status ${expected}; stderr:\n${stderr}`);
+  return result;
+}
+
+// Far more shards than the suite has cases, so the last one holds none.
+const shard = { HAZEL_TEST_SHARD: '999999/1000000' };
+
 test('with more shards than tests, an empty one passes', real, () => {
-  // Far more shards than the suite has cases, so the last one holds none.
-  const shard = { HAZEL_TEST_SHARD: '999999/1000000' };
   const other = parse(run({ HAZEL_TEST_SHARDS: '1' }).xml);
-  for (const args of [[], ['-q']]) {
-    const { status, stderr, xml } = runReal(args, shard);
-    assert.equal(status, 0, stderr);
+  for (const args of [[], ['-q'], ['--quick-tests']]) {
+    const { xml } = expectReal(0, args, shard);
     const empty = parse(xml);
     assert.equal(empty.counts.tests, 0);
     assert.equal(merge([empty, other]).counts.tests, CASES);
   }
-  assert.notEqual(runReal(['-q', '-q'], shard).status, 0);
+});
+
+test('an empty shard fails if Alcotest rejects how it was run', real, () => {
+  expectReal(REJECTED, ['-q', '-q'], shard);
+  expectReal(REJECTED, ['-q'], { ...shard, ALCOTEST_COLOR: 'bad' });
+  expectReal(1, ['test', 'x'], shard);
+});
+
+test('a whole run in which no test ran fails', real, () => {
+  const { stderr } = expectReal(2, [], { ALCOTEST_TAGS: '-quick,-slow' });
+  assert.match(stderr, /no tests ran/);
 });
 
 test('only well-formed requests for information pass', real, () => {
-  for (const args of [['list'], ['tags', '--color=never'], ['--help=plain']]) {
-    const { status, stderr } = runReal(args);
-    assert.equal(status, 0, `${args.join(' ')}: ${stderr}`);
+  for (const args of [
+    ['list'], ['list', '--'], ['tags', '--'], ['tags', '--color=never'],
+    ['--help=plain'], ['test', '--help=plain'],
+  ]) {
+    expectReal(0, args);
   }
   for (const args of [
-    ['list', '--bogus'], ['list', 'extra'], ['tags', '--color=al'],
-    ['list', '--', '--help'],
+    ['--bogus'], ['list', '--bogus'], ['list', 'extra'], ['tags', '--color=al'],
+    ['list', '--', '--help'], ['lisst', '--help'],
   ]) {
-    assert.notEqual(runReal(args).status, 0, args.join(' '));
+    expectReal(REJECTED, args);
   }
 });
 
