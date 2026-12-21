@@ -1211,16 +1211,16 @@ let gen_shadowing: QCheck.Gen.t(Typ.t) =
     sized_size(
       int_range(0, 7),
       fix((self, n) => {
-        let var = map(x => Var(x) |> Typ.temp, oneofl(shadowing_pool));
+        let var = map(x => Var(x) |> Typ.temp, oneof_list(shadowing_pool));
         let binder = (mk, n) =>
           map2(
             (x, body) => mk(Var(x) |> TPat.temp, body) |> Typ.temp,
-            oneofl(shadowing_pool),
+            oneof_list(shadowing_pool),
             self(n - 1),
           );
         n <= 0
           ? var
-          : frequency([
+          : oneof_weighted([
               (2, var),
               (
                 3,
@@ -3272,7 +3272,7 @@ let binder_property_tests = {
       sized_size(
         int_range(1, 9),
         fix((self, n) => {
-          let name = oneofl(["T", "U", "M"]);
+          let name = oneof_list(["T", "U", "M"]);
           let leaf =
             frequency([
               (4, map(W.Typ.var, name)),

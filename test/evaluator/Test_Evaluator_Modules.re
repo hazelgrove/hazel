@@ -608,7 +608,7 @@ let retained_module_property =
       ~print=Fn.id,
       rs => {
         let n = QCheck.Gen.int_bound(100, rs);
-        QCheck.Gen.oneofl(retained_module_programs(n), rs);
+        QCheck.Gen.oneof_list(retained_module_programs(n), rs);
       },
     ),
     code => {

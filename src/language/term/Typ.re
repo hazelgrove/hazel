@@ -210,7 +210,8 @@ let rec has_fun = (typ: t) =>
       ~f=
         fun
         | ConstructorMap.Variant(_, _, Some(t)) => has_fun(t)
-        | _ => false,
+        | Variant(_, _, None)
+        | BadEntry(_) => false,
       sm,
     )
   | Prod(tys) => List.exists(~f=has_fun, tys)

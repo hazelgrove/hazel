@@ -21,7 +21,10 @@ open Js_of_ocaml;
 
 let graphemes = Unicode.to_array;
 
-let concat_array = (a: array(string)): string => String.concat_array(a);
+/* Not String.concat_array: Base v0.18's JS stub for it blits each string
+   with caml_blit_bytes, which throws on js_of_ocaml's JS-string strings. */
+let concat_array = (a: array(string)): string =>
+  String.concat(Array.to_list(a));
 
 let length = Unicode.length;
 

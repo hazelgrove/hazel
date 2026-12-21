@@ -6,7 +6,7 @@ open Util;
    pre-#2816 Id.mk produced, which filled a scratch buffer and handed it to
    Uuidm.v4. */
 
-let bytes_of = (id: Id.t): string => Uuidm.to_bytes(id);
+let bytes_of = (id: Id.t): string => Uuidm.to_binary_string(id);
 let byte = (id: Id.t, i: int): int => Char.to_int(bytes_of(id).[i]);
 
 /* RFC 4122: version in the high nibble of byte 6, variant in the top two

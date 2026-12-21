@@ -266,6 +266,7 @@ let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
           },
       marks,
     )
+  /* No other sort's statics emits BadToken, IsMulti or TypParseFailure. */
   | Drv(_)
   | Any
   | TPat

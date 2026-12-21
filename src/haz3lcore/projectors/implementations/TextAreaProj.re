@@ -1,3 +1,6 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Util;
 open Virtual_dom.Vdom;
 open ProjectorBase;
@@ -152,7 +155,7 @@ let textarea =
       /* No pointerdown handler: the press must reach the projector wrapper
        * (ProjectorView.view_wrapper), which moves the editor caret to this
        * projector and makes its editor active. */
-      Attr.on_keydown(key_handler(info.id, ~parent)),
+      Attr.on_keydown_js_of_ocaml(key_handler(info.id, ~parent)),
       /* Capture the pre-edit native selection for undo, including IME,
        * paste and cut (which need not originate from a keydown). */
       Attr.property(
@@ -163,7 +166,7 @@ let textarea =
           ),
         ),
       ),
-      Attr.on_input((_, str) => {
+      Attr.on_input_js_of_ocaml((_, str) => {
         FocusEffect.after_textarea_input();
         FocusEffect.remember_textarea(info.id);
         Effect.(Many([parent(SetSyntax(str |> put(info)))]));
@@ -171,9 +174,9 @@ let textarea =
       /* Note: adding these handlers below because
        * currently these are handled on page level.
        * unnecesary maybe if we move handling down */
-      Attr.on_copy(_ => Effect.Stop_propagation),
-      Attr.on_cut(_ => Effect.Stop_propagation),
-      Attr.on_paste(_ => Effect.Stop_propagation),
+      Attr.on_copy_js_of_ocaml(_ => Effect.Stop_propagation),
+      Attr.on_cut_js_of_ocaml(_ => Effect.Stop_propagation),
+      Attr.on_paste_js_of_ocaml(_ => Effect.Stop_propagation),
       Attr.string_property("value", text),
     ],
     [],

@@ -433,7 +433,7 @@ let qcheck_incremental_matches_fresh_after_edit =
     ~name="Incremental eval agrees with fresh eval after a literal edit",
     ~count=2000,
     QCheck.pair(
-      QCheck.small_nat,
+      QCheck.nat_small,
       QCheck_Util.arb_exp(~minimal_idents=true, 30),
     ),
     ((seed, exp)) => {

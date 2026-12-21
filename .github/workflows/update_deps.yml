@@ -40,18 +40,12 @@ jobs:
       - name: Set-up OCaml
         uses: ocaml/setup-ocaml@v3
         with:
-          ocaml-compiler: 5.2.0
+          ocaml-compiler: 5.4.1
           opam-repositories: ${{ steps.opam-repositories.outputs.repositories }}
           # Keyed on the run id, so never an exact hit, yet it uploads hundreds
           # of MB every run, crowding out the caches that do hit.
           dune-cache: false
 
-      - name: Install dune
-        run: |
-          eval $(opam env)
-          export OPAMYES=1
-          opam install dune
-  
       - name: Set up Git
         run: |
           git config user.name "github-actions[bot]"
