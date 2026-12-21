@@ -14,7 +14,8 @@ export QCHECK_SEED="${QCHECK_SEED:-42}"
 #  --stack-size=8192: increase stack to 8MB for deeply recursive tests
 #    (e.g., Pattern Coverage Checker)
 #  --require idb_stub.js: provide minimal IndexedDB globals for Node.js
-#    (Ezjs_idb captures IDBKeyRange at module init time)
+#    (Ezjs_idb captures IDBKeyRange at module init time), and make writes to
+#    a full pipe wait
 
 if [ -z "$IDB_STUB" ] || [ -z "$TEST_JS" ]; then
   BUILD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../_build/default/test" && pwd)"

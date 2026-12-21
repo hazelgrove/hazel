@@ -303,7 +303,7 @@ function runReal(args, env = {}) {
   const inherited = { ...process.env };
   delete inherited.HAZEL_TEST_SHARD;
   const report = path.join(cwd, 'junit_tests.xml');
-  // Files, as in run_node.sh: a write to a full pipe fails with EAGAIN.
+  // A file, as in run_node.sh.
   const stderr = path.join(cwd, 'stderr');
   const fd = fs.openSync(stderr, 'w');
   const { status, signal } = spawnSync(
@@ -323,6 +323,17 @@ function runReal(args, env = {}) {
     xml: fs.existsSync(report) ? fs.readFileSync(report, 'utf8') : null,
   };
 }
+
+test('a long list waits for a slow reader of its pipe', real, () => {
+  // More than a pipe holds, after console.log as in haz3ltest.
+  const script = `console.log("");
+    for (let i = 0; i < 5000; i++) require("fs").writeSync(1, "x".repeat(99) + "\\n");`;
+  const { status, stdout, stderr } = spawnSync('bash', ['-c',
+    '"$0" --require "$1" -e "$2" | { sleep 1; wc -c; }; exit "${PIPESTATUS[0]}"',
+    process.execPath, path.resolve(REAL_IDB_STUB), script], { encoding: 'utf8' });
+  assert.equal(status, 0, stderr);
+  assert.equal(Number(stdout), 500001);
+});
 
 // Alcotest's statuses: 124 for arguments or an environment it rejects, and 1 if
 // a test fails or the filter matches none. haz3ltest exits with 2 if no test ran.
