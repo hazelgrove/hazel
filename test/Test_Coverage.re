@@ -1372,6 +1372,63 @@ let regression_2074_tuplabel_emptyhole_label =
     }
   );
 
+/* `Ctr.float_of_ctr` decodes the ctrs `Ctr.of_float` makes, compared by
+   bits so -0.0 survives, and gives `None` (shown as a wildcard) for any
+   other ctr: one without the "f" prefix, or one whose payload after it is
+   not an int64. */
+let float_ctr_decoding = (name, ctr, expected: option(float)) =>
+  test_case(name, `Quick, () =>
+    check(
+      option(int64),
+      name,
+      Option.map(~f=Util.FloatUtil.bits, expected),
+      Option.map(~f=Util.FloatUtil.bits, Coverage.Ctr.float_of_ctr(ctr)),
+    )
+  );
+
+let float_ctr_decoding_tests = [
+  float_ctr_decoding(
+    "Float ctr: round-trips 1.5",
+    Coverage.Ctr.of_float(1.5),
+    Some(1.5),
+  ),
+  float_ctr_decoding(
+    "Float ctr: round-trips -0.0",
+    Coverage.Ctr.of_float(-0.0),
+    Some(-0.0),
+  ),
+  float_ctr_decoding(
+    "Float ctr: missing prefix (int ctr)",
+    Coverage.Ctr.of_sint(5),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: missing prefix (string ctr)",
+    Coverage.Ctr.of_string("f1"),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: missing prefix (empty)",
+    Coverage.Ctr.mk("", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: malformed payload (false ctr)",
+    Coverage.Ctr.false_ctr,
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: malformed payload (empty)",
+    Coverage.Ctr.mk("f", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: malformed payload (int64 overflow)",
+    Coverage.Ctr.mk("f99999999999999999999", 0),
+    None,
+  ),
+];
+
 let tests = (
   "Pattern Coverage Checker",
   [
@@ -1446,5 +1503,6 @@ let tests = (
     exhaustive_strings_with_wilds,
     exhaustive_bools_with_wilds,
     regression_2074_tuplabel_emptyhole_label,
-  ],
+  ]
+  @ float_ctr_decoding_tests,
 );
