@@ -128,7 +128,8 @@ let unwrap_one = (e: DHExp.t): DHExp.t =>
   | Parens(e)
   | Projector(_, e)
   | FixF(_, e, _) => e
-  /* The wrapper must survive naming; any other shape is a failure. */
+  /* Every caller passes one of the wrappers above, so anything else means
+     assign_name_if_none dropped or replaced it: fail loudly. */
   | _ => fail("expected Parens, Projector or FixF")
   };
 
@@ -341,23 +342,47 @@ let ty_subst_tests = [
     },
   ),
   test_case(
-    "ty_subst does not rename an expression-level type function binder",
+    "ty_subst avoids capture by an expression-level type function binder",
     `Quick,
-    ()
-    /* The `TypFun` binder is on the expression side, so it cannot capture
-       free type variables in the substituted type and is left alone. */
-    =>
+    () => {
+      /* The `typfun b` binds in the ascriptions of its body, so it must be
+         renamed for the free `b` substituted for `a` to stay free. */
+      let b = () => Typ.var("b");
+      let typfun = (tp, ty) =>
+        Exp.typ_fun(tp, Exp.asc(Exp.int(1), ty), None);
+      let result = DHExp.ty_subst(b(), tp_a(), typfun(tp_b(), ty_a()));
       check(
-        exp,
-        "(typfun b -> (1 : a))[b/a]",
-        Exp.typ_fun(tp_b(), Exp.asc(Exp.int(1), Typ.var("b")), None),
+        exp_type_alpha,
+        "(typfun b -> (1 : a))[b/a] = typfun c -> (1 : b)",
+        typfun(TPat.var("c"), b()),
+        result,
+      );
+      check(
+        neg(exp_type_alpha),
+        "not captured: differs from typfun b -> (1 : b)",
+        typfun(tp_b(), b()),
+        result,
+      );
+      check(
+        exp_type_alpha,
+        "(typfun b -> (1 : b -> a))[b/a] = typfun c -> (1 : c -> b)",
+        typfun(TPat.var("c"), Typ.arrow(Typ.var("c"), b())),
+        DHExp.ty_subst(b(), tp_a(), typfun(tp_b(), Typ.arrow(b(), ty_a()))),
+      );
+      /* `b/1`, the first renaming of `b`, is already free in the body. */
+      let b1 = () => Language.Typ.temp(Var(TyVar_Util.renamed("b", 1)));
+      check(
+        exp_type_alpha,
+        "(typfun b -> (1 : b/1 -> a))[b/a] = typfun c -> (1 : b/1 -> b)",
+        typfun(TPat.var("c"), Typ.arrow(b1(), b())),
         DHExp.ty_subst(
-          Typ.var("b"),
+          b(),
           tp_a(),
-          Exp.typ_fun(tp_b(), Exp.asc(Exp.int(1), ty_a()), None),
+          typfun(tp_b(), Typ.arrow(b1(), ty_a())),
         ),
-      )
-    ),
+      );
+    },
+  ),
   test_case(
     "ty_subst with a non-variable type pattern is the identity",
     `Quick,
@@ -653,6 +678,7 @@ let poly_equal_tests = [
     () => {
       poly("1 = true", None, Exp.int(1), Exp.bool(true));
       poly("1 = 1.", None, Exp.int(1), Exp.float(1.));
+      poly("\"a\" = 1", None, Exp.string("a"), Exp.int(1));
       poly("1s = 1", None, Exp.sint(1), Exp.int(1));
       poly("1n = 1", None, Exp.nat(Util.Bigint.of_int(1)), Exp.int(1));
     },
@@ -678,7 +704,6 @@ let poly_equal_tests = [
         Exp.fn(Pat.var("x"), Exp.var("x"), None, None),
         Exp.fn(Pat.var("x"), Exp.var("x"), None, None),
       );
-      poly("1 = ?", None, Exp.int(1), Exp.empty_hole());
     },
   ),
   test_case(
@@ -813,6 +838,19 @@ let poly_equal_tests = [
         "A(1) = B(1)",
         Some(false),
         ap("A", Exp.int(1)),
+        ap("B", Exp.int(1)),
+      );
+      /* Different constructors decide it, whatever their arguments. */
+      poly(
+        "A(1) = B(true)",
+        Some(false),
+        ap("A", Exp.int(1)),
+        ap("B", Exp.bool(true)),
+      );
+      poly(
+        "A(?) = B(1)",
+        Some(false),
+        ap("A", Exp.empty_hole()),
         ap("B", Exp.int(1)),
       );
       poly("A = B(1)", Some(false), ctr("A"), ap("B", Exp.int(1)));

@@ -59,24 +59,55 @@ let assign_name_if_none = (t, name) =>
     t,
   );
 
-let ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
+/* The type variables free in some type embedded in [exp]. Those bound by a
+   `TypFun` in [exp] are included, which is harmless when picking a name
+   apart from all of them. */
+let embedded_ty_vars = (exp: t): list(TyVar.t) => {
+  let vars = ref([]);
+  let _: t =
+    Exp.map_term(
+      ~f_typ=
+        (_, typ) => {
+          vars := Typ.free_vars(typ) @ vars^;
+          typ;
+        },
+      exp,
+    );
+  vars^;
+};
+
+/* Capture-avoiding: a binder that would capture a type variable free in [s]
+   is renamed, here for `TypFun` and by `Typ.subst` inside embedded types. */
+let rec ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
   switch (TPat.tyvar_of_utpat(tpat)) {
   | None => exp
   | Some(x) =>
+    let free_in_s = Typ.free_vars(s);
     Exp.map_term(
       ~f_typ=(_, typ) => Typ.subst(s, tpat, typ),
       ~f_exp=
         (continue, exp) =>
           switch (term_of(exp)) {
-          | TypFun(utpat, _, _) =>
+          | TypFun(utpat, body, name) =>
             switch (TPat.tyvar_of_utpat(utpat)) {
             | Some(x') when TyVar.equal(x, x') => exp
+            | Some(x') when List.mem(free_in_s, x', ~equal=TyVar.equal) =>
+              let taken = [x, ...free_in_s] @ embedded_ty_vars(body);
+              let fresh =
+                TyVar.fresh(~taken=List.mem(taken, ~equal=TyVar.equal), x');
+              let (_, rewrap) = IdTagged.unwrap(exp);
+              continue(
+                (
+                  TypFun(
+                    TPat.rename(fresh, utpat),
+                    ty_subst(Var(fresh) |> Typ.temp, utpat, body),
+                    name,
+                  ): term
+                )
+                |> rewrap,
+              );
             | Some(_)
             | None => continue(exp)
-            /* Capture avoidance inside embedded types is handled by
-               `Typ.subst`, which alpha-renames clashing binders. The
-               `TypFun` binder here is on the expression side, not the
-               type side, so it cannot capture free type variables in `s`. */
             }
           | Asc(_)
           | FixF(_)
@@ -126,7 +157,7 @@ let ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
           | ModuleExp(_) => continue(exp)
           },
       exp,
-    )
+    );
   };
 };
 
@@ -165,6 +196,8 @@ let rec ty_comparable = (d1, d2) => {
   | (BuiltinFun(_), _)
   | (TypFun(_), _)
   | (TupleExtension(_), _) => false
+  /* Wrapping forms are looked through on either side. The wildcards are safe:
+     whatever the other operand is, the recursive call classifies it. */
   | (Parens(d1), _) => ty_comparable(d1, d2)
   | (_, Parens(d2)) => ty_comparable(d1, d2)
   | (Projector(_, d1), _) => ty_comparable(d1, d2)
@@ -176,6 +209,8 @@ let rec ty_comparable = (d1, d2) => {
   | (_, TupLabel({ term: ExplicitNonlabel, _ }, d2)) =>
     ty_comparable(d1, d2)
   | (Atom(t1), Atom(t2)) =>
+    /* Each wildcard is an atom of any other class, never comparable. Matching
+       on the left class keeps the switch exhaustive if a class is added. */
     switch (t1, t2) {
     | (Int(_), Int(_)) => true
     | (Int(_), _) => false
@@ -279,7 +314,8 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (Use(_), _)
   | (BuiltinFun(_), _) => None
 
-  // Wrapping forms: just look through them
+  // Wrapping forms: just look through them, on either side. The wildcards are
+  // safe: whatever the other operand is, the recursive call classifies it.
   | (Parens(d1), _) => poly_equal(d1, d2)
   | (_, Parens(d2)) => poly_equal(d1, d2)
   | (Projector(_, d1), _) => poly_equal(d1, d2)
@@ -292,7 +328,8 @@ let rec poly_equal = (d1, d2): option(bool) => {
 
   // Comparable forms
   | (Atom(t1), Atom(t2)) =>
-    // Atoms of different classes are incomparable, not unequal
+    // Each wildcard is an atom of any other class: incomparable, not unequal.
+    // Matching on the left class keeps the switch exhaustive if one is added.
     switch (t1, t2) {
     | (Int(n1), Int(n2)) => Some(Bigint.equal(n1, n2))
     | (Int(_), _) => None
@@ -330,11 +367,13 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (Constructor(c1, _), Constructor(c2, _)) => Some(String.equal(c1, c2))
   // Note: Only Constructor Ap is comparable
   | (
-      Ap(_, { term: Constructor(c1, _), _ }, d1),
-      Ap(_, { term: Constructor(c2, _), _ }, d2),
+      Ap(_, { term: Constructor(_), _ } as f1, d1),
+      Ap(_, { term: Constructor(_), _ } as f2, d2),
     ) =>
-    let* d_eq = poly_equal(d1, d2);
-    Some(String.equal(c1, c2) && d_eq);
+    // Different constructors settle it, and their arguments may have
+    // different types, so compare arguments only under the same constructor
+    let* f_eq = poly_equal(f1, f2);
+    f_eq ? poly_equal(d1, d2) : Some(false);
   | (Constructor(_), Ap(_, { term: Constructor(_), _ }, _))
   | (Ap(_, { term: Constructor(_), _ }, _), Constructor(_)) => Some(false)
   | (Ap(_), _) => None

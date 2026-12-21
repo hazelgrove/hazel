@@ -89,6 +89,20 @@ let tests = (
           elaborate(parse_exp("type T = +A+B(Int) in B(2) == B(1)")),
         );
         evaluation_test(
+          "Different constructors with payloads of different types, ==",
+          bool(false),
+          elaborate(
+            parse_exp("type T = +A(Int)+B(Bool) in A(1) == B(true)"),
+          ),
+        );
+        evaluation_test(
+          "Different constructors with payloads of different types, !=",
+          bool(true),
+          elaborate(
+            parse_exp("type T = +A(Int)+B(Bool) in A(1) != B(true)"),
+          ),
+        );
+        evaluation_test(
           "Indet Variables in sum constructors",
           ~ignore_constructor_types=true,
           parse_exp("C(x) == C(x)"),
