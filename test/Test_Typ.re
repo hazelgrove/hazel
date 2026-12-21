@@ -3274,7 +3274,7 @@ let binder_property_tests = {
         fix((self, n) => {
           let name = oneof_list(["T", "U", "M"]);
           let leaf =
-            frequency([
+            oneof_weighted([
               (4, map(W.Typ.var, name)),
               (
                 1,
@@ -3291,13 +3291,13 @@ let binder_property_tests = {
               (1, return(W.Typ.unknown(Hole(EmptyHole)))),
             ]);
           let pattern =
-            frequency([
+            oneof_weighted([
               (5, map(W.TPat.var, name)),
               (1, return(TPat.fresh(EmptyHole))),
             ]);
           n <= 0
             ? leaf
-            : frequency([
+            : oneof_weighted([
                 (2, leaf),
                 (3, map2(W.Typ.poly, pattern, self(n - 1))),
                 (2, map2(W.Typ.rec_, pattern, self(n - 1))),

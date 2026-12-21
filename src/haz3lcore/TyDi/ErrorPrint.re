@@ -278,6 +278,13 @@ let core_mark_string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
+  | ModuleMissingMembers(_)
+  | ModuleExtraMembers(_)
+  | ModuleMemberNotFound(_)
+  | ModuleMemberIsType(_)
+  | SigDuplicateMember(_)
+  | SigLetNotAName
+  | ModuleTypeMemberMismatch(_)
   | BadOperator(_)
   | BadLivelitModel(_)
   | BadTheorem(_)
@@ -291,6 +298,9 @@ let core_mark_string =
   | TypWantTypeFoundAp
   | TypWantLabel
   | TypWantProduct(_)
+  | ModuleTypeMemberNotFound(_)
+  | TypWantModule(_)
+  | TypFreePathRoot(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -517,6 +527,7 @@ let sig_mark_string: Mark.t => string =
   | TupleLabelError(_)
   | IsDeferral(_)
   | FreeConstructor(_)
+  | CtrPatMissingArg(_)
   | CompareFun(_)
   | NoMeet(_)
   | Redundant

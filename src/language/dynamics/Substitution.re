@@ -36,6 +36,14 @@ let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
   go(free, prepare(env, free), exp);
 }
 
+/* As [in_exp], on the items of a module: the items after a binding that
+   its value is substituted into. */
+and in_mod_items =
+    (env: Environment.t(Exp.t), items: list(Mod.t)): list(Mod.t) => {
+  let free = Exp.free_vars(Module(items) |> Exp.fresh);
+  go_mod_items(free, prepare(env, free), items);
+}
+
 /* `env` ready for `go` on an expression whose free names are `free`: each
  * value it puts in the expression is normalised once, here, so `go`
  * inserts it as it is, and each name v free in such a value is listed as
@@ -122,7 +130,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Forall(pat, e) =>
           let (env', pat') = in_pat(avoid, env, env, pat);
           Forall(pat', go(avoid, env', e)) |> rewrap;
-        | Module(items) => Module(in_mod_items(avoid, env, items)) |> rewrap
+        | Module(items) => Module(go_mod_items(avoid, env, items)) |> rewrap
 
         // Other cases: recurse
         | Invalid(_)
@@ -171,7 +179,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
 /* A pending item shadows the substitution for the items after it; it is not
    renamed, since its name is a member label. An evaluated ModVal does not
    shadow: its binding step already substituted into the items that follow. */
-and in_mod_items =
+and go_mod_items =
     (avoid: avoid, env: Environment.t(Exp.t), items: list(Mod.t))
     : list(Mod.t) => {
   let shadow = (env, x) =>

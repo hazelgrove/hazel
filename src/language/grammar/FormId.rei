@@ -119,7 +119,8 @@ type family =
   | ModType
   | ModuleExp
   | ModuleMod
-  | SigLet;
+  | SigLet
+  | SigModule;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | Compound(family)

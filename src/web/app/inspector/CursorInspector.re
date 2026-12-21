@@ -783,11 +783,18 @@ let exp_mark_err_view =
           DotOperatorRequiresTuple |
           TupleExtensionRequiresTuples |
           LabelNotFound(_) |
+          ModuleMissingMembers(_) |
+          ModuleExtraMembers(_) |
+          ModuleMemberNotFound(_) |
+          ModuleMemberIsType(_) |
+          SigDuplicateMember(_) |
+          SigLetNotAName |
           BadOperator(_) |
           BadLivelitModel(_) |
           BadTheorem(_) |
           IsLivelitName(_) |
           ExpectationMismatch(_) |
+          ModuleTypeMemberMismatch(_) |
           BadToken(_) |
           BadLabel(_) |
           InvalidLabel(_) |
@@ -801,6 +808,9 @@ let exp_mark_err_view =
           TypWantTypeFoundAp |
           TypWantLabel |
           TypWantProduct(_) |
+          ModuleTypeMemberNotFound(_) |
+          TypWantModule(_) |
+          TypFreePathRoot(_) |
           TypWantConstructorFoundType(_) |
           TypWantConstructorFoundAp |
           TypParseFailure |
@@ -1334,6 +1344,7 @@ let mod_view =
       TupleLabelError(_) |
       IsDeferral(_) |
       FreeConstructor(_) |
+      CtrPatMissingArg(_) |
       CompareFun(_) |
       NoMeet(_) |
       Redundant |
@@ -1511,6 +1522,7 @@ let sig_view =
       TupleLabelError(_) |
       IsDeferral(_) |
       FreeConstructor(_) |
+      CtrPatMissingArg(_) |
       CompareFun(_) |
       NoMeet(_) |
       Redundant |

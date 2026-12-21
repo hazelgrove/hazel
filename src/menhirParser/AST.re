@@ -684,7 +684,7 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
                  with a definition. */
               let* sizes = gen_sized_array(n - 1);
               let+ items =
-                flatten_a(
+                flatten_array(
                   Array.map(
                     ~f=
                       (size: int) =>

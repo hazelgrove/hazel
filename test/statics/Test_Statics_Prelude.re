@@ -135,6 +135,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       TypWantModule({ name: n2, typ: t2 }),
     ) =>
     String.equal(n1, n2) && typ_equal(t1, t2)
+  | (TypFreePathRoot(n1), TypFreePathRoot(n2)) => String.equal(n1, n2)
   | (ModuleExtraMembers(ns1), ModuleExtraMembers(ns2)) =>
     List.equal(String.equal, ns1, ns2)
   | (
@@ -172,11 +173,18 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
+      ModuleMissingMembers(_) |
+      ModuleExtraMembers(_) |
+      ModuleMemberNotFound(_) |
+      ModuleMemberIsType(_) |
+      SigDuplicateMember(_) |
+      SigLetNotAName |
       BadOperator(_) |
       BadLivelitModel(_) |
       BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |
+      ModuleTypeMemberMismatch(_) |
       BadToken(_) |
       BadLabel(_) |
       InvalidLabel(_) |
@@ -190,6 +198,9 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       TypWantTypeFoundAp |
       TypWantLabel |
       TypWantProduct(_) |
+      ModuleTypeMemberNotFound(_) |
+      TypWantModule(_) |
+      TypFreePathRoot(_) |
       TypWantConstructorFoundType(_) |
       TypWantConstructorFoundAp |
       TypParseFailure |

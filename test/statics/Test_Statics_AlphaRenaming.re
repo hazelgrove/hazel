@@ -538,7 +538,7 @@ let rec typ = (counter, scope, fuel, rs): typ => {
 }
 /* A sum of distinct constructors, each with an argument or none. */
 and sum = (counter, scope, fuel, rs): typ => {
-  let cs = List.take(Gen.shuffle_l(ctrs, rs), 1 + Gen.int_bound(1, rs));
+  let cs = List.take(Gen.shuffle_list(ctrs, rs), 1 + Gen.int_bound(1, rs));
   Sum(
     List.map(cs, ~f=c =>
       (c, Gen.bool(rs) ? Some(typ(counter, scope, fuel / 2, rs)) : None)

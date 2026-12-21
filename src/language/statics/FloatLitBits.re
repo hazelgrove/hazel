@@ -172,7 +172,7 @@ and typ = (acc, t: TermBase.typ_t) =>
   | Rec(tp, t)
   | Poly(tp, t) => typ(tpat(acc, tp), t)
   | ProofOf(e) => exp(acc, e)
-  | Sig(l) => list(sig_, acc, l)
+  | Sig(s) => list(sig_, acc, Sig.items(s))
   }
 and variant = (acc, v: ConstructorMap.variant(TermBase.typ_t)) =>
   switch (v) {
@@ -195,6 +195,7 @@ and mod_ = (acc, m: TermBase.mod_t) =>
   | ModType(tp, t) => typ(tpat(acc, tp), t)
   | ModExp(e) => exp(acc, e)
   | ModuleMod(mp, e) => exp(mpat(acc, mp), e)
+  | ModVal(_, e) => exp(acc, e)
   }
 and sig_ = (acc, s: TermBase.sig_t) =>
   switch (s.term) {
@@ -203,6 +204,7 @@ and sig_ = (acc, s: TermBase.sig_t) =>
   | MultiHole(l) => list(any, acc, l)
   | SigLet(p) => pat(acc, p)
   | SigType(tp, t) => typ(tpat(acc, tp), t)
+  | SigModule(mp) => mpat(acc, mp)
   }
 and mpat = (acc, mp: TermBase.mpat_t) =>
   switch (mp.term) {

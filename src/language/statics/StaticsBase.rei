@@ -102,6 +102,7 @@ module type ExpressionStatics = {
       ~inferred_label: option(string)=?,
       ~label_sort: bool=?,
       ~dot_labels: list(string)=?,
+      ~cls: Cls.t=?,
       ~mark_mismatch: bool=?,
       Map.t
     ) =>
