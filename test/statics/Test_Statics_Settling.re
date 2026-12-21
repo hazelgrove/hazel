@@ -239,6 +239,291 @@ let ascriptions_exp = (name, exp, n) =>
 let ascriptions = (name, program, n) =>
   ascriptions_exp(name, parse_exp(program), n);
 
+/* Only a label name, or a hole standing for one, is a label position. */
+let label_position =
+  testable(
+    Fmt.using(
+      fun
+      | LabeledTupleStaticsHelpers.LabelName(name) => "LabelName " ++ name
+      | LabeledTupleStaticsHelpers.LabelHole => "LabelHole"
+      | LabeledTupleStaticsHelpers.NotALabel => "NotALabel",
+      Fmt.string,
+    ),
+    Stdlib.(==),
+  );
+
+let label_positions =
+  test_case(
+    "Only a name or a hole stands as a label, in expressions and patterns",
+    `Quick,
+    () => {
+      let fresh = _ => IdTagged.IdTag.fresh();
+      List.iter(
+        Exp.all_of_cls,
+        ~f=cls => {
+          let label =
+            Test_Grammar.sample_expression(cls)
+            |> Grammar.map_exp_annotation(fresh);
+          check(
+            label_position,
+            Exp.show(label),
+            switch (label.term) {
+            | Label(name) => LabeledTupleStaticsHelpers.LabelName(name)
+            | EmptyHole => LabeledTupleStaticsHelpers.LabelHole
+            | _ /* every other form is not a label */ => LabeledTupleStaticsHelpers.NotALabel
+            },
+            LabeledTupleStaticsHelpers.exp_label_position(label),
+          );
+        },
+      );
+      List.iter(
+        Pat.all_of_cls,
+        ~f=cls => {
+          let label =
+            Test_Grammar.sample_pattern(cls)
+            |> Grammar.map_pat_annotation(fresh);
+          check(
+            label_position,
+            Pat.show(label),
+            switch (label.term) {
+            | Label(name) => LabeledTupleStaticsHelpers.LabelName(name)
+            | EmptyHole => LabeledTupleStaticsHelpers.LabelHole
+            | _ /* every other form is not a label */ => LabeledTupleStaticsHelpers.NotALabel
+            },
+            LabeledTupleStaticsHelpers.pat_label_position(label),
+          );
+        },
+      );
+    },
+  );
+
+/* A binder that conflicts with what is expected in one part still takes
+   what is expected of the others. */
+let refines = (name, ~ana, ~syn, expected) =>
+  test_case(name, `Quick, () =>
+    check(
+      testable_typ,
+      "refined",
+      expected,
+      StaticsBase.refined_where_consistent(
+        Builtins.ctx_init(Some(Int)),
+        ana,
+        syn,
+      ),
+    )
+  );
+
+/* Writing `ann` where `ana` is expected marks one type: the part of `ann`
+   that does not fit. */
+let misfit = (name, ~ana, ~ann, message) =>
+  one_mark_on_typ(
+    name,
+    "type T = Int in let x : " ++ ana ++ " = (? : " ++ ann ++ ") in 1",
+    message,
+  );
+
+let inconsistent = (~expected, ~got) =>
+  "Expecting type " ++ expected ++ " but got inconsistent type " ++ got;
+
+/* A form that differs from the Bool expected is marked whole. */
+let misfit_whole = written =>
+  test_case(
+    "A type of another form is marked whole: " ++ written,
+    `Quick,
+    () => {
+      let map =
+        statics(
+          parse_exp(
+            "type T = Int in let x : Bool = (? : " ++ written ++ ") in 1",
+          ),
+        );
+      check(
+        list(string),
+        "marked sorts",
+        ["Typ"],
+        marked(map) |> List.map(~f=info => Sort.show(Info.sort_of(info))),
+      );
+    },
+  );
+
+/* Statics puts only some marks on a type; the rest still print. */
+let other_marks_on_a_typ =
+  test_case(
+    "A mark statics does not put on a type prints as a static error",
+    `Quick,
+    () => {
+      let map = statics(parse_exp("let x : Int = 1 in x"));
+      let info =
+        Id.Map.data(map)
+        |> List.find_exn(~f=(info: Info.t) =>
+             switch (info) {
+             | InfoTyp(_) => true
+             | InfoExp(_)
+             | InfoPat(_)
+             | InfoDrv(_)
+             | InfoTPat(_)
+             | InfoMod(_)
+             | InfoSig(_)
+             | InfoMPat(_)
+             | Secondary(_) => false
+             }
+           );
+      let ty = T.int();
+      let any = Grammar.Typ(ty);
+      List.iter(
+        ~f=
+          (mark: Mark.t) =>
+            check(
+              string,
+              Mark.show(mark),
+              "(static error)",
+              Haz3lcore.ErrorPrint.string_of_marks(info, [mark]),
+            ),
+        Mark.[
+          BuiltinError(ArgumentMustBeTuple),
+          Free("x"),
+          IsBadPartialAp(NoDeferredArgs),
+          InexhaustiveMatch(ty, [], any),
+          InvalidUseMode({
+            bad_typ: ty,
+            inner_typ: ty,
+          }),
+          BadTrivAp(ty),
+          DotOperatorRequiresTuple,
+          TupleExtensionRequiresTuples,
+          LabelNotFound("a", []),
+          BadOperator("+"),
+          BadLivelitModel(ty),
+          BadTheorem(ty),
+          IsLivelitName({
+            name: "x",
+            exp_t: ty,
+          }),
+          BadLabel(any),
+          UnexpectedLabelSort("a"),
+          ExplicitNonlabel,
+          TPatShadowsType("Int", BaseTyp),
+          TPatNotAVar(NotCapitalized),
+          TupleLabelError({
+            malformed_labels: [],
+            duplicate_labels: [],
+            invalid_labels: [],
+            typ: ty,
+          }),
+          IsDeferral(InAp),
+          FreeConstructor("A"),
+          CtrPatMissingArg("A"),
+          CompareFun(ty),
+          NoMeet(List, []),
+          Redundant,
+          ExpectedConstructor,
+          IsMulti,
+          DuplicateVar("x", ty),
+        ],
+      );
+    },
+  );
+
+/* The first pattern of this class is typed `ty`. */
+let pattern_typed = (name, pat, ~ana, expected) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let exp =
+        IdTagged.FreshGrammar.Exp.(
+          let_(pat, empty_hole(), empty_hole()) |> (e => asc(e, ana))
+        );
+      let info =
+        switch (Statics.Map.lookup(Pat.rep_id(pat), statics(exp))) {
+        | Some(InfoPat(info)) => info
+        | Some(
+            InfoExp(_) | InfoTyp(_) | InfoDrv(_) | InfoTPat(_) | InfoMod(_) |
+            InfoSig(_) |
+            InfoMPat(_) |
+            Secondary(_),
+          )
+        | None => fail("no pattern info")
+        };
+      check(testable_typ, "ty", expected, info.ty);
+    },
+  );
+
+/* Some type is marked for an ascription of another shape or binder. */
+let misfit_marks_a_typ = (ana, ann) =>
+  test_case(
+    "An ascription that does not fit is marked on a type: "
+    ++ ann
+    ++ " as "
+    ++ ana,
+    `Quick,
+    () => {
+      let map =
+        statics(
+          parse_exp(
+            "type T = Int in let x : " ++ ana ++ " = (? : " ++ ann ++ ") in 1",
+          ),
+        );
+      let shown =
+        marked(map)
+        |> List.map(~f=info =>
+             Sort.show(Info.sort_of(info)) ++ ": " ++ message_of(info)
+           );
+      check(
+        bool,
+        "a type is marked",
+        true,
+        List.exists(shown, ~f=String.is_prefix(~prefix="Typ: ")),
+      );
+    },
+  );
+
+/* A labeled entry or `_` label outside any tuple, which the parser does not
+   write, has its label typed like one in a tuple. */
+let standalone_label_pattern = (name, label: Pat.t, expected) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar;
+      let pat = Pat.tup_label(label, Pat.var("x"));
+      let map = statics(Exp.fn(pat, Exp.var("x"), None, None));
+      let info =
+        switch (Statics.Map.lookup(Language.Pat.rep_id(label), map)) {
+        | Some(InfoPat(info)) => info
+        | Some(
+            InfoExp(_) | InfoTyp(_) | InfoDrv(_) | InfoTPat(_) | InfoMod(_) |
+            InfoSig(_) |
+            InfoMPat(_) |
+            Secondary(_),
+          )
+        | None => fail("no pattern info for the label")
+        };
+      check(testable_typ, "label type", expected, info.ty);
+    },
+  );
+
+/* The parentheses directly around a tuple are drawn with its mark. */
+let parens_enclose = (name, program, ~tuple) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let map = statics(parse_exp(program));
+      let (parens, inner) =
+        Id.Map.data(map)
+        |> List.find_map(~f=tuple)
+        |> Option.value_exn(~message="no parenthesized tuple");
+      check(
+        option(string),
+        "enclosing parentheses",
+        Some(Id.to_string(parens)),
+        Haz3lcore.ErrorSites.enclosing_parens(~info_map=map, inner)
+        |> Option.map(~f=Id.to_string),
+      );
+    },
+  );
+
 let programs = [
   "let f : Int -> Bool = fun x -> x + 1 in f(1)",
   {|let r : Int = if true then 1 else "s" in r|},
@@ -1195,11 +1480,137 @@ let tests = (
       "module M = { let x = 1 } in M + 1",
       "M",
     ),
+    unmarked("A hole stands as a label in a pattern", "let (?=x) = ? in x"),
+    unmarked("A hole stands as a label in a tuple", "(?=1)"),
+    unmarked("A labeled pattern binds its value", "let (a=x) = (a=1) in x"),
+    one_mark_anywhere(
+      "A literal too big for its integer type is a bad token in a pattern",
+      "use SInt in case ? | 99999999999999999999999 => 1 | _ => 2 end",
+      "\"99999999999999999999999\" isn't a valid token",
+    ),
+    one_mark_anywhere(
+      "A token that is no pattern is marked in a pattern",
+      "let $ = 1 in 1",
+      "\"$\" isn't a valid token",
+    ),
+    unmarked(
+      "Literal patterns take the integer type in use",
+      "use SInt in case 1 | 1 => 1 | _ => 2 end",
+    ),
+    unmarked(
+      "Literal patterns can be naturals",
+      "use Nat in case 1 | 1 => 1 | _ => 2 end",
+    ),
+    standalone_label_pattern(
+      "A label outside a tuple keeps its name",
+      IdTagged.FreshGrammar.Pat.label("a"),
+      T.label("a"),
+    ),
+    standalone_label_pattern(
+      "A hole as a label outside a tuple is left to be inferred",
+      IdTagged.FreshGrammar.Pat.empty_hole(),
+      T.unknown(SynSwitch),
+    ),
+    parens_enclose(
+      "Parentheses around a tuple type are drawn with it",
+      "let x : (Int, Int) = (1, 2) in x",
+      ~tuple=(info: Info.t) =>
+      switch (info) {
+      | InfoTyp({
+          user_term:
+            { term: Parens({ term: Prod(_), _ } as inner), _ } as outer,
+          _,
+        }) =>
+        Some((Typ.rep_id(outer), Typ.rep_id(inner)))
+      | InfoTyp(_)
+      | InfoExp(_)
+      | InfoPat(_)
+      | InfoDrv(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | Secondary(_) => None
+      }
+    ),
+    label_positions,
+    refines(
+      "Refinement keeps the part of a tuple that conflicts",
+      ~ana=T.(prod([int(), unknown(Internal)])),
+      ~syn=T.(prod([bool(), string()])),
+      T.(prod([bool(), string()])),
+    ),
+    refines(
+      "Refinement reaches inside a shared label",
+      ~ana=T.(tup_label(label("a"), prod([int(), int()]))),
+      ~syn=T.(tup_label(label("a"), prod([bool(), unknown(Internal)]))),
+      T.(tup_label(label("a"), prod([bool(), int()]))),
+    ),
+    refines(
+      "Refinement reaches both sides of an arrow",
+      ~ana=T.(arrow(int(), int())),
+      ~syn=T.(arrow(bool(), unknown(Internal))),
+      T.(arrow(bool(), int())),
+    ),
+    refines(
+      "Refinement reaches the elements of a list",
+      ~ana=T.(list(prod([int(), int()]))),
+      ~syn=T.(list(prod([bool(), unknown(Internal)]))),
+      T.(list(prod([bool(), int()]))),
+    ),
+    refines(
+      "Refinement leaves a type of another form as it is",
+      ~ana=T.int(),
+      ~syn=T.bool(),
+      T.bool(),
+    ),
+    misfit(
+      "Only the constructor argument that does not fit is marked",
+      ~ana="(+ A(Int) + B)",
+      ~ann="(+ A(String) + B)",
+      inconsistent(~expected="Int", ~got="String"),
+    ),
     ...List.map(
-         ~f=p => self_typed("Elaboration synthesizes: " ++ p, p),
-         programs,
+         ~f=misfit_whole,
+         [
+           "Int",
+           "[Int]",
+           "Int -> Int",
+           "(a=Int)",
+           "(Int, Int)",
+           "(+ A + B)",
+           "T",
+           "rec A -> [A]",
+           "poly A -> A",
+           "{ let x : Int }",
+         ],
        ),
   ]
+  @ [
+    other_marks_on_a_typ,
+    ...List.map(
+         ~f=((ana, ann)) => misfit_marks_a_typ(ana, ann),
+         [
+           ("(+ A(Int) + B)", "(+ A + B)"),
+           ("(+ A + B)", "(+ A(Int) + B)"),
+           ("(+ A + B(Int) + C(Int))", "(+ A(Int) + B(Int) + C(Int))"),
+           ("(+ A(Int) + B)", "(+ A(Int) + C)"),
+           ("(+ A + Int)", "(+ A(Int) + Int)"),
+           ("(rec A -> [Int])", "(rec Int -> [String])"),
+           ("(rec A -> [Int])", "(rec A -> [String])"),
+           ("(rec Y -> [(Int, X)])", "(rec X -> [(String, X)])"),
+           ("(rec ? -> [Int])", "(rec A -> [String])"),
+           ("(rec ? -> [(Int, A)])", "(rec A -> [(String, A)])"),
+           ("(rec A -> [Int])", "(rec ? -> [String])"),
+           ("(rec A -> [(Int, A)])", "(rec ? -> [(String, ?)])"),
+           ("(rec ? -> [Int])", "(rec ? -> [String])"),
+         ],
+       ),
+  ]
+  @ List.map(
+      ~f=p => self_typed("Elaboration synthesizes: " ++ p, p),
+      programs,
+    )
   @ List.map(
       ~f=p => ids_stable("Elaboration ids persist: " ++ p, p),
       programs,
