@@ -74,7 +74,10 @@ let find_tvar_refs =
   Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (info) {
     | InfoTyp({ user_term: { term: Var(n), _ }, _ } as ti)
-        when TyVar.equal(n, TyVar.of_written(name)) => [(id, ti), ...acc]
+        when TyVar.equal(n, TyVar.of_written(name)) => [
+        (id, ti),
+        ...acc,
+      ]
     | _ => acc
     }
   );
@@ -578,8 +581,7 @@ let test_ctr_def_named_like_its_type =
        * minted: tell definition from annotation by the info, not the id. */
       let (ctr_defs, anns) =
         List.partition_tf(
-          ~f=
-            ((_, ti)) => Info.typ_is_constructor_expected(ti),
+          ~f=((_, ti)) => Info.typ_is_constructor_expected(ti),
           find_tvar_refs(info_map, "Foo"),
         );
       let (_, ann_ti) = first("Foo annotation", anns);
