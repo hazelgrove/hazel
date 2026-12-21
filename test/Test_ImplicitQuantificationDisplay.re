@@ -301,6 +301,58 @@ let tests = (
       },
     ),
     test_case(
+      "inspector at a callee says how the call instantiates it (#1271)",
+      `Quick,
+      () => {
+        let pair = "let pair : (a, a) -> [a] = fun (x, y) -> [x, y] in ";
+        let inspect = (~show_implicit_quantifiers=false, args) => {
+          let node =
+            inspect_exp(
+              ~show_implicit_quantifiers,
+              find_exp_info(pair ++ "pair" ++ args, ~f=is_var("pair")),
+            );
+          H.inner_text(node)
+          |> String.split(~on=' ')
+          |> List.filter(~f=w => !String.is_empty(w))
+          |> String.concat(~sep=" ");
+        };
+        let says = (args, expected) => {
+          let text = inspect(args);
+          check(
+            bool,
+            Printf.sprintf("%s: %s in %s", args, expected, text),
+            true,
+            String.is_substring(text, ~substring=expected),
+          );
+        };
+        says("(1, 2)", "with a = Int");
+        says("(?, ?)", "a = ? (not determined by this call)");
+        says("(1, true)", "uses type variable a at inconsistent types: Int");
+        /* The quantifier itself is shown only with the setting on. */
+        let has_poly = text => String.is_substring(text, ~substring="poly");
+        check(bool, "off", false, has_poly(inspect("(1, 2)")));
+        check(
+          bool,
+          "on",
+          true,
+          has_poly(inspect(~show_implicit_quantifiers=true, "(1, 2)")),
+        );
+      },
+    ),
+    test_case(
+      "results and steps hide a call's inserted type arguments when off (#1271)",
+      `Quick,
+      () => {
+        let src = "let id : a -> a = fun x -> x in id(1)";
+        let shows = show_implicit_quantifiers =>
+          render_stepper(~show_implicit_quantifiers, src)
+          |> implicit_quantifier_texts
+          |> List.exists(~f=String.is_substring(~substring="Int"));
+        check(bool, "off", false, shows(false));
+        check(bool, "on", true, shows(true));
+      },
+    ),
+    test_case(
       "ProbeText strips implicit typfuns and keeps explicit ones",
       `Quick,
       () => {
