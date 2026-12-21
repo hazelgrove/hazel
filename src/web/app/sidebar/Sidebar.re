@@ -221,22 +221,13 @@ let persistent_view =
       ~counts: list((SidebarModel.Settings.problem_category, int)),
       ~tutorial_reference: option(TutorialReferencePanel.context),
     ) => {
-  let tutorial_reference_available = Option.is_some(tutorial_reference);
+  /* Unavailable panels get no tab, so `state` alone says which of the
+     rendered tabs to highlight. */
   let available =
     Settings.Model.panel_available(
-      ~tutorial_reference_available,
+      ~tutorial_reference_available=Option.is_some(tutorial_reference),
       globals.settings,
     );
-  /* Tabs highlight only the panel actually on screen. */
-  let state = {
-    ...state,
-    show:
-      Settings.Model.panel_visible(
-        ~tutorial_reference_available,
-        globals.settings,
-        state,
-      ),
-  };
   div(
     ~attrs=[Attr.id("persistent")],
     [

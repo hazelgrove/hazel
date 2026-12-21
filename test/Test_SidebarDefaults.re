@@ -414,42 +414,44 @@ let active_panel_no_fallback = () => {
   );
 };
 
+let active_panel_of = (page: Page.Model.t) =>
+  Sidebar.active_panel(
+    ~mode=mode_of(page),
+    ~settings=page.globals.settings,
+    ~tutorial_reference=Page.Model.tutorial_reference_of(page.editors),
+  );
+
+let find_lesson = title =>
+  List.find_exn(TutorialSettings.lessons, ~f=(s: Tutorial.spec) =>
+    String.equal(s.title, title)
+  );
+
+/* A Tutorial page on one lesson, with TaskReference selected. */
+let make_tutorial_page = (spec: Tutorial.spec, ~show: bool): Page.Model.t => {
+  let settings =
+    Settings.Model.init |> with_state(Tutorial, state(TaskReference, show));
+  let globals = Globals.Model.init(~settings, ());
+  let editors: Editors.Model.t =
+    Tutorial({
+      current: 0,
+      exercises: [
+        TutorialMode.Model.of_spec(
+          ~settings=settings.core,
+          ~instructor_mode=false,
+          spec,
+        ),
+      ],
+    });
+  {
+    globals,
+    editors,
+    explain_this: ExplainThisModel.init,
+    selection: Editors.Selection.default_selection(editors),
+  };
+};
+
 let toggle_show_on_referenceless_tutorial_slide = () =>
   with_clean_tutorial_state(() => {
-    let find_lesson = title =>
-      List.find_exn(TutorialSettings.lessons, ~f=(s: Tutorial.spec) =>
-        String.equal(s.title, title)
-      );
-    let make_tutorial_page = (spec: Tutorial.spec, ~show: bool): Page.Model.t => {
-      let settings =
-        Settings.Model.init
-        |> with_state(Tutorial, state(TaskReference, show));
-      let globals = Globals.Model.init(~settings, ());
-      let editors: Editors.Model.t =
-        Tutorial({
-          current: 0,
-          exercises: [
-            TutorialMode.Model.of_spec(
-              ~settings=settings.core,
-              ~instructor_mode=false,
-              spec,
-            ),
-          ],
-        });
-      {
-        globals,
-        editors,
-        explain_this: ExplainThisModel.init,
-        selection: Editors.Selection.default_selection(editors),
-      };
-    };
-    let active_panel = (page: Page.Model.t) =>
-      Sidebar.active_panel(
-        ~mode=mode_of(page),
-        ~settings=page.globals.settings,
-        ~tutorial_reference=Page.Model.tutorial_reference_of(page.editors),
-      );
-
     /* Slide without a reference panel: ToggleShow opens LanguageDocumentation
        instead of silently toggling an invisible TaskReference. */
     let no_ref_spec = find_lesson("Probes / Tasks Ahead");
@@ -467,7 +469,7 @@ let toggle_show_on_referenceless_tutorial_slide = () =>
           option(panel_testable),
           "TaskReference on referenceless slide renders nothing",
           None,
-          active_panel(page),
+          active_panel_of(page),
         );
         let after_open = page |> sidebar(ToggleShow);
         check_page(
@@ -480,7 +482,7 @@ let toggle_show_on_referenceless_tutorial_slide = () =>
           option(panel_testable),
           "ToggleShow on referenceless slide yields visible active_panel",
           Some(LanguageDocumentation),
-          active_panel(after_open),
+          active_panel_of(after_open),
         );
         check_page(
           "second ToggleShow closes sidebar again",
@@ -511,7 +513,7 @@ let toggle_show_on_referenceless_tutorial_slide = () =>
       option(panel_testable),
       "reference slide renders TaskReference",
       Some(TaskReference),
-      active_panel(ref_page),
+      active_panel_of(ref_page),
     );
     let closed_ref = ref_page |> sidebar(ToggleShow);
     check_page(
@@ -705,13 +707,6 @@ let leaked_task_reference_normalized_on_load = () =>
   });
 
 /* Unavailable panels */
-
-let active_panel_of = (page: Page.Model.t) =>
-  Sidebar.active_panel(
-    ~mode=mode_of(page),
-    ~settings=page.globals.settings,
-    ~tutorial_reference=Page.Model.tutorial_reference_of(page.editors),
-  );
 
 let with_settings =
     (f: Settings.Model.t => Settings.Model.t, page: Page.Model.t)
@@ -1004,6 +999,47 @@ let unavailable_panel_suppresses_highlighting = () =>
     )
   );
 
+let tutorial_highlighting_follows_the_lessons_reference = () =>
+  List.iter(
+    [
+      ("Probes / Tasks Ahead", false),
+      ("Probes / Arithmetic and Holes", true),
+    ],
+    ~f=((title, has_reference)) =>
+    with_clean_tutorial_state(() => {
+      let page =
+        make_tutorial_page(find_lesson(title), ~show=true)
+        |> with_settings(s =>
+             {
+               ...s,
+               explainThis: {
+                 ...s.explainThis,
+                 highlight: All,
+               },
+             }
+           );
+      check(
+        bool,
+        title ++ ": has a task reference",
+        has_reference,
+        Option.is_some(Page.Model.tutorial_reference_of(page.editors)),
+      );
+      check(
+        bool,
+        title ++ ": TaskReference selected",
+        has_reference,
+        highlighted(page),
+      );
+      /* A panel every lesson has highlights on both. */
+      check(
+        bool,
+        title ++ ": LanguageDocumentation selected",
+        true,
+        highlighted(page |> sidebar(SwitchPanel(LanguageDocumentation))),
+      );
+    })
+  );
+
 let tests = (
   "SidebarDefaults",
   [
@@ -1086,6 +1122,11 @@ let tests = (
       "an unavailable panel suppresses highlighting",
       `Quick,
       unavailable_panel_suppresses_highlighting,
+    ),
+    test_case(
+      "Tutorial highlighting follows the lesson's task reference",
+      `Quick,
+      tutorial_highlighting_follows_the_lessons_reference,
     ),
   ],
 );
