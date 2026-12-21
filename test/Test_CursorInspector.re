@@ -1,5 +1,5 @@
 /* The cursor inspector as rendered: which names it shows as links to their
-   binding, and where those links go. */
+   binding, where those links go, and the types it shows. */
 
 open Alcotest;
 open Language;
@@ -87,14 +87,15 @@ let inspect = (info: Info.t): list(token) => {
         ~message,
         ~warnings,
       )
-    | InfoExp(_)
+    | InfoExp({ cls, message, _ } as info) =>
+      Web.CursorInspector.exp_view(~globals, cls, message, info)
     | InfoPat(_)
     | InfoDrv(_)
     | InfoMod(_)
     | InfoSig(_)
     | InfoMPat(_)
     | Secondary(_) =>
-      fail("the inspector's type views show types and binders")
+      fail("only the inspector's expression and type views are tested")
     };
   let jumps_to = (link: H.t): Id.t => {
     injected := [];
@@ -205,7 +206,7 @@ let tests = (
             switch (info) {
             | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
-            | _ => false
+            | _ => false /* filter predicate: only the target case; all else is false */
             }
           )
           |> inspect
@@ -239,7 +240,7 @@ let tests = (
             switch (info) {
             | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
-            | _ => false
+            | _ => false /* filter predicate: only the target case; all else is false */
             }
           )
           |> inspect
@@ -273,7 +274,7 @@ let tests = (
             switch (info) {
             | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
-            | _ => false
+            | _ => false /* filter predicate: only the target case; all else is false */
             }
           )
           |> inspect
@@ -817,6 +818,43 @@ let tests = (
           landed_m_id,
         );
       },
+    ),
+    /* #2177: a fold is how the editor shows a written type, not part of the
+       type, so the inspector shows what it hides. */
+    test_case(
+      "an expected type written under a fold shows as the type it hides",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("(3 : ^^fold(String))", ["Int", "String"]),
+          ("(3 : [^^fold(String)])", ["Int", "[", "String", "]"]),
+          (
+            "let f : Int -> ^^fold(String) = fun x -> x in f",
+            ["Int", "String"],
+          ),
+          /* ...and in the position of the type found, which comes first.
+             Kept as a behavior guard there, though another path already strips folds. */
+          (
+            "let f : ^^fold(Bool) = true in (f : String)",
+            ["Bool", "String"],
+          ),
+        ],
+        ~f=((code, expected)) =>
+        check(
+          list(string),
+          code,
+          expected,
+          find(infos(code), ~f=info =>
+            switch (info) {
+            | InfoExp(_) when Info.is_error(info) => true
+            | _ => false /* filter predicate: only the target case; all else is false */
+            }
+          )
+          |> inspect
+          |> List.map(~f=t => t.text),
+        )
+      )
     ),
   ],
 );

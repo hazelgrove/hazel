@@ -6,6 +6,9 @@ let fast_copy: (Util.Id.t, t) => t;
 let mk: (list(Util.Id.t), Grammar.exp_term(IdTagged.IdTag.t)) => t;
 let strip_ascriptions: Grammar.exp_t(IdTagged.IdTag.t) => TermBase.Exp.t;
 let assign_name_if_none: (t, option(Var.t)) => t;
+/* Capture-avoiding substitution for a single binder, including the types
+   stored on constructors. */
+let ty_subst: (Typ.t, TPat.t, t) => t;
 /* Substitute each type for its binder, simultaneously (as
    Typ.subst_many); the lists must have the same length. */
 let ty_subst_many: (list(Typ.t), list(TPat.t), t) => t;
