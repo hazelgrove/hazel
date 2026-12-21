@@ -66,6 +66,9 @@ let map_constructor_typ = (f: Typ.t => Typ.t, exp: t): t =>
   | Constructor(c, Some(Some(ty))) =>
     let (_, rewrap) = IdTagged.unwrap(exp);
     (Constructor(c, Some(Some(f(ty)))): term) |> rewrap;
+  /* Any other expression stores no constructor type for [f] to rewrite: its
+     embedded types, if any, are reached by [f_typ], and its subterms by the
+     traversal that calls this helper on each of them. */
   | _ => exp
   };
 
@@ -150,9 +153,9 @@ let rec ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
           | Match(_)
           | LivelitName(_)
           | DynamicErrorHole(_)
-          | Filter(_)
           | Constructor(_) =>
             continue(map_constructor_typ(Typ.subst(s, tpat), exp))
+          | Filter(_)
           | If(_)
           | EmptyHole
           | Invalid(_)
@@ -282,7 +285,12 @@ let rec ty_comparable = (d1, d2) => {
         _,
       ),
     ) =>
-    Typ.is_consistent(Ctx.empty_post_elaboration, t1, t2) && !Typ.has_fun(t1)
+    /* Both sides are checked: consistency does not make the types equal, so
+       `+A+B(?)` and `+A+B(Int -> Int)` are consistent while only the second
+       has a function, and the guard must not depend on operand order. */
+    Typ.is_consistent(Ctx.empty_post_elaboration, t1, t2)
+    && !Typ.has_fun(t1)
+    && !Typ.has_fun(t2)
   | (Constructor(_), _) => false
   | (Ap(_), _) => false
   | (Module(_), _) => false

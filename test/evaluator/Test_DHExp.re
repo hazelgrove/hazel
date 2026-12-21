@@ -408,11 +408,14 @@ let ty_subst_tests = [
         ap("A", fn_ty(), id()),
         inst(ap("A", ty_a(), id())),
       );
+      /* +N +B(a): N is nullary, so its stored type is the sum itself */
+      let nb = arg =>
+        Typ.sum([variant("N", None), variant("B", Some(arg))]);
       check(
         exp,
         "nullary constructor",
-        Exp.constructor("A", Some(Some(sum(fn_ty())))),
-        inst(Exp.constructor("A", Some(Some(sum(ty_a()))))),
+        Exp.constructor("N", Some(Some(nb(fn_ty())))),
+        inst(Exp.constructor("N", Some(Some(nb(ty_a()))))),
       );
       /* So the comparability guard of `==` sees the function payload. */
       check(
@@ -439,17 +442,18 @@ let ty_subst_tests = [
     "ty_subst avoids capture of a variable free in a constructor type",
     `Quick,
     () => {
-      /* (typfun b -> A : +A(b/1 -> a))[b/a]: the binder is renamed, and
-         clear of `b/1`, which occurs only in the constructor's type. */
+      /* (typfun b -> A : (b/1 -> a) -> +A(b/1 -> a))[b/a]: the binder is
+         renamed, and clear of `b/1`, which occurs only in the constructor's
+         type. */
       let b1 = () => Language.Typ.temp(Var(TyVar_Util.renamed("b", 1)));
       let ctr = ty =>
         Exp.constructor(
           "A",
-          Some(Some(Typ.sum([variant("A", Some(ty))]))),
+          Some(Some(Typ.arrow(ty, Typ.sum([variant("A", Some(ty))])))),
         );
       check(
         exp_type_alpha,
-        "(typfun b -> A : +A(b/1 -> a))[b/a]",
+        "(typfun b -> A : (b/1 -> a) -> +A(b/1 -> a))[b/a]",
         Exp.typ_fun(
           TPat.var("c"),
           ctr(Typ.arrow(b1(), Typ.var("b"))),
@@ -710,6 +714,25 @@ let ty_comparable_tests = [
         false,
         ap("F", Typ.arrow(Typ.int(), Typ.int()), nf(), id()),
         ap("F", Typ.arrow(Typ.int(), Typ.int()), nf(), id()),
+      );
+      /* +A +B(?) is consistent with +A +B(Int -> Int), but only the
+         latter has a function: the guard must reject the pair whichever
+         side carries the function type. */
+      let ab_with = b_ty =>
+        Typ.sum([variant("A", None), variant("B", Some(b_ty))]);
+      let a_unknown = () => ctr("A", ab_with(Typ.unknown(Internal)));
+      let a_fn = () => ctr("A", ab_with(Typ.arrow(Typ.int(), Typ.int())));
+      check(
+        bool,
+        "A_unknown == A_fn",
+        false,
+        DHExp.ty_comparable(a_unknown(), a_fn()),
+      );
+      check(
+        bool,
+        "A_fn == A_unknown",
+        false,
+        DHExp.ty_comparable(a_fn(), a_unknown()),
       );
       comparable(
         "untyped constructor",
