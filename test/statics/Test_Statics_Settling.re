@@ -69,15 +69,7 @@ let one_mark_on_typ = (name, program, message) =>
   marks_by_sort(name, program, ["Typ: " ++ message]);
 
 /* No node of any sort is marked. */
-let unmarked = (name, program) =>
-  test_case(name, `Quick, () =>
-    check(
-      list(string),
-      "messages",
-      [],
-      marked(statics(parse_exp(program))) |> List.map(~f=message_of),
-    )
-  );
+let unmarked = (name, program) => marks_anywhere(name, program, []);
 
 /* The syn type keeps the error the elab syn type has settled on ana. */
 let types_of = (name, program, matches, ~syn, ~elab_syn) =>

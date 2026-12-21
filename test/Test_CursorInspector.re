@@ -54,20 +54,15 @@ let plain = (text: string): token => {
   tag: None,
 };
 
-/* The tokens of the inspector's view of [info], in order. A link's target
-   is read by clicking it, and the click must go no further than the link:
-   the view is also shown inside things that are themselves clicked. */
-let inspect = (info: Info.t): list(token) => {
-  let injected = ref([]);
+/* The inspector's view of [info], which reports what is clicked in it to
+   [inject_global]. */
+let view_of = (~inject_global, info: Info.t): H.t => {
   let globals =
     Web.Globals.Model.{
       ...init(~settings=Web.Settings.Model.init, ()),
-      inject_global: action => {
-        injected := [action, ...injected^];
-        Ui_effect.Ignore;
-      },
+      inject_global,
     };
-  let view =
+  H.unsafe_convert_exn(
     switch (info) {
     | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
       Web.CursorInspector.typ_view(
@@ -95,7 +90,24 @@ let inspect = (info: Info.t): list(token) => {
     | InfoMPat(_)
     | Secondary(_) =>
       fail("the inspector's type views show types and binders")
-    };
+    },
+  );
+};
+
+/* The tokens of the inspector's view of [info], in order. A link's target
+   is read by clicking it, and the click must go no further than the link:
+   the view is also shown inside things that are themselves clicked. */
+let inspect = (info: Info.t): list(token) => {
+  let injected = ref([]);
+  let view =
+    view_of(
+      ~inject_global=
+        action => {
+          injected := [action, ...injected^];
+          Ui_effect.Ignore;
+        },
+      info,
+    );
   let jumps_to = (link: H.t): Id.t => {
     injected := [];
     let stopped = ref(false);
@@ -145,7 +157,7 @@ let inspect = (info: Info.t): list(token) => {
           : go(~jumps_to=link, child)
       );
     };
-  go(~jumps_to=None, H.unsafe_convert_exn(view));
+  go(~jumps_to=None, view);
 };
 
 /* The id of the binder of type [name] that is bound where [name] already
@@ -202,6 +214,33 @@ let tests = (
           |> List.filter(~f=t =>
                String.equal(t, "String") || String.equal(t, "Int")
              ),
+        );
+      },
+    ),
+    test_case(
+      "an ascribed tuple type of the wrong size says so in words",
+      `Quick,
+      () => {
+        let marked =
+          find(
+            infos("let x : (Int, Int) = (? : (Int, Int, Int)) in x"), ~f=info =>
+            switch (info) {
+            | InfoTyp({ marks: [_, ..._], _ }) => true
+            | _ => false
+            }
+          );
+        let shown =
+          H.inner_text(
+            view_of(~inject_global=_ => Ui_effect.Ignore, marked),
+          );
+        check(
+          bool,
+          "shows the size mismatch in: " ++ shown,
+          true,
+          String.is_substring(
+            shown,
+            ~substring="Expecting a tuple of 2 elements but got 3 elements",
+          ),
         );
       },
     ),
