@@ -35,17 +35,28 @@ is_count() {
   [[ "$1" =~ ^[1-9][0-9]*$ ]]
 }
 
-# How many shards fit in memory: each peaks at about 2.8 GB, so one per 3 GiB.
-# Linux says how much is available. macOS only says how much there is, so 2 GiB
-# of it are left for everything else. HAZEL_TEST_MEMINFO is for this script's
-# own tests.
+# The memory macOS can give out now, in KiB, or nothing if vm_stat's output is
+# not as expected: its free, inactive and speculative pages, which are separate
+# lists. Its purgeable pages are left out, as they are also counted as active or
+# inactive ("overlapping subtotals" in meminfo(1)).
+macos_available_kib() {
+  vm_stat 2>/dev/null | awk '
+    match($0, /page size of [0-9]+ bytes/) {
+      size = substr($0, RSTART + length("page size of ")) + 0
+    }
+    /^Pages (free|inactive|speculative): +[0-9]+\.$/ { pages += $3; found++ }
+    END { if (size > 0 && found == 3) printf "%.0f\n", pages * (size / 1024) }'
+}
+
+# How many shards fit in the memory available now: each peaks at about 2.8 GB,
+# so one per 3 GiB, or 4 if the system does not say. HAZEL_TEST_MEMINFO is for
+# this script's own tests; if it names no file, vm_stat is asked.
 memory_shards() {
-  local meminfo="${HAZEL_TEST_MEMINFO:-/proc/meminfo}" kib="" bytes fit
+  local meminfo="${HAZEL_TEST_MEMINFO:-/proc/meminfo}" kib fit
   if [ -r "$meminfo" ]; then
     kib="$(awk '/^MemAvailable:/ { print $2 }' "$meminfo")"
   else
-    bytes="$(sysctl -n hw.memsize 2>/dev/null)"
-    is_count "$bytes" && kib=$((bytes / 1024 - 2 * 1024 * 1024))
+    kib="$(macos_available_kib)"
   fi
   if ! is_count "$kib"; then
     echo 4

@@ -146,6 +146,57 @@ test('memory limits the default number of processes', () => {
   assert.equal(count(2, { HAZEL_TEST_SHARDS: '3' }), 3);
 });
 
+// A PATH on which vm_stat prints this, and a meminfo that does not exist, as on
+// macOS.
+function macos(output) {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-'));
+  fs.writeFileSync(path.join(bin, 'output'), output);
+  fs.writeFileSync(path.join(bin, 'vm_stat'),
+    '#!/bin/sh\ncat "$(dirname "$0")/output"\n', { mode: 0o755 });
+  return {
+    HAZEL_TEST_MEMINFO: path.join(bin, 'missing'),
+    PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+  };
+}
+
+// Each argument is in GiB. The pages left out would allow 16 more shards each.
+function vmStat({ free, inactive, speculative, pageSize = 16384 }) {
+  const line = (name, gib) =>
+    `${`${name}:`.padEnd(30)}${String(Math.round(gib * 2 ** 30 / pageSize)).padStart(18)}.\n`;
+  return `Mach Virtual Memory Statistics: (page size of ${pageSize} bytes)\n` +
+    line('Pages free', free) + line('Pages active', 48) +
+    line('Pages inactive', inactive) + line('Pages speculative', speculative) +
+    line('Pages throttled', 48) + line('Pages wired down', 48) +
+    line('Pages purgeable', 48) + line('File-backed pages', 48) +
+    line('Pages tag-storage free', 48);
+}
+
+test('on macOS, the memory available now is the limit', () => {
+  const count = (output, env) =>
+    processes(run({ DUNE_JOBS: '16', ...macos(output), ...env }));
+  // 14.5 GiB needs all three: without any one of them, fewer shards fit.
+  const some = { free: 4.5, inactive: 6, speculative: 4 };
+  assert.equal(count(vmStat(some)), 4);
+  assert.equal(count(vmStat({ ...some, pageSize: 4096 })), 4);
+  assert.equal(count(vmStat({ ...some, free: 50 })), 16);
+  assert.equal(count(vmStat({ free: 1, inactive: 1, speculative: 0 })), 1);
+  assert.equal(count(vmStat(some), { DUNE_JOBS: '2' }), 2);
+  assert.equal(count(vmStat(some), { HAZEL_TEST_SHARDS: '6' }), 6);
+});
+
+test('vm_stat output that cannot be read allows 4 processes', () => {
+  const good = vmStat({ free: 50, inactive: 50, speculative: 0 });
+  for (const output of [
+    '', 'vm_stat: failed\n',
+    good.replace('page size of', 'pages of'),
+    good.replace('Pages inactive', 'Inactive'),
+    good.replace(/(Pages free: +)\d+/, '$1many'),
+  ]) {
+    assert.equal(
+      processes(run({ DUNE_JOBS: '16', ...macos(output) })), 4, output);
+  }
+});
+
 test('the number of processes', () => {
   const HAZEL_TEST_MEMINFO = meminfo(60);
   const cores = Math.min(os.cpus().length, 16);

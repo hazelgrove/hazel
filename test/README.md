@@ -64,8 +64,10 @@ shard's own numbering.
 
 - `HAZEL_TEST_SHARDS=<n>` sets the number of processes. The default is
   `DUNE_JOBS` if that is set, otherwise the number of cores, up to 16. Either is
-  lowered to one process per 3 GiB of memory, as each peaks at about 2.8 GB
-  (available memory on Linux, total less 2 GiB on macOS).
+  lowered to one process per 3 GiB of memory available when the run starts, as
+  each peaks at about 2.8 GB. That is `MemAvailable` on Linux, and the free,
+  inactive and speculative pages of `vm_stat` on macOS. If neither can be read,
+  the limit is 4 processes.
 - `HAZEL_TEST_SHARDS=1` runs everything in one process with Alcotest's full
   output. So does passing `run_tests` any argument other than `--show-skips`,
   `-q` or `--quick-tests` (Alcotest has no `--quick`).
