@@ -130,7 +130,7 @@ let fuzz_roundtrip =
   QCheck.Test.make(
     ~name="editor-action fuzz: completion roundtrip on reachable states",
     ~count=40,
-    QCheck.(list_of_size(Gen.int_range(10, 60), int_bound(1000000))),
+    QCheck.(list_size(Gen.int_range(10, 60), int_bound(1000000))),
     ns => {
       let z =
         List.fold_left(

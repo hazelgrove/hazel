@@ -64,7 +64,10 @@ let rec lightness = (c: C.t): float =>
   | None =>
     switch (c) {
     | Fade(inner, _) => lightness(inner)
-    | _ => 0.
+    | Transparent
+    /* unreachable: components knows both */
+    | Oklch(_)
+    | Rgb(_) => 0.
     }
   };
 

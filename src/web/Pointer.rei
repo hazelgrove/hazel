@@ -30,8 +30,8 @@ module Event: {
     Js_of_ocaml.Js.t({
       ..
       altKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool)}),
-      clientX: Js_of_ocaml.Js.gen_prop({.. get: Util.Point.col}),
-      clientY: Js_of_ocaml.Js.gen_prop({.. get: Util.Point.row}),
+      clientX: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.number_t}),
+      clientY: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.number_t}),
       ctrlKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool)}),
       currentTarget:
         Js_of_ocaml.Js.gen_prop({

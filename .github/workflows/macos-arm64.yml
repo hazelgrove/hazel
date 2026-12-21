@@ -8,9 +8,11 @@
 # Four triggers:
 #
 #   pull_request       PRs into dev, but only those touching the lock file,
-#                      opam/dune package metadata, the toolchain setup action
-#                      or this file: the changes most likely to break arm64,
-#                      checked before they merge.
+#                      opam/dune package metadata, the opam repositories the
+#                      switch is installed from (opam-overlay/, the pins and
+#                      the scripts that select them), the toolchain setup
+#                      action or this file: the changes most likely to break
+#                      arm64, checked before they merge.
 #   merge_group        Every merge group, with no path filter.
 #   push to dev        Every push, with no path filter: the post-merge safety
 #                      net for whatever the two above did not cover.
@@ -28,9 +30,9 @@
 # setup-hazel-toolchain keys its _opam cache on runner.os, so this job's macOS
 # switch is cached separately from the Linux one. On an exact-key miss it
 # warm-starts from the newest macOS switch it can restore (restore-keys
-# `macOS-opam-`), so `opam install` is incremental; it is cold only when there
-# is none. Only runs on dev or bot-update-deps save the switch, so a PR that
-# changes the key repeats that install on every run.
+# `macOS-opam-5.4.1-`), so `opam install` is incremental; it is cold only when
+# there is none. Only runs on dev or bot-update-deps save the switch, so a PR
+# that changes the key repeats that install on every run.
 name: macOS arm64
 
 on:
@@ -41,6 +43,10 @@ on:
       - hazel.opam.locked
       - hazel.opam
       - dune-project
+      - opam-overlay/**
+      - scripts/opam-repos.sh
+      - .github/opam-repositories.yml
+      - scripts/fetch-opam-repositories.sh
       - .github/actions/setup-hazel-toolchain/**
       - .github/workflows/macos-arm64.yml
   merge_group:

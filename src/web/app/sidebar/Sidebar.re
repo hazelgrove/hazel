@@ -1,3 +1,6 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Virtual_dom.Vdom;
 open Node;
 open Util.WebUtil;
@@ -8,7 +11,11 @@ open Poly;
 let tab = (~tooltip="", icon, action, isActive) => {
   let classes = ["tab"] @ (isActive ? ["active"] : []);
   div(
-    ~attrs=[clss(classes), Attr.on_mousedown(action), Attr.title(tooltip)],
+    ~attrs=[
+      clss(classes),
+      Attr.on_mousedown_js_of_ocaml(action),
+      Attr.title(tooltip),
+    ],
     [icon],
   );
 };
@@ -307,7 +314,10 @@ let resize_handle = (): Node.t => {
   };
 
   div(
-    ~attrs=[clss(["resize-handle"]), Attr.on_mousedown(handle_mousedown)],
+    ~attrs=[
+      clss(["resize-handle"]),
+      Attr.on_mousedown_js_of_ocaml(handle_mousedown),
+    ],
     [],
   );
 };

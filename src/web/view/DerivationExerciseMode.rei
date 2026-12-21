@@ -125,8 +125,8 @@ module NinjaKeys: {
           Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element),
           Js_of_ocaml.Js.t({
             ..
-            clientX: Js_of_ocaml.Js.gen_prop({.. get: int}),
-            clientY: Js_of_ocaml.Js.gen_prop({.. get: int}),
+            clientX: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.number_t}),
+            clientY: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.number_t}),
           })
         ) =>
         Js_of_ocaml.Js.t(bool);
