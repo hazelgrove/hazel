@@ -1,5 +1,5 @@
 # Builds and tests Hazel on an arm64 macOS runner (issue #1366). Other CI
-# jobs run on Linux (checks.yml on self-hosted batcat ARM64 or ubuntu-24.04-arm;
+# jobs run on Linux (checks.yml on self-hosted batcat ARM64, fplab X64, or ubuntu-24.04-arm;
 # deploy/perf on ubuntu-latest), so nothing else notices when a Linux-only entry makes its way
 # into hazel.opam.locked -- which has
 # caused portability problems before (discussed on #1341). The setup action's
