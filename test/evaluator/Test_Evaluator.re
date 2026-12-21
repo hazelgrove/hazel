@@ -24,6 +24,7 @@ let tests =
     Test_Evaluator_BuiltinsTupleOperations.tests,
     Test_Evaluator_TypAp.tests,
     Test_Evaluator_ImplicitQuantification.tests,
+    Test_Evaluator_Instantiation.tests,
     Test_Stepper.tests,
     Test_StepperBase.tests,
     Test_Evaluator_Properties.tests,

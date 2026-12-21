@@ -289,6 +289,20 @@ let append_mark_exp = (m: Map.t, e: Exp.t, extra: list(Mark.t)): Map.t =>
   | _ => m
   };
 
+let set_message_exp = (m: Map.t, e: Exp.t, message: Message.t): Map.t =>
+  switch (Map.lookup_exp(Exp.rep_id(e), m)) {
+  | Some(info) =>
+    Map.add_info(
+      IdTagged.ids(info.user_term),
+      InfoExp({
+        ...info,
+        message,
+      }),
+      m,
+    )
+  | None => m
+  };
+
 let set_label_sort_exp = (m: Map.t, e: Exp.t, label_sort: bool): Map.t =>
   switch (Map.lookup(Exp.rep_id(e), m)) {
   | Some(Info.InfoExp(info)) =>
@@ -410,6 +424,8 @@ let syn_ana_ok_common =
   | Unknown(SynSwitch) => Message.Syn(syn_ty)
   | _ =>
     switch (Typ.meet(ctx, ana, syn_ty)) {
+    | None when Instantiation.fits_callee(ctx, ~ana, syn_ty) =>
+      Message.Syn(syn_ty)
     | None =>
       Message.Ana(
         Message.Inconsistent({
@@ -438,6 +454,8 @@ let expectation_mismatch_mark =
   | _ =>
     switch (Typ.meet(ctx, ana', syn')) {
     | Some(_) => None
+    /* a `poly` function called without type arguments is instantiated */
+    | None when Instantiation.fits_callee(ctx, ~ana=ana', syn') => None
     | None =>
       Some(
         Mark.ExpectationMismatch({

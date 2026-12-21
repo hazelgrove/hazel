@@ -202,11 +202,13 @@ and uexp_to_info_map =
          generalized (ImplicitQuantification.generalizes) */
       ~generalize=false,
       ~chain=ImplicitQuantification.empty_chain,
+      ~analyzed: Id.Map.t((Info.exp, Exp.t))=Id.Map.empty,
       uexp: Exp.t,
       m: Map.t,
     )
     : (Info.exp, Exp.t, Map.t) => {
-  let go = uexp_to_info_map_core(~is_in_filter, ~ancestors, ~probe_ids);
+  let go =
+    uexp_to_info_map_core(~is_in_filter, ~ancestors, ~probe_ids, ~analyzed);
   switch (
     ImplicitQuantification.wrap_exp(~ctx, ~ana, ~generalize, ~chain, uexp)
   ) {
@@ -259,6 +261,9 @@ and uexp_to_info_map_core =
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~chain=ImplicitQuantification.empty_chain,
+      /* [uexp] is the argument tuple of a call being instantiated: its
+         entries' analyses, already in [m], which are not to be redone. */
+      ~analyzed: Id.Map.t((Info.exp, Exp.t))=Id.Map.empty,
       uexp: Exp.t,
       m: Map.t,
     )
@@ -362,11 +367,13 @@ and uexp_to_info_map_core =
         ~ancestors=ancestors_inclusive,
         ~generalize=false,
         ~chain=ImplicitQuantification.empty_chain,
+        ~analyzed=Id.Map.empty,
         uexp: Exp.t,
         m: Map.t,
       )
       : (Info.exp, Exp.t, Map.t) => {
     uexp_to_info_map(
+      ~analyzed,
       ~ctx,
       ~ana,
       ~is_in_filter,
@@ -388,6 +395,123 @@ and uexp_to_info_map_core =
         m,
       );
     (List.unzip(pairs), m);
+  };
+  /* Implicit type application (Instantiation). The arguments [es] of a call
+     whose type arguments are to be found, each analyzed once against its
+     parameter type in [params]: first those that say what the type
+     arguments are, then those checked against what the first ones said. */
+  let go_instantiating = (~ancestors=ancestors_inclusive, inst, params, es, m) => {
+    let analyze = (~last, (inst, analyzed, m), param, e) =>
+      if (Bool.equal(Instantiation.checked_last(e), last)) {
+        let ana =
+          last
+            ? Instantiation.known(inst, param)
+            : Instantiation.erased(inst, param);
+        let (info, elab, m) = go(~ana, ~ancestors, e, m);
+        let inst =
+          Instantiation.learn(
+            ~checked_last=last,
+            inst,
+            ~param,
+            ~actual=info.elab_syn_ty,
+          );
+        (
+          inst,
+          Id.Map.set(analyzed, ~key=Exp.rep_id(e), ~data=(info, elab)),
+          m,
+        );
+      } else {
+        (inst, analyzed, m);
+      };
+    let pass = (~last, init) =>
+      List.fold2_exn(params, es, ~init, ~f=analyze(~last));
+    (inst, Id.Map.empty, m) |> pass(~last=false) |> pass(~last=true);
+  };
+  /* The argument of a call `f(arg)`, entry by entry where it is a tuple
+     matched to a tuple of parameters. */
+  let go_instantiating_arg = (inst, arg: Exp.t, m) => {
+    let entries =
+      Option.bind(Instantiation.tuple_entries(arg), ~f=es =>
+        Instantiation.params_of(inst, es)
+        |> Option.map(~f=params => (params, es))
+      );
+    switch (entries) {
+    | Some((params, es)) =>
+      let (inst, analyzed, m) =
+        go_instantiating(
+          ~ancestors=[Exp.rep_id(arg), ...ancestors_inclusive],
+          inst,
+          params,
+          es,
+          m,
+        );
+      /* The tuple around them. */
+      let ana = Instantiation.known(inst, inst.ty_in);
+      let (info, elab, m) = go(~ana, ~analyzed, arg, m);
+      (inst, info, elab, m);
+    | None =>
+      let (inst, analyzed, m) =
+        go_instantiating(inst, [inst.ty_in], [arg], m);
+      let (info, elab) = Id.Map.find_exn(analyzed, Exp.rep_id(arg));
+      /* It fits its parameter type with the binders read as `?`. It can
+         still fail to fit with them found, where one is used under a
+         binder or label, which `Instantiation.uses_of` does not see. */
+      let ty_in = Instantiation.known(inst, inst.ty_in);
+      switch (expectation_mismatch_mark(ctx, ty_in, info.elab_syn_ty)) {
+      | None => (inst, info, elab, m)
+      | Some(mark) => (
+          inst,
+          info,
+          ascribe(ctx, elab, info.elab_syn_ty, Some(ty_in)),
+          append_mark_exp(m, arg, [mark]),
+        )
+      };
+    };
+  };
+  /* The callee [fn] of a call, applied to the type arguments found: one
+     inserted `@<…>` for each leading `poly`. Its info says what was found,
+     and is marked if some uses did not meet. */
+  let instantiate_callee = (inst: Instantiation.t, fn: Info.exp, fn_elab, m) => {
+    let args = Instantiation.summary(inst);
+    let m =
+      set_message_exp(
+        m,
+        fn.user_term,
+        Exp(
+          Instance({
+            poly: fn.elab_syn_ty,
+            args,
+          }),
+        ),
+      );
+    let m =
+      switch (Instantiation.conflict_mark(args)) {
+      | None => m
+      | Some(mark) => append_mark_exp(m, fn.user_term, [mark])
+      };
+    let fn_elab =
+      List.foldi(
+        inst.groups,
+        ~init=fn_elab,
+        ~f=(i, fn_elab, group) => {
+          let id =
+            Id.derive_implicit(
+              ~salt="implicit-call-" ++ string_of_int(i),
+              Exp.rep_id(fn.user_term),
+            );
+          ConstructorStaticsHelpers.wrap_typ_param_aps(
+            ~rewrap=term => IdTagged.mk_internal([id], term),
+            fn_elab,
+            List.map(group, ~f=b =>
+              Instantiation.found(inst, b)
+              |> Instantiation.typ_of_found
+              |> Typ.normalize(ctx)
+              |> Typ.all_ids_temp
+            ),
+          );
+        },
+      );
+    (fn_elab, m);
   };
   let go_pat =
     upat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, ~probe_ids);
@@ -1331,8 +1455,13 @@ and uexp_to_info_map_core =
                     m,
                   );
                 (es @ [e_info], es_elab @ [elab], m);
+              /* every other form is an unlabeled entry */
               | _ =>
-                let (e_info, elab, m) = go(~ana, e, m);
+                let (e_info, elab, m) =
+                  switch (Id.Map.find(analyzed, Exp.rep_id(e))) {
+                  | Some((e_info, elab)) => (e_info, elab, m)
+                  | None => go(~ana, e, m)
+                  };
                 let (e_info, m) =
                   LabeledTupleStaticsHelpers.apply_inferred_label_exp(
                     ~inferred_label,
@@ -2100,9 +2229,26 @@ and uexp_to_info_map_core =
             arg,
           )
         | None =>
-          let (ty_in, ty_out) =
-            MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
-          let (arg, arg_elab, m) = go(~ana=ty_in, arg, m);
+          let (ty_in, ty_out, fn_elab, arg, arg_elab, m) =
+            switch (Instantiation.of_callee(ctx, fn.elab_syn_ty)) {
+            | Some(inst) =>
+              let (inst, arg, arg_elab, m) =
+                go_instantiating_arg(inst, arg, m);
+              let (fn_elab, m) = instantiate_callee(inst, fn, fn_elab, m);
+              (
+                Instantiation.known(inst, inst.ty_in),
+                Instantiation.known(inst, inst.ty_out),
+                fn_elab,
+                arg,
+                arg_elab,
+                m,
+              );
+            | None =>
+              let (ty_in, ty_out) =
+                MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
+              let (arg, arg_elab, m) = go(~ana=ty_in, arg, m);
+              (ty_in, ty_out, fn_elab, arg, arg_elab, m);
+            };
           let elab_term = Ap(dir, fn_elab, arg_elab) |> rewrap;
           let co_ap = CoCtx.union([fn.co_ctx, arg.co_ctx]);
           let probe_targets_ap =
@@ -2228,11 +2374,41 @@ and uexp_to_info_map_core =
           args,
         )
       | None =>
-        let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
         let num_args = List.length(args);
-        switch (MatchedTyp.args(ctx, ty_in, num_args)) {
+        let inst = Instantiation.of_callee(ctx, fn.elab_syn_ty);
+        let (ty_in, ty_out, args_ctx) =
+          switch (inst) {
+          | Some(inst) => (inst.ty_in, inst.ty_out, inst.ctx)
+          | None =>
+            let (ty_in, ty_out) =
+              MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
+            (ty_in, ty_out, ctx);
+          };
+        switch (MatchedTyp.args(args_ctx, ty_in, num_args)) {
         | Ok(ty_ins) =>
-          let ((args_infos, args_elabs), m) = map_m_go(m, ty_ins, args);
+          let (ty_ins, ty_out, fn_elab, args_infos, args_elabs, m) =
+            switch (inst) {
+            | Some(inst) =>
+              let (inst, analyzed, m) =
+                go_instantiating(inst, ty_ins, args, m);
+              let (fn_elab, m) = instantiate_callee(inst, fn, fn_elab, m);
+              let (args_infos, args_elabs) =
+                List.map(args, ~f=arg =>
+                  Id.Map.find_exn(analyzed, Exp.rep_id(arg))
+                )
+                |> List.unzip;
+              (
+                List.map(ty_ins, ~f=Instantiation.known(inst)),
+                Instantiation.known(inst, ty_out),
+                fn_elab,
+                args_infos,
+                args_elabs,
+                m,
+              );
+            | None =>
+              let ((args_infos, args_elabs), m) = map_m_go(m, ty_ins, args);
+              (ty_ins, ty_out, fn_elab, args_infos, args_elabs, m);
+            };
           let arg_co_ctx =
             CoCtx.union(List.map(~f=Info.exp_co_ctx, args_infos));
           let arg_probe_targets =
