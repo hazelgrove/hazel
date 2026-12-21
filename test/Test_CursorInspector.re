@@ -24,6 +24,10 @@ let find = (infos: list(Info.t), ~f: Info.t => bool): Info.t =>
     failf("expected one matching info, found %d", List.length(found))
   };
 
+/* Whether [info] is of a type that has an error. */
+let marked_type = (info: Info.t): bool =>
+  Sort.equal(Info.sort_of(info), Typ) && Info.is_error(info);
+
 /* A token as the inspector shows it: its text, the binding a click on it
    jumps to, and the tag shown after it. */
 type token = {
@@ -199,11 +203,8 @@ let tests = (
       () => {
         let marked =
           find(
-            infos("let x : (Int, Int) = (? : (String, Int)) in x"), ~f=info =>
-            switch (info) {
-            | InfoTyp({ marks: [_, ..._], _ }) => true
-            | _ => false
-            }
+            infos("let x : (Int, Int) = (? : (String, Int)) in x"),
+            ~f=marked_type,
           );
         check(
           list(string),
@@ -223,11 +224,8 @@ let tests = (
       () => {
         let marked =
           find(
-            infos("let x : (Int, Int) = (? : (Int, Int, Int)) in x"), ~f=info =>
-            switch (info) {
-            | InfoTyp({ marks: [_, ..._], _ }) => true
-            | _ => false
-            }
+            infos("let x : (Int, Int) = (? : (Int, Int, Int)) in x"),
+            ~f=marked_type,
           );
         let shown =
           H.inner_text(
