@@ -988,9 +988,16 @@ let elaboration_tests = [
         switch (TPat.tyvars_of(binders)) {
         | [d, e] =>
           check(bool, "capturing binder", false, TyVar.equal(d, name("d")));
-          check(bool, "other binder", true, TyVar.equal(e, name("e")));
+          check(
+            bool,
+            "unaffected binder keeps its name",
+            true,
+            TyVar.equal(e, name("e")),
+          );
+        /* Any other binder count means the substitution changed the pattern. */
         | _ => fail("expected two binders")
         }
+      /* Substitution must keep a `TypFun`; any other result is a failure. */
       | _ => fail("expected a typfun")
       };
     },

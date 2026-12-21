@@ -231,7 +231,9 @@ let ty_subst_many = (args: list(Typ.t), binders: list(TPat.t), exp: t): t => {
             ),
         args,
       )) {
-    /* One walk for every type name in [exp], binders included. */
+    /* One walk over [exp] for the names a fresh binder must avoid: those of
+       the types and type patterns visited, binders included, and the free
+       type variables of stored constructor annotations. */
     let exp_vars = ref([]);
     let collect = typ => {
       exp_vars := Typ.free_vars(typ) @ exp_vars^;
