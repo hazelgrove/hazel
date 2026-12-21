@@ -264,7 +264,26 @@ let check_pattern_equivalence =
 let is_singleton_labeled_tuple = (typ: Typ.t): bool => {
   switch (MatchedTyp.head(Ctx.empty, typ).term) {
   | Prod([elt]) => Option.is_some(Typ.match_tup_label(elt))
-  | _ => false
+  | Prod([])
+  | Prod([_, _, ..._])
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => false
   };
 };
 
