@@ -220,7 +220,7 @@ let paired_bindings =
          Util.ListUtil.assoc_opt_by(String.equal, x, b2)
          |> Option.map(~f=v2 => (v1, v2))
        )
-    |> Util.OptUtil.sequence
+    |> Option.all
   | (Some(_) | None, Some(_) | None) => None
   };
 

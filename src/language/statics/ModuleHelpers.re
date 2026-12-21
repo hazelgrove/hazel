@@ -8,11 +8,10 @@ let collect_module_refs_in_typ = (ctx: Ctx.t, id: Id.t, typ: Typ.t): CoCtx.t => 
   Typ.free_vars(typ)
   |> List.filter_map(~f=TyVar.as_written)
   |> List.filter_map(~f=name =>
-       switch (Ctx.lookup_var(ctx, name)) {
-       | Some(_) =>
-         Some(CoCtx.singleton(name, id, Unknown(Internal) |> Typ.temp))
-       | None => None
-       }
+       Ctx.lookup_var(ctx, name)
+       |> Option.map(~f=_ =>
+            CoCtx.singleton(name, id, Unknown(Internal) |> Typ.temp)
+          )
      )
   |> CoCtx.union;
 };

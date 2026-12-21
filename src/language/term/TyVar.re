@@ -109,6 +109,9 @@ let compare = (x: t, y: t): int =>
     Int.compare(rank(x), rank(y))
   };
 
+/* Equal variables have the same written name, so they hash alike. */
+let hash = (x: t): int => String.hash(written(x));
+
 let written_apart = (xs: list(t)): (t => string) => {
   let xs = List.dedup_and_sort(xs, ~compare);
   let clashes = x =>

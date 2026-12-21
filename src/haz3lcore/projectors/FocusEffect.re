@@ -285,12 +285,10 @@ let keep_focus = (): unit => {
       | None => ()
       | Some(id) =>
         let fell_to_nothing =
-          switch (active) {
-          | None => true
-          | Some(el) =>
+          Option.for_all(active, ~f=el =>
             String.equal(Js.to_string(el##.tagName), "BODY")
             || String.equal(Js.to_string(el##.id), "page")
-          };
+          );
         if (fell_to_nothing && pressed_elsewhere^) {
           kept := None;
         } else if (fell_to_nothing) {

@@ -53,12 +53,7 @@ let qcheck_statics_outputs_closed_signatures =
     }
   });
 
-let safe_statics = (~ctx=?, ~ana=?, exp) => {
-  let ctx =
-    switch (ctx) {
-    | Some(c) => c
-    | None => Builtins.ctx_init(Some(Int))
-    };
+let safe_statics = (~ctx=Builtins.ctx_init(Some(Int)), ~ana=?, exp) => {
   switch (Statics.mk(~ana?, CoreSettings.on, ctx, exp)) {
   | result => `Ok(result)
   | exception Stack_overflow => `Skip
