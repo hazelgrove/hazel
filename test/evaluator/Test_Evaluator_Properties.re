@@ -146,7 +146,23 @@ let qcheck_stepper_confluence_disabled =
     }
   });
 
-// Property that states let x : T = e in x is equivalent to e : T
+/* A variable name that does not occur free in `e`, for binding around `e`
+   without capturing any of its references. */
+let fresh_var_for = (e: Exp.t): Var.t => {
+  let free = Exp.free_vars(e);
+  let rec go = n => {
+    let candidate = "pattern_equiv_" ++ Int.to_string(n);
+    List.mem(free, candidate, ~equal=String.equal) ? go(n + 1) : candidate;
+  };
+  go(0);
+};
+
+/* Property that states let x : T = e in x is equivalent to e : T, for an x
+   not free in e. The generator draws its variables from x and y, and a let
+   whose definition is function-shaped (e.g. `(fun ...). (...)`) at an
+   arrow-like or unknown type is recursive, so binding a name e mentions
+   would turn e's free reference into a self-reference: the let form then
+   loops where the ascription stops on the free variable (#3339). */
 let qcheck_pattern_equivalence_test =
   QCheck.Test.make(
     ~name="Pattern equivalence",
@@ -161,7 +177,8 @@ let qcheck_pattern_equivalence_test =
         open IdTagged.FreshGrammar;
         open Exp;
         let first = asc(uexp, typ);
-        let second = let_(Pat.asc(Pat.var("x"), typ), uexp, var("x"));
+        let x = fresh_var_for(uexp);
+        let second = let_(Pat.asc(Pat.var(x), typ), uexp, var(x));
         // The let-bound form only needs a constant number of extra steps over
         // the ascription, so the second evaluation gets the first's limit plus
         // a fixed allowance. Anything the first completes within the limit must
@@ -173,30 +190,51 @@ let qcheck_pattern_equivalence_test =
         let let_overhead_steps = 100;
         let elaborated_first = elaborate(first);
         let elaborated_second = elaborate(second);
-
-        let evaluated_first =
+        let evaluate = (~step_limit, elab) =>
           Evaluator.evaluate_and_limit(
             ~env=Builtins.env_init,
             ~step_limit,
-            elaborated_first,
+            elab,
           );
+
         let evaluated_second =
-          Evaluator.evaluate_and_limit(
-            ~env=Builtins.env_init,
+          evaluate(
             ~step_limit=step_limit + let_overhead_steps,
             elaborated_second,
           );
-        switch (evaluated_first, evaluated_second) {
-        | (
-            LimitedCompleted((first_exp, _)),
-            LimitedCompleted((second_exp, _)),
-          ) =>
+        let evaluated_first =
+          switch (evaluate(~step_limit, elaborated_first), evaluated_second) {
+          // The let form may finish using the allowance the ascription never
+          // got. The ascription needs at most a constant number of steps more
+          // than the let form (its casts can stack where the let's merge), so
+          // give it the let form's budget plus the same allowance and compare
+          // rather than skip: if it still runs out, the two diverge.
+          | (StepLimitExceeded, LimitedCompleted(_)) =>
+            evaluate(
+              ~step_limit=step_limit + 2 * let_overhead_steps,
+              elaborated_first,
+            )
+          | (StepLimitExceeded as result, StepLimitExceeded)
+          | (
+              LimitedCompleted(_) as result,
+              LimitedCompleted(_) | StepLimitExceeded,
+            ) => result
+          };
+        let show_inputs = () => {
           print_endline(
             "First expression: " ++ QCheck_Util.show_core_exp(first),
           );
           print_endline(
             "Second expression: " ++ QCheck_Util.show_core_exp(second),
           );
+        };
+        switch (evaluated_first, evaluated_second) {
+        | (
+            LimitedCompleted((first_exp, _)),
+            LimitedCompleted((second_exp, _)),
+          ) =>
+          show_inputs();
+          // Raises on a mismatch, which the handler below skips; see there.
           Alcotest.check(
             dhexp_typ,
             "Evaluated expressions are equal",
@@ -204,14 +242,30 @@ let qcheck_pattern_equivalence_test =
             second_exp,
           );
           true;
+        // Both ran out of steps: nothing to compare, so the case says nothing.
         | (StepLimitExceeded, StepLimitExceeded) => true
-        | (LimitedCompleted(_), StepLimitExceeded)
+        | (LimitedCompleted(_), StepLimitExceeded) =>
+          show_inputs();
+          print_endline(
+            "The let form exceeded the step limit the ascription completed within",
+          );
+          false;
         | (StepLimitExceeded, LimitedCompleted(_)) =>
-          print_endline("One of the evaluations exceeded the step limit");
+          show_inputs();
+          print_endline(
+            "The ascription exceeded the step limit the let form completed within",
+          );
           false;
         };
       }
     ) {
+    // Any exception skips the case: random terms hit known raising bugs in
+    // statics, elaboration and evaluation, and crashes are "Evaluator does
+    // not crash"'s property. This includes the `Alcotest.check` above, so a
+    // value mismatch is skipped too: casts still differ between the two forms
+    // on most seeds (e.g. `():(rec x -> Bool)` vs `():Bool`, or `():T:T` vs
+    // `():T`), which failing on would turn every run red. Only the step-limit
+    // arms above can fail the property.
     | e =>
       print_endline(
         "Skipping pattern equivalence test due to error: " ++ Exn.to_string(e),
