@@ -66,9 +66,26 @@ let quote_regex = title =>
      )
   |> String.concat;
 
-let rerun_command = (~title, ~index) =>
+/* What QCheck reads to decide which cases it draws, and how many. */
+let qcheck_variables = [
+  "QCHECK_SEED",
+  "QCHECK_LONG",
+  "QCHECK_LONG_FACTOR",
+  "QCHECK_COUNT",
+];
+
+let rerun_command = (~getenv, ~title, ~index) => {
+  let env =
+    List.filter_map(qcheck_variables, ~f=name =>
+      Option.map(getenv(name), ~f=value =>
+        name ++ "=" ++ Filename.quote(value) ++ " "
+      )
+    )
+    |> String.concat;
   Printf.sprintf(
-    "./run_tests test %s %d",
+    "%s./run_tests test %s %d",
+    env,
     Filename.quote("^" ++ quote_regex(title) ++ "$"),
     index,
   );
+};

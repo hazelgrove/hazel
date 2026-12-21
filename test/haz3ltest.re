@@ -26,8 +26,18 @@ let note_failure = (title, (index, (name, speed, run))) => (
   () =>
     try(run()) {
     | Alcotest_engine.V1.Core.Skip as exn => raise(exn)
+    /* Any other exception is a failure, whatever its type: note how to rerun
+       the case and re-raise it unchanged for Alcotest to report. */
     | exn =>
-      reruns := [SuiteShard.rerun_command(~title, ~index), ...reruns^];
+      reruns :=
+        [
+          SuiteShard.rerun_command(
+            ~getenv=Stdlib.Sys.getenv_opt,
+            ~title,
+            ~index,
+          ),
+          ...reruns^,
+        ];
       raise(exn);
     },
 );

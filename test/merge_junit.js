@@ -6,6 +6,8 @@
 //
 // Prints the totals. A report that is missing or cut short (its shard crashed)
 // is named and left out, the others are still merged, and the exit code is 1.
+// It is 1 too if no test ran, and then, as when no report can be read, there is
+// no OUT: one left by an earlier run is removed.
 'use strict';
 
 const fs = require('fs');
@@ -62,6 +64,7 @@ function merge(reports) {
 }
 
 function main([out, ...inputs]) {
+  fs.rmSync(out, { force: true });
   const reports = [];
   for (const input of inputs) {
     try {
@@ -70,13 +73,16 @@ function main([out, ...inputs]) {
       console.error(`merge_junit: leaving out ${input}: ${error.message}`);
     }
   }
-  if (reports.length > 0) {
-    const { counts, xml } = merge(reports);
-    fs.writeFileSync(out, xml);
-    console.log(
-      `${counts.tests} tests: ${counts.failures + counts.errors} failed, ` +
-        `${counts.skipped} skipped`);
+  const merged = reports.length > 0 ? merge(reports) : null;
+  if (!merged || merged.counts.tests === merged.counts.skipped) {
+    console.error(`merge_junit: no tests ran, so ${out} is not written`);
+    return 1;
   }
+  const { counts, xml } = merged;
+  fs.writeFileSync(out, xml);
+  console.log(
+    `${counts.tests} tests: ${counts.failures + counts.errors} failed, ` +
+      `${counts.skipped} skipped`);
   return reports.length === inputs.length ? 0 : 1;
 }
 

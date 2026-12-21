@@ -79,11 +79,13 @@ if ! is_count "$SHARDS"; then
 fi
 
 # A caller naming tests or asking for other output wants Alcotest's own output,
-# and one setting HAZEL_TEST_SHARD is doing the splitting.
+# and one setting HAZEL_TEST_SHARD is doing the splitting. -q and --quick-tests
+# are Alcotest's only spellings of its quick filter (--help): an option it
+# rejects must not be split.
 [ -z "$HAZEL_TEST_SHARD" ] || SHARDS=1
 for arg in "$@"; do
   case "$arg" in
-    -q | --quick | --quick-tests) ;;
+    -q | --quick-tests) ;;
     *) SHARDS=1 ;;
   esac
 done
@@ -106,6 +108,31 @@ SHARD_DIR="$(mktemp -d "$LOG_ROOT/XXXXXX")" || exit 1
 # BISECT_FILE and writes bisect<random>.coverage to the current directory,
 # retrying if the file exists, and bisect-ppx-report adds up all it finds.
 
+# A run that is interrupted, or in which every shard crashes, must not leave an
+# earlier run's report to be read as its own.
+JUNIT_OUT="${HAZEL_JUNIT_PATH:-junit_tests.xml}"
+rm -f "$JUNIT_OUT" || exit 1
+
+# run_tests --show-skips sets this; the same values as there turn it off.
+case "${SHOW_SKIPS:-0}" in
+  0 | false | FALSE | no | NO) show_skips=0 ;;
+  *) show_skips=1 ;;
+esac
+
+# Alcotest's last line, "Test Successful in 12.3s. 456 tests run.", which under
+# GitHub Actions is followed by ::endgroup::.
+summary_line() {
+  awk '{ gsub(/::endgroup::/, "") } NF { last = $0 } END { print last }' "$1"
+}
+
+skip_lines() {
+  awk '{
+    line = $0
+    gsub(/\033\[[0-9;]*m/, "", line)
+    if (line ~ /^[[:space:]]*\[SKIP\]([[:space:]]|$)/) print
+  }' "$1"
+}
+
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null; exit 130' INT
 trap 'kill "${pids[@]}" 2>/dev/null; exit 143' TERM
@@ -125,8 +152,8 @@ for ((i = 0; i < SHARDS; i++)); do
   wait "${pids[i]}"
   code=$?
   if [ "$code" -eq 0 ]; then
-    # Alcotest's last line: "Test Successful in 12.3s. 456 tests run."
-    echo "shard $i/$SHARDS: $(tail -n 1 "$SHARD_DIR/$i.log")"
+    [ "$show_skips" -eq 0 ] || skip_lines "$SHARD_DIR/$i.log"
+    echo "shard $i/$SHARDS: $(summary_line "$SHARD_DIR/$i.log")"
   else
     failed+=("$i")
     echo "shard $i/$SHARDS: FAILED (exit $code), log below"
@@ -142,7 +169,7 @@ done
 echo
 status=0
 node "$(dirname "${BASH_SOURCE[0]}")/merge_junit.js" \
-  "${HAZEL_JUNIT_PATH:-junit_tests.xml}" "${reports[@]}" || status=1
+  "$JUNIT_OUT" "${reports[@]}" || status=1
 if [ "${#failed[@]}" -gt 0 ]; then
   echo "${#failed[@]} of $SHARDS shards failed: ${failed[*]}"
   status=1

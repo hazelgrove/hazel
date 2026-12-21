@@ -57,14 +57,18 @@ The full and quick suites are split between Node.js processes, each running
 every Nth test case. Only a summary and the logs of failing shards are printed;
 each run keeps all its logs in a directory under `_build/haz3ltest-shards/`.
 Alcotest numbers the cases of each shard separately, so to rerun a failure use
-the `./run_tests` command printed after it.
+the `./run_tests` command printed after it, which includes any `QCHECK_SEED`,
+`QCHECK_LONG`, `QCHECK_LONG_FACTOR` and `QCHECK_COUNT` in effect. With
+`--show-skips`, the `[SKIP]` lines of passing shards are printed too, with each
+shard's own numbering.
 
 - `HAZEL_TEST_SHARDS=<n>` sets the number of processes. The default is
   `DUNE_JOBS` if that is set, otherwise the number of cores, up to 16. Either is
   lowered to one process per 3 GiB of memory, as each peaks at about 2.8 GB
   (available memory on Linux, total less 2 GiB on macOS).
 - `HAZEL_TEST_SHARDS=1` runs everything in one process with Alcotest's full
-  output. So does passing `run_tests` any argument other than `-q`.
+  output. So does passing `run_tests` any argument other than `--show-skips`,
+  `-q` or `--quick-tests` (Alcotest has no `--quick`).
 
 State that outlives a test, such as a global cache, is only shared with the
 other tests in the same shard, so a test must neither rely on an earlier one

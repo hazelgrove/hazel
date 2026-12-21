@@ -17,5 +17,7 @@ let select:
   (t, list((string, list('case)))) => list((string, list((int, 'case))));
 
 /* The command that runs one case alone, from its suite's title and its index
-   in the full suite. */
-let rerun_command: (~title: string, ~index: int) => string;
+   in the full suite, setting the QCHECK_* variables [getenv] has so that it
+   draws the same values. */
+let rerun_command:
+  (~getenv: string => option(string), ~title: string, ~index: int) => string;

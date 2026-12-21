@@ -11,43 +11,54 @@ const os = require('node:os');
 const path = require('node:path');
 const { merge, parse } = require('./merge_junit.js');
 
-// Cases 0..22: 3 fails, 4 errors and 5 is skipped if FAIL is set. CRASH=i exits
-// shard i before it reports. Written the way the junit library prints.
+// Cases 0..22: 3 fails, 4 errors and 5 is skipped if FAIL is set. CRASH=i (or
+// "all") exits shard i before it reports, SKIP_ALL skips every case, and
+// GITHUB_ACTIONS ends the output as Alcotest does there. Written the way the
+// junit library prints.
 const CASES = 23;
 const STAND_IN = `
   const fs = require('fs');
   const env = process.env;
   const [i, n] = (env.HAZEL_TEST_SHARD || '0/1').split('/').map(Number);
   console.log('args', JSON.stringify(process.argv.slice(2)), 'shard', i, n);
-  if (env.CRASH === String(i)) process.exit(7);
-  const bodies = env.FAIL ? {
+  if (env.CRASH === String(i) || env.CRASH === 'all') process.exit(7);
+  const skipAll = env.SKIP_ALL
+    ? Object.fromEntries([...Array(23).keys()].map((c) => [c, '<skipped></skipped>']))
+    : null;
+  const bodies = skipAll || (env.FAIL ? {
     3: '<failure message="m" type="t">1 &lt; 2\\n$1 $&amp;</failure>',
     4: '<error message="m" type="t">boom</error>',
     5: '<skipped></skipped>',
-  } : {};
+  } : {});
   const mine = [...Array(${CASES}).keys()].filter((c) => c % n === i);
   const count = (c) => (bodies[c] && mine.includes(c) ? 1 : 0);
+  const skipped = mine.filter((c) => (bodies[c] || '').startsWith('<skipped'));
+  for (const c of skipped) console.log('  \\u001b[33m[SKIP]\\u001b[0m  S  ' + c);
   const cases = mine.map((c) =>
     '<testcase name="c' + c + '" classname="S" time="0">' + (bodies[c] || '') +
     '</testcase>');
   fs.writeFileSync(env.HAZEL_JUNIT_PATH || 'junit_tests.xml',
     '<testsuites><testsuite package="S" id="0" name="S" timestamp="T"' +
     ' hostname="localhost" tests="' + mine.length + '" failures="' + count(3) +
-    '" errors="' + count(4) + '" skipped="' + count(5) + '" time="0">' +
+    '" errors="' + count(4) + '" skipped="' + skipped.length + '" time="0">' +
     '<properties></properties>' + cases.join('') + '</testsuite></testsuites>\\n');
   console.log(mine.length + ' tests run.');
+  if (env.GITHUB_ACTIONS) console.log('::endgroup::');
   process.exit(count(3) + count(4) ? 1 : 0);
 `;
 
-function run(env, args = []) {
+const RUN_NODE = path.join(__dirname, 'run_node.sh');
+
+function run(env, args = [], { script = RUN_NODE, stale } = {}) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-'));
+  if (stale) fs.writeFileSync(path.join(cwd, 'junit_tests.xml'), stale);
   fs.writeFileSync(path.join(cwd, 'stub.js'), '');
   fs.writeFileSync(path.join(cwd, 'tests.js'), STAND_IN);
   const inherited = { ...process.env };
   for (const name of Object.keys(inherited)) {
-    if (/^(HAZEL_|DUNE_JOBS$|INSIDE_DUNE$|NODE_)/.test(name)) delete inherited[name];
+    if (/^(HAZEL_|DUNE_JOBS$|INSIDE_DUNE$|NODE_|SHOW_SKIPS$|GITHUB_ACTIONS$)/.test(name)) delete inherited[name];
   }
-  const result = spawnSync('bash', [path.join(__dirname, 'run_node.sh'), ...args], {
+  const result = spawnSync('bash', [script, ...args], {
     cwd,
     encoding: 'utf8',
     env: { ...inherited, IDB_STUB: './stub.js', TEST_JS: './tests.js', ...env },
@@ -150,10 +161,13 @@ test('the number of processes', () => {
 
 test('quick runs are split, runs of named tests are not', () => {
   const HAZEL_TEST_SHARDS = '2';
-  for (const flag of ['-q', '--quick', '--quick-tests']) {
+  for (const flag of ['-q', '--quick-tests']) {
     assert.equal(processes(run({ HAZEL_TEST_SHARDS }, [flag])), 2);
   }
-  for (const args of [['test', 'A b', '3', '-q'], ['list'], ['-v']]) {
+  // Alcotest rejects --quick and --quick-only, so it gets to say so once.
+  for (const args of [
+    ['test', 'A b', '3', '-q'], ['list'], ['-v'], ['--quick'], ['--quick-only'],
+  ]) {
     const { stdout } = run({ HAZEL_TEST_SHARDS }, args);
     assert.ok(stdout.startsWith(`args ${JSON.stringify(args)} shard 0 1`));
   }
@@ -181,4 +195,58 @@ test('reports cut short are rejected', () => {
   assert.throws(() => parse(''), /complete/);
   assert.throws(() => parse(xml.slice(0, -30)), /complete/);
   assert.throws(() => parse(xml.replace(/<testcase[^>]*><\/testcase>/, '')), /declared/);
+});
+
+test('a run in which no test ran fails and writes no report', () => {
+  const { status, stderr, xml } =
+    run({ SKIP_ALL: '1', HAZEL_TEST_SHARDS: '4' }, [], { stale: 'stale' });
+  assert.equal(status, 1);
+  assert.match(stderr, /no tests ran/);
+  assert.equal(xml, null);
+});
+
+test('no earlier report survives when no shard reports', () => {
+  const { status, stderr, xml } =
+    run({ CRASH: 'all', HAZEL_TEST_SHARDS: '4' }, [], { stale: 'stale' });
+  assert.equal(status, 1);
+  assert.match(stderr, /no tests ran/);
+  assert.equal(xml, null);
+});
+
+test('the merger removes an earlier report when it can read none', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-'));
+  const out = path.join(dir, 'junit.xml');
+  fs.writeFileSync(out, 'stale');
+  const { status } = spawnSync(process.execPath,
+    [path.join(__dirname, 'merge_junit.js'), out, path.join(dir, 'missing.xml')]);
+  assert.equal(status, 1);
+  assert.ok(!fs.existsSync(out));
+});
+
+test('the summary line is shown under GitHub Actions', () => {
+  const { status, stdout } = run({ GITHUB_ACTIONS: 'true', HAZEL_TEST_SHARDS: '2' });
+  assert.equal(status, 0);
+  assert.match(stdout, /^shard 0\/2: 12 tests run\.$/m);
+  assert.match(stdout, /^shard 1\/2: 11 tests run\.$/m);
+});
+
+// run_tests, with a dune that builds nothing.
+function runTests(env, args) {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-'));
+  fs.writeFileSync(path.join(bin, 'dune'), '#!/bin/sh\n', { mode: 0o755 });
+  return run(
+    { PATH: `${bin}${path.delimiter}${process.env.PATH}`, ...env },
+    args, { script: path.join(__dirname, '..', 'run_tests') });
+}
+
+test('run_tests shows the skips of passing shards only when asked', () => {
+  const env = { FAIL: '', SKIP_ALL: '', HAZEL_TEST_SHARDS: '4' };
+  const skips = ({ stdout }) => (stdout.match(/\[SKIP\]/g) || []).length;
+  // Case 5 is skipped, in shard 1, which passes without 3 and 4 failing.
+  const passing = { ...env, FAIL: '1', HAZEL_TEST_SHARDS: '8' };
+  assert.equal(skips(runTests(passing, [])), 0);
+  assert.equal(skips(runTests(passing, ['--show-skips'])), 1);
+  assert.equal(skips(runTests({ ...passing, SHOW_SKIPS: '1' }, [])), 1);
+  const shown = runTests(passing, ['--show-skips']);
+  assert.equal(processes(shown), 8);
 });
