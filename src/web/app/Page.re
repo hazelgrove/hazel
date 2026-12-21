@@ -25,6 +25,19 @@ module Model = {
 
   let equal = phys_equal;
 
+  let tutorial_reference_of =
+      (editors: Editors.Model.t): option(TutorialReferencePanel.context) =>
+    switch (editors) {
+    | Tutorial(t) =>
+      TutorialReferencePanel.of_lesson(
+        TutorialsMode.Model.get_current(t).editors,
+      )
+    | Scratch(_)
+    | Documentation(_)
+    | Exercises(_)
+    | Config(_) => None
+    };
+
   let reset = (~font_metrics=?, ()) => {
     let globals = Globals.Model.init(~font_metrics?, ());
     let settings = globals.settings;
@@ -202,8 +215,15 @@ module Update = {
       }
       |> Updated.return_quiet(~scroll=IfCaretVisible)
     | Set(action) =>
+      let tutorial_reference_available =
+        Option.is_some(Model.tutorial_reference_of(model.editors));
       let* settings =
-        Settings.Update.update(~action, ~settings=model.globals.settings);
+        Settings.Update.update(
+          ~mode=Editors.Model.mode_of(model.editors),
+          ~tutorial_reference_available,
+          ~action,
+          ~settings=model.globals.settings,
+        );
       {
         ...model,
         globals: {
@@ -563,18 +583,24 @@ module Update = {
           ~selection=model.selection,
           editors,
         );
+      let tutorial_reference_available =
+        Option.is_some(Model.tutorial_reference_of(editors));
       let color_highlights =
         PerfMetrics.time_colors(() =>
           switch (derivation_info) {
           | Some(_) =>
             ExplainThis.get_color_map_deduction(
               ~globals=model.globals,
+              ~mode=Editors.Model.mode_of(editors),
+              ~tutorial_reference_available,
               ~explainThisModel=model.explain_this,
               derivation_info,
             )
           | None =>
             ExplainThis.get_color_map(
               ~globals=model.globals,
+              ~mode=Editors.Model.mode_of(editors),
+              ~tutorial_reference_available,
               ~explainThisModel=model.explain_this,
               cursor_info.info,
             )
@@ -954,14 +980,7 @@ module View = {
       export_all: Export.export_all,
     };
     let bottom_bar = CursorInspector.view(~globals, cursor);
-    let tutorial_reference =
-      switch (editors) {
-      | Tutorial(t) =>
-        TutorialReferencePanel.of_lesson(
-          TutorialsMode.Model.get_current(t).editors,
-        )
-      | _ => None
-      };
+    let tutorial_reference = Model.tutorial_reference_of(editors);
     let sidebar =
       Sidebar.view(
         ~globals,
