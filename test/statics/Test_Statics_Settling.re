@@ -68,14 +68,14 @@ let one_mark_anywhere = (name, program, message) =>
 let one_mark_on_typ = (name, program, message) =>
   marks_by_sort(name, program, ["Typ: " ++ message]);
 
-/* No node is marked. */
+/* No node of any sort is marked. */
 let unmarked = (name, program) =>
   test_case(name, `Quick, () =>
     check(
-      int,
-      "marked expressions",
-      0,
-      List.length(infos(statics(parse_exp(program)))),
+      list(string),
+      "messages",
+      [],
+      marked(statics(parse_exp(program))) |> List.map(~f=message_of),
     )
   );
 
@@ -239,17 +239,16 @@ let ascriptions_exp = (name, exp, n) =>
 let ascriptions = (name, program, n) =>
   ascriptions_exp(name, parse_exp(program), n);
 
-/* Only a label name, or a hole standing for one, is a label position. */
-let label_position =
-  testable(
-    Fmt.using(
-      fun
-      | LabeledTupleStaticsHelpers.LabelName(name) => "LabelName " ++ name
-      | LabeledTupleStaticsHelpers.LabelHole => "LabelHole"
-      | LabeledTupleStaticsHelpers.NotALabel => "NotALabel",
-      Fmt.string,
-    ),
-    Stdlib.(==),
+/* The classes of `all` whose sample stands in a label position, each shown
+   with what it stands for. */
+let labels_among = (all: list('cls), ~show_cls, ~position) =>
+  List.filter_map(all, ~f=cls =>
+    switch (position(cls)) {
+    | LabeledTupleStaticsHelpers.LabelName(name) =>
+      Some(show_cls(cls) ++ ": name " ++ name)
+    | LabeledTupleStaticsHelpers.LabelHole => Some(show_cls(cls) ++ ": hole")
+    | LabeledTupleStaticsHelpers.NotALabel => None
+    }
   );
 
 let label_positions =
@@ -258,41 +257,25 @@ let label_positions =
     `Quick,
     () => {
       let fresh = _ => IdTagged.IdTag.fresh();
-      List.iter(
-        Exp.all_of_cls,
-        ~f=cls => {
-          let label =
-            Test_Grammar.sample_expression(cls)
-            |> Grammar.map_exp_annotation(fresh);
-          check(
-            label_position,
-            Exp.show(label),
-            switch (label.term) {
-            | Label(name) => LabeledTupleStaticsHelpers.LabelName(name)
-            | EmptyHole => LabeledTupleStaticsHelpers.LabelHole
-            | _ /* every other form is not a label */ => LabeledTupleStaticsHelpers.NotALabel
-            },
-            LabeledTupleStaticsHelpers.exp_label_position(label),
-          );
-        },
+      check(
+        list(string),
+        "expression classes in label position",
+        ["Expression hole: hole", "Label: name label"],
+        labels_among(Exp.all_of_cls, ~show_cls=Exp.show_cls, ~position=cls =>
+          Test_Grammar.sample_expression(cls)
+          |> Grammar.map_exp_annotation(fresh)
+          |> LabeledTupleStaticsHelpers.exp_label_position
+        ),
       );
-      List.iter(
-        Pat.all_of_cls,
-        ~f=cls => {
-          let label =
-            Test_Grammar.sample_pattern(cls)
-            |> Grammar.map_pat_annotation(fresh);
-          check(
-            label_position,
-            Pat.show(label),
-            switch (label.term) {
-            | Label(name) => LabeledTupleStaticsHelpers.LabelName(name)
-            | EmptyHole => LabeledTupleStaticsHelpers.LabelHole
-            | _ /* every other form is not a label */ => LabeledTupleStaticsHelpers.NotALabel
-            },
-            LabeledTupleStaticsHelpers.pat_label_position(label),
-          );
-        },
+      check(
+        list(string),
+        "pattern classes in label position",
+        ["Empty pattern hole: hole", "Label: name label"],
+        labels_among(Pat.all_of_cls, ~show_cls=Pat.show_cls, ~position=cls =>
+          Test_Grammar.sample_pattern(cls)
+          |> Grammar.map_pat_annotation(fresh)
+          |> LabeledTupleStaticsHelpers.pat_label_position
+        ),
       );
     },
   );
@@ -325,25 +308,13 @@ let misfit = (name, ~ana, ~ann, message) =>
 let inconsistent = (~expected, ~got) =>
   "Expecting type " ++ expected ++ " but got inconsistent type " ++ got;
 
-/* A form that differs from the Bool expected is marked whole. */
-let misfit_whole = written =>
-  test_case(
+/* A form that differs from the Bool expected is marked whole, so the message
+   names all of it, as `shown`. */
+let misfit_whole = ((written, shown)) =>
+  one_mark_on_typ(
     "A type of another form is marked whole: " ++ written,
-    `Quick,
-    () => {
-      let map =
-        statics(
-          parse_exp(
-            "type T = Int in let x : Bool = (? : " ++ written ++ ") in 1",
-          ),
-        );
-      check(
-        list(string),
-        "marked sorts",
-        ["Typ"],
-        marked(map) |> List.map(~f=info => Sort.show(Info.sort_of(info))),
-      );
-    },
+    "type T = Int in let x : Bool = (? : " ++ written ++ ") in 1",
+    inconsistent(~expected="Bool", ~got=shown),
   );
 
 /* Statics puts only some marks on a type; the rest still print. */
@@ -424,58 +395,16 @@ let other_marks_on_a_typ =
     },
   );
 
-/* The first pattern of this class is typed `ty`. */
-let pattern_typed = (name, pat, ~ana, expected) =>
-  test_case(
-    name,
-    `Quick,
-    () => {
-      let exp =
-        IdTagged.FreshGrammar.Exp.(
-          let_(pat, empty_hole(), empty_hole()) |> (e => asc(e, ana))
-        );
-      let info =
-        switch (Statics.Map.lookup(Pat.rep_id(pat), statics(exp))) {
-        | Some(InfoPat(info)) => info
-        | Some(
-            InfoExp(_) | InfoTyp(_) | InfoDrv(_) | InfoTPat(_) | InfoMod(_) |
-            InfoSig(_) |
-            InfoMPat(_) |
-            Secondary(_),
-          )
-        | None => fail("no pattern info")
-        };
-      check(testable_typ, "ty", expected, info.ty);
-    },
-  );
-
-/* Some type is marked for an ascription of another shape or binder. */
-let misfit_marks_a_typ = (ana, ann) =>
-  test_case(
+/* Writing `ann` where `ana` is expected marks exactly `expected`, each shown
+   as its sort and message. */
+let misfit_marks = ((ana, ann, expected)) =>
+  marks_by_sort(
     "An ascription that does not fit is marked on a type: "
     ++ ann
     ++ " as "
     ++ ana,
-    `Quick,
-    () => {
-      let map =
-        statics(
-          parse_exp(
-            "type T = Int in let x : " ++ ana ++ " = (? : " ++ ann ++ ") in 1",
-          ),
-        );
-      let shown =
-        marked(map)
-        |> List.map(~f=info =>
-             Sort.show(Info.sort_of(info)) ++ ": " ++ message_of(info)
-           );
-      check(
-        bool,
-        "a type is marked",
-        true,
-        List.exists(shown, ~f=String.is_prefix(~prefix="Typ: ")),
-      );
-    },
+    "type T = Int in let x : " ++ ana ++ " = (? : " ++ ann ++ ") in 1",
+    expected,
   );
 
 /* A labeled entry or `_` label outside any tuple, which the parser does not
@@ -489,14 +418,8 @@ let standalone_label_pattern = (name, label: Pat.t, expected) =>
       let pat = Pat.tup_label(label, Pat.var("x"));
       let map = statics(Exp.fn(pat, Exp.var("x"), None, None));
       let info =
-        switch (Statics.Map.lookup(Language.Pat.rep_id(label), map)) {
-        | Some(InfoPat(info)) => info
-        | Some(
-            InfoExp(_) | InfoTyp(_) | InfoDrv(_) | InfoTPat(_) | InfoMod(_) |
-            InfoSig(_) |
-            InfoMPat(_) |
-            Secondary(_),
-          )
+        switch (Statics.Map.lookup_pat(Language.Pat.rep_id(label), map)) {
+        | Some(info) => info
         | None => fail("no pattern info for the label")
         };
       check(testable_typ, "label type", expected, info.ty);
@@ -1483,15 +1406,15 @@ let tests = (
     unmarked("A hole stands as a label in a pattern", "let (?=x) = ? in x"),
     unmarked("A hole stands as a label in a tuple", "(?=1)"),
     unmarked("A labeled pattern binds its value", "let (a=x) = (a=1) in x"),
-    one_mark_anywhere(
+    marks_by_sort(
       "A literal too big for its integer type is a bad token in a pattern",
       "use SInt in case ? | 99999999999999999999999 => 1 | _ => 2 end",
-      "\"99999999999999999999999\" isn't a valid token",
+      ["Pat: \"99999999999999999999999\" isn't a valid token"],
     ),
-    one_mark_anywhere(
+    marks_by_sort(
       "A token that is no pattern is marked in a pattern",
       "let $ = 1 in 1",
-      "\"$\" isn't a valid token",
+      ["Pat: \"$\" isn't a valid token"],
     ),
     unmarked(
       "Literal patterns take the integer type in use",
@@ -1573,37 +1496,113 @@ let tests = (
     ...List.map(
          ~f=misfit_whole,
          [
-           "Int",
-           "[Int]",
-           "Int -> Int",
-           "(a=Int)",
-           "(Int, Int)",
-           "(+ A + B)",
-           "T",
-           "rec A -> [A]",
-           "poly A -> A",
-           "{ let x : Int }",
+           ("Int", "Int"),
+           ("[Int]", "[Int]"),
+           ("Int -> Int", "Int -> Int"),
+           ("(a=Int)", "(a=Int)"),
+           ("(Int, Int)", "(Int, Int)"),
+           ("(+ A + B)", "+ A + B"),
+           ("T", "T"),
+           ("rec A -> [A]", "rec A -> [A]"),
+           ("poly A -> A", "poly A -> A"),
+           /* A signature is shown as the labeled tuple type it stands for. */
+           ("{ let x : Int }", "(x=Int)"),
          ],
        ),
   ]
   @ [
     other_marks_on_a_typ,
     ...List.map(
-         ~f=((ana, ann)) => misfit_marks_a_typ(ana, ann),
+         ~f=misfit_marks,
          [
-           ("(+ A(Int) + B)", "(+ A + B)"),
-           ("(+ A + B)", "(+ A(Int) + B)"),
-           ("(+ A + B(Int) + C(Int))", "(+ A(Int) + B(Int) + C(Int))"),
-           ("(+ A(Int) + B)", "(+ A(Int) + C)"),
-           ("(+ A + Int)", "(+ A(Int) + Int)"),
-           ("(rec A -> [Int])", "(rec Int -> [String])"),
-           ("(rec A -> [Int])", "(rec A -> [String])"),
-           ("(rec Y -> [(Int, X)])", "(rec X -> [(String, X)])"),
-           ("(rec ? -> [Int])", "(rec A -> [String])"),
-           ("(rec ? -> [(Int, A)])", "(rec A -> [(String, A)])"),
-           ("(rec A -> [Int])", "(rec ? -> [String])"),
-           ("(rec A -> [(Int, A)])", "(rec ? -> [(String, ?)])"),
-           ("(rec ? -> [Int])", "(rec ? -> [String])"),
+           (
+             "(+ A(Int) + B)",
+             "(+ A + B)",
+             [
+               "Typ: Expecting type + A(Int) + B but got inconsistent type + A + B",
+             ],
+           ),
+           (
+             "(+ A + B)",
+             "(+ A(Int) + B)",
+             [
+               "Typ: Expecting type + A + B but got inconsistent type + A(Int) + B",
+             ],
+           ),
+           (
+             "(+ A + B(Int) + C(Int))",
+             "(+ A(Int) + B(Int) + C(Int))",
+             [
+               "Typ: Expecting type + A + B(Int)+ C(Int) but got inconsistent type + A(Int) + B(Int)+ C(Int)",
+             ],
+           ),
+           (
+             "(+ A(Int) + B)",
+             "(+ A(Int) + C)",
+             [
+               "Typ: Expecting type + A(Int) + B but got inconsistent type + A(Int) + C",
+             ],
+           ),
+           (
+             "(+ A + Int)",
+             "(+ A(Int) + Int)",
+             [
+               "Typ: Expected a constructor, found type Int",
+               "Typ: Expected a constructor, found type Int",
+               "Typ: Expecting type + A + Int but got inconsistent type + A(Int) + Int",
+             ],
+           ),
+           (
+             "(rec A -> [Int])",
+             "(rec Int -> [String])",
+             [
+               "TPat: Can't shadow type Int",
+               "Typ: Expecting type rec A -> [Int] but got inconsistent type rec Int -> [String]",
+             ],
+           ),
+           (
+             "(rec A -> [Int])",
+             "(rec A -> [String])",
+             ["Typ: Expecting type Int but got inconsistent type String"],
+           ),
+           (
+             "(rec Y -> [(Int, X)])",
+             "(rec X -> [(String, X)])",
+             [
+               "Typ: Expecting type Int but got inconsistent type String",
+               "Typ: Type variable X is not bound",
+             ],
+           ),
+           (
+             "(rec ? -> [Int])",
+             "(rec A -> [String])",
+             ["Typ: Expecting type Int but got inconsistent type String"],
+           ),
+           (
+             "(rec ? -> [(Int, A)])",
+             "(rec A -> [(String, A)])",
+             [
+               "Typ: Expecting type Int but got inconsistent type String",
+               "Typ: Type variable A is not bound",
+             ],
+           ),
+           (
+             "(rec A -> [Int])",
+             "(rec ? -> [String])",
+             ["Typ: Expecting type Int but got inconsistent type String"],
+           ),
+           (
+             "(rec A -> [(Int, A)])",
+             "(rec ? -> [(String, ?)])",
+             [
+               "Typ: Expecting type rec A -> [(Int, A)] but got inconsistent type rec ? -> [(String, ?)]",
+             ],
+           ),
+           (
+             "(rec ? -> [Int])",
+             "(rec ? -> [String])",
+             ["Typ: Expecting type Int but got inconsistent type String"],
+           ),
          ],
        ),
   ]
