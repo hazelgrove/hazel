@@ -109,6 +109,13 @@ let tests = (
       () =>
       parse_and_evaluate_test("(?=1, b=2)", "(?=1, b=3) ... (b=2)")
     ),
+    /* ? cannot be filled with b, which the right side already names */
+    test_case(
+      "Tuple extension steps when no valid fill of a right-hand unknown label collides",
+      `Quick,
+      () =>
+      parse_and_evaluate_test("(b=3, ?=2)", "(b=1) ... (b=3, ?=2)")
+    ),
     /* ? could be filled with c, which would then be omitted */
     test_case("Omitting labels waits on an unknown label", `Quick, () =>
       check(
