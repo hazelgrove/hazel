@@ -119,6 +119,30 @@ let key_bits = e =>
     e,
   );
 
+let has_zero = e => FloatLitBits.has_signed_zero(key_bits(e));
+
+let has_signed_zero_predicate =
+  test_case(
+    "has_signed_zero: false on zero-free keys, true on 0.0 and -0.0",
+    `Quick,
+    () => {
+      module E = IdTagged.FreshGrammar.Exp;
+      check(bool, "int", false, has_zero(E.int(3)));
+      check(bool, "nonzero float", false, has_zero(E.float(1.5)));
+      check(bool, "negative float", false, has_zero(E.float(-2.5)));
+      check(bool, "nan", false, has_zero(E.float(Float.nan)));
+      check(bool, "empty key", false, has_zero(E.empty_hole()));
+      check(bool, "0.0", true, has_zero(E.float(0.0)));
+      check(bool, "-0.0", true, has_zero(E.float(-0.0)));
+      check(
+        bool,
+        "nested -0.0",
+        true,
+        has_zero(E.tuple([E.int(1), E.float(-0.0)])),
+      );
+    },
+  );
+
 /* `closure(env_n, body)`, where env_0 is empty and env_(i+1) extends env_i
    with a closure over env_i whose body is the literal `lit(i)`. */
 let closure_chain = (~n, ~body: float, ~lit: int => float): Exp.t => {
@@ -298,6 +322,7 @@ let tests = (
     closure_chain_linear(2000),
     closure_chain_signed_zero,
     same_id_copy_walked,
+    has_signed_zero_predicate,
     sharing_recorded,
     reuse_index_distinguished,
     ana_signed_zero(~from=0.0, ~to_=-0.0),
