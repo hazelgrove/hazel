@@ -17,6 +17,18 @@ let shard =
     Stdlib.exit(2);
   };
 
+/* Whether any case was started. */
+let ran_a_case = ref(false);
+
+let note_run = ((name, speed, run)) => (
+  name,
+  speed,
+  () => {
+    ran_a_case := true;
+    run();
+  },
+);
+
 /* How to rerun each case that failed in this shard, latest first. */
 let reruns = ref([]);
 
@@ -54,7 +66,15 @@ let keep_shard = suites =>
 
 /* Shadowed so that the list of suites below can stay a plain argument. */
 let run_and_report = (~and_exit, ~argv, name, suites) =>
-  run_and_report(~and_exit, ~argv, name, keep_shard(suites));
+  run_and_report(
+    ~and_exit,
+    ~argv,
+    name,
+    keep_shard(suites)
+    |> List.map(~f=((title, cases)) =>
+         (title, List.map(cases, ~f=note_run))
+       ),
+  );
 
 /* run_and_report always runs Alcotest with and_exit=false so it can produce a
    report, and hands the exit back as a function. ~and_exit=true makes that
@@ -204,6 +224,13 @@ if (!List.is_empty(reruns^)) {
   );
 };
 Bisect.Runtime.write_coverage_data();
+
+/* A rejected command line, such as "-q -q", would otherwise pass. */
+if (! ran_a_case^
+    && !SuiteShard.asks_only_for_information(Array.to_list(Stdlib.Sys.argv))) {
+  Stdlib.prerr_endline("haz3ltest: no tests ran");
+  Stdlib.exit(2);
+};
 
 /* Must be last, and is the only thing that turns a failing test into a non-zero
    exit status. */

@@ -134,6 +134,27 @@ let rerun_qcheck = () => {
   );
 };
 
+let information_only = () => {
+  let asks = args =>
+    SuiteShard.asks_only_for_information(["haz3ltest", ...args]);
+  List.iter(
+    [["list"], ["tags"], ["--help"], ["test", "--help=plain"]], ~f=args =>
+    check(bool, String.concat(~sep=" ", args), true, asks(args))
+  );
+  List.iter(
+    [
+      [],
+      ["-q"],
+      ["-q", "-q"],
+      ["--quick-only"],
+      ["--bogus"],
+      ["test", "list"],
+    ],
+    ~f=args =>
+    check(bool, String.concat(~sep=" ", args), false, asks(args))
+  );
+};
+
 let tests = (
   "SuiteShard",
   [
@@ -144,5 +165,6 @@ let tests = (
     test_case("malformed shards are rejected", `Quick, malformed),
     test_case("rerun command", `Quick, rerun),
     test_case("rerun command keeps QCheck's settings", `Quick, rerun_qcheck),
+    test_case("only help and lists run nothing", `Quick, information_only),
   ],
 );

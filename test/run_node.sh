@@ -111,7 +111,7 @@ SHARD_DIR="$(mktemp -d "$LOG_ROOT/XXXXXX")" || exit 1
 # A run that is interrupted, or in which every shard crashes, must not leave an
 # earlier run's report to be read as its own.
 JUNIT_OUT="${HAZEL_JUNIT_PATH:-junit_tests.xml}"
-rm -f "$JUNIT_OUT" || exit 1
+rm -f -- "$JUNIT_OUT" || exit 1
 
 # run_tests --show-skips sets this; the same values as there turn it off.
 case "${SHOW_SKIPS:-0}" in

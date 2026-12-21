@@ -66,6 +66,15 @@ let quote_regex = title =>
      )
   |> String.concat;
 
+let asks_only_for_information = argv =>
+  switch (argv) {
+  | [_, "list" | "tags", ..._] => true
+  | _ =>
+    List.exists(argv, ~f=arg =>
+      String.equal(arg, "--help") || String.is_prefix(arg, ~prefix="--help=")
+    )
+  };
+
 /* What QCheck reads to decide which cases it draws, and how many. */
 let qcheck_variables = [
   "QCHECK_SEED",

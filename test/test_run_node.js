@@ -31,7 +31,8 @@ const STAND_IN = `
     5: '<skipped></skipped>',
   } : {});
   const mine = [...Array(${CASES}).keys()].filter((c) => c % n === i);
-  const count = (c) => (bodies[c] && mine.includes(c) ? 1 : 0);
+  const count = (c, tag) =>
+    mine.includes(c) && (bodies[c] || '').startsWith(tag) ? 1 : 0;
   const skipped = mine.filter((c) => (bodies[c] || '').startsWith('<skipped'));
   for (const c of skipped) console.log('  \\u001b[33m[SKIP]\\u001b[0m  S  ' + c);
   const cases = mine.map((c) =>
@@ -39,12 +40,12 @@ const STAND_IN = `
     '</testcase>');
   fs.writeFileSync(env.HAZEL_JUNIT_PATH || 'junit_tests.xml',
     '<testsuites><testsuite package="S" id="0" name="S" timestamp="T"' +
-    ' hostname="localhost" tests="' + mine.length + '" failures="' + count(3) +
-    '" errors="' + count(4) + '" skipped="' + skipped.length + '" time="0">' +
+    ' hostname="localhost" tests="' + mine.length + '" failures="' + count(3, '<failure') +
+    '" errors="' + count(4, '<error') + '" skipped="' + skipped.length + '" time="0">' +
     '<properties></properties>' + cases.join('') + '</testsuite></testsuites>\\n');
   console.log(mine.length + ' tests run.');
   if (env.GITHUB_ACTIONS) console.log('::endgroup::');
-  process.exit(count(3) + count(4) ? 1 : 0);
+  process.exit(count(3, '<failure') + count(4, '<error') ? 1 : 0);
 `;
 
 const RUN_NODE = path.join(__dirname, 'run_node.sh');
@@ -181,6 +182,13 @@ test('HAZEL_JUNIT_PATH names the merged report', () => {
   assert.ok(!fs.existsSync(path.join(cwd, 'junit_tests.xml')));
 });
 
+test('a report path beginning with a dash is not read as options', () => {
+  const { status, xml } =
+    run({ HAZEL_TEST_SHARDS: '2', HAZEL_JUNIT_PATH: '-r.xml' });
+  assert.equal(status, 0);
+  assert.equal(testcases(xml).length, CASES);
+});
+
 test('characters XML forbids are dropped', () => {
   const { xml } = run({ HAZEL_TEST_SHARDS: '1' });
   const body = (text) => xml.replace('</testcase>', `${text}</testcase>`);
@@ -198,8 +206,11 @@ test('reports cut short are rejected', () => {
 });
 
 test('a run in which no test ran fails and writes no report', () => {
-  const { status, stderr, xml } =
+  const { status, stdout, stderr, xml } =
     run({ SKIP_ALL: '1', HAZEL_TEST_SHARDS: '4' }, [], { stale: 'stale' });
+  // Every shard passes, so the failure is the merger's.
+  assert.equal(stdout.match(/^shard \d\/4: \d+ tests run\.$/gm).length, 4);
+  assert.doesNotMatch(stdout, /FAILED|shards failed/);
   assert.equal(status, 1);
   assert.match(stderr, /no tests ran/);
   assert.equal(xml, null);

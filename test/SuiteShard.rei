@@ -16,6 +16,11 @@ let of_env: option(string) => result(option(t), string);
 let select:
   (t, list((string, list('case)))) => list((string, list((int, 'case))));
 
+/* Whether the command line asks Alcotest for its help or a list of tests, the
+   only runs that may succeed without running a case. Alcotest returns normally
+   from a command line it rejects, so those look the same otherwise. */
+let asks_only_for_information: list(string) => bool;
+
 /* The command that runs one case alone, from its suite's title and its index
    in the full suite, setting the QCHECK_* variables [getenv] has so that it
    draws the same values. */
