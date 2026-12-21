@@ -8,18 +8,18 @@ open Util;
    and each has a side effect after evaluation */
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
   type config_type =
     | ColorScheme
     | Shortcuts;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: int,
     configs: list((config_type, CellEditor.Model.t)),
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = (
     int,
     list((string, option(CellEditor.Model.persistent))),
@@ -140,12 +140,10 @@ module Model = {
         };
       (
         config_type,
-        OptUtil.get(
-          () =>
-            default_source(config_type)
-            |> snd
-            |> CellEditor.Model.from_persistent_zipper(~root=Exp),
-          m,
+        Option.value_or_thunk(m, ~default=() =>
+          default_source(config_type)
+          |> snd
+          |> CellEditor.Model.from_persistent_zipper(~root=Exp)
         )
         |> CellEditor.Model.unpersist(~settings),
       );
@@ -158,8 +156,7 @@ module Model = {
             List.nth_exn(slides, current) |> fst,
           )
         )
-        |> Option.map(~f=fst)
-        |> Option.value(~default=0),
+        |> Option.value_map(~default=0, ~f=fst),
       configs:
         List.map(
           ~f=
@@ -171,7 +168,7 @@ module Model = {
                       ? Some(get_persistent(s)) : None,
                 slides,
               )
-              |> OptUtil.get(() =>
+              |> Option.value_or_thunk(~default=() =>
                    (
                      config_type,
                      default_source(config_type)
@@ -188,7 +185,7 @@ module Model = {
 
 module StoreConfig =
   Store.F({
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = Model.persistent;
     let key = Store.Configuration;
     let default = () => (
@@ -197,10 +194,10 @@ module StoreConfig =
         ~f=
           x =>
             Model.default_source(x)
-            |> PairUtil.map_snd(
-                 CellEditor.Model.from_persistent_zipper(~root=Exp),
+            |> Tuple2.map_snd(
+                 ~f=CellEditor.Model.from_persistent_zipper(~root=Exp),
                )
-            |> PairUtil.map_snd(Option.some),
+            |> Tuple2.map_snd(~f=Option.some),
         Model.all_of_config_type,
       ),
     );
@@ -241,7 +238,7 @@ let colors_source = ((_, slides): Model.persistent): PersistentZipper.t =>
       ~equal=String.equal,
     )
   ) {
-  | Some(Some({editor: {zipper, _}, _}: CellEditor.Model.persistent)) => zipper
+  | Some(Some({ editor: { zipper, _ }, _ }: CellEditor.Model.persistent)) => zipper
   | Some(None)
   | None => ColorConfiguration.source
   };
@@ -376,7 +373,7 @@ let perform_side_effect =
 module Update = {
   open Updated;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | CellAction(CellEditor.Update.t)
     | SwitchConfig(int)
@@ -395,7 +392,9 @@ module Update = {
     switch (action) {
     | CellAction(a) =>
       switch (a) {
-      | CellEditor.Update.ResultAction(UpdateResult(ResultOk({result, _}))) =>
+      | CellEditor.Update.ResultAction(
+          UpdateResult(ResultOk({ result, _ })),
+        ) =>
         let (config_type, _) = Model.get_current_config(model);
         perform_side_effect(~schedule_global, model, config_type, result);
       // Continue with normal cell update
@@ -486,14 +485,14 @@ module Update = {
         /* the Shortcuts slide is checked against the known action set */
         ~ana=?Model.expected_type(config_type),
         ~queue_worker,
-        ~stitch=x => x,
+        ~stitch=Fn.id,
         ed,
       );
     let dispatch = (_key, action) =>
       schedule_action(CellAction(ResultAction(action)));
     EvalRequest.request(
       worker_request^,
-      ~pos_of_key=key => key,
+      ~pos_of_key=Fn.id,
       ~dispatch,
       ~on_timeout=
         List.iter(~f=((key, _)) =>
@@ -523,7 +522,7 @@ module Update = {
 module Selection = {
   open Cursor;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Cell(CellEditor.Selection.t)
     | TextBox;

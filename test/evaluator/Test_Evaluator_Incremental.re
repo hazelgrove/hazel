@@ -54,7 +54,7 @@ let replace_int_lit = (~from: int, ~to_: int, ~to_id=?, exp: Exp.t): Exp.t => {
   let f_exp = (continue, e: Exp.t): Exp.t =>
     switch (e.term) {
     | Atom(Int(n))
-        when String.equal(Bigint.to_string(n), Stdlib.string_of_int(from)) =>
+        when String.equal(Bigint.to_string(n), Int.to_string(from)) =>
       let new_term: Exp.term = Atom(Int(Bigint.of_int(to_)));
       {
         annotation: Option.value(~default=e.annotation, to_id),
@@ -86,10 +86,7 @@ let strip_let_with_int_rhs = (~rhs_val: int, exp: Exp.t): Exp.t => {
           when
             switch (def.term) {
             | Atom(Int(n)) =>
-              String.equal(
-                Bigint.to_string(n),
-                Stdlib.string_of_int(rhs_val),
-              )
+              String.equal(Bigint.to_string(n), Int.to_string(rhs_val))
             | _ => false
             } =>
         go(body)
@@ -298,7 +295,7 @@ let check_probe_samples_survive_edit =
   switch (Parser.to_zipper(~root=Exp, src)) {
   | None => failwith(parse_fail)
   | Some(z) =>
-    let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+    let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
     let (info_map1, _) = statics_and_elab(term);
     let targets1 = targets_of_zipper(z, info_map1);
     let (_, state1) = eval_with_targets(~term, ~targets=targets1, ());
@@ -1121,7 +1118,7 @@ let test_tuple_elab_gives_distinct_tuplabel_ids = () => {
       /* The tuple does not fit the pattern, so it is ascribed with it. */
       switch (rhs.term) {
       | Tuple(elts)
-      | Asc({term: Tuple(elts), _}, _) => elts
+      | Asc({ term: Tuple(elts), _ }, _) => elts
       | _ => []
       }
     | _ => []

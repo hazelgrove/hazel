@@ -49,7 +49,7 @@ and prepare = (env: Environment.t(Exp.t), free: list(Var.t)) => {
   let inserted =
     List.filter_map(free, ~f=y =>
       switch (Environment.lookup(env, y)) {
-      | Some({term: Var(x), _}) when String.equal(x, y) => None
+      | Some({ term: Var(x), _ }) when String.equal(x, y) => None
       | Some(v) => Some((y, in_exp(Environment.empty, v)))
       | None => None
       }
@@ -73,7 +73,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         // binder) has already normalised the value.
         | Var(x) =>
           switch (Environment.lookup(env, x)) {
-          | Some({term: Var(y), _}) when String.equal(y, x) => e
+          | Some({ term: Var(y), _ }) when String.equal(y, x) => e
           | Some(e) => Exp.replace_all_ids(e)
           | None => e
           }
@@ -209,27 +209,11 @@ and in_pat =
     (env', Projector(data, p1') |> Pat.fresh);
   | Tuple(l) =>
     let (env', l') =
-      List.fold_left(
-        ~f=
-          ((env_acc, l_acc), p) => {
-            let (env_new, p_new) = in_pat(avoid, env_outer, env_acc, p);
-            (env_new, l_acc @ [p_new]);
-          },
-        ~init=(env_acc, []),
-        l,
-      );
+      List.fold_map(l, ~init=env_acc, ~f=in_pat(avoid, env_outer));
     (env', Tuple(l') |> Pat.fresh);
   | ListLit(l) =>
     let (env', l') =
-      List.fold_left(
-        ~f=
-          ((env_acc, l_acc), p) => {
-            let (env_new, p_new) = in_pat(avoid, env_outer, env_acc, p);
-            (env_new, l_acc @ [p_new]);
-          },
-        ~init=(env_acc, []),
-        l,
-      );
+      List.fold_map(l, ~init=env_acc, ~f=in_pat(avoid, env_outer));
     (env', ListLit(l') |> Pat.fresh);
   | Cons(p1, p2) =>
     let (env', p1') = in_pat(avoid, env_outer, env_acc, p1);

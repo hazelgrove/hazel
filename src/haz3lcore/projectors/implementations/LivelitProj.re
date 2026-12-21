@@ -14,10 +14,10 @@ module Shape = {
   let rec livelit_app =
           (term: TermBase.Exp.term): option((string, TermBase.Exp.t)) =>
     switch (term) {
-    | Ap(_dir, {term: LivelitName(llname), _}, model) =>
+    | Ap(_dir, { term: LivelitName(llname), _ }, model) =>
       Some((llname, model))
-    | Parens({term, _})
-    | Projector(_, {term, _}) => livelit_app(term)
+    | Parens({ term, _ })
+    | Projector(_, { term, _ }) => livelit_app(term)
     | _ => None
     };
 
@@ -27,7 +27,7 @@ module Shape = {
           (updated_model_term: TermBase.Exp.t, exp: TermBase.Exp.t)
           : option(TermBase.Exp.t) =>
     switch (exp.term) {
-    | Ap(dir, {term: LivelitName(_), _} as name, _model) =>
+    | Ap(dir, { term: LivelitName(_), _ } as name, _model) =>
       Some({
         ...exp,
         term: Ap(dir, name, updated_model_term),
@@ -82,14 +82,14 @@ module Shape = {
 
 module M: Projector = {
   open Shape;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = unit;
 
   let get_model = (info: info) =>
     switch (info.statics) {
-    | Some(InfoExp({user_term, _})) => livelit_app(user_term.term)
+    | Some(InfoExp({ user_term, _ })) => livelit_app(user_term.term)
     | Some(InfoDrv(_))
     | Some(InfoPat(_))
     | Some(InfoTyp(_))
@@ -103,7 +103,7 @@ module M: Projector = {
 
   let init = (any: Language.Any.t) =>
     switch (any) {
-    | Exp({term, _}) =>
+    | Exp({ term, _ }) =>
       switch (livelit_app(term)) {
       | Some(_) => Some()
       | None => None
@@ -153,7 +153,7 @@ module M: Projector = {
   let elaborate_syntax = false;
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  let view = ({info, parent, _}: View.args(model, action)) => {
+  let view = ({ info, parent, _ }: View.args(model, action)) => {
     let ctx =
       switch (info.statics) {
       | Some(InfoExp(exp)) => exp.ctx
