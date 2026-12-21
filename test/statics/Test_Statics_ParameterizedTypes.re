@@ -12,35 +12,21 @@ let static_errors = src => {
   statics(exp) |> errors |> List.map(~f=snd) |> List.concat;
 };
 
-/* Run the elaborator and walk the entire result. */
+/* Run the elaborator and visit every expression in the result. */
 let walk_elaboration = (src, visit) => {
   let exp = parse_menhir_exp(src);
   let (_info_map, elab) =
     Statics.mk(CoreSettings.on, Language.Builtins.ctx_init(Some(Int)), exp);
-  let rec walk = (e: TermBase.Exp.t): unit => {
-    visit(e);
-    switch (e.term) {
-    | TypAp(inner, _) => walk(inner)
-    | Ap(_, f, a) =>
-      walk(f);
-      walk(a);
-    | Let(_, def, body) =>
-      walk(def);
-      walk(body);
-    | TyAlias(_, _, body) => walk(body)
-    | Use(_, body) => walk(body)
-    | Tuple(xs) => List.iter(~f=walk, xs)
-    | Fun(_, b, _, _)
-    | TypFun(_, b, _) => walk(b)
-    | Asc(inner, _)
-    | Parens(inner) => walk(inner)
-    | Match(scrut, rules) =>
-      walk(scrut);
-      List.iter(~f=((_, r)) => walk(r), rules);
-    | _ => ()
-    };
-  };
-  walk(elab);
+  ignore(
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          visit(e);
+          continue(e);
+        },
+      elab,
+    ),
+  );
 };
 
 let elaboration_contains = (src, predicate) => {
@@ -64,36 +50,22 @@ let count_fallback_constructors = (src, name): int => {
   let exp = parse_menhir_exp(src);
   let (_info_map, elab) =
     Statics.mk(CoreSettings.on, Language.Builtins.ctx_init(Some(Int)), exp);
-  let rec walk = (~inside_typ_ap=false, e: TermBase.Exp.t): unit => {
-    switch (e.term) {
-    | Constructor(c, Some(Some(_)))
-        when String.equal(c, name) && !inside_typ_ap =>
-      incr(count)
-    /* Only a typed constructor of that name is counted. */
-    | _ => ()
-    };
-    switch (e.term) {
-    | TypAp(inner, _) => walk(~inside_typ_ap=true, inner)
-    | Ap(_, f, a) =>
-      walk(f);
-      walk(a);
-    | Let(_, def, body) =>
-      walk(def);
-      walk(body);
-    | TyAlias(_, _, body) => walk(body)
-    | Use(_, body) => walk(body)
-    | Tuple(xs) => List.iter(~f=walk, xs)
-    | Fun(_, b, _, _)
-    | TypFun(_, b, _) => walk(b)
-    | Asc(inner, _)
-    | Parens(inner) => walk(inner)
-    | Match(scrut, rules) =>
-      walk(scrut);
-      List.iter(~f=((_, r)) => walk(r), rules);
-    | _ => ()
-    };
-  };
-  walk(elab);
+  ignore(
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          /* This constructor is wrapped, so it is not visited. */
+          | TypAp({ term: Constructor(_), _ }, _) => e
+          | Constructor(c, Some(Some(_))) when String.equal(c, name) =>
+            incr(count);
+            e;
+          /* Any other form may hold an unwrapped constructor inside it. */
+          | _ => continue(e)
+          },
+      elab,
+    ),
+  );
   count^;
 };
 
@@ -807,52 +779,49 @@ let pair : poly a, b -> a -> b -> (a, b) =
 |};
         let exp =
           Haz3lcore.Parser.to_term(src, ~root=Exp) |> Option.value_exn;
-        /* Walk the AST looking for the user's `poly a, b -> …` annotation
-           and the `typfun a, b -> …` value. Both should have a single
-           `Poly`/`TypFun` node whose binder is a `TPat.Tuple([_, _])`,
-           not a chain of two `Poly`/`TypFun`s. */
+        /* Search the whole AST, including every type in it, for the user's
+           `poly a, b -> …` annotation and `typfun a, b -> …` value. Both
+           should have a single `Poly`/`TypFun` node whose binder is a
+           `TPat.Tuple([_, _])`, not a chain of two `Poly`/`TypFun`s. */
         let poly_tuple_binders = ref(0);
         let abs_tuple_binders = ref(0);
         let nested_poly = ref(0);
         let nested_abs = ref(0);
-        let rec walk_typ = (t: Typ.t): unit => {
-          switch (t.term) {
-          | Poly({ term: Tuple([_, _]), _ }, body) =>
-            incr(poly_tuple_binders);
-            walk_typ(body);
-          | Poly(_, { term: Poly(_), _ }) => incr(nested_poly)
-          | Poly(_, body) => walk_typ(body)
-          | _ => ()
-          };
-        };
-        let rec walk_pat = (p: Pat.t): unit =>
-          switch (p.term) {
-          | Asc(inner, t) =>
-            walk_pat(inner);
-            walk_typ(t);
-          | Parens(inner) => walk_pat(inner)
-          | _ => ()
-          };
-        let rec walk_exp = (e: Exp.t): unit => {
-          switch (e.term) {
-          | TypFun({ term: Tuple([_, _]), _ }, body, _) =>
-            incr(abs_tuple_binders);
-            walk_exp(body);
-          | TypFun(_, { term: TypFun(_), _ }, _) => incr(nested_abs)
-          | TypFun(_, body, _) => walk_exp(body)
-          | Let(p, def, body) =>
-            walk_pat(p);
-            walk_exp(def);
-            walk_exp(body);
-          | Asc(inner, t) =>
-            walk_exp(inner);
-            walk_typ(t);
-          | Fun(_, body, _, _) => walk_exp(body)
-          | Parens(inner) => walk_exp(inner)
-          | _ => ()
-          };
-        };
-        walk_exp(exp);
+        ignore(
+          Exp.map_term(
+            ~f_typ=
+              (continue, t) => {
+                switch (t.term) {
+                | Poly({ term: Tuple([_, _]), _ }, _) =>
+                  incr(poly_tuple_binders)
+                /* Only a `Poly` with a pair of binders is counted. */
+                | _ => ()
+                };
+                switch (t.term) {
+                | Poly(_, { term: Poly(_), _ }) => incr(nested_poly)
+                /* Only a `Poly` directly under another makes a chain. */
+                | _ => ()
+                };
+                continue(t);
+              },
+            ~f_exp=
+              (continue, e) => {
+                switch (e.term) {
+                | TypFun({ term: Tuple([_, _]), _ }, _, _) =>
+                  incr(abs_tuple_binders)
+                /* Only a `TypFun` with a pair of binders is counted. */
+                | _ => ()
+                };
+                switch (e.term) {
+                | TypFun(_, { term: TypFun(_), _ }, _) => incr(nested_abs)
+                /* Only a `TypFun` directly under another makes a chain. */
+                | _ => ()
+                };
+                continue(e);
+              },
+            exp,
+          ),
+        );
         check(
           int,
           "exactly one Poly with a TPat.Tuple binder",
