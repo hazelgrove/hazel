@@ -556,7 +556,7 @@ let test_ctr_def_named_like_its_type =
       let exp =
         parse_exp("type Foo = Foo(Int) + Bar in let v : Foo = Foo(3) in v");
       let info_map = statics(exp);
-      let (ctr_def_id, ctr_def_info) =
+      let (_, ctr_def_info) =
         Option.value_exn(find_ctr_def(info_map, "Foo"));
       let (tpat_id, _) =
         Option.value_exn(find_tvar_binding(info_map, "Foo"));
@@ -575,12 +575,21 @@ let test_ctr_def_named_like_its_type =
         false,
         has_id(ctr_ids, tpat_id),
       );
-      /* The annotation `Foo` refers to the alias, not the constructor */
-      let (_, ann_info) =
-        List.find_exn(
-          ~f=((id, _)) => !Id.equal(id, ctr_def_id),
+      /* The annotation `Foo` refers to the alias, not the constructor.
+       * `Foo(Int)` has several ids, each with its own entry for the
+       * definition, and map order varies with how many ids earlier tests
+       * minted: tell definition from annotation by the info, not the id. */
+      let (ctr_defs, anns) =
+        List.partition_tf(
+          ~f=
+            ((_, info: Info.t)) =>
+              switch (info) {
+              | InfoTyp(ti) => Info.typ_is_constructor_expected(ti)
+              | _ => false
+              },
           find_tvar_refs(info_map, "Foo"),
         );
+      let (_, ann_info) = first("Foo annotation", anns);
       let ann_ids = highlight_ids(info_map, ann_info);
       check(
         bool,
@@ -592,7 +601,7 @@ let test_ctr_def_named_like_its_type =
         bool,
         "alias use doesn't highlight constructor",
         false,
-        has_id(ann_ids, ctr_def_id),
+        List.exists(~f=((id, _)) => has_id(ann_ids, id), ctr_defs),
       );
     },
   );
