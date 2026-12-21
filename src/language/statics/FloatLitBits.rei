@@ -19,9 +19,9 @@ type t = {
 
 let of_key: (~ana: TermBase.typ_t, ~ctx: Ctx.t, TermBase.exp_t) => t;
 
-/* Whether any float literal reached is 0.0 or -0.0: the only literals that
-   polymorphic compare takes as equal to one with other bits (NaNs it takes
-   as equal too, and `FloatUtil.bits` takes them as one). So two keys equal
-   under polymorphic compare, where one has no signed zero, have the same
-   `bits`. */
+/* Whether any float literal reached is 0.0 or -0.0. Keys equal under
+   polymorphic compare agree on the presence of zero, even when its sign
+   differs. Sharing closure environments differently can change how often
+   a literal is collected, so even zero-free keys may have different
+   `bits` lists. */
 let has_signed_zero: t => bool;
