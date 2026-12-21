@@ -940,6 +940,24 @@ let insertion_tests = [
     ~acts=mk({|string_capitalize¦1)|}) @ [Insert("(")],
     ~goal={|string_capitalize(¦1)|},
   ),
+  /* Regression for #2373: the () glommed from ( and an orphan ) replaces
+     the ) and its grout, rather than sitting beside stale convex grout
+     (?¦()). Fixed by #2392 (put_down_core keeps the caret Outer). */
+  test(
+    ~name="Glom ( onto orphan ) leaves no stale grout (#2373)",
+    ~acts=[Insert(")")] @ mv_l(1) @ [Insert("(")],
+    ~goal={|(¦)|},
+  ),
+  test(
+    ~name="Move out of ( glommed onto orphan ) (#2373)",
+    ~acts=[Insert(")")] @ mv_l(1) @ [Insert("(")] @ mv_l(1),
+    ~goal={|¦()|},
+  ),
+  test(
+    ~name="Glom ( onto orphan ) operand in a binop (#2373)",
+    ~acts=mk({|1 + )¦|}) @ mv_l(1) @ [Insert("(")] @ mv_r(1),
+    ~goal={|1 + ()¦|},
+  ),
   /* Regression for #2074. */
   test(
     ~name="Tuple label keyword-expanding to `let` doesn't crash",
