@@ -22,4 +22,104 @@ if [ -z "$IDB_STUB" ] || [ -z "$TEST_JS" ]; then
   : "${TEST_JS:=$BUILD_DIR/haz3ltest.bc.js}"
 fi
 
-exec node --stack-size=8192 --require "$IDB_STUB" "$TEST_JS" "$@"
+TEST_CMD=(node --stack-size=8192 --require "$IDB_STUB" "$TEST_JS")
+
+# The suite is split between processes, one per core up to 16. Each builds the
+# whole list of tests and runs its share (HAZEL_TEST_SHARD, see SuiteShard.rei).
+#
+# HAZEL_TEST_SHARDS sets the number of processes; 1 runs the suite in one
+# process with its usual output. DUNE_JOBS is next, as machines hosting several
+# CI runners set it to each one's share of the cores.
+is_count() {
+  [[ "$1" =~ ^[1-9][0-9]*$ ]]
+}
+
+shard_count() {
+  if [ -n "$HAZEL_TEST_SHARDS" ]; then
+    echo "$HAZEL_TEST_SHARDS"
+  elif is_count "$DUNE_JOBS"; then
+    echo "$DUNE_JOBS"
+  else
+    local cores
+    cores="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null)"
+    is_count "$cores" || cores=1
+    echo $((cores < 16 ? cores : 16))
+  fi
+}
+
+SHARDS="$(shard_count)"
+if ! is_count "$SHARDS"; then
+  echo "HAZEL_TEST_SHARDS must be a positive integer, not '$SHARDS'" >&2
+  exit 2
+fi
+
+# A caller naming tests or asking for other output wants Alcotest's own output,
+# and one setting HAZEL_TEST_SHARD is doing the splitting.
+[ -z "$HAZEL_TEST_SHARD" ] || SHARDS=1
+for arg in "$@"; do
+  case "$arg" in
+    -q | --quick | --quick-tests) ;;
+    *) SHARDS=1 ;;
+  esac
+done
+
+if [ "$SHARDS" -eq 1 ]; then
+  exec "${TEST_CMD[@]}" "$@"
+fi
+
+# Each run keeps its shards' logs and JUnit reports in a directory of its own,
+# as Alcotest does. Dune deletes unknown files from its build context
+# (_build/default), so under dune that is next to it.
+case "$INSIDE_DUNE" in
+  /*) LOG_ROOT="$(dirname "$INSIDE_DUNE")/haz3ltest-shards" ;;
+  *) LOG_ROOT=_build/haz3ltest-shards ;;
+esac
+mkdir -p "$LOG_ROOT" || exit 1
+SHARD_DIR="$(mktemp -d "$LOG_ROOT/XXXXXX")" || exit 1
+
+# Coverage needs no path per shard: under js_of_ocaml bisect_ppx ignores
+# BISECT_FILE and writes bisect<random>.coverage to the current directory,
+# retrying if the file exists, and bisect-ppx-report adds up all it finds.
+
+pids=()
+trap 'kill "${pids[@]}" 2>/dev/null; exit 130' INT
+trap 'kill "${pids[@]}" 2>/dev/null; exit 143' TERM
+
+echo "Running the tests in $SHARDS processes (HAZEL_TEST_SHARDS=1 for one)"
+echo "Logs: $SHARD_DIR"
+reports=()
+for ((i = 0; i < SHARDS; i++)); do
+  reports[i]="$SHARD_DIR/$i.xml"
+  HAZEL_TEST_SHARD="$i/$SHARDS" HAZEL_JUNIT_PATH="${reports[i]}" \
+    "${TEST_CMD[@]}" "$@" >"$SHARD_DIR/$i.log" 2>&1 &
+  pids[i]=$!
+done
+
+failed=()
+for ((i = 0; i < SHARDS; i++)); do
+  wait "${pids[i]}"
+  code=$?
+  if [ "$code" -eq 0 ]; then
+    # Alcotest's last line: "Test Successful in 12.3s. 456 tests run."
+    echo "shard $i/$SHARDS: $(tail -n 1 "$SHARD_DIR/$i.log")"
+  else
+    failed+=("$i")
+    echo "shard $i/$SHARDS: FAILED (exit $code), log below"
+  fi
+done
+
+for i in "${failed[@]}"; do
+  echo
+  echo "===== shard $i/$SHARDS ====="
+  cat "$SHARD_DIR/$i.log"
+done
+
+echo
+status=0
+node "$(dirname "${BASH_SOURCE[0]}")/merge_junit.js" \
+  "${HAZEL_JUNIT_PATH:-junit_tests.xml}" "${reports[@]}" || status=1
+if [ "${#failed[@]}" -gt 0 ]; then
+  echo "${#failed[@]} of $SHARDS shards failed: ${failed[*]}"
+  status=1
+fi
+exit "$status"

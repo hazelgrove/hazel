@@ -1,0 +1,162 @@
+// Tests run_node.sh and merge_junit.js on a stand-in for haz3ltest.bc.js:
+//   dune build @test/test-run-node
+// SuiteShard's own split is tested in Test_SuiteShard.re.
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { merge, parse } = require('./merge_junit.js');
+
+// Cases 0..22: 3 fails, 4 errors and 5 is skipped if FAIL is set. CRASH=i exits
+// shard i before it reports. Written the way the junit library prints.
+const CASES = 23;
+const STAND_IN = `
+  const fs = require('fs');
+  const env = process.env;
+  const [i, n] = (env.HAZEL_TEST_SHARD || '0/1').split('/').map(Number);
+  console.log('args', JSON.stringify(process.argv.slice(2)), 'shard', i, n);
+  if (env.CRASH === String(i)) process.exit(7);
+  const bodies = env.FAIL ? {
+    3: '<failure message="m" type="t">1 &lt; 2\\n$1 $&amp;</failure>',
+    4: '<error message="m" type="t">boom</error>',
+    5: '<skipped></skipped>',
+  } : {};
+  const mine = [...Array(${CASES}).keys()].filter((c) => c % n === i);
+  const count = (c) => (bodies[c] && mine.includes(c) ? 1 : 0);
+  const cases = mine.map((c) =>
+    '<testcase name="c' + c + '" classname="S" time="0">' + (bodies[c] || '') +
+    '</testcase>');
+  fs.writeFileSync(env.HAZEL_JUNIT_PATH || 'junit_tests.xml',
+    '<testsuites><testsuite package="S" id="0" name="S" timestamp="T"' +
+    ' hostname="localhost" tests="' + mine.length + '" failures="' + count(3) +
+    '" errors="' + count(4) + '" skipped="' + count(5) + '" time="0">' +
+    '<properties></properties>' + cases.join('') + '</testsuite></testsuites>\\n');
+  console.log(mine.length + ' tests run.');
+  process.exit(count(3) + count(4) ? 1 : 0);
+`;
+
+function run(env, args = []) {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-'));
+  fs.writeFileSync(path.join(cwd, 'stub.js'), '');
+  fs.writeFileSync(path.join(cwd, 'tests.js'), STAND_IN);
+  const inherited = { ...process.env };
+  for (const name of Object.keys(inherited)) {
+    if (/^(HAZEL_|DUNE_JOBS$|INSIDE_DUNE$|NODE_)/.test(name)) delete inherited[name];
+  }
+  const result = spawnSync('bash', [path.join(__dirname, 'run_node.sh'), ...args], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...inherited, IDB_STUB: './stub.js', TEST_JS: './tests.js', ...env },
+  });
+  const report = path.join(cwd, env.HAZEL_JUNIT_PATH || 'junit_tests.xml');
+  return {
+    ...result,
+    cwd,
+    xml: fs.existsSync(report) ? fs.readFileSync(report, 'utf8') : null,
+  };
+}
+
+// What the only run under root left in its log directory.
+function shardFiles(root) {
+  const logs = path.join(root, '_build/haz3ltest-shards');
+  const runs = fs.readdirSync(logs);
+  assert.equal(runs.length, 1);
+  return fs.readdirSync(path.join(logs, runs[0])).sort();
+}
+
+const testcases = (xml) =>
+  xml.match(/<testcase\b[\s\S]*?<\/testcase>/g).sort();
+const processes = ({ stdout }) => {
+  const match = stdout.match(/in (\d+) processes/);
+  return match ? Number(match[1]) : 1;
+};
+
+for (const FAIL of ['', '1']) {
+  for (const n of [2, 4, 30]) {
+    test(`${n} shards report what one does${FAIL && ', with failures'}`, () => {
+      const one = run({ FAIL, HAZEL_TEST_SHARDS: '1' });
+      const many = run({ FAIL, HAZEL_TEST_SHARDS: String(n) });
+      assert.equal(processes(many), n);
+      assert.equal(one.status, FAIL ? 1 : 0);
+      assert.equal(many.status, one.status);
+      assert.deepEqual(testcases(many.xml), testcases(one.xml));
+      assert.equal(testcases(many.xml).length, CASES);
+      assert.deepEqual(parse(many.xml).counts, parse(one.xml).counts);
+      assert.equal(many.xml.match(/<testsuite\b/g).length, 1);
+    });
+  }
+}
+
+test('only failing shards print their logs', () => {
+  const { stdout } = run({ FAIL: '1', HAZEL_TEST_SHARDS: '8' });
+  const logs = [...stdout.matchAll(/^args .* shard (\d+) 8$/gm)].map((m) => m[1]);
+  assert.deepEqual(logs, ['3', '4']);
+  assert.match(stdout, /23 tests: 2 failed, 1 skipped/);
+  assert.match(stdout, /2 of 8 shards failed: 3 4/);
+});
+
+test('a crashed shard fails the run and the others are still reported', () => {
+  const { cwd, status, stderr, xml } = run({ CRASH: '1', HAZEL_TEST_SHARDS: '4' });
+  assert.equal(status, 1);
+  assert.match(stderr, /leaving out .*1\.xml/);
+  assert.equal(testcases(xml).length, 17);
+  assert.equal(parse(xml).counts.tests, 17);
+  assert.deepEqual(shardFiles(cwd), ['0.log', '0.xml', '1.log', '2.log', '2.xml', '3.log', '3.xml']);
+});
+
+test('under dune, logs are kept outside the build context', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-'));
+  const INSIDE_DUNE = path.join(root, '_build/default');
+  assert.equal(run({ INSIDE_DUNE, HAZEL_TEST_SHARDS: '2' }).status, 0);
+  assert.deepEqual(shardFiles(root), ['0.log', '0.xml', '1.log', '1.xml']);
+});
+
+test('the number of processes', () => {
+  const cores = Math.min(os.cpus().length, 16);
+  assert.equal(processes(run({ HAZEL_TEST_SHARDS: '3', DUNE_JOBS: '2' })), 3);
+  assert.equal(processes(run({ DUNE_JOBS: '2' })), 2);
+  assert.equal(processes(run({ DUNE_JOBS: '1' })), 1);
+  assert.ok(processes(run({})) <= cores);
+  assert.equal(processes(run({ DUNE_JOBS: 'auto' })), processes(run({})));
+  assert.equal(run({ HAZEL_TEST_SHARDS: 'x' }).status, 2);
+  assert.equal(run({ HAZEL_TEST_SHARDS: '0' }).status, 2);
+});
+
+test('quick runs are split, runs of named tests are not', () => {
+  const HAZEL_TEST_SHARDS = '2';
+  for (const flag of ['-q', '--quick', '--quick-tests']) {
+    assert.equal(processes(run({ HAZEL_TEST_SHARDS }, [flag])), 2);
+  }
+  for (const args of [['test', 'A b', '3', '-q'], ['list'], ['-v']]) {
+    const { stdout } = run({ HAZEL_TEST_SHARDS }, args);
+    assert.ok(stdout.startsWith(`args ${JSON.stringify(args)} shard 0 1`));
+  }
+  const { stdout } = run({ HAZEL_TEST_SHARDS, HAZEL_TEST_SHARD: '1/5' });
+  assert.ok(stdout.startsWith('args [] shard 1 5'));
+});
+
+test('HAZEL_JUNIT_PATH names the merged report', () => {
+  const { cwd, xml } = run({ HAZEL_TEST_SHARDS: '2', HAZEL_JUNIT_PATH: 'r.xml' });
+  assert.equal(testcases(xml).length, CASES);
+  assert.ok(!fs.existsSync(path.join(cwd, 'junit_tests.xml')));
+});
+
+test('characters XML forbids are dropped', () => {
+  const { xml } = run({ HAZEL_TEST_SHARDS: '1' });
+  const body = (text) => xml.replace('</testcase>', `${text}</testcase>`);
+  assert.equal(
+    merge([parse(body('&#27;[1;31mred&#27;[0m &#0;&#11;&#31; &#9;&#10;&#13;&#127;'))]).xml,
+    body('red \ufffd\ufffd\ufffd &#9;&#10;&#13;&#127;'));
+});
+
+test('reports cut short are rejected', () => {
+  const { xml } = run({ HAZEL_TEST_SHARDS: '1' });
+  assert.equal(merge([parse(xml)]).xml, xml);
+  assert.throws(() => parse(''), /complete/);
+  assert.throws(() => parse(xml.slice(0, -30)), /complete/);
+  assert.throws(() => parse(xml.replace(/<testcase[^>]*><\/testcase>/, '')), /declared/);
+});

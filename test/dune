@@ -18,7 +18,7 @@
 
 (rule
  (alias runtest)
- (deps ../src/web/www/index.html ../src/web/www/prebundle.js)
+ (deps merge_junit.js ../src/web/www/index.html ../src/web/www/prebundle.js)
  (action
   (setenv
    IDB_STUB
@@ -30,7 +30,7 @@
 
 (rule
  (alias test-quick)
- (deps ../src/web/www/index.html ../src/web/www/prebundle.js)
+ (deps merge_junit.js ../src/web/www/index.html ../src/web/www/prebundle.js)
  (action
   (setenv
    IDB_STUB
@@ -68,3 +68,21 @@
  (name test-quick)
  (deps
   (alias test-linkage)))
+
+; run_node.sh and merge_junit.js, on a stand-in for haz3ltest.bc.js.
+
+(rule
+ (alias test-run-node)
+ (deps run_node.sh merge_junit.js)
+ (action
+  (run node --test --test-reporter=dot %{dep:test_run_node.js})))
+
+(alias
+ (name runtest)
+ (deps
+  (alias test-run-node)))
+
+(alias
+ (name test-quick)
+ (deps
+  (alias test-run-node)))

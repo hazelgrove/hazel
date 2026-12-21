@@ -2,6 +2,8 @@
 # Builds the test JS and runs it, forwarding any CLI arguments.
 # Skipped test ([SKIP]) lines are hidden by default; pass --show-skips or set
 # SHOW_SKIPS=1 to include them.
+# Whole-suite runs are split between processes and print a summary; set
+# HAZEL_TEST_SHARDS=1 for one process and a line per test (test/README.md).
 # Examples:
 #   ./run_tests                                    # Run all tests
 #   ./run_tests test 'Statics.*' -q                # Run Statics tests, quick output

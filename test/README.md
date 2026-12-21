@@ -51,7 +51,26 @@ when you need to filter tests by group or number:
 
 - For more CLI options, refer to the [Alcotest documentation](https://github.com/mirage/alcotest).
 
-### 3. Scaling QCheck Counts at Runtime
+### 3. Running in Parallel
+
+The full and quick suites are split between Node.js processes, each running
+every Nth test case. Only a summary and the logs of failing shards are printed;
+each run keeps all its logs in a directory under `_build/haz3ltest-shards/`.
+Alcotest numbers the cases of each shard separately, so to rerun a failure use
+the `./run_tests` command printed after it.
+
+- `HAZEL_TEST_SHARDS=<n>` sets the number of processes. The default is
+  `DUNE_JOBS` if that is set, otherwise the number of cores, up to 16.
+- `HAZEL_TEST_SHARDS=1` runs everything in one process with Alcotest's full
+  output. So does passing `run_tests` any argument other than `-q`.
+
+State that outlives a test, such as a global cache, is only shared with the
+other tests in the same shard, so a test must neither rely on an earlier one
+having run nor break if one has. Coverage can differ by a few points between
+shard counts for this reason: some lines only run when an unrelated test has
+already filled a cache.
+
+### 4. Scaling QCheck Counts at Runtime
 
 Every QCheck property test declares a `~count` in source, but those counts can
 be multiplied at runtime via environment variables — no source edits needed:
@@ -74,7 +93,7 @@ Other useful QCheck env vars:
   (the seed is printed at the start of each run).
 - `QCHECK_VERBOSE=1` — print each generated case.
 
-### 4. The Weekly Extended Run
+### 5. The Weekly Extended Run
 
 `make ci-extended` is the whole suite in long mode: it sets `QCHECK_LONG=1` and
 leaves `QCHECK_LONG_FACTOR` to the caller, so
@@ -103,7 +122,7 @@ build.
 ## Architecture
 
 - **`test/dune`** defines the test executable and two dune aliases (`@runtest` for all tests, `@test-quick` for quick tests). The `Makefile` targets invoke these aliases.
-- **`test/run_node.sh`** is a shared wrapper that runs the compiled JS with the correct Node.js flags (`--stack-size=8192` for deeply recursive tests, `--require idb_stub.js` for IndexedDB globals). Both dune rules and `run_tests` use this script so the flags are defined in one place.
+- **`test/run_node.sh`** is a shared wrapper that runs the compiled JS with the correct Node.js flags (`--stack-size=8192` for deeply recursive tests, `--require idb_stub.js` for IndexedDB globals). Both dune rules and `run_tests` use this script so the flags are defined in one place. It also splits the suite between processes: `SuiteShard.re` picks each one's cases and `merge_junit.js` combines their JUnit reports. `dune build @test/test-run-node` tests the two scripts.
 - **`run_tests`** builds with dune, then calls `run_node.sh` directly, which allows it to forward arbitrary CLI arguments to the test runner.
 
 ## Test File Structure

@@ -8,6 +8,44 @@ Stdlib.Printexc.register_printer(exn => {
   }
 });
 
+/* Set by run_node.sh when it splits the suite between processes. */
+let shard =
+  switch (SuiteShard.of_env(Stdlib.Sys.getenv_opt("HAZEL_TEST_SHARD"))) {
+  | Ok(shard) => shard
+  | Error(message) =>
+    Stdlib.prerr_endline(message);
+    Stdlib.exit(2);
+  };
+
+/* How to rerun each case that failed in this shard, latest first. */
+let reruns = ref([]);
+
+let note_failure = (title, (index, (name, speed, run))) => (
+  name,
+  speed,
+  () =>
+    try(run()) {
+    | Alcotest_engine.V1.Core.Skip as exn => raise(exn)
+    | exn =>
+      reruns := [SuiteShard.rerun_command(~title, ~index), ...reruns^];
+      raise(exn);
+    },
+);
+
+let keep_shard = suites =>
+  switch (shard) {
+  | None => suites
+  | Some(shard) =>
+    SuiteShard.select(shard, suites)
+    |> List.map(~f=((title, cases)) =>
+         (title, List.map(cases, ~f=note_failure(title)))
+       )
+  };
+
+/* Shadowed so that the list of suites below can stay a plain argument. */
+let run_and_report = (~and_exit, ~argv, name, suites) =>
+  run_and_report(~and_exit, ~argv, name, keep_shard(suites));
+
 /* run_and_report always runs Alcotest with and_exit=false so it can produce a
    report, and hands the exit back as a function. ~and_exit=true makes that
    function exit with the test status rather than raise Test_error. */
@@ -45,6 +83,7 @@ let (suite, exit_with_test_status) =
       Test_Menhir.concave_marker_group,
       Test_Menhir.shrink_and_convert_group,
       Test_StringUtil.tests,
+      Test_SuiteShard.tests,
       Test_TaskReferenceSplit.tests,
       Test_TutorialReferencePanel.tests,
       Test_HazelJson_JsonADT.tests,
@@ -139,7 +178,21 @@ let (suite, exit_with_test_status) =
     @ Test_Color.tests
     @ [Test_ExplainThis.tests, Test_RefractorShift.tests],
   );
-Junit.to_file(Junit.make([suite]), "junit_tests.xml");
+Junit.to_file(
+  Junit.make([suite]),
+  Option.value(
+    Stdlib.Sys.getenv_opt("HAZEL_JUNIT_PATH"),
+    ~default="junit_tests.xml",
+  ),
+);
+if (!List.is_empty(reruns^)) {
+  Stdlib.print_endline(
+    "\nThe numbers above count this shard's cases only. To rerun a failure:",
+  );
+  List.iter(List.rev(reruns^), ~f=command =>
+    Stdlib.print_endline("  " ++ command)
+  );
+};
 Bisect.Runtime.write_coverage_data();
 
 /* Must be last, and is the only thing that turns a failing test into a non-zero
