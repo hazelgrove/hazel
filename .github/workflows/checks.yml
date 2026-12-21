@@ -22,7 +22,10 @@ on:
         type: boolean
         default: true
       upload-coverage:
-        description: Send Fast checks' coverage to Codecov. Off for forks, which get no token.
+        description: >
+          Send coverage to Codecov: Fast checks' on every run, and Full tests'
+          (which adds the Slow-tagged QCheck paths) on pushes to dev. Off for
+          forks and pre-land runs, which get no token.
         type: boolean
         default: true
       runs-on:
@@ -156,11 +159,31 @@ jobs:
           printf 'QCheck seed `%s`; replay with `QCHECK_SEED=%s ./run_tests`.\n' \
             "$seed" "$seed" >> "$GITHUB_STEP_SUMMARY"
 
+      # Post-land on dev only, instrumented with bisect_ppx so Codecov's dev
+      # baseline includes the Slow/QCheck paths that Fast checks (PRs, merge
+      # queue) skips. Instrumenting slows the run, so every other Full tests
+      # run (merge queue, pre-land) stays uninstrumented.
       - name: Run tests
         env:
           QCHECK_SEED: ${{ steps.seed.outputs.seed }}
-        run: make ci
+          # An env var rather than inline ${{ }}: one step covers both modes.
+          COVERAGE: ${{ inputs.upload-coverage && github.ref == 'refs/heads/dev' }}
+        run: |
+          if [ "$COVERAGE" = true ]; then
+            dune runtest --force --instrument-with bisect_ppx
+          else
+            make ci
+          fi
         timeout-minutes: 60
+
+      # Informational, as in Fast checks: a Codecov outage must not fail the
+      # post-land run. Merges with the Fast checks upload for the same commit.
+      - name: Send coverage report to Codecov
+        if: ${{ inputs.upload-coverage && github.ref == 'refs/heads/dev' }}
+        continue-on-error: true
+        run: bisect-ppx-report send-to Codecov --verbose
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
       # Results UI, not the gate: the step above already fails on a red suite.
       - name: Test Report
