@@ -18,3 +18,10 @@ type t = {
 };
 
 let of_key: (~ana: TermBase.typ_t, ~ctx: Ctx.t, TermBase.exp_t) => t;
+
+/* Whether any float literal reached is 0.0 or -0.0: the only literals that
+   polymorphic compare takes as equal to one with other bits (NaNs it takes
+   as equal too, and `FloatUtil.bits` takes them as one). So two keys equal
+   under polymorphic compare, where one has no signed zero, have the same
+   `bits`. */
+let has_signed_zero: t => bool;

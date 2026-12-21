@@ -4774,46 +4774,69 @@ and mpat_to_info_map =
   };
 };
 
-/* Polymorphic compare and hash take 0.0 and -0.0 as equal, so the memo key
-   also carries `FloatLitBits.of_key`, the bits of every float literal in
-   `ana`, `ctx` and `e`: else an id-preserving edit 0.0 -> -0.0 (in the
-   program, or in a proof type or context binding) would hit the cache and
-   return the old elaboration. It walks each physically shared closure
-   environment node once, which avoids the exponential re-traversal of shared
-   suffixes that walking every closure's environment in full would cost. It
-   makes no strict linear-time claim: it still does map lookups and scans of
-   the previously walked nodes that share an env id. */
-let mk =
+let mk_uncached = ((ana, ctx, e, probe_ids)) => {
+  let (_, elab, m) =
+    uexp_to_info_map(~ana, ~ctx, ~ancestors=[], ~probe_ids, e, Id.Map.empty);
+  /* Some syntax nodes carry multiple equivalent ids (e.g. shard ids).
+     Ensure they all resolve to the same info entry for cursor features. */
+  let m_ref = ref(m);
+  let _ =
+    Grammar.map_exp_annotation(
+      ({ ids, _ }: IdTagged.IdTag.t) => {
+        let info_opt = List.find_map(~f=id => Id.Map.find(m_ref^, id), ids);
+        switch (info_opt) {
+        | Some(info) => m_ref := add_missing_info(ids, info, m_ref^)
+        | None => ()
+        };
+        ();
+      },
+      e,
+    );
+  (m_ref^, elab);
+};
+
+/* Polymorphic compare and hash take 0.0 and -0.0 as equal, so a key holding
+   a zero float literal (in `ana`, `ctx` or `e`) is also keyed by
+   `FloatLitBits.of_key`, the bits of every float literal: else an
+   id-preserving edit 0.0 -> -0.0 (in the program, or in a proof type or
+   context binding) would hit the cache and return the old elaboration.
+
+   `of_key` walks the whole key, builtins ctx included, so running it on
+   every call made each memo hit cost a walk (a caret move re-running
+   statics on an unchanged program went from a hash and a compare to a full
+   traversal). So it runs only on a miss in `by_key`, keyed on the plain
+   polymorphic key, which records whether the key holds a zero literal at
+   all. That is the same for every key in its compare-equal class: equal
+   keys have float literals at the same positions, polymorphic compare tells
+   those floats apart unless both are zeros or both NaNs, and
+   `FloatUtil.bits` takes every NaN as one. So for a key with no zero
+   literal, every equal key has the same float bits, and `by_key`'s cached
+   result is right for it; only keys with a zero literal pay for the walk on
+   each call, and are then looked up in `by_bits`. */
+type float_key =
+  | NoSignedZero(Map.t, Exp.t)
+  | SignedZero;
+
+let by_bits =
   Core.Memo.general(
     ~hashable=Core.Hashtbl.Hashable.poly,
     ~cache_size_bound=1000,
-    ((ana, ctx, e, probe_ids, _float_bits: FloatLitBits.t)) => {
-      let (_, elab, m) =
-        uexp_to_info_map(
-          ~ana,
-          ~ctx,
-          ~ancestors=[],
-          ~probe_ids,
-          e,
-          Id.Map.empty,
-        );
-      /* Some syntax nodes carry multiple equivalent ids (e.g. shard ids).
-         Ensure they all resolve to the same info entry for cursor features. */
-      let m_ref = ref(m);
-      let _ =
-        Grammar.map_exp_annotation(
-          ({ ids, _ }: IdTagged.IdTag.t) => {
-            let info_opt =
-              List.find_map(~f=id => Id.Map.find(m_ref^, id), ids);
-            switch (info_opt) {
-            | Some(info) => m_ref := add_missing_info(ids, info, m_ref^)
-            | None => ()
-            };
-            ();
-          },
-          e,
-        );
-      (m_ref^, elab);
+    ((ana, ctx, e, probe_ids, _float_bits: FloatLitBits.t)) =>
+    mk_uncached((ana, ctx, e, probe_ids))
+  );
+
+let by_key =
+  Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly,
+    ~cache_size_bound=1000,
+    ((ana, ctx, e, probe_ids)) => {
+      let bits = FloatLitBits.of_key(~ana, ~ctx, e);
+      FloatLitBits.has_signed_zero(bits)
+        ? SignedZero
+        : {
+          let (m, elab) = mk_uncached((ana, ctx, e, probe_ids));
+          NoSignedZero(m, elab);
+        };
     },
   );
 
@@ -4826,5 +4849,15 @@ let mk =
       exp,
     ) =>
   core.statics
-    ? mk((ana, ctx, exp, probe_ids, FloatLitBits.of_key(~ana, ~ctx, exp)))
+    ? switch (by_key((ana, ctx, exp, probe_ids))) {
+      | NoSignedZero(m, elab) => (m, elab)
+      | SignedZero =>
+        by_bits((
+          ana,
+          ctx,
+          exp,
+          probe_ids,
+          FloatLitBits.of_key(~ana, ~ctx, exp),
+        ))
+      }
     : (Id.Map.empty, Exp.fresh(Tuple([])));
