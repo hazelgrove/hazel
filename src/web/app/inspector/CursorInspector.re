@@ -688,6 +688,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | TupleLabelError(_)
   | IsDeferral(_)
   | FreeConstructor(_)
+  | CtrPatMissingArg(_)
   | CompareFun(_)
   | NoMeet(_)
   | Redundant

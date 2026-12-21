@@ -331,6 +331,7 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | TupleLabelError(_)
   | IsDeferral(_)
   | FreeConstructor(_)
+  | CtrPatMissingArg(_)
   | CompareFun(_)
   | NoMeet(_)
   | Redundant
