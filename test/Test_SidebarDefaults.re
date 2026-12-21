@@ -894,14 +894,10 @@ let log_import_from_exercises = () =>
       current_state(other_panel),
     );
     let closed_log_control =
-      import_log_from(
-        ~source=Exercises,
-        ~tutorial_saved,
-        ~source_sidebar=
-          page =>
-            page
-            |> sidebar(SwitchPanel(LogControl))
-            |> sidebar(SwitchPanel(LogControl)),
+      import_log_from(~source=Exercises, ~tutorial_saved, ~source_sidebar=page =>
+        page
+        |> sidebar(SwitchPanel(LogControl))
+        |> sidebar(SwitchPanel(LogControl))
       );
     check(
       state_testable,
