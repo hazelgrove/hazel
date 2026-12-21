@@ -14,7 +14,7 @@ open OptUtil.Syntax;
      "probe_table" / "nope" ==> None  (not a kind name) */
 let refractor_kind_of_name = (name: string): option(ProjectorCore.Kind.t) =>
   ProjectorCore.Kind.of_name_opt(name)
-  |> OptUtil.filter(ProjectorCore.Kind.is_refractor);
+  |> Option.filter(~f=ProjectorCore.Kind.is_refractor);
 
 /* Same, for a whole trigger token; None when it is not a trigger at all. */
 let refractor_kind_of_token = (s: string): option(ProjectorCore.Kind.t) =>
@@ -36,14 +36,37 @@ let refractor_model_of_opt =
     (kind: ProjectorCore.Kind.t, opt: string): option(string) =>
   switch (kind) {
   | Probe => ProbeProj.model_string_for_renderer(opt)
-  | _ => None
+  /* Only probes have renderer options. */
+  | Fold
+  | Statics
+  | Checkbox
+  | Slider
+  | SliderF
+  | Card
+  | Livelit
+  | TextArea
+  | Table
+  | Csv
+  | Keybinding
+  | Color => None
   };
 
 let refractor_opt_of_model =
     (kind: ProjectorCore.Kind.t, model: string): option(string) =>
   switch (kind) {
   | Probe => ProbeProj.renderer_of_model_string(model)
-  | _ => None
+  | Fold
+  | Statics
+  | Checkbox
+  | Slider
+  | SliderF
+  | Card
+  | Livelit
+  | TextArea
+  | Table
+  | Csv
+  | Keybinding
+  | Color => None
   };
 
 /* Full-token parse: kind plus the model its option selects (if any).
@@ -103,7 +126,7 @@ let is_invoke_tile = (is_invoke_tok: Token.t => bool, nt: Tile.t): bool =>
 
 let expand_projector = (z: t): option(t) => {
   switch (z.relatives.siblings |> fst |> List.rev) {
-  | [Tile({children: [syntax], _} as parens), Tile(nt), ...rest]
+  | [Tile({ children: [syntax], _ } as parens), Tile(nt), ...rest]
       when
         Tile.is_paren_shaped(parens)
         && is_invoke_tile(is_refractor_trigger, nt) =>
@@ -111,10 +134,10 @@ let expand_projector = (z: t): option(t) => {
      * [newest(parens), ^^refractor, ...rest] where rest is [third_newest, ..., oldest].
      * We want syntax in the newest position: [oldest, ..., third_newest, syntax...] */
     let (kind, model) =
-      switch (refractor_of_invoke_token(Tile.token(nt, 0))) {
-      | Some(km) => km
-      | None => (of_refractor_trigger(Tile.token(nt, 0)), None)
-      };
+      Option.value_or_thunk(
+        refractor_of_invoke_token(Tile.token(nt, 0)), ~default=() =>
+        (of_refractor_trigger(Tile.token(nt, 0)), None)
+      );
     Zipper.update_siblings(((_, r)) => (List.rev(rest) @ syntax, r), z)
     |> Zipper.add_manual(
          ~model?,
@@ -123,7 +146,7 @@ let expand_projector = (z: t): option(t) => {
        )
     |> Option.some;
 
-  | [Tile({children: [syntax], _} as parens), Tile(nt), ...rest]
+  | [Tile({ children: [syntax], _ } as parens), Tile(nt), ...rest]
       when
         Tile.is_paren_shaped(parens)
         && is_invoke_tile(Token.is_projector_invoke, nt) =>
@@ -175,7 +198,18 @@ let refractor_to_invoke_text =
   | Probe =>
     [Piece.mk_tile((Form.Tok(Token.probe_start), Sort.Any), []), ...seg]
     @ [Piece.mk_tile((Form.Tok(Token.probe_end), Sort.Any), [])]
-  | _ => refractor_to_invoke(kind, seg)
+  | Fold
+  | Statics
+  | Checkbox
+  | Slider
+  | SliderF
+  | Card
+  | Livelit
+  | TextArea
+  | Table
+  | Csv
+  | Keybinding
+  | Color => refractor_to_invoke(kind, seg)
   };
 
 let projector_to_invoke = (pr: Base.projector): Segment.t =>
@@ -183,7 +217,7 @@ let projector_to_invoke = (pr: Base.projector): Segment.t =>
 
 let expand_livelit = (~ctx, z: t): option(t) =>
   switch (z.relatives.siblings |> fst |> List.rev) {
-  | [Secondary({content: Whitespace(w), _}), Tile(lt), ..._]
+  | [Secondary({ content: Whitespace(w), _ }), Tile(lt), ..._]
       when
         Tile.arity(lt) == 1
         && Token.is_livelit(Tile.token(lt, 0))
@@ -193,7 +227,7 @@ let expand_livelit = (~ctx, z: t): option(t) =>
     let seg = exp_to_seg(ll.model_default);
     let seg =
       switch (ll.model_default) {
-      | {term: Tuple(_), _} => Segment.unparenthesize(seg)
+      | { term: Tuple(_), _ } => Segment.unparenthesize(seg)
       | _ => seg
       };
     let (l, _space) = ListUtil.split_last(fst(z.relatives.siblings));
@@ -220,9 +254,11 @@ let expand_livelit = (~ctx, z: t): option(t) =>
  * be mutually exclusive; otherwise the order below is load-bearing. */
 let insert = (~ci: option(Language.Info.t), z: t): t => {
   let ctx =
-    ci
-    |> Option.map(~f=Language.Info.ctx_of)
-    |> Option.value(~default=Language.Ctx.empty);
+    Option.value_map(
+      ci,
+      ~default=Language.Ctx.empty,
+      ~f=Language.Info.ctx_of,
+    );
   let triggers = [expand_projector, expand_livelit(~ctx)];
   List.fold_left(
     ~f=(z, f) => Option.value(f(z), ~default=z),
@@ -233,13 +269,28 @@ let insert = (~ci: option(Language.Info.t), z: t): t => {
 
 /* These are just alternate conditional deletion logic. */
 let destruct = (z: t): option(t) =>
-  switch (z.relatives.siblings |> fst |> ListUtil.last_opt) {
-  | Some(Projector({syntax, kind, _})) =>
+  switch (z.relatives.siblings |> fst |> List.last) {
+  | Some(Projector({ syntax, kind, _ })) =>
     let (l, _) = ListUtil.split_last(fst(z.relatives.siblings));
     let last =
       switch (kind, syntax) {
-      | (Livelit, Tile({children: [[name, ..._]], _})) => [name]
-      | _ => Piece.unparenthesize(syntax)
+      | (Livelit, Tile({ children: [[name, ..._]], _ })) => [name]
+      /* Wildcard is intentional: every projector kind is matched
+         explicitly in the arms below, and every non-livelit-tile syntax
+         shape delegates restoration to Piece.unparenthesize. */
+      | (Livelit, _) => Piece.unparenthesize(syntax)
+      | (Fold, _)
+      | (Probe, _)
+      | (Statics, _)
+      | (Checkbox, _)
+      | (Slider, _)
+      | (SliderF, _)
+      | (Card, _)
+      | (TextArea, _)
+      | (Table, _)
+      | (Csv, _)
+      | (Keybinding, _)
+      | (Color, _) => Piece.unparenthesize(syntax)
       };
     Some(Zipper.update_siblings(((_, r)) => (l @ last, r), z));
   | _ => None
@@ -319,7 +370,7 @@ let refractor_seg_to_seg_with =
       | Pre(root, child) =>
         /* Prefix operator: root Aba comes before the trailing child */
         let root_indices = Aba.get_as(root);
-        let root_end = ListUtil.last(root_indices);
+        let root_end = List.last_exn(root_indices);
         let (child_start, _) = Skel.range(child);
 
         let (map, root_result) = go_aba(map, root);
@@ -346,7 +397,7 @@ let refractor_seg_to_seg_with =
         let (right_start, _) = Skel.range(right);
         let root_indices = Aba.get_as(root);
         let root_start = List.hd_exn(root_indices);
-        let root_end = ListUtil.last(root_indices);
+        let root_end = List.last_exn(root_indices);
 
         let (map, left_result) = go(map, left);
         let before_root = ListUtil.sublist((left_end + 1, root_start), seg);
@@ -362,9 +413,9 @@ let refractor_seg_to_seg_with =
 
     /* Check if this term needs to be wrapped with a refractor invocation */
     let root_id = Segment.root_id(skel, seg);
-    switch (List.Assoc.find(map, root_id, ~equal=Poly.equal)) {
+    switch (List.Assoc.find(map, root_id, ~equal=Id.equal)) {
     | Some(entry) => (
-        ListUtil.remove_assoc(root_id, map),
+        List.Assoc.remove(map, root_id, ~equal=Id.equal),
         wrapper(entry, result),
       )
     | None => (map, result)
