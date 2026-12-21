@@ -16,10 +16,12 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
-import perf_report
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import perf_report  # noqa: E402
 
 LOCAL = Path(__file__).resolve().parents[1] / "_build/default/bench/perf_incr.bc.js"
 REQUIRED = os.environ.get("PERF_INCR_BUNDLE")
