@@ -281,3 +281,9 @@ let of_key = (~ana: TermBase.typ_t, ~ctx as c: Ctx.t, e: TermBase.exp_t): t => {
     envs,
   };
 };
+
+let has_signed_zero = ({ bits, envs: _ }: t): bool =>
+  List.exists(bits, ~f=b =>
+    Int64.equal(b, FloatUtil.bits(0.0))
+    || Int64.equal(b, FloatUtil.bits(-0.0))
+  );
