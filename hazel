@@ -24,15 +24,38 @@ if [[ "${1:-}" == "--built" ]]; then
   fi
 else
   BUILD_TIMEOUT_SECONDS="${HAZEL_BUILD_TIMEOUT_SECONDS:-180}"
-  # GNU timeout, or gtimeout from Homebrew coreutils on macOS; build
-  # without a limit when neither is installed.
-  TIMEOUT_CMD=()
-  if command -v timeout >/dev/null 2>&1; then
-    TIMEOUT_CMD=(timeout "$BUILD_TIMEOUT_SECONDS")
-  elif command -v gtimeout >/dev/null 2>&1; then
-    TIMEOUT_CMD=(gtimeout "$BUILD_TIMEOUT_SECONDS")
-  fi
-  if (cd "$SCRIPT_DIR" && ${TIMEOUT_CMD[@]+"${TIMEOUT_CMD[@]}"} dune build ./src/CLI/cli.bc.js); then
+  # Run "$@" with a deadline of $1 seconds.  GNU timeout, or gtimeout from
+  # Homebrew coreutils on macOS; otherwise a plain-bash watchdog that sends
+  # TERM when the deadline passes and exits as soon as the command does.
+  run_with_deadline() {
+    local secs=$1
+    shift
+    if command -v timeout >/dev/null 2>&1; then
+      timeout "$secs" "$@"
+    elif command -v gtimeout >/dev/null 2>&1; then
+      gtimeout "$secs" "$@"
+    else
+      "$@" &
+      local pid=$! status
+      (
+        waited=0
+        while kill -0 "$pid" 2>/dev/null; do
+          if ((waited >= secs)); then
+            kill -TERM "$pid" 2>/dev/null
+            exit 0
+          fi
+          sleep 1
+          waited=$((waited + 1))
+        done
+      ) &
+      local watchdog=$!
+      wait "$pid"
+      status=$?
+      wait "$watchdog" 2>/dev/null
+      return "$status"
+    fi
+  }
+  if (cd "$SCRIPT_DIR" && run_with_deadline "$BUILD_TIMEOUT_SECONDS" dune build ./src/CLI/cli.bc.js); then
     :
   else
     status=$?
