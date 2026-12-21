@@ -685,6 +685,16 @@ let tests = (
             "?",
           ),
           ("(fun (m : { ? }) -> fun (x : m.N.T) -> x)({ let y = 2 })", "?"),
+          /* A type and a sub-module of one name: the last label names the
+             type, one before it the sub-module, as statics reads them */
+          (
+            "(fun (m : { ? }) -> fun (x : m.N) -> x)({ type N = Int; module N = { type S = Bool } })",
+            "Int",
+          ),
+          (
+            "(fun (m : { ? }) -> fun (x : m.N.S) -> x)({ type N = Int; module N = { type S = Bool } })",
+            "Bool",
+          ),
           /* A label of a member's tuple type still projects */
           (
             "(fun (m : { ? }) -> fun (x : m.P.a) -> x)({ type P = (a=Int, b=Bool) })",

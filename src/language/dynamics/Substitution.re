@@ -344,11 +344,13 @@ and label_name = (label: Typ.t): option(string) =>
    type, its type member's definition, which elaboration has already
    written out in full, so it mentions no other member, and which a longer
    path projects out of; or nothing, when the value has no such member or
-   is no module, as statics then reads the path, unknown. None when [env]
-   puts no value in for the root: a binder in_pat renamed, one [env] lists
-   as itself, or one [env] does not list. */
+   is no module, as statics then reads the path, unknown. The [last] label
+   of the whole path names a type, and one before it a sub-module, else a
+   type, as in statics (Typ.path_head). None when [env] puts no value in
+   for the root: a binder in_pat renamed, one [env] lists as itself, or one
+   [env] does not list. */
 and inserted =
-    (env: Environment.t(Exp.t), path: Typ.t)
+    (~last: bool, env: Environment.t(Exp.t), path: Typ.t)
     : option(
         [
           | `Module(list(Mod.t))
@@ -369,7 +371,7 @@ and inserted =
       }
     }
   | ProdProjection(prefix, label) =>
-    switch (inserted(env, prefix)) {
+    switch (inserted(~last=false, env, prefix)) {
     | None => None
     | Some(`Gone) => Some(`Gone)
     | Some(`Type(ty)) => Some(`Type(ProdProjection(ty, label) |> Typ.temp))
@@ -377,14 +379,17 @@ and inserted =
       switch (label_name(label)) {
       | None => Some(`Gone)
       | Some(l) =>
-        switch (sub_module(items, l), member_type(items, l)) {
-        | (Some(items), _) => Some(`Module(items))
-        | (None, Some(ty)) => Some(`Type(ty))
-        | (None, None) => Some(`Gone)
+        switch (last ? None : sub_module(items, l)) {
+        | Some(items) => Some(`Module(items))
+        | None =>
+          switch (member_type(items, l)) {
+          | Some(ty) => Some(`Type(ty))
+          | None => Some(`Gone)
+          }
         }
       }
     }
-  | Parens(path) => inserted(env, path)
+  | Parens(path) => inserted(~last, env, path)
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -481,7 +486,7 @@ and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
              argument, say) no longer has the binder it was rooted at: it
              is the member's type, or unknown when the value has no such
              member. */
-          switch (inserted(env, t)) {
+          switch (inserted(~last=true, env, t)) {
           | Some(`Type(member)) => member
           | Some(`Module(_) | `Gone) => rewrap(Unknown(Internal))
           | None =>
