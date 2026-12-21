@@ -2385,8 +2385,9 @@ and abbreviate_typ_ctx = (~in_parens: bool, typ: Typ.t): Typ.t => {
                one-tuple `(_=…)`, so the whole product becomes `?`. */
             available := before;
             indet();
-          /* Only a non-label singleton is unwrapped above: a one-field
-             record and any longer product print as products. */
+          /* The arm above unwraps nothing: it turns the whole product into
+             `?`. Every other result stays a product, including unit and a
+             one-field record. */
           | ts' => Prod(ts')
           };
         };

@@ -950,6 +950,49 @@ let elaboration_tests = [
         true,
         Exp.fast_equal(body(int_(), bool_()), closed),
       );
+      /* A name free only in a constructor's stored type is also avoided. */
+      let annotated = (a, b) =>
+        exp(
+          Tuple([
+            exp(Constructor("C", Some(Some(t(Var(first_candidate)))))),
+            exp(Asc(exp(Var("x")), t(Prod([a, b])))),
+          ]),
+        );
+      let swapped =
+        DHExp.ty_subst_many(
+          [var("b"), var("a")],
+          [tvar("a"), tvar("b")],
+          annotated(var("a"), var("b")),
+        );
+      check(
+        bool,
+        "constructor type",
+        true,
+        Exp.fast_equal(annotated(var("b"), var("a")), swapped),
+      );
+      /* Of two binders in one `typfun`, only the capturing one is renamed. */
+      let renamed =
+        DHExp.ty_subst(
+          var("d"),
+          tvar("a"),
+          exp(
+            TypFun(
+              tp(Tuple([tvar("d"), tvar("e")])),
+              exp(Asc(exp(Var("x")), t(Prod([var("a"), var("e")])))),
+              None,
+            ),
+          ),
+        );
+      switch (DHExp.term_of(renamed)) {
+      | TypFun(binders, _, _) =>
+        switch (TPat.tyvars_of(binders)) {
+        | [d, e] =>
+          check(bool, "capturing binder", false, TyVar.equal(d, name("d")));
+          check(bool, "other binder", true, TyVar.equal(e, name("e")));
+        | _ => fail("expected two binders")
+        }
+      | _ => fail("expected a typfun")
+      };
     },
   ),
   test_case(

@@ -231,8 +231,13 @@ let ty_subst_many = (args: list(Typ.t), binders: list(TPat.t), exp: t): t => {
             ),
         args,
       )) {
+    /* One walk for every type name in [exp], binders included. */
     let exp_vars = ref([]);
-    let _ =
+    let collect = typ => {
+      exp_vars := Typ.free_vars(typ) @ exp_vars^;
+      typ;
+    };
+    let _: t =
       Exp.map_term(
         ~f_typ=
           (continue, ty) => {
@@ -248,13 +253,12 @@ let ty_subst_many = (args: list(Typ.t), binders: list(TPat.t), exp: t): t => {
             );
             continue(tp);
           },
+        ~f_exp=
+          (continue, exp) => continue(map_constructor_typ(collect, exp)),
         exp,
       );
     let taken_base =
-      names
-      @ List.concat_map(args, ~f=Typ.free_vars)
-      @ exp_vars^
-      @ embedded_ty_vars(exp);
+      names @ List.concat_map(args, ~f=Typ.free_vars) @ exp_vars^;
     let (_, rev_renamed) =
       List.fold_left(
         binders, ~init=(taken_base, []), ~f=((taken, acc), b: TPat.t) =>
