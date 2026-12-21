@@ -125,8 +125,7 @@ let rich_benches = () => {
 };
 
 let paste_bench = (label, left, right, n) => {
-  let text =
-    left ++ String.concat(", ", List.init(n, string_of_int)) ++ right;
+  let text = items(left, right, n);
   {
     name: "paste/" ++ label ++ string_of_int(n),
     run: () => {

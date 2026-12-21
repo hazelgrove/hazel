@@ -6,6 +6,7 @@
   (:standard -open Core))
  (libraries
   core
+  editorWork
   web
   menhirParser
   junit_alcotest
