@@ -88,9 +88,21 @@
 
 (rule
  (alias test-run-node)
- (deps run_node.sh merge_junit.js ../run_tests)
+ (deps
+  run_node.sh
+  merge_junit.js
+  ../run_tests
+  ../src/web/www/index.html
+  ../src/web/www/prebundle.js)
  (action
-  (run node --test --test-reporter=dot %{dep:test_run_node.js})))
+  ; The real runner too, for what it exits with.
+  (setenv
+   REAL_IDB_STUB
+   %{dep:idb_stub.js}
+   (setenv
+    REAL_TEST_JS
+    %{dep:haz3ltest.bc.js}
+    (run node --test --test-reporter=dot %{dep:test_run_node.js})))))
 
 (alias
  (name runtest)

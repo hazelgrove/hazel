@@ -227,7 +227,11 @@ Bisect.Runtime.write_coverage_data();
 
 /* A rejected command line, such as "-q -q", would otherwise pass. */
 if (! ran_a_case^
-    && !SuiteShard.asks_only_for_information(Array.to_list(Stdlib.Sys.argv))) {
+    && !
+         SuiteShard.may_run_no_case(
+           ~sharded=Option.is_some(shard),
+           Array.to_list(Stdlib.Sys.argv),
+         )) {
   Stdlib.prerr_endline("haz3ltest: no tests ran");
   Stdlib.exit(2);
 };

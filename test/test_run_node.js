@@ -241,6 +241,64 @@ test('the summary line is shown under GitHub Actions', () => {
   assert.match(stdout, /^shard 1\/2: 11 tests run\.$/m);
 });
 
+// The real haz3ltest.bc.js, which dune names. No test here runs a case of it.
+const { REAL_TEST_JS, REAL_IDB_STUB } = process.env;
+const real = {
+  skip: !(REAL_TEST_JS && REAL_IDB_STUB) && 'run through dune for this',
+};
+
+function runReal(args, env = {}) {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-'));
+  const inherited = { ...process.env };
+  delete inherited.HAZEL_TEST_SHARD;
+  const report = path.join(cwd, 'junit_tests.xml');
+  // Files, as in run_node.sh: a write to a full pipe fails with EAGAIN.
+  const stderr = path.join(cwd, 'stderr');
+  const fd = fs.openSync(stderr, 'w');
+  const { status } = spawnSync(
+    process.execPath,
+    ['--stack-size=8192', '--require', path.resolve(REAL_IDB_STUB),
+      path.resolve(REAL_TEST_JS), ...args],
+    {
+      cwd,
+      stdio: ['ignore', 'ignore', fd],
+      env: { ...inherited, HAZEL_JUNIT_PATH: report, ...env },
+    });
+  fs.closeSync(fd);
+  return {
+    status,
+    stderr: fs.readFileSync(stderr, 'utf8').slice(-2000),
+    xml: fs.existsSync(report) ? fs.readFileSync(report, 'utf8') : null,
+  };
+}
+
+test('with more shards than tests, an empty one passes', real, () => {
+  // Far more shards than the suite has cases, so the last one holds none.
+  const shard = { HAZEL_TEST_SHARD: '999999/1000000' };
+  const other = parse(run({ HAZEL_TEST_SHARDS: '1' }).xml);
+  for (const args of [[], ['-q']]) {
+    const { status, stderr, xml } = runReal(args, shard);
+    assert.equal(status, 0, stderr);
+    const empty = parse(xml);
+    assert.equal(empty.counts.tests, 0);
+    assert.equal(merge([empty, other]).counts.tests, CASES);
+  }
+  assert.notEqual(runReal(['-q', '-q'], shard).status, 0);
+});
+
+test('only well-formed requests for information pass', real, () => {
+  for (const args of [['list'], ['tags', '--color=never'], ['--help=plain']]) {
+    const { status, stderr } = runReal(args);
+    assert.equal(status, 0, `${args.join(' ')}: ${stderr}`);
+  }
+  for (const args of [
+    ['list', '--bogus'], ['list', 'extra'], ['tags', '--color=al'],
+    ['list', '--', '--help'],
+  ]) {
+    assert.notEqual(runReal(args).status, 0, args.join(' '));
+  }
+});
+
 // run_tests, with a dune that builds nothing.
 function runTests(env, args) {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-'));
