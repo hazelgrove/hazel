@@ -35,10 +35,53 @@ runs:
     # version bump). A hit skips the whole recipe, so a change to any of them
     # (flags, repositories, patches, the compiler, what gets recorded) must
     # miss and run it. Editing them therefore costs one slow run on dev.
+    # Self-hosted runners can live at different workspace paths than GitHub's
+    # /home/runner/work/..., and _opam embeds absolute paths. Include
+    # self-hosted-<pwd-hash> in the key on self-hosted runners so the two pools
+    # (and separate self-hosted runner directories) never share incompatible
+    # switches, while keeping the GitHub-hosted key unchanged.
     - name: Compute the switch cache key
       id: opam-key
       shell: bash
-      run: echo "key=${{ runner.os }}-${{ runner.arch }}-opam-5.4.1-${{ hashFiles('hazel.opam.locked', '.github/actions/setup-hazel-toolchain/action.yml', '.github/opam-repositories.yml', 'scripts/fetch-opam-repositories.sh', 'scripts/opam-repos.sh', 'opam-overlay/**') }}" >> "$GITHUB_OUTPUT"
+      run: |
+        set -euo pipefail
+        BASE_HASH="${{ hashFiles('hazel.opam.locked', '.github/actions/setup-hazel-toolchain/action.yml', '.github/opam-repositories.yml', 'scripts/fetch-opam-repositories.sh', 'scripts/opam-repos.sh', 'opam-overlay/**') }}"
+        if [ "${{ runner.environment }}" = "self-hosted" ]; then
+          PWD_HASH=$(python3 -c 'import hashlib, os; print(hashlib.sha256(os.getcwd().encode()).hexdigest()[:12])')
+          PREFIX="${{ runner.os }}-${{ runner.arch }}-self-hosted-${PWD_HASH}-opam-5.4.1-"
+        else
+          PREFIX="${{ runner.os }}-${{ runner.arch }}-opam-5.4.1-"
+        fi
+        echo "prefix=${PREFIX}" >> "$GITHUB_OUTPUT"
+        echo "key=${PREFIX}${BASE_HASH}" >> "$GITHUB_OUTPUT"
+        if [ "${{ runner.environment }}" = "self-hosted" ] && [ -d /var/cache/hazel-ci ] && [ -w /var/cache/hazel-ci ]; then
+          echo "use-local-cache=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "use-local-cache=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    # Self-hosted fast path: copy the exact-key switch from the VM's local cache
+    # directory rather than pulling ~1.5 GB over the network on every job.
+    - name: Retrieve the cached switch from local self-hosted cache
+      id: opam-local-cache
+      if: steps.opam-key.outputs.use-local-cache == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        SRC="/var/cache/hazel-ci/${{ steps.opam-key.outputs.key }}"
+        if [ -f "$SRC/.ci-env" ] && grep -qx "OPAM_SWITCH_PREFIX=$PWD/_opam" "$SRC/.ci-env"; then
+          rm -rf _opam
+          if cp -a "$SRC" _opam; then
+            echo "cache-hit=true" >> "$GITHUB_OUTPUT"
+            echo "Restored _opam from local cache $SRC"
+          else
+            echo "::warning::Failed to copy local _opam cache $SRC; falling back to slow path."
+            rm -rf _opam
+            echo "cache-hit=false" >> "$GITHUB_OUTPUT"
+          fi
+        else
+          echo "cache-hit=false" >> "$GITHUB_OUTPUT"
+        fi
 
     # Exact key, no restore-keys: on a miss nothing is restored, and the path is
     # chosen by whether this restore actually succeeded, not by a lookup. A
@@ -47,6 +90,7 @@ runs:
     # environment".
     - name: Retrieve the cached switch
       id: opam-cache-exact
+      if: steps.opam-local-cache.outputs.cache-hit != 'true' && steps.opam-key.outputs.use-local-cache != 'true'
       uses: actions/cache/restore@v4
       with:
         path: "_opam"
@@ -56,19 +100,19 @@ runs:
     # setup-ocaml creates the switch in _opam, and the closest cached switch is
     # restored over it afterwards.
     - name: Clear any partial restore
-      if: steps.opam-cache-exact.outputs.cache-hit != 'true'
+      if: steps.opam-local-cache.outputs.cache-hit != 'true' && steps.opam-cache-exact.outputs.cache-hit != 'true'
       shell: bash
       run: rm -rf _opam
 
     - name: Fetch the pinned opam repositories
-      if: steps.opam-cache-exact.outputs.cache-hit != 'true'
+      if: steps.opam-local-cache.outputs.cache-hit != 'true' && steps.opam-cache-exact.outputs.cache-hit != 'true'
       id: opam-repositories
       shell: bash
       run: |
         { echo 'repositories<<EOF'; scripts/fetch-opam-repositories.sh "$RUNNER_TEMP/opam-repositories"; echo EOF; } >> "$GITHUB_OUTPUT"
 
     - name: Set-up OCaml
-      if: steps.opam-cache-exact.outputs.cache-hit != 'true'
+      if: steps.opam-local-cache.outputs.cache-hit != 'true' && steps.opam-cache-exact.outputs.cache-hit != 'true'
       uses: ocaml/setup-ocaml@v3
       with:
         ocaml-compiler: 5.4.1
@@ -79,21 +123,21 @@ runs:
         dune-cache: false
 
     - name: Retrieve the closest cached switch
-      if: steps.opam-cache-exact.outputs.cache-hit != 'true'
+      if: steps.opam-local-cache.outputs.cache-hit != 'true' && steps.opam-cache-exact.outputs.cache-hit != 'true' && steps.opam-key.outputs.use-local-cache != 'true'
       uses: actions/cache/restore@v4
       with:
         path: "_opam"
         key: ${{ steps.opam-key.outputs.key }}
         # Warm start from the newest entry: opam install is incremental.
-        # The prefix names the compiler, so an older compiler's switch is never
-        # restored over this one.
-        restore-keys: ${{ runner.os }}-${{ runner.arch }}-opam-5.4.1-
+        # The prefix names the compiler (and workspace path hash on self-hosted
+        # runners), so an incompatible switch is never restored over this one.
+        restore-keys: ${{ steps.opam-key.outputs.prefix }}
 
     # On top of the pinned repositories setup-ocaml selected above: Jane
     # Street's repository (v0.18 previews) and opam-overlay/, as in
     # `make deps`.
     - name: Add Hazel's opam repositories
-      if: steps.opam-cache-exact.outputs.cache-hit != 'true'
+      if: steps.opam-local-cache.outputs.cache-hit != 'true' && steps.opam-cache-exact.outputs.cache-hit != 'true'
       shell: bash
       run: |
         eval $(opam env)
@@ -101,7 +145,7 @@ runs:
         scripts/opam-repos.sh
 
     - name: Install dependencies
-      if: steps.opam-cache-exact.outputs.cache-hit != 'true'
+      if: steps.opam-local-cache.outputs.cache-hit != 'true' && steps.opam-cache-exact.outputs.cache-hit != 'true'
       shell: bash
       run: |
         eval $(opam env)
@@ -110,7 +154,7 @@ runs:
         LC_ALL=C opam install . --deps-only --with-test --locked
 
     - name: Clean opam switch
-      if: steps.opam-cache-exact.outputs.cache-hit != 'true'
+      if: steps.opam-local-cache.outputs.cache-hit != 'true' && steps.opam-cache-exact.outputs.cache-hit != 'true'
       shell: bash
       run: |
         eval $(opam env)
@@ -123,7 +167,7 @@ runs:
     # (_opam/bin), and OPAM_LAST_ENV is left out: it points into ~/.opam, which
     # isn't cached.
     - name: Record the switch environment
-      if: steps.opam-cache-exact.outputs.cache-hit != 'true'
+      if: steps.opam-local-cache.outputs.cache-hit != 'true' && steps.opam-cache-exact.outputs.cache-hit != 'true'
       shell: bash
       run: |
         set -euo pipefail
@@ -137,9 +181,46 @@ runs:
     # Only dev and bot-update-deps write, so the daily branch runs cannot evict
     # the entry they all read. Explicit rather than actions/cache's post hook, so
     # only a cleanly installed switch is saved.
+    # Only dev writes/prunes the local self-hosted switch cache, so neither
+    # feature branches nor bot-update-deps can ever evict dev's switch. Uses a
+    # fresh mktemp directory so cancelled saves can never collide or nest on PID
+    # reuse, reaps abandoned tmp directories older than 60 minutes, and treats
+    # copy failures as non-fatal warnings.
+    - name: Save the switch environment to local self-hosted cache
+      if: >-
+        steps.opam-local-cache.outputs.cache-hit != 'true' &&
+        steps.opam-key.outputs.use-local-cache == 'true' &&
+        github.event_name == 'push' &&
+        github.ref == 'refs/heads/dev'
+      shell: bash
+      run: |
+        set -uo pipefail
+        # GitHub Actions expressions compare strings case-insensitively; enforce
+        # exact case-sensitive refs/heads/dev here so a branch like Dev cannot evict dev.
+        [ "${GITHUB_REF:-}" = "refs/heads/dev" ] || exit 0
+        PREFIX="${{ steps.opam-key.outputs.prefix }}"
+        DEST="/var/cache/hazel-ci/${{ steps.opam-key.outputs.key }}"
+        TMP=""
+        trap '[ -n "$TMP" ] && rm -rf "$TMP" 2>/dev/null || true' EXIT
+        find /var/cache/hazel-ci -maxdepth 1 -mindepth 1 -name "${PREFIX}*.tmp.*" -mmin +60 -exec rm -rf {} + 2>/dev/null || true
+        if TMP=$(mktemp -d "/var/cache/hazel-ci/${PREFIX}save.tmp.XXXXXX") && cp -a _opam/. "$TMP" && rm -rf "$DEST" && mv "$TMP" "$DEST"; then
+          TMP=""
+          for old in /var/cache/hazel-ci/${PREFIX}*; do
+            [ -e "$old" ] || continue
+            case "$old" in *.tmp.*) continue ;; esac
+            if [ "$old" != "$DEST" ]; then
+              rm -rf "$old" 2>/dev/null || true
+            fi
+          done
+        else
+          echo "::warning::Failed to save local _opam cache $DEST; continuing with workspace _opam."
+        fi
+
     - name: Save the switch environment to cache
       if: >-
+        steps.opam-local-cache.outputs.cache-hit != 'true' &&
         steps.opam-cache-exact.outputs.cache-hit != 'true' &&
+        steps.opam-key.outputs.use-local-cache != 'true' &&
         (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/bot-update-deps')
       uses: actions/cache/save@v4
       with:
