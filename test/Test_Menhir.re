@@ -1284,6 +1284,12 @@ let concave_marker_group = (
 /* The parser never produces AST.BuiltinFun; it only comes from of_core, so
    these go through Conversion directly. */
 let builtin_fun_group = {
+  /* The bool-annotated grammar Conversion works over. */
+  module IndicatedG =
+    Grammar.Factory({
+      type t = bool;
+      let default_value = () => false;
+    });
   let of_ast = (ast: AST.exp): Exp.t =>
     Grammar.map_exp_annotation(
       _ => IdTagged.IdTag.temp(),
@@ -1297,11 +1303,7 @@ let builtin_fun_group = {
           alco_check(
             BuiltinFun.to_string(f),
             Fresh.Exp.builtin_fun(f),
-            of_ast(
-              Conversion.Exp.of_core(
-                Conversion.IndicatedG.Exp.builtin_fun(f),
-              ),
-            ),
+            of_ast(Conversion.Exp.of_core(IndicatedG.Exp.builtin_fun(f))),
           )
         )
       ),
@@ -1412,9 +1414,7 @@ let shrink_and_convert_group = {
         `Quick,
         () => {
           let shrunk = ref([]);
-          MenhirParser.AST.shrink_ident("日", s =>
-            shrunk := [s, ...shrunk^]
-          );
+          MenhirParser.AST.shrink_ident("日", s => shrunk := [s, ...shrunk^]);
           check(list(string), "shrinks", ["x"], shrunk^);
         },
       ),

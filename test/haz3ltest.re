@@ -18,6 +18,7 @@ let (suite, exit_with_test_status) =
       Test_MenhirFuzz.tests,
       Test_MenhirCorpus.tests,
       Test_ListUtil.tests,
+      Test_Id.tests,
       Test_OptUtil.tests,
       Test_MapUtil.tests,
       Test_Atom.tests,
@@ -26,6 +27,7 @@ let (suite, exit_with_test_status) =
       Test_Operators.tests,
       Test_BuiltinsADT.tests,
       Test_Builtins_String.tests,
+      Test_Builtins_Float.tests,
       Test_CsvUtil.tests,
       Test_Grammar.tests,
       Test_FormId.tests,
@@ -74,6 +76,8 @@ let (suite, exit_with_test_status) =
     @ Test_ImpliedHole.tests
     @ Test_CaretPreserving.tests
     @ [Test_Coverage.tests, Test_Unboxing.tests]
+    @ [Test_ExhaustiveEditorCore.tests]
+    @ [Test_ExhaustiveLanguage.tests]
     @ Test_ProblemCollection.tests
     @ [Test_TermData.tests]
     @ [Test_CtorShadowing.tests]
@@ -116,6 +120,7 @@ let (suite, exit_with_test_status) =
     @ [Test_TutorialProbeSettings.tests]
     @ [Test_Derivation.tests]
     @ Test_DerivationCase.tests
+    @ [Test_DerivationExercise.tests]
     @ [Test_ShardCrashRepro.tests]
     @ Test_PromptFactory.tests
     @ Test_ErrorPrint.tests
@@ -123,7 +128,8 @@ let (suite, exit_with_test_status) =
     @ Test_ShortcutConfiguration.tests
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests
-    @ [Test_SettingsPanel.tests]
+    @ Test_BrowserCheck.tests
+    @ [Test_SettingsPanel.tests, Test_SidebarDefaults.tests]
     @ Test_ShortcutAction.tests
     @ Test_Color.tests
     @ [Test_ExplainThis.tests, Test_RefractorShift.tests],

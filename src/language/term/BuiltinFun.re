@@ -3,7 +3,7 @@
    initial context; everything after elaboration refers to it by this type.
    Builtins.fn_of maps each to its implementation. */
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type num_fn =
   | IsFinite
   | IsInfinite
@@ -28,7 +28,7 @@ type num_fn =
   | FloatMax
   | FloatClamp;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type string_fn =
   | Length
   | Trim
@@ -46,7 +46,7 @@ type string_fn =
   | Search;
 
 /* Operations on labeled tuples. */
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type labels_fn =
   | GroupByLabel
   | ToLvs
@@ -56,7 +56,7 @@ type labels_fn =
   | OmitLabels
   | OmitAllLabels;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type color_fn =
   | Lighten
   | Darken
@@ -67,7 +67,7 @@ type color_fn =
   | Lightness
   | Mix;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type t =
   | Print
   | Fst

@@ -63,7 +63,7 @@ type color_fn =
   | Lightness
   | Mix;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type t =
   | Print
   | Fst

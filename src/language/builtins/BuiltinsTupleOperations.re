@@ -2,6 +2,20 @@ module Fresh = IdTagged.FreshGrammar;
 open Fresh.Typ;
 open BuiltinsUtil;
 open Util;
+
+let label_args = labels =>
+  OptUtil.traverse(
+    ((arg_l, exp)) => {
+      switch (arg_l) {
+      | Some(_) => None
+      | None =>
+        let-unbox label = (Label, exp);
+        Some(label); // We should never have a None here
+      }
+    },
+    labels,
+  );
+
 let labels_fn: BuiltinFun.labels_fn => BuiltinsUtil.fn =
   fun
   | GroupByLabel => {
@@ -22,11 +36,11 @@ let labels_fn: BuiltinFun.labels_fn => BuiltinsUtil.fn =
                   },
                 l,
               )
-              |> Util.OptUtil.sequence
+              |> Option.all
               |> Option.map(~f=List.rev)  // We have to reverse because ListUtil.group_by
               |> Option.map(~f=ListUtil.group_by(fst))
               |> Option.map(
-                   ~f=List.map(~f=PairUtil.map_snd(List.map(~f=snd))),
+                   ~f=List.map(~f=Tuple2.map_snd(~f=List.map(~f=snd))),
                  );
             Option.map(
               ~f=
@@ -53,12 +67,12 @@ let labels_fn: BuiltinFun.labels_fn => BuiltinsUtil.fn =
         ),
       imp: (e: DHExp.t) => {
         open OptUtil.Syntax;
-        let-unbox entries:
-          list((option(string), Grammar.exp_t(IdTagged.IdTag.t))) = (
+        let-unbox (entries:
+          list((option(string), Grammar.exp_t(IdTagged.IdTag.t)))) = (
           LabeledTupleEntries,
           e,
         );
-        let* entries: list((string, Grammar.exp_t(IdTagged.IdTag.t))) =
+        let* (entries: list((string, Grammar.exp_t(IdTagged.IdTag.t)))) =
           OptUtil.traverse(
             fun
             | (Some(name), e) => Some((name, e))
@@ -94,7 +108,7 @@ let labels_fn: BuiltinFun.labels_fn => BuiltinsUtil.fn =
       ret: Unknown(Internal),
       imp: (e: DHExp.t) => {
         open OptUtil.Syntax;
-        let-unbox elems: list(Exp.t) = (ListLit, e);
+        let-unbox (elems: list(Exp.t)) = (ListLit, e);
         let* tuple_entries =
           OptUtil.traverse(
             elem => {
@@ -102,12 +116,12 @@ let labels_fn: BuiltinFun.labels_fn => BuiltinsUtil.fn =
 
               switch (tuple_parts) {
               | [
-                  (Some("label"), {term: Atom(String(s)), _}),
+                  (Some("label"), { term: Atom(String(s)), _ }),
                   (Some("value"), v),
                 ] =>
                 Some((Label(s) |> Exp.temp, v))
               | [
-                  (Some("label"), {term: EmptyHole, _}),
+                  (Some("label"), { term: EmptyHole, _ }),
                   (Some("value"), v),
                 ] =>
                 Some((EmptyHole |> Exp.temp, v))
@@ -139,32 +153,16 @@ let labels_fn: BuiltinFun.labels_fn => BuiltinsUtil.fn =
         | [_] => None // Singleton labeled tuple indet
         | [(Some(_), _), ..._] => None // First element is labeled
         | [(None, tup), ...labels] =>
-          let labs =
-            List.map(
-              ~f=
-                ((arg_l, exp)) => {
-                  switch (arg_l) {
-                  | Some(_) => None
-                  | None =>
-                    let-unbox label = (Label, exp);
-                    Some(label); // We should never have a None here
-                  }
-                },
-              labels,
-            );
-          let labels = OptUtil.sequence(labs);
-          switch (labels) {
-          | Some(labels: list(string)) =>
-            let entries =
-              List.map(
-                ~f=
-                  (l: string) =>
-                    IdTagged.FreshGrammar.Exp.(dot(tup, label(l))),
-                labels,
-              );
-            Some(Exp.to_tuple(entries));
-          | None => None
-          };
+          label_args(labels)
+          |> Option.map(~f=labels =>
+               List.map(
+                 ~f=
+                   (l: string) =>
+                     IdTagged.FreshGrammar.Exp.(dot(tup, label(l))),
+                 labels,
+               )
+               |> Exp.to_tuple
+             )
         };
       },
       custom_statics: Some(Ctx.ProjectLabels),
@@ -179,34 +177,18 @@ let labels_fn: BuiltinFun.labels_fn => BuiltinsUtil.fn =
         | [_] => None // Singleton labeled tuple indet
         | [(Some(_), _), ..._] => None // First element is labeled
         | [(None, tup), ...labels] =>
-          let labs =
-            List.map(
-              ~f=
-                ((arg_l, exp)) => {
-                  switch (arg_l) {
-                  | Some(_) => None
-                  | None =>
-                    let-unbox label = (Label, exp);
-                    Some(label); // We should never have a None here
-                  }
-                },
-              labels,
-            );
-          let labels = OptUtil.sequence(labs);
-          switch (labels) {
-          | Some(labels: list(string)) =>
-            let entries =
-              List.map(
-                ~f=
-                  l =>
-                    IdTagged.FreshGrammar.Exp.(
-                      tup_label(label(l), dot(tup, label(l)))
-                    ),
-                labels,
-              );
-            Some(Exp.to_tuple(entries));
-          | None => None
-          };
+          label_args(labels)
+          |> Option.map(~f=labels =>
+               List.map(
+                 ~f=
+                   l =>
+                     IdTagged.FreshGrammar.Exp.(
+                       tup_label(label(l), dot(tup, label(l)))
+                     ),
+                 labels,
+               )
+               |> Exp.to_tuple
+             )
         };
       },
       custom_statics: Some(SelectLabels),
@@ -222,43 +204,27 @@ let labels_fn: BuiltinFun.labels_fn => BuiltinsUtil.fn =
         | [(Some(_), _), ..._] => None // First element is labeled
         | [(None, tup), ...labels] =>
           open IdTagged.FreshGrammar.Exp;
-          let labs =
-            List.map(
+          open OptUtil.Syntax;
+          let* labels = label_args(labels);
+          let labels_set = String.Set.of_list(labels);
+          let-unbox entries = (LabeledTupleEntries, tup);
+          let entries =
+            List.filter_map(
               ~f=
-                ((arg_l, exp)) => {
-                  switch (arg_l) {
-                  | Some(_) => None
-                  | None =>
-                    let-unbox label = (Label, exp);
-                    Some(label); // We should never have a None here
+                ((l, e)) => {
+                  switch (l) {
+                  | Some(l) =>
+                    if (Set.mem(labels_set, l)) {
+                      None;
+                    } else {
+                      Some(tup_label(label(l), e));
+                    }
+                  | None => Some(e)
                   }
                 },
-              labels,
+              entries,
             );
-          let labels = OptUtil.sequence(labs);
-          switch (labels) {
-          | Some(labels: list(string)) =>
-            let labels_set = String.Set.of_list(labels);
-            let-unbox entries = (LabeledTupleEntries, tup);
-            let entries =
-              List.filter_map(
-                ~f=
-                  ((l, e)) => {
-                    switch (l) {
-                    | Some(l) =>
-                      if (Set.mem(labels_set, l)) {
-                        None;
-                      } else {
-                        Some(tup_label(label(l), e));
-                      }
-                    | None => Some(e)
-                    }
-                  },
-                entries,
-              );
-            Some(Exp.to_tuple(entries));
-          | None => None
-          };
+          Some(Exp.to_tuple(entries));
         };
       },
       custom_statics: Some(OmitLabels),

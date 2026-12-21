@@ -1,7 +1,7 @@
 open Util;
 open Poly;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type mode =
   | Nat
   | Int
@@ -12,22 +12,22 @@ let default_mode = Int;
 
 /* ========== DEFINITIONS ========== */
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_un_bool =
   | Not;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_un_num =
   | Minus;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_bin_bool =
   | And
   | Or;
 
 /* op_bin_num without Minus: natural numbers can't be subtracted. Defined
    before op_bin_num so that an unqualified Plus keeps its old meaning. */
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_bin_nat =
   | Plus
   | Times
@@ -38,7 +38,7 @@ type op_bin_nat =
   | GreaterThan
   | GreaterThanOrEqual;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_bin_num =
   | Plus
   | Minus
@@ -55,7 +55,7 @@ type op_bin_num =
    (e.g. NaN != NaN) and we want the type checker/evaluator to distinguish
    it from polymorphic equality. Int/Nat/SInt equality goes through
    op_bin_poly below. */
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_bin_float =
   | Plus
   | Minus
@@ -81,11 +81,11 @@ let op_bin_float_of_num: op_bin_num => op_bin_float =
   | GreaterThan => GreaterThan
   | GreaterThanOrEqual => GreaterThanOrEqual;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_bin_string =
   | Concat;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_bin_poly =
   | Equals
   | NotEquals;
@@ -93,7 +93,7 @@ type op_bin_poly =
 /* The binary operators with fixed atom types: those a builtin function
    stands for, e.g. int_plus. Defined before op_un and op_bin so that an
    unqualified Int keeps its old meaning. */
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_bin_atom =
   | Int(op_bin_num)
   | SInt(op_bin_num)
@@ -102,7 +102,7 @@ type op_bin_atom =
   | Bool(op_bin_bool)
   | String(op_bin_string);
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_un =
   | Int(op_un_num)
   | Nat(op_un_num)
@@ -110,7 +110,7 @@ type op_un =
   | Float(op_un_num)
   | Bool(op_un_bool);
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_bin =
   | Int(op_bin_num)
   | SInt(op_bin_num)
@@ -132,7 +132,7 @@ let numeric_bin_op = (cls: Atom.cls, op: op_bin_num): option(op_bin) =>
   | String => None
   };
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type ap_direction =
   | Forward
   | Reverse;

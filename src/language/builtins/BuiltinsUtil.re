@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp)]
+[@deriving (show({ with_path: false }), sexp)]
 type const = {
   name: Var.t,
   typ: Typ.term,
@@ -8,7 +8,7 @@ type const = {
 };
 
 /* A builtin implemented in OCaml; Builtins.fn_of gives each BuiltinFun.t's. */
-[@deriving (show({with_path: false}), sexp)]
+[@deriving (show({ with_path: false }), sexp)]
 type fn = {
   arg: Typ.term,
   ret: Typ.term,
@@ -16,7 +16,7 @@ type fn = {
   custom_statics: option(Ctx.custom_statics),
 };
 
-[@deriving (show({with_path: false}), sexp)]
+[@deriving (show({ with_path: false }), sexp)]
 type hazel_fn = {
   name: string,
   arg: Typ.term,
@@ -25,7 +25,7 @@ type hazel_fn = {
   imp: Exp.t,
 };
 
-[@deriving (show({with_path: false}), sexp)]
+[@deriving (show({ with_path: false }), sexp)]
 type builtin =
   | Const(const)
   | Fn(BuiltinFun.t, fn)
@@ -38,21 +38,21 @@ let hazel_fn_builtin = x => HazelFn(x);
 
 let ctx_entry_of_builtin: builtin => Ctx.entry =
   fun
-  | Const({name, typ, _}) =>
+  | Const({ name, typ, _ }) =>
     Ctx.VarEntry({
       name,
       typ: typ |> Typ.fresh,
       id: Id.invalid,
       custom_statics: None,
     })
-  | Fn(name, {arg, ret, custom_statics, _}) =>
+  | Fn(name, { arg, ret, custom_statics, _ }) =>
     Ctx.VarEntry({
       name: BuiltinFun.to_string(name),
       typ: Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret)),
       id: Id.invalid,
       custom_statics,
     })
-  | HazelFn({name, arg, ret, _}) =>
+  | HazelFn({ name, arg, ret, _ }) =>
     Ctx.VarEntry({
       name,
       typ: Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret)),
@@ -62,8 +62,8 @@ let ctx_entry_of_builtin: builtin => Ctx.entry =
 
 let imp_of_builtin: builtin => (string, TermBase.exp_t) =
   fun
-  | Const({name, imp, _}) => (name, imp)
-  | HazelFn({name, imp, _}) => (name, imp)
+  | Const({ name, imp, _ }) => (name, imp)
+  | HazelFn({ name, imp, _ }) => (name, imp)
   | Fn(name, _) => (
       BuiltinFun.to_string(name),
       Fresh.Exp.builtin_fun(name),
@@ -71,8 +71,8 @@ let imp_of_builtin: builtin => (string, TermBase.exp_t) =
 
 let name_of_builtin: builtin => string =
   fun
-  | Const({name, _})
-  | HazelFn({name, _}) => name
+  | Const({ name, _ })
+  | HazelFn({ name, _ }) => name
   | Fn(name, _) => BuiltinFun.to_string(name);
 
 exception BuiltinAlreadyDefined(Var.t);

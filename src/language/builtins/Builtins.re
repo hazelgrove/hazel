@@ -58,11 +58,10 @@ let ctx_entries =
    The index relies on this list never changing after this point. */
 let () = Ctx.index_tail(ctx_entries);
 
-let ctx_init: option(Operators.mode) => Ctx.t =
-  use_mode => {
-    use_mode,
-    entries: ctx_entries,
-  };
+let ctx_init: option(Operators.mode) => Ctx.t = use_mode => {
+  use_mode,
+  entries: ctx_entries,
+};
 
 let env_init: Environment.t(Exp.t) =
   builtins
