@@ -1,0 +1,274 @@
+# ADVENT OF PROOF 2026, Q10: STAIRS #
+# Problem by Kanish H R, University of Edinburgh, for TypeSig's #
+# Advent of Proof 2026: https://typesig.tardis.ac/aop-2026/ #
+
+# Climbing n stairs one or two steps at a time: the dynamic program dp #
+# adds up the weights of every way to climb, in any semiring, and so #
+# with unit weights it counts the ways. #
+
+# A semiring is its operations zero, one, add and mul, at an unknown #
+# type, and each theorem assumes the laws its proof uses. The weights of #
+# the two kinds of move are the functions w1 and w2 of the step index. #
+
+use Nat in
+type Move = + One + Two in
+
+let lsum = fun (zero, add, xs) ->
+  case xs | [] => zero | x :: t => add(x, lsum(zero, add, t)) end
+in
+
+let weight = fun (one, mul, w1, w2, i, ms) ->
+  case ms
+  | [] => one
+  | One :: t => mul(w1(i), weight(one, mul, w1, w2, i + 1, t))
+  | Two :: t => mul(w2(i), weight(one, mul, w1, w2, i + 2, t))
+  end
+in
+
+# Every way to climb n stairs. #
+let climbs = fun (n : Nat) ->
+  case n
+  | 0 => [[]]
+  | 1 => [[One]]
+  | m + 2 => map(climbs(m + 1), fun ms -> One :: ms) @ map(climbs(m), fun ms -> Two :: ms)
+  end
+in
+
+# The total weight of the ways to climb n stairs from stair i. #
+let dp = fun (one, add, mul, w1, w2, n, i) ->
+  case n
+  | 0 => one
+  | 1 => w1(i)
+  | m + 2 =>
+    add(
+      mul(w1(i), dp(one, add, mul, w1, w2, m + 1, i + 1)),
+      mul(w2(i), dp(one, add, mul, w1, w2, m, i + 2))
+    )
+  end
+in
+
+# Lemmas #
+
+theorem map_app = forall xs: [[Move]] -> forall ys: [[Move]] -> forall f: ([Move] -> ?) ->
+  map(xs @ ys, f) == map(xs, f) @ map(ys, f) proof
+  induction xs
+  | [] =>
+    at [] @ ys do rewrite nil_app end end;
+    at map([], f) do step end;
+    at [] @ map(ys, f) do rewrite nil_app end end;
+    rewrite refl end
+  | y :: t =>
+    at (y :: t) @ ys do rewrite cons_app end end;
+    at map(y :: (t @ ys), f) do step end;
+    at map(t @ ys, f) do rewrite ih_t end end;
+    at map(y :: t, f) do step end;
+    at (f(y) :: map(t, f)) @ map(ys, f) do rewrite cons_app end end;
+    rewrite refl end
+  end
+in
+
+theorem lsum_app = forall zero -> forall add: ((?, ?) -> ?) ->
+  (forall a -> forall b -> forall c -> add(add(a, b), c) == add(a, add(b, c))) ==>
+  (forall a -> add(zero, a) == a) ==>
+  forall xs: [?] -> forall ys: [?] ->
+  lsum(zero, add, xs @ ys) == add(lsum(zero, add, xs), lsum(zero, add, ys)) proof
+  assume add_assoc = forall a -> forall b -> forall c -> add(add(a, b), c) == add(a, add(b, c)) =>
+  assume zero_add = forall a -> add(zero, a) == a =>
+  forall xs =>
+  induction xs
+  | [] =>
+    forall ys =>
+    at [] @ ys do rewrite nil_app end end;
+    at lsum(zero, add, []) do step end;
+    at add(zero, lsum(zero, add, ys)) do rewrite zero_add end end;
+    rewrite refl end
+  | y :: t =>
+    forall ys =>
+    at (y :: t) @ ys do rewrite cons_app end end;
+    at lsum(zero, add, y :: (t @ ys)) do step end;
+    at lsum(zero, add, t @ ys) do rewrite ih_t end end;
+    at lsum(zero, add, y :: t) do step end;
+    at add(add(y, lsum(zero, add, t)), lsum(zero, add, ys)) do rewrite add_assoc end end;
+    rewrite refl end
+  end
+in
+
+# Starting every climb with a one-step multiplies its weight by w1(i). #
+theorem lsum_one = forall zero -> forall one -> forall add: ((?, ?) -> ?) -> forall mul: ((?, ?) -> ?) ->
+  (forall a -> mul(a, zero) == zero) ==>
+  (forall a -> forall b -> forall c -> mul(a, add(b, c)) == add(mul(a, b), mul(a, c))) ==>
+  forall w1: (Nat -> ?) -> forall w2: (Nat -> ?) -> forall i: Nat -> forall cs: [[Move]] ->
+  lsum(zero, add, map(map(cs, fun ms -> One :: ms), fun ms -> weight(one, mul, w1, w2, i, ms)))
+  == mul(w1(i), lsum(zero, add, map(cs, fun ms -> weight(one, mul, w1, w2, i + 1, ms)))) proof
+  assume mul_zero = forall a -> mul(a, zero) == zero =>
+  assume mul_add = forall a -> forall b -> forall c -> mul(a, add(b, c)) == add(mul(a, b), mul(a, c)) =>
+  forall w1 => forall w2 => forall i => forall cs =>
+  induction cs
+  | [] =>
+    at lsum(zero, add, map(map([], fun ms -> One :: ms), fun ms -> weight(one, mul, w1, w2, i, ms))) do evaluate end;
+    at lsum(zero, add, map([], fun ms -> weight(one, mul, w1, w2, i + 1, ms))) do evaluate end;
+    at mul(w1(i), zero) do rewrite mul_zero end end;
+    rewrite refl end
+  | y :: t =>
+    at map(y :: t, fun ms -> One :: ms) do step end;
+    at (fun ms -> One :: ms)(y) do step end;
+    at map((One :: y) :: map(t, fun ms -> One :: ms), fun ms -> weight(one, mul, w1, w2, i, ms)) do step end;
+    at (fun ms -> weight(one, mul, w1, w2, i, ms))(One :: y) do step end;
+    at weight(one, mul, w1, w2, i, One :: y) do step end;
+    at lsum(zero, add, mul(w1(i), weight(one, mul, w1, w2, i + 1, y)) :: map(map(t, fun ms -> One :: ms), fun ms -> weight(one, mul, w1, w2, i, ms))) do step end;
+    at lsum(zero, add, map(map(t, fun ms -> One :: ms), fun ms -> weight(one, mul, w1, w2, i, ms))) do rewrite ih_t end end;
+    at map(y :: t, fun ms -> weight(one, mul, w1, w2, i + 1, ms)) do step end;
+    at (fun ms -> weight(one, mul, w1, w2, i + 1, ms))(y) do step end;
+    at lsum(zero, add, weight(one, mul, w1, w2, i + 1, y) :: map(t, fun ms -> weight(one, mul, w1, w2, i + 1, ms))) do step end;
+    at mul(w1(i), add(weight(one, mul, w1, w2, i + 1, y), lsum(zero, add, map(t, fun ms -> weight(one, mul, w1, w2, i + 1, ms))))) do rewrite mul_add end end;
+    rewrite refl end
+  end
+in
+
+# Starting every climb with a two-step multiplies its weight by w2(i). #
+theorem lsum_two = forall zero -> forall one -> forall add: ((?, ?) -> ?) -> forall mul: ((?, ?) -> ?) ->
+  (forall a -> mul(a, zero) == zero) ==>
+  (forall a -> forall b -> forall c -> mul(a, add(b, c)) == add(mul(a, b), mul(a, c))) ==>
+  forall w1: (Nat -> ?) -> forall w2: (Nat -> ?) -> forall i: Nat -> forall cs: [[Move]] ->
+  lsum(zero, add, map(map(cs, fun ms -> Two :: ms), fun ms -> weight(one, mul, w1, w2, i, ms)))
+  == mul(w2(i), lsum(zero, add, map(cs, fun ms -> weight(one, mul, w1, w2, i + 2, ms)))) proof
+  assume mul_zero = forall a -> mul(a, zero) == zero =>
+  assume mul_add = forall a -> forall b -> forall c -> mul(a, add(b, c)) == add(mul(a, b), mul(a, c)) =>
+  forall w1 => forall w2 => forall i => forall cs =>
+  induction cs
+  | [] =>
+    at lsum(zero, add, map(map([], fun ms -> Two :: ms), fun ms -> weight(one, mul, w1, w2, i, ms))) do evaluate end;
+    at lsum(zero, add, map([], fun ms -> weight(one, mul, w1, w2, i + 2, ms))) do evaluate end;
+    at mul(w2(i), zero) do rewrite mul_zero end end;
+    rewrite refl end
+  | y :: t =>
+    at map(y :: t, fun ms -> Two :: ms) do step end;
+    at (fun ms -> Two :: ms)(y) do step end;
+    at map((Two :: y) :: map(t, fun ms -> Two :: ms), fun ms -> weight(one, mul, w1, w2, i, ms)) do step end;
+    at (fun ms -> weight(one, mul, w1, w2, i, ms))(Two :: y) do step end;
+    at weight(one, mul, w1, w2, i, Two :: y) do step end;
+    at lsum(zero, add, mul(w2(i), weight(one, mul, w1, w2, i + 2, y)) :: map(map(t, fun ms -> Two :: ms), fun ms -> weight(one, mul, w1, w2, i, ms))) do step end;
+    at lsum(zero, add, map(map(t, fun ms -> Two :: ms), fun ms -> weight(one, mul, w1, w2, i, ms))) do rewrite ih_t end end;
+    at map(y :: t, fun ms -> weight(one, mul, w1, w2, i + 2, ms)) do step end;
+    at (fun ms -> weight(one, mul, w1, w2, i + 2, ms))(y) do step end;
+    at lsum(zero, add, weight(one, mul, w1, w2, i + 2, y) :: map(t, fun ms -> weight(one, mul, w1, w2, i + 2, ms))) do step end;
+    at mul(w2(i), add(weight(one, mul, w1, w2, i + 2, y), lsum(zero, add, map(t, fun ms -> weight(one, mul, w1, w2, i + 2, ms))))) do rewrite mul_add end end;
+    rewrite refl end
+  end
+in
+
+# Challenge: the dynamic program is correct in every semiring #
+
+theorem dp_correct = forall zero -> forall one -> forall add: ((?, ?) -> ?) -> forall mul: ((?, ?) -> ?) ->
+  (forall a -> forall b -> forall c -> add(add(a, b), c) == add(a, add(b, c))) ==>
+  (forall a -> forall b -> add(a, b) == add(b, a)) ==>
+  (forall a -> add(zero, a) == a) ==>
+  (forall a -> mul(a, one) == a) ==>
+  (forall a -> mul(a, zero) == zero) ==>
+  (forall a -> forall b -> forall c -> mul(a, add(b, c)) == add(mul(a, b), mul(a, c))) ==>
+  forall w1: (Nat -> ?) -> forall w2: (Nat -> ?) -> forall n: Nat -> forall i: Nat ->
+  dp(one, add, mul, w1, w2, n, i) == lsum(zero, add, map(climbs(n), fun ms -> weight(one, mul, w1, w2, i, ms))) proof
+  assume add_assoc = forall a -> forall b -> forall c -> add(add(a, b), c) == add(a, add(b, c)) =>
+  assume add_comm = forall a -> forall b -> add(a, b) == add(b, a) =>
+  assume zero_add = forall a -> add(zero, a) == a =>
+  assume mul_one = forall a -> mul(a, one) == a =>
+  assume mul_zero = forall a -> mul(a, zero) == zero =>
+  assume mul_add = forall a -> forall b -> forall c -> mul(a, add(b, c)) == add(mul(a, b), mul(a, c)) =>
+  forall w1 => forall w2 => forall n =>
+  induction n
+  | 0 =>
+    forall i =>
+    at dp(one, add, mul, w1, w2, 0, i) do step end;
+    at lsum(zero, add, map(climbs(0), fun ms -> weight(one, mul, w1, w2, i, ms))) do evaluate end;
+    at add(one, zero) do rewrite add_comm end end;
+    at add(zero, one) do rewrite zero_add end end;
+    rewrite refl end
+  | 1 =>
+    forall i =>
+    at dp(one, add, mul, w1, w2, 1, i) do step end;
+    at lsum(zero, add, map(climbs(1), fun ms -> weight(one, mul, w1, w2, i, ms))) do evaluate end;
+    at mul(w1(i), one) do rewrite mul_one end end;
+    at add(w1(i), zero) do rewrite add_comm end end;
+    at add(zero, w1(i)) do rewrite zero_add end end;
+    rewrite refl end
+  | (m + 1) + 1 =>
+    forall i =>
+    at dp(one, add, mul, w1, w2, m + 1 + 1, i) do step end;
+    at dp(one, add, mul, w1, w2, m + 1, i + 1) do rewrite ih end end;
+    at dp(one, add, mul, w1, w2, m, i + 2) do rewrite ih_m end end;
+    at climbs(m + 1 + 1) do step end;
+    at map(map(climbs(m + 1), fun ms -> One :: ms) @ map(climbs(m), fun ms -> Two :: ms), fun ms -> weight(one, mul, w1, w2, i, ms)) do rewrite map_app end end;
+    at lsum(zero, add, map(map(climbs(m + 1), fun ms -> One :: ms), fun ms -> weight(one, mul, w1, w2, i, ms)) @ map(map(climbs(m), fun ms -> Two :: ms), fun ms -> weight(one, mul, w1, w2, i, ms))) do rewrite lsum_app end end;
+    at lsum(zero, add, map(map(climbs(m + 1), fun ms -> One :: ms), fun ms -> weight(one, mul, w1, w2, i, ms))) do rewrite lsum_one end end;
+    at lsum(zero, add, map(map(climbs(m), fun ms -> Two :: ms), fun ms -> weight(one, mul, w1, w2, i, ms))) do rewrite lsum_two end end;
+    rewrite refl end
+  end
+in
+# Counting: Nat is a semiring, and with unit weights every climb weighs 1 #
+
+let plus = fun (a, b) -> a + b in
+let times = fun (a, b) -> a * b in
+let ones = fun k -> 1 in
+let len = fun xs -> case xs | [] => 0 | x :: t => 1 + len(t) end in
+
+theorem weight_ones = forall ms: [Move] -> forall i: Nat -> weight(1, times, ones, ones, i, ms) == 1 proof
+  generalize i =>
+  induction ms
+  | [] =>
+    forall i =>
+    at weight(1, times, ones, ones, i, []) do step end;
+    rewrite refl end
+  | One :: t =>
+    forall i =>
+    at weight(1, times, ones, ones, i, One :: t) do step end;
+    at weight(1, times, ones, ones, i + 1, t) do rewrite ih_t end end;
+    at times(ones(i), 1) do evaluate end;
+    rewrite refl end
+  | Two :: t =>
+    forall i =>
+    at weight(1, times, ones, ones, i, Two :: t) do step end;
+    at weight(1, times, ones, ones, i + 2, t) do rewrite ih_t end end;
+    at times(ones(i), 1) do evaluate end;
+    rewrite refl end
+  end
+in
+
+theorem lsum_len = forall i: Nat -> forall xs: [[Move]] ->
+  lsum(0, plus, map(xs, fun ms -> weight(1, times, ones, ones, i, ms))) == len(xs) proof
+  induction xs
+  | [] =>
+    at lsum(0, plus, map([], fun ms -> weight(1, times, ones, ones, i, ms))) do evaluate end;
+    at len([]) do step end;
+    rewrite refl end
+  | y :: t =>
+    at map(y :: t, fun ms -> weight(1, times, ones, ones, i, ms)) do step end;
+    at (fun ms -> weight(1, times, ones, ones, i, ms))(y) do step end;
+    at weight(1, times, ones, ones, i, y) do rewrite weight_ones end end;
+    at lsum(0, plus, 1 :: map(t, fun ms -> weight(1, times, ones, ones, i, ms))) do step end;
+    at lsum(0, plus, map(t, fun ms -> weight(1, times, ones, ones, i, ms))) do rewrite ih_t end end;
+    at plus(1, len(t)) do step end;
+    at len(y :: t) do step end;
+    rewrite refl end
+  end
+in
+
+# Challenge: the dynamic program counts the ways to climb #
+
+theorem dp_counts = forall n: Nat -> forall i: Nat -> dp(1, plus, times, ones, ones, n, i) == len(climbs(n)) proof
+  have add_assoc = forall a: Nat -> forall b: Nat -> forall c: Nat -> plus(plus(a, b), c) == plus(a, plus(b, c)) proof
+    forall a => forall b => forall c => evaluate; algebra true end =>
+  have add_comm = forall a: Nat -> forall b: Nat -> plus(a, b) == plus(b, a) proof
+    forall a => forall b => evaluate; algebra true end =>
+  have zero_add = forall a: Nat -> plus(0, a) == a proof
+    forall a => evaluate; algebra true end =>
+  have mul_one = forall a: Nat -> times(a, 1) == a proof
+    forall a => evaluate; algebra true end =>
+  have mul_zero = forall a: Nat -> times(a, 0) == 0 proof
+    forall a => evaluate; algebra true end =>
+  have mul_add = forall a: Nat -> forall b: Nat -> forall c: Nat -> times(a, plus(b, c)) == plus(times(a, b), times(a, c)) proof
+    forall a => forall b => forall c => evaluate; algebra true end =>
+  at dp(1, plus, times, ones, ones, n, i) do rewrite dp_correct with zero = 0 end end;
+  at lsum(0, plus, map(climbs(n), fun ms -> weight(1, times, ones, ones, i, ms))) do rewrite lsum_len end end;
+  rewrite refl end
+in
+dp(1, plus, times, ones, ones, 10, 0)
