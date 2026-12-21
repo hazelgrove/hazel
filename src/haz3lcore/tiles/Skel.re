@@ -90,10 +90,20 @@ module Stacks = {
         switch (sort) {
         | Mod
         | Sig => Precedence.mod_seq
-        | _ => Precedence.concave_grout
+        | Drv(_)
+        | Any
+        | Pat
+        | Typ
+        | TPat
+        | Rul
+        | Exp
+        | MPat => Precedence.concave_grout
         };
       (Concave(prec), Concave(prec));
-    | _ => Piece.shapes(p) |> OptUtil.get_or_raise(Input_contains_secondary)
+    | Grout({ shape: Convex, _ } as g) => Grout.shapes(g)
+    | Tile(t) => Tile.shapes(t)
+    | Projector(pr) => ProjectorCore.shapes(pr)
+    | Secondary(_) => raise(Input_contains_secondary)
     };
 
   let shapes_of_chain =

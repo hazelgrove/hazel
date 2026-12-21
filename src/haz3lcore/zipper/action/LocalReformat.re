@@ -199,7 +199,8 @@ let apply_plans =
                          ch,
                        )
                      | Some(Shift(d)) => shift(d, ch)
-                     | _ => ch
+                     | Some(Leave)
+                     | None => ch
                      },
                  t.children,
                ),
