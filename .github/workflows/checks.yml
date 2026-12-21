@@ -23,9 +23,9 @@ on:
         default: true
       upload-coverage:
         description: >
-          Send coverage to Codecov: Fast checks' on every run, and Full tests'
-          (which adds the Slow-tagged QCheck paths) on pushes to dev. Off for
-          forks and pre-land runs, which get no token.
+          Send coverage to Codecov: Fast checks' and Full tests' (which adds the
+          Slow-tagged QCheck paths). Off for forks and pre-land runs, which get
+          no token.
         type: boolean
         default: true
       runs-on:
@@ -159,15 +159,16 @@ jobs:
           printf 'QCheck seed `%s`; replay with `QCHECK_SEED=%s ./run_tests`.\n' \
             "$seed" "$seed" >> "$GITHUB_STEP_SUMMARY"
 
-      # Post-land on dev only, instrumented with bisect_ppx so Codecov's dev
-      # baseline includes the Slow/QCheck paths that Fast checks (PRs, merge
-      # queue) skips. Instrumenting slows the run, so every other Full tests
-      # run (merge queue, pre-land) stays uninstrumented.
+      # Instrumented with bisect_ppx whenever coverage is uploaded, so Codecov
+      # includes the Slow/QCheck paths that Fast checks skips. Not gated on the
+      # ref: the planner reuses a successful Full tests check for the same
+      # commit, so every run of it must produce the same coverage. Callers that
+      # don't want the slowdown pass upload-coverage: false.
       - name: Run tests
         env:
           QCHECK_SEED: ${{ steps.seed.outputs.seed }}
           # An env var rather than inline ${{ }}: one step covers both modes.
-          COVERAGE: ${{ inputs.upload-coverage && github.ref == 'refs/heads/dev' }}
+          COVERAGE: ${{ inputs.upload-coverage }}
         run: |
           if [ "$COVERAGE" = true ]; then
             dune runtest --force --instrument-with bisect_ppx
@@ -177,15 +178,15 @@ jobs:
         timeout-minutes: 60
 
       # Informational, as in Fast checks: a Codecov outage must not fail the
-      # post-land run. Merges with the Fast checks upload for the same commit.
+      # run. Merges with the Fast checks upload for the same commit.
       - name: Send coverage report to Codecov
-        if: ${{ inputs.upload-coverage && github.ref == 'refs/heads/dev' }}
+        if: ${{ inputs.upload-coverage }}
         continue-on-error: true
         run: bisect-ppx-report send-to Codecov --verbose
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
-      # Results UI, not the gate: the step above already fails on a red suite.
+      # Results UI, not the gate: the Run tests step above already fails on a red suite.
       - name: Test Report
         if: ${{ always() }}
         uses: dorny/test-reporter@v3
