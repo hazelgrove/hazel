@@ -96,7 +96,7 @@ open PatternMatch;
     turn f2 from 'c => 'b  into 'b.
    */
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type step_kind =
   | InvalidStep
   | VarLookup

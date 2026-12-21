@@ -19,10 +19,10 @@ let steps = (exp: Exp.t) =>
 let module_bind_steps = (x: string, exp: Exp.t) =>
   steps(exp)
   |> List.filter(~f=step =>
-       switch (EvaluatorStep.get_step_kind(step)) {
-       | ModuleBind(y) => String.equal(x, y)
-       | _ => false
-       }
+       Transition.equal_step_kind(
+         EvaluatorStep.get_step_kind(step),
+         ModuleBind(x),
+       )
      );
 
 /* The binder sites the types in [exp] name, in order */
@@ -604,29 +604,38 @@ let tests = (
       "A path rooted at a binder renamed away from capture follows it",
       `Quick,
       () => {
-        let program = "let f = fun (m : { ? }) -> fun (x : m.T) -> if false then f(m)(x) else x in f";
+        /* The renamed binder keeps its ids, so no two binders may share one;
+           and a nested path (m.N.T) is renamed at its root */
+        let check_result = (how, result) => {
+          check(
+            list(id),
+            how ++ ": binders sharing an id",
+            [],
+            List.find_all_dups(binders(result), ~compare=Id.compare),
+          );
+          check(list(id), how ++ ": dangling sites", [], dangling(result));
+          check(
+            list(pair(string, string)),
+            how ++ ": roots written apart from their binders",
+            [],
+            misnamed_roots(result),
+          );
+        };
         List.iter(
           [
-            ("evaluated", parse_and_evaluate(program)),
-            (
-              "stepped",
+            "let f = fun (m : { ? }) -> fun (x : m.T) -> if false then f(m)(x) else x in f",
+            "let f = fun (m : { ? }) -> fun (x : m.N.T) -> if false then f(m)(x) else x in f",
+          ],
+          ~f=program => {
+            check_result(
+              program ++ ", evaluated",
+              parse_and_evaluate(program),
+            );
+            check_result(
+              program ++ ", stepped",
               elaborate(parse_exp(program))
               |> Exp.replace_all_ids
               |> step_to_end(10),
-            ),
-          ],
-          ~f=((how, result)) => {
-            check(
-              list(id),
-              how ++ ": dangling sites",
-              [],
-              dangling(result),
-            );
-            check(
-              list(pair(string, string)),
-              how ++ ": roots written apart from their binders",
-              [],
-              misnamed_roots(result),
             );
           },
         );
