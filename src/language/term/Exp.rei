@@ -72,9 +72,10 @@ let match_tup_label:
   Grammar.exp_t(IdTagged.IdTag.t) => option((LabeledTuple.label, t));
 let get_label: t => option(LabeledTuple.label);
 let is_fun: t => bool;
-/* Whether the term is itself a module (not looking through parens). */
-/* The items of a module literal, the form a module value takes. */
+/* The items of a module literal, the form a module value takes (not
+   looking through parens). */
 let module_items: t => option(list(Mod.t));
+/* Whether the term is itself a module (not looking through parens). */
 let is_module: t => bool;
 let ctr_name: t => option(Constructor.t);
 let is_deferral: t => bool;

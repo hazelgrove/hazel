@@ -396,7 +396,8 @@ let rec is_fun = (e: t) => {
   };
 };
 
-/* Whether the term is itself a module (not looking through parens). */
+/* The items of a module literal, the form a module value takes (not
+   looking through parens). */
 let module_items = (e: t): option(list(Mod.t)) =>
   switch (e.term) {
   | Module(items) => Some(items)
@@ -448,6 +449,7 @@ let module_items = (e: t): option(list(Mod.t)) =>
   | ModuleExp(_) => None
   };
 
+/* Whether the term is itself a module (not looking through parens). */
 let is_module = (e: t): bool => Option.is_some(module_items(e));
 
 let rec is_tuple_of_functions = (e: t) =>
