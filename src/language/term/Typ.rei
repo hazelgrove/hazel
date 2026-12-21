@@ -120,6 +120,18 @@ let subst: (t, TPat.t, t) => t;
    callers check the arity first. */
 let subst_many: (list(t), list(TPat.t), t) => t;
 
+/* The parameters one argument group supplies: `a` and `b` for `T(a, b)`. */
+let family_parameters: t => list(t);
+/* A recursive type applied to its arguments, `(rec T -> …)(a, b)(c)`, one
+   per argument group; None for any other type. */
+type recursive_spine = {
+  head: t,
+  binder: TPat.t,
+  body: t,
+  args: list(t),
+};
+let recursive_spine: t => option(recursive_spine);
+
 /* A recursive type whose body, under any binders, parentheses, projectors
    and non-labels, is one of its own bound variables: `rec x -> x`,
    `rec x -> (x)`, `rec x -> rec y -> x`. It has no unrolling and stands for
