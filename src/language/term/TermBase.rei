@@ -34,6 +34,10 @@ type mpat_t = Grammar.mpat_t(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type mpat_term = Grammar.mpat_term(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type label_t = Grammar.label_t(IdTagged.IdTag.t);
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type label_term = Grammar.label_term(IdTagged.IdTag.t);
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type stepper_filter_kind_t = Grammar.stepper_filter_kind_t(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type type_hole = Grammar.type_hole(IdTagged.IdTag.t);
@@ -56,6 +60,8 @@ module rec Any: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
       t
     ) =>
@@ -79,6 +85,8 @@ and Exp: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
       t
     ) =>
@@ -100,6 +108,8 @@ and Pat: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
       t
     ) =>
@@ -122,6 +132,8 @@ and Typ: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
       t
     ) =>
@@ -143,6 +155,8 @@ and TPat: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
       t
     ) =>
@@ -165,6 +179,8 @@ and Rul: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
       t
     ) =>
@@ -186,6 +202,8 @@ and Mod: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
       t
     ) =>
@@ -207,6 +225,8 @@ and Sig: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
       t
     ) =>
@@ -228,6 +248,31 @@ and MPat: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
+      ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
+      t
+    ) =>
+    t;
+}
+
+and Label: {
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type term = label_term;
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type t = label_t;
+  let map_term:
+    (
+      ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
+      ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
+      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
+      ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
+      ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
+      ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
+      ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
       t
     ) =>
@@ -247,6 +292,8 @@ and StepperFilterKind: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
       t
     ) =>

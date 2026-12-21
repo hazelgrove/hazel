@@ -15,7 +15,7 @@ let prod_strict:
     Typ.t,
     (LabeledTuple.label, 'a) => 'a
   ) =>
-  (list('a), option(list(Typ.t)));
+  (list('a), option(list(TupleEntry.t(Typ.t))));
 let prod:
   (
     Ctx.t,
@@ -24,11 +24,11 @@ let prod:
     Typ.t,
     (LabeledTuple.label, 'a) => 'a
   ) =>
-  (list('a), list(Typ.t));
+  (list('a), list(TupleEntry.t(Typ.t)));
 let list_strict: (Ctx.t, Typ.t) => option(Grammar.typ_t(IdTagged.IdTag.t));
 let list_tolerant: (Ctx.t, Typ.t) => Typ.t;
-let args: (Ctx.t, Typ.t, int) => Core.result(list(Typ.t), int);
-let label: (Ctx.t, Typ.t) => option((Typ.t, Typ.t));
+let args:
+  (Ctx.t, Typ.t, int) => Core.result(list(TupleEntry.t(Typ.t)), int);
 
 /* Unroll a type already in weak head normal form. A self-loop has no
    unrolling and stays a Rec, which has no shape. */

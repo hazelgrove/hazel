@@ -16,5 +16,6 @@ type cursor('update) = {
 let map: ('a => 'b, cursor('a)) => cursor('b);
 let map_opt: ('a => option('b), cursor('a)) => cursor('b);
 let empty: cursor('a);
+let indicated_id: cursor(_) => option(Util.Id.t);
 let with_actions: (list(ContextualAction.t), cursor('a)) => cursor('a);
 let (let+): (cursor('a), 'a => 'b) => cursor('b);

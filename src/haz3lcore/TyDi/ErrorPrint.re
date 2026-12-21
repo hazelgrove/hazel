@@ -306,6 +306,7 @@ let typ_mark_string: Mark.t => string =
   | TPatNotAVar(_)
   | IsDeferral(_)
   | FreeConstructor(_)
+  | CtrPatMissingArg(_)
   | CompareFun(_)
   | NoMeet(_)
   | Redundant

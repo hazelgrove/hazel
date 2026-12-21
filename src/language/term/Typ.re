@@ -2296,7 +2296,6 @@ let is_syn_switch = (ty: t): bool =>
   | Sum(_)
   | ProdProjection(_)
   | ProdExtension(_)
-  | ExplicitNonlabel
   | Sig(_) => false
   };
 

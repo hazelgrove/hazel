@@ -956,9 +956,7 @@ let free_vars = (e: t): list(Var.t) => {
     | Constructor(_)
     | TypFun(_)
     | Tuple(_)
-    | Label(_)
-    | ExplicitNonlabel
-    | TupLabel(_)
+    | LabelLit(_)
     | Dot(_)
     | LivelitName(_)
     | ProofObject(_)

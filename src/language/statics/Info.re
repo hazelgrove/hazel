@@ -221,6 +221,7 @@ let class_of: t => string =
       InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
       InfoSig(_) |
       InfoMPat(_) |
+      InfoLabel(_) |
       Secondary(_)
     ) as i =>
     sort_of(i) |> Sort.show;
@@ -427,6 +428,7 @@ let is_error = (ci: t): bool =>
   | InfoMod(_)
   | InfoSig(_)
   | InfoMPat(_)
+  | InfoLabel(_)
   | Secondary(_) => !List.is_empty(marks_of(ci))
   };
 

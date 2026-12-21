@@ -122,19 +122,15 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       BadLabel(_) |
       InvalidLabel(_) |
       UnexpectedLabelSort(_) |
-      ExplicitNonlabel |
       TPatShadowsType(_) |
       TPatNotAVar(_) |
       TypFreeTypeVariable(_) |
       TypDuplicateConstructor(_) |
-      TypDuplicateLabels(_) |
       TypWantTypeFoundAp |
-      TypWantLabel |
       TypWantProduct(_) |
       TypWantConstructorFoundType(_) |
       TypWantConstructorFoundAp |
       TypParseFailure |
-      TupleLabelError(_) |
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |

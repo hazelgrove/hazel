@@ -71,9 +71,6 @@ let equal = (l1: t, l2: t): bool =>
     false
   };
 
-let agree = (l1: t, l2: t): option(bool) =>
-  statuses_agree(status(l1), status(l2));
-
 let hole = (tms: list(TermBase.Any.t)): term =>
   switch (tms) {
   | [] => EmptyHole

@@ -778,6 +778,7 @@ module rec Exp: {
         ~mk=(l, r) => AST.BinHole(l, r),
         es,
       )
+      |> Option.value_or_thunk(~default=BinHoleChain.unsupported)
     };
 
   let get_indicated_ids =
@@ -1036,6 +1037,7 @@ and Typ: {
         ~mk=(l, r) => AST.BinHoleTyp(l, r),
         ts,
       )
+      |> Option.value_or_thunk(~default=BinHoleChain.unsupported)
     };
 }
 and TPat: {
@@ -1226,6 +1228,7 @@ and Pat: {
         ~mk=(l, r) => AST.BinHolePat(l, r),
         ps,
       )
+      |> Option.value_or_thunk(~default=BinHoleChain.unsupported)
     };
 }
 and ModItem: {

@@ -1,65 +1,24 @@
 module Map = StaticsBase.Map;
 module Info = StaticsBase.Info;
-let decompose_label_mode: (Ctx.t, Typ.t) => (Typ.t, Typ.t);
-let validate_label_name:
+/* A tuple entry's label: the errors on it, and the label its entry has
+   in the tuple's type, as written. None leaves the entry unlabeled there:
+   only an explicitly unlabeled entry. */
+let check_label:
   (
-    ~name: string,
     ~expected_labels: option(list(string)),
-    ~duplicate_labels: list(string)
-  ) =>
-  (Typ.t, list(Mark.t), bool);
-let tup_label_type:
-  (~lab_name: option(string), ~label_is_empty_hole: bool, Typ.t) => Typ.t;
-let tup_label_syn_type:
-  (
-    ~lab_name: option(string),
-    ~label_invalid: bool,
     ~duplicate_labels: list(string),
-    ~value_ty: Typ.t,
-    ~label_is_empty_hole: bool,
-    ~malformed_source: Any.t
+    Label.t
   ) =>
-  (Typ.t, list(Mark.t));
-let standalone_tup_label_syn_type:
-  (
-    ~lab_name: option(string),
-    ~value_ty: Typ.t,
-    ~label_is_empty_hole: bool,
-    ~malformed_source: Any.t
-  ) =>
-  (Typ.t, list(Mark.t));
-let expected_labels_of_ana: (Ctx.t, Typ.t) => option(list(string));
+  (list(Mark.t), option(Label.t));
+/* The known labels of the product [ana], if it is one */
+let labels_of_ana: (Ctx.t, Typ.t) => option(list(string));
+/* The labels a tuple with the written [labels], analyzed against [ana],
+   may have, if they are known; None when an open entry of [ana] may take
+   them, or [ana] is not a product. */
+let expected_labels_of_ana:
+  (Ctx.t, Typ.t, ~labels: list(string)) => option(list(string));
 let shape_mismatch_message:
   (Ctx.t, ~ana: Typ.t, ~syn: Typ.t) => option(string);
-let expand_duplicate_labels:
-  (
-    ~match_tup_label: 'a => option((string, 'b)),
-    ~unique_duplicates: list(string),
-    list('a)
-  ) =>
-  list(string);
-let compute_invalid_labels:
-  (
-    ~match_tup_label: 'a => option((string, 'b)),
-    ~expected_labels: option(list(string)),
-    list('a)
-  ) =>
-  list(string);
-let collect_malformed_labels:
-  (
-    ~has_tup_label: 'info => bool,
-    ~get_marks: 'info => list(Mark.t),
-    list('info)
-  ) =>
-  list(Any.t);
-let tuple_syn_type:
-  (
-    ~duplicate_labels: list(string),
-    ~invalid_labels: list(string),
-    ~malformed_labels: list(Any.t),
-    list(Typ.t)
-  ) =>
-  (Typ.t, list(Mark.t));
 let apply_inferred_label_exp:
   (~inferred_label: option(string), Info.exp, Map.t) => (Info.exp, Map.t);
 let apply_inferred_label_pat:

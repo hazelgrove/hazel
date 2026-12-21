@@ -629,6 +629,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | TPatNotAVar(_)
   | IsDeferral(_)
   | FreeConstructor(_)
+  | CtrPatMissingArg(_)
   | CompareFun(_)
   | NoMeet(_)
   | Redundant
@@ -714,19 +715,15 @@ let exp_mark_err_view =
           BadLabel(_) |
           InvalidLabel(_) |
           UnexpectedLabelSort(_) |
-          ExplicitNonlabel |
           TPatShadowsType(_) |
           TPatNotAVar(_) |
           TypFreeTypeVariable(_) |
           TypDuplicateConstructor(_) |
-          TypDuplicateLabels(_) |
           TypWantTypeFoundAp |
-          TypWantLabel |
           TypWantProduct(_) |
           TypWantConstructorFoundType(_) |
           TypWantConstructorFoundAp |
           TypParseFailure |
-          TupleLabelError(_) |
           IsDeferral(_) |
           FreeConstructor(_) |
           CtrPatMissingArg(_) |
@@ -1249,6 +1246,7 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
       TypParseFailure |
       IsDeferral(_) |
       FreeConstructor(_) |
+      CtrPatMissingArg(_) |
       CompareFun(_) |
       NoMeet(_) |
       Redundant |

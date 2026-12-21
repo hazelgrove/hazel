@@ -97,7 +97,8 @@ module Stacks = {
         | TPat
         | Rul
         | Exp
-        | MPat => Precedence.concave_grout
+        | MPat
+        | Label => Precedence.concave_grout
         };
       (Concave(prec), Concave(prec));
     | Grout({ shape: Convex, _ } as g) => Grout.shapes(g)

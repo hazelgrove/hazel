@@ -471,6 +471,7 @@ and uexp_to_info_map =
           | Mod(_)
           | Sig(_)
           | MPat(_)
+          | Label(_)
           | Any(_) =>
             let (co_ctx, _any_elab, m) =
               any_to_info_map(~ctx, ~ancestors=ancestors_inclusive, any, m);
