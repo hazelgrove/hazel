@@ -421,7 +421,7 @@ module UnseenPatternList: UnseenPatternList = {
     | Atom(Float) =>
       cons_pat_t(
         try(float(Ctr.float_of_ctr(ctr))) {
-        | _ => wild()
+        | _ => wild() // any decoding exception: show a wildcard, as for Int
         },
         unseen_pattern,
       )

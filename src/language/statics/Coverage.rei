@@ -75,7 +75,7 @@ module Seen: {
   type t = {
     seen_ints: Util.Bigint.Set.t,
     seen_sints: Core.Int.Set.t,
-    seen_floats: Core.Float.Set.t,
+    seen_floats: Core.Int64.Set.t, // by `FloatUtil.bits`: -0.0 is not 0.0
     seen_strings: Core.String.Set.t,
     seen_ctrs: Ctr.Set.t,
     seen_all_ctrs: bool,
