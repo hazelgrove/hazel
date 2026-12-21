@@ -18,12 +18,7 @@ let ctr_pat_missing_arg = (~extra=0, name, code) =>
           ~f=equal_mark(Language.Mark.CtrPatMissingArg("B")),
         );
       Alcotest.(
-        check(
-          int,
-          "CtrPatMissingArg(B) reports",
-          1,
-          List.length(missing),
-        )
+        check(int, "CtrPatMissingArg(B) reports", 1, List.length(missing))
       );
       Alcotest.(check(int, "other marks", extra, List.length(others)));
     },
