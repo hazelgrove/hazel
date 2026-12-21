@@ -105,8 +105,7 @@ let embedded_ty_vars = (exp: t): list(TyVar.t) => {
    nothing in it can mention the binder, and walking it costs the size of
    every value it holds. Closures share environments, each holding closures
    over prefixes of the others, so each environment is rewritten once. */
-let rec ty_subst =
-        (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => {
+let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => {
   switch (TPat.tyvar_of_utpat(tpat)) {
   | None => exp
   | Some(x) =>
@@ -148,7 +147,10 @@ let rec ty_subst =
               | Some(x') when List.mem(free_in_s, x', ~equal=TyVar.equal) =>
                 let taken = [x, ...free_in_s] @ embedded_ty_vars(body);
                 let fresh =
-                  TyVar.fresh(~taken=List.mem(taken, ~equal=TyVar.equal), x');
+                  TyVar.fresh(
+                    ~taken=List.mem(taken, ~equal=TyVar.equal),
+                    x',
+                  );
                 let (_, rewrap) = IdTagged.unwrap(exp);
                 continue(
                   (
