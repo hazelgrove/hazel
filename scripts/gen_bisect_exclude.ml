@@ -55,6 +55,9 @@ let comment_char =
   in
   Str.regexp ("'\\([^'\\\\\r\n]\\|\r*\n\\|" ^ escape ^ "\\)?'")
 
+(* Only OCaml recognizes octal character escapes inside comments. *)
+let ocaml_octal_char = Str.regexp {|'\\o[0-3][0-7][0-7]'|}
+
 (* [text] with comments and the contents of string and character literals
    turned into spaces, so that neither hides a binding name from the regexps
    above nor looks like one. [reason] selects the comment syntax. Block comments
@@ -145,8 +148,11 @@ let code_of ~reason text =
     else if at i opening then skip_block (depth + 1) (i + 2)
     else if at i closing then
       if depth = 1 then i + 2 else skip_block (depth - 1) (i + 2)
-    else if text.[i] = '\'' && Str.string_match comment_char text i then
-      skip_block depth (Str.match_end ())
+    else if
+      text.[i] = '\''
+      && (Str.string_match comment_char text i
+         || ((not reason) && Str.string_match ocaml_octal_char text i))
+    then skip_block depth (Str.match_end ())
     else
       match skip_string_literal i with
       | Some stop -> skip_block depth stop

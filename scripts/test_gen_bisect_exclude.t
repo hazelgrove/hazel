@@ -91,7 +91,9 @@ written inside a comment or a string is not one.
 
 A stray apostrophe in a block comment cannot run past the end of the
 comment. A complete character consumes both apostrophes, even beside a
-string that starts with an apostrophe.
+string that starts with an apostrophe. Only OCaml treats an octal escape as
+a character here. In Reason the last three characters form a quoted double
+quote instead.
 
   $ rm src/*
   $ cat > src/a.re <<'END'
@@ -101,6 +103,7 @@ string that starts with an apostrophe.
   > let sexp_of_t = x => x;
   > let c = 'c';
   > /* '"' and '\"' and 'a'"'b'" */
+  > /* '\o141'"' */
   > let t_of_sexp = x => x;
   > END
   $ cat > src/b.ml <<'END'
@@ -109,6 +112,7 @@ string that starts with an apostrophe.
   > let sexp_of_t x = x
   > let c = 'c'
   > (* '"' and '\"' and 'a'"'b'" *)
+  > (* '\o141'"'b'" *)
   > let t_of_sexp x = x
   > END
   $ ./gen_bisect_exclude.exe src
