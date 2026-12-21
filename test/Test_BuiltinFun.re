@@ -37,6 +37,27 @@ let tests = (
         check(string, "mod", "sint_mod", BuiltinFun.to_string(Mod(SInt)));
       },
     ),
+    /* One multi-word name per remaining family, where a hand-written name
+       and a derived one (snake_case of the constructor) would differ first. */
+    test_case("to_string: named families", `Quick, () =>
+      List.iter(
+        [
+          (BuiltinFun.Print, "print"),
+          (Fst, "fst"),
+          (Snd, "snd"),
+          (InvertOrd, "invert_ord"),
+          (Num(AbsFloat), "abs_float"),
+          (Num(Log10), "log10"),
+          (Num(FloatClamp), "float_clamp"),
+          (String(Uncapitalize), "string_uncapitalize"),
+          (Labels(GroupByLabel), "group_by_label"),
+          (Labels(OmitAllLabels), "omit_all_labels"),
+          (Color(WithLightness), "color_with_lightness"),
+        ],
+        ~f=((f, name)) =>
+        check(string, name, name, BuiltinFun.to_string(f))
+      )
+    ),
     test_case("of_string inverts to_string on every builtin", `Quick, () =>
       List.iter(BuiltinFun.all, ~f=f =>
         check(
