@@ -588,6 +588,12 @@ let ty_comparable_tests = [
           unlabelled(Exp.int(2)),
         ]),
       );
+      comparable(
+        "(_=1)/(_=true)",
+        false,
+        Exp.tuple_entries([unlabelled(Exp.int(1))]),
+        Exp.tuple_entries([unlabelled(Exp.bool(true))]),
+      );
     },
   ),
   test_case(
