@@ -786,61 +786,128 @@ let disabled_panel_stays_hidden_across_modes = () =>
 
 /* Log import */
 
+/* Import a log while `source` is the current mode, with Tutorial's saved
+   sidebar set to `tutorial_saved`. Import resets to Tutorial. */
+let import_log_from =
+    (
+      ~source: EditorMode.t,
+      ~tutorial_saved: SidebarModel.Settings.panel_state,
+      ~source_sidebar: Page.Model.t => Page.Model.t,
+    )
+    : Page.Model.t => {
+  let page =
+    Page.Store.load()
+    |> with_settings(s =>
+         {
+           ...s,
+           show_log_panel: true,
+         }
+       )
+    |> with_settings(with_state(Tutorial, tutorial_saved))
+    |> switch_mode(source)
+    |> source_sidebar;
+  let data =
+    Export.yojson_of_all({
+      settings: "",
+      explainThisModel: "",
+      scratch: "",
+      tutorial: "",
+      exercise: "",
+      documentation: "",
+      log: "()",
+    })
+    |> Yojson.Safe.to_string;
+  let imported =
+    Logged.Update.update(
+      ~import_log=_ => (),
+      ~get_log_and=_ => (),
+      ~schedule_action=_ => (),
+      Globals(Log(FinishImport(Some(data)))),
+      {
+        current: {
+          current: page,
+          undo_stack: [],
+          redo_stack: [],
+        },
+        future_log: [],
+        past_log: [],
+        replay_messages: [],
+        replay_toggle: false,
+      },
+    ).
+      model.
+      current.
+      current;
+  check(
+    mode_testable,
+    "import resets to Tutorial",
+    Tutorial,
+    mode_of(imported),
+  );
+  imported;
+};
+
 let log_import_keeps_log_control_open = () =>
   with_clean_tutorial_state(() => {
-    let page =
-      Page.Store.load()
-      |> with_settings(s =>
-           {
-             ...s,
-             show_log_panel: true,
-           }
-         )
-      |> switch_mode(Scratch)
-      |> sidebar(SwitchPanel(LogControl));
-    let data =
-      Export.yojson_of_all({
-        settings: "",
-        explainThisModel: "",
-        scratch: "",
-        tutorial: "",
-        exercise: "",
-        documentation: "",
-        log: "()",
-      })
-      |> Yojson.Safe.to_string;
     let imported =
-      Logged.Update.update(
-        ~import_log=_ => (),
-        ~get_log_and=_ => (),
-        ~schedule_action=_ => (),
-        Globals(Log(FinishImport(Some(data)))),
-        {
-          current: {
-            current: page,
-            undo_stack: [],
-            redo_stack: [],
-          },
-          future_log: [],
-          past_log: [],
-          replay_messages: [],
-          replay_toggle: false,
-        },
-      ).
-        model.
-        current.
-        current;
-    check(
-      mode_testable,
-      "import resets to Tutorial",
-      Tutorial,
-      mode_of(imported),
-    );
+      import_log_from(
+        ~source=Scratch,
+        ~tutorial_saved=task_reference_open,
+        ~source_sidebar=sidebar(SwitchPanel(LogControl)),
+      );
     check(
       option(panel_testable),
       "Log Control stays open after import",
       Some(LogControl),
       active_panel_of(imported),
+    );
+  });
+
+/* Importing from Exercises with Log Control open carries it to Tutorial;
+   with another panel open or Log Control closed, Tutorial keeps its own
+   saved sidebar. */
+let log_import_from_exercises = () =>
+  with_clean_tutorial_state(() => {
+    let tutorial_saved = state(Problems, true);
+    let log_control =
+      import_log_from(
+        ~source=Exercises,
+        ~tutorial_saved,
+        ~source_sidebar=sidebar(SwitchPanel(LogControl)),
+      );
+    check(
+      state_testable,
+      "Exercises: open Log Control moves to Tutorial",
+      state(LogControl, true),
+      current_state(log_control),
+    );
+    let other_panel =
+      import_log_from(
+        ~source=Exercises,
+        ~tutorial_saved,
+        ~source_sidebar=sidebar(SwitchPanel(Probes)),
+      );
+    check(
+      state_testable,
+      "Exercises: another open panel leaves Tutorial's saved sidebar",
+      tutorial_saved,
+      current_state(other_panel),
+    );
+    let closed_log_control =
+      import_log_from(
+        ~source=Exercises,
+        ~tutorial_saved,
+        ~source_sidebar=
+          page =>
+            page
+            |> sidebar(SwitchPanel(LogControl))
+            |> sidebar(SwitchPanel(LogControl)),
+      );
+    check(
+      state_testable,
+      "Exercises: closed Log Control leaves Tutorial's saved sidebar",
+      tutorial_saved,
+      current_state(closed_log_control),
     );
   });
 
@@ -1112,6 +1179,11 @@ let tests = (
       "importing a log keeps Log Control open",
       `Quick,
       log_import_keeps_log_control_open,
+    ),
+    test_case(
+      "importing a log from Exercises keeps the destination sidebar",
+      `Quick,
+      log_import_from_exercises,
     ),
     test_case(
       "highlighting follows each mode's sidebar",
