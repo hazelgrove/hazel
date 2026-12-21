@@ -36,6 +36,12 @@ let value_binding =
 let not_a_definition name =
   Str.regexp ("[ \t\n]*\\(,\\|=[ \t\n]*" ^ Str.quote name ^ "[ \t\n]*;\\)")
 
+(* The percent signs of a quoted extension must be followed by a
+   dotted identifier. Only horizontal blanks can precede its delimiter. *)
+let quoted_extension =
+  let ident = "[a-zA-Z_\192-\255][a-zA-Z_0-9'\128-\255]*" in
+  Str.regexp ("%%?" ^ ident ^ "\\(\\." ^ ident ^ "\\)*[ \t\012]*")
+
 let is_ident_char = function
   | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '\'' -> true
   | _ -> false
@@ -82,10 +88,7 @@ let code_of ~reason text =
      [{%name id|...|id}], if one starts at [i]. *)
   let skip_quoted i =
     let delimiter =
-      if at (i + 1) "%" then
-        skip_while (( = ) '%') (i + 1)
-        |> skip_while (fun c -> is_ident_char c || c = '.' || c >= '\128')
-        |> skip_while (fun c -> String.contains " \t\r\n" c)
+      if Str.string_match quoted_extension text (i + 1) then Str.match_end ()
       else i + 1
     in
     (* Bytes past ASCII are the UTF-8 letters a delimiter may contain. *)
@@ -96,13 +99,19 @@ let code_of ~reason text =
     in
     if not (at bar "|") then None
     else
-      let close = "|" ^ String.sub text delimiter (bar - delimiter) ^ "}" in
-      let rec find k =
-        if k >= length then None
-        else if at k close then Some (k + String.length close)
-        else find (k + 1)
-      in
-      find (bar + 1)
+      let raw = String.sub text delimiter (bar - delimiter) in
+      match Misc.Utf8_lexeme.normalize raw with
+      | Error _ -> None
+      | Ok id ->
+          if not (Misc.Utf8_lexeme.is_lowercase id) then None
+          else
+            let close = "|" ^ raw ^ "}" in
+            let rec find k =
+              if k >= length then None
+              else if at k close then Some (k + String.length close)
+              else find (k + 1)
+            in
+            find (bar + 1)
   in
   (* A character literal, as opposed to a type variable or a primed name. *)
   let skip_char i =

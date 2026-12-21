@@ -4,7 +4,7 @@
 (executable
  (name gen_bisect_exclude)
  (modules gen_bisect_exclude)
- (libraries str))
+ (libraries str compiler-libs.common))
 
 (rule
  (targets bisect.exclude)

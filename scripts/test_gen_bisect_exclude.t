@@ -154,3 +154,38 @@ hides none of the bindings after it.
     name "t_of_yojson";
     name "yojson_of_t";
   ]
+
+Only a valid quoted opener can carry a string across a comment boundary.
+A missing extension name or an uppercase delimiter is ordinary comment text.
+
+  $ rm src/*
+  $ cat > src/a.re <<'END'
+  > [@deriving sexp]
+  > type t = int;
+  > /* {%| */
+  > let sexp_of_t = x => x;
+  > /* |} */
+  > /* {É| */
+  > let t_of_sexp = x => x;
+  > /* |É} */
+  > END
+  $ cat > src/b.ml <<'END'
+  > type t = int [@@deriving sexp]
+  > (* {%| *)
+  > let sexp_of_t x = x
+  > (* |} *)
+  > (* {É| *)
+  > let t_of_sexp x = x
+  > (* |É} *)
+  > END
+  $ ./gen_bisect_exclude.exe src
+  file "src/a.re" [
+    name "__t_of_sexp__";
+    name "t_of_yojson";
+    name "yojson_of_t";
+  ]
+  file "src/b.ml" [
+    name "__t_of_sexp__";
+    name "t_of_yojson";
+    name "yojson_of_t";
+  ]
