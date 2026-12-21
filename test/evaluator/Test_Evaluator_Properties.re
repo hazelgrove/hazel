@@ -317,6 +317,30 @@ let pattern_equivalence_free_variable_test =
     )
   );
 
+let pattern_equivalence_filter_test =
+  test_case(
+    "Pattern equivalence skips only singleton labeled tuples after normalization",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar.Typ;
+      let field = name => tup_label(label(name), int());
+      let skips = (msg, expected, typ) =>
+        check(Alcotest.bool, msg, expected, is_singleton_labeled_tuple(typ));
+      skips(
+        "duplicate labels collapse",
+        true,
+        prod([field("i"), field("i")]),
+      );
+      skips(
+        "distinct labels remain",
+        false,
+        prod([field("i"), field("j")]),
+      );
+      skips("unlabeled singleton", false, prod([int()]));
+      skips("ordinary type", false, int());
+    },
+  );
+
 /* An ascription keeps `1 : (rec t -> (i=Int))` and `y : (i=Int)` bare, while
    the let form gives `(i=1)` and `(i=y)`. */
 let pattern_equivalence_singleton_label_test =
@@ -983,6 +1007,7 @@ let tests = (
     QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test),
     pattern_equivalence_free_variable_test,
     pattern_equivalence_singleton_label_test,
+    pattern_equivalence_filter_test,
     QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edit),
     incremental_literal_edit_stuck_result_test,
     /* Preservation does not currently hold: stepping can produce a type that
