@@ -66,6 +66,22 @@ let named_sites = (exp: Exp.t): list(Id.t) => {
   List.rev(sites^);
 };
 
+/* The types written in [exp], outermost first, printed */
+let written_types = (exp: Exp.t): list(string) => {
+  let found = ref([]);
+  ignore(
+    Exp.map_term(
+      ~f_typ=
+        (_, ty: Typ.t) => {
+          found := [Typ.pretty_print(ty), ...found^];
+          ty;
+        },
+      exp,
+    ),
+  );
+  List.rev(found^);
+};
+
 /* The ids of the binders in [exp] a site can name: type patterns, and the
    value binders paths are rooted at (patterns, module items, signature
    items) */
@@ -640,6 +656,59 @@ let tests = (
           },
         );
       },
+    ),
+    test_case(
+      "A path rooted at a module parameter a call consumed reads as the module's member",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          (
+            "let m = { type T = Bool } in (fun (m : { ? }) -> fun (x : m.T) -> x)({ type T = Int })",
+            "Int",
+          ),
+          (
+            "(fun (m : { ? }) -> fun (x : m.T) -> x)({ type T = Int })",
+            "Int",
+          ),
+          /* A member written with an earlier one reads as its definition */
+          (
+            "(fun (m : { ? }) -> fun (x : m.U) -> x)({ type T = Int; type U = T -> T })",
+            "Int -> Int",
+          ),
+          (
+            "(fun (m : { ? }) -> fun (x : m.N.S) -> x)({ module N = { type S = Int } })",
+            "Int",
+          ),
+        ],
+        ~f=((program, expected)) =>
+        List.iter(
+          [
+            ("evaluated", parse_and_evaluate(program)),
+            (
+              "stepped",
+              elaborate(parse_exp(program))
+              |> Exp.replace_all_ids
+              |> step_to_end(10),
+            ),
+          ],
+          ~f=((how, result)) => {
+            let how = program ++ ", " ++ how;
+            check(
+              list(id),
+              how ++ ": dangling sites",
+              [],
+              dangling(result),
+            );
+            check(
+              list(string),
+              how ++ ": the types written",
+              [expected, "?"],
+              written_types(result),
+            );
+          },
+        )
+      )
     ),
     /* A type application copies the type for each mention, all ids shared
        (#2493/F36) */

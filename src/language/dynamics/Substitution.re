@@ -314,6 +314,121 @@ and renamed = (env: Environment.t(Exp.t), x: Var.t): option(Var.t) =>
   | None => None
   }
 
+/* The label a type in a label's place names */
+and label_name = (label: Typ.t): option(string) =>
+  switch (label.term) {
+  | Label(l) => Some(l)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => None
+  }
+
+/* The items of the module a path's prefix denotes, when its root names a
+   binder [env] puts a module value in for: `m`, or `m.N` for a sub-module
+   N of it, which evaluation leaves as a value item. A binder in_pat
+   renamed, or one [env] lists as itself, has no value here. */
+and inserted_module =
+    (env: Environment.t(Exp.t), path: Typ.t): option(list(Mod.t)) =>
+  switch (path.term) {
+  | Var(y) =>
+    switch (Environment.lookup(env, TyVar.written(y))) {
+    | Some({ term: Var(_), _ })
+    | None => None
+    | Some(v) => Exp.module_items(v)
+    }
+  | ProdProjection(prefix, label) =>
+    switch (inserted_module(env, prefix), label_name(label)) {
+    | (Some(items), Some(l)) => sub_module(items, l)
+    | (None, _)
+    | (_, None) => None
+    }
+  | Parens(path) => inserted_module(env, path)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdExtension(_)
+  | Sig(_) => None
+  }
+
+/* The items of the newest sub-module of [items] named [label] */
+and sub_module = (items: list(Mod.t), label: string): option(list(Mod.t)) =>
+  List.fold(items, ~init=None, ~f=(found, item: Mod.t) =>
+    switch (item.term) {
+    | ModVal(x, v) when String.equal(x, label) => Exp.module_items(v)
+    | ModVal(_)
+    | ModLet(_)
+    | ModType(_)
+    | ModExp(_)
+    | ModuleMod(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => found
+    }
+  )
+
+/* What the newest type member of [items] named [label] stands for: its
+   definition, with each earlier type member it mentions replaced by that
+   member's own, as sealing replaces the type items it drops, and each path
+   into an earlier sub-module resolved the same way, so it mentions no
+   binder of the module. */
+and member_type = (items: list(Mod.t), label: string): option(Typ.t) => {
+  let (_, _, found) =
+    List.fold(
+      items,
+      ~init=(Environment.empty, [], None),
+      ~f=((values, defs, found), item: Mod.t) =>
+      switch (item.term) {
+      | ModType(tp, ty) =>
+        let def =
+          List.fold(defs, ~init=ty, ~f=(ty, (tp, def)) =>
+            Typ.subst(def, tp, ty)
+          )
+          |> in_typ([], values);
+        let named =
+          Option.equal(
+            String.equal,
+            Option.map(TPat.tyvar_of_utpat(tp), ~f=TyVar.written),
+            Some(label),
+          );
+        (values, [(tp, def), ...defs], named ? Some(def) : found);
+      | ModVal(x, v) => (Environment.extend(values, (x, v)), defs, found)
+      | ModLet(_)
+      | ModExp(_)
+      | ModuleMod(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => (values, defs, found)
+      }
+    );
+  found;
+}
+
 and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
   Typ.map_term(
     ~f_exp=_ => go(avoid, env),
@@ -349,36 +464,51 @@ and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
            is another binding. */
         | ProdProjection(root, label) =>
           let (root_term, rewrap_root) = Typ.unwrap(root);
-          switch (root_term) {
-          | Var(y) =>
-            switch (renamed(env, TyVar.written(y))) {
-            | Some(y') =>
-              let y' =
-                switch (TyVar.site(y)) {
-                | Some(site) => TyVar.at(y', site)
-                | None => TyVar.of_written(y')
-                };
-              cont(ProdProjection(rewrap_root(Var(y')), label) |> rewrap);
-            | None => cont(t)
+          /* A path into a module value [env] puts in for its root (a
+             call's argument, say) is the member's type: the binder it was
+             rooted at is gone. */
+          switch (
+            Option.bind(
+              Option.both(inserted_module(env, root), label_name(label)),
+              ~f=((items, l)) =>
+              member_type(items, l)
+            )
+          ) {
+          | Some(member) => member
+          | None =>
+            switch (root_term) {
+            | Var(y) =>
+              switch (renamed(env, TyVar.written(y))) {
+              | Some(y') =>
+                let y' =
+                  switch (TyVar.site(y)) {
+                  | Some(site) => TyVar.at(y', site)
+                  | None => TyVar.of_written(y')
+                  };
+                cont(
+                  ProdProjection(rewrap_root(Var(y')), label) |> rewrap,
+                );
+              | None => cont(t)
+              }
+            | Unknown(_)
+            | Atom(_)
+            | List(_)
+            | Arrow(_, _)
+            | Sum(_)
+            | Prod(_)
+            | ExplicitNonlabel
+            | Label(_)
+            | TupLabel(_, _)
+            | Parens(_)
+            | Projector(_)
+            | Rec(_, _)
+            | Poly(_, _)
+            | ProdProjection(_, _)
+            | ProdExtension(_, _)
+            | ProofOf(_)
+            | DrvQuoteTy(_)
+            | Sig(_) => cont(t)
             }
-          | Unknown(_)
-          | Atom(_)
-          | List(_)
-          | Arrow(_, _)
-          | Sum(_)
-          | Prod(_)
-          | ExplicitNonlabel
-          | Label(_)
-          | TupLabel(_, _)
-          | Parens(_)
-          | Projector(_)
-          | Rec(_, _)
-          | Poly(_, _)
-          | ProdProjection(_, _)
-          | ProdExtension(_, _)
-          | ProofOf(_)
-          | DrvQuoteTy(_)
-          | Sig(_) => cont(t)
           };
         // The item types only: the generic traversal would also visit the
         // item patterns
