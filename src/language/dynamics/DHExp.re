@@ -351,20 +351,21 @@ let rec poly_equal = (d1, d2): option(bool) => {
 
   // Comparable forms
   | (Atom(t1), Atom(t2)) =>
+    // Same-class literals compare via `Atom.same` (Leibniz float equality).
     // Each wildcard is an atom of any other class: incomparable, not unequal.
     // Matching on the left class keeps the switch exhaustive if one is added.
     switch (t1, t2) {
-    | (Int(n1), Int(n2)) => Some(Bigint.equal(n1, n2))
-    | (Int(_), _) => None
-    | (SInt(n1), SInt(n2)) => Some(n1 == n2)
-    | (SInt(_), _) => None
-    | (Nat(n1), Nat(n2)) => Some(Bigint.equal(n1, n2))
-    | (Nat(_), _) => None
-    | (Bool(b1), Bool(b2)) => Some(Bool.equal(b1, b2))
-    | (Bool(_), _) => None
-    | (String(s1), String(s2)) => Some(String.equal(s1, s2))
-    | (String(_), _) => None
-    | (Float(f1), Float(f2)) => Some(Float.equal(f1, f2))
+    | (Int(_), Int(_))
+    | (SInt(_), SInt(_))
+    | (Nat(_), Nat(_))
+    | (Bool(_), Bool(_))
+    | (String(_), String(_))
+    | (Float(_), Float(_)) => Some(Atom.same(t1, t2))
+    | (Int(_), _)
+    | (SInt(_), _)
+    | (Nat(_), _)
+    | (Bool(_), _)
+    | (String(_), _)
     | (Float(_), _) => None
     }
   | (Atom(_), _) => None
