@@ -13,7 +13,7 @@ let min_prefix_len = 2;
    source. Syntax-derived; needs no statics. */
 let suggest_witnesses = (z: Zipper.t): list(t) =>
   switch (z.caret, z.relatives.siblings |> fst |> List.rev) {
-  | (Outer, [Tile({id, _} as t), ..._]) when Tile.arity(t) == 1 =>
+  | (Outer, [Tile({ id, _ } as t), ..._]) when Tile.arity(t) == 1 =>
     let tok = Tile.token(t, 0);
     let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
     let result = CanonicalCompletion.for_editor(seg);
@@ -21,7 +21,7 @@ let suggest_witnesses = (z: Zipper.t): list(t) =>
     |> List.filter_map(~f=(i: CanonicalCompletion.insertion) =>
          Id.equal(i.adjacent_id, id) && i.side == Util.Direction.Right
            ? switch (i.delimiters) {
-             | [{typed_len: Some(n), text, _}, ..._]
+             | [{ typed_len: Some(n), text, _ }, ..._]
                  when n == Token.length(tok) =>
                Some({
                  content: text,
@@ -37,8 +37,8 @@ let suggest_witnesses = (z: Zipper.t): list(t) =>
 /* Check if the expected type is unknown (no type annotation context) */
 let has_unknown_expectation = (ci: Info.t): bool =>
   switch (ci) {
-  | InfoExp({ana, _})
-  | InfoPat({ana, _}) =>
+  | InfoExp({ ana, _ })
+  | InfoPat({ ana, _ }) =>
     switch (Typ.term_of(ana)) {
     | Unknown(_) => true
     | _ => false
@@ -86,9 +86,9 @@ let suggest_entry_labels = (~typed: option(string), ci: Info.t): list(t) => {
          }
        );
   switch (ci) {
-  | InfoExp({ctx, ana, inferred_label, _}) =>
+  | InfoExp({ ctx, ana, inferred_label, _ }) =>
     entries(labels(ctx, ana, inferred_label), Exp(Common(NewForm(ana))))
-  | InfoPat({ctx, ana, inferred_label, _}) =>
+  | InfoPat({ ctx, ana, inferred_label, _ }) =>
     entries(labels(ctx, ana, inferred_label), Pat(Common(NewForm(ana))))
   | InfoTyp(_)
   | InfoTPat(_)
@@ -110,7 +110,7 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
    * recency bias in ctx. Revisit this later. I'm sorting before
    * combination because we want missing-shard suggestions to show up first */
   switch (ci) {
-  | InfoLabel({dot_labels, _}) when !List.is_empty(dot_labels) =>
+  | InfoLabel({ dot_labels, _ }) when !List.is_empty(dot_labels) =>
     List.map(
       ~f=
         label =>
@@ -121,9 +121,9 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
       dot_labels,
     )
   | InfoLabel(_)
-  | InfoExp({cls: Exp(LabelLit), _})
-  | InfoPat({cls: Pat(LabelLit), _})
-  | InfoTyp({cls: Typ(Label), _}) => []
+  | InfoExp({ cls: Exp(LabelLit), _ })
+  | InfoPat({ cls: Pat(LabelLit), _ })
+  | InfoTyp({ cls: Typ(Label), _ }) => []
   | InfoExp(_)
   | InfoPat(_)
   | InfoTyp(_)
@@ -217,7 +217,7 @@ let quoted_label_completion =
 /* Returns the text content of the suggestion buffer */
 let get_unparsed_buffer = (z: Zipper.t): option(Token.t) =>
   switch (z.selection.mode, z.selection.content) {
-  | (Buffer(Unparsed), [Secondary({content: Comment(completion), _})]) =>
+  | (Buffer(Unparsed), [Secondary({ content: Comment(completion), _ })]) =>
     Some(completion)
   | _ => None
   };
@@ -242,7 +242,7 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
     };
   let suggestions =
     suggestions
-    |> List.filter(~f=({content, _}: TyDiSuggestion.t) =>
+    |> List.filter(~f=({ content, _ }: TyDiSuggestion.t) =>
          String.is_prefix(content, ~prefix=tok_to_left)
        );
   /* expectation-backed suggestions bypass the length gate: a 1-char
@@ -250,7 +250,7 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
   let expectation_backed =
     List.exists(
       ~f=
-        ({strategy, _}: TyDiSuggestion.t) =>
+        ({ strategy, _ }: TyDiSuggestion.t) =>
           strategy == Any(FromMissingShards),
       suggestions,
     );
@@ -265,7 +265,7 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
   let has_exact_match =
     List.exists(
       ~f=
-        ({content, _}: TyDiSuggestion.t) =>
+        ({ content, _ }: TyDiSuggestion.t) =>
           String.equal(content, tok_to_left),
       suggestions,
     );

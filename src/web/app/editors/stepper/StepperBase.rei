@@ -5,7 +5,7 @@ type step_kind_model =
   | MissingStep(MissingStep.Model.t)
   | AxiomStep(AxiomStep.model'(step_model))
   | AlgebriteStep(AlgebriteStep.model'(step_model))
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 and step_model = {
   expr: Util.Calc.saved(Language.Exp.t),
   editor: Util.Calc.saved(CodeSelectable.Model.t),
@@ -23,7 +23,7 @@ type persistent_step_kind =
   | MissingStep(MissingStep.Model.persistent)
   | AxiomStep(AxiomStep.persistent'(persistent_step))
   | AlgebriteStep(AlgebriteStep.persistent'(persistent_step))
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 and persistent_step = {
   step_kind: persistent_step_kind,
   next_step: option(persistent_step),
@@ -35,7 +35,7 @@ type step_kind_action =
   | MissingStep(MissingStep.Update.t)
   | AxiomStep(AxiomStep.action'(step_action))
   | AlgebriteStep(AlgebriteStep.action'(step_action))
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 and step_action =
   | StepKindAction(step_kind_action)
   | EditorAction(CodeSelectable.Update.t)
@@ -53,19 +53,19 @@ type step_kind_focus =
   | MissingStep(MissingStep.Selection.t)
   | AxiomStep(AxiomStep.focus'(step_focus))
   | AlgebriteStep(AlgebriteStep.focus'(step_focus))
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 and step_focus =
   | StepKindFocus(step_kind_focus)
   | Here(CodeSelectable.Selection.t)
   | Next(step_focus);
 module rec StepKind: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = step_kind_model;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = persistent_step_kind;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = step_kind_action;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type focus = step_kind_focus;
   let persist: model => persistent;
   let unpersist: persistent => model;
@@ -120,13 +120,13 @@ module rec StepKind: {
 }
 
 and Stepper: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = step_model;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = persistent_step;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = step_action;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type focus = step_focus;
   let init: model;
   let persist: model => persistent;

@@ -12,17 +12,17 @@ let range:
   (~attrs: list(Attr.t)=?, ~min: string=?, ~max: string=?, string) => Node.t;
 module TextArea: {
   type t = Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.textAreaElement);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type pos = {
     row: int,
     col: int,
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type rel =
     | First
     | Middle
     | Last;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type rel_pos = {
     rows: rel,
     cols: rel,

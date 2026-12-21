@@ -230,7 +230,10 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (
         Ap(
           Forward,
-          {term: Constructor(c, Some(Some({term: Arrow(_, sumt), _}))), _} as con,
+          {
+            term: Constructor(c, Some(Some({ term: Arrow(_, sumt), _ }))),
+            _,
+          } as con,
           payload,
         ),
         Sum(m),

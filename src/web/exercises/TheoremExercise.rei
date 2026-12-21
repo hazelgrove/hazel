@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type spec = {
   id: Haz3lcore.Id.t,
   title: string,
@@ -9,7 +9,7 @@ type spec = {
   lemmas: Haz3lcore.Zipper.t,
   theorem: Haz3lcore.Zipper.t,
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent_spec = {
   id: Haz3lcore.Id.t,
   title: string,

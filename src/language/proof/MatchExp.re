@@ -2,7 +2,7 @@ open Util;
 open OptUtil.Syntax;
 open Poly;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type match_ctx = list((string, (Typ.t, option(Exp.t))));
 
 let match_ctx_has = (ctx: match_ctx, name: string): bool =>
@@ -81,7 +81,7 @@ let rec match_exp =
     /* The term fits the variable's type if both its type and what it is
        expected to be are consistent with it. */
     switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
-    | Some({elab_syn_ty, ana, _})
+    | Some({ elab_syn_ty, ana, _ })
         when
           !Typ.is_consistent(Ctx.empty, elab_syn_ty, typ)
           || !Typ.is_consistent(Ctx.empty, ana, typ) =>
@@ -265,7 +265,7 @@ let rec match_exp =
   | (LabelLit(_), _) => None
   /* Only a written name projects: `e._` projects nothing, so it matches
      nothing */
-  | (Dot(e1, {term: Label(n1), _}), Dot(e2, {term: Label(n2), _}))
+  | (Dot(e1, { term: Label(n1), _ }), Dot(e2, { term: Label(n2), _ }))
       when String.equal(n1, n2) =>
     match_exp(alphas, ctx, e1, e2)
   | (Dot(_, _), _) => None

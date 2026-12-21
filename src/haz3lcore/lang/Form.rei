@@ -1,15 +1,15 @@
 module P = Precedence;
 include (module type of Language.FormId);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type expansion =
   | Non
   | L
   | LT;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type expansions = list((Token.t, (Label.t, Util.Direction.t)));
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type sorted_expansions = list((Token.t, Sort.t, Label.t, Util.Direction.t));
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type def = {
   label: Label.t,
   mold: Mold.t,

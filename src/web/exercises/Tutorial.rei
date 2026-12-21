@@ -1,32 +1,32 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type wrong_impl('code) = {
   impl: 'code,
   hint: string,
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type hidden_tests('code) = {
   tests: 'code,
   hints: list(string),
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type hint = string;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type syntax_test = (hint, SyntaxTest.predicate);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type syntax_tests = list(syntax_test);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type your_tests('code) = {
   tests: 'code,
   required: int,
   provided: int,
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type point_distribution = {
   test_validation: int,
   mutation_testing: int,
   impl_grading: int,
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type p('code) = {
   id: Haz3lcore.Id.t,
   title: string,
@@ -44,20 +44,20 @@ type p('code) = {
 let id_of: p('a) => Haz3lcore.Id.t;
 let path_of: p('a) => SlidePath.t;
 let is_probes_lesson: p('a) => bool;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type pos =
   | YourImpl
   | HiddenTests;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type spec = p(Haz3lcore.Zipper.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type transitionary_spec = p(string);
 let map: (p('a), 'a => 'b, 'a => 'b) => p('b);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type eds = p(Haz3lcore.Editor.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type state = {eds};
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent_state = list((pos, Haz3lcore.PersistentZipper.t));
 let main_editor_of_state: (~selection: pos, p('a)) => 'a;
 let put_main_editor: (~selection: pos, p('a), 'a) => p('a);
@@ -73,7 +73,7 @@ module TermItem: {
 module StaticsItem: {
   type t = Haz3lcore.CachedStatics.t;
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type stitched('a) = {
   user_impl: 'a,
   hidden_tests: 'a,
@@ -88,7 +88,7 @@ let key_for_statics: pos => string;
 let pos_of_key: string => pos;
 let export_module: ('a, state) => string;
 let export_transitionary_module: ('a, state) => string;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent_tutorial_mode = list((pos, Haz3lcore.PersistentZipper.t));
 let unpersist:
   (

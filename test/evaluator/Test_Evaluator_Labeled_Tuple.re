@@ -112,7 +112,7 @@ let tests = (
         ).
           term
       ) {
-      | Ap(_, {term: DeferredAp(_), _}, _) => ()
+      | Ap(_, { term: DeferredAp(_), _ }, _) => ()
       | _ => fail("the deferred application was applied")
       }
     ),

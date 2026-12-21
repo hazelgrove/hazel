@@ -1462,7 +1462,7 @@ module PositionalArguments = {
               info_where(
                 map,
                 fun
-                | Tuple([Labeled(_, {term: ExplicitNonlabel, _}, _), _]) =>
+                | Tuple([Labeled(_, { term: ExplicitNonlabel, _ }, _), _]) =>
                   true
                 | _ => false,
               );

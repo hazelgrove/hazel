@@ -7,7 +7,7 @@ open Test_Evaluator_Prelude;
 let stays_unapplied = (builtin, src) =>
   test_case(src, `Quick, () =>
     switch (parse_and_evaluate(src).term) {
-    | Ap(_, {term: BuiltinFun(name), _}, _)
+    | Ap(_, { term: BuiltinFun(name), _ }, _)
         when String.equal(name, builtin) =>
       ()
     | _ => fail("the builtin was applied")

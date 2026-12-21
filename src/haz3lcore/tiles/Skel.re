@@ -1,7 +1,7 @@
 open Util;
 open Poly;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t =
   | Op(root)
   | Pre(root, t)
@@ -19,7 +19,7 @@ let root =
 exception Input_contains_secondary;
 exception Nonconvex_segment;
 
-[@deriving show({with_path: false})]
+[@deriving show({ with_path: false })]
 type ip = (int, Piece.t);
 
 // Determines if two adjacent pieces (p1 left of p2) can be chained
@@ -27,7 +27,7 @@ type ip = (int, Piece.t);
 // should form a single chain node.
 let is_chainable = (p1: Piece.t, p2: Piece.t): bool =>
   switch (p1, p2) {
-  | (Grout({shape: Concave, _}), Grout({shape: Concave, _})) => true
+  | (Grout({ shape: Concave, _ }), Grout({ shape: Concave, _ })) => true
   | (Tile(t1), Tile(t2)) =>
     let both_infix = () =>
       Mold.is_infix_op(Tile.mold(t1)) && Mold.is_infix_op(Tile.mold(t2));
@@ -51,9 +51,9 @@ let is_chainable = (p1: Piece.t, p2: Piece.t): bool =>
   };
 
 module Stacks = {
-  [@deriving show({with_path: false})]
+  [@deriving show({ with_path: false })]
   type skel = t;
-  [@deriving show({with_path: false})]
+  [@deriving show({ with_path: false })]
   type t = {
     output: list(skel),
     shunted: list(ip),
@@ -82,7 +82,7 @@ module Stacks = {
 
   let shapes = (~sort: Sort.t, p: Piece.t): (Nib.Shape.t, Nib.Shape.t) =>
     switch (p) {
-    | Grout({shape: Concave, _}) =>
+    | Grout({ shape: Concave, _ }) =>
       /* In Mod/Sig sort context, grout acts like a module/sig semicolon
          (very loose) so that incomplete syntax between module items
          doesn't absorb surrounding items into one broken body. */

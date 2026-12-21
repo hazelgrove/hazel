@@ -1,7 +1,7 @@
 open Util;
 open OptUtil.Syntax;
 
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Atom(Atom.cls)
   | DrvQuoteTy
@@ -34,23 +34,24 @@ let rep_id: t => Id.t = IdTagged.rep_id;
 
 let fresh: term => t = IdTagged.fresh;
 let fresh_atom: Atom.cls => t = cls => fresh(Atom(cls));
-let temp: term => t =
-  term => {
-    term,
-    annotation: IdTagged.IdTag.temp(),
-  };
+let temp: term => t = term => {
+  term,
+  annotation: IdTagged.IdTag.temp(),
+};
 
 let all_ids_temp = {
-  let f:
-    'a.
-    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
-   =
-    (continue, exp) =>
-      {
-        term: exp.term,
-        annotation: IdTagged.IdTag.temp(),
-      }
-      |> continue;
+  let f
+      :
+          'a.
+          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+          IdTagged.t('a)
+         =
+      (continue, exp) =>
+    {
+      term: exp.term,
+      annotation: IdTagged.IdTag.temp(),
+    }
+    |> continue;
   ty =>
     map_term(
       ~f_exp=f,
@@ -65,11 +66,14 @@ let all_ids_temp = {
 };
 
 let replace_temp = {
-  let f:
-    'a.
-    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
-   =
-    (continue, exp) => IdTagged.replace_temp(exp) |> continue;
+  let f
+      :
+          'a.
+          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+          IdTagged.t('a)
+         =
+      (continue, exp) =>
+    IdTagged.replace_temp(exp) |> continue;
   ty =>
     map_term(
       ~f_exp=f,
@@ -98,19 +102,21 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
     seen := Id.Set.add(seen^, distinct);
     distinct;
   };
-  let made_distinct: 'a. IdTagged.t('a) => IdTagged.t('a) =
-    node => {
-      ...node,
-      annotation: {
-        ...node.annotation,
-        ids: List.map(~f=distinct, node.annotation.ids),
-      },
-    };
-  let f:
-    'a.
-    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
-   =
-    (cont, node) => cont(made_distinct(node));
+  let made_distinct: 'a. IdTagged.t('a) => IdTagged.t('a) = node => {
+    ...node,
+    annotation: {
+      ...node.annotation,
+      ids: List.map(~f=distinct, node.annotation.ids),
+    },
+  };
+  let f
+      :
+          'a.
+          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+          IdTagged.t('a)
+         =
+      (cont, node) =>
+    cont(made_distinct(node));
   /* The products being walked, innermost first: each one's ids as given and
      as made distinct. A singleton product's `=` holds its product's ids, as
      the only tile that draws it, and goes on holding them. */
@@ -288,13 +294,13 @@ let is_sig = (typ: t): bool =>
 let is_void = (typ: t) =>
   switch (typ.term) {
   | Sum(ctrs) => ConstructorMap.is_empty(ctrs)
-  | Rec(_, {term: Sum(ctrs), _}) => ConstructorMap.is_empty(ctrs)
+  | Rec(_, { term: Sum(ctrs), _ }) => ConstructorMap.is_empty(ctrs)
   | _ => false
   };
 
 /* Functions below this point assume that types have been through the to_typ function above */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type source = {
   id: Id.t,
   ty: t,
@@ -385,10 +391,10 @@ let rec entry_unknown = (ty: t): option(TermBase.type_provenance) =>
 let match_tup_optional_label =
     (entry: TupleEntry.t(t)): option((option(LabeledTuple.label), t)) =>
   switch (entry) {
-  | Labeled(_, {term: Label(name), _}, t) => Some((Some(name), t))
-  | Labeled(_, {term: EmptyHole | Invalid(_) | MultiHole(_), _}, t) =>
+  | Labeled(_, { term: Label(name), _ }, t) => Some((Some(name), t))
+  | Labeled(_, { term: EmptyHole | Invalid(_) | MultiHole(_), _ }, t) =>
     Some((None, t))
-  | Labeled(_, {term: ExplicitNonlabel, _}, _) => None
+  | Labeled(_, { term: ExplicitNonlabel, _ }, _) => None
   | Unlabeled(t) => Option.map(entry_unknown(t), ~f=_ => (None, t))
   };
 /* A product entry's label and type, if it is labeled */
@@ -788,7 +794,7 @@ let lookup_written = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) => {
     ctx.entries,
     ~f=
       fun
-      | Ctx.TVarEntry({name, _}) when refers_to(name) => Some(name)
+      | Ctx.TVarEntry({ name, _ }) when refers_to(name) => Some(name)
       | TVarEntry(_)
       | VarEntry(_)
       | ConstructorEntry(_)
@@ -975,7 +981,7 @@ let show_vars_in =
   let site_tag = {
     let tagged =
       List.concat_map(tys, ~f=occurrences(ctx))
-      |> List.filter_map(~f=({var, bound_at, shadowed, _}) =>
+      |> List.filter_map(~f=({ var, bound_at, shadowed, _ }) =>
            switch (bound_at) {
            | Some(id) when shadowed && !Id.equal(id, Id.invalid) =>
              Some((TyVar.written(var), id))
@@ -1003,8 +1009,8 @@ let show_vars_in =
   let show =
       (~site: Id.t => option(Id.t), occurrences: list(var_occurrence))
       : list((Id.t, shown_var)) => {
-    let site_of = ({bound_at, _}) => Option.bind(bound_at, ~f=site);
-    let binding = ({var, bound_at, _}) => (var, bound_at);
+    let site_of = ({ bound_at, _ }) => Option.bind(bound_at, ~f=site);
+    let binding = ({ var, bound_at, _ }) => (var, bound_at);
     let same_binding = ((x, id), (x', id')) =>
       TyVar.equal(x, x') && Option.equal(Id.equal, id, id');
     /* The tag of each shadowed binding with no site. */
@@ -1055,17 +1061,19 @@ let show_vars_in =
   };
   ty => {
     let minted = ref(Id.Set.empty);
-    let f:
-      'a.
-      (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
-     =
-      (continue, node) => {
-        let replaced = IdTagged.replace_temp(node);
-        if (List.equal(Id.equal, IdTagged.ids(node), [Id.invalid])) {
-          minted := Id.Set.add(minted^, IdTagged.rep_id(replaced));
-        };
-        continue(replaced);
+    let f
+        :
+            'a.
+            (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+            IdTagged.t('a)
+           =
+        (continue, node) => {
+      let replaced = IdTagged.replace_temp(node);
+      if (List.equal(Id.equal, IdTagged.ids(node), [Id.invalid])) {
+        minted := Id.Set.add(minted^, IdTagged.rep_id(replaced));
       };
+      continue(replaced);
+    };
     let (ty, repeats) =
       map_term(
         ~f_exp=f,
@@ -1674,11 +1682,11 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
       List.map(
         ~f=
           fun
-          | Grammar.Labeled(_, {term: ExplicitNonlabel, _}, t) =>
+          | Grammar.Labeled(_, { term: ExplicitNonlabel, _ }, t) =>
             Grammar.Unlabeled(normalize(ctx, t))
           | Labeled(
               _,
-              {term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _},
+              { term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _ },
               _,
             ) as entry
           | Unlabeled(_) as entry => TupleEntry.map(normalize(ctx), entry),
@@ -1871,8 +1879,14 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
              /* labels compare as fast_equal compares them */
              =>
                switch (x, y) {
-               | (Labeled(_, {term: ExplicitNonlabel, _}, x), Unlabeled(y))
-               | (Unlabeled(x), Labeled(_, {term: ExplicitNonlabel, _}, y))
+               | (
+                   Labeled(_, { term: ExplicitNonlabel, _ }, x),
+                   Unlabeled(y),
+                 )
+               | (
+                   Unlabeled(x),
+                   Labeled(_, { term: ExplicitNonlabel, _ }, y),
+                 )
                | (Unlabeled(x), Unlabeled(y)) => go(ctx, x, y)
                | (Labeled(_, l1, x), Labeled(_, l2, y)) =>
                  Equality.semantic.any(Label(l1), Label(l2))
@@ -1920,7 +1934,7 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
   go(~depth=0, ctx, a, b);
 };
 
-[@deriving show({with_path: false})]
+[@deriving show({ with_path: false })]
 type alias_def =
   | Plain
   | Recursive(t);
@@ -1988,22 +2002,22 @@ let rec meet =
       Grammar.Unlabeled(t);
     /* an explicit _ lines up with an unlabeled entry, and is kept: unlike
        an unknown entry, it takes no label */
-    | (Labeled(eq, {term: ExplicitNonlabel, _} as l, t1), Unlabeled(t2))
-    | (Unlabeled(t2), Labeled(eq, {term: ExplicitNonlabel, _} as l, t1)) =>
+    | (Labeled(eq, { term: ExplicitNonlabel, _ } as l, t1), Unlabeled(t2))
+    | (Unlabeled(t2), Labeled(eq, { term: ExplicitNonlabel, _ } as l, t1)) =>
       let+ t = meet'(t1, t2);
       Grammar.Labeled(eq, l, t);
     | (
         Unlabeled(t),
         Labeled(
           _,
-          {term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _},
+          { term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _ },
           _,
         ) as e,
       )
     | (
         Labeled(
           _,
-          {term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _},
+          { term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _ },
           _,
         ) as e,
         Unlabeled(t),
@@ -2131,12 +2145,16 @@ let rec match_synswitch = (t1: t, t2: t) => {
     let match_entry = (e1: TupleEntry.t(t), e2: TupleEntry.t(t)) =>
       switch (e1, e2) {
       | (
-          Labeled(eq, {term: EmptyHole | Invalid(_) | MultiHole(_), _}, ty1),
+          Labeled(
+            eq,
+            { term: EmptyHole | Invalid(_) | MultiHole(_), _ },
+            ty1,
+          ),
           Labeled(_, l2, ty2),
         ) =>
         Grammar.Labeled(eq, l2, match_synswitch(ty1, ty2))
       | (
-          Labeled(eq, {term: Label(_) | ExplicitNonlabel, _} as l1, ty1),
+          Labeled(eq, { term: Label(_) | ExplicitNonlabel, _ } as l1, ty1),
           Labeled(_, _, ty2),
         ) =>
         Labeled(eq, l1, match_synswitch(ty1, ty2))
@@ -2144,17 +2162,17 @@ let rec match_synswitch = (t1: t, t2: t) => {
         Unlabeled(match_synswitch(ty1, ty2))
       /* an explicit _ lines up with an unlabeled entry */
       | (
-          Labeled(eq, {term: ExplicitNonlabel, _} as l1, ty1),
+          Labeled(eq, { term: ExplicitNonlabel, _ } as l1, ty1),
           Unlabeled(ty2),
         ) =>
         Labeled(eq, l1, match_synswitch(ty1, ty2))
-      | (Unlabeled(ty1), Labeled(_, {term: ExplicitNonlabel, _}, ty2)) =>
+      | (Unlabeled(ty1), Labeled(_, { term: ExplicitNonlabel, _ }, ty2)) =>
         Unlabeled(match_synswitch(ty1, ty2))
       | (
           Unlabeled(ty1),
           Labeled(
             eq,
-            {term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _} as l2,
+            { term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _ } as l2,
             ty2,
           ),
         ) =>
@@ -2166,7 +2184,7 @@ let rec match_synswitch = (t1: t, t2: t) => {
       | (
           Labeled(
             _,
-            {term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _},
+            { term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _ },
             _,
           ),
           Unlabeled(_),

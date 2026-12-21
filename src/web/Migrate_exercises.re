@@ -275,7 +275,7 @@ let fields_of_item = (item: item): list(field) =>
 let seg_of_zipper = (z: Zipper.t): Base.segment =>
   Zipper.unselect_and_zip(~erase_buffer=true, z);
 
-let check_field = ({label, root, zipper}: field): option(string) => {
+let check_field = ({ label, root, zipper }: field): option(string) => {
   let persisted = persist_zipper(zipper);
   let code = persisted.backup_text;
   switch (PersistentZipper.parse_text(~source=label, ~root, code)) {

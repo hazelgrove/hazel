@@ -18,7 +18,7 @@ let tests = (
             |> List.filter_map(
                  ~f=
                    fun
-                   | Info.InfoLabel({user_term, marks, _})
+                   | Info.InfoLabel({ user_term, marks, _ })
                        when !List.is_empty(marks) =>
                      Some((
                        Option.value_exn(Label.name(user_term)),

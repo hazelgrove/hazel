@@ -78,8 +78,8 @@ let analyze_table_argument = (module S: ExpressionStatics, ~ctx, m, table) => {
     ~extract_entries=
       typ =>
         switch (typ.term) {
-        | List({term: Prod(entries), _}) => Success(entries)
-        | List({term: Unknown(_), _}) => Unknown
+        | List({ term: Prod(entries), _ }) => Success(entries)
+        | List({ term: Unknown(_), _ }) => Unknown
         | Unknown(_) => Unknown
         | _ => Failure
         },
@@ -230,11 +230,11 @@ let mark_argument_labels =
     (entries: list(TupleEntry.t(Exp.t)), m: Map.t): Map.t =>
   List.fold(entries, ~init=m, ~f=(m, entry) =>
     switch (entry) {
-    | Labeled(_, {term: Label(name), _} as l, _) =>
+    | Labeled(_, { term: Label(name), _ } as l, _) =>
       mark_label_unless_marked(m, l, InvalidLabel(name, []))
     | Labeled(
         _,
-        {term: ExplicitNonlabel | EmptyHole | Invalid(_) | MultiHole(_), _},
+        { term: ExplicitNonlabel | EmptyHole | Invalid(_) | MultiHole(_), _ },
         _,
       )
     | Unlabeled(_) => m

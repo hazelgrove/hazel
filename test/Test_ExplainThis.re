@@ -880,7 +880,7 @@ let labeled_entry_group =
   let tuple =
     Id.Map.fold(info_map, ~init=None, ~f=(~key as _, ~data as info, acc) =>
       switch (acc, info) {
-      | (None, Info.InfoExp({user_term: {term, _}, _})) =>
+      | (None, Info.InfoExp({ user_term: { term, _ }, _ })) =>
         entries_of(term) |> Option.map(~f=entries => (info, entries))
       | _ => acc
       }
@@ -937,7 +937,7 @@ let labeled_pat_and_typ_docs = () => {
     ("LabeledPat", "Tuple2Pat"),
     eq_docs(~src="fun (a=x, b=y) -> x", ~entries_of=info =>
       switch (info) {
-      | InfoPat({user_term: {term: Tuple(entries), _}, _}) =>
+      | InfoPat({ user_term: { term: Tuple(entries), _ }, _ }) =>
         Some((TupleEntry.eq_ids(entries), info))
       | _ => None
       }
@@ -948,7 +948,7 @@ let labeled_pat_and_typ_docs = () => {
     ("LabeledTyp", "Tuple2Typ"),
     eq_docs(~src="let x : (a=Int, b=Int) = ? in x", ~entries_of=info =>
       switch (info) {
-      | InfoTyp({user_term: {term: Prod(entries), _}, _}) =>
+      | InfoTyp({ user_term: { term: Prod(entries), _ }, _ }) =>
         Some((TupleEntry.eq_ids(entries), info))
       | _ => None
       }

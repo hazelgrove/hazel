@@ -216,7 +216,10 @@ module ProbesInLabels = {
             ~init=[],
             ~f=(~key as id, ~data as info: Info.t, acc) =>
             switch (info) {
-            | InfoExp({user_term: {term: Var("x"), _}, _}) => [id, ...acc]
+            | InfoExp({ user_term: { term: Var("x"), _ }, _ }) => [
+                id,
+                ...acc,
+              ]
             | InfoDrv(_)
             | InfoExp(_)
             | InfoPat(_)
@@ -355,7 +358,7 @@ module InferredLabels = {
           ~init=None,
           ~f=(~key as _, ~data as info: Info.t, found) =>
           switch (info) {
-          | InfoPat({user_term: {term: Var("x"), _}, inferred_label, _}) =>
+          | InfoPat({ user_term: { term: Var("x"), _ }, inferred_label, _ }) =>
             Some(inferred_label)
           | InfoPat(_)
           | InfoExp(_)
@@ -696,7 +699,7 @@ let tests = (
               "let f = fun (a=x, b=y) -> x in f(a=_, b=2)",
             ),
           );
-        let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+        let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
         let (infos, _) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
         let tiles = Test_Editing.find_tiles_by_label(["="], Zipper.zip(z));
@@ -1121,7 +1124,7 @@ let tests = (
         let binop_marks =
           Id.Map.fold(info_map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
             switch (info) {
-            | Info.InfoExp({user_term: {term: BinOp(_), _}, marks, _}) =>
+            | Info.InfoExp({ user_term: { term: BinOp(_), _ }, marks, _ }) =>
               marks @ acc
             | _ => acc
             }

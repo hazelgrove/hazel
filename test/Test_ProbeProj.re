@@ -11,7 +11,10 @@ let arg_names = (code: string): list(option(string)) => {
       ~init=[],
       ~f=(~key as id, ~data as info: Info.t, calls) =>
       switch (info) {
-      | InfoExp({user_term: {term: Ap(_, {term: Var("f"), _}, _), _}, _})
+      | InfoExp({
+          user_term: { term: Ap(_, { term: Var("f"), _ }, _), _ },
+          _,
+        })
           when Id.equal(id, Info.id_of(info)) => [
           info,
           ...calls,

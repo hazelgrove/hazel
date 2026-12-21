@@ -1,7 +1,7 @@
 /* A tuple entry's label, or the field named on the right of a dot:
    the term of the Label sort. */
 
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Invalid
   | EmptyHole
@@ -14,11 +14,10 @@ include TermBase.Label;
 let rep_id: t => Id.t = IdTagged.rep_id;
 let ids: t => list(Id.t) = IdTagged.ids;
 
-let temp: term => t =
-  term => {
-    term,
-    annotation: IdTagged.IdTag.temp(),
-  };
+let temp: term => t = term => {
+  term,
+  annotation: IdTagged.IdTag.temp(),
+};
 
 /* The label's name, if it is a well-formed one */
 let name = (l: t): option(string) =>
@@ -33,7 +32,7 @@ let name = (l: t): option(string) =>
 /* What a label tells us when lining it up with another label: a written
    name, no label (an explicit `_`), or a label not known yet (a hole or a
    malformed label), which could still become any name */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type status =
   | Named(LabeledTuple.label)
   | NoLabel

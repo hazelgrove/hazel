@@ -8,7 +8,7 @@ open Util;
   e.g. tail recursive function or variable usage.
  */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type syntax_result = {
   results: list(bool),
   percentage: float,
@@ -155,7 +155,9 @@ let rec var_mention_upat = (name: string, upat: Pat.t): bool => {
     var_mention_upat(name, up1) || var_mention_upat(name, up2)
   | ListLit(l) => List.exists(l, ~f=var_mention_upat(name))
   | Tuple(l) =>
-    List.exists(l, ~f=entry => var_mention_upat(name, TupleEntry.value(entry)))
+    List.exists(l, ~f=entry =>
+      var_mention_upat(name, TupleEntry.value(entry))
+    )
   | Parens(up)
   | Projector(_, up) => var_mention_upat(name, up)
   | Ap(up1, up2) =>
@@ -212,7 +214,9 @@ let rec var_mention = (name: string, uexp: Exp.t): bool => {
     var_mention_upat(name, args) ? false : var_mention(name, body)
   | ListLit(l) => List.exists(l, ~f=var_mention(name))
   | Tuple(entries) =>
-    List.exists(entries, ~f=entry => var_mention(name, TupleEntry.value(entry)))
+    List.exists(entries, ~f=entry =>
+      var_mention(name, TupleEntry.value(entry))
+    )
   | Let(p, def, body) =>
     (var_mention_upat(name, p) ? false : var_mention(name, body))
     || var_mention(name, def)
@@ -306,7 +310,9 @@ let rec var_applied = (name: string, uexp: Exp.t): bool => {
     var_mention_upat(name, args) ? false : var_applied(name, body)
   | ListLit(l) => List.exists(l, ~f=var_applied(name))
   | Tuple(entries) =>
-    List.exists(entries, ~f=entry => var_applied(name, TupleEntry.value(entry)))
+    List.exists(entries, ~f=entry =>
+      var_applied(name, TupleEntry.value(entry))
+    )
   | Let(p, def, body) =>
     (var_mention_upat(name, p) ? false : var_applied(name, body))
     || var_applied(name, def)
@@ -506,7 +512,7 @@ let check = (uexp: Exp.t, predicates: list(Exp.t => bool)): syntax_result => {
   };
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type predicate =
   | VarApplied(string)
   | IsRecursive(string)

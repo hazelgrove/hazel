@@ -48,7 +48,9 @@ let builtins: list(BuiltinsUtil.fn) = [
           |> Option.all
           |> Option.map(~f=List.rev)  // We have to reverse because ListUtil.group_by
           |> Option.map(~f=ListUtil.group_by(fst))
-          |> Option.map(~f=List.map(~f=Tuple2.map_snd(~f=List.map(~f=snd))));
+          |> Option.map(
+               ~f=List.map(~f=Tuple2.map_snd(~f=List.map(~f=snd))),
+             );
         Option.map(
           unboxed,
           ~f=
@@ -110,7 +112,7 @@ let builtins: list(BuiltinsUtil.fn) = [
     ret: Unknown(Internal),
     imp: (e: DHExp.t) => {
       open OptUtil.Syntax;
-      let-unbox elems: list(Exp.t) = (ListLit, e);
+      let-unbox (elems: list(Exp.t)) = (ListLit, e);
       let* tuple_entries =
         OptUtil.traverse(
           elem => {
@@ -128,12 +130,12 @@ let builtins: list(BuiltinsUtil.fn) = [
               );
             switch (tuple_parts) {
             | [
-                (Named("label"), {term: Atom(String(s)), _}),
+                (Named("label"), { term: Atom(String(s)), _ }),
                 (Named("value"), v),
               ] =>
               Some(entry(Label(s), v))
             | [
-                (Named("label"), {term: EmptyHole, _}),
+                (Named("label"), { term: EmptyHole, _ }),
                 (Named("value"), v),
               ] =>
               Some(entry(EmptyHole, v))

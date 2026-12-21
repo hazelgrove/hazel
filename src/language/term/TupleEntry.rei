@@ -1,5 +1,5 @@
 /* Tuple operations preserve written labels, including holes and malformed labels. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t('e) = Grammar.tuple_entry(IdTagged.IdTag.t, 'e);
 
 type label_status =

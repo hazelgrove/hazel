@@ -223,9 +223,9 @@ let structural_tests = [
       | Tuple(elements) =>
         check(Alcotest.int, "element count at 12", 2, List.length(elements));
         switch (List.hd_exn(elements)) {
-        | Labeled(_, {term: Label(name), _}, _) =>
+        | Labeled(_, { term: Label(name), _ }, _) =>
           check(Alcotest.string, "first label name", "alpha", name)
-        | Labeled(_, {term: Invalid(name), _}, _) =>
+        | Labeled(_, { term: Invalid(name), _ }, _) =>
           check(
             Alcotest.bool,
             "label has content",
@@ -612,7 +612,7 @@ let module_abbreviation_tests = [
         Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]);
       let abbreviated: Exp.t = run_abbreviation(~available=20, original);
       switch (abbreviated.term) {
-      | Module([{term: ModLet(_, _), _}]) =>
+      | Module([{ term: ModLet(_, _), _ }]) =>
         /* Module structure preserved with single let */
         ()
       | _ => check(Alcotest.bool, "expected Module with ModLet", true, false)
@@ -705,7 +705,7 @@ let module_abbreviation_tests = [
         );
       let abbreviated: Exp.t = run_abbreviation(~available=40, original);
       switch (abbreviated.term) {
-      | ModuleExp({term: Asc(_, _), _}, _, _) =>
+      | ModuleExp({ term: Asc(_, _), _ }, _, _) =>
         /* ModuleExp with Asc MPat preserved */
         ()
       | ModuleExp(_, _, _) =>

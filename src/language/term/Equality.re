@@ -178,7 +178,7 @@ let equality =
             let* env1 = env1;
             let v = Environment.lookup(env1, x);
             switch (v) {
-            | Some({term: Var(v), _}) when String.equal(v, x) => None
+            | Some({ term: Var(v), _ }) when String.equal(v, x) => None
             | _ => v
             };
           };
@@ -186,7 +186,7 @@ let equality =
             let* env2 = env2;
             let v = Environment.lookup(env2, y);
             switch (v) {
-            | Some({term: Var(v), _}) when String.equal(v, y) => None
+            | Some({ term: Var(v), _ }) when String.equal(v, y) => None
             | _ => v
             };
           };
@@ -779,42 +779,43 @@ let equality =
     };
   }
   /* With ignore_explicit_unlabelling, `_ = e` equals plain `e` */
-  and tuple_entry:
-    'e.
-    (
-      Alphas.t(string),
-      Alphas.t(TyVar.t),
-      ('e, 'e) => bool,
-      Grammar.tuple_entry(IdTagged.IdTag.t, 'e),
-      Grammar.tuple_entry(IdTagged.IdTag.t, 'e)
-    ) =>
-    bool
-   =
-    (alphas_exp, alphas_typ, value, entry1, entry2) => {
-      let normalize =
-        fun
-        | Grammar.Labeled(_, {term: ExplicitNonlabel, _}, v)
-            when ignore_explicit_unlabelling =>
-          Grammar.Unlabeled(v)
-        | Labeled(
+  and tuple_entry
+      :
+          'e.
+          (
+            Alphas.t(string),
+            Alphas.t(TyVar.t),
+            ('e, 'e) => bool,
+            Grammar.tuple_entry(IdTagged.IdTag.t, 'e),
+            Grammar.tuple_entry(IdTagged.IdTag.t, 'e)
+          ) =>
+          bool
+         =
+      (alphas_exp, alphas_typ, value, entry1, entry2) => {
+    let normalize =
+      fun
+      | Grammar.Labeled(_, { term: ExplicitNonlabel, _ }, v)
+          when ignore_explicit_unlabelling =>
+        Grammar.Unlabeled(v)
+      | Labeled(
+          _,
+          {
+            term:
+              ExplicitNonlabel | Label(_) | Invalid(_) | EmptyHole |
+              MultiHole(_),
             _,
-            {
-              term:
-                ExplicitNonlabel | Label(_) | Invalid(_) | EmptyHole |
-                MultiHole(_),
-              _,
-            },
-            _,
-          ) as entry
-        | Unlabeled(_) as entry => entry;
-      switch (normalize(entry1), normalize(entry2)) {
-      | (Labeled(_, l1, v1), Labeled(_, l2, v2)) =>
-        label(alphas_exp, alphas_typ, l1, l2) && value(v1, v2)
-      | (Labeled(_), _) => false
-      | (Unlabeled(v1), Unlabeled(v2)) => value(v1, v2)
-      | (Unlabeled(_), _) => false
-      };
-    }
+          },
+          _,
+        ) as entry
+      | Unlabeled(_) as entry => entry;
+    switch (normalize(entry1), normalize(entry2)) {
+    | (Labeled(_, l1, v1), Labeled(_, l2, v2)) =>
+      label(alphas_exp, alphas_typ, l1, l2) && value(v1, v2)
+    | (Labeled(_), _) => false
+    | (Unlabeled(v1), Unlabeled(v2)) => value(v1, v2)
+    | (Unlabeled(_), _) => false
+    };
+  }
   and label =
       (
         alphas_exp: Alphas.t(string),
@@ -919,7 +920,7 @@ let equality =
       : bool => {
     let exp' = exp(alphas_exp, alphas_typ);
     switch (f1, f2) {
-    | (Filter({pat: pat1, act: act1}), Filter({pat: pat2, act: act2})) =>
+    | (Filter({ pat: pat1, act: act1 }), Filter({ pat: pat2, act: act2 })) =>
       exp'(pat1, pat2) && act1 == act2
     | (Filter(_), _) => false
     | (Residue(_), Residue(_)) => f1 == f2
@@ -1084,13 +1085,13 @@ let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
    structural equality. */
 let with_annotations = (eq: equality): equality => {
   let lift: 'a. ('a => Any.t, ('a, 'a) => bool, 'a, 'a) => bool =
-    (wrap, cmp, a, b) =>
-      IdTagged.with_annotation_trace(
-        ~trace=x => annotation_trace(wrap(x)),
-        ~eq=cmp,
-        a,
-        b,
-      );
+      (wrap, cmp, a, b) =>
+    IdTagged.with_annotation_trace(
+      ~trace=x => annotation_trace(wrap(x)),
+      ~eq=cmp,
+      a,
+      b,
+    );
   {
     exp: lift(e => Exp(e), eq.exp),
     pat: lift(p => Pat(p), eq.pat),

@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Invalid
   | EmptyHole
@@ -71,11 +71,10 @@ let annotation_trace = (e: t): list(annotation_entry) =>
 let fast_equal_with_annotations =
   Equality.with_annotations(fast_equal_eq).exp;
 
-let temp: term => t =
-  term => {
-    term,
-    annotation: IdTagged.IdTag.temp(),
-  };
+let temp: term => t = term => {
+  term,
+  annotation: IdTagged.IdTag.temp(),
+};
 let fresh: term => t = IdTagged.fresh;
 
 let hole = (tms: list(TermBase.Any.t)): term =>
@@ -642,16 +641,18 @@ let (replace_all_ids, replace_all_ids_typ) = {
     ...IdTagged.IdTag.mk_internal([Id.mk()]),
     lexeme: tag.lexeme,
   };
-  let f:
-    'a.
-    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
-   =
-    (continue, exp) =>
-      {
-        ...exp,
-        annotation: fresh(exp.annotation),
-      }
-      |> continue;
+  let f
+      :
+          'a.
+          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+          IdTagged.t('a)
+         =
+      (continue, exp) =>
+    {
+      ...exp,
+      annotation: fresh(exp.annotation),
+    }
+    |> continue;
   (
     map_term(
       ~f_exp=f,

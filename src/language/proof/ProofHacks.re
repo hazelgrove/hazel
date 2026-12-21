@@ -74,11 +74,10 @@ let replace_exp_id = (id: Id.t, exp: Exp.t, new_exp: Exp.t) =>
 
 let rec exp_to_pat = (exp: Exp.t): Pat.t => {
   let term = exp |> Exp.term_of;
-  let rewrap: Pat.term => Pat.t =
-    term => {
-      term,
-      annotation: exp.annotation,
-    };
+  let rewrap: Pat.term => Pat.t = term => {
+    term,
+    annotation: exp.annotation,
+  };
   switch (term) {
   | Invalid(x) => rewrap(Invalid(x))
   | EmptyHole => rewrap(EmptyHole)
@@ -131,11 +130,10 @@ let rec exp_to_pat = (exp: Exp.t): Pat.t => {
 
 let rec pat_to_exp = (pat: Pat.t): Exp.t => {
   let term = pat |> Pat.term_of;
-  let rewrap: Exp.term => Exp.t =
-    term => {
-      term,
-      annotation: pat.annotation,
-    };
+  let rewrap: Exp.term => Exp.t = term => {
+    term,
+    annotation: pat.annotation,
+  };
   switch (term) {
   | Invalid(x) => rewrap(Invalid(x))
   | EmptyHole => rewrap(EmptyHole)
@@ -195,15 +193,19 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
         let fits = () =>
           dhpat_var_entry(TupleEntry.value(entry), TupleEntry.value(field));
         switch (entry, TupleEntry.label_status(field)) {
-        | (Labeled(_, {term: Label(l), _}, _), Named(l')) =>
+        | (Labeled(_, { term: Label(l), _ }, _), Named(l')) =>
           LabeledTuple.equal_label(l, l') ? fits() : None
-        | (Labeled(_, {term: ExplicitNonlabel, _}, _), Named(_)) => None
+        | (Labeled(_, { term: ExplicitNonlabel, _ }, _), Named(_)) => None
         | (
-            Labeled(_, {term: Label(_) | ExplicitNonlabel, _}, _),
+            Labeled(_, { term: Label(_) | ExplicitNonlabel, _ }, _),
             NoLabel | UnknownLabel,
           )
         | (
-            Labeled(_, {term: Invalid(_) | EmptyHole | MultiHole(_), _}, _) |
+            Labeled(
+              _,
+              { term: Invalid(_) | EmptyHole | MultiHole(_), _ },
+              _,
+            ) |
             Unlabeled(_),
             Named(_) | NoLabel | UnknownLabel,
           ) =>
@@ -337,7 +339,7 @@ let rec replace_exp =
   let uses_blacklist_var = (exp: Exp.t, blacklist_vars) => {
     let coctx =
       switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
-      | Some({co_ctx, _}) => co_ctx
+      | Some({ co_ctx, _ }) => co_ctx
       | None => CoCtx.empty
       };
     CoCtx.has_any(coctx, blacklist_vars);

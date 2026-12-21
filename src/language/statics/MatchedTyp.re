@@ -64,39 +64,39 @@ let poly_pair_tolerant = (ctx, ty) =>
   |> Option.value(~default=(None, Unknown(Internal) |> temp));
 
 /* The elements rearranged to the product's fields, and the fields */
-let rec prod_strict:
-  type a.
-    (Ctx.t, list(a), a => option((string, a)), Typ.t, (string, a) => a) =>
-    (list(a), option(list(TupleEntry.t(Typ.t)))) =
-  (ctx: Ctx.t, es, get_label_es, ty: Typ.t, constructor) => {
-    switch (term_of(head(ctx, ty))) {
-    | Parens(ty) => prod_strict(ctx, es, get_label_es, ty, constructor)
-    | Prod(tys) =>
-      if (List.length(es) != List.length(tys)) {
-        (es, None);
-      } else {
-        (
-          LabeledTuple.rearrange(
-            get_label,
-            get_label_es,
-            tys,
-            es,
-            constructor,
-          ),
-          Some(tys),
-        );
-      }
-    | Unknown(SynSwitch) => (
-        es,
-        Some(
-          List.init(List.length(es), ~f=_ =>
-            Grammar.Unlabeled(Unknown(SynSwitch) |> temp)
-          ),
+let rec prod_strict
+        : type a.
+            (
+              Ctx.t,
+              list(a),
+              a => option((string, a)),
+              Typ.t,
+              (string, a) => a
+            ) =>
+            (list(a), option(list(TupleEntry.t(Typ.t)))) =
+        (ctx: Ctx.t, es, get_label_es, ty: Typ.t, constructor) => {
+  switch (term_of(head(ctx, ty))) {
+  | Parens(ty) => prod_strict(ctx, es, get_label_es, ty, constructor)
+  | Prod(tys) =>
+    if (List.length(es) != List.length(tys)) {
+      (es, None);
+    } else {
+      (
+        LabeledTuple.rearrange(get_label, get_label_es, tys, es, constructor),
+        Some(tys),
+      );
+    }
+  | Unknown(SynSwitch) => (
+      es,
+      Some(
+        List.init(List.length(es), ~f=_ =>
+          Grammar.Unlabeled(Unknown(SynSwitch) |> temp)
         ),
-      )
-    | _ => (es, None)
-    };
+      ),
+    )
+  | _ => (es, None)
   };
+};
 
 let prod = (ctx, es, get_label_es, ty, constructor) => {
   let (es, tys_opt) = prod_strict(ctx, es, get_label_es, ty, constructor);

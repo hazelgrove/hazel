@@ -24,7 +24,7 @@ open Util;
 type unboxed_tfun =
   | TypFun(TPat.t, Exp.t, option(string));
 
-[@deriving show({with_path: false})]
+[@deriving show({ with_path: false })]
 type unboxed_fun =
   | Constructor(string)
   | FunEnv(Pat.t, Exp.t, [@show.opaque] Environment.t(Exp.t))
@@ -56,7 +56,7 @@ type unbox_request('a) =
     : unbox_request(projection_target)
   | TupleEntries: unbox_request(list(TupleEntry.t(DHExp.t)));
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type unboxed('a) =
   | DoesNotMatch
   | IndetMatch
@@ -75,165 +75,164 @@ let ( let* ) = (x: unboxed('a), f: 'a => unboxed('b)): unboxed('b) =>
    */
 
 let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
-  (request, expr) => {
-    switch (request, DHExp.term_of(expr)) {
-    /* $e and $v could have any type, but are indet */
-    | (_, Constructor(c, _)) when String.is_prefix(c, ~prefix="$") =>
-      IndetMatch
+        (request, expr) => {
+  switch (request, DHExp.term_of(expr)) {
+  /* $e and $v could have any type, but are indet */
+  | (_, Constructor(c, _)) when String.is_prefix(c, ~prefix="$") =>
+    IndetMatch
 
-    /* proofs can also have any type, but are indet */
-    | (_, ProofObject(_)) => IndetMatch
+  /* proofs can also have any type, but are indet */
+  | (_, ProofObject(_)) => IndetMatch
 
-    | (Label, LabelLit(l)) => Matches(l)
-    | (LabeledTupleProjection(l), Tuple(ds)) =>
-      switch (TupleEntry.find(l, ds)) {
-      | Some(_) => Matches(Entries(ds))
-      /* an entry whose label is unknown may yet be filled with it */
-      | None => IndetMatch
-      }
-    | (LabeledTupleProjection(_), ListLit(ds)) => Matches(Elements(ds))
-    | (TupleElementPivot(l), Tuple(ds)) =>
-      let pivot_value = entry =>
-        switch (TupleEntry.label_status(entry)) {
-        | Named(name) when String.equal(name, l) =>
-          Some(TupleEntry.value(entry))
-        | Named(_)
-        | NoLabel
-        | UnknownLabel => None
-        };
-      switch (ListUtil.find_with_rest(pivot_value, ds)) {
-      | Some((pivot, rest)) =>
-        let* name = unbox(Atom(String), DHExp.strip_ascriptions(pivot));
-        Matches((name, rest));
-      /* A label not known yet could still name the pivot */
-      | None when List.exists(~f=TupleEntry.label_unknown, ds) => IndetMatch
-      | None => DoesNotMatch
+  | (Label, LabelLit(l)) => Matches(l)
+  | (LabeledTupleProjection(l), Tuple(ds)) =>
+    switch (TupleEntry.find(l, ds)) {
+    | Some(_) => Matches(Entries(ds))
+    /* an entry whose label is unknown may yet be filled with it */
+    | None => IndetMatch
+    }
+  | (LabeledTupleProjection(_), ListLit(ds)) => Matches(Elements(ds))
+  | (TupleElementPivot(l), Tuple(ds)) =>
+    let pivot_value = entry =>
+      switch (TupleEntry.label_status(entry)) {
+      | Named(name) when String.equal(name, l) =>
+        Some(TupleEntry.value(entry))
+      | Named(_)
+      | NoLabel
+      | UnknownLabel => None
       };
-    | (TupleEntries, Tuple(ds)) => Matches(ds)
-    /* Base types are always already unboxed because of the ITCastID rule*/
-    | (Atom(r), Atom(x)) =>
-      switch (Atom.unbox(r, x)) {
-      | Some(x) => Matches(x)
-      | None => IndetMatch
-      }
-
-    /* Lists can be either lists or cons with indet tail */
-    | (ListLit, ListLit(l)) => Matches(l)
-    | (ListLitn(n), ListLit(l)) when ListUtil.is_length(n, l) => Matches(l)
-    | (ListLitn(_), ListLit(_)) => DoesNotMatch
-    /* A cons final form is always indet, so either does NOT match or indet matches with a listliteral*/
-    | (ListLitn(0), Cons(_)) => DoesNotMatch // Cons is not an empty list
-    | (ListLitn(n), Cons(x, xs)) =>
-      let* tail = unbox(ListLitn(n - 1), xs);
-      Matches([x, ...tail]);
-    | (ListLit, Cons(_)) => IndetMatch // Without length of ListLit we cannot know
-
-    | (Cons, ListLit([x, ...xs])) =>
-      Matches((x, ListLit(xs) |> DHExp.fresh))
-    | (Cons, ListLit([])) => DoesNotMatch
-    | (Cons, Cons(x, xs)) => Matches((x, xs))
-    /* Tuples  */
-    /* Positional: statics rejects a labeled entry here, so it stays indet */
-    | (Tuple(n), Tuple(t)) when List.length(t) == n =>
-      switch (OptUtil.traverse(TupleEntry.unlabeled_value, t)) {
-      | Some(vs) => Matches(vs)
-      | None => IndetMatch
-      }
-    | (Tuple(_), Tuple(_)) => IndetMatch
-    | (TupleEntriesN(n), Tuple(t)) when List.length(t) == n => Matches(t)
-    | (TupleEntriesN(_), Tuple(_)) => IndetMatch
-    /* Sum constructors can be either sum constructors or sum constructors
-       applied to some value  */
-    | (SumNoArg(name1), Constructor(name2, _))
-        when String.equal(name1, name2) =>
-      Matches()
-    | (SumNoArg(_), Constructor(_)) => DoesNotMatch
-    | (SumNoArg(_), Ap(_, {term: Constructor(_), _}, _)) => DoesNotMatch
-    | (SumWithArg(_), Constructor(_)) => DoesNotMatch
-    | (SumWithArg(name1), Ap(_, {term: Constructor(name2, _), _}, d3))
-        when String.equal(name1, name2) =>
-      Matches(d3)
-    | (SumWithArg(_), Ap(_, {term: Constructor(_), _}, _)) => DoesNotMatch
-    /* Function-like things can look like the following when values */
-    | (Fun, Constructor(name, _)) => Matches(Constructor(name)) // Perhaps we should check if the constructor actually is a function?
-    | (Fun, Closure(env', {term: Fun(dp, d3, _, _), _})) =>
-      Matches(FunEnv(dp, d3, env'))
-    | (Fun, Fun(dp, d3, _, _)) => Matches(FunNoEnv(dp, d3))
-    | (Fun, BuiltinFun(name)) => Matches(BuiltinFun(name))
-    | (Fun, DeferredAp(d1, ds)) => Matches(DeferredAp(d1, ds))
-
-    /* TypFun-like things can look like the following when values */
-    | (TypFun, Closure(env', {term: TypFun(utpat, tfbody, name), _})) =>
-      Matches(TypFun(utpat, Closure(env', tfbody) |> Exp.fresh, name))
-    | (TypFun, TypFun(utpat, tfbody, name)) =>
-      Matches(TypFun(utpat, tfbody, name))
-    /* Forms that are the wrong type of value - these cases indicate an error */
-    | (
-        _,
-        Atom(_) | DrvQuote(_) | LabelLit(_) | Constructor(_) | BuiltinFun(_) |
-        Deferral(_) |
-        DeferredAp(_) |
-        ListLit(_) |
-        Cons(_) |
-        Tuple(_) |
-        Asc(_) |
-        TypFun(_, _, _) |
-        Ap(_, {term: Constructor(_), _}, _),
-      ) =>
-      switch (request) {
-      | Atom(Bool)
-      | Atom(SInt)
-      | Atom(Int)
-      | Atom(Float)
-      | Atom(String)
-      | Atom(Nat)
-      | Label
-      | Tuple(_)
-      | TupleEntriesN(_)
-      | ListLit
-      | ListLitn(_)
-      | Cons
-      | SumNoArg(_)
-      | TupleElementPivot(_)
-      | LabeledTupleProjection(_)
-      | TupleEntries
-      | SumWithArg(_)
-      | Fun
-      | TypFun => IndetMatch
-      }
-
-    /* Forms that are not yet or will never be a value */
-    | (
-        _,
-        Invalid(_) | Undefined | EmptyHole | MultiHole(_) | DynamicErrorHole(_) |
-        Var(_) |
-        Let(_) |
-        Theorem(_) |
-        Forall(_) |
-        Fun(_, _, _, _) |
-        TypAp(_) |
-        FixF(_) |
-        TyAlias(_) |
-        Use(_) |
-        Ap(_) |
-        If(_) |
-        Seq(_) |
-        Test(_) |
-        HintedTest(_) |
-        Filter(_) |
-        Closure(_) |
-        Parens(_) |
-        Projector(_) |
-        ListConcat(_) |
-        TupleExtension(_) |
-        Dot(_) |
-        UnOp(_) |
-        BinOp(_) |
-        LivelitName(_) |
-        Match(_) |
-        Module(_) |
-        ModuleExp(_),
-      ) =>
-      IndetMatch
+    switch (ListUtil.find_with_rest(pivot_value, ds)) {
+    | Some((pivot, rest)) =>
+      let* name = unbox(Atom(String), DHExp.strip_ascriptions(pivot));
+      Matches((name, rest));
+    /* A label not known yet could still name the pivot */
+    | None when List.exists(~f=TupleEntry.label_unknown, ds) => IndetMatch
+    | None => DoesNotMatch
     };
+  | (TupleEntries, Tuple(ds)) => Matches(ds)
+  /* Base types are always already unboxed because of the ITCastID rule*/
+  | (Atom(r), Atom(x)) =>
+    switch (Atom.unbox(r, x)) {
+    | Some(x) => Matches(x)
+    | None => IndetMatch
+    }
+
+  /* Lists can be either lists or cons with indet tail */
+  | (ListLit, ListLit(l)) => Matches(l)
+  | (ListLitn(n), ListLit(l)) when ListUtil.is_length(n, l) => Matches(l)
+  | (ListLitn(_), ListLit(_)) => DoesNotMatch
+  /* A cons final form is always indet, so either does NOT match or indet matches with a listliteral*/
+  | (ListLitn(0), Cons(_)) => DoesNotMatch // Cons is not an empty list
+  | (ListLitn(n), Cons(x, xs)) =>
+    let* tail = unbox(ListLitn(n - 1), xs);
+    Matches([x, ...tail]);
+  | (ListLit, Cons(_)) => IndetMatch // Without length of ListLit we cannot know
+
+  | (Cons, ListLit([x, ...xs])) => Matches((x, ListLit(xs) |> DHExp.fresh))
+  | (Cons, ListLit([])) => DoesNotMatch
+  | (Cons, Cons(x, xs)) => Matches((x, xs))
+  /* Tuples  */
+  /* Positional: statics rejects a labeled entry here, so it stays indet */
+  | (Tuple(n), Tuple(t)) when List.length(t) == n =>
+    switch (OptUtil.traverse(TupleEntry.unlabeled_value, t)) {
+    | Some(vs) => Matches(vs)
+    | None => IndetMatch
+    }
+  | (Tuple(_), Tuple(_)) => IndetMatch
+  | (TupleEntriesN(n), Tuple(t)) when List.length(t) == n => Matches(t)
+  | (TupleEntriesN(_), Tuple(_)) => IndetMatch
+  /* Sum constructors can be either sum constructors or sum constructors
+     applied to some value  */
+  | (SumNoArg(name1), Constructor(name2, _))
+      when String.equal(name1, name2) =>
+    Matches()
+  | (SumNoArg(_), Constructor(_)) => DoesNotMatch
+  | (SumNoArg(_), Ap(_, { term: Constructor(_), _ }, _)) => DoesNotMatch
+  | (SumWithArg(_), Constructor(_)) => DoesNotMatch
+  | (SumWithArg(name1), Ap(_, { term: Constructor(name2, _), _ }, d3))
+      when String.equal(name1, name2) =>
+    Matches(d3)
+  | (SumWithArg(_), Ap(_, { term: Constructor(_), _ }, _)) => DoesNotMatch
+  /* Function-like things can look like the following when values */
+  | (Fun, Constructor(name, _)) => Matches(Constructor(name)) // Perhaps we should check if the constructor actually is a function?
+  | (Fun, Closure(env', { term: Fun(dp, d3, _, _), _ })) =>
+    Matches(FunEnv(dp, d3, env'))
+  | (Fun, Fun(dp, d3, _, _)) => Matches(FunNoEnv(dp, d3))
+  | (Fun, BuiltinFun(name)) => Matches(BuiltinFun(name))
+  | (Fun, DeferredAp(d1, ds)) => Matches(DeferredAp(d1, ds))
+
+  /* TypFun-like things can look like the following when values */
+  | (TypFun, Closure(env', { term: TypFun(utpat, tfbody, name), _ })) =>
+    Matches(TypFun(utpat, Closure(env', tfbody) |> Exp.fresh, name))
+  | (TypFun, TypFun(utpat, tfbody, name)) =>
+    Matches(TypFun(utpat, tfbody, name))
+  /* Forms that are the wrong type of value - these cases indicate an error */
+  | (
+      _,
+      Atom(_) | DrvQuote(_) | LabelLit(_) | Constructor(_) | BuiltinFun(_) |
+      Deferral(_) |
+      DeferredAp(_) |
+      ListLit(_) |
+      Cons(_) |
+      Tuple(_) |
+      Asc(_) |
+      TypFun(_, _, _) |
+      Ap(_, { term: Constructor(_), _ }, _),
+    ) =>
+    switch (request) {
+    | Atom(Bool)
+    | Atom(SInt)
+    | Atom(Int)
+    | Atom(Float)
+    | Atom(String)
+    | Atom(Nat)
+    | Label
+    | Tuple(_)
+    | TupleEntriesN(_)
+    | ListLit
+    | ListLitn(_)
+    | Cons
+    | SumNoArg(_)
+    | TupleElementPivot(_)
+    | LabeledTupleProjection(_)
+    | TupleEntries
+    | SumWithArg(_)
+    | Fun
+    | TypFun => IndetMatch
+    }
+
+  /* Forms that are not yet or will never be a value */
+  | (
+      _,
+      Invalid(_) | Undefined | EmptyHole | MultiHole(_) | DynamicErrorHole(_) |
+      Var(_) |
+      Let(_) |
+      Theorem(_) |
+      Forall(_) |
+      Fun(_, _, _, _) |
+      TypAp(_) |
+      FixF(_) |
+      TyAlias(_) |
+      Use(_) |
+      Ap(_) |
+      If(_) |
+      Seq(_) |
+      Test(_) |
+      HintedTest(_) |
+      Filter(_) |
+      Closure(_) |
+      Parens(_) |
+      Projector(_) |
+      ListConcat(_) |
+      TupleExtension(_) |
+      Dot(_) |
+      UnOp(_) |
+      BinOp(_) |
+      LivelitName(_) |
+      Match(_) |
+      Module(_) |
+      ModuleExp(_),
+    ) =>
+    IndetMatch
   };
+};

@@ -1,6 +1,6 @@
 /* An entry of a tuple: a value, labeled or not (Grammar.tuple_entry). */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t('e) = Grammar.tuple_entry(IdTagged.IdTag.t, 'e);
 
 let value: t('e) => 'e =
@@ -81,11 +81,11 @@ let with_values = (entries: list(t('e1)), vs: list('e2)): list(t('e2)) =>
    the entry has no label, so its elaboration drops it. */
 let with_elaborated_value = (entry: t('e1), v: 'e2): t('e2) =>
   switch (entry) {
-  | Labeled(_, {term: ExplicitNonlabel, _}, _)
+  | Labeled(_, { term: ExplicitNonlabel, _ }, _)
   | Unlabeled(_) => Unlabeled(v)
   | Labeled(
       eq,
-      {term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _} as l,
+      { term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _ } as l,
       _,
     ) =>
     Labeled(eq, l, v)

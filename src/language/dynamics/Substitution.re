@@ -49,7 +49,7 @@ and prepare = (env: Environment.t(Exp.t), free: list(Var.t)) => {
   let inserted =
     List.filter_map(free, ~f=y =>
       switch (Environment.lookup(env, y)) {
-      | Some({term: Var(x), _}) when String.equal(x, y) => None
+      | Some({ term: Var(x), _ }) when String.equal(x, y) => None
       | Some(v) => Some((y, in_exp(Environment.empty, v)))
       | None => None
       }
@@ -73,7 +73,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         // binder) has already normalised the value.
         | Var(x) =>
           switch (Environment.lookup(env, x)) {
-          | Some({term: Var(y), _}) when String.equal(y, x) => e
+          | Some({ term: Var(y), _ }) when String.equal(y, x) => e
           | Some(e) => Exp.replace_all_ids(e)
           | None => e
           }
@@ -206,11 +206,15 @@ and in_pat =
     (env', Projector(data, p1') |> Pat.fresh);
   | Tuple(l) =>
     let (env', l') =
-      List.fold_map(l, ~init=env_acc, ~f=(env_acc, entry) => {
-        let (env_new, p_new) =
-          in_pat(avoid, env_outer, env_acc, TupleEntry.value(entry));
-        (env_new, TupleEntry.map(_ => p_new, entry));
-      });
+      List.fold_map(
+        l,
+        ~init=env_acc,
+        ~f=(env_acc, entry) => {
+          let (env_new, p_new) =
+            in_pat(avoid, env_outer, env_acc, TupleEntry.value(entry));
+          (env_new, TupleEntry.map(_ => p_new, entry));
+        },
+      );
     (env', Tuple(l') |> Pat.fresh);
   | ListLit(l) =>
     let (env', l') =

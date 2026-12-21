@@ -138,7 +138,7 @@ let tests = (
                   pred(p)
                   || (
                     switch (p) {
-                    | Tile({children, _}) => List.exists(~f=go, children)
+                    | Tile({ children, _ }) => List.exists(~f=go, children)
                     | _ => false
                     }
                   ),
@@ -292,7 +292,7 @@ let tests = (
             ~f=
               (p: Piece.t) =>
                 switch (p) {
-                | Tile({children, _}) =>
+                | Tile({ children, _ }) =>
                   List.exists(
                     ~f=
                       List.exists(~f=q =>
@@ -393,11 +393,11 @@ let tests = (
           true,
           List.exists(parsed.segment, ~f=(p: Piece.t) =>
             switch (p) {
-            | Tile({children, _}) =>
+            | Tile({ children, _ }) =>
               List.exists(children, ~f=child =>
                 List.exists(child, ~f=(p: Piece.t) =>
                   switch (p) {
-                  | Projector({kind: Slider, _}) => true
+                  | Projector({ kind: Slider, _ }) => true
                   | _ => false
                   }
                 )

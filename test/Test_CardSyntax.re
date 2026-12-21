@@ -13,7 +13,7 @@ let exp_card = (code: string): option(CardTypes.card) =>
 
 let pat_card = (code: string): option(CardTypes.card) =>
   switch (Parser.to_term("fun " ++ code ++ " -> ?", ~root=Exp)) {
-  | Some({term: Fun(p, _, _, _), _}) => CardSyntax.pat_to_card(p)
+  | Some({ term: Fun(p, _, _, _), _ }) => CardSyntax.pat_to_card(p)
   | Some(_)
   | None => fail("failed to parse a function on " ++ code)
   };

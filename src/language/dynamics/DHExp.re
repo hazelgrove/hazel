@@ -215,13 +215,19 @@ let rec ty_comparable = (d1, d2) => {
       Constructor(_, Some(Some(t1))) |
       Ap(
         _,
-        {term: Constructor(_, Some(Some({term: Arrow(_, t1), _}))), _},
+        {
+          term: Constructor(_, Some(Some({ term: Arrow(_, t1), _ }))),
+          _,
+        },
         _,
       ),
       Constructor(_, Some(Some(t2))) |
       Ap(
         _,
-        {term: Constructor(_, Some(Some({term: Arrow(_, t2), _}))), _},
+        {
+          term: Constructor(_, Some(Some({ term: Arrow(_, t2), _ }))),
+          _,
+        },
         _,
       ),
     ) =>
@@ -330,13 +336,13 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (Constructor(c1, _), Constructor(c2, _)) => Some(String.equal(c1, c2))
   // Note: Only Constructor Ap is comparable
   | (
-      Ap(_, {term: Constructor(c1, _), _}, d1),
-      Ap(_, {term: Constructor(c2, _), _}, d2),
+      Ap(_, { term: Constructor(c1, _), _ }, d1),
+      Ap(_, { term: Constructor(c2, _), _ }, d2),
     ) =>
     let* d_eq = poly_equal(d1, d2);
     Some(String.equal(c1, c2) && d_eq);
-  | (Constructor(_), Ap(_, {term: Constructor(_), _}, _))
-  | (Ap(_, {term: Constructor(_), _}, _), Constructor(_)) => Some(false)
+  | (Constructor(_), Ap(_, { term: Constructor(_), _ }, _))
+  | (Ap(_, { term: Constructor(_), _ }, _), Constructor(_)) => Some(false)
   | (Ap(_), _) => None
   | (Constructor(_), _) => None
   | (Module(_), _) => None

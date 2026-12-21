@@ -39,13 +39,16 @@ let tests = (
             switch (
               Haz3lcore.Parser.to_term("(" ++ written ++ "=1)", ~root=Exp)
             ) {
-            | Some({term: Parens({term: Tuple([Labeled(_, l, _)]), _}), _})
-            | Some({term: Tuple([Labeled(_, l, _)]), _}) => Some(l.term)
+            | Some({
+                term: Parens({ term: Tuple([Labeled(_, l, _)]), _ }),
+                _,
+              })
+            | Some({ term: Tuple([Labeled(_, l, _)]), _ }) => Some(l.term)
             | _ => None
             };
           let dot_label =
             switch (Haz3lcore.Parser.to_term("x." ++ written, ~root=Exp)) {
-            | Some({term: Dot(_, l), _}) => Some(l.term)
+            | Some({ term: Dot(_, l), _ }) => Some(l.term)
             | _ => None
             };
           (tuple_label, dot_label);

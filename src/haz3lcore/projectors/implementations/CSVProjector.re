@@ -5,7 +5,7 @@ open ProjectorBase;
 let clss = Attr.classes;
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model =
     | NoFile // No file selected
     | FileLoaded({
@@ -13,7 +13,7 @@ module M: Projector = {
         content: string,
         with_headers: bool,
       }); // File loaded with header toggle
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | SetFile({
         filename: string,
@@ -24,7 +24,7 @@ module M: Projector = {
 
   let init = (a: Language.Any.t): option(model) => {
     switch (a) {
-    | Exp({term: ListLit([]), _}) => Some(NoFile) // No file selected
+    | Exp({ term: ListLit([]), _ }) => Some(NoFile) // No file selected
     | _ => None
     };
   };
@@ -99,7 +99,7 @@ module M: Projector = {
   let elaborate_syntax = false;
   let placeholder = (m, _) =>
     switch (m) {
-    | FileLoaded({filename, _}) =>
+    | FileLoaded({ filename, _ }) =>
       ProjectorCore.Shape.inline(
         Unicode.Width.columns_of_string(filename) + 6,
       ) // Account for reset button and toggle
@@ -107,7 +107,7 @@ module M: Projector = {
     };
   let update = (m: model, _, action: action) => {
     switch (action) {
-    | SetFile({filename, content}) =>
+    | SetFile({ filename, content }) =>
       FileLoaded({
         filename,
         content,
@@ -115,7 +115,7 @@ module M: Projector = {
       })
     | ToggleHeaders =>
       switch (m) {
-      | FileLoaded({filename, content, with_headers}) =>
+      | FileLoaded({ filename, content, with_headers }) =>
         FileLoaded({
           filename,
           content,
@@ -160,7 +160,7 @@ module M: Projector = {
   };
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  let view = ({model, info, local, parent, _}: View.args(model, action)) =>
+  let view = ({ model, info, local, parent, _ }: View.args(model, action)) =>
     View.mk(
       Node.span(
         switch (model) {
@@ -200,7 +200,7 @@ module M: Projector = {
               }
             }),
           ]
-        | FileLoaded({filename, content, with_headers}) => [
+        | FileLoaded({ filename, content, with_headers }) => [
             Node.div(
               ~attrs=[Attr.class_("csv-loaded-container")],
               [

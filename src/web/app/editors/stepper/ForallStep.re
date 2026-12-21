@@ -7,7 +7,7 @@ open Calc.Syntax;
 /* Types are defined outside the functor to make it
    easier to use them in other files. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type model'('stepper) = {
   inner_exp: Calc.saved(Exp.t),
   inner_ctx: Calc.saved(SemanticCtx.t),
@@ -15,14 +15,14 @@ type model'('stepper) = {
   result_function: Calc.saved(Exp.t),
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent'('stepper) = {inner_stepper: 'stepper};
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action'('step) =
   | InnerExp('step);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type focus'('step) =
   | InnerExp('step);
 
@@ -48,17 +48,17 @@ module F =
              type action = action'(Stepper.action) and
              type focus = focus'(Stepper.focus)
        ) => {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = model'(Stepper.model);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = persistent'(Stepper.persistent);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = action'(Stepper.action);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type focus = focus'(Stepper.focus);
 
   let persist = (model: model) => {
-    {inner_stepper: Stepper.persist(model.inner_stepper)};
+    { inner_stepper: Stepper.persist(model.inner_stepper) };
   };
 
   let unpersist = (p: persistent) => {
@@ -95,7 +95,7 @@ module F =
         ~ana: Calc.t(Typ.t),
         model: model,
       ) => {
-    let {inner_exp, inner_ctx, inner_stepper, result_function} = model;
+    let { inner_exp, inner_ctx, inner_stepper, result_function } = model;
     let+ (inner_ctx, inner_exp) =
       (inner_ctx, inner_exp)
       |> Calc.saved_pair
