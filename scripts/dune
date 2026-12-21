@@ -1,3 +1,22 @@
+; The bisect_ppx exclusions for derived serializers, which every instrumented
+; stanza under src/ passes to the backend. See gen_bisect_exclude.ml.
+
+(executable
+ (name gen_bisect_exclude)
+ (modules gen_bisect_exclude)
+ (libraries str))
+
+(rule
+ (targets bisect.exclude)
+ (deps
+  (source_tree %{project_root}/src))
+ (action
+  (with-stdout-to
+   %{targets}
+   (chdir
+    %{project_root}
+    (run %{exe:gen_bisect_exclude.exe} src)))))
+
 (executable
  (name check_test_linkage)
  (modules check_test_linkage))
