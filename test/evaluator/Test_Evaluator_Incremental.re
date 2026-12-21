@@ -1975,27 +1975,48 @@ let replace_float_lit = (~from: float, ~to_: float, exp: Exp.t): Exp.t =>
     ~f_exp=
       (continue, t: Exp.t) =>
         switch (t.term) {
-        | Atom(Float(x)) when Util.FloatUtil.same(x, from) => {
-            ...t,
-            term: Atom(Float(to_)),
-          }
-        | _ => continue(t) // every other form: only recurse
+        | Atom(Float(x)) =>
+          Util.FloatUtil.same(x, from)
+            ? {
+              ...t,
+              term: Atom(Float(to_)),
+            }
+            : t
+        /* Only float literals change; every other form, leaf or not, goes to
+           the standard traversal, which recurses into its children. */
+        | _ => continue(t)
         },
     exp,
   );
 
-/* Reuse gates on term equality, which compares floats by bits: replacing a
- * literal `1e-9` with `2e-9` (same ids; both print as 0.000000 under "%f")
- * must not reuse the stale result. (0.0 -> -0.0 is not testable here:
- * `Statics.mk` memoizes on polymorphic equality, which conflates them.) */
-let float_literal_edit_test =
+/* Reuse gates on term equality, which compares floats by bits, so
+ * replacing the literal `from` with `to_` (same ids) must not reuse the stale
+ * result, and the incremental run must agree with a fresh one. `1e-9` and
+ * `2e-9` both print as 0.000000 under "%f"; `0.0` and `-0.0` are equal under
+ * polymorphic equality, which `Statics.mk`'s memo key would otherwise use. */
+let float_literal_edit_test = (~from: float, ~to_: float) =>
   test_case(
-    "float literal edit 1e-9 -> 2e-9 invalidates reuse",
+    Printf.sprintf(
+      "float literal edit %h -> %h invalidates reuse",
+      from,
+      to_,
+    ),
     `Quick,
     () => {
       let exp1 =
         IdTagged.FreshGrammar.(
-          Exp.let_(Pat.var("x"), Exp.float(1e-9), Exp.var("x"))
+          Exp.let_(
+            Pat.var("x"),
+            Exp.float(from),
+            Exp.tuple([
+              Exp.var("x"),
+              Exp.bin_op(
+                Operators.Float(Divide),
+                Exp.float(1.0),
+                Exp.var("x"),
+              ),
+            ]),
+          )
         );
       let (_, _, incr1) = eval_incr(exp1);
       let root = Exp.rep_id(exp1);
@@ -2005,13 +2026,21 @@ let float_literal_edit_test =
         true,
         directly_reused(root, reuse_plan(~prev=incr1, exp1)),
       );
-      let exp2 = replace_float_lit(~from=1e-9, ~to_=2e-9, exp1);
+      let exp2 = replace_float_lit(~from, ~to_, exp1);
       check(
         bool,
-        "1e-9 -> 2e-9 is re-evaluated",
+        "edited program is re-evaluated",
         false,
         directly_reused(root, reuse_plan(~prev=incr1, exp2)),
       );
+      let (r2, _, _) = eval_incr(~prev=incr1, exp2);
+      let (fresh, _, _) = eval_incr(exp2);
+      let expected =
+        IdTagged.FreshGrammar.(
+          Exp.tuple([Exp.float(to_), Exp.float(1.0 /. to_)])
+        );
+      check(dhexp_typ, "incremental result matches a fresh run", fresh, r2);
+      check(dhexp_typ, "after the edit", expected, r2);
     },
   );
 
@@ -2051,7 +2080,9 @@ let tests = (
   "Evaluator.Incremental",
   [
     lexeme_edit_test,
-    float_literal_edit_test,
+    float_literal_edit_test(~from=1e-9, ~to_=2e-9),
+    float_literal_edit_test(~from=0.0, ~to_=-0.0),
+    float_literal_edit_test(~from=-0.0, ~to_=0.0),
     nan_edit_test,
     completion_edit_test,
     partial_completion_edit_test,

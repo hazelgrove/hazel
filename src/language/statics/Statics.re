@@ -4774,11 +4774,41 @@ and mpat_to_info_map =
   };
 };
 
+/* The bits of every float literal in `e`, in traversal order. Polymorphic
+   compare and hash take 0.0 and -0.0 as equal, so the memo key below carries
+   these too: else an edit 0.0 -> -0.0 that keeps ids would hit the cache and
+   return the old elaboration. (Polymorphic compare already tells apart
+   floats that `FloatUtil.same` does, other than signed zeros.) */
+let float_lit_bits = (e: Exp.t): list(int64) => {
+  let acc = ref([]);
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_exp=
+        (continue, t: Exp.t) => {
+          switch (t.term) {
+          | Atom(Float(x)) => acc := [FloatUtil.bits(x), ...acc^]
+          | _ => ()
+          };
+          continue(t);
+        },
+      ~f_pat=
+        (continue, t: Pat.t) => {
+          switch (t.term) {
+          | Atom(Float(x)) => acc := [FloatUtil.bits(x), ...acc^]
+          | _ => ()
+          };
+          continue(t);
+        },
+      e,
+    );
+  acc^;
+};
+
 let mk =
   Core.Memo.general(
     ~hashable=Core.Hashtbl.Hashable.poly,
     ~cache_size_bound=1000,
-    ((ana, ctx, e, probe_ids)) => {
+    ((ana, ctx, e, probe_ids, _float_bits: list(int64))) => {
       let (_, elab, m) =
         uexp_to_info_map(
           ~ana,
@@ -4817,4 +4847,5 @@ let mk =
       exp,
     ) =>
   core.statics
-    ? mk((ana, ctx, exp, probe_ids)) : (Id.Map.empty, Exp.fresh(Tuple([])));
+    ? mk((ana, ctx, exp, probe_ids, float_lit_bits(exp)))
+    : (Id.Map.empty, Exp.fresh(Tuple([])));

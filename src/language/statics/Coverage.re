@@ -83,13 +83,14 @@ module Ctr = {
   let of_int = n => mk(Bigint.to_string(n), 0);
   let of_sint = n => mk(string_of_int(n), 0);
   /* Keyed by `FloatUtil.bits`, as `Atom.same` compares floats; the "f"
-     matters since 0.0 has bits 0. `float_of_ctr` inverts it. */
+     matters since 0.0 has bits 0. `float_of_ctr` inverts it, with `None`
+     for a ctr it didn't make (no "f" prefix, or not an int64 after it). */
   let of_float_bits = bits => mk("f" ++ Int64.to_string(bits), 0);
   let of_float = x => of_float_bits(FloatUtil.bits(x));
-  let float_of_ctr = ctr =>
-    Int64.float_of_bits(
-      Int64.of_string(String.chop_prefix_exn(ctr.ctr, ~prefix="f")),
-    );
+  let float_of_ctr = (ctr): option(float) =>
+    String.chop_prefix(ctr.ctr, ~prefix="f")
+    |> Option.bind(~f=Stdlib.Int64.of_string_opt)
+    |> Option.map(~f=Int64.float_of_bits);
   let of_string = s => mk("\"" ++ s, 0); // don't need closing quote, just need to distinguish from others
   let tuple_ctr = n => mk("tuple", n);
   let nil_ctr = mk("nil", 0);
@@ -420,8 +421,9 @@ module UnseenPatternList: UnseenPatternList = {
       )
     | Atom(Float) =>
       cons_pat_t(
-        try(float(Ctr.float_of_ctr(ctr))) {
-        | _ => wild() // any decoding exception: show a wildcard, as for Int
+        switch (Ctr.float_of_ctr(ctr)) {
+        | Some(x) => float(x)
+        | None => wild() // not a float ctr: show a wildcard, as for Int
         },
         unseen_pattern,
       )
