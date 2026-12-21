@@ -102,7 +102,14 @@ let tests = (
       () =>
       parse_and_evaluate_test("(?=1, 2, 3)", "(?=1) ... (2, 3)")
     ),
-    /* ? could be filled with b, which would then be omitted */
+    /* ? cannot be filled with b, which the left side already names */
+    test_case(
+      "Tuple extension steps when no valid fill of an unknown label collides",
+      `Quick,
+      () =>
+      parse_and_evaluate_test("(?=1, b=2)", "(?=1, b=3) ... (b=2)")
+    ),
+    /* ? could be filled with c, which would then be omitted */
     test_case("Omitting labels waits on an unknown label", `Quick, () =>
       check(
         Alcotest.string,
@@ -111,11 +118,18 @@ let tests = (
         Language.Exp.show_cls(
           Language.Exp.cls_of_term(
             Language.Exp.term_of(
-              parse_and_evaluate("omit_labels((?=1, b=2), `b`)"),
+              parse_and_evaluate("omit_labels((?=1, b=2), `c`)"),
             ),
           ),
         ),
       )
+    ),
+    /* ? cannot be filled with b, which the tuple already names */
+    test_case(
+      "Omitting a label the tuple names steps past an unknown label",
+      `Quick,
+      () =>
+      parse_and_evaluate_test("(?=1)", "omit_labels((?=1, b=2), `b`)")
     ),
     /* Every valid fill of ? differs from b, so the projection is 2 */
     test_case("Projecting past an unknown label steps", `Quick, () =>

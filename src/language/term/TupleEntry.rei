@@ -28,6 +28,7 @@ let with_elaborated_value: (t('e1), 'e2) => t('e2);
 let with_elaborated_values: (list(t('e1)), list('e2)) => list(t('e2));
 let extension: (list(t('e)), list(t('e))) => list(t('e));
 
-/* Whether filling an unknown label could make extending the first entries
-   with the second join two entries under one label */
+/* Whether some valid fill of an unknown label (one that duplicates no label
+   on its own side) makes extending the first entries with the second join
+   two entries under one label */
 let extension_may_collide: (list(t('e)), list(t('e))) => bool;

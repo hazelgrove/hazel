@@ -122,18 +122,19 @@ let extension = (left: list(t('e)), right: list(t('e))): list(t('e)) => {
   |> List.map(~f=snd);
 };
 
-/* Whether filling an unknown label could make extending left with right
-   join two entries under one label: an unknown label on one side, and a
-   named or unknown label on the other. */
+/* Whether some valid fill of an unknown label makes extending left with
+   right join two entries under one label. A fill may not duplicate a label
+   on its own side, so an unknown label joins only an unknown label across,
+   or a label named across that its own side does not name. */
 let extension_may_collide = (left: list(t('e)), right: list(t('e))): bool => {
-  let labeled = entry =>
-    switch (label_status(entry)) {
-    | Named(_)
-    | UnknownLabel => true
-    | NoLabel => false
-    };
-  List.exists(left, ~f=label_unknown)
-  && List.exists(right, ~f=labeled)
-  || List.exists(right, ~f=label_unknown)
-  && List.exists(left, ~f=labeled);
+  let names = entries => List.filter_map(entries, ~f=known_label_name);
+  let may_join = (side, across) =>
+    List.exists(side, ~f=label_unknown)
+    && (
+      List.exists(across, ~f=label_unknown)
+      || List.exists(names(across), ~f=name =>
+           !List.mem(names(side), name, ~equal=String.equal)
+         )
+    );
+  may_join(left, right) || may_join(right, left);
 };
