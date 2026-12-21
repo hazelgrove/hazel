@@ -76,10 +76,13 @@
  (deps
   (alias test-linkage)))
 
+; The script tests that test-quick runs; runtest finds them by itself.
+
 (alias
  (name test-quick)
  (deps
-  (alias test-linkage)))
+  (alias test-linkage)
+  (alias ../scripts/test_gen_bisect_exclude)))
 
 ; run_node.sh and merge_junit.js, on a stand-in for haz3ltest.bc.js.
 
