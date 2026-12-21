@@ -89,9 +89,9 @@ written inside a comment or a string is not one.
     name "yojson_of_t";
   ]
 
-An apostrophe in a block comment starts no character literal, so a backslash
-after it cannot run on past the end of the comment. A quote written as a
-character there opens no string.
+A stray apostrophe in a block comment cannot run past the end of the
+comment. A complete character consumes both apostrophes, even beside a
+string that starts with an apostrophe.
 
   $ rm src/*
   $ cat > src/a.re <<'END'
@@ -100,7 +100,7 @@ character there opens no string.
   > /* it's '\ */
   > let sexp_of_t = x => x;
   > let c = 'c';
-  > /* '"' and '\"' */
+  > /* '"' and '\"' and 'a'"'b'" */
   > let t_of_sexp = x => x;
   > END
   $ cat > src/b.ml <<'END'
@@ -108,7 +108,7 @@ character there opens no string.
   > (* it's '\ *)
   > let sexp_of_t x = x
   > let c = 'c'
-  > (* '"' and '\"' *)
+  > (* '"' and '\"' and 'a'"'b'" *)
   > let t_of_sexp x = x
   > END
   $ ./gen_bisect_exclude.exe src

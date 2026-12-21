@@ -40,11 +40,19 @@ let is_ident_char = function
   | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '\'' -> true
   | _ -> false
 
+(* Inside a comment the lexers consume two apostrophes or a complete
+   character literal as one token. Its closing apostrophe cannot start
+   another token, and a stray apostrophe cannot hide a comment boundary. *)
+let comment_char =
+  let escape =
+    {|\\\([\\'"ntbr ]\|[0-9][0-9][0-9]\|x[0-9a-fA-F][0-9a-fA-F]\)|}
+  in
+  Str.regexp ("'\\([^'\\\\\r\n]\\|\r*\n\\|" ^ escape ^ "\\)?'")
+
 (* [text] with comments and the contents of string and character literals
    turned into spaces, so that neither hides a binding name from the regexps
    above nor looks like one. [reason] selects the comment syntax. Block comments
-   nest, and a string inside one may hold its closing delimiter, but an
-   apostrophe inside one is ordinary text. *)
+   nest, and a string inside one may hold its closing delimiter. *)
 let code_of ~reason text =
   let length = String.length text in
   let code = Bytes.of_string text in
@@ -113,15 +121,13 @@ let code_of ~reason text =
   let skip_literal i =
     if text.[i] = '\'' then skip_char i else skip_string_literal i
   in
-  (* The compilers read ['"'] and ['\"'] as characters even in a comment, so the
-     quote in either opens no string. *)
   let rec skip_block depth i =
     if i >= length then length
     else if at i opening then skip_block (depth + 1) (i + 2)
     else if at i closing then
       if depth = 1 then i + 2 else skip_block (depth - 1) (i + 2)
-    else if at i "'\"'" then skip_block depth (i + 3)
-    else if at i "'\\\"'" then skip_block depth (i + 4)
+    else if text.[i] = '\'' && Str.string_match comment_char text i then
+      skip_block depth (Str.match_end ())
     else
       match skip_string_literal i with
       | Some stop -> skip_block depth stop
