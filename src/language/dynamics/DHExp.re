@@ -15,7 +15,6 @@ let fast_copy: (Id.t, t) => t = IdTagged.fast_copy;
 
 let mk = (ids, term): t => IdTagged.mk_internal(ids, term);
 
-// Also strips static error holes - kinda like unelaboration
 let rec strip_ascriptions =
   map_term(
     ~f_pat=
@@ -172,6 +171,10 @@ let rec ty_comparable = (d1, d2) => {
   | (_, Projector(_, d2)) => ty_comparable(d1, d2)
   | (Asc(d1, _), _) => ty_comparable(d1, d2)
   | (_, Asc(d2, _)) => ty_comparable(d1, d2)
+  | (TupLabel({ term: ExplicitNonlabel, _ }, d1), _) =>
+    ty_comparable(d1, d2)
+  | (_, TupLabel({ term: ExplicitNonlabel, _ }, d2)) =>
+    ty_comparable(d1, d2)
   | (Atom(t1), Atom(t2)) =>
     switch (t1, t2) {
     | (Int(_), Int(_)) => true
@@ -194,10 +197,6 @@ let rec ty_comparable = (d1, d2) => {
   | (Label(_), _) => false
   | (TupLabel(l1, d1), TupLabel(l2, d2)) =>
     ty_comparable(l1, l2) && ty_comparable(d1, d2)
-  | (TupLabel({ term: ExplicitNonlabel, _ }, d1), _) =>
-    ty_comparable(d1, d2)
-  | (_, TupLabel({ term: ExplicitNonlabel, _ }, d2)) =>
-    ty_comparable(d1, d2)
   | (TupLabel(_), _) => false
   | (ExplicitNonlabel, ExplicitNonlabel) => true
   | (ExplicitNonlabel, _) => false
@@ -287,26 +286,27 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (_, Projector(_, d2)) => poly_equal(d1, d2)
   | (Asc(d1, _), _) => poly_equal(d1, d2)
   | (_, Asc(d2, _)) => poly_equal(d1, d2)
+  // An explicitly unlabelled element `_=d` is just `d`
+  | (TupLabel({ term: ExplicitNonlabel, _ }, d1), _) => poly_equal(d1, d2)
+  | (_, TupLabel({ term: ExplicitNonlabel, _ }, d2)) => poly_equal(d1, d2)
 
   // Comparable forms
   | (Atom(t1), Atom(t2)) =>
-    (
-      switch (t1, t2) {
-      | (Int(n1), Int(n2)) => Bigint.equal(n1, n2)
-      | (Int(_), _) => false
-      | (SInt(n1), SInt(n2)) => n1 == n2
-      | (SInt(_), _) => false
-      | (Nat(n1), Nat(n2)) => Bigint.equal(n1, n2)
-      | (Nat(_), _) => false
-      | (Bool(b1), Bool(b2)) => Bool.equal(b1, b2)
-      | (Bool(_), _) => false
-      | (String(s1), String(s2)) => String.equal(s1, s2)
-      | (String(_), _) => false
-      | (Float(f1), Float(f2)) => Float.equal(f1, f2)
-      | (Float(_), _) => false
-      }
-    )
-    |> Option.some
+    // Atoms of different classes are incomparable, not unequal
+    switch (t1, t2) {
+    | (Int(n1), Int(n2)) => Some(Bigint.equal(n1, n2))
+    | (Int(_), _) => None
+    | (SInt(n1), SInt(n2)) => Some(n1 == n2)
+    | (SInt(_), _) => None
+    | (Nat(n1), Nat(n2)) => Some(Bigint.equal(n1, n2))
+    | (Nat(_), _) => None
+    | (Bool(b1), Bool(b2)) => Some(Bool.equal(b1, b2))
+    | (Bool(_), _) => None
+    | (String(s1), String(s2)) => Some(String.equal(s1, s2))
+    | (String(_), _) => None
+    | (Float(f1), Float(f2)) => Some(Float.equal(f1, f2))
+    | (Float(_), _) => None
+    }
   | (Atom(_), _) => None
   | (DrvQuote(d1, _), DrvQuote(d2, _)) =>
     Drv.Any.eq(d1, d2, ~skip_hole=false) |> Option.some
@@ -315,8 +315,6 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (Label(_), _) => None
   | (ExplicitNonlabel, ExplicitNonlabel) => Some(true)
   | (ExplicitNonlabel, _) => None
-  | (TupLabel({ term: ExplicitNonlabel, _ }, d1), _) => poly_equal(d1, d2)
-  | (_, TupLabel({ term: ExplicitNonlabel, _ }, d2)) => poly_equal(d1, d2)
   | (TupLabel(l1, d1), TupLabel(l2, d2)) =>
     let* l_eq = poly_equal(l1, l2);
     let* d_eq = poly_equal(d1, d2);

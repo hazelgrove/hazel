@@ -8,12 +8,31 @@ open IdTagged.FreshGrammar;
 
 let exp =
   testable(Fmt.using(DHExp.show, Fmt.string), Equality.syntactic.exp);
-let pat =
-  testable(Fmt.using(Language.Pat.show, Fmt.string), Equality.syntactic.pat);
+
+/* Like [exp], but identifying types up to renaming of bound type
+   variables, for results whose binders may have been freshened. */
+let exp_type_alpha =
+  testable(
+    Fmt.using(DHExp.show, Fmt.string),
+    Equality.equality({
+      ...Equality.syntactic_settings,
+      type_alpha: true,
+    }).
+      exp,
+  );
 
 let ty_a = () => Typ.var("a");
 let tp_a = () => TPat.var("a");
 let tp_b = () => TPat.var("b");
+
+let fold = e =>
+  Exp.projector(
+    {
+      kind: ProjectorKind.Fold,
+      model: "",
+    },
+    e,
+  );
 
 let strip_tests = [
   test_case(
@@ -62,17 +81,24 @@ let strip_tests = [
       ),
     )
   ),
-  test_case(
-    "strip_ascriptions_pat strips nested pattern ascriptions", `Quick, () =>
+  test_case("strip_ascriptions strips nested pattern ascriptions", `Quick, () =>
     check(
-      pat,
-      "((x : Int), (y : Bool))",
-      Pat.tuple([Pat.var("x"), Pat.var("y")]),
-      DHExp.strip_ascriptions_pat(
-        Pat.tuple([
-          Pat.asc(Pat.var("x"), Typ.int()),
-          Pat.asc(Pat.var("y"), Typ.bool()),
-        ]),
+      exp,
+      "let ((x : Int), (y : Bool)) = p in x",
+      Exp.let_(
+        Pat.tuple([Pat.var("x"), Pat.var("y")]),
+        Exp.var("p"),
+        Exp.var("x"),
+      ),
+      DHExp.strip_ascriptions(
+        Exp.let_(
+          Pat.tuple([
+            Pat.asc(Pat.var("x"), Typ.int()),
+            Pat.asc(Pat.var("y"), Typ.bool()),
+          ]),
+          Exp.var("p"),
+          Exp.var("x"),
+        ),
       ),
     )
   ),
@@ -90,7 +116,20 @@ let name_of = (e: DHExp.t): option(string) =>
   switch (DHExp.term_of(e)) {
   | Fun(_, _, _, name)
   | TypFun(_, _, name) => name
-  | _ => None
+  /* Every caller passes a function, so anything else means
+     assign_name_if_none changed the term's shape: fail loudly rather
+     than reporting it as an unnamed function. */
+  | _ => fail("expected Fun or TypFun")
+  };
+
+/* Strips one wrapper that assign_name_if_none looks through. */
+let unwrap_one = (e: DHExp.t): DHExp.t =>
+  switch (DHExp.term_of(e)) {
+  | Parens(e)
+  | Projector(_, e)
+  | FixF(_, e, _) => e
+  /* The wrapper must survive naming; any other shape is a failure. */
+  | _ => fail("expected Parens, Projector or FixF")
   };
 
 let assign_name_tests = [
@@ -146,8 +185,59 @@ let assign_name_tests = [
       )
     ) {
     | Asc(f, _) => check(option(string), "named f", Some("f"), name_of(f))
+    /* The ascription must survive naming; any other shape is a failure. */
     | _ => fail("expected an Asc")
     }
+  ),
+  test_case(
+    "assign_name_if_none looks through parens and projectors",
+    `Quick,
+    () => {
+      let f = () => Exp.fn(Pat.var("x"), Exp.var("x"), None, None);
+      check(
+        option(string),
+        "(fun) named f",
+        Some("f"),
+        name_of(
+          unwrap_one(
+            DHExp.assign_name_if_none(Exp.parens(f()), Some("f")),
+          ),
+        ),
+      );
+      check(
+        option(string),
+        "projected fun named f",
+        Some("f"),
+        name_of(
+          unwrap_one(DHExp.assign_name_if_none(fold(f()), Some("f"))),
+        ),
+      );
+    },
+  ),
+  test_case(
+    "assign_name_if_none names the function under a fixpoint", `Quick, () =>
+    check(
+      option(string),
+      "fix f -> fun named f",
+      Some("f"),
+      name_of(
+        unwrap_one(
+          DHExp.assign_name_if_none(
+            Exp.fix_f(
+              Pat.var("f"),
+              Exp.fn(
+                Pat.var("x"),
+                Exp.ap(Forward, Exp.var("f"), Exp.var("x")),
+                None,
+                None,
+              ),
+              None,
+            ),
+            Some("f"),
+          ),
+        ),
+      ),
+    )
   ),
 ];
 
@@ -174,7 +264,12 @@ let ty_subst_tests = [
     `Quick,
     () => {
       let e = Exp.typ_fun(tp_a(), Exp.asc(Exp.int(1), ty_a()), None);
-      check(exp, "shadowed", e, DHExp.ty_subst(Typ.int(), tp_a(), e));
+      check(
+        bool,
+        "returned as-is",
+        true,
+        phys_equal(e, DHExp.ty_subst(Typ.int(), tp_a(), e)),
+      );
     },
   ),
   test_case(
@@ -191,6 +286,79 @@ let ty_subst_tests = [
     )
   ),
   test_case(
+    "ty_subst replaces the type variable in pattern ascriptions", `Quick, () =>
+    check(
+      exp,
+      "(let (x : a) = 1 in x)[Int/a]",
+      Exp.let_(
+        Pat.asc(Pat.var("x"), Typ.int()),
+        Exp.int(1),
+        Exp.var("x"),
+      ),
+      DHExp.ty_subst(
+        Typ.int(),
+        tp_a(),
+        Exp.let_(Pat.asc(Pat.var("x"), ty_a()), Exp.int(1), Exp.var("x")),
+      ),
+    )
+  ),
+  test_case(
+    "ty_subst avoids capture by binders inside embedded types",
+    `Quick,
+    () => {
+      /* (1 : forall b -> b -> a)[b/a]: the free `b` substituted for `a`
+         must not be captured by the `forall b`. */
+      let result =
+        DHExp.ty_subst(
+          Typ.var("b"),
+          tp_a(),
+          Exp.asc(
+            Exp.int(1),
+            Typ.poly(tp_b(), Typ.arrow(Typ.var("b"), ty_a())),
+          ),
+        );
+      check(
+        exp_type_alpha,
+        "binder renamed",
+        Exp.asc(
+          Exp.int(1),
+          Typ.poly(TPat.var("c"), Typ.arrow(Typ.var("c"), Typ.var("b"))),
+        ),
+        result,
+      );
+      check(
+        bool,
+        "not captured",
+        false,
+        Equality.syntactic.exp(
+          Exp.asc(
+            Exp.int(1),
+            Typ.poly(tp_b(), Typ.arrow(Typ.var("b"), Typ.var("b"))),
+          ),
+          result,
+        ),
+      );
+    },
+  ),
+  test_case(
+    "ty_subst does not rename an expression-level type function binder",
+    `Quick,
+    ()
+    /* The `TypFun` binder is on the expression side, so it cannot capture
+       free type variables in the substituted type and is left alone. */
+    =>
+      check(
+        exp,
+        "(typfun b -> (1 : a))[b/a]",
+        Exp.typ_fun(tp_b(), Exp.asc(Exp.int(1), Typ.var("b")), None),
+        DHExp.ty_subst(
+          Typ.var("b"),
+          tp_a(),
+          Exp.typ_fun(tp_b(), Exp.asc(Exp.int(1), ty_a()), None),
+        ),
+      )
+    ),
+  test_case(
     "ty_subst with a non-variable type pattern is the identity",
     `Quick,
     () => {
@@ -205,8 +373,22 @@ let ty_subst_tests = [
   ),
 ];
 
-let comparable = (msg, expected, d1, d2) =>
+/* Comparability is symmetric, so every case is checked both ways round. */
+let comparable = (msg, expected, d1, d2) => {
   check(bool, msg, expected, DHExp.ty_comparable(d1, d2));
+  check(bool, msg ++ " (swapped)", expected, DHExp.ty_comparable(d2, d1));
+};
+
+let unlabelled = d => Exp.tup_label(Exp.explicit_non_label(), d);
+
+let drv = (v, sort) =>
+  Exp.drv_exp(
+    Language.DrvGrammar.Exp(Drv.Exp.fresh(Language.DrvGrammar.Var(v))),
+    sort,
+  );
+
+let variant = (c, payload) =>
+  ConstructorMap.Variant(c, ConstructorMap.empty_variant_ann, payload);
 
 let ty_comparable_tests = [
   test_case(
@@ -219,6 +401,29 @@ let ty_comparable_tests = [
       comparable("Float/Float", true, Exp.float(1.), Exp.float(2.));
       comparable("Int/Bool", false, Exp.int(1), Exp.bool(true));
       comparable("Float/Int", false, Exp.float(1.), Exp.int(1));
+      comparable("SInt/SInt", true, Exp.sint(1), Exp.sint(2));
+      comparable("SInt/Int", false, Exp.sint(1), Exp.int(1));
+      comparable(
+        "Nat/Nat",
+        true,
+        Exp.nat(Util.Bigint.of_int(1)),
+        Exp.nat(Util.Bigint.of_int(2)),
+      );
+      comparable(
+        "Nat/Int",
+        false,
+        Exp.nat(Util.Bigint.of_int(1)),
+        Exp.int(1),
+      );
+    },
+  ),
+  test_case(
+    "ty_comparable: derivation quotes compare by sort",
+    `Quick,
+    () => {
+      comparable("same sort", true, drv("p", Prop), drv("q", Prop));
+      comparable("different sort", false, drv("p", Prop), drv("p", Exp));
+      comparable("quote/1", false, drv("p", Prop), Exp.int(1));
     },
   ),
   test_case(
@@ -238,6 +443,39 @@ let ty_comparable_tests = [
         false,
         Exp.int(1),
         Exp.asc(Exp.bool(true), Typ.bool()),
+      );
+      comparable("fold(1)/2", true, fold(Exp.int(1)), Exp.int(2));
+      comparable("fold(1)/true", false, fold(Exp.int(1)), Exp.bool(true));
+    },
+  ),
+  test_case(
+    "ty_comparable: explicitly unlabelled elements are transparent",
+    `Quick,
+    () => {
+      comparable("_=1/2", true, unlabelled(Exp.int(1)), Exp.int(2));
+      comparable(
+        "_=1/true",
+        false,
+        unlabelled(Exp.int(1)),
+        Exp.bool(true),
+      );
+      comparable(
+        "(_=1)/(_=1)",
+        true,
+        Exp.parens(unlabelled(Exp.int(1))),
+        Exp.parens(unlabelled(Exp.int(1))),
+      );
+      comparable(
+        "(_=1, _=2)/(_=1, _=2)",
+        true,
+        Exp.tuple([unlabelled(Exp.int(1)), unlabelled(Exp.int(2))]),
+        Exp.tuple([unlabelled(Exp.int(1)), unlabelled(Exp.int(2))]),
+      );
+      comparable(
+        "(1, 2)/(_=1, _=2)",
+        true,
+        Exp.tuple([Exp.int(1), Exp.int(2)]),
+        Exp.tuple([unlabelled(Exp.int(1)), unlabelled(Exp.int(2))]),
       );
     },
   ),
@@ -324,19 +562,52 @@ let ty_comparable_tests = [
     "ty_comparable: constructors compare by their types",
     `Quick,
     () => {
-      let sum = Typ.int();
-      let other = Typ.bool();
+      /* +A +B(Int) */
+      let ab = () =>
+        Typ.sum([variant("A", None), variant("B", Some(Typ.int()))]);
+      /* +C +D */
+      let cd = () => Typ.sum([variant("C", None), variant("D", None)]);
+      /* +N +F(Int -> Int): a payload that is a function */
+      let nf = () =>
+        Typ.sum([
+          variant("N", None),
+          variant("F", Some(Typ.arrow(Typ.int(), Typ.int()))),
+        ]);
+      let ctr = (c, ty) => Exp.constructor(c, Some(Some(ty)));
+      let ap = (c, arg_ty, sum, arg) =>
+        Exp.ap(Forward, ctr(c, Typ.arrow(arg_ty, sum)), arg);
+      comparable("A/A", true, ctr("A", ab()), ctr("A", ab()));
       comparable(
-        "same type",
+        "A/B(1)",
         true,
-        Exp.constructor("A", Some(Some(sum))),
-        Exp.constructor("B", Some(Some(sum))),
+        ctr("A", ab()),
+        ap("B", Typ.int(), ab(), Exp.int(1)),
       );
       comparable(
-        "different type",
+        "B(1)/B(2)",
+        true,
+        ap("B", Typ.int(), ab(), Exp.int(1)),
+        ap("B", Typ.int(), ab(), Exp.int(2)),
+      );
+      comparable("different sums", false, ctr("A", ab()), ctr("C", cd()));
+      comparable(
+        "applied, different sums",
         false,
-        Exp.constructor("A", Some(Some(sum))),
-        Exp.constructor("B", Some(Some(other))),
+        ap("B", Typ.int(), ab(), Exp.int(1)),
+        ctr("C", cd()),
+      );
+      comparable(
+        "function payload in the sum",
+        false,
+        ctr("N", nf()),
+        ctr("N", nf()),
+      );
+      let id = () => Exp.fn(Pat.var("x"), Exp.var("x"), None, None);
+      comparable(
+        "function payload applied",
+        false,
+        ap("F", Typ.arrow(Typ.int(), Typ.int()), nf(), id()),
+        ap("F", Typ.arrow(Typ.int(), Typ.int()), nf(), id()),
       );
       comparable(
         "untyped constructor",
@@ -348,8 +619,16 @@ let ty_comparable_tests = [
   ),
 ];
 
-let poly = (msg, expected, d1, d2) =>
+/* Equality is symmetric, so every case is checked both ways round. */
+let poly = (msg, expected, d1, d2) => {
   check(option(bool), msg, expected, DHExp.poly_equal(d1, d2));
+  check(
+    option(bool),
+    msg ++ " (swapped)",
+    expected,
+    DHExp.poly_equal(d2, d1),
+  );
+};
 
 let poly_equal_tests = [
   test_case(
@@ -361,7 +640,30 @@ let poly_equal_tests = [
       poly("true = false", Some(false), Exp.bool(true), Exp.bool(false));
       poly("\"a\" = \"a\"", Some(true), Exp.string("a"), Exp.string("a"));
       poly("1. = 1.", Some(true), Exp.float(1.), Exp.float(1.));
-      poly("1 = true", Some(false), Exp.int(1), Exp.bool(true));
+      poly("1s = 1s", Some(true), Exp.sint(1), Exp.sint(1));
+      poly("1s = 2s", Some(false), Exp.sint(1), Exp.sint(2));
+      let nat = n => Exp.nat(Util.Bigint.of_int(n));
+      poly("1n = 1n", Some(true), nat(1), nat(1));
+      poly("1n = 2n", Some(false), nat(1), nat(2));
+    },
+  ),
+  test_case(
+    "poly_equal: atoms of different classes give None",
+    `Quick,
+    () => {
+      poly("1 = true", None, Exp.int(1), Exp.bool(true));
+      poly("1 = 1.", None, Exp.int(1), Exp.float(1.));
+      poly("1s = 1", None, Exp.sint(1), Exp.int(1));
+      poly("1n = 1", None, Exp.nat(Util.Bigint.of_int(1)), Exp.int(1));
+    },
+  ),
+  test_case(
+    "poly_equal: derivation quotes",
+    `Quick,
+    () => {
+      poly("p = p", Some(true), drv("p", Prop), drv("p", Prop));
+      poly("p = q", Some(false), drv("p", Prop), drv("q", Prop));
+      poly("p = 1", None, drv("p", Prop), Exp.int(1));
     },
   ),
   test_case(
@@ -390,6 +692,39 @@ let poly_equal_tests = [
         Some(true),
         Exp.asc(Exp.int(1), Typ.int()),
         Exp.int(1),
+      );
+      poly("fold(1) = 1", Some(true), fold(Exp.int(1)), Exp.int(1));
+      poly("fold(1) = 2", Some(false), fold(Exp.int(1)), Exp.int(2));
+    },
+  ),
+  test_case(
+    "poly_equal: explicitly unlabelled elements are transparent",
+    `Quick,
+    () => {
+      poly("_=1 = 1", Some(true), unlabelled(Exp.int(1)), Exp.int(1));
+      poly(
+        "(_=1) = (_=1)",
+        Some(true),
+        Exp.parens(unlabelled(Exp.int(1))),
+        Exp.parens(unlabelled(Exp.int(1))),
+      );
+      poly(
+        "(_=1, _=2) = (_=1, _=2)",
+        Some(true),
+        Exp.tuple([unlabelled(Exp.int(1)), unlabelled(Exp.int(2))]),
+        Exp.tuple([unlabelled(Exp.int(1)), unlabelled(Exp.int(2))]),
+      );
+      poly(
+        "(_=1, _=2) = (_=1, _=3)",
+        Some(false),
+        Exp.tuple([unlabelled(Exp.int(1)), unlabelled(Exp.int(2))]),
+        Exp.tuple([unlabelled(Exp.int(1)), unlabelled(Exp.int(3))]),
+      );
+      poly(
+        "(1, 2) = (_=1, _=2)",
+        Some(true),
+        Exp.tuple([Exp.int(1), Exp.int(2)]),
+        Exp.tuple([unlabelled(Exp.int(1)), unlabelled(Exp.int(2))]),
       );
     },
   ),
@@ -445,6 +780,12 @@ let poly_equal_tests = [
         Some(false),
         Exp.tup_label(Exp.label("a"), Exp.int(1)),
         Exp.tup_label(Exp.label("a"), Exp.int(2)),
+      );
+      poly(
+        "a=1 = b=1",
+        None,
+        Exp.tup_label(Exp.label("a"), Exp.int(1)),
+        Exp.tup_label(Exp.label("b"), Exp.int(1)),
       );
     },
   ),
