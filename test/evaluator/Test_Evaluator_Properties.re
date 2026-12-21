@@ -341,7 +341,10 @@ let pattern_equivalence_singleton_label_test =
             LimitedCompleted((let_value, _)),
           ) =>
           Equality.ignoring_ascriptions.exp(ascription_value, let_value)
-        | _ => fail("a form exceeded the step limit")
+        | (StepLimitExceeded, StepLimitExceeded)
+        | (StepLimitExceeded, LimitedCompleted(_))
+        | (LimitedCompleted(_), StepLimitExceeded) =>
+          fail("a form exceeded the step limit")
         };
       };
       if (List.exists(
