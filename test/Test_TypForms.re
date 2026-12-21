@@ -1000,6 +1000,58 @@ let elaboration_tests = [
       /* Substitution must keep a `TypFun`; any other result is a failure. */
       | _ => fail("expected a typfun")
       };
+      /* When both binders capture, each gets its own fresh name. */
+      let renamed =
+        DHExp.ty_subst(
+          t(Prod([var("d"), var("e")])),
+          tvar("a"),
+          exp(
+            TypFun(
+              tp(Tuple([tvar("d"), tvar("e")])),
+              exp(
+                Asc(
+                  exp(Var("x")),
+                  t(Prod([var("a"), var("d"), var("e")])),
+                ),
+              ),
+              None,
+            ),
+          ),
+        );
+      switch (DHExp.term_of(renamed)) {
+      | TypFun(binders, body, _) =>
+        switch (TPat.tyvars_of(binders)) {
+        | [d, e] =>
+          let free = [name("d"), name("e")];
+          let is_free = List.mem(free, ~equal=TyVar.equal);
+          check(bool, "first binder avoids free names", false, is_free(d));
+          check(bool, "second binder avoids free names", false, is_free(e));
+          check(bool, "binders stay distinct", false, TyVar.equal(d, e));
+          /* Bound uses follow their binders; the argument stays free. */
+          check(
+            bool,
+            "body",
+            true,
+            Exp.fast_equal(
+              exp(
+                Asc(
+                  exp(Var("x")),
+                  t(
+                    Prod([
+                      t(Prod([var("d"), var("e")])),
+                      t(Var(d)),
+                      t(Var(e)),
+                    ]),
+                  ),
+                ),
+              ),
+              body,
+            ),
+          );
+        | _ => fail("expected two binders")
+        }
+      | _ => fail("expected a typfun")
+      };
     },
   ),
   test_case(
