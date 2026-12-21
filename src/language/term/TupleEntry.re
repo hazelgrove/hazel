@@ -113,6 +113,15 @@ let with_inferred_label = (name, entry: t('e)): t('e) =>
   };
 
 /* Keep whole entries: an unknown label is not an absent label. */
+let extension = (left: list(t('e)), right: list(t('e))): list(t('e)) => {
+  let keyed = entry => (known_label_name(entry), entry);
+  LabeledTuple.extension(
+    List.map(left, ~f=keyed),
+    List.map(right, ~f=keyed),
+  )
+  |> List.map(~f=snd);
+};
+
 /* Whether filling an unknown label could make extending left with right
    join two entries under one label: an unknown label on one side, and a
    named or unknown label on the other. */
@@ -127,13 +136,4 @@ let extension_may_collide = (left: list(t('e)), right: list(t('e))): bool => {
   && List.exists(right, ~f=labeled)
   || List.exists(right, ~f=label_unknown)
   && List.exists(left, ~f=labeled);
-};
-
-let extension = (left: list(t('e)), right: list(t('e))): list(t('e)) => {
-  let keyed = entry => (known_label_name(entry), entry);
-  LabeledTuple.extension(
-    List.map(left, ~f=keyed),
-    List.map(right, ~f=keyed),
-  )
-  |> List.map(~f=snd);
 };
