@@ -68,18 +68,23 @@ let find_tvar_binding =
     }
   );
 
+/* Find InfoTyp Var entries for type variable references, as the payload */
+let find_tvar_ref_typs =
+    (info_map: Statics.Map.t, name: string): list((Id.t, Info.typ)) =>
+  Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
+    switch (info) {
+    | InfoTyp({ user_term: { term: Var(n), _ }, _ } as ti)
+        when TyVar.equal(n, TyVar.of_written(name)) => [(id, ti), ...acc]
+    | _ => acc
+    }
+  );
+
 /* Find InfoTyp Var entries for type variable references */
 let find_tvar_refs =
     (info_map: Statics.Map.t, name: string): list((Id.t, Info.t)) =>
-  Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
-    switch (info) {
-    | InfoTyp({ user_term: { term: Var(n), _ }, _ })
-        when TyVar.equal(n, TyVar.of_written(name)) => [
-        (id, info),
-        ...acc,
-      ]
-    | _ => acc
-    }
+  List.map(
+    ~f=((id, ti)) => (id, Info.InfoTyp(ti)),
+    find_tvar_ref_typs(info_map, name),
   );
 
 let highlight_ids = (info_map, info) =>
@@ -582,14 +587,11 @@ let test_ctr_def_named_like_its_type =
       let (ctr_defs, anns) =
         List.partition_tf(
           ~f=
-            ((_, info: Info.t)) =>
-              switch (info) {
-              | InfoTyp(ti) => Info.typ_is_constructor_expected(ti)
-              | _ => false
-              },
-          find_tvar_refs(info_map, "Foo"),
+            ((_, ti)) => Info.typ_is_constructor_expected(ti),
+          find_tvar_ref_typs(info_map, "Foo"),
         );
-      let (_, ann_info) = first("Foo annotation", anns);
+      let (_, ann_ti) = first("Foo annotation", anns);
+      let ann_info = Info.InfoTyp(ann_ti);
       let ann_ids = highlight_ids(info_map, ann_info);
       check(
         bool,
