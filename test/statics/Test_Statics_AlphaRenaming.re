@@ -396,8 +396,8 @@ let constructor = (scope): choice(string) =>
         )
       ) {
       | None
-      | Some({sort: Ctor, _}) => true
-      | Some({sort: Type(_) | Value(_), _}) => false
+      | Some({ sort: Ctor, _ }) => true
+      | Some({ sort: Type(_) | Value(_), _ }) => false
       }
     ),
   );
@@ -483,14 +483,14 @@ let rec ctrs_of = (scope, t: typ): list(string) => {
     body(t);
   | Var(a) =>
     switch (List.find(seen(Type([]), scope), ~f=named(a))) {
-    | Some({sort: Type(cs), _}) => cs
-    | Some({sort: Value(_) | Ctor, _})
+    | Some({ sort: Type(cs), _ }) => cs
+    | Some({ sort: Value(_) | Ctor, _ })
     | None => []
     }
   | Path(m, path) =>
     switch (List.find(List.filter(scope, ~f=in_typ), ~f=named(m))) {
-    | Some({sort: Value(Some(ms)), _}) => member_ctrs(ms, path)
-    | Some({sort: Type(_) | Value(None) | Ctor, _})
+    | Some({ sort: Value(Some(ms)), _ }) => member_ctrs(ms, path)
+    | Some({ sort: Type(_) | Value(None) | Ctor, _ })
     | None => []
     }
   | Int
@@ -747,8 +747,8 @@ and items = (counter, scope, fuel, rs): (list(item), members) => {
   );
 };
 
-let program: Gen.t(exp) =
-  rs => exp(ref(0), [], 6 + Gen.int_bound(8, rs), rs);
+let program: Gen.t(exp) = rs =>
+  exp(ref(0), [], 6 + Gen.int_bound(8, rs), rs);
 
 /* Each shrink replaces a part by a leaf, or a part by a part of it that is
    in the same scope, so references keep naming the same binders. A `let`'s
@@ -793,29 +793,28 @@ module Shrink = {
      sum, under its `rec`s, keeps its constructors, a reference or path to
      a type that may be a sum is kept, and anything else shrinks to none of
      those. */
-  let rec definition: QCheck.Shrink.t(typ) =
-    t =>
-      switch (head(t), t) {
-      | (Sum(_), Rec(a, t)) => definition(t) >|= (t => Rec(a, t))
-      | (Sum(_), Sum(vs)) => arguments(vs) >|= (vs => Sum(vs))
-      | (Var(_) | Path(_), _) => empty
-      | _ =>
-        filter(
-          t =>
-            switch (head(t)) {
-            | Sum(_)
-            | Var(_)
-            | Path(_) => false
-            | Int
-            | Bool
-            | Arrow(_)
-            | Poly(_)
-            | Signature(_)
-            | Rec(_) => true
-            },
-          typ(t),
-        )
-      };
+  let rec definition: QCheck.Shrink.t(typ) = t =>
+    switch (head(t), t) {
+    | (Sum(_), Rec(a, t)) => definition(t) >|= (t => Rec(a, t))
+    | (Sum(_), Sum(vs)) => arguments(vs) >|= (vs => Sum(vs))
+    | (Var(_) | Path(_), _) => empty
+    | _ =>
+      filter(
+        t =>
+          switch (head(t)) {
+          | Sum(_)
+          | Var(_)
+          | Path(_) => false
+          | Int
+          | Bool
+          | Arrow(_)
+          | Poly(_)
+          | Signature(_)
+          | Rec(_) => true
+          },
+        typ(t),
+      )
+    };
 
   let not_fun = (shrink, d) => filter(d => !is_fun(d), shrink(d));
 

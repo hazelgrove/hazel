@@ -37,7 +37,7 @@ type entry =
   | TVarEntry(tvar_entry)
   | LivelitEntry(LivelitCtx.raw_livelit);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t =
   pri {
     use_mode: option(Operators.mode), // None if elaboration has already occurred

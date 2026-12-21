@@ -2,7 +2,7 @@ open Util.OptUtil.Syntax;
 module Info = Info;
 
 module Map = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Id.Map.t(Info.t);
 
   let empty = Id.Map.empty;
@@ -46,7 +46,7 @@ module Map = {
   /* The ids of binding sites for for all references in term with `id` */
   let refs_in = (m: t, id: Id.t): Binding.s =>
     switch (lookup(id, m)) {
-    | Some(InfoExp({co_ctx, ctx, _})) =>
+    | Some(InfoExp({ co_ctx, ctx, _ })) =>
       co_ctx
       |> Util.VarMap.to_list
       |> List.map(~f=((n, _)) => Ctx.binding_of(ctx, n))
@@ -55,7 +55,7 @@ module Map = {
 
   let bound_in = (m: t, id: Id.t): Binding.s =>
     switch (lookup(id, m)) {
-    | Some(InfoPat({user_term, _})) => Pat.bindings(user_term)
+    | Some(InfoPat({ user_term, _ })) => Pat.bindings(user_term)
     | _ => []
     };
 
@@ -80,10 +80,10 @@ module Map = {
       | Some(_) as b => b
       | None =>
         switch (ci) {
-        | Info.InfoPat({user_term: {term: Var(_), _}, _})
-        | Info.InfoTPat({user_term: {term: Var(_), _}, _})
+        | Info.InfoPat({ user_term: { term: Var(_), _ }, _ })
+        | Info.InfoTPat({ user_term: { term: Var(_), _ }, _ })
         | Info.InfoTyp({
-            user_term: {term: Var(_), _},
+            user_term: { term: Var(_), _ },
             expects:
               TypExpectation.ConstructorExpected(_, _) |
               TypExpectation.VariantExpected(_),
@@ -122,14 +122,14 @@ module Map = {
       | [ancestor_id, ...rest] =>
         let* ci = lookup(ancestor_id, statics);
         switch (ci) {
-        | InfoExp({user_term: {term: Let(pat, def, _), _}, _})
-        | InfoMod({user_term: {term: ModLet(pat, def), _}, _}) =>
+        | InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ })
+        | InfoMod({ user_term: { term: ModLet(pat, def), _ }, _ }) =>
           /* Pat.bindings drops the function-definition sugar's name: match
              that binding too, else the enclosing let is never found. */
           let binds = Pat.bindings(pat) @ Pat.bindings(Pat.binder(pat));
           List.exists(binds, ~f=(b: Binding.t) => Id.equal(b.id, binding_id))
             ? Some(IdTagged.rep_id(def)) : climb(rest);
-        | InfoMod({user_term: {term: ModuleMod(mp, def), _}, _}) =>
+        | InfoMod({ user_term: { term: ModuleMod(mp, def), _ }, _ }) =>
           List.exists(Pat.bindings(MPat.to_pat(mp)), ~f=(b: Binding.t) =>
             Id.equal(b.id, binding_id)
           )
@@ -161,9 +161,9 @@ module Map = {
 
   let ty_of = (id: Id.t, m: t): option(Typ.t) =>
     switch (lookup(id, m)) {
-    | Some(InfoExp({elab_syn_ty, _})) => Some(elab_syn_ty)
-    | Some(InfoPat({ty, _})) => Some(ty)
-    | Some(InfoMod({ty, _})) => ty
+    | Some(InfoExp({ elab_syn_ty, _ })) => Some(elab_syn_ty)
+    | Some(InfoPat({ ty, _ })) => Some(ty)
+    | Some(InfoMod({ ty, _ })) => ty
     | _ => None
     };
 
@@ -291,7 +291,7 @@ let patch_syn_tys_exp = (m: Map.t, e: Exp.t, new_syn_ty: Typ.t): Map.t =>
 /* Strip TupLabel(ExplicitNonlabel, _) wrappers on expectation. */
 let rec ana_skip_explicit_nonlabel = (ty_ana: Typ.t): Typ.t =>
   switch (ty_ana.term) {
-  | TupLabel({term: ExplicitNonlabel, _}, ana_inner) =>
+  | TupLabel({ term: ExplicitNonlabel, _ }, ana_inner) =>
     ana_skip_explicit_nonlabel(ana_inner)
   | _ => ty_ana
   };
@@ -411,7 +411,7 @@ let cast_unless_equal = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty: Typ.t): Exp.t =>
 /* `d`, of type `t`, cast to `t'` if there is one, except to the internal `?`. */
 let ascribe = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
   switch (t') {
-  | Some({term: Unknown(Internal), _})
+  | Some({ term: Unknown(Internal), _ })
   | None => d
   | Some(ty) => cast_unless_equal(ctx, d, t, ty)
   };

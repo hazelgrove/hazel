@@ -40,7 +40,7 @@ module Print = {
       fun
       | Tile(t) as piece =>
         switch (Id.Map.find(shown, t.id)) {
-        | Some({written, tag: Some(tag), _}) =>
+        | Some({ written, tag: Some(tag), _ }) =>
           let (form, sort) = Form.classify_label(t.sort, [written ++ tag]);
           [
             Tile({
@@ -49,7 +49,7 @@ module Print = {
               sort,
             }),
           ];
-        | Some({tag: None, _})
+        | Some({ tag: None, _ })
         | None => [piece]
         }
       | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece];
@@ -82,11 +82,14 @@ let string_of_parts = (parts: list(part)): string =>
   |> String.concat(~sep="");
 
 let codes = (names: list(Var.t)): list(part) =>
-  List.intersperse(List.map(~f=name => Code(name), names), ~sep=Text(", "));
+  List.intersperse(
+    List.map(~f=name => Code(name), names),
+    ~sep=Text(", "),
+  );
 
 /* [what] names the sort of member, e.g. "type member". */
 let member_not_found_parts =
-    (what: string, {name, members}: Mark.member_not_found): list(part) =>
+    (what: string, { name, members }: Mark.member_not_found): list(part) =>
   [Text("Module has no " ++ what ++ " "), Label(name)]
   @ (
     switch (members) {
@@ -167,7 +170,7 @@ let module_member_is_type_parts = (name: Var.t): list(part) => [
   ),
 ];
 
-let compare_fun_parts = ({ty, found}: Mark.compare_fun): list(part) =>
+let compare_fun_parts = ({ ty, found }: Mark.compare_fun): list(part) =>
   [Text("Values of type "), Type(ty), Text(" cannot be compared: ")]
   @ (
     switch (found.members) {
@@ -230,7 +233,7 @@ let core_mark_string =
     )
   | DuplicateLabel(_, _) => "Duplicate label"
   | DuplicateVar(_, _) => "Duplicate variable"
-  | TupleLabelError({malformed_labels: [], duplicate_labels: [], typ, _}) =>
+  | TupleLabelError({ malformed_labels: [], duplicate_labels: [], typ, _ }) =>
     LabeledTupleStaticsHelpers.shape_mismatch_message(ctx, ~ana, ~syn=typ)
     |> Option.value(~default="Invalid tuple label")
   | TupleLabelError(_) => "Invalid tuple label"
@@ -241,7 +244,7 @@ let core_mark_string =
   | FreeConstructor(_name) => prn("Constructor is not defined")
   | CtrPatMissingArg(name) =>
     prn("Constructor %s needs an argument in a pattern", name)
-  | ExpectationMismatch({ana, syn}) => expectation(ana, syn)
+  | ExpectationMismatch({ ana, syn }) => expectation(ana, syn)
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
     prn(
@@ -345,7 +348,7 @@ let exp_mark_to_string =
   | BuiltinError(ArgumentMustBeListOfTuples) => "Argument must be a list of labeled tuples"
   | BuiltinError(PivotLabelIsNotString(ty)) =>
     prn("Pivot column must be a string, but got: %s", Print.typ(ty))
-  | InvalidUseMode({bad_typ, _}) =>
+  | InvalidUseMode({ bad_typ, _ }) =>
     prn(
       "Cannot use type %s for number operators and literals.",
       Print.typ(bad_typ),
@@ -369,9 +372,9 @@ let exp_mark_to_string =
     member_not_found_string("member", not_found)
   | ModuleMemberIsType(name) =>
     string_of_parts(module_member_is_type_parts(name))
-  | ModuleTypeMemberMismatch({name, expected, actual}) =>
+  | ModuleTypeMemberMismatch({ name, expected, actual }) =>
     type_member_mismatch_string(name, ~expected, ~actual)
-  | IsLivelitName({name, _}) =>
+  | IsLivelitName({ name, _ }) =>
     switch (Ctx.lookup_livelit(ctx, name)) {
     | None => "Livelit unbound and not found"
     | Some(_) => "(internal)"
@@ -455,10 +458,10 @@ let typ_mark_string: Mark.t => string =
       TypExpectation.module_member_to_string(member),
       not_found,
     )
-  | TypWantModule({name, typ}) =>
+  | TypWantModule({ name, typ }) =>
     string_of_parts(want_module_parts(name, typ))
   | TypFreePathRoot(name) => string_of_parts(free_path_root_parts(name))
-  | ModuleTypeMemberMismatch({name, expected, actual}) =>
+  | ModuleTypeMemberMismatch({ name, expected, actual }) =>
     type_member_mismatch_string(name, ~expected, ~actual)
   | _ => "(static error)";
 
@@ -535,7 +538,7 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
     | Some(err) => drv_error(err)
     | None => "(static error)"
     }
-  | InfoExp({ctx, ana, cls, _}) =>
+  | InfoExp({ ctx, ana, cls, _ }) =>
     switch (Mark.highest(marks)) {
     | Some(m) =>
       String.concat(
@@ -547,7 +550,8 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
       )
     | None => "(static error)"
     }
-  | InfoPat({ctx, ana, cls, _}) => pat_marks_to_string(~cls, ctx, ana, marks)
+  | InfoPat({ ctx, ana, cls, _ }) =>
+    pat_marks_to_string(~cls, ctx, ana, marks)
   | InfoTyp(_) =>
     switch (marks) {
     | [] => "(static error)"
@@ -566,7 +570,7 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
       | None => ""
       }
     }
-  | InfoMod({ctx, cls, _}) =>
+  | InfoMod({ ctx, cls, _ }) =>
     switch (Mark.highest(marks)) {
     | Some(m) =>
       exp_mark_to_string(~cls, ctx, Unknown(Internal) |> Typ.temp, m)
@@ -585,14 +589,14 @@ let format_error = (term, error) =>
 
 let term_string_of: Info.t => string =
   fun
-  | InfoDrv({term, _}) => Print.term(Drv(term))
-  | InfoExp({user_term, _}) => Print.term(Exp(user_term))
-  | InfoPat({user_term, _}) => Print.term(Pat(user_term))
-  | InfoTyp({user_term, _}) => Print.term(Typ(user_term))
-  | InfoTPat({user_term, _}) => Print.term(TPat(user_term))
-  | InfoMod({user_term, _}) => Print.term(Mod(user_term))
-  | InfoSig({user_term, _}) => Print.term(Sig(user_term))
-  | InfoMPat({user_term, _}) => Print.term(MPat(user_term))
+  | InfoDrv({ term, _ }) => Print.term(Drv(term))
+  | InfoExp({ user_term, _ }) => Print.term(Exp(user_term))
+  | InfoPat({ user_term, _ }) => Print.term(Pat(user_term))
+  | InfoTyp({ user_term, _ }) => Print.term(Typ(user_term))
+  | InfoTPat({ user_term, _ }) => Print.term(TPat(user_term))
+  | InfoMod({ user_term, _ }) => Print.term(Mod(user_term))
+  | InfoSig({ user_term, _ }) => Print.term(Sig(user_term))
+  | InfoMPat({ user_term, _ }) => Print.term(MPat(user_term))
   | Secondary(_) => failwith("ChatLSP: term_string_of: Secondary");
 
 let all = (info_map: Statics.Map.t): list(string) => {

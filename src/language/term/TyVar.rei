@@ -9,7 +9,7 @@
    binders would print alike, one is numbered apart (Typ.named). Every
    variable keeps the name it was written as, which is its text. */
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t;
 
 let compare: (t, t) => int;

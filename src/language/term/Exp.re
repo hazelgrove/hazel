@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Invalid
   | EmptyHole
@@ -78,11 +78,10 @@ let annotation_trace = (e: t): list(annotation_entry) =>
 let fast_equal_with_annotations =
   Equality.with_annotations(fast_equal_eq).exp;
 
-let temp: term => t =
-  term => {
-    term,
-    annotation: IdTagged.IdTag.temp(),
-  };
+let temp: term => t = term => {
+  term,
+  annotation: IdTagged.IdTag.temp(),
+};
 let fresh: term => t = IdTagged.fresh;
 
 let hole = (tms: list(TermBase.Any.t)): term =>
@@ -276,61 +275,59 @@ let show_cls: cls => string =
   | Module => "Module expression"
   | ModuleExp => "Module definition";
 
-let rec match_tup_label: t => option((LabeledTuple.label, t)) = {
-  e => {
-    switch (e.term) {
-    | Parens(e)
-    | Projector(_, e)
-    | Asc(e, _) => match_tup_label(e)
-    | TupLabel(elab, e') =>
-      switch (strip_wrappers(elab).term) {
-      | Label(name) => Some((name, e'))
-      | _ => None
-      }
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | DrvQuote(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Fun(_)
-    | TypFun(_)
-    | Tuple(_)
-    | Label(_)
-    | ExplicitNonlabel
-    | Dot(_)
-    | LivelitName(_)
-    | Var(_)
-    | Let(_)
-    | Theorem(_)
-    | ProofObject(_)
-    | Forall(_)
-    | FixF(_)
-    | TyAlias(_)
-    | Use(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | If(_)
-    | Seq(_)
-    | Test(_)
-    | HintedTest(_)
-    | Filter(_)
-    | Closure(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | BuiltinFun(_)
-    | Match(_)
-    | TupleExtension(_)
-    | Module(_)
-    | ModuleExp(_) => None
-    };
+let rec match_tup_label: t => option((LabeledTuple.label, t)) = e => {
+  switch (e.term) {
+  | Parens(e)
+  | Projector(_, e)
+  | Asc(e, _) => match_tup_label(e)
+  | TupLabel(elab, e') =>
+    switch (strip_wrappers(elab).term) {
+    | Label(name) => Some((name, e'))
+    | _ => None
+    }
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Module(_)
+  | ModuleExp(_) => None
   };
 };
 
@@ -342,9 +339,8 @@ let dot_tuple_entry = (e1: t, e2: t): option(t) =>
   | _ => None
   };
 
-let get_label: t => option(LabeledTuple.label) = {
-  e => match_tup_label(e) |> Option.map(~f=fst);
-};
+let get_label: t => option(LabeledTuple.label) = e =>
+  match_tup_label(e) |> Option.map(~f=fst);
 
 // Typfun should be treated as a function here as this is only used to
 // determine when to allow for recursive definitions in a let binding.
@@ -629,21 +625,26 @@ let (replace_all_ids, replace_all_ids_typ) = {
     ...IdTagged.IdTag.mk_internal([id]),
     lexeme: annotation.lexeme,
   };
-  let f:
-    'a.
-    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
-   =
-    (continue, exp) =>
-      {
-        ...exp,
-        annotation: fresh_annotation(Id.mk(), exp.annotation),
-      }
-      |> continue;
-  let keep:
-    'a.
-    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
-   =
-    (continue, x) => continue(x);
+  let f
+      :
+          'a.
+          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+          IdTagged.t('a)
+         =
+      (continue, exp) =>
+    {
+      ...exp,
+      annotation: fresh_annotation(Id.mk(), exp.annotation),
+    }
+    |> continue;
+  let keep
+      :
+          'a.
+          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+          IdTagged.t('a)
+         =
+      (continue, x) =>
+    continue(x);
   /* A mention names its binder by the binder's id: a type pattern's
      (Typ.named_at), or, for the root of a path like `m.T`, the value
      binder's, a pattern's, a module item's or a signature item's
@@ -674,24 +675,26 @@ let (replace_all_ids, replace_all_ids_typ) = {
       path: [],
     };
   };
-  let around:
-    'a.
-    (
-      Walk.t,
-      (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a),
-      IdTagged.t('a) => IdTagged.t('a),
-      IdTagged.t('a)
-    ) =>
-    IdTagged.t('a)
-   =
-    (walk, f, continue, x) => {
-      let outer = walk.path;
-      walk.visited = walk.visited + 1;
-      walk.path = [walk.visited, ...outer];
-      let x = f(continue, x);
-      walk.path = outer;
-      x;
-    };
+  let around
+      :
+          'a.
+          (
+            Walk.t,
+            (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+            IdTagged.t('a),
+            IdTagged.t('a) => IdTagged.t('a),
+            IdTagged.t('a)
+          ) =>
+          IdTagged.t('a)
+         =
+      (walk, f, continue, x) => {
+    let outer = walk.path;
+    walk.visited = walk.visited + 1;
+    walk.path = [walk.visited, ...outer];
+    let x = f(continue, x);
+    walk.path = outer;
+    x;
+  };
   /* Each binder id's occurrences: the path to each, innermost first, and
      the occurrence's fresh id. Paths are only compared, root first, when
      an id occurs more than once. */
@@ -727,26 +730,27 @@ let (replace_all_ids, replace_all_ids_typ) = {
       )
       |> Option.map(~f=snd);
     };
-  let rebind:
-    'a.
-    (
-      Walk.t,
-      IdTagged.t('a) => Id.t,
-      Id.Map.t(list((list(int), Id.t))),
-      IdTagged.t('a) => IdTagged.t('a),
-      IdTagged.t('a)
-    ) =>
-    IdTagged.t('a)
-   =
-    (walk, rep_id, binders, continue, x) =>
-      continue({
-        ...x,
-        annotation:
-          fresh_annotation(
-            Option.value_exn(fresh_for(walk, binders, rep_id(x))),
-            x.annotation,
-          ),
-      });
+  let rebind
+      :
+          'a.
+          (
+            Walk.t,
+            IdTagged.t('a) => Id.t,
+            Id.Map.t(list((list(int), Id.t))),
+            IdTagged.t('a) => IdTagged.t('a),
+            IdTagged.t('a)
+          ) =>
+          IdTagged.t('a)
+         =
+      (walk, rep_id, binders, continue, x) =>
+    continue({
+      ...x,
+      annotation:
+        fresh_annotation(
+          Option.value_exn(fresh_for(walk, binders, rep_id(x))),
+          x.annotation,
+        ),
+    });
   let moved = (walk, binders, x: TyVar.t): TyVar.t =>
     switch (TyVar.site(x)) {
     | Some(Binder(id)) =>

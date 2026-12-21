@@ -25,7 +25,7 @@ let append_marks_for_term = append_mark_exp;
 
 let typ_entry_to_tuple_entry = (entry: Typ.t) => {
   switch (entry.term) {
-  | TupLabel({term: Label(l), _}, typ) => Labeled(Some(l), typ)
+  | TupLabel({ term: Label(l), _ }, typ) => Labeled(Some(l), typ)
   | TupLabel(_, typ) => Labeled(None, typ)
   | _ => Unlabeled(entry)
   };
@@ -116,8 +116,8 @@ let analyze_table_argument = (module S: ExpressionStatics, ~ctx, m, table) => {
     ~extract_entries=
       typ =>
         switch (typ.term) {
-        | List({term: Prod(entries), _}) => Success(entries)
-        | List({term: Unknown(_), _}) => Unknown
+        | List({ term: Prod(entries), _ }) => Success(entries)
+        | List({ term: Unknown(_), _ }) => Unknown
         | Unknown(_) => Unknown
         | _ => Failure
         },

@@ -116,7 +116,7 @@ module Utils = {
       (~start_point: Info.t, ~info_map: Id.Map.t(Info.t)): option(Info.t) => {
     let initial_nominee =
       switch (start_point) {
-      | InfoExp({user_term: term, _}) =>
+      | InfoExp({ user_term: term, _ }) =>
         switch (Exp.term_of(term)) {
         | Let(_) => Some(start_point) // if it is a let binding, then this term is a nominee
         | TyAlias(_) => Some(start_point) // if it is a type binding, then this term is a nominee
@@ -137,7 +137,7 @@ module Utils = {
         let candidate = Id.Map.find_exn(info_map, candidate);
         let nominee =
           switch (candidate) {
-          | InfoExp({user_term: term, _}) =>
+          | InfoExp({ user_term: term, _ }) =>
             switch (Exp.term_of(term)) {
             | Let(pat, def, body) =>
               let pat_id = Pat.rep_id(pat);
@@ -266,14 +266,14 @@ module Namer = {
 
   let mk_name = (info: Info.t): string => {
     switch (info) {
-    | InfoExp({user_term: term, _}) =>
+    | InfoExp({ user_term: term, _ }) =>
       switch (Exp.term_of(term)) {
       | Let(pat, _, _) => mk_name_from_pat(pat)
       | TyAlias(tpat, _, _) => mk_name_from_tpat(tpat)
       | ModuleExp(mp, _, _) => mk_name_from_mpat(mp)
       | _ => raise(Failure("Not a valid expression to make a name from"))
       }
-    | InfoMod({user_term: item, _}) =>
+    | InfoMod({ user_term: item, _ }) =>
       switch (item.term) {
       | ModLet(pat, _) => mk_name_from_pat(pat)
       | ModType(tpat, _) => mk_name_from_tpat(tpat)
@@ -298,7 +298,7 @@ module MoveOffWhitespaceHelper = {
   let is_on_whitespace = (z: Zipper.t): bool => {
     // Use for_index which only ignores secondary pieces, not grout pieces
     switch (Indicated.for_index(z)) {
-    | Some({piece, _}) =>
+    | Some({ piece, _ }) =>
       Piece.is_secondary(piece)
       || Piece.is_grout(piece)
       || Piece.is_convex(piece)
@@ -328,10 +328,10 @@ module MoveOffWhitespaceHelper = {
   };
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type node = HighLevelNodeMapModel.node;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = HighLevelNodeMapModel.t;
 
 let id_of = (node: node) => {
@@ -480,7 +480,7 @@ let rec build_children =
     Utils.typ_to_info(term, info_map);
 
   switch (candidate) {
-  | InfoExp({user_term: term, _}) =>
+  | InfoExp({ user_term: term, _ }) =>
     switch (Exp.term_of(term)) {
     | Let(_, def, body) =>
       // Add this node to the node map
@@ -716,7 +716,7 @@ let binding_id_to_syntax_projector_target_id =
   | None => None
   | Some(node) =>
     switch (node.info) {
-    | InfoExp({user_term: term, _}) =>
+    | InfoExp({ user_term: term, _ }) =>
       switch (Exp.term_of(term)) {
       | Let(_, def, _) => Some(Exp.rep_id(def))
       | TyAlias(_, typ, _) => Some(Typ.rep_id(typ))

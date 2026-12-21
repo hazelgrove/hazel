@@ -20,7 +20,7 @@ let rec_binder_ids = (name: string, code: string): list((Id.t, Id.t)) => {
         )
         |> Option.value(~default=TyVar.of_written(name));
       switch (Ctx.lookup_alias(ctx, x), Ctx.lookup_tvar_id(ctx, x)) {
-      | (Some({term: Rec(tp, _), _}), Some(id)) => [
+      | (Some({ term: Rec(tp, _), _ }), Some(id)) => [
           (TPat.rep_id(tp), id),
           ...pairs,
         ]

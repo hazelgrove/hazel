@@ -49,7 +49,7 @@ and prepare = (env: Environment.t(Exp.t), free: list(Var.t)) => {
   let inserted =
     List.filter_map(free, ~f=y =>
       switch (Environment.lookup(env, y)) {
-      | Some({term: Var(x), _}) when String.equal(x, y) => None
+      | Some({ term: Var(x), _ }) when String.equal(x, y) => None
       | Some(v) => Some((y, in_exp(Environment.empty, v)))
       | None => None
       }
@@ -73,7 +73,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         // binder) has already normalised the value.
         | Var(x) =>
           switch (Environment.lookup(env, x)) {
-          | Some({term: Var(y), _}) when String.equal(y, x) => e
+          | Some({ term: Var(y), _ }) when String.equal(y, x) => e
           /* Each copy gets its own ids. `prepare` has already expanded the
              value's closures, so re-iding here reaches what they held
              (#2493/F31) */
@@ -329,7 +329,9 @@ and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
           Sig(Open(List.map(~f=Sig.map_typ(in_typ(avoid, env)), items)))
           |> rewrap
         | Sig(Closed(items)) =>
-          Sig(Closed(ClosedSig.map(Sig.map_typ(in_typ(avoid, env)), items)))
+          Sig(
+            Closed(ClosedSig.map(Sig.map_typ(in_typ(avoid, env)), items)),
+          )
           |> rewrap
         };
       },

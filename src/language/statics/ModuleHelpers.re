@@ -44,7 +44,7 @@ let declared_type_names = (items: list(Mod.t)): list(Var.t) =>
   items
   |> List.filter_map(~f=(item: Mod.t) =>
        switch (item.term) {
-       | ModType({term: Var(n), _}, _) => Some(TyVar.written(n))
+       | ModType({ term: Var(n), _ }, _) => Some(TyVar.written(n))
        | Invalid(_)
        | EmptyHole
        | MultiHole(_)
@@ -135,7 +135,7 @@ let rec expected_pat_type =
   | Asc(p, _)
   | Parens(p)
   | Projector(_, p) => go(p)
-  | TupLabel({term: Label(l), _}, p) =>
+  | TupLabel({ term: Label(l), _ }, p) =>
     go(p)
     |> Option.map(~f=e =>
          {
@@ -247,7 +247,7 @@ let has_hole_binder = (items: list(Mod.t)): bool =>
         | MultiHole(_) => true
         | ModLet(pat, _) => Pat.has_hole_binder(Pat.binder(pat))
         | ModuleMod(mp, _) => MPat.has_hole(mp)
-        | ModType({term: EmptyHole | MultiHole(_), _}, _) => true
+        | ModType({ term: EmptyHole | MultiHole(_), _ }, _) => true
         | ModType(_)
         | ModExp(_)
         | ModVal(_)

@@ -155,9 +155,9 @@ let view_type =
   let after_tag = tag => [span_c("binder-tag", [text(tag)])];
   let extras = (tile: Id.t): option(Code.extras) =>
     switch (Id.Map.find(vars, tile)) {
-    | Some({site: None, tag: None, _})
+    | Some({ site: None, tag: None, _ })
     | None => None
-    | Some({site, tag, _}) =>
+    | Some({ site, tag, _ }) =>
       Some({
         attrs: Option.value_map(site, ~default=[], ~f=link),
         after: Option.value_map(tag, ~default=[], ~f=after_tag),
@@ -312,7 +312,7 @@ let core_mark_err_view =
       ]
     | CompareFun(c) =>
       parts_view(~view_type, Haz3lcore.ErrorPrint.compare_fun_parts(c))
-    | ExpectationMismatch({ana, syn}) => expectation_view(~ana, ~syn)
+    | ExpectationMismatch({ ana, syn }) => expectation_view(~ana, ~syn)
     | NoMeet(PolyEq, tys)
     | NoMeet(_, tys) when Typ.is_syn_switch(ana) => [
         text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
@@ -450,11 +450,11 @@ let common_ok_view =
       ]
     | (Exp(EmptyHole), Syn(_)) => [text("Fillable by any expression")]
     | (Pat(EmptyHole), Syn(_)) => [text("Fillable by any pattern")]
-    | (Exp(EmptyHole), Ana(Consistent({ana, _}))) => [
+    | (Exp(EmptyHole), Ana(Consistent({ ana, _ }))) => [
         text("Fillable by any expression of type"),
         view_type(ana),
       ]
-    | (Pat(EmptyHole), Ana(Consistent({ana, _}))) => [
+    | (Pat(EmptyHole), Ana(Consistent({ ana, _ }))) => [
         text("Fillable by any pattern of type"),
         view_type(ana),
       ]
@@ -463,12 +463,12 @@ let common_ok_view =
       | Label(l) => [label_view(l)]
       | _ => colon_prefix(show_type_colon) @ [view_type(syn)]
       }
-    | (Pat(Var) | Pat(Wild) | Pat(ApFunc), Ana(Consistent({ana, _}))) =>
+    | (Pat(Var) | Pat(Wild) | Pat(ApFunc), Ana(Consistent({ ana, _ }))) =>
       /* Pat(ApFunc) is only produced by the `let f(args) = ...` function
          sugar (see FunctionSugar.re), where it denotes the function binder
          as a whole. Render it the same way as a plain variable binder. */
       colon_prefix(show_type_colon) @ [view_type(ana)]
-    | (_, Ana(Consistent({ana, syn, _})))
+    | (_, Ana(Consistent({ ana, syn, _ })))
         when Equality.semantic.typ(ana, syn) =>
       switch (syn.term) {
       | Label(l) => [label_view(l), text(" is a valid label")]
@@ -502,7 +502,7 @@ let common_ok_view =
           }
         )
       }
-    | (_, Ana(Consistent({ana, syn, _}))) =>
+    | (_, Ana(Consistent({ ana, syn, _ }))) =>
       (
         switch (syn.term) {
         | Label(l) => [code(l), text(" is a valid label")]
@@ -537,14 +537,14 @@ let common_ok_view =
         | true => [text(" after reordering by labels ")]
         }
       )
-    | (_, Ana(Inconsistent({ana, syn}))) =>
+    | (_, Ana(Inconsistent({ ana, syn }))) =>
       colon_prefix(show_type_colon)
       @ [
         view_type(~together=[syn, ana], syn),
         text("inconsistent with expected type"),
         view_type(~together=[syn, ana], ana),
       ]
-    | (_, Ana(InternallyInconsistent({ana, nomeet: tys}))) =>
+    | (_, Ana(InternallyInconsistent({ ana, nomeet: tys }))) =>
       [
         text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
         ...List.intersperse(
@@ -607,7 +607,7 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
       | _ => [text("is a type")]
       }
     )
-  | ModulePath({path, signature}) =>
+  | ModulePath({ path, signature }) =>
     switch (signature.term) {
     | Unknown(_) => [
         view_type(path),
@@ -642,7 +642,7 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
       text("is equal to"),
       view_type(ty_lookup),
     ]
-  | WHNormalizedTo({unnormalized, whnormalized}) => [
+  | WHNormalizedTo({ unnormalized, whnormalized }) => [
       view_type(unnormalized),
       text("is equal to"),
       view_type(whnormalized),
@@ -660,7 +660,7 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
 let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   let view_type = view_type(~globals, ~ctx);
   switch (m) {
-  | ModuleTypeMemberMismatch({name, expected, actual}) =>
+  | ModuleTypeMemberMismatch({ name, expected, actual }) =>
     parts_view(
       ~view_type,
       Haz3lcore.ErrorPrint.type_member_mismatch_parts(
@@ -703,7 +703,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
         not_found,
       ),
     )
-  | TypWantModule({name, typ}) =>
+  | TypWantModule({ name, typ }) =>
     parts_view(~view_type, Haz3lcore.ErrorPrint.want_module_parts(name, typ))
   | TypFreePathRoot(name) =>
     parts_view(~view_type, Haz3lcore.ErrorPrint.free_path_root_parts(name))
@@ -714,8 +714,8 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
 let rec automatic_inserted_labels_exp =
         (info: option(Info.exp)): list(string) =>
   switch (Option.bind(info, ~f=i => i.label_inference)) {
-  | Some(MultiLabelInference({introduced_labels, _})) => introduced_labels
-  | Some(SingletonLabelInference({label, pre_labeled_info})) =>
+  | Some(MultiLabelInference({ introduced_labels, _ })) => introduced_labels
+  | Some(SingletonLabelInference({ label, pre_labeled_info })) =>
     [label] @ automatic_inserted_labels_exp(Some(pre_labeled_info))
   | _ => []
   };
@@ -723,8 +723,8 @@ let rec automatic_inserted_labels_exp =
 let rec automatic_inserted_labels_pat =
         (info: option(Info.pat)): list(string) =>
   switch (Option.bind(info, ~f=i => i.label_inference)) {
-  | Some(MultiLabelInference({introduced_labels, _})) => introduced_labels
-  | Some(SingletonLabelInference({label, pre_labeled_info})) =>
+  | Some(MultiLabelInference({ introduced_labels, _ })) => introduced_labels
+  | Some(SingletonLabelInference({ label, pre_labeled_info })) =>
     [label] @ automatic_inserted_labels_pat(Some(pre_labeled_info))
   | _ => []
   };
@@ -738,8 +738,8 @@ let exp_mark_err_view =
     (~globals, ~show_type_colon=true, cls: Cls.t, m: Mark.t, info: Info.exp) => {
   let introduced_labels =
     switch (info.label_inference) {
-    | Some(MultiLabelInference({introduced_labels, _})) => introduced_labels
-    | Some(SingletonLabelInference({label, pre_labeled_info})) =>
+    | Some(MultiLabelInference({ introduced_labels, _ })) => introduced_labels
+    | Some(SingletonLabelInference({ label, pre_labeled_info })) =>
       [label] @ automatic_inserted_labels_exp(Some(pre_labeled_info))
     | _ => []
     };
@@ -844,7 +844,7 @@ let exp_mark_err_view =
     div_err([text("Deferral must appear as a function argument")])
   | IsBadPartialAp(NoDeferredArgs) =>
     div_err([text("Expected at least one non-deferred argument")])
-  | IsBadPartialAp(ArityMismatch({expected, actual})) =>
+  | IsBadPartialAp(ArityMismatch({ expected, actual })) =>
     div_err([
       text(
         "Arity mismatch: expected "
@@ -887,7 +887,7 @@ let exp_mark_err_view =
         view_type(ty),
       ])
     }
-  | InvalidUseMode({bad_typ, _}) =>
+  | InvalidUseMode({ bad_typ, _ }) =>
     div_err([
       text("Cannot use type "),
       view_type(bad_typ) |> code_box_container,
@@ -909,7 +909,7 @@ let exp_mark_err_view =
         Haz3lcore.ErrorPrint.dot_requires_module_or_tuple_parts,
       ),
     )
-  | IsLivelitName({name, _}) =>
+  | IsLivelitName({ name, _ }) =>
     switch (Ctx.lookup_livelit(ctx, name)) {
     | None =>
       div_err([
@@ -951,7 +951,7 @@ let exp_mark_err_view =
         Haz3lcore.ErrorPrint.module_extra_members_parts(names),
       ),
     )
-  | ModuleTypeMemberMismatch({name, expected, actual}) =>
+  | ModuleTypeMemberMismatch({ name, expected, actual }) =>
     div_err(
       parts_view(
         ~view_type,
@@ -1015,14 +1015,14 @@ let exp_view =
     ) => {
   let introduced_labels =
     switch (info.label_inference) {
-    | Some(MultiLabelInference({introduced_labels, _})) => introduced_labels
-    | Some(SingletonLabelInference({label, pre_labeled_info})) =>
+    | Some(MultiLabelInference({ introduced_labels, _ })) => introduced_labels
+    | Some(SingletonLabelInference({ label, pre_labeled_info })) =>
       [label] @ automatic_inserted_labels_exp(Some(pre_labeled_info))
     | _ => []
     };
   let reordered =
     switch (info.label_inference) {
-    | Some(MultiLabelInference({reordered, _})) => reordered
+    | Some(MultiLabelInference({ reordered, _ })) => reordered
     | _ => false
     };
   let lifted_ty =
@@ -1138,8 +1138,8 @@ let pat_marks_err_view =
   let inferred_label = info.inferred_label;
   let introduced_labels =
     switch (info.label_inference) {
-    | Some(MultiLabelInference({introduced_labels, _})) => introduced_labels
-    | Some(SingletonLabelInference({label, pre_labeled_info})) =>
+    | Some(MultiLabelInference({ introduced_labels, _ })) => introduced_labels
+    | Some(SingletonLabelInference({ label, pre_labeled_info })) =>
       [label] @ automatic_inserted_labels_pat(Some(pre_labeled_info))
     | _ => []
     };
@@ -1206,8 +1206,8 @@ let pat_view =
   let inferred_label = info.inferred_label;
   let introduced_labels =
     switch (info.label_inference) {
-    | Some(MultiLabelInference({introduced_labels, _})) => introduced_labels
-    | Some(SingletonLabelInference({label, pre_labeled_info})) =>
+    | Some(MultiLabelInference({ introduced_labels, _ })) => introduced_labels
+    | Some(SingletonLabelInference({ label, pre_labeled_info })) =>
       [label] @ automatic_inserted_labels_pat(Some(pre_labeled_info))
     | _ => []
     };
@@ -1233,7 +1233,7 @@ let pat_view =
           ~lifted_ty,
           ~reordered=
             switch (info.label_inference) {
-            | Some(MultiLabelInference({reordered, _})) => reordered
+            | Some(MultiLabelInference({ reordered, _ })) => reordered
             | _ => false
             },
           ~introduced_labels,
@@ -1349,7 +1349,7 @@ let mod_view =
        term view already names the class). */
     let subject =
       switch (user_term.term) {
-      | ModType({term: Var(name), _}, _) => code(TyVar.written(name))
+      | ModType({ term: Var(name), _ }, _) => code(TyVar.written(name))
       | Invalid(_)
       | EmptyHole
       | MultiHole(_)
@@ -1526,18 +1526,18 @@ let view_of_info = (~globals, ci): list(Node.t) => {
   let wrapper = status_view => [term_view(~globals, ci), status_view];
   switch (ci) {
   | Secondary(_) => wrapper(div([]))
-  | InfoMod({cls, user_term, marks, ty, ctx, _}) =>
+  | InfoMod({ cls, user_term, marks, ty, ctx, _ }) =>
     wrapper(mod_view(~globals, ~ctx, cls, ~user_term, ~marks, ~ty))
-  | InfoSig({cls, marks, member, ctx, _}) =>
+  | InfoSig({ cls, marks, member, ctx, _ }) =>
     wrapper(sig_view(~globals, ~ctx, cls, ~marks, ~member))
-  | InfoMPat({cls, _}) => wrapper(div_ok([text(cls |> Cls.show)]))
-  | InfoExp({cls, message, _} as ie) =>
+  | InfoMPat({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
+  | InfoExp({ cls, message, _ } as ie) =>
     wrapper(exp_view(~globals, cls, message, ie))
-  | InfoPat({cls, message, _} as ip) =>
+  | InfoPat({ cls, message, _ } as ip) =>
     wrapper(pat_view(~globals, cls, message, ip))
-  | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
+  | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
     wrapper(typ_view(~globals, ~ctx, cls, ~marks, ~message, ~warnings))
-  | InfoTPat({cls, marks, message, ctx, warnings, _}) =>
+  | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
     wrapper(tpat_view(~globals, ~ctx, cls, ~marks, ~message, ~warnings))
   | InfoDrv(ci) => wrapper(DrvCursorInspector.drv_view(~globals, ci))
   };
@@ -1592,7 +1592,7 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
   /* Look up projector error for the indicated piece */
   let projector_err =
     switch (cursor.indicated_piece, cursor.editor) {
-    | (Some(Projector({id, kind, _})), Some(editor)) =>
+    | (Some(Projector({ id, kind, _ })), Some(editor)) =>
       Id.Map.find(editor.syntax.projector_errors, id)
       |> Option.map(~f=err => (kind, err))
     | _ => None

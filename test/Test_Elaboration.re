@@ -32,7 +32,7 @@ let assert_elab_ids_present = u => {
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), u);
   let _ =
     Grammar.map_exp_annotation(
-      ({ids, _}: IdTagged.IdTag.t) => {
+      ({ ids, _ }: IdTagged.IdTag.t) => {
         if (Id.equal(List.hd_exn(ids), Id.invalid)) {
           Alcotest.fail(
             "Invalid elaborated id in expression: " ++ Exp.show(elab),
@@ -922,7 +922,7 @@ in 1|},
           ).
             term
         ) {
-        | Let({term: EmptyHole, _}, _, _) => true
+        | Let({ term: EmptyHole, _ }, _, _) => true
         | _ => false
         },
       )

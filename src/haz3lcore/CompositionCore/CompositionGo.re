@@ -24,7 +24,7 @@ module Local = {
        calling get_inner_term_id(curr_node_info, Body) will return the id of the body "100 + 200".
        */
       switch (node.info) {
-      | InfoExp({user_term: term, _}) =>
+      | InfoExp({ user_term: term, _ }) =>
         switch (Exp.term_of(term)) {
         | Let(pat, def, body) =>
           switch (inner_term) {
@@ -51,7 +51,7 @@ module Local = {
             ),
           )
         }
-      | InfoMod({user_term: item, _}) =>
+      | InfoMod({ user_term: item, _ }) =>
         let part =
           switch (inner_term) {
           | Pat => Mod.pat(item)
@@ -239,7 +239,7 @@ module Local = {
     let pad_fusing_edges = (z: Zipper.t, seg: Segment.t): Segment.t => {
       let edge_token = (d: Direction.t, p: Piece.t): option(Token.t) =>
         switch (p) {
-        | Secondary({content: Whitespace(s) | Comment(s), _}) => Some(s)
+        | Secondary({ content: Whitespace(s) | Comment(s), _ }) => Some(s)
         | Grout(_)
         | Projector(_) => None
         | Tile(t) =>
@@ -285,7 +285,7 @@ module Local = {
        the run's linebreak ids and allocate only missing pieces. */
     let is_linebreak = (p: Piece.t): bool =>
       switch (p) {
-      | Secondary({content: Whitespace(s), _}) =>
+      | Secondary({ content: Whitespace(s), _ }) =>
         String.equal(s, Token.linebreak)
       | _ => false
       };
@@ -315,7 +315,7 @@ module Local = {
                   || module_body
                   && (
                     switch (p) {
-                    | Secondary({content: Whitespace(_), _}) => true
+                    | Secondary({ content: Whitespace(_), _ }) => true
                     | _ => false
                     }
                   ) =>
@@ -442,7 +442,7 @@ module Local = {
       };
     let is_space = (p: Piece.t): bool =>
       switch (p) {
-      | Secondary({content: Whitespace(w), _}) => w != Token.linebreak
+      | Secondary({ content: Whitespace(w), _ }) => w != Token.linebreak
       | _ => false
       };
     let is_mod_body = (t: Tile.t): bool =>

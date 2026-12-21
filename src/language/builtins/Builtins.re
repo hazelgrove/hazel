@@ -68,7 +68,7 @@ let ctx_entries = {
     ~f=
       (entry: Ctx.entry) =>
         switch (entry) {
-        | TVarEntry({kind: Singleton(ty), _} as e) =>
+        | TVarEntry({ kind: Singleton(ty), _ } as e) =>
           Ctx.TVarEntry({
             ...e,
             kind: Singleton(resolve(ty)),
@@ -83,7 +83,7 @@ let ctx_entries = {
             ...e,
             typ: resolve(e.typ),
           })
-        | TVarEntry({kind: Abstract, _})
+        | TVarEntry({ kind: Abstract, _ })
         | LivelitEntry(_) => entry
         },
     named,
@@ -94,8 +94,8 @@ let ctx_entries = {
    The index relies on this list never changing after this point. */
 let () = Ctx.index_tail(ctx_entries);
 
-let ctx_init: option(Operators.mode) => Ctx.t =
-  use_mode => Ctx.of_entries(~use_mode, ctx_entries);
+let ctx_init: option(Operators.mode) => Ctx.t = use_mode =>
+  Ctx.of_entries(~use_mode, ctx_entries);
 
 let forms_init: forms = List.filter_map(~f=form_of_builtin, builtins);
 

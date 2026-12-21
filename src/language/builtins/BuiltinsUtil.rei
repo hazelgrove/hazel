@@ -1,10 +1,10 @@
-[@deriving (show({with_path: false}), sexp)]
+[@deriving (show({ with_path: false }), sexp)]
 type const = {
   name: Var.t,
   typ: Typ.term,
   imp: DHExp.t,
 };
-[@deriving (show({with_path: false}), sexp)]
+[@deriving (show({ with_path: false }), sexp)]
 type fn = {
   name: Var.t,
   arg: Typ.term,
@@ -12,7 +12,7 @@ type fn = {
   imp: DHExp.t => option(DHExp.t),
   custom_statics: option(Ctx.custom_statics),
 };
-[@deriving (show({with_path: false}), sexp)]
+[@deriving (show({ with_path: false }), sexp)]
 type hazel_fn = {
   name: string,
   arg: Typ.term,
@@ -20,12 +20,12 @@ type hazel_fn = {
   str: string,
   imp: Exp.t,
 };
-[@deriving (show({with_path: false}), sexp)]
+[@deriving (show({ with_path: false }), sexp)]
 type builtin =
   | Const(const)
   | Fn(fn)
   | HazelFn(hazel_fn);
-[@deriving (show({with_path: false}), sexp)]
+[@deriving (show({ with_path: false }), sexp)]
 type forms = Util.VarMap.t_(DHExp.t => option(DHExp.t));
 module Fresh = IdTagged.FreshGrammar;
 let fn_builtin: fn => builtin;

@@ -1,14 +1,14 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type test = RuleFormula.t(bool);
 module Spec: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t('a, 'b) = {
     prems: list('a),
     concl: 'a,
     tests: list('b),
   };
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = Spec.t(Drv.Exp.t, test);
 module M_Id: {
   module M_Id: {
@@ -340,13 +340,13 @@ module M_Id: {
   include (module type of {
     include M_Id;
   });
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type exp_t = M_Id.exp_t(unit);
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type pat_t = M_Id.pat_t(unit);
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type typ_t = M_Id.typ_t(unit);
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type tpat_t = M_Id.tpat_t(unit);
 };
 let of_spec: Rule.t => t;

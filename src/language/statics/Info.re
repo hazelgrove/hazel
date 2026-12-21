@@ -26,10 +26,10 @@ open OptUtil.Syntax;
 /* ==================================== TYPES ======================================== */
 
 /* The ids of a term's ancestors in the AST */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type ancestors = list(Id.t);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type label_inference('a) =
   | SingletonLabelInference({
       label: LabeledTuple.label,
@@ -40,7 +40,7 @@ type label_inference('a) =
       introduced_labels: list(LabeledTuple.label),
     });
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type exp = {
   user_term: Exp.t, /* The term under consideration */
   elab_term: Exp.t,
@@ -61,7 +61,7 @@ type exp = {
   dot_labels: list(string) /* Available labels when in dot-access position */
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type pat = {
   user_term: Pat.t,
   elab_term: Pat.t,
@@ -83,7 +83,7 @@ type pat = {
   label_sort: bool /* When in the position of a label */
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type typ = {
   user_term: Typ.t,
   ty: Typ.t, /* the type the annotation denotes: [user_term] closed (Typ.close) */
@@ -96,7 +96,7 @@ type typ = {
   warnings: list(Warning.list_item),
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tpat = {
   user_term: TPat.t,
   ancestors,
@@ -107,7 +107,7 @@ type tpat = {
   warnings: list(Warning.list_item),
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type mod_ = {
   id: Id.t,
   user_term: Mod.t,
@@ -121,7 +121,7 @@ type mod_ = {
   scope_co_ctx: CoCtx.t /* of the items after it, which its bindings scope over */
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type sig_ = {
   id: Id.t,
   user_term: Sig.t,
@@ -133,7 +133,7 @@ type sig_ = {
   member: option(Sig.member) /* the member the item declares, closed */
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type mpat = {
   id: Id.t,
   user_term: MPat.t,
@@ -143,7 +143,7 @@ type mpat = {
   ancestors,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type secondary = {
   id: Id.t, // Id of term static info is sourced from
   cls: Cls.t, // Cls of secondary, not source term
@@ -152,7 +152,7 @@ type secondary = {
 };
 
 /* The static information collated for each term */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t =
   | InfoDrv(DrvInfo.t)
   | InfoExp(exp)
@@ -223,21 +223,21 @@ let class_of: t => string =
 let cls_of: t => Cls.t =
   fun
   | InfoDrv(drv) => DrvInfo.cls_of(drv)
-  | InfoExp({cls, _})
-  | InfoPat({cls, _})
-  | InfoTyp({cls, _})
-  | InfoTPat({cls, _})
-  | InfoMod({cls, _})
-  | InfoSig({cls, _})
-  | InfoMPat({cls, _})
-  | Secondary({cls, _}) => cls;
+  | InfoExp({ cls, _ })
+  | InfoPat({ cls, _ })
+  | InfoTyp({ cls, _ })
+  | InfoTPat({ cls, _ })
+  | InfoMod({ cls, _ })
+  | InfoSig({ cls, _ })
+  | InfoMPat({ cls, _ })
+  | Secondary({ cls, _ }) => cls;
 
 /* Display label for a term's cls. The parser always builds numeric
    negation as the Int op; statics may re-kind it (replace_un_op_cls),
    so UnOp labels come from the elaborated op. */
 let cls_label = (info: t): string =>
   switch (cls_of(info), info) {
-  | (Exp(UnOp(_)) as cls, InfoExp({elab_term, _})) =>
+  | (Exp(UnOp(_)) as cls, InfoExp({ elab_term, _ })) =>
     switch (Exp.term_of(elab_term)) {
     | UnOp(op, _) => Operators.show_unop(op)
     | _ => Cls.show(cls)
@@ -247,27 +247,27 @@ let cls_label = (info: t): string =>
 
 let any_of: t => option(Any.t) =
   fun
-  | InfoDrv({term, _}) => Some(Drv(term))
-  | InfoExp({user_term, _}) => Some(Exp(user_term))
-  | InfoPat({user_term, _}) => Some(Pat(user_term))
-  | InfoTyp({user_term, _}) => Some(Typ(user_term))
-  | InfoTPat({user_term, _}) => Some(TPat(user_term))
-  | InfoMod({user_term, _}) => Some(Mod(user_term))
-  | InfoSig({user_term, _}) => Some(Sig(user_term))
-  | InfoMPat({user_term, _}) => Some(MPat(user_term))
+  | InfoDrv({ term, _ }) => Some(Drv(term))
+  | InfoExp({ user_term, _ }) => Some(Exp(user_term))
+  | InfoPat({ user_term, _ }) => Some(Pat(user_term))
+  | InfoTyp({ user_term, _ }) => Some(Typ(user_term))
+  | InfoTPat({ user_term, _ }) => Some(TPat(user_term))
+  | InfoMod({ user_term, _ }) => Some(Mod(user_term))
+  | InfoSig({ user_term, _ }) => Some(Sig(user_term))
+  | InfoMPat({ user_term, _ }) => Some(MPat(user_term))
   | Secondary(_) => None;
 
 let ctx_of: t => Ctx.t =
   fun
   | InfoDrv(_) => Ctx.empty_pre_elaboration
-  | InfoExp({ctx, _})
-  | InfoPat({ctx, _})
-  | InfoTyp({ctx, _})
-  | InfoTPat({ctx, _})
-  | InfoMod({ctx, _})
-  | InfoSig({ctx, _})
-  | InfoMPat({ctx, _})
-  | Secondary({ctx, _}) => ctx;
+  | InfoExp({ ctx, _ })
+  | InfoPat({ ctx, _ })
+  | InfoTyp({ ctx, _ })
+  | InfoTPat({ ctx, _ })
+  | InfoMod({ ctx, _ })
+  | InfoSig({ ctx, _ })
+  | InfoMPat({ ctx, _ })
+  | Secondary({ ctx, _ }) => ctx;
 
 /* Replace every ctx an info holds, including those of the pre-labeled
    infos kept for label inference. None from F means the info cannot be
@@ -276,7 +276,7 @@ let map_label_inference_ctx =
     (go: 'a => option('a), li: option(label_inference('a)))
     : option(option(label_inference('a))) =>
   switch (li) {
-  | Some(SingletonLabelInference({label, pre_labeled_info})) =>
+  | Some(SingletonLabelInference({ label, pre_labeled_info })) =>
     let+ pre_labeled_info = go(pre_labeled_info);
     Some(
       SingletonLabelInference({
@@ -363,13 +363,13 @@ let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
 let ancestors_of: t => ancestors =
   fun
   | InfoDrv(drv) => DrvInfo.ancestors_of(drv)
-  | InfoExp({ancestors, _})
-  | InfoPat({ancestors, _})
-  | InfoTyp({ancestors, _})
-  | InfoTPat({ancestors, _})
-  | InfoMod({ancestors, _})
-  | InfoSig({ancestors, _})
-  | InfoMPat({ancestors, _}) => ancestors
+  | InfoExp({ ancestors, _ })
+  | InfoPat({ ancestors, _ })
+  | InfoTyp({ ancestors, _ })
+  | InfoTPat({ ancestors, _ })
+  | InfoMod({ ancestors, _ })
+  | InfoSig({ ancestors, _ })
+  | InfoMPat({ ancestors, _ }) => ancestors
   | Secondary(_) => []; //TODO
 
 let parent_id_of: t => option(Id.t) = info => info |> ancestors_of |> List.hd;
@@ -381,19 +381,19 @@ let id_of: t => Id.t =
   | InfoPat(i) => Pat.rep_id(i.user_term)
   | InfoTyp(i) => Typ.rep_id(i.user_term)
   | InfoTPat(i) => TPat.rep_id(i.user_term)
-  | InfoMod({id, _})
-  | InfoSig({id, _})
-  | InfoMPat({id, _}) => id
+  | InfoMod({ id, _ })
+  | InfoSig({ id, _ })
+  | InfoMPat({ id, _ }) => id
   | Secondary(s) => s.id;
 
 let marks_of: t => list(Mark.t) =
   fun
-  | InfoExp({marks, _})
-  | InfoPat({marks, _}) => marks
-  | InfoTyp({marks, _})
-  | InfoTPat({marks, _})
-  | InfoMod({marks, _})
-  | InfoSig({marks, _}) => marks
+  | InfoExp({ marks, _ })
+  | InfoPat({ marks, _ }) => marks
+  | InfoTyp({ marks, _ })
+  | InfoTPat({ marks, _ })
+  | InfoMod({ marks, _ })
+  | InfoSig({ marks, _ }) => marks
   | InfoDrv(_) /* Drv errors are tracked separately via DrvInfo.error_of. */
   | InfoMPat(_)
   | Secondary(_) => [];
@@ -415,10 +415,10 @@ let is_error = (ci: t): bool =>
 
 let warnings_of: t => list(Warning.list_item) =
   fun
-  | InfoExp({warnings, _})
-  | InfoPat({warnings, _})
-  | InfoTyp({warnings, _})
-  | InfoTPat({warnings, _}) => warnings
+  | InfoExp({ warnings, _ })
+  | InfoPat({ warnings, _ })
+  | InfoTyp({ warnings, _ })
+  | InfoTPat({ warnings, _ }) => warnings
   | InfoDrv(_)
   | InfoMod(_)
   | InfoSig(_)
@@ -435,7 +435,7 @@ let is_typable_term: option(t) => bool =
   fun
   | Some(
       InfoExp({
-        user_term: {term: Deferral(_) | Label(_) | TyAlias(_), _},
+        user_term: { term: Deferral(_) | Label(_) | TyAlias(_), _ },
         _,
       }),
     ) =>
@@ -449,14 +449,11 @@ let is_typable_term: option(t) => bool =
   | Some(InfoExp(_) | InfoPat(_)) => true
   | None => false;
 
-let exp_co_ctx: exp => CoCtx.t = ({co_ctx, _}) => co_ctx;
-let exp_probe_targets: exp => SubexpProbeTargets.t =
-  ({probe_targets, _}) => probe_targets;
-let pat_probe_targets: pat => SubexpProbeTargets.t =
-  ({probe_targets, _}) => probe_targets;
-let pat_ctx: pat => Ctx.t = ({ctx, _}) => ctx;
-let pat_constraint: pat => Coverage.Constraint.t =
-  ({constraint_, _}) => constraint_;
+let exp_co_ctx: exp => CoCtx.t = ({ co_ctx, _ }) => co_ctx;
+let exp_probe_targets: exp => SubexpProbeTargets.t = ({ probe_targets, _ }) => probe_targets;
+let pat_probe_targets: pat => SubexpProbeTargets.t = ({ probe_targets, _ }) => probe_targets;
+let pat_ctx: pat => Ctx.t = ({ ctx, _ }) => ctx;
+let pat_constraint: pat => Coverage.Constraint.t = ({ constraint_, _ }) => constraint_;
 
 /* Thin dispatcher; detection logic lives in Mark.is_syntax_error. */
 let is_syntax_error = (ci: t): bool =>
@@ -464,23 +461,23 @@ let is_syntax_error = (ci: t): bool =>
 
 let is_label = (info: t): bool =>
   switch (info) {
-  | InfoTyp({message: Some(Message.TypOk(Message.EmptyLabel)), _})
-  | InfoTyp({user_term: {term: Label(_), _}, _})
-  | InfoExp({user_term: {term: Label(_), _}, _})
-  | InfoPat({user_term: {term: Label(_), _}, _})
-  | InfoPat({label_sort: true, _})
-  | InfoExp({label_sort: true, _}) => true
+  | InfoTyp({ message: Some(Message.TypOk(Message.EmptyLabel)), _ })
+  | InfoTyp({ user_term: { term: Label(_), _ }, _ })
+  | InfoExp({ user_term: { term: Label(_), _ }, _ })
+  | InfoPat({ user_term: { term: Label(_), _ }, _ })
+  | InfoPat({ label_sort: true, _ })
+  | InfoExp({ label_sort: true, _ }) => true
   | _ => false
   };
 
 /* Extract the projector kind from an info, if it represents a projector term */
 let projector_kind_of = (info: t): option(ProjectorKind.t) =>
   switch (info) {
-  | InfoExp({user_term: {term: Projector({kind, _}, _), _}, _}) =>
+  | InfoExp({ user_term: { term: Projector({ kind, _ }, _), _ }, _ }) =>
     Some(kind)
-  | InfoPat({user_term: {term: Projector({kind, _}, _), _}, _}) =>
+  | InfoPat({ user_term: { term: Projector({ kind, _ }, _), _ }, _ }) =>
     Some(kind)
-  | InfoTyp({user_term: {term: Projector({kind, _}, _), _}, _}) =>
+  | InfoTyp({ user_term: { term: Projector({ kind, _ }, _), _ }, _ }) =>
     Some(kind)
   | _ => None
   };
@@ -501,11 +498,11 @@ let typ_is_constructor_expected = t =>
    exists in the context, return the id where the binding occurs */
 let get_binding_site = (info: t): option(Id.t) => {
   switch (info) {
-  | InfoExp({user_term: {term: Var(name), _}, ctx, _}) =>
+  | InfoExp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
     let* entry = Ctx.lookup_var(ctx, name);
     Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
-  | InfoExp({user_term: {term: Constructor(name, _), _}, ctx, _})
-  | InfoPat({user_term: {term: Constructor(name, _), _}, ctx, _}) =>
+  | InfoExp({ user_term: { term: Constructor(name, _), _ }, ctx, _ })
+  | InfoPat({ user_term: { term: Constructor(name, _), _ }, ctx, _ }) =>
     switch (Ctx.lookup_ctr(ctx, name)) {
     | Some(entry) when !Id.equal(entry.id, Id.invalid) => Some(entry.id)
     | _ =>
@@ -516,25 +513,25 @@ let get_binding_site = (info: t): option(Id.t) => {
     }
   /* A Var where a constructor is expected is that constructor's own
      binding site in a sum, not a reference to a type variable */
-  | InfoTyp({user_term: {term: Var(_), _}, _} as typ_info)
+  | InfoTyp({ user_term: { term: Var(_), _ }, _ } as typ_info)
       when typ_is_constructor_expected(typ_info) =>
     None
   /* A path's root (`N` in `N.T`) names the newest type or value of its
      name, as statics reads it: a module is a value. */
   | InfoTyp({
-      user_term: {term: Var(name), _},
+      user_term: { term: Var(name), _ },
       expects: ProductExpected,
       ctx,
       _,
     }) =>
     let* id =
       switch (Ctx.newest_tvar_or_var(ctx, name)) {
-      | Some(`TVar({id, _}))
-      | Some(`Var({id, _})) => Some(id)
+      | Some(`TVar({ id, _ }))
+      | Some(`Var({ id, _ })) => Some(id)
       | None => None
       };
     Id.equal(id, Id.invalid) ? None : Some(id);
-  | InfoTyp({user_term: {term: Var(name), _}, ctx, _}) =>
+  | InfoTyp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
     let* id = Ctx.lookup_tvar_id(ctx, name);
     Id.equal(id, Id.invalid) ? None : Some(id);
   | _ => None
@@ -545,13 +542,13 @@ let rec pre_labeled_info = (info: t): t =>
   switch (info) {
   | InfoExp({
       label_inference:
-        Some(SingletonLabelInference({pre_labeled_info: pli, _})),
+        Some(SingletonLabelInference({ pre_labeled_info: pli, _ })),
       _,
     }) =>
     pre_labeled_info(InfoExp(pli))
   | InfoPat({
       label_inference:
-        Some(SingletonLabelInference({pre_labeled_info: pli, _})),
+        Some(SingletonLabelInference({ pre_labeled_info: pli, _ })),
       _,
     }) =>
     pre_labeled_info(InfoPat(pli))

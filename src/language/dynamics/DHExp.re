@@ -78,7 +78,7 @@ let ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => {
     let rec go_env = (env: Environment.t(t)): Environment.t(t) =>
       switch (env) {
       | Empty => Empty
-      | E({id, binding: (name, value), prev_env, cached_search_tree: _}) =>
+      | E({ id, binding: (name, value), prev_env, cached_search_tree: _ }) =>
         switch (Id.Map.find(envs^, id)) {
         | Some(env) => env
         | None =>
@@ -229,8 +229,10 @@ let rec ty_comparable = (d1, d2) => {
   | (Label(_), _) => false
   | (TupLabel(l1, d1), TupLabel(l2, d2)) =>
     ty_comparable(l1, l2) && ty_comparable(d1, d2)
-  | (TupLabel({term: ExplicitNonlabel, _}, d1), _) => ty_comparable(d1, d2)
-  | (_, TupLabel({term: ExplicitNonlabel, _}, d2)) => ty_comparable(d1, d2)
+  | (TupLabel({ term: ExplicitNonlabel, _ }, d1), _) =>
+    ty_comparable(d1, d2)
+  | (_, TupLabel({ term: ExplicitNonlabel, _ }, d2)) =>
+    ty_comparable(d1, d2)
   | (TupLabel(_), _) => false
   | (ExplicitNonlabel, ExplicitNonlabel) => true
   | (ExplicitNonlabel, _) => false
@@ -250,13 +252,19 @@ let rec ty_comparable = (d1, d2) => {
       Constructor(_, Some(Some(t1))) |
       Ap(
         _,
-        {term: Constructor(_, Some(Some({term: Arrow(_, t1), _}))), _},
+        {
+          term: Constructor(_, Some(Some({ term: Arrow(_, t1), _ }))),
+          _,
+        },
         _,
       ),
       Constructor(_, Some(Some(t2))) |
       Ap(
         _,
-        {term: Constructor(_, Some(Some({term: Arrow(_, t2), _}))), _},
+        {
+          term: Constructor(_, Some(Some({ term: Arrow(_, t2), _ }))),
+          _,
+        },
         _,
       ),
     ) =>
@@ -349,8 +357,8 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (Label(_), _) => None
   | (ExplicitNonlabel, ExplicitNonlabel) => Some(true)
   | (ExplicitNonlabel, _) => None
-  | (TupLabel({term: ExplicitNonlabel, _}, d1), _) => poly_equal(d1, d2)
-  | (_, TupLabel({term: ExplicitNonlabel, _}, d2)) => poly_equal(d1, d2)
+  | (TupLabel({ term: ExplicitNonlabel, _ }, d1), _) => poly_equal(d1, d2)
+  | (_, TupLabel({ term: ExplicitNonlabel, _ }, d2)) => poly_equal(d1, d2)
   | (TupLabel(l1, d1), TupLabel(l2, d2)) =>
     let* l_eq = poly_equal(l1, l2);
     let* d_eq = poly_equal(d1, d2);
@@ -366,13 +374,13 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (Constructor(c1, _), Constructor(c2, _)) => Some(String.equal(c1, c2))
   // Note: Only Constructor Ap is comparable
   | (
-      Ap(_, {term: Constructor(c1, _), _}, d1),
-      Ap(_, {term: Constructor(c2, _), _}, d2),
+      Ap(_, { term: Constructor(c1, _), _ }, d1),
+      Ap(_, { term: Constructor(c2, _), _ }, d2),
     ) =>
     let* d_eq = poly_equal(d1, d2);
     Some(String.equal(c1, c2) && d_eq);
-  | (Constructor(_), Ap(_, {term: Constructor(_), _}, _))
-  | (Ap(_, {term: Constructor(_), _}, _), Constructor(_)) => Some(false)
+  | (Constructor(_), Ap(_, { term: Constructor(_), _ }, _))
+  | (Ap(_, { term: Constructor(_), _ }, _), Constructor(_)) => Some(false)
   | (Ap(_), _) => None
   | (Constructor(_), _) => None
   /* Module values: members equal, matched by name. */

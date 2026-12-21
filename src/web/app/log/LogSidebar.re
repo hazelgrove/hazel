@@ -4,7 +4,7 @@ open Util.WebUtil;
 open Util;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     messages: list(string),
     is_playing: bool,

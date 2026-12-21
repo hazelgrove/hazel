@@ -1,7 +1,7 @@
 open Util;
 open OptUtil.Syntax;
 
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Atom(Atom.cls)
   | DrvQuoteTy
@@ -42,32 +42,36 @@ let rep_id: t => Id.t = IdTagged.rep_id;
 
 let fresh: term => t = IdTagged.fresh;
 let fresh_atom: Atom.cls => t = cls => fresh(Atom(cls));
-let temp: term => t =
-  term => {
-    term,
-    annotation: IdTagged.IdTag.temp(),
-  };
+let temp: term => t = term => {
+  term,
+  annotation: IdTagged.IdTag.temp(),
+};
 
 let all_ids_temp = {
-  let f:
-    'a.
-    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
-   =
-    (continue, exp) =>
-      {
-        term: exp.term,
-        annotation: IdTagged.IdTag.temp(),
-      }
-      |> continue;
+  let f
+      :
+          'a.
+          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+          IdTagged.t('a)
+         =
+      (continue, exp) =>
+    {
+      term: exp.term,
+      annotation: IdTagged.IdTag.temp(),
+    }
+    |> continue;
   ty => map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, ty);
 };
 
 let replace_temp = {
-  let f:
-    'a.
-    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
-   =
-    (continue, exp) => IdTagged.replace_temp(exp) |> continue;
+  let f
+      :
+          'a.
+          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+          IdTagged.t('a)
+         =
+      (continue, exp) =>
+    IdTagged.replace_temp(exp) |> continue;
   ty => map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, ty);
 };
 
@@ -86,18 +90,20 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
     seen := Id.Set.add(seen^, distinct);
     distinct;
   };
-  let f:
-    'a.
-    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
-   =
-    (cont, node) =>
-      cont({
-        ...node,
-        annotation: {
-          ...node.annotation,
-          ids: List.map(~f=distinct, node.annotation.ids),
-        },
-      });
+  let f
+      :
+          'a.
+          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+          IdTagged.t('a)
+         =
+      (cont, node) =>
+    cont({
+      ...node,
+      annotation: {
+        ...node.annotation,
+        ids: List.map(~f=distinct, node.annotation.ids),
+      },
+    });
   let ty = map_term(~f_typ=f, ~f_tpat=f, ty);
   (ty, replaced^);
 };
@@ -255,13 +261,13 @@ let is_sig = (typ: t): bool =>
 let is_void = (typ: t) =>
   switch (typ.term) {
   | Sum(ctrs) => ConstructorMap.is_empty(ctrs)
-  | Rec(_, {term: Sum(ctrs), _}) => ConstructorMap.is_empty(ctrs)
+  | Rec(_, { term: Sum(ctrs), _ }) => ConstructorMap.is_empty(ctrs)
   | _ => false
   };
 
 /* Functions below this point assume that types have been through the to_typ function above */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type source = {
   id: Id.t,
   ty: t,
@@ -702,7 +708,7 @@ let non_contractive = (ty: t): option(TPat.t) => {
     switch (term_of(ty)) {
     | Parens(ty)
     | Projector(_, ty)
-    | TupLabel({term: ExplicitNonlabel, _}, ty) => go(binders, ty)
+    | TupLabel({ term: ExplicitNonlabel, _ }, ty) => go(binders, ty)
     | Rec(tp, body) => go([tp, ...binders], body)
     | Var(x) => Option.bind(TyVar.index(x), ~f=List.nth(binders))
     | Unknown(_)
@@ -879,7 +885,7 @@ let lookup_written = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) => {
     ctx.entries,
     ~f=
       fun
-      | Ctx.TVarEntry({name, _}) when refers_to(name) => Some(name)
+      | Ctx.TVarEntry({ name, _ }) when refers_to(name) => Some(name)
       | TVarEntry(_)
       | VarEntry(_)
       | ConstructorEntry(_)
@@ -899,8 +905,8 @@ let lookup_root = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) =>
       ctx.entries,
       ~f=
         fun
-        | Ctx.TVarEntry({name, _})
-        | VarEntry({name, _})
+        | Ctx.TVarEntry({ name, _ })
+        | VarEntry({ name, _ })
             when String.equal(TyVar.written(name), written) =>
           Some(name)
         | VarEntry(_)
@@ -975,7 +981,7 @@ let rec resolve_locals = (locals: list(local), ctx: Ctx.t, ty: t): t =>
             | None => ty
             }
           }
-        | ProdProjection({term: Var(x), _} as root, label) =>
+        | ProdProjection({ term: Var(x), _ } as root, label) =>
           let name =
             switch (local(~root=true, x)) {
             | Some(name) => Some(name)
@@ -1274,7 +1280,7 @@ let show_vars_in =
   let site_tag = {
     let tagged =
       List.concat_map(tys, ~f=occurrences(ctx))
-      |> List.filter_map(~f=({var, bound_at, shadowed, _}) =>
+      |> List.filter_map(~f=({ var, bound_at, shadowed, _ }) =>
            switch (bound_at) {
            | Some(id) when shadowed && !Id.equal(id, Id.invalid) =>
              Some((TyVar.written(var), id))
@@ -1302,8 +1308,8 @@ let show_vars_in =
   let show =
       (~site: Id.t => option(Id.t), occurrences: list(var_occurrence))
       : list((Id.t, shown_var)) => {
-    let site_of = ({bound_at, _}) => Option.bind(bound_at, ~f=site);
-    let binding = ({var, bound_at, _}) => (var, bound_at);
+    let site_of = ({ bound_at, _ }) => Option.bind(bound_at, ~f=site);
+    let binding = ({ var, bound_at, _ }) => (var, bound_at);
     let same_binding = ((x, id), (x', id')) =>
       TyVar.equal(x, x') && Option.equal(Id.equal, id, id');
     /* The tag of each shadowed binding with no site. */
@@ -1354,17 +1360,19 @@ let show_vars_in =
   };
   ty => {
     let minted = ref(Id.Set.empty);
-    let f:
-      'a.
-      (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
-     =
-      (continue, node) => {
-        let replaced = IdTagged.replace_temp(node);
-        if (List.equal(Id.equal, IdTagged.ids(node), [Id.invalid])) {
-          minted := Id.Set.add(minted^, IdTagged.rep_id(replaced));
-        };
-        continue(replaced);
+    let f
+        :
+            'a.
+            (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+            IdTagged.t('a)
+           =
+        (continue, node) => {
+      let replaced = IdTagged.replace_temp(node);
+      if (List.equal(Id.equal, IdTagged.ids(node), [Id.invalid])) {
+        minted := Id.Set.add(minted^, IdTagged.rep_id(replaced));
       };
+      continue(replaced);
+    };
     let (ty, repeats) =
       map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, named(ty))
       |> uniquify_ids;
@@ -1800,7 +1808,7 @@ let rec weak_head_normalize = (~rec_counter, ctx: Ctx.t, ty: t): t =>
       | Some(ty) => weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
       | None => ty
       }
-    | TupLabel({term: ExplicitNonlabel, _}, ty) =>
+    | TupLabel({ term: ExplicitNonlabel, _ }, ty) =>
       weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
     | ProdProjection(t, label) =>
       let (_, rewrap) = unwrap(ty);
@@ -1969,10 +1977,10 @@ and path_head = (~rec_counter, ctx: Ctx.t, t: t): option(t) =>
     | Var(n) =>
       switch (Ctx.newest_tvar_or_var(ctx, n)) {
       | Some(`TVar(_)) => Some(head_type(~rec_counter, ctx, t))
-      | Some(`Var({typ, _})) => module_type(typ)
+      | Some(`Var({ typ, _ })) => module_type(typ)
       | None => None
       }
-    | ProdProjection(p, {term: Label(l), _}) =>
+    | ProdProjection(p, { term: Label(l), _ }) =>
       switch (
         Option.map(
           path_head(~rec_counter=rec_counter + 1, ctx, p),
@@ -2169,7 +2177,7 @@ let rec project_sigs = (ty: t): t =>
       (continue, ty) => {
         let (term, rewrap) = unwrap(ty);
         switch (term) {
-        | ProdProjection(root, {term: Label(l), _} as label) =>
+        | ProdProjection(root, { term: Label(l), _ } as label) =>
           let root = project_sigs(root);
           let member =
             switch (term_of(strip_wrappers(root))) {
@@ -2273,7 +2281,7 @@ let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t =>
     |> List.filter_map(
          ~f=
            fun
-           | Ctx.VarEntry({name, typ, _})
+           | Ctx.VarEntry({ name, typ, _ })
                when Option.is_some(as_sig(inner, typ)) =>
              Some((`Var, name, typ))
            | VarEntry(_)
@@ -2293,7 +2301,7 @@ let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t =>
    is a type member. */
 let bind_sig_item = (ctx: Ctx.t, item: Sig.t): (Ctx.t, option(TyVar.t)) =>
   switch (item.term) {
-  | SigType({term: Var(name), _} as tp, ty) =>
+  | SigType({ term: Var(name), _ } as tp, ty) =>
     let (ctx, bound, _) = bind_tvar(ctx, ~name, tp, Singleton(ty));
     (ctx, Some(bound));
   | SigLet(_)
@@ -2393,7 +2401,7 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
     Prod(ts) |> rewrap;
   | ProdProjection(_) => weak_head_normalize(ctx, ty) |> normalize(ctx)
   | ProdExtension(_) => weak_head_normalize(ctx, ty) |> normalize(ctx)
-  | TupLabel({term: ExplicitNonlabel, _}, ty) => normalize(ctx, ty) // Drop ExplicitNonlabel in normalization
+  | TupLabel({ term: ExplicitNonlabel, _ }, ty) => normalize(ctx, ty) // Drop ExplicitNonlabel in normalization
   /* A label is not a type to normalize: a well-formed one is a name or a
      hole, and anything else is a sort error, left as written (a signature
      there is not closed, so it must not be read) */
@@ -2427,7 +2435,7 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
    but we're now calling it 'meet' to clarify that Unknown represents the top
    (least precise) element in the precision ordering: specific types dominate Unknown. */
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type fun_in = {
   members: list(Var.t),
   ty: t,
@@ -2553,7 +2561,7 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
   go(~depth=0, ctx, a, b);
 };
 
-[@deriving show({with_path: false})]
+[@deriving show({ with_path: false })]
 type alias_def =
   | Plain
   | Recursive(t);
@@ -2648,7 +2656,7 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
       || List.mem(type_members, TyVar.written(n), ~equal=String.equal);
     let closed =
       switch (item.term) {
-      | SigType({term: Var(name), _} as tp, _) =>
+      | SigType({ term: Var(name), _ } as tp, _) =>
         alias_def(ctx, TPat.rename(named_at(name, TPat.rep_id(tp)), tp))
       | SigType(tp, _) => alias_def(ctx, tp)
       | SigLet(_)
@@ -2732,8 +2740,8 @@ let rec meet =
   | (_, Projector(_, ty2)) => meet'(ty1, ty2)
   | (Parens(ty1), _)
   | (Projector(_, ty1), _) => meet'(ty1, ty2)
-  | (TupLabel({term: ExplicitNonlabel, _}, ty1'), _) => meet'(ty1', ty2)
-  | (_, TupLabel({term: ExplicitNonlabel, _}, ty2')) => meet'(ty1, ty2')
+  | (TupLabel({ term: ExplicitNonlabel, _ }, ty1'), _) => meet'(ty1', ty2)
+  | (_, TupLabel({ term: ExplicitNonlabel, _ }, ty2')) => meet'(ty1, ty2')
   | (Unknown(p1), Unknown(p2)) =>
     Some(Unknown(meet_type_provenance(p1, p2)) |> temp)
   | (Unknown(_), _) => Some(ty2)

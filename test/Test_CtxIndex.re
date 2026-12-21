@@ -45,10 +45,10 @@ let same = (a, b) =>
 
 let entry_name: Ctx.entry => string =
   fun
-  | VarEntry({name, _})
-  | ConstructorEntry({name, _})
-  | TVarEntry({name, _}) => TyVar.written(name)
-  | LivelitEntry({name, _}) => name;
+  | VarEntry({ name, _ })
+  | ConstructorEntry({ name, _ })
+  | TVarEntry({ name, _ }) => TyVar.written(name)
+  | LivelitEntry({ name, _ }) => name;
 
 /* A type variable is looked up by the name it is bound as (a builtin's
    names the builtin site), and as written, which names none of them. */
@@ -58,7 +58,7 @@ let tvar_names = (ctx: Ctx.t, written: list(string)): list(TyVar.t) =>
       ctx.entries,
       ~f=
         fun
-        | TVarEntry({name, _}) => Some(name)
+        | TVarEntry({ name, _ }) => Some(name)
         | VarEntry(_)
         | ConstructorEntry(_)
         | LivelitEntry(_) => None,
@@ -69,7 +69,7 @@ let ctxs_of = (name, text): list(Ctx.t) =>
   switch (PersistentZipper.parse_text(~source=name, ~root=Exp, text)) {
   | None => fail(name ++ ": failed to parse")
   | Some(z) =>
-    let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+    let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
     let (info_map, _) =
       Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
     Id.Map.data(info_map) |> List.map(~f=Info.ctx_of);

@@ -25,7 +25,7 @@ let subtree_of =
     : Statics.Map.t => {
   let map =
     switch (info) {
-    | InfoExp({user_term: term, _}) =>
+    | InfoExp({ user_term: term, _ }) =>
       switch (Exp.term_of(term)) {
       | Let(pat, def, body) when Option.is_some(Pat.function_sugar(pat)) =>
         /* The surface f(args) binder is only a function definition in
@@ -188,7 +188,7 @@ let subtree_of =
           ),
         )
       }
-    | InfoMod({user_term: item, _}) =>
+    | InfoMod({ user_term: item, _ }) =>
       /* A module item has no body. The statics of the requested parts are
          reused as they are: an item is checked as part of its module. */
       let roots =
@@ -221,7 +221,7 @@ let get_refs_to = (curr: Info.t, info_map: Id.Map.t(Info.t)): CoCtx.t => {
       | TyAlias(_, _, body)
       | ModuleExp(_, _, body) =>
         switch (exp_to_info(body)) {
-        | InfoExp({co_ctx, _}) => co_ctx
+        | InfoExp({ co_ctx, _ }) => co_ctx
         | _ =>
           raise(
             Failure("Body of let/type alias/module is not an expression"),
@@ -240,7 +240,7 @@ let get_refs_to = (curr: Info.t, info_map: Id.Map.t(Info.t)): CoCtx.t => {
       ((var_name, _)) => !VarMap.contains(entire_coctx, var_name),
       body_coctx,
     );
-  | InfoMod({co_ctx, scope_co_ctx, _}) =>
+  | InfoMod({ co_ctx, scope_co_ctx, _ }) =>
     VarMap.filter(
       ((var_name, _)) => !VarMap.contains(co_ctx, var_name),
       scope_co_ctx,
@@ -301,7 +301,7 @@ let get_refs_to_after_pattern_edit =
     let head_names = var_names_of_pat(Pat.binder(p_old));
     let def_refs =
       switch (exp_to_info(def)) {
-      | InfoExp({co_ctx, _}) =>
+      | InfoExp({ co_ctx, _ }) =>
         VarMap.filter(
           ((n, _)) => List.mem(old_names, n, ~equal=String.equal),
           co_ctx,
@@ -331,7 +331,7 @@ let get_refs_to_after_pattern_edit =
       | TyAlias(_, _, body)
       | ModuleExp(_, _, body) =>
         switch (exp_to_info(body)) {
-        | InfoExp({co_ctx, _}) => co_ctx
+        | InfoExp({ co_ctx, _ }) => co_ctx
         | _ =>
           raise(
             Failure("Body of let/type alias/module is not an expression"),
@@ -398,7 +398,7 @@ let get_refs_to_after_pattern_edit =
 
 let get_var_names_from_pat = (curr: Info.t): list(string) => {
   switch (curr) {
-  | InfoPat({user_term: term, _}) => var_names_of_pat(term)
+  | InfoPat({ user_term: term, _ }) => var_names_of_pat(term)
   | _ => raise(Failure("Pat is not a pattern"))
   };
 };
@@ -413,12 +413,12 @@ let name_occurs_within =
     List.mem(Info.ancestors_of(info), root_id, ~equal=Poly.equal)
     && (
       switch (info) {
-      | InfoExp({user_term, _}) =>
+      | InfoExp({ user_term, _ }) =>
         switch (Exp.term_of(user_term)) {
         | Var(n) => String.equal(n, name)
         | _ => false
         }
-      | InfoPat({user_term, _}) =>
+      | InfoPat({ user_term, _ }) =>
         switch (Pat.term_of(user_term)) {
         | Var(n) => String.equal(n, name)
         | _ => false

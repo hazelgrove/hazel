@@ -24,12 +24,12 @@ module Local = {
        are not folded. */
     let def_id_of_binding = (term: Info.t): option(Id.t) =>
       switch (term) {
-      | InfoExp({user_term, _}) =>
+      | InfoExp({ user_term, _ }) =>
         switch (Exp.term_of(user_term)) {
         | Let(_, def, _) => Some(Exp.rep_id(def))
         | _ => None
         }
-      | InfoMod({user_term, _}) =>
+      | InfoMod({ user_term, _ }) =>
         Option.bind(Mod.def(user_term), ~f=Any.is_exp)
         |> Option.map(~f=Exp.rep_id)
       | InfoDrv(_)

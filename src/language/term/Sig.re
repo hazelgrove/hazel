@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Invalid
   | EmptyHole
@@ -40,11 +40,10 @@ let show_cls: cls => string =
   | SigType => "Type declaration"
   | SigModule => "Module declaration";
 
-let temp: term => t =
-  term => {
-    term,
-    annotation: IdTagged.IdTag.temp(),
-  };
+let temp: term => t = term => {
+  term,
+  annotation: IdTagged.IdTag.temp(),
+};
 
 /* ==================== Member view ====================
    A signature type is a dependent record: later items may mention earlier
@@ -54,7 +53,7 @@ let temp: term => t =
    closed signature (Typ.close) every item declares a member, and no two
    members share a name and kind. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type member =
   | Val(Var.t, TermBase.Typ.t)
   | TypeManifest(Var.t, TermBase.Typ.t);
@@ -83,7 +82,7 @@ let rec typ_of_pat = (p: TermBase.Pat.t): option(TermBase.Typ.t) =>
   };
 
 /* What a written item declares. */
-[@deriving show({with_path: false})]
+[@deriving show({ with_path: false })]
 type reading =
   | Member(member)
   /* A hole or invalid piece where the member would be named. */
@@ -134,7 +133,7 @@ let read_item = (item: t): reading =>
   switch (item.term) {
   | SigLet(p) => read_pat(p)
   | SigModule(mp) => read_mpat(mp)
-  | SigType({term: Var(name), _}, ty) =>
+  | SigType({ term: Var(name), _ }, ty) =>
     Member(TypeManifest(TyVar.written(name), ty))
   | SigType(_, _)
   | Invalid(_)
@@ -206,7 +205,7 @@ let module_item = (name: Var.t, ty: TermBase.Typ.t): t =>
 let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
   let refined = (): option(TermBase.Typ.t) =>
     switch (f(TempGrammar.Typ.unknown(Internal))) {
-    | {term: Unknown(_), _} => None
+    | { term: Unknown(_), _ } => None
     | ty => Some(ty)
     };
   let rec pat_map = (p: TermBase.Pat.t): TermBase.Pat.t =>
@@ -290,7 +289,7 @@ let typ_of_item = (item: t): option(TermBase.Typ.t) =>
   switch (item.term) {
   | SigLet(p) => typ_of_pat(p)
   | SigType(_, ty) => Some(ty)
-  | SigModule({term: Asc(_, ty), _}) => Some(ty)
+  | SigModule({ term: Asc(_, ty), _ }) => Some(ty)
   | SigModule(_)
   | Invalid(_)
   | EmptyHole

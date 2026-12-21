@@ -81,16 +81,16 @@ let no_marks_test = (name, source) =>
    message. */
 let is_dot: Language.Info.t => bool =
   fun
-  | InfoExp({user_term: {term: Dot(_), _}, _}) => true
+  | InfoExp({ user_term: { term: Dot(_), _ }, _ }) => true
   | _ => false;
 let is_label = (l: string): (Language.Info.t => bool) =>
   fun
-  | InfoExp({user_term: {term: Label(name), _}, _}) =>
+  | InfoExp({ user_term: { term: Label(name), _ }, _ }) =>
     String.equal(name, l)
   | _ => false;
 let is_module: Language.Info.t => bool =
   fun
-  | InfoExp({user_term: {term: Module(_), _}, _}) => true
+  | InfoExp({ user_term: { term: Module(_), _ }, _ }) => true
   | _ => false;
 
 let test_member_not_found_on_label =
@@ -105,7 +105,10 @@ let test_member_not_found_on_label =
         List.exists(
           ~f=
             fun
-            | Language.Mark.ModuleMemberNotFound({name: "y", members: ["x"]}) =>
+            | Language.Mark.ModuleMemberNotFound({
+                name: "y",
+                members: ["x"],
+              }) =>
               true
             | _ => false,
           marks_at(src, is_label("y")),
@@ -276,7 +279,7 @@ let test_type_member_as_value_dot_not_missing =
         )
         |> List.filter_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
-             | InfoExp({user_term: {term: Dot(_), _}, message, _}) =>
+             | InfoExp({ user_term: { term: Dot(_), _ }, message, _ }) =>
                Some(message)
              | _ => None
              }
@@ -309,7 +312,7 @@ let test_type_member_not_found_mark =
     fun
     | Language.Mark.ModuleTypeMemberNotFound(
         TypeMember,
-        {name: "Fake", members: ["Real"]},
+        { name: "Fake", members: ["Real"] },
       ) =>
       true
     | _ => false,
@@ -320,7 +323,7 @@ let test_no_type_members_mark =
     "A module without type members says so",
     {|module E = {} in let bad : E.T = 1 in bad|},
     fun
-    | Language.Mark.ModuleTypeMemberNotFound(_, {name: "T", members: []}) =>
+    | Language.Mark.ModuleTypeMemberNotFound(_, { name: "T", members: [] }) =>
       true
     | _ => false,
   );
@@ -332,7 +335,7 @@ let test_submodule_not_found_mark =
     fun
     | Language.Mark.ModuleTypeMemberNotFound(
         SubModule,
-        {name: "Q", members: ["P"]},
+        { name: "Q", members: ["P"] },
       ) =>
       true
     | _ => false,
@@ -343,7 +346,7 @@ let test_value_used_as_module_path_mark =
     "A value that is not a module cannot root a type path",
     {|let n = 1 in let y : n.T = 2 in y|},
     fun
-    | Language.Mark.TypWantModule({name: "n", _}) => true
+    | Language.Mark.TypWantModule({ name: "n", _ }) => true
     | _ => false,
   );
 
@@ -355,7 +358,7 @@ let test_value_shadowing_tuple_alias_roots_path =
     "A value bound after a tuple alias of its name roots the type path",
     {|type pt = (x = Int, y = Int) in let pt = 5 in let a : pt.x = true in a|},
     fun
-    | Language.Mark.TypWantModule({name: "pt", _}) => true
+    | Language.Mark.TypWantModule({ name: "pt", _ }) => true
     | _ => false,
   );
 
@@ -364,7 +367,7 @@ let test_value_shadowing_tuple_alias_hides_its_labels =
     "A tuple alias shadowed by a value offers no labels to its path",
     {|type pt = (x = Int, y = Int) in let pt = 5 in let a : pt.z = true in a|},
     fun
-    | Language.Mark.TypWantModule({name: "pt", _}) => true
+    | Language.Mark.TypWantModule({ name: "pt", _ }) => true
     | _ => false,
   );
 
@@ -376,7 +379,11 @@ let path_root_binding_site = (program: string, root: string): option(string) => 
     Language.Id.Map.fold(
       map, ~init=[], ~f=(~key as _, ~data as info: Language.Info.t, acc) =>
       switch (info) {
-      | InfoTyp({user_term: {term: Var(x), _}, expects: ProductExpected, _})
+      | InfoTyp({
+          user_term: { term: Var(x), _ },
+          expects: ProductExpected,
+          _,
+        })
           when String.equal(Language.TyVar.written(x), root) => [
           info,
           ...acc,
@@ -551,7 +558,7 @@ let test_error_shorthand_parameter_hole_does_not_assume =
    destructuring patterns, so a problem is reported where it is. */
 let is_atom_vs = (ana_cls, syn_cls, m: Language.Mark.t) =>
   switch (m) {
-  | ExpectationMismatch({ana, syn}) =>
+  | ExpectationMismatch({ ana, syn }) =>
     switch (Language.Typ.term_of(ana), Language.Typ.term_of(syn)) {
     | (Atom(a), Atom(s)) =>
       Language.Atom.equal_cls(a, ana_cls)
@@ -576,7 +583,7 @@ let test_nested_type_member_mismatch_localized =
     "A sub-module's differing type member is reported once, on its item",
     {|module M : { module Inner : { type T = Int } } = { module Inner = { type T = Bool } } in M|},
     fun
-    | Language.Mark.ModuleTypeMemberMismatch({name: "T", _}) => true
+    | Language.Mark.ModuleTypeMemberMismatch({ name: "T", _ }) => true
     | _ => false,
   );
 
@@ -729,7 +736,7 @@ let test_bare_item_parent_is_the_module =
         Language.Id.Map.to_alist(s)
         |> List.find_map(~f=((id, info: Language.Info.t)) =>
              switch (info) {
-             | InfoExp({user_term: {term: BinOp(_), _}, _}) =>
+             | InfoExp({ user_term: { term: BinOp(_), _ }, _ }) =>
                Some(Language.Statics.Map.parent_term_of(s, id))
              | _ => None
              }
@@ -738,7 +745,7 @@ let test_bare_item_parent_is_the_module =
         "the module",
         true,
         switch (parent_of_sum) {
-        | Some(Some(Exp({term: Module(_), _}))) => true
+        | Some(Some(Exp({ term: Module(_), _ }))) => true
         | _ => false
         },
       );
@@ -774,14 +781,14 @@ let test_item_scope_references_are_variables =
       let s = statics(parse_exp({|{ let x = 1; let y = x }|}));
       let is_var_ref = (entry: Language.CoCtx.entry) =>
         switch (Language.Id.Map.find(s, entry.id)) {
-        | Some(InfoExp({user_term: {term: Var(_), _}, _})) => true
+        | Some(InfoExp({ user_term: { term: Var(_), _ }, _ })) => true
         | _ => false
         };
       let refs =
         Language.Id.Map.to_alist(s)
         |> List.concat_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
-             | InfoMod({scope_co_ctx, _}) =>
+             | InfoMod({ scope_co_ctx, _ }) =>
                List.concat_map(~f=snd, scope_co_ctx)
              | _ => []
              }
@@ -800,7 +807,7 @@ let test_type_member_compared_outside_the_body =
     "A type member is compared against the signature's definition read outside the body",
     {|type A = Int in module M : { type T = A } = { type A = Bool; type T = A } in M|},
     fun
-    | Language.Mark.ModuleTypeMemberMismatch({name: "T", _}) => true
+    | Language.Mark.ModuleTypeMemberMismatch({ name: "T", _ }) => true
     | _ => false,
   );
 
@@ -1064,7 +1071,7 @@ let test_item_infos_are_module_items =
             ~f=
               (item: Language.Mod.t) =>
                 switch (Language.Id.Map.find(s, Language.Mod.rep_id(item))) {
-                | Some(InfoMod({cls, _})) => Some(cls)
+                | Some(InfoMod({ cls, _ })) => Some(cls)
                 | _ => None
                 },
             items,
@@ -1282,7 +1289,7 @@ let test_type_member_mismatch_mark =
     "Differing type member is reported on the type item",
     {|let m : { type T = Int; let x : T } = { type T = Bool; let x = true } in m|},
     fun
-    | Language.Mark.ModuleTypeMemberMismatch({name: "T", _}) => true
+    | Language.Mark.ModuleTypeMemberMismatch({ name: "T", _ }) => true
     | _ => false,
   );
 
@@ -1306,12 +1313,12 @@ let test_type_member_mismatch_on_the_definition =
         List.exists(
           ~f=
             fun
-            | Language.Mark.ModuleTypeMemberMismatch({name: "T", _}) => true
+            | Language.Mark.ModuleTypeMemberMismatch({ name: "T", _ }) => true
             | _ => false,
           marks_at(
             src,
             fun
-            | InfoTyp({user_term: {term: Atom(Bool), _}, _}) => true
+            | InfoTyp({ user_term: { term: Atom(Bool), _ }, _ }) => true
             | _ => false,
           ),
         ),
@@ -1718,7 +1725,7 @@ let f : poly a -> (a, { type U = a; let u : U }) -> a = ? in f|};
         Language.Id.Map.to_alist(s)
         |> List.filter_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
-             | InfoTyp({user_term, ty, ctx, _})
+             | InfoTyp({ user_term, ty, ctx, _ })
                  when
                    !
                      Language.Typ.fast_equal(
@@ -1934,7 +1941,7 @@ let test_shadowed_member_checked_at_last_definition =
         marks_at(
           source,
           fun
-          | InfoExp({user_term: {term: Atom(Int(m)), _}, _}) =>
+          | InfoExp({ user_term: { term: Atom(Int(m)), _ }, _ }) =>
             Bigint.equal(m, Bigint.of_int(3))
           | _ => false,
         );
@@ -1962,7 +1969,8 @@ let test_shorthand_parameter_not_member =
     "A shorthand's parameter is not a member",
     {|{ let f(x: Int) = x }.x|},
     fun
-    | Language.Mark.ModuleMemberNotFound({name: "x", members: ["f"]}) => true
+    | Language.Mark.ModuleMemberNotFound({ name: "x", members: ["f"] }) =>
+      true
     | _ => false,
   );
 
@@ -1984,7 +1992,7 @@ let test_shorthand_member_mismatch_on_definition =
           marks_at(
             src,
             fun
-            | InfoExp({user_term: {term: BinOp(_), _}, _}) => true
+            | InfoExp({ user_term: { term: BinOp(_), _ }, _ }) => true
             | _ => false,
           ),
         ),
@@ -2029,8 +2037,8 @@ let m = f@<T> in
 m.v(1)|},
     fun
     | ExpectationMismatch({
-        ana: {term: Var(t), _},
-        syn: {term: Atom(Int), _},
+        ana: { term: Var(t), _ },
+        syn: { term: Atom(Int), _ },
       }) =>
       String.equal(Language.TyVar.written(t), "T")
     | _ => false,
@@ -2088,7 +2096,12 @@ let test_typfun_binder_info_consistent =
         )
         |> List.filter_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
-             | InfoTPat({user_term: {term: Var(x), _}, marks, message, _})
+             | InfoTPat({
+                 user_term: { term: Var(x), _ },
+                 marks,
+                 message,
+                 _,
+               })
                  when String.equal(Language.TyVar.written(x), "X") =>
                Some((marks, message))
              | _ => None
@@ -2261,7 +2274,7 @@ let test_member_before_type_member_mismatch =
     "A member declared before the signature's type member is checked against the outer one",
     {|type T = Bool in module M : { let x : T; type T = Int } = { type T = Int; let x = 1 } in M.x|},
     fun
-    | ExpectationMismatch({ana, syn}) =>
+    | ExpectationMismatch({ ana, syn }) =>
       switch (Language.Typ.term_of(ana), Language.Typ.term_of(syn)) {
       | (Atom(Bool), Atom(Int)) => true
       | _ => false
@@ -2276,8 +2289,8 @@ let test_nested_member_keeps_outer_meaning =
     {|type U = Bool in let g = fun (m : { type T = U; let f : { type U = Int; let y : T } }) -> (m.f.y : Int) in g|},
     fun
     | ExpectationMismatch({
-        ana: {term: Atom(Int), _},
-        syn: {term: Var(u), _},
+        ana: { term: Atom(Int), _ },
+        syn: { term: Var(u), _ },
       }) =>
       String.equal(Language.TyVar.written(u), "U")
     | _ => false,
@@ -2339,7 +2352,8 @@ let f = fun (x : M.P.U) -> x in f|};
           : option(option(Language.Message.t)) =>
         switch (info) {
         | InfoTyp({
-            user_term: {term: ProdProjection(_, {term: Label(l), _}), _},
+            user_term:
+              { term: ProdProjection(_, { term: Label(l), _ }), _ },
             message,
             _,
           })
@@ -2351,7 +2365,7 @@ let f = fun (x : M.P.U) -> x in f|};
         Language.Id.Map.to_alist(statics(parse_exp(src)))
         |> List.find_map(~f=((_, info)) => message_of_path_to("P", info))
       ) {
-      | Some(Some(Language.Message.TypOk(ModulePath({signature, _})))) =>
+      | Some(Some(Language.Message.TypOk(ModulePath({ signature, _ })))) =>
         Alcotest.check(
           testable_typ,
           "M.P is P's signature",
@@ -2504,7 +2518,7 @@ let test_type_member_inconsistent_despite_hole =
     "An inconsistent type member with a hole is marked on its definition",
     {|module M : {type T = (Int, Bool)} = {type T = (Bool, ?)} in M|},
     fun
-    | Language.Mark.ModuleTypeMemberMismatch({name: "T", _}) => true
+    | Language.Mark.ModuleTypeMemberMismatch({ name: "T", _ }) => true
     | _ => false,
   );
 
@@ -2513,7 +2527,7 @@ let test_type_member_inconsistent_under_renamed_binder =
     "Renamed type member binders do not excuse inconsistent alias bodies",
     {|type A = Bool in module M : {type T = poly a -> a -> A} = {type T = poly b -> b -> Int} in M|},
     fun
-    | Language.Mark.ModuleTypeMemberMismatch({name: "T", _}) => true
+    | Language.Mark.ModuleTypeMemberMismatch({ name: "T", _ }) => true
     | _ => false,
   );
 
@@ -2628,7 +2642,7 @@ let test_sub_module_path_function_cannot_be_compared =
     {|type S = { module Inner : { type F = Int -> Int }; let f : Inner.F } in
 let h = fun (m : S) -> m == m in h|},
     fun
-    | Language.Mark.CompareFun({found: {members: ["f"], _}, _}) => true
+    | Language.Mark.CompareFun({ found: { members: ["f"], _ }, _ }) => true
     | _ => false,
   );
 
@@ -2644,7 +2658,7 @@ let test_rec_signature_binder_is_closed =
 
 let is_annotation: Language.Info.t => bool =
   fun
-  | InfoPat({user_term: {term: Asc(_), _}, _}) => true
+  | InfoPat({ user_term: { term: Asc(_), _ }, _ }) => true
   | _ => false;
 
 let test_annotated_member_checked_against_signature =
@@ -2676,7 +2690,7 @@ let test_annotated_member_checked_alongside_type_member =
         List.exists(
           ~f=
             fun
-            | Language.Mark.ModuleTypeMemberMismatch({name: "T", _}) => true
+            | Language.Mark.ModuleTypeMemberMismatch({ name: "T", _ }) => true
             | _ => false,
           marks,
         )
@@ -2698,7 +2712,7 @@ let test_unannotated_component_keeps_definition_type =
       let src = {|module M : { let a : Int; let s : String } = { let (a, b) = (true, 1); let s = b } in M|};
       let is_b: Language.Info.t => bool =
         fun
-        | InfoExp({user_term: {term: Var("b"), _}, _}) => true
+        | InfoExp({ user_term: { term: Var("b"), _ }, _ }) => true
         | _ => false;
       Alcotest.(check(bool))(
         "b is Int against String",
@@ -2815,7 +2829,7 @@ let test_outer_alias_member_exported_expanded =
         Language.Id.Map.to_alist(statics(exp))
         |> List.find_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
-             | InfoExp({user_term: {term: Module(_), _}, syn_ty, _}) =>
+             | InfoExp({ user_term: { term: Module(_), _ }, syn_ty, _ }) =>
                Some(syn_ty)
              | _ => None
              }
@@ -2985,7 +2999,7 @@ let marked_sig_item = (source): option(Language.Sig.t) => {
       ~init=[],
       ~f=(~key as _, ~data as info: Language.Info.t, acc) =>
       switch (info) {
-      | InfoSig({user_term, marks: [_, ..._], _})
+      | InfoSig({ user_term, marks: [_, ..._], _ })
           when
             !
               List.exists(
@@ -3135,7 +3149,7 @@ let test_sig_let_not_a_name_declares_nothing =
              ~f=
                (m: Language.Mark.t) =>
                  switch (m) {
-                 | ModuleMemberNotFound({name: "a", _}) => true
+                 | ModuleMemberNotFound({ name: "a", _ }) => true
                  | _ => false
                  },
              marks,
@@ -3346,7 +3360,7 @@ let is_root = (name, info: Language.Info.typ) =>
   };
 let is_path_to = (label, info: Language.Info.typ) =>
   switch (info.user_term.term) {
-  | ProdProjection(_, {term: Label(l), _}) => String.equal(l, label)
+  | ProdProjection(_, { term: Label(l), _ }) => String.equal(l, label)
   | _ => false
   };
 let is_path_label = (label, info: Language.Info.typ) =>
@@ -3420,7 +3434,7 @@ let test_module_path_root_messages =
           is_root("M"),
         )
       ) {
-      | Some(TypOk(ModulePath({signature, _}))) =>
+      | Some(TypOk(ModulePath({ signature, _ }))) =>
         Alcotest.check(
           testable_typ,
           "M's signature",
@@ -3430,7 +3444,7 @@ let test_module_path_root_messages =
       | _ => Alcotest.fail("M is not described as a module")
       };
       switch (message_at({|fun m -> let x : m.T = 1 in x|}, is_root("m"))) {
-      | Some(TypOk(ModulePath({signature: {term: Unknown(_), _}, _}))) =>
+      | Some(TypOk(ModulePath({ signature: { term: Unknown(_), _ }, _ }))) =>
         ()
       | _ => Alcotest.fail("m is not described as a possible module")
       };
@@ -3440,7 +3454,7 @@ let test_module_path_root_messages =
           is_root("pt"),
         )
       ) {
-      | Some(TypOk(TypeAlias(_, {term: Prod(_), _}))) => ()
+      | Some(TypOk(TypeAlias(_, { term: Prod(_), _ }))) => ()
       | _ => Alcotest.fail("pt is not described as an alias of a tuple")
       };
       switch (
@@ -3449,7 +3463,7 @@ let test_module_path_root_messages =
           is_root("MT"),
         )
       ) {
-      | Some(TypOk(TypeAlias(_, {term: Sig(_), _}))) => ()
+      | Some(TypOk(TypeAlias(_, { term: Sig(_), _ }))) => ()
       | _ => Alcotest.fail("MT is not described as an alias of a signature")
       };
     },
@@ -3478,7 +3492,7 @@ let test_missing_sub_module_message =
     | Some(
         TypOk(
           TypeUnderdetermined(
-            ModuleMemberMissing(SubModule, {name: "P", _}),
+            ModuleMemberMissing(SubModule, { name: "P", _ }),
           ),
         ),
       ) =>
@@ -3502,9 +3516,9 @@ let test_sig_items_carry_their_members =
         )
         |> List.filter_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
-             | InfoSig({member: Some(TypeManifest(name, ty)), _}) =>
+             | InfoSig({ member: Some(TypeManifest(name, ty)), _ }) =>
                Some(("type " ++ name, ty))
-             | InfoSig({member: Some(Val(name, ty)), _}) =>
+             | InfoSig({ member: Some(Val(name, ty)), _ }) =>
                Some(("let " ++ name, ty))
              | _ => None
              }
