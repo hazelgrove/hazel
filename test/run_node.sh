@@ -29,22 +29,47 @@ TEST_CMD=(node --stack-size=8192 --require "$IDB_STUB" "$TEST_JS")
 #
 # HAZEL_TEST_SHARDS sets the number of processes; 1 runs the suite in one
 # process with its usual output. DUNE_JOBS is next, as machines hosting several
-# CI runners set it to each one's share of the cores.
+# CI runners set it to each one's share of the cores. Unless HAZEL_TEST_SHARDS
+# is set, memory limits the number too.
 is_count() {
   [[ "$1" =~ ^[1-9][0-9]*$ ]]
+}
+
+# How many shards fit in memory: each peaks at about 2.8 GB, so one per 3 GiB.
+# Linux says how much is available. macOS only says how much there is, so 2 GiB
+# of it are left for everything else. HAZEL_TEST_MEMINFO is for this script's
+# own tests.
+memory_shards() {
+  local meminfo="${HAZEL_TEST_MEMINFO:-/proc/meminfo}" kib="" bytes fit
+  if [ -r "$meminfo" ]; then
+    kib="$(awk '/^MemAvailable:/ { print $2 }' "$meminfo")"
+  else
+    bytes="$(sysctl -n hw.memsize 2>/dev/null)"
+    is_count "$bytes" && kib=$((bytes / 1024 - 2 * 1024 * 1024))
+  fi
+  if ! is_count "$kib"; then
+    echo 4
+    return
+  fi
+  fit=$((kib / (3 * 1024 * 1024)))
+  echo $((fit > 1 ? fit : 1))
 }
 
 shard_count() {
   if [ -n "$HAZEL_TEST_SHARDS" ]; then
     echo "$HAZEL_TEST_SHARDS"
-  elif is_count "$DUNE_JOBS"; then
-    echo "$DUNE_JOBS"
+    return
+  fi
+  local wanted cores fit
+  if is_count "$DUNE_JOBS"; then
+    wanted="$DUNE_JOBS"
   else
-    local cores
     cores="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null)"
     is_count "$cores" || cores=1
-    echo $((cores < 16 ? cores : 16))
+    wanted=$((cores < 16 ? cores : 16))
   fi
+  fit="$(memory_shards)"
+  echo $((wanted < fit ? wanted : fit))
 }
 
 SHARDS="$(shard_count)"

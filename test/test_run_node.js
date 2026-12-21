@@ -115,13 +115,35 @@ test('under dune, logs are kept outside the build context', () => {
   assert.deepEqual(shardFiles(root), ['0.log', '0.xml', '1.log', '1.xml']);
 });
 
+// A /proc/meminfo with this much available.
+function meminfo(gib) {
+  const file = path.join(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-')), 'meminfo');
+  fs.writeFileSync(file,
+    `MemTotal: 99999999 kB\nMemAvailable: ${Math.round(gib * 1024 * 1024)} kB\n`);
+  return file;
+}
+
+test('memory limits the default number of processes', () => {
+  const count = (gib, env) =>
+    processes(run({ HAZEL_TEST_MEMINFO: meminfo(gib), ...env }));
+  assert.equal(count(14.5, { DUNE_JOBS: '16' }), 4);
+  assert.equal(count(60, { DUNE_JOBS: '16' }), 16);
+  assert.equal(count(2, { DUNE_JOBS: '16' }), 1);
+  assert.equal(count(2, {}), 1);
+  assert.equal(count(2, { HAZEL_TEST_SHARDS: '3' }), 3);
+});
+
 test('the number of processes', () => {
+  const HAZEL_TEST_MEMINFO = meminfo(60);
   const cores = Math.min(os.cpus().length, 16);
   assert.equal(processes(run({ HAZEL_TEST_SHARDS: '3', DUNE_JOBS: '2' })), 3);
-  assert.equal(processes(run({ DUNE_JOBS: '2' })), 2);
-  assert.equal(processes(run({ DUNE_JOBS: '1' })), 1);
-  assert.ok(processes(run({})) <= cores);
-  assert.equal(processes(run({ DUNE_JOBS: 'auto' })), processes(run({})));
+  assert.equal(processes(run({ HAZEL_TEST_MEMINFO, DUNE_JOBS: '2' })), 2);
+  assert.equal(processes(run({ HAZEL_TEST_MEMINFO, DUNE_JOBS: '1' })), 1);
+  assert.ok(processes(run({ HAZEL_TEST_MEMINFO })) <= cores);
+  assert.equal(
+    processes(run({ HAZEL_TEST_MEMINFO, DUNE_JOBS: 'auto' })),
+    processes(run({ HAZEL_TEST_MEMINFO })));
   assert.equal(run({ HAZEL_TEST_SHARDS: 'x' }).status, 2);
   assert.equal(run({ HAZEL_TEST_SHARDS: '0' }).status, 2);
 });

@@ -60,7 +60,9 @@ Alcotest numbers the cases of each shard separately, so to rerun a failure use
 the `./run_tests` command printed after it.
 
 - `HAZEL_TEST_SHARDS=<n>` sets the number of processes. The default is
-  `DUNE_JOBS` if that is set, otherwise the number of cores, up to 16.
+  `DUNE_JOBS` if that is set, otherwise the number of cores, up to 16. Either is
+  lowered to one process per 3 GiB of memory, as each peaks at about 2.8 GB
+  (available memory on Linux, total less 2 GiB on macOS).
 - `HAZEL_TEST_SHARDS=1` runs everything in one process with Alcotest's full
   output. So does passing `run_tests` any argument other than `-q`.
 
