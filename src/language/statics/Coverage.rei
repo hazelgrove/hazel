@@ -37,7 +37,8 @@ module Ctr: {
   let of_int: Util.Bigint.t => t;
   let of_sint: int => t;
   let of_float: float => t;
-  /* Inverts `of_float`; `None` for a ctr it didn't make. */
+  /* Inverts `of_float`: `Some` exactly for the ctrs it makes (the canonical
+     "f" ++ decimal int64 bits, no arguments), `None` for every other. */
   let float_of_ctr: t => option(float);
   let of_string: string => t;
   let tuple_ctr: int => t;

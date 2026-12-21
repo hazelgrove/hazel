@@ -1982,8 +1982,11 @@ let replace_float_lit = (~from: float, ~to_: float, exp: Exp.t): Exp.t =>
               term: Atom(Float(to_)),
             }
             : t
-        /* Only float literals change; every other form, leaf or not, goes to
-           the standard traversal, which recurses into its children. */
+        /* Intentionally a wildcard: only float literals change, and every
+           other form, leaf or not, goes to `continue`, the standard
+           traversal, which recurses into its children. So a pattern form
+           this doesn't name is still searched for floats rather than
+           skipped, and listing them all would only add churn here. */
         | _ => continue(t)
         },
     exp,
@@ -2058,8 +2061,11 @@ let replace_float_pat = (~from: float, ~to_: float, exp: Exp.t): Exp.t =>
               term: Atom(Float(to_)),
             }
             : t
-        /* Only float literals change; every other form, leaf or not, goes to
-           the standard traversal, which recurses into its children. */
+        /* Intentionally a wildcard: only float literals change, and every
+           other form, leaf or not, goes to `continue`, the standard
+           traversal, which recurses into its children. So a pattern form
+           this doesn't name is still searched for floats rather than
+           skipped, and listing them all would only add churn here. */
         | _ => continue(t)
         },
     exp,

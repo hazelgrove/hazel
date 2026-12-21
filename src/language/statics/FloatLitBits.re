@@ -7,11 +7,40 @@ open Util;
    Each visitor matches every constructor of its sort with no wildcard, so a
    new constructor (possibly with a float inside) is a compile error here
    rather than a silently skipped subtree. Constructors with no subterms are
-   grouped in or-patterns. */
+   grouped in or-patterns.
 
-let atom = (acc, a: Atom.t) =>
+   Environments are persistent lists whose bindings hold closures over
+   earlier suffixes of the same list, so walking every closure's environment
+   in full re-walks the shared suffixes: a chain of n closures, each over the
+   environment holding the previous one, costs 2^n. So each environment node
+   is walked at most once per key: `seen` maps an env node's id to the nodes
+   already walked with that id (compared by physical identity, so a
+   structurally equal but unshared copy, or one that reuses an id, is still
+   walked), and reaching a walked node again stops there, as its whole
+   `prev_env` suffix has been walked too. Every env node reached also leaves
+   an entry in `envs` (-1 if walked, else the index of the walk that covered
+   it), so two keys that share differently get different `envs` and so never
+   alias, and keys with equal `envs` take the same path and so get `bits`
+   aligned float for float. */
+
+type acc = {
+  bits: list(int64),
+  envs: list(int),
+  walked: int,
+  seen: Id.Map.t(list((Environment.t(TermBase.exp_t), int))),
+};
+
+type t = {
+  bits: list(int64),
+  envs: list(int),
+};
+
+let atom = (acc: acc, a: Atom.t) =>
   switch (a) {
-  | Float(x) => [FloatUtil.bits(x), ...acc]
+  | Float(x) => {
+      ...acc,
+      bits: [FloatUtil.bits(x), ...acc.bits],
+    }
   | Int(_)
   | SInt(_)
   | Nat(_)
@@ -80,8 +109,29 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | ModuleExp(mp, e1, e2) => exp(exp(mpat(acc, mp), e1), e2)
   }
 and rule = (acc, (p, e)) => exp(pat(acc, p), e)
-and environment = (acc, env: Environment.t(TermBase.exp_t)) =>
-  Environment.fold(((_, e), acc) => exp(acc, e), acc, env)
+and environment = (acc: acc, env: Environment.t(TermBase.exp_t)) =>
+  switch (env) {
+  | Empty => acc
+  | E({ id, binding: (_, e), prev_env, cached_search_tree: _ }) =>
+    switch (
+      List.find(Id.Map.find_multi(acc.seen, id), ~f=((walked, _)) =>
+        phys_equal(walked, env)
+      )
+    ) {
+    | Some((_, k)) => {
+        ...acc,
+        envs: [k, ...acc.envs],
+      }
+    | None =>
+      let acc = {
+        ...acc,
+        envs: [(-1), ...acc.envs],
+        walked: acc.walked + 1,
+        seen: Id.Map.add_multi(acc.seen, ~key=id, ~data=(env, acc.walked)),
+      };
+      environment(exp(acc, e), prev_env);
+    }
+  }
 and pat = (acc, p: TermBase.pat_t) =>
   switch (p.term) {
   | Atom(a) => atom(acc, a)
@@ -218,5 +268,16 @@ let ctx_entry = (acc, entry: Ctx.entry) =>
 
 let ctx = (acc, ctx: Ctx.t) => list(ctx_entry, acc, ctx.entries);
 
-let of_key = (~ana: TermBase.typ_t, ~ctx as c: Ctx.t, e: TermBase.exp_t) =>
-  exp(ctx(typ([], ana), c), e);
+let of_key = (~ana: TermBase.typ_t, ~ctx as c: Ctx.t, e: TermBase.exp_t): t => {
+  let init = {
+    bits: [],
+    envs: [],
+    walked: 0,
+    seen: Id.Map.empty,
+  };
+  let { bits, envs, walked: _, seen: _ } = exp(ctx(typ(init, ana), c), e);
+  {
+    bits,
+    envs,
+  };
+};

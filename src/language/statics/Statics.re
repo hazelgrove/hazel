@@ -4778,12 +4778,13 @@ and mpat_to_info_map =
    also carries `FloatLitBits.of_key`, the bits of every float literal in
    `ana`, `ctx` and `e`: else an id-preserving edit 0.0 -> -0.0 (in the
    program, or in a proof type or context binding) would hit the cache and
-   return the old elaboration. */
+   return the old elaboration. It walks each shared closure environment
+   once, so its cost is linear in the key's size as a DAG. */
 let mk =
   Core.Memo.general(
     ~hashable=Core.Hashtbl.Hashable.poly,
     ~cache_size_bound=1000,
-    ((ana, ctx, e, probe_ids, _float_bits: list(int64))) => {
+    ((ana, ctx, e, probe_ids, _float_bits: FloatLitBits.t)) => {
       let (_, elab, m) =
         uexp_to_info_map(
           ~ana,

@@ -84,12 +84,16 @@ module Ctr = {
   let of_sint = n => mk(string_of_int(n), 0);
   /* Keyed by `FloatUtil.bits`, as `Atom.same` compares floats; the "f"
      matters since 0.0 has bits 0. `float_of_ctr` inverts it, with `None`
-     for a ctr it didn't make (no "f" prefix, or not an int64 after it). */
+     for any ctr it didn't make: one without the "f" prefix, with a payload
+     that isn't an int64, or with one `of_float` wouldn't write (e.g. "f007",
+     "f+5", "f0x10", which `Int64.of_string` accepts) or with arguments. So
+     it checks the payload re-encodes to exactly `ctr`. */
   let of_float_bits = bits => mk("f" ++ Int64.to_string(bits), 0);
   let of_float = x => of_float_bits(FloatUtil.bits(x));
   let float_of_ctr = (ctr): option(float) =>
     String.chop_prefix(ctr.ctr, ~prefix="f")
     |> Option.bind(~f=Stdlib.Int64.of_string_opt)
+    |> Option.filter(~f=bits => compare(of_float_bits(bits), ctr) == 0)
     |> Option.map(~f=Int64.float_of_bits);
   let of_string = s => mk("\"" ++ s, 0); // don't need closing quote, just need to distinguish from others
   let tuple_ctr = n => mk("tuple", n);

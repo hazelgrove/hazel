@@ -1374,8 +1374,9 @@ let regression_2074_tuplabel_emptyhole_label =
 
 /* `Ctr.float_of_ctr` decodes the ctrs `Ctr.of_float` makes, compared by
    bits so -0.0 survives, and gives `None` (shown as a wildcard) for any
-   other ctr: one without the "f" prefix, or one whose payload after it is
-   not an int64. */
+   other ctr: one without the "f" prefix, one whose payload after it is not
+   an int64, or one `of_float` wouldn't write even though the payload
+   parses as an int64. */
 let float_ctr_decoding = (name, ctr, expected: option(float)) =>
   test_case(name, `Quick, () =>
     check(
@@ -1425,6 +1426,31 @@ let float_ctr_decoding_tests = [
   float_ctr_decoding(
     "Float ctr: malformed payload (int64 overflow)",
     Coverage.Ctr.mk("f99999999999999999999", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: non-canonical payload (leading zeros)",
+    Coverage.Ctr.mk("f007", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: non-canonical payload (plus sign)",
+    Coverage.Ctr.mk("f+5", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: non-canonical payload (hex)",
+    Coverage.Ctr.mk("f0x10", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: non-canonical payload (underscore)",
+    Coverage.Ctr.mk("f1_0", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: canonical payload with arguments",
+    Coverage.Ctr.mk("f0", 1),
     None,
   ),
 ];
