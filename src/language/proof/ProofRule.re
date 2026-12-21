@@ -99,6 +99,35 @@ let whole_statement = (rule: t): option(t) =>
   | Other(_) => None
   };
 
+/* The rule with the binders after its assumptions moved in front, so
+ * that `A ==> forall y -> l == r` rewrites like `forall y -> A ==> l == r`.
+ * `None` when the conclusion starts with no binder, or an assumption
+ * mentions one of its names. */
+let rec hoisted = (rule: t): option(t) =>
+  switch (rule.conclusion) {
+  | Other(e) =>
+    let rec names = (e: Exp.t) =>
+      switch (ProofSyntax.forall(e)) {
+      | Some((p, body)) => Pat.bound_vars(p) @ names(body)
+      | None => []
+      };
+    let bound = names(e);
+    if (List.is_empty(bound)
+        || List.exists(~f=Exp.occurs_free_any(bound), rule.assumptions)) {
+      None;
+    } else {
+      let inner = exp_to_rule(e);
+      let rule = {
+        bindings: rule.bindings @ inner.bindings,
+        assumptions: rule.assumptions @ inner.assumptions,
+        conclusion: inner.conclusion,
+      };
+      Some(Option.value(hoisted(rule), ~default=rule));
+    };
+  | Equality(_)
+  | BoolFact(_) => None
+  };
+
 // Instantiating a binder
 
 /* Eliminate the quantifier over `x` in a proposition by substituting

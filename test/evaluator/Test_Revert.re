@@ -168,6 +168,18 @@ let test_whole_statement_instance = () => {
   );
 };
 
+/* A binder after an assumption is the rule's binder too. */
+let test_binder_after_assumption = () => {
+  let (pm, proof) =
+    run_named(
+      "t",
+      "theorem lem = forall c: Int -> c > 0 ==> forall x: Int -> x * c == c * x proof assume hc = c > 0 => forall x => algebra true end in "
+      ++ "theorem t = forall k: Int -> k > 0 ==> 5 * k == k * 5 proof assume h = k > 0 => at 5 * k do rewrite lem end end; rewrite refl end in t",
+    );
+  check_mark_free("a binder after an assumption", pm, proof);
+  check_proven("a binder after an assumption: Proven", pm, proof);
+};
+
 /* --- Recursive-ADT inductive hypotheses ------------------------------- */
 
 /* `induction e` on a recursive ADT installs an IH per recursive
@@ -242,6 +254,11 @@ let tests = (
       "citing a fact proves an instance of the whole fact",
       `Quick,
       test_whole_statement_instance,
+    ),
+    test_case(
+      "a binder after an assumption is a binder of the rule",
+      `Quick,
+      test_binder_after_assumption,
     ),
     test_case("recursive-ADT induction installs IHs", `Quick, test_adt_ih),
     test_case("IH revert negative control", `Quick, test_adt_ih_negative),

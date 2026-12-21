@@ -528,30 +528,38 @@ module Axiom = {
     /* A cited rule with a boolean conclusion `P` reads as `P == true`.
      * `~statics` settles conclusions whose shape doesn't (a plain
      * variable, a Bool-typed application). */
+    let hoisted =
+      ProofRule.hoisted(rule)
+      |> Option.map(~f=ProofRule.BoolReading.apply(~statics=Some(statics)));
     let rule = ProofRule.BoolReading.apply(~statics=Some(statics), rule);
-    let* bindings =
-      switch (instantiation) {
-      | None => Ok(None)
-      | Some((var, inst)) =>
+    /* The `with` binding, seeded for one reading of the rule: `None`
+     * without one, `Some(None)` when that reading has no such binder. */
+    let seed = (rule: ProofRule.t) =>
+      Option.map(instantiation, ~f=((var, inst)) =>
         ProofRule.Rewrite.seed(
           var,
           inst,
           ProofRule.Rewrite.empty_bindings(rule.bindings),
         )
-        |> Option.map(~f=Option.some)
-        |> Result.of_option(
-             ~error=
-               ProofMark.UnknownInstantiationVar({
-                 equality,
-                 var,
-               }),
-           )
+      );
+    let* () =
+      switch (instantiation, seed(Option.value(hoisted, ~default=rule))) {
+      | (Some((var, _)), Some(None)) =>
+        Error(
+          ProofMark.UnknownInstantiationVar({
+            equality,
+            var,
+          }),
+        )
+      | (Some(_), Some(Some(_)))
+      | (None, _)
+      | (Some(_), None) => Ok()
       };
     /* An explicit citation names the direction, so the boolean reading's
      * `true |-> P` direction is offered here although rule discovery
      * suppresses it. */
     let rewrite = (rule: ProofRule.t) => {
-      let (l, r) =
+      let matches = (~bindings=?, ()) =>
         ProofRule.Rewrite.matches(
           ~statics,
           ~env,
@@ -560,15 +568,27 @@ module Axiom = {
           rule,
           goal,
         );
-      switch (direction) {
-      | Direction.Left => l
-      | Direction.Right => r
+      let pick = ((l, r)) =>
+        switch (direction) {
+        | Direction.Left => l
+        | Direction.Right => r
+        };
+      switch (seed(rule)) {
+      | None => pick(matches())
+      | Some(Some(bindings)) => pick(matches(~bindings, ()))
+      | Some(None) => None
       };
     };
     /* A goal the rule doesn't rewrite, or rewrites leaving a binder
      * unassigned (a bare-variable side matches anything), may still be an
      * instance of the whole statement, which a forward citation proves. */
-    let ordinary = rewrite(rule) |> Option.map(~f=m => (rule, m));
+    let ordinary =
+      switch (rewrite(rule), hoisted) {
+      | (Some(m), _) => Some((rule, m))
+      | (None, Some(hoisted)) =>
+        rewrite(hoisted) |> Option.map(~f=m => (hoisted, m))
+      | (None, None) => None
+      };
     let determined =
       switch (ordinary) {
       | Some((_, (_, mctx))) => !ProofRule.Rewrite.has_unassigned(mctx)
