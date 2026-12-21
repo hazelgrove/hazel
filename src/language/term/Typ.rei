@@ -198,6 +198,11 @@ let unbound_to_unknown: (Ctx.t, t) => t;
    multihole's, a proof type's) keep theirs. */
 let forget_tokens: t => t;
 
+/* [ty] without the projectors (a fold, say) wrapping any part of it: a
+   projector is how the editor shows a written type, not part of the type
+   it stands for. Parentheses stay. */
+let forget_projectors: t => t;
+
 /* The name a type binder, written `name` at the pattern `id`, gives its
    mentions: `name` at that site, unless it already names one. */
 let named_at: (TyVar.t, Id.t) => TyVar.t;

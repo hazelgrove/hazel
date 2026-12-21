@@ -4609,7 +4609,9 @@ and utyp_to_info_map =
 and utyp_to_ty_and_info_map =
     (~ctx, ~ancestors, utyp: Typ.t, m: Map.t): (Info.typ, Typ.t, Map.t) => {
   let (info, m) = utyp_to_info_map(~ctx, ~ancestors, utyp, m);
-  (info, Typ.unbound_to_unknown(ctx, info.ty), m);
+  /* A fold is how the editor shows the written type, so the type checked
+     against, and shown in messages, is the one it hides (#2177) */
+  (info, info.ty |> Typ.forget_projectors |> Typ.unbound_to_unknown(ctx), m);
 }
 /* Info for a type resolve_vars has already resolved: ctx binds each name
    it refers to as resolve_vars resolved it, and each of its binders is
