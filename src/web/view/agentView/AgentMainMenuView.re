@@ -130,16 +130,16 @@ let view =
     | None => ("None selected", "Pricing: N/A")
     };
 
-  div(
-    ~attrs=[clss(["agent-main-menu"])],
+  div_c(
+    "agent-main-menu",
     [
       // API Key Section
-      div(
-        ~attrs=[clss(["agent-main-menu-section"])],
+      div_c(
+        "agent-main-menu-section",
         [
-          div(~attrs=[clss(["agent-main-menu-label"])], [text("API Key")]),
-          div(
-            ~attrs=[clss(["agent-main-menu-info"])],
+          div_c("agent-main-menu-label", [text("API Key")]),
+          div_c(
+            "agent-main-menu-info",
             [
               text("Get an OpenRouter API key "),
               a(
@@ -152,8 +152,8 @@ let view =
               text("."),
             ],
           ),
-          div(
-            ~attrs=[clss(["agent-api-key-container"])],
+          div_c(
+            "agent-api-key-container",
             [
               input(
                 ~attrs=[
@@ -162,7 +162,7 @@ let view =
                   Attr.placeholder("Enter your OpenRouter API key"),
                   Attr.type_("password"),
                   Attr.property("autocomplete", Js.Unsafe.inject("off")),
-                  Attr.on_focus(_ => {
+                  Attr.on_focus_js_of_ocaml(_ => {
                     Effect.Many([
                       signal(
                         Editors.View.MakeActive(Editors.Selection.Assistant),
@@ -170,16 +170,13 @@ let view =
                       Effect.Stop_propagation,
                     ])
                   }),
-                  Attr.on_keydown(handle_api_key_keydown),
-                  Attr.on_copy(_ => Effect.Stop_propagation),
-                  Attr.on_paste(_ => Effect.Stop_propagation),
-                  Attr.on_cut(_ => Effect.Stop_propagation),
+                  Attr.on_keydown_js_of_ocaml(handle_api_key_keydown),
+                  Attr.on_copy_js_of_ocaml(_ => Effect.Stop_propagation),
+                  Attr.on_paste_js_of_ocaml(_ => Effect.Stop_propagation),
+                  Attr.on_cut_js_of_ocaml(_ => Effect.Stop_propagation),
                   Attr.create(
                     "value",
-                    switch (agent_globals.api_key) {
-                    | Some(key) => key
-                    | None => ""
-                    },
+                    Option.value(agent_globals.api_key, ~default=""),
                   ),
                 ],
                 (),
@@ -187,7 +184,7 @@ let view =
               div(
                 ~attrs=[
                   clss(["named-menu-item"]),
-                  Attr.on_click(submit_api_key),
+                  Attr.on_click_js_of_ocaml(submit_api_key),
                   Attr.create("data-testid", "update-api-key-btn"),
                 ],
                 [button(None, _ => Effect.Ignore), div([text("Enter")])],
@@ -197,15 +194,12 @@ let view =
         ],
       ),
       // LLM Model Selection Section
-      div(
-        ~attrs=[clss(["agent-main-menu-section"])],
+      div_c(
+        "agent-main-menu-section",
         [
-          div(
-            ~attrs=[clss(["agent-main-menu-label"])],
-            [text("LLM Model")],
-          ),
-          div(
-            ~attrs=[clss(["agent-main-menu-info"])],
+          div_c("agent-main-menu-label", [text("LLM Model")]),
+          div_c(
+            "agent-main-menu-info",
             [
               text("See available OpenRouter models "),
               a(
@@ -225,10 +219,9 @@ let view =
                   llm: OpenRouter.AvailableLLMs.Model.llm_info,
                 ) => {
               let is_active =
-                switch (agent_globals.active_llm) {
-                | Some(active) => String.equal(active.id, llm.id)
-                | None => false
-                };
+                Option.exists(agent_globals.active_llm, ~f=active =>
+                  String.equal(active.id, llm.id)
+                );
               let classes =
                 ["llm-item"]
                 @ (is_active ? ["active"] : [])
@@ -251,9 +244,9 @@ let view =
                   ~attrs=[clss(["llm-id"]), Attr.hidden],
                   [text(llm.id)],
                 ),
-                div(~attrs=[clss(["llm-name"])], name_children),
-                div(
-                  ~attrs=[clss(["llm-pricing"])],
+                div_c("llm-name", name_children),
+                div_c(
+                  "llm-pricing",
                   [
                     text(
                       "Prompt: "
@@ -268,25 +261,24 @@ let view =
               let children =
                 switch (tagline) {
                 | Some(t) =>
-                  base_children
-                  @ [div(~attrs=[clss(["llm-tagline"])], [text(t)])]
+                  base_children @ [div_c("llm-tagline", [text(t)])]
                 | None => base_children
                 };
               div(
                 ~attrs=[
                   clss(classes),
-                  Attr.on_click(_ => set_active_llm(llm)),
+                  Attr.on_click_js_of_ocaml(_ => set_active_llm(llm)),
                 ],
                 children,
               );
             };
 
             if (List.is_empty(agent_globals.available_llms)) {
-              div(
-                ~attrs=[clss(["llm-list-container"])],
+              div_c(
+                "llm-list-container",
                 [
-                  div(
-                    ~attrs=[clss(["llm-empty"])],
+                  div_c(
+                    "llm-empty",
                     [text("No models available - set API key first")],
                   ),
                 ],
@@ -332,9 +324,9 @@ let view =
                   master_sorted,
                 );
               let section_header = (label: string) =>
-                div(~attrs=[clss(["llm-section-header"])], [text(label)]);
-              div(
-                ~attrs=[clss(["llm-sections"])],
+                div_c("llm-section-header", [text(label)]);
+              div_c(
+                "llm-sections",
                 (
                   List.is_empty(recommended)
                     ? []
@@ -348,8 +340,8 @@ let view =
                           ]),
                         ],
                         [
-                          div(
-                            ~attrs=[clss(["llm-list"])],
+                          div_c(
+                            "llm-list",
                             List.map(
                               ~f=
                                 (llm: OpenRouter.AvailableLLMs.Model.llm_info) =>
@@ -369,8 +361,8 @@ let view =
                 )
                 @ [
                   section_header("All Models"),
-                  div(
-                    ~attrs=[clss(["llm-controls"])],
+                  div_c(
+                    "llm-controls",
                     [
                       input(
                         ~attrs=[
@@ -383,7 +375,7 @@ let view =
                             Js.Unsafe.inject("off"),
                           ),
                           Attr.value(agent_globals.model_filter),
-                          Attr.on_focus(_ =>
+                          Attr.on_focus_js_of_ocaml(_ =>
                             Effect.Many([
                               signal(
                                 Editors.View.MakeActive(
@@ -393,15 +385,23 @@ let view =
                               Effect.Stop_propagation,
                             ])
                           ),
-                          Attr.on_input((_, v) => set_model_filter(v)),
-                          Attr.on_copy(_ => Effect.Stop_propagation),
-                          Attr.on_paste(_ => Effect.Stop_propagation),
-                          Attr.on_cut(_ => Effect.Stop_propagation),
+                          Attr.on_input_js_of_ocaml((_, v) =>
+                            set_model_filter(v)
+                          ),
+                          Attr.on_copy_js_of_ocaml(_ =>
+                            Effect.Stop_propagation
+                          ),
+                          Attr.on_paste_js_of_ocaml(_ =>
+                            Effect.Stop_propagation
+                          ),
+                          Attr.on_cut_js_of_ocaml(_ =>
+                            Effect.Stop_propagation
+                          ),
                         ],
                         (),
                       ),
-                      div(
-                        ~attrs=[clss(["llm-only-free-toggle"])],
+                      div_c(
+                        "llm-only-free-toggle",
                         [
                           Node.span(
                             ~attrs=[clss(["llm-only-free-label"])],
@@ -433,8 +433,8 @@ let view =
                     ],
                     [
                       List.is_empty(master_filtered)
-                        ? div(
-                            ~attrs=[clss(["llm-empty"])],
+                        ? div_c(
+                            "llm-empty",
                             [
                               text(
                                 agent_globals.only_free_models
@@ -444,14 +444,14 @@ let view =
                               ),
                             ],
                           )
-                        : div(
-                            ~attrs=[clss(["llm-list"])],
+                        : div_c(
+                            "llm-list",
                             List.map(~f=render_llm_item, master_filtered),
                           ),
                     ],
                   ),
-                  div(
-                    ~attrs=[clss(["llm-free-footnote"])],
+                  div_c(
+                    "llm-free-footnote",
                     [
                       text(
                         "* Free models tend to be heavily rate-limited and often don't support tool calling, which is required by the Hazel coding agent.",
@@ -462,33 +462,24 @@ let view =
               );
             };
           },
-          div(
-            ~attrs=[clss(["llm-current"])],
+          div_c(
+            "llm-current",
             [
-              div(
-                ~attrs=[clss(["llm-current-label"])],
-                [text("Current model")],
-              ),
-              div(
-                ~attrs=[clss(["llm-current-name"])],
-                [text(current_llm_name)],
-              ),
-              div(
-                ~attrs=[clss(["llm-current-pricing"])],
-                [text(current_llm_pricing)],
-              ),
+              div_c("llm-current-label", [text("Current model")]),
+              div_c("llm-current-name", [text(current_llm_name)]),
+              div_c("llm-current-pricing", [text(current_llm_pricing)]),
             ],
           ),
         ],
       ),
       // Confirm Settings Button
-      div(
-        ~attrs=[clss(["confirm-settings-button-container"])],
+      div_c(
+        "confirm-settings-button-container",
         [
           div(
             ~attrs=[
               clss(["confirm-settings-button"]),
-              Attr.on_click(switch_to_chat),
+              Attr.on_click_js_of_ocaml(switch_to_chat),
             ],
             [text("Confirm Settings")],
           ),

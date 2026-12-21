@@ -9,7 +9,7 @@ type transform =
 /* Type utilities for column operations */
 let get_column_type_from_ty = (ty: Typ.t, column: string) => {
   switch (ty.term) {
-  | List({term: Prod(tys), _}) =>
+  | List({ term: Prod(tys), _ }) =>
     List.find_map(
       ~f=
         ty => {
@@ -29,7 +29,7 @@ let get_column_type_from_ty = (ty: Typ.t, column: string) => {
 
 let get_columns = (ty: Typ.t): option(list(string)) => {
   switch (ty.term) {
-  | List({term: Prod(tys), _}) =>
+  | List({ term: Prod(tys), _ }) =>
     OptUtil.traverse(
       ty => {
         open OptUtil.Syntax;
@@ -58,7 +58,7 @@ let strip_parens =
 
 let get_type_from_info = (info: info): option(Typ.t) =>
   switch (info.statics) {
-  | Some(InfoExp({ctx, _} as info)) =>
+  | Some(InfoExp({ ctx, _ } as info)) =>
     let ty = Typ.normalize(ctx, Statics.refined_by_ana(info));
     Typ.contains_unknown(ty) ? None : Some(ty);
   | _ => None
@@ -80,17 +80,12 @@ let get_dynamic_type = (exp: Exp.t): option(Typ.t) => {
 
 let can_move_column =
     (columns_opt: option(list(string)), column: string, left: bool) =>
-  switch (columns_opt) {
-  | Some(columns) =>
-    switch (
-      List.findi(columns, ~f=(_, x) => String.equal(x, column))
-      |> Option.map(~f=fst)
-    ) {
-    | Some(idx) => left ? idx > 0 : idx < List.length(columns) - 1
-    | None => false
-    }
-  | None => false
-  };
+  Option.exists(columns_opt, ~f=columns =>
+    List.findi(columns, ~f=(_, x) => String.equal(x, column))
+    |> Option.exists(~f=((idx, _)) =>
+         left ? idx > 0 : idx < List.length(columns) - 1
+       )
+  );
 
 let atom_cls_of_typ = (ty: Typ.t): option(Atom.cls) =>
   switch (Typ.cls_of_term(ty.term)) {

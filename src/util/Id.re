@@ -34,14 +34,16 @@
 
    */
 
-let sexp_of_t: Uuidm.t => Sexplib.Sexp.t =
-  t => Sexplib.Sexp.Atom(Uuidm.to_string(t));
+let sexp_of_t: Uuidm.t => Sexplib.Sexp.t = t =>
+  Sexplib.Sexp.Atom(Uuidm.to_string(t));
 
 let t_of_sexp: Sexplib.Sexp.t => Uuidm.t =
   fun
   | Sexplib.Sexp.Atom(s) =>
     Uuidm.of_string(s)
-    |> OptUtil.get(_ => failwith("Uuidm.t_of_sexp: not valid UUID (1)"))
+    |> Option.value_or_thunk(~default=_ =>
+         failwith("Uuidm.t_of_sexp: not valid UUID (1)")
+       )
   | _ => failwith("Uuidm.t_of_sexp: not valid UUID (2)");
 
 let yojson_of_t: Uuidm.t => Yojson.Safe.t = t => `String(Uuidm.to_string(t));
@@ -50,7 +52,9 @@ let t_of_yojson: Yojson.Safe.t => Uuidm.t =
   fun
   | `String(s) =>
     Uuidm.of_string(s)
-    |> OptUtil.get(_ => failwith("Uuidm.t_of_yojson: not valid UUID (1)"))
+    |> Option.value_or_thunk(~default=_ =>
+         failwith("Uuidm.t_of_yojson: not valid UUID (1)")
+       )
   | _ => failwith("Uuidm.t_of_yojson: not valid UUID (2)");
 
 type t = Uuidm.t;
@@ -125,13 +129,13 @@ let minter = (~lo as lo0=0, ~hi as hi0=0, ()): (unit => t) => {
         ++ byte[h lsr 20 land 0xff]
         ++ tail;
     };
-    Uuidm.unsafe_of_bytes(byte[l land 0xff] ++ suffix^);
+    Uuidm.unsafe_of_binary_string(byte[l land 0xff] ++ suffix^);
   };
 };
 let mk: unit => t = minter();
 let namespace_uuid =
   Uuidm.of_string("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
-  |> OptUtil.get(_ => failwith("Invalid namespace UUID"));
+  |> Option.value_or_thunk(~default=_ => failwith("Invalid namespace UUID"));
 let next: t => t = x => Uuidm.v5(namespace_uuid, Uuidm.to_string(x));
 
 let mk_str: string => t = s => Uuidm.v5(namespace_uuid, s);
@@ -142,17 +146,21 @@ let mk_str: string => t = s => Uuidm.v5(namespace_uuid, s);
 let derive = (~salt: string, x: t): t =>
   Uuidm.v5(namespace_uuid, salt ++ ":" ++ Uuidm.to_string(x));
 
-/* An id is a 16-byte string (Uuidm.unsafe_to_bytes is the identity), so
-   compare, equal, and hash operate on it as one, in the same order as
-   Uuidm.compare. (Uuidm.compare already compiles to a string compare,
-   so this is for clarity, not speed.) */
-let compare: (t, t) => int =
-  (a, b) =>
-    String.compare(Uuidm.unsafe_to_bytes(a), Uuidm.unsafe_to_bytes(b));
-let equal: (t, t) => bool =
-  (a, b) =>
-    String.equal(Uuidm.unsafe_to_bytes(a), Uuidm.unsafe_to_bytes(b));
-let hash: t => int = x => String.hash(Uuidm.unsafe_to_bytes(x));
+/* An id is a 16-byte string (Uuidm.unsafe_to_binary_string is the
+   identity), so compare, equal, and hash operate on it as one, in the same
+   order as Uuidm.compare. (Uuidm.compare already compiles to a string
+   compare, so this is for clarity, not speed.) */
+let compare: (t, t) => int = (a, b) =>
+  String.compare(
+    Uuidm.unsafe_to_binary_string(a),
+    Uuidm.unsafe_to_binary_string(b),
+  );
+let equal: (t, t) => bool = (a, b) =>
+  String.equal(
+    Uuidm.unsafe_to_binary_string(a),
+    Uuidm.unsafe_to_binary_string(b),
+  );
+let hash: t => int = x => String.hash(Uuidm.unsafe_to_binary_string(x));
 let to_string: (~upper: bool=?, t) => string = Uuidm.to_string;
 let of_string: (~pos: int=?, string) => option(t) = Uuidm.of_string;
 
@@ -163,12 +171,13 @@ let cls = (id: t) => "id" ++ str8(id);
 /* OCaml-literal id constructor: pp/show render ids as
  * Haz3lcore.Id.v("<uuid>"), consumed as compilable OCaml in generated
  * exercise/derivation files (and as debug display). */
-let v: string => t =
-  s =>
-    Uuidm.of_string(s)
-    |> OptUtil.get(_ => failwith("Id.v: not a valid UUID: " ++ s));
-let pp: (Format.formatter, t) => unit =
-  (f, id) => Format.fprintf(f, "Haz3lcore.Id.v(\"%s\")", to_string(id));
+let v: string => t = s =>
+  Uuidm.of_string(s)
+  |> Option.value_or_thunk(~default=_ =>
+       failwith("Id.v: not a valid UUID: " ++ s)
+     );
+let pp: (Format.formatter, t) => unit = (f, id) =>
+  Format.fprintf(f, "Haz3lcore.Id.v(\"%s\")", to_string(id));
 let show = id => sprintf("Haz3lcore.Id.v(\"%s\")", to_string(id));
 
 module Key = {

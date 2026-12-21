@@ -17,11 +17,10 @@ let collect_module_refs_in_typ = (ctx: Ctx.t, id: Id.t, typ: Typ.t): CoCtx.t => 
   Typ.free_vars(typ)
   |> List.filter_map(~f=TyVar.as_written)
   |> List.filter_map(~f=name =>
-       switch (Ctx.lookup_var(ctx, name)) {
-       | Some(_) =>
-         Some(CoCtx.singleton(name, id, Unknown(Internal) |> Typ.temp))
-       | None => None
-       }
+       Ctx.lookup_var(ctx, name)
+       |> Option.map(~f=_ =>
+            CoCtx.singleton(name, id, Unknown(Internal) |> Typ.temp)
+          )
      )
   |> CoCtx.union;
 };
@@ -75,8 +74,7 @@ let rec pat_for_bound_name = (name: Var.t, pat: Pat.t): Pat.t =>
     |> List.find(~f=p =>
          List.mem(Pat.bound_vars(p), name, ~equal=String.equal)
        )
-    |> Option.map(~f=pat_for_bound_name(name))
-    |> Option.value(~default=pat)
+    |> Option.value_map(~default=pat, ~f=pat_for_bound_name(name))
   | Cons(p1, p2)
   | TupLabel(p1, p2)
   | Ap(p1, p2) =>
@@ -113,7 +111,7 @@ let item_bound_names = (item: Mod.t): list(Var.t) =>
   };
 
 let collect_later_names = (items: list(Mod.t)): list(Var.t) =>
-  items |> List.map(~f=item_bound_names) |> List.concat;
+  List.concat_map(items, ~f=item_bound_names);
 
 let value_exports = (items: list(Mod.t)): list(value_export) => {
   let rec go = (items: list(Mod.t)): list(value_export) =>
@@ -162,7 +160,7 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
 let labeled_tuple_exp = (exports: list(value_export)): Exp.t => {
   let fields =
     exports
-    |> List.map(~f=({name, _}) =>
+    |> List.map(~f=({ name, _ }) =>
          Exp.fresh(
            TupLabel(Exp.fresh(Label(name)), Exp.fresh(Var(name))),
          )
@@ -367,11 +365,7 @@ let wrap_item =
   };
 
 let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
-  let ana_labels =
-    switch (ana) {
-    | Some(ana) => extract_ana_labels(ana)
-    | None => []
-    };
+  let ana_labels = Option.value_map(ana, ~default=[], ~f=extract_ana_labels);
   let value_exports = value_exports(items);
   {
     expanded:
@@ -389,7 +383,7 @@ let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
 let rec strip_module_sig_pats = (exp: Exp.t): Exp.t => {
   let (term, rewrap) = Exp.unwrap(exp);
   switch (term) {
-  | Let({term: Asc(p, _), _}, def, body) =>
+  | Let({ term: Asc(p, _), _ }, def, body) =>
     Let(
       strip_module_sig_pats_in_pat(p),
       strip_module_sig_pats(def),
@@ -466,10 +460,10 @@ let module_actual_type =
     : Typ.t => {
   let fields =
     value_exports
-    |> List.map(~f=({name, pat}) => {
+    |> List.map(~f=({ name, pat }) => {
          let ty =
            switch (StaticsBase.Map.lookup_pat(Pat.rep_id(pat), m)) {
-           | Some({ty, ctx: pat_ctx, _}) =>
+           | Some({ ty, ctx: pat_ctx, _ }) =>
              /* Scope escape: only module-LOCAL aliases must be inlined
                 (they are unbound outside the braces); globals/builtins
                 stay compact per the type-normalization invariant. */
@@ -477,7 +471,7 @@ let module_actual_type =
                List.filter_map(
                  ~f=
                    fun
-                   | Ctx.TVarEntry({name, _}) => Some(name)
+                   | Ctx.TVarEntry({ name, _ }) => Some(name)
                    | _ => None,
                  Ctx.added_bindings(pat_ctx, ctx).entries,
                );
