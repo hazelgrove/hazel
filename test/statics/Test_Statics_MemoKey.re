@@ -315,6 +315,49 @@ let reuse_index_distinguished =
     },
   );
 
+/* The same [A,B,A] / [A,B,B] keys through `Statics.mk` itself: the keys are
+   compare-equal (same ids throughout, and 0.0 = -0.0), so only the cache's
+   environment comparison stops the second call reusing the first's result. */
+let reuse_index_through_mk =
+  test_case(
+    "Statics.mk recomputes for [A,B,B] after [A,B,A]",
+    `Quick,
+    () => {
+      let id = Id.mk();
+      let node = x =>
+        Environment.extend(
+          ~id,
+          Environment.empty,
+          ("v", IdTagged.FreshGrammar.Exp.float(x)),
+        );
+      let a = node(0.0);
+      let b = node(-0.0);
+      let tuple_tag = IdTagged.IdTag.fresh();
+      let c1_tag = IdTagged.IdTag.fresh();
+      let c2_tag = IdTagged.IdTag.fresh();
+      let c3_tag = IdTagged.IdTag.fresh();
+      let key = third =>
+        IdTagged.FreshGrammar.Exp.(
+          tuple(
+            ~ann=tuple_tag,
+            [
+              closure(~ann=c1_tag, a, empty_hole()),
+              closure(~ann=c2_tag, b, empty_hole()),
+              closure(~ann=c3_tag, third, empty_hole()),
+            ],
+          )
+        );
+      let run = e => {
+        let (_, elab) = Statics.mk(CoreSettings.on, ctx_init(), e);
+        key_bits(elab).envs;
+      };
+      let aba = key(a);
+      let abb = key(b);
+      check(list(int), "[A,B,A] reuses walk 0", [0, (-1), (-1)], run(aba));
+      check(list(int), "[A,B,B] reuses walk 1", [1, (-1), (-1)], run(abb));
+    },
+  );
+
 let tests = (
   "Statics.MemoKey",
   [
@@ -325,6 +368,7 @@ let tests = (
     has_signed_zero_predicate,
     sharing_recorded,
     reuse_index_distinguished,
+    reuse_index_through_mk,
     ana_signed_zero(~from=0.0, ~to_=-0.0),
     ana_signed_zero(~from=-0.0, ~to_=0.0),
     ctx_signed_zero(~from=0.0, ~to_=-0.0),

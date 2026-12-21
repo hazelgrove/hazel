@@ -4810,9 +4810,9 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
    compare-equal keys: equal keys have float literals at the same positions,
    polymorphic compare tells those floats apart unless both are zeros or
    both NaNs, and `FloatUtil.bits` takes every NaN as one. (The collected
-   bit lists themselves may differ between compare-equal zero-free keys, as
-   closure environments can be shared differently; that does not matter, as
-   they are not consulted for zero-free keys.) So a zero-free key's cached
+   bit lists are not claimed to agree: compare-equal keys can collect
+   different lists when their closure environments are shared differently,
+   and zero-free keys never consult them.) So a zero-free key's cached
    result is right for every equal key, and a hit is a single lookup with
    no walk. A key with a zero literal stores the bits it was computed under
    with its result, and each call walks the key and reuses the result only
@@ -4827,9 +4827,11 @@ let bits_equal = (a: FloatLitBits.t, b: FloatLitBits.t) =>
   List.equal(Int64.equal, a.bits, b.bits)
   && List.equal(Int.equal, a.envs, b.envs);
 
-/* The bits `by_key` just collected on a miss, so `mk` need not walk the key
-   again. Set after `mk_uncached` returns (which may re-enter `mk`) and taken
-   by `mk` straight after `by_key` returns. */
+/* The bits `by_key` collected on a miss, set only when the key holds a zero
+   literal, so `mk` need not walk the key again and knows its cell is fresh
+   (comparing it with those same bits would be vacuous). Zero-free keys never
+   store it. Set after `mk_uncached` returns (which may re-enter `mk`), and
+   taken (reset to `None`) by `mk` straight after `by_key` returns. */
 let miss_bits: ref(option(FloatLitBits.t)) = ref(None);
 
 let by_key =
@@ -4839,9 +4841,12 @@ let by_key =
     ((ana, ctx, e, probe_ids)) => {
       let bits = FloatLitBits.of_key(~ana, ~ctx, e);
       let (m, elab) = mk_uncached((ana, ctx, e, probe_ids));
-      miss_bits := Some(bits);
       FloatLitBits.has_signed_zero(bits)
-        ? SignedZero(ref((bits, m, elab))) : NoSignedZero(m, elab);
+        ? {
+          miss_bits := Some(bits);
+          SignedZero(ref((bits, m, elab)));
+        }
+        : NoSignedZero(m, elab);
     },
   );
 
@@ -4863,18 +4868,20 @@ let mk =
       | NoSignedZero(m, elab) => (m, elab)
       | SignedZero(cell) =>
         let (cached_bits, m, elab) = cell^;
-        let bits =
-          switch (miss_bits^) {
-          | Some(bits) => bits
-          | None => FloatLitBits.of_key(~ana, ~ctx, exp)
+        switch (miss_bits^) {
+        | Some(_) =>
+          /* Just computed under this key's own bits. */
+          miss_bits := None;
+          (m, elab);
+        | None =>
+          let bits = FloatLitBits.of_key(~ana, ~ctx, exp);
+          if (bits_equal(bits, cached_bits)) {
+            (m, elab);
+          } else {
+            let (m, elab) = mk_uncached((ana, ctx, exp, probe_ids));
+            cell := (bits, m, elab);
+            (m, elab);
           };
-        miss_bits := None;
-        if (bits_equal(bits, cached_bits)) {
-          (m, elab);
-        } else {
-          let (m, elab) = mk_uncached((ana, ctx, exp, probe_ids));
-          cell := (bits, m, elab);
-          (m, elab);
         };
       }
     : (Id.Map.empty, Exp.fresh(Tuple([])));
