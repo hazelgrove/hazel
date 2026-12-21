@@ -146,23 +146,129 @@ let qcheck_stepper_confluence_disabled =
     }
   });
 
-/* A variable name that does not occur free in `e`, for binding around `e`
-   without capturing any of its references. */
-let fresh_var_for = (e: Exp.t): Var.t => {
-  let free = Exp.free_vars(e);
-  let rec go = n => {
-    let candidate = "pattern_equiv_" ++ Int.to_string(n);
-    List.mem(free, candidate, ~equal=String.equal) ? go(n + 1) : candidate;
-  };
-  go(0);
+/* Results compared up to alpha-equivalence and leftover ascriptions. The two
+   forms agree on neither: a let ascribes the value once more than an
+   ascription does (`():T:T` against `():T`), and substituting its binder can
+   rename binders inside the value. */
+let testable_ignoring_ascriptions =
+  testable(
+    Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
+    Equality.ignoring_ascriptions.exp,
+  );
+
+type pattern_equivalence = {
+  ascription: Exp.t,
+  let_form: Exp.t,
+  ascription_result: Evaluator.limited_result,
+  let_result: Evaluator.limited_result,
 };
 
-/* Property that states let x : T = e in x is equivalent to e : T, for an x
-   not free in e. The generator draws its variables from x and y, and a let
+/* Evaluate `e : T` and `let x : T = e in x`, for an x not free in e. A let
    whose definition is function-shaped (e.g. `(fun ...). (...)`) at an
-   arrow-like or unknown type is recursive, so binding a name e mentions
-   would turn e's free reference into a self-reference: the let form then
-   loops where the ascription stops on the free variable (#3339). */
+   arrow-like or unknown type is recursive, so binding a name e mentions would
+   turn e's free reference into a self-reference: the let form then loops where
+   the ascription stops on the free variable (#3339). */
+let evaluate_pattern_equivalence = (e: Exp.t, typ: Typ.t): pattern_equivalence => {
+  let x = Var.free_name("x", Exp.free_vars(e));
+  let (ascription, let_form) =
+    IdTagged.FreshGrammar.(
+      Exp.asc(e, typ),
+      Exp.let_(Pat.asc(Pat.var(x), typ), e, Exp.var(x)),
+    );
+  // The let-bound form only needs a constant number of extra steps over
+  // the ascription, so the second evaluation gets the first's limit plus
+  // a fixed allowance. Anything the first completes within the limit must
+  // then complete here too, so overhead that grew with the value or type
+  // size would show up as a failure. The small limit avoids retaining up
+  // to a million steps of intermediates per case (which pushed the run
+  // toward node's heap limit; #2397).
+  let step_limit = 10000;
+  let let_overhead_steps = 100;
+  let evaluate = (~step_limit, elab) =>
+    Evaluator.evaluate_and_limit(~env=Builtins.env_init, ~step_limit, elab);
+  let elaborated_ascription = elaborate(ascription);
+  let let_result =
+    evaluate(
+      ~step_limit=step_limit + let_overhead_steps,
+      elaborate(let_form),
+    );
+  let ascription_result =
+    switch (evaluate(~step_limit, elaborated_ascription), let_result) {
+    // The let form may finish using the allowance the ascription never
+    // got. The ascription needs at most a constant number of steps more
+    // than the let form (its casts can stack where the let's merge), so
+    // give it the let form's budget plus the same allowance and compare
+    // rather than skip: if it still runs out, the two diverge.
+    | (StepLimitExceeded, LimitedCompleted(_)) =>
+      evaluate(
+        ~step_limit=step_limit + 2 * let_overhead_steps,
+        elaborated_ascription,
+      )
+    | (StepLimitExceeded as result, StepLimitExceeded)
+    | (LimitedCompleted(_) as result, LimitedCompleted(_) | StepLimitExceeded) => result
+    };
+  {
+    ascription,
+    let_form,
+    ascription_result,
+    let_result,
+  };
+};
+
+/* Check that `e : T` and `let x : T = e in x` agree. Nothing is caught here:
+   a mismatch, or an exception from either form, fails the caller. When both
+   forms run out of steps there is nothing to compare, which
+   `require_comparison` makes a failure too. */
+let check_pattern_equivalence =
+    (~require_comparison: bool, e: Exp.t, typ: Typ.t): unit => {
+  let { ascription, let_form, ascription_result, let_result } =
+    evaluate_pattern_equivalence(e, typ);
+  let inputs =
+    Printf.sprintf(
+      "`%s` and `%s`",
+      QCheck_Util.show_core_exp(ascription),
+      QCheck_Util.show_core_exp(let_form),
+    );
+  switch (ascription_result, let_result) {
+  | (
+      LimitedCompleted((ascription_value, _)),
+      LimitedCompleted((let_value, _)),
+    ) =>
+    check(
+      testable_ignoring_ascriptions,
+      inputs ++ " evaluate to the same result",
+      ascription_value,
+      let_value,
+    )
+  | (StepLimitExceeded, StepLimitExceeded) =>
+    if (require_comparison) {
+      failf("%s both exceeded the step limit: nothing was compared", inputs);
+    }
+  | (LimitedCompleted(_), StepLimitExceeded) =>
+    failf(
+      "%s: the let form exceeded the step limit the ascription completed within",
+      inputs,
+    )
+  | (StepLimitExceeded, LimitedCompleted(_)) =>
+    failf(
+      "%s: the ascription exceeded the step limit the let form completed within",
+      inputs,
+    )
+  };
+};
+
+/* Whether `typ`, unrolled, is a tuple with a single, labeled element (which
+   `(i=Int, i=Int)` is too, once its duplicate label is dropped). A let's
+   definition can be lifted into such a tuple where an ascription's body is
+   not, so the two forms differ: see `pattern_equivalence_singleton_label_test`. */
+let is_singleton_labeled_tuple = (typ: Typ.t): bool => {
+  let head = Typ.weak_head_normalize(Ctx.empty);
+  switch (Option.map(Typ.unroll(head(typ)), ~f=t => head(t).term)) {
+  | Some(Prod([elt])) => Option.is_some(Typ.match_tup_label(elt))
+  | _ => false
+  };
+};
+
 let qcheck_pattern_equivalence_test =
   QCheck.Test.make(
     ~name="Pattern equivalence",
@@ -171,107 +277,66 @@ let qcheck_pattern_equivalence_test =
       QCheck_Util.arb_exp(~minimal_idents=true, 40),
       QCheck_Util.arb_typ(~minimal_idents=true, 10),
     ),
-    ((uexp, typ)) =>
-    try(
-      {
-        open IdTagged.FreshGrammar;
-        open Exp;
-        let first = asc(uexp, typ);
-        let x = fresh_var_for(uexp);
-        let second = let_(Pat.asc(Pat.var(x), typ), uexp, var(x));
-        // The let-bound form only needs a constant number of extra steps over
-        // the ascription, so the second evaluation gets the first's limit plus
-        // a fixed allowance. Anything the first completes within the limit must
-        // then complete here too, so overhead that grew with the value or type
-        // size would show up as a failure. The small limit avoids retaining up
-        // to a million steps of intermediates per case (which pushed the run
-        // toward node's heap limit; #2397).
-        let step_limit = 10000;
-        let let_overhead_steps = 100;
-        let elaborated_first = elaborate(first);
-        let elaborated_second = elaborate(second);
-        let evaluate = (~step_limit, elab) =>
-          Evaluator.evaluate_and_limit(
-            ~env=Builtins.env_init,
-            ~step_limit,
-            elab,
-          );
-
-        let evaluated_second =
-          evaluate(
-            ~step_limit=step_limit + let_overhead_steps,
-            elaborated_second,
-          );
-        let evaluated_first =
-          switch (evaluate(~step_limit, elaborated_first), evaluated_second) {
-          // The let form may finish using the allowance the ascription never
-          // got. The ascription needs at most a constant number of steps more
-          // than the let form (its casts can stack where the let's merge), so
-          // give it the let form's budget plus the same allowance and compare
-          // rather than skip: if it still runs out, the two diverge.
-          | (StepLimitExceeded, LimitedCompleted(_)) =>
-            evaluate(
-              ~step_limit=step_limit + 2 * let_overhead_steps,
-              elaborated_first,
-            )
-          | (StepLimitExceeded as result, StepLimitExceeded)
-          | (
-              LimitedCompleted(_) as result,
-              LimitedCompleted(_) | StepLimitExceeded,
-            ) => result
-          };
-        let show_inputs = () => {
-          print_endline(
-            "First expression: " ++ QCheck_Util.show_core_exp(first),
-          );
-          print_endline(
-            "Second expression: " ++ QCheck_Util.show_core_exp(second),
-          );
-        };
-        switch (evaluated_first, evaluated_second) {
-        | (
-            LimitedCompleted((first_exp, _)),
-            LimitedCompleted((second_exp, _)),
-          ) =>
-          show_inputs();
-          // Raises on a mismatch, which the handler below skips; see there.
-          Alcotest.check(
-            dhexp_typ,
-            "Evaluated expressions are equal",
-            first_exp,
-            second_exp,
-          );
-          true;
-        // Both ran out of steps: nothing to compare, so the case says nothing.
-        | (StepLimitExceeded, StepLimitExceeded) => true
-        | (LimitedCompleted(_), StepLimitExceeded) =>
-          show_inputs();
-          print_endline(
-            "The let form exceeded the step limit the ascription completed within",
-          );
-          false;
-        | (StepLimitExceeded, LimitedCompleted(_)) =>
-          show_inputs();
-          print_endline(
-            "The ascription exceeded the step limit the let form completed within",
-          );
-          false;
-        };
-      }
-    ) {
-    // Any exception skips the case: random terms hit known raising bugs in
-    // statics, elaboration and evaluation, and crashes are "Evaluator does
-    // not crash"'s property. This includes the `Alcotest.check` above, so a
-    // value mismatch is skipped too: casts still differ between the two forms
-    // on most seeds (e.g. `():(rec x -> Bool)` vs `():Bool`, or `():T:T` vs
-    // `():T`), which failing on would turn every run red. Only the step-limit
-    // arms above can fail the property.
-    | e =>
-      print_endline(
-        "Skipping pattern equivalence test due to error: " ++ Exn.to_string(e),
-      );
+    ((e, typ)) => {
+      if (!is_singleton_labeled_tuple(typ)) {
+        check_pattern_equivalence(~require_comparison=false, e, typ);
+      };
       true;
-    }
+    },
+  );
+
+/* #3339: the definition is function-shaped and mentions `x`, so a let binding
+   `x` itself would capture it and loop. */
+let pattern_equivalence_free_variable_test =
+  test_case(
+    "Pattern equivalence: the let does not capture the definition's free variable",
+    `Quick,
+    () =>
+    check_pattern_equivalence(
+      ~require_comparison=true,
+      parse_exp("(fun () -> ()). (eval() in x)"),
+      IdTagged.FreshGrammar.Typ.(arrow(prod([]), prod([]))),
+    )
+  );
+
+/* An ascription keeps `1 : (rec t -> (i=Int))` and `y : (i=Int)` bare, while
+   the let form gives `(i=1)` and `(i=y)`. */
+let pattern_equivalence_singleton_label_test =
+  test_case(
+    "Known Bug: Pattern equivalence at a singleton labeled tuple type",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar;
+      let labeled = Typ.(prod([tup_label(label("i"), int())]));
+      let agree = ((e, typ)) => {
+        check(
+          bool,
+          "the property skips this type",
+          true,
+          is_singleton_labeled_tuple(typ),
+        );
+        let { ascription_result, let_result, _ } =
+          evaluate_pattern_equivalence(parse_exp(e), typ);
+        switch (ascription_result, let_result) {
+        | (
+            LimitedCompleted((ascription_value, _)),
+            LimitedCompleted((let_value, _)),
+          ) =>
+          Equality.ignoring_ascriptions.exp(ascription_value, let_value)
+        | _ => fail("a form exceeded the step limit")
+        };
+      };
+      if (List.exists(
+            [("1", Typ.rec_(TPat.var("t"), labeled)), ("y", labeled)],
+            ~f=agree,
+          )) {
+        fail(
+          "the two forms now agree here: make this an ordinary test, and narrow or drop is_singleton_labeled_tuple",
+        );
+      } else {
+        skip();
+      };
+    },
   );
 
 // Taking a step should result in a consistent type that is more precise than the original type
@@ -895,6 +960,8 @@ let tests = (
     QCheck_alcotest.to_alcotest(qcheck_evaluator_does_not_crash_test),
     qcheck_stepper_confluence_disabled,
     QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test),
+    pattern_equivalence_free_variable_test,
+    pattern_equivalence_singleton_label_test,
     QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edit),
     incremental_literal_edit_stuck_result_test,
     /* Preservation does not currently hold: stepping can produce a type that
