@@ -96,6 +96,19 @@ let test_nat_plus_zero_unknown = () =>
     {|let f = fun (n : Nat) -> case n | m + 0 => f(m) end in theorem t = forall x: Nat -> f(x) == f(x) proof at f(x) == f(x) do rewrite same end end in t|},
   );
 
+/* `m + 2` is two below the argument, so `m + 1` is below it too. */
+let test_nat_two_below_passes = () =>
+  expect_standard(
+    {|use Nat in let fib = fun n -> case n | 0 => 0 | 1 => 1 | m + 2 => fib(m + 1) + fib(m) end in theorem t = forall x: Nat -> fib(x) == fib(x) proof at fib(x) == fib(x) do rewrite same end end in t|},
+  );
+
+/* `m + 1` under the pattern `m + 1` is the argument itself. */
+let test_nat_same_sum_unknown = () =>
+  expect_unknown(
+    "f(x)",
+    {|use Nat in let f = fun n -> case n | 0 => 0 | m + 1 => f(m + 1) end in theorem t = forall x: Nat -> f(x) == f(x) proof at f(x) == f(x) do rewrite same end end in t|},
+  );
+
 /* --- Non-structural recursion is left to prove ---------------------- */
 
 /* `n - 1` with no lower bound: on an Int, `n != 0` isn't one. */
@@ -274,6 +287,16 @@ let tests = (
       "Nat recursion through m + 0 is left to prove",
       `Quick,
       test_nat_plus_zero_unknown,
+    ),
+    test_case(
+      "Nat recursion to m + 1 under m + 2 passes",
+      `Quick,
+      test_nat_two_below_passes,
+    ),
+    test_case(
+      "Nat recursion to m + 1 under m + 1 is left to prove",
+      `Quick,
+      test_nat_same_sum_unknown,
     ),
     test_case(
       "arithmetic recursion is left to prove",
