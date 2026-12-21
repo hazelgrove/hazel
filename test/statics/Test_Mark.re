@@ -151,9 +151,11 @@ let highest_tests = [
 
 let syntax_error_tests = [
   test_case(
-    "Exp/Pat: a bad token or multi-hole on top is a syntax error", `Quick, () => {
+    "Exp/Pat/Label: a bad token or multi-hole on top is a syntax error",
+    `Quick,
+    () => {
     List.iter(
-      [Sort.Exp, Sort.Pat],
+      [Sort.Exp, Sort.Pat, Sort.Label],
       ~f=sort => {
         let s = Sort.show(sort);
         check(

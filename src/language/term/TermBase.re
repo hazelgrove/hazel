@@ -1526,7 +1526,11 @@ and Label: {
         ~f_eq,
         ~f_any,
       );
-    let rec_call = ({ term, _ } as l: t) => {
+    let rec rec_call = node => {
+      incr(IdTagged.built);
+      rebuild(node);
+    }
+    and rebuild = ({ term, _ } as l: t) => {
       ...l,
       term:
         switch (term) {
