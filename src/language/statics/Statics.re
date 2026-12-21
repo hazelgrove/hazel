@@ -4774,11 +4774,20 @@ and mpat_to_info_map =
   };
 };
 
+/* Polymorphic compare and hash take 0.0 and -0.0 as equal, so the memo key
+   also carries `FloatLitBits.of_key`, the bits of every float literal in
+   `ana`, `ctx` and `e`: else an id-preserving edit 0.0 -> -0.0 (in the
+   program, or in a proof type or context binding) would hit the cache and
+   return the old elaboration. It walks each physically shared closure
+   environment node once, which avoids the exponential re-traversal of shared
+   suffixes that walking every closure's environment in full would cost. It
+   makes no strict linear-time claim: it still does map lookups and scans of
+   the previously walked nodes that share an env id. */
 let mk =
   Core.Memo.general(
     ~hashable=Core.Hashtbl.Hashable.poly,
     ~cache_size_bound=1000,
-    ((ana, ctx, e, probe_ids)) => {
+    ((ana, ctx, e, probe_ids, _float_bits: FloatLitBits.t)) => {
       let (_, elab, m) =
         uexp_to_info_map(
           ~ana,
@@ -4817,4 +4826,5 @@ let mk =
       exp,
     ) =>
   core.statics
-    ? mk((ana, ctx, exp, probe_ids)) : (Id.Map.empty, Exp.fresh(Tuple([])));
+    ? mk((ana, ctx, exp, probe_ids, FloatLitBits.of_key(~ana, ~ctx, exp)))
+    : (Id.Map.empty, Exp.fresh(Tuple([])));
