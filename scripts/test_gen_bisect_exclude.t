@@ -124,7 +124,8 @@ string that starts with an apostrophe.
   ]
 
 A quote inside a quoted string or a quoted extension, whatever its delimiter,
-hides none of the bindings after it.
+hides none of the bindings after it. In the normalized examples the opening
+delimiter uses U+00E9 and the closing one uses e followed by U+0301.
 
   $ rm src/*
   $ cat > src/a.re <<'END'
@@ -134,6 +135,8 @@ hides none of the bindings after it.
   > let sexp_of_t = x => x;
   > let unicode = {é|a " |} b|é};
   > let t_of_sexp = x => x;
+  > let normalized = {é2|a " b|é2};
+  > let yojson_of_t = x => x;
   > END
   $ cat > src/b.ml <<'END'
   > type t = int [@@deriving sexp]
@@ -143,16 +146,16 @@ hides none of the bindings after it.
   > let t_of_sexp x = x
   > {%%foo.bar délim|a " b|délim}
   > let __t_of_sexp__ x = x
+  > let normalized = {é|a " b|é}
+  > let yojson_of_t x = x
   > END
   $ ./gen_bisect_exclude.exe src
   file "src/a.re" [
     name "__t_of_sexp__";
     name "t_of_yojson";
-    name "yojson_of_t";
   ]
   file "src/b.ml" [
     name "t_of_yojson";
-    name "yojson_of_t";
   ]
 
 Only a valid quoted opener can carry a string across a comment boundary.

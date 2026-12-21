@@ -91,27 +91,37 @@ let code_of ~reason text =
       if Str.string_match quoted_extension text (i + 1) then Str.match_end ()
       else i + 1
     in
-    (* Bytes past ASCII are the UTF-8 letters a delimiter may contain. *)
-    let bar =
-      skip_while
-        (function 'a' .. 'z' | '_' | '\128' .. '\255' -> true | _ -> false)
-        delimiter
+    (* Reason also permits digits and apostrophes after the first letter.
+       Both lexers normalize identifiers before comparing delimiters. *)
+    let delimiter_end start =
+      let letter = function
+        | 'a' .. 'z' | '_' | '\128' .. '\255' -> true
+        | _ -> false
+      in
+      if reason && start < length && letter text.[start] then
+        skip_while (fun c -> is_ident_char c || c >= '\128') (start + 1)
+      else skip_while letter start
     in
+    let normalized start stop =
+      Misc.Utf8_lexeme.normalize (String.sub text start (stop - start))
+    in
+    let bar = delimiter_end delimiter in
     if not (at bar "|") then None
     else
-      let raw = String.sub text delimiter (bar - delimiter) in
-      match Misc.Utf8_lexeme.normalize raw with
+      match normalized delimiter bar with
       | Error _ -> None
       | Ok id ->
-          if not (Misc.Utf8_lexeme.is_lowercase id) then None
-          else
-            let close = "|" ^ raw ^ "}" in
-            let rec find k =
-              if k >= length then None
-              else if at k close then Some (k + String.length close)
-              else find (k + 1)
-            in
-            find (bar + 1)
+          let rec find k =
+            match String.index_from_opt text k '|' with
+            | None -> None
+            | Some pipe ->
+                let start = pipe + 1 in
+                let stop = delimiter_end start in
+                if at stop "}" && normalized start stop = Ok id then
+                  Some (stop + 1)
+                else find start
+          in
+          if Misc.Utf8_lexeme.is_lowercase id then find (bar + 1) else None
   in
   (* A character literal, as opposed to a type variable or a primed name. *)
   let skip_char i =
