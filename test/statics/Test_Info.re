@@ -58,6 +58,7 @@ let tpat_where = (infos, f) =>
 let typ_info = (infos, f): Info.typ =>
   switch (typ_where(infos, f)) {
   | InfoTyp(t) => t
+  /* Unreachable: [typ_where] only returns InfoTyp. */
   | _ => fail("expected an InfoTyp")
   };
 
@@ -206,23 +207,16 @@ let drv_infos = (code: string): list(Info.t) => {
   infos_of_term(term);
 };
 
-/* The outermost derivation info of a small entailment. */
+/* The judgment info of a small entailment. */
 let drv_info = () =>
-  drv_infos("[] |- A /\\ B")
-  |> List.filter(
-       ~f=
-         fun
-         | Info.InfoDrv(_) => true
-         /* Intentional: we want the derivation infos only. */
-         | _ => false,
-     )
-  |> List.min_elt(~compare=(a, b) =>
-       Int.compare(
-         List.length(Info.ancestors_of(a)),
-         List.length(Info.ancestors_of(b)),
-       )
-     )
-  |> Option.value_exn;
+  find(
+    drv_infos("[] |- A /\\ B"),
+    ~f=
+      fun
+      | InfoDrv({ sort: Jdmt, _ }) => true
+      /* Intentional: every other info is not the judgment. */
+      | _ => false,
+  );
 
 let drv_tests = [
   test_case(
@@ -239,6 +233,7 @@ let drv_tests = [
           DrvSort.class_of(DrvInfo.sort_of(d)),
           Info.class_of(info),
         );
+      /* Fails the test: [drv_info] only selects InfoDrv. */
       | _ => fail("expected an InfoDrv")
       };
     },
@@ -289,6 +284,7 @@ let structure_tests = [
       switch (info) {
       | InfoExp({ user_term, _ }) =>
         check(id, "rep id", Exp.rep_id(user_term), Info.id_of(info))
+      /* Fails the test: [exp_where] only returns InfoExp. */
       | _ => fail("expected an InfoExp")
       };
     },
@@ -322,10 +318,12 @@ let structure_tests = [
       let is = infos("let x = 1 in x");
       switch (Info.any_of(exp_where(is, is_var("x")))) {
       | Some(Exp(_)) => ()
+      /* Fails the test: an expression must wrap as Exp. */
       | _ => fail("expected Some(Exp(_))")
       };
       switch (Info.any_of(pat_where(is, is_pat_any_var))) {
       | Some(Pat(_)) => ()
+      /* Fails the test: a pattern must wrap as Pat. */
       | _ => fail("expected Some(Pat(_))")
       };
     },
@@ -463,6 +461,14 @@ let typable_tests = [
   ),
 ];
 
+/* The pattern's ascribed type and the definition of [code]'s let. */
+let ascribed_let = (code: string) =>
+  switch (Exp.term_of(parse_exp(code))) {
+  | Let({ term: Asc(_, ty), _ }, def, _) => (ty, def)
+  /* Fails the test: the fixture must be an ascribed let. */
+  | _ => fail("expected a let with an ascribed pattern")
+  };
+
 let label_tests = [
   test_case(
     "is_label holds of tuple labels, not their values",
@@ -499,6 +505,7 @@ let label_tests = [
             ...p,
             label_sort,
           })
+        /* Intentional: only these sorts carry [label_sort]. */
         | _ => fail("expected an InfoExp or InfoPat")
         };
       let is = infos("let x = 1 in x");
@@ -553,6 +560,23 @@ let label_tests = [
     },
   ),
   test_case(
+    "is_label holds of a tuple type's label, not its field type",
+    `Quick,
+    () => {
+      let is = infos("let x : (a=Int) = (a=1) in x");
+      let label_typ =
+        typ_where(
+          is,
+          fun
+          | Label("a") => true
+          /* Intentional: matches only the `a` type label. */
+          | _ => false,
+        );
+      check(bool, "label a", true, Info.is_label(label_typ));
+      check(bool, "Int", false, Info.is_label(typ_where(is, is_typ_atom)));
+    },
+  ),
+  test_case(
     "is_label holds of an empty type label",
     `Quick,
     () => {
@@ -580,25 +604,21 @@ let label_tests = [
     () => {
       let info = exp_where(infos("1 + 2"), is_binop);
       check(
-        id,
+        bool,
         "same info",
-        Info.id_of(info),
-        Info.id_of(Info.pre_labeled_info(info)),
+        true,
+        phys_equal(Info.pre_labeled_info(info), info),
       );
     },
   ),
   test_case(
-    "pre_labeled_info unwraps a singleton label inference",
+    "pre_labeled_info unwraps nested singleton labels in an expression",
     `Quick,
     () => {
-      /* Analyzing `1` against `(a=Int)` lifts it to a one-labeled Tuple. The
-         info map keeps only the inner info under the shared ids, so call
-         statics directly to get the lifted info. */
-      let (ascribed, def) =
-        switch (Exp.term_of(parse_exp("let x : (a=Int) = 1 in x"))) {
-        | Let({ term: Asc(_, ty), _ }, def, _) => (ty, def)
-        | _ => fail("expected a let with an ascribed pattern")
-        };
+      /* Analyzing `1` against `(a=(b=Int))` lifts it twice. The info map keeps
+         only the innermost info under the shared ids, so call statics directly
+         to get the lifted info. */
+      let (ascribed, def) = ascribed_let("let x : (a=(b=Int)) = 1 in x");
       let (lifted, _, _) =
         Statics.uexp_to_info_map(
           ~ctx=Builtins.ctx_init(Some(Int)),
@@ -607,23 +627,75 @@ let label_tests = [
           def,
           Statics.Map.empty,
         );
-      switch (Exp.term_of(lifted.user_term)) {
-      | Tuple(_) => ()
-      | _ => fail("expected the lifted info to be a Tuple")
-      };
-      let lifted = Info.InfoExp(lifted);
-      let inner = Info.pre_labeled_info(lifted);
+      let core =
+        switch (lifted.label_inference) {
+        | Some(
+            SingletonLabelInference({
+              label: "a",
+              pre_labeled_info:
+                {
+                  label_inference:
+                    Some(
+                      SingletonLabelInference({
+                        label: "b",
+                        pre_labeled_info: core,
+                      }),
+                    ),
+                  _,
+                },
+            }),
+          ) => core
+        /* Fails the test: the fixture must lift once per label. */
+        | _ => fail("expected `a` and then `b` to be inferred")
+        };
       check(
         bool,
-        "unwrapped to the plain Atom 1 info",
+        "innermost info is the plain `1`",
         true,
-        switch (inner) {
-        | InfoExp({ user_term, label_inference: None, _ }) =>
-          is_int_atom(1, Exp.term_of(user_term))
-        /* Intentional: anything but the plain `1` info is a failure. */
-        | _ => false
-        },
+        is_int_atom(1, Exp.term_of(core.user_term)),
       );
+      switch (Info.pre_labeled_info(InfoExp(lifted))) {
+      | InfoExp(e) =>
+        check(bool, "unwrapped to it", true, phys_equal(e, core))
+      /* Fails the test: unwrapping must preserve the sort. */
+      | _ => fail("expected an InfoExp")
+      };
+    },
+  ),
+  test_case(
+    "pre_labeled_info unwraps a singleton label in a pattern",
+    `Quick,
+    () => {
+      let (ascribed, _) = ascribed_let("let x : (a=Int) = 1 in x");
+      let pat =
+        switch (Exp.term_of(parse_exp("let 1 = 1 in 1"))) {
+        | Let(pat, _, _) => pat
+        /* Fails the test: the fixture is a let. */
+        | _ => fail("expected a let")
+        };
+      let (lifted, _, _) =
+        Statics.upat_to_info_map(
+          ~is_synswitch=false,
+          ~ctx=Builtins.ctx_init(Some(Int)),
+          ~co_ctx=CoCtx.empty,
+          ~ancestors=[],
+          ~ana=ascribed,
+          pat,
+          Statics.Map.empty,
+        );
+      let core =
+        switch (lifted.label_inference) {
+        | Some(
+            SingletonLabelInference({ label: "a", pre_labeled_info: core }),
+          ) => core
+        /* Fails the test: the fixture must lift the pattern. */
+        | _ => fail("expected `a` to be inferred")
+        };
+      switch (Info.pre_labeled_info(InfoPat(lifted))) {
+      | InfoPat(p) => check(bool, "unwrapped", true, phys_equal(p, core))
+      /* Fails the test: unwrapping must preserve the sort. */
+      | _ => fail("expected an InfoPat")
+      };
     },
   ),
 ];
@@ -718,10 +790,16 @@ let binding_tests = [
     "get_binding_site: a capitalized module name falls back to its var binding",
     `Quick,
     () => {
-      let is = infos("module M = { let a = 1 } in M.a");
+      let term = parse_exp("module M = { let a = 1 } in M.a");
+      let binder =
+        switch (Exp.term_of(term)) {
+        | ModuleExp(mp, _, _) => MPat.rep_id(mp)
+        /* Fails the test: the fixture is a module binding. */
+        | _ => fail("expected a module binding")
+        };
       let use =
         find(
-          is,
+          infos_of_term(term),
           ~f=
             fun
             | InfoExp({ user_term: { term: Constructor("M", _), _ }, _ }) =>
@@ -730,10 +808,10 @@ let binding_tests = [
             | _ => false,
         );
       check(
-        bool,
-        "has a binding site",
-        true,
-        Option.is_some(Info.get_binding_site(use)),
+        option(id),
+        "module binder",
+        Some(binder),
+        Info.get_binding_site(use),
       );
     },
   ),
