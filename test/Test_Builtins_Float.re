@@ -23,12 +23,12 @@ let as_float = (d: option(DHExp.t)): float =>
   | None => failwith("builtin did not reduce")
   };
 
-let call1 = (name, x) => as_float(imp_of(name, Exp.float(x)));
-let call2 = (name, x, y) =>
-  as_float(imp_of(name, Exp.tuple([Exp.float(x), Exp.float(y)])));
-let call3 = (name, x, y, z) =>
+let call1 = (f, x) => as_float(imp_of(f, Exp.float(x)));
+let call2 = (f, x, y) =>
+  as_float(imp_of(f, Exp.tuple([Exp.float(x), Exp.float(y)])));
+let call3 = (f, x, y, z) =>
   as_float(
-    imp_of(name, Exp.tuple([Exp.float(x), Exp.float(y), Exp.float(z)])),
+    imp_of(f, Exp.tuple([Exp.float(x), Exp.float(y), Exp.float(z)])),
   );
 
 /* Exact equality that tells -0. from 0. and treats every NaN as equal. */
