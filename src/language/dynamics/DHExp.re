@@ -179,6 +179,10 @@ let rec ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
   };
 };
 
+/* Atoms are comparable only within the same class. */
+let same_atom_class = (t1: Atom.t, t2: Atom.t): bool =>
+  Atom.equal_cls(Atom.cls_of_t(t1), Atom.cls_of_t(t2));
+
 let rec ty_comparable = (d1, d2) => {
   switch (term_of(d1), term_of(d2)) {
   | (Invalid(_), _)
@@ -226,23 +230,7 @@ let rec ty_comparable = (d1, d2) => {
     ty_comparable(d1, d2)
   | (_, TupLabel({ term: ExplicitNonlabel, _ }, d2)) =>
     ty_comparable(d1, d2)
-  | (Atom(t1), Atom(t2)) =>
-    /* Each wildcard is an atom of any other class, never comparable. Matching
-       on the left class keeps the switch exhaustive if a class is added. */
-    switch (t1, t2) {
-    | (Int(_), Int(_)) => true
-    | (Int(_), _) => false
-    | (SInt(_), SInt(_)) => true
-    | (SInt(_), _) => false
-    | (Nat(_), Nat(_)) => true
-    | (Nat(_), _) => false
-    | (Bool(_), Bool(_)) => true
-    | (Bool(_), _) => false
-    | (String(_), String(_)) => true
-    | (String(_), _) => false
-    | (Float(_), Float(_)) => true
-    | (Float(_), _) => false
-    }
+  | (Atom(t1), Atom(t2)) => same_atom_class(t1, t2)
   | (Atom(_), _) => false
   | (DrvQuote(_, t1), DrvQuote(_, t2)) => DrvSort.equal(t1, t2)
   | (DrvQuote(_, _), _) => false
@@ -351,23 +339,9 @@ let rec poly_equal = (d1, d2): option(bool) => {
 
   // Comparable forms
   | (Atom(t1), Atom(t2)) =>
-    // Same-class literals compare via `Atom.same` (Leibniz float equality).
-    // Each wildcard is an atom of any other class: incomparable, not unequal.
-    // Matching on the left class keeps the switch exhaustive if one is added.
-    switch (t1, t2) {
-    | (Int(_), Int(_))
-    | (SInt(_), SInt(_))
-    | (Nat(_), Nat(_))
-    | (Bool(_), Bool(_))
-    | (String(_), String(_))
-    | (Float(_), Float(_)) => Some(Atom.same(t1, t2))
-    | (Int(_), _)
-    | (SInt(_), _)
-    | (Nat(_), _)
-    | (Bool(_), _)
-    | (String(_), _)
-    | (Float(_), _) => None
-    }
+    // Same-class literals compare via `Atom.same` (Leibniz float equality);
+    // atoms of different classes are incomparable, not unequal.
+    same_atom_class(t1, t2) ? Some(Atom.same(t1, t2)) : None
   | (Atom(_), _) => None
   | (DrvQuote(d1, _), DrvQuote(d2, _)) =>
     Drv.Any.eq(d1, d2, ~skip_hole=false) |> Option.some
