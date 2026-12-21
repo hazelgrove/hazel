@@ -194,15 +194,19 @@ let builtins: list(BuiltinsUtil.fn) = [
       open OptUtil.Syntax;
       let* (tup, labels) = tuple_and_labels(d);
       let-unbox entries = (TupleEntries, tup);
-      let entries =
-        List.filter(entries, ~f=entry =>
-          switch (TupleEntry.label_status(entry)) {
-          | Named(name) => !List.mem(labels, name, ~equal=String.equal)
-          | NoLabel
-          | UnknownLabel => true
-          }
-        );
-      Some(Exp.to_tuple(entries));
+      /* An unknown label could still be filled with an omitted one */
+      List.exists(entries, ~f=TupleEntry.label_unknown)
+        ? None
+        : Some(
+            Exp.to_tuple(
+              List.filter(entries, ~f=entry =>
+                !
+                  Option.exists(TupleEntry.known_label_name(entry), ~f=name =>
+                    List.mem(labels, name, ~equal=String.equal)
+                  )
+              ),
+            ),
+          );
     },
     custom_statics: Some(OmitLabels),
   },

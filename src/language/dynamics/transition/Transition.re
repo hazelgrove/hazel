@@ -1155,16 +1155,17 @@ module Transition = (EV: EV_MODE) => {
         req_final(req(env), e2 => TupleExtension2(e1, e2) |> wrap_ctx, e2);
       let-unbox e1_entries = (TupleEntries, e1');
       let-unbox e2_entries = (TupleEntries, e2');
-
-      let tuple =
-        tuple_entries(TupleEntry.extension(e1_entries, e2_entries));
-
-      Step({
-        expr: tuple,
-        side_effects: [],
-        kind: TupleExtension,
-        is_value: true,
-      });
+      /* Wait while filling an unknown label could join two entries */
+      if (TupleEntry.extension_may_collide(e1_entries, e2_entries)) {
+        Indet;
+      } else {
+        Step({
+          expr: tuple_entries(TupleEntry.extension(e1_entries, e2_entries)),
+          side_effects: [],
+          kind: TupleExtension,
+          is_value: true,
+        });
+      };
     | Cons(d1, d2) =>
       let. _ = otherwise(env, (d1, d2) => Cons(d1, d2) |> rewrap)
       and. d1' = req_final(req(env), d1 => Cons1(d1, d2) |> wrap_ctx, d1)

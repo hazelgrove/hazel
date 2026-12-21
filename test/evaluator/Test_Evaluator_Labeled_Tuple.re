@@ -77,19 +77,49 @@ let tests = (
     test_case(
       "Equality after extension keeps unknown labels indeterminate", `Quick, () =>
       parse_and_evaluate_test(
-        "(?=1, b=2) == (?=1, b=2)",
-        "((?=1) ... (b=2)) == ((?=1) ... (b=2))",
+        "(?=1, 2, 3) == (?=1, 2, 3)",
+        "((?=1) ... (2, 3)) == ((?=1) ... (2, 3))",
       )
     ),
-    test_case("Tuple extension preserves an unknown label", `Quick, () =>
-      parse_and_evaluate_test("(?=1, b=2)", "(?=1) ... (b=2)")
+    /* Filling ? with b would join the entries, so the extension waits */
+    test_case(
+      "Tuple extension waits on an unknown label that could collide",
+      `Quick,
+      () =>
+      parse_and_evaluate_test("(?=1) ... (b=2)", "(?=1) ... (b=2)")
     ),
     test_case(
-      "Tuple extension preserves a right-hand unknown label", `Quick, () =>
-      parse_and_evaluate_test("(a=1, ?=2)", "(a=1) ... (?=2)")
+      "Tuple extension waits on a right-hand unknown label", `Quick, () =>
+      parse_and_evaluate_test("(a=1) ... (?=2)", "(a=1) ... (?=2)")
     ),
-    test_case("Omitting a known label preserves unknown labels", `Quick, () =>
-      parse_and_evaluate_test("(?=1)", "omit_labels((?=1, b=2), `b`)")
+    test_case("Tuple extension waits on two unknown labels", `Quick, () =>
+      parse_and_evaluate_test("(?=1) ... (?=2)", "(?=1) ... (?=2)")
+    ),
+    /* No fill of ? can collide with unlabeled entries */
+    test_case(
+      "Tuple extension of an unknown label with unlabeled entries steps",
+      `Quick,
+      () =>
+      parse_and_evaluate_test("(?=1, 2, 3)", "(?=1) ... (2, 3)")
+    ),
+    /* ? could be filled with b, which would then be omitted */
+    test_case("Omitting labels waits on an unknown label", `Quick, () =>
+      check(
+        Alcotest.string,
+        "still an application",
+        Language.Exp.show_cls(Language.Exp.Ap),
+        Language.Exp.show_cls(
+          Language.Exp.cls_of_term(
+            Language.Exp.term_of(
+              parse_and_evaluate("omit_labels((?=1, b=2), `b`)"),
+            ),
+          ),
+        ),
+      )
+    ),
+    /* Every valid fill of ? differs from b, so the projection is 2 */
+    test_case("Projecting past an unknown label steps", `Quick, () =>
+      parse_and_evaluate_test("2", "(?=1, b=2).b")
     ),
     test_case("Reordered labeled partial application evaluates", `Quick, () =>
       parse_and_evaluate_test(
