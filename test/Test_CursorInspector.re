@@ -652,6 +652,8 @@ let tests = (
             "let f : Int -> ^^fold(String) = fun x -> x in f",
             ["Int", "String"],
           ),
+          /* ...and when the fold is in a type alias's definition */
+          ("type T = [^^fold(String)] in ([3] : T)", ["Int", "String"]),
           /* ...and in the position of the type found, which comes first.
              Kept as a behavior guard there, though another path already strips folds. */
           (
