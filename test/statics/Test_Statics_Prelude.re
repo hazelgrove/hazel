@@ -3,6 +3,7 @@ open Language;
 open Poly;
 
 let testable_typ = testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal);
+let testable_exp = testable(Fmt.using(Exp.show, Fmt.string), Exp.fast_equal);
 
 [@deriving show({with_path: false})]
 type issue =
@@ -90,6 +91,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
     | (BadLivelitModel(t1), BadLivelitModel(t2)) => Typ.fast_equal(t1, t2)
     | (BadTheorem(t1), BadTheorem(t2)) => Typ.fast_equal(t1, t2)
     | (Redundant, Redundant) => true
+    | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
     | (ExpectedConstructor, ExpectedConstructor) => true
     | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
     | (TypDuplicateConstructor(c1), TypDuplicateConstructor(c2)) =>
@@ -103,7 +105,50 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
     | (TPatShadowsType(s1, src1), TPatShadowsType(s2, src2)) =>
       String.equal(s1, s2) && src1 == src2
     | (TPatNotAVar(e1), TPatNotAVar(e2)) => e1 == e2
-    | _ => false
+    /* Mismatched constructors. Every constructor is listed on the left (no
+       wildcard) so a new Mark.t constructor must be compared above. */
+    | (
+        BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
+        InvalidUseMode(_) |
+        BadTrivAp(_) |
+        DotOperatorRequiresTuple |
+        TupleExtensionRequiresTuples |
+        LabelNotFound(_) |
+        BadOperator(_) |
+        BadLivelitModel(_) |
+        BadTheorem(_) |
+        IsLivelitName(_) |
+        ExpectationMismatch(_) |
+        BadToken(_) |
+        BadLabel(_) |
+        InvalidLabel(_) |
+        UnexpectedLabelSort(_) |
+        ExplicitNonlabel |
+        TPatShadowsType(_) |
+        TPatNotAVar(_) |
+        TypFreeTypeVariable(_) |
+        TypDuplicateConstructor(_) |
+        TypDuplicateLabels(_) |
+        TypWantTypeFoundAp |
+        TypWantLabel |
+        TypWantProduct(_) |
+        TypWantConstructorFoundType(_) |
+        TypWantConstructorFoundAp |
+        TypParseFailure |
+        TupleLabelError(_) |
+        IsDeferral(_) |
+        FreeConstructor(_) |
+        CtrPatMissingArg(_) |
+        CompareFun(_) |
+        NoMeet(_) |
+        Redundant |
+        ExpectedConstructor |
+        IsMulti |
+        DuplicateLabel(_) |
+        DuplicateVar(_),
+        _,
+      ) =>
+      false
     };
 
 let equal_issue = (a: issue, b: issue): bool =>
@@ -202,11 +247,7 @@ let fresh = (exp: Grammar.exp_t(unit)): TermBase.exp_t => {
 
 // Get the type from the statics
 let type_of = (~static_map=?, f) => {
-  let m =
-    switch (static_map) {
-    | Some(s) => s
-    | None => statics(f)
-    };
+  let m = Option.value_or_thunk(static_map, ~default=() => statics(f));
   Statics.Map.ty_of(IdTagged.rep_id(f), m);
 };
 
@@ -258,8 +299,7 @@ let inconsistent_typecheck = (name, exp) => {
     () => {
       let s = statics(exp);
 
-      let errors =
-        List.map(~f=ms => Marks(ms), List.map(~f=snd, errors(s)));
+      let errors = List.map(errors(s), ~f=((_, ms)) => Marks(ms));
 
       Alcotest.check(
         neg(list(testable_issue)),
@@ -285,8 +325,7 @@ let fully_consistent_typecheck =
     () => {
       let exp = parse_exp(serialized);
       let s = statics(exp);
-      let errors =
-        List.map(~f=ms => Marks(ms), List.map(~f=snd, errors(s)));
+      let errors = List.map(errors(s), ~f=((_, ms)) => Marks(ms));
       Alcotest.check(list(testable_issue), "Static Errors", [], errors);
       Alcotest.check(
         Alcotest.option(testable_typ),

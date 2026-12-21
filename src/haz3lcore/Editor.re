@@ -60,7 +60,7 @@ module Model = {
       ed.state.zipper
       |> Zipper.unselect_and_zip
       |> Segment.convex_grout
-      |> Util.ListUtil.last_opt;
+      |> List.last;
     Language.Statics.Map.ctx_of(grout.id, info_map);
   };
 };
@@ -215,14 +215,12 @@ module Update = {
      * update — so callers don't need to plumb "statics changed" signals. */
     let syntax = is_edited ? CachedSyntax.mark_old(syntax) : syntax;
     let syntax =
-      PerfTimer.time("editor-syntax", () =>
-        CachedSyntax.calculate(
-          zipper,
-          statics.info_map,
-          new_dynamics,
-          ~elaborated=Some(statics.elaborated),
-          syntax,
-        )
+      CachedSyntax.calculate(
+        zipper,
+        statics.info_map,
+        new_dynamics,
+        ~elaborated=Some(statics.elaborated),
+        syntax,
       );
 
     /* 3. Probe effects: collision cleanup, auto-probe regeneration,

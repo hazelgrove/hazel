@@ -222,7 +222,7 @@ let structural_tests = [
       switch (abbreviated_12.term) {
       | Tuple(elements) =>
         check(Alcotest.int, "element count at 12", 2, List.length(elements));
-        switch (List.nth_exn(elements, 0)) {
+        switch (List.hd_exn(elements)) {
         | Labeled(_, {term: Label(name), _}, _) =>
           check(Alcotest.string, "first label name", "alpha", name)
         | Labeled(_, {term: Invalid(name), _}, _) =>

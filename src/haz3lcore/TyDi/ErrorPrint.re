@@ -101,9 +101,11 @@ let core_mark_string =
   | CompareFun(ty) =>
     prn("values of type %s cannot be compared", Print.typ(ty))
   | FreeConstructor(_name) => prn("Constructor is not defined")
+  | CtrPatMissingArg(name) =>
+    prn("Constructor %s needs an argument in a pattern", name)
   | ExpectationMismatch({ana, syn}) => expectation(ana, syn)
   | NoMeet(PolyEq, tys)
-  | NoMeet(_, tys) when ana.term == Unknown(SynSwitch) =>
+  | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
     prn(
       "Expecting %s to have consistent types but got types: %s",
       String.lowercase(Cls.elements_noun(cls)),
@@ -230,7 +232,8 @@ let exp_mark_to_string =
   | TPatShadowsType(_)
   | TPatNotAVar(_) => "(internal)"
   | Redundant
-  | ExpectedConstructor => "(internal)"
+  | ExpectedConstructor
+  | CtrPatMissingArg(_) => "(internal)"
   | FreeConstructor(_)
   | BadToken(_)
   | BadLabel(_)

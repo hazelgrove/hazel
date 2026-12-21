@@ -407,10 +407,10 @@ let project_labels_statics =
           List.map(
             ~f=
               (optional_lab: option(string)) => {
-                Util.OptUtil.map2(
-                  get_tuple_label,
+                Option.map2(
                   labeled_tup_info,
                   optional_lab,
+                  ~f=get_tuple_label,
                 )
                 |> Option.value(~default=unknown)
               },
@@ -443,10 +443,8 @@ let select_labels_statics =
       (labeled_tup_info, labels) => {
         let val_types =
           List.map(labels, ~f=(optional_lab: option(string)) => {
-            Util.OptUtil.map2(
-              (a, b) => Typ.labeled_entry(b, get_tuple_label(a, b)),
-              labeled_tup_info,
-              optional_lab,
+            Option.map2(labeled_tup_info, optional_lab, ~f=(a, b) =>
+              Typ.labeled_entry(b, get_tuple_label(a, b))
             )
             |> Option.value(~default=Grammar.Unlabeled(unknown))
           });
@@ -475,7 +473,7 @@ let omit_labels_statics =
     ~ctx,
     ~compute_result_type=
       (labeled_tup_info, labels) => {
-        let labels_to_drop = List.filter_map(~f=Fn.id, labels);
+        let labels_to_drop = List.filter_opt(labels);
         switch (labeled_tup_info) {
         | None => unknown
         | Some(labeled_tup_info) =>
@@ -556,11 +554,8 @@ let group_by_label_statics =
         );
 
       let pivot_type =
-        Util.OptUtil.map2(
-          (entries: tuple_type, label: string) =>
-            TupleEntry.find(label, entries),
-          row_info,
-          label,
+        Option.map2(row_info, label, ~f=(entries: tuple_type, label: string) =>
+          TupleEntry.find(label, entries)
         )
         |> Option.join;
 

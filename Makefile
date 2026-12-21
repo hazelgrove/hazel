@@ -25,12 +25,17 @@ deps: install-hooks
 	npm install
 	$(MAKE) setup-zarith
 
+# Also repins .github/opam-repositories.yml when the lock file differs from HEAD,
+# so CI can solve what was locked here. Set SKIP_OPAM_REPO_BUMP to keep the pins.
 change-deps:
 	opam update
 	dune build hazel.opam
 	opam install ./hazel.opam --deps-only --with-test --with-doc
 	opam lock .
 	sed -i'.old' '/host-/d' hazel.opam.locked  # remove host- lines which are arch-specific. Not using -i '' because of portability issues https://stackoverflow.com/questions/4247068/sed-command-with-i-option-failing-on-mac-but-works-on-linux
+	@if [ -z "$$SKIP_OPAM_REPO_BUMP" ] && ! git diff --quiet HEAD -- hazel.opam.locked; then \
+		scripts/bump-opam-repositories.sh; \
+	fi
 
 setup-instructor:
 	cp src/web/exercises/settings/ExerciseSettings_instructor.re src/web/exercises/settings/ExerciseSettings.re

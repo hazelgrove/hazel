@@ -153,12 +153,9 @@ let rec var_mention_upat = (name: string, upat: Pat.t): bool => {
   | Constructor(_) => false
   | Cons(up1, up2) =>
     var_mention_upat(name, up1) || var_mention_upat(name, up2)
-  | ListLit(l) => List.exists(~f=var_mention_upat(name), l)
+  | ListLit(l) => List.exists(l, ~f=var_mention_upat(name))
   | Tuple(l) =>
-    List.exists(
-      ~f=entry => var_mention_upat(name, TupleEntry.value(entry)),
-      l,
-    )
+    List.exists(l, ~f=entry => var_mention_upat(name, TupleEntry.value(entry)))
   | Parens(up)
   | Projector(_, up) => var_mention_upat(name, up)
   | Ap(up1, up2) =>
@@ -213,13 +210,9 @@ let rec var_mention = (name: string, uexp: Exp.t): bool => {
     || (var_mention_mpat(name, mp) ? false : var_mention(name, body))
   | Fun(args, body, _, _) =>
     var_mention_upat(name, args) ? false : var_mention(name, body)
-  | ListLit(l) =>
-    List.fold(l, ~init=false, ~f=(acc, ue) => {acc || var_mention(name, ue)})
+  | ListLit(l) => List.exists(l, ~f=var_mention(name))
   | Tuple(entries) =>
-    let l = List.map(~f=TupleEntry.value, entries);
-    List.fold(l, ~init=false, ~f=(acc, ue) => {
-      acc || var_mention(name, ue)
-    });
+    List.exists(entries, ~f=entry => var_mention(name, TupleEntry.value(entry)))
   | Let(p, def, body) =>
     (var_mention_upat(name, p) ? false : var_mention(name, body))
     || var_mention(name, def)
@@ -311,13 +304,9 @@ let rec var_applied = (name: string, uexp: Exp.t): bool => {
     var_mention_upat(name, args) ? false : var_applied(name, body)
   | Forall(args, body) =>
     var_mention_upat(name, args) ? false : var_applied(name, body)
-  | ListLit(l) =>
-    List.fold(l, ~init=false, ~f=(acc, ue) => {acc || var_applied(name, ue)})
+  | ListLit(l) => List.exists(l, ~f=var_applied(name))
   | Tuple(entries) =>
-    let l = List.map(~f=TupleEntry.value, entries);
-    List.fold(l, ~init=false, ~f=(acc, ue) => {
-      acc || var_applied(name, ue)
-    });
+    List.exists(entries, ~f=entry => var_applied(name, TupleEntry.value(entry)))
   | Let(p, def, body) =>
     (var_mention_upat(name, p) ? false : var_applied(name, body))
     || var_applied(name, def)
@@ -337,7 +326,7 @@ let rec var_applied = (name: string, uexp: Exp.t): bool => {
   | Filter(_, u) => var_applied(name, u)
   | TypAp(u, _) =>
     switch (u.term) {
-    | Var(x) => String.equal(x, name) ? true : false
+    | Var(x) => String.equal(x, name)
     | _ => var_applied(name, u)
     }
   | DynamicErrorHole(_) => false
@@ -387,11 +376,7 @@ let is_recursive = (name: string, uexp: Exp.t): bool => {
   if (List.is_empty(fn_bodies)) {
     false;
   } else {
-    List.fold_left(
-      ~f=(acc, ue) => {acc && var_mention(name, ue)},
-      ~init=true,
-      fn_bodies,
-    );
+    List.for_all(fn_bodies, ~f=var_mention(name));
   };
 };
 
@@ -449,17 +434,13 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
   | ProofObject(_) => false
   | ListLit(l) =>
     //If l has no recursive calls then true
-    !
-      List.fold(l, ~init=false, ~f=(acc, ue) => {
-        acc || var_mention(name, ue)
-      })
+    !List.exists(l, ~f=var_mention(name))
   | Tuple(entries) =>
-    let l = List.map(~f=TupleEntry.value, entries);
     //If l has no recursive calls then true
     !
-      List.fold(l, ~init=false, ~f=(acc, ue) => {
-        acc || var_mention(name, ue)
-      });
+      List.exists(entries, ~f=entry =>
+        var_mention(name, TupleEntry.value(entry))
+      )
   | Test(_) => false
   | HintedTest(_) => false
   | TyAlias(_, _, u)
@@ -506,11 +487,8 @@ let is_tail_recursive = (name: string, uexp: Exp.t): bool => {
   if (List.is_empty(fn_bodies)) {
     false;
   } else {
-    List.fold_left(
-      ~f=
-        (acc, ue) => {acc && var_mention(name, ue) && tail_check(name, ue)},
-      ~init=true,
-      fn_bodies,
+    List.for_all(fn_bodies, ~f=ue =>
+      var_mention(name, ue) && tail_check(name, ue)
     );
   };
 };
@@ -518,7 +496,7 @@ let is_tail_recursive = (name: string, uexp: Exp.t): bool => {
 let check = (uexp: Exp.t, predicates: list(Exp.t => bool)): syntax_result => {
   let results = List.map(~f=pred => {uexp |> pred}, predicates);
   let length = List.length(predicates);
-  let passing = Util.ListUtil.count_pred(res => res, results);
+  let passing = List.count(results, ~f=Fn.id);
 
   {
     results,

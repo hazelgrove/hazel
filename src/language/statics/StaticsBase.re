@@ -93,11 +93,9 @@ module Map = {
         | _ => None
         }
       };
-    switch (binding_id) {
-    | None => []
-    | Some(binding_id) =>
+    Option.value_map(binding_id, ~default=[], ~f=binding_id =>
       Id.Set.to_list(ids_referencing_binding(m, binding_id))
-    };
+    );
   };
 
   let parent_ci_of = (map: t, id: Id.t): option(Info.t) => {
@@ -184,16 +182,10 @@ module Map = {
     };
 
   let ctx_of = (id: Id.t, m: t): option(Ctx.t) =>
-    switch (lookup(id, m)) {
-    | Some(info) => Some(Info.ctx_of(info))
-    | None => None
-    };
+    Option.map(lookup(id, m), ~f=Info.ctx_of);
 
   let ancestors_of = (id: Id.t, m: t): list(Id.t) =>
-    switch (lookup(id, m)) {
-    | Some(info) => Info.ancestors_of(info)
-    | None => []
-    };
+    Option.value_map(lookup(id, m), ~default=[], ~f=Info.ancestors_of);
 };
 
 let set_marks_exp = (m: Map.t, e: Exp.t, marks: list(Mark.t)): Map.t =>
@@ -343,11 +335,8 @@ let append_mark_any = (m: Map.t, any: Any.t, extra: list(Mark.t)): Map.t =>
   };
 
 let map_m = (f, xs, m: Map.t) =>
-  List.fold_left(
-    ~f=((xs, m), x) => f(x, m) |> (((x, m)) => (xs @ [x], m)),
-    ~init=([], m),
-    xs,
-  );
+  List.fold_map(xs, ~init=m, ~f=(m, x) => Tuple2.swap(f(x, m)))
+  |> Tuple2.swap;
 
 let map_m2 = (f, xs, ys, m: Map.t) =>
   List.fold2_exn(
@@ -409,18 +398,15 @@ let patch_syn_tys_exp = (m: Map.t, e: Exp.t, new_syn_ty: Typ.t): Map.t =>
    expectation is not a list, and the mark says the list does not fit. */
 let should_emit_nomeet_mark =
     (ctx: Ctx.t, ana: Typ.t, syn_no_meet: Typ.t): bool => {
-  switch (ana.term) {
-  | Unknown(SynSwitch) => true
-  | _ => Option.is_none(Typ.meet(ctx, ana, syn_no_meet))
-  };
+  Typ.is_syn_switch(ana) || Option.is_none(Typ.meet(ctx, ana, syn_no_meet));
 };
 
 let syn_ana_ok_common =
     (ctx: Ctx.t, ty_ana: Typ.t, syn_ty: Typ.t): Message.ok_common => {
   let ana = ty_ana;
-  switch (ana.term) {
-  | Unknown(SynSwitch) => Message.Syn(syn_ty)
-  | _ =>
+  if (Typ.is_syn_switch(ana)) {
+    Message.Syn(syn_ty);
+  } else {
     switch (Typ.meet(ctx, ana, syn_ty)) {
     | None =>
       Message.Ana(
@@ -437,7 +423,7 @@ let syn_ana_ok_common =
           meet,
         }),
       )
-    }
+    };
   };
 };
 
@@ -445,9 +431,9 @@ let expectation_mismatch_mark =
     (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): option(Mark.t) => {
   let ana' = ana;
   let syn' = elab_syn_ty;
-  switch (ana'.term) {
-  | Unknown(SynSwitch) => None
-  | _ =>
+  if (Typ.is_syn_switch(ana')) {
+    None;
+  } else {
     switch (Typ.meet(ctx, ana', syn')) {
     | Some(_) => None
     | None =>
@@ -457,7 +443,7 @@ let expectation_mismatch_mark =
           syn: syn',
         }),
       )
-    }
+    };
   };
 };
 
