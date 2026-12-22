@@ -249,7 +249,8 @@ let record_term_data = (sort: Sort.t, seg: Segment.t, skel: Skel.t): unit =>
 let projectors: ref(Id.Map.t(Piece.projector)) = ref(Id.Map.empty);
 let projector_list: ref(list(Id.t)) = ref([]);
 
-/* Map from tile IDs to their outer secondary (before, after) */
+/* Map from tile IDs to their outer secondary (before, after); empty when
+   the parse does not keep it (see go_impl) */
 let secondary_map: ref(Segment.SecondaryCollection.secondary_map) =
   ref(Id.Map.empty);
 
@@ -1919,15 +1920,23 @@ let consolidate_adopted = (): unit => {
 /* Unmemoized parse. ~masks carries shard provenance from canonical
  * completion (tile id -> originally-present shard indices); it cannot be
  * folded into a segment-keyed memo because the same completed segment can
- * arise from different visible segments with different masks. */
+ * arise from different visible segments with different masks.
+ * ~keep_secondary says whether terms record the whitespace and comments
+ * around them, which only printing a term back exactly as it was written
+ * (ExpToSegment's PreserveExact) reads. */
 let go_impl =
-    (~masks: Id.Map.t(IdTagged.IdTag.incomplete_mask)=Id.Map.empty, seg) => {
+    (
+      ~masks: Id.Map.t(IdTagged.IdTag.incomplete_mask)=Id.Map.empty,
+      ~keep_secondary: bool=true,
+      seg,
+    ) => {
   map := TermMap.empty;
   term_data := Id.Map.empty;
   projectors := Id.Map.empty;
   projector_list := [];
   adopted_ids := [];
-  secondary_map := Segment.SecondaryCollection.collect(seg);
+  secondary_map :=
+    keep_secondary ? Segment.SecondaryCollection.collect(seg) : Id.Map.empty;
   shard_masks := masks;
   pending_lexeme := None;
   let term = exp(unsorted(Exp, Segment.skel(seg), seg));
@@ -1945,7 +1954,7 @@ let go =
   Core.Memo.general(
     ~hashable=Core.Hashtbl.Hashable.poly,
     ~cache_size_bound=1000,
-    go_impl(~masks=Id.Map.empty),
+    go_impl(~masks=Id.Map.empty, ~keep_secondary=true),
   );
 
 let for_projection =
@@ -2032,7 +2041,10 @@ let semantic_source = (z: Zipper.t): Segment.t =>
    but not its source, and reuses the parse. (Tutorial mode restitches its
    program on every calculate, caret moves included.) A hit returns the
    earlier result as is, so ids minted during completion (grout) are stable
-   across caret moves rather than fresh on each call. */
+   across caret moves rather than fresh on each call.
+   Whitespace and comments mean nothing, so the term does not record them:
+   otherwise statics would copy them into every elaboration sent to the
+   evaluation worker. To print a term back as written, parse with go. */
 let of_semantic_source =
   Core.Memo.general(
     ~hashable=Core.Hashtbl.Hashable.poly,
@@ -2042,7 +2054,7 @@ let of_semantic_source =
         CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
       let masks = CanonicalCompletion.masks_of_records(result.shard_records);
       (
-        go_impl(~masks, result.completed_seg),
+        go_impl(~masks, ~keep_secondary=false, result.completed_seg),
         {
           source: seg,
           completed: result.completed_seg,
