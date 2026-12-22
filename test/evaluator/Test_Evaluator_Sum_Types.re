@@ -406,7 +406,7 @@ let tests = (
            We need to find the Constructor node inside the Ap. */
         let ctr_type =
           switch (elaborated.term) {
-          | Ap(_, {term: Constructor(_, Some(Some(ty))), _}, _) =>
+          | Ap(_, { term: Constructor(_, Some(Some(ty))), _ }, _) =>
             Some(ty)
           | Constructor(_, Some(Some(ty))) => Some(ty)
           | _ => None

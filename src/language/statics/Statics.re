@@ -22,7 +22,7 @@ let rec any_to_info_map =
         : (CoCtx.t, Any.t, Map.t) =>
   switch (any) {
   | Exp(e) =>
-    let ({co_ctx, _}: Info.exp, elab, m) =
+    let ({ co_ctx, _ }: Info.exp, elab, m) =
       uexp_to_info_map(~ctx, ~ancestors, ~probe_ids, e, m);
     (co_ctx, Exp(elab), m);
   | Pat(p) =>
@@ -56,17 +56,20 @@ let rec any_to_info_map =
   }
 and multi =
     (~ctx, ~ancestors, ~probe_ids: Id.Map.t(unit)=Id.Map.empty, m, tms)
-    : (list(CoCtx.t), list(Any.t), Map.t) =>
-  List.fold_left(
-    ~f=
-      ((co_ctxs, tms_elab, m), any) => {
+    : (list(CoCtx.t), list(Any.t), Map.t) => {
+  let (m, results) =
+    List.fold_map(
+      tms,
+      ~init=m,
+      ~f=(m, any) => {
         let (co_ctx, any_elab, m) =
           any_to_info_map(~ctx, ~ancestors, ~probe_ids, any, m);
-        (co_ctxs @ [co_ctx], tms_elab @ [any_elab], m);
+        (m, (co_ctx, any_elab));
       },
-    ~init=([], [], m),
-    tms,
-  )
+    );
+  let (co_ctxs, tms_elab) = List.unzip(results);
+  (co_ctxs, tms_elab, m);
+}
 and drv_to_info_map =
     (drv: Drv.Any.t, m: Map.t, ~ctx, ~ancestors, ~sort: DrvSort.t): Map.t => {
   let rec go = (drv: Drv.Any.t, m, ~sort: DrvSort.t) => {
@@ -74,10 +77,11 @@ and drv_to_info_map =
     let info = DrvInfo.derived(drv, ~ancestors, ~sort);
     let add_quote = (x, m) =>
       switch (Ctx.lookup_var(ctx, x)) {
-      | Some({typ: {term: DrvQuoteTy(s), _}, _}) when DrvSort.equal(sort, s) =>
+      | Some({ typ: { term: DrvQuoteTy(s), _ }, _ })
+          when DrvSort.equal(sort, s) =>
         m |> add(info)
-      | Some({typ: {term: Unknown(_), _}, _}) => m |> add(info)
-      | Some({typ, _}) =>
+      | Some({ typ: { term: Unknown(_), _ }, _ }) => m |> add(info)
+      | Some({ typ, _ }) =>
         m
         |> add({
              ...info,
@@ -239,13 +243,10 @@ and uexp_to_info_map =
       | Some(m) => marks @ [m]
       };
     let message =
-      OptUtil.get(
-        () =>
-          switch (ana) {
-          | {term: Unknown(SynSwitch), _} => Message.Exp(Default)
-          | _ => Message.Exp(Common(syn_ana_ok_common(ctx, ana, syn_ty)))
-          },
-        message,
+      Option.value_or_thunk(message, ~default=() =>
+        Typ.is_syn_switch(ana)
+          ? Message.Exp(Default)
+          : Message.Exp(Common(syn_ana_ok_common(ctx, ana, syn_ty)))
       );
     let cls = Cls.Exp(Exp.cls_of_term(uexp.term));
     /* The rule's elab syn type, unless it fails ana (marked here): then ana,
@@ -406,32 +407,29 @@ and uexp_to_info_map =
     | MultiHole(tms) =>
       /* Elaborate MultiHole as right-associative Seq through all Exp children;
        * non-Exp children still get info-mapped but are dropped from elaboration. */
-      let (exp_co_ctxs, exp_probe_targets, exp_elabs, m) =
-        List.fold_left(
-          ~f=
-            ((co_ctxs, probe_targets, elabs, m), any: Any.t) =>
-              switch (any) {
-              | Exp(e) =>
-                let (e_info, e_elab, m) = go(~ana=syn, e, m);
-                (
-                  co_ctxs @ [e_info.co_ctx],
-                  probe_targets @ [e_info.probe_targets],
-                  elabs @ [e_elab],
-                  m,
-                );
-              | _ =>
-                let (co_ctx, _any_elab, m) =
-                  any_to_info_map(
-                    ~ctx,
-                    ~ancestors=ancestors_inclusive,
-                    any,
-                    m,
-                  );
-                (co_ctxs @ [co_ctx], probe_targets, elabs, m);
-              },
-          ~init=([], [], [], m),
-          tms,
+      let (m, results) =
+        List.fold_map(tms, ~init=m, ~f=(m, any: Any.t) =>
+          switch (any) {
+          | Exp(e) =>
+            let (e_info, e_elab, m) = go(~ana=syn, e, m);
+            (m, (e_info.co_ctx, Some((e_info.probe_targets, e_elab))));
+          | Pat(_)
+          | Typ(_)
+          | TPat(_)
+          | Rul(_)
+          | Drv(_)
+          | Mod(_)
+          | Sig(_)
+          | MPat(_)
+          | Any(_) =>
+            let (co_ctx, _any_elab, m) =
+              any_to_info_map(~ctx, ~ancestors=ancestors_inclusive, any, m);
+            (m, (co_ctx, None));
+          }
         );
+      let exp_co_ctxs = List.map(results, ~f=fst);
+      let (exp_probe_targets, exp_elabs) =
+        List.unzip(List.filter_map(results, ~f=snd));
       let rec nest_seqs = (exps: list(Exp.t)): Exp.t =>
         switch (exps) {
         | [] => EmptyHole |> rewrap
@@ -944,13 +942,11 @@ and uexp_to_info_map =
         Typ.weak_head_normalize(ctx, t2.elab_syn_ty).term,
       ) {
       | (Prod(ts1), Prod(ts2)) =>
-        let extract_entry: Typ.t => (option(string), Typ.t) = (
-          t =>
-            switch (Typ.match_tup_label(t)) {
-            | Some((name, t)) => (Some(name), t)
-            | None => (None, t)
-            }
-        );
+        let extract_entry: Typ.t => (option(string), Typ.t) = t =>
+          switch (Typ.match_tup_label(t)) {
+          | Some((name, t)) => (Some(name), t)
+          | None => (None, t)
+          };
         let e1_entries = List.map(~f=extract_entry, ts1);
         let e2_entries = List.map(~f=extract_entry, ts2);
 
@@ -1094,7 +1090,7 @@ and uexp_to_info_map =
                 List.map2_exn(matched, tys, ~f=((_, e), ty) =>
                   unexpected(e) ? own_label_on(e, ty) : Some(ty)
                 )
-                |> OptUtil.sequence
+                |> Option.all
                 |> Option.map(~f=tys => (matched, tys))
               | (_, None) => None
               };
@@ -1145,7 +1141,7 @@ and uexp_to_info_map =
           ~f=
             ((es, es_elab, m), ana, (inferred_label, e: Exp.t)) =>
               switch (e.term) {
-              | TupLabel({term: ExplicitNonlabel, _}, _) =>
+              | TupLabel({ term: ExplicitNonlabel, _ }, _) =>
                 let (e_info, elab, m) = go(~ana, e, m);
                 let (e_info, m) =
                   LabeledTupleStaticsHelpers.apply_inferred_label_exp(
@@ -1345,7 +1341,7 @@ and uexp_to_info_map =
           ),
         m,
       );
-    | TupLabel({term: ExplicitNonlabel, _} as label, e) =>
+    | TupLabel({ term: ExplicitNonlabel, _ } as label, e) =>
       let (e, elab_inner, m) = go(~ana, e, m);
       /* Add info for the ExplicitNonlabel directly */
       let (_, elab_label, m) =
@@ -1503,7 +1499,7 @@ and uexp_to_info_map =
         switch (ty.term) {
         | Prod(ts) =>
           List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst)
-        | List({term: Prod(ts), _}) =>
+        | List({ term: Prod(ts), _ }) =>
           List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst)
         | _ => []
         };
@@ -1580,7 +1576,7 @@ and uexp_to_info_map =
           let element: option(Typ.t) =
             LabeledTuple.find_label(Typ.match_tup_label, ts, name);
           switch (element) {
-          | Some({term: TupLabel(_, typ), _})
+          | Some({ term: TupLabel(_, typ), _ })
           | Some(typ) =>
             add(
               ~elab_term=dot_elab,
@@ -1623,7 +1619,7 @@ and uexp_to_info_map =
             m,
           )
         };
-      | List({term: Prod(ts), _}) =>
+      | List({ term: Prod(ts), _ }) =>
         let labels =
           List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst);
 
@@ -1632,7 +1628,7 @@ and uexp_to_info_map =
           let element: option(Typ.t) =
             LabeledTuple.find_label(Typ.match_tup_label, ts, name);
           switch (element) {
-          | Some({term: TupLabel(_, typ), _})
+          | Some({ term: TupLabel(_, typ), _ })
           | Some(typ) =>
             add(
               ~elab_term=dot_elab,
@@ -1675,7 +1671,7 @@ and uexp_to_info_map =
             m,
           )
         };
-      | List({term: Unknown(_), _}) =>
+      | List({ term: Unknown(_), _ }) =>
         add(
           ~elab_term=dot_elab,
           ~elab_syn_ty=List(Unknown(Internal) |> Typ.temp) |> Typ.temp,
@@ -1718,7 +1714,7 @@ and uexp_to_info_map =
           SubexpProbeTargets.union_all([e.probe_targets, hint.probe_targets]),
         m,
       );
-    | Filter(Filter({pat: cond, act}), body) =>
+    | Filter(Filter({ pat: cond, act }), body) =>
       let (cond, cond_elab, m) = go(~ana=syn, cond, m, ~is_in_filter=true);
       let (body, body_elab, m) = go(~ana, body, m);
       add(
@@ -1783,12 +1779,12 @@ and uexp_to_info_map =
         };
       switch (marks_res, shadowing_var) {
       | ([FreeConstructor(name)], _)
-      | (_, Some({name, _})) =>
+      | (_, Some({ name, _ })) =>
         /* If not a known constructor, try looking up as a variable.
            This supports capitalized module names like M.x where M is
            parsed as Constructor but is actually a variable binding. */
         switch (Ctx.lookup_var(ctx, name)) {
-        | Some({typ, _}) =>
+        | Some({ typ, _ }) =>
           let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
           let (info, elab_term, m) =
             add(
@@ -1856,7 +1852,7 @@ and uexp_to_info_map =
       | LivelitName(s) =>
         // refer to livelit context to find types
         switch (Ctx.lookup_livelit(ctx, s)) {
-        | Some({expansion_t, model_t, expand, _}) =>
+        | Some({ expansion_t, model_t, expand, _ }) =>
           let (fn, fn_elab, m) = go(~ana=expansion_t, fn, m);
           let (arg, arg_elab, m) = go(~ana=model_t, arg, m);
 
@@ -2169,7 +2165,7 @@ and uexp_to_info_map =
         if (Coverage.Constraint.is_irrefutable(p_constraint)) {
           [];
         } else {
-          let Coverage.CheckMatrix.{exhaustiveness, _} =
+          let Coverage.CheckMatrix.{ exhaustiveness, _ } =
             Coverage.check([p_constraint], Typ.normalize(ctx, p.ty));
           switch (exhaustiveness) {
           | Exhaustive => []
@@ -2358,10 +2354,8 @@ and uexp_to_info_map =
         && {
           let (def_rec_probe, _, _) = Lazy.force(probe);
           let rec_check_ty =
-            switch (Typ.term_of(Typ.weak_head_normalize(ctx, p_syn.ty))) {
-            | Unknown(SynSwitch) => def_rec_probe.elab_syn_ty
-            | _ => p_syn.ty
-            };
+            Typ.is_syn_switch(Typ.weak_head_normalize(ctx, p_syn.ty))
+              ? def_rec_probe.elab_syn_ty : p_syn.ty;
           is_recursive(ctx, rec_check_ty);
         };
       let may_reuse_probe =
@@ -2448,8 +2442,7 @@ and uexp_to_info_map =
           | None =>
             let (def_base2, _, _) = go(~ctx=def_ctx, ~ana=p_syn.ty, def, m);
             let ana_ty_fn = ((ty_fn1, ty_fn2), ty_p) => {
-              Poly.equal(Typ.term_of(ty_p), Unknown(SynSwitch))
-              && !Typ.equal(ty_fn1, ty_fn2)
+              Typ.is_syn_switch(ty_p) && !Typ.equal(ty_fn1, ty_fn2)
                 ? ty_fn1 : ty_p;
             };
             let ana =
@@ -2526,7 +2519,7 @@ and uexp_to_info_map =
         if (Coverage.Constraint.is_irrefutable(p_constraint)) {
           [];
         } else {
-          let Coverage.CheckMatrix.{exhaustiveness, _} =
+          let Coverage.CheckMatrix.{ exhaustiveness, _ } =
             Coverage.check([p_constraint], Typ.normalize(ctx, p_ana.ty));
           switch (exhaustiveness) {
           | Exhaustive => []
@@ -2634,7 +2627,7 @@ and uexp_to_info_map =
           ]),
         m,
       );
-    | Theorem({term: Var(_), _} as p, e1, e2) =>
+    | Theorem({ term: Var(_), _ } as p, e1, e2) =>
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
       let (p', _, _) =
@@ -2798,52 +2791,41 @@ and uexp_to_info_map =
         );
 
       let p_ctxs = List.map(~f=Info.pat_ctx, ps');
-      let (es, es_elabs, m) =
-        List.fold2_exn(
-          ~f=
-            ((es, elabs, m), e, ctx) =>
-              go(~ctx, ~ana, e, m)
-              |> (((e, elab, m)) => (es @ [e], elabs @ [elab], m)),
-          ~init=([], [], m),
-          es,
-          p_ctxs,
+      let (m, es_and_elabs) =
+        List.fold_map(
+          List.zip_exn(es, p_ctxs),
+          ~init=m,
+          ~f=(m, (e, ctx)) => {
+            let (e, elab, m) = go(~ctx, ~ana, e, m);
+            (m, (e, elab));
+          },
         );
+      let (es, es_elabs) = List.unzip(es_and_elabs);
 
       let e_syn_tys = List.map(~f=(e: Info.exp) => e.elab_syn_ty, es);
       let e_co_ctxs = List.map(~f=Info.exp_co_ctx, es);
       let (syn_ty_match, marks_match) =
         ConstructorStaticsHelpers.syn_marks_match(ctx, e_syn_tys, branch_ids);
-      let (constraints, ps_elabs, m) =
-        List.fold_left(
-          ~f=
-            (
-              (
-                constraints: list(Coverage.Constraint.t),
-                ps_elabs: list(Pat.t),
-                m: Map.t,
-              ),
-              (p, co_ctx),
-            ) => {
-              let (info, p_elab, m) =
-                go_pat(
-                  ~is_synswitch=false,
-                  ~co_ctx,
-                  ~ana=scrut.elab_syn_ty,
-                  p,
-                  m,
-                );
-
-              let p_constraint = Info.pat_constraint(info);
-              ([p_constraint, ...constraints], ps_elabs @ [p_elab], m);
-            },
-          ~init=([], [], m),
+      let (m, constraints_and_elabs) =
+        List.fold_map(
           List.zip_exn(ps, e_co_ctxs),
+          ~init=m,
+          ~f=(m, (p, co_ctx)) => {
+            let (info, p_elab, m) =
+              go_pat(
+                ~is_synswitch=false,
+                ~co_ctx,
+                ~ana=scrut.elab_syn_ty,
+                p,
+                m,
+              );
+            (m, (Info.pat_constraint(info), p_elab));
+          },
         );
-
-      let constraints = List.rev(constraints);
+      let (constraints, ps_elabs) = List.unzip(constraints_and_elabs);
 
       let normalized_scrut_ty = Typ.normalize(ctx, scrut.elab_syn_ty);
-      let Coverage.CheckMatrix.{exhaustiveness, redundant_rows} =
+      let Coverage.CheckMatrix.{ exhaustiveness, redundant_rows } =
         Coverage.check(constraints, normalized_scrut_ty);
 
       let marks_match' =
@@ -3162,13 +3144,13 @@ and uexp_to_info_map =
   // This is for lifting single values into a singleton labeled tuple when the label is not present
 
   switch (Typ.weak_head_normalize(ctx, ana).term) {
-  | Prod([{term: TupLabel({term: Label(l1), _}, ana_ty), _}]) =>
+  | Prod([{ term: TupLabel({ term: Label(l1), _ }, ana_ty), _ }]) =>
     // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
     // So for performance reasons we'll just do it here.
     let (e, _, m) = go(~ana=syn, uexp, m);
 
     switch (Typ.weak_head_normalize(ctx, e.elab_syn_ty).term) {
-    | Prod([{term: TupLabel({term: Label(l2), _}, _), _}])
+    | Prod([{ term: TupLabel({ term: Label(l2), _ }, _), _ }])
         when String.equal(l1, l2) =>
       default_case()
     | Unknown(_) => default_case() // TODO I don't know if this is correct
@@ -3187,6 +3169,9 @@ and upat_to_info_map =
       ~duplicate_bindings: list(string)=[],
       ~ana: Typ.t=Unknown(Internal) |> Typ.temp,
       ~under_ascription: bool=false,
+      /* Whether this pattern is the head of a constructor application
+         pattern, i.e. the `C` of `C(p)`, possibly in parens. */
+      ~is_ap_head: bool=false,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~warn_unused: bool=true,
       upat: Pat.t,
@@ -3229,10 +3214,9 @@ and upat_to_info_map =
       !List.is_empty(marks)
         ? Message.Pat(Message.Default)
         : Message.Pat(
-            switch (ana) {
-            | {term: Unknown(SynSwitch), _} => Message.Default
-            | _ => Message.Common(syn_ana_ok_common(ctx, ana, syn_ty))
-            },
+            Typ.is_syn_switch(ana)
+              ? Message.Default
+              : Message.Common(syn_ana_ok_common(ctx, ana, syn_ty)),
           );
     let cls = Cls.Pat(Pat.cls_of_term(user_term.term));
     let ty = fixed_typ(ctx, ana, elab_syn_ty);
@@ -3289,6 +3273,7 @@ and upat_to_info_map =
         ~duplicate_bindings=[],
         ~ana=ana,
         ~under_ascription=false,
+        ~is_ap_head=false,
         upat: Pat.t,
         m: Map.t,
       ) => {
@@ -3300,6 +3285,7 @@ and upat_to_info_map =
       ~duplicate_bindings,
       ~ana,
       ~under_ascription,
+      ~is_ap_head,
       ~probe_ids,
       ~warn_unused,
       upat,
@@ -3474,10 +3460,8 @@ and upat_to_info_map =
          See also: the `Let` case above, which performs a similar re-analysis
          after the def's type is known. */
       let refined_mode =
-        switch (Typ.meet_all(~empty=unknown, ctx, tys_first)) {
-        | Some(ty) => ty
-        | None => mode
-        };
+        Typ.meet_all(~empty=unknown, ctx, tys_first)
+        |> Option.value(~default=mode);
       let refined_modes = List.init(List.length(ps), ~f=_ => refined_mode);
       let (ctx, tys, cons, m, infos, ps_elabs) =
         fold_patterns_with_modes(
@@ -3525,10 +3509,8 @@ and upat_to_info_map =
          the element type used to analyze both the head and tail in pass two. */
       let (hd_first, _, _) = go(~ctx, ~ana=inner_ty, hd, m);
       let refined_inner =
-        switch (Typ.meet(ctx, inner_ty, hd_first.ty)) {
-        | Some(ty) => ty
-        | None => inner_ty
-        };
+        Typ.meet(ctx, inner_ty, hd_first.ty)
+        |> Option.value(~default=inner_ty);
       /* Second pass: re-analyze with the refined element type so that
          pattern-variable bindings (e.g. `x` in `0 :: x` giving `x : [Int]`)
          pick up the refined type in their context. Mirrors the re-analysis
@@ -3585,7 +3567,7 @@ and upat_to_info_map =
             m,
           );
 
-    | TupLabel({term: ExplicitNonlabel, _} as label, p) =>
+    | TupLabel({ term: ExplicitNonlabel, _ } as label, p) =>
       let (p, p_elab, m) = go(~ana, ~ctx, p, m);
       /* Add info for the ExplicitNonlabel directly */
       let (_, _, m) =
@@ -3756,7 +3738,7 @@ and upat_to_info_map =
               ana,
             ) =>
               switch (e.term) {
-              | TupLabel({term: ExplicitNonlabel, _}, _) =>
+              | TupLabel({ term: ExplicitNonlabel, _ }, _) =>
                 let (info, elab, m) =
                   go(
                     ~ctx,
@@ -3996,7 +3978,8 @@ and upat_to_info_map =
         m,
       )
     | Parens(p) =>
-      let (p, p_elab, m) = go(~ctx, ~ana, p, ~duplicate_bindings, m);
+      let (p, p_elab, m) =
+        go(~ctx, ~ana, ~is_ap_head, p, ~duplicate_bindings, m);
       add(
         ~elab_term=Parens(p_elab) |> rewrap,
         ~elab_syn_ty=p.elab_syn_ty,
@@ -4008,7 +3991,8 @@ and upat_to_info_map =
         m,
       );
     | Projector(data, p) =>
-      let (p, p_elab, m) = go(~ctx, ~ana, p, ~duplicate_bindings, m);
+      let (p, p_elab, m) =
+        go(~ctx, ~ana, ~is_ap_head, p, ~duplicate_bindings, m);
       add(
         ~elab_term=Projector(data, p_elab) |> rewrap,
         ~elab_syn_ty=p.elab_syn_ty,
@@ -4022,6 +4006,15 @@ and upat_to_info_map =
     | Constructor(ctr, ty) =>
       let (syn_ctr, cms_ctr) =
         ConstructorStaticsHelpers.syn_marks_ctr(ctx, ctr, ana, ty);
+      /* Only the head of a constructor application pattern may have an
+         arrow type: a bare constructor pattern matches a value of the sum
+         type, so a constructor that takes an argument needs one here, even
+         when the scrutinee is itself a function (issue 1547). */
+      let cms_ctr =
+        !is_ap_head
+        && List.is_empty(cms_ctr)
+        && Typ.is_arrow(Typ.weak_head_normalize(ctx, syn_ctr))
+          ? [Mark.CtrPatMissingArg(ctr)] : cms_ctr;
       let elab_ty =
         switch (
           ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, ctr),
@@ -4029,7 +4022,7 @@ and upat_to_info_map =
         ) {
         | (Some(ana_ty), _) =>
           Some(ConstructorStaticsHelpers.normalize_ctr_type(ctx, ana_ty))
-        | (_, Some({typ: elab_syn_ty, _})) =>
+        | (_, Some({ typ: elab_syn_ty, _ })) =>
           Some(
             ConstructorStaticsHelpers.normalize_ctr_type(ctx, elab_syn_ty),
           )
@@ -4046,7 +4039,7 @@ and upat_to_info_map =
     | Ap(fn, arg) =>
       let ctr = Pat.ctr_name(fn);
       let fn_ana = Arrow(syn, ana) |> Typ.temp;
-      let (fn', fn_elab, m) = go(~ctx, ~ana=fn_ana, fn, m);
+      let (fn', fn_elab, m) = go(~ctx, ~ana=fn_ana, ~is_ap_head=true, fn, m);
       let m = {
         switch (ctr) {
         | Some(_) => m
@@ -4101,13 +4094,13 @@ and upat_to_info_map =
     default_case();
   } else {
     switch (Typ.weak_head_normalize(ctx, ana).term) {
-    | Prod([{term: TupLabel({term: Label(l1), _}, ana_ty), _}]) =>
+    | Prod([{ term: TupLabel({ term: Label(l1), _ }, ana_ty), _ }]) =>
       // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
       // So for performance reasons we'll just do it here.
       let (e, _, m) = go(~ana=syn, ~ctx, upat, m);
 
       switch (Typ.weak_head_normalize(ctx, e.ty).term) {
-      | Prod([{term: TupLabel({term: Label(l2), _}, _), _}])
+      | Prod([{ term: TupLabel({ term: Label(l2), _ }, _), _ }])
           when String.equal(l1, l2) =>
         default_case()
       | Unknown(_) =>
@@ -4191,7 +4184,7 @@ and resolved_utyp_to_info_map =
       ok(Message.EmptyLabel)
     | (TypeExpected | ProductExpected, ProdProjection(pty, l)) =>
       switch (Typ.weak_head_normalize(ctx, pty), l.term) {
-      | ({term: Prod(tys), _}, Label(l)) =>
+      | ({ term: Prod(tys), _ }, Label(l)) =>
         switch (Typ.project_type(tys, l)) {
         | Some(ty') =>
           ok(
@@ -4264,7 +4257,7 @@ and resolved_utyp_to_info_map =
       }
     | (ProductExpected, _) =>
       switch (Typ.weak_head_normalize(ctx, utyp)) {
-      | {term: Prod(_), _} as ty_prod => ok(Message.Type(ty_prod))
+      | { term: Prod(_), _ } as ty_prod => ok(Message.Type(ty_prod))
       | ty_n => err(TypWantProduct(ty_n))
       }
     | (_, Unknown(Hole(EmptyHole))) => ok(Message.Type(utyp))
@@ -4415,7 +4408,7 @@ and resolved_utyp_to_info_map =
       warnings: [],
     };
     (info, add_info(ids, InfoTyp(info), m));
-  | TupLabel({term: ExplicitNonlabel, _} as label, t) =>
+  | TupLabel({ term: ExplicitNonlabel, _ } as label, t) =>
     let (_, m) = go(t, m);
 
     let label_info: Info.typ = {
@@ -4454,7 +4447,7 @@ and resolved_utyp_to_info_map =
         variants,
       );
     add(m);
-  | Poly({term: Var(name), _} as utpat, tbody) =>
+  | Poly({ term: Var(name), _ } as utpat, tbody) =>
     /* The binder's own info shows it as written. */
     let m =
       utpat_to_info_map(
@@ -4498,7 +4491,7 @@ and resolved_utyp_to_info_map =
         m,
       );
     add(m);
-  | Rec({term: Var(name), _} as utpat, tbody) =>
+  | Rec({ term: Var(name), _ } as utpat, tbody) =>
     let m =
       utpat_to_info_map(
         ~ctx,
@@ -4647,9 +4640,9 @@ and rul_to_info_map =
      * Properly positioned rules would already have been removed
      * in maketerm and became part of case expressions */
     let tms =
-      rules
-      |> List.map(~f=((p, e)) => [Grammar.Pat(p), Grammar.Exp(e)])
-      |> List.concat;
+      List.concat_map(rules, ~f=((p, e)) =>
+        [Grammar.Pat(p), Grammar.Exp(e)]
+      );
     any_to_info_map(
       ~ctx,
       ~ancestors,
@@ -4814,36 +4807,79 @@ and mpat_to_info_map =
   };
 };
 
-let mk =
+let mk_uncached = ((ana, ctx, e, probe_ids)) => {
+  let (_, elab, m) =
+    uexp_to_info_map(~ana, ~ctx, ~ancestors=[], ~probe_ids, e, Id.Map.empty);
+  /* Some syntax nodes carry multiple equivalent ids (e.g. shard ids).
+     Ensure they all resolve to the same info entry for cursor features. */
+  let m_ref = ref(m);
+  let _ =
+    Grammar.map_exp_annotation(
+      ({ ids, _ }: IdTagged.IdTag.t) => {
+        let info_opt = List.find_map(~f=id => Id.Map.find(m_ref^, id), ids);
+        switch (info_opt) {
+        | Some(info) => m_ref := add_missing_info(ids, info, m_ref^)
+        | None => ()
+        };
+        ();
+      },
+      e,
+    );
+  (m_ref^, elab);
+};
+
+/* Polymorphic compare and hash take 0.0 and -0.0 as equal, so a key holding
+   a zero float literal (in `ana`, `ctx` or `e`) must also be told apart by
+   `FloatLitBits.of_key`, the bits of every float literal: else an
+   id-preserving edit 0.0 -> -0.0 (in the program, or in a proof type or
+   context binding) would hit the cache and return the old elaboration.
+
+   `of_key` walks the whole key, builtins ctx included, so running it on
+   every call made each memo hit cost a walk (a caret move re-running
+   statics on an unchanged program went from a hash and a compare to a full
+   traversal). So there is one cache, keyed on the plain polymorphic key,
+   and the walk runs once, on a miss, to record whether the key holds a
+   zero literal at all. Only zero presence needs to agree across
+   compare-equal keys: equal keys have float literals at the same positions,
+   polymorphic compare tells those floats apart unless both are zeros or
+   both NaNs, and `FloatUtil.bits` takes every NaN as one. (Only zero
+   presence is claimed to agree, not the collected bit lists: compare-equal
+   keys can collect different lists when their closure environments are
+   shared differently.) So a zero-free key's cached
+   result is right for every equal key, and a hit is a single lookup with
+   no walk. A key with a zero literal stores the bits it was computed under
+   with its result, and each call walks the key and reuses the result only
+   if its bits are equal, else recomputes and replaces it. The cache holds
+   at most one result per key class, so the total stays within the 1,000
+   entries bound below. */
+type float_key =
+  | NoSignedZero(Map.t, Exp.t)
+  | SignedZero(ref((FloatLitBits.t, Map.t, Exp.t)));
+
+let bits_equal = (a: FloatLitBits.t, b: FloatLitBits.t) =>
+  List.equal(Int64.equal, a.bits, b.bits)
+  && List.equal(Int.equal, a.envs, b.envs);
+
+/* Set by `by_key` on a miss, only when the key holds a zero literal, so `mk`
+   knows its cell is fresh (comparing it with the bits it was just computed
+   under would be vacuous). Set after `mk_uncached` returns (which may
+   re-enter `mk`), and reset to `false` by `mk` before `by_key` and when it
+   consumes the flag. */
+let missed = ref(false);
+
+let by_key =
   Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly,
     ~cache_size_bound=1000,
     ((ana, ctx, e, probe_ids)) => {
-      let (_, elab, m) =
-        uexp_to_info_map(
-          ~ana,
-          ~ctx,
-          ~ancestors=[],
-          ~probe_ids,
-          e,
-          Id.Map.empty,
-        );
-      /* Some syntax nodes carry multiple equivalent ids (e.g. shard ids).
-         Ensure they all resolve to the same info entry for cursor features. */
-      let m_ref = ref(m);
-      let _ =
-        Grammar.map_exp_annotation(
-          ({ids, _}: IdTagged.IdTag.t) => {
-            let info_opt =
-              List.find_map(~f=id => Id.Map.find(m_ref^, id), ids);
-            switch (info_opt) {
-            | Some(info) => m_ref := add_missing_info(ids, info, m_ref^)
-            | None => ()
-            };
-            ();
-          },
-          e,
-        );
-      (m_ref^, elab);
+      let bits = FloatLitBits.of_key(~ana, ~ctx, e);
+      let (m, elab) = mk_uncached((ana, ctx, e, probe_ids));
+      FloatLitBits.has_signed_zero(bits)
+        ? {
+          missed := true;
+          SignedZero(ref((bits, m, elab)));
+        }
+        : NoSignedZero(m, elab);
     },
   );
 
@@ -4856,4 +4892,30 @@ let mk =
       exp,
     ) =>
   core.statics
-    ? mk((ana, ctx, exp, probe_ids)) : (Id.Map.empty, Exp.fresh(Tuple([])));
+    ? switch (
+        {
+          missed := false;
+          by_key((ana, ctx, exp, probe_ids));
+        }
+      ) {
+      | NoSignedZero(m, elab) => (m, elab)
+      | SignedZero(cell) =>
+        let (cached_bits, m, elab) = cell^;
+        missed^
+          /* Just computed under this key's own bits. */
+          ? {
+            missed := false;
+            (m, elab);
+          }
+          : {
+            let bits = FloatLitBits.of_key(~ana, ~ctx, exp);
+            if (bits_equal(bits, cached_bits)) {
+              (m, elab);
+            } else {
+              let (m, elab) = mk_uncached((ana, ctx, exp, probe_ids));
+              cell := (bits, m, elab);
+              (m, elab);
+            };
+          };
+      }
+    : (Id.Map.empty, Exp.fresh(Tuple([])));

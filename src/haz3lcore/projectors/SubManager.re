@@ -34,9 +34,9 @@ let apply_handler = (ctx: context, handler: DHExp.t, args: list(DHExp.t)) => {
     | _ => safe_evaluate(Exp.ap(Forward, handler, Exp.tuple(args)))
     };
   switch (result) {
-  | Ok(msg) => Bonsai.Effect.Expert.handle(ctx.inject(msg))
+  | Ok(msg) => Bonsai.Effect.Expert.handle(~on_exn=raise, ctx.inject(msg))
   | Error(err) =>
-    Js_of_ocaml.Firebug.console##error(
+    Js_of_ocaml.Console.console##error(
       Js_of_ocaml.Js.string("Subscription handler error: " ++ err),
     )
   };
@@ -156,7 +156,7 @@ let rec subscribe = (ctx: context, sub: DHExp.t): list(sub_handle) => {
                 let timestamp = Js.to_float(perf##now());
                 apply_handler(ctx, handler, [Exp.float(timestamp)]);
               }),
-              ms,
+              Js.float(ms),
             );
           [IntervalHandle(interval_id)];
         | None => []

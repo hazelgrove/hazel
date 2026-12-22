@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Invalid
   | EmptyHole
@@ -9,7 +9,6 @@ type cls =
 include TermBase.Sig;
 
 let fast_equal = Equality.syntactic.sig_;
-let equal = fast_equal;
 let fast_equal_with_annotations = Equality.syntactic_with_annotations.sig_;
 
 let fresh: term => t = IdTagged.fresh;
@@ -38,8 +37,7 @@ let show_cls: cls => string =
   | SigLet => "Let declaration"
   | SigType => "Type declaration";
 
-let temp: term => t =
-  term => {
-    term,
-    annotation: IdTagged.IdTag.temp,
-  };
+let temp: term => t = term => {
+  term,
+  annotation: IdTagged.IdTag.temp,
+};

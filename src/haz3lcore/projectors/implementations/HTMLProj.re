@@ -1,3 +1,6 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Util;
 open ProjectorBase;
 open Language;
@@ -75,8 +78,8 @@ let set_drag_cursor = (cls: option(string)): unit => {
 
 let drag_cursor_class = (axes: resize_axes): string =>
   switch (axes) {
-  | {horizontal: true, vertical: true} => "html-proj-resizing-xy"
-  | {horizontal: true, vertical: false} => "html-proj-resizing-x"
+  | { horizontal: true, vertical: true } => "html-proj-resizing-xy"
+  | { horizontal: true, vertical: false } => "html-proj-resizing-x"
   | _ => "html-proj-resizing-y"
   };
 
@@ -84,13 +87,13 @@ let drag_cursor_class = (axes: resize_axes): string =>
  * delta-based, so sub-pixel precision keeps it smooth under zoom. */
 let client_pos = (evt): (float, float) => {
   let e = Js_of_ocaml.Js.Unsafe.coerce(evt);
-  let x: float = e##.clientX;
-  let y: float = e##.clientY;
-  (x, y);
+  (
+    Js_of_ocaml.Js.to_float(e##.clientX),
+    Js_of_ocaml.Js.to_float(e##.clientY),
+  );
 };
 
-/* virtual_dom 0.16 has Attr.on_pointerdown/on_pointerup but no
- * on_pointermove. Assigning the IDL event-handler property is equivalent,
+/* virtual_dom has no attribute for lostpointercapture. Assigning the IDL event-handler property is equivalent,
  * and being an ordinary vdom attr it is reapplied on every render, so the
  * handler never closes over a stale model. */
 let on_pointer_prop =
@@ -104,7 +107,7 @@ let on_pointer_prop =
     name,
     Js_of_ocaml.Js.Unsafe.inject(
       Js_of_ocaml.Js.wrap_callback(evt =>
-        Bonsai.Effect.Expert.handle(handler(evt))
+        Bonsai.Effect.Expert.handle(~on_exn=raise, handler(evt))
       ),
     ),
   );
@@ -139,10 +142,10 @@ let schedule_checkpoint =
         Stdlib.Hashtbl.remove(checkpoint_timers, id);
         let checkpoint = AppBridge.checkpoint^(id);
         if (!Option.equal(String.equal, checkpoint, current)) {
-          Bonsai.Effect.Expert.handle(save(checkpoint));
+          Bonsai.Effect.Expert.handle(~on_exn=raise, save(checkpoint));
         };
       }),
-      checkpoint_delay_ms,
+      Js_of_ocaml.Js.float(checkpoint_delay_ms),
     );
   Stdlib.Hashtbl.replace(checkpoint_timers, id, timer);
 };
@@ -155,7 +158,7 @@ let schedule_checkpoint =
 let live_value = (info: ProjectorBase.info): option(DHExp.t) =>
   switch (info.dynamics) {
   | None => None
-  | Some({samples, _}) =>
+  | Some({ samples, _ }) =>
     List.fold(samples, ~init=None, ~f=(acc, s: Sample.t) =>
       switch (acc) {
       | Some(best: Sample.t) when best.seq >= s.seq => acc
@@ -166,7 +169,7 @@ let live_value = (info: ProjectorBase.info): option(DHExp.t) =>
   };
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type ui_state = {
     cols: int,
     rows: int,
@@ -187,7 +190,7 @@ module M: Projector = {
     | _ => default_ui
     };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   /* GUI state only. The projected expression is NOT kept here: it already
      lives in the projector's syntax, and a copy would go stale (nothing
      updates it) and would embed ids, which stops the projector round-tripping
@@ -201,7 +204,7 @@ module M: Projector = {
     checkpoint: option(string),
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | SetDimensions(int, int)
     | ResetSize
@@ -217,15 +220,15 @@ module M: Projector = {
       });
     switch (any) {
     // HTML constructor applied to arguments: Div(...), Button(...), etc.
-    | Exp({term: Ap(_, {term: Constructor(name, _), _}, _), _})
+    | Exp({ term: Ap(_, { term: Constructor(name, _), _ }, _), _ })
         when MvuShape.is_html_constructor(name) => accept
     // Nullary HTML constructor: Br
-    | Exp({term: Constructor("Br", _), _}) => accept
+    | Exp({ term: Constructor("Br", _), _ }) => accept
     // A literal 4-tuple, or an expression whose value we can't know yet
-    | Exp({term: Tuple([_, _, _, _]), _})
-    | Exp({term: Parens({term: Tuple([_, _, _, _]), _}), _})
-    | Exp({term: Var(_), _})
-    | Exp({term: Ap(_), _}) => accept
+    | Exp({ term: Tuple([_, _, _, _]), _ })
+    | Exp({ term: Parens({ term: Tuple([_, _, _, _]), _ }), _ })
+    | Exp({ term: Var(_), _ })
+    | Exp({ term: Ap(_), _ }) => accept
     | _ => None
     };
   };
@@ -312,7 +315,7 @@ module M: Projector = {
         | Ok(result) =>
           switch (MvuShape.strip_wrappers(result).term) {
           | Tuple([new_exp, cmd]) =>
-            let cmd_ctx: CmdRunner.context = {inject: inject_msg};
+            let cmd_ctx: CmdRunner.context = { inject: inject_msg };
             Effect.Many([set_syntax(new_exp), CmdRunner.run(cmd_ctx, cmd)]);
           | _ => set_syntax(result)
           }
@@ -446,7 +449,7 @@ module M: Projector = {
       Node.div(
         ~attrs=[
           Attr.classes(["html-proj-resize", ...clss]),
-          Attr.on_pointerdown(
+          Attr.on_pointerdown_js_of_ocaml(
             (evt: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.pointerEvent)) => {
             let target = target_of(evt);
             JsUtil.setPointerCapture(target, evt##.pointerId);
@@ -468,9 +471,9 @@ module M: Projector = {
             /* Don't let the grab start a text selection in the app below */
             Effect.Prevent_default;
           }),
-          on_pointer_prop("onpointermove", resize_move),
+          Attr.on_pointermove_js_of_ocaml(resize_move),
           on_pointer_prop("onlostpointercapture", resize_end),
-          Attr.on_pointerup(resize_end),
+          Attr.on_pointerup_js_of_ocaml(resize_end),
         ],
         [],
       );

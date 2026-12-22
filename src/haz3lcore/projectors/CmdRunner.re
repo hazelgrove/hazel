@@ -97,8 +97,8 @@ let rec run = (ctx: context, cmd: DHExp.t): Ui_effect.t(unit) => {
           () => {
             switch (JsUtil.get_elem_by_id_opt(id)) {
             | Some(elem) =>
-              elem##.scrollLeft := int_of_float(x);
-              elem##.scrollTop := int_of_float(y);
+              elem##.scrollLeft := Js_of_ocaml.Js.float(x);
+              elem##.scrollTop := Js_of_ocaml.Js.float(y);
             | None => ()
             }
           },
@@ -126,9 +126,9 @@ let rec run = (ctx: context, cmd: DHExp.t): Ui_effect.t(unit) => {
             let _ =
               Js_of_ocaml.Dom_html.window##setTimeout(
                 Js_of_ocaml.Js.wrap_callback(() =>
-                  Bonsai.Effect.Expert.handle(ctx.inject(msg))
+                  Bonsai.Effect.Expert.handle(~on_exn=raise, ctx.inject(msg))
                 ),
-                ms,
+                Js_of_ocaml.Js.float(ms),
               );
             ();
           },
@@ -159,9 +159,10 @@ let rec run = (ctx: context, cmd: DHExp.t): Ui_effect.t(unit) => {
   | Some(("Random", handler)) =>
     Effect.of_sync_fun(
       () => {
-        let draw = Js_of_ocaml.Js.math##random;
+        let draw = Js_of_ocaml.Js.(to_float(math##random));
         switch (safe_evaluate(Exp.ap(Forward, handler, Exp.float(draw)))) {
-        | Ok(msg) => Bonsai.Effect.Expert.handle(ctx.inject(msg))
+        | Ok(msg) =>
+          Bonsai.Effect.Expert.handle(~on_exn=raise, ctx.inject(msg))
         | Error(err) =>
           prerr_endline("CmdRunner: Random handler error: " ++ err)
         };
@@ -173,7 +174,7 @@ let rec run = (ctx: context, cmd: DHExp.t): Ui_effect.t(unit) => {
     switch (of_string(body)) {
     | Some(msg) =>
       Effect.of_sync_fun(
-        () => {Js_of_ocaml.Firebug.console##log(Js_of_ocaml.Js.string(msg))},
+        () => {Js_of_ocaml.Console.console##log(Js_of_ocaml.Js.string(msg))},
         (),
       )
     | None => Effect.Ignore

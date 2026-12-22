@@ -119,7 +119,7 @@ let string_range = (z: Zipper.t) => {
     | _ => None
     };
   switch (candidate) {
-  | Some((Tile({form: Tok(token), _} as tile), start, finish))
+  | Some((Tile({ form: Tok(token), _ } as tile), start, finish))
       when Token.is_string(token) =>
     let body = Token.strip_quotes(token);
     if (start >= 0 && finish <= Token.length(body)) {
@@ -355,7 +355,7 @@ let go =
    * should stay exactly where it was. */
   let indicated_projector = (z: Zipper.t): option(Base.projector) =>
     switch (Indicated.for_index(z)) {
-    | Some({piece: Projector(pr), _}) => Some(pr)
+    | Some({ piece: Projector(pr), _ }) => Some(pr)
     | _ =>
       switch (z.selection.content) {
       | [Projector(pr)] => Some(pr)

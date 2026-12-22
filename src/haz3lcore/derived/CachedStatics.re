@@ -1,7 +1,7 @@
 open Util;
 open Language;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   term: Exp.t,
   elaborated: Exp.t,
@@ -80,7 +80,7 @@ let compute_targets =
           | None => []
           }
         };
-      let spec: Sample.capture_spec = {refs: refs};
+      let spec: Sample.capture_spec = { refs: refs };
       Id.Map.set(acc, ~key=id, ~data=spec);
     },
   );

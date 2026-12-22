@@ -4,25 +4,25 @@ open ProjectorBase;
 open Language;
 open CardTypes;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type mode =
   | Show
   | Choose(int)
   | Flipped;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type model = {mode};
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
   | SetMode(mode);
 
 let model_of_sexp = (sexp: Sexplib.Sexp.t): model =>
   switch (model_of_sexp(sexp)) {
-  | exception _ => {mode: Show}
+  | exception _ => { mode: Show }
   | m => m
   };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type update =
   | ReplaceCard(card)
   | ReplaceCardInHand(int, card);
@@ -69,7 +69,7 @@ module SyntaxTerm = {
     switch (
       info.syntax
       |> info.utility.seg_to_term
-      |> OptUtil.and_then(CardSyntax.any_to_state)
+      |> Option.bind(~f=CardSyntax.any_to_state)
     ) {
     | None => 0
     | Some((_, Card(_)))
@@ -118,19 +118,18 @@ module Singleton = {
       )
       : Node.t => {
     let on_mousedown = evt =>
-      switch (Js_of_ocaml.Js.Unsafe.coerce(evt)##.detail == 2) {
-      | _ when Js_of_ocaml.Js.to_bool(evt##.shiftKey) =>
+      if (Js_of_ocaml.Js.to_bool(evt##.shiftKey)) {
         switch (mode) {
         | Choose(_)
         | Flipped => local(SetMode(Show))
         | Show => local(SetMode(Choose(0)))
-        }
-      | _ =>
+        };
+      } else {
         switch (mode) {
         | Flipped
         | Choose(_) => local(SetMode(Show))
-        | _ => local(SetMode(Flipped))
-        }
+        | Show => local(SetMode(Flipped))
+        };
       };
 
     Node.div(
@@ -145,7 +144,7 @@ module Singleton = {
             }
           ),
         ),
-        Attr.on_mousedown(on_mousedown),
+        Attr.on_mousedown_js_of_ocaml(on_mousedown),
       ],
       [
         switch (mode) {
@@ -171,18 +170,18 @@ module CardInHand = {
       )
       : Node.t => {
     let on_mousedown = evt =>
-      switch (Js_of_ocaml.Js.Unsafe.coerce(evt)##.detail == 2) {
-      | _ when Js_of_ocaml.Js.to_bool(evt##.shiftKey) =>
+      if (Js_of_ocaml.Js.to_bool(evt##.shiftKey)) {
         switch (mode) {
         | Choose(_)
         | Flipped => local(SetMode(Show))
         | Show => local(SetMode(Choose(index)))
-        }
-      | _ =>
+        };
+      } else {
         switch (mode) {
         | Choose(_) => local(SetMode(Show))
-        | _ => Effect.Ignore
-        }
+        | Show
+        | Flipped => Effect.Ignore
+        };
       };
 
     Node.div(
@@ -197,7 +196,7 @@ module CardInHand = {
             }
           ),
         ),
-        Attr.on_mousedown(on_mousedown),
+        Attr.on_mousedown_js_of_ocaml(on_mousedown),
       ],
       [
         switch (mode) {
@@ -265,22 +264,22 @@ module Hand = {
     );
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type m = model;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type a = action;
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = m;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = a;
   let focusable = Focusable.non;
   let dynamics = false;
   let elaborate_syntax = false;
 
   let init = (info: TermBase.Any.t): option(model) =>
-    Option.is_some(SyntaxTerm.get_opt(info)) ? Some({mode: Show}) : None;
+    Option.is_some(SyntaxTerm.get_opt(info)) ? Some({ mode: Show }) : None;
 
   let placeholder = (_, info): ProjectorCore.Shape.t => {
     horizontal: SyntaxTerm.width_of_any(info),
@@ -289,13 +288,13 @@ module M: Projector = {
 
   let update = (_model, _, action) =>
     switch (action) {
-    | SetMode(mode) => {mode: mode}
+    | SetMode(mode) => { mode: mode }
     };
 
   let error = (_, _): option(ProjectorBase.error) => None;
 
   let view =
-      ({model, info, local, parent, _}: View.args(model, action)): View.t => {
+      ({ model, info, local, parent, _ }: View.args(model, action)): View.t => {
     inline:
       switch (SyntaxTerm.get(info)) {
       | (sort, Card(card)) =>

@@ -1,3 +1,6 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Util;
 open Virtual_dom.Vdom;
 open ProjectorBase;
@@ -5,7 +8,7 @@ open Poly;
 
 let string_of = (any: Language.Any.t): option(string) =>
   switch (any) {
-  | Exp({term: Atom(String(s)), _}) =>
+  | Exp({ term: Atom(String(s)), _ }) =>
     Some(StringUtil.unescape_linebreaks(s))
   | _ => None
   };
@@ -152,7 +155,7 @@ let textarea =
       /* No pointerdown handler: the press must reach the projector wrapper
        * (ProjectorView.view_wrapper), which moves the editor caret to this
        * projector and makes its editor active. */
-      Attr.on_keydown(key_handler(info.id, ~parent)),
+      Attr.on_keydown_js_of_ocaml(key_handler(info.id, ~parent)),
       /* Capture the pre-edit native selection for undo, including IME,
        * paste and cut (which need not originate from a keydown). */
       Attr.property(
@@ -163,7 +166,7 @@ let textarea =
           ),
         ),
       ),
-      Attr.on_input((_, str) => {
+      Attr.on_input_js_of_ocaml((_, str) => {
         FocusEffect.after_textarea_input();
         FocusEffect.remember_textarea(info.id);
         Effect.(Many([parent(SetSyntax(str |> put(info)))]));
@@ -171,25 +174,21 @@ let textarea =
       /* Note: adding these handlers below because
        * currently these are handled on page level.
        * unnecesary maybe if we move handling down */
-      Attr.on_copy(_ => Effect.Stop_propagation),
-      Attr.on_cut(_ => Effect.Stop_propagation),
-      Attr.on_paste(_ => Effect.Stop_propagation),
+      Attr.on_copy_js_of_ocaml(_ => Effect.Stop_propagation),
+      Attr.on_cut_js_of_ocaml(_ => Effect.Stop_propagation),
+      Attr.on_paste_js_of_ocaml(_ => Effect.Stop_propagation),
       Attr.string_property("value", text),
     ],
     [],
   );
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = unit;
 
-  let init = (any: Language.Any.t) =>
-    switch (string_of(any)) {
-    | Some(_) => Some()
-    | None => None
-    };
+  let init = (any: Language.Any.t) => Option.map(string_of(any), ~f=ignore);
 
   /* The textarea is absent whenever this projector isn't drawn at the
      code site — docked to the sidebar, or culled from the viewport — so
@@ -224,8 +223,8 @@ module M: Projector = {
   let elaborate_syntax = false;
   let placeholder = (_, info) => {
     let str = info |> get;
-    /* Rows and widest line in display columns (StringUtil.max_line_width
-     * counts grapheme clusters, which undercounts wide glyphs). */
+    /* Rows and widest line in display columns, so wide glyphs count
+     * twice. */
     let (rows, cols) = Unicode.Width.bounding_box_for(str);
     ProjectorCore.Shape.{
       vertical: Block(rows),
@@ -236,7 +235,7 @@ module M: Projector = {
   let update = (model, _, _) => model;
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  let view = ({info, parent, _}: View.args(model, action)) =>
+  let view = ({ info, parent, _ }: View.args(model, action)) =>
     View.mk(
       Node.div(
         ~attrs=[Attr.classes(["wrapper"])],
