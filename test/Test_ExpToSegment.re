@@ -2435,6 +2435,9 @@ let strip_open_parens = (~depth: int, pieces: Segment.t): Segment.t => {
 let hole_operator_tests = (
   "ExpToSegment.HoleOperators",
   [
+    /* Two operators side by side do not read as one. */
+    reads_back_test("1 !: -2", "1 !: - 2"),
+    reads_back_test("1 !: x", "1 !: x"),
     /* Added parentheses do not cross a delimiter that is missing. */
     reads_back_test("1 : (a > b, c", "1:(a > b, c"),
     reads_back_test("(1 : [a > b, c", "(1:[a > b, c"),

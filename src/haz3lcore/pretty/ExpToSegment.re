@@ -1995,9 +1995,11 @@ let should_add_space = (s1, s2) =>
   | _ when String.is_prefix(s2, ~prefix="]") => false
   | _ when String.is_prefix(s2, ~prefix=",") => false
   | _ when String.is_prefix(s2, ~prefix=";") => false
+  /* side by side they would read as one operator (`1 !: -2`) */
+  | _ when Token.is_potential_operator(s1) && Token.is_potential_operator(s2) =>
+    true
   | _ when String.is_prefix(s2, ~prefix=":") => false
-  | _ when String.is_suffix(s1, ~suffix="::") => true
-  | _ when String.is_suffix(s1, ~suffix=":") =>
+  | _ when String.equal(s1, ":") =>
     String.is_prefix(s2, ~prefix="$") || String.is_prefix(s2, ~prefix="!")
   | _ when String.is_suffix(s1, ~suffix=" ") => false
   | _ when String.is_prefix(s2, ~prefix=" ") => false
