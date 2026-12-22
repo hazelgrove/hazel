@@ -128,17 +128,11 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
          ~f=
            fun
            | Grammar.Mod(m) => flatten_mod(m)
-           /* a hole or a token no form reads is the item itself, as it is
-              when it stands alone between two `;` (mod_term) */
+           /* a hole is the item itself, as it is when it stands alone
+              between two `;` (mod_term) */
            | Grammar.Exp({ term: EmptyHole, annotation }) => [
                {
                  term: EmptyHole,
-                 annotation,
-               },
-             ]
-           | Grammar.Exp({ term: Invalid(s), annotation }) => [
-               {
-                 term: Invalid(s),
                  annotation,
                },
              ]
@@ -158,9 +152,8 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
    Signature sequences (from semicolons) are stored as MultiHole([Sig(s1), Sig(s2)])
    during parsing and need to be flattened into a proper list for Sig(items).
    Non-Sig children are wrapped to isolate breakage, as flatten_mod wraps a
-   module's (which also keeps a bare hole or invalid token as the item
-   itself). A hole made of an operator (its lexeme: see item_op) stays one
-   item. */
+   module's (which also keeps a bare hole as the item itself). A hole made of
+   an operator (its lexeme: see item_op) stays one item. */
 let rec flatten_sig = (s: TermBase.Sig.t): list(TermBase.Sig.t) =>
   switch (s.term) {
   | MultiHole(_) when Option.is_some(s.annotation.lexeme) => [s]
@@ -1502,15 +1495,22 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     switch (tiles) {
     | ([(_id, (F(Compound(ModBody)), [Sig(body)]))], []) =>
       /* SigBody: parse signature body, similar to ModBody in exp_term */
-      switch (body) {
+      switch (body.term) {
       /* A sequence's ids are its `;`s, which the signature prints. A
          body that is one hole (an operator's, or a stranded
          expression's) keeps its ids for itself. */
-      | { annotation: { ids, lexeme: None, _ }, term: MultiHole(kids) }
-          when List.for_all(kids, ~f=kid => Option.is_some(Any.is_sig(kid))) =>
+      | MultiHole(kids)
+          when
+            Option.is_none(body.annotation.lexeme)
+            && List.for_all(kids, ~f=kid => Option.is_some(Any.is_sig(kid))) =>
+        let ids = body.annotation.ids;
         adopted_ids := ids @ adopted_ids^;
         (Sig(flatten_sig(body)), ids);
-      | _ => ret(Sig(flatten_sig(body)))
+      | MultiHole(_) => ret(Sig(flatten_sig(body)))
+      | SigLet(_)
+      | SigType(_)
+      | Invalid(_)
+      | EmptyHole => ret(Sig([body]))
       }
     | ([(_id, tile)], []) =>
       /* Atomic type spellings (base atoms, Void, Drv quote types):
@@ -1720,11 +1720,8 @@ and mod_term: unsorted => TermBase.Mod.term = {
         holds_item && Option.is_none(item_op(tm)) ? hole(tm) : ModExp(e)
       | Op(_) => hole(tm)
       };
-    /* Keep face/invalid tiles: kids_of_unsorted is empty for a leaf
-       invalid, so Mod.hole would erase the token and `{ o^o }` would
-       disagree with Menhir. */
-    | Invalid(s) => Invalid(s)
-    /* every other expression is an item as it stands */
+    /* Any expression can be an item. Keep even an invalid expression
+       intact, as Menhir does: a leaf has no kids to recover from a hole. */
     | _ => ModExp(e)
     };
   };
@@ -1736,6 +1733,9 @@ and mod_term: unsorted => TermBase.Mod.term = {
       | (F(Tok(t)), []) when is_hole_label(t) =>
         set_lexeme(t);
         ret(hole(tm));
+      /* Only a hole needs the item's own lexeme. Every other single
+         tile is an expression candidate, so exp owns its recognition
+         and recovery, including for new forms. */
       | _ => ret(as_mod_exp(tm))
       }
     | _ => ret(hole(tm))
