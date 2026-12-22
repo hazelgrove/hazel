@@ -2152,6 +2152,53 @@ let nan_edit_test =
     },
   );
 
+/* Edits the `1` in `src` to `5`, keeping ids, and checks that evaluating with
+ * the first run's cache gives what a fresh run gives. */
+let check_builtin_edit = (src, ()) => {
+  let exp1 = parse_exp(src);
+  let exp2 = replace_int_lit(~from=1, ~to_=5, exp1);
+  let (r1, _, incr1) = eval_incr(exp1);
+  let (fresh, _, _) = eval_incr(exp2);
+  let (incr, _, _) = eval_incr(~prev=incr1, exp2);
+  check(
+    bool,
+    "the edit changes the result",
+    false,
+    Exp.fast_equal(r1, fresh),
+  );
+  check(dhexp_typ, "incremental matches fresh", fresh, incr);
+};
+
+/* Adds the probe written in `src` between two runs, and checks that it gets a
+ * sample although the cache of the first run is used. */
+let check_added_probe = (src, ()) => {
+  let z = Option.value_exn(Parser.to_zipper(~root=Exp, src));
+  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let run = (~prev=IncrEval.empty, ~probed, ()) => {
+    let probe_ids =
+      probed ? CachedStatics.probe_ids_of_zipper(z) : Id.Map.empty;
+    let (info_map, elab) =
+      Statics.mk(
+        ~probe_ids,
+        CoreSettings.on,
+        Builtins.ctx_init(Some(Operators.default_mode)),
+        term,
+      );
+    let targets = probed ? targets_of_zipper(z, info_map) : Id.Map.empty;
+    let eval_info =
+      EvalInfo.of_info_map(~probe_all=false, ~targets, info_map);
+    Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab) |> snd;
+  };
+  let before = run(~probed=false, ());
+  let after = run(~prev=before.incr_eval, ~probed=true, ());
+  check(
+    int,
+    "the added probe has a sample",
+    1,
+    Id.Map.length(EvaluatorState.get_probes(after)),
+  );
+};
+
 let tests = (
   "Evaluator.Incremental",
   [
@@ -2388,6 +2435,69 @@ let tests = (
       "Reused type function value keeps its environment (#2462)",
       `Quick,
       test_reuse_keeps_type_function_env,
+    ),
+    test_case(
+      "Edit under select_labels updates the result",
+      `Quick,
+      check_builtin_edit(
+        {|let a = 1 in let t = (x=a, y=2) in select_labels(t, `x`)|},
+      ),
+    ),
+    test_case(
+      "Edit under omit_labels updates the result",
+      `Quick,
+      check_builtin_edit(
+        {|let a = 1 in let t = (x=a, y=2) in omit_labels(t, `y`)|},
+      ),
+    ),
+    test_case(
+      "Edit under project_labels updates the result",
+      `Quick,
+      check_builtin_edit(
+        {|let a = 1 in let t = (x=a, y=2) in project_labels(t, `x`)|},
+      ),
+    ),
+    test_case(
+      "Edit under select_labels on a written tuple updates the result",
+      `Quick,
+      check_builtin_edit({|let a = 1 in select_labels((x=a, y=2), `x`)|}),
+    ),
+    test_case(
+      "Edit under group_by_label updates the result",
+      `Quick,
+      check_builtin_edit(
+        {|let a = 1 in group_by_label([(k="g", v=a)], `k`)|},
+      ),
+    ),
+    test_case(
+      "Probe added under select_labels gets a sample",
+      `Quick,
+      check_added_probe({|select_labels((x=^^probe(1+1), y=2), `x`)|}),
+    ),
+    test_case(
+      "Probe added under group_by_label gets a sample",
+      `Quick,
+      check_added_probe({|group_by_label([(k="g", v=^^probe(1+1))], `k`)|}),
+    ),
+    test_case(
+      "Probe added under to_lvs gets a sample",
+      `Quick,
+      check_added_probe({|to_lvs((x=^^probe(1+1), y=2))|}),
+    ),
+    test_case(
+      "Probe added under omit_all_labels gets a sample",
+      `Quick,
+      check_added_probe({|omit_all_labels((x=^^probe(1+1), y=2))|}),
+    ),
+    test_case(
+      "Probe added under partial select_labels gets a sample",
+      `Quick,
+      check_added_probe({|select_labels((x=^^probe(1+1), y=2), _)|}),
+    ),
+    test_case(
+      "Probe added under select_labels without labels gets a sample",
+      `Quick,
+      check_added_probe({|select_labels((x=^^probe(1+1), y=2))|}),
     ),
   ],
 );
