@@ -122,8 +122,8 @@ SHARD_DIR="$(mktemp -d "$LOG_ROOT/XXXXXX")" || exit 1
 # BISECT_FILE and writes bisect<random>.coverage to the current directory,
 # retrying if the file exists, and bisect-ppx-report adds up all it finds.
 
-# A run that is interrupted, or in which every shard crashes, must not leave an
-# earlier run's report to be read as its own.
+# A run that is interrupted must not leave an earlier run's report to be read as
+# its own.
 JUNIT_OUT="${HAZEL_JUNIT_PATH:-junit_tests.xml}"
 rm -f -- "$JUNIT_OUT" || exit 1
 
@@ -156,18 +156,18 @@ trap 'exit 143' TERM
 
 echo "Running the tests in $SHARDS processes (HAZEL_TEST_SHARDS=1 for one)"
 echo "Logs: $SHARD_DIR"
-reports=()
 for ((i = 0; i < SHARDS; i++)); do
-  reports[i]="$SHARD_DIR/$i.xml"
-  HAZEL_TEST_SHARD="$i/$SHARDS" HAZEL_JUNIT_PATH="${reports[i]}" \
+  HAZEL_TEST_SHARD="$i/$SHARDS" HAZEL_JUNIT_PATH="$SHARD_DIR/$i.xml" \
     "${TEST_CMD[@]}" "$@" >"$SHARD_DIR/$i.log" 2>&1 &
   pids[i]=$!
 done
 
 failed=()
+codes=()
 for ((i = 0; i < SHARDS; i++)); do
   wait "${pids[i]}"
   code=$?
+  codes[i]=$code
   if [ "$code" -eq 0 ]; then
     [ "$show_skips" -eq 0 ] || skip_lines "$SHARD_DIR/$i.log"
     echo "shard $i/$SHARDS: $(summary_line "$SHARD_DIR/$i.log")"
@@ -189,7 +189,7 @@ done
 echo
 status=0
 node "$(dirname "${BASH_SOURCE[0]}")/merge_junit.js" \
-  "$JUNIT_OUT" "${reports[@]}" || status=1
+  "$JUNIT_OUT" "$SHARD_DIR" "${codes[@]}" || status=1
 if [ "${#failed[@]}" -gt 0 ]; then
   echo "${#failed[@]} of $SHARDS shards failed: ${failed[*]}"
   status=1

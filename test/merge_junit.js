@@ -2,15 +2,17 @@
 // unsharded run's: a single <testsuite> with the summed counts, which is what
 // the report steps in .github/workflows/ expect.
 //
-//   node merge_junit.js OUT IN...
+//   node merge_junit.js OUT DIR EXIT_CODE...
 //
-// Prints the totals. A report that is missing or cut short (its shard crashed)
-// is named and left out, the others are still merged, and the exit code is 1.
-// It is 1 too if no test ran, and then, as when no report can be read, there is
-// no OUT: one left by an earlier run is removed.
+// Shard i ended with the i-th exit code and left DIR/i.log and DIR/i.xml. If
+// that report is missing or cut short (the shard crashed), OUT gets a failing
+// entry in its place, even if no other shard left one, and the exit code is 1.
+// Prints the totals. If no shard crashed but no test ran, the exit code is 1
+// too and there is no OUT: one left by an earlier run is removed.
 'use strict';
 
 const fs = require('fs');
+const path = require('path');
 
 // Regexes are enough: every report comes from the junit library's printer,
 // which escapes <, >, " and & everywhere, so no tag can occur inside a value.
@@ -63,27 +65,67 @@ function merge(reports) {
   return { counts, xml };
 }
 
-function main([out, ...inputs]) {
+function escape(text) {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// A report whose one entry stands for a shard that left none. The weekly run
+// (extended-tests.yml) files its issues by classname and name, so these must
+// not say which shard it was. The issue quotes the element's text, and the
+// checks' reports show its message, so both do.
+function missingReport(shard, code, log) {
+  const message =
+    `shard ${shard} left no complete report (exit code ${code}), ` +
+    'so the results of its tests are missing';
+  // run_node.sh prints the logs of the shards that fail.
+  const printed = code === '0'
+    ? '' : `\nThe output of the run has it too, under "===== shard ${shard} =====".`;
+  return {
+    attributes:
+      ' package="HazelTests" id="0" name="HazelTests"' +
+      ` timestamp="${new Date().toISOString().slice(0, 19)}"` +
+      ' hostname="localhost" tests="1" failures="1" errors="0" skipped="0" time="0"',
+    counts: { tests: 1, failures: 1, errors: 0, skipped: 0, time: 0 },
+    cases:
+      '<testcase name="every shard leaves a complete report"' +
+      ' classname="run_node.sh" time="0">' +
+      `<failure message="${escape(message)}" type="missing tests">` +
+      escape(`${message}.\nIts log: ${log}${printed}`) +
+      '</failure></testcase>',
+  };
+}
+
+function main([out, dir, ...codes]) {
   fs.rmSync(out, { force: true });
   const reports = [];
-  for (const input of inputs) {
+  const missing = [];
+  codes.forEach((code, i) => {
+    const input = path.join(dir, `${i}.xml`);
     try {
       reports.push(parse(fs.readFileSync(input, 'utf8')));
     } catch (error) {
       console.error(`merge_junit: leaving out ${input}: ${error.message}`);
+      missing.push(missingReport(
+        `${i}/${codes.length}`, code, path.join(dir, `${i}.log`)));
     }
-  }
-  const merged = reports.length > 0 ? merge(reports) : null;
-  if (!merged || merged.counts.tests === merged.counts.skipped) {
+  });
+  const total = (key) =>
+    reports.reduce((sum, report) => sum + report.counts[key], 0);
+  if (missing.length === 0 && total('tests') === total('skipped')) {
     console.error(`merge_junit: no tests ran, so ${out} is not written`);
     return 1;
   }
-  const { counts, xml } = merged;
-  fs.writeFileSync(out, xml);
+  fs.writeFileSync(out, merge([...reports, ...missing]).xml);
+  // The entries for missing reports are not tests, so these leave them out.
   console.log(
-    `${counts.tests} tests: ${counts.failures + counts.errors} failed, ` +
-      `${counts.skipped} skipped`);
-  return reports.length === inputs.length ? 0 : 1;
+    `${total('tests')} tests: ${total('failures') + total('errors')} failed, ` +
+      `${total('skipped')} skipped`);
+  if (missing.length === 0) return 0;
+  console.log(
+    `${missing.length} of ${codes.length} shards left no complete report: ` +
+      'their tests are missing from these totals');
+  return 1;
 }
 
 if (require.main === module) process.exitCode = main(process.argv.slice(2));

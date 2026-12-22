@@ -125,9 +125,71 @@ test('a crashed shard fails the run and the others are still reported', () => {
   const { cwd, status, stderr, xml } = run({ CRASH: '1', HAZEL_TEST_SHARDS: '4' });
   assert.equal(status, 1);
   assert.match(stderr, /leaving out .*1\.xml/);
-  assert.equal(testcases(xml).length, 17);
-  assert.equal(parse(xml).counts.tests, 17);
+  assert.equal(testcases(xml).filter((c) => c.includes('classname="S"')).length, 17);
   assert.deepEqual(shardFiles(cwd), ['0.log', '0.xml', '1.log', '2.log', '2.xml', '3.log', '3.xml']);
+});
+
+// The entries for shards without a complete report. extended-tests.yml files an
+// issue per classname and name, so these are the same whichever shard it was.
+const missingEntries = (xml) => testcases(xml).filter((c) => c.startsWith(
+  '<testcase name="every shard leaves a complete report" classname="run_node.sh"'));
+
+test('the report has a failing entry for a shard that crashed', () => {
+  for (const CRASH of ['1', '3']) {
+    const { stdout, xml } = run({ CRASH, HAZEL_TEST_SHARDS: '4' });
+    const tests = CRASH === '1' ? 17 : 18;
+    const { counts } = parse(xml);
+    assert.equal(counts.tests, tests + 1);
+    assert.equal(counts.failures, 1);
+    const entries = missingEntries(xml);
+    assert.equal(entries.length, 1);
+    const [, message, body] =
+      entries[0].match(/<failure message="([^"]*)"[^>]*>([^<]*)<\/failure>/);
+    for (const text of [message, body]) {
+      assert.match(text, new RegExp(`shard ${CRASH}/4 .*exit code 7`));
+    }
+    assert.match(body, new RegExp(`haz3ltest-shards/\\w+/${CRASH}\\.log`));
+    // The heading it gives for the log is the one run_node.sh prints.
+    const [heading] = body.match(/===== .* =====/);
+    assert.ok(stdout.includes(`\n${heading}\n`));
+    assert.match(stdout, new RegExp(`^${tests} tests: 0 failed, 0 skipped$`, 'm'));
+    assert.match(stdout, /^1 of 4 shards left no complete report/m);
+  }
+});
+
+test('if every shard crashes, the report has their entries', () => {
+  const { status, stdout, xml } =
+    run({ CRASH: 'all', HAZEL_TEST_SHARDS: '4' }, [], { stale: 'stale' });
+  assert.equal(status, 1);
+  assert.equal(parse(xml).counts.tests, 4);
+  assert.equal(missingEntries(xml).length, 4);
+  assert.match(stdout, /^0 tests: 0 failed, 0 skipped$/m);
+  assert.match(stdout, /^4 of 4 shards left no complete report/m);
+});
+
+test('a crashed shard has its entry even if the others ran no test', () => {
+  const { status, xml } =
+    run({ CRASH: '1', SKIP_ALL: '1', HAZEL_TEST_SHARDS: '4' });
+  assert.equal(status, 1);
+  assert.equal(missingEntries(xml).length, 1);
+});
+
+test('a report that is cut short gets an entry', () => {
+  // The & must be escaped where the entry names the log.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-&'));
+  const { xml } = run({ HAZEL_TEST_SHARDS: '1' });
+  fs.writeFileSync(path.join(dir, '0.xml'), xml);
+  fs.writeFileSync(path.join(dir, '1.xml'), xml.slice(0, -30));
+  const out = path.join(dir, 'junit.xml');
+  const { status } = spawnSync(process.execPath,
+    [path.join(__dirname, 'merge_junit.js'), out, dir, '0', '0']);
+  assert.equal(status, 1);
+  const merged = fs.readFileSync(out, 'utf8');
+  assert.equal(parse(merged).counts.tests, CASES + 1);
+  const [entry] = missingEntries(merged);
+  assert.match(entry, /run-node-test-&amp;/);
+  // A shard that exits with 0 has its log kept, but not printed.
+  assert.doesNotMatch(entry, /=====/);
 });
 
 // Runs run_node.sh in the background of a script that waits until shards 1 and 2
@@ -340,20 +402,14 @@ test('a run in which no test ran fails and writes no report', () => {
   assert.equal(xml, null);
 });
 
-test('no earlier report survives when no shard reports', () => {
-  const { status, stderr, xml } =
-    run({ CRASH: 'all', HAZEL_TEST_SHARDS: '4' }, [], { stale: 'stale' });
-  assert.equal(status, 1);
-  assert.match(stderr, /no tests ran/);
-  assert.equal(xml, null);
-});
-
-test('the merger removes an earlier report when it can read none', () => {
+test('the merger removes an earlier report when no test ran', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-'));
   const out = path.join(dir, 'junit.xml');
   fs.writeFileSync(out, 'stale');
+  fs.writeFileSync(path.join(dir, '0.xml'),
+    run({ SKIP_ALL: '1', HAZEL_TEST_SHARDS: '1' }).xml);
   const { status } = spawnSync(process.execPath,
-    [path.join(__dirname, 'merge_junit.js'), out, path.join(dir, 'missing.xml')]);
+    [path.join(__dirname, 'merge_junit.js'), out, dir, '0']);
   assert.equal(status, 1);
   assert.ok(!fs.existsSync(out));
 });

@@ -62,6 +62,11 @@ the `./run_tests` command printed after it, which includes any `QCHECK_SEED`,
 `--show-skips`, the `[SKIP]` lines of passing shards are printed too, with each
 shard's own numbering.
 
+A shard that crashes before its JUnit report is complete fails the run. The
+merged report then has a failing entry for it, `every shard leaves a complete
+report`, with its exit code and where its log is. The printed totals count only
+the tests that were reported, and are followed by the number of such shards.
+
 - `HAZEL_TEST_SHARDS=<n>` sets the number of processes. The default is
   `DUNE_JOBS` if that is set, otherwise the number of cores, up to 16. Either is
   lowered to one process per 3 GiB of memory available when the run starts, as
