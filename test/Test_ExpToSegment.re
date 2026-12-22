@@ -1622,6 +1622,12 @@ let roundtrip_incomplete_tests = (
     roundtrip_incomplete_test({|If missing else|}, {|if true then 1 |}),
     roundtrip_incomplete_test({|Fun missing arrow|}, {|fun x |}),
     roundtrip_incomplete_test({|Unclosed parens|}, {|(1, 2|}),
+    /* A sum absorbs the postfix parens, so its payload must keep their
+       mask to avoid printing a closing delimiter the user never typed. */
+    roundtrip_incomplete_test(
+      {|Sum constructor missing its closing paren|},
+      {|type T = + A(Int|},
+    ),
     roundtrip_incomplete_test({|Case missing end|}, {|case x | A => 1 |}),
     roundtrip_incomplete_test(
       {|Nested incomplete lets|},
