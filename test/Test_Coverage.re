@@ -620,6 +620,46 @@ let label_typed_tests =
     ),
   ];
 
+/* A constructor can appear in a column whose type lists none: any at type `?`,
+   or one ascribed `?` at the others. The witness shows that column as one
+   wildcard. */
+let ctr_at_type_without_ctrs_tests =
+  IdTagged.FreshGrammar.Pat.(
+    [
+      (
+        "Label type, literal",
+        "case ((1 : `a`), true) | ((1 : ?), true) => () end",
+      ),
+      (
+        "Label type, tuple",
+        "case ((1 : `a`), true) | (((1, 2) : ?), true) => () end",
+      ),
+      (
+        "Bare `_` type, literal",
+        "case ((1 : _), true) | ((1 : ?), true) => () end",
+      ),
+      (
+        "Function type, literal",
+        "case ((fun x -> x), true) | ((1 : ?), true) => () end",
+      ),
+      (
+        "Function type, tuple",
+        "case ((fun x -> x), true) | (((1, 2) : ?), true) => () end",
+      ),
+      (
+        "Unknown type, tuple",
+        "case ((1 : ?), true) | ((1, 2), true) => () end",
+      ),
+    ]
+    |> List.map(~f=((name, src)) =>
+         inexhaustive_witnesses(
+           "Constructor at a type without any: " ++ name,
+           src,
+           [tuple([wild(), bool(false)])],
+         )
+       )
+  );
+
 let floats_signed_zeros =
   has_redundant_arm(
     "Floats: -0.0 is a different arm from 0.0",
@@ -1595,5 +1635,6 @@ let tests = (
     regression_2074_tuplabel_emptyhole_label,
   ]
   @ float_ctr_decoding_tests
-  @ label_typed_tests,
+  @ label_typed_tests
+  @ ctr_at_type_without_ctrs_tests,
 );
