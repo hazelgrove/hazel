@@ -2104,6 +2104,48 @@ let test_pattern_annotation_edit = () => {
   );
 };
 
+/* `x` bound by each of these patterns to the same definition is a different
+ * value, so what reads it is not reused when one becomes another. */
+let test_provenance_tells_patterns_apart = () => {
+  let provenance = (pat: string): IncrEval.reuse_map =>
+    switch (parse_exp("let " ++ pat ++ " = ? in ?").term) {
+    | Let(p, _, _) =>
+      IncrEval.pat_provenance(~source_id=Id.invalid, ~flag=Clean, p)
+    /* A let was written, so any other form means that the pattern does not
+       parse. */
+    | _ => failwith("not a pattern: " ++ pat)
+    };
+  let patterns = [
+    "x",
+    "(x, _)",
+    "(_, x)",
+    "(x, _, _)",
+    "[x]",
+    "[x, _]",
+    "[_, x]",
+    "x::_",
+    "_::x",
+    "A(x)",
+    "B(x)",
+    "(a=x, _)",
+    "(b=x, _)",
+    "x : Int",
+    "x : String",
+    "(x, _) : (Int, Int)",
+    "(x : Int, _)",
+  ];
+  List.iteri(patterns, ~f=(i, p) =>
+    List.iteri(patterns, ~f=(j, q) =>
+      check(
+        bool,
+        p ++ " and " ++ q,
+        i == j,
+        IncrEval.equal_reuse_map(provenance(p), provenance(q)),
+      )
+    )
+  );
+};
+
 /* In a recursive definition of several names, each read of a name inside it
  * matches the definition against the pattern again, so `h`'s closure holds
  * the annotation of `g`, though the definition says nothing of it. */
@@ -2387,6 +2429,11 @@ let tests = (
       "Editing a pattern's annotation re-evaluates what reads its variables",
       `Quick,
       test_pattern_annotation_edit,
+    ),
+    test_case(
+      "A variable's provenance tells apart the patterns that bind it",
+      `Quick,
+      test_provenance_tells_patterns_apart,
     ),
     test_case(
       "Editing a recursive pattern's annotation re-evaluates the definition",
