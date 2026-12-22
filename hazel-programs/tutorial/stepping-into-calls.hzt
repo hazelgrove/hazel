@@ -11,7 +11,7 @@ version=1 id=b0000015-0015-0015-0015-000000000015
 # Tasks
 This slide starts with auto-probe off, so you can watch step into do its work.
 
-1. Probe the `total_water(shade)` call at the bottom (caret on `total_water`, **Cmd/Ctrl+E**). Its sample reads `610`.
+1. Probe the `total_water(shade)` call at the bottom (caret on `total_water`, **Cmd/Ctrl+P**). Its sample reads `610`.
 2. Right-click the sample and choose **Step into** (or click it and press **Enter**).
 3. Your caret jumps inside `total_water`, a multi-probe appears on the definition, and the samples are pinned to that call.
 4. `total_water` scans through the list of plants, adding each one's water amount to a running total. As review from before, try to check the intermediate totals. Break the fold open across lines so that the fold callback arguments and body each get their own probe, then read them off in *Many* mode.

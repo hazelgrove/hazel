@@ -11,7 +11,7 @@ show_report version=1 id=b2000001-0001-0001-0001-000000000001
 
 The code below defines a `products` table with `name`, `price`, and `qty` columns. Add a computed `total` column:
 
-1. **Add a probe** on `products` in the `with_totals` binding (right-click → **"Add probe"**, or **Cmd+E** / **Ctrl+E**).
+1. **Add a probe** on `products` in the `with_totals` binding (right-click → **"Add probe"**, or **Cmd+P** / **Ctrl+P**).
 2. **Click the probe sample** — the value shown to the right — to open its menu, then choose **View as table**.
 3. **Convert `qty` to Float**: Click the **⋮** button next to `qty`, select **Transform →**, then **Float**. This rewrites the source code so `qty` values are floats.
 4. **Add a new column**: Click the **+** button on the right side of the table header. The new column arrives as two holes — one for its label, one for its value.
@@ -22,7 +22,7 @@ Add a probe, click its sample and choose "View as table". Convert qty to Float w
 
 @reference
 ### Adding a Probe
-Right-click an expression and choose **"Add probe"**, or press **Cmd+E** / **Ctrl+E**.
+Right-click an expression and choose **"Add probe"**, or press **Cmd+P** / **Ctrl+P**.
 
 ### Rich Probe Table Interface
 When a probe's value is a table, click its **probe sample** to open the sample
