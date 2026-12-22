@@ -236,7 +236,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
     }
   | S_If_GT => {
       concl: syn(gamma, If(e, e1, e2), t),
-      prems: [ana(gamma, e, Bool), has(gamma, e1, t1), has(gamma, e2, t2)],
+      prems: [ana(gamma, e, Bool), syn(gamma, e1, t1), syn(gamma, e2, t2)],
       tests: T.[EqTyp(t, Glb(t1, t2))],
     }
   | A_If => {

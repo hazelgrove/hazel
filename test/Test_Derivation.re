@@ -850,7 +850,6 @@ let test_s_let_pair_gt = () => {
    if by the glb of its branch types. */
 let test_s_if_gt_rec_branches = () => {
   let gamma = d_ctx([]);
-  let has = (e, t) => d_entail(gamma, Drv.Exp.fresh(HasType(e, t)));
   let ana = (e, t) => d_entail(gamma, Drv.Exp.fresh(Ana(e, t)));
   let syn = (e, t) => d_entail(gamma, Drv.Exp.fresh(Syn(e, t)));
   let (e, e1, e2) = (d_var("b"), d_var("u"), d_var("v"));
@@ -863,8 +862,8 @@ let test_s_if_gt_rec_branches = () => {
     ),
     [
       ana(e, t_fresh(Bool)),
-      has(e1, t_rec("a", t_sum(t_var("a"), t_hole))),
-      has(e2, t_rec("a", t_sum(t_var("a"), t_num))),
+      syn(e1, t_rec("a", t_sum(t_var("a"), t_hole))),
+      syn(e2, t_rec("a", t_sum(t_var("a"), t_num))),
     ],
   );
 };

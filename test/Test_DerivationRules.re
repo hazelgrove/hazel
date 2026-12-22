@@ -126,6 +126,17 @@ let test_a_case_gt = () => {
   correct(A_Case_GT, concl, prems("Num"));
 };
 
+let test_s_if_gt = () => {
+  let prems = arrow => [
+    "|- b <= Bool",
+    "|- p " ++ arrow ++ " Num",
+    "|- q " ++ arrow ++ " ?",
+  ];
+  let concl = "|- (if b then p else q) => Num";
+  correct(S_If_GT, concl, prems("=>"));
+  wrong(S_If_GT, concl, prems(":"));
+};
+
 let tests = (
   "DerivationRules",
   [
@@ -138,5 +149,6 @@ let tests = (
     test_case("LetAnn rules check the context", `Quick, test_let_ann),
     test_case("T_FixAnn checks the context", `Quick, test_fix_ann),
     test_case("A_Case_GT checks the branches", `Quick, test_a_case_gt),
+    test_case("S_If_GT synthesizes the branches", `Quick, test_s_if_gt),
   ],
 );
