@@ -82,10 +82,9 @@ Sunday — long enough to turn a property that fails on one seed in a few hundre
 into one you can actually see.
 
 Be aware of what the factor does *not* touch when you size it. Only the QCheck
-properties scale; the other `Slow`-tagged tests and the three "stats only"
-harnesses in `Test_Statics_Properties` are a fixed floor. Runtime is linear in
-the factor on top of that constant, and so falls well short of N times the
-normal suite at factor N. To size a factor against a time budget, time the
+properties scale; the other `Slow`-tagged tests are a fixed floor. Runtime is
+linear in the factor on top of that constant, and so falls well short of N times
+the normal suite at factor N. To size a factor against a time budget, time the
 suite at two factors and divide the difference by the gap between them.
 
 It fixes the seed rather than letting QCheck pick one, and prints the whole
