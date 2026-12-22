@@ -1356,7 +1356,7 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
           hidden_errors_message(List.length(folded)),
         ),
       ])
-    | _ => bar_view([inspector_view(~globals, ci)])
+    | (Some(_) | None, _) => bar_view([inspector_view(~globals, ci)])
     }
   };
 };
