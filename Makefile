@@ -175,8 +175,8 @@ ci-check:
 # puts qcheck-core in long mode, where it multiplies every ~count, max_gen and
 # max_fail by QCHECK_LONG_FACTOR -- which the caller sets, so with it unset this
 # is just `ci` without the performance tests. No bisect_ppx: coverage is the
-# per-push `ci-quick` run's job, and instrumenting only makes a multi-hour run
-# slower.
+# per-push `ci-test-quick` run's job, and instrumenting only makes a multi-hour
+# run slower.
 #
 # --force because the runtest alias is otherwise cached, and dune does not track
 # QCHECK_* as a dependency of the rule (test/dune's (env_var)s name only the
