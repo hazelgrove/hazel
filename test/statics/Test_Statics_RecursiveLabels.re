@@ -138,6 +138,16 @@ let tests = (
       "a variable bound twice, once lifted",
       "let f : (Int, (x = Int)) -> Int = fun (x, x) -> x in f",
     ),
+    /* 2254/F216. A recursive type that unfolds to another. */
+    evaluates_to(
+      "a projection through a recursive type function",
+      "[]",
+      "type R(a) = (hd = a, tl = [R(a)]) in type D = R([D]) in let r : D = (hd = [], tl = []) in r.hd",
+    ),
+    one_error(
+      "a wrong argument, through a recursive type function",
+      "type S(a) = a -> S(a) in type D = S([D]) in fun (g : D) -> g(true)",
+    ),
     /* No number of labels lifts a value into these. */
     one_error("nothing but labels", "type R = (x = R) in let r : R = 1 in r"),
     one_error(
