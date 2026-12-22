@@ -6275,25 +6275,6 @@ let delim_prefix_class_tests = [
   ),
 ];
 
-/* The merged `ifthen` or `thenelse` must not take the id of the if-tile,
- * whose third delimiter is still there: reassembly would crash. */
-let long_tile_merge = (name, ~start, ~expected) =>
-  test_case(
-    name,
-    `Quick,
-    () => {
-      let z = mk(start) |> perform(Zipper.init());
-      let z =
-        perform(z, sel_l(3) @ [Action.Destruct(Local(Left, ByChar))]);
-      check(
-        testable(Fmt.string, String.equal),
-        "textual result",
-        expected,
-        printer(z),
-      );
-    },
-  );
-
 /* Probe the term ending at the caret, edit it, and check what the probe is
  * on afterwards: ProbeText brackets that code as ⟦code⟧. */
 let probe_survives = (name, ~start, ~edit, ~expected) =>
@@ -6351,15 +6332,17 @@ let shard_merge_tests = [
     ~edit=mv_l(1) @ [backspace],
     ~expected="fun ⟦Some()⟧ -> 1",
   ),
-  long_tile_merge(
-    "Deleting all between `if` and `then` merges without crashing",
-    ~start="if x ¦then y else z",
-    ~expected="if¦then~ y else z",
+  /* The merged `ifthen` or `thenelse` must not take the id of the if-tile,
+   * whose third delimiter is still there: reassembly would crash. */
+  test(
+    ~name="Deleting all between `if` and `then` merges without crashing",
+    ~acts=mk("if x ¦then y else z") @ sel_l(3) @ [backspace],
+    ~goal="if¦then~ y else z",
   ),
-  long_tile_merge(
-    "Deleting all between `then` and `else` merges without crashing",
-    ~start="if x then y ¦else z",
-    ~expected="if x~ then¦else~ z",
+  test(
+    ~name="Deleting all between `then` and `else` merges without crashing",
+    ~acts=mk("if x then y ¦else z") @ sel_l(3) @ [backspace],
+    ~goal="if x~ then¦else~ z",
   ),
 ];
 
