@@ -379,7 +379,7 @@ funAscAtom:
     | UNIT; COLON; t = ascTyp; { AscPat(TuplePat([]), t) } %prec PAT_ASC
     | UNIT; COLON; t = ascTyp; CONCAVE_HOLE; q = patOnlyAtom; { BinHolePat(AscPat(TuplePat([]), t), q) }
 
-(* KNOWN CONFLICT FAMILIES: 58 shift/reduce states and 2 reduce/reduce
+(* KNOWN CONFLICT FAMILIES: 55 shift/reduce states and 2 reduce/reduce
    states, all resolved by menhir's defaults and pinned by the
    MenhirParser/MenhirFuzz/MenhirCorpus differential suites.
    1. Fun parameters (2 states). After `FUN nonAscriptingPat`, CONS
@@ -388,7 +388,7 @@ funAscAtom:
       grammar), so all three stay parameter-level. After `FUN UNIT`,
       COLON shifts into the ascribed-unit parameter (s/r). MakeTerm
       parity.
-   2. 52 s/r states on UNIT after a complete exp or pat: `()` could be
+   2. 49 s/r states on UNIT after a complete exp or pat: `()` could be
       a nullary application of what came before. Shift continues the
       inner exp, which is MakeTerm parity. The `exp ⧖ exp` and
       `pat ⧖ pat` productions add one each.
