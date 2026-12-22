@@ -19,7 +19,7 @@ Every `.hz` file here must parse (the corpus tests check that). Tutorial
 lesson sources, which mix prose with `@`-marker sections, use `.hzt`.
 
 ```hazel
-# Example: recursive function (requires arrow type annotation)
+# Example: recursive function (a type annotation is optional) #
 let length : [Int] -> Int =
 fun xs ->
   case xs
@@ -29,7 +29,7 @@ fun xs ->
 in length([1, 2, 3])
 ```
 
-**Note**: Hazel has no `let rec` keyword. Recursion works automatically with arrow type annotations.
+**Note**: Hazel has no `let rec` keyword. A function bound with `let` can call itself, with or without a type annotation.
 
 ## Running Programs
 

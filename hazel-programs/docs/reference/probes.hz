@@ -15,8 +15,9 @@
 # the values it takes on during evaluation. Sampled #
 # values are sorted by left-to-right by most-recent. #
 
-# When a sample is selected, you can hover over it to see #
-# relevant environment variables, and all /other/ samples #
+# Right-click a cell (or Alt/Option-click it) to open its #
+# menu, which shows the values of the variables in it. #
+# When a sample is selected, all /other/ samples #
 # are decorated according to their relative position in #
 # the call stack relative to the selected sample. #
 
@@ -42,10 +43,10 @@ let mult = (1 + 2 * 3) in
 
 # Click the below cell (with value 140) to select it. #
 let score = ^^probe(chips * mult) in
-# Notice when you hover over a selected cell, it #
-# shows the values of any contained variables. #
+# Right-click a cell (or Alt/Option-click it) to open its #
+# menu, which shows the values of the variables in it. #
 
-# Probes only have cells if the are evaluated. #
+# Probes only have cells if they are evaluated. #
 # Below, only the first case branch is evaluated. #
 # Hover over the empty set symbol to see a tooltip. #
 let check = case ^^check(false)
@@ -58,6 +59,10 @@ let pow = ^^probe(50 ** 2) in
 # And also on patterns (e.g. variables) #
 let ^^probe(pow) = ^^slider(54) ** 2 in
 
+# The colors described below are those of the "Calls" scheme: #
+# open the Probes panel, at the right edge, and set Sample Color #
+# Scheme to Calls. #
+
 # FUNCTIONS #
 
 # Because functions can run multiple times, they can #
@@ -68,7 +73,7 @@ let celsius = fun ^^probe(farenheit) ->
   # Click to select the cell above reading 72.5 #
   let diff = ^^probe(farenheit -. 32.) in
   # This highlights cells below corresponding to the same #
-  # function call: the cells reading 40.5 and 22.5) #
+  # function call: the cells reading 40.5 and 22.5 #
   ^^probe(5./.9. *. diff) in
 
 # It also accents the text of the sample of the #
@@ -78,18 +83,18 @@ let celsius = fun ^^probe(farenheit) ->
 ^^probe(celsius(103.1));
 # Note the 72.5, 40.5, and 22.5 are no longer green-highlit #
 # as they are not part of the same call as /the expression/ #
-# `celsius(t1)`. However, they now have blue text, indicating #
+# `celsius(72.5)`. However, they now have blue text, indicating #
 # they are below that function call in the call stack #
 
 # BRANCHING IN FUNCTIONS #
 
-# Select `6` then `5` then '4' below: #
+# Select `6` then `5` then `4` below: #
 # (If there is a no-enter sign instead of a sample, #
 # this means that the sample cursor is aligned to #
 # another function. Just click on the sign to realign it) #
 let cases= fun ^^probe(x) ->
   case x 
-  # Note how each activate exactly one branch below: #
+  # Note how each activates exactly one branch below: #
   | 4 => ^^probe(true)
   # Select the `5` above and then the `false` below: #
   | 5 => ^^probe(false)
@@ -122,7 +127,7 @@ let third = fun t -> ^^probe(fourth(t - 3)) / 3 in
 # This represents that it is below the `32` call in the stack. #
 # Now select `10` below, which is a call to `third`: #
 let second = fun s -> ^^probe(third(2 * s)) + 2 in
-# Note that `9` and `32` both have blue text as the are below in the stack. #
+# Note that `9` and `32` both have blue text as they are below in the stack. #
 # Now select 12 below, representing a call to `second` #
 let first = fun f -> ^^probe(second(f + 1)) * 2 in
 # Note how the colors have changed. Finally, select `24` below, #
@@ -196,8 +201,9 @@ test ^^probe(new_frunk(4)) == 314 end;
 test ^^probe(new_frunk(6)) == 330 end;
 
 # STATICS PROBES: These show inferred type information. #
-# Double clicking toggles between analytic type, synthetic type, #
-# and dynamic type. For dynamic type the dynamic component is shown in green. #
+# Double-clicking switches between expected type, self type and #
+# dynamic type. For dynamic type the dynamic component is shown in green. #
+# Where nothing is expected, only the last two appear. #
 
 let a: Bool = ^^statics(1) in
 let b: Bool = ^^statics(true) in 
@@ -209,9 +215,9 @@ b;
 
 # RICH PROBES: Domain-specific interfaces for probe samples             #
 # A probe sample's context menu offers "View as ..." entries that open  #
-# domain-specific interactive views of the sample's value. Today the    #
-# only one available is "View as table", which accepts any list of      #
-# labeled tuples. The sample below has it opened already — click the    #
+# domain-specific interactive views of the sample's value. Today there  #
+# are two: table, for lists of labeled tuples, and card, for playing    #
+# cards. Try "View as table" on the sample below. Then, right-click the #
 # probe sample to open its context menu and choose "Hide table" to      #
 # close the modal. Inside the table you can drop columns, rename,       #
 # sort, filter, group by, etc.                                          #
@@ -223,7 +229,7 @@ let inventory = ^^table([
   (item="Donut",  qty=12, price=1.10),
   (item="Eggs",   qty= 6, price=3.40)
 ]) in
-^^probe_table(inventory)
+^^probe(inventory)
 
 
 
