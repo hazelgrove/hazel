@@ -848,19 +848,24 @@ let invalid_input_tests = (
         ),
       )
     ),
-    /* TODO(#2856): keep the rule's `=>` in the reprint. */
     test_case(
-      "A case rule in an unclosed paren reprints without its =>", `Quick, () =>
-      check(
-        bool,
-        "the rule keeps its =>",
-        false,
-        Option.value_map(
-          reprint("case x ( | a => 1 end"),
-          ~default=false,
-          ~f=String.is_substring(~substring="=>"),
-        ),
-      )
+      "A case rule after an unclosed paren keeps its =>",
+      `Quick,
+      () => {
+        let once = reprint("case x ( | a => 1 end");
+        check(
+          option(string),
+          "reprint",
+          Some("case x(? | a => 1 end"),
+          once,
+        );
+        check(
+          option(string),
+          "a reprint holds still",
+          once,
+          Option.bind(~f=reprint, once),
+        );
+      },
     ),
     test_case(
       "Parens don't grow around an unclosed paren in a type",
