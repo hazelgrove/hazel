@@ -202,6 +202,17 @@ let find_p = (~msg="", p: Piece.t, map): measurement =>
   | _ => failwith("find_p: " ++ msg ++ "id: " ++ Id.to_string(p |> Piece.id))
   };
 
+/* By the piece's own kind, as a projector and the syntax inside it can share
+   an id */
+let is_laid_out = (p: Piece.t, map: t): bool =>
+  Piece.get(
+    w => Id.Map.mem(map.secondary, w.id),
+    g => Id.Map.mem(map.grout, g.id),
+    t => Id.Map.mem(map.tiles, t.id),
+    p => Id.Map.mem(map.projectors, p.id),
+    p,
+  );
+
 let find_opt_by_id = (id: Id.t, map: t): option(measurement) => {
   switch (Id.Map.find(map.secondary, id)) {
   | Some(m) => Some(m)
