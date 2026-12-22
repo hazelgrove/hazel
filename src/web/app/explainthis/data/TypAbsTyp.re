@@ -6,7 +6,7 @@ let option_ex = {
   sub_id: TypAbsTyp1,
   term:
     mk_example(
-      "type Opt = abs a -> + Nothing + Just(a) in \n let x : Opt(Int) = Just(1) in x",
+      "type Opt =\n abs a ->\n + Nothing + Just(a) in \n let x : Opt(Int) = Just(1) in x",
     ),
   message: "Opt is a type function: Opt(Int) is the type + Nothing + Just(Int). The alias could equally be written type Opt(a) = + Nothing + Just(a).",
 };
@@ -15,7 +15,7 @@ let curried_ex = {
   sub_id: TypAbsTyp2,
   term:
     mk_example(
-      "type Res = abs e -> abs o -> + Err(e) + Ok(o) in \n type StrRes = Res(String) in \n let r : StrRes(Int) = Ok(1) in r",
+      "type Res =\n abs e -> abs o ->\n + Err(e) + Ok(o) in \n type StrRes = Res(String) in \n let r : StrRes(Int) = Ok(1) in r",
     ),
   message: "Nested type functions take their arguments one at a time, so Res(String) is itself a type function, which StrRes(Int) applies to Int.",
 };

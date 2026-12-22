@@ -1121,6 +1121,18 @@ let parameterized_types_vdom_case =
           List.iter(
             d.form.examples,
             ~f=(ex: Web.ExplainThisForm.example) => {
+              /* About what the panel shows without scrolling: it is 400px
+                 wide, some 60px of them padding, and a character of the
+                 code font 10.4px. */
+              let fits = line => String.length(line) <= 34;
+              Alcotest.(check(list(string)))(
+                "example has no line wider than the panel: " ++ ex.message,
+                [],
+                Printer.of_segment(~holes="?", Lazy.force(ex.term))
+                |> String.split_lines
+                |> List.map(~f=String.rstrip)
+                |> List.filter(~f=line => !fits(line)),
+              );
               let exp = MakeTerm.go(Lazy.force(ex.term)).term;
               let info_map = statics(exp);
               let error_count =
@@ -1163,6 +1175,23 @@ let parameterized_types_vdom_case =
         fun
         | InfoExp({ user_term: { term: TyAlias(_), _ }, _ }) => true
         /* Only the type alias expression is sought. */
+        | _ => false,
+      );
+      List.iter(
+        ["let x : T(Int) = 1 in x", "let x : T(Int, Int) = 1 in x"], ~f=src =>
+        check_examples(
+          src,
+          fun
+          | InfoTyp({ user_term: { term: TypParamAp(_), _ }, _ }) => true
+          /* Only the type application is sought. */
+          | _ => false,
+        )
+      );
+      check_examples(
+        "type T(a, b) = (a, b) in type U = T(Int, _) in 1",
+        fun
+        | InfoTyp({ user_term: { term: TypParamAp(_), _ }, _ }) => true
+        /* Only the application with a deferred argument is sought. */
         | _ => false,
       );
     },
