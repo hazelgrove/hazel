@@ -55,7 +55,7 @@ let filter_hide = (~p_id: Id.t, ~body_id: Id.t): Simple.t => {
     ),
   explanation:
     sprintf(
-      "Step hiding filter for stepper. The elimination of all language constructs (like binary operator + or let .. = .. in) within [*body*](%s) that match the [*pattern*](%s) will get skipped.",
+      "Step hiding filter for stepper. The elimination of all language constructs (like binary operator `+` or `let .. = .. in`) within [*body*](%s) that match the [*pattern*](%s) will get skipped.",
       body_id |> Id.to_string,
       p_id |> Id.to_string,
     ),

@@ -482,7 +482,7 @@ let function_labeled_exp =
     Some((Piece.id(lp'), [pat("x"), labeled_pat(), pat("y")])),
   explanation:
     sprintf(
-      "A function with one [*labeled argument*]. Only labeled arguments that match the [*label*](%s) 'x' are accepted, and are bound to the [*parameter*](%s) 'y' in the function [*body*](%s).",
+      "A function with one *labeled argument*. Only labeled arguments that match the [*label*](%s) `x` are accepted, and are bound to the [*parameter*](%s) `y` in the function [*body*](%s).",
       Id.to_string(label_id),
       Id.to_string(pat_id),
       Id.to_string(body_id),

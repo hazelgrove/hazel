@@ -20,7 +20,7 @@ let single: Simple.t = {
     ],
     [],
   ),
-  explanation: "A module definition names a module expression for use in the body, equivalent to a let definition. The module's fields are accessed with dot notation.",
+  explanation: "A module definition names a module expression for use in the body, equivalent to a `let` definition. The module's fields are accessed with dot notation.",
   examples: [
     {
       sub_id: ModuleKeyword1,

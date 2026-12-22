@@ -16,7 +16,7 @@ let single: Simple.t = {
     ],
     [],
   ),
-  explanation: "A module declaration inside a module body defines a nested module accessible as a field, equivalent to a let declaration.",
+  explanation: "A module declaration inside a module body defines a nested module accessible as a field, equivalent to a `let` declaration.",
   examples: [
     {
       sub_id: ModuleKeywordDecl1,

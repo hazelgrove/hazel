@@ -16,7 +16,7 @@ let single: Simple.t = {
     ],
     [],
   ),
-  explanation: "A let declaration in a module binds a value accessible as a field of the module.",
+  explanation: "A `let` declaration in a module binds a value accessible as a field of the module.",
   examples: [
     {
       sub_id: ModLet1,

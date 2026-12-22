@@ -16,7 +16,7 @@ let single: Simple.t = {
     ],
     [],
   ),
-  explanation: "A let declaration in a signature specifies the expected type of a module field.",
+  explanation: "A `let` declaration in a signature specifies the expected type of a module field.",
   examples: [
     {
       sub_id: SigLet1,

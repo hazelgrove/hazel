@@ -36,7 +36,7 @@ let if_exp = (~cond_id: Id.t, ~then_id: Id.t, ~else_id: Id.t): form => {
   expandable_id: None,
   explanation:
     sprintf(
-      "If the [*condition*](%s) evaluates to `true`, evaluate the [*then branch*](%s). Otherwise, evaluate the [*else branch*](%s).",
+      "If the [*condition*](%s) evaluates to `true`, evaluate the [*`then` branch*](%s). Otherwise, evaluate the [*`else` branch*](%s).",
       Id.to_string(cond_id),
       Id.to_string(then_id),
       Id.to_string(else_id),

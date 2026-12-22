@@ -165,7 +165,8 @@ type example = {
   term: [@sexp.opaque] [@yojson.opaque] [@opaque] Lazy.t(Segment.t),
   /* Markdown. All Hazel code in it (values, expressions, variables, labels,
      types, constructors, operators, keywords named as such) is in backticks,
-     so a reader can tell it from the English around it.
+     so a reader can tell it from the English around it. This holds for a
+     form's `explanation` too.
 
      Test_ExplainThis holds the program to what the caption says, by the words
      it says it in (see `program_faults` there). */

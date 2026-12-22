@@ -26,7 +26,7 @@ let sint_typ: form = {
 };
 
 let nat_typ: form = {
-  let explanation = "The `Nat` type classifies natural numbers (integers >= 0).";
+  let explanation = "The `Nat` type classifies natural numbers (integers `>= 0`).";
   {
     id: NatTyp,
     syntactic_form: [typ("Nat")],

@@ -5,7 +5,7 @@ let single: Simple.t = {
   group_id: ModuleExp,
   form_id: ModuleExp,
   abstract: ([exp("{ ... }")], []),
-  explanation: "A module groups let and type declarations into a single value. Fields are accessed with dot notation.",
+  explanation: "A module groups `let` and `type` declarations into a single value. Fields are accessed with dot notation.",
   examples: [
     {
       sub_id: Module1,
