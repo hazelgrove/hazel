@@ -317,7 +317,8 @@ let gen_tup_label_lhs =
 type tpat =
   | InvalidTPat([@gen gen_invalid_token] string)
   | EmptyHoleTPat
-  /* Concave grout isn't generated: see `gen_exp_sized`. */
+  /* Concave grout isn't generated: it prints as a space, so `f ⧖ (x)` reads
+     back as the application `f (x)`. */
   | [@weight 0] BinHoleTPat(tpat, tpat) /* concave grout (the `⧖` marker) */
   | VarTPat([@gen Var.gen] string);
 
@@ -494,9 +495,6 @@ and exp =
   | IndicationExp(exp)
   | TupleExtension(exp, exp)
   | Module([@gen gen_ppx_list(gen_mod_item_sized(n / 2))] list(mod_item))
-  /* NB: the parser reads only `_` as an InvalidMPat, so a module binder
-     drawn from gen_invalid_token (e.g. `^o^`) is a Menhir grammar gap until
-     A1 adds the INVALID token. */
   | ModuleExp(mpat, exp, exp)
 
 and mod_item =
@@ -983,7 +981,7 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
         | Undefined
         | InvalidExp(_)
         | LivelitName(_)
-        | BinHole(_) /* not generated; see gen_exp_sized */
+        | BinHole(_) /* not generated; see BinHoleTPat */
         | Module(_) => Iter.empty
         }
       )
@@ -1089,7 +1087,7 @@ and shrink_pat: QCheck.Shrink.t(pat) =
         | InvalidPat(_)
         | IndicationPat(_)
         | WildPat
-        | BinHolePat(_) /* not generated; see gen_exp_sized */
+        | BinHolePat(_) /* not generated; see BinHoleTPat */
         | EmptyHolePat => Iter.empty
         }
       )
@@ -1233,7 +1231,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
         | IndicationTyp(_)
         | UnknownType(_)
         | InvalidTyp(_)
-        | BinHoleTyp(_) /* not generated; see gen_exp_sized */
+        | BinHoleTyp(_) /* not generated; see BinHoleTPat */
         | Sig(_) => Iter.empty
         }
       )
