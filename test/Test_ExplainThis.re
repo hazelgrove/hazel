@@ -27,23 +27,19 @@ let qcheck_explainthis_does_not_crash =
     ~count=1000,
     QCheck_Util.arb_exp_full(),
     exp => {
-    /* ExplainThis must not raise for any sub-term it is asked to document.
-       The color map is harvested too, since that is where the explanation's
-       markdown is parsed. Statics' one known failure (the alias loop,
-       #2570) is let by; anything else it raises fails here too. */
-    switch (statics(exp)) {
-    | exception e when QCheck_Util.is_alias_loop(e) => true
-    | info_map =>
+      /* ExplainThis must not raise for any sub-term it is asked to document.
+         The color map is harvested too, since that is where the explanation's
+         markdown is parsed. */
       Id.Map.iter(
-        info_map,
+        statics(exp),
         ~f=(info: Info.t) => {
           let _ = ET.color_map_of(~globals, ET.decide(~docs, Some(info)));
           ();
         },
       );
       true;
-    }
-  });
+    },
+  );
 
 /* The ExplainThis section title and the cursor inspector label both come
    from Info.cls_label, which must reflect the statics-re-kinded negation

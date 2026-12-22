@@ -18,22 +18,17 @@ let qcheck_evaluator_does_not_crash_test =
     ~name="Evaluator does not crash",
     ~count=1000,
     QCheck_Util.arb_exp_full(),
-    exp => {
-      /* Statics has a property of its own; here only its known failure is
-         let by, so that a crash in evaluation, or a new one in statics, is
-         one. */
-      let elab = QCheck_Util.skip_alias_loop(() => elaborate(exp));
-      switch (
-        Evaluator.evaluate_and_limit(
-          ~env=Builtins.env_init,
-          ~step_limit=10000,
-          elab,
-        )
-      ) {
-      | LimitedCompleted(_)
-      | StepLimitExceeded => true
-      };
-    },
+    exp =>
+    switch (
+      Evaluator.evaluate_and_limit(
+        ~env=Builtins.env_init,
+        ~step_limit=10000,
+        elaborate(exp),
+      )
+    ) {
+    | LimitedCompleted(_)
+    | StepLimitExceeded => true
+    }
   );
 
 let qcheck_stepper_confluence =
@@ -71,20 +66,16 @@ let stepper_consistency_compares_most =
         );
       let compared =
         List.count(terms, ~f=uexp =>
-          switch (elaborate(uexp)) {
-          | exception e when QCheck_Util.is_alias_loop(e) => false
-          | elaborated =>
-            switch (
-              evaluator_stepper_consistency(
-                ~step_limit=100,
-                ~testable=testable_core_exp_up_to_proofs,
-                ~msg="Small step reduction and big step reduction are equal",
-                elaborated,
-              )
-            ) {
-            | Compared => true
-            | NotFinished => false
-            }
+          switch (
+            evaluator_stepper_consistency(
+              ~step_limit=100,
+              ~testable=testable_core_exp_up_to_proofs,
+              ~msg="Small step reduction and big step reduction are equal",
+              elaborate(uexp),
+            )
+          ) {
+          | Compared => true
+          | NotFinished => false
           }
         );
       check(
@@ -132,7 +123,7 @@ let at_least = (name: string, floor: int, judged: int) =>
 /* `e : T` and `let x : T = e in x` evaluate to the same thing. The binder is a
    name the generator never produces (it only makes single letters), or it
    would capture a free `x` in `e`: a definition that mentions its own binder
-   elaborates to a fixpoint. Only statics' alias loop skips the case. */
+   elaborates to a fixpoint. */
 let pattern_equivalence_binder = "pe_bound";
 
 /* Values compared up to leftover casts: `() : (rec o^o -> `y`)` and
@@ -247,7 +238,6 @@ let pattern_equivalence_compares_some =
           | Different(_)
           | OneStuck
           | OneOverLimit => false
-          | exception e when QCheck_Util.is_alias_loop(e) => false
           }
         )
       ),
@@ -261,11 +251,7 @@ let qcheck_pattern_equivalence_test =
     pattern_equivalence_arb,
     ((uexp, typ)) => {
       QCheck.assume(!has_unlabeled_one_tuple(typ));
-      switch (
-        QCheck_Util.skip_alias_loop(() =>
-          pattern_equivalence_forms_alike(uexp, typ)
-        )
-      ) {
+      switch (pattern_equivalence_forms_alike(uexp, typ)) {
       | Same
       | BothOverLimit => true
       | Different(first, second) =>
@@ -356,31 +342,19 @@ let qcheck_preservation_test =
     uexp => {
     switch (
       {
-        let (elab, ty) =
-          QCheck_Util.skip_alias_loop(() => {
-            let (statics, elab) =
-              Statics.mk(
-                CoreSettings.on,
-                Builtins.ctx_init(Some(Int)),
-                uexp,
-              );
-            (elab, elaborated_type(statics, uexp));
-          });
-        let stepped = single_step(elab);
-        (stepped, ty);
+        let (statics, elab) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), uexp);
+        let ty = elaborated_type(statics, uexp);
+        (single_step(elab), ty);
       }
     ) {
     | (Some(next), orig_ty) =>
       /* `next` is already elaborated: re-check with no ambient
          mode, as CachedStatics does, or `Operators.replace_*` turns
          a Float negation back into an Int one. */
-      switch (
-        QCheck_Util.skip_alias_loop(() => {
-          let (statics, _) =
-            Statics.mk(CoreSettings.on, Builtins.ctx_init(None), next);
-          Statics.Map.ty_of(next.annotation.ids |> List.hd_exn, statics);
-        })
-      ) {
+      let (statics, _) =
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(None), next);
+      switch (Statics.Map.ty_of(Exp.rep_id(next), statics)) {
       | Some(ty) =>
         Typ.is_more_precise(
           Ctx.empty,
@@ -394,8 +368,9 @@ let qcheck_preservation_test =
               ++ " is not more precise than stepped type "
               ++ Typ.show(ty),
             )
-      | _ => Alcotest.fail("No type information found for stepped expression")
-      }
+      | None =>
+        Alcotest.fail("No type information found for stepped expression")
+      };
     | (None, _) => true // If we can't take a step, we don't have to check preservation
     }
   });
@@ -419,8 +394,8 @@ let qcheck_preservation_test =
  * id spaces would be disjoint and nothing would match prev.
  *
  * Known skips (the property still passes): expressions with no int literal
- * to edit (nothing to test), a program that hits the step limit evaluated
- * from scratch, and statics' alias loop (QCheck_Util.is_alias_loop). */
+ * to edit (nothing to test), and a program that hits the step limit evaluated
+ * from scratch. */
 
 let incremental_arb =
   QCheck.pair(QCheck.small_nat, QCheck_Util.arb_exp_full());
@@ -627,11 +602,11 @@ type gradual_case =
 
 let gradual_guarantee_case = ((uexp: Exp.t, seed: int)): gradual_case => {
   let loosened = with_unknown_annotations(seed, uexp);
-  let well_typed = e =>
-    switch (Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e)) {
-    | (info_map, _) => List.is_empty(Statics.Map.error_ids(info_map))
-    | exception e when QCheck_Util.is_alias_loop(e) => false
-    };
+  let well_typed = e => {
+    let (info_map, _) =
+      Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
+    List.is_empty(Statics.Map.error_ids(info_map));
+  };
   let run = (~step_limit, e) =>
     Evaluator.evaluate_and_limit(
       ~env=Builtins.env_init,

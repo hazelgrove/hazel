@@ -19,14 +19,9 @@ let arb_typed_invalid_forms =
       /* The reader turns an exception into None. */
       | None => QCheck.Test.fail_reportf("Typed text doesn't read: %s", text)
       | Some(term) =>
-        /* Statics must not crash on it either; its known failure doesn't
-           keep the term from being printed. */
-        switch (
-          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term)
-        ) {
-        | _ => ()
-        | exception e when QCheck_Util.is_alias_loop(e) => ()
-        };
+        /* Statics must not crash on it either. */
+        let _ =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
         print_reads_back(~typed=text, term);
       };
     },

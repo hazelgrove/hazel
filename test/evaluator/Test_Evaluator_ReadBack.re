@@ -25,9 +25,7 @@ module Evaluated = {
      free name, and its first steps. */
   let terms_with = (value: unit => Exp.t, typed: Exp.t): list(Exp.t) => {
     let (_, elab) =
-      QCheck_Util.skip_alias_loop(() =>
-        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), typed)
-      );
+      Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), typed);
     let filled =
       Exp.map_term(
         ~f_exp=
