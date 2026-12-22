@@ -34,6 +34,7 @@ let ctr_ana_typ =
       | None => None
       | Some(ty_in) => Some(Arrow(ty_in, ty_out) |> Typ.temp)
       };
+    | Splice(_)
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)

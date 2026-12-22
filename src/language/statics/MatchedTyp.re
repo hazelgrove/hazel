@@ -30,6 +30,7 @@ let head = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
   | Label(_)
   | TupLabel(_)
   | Parens(_)
+  | Splice(_)
   | Projector(_)
   | Poly(_)
   | ProofOf(_)

@@ -127,6 +127,10 @@ let rec exp_to_pat = (exp: Exp.t): Pat.t => {
   | Match(_)
   | TupleExtension(_)
   | Module(_)
+  | Bind(_)
+  | Quote(_)
+  | Unquote(_)
+  | Splice(_)
   | ModuleExp(_) => MultiHole([Exp(exp)]) |> Pat.fresh
   };
 };
@@ -305,6 +309,7 @@ and get_inductive_hypotheses_inner = (m, t, pat) =>
   | Parens(x)
   | Projector(_, x)
   | Asc(x, _) => get_inductive_hypotheses_inner(m, t, x)
+  | Splice(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)

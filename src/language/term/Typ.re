@@ -1249,6 +1249,7 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
   let var_of = (p: Pat.t): option(Var.t) =>
     switch (Pat.strip_wrappers(p).term) {
     | Var(name) => Some(name)
+    | Splice(_)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -1269,6 +1270,7 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
   switch (Pat.strip_wrappers(pat).term) {
   | Var(name) => Some((name, None))
   | Asc(p, typ) => var_of(p) |> Option.map(name => (name, Some(typ)))
+  | Splice(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)

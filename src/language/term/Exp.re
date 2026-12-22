@@ -343,6 +343,10 @@ let rec match_tup_label: t => option((LabeledTuple.label, t)) = {
       | Label(name) => Some((name, e'))
       | _ => None
       }
+    | Bind(_)
+    | Quote(_)
+    | Unquote(_)
+    | Splice(_)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -687,6 +691,10 @@ let rec get_fn_name = (e: t) => {
   | Parens(e)
   | Projector(_, e)
   | Asc(e, _) => get_fn_name(e)
+  | Bind(_)
+  | Quote(_)
+  | Unquote(_)
+  | Splice(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -743,6 +751,10 @@ let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   | Projector(pr, e) => Projector(pr, map_fn_name(f, e)) |> rewrap
   | Asc(e, ty) => Asc(map_fn_name(f, e), ty) |> rewrap
   | FixF(p, e, env) => FixF(p, map_fn_name(f, e), env) |> rewrap
+  | Bind(_)
+  | Quote(_)
+  | Unquote(_)
+  | Splice(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
