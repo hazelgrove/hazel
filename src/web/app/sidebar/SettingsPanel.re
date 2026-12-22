@@ -86,7 +86,9 @@ let row_view = (~globals: Globals.t, row: NutMenu.row): Node.t =>
           Attr.create("role", "switch"),
           Attr.create("aria-checked", string_of_bool(active)),
           keep_focus,
-          Attr.on_click_js_of_ocaml(_ => globals.inject_global(Set(setting))),
+          Attr.on_click_js_of_ocaml(_ =>
+            globals.inject_global(Set(setting))
+          ),
         ]
         @ (
           switch (note) {
