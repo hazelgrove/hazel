@@ -14,3 +14,10 @@ if (typeof IDBKeyRange === "undefined") {
 if (typeof indexedDB === "undefined") {
   globalThis.indexedDB = {open: () => ({result: null})};
 }
+
+// js_of_ocaml prints with fs.writeSync, which fails with EAGAIN when a pipe is
+// full, rather than waiting, once console.log has made the pipe non-blocking.
+// "run_tests list" prints enough for that. Files have no handle to set.
+for (const stream of [process.stdout, process.stderr]) {
+  stream._handle?.setBlocking?.(true);
+}
