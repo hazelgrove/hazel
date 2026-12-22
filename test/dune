@@ -1,7 +1,10 @@
 (include_subdirs unqualified)
 
-(executable
- (name haz3ltest)
+; perf_budgets runs only Test_PerfBudgets, which haz3ltest does not
+; (docs/performance.md). One stanza, as they share helpers.
+
+(executables
+ (names haz3ltest perf_budgets)
  (flags
   (:standard -open Core))
  (libraries
@@ -71,7 +74,24 @@
     %{dep:haz3ltest.bc.js}
     (run bash %{dep:run_node.sh} -q)))))
 
-; Every module here compiles, but only those haz3ltest reaches get linked: a
+; Named arguments, so that run_node.sh runs it in one process. --verbose prints
+; every count, also when all are within budget.
+
+(rule
+ (alias test-perf)
+ (deps
+  (env_var ALCOTEST_QUICK_TESTS)
+  (env_var ALCOTEST_TAGS))
+ (action
+  (setenv
+   IDB_STUB
+   ./%{dep:idb_stub.js}
+   (setenv
+    TEST_JS
+    %{dep:perf_budgets.bc.js}
+    (run bash %{dep:run_node.sh} test --verbose)))))
+
+; Every module here compiles, but only those a runner reaches get linked: a
 ; test file nobody references would never run (issue #2329).
 ; Read the post-PPX trees Dune compiles (foo.re.pp.ml), as expansion can add
 ; references, e.g. [%show: Helper.t] becomes a use of Helper.
@@ -83,7 +103,7 @@
  (action
   (pipe-stdout
    (run ocamldep -modules %{deps})
-   (run %{exe:../scripts/check_test_linkage.exe} haz3ltest))))
+   (run %{exe:../scripts/check_test_linkage.exe} haz3ltest perf_budgets))))
 
 (alias
  (name test-linkage)

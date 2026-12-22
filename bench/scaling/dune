@@ -29,11 +29,6 @@
   (run node %{dep:run.js} %{dep:scaling.bc.js})))
 
 (alias
- (name test-quick)
- (deps
-  (alias scaling)))
-
-(alias
- (name runtest)
+ (name test-perf)
  (deps
   (alias scaling)))
