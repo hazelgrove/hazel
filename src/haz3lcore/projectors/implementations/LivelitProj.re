@@ -13,7 +13,7 @@ module Shape = {
      it, and replace_in_exp below matches the same shape. */
   let livelit_app = (e: Exp.t): option((string, Exp.t)) =>
     switch (Exp.strip_wrappers(e).term) {
-    | Ap(_dir, {term: LivelitName(llname), _}, model) =>
+    | Ap(_dir, { term: LivelitName(llname), _ }, model) =>
       Some((llname, model))
     | Ap(_)
     | Parens(_)
@@ -70,7 +70,7 @@ module Shape = {
           (updated_model_term: TermBase.Exp.t, exp: TermBase.Exp.t)
           : option(TermBase.Exp.t) =>
     switch (exp.term) {
-    | Ap(dir, {term: LivelitName(_), _} as name, _model) =>
+    | Ap(dir, { term: LivelitName(_), _ } as name, _model) =>
       Some({
         ...exp,
         term: Ap(dir, name, updated_model_term),
@@ -169,14 +169,14 @@ module Shape = {
 
 module M: Projector = {
   open Shape;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = unit;
 
   let get_model = (info: info) =>
     switch (info.statics) {
-    | Some(InfoExp({user_term, _})) => livelit_app(user_term)
+    | Some(InfoExp({ user_term, _ })) => livelit_app(user_term)
     | Some(InfoDrv(_))
     | Some(InfoPat(_))
     | Some(InfoTyp(_))
@@ -240,7 +240,7 @@ module M: Projector = {
   let elaborate_syntax = false;
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  let view = ({info, parent, _}: View.args(model, action)) => {
+  let view = ({ info, parent, _ }: View.args(model, action)) => {
     let ctx =
       switch (info.statics) {
       | Some(InfoExp(exp)) => exp.ctx

@@ -1,0 +1,9 @@
+let tight_after: list(string);
+let tight_before: list(string);
+let spaced: Token.t => bool;
+let needs_space: (Token.t, Token.t) => bool;
+let space: unit => Piece.piece;
+let last_token: Piece.t => option(Token.t);
+let first_token: Piece.t => option(Token.t);
+let go: (~canonicalize: bool=?, Segment.t) => Segment.t;
+let normalize_piece: (~canonicalize: bool=?, Piece.t) => Piece.t;
