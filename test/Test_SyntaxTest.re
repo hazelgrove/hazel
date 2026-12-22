@@ -62,5 +62,10 @@ let tests = (
       "let (a=f) = (a=fun x -> f(x)) in f",
       [(IsRecursive("f"), true)],
     ),
+    test_predicates(
+      "A one-entry tuple with another label goes whole to the pattern's entry",
+      "let (a=f) = (b=fun x -> f(x)) in f",
+      [(IsRecursive("f"), false)],
+    ),
   ],
 );
