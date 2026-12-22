@@ -50,16 +50,27 @@ let width_of = ((p: Piece.projector, info)): int => {
 let placeholder_width = (source: string): int =>
   width_of(info_of_first_projector(source));
 
+/* The expression statics at a projector, which these tests all expect. */
+let exp_info = (info: ProjectorBase.info): Info.exp =>
+  switch (info.statics) {
+  | Some(InfoExp(exp)) => exp
+  | Some(InfoDrv(_))
+  | Some(InfoPat(_))
+  | Some(InfoTyp(_))
+  | Some(InfoTPat(_))
+  | Some(InfoMod(_))
+  | Some(InfoSig(_))
+  | Some(InfoMPat(_))
+  | Some(Secondary(_))
+  | None => failwith("no expression statics at the projector")
+  };
+
 /* The width a livelit declares for itself, so the tests below do not
    hard-code it. */
 let declared_width_at = (info: ProjectorBase.info, llname: string): int =>
-  switch (info.statics) {
-  | Some(InfoExp(exp)) =>
-    switch (Ctx.lookup_livelit(exp.ctx, llname)) {
-    | Some(ll) => ll.size.horizontal
-    | None => failwith("livelit not in ctx: " ++ llname)
-    }
-  | _ => failwith("no expression statics at the projector")
+  switch (Ctx.lookup_livelit(exp_info(info).ctx, llname)) {
+  | Some(ll) => ll.size.horizontal
+  | None => failwith("livelit not in ctx: " ++ llname)
   };
 
 let declared_width = (source: string, llname: string): int =>
@@ -142,16 +153,14 @@ let tests = (
       `Quick,
       () => {
         let (_, info) = info_of_first_projector("^^livelit(^slider(50))");
-        switch (info.statics) {
-        | Some(InfoExp({ user_term, _ })) =>
-          check(
-            bool,
-            "livelit_app finds it",
-            true,
-            Option.is_some(LivelitProj.Shape.livelit_app(user_term)),
-          )
-        | _ => fail("no expression statics at the projector")
-        };
+        check(
+          bool,
+          "livelit_app finds it",
+          true,
+          Option.is_some(
+            LivelitProj.Shape.livelit_app(exp_info(info).user_term),
+          ),
+        );
       },
     ),
     test_case(
@@ -243,18 +252,15 @@ let tests = (
       () => {
         let (_, info) = info_of_first_projector("^^livelit(^slider(50))");
         let updated = int_lit(9);
-        switch (info.statics) {
-        | Some(InfoExp({ user_term, _ })) =>
-          let replaced =
-            LivelitProj.Shape.replace_model_term(updated, Exp(user_term));
-          switch (user_term.term, replaced) {
-          | (Projector(_), Exp({ term: Projector(_), _ })) => ()
-          | (Projector(_), _) => fail("Projector layer not kept")
-          | _ => fail("statics term is not a Projector")
-          };
-          check_model("updated", updated, replaced);
-        | _ => fail("no expression statics at the projector")
+        let user_term = exp_info(info).user_term;
+        let replaced =
+          LivelitProj.Shape.replace_model_term(updated, Exp(user_term));
+        switch (user_term.term, replaced) {
+        | (Projector(_), Exp({ term: Projector(_), _ })) => ()
+        | (Projector(_), _) => fail("Projector layer not kept")
+        | _ => fail("statics term is not a Projector")
         };
+        check_model("updated", updated, replaced);
       },
     ),
     test_case(
