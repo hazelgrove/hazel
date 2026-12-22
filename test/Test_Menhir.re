@@ -905,6 +905,10 @@ let (parse_cases, agreement_cases, read_back_cases) =
           "fun f(y=z) -> z",
         ),
         menhir_maketerm_equivalent_test("projection from `_`", "_.a"),
+        menhir_maketerm_equivalent_test(
+          "any atomic type after a fun parameter",
+          "fun x : Void, y : ^o^, z : `a`, w : _ -> 1",
+        ),
         menhir_gives_up_test(
           "a list type ending in a comma",
           "type t = [Int,] in 1",

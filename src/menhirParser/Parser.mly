@@ -340,7 +340,8 @@ noLeadSumHead:
 
 (* Atomic types: shared by typ_inner and noLeadSumHead so the two meet in
    one reduce/reduce state (on PLUS, inside a leading-plus sum, where either
-   reduction flattens to the same Sum) rather than one per atom. *)
+   reduction flattens to the same Sum) rather than one per atom. A fun
+   parameter's ascription (ascTyp) reads the same atoms. *)
 typAtom:
     | T_TYP; s = STRING { InvalidTyp(s) }
     | s = INVALID { InvalidTyp(s) }
@@ -588,18 +589,8 @@ ascTyp:
     | REC; c = tpat; DASH_ARROW; t = ascTyp { RecType(c, t) } %prec BINDER_BODY
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
     | c = IDENT { TypVar(c) }
-    | INT_TYPE { IntType }
-    | SINT_TYPE { SIntType }
-    | NAT_TYPE { NatType }
-    | FLOAT_TYPE { FloatType }
-    | BOOL_TYPE { BoolType }
-    | STRING_TYPE { StringType }
-    | UNIT { TupleType([]) }
-    | QUESTION { UnknownType(EmptyHole) }
+    | t = typAtom { t }
     | t = tupleType { t }
-    | t = listTyp { t }
-    | OPEN_PAREN; t = typ; CLOSE_PAREN { ParenTyp(t) }
-    | t = labeledSingletonTyp { ParenTyp(t) }
     | t1 = ascTyp; CONCAVE_HOLE; t2 = ascTyp { BinHoleTyp(t1, t2) }
 
 (* A fun body takes in a following `;`, as in Hazel: `fun x -> 1; 2` is
