@@ -205,6 +205,11 @@ module Label = {
 let gen_ppx_livelit_ident: QCheck.Gen.t(string) =
   QCheck.Gen.map(name => "^" ++ name, Var.gen);
 
+/* A float a literal can write. `float_pos` draws raw bits, so one in some 2000
+ * is nan or infinite, which have no literal: `nan` is a builtin variable. */
+let gen_float_literal: QCheck.Gen.t(float) =
+  QCheck.Gen.map(x => Float.is_finite(x) ? x : 0., QCheck.float_pos.gen);
+
 /* Round-trip tests canonicalize Nat/SInt → Int (same digits, no distinct
  * literal syntax). Crash PBTs should still see every atom kind. */
 let gen_ppx_atom: QCheck.Gen.t(Language.Atom.t) =
@@ -213,7 +218,7 @@ let gen_ppx_atom: QCheck.Gen.t(Language.Atom.t) =
       map(x => Language.Atom.Int(Bigint.of_int(x)), nat_small),
       map(x => Language.Atom.SInt(x), nat_small),
       map(x => Language.Atom.Nat(Bigint.of_int(x)), nat_small),
-      map(x => Language.Atom.Float(x), QCheck.float_pos.gen),
+      map(x => Language.Atom.Float(x), gen_float_literal),
       map(x => Language.Atom.Bool(x), bool),
       map(x => Language.Atom.String(x), gen_string_literal),
     ])
@@ -665,7 +670,7 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
     oneof([
       map(x => Atom(Int(x |> Bigint.of_int)), nat_small),
       map(x => Atom(String(x)), gen_string_literal),
-      map(x => Atom(Float(x)), QCheck.float_pos.gen), // Floats are positive because we use UnOp minus
+      map(x => Atom(Float(x)), gen_float_literal), // Floats are positive because we use UnOp minus
       map(x => Var(x), gen_ident),
       map(x => Atom(Bool(x)), bool),
       pure(EmptyHole),
@@ -990,7 +995,7 @@ and gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat) =
             return(WildPat),
             return(EmptyHolePat),
             map(x => AtomPat(Int(x |> Bigint.of_int)), nat_small),
-            map(x => AtomPat(Float(x)), QCheck.float_pos.gen),
+            map(x => AtomPat(Float(x)), gen_float_literal),
             map(x => VarPat(x), gen_ident),
             map(x => AtomPat(String(x)), gen_string_literal),
             map(x => AtomPat(Bool(x)), bool),
