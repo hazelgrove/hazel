@@ -74,18 +74,12 @@ type incoming =
   | Set(EmbedModel.Program.t)
   | Ping;
 
-/* j[key] when it is a string */
-let string_field = (j: Js.Unsafe.any, key: string): option(string) =>
-  HazelLibCore.js_is_object(j)
-  && String.equal(Js.to_string(Js.typeof(Js.Unsafe.get(j, key))), "string")
-    ? Some(Js.to_string(Js.Unsafe.get(j, key))) : None;
-
 /* A message the frame acts on, or None for anything else (another
    protocol's, or a later version's) */
 let decode = (data: Js.Unsafe.any): option(incoming) =>
-  switch (string_field(data, "type")) {
+  switch (HazelLibCore.js_field_string(data, "type")) {
   | Some("set") =>
-    switch (string_field(data, "text")) {
+    switch (HazelLibCore.js_field_string(data, "text")) {
     | Some(text) => Some(Set(Text(text)))
     | None =>
       let spec = HazelLibCore.program_spec_of_js(data);
@@ -96,8 +90,8 @@ let decode = (data: Js.Unsafe.any): option(incoming) =>
             modules: spec.modules,
             tail:
               switch (
-                string_field(data, "tail"),
-                string_field(data, "result"),
+                HazelLibCore.js_field_string(data, "tail"),
+                HazelLibCore.js_field_string(data, "result"),
               ) {
               | (None, Some(result)) => result
               | (Some(_), _)

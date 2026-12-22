@@ -110,6 +110,9 @@ let js_elements = (j: Js.Unsafe.any): list(Js.Unsafe.any) =>
 let js_kind = (j: Js.Unsafe.any): string =>
   Js.to_string(Js.typeof(Js.Unsafe.coerce(j)));
 
+let js_is_object = (j: Js.Unsafe.any): bool =>
+  js_kind(j) == "object" && !Js.Unsafe.equals(j, Js.null);
+
 /* The type a function declares for its parameter, as its
    value has it after elaboration (a type's name already its definition):
    fun s : S -> ..., fun (m, t) : (Int, Bool) -> ..., or component by
@@ -252,8 +255,7 @@ and prod_components = (t: Typ.t): option(list(Typ.t)) =>
   }
 /* A JS value as a Hazel value. */
 and of_js = (j: Js.Unsafe.any): Exp.t => {
-  let kind = Js.to_string(Js.typeof(Js.Unsafe.coerce(j)));
-  switch (kind) {
+  switch (js_kind(j)) {
   | "number" =>
     let f: float = Js.float_of_number(Js.Unsafe.coerce(j));
     Float.is_integer(f) && Float.abs(f) < 1e15
@@ -263,19 +265,11 @@ and of_js = (j: Js.Unsafe.any): Exp.t => {
   | "string" => Exp.fresh(Atom(String(Js.to_string(Js.Unsafe.coerce(j)))))
   | "undefined" => Exp.fresh(Tuple([]))
   | "object" when Js.Unsafe.equals(j, Js.null) => Exp.fresh(Tuple([]))
-  | _
-      when
-        Js.to_bool(
-          Js.Unsafe.fun_call(Js.Unsafe.js_expr("Array.isArray"), [|j|]),
-        ) =>
-    Exp.fresh(
-      ListLit(
-        Array.to_list(Js.to_array(Js.Unsafe.coerce(j))) |> List.map(of_js),
-      ),
-    )
+  | _ when js_is_array(j) =>
+    Exp.fresh(ListLit(List.map(of_js, js_elements(j))))
   | _ =>
     let tag = Js.Unsafe.get(j, "tag");
-    if (Js.to_string(Js.typeof(Js.Unsafe.coerce(tag))) == "string") {
+    if (js_kind(tag) == "string") {
       /* A constructor carries its type once elaborated, and a JS one has
          none to give, so it gets the unknown type: ?, or ? -> ? when
          applied. Not None, the unelaborated form: an ascription to a sum
@@ -360,7 +354,7 @@ and of_js_at =
     Exp.fresh(
       Tuple(List.map2(of_js_component(~recs), ts, js_elements(j))),
     )
-  | Prod(ts) when kind == "object" && !Js.Unsafe.equals(j, Js.null) =>
+  | Prod(ts) when js_is_object(j) =>
     /* a labeled tuple, every field there: in the type's order */
     let fields =
       List.map(
@@ -377,10 +371,7 @@ and of_js_at =
     List.for_all(Option.is_some, fields)
       ? Exp.fresh(Tuple(List.filter_map(x => x, fields))) : of_js(j);
   | Sum(variants)
-      when
-        kind == "object"
-        && !Js.Unsafe.equals(j, Js.null)
-        && js_kind(Js.Unsafe.get(j, "tag")) == "string" =>
+      when js_is_object(j) && js_kind(Js.Unsafe.get(j, "tag")) == "string" =>
     let name = Js.to_string(Js.Unsafe.coerce(Js.Unsafe.get(j, "tag")));
     let value = Js.Unsafe.get(j, "value");
     let arg =
@@ -472,42 +463,33 @@ type program_spec = {
   tail: string,
 };
 
-let js_is_object = (j: Js.Unsafe.any): bool =>
-  Js.to_string(Js.typeof(Js.Unsafe.coerce(j))) == "object"
-  && !Js.Unsafe.equals(j, Js.null);
-
-/* j[key] when j is an object and that is a string, else default */
-let js_field_string = (j: Js.Unsafe.any, key: string, ~default: string) =>
-  if (js_is_object(j)) {
-    let v = Js.Unsafe.get(j, key);
-    Js.to_string(Js.typeof(Js.Unsafe.coerce(v))) == "string"
-      ? Js.to_string(Js.Unsafe.coerce(v)) : default;
-  } else {
-    default;
-  };
+/* j[key] when j is an object and that is a string */
+let js_field_string = (j: Js.Unsafe.any, key: string): option(string) =>
+  js_is_object(j) && js_kind(Js.Unsafe.get(j, key)) == "string"
+    ? Some(Js.to_string(Js.Unsafe.coerce(Js.Unsafe.get(j, key)))) : None;
 
 /* What is missing is empty: no preamble, no modules, and () for the
    tail */
 let program_spec_of_js = (j: Js.Unsafe.any): program_spec => {
+  let text_field = (j, key, ~default) =>
+    Option.value(js_field_string(j, key), ~default);
   let modules =
     js_is_object(j)
       ? Js.Unsafe.get(j, "modules") : Js.Unsafe.inject(Js.undefined);
   let modules =
-    Js.to_bool(
-      Js.Unsafe.fun_call(Js.Unsafe.js_expr("Array.isArray"), [|modules|]),
-    )
-      ? Array.to_list(Js.to_array(Js.Unsafe.coerce(modules)))
+    js_is_array(modules)
+      ? js_elements(modules)
         |> List.map(m =>
              (
-               js_field_string(m, "name", ~default=""),
-               js_field_string(m, "text", ~default=""),
+               text_field(m, "name", ~default=""),
+               text_field(m, "text", ~default=""),
              )
            )
       : [];
   {
-    preamble: js_field_string(j, "preamble", ~default=""),
+    preamble: text_field(j, "preamble", ~default=""),
     modules,
-    tail: js_field_string(j, "tail", ~default="()"),
+    tail: text_field(j, "tail", ~default="()"),
   };
 };
 

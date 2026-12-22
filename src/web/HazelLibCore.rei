@@ -9,7 +9,8 @@ let build: string;
 let js_string: string => Js.Unsafe.any;
 let js_array: list(Js.Unsafe.any) => Js.Unsafe.any;
 let js_object: list((string, Js.Unsafe.any)) => Js.Unsafe.any;
-let js_is_object: Js.Unsafe.any => bool;
+/* j[key] when j is an object and that is a string */
+let js_field_string: (Js.Unsafe.any, string) => option(string);
 
 /* A JS value as a Hazel value */
 let of_js: Js.Unsafe.any => Language.Exp.t;
