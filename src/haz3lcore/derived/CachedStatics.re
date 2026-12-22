@@ -118,14 +118,13 @@ let init_from_term =
   let error_ids = Statics.Map.error_ids(info_map);
   let warning_ids = Statics.Map.warning_ids(info_map);
   let elaborated =
-    switch () {
-    | _ when !settings.statics => dh_err("Statics disabled")
-    | _
-        when
-          !CoreSettings.evaluating(settings)
-          && !CoreSettings.elaborating(settings) =>
-      dh_err("Dynamics & Elaboration disabled")
-    | _ => elaborated
+    if (!settings.statics) {
+      dh_err("Statics disabled");
+    } else if (!CoreSettings.evaluating(settings)
+               && !CoreSettings.elaborating(settings)) {
+      dh_err("Dynamics & Elaboration disabled");
+    } else {
+      elaborated;
     };
   let targets = compute_targets(~settings, ~info_map, ~probe_ids);
   {
