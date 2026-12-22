@@ -9,7 +9,14 @@ open Util;
    that prints.
 
    This says what a print has to lose, not what the printer does lose: if it
-   drops more, a term differs from its print read back, as it should. */
+   drops more, a term differs from its print read back, as it should.
+
+   Some forms that only elaboration or evaluation makes stay different from
+   the form they read back as: the literal `Int(-1)` from the negation of 1,
+   the negation of a float x from `0.0 -. x`, and a constructor held as a
+   variable from the constructor. A parser that mixes up two such forms must
+   not go unnoticed, so a caller with elaborated or evaluated terms rewrites
+   these first. */
 let form = (any: Any.t): Any.t => {
   let atom = (a: Atom.t): Atom.t =>
     switch (a) {
