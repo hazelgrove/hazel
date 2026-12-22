@@ -35,7 +35,7 @@ let lookup_written = (ctx: Ctx.t, written: string): option(TyVar.t) =>
     ctx.entries,
     ~f=
       fun
-      | Ctx.TVarEntry({name, _})
+      | Ctx.TVarEntry({ name, _ })
           when String.equal(TyVar.written(name), written) =>
         Some(name)
       | TVarEntry(_)
@@ -78,7 +78,7 @@ let find_rec_alias = (ctx: Ctx.t, tp: TPat.t, t: Typ.t): option(TyVar.t) => {
       Ctx.filter_shadowed(ctx).entries,
       ~f=
         fun
-        | Ctx.TVarEntry({name, kind: Singleton(def), _}) when matches(def) =>
+        | Ctx.TVarEntry({ name, kind: Singleton(def), _ }) when matches(def) =>
           Some(name)
         | TVarEntry(_)
         | VarEntry(_)
@@ -223,7 +223,7 @@ let prepare = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
   };
 };
 
-let to_segment = ({typ, settings}) =>
+let to_segment = ({ typ, settings }) =>
   ExpToSegment.typ_to_pretty(~settings, typ)
   |> PrettySegment.select
   |> ExpToSegment.strip_if_incomplete(Typ(typ))
@@ -233,7 +233,7 @@ let diff_ids = (~ctx=?, ~against: t, t: t) =>
   Typ.diff(~ctx?, against.typ, t.typ) |> Id.Set.of_list;
 
 let ids_sufficient = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
-  let {typ, _} = prepare(~settings, typ);
+  let { typ, _ } = prepare(~settings, typ);
   let ok = ref(true);
   let _ =
     Typ.map_term(

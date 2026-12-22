@@ -1,5 +1,5 @@
 /* The cursor inspector as rendered: which names it shows as links to their
-   binding, and where those links go. */
+   binding, where those links go, and the types it shows. */
 
 open Alcotest;
 open Language;
@@ -34,7 +34,7 @@ type token = {
 
 let token: testable(token) =
   testable(
-    (fmt, {text, jumps_to, tag}) =>
+    (fmt, { text, jumps_to, tag }) =>
       Format.fprintf(
         fmt,
         "%s (jumps to %s, tag %s)",
@@ -95,7 +95,7 @@ let tokens_of_node =
     switch (node) {
     | Text(_)
     | Widget => []
-    | Element({children, _}) =>
+    | Element({ children, _ }) =>
       let link =
         H.has_class(node, ~cls="binding-link")
           ? Some(jumps_to(node)) : link;
@@ -128,7 +128,7 @@ let inspect = (info: Info.t): list(token) => {
   let (globals, injected) = make_globals();
   let view =
     switch (info) {
-    | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
+    | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
       Web.CursorInspector.typ_view(
         ~globals,
         ~ctx,
@@ -137,7 +137,7 @@ let inspect = (info: Info.t): list(token) => {
         ~message,
         ~warnings,
       )
-    | InfoTPat({cls, marks, message, ctx, warnings, _}) =>
+    | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
       Web.CursorInspector.tpat_view(
         ~globals,
         ~ctx,
@@ -146,9 +146,9 @@ let inspect = (info: Info.t): list(token) => {
         ~message,
         ~warnings,
       )
-    | InfoExp({cls, message, _} as ie) =>
+    | InfoExp({ cls, message, _ } as ie) =>
       Web.CursorInspector.exp_view(~globals, cls, message, ie)
-    | InfoPat({cls, message, _} as ip) =>
+    | InfoPat({ cls, message, _ } as ip) =>
       Web.CursorInspector.pat_view(~globals, cls, message, ip)
     | InfoDrv(_)
     | InfoMod(_)
@@ -169,10 +169,10 @@ let inspect_ctx =
   let (globals, injected) = make_globals();
   let view = Web.ContextInspector.ctx_view(~globals, ~scope_ctx?, ctx);
   switch (H.unsafe_convert_exn(view)) {
-  | Element({children, _}) =>
+  | Element({ children, _ }) =>
     List.filter_map(children, ~f=entry =>
       switch (entry) {
-      | H.Element({children: [name_node, sep_node, type_node], _})
+      | H.Element({ children: [name_node, sep_node, type_node], _ })
           when H.has_class(entry, ~cls="context-entry") =>
         Some((
           String.strip(H.inner_text(name_node)),
@@ -206,13 +206,14 @@ let context_entry =
 let binder = (infos: list(Info.t), name: string, ~shadows: bool): Id.t =>
   find(infos, ~f=info =>
     switch (info) {
-    | InfoTPat({message: Some(TPatOk(Var(n))), ctx, _})
+    | InfoTPat({ message: Some(TPatOk(Var(n))), ctx, _ })
         when String.equal(n, name) =>
       Bool.equal(
         shadows,
         List.exists(ctx.entries, ~f=entry =>
           switch (entry) {
-          | TVarEntry({name: x, _}) => String.equal(TyVar.written(x), name)
+          | TVarEntry({ name: x, _ }) =>
+            String.equal(TyVar.written(x), name)
           | VarEntry(_)
           | ConstructorEntry(_)
           | LivelitEntry(_) => false
@@ -250,9 +251,9 @@ let tests = (
         let outer_t =
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(name, _))), _}) =>
+            | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
-            | _ => false
+            | _ => false /* filter predicate: only the target case; all else is false */
             }
           )
           |> inspect
@@ -284,9 +285,9 @@ let tests = (
             ),
             ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(name, _))), _}) =>
+            | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
-            | _ => false
+            | _ => false /* filter predicate: only the target case; all else is false */
             }
           )
           |> inspect
@@ -318,9 +319,9 @@ let tests = (
           Some(Id.str3(first_t)),
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(name, _))), _}) =>
+            | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
-            | _ => false
+            | _ => false /* filter predicate: only the target case; all else is false */
             }
           )
           |> inspect
@@ -339,7 +340,7 @@ let tests = (
         plain("Foo"),
         find(infos(shadowed_foo), ~f=info =>
           switch (info) {
-          | InfoTyp({message: Some(TypOk(Variant("Foo", _))), _}) => true
+          | InfoTyp({ message: Some(TypOk(Variant("Foo", _))), _ }) => true
           | _ => false
           }
         )
@@ -376,7 +377,7 @@ let tests = (
         plain("T"),
         find(infos("type T = Int in type T = T in 1"), ~f=info =>
           switch (info) {
-          | InfoTPat({warnings: [_, ..._], _}) => true
+          | InfoTPat({ warnings: [_, ..._], _ }) => true
           | _ => false
           }
         )
@@ -399,13 +400,50 @@ let tests = (
           },
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(_))), _}) => true
+            | InfoTyp({ message: Some(TypOk(TypeAlias(_))), _ }) => true
             | _ => false
             }
           )
           |> subject,
         );
       },
+    ),
+    /* #2177: a fold is how the editor shows a written type, not part of the
+       type, so the inspector shows what it hides. */
+    test_case(
+      "an expected type written under a fold shows as the type it hides",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("(3 : ^^fold(String))", ["Int", "String"]),
+          ("(3 : [^^fold(String)])", ["Int", "[", "String", "]"]),
+          (
+            "let f : Int -> ^^fold(String) = fun x -> x in f",
+            ["Int", "String"],
+          ),
+          /* ...and in the position of the type found, which comes first.
+             Kept as a behavior guard there, though another path already strips folds. */
+          (
+            "let f : ^^fold(Bool) = true in (f : String)",
+            ["Bool", "String"],
+          ),
+        ],
+        ~f=((code, expected)) =>
+        check(
+          list(string),
+          code,
+          expected,
+          find(infos(code), ~f=info =>
+            switch (info) {
+            | InfoExp(_) when Info.is_error(info) => true
+            | _ => false /* filter predicate: only the target case; all else is false */
+            }
+          )
+          |> inspect
+          |> List.map(~f=t => t.text),
+        )
+      )
     ),
     test_case(
       "hole with anonymous rec expected type prints the full rec", `Quick, () =>
@@ -415,7 +453,7 @@ let tests = (
         ["rec", "A", "->", "(", "Int", ",", "A", ")"],
         find(infos("let p : rec A -> (Int, A) = ? in p"), ~f=info =>
           switch (info) {
-          | InfoExp({user_term: {term: EmptyHole, _}, _}) => true
+          | InfoExp({ user_term: { term: EmptyHole, _ }, _ }) => true
           | _ => false
           }
         )
@@ -431,7 +469,7 @@ let tests = (
         let cons_tokens =
           find(infos, ~f=info =>
             switch (info) {
-            | InfoExp({user_term: {term: Constructor("Cons", _), _}, _}) =>
+            | InfoExp({ user_term: { term: Constructor("Cons", _), _ }, _ }) =>
               true
             | _ => false
             }
@@ -491,7 +529,7 @@ let tests = (
           )
           |> List.filter(~f=(info: Info.t) =>
                switch (info) {
-               | InfoTyp({message: Some(TypOk(TypeAlias(_))), _}) => true
+               | InfoTyp({ message: Some(TypOk(TypeAlias(_))), _ }) => true
                | _ => false
                }
              )
@@ -534,7 +572,7 @@ let tests = (
           full_rec,
           find(infos, ~f=info =>
             switch (info) {
-            | InfoExp({user_term: {term: Var("x"), _}, _}) => true
+            | InfoExp({ user_term: { term: Var("x"), _ }, _ }) => true
             | _ => false
             }
           )
@@ -546,7 +584,7 @@ let tests = (
           ["["] @ full_rec @ ["]"],
           find(infos, ~f=info =>
             switch (info) {
-            | InfoExp({user_term: {term: ListLit(_), _}, _}) => true
+            | InfoExp({ user_term: { term: ListLit(_), _ }, _ }) => true
             | _ => false
             }
           )
@@ -590,7 +628,7 @@ let tests = (
           infos("let p : (rec T -> (Int, T), rec T -> (Bool, T)) = ? in p"),
           ~f=info =>
           switch (info) {
-          | InfoExp({user_term: {term: EmptyHole, _}, _}) => true
+          | InfoExp({ user_term: { term: EmptyHole, _ }, _ }) => true
           | _ => false
           }
         )
@@ -609,7 +647,7 @@ let tests = (
         let c_tokens =
           find(infos, ~f=info =>
             switch (info) {
-            | InfoExp({user_term: {term: Var("c"), _}, _}) => true
+            | InfoExp({ user_term: { term: Var("c"), _ }, _ }) => true
             | _ => false
             }
           )
@@ -653,7 +691,7 @@ let context_tests = (
         let entries =
           find(infos, ~f=info =>
             switch (info) {
-            | InfoExp({user_term: {term: Var("xs"), _}, _}) => true
+            | InfoExp({ user_term: { term: Var("xs"), _ }, _ }) => true
             | _ => false
             }
           )
@@ -741,7 +779,7 @@ let context_tests = (
         let entries =
           find(infos, ~f=info =>
             switch (info) {
-            | InfoExp({user_term: {term: Constructor("Leaf", _), _}, _}) =>
+            | InfoExp({ user_term: { term: Constructor("Leaf", _), _ }, _ }) =>
               true
             | _ => false
             }
@@ -800,7 +838,7 @@ let context_tests = (
             ),
             ~f=info =>
             switch (info) {
-            | InfoExp({user_term: {term: Var("x"), _}, _}) => true
+            | InfoExp({ user_term: { term: Var("x"), _ }, _ }) => true
             | _ => false
             }
           )
@@ -840,7 +878,7 @@ let context_tests = (
         let entries =
           find(infos, ~f=info =>
             switch (info) {
-            | InfoExp({user_term: {term: Var("x"), _}, _}) => true
+            | InfoExp({ user_term: { term: Var("x"), _ }, _ }) => true
             | _ => false
             }
           )
@@ -874,7 +912,7 @@ let context_tests = (
         let prelude_ctx =
           find(infos, ~f=info =>
             switch (info) {
-            | InfoExp({user_term: {term: Constructor("Cons", _), _}, _}) =>
+            | InfoExp({ user_term: { term: Constructor("Cons", _), _ }, _ }) =>
               true
             | _ => false
             }
@@ -883,7 +921,7 @@ let context_tests = (
         let full_ctx =
           find(infos, ~f=info =>
             switch (info) {
-            | InfoExp({user_term: {term: Var("xs"), _}, _}) => true
+            | InfoExp({ user_term: { term: Var("xs"), _ }, _ }) => true
             | _ => false
             }
           )

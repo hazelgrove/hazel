@@ -2,8 +2,7 @@ open Virtual_dom.Vdom;
 open Node;
 open Util.WebUtil;
 
-let alias_view = (s: string): Node.t =>
-  div(~attrs=[clss(["typ-alias-view"])], [text(s)]);
+let alias_view = (s: string): Node.t => div_c("typ-alias-view", [text(s)]);
 
 let jump_to = entry => Globals.Update.JumpToTile(Language.Ctx.get_id(entry));
 
@@ -31,40 +30,46 @@ let context_entry_view =
     );
   let div_name = div(~attrs=[clss(["name"])]);
   switch (entry) {
-  | VarEntry({name, typ, _})
-  | ConstructorEntry({name, typ, _}) =>
+  | VarEntry({ name, typ, _ })
+  | ConstructorEntry({ name, typ, _ }) =>
     div(
       ~attrs=[
-        Attr.on_click(_ => globals.inject_global(jump_to(entry))),
+        Attr.on_click_js_of_ocaml(_ =>
+          globals.inject_global(jump_to(entry))
+        ),
         clss(["context-entry", "code"]),
       ],
       [
         div_name([text(name)]),
-        div(~attrs=[clss(["seperator"])], [text(":")]),
+        div_c("seperator", [text(":")]),
         view_type(typ),
       ],
     )
-  | TVarEntry({name, kind, _}) =>
+  | TVarEntry({ name, kind, _ }) =>
     div(
       ~attrs=[
-        Attr.on_click(_ => globals.inject_global(jump_to(entry))),
+        Attr.on_click_js_of_ocaml(_ =>
+          globals.inject_global(jump_to(entry))
+        ),
         clss(["context-entry", "code"]),
       ],
       [
         div_name([alias_view(Language.TyVar.written(name))]),
-        div(~attrs=[clss(["seperator"])], [text("::")]),
+        div_c("seperator", [text("::")]),
         Kind.view(~globals, ~ctx, kind),
       ],
     )
-  | LivelitEntry({name, expansion_t, _}) =>
+  | LivelitEntry({ name, expansion_t, _ }) =>
     div(
       ~attrs=[
-        Attr.on_click(_ => globals.inject_global(jump_to(entry))),
+        Attr.on_click_js_of_ocaml(_ =>
+          globals.inject_global(jump_to(entry))
+        ),
         clss(["context-entry", "code", "livelit-entry"]),
       ],
       [
         div_name([text("^" ++ name)]),
-        div(~attrs=[clss(["seperator"])], [text(":")]),
+        div_c("seperator", [text(":")]),
         view_type(expansion_t),
       ],
     )
@@ -75,8 +80,8 @@ let ctx_view =
     (~globals, ~scope_ctx: option(Language.Ctx.t)=?, ctx: Language.Ctx.t)
     : Node.t => {
   let scope_ctx = Option.value(scope_ctx, ~default=ctx);
-  div(
-    ~attrs=[clss(["context-inspector"])],
+  div_c(
+    "context-inspector",
     List.map(
       ~f=context_entry_view(~globals, ~ctx=scope_ctx),
       ctx

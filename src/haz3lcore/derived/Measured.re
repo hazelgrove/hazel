@@ -3,7 +3,7 @@ open Point;
 
 module Point = Point;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type measurement = {
   origin: Point.t,
   last: Point.t,
@@ -30,7 +30,7 @@ let point_in_token = (m: measurement, token: string, count: int): Point.t =>
     {
       row: m.origin.row + row + (row == 0 ? 0 : max(0, extra)),
       col:
-        (row == 0 ? m.origin.col : 0) + Token.columns(ListUtil.last(lines)),
+        (row == 0 ? m.origin.col : 0) + Token.columns(List.last_exn(lines)),
     };
   };
 
@@ -59,9 +59,9 @@ module Rows = {
 };
 
 module Shards = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type shard = (int, measurement);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = list(shard);
 
   // elements of returned list are nonempty
@@ -219,7 +219,7 @@ let find_opt_by_id = (id: Id.t, map: t): option(measurement) => {
           );
         let last =
           ListUtil.assoc_err(
-            ListUtil.last(shards) |> fst,
+            List.last_exn(shards) |> fst,
             shards,
             "find_by_id",
           );
@@ -276,10 +276,7 @@ let update_row_content_ =
 
 let shape_of_row_content_ = (rc: row_content_, max_col: int): Rows.shape => {
   content_start:
-    switch (rc.start_opt) {
-    | Some(c) => c
-    | None => max_col /* all whitespace row */
-    },
+    Option.value(rc.start_opt, ~default=max_col /* all whitespace row */),
   content_end: rc.end_col,
   max_col,
 };
@@ -553,7 +550,9 @@ let small_cache_bound = 256;
 
 let of_segment_memo =
   Core.Memo.general(
-    ~cache_size_bound=small_cache_bound, ((seg, shape_map, refractor_rows)) =>
+    ~hashable=Core.Hashtbl.Hashable.poly,
+    ~cache_size_bound=small_cache_bound,
+    ((seg, shape_map, refractor_rows)) =>
     of_segment_inner(seg, shape_map, refractor_rows)
   );
 
@@ -565,7 +564,9 @@ let program_cache_bound = 16;
 
 let of_program_memo =
   Core.Memo.general(
-    ~cache_size_bound=program_cache_bound, ((seg, shape_map, refractor_rows)) =>
+    ~hashable=Core.Hashtbl.Hashable.poly,
+    ~cache_size_bound=program_cache_bound,
+    ((seg, shape_map, refractor_rows)) =>
     of_segment_inner(seg, shape_map, refractor_rows)
   );
 

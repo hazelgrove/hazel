@@ -92,7 +92,7 @@ let view_typ_shown =
      context inspector. */
   let link = site => [
     Attr.class_("binding-link"),
-    Attr.on_click(_ =>
+    Attr.on_click_js_of_ocaml(_ =>
       Effect.Many([
         Effect.Stop_propagation,
         globals.inject_global(JumpToTileInActiveEditor(site)),
@@ -102,9 +102,9 @@ let view_typ_shown =
   let after_tag = tag => [span_c("binder-tag", [text(tag)])];
   let extras = (tile: Id.t): option(Code.extras) =>
     switch (Id.Map.find(vars, tile)) {
-    | Some({site: None, tag: None, _})
+    | Some({ site: None, tag: None, _ })
     | None => None
-    | Some({site, tag, _}) =>
+    | Some({ site, tag, _ }) =>
       Some({
         attrs: Option.value_map(site, ~default=[], ~f=link),
         after: Option.value_map(tag, ~default=[], ~f=after_tag),

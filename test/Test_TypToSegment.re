@@ -369,7 +369,7 @@ let qcheck_dynamic_ids_are_emitted =
       QCheck_Util.arb_typ(~minimal_idents=false, 12),
     ),
     ((static_typ, dynamic_typ)) => {
-      let {dynamic_ids, emitted, _} =
+      let { dynamic_ids, emitted, _ } =
         dynamic_ids_and_printed(~static_typ, ~dynamic_typ);
       Id.Set.is_subset(dynamic_ids, ~of_=emitted);
     },
@@ -391,7 +391,7 @@ let qcheck_fully_dynamic_colours_everything =
         | _ => true
         },
       );
-      let {dynamic_ids, tiles, _} =
+      let { dynamic_ids, tiles, _ } =
         dynamic_ids_and_printed(
           ~static_typ=Typ.fresh(Unknown(Internal)),
           ~dynamic_typ,
@@ -407,7 +407,7 @@ let qcheck_identical_colours_nothing =
     ~count=300,
     QCheck_Util.arb_typ(~minimal_idents=false, 12),
     typ => {
-      let {dynamic_ids, _} =
+      let { dynamic_ids, _ } =
         dynamic_ids_and_printed(~static_typ=typ, ~dynamic_typ=typ);
       Id.Set.is_empty(dynamic_ids);
     },
@@ -494,7 +494,7 @@ let printed_vars = (~ctx=?, typ: Typ.t): list((string, string)) => {
     TypToSegment.typ_to_segment_shown(~settings, ~ctx?, typ);
   List.filter_map(token_tiles(segment), ~f=((id, token)) =>
     Id.Map.find(shown, id)
-    |> Option.map(~f=({written, tag, _}: Typ.shown_var) =>
+    |> Option.map(~f=({ written, tag, _ }: Typ.shown_var) =>
          (token, written ++ Option.value(tag, ~default=""))
        )
   );
@@ -639,7 +639,7 @@ let abstract_rec_tests = {
     Id.Map.fold(
       info_map(src), ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
       switch (info) {
-      | InfoExp({user_term, elab_syn_ty: ty, ctx, _})
+      | InfoExp({ user_term, elab_syn_ty: ty, ctx, _ })
           when Id.equal(id, Info.id_of(info)) && is_target(user_term.term) => [
           print_shown_typ(~ctx, ty),
           ...acc,
@@ -652,7 +652,7 @@ let abstract_rec_tests = {
     Id.Map.fold(
       info_map(src), ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
       switch (info) {
-      | InfoExp({user_term, ana, ctx, _})
+      | InfoExp({ user_term, ana, ctx, _ })
           when Id.equal(id, Info.id_of(info)) && is_target(user_term.term) => [
           print_shown_typ(~ctx, ana),
           ...acc,
@@ -664,7 +664,7 @@ let abstract_rec_tests = {
     Id.Map.fold(
       info_map(src), ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
       switch (info) {
-      | InfoTyp({message: Some(TypOk(TypeAlias(n, ty))), ctx, _})
+      | InfoTyp({ message: Some(TypOk(TypeAlias(n, ty))), ctx, _ })
           when
             Id.equal(id, Info.id_of(info))
             && String.equal(TyVar.written(n), name) => [
@@ -946,7 +946,7 @@ let abstract_rec_tests = {
               ~init=None,
               ~f=(~key as id, ~data as info: Info.t, acc) =>
               switch (info) {
-              | InfoExp({user_term: {term: EmptyHole, _}, ana, ctx, _})
+              | InfoExp({ user_term: { term: EmptyHole, _ }, ana, ctx, _ })
                   when Id.equal(id, Info.id_of(info)) =>
                 Some((ctx, ana))
               | _ => acc
