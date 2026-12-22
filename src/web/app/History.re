@@ -65,16 +65,16 @@ let restore = (m: Page.Model.t): Page.Model.t => {
 };
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type state = Page.Model.t;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type entry = {
     state,
     focus: option(Haz3lcore.FocusEffect.snapshot),
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: state,
     undo_stack: list(Updated.t(entry)),
@@ -149,10 +149,10 @@ module Update = {
       };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   let update =
       (
         ~import_log,

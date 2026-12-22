@@ -281,7 +281,7 @@ let tests = (
         };
         let stale = Lazy.force(History.stale_syntax);
         switch (History.slim(page).editors) {
-        | Tutorial({exercises: [ex], _}) =>
+        | Tutorial({ exercises: [ex], _ }) =>
           check(
             bool,
             "part editors hold the placeholder",
@@ -315,9 +315,9 @@ let tests = (
         let m = mark_results(mk_model());
         let cell =
           switch (m.current.editors) {
-          | Scratch({scratchpads, current}) =>
+          | Scratch({ scratchpads, current }) =>
             switch (List.nth_exn(scratchpads, current).kind) {
-            | Code({editor, _}) => editor
+            | Code({ editor, _ }) => editor
             | Drv(_) => failwith("expected Code scratchpad")
             }
           | _ => failwith("expected Scratch mode")
@@ -334,7 +334,7 @@ let tests = (
         };
         let config_cell = (p: Page.Model.t) =>
           switch (p.editors) {
-          | Config({configs: [(_, c)], _}) => c
+          | Config({ configs: [(_, c)], _ }) => c
           | _ => failwith("expected one Config slide")
           };
         let kept = config_cell(History.slim(page));
@@ -429,7 +429,7 @@ let tests = (
           let saw_drv = ref(false);
           let saw_thm = ref(false);
           switch (slimmed.editors) {
-          | Exercises({exercises, _}) =>
+          | Exercises({ exercises, _ }) =>
             List.iter(
               exercises,
               ~f=
@@ -663,8 +663,8 @@ let tests = (
             });
           let extract_drv = (p: Page.Model.t) =>
             switch (p.editors) {
-            | Scratch({scratchpads: [{kind: Drv(dm), _}], _})
-            | Documentation({scratchpads: [{kind: Drv(dm), _}], _}) => dm
+            | Scratch({ scratchpads: [{ kind: Drv(dm), _ }], _ })
+            | Documentation({ scratchpads: [{ kind: Drv(dm), _ }], _ }) => dm
             | _ => failwith("expected one Drv slide")
             };
           let check_one = (~drop_results: bool) => {

@@ -36,9 +36,9 @@ jobs:
     runs-on: ubuntu-latest
     # Without this, GitHub's 360-min default applies. A harness that hangs is
     # stopped by bench/perf_report.py's per-run timeout (RUN_TIMEOUT_S); at
-    # most two runs can hang (the head's work counter is not run once the
-    # base's has failed, and timings stop at the first failing round), which
-    # with setup and builds stays inside this.
+    # most three runs can hang (the head's work counter is not run once the
+    # base's has failed, and incremental and timing rounds stop at the first
+    # failing run), which with setup and builds stays inside this.
     timeout-minutes: 60
     permissions:
       contents: read
@@ -64,7 +64,9 @@ jobs:
           persist-credentials: false
 
       # Seconds, before minutes of building: a broken comparison or comment
-      # script fails here rather than misreport.
+      # script fails here rather than misreport. The incremental harness's
+      # smoke tests need a built bundle, so they skip here and run after
+      # the head's is built.
       - name: Test the report tooling
         run: |
           python3 -m unittest discover -s _perf/tooling/bench -p 'test_*.py'
@@ -107,11 +109,24 @@ jobs:
         run: |
           mkdir -p bench
           cp -p _perf/tooling/bench/perf-compare.sh _perf/tooling/bench/perf_report.py bench/
-          for f in dune perf_work.re hazel_bench.re eval-bench.hz; do
+          for f in dune editorWork.re editorWork.rei perf_work.re perf_incr.re test_perf_incr.py hazel_bench.re eval-bench.hz; do
             [ -f "bench/$f" ] || cp -p "_perf/tooling/bench/$f" "bench/$f"
           done
           export DUNE_CACHE=enabled
           bench/perf-compare.sh --out _perf/report _perf/base
+
+      # Against the head's bundle, with the tests beside the perf_incr.re it
+      # was built from (the head's own, or the tooling's when the head has
+      # none). PERF_INCR_BUNDLE makes a missing bundle a failure, not a skip;
+      # a head whose harness did not build is already in the report.
+      - name: Test the incremental harness
+        run: |
+          bundle=_perf/report/bundles/head/perf_incr.bc.js
+          if [ ! -f "$bundle" ]; then
+            echo "::warning::no head perf_incr.bc.js to test; the report says why"
+            exit 0
+          fi
+          PERF_INCR_BUNDLE="$bundle" python3 -m unittest discover -s bench -p test_perf_incr.py -v
 
       - name: Write the job summary
         run: |
