@@ -552,6 +552,48 @@ let tests = (
         };
       },
     ),
+    /* The new name of a renamed binder must not be captured either, by a
+       binder further in or by another binder of the same pattern: with
+       f := x, `fun x -> fun x' -> (f, x)` must not become
+       `fun x' -> fun x' -> (x, x')`. */
+    test_case(
+      "a renamed binder's new name is not captured",
+      `Quick,
+      () => {
+        let env = Environment.of_list([("f", Exp.var("x"))]);
+        let nested = (outer, inner, first) =>
+          Exp.fn(
+            Pat.var(outer),
+            Exp.fn(
+              Pat.var(inner),
+              Exp.tuple([first, Exp.var(outer)]),
+              None,
+              None,
+            ),
+            None,
+            None,
+          );
+        check(
+          exp,
+          "f -> x in fun x -> fun x' -> (f, x)",
+          nested("y", "z", Exp.var("x")),
+          Substitution.in_exp(env, nested("x", "x'", Exp.var("f"))),
+        );
+        let paired = (left, right, first) =>
+          Exp.fn(
+            Pat.tuple([Pat.var(left), Pat.var(right)]),
+            Exp.tuple([first, Exp.var(left)]),
+            None,
+            None,
+          );
+        check(
+          exp,
+          "f -> x in fun (x, x') -> (f, x)",
+          paired("y", "z", Exp.var("x")),
+          Substitution.in_exp(env, paired("x", "x'", Exp.var("f"))),
+        );
+      },
+    ),
     /* Stepping `let y = 1 in (fun x -> x + y)(x)` with x unbound: x is free
        in the term but nothing inserted mentions it, so `fun x` keeps its
        name. */
