@@ -3232,9 +3232,7 @@ and uexp_to_info_map =
   /* The value of an `if` or a `case` is a branch's, and the branches can
      differ in what they need: one of unknown type may already be the record,
      or not, beside one that has to be lifted. The whole has one type, their
-     meet, so lifting it by that type would wrap such a record twice. Each
-     branch is analyzed against the labeled type instead, and lifted, or left
-     to its cast, on its own. */
+     meet, so lifting it by that type would wrap such a record twice. */
   let rec ends_in_branches = (e: Exp.t) =>
     switch (e.term) {
     | If(_)
@@ -3286,12 +3284,52 @@ and uexp_to_info_map =
     | Module(_) => false
     };
 
+  /* So each branch is analyzed against the labeled type, and is lifted, or
+     cast to it, on its own. The whole is then the record of its own field,
+     `(a=(if c then (a=1) else v : (a=Int)).a)`, and so on down a nested
+     label: it can be taken apart even while no branch is chosen yet, as when
+     `c` is a hole. */
+  let lift_branches = () => {
+    let (info, elab, m) = default_case();
+    let rec expand = (ty: Typ.t, source: Id.t, e: Exp.t): Exp.t =>
+      switch (Typ.weak_head_normalize(ctx, ty).term) {
+      | Prod([{ term: TupLabel({ term: Label(l), _ }, field_ty), _ }]) =>
+        let label: Exp.term = Label(l);
+        let field =
+          IdTagged.derived(
+            ~salt="branches:dot",
+            source,
+            Dot(e, IdTagged.derived(~salt="branches:label", source, label)): Exp.term,
+          );
+        IdTagged.derived(
+          ~salt="branches:tuple",
+          source,
+          Tuple([
+            Exp.labeled_field(
+              ~salt="branches:field",
+              ~source,
+              l,
+              expand(field_ty, Exp.rep_id(field), field),
+            ),
+          ]): Exp.term,
+        );
+      /* Only this one form of type is a label to take the field of. */
+      | _ => e
+      };
+    /* The record takes the expression's own id, as a lifted value's does. */
+    let source = Exp.rep_id(uexp);
+    let value = IdTagged.derived(~salt="autolabel:value", source, elab.term);
+    let elab_term = rewrap(expand(ana, source, value).term);
+    let info: Info.exp = {
+      ...info,
+      elab_term,
+    };
+    (info, elab_term, add_info(IdTagged.ids(uexp), InfoExp(info), m));
+  };
+
   switch (Typ.weak_head_normalize(ctx, ana).term) {
   | Prod([{ term: TupLabel({ term: Label(l1), _ }, ana_ty), _ }])
-      when
-        !tuple_case_owns(uexp, l1)
-        && !is_raw_hole(uexp)
-        && !ends_in_branches(uexp) =>
+      when !tuple_case_owns(uexp, l1) && !is_raw_hole(uexp) =>
     let (e, _, m) = go(~ana=syn, uexp, m);
     /* The value's own type, a recursive one unrolled: `rec t -> ?` is as
        unknown as `?`, and `rec t -> (a=Int)` already has the label. */
@@ -3321,7 +3359,9 @@ and uexp_to_info_map =
     | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
-    | Sig(_) => autolabel_singleton_tuple(uexp, ana_ty, l1, m)
+    | Sig(_) =>
+      ends_in_branches(uexp)
+        ? lift_branches() : autolabel_singleton_tuple(uexp, ana_ty, l1, m)
     };
   /* Only this one form of type has a single label to lift into, so at any
      other, whatever it is, there is nothing to lift. */

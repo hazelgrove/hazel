@@ -266,6 +266,20 @@ let tests = (
         parse_and_evaluate_test(expected, program)
       )
     ),
+    /* Which branch runs isn't known, but that the value is a record is. */
+    test_case("An undecided if or case is the record all the same", `Quick, () =>
+      List.iter(
+        [
+          {|let x : (a=Int) = if ? then 1 else 2 in let (a=y) = x in 5|},
+          {|let x : (a=Int) = case ? | 1 => 1 | _ => 2 end in let (a=y) = x in 5|},
+          {|let x : (a=(b=Int)) = if ? then 1 else 2 in let (a=(b=y)) = x in 5|},
+          {|let v : ? = (a=2) in let x : (a=Int) = if ? then v else 1 in let (a=y) = x in 5|},
+          {|let x : (a=Int) = if true then ? else 1 in let (a=y) = x in 5|},
+        ],
+        ~f=program =>
+        parse_and_evaluate_test("5", program)
+      )
+    ),
     test_case("A branch that isn't the record is lifted", `Quick, () =>
       List.iter(
         [
