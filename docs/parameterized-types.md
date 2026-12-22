@@ -266,8 +266,8 @@ let k : poly a -> a -> a = fun x -> x in     # typfun inserted #
   pass the expected type to their parts, and a variable or application
   synthesizes its own type, which may be a `poly`. An expected `?` inserts
   nothing.
-- **Instantiation is unchanged**: `id@<Int>(1)`. Applying a `poly` without
-  `@<…>` is an error, as before (implicit instantiation is #1271).
+- **Instantiation** can be written, `id@<Int>(1)`, or left to the call's
+  arguments, `id(1)` (see *Implicit type application* below).
 
 The inserted binders and `@<…>` type instantiations (such as `Some@<Int>`
 inserted for polymorphic constructors) carry implicit ids
@@ -278,11 +278,30 @@ type shown as a term's own type (`id` shows as `a -> a`), and results,
 probes and the stepper hide inserted `typfun`s and `@<…>` instantiations
 (auto-stepping hidden instantiations in the stepper). An error message, or
 a type compared with an expected type that has none, still shows an
-outermost implicit `poly`, dimmed: `id(1)` reads "`poly a -> a -> a`
-inconsistent with expected type `? -> ?`". A nested one is always shown:
+outermost implicit `poly`, dimmed: `id + 1` reads "`poly a -> a -> a`
+inconsistent with expected type `Int`". A nested one is always shown:
 `(id, 1)` has type `(poly a -> a -> a, Int)`. On, inserted `poly`s,
 `typfun`s, and `@<…>` instantiations are shown dimmed everywhere they are
 displayed (inspector, evaluation results, stepper, and probes).
+
+### Implicit type application
+
+A call to a `poly` function that writes no type arguments gets them from
+its arguments (#1271, `Instantiation`): `id(1)` elaborates as `id@<Int>(1)`
+does, and `map(f, t)` inside `map` as `map@<a, b>(f, t)` does.
+
+- Each argument is analyzed once, against its parameter type with the type
+  variables read as `?`; its type says what they are. Function literals,
+  empty holes and deferred arguments go last, checked against what the
+  others said.
+- A variable nothing speaks for is `?`. So is one whose uses do not meet
+  (`pair(1, true)` for `pair : (a, a) -> [a]`), and then the callee is
+  marked. The cursor inspector shows what was found at the callee.
+- Only a callee is instantiated. `map(id, xs)` still needs
+  `map(id@<Int>, xs)`, and constructors keep their own rule (above).
+
+`docs/design/implicit-type-application.md` gives the reasons, and what is
+still open.
 
 ### Keywords
 
