@@ -248,5 +248,28 @@ let twice : poly b -> b -> b = typfun b -> fun y -> id@<b>(id@<b>(y)) in
 twice@<Int>(3)|},
     ),
     steps_to_value("Stepper: a program with each parameterized form", demo),
+    steps_to_value(
+      "Stepper: an implicit typfun around a module's constructors",
+      {|module M = { type Opt(b) = + Non + Som(b); type IntOpt = Opt(Int) } in
+type T = M.IntOpt in
+let f : (a, T) -> M.Opt(a) = fun (x, t) -> case t | Non => Non | Som(_) => Som(x) end in
+(f@<Bool>(true, Som(3)), f@<String>("s", Non))|},
+    ),
+    steps_to_value(
+      "Stepper: a recursive family at an implicit element type",
+      {|type Tree(b) = + Leaf + Node(Tree(b), b, Tree(b)) in
+let mirror : Tree(a) -> Tree(a) = fun t ->
+  case t
+  | Leaf => Leaf
+  | Node(l, x, r) => Node(mirror@<a>(r), x, mirror@<a>(l))
+  end in
+mirror@<Int>(Node(Leaf, 1, Node(Leaf, 2, Leaf)))|},
+    ),
+    steps_to_value(
+      "Stepper: a signature's recursive member under an implicit typfun",
+      {|let m : { type L(b) = + Nil + Cons(b, L(b)); let two : a -> L(a) } =
+  { let two = fun x -> Cons(x, Cons(x, Nil)) } in
+(m@<Int>).two(4)|},
+    ),
   ],
 );

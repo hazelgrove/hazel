@@ -1295,5 +1295,34 @@ let f : a -> StringResult(a) = fun x -> Ok(1) in f|},
         );
       },
     ),
+    test_case(
+      "free variables are quantified around a module's or a signature's types",
+      `Quick,
+      () => {
+        let m = "module M = { type Opt(b) = + Non + Som(b); type IntOpt = Opt(Int) } in ";
+        List.iter(
+          ~f=no_errors,
+          [
+            m
+            ++ {|let get : (M.Opt(a), a) -> a = fun (o, d) -> case o | Non => d | Som(x) => x end in (get@<Int>(Som(3), 0), get@<Bool>(Non, true))|},
+            /* The alias of an application hides no constructor. */
+            m
+            ++ {|type S = M.Opt in type T = M.IntOpt in
+let f : (a, T) -> S(a) = fun (x, t) -> case t | Non => Non | Som(_) => Som(x) end in
+(f@<Bool>(true, Som(3)), Som("s"))|},
+            /* A nested module's types name the outer module's. */
+            {|module O = { type Box(b) = + B(b); module I = { type U(c) = Box((c, Int)) } } in
+let f : a -> O.I.U(a) = fun x -> B((x, 1)) in f@<Bool>(true)|},
+            {|let m : { type F(b) = + N + C(b); let x : F(Int); let f : a -> F(a) } = { let x = C(3); let f = fun y -> C(y) } in ((m@<Bool>).x, (m@<Bool>).f(true))|},
+            {|let m : { type L(b) = + Nil + Cons(b, L(b)); let two : a -> L(a) } = { let two = fun x -> Cons(x, Cons(x, Nil)) } in (m@<Int>).two(4)|},
+          ],
+        );
+        /* A nested module under an implicit `typfun` exports no types. */
+        has_error(
+          {|module O = { type Box(b) = + B(b); module I : { let g : a -> Int } = { type T = Box(Int); let g = fun x -> 1 } } in
+let y : O.I.T = ? in y|},
+        );
+      },
+    ),
   ],
 );

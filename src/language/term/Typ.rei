@@ -171,9 +171,9 @@ let bind_tpat_abstract:
    from the body. */
 let under_binder: (Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t);
 
-/* ctx extended with [tp]'s variables as abstract type parameters of kind
-   Type, for a binder already named apart from ctx. */
-let bind_apart: (Ctx.t, TPat.t) => Ctx.t;
+/* ctx extended with [tp]'s variables as abstract types, of kind Type by
+   default, for a binder already named apart from ctx. */
+let bind_apart: (~typ_kind: TypKind.t=?, Ctx.t, TPat.t) => Ctx.t;
 
 /* The type variable that `x`, written where ctx is in scope, refers to:
    the latest one bound under that written name. A renaming refers to

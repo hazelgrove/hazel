@@ -731,13 +731,14 @@ let shadows = (ctx: Ctx.t, tp: TPat.t): bool =>
    binder already named apart from ctx (by under_binder or shared_binder):
    bound as it is, a binder that shadows would capture types in ctx that
    mention the name it shadows. */
-let bind_apart = (ctx: Ctx.t, tp: TPat.t): Ctx.t =>
+let bind_apart =
+    (~typ_kind: TypKind.t=TypKind.Type, ctx: Ctx.t, tp: TPat.t): Ctx.t =>
   List.fold_left(TPat.tyvars_of(tp), ~init=ctx, ~f=(ctx, name) =>
     Ctx.extend_tvar(
       ctx,
       {
         kind: Abstract,
-        typ_kind: TypKind.Type,
+        typ_kind,
         name,
         id: Id.invalid,
       },
@@ -1288,7 +1289,7 @@ let show_vars_in_applied =
            =
         (continue, node) => {
       let replaced = IdTagged.replace_temp(node);
-      if (List.equal(Id.equal, IdTagged.ids(node), [Id.invalid])) {
+      if (IdTagged.is_temp(node)) {
         minted := Id.Set.add(minted^, IdTagged.rep_id(replaced));
       };
       continue(replaced);

@@ -171,7 +171,8 @@ let rec erase_kind_errors =
     ...ty,
     term,
   };
-  switch (kind_of_typ(ctx, ty)) {
+  let kind = kind_of_typ(ctx, ty);
+  switch (kind) {
   | TypKind.Arrow(_) when !any_kind => unknown()
   | TypKind.Arrow(_)
   | TypKind.Type
@@ -212,11 +213,18 @@ let rec erase_kind_errors =
           erase_kind_errors(~any_kind=false, Typ.bind_apart(ctx, tp), body),
         ),
       )
+    /* A recursive type's name has the kind of the type. A signature's type
+       member `type L(a) = ... L(a) ...` is a `rec` of a type function by the
+       time it is judged (Typ.desugar_sig). */
     | Rec(tp, body) =>
       rewrap(
         Rec(
           tp,
-          erase_kind_errors(~any_kind, Typ.bind_apart(ctx, tp), body),
+          erase_kind_errors(
+            ~any_kind,
+            Typ.bind_apart(~typ_kind=kind, ctx, tp),
+            body,
+          ),
         ),
       )
     | TypTuple(ts) => rewrap(TypTuple(List.map(~f=go, ts)))

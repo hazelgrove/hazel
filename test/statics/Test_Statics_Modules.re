@@ -1113,6 +1113,20 @@ let test_sig_type_member_in_scope =
           "(Bool, Int)",
           {|module M : { type F(a) = (a, Int); let x : F(Bool) } = { let x = (true, 3) } in M.x|},
         ),
+        /* a member with parameters: its constructors, and itself in its own
+           definition */
+        (
+          "Int",
+          {|module M : { type F(a) = + N + C(a); let x : F(Int) } = { let x = C(3) } in case M.x | N => 0 | C(n) => n end|},
+        ),
+        (
+          "Int",
+          {|module M : { type L(a) = + Nil + Cons(a, L(a)); let x : L(Int) } = { let x = Cons(1, Cons(2, Nil)) } in case M.x | Nil => 0 | Cons(n, _) => n end|},
+        ),
+        (
+          "Int",
+          {|module M : { type L = abs a -> abs b -> + Nil + Cons(a, b, L(b)(a)); let x : L(Int)(Bool) } = { let x = Cons(1, true, Cons(false, 2, Nil)) } in case M.x | Nil => 0 | Cons(n, _, _) => n end|},
+        ),
         (
           "Int",
           {|module M : { type L = +Nil +Cons(Int, L); let x : L } = { type L = +Nil +Cons(Int, L); let x = Cons(1, Nil) } in case M.x | Nil => 0 | Cons(n, _) => n end|},
