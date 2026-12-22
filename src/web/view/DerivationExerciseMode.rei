@@ -47,6 +47,12 @@ module Model: {
     (~scratch_mode: bool, t) =>
     list((option(string), list(CodeEditable.Model.t)));
 };
+let verified_tree:
+  (
+    DerivationExercise.p(Haz3lcore.Editor.t),
+    DerivationExercise.stitched(CellEditor.Model.t)
+  ) =>
+  DrvGrading.VerifiedTree.t;
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type instructor =
@@ -89,6 +95,8 @@ module Selection: {
     | TextBox
     | InCell(DerivationExercise.pos, CellEditor.Selection.t);
   let pos_of: t => option(DerivationExercise.pos);
+  /** `selection`, moved to a cell of `Model.t` if it names none. */
+  let clamp: (~selection: t, Model.t) => t;
   let get_cursor_info:
     (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
     Cursor.cursor(Update.t);
