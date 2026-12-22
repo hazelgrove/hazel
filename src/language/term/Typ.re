@@ -439,6 +439,10 @@ let is_open_entry = (entry: TupleEntry.t(t)): bool =>
   | Some((Some(_), _))
   | None => false
   };
+let value_label_claim = (entry: TupleEntry.t(t)): TupleEntry.claim =>
+  is_open_entry(entry)
+    ? Written(IdTagged.IdTag.temp(), Label.temp(EmptyHole))
+    : label_claim(entry);
 /* A product entry's label and type, if it is labeled */
 let match_tup_label =
     (entry: TupleEntry.t(t)): option((LabeledTuple.label, t)) =>

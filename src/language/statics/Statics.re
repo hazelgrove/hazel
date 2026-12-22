@@ -3393,15 +3393,18 @@ and upat_to_info_map =
                 )
               | None => (Unlabeled(info.ty), Unlabeled(info.syn_ty))
               };
-            /* While either label is unknown the entry may not match its
-               field at all, as a hole may not. Nor may an entry with a label
-               written on it if the field is `?`: its value may have another
-               label. An entry without one matches whatever the value's. */
+            /* While it is not known whether the entry's label is the value's,
+               it may not match at all, as a hole may not. */
             let may_miss =
-              switch (entry) {
-              | Labeled(_) =>
-                TupleEntry.label_unknown(entry) || Typ.is_open_entry(ana)
-              | Unlabeled(_) => TupleEntry.label_unknown(ana)
+              switch (
+                TupleEntry.line_up(
+                  TupleEntry.term_claim(entry),
+                  Typ.value_label_claim(ana),
+                )
+              ) {
+              | Agree(_) => false
+              | Differ
+              | NotKnownYet(_) => true
               };
             let constraint_ =
               may_miss

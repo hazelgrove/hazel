@@ -1331,12 +1331,31 @@ let no_errors_editor_parse = (name: string, code: string) =>
     )
   );
 
-/* Whether an entry matches its field is open while either label is unknown,
-   so it may not match, as a hole may not: the wildcard after it is needed */
+/* An entry without a label matches whatever the value's is, so after such
+   entries nothing is left, even while the value's label is not known
+   (2782/F90). One with a label may not match then, nor may one whose own
+   label is not known: the wildcard after it is needed. */
+let unknown_label_scrutinee_redundant =
+  test_case(
+    "Unknown label in the scrutinee: a wildcard after unlabeled entries is redundant",
+    `Quick,
+    () =>
+    Alcotest.check(
+      list(testable_issue),
+      "Static Errors",
+      [Marks([Redundant])],
+      collect_errors(
+        statics(parse_exp("case (?=1, b=2) | (x, y) => x | _ => 0 end")),
+      )
+      |> issue_map_of_marks_map
+      |> Id.Map.data,
+    )
+  );
+
 let unknown_label_scrutinee_irredundant =
   no_errors_editor_parse(
-    "Unknown label in the scrutinee: a later wildcard is not redundant",
-    "case (?=1, b=2) | (x, y) => x | _ => 0 end",
+    "Unknown label in the scrutinee: a wildcard after a labeled entry is not redundant",
+    "case (?=1, b=2) | (a=x, y) => x | _ => 0 end",
   );
 
 let unknown_label_pattern_irredundant =
@@ -1564,6 +1583,7 @@ let tests = (
     function_scrutinee,
     type_function_scrutinee,
     fun_labeled_tuple,
+    unknown_label_scrutinee_redundant,
     unknown_label_scrutinee_irredundant,
     unknown_label_pattern_irredundant,
     label_type,
