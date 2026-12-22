@@ -106,7 +106,7 @@ let rec match_exp =
   | (Deferral(_), _) => None
   | (Undefined, Undefined) => Some(ctx)
   | (Undefined, _) => None
-  | (Atom(a1), Atom(a2)) when Atom.same(a1, a2) => Some(ctx)
+  | (Atom(a1), Atom(a2)) when Atom.equal(a1, a2) => Some(ctx)
   | (Atom(_), _) => None
   | (ListLit(xs), ListLit(ys)) when List.length(xs) == List.length(ys) =>
     OptUtil.fold_left_opt(
@@ -286,7 +286,7 @@ and match_pat = (pat_r: Pat.t, pat: Pat.t): option(alphas) =>
   | (Wild, _) => None
   | (Var(x), Var(y)) => Some([(x, y)])
   | (Var(_), _) => None
-  | (Atom(a1), Atom(a2)) when Atom.same(a1, a2) => Some([])
+  | (Atom(a1), Atom(a2)) when Atom.equal(a1, a2) => Some([])
   | (Atom(_), _) => None
   | (ListLit(xs), ListLit(ys)) when List.length(xs) == List.length(ys) =>
     OptUtil.fold_left_opt(

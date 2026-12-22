@@ -82,7 +82,7 @@ module Ctr = {
      floats; ints are bare numerals. */
   let of_int = n => mk(Bigint.to_string(n), 0);
   let of_sint = n => mk(string_of_int(n), 0);
-  /* Keyed by `FloatUtil.bits`, as `Atom.same` compares floats; the "f"
+  /* Keyed by `FloatUtil.bits`, as `Atom.equal` compares floats; the "f"
      matters since 0.0 has bits 0. `float_of_ctr` inverts it, with `None`
      for any ctr it didn't make: one without the "f" prefix, with a payload
      that isn't an int64, or with one `of_float` wouldn't write (e.g. "f007",
