@@ -940,11 +940,11 @@ in 1|},
       )
     ),
     elaborates(
-      "A type applied in a pattern's ascription",
+      "A type applied in a pattern's ascription (#1625)",
       "let [(A: (Bool(Bool))), (_: (String))] = 0 in ()",
     ),
     elaborates(
-      "A type application in a sum's argument",
+      "A type application in a sum's argument (#1625)",
       "type x = + B((poly x -> ?)(?)) in case a | B => 0| B => 0 end",
     ),
     QCheck_alcotest.to_alcotest(
