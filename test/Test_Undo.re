@@ -512,40 +512,26 @@ let tests = (
       },
     ),
     test_case(
-      "a generated chat title leaves a real edit on the redo stack",
+      "undo and redo keep a chat title generated in between",
       `Quick,
       () => {
-        let chats = (m: History.Model.t) =>
-          switch (m.current.editors) {
-          | Scratch(s) =>
-            switch (List.nth_exn(s.scratchpads, s.current).kind) {
-            | Code({ agent, _ }) => agent.chat_system
-            | Drv(_) => fail("expected code")
-            }
-          | _ => fail("expected scratch mode")
-          };
+        let title = (m, id) =>
+          ChatSystem.Utils.find_chat(id, scratchpad_of(m).agent.chat_system).
+            title;
         let m = apply(mk_model(), insert("1"));
-        let id = chats(m).current;
-        let after =
+        let id = scratchpad_of(m).agent.chat_system.current;
+        let name = (m, title) =>
           apply(
-            apply(m, undo),
+            m,
             Editors(
-              Scratch(AgentAction(HandleChatNamingResponse("Sum", id))),
+              Scratch(AgentAction(HandleChatNamingResponse(title, id))),
             ),
           );
-        check(
-          string,
-          "title applied",
-          "Sum",
-          ChatSystem.Utils.find_chat(id, chats(after)).title,
-        );
-        check(int, "no undo entry", 0, undo_len(after));
-        check(
-          string,
-          "redo edit",
-          text_of(m),
-          text_of(apply(after, redo)),
-        );
+        let redone = apply(name(apply(m, undo), "Sum"), redo);
+        check(string, "redo edit", text_of(m), text_of(redone));
+        check(string, "redo keeps the title", "Sum", title(redone, id));
+        let undone = apply(name(m, "Late"), undo);
+        check(string, "undo keeps the title", "Late", title(undone, id));
       },
     ),
     title_case(

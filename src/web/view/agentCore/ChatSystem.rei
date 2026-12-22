@@ -28,6 +28,10 @@ module Utils: {
   let new_chat:
     (~system_prompt: string, ~dev_notes: string, Model.t) => Model.t;
   let delete_chat: (Haz3lcore.Id.t, Model.t) => Model.t;
+  /* Gives each chat the title the function has for it; the model itself when
+     no title changes. */
+  let set_titles:
+    (~title_of: Haz3lcore.Id.t => option(string), Model.t) => Model.t;
   let chats_to_list: Model.t => list(Chat.Model.t);
   let init: (~system_prompt: string, ~dev_notes: string) => Model.t;
   let derive_slash_menu_from_content:

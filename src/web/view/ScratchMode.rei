@@ -43,6 +43,9 @@ module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = (int, list(Scratchpad.persistent));
   let scratchpad_names: t => list(string);
+  /* The model with `from`'s titles for the chats they share; the model itself
+     when no title differs. */
+  let keep_chat_titles: (~from: t, t) => t;
 };
 module Persist: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

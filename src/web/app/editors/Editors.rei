@@ -10,6 +10,9 @@ module Model: {
     | Config(ConfigurationMode.Model.t)
     | Tutorial(TutorialsMode.Model.t);
   let mode_of: t => mode;
+  /* The model with `from`'s titles for the chats they share; the model itself
+     when no title differs. */
+  let keep_chat_titles: (~from: t, t) => t;
   let mode_string: t => string;
   let supports_viewport_culling: t => bool;
   let editor_key: t => string;

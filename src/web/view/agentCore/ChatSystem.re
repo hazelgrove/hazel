@@ -75,6 +75,24 @@ module Utils = {
     };
   };
 
+  /* Gives each chat the title `title_of` has for it. Returns `model` itself
+     when no title changes. */
+  let set_titles =
+      (~title_of: Id.t => option(string), model: Model.t): Model.t => {
+    let retitle = (chat: Chat.Model.t): option(Chat.Model.t) =>
+      switch (title_of(chat.id)) {
+      | Some(title) when !String.equal(title, chat.title) =>
+        Some({
+          ...chat,
+          title,
+        })
+      | Some(_)
+      | None => None
+      };
+    List.filter_map(Id.Map.data(model.chat_map), ~f=retitle)
+    |> List.fold(~init=model, ~f=(model, chat) => update_chat(chat, model));
+  };
+
   let chats_to_list = (model: Model.t): list(Chat.Model.t) => {
     // Converts the map of chats to a list of chats
     // ordered by the created_at timestamp

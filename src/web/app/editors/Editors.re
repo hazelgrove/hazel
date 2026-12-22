@@ -21,6 +21,25 @@ module Model = {
     | Config(_) => Config
     | Tutorial(_) => Tutorial;
 
+  /* `model` with `from`'s titles for the chats they share; `model` itself when
+     no title differs. Only scratchpads have chats, and chats of one mode are
+     never in the other. */
+  let keep_chat_titles = (~from: t, model: t): t => {
+    let keep = (~wrap, from, m) => {
+      let kept = ScratchMode.Model.keep_chat_titles(~from, m);
+      phys_equal(kept, m) ? model : wrap(kept);
+    };
+    switch (from, model) {
+    | (Scratch(from), Scratch(m)) => keep(~wrap=m => Scratch(m), from, m)
+    | (Documentation(from), Documentation(m)) =>
+      keep(~wrap=m => Documentation(m), from, m)
+    | (
+        Scratch(_) | Documentation(_) | Exercises(_) | Config(_) | Tutorial(_),
+        Scratch(_) | Documentation(_) | Exercises(_) | Config(_) | Tutorial(_),
+      ) => model
+    };
+  };
+
   let mode_string: t => string =
     fun
     | Scratch(_) => "Scratch"

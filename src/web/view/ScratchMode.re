@@ -145,6 +145,51 @@ module Model = {
 
   let scratchpad_names = (model: t): list(string) =>
     List.map(~f=(s: Scratchpad.t) => s.name, model.scratchpads);
+
+  let chat_title = (model: t, chat_id: Id.t): option(string) =>
+    List.find_map(model.scratchpads, ~f=(s: Scratchpad.t) =>
+      switch (s.kind) {
+      | Code({ agent, _ }) =>
+        Id.Map.find(agent.chat_system.chat_map, chat_id)
+        |> Option.map(~f=(chat: Chat.Model.t) => chat.title)
+      | Drv(_) => None
+      }
+    );
+
+  /* `model` with `from`'s titles for the chats they share; `model` itself when
+     no title differs. */
+  let keep_chat_titles = (~from: t, model: t): t => {
+    let retitle = (s: Scratchpad.t): Scratchpad.t =>
+      switch (s.kind) {
+      | Code({ editor, agent }) =>
+        let chat_system =
+          ChatSystem.Utils.set_titles(
+            ~title_of=chat_title(from),
+            agent.chat_system,
+          );
+        phys_equal(chat_system, agent.chat_system)
+          ? s
+          : {
+            ...s,
+            kind:
+              Code({
+                editor,
+                agent: {
+                  ...agent,
+                  chat_system,
+                },
+              }),
+          };
+      | Drv(_) => s
+      };
+    let scratchpads = List.map(model.scratchpads, ~f=retitle);
+    List.for_all2_exn(scratchpads, model.scratchpads, ~f=phys_equal)
+      ? model
+      : {
+        ...model,
+        scratchpads,
+      };
+  };
 };
 
 /* Per-slide IndexedDB persistence. Each scratchpad's editor and agent

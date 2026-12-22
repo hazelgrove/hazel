@@ -47,7 +47,9 @@ module Update = {
      range belongs to the live editor, so it is kept only when the restored
      state shows the same editor; otherwise it is reset to None for
      Main.seed_visible_rows to re-measure, as Page.update_model does on a
-     slide or mode switch. Ordinary edits also keep live panel choices. */
+     slide or mode switch. Ordinary edits also keep live panel choices
+     and generated chat titles, which no undo step of their own restores; an
+     import replaced those, so undoing it puts them back. */
   let keep_environment =
       (~from: Model.state, ~full_import, state: Model.state): Model.state => {
     let (f, g) = (from.globals, state.globals);
@@ -61,13 +63,19 @@ module Update = {
         Editors.Model.editor_key(state.editors),
       )
         ? f.visible_rows : None;
+    let editors =
+      full_import
+        ? state.editors
+        : Editors.Model.keep_chat_titles(~from=from.editors, state.editors);
     phys_equal(settings, g.settings)
+    && phys_equal(editors, state.editors)
     && FontMetrics.equal(f.font_metrics, g.font_metrics)
     && Bool.equal(f.meta_down, g.meta_down)
     && Option.equal(Globals.VisibleRows.equal, visible_rows, g.visible_rows)
       ? state
       : {
         ...state,
+        editors,
         globals: {
           ...g,
           settings,
