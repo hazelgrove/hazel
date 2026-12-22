@@ -48,8 +48,9 @@ module Settings = {
     show_unknown_as_hole: bool,
     /* Emit recorded surface spellings of literals/labels (007, 1e3, `a`).
        On for code display and roundtripping; off for result views, where
-       values print canonically (evaluation copies drop lexemes anyway,
-       so keeping them would render results inconsistently). Hole and
+       values print canonically (a computed value has no lexeme, so
+       using the ones that copied values keep would render results
+       inconsistently). Hole and
        unknown-operator lexemes are always emitted. */
     use_literal_lexemes: bool,
     /* Emit lexeme-less EmptyHole as an explicit "?" TILE instead of Grout —
