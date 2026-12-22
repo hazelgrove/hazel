@@ -51,14 +51,13 @@ type cls =
 
 include TermBase.Exp;
 
-let fast_equal_eq =
-  Equality.(
-    equality({
-      ...syntactic_settings,
-      ignore_parens: true,
-      ignore_projectors: true,
-    })
-  );
+let fast_equal_settings =
+  Equality.{
+    ...syntactic_settings,
+    ignore_parens: true,
+    ignore_projectors: true,
+  };
+let fast_equal_eq = Equality.equality(fast_equal_settings);
 let fast_equal = fast_equal_eq.exp;
 let equal = fast_equal;
 
@@ -72,6 +71,9 @@ let annotation_trace = (e: t): list(annotation_entry) =>
    (cf. IncrEval.reuse_check). */
 let fast_equal_with_annotations =
   Equality.with_annotations(fast_equal_eq).exp;
+
+let fast_equal_with_annotations_remembering = () =>
+  Equality.exp_with_annotations_remembering(fast_equal_settings);
 
 let temp: term => t = term => {
   term,

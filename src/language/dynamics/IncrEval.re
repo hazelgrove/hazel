@@ -352,8 +352,13 @@ let update_maps_after_binding =
   with_pat_provenance(~source_id, ~flag, pat, reuse_map);
 };
 
+type same_elab = (Exp.t, Exp.t) => bool;
+
+let same_elab: unit => same_elab = Exp.fast_equal_with_annotations_remembering;
+
 let reuse_check =
     (
+      ~same_elab: same_elab,
       ~prev: t('state),
       ~reuse_map: reuse_map,
       ~eval_info: EvalInfo.t,
@@ -374,9 +379,7 @@ let reuse_check =
       (),
     );
 
-  let elab_same =
-    Exp.fast_equal_with_annotations(entry.prev_elab, info.elab_term);
-  let* () = Option.some_if(elab_same, ());
+  let* () = Option.some_if(same_elab(entry.prev_elab, info.elab_term), ());
 
   let* () =
     Option.some_if(

@@ -97,8 +97,53 @@ type settings = {
   env2: option(Environment.t(Exp.t)) // The environment to look up variables on the right in
 };
 
-let equality =
+/* A comparison made, and its answer, under the first expression's id. The id
+   only finds it: it answers for those two expressions themselves (phys_equal)
+   and for no others. So an id that occurs twice in a program, or a comparison
+   made of an older version of an expression, costs a comparison, and cannot
+   give a wrong answer. */
+type answers = Hashtbl.t(Id.t, (Exp.t, Exp.t, bool));
+
+/* Whether the answer for two expressions is the same wherever they occur.
+   Not with alpha-equivalence, where it depends on the binders around them, nor
+   with a setting that asks something outside of the expressions. */
+let is_context_free =
     (
+      {
+        type_alpha,
+        exp_alpha,
+        use_expr_wildcards,
+        free_var_handler,
+        env1,
+        env2,
+        /* These decide by the two expressions alone. */
+        ignore_parens: _,
+        ignore_projectors: _,
+        ignore_ascriptions: _,
+        ignore_dynamic_errors: _,
+        ignore_function_types: _,
+        ignore_constructor_types: _,
+        ignore_function_names: _,
+        ignore_explicit_unlabelling: _,
+        closures_by_id: _,
+        ignore_filters: _,
+        ignore_unknown_provenance: _,
+        ignore_fixpoints: _,
+      }: settings,
+    )
+    : bool =>
+  !type_alpha
+  && !exp_alpha
+  && Option.is_none(use_expr_wildcards)
+  && Option.is_none(free_var_handler)
+  && Option.is_none(env1)
+  && Option.is_none(env2);
+
+/* Given `answers`, each pair of expressions met on the way is looked up there
+   first, and its answer kept there. Only for settings that are context free. */
+let equality_keeping =
+    (
+      answers: option(answers),
       {
         type_alpha,
         exp_alpha,
@@ -118,9 +163,12 @@ let equality =
         free_var_handler,
         env1,
         env2,
-      }: settings,
+      } as settings: settings,
     )
     : equality => {
+  if (Option.is_some(answers) && !is_context_free(settings)) {
+    failwith("Equality: these settings have no answers to keep");
+  };
   if (!closures_by_id) {
     failwith("full closure equality has not been implemented yet");
   } else {
@@ -133,7 +181,29 @@ let equality =
             alphas_typ: Alphas.t(TyVar.t),
             e1: Exp.t,
             e2: Exp.t,
-          ) => {
+          )
+          : bool =>
+    switch (answers) {
+    | None => exp_forms(alphas_exp, alphas_typ, e1, e2)
+    | Some(answers) =>
+      let id = IdTagged.rep_id(e1);
+      switch (Hashtbl.find(answers, id)) {
+      | Some((a, b, answer)) when phys_equal(a, e1) && phys_equal(b, e2) => answer
+      | Some(_)
+      | None =>
+        let answer = exp_forms(alphas_exp, alphas_typ, e1, e2);
+        Hashtbl.set(answers, ~key=id, ~data=(e1, e2, answer));
+        answer;
+      };
+    }
+  and exp_forms =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        e1: Exp.t,
+        e2: Exp.t,
+      )
+      : bool => {
     let exp' = exp(alphas_exp, alphas_typ);
     let pat' = pat(alphas_exp, alphas_typ);
     let typ' = typ(alphas_exp, alphas_typ);
@@ -932,6 +1002,9 @@ let equality =
   };
 };
 
+let equality = (settings: settings): equality =>
+  equality_keeping(None, settings);
+
 // Useful defaults
 
 let syntactic_settings = {
@@ -986,23 +1059,27 @@ let ignoring_ascriptions =
     ignore_ascriptions: true,
   });
 
-/* In-order trace of the display-significant annotation fields (lexemes and
-   shard-provenance masks) across every IdTagged node of any term sort.
-   Paired with structural equality (which guarantees aligned structure),
-   comparing traces detects lexeme-only edits (e.g. @@ -> @@@) and
-   tile-completion-only edits (e.g. typing `)` in `Water(5`, `[x`, `[Int`)
-   for every sort. */
-let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
-  let acc = ref([]);
-  let f = (continue, t: IdTagged.t(_)) => {
-    acc := [IdTagged.annotation_entry_of(t), ...acc^];
-    continue(t);
-  };
+type visit = {
+  visit:
+    'a.
+    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a),
+
+};
+
+/* Visits every IdTagged node of any term sort, in order. ~f_exp, if given, is
+   for the expressions. */
+let visit_annotated = (~f_exp=?, { visit }: visit, any: Any.t): unit => {
   let f_any = (continue, a: Any.t) =>
     switch (a) {
     | Drv(d) =>
       let _ =
-        DrvTermBase.Any.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, d);
+        DrvTermBase.Any.map_term(
+          ~f_exp=visit,
+          ~f_pat=visit,
+          ~f_typ=visit,
+          ~f_tpat=visit,
+          d,
+        );
       a;
     | Exp(_)
     | Pat(_)
@@ -1016,18 +1093,138 @@ let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
     };
   let _ =
     TermBase.Any.map_term(
-      ~f_exp=f,
-      ~f_pat=f,
-      ~f_typ=f,
-      ~f_tpat=f,
-      ~f_rul=f,
-      ~f_mod=f,
-      ~f_sig=f,
-      ~f_mpat=f,
+      ~f_exp=Option.value(f_exp, ~default=visit),
+      ~f_pat=visit,
+      ~f_typ=visit,
+      ~f_tpat=visit,
+      ~f_rul=visit,
+      ~f_mod=visit,
+      ~f_sig=visit,
+      ~f_mpat=visit,
       ~f_any,
       any,
     );
+  ();
+};
+
+/* In-order trace of the display-significant annotation fields (lexemes and
+   shard-provenance masks) across every IdTagged node of any term sort.
+   Paired with structural equality (which guarantees aligned structure),
+   comparing traces detects lexeme-only edits (e.g. @@ -> @@@) and
+   tile-completion-only edits (e.g. typing `)` in `Water(5`, `[x`, `[Int`)
+   for every sort. */
+let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
+  let acc = ref([]);
+  let visit = (continue, t) => {
+    acc := [IdTagged.annotation_entry_of(t), ...acc^];
+    continue(t);
+  };
+  visit_annotated({ visit: visit }, any);
   acc^;
+};
+
+/* Annotation traces for comparing many expressions that lie in one another. The
+   trace of an expression has that of each expression inside it as a part, so
+   one walk gives them all. */
+module TraceParts = {
+  type trace = array(IdTagged.annotation_entry);
+  type part = {
+    /* filled in when the walk is over */
+    trace: ref(trace),
+    start: int,
+    length: int,
+  };
+
+  /* The parts found so far, found again as `answers` are. */
+  type table = Hashtbl.t(Id.t, (Exp.t, part));
+
+  let walk = (parts: table, e: Exp.t): part => {
+    let trace = ref([||]);
+    let entries = ref([]);
+    let length = ref(0);
+    let visit = (continue, t) => {
+      entries := [IdTagged.annotation_entry_of(t), ...entries^];
+      incr(length);
+      continue(t);
+    };
+    let f_exp = (continue, e: Exp.t): Exp.t => {
+      let start = length^;
+      let result = visit(continue, e);
+      let part = {
+        trace,
+        start,
+        length: length^ - start,
+      };
+      Hashtbl.set(parts, ~key=IdTagged.rep_id(e), ~data=(e, part));
+      result;
+    };
+    visit_annotated(~f_exp, { visit: visit }, Exp(e));
+    trace := Array.of_list_rev(entries^);
+    {
+      trace,
+      start: 0,
+      length: length^,
+    };
+  };
+
+  let of_exp = (parts: table, e: Exp.t): part =>
+    switch (Hashtbl.find(parts, IdTagged.rep_id(e))) {
+    | Some((e', part)) when phys_equal(e', e) => part
+    | Some(_)
+    | None => walk(parts, e)
+    };
+
+  /* That entries `from` to `until` (not included) of `left` equal those of
+     `right`, which are `offset` further on. */
+  type agreement = {
+    left: ref(trace),
+    right: ref(trace),
+    offset: int,
+    from: int,
+    until: int,
+  };
+
+  /* Compares two parts, given the agreement last found: parts of parts
+     compared before are not gone through again. */
+  let equal = (known: ref(option(agreement)), a: part, b: part): bool => {
+    let offset = b.start - a.start;
+    let stop = a.start + a.length;
+    let rec agree_until = i =>
+      i < stop
+      && IdTagged.IdTag.equal_annotation_entry(
+           a.trace^[i],
+           b.trace^[i + offset],
+         )
+        ? agree_until(i + 1) : i;
+    a.length == b.length
+    && {
+      let (from, start) =
+        switch (known^) {
+        | Some({ left, right, offset: known_offset, from, until })
+            when
+              phys_equal(left, a.trace)
+              && phys_equal(right, b.trace)
+              && known_offset == offset
+              && from <= a.start
+              && a.start <= until => (
+            from,
+            until,
+          )
+        | Some(_)
+        | None => (a.start, a.start)
+        };
+      let until = agree_until(start);
+      known :=
+        Some({
+          left: a.trace,
+          right: b.trace,
+          offset,
+          from,
+          until,
+        });
+      until >= stop;
+    };
+  };
 };
 
 /* Lift any Equality.equality record so every sort also compares
@@ -1055,6 +1252,22 @@ let with_annotations = (eq: equality): equality => {
     mpat: lift(mp => MPat(mp), eq.mpat),
     any: lift(Fn.id, eq.any),
   };
+};
+
+/* The same for expressions, by a function that keeps what it finds: comparing
+   two expressions, and then parts of them with one another, compares each part
+   once. It holds on to all it has compared, so make one for each batch of
+   comparisons that overlap. The settings must be context free. */
+let exp_with_annotations_remembering =
+    (settings: settings): ((Exp.t, Exp.t) => bool) => {
+  let table = () => Hashtbl.create((module Id.Key));
+  let eq = equality_keeping(Some(table()), settings).exp;
+  /* One for each side, as an expression and its older version share ids. */
+  let (left, right) = (table(), table());
+  let known = ref(None);
+  (a, b) =>
+    eq(a, b)
+    && TraceParts.(equal(known, of_exp(left, a), of_exp(right, b)));
 };
 
 let syntactic_with_annotations = with_annotations(syntactic);

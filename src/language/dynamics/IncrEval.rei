@@ -74,6 +74,16 @@ let pat_provenance: (~source_id: Util.Id.t, ~flag: flag, Pat.t) => reuse_map;
 let update_maps_after_binding:
   (~rhs_reused: bool, ~source_id: Util.Id.t, Pat.t, ~reuse_map: reuse_map) =>
   reuse_map;
+/* Whether an expression's elaboration is what it was. The elaboration of a
+   program contains that of every expression in it, and on the way to an edit
+   each of them is asked about, so what was compared for one is remembered for
+   those inside it. */
+type same_elab = (Exp.t, Exp.t) => bool;
+
+/* A new one, that remembers nothing yet: for one evaluation and the reuse pass
+   before it. */
+let same_elab: unit => same_elab;
+
 /* The previous run's entry for an expression, if it still holds. `ascribed` is
    the type of the ascription pushed into it, if one was. To be asked
    only of an expression evaluated in its place (Transition.stays_in_place):
@@ -83,6 +93,7 @@ let update_maps_after_binding:
    is not kept up. */
 let reuse_check:
   (
+    ~same_elab: same_elab,
     ~prev: t('state),
     ~reuse_map: reuse_map,
     ~eval_info: EvalInfo.t,

@@ -54,6 +54,12 @@ let equal: (Equality.Exp.t, Equality.Exp.t) => bool;
 type annotation_entry = IdTagged.annotation_entry;
 let annotation_trace: t => list(annotation_entry);
 let fast_equal_with_annotations: (t, t) => bool;
+
+/* fast_equal_with_annotations for a batch of comparisons, of two expressions
+   and of parts of them with one another: it keeps each answer, and looks again
+   at no part it has compared. Make a new one for each batch, as it holds on to
+   what it has compared. */
+let fast_equal_with_annotations_remembering: (unit, t, t) => bool;
 let temp: term => t;
 let fresh: term => t;
 let hole: list(TermBase.Any.t) => term;

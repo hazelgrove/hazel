@@ -2000,6 +2000,92 @@ let lexeme_edit_test =
     },
   );
 
+/* fast_equal_with_annotations_remembering answers what
+   fast_equal_with_annotations does, whatever it was asked before. The programs
+   are versions of one, so that expressions in them share ids, as they do in the
+   cache and the edited program: with a literal changed, with only its spelling
+   changed, and with parentheses moved, which neither function minds but which
+   puts the parts of a program at different places. In some, ids repeat. Each
+   function compares every two versions, and in them every two expressions with
+   the same id, outermost first, as the reuse check asks. */
+let qcheck_remembering_equality_agrees = {
+  let expressions = (e: Exp.t): list(Exp.t) => {
+    let found = ref([]);
+    let f_exp = (continue, e: Exp.t) => {
+      found := [e, ...found^];
+      continue(e);
+    };
+    let _ = Exp.map_term(~f_exp, e);
+    List.rev(found^);
+  };
+  let nth = (n, f, e) => {
+    let seen = ref(-1);
+    let f_exp = (continue, e: Exp.t) => {
+      incr(seen);
+      seen^ == n ? f(e) : continue(e);
+    };
+    Exp.map_term(~f_exp, e);
+  };
+  let respell = (e: Exp.t): Exp.t => {
+    ...e,
+    annotation: {
+      ...e.annotation,
+      lexeme: Some("respelled"),
+    },
+  };
+  let paren = (e: Exp.t) => Exp.fresh(Parens(e));
+  let with_few_ids = (ids, e) => {
+    let next = ref(0);
+    let f_exp = (continue, e: Exp.t) => {
+      incr(next);
+      continue({
+        ...e,
+        annotation: {
+          ...e.annotation,
+          ids: [ids[next^ % Array.length(ids)]],
+        },
+      });
+    };
+    Exp.map_term(~f_exp, e);
+  };
+  QCheck.Test.make(
+    ~name="Remembering comparisons does not change an answer",
+    ~count=200,
+    QCheck.(
+      quad(
+        QCheck_Util.arb_exp(~minimal_idents=true, 20),
+        nat_small,
+        nat_small,
+        bool,
+      )
+    ),
+    ((e, i, j, repeat_ids)) => {
+      let e =
+        repeat_ids ? with_few_ids(Array.init(3, ~f=_ => Id.mk()), e) : e;
+      let size = List.length(expressions(e));
+      let (i, j) = (i % size, j % size);
+      let versions = [
+        e,
+        Exp.map_term(e),
+        nth(i, _ => Exp.fresh(EmptyHole), e),
+        nth(i, respell, e),
+        nth(j, respell, e),
+        nth(i, paren, e),
+        nth(j, paren, e),
+      ];
+      let same = Exp.fast_equal_with_annotations_remembering();
+      List.for_all(List.cartesian_product(versions, versions), ~f=((a, b)) =>
+        List.for_all(expressions(a), ~f=a =>
+          List.for_all(expressions(b), ~f=b =>
+            !Id.equal(Exp.rep_id(a), Exp.rep_id(b))
+            || Bool.equal(same(a, b), Exp.fast_equal_with_annotations(a, b))
+          )
+        )
+      );
+    },
+  );
+};
+
 let parse_completed = (src: string): Exp.t =>
   switch (Haz3lcore.Parser.to_segment(src, ~root=Exp)) {
   | Some(seg) =>
@@ -2590,6 +2676,10 @@ let tests = (
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Quick,
       qcheck_append_keeps_the_order_of_tests,
+    ),
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Quick,
+      qcheck_remembering_equality_agrees,
     ),
     test_case(
       "Populates entries on fresh run",
