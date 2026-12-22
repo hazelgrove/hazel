@@ -320,9 +320,13 @@ module IDBStore: {
 type db = Ezjs_min.t(Ezjs_idb.Types.iDBDatabase);
 let db_name_for_branch: string => string;
 let kv_save: (string, string) => unit;
+/* Reads never give an API key that an earlier version saved in passing: see
+   Keyless. This holds for log_get_all too. */
 let kv_get: string => option(string);
 let kv_clear: (~callback: unit => unit=?, unit) => unit;
-let kv_load_all: (list((string, string)) => unit) => unit;
+/* Has no result: nothing needs all that is saved, which includes the API key
+   (ApiKeyStore). */
+let kv_load_all: (unit => unit) => unit;
 /* Runs `save` (which calls kv_save) with its writes going to the journal */
 let kv_journal: (unit => unit) => unit;
 /* The in-memory key-value cache; exposed so tests can reset it. */

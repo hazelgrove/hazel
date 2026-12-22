@@ -35,17 +35,17 @@ let view =
           | input => Js.to_string(input##.value)
           },
       );
-    if (String.length(api_key_input) > 0) {
+    switch (ApiKey.of_input(api_key_input)) {
+    | Some(_) as api_key =>
       let set_api_key_action =
         Globals.Action.SetAgentGlobals(
-          AgentGlobals.Update.SetApiKey(api_key_input),
+          AgentGlobals.Update.SetApiKey(api_key),
         );
       Effect.Many([
         globals.inject_global(set_api_key_action),
         Effect.Stop_propagation,
       ]);
-    } else {
-      Effect.Ignore;
+    | None => Effect.Ignore
     };
   };
 
@@ -176,7 +176,11 @@ let view =
                   Attr.on_cut_js_of_ocaml(_ => Effect.Stop_propagation),
                   Attr.create(
                     "value",
-                    Option.value(agent_globals.api_key, ~default=""),
+                    Option.value_map(
+                      agent_globals.api_key,
+                      ~default="",
+                      ~f=ApiKey.reveal,
+                    ),
                   ),
                 ],
                 (),

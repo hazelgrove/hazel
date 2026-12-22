@@ -58,7 +58,13 @@ let export_all = (~settings, ~instructor_mode, ~log) => {
 };
 
 let import_all =
-    (~import_log: string => unit, data, ~exercise_specs, ~tutorial_specs) => {
+    (
+      ~import_log: string => unit,
+      file: Keyless.File.t,
+      ~exercise_specs,
+      ~tutorial_specs,
+    ) => {
+  let data = Keyless.File.to_string(file);
   let all =
     try(data |> Yojson.Safe.from_string |> all_of_yojson) {
     | _ =>
@@ -96,7 +102,8 @@ let import_all =
   import_log(all.log);
 };
 
-let import_just_log = (data: string) => {
+let import_just_log = (file: Keyless.File.t) => {
+  let data = Keyless.File.to_string(file);
   let all =
     try(data |> Yojson.Safe.from_string |> all_of_yojson) {
     | _ =>

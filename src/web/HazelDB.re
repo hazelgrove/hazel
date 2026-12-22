@@ -271,7 +271,7 @@ let recover_journal = (): unit =>
   };
 
 let kv_get = (key: string): option(string) =>
-  Util.Maps.StringMap.find(cache^, key);
+  Option.bind(Util.Maps.StringMap.find(cache^, key), ~f=Keyless.clean);
 
 let kv_clear = (~callback=() => (), ()): unit => {
   /* Any tab's pending entries would replay into the cleared store */
@@ -291,9 +291,9 @@ let kv_clear = (~callback=() => (), ()): unit => {
   });
 };
 
-/* Load all KV entries at once via cursor fold. Populates the cache
-   and returns the pairs to the callback. Called once at startup. */
-let kv_load_all = (callback: list((string, string)) => unit): unit =>
+/* Load all KV entries at once via cursor fold and populate the cache. Called
+   once at startup. */
+let kv_load_all = (callback: unit => unit): unit =>
   with_db(db => {
     let error = _ => print_endline("ERROR: HazelDB.kv_load_all");
     IDBStore.fold(
@@ -305,8 +305,7 @@ let kv_load_all = (callback: list((string, string)) => unit): unit =>
         cache := Util.Maps.StringMap.of_list(pairs);
         committed := cache^;
         recover_journal();
-        /* Hand back the recovered view, not the pre-recovery `pairs`. */
-        callback(Util.Maps.StringMap.to_alist(cache^));
+        callback();
       },
     );
   });
@@ -318,7 +317,11 @@ let log_add = (key: string, value: string): unit =>
 
 let log_get_all = (f: list(string) => unit): unit => {
   let error = _ => print_endline("ERROR: HazelDB.log_get_all");
-  with_db(db => IDBStore.get_all(~error, log_store(db), f));
+  with_db(db =>
+    IDBStore.get_all(~error, log_store(db), entries =>
+      f(List.filter_map(entries, ~f=Keyless.clean))
+    )
+  );
 };
 
 let log_clear = (~callback=() => (), ()): unit => {

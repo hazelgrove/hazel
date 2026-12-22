@@ -132,15 +132,17 @@ let help_fallback_text = (p: Message.Model.help_output): string => {
   "Slash commands: " ++ String.concat(~sep=", ", names);
 };
 
-let key_fallback_text = (key: string): string =>
-  String.equal(key, "")
-    ? "No OpenRouter API key set." : "OpenRouter API key: " ++ key;
+let key_fallback_text = (key: ApiKey.hint): string =>
+  switch (ApiKey.hint_to_string(key)) {
+  | "" => "No OpenRouter API key set."
+  | key => "OpenRouter API key: " ++ key
+  };
 
 /** Fire `/api/v1/credits`; on response (or failure), schedule
     [AppendSlashCommandOutput] so the result appears inline in the chat. */
 let fetch_credits_for_slash =
     (
-      ~api_key: string,
+      ~api_key: ApiKey.t,
       ~chat_id: Id.t,
       ~schedule_action: AgentAction.t => unit,
     )
@@ -168,7 +170,7 @@ let fetch_credits_for_slash =
 
 let fetch_key_for_slash =
     (
-      ~api_key: string,
+      ~api_key: ApiKey.t,
       ~chat_id: Id.t,
       ~schedule_action: AgentAction.t => unit,
     )

@@ -12,7 +12,7 @@ let legacy_get = (k: string): option(string) =>
       x =>
         Js_of_ocaml.Js.Opt.get(x, () => assert(false))
         |> Js_of_ocaml.Js.to_string
-        |> Option.some
+        |> Keyless.clean
     );
   }) {
   | _ => None

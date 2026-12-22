@@ -19,7 +19,7 @@ module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     active_screen: screen,
-    api_key: option(string),
+    api_key: ApiKey.slot,
     active_llm: option(OpenRouter.AvailableLLMs.Model.llm_info),
     available_llms: OpenRouter.AvailableLLMs.Model.t,
     [@yojson.default ""] [@sexp.default ""]
@@ -131,7 +131,8 @@ let active_supports_reasoning = (model: Model.t): bool => {
 module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
-    | SetApiKey(string)
+    /* Always Some, except in an action read back from text: see ApiKey */
+    | SetApiKey(ApiKey.slot)
     | SetActiveLlm(OpenRouter.AvailableLLMs.Model.llm_info)
     | SetAvailableLLMs(OpenRouter.AvailableLLMs.Model.t)
     | SetModelFilter(string)
@@ -146,7 +147,9 @@ module Update = {
       (action: action, model: Model.t, schedule_action: action => unit)
       : Model.t => {
     switch (action) {
-    | SetApiKey(api_key) =>
+    | SetApiKey(None) => model
+    | SetApiKey(Some(api_key)) =>
+      ApiKeyStore.save(api_key);
       OpenRouter.AvailableLLMs.Utils.get_models(
         ~key=api_key, ~handler=response => {
         switch (response) {

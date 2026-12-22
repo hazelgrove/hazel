@@ -105,7 +105,7 @@ let to_actions = () => {
 // If the user switched browsers or devices, they may have imported a save state from another device, this includes the log from the previous device in a complete stitched log.
 let flatten_imports =
     (
-      ~of_data: string => list((float, Page.Update.t)),
+      ~of_data: Keyless.File.t => list((float, Page.Update.t)),
       log: list((float, Page.Update.t)),
     )
     : list((float, Page.Update.t)) => {
