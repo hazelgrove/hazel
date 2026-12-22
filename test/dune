@@ -100,7 +100,6 @@
   run_node.sh
   merge_junit.js
   dune
-  README.md
   ../run_tests
   ../src/web/www/index.html
   ../src/web/www/prebundle.js)

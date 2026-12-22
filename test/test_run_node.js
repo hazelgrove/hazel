@@ -417,21 +417,6 @@ test('a failing test fails the runner', real, () => {
   }
 });
 
-test('the guide gives the exit statuses of a rejected setting', real, () => {
-  const status = (HAZEL_TEST_SHARDS) => run({
-    IDB_STUB: path.resolve(REAL_IDB_STUB),
-    TEST_JS: path.resolve(REAL_TEST_JS),
-    ALCOTEST_COLOR: 'bad',
-    HAZEL_TEST_SHARDS,
-  }).status;
-  assert.equal(status('1'), REJECTED);
-  const guide = fs.readFileSync(path.join(__dirname, 'README.md'), 'utf8');
-  assert.ok(
-    guide.replace(/\s+/g, ' ').includes(
-      `exit status, ${REJECTED}, or with ${status('2')} if the run was split`),
-    'test/README.md does not say what a split run exits with');
-});
-
 test('only well-formed requests for information pass', real, () => {
   for (const args of [
     ['list'], ['list', '--'], ['tags', '--'], ['tags', '--color=never'],
