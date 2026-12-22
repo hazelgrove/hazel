@@ -716,10 +716,9 @@
 .below-wrapper {
   pointer-events: auto;
   background-color: var(--surface-raised);
-  /* A plain width for a drawer outside a code box (a derivation's
-   * conclusion), where it has no samples to show. border-box is global, so
-   * min-width is the outer width (padding included) */
-  min-width: 100ch;
+  /* The stripe spans the code of its box (ScrollWidth). border-box is global,
+   * so min-width is the outer width (padding included) */
+  min-width: var(--code-box-stripe-width, 100%);
   width: max-content;
   margin-left: -1em;
   padding-left: 1em;
@@ -729,11 +728,6 @@
   /* cap at 15 lines (matches DrawerHeight.max_rows) */
   max-height: calc(15 * var(--line-height) * 1em);
   overflow: hidden auto;
-}
-
-/* In a cell's code box the stripe spans the code (ScrollWidth). */
-.code-scroll .below-wrapper {
-  min-width: var(--code-box-stripe-width, 100%);
 }
 
 /* Persistent-when-overflowing scrollbar (Chromium/Safari). NB: setting
