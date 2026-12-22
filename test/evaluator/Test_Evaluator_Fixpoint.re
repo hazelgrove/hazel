@@ -47,6 +47,11 @@ let tests = (
       "let p : (?, Int) = fix (a=x, y) -> (1, 2) in let (u, v) = p in u + v",
     ),
     runs(
+      "an empty label where the expected type is open",
+      "3",
+      "let p : (?, Int) = fix (?=x, y) -> (1, 2) in let (u, v) = p in u + v",
+    ),
+    runs(
       "a label within a list",
       "3",
       "let p : [(Int, Int)] = fix [(a=x, y)] -> [(1, 2)] in case p | [(u, v)] => u + v | _ => 0 end",

@@ -454,6 +454,8 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
     }
   | (TupLabel(label, ty), TupLabel(_, p)) =>
     rebuilt(TupLabel(label, go(ty, p)))
+  /* An empty label is yet to be written, and has no mark. */
+  | (_, TupLabel({ term: EmptyHole, _ }, value)) => go(ana, value)
   | (_, TupLabel(_, value)) when is_marked(p) => go(ana, value)
   | (Prod(tys), Tuple(ps)) =>
     let ps =

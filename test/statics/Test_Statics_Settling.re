@@ -1684,6 +1684,10 @@ let tests = (
       "A fix binder's elements written with different types leave the body's open",
       {|let p : [?] = fix [x : String, y : Bool] -> ["s", true] in p|},
     ),
+    unmarked(
+      "A fix binder's empty label leaves an open entry of the body open",
+      {|let p : (?, Int) = fix (?=x, y) -> ("s", 1) in p|},
+    ),
     marks_by_sort(
       "A type on a fix binder's entry is kept where a recursive type is expected",
       {|let p : (rec A -> (Int, Bool, [A])) = fix (x : String, y, z) -> ("s", 3, []) in p|},
