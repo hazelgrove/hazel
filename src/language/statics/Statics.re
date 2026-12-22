@@ -4623,7 +4623,11 @@ and resolved_utyp_to_info_map =
       warnings,
       user_term: utyp,
     };
-    (info, add_info(ids, InfoTyp(info), m));
+    /* A node with the temporary id is nowhere in the program, and so has no
+       place in the map: it is of a type that statics made an annotation
+       (ModuleHelpers.modlet_pat). What is wrong with that type is marked
+       where it was written. */
+    (info, IdTagged.is_temp(utyp) ? m : add_info(ids, InfoTyp(info), m));
   };
   let add =
       (

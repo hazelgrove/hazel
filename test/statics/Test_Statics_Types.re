@@ -26,7 +26,7 @@ module DeriveTypStatus = {
     m1 == m2 && o1 == o2;
 
   let derive = (ctx: Ctx.t, expects: TypExpectation.t, ty: Typ.t) => {
-    let (_, m) =
+    let (info: Info.typ, _) =
       Statics.utyp_to_info_map(
         ~ctx,
         ~expects,
@@ -34,16 +34,12 @@ module DeriveTypStatus = {
         ty,
         Statics.Map.empty,
       );
-    switch (Statics.Map.lookup_typ(Typ.rep_id(ty), m)) {
-    | Some(info) =>
-      let ok =
-        switch (info.message) {
-        | Some(Message.TypOk(ok)) => Some(ok)
-        | _ => None
-        };
-      (info.marks, ok);
-    | None => ([], None)
-    };
+    let ok =
+      switch (info.message) {
+      | Some(Message.TypOk(ok)) => Some(ok)
+      | _ => None
+      };
+    (info.marks, ok);
   };
 };
 

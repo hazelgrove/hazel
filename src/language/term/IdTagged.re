@@ -253,13 +253,18 @@ let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
 
 let ids = ({ annotation: { ids, _ }, _ }: t('a)) => ids;
 
+let has_temp_id = (ids: list(Id.t)): bool =>
+  List.equal(Id.equal, ids, [Id.invalid]);
+
+let is_temp = (node: t('a)): bool => has_temp_id(ids(node));
+
 /* Replace invalid temp ids with fresh ids, preserving secondary */
 let replace_temp =
     ({ term, annotation: { ids, secondary, incomplete, lexeme } }: t('a))
     : t('a) => {
   term,
   annotation: {
-    ids: List.equal(Id.equal, ids, [Id.invalid]) ? [Id.mk()] : ids,
+    ids: has_temp_id(ids) ? [Id.mk()] : ids,
     secondary,
     incomplete,
     lexeme,

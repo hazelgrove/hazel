@@ -178,10 +178,8 @@ let labeled_tuple_exp = (exports: list(value_export)): Exp.t => {
   Exp.fresh(Tuple(fields));
 };
 
-/* The types become annotations in the expansion, which nobody wrote: an
-   unbound name in them is marked where it was written, and not again. */
 let extract_ana_labels = (ana: Typ.t): list((Var.t, Typ.t)) =>
-  switch (Typ.strip_wrappers(Typ.forget_tokens(ana)).term) {
+  switch (Typ.strip_wrappers(ana).term) {
   | Prod(fields) => fields |> List.filter_map(~f=Typ.match_tup_label)
   | _ => []
   };
