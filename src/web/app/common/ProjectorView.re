@@ -322,7 +322,6 @@ let view_wrapper =
 /* Dispatches projector external actions to editor-level actions */
 let handle = (idx, kind, action: external_action): Action.t =>
   switch (action) {
-  | Remove => Project(RemoveIndicated)
   | Escape(d) => Project(Escape(idx, d))
   | EscapeToLineEnd(kind) => Project(EscapeToLineEnd(idx, kind))
   | SetSyntax(f) => Project(SetSyntax(idx, kind, f))

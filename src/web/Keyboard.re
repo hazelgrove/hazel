@@ -102,7 +102,6 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     }
   | { key: D(key), sys: Mac, shift: Up, meta: Down, ctrl: Up, alt: Up, _ } =>
     switch (key) {
-    | "s" => now(Format(Preferred))
     | "[" => now(AdjustIndent(Left, Always))
     | "]" => now(AdjustIndent(Right, Always))
     | "Backspace" => now(Destruct(Line(Left)))
@@ -115,7 +114,6 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
 
   | { key: D(key), sys: PC, shift: Up, meta: Up, ctrl: Down, alt: Up, _ } =>
     switch (key) {
-    | "s" => now(Format(Preferred))
     | "[" => now(AdjustIndent(Left, Always))
     | "]" => now(AdjustIndent(Right, Always))
     | "Backspace" => now(Destruct(Local(Left, ByToken)))

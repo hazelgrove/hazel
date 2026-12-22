@@ -69,9 +69,7 @@ module Update = {
       | None => u
       };
     | Project(
-        SetSyntax(_) | SetIndicated(_) | RemoveIndicated | Focus(_) |
-        SampleFocus(_) |
-        Escape(_) |
+        SetSyntax(_) | SetIndicated(_) | Focus(_) | SampleFocus(_) | Escape(_) |
         EscapeToLineEnd(_) |
         NewlineInString |
         JoinTextLines(_),
@@ -151,9 +149,7 @@ module Update = {
              /* These change the layout and move the caret */
              | Project(NewlineInString | JoinTextLines(_)) => Always
              | Project(
-                 SampleFocus(_) | SetIndicated(_) | RemoveIndicated |
-                 SetSyntax(_) |
-                 SetModel(_) |
+                 SampleFocus(_) | SetIndicated(_) | SetSyntax(_) | SetModel(_) |
                  Focus(_) |
                  Escape(_) |
                  EscapeToLineEnd(_),
@@ -320,9 +316,8 @@ module Selection = {
          ),
          of_shortcut(~action=action(Introduce), Introduce),
          of_shortcut(~action=action(ApplyCompletion(All)), ApplyCompletion),
-         of_shortcut(~action=action(Format(Indent)), ReIndent),
-         of_shortcut(~action=action(Format(Spacing)), NormalizeSpacing),
-         of_shortcut(~action=action(Format(Pretty)), PrettyPrint),
+         of_shortcut(~action=action(Format(TidySpacing)), TidySpacing),
+         of_shortcut(~action=action(Format(Reformat)), Reformat),
        ]);
   };
 
@@ -1075,9 +1070,11 @@ module View = {
         Attr.empty;
       } else {
         let z = model.editor.state.zipper;
-        /* Key.listener (not Key.handler): handler adds its own tabindex(0),
-           duplicating this div's tabindex — vdom warns every render */
-        Key.listener(~f=key => {
+        /* A listener (not Key.handler): handler adds its own tabindex(0),
+           duplicating this div's tabindex — vdom warns every render. Keys
+           pressed in a probe are the probe's or the page's, though it is
+           inside this div. */
+        Key.listener_except(~ignore=JsUtil.from_probe, ~f=key => {
           /* 1. Check for arrow key escape at boundaries FIRST.
            *    Keyboard.handle_key_event always returns Some for arrows,
            *    so boundary escape must be checked before delegation. */

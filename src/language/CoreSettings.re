@@ -36,17 +36,6 @@ module Evaluation = {
   };
 };
 
-module FormatShortcut = {
-  /* What cmd/ctrl+S does. Cumulative ladder: each level includes the
-   * previous. Cmd+Shift+S is always Breaks regardless. */
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type t =
-    | Nothing /* no formatting */
-    | Indent /* re-indent only */
-    | Spaces /* re-indent + canonicalize within-line spacing */
-    | Breaks; /* full pretty print (may change linebreaks) */
-};
-
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   statics: bool,
@@ -56,7 +45,6 @@ type t = {
   probe_all: bool,
   /* Completion-triggered local re-indentation (experimental) */
   auto_reindent: bool,
-  format_shortcut: FormatShortcut.t,
   /* Indentation-transparent editing: arrow movement skips leading
      whitespace and backspace at first-content joins lines (deletes
      indentation + linebreak). Off keeps char-exact caret behavior
@@ -80,7 +68,6 @@ let off: t = {
   dynamics: false,
   probe_all: false,
   auto_reindent: false,
-  format_shortcut: FormatShortcut.Spaces,
   indentation_ux: false,
   flip_animations: false,
   display_warnings: false,
@@ -95,7 +82,6 @@ let on: t = {
   dynamics: true,
   probe_all: false, /* Off by default even in "on" config - opt-in feature */
   auto_reindent: true,
-  format_shortcut: FormatShortcut.Spaces,
   indentation_ux: true,
   flip_animations: true,
   display_warnings: true,

@@ -50,7 +50,6 @@ module Model = {
       dynamics: true,
       probe_all: false,
       auto_reindent: true,
-      format_shortcut: Language.CoreSettings.FormatShortcut.Spaces,
       indentation_ux: true,
       flip_animations: true,
       display_warnings: true,
@@ -189,7 +188,6 @@ module Update = {
     | Dynamics
     | ProbeAll
     | AutoReindent
-    | FormatShortcut(Language.CoreSettings.FormatShortcut.t)
     | SelectionChunkiness
     | Assist
     | Elaborate
@@ -267,13 +265,6 @@ module Update = {
           core: {
             ...settings.core,
             auto_reindent: !settings.core.auto_reindent,
-          },
-        }
-      | FormatShortcut(fs) => {
-          ...settings,
-          core: {
-            ...settings.core,
-            format_shortcut: fs,
           },
         }
       | SelectionChunkiness => {

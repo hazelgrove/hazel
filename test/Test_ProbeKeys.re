@@ -1,0 +1,195 @@
+open Alcotest;
+open Haz3lcore;
+module A = Web.ShortcutAction;
+module H = Virtual_dom_test_helpers.Node_helpers;
+module Js = Js_of_ocaml.Js;
+
+/* Keys pressed while a probe has the focus. The probe takes its own and
+   leaves the rest to the page; the editor around it ignores them all; and the
+   palette runs an action there only if it makes sense there. */
+
+type outcome = {
+  stopped: bool,
+  prevented: bool,
+};
+let outcome =
+  testable(
+    (fmt, { stopped, prevented }) =>
+      Format.fprintf(fmt, "stopped %b, prevented %b", stopped, prevented),
+    Poly.equal,
+  );
+let taken = {
+  stopped: true,
+  prevented: true,
+};
+let left = {
+  stopped: false,
+  prevented: false,
+};
+
+/* A keydown on [node], and what its handler did with the event */
+let press =
+    (~ctrl=false, ~shift=false, ~alt=false, ~in_probe=true, node, key)
+    : outcome => {
+  let stopped = ref(false);
+  let prevented = ref(false);
+  let bool = b => Js.Unsafe.inject(Js.bool(b));
+  let string = s => Js.Unsafe.inject(Js.string(s));
+  let sets = r => Js.Unsafe.inject(Js.wrap_callback(() => r := true));
+  H.trigger(
+    node,
+    ~event_name="onkeydown",
+    ~extra_fields=[
+      ("key", string(key)),
+      ("code", string("")),
+      ("ctrlKey", bool(ctrl)),
+      ("shiftKey", bool(shift)),
+      ("altKey", bool(alt)),
+      ("metaKey", bool(false)),
+      ("target", Test_PaletteHotkeys.target(~in_probe)),
+      ("stopPropagation", sets(stopped)),
+      ("preventDefault", sets(prevented)),
+    ],
+  );
+  {
+    stopped: stopped^,
+    prevented: prevented^,
+  };
+};
+
+let node = (attrs): H.t =>
+  Virtual_dom.Vdom.Node.div(~attrs, []) |> H.unsafe_convert_exn;
+
+/* What has the focus when a probe on `1`, with no samples yet, does */
+let probe = (): H.t => {
+  let term = Test_MakeTerm.parse_exp("1");
+  let id = Language.Exp.rep_id(term);
+  let syntax =
+    List.hd_exn(ProjectorInfo.utility.term_to_seg(~inline=true, Exp(term)));
+  let p_info =
+    ProjectorInfo.mk_info(
+      ProjectorCore.mk(~id, Probe, syntax, ""),
+      ~sample_focus=Language.Sample.Focus.init,
+      ~statics=Test_ExplainThis.statics(term),
+      ~dynamics=Util.Id.Map.singleton(id, []),
+      ~elaborated=None,
+    );
+  let ctx: ProbeProj.probe_ctx = {
+    id,
+    ap_id: None,
+    statics: Option.value_exn(p_info.statics),
+    settings: ProbeProj.Settings.init,
+    dynamics: Option.value_exn(p_info.dynamics),
+    utility: p_info.utility,
+    parent: _ => Ui_effect.Ignore,
+    local: _ => Ui_effect.Ignore,
+    sort: Exp,
+    active_renderer_id: None,
+    auto_rich_ready: false,
+    rich_model: None,
+    auto_rich_on: false,
+    auto_unbounded: false,
+    p_info,
+  };
+  node([
+    Virtual_dom.Vdom.Attr.on_keydown_js_of_ocaml(
+      ProbeProj.key_handler(ctx, ~id, ~drawer_mode_active=false, ctx.local),
+    ),
+  ]);
+};
+
+let probe_leaves_keys = () => {
+  let probe = probe();
+  let is = (name, expected, actual) =>
+    check(outcome, name, expected, actual);
+  is("Ctrl+S", left, press(~ctrl=true, probe, "s"));
+  is("Ctrl+Shift+S", left, press(~ctrl=true, ~shift=true, probe, "S"));
+  is("any key the user may bind", left, press(~ctrl=true, probe, "j"));
+  is("F7", left, press(probe, "F7"));
+  is("P pins", taken, press(probe, "p"));
+  is("Alt+P does not", left, press(~alt=true, probe, "p"));
+  is("Ctrl+Space", left, press(~ctrl=true, probe, " "));
+  is("an arrow is the probe's", taken, press(probe, "ArrowLeft"));
+};
+
+let editor_ignores_keys = () => {
+  let heard = ref(0);
+  let editor =
+    node([
+      Util.Key.listener_except(
+        ~ignore=Util.JsUtil.from_probe,
+        ~f=_ => {
+          incr(heard);
+          Ui_effect.Ignore;
+        },
+      ),
+    ]);
+  let _: outcome = press(~in_probe=true, editor, "Backspace");
+  check(int, "a key pressed in the probe", 0, heard^);
+  let _: outcome = press(~in_probe=false, editor, "Backspace");
+  check(int, "a key pressed in the editor", 1, heard^);
+};
+
+/* A palette with every action on the key [overrides] and the defaults give */
+let palette = (~overrides=[], ()): Test_PaletteHotkeys.palette => {
+  let palette = Test_PaletteHotkeys.mk_palette();
+  palette.refresh(
+    ~accepts=
+      (name, evt) =>
+        Web.NinjaKeys.accepts(
+          List.find_exn(A.all, ~f=a => String.equal(A.label(a), name)),
+          evt,
+        ),
+    List.map(A.all, ~f=a => (A.label(a), A.hotkey(~overrides, a))),
+  );
+  palette;
+};
+
+let ran = (action: A.t) => ([A.label(action) ++ " 1"], true);
+let nothing = ([], false);
+
+let actions_in_probe = () => {
+  let is = (name, expected, actual) =>
+    check(Test_PaletteHotkeys.pressed, name, expected, actual);
+  let { press, _ }: Test_PaletteHotkeys.palette = palette();
+  is("Tidy Spacing", ran(TidySpacing), press(~in_probe=true, "ctrl+s"));
+  is("Reformat", ran(Reformat), press(~in_probe=true, "ctrl+shift+s"));
+  is("Probe", ran(Probe), press(~in_probe=true, "ctrl+p"));
+  is("Auto Probe", ran(AutoProbe), press(~in_probe=true, "alt+p"));
+  is("Apply Completion", nothing, press(~in_probe=true, "alt+m"));
+  is("Select All", nothing, press(~in_probe=true, "ctrl+a"));
+  is("in the editor", ran(SelectAll), press(~in_probe=false, "ctrl+a"));
+  let { press, _ }: Test_PaletteHotkeys.palette =
+    palette(
+      ~overrides=[
+        (A.label(TidySpacing), Some("ctrl+a")),
+        (A.label(SelectAll), Some("ctrl+s")),
+      ],
+      (),
+    );
+  is("rebound", ran(TidySpacing), press(~in_probe=true, "ctrl+a"));
+  is("rebound", nothing, press(~in_probe=true, "ctrl+s"));
+};
+
+let tests = [
+  (
+    "ProbeKeys",
+    [
+      test_case(
+        "a probe leaves the keys it has no use for",
+        `Quick,
+        probe_leaves_keys,
+      ),
+      test_case(
+        "the editor ignores keys pressed in a probe",
+        `Quick,
+        editor_ignores_keys,
+      ),
+      test_case(
+        "the palette runs what makes sense in a probe",
+        `Quick,
+        actions_in_probe,
+      ),
+    ],
+  ),
+];

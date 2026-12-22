@@ -20,7 +20,6 @@ type syntax = Base.piece;
 type external_action =
   | SampleFocus(Action.sample_focus)
   | Probe(Action.probe) /* Probe actions like StepInto */
-  | Remove /* Remove projector entirely */
   | Escape(Util.Direction.t) /* Pass focus to parent editor */
   | EscapeToLineEnd(ProjectorCore.Kind.t) /* Pass focus to parent editor, move to end of line */
   | SetSyntax(Base.segment) /* Set underlying syntax */

@@ -319,7 +319,12 @@ module Shortcut = {
             Unboxing.unbox(Atom(String), key),
           ) {
           | (Matches(ms), Matches(k)) =>
-            Some(Bound(List.filter_map(~f=key_mod_of_exp, ms), k))
+            /* None if a modifier is unknown, such as a misspelled one:
+               leaving it out would bind the bare key */
+            switch (Util.OptUtil.traverse(key_mod_of_exp, ms)) {
+            | Some(mods) => Some(Bound(mods, k))
+            | None => None
+            }
           | _ => None
           }
         | _ => None

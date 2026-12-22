@@ -80,6 +80,8 @@ module QueryParams: {
   let get_param: string => option(string);
   let set_param: (string, string) => unit;
 };
+/** Whether an event comes from a focused probe, or from something in it. */
+let from_probe: Js_of_ocaml.Js.t(#Js_of_ocaml.Dom_html.event) => bool;
 let navigate_probes:
   (
     ~skip_unaligned: bool=?,

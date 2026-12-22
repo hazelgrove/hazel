@@ -249,49 +249,25 @@ let code_display = (~globals: Globals.t): section => {
 };
 
 let editing = (~globals: Globals.t): section => {
-  module FS = Language.CoreSettings.FormatShortcut;
-  let current = globals.settings.core.format_shortcut;
-  let format = (c_label, c_tooltip, mode) => {
-    c_label,
-    c_tooltip,
-    c_active: Poly.equal(current, mode),
-    c_set: globals.inject_global(Set(Settings.Update.FormatShortcut(mode))),
+  /* The two formatting commands, with the keys that run them now */
+  let command = (a: ShortcutAction.t, action: Haz3lcore.Action.t): row => {
+    let key =
+      ShortcutAction.key_label(
+        ~overrides=globals.settings.shortcut_overrides,
+        a,
+      )
+      |> Option.value_map(~default="", ~f=key => " (" ++ key ++ ")");
+    Action(
+      ShortcutAction.label(a) ++ key,
+      Option.value(ShortcutAction.description(a), ~default=""),
+      globals.inject_global(ActiveEditor(action)),
+    );
   };
-  let key = Util.Os.is_mac^ ? "Cmd" : "Ctrl";
   {
     s_name: "Editing",
     s_rows: [
-      Choice(
-        "Format",
-        "What the format shortcut ("
-        ++ key
-        ++ "+S) does."
-        ++ (
-          switch (
-            ShortcutAction.key_label(
-              ~overrides=globals.settings.shortcut_overrides,
-              PrettyPrint,
-            )
-          ) {
-          | Some(pretty) => " " ++ pretty ++ " always pretty-prints."
-          | None => ""
-          }
-        ),
-        [
-          format("None", "Do not format", FS.Nothing),
-          format("Indent", "Re-indent only", FS.Indent),
-          format(
-            "Spaces",
-            "Re-indent and normalize within-line spacing (linebreaks and comments untouched)",
-            FS.Spaces,
-          ),
-          format(
-            "Breaks",
-            "Full pretty print (may change linebreaks)",
-            FS.Breaks,
-          ),
-        ],
-      ),
+      command(TidySpacing, Format(TidySpacing)),
+      command(Reformat, Format(Reformat)),
       toggle(
         "Auto re-indent",
         globals.settings.core.auto_reindent,

@@ -328,22 +328,6 @@ let go =
     };
   };
 
-  let remove_indicated = (z: Zipper.t): option(Zipper.t) => {
-    let* (focus, z) = setup_selection(z);
-    switch (z.selection.content) {
-    | [Projector(pr)] =>
-      let restore_syntax = pr.syntax;
-      let underlying_seg = Piece.unparenthesize(restore_syntax);
-      let z =
-        switch (seg_root_id(underlying_seg)) {
-        | Some(term_id) => migrate_refractor(pr.id, term_id, z)
-        | None => z
-        };
-      Some(remove(restore_syntax, focus, z));
-    | _ => None
-    };
-  };
-
   switch (a) {
   | JoinTextLines(idx, start, finish, d) =>
     let result = {
@@ -377,11 +361,6 @@ let go =
     ) {
     | [hd, ..._] => Ok(hd)
     | [] => Error(Cant_project)
-    }
-  | RemoveIndicated =>
-    switch (remove_indicated(z)) {
-    | Some(z) => Ok(z)
-    | None => Error(Cant_project)
     }
   | SetSyntax(idx, kind, seg) =>
     switch (idx_to_id(kind, idx)) {

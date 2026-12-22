@@ -61,34 +61,38 @@ hotkeys.filter = event => {
   };
 
 // ninja-keys binds a hotkeys-js handler for every hotkeyed action each time
-// `data` is set and never releases it, so a palette refreshed on every render
-// fired each hotkey once per render (hazelgrove/hazel#2586). This replaces its
-// `update` with one that releases the handlers it bound the previous time.
-const boundHotkeys = new WeakMap();
+// `data` is set, which is on every render, and never releases it (#2586).
+// Unbinding is no way out: hotkeys-js keeps an empty record for each handler it
+// unbinds and goes through them all on the next (un)binding of that key. So this
+// `update` binds each key once, the first time an action has it, to a handler
+// that looks up which actions have that key now.
 NinjaKeys.prototype.update = function (changedProperties) {
   if (changedProperties.has('data')) {
     this._flatData = this._flattern(this.data);
     if (!this.disableHotkeys) {
-      (boundHotkeys.get(this) || []).forEach(({ hotkey, method }) =>
-        hotkeys.unbind(hotkey, method)
-      );
-      const bound = this._flatData
-        .filter((action) => !!action.hotkey)
-        .map((action) => {
-          const method = (event) => {
-            // The palette's own keys go through hotkeys.filter while it is
-            // open, and one of them, Shift+Tab, is also an action's hotkey.
-            if (this.visible) return;
+      this._boundKeys ??= new Set();
+      for (const { hotkey } of this._flatData) {
+        if (!hotkey || this._boundKeys.has(hotkey)) continue;
+        this._boundKeys.add(hotkey);
+        hotkeys(hotkey, (event) => {
+          // The palette's own keys go through hotkeys.filter while it is
+          // open, and one of them, Shift+Tab, is also an action's hotkey.
+          if (this.visible) return;
+          for (const action of this._flatData) {
+            if (action.hotkey !== hotkey || !action.accepts(event)) continue;
             event.preventDefault();
-            if (action.handler) {
-              action.handler(action);
-            }
-          };
-          hotkeys(action.hotkey, method);
-          return { hotkey: action.hotkey, method };
+            if (action.handler) action.handler(action);
+          }
         });
-      boundHotkeys.set(this, bound);
+      }
     }
   }
   Object.getPrototypeOf(NinjaKeys.prototype).update.call(this, changedProperties);
 };
+
+// hotkeys-js runs a hotkey only if it thinks no other key is down, but misses
+// some releases: macOS reports none while Cmd is held, so Cmd+S right after
+// Cmd+D would do nothing. Every binding clears its list of keys that are down,
+// and one that names no key does nothing else. Clear it before each key press;
+// the modifiers are read from the event itself.
+document.addEventListener('keydown', () => hotkeys(''), true);
