@@ -479,6 +479,78 @@ let compared = (name, defs, left, right, expected) =>
     },
   );
 
+/* Large types: a program with the two, and the time to check it is that of a
+   small one, or it would not end. */
+let fields = (name, ty) =>
+  List.init(8, ~f=i => Printf.sprintf("%s%d=%s", name, i, ty(i)))
+  |> String.concat(~sep=", ");
+let record = (name, last) =>
+  Printf.sprintf(
+    "type %s0 = (%s)",
+    name,
+    fields("a", i => i == 7 ? last : "Int"),
+  )
+  ++ String.concat(
+       List.init(6, ~f=k =>
+         Printf.sprintf(
+           "; type %s%d = (%s)",
+           name,
+           k + 1,
+           fields("f", _ => name ++ Int.to_string(k)),
+         )
+       ),
+     );
+let large_types =
+  String.concat(
+    ~sep="; ",
+    [
+      record("T", "Int"),
+      record("V", "Int"),
+      record("U", "?"),
+      record("W", "Bool"),
+      "type R(a) = + Leaf + Node(a, T6, R(a))",
+      "type S(a) = + Leaf + Node(a, V6, (+ Leaf + Node(a, U6, S(a))))",
+      "type P(a) = (a, a, a, a, a, a, a, a)",
+    ],
+  );
+let deep = (name, leaf) =>
+  String.concat(List.init(7, ~f=_ => name ++ "("))
+  ++ leaf
+  ++ String.make(7, ')');
+/* The definitions are in a module M: each name but Int has to say so. */
+let in_module = ty =>
+  String.to_list(ty)
+  |> List.map(~f=c =>
+       Char.is_uppercase(c) && !Char.equal(c, 'I')
+         ? "M." ++ Char.to_string(c) : Char.to_string(c)
+     )
+  |> String.concat;
+let large = (name, left, right, expected) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let defs =
+        String.is_substring(left, ~substring="M.")
+          ? "module M = { " ++ large_types ++ " } in "
+          : String.substr_replace_all(
+              large_types ++ "; ",
+              ~pattern="; ",
+              ~with_=" in ",
+            );
+      let errors =
+        Test_Statics_FamilyMeet.errors(
+          Printf.sprintf(
+            "%s let x : %s = ? in let y : %s = x in 1",
+            defs,
+            left,
+            right,
+          ),
+        );
+      check(bool, name, expected, List.is_empty(errors));
+    },
+  );
+
 let tests = (
   "Statics.TypeEquality",
   [
@@ -636,5 +708,38 @@ let tests = (
       "one type written twice, and changed, more",
       two_definitions(~changes=true),
     ),
+    /* Records of eight fields, each of the type one level down, seven levels
+       deep: written in 56 fields, they stand for 2,097,152. */
+    ...List.concat_map(
+         [
+           ("the same record", "T6", "T6", true),
+           ("a record written twice", "T6", "V6", true),
+           ("a hole at the bottom", "T6", "U6", true),
+           ("another type at the bottom", "T6", "W6", false),
+           ("a recursive type with a record in it", "R(T6)", "S(U6)", true),
+           (
+             "the same, and another type at the bottom",
+             "R(T6)",
+             "S(W6)",
+             false,
+           ),
+           (
+             "tuples in tuples, by a type function",
+             deep("P", "Int"),
+             deep("P", "?"),
+             true,
+           ),
+         ],
+         ~f=((name, left, right, expected)) =>
+         [
+           large(name, left, right, expected),
+           large(
+             name ++ ", in a module",
+             in_module(left),
+             in_module(right),
+             expected,
+           ),
+         ]
+       ),
   ],
 );

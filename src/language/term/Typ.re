@@ -60,7 +60,11 @@ let all_ids_temp = {
       annotation: IdTagged.IdTag.temp(),
     }
     |> continue;
-  ty => map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, ty);
+  /* One object stays one object, wherever the type holds it. */
+  let table = TypHash.table();
+  let f_typ = (continue, ty) =>
+    TypHash.find_or_add(table, ty, () => f(continue, ty));
+  ty => map_term(~f_exp=f, ~f_pat=f, ~f_typ, ~f_tpat=f, ~f_rul=f, ty);
 };
 
 let replace_temp = {
@@ -350,37 +354,99 @@ let match_tup_label = ty => {
 let ill_kinded = (at_unknown_args: t): t =>
   Unknown(Hole(MultiHole([Typ(at_unknown_args)]))) |> temp;
 
-let rec free_vars = (~bound=[], ty: t): list(TyVar.t) =>
+/* The types [ty] is made of. A label is no such part, and neither are the types
+   in a proof's expression or a signature, which substitution leaves alone. */
+let parts = (ty: t): list(t) =>
   switch (term_of(ty)) {
   /* The type an ill-kinded one is held as is used where the `?` is */
-  | Unknown(Hole(MultiHole([Typ(ty)]))) => free_vars(~bound, ty)
+  | Unknown(Hole(MultiHole([Typ(ty)]))) => [ty]
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
   | Label(_)
-  | ExplicitNonlabel => []
-  | Var(v) => List.mem(bound, v, ~equal=TyVar.equal) ? [] : [v]
-  | TypParamAp(t1, t2) => free_vars(~bound, t1) @ free_vars(~bound, t2)
-  | TypTuple(ts) => List.concat_map(~f=free_vars(~bound), ts)
+  | ExplicitNonlabel
+  | ProofOf(_)
+  | Sig(_)
+  | Var(_) => []
   | Parens(ty)
-  | Projector(_, ty) => free_vars(~bound, ty)
-  | List(ty) => free_vars(~bound, ty)
+  | Projector(_, ty)
+  | List(ty)
+  | TupLabel(_, ty)
+  | ProdProjection(ty, _)
+  | Rec(_, ty)
+  | Poly(_, ty)
+  | TypAbs(_, ty) => [ty]
+  | TypParamAp(t1, t2)
   | ProdExtension(t1, t2)
-  | Arrow(t1, t2) => free_vars(~bound, t1) @ free_vars(~bound, t2)
-  | Sum(sm) => ConstructorMap.free_variables(free_vars(~bound), sm)
-  | Prod(tys) => List.concat_map(~f=free_vars(~bound), tys)
-  | ProdProjection(t1, _) => free_vars(~bound, t1)
-  | TupLabel(_, ty) => free_vars(~bound, ty)
-  | Rec(x, ty)
-  | Poly(x, ty)
-  | TypAbs(x, ty) =>
-    /* `x` may be a single binder or a `TPat.Tuple` with multiple
-       binders; `tyvars_of` flattens both cases into the list of bound
-       names. */
-    free_vars(~bound=TPat.tyvars_of(x) @ bound, ty)
-  | ProofOf(_) => []
-  | Sig(_) => []
+  | Arrow(t1, t2) => [t1, t2]
+  | TypTuple(tys)
+  | Prod(tys) => tys
+  | Sum(sm) =>
+    List.filter_map(
+      sm,
+      ~f=
+        fun
+        | ConstructorMap.Variant(_, _, ty) => ty
+        | BadEntry(ty) => Some(ty),
+    )
   };
+
+/* Whether [holds] of [ty] or of a type in it, found once for each type object. */
+let somewhere = (holds: t => bool): (t => bool) => {
+  let table = TypHash.table();
+  let rec go = ty =>
+    TypHash.find_or_add(table, ty, () =>
+      holds(ty) || List.exists(parts(ty), ~f=go)
+    );
+  go;
+};
+
+/* The free variables of [ty], each once. They are kept for each object of the
+   forms that can be large, so what substitutes for a variable can leave alone
+   the parts it is not in. */
+let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t) = {
+  let table = TypHash.table();
+  let without = (names, xs) =>
+    List.filter(xs, ~f=x => !List.mem(names, x, ~equal=TyVar.equal));
+  let rec of_parts = (ty: t): list(TyVar.t) =>
+    List.fold(
+      parts(ty),
+      ~init=[],
+      ~f=(xs, ty) => {
+        let ys = free(ty);
+        List.is_empty(ys) ? xs : xs @ without(xs, ys);
+      },
+    )
+  and free = (ty: t): list(TyVar.t) =>
+    switch (term_of(ty)) {
+    | Var(x) => [x]
+    | Rec(tp, _)
+    | Poly(tp, _)
+    | TypAbs(tp, _) =>
+      TypHash.find_or_add(table, ty, () =>
+        without(TPat.tyvars_of(tp), of_parts(ty))
+      )
+    | Prod(_)
+    | Sum(_) => TypHash.find_or_add(table, ty, () => of_parts(ty))
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Parens(_)
+    | Projector(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Sig(_) => of_parts(ty)
+    };
+  (~bound=[], ty) => without(bound, free(ty));
+};
 
 /* Number of Unknown constructors in type AST */
 let rec count_unknowns = (ty: t): int =>
@@ -493,6 +559,11 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
     let rec go = (ty: t): t => {
       let (term, rewrap) = Annotated.unwrap(ty);
       switch (term) {
+      | Prod(_)
+      | Sum(_)
+      | Rec(_)
+      | Poly(_)
+      | TypAbs(_) when !List.mem(free_vars(ty), str, ~equal=TyVar.equal) => ty
       | Atom(_) => ty
       | Label(name) => Grammar.Label(name) |> rewrap
       | ExplicitNonlabel => ExplicitNonlabel |> rewrap
@@ -2090,15 +2161,33 @@ let rec callee = ty =>
   | Sig(_) => ty
   };
 
+/* The normal forms [normalize] has found, by the type object: what a name
+   stands for is one object, and so is an argument wherever it was put. Each is
+   normalized once, and its normal form is one object in the result. Written out
+   at each use, records of records grow past all use. Found where applications
+   are [reduced], and where they are [kept]. Names are looked for from the
+   start, and other types after some [steps], as most are small, and gone
+   through in less than it takes to keep anything. */
+type normal_forms = {
+  mutable steps: int,
+  reduced: Lazy.t(TypHash.table(t)),
+  kept: Lazy.t(TypHash.table(t)),
+};
+let steps_to_keep = 50;
+let new_normal_forms = (): normal_forms => {
+  steps: 0,
+  reduced: lazy(TypHash.table()),
+  kept: lazy(TypHash.table()),
+};
+
 /* Whether [ty] has a projection or an extension in it, or an application, which
    can reduce to one. */
-let may_project = (ty: t): bool => {
-  let found = ref(false);
-  let f_typ = (continue, ty) => {
+let may_project: t => bool =
+  somewhere(ty =>
     switch (term_of(ty)) {
     | ProdProjection(_)
     | ProdExtension(_)
-    | TypParamAp(_) => found := true
+    | TypParamAp(_) => true
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -2117,13 +2206,9 @@ let may_project = (ty: t): bool => {
     | TypAbs(_)
     | TypTuple(_)
     | ProofOf(_)
-    | Sig(_) => ()
-    };
-    found^ ? ty : continue(ty);
-  };
-  ignore(map_term(~f_typ, ty): t);
-  found^;
-};
+    | Sig(_) => false
+    }
+  );
 
 let rec weak_head_normalize =
         (
@@ -2336,16 +2421,86 @@ and pick_entries =
   };
 }
 and normalize =
-    (~rec_counter=0, ~expand=_ => true, ~apply=true, ctx: Ctx.t, ty: t): t => {
-  let normalize_with = normalize(~rec_counter=rec_counter + 1, ~expand);
+    (
+      ~rec_counter=0,
+      ~expand=_ => true,
+      ~apply=true,
+      ~forms=new_normal_forms(),
+      ctx: Ctx.t,
+      ty: t,
+    )
+    : t =>
+  switch (term_of(ty)) {
+  | Prod(_)
+  | Sum(_)
+  | Rec(_)
+  | Poly(_)
+  | TypAbs(_) =>
+    forms.steps = forms.steps + 1;
+    forms.steps < steps_to_keep
+      ? normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty)
+      : normalize_kept(~rec_counter, ~expand, ~apply, ~forms, ctx, ty);
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | ProofOf(_)
+  | Sig(_) => normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty)
+  }
+/* The normal form of [ty], found once. */
+and normalize_kept =
+    (~rec_counter, ~expand, ~apply, ~forms, ctx: Ctx.t, ty: t): t => {
+  let table = Lazy.force(apply ? forms.reduced : forms.kept);
+  switch (TypHash.find(table, ty)) {
+  | Some(normal) => normal
+  | None =>
+    let normal =
+      normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty);
+    TypHash.set(table, ty, normal);
+    TypHash.set(table, normal, normal);
+    normal;
+  };
+}
+and normalize_term =
+    (~rec_counter, ~expand, ~apply, ~forms, ctx: Ctx.t, ty: t): t => {
+  let normalize_naming = normalize(~rec_counter=rec_counter + 1, ~expand);
+  let normalize_with = normalize_naming(~forms);
   let normalize = normalize_with(~apply);
+  /* The body of a binder [tp]. Where it has the name of an alias, as that of
+     the alias's own definition has, the alias means the variable there. */
+  let under = (ctx, tp, body) => {
+    let (ctx', tp', body) = under_binder(ctx, tp, body);
+    let forms =
+      List.exists(TPat.tyvars_of(tp'), ~f=is_bound(ctx))
+        ? new_normal_forms() : forms;
+    (tp', normalize_naming(~forms, ~apply, ctx', body));
+  };
   let (term, rewrap) = unwrap(ty);
   switch (term) {
   /* as in weak_head_normalize */
   | _ when rec_counter > 1000 => ty
   | Var(x) when expand(x) =>
     switch (Ctx.lookup_alias(ctx, x)) {
-    | Some(ty) => normalize(ctx, ty)
+    | Some(ty) =>
+      normalize_kept(
+        ~rec_counter=rec_counter + 1,
+        ~expand,
+        ~apply,
+        ~forms,
+        ctx,
+        ty,
+      )
     | None => ty
     }
   | Var(_) => ty
@@ -2403,14 +2558,14 @@ and normalize =
     /* NOTE: Dummy tvar added has fake id but shouldn't matter
        as in current implementation Recs do not occur in the
        surface syntax, so we won't try to jump to them. */
-    let (ctx, tpat, ty) = under_binder(ctx, tpat, ty);
-    Rec(tpat, normalize(ctx, ty)) |> rewrap;
+    let (tpat, ty) = under(ctx, tpat, ty);
+    Rec(tpat, ty) |> rewrap;
   | Poly(tpat, ty) =>
-    let (ctx, tpat, ty) = under_binder(ctx, tpat, ty);
-    Poly(tpat, normalize(ctx, ty)) |> rewrap;
+    let (tpat, ty) = under(ctx, tpat, ty);
+    Poly(tpat, ty) |> rewrap;
   | TypAbs(tpat, ty) =>
-    let (ctx, tpat, ty) = under_binder(ctx, tpat, ty);
-    TypAbs(tpat, normalize(ctx, ty)) |> rewrap;
+    let (tpat, ty) = under(ctx, tpat, ty);
+    TypAbs(tpat, ty) |> rewrap;
   | ProofOf(_) => ty // Todo: should we normalize this?
   | Sig(items) =>
     /* Desugar signature to labeled tuple type:
@@ -2447,6 +2602,9 @@ and normalize =
     };
   };
 };
+
+let normalize = (~expand=?, ~apply=?, ctx: Ctx.t, ty: t): t =>
+  normalize(~expand?, ~apply?, ctx, ty);
 
 /* Bound on nested unfoldings of recursive families, whose arguments may
    grow without end, so that no two unfoldings need be equal. */
@@ -2743,10 +2901,26 @@ let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
 let has_fun = has_fun_up_to_aliases(Ctx.empty_post_elaboration);
 
 let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
+  /* Each pair is compared once, as in [meet_within]: names can stand for types
+     that are huge written out. */
+  let known = Hashtbl.Poly.create();
   let rec go = (~depth, ctx: Ctx.t, a: t, b: t): bool =>
     if (depth > 256) {
       false;
-    } else if (phys_equal(a, b) || fast_equal(a, b)) {
+    } else if (phys_equal(a, b)) {
+      true;
+    } else {
+      switch (TypHash.hash(a), TypHash.hash(b)) {
+      | (Some(ha), Some(hb)) =>
+        Hashtbl.find_or_add(known, (ha, hb), ~default=() =>
+          compare(~depth, ctx, a, b)
+        )
+      | (None, _)
+      | (_, None) => compare(~depth, ctx, a, b)
+      };
+    }
+  and compare = (~depth, ctx, a, b) =>
+    if (fast_equal(a, b)) {
       true;
     } else {
       let go = go(~depth=depth + 1);
@@ -2867,9 +3041,16 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
         ty,
       );
     };
+    /* A part with none of the variables in it needs no look. */
     let all = (tys): usage => {
       ...none,
-      vars: List.concat_map(tys, ~f=ty => here(ty).vars),
+      vars:
+        List.concat_map(tys, ~f=ty =>
+          List.exists(free_vars(ty), ~f=x =>
+            mem(bound, x) || List.Assoc.mem(calls, x, ~equal=TyVar.equal)
+          )
+            ? here(ty).vars : []
+        ),
     };
     let whole = (): usage => {
       vars: List.filter(free_vars(ty), ~f=mem(bound)),
@@ -3057,17 +3238,23 @@ let argument_group = (slots: list(t)): t =>
 let parameter_matters = (used: usage, i: int): bool =>
   List.nth(used.params, i) |> Option.value(~default=used.rest);
 
-/* The nodes of [ty], counted no further than [limit]. */
+/* The types [ty] is made of, itself included, counted no further than [limit],
+   and one object once, wherever it is. */
 let size_up_to = (limit: int, ty: t): int => {
   let count = ref(0);
-  let f_typ = (continue, ty) =>
-    if (count^ >= limit) {
-      ty;
-    } else {
-      count := count^ + 1;
-      continue(ty);
+  let seen = TypHash.table();
+  let rec go = ty =>
+    if (count^ < limit) {
+      TypHash.find_or_add(
+        seen,
+        ty,
+        () => {
+          count := count^ + 1;
+          List.iter(parts(ty), ~f=go);
+        },
+      );
     };
-  ignore(map_term(~f_typ, ty): t);
+  go(ty);
   count^;
 };
 
@@ -3123,8 +3310,8 @@ type assumed = {
    their definitions as written. By hash (TypHash), so that each copy of a pair
    finds what is known of it. */
 type question =
-  | Meet(TypHash.t, TypHash.t)
-  | By_definitions(TypHash.t, TypHash.t);
+  | Meet((TypHash.t, TypHash.t))
+  | By_definitions((TypHash.t, TypHash.t));
 
 /* What is known while one meet is found. [settled]: the pairs met so far, None
    for two that do not meet. A type with names in it is small, and can stand for
@@ -3134,16 +3321,36 @@ type question =
 
    That two types do not meet holds for good. That they do may rest on a pair
    that is still only assumed to. [resting] are the questions so answered, the
-   latest first: they are gone through again when that pair is settled. */
+   latest first: they are gone through again when that pair is settled.
+
+   [steps]: the pairs looked at. Most meets are of small types and take a few,
+   less than it costs to keep anything, so this starts after some. */
+let steps_to_settle = 100;
 type known = {
   settled: Hashtbl.t(question, option(met)),
   mutable resting: list(question),
+  mutable steps: int,
   usages: Hashtbl.t(TypHash.t, usage),
 };
 
+let has_unknown = somewhere(is_unknown);
+
+/* Whether two types are the same as written, but for how a `?` came about: by
+   hash, as a walk through types that hold one object in many places can be
+   long. */
+let same = (ty1: t, ty2: t): bool =>
+  phys_equal(ty1, ty2)
+  || (
+    switch (TypHash.hash(ty1), TypHash.hash(ty2)) {
+    | (Some(h1), Some(h2)) => Poly.equal(h1, h2)
+    | (None, _)
+    | (_, None) => fast_equal(ty1, ty2)
+    }
+  );
+
 let equal_calls = (c1: option(call), c2: option(call)) =>
   switch (c1, c2) {
-  | (Some(c1), Some(c2)) => fast_equal(c1.at, c2.at)
+  | (Some(c1), Some(c2)) => same(c1.at, c2.at)
   | (None, None) => true
   | (Some(_), None)
   | (None, Some(_)) => false
@@ -3201,6 +3408,63 @@ let rec meet_within =
           ty2: t,
         )
         : option(met) => {
+  let known' = Lazy.force(known);
+  known'.steps = known'.steps + 1;
+  switch (term_of(ty1), term_of(ty2)) {
+  /* Most pairs are of these. */
+  | (Atom(c1), Atom(c2)) =>
+    Atom.equal_cls(c1, c2) ? Some(is_first(ty1)) : None
+  | (Label(l1), Label(l2)) =>
+    LabeledTuple.equal_label(l1, l2) ? Some(is_first(ty1)) : None
+  | (Var(x1), Var(x2)) when TyVar.equal(x1, x2) => Some(is_first(ty1))
+  | (
+      Unknown(_),
+      Atom(_) | Var(_) | List(_) | Arrow(_) | Prod(_) | Sum(_) | TypParamAp(_) |
+      Rec(_) |
+      Poly(_),
+    ) =>
+    Some({
+      ...is_first(ty2),
+      left: false,
+    })
+  | (
+      Atom(_) | Var(_) | List(_) | Arrow(_) | Prod(_) | Sum(_) | TypParamAp(_) |
+      Rec(_) |
+      Poly(_),
+      Unknown(_),
+    ) =>
+    Some({
+      ...is_first(ty1),
+      right: false,
+    })
+  /* Any other pair, whatever its forms, is for the general case. */
+  | _ =>
+    meet_terms(
+      ~work,
+      ~known,
+      ~assumed,
+      ~growing,
+      ~at_top,
+      ~as_both,
+      ctx,
+      ty1,
+      ty2,
+    )
+  };
+}
+and meet_terms =
+    (
+      ~work: ref(int),
+      ~known: Lazy.t(known),
+      ~assumed: list(assumed),
+      ~growing: int,
+      ~at_top: bool,
+      ~as_both: bool,
+      ctx: Ctx.t,
+      ty1: t,
+      ty2: t,
+    )
+    : option(met) => {
   let meet =
     meet_within(~work, ~known, ~assumed, ~growing, ~at_top, ~as_both);
   let spend = (cost: int) => work := work^ - cost;
@@ -3221,7 +3485,7 @@ let rec meet_within =
   let note = (met: met) => {
     left := left^ && met.left;
     right := right^ && met.right;
-    on := Int.min(on^, met.on);
+    on := met.on < on^ ? met.on : on^;
     blocked := blocked^ || met.blocked;
   };
   let part_in = (ctx, ty1, ty2) => {
@@ -3240,22 +3504,19 @@ let rec meet_within =
     blocked: blocked^,
   };
   let made = Option.map(~f=whole);
-  let first =
-    Some({
-      ty: ty1,
-      left: true,
-      right: true,
-      on: on_nothing,
-      blocked: false,
-    });
+  let first = Some(is_first(ty1));
   /* The meet of two types that these stand for, or reduce to. */
   let of_reducts = (ty1', ty2') => part(ty1', ty2') |> made;
 
   /* The answer to a question, if it was not settled before, and settled now. */
-  let settle = (question, (ty1, ty2), answer) =>
-    switch (question) {
+  let settle = (question, (ty1, ty2), answer) => {
+    let hashed =
+      Lazy.force(known).steps < steps_to_settle
+        ? None : Option.both(TypHash.hash(ty1), TypHash.hash(ty2));
+    switch (hashed) {
     | None => answer()
-    | Some(question) =>
+    | Some(hashes) =>
+      let question = question(hashes);
       let known = Lazy.force(known);
       switch (Hashtbl.find(known.settled, question)) {
       | Some(Some(met)) =>
@@ -3273,6 +3534,7 @@ let rec meet_within =
         met;
       };
     };
+  };
   /* What was found since [before], while the pair at [place] was assumed to
      meet, now that it was [met] or not. If it is both of the two, all it was
      assumed to be is so, and what rests on it rests on what that does. If not,
@@ -3348,12 +3610,12 @@ let rec meet_within =
   let through_recursion = (): option(met) => {
     forget();
     let calls = (call_of(ty1), call_of(ty2));
-    let same = ({ calls: (c1, c2), sides: (s1, s2), _ }) =>
+    let met_before = ({ calls: (c1, c2), sides: (s1, s2), _ }) =>
       equal_calls(c1, fst(calls))
       && equal_calls(c2, snd(calls))
-      && (Option.is_some(c1) || equal(s1, ty1))
-      && (Option.is_some(c2) || equal(s2, ty2));
-    switch (List.findi(assumed, ~f=(_, pair) => same(pair))) {
+      && (Option.is_some(c1) || same(s1, ty1))
+      && (Option.is_some(c2) || same(s2, ty2));
+    switch (List.findi(assumed, ~f=(_, pair) => met_before(pair))) {
     | Some((i, { name, as_both, _ } as pair)) =>
       pair.came_up = true;
       Some({
@@ -3367,7 +3629,7 @@ let rec meet_within =
       let changed = (call, before) =>
         switch (call, before) {
         | (Some(call), Some(before)) =>
-          fast_equal(call.fn, before.fn) && !fast_equal(call.at, before.at)
+          same(call.fn, before.fn) && !same(call.at, before.at)
         | (Some(_) | None, Some(_) | None) => false
         };
       let grows =
@@ -3505,12 +3767,12 @@ let rec meet_within =
             | (true, false) =>
               Some({
                 ...is_first(slot1),
-                right: equal(slot1, slot2),
+                right: same(slot1, slot2),
               })
             | (false, true) =>
               Some({
                 ...is_first(slot2),
-                left: equal(slot1, slot2),
+                left: same(slot1, slot2),
               })
             | (false, false) =>
               switch (meet(ctx, slot1, slot2)) {
@@ -3550,7 +3812,7 @@ let rec meet_within =
      meet, for a `?` in one, so do the types where the arguments do. */
   let of_calls = (call1: recursive_spine, call2: recursive_spine) => {
     let fn =
-      fast_equal(call1.head, call2.head)
+      same(call1.head, call2.head)
         ? {
           let+ met = first;
           {
@@ -3559,15 +3821,9 @@ let rec meet_within =
           };
         }
         : settle(
-            Option.map2(
-              TypHash.hash(call1.head),
-              TypHash.hash(call2.head),
-              ~f=(h1, h2) =>
-              By_definitions(h1, h2)
-            ),
+            hashes => By_definitions(hashes),
             (call1.head, call2.head),
-            () =>
-            by_definitions(call1.head, call2.head)
+            () => by_definitions(call1.head, call2.head),
           );
     switch (fn) {
     | Some({ blocked: false, _ } as fn) =>
@@ -3592,6 +3848,19 @@ let rec meet_within =
   let is_alias = name => Option.is_some(Ctx.lookup_alias(ctx, name));
   let is_call = ty => Option.is_some(recursive_head(ty));
   let reduce = ty => weak_head_normalize(ctx, ty);
+  /* What an application reduces to, if it does. */
+  let reduct = ty =>
+    if (is_call(ty)) {
+      None;
+    } else {
+      let ty' = reduce(ty);
+      switch (term_of(ty')) {
+      | TypParamAp(_) when !is_call(ty') && same(ty', ty) => None
+      /* Of another form, or of a recursive function, it is another type. */
+      | _ => Some(ty')
+      };
+    };
+  let (reduct1, reduct2) = (lazy(reduct(ty1)), lazy(reduct(ty2)));
   /* A projection from a type variable reduces to `?`. One that reduces is not
      kept as it was written. */
   let projected = (ty1', ty2') => {
@@ -3612,8 +3881,13 @@ let rec meet_within =
       meet(ctx, ty1', ty2)
     | (_, TupLabel({ term: ExplicitNonlabel, _ }, ty2')) =>
       meet(ctx, ty1, ty2')
-    /* Identical types are their own meet, whatever their form. */
-    | _ when Equality.syntactic.typ(ty1, ty2) => first
+    /* Identical types are their own meet, whatever their form. Where they have a
+       `?`, how it came about is looked at one by one. */
+    | _
+        when
+          Lazy.force(known).steps < steps_to_settle
+            ? Equality.syntactic.typ(ty1, ty2)
+            : same(ty1, ty2) && !has_unknown(ty1) => first
     | (Unknown(p1), Unknown(p2)) =>
       let ty = Unknown(meet_type_provenance(p1, p2)) |> temp;
       left := equal(ty, ty1);
@@ -3645,10 +3919,12 @@ let rec meet_within =
        applied to arguments to a hole, and one with deferred slots to the type
        function of those slots. One that does not reduce is stuck, its callee a
        type variable. */
-    | (TypParamAp(_), _) when !is_call(ty1) && !equal(reduce(ty1), ty1) =>
-      of_reducts(reduce(ty1), ty2)
-    | (_, TypParamAp(_)) when !is_call(ty2) && !equal(reduce(ty2), ty2) =>
-      of_reducts(ty1, reduce(ty2))
+    | (TypParamAp(_), _) when Option.is_some(Lazy.force(reduct1)) =>
+      let* ty1' = Lazy.force(reduct1);
+      of_reducts(ty1', ty2);
+    | (_, TypParamAp(_)) when Option.is_some(Lazy.force(reduct2)) =>
+      let* ty2' = Lazy.force(reduct2);
+      of_reducts(ty1, ty2');
     | (TypParamAp(_), TypParamAp(_)) when is_call(ty1) && is_call(ty2) =>
       let* call1 = recursive_spine(ty1);
       let* call2 = recursive_spine(ty2);
@@ -3696,7 +3972,6 @@ let rec meet_within =
     /* A type function has no meet with a type of another form. */
     | (TypAbs(_), _) => None
     | (Poly(_), _) => None
-    | (Atom(c1), Atom(c2)) when Atom.equal_cls(c1, c2) => first
     | (Atom(_), _) => None
     | (DrvQuoteTy(d1), DrvQuoteTy(d2)) when DrvSort.equal(d1, d2) => first
     | (DrvQuoteTy(_), _) => None
@@ -3762,14 +4037,16 @@ let rec meet_within =
     | TypParamAp(_)
     | Rec(_)
     | ProdProjection(_)
-    | ProdExtension(_) => true
+    | ProdExtension(_)
+    /* Where no name is left, as in a running program, one object can be in many
+       places. */
+    | Prod(_)
+    | Sum(_) => true
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
     | List(_)
     | Arrow(_)
-    | Sum(_)
-    | Prod(_)
     | ExplicitNonlabel
     | Label(_)
     | TupLabel(_)
@@ -3784,14 +4061,7 @@ let rec meet_within =
   is_unknown(ty1)
   || is_unknown(ty2)
   || !(stands_for_more(ty1) || stands_for_more(ty2))
-    ? answer()
-    : settle(
-        Option.map2(TypHash.hash(ty1), TypHash.hash(ty2), ~f=(h1, h2) =>
-          Meet(h1, h2)
-        ),
-        (ty1, ty2),
-        answer,
-      );
+    ? answer() : settle(hashes => Meet(hashes), (ty1, ty2), answer);
 };
 
 let meet = (ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
@@ -3801,6 +4071,7 @@ let meet = (ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
       lazy({
         settled: Hashtbl.Poly.create(),
         resting: [],
+        steps: 0,
         usages: Hashtbl.Poly.create(),
       }),
     ~assumed=[],

@@ -550,6 +550,13 @@ pairs, and this ends. Otherwise it may not, and is limited. Past the limit two
 types count as different, though they may be the same. Issue #3384 says why
 there is no simple way to decide this.
 
+Each pair is settled once in a comparison, so the work is in proportion to
+what is written. Records whose fields name other records are written small and
+stand for types that are huge: with 8 fields on 5 levels, 40 fields stand for
+32,768. For the same reason `Typ.normalize` gives what a name stands for as one
+object, however often it is used. A pass over a normalized type should take
+each object once (`TypHash.table`).
+
 ### Non-uniform recursion
 
 Non-uniform parameterized aliases like

@@ -368,16 +368,13 @@ let weak_head_normalize:
    by module lowering to expand only module-LOCAL aliases when a member
    type escapes its scope, keeping global/builtin aliases compact.
    With ~apply false a type application is kept, though not those inside it:
-   its callee and arguments are normalized in full. */
-let normalize:
-  (
-    ~rec_counter: int=?,
-    ~expand: TyVar.t => bool=?,
-    ~apply: bool=?,
-    Ctx.t,
-    t
-  ) =>
-  t;
+   its callee and arguments are normalized in full.
+
+   Without it, what each name stands for is one object in the result, however
+   often the name is used. Records of records are small as such objects, and
+   huge as a tree: what goes through a normalized type should take each object
+   once (TypHash.table), or look no further than it has to. */
+let normalize: (~expand: TyVar.t => bool=?, ~apply: bool=?, Ctx.t, t) => t;
 
 /* Targeted Sig desugaring: Only converts Sig nodes to Prod (labeled tuples),
    preserving Parens and everything else. Use this instead of normalize when

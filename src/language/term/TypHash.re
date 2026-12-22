@@ -213,3 +213,41 @@ and tpat = (p: TermBase.TPat.t): option(t) => {
     }
   );
 };
+
+type table('a) = option(Js.Unsafe.any);
+
+let table = (): table('a) =>
+  on_js
+    ? Some(
+        Js.Unsafe.new_obj(Js.Unsafe.get(Js.Unsafe.global, "WeakMap"), [||]),
+      )
+    : None;
+
+let find = (table: table('a), ty: TermBase.Typ.t): option('a) =>
+  Option.bind(
+    table,
+    ~f=table => {
+      let found: Js.Optdef.t('a) =
+        Js.Unsafe.meth_call(table, "get", [|Js.Unsafe.inject(ty)|]);
+      Js.Optdef.to_option(found);
+    },
+  );
+let set = (table: table('a), ty: TermBase.Typ.t, a: 'a): unit =>
+  Option.iter(table, ~f=table =>
+    ignore(
+      Js.Unsafe.meth_call(
+        table,
+        "set",
+        [|Js.Unsafe.inject(ty), Js.Unsafe.inject(a)|],
+      ),
+    )
+  );
+let find_or_add =
+    (table: table('a), ty: TermBase.Typ.t, compute: unit => 'a): 'a =>
+  switch (find(table, ty)) {
+  | Some(a) => a
+  | None =>
+    let a = compute();
+    set(table, ty, a);
+    a;
+  };
