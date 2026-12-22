@@ -73,6 +73,40 @@ let test_binder_annotations = () => {
   );
 };
 
+let test_let_ann = () => {
+  let num = "(let x : Num = 1 in x)";
+  wrong(
+    T_LetAnn,
+    "|- " ++ num ++ " : Bool",
+    ["|- 1 : Num", "[x : Bool] |- x : Bool"],
+  );
+  correct(
+    T_LetAnn,
+    "|- " ++ num ++ " : Num",
+    ["|- 1 : Num", "[x : Num] |- x : Num"],
+  );
+  wrong(
+    S_LetAnn,
+    "|- " ++ num ++ " => Bool",
+    ["|- 1 <= Num", "[x : Bool] |- x => Bool"],
+  );
+  correct(
+    S_LetAnn,
+    "|- " ++ num ++ " => Num",
+    ["|- 1 <= Num", "[x : Num] |- x => Num"],
+  );
+  wrong(
+    A_LetAnn,
+    "|- " ++ num ++ " <= Bool",
+    ["|- 1 <= Num", "[x : Bool] |- x <= Bool"],
+  );
+  correct(
+    A_LetAnn,
+    "|- " ++ num ++ " <= Num",
+    ["|- 1 <= Num", "[x : Num] |- x <= Num"],
+  );
+};
+
 let tests = (
   "DerivationRules",
   [
@@ -82,5 +116,6 @@ let tests = (
       `Quick,
       test_binder_annotations,
     ),
+    test_case("LetAnn rules check the context", `Quick, test_let_ann),
   ],
 );

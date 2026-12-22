@@ -412,7 +412,10 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
   | T_LetAnn => {
       concl: has(gamma, Let(Cast(x, t_def), e_def, e_body), t),
       prems: [has(gamma, e_def, t_def), has(gamma', e_body, t)],
-      tests: T.[Ignore(UnboxPatVar(x))],
+      tests:
+        T.[
+          EqCtx(UnboxCtx(gamma'), Cons(Binds(x, t_def), UnboxCtx(gamma))),
+        ],
     }
   | T_LetAnn_TV => {
       concl: has(gamma, Let(Cast(x, t_def), e_def, e_body), t),
@@ -430,12 +433,18 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
   | S_LetAnn => {
       concl: syn(gamma, Let(Cast(x, t_def), e_def, e_body), t),
       prems: [ana(gamma, e_def, t_def), syn(gamma', e_body, t)],
-      tests: T.[Ignore(UnboxPatVar(x))],
+      tests:
+        T.[
+          EqCtx(UnboxCtx(gamma'), Cons(Binds(x, t_def), UnboxCtx(gamma))),
+        ],
     }
   | A_LetAnn => {
       concl: ana(gamma, Let(Cast(x, t_def), e_def, e_body), t),
       prems: [ana(gamma, e_def, t_def), ana(gamma', e_body, t)],
-      tests: T.[Ignore(UnboxPatVar(x))],
+      tests:
+        T.[
+          EqCtx(UnboxCtx(gamma'), Cons(Binds(x, t_def), UnboxCtx(gamma))),
+        ],
     }
   | T_Let => {
       concl: has(gamma, Let(x, e_def, e_body), t),
