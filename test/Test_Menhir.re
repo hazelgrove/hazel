@@ -888,6 +888,10 @@ let (parse_cases, agreement_cases, read_back_cases) =
         ),
         menhir_maketerm_equivalent_test("projection from `_`", "_.a"),
         menhir_maketerm_equivalent_test(
+          "fun parameter applied to several arguments",
+          "fun P(x, y) :: t, Q(a=b, _=c)(d) : T -> x",
+        ),
+        menhir_maketerm_equivalent_test(
           "a labeled bare tuple at a let",
           "let a, b = x=1, 2 in a",
         ),
