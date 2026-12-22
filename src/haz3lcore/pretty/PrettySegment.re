@@ -102,24 +102,16 @@ let rec piece_width = (p: Piece.t): int =>
        For complete tiles this is the full label; for single-shard
        pieces from decomposition it's just the shard's token. */
     let label_w =
-      List.fold_left(
-        ~f=(acc, s) => acc + Token.length(s),
-        ~init=0,
-        Tile.effective_label(t),
-      );
+      List.sum((module Int), Tile.effective_label(t), ~f=Token.length);
     let children_w =
-      List.fold_left(
-        ~f=(acc, child) => acc + segment_flat_width(child),
-        ~init=0,
-        t.children,
-      );
+      List.sum((module Int), t.children, ~f=segment_flat_width);
     label_w + children_w;
   | Grout(_) => 1
   | Secondary(s) => Secondary.length(s)
   | Projector(_) => 10
   }
 and segment_flat_width = (seg: Segment.t): int =>
-  List.fold_left(~f=(acc, p) => acc + piece_width(p), ~init=0, seg);
+  List.sum((module Int), seg, ~f=piece_width);
 
 /* === Greedy layout algorithm (Lindig-style for strict evaluation) === */
 
@@ -384,17 +376,8 @@ let piece_precedence = (p: Piece.t): option(int) =>
 
 /* Find the loosest (highest int) precedence among operators in pieces */
 let find_loosest_prec = (pieces: list(Piece.t)): option(int) =>
-  List.fold_left(
-    ~f=
-      (best, p) =>
-        switch (piece_precedence(p), best) {
-        | (Some(prec), None) => Some(prec)
-        | (Some(prec), Some(best_prec)) when prec > best_prec => Some(prec)
-        | _ => best
-        },
-    ~init=None,
-    pieces,
-  );
+  List.filter_map(pieces, ~f=piece_precedence)
+  |> List.max_elt(~compare=Int.compare);
 
 /* Split pieces into operands at operators matching the given precedence.
    Returns (operands, operators) where len(operands) == len(operators) + 1. */
@@ -449,7 +432,7 @@ let is_compound_prefix = (p: Piece.t): bool =>
    a HardBreak before it so it lands on its own line. */
 let is_trailing_hole = (p: Piece.t): bool =>
   switch (p) {
-  | Grout({shape: Convex, _}) => true
+  | Grout({ shape: Convex, _ }) => true
   | Tile(t) when Tile.is_explicit_hole(t) => true
   | _ => false
   };
@@ -497,13 +480,6 @@ let is_paren_or_bracket = (p: Piece.t): bool =>
   | _ => false
   };
 
-/* Does the segment start with a prefix-arrow form (fun/typfun/...)? */
-let starts_with_arrow_prefix = (seg: list(Piece.t)): bool =>
-  switch (seg) {
-  | [Tile(t), ..._] => Tile.is_prefix_arrow_form(t)
-  | _ => false
-  };
-
 let is_right_convex = (p: Piece.t): bool =>
   switch (p) {
   | Tile(t) =>
@@ -511,7 +487,7 @@ let is_right_convex = (p: Piece.t): bool =>
     | (_, Convex) => true
     | _ => false
     }
-  | Grout({shape: Convex, _}) => true
+  | Grout({ shape: Convex, _ }) => true
   | Projector(_) => true
   | _ => false
   };
@@ -661,7 +637,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
     switch (content) {
     | [
         Tile(
-          {form: Form.Compound(Parens | Ap | ListLit | ModBody), _} as dt,
+          { form: Form.Compound(Parens | Ap | ListLit | ModBody), _ } as dt,
         ),
       ]
         when s.hanging_delimiters && !List.is_empty(dt.children) =>
@@ -670,7 +646,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
       switch (Tile.contained_children(dt)) {
       | [(_, inner_child, _)] =>
         /* Group so the hanging content goes flat when it fits */
-        let {edge, soft_semis} = delimited_breaks(dt, inner_child);
+        let { edge, soft_semis } = delimited_breaks(dt, inner_child);
         let inner =
           child_doc(
             {
@@ -884,7 +860,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
   | Form.Compound(Parens | Ap | ListLit | ModBody) =>
     switch (triples) {
     | [(_, content_child, _)] =>
-      let {edge, soft_semis} = delimited_breaks(t, content_child);
+      let { edge, soft_semis } = delimited_breaks(t, content_child);
       let inner =
         child_doc(
           {
@@ -1326,16 +1302,10 @@ and build_infix_chain_doc =
       );
     let is_comma_chain = List.exists(~f=no_fill, operators);
     let chain_w =
-      List.fold_left(
-        ~f=(acc, seg) => acc + segment_flat_width(seg) + 1,
-        ~init=
-          List.fold_left(
-            ~f=(acc, op) => acc + piece_width(op) + 1,
-            ~init=0,
-            operators,
-          ),
-        operands,
-      );
+      List.sum((module Int), operators, ~f=op => piece_width(op) + 1)
+      + List.sum((module Int), operands, ~f=seg =>
+          segment_flat_width(seg) + 1
+        );
     let budget = s.width - 8;
     if (!is_comma_chain && chain_w > budget) {
       let steps = List.zip_exn(operators, rest_operands);
@@ -1382,7 +1352,7 @@ and build_infix_chain_doc =
              `... == {` ... `} end`) */
           let hangable =
             switch (actual_operand) {
-            | [Tile({form: Form.Compound(ModBody), children, _})]
+            | [Tile({ form: Form.Compound(ModBody), children, _ })]
                 when !List.is_empty(children) =>
               true
             | _ => false
@@ -1498,7 +1468,8 @@ let prettify =
      editor's single indentation authority, so pretty output is a
      fixpoint of Format (Indentation.level_map) for every caller */
   let indent_map = Indentation.level_map(out);
-  Indentation.fix_indentation_in_segment(indent_map, out);
+  Indentation.fix_indentation_in_segment(indent_map, out)
+  |> Indentation.follow_comments(~before=Indentation.comment_columns(seg));
 };
 
 /* === Legacy API (used by ExpToSegment.re) === */

@@ -1521,21 +1521,15 @@ let incomplete_drv_tile_test = (~name, ~sort, ~form, ~child, ~rest, ~expected) =
       let parse = str =>
         Option.value_exn(Parser.to_segment(str, ~root=sort));
       let tile =
-        switch (
-          ExpToSegment.mk_form(
-            ~secondary=AutoFormat,
-            ~sort,
-            form,
-            Id.mk(),
-            [parse(child), []],
-          )
-        ) {
+        switch (Piece.mk_tile((Compound(form), sort), [parse(child), []])) {
         | Tile(t) => {
             ...t,
             shards: [0, 1],
             children: [List.hd_exn(t.children)],
           }
-        | _ => failwith("mk_form did not build a tile")
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => failwith("mk_tile did not build a tile")
         };
       let rest = String.is_empty(rest) ? [] : parse(rest);
       check(string, name, expected, format_pieces([Tile(tile), ...rest]));
