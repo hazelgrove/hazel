@@ -303,6 +303,12 @@ jobs:
               if (/\braised\s+exception\b[\s\S]*\bon\b/.test(detail)) return 'exception';
               return 'crash';
             };
+            // Two seeds can shrink to the same counterexample in a different
+            // number of steps, which qcheck prints along with it.
+            const essence = (detail) =>
+              detail
+                .replace(/\s+\(after\s+\d+\s+shrink\s+steps\)/g, '')
+                .replace(/\bfailed\s+on\s+\u2265\s*\d+\s+cases/, '');
             const kinds = {
               check: { verb: 'fails', says: 'failed a check (details below)' },
               counterexample: { verb: 'fails', says: 'failed (shrunk counterexample below)' },
@@ -338,8 +344,8 @@ jobs:
                 ?.steps?.find((step) => step.name === 'Run the suite in long mode')
                 ?.conclusion;
 
-            // Each failing test once, with the seeds it failed on, and the
-            // seeds that failed without naming one.
+            // Each failing test once, with the seeds it failed on and what they
+            // found, and the seeds that failed without naming one.
             const runs = JSON.parse(process.env.RUNS);
             const red = [];
             const failing = new Map();
@@ -363,17 +369,16 @@ jobs:
                 // "test crashed") and says nothing. The element body is where
                 // the shrunk counterexample actually is.
                 const detail = decode(result[2]).trim();
-                const c = {
-                  kind: kindOf(result[1], detail),
-                  group: attr(m[1], 'classname'),
-                  name: attr(m[1], 'name'),
-                  detail,
-                  runs: [],
-                };
-                const key = `${c.group} :: ${c.name}`;
-                if (!failing.has(key)) failing.set(key, c);
-                const seen = failing.get(key).runs;
-                if (!seen.includes(run)) seen.push(run);
+                const group = attr(m[1], 'classname');
+                const name = attr(m[1], 'name');
+                const key = `${group} :: ${name}`;
+                if (!failing.has(key)) failing.set(key, { group, name, runs: [], found: [] });
+                const c = failing.get(key);
+                if (c.runs.includes(run)) continue;
+                c.runs.push(run);
+                const same = c.found.find((f) => essence(f.detail) === essence(detail));
+                if (same) same.runs.push(run);
+                else c.found.push({ kind: kindOf(result[1], detail), detail, runs: [run] });
               }
               if (named) continue;
               const suite = (xml || '').match(/<testsuite\b[^>]*>/);
@@ -410,11 +415,20 @@ jobs:
 
             // Four backticks: an alcotest diff can contain a fenced block of
             // its own.
-            const detailBlock = (c) => {
-              if (!c.detail) return 'The report has no detail for this case.';
-              const cut = c.detail.length > 2000 ? '\n[truncated]' : '';
-              return '````\n' + c.detail.slice(0, 2000) + cut + '\n````';
+            const detailBlock = ({ detail }) => {
+              if (!detail) return 'The report has no detail for this case.';
+              const cut = detail.length > 2000 ? '\n[truncated]' : '';
+              return '````\n' + detail.slice(0, 2000) + cut + '\n````';
             };
+
+            // GitHub refuses a longer body. Only the list of the tests past the
+            // cap below can get there, so it comes last in its entry.
+            const MAX_BODY = 65536;
+            const fit = (body) =>
+              body.length <= MAX_BODY
+                ? body
+                : body.slice(0, MAX_BODY - 100).replace(/\n[^\n]*$/, '') +
+                  "\n\n[truncated: the rest is in the run's reports]";
 
             // Issues are keyed by HTML comments, which survive title edits.
             // The older `extended-tests-tracker` issue, one for all failures,
@@ -433,20 +447,22 @@ jobs:
             // so that if filing fails the same entries go to the summary.
             const posts = [];
             for (const c of failing.values()) {
-              const k = kinds[c.kind];
               posts.push({
                 label: `\`${c.group} :: ${c.name}\``,
                 marker: propertyMarker(c),
                 runs: c.runs,
-                title: `Extended Tests: \`${c.name}\` ${k.verb}`,
+                title: `Extended Tests: \`${c.name}\` ${kinds[c.found[0].kind].verb}`,
                 intro:
                   `\`${c.group} :: ${c.name}\` failed in the nightly Extended Tests; later` +
                   ' failures are added as comments. See "When a property test fails" in' +
                   ' CONTRIBUTING.md, and close this once the property is fixed.',
                 entry: [
                   `${runLine} -- failed with ${seedsOf(c.runs)}`, '',
-                  `With seed \`${c.runs[0].seed}\`, this test ${k.says}:`, '',
-                  detailBlock(c), '', reproOf(c.runs), artifact,
+                  ...c.found.flatMap((f) => [
+                    `With ${seedsOf(f.runs)}, this test ${kinds[f.kind].says}:`, '',
+                    detailBlock(f), '',
+                  ]),
+                  reproOf(c.runs), artifact,
                 ].join('\n'),
               });
             }
@@ -487,7 +503,7 @@ jobs:
 
               const comment = async (issue, body) => {
                 await github.rest.issues.createComment({
-                  owner, repo, issue_number: issue.number, body,
+                  owner, repo, issue_number: issue.number, body: fit(body),
                 });
                 return issue.number;
               };
@@ -498,7 +514,7 @@ jobs:
                   title,
                   // The label the lookup above keys on; change both together.
                   labels: ['testing'],
-                  body: [marker, intro, '', '---', '', entry].join('\n'),
+                  body: fit([marker, intro, '', '---', '', entry].join('\n')),
                 });
                 open.push(issue);
                 created += 1;
@@ -535,11 +551,11 @@ jobs:
                   : `These ${overflow.length} failing tests have`;
                 const n = await toRunIssue([
                   runLine, '',
+                  reproOf([...new Set(overflow.flatMap((p) => p.runs))]), artifact, '',
                   `${these} no open issue and came after this` +
                     ` run's cap of ${CAP} new issues, so ${overflow.length === 1 ? 'it is' : 'they are'} listed here instead:`,
                   '',
                   ...overflow.map((p) => `- ${p.label}: ${seedsOf(p.runs)}`),
-                  '', reproOf([...new Set(overflow.flatMap((p) => p.runs))]), artifact,
                 ].join('\n'));
                 for (const p of overflow) record(p, n, ' (over the cap)');
               }
