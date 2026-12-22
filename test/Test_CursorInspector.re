@@ -1,5 +1,5 @@
 /* The cursor inspector as rendered: which names it shows as links to their
-   binding, and where those links go. */
+   binding, where those links go, and the types it shows. */
 
 open Alcotest;
 open Language;
@@ -24,6 +24,10 @@ let find = (infos: list(Info.t), ~f: Info.t => bool): Info.t =>
     failf("expected one matching info, found %d", List.length(found))
   };
 
+/* Whether [info] is of a type that has an error. */
+let marked_type = (info: Info.t): bool =>
+  Sort.equal(Info.sort_of(info), Typ) && Info.is_error(info);
+
 /* A token as the inspector shows it: its text, the binding a click on it
    jumps to, and the tag shown after it. */
 type token = {
@@ -34,7 +38,7 @@ type token = {
 
 let token: testable(token) =
   testable(
-    (fmt, {text, jumps_to, tag}) =>
+    (fmt, { text, jumps_to, tag }) =>
       Format.fprintf(
         fmt,
         "%s (jumps to %s, tag %s)",
@@ -54,22 +58,17 @@ let plain = (text: string): token => {
   tag: None,
 };
 
-/* The tokens of the inspector's view of [info], in order. A link's target
-   is read by clicking it, and the click must go no further than the link:
-   the view is also shown inside things that are themselves clicked. */
-let inspect = (info: Info.t): list(token) => {
-  let injected = ref([]);
+/* The inspector's view of [info], which reports what is clicked in it to
+   [inject_global]. */
+let view_of = (~inject_global, info: Info.t): H.t => {
   let globals =
     Web.Globals.Model.{
       ...init(~settings=Web.Settings.Model.init, ()),
-      inject_global: action => {
-        injected := [action, ...injected^];
-        Ui_effect.Ignore;
-      },
+      inject_global,
     };
-  let view =
+  H.unsafe_convert_exn(
     switch (info) {
-    | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
+    | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
       Web.CursorInspector.typ_view(
         ~globals,
         ~ctx,
@@ -78,7 +77,7 @@ let inspect = (info: Info.t): list(token) => {
         ~message,
         ~warnings,
       )
-    | InfoTPat({cls, marks, message, ctx, warnings, _}) =>
+    | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
       Web.CursorInspector.tpat_view(
         ~globals,
         ~ctx,
@@ -87,15 +86,33 @@ let inspect = (info: Info.t): list(token) => {
         ~message,
         ~warnings,
       )
-    | InfoExp(_)
+    | InfoExp({ cls, message, _ } as info) =>
+      Web.CursorInspector.exp_view(~globals, cls, message, info)
     | InfoPat(_)
     | InfoDrv(_)
     | InfoMod(_)
     | InfoSig(_)
     | InfoMPat(_)
     | Secondary(_) =>
-      fail("the inspector's type views show types and binders")
-    };
+      fail("only the inspector's expression and type views are tested")
+    },
+  );
+};
+
+/* The tokens of the inspector's view of [info], in order. A link's target
+   is read by clicking it, and the click must go no further than the link:
+   the view is also shown inside things that are themselves clicked. */
+let inspect = (info: Info.t): list(token) => {
+  let injected = ref([]);
+  let view =
+    view_of(
+      ~inject_global=
+        action => {
+          injected := [action, ...injected^];
+          Ui_effect.Ignore;
+        },
+      info,
+    );
   let jumps_to = (link: H.t): Id.t => {
     injected := [];
     let stopped = ref(false);
@@ -122,7 +139,7 @@ let inspect = (info: Info.t): list(token) => {
     switch (node) {
     | Text(_)
     | Widget => []
-    | Element({children, _}) =>
+    | Element({ children, _ }) =>
       let link =
         H.has_class(node, ~cls="binding-link")
           ? Some(jumps_to(node)) : link;
@@ -145,7 +162,7 @@ let inspect = (info: Info.t): list(token) => {
           : go(~jumps_to=link, child)
       );
     };
-  go(~jumps_to=None, H.unsafe_convert_exn(view));
+  go(~jumps_to=None, view);
 };
 
 /* The id of the binder of type [name] that is bound where [name] already
@@ -153,13 +170,14 @@ let inspect = (info: Info.t): list(token) => {
 let binder = (infos: list(Info.t), name: string, ~shadows: bool): Id.t =>
   find(infos, ~f=info =>
     switch (info) {
-    | InfoTPat({message: Some(TPatOk(Var(n))), ctx, _})
+    | InfoTPat({ message: Some(TPatOk(Var(n))), ctx, _ })
         when String.equal(n, name) =>
       Bool.equal(
         shadows,
         List.exists(ctx.entries, ~f=entry =>
           switch (entry) {
-          | TVarEntry({name: x, _}) => String.equal(TyVar.written(x), name)
+          | TVarEntry({ name: x, _ }) =>
+            String.equal(TyVar.written(x), name)
           | VarEntry(_)
           | ConstructorEntry(_)
           | LivelitEntry(_) => false
@@ -189,7 +207,7 @@ let bar_text = (~read_only=false, input: string): string => {
     inspected: Haz3lcore.Indicated.presented_ci(z, statics.info_map),
     indicated_piece:
       Haz3lcore.Indicated.for_decoration(z)
-      |> Option.map(~f=({piece, _}: Haz3lcore.Indicated.piece) => piece),
+      |> Option.map(~f=({ piece, _ }: Haz3lcore.Indicated.piece) => piece),
   };
   Web.CursorInspector.view(
     ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
@@ -252,6 +270,76 @@ let tests = (
     syntax_error_case("l¦et x = 1 in x", None),
     syntax_error_case("(¦1 + 2", None),
     test_case(
+      "a part of an ascribed type that does not fit shows both types",
+      `Quick,
+      () => {
+        let marked =
+          find(
+            infos("let x : (Int, Int) = (? : (String, Int)) in x"),
+            ~f=marked_type,
+          );
+        check(
+          list(string),
+          "the types shown",
+          ["String", "Int"],
+          inspect(marked)
+          |> List.map(~f=t => t.text)
+          |> List.filter(~f=t =>
+               String.equal(t, "String") || String.equal(t, "Int")
+             ),
+        );
+      },
+    ),
+    test_case(
+      "an ascribed tuple type of the wrong size says so in words",
+      `Quick,
+      () => {
+        let marked =
+          find(
+            infos("let x : (Int, Int) = (? : (Int, Int, Int)) in x"),
+            ~f=marked_type,
+          );
+        let shown =
+          H.inner_text(
+            view_of(~inject_global=_ => Ui_effect.Ignore, marked),
+          );
+        check(
+          bool,
+          "shows the size mismatch in: " ++ shown,
+          true,
+          String.is_substring(
+            shown,
+            ~substring="Expecting a tuple of 2 elements but got 3 elements",
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a tuple of the wrong size is counted with its repeated labels",
+      `Quick,
+      () => {
+        let message = "Expecting a tuple of 3 elements but got 2 elements";
+        let tuple =
+          find(infos("let x : (Int, Int, Int) = (a=1, a=2) in x"), ~f=info =>
+            String.equal(
+              message,
+              Haz3lcore.ErrorPrint.string_of_marks(
+                info,
+                Info.marks_of(info),
+              ),
+            )
+          );
+        let shown =
+          H.inner_text(view_of(~inject_global=_ => Ui_effect.Ignore, tuple));
+        check(
+          bool,
+          "shows the size mismatch in: " ++ shown,
+          true,
+          String.is_substring(shown, ~substring=message),
+        );
+      },
+    ),
+    test_case(
       "a type variable shadowed at the cursor shows its tag",
       `Quick,
       () => {
@@ -264,9 +352,9 @@ let tests = (
         let outer_t =
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(name, _))), _}) =>
+            | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
-            | _ => false
+            | _ => false /* filter predicate: only the target case; all else is false */
             }
           )
           |> inspect
@@ -298,9 +386,9 @@ let tests = (
             ),
             ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(name, _))), _}) =>
+            | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
-            | _ => false
+            | _ => false /* filter predicate: only the target case; all else is false */
             }
           )
           |> inspect
@@ -332,9 +420,9 @@ let tests = (
           Some(Id.str3(first_t)),
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(name, _))), _}) =>
+            | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
-            | _ => false
+            | _ => false /* filter predicate: only the target case; all else is false */
             }
           )
           |> inspect
@@ -353,7 +441,7 @@ let tests = (
         plain("Foo"),
         find(infos(shadowed_foo), ~f=info =>
           switch (info) {
-          | InfoTyp({message: Some(TypOk(Variant("Foo", _))), _}) => true
+          | InfoTyp({ message: Some(TypOk(Variant("Foo", _))), _ }) => true
           | _ => false
           }
         )
@@ -390,7 +478,7 @@ let tests = (
         plain("T"),
         find(infos("type T = Int in type T = T in 1"), ~f=info =>
           switch (info) {
-          | InfoTPat({warnings: [_, ..._], _}) => true
+          | InfoTPat({ warnings: [_, ..._], _ }) => true
           | _ => false
           }
         )
@@ -413,13 +501,50 @@ let tests = (
           },
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(_))), _}) => true
+            | InfoTyp({ message: Some(TypOk(TypeAlias(_))), _ }) => true
             | _ => false
             }
           )
           |> subject,
         );
       },
+    ),
+    /* #2177: a fold is how the editor shows a written type, not part of the
+       type, so the inspector shows what it hides. */
+    test_case(
+      "an expected type written under a fold shows as the type it hides",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("(3 : ^^fold(String))", ["Int", "String"]),
+          ("(3 : [^^fold(String)])", ["Int", "[", "String", "]"]),
+          (
+            "let f : Int -> ^^fold(String) = fun x -> x in f",
+            ["Int", "String"],
+          ),
+          /* ...and in the position of the type found, which comes first.
+             Kept as a behavior guard there, though another path already strips folds. */
+          (
+            "let f : ^^fold(Bool) = true in (f : String)",
+            ["Bool", "String"],
+          ),
+        ],
+        ~f=((code, expected)) =>
+        check(
+          list(string),
+          code,
+          expected,
+          find(infos(code), ~f=info =>
+            switch (info) {
+            | InfoExp(_) when Info.is_error(info) => true
+            | _ => false /* filter predicate: only the target case; all else is false */
+            }
+          )
+          |> inspect
+          |> List.map(~f=t => t.text),
+        )
+      )
     ),
   ],
 );
