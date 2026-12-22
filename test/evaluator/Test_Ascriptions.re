@@ -170,6 +170,17 @@ let label_tests = [
     ~expect="(1, a=2):(a=Int, ?)",
     "let f = fun (x : (a=Int, ?)) -> x in f((1, a=2) : ?)",
   ),
+  /* An explicit _ is no missing label (2782/F76) */
+  cast_case(
+    "a value's explicit _ against a label stays stuck",
+    ~expect="(_=1, b=2):(a=Int, b=Int)",
+    "let f = fun (x : (a=Int, b=Int)) -> x in f((_=1, b=2) : ?)",
+  ),
+  cast_case(
+    "a value's label against an explicit _ stays stuck",
+    ~expect="(a=1, 2):(_=?, Int)",
+    "let f = fun (x : (_=?, Int)) -> x in f((a=1, 2) : ?)",
+  ),
 ];
 
 /* A label is a value of its own singleton label type. */

@@ -1,15 +1,14 @@
 module Map = StaticsBase.Map;
 module Info = StaticsBase.Info;
 /* A tuple entry's label: the errors on it, and the label its entry has
-   in the tuple's type, as written. None leaves the entry unlabeled there:
-   only an explicitly unlabeled entry. */
+   in the tuple's type, as written */
 let check_label:
   (
     ~expected_labels: option(list(string)),
     ~duplicate_labels: list(string),
     Label.t
   ) =>
-  (list(Mark.t), option(Label.t));
+  (list(Mark.t), Label.t);
 /* The known labels of the product [ana], if it is one */
 let labels_of_ana: (Ctx.t, Typ.t) => option(list(string));
 /* The labels a tuple with the written [labels], analyzed against [ana],

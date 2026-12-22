@@ -70,8 +70,6 @@ let with_inferred_label: (LabeledTuple.label, t('e)) => t('e);
 let find: (LabeledTuple.label, list(t('e))) => option('e);
 let eq_ids: list(t('e)) => list(Id.t);
 let with_values: (list(t('e1)), list('e2)) => list(t('e2));
-let with_elaborated_value: (t('e1), 'e2) => t('e2);
-let with_elaborated_values: (list(t('e1)), list('e2)) => list(t('e2));
 let extension: (list(t('e)), list(t('e))) => list(t('e));
 
 /* Whether some valid fill of an unknown label (one that duplicates no label

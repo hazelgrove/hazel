@@ -327,6 +327,20 @@ module DotOnHoles = {
   ];
 };
 
+/* While an entry's label is not known yet, it may be the one asked for */
+module OpenEntries = {
+  let typed = (name, src, expected) =>
+    fully_consistent_typecheck(~normalize=true, name, src, Some(expected));
+  let tests = [
+    /* 2782/F76: ? without a label may have one, and `_` may not */
+    LetPatternLabels.marks(
+      "An unknown value written with _ takes no label",
+      "let g = fun (y : ?) -> let t = (_=y, 2) in (t : (a=Int, Int)) in g(1)",
+      ["Expecting type (a=Int, Int) but got inconsistent type (_=?, Int)"],
+    ),
+  ];
+};
+
 /* Only an unlabeled entry takes the label of the field it lines up with;
    one written with _ or ? keeps what it wrote (2782/F3) */
 module InferredLabels = {
@@ -1319,6 +1333,7 @@ let tests = (
   @ ShapeMessages.tests
   @ LetPatternLabels.tests
   @ ExplicitNonlabelSlots.tests
+  @ OpenEntries.tests
   @ ProbesInLabels.tests
   @ LetDefinitionLabels.tests
   @ DeferredApLabels.tests

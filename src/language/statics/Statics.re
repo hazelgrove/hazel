@@ -1225,8 +1225,8 @@ and uexp_to_info_map =
                     m,
                   );
                 let elab: TupleEntry.t(Exp.t) =
-                  TupleEntry.with_elaborated_value(entry, value_elab);
-                (with_label(label_ty), elab, label_co_ctx, m);
+                  TupleEntry.map(_ => value_elab, entry);
+                (with_label(Some(label_ty)), elab, label_co_ctx, m);
               };
             (
               infos @ [(value_info, entry_tys, label_co_ctx)],
@@ -1892,10 +1892,7 @@ and uexp_to_info_map =
                 : [];
             add(
               ~elab_term=
-                DeferredAp(
-                  fn_elab,
-                  TupleEntry.with_elaborated_values(args, args_elabs),
-                )
+                DeferredAp(fn_elab, TupleEntry.with_values(args, args_elabs))
                 |> rewrap,
               ~elab_syn_ty=Arrow(ty_in', ty_out) |> Typ.temp,
               ~marks,
@@ -1920,10 +1917,7 @@ and uexp_to_info_map =
               );
             add(
               ~elab_term=
-                DeferredAp(
-                  fn_elab,
-                  TupleEntry.with_elaborated_values(args, args_elabs),
-                )
+                DeferredAp(fn_elab, TupleEntry.with_values(args, args_elabs))
                 |> rewrap,
               ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
               ~marks=[
@@ -3459,17 +3453,6 @@ and upat_to_info_map =
                     ~duplicate_labels,
                     l,
                   );
-                /* The pattern's type keeps an explicit non-label: unlike a
-                   plain entry, it takes no label from what it matches
-                   (LabeledTupleStaticsHelpers.expected_labels_of_ana) */
-                let label_ty =
-                  switch (l.term) {
-                  | ExplicitNonlabel => Some(Label.temp(ExplicitNonlabel))
-                  | Label(_)
-                  | Invalid(_)
-                  | EmptyHole
-                  | MultiHole(_) => label_ty
-                  };
                 let (_, m) =
                   label_to_info_map(
                     ~ctx,
@@ -3480,8 +3463,8 @@ and upat_to_info_map =
                     m,
                   );
                 let elab: TupleEntry.t(Pat.t) =
-                  TupleEntry.with_elaborated_value(entry, value_elab);
-                (label_ty, elab, m);
+                  TupleEntry.map(_ => value_elab, entry);
+                (Some(label_ty), elab, m);
               };
             let entry_tys: (TupleEntry.t(Typ.t), TupleEntry.t(Typ.t)) =
               switch (label_ty) {

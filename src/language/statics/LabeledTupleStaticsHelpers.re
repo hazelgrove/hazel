@@ -4,34 +4,35 @@ module Map = StaticsBase.Map;
 module Info = StaticsBase.Info;
 
 /* A tuple entry's label: the errors on it, and the label its entry has
-   in the tuple's type, as written. None leaves the entry unlabeled there:
-   only an explicitly unlabeled entry. A label the analyzed type lacks is
-   marked here; the tuple's own marks say what that does to its shape. A
-   malformed label is an unknown label in the type. */
+   in the tuple's type, as written. That keeps an explicit `_`: an entry
+   without a label may take one from what it meets (TupleEntry.line_up), and
+   one written with `_` may not. A label the analyzed type lacks is marked
+   here; the tuple's own marks say what that does to its shape. A malformed
+   label is an unknown label in the type. */
 let check_label =
     (
       ~expected_labels: option(list(string)),
       ~duplicate_labels: list(string),
       l: Label.t,
     )
-    : (list(Mark.t), option(Label.t)) =>
+    : (list(Mark.t), Label.t) =>
   switch (l.term) {
   | Label(name) =>
     switch (expected_labels) {
     | Some(expected) when !List.mem(expected, name, ~equal=String.equal) => (
         [Mark.InvalidLabel(name, expected)],
-        Some(Label.temp(Label(name))),
+        Label.temp(Label(name)),
       )
     | _ =>
       let marks =
         List.mem(duplicate_labels, name, ~equal=String.equal)
           ? [Mark.DuplicateLabel(name, Label(name) |> Typ.temp)] : [];
-      (marks, Some(Label.temp(Label(name))));
+      (marks, Label.temp(Label(name)));
     }
-  | ExplicitNonlabel => ([], None)
+  | ExplicitNonlabel => ([], Label.temp(ExplicitNonlabel))
   | EmptyHole
   | Invalid(_)
-  | MultiHole(_) => ([], Some(Label.temp(EmptyHole)))
+  | MultiHole(_) => ([], Label.temp(EmptyHole))
   };
 
 /* Whether the product entry [t] is open: an unknown one, or one with an

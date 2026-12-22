@@ -160,25 +160,6 @@ let eq_ids = (entries: list(t('e))): list(Id.t) =>
 let with_values = (entries: list(t('e1)), vs: list('e2)): list(t('e2)) =>
   List.map2_exn(entries, vs, ~f=(entry, v) => map(_ => v, entry));
 
-/* An entry around its value's elaboration v. An explicit `_` only says
-   the entry has no label, so its elaboration drops it. */
-let with_elaborated_value = (entry: t('e1), v: 'e2): t('e2) =>
-  switch (entry) {
-  | Labeled(_, { term: ExplicitNonlabel, _ }, _)
-  | Unlabeled(_) => Unlabeled(v)
-  | Labeled(
-      eq,
-      { term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _ } as l,
-      _,
-    ) =>
-    Labeled(eq, l, v)
-  };
-
-/* with_elaborated_value over entries in order */
-let with_elaborated_values =
-    (entries: list(t('e1)), vs: list('e2)): list(t('e2)) =>
-  List.map2_exn(entries, vs, ~f=with_elaborated_value);
-
 /* Only entries known to have no label can be positional arguments. */
 let unlabeled_value = (entry: t('e)): option('e) =>
   switch (label_status(entry)) {
