@@ -148,6 +148,12 @@ let tests = (
       "a wrong argument, through a recursive type function",
       "type S(a) = a -> S(a) in type D = S([D]) in fun (g : D) -> g(true)",
     ),
+    /* 2254/F217. */
+    evaluates_to(
+      "a partly applied curried type that is recursive",
+      "1",
+      "type F = abs a -> abs b -> + End(b) + More(a, F(a)(b)) in type T = F(T(Int)) in let x : T(Bool) = End(true) in case x | End(b) => if b then 1 else 2 | More(_, _) => 3 end",
+    ),
     /* No number of labels lifts a value into these. */
     one_error("nothing but labels", "type R = (x = R) in let r : R = 1 in r"),
     one_error(

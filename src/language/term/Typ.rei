@@ -278,8 +278,10 @@ let non_contractive: (Ctx.t, t) => option(TPat.t);
    from the body. */
 let under_binder: (Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t);
 
-/* Unroll a recursive type until its head is not a Rec; None when it is
-   a loop ([non_contractive]). */
+/* A recursive type by its definition, not reduced: `type T = Either(T, Int)`
+   unrolls to `Either(T, Int)`. For what has to see the definition as written;
+   to see what a type is, use unfold_recursive. None when it is a loop
+   ([non_contractive]). */
 let unroll: (Ctx.t, t) => option(t);
 
 /* Beta-reduce the type-level application `fn(arg)` when `fn` is a type
@@ -296,12 +298,10 @@ let apply_written_abs: t => t;
 /* The Rec at the head of zero or more type applications. */
 let recursive_head: t => option(t);
 
-/* One unfolding of a higher-kinded recursive family at an argument; None
-   when it is a loop ([non_contractive]). */
-let unfold_family: (Ctx.t, t) => option(t);
-
-/* [ty], reduced to its head, unfolded once if it is a recursive type or a
-   recursive family at arguments. A loop ([non_contractive]) does not unfold.
+/* [ty], a recursive type or a recursive family at arguments, unfolded once and
+   reduced to its head, which may be recursive again: `F(T(Int), _)` at `Bool`
+   unfolds to `F(T(Int), Bool)`. None for a loop ([non_contractive]), which
+   does not unfold, and for a type that is not recursive.
 
    A recursive type is its definition with the type itself for the binder, so
    any type equal to it may stand there. Where [ty] reaches it by a name, the
@@ -310,12 +310,7 @@ let unfold_family: (Ctx.t, t) => option(t);
    a type written there, and leaves its scope as that would. This is not so of
    a module's name, which a later module may shadow (extend_alias): `M.Tree`
    unfolds to its `rec`. */
-type unfolding =
-  | Unfolded(t)
-  | Loop(t)
-  | NotRecursive(t);
-
-let unfold: (Ctx.t, t) => unfolding;
+let unfold_once: (Ctx.t, t) => option(t);
 
 /* Type Equality: This coincides with alpha equivalence for normalized types.
    Other types may be equivalent but this will not detect so if they are not normalized. */
@@ -426,11 +421,15 @@ let is_consistent: (Ctx.t, t, t) => bool;
    */
 let is_more_precise: (Ctx.t, t, t) => bool;
 
-/* [ty] with its head unrolled and recursive families unfolded, repeatedly,
-   until it is neither a recursive type nor a recursive family at
-   arguments, within a bound shared by statics and dynamics. The head is
-   weak-head normalized before each step. None for a loop or past the
-   bound. */
+/* What [ty] is once it is seen through recursion: [ty] reduced to its head and
+   unfolded (unfold_once) until it is neither a recursive type nor a recursive
+   family at arguments, within a bound shared by statics and dynamics. None for
+   a loop or past the bound.
+
+   INVARIANT: the head of the result is never recursive, and never an
+   application that reduces. Whatever asks for the shape of a type asks here,
+   statics through MatchedTyp.head, so that no place decides for itself how far
+   to unfold. */
 let unfold_recursive: (Ctx.t, t) => option(t);
 
 let get_sum_constructors: (Ctx.t, t) => option(sum_map);

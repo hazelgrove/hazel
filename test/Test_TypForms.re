@@ -415,7 +415,7 @@ let law_tests = [
         Typ.beta(t(TypParamAp(var("F"), hole())), ty): option(Typ.t),
       );
       ignore(Typ.unroll(ctx(), ty): option(Typ.t));
-      ignore(Typ.unfold_family(ctx(), ty): option(Typ.t));
+      ignore(Typ.unfold_once(ctx(), ty): option(Typ.t));
       ignore(Typ.recursive_head(ty): option(Typ.t));
       ignore(Typ.non_contractive(ctx(), ty): option(TPat.t));
     })

@@ -2092,10 +2092,15 @@ let unroll_tests = {
   let int_list = F.Typ.rec_(x, F.Typ.prod([F.Typ.int(), F.Typ.var("x")]));
   let case = (name, expected, ty) =>
     test_case(name, `Quick, () =>
-      check(option(typ), name, expected, Typ.unroll(Ctx.empty, ty))
+      check(
+        option(typ),
+        name,
+        expected,
+        Typ.unfold_recursive(Ctx.empty, ty),
+      )
     );
   (
-    "Typ.unroll",
+    "Typ.unfold_recursive",
     [
       case(
         "a productive type unrolls one level",
@@ -2147,7 +2152,7 @@ let unroll_tests = {
       {
         let inner =
           F.Typ.rec_(y, F.Typ.prod([F.Typ.var("x"), F.Typ.var("y")]));
-        let outer = F.Typ.rec_(x, F.Typ.prod([F.Typ.var("x"), inner]));
+        let outer = F.Typ.rec_(x, inner);
         case(
           "nested binders unroll to the first non-Rec head",
           Some(
@@ -2156,20 +2161,24 @@ let unroll_tests = {
               F.Typ.rec_(y, F.Typ.prod([outer, F.Typ.var("y")])),
             ]),
           ),
-          F.Typ.rec_(x, inner),
+          outer,
         );
       },
-      case(
-        "a binder with a hole unrolls to its body",
-        Some(F.Typ.prod([F.Typ.int(), int_list])),
-        F.Typ.rec_(
-          x,
+      {
+        let ty =
           F.Typ.rec_(
-            F.TPat.empty_hole(),
-            F.Typ.prod([F.Typ.int(), F.Typ.var("x")]),
-          ),
-        ),
-      ),
+            x,
+            F.Typ.rec_(
+              F.TPat.empty_hole(),
+              F.Typ.prod([F.Typ.int(), F.Typ.var("x")]),
+            ),
+          );
+        case(
+          "a binder with a hole unrolls to its body",
+          Some(F.Typ.prod([F.Typ.int(), ty])),
+          ty,
+        );
+      },
       case(
         "a non-recursive type is unchanged",
         Some(F.Typ.int()),
@@ -2644,7 +2653,7 @@ let type_function_tests = {
           bool,
           "consistent",
           true,
-          switch (Typ.unfold_family(ctx, nu_at("Bool"))) {
+          switch (Typ.unfold_once(ctx, nu_at("Bool"))) {
           | Some(unfolded) =>
             Typ.is_consistent(ctx, nu_at("Bool"), unfolded)
           | None => false
@@ -2657,7 +2666,7 @@ let type_function_tests = {
           "no unfolding",
           true,
           Option.is_none(
-            Typ.unfold_family(
+            Typ.unfold_once(
               ctx,
               Typ.fresh(
                 TypParamAp(

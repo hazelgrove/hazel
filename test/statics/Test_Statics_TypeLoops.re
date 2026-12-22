@@ -132,6 +132,115 @@ let make = (~only_injective=false, name, prop) =>
     ),
   );
 
+/* How a type is seen through recursion (Typ.unfold_recursive), over chains of
+   aliases that take their arguments in every way there is, and name entries of
+   recursive tuples. */
+type style =
+  /* `type A(t, u) = …` */
+  | Together
+  /* `type A = abs t -> abs u -> …` */
+  | Curried
+  /* `type A = B(…)` or `B(…, _)`, which lacks the last argument. */
+  | Partial;
+
+let seen_through: QCheck.Gen.t(string) = rs => {
+  open QCheck.Gen;
+  let pick = xs => oneof_list(xs, rs);
+  let use = ((name, style), x, y) =>
+    switch (style) {
+    | Together => Printf.sprintf("%s(%s, %s)", name, x(), y())
+    | Curried => Printf.sprintf("%s(%s)(%s)", name, x(), y())
+    | Partial => Printf.sprintf("%s(%s)", name, y())
+    };
+  let rec typ = (~vars, ~aliases, fuel): string => {
+    let sub = () => typ(~vars, ~aliases, fuel - 1);
+    switch (fuel == 0 ? 0 : int_bound(7, rs)) {
+    | 0
+    | 1 => pick(["Int", ...vars])
+    | 2 => "[" ++ sub() ++ "]"
+    | 3 => Printf.sprintf("(l=%s, m=%s)", sub(), sub())
+    | 4 => Printf.sprintf("(%s).%s", sub(), pick(["l", "m"]))
+    | _ => List.is_empty(aliases) ? "Int" : use(pick(aliases), sub, sub)
+    };
+  };
+  let rec chain = (aliases, n) => {
+    let name = alias(n);
+    let partial =
+      List.filter(aliases, ~f=((_, style)) => !Poly.equal(style, Partial));
+    let style =
+      pick([Together, Curried, ...List.is_empty(partial) ? [] : [Partial]]);
+    let here = [(name, style), ...aliases];
+    let body = vars => typ(~vars, ~aliases=here, 2);
+    let def =
+      switch (style) {
+      | Together => Printf.sprintf("%s(t, u) = %s", name, body(["t", "u"]))
+      | Curried =>
+        Printf.sprintf("%s = abs t -> abs u -> %s", name, body(["t", "u"]))
+      | Partial =>
+        switch (pick(partial)) {
+        | (of_, Together) =>
+          Printf.sprintf("%s = %s(%s, _)", name, of_, body([]))
+        | (of_, Curried | Partial) =>
+          Printf.sprintf("%s = %s(%s)", name, of_, body([]))
+        }
+      };
+    Printf.sprintf("type %s in ", def)
+    ++ (
+      n == 0
+        ? Printf.sprintf(
+            "let x : (%s) = ? in 0",
+            typ(~vars=[], ~aliases=here, 3),
+          )
+        : chain(here, n - 1)
+    );
+  };
+  chain([], int_range(0, 3, rs));
+};
+
+let annotation = (src: string): (Ctx.t, Typ.t) => {
+  let { ctx, ana, _ }: Info.exp =
+    info_where(
+      statics(parse_menhir_exp(src)),
+      fun
+      | EmptyHole => true
+      /* Only the hole is sought. */
+      | _ => false,
+    );
+  (ctx, ana);
+};
+
+let exposed =
+  QCheck_alcotest.to_alcotest(
+    ~speed_level=`Quick,
+    QCheck.Test.make(
+      ~name="a type seen through recursion is not recursive, and is reduced",
+      ~count=500,
+      QCheck.make(seen_through, ~print=Fn.id),
+      src => {
+        let (ctx, ty) = annotation(src);
+        /* It ends, which it would not if a projection were unfolded within
+           the type it projects from. */
+        ignore(Typ.normalize(ctx, ty): Typ.t);
+        switch (Typ.unfold_recursive(ctx, ty)) {
+        | None => Option.is_some(Typ.non_contractive(ctx, ty))
+        | Some(shape) =>
+          Option.is_none(Typ.recursive_head(shape))
+          && Typ.equal(shape, Typ.weak_head_normalize(ctx, shape))
+          && Typ.fast_equal(shape, MatchedTyp.head(ctx, ty))
+          && (
+            switch (Typ.term_of(shape)) {
+            | TypParamAp(_)
+            | ProdProjection(_)
+            | ProdExtension(_) => false
+            /* Any form that does not reduce is a shape. */
+            | _ => true
+            }
+          )
+        };
+      },
+    ),
+  );
+
 /* Families that each lead to the one before them, of which none is a loop. */
 let family_chain =
   List.init(30, ~f=i =>
@@ -185,6 +294,7 @@ let tests = (
       (ctx, left, _, bases) =>
       List.count(bases, ~f=Typ.is_consistent(ctx, left)) <= 1
     ),
+    exposed,
     make(
       "a loop has no unrolling, and any other type has one", (ctx, left, _, _) =>
       Bool.equal(
