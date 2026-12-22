@@ -457,7 +457,7 @@ module Update = {
 
   let calculate =
       (
-        ~settings: Language.CoreSettings.t,
+        ~settings,
         ~autoprobe_mode,
         ~schedule_action,
         ~is_edited,
@@ -469,23 +469,6 @@ module Update = {
         schedule_action(RefreshStatics)
       );
     let (config_type, ed) = List.nth_exn(model.configs, model.current);
-    /* A restored snapshot can still be awaiting a canceled evaluation.
-       Invalidate one cached input so the worker runs again, even when the
-       restored expression and settings are unchanged. */
-    let ed =
-      if (settings.dynamics
-          && WorkerClient.is_idle()
-          && EvalResult.Model.eval_is_pending(ed.result)) {
-        {
-          ...ed,
-          result: {
-            ...ed.result,
-            cached_settings: Pending,
-          },
-        };
-      } else {
-        ed;
-      };
     let worker_request = ref([]);
     let queue_worker =
       Some(

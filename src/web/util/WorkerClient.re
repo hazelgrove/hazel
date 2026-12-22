@@ -33,6 +33,9 @@ let worker_coverage = (): list(string) =>
 
 let next_request_id = ref(0);
 let latest_request: ref(option(latest)) = ref(None);
+/* Set by [cancel] until the next [request]: a result still pending in the
+   model then has no reply coming, and must be requested again. */
+let canceled = ref(false);
 let ack_timeout_id = ref(None);
 let eval_timeout_id = ref(None);
 
@@ -136,16 +139,17 @@ let fail_latest = latest => {
 };
 
 /* Drop the in-flight request without invoking timeout/result callbacks.
- * Used when navigating away (slide/exercise switch) so stale stream chunks
- * cannot land on the newly selected editor. The worker may still finish the
+ * Used when navigating away (slide/exercise switch, undo/redo) so stale
+ * stream chunks and results cannot land on the newly shown editor. The worker may still finish the
  * abandoned request; client-side with_latest ignores its messages. A
  * subsequent request() posts Evaluate and the server abandons stale slices. */
 let cancel = (): unit => {
   clear_timeouts();
   latest_request := None;
+  canceled := true;
 };
 
-let is_idle = () => Option.is_none(latest_request^);
+let was_canceled = () => canceled^;
 
 let setup_worker_message_handler = worker => {
   worker##.onmessage :=
@@ -312,7 +316,8 @@ let request =
       ~on_ack: ServerMessage.reuse_predictions => unit,
       ~on_stream: (key, ServerMessage.stream_update) => unit,
     )
-    : unit =>
+    : unit => {
+  canceled := false;
   switch (batch) {
   | [] => ()
   | _ =>
@@ -350,3 +355,4 @@ let request =
     start_eval_timeout(latest);
     start_ack_timeout(~cold_start=false, latest);
   };
+};

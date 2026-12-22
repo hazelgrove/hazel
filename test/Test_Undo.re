@@ -124,6 +124,89 @@ let shortcuts_value = (binding: Language.BuiltinsADT.Shortcut.binding) =>
     ])
   );
 
+/* Stubs only the worker's transport, so that a test decides when each reply
+   arrives. `step` runs an action as Main.apply does (update, calculate, then
+   whatever was scheduled); `reply(m, id, value)` answers request `id`, which
+   does nothing if the request was superseded or canceled. */
+let with_stub_worker = f => {
+  let saved = WorkerClient.worker_ref^;
+  module Js = Js_of_ocaml.Js;
+  WorkerClient.worker_ref :=
+    Some(
+      Js.Unsafe.obj([|
+        ("postMessage", Js.Unsafe.inject(Js.wrap_callback(_ => ()))),
+      |]),
+    );
+  let queue = ref([]);
+  let schedule_action = a => queue := queue^ @ [a];
+  let rec step = (m: History.Model.t, action: Page.Update.t): History.Model.t => {
+    let updated =
+      History.Update.update(
+        ~import_log=_ => (),
+        ~get_log_and=_ => (),
+        ~schedule_action,
+        action,
+        m,
+      );
+    CodeWithStatics.StaticsDebounce.force_on_next := true;
+    History.Update.calculate(
+      ~schedule_action,
+      ~is_edited=updated.is_edit,
+      ~dynamics=true,
+      updated.model,
+    )
+    |> drain;
+  }
+  and drain = m =>
+    switch (queue^) {
+    | [] => m
+    | [action, ...rest] =>
+      queue := rest;
+      step(m, action);
+    };
+  let reply = (m, id, value) => {
+    WorkerClient.with_latest(
+      id,
+      latest => {
+        WorkerClient.latest_request := None;
+        latest.callbacks.on_result(
+          List.map(latest.request.batch, ~f=((key, _)) =>
+            (key, Ok((value, Language.EvaluatorState.empty)))
+          ),
+        );
+      },
+    );
+    drain(m);
+  };
+  Exn.protect(
+    ~finally=
+      () => {
+        WorkerClient.cancel();
+        WorkerClient.worker_ref := saved;
+      },
+    ~f=() => f(~step, ~reply),
+  );
+};
+let in_flight = (): WorkerServer.Request.t =>
+  switch (WorkerClient.latest_request^) {
+  | Some({ request, _ }) => request
+  | None => fail("no evaluation in flight")
+  };
+let in_flight_keys = () => List.map(in_flight().batch, ~f=fst);
+
+let scratchpad_of = (m: History.Model.t): ScratchMode.Scratchpad.code =>
+  switch (m.current.editors) {
+  | Scratch(s) =>
+    switch (List.nth_exn(s.scratchpads, s.current).kind) {
+    | Code(code) => code
+    | Drv(_) => fail("expected code")
+    }
+  | Documentation(_)
+  | Tutorial(_)
+  | Exercises(_)
+  | Config(_) => fail("expected scratch mode")
+  };
+
 let title_case = (label, spec, rename) =>
   test_case(
     label,
@@ -875,87 +958,30 @@ let tests = (
     test_case(
       "a Shortcuts worker result arriving after undo cannot overwrite the restored bindings",
       `Quick,
-      () => {
-        /* Keep the real request, callbacks and request-id check. Only stub
-           the browser transport so we control when each reply arrives. */
-        let saved = WorkerClient.worker_ref^;
-        module Js = Js_of_ocaml.Js;
-        WorkerClient.worker_ref :=
-          Some(
-            Js.Unsafe.obj([|
-              ("postMessage", Js.Unsafe.inject(Js.wrap_callback(_ => ()))),
-            |]),
+      () =>
+      with_stub_worker((~step, ~reply) => {
+        let v0 = shortcuts_value(Bound([Meta], "z"));
+        let v1 = shortcuts_value(Unbound);
+        let check_bindings = (label, value, m: History.Model.t) =>
+          check(
+            list(pair(string, option(string))),
+            label,
+            ShortcutConfiguration.overrides_of_value(value),
+            m.current.globals.settings.shortcut_overrides,
           );
-        Exn.protect(
-          ~finally=
-            () => {
-              WorkerClient.cancel();
-              WorkerClient.worker_ref := saved;
-            },
-          ~f=
-            () => {
-              let queue = ref([]);
-              let calculate =
-                History.Update.calculate(
-                  ~schedule_action=a => queue := [a, ...queue^],
-                  ~is_edited=false,
-                  ~dynamics=true,
-                );
-              let request_id = () =>
-                Option.value_exn(WorkerClient.latest_request^).request.
-                  request_id;
-              let reply = (m, id, value) => {
-                WorkerClient.with_latest(
-                  id,
-                  latest => {
-                    WorkerClient.cancel();
-                    latest.callbacks.on_result([
-                      ("", Ok((value, Language.EvaluatorState.empty))),
-                    ]);
-                  },
-                );
-                let actions = List.rev(queue^);
-                queue := [];
-                List.fold(actions, ~init=m, ~f=apply_with_scheduled);
-              };
-              let v0 = shortcuts_value(Bound([Meta], "z"));
-              let v1 = shortcuts_value(Unbound);
-              let check_bindings = (label, value, m: History.Model.t) =>
-                check(
-                  list(pair(string, option(string))),
-                  label,
-                  ShortcutConfiguration.overrides_of_value(value),
-                  m.current.globals.settings.shortcut_overrides,
-                );
-              let first =
-                apply(mk_model(), Editors(ShowConfig(Shortcuts)))
-                |> calculate;
-              let first = reply(first, request_id(), v0);
-              check_bindings("first evaluation", v0, first);
-              let reset =
-                apply(first, Editors(Configuration(ResetCurrent)))
-                |> calculate;
-              let stale = request_id();
-              let restored = apply(reset, undo) |> calculate;
-              let after = reply(restored, stale, v1);
-              check_bindings("late reply ignored", v0, after);
-              check(int, "redo remains available", 1, redo_len(after));
-              let redone = apply(after, redo) |> calculate;
-              let fresh = request_id();
-              check(
-                bool,
-                "redo restarted pending evaluation",
-                true,
-                fresh != stale,
-              );
-              check_bindings(
-                "fresh reply accepted",
-                v1,
-                reply(redone, fresh, v1),
-              );
-            },
-        );
-      },
+        let first = step(mk_model(), Editors(ShowConfig(Shortcuts)));
+        let first = reply(first, in_flight().request_id, v0);
+        check_bindings("first evaluation", v0, first);
+        let reset = step(first, Editors(Configuration(ResetCurrent)));
+        let stale = in_flight().request_id;
+        let after = reply(step(reset, undo), stale, v1);
+        check_bindings("late reply ignored", v0, after);
+        check(int, "redo remains available", 1, redo_len(after));
+        let redone = step(after, redo);
+        let fresh = in_flight().request_id;
+        check(bool, "redo restarted the evaluation", true, fresh != stale);
+        check_bindings("fresh reply accepted", v1, reply(redone, fresh, v1));
+      })
     ),
     test_case(
       "undo and redo on the Shortcuts config slide restore shortcut_overrides",
@@ -1248,6 +1274,114 @@ let tests = (
           ],
         );
       },
+    ),
+    test_case(
+      "undo and redo restart an evaluation dropped on the way to Configuration",
+      `Quick,
+      () => {
+        let m = mk_model();
+        let settings = settings_of(m);
+        let exercise = spec =>
+          Editors.Model.Exercises({
+            current: 0,
+            exercises: [
+              ExercisesMode.Model.exercise_of_spec(
+                ~settings,
+                ~instructor_mode=false,
+                spec,
+              ),
+            ],
+          });
+        let documentation: Editors.Model.t =
+          switch (m.current.editors) {
+          | Scratch(s) => Documentation(s)
+          | Documentation(_)
+          | Tutorial(_)
+          | Exercises(_)
+          | Config(_) => fail("expected scratch mode")
+          };
+        List.iter(
+          ~f=
+            ((label, editors)) =>
+              with_stub_worker((~step, ~reply as _) => {
+                let m = step(with_editors(m, editors), Refresh);
+                let keys = in_flight_keys();
+                let config = step(m, Editors(ShowConfig(Shortcuts)));
+                let back = step(config, undo);
+                check(
+                  list(string),
+                  label ++ ": undo restarts every cell",
+                  keys,
+                  in_flight_keys(),
+                );
+                let again = step(step(back, redo), undo);
+                check(
+                  list(string),
+                  label ++ ": and again after redo",
+                  keys,
+                  in_flight_keys(),
+                );
+                ignore(again);
+              }),
+          [
+            ("Scratch", m.current.editors),
+            ("Documentation", documentation),
+            (
+              "Tutorial",
+              Tutorial({
+                current: 0,
+                exercises: [
+                  TutorialMode.Model.of_spec(
+                    ~settings=settings.core,
+                    ~instructor_mode=false,
+                    Test_TutorialProbeSettings.lesson(
+                      "Probes / Arithmetic and Holes",
+                    ),
+                  ),
+                ],
+              }),
+            ),
+            ("Code exercise", exercise(Ex_OddlyRecursive.exercise)),
+            (
+              "Derivation exercise",
+              exercise(Ex_EvaluationDerivation.exercise),
+            ),
+          ],
+        );
+      },
+    ),
+    test_case(
+      "undo during an evaluation never shows the undone program's result",
+      `Quick,
+      () =>
+      with_stub_worker((~step, ~reply) => {
+        let value = n => Language.IdTagged.FreshGrammar.Exp.int(n);
+        let result = m =>
+          switch (EvalResult.Model.get_value(scratchpad_of(m).editor.result)) {
+          | None => "pending"
+          | Some(e) =>
+            switch (Language.Exp.term_of(e)) {
+            | Atom(Int(n)) => Util.Bigint.to_string(n)
+            | _ => fail("expected an int")
+            }
+          };
+        let one = step(mk_model(), insert("1"));
+        let one = reply(one, in_flight().request_id, value(1));
+        check(string, "evaluated", "1", result(one));
+        /* The undone edit's reply arrives after the undo. */
+        let two = step(one, insert("2"));
+        let stale = in_flight().request_id;
+        let undone = reply(step(two, undo), stale, value(12));
+        check(string, "late reply dropped", "1", result(undone));
+        /* The restored program's own evaluation was superseded. */
+        let three = step(step(undone, redo), insert("3"));
+        let three = reply(three, in_flight().request_id, value(123));
+        check(string, "evaluated", "123", result(three));
+        let undone = step(three, undo);
+        check(string, "restarted", "pending", result(undone));
+        let undone = reply(undone, in_flight().request_id, value(12));
+        check(string, "and completes", "12", result(undone));
+      })
     ),
     test_case(
       "undo after pasting over part of a word restores the word",
