@@ -248,11 +248,12 @@ let gen_invalid_token: QCheck.Gen.t(string) =
  * depth: it halves at each level, and the derived generator is built
  * eagerly, so it can't grow far. List-like positions (lists, tuples, case
  * rules, sum entries, module and signature items) instead draw from a size
- * budget: the most elements the whole generated term may have. A list takes
- * its length out of the budget and splits what is left among its elements,
- * so each element's own lists are bounded by its share. Consulted at
- * generation time, so it costs nothing to build;
- * suites set it per term (with_ppx_size, below). */
+ * budget: how many elements the whole generated term may have, not counting
+ * the one that a sum type or a `case` needs even when the budget is used up.
+ * A list takes its length out of the budget and splits what is left among
+ * its elements, so each element's own lists are bounded by its share.
+ * Consulted at generation time, so it costs nothing to build. Each draw of a
+ * full generator starts with a budget of its own (with_ppx_size, below). */
 let default_ppx_size = 50;
 let ppx_size_budget: ref(int) = ref(default_ppx_size);
 
@@ -1752,8 +1753,8 @@ let arb_exp = (~minimal_idents=false, size) =>
     gen_exp_sized(~minimal_idents, size),
   );
 
-/* Every constructor, to a fixed depth (see full_fuel). `size` is the most
-   list-like elements the term may have (see gen_ppx_list). */
+/* Every constructor, to a fixed depth (see full_fuel). `size` is the term's
+   budget of list-like elements (see ppx_size_budget). */
 let arb_typ_full = (~size=?, ()) =>
   QCheck.make(~print=show_typ, ~shrink=shrink_typ, gen_typ_full(~size?, ()));
 let arb_exp_full = (~size=?, ()) =>
