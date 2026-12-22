@@ -5,9 +5,6 @@ open Exp;
 
 /* A negated literal takes the kind of negation its type asks for. */
 module NegationKinds = {
-  open Test_Evaluator_Prelude;
-  open Alcotest;
-
   let tests = [
     test_case("Negating a float literal is float negation", `Quick, () =>
       check(dhexp_typ, "-1.5", Exp.float(-1.5), parse_and_evaluate("-1.5"))
