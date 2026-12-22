@@ -1565,8 +1565,7 @@ let decide =
     | Asc(pat, typ) =>
       let pat_id = IdTagged.rep_id(pat);
       /* the annotation as written: an implicit `poly` is not on screen */
-      let typ_id =
-        IdTagged.rep_id(ImplicitQuantification.strip_typ(typ));
+      let typ_id = IdTagged.rep_id(ImplicitQuantification.strip_typ(typ));
       get_message(TypAnnPat.typann(~pat_id, ~typ_id));
     | Invalid(_) => Prose("Not a valid pattern")
     | Parens(_)
