@@ -108,23 +108,25 @@ let resyntax_case = (name, kind, source, inner, expected) =>
    column operation, via TableTransforms.to_segment with ~inline=false).
    Build the probe's info as RefractorView.mk_data does, move the caret onto
    the probe as the click's Focus action does, then route the renderer's
-   segment through the refractor branch of SetSyntax. */
-let probe_edit_case = (name, source, put, expected) =>
+   segment through the refractor branch of SetSyntax. `times` repeats the edit,
+   each time on the program the last one left. */
+let probe_edit_case = (~times=1, name, source, put, expected) =>
   test_case(
     name,
     `Quick,
     () => {
-      let z = parse(source);
-      let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
-      let refractors =
-        z.refractors.manuals @ Id.Map.to_alist(z.refractors.multis.ephemerals);
-      let (id, entry) = List.hd_exn(refractors);
-      let syntax = CachedSyntax.refractor_syntax_piece(id, parsed.term_data);
-      let seg =
-        put(info(Refractors.to_projector(syntax, id, entry)))
-        |> Option.value_exn;
-      let z = Move.jump_to_id_indicated(z, id) |> Option.value_exn;
-      let z' =
+      let edit = (z, _) => {
+        let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+        let refractors =
+          z.refractors.manuals
+          @ Id.Map.to_alist(z.refractors.multis.ephemerals);
+        let (id, entry) = List.hd_exn(refractors);
+        let syntax =
+          CachedSyntax.refractor_syntax_piece(id, parsed.term_data);
+        let seg =
+          put(info(Refractors.to_projector(syntax, id, entry)))
+          |> Option.value_exn;
+        let z = Move.jump_to_id_indicated(z, id) |> Option.value_exn;
         ProjectorPerform.go(
           parsed.term_data,
           SetSyntax(0, Probe, seg),
@@ -136,11 +138,14 @@ let probe_edit_case = (name, source, put, expected) =>
         )
         |> Result.ok
         |> Option.value_exn;
+      };
       check(
         string,
         "program text after the renderer's edit",
         expected,
-        PersistentZipper.to_string(z'),
+        PersistentZipper.to_string(
+          List.fold(List.range(0, times), ~init=parse(source), ~f=edit),
+        ),
       );
     },
   );
@@ -226,6 +231,13 @@ let tests = (
           [TableTransforms.drop_column("a")],
         ),
       "^^probe(([(a=1, b=2)]\n|> map(_, omit_labels(_, `a`))))",
+    ),
+    probe_edit_case(
+      ~times=2,
+      "probe rewrite ending in a line break gains no parentheses",
+      "^^probe((1, 2))",
+      info => info.utility.lift_syntax(~inline=false, Fun.id, info.syntax),
+      "^^probe((1, 2))",
     ),
   ],
 );

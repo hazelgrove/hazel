@@ -396,10 +396,11 @@ let go =
        * tuple's here would leave its next view a bare comma sequence. */
       let is_refractor = ProjectorCore.Kind.is_refractor(kind);
       let trimmed_seg =
-        (is_refractor ? Segment.unparenthesize(seg) : seg)
-        |> Segment.trim_secondary(Right)
-        |> Segment.trim_secondary(Left);
-      let parenthesized_piece = Segment.parenthesize(trimmed_seg);
+        seg |> Segment.trim_secondary(Right) |> Segment.trim_secondary(Left);
+      let parenthesized_piece =
+        Segment.parenthesize(
+          is_refractor ? Segment.unparenthesize(trimmed_seg) : trimmed_seg,
+        );
       if (is_refractor) {
         let parenthesized_seg = [parenthesized_piece];
         let manual_model =
