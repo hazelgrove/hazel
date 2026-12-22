@@ -845,13 +845,34 @@ let tests =
           ();
         },
       ),
+      /* The rule tile classified at Mod sits at Any, whose mold is its
+       * first row's; remolding it to Rul must still take sort Rul, not
+       * keep the original tile because the molds match (f9d09395a6). */
       test_case(
         "Remold a rule tile at a sort with no rule row",
         `Quick,
         () => {
-          let _ =
-            Haz3lcore.Segment.remold([rule_at_mod()], Haz3lcore.Sort.Rul);
-          ();
+          let rule = rule_at_mod();
+          let remolded =
+            Haz3lcore.Segment.remold([rule], Haz3lcore.Sort.Rul);
+          let sorts =
+            List.filter_map(remolded, ~f=(p: Haz3lcore.Piece.t) =>
+              switch (p) {
+              | Tile(t)
+                  when Haz3lcore.Id.equal(t.id, Haz3lcore.Piece.id(rule)) =>
+                Some(Haz3lcore.Sort.show(t.sort))
+              | Tile(_)
+              | Grout(_)
+              | Secondary(_)
+              | Projector(_) => None
+              }
+            );
+          check(
+            Alcotest.(list(string)),
+            "remolded rule's sort",
+            [Haz3lcore.Sort.show(Haz3lcore.Sort.Rul)],
+            sorts,
+          );
         },
       ),
       /* Regressions (text-parse path, as the CLI takes it): a rule's

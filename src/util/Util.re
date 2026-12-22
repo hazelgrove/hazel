@@ -41,6 +41,8 @@ module API = API;
 module OpenRouter = OpenRouter;
 module SafeTriangle = SafeTriangle;
 module SvgUtil = SvgUtil;
+module Slot = Slot;
+module Expiring = Expiring;
 module Swept = Swept;
 
 // Used by [@deriving yojson]

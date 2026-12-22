@@ -18,9 +18,11 @@ let view:
   ) =>
   list(Virtual_dom.Vdom.Node.t);
 let indicator_n: (int, int) => list(Virtual_dom.Vdom.Node.t);
+/* [shown]: the slides a crumb may offer */
 let indicator_select:
   (
     ~signal: int => Virtual_dom.Vdom.Effect.t(unit),
+    ~shown: int => bool=?,
     int,
     list(SlidePath.t)
   ) =>

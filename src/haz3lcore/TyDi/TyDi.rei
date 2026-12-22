@@ -1,4 +1,7 @@
 let token_to_left: Zipper.t => option(string);
+/* [seg]: the zipper's zip, when the caller has the frame's */
+let suggest_witnesses:
+  (~root: Sort.t, ~seg: Segment.t=?, Zipper.t) => list(TyDiSuggestion.t);
 let get_unparsed_buffer: Zipper.t => option(Language.Token.t);
 /* ~seg: the zipper's zip, when the caller has the frame's */
 let set_buffer:

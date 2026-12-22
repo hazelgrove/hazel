@@ -15,6 +15,10 @@ module Model: {
   let from_persistent_zipper:
     (~root: Language.Sort.t, Haz3lcore.PersistentZipper.t) => persistent;
   let to_string: t => string;
+  /* the cell with [from]'s incremental caches */
+  let with_caches_of: (~from: t, t) => t;
+  /* the cell showing [from]'s statics and run until it's analyzed */
+  let with_statics_of: (~from: t, t) => t;
 };
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

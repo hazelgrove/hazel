@@ -213,7 +213,7 @@ let is_complete_case_rule_with_body = (p: Piece.t): bool =>
    label but not the sort, and keeps its level as before. */
 let is_module_semi = (p: Piece.t): bool =>
   switch (p) {
-  | Tile(t) when Tile.is_semi(t) => Tile.mold(t).out == Sort.Mod
+  | Tile(t) when Tile.is_semi(t) => Sort.equal(Tile.mold(t).out, Sort.Mod)
   | _ => false
   };
 

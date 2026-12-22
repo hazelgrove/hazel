@@ -825,7 +825,8 @@ module Local = {
          (molded at splice time like everything else) — else every
          member insert fell to the quadratic parser */
       let (lead_sep, core, trail_sep) =
-        root == Sort.Mod ? split_separators(code) : (None, code, None);
+        Sort.equal(root, Sort.Mod)
+          ? split_separators(code) : (None, code, None);
       switch (
         fast
           ? FastParse.of_text(
@@ -1172,7 +1173,7 @@ module Local = {
           | None =>
             let z_after_projectors =
               try({
-                let fresh_syn = CachedSyntax.init(new_z);
+                let fresh_syn = CachedSyntax.init(~root=Exp, new_z);
                 let binding_node = path_to_node(new_node_map, path);
                 let def_id = Utils.get_inner_term_id(Def, binding_node);
                 switch (

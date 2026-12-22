@@ -11,6 +11,7 @@ module ViewCache: {
     status: Haz3lcore.ProjectorBase.View.status,
     model: string,
     view: Haz3lcore.ProjectorBase.View.t,
+    last_used: int,
   };
   let cache: Core.Hashtbl.t(Util.Id.t, entry);
   let lookup:

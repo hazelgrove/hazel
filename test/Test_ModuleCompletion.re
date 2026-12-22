@@ -22,7 +22,7 @@ let perform = (~root: Sort.t, z: Zipper.t, a: Action.t): Zipper.t => {
     Perform.go(
       ~settings,
       ~statics,
-      ~syntax=CachedSyntax.init(z),
+      ~syntax=CachedSyntax.init(~root, z),
       ~root,
       a,
       {
@@ -411,7 +411,7 @@ type outcome = {
 let sweep = (~root: Sort.t, ~prefix_only=false, seg: Segment.t): outcome => {
   let settings = Test_Editing.default_settings;
   let z0 = Zipper.unzip(seg);
-  let syntax = CachedSyntax.init(z0);
+  let syntax = CachedSyntax.init(~root, z0);
   let original = tokens(seg);
   let act = (z, a) =>
     Option.bind(z, ~f=z =>
@@ -1405,6 +1405,160 @@ let unclosed_keyword_prefix = () => {
   check(bool, "`type` a member", true, Sort.equal(t.sort, Sort.Mod));
 };
 
+/* ---- a member typed at the outer level, below the `;`-less member of a
+   module whose `}` isn't typed (Enter, then a dedent): the member line
+   ends the module, through the grout its missing `;` leaves, so the
+   syntax reads every part alone. Each key keeps every tile in the
+   editor's syntax, with no whole parse, and the editor's view renders
+   ---- */
+
+/* the code view and decorations of an editor at [z] */
+let render = (~root: Sort.t, z: Zipper.t): unit => {
+  let globals = Web.Globals.Model.init();
+  let statics =
+    CachedStatics.init(
+      ~settings,
+      ~stitch=Fn.id,
+      ~is_dynamic_term=false,
+      ~root,
+      z,
+    );
+  let model =
+    Web.CodeWithStatics.Model.mk(~statics, Editor.Model.mk(~root, z));
+  ignore(Web.CodeWithStatics.View.view(~globals, model));
+  ignore(
+    Web.CodeEditable.View.deco(
+      ~root,
+      ~syntax=model.editor.syntax,
+      ~info_map=statics.info_map,
+      ~globals,
+      z,
+    ),
+  );
+};
+
+/* [z]'s tiles its syntax lacks */
+let unparsed = (syntax: CachedSyntax.t, z: Zipper.t): list(string) =>
+  List.filter_map(
+    ~f=
+      (t: Tile.t) =>
+        Id.Map.mem(syntax.terms, t.id)
+          ? None : Some(String.concat(~sep=" ", Tile.label(t))),
+    all_tiles(Zipper.unselect_and_zip(z)),
+  );
+
+let outer_member_cases = [
+  /* name, root, program, the line typed after */
+  ("in a literal", Sort.Exp, counter, "  let start = 0;"),
+  ("in a literal at a Mod root", Sort.Mod, counter_mod, "  let start = 0;"),
+  ("at a Mod root", Sort.Mod, counter_members, "let start = 0;"),
+];
+
+let outer_member = ((name, root, src, after), ()) => {
+  let z =
+    perform(
+      ~root,
+      typed(
+        ~root,
+        at_line(~root, src, after),
+        "\nmodule N = {\nlet a = 1\n",
+      ),
+      AdjustIndent(Left, Always),
+    );
+  ignore(
+    List.fold_left(
+      ~f=
+        ((z, keys), c) => {
+          let z = perform(~root, z, Insert(c));
+          let keys = keys ++ c;
+          let fell = MakeTerm.Incr.fell_back^;
+          let syntax = CachedSyntax.init(~root, z);
+          check(
+            list(string),
+            name ++ ", " ++ keys ++ ": every tile parsed",
+            [],
+            unparsed(syntax, z),
+          );
+          check(
+            int,
+            name ++ ", " ++ keys ++ ": no whole parse",
+            fell,
+            MakeTerm.Incr.fell_back^,
+          );
+          render(~root, z);
+          (z, keys);
+        },
+      ~init=(z, ""),
+      List.map(~f=String.make(1), String.to_list("let b = 2;")),
+    ),
+  );
+};
+
+/* a decoration of a tile the syntax lacks draws nothing */
+let arms_without_term = () => {
+  let root = Sort.Exp;
+  let z = at_line(~root, counter, "  let next = start + 1;");
+  let syntax = CachedSyntax.init(~root, z);
+  let t =
+    List.find_exn(
+      ~f=(t: Tile.t) => Tile.label(t) == ["next"],
+      all_tiles(Zipper.unselect_and_zip(z)),
+    );
+  let syntax = {
+    ...syntax,
+    terms: Id.Map.remove(syntax.terms, t.id),
+  };
+  let font_metrics = Web.FontMetrics.init;
+  let completion = Web.Arms.lazy_completion(~root, ~syntax, z);
+  check(
+    int,
+    "the term's arms",
+    0,
+    List.length(Web.Arms.term(~syntax, ~font_metrics, t)),
+  );
+  ignore(
+    Web.Arms.Errors.of_ids(~font_metrics, ~syntax, ~completion, [t.id]),
+  );
+  /* the caret on the tile, after "  let next" */
+  let z =
+    perform(
+      ~root,
+      z,
+      Move(
+        Point(
+          {
+            row: 2,
+            col: 10,
+          },
+          None,
+        ),
+      ),
+    );
+  check(
+    bool,
+    "the caret on the tile",
+    true,
+    switch (Haz3lcore.Indicated.for_decoration(z)) {
+    | Some({ piece, _ }) => Id.equal(Piece.id(piece), t.id)
+    | None => false
+    },
+  );
+  List.iter(
+    ~f=
+      simple_indication =>
+        ignore(
+          Web.Arms.Indicated.term(
+            ~simple_indication,
+            ~font_metrics,
+            ~syntax,
+            ~completion,
+            z,
+          ),
+        ),
+    [false, true],
+  );
+};
+
 /* ---- the member-line rule reads members the editor molded as members:
    typed into an existing module, as above. Text read whole (loaded or
    pasted) molds the `let` below an unfinished member as an expression's,
@@ -1582,6 +1736,24 @@ let tests = (
       "Format keeps the members below a module whose `}` isn't typed",
       `Quick,
       unclosed_format,
+    ),
+  ]
+  @ List.map(
+      ~f=
+        ((name, _, _, _) as c) =>
+          test_case(
+            "a member typed below a module whose `}` isn't typed, dedented: "
+            ++ name,
+            `Quick,
+            outer_member(c),
+          ),
+      outer_member_cases,
+    )
+  @ [
+    test_case(
+      "the arms draw nothing for a tile the syntax lacks",
+      `Quick,
+      arms_without_term,
     ),
   ]
   @ List.map(

@@ -11,6 +11,8 @@ let rev: list('a) => list('a);
 let incomplete_tiles: list(Piece.piece) => list(Piece.tile);
 let incomplete_tiles_deep: t => list(Piece.tile);
 let global_missing_shards: t => list(Tile.t);
+/* the same, memoized per top-level piece */
+let global_missing_shards_incr: t => list(Tile.t);
 let convex_grout: list(Piece.piece) => list(Grout.t);
 let snoc: (list('a), 'a) => list('a);
 let shape_affix:
@@ -42,16 +44,24 @@ module Trim: {
 };
 let regrout: ((Nib.Shape.t, Nib.Shape.t), t) => list(Piece.piece);
 let regrout_affix:
-  (Util.Direction.t, t, Nib.Shape.t) => (Trim.t, Nib.Shape.t, t);
+  (~skip_clean: Piece.t => bool=?, Util.Direction.t, t, Nib.Shape.t) =>
+  (Trim.t, Nib.Shape.t, t);
+/* ids seeding the sparse regrout's dirty set; [caret_shape] bounds the
+   caret-side run, else skipped */
+let stale_affix_ids:
+  (~caret_shape: Nib.Shape.t=?, Util.Direction.t, t) => Util.Id.Set.t;
 let split_by_matching: (Util.Id.t, t) => Util.Aba.t(t, Tile.t);
 let inner_regrout: list(t) => list(t);
 let reassemble: Tile.segment => t;
 let presplit_orphans: t => t;
 let rescan: t => t;
+/* also reports whether any token became a shard */
+let rescan_converting: t => (t, bool);
 let trim_secondary: (Util.Direction.t, t) => t;
 let edge_direction_of: (Util.Direction.t, t) => option(Util.Direction.t);
 let holes: Base.segment => list(Grout.t);
 let ids: t => list(Util.Id.t);
+let ids_of_piece: Piece.t => list(Util.Id.t);
 let first_string: list(Piece.piece) => Token.t;
 let last_string: list(Piece.piece) => Language.Token.t;
 let sort_of: (Skel.t, t) => Sort.t;
@@ -63,6 +73,11 @@ let split_space_run: t => (list(Piece.t), t);
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));
 /* the same pieces, by pointer */
 let ptr_eq: (t, t) => bool;
+/* the same program, ids included: [ptr_eq] but through the tiles above a
+   caret, which every move re-zips as new objects */
+let same_program: (t, t) => bool;
+/* [ptr_eq], but a secondary may be a new record equal to the old */
+let same_pieces: (t, t) => bool;
 /* a tile ending in an item's `in` */
 let is_in_tile: Piece.t => bool;
 /* the segment's items: slices ending at its top-level `in`s and `;`s */
@@ -108,6 +123,9 @@ module SecondaryCollection: {
   /* keyed by each level's first piece */
   type levels = Stdlib.Hashtbl.t(Util.Id.t, level);
   let record: (levels, t, array(Piece.t), option(Skel.t)) => unit;
-  /* [levels] receives every level read on the way */
-  let collect: (~levels: levels, t) => secondary_map;
+  /* [levels] receives every level read on the way; [skel] is the top
+     level's, if the caller has it; [skip]'s tiles' children are left out */
+  let collect:
+    (~levels: levels, ~skip: Util.Id.t => bool=?, ~skel: Skel.t=?, t) =>
+    secondary_map;
 };

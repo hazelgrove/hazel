@@ -1,3 +1,7 @@
+/* The segment to complete for [z]: the syntax's own when it was zipped
+   from [z] (CachedSyntax.semantic_source), so a frame's completions read
+   the same pieces and share CanonicalCompletion's memo */
+let engine_seg: (~syntax: CachedSyntax.t, Zipper.t) => Segment.t;
 let chips_at_caret:
   (~root: Sort.t, ~seg: Segment.t=?, Zipper.t) =>
   list(CanonicalCompletion.insertion);

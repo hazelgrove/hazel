@@ -42,7 +42,7 @@ let load = (~root: Sort.t, src: string): Zipper.t =>
 let statics_of = (~root, z: Zipper.t): CachedStatics.t =>
   CachedStatics.init(
     ~settings,
-    ~stitch=Fun.id,
+    ~stitch=Fn.id,
     ~is_dynamic_term=false,
     ~root,
     z,
@@ -149,7 +149,7 @@ let act_st =
             Stdlib.Result.bind(z, z =>
               perform_why(
                 ~root,
-                ~syntax=CachedSyntax.init(z),
+                ~syntax=CachedSyntax.init(~root, z),
                 ~statics,
                 z,
                 a,
@@ -166,5 +166,5 @@ let act_st =
 let act = (~root, ~k=0, ~off=1, src, needle, acts): option(Zipper.t) =>
   Stdlib.Result.to_option(fst(act_st(~root, ~k, ~off, src, needle, acts)));
 
-let caret_at = (~root as _: Sort.t, z: Zipper.t): Point.t =>
-  Zipper.Caret.point(CachedSyntax.init(z).measured, z);
+let caret_at = (~root, z: Zipper.t): Point.t =>
+  Zipper.Caret.point(CachedSyntax.init(~root, z).measured, z);

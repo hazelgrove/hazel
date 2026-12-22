@@ -145,6 +145,77 @@ module Model = {
 
   let scratchpad_names = (model: t): list(string) =>
     List.map(~f=(s: Scratchpad.t) => s.name, model.scratchpads);
+
+  /* the current slide's code editor */
+  let current_editor = (model: t): option(CellEditor.Model.t) =>
+    switch (List.nth_exn(model.scratchpads, model.current).kind) {
+    | Code({ editor, _ }) => Some(editor)
+    | Drv(_) => None
+    };
+
+  let map_code =
+      (f: (string, Scratchpad.code) => Scratchpad.code, model: t): t => {
+    ...model,
+    scratchpads:
+      List.map(
+        ~f=
+          (sp: Scratchpad.t) =>
+            switch (sp.kind) {
+            | Code(code) =>
+              let code' = f(sp.name, code);
+              phys_equal(code', code)
+                ? sp
+                : {
+                  ...sp,
+                  kind: Code(code'),
+                };
+            | Drv(_) => sp
+            },
+        model.scratchpads,
+      ),
+  };
+
+  /* [m]'s slides with the incremental caches of [from]'s editors for the
+     same slides (CellEditor.Model.with_caches_of), showing their statics
+     and runs until the typing debounce analyzes [m]'s programs. A slide is
+     the same as the one in [from] with its name and as many earlier
+     slides of that name: names can repeat (integrate_share) */
+  let with_caches_of = (~from: t, m: t): t => {
+    let named = (name, slides) =>
+      List.filter(~f=(sp: Scratchpad.t) => sp.name == name, slides);
+    {
+      ...m,
+      scratchpads:
+        List.mapi(
+          ~f=
+            (i, sp: Scratchpad.t) => {
+              let earlier = named(sp.name, List.take(m.scratchpads, i));
+              switch (
+                sp.kind,
+                List.nth(
+                  named(sp.name, from.scratchpads),
+                  List.length(earlier),
+                ),
+              ) {
+              | (Code(code), Some({ kind: Code({ editor: live, _ }), _ })) => {
+                  ...sp,
+                  kind:
+                    Code({
+                      ...code,
+                      editor:
+                        code.editor
+                        |> CellEditor.Model.with_caches_of(~from=live)
+                        |> CellEditor.Model.with_statics_of(~from=live),
+                    }),
+                }
+              | (Code(_), Some({ kind: Drv(_), _ }) | None)
+              | (Drv(_), _) => sp
+              };
+            },
+          m.scratchpads,
+        ),
+    };
+  };
 };
 
 /* Per-slide IndexedDB persistence. Each scratchpad's editor and agent
@@ -1310,9 +1381,17 @@ module View = {
       inject(Update.AddDrvSlide)
     );
 
+  /* the Perf slides are bench corpora: listed only with the Benchmarks
+     setting (Developer) */
+  let is_perf = (s: Scratchpad.t) =>
+    switch (SlidePath.folders(SlidePath.of_string(s.name))) {
+    | ["Perf", ..._] => true
+    | _ => false
+    };
+
   let top_bar =
       (
-        ~globals as _,
+        ~globals: Globals.t,
         ~is_documentation: bool,
         ~inject: Update.t => 'a,
         model: Model.t,
@@ -1338,6 +1417,11 @@ module View = {
       ~indicator=
         EditorModeView.indicator_select(
           ~signal=i => inject(SwitchSlide(i)),
+          ~shown=
+            i =>
+              !is_documentation
+              || globals.settings.benchmark
+              || !is_perf(List.nth_exn(model.scratchpads, i)),
           model.current,
           List.map(
             ~f=(s: Scratchpad.t) => SlidePath.of_string(s.name),

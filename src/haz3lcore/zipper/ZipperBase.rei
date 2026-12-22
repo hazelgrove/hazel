@@ -22,6 +22,8 @@ let update_refractor:
 let update_siblings: (Siblings.t => Siblings.t, t) => t;
 let parent: t => option(Piece.t);
 let sibs_with_sel: t => Siblings.t;
+/* same text, selection, caret and manual probes */
+let same_content: (t, t) => bool;
 module MapPiece: {
   type updater = Piece.t => Segment.t;
   let of_segment: (updater, Tile.segment) => Segment.t;

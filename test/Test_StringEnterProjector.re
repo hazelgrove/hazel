@@ -81,7 +81,7 @@ let attempt = (a: Action.t, z: Zipper.t) => {
   Perform.go(
     ~settings,
     ~statics,
-    ~syntax=CachedSyntax.init(z),
+    ~syntax=CachedSyntax.init(~root=Exp, z),
     a,
     {
       zipper: z,
@@ -125,6 +125,16 @@ let paste_case = (name, source, text, expected) =>
       );
     },
   );
+
+/* undo and redo rebuild an editor's derived caches, so the page is not the
+   same object (History.compact); its editor's zipper (text, caret, selection
+   and projectors), caret column and focused cell are */
+let same_program = (a: Web.History.Model.t, b: Web.History.Model.t): bool => {
+  let state = (m: Web.History.Model.t) =>
+    Web.Page.Update.get_editor(m.current).editor.state;
+  phys_equal(state(a), state(b))
+  && phys_equal(a.current.selection, b.current.selection);
+};
 
 let tests = (
   "StringEnterProjector",
@@ -420,7 +430,7 @@ let tests = (
           bool,
           "same program model",
           true,
-          phys_equal(undone.current, initial.current),
+          same_program(undone, initial),
         );
         check(
           bool,
@@ -491,28 +501,54 @@ let tests = (
           bool,
           "undo restores the multiline projector",
           true,
-          phys_equal(undo_join.current, edited.current),
+          same_program(undo_join, edited),
+        );
+        /* a restored snapshot's syntax is rebuilt (History.compact) */
+        let projectors = (m: Web.History.Model.t) =>
+          Test_Undo.syntax_of(m).projector_list;
+        check(
+          bool,
+          "one projector",
+          true,
+          List.length(projectors(edited)) == 1,
+        );
+        check(
+          bool,
+          "and it is laid out again",
+          true,
+          List.equal(
+            Id.equal,
+            projectors(edited),
+            projectors(
+              Web.History.Update.calculate(
+                ~schedule_action=_ => (),
+                ~is_edited=true,
+                ~dynamics=false,
+                undo_join,
+              ),
+            ),
+          ),
         );
         let redo_join = Test_Undo.apply(undo_join, Test_Undo.redo);
         check(
           bool,
           "redo restores the joined string",
           true,
-          phys_equal(redo_join.current, joined.current),
+          same_program(redo_join, joined),
         );
         let undone = Test_Undo.apply(edited, Test_Undo.undo);
         check(
           bool,
           "original model and caret",
           true,
-          phys_equal(undone.current, m.current),
+          same_program(undone, m),
         );
         let redone = Test_Undo.apply(undone, Test_Undo.redo);
         check(
           bool,
           "projector restored",
           true,
-          phys_equal(redone.current, edited.current),
+          same_program(redone, edited),
         );
       },
     ),

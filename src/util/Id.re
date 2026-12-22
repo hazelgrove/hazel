@@ -205,6 +205,9 @@ module Set = {
     Core.Set.Tree.is_subset(~comparator=Key.comparator, s, ~of_);
   let is_empty = Core.Set.Tree.is_empty;
   let to_list = Core.Set.Tree.to_list;
+  let of_list = l => Core.Set.Tree.of_list(~comparator=Key.comparator, l);
+  let union = (a, b) =>
+    Core.Set.Tree.union(~comparator=Key.comparator, a, b);
 };
 
 module Map = {

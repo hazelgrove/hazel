@@ -46,6 +46,48 @@ module Model = {
   };
 
   let to_string = (model: t) => model.editor |> CodeEditable.Model.to_string;
+
+  /* [model] with [from]'s incremental caches (CachedSyntax.with_caches_of) */
+  let with_caches_of = (~from: t, model: t): t => {
+    ...model,
+    editor: {
+      ...model.editor,
+      editor: {
+        ...model.editor.editor,
+        syntax:
+          CachedSyntax.with_caches_of(
+            ~from=from.editor.editor.syntax,
+            model.editor.editor.syntax,
+          ),
+      },
+    },
+  };
+
+  /* [model] showing [from]'s statics and run until it's analyzed, as
+     after a keystroke: an undone or redone program waits for the typing
+     debounce. Its persisted result (stepper, theorems) stays its own.
+     Each field named, so a new one is placed here */
+  let with_statics_of = (~from: t, model: t): t => {
+    editor: {
+      ...model.editor,
+      statics: from.editor.statics,
+      dynamics: from.editor.dynamics,
+    },
+    result: {
+      cached_settings: from.result.cached_settings,
+      elab: from.result.elab,
+      cached_targets: from.result.cached_targets,
+      result: from.result.result,
+      dynamics: from.result.dynamics,
+      incr_eval: from.result.incr_eval,
+      predicted_reuse: from.result.predicted_reuse,
+      streaming_outbox: from.result.streaming_outbox,
+      streaming_state: from.result.streaming_state,
+      pending_eval_ids: from.result.pending_eval_ids,
+      display: model.result.display,
+      theorems: model.result.theorems,
+    },
+  };
 };
 
 module Update = {
@@ -107,19 +149,22 @@ module Update = {
         { editor, result }: Model.t,
       )
       : Model.t => {
-    /* First pass: calculate editor with current dynamics (may be stale) */
-    let editor =
+    /* both passes make the same choices, but for the edit and its
+       statics mode */
+    let calc = (~is_edited, ~statics_mode=?, result, editor) =>
       CodeEditable.Update.calculate(
         ~settings,
         ~autoprobe_mode,
         ~is_edited,
-        ~statics_mode,
+        ~statics_mode?,
         ~stitch,
         ~ana?,
         ~dynamics=EvalResult.Model.dynamics(result),
         ~is_dynamic_term=false,
         editor,
       );
+    /* First pass: calculate editor with current dynamics (may be stale) */
+    let editor = calc(~is_edited, ~statics_mode, result, editor);
     /* Save probe results reference before result calculation */
     let probes_before = EvalResult.Model.probe_results(result);
     /* Calculate result (may produce new dynamics from worker) */
@@ -155,24 +200,10 @@ module Update = {
       );
     let needs_second_pass =
       has_pending_focus || has_pending_cursor || dynamics_changed;
-    let editor =
-      if (needs_second_pass) {
-        /* Pass autoprobe_mode to second pass to avoid clear_autoprobe removing the probe */
-        CodeEditable.Update.calculate(
-          ~settings,
-          ~autoprobe_mode,
-          ~is_edited=false, /* Not an edit, just resolving pending focus/cursor */
-          ~stitch,
-          ~ana?,
-          ~dynamics=EvalResult.Model.dynamics(result),
-          ~is_dynamic_term=false,
-          editor,
-        );
-      } else {
-        editor;
-      };
     {
-      editor,
+      /* not an edit, just resolving pending focus/cursor */
+      editor:
+        needs_second_pass ? calc(~is_edited=false, result, editor) : editor,
       result,
     };
   };
@@ -232,6 +263,8 @@ module View = {
         ~cull=true,
         model: Model.t,
       ) => {
+    let result = model.result;
+    let result_inject = a => inject(ResultAction(a));
     let (footer, overlays) =
       EvalResult.View.view(
         ~globals={
@@ -252,7 +285,7 @@ module View = {
               signal(MakeActive(MainEditor)),
               inject(MainEditor(Perform(Move(Goal(TileId(id)))))),
             ]),
-        ~inject=a => inject(ResultAction(a)),
+        ~inject=result_inject,
         ~selected={
           switch (selected) {
           | Some(Result(a)) => Some(a)
@@ -261,7 +294,7 @@ module View = {
         },
         ~result_kind?,
         ~locked,
-        model.result,
+        result,
       );
     div(
       ~attrs=[Attr.classes(["cell", locked ? "locked" : "unlocked"])],

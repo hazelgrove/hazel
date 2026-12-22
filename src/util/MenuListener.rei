@@ -22,6 +22,9 @@ module type Config = {
 };
 
 module type S = {
+  /* set beforehand, [sync] attaches nothing: for tests, which have no
+     document */
+  let listener_attached: ref(bool);
   /* Call on every render: attaches the listeners once, and records whether
      the menu is open and the latest closures to run. */
   let sync:

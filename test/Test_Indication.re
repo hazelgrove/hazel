@@ -37,7 +37,7 @@ let perform = (zip: Zipper.t, actions: list(Action.t)): Zipper.t => {
     Perform.go(
       ~settings=Language.CoreSettings.off,
       ~statics=CachedStatics.empty,
-      ~syntax=CachedSyntax.init(z),
+      ~syntax=CachedSyntax.init(~root=Exp, z),
       ~root=Exp,
       a,
       {

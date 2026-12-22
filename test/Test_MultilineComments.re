@@ -38,7 +38,7 @@ let tests = (
       let text = "let x = 1 in\n  # first\n\n    last # x";
       let z = parse(text);
       check(string, "verbatim", text, printed(z));
-      check(int, "rows", 4, Measured.total_rows(measure(z)));
+      check(int, "rows", 4, Measured.num_rows(measure(z)));
       check_point(3, 12, z);
     }),
     run("all comment positions support clicking and horizontal movement", () => {
@@ -560,7 +560,7 @@ let tests = (
         (3, 4),
         (p.row, p.col),
       );
-      check(int, "rendered rows", 4, Measured.total_rows(measured));
+      check(int, "rendered rows", 4, Measured.num_rows(measured));
     }),
     run("Format moves continuation rows with their first row", () => {
       let text = "let f = fun x ->\n# note one\nnote two #\nx + 1 in f(1)";

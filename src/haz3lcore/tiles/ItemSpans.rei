@@ -90,6 +90,16 @@ type level = {
   mutable index: option(Id.Map.t(int)),
 };
 
+/* where a definition's body is: the last child of its `…in` head at [h],
+   or the run [from, until) after its member head at [h] */
+type site =
+  | Kid(int, Tile.t)
+  | Run(int, int, int);
+
+/* a module literal's brace, and its index in the segment holding it */
+let brace_of: (array(Piece.t), site) => option((int, Tile.t));
+/* the span's definition body, if it is a definition */
+let site_of: (level, int) => option(site);
 /* the ids of a member level's separators */
 let separators: Segment.t => list(Util.Id.t);
 /* anchors to span indices */

@@ -91,6 +91,9 @@ let find_by_id: (Id.t, t) => option(t);
 let add_name: (option(string), t) => t;
 let tpat_binder: t => option(TPat.t);
 let written_apart: t => t;
+/* [e] with [acc] in its body hole, if the hole is down the binding-form
+   spine; [rebuilt] sees each rebuilt node, innermost first */
+let graft_spine: (~rebuilt: t => t=?, Id.t, t, t) => option(t);
 /* The names free in an expression, sorted and without duplicates. A
    closure's environment is not looked into, and a binder the walk does not
    track can make a bound name show up as free. */

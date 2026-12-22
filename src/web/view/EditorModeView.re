@@ -58,11 +58,22 @@ let indicator_n = (cur_slide, num_slides) => [
   text(sprintf("%d / %d", cur_slide + 1, num_slides)),
 ];
 
+/* [shown]: the slides a crumb may offer; the current path's own segments
+   always show */
 let indicator_select =
-    (~signal: int => Effect.t(unit), cur_slide, paths: list(SlidePath.t))
+    (
+      ~signal: int => Effect.t(unit),
+      ~shown: int => bool=_ => true,
+      cur_slide,
+      paths: list(SlidePath.t),
+    )
     : list(t) => {
   SlidePath.breadcrumb(~current=cur_slide, paths)
-  |> List.map(~f=({ selected, options }: SlidePath.crumb) =>
+  |> List.map(~f=({ selected, options }: SlidePath.crumb) => {
+       let options =
+         List.filter(options, ~f=((i, seg)) =>
+           String.equal(seg, selected) || shown(i)
+         );
        select(
          ~attrs=[
            // drive the <select> from the model via the `value` property: the
@@ -85,7 +96,7 @@ let indicator_select =
                option_view(String.equal(name, selected), name),
            options,
          ),
-       )
-     )
+       );
+     })
   |> List.intersperse(~sep=text("/"));
 };

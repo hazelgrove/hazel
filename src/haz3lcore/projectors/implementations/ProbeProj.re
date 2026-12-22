@@ -386,7 +386,7 @@ module DrawerHeight = {
    * because reassemble re-nests the formatter's flat output). */
   let row_count = (seg: Segment.t): int =>
     Measured.of_segment(seg, ProjectorCore.Shape.Map.empty, Id.Map.empty)
-    |> Measured.total_rows;
+    |> Measured.num_rows;
 
   let sample_rows = (utility: utility, sample: Sample.t): int => {
     let width =
@@ -1234,8 +1234,7 @@ let hide_env = (statics: Language.Statics.Info.t): bool =>
 let sample_context_sections =
     (ctx: probe_ctx, ~include_rich: bool=true, view_seg, sample: Sample.t)
     : (bool, bool, list(Node.t)) => {
-  let filter_vars =
-    List.filter_map(~f=Fun.id, get_arg_var_info(ctx.statics));
+  let filter_vars = List.filter_map(~f=Fn.id, get_arg_var_info(ctx.statics));
   let env_elems = filtered_env_entries(~filter_vars, sample);
   let has_env = !List.is_empty(env_elems);
   let has_call = Option.is_some(sample.args);

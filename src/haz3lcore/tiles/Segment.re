@@ -129,6 +129,27 @@ let incomplete_tiles_to_missing_shards = seg =>
 let global_missing_shards = (seg: t) =>
   seg |> incomplete_tiles_deep |> incomplete_tiles_to_missing_shards;
 
+/* per-top-level-piece memo for the above, whose deep walk is
+   O(program); a piece's result is context-free */
+let missing_shards_memo: Expiring.t(Id.t, (Piece.t, list(Tile.t))) =
+  Expiring.mk(~size=256, ~every=128, ~ttl=32);
+
+let global_missing_shards_incr = (seg: t): list(Tile.t) => {
+  Expiring.tick(missing_shards_memo);
+  seg
+  |> List.concat_map(~f=p => {
+       let id = Piece.id(p);
+       switch (Expiring.find_opt(missing_shards_memo, id)) {
+       | Some((p', tiles)) when phys_equal(p', p) => tiles
+       | _ =>
+         let tiles =
+           incomplete_tiles_deep([p]) |> incomplete_tiles_to_missing_shards;
+         Expiring.replace(missing_shards_memo, id, (p, tiles));
+         tiles;
+       };
+     });
+};
+
 let tiles =
   List.filter_map(
     ~f=
@@ -316,7 +337,7 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
     switch (Form.remold_candidates(Tile.label(t), s)) {
     | [] when !Tile.has_end(Left, t) => []
     | [] =>
-      let shards = List.init(List.length(t.shards), ~f=Fun.id);
+      let shards = List.init(List.length(t.shards), ~f=Fn.id);
       Form.compound_remold_candidates(Tile.effective_label(t), s)
       |> List.map(~f=form =>
            {
@@ -348,32 +369,44 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
     |> List.hd;
   let remolded_mold = Tile.mold(remolded);
   let orig_mold = Tile.mold(t);
-  let children =
-    List.fold_right(
-      ~f=
-        ((l, child, r), children) => {
-          let child =
-            if (l
-                + 1 == r
-                && List.nth_exn(remolded_mold.in_, l)
-                != List.nth_exn(orig_mold.in_, l)) {
-              /* no ~owed: the child's next shard is present, so the
-                 parent owes nothing between them */
-              remold_level(
-                child,
-                List.nth_exn(remolded_mold.in_, l),
-              );
-            } else {
-              child;
-            };
-          [child, ...children];
-        },
-      Aba.aba_triples(Aba.mk(remolded.shards, remolded.children)),
-      ~init=[],
-    );
-  {
-    ...remolded,
-    children,
+  if (Mold.equal(remolded_mold, orig_mold)
+      && Sort.equal(remolded.sort, t.sort)
+      && Form.equal(remolded.form, t.form)) {
+    /* same mold, sort and form ⟹ nothing to change: return the original
+       tile, whose identity pointer-keyed layers and sparse regrout rely
+       on. (Sorts can differ under one mold: Any shares its first row's.) */
+    t;
+  } else {
+    let children =
+      List.fold_right(
+        ~f=
+          ((l, child, r), children) => {
+            let child =
+              if (l
+                  + 1 == r
+                  && !
+                       Sort.equal(
+                         List.nth_exn(remolded_mold.in_, l),
+                         List.nth_exn(orig_mold.in_, l),
+                       )) {
+                /* no ~owed: the child's next shard is present, so the
+                   parent owes nothing between them */
+                remold_level(
+                  child,
+                  List.nth_exn(remolded_mold.in_, l),
+                );
+              } else {
+                child;
+              };
+            [child, ...children];
+          },
+        Aba.aba_triples(Aba.mk(remolded.shards, remolded.children)),
+        ~init=[],
+      );
+    {
+      ...remolded,
+      children,
+    };
   };
 }
 and subsort_of = (sort: Sort.t): list(Sort.t) =>
@@ -1097,7 +1130,13 @@ let rec regrout = ((l, r), seg) => {
   Trim.to_seg(trim) @ tl;
 }
 and regrout_affix =
-    (d: Direction.t, affix: t, r: Nib.Shape.t): (Trim.t, Nib.Shape.t, t) => {
+    (
+      ~skip_clean: option(Piece.t => bool)=?,
+      d: Direction.t,
+      affix: t,
+      r: Nib.Shape.t,
+    )
+    : (Trim.t, Nib.Shape.t, t) => {
   let (trim, s, affix) =
     fold_right(
       (p: Piece.t, (trim, r, tl)) => {
@@ -1110,15 +1149,22 @@ and regrout_affix =
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
         | Tile(t) =>
-          let children =
-            List.fold_right(t.children, ~init=[], ~f=(hd, tl) =>
-              [regrout(Nib.Shape.(concave(), concave()), hd), ...tl]
-            );
+          /* a tile the caller deems clean has unchanged innards: skip
+             the child descent */
           let p =
-            Piece.Tile({
-              ...t,
-              children,
-            });
+            switch (skip_clean) {
+            | Some(clean) when clean(p) => p
+            | _ =>
+              let children =
+                List.map(
+                  ~f=regrout(Nib.Shape.(concave(), concave())),
+                  t.children,
+                );
+              Piece.Tile({
+                ...t,
+                children,
+              });
+            };
           let (l', r') = Tile.shapes(t) |> (d == Left ? Tuple2.swap : Fn.id);
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
@@ -1128,6 +1174,109 @@ and regrout_affix =
       (Aba.mk([[]], []), r, empty),
     );
   d == Left ? (Trim.rev(trim), s, rev(affix)) : (trim, s, affix);
+};
+
+/* plain normal form of a trim run between shapes (l, r), mirroring
+   Trim.regrout: no grout if they fit, else exactly one (of any shape) */
+let run_normal = (l: Nib.Shape.t, r: Nib.Shape.t, n_grout: int): bool =>
+  Nib.Shape.fits(l, r) ? n_grout == 0 : n_grout == 1;
+
+/* a tile's deep staleness depends only on its record, which clean tiles
+   keep across actions: memo by id, validated by === (so id collisions
+   only miss). capped for long sessions */
+let stale_memo: Stdlib.Hashtbl.t(Id.t, (Tile.t, bool)) =
+  Stdlib.Hashtbl.create(4096);
+let stale_memo_cap = 200_000;
+
+/* does any run in this child segment, or below it, break plain normal
+   form? child segments are concave-bounded on both sides */
+let rec stale_in_seg = (seg: t): bool => {
+  let conc = Nib.Shape.concave();
+  let rec go = (bound, n_grout, ps: list(Piece.t)) =>
+    switch (ps) {
+    | [] => !run_normal(bound, conc, n_grout)
+    | [Piece.Secondary(_), ...tl] => go(bound, n_grout, tl)
+    | [Grout(_), ...tl] => go(bound, n_grout + 1, tl)
+    | [Tile(t), ...tl] =>
+      let (l, r) = Tile.shapes(t);
+      !run_normal(bound, l, n_grout) || tile_deep_stale(t) || go(r, 0, tl);
+    | [Projector(pr), ...tl] =>
+      let (l, r) = ProjectorCore.shapes(pr);
+      !run_normal(bound, l, n_grout) || go(r, 0, tl);
+    };
+  go(conc, 0, seg);
+}
+and tile_deep_stale = (t: Tile.t): bool =>
+  switch (Stdlib.Hashtbl.find_opt(stale_memo, t.id)) {
+  | Some((t', v)) when phys_equal(t', t) => v
+  | _ =>
+    let v = List.exists(~f=stale_in_seg, t.children);
+    if (Stdlib.Hashtbl.length(stale_memo) > stale_memo_cap) {
+      Stdlib.Hashtbl.reset(stale_memo);
+    };
+    Stdlib.Hashtbl.replace(stale_memo, t.id, (t, v));
+    v;
+  };
+
+/* ids seeding the sparse-regrout dirty set with junction work the
+   remold diff can't see: runs off plain normal form (where the caret
+   left, or at splice seams) flag their grout, or their flanking solids
+   if grout must be added; deep-stale tiles flag themselves. the
+   caret-side run is skipped (the regrout window covers it) unless
+   ~caret_shape bounds it, as for ancestor-level siblings */
+let stale_affix_ids =
+    (~caret_shape: option(Nib.Shape.t)=?, d: Direction.t, affix: t): Id.Set.t => {
+  let conc = Nib.Shape.concave();
+  let flag = (acc, ~gs, ~prev, ~next) =>
+    switch (gs) {
+    | [_, ..._] =>
+      List.fold_left(~f=(acc, id) => Id.Set.add(acc, id), ~init=acc, gs)
+    | [] =>
+      let add = (o, acc) =>
+        switch (o) {
+        | Some(id) => Id.Set.add(acc, id)
+        | None => acc
+        };
+      acc |> add(prev) |> add(next);
+    };
+  let close = (acc, bound, checking, gs, prev, ~l, ~next) =>
+    checking && !run_normal(bound, l, List.length(gs))
+      ? flag(acc, ~gs, ~prev, ~next) : acc;
+  /* checking: validate the run on close (not suf's caret-side run) */
+  let (checking0, bound0) =
+    switch (d, caret_shape) {
+    | (Direction.Left, _) => (true, conc)
+    | (Right, Some(s)) => (true, s)
+    | (Right, None) => (false, conc)
+    };
+  let rec go = (acc, bound, checking, gs, prev, ps: list(Piece.t)) =>
+    switch (ps) {
+    | [] =>
+      switch (d, caret_shape) {
+      | (Left, None) => acc /* caret-side run: the window handles it */
+      | (Left, Some(s)) =>
+        close(acc, bound, checking, gs, prev, ~l=s, ~next=None)
+      | (Right, _) =>
+        close(acc, bound, checking, gs, prev, ~l=conc, ~next=None)
+      }
+    | [p, ...tl] =>
+      switch (p) {
+      | Piece.Secondary(_) => go(acc, bound, checking, gs, prev, tl)
+      | Grout(g) => go(acc, bound, checking, [g.id, ...gs], prev, tl)
+      | Tile(t) =>
+        let (l, r) = Tile.shapes(t);
+        let acc =
+          close(acc, bound, checking, gs, prev, ~l, ~next=Some(t.id));
+        let acc = tile_deep_stale(t) ? Id.Set.add(acc, t.id) : acc;
+        go(acc, r, true, [], Some(t.id), tl);
+      | Projector(pr) =>
+        let (l, r) = ProjectorCore.shapes(pr);
+        let id = Piece.id(p);
+        let acc = close(acc, bound, checking, gs, prev, ~l, ~next=Some(id));
+        go(acc, r, true, [], Some(id), tl);
+      }
+    };
+  go(Id.Set.empty, bound0, checking0, [], None, affix);
 };
 
 let split_by_matching = (id: Id.t): (t => Aba.t(t, Tile.t)) =>
@@ -1211,7 +1360,9 @@ let presplit_orphans = (seg: t): t =>
          | p => [p],
      );
 
-let rescan = (seg: t): t => {
+/* also reports whether any token became a shard; if none did, callers
+   can skip reassembly/remold/regrout and keep piece identity */
+let rescan_converting = (seg: t): (t, bool) => {
   let has_incomplete =
     List.exists(
       ~f=
@@ -1223,8 +1374,9 @@ let rescan = (seg: t): t => {
       seg,
     );
   if (!has_incomplete) {
-    seg;
+    (seg, false);
   } else {
+    let any_converted = ref(false);
     /* Walk left-to-right with a STACK of expectation frames.
      * Each incomplete tile pushes a new frame with its missing shards.
      * Only the TOP frame is checked for matching.
@@ -1272,6 +1424,11 @@ let rescan = (seg: t): t => {
             switch (List.Assoc.find(entries, tok, ~equal=Poly.equal)) {
             | Some(target_shard) when shard_idx(target_shard) > max_idx =>
               let idx = shard_idx(target_shard);
+              /* a presplit orphan re-matching its own tile's shard is
+                 not a re-association: reassembly merges it straight back */
+              if (!Id.equal(t.id, target_shard.id)) {
+                any_converted := true;
+              };
               let converted = Piece.Tile(target_shard);
               let entries =
                 List.filter(~f=((k, _)) => !String.equal(k, tok), entries);
@@ -1302,9 +1459,12 @@ let rescan = (seg: t): t => {
           };
         }
       };
-    go(seg);
+    let seg = go(seg);
+    (seg, any_converted^);
   };
 };
+
+let rescan = (seg: t): t => fst(rescan_converting(seg));
 
 let trim_f: (list(Base.piece) => list(Base.piece), Direction.t, t) => t =
     (trim_l, d, ps) => {
@@ -1453,20 +1613,61 @@ let ptr_eq = (a: t, b: t): bool => {
   phys_equal(a, b) || go(a, b);
 };
 
+/* the same program, ids included: [ptr_eq] but through the tiles above a
+   caret, which every move re-zips as new objects. Walks only where the
+   two don't share objects */
+let rec same_program = (a: t, b: t): bool =>
+  phys_equal(a, b)
+  || (
+    switch (a, b) {
+    | ([], []) => true
+    | ([x, ...xs], [y, ...ys]) =>
+      same_program_piece(x, y) && same_program(xs, ys)
+    | _ => false
+    }
+  )
+and same_program_piece = (x: Piece.t, y: Piece.t): bool =>
+  phys_equal(x, y)
+  || (
+    switch (x, y) {
+    | (Tile(s), Tile(t)) =>
+      Id.equal(s.id, t.id)
+      && s.form == t.form
+      && s.sort == t.sort
+      && s.shards == t.shards
+      && List.length(s.children) == List.length(t.children)
+      && List.for_all2_exn(~f=same_program, s.children, t.children)
+    | (Grout(g), Grout(h)) => g == h
+    | (Secondary(w), Secondary(v)) => w == v
+    /* conservative: a projector that isn't the same object counts as
+       changed */
+    | (Projector(_), Projector(_)) => false
+    /* different kinds of piece */
+    | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => false
+    }
+  );
+
 /* Apply a segment-level transform top-down, recursing into the tile
-   children of the transformed result */
-let rec map_deep = (f: t => t, seg: t): t =>
-  f(seg)
-  |> List.map(~f=(p: Piece.t) =>
-       switch (p) {
-       | Tile(t) =>
-         Piece.Tile({
-           ...t,
-           children: List.map(~f=map_deep(f), t.children),
-         })
-       | p => p
-       }
-     );
+   children of the transformed result. What [f] leaves alone comes back
+   as the same objects, so identity-keyed caches still hit */
+let rec map_deep = (f: t => t, seg: t): t => {
+  let next = List.map(~f=map_deep_piece(f), f(seg));
+  ptr_eq(seg, next) ? seg : next;
+}
+and map_deep_piece = (f: t => t, p: Piece.t): Piece.t =>
+  switch (p) {
+  | Tile(t) =>
+    let children = List.map(~f=map_deep(f), t.children);
+    List.for_all2_exn(~f=phys_equal, t.children, children)
+      ? p
+      : Piece.Tile({
+          ...t,
+          children,
+        });
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => p
+  };
 
 /* what a positional scan may step over — the choice is load-bearing */
 let skip_space = (p: Piece.t): bool => Piece.is_space(p);
@@ -1602,6 +1803,19 @@ let top_items = (seg: t): list(t) => {
   walk(0, 0, []);
 };
 
+/* [ptr_eq], but a secondary may be a new record equal to the old: the
+   editor rewraps the whitespace an open tile reaches on every key */
+let same_pieces = (a: t, b: t): bool => {
+  let rec go = (xs, ys) =>
+    switch (xs, ys) {
+    | ([], []) => true
+    | ([x, ...xs], [y, ...ys]) =>
+      (phys_equal(x, y) || Piece.is_secondary(x) && x == y) && go(xs, ys)
+    | _ => false
+    };
+  phys_equal(a, b) || go(a, b);
+};
+
 /* restore piece identity after a whole-segment rebuild: a rebuilt piece
    equal to [old]'s same-id piece becomes that old object. remold/regrout
    re-mint every piece, which would make pointer-keyed incremental layers
@@ -1644,6 +1858,13 @@ module SecondaryCollection = {
     l_skel: option(Skel.t),
   };
   type levels = Stdlib.Hashtbl.t(Id.t, level);
+
+  /* a collection: where it records levels, and tiles whose children it
+     leaves out (module bodies parsed per member, collected there) */
+  type ctx = {
+    levels,
+    skip: Id.t => bool,
+  };
 
   let record = (levels: levels, seg: t, arr: array(Piece.t), skel) =>
     switch (seg) {
@@ -1711,8 +1932,7 @@ module SecondaryCollection = {
      This handles segments with embedded Secondary pieces (like projector children)
      where skel() would throw Input_contains_secondary. */
   let rec collect_from_seg_direct =
-          (levels: levels, arr: array(Piece.t), acc: secondary_map)
-          : secondary_map => {
+          (ctx: ctx, arr: array(Piece.t), acc: secondary_map): secondary_map => {
     let acc = ref(acc);
     Array.iteri(
       ~f=
@@ -1727,16 +1947,16 @@ module SecondaryCollection = {
                 List.fold_left(
                   ~f=
                     (acc, child_seg) =>
-                      collect_from_seg(levels, child_seg, acc),
+                      collect_from_seg(ctx, child_seg, acc),
                   ~init=Id.Map.set(acc^, ~key=id, ~data=(before, after)),
-                  children,
+                  ctx.skip(id) ? [] : children,
                 )
             | Piece.Projector({ id, syntax, _ }) =>
               /* Add secondary for projector and recurse into its content */
               let inner_seg = Piece.unparenthesize(syntax);
               acc :=
                 collect_from_seg(
-                  levels,
+                  ctx,
                   inner_seg,
                   Id.Map.set(acc^, ~key=id, ~data=(before, after)),
                 );
@@ -1753,19 +1973,19 @@ module SecondaryCollection = {
   /* Recursively collect secondary from a segment (for compound tile children).
      Falls back to direct collection when the segment contains Secondary pieces. */
   and collect_from_seg =
-      (levels: levels, child_seg: t, acc: secondary_map): secondary_map => {
+      (ctx: ctx, child_seg: t, acc: secondary_map): secondary_map => {
     let arr = Array.of_list(child_seg);
     switch (skel(child_seg)) {
     | sk =>
-      record(levels, child_seg, arr, Some(sk));
-      collect_from_skel(levels, arr, sk, acc);
+      record(ctx.levels, child_seg, arr, Some(sk));
+      collect_from_skel(ctx, arr, sk, acc);
     | exception Skel.Nonconvex_segment =>
-      record(levels, child_seg, arr, None);
+      record(ctx.levels, child_seg, arr, None);
       acc;
     | exception Skel.Input_contains_secondary =>
       /* Segment has embedded Secondary pieces, use direct collection */
-      record(levels, child_seg, arr, None);
-      collect_from_seg_direct(levels, arr, acc);
+      record(ctx.levels, child_seg, arr, None);
+      collect_from_seg_direct(ctx, arr, acc);
     };
   }
   /* Recursively collect secondary for all terms in the skeleton.
@@ -1783,7 +2003,7 @@ module SecondaryCollection = {
 
      This ensures each piece of secondary is collected exactly once. */
   and collect_from_skel =
-      (levels: levels, arr: array(Piece.t), skel: Skel.t, acc: secondary_map)
+      (ctx: ctx, arr: array(Piece.t), skel: Skel.t, acc: secondary_map)
       : secondary_map => {
     let (start_idx, end_idx) = Skel.range(skel);
 
@@ -1824,11 +2044,9 @@ module SecondaryCollection = {
             switch (
               idx < 0 || idx >= Array.length(arr) ? None : Some(arr[idx])
             ) {
-            | Some(Piece.Tile({ children, _ })) =>
+            | Some(Piece.Tile({ id, children, _ })) when !ctx.skip(id) =>
               List.fold_left(
-                ~f=
-                  (acc, child_seg) =>
-                    collect_from_seg(levels, child_seg, acc),
+                ~f=(acc, child_seg) => collect_from_seg(ctx, child_seg, acc),
                 ~init=acc,
                 children,
               )
@@ -1836,7 +2054,9 @@ module SecondaryCollection = {
               /* Projectors wrap their content in parentheses. Extract the inner
                  segment and recursively collect secondary from it. */
               let inner_seg = Piece.unparenthesize(syntax);
-              collect_from_seg(levels, inner_seg, acc);
+              collect_from_seg(ctx, inner_seg, acc);
+            /* a skipped tile's children are left out */
+            | Some(Piece.Tile(_))
             | None
             | Some(Piece.Grout(_) | Piece.Secondary(_)) => acc
             },
@@ -1848,7 +2068,7 @@ module SecondaryCollection = {
     let children = Aba.get_bs(root);
     let acc =
       List.fold_left(
-        ~f=(acc, child) => collect_from_skel(levels, arr, child, acc),
+        ~f=(acc, child) => collect_from_skel(ctx, arr, child, acc),
         ~init=acc,
         children,
       );
@@ -1856,22 +2076,39 @@ module SecondaryCollection = {
     /* Process left/right sub-skeletons for Pre/Post/Bin */
     switch (skel) {
     | Skel.Op(_) => acc
-    | Skel.Pre(_, right) => collect_from_skel(levels, arr, right, acc)
-    | Skel.Post(left, _) => collect_from_skel(levels, arr, left, acc)
+    | Skel.Pre(_, right) => collect_from_skel(ctx, arr, right, acc)
+    | Skel.Post(left, _) => collect_from_skel(ctx, arr, left, acc)
     | Skel.Bin(left, _, right) =>
-      let acc = collect_from_skel(levels, arr, left, acc);
-      collect_from_skel(levels, arr, right, acc);
+      let acc = collect_from_skel(ctx, arr, left, acc);
+      collect_from_skel(ctx, arr, right, acc);
     };
   };
 
   /* Main entry point: collect outer secondary for all terms in segment.
-     [levels] receives every level read on the way */
-  let collect = (~levels: levels, seg: t): secondary_map => {
+     [levels] receives every level read on the way; [skel] is the top
+     level's, if the caller has it; [skip]'s tiles' children are left out */
+  let collect =
+      (
+        ~levels: levels,
+        ~skip: Id.t => bool=_ => false,
+        ~skel as top=?,
+        seg: t,
+      )
+      : secondary_map => {
+    let ctx = {
+      levels,
+      skip,
+    };
     let arr = Array.of_list(seg);
-    switch (skel(seg)) {
+    switch (
+      switch (top) {
+      | Some(sk) => sk
+      | None => skel(seg)
+      }
+    ) {
     | sk =>
       record(levels, seg, arr, Some(sk));
-      collect_from_skel(levels, arr, sk, Id.Map.empty);
+      collect_from_skel(ctx, arr, sk, Id.Map.empty);
     | exception Skel.Nonconvex_segment
     | exception Skel.Input_contains_secondary =>
       record(levels, seg, arr, None);

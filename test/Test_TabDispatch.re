@@ -43,7 +43,7 @@ let go = (z: Zipper.t, a: Action.t): Action.Result.t(Zipper.t) =>
   Perform.go(
     ~settings,
     ~statics=Lazy.force(Test_Editing.derive(~settings, z).statics),
-    ~syntax=CachedSyntax.init(z),
+    ~syntax=CachedSyntax.init(~root=Exp, z),
     a,
     {
       zipper: z,
@@ -192,7 +192,7 @@ let unfaithful = (~strict=false, z: Zipper.t): option(string) =>
 
 /* DISPLAY PLUMBING: the quiver draws the owned list at the caret */
 let display_broken = (z: Zipper.t): option(string) => {
-  let syntax = CachedSyntax.init(z);
+  let syntax = CachedSyntax.init(~root=Exp, z);
   let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
   let caret = Zipper.Caret.point(syntax.measured, z);
   let caret_pos = Some((caret.row, caret.col));
@@ -414,7 +414,7 @@ let curated = [
       true,
       type_string(Zipper.init(), "?) x\na) ?")
       |> positions
-      |> List.exists(~f=z => unfaithful(~strict=true, z) != None),
+      |> List.exists(~f=z => Option.is_some(unfaithful(~strict=true, z))),
     )
   ),
   test_case(
@@ -427,7 +427,7 @@ let curated = [
       true,
       type_string(dedent(type_string(Zipper.init(), " [ (\n")), "+ 1")
       |> positions
-      |> List.exists(~f=z => unfaithful(~strict=true, z) != None),
+      |> List.exists(~f=z => Option.is_some(unfaithful(~strict=true, z))),
     )
   ),
   /* a keyword's prefix starting the line starts something new, so the

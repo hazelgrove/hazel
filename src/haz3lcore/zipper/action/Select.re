@@ -554,6 +554,18 @@ let current_term =
   | Tile({ form: Form.Compound(Let | TypeAlias | ModuleExp), _ })
       when defs_exclude_bodies =>
     current_tile(z)
+  /* Mod/Sig analog: a member `;`'s term is the whole module or signature
+     body (a whole-program shard walk); `in`-less defs are item-local, so
+     need no guard */
+  | Tile(t)
+      when
+        defs_exclude_bodies
+        && Tile.label(t) == [";"]
+        && (
+          Sort.equal(Tile.mold(t).out, Sort.Mod)
+          || Sort.equal(Tile.mold(t).out, Sort.Sig)
+        ) =>
+    current_tile(z)
   | Tile({ form: Form.Compound(Rule), _ }) when case_rules =>
     containing_rule(z)
   | _ =>
@@ -656,7 +668,7 @@ let def_body_indicated =
   switch (ci_parent) {
   | { user_term: { term: Let(_, _, body) | TyAlias(_, _, body), _ }, _ } =>
     let body_id = Language.IdTagged.rep_id(body);
-    id == body_id ? Some(body_id) : None;
+    Id.equal(id, body_id) ? Some(body_id) : None;
   | _ => None
   };
 };
@@ -719,7 +731,7 @@ let is_def_body = (from_id, parent_id, info_map) =>
         _,
       }),
     ) =>
-    Language.IdTagged.rep_id(body) == from_id
+    Id.equal(Language.IdTagged.rep_id(body), from_id)
   | _ => false
   };
 
