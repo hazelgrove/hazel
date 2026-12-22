@@ -711,75 +711,80 @@ and Typ: {
     x |> f_typ(rec_call);
   };
 
-  /* [subst(v, x, t)] replaces the free occurrences of [x] in [t] with [v]. It
-     stops at a [rec] that rebinds [x], but it does not rename binders to avoid
-     capturing [v]'s free variables, so it is only correct when no binder in
-     [t] captures them: when [v] is closed (unrolling a closed [rec] type), or
-     when [v]'s variables occur nowhere in [t] (see [align_rec_binders]). */
-  let rec subst = (v: t, x: string, e: t) => {
+  let bound_var = (tp: tpat_t): option(string) =>
+    switch (IdTagged.term_of(tp)) {
+    | Var(x) => Some(x)
+    | Hole(_)
+    | Quote(_) => None
+    };
+
+  /* Holes are skipped, as [subst] does not look inside them either. */
+  let rec free_vars = (t: t): String.Set.t =>
+    switch (IdTagged.term_of(t)) {
+    | Var(x) => String.Set.singleton(x)
+    | Rec(tp, body) =>
+      Option.fold(bound_var(tp), ~init=free_vars(body), ~f=Set.remove)
+    | Parens(t) => free_vars(t)
+    | Arrow(t1, t2)
+    | Prod(t1, t2)
+    | Sum(t1, t2) => Set.union(free_vars(t1), free_vars(t2))
+    | Hole(_)
+    | Quote(_)
+    | Num
+    | Bool
+    | Unit
+    | TypHole => String.Set.empty
+    };
+
+  /* [subst(v, x, t)] replaces the free occurrences of [x] in [t] with [v].
+     It renames a [rec] binder that would capture a free variable of [v];
+     types are compared up to such renaming (see [eq]). */
+  let rec subst = (v: t, x: string, e: t): t => {
     let (term, rewrap: term => t) = IdTagged.unwrap(e);
-    let subst = subst(v, x);
-    let is_shadow = (p: tpat_t) =>
-      switch (IdTagged.term_of(p)) {
-      | Var(x') => String.equal(x', x)
-      | Hole(_)
-      | Quote(_) => false
-      };
-    let subst' = p => is_shadow(p) ? Fn.id : subst;
+    let go = subst(v, x);
     switch (term) {
     | Hole(_) => e
     | Quote(_) => e
     | Var(x') => String.equal(x', x) ? v : e
     | Num => e
     | Bool => e
-    | Arrow(t1, t2) => Arrow(subst(t1), subst(t2)) |> rewrap
-    | Prod(t1, t2) => Prod(subst(t1), subst(t2)) |> rewrap
+    | Arrow(t1, t2) => Arrow(go(t1), go(t2)) |> rewrap
+    | Prod(t1, t2) => Prod(go(t1), go(t2)) |> rewrap
     | Unit => e
-    | Sum(t1, t2) => Sum(subst(t1), subst(t2)) |> rewrap
-    | Rec(tp, t) => Rec(tp, subst'(tp, t)) |> rewrap
-    | Parens(t) => Parens(subst(t)) |> rewrap
+    | Sum(t1, t2) => Sum(go(t1), go(t2)) |> rewrap
+    | Rec(tp, body) =>
+      switch (bound_var(tp)) {
+      | Some(y) when String.equal(x, y) => e
+      | Some(y)
+          when Set.mem(free_vars(v), y) && Set.mem(free_vars(body), x) =>
+        let taken = Set.union(free_vars(v), free_vars(body));
+        let name = Var.free_name(y, Set.to_list(taken));
+        let body = subst(IdTagged.fresh(Var(name): term), y, body);
+        let tp: tpat_t = {
+          ...tp,
+          term: Var(name),
+        };
+        Rec(tp, go(body)) |> rewrap;
+      | Some(_)
+      | None => Rec(tp, go(body)) |> rewrap
+      }
+    | Parens(t) => Parens(go(t)) |> rewrap
     | TypHole => e
     };
   };
 
   let fresh: term => t = IdTagged.fresh;
 
-  /* Whether [x] appears anywhere in [t], free or as a [rec] binder. Holes are
-     skipped, as [subst] does not look inside them either. */
-  let rec occurs = (x: string, t: t): bool =>
-    switch (IdTagged.term_of(t)) {
-    | Var(y) => String.equal(x, y)
-    | Rec(tp, body) =>
-      (
-        switch (IdTagged.term_of(tp)) {
-        | Var(y) => String.equal(x, y)
-        | Hole(_)
-        | Quote(_) => false
-        }
-      )
-      || occurs(x, body)
-    | Parens(t) => occurs(x, t)
-    | Arrow(t1, t2)
-    | Prod(t1, t2)
-    | Sum(t1, t2) => occurs(x, t1) || occurs(x, t2)
-    | Hole(_)
-    | Quote(_)
-    | Num
-    | Bool
-    | Unit
-    | TypHole => false
-    };
-
   /* Put the bodies of [rec a1. a2] and [rec b1. b2] under one binder name, so
      [eq] and [glb] can compare or combine them. Returns the name and the two
-     renamed bodies. Keeps [a1] when that cannot capture anything ([a1] does
-     not occur in [b2]), so the result stays readable; otherwise renames both
+     renamed bodies. Keeps [a1] when that cannot capture anything ([a1] is not
+     free in [b2]), so the result stays readable; otherwise renames both
      bodies to a fresh name. */
   let align_rec_binders =
       (a1: string, a2: t, b1: string, b2: t): (string, t, t) =>
     if (String.equal(a1, b1)) {
       (a1, a2, b2);
-    } else if (!occurs(a1, b2)) {
+    } else if (!Set.mem(free_vars(b2), a1)) {
       (a1, a2, subst(fresh(Var(a1)), b1, b2));
     } else {
       let rep = Id.mk() |> Id.show;

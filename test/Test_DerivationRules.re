@@ -174,6 +174,15 @@ let test_e_let_pair = () => {
   );
 };
 
+let test_roll_open_type = () => {
+  let t = "(rec a -> (c + rec c -> a))";
+  let unrolled = binder => "(c + rec " ++ binder ++ " -> " ++ t ++ ")";
+  correct(T_Roll, "|- roll(z) : " ++ t, ["|- z : " ++ unrolled("d")]);
+  wrong(T_Roll, "|- roll(z) : " ++ t, ["|- z : " ++ unrolled("c")]);
+  correct(T_Unroll, "|- unroll(z) : " ++ unrolled("d"), ["|- z : " ++ t]);
+  wrong(T_Unroll, "|- unroll(z) : " ++ unrolled("c"), ["|- z : " ++ t]);
+};
+
 let tests = (
   "DerivationRules",
   [
@@ -188,5 +197,6 @@ let tests = (
     test_case("A_Case_GT checks the branches", `Quick, test_a_case_gt),
     test_case("S_If_GT synthesizes the branches", `Quick, test_s_if_gt),
     test_case("E_LetPair substitutes at once", `Quick, test_e_let_pair),
+    test_case("unrolling an open type", `Quick, test_roll_open_type),
   ],
 );
