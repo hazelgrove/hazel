@@ -578,18 +578,21 @@ type T = Int in 1 => TyAliasExp colorings=[Int,T]|},
    guards the docs it visits, so the reached set is asserted exactly: losing
    coverage fails rather than going quiet, and "not covered" stays
    distinguishable from "not reachable at all". */
-/* Folds `f` over every doc decision the corpus produces, with every form of
+/* Folds `f` over every doc decision `programs` produce, with every form of
    every reached group selected in turn. */
-let over_corpus_docs =
-    (f: (Id.Map.t(Info.t), ET.doc) => list('a)): list('a) =>
-  corpus
-  |> List.concat_map(~f=((_name, src)) => {
+let over_docs =
+    (programs: list(string), f: (Id.Map.t(Info.t), ET.doc) => list('a))
+    : list('a) =>
+  programs
+  |> List.concat_map(~f=src => {
        let info_map = info_map_of(src);
        Id.Map.fold(
          info_map, ~init=[], ~f=(~key as _id, ~data as info: Info.t, acc) =>
          List.concat_map(~f=f(info_map), swept_docs(info)) @ acc
        );
      });
+
+let over_corpus_docs = f => over_docs(List.map(~f=snd, corpus), f);
 
 let reached_groups = () =>
   over_corpus_docs((_info_map, d: ET.doc) =>
@@ -753,8 +756,8 @@ let golden_case = ((name, src)) =>
 
 /* Example messages are markdown, like explanations (issue #2302): a code span
    renders as code rather than showing its backticks, and a message is one
-   paragraph, so indentation in a multi-line literal cannot turn it into a
-   code block. Checked over every example of every form the corpus reaches. */
+   unbroken paragraph, so a multi-line literal cannot turn into a code block or
+   gain line breaks mid-sentence. */
 module H = Virtual_dom_test_helpers.Node_helpers;
 
 let rendered_message = (message: string) =>
@@ -773,14 +776,16 @@ let malformed_in_group = (group: Web.ExplainThisForm.group): list(string) =>
       ~f=(ex: Web.ExplainThisForm.example) => {
         let contents = rendered_message(ex.message);
         let paragraphs = List.length(H.select(contents, ~selector="p"));
+        let breaks = List.length(H.select(contents, ~selector="br"));
         let raw_code = String.mem(H.inner_text(contents), '`');
-        paragraphs == 1 && !raw_code
+        paragraphs == 1 && breaks == 0 && !raw_code
           ? None
           : Some(
               Web.ExplainThisForm.show_example_id(ex.sub_id)
               ++ sprintf(
-                   ": %d paragraphs, raw backticks %b",
+                   ": %d paragraphs, %d line breaks, raw backticks %b",
                    paragraphs,
+                   breaks,
                    raw_code,
                  ),
             );
@@ -788,26 +793,25 @@ let malformed_in_group = (group: Web.ExplainThisForm.group): list(string) =>
     )
   );
 
-/* A float literal ends in a point, so a float operator's caption can open with
-   "1. ", which markdown reads as a list marker. The corpus reaches none of
-   these docs, so they are listed here. */
-let float_operator_groups = () =>
-  List.map(
-    ~f=group => group(~left_id=Id.mk(), ~right_id=Id.mk()),
-    Web.OpExp.[
-      float_plus,
-      float_minus,
-      float_times,
-      float_power,
-      float_divide,
-      float_less_than,
-      float_less_than_equal,
-      float_greater_than,
-      float_greater_than_equal,
-      float_equal,
-      float_not_equal,
-    ],
-  );
+/* Programs for docs the corpus does not reach whose messages markdown has
+   misread: multi-line literals, and float operators, whose messages can open
+   with "1. " (a list marker) because a float literal ends in a point. */
+let message_programs = [
+  "(x=1) ... (y=2)",
+  "use SInt in 1 + 2",
+  "fix f -> f",
+  "1. +. 2.",
+  "1. -. 2.",
+  "1. *. 2.",
+  "1. **. 2.",
+  "1. /. 2.",
+  "1. <. 2.",
+  "1. <=. 2.",
+  "1. >. 2.",
+  "1. >=. 2.",
+  "1. ==. 2.",
+  "1. !=. 2.",
+];
 
 /* `example_explanation_view` (the part of `example_view` beside the example
    editor, which needs a DOM) puts the feedback widget after the markdown
@@ -870,17 +874,11 @@ let example_markdown_cases = [
       Alcotest.list(Alcotest.string),
       "example messages not rendered as a single markdown paragraph",
       [],
-      over_corpus_docs((_info_map, d: ET.doc) => malformed_in_group(d.group))
+      over_docs(
+        List.map(~f=snd, corpus) @ message_programs, (_info_map, d: ET.doc) =>
+        malformed_in_group(d.group)
+      )
       |> List.dedup_and_sort(~compare=Poly.compare),
-    )
-  ),
-  Alcotest.test_case(
-    "float operator example messages render as markdown", `Quick, () =>
-    Alcotest.check(
-      Alcotest.list(Alcotest.string),
-      "example messages not rendered as a single markdown paragraph",
-      [],
-      List.concat_map(float_operator_groups(), ~f=malformed_in_group),
     )
   ),
   Alcotest.test_case(
