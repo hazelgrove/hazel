@@ -282,6 +282,7 @@ let invalid_input_tests = (
             | Some({term: TyAlias(_, {term: Sum(ts), _}, _), _})
                 when has_variant_a(ts) =>
               ()
+            /* any other term, whatever its form, fails the test */
             | Some(e) => Alcotest.fail("A isn't a variant: " ++ Exp.show(e))
             | None => Alcotest.fail("didn't parse: " ++ text)
             };
@@ -467,6 +468,7 @@ let invalid_input_tests = (
                       switch (e.term) {
                       | BinOp(Int(Minus), {term: Asc(_), _}, _) =>
                         found := true
+                      /* only that one form is looked for */
                       | _ => ()
                       };
                       continue(e);
@@ -493,6 +495,7 @@ let invalid_input_tests = (
         let items = (text: string): list(Mod.term) =>
           switch (Option.value_exn(Typed.read(text)).term) {
           | Module(items) => List.map(items, ~f=(item: Mod.t) => item.term)
+          /* only a module literal has items; the checks below fail on [] */
           | _ => []
           };
         let typed = "{ let x = 9 : w SInt }";
@@ -502,6 +505,7 @@ let invalid_input_tests = (
           true,
           switch (items(typed)) {
           | [ModLet(_), ModExp({term: MultiHole([Typ(_)]), _})] => true
+          /* the check is for exactly these items */
           | _ => false
           },
         );
@@ -513,6 +517,7 @@ let invalid_input_tests = (
           true,
           switch (items(printed)) {
           | [ModLet(_), ModExp({term: Constructor("SInt", _), _})] => true
+          /* the check is for exactly these items */
           | _ => false
           },
         );
@@ -731,6 +736,8 @@ let invalid_input_tests = (
       "An unknown operator's operands",
       `Quick,
       () => {
+        /* Only Parens is dropped: every other form, in each sort, keeps its
+           constructor, so the wildcards hold for any form added later. */
         let unparenthesized = (e: Exp.t): Exp.t =>
           Exp.map_term(
             ~f_exp=
