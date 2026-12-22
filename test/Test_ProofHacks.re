@@ -10,9 +10,64 @@ let parse_exp = (s: string) => {
   };
 };
 
+/* Every subterm `t` of `exp` is found again from the index `exp_idx` gives
+   it: nth_exp(t, exp_idx(t, exp), exp) is the subterm with t's id. */
+let every_subterm_is_found_again = (exp: Language.Exp.t): bool => {
+  open Language;
+  let subterms = ref([]);
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_exp=
+        (cont, e) => {
+          subterms := [e, ...subterms^];
+          cont(e);
+        },
+      exp,
+    );
+  List.for_all(
+    ~f=
+      e =>
+        switch (ProofHacks.nth_exp(e, ProofHacks.exp_idx(e, exp), exp)) {
+        | Some(found) => Id.equal(Exp.rep_id(found), Exp.rep_id(e))
+        | None => false
+        },
+    subterms^,
+  );
+};
+
+let qcheck_nth_exp_inverts_exp_idx =
+  QCheck.Test.make(
+    ~name="nth_exp finds the term exp_idx counted to",
+    ~count=1000,
+    QCheck_Util.arb_exp(~minimal_idents=true, 30),
+    every_subterm_is_found_again,
+  );
+
 let tests = (
   "ProofHacks",
   [
+    test_case("A saved index leads back to its own term", `Quick, () =>
+      List.iter(
+        ~f=
+          src =>
+            check(
+              Alcotest.bool,
+              src,
+              true,
+              every_subterm_is_found_again(parse_exp(src)),
+            ),
+        [
+          "x + x + x",
+          "(x : Int) + x",
+          "((x : Int) : ?) + (x : Int)",
+          "(x) + ((x))",
+          "^^fold(x) + x",
+          "f(x : Int)(x)",
+          "fun x -> (fun x -> x)(x)",
+        ],
+      )
+    ),
+    QCheck_alcotest.to_alcotest(qcheck_nth_exp_inverts_exp_idx),
     test_case("Parenthesized forall body is an equality rule", `Quick, () =>
       List.iter(
         ~f=
