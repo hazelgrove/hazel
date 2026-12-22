@@ -1002,6 +1002,14 @@ let nested_paren_break_tests = [
    non-binding positions too (e.g., `fun x -> ?`). */
 
 let trailing_hole_tests = [
+  /* Derivation forms have no layout of their own: the generic one keeps
+     the header together, though the hole after it takes its own line */
+  test_format_seg(
+    ~name="Derivation form header before a hole",
+    ~input="of_jdmt consistent Int ~ ? end",
+    ~expected="of_jdmt consistent Int ~\n  ?\nend",
+    (),
+  ),
   /* Exact example from the user request */
   test_format(
     ~name="Let chain with arithmetic body",
