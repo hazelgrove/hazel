@@ -410,24 +410,11 @@ let get_step_kind = (step: step): step_kind => step.knd;
 
 let take_step = (step: EvalObj.t) => {
   let+ next_expr = take_step(step.env, step.d_loc);
-  /* The result takes the redex's place: its ids, with no layout. It keeps
-     its own lexeme, which belongs to its term (a hole stepped as a whole
-     keeps its unknown operator). */
-  let next_expr = {
-    ...next_expr,
-    annotation:
-      IdTagged.IdTag.{
-        ids: step.d_loc |> IdTagged.ids,
-        secondary: empty_secondary,
-        incomplete: [],
-        lexeme: next_expr.annotation.lexeme,
-      },
-  };
-  let next_expr =
-    EvalCtx.compose(step.ctx, next_expr)
-    |> Substitution.in_exp(Environment.empty)
-    |> Exp.replace_all_ids;
-  next_expr;
+  /* Every term gets fresh ids and no layout, and keeps its lexeme (a hole
+     stepped as a whole keeps its unknown operator). */
+  EvalCtx.compose(step.ctx, next_expr)
+  |> Substitution.in_exp(Environment.empty)
+  |> Exp.replace_all_ids;
 };
 
 let refresh_step =
