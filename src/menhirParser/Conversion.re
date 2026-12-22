@@ -287,6 +287,7 @@ module rec Exp: {
         switch (e) {
         | TupleExp([inner])
         | IndicationExp(inner) => peel_dot_rhs(inner)
+        /* Only those two wrap a field name; any other form is the tip. */
         | _ => e
         };
       switch (peel_dot_rhs(e2)) {
@@ -330,6 +331,7 @@ module rec Exp: {
       let of_ap_arg = (a: AST.exp): IndicatedG.exp =>
         switch (a) {
         | Deferral => deferral(InAp)
+        /* An argument that is no `_` converts as it does anywhere else. */
         | _ => of_menhir_ast(a)
         };
       switch (args) {
@@ -588,6 +590,7 @@ and Typ: {
         | LabelType(name) => Some(name)
         | TupleType([inner])
         | IndicationTyp(inner) => proj_field(inner)
+        /* No other type names a field; it converts as a type. */
         | _ => None
         };
       switch (proj_field(t2)) {

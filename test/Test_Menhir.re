@@ -873,6 +873,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
           "fun parameter applied to a labeled argument",
           "fun f(y=z) -> z",
         ),
+        menhir_maketerm_equivalent_test("projection from `_`", "_.a"),
         menhir_maketerm_equivalent_test(
           "a labeled bare tuple at a let",
           "let a, b = x=1, 2 in a",
