@@ -304,6 +304,13 @@ let tests = (
           "1",
           json(call(labeled, [as_js("{\"y\":3,\"x\":2}")])),
         );
+        let each = value("fun (a : Float, b) -> a /. 2.");
+        check(
+          string,
+          "a type on one component of the parameter",
+          "1",
+          json(call(each, [num(2.), num(3.)])),
+        );
         let small = value("fun x : SInt -> x");
         check(string, "an SInt", "-7", json(call(small, [num(-7.)])));
         check(

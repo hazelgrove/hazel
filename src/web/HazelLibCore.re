@@ -112,7 +112,8 @@ let js_kind = (j: Js.Unsafe.any): string =>
 
 /* (^ticket(736)) The type a function declares for its parameter, as its
    value has it after elaboration (a type's name already its definition):
-   fun s : S -> ..., fun (m, t) : (Int, Bool) -> ..., or none. The `_`s of
+   fun s : S -> ..., fun (m, t) : (Int, Bool) -> ..., or component by
+   component, fun (m : Int, t : Bool) -> ..., or none. The `_`s of
    the three functions here are the forms that declare no type: missing one
    that does only means that its argument is read with no type to go by
    (of_js), which is always allowed. */
@@ -120,6 +121,21 @@ let rec pat_type = (p: Pat.t): option(Typ.t) =>
   switch (p.term) {
   | Asc(_, t) => Some(t)
   | Parens(p) => pat_type(p)
+  | Tuple(ps) =>
+    /* (m : Int, t): a component with no type of its own gets ? */
+    let ts = List.map(pat_type, ps);
+    List.exists(Option.is_some, ts)
+      ? Some(
+          Typ.temp(
+            Prod(
+              List.map(
+                Option.value(~default=Typ.temp(Unknown(Internal))),
+                ts,
+              ),
+            ),
+          ),
+        )
+      : None;
   | _ => None
   };
 
