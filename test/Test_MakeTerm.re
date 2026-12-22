@@ -80,6 +80,8 @@ let tests =
             ("a : ", false),
             ("a : (T) ", false),
             ("a : (T) ... ", false),
+            ("a + ^^fold(b) ", false),
+            ("^^fold(a) + ", true),
           ],
         )
       ),
