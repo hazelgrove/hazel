@@ -1041,20 +1041,9 @@ let insertion_tests = [
             )
           |> perform(Zipper.init());
         Zipper.zip(z)
-        |> List.find_map(~f=(p: Piece.t) =>
-             switch (p) {
-             | Tile(t)
-                 when
-                   Option.equal(
-                     String.equal,
-                     List.hd(Tile.label(t)),
-                     Some("|"),
-                   ) =>
-               Some(t.shards)
-             | _ => None
-             }
-           )
-        |> Option.value(~default=[]);
+        |> List.filter_map(~f=Piece.is_tile)
+        |> List.find(~f=Tile.is_case_rule)
+        |> Option.value_map(~default=[], ~f=(t: Tile.t) => t.shards);
       };
       check(
         list(int),
