@@ -1166,7 +1166,7 @@ and uexp_to_info_map =
                   go(~ana=val_mode, value, m);
                 /* An unexpected label is marked on its entry, not on the
                    label as well. */
-                let (lab_name, label_invalid, entry_marks, m) =
+                let (lab_name, label_elab, label_invalid, entry_marks, m) =
                   switch (label.term) {
                   | Label(name) =>
                     let (label_syn, label_marks, label_invalid) =
@@ -1194,6 +1194,7 @@ and uexp_to_info_map =
                       );
                     (
                       Some(name),
+                      label,
                       label_invalid,
                       label_invalid ? label_marks : [],
                       m,
@@ -1216,11 +1217,12 @@ and uexp_to_info_map =
                         ~warnings=[],
                         m,
                       );
-                    (None, false, [], m);
+                    (None, label, false, [], m);
                   | _ =>
-                    let (_, _, m) = go(~ana=labmode, label, m);
+                    let (_, label_elab, m) = go(~ana=labmode, label, m);
                     (
                       None,
+                      label_elab,
                       false,
                       [],
                       m
@@ -1249,7 +1251,7 @@ and uexp_to_info_map =
                 let (e_info, elab, m) =
                   add(
                     ~user_term=e,
-                    ~elab_term=TupLabel(label, value_elab) |> e_rewrap,
+                    ~elab_term=TupLabel(label_elab, value_elab) |> e_rewrap,
                     ~ctx,
                     ~ana,
                     ~ancestors=ancestors_inclusive,
@@ -1384,7 +1386,7 @@ and uexp_to_info_map =
       let (labmode, val_mode) =
         LabeledTupleStaticsHelpers.decompose_label_mode(ctx, ana);
       let (e, elab_child, m) = go(~ana=val_mode, e, m);
-      let (lab_name, m) =
+      let (lab_name, label_elab, m) =
         switch (label.term) {
         | Label(name) =>
           let (_, _, m) =
@@ -1404,7 +1406,7 @@ and uexp_to_info_map =
               ~warnings=[],
               m,
             );
-          (Some(name), m);
+          (Some(name), label, m);
         | EmptyHole =>
           let (_, _, m) =
             add(
@@ -1423,11 +1425,12 @@ and uexp_to_info_map =
               ~warnings=[],
               m,
             );
-          (None, m);
+          (None, label, m);
         | _ =>
-          let (_, _, m) = go(~ana=labmode, label, m);
+          let (_, label_elab, m) = go(~ana=labmode, label, m);
           (
             None,
+            label_elab,
             m
             |> set_label_sort_exp(_, label, true)
             |> append_mark_exp(_, label, [BadLabel(Exp(label))]),
@@ -1442,7 +1445,7 @@ and uexp_to_info_map =
           ~malformed_source=Exp(label),
         );
       add(
-        ~elab_term=TupLabel(label, elab_child) |> rewrap,
+        ~elab_term=TupLabel(label_elab, elab_child) |> rewrap,
         ~elab_syn_ty=
           LabeledTupleStaticsHelpers.tup_label_type(
             ~lab_name,

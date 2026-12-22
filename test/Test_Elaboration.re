@@ -1468,6 +1468,41 @@ module RuntimeSafeElaboration = {
       },
     );
 
+  /* An expression where a label should be is an error, but it elaborates like
+     any other. Counted, since dhexp_typ takes all holes to be equal, and such
+     a label parses to a MultiHole. */
+  let stray_deferral_in_label =
+    test_case(
+      "A stray deferral in a label elaborates to a hole",
+      `Quick,
+      () => {
+        module E = IdTagged.FreshGrammar.Exp;
+        let deferrals = (e: Exp.t): int => {
+          let count = ref(0);
+          let _ =
+            Exp.map_term(
+              ~f_exp=
+                (continue, e) => {
+                  if (Exp.is_deferral(e)) {
+                    count := count^ + 1;
+                  };
+                  continue(e);
+                },
+              e,
+            );
+          count^;
+        };
+        let entry = E.(tup_label(deferral(OutsideAp), int(1)));
+        check(int, "alone", 0, deferrals(elaborate(entry)));
+        check(
+          int,
+          "in a tuple",
+          0,
+          deferrals(elaborate(E.(tuple([entry, int(2)])))),
+        );
+      },
+    );
+
   /* The builtins that take labels have their own statics, for a partial
      application too; its arguments elaborate as they do anywhere else. */
   let partial_label_builtin =
@@ -1535,6 +1570,7 @@ module RuntimeSafeElaboration = {
 
   let tests = [
     stray_deferral,
+    stray_deferral_in_label,
     partial_label_builtin,
     implemented_builtin,
     unimplemented_builtin(~kind="an unknown name", "x"),
