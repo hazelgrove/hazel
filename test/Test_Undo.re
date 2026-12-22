@@ -662,7 +662,9 @@ let tests = (
         let m0 = with_probe();
         let steps = (m: History.Model.t) => List.length(m.undo_stack);
         let drag = (m, sizes: list(Haz3lcore.ProbeProj.action)) =>
-          List.fold(sizes, ~init=m, ~f=(m, a) => apply(m, probe_local(m, a)));
+          List.fold(sizes, ~init=m, ~f=(m, a) =>
+            apply(m, probe_local(m, a))
+          );
         let model = (m: History.Model.t) => {
           let z = Page.Update.get_editor(m.current).editor.state.zipper;
           let (_, entry: Haz3lcore.Refractors.entry) =
@@ -683,8 +685,7 @@ let tests = (
             ],
           );
         check(int, "one step for the edge drag", steps(m0) + 1, steps(m1));
-        let m2 =
-          drag(m1, [SetDrawerWidth(60, b), SetDrawerWidth(50, b)]);
+        let m2 = drag(m1, [SetDrawerWidth(60, b), SetDrawerWidth(50, b)]);
         check(int, "another for the next drag", steps(m1) + 1, steps(m2));
         check(
           pair(option(int), option(int)),

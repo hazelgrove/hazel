@@ -614,12 +614,12 @@ let test_code_leaf_summaries = () => {
 /* A labeled field cut to a few columns shows a plain … */
 let test_labeled_scraps = () => {
   let record = value({|^^probe((tags = ["vine", "summer", "red"], n = 1))|});
-  let at = b => summary(u, tree(record), b);
+  let at = b => summary(u, ValueOutline.tree(record), b);
   List.iter(
     [
       (18, {|(tags = …, …+1)|}),
       (23, {|(tags = …, …+1)|}),
-      (26, {|(tags = ["vine", …+2], …+1)|}),
+      (28, {|(tags = ["vine", …+2], …+1)|}),
     ],
     ~f=((b, expected)) =>
     check(string, Printf.sprintf("at %d columns", b), expected, at(b))
@@ -629,13 +629,13 @@ let test_labeled_scraps = () => {
     string,
     "a string",
     {|(name = …, …+1)|},
-    summary(u, tree(name), 19),
+    summary(u, ValueOutline.tree(name), 19),
   );
   check(
     string,
     "a string with enough to read",
     {|(name = "toma…", …+1)|},
-    summary(u, tree(name), 21),
+    summary(u, ValueOutline.tree(name), 21),
   );
 };
 
@@ -656,8 +656,7 @@ let test_memo = () => {
     false,
     same_layout(v1, value(squares(3))),
   );
-  let many =
-    List.init(90, ~f=i => Language.IdTagged.FreshGrammar.Exp.int(i));
+  let many = List.init(90, ~f=i => Language.IdTagged.FreshGrammar.Exp.int(i));
   let render = () =>
     List.map(many, ~f=v =>
       layout(u, v, ~width=80, ~rows=15, ~folds=no_folds)

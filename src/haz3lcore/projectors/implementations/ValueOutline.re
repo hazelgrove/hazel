@@ -363,7 +363,7 @@ and prefix_body = (u, items: array(item), b: int): string => {
         | Some(s) when s != "" && (Option.is_some(it.label) || cols(s) >= 4) =>
           let s =
             Option.is_some(it.label) && is_scrap(it.node, s) ? ellipsis : s;
-          String.concat(~sep=", ", shown @ [pre ++ s] @ tail)
+          String.concat(~sep=", ", shown @ [pre ++ s] @ tail);
         | _ =>
           let rec trim = (shown: list(string)) =>
             switch (shown) {
@@ -802,8 +802,7 @@ let seen = (exp: Exp.t): seen =>
       ) {
       | Some((_, s)) => s
       | None => {
-          root:
-            build(exp |> DHExp.strip_ascriptions |> Exp.strip_projectors),
+          root: build(exp |> DHExp.strip_ascriptions |> Exp.strip_projectors),
           fits: [],
           layouts: [],
         }

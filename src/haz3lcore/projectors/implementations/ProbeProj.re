@@ -118,8 +118,7 @@ let same_for_history = (a: string, b: string): bool => {
     switch (read(a), read(b)) {
     | (Some(ma), Some(mb)) =>
       let same_drag =
-        Option.is_some(ma.drag)
-        && Option.equal(Id.equal, ma.drag, mb.drag);
+        Option.is_some(ma.drag) && Option.equal(Id.equal, ma.drag, mb.drag);
       String.equal(key(~same_drag, ma), key(~same_drag, mb));
     | (Some(_), None)
     | (None, Some(_))
@@ -475,8 +474,9 @@ module DrawerHeight = {
       : action =>
     switch (indicated) {
     | Some(s)
-        when !Option.equal(Int.equal, first, Some(s.id))
-             && SampleLength.is_explicit(s) =>
+        when
+          !Option.equal(Int.equal, first, Some(s.id))
+          && SampleLength.is_explicit(s) =>
       ChangeLength(
         s.id,
         max(ValueOutline.min_width, sample_width(model, ~first, s) + step),
