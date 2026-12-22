@@ -635,30 +635,32 @@ let tests = (
       },
     ),
     test_case(
-      "Float negation produces 0.0 -. e",
+      "Float literal negation preserves signed zero",
       `Quick,
       () => {
-        /* UnOp(Float(Minus), e) should be rewritten to 0.0 -. e
-           so it round-trips through MakeTerm correctly (MakeTerm
-           parses unary - as Int(Minus), breaking float evaluation) */
-        let seg =
-          exp_to_segment(
-            IdTagged.FreshGrammar.Exp.(un_op(Float(Minus), float(3.14))),
-          );
-        let serialized = print_seg(seg);
+        open Test_Evaluator_Prelude;
+        let printed =
+          parse_exp("-0.0") |> elaborate |> exp_to_segment |> print_seg;
+        check(string, "unary minus", "-0.0", printed);
         check(
-          string,
-          "Float negation text",
-          "0.000000 -. 3.140000",
-          serialized,
+          dhexp_typ,
+          "negative zero survives reloading",
+          IdTagged.FreshGrammar.Exp.float(-0.0),
+          parse_and_evaluate(printed),
         );
-        /* Verify round-trip: segment → term → segment preserves float minus */
-        switch (MakeTerm.for_projection(seg)) {
-        | Some(Exp({ term: BinOp(Float(Minus), _, _), _ })) => ()
-        | _ =>
-          Alcotest.fail("Expected BinOp(Float(Minus), ...) after round-trip")
-        };
       },
+    ),
+    test_case("Float negation of a hole keeps its type", `Quick, () =>
+      check(
+        string,
+        "explicit float subtraction",
+        "0.000000 -. ?",
+        print_seg(
+          exp_to_segment(
+            IdTagged.FreshGrammar.Exp.(un_op(Float(Minus), empty_hole())),
+          ),
+        ),
+      )
     ),
     test_case("Dot operator on float", `Quick, () => {
       check(

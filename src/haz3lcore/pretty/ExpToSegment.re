@@ -1058,9 +1058,14 @@ let rec parenthesize =
     |> rewrap
   | UnOp(Bool(Not), e) =>
     UnOp(Bool(Not), parenthesize(e) |> paren_at(Precedence.not_)) |> rewrap
+  | UnOp(Float(Minus), { term: Atom(Float(_)), _ } as e) =>
+    /* MakeTerm reads unary minus as Int(Minus), and statics recovers
+       float negation from the literal. Subtracting from 0.0 would lose
+       the sign of -0.0. */
+    UnOp(Int(Minus), paren_at(Precedence.neg, e)) |> rewrap
   | UnOp(Float(Minus), e) =>
-    /* Rewrite float negation as 0.0 -. e so that the segment round-trips
-       correctly through MakeTerm (which parses unary - as Int(Minus)) */
+    /* Keep the float operator explicit when the operand may have no
+       visible float type, as for a hole. */
     let zero = Exp.fresh(Atom(Float(0.0)));
     BinOp(
       Float(Minus),
