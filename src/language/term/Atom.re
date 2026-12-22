@@ -102,22 +102,6 @@ let repack = (type a, kind: kind(a), x: a): t =>
   | String => String(x)
   };
 
-let same = (a: t, b: t): bool =>
-  switch (a, b) {
-  | (Int(m), Int(n))
-  | (Nat(m), Nat(n)) => Bigint.equal(m, n)
-  | (SInt(m), SInt(n)) => Int.equal(m, n)
-  | (Float(x), Float(y)) => FloatUtil.same(x, y)
-  | (Bool(p), Bool(q)) => Bool.equal(p, q)
-  | (String(s), String(t)) => String.equal(s, t)
-  | (Int(_), _)
-  | (SInt(_), _)
-  | (Nat(_), _)
-  | (Float(_), _)
-  | (Bool(_), _)
-  | (String(_), _) => false
-  };
-
 // Mpte[Matt]: return wrapper needed for polymorphic types
 type cls_wrapper =
   | W(kind('a)): cls_wrapper;
@@ -221,15 +205,16 @@ let to_literal = (e: t): string =>
   | Nat(i) => i |> Bigint.to_string
   | SInt(i) => i |> string_of_int
   | Float(f) when Float.is_finite(f) =>
-    /* The fewest significant digits that read back as `f` (17 always
-       do), written out in full: the lexer reads no exponent. */
+    /* `f` rounded to the fewest significant digits that read back as it (17
+       always do). A few powers of two, such as 2^-44, have a decimal one
+       digit shorter that is not `f` rounded. Written out in full, since
+       menhirParser's lexer reads no exponent. */
     let shortest =
       List.range(1, 17, ~stop=`inclusive)
-      |> List.map(~f=p => lazy(sprintf("%.*g", p, f)))
-      |> List.find_exn(~f=(lazy(text)) =>
-           Float.equal(float_of_string(text), f)
-         )
-      |> Lazy.force;
+      |> List.find_map_exn(~f=p => {
+           let text = sprintf("%.*g", p, f);
+           Option.some_if(Float.equal(float_of_string(text), f), text);
+         });
     let (sign, unsigned) =
       String.is_prefix(shortest, ~prefix="-")
         ? ("-", String.drop_prefix(shortest, 1)) : ("", shortest);
