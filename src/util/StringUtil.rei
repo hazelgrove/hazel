@@ -17,24 +17,16 @@ let unicode_match: (unicode_regexp, string) => bool;
 let replace: (regexp, string, string) => string;
 /** Splits on a literal separator. */
 let plain_split: (string, string) => list(string);
-/** Despite the name, the first argument is compiled as a regexp. */
-let plain_match: (string, string) => bool;
-/** Despite the name, the first argument is compiled as a regexp. */
-let plain_replace: (string, string, string) => string;
 /** `plain_search(needle, s, from)`: the index of the first literal
     occurrence at or after `from`, or -1. */
 let plain_search: (string, string, int) => int;
 let to_lines: string => list(string);
-/** In grapheme clusters; for layout use `Unicode.Width.columns_of_string`. */
-let max_line_width: string => int;
 let num_linebreaks: string => int;
 let escape_linebreaks: string => string;
 let unescape_linebreaks: string => string;
 /** Normalizes line endings to `\n` and strips leading spaces and tabs from
     every line. */
 let trim_leading: string => string;
-/** Splits around the first occurrence of the character. */
-let split_first: (~on: char, string) => option((string, string));
 let strip_final_newline: string => string;
 let isEmptyOrWhitespace: string => bool;
 /** URI-component encoding (`encodeURIComponent`); nothing is compressed. */

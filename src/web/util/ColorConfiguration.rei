@@ -1,0 +1,11 @@
+module C = Language.BuiltinsADT.Color;
+module CS = Language.BuiltinsColorScheme;
+let source: Haz3lcore.PersistentZipper.t;
+let aliases: list(((string, string), list(string)));
+let field_names: list((string, string));
+let polarity_target: string;
+let contrast_target: string;
+let all_targets: list(string);
+let expected_type: Language.Typ.t;
+let css_vars_of_value: Language.Exp.t => list((string, string));
+let vars_of_source: Haz3lcore.PersistentZipper.t => list((string, string));
