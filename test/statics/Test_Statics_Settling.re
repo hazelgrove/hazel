@@ -8,14 +8,19 @@ let infos = (map: Statics.Map.t): list(Info.exp) =>
   Statics.Map.error_ids(map)
   |> List.filter_map(~f=id => Statics.Map.lookup_exp(id, map));
 
+/* The message of each of a node's marks, not only of its highest, which is
+   the one shown to the user: a mark repeated on a node, or hidden behind
+   another, is listed too. */
+let messages_of = (info: Info.t): list(string) =>
+  Info.marks_of(info)
+  |> List.map(~f=mark => Haz3lcore.ErrorPrint.string_of_marks(info, [mark]));
+
 let messages = (map: Statics.Map.t): list(string) =>
   infos(map)
-  |> List.map(~f=(info: Info.exp) =>
-       Haz3lcore.ErrorPrint.string_of_marks(InfoExp(info), info.marks)
-     )
+  |> List.concat_map(~f=(info: Info.exp) => messages_of(InfoExp(info)))
   |> List.sort(~compare=String.compare);
 
-/* The marked nodes' messages are `expected`, in any order. */
+/* The messages of the expressions' marks are `expected`, in any order. */
 let marked_with = (name, program, expected) =>
   test_case(name, `Quick, () =>
     check(
@@ -26,7 +31,7 @@ let marked_with = (name, program, expected) =>
     )
   );
 
-/* Exactly one node is marked, and its message is `message`. */
+/* The expressions have exactly one mark, and its message is `message`. */
 let marked_once = (name, program, message) =>
   marked_with(name, program, [message]);
 
@@ -35,10 +40,8 @@ let marked = (map: Statics.Map.t): list(Info.t) =>
   Statics.Map.error_ids(map)
   |> List.filter_map(~f=id => Statics.Map.lookup(id, map));
 
-let message_of = (info: Info.t): string =>
-  Haz3lcore.ErrorPrint.string_of_marks(info, Info.marks_of(info));
-
-/* The marked nodes, each shown by `show`, are `expected`, in any order. */
+/* The marks, each shown by `show` from its node and message, are `expected`,
+   in any order. */
 let marked_shown = (name, program, ~show, expected) =>
   test_case(name, `Quick, () =>
     check(
@@ -46,26 +49,29 @@ let marked_shown = (name, program, ~show, expected) =>
       "messages",
       List.sort(~compare=String.compare, expected),
       marked(statics(parse_exp(program)))
-      |> List.map(~f=show)
+      |> List.concat_map(~f=info =>
+           List.map(messages_of(info), ~f=show(info))
+         )
       |> List.sort(~compare=String.compare),
     )
   );
 
-/* The marked nodes of any sort have the messages `expected`, in any order. */
-let marks_anywhere = marked_shown(~show=message_of);
+/* The marks on nodes of any sort have the messages `expected`, in any
+   order. */
+let marks_anywhere = marked_shown(~show=(_, message) => message);
 
-/* The marked nodes, each shown as its sort and message, are `expected`, in
-   any order. */
+/* The marks, each shown as its node's sort and its message, are `expected`,
+   in any order. */
 let marks_by_sort =
-  marked_shown(~show=(info: Info.t) =>
-    Sort.show(Info.sort_of(info)) ++ ": " ++ message_of(info)
+  marked_shown(~show=(info: Info.t, message) =>
+    Sort.show(Info.sort_of(info)) ++ ": " ++ message
   );
 
-/* Exactly one node of any sort is marked, and its message is `message`. */
+/* Exactly one mark is on a node of any sort, and its message is `message`. */
 let one_mark_anywhere = (name, program, message) =>
   marks_anywhere(name, program, [message]);
 
-/* Exactly one node is marked, it is a type, and its message is `message`. */
+/* Exactly one mark is on a node, a type, and its message is `message`. */
 let one_mark_on_typ = (name, program, message) =>
   marks_by_sort(name, program, ["Typ: " ++ message]);
 
@@ -1221,29 +1227,49 @@ let tests = (
     marks_anywhere(
       "An entry of a tuple pattern with an invalid label is marked for its label, not as a mismatch",
       "let (1=x, y) : (Int, Int) = (1, 2) in y",
-      ["Invalid label", "Invalid tuple label", "Invalid tuple label"],
+      [
+        "Broken expression",
+        "Invalid label",
+        "Invalid tuple label",
+        "Invalid tuple label",
+      ],
     ),
     marks_anywhere(
       "An entry of a tuple with an invalid label is marked for its label, not as a mismatch",
       "let x : (Int, Int) = (1=1, 2) in x",
-      ["Invalid label", "Invalid tuple label", "Invalid tuple label"],
+      [
+        "Broken expression",
+        "Invalid label",
+        "Invalid tuple label",
+        "Invalid tuple label",
+      ],
     ),
     marks_by_sort(
       "An entry of a labeled tuple pattern with an invalid label is marked for its label, not as a mismatch",
       "let (1=x, y) : (a=Int, b=Int) = (a=1, b=2) in y",
-      ["Pat: Invalid label", "Pat: Invalid tuple label"],
+      [
+        "Pat: Broken expression",
+        "Pat: Invalid label",
+        "Pat: Invalid tuple label",
+      ],
     ),
     marks_by_sort(
       "An entry of a labeled tuple with an invalid label is marked for its label, not as a mismatch",
       "let x : (a=Int, b=Int) = (1=1, b=2) in x",
-      ["Exp: Invalid label", "Exp: Invalid tuple label"],
+      [
+        "Exp: Broken expression",
+        "Exp: Invalid label",
+        "Exp: Invalid tuple label",
+      ],
     ),
     marks_by_sort(
       "A tuple with an invalid label is still marked for its size",
       "let x : (Int, Int) = (1=1, 2, 3) in x",
       [
+        "Exp: Broken expression",
         "Exp: Expecting a tuple of 2 elements but got 3 elements",
         "Exp: Invalid label",
+        "Exp: Invalid tuple label",
         "Exp: Invalid tuple label",
       ],
     ),
@@ -1251,8 +1277,10 @@ let tests = (
       "A tuple pattern with an invalid label is still marked for its size",
       "let (1=x, y, z) : (Int, Int) = (1, 2) in y",
       [
+        "Pat: Broken expression",
         "Pat: Expecting a tuple of 2 elements but got 3 elements",
         "Pat: Invalid label",
+        "Pat: Invalid tuple label",
         "Pat: Invalid tuple label",
       ],
     ),
@@ -1263,6 +1291,7 @@ let tests = (
         "Exp: Duplicate label",
         "Exp: Duplicate label",
         "Exp: Expecting a tuple of 2 elements but got 3 elements",
+        "Exp: Invalid tuple label",
         "Exp: Invalid tuple label",
         "Exp: Invalid tuple label",
       ],
