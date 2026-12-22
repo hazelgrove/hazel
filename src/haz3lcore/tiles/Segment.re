@@ -1017,6 +1017,14 @@ let presplit_orphans = (seg: t): t =>
          | p => [p],
      );
 
+/* What one incomplete form still expects: its missing shards by token, and
+ * the highest shard index it has so far. */
+type rescan_frame = {
+  id: option(Id.t),
+  entries: list((Token.t, Tile.t)),
+  max_idx: int,
+};
+
 let rescan = (seg: t): t => {
   let has_incomplete =
     List.exists(
@@ -1036,11 +1044,16 @@ let rescan = (seg: t): t => {
      * Only the TOP frame is checked for matching.
      * When a match exhausts the top frame, pop to the previous one.
      *
-     * Each frame tracks max_idx: the highest shard index matched so far.
-     * A candidate match is only accepted if its shard index > max_idx,
-     * enforcing that matches occur in label order (monotonicity). This
-     * prevents e.g. `then` (idx 1) matching after `else` (idx 2) in
-     * `if 1 else 2 then`. */
+     * Every form's shards must stay in label order, each at most once, and
+     * no two forms may cross (docs/segments.md, "One form, one piece"). So a
+     * token becomes shard i of a form only if
+     * - i comes after the last shard of the form so far (max_idx), which
+     *   keeps `then` from matching after `else` in `if 1 else 2 then`; and
+     * - i comes before the next shard that the form still holds further
+     *   right (`ahead`). In `let let y = 2 in x = 1 x` the outer `let` holds
+     *   the second `=`, so it does not take the first one too.
+     * And a shard that a form holds ends the forms opened since its previous
+     * shard: they are inside this one, so they get nothing from beyond it. */
     let missing_entries = (t: Tile.t): list((Token.t, Tile.t)) =>
       Tile.right_missing_shards(t)
       |> List.filter_map(~f=(shard: Tile.t) =>
@@ -1054,61 +1067,99 @@ let rescan = (seg: t): t => {
       | [i] => i
       | _ => (-1)
       };
-    /* frame = (entries, max_idx) where max_idx is the highest shard
-     * index matched so far for this incomplete tile */
-    let empty_frame = ([], (-1));
-    let mk_frame = (t: Tile.t) => (missing_entries(t), Tile.r_shard(t));
-    let rec go = (~frame=empty_frame, ~stack=[], seg: t): t =>
+    let mk_frame = (t: Tile.t): rescan_frame => {
+      id: Some(t.id),
+      entries: missing_entries(t),
+      max_idx: Tile.r_shard(t),
+    };
+    let empty_frame: rescan_frame = {
+      id: None,
+      entries: [],
+      max_idx: (-1),
+    };
+    /* The frame of an unmatched incomplete tile, on the frames that stay
+     * open: those below the frame of the same form, if it has one. */
+    let open_frame = (t: Tile.t, frame, stack) => {
+      let rec close =
+        fun
+        | [] => [frame, ...stack]
+        | [f, ...below] => f.id == Some(t.id) ? below : close(below);
+      (mk_frame(t), close([frame, ...stack]));
+    };
+    let rec go = (~frame, ~stack, ~ahead: Id.Map.t(list(int)), seg: t): t =>
       switch (seg) {
       | [] => []
-      | [hd, ...tl] =>
-        switch (hd) {
-        | Secondary(_)
-        | Grout(_)
-        | Projector(_) => [hd, ...go(~frame, ~stack, tl)]
-        | Tile(t) =>
-          let (entries, max_idx) = frame;
-          if (List.length(t.shards) == 1) {
-            /* Singleton tile (standalone monotile or orphaned shard):
-             * try matching against the TOP frame first.
-             * This handles both fresh standalone tokens (label length 1)
-             * and orphaned shards from deleted forms (label length > 1),
-             * enabling cross-form re-association (e.g. fix reusing fun's ->). */
-            let tok = List.hd_exn(Tile.effective_label(t));
-            switch (List.Assoc.find(entries, tok, ~equal=Poly.equal)) {
-            | Some(target_shard) when shard_idx(target_shard) > max_idx =>
-              let idx = shard_idx(target_shard);
-              let converted = Piece.Tile(target_shard);
-              let entries =
-                List.filter(~f=((k, _)) => !String.equal(k, tok), entries);
-              /* If this frame is exhausted, pop to previous frame */
-              let (frame, stack) =
-                switch (entries, stack) {
-                | ([], [prev, ...rest]) => (prev, rest)
-                | _ => ((entries, max(max_idx, idx)), stack)
-                };
-              [converted, ...go(~frame, ~stack, tl)];
-            | Some(_)
-            | None =>
-              if (!Tile.is_complete(t)) {
-                /* Unmatched singleton incomplete tile: push its
-                 * right-missing shards as a new frame */
-                let new_frame = mk_frame(t);
-                [hd, ...go(~frame=new_frame, ~stack=[frame, ...stack], tl)];
-              } else {
-                [hd, ...go(~frame, ~stack, tl)];
-              }
-            };
-          } else if (!Tile.is_complete(t)) {
-            /* Multi-shard incomplete tile: push new frame */
-            let new_frame = mk_frame(t);
-            [hd, ...go(~frame=new_frame, ~stack=[frame, ...stack], tl)];
-          } else {
-            [hd, ...go(~frame, ~stack, tl)];
+      | [(Secondary(_) | Grout(_) | Projector(_)) as hd, ...tl] => [
+          hd,
+          ...go(~frame, ~stack, ~ahead, tl),
+        ]
+      | [Tile(t) as hd, ...tl] when Tile.is_complete(t) && Tile.arity(t) > 1 => [
+          hd,
+          ...go(~frame, ~stack, ~ahead, tl),
+        ]
+      | [Tile(t) as hd, ...tl] =>
+        let ahead =
+          Id.Map.change(
+            ahead,
+            t.id,
+            ~f=Option.map(~f=List.filter(~f=i => i > Tile.r_shard(t))),
+          );
+        let still_held = (shard: Tile.t): bool =>
+          Id.Map.find(ahead, shard.id)
+          |> Option.bind(~f=List.hd)
+          |> Option.exists(~f=next => next <= shard_idx(shard));
+        /* Singleton tile (standalone monotile or orphaned shard):
+         * try matching against the TOP frame first.
+         * This handles both fresh standalone tokens (label length 1)
+         * and orphaned shards from deleted forms (label length > 1),
+         * enabling cross-form re-association (e.g. fix reusing fun's ->). */
+        let matched =
+          switch (Tile.effective_label(t)) {
+          | [tok] =>
+            List.Assoc.find(frame.entries, tok, ~equal=String.equal)
+            |> Option.filter(~f=shard =>
+                 shard_idx(shard) > frame.max_idx && !still_held(shard)
+               )
+          | _ => None
           };
-        }
+        switch (matched) {
+        | Some(shard) =>
+          let entries =
+            List.filter(
+              ~f=((_, s)) => shard_idx(s) != shard_idx(shard),
+              frame.entries,
+            );
+          /* If this frame is exhausted, pop to previous frame */
+          let (frame, stack) =
+            switch (entries, stack) {
+            | ([], [prev, ...rest]) => (prev, rest)
+            | _ => (
+                {
+                  ...frame,
+                  entries,
+                  max_idx: shard_idx(shard),
+                },
+                stack,
+              )
+            };
+          [Piece.Tile(shard), ...go(~frame, ~stack, ~ahead, tl)];
+        | None when Tile.is_complete(t) => [
+            hd,
+            ...go(~frame, ~stack, ~ahead, tl),
+          ]
+        | None =>
+          let (frame, stack) = open_frame(t, frame, stack);
+          [hd, ...go(~frame, ~stack, ~ahead, tl)];
+        };
       };
-    go(seg);
+    let ahead =
+      List.fold_right(
+        incomplete_tiles(seg), ~init=Id.Map.empty, ~f=(t, ahead) =>
+        Id.Map.update(ahead, t.id, ~f=held =>
+          t.shards @ Option.value(held, ~default=[])
+        )
+      );
+    go(~frame=empty_frame, ~stack=[], ~ahead, seg);
   };
 };
 

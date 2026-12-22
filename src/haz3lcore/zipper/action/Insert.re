@@ -525,28 +525,34 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
     shards: ([0], [1]),
     children: ([], []),
   };
-  /* Re-ID incomplete shards in the content whose counterparts remain
-   * in the outer siblings. Wrapping places these at different nesting
-   * levels, and shared IDs would cause MakeTerm to create duplicate
-   * terms, leading to infinite recursion in the elaborator. */
+  /* The selection may have split forms: reassemble what is left around it,
+   * which stays at one level, before the new tile goes in between. A form
+   * whose `=` alone is wrapped then goes on around the new tile. */
+  let outer =
+    Relatives.reassemble({
+      siblings: (left_sibs, right_sibs),
+      ancestors: z.relatives.ancestors,
+    });
+  /* A form cut by the wrapping has shards at two levels, which can no longer
+   * be one piece. The part outside keeps the id; the part inside is another
+   * form, so it gets a new one. */
   let outer_ids =
-    Segment.incomplete_tiles(left_sibs @ right_sibs)
-    |> List.map(~f=(t: Tile.t) => t.id);
-  let content =
     List.map(
-      ~f=
-        fun
-        | Piece.Tile(t)
-            when
-              !Tile.is_complete(t)
-              && List.mem(outer_ids, t.id, ~equal=Poly.equal) =>
-          Piece.Tile({
-            ...t,
-            id: Id.mk(),
-          })
-        | p => p,
-      content,
+      ~f=(t: Tile.t) => t.id,
+      Segment.incomplete_tiles(left_sibs @ right_sibs),
     );
+  let content =
+    Segment.reassemble(content)
+    |> List.map(
+         ~f=
+           fun
+           | Piece.Tile(t) when List.mem(outer_ids, t.id, ~equal=Id.equal) =>
+             Piece.Tile({
+               ...t,
+               id: Id.mk(),
+             })
+           | p => p,
+       );
   /* Place content as right siblings inside the new ancestor,
    * remold/regrout with empty selection, then re-select */
   let z = {
@@ -555,10 +561,7 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
     selection: Selection.empty,
     relatives: {
       siblings: ([], content),
-      ancestors: [
-        (ancestor, (left_sibs, right_sibs)),
-        ...z.relatives.ancestors,
-      ],
+      ancestors: [(ancestor, outer.siblings), ...outer.ancestors],
     },
   };
   let z = remold_regrout(Right, z, ~root);
