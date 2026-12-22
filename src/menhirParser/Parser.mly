@@ -481,7 +481,7 @@ ascTyp:
     | PROJECTOR_INVOKE; OPEN_PAREN; t = ascTyp; CLOSE_PAREN; { t }
     (* Binder types in ascription position: fun f : poly c -> (c -> c) -> …
        — the poly body is an ascTyp so the NEXT arrow stays the fun's. *)
-    | POLY; a = tpat; DASH_ARROW; t = ascTyp { PolyType(a, t) } %prec BINDER_BODY
+    | POLY; a = polyTpat; DASH_ARROW; t = ascTyp { PolyType(a, t) } %prec BINDER_BODY
     | REC; c = tpat; DASH_ARROW; t = ascTyp { RecType(c, t) } %prec BINDER_BODY
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
     | c = IDENT { TypVar(c) }
@@ -496,6 +496,13 @@ ascTyp:
     | t = tupleType { t }
     | OPEN_SQUARE_BRACKET; t = typ; CLOSE_SQUARE_BRACKET { ArrayType(t) }
     | OPEN_PAREN; t = typ; CLOSE_PAREN { ParenTyp(t) }
+    (* Type application, as in `typ`: fun x : Option(Int) -> … *)
+    | t1 = ascTyp; OPEN_PAREN; t2 = typ; CLOSE_PAREN { TypParamAp(t1, t2) }
+    | t1 = ascTyp; OPEN_PAREN; WILD; CLOSE_PAREN { TypParamAp(t1, ExplicitNonlabel) }
+    | t1 = ascTyp; OPEN_PAREN; t2 = tupTypeEntry; COMMA; ts = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN {
+        TypParamAp(t1, TypTuple(t2 :: ts))
+      }
+    | t1 = ascTyp; DOT; t2 = ascTyp { ProdProjection(t1, t2) }
     | t1 = ascTyp; CONCAVE_HOLE; t2 = ascTyp { BinHoleTyp(t1, t2) }
 
 (* NB fun bodies DO swallow `;` (Hazel: fun x -> 1; 2 is

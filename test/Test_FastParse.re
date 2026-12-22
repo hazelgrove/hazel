@@ -115,6 +115,14 @@ let rejected = (name, txt) =>
 
 /* 2254/F164, F165: the types and binders of parameterized types. */
 let parameterized_type_sources = [
+  ("applied parameter type", "fun x : Option(Int) -> x"),
+  ("applied parameter type, two arguments", "fun x : Either(Int, Bool) -> x"),
+  ("curried application", "fun x : F(Int)(Bool) -> x"),
+  ("deferred argument", "fun x : F(Int, _)(Bool) -> x"),
+  ("applied parameter types", "fun x : Option(Int), y : [Option(Int)] -> x"),
+  ("several poly binders", "fun f : poly a, b -> (a -> b) -> f"),
+  ("parenthesized poly binders", "fun f : poly (a, b) -> (a -> b) -> f"),
+  ("applied under poly", "fun f : poly a -> Option(a) -> f"),
   ("parenthesized abs binders", "type F = abs (a, b) -> (a, b) in 0"),
   ("one parenthesized binder", "typfun (a) -> 0"),
   ("doubled parentheses", "typfun ((a, b)) -> 0"),
