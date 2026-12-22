@@ -101,6 +101,114 @@ type settings = {
   env2: option(Environment.t(Exp.t)) // The environment to look up variables on the right in
 };
 
+/* What a definition's form says about the names it is bound to. */
+type def_shape =
+  | Functions(int) // that many functions, which can call themselves
+  | Module(list(TermBase.Mod.t))
+  | Name(string) // whatever that name is bound to
+  | Other;
+
+/* [Exp] is built on this module, so this cannot use
+   [Exp.get_num_of_functions], which it follows but for a function selected
+   from a tuple literal, `(a=fun x -> x).a`. */
+let rec def_shape = (e: Exp.t): def_shape =>
+  switch (e |> Annotated.term_of) {
+  | Parens(e)
+  | Projector(_, e) => def_shape(e)
+  | Fun(_)
+  | TypFun(_)
+  | BuiltinFun(_) => Functions(1)
+  | Asc(e, _)
+  | TupLabel(_, e) => is_function(e) ? Functions(1) : Other
+  | Tuple(es) =>
+    List.for_all(es, ~f=is_function) ? Functions(List.length(es)) : Other
+  | Module(items) => Module(items)
+  | Var(x)
+  | Constructor(x, _) => Name(x)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | ListLit(_)
+  | TupleExtension(_)
+  | Dot(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Match(_)
+  | LivelitName(_)
+  | ModuleExp(_) => Other
+  }
+and is_function = (e: Exp.t): bool =>
+  switch (def_shape(e)) {
+  | Functions(n) => n == 1
+  | Module(_)
+  | Name(_)
+  | Other => false
+  };
+
+/* Whether a module defined as [def] has types, so that its name is also the
+   name of a type (see [ModuleHelpers.collect_type_exports]). [alphas_typ]
+   has the types bound around it, on the left. A name bound outside the terms
+   compared is taken to have types, as nothing here says. */
+let rec has_types =
+        (alphas_typ: Alphas.t(TyVar.t), alphas_exp, def: Exp.t): bool =>
+  switch (def_shape(def)) {
+  | Module(items) =>
+    List.exists(items, ~f=(item: TermBase.Mod.t) =>
+      switch (item |> Annotated.term_of) {
+      | ModType(_, _) => true
+      | ModuleMod(_, def) => has_types(alphas_typ, alphas_exp, def)
+      | ModLet(_, _)
+      | ModExp(_)
+      | EmptyHole
+      | Invalid(_)
+      | MultiHole(_) => false
+      }
+    )
+  | Name(x) =>
+    List.exists(alphas_typ, ~f=((y, _)) =>
+      TyVar.equal(TyVar.of_written(x), y)
+    )
+    || !List.exists(alphas_exp, ~f=((y, _)) => String.equal(x, y))
+  | Functions(_)
+  | Other => false
+  };
+
+/* The type names that a module bound to [bound] adds. Compare the
+   definitions first: [def] is the left one. */
+let module_types =
+    (alphas_typ, alphas_exp, bound: Alphas.t(string), def: Exp.t)
+    : Alphas.t(TyVar.t) =>
+  has_types(alphas_typ, alphas_exp, def)
+    ? List.map(bound, ~f=((x, y)) =>
+        (TyVar.of_written(x), TyVar.of_written(y))
+      )
+    : Alphas.empty;
+
 /* The parts of a function's shorthand definition `fn(arg)... : ret_ty`, where
    [fn] is [name], perhaps with a type. */
 type funlet = {
@@ -660,7 +768,9 @@ let equality =
     | (ModuleMod(mp1, e1), ModuleMod(mp2, e2)) when exp'(e1, e2) =>
       mpat(alphas_exp, alphas_typ, mp1, mp2)
       |> Option.filter(~f=Alphas.is_literal(~equal=String.equal))
-      |> Option.map(~f=bound => (bound, Alphas.empty))
+      |> Option.map(~f=bound =>
+           (bound, module_types(alphas_typ, alphas_exp, bound, e1))
+         )
     | (ModuleMod(_, _), _) => None
     };
   }

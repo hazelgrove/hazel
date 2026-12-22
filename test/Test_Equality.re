@@ -1023,6 +1023,82 @@ let tests = (
       },
     ),
     test_case(
+      "a submodule's name is also a type name",
+      `Quick,
+      () => {
+        /* type <outer> = Bool in
+           {module N = {<item>}; let x : <use>.T = 1} */
+        let program =
+            (~item=Mod.mod_type(TPat.var("T"), Typ.int()), outer, use) =>
+          Exp.ty_alias(
+            TPat.var(outer),
+            Typ.bool(),
+            Exp.module_([
+              Mod.module_mod(MPat.var("N"), Exp.module_([item])),
+              Mod.mod_let(
+                Pat.asc(
+                  Pat.var("x"),
+                  Typ.prod_projection(Typ.var(use), Typ.label("T")),
+                ),
+                Exp.int(1),
+              ),
+            ]),
+          );
+        check(
+          bool,
+          "N.T is the submodule's under an outer N and an outer S",
+          true,
+          Equality.semantic.exp(program("N", "N"), program("S", "N")),
+        );
+        check(
+          bool,
+          "the submodule's N.T !== the outer S.T",
+          false,
+          Equality.semantic.exp(program("N", "N"), program("S", "S")),
+        );
+        /* A module with no types is not a type name, so N is the alias. */
+        let item = Mod.mod_let(Pat.var("a"), Exp.int(1));
+        check(
+          bool,
+          "past a submodule with no types, N.T is the outer one's",
+          true,
+          Equality.semantic.exp(
+            program(~item, "N", "N"),
+            program(~item, "S", "S"),
+          ),
+        );
+        /* A submodule that renames another module has its types. */
+        let renaming = (outer, use) =>
+          Exp.ty_alias(
+            TPat.var(outer),
+            Typ.bool(),
+            Exp.module_([
+              Mod.module_mod(
+                MPat.var("K"),
+                Exp.module_([Mod.mod_type(TPat.var("T"), Typ.int())]),
+              ),
+              Mod.module_mod(MPat.var("N"), Exp.var("K")),
+              Mod.mod_type(
+                TPat.var("U"),
+                Typ.prod_projection(Typ.var(use), Typ.label("T")),
+              ),
+            ]),
+          );
+        check(
+          bool,
+          "module N = K has K's types",
+          true,
+          Equality.semantic.exp(renaming("N", "N"), renaming("S", "N")),
+        );
+        check(
+          bool,
+          "module N = K hides the outer N",
+          false,
+          Equality.semantic.exp(renaming("N", "N"), renaming("S", "S")),
+        );
+      },
+    ),
+    test_case(
       "signature type names are literal and do not shadow outer types",
       `Quick,
       () => {
