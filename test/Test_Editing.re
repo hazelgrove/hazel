@@ -6720,6 +6720,18 @@ let selection_laws = {
         },
       )
     ),
+    /* So a walk can ask for them at every step without joining its forms */
+    Selecting.law_of_selections(
+      "The tokens next to the focus are those next to the caret it leaves", z =>
+      switch (z.caret) {
+      | Inner(_) => true
+      | Outer =>
+        Poly.equal(
+          Zipper.generalized_neighbors(z),
+          Zipper.generalized_neighbors(Zipper.unselect(z)),
+        )
+      }
+    ),
     Selecting.law_of_selections("Switching ends keeps the selected text", z =>
       List.for_all(
         Selecting.switching_ends,
@@ -6840,6 +6852,11 @@ let selection_form_tests = {
       ~name="Lines are toggled when the selection ends inside a token",
       ~acts=mk("let x = 1 in¦\nxyz") @ sel_r(3) @ [ToggleLineComment],
       ~goal="§?#let x = 1 in#\n#xyz#¦",
+    ),
+    test(
+      ~name="Only its own line is toggled when it starts inside a first word",
+      ~acts=mk("let x = 1 in\nxyz¦") @ sel_l(2) @ [ToggleLineComment],
+      ~goal="let x = 1 in\n§?#xyz#¦",
     ),
     test(
       ~name="Indenting keeps a form selected by char, then by token",

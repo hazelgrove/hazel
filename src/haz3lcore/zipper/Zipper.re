@@ -622,8 +622,9 @@ type step = (Direction.t, t) => option(t);
  * whichever of its form's delimiters are in it, and when the siblings run out,
  * the delimiters of the parent (Ancestor.disassemble), which puts what is
  * loose among them in its place. What a walk does between steps must not look
- * at the forms around the caret, except through unselect (and so
- * generalized_neighbors), which joins them. */
+ * at the forms around the caret, only at the tokens next to it
+ * (generalized_neighbors). Unselecting joins the forms, so it is safe too, but
+ * at every step it would cost what joining once is there to save. */
 let extend = (walk: (step, t) => option(t), z: t): option(t) => {
   let took_delimiter = ref(false);
   let taking = (p: Piece.t) =>
@@ -781,9 +782,14 @@ let select = (d: Direction.t): (t => option(t)) => extend(step => step(d));
  * of the entire program, and if you are at an extreme of the focal
  * segment it returns the ADJACENT SHARD of the containing parent.
  * Note that this last case necessarily returns an incomplete tile and
- * thus does not retain knowledge of the tile's in-situ completeness */
+ * thus does not retain knowledge of the tile's in-situ completeness.
+ * With a selection, the cursor is its focus, so one of the two neighbors is
+ * the selected token there. Neither needs the forms joined, so this can be
+ * asked at every step of a walk (extend). */
 let generalized_neighbor = (d: Direction.t, z: t): option(Piece.t) =>
-  Relatives.pop(d, unselect(z).relatives) |> Option.map(~f=fst);
+  Selection.is_empty(z.selection) || Direction.equal(d, z.selection.focus)
+    ? Relatives.pop(d, z.relatives) |> Option.map(~f=fst)
+    : Selection.focus_piece(z.selection);
 
 type neighbors = (option(Piece.t), option(Piece.t));
 

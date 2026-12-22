@@ -23,8 +23,8 @@ let replace_selection: (Util.Direction.t, Segment.t, t) => t;
 type step = (Util.Direction.t, t) => option(t);
 /* Extends the selection by a walk of any number of steps, and joins the forms
    it took apart once at its end. This is the only way to get a step. Inside
-   the walk forms may be loose: do not look at the pieces around the caret
-   except through unselect and generalized_neighbors. */
+   the walk forms may be loose: look only at the tokens next to the caret
+   (generalized_neighbors), not at the pieces around it. */
 let extend: ((step, t) => option(t), t) => option(t);
 let toggle_focus: t => t;
 let focus_on: (Util.Direction.t, t) => t;
