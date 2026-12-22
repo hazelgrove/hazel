@@ -14,7 +14,6 @@ type inner = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type error =
   | Timeout
-  | EvaulatorError(EvaluatorError.t)
   | UnknownException(string);
 
 [@deriving (show({ with_path: false }), sexp, yojson)]

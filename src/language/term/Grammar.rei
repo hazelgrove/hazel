@@ -60,7 +60,7 @@ and exp_term('a) =
   | ListConcat(exp_t('a), exp_t('a))
   | UnOp(Operators.op_un, exp_t('a))
   | BinOp(Operators.op_bin, exp_t('a), exp_t('a))
-  | BuiltinFun(string)
+  | BuiltinFun(BuiltinFun.t)
   | Match(exp_t('a), list((pat_t('a), exp_t('a))))
   | TupleExtension(exp_t('a), exp_t('a))
   | Asc(exp_t('a), typ_t('a))
@@ -454,7 +454,8 @@ module Factory:
         ) =>
         exp_t(DefaultAnnotation.t);
       let builtin_fun:
-        (~ann: DefaultAnnotation.t=?, string) => exp_t(DefaultAnnotation.t);
+        (~ann: DefaultAnnotation.t=?, BuiltinFun.t) =>
+        exp_t(DefaultAnnotation.t);
       let match:
         (
           ~ann: DefaultAnnotation.t=?,
@@ -880,7 +881,7 @@ module UnitGrammar: {
     let bin_op:
       (~ann: unit=?, Operators.op_bin, exp_t(unit), exp_t(unit)) =>
       exp_t(unit);
-    let builtin_fun: (~ann: unit=?, string) => exp_t(unit);
+    let builtin_fun: (~ann: unit=?, BuiltinFun.t) => exp_t(unit);
     let match:
       (~ann: unit=?, exp_t(unit), list((pat_t(unit), exp_t(unit)))) =>
       exp_t(unit);

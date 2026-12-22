@@ -2,6 +2,24 @@ open Util;
 
 /* ========== DEFINITIONS ========== */
 
+/* The classes with a mod builtin. Defined before cls so that an unqualified
+   Int still means a cls. */
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
+type num_cls =
+  | Int
+  | SInt
+  | Nat
+  | Float;
+
+/* The classes with a compare builtin. */
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
+type comparable_cls =
+  | Int
+  | SInt
+  | Nat
+  | Float
+  | String;
+
 [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Int
@@ -56,14 +74,21 @@ let cls_of_t: t => cls =
   | Bool(_) => Bool
   | String(_) => String;
 
-let cls_string_lower: cls => string =
+let cls_of_num_cls: num_cls => cls =
   fun
-  | Int => "int"
-  | SInt => "sint"
-  | Nat => "nat"
-  | Float => "float"
-  | Bool => "bool"
-  | String => "string";
+  | Int => Int
+  | SInt => SInt
+  | Nat => Nat
+  | Float => Float;
+
+let comparable_cls_of_cls: cls => option(comparable_cls) =
+  fun
+  | Int => Some(Int)
+  | SInt => Some(SInt)
+  | Nat => Some(Nat)
+  | Float => Some(Float)
+  | String => Some(String)
+  | Bool => None;
 
 /* ========== MATCHING ========== */
 
@@ -245,59 +270,109 @@ type builtin =
 
 /* Comparator data per class: kind (carries type info) plus the underlying
  * OCaml compare function. BuiltinsADT.of_atom_compare consumes this to
- * derive the Ord builtin. Bool has no builtin compare. */
+ * derive the Ord builtin. */
 type compare_entry =
   | Cmp(kind('a), ('a, 'a) => int): compare_entry;
 
-/* Single source of truth for compare builtins. Exhaustive on cls so adding
- * a new class forces a decision here (compile error). */
-let compare_of_cls: cls => option(compare_entry) =
+let compare_of_cls: comparable_cls => compare_entry =
   fun
-  | Int => Some(Cmp(Int, Bigint.compare))
-  | SInt => Some(Cmp(SInt, Int.compare))
-  | Nat => Some(Cmp(Nat, Bigint.compare))
-  | Float => Some(Cmp(Float, Float.compare))
-  | String => Some(Cmp(String, String.compare))
-  | Bool => None;
+  | Int => Cmp(Int, Bigint.compare)
+  | SInt => Cmp(SInt, Int.compare)
+  | Nat => Cmp(Nat, Bigint.compare)
+  | Float => Cmp(Float, Float.compare)
+  | String => Cmp(String, String.compare);
 
-let compare_builtin = (cls: cls): option(string) =>
-  compare_of_cls(cls)
-  |> Option.map(~f=_ => cls_string_lower(cls) ++ "_compare");
+/* Remainder per class, for the mod builtins; dividing by zero is an error. */
+type mod_entry =
+  | Mod(kind('a), ('a, 'a) => result('a, InvalidOperationError.t))
+    : mod_entry;
 
-let compare_builtins: list((string, compare_entry)) =
-  all_of_cls
-  |> List.filter_map(~f=cls =>
-       compare_of_cls(cls)
-       |> Option.map(~f=entry =>
-            (cls_string_lower(cls) ++ "_compare", entry)
-          )
-     );
+let mod_of_cls: num_cls => mod_entry = {
+  let by_nonzero = (is_zero, rem, m, n) =>
+    is_zero(n) ? Error(InvalidOperationError.DivideByZero) : Ok(rem(m, n));
+  fun
+  | Int => Mod(Int, by_nonzero(Bigint.equal(Bigint.zero), Bigint.(%)))
+  | SInt => Mod(SInt, by_nonzero(n => n == 0, (m, n) => m mod n))
+  | Nat => Mod(Nat, by_nonzero(Bigint.equal(Bigint.zero), Bigint.(%)))
+  | Float => Mod(Float, by_nonzero(Float.equal(0.0), Float.mod_float));
+};
 
-let conversions_from = (from_: cls): list((string, cls)) =>
-  all_of_cls
-  |> List.filter_map(~f=to_ =>
-       if (equal_cls(from_, to_)) {
-         None;
-       } else {
-         Some((
-           cls_string_lower(to_) ++ "_of_" ++ cls_string_lower(from_),
-           to_,
-         ));
-       }
-     );
+/* A conversion from one class to a different one, e.g. IntOfFloat. */
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
+type conversion =
+  | SIntOfInt
+  | NatOfInt
+  | FloatOfInt
+  | BoolOfInt
+  | StringOfInt
+  | IntOfSInt
+  | NatOfSInt
+  | FloatOfSInt
+  | BoolOfSInt
+  | StringOfSInt
+  | IntOfNat
+  | SIntOfNat
+  | FloatOfNat
+  | BoolOfNat
+  | StringOfNat
+  | IntOfFloat
+  | SIntOfFloat
+  | NatOfFloat
+  | BoolOfFloat
+  | StringOfFloat
+  | IntOfBool
+  | SIntOfBool
+  | NatOfBool
+  | FloatOfBool
+  | StringOfBool
+  | IntOfString
+  | SIntOfString
+  | NatOfString
+  | FloatOfString
+  | BoolOfString;
 
-let converter_builtins =
-  all_of_cls
-  |> List.concat_map(~f=cls1 =>
-       conversions_from(cls1)
-       |> List.map(~f=((name, cls2)) =>
-            (
-              name,
-              {
-                let.cls W(cls1) = cls1;
-                let.cls W(cls2) = cls2;
-                OneFun(cls1, cls2, convert(cls1, cls2));
-              },
-            )
-          )
-     );
+/* (from, to_) */
+let classes_of_conversion: conversion => (cls, cls) =
+  fun
+  | SIntOfInt => (Int, SInt)
+  | NatOfInt => (Int, Nat)
+  | FloatOfInt => (Int, Float)
+  | BoolOfInt => (Int, Bool)
+  | StringOfInt => (Int, String)
+  | IntOfSInt => (SInt, Int)
+  | NatOfSInt => (SInt, Nat)
+  | FloatOfSInt => (SInt, Float)
+  | BoolOfSInt => (SInt, Bool)
+  | StringOfSInt => (SInt, String)
+  | IntOfNat => (Nat, Int)
+  | SIntOfNat => (Nat, SInt)
+  | FloatOfNat => (Nat, Float)
+  | BoolOfNat => (Nat, Bool)
+  | StringOfNat => (Nat, String)
+  | IntOfFloat => (Float, Int)
+  | SIntOfFloat => (Float, SInt)
+  | NatOfFloat => (Float, Nat)
+  | BoolOfFloat => (Float, Bool)
+  | StringOfFloat => (Float, String)
+  | IntOfBool => (Bool, Int)
+  | SIntOfBool => (Bool, SInt)
+  | NatOfBool => (Bool, Nat)
+  | FloatOfBool => (Bool, Float)
+  | StringOfBool => (Bool, String)
+  | IntOfString => (String, Int)
+  | SIntOfString => (String, SInt)
+  | NatOfString => (String, Nat)
+  | FloatOfString => (String, Float)
+  | BoolOfString => (String, Bool);
+
+let conversions_from = (from_: cls): list(conversion) =>
+  List.filter(all_of_conversion, ~f=c =>
+    equal_cls(fst(classes_of_conversion(c)), from_)
+  );
+
+let converter = (c: conversion): builtin => {
+  let (from, to_) = classes_of_conversion(c);
+  let.cls W(k1) = from;
+  let.cls W(k2) = to_;
+  OneFun(k1, k2, convert(k1, k2));
+};

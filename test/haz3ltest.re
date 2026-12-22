@@ -1,14 +1,5 @@
 open Junit_alcotest;
 
-Stdlib.Printexc.register_printer(exn => {
-  switch (exn) {
-  | Language.EvaluatorError.Exception(msg) =>
-    Some(Language.EvaluatorError.show(msg))
-  /* Every other exception keeps the printer it has. */
-  | _ => None
-  }
-});
-
 /* Set by run_node.sh when it splits the suite between processes. */
 let shard =
   switch (SuiteShard.of_env(Stdlib.Sys.getenv_opt("HAZEL_TEST_SHARD"))) {
@@ -83,6 +74,8 @@ let suites =
       Test_OptUtil.tests,
       Test_MapUtil.tests,
       Test_Atom.tests,
+      Test_BuiltinFun.tests,
+      Test_Builtins.tests,
       Test_Operators.tests,
       Test_BuiltinsADT.tests,
       Test_Builtins_String.tests,
@@ -97,6 +90,7 @@ let suites =
       Test_Menhir.tests,
       Test_ProjectorEdits.tests,
       Test_Menhir.concave_marker_group,
+      Test_Menhir.builtin_fun_group,
       Test_Menhir.shrink_and_convert_group,
       Test_StringUtil.tests,
       Test_SuiteShard.tests,

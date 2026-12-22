@@ -10,9 +10,6 @@ let ord_eq_testable: testable(DHExp.t) =
 let invert_ord_tests = {
   let imp = BuiltinsADT.invert_ord.imp;
   [
-    test_case("invert_ord name is `invert_ord`", `Quick, () =>
-      check(string, "name", "invert_ord", BuiltinsADT.invert_ord.name)
-    ),
     test_case("invert_ord(Lt) = Gt", `Quick, () =>
       check(
         option(ord_eq_testable),
@@ -50,17 +47,10 @@ let invert_ord_tests = {
 
 let of_atom_compare_tests = {
   /* of_atom_compare on an Int compare entry */
-  let fn =
-    BuiltinsADT.of_atom_compare((
-      "int_compare",
-      Atom.Cmp(Atom.Int, Bigint.compare),
-    ));
+  let fn = BuiltinsADT.of_atom_compare(Atom.Cmp(Atom.Int, Bigint.compare));
   let big = i => IdTagged.FreshGrammar.Exp.big_int(Bigint.of_int(i));
   let pair = (a, b) => IdTagged.FreshGrammar.Exp.tuple([big(a), big(b)]);
   [
-    test_case("of_atom_compare: preserves the name", `Quick, () =>
-      check(string, "name", "int_compare", fn.name)
-    ),
     test_case("of_atom_compare: 1 < 2 returns Lt", `Quick, () =>
       check(
         option(ord_eq_testable),

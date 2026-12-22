@@ -218,15 +218,10 @@ let module_of_encoding = (e: encoding): (module ENCODING) =>
  * change it. */
 module Active = MarshalEncoding;
 
-let error_response = exn =>
-  switch (exn) {
-  | Language.EvaluatorError.Exception(reason) =>
-    print_endline("EvaluatorError:" ++ Language.EvaluatorError.show(reason));
-    Error(Language.ProgramResult.EvaulatorError(reason));
-  | exn =>
-    print_endline("EXN:" ++ Exn.to_string(exn));
-    Error(Language.ProgramResult.UnknownException(Exn.to_string(exn)));
-  };
+let error_response = exn => {
+  print_endline("EXN:" ++ Exn.to_string(exn));
+  Error(Language.ProgramResult.UnknownException(Exn.to_string(exn)));
+};
 
 let evaluate_sync = (req_value: Request.value): Response.value => {
   let Request.{ expr, eval_info_map, prev } = req_value;

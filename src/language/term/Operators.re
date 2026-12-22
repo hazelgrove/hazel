@@ -25,6 +25,19 @@ type op_bin_bool =
   | And
   | Or;
 
+/* op_bin_num without Minus: natural numbers can't be subtracted. Defined
+   before op_bin_num so that an unqualified Plus keeps its old meaning. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
+type op_bin_nat =
+  | Plus
+  | Times
+  | Power
+  | Divide
+  | LessThan
+  | LessThanOrEqual
+  | GreaterThan
+  | GreaterThanOrEqual;
+
 [@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_bin_num =
   | Plus
@@ -76,6 +89,18 @@ type op_bin_string =
 type op_bin_poly =
   | Equals
   | NotEquals;
+
+/* The binary operators with fixed atom types: those a builtin function
+   stands for, e.g. int_plus. Defined before op_un and op_bin so that an
+   unqualified Int keeps its old meaning. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
+type op_bin_atom =
+  | Int(op_bin_num)
+  | SInt(op_bin_num)
+  | Nat(op_bin_nat)
+  | Float(op_bin_float)
+  | Bool(op_bin_bool)
+  | String(op_bin_string);
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_un =
@@ -332,65 +357,95 @@ let sint_divide = (x, y) =>
     Ok(x / y);
   };
 
-let semantics_of_bin_op = (op: op_bin): bin_semantics =>
+/* An operator with fixed atom types, as a function of its operands. */
+type typed_bin_op =
+  | TypedBin(
+      Atom.kind('a),
+      Atom.kind('b),
+      Atom.kind('c),
+      ('a, 'b) => result('c, InvalidOperationError.t),
+    )
+    : typed_bin_op;
+
+let semantics_of_atom_op = (op: op_bin_atom): typed_bin_op =>
   switch (op) {
-  | Int(Plus) => Defined(Int, Int, Int, just(Bigint.(+)))
-  | Int(Minus) => Defined(Int, Int, Int, just(Bigint.(-)))
-  | Int(Times) => Defined(Int, Int, Int, just(Bigint.( * )))
-  | Int(Power) => Defined(Int, Int, Int, int_power)
-  | Int(Divide) => Defined(Int, Int, Int, int_divide)
-  | Int(LessThan) => Defined(Int, Int, Bool, just((<)))
-  | Int(LessThanOrEqual) => Defined(Int, Int, Bool, just((<=)))
-  | Int(GreaterThan) => Defined(Int, Int, Bool, just((>)))
-  | Int(GreaterThanOrEqual) => Defined(Int, Int, Bool, just((>=)))
+  | Int(Plus) => TypedBin(Int, Int, Int, just(Bigint.(+)))
+  | Int(Minus) => TypedBin(Int, Int, Int, just(Bigint.(-)))
+  | Int(Times) => TypedBin(Int, Int, Int, just(Bigint.( * )))
+  | Int(Power) => TypedBin(Int, Int, Int, int_power)
+  | Int(Divide) => TypedBin(Int, Int, Int, int_divide)
+  | Int(LessThan) => TypedBin(Int, Int, Bool, just((<)))
+  | Int(LessThanOrEqual) => TypedBin(Int, Int, Bool, just((<=)))
+  | Int(GreaterThan) => TypedBin(Int, Int, Bool, just((>)))
+  | Int(GreaterThanOrEqual) => TypedBin(Int, Int, Bool, just((>=)))
 
-  | SInt(Plus) => Defined(SInt, SInt, SInt, just((+)))
-  | SInt(Minus) => Defined(SInt, SInt, SInt, just((-)))
-  | SInt(Times) => Defined(SInt, SInt, SInt, just(( * )))
-  | SInt(Power) => Defined(SInt, SInt, SInt, sint_power)
-  | SInt(Divide) => Defined(SInt, SInt, SInt, sint_divide)
-  | SInt(LessThan) => Defined(SInt, SInt, Bool, just((<)))
-  | SInt(LessThanOrEqual) => Defined(SInt, SInt, Bool, just((<=)))
-  | SInt(GreaterThan) => Defined(SInt, SInt, Bool, just((>)))
-  | SInt(GreaterThanOrEqual) => Defined(SInt, SInt, Bool, just((>=)))
+  | SInt(Plus) => TypedBin(SInt, SInt, SInt, just((+)))
+  | SInt(Minus) => TypedBin(SInt, SInt, SInt, just((-)))
+  | SInt(Times) => TypedBin(SInt, SInt, SInt, just(( * )))
+  | SInt(Power) => TypedBin(SInt, SInt, SInt, sint_power)
+  | SInt(Divide) => TypedBin(SInt, SInt, SInt, sint_divide)
+  | SInt(LessThan) => TypedBin(SInt, SInt, Bool, just((<)))
+  | SInt(LessThanOrEqual) => TypedBin(SInt, SInt, Bool, just((<=)))
+  | SInt(GreaterThan) => TypedBin(SInt, SInt, Bool, just((>)))
+  | SInt(GreaterThanOrEqual) => TypedBin(SInt, SInt, Bool, just((>=)))
 
-  | Nat(Plus) => Defined(Nat, Nat, Nat, just(Bigint.(+)))
+  | Nat(Plus) => TypedBin(Nat, Nat, Nat, just(Bigint.(+)))
+  | Nat(Times) => TypedBin(Nat, Nat, Nat, just(Bigint.( * )))
+  | Nat(Power) => TypedBin(Nat, Nat, Nat, just(Bigint.pow))
+  | Nat(Divide) => TypedBin(Nat, Nat, Nat, int_divide)
+  | Nat(LessThan) => TypedBin(Nat, Nat, Bool, just((<)))
+  | Nat(LessThanOrEqual) => TypedBin(Nat, Nat, Bool, just((<=)))
+  | Nat(GreaterThan) => TypedBin(Nat, Nat, Bool, just((>)))
+  | Nat(GreaterThanOrEqual) => TypedBin(Nat, Nat, Bool, just((>=)))
+
+  | Float(Plus) => TypedBin(Float, Float, Float, just((+.)))
+  | Float(Minus) => TypedBin(Float, Float, Float, just((-.)))
+  | Float(Times) => TypedBin(Float, Float, Float, just(( *. )))
+  | Float(Power) => TypedBin(Float, Float, Float, just(( ** )))
+  | Float(Divide) => TypedBin(Float, Float, Float, just((/.)))
+  | Float(LessThan) => TypedBin(Float, Float, Bool, just((<)))
+  | Float(LessThanOrEqual) => TypedBin(Float, Float, Bool, just((<=)))
+  | Float(GreaterThan) => TypedBin(Float, Float, Bool, just((>)))
+  | Float(GreaterThanOrEqual) => TypedBin(Float, Float, Bool, just((>=)))
+  | Float(Equals) => TypedBin(Float, Float, Bool, just((==)))
+  | Float(NotEquals) => TypedBin(Float, Float, Bool, just((!=)))
+
+  | String(Concat) => TypedBin(String, String, String, just((++)))
+
+  | Bool(And) => TypedBin(Bool, Bool, Bool, just((&&))) // Note: booleans have extra short-cutting rules in transition
+  | Bool(Or) => TypedBin(Bool, Bool, Bool, just((||)))
+  };
+
+let semantics_of_bin_op = (op: op_bin): bin_semantics => {
+  let defined = (op: op_bin_atom): bin_semantics =>
+    switch (semantics_of_atom_op(op)) {
+    | TypedBin(x, y, z, f) => Defined(x, y, z, f)
+    };
+  switch (op) {
+  | Int(op) => defined(Int(op))
+  | SInt(op) => defined(SInt(op))
   | Nat(Minus) =>
     Undefined(
       "Cannot subtract natural numbers, for truncated subtraction use `monus`",
     )
-  | Nat(Times) => Defined(Nat, Nat, Nat, just(Bigint.( * )))
-  | Nat(Power) => Defined(Nat, Nat, Nat, just(Bigint.pow))
-  | Nat(Divide) => Defined(Nat, Nat, Nat, int_divide)
-  | Nat(LessThan) => Defined(Nat, Nat, Bool, just((<)))
-  | Nat(LessThanOrEqual) => Defined(Nat, Nat, Bool, just((<=)))
-  | Nat(GreaterThan) => Defined(Nat, Nat, Bool, just((>)))
-  | Nat(GreaterThanOrEqual) => Defined(Nat, Nat, Bool, just((>=)))
-
-  | Float(Plus) => Defined(Float, Float, Float, just((+.)))
-  | Float(Minus) => Defined(Float, Float, Float, just((-.)))
-  | Float(Times) => Defined(Float, Float, Float, just(( *. )))
-  | Float(Power) => Defined(Float, Float, Float, just(( ** )))
-  | Float(Divide) => Defined(Float, Float, Float, just((/.)))
-  | Float(LessThan) => Defined(Float, Float, Bool, just((<)))
-  | Float(LessThanOrEqual) => Defined(Float, Float, Bool, just((<=)))
-  | Float(GreaterThan) => Defined(Float, Float, Bool, just((>)))
-  | Float(GreaterThanOrEqual) => Defined(Float, Float, Bool, just((>=)))
-  | Float(Equals) => Defined(Float, Float, Bool, just((==)))
-  | Float(NotEquals) => Defined(Float, Float, Bool, just((!=)))
-
-  | String(Concat) => Defined(String, String, String, just((++)))
-
-  | Bool(And) => Defined(Bool, Bool, Bool, just((&&))) // Note: booleans have extra short-cutting rules in transition
-  | Bool(Or) => Defined(Bool, Bool, Bool, just((||)))
-
-  | Poly(Equals) => DefinedPoly(Equals)
-  | Poly(NotEquals) => DefinedPoly(NotEquals)
+  | Nat(Plus) => defined(Nat(Plus))
+  | Nat(Times) => defined(Nat(Times))
+  | Nat(Power) => defined(Nat(Power))
+  | Nat(Divide) => defined(Nat(Divide))
+  | Nat(LessThan) => defined(Nat(LessThan))
+  | Nat(LessThanOrEqual) => defined(Nat(LessThanOrEqual))
+  | Nat(GreaterThan) => defined(Nat(GreaterThan))
+  | Nat(GreaterThanOrEqual) => defined(Nat(GreaterThanOrEqual))
+  | Float(op) => defined(Float(op))
+  | Bool(op) => defined(Bool(op))
+  | String(op) => defined(String(op))
+  | Poly(op) => DefinedPoly(op)
   };
+};
 
 /* ========== BUILTINS ========== */
 
-let op_name = (op: op_bin): string =>
+let op_name = (op: op_bin_atom): string =>
   switch (op) {
   | Int(Plus) => "int_plus"
   | Int(Minus) => "int_minus"
@@ -411,7 +466,6 @@ let op_name = (op: op_bin): string =>
   | SInt(GreaterThan) => "sint_gt"
   | SInt(GreaterThanOrEqual) => "sint_gte"
   | Nat(Plus) => "nat_plus"
-  | Nat(Minus) => "nat_minus"
   | Nat(Times) => "nat_times"
   | Nat(Power) => "nat_power"
   | Nat(Divide) => "nat_divide"
@@ -433,19 +487,9 @@ let op_name = (op: op_bin): string =>
   | String(Concat) => "string_concat"
   | Bool(And) => "bool_and"
   | Bool(Or) => "bool_or"
-  | Poly(Equals) => "poly_eq"
-  | Poly(NotEquals) => "poly_neq"
   };
 
-let builtins = {
-  Atom.(
-    all_of_op_bin
-    |> List.filter_map(~f=op =>
-         switch (semantics_of_bin_op(op)) {
-         | Undefined(_) => None
-         | DefinedPoly(_) => None
-         | Defined(x, y, z, f) => Some((op_name(op), TwoFun(x, y, z, f)))
-         }
-       )
-  );
-};
+let builtin_of_op = (op: op_bin_atom): Atom.builtin =>
+  switch (semantics_of_atom_op(op)) {
+  | TypedBin(x, y, z, f) => TwoFun(x, y, z, f)
+  };

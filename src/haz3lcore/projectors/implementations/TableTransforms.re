@@ -450,8 +450,8 @@ let sort_column =
     : option(list(transform)) => {
   let compare_fn =
     Option.bind(column_type, ~f=atom_cls_of_typ)
-    |> Option.map(~f=Atom.compare_builtin)
-    |> Option.join;
+    |> Option.bind(~f=Atom.comparable_cls_of_cls)
+    |> Option.map(~f=cls => BuiltinFun.to_string(Compare(cls)));
   switch (compare_fn) {
   | Some(compare_fn_name) =>
     let cmp_call =
@@ -472,7 +472,7 @@ let sort_column =
     let body =
       descending
         ? IdTagged.FreshGrammar.Exp.(
-            ap(Forward, var(BuiltinsADT.invert_ord.name), cmp_call)
+            ap(Forward, var(BuiltinFun.to_string(InvertOrd)), cmp_call)
           )
         : cmp_call;
     let sort_transform =

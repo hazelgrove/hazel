@@ -4,9 +4,9 @@ type const = {
   typ: Typ.term,
   imp: DHExp.t,
 };
+/* A builtin implemented in OCaml; Builtins.fn_of gives each BuiltinFun.t's. */
 [@deriving (show({ with_path: false }), sexp)]
 type fn = {
-  name: Var.t,
   arg: Typ.term,
   ret: Typ.term,
   imp: DHExp.t => option(DHExp.t),
@@ -23,17 +23,12 @@ type hazel_fn = {
 [@deriving (show({ with_path: false }), sexp)]
 type builtin =
   | Const(const)
-  | Fn(fn)
+  | Fn(BuiltinFun.t, fn)
   | HazelFn(hazel_fn);
-[@deriving (show({ with_path: false }), sexp)]
-type forms = Util.VarMap.t_(DHExp.t => option(DHExp.t));
 module Fresh = IdTagged.FreshGrammar;
-let fn_builtin: fn => builtin;
 let const_builtin: const => builtin;
 let hazel_fn_builtin: hazel_fn => builtin;
 let ctx_entry_of_builtin: builtin => Ctx.entry;
-let form_of_builtin:
-  builtin => option((string, TermBase.exp_t => option(TermBase.exp_t)));
 let imp_of_builtin: builtin => (string, TermBase.exp_t);
 let name_of_builtin: builtin => string;
 exception BuiltinAlreadyDefined(Var.t);
@@ -48,4 +43,7 @@ let ternary:
   option(DHExp.t);
 let float_op:
   (float => float, DHExp.t) => option(Grammar.exp_t(IdTagged.IdTag.t));
-let of_atom_builtin: ((string, Atom.builtin)) => builtin;
+let of_atom_builtin: Atom.builtin => fn;
+/* The mod builtin for one class. Its DivideByZero hole holds the whole
+   call. */
+let mod_fn: Atom.num_cls => fn;

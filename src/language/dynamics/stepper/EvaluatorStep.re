@@ -316,8 +316,6 @@ module Decompose = {
         Result.Step(rq_steps)
       | Step(s) =>
         Result.Step([EvalObj.mk(Mark, env, undo, s.kind), ...rq_steps])
-      // TODO: Actually show these exceptions to the user!
-      | exception (EvaluatorError.Exception(_)) => Result.Indet
       };
     };
 

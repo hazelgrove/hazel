@@ -264,7 +264,8 @@ module FreshGrammar: {
         Grammar.exp_t(IdTag.t)
       ) =>
       Grammar.exp_t(IdTag.t);
-    let builtin_fun: (~ann: IdTag.t=?, string) => Grammar.exp_t(IdTag.t);
+    let builtin_fun:
+      (~ann: IdTag.t=?, BuiltinFun.t) => Grammar.exp_t(IdTag.t);
     let match:
       (
         ~ann: IdTag.t=?,

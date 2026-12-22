@@ -1286,6 +1286,41 @@ let concave_marker_group = (
   concave_marker_tests,
 );
 
+/* The parser never produces AST.BuiltinFun; it only comes from of_core, so
+   these go through Conversion directly. */
+let builtin_fun_group = {
+  /* The bool-annotated grammar Conversion works over. */
+  module IndicatedG =
+    Grammar.Factory({
+      type t = bool;
+      let default_value = () => false;
+    });
+  let of_ast = (ast: AST.exp): Exp.t =>
+    Grammar.map_exp_annotation(
+      _ => IdTagged.IdTag.temp(),
+      Conversion.Exp.of_menhir_ast(ast),
+    );
+  (
+    "MenhirParser.BuiltinFun",
+    [
+      test_case("of_core then of_menhir_ast keeps every builtin", `Quick, () =>
+        List.iter(BuiltinFun.all, ~f=f =>
+          alco_check(
+            BuiltinFun.to_string(f),
+            Fresh.Exp.builtin_fun(f),
+            of_ast(Conversion.Exp.of_core(IndicatedG.Exp.builtin_fun(f))),
+          )
+        )
+      ),
+      test_case("a name of no builtin converts to Invalid", `Quick, () =>
+        List.iter(["mod", "poly_eq", "int_of_int", ""], ~f=s =>
+          alco_check(s, Fresh.Exp.invalid(s), of_ast(BuiltinFun(s)))
+        )
+      ),
+    ],
+  );
+};
+
 /* Menhir AST shrinkers, and converting core types to Menhir's AST. */
 let shrink_and_convert_group = {
   let exp = testable(MenhirParser.AST.pp_exp, MenhirParser.AST.equal_exp);

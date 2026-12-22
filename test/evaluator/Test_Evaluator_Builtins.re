@@ -20,7 +20,7 @@ let tests = (
         BuiltinsADT.Ord.lt,
         ap(
           Forward,
-          builtin_fun("string_compare"),
+          builtin_fun(Compare(String)),
           asc(
             tuple([string("Hello"), string("World")]),
             Typ.(prod([Typ.unknown(Internal), Typ.unknown(Internal)])),
@@ -40,7 +40,7 @@ let tests = (
         BuiltinsADT.Ord.lt,
         ap(
           Forward,
-          builtin_fun("string_compare"),
+          builtin_fun(Compare(String)),
           asc(
             tuple([
               asc(string("Hello"), Typ.unknown(Internal)),
@@ -72,7 +72,7 @@ let tests = (
         bool(true),
         ap(
           Forward,
-          builtin_fun("string_match"),
+          builtin_fun(String(Match)),
           tuple([string("hazel"), string("hazel")]),
         ),
       )
@@ -83,7 +83,7 @@ let tests = (
         bool(false),
         ap(
           Forward,
-          builtin_fun("string_match"),
+          builtin_fun(String(Match)),
           tuple([string("hazel"), string("world")]),
         ),
       )
@@ -94,7 +94,7 @@ let tests = (
         string("worldworld"),
         ap(
           Forward,
-          builtin_fun("string_replace"),
+          builtin_fun(String(Replace)),
           tuple([string("ha*zel"), string("hazelhzel"), string("world")]),
         ),
       )
@@ -105,7 +105,7 @@ let tests = (
         int(0),
         ap(
           Forward,
-          builtin_fun("string_search"),
+          builtin_fun(String(Search)),
           tuple([string("h.+z"), string("hazel"), int(0)]),
         ),
       )
@@ -116,7 +116,7 @@ let tests = (
         int(-1),
         ap(
           Forward,
-          builtin_fun("string_search"),
+          builtin_fun(String(Search)),
           tuple([string("foo"), string("hazel"), int(0)]),
         ),
       )

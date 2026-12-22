@@ -2,19 +2,39 @@ open BuiltinsUtil;
 
 /* Built-in functions for Hazel. */
 
+let make_fn: BuiltinFun.t => fn =
+  fun
+  | Print => BuiltinsBase.print_fn
+  | Fst => BuiltinsBase.fst_fn
+  | Snd => BuiltinsBase.snd_fn
+  | InvertOrd => BuiltinsADT.invert_ord
+  | Num(f) => BuiltinsBase.num_fn(f)
+  | String(f) => BuiltinsBase.string_fn(f)
+  | Labels(f) => BuiltinsTupleOperations.labels_fn(f)
+  | Color(f) => BuiltinsColor.color_fn(f)
+  | Op(op) => of_atom_builtin(Operators.builtin_of_op(op))
+  | Convert(c) => of_atom_builtin(Atom.converter(c))
+  | Compare(cls) => BuiltinsADT.of_atom_compare(Atom.compare_of_cls(cls))
+  | Mod(cls) => mod_fn(cls);
+
+/* Every builtin is built once, at startup, and shared after that, so a
+   builtin call doesn't rebuild its record, closures and types. Keyed by
+   name: each builtin has its own (Test_BuiltinFun pins that). */
+let fn_of: BuiltinFun.t => fn = {
+  let built = Hashtbl.create((module String));
+  let fn_of = f =>
+    Hashtbl.find_or_add(built, BuiltinFun.to_string(f), ~default=() =>
+      make_fn(f)
+    );
+  List.iter(BuiltinFun.all, ~f=f => ignore(fn_of(f): fn));
+  fn_of;
+};
+
 let builtins =
-  List.map(~f=fn_builtin, BuiltinsBase.misc_fns)
-  @ List.map(~f=fn_builtin, BuiltinsBase.string_fns)
-  @ List.map(~f=fn_builtin, BuiltinsBase.pair_fns)
-  @ List.map(~f=of_atom_builtin, Atom.converter_builtins)
-  @ List.map(~f=fn_builtin, BuiltinsADT.ord_builtins)
-  @ List.map(~f=of_atom_builtin, Operators.builtins)
+  List.map(BuiltinFun.all, ~f=f => Fn(f, fn_of(f)))
   @ List.map(~f=hazel_fn_builtin, BuiltinsList.builtins)
   @ List.map(~f=hazel_fn_builtin, BuiltinsADT.builtins)
-  @ List.map(~f=fn_builtin, BuiltinsBase.numeric_fns)
-  @ List.map(~f=const_builtin, BuiltinsBase.numeric_constants)
-  @ List.map(~f=fn_builtin, BuiltinsTupleOperations.builtins)
-  @ List.map(~f=fn_builtin, BuiltinsColor.builtins);
+  @ List.map(~f=const_builtin, BuiltinsBase.numeric_constants);
 
 let builtins =
   List.sort(
@@ -46,8 +66,6 @@ let ctx_init: option(Operators.mode) => Ctx.t = use_mode => {
   use_mode,
   entries: ctx_entries,
 };
-
-let forms_init: forms = List.filter_map(~f=form_of_builtin, builtins);
 
 let env_init: Environment.t(Exp.t) =
   builtins

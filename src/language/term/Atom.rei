@@ -1,4 +1,17 @@
 [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
+type num_cls =
+  | Int
+  | SInt
+  | Nat
+  | Float;
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
+type comparable_cls =
+  | Int
+  | SInt
+  | Nat
+  | Float
+  | String;
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Int
   | SInt
@@ -23,6 +36,8 @@ type t =
   | String(string);
 let cls_of_kind: kind('a) => cls;
 let cls_of_t: t => cls;
+let cls_of_num_cls: num_cls => cls;
+let comparable_cls_of_cls: cls => option(comparable_cls);
 let unbox: (kind('a), t) => option('a);
 type wrapper =
   | V('a, kind('a)): wrapper;
@@ -50,8 +65,43 @@ type builtin =
     : builtin;
 type compare_entry =
   | Cmp(kind('a), ('a, 'a) => int): compare_entry;
-let compare_of_cls: cls => option(compare_entry);
-let compare_builtin: cls => option(string);
-let compare_builtins: list((string, compare_entry));
-let conversions_from: cls => list((string, cls));
-let converter_builtins: list((string, builtin));
+let compare_of_cls: comparable_cls => compare_entry;
+type mod_entry =
+  | Mod(kind('a), ('a, 'a) => Core.result('a, InvalidOperationError.t))
+    : mod_entry;
+let mod_of_cls: num_cls => mod_entry;
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
+type conversion =
+  | SIntOfInt
+  | NatOfInt
+  | FloatOfInt
+  | BoolOfInt
+  | StringOfInt
+  | IntOfSInt
+  | NatOfSInt
+  | FloatOfSInt
+  | BoolOfSInt
+  | StringOfSInt
+  | IntOfNat
+  | SIntOfNat
+  | FloatOfNat
+  | BoolOfNat
+  | StringOfNat
+  | IntOfFloat
+  | SIntOfFloat
+  | NatOfFloat
+  | BoolOfFloat
+  | StringOfFloat
+  | IntOfBool
+  | SIntOfBool
+  | NatOfBool
+  | FloatOfBool
+  | StringOfBool
+  | IntOfString
+  | SIntOfString
+  | NatOfString
+  | FloatOfString
+  | BoolOfString;
+let classes_of_conversion: conversion => (cls, cls);
+let conversions_from: cls => list(conversion);
+let converter: conversion => builtin;
