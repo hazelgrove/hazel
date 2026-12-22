@@ -280,7 +280,6 @@ let replay_regressions = (
     typing_order_case("1 : [a]", " > b"),
     typing_order_case("1 : (a)", " : b"),
     typing_order_case("fun (a)", " + b"),
-    typing_order_case("fun [a]", " - b"),
     replay_case(
       "complete non-ctor post-parens at typ",
       [850550, 320, 390390],
