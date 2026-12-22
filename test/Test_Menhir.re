@@ -580,6 +580,27 @@ let tests =
           );
         },
       ),
+      test_case(
+        "Chained type projections bind to the left",
+        `Quick,
+        () => {
+          let t =
+            Typ.(
+              prod_projection(
+                prod_projection(var("A"), label("b")),
+                label("c"),
+              )
+            );
+          let e = ty_alias(TPat.var("R"), t, int(1));
+          check(
+            Alcotest.string,
+            "projection",
+            "type R = A.b.c in 1",
+            print_exp(e),
+          );
+          check_printed_term(e);
+        },
+      ),
       full_parser_test("Integer Literal", int(8), "8"),
       full_parser_test(
         "Fun",

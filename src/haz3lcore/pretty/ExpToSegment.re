@@ -1156,6 +1156,15 @@ and parenthesize_typ =
   let enclosed = inner =>
     already_paren || !should_auto_wrap_tuple
       ? inner : Parens(inner) |> Typ.fresh;
+  let projection_or_atom = t => {
+    let t = parenthesize_typ(t);
+    switch (t.term) {
+    | ProdProjection(_) => t
+    /* Only projection has a shared binding rule in these positions.
+       Every other operand must satisfy the tighter arrow threshold. */
+    | _ => paren_typ_at(Precedence.type_arrow, t)
+    };
+  };
   let (term, rewrap) = Typ.unwrap(typ);
   switch (term) {
   /* An invalid face is an Exp-sorted tile: bare in a type it drags the
@@ -1237,26 +1246,18 @@ and parenthesize_typ =
       |> rewrap;
     enclosed(inner);
   | ProdProjection(t1, t2) =>
-    /* The two parsers order `.` and `->` oppositely, so parenthesize both
-       sides at type_arrow and an arrow gets parens either way. */
+    /* Both parsers associate projections to the left, but disagree
+       about arrows. A projection on the right needs its own parens. */
     ProdProjection(
-      parenthesize_typ(t1) |> paren_typ_at(Precedence.type_arrow),
+      projection_or_atom(t1),
       parenthesize_typ(t2) |> paren_typ_at(Precedence.type_arrow),
     )
     |> rewrap
   | ProdExtension(t1, t2) =>
     /* MakeTerm groups extensions to the right and binds arrows tighter.
-       Menhir does the opposite. A projection can stay bare in an
-       extension in either parser. */
-    let operand = t => {
-      let t = parenthesize_typ(t);
-      switch (t.term) {
-      | ProdProjection(_) => t
-      /* All other operands follow the tighter arrow threshold. */
-      | _ => paren_typ_at(Precedence.type_arrow, t)
-      };
-    };
-    ProdExtension(operand(t1), operand(t2)) |> rewrap;
+       Menhir does the opposite. Projections bind tighter than extensions
+       in both parsers. */
+    ProdExtension(projection_or_atom(t1), projection_or_atom(t2)) |> rewrap
   | Rec(tp, t) =>
     Rec(
       tp,
