@@ -386,10 +386,8 @@ let rec go =
       when String.contains(char, '\n') && Zipper.within_string_or_label(z) =>
     text_in_string(~elaborated=statics.elaborated, z, char)
     |> return(Cant_insert)
-  /* A clipboard without text, such as an image, reads as "". Pasting it
-     replaces nothing, so a selection stays, and the code below, which mends
-     the program around what replaced the selection, must not run: it would
-     join the pieces on both sides as if the selected ones were gone. */
+  /* A clipboard without text, such as an image, reads as "". There is nothing
+     to paste, so a selection stays, also one that starts inside a token. */
   | Paste("") => Error(CantPaste)
   | Paste(clipboard) =>
     let clipboard = Unicode.nfc_outside_strings(clipboard);

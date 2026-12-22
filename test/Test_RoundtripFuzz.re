@@ -373,20 +373,15 @@ let type_string = (s: string): Zipper.t =>
    defaults QCHECK_SEED) so only explicit seed sweeps hunt new
    counterexamples. A failure is a FINDING — shrink it (the reported
    int list decodes via action_of), fix or file it, promote the shrunk
-   case to a regression below. KNOWN OPEN FAMILIES (rare, from random
-   sweeps 2026-07-03):
-   - adjacent operator tokens where one is `:`-like drop one token
-     (`ce:(?+:u ...)` -> `ce:(? u ...)`): two ops in one Bin middle
-     share a single lexeme slot.
-   - an EQUIV-only case with identical display (`s  s  ld: [l ...`) —
-     piece-level diff needed to attribute.
-   And from a sweep of 50 seeds on 2026-12-22, by QCHECK_SEED (the arrows
-   are caret moves):
-   - 7: `t` <- `]` <- `l` `i` <- space -> `f` gains a space and a `?`.
-   - 108: `:? ?(>` loses `(`.
-   - 110: `:[|l[` loses `|`.
-   - 116: `:1()l` loses `()`.
-   - 123: `:]` <- `[>` prints the same text with a different structure. */
+   case to a regression below. KNOWN OPEN FAMILIES (sweeps of 2026-12-22; all
+   in types, by the keys typed, where <- moves the caret). A hole keeps its
+   operands and at most one operator, so its other pieces are not printed
+   back. The printer changes from #2894 to #2900 cure all of them:
+   - `:1()` loses `()`, and `:x`, newline, `x(*` loses `(`.
+   - `:(x|x+` loses `|`: two operators in a row, or one after a type.
+   - `:[+x(` gains a `(`: the parens after the first name of a sum.
+   - `:]` <- `[>` prints the same text with a different structure.
+   - `if"" t` gains a hole: a form finished from the start of its keyword. */
 
 /* Edit-derived regression cases (typed via the action harness, so they
    exercise editor molding/glomming, not parser-canonical states). These
@@ -639,6 +634,14 @@ let split_form_regressions = {
           @ select(Right, 5)
           @ [insert("(")],
         ~expected="((§x¦)e ?)~y",
+      ),
+      /* The new `(` takes the last `)`, so it ends up beside the selection,
+         which is its operand: no hole belongs there. */
+      split_form_case(
+        "paren over the end of a let and two open parens",
+        ~program="let x = 1 in f((?)",
+        ~edits=left(2) @ select(Left, 8) @ [insert("(")],
+        ~expected="let x = (§1 in f((?)~?)¦",
       ),
     ],
   );
