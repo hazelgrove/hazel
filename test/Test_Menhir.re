@@ -1880,6 +1880,24 @@ let found_parse = [
       go(Typ.unknown(Internal), UnknownType(Internal));
     },
   ),
+  /* An invalid token keeps its text in every sort. */
+  test_case("Conversion of_core keeps an invalid token's text", `Quick, () =>
+    List.iter(
+      ~f=
+        (e: AST.exp) =>
+          check(
+            testable(AST.pp_exp, AST.equal_exp),
+            "of_core undoes of_menhir_ast",
+            e,
+            Conversion.Exp.(of_core(of_menhir_ast(e))),
+          ),
+      AST.[
+        InvalidExp("^o^"),
+        Fun(InvalidPat("o^o"), Undefined, None),
+        Module([ModItemExp(InvalidExp("^w^"))]),
+      ],
+    )
+  ),
   /* Shrinking maps a term to the Menhir AST and back, so that must keep a
      one-argument partial application and a tuple extension. */
   test_case(
