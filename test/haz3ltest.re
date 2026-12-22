@@ -106,6 +106,7 @@ let suites =
       Test_Equality.tests,
       Test_Substitution.tests,
       Test_MapPieceIdentity.tests,
+      Test_EditSharing.tests,
       Test_TypHash.tests,
     ]
     @ Test_Unicode.tests

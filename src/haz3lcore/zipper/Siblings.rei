@@ -3,6 +3,10 @@ type t = (Segment.t, Segment.t);
 let zip: (~sel: Segment.t=?, t) => list(Base.piece);
 let prepend: (Util.Direction.t, Segment.t, t) => t;
 let concat: list(t) => t;
+/* Segment.ptr_eq on each side. */
+let ptr_eq: (t, t) => bool;
+/* Segment.keep on each side. */
+let keep: (~old: t, t) => t;
 let remold: (t, Sort.t) => t;
 let shapes: t => (Nib.Shape.t, Nib.Shape.t);
 let push: (Util.Direction.t, Piece.t, t) => t;

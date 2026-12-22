@@ -218,7 +218,7 @@ let rescan_parent_shards = (z: t): t => {
 let rescan_reassemble = (~with_parent=false, d: Direction.t, z: t, ~root): t => {
   let siblings = Siblings.rescan(z.relatives.siblings);
   let z =
-    if (siblings == z.relatives.siblings) {
+    if (Siblings.ptr_eq(siblings, z.relatives.siblings)) {
       z;
     } else {
       let relatives =
