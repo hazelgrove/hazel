@@ -422,3 +422,60 @@ let instantiation_args_for =
   | Some(_)
   | None => []
   };
+
+/* The schema of constructor [name] at [ana]'s type arguments, or [syn] when
+   it takes none there. */
+let at_type_args =
+    (~allow_poly, ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ~syn: Typ.t)
+    : Typ.t =>
+  switch (
+    lookup_ctr_for_ana(ctx, name, ana),
+    instantiation_args_for(~allow_poly, ctx, name, ana),
+  ) {
+  | (Some({ typ: { term: Poly(binder, body), _ }, _ }), [_, ..._] as args) =>
+    let binders = TPat.binders_of(binder);
+    List.length(args) == List.length(binders)
+      ? Typ.subst_many(args, binders, body) : syn;
+  /* Without a quantified schema and arguments for it, there is nothing to
+     instantiate. */
+  | (Some(_) | None, _) => syn
+  };
+
+let exp_typ =
+    (ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ty: option(option(Typ.t)))
+    : (Typ.t, list(Mark.t)) => {
+  let (syn, marks) = syn_marks_ctr(ctx, name, ana, ty);
+  (
+    Option.is_none(ty)
+      ? at_type_args(~allow_poly=true, ctx, name, ana, ~syn) : syn,
+    marks,
+  );
+};
+
+let pat_typ =
+    (
+      ~is_ap_head: bool,
+      ctx: Ctx.t,
+      name: Constructor.t,
+      ana: Typ.t,
+      ty: option(option(Typ.t)),
+    )
+    : (Typ.t, list(Mark.t)) => {
+  let (syn, marks) = syn_marks_ctr(ctx, name, ana, ty);
+  /* When the expected type says nothing about a polymorphic constructor's
+     type arguments (`case o | Some(n) => …` with `o` unannotated), it is
+     used at unknown ones, as in expressions, rather than as its `poly`
+     schema. */
+  let syn =
+    Option.is_none(ty) && is_poly(syn)
+      ? at_type_args(~allow_poly=false, ctx, name, ana, ~syn) : syn;
+  /* Only the head of a constructor application pattern may have an arrow
+     type: a bare constructor pattern matches a value of the sum type, so a
+     constructor that takes an argument needs one here, even when the
+     scrutinee is itself a function (issue 1547). */
+  let missing_arg =
+    !is_ap_head
+    && List.is_empty(marks)
+    && Typ.is_arrow(Typ.weak_head_normalize(ctx, syn));
+  (syn, missing_arg ? [Mark.CtrPatMissingArg(name)] : marks);
+};

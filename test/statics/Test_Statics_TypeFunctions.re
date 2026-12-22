@@ -1043,5 +1043,71 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
         )
       )
     ),
+    /* 2254/F148: completion and statics give a constructor one type. */
+    test_case(
+      "a constructor is suggested exactly where statics accepts it", `Quick, () =>
+      List.iter(
+        [
+          "Option(Int)",
+          "Int -> Option(Int)",
+          "Bool -> Option(Int)",
+          "poly a -> Option(a)",
+          "poly a -> a -> Option(a)",
+          "poly a -> Int -> Option(a)",
+          "Either(Int, Bool)",
+          "Int -> Either(Int, Bool)",
+          "Bool -> Either(Int, Bool)",
+          "poly a, b -> a -> Either(a, b)",
+          "Int",
+          "[Option(Int)]",
+        ],
+        ~f=ty => {
+          let hole =
+            info_where(
+              statics(parse_exp("let x : " ++ ty ++ " = ? in 1")),
+              fun
+              | EmptyHole => true
+              | _ => false,
+            );
+          let offered =
+            Haz3lcore.TyDiCtx.suggest_variable(InfoExp(hole))
+            |> List.map(~f=(s: Haz3lcore.TyDiSuggestion.t) => s.content);
+          List.iter(["None", "Some", "L", "R"], ~f=ctr =>
+            check(
+              bool,
+              ctr ++ " : " ++ ty,
+              List.is_empty(
+                errors(
+                  statics(
+                    parse_exp("let x : " ++ ty ++ " = " ++ ctr ++ " in 1"),
+                  ),
+                ),
+              ),
+              List.mem(offered, ctr, ~equal=String.equal),
+            )
+          );
+          /* `C(` is offered where applying `C` fits and `C` alone does not. */
+          List.iter(
+            ["Some", "L", "R"],
+            ~f=ctr => {
+              let fits = def =>
+                List.is_empty(
+                  errors(
+                    statics(
+                      parse_exp("let x : " ++ ty ++ " = " ++ def ++ " in 1"),
+                    ),
+                  ),
+                );
+              check(
+                bool,
+                ctr ++ "(?) : " ++ ty,
+                fits(ctr ++ "(?)") && !fits(ctr),
+                List.mem(offered, ctr ++ "(", ~equal=String.equal),
+              );
+            },
+          );
+        },
+      )
+    ),
   ],
 );

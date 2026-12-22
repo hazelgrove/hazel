@@ -22,3 +22,14 @@ let wrap_typ_param_aps:
    unknowns instead. */
 let instantiation_args_for:
   (~allow_poly: bool=?, Ctx.t, Constructor.t, Typ.t) => list(Typ.t);
+/* The type of constructor [name] where [ana] is expected, and its marks, in
+   an expression and in a pattern: a polymorphic constructor's schema at the
+   type arguments [ana] implies. The last argument is the type a prior
+   elaboration recorded on the constructor, if any. What fits [ana] by these
+   is what completion offers (TyDiCtx). */
+let exp_typ:
+  (Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
+  (Typ.t, list(Mark.t));
+let pat_typ:
+  (~is_ap_head: bool, Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
+  (Typ.t, list(Mark.t));

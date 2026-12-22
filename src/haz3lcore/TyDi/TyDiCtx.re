@@ -54,39 +54,49 @@ let bound_livelits = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
     ctx.entries,
   );
 
-/* Peel a constructor schema's outer `Poly` (substituting `?` for the
-   binders) so a polymorphic constructor like `None : poly a ->
-   Option(a)` is checked against the user's expected type by its
-   gradually-typed instantiation `Option(?)` rather than the bare
-   `Poly` (which is never structurally consistent with a `Sum`). */
-let peel_poly_for_consistency = (ty: Typ.t): Typ.t =>
-  switch (Typ.term_of(ty)) {
-  | Poly(binder, body) =>
-    let binders = TPat.binders_of(binder);
-    let args =
-      List.init(List.length(binders), ~f=_ =>
-        Unknown(Internal) |> Typ.fresh
-      );
-    Typ.subst_many(args, binders, body);
-  /* Only a `Poly` has binders to instantiate, so any other type is already the
-     one to check. */
-  | _ => ty
-  };
+/* Where a constructor is suggested: the strategy its suggestion carries, and
+   the type statics gives a constructor there. */
+type ctr_position = {
+  wrap: strategy_common => strategy,
+  ctr_typ:
+    (~is_ap_head: bool, Ctx.t, Constructor.t, Typ.t) => (Typ.t, list(Mark.t)),
+};
+
+let exp_position: ctr_position = {
+  wrap: x => Exp(Common(x)),
+  ctr_typ: (~is_ap_head as _, ctx, name, ana) =>
+    ConstructorStaticsHelpers.exp_typ(ctx, name, ana, None),
+};
+
+let pat_position: ctr_position = {
+  wrap: x => Pat(Common(x)),
+  ctr_typ: (~is_ap_head, ctx, name, ana) =>
+    ConstructorStaticsHelpers.pat_typ(~is_ap_head, ctx, name, ana, None),
+};
+
+/* Whether statics accepts constructor [name] on its own where [ty] is
+   expected. */
+let ctr_fits =
+    ({ ctr_typ, _ }: ctr_position, ctx: Ctx.t, name, ty: Typ.t): bool => {
+  let (typ, marks) = ctr_typ(~is_ap_head=false, ctx, name, ty);
+  List.is_empty(marks) && Typ.is_consistent(ctx, ty, typ);
+};
 
 let bound_constructors =
-    (wrap: strategy_common => strategy, ty: Typ.t, ctx: Ctx.t)
-    : list(TyDiSuggestion.t) =>
-  /* get names of all constructor entries consistent with ty */
+    (position: ctr_position, ty: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
   List.filter_map(
     ~f=
       fun
       | Ctx.ConstructorEntry({ typ, name, _ })
-          when Typ.is_consistent(ctx, ty, peel_poly_for_consistency(typ)) =>
+          when ctr_fits(position, ctx, name, ty) =>
         Some({
           content: name,
-          strategy: wrap(FromCtx(typ)),
+          strategy: position.wrap(FromCtx(typ)),
         })
-      | _ => None,
+      | ConstructorEntry(_)
+      | VarEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
     ctx.entries,
   );
 
@@ -112,27 +122,35 @@ let bound_aps = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
     ctx.entries,
   );
 
+/* `C(` is suggested only when applying `C` is what yields the expected type:
+   where `C` already fits unapplied, it is suggested as it is. */
 let bound_constructor_aps =
-    (wrap, ty: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
+    (position: ctr_position, ty: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
   List.filter_map(
     ~f=
       fun
-      | Ctx.ConstructorEntry({ typ, name, _ }) =>
-        switch (Typ.term_of(peel_poly_for_consistency(typ))) {
-        | Arrow(_, ty_out) as arrow_term
-            when
-              Typ.is_consistent(ctx, ty, ty_out)
-              && !Typ.is_consistent(ctx, ty, arrow_term |> Typ.fresh) =>
-          Some({
-            content: name ++ "(",
-            strategy: wrap(FromCtxAp(ty_out)),
-          })
-        /* `C(` is suggested only when applying `C` is what yields the expected
-           type: a non-function cannot be applied, and a function the guard
-           rejects misses that type or already fits it unapplied. */
-        | _ => None
+      | Ctx.ConstructorEntry({ name, _ }) => {
+          let ana = Arrow(Unknown(SynSwitch) |> Typ.temp, ty) |> Typ.temp;
+          let (typ, marks) =
+            position.ctr_typ(~is_ap_head=true, ctx, name, ana);
+          switch (typ.term) {
+          | Arrow(_, ty_out)
+              when
+                List.is_empty(marks)
+                && Typ.is_consistent(ctx, ty, ty_out)
+                && !ctr_fits(position, ctx, name, ty) =>
+            Some({
+              content: name ++ "(",
+              strategy: position.wrap(FromCtxAp(ty_out)),
+            })
+          /* A constructor's type is an arrow exactly when it takes an
+             argument, so any other has nothing to be applied to. */
+          | _ => None
+          };
         }
-      | _ => None,
+      | VarEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
     ctx.entries,
   );
 
@@ -253,12 +271,12 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
     @ bound_aps(ana, ctx)
     @ bound_qualified(~prefix?, ana, ctx)
     @ bound_qualified_aps(~prefix?, ana, ctx)
-    @ bound_constructors(x => Exp(Common(x)), ana, ctx)
-    @ bound_constructor_aps(x => Exp(Common(x)), ana, ctx)
+    @ bound_constructors(exp_position, ana, ctx)
+    @ bound_constructor_aps(exp_position, ana, ctx)
   | InfoPat({ ana, co_ctx, _ }) =>
     free_variables(ana, ctx, co_ctx)
-    @ bound_constructors(x => Pat(Common(x)), ana, ctx)
-    @ bound_constructor_aps(x => Pat(Common(x)), ana, ctx)
+    @ bound_constructors(pat_position, ana, ctx)
+    @ bound_constructor_aps(pat_position, ana, ctx)
   | InfoTyp(_) => typ_context_entries(ctx)
   | _ => []
   };
@@ -299,11 +317,11 @@ let suggest_lookahead_variable =
     let exp_refs = ty =>
       bound_variables(ty, ctx)
       @ bound_qualified(~prefix?, ty, ctx)
-      @ bound_constructors(x => Exp(Common(x)), ty, ctx);
+      @ bound_constructors(exp_position, ty, ctx);
     let exp_aps = ty =>
       bound_aps(ty, ctx)
       @ bound_qualified_aps(~prefix?, ty, ctx)
-      @ bound_constructor_aps(x => Exp(Common(x)), ty, ctx);
+      @ bound_constructor_aps(exp_position, ty, ctx);
     switch (ana |> Typ.term_of) {
     | List(ty) =>
       List.map(~f=restrategize(" )::"), exp_aps(ty))
@@ -328,8 +346,8 @@ let suggest_lookahead_variable =
   | InfoPat({ ana, co_ctx, _ }) =>
     let pat_refs = ty =>
       free_variables(ty, ctx, co_ctx)
-      @ bound_constructors(x => Pat(Common(x)), ty, ctx);
-    let pat_aps = ty => bound_constructor_aps(x => Pat(Common(x)), ty, ctx);
+      @ bound_constructors(pat_position, ty, ctx);
+    let pat_aps = ty => bound_constructor_aps(pat_position, ty, ctx);
     switch (ana |> Typ.term_of) {
     | List(ty) =>
       List.map(~f=restrategize(" )::"), pat_aps(ty))

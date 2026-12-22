@@ -1824,11 +1824,12 @@ and uexp_to_info_map =
            term. Preserving parameterized alias form (`TypParamAp(Var("List"), Int)`)
            lets the surrounding `Ap` propagate it into nested constructor
            analyses for implicit instantiation. */
-        let ctor_ty =
-          switch (expectation_mismatch_mark(ctx, ana, syn_res)) {
-          | None => fixed_typ(ctx, ana, syn_res)
-          | Some(_) => syn_res
+        let refined = ty =>
+          switch (expectation_mismatch_mark(ctx, ana, ty)) {
+          | None => fixed_typ(ctx, ana, ty)
+          | Some(_) => ty
           };
+        let ctor_ty = refined(syn_res);
         let ctor_ty_for_ann = Typ.normalize(ctx, ctor_ty) |> Typ.all_ids_temp;
         /* The annotation the elaborated `Constructor` carries:
            - Polymorphic ctx-schema constructors carry the schema
@@ -1843,13 +1844,14 @@ and uexp_to_info_map =
              inside variants) for `DHExp.ty_comparable`.
            - Prior explicit ascriptions (`ty = Some(Some(_))`) are
              preserved as-is. */
-        let (raw_poly_schema, poly_schema) =
+        let poly_schema =
           switch (ConstructorStaticsHelpers.lookup_ctr_for_ana(ctx, ctr, ana)) {
-          | Some({ typ: { term: Poly(_), _ } as schema, _ }) => (
-              Some(schema),
-              Some(Typ.normalize(ctx, schema) |> Typ.all_ids_temp),
-            )
-          | _ => (None, None)
+          | Some({ typ: { term: Poly(_), _ } as schema, _ }) =>
+            Some(Typ.normalize(ctx, schema) |> Typ.all_ids_temp)
+          /* An alias without parameters: its constructors' types are not
+             quantified (Ctx.quantify_params). */
+          | Some(_)
+          | None => None
           };
         let type_args =
           Option.is_none(ty)
@@ -1896,30 +1898,13 @@ and uexp_to_info_map =
            by `ana` so parameterized alias forms propagate; where it
            does not, keep its own type so `add` marks the mismatch
            and settles on `ana` with an ascription. */
-        let (elab_syn_ty, syn_ty) =
-          switch (type_args, raw_poly_schema) {
-          | ([_, ..._], Some({ term: Poly(binder, body), _ })) =>
-            let binders = TPat.binders_of(binder);
-            if (List.length(binders) == List.length(type_args)) {
-              let inst_ty = Typ.subst_many(type_args, binders, body);
-              let elab_syn_ty =
-                switch (expectation_mismatch_mark(ctx, ana, inst_ty)) {
-                | None => fixed_typ(ctx, ana, inst_ty)
-                | Some(_) => inst_ty
-                };
-              (elab_syn_ty, inst_ty);
-            } else {
-              (ctor_ty, syn_res);
-            };
-          /* Without both type arguments and a `Poly` schema there is nothing to
-             substitute, so the constructor keeps its own type. */
-          | _ => (ctor_ty, syn_res)
-          };
+        let (syn_ty, _) =
+          ConstructorStaticsHelpers.exp_typ(ctx, ctr, ana, ty);
         /* The elaboration carries the type normalized; the recorded type
            keeps the aliases written, so messages name them. */
         add(
           ~elab_term,
-          ~elab_syn_ty,
+          ~elab_syn_ty=refined(syn_ty),
           ~syn_ty,
           ~marks=marks_res,
           ~co_ctx=CoCtx.empty,
@@ -4187,36 +4172,7 @@ and upat_to_info_map =
       );
     | Constructor(ctr, ty) =>
       let (syn_ctr, cms_ctr) =
-        ConstructorStaticsHelpers.syn_marks_ctr(ctx, ctr, ana, ty);
-      /* When the expected type says nothing about a polymorphic
-         constructor's type arguments (`case o | Some(n) => …` with `o`
-         unannotated), it is used at unknown ones, as in expressions,
-         rather than as its `poly` schema. */
-      let syn_ctr =
-        switch (ty, syn_ctr.term) {
-        | (None, Poly(binder, body)) =>
-          let binders = TPat.binders_of(binder);
-          let args =
-            ConstructorStaticsHelpers.instantiation_args_for(
-              ~allow_poly=false,
-              ctx,
-              ctr,
-              ana,
-            );
-          List.length(args) == List.length(binders)
-            ? Typ.subst_many(args, binders, body) : syn_ctr;
-        /* Only an unascribed `poly` schema needs type arguments filled in. */
-        | _ => syn_ctr
-        };
-      /* Only the head of a constructor application pattern may have an
-         arrow type: a bare constructor pattern matches a value of the sum
-         type, so a constructor that takes an argument needs one here, even
-         when the scrutinee is itself a function (issue 1547). */
-      let cms_ctr =
-        !is_ap_head
-        && List.is_empty(cms_ctr)
-        && Typ.is_arrow(Typ.weak_head_normalize(ctx, syn_ctr))
-          ? [Mark.CtrPatMissingArg(ctr)] : cms_ctr;
+        ConstructorStaticsHelpers.pat_typ(~is_ap_head, ctx, ctr, ana, ty);
       let elab_ty =
         switch (
           ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, ctr),
