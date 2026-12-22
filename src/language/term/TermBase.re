@@ -474,6 +474,10 @@ and Exp: {
           )
         },
     };
+    let rec_call = node => {
+      incr(IdTagged.built);
+      rec_call(node);
+    };
     x |> f_exp(rec_call);
   };
 }
@@ -575,6 +579,10 @@ and Pat: {
         | Projector(data, p) => Projector(data, pat_map_term(p))
         | Asc(e, t) => Asc(pat_map_term(e), typ_map_term(t))
         },
+    };
+    let rec_call = node => {
+      incr(IdTagged.built);
+      rec_call(node);
     };
     x |> f_pat(rec_call);
   };
@@ -752,6 +760,10 @@ and Typ: {
           )
         },
     };
+    let rec_call = node => {
+      incr(IdTagged.built);
+      rec_call(node);
+    };
     x |> f_typ(rec_call);
   };
 }
@@ -817,6 +829,10 @@ and TPat: {
         | Var(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         },
+    };
+    let rec_call = node => {
+      incr(IdTagged.built);
+      rec_call(node);
     };
     x |> f_tpat(rec_call);
   };
@@ -917,6 +933,10 @@ and Rul: {
             ),
           )
         },
+    };
+    let rec_call = node => {
+      incr(IdTagged.built);
+      rec_call(node);
     };
     x |> f_rul(rec_call);
   };
@@ -1045,6 +1065,10 @@ and Mod: {
         | ModuleMod(mp, e) => ModuleMod(mpat_map_term(mp), exp_map_term(e))
         },
     };
+    let rec_call = node => {
+      incr(IdTagged.built);
+      rec_call(node);
+    };
     x |> f_mod(rec_call);
   };
 }
@@ -1146,6 +1170,10 @@ and Sig: {
         | SigType(tp, t) => SigType(tpat_map_term(tp), typ_map_term(t))
         },
     };
+    let rec_call = node => {
+      incr(IdTagged.built);
+      rec_call(node);
+    };
     x |> f_sig(rec_call);
   };
 }
@@ -1214,7 +1242,11 @@ and MPat: {
         ~f_mpat,
         ~f_any,
       );
-    let rec rec_call = ({ term, _ } as mp: t) => {
+    let rec rec_call = node => {
+      incr(IdTagged.built);
+      rebuild(node);
+    }
+    and rebuild = ({ term, _ } as mp: t) => {
       ...mp,
       term:
         switch (term) {
