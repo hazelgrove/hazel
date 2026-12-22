@@ -1361,7 +1361,8 @@ let drop_dangling_grout = (subseg: Segment.t): Segment.t => {
 
 /* The members after an open form, in a part of their own. They were read as
  * part of that form, so a member's `let =` is a `let = in` without its `in`.
- * But the open form is closed before them, so make them members again. */
+ * But the open form is closed before them, so make them members again. Their
+ * children were read there too: after `type S = Int;`, a pattern as a type. */
 let rec as_members = (seg: Segment.t): Segment.t =>
   switch (seg) {
   | [] => []
@@ -1372,13 +1373,23 @@ let rec as_members = (seg: Segment.t): Segment.t =>
         List.split_while(tl, ~f=p =>
           !Option.exists(Piece.is_tile(p), ~f=Tile.is_semi)
         );
-      let member =
+      let member = {
+        ...t,
+        form,
+        sort,
+      };
+      let children =
+        List.map2_exn(t.children, Tile.mold(member).in_, ~f=(child, sort) =>
+          Segment.remold(child, sort)
+        );
+      [
         Piece.Tile({
-          ...t,
-          form,
-          sort,
-        });
-      [member, ...def] @ as_members(rest);
+          ...member,
+          children,
+        }),
+        ...def,
+      ]
+      @ as_members(rest);
     | [] => Tile.is_complete(t) ? [p, ...as_members(tl)] : seg
     }
   | [p, ...tl] => [p, ...as_members(tl)]

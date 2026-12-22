@@ -759,6 +759,7 @@ let tests = (
         [
           "let c = 3",
           "type S = Int;\n  let c = 3",
+          "type S = Int;\n  let c : Int = 3",
           "module N = {let z = 1};\n  let c = 3",
         ],
         ~f=typed_before_member(opened),
