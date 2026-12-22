@@ -2818,6 +2818,16 @@ let max_meet_work = 20_000;
    outside unfoldings is not counted: it is bounded by the types as
    written.
 
+   [families]: whether two heads that differ as written are one family, for
+   each pair of heads this meet has asked about. A meet asks it of the same
+   few heads over and over, as a family holds the families it is built from
+   and each unfolding makes new copies of them, and the answer takes the
+   normal form of both. It is kept by the heads as written (TypHash), and not
+   by the context: during one meet that grows only by abstract variables,
+   named apart from it and from both types (shared_binders), so what a name
+   free in a head stands for never changes. A head renamed under a binder is
+   another key, and at worst asked about again.
+
    Binding forms (`rec`, `poly`, `abs`) meet when their bodies do under a
    shared binder ([shared_binders]); a `poly ? -> …` whose binder is a single
    hole, the expected type of a type application's callee, matches a
@@ -2825,9 +2835,16 @@ let max_meet_work = 20_000;
    application meets through beta reduction, and a recursive family at an
    argument through one unfolding at a time (see the family cases). */
 let rec meet_within =
-        (~work: ref(int), ~seen: list((t, t)), ctx: Ctx.t, ty1: t, ty2: t)
+        (
+          ~work: ref(int),
+          ~families: Lazy.t(Hashtbl.t((TypHash.t, TypHash.t), bool)),
+          ~seen: list((t, t)),
+          ctx: Ctx.t,
+          ty1: t,
+          ty2: t,
+        )
         : option(t) => {
-  let meet = meet_within(~work);
+  let meet = meet_within(~work, ~families);
   let meet' = meet(~seen, ctx);
   let spend = (cost: int) => work := work^ - cost;
   let is_alias = name => Option.is_some(Ctx.lookup_alias(ctx, name));
@@ -2871,8 +2888,21 @@ let rec meet_within =
   let same_family = (fn1, fn2) =>
     switch (recursive_head(fn1), recursive_head(fn2)) {
     | (Some(r1), Some(r2)) =>
+      let by_normal_forms = () =>
+        fast_equal(normalize(ctx, r1), normalize(ctx, r2));
       fast_equal(r1, r2)
-      || fast_equal(normalize(ctx, r1), normalize(ctx, r2))
+      || (
+        switch (TypHash.hash(r1), TypHash.hash(r2)) {
+        | (Some(h1), Some(h2)) =>
+          Hashtbl.find_or_add(
+            Lazy.force(families),
+            (h1, h2),
+            ~default=by_normal_forms,
+          )
+        | (None, _)
+        | (_, None) => by_normal_forms()
+        }
+      );
     | (None, None)
     | (Some(_), None)
     | (None, Some(_)) => false
@@ -2946,8 +2976,7 @@ let rec meet_within =
         same_family(f1, f2)
         && !TypDeferral.has_deferral(a1)
         && !TypDeferral.has_deferral(a2) =>
-    /* The heads are equal, so either is their meet. To meet them would
-       compare the families inside them again, normalizing each. */
+    /* The heads are equal, so either is their meet. */
     let* spine1 = recursive_spine(ty1);
     let* spine2 = recursive_spine(ty2);
     let* args = ListUtil.map2_opt(meet', spine1.args, spine2.args);
@@ -3075,7 +3104,14 @@ let rec meet_within =
 };
 
 let meet = (ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
-  meet_within(~work=ref(max_meet_work), ~seen=[], ctx, ty1, ty2);
+  meet_within(
+    ~work=ref(max_meet_work),
+    ~families=lazy(Hashtbl.Poly.create()),
+    ~seen=[],
+    ctx,
+    ty1,
+    ty2,
+  );
 
 let rec match_synswitch = (t1: t, t2: t) => {
   let (term1, rewrap1) = unwrap(t1);

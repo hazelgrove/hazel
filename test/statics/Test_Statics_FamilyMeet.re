@@ -30,6 +30,47 @@ let two_lists = (~aliases="", n, o, ty) =>
     ty,
   );
 
+/* Two chains of [depth] families, each a list that holds the one before it
+   twice, equal but for the entries of the first. */
+let two_chains = (~depth: int): (Ctx.t, Typ.t, Typ.t) => {
+  let family = (name, entry, i) => {
+    let entries =
+      i == 0
+        ? entry : Printf.sprintf("%s%d(a), %s%d(a)", name, i - 1, name, i - 1);
+    Printf.sprintf(
+      "type %s%d(a) = + Nil + Cons(%s, %s%d(a)) in ",
+      name,
+      i,
+      entries,
+      name,
+      i,
+    );
+  };
+  let chain = (name, entry) =>
+    String.concat(List.init(depth, ~f=family(name, entry)));
+  let ctx =
+    Test_Evaluator_Prelude.parse_exp(
+      chain("A", "Int") ++ chain("B", "?") ++ "1",
+    )
+    |> StandaloneProgram.statics_and_elab
+    |> fst
+    |> Id.Map.data
+    |> List.find_map(~f=info =>
+         switch (info) {
+         | Info.InfoExp({ user_term: { term: Atom(_), _ }, ctx, _ }) =>
+           Some(ctx)
+         /* Only the program's body has every type in scope. */
+         | _ => None
+         }
+       );
+  let last = name =>
+    IdTagged.FreshGrammar.Typ.typ_param_ap(
+      Var(TyVar.of_written(name ++ Int.to_string(depth - 1))) |> Typ.fresh,
+      Atom(Int) |> Typ.fresh,
+    );
+  (Option.value_exn(ctx), last("A"), last("B"));
+};
+
 let tests = (
   "Statics.FamilyMeet",
   [
@@ -98,6 +139,26 @@ let tests = (
     rejected(
       "a perfect tree and one with a constructor more",
       "type P(a) = + Leaf(a) + Node(P((a, a))) in type Q(a) = + Leaf(a) + Node(Q((a, a))) + Extra in let x : P(Int) = Leaf(1) in let f : Q(Int) -> Int = fun _ -> 1 in f(x)",
+    ),
+    /* 2254/F214. The nodes built, not the time: each pair of families in the
+       chains is told apart once, by the normal forms of their heads, however
+       many times the comparison comes to it. */
+    test_case(
+      "two chains of families, their heads compared once a pair",
+      `Quick,
+      () => {
+        let (ctx, a, b) = two_chains(~depth=7);
+        let before = IdTagged.built^;
+        check(bool, "they meet", true, Typ.is_consistent(ctx, a, b));
+        let built = IdTagged.built^ - before;
+        /* 4065 when this was written. */
+        check(
+          bool,
+          Printf.sprintf("%d nodes built", built),
+          true,
+          built < 6000,
+        );
+      },
     ),
     test_case(
       "constructors are compared before any payload",
