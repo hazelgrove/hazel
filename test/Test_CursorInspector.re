@@ -875,5 +875,72 @@ let tests = (
         )
       )
     ),
+    test_case("a binder is a type parameter whatever it shadows", `Quick, () =>
+      List.iter(
+        [
+          "type a = Int in typfun a -> ?",
+          "type a = Int in typfun a, b -> ?",
+          "type a = Int in let f : poly a -> a = ? in f",
+          "type a = Int in type T(a) = a in ?",
+        ],
+        ~f=src => {
+          let messages =
+            List.filter_map(infos(src), ~f=info =>
+              switch (info) {
+              | InfoTPat({
+                  user_term: { term: Var(x), _ },
+                  message: Some(TPatOk(message)),
+                  _,
+                })
+                  when String.equal(TyVar.written(x), "a") =>
+                Some(message)
+              | _ => None
+              }
+            );
+          check(
+            int,
+            src ++ ": the alias and the parameter",
+            2,
+            List.length(messages),
+          );
+          check(
+            int,
+            src ++ ": one is a parameter",
+            1,
+            List.count(messages, ~f=message =>
+              switch (message) {
+              | TypeParameter({ kind, _ }) => TypKind.equal(kind, Type)
+              | _ => false
+              }
+            ),
+          );
+        },
+      )
+    ),
+    test_case(
+      "an alias's name and its whole head show one kind",
+      `Quick,
+      () => {
+        let kinds = src =>
+          List.filter_map(infos(src), ~f=info =>
+            switch (info) {
+            | InfoTPat({
+                message: Some(TPatOk(TypeAlias({ name: "F", kind }))),
+                _,
+              }) =>
+              Some(TypKind.to_string(kind))
+            | _ => None
+            }
+          );
+        let shows = (kind, src) =>
+          check(list(string), src, [kind, kind], kinds(src));
+        shows("Type -> Type", "type F(a) = a in ?");
+        shows("Type -> Type -> Type", "type F(a) = abs b -> a in ?");
+        shows(
+          "Type -> (Type, Type) -> Type",
+          "type F(a) = abs b, c -> a in ?",
+        );
+      },
+    ),
   ],
 );

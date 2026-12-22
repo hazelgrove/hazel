@@ -960,5 +960,30 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
         );
       },
     ),
+    /* `type T(a)(b) = …` would bind only `b`, so `a` must not be dropped
+       silently. A parenthesized pattern repeats the marks of what it holds. */
+    test_case(
+      "an alias head with two parameter lists is rejected, however it is written",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "type T(a)(b) = b in 1",
+          "type (T(a))(b) = b in 1",
+          "type ((T(a)))(b) = b in 1",
+          "module M = { type T(a)(b) = b } in 1",
+        ],
+        ~f=src =>
+        check(
+          list(testable_issue),
+          src,
+          [Marks([TPatParamNotAtAliasHead("T")])],
+          List.map(errors(statics(parse_exp(src))), ~f=((_, ms)) =>
+            Marks(ms)
+          )
+          |> List.dedup_and_sort(~compare=Poly.compare),
+        )
+      )
+    ),
   ],
 );

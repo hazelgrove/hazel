@@ -5252,59 +5252,24 @@ and utpat_to_info_map =
         ],
         None,
       )
+    /* What this pattern binds, whatever the name means outside: the alias
+       being defined, or a type parameter. */
     | Var(name) =>
-      let written = TyVar.written(name);
-      /* At the alias's head, the alias being defined isn't yet in
-         ctx, so prefer the caller-supplied `alias_kind` over the
-         lookup. */
-      switch (alias_kind, Ctx.lookup_tvar_typ_kind(ctx, name)) {
-      | (Some(kind), _) when at_alias_head => (
-          [],
-          Some(
-            Message.TypeAlias({
-              name: written,
-              kind,
-            }),
-          ),
-        )
-      | (_, Some(kind)) when Ctx.is_abstract(ctx, name) => (
-          [],
-          Some(
-            Message.TypeParameter({
-              name: written,
-              kind,
-            }),
-          ),
-        )
-      | (_, Some(kind)) => (
-          [],
-          Some(
-            Message.TypeAlias({
-              name: written,
-              kind,
-            }),
-          ),
-        )
-      /* not yet in scope: the alias being defined, or a binder */
-      | (_, None) when at_alias_head => (
-          [],
-          Some(
-            Message.TypeAlias({
-              name: written,
-              kind: TypKind.Type,
-            }),
-          ),
-        )
-      | (_, None) => (
-          [],
-          Some(
-            Message.TypeParameter({
-              name: written,
-              kind: TypKind.Type,
-            }),
-          ),
-        )
-      };
+      let name = TyVar.written(name);
+      (
+        [],
+        Some(
+          at_alias_head
+            ? Message.TypeAlias({
+                name,
+                kind: Option.value(alias_kind, ~default=TypKind.Type),
+              })
+            : Message.TypeParameter({
+                name,
+                kind: TypKind.Type,
+              }),
+        ),
+      );
     | Param(head, _params) when !at_alias_head =>
       let name =
         TPat.head_name_of(head)
@@ -5335,7 +5300,17 @@ and utpat_to_info_map =
             }),
           ),
         );
-      | None => ([TPatNotAVar(Other)], None)
+      | None =>
+        switch (TPat.unwrap_parens(head).term) {
+        /* marked itself */
+        | Invalid(_)
+        | MultiHole(_) => ([], Some(Message.Default))
+        | Var(_)
+        | Param(_)
+        | Tuple(_)
+        | Parens(_)
+        | EmptyHole => ([TPatNotAVar(Other)], None)
+        }
       }
     | Tuple(_) => ([], Some(Message.Default))
     | Invalid(_) => ([TPatNotAVar(NotCapitalized)], None)
@@ -5365,49 +5340,35 @@ and utpat_to_info_map =
   | EmptyHole
   | Var(_) => add(m)
   | Param(head, params) =>
-    /* The head is a sibling AST node with its own tile id. Recurse
-       so it gets an info entry at its own id; in valid alias-head
-       position, override it with one carrying the alias's kind.
-       Sub-tpats are always visited with `at_alias_head=false`. */
-    let m =
-      utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, head, m) |> snd;
-    let m =
-      if (at_alias_head) {
-        let head_kind = TypKind.of_param_count(List.length(params));
-        let head_message =
-          switch (TPat.head_name_of(head)) {
-          | Some(name) when Ctx.is_base_typ(name) => None
-          | Some(name) =>
-            Some(
-              Message.TPatOk(
-                Message.TypeAlias({
-                  name: TyVar.written(name),
-                  kind: head_kind,
-                }),
-              ),
-            )
-          | None => None
-          };
-        let head_info: Info.tpat = {
-          cls: Cls.TPat(TPat.cls_of_term(head.term)),
-          ancestors: ancestors_inclusive,
-          marks:
-            switch (TPat.head_name_of(head)) {
-            | Some(name) when Ctx.is_base_typ(name) => [
-                TPatShadowsType(TyVar.written(name), BaseTyp),
-              ]
-            | Some(_)
-            | None => []
-            },
-          message: head_message,
-          warnings: [],
-          ctx,
-          user_term: head,
-        };
-        add_info(IdTagged.ids(head), InfoTPat(head_info), m);
-      } else {
-        m;
+    /* The head is a sibling AST node with its own tile id, and names the
+       alias, so it is an alias head too, of the alias's kind. Not a head that
+       has parameters itself: `type T(a)(b) = …` binds only `b`, so the inner
+       list is marked. Only `abs` writes a curried type function. */
+    let head_is_name =
+      switch (TPat.unwrap_parens(head).term) {
+      | Param(_) => false
+      | Var(_)
+      | Tuple(_)
+      | Parens(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => true
       };
+    let head_kind =
+      switch (alias_kind) {
+      | Some(kind) => kind
+      | None => TypKind.of_param_count(List.length(params))
+      };
+    let m =
+      utpat_to_info_map(
+        ~at_alias_head=at_alias_head && head_is_name,
+        ~alias_kind=head_kind,
+        ~ctx,
+        ~ancestors=ancestors_inclusive,
+        head,
+        m,
+      )
+      |> snd;
     let param_ctx =
       List.fold_left(
         ~f=
