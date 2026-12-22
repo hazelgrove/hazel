@@ -424,16 +424,18 @@ type walk = {
 /* The walk that clears each node's secondary, and sets `changed` where it
    finds some. */
 let clearing_secondary = (changed: ref(bool)): walk => {
-  let on_ann = (a: IdTagged.IdTag.t): IdTagged.IdTag.t =>
-    switch (a.secondary) {
-    | ([], []) => a
-    | _ =>
+  let on_ann = (a: IdTagged.IdTag.t): IdTagged.IdTag.t => {
+    let (before, after) = a.secondary;
+    if (List.is_empty(before) && List.is_empty(after)) {
+      a;
+    } else {
       changed := true;
       {
         ...a,
         secondary: IdTagged.IdTag.empty_secondary,
       };
     };
+  };
   let on_node
       :
           'a.
@@ -457,7 +459,53 @@ let clearing_secondary = (changed: ref(bool)): walk => {
           | DrvQuote(drv, sort) =>
             DrvQuote(DrvGrammar.map_any_annotation(on_ann, drv), sort)
             |> rewrap
-          | _ => e
+          /* map_term walks all that the rest carry. */
+          | Constructor(_, None | Some(None))
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_)
+          | DynamicErrorHole(_)
+          | Deferral(_)
+          | Undefined
+          | Atom(_)
+          | ListLit(_)
+          | Fun(_)
+          | TypFun(_)
+          | Tuple(_)
+          | Label(_)
+          | ExplicitNonlabel
+          | TupLabel(_)
+          | Dot(_)
+          | LivelitName(_)
+          | Var(_)
+          | Let(_)
+          | Theorem(_)
+          | ProofObject(_)
+          | Forall(_)
+          | FixF(_)
+          | TyAlias(_)
+          | Use(_)
+          | Ap(_)
+          | TypAp(_)
+          | DeferredAp(_)
+          | If(_)
+          | Seq(_)
+          | Test(_)
+          | HintedTest(_)
+          | Filter(_)
+          | Closure(_)
+          | Parens(_)
+          | Projector(_)
+          | Cons(_)
+          | ListConcat(_)
+          | UnOp(_)
+          | BinOp(_)
+          | BuiltinFun(_)
+          | Match(_)
+          | TupleExtension(_)
+          | Asc(_)
+          | Module(_)
+          | ModuleExp(_) => e
           },
         );
       },
@@ -471,7 +519,24 @@ let clearing_secondary = (changed: ref(bool)): walk => {
           switch (term) {
           | Constructor(c, Some(Some(t))) =>
             Constructor(c, Some(Some(on_typ(t)))) |> rewrap
-          | _ => p
+          /* map_term walks all that the rest carry. */
+          | Constructor(_, None | Some(None))
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_)
+          | Wild
+          | Atom(_)
+          | ListLit(_)
+          | Label(_)
+          | ExplicitNonlabel
+          | TupLabel(_)
+          | Var(_)
+          | Ap(_)
+          | Cons(_)
+          | Tuple(_)
+          | Parens(_)
+          | Projector(_)
+          | Asc(_) => p
           },
         );
       },

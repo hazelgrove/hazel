@@ -231,11 +231,10 @@ let unwrap = (x: t('a)) => (
 
 /* Whether x has secondary: whitespace or comments around it in the
    source. */
-let has_secondary = (x: t('a)): bool =>
-  switch (x.annotation.secondary) {
-  | ([], []) => false
-  | _ => true
-  };
+let has_secondary = (x: t('a)): bool => {
+  let (before, after) = x.annotation.secondary;
+  !(List.is_empty(before) && List.is_empty(after));
+};
 
 /* x without its secondary: the whitespace and comments around it in the
    source. x itself when it has none. */
