@@ -40,7 +40,7 @@ let requires = [
 ] in
 let ensures = [
   (enforced=("static"), "schema(t2) is equal to schema(t1)"),
-  (enforced=("no"), "nrows(t2) is equal to length(ns)")
+  (enforced=("no"), "nrows(t2) is equal to length(removeAll(bs, [false]))")
 ] in
 let select_rows2 =
   typfun r ->

@@ -11,7 +11,7 @@ let students : [Student] = (
   ]
 ) in
 
-# (benchmark) This version more closely matches the TableAPI and takes a string column. Given the lack of row polymorphism no constraints are ensured #
+# (benchmark) This version more closely matches the TableAPI and takes a string column. Given the lack of row polymorphism no constraints are ensured statically #
 let requires = [
   (enforced=("no"), "c is not in header(t1)")
 ] in

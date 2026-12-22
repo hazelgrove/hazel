@@ -78,7 +78,7 @@ test
   ]
   : [(group= String, count= Int)] end;
 
-# (idiomatic) This version takes an explicit projection to gurantee the requires constraints #
+# (idiomatic) This version takes an explicit projection to guarantee the requires constraints #
 let requires = [
   (enforced=("static"), "c is in header(t1)"),
   (enforced=("static"), "schema(t1)[c] is Number")

@@ -1,7 +1,7 @@
 let fisherTest = (
   fun (xs : [Bool], ys : [Bool]) ->
     let zipped = zip(xs, ys) in
-    let contigencyTable =
+    let contingencyTable =
       fold_left(
         zipped,
         fun (
@@ -20,7 +20,7 @@ let fisherTest = (
     let factorial =
       fun (n : Int) ->
         if n == 0 then 1 else n * factorial(n - 1) in
-    let ((a,b), (c, d)) = contigencyTable in
+    let ((a,b), (c, d)) = contingencyTable in
     let numerator =
       factorial(a + b)
       * factorial(c + d)

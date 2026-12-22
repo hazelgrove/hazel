@@ -34,7 +34,7 @@ let ensures = [
   (enforced=("static"), "schema(r1) == schema(t1)"),
   (enforced=("static"), "schema(r2) == schema(t2)"),
   (enforced=("static"), "schema(r3) == schema(t1)"),
-  (enforced=("static"), "schema(r3) == schema(t1)"),
+  (enforced=("static"), "schema(t3) == schema(t2)"),
   (enforced=("no"), "nrows(t4) == nrows(t1)")
 ] in
 let group_join

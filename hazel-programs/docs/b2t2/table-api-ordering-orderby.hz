@@ -47,7 +47,7 @@ test
     fun ns -> fold_left(ns, int_plus, 0) / length(ns) in
   let midtermAndFinal =
     fun (r : GradebookEntry) -> [r.midterm, r.final] in
-  let comp_int = fun a, b -> if a > b then Gt else Lt in
+  let comp_int = fun a, b -> if a > b then Gt else if a < b then Lt else Eq in
   let desc =
     fun f ->
       fun (a, b) ->
