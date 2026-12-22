@@ -489,7 +489,7 @@ module PlainTests = {
                 visited := visited^ + 1;
                 continue(m);
               },
-            Test_Evaluator_Prelude.parse_exp("pause { let x = 1 } in 0"),
+            parse_exp("pause { let x = 1 } in 0"),
           );
         check(bool, "module items visited", true, visited^ > 0);
       },
