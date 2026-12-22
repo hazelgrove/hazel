@@ -3342,7 +3342,10 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       | Atom(Float(f)) => !Float.ieee_negative(f)
       | Atom(Nat(_)) => true
       | Atom(SInt(n)) => n >= 0
-      /* not a number literal */
+      | Atom(Bool(_) | String(_)) => false
+      /* Only numeric atoms have a signed spelling. Any other expression,
+         including a future prefix form, may start with an operator that
+         would merge with the minus, so keep the normal separator. */
       | _ => false
       };
     wrap(
