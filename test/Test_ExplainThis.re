@@ -1293,6 +1293,7 @@ let parenthesized_binders = () =>
              switch (info) {
              | InfoTPat({ user_term: { term: Parens(inner), _ }, _ }) =>
                Some((info, inner))
+             /* Only parenthesized type patterns are sought. */
              | _ => None
              }
            );

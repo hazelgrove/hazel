@@ -110,6 +110,7 @@ let make = (~only_injective=false, name, prop) =>
             statics(parse_menhir_exp(source(c))),
             fun
             | EmptyHole => true
+            /* Only the hole is sought. */
             | _ => false,
           );
         switch (Typ.weak_head_normalize(ctx, ana).term) {
@@ -122,6 +123,7 @@ let make = (~only_injective=false, name, prop) =>
                ),
           );
           prop(ctx, left, right, [int, bool, string]);
+        /* The program annotates a tuple, so any other type is a failure. */
         | _ => QCheck.Test.fail_report("the annotation is a tuple")
         };
       },

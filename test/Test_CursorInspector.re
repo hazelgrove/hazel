@@ -901,6 +901,7 @@ let tests = (
                 })
                   when String.equal(TyVar.written(x), "a") =>
                 Some(message)
+              /* Only the binders named `a` are sought. */
               | _ => None
               }
             );
@@ -917,6 +918,7 @@ let tests = (
             List.count(messages, ~f=message =>
               switch (message) {
               | TypeParameter({ kind, _ }) => TypKind.equal(kind, Type)
+              /* Only a parameter counts, whatever else a binder may be. */
               | _ => false
               }
             ),
@@ -936,6 +938,7 @@ let tests = (
                 _,
               }) =>
               Some(TypKind.to_string(kind))
+            /* Only the binders of the alias `F` are sought. */
             | _ => None
             }
           );

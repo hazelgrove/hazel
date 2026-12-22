@@ -933,6 +933,7 @@ let test_ctr_and_module_of_one_name =
                 info,
                 ...acc,
               ]
+            /* Only the uses of `M` are sought. */
             | _ => acc
             }
           )
@@ -943,6 +944,7 @@ let test_ctr_and_module_of_one_name =
         ) {
         | Some(InfoPat(_) | InfoMPat(_)) => true
         | Some(InfoTyp(_)) => false
+        /* `M` binds nowhere else, so any other site is a failure. */
         | _ =>
           fail("M is bound at neither a module nor a constructor: " ++ src)
         };
