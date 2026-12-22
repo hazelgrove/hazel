@@ -635,6 +635,29 @@ let g = fun (y : T) -> y in
         );
       },
     ),
+    /* An ill-kinded type stands for `?`, which holds the type for its
+       constructors (Typ.ill_kinded). Nothing is checked against the type it
+       holds, so a result must not show that one. */
+    test_case("a result prints an ill-kinded type as `?`", `Quick, () =>
+      List.iter(
+        [
+          "type R = Option(Int, Int) in let f : Int -> R = fun x -> x in f",
+          "let f : [Option(Int, Int)] -> [?] = fun x -> x in f",
+          "type R = Option in let g : R -> R = fun r -> r in g",
+        ],
+        ~f=src => {
+          let printed = printed_with_ascriptions(parse_and_evaluate(src));
+          check(
+            list(string),
+            src ++ " prints " ++ printed,
+            [],
+            List.filter(["Some", "None", "Option"], ~f=name =>
+              String.is_substring(printed, ~substring=name)
+            ),
+          );
+        },
+      )
+    ),
     /* Elaboration makes a type name nothing binds the unknown type
        (Typ.normalize, through Ctx.lookup_alias), so no elaborated term
        holds the name for a type function variable to capture. Captured,
