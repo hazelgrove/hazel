@@ -905,6 +905,26 @@ let (parse_cases, agreement_cases, read_back_cases) =
           "fun f(y=z) -> z",
         ),
         menhir_maketerm_equivalent_test("projection from `_`", "_.a"),
+        menhir_maketerm_equivalent_test(
+          "sum tighter than an arrow",
+          "type t = A + B -> C + D in 1",
+        ),
+        menhir_maketerm_equivalent_test(
+          "sum with a leading plus, then an arrow",
+          "type t = + A + B -> C in 1",
+        ),
+        menhir_maketerm_equivalent_test(
+          "sum tighter than a type extension",
+          "type t = A + B ... C in 1",
+        ),
+        menhir_maketerm_equivalent_test(
+          "sum tighter than a type projection",
+          "type t = C + A.b in 1",
+        ),
+        menhir_maketerm_equivalent_test(
+          "sum ending in a binder type",
+          "type t = A + rec t -> B + C(t) in 1",
+        ),
         menhir_gives_up_test(
           "an argument after a fun parameter's bare ascription",
           "fun x : T(y) -> 1",

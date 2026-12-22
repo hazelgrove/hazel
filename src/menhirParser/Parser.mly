@@ -292,12 +292,15 @@ tupTypeEntry:
     | OPEN_PAREN; hd = tupTypeEntry; COMMA; types = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN { ParenTyp(TupleType(hd :: types)) }
 
 
-%inline sumTerm:
-    /* Applied constructors must stay explicit — `A(T)` is not a Menhir typ. */
+/* Applied constructors must stay explicit — `A(T)` is not a Menhir typ. */
+%inline appliedVariant:
     | i = CONSTRUCTOR_IDENT; OPEN_PAREN; hd = tupTypeEntry; COMMA; types = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN  { Variant(i, Some(TupleType(hd :: types))) }
     /* One labeled argument is a one-field tuple, written bare in the parens. */
     | i = CONSTRUCTOR_IDENT; t = labeledSingletonTyp { Variant(i, Some(t)) }
     | i = CONSTRUCTOR_IDENT; OPEN_PAREN; t = typ; CLOSE_PAREN;  { Variant(i, Some(t)) }
+
+%inline sumTerm:
+    | v = appliedVariant { v }
     /* Bare typ: TypVar → Variant (incl. CONSTRUCTOR_IDENT / IDENT); else BadEntry.
        Covers `+?`, `+(())`, `+Int`, etc. the way MakeTerm does. A hole after
        an entry ends the sum: sums are tighter than concave grout. */
@@ -375,23 +378,34 @@ typ_no_hole:
     | t1 = typ_inner; TUPLE_EXTENSION; t2 = typ_no_hole { ProdExtension(t1, t2) }
     | t = typ_inner { t }
 
-(* The body every typ_inner variant shares; `self` is the variant itself, so
-   recursive positions stay in the same variant, and `outer` is the variant's
-   whole type, `...` and holes included, which a binder's body takes. *)
-%inline typ_core(self, outer):
+(* A type with no infix operator or sum at its top. `outer` is what a binder's
+   body takes. *)
+%inline typ_operand(outer):
     | t = typAtom { t }
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
     | c = IDENT { TypVar(c) }
     | PROJECTOR_INVOKE; OPEN_PAREN; t = typ; CLOSE_PAREN; { t }
     | PROOF_OF; e = exp; END { ProofOfType(e) }
     | POLY; a = tpat; DASH_ARROW; t = outer { PolyType(a, t) } %prec BINDER_BODY
+    | REC; c=tpat; DASH_ARROW; t = outer { RecType(c, t) } %prec BINDER_BODY
     | t = tupleType { t }
+    | OPEN_TRIPLE_CURLY; t = typ; CLOSE_TRIPLE_CURLY { IndicationTyp(t) }
+    | OPEN_CURLY; items = separated_list(MOD_SEMI, sigItem); CLOSE_CURLY { Sig(items) }
+
+(* A later entry of a no-lead sum. `+` is tighter than `->`, `...` and `.`, so
+   an entry holds none of them bare: `A + B -> C` is `(A + B) -> C`. *)
+noLeadSumTerm:
+    | v = appliedVariant { v }
+    | t = typ_operand(typ) { sumterm_of_typ t }
+
+(* The body every typ_inner variant shares; `self` is the variant itself, so
+   recursive positions stay in the same variant, and `outer` is the variant's
+   whole type, `...` and holes included, which a binder's body takes. *)
+%inline typ_core(self, outer):
+    | t = typ_operand(outer) { t }
     | t1 = self; DASH_ARROW; t2 = self { ArrowType(t1, t2) }
     | s = sumTyp; { SumTyp(s) }
-    | REC; c=tpat; DASH_ARROW; t = outer { RecType(c, t) } %prec BINDER_BODY
-    | OPEN_TRIPLE_CURLY; t = typ; CLOSE_TRIPLE_CURLY { IndicationTyp(t) }
     | t1 = self; DOT; t2 = self { ProdProjection(t1, t2) }
-    | OPEN_CURLY; items = separated_list(MOD_SEMI, sigItem); CLOSE_CURLY { Sig(items) }
 
 typ_inner:
     | t = typ_core(typ_inner, typ) { t }
@@ -400,7 +414,7 @@ typ_inner:
        from a plain typ on the PLUS lookahead. A general `sumTerm PLUS …` head
        would not work: sumTerm derives `typ`, hence also a leading-plus sum,
        which the sumTyp rules would then swallow whole. *)
-    | h = noLeadSumHead; PLUS; rest = separated_nonempty_list(PLUS, sumTerm) { SumTyp(h :: flatten_sumterms rest) }
+    | h = noLeadSumHead; PLUS; rest = separated_nonempty_list(PLUS, noLeadSumTerm) { SumTyp(h :: rest) }
 
 (* An expression ascription's type: typ without a top-level no-lead sum.
    MakeTerm ends an expression ascription before `+` (`x : SInt + 1` is
@@ -488,7 +502,7 @@ funAscAtom:
     | p = funConsPat; { p }
     | p = funConsElem; COLON; t = ascTyp; CONCAVE_HOLE; q = patOnlyAtom; { BinHolePat(AscPat(p, t), q) }
 
-(* KNOWN CONFLICT FAMILIES: 65 shift/reduce states and 14 reduce/reduce
+(* KNOWN CONFLICT FAMILIES: 61 shift/reduce states and 9 reduce/reduce
    states, all resolved by menhir's defaults and pinned by the
    MenhirParser/MenhirFuzz/MenhirCorpus differential suites.
    1. Fun parameters. After `FUN nonAscriptingPat`, CONS, COLON and
