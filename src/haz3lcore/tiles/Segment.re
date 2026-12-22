@@ -636,7 +636,7 @@ and remold_exp_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
             remold_template_uni(sort, shape, tl);
           let (remolded_exp, shape, rest) = remold_exp_uni(shape, rest, []);
           ([Piece.Tile(t), ...remolded_drv] @ remolded_exp, shape, rest);
-        | _ =>
+        | (_, { sort: Exp | TPat | Mod | Sig | MPat | Any, _ }) =>
           let (remolded, shape, rest) =
             remold_exp_uni(snd(Tile.shapes(t)), tl, parent_sorts);
           ([Tile(t), ...remolded], shape, rest);
@@ -715,7 +715,10 @@ and remold_exp = (shape, seg: t): t =>
         | (_, { shape, sort: Drv(_) as sort }) =>
           let (remolded, shape, rest) = remold_template_uni(sort, shape, tl);
           [Piece.Tile(t), ...remolded] @ remold_exp(shape, rest);
-        | _ => [Tile(t), ...remold_exp(snd(Tile.shapes(t)), tl)]
+        | (_, { sort: Exp | TPat | Mod | Sig | MPat | Any, _ }) => [
+            Tile(t),
+            ...remold_exp(snd(Tile.shapes(t)), tl),
+          ]
         }
       }
     }
@@ -760,7 +763,10 @@ and remold_mod = (shape, seg: t): t =>
         | (_, { shape, sort: Exp }) =>
           let (remolded, shape, rest) = remold_exp_uni(shape, tl, [Mod]);
           [Piece.Tile(t), ...remolded] @ remold_mod(shape, rest);
-        | _ => [Tile(t), ...remold_mod(snd(Tile.shapes(t)), tl)]
+        | (_, { sort: Drv(_) | Rul | TPat | Mod | Sig | MPat | Any, _ }) => [
+            Tile(t),
+            ...remold_mod(snd(Tile.shapes(t)), tl),
+          ]
         }
       }
     }
@@ -792,7 +798,13 @@ and remold_sig = (shape, seg: t): t =>
         | (_, { shape, sort: Typ }) =>
           let (remolded, shape, rest) = remold_typ_uni(shape, tl, [Sig]);
           [Piece.Tile(t), ...remolded] @ remold_sig(shape, rest);
-        | _ => [Tile(t), ...remold_sig(snd(Tile.shapes(t)), tl)]
+        | (
+            _,
+            { sort: Drv(_) | Exp | Rul | TPat | Mod | Sig | MPat | Any, _ },
+          ) => [
+            Tile(t),
+            ...remold_sig(snd(Tile.shapes(t)), tl),
+          ]
         }
       }
     }
