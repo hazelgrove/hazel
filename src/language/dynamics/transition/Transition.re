@@ -652,6 +652,13 @@ module Transition = (EV: EV_MODE) => {
             | _ => p
             };
           let parts = unascribed(dp);
+          /* Taking the value apart is the evaluator's step, not a match the
+             program makes. Without the binder's ids, a probe on the binder
+             samples the binding itself, not every recursive reference. */
+          let parts =
+            Id.Map.is_empty(targets)
+              ? parts
+              : Grammar.map_pat_annotation(_ => IdTagged.IdTag.temp(), parts);
           List.map(
             ~f=
               (Binding.{name: v, id: _}) =>

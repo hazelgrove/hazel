@@ -846,6 +846,26 @@ a(3) + b(2)|},
 f(5)|},
     [(1, ["0", "5", "16"]), (2, ["1", "8"])],
   ),
+  /* A recursive reference takes the fixpoint's tuple apart again. That is
+   * not the program matching the binder again, wherever the probe sits. */
+  probe_count_test(
+    "Probed tuple binder of mutually recursive functions samples once",
+    {|let ^^probe((even, odd)) = (
+  fun n -> if n == 0 then true else odd(n - 1),
+  fun n -> if n == 0 then false else even(n - 1)
+) in
+even(4)|},
+    [(0, 1)],
+  ),
+  probe_count_test(
+    "Probed name in a recursive tuple binder samples once",
+    {|let (^^probe(even), odd) = (
+  fun n -> if n == 0 then true else odd(n - 1),
+  fun n -> if n == 0 then false else even(n - 1)
+) in
+even(4)|},
+    [(0, 1)],
+  ),
 ];
 
 let ascription_tests = [
