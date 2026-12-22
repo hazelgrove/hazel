@@ -264,6 +264,36 @@ let tests = (
       },
     ),
     test_case(
+      "replace_model_term: mixed Parens and Projector layers come back as they were",
+      `Quick,
+      () => {
+        let (_, info) = info_of_first_projector("^^livelit(^slider(50))");
+        let start: Any.t = Exp(parens(exp_info(info).user_term));
+        let original =
+          switch (model_of(start)) {
+          | Some(model) => model
+          | None => failwith("no livelit application under the layers")
+          };
+        /* Putting the model it already has back must change nothing: the
+           equality covers each layer's form, order and id. */
+        check(
+          bool,
+          "same layers",
+          true,
+          Stdlib.(==)(
+            LivelitProj.Shape.replace_model_term(original, start),
+            start,
+          ),
+        );
+        let updated = int_lit(9);
+        check_model(
+          "updated",
+          updated,
+          LivelitProj.Shape.replace_model_term(updated, start),
+        );
+      },
+    ),
+    test_case(
       "replace_model_term: a non-livelit application is unchanged",
       `Quick,
       () => {

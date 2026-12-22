@@ -64,36 +64,23 @@ module Shape = {
     | ModuleExp(_) => None
     };
 
-  /* Rebuild the term with the model replaced, keeping any Parens and
-     Projector layers that livelit_app looked through. */
-  let rec replace_in_exp =
-          (updated_model_term: TermBase.Exp.t, exp: TermBase.Exp.t)
-          : option(TermBase.Exp.t) =>
-    switch (exp.term) {
+  /* Rebuild the term with the model replaced, keeping the wrapper layers
+     that livelit_app looked through. */
+  let replace_in_exp =
+      (updated_model_term: TermBase.Exp.t, exp: TermBase.Exp.t)
+      : option(TermBase.Exp.t) => {
+    let (core, rewrap) = Exp.split_wrappers(exp);
+    switch (core.term) {
     | Ap(dir, { term: LivelitName(_), _ } as name, _model) =>
-      Some({
-        ...exp,
-        term: Ap(dir, name, updated_model_term),
-      })
-    | Parens(inner) =>
-      switch (replace_in_exp(updated_model_term, inner)) {
-      | Some(inner) =>
-        Some({
-          ...exp,
-          term: (Parens(inner): TermBase.Exp.term),
-        })
-      | None => None
-      }
-    | Projector(data, inner) =>
-      switch (replace_in_exp(updated_model_term, inner)) {
-      | Some(inner) =>
-        Some({
-          ...exp,
-          term: (Projector(data, inner): TermBase.Exp.term),
-        })
-      | None => None
-      }
+      Some(
+        rewrap({
+          ...core,
+          term: Ap(dir, name, updated_model_term),
+        }),
+      )
     | Ap(_)
+    | Parens(_)
+    | Projector(_)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -139,6 +126,7 @@ module Shape = {
     | Module(_)
     | ModuleExp(_) => None
     };
+  };
 
   let replace_model_term =
       (updated_model_term: TermBase.Exp.t, start_term: TermBase.Any.t)
