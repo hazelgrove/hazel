@@ -4013,6 +4013,14 @@ and upat_to_info_map =
     | Constructor(ctr, ty) =>
       let (syn_ctr, cms_ctr) =
         ConstructorStaticsHelpers.syn_marks_ctr(ctx, ctr, ana, ty);
+      /* The elaboration carries the type synthesized here, so checking it
+         again synthesizes the same; a free constructor has none, as in an
+         expression. */
+      let elab_ty =
+        switch (cms_ctr) {
+        | [] => Some(Typ.normalize(ctx, syn_ctr))
+        | [_, ..._] => None
+        };
       /* Only the head of a constructor application pattern may have an
          arrow type: a bare constructor pattern matches a value of the sum
          type, so a constructor that takes an argument needs one here, even
@@ -4022,25 +4030,6 @@ and upat_to_info_map =
         && List.is_empty(cms_ctr)
         && Typ.is_arrow(Typ.weak_head_normalize(ctx, syn_ctr))
           ? [Mark.CtrPatMissingArg(ctr)] : cms_ctr;
-      /* A resolved annotation wins, mirroring syn_marks_ctr's precedence, so
-         the type we record and the one we bake into elab_term agree.
-         Some(None) falls through: it is an unresolved slot that `ana` may
-         still fill, not a resolution to nothing. */
-      let elab_ty =
-        switch (ty) {
-        | Some(Some(ann_ty)) => Some(Typ.normalize(ctx, ann_ty))
-        | Some(None)
-        | None =>
-          switch (
-            ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, ctr),
-            Ctx.lookup_ctr(ctx, ctr),
-          ) {
-          | (Some(ana_ty), _) => Some(Typ.normalize(ctx, ana_ty))
-          | (_, Some({ typ: elab_syn_ty, _ })) =>
-            Some(Typ.normalize(ctx, elab_syn_ty))
-          | _ => None
-          }
-        };
       add(
         ~elab_term=Constructor(ctr, Some(elab_ty)) |> rewrap,
         ~elab_syn_ty=syn_ctr,
