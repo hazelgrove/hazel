@@ -1514,6 +1514,46 @@ module RuntimeSafeElaboration = {
       },
     );
 
+  /* The same after a dot, where statics marks the label as a bad one. */
+  let malformed_dot_label_stays_malformed =
+    test_case(
+      "A malformed label after a dot does not project",
+      `Quick,
+      () => {
+        module E = IdTagged.FreshGrammar.Exp;
+        let entries = E.(tuple([tup_label(label("a"), int(1)), int(2)]));
+        let projects = (lab: Exp.t): bool =>
+          Equality.syntactic.exp(
+            evaluate(elaborate(E.dot(entries, lab))),
+            E.int(1),
+          );
+        check(bool, "a label", true, projects(E.label("a")));
+        check(
+          bool,
+          "a label in parentheses",
+          false,
+          projects(E.(parens(label("a")))),
+        );
+        let projects_column = (lab: Exp.t): bool =>
+          Equality.syntactic.exp(
+            evaluate(elaborate(E.(dot(list_lit([entries]), lab)))),
+            E.(list_lit([int(1)])),
+          );
+        check(
+          bool,
+          "a label, over a list",
+          true,
+          projects_column(E.label("a")),
+        );
+        check(
+          bool,
+          "a label in parentheses, over a list",
+          false,
+          projects_column(E.(parens(label("a")))),
+        );
+      },
+    );
+
   /* The builtins that take labels have their own statics, for a partial
      application too; its arguments elaborate as they do anywhere else. */
   let partial_label_builtin =
@@ -1583,6 +1623,7 @@ module RuntimeSafeElaboration = {
     stray_deferral,
     stray_deferral_in_label,
     malformed_label_stays_malformed,
+    malformed_dot_label_stays_malformed,
     partial_label_builtin,
     implemented_builtin,
     unimplemented_builtin(~kind="an unknown name", "x"),
