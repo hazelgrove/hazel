@@ -112,7 +112,7 @@ let continuation_line = (incomplete_acc: list(Tile.t), rest: Segment.t): bool =>
     Segment.next_content(~skip=Segment.skip_space, sg, 0)
     |> Option.map(~f=snd);
   switch (first_content(rest)) {
-  | Some(Tile(t)) when Sort.equal(Tile.mold(t).out, Sort.Rul) => true
+  | Some(Tile(t)) when Tile.is_case_rule(t) => true
   /* (c) a line opening with a concave-LEFT piece — an infix or
      postfix operator, a comma, a stranded closer shard — requires a
      left operand from the previous line, so it cannot start anything
@@ -125,7 +125,7 @@ let continuation_line = (incomplete_acc: list(Tile.t), rest: Segment.t): bool =>
         | _ => false
         } =>
     true
-  | Some(Tile({children: [], _} as t)) when Tile.arity(t) == 1 =>
+  | Some(Tile({ children: [], _ } as t)) when Tile.arity(t) == 1 =>
     let tok = Tile.token(t, 0);
     incomplete_acc
     |> List.exists(~f=(it: Tile.t) => {
@@ -196,7 +196,7 @@ let partition_segment =
           Secondary.is_linebreak(w1)
           && Secondary.is_linebreak(w2)
           && incomplete_before
-          && opens_members(ListUtil.last(incomplete_acc)) =>
+          && opens_members(List.last_exn(incomplete_acc)) =>
       go(
         [Secondary(w2), ...rest],
         [Secondary(w1), ...acc],
@@ -333,7 +333,7 @@ let lead = (seg: Segment.t): option(follows) => {
     | [p, ...ps] when Piece.is_linebreak(p) => go(0, false, ps)
     | [p, ...ps] when Piece.is_space(p) =>
       go(past ? indent : indent + 1, past, ps)
-    | [Piece.Secondary(_) | Grout({shape: Concave, _}), ...ps] =>
+    | [Piece.Secondary(_) | Grout({ shape: Concave, _ }), ...ps] =>
       go(indent, true, ps)
     | [head, ..._] =>
       Some({
@@ -369,7 +369,7 @@ let is_body_slot = (p: Piece.t): bool =>
 let is_member_sep = (p: Piece.t): bool =>
   switch (p) {
   | Tile(t) => Tile.is_semi(t)
-  | Grout({shape: Concave, _}) => true
+  | Grout({ shape: Concave, _ }) => true
   | _ => false
   };
 

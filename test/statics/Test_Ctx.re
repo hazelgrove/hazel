@@ -20,9 +20,9 @@ let type_entries_kept = (ctx: Ctx.t): list(string) =>
     Ctx.filter_shadowed(ctx).entries,
     ~f=
       fun
-      | Ctx.TVarEntry({name, kind: Singleton(def), _}) =>
+      | Ctx.TVarEntry({ name, kind: Singleton(def), _ }) =>
         Some(TyVar.written(name) ++ " = " ++ Typ.pretty_print(def))
-      | TVarEntry({name, kind: Abstract, _}) => Some(TyVar.written(name))
+      | TVarEntry({ name, kind: Abstract, _ }) => Some(TyVar.written(name))
       | VarEntry(_)
       | ConstructorEntry(_)
       | LivelitEntry(_) => None,

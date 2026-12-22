@@ -10,27 +10,15 @@ open Poly;
 
 let print_seg = seg => Printer.of_segment(~holes="?", ~refractors=[], seg);
 
-let graph_module = {
-  let src =
-    switch (
-      List.find(
-        ~f=Stdlib.Sys.file_exists,
-        [
-          "hazel-programs/docs/livelits/graph-editor.hz",
-          "../hazel-programs/docs/livelits/graph-editor.hz",
-        ],
-      )
-    ) {
-    | Some(p) =>
-      let ic = Stdlib.open_in_bin(p);
-      let n = Stdlib.in_channel_length(ic);
-      let s = Stdlib.really_input_string(ic, n);
-      Stdlib.close_in(ic);
-      Some(s);
-    | None => None
-    };
-  src;
-};
+let graph_module =
+  List.find(
+    ~f=Stdlib.Sys.file_exists,
+    [
+      "hazel-programs/docs/livelits/graph-editor.hz",
+      "../hazel-programs/docs/livelits/graph-editor.hz",
+    ],
+  )
+  |> Option.map(~f=In_channel.read_all);
 
 let verbatim = (name, txt) =>
   test_case(name, `Quick, () => {
@@ -58,15 +46,11 @@ let semantic = (name, txt) =>
     `Quick,
     () => {
       let fast_term =
-        switch (FastParse.of_text(~root=Exp, txt)) {
-        | Some(seg) => Some(MakeTerm.go(seg).term)
-        | None => None
-        };
+        FastParse.of_text(~root=Exp, txt)
+        |> Option.map(~f=seg => MakeTerm.go(seg).term);
       let slow_term =
-        switch (Parser.to_segment(txt, ~root=Exp)) {
-        | Some(seg) => Some(MakeTerm.go(seg).term)
-        | None => None
-        };
+        Parser.to_segment(txt, ~root=Exp)
+        |> Option.map(~f=seg => MakeTerm.go(seg).term);
       switch (fast_term, slow_term) {
       | (Some(f), Some(s)) =>
         check(
@@ -89,9 +73,9 @@ let semantic = (name, txt) =>
     },
   );
 
-/* typed key by key at the caret (¦) of a loaded program: each `(` typed
-   is a paren */
-let parens_typed_in = (name, marked, typed) =>
+/* typed key by key at the caret (¦) of a loaded program: each `(`, `[`
+   or `{` typed opens its delimited form */
+let delims_typed_in = (name, marked, typed) =>
   test_case(
     name ++ " (typed in place)",
     `Quick,
@@ -99,22 +83,20 @@ let parens_typed_in = (name, marked, typed) =>
       let z =
         Test_Editing.perform(
           Test_TabDispatch.padding_zipper(marked),
-          List.map(~f=c => Action.Insert(c), Token.to_list(typed)),
+          List.map(Token.to_list(typed), ~f=c => Action.Insert(c)),
         );
       let rec lone = seg =>
-        List.exists(
-          ~f=
-            (p: Piece.t) =>
-              switch (p) {
-              | Tile(t) =>
-                Tile.label(t) == ["("] || List.exists(~f=lone, t.children)
-              | _ => false
-              },
-          seg,
+        List.exists(seg, ~f=(p: Piece.t) =>
+          switch (p) {
+          | Tile(t) =>
+            List.mem([["("], ["["], ["{"]], Tile.label(t), ~equal=(==))
+            || List.exists(t.children, ~f=lone)
+          | _ => false
+          }
         );
       check(
         bool,
-        "a `(` without its paren form",
+        "an opening delimiter without its form",
         false,
         lone(Zipper.unselect_and_zip(z)),
       );
@@ -134,8 +116,7 @@ let typed_in = (name, marked, typed) =>
           List.map(~f=c => Action.Insert(c), Token.to_list(typed)),
         );
       let loaded =
-        Util.StringUtil.plain_split(marked, "¦")
-        |> String.concat(~sep=typed);
+        Util.StringUtil.plain_split(marked, "¦") |> String.concat(~sep=typed);
       check(
         bool,
         "MakeTerm reads the typed and loaded text identically: " ++ name,
@@ -222,7 +203,7 @@ let tests = (
                   pred(p)
                   || (
                     switch (p) {
-                    | Tile({children, _}) => List.exists(~f=go, children)
+                    | Tile({ children, _ }) => List.exists(~f=go, children)
                     | _ => false
                     }
                   ),
@@ -291,6 +272,15 @@ let tests = (
       "let m = {\n  let a = 1;\n  ?\n} in m",
     ),
     semantic(
+      "bare tuples at a member",
+      "let m = {\n  let a, b = 1, 2;\n  let c = a, b\n} in m",
+    ),
+    semantic("a labeled bare tuple at a let", "let a = x=1, y=2 in a.y"),
+    semantic(
+      "a labeled bare tuple at a member",
+      "let m = {\n  let a = x=1, y=2;\n  let b, c = 1, z=3\n} in m",
+    ),
+    semantic(
       "a member destructuring a labeled tuple",
       "let m = {\n  let (a, b=c) = (1, b=2)\n} in m",
     ),
@@ -307,16 +297,44 @@ let tests = (
           ++ " + 2 in\n  b;\nf(1)";
         let members =
           List.filter(
-            ~f=
-              (p: Piece.t) =>
-                switch (p) {
-                | Tile(t) => Tile.label(t) == ["let", "="]
-                | _ => false
-                },
             Option.value_exn(Parser.to_segment(src, ~root=Mod)),
+            ~f=(p: Piece.t) =>
+            switch (p) {
+            | Tile(t) => Tile.label(t) == ["let", "="]
+            | _ => false
+            }
           );
         check(int, "members", 1, List.length(members));
       },
+    ),
+    test_case(
+      "at a Mod root the typing parser still splits after a member's `;`",
+      `Quick,
+      () => {
+        let split_after = txt =>
+          Parser.is_split_point(
+            ~root=Mod,
+            " ",
+            Option.value_exn(Parser.to_zipper(~root=Mod, txt)),
+          );
+        check(bool, "after `;`", true, split_after("let a = 1; "));
+        check(bool, "in a definition", false, split_after("let a = 1 + "));
+      },
+    ),
+    delims_typed_in(
+      "a case's scrutinee in parens, among members",
+      "let m = {\n  let a = 1;\n  ¦\n} in m",
+      "case (a)",
+    ),
+    delims_typed_in(
+      "a case's scrutinee a list, among members",
+      "let m = {\n  let a = 1;\n  ¦\n} in m",
+      "case [a]",
+    ),
+    delims_typed_in(
+      "a case's scrutinee a module, among members",
+      "let m = {\n  let a = 1;\n  ¦\n} in m",
+      "case {let b = a}",
     ),
     typed_in(
       "a case among a module's members",
@@ -344,7 +362,7 @@ let tests = (
             ~f=
               (p: Piece.t) =>
                 switch (p) {
-                | Tile({children, _}) =>
+                | Tile({ children, _ }) =>
                   List.exists(
                     ~f=
                       List.exists(~f=q =>
@@ -445,11 +463,11 @@ let tests = (
           true,
           List.exists(parsed.segment, ~f=(p: Piece.t) =>
             switch (p) {
-            | Tile({children, _}) =>
+            | Tile({ children, _ }) =>
               List.exists(children, ~f=child =>
                 List.exists(child, ~f=(p: Piece.t) =>
                   switch (p) {
-                  | Projector({kind: Slider, _}) => true
+                  | Projector({ kind: Slider, _ }) => true
                   | _ => false
                   }
                 )

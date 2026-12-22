@@ -15,18 +15,37 @@ let normalize = (s: string): string =>
   s |> Util.StringUtil.trim_leading |> Util.StringUtil.strip_final_newline;
 
 let cache:
-  Stdlib.Hashtbl.t((Haz3lcore.Sort.t, string), option(Haz3lcore.Segment.t)) =
-  Stdlib.Hashtbl.create(64);
+  Hashtbl.t((Haz3lcore.Sort.t, string), option(Haz3lcore.Segment.t)) =
+  Hashtbl.Poly.create(~size=64, ());
 
 let to_segment =
     (~root: Haz3lcore.Sort.t, text: string): option(Haz3lcore.Segment.t) => {
   let text = normalize(text);
   let key = (root, text);
-  switch (Stdlib.Hashtbl.find_opt(cache, key)) {
+  switch (Hashtbl.find(cache, key)) {
   | Some(seg) => seg
   | None =>
     let seg = Haz3lcore.Parser.to_segment(text, ~root);
-    Stdlib.Hashtbl.replace(cache, key, seg);
+    Hashtbl.set(cache, ~key, ~data=seg);
     seg;
   };
 };
+
+/* [skip]: names of subdirectories to leave out */
+let rec find_hz = (~skip=[], dir: string): list(string) =>
+  switch (Stdlib.Sys.readdir(dir)) {
+  | entries =>
+    entries
+    |> Array.to_list
+    |> List.concat_map(~f=entry => {
+         let path = Filename.concat(dir, entry);
+         switch (Stdlib.Sys.is_directory(path)) {
+         | true =>
+           List.mem(skip, entry, ~equal=String.equal)
+             ? [] : find_hz(~skip, path)
+         | false => Filename.check_suffix(entry, ".hz") ? [path] : []
+         | exception _ => []
+         };
+       })
+  | exception _ => []
+  };

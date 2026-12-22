@@ -137,7 +137,7 @@ let completed_line = (z: Zipper.t): string =>
 
 let sibling = ((name, keys, expect), ()) => {
   let z0 = at_line(~root=Exp, counter, "  let start = 0;");
-  let z = Util.ListUtil.last(type_line(~root=Exp, z0, keys));
+  let z = List.last_exn(type_line(~root=Exp, z0, keys));
   /* spacing aside: the printer glues synthesized delimiters */
   let squash = s =>
     String.concat(~sep="", Stdlib.String.split_on_char(' ', s));
@@ -153,7 +153,7 @@ let sibling = ((name, keys, expect), ()) => {
    takes the line below as its body, as at the top level */
 let chain_link = () => {
   let z0 = at_line(~root=Exp, chained, "  let a = 1 in");
-  let z = Util.ListUtil.last(type_line(~root=Exp, z0, "let c = 2"));
+  let z = List.last_exn(type_line(~root=Exp, z0, "let c = 2"));
   let seg = MakeTerm.semantic_source(z);
   let done_ = CanonicalCompletion.complete_items(~sort=Exp, seg);
   check(
@@ -189,9 +189,9 @@ let brace_line = (name, (root, src, lines), ()) => {
     list(string),
     name ++ ": completed",
     lines,
-    Util.ListUtil.take(
-      List.length(lines),
+    List.take(
       List.map(~f=squash, Stdlib.String.split_on_char('\n', completed)),
+      List.length(lines),
     ),
   );
   /* the member's slice in the syntax parse: its own lines */
@@ -284,12 +284,12 @@ let brace_nested = () => {
     list(string),
     "completed",
     ["module M = {module N = {let a = 1;", "let b = 2}", ";", "let c = 3"],
-    Util.ListUtil.take(
-      4,
+    List.take(
       List.map(
         ~f=String.strip,
         Stdlib.String.split_on_char('\n', completed),
       ),
+      4,
     ),
   );
   /* the syntax parse cuts M's members alike: N through its `;`, then c */
@@ -815,7 +815,7 @@ let continues_cases = [
    expression's, its `in` synthesized, no member */
 let member_head_deeper = () => {
   let z0 = at_line(~root=Exp, counter, "  let after = next + 1");
-  let z = Util.ListUtil.last(type_line(~root=Exp, z0, "  let z = 1"));
+  let z = List.last_exn(type_line(~root=Exp, z0, "  let z = 1"));
   check(
     bool,
     "its `in` synthesized",
@@ -885,7 +885,7 @@ let counter4 = "module Counter = {\n    let start = 0;\n    let next = start + 1
 
 let four_space_own_line = () => {
   let z0 = at_line(~root=Exp, counter4, "    let start = 0;");
-  let z = Util.ListUtil.last(type_line(~root=Exp, z0, "let q = 1 +"));
+  let z = List.last_exn(type_line(~root=Exp, z0, "let q = 1 +"));
   let squash = s =>
     String.concat(~sep="", Stdlib.String.split_on_char(' ', s));
   check(string, "completed", "letq=1+?;", squash(completed_line(z)));

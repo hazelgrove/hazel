@@ -2,7 +2,7 @@ open Util;
 
 /* Witness for incremental-eval cache invalidation when probing changes.
  * `ProbeAll` means every probeable subexpression is targeted (settings.probe_all). */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type probe_targets =
   | ProbeAll
   | ProbeTargets(SubexpProbeTargets.t);
@@ -15,14 +15,14 @@ let equal_probe_targets = (a: probe_targets, b: probe_targets): bool =>
   | (ProbeTargets(_), ProbeAll) => false
   };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
   elab_term: Exp.t,
   co_ctx: CoCtx.t,
   probe_targets,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   statics: Id.Map.t(entry),
   targets: Sample.targets /* IDs of expressions/patterns to sample */
@@ -59,7 +59,7 @@ let of_info_map =
   statics:
     Id.Map.filter_map(info_map, ~f=info =>
       switch (info) {
-      | Info.InfoExp({elab_term, co_ctx, probe_targets, _}) =>
+      | Info.InfoExp({ elab_term, co_ctx, probe_targets, _ }) =>
         Some({
           elab_term,
           co_ctx,

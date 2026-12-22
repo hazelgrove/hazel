@@ -5,7 +5,7 @@
    (Typ.close, a module's synthesized signature, the signature meet); that
    the items are closed is the caller's word, and nothing here checks it. */
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t('a);
 
 /* Items whose types the caller has already written in terms of the context

@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Invalid
   | EmptyHole
@@ -7,10 +7,6 @@ type cls =
   | Asc;
 
 include TermBase.MPat;
-
-let fast_equal = Equality.syntactic.mpat;
-let equal = fast_equal;
-let fast_equal_with_annotations = Equality.syntactic_with_annotations.mpat;
 
 let fresh: term => t = IdTagged.fresh;
 
@@ -58,11 +54,10 @@ let rec has_hole = (mp: t): bool =>
   | Invalid(_) => false
   };
 
-let temp: term => t =
-  term => {
-    term,
-    annotation: IdTagged.IdTag.temp(),
-  };
+let temp: term => t = term => {
+  term,
+  annotation: IdTagged.IdTag.temp(),
+};
 
 /* The module name pattern as a value pattern, keeping its ids: a module
    binding is a value binding, checked and matched as one. */
