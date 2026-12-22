@@ -148,6 +148,66 @@ let editor_leaves_the_keys = () => {
   );
 };
 
+/* The settings panel's buttons: each names the key that runs its command now,
+   and runs that command in the active editor. */
+let settings_buttons = () => {
+  let buttons = (~overrides) => {
+    let sent = ref([]);
+    let globals = {
+      ...
+        Globals.Model.init(
+          ~settings={
+            ...Settings.Model.init,
+            shortcut_overrides: overrides,
+          },
+          (),
+        ),
+      inject_global: a =>
+        Ui_effect.of_sync_fun(
+          () => sent := sent^ @ [Globals.Update.show(a)],
+          (),
+        ),
+    };
+    List.filter_map(NutMenu.editing(~globals).s_rows, ~f=row =>
+      switch (row) {
+      | Action(label, _, effect) =>
+        sent := [];
+        Virtual_dom.Vdom.Effect.Expert.handle_non_dom_event_exn(effect);
+        Some((label, sent^));
+      | Toggle(_)
+      | Choice(_) => None
+      }
+    );
+  };
+  let runs = (f: Action.format) => [
+    Globals.Update.show(ActiveEditor(Format(f))),
+  ];
+  let rows = list(pair(string, list(string)));
+  check(
+    rows,
+    "default keys",
+    [
+      ("Tidy Spacing (Ctrl+S)", runs(TidySpacing)),
+      ("Reformat (Ctrl+Shift+S)", runs(Reformat)),
+    ],
+    buttons(~overrides=[]),
+  );
+  check(
+    rows,
+    "a key the user has moved, and one they have removed",
+    [
+      ("Tidy Spacing (Ctrl+J)", runs(TidySpacing)),
+      ("Reformat", runs(Reformat)),
+    ],
+    buttons(
+      ~overrides=[
+        (A.label(TidySpacing), Some("ctrl+j")),
+        (A.label(Reformat), None),
+      ],
+    ),
+  );
+};
+
 let line_breaks = () => {
   let text = "let f = fun x ->\nx+1 in f(1)";
   let after = key =>
@@ -177,6 +237,11 @@ let tests = [
         "the code editor does not handle the keys itself",
         `Quick,
         editor_leaves_the_keys,
+      ),
+      test_case(
+        "the settings buttons name the keys and run the actions",
+        `Quick,
+        settings_buttons,
       ),
       test_case(
         "one keeps the line breaks, the other chooses them",
