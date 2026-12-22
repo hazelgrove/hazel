@@ -618,10 +618,10 @@ and uexp_to_info_map =
          against the element-level ana. normalize_ctr_type, not full
          normalize: a compact builtin alias (Var("HTML")) must stay compact
          here — full normalization expanded the whole recursive sum PER CONS
-         CELL and embedded it in the ascriptions, making every list of
-         HTML/Attr elements quadratically expensive downstream (the
-         large-sum-types contract: consumers weak_head_normalize on
-         demand). */
+         CELL, making every list of HTML/Attr elements quadratically
+         expensive downstream (the large-sum-types contract: consumers
+         weak_head_normalize on demand). Only a cast that is needed expands
+         it, in cast_unless_equal. */
       let inner_elab_syn_ty =
         hd.elab_syn_ty |> Typ.canonicalize(ctx) |> Typ.all_ids_temp;
       let elab_term =
@@ -2148,15 +2148,19 @@ and uexp_to_info_map =
       let (p, p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=e.co_ctx, ~ana=p'.ty, p, m);
       let elab_syn_ty_fun = Arrow(p.ty, e.elab_syn_ty) |> Typ.temp;
-      /* Irrefutable patterns exhaust any type: skip the coverage check
-         and, more importantly, the deep normalize it requires. */
+      /* The parameter's type, which the elaboration stores for display and for
+         statics to read when it checks the elaboration again. The program's
+         aliases are out of scope there, so it is normalized, like every type
+         an elaborated term holds. */
+      let param_ty = Typ.normalize(ctx, p.ty);
+      /* Irrefutable patterns exhaust any type: skip the coverage check. */
       let p_constraint = Info.pat_constraint(p);
       let marks_fun =
         if (Coverage.Constraint.is_irrefutable(p_constraint)) {
           [];
         } else {
           let Coverage.CheckMatrix.{ exhaustiveness, _ } =
-            Coverage.check([p_constraint], Typ.normalize(ctx, p.ty));
+            Coverage.check([p_constraint], param_ty);
           switch (exhaustiveness) {
           | Exhaustive => []
           | Inexhaustive(unseen_pattern) => [
@@ -2164,11 +2168,7 @@ and uexp_to_info_map =
             ]
           };
         };
-      /* Normalize like every other elaborated type position: `p.ty` is a meet
-         with the analyzed type, so it can still carry surface-only sugar —
-         `Parens`, aliases, or a `Sig` whose `SigLet` items hold patterns. */
-      let elab_term =
-        Fun(p_elab, e_elab, Some(Typ.normalize(ctx, p.ty)), n) |> rewrap;
+      let elab_term = Fun(p_elab, e_elab, Some(param_ty), n) |> rewrap;
       add(
         ~elab_term,
         ~elab_syn_ty=elab_syn_ty_fun,
@@ -2712,7 +2712,8 @@ and uexp_to_info_map =
         go_pat(~is_synswitch=false, ~co_ctx=e'.co_ctx, ~ana, p, m);
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let elab_term =
-        FixF(p_elab, Asc(e_elab, p'.ty) |> Exp.fresh, env) |> rewrap;
+        FixF(p_elab, ascribe(ctx, e_elab, e'.elab_syn_ty, Some(p'.ty)), env)
+        |> rewrap;
       add(
         ~elab_term,
         ~elab_syn_ty=p'.elab_syn_ty,
