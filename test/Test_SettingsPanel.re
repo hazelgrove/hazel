@@ -47,7 +47,7 @@ let waiting_row_aria_description = () => {
   let globals = Globals.Model.init(~settings=Settings.Model.init, ());
   let attr = (node: H.t, key: string): option(string) =>
     switch (node) {
-    | H.Element({attributes, _}) =>
+    | H.Element({ attributes, _ }) =>
       List.Assoc.find(attributes, ~equal=String.equal, key)
     | H.Text(_)
     | H.Widget => fail("expected a toggle button element")
@@ -62,7 +62,8 @@ let waiting_row_aria_description = () => {
     );
   let waiting_el =
     SettingsPanel.row_view(~globals, waiting_row) |> H.unsafe_convert_exn;
-  let expected_note = "Needs Types. Click to turn Types on.";
+  let expected_note = NutMenu.waiting_note(["Types"]);
+  check(bool, "there is a note", true, Option.is_some(expected_note));
   check(
     bool,
     "has waiting class",
@@ -78,13 +79,13 @@ let waiting_row_aria_description = () => {
   check(
     option(string),
     "title has waiting note",
-    Some(expected_note),
+    expected_note,
     attr(waiting_el, "title"),
   );
   check(
     option(string),
     "aria-description has waiting note",
-    Some(expected_note),
+    expected_note,
     attr(waiting_el, "aria-description"),
   );
   let active_row =
