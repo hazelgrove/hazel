@@ -1396,6 +1396,8 @@ let rec abbreviate_exp = (~in_parens: bool=false, exp: Exp.t): Exp.t => {
         }
 
       | TyAlias(tp, t, e) =>
+        /* `type ? = ? in ?` */
+        let min_cost = 15;
         if (available^ < 4) {
           available := available^ - ellipsis_cost;
           Invalid(flat_ellipses);
@@ -1405,44 +1407,23 @@ let rec abbreviate_exp = (~in_parens: bool=false, exp: Exp.t): Exp.t => {
           Invalid("type…");
         } else if (available^ <= 7) {
           Invalid("type…in");
-        } else if (available^ <= 11) {
+        } else if (available^ < min_cost) {
           Invalid("type…in…");
         } else {
-          available := available^ - 8;
-          let tp' = abbreviate_tpat(tp);
-          if (available^ > 3) {
-            // " = "
-            available := available^ - 3;
-            let t' = abbreviate_typ(t);
-            if (available^ > 4) {
-              // " in "
-              available := available^ - 4;
-              let e' = abbreviate_exp(e);
-              TyAlias(tp', t', e');
-            } else {
-              TyAlias(
-                tp',
-                t',
-                {
-                  ...e,
-                  term: indet_term,
-                },
-              );
-            };
-          } else {
-            TyAlias(
-              tp',
-              {
-                ...t,
-                term: indet_term_typ,
-              },
-              {
-                ...e,
-                term: indet_term,
-              },
+          available := available^ - 12; // "type " " = " " in "
+          let (tp', _) =
+            AbbrevBudget.with_budget(~budget=available^ - 2, ~run=() =>
+              abbreviate_tpat(tp)
             );
+          if (tpat_ends_in_ellipsis(tp')) {
+            available := available^ + 1; /* `type T…= t` */
           };
-        }
+          let (t', _) =
+            AbbrevBudget.with_budget(~budget=available^ - 1, ~run=() =>
+              abbreviate_typ(t)
+            );
+          TyAlias(tp', t', abbreviate_exp(e));
+        };
 
       | FixF(p, e, t) =>
         if (available^ < 3) {
@@ -1553,6 +1534,8 @@ let rec abbreviate_exp = (~in_parens: bool=false, exp: Exp.t): Exp.t => {
         };
 
       | TypFun(tpat, e, name) =>
+        /* `typfun ? -> ?` */
+        let min_cost = 13;
         if (available^ < 6) {
           available := available^ - ellipsis_cost;
           Invalid(flat_ellipses);
@@ -1562,27 +1545,19 @@ let rec abbreviate_exp = (~in_parens: bool=false, exp: Exp.t): Exp.t => {
           Invalid("typfun…");
         } else if (available^ <= 8) {
           Invalid("typfun…→");
-        } else if (available^ <= 9) {
+        } else if (available^ < min_cost) {
           Invalid("typfun…→…");
         } else {
-          available := available^ - 7;
-          let tp' = abbreviate_tpat(tpat);
-          if (available^ > 4) {
-            // " -> "
-            available := available^ - 4;
-            let e' = abbreviate_exp(e);
-            TypFun(tp', e', name);
-          } else {
-            TypFun(
-              tp',
-              {
-                ...e,
-                term: indet_term,
-              },
-              name,
+          available := available^ - 11; // "typfun " " -> "
+          let (tpat', _) =
+            AbbrevBudget.with_budget(~budget=available^ - 1, ~run=() =>
+              abbreviate_tpat(tpat)
             );
+          if (tpat_ends_in_ellipsis(tpat')) {
+            available := available^ + 1; /* `typfun a…-> e` */
           };
-        }
+          TypFun(tpat', abbreviate_exp(e), name);
+        };
 
       | Forall(p, e) =>
         if (available^ < 6) {

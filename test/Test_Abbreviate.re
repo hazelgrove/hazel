@@ -29,6 +29,17 @@ let render_exp = (exp: Exp.t): string => {
   exp |> exp_to_seg |> seg_to_str;
 };
 
+/* As [render_exp], with functions written out rather than folded. */
+let render_exp_unfolded = (exp: Exp.t): string =>
+  exp
+  |> ExpToSegment.exp_to_segment(
+       ~settings={
+         ...abbrev_settings,
+         fold_fn_bodies: `NoFold,
+       },
+     )
+  |> seg_to_str;
+
 let parse = (src: string): Exp.t =>
   switch (Parser.to_term(src, ~root=Exp)) {
   | Some(term) => term
@@ -298,16 +309,17 @@ let budget_tests = [
 
 /* ===== Hard cap tests: rendered width must never exceed budget ===== */
 
-let check_hard_cap = (name: string, src: string): unit => {
+let check_hard_cap = (~render=render_exp, name: string, src: string): unit => {
   /* Parsed once: the sweep varies only the budget */
   let term = parse(src);
-  let max_budget = display_width(render_exp(term)) + 5;
+  let max_budget = display_width(render(term)) + 5;
   let violation = ref(None);
   let rec sweep = (budget: int): unit =>
     if (budget > max_budget) {
       ();
     } else {
-      let rendered = abbreviate_term_and_render(~available=budget, term);
+      let rendered =
+        render(fst(Abbreviate.abbreviate_exp(~available=budget, term)));
       let len = display_width(rendered);
       if (len > budget && violation^ == None) {
         violation :=
@@ -332,6 +344,20 @@ let check_hard_cap = (name: string, src: string): unit => {
   };
 };
 
+let unfolded_hard_cap_tests =
+  List.map(
+    ~f=
+      ((name, src)) =>
+        test_case("hard cap: " ++ name, `Quick, () =>
+          check_hard_cap(~render=render_exp_unfolded, name, src)
+        ),
+    [
+      ("type function, two binders", "typfun a, b -> 0"),
+      ("type function, long binders", "typfun first, (second) -> 12345"),
+      ("type function, nested", "typfun a -> typfun b, c -> (1, 2)"),
+    ],
+  );
+
 let hard_cap_tests =
   List.map(
     ~f=
@@ -340,6 +366,9 @@ let hard_cap_tests =
           check_hard_cap(name, src)
         ),
     [
+      /* 2254/F161 */
+      ("type alias, two parameters", "type T(a, b) = Int in 0"),
+      ("type alias, long parts", "type Long(first) = [String] in 12345"),
       ("int literal", "42"),
       ("bool true", "true"),
       ("bool false", "false"),
@@ -1619,6 +1648,7 @@ let tests = (
   @ monotonicity_tests
   @ budget_tests
   @ hard_cap_tests
+  @ unfolded_hard_cap_tests
   @ type_argument_tests
   @ count_annotation_tests
   @ unit_cost_atom_tests
