@@ -376,7 +376,20 @@ let supersede =
       (
         batch @ carried,
         {
-          on_result: split(prev.callbacks.on_result, callbacks.on_result),
+          /* The branch's on_result also carries the final stream updates;
+             split them by key along with the response. */
+          on_result: (~final_streams, items) => {
+            let (old_s, fresh_s) =
+              List.partition_tf(final_streams, ~f=((key, _)) => is_old(key));
+            let (old, fresh) =
+              List.partition_tf(items, ~f=((key, _)) => is_old(key));
+            if (!List.is_empty(old)) {
+              prev.callbacks.on_result(~final_streams=old_s, old);
+            };
+            if (!List.is_empty(fresh)) {
+              callbacks.on_result(~final_streams=fresh_s, fresh);
+            };
+          },
           on_timeout: split(prev.callbacks.on_timeout, callbacks.on_timeout),
           on_ack: split(prev.callbacks.on_ack, callbacks.on_ack),
           on_stream: (key, update) =>

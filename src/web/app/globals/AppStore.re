@@ -178,7 +178,7 @@ let dispatch =
         switch (result.term) {
         | Tuple([m, c]) => (m, c)
         | _ =>
-          Js_of_ocaml.Firebug.console##warn(
+          Js_of_ocaml.Console.console##warn(
             Js_of_ocaml.Js.string(
               "AppStore.dispatch: update result is not a tuple, using fallback",
             ),
@@ -212,7 +212,7 @@ let dispatch =
       );
     }) {
     | exn =>
-      Js_of_ocaml.Firebug.console##error(
+      Js_of_ocaml.Console.console##error(
         Js_of_ocaml.Js.string(
           "AppStore.dispatch EXCEPTION: " ++ Exn.to_string(exn),
         ),
