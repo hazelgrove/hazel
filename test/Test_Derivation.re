@@ -568,7 +568,7 @@ let test_add_abbr_shifts_references = () => {
       "expected Abbr(Some(1)) after shift, got Abbr(%s)",
       switch (other) {
       | None => "None"
-      | Some(n) => "Some(" ++ Stdlib.string_of_int(n) ++ ")"
+      | Some(n) => "Some(" ++ Int.to_string(n) ++ ")"
       },
     )
   | Just(_) => Alcotest.fail("expected an Abbr node, got Just")
@@ -618,7 +618,9 @@ let test_edit_updates_cell_model = () => {
       Editor(pos, MainEditor(ContextMenu(Util.Menu.Open))),
       model,
     );
-  let cell = Web.DerivationExercise.get_stitched(pos, updated.model.cells);
+  let cell =
+    Web.DerivationExercise.get_stitched_opt(pos, updated.model.cells)
+    |> Option.value_exn;
   check(
     bool,
     "context menu opened in the cell's model",
@@ -645,7 +647,9 @@ let test_edit_preserves_cell_statics = () => {
   let (settings, model) = cell_test_model();
   let pos = Web.DerivationExercise.Prelude;
   let marker = Id.mk();
-  let cell = Web.DerivationExercise.get_stitched(pos, model.cells);
+  let cell =
+    Web.DerivationExercise.get_stitched_opt(pos, model.cells)
+    |> Option.value_exn;
   let model = {
     ...model,
     cells:
@@ -672,7 +676,9 @@ let test_edit_preserves_cell_statics = () => {
       Editor(pos, MainEditor(ContextMenu(Util.Menu.Open))),
       model,
     );
-  let cell' = Web.DerivationExercise.get_stitched(pos, updated.model.cells);
+  let cell' =
+    Web.DerivationExercise.get_stitched_opt(pos, updated.model.cells)
+    |> Option.value_exn;
   check(
     bool,
     "statics survive an edit",
@@ -704,7 +710,11 @@ let test_read_only_result_action = () => {
   let result_of =
       (cells: Web.DerivationExercise.stitched(Web.CellEditor.Model.t)) =>
     Calc.get_value(
-      Web.DerivationExercise.get_stitched(pos, cells).result.result,
+      (
+        Web.DerivationExercise.get_stitched_opt(pos, cells) |> Option.value_exn
+      ).
+        result.
+        result,
     );
   check(
     bool,
@@ -720,13 +730,21 @@ let test_read_only_result_action = () => {
     "ToggleStepper is ignored in a read-only cell",
     true,
     phys_equal(
-      Web.DerivationExercise.get_stitched(
-        pos,
-        send(ToggleStepper).model.cells,
+      (
+        Web.DerivationExercise.get_stitched_opt(
+          pos,
+          send(ToggleStepper).model.cells,
+        )
+        |> Option.value_exn
       ).
         result.
         display,
-      Web.DerivationExercise.get_stitched(pos, model.cells).result.display,
+      (
+        Web.DerivationExercise.get_stitched_opt(pos, model.cells)
+        |> Option.value_exn
+      ).
+        result.
+        display,
     ),
   );
 };
