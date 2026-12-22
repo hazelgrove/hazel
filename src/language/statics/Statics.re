@@ -202,7 +202,8 @@ and uexp_to_info_map =
       ~is_in_filter=false,
       /* Whether the caller reads nothing but the type this gives UEXP. The
          co_ctx, elaboration and infos may then come from an earlier pass over
-         a definition than the final one (see Let). */
+         a definition than the final one (see Let). Leaving this or ~nested out
+         is always right, and only costs time. */
       ~only_type=false,
       /* Whether UEXP is in the definition of a function-shaped let, whose
          passes multiply those of the lets in UEXP. */
@@ -350,8 +351,6 @@ and uexp_to_info_map =
         ~ctx,
         ~ana=inner_ty,
         ~is_in_filter,
-        ~only_type,
-        ~nested,
         ~ancestors=ancestors_inclusive,
         original_expression,
         m,
@@ -371,15 +370,7 @@ and uexp_to_info_map =
       );
 
     let (info, elab, m) =
-      uexp_to_info_map(
-        ~ctx,
-        ~ana,
-        ~only_type,
-        ~nested,
-        ~ancestors=ancestors_inclusive,
-        lifted,
-        m,
-      );
+      uexp_to_info_map(~ctx, ~ana, ~ancestors=ancestors_inclusive, lifted, m);
     let info = {
       ...info,
       message: inner_info.message,
