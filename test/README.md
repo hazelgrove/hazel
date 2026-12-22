@@ -101,9 +101,13 @@ defaults (which would slow down regular CI/dev runs).
 
 Other useful QCheck env vars:
 
-- `QCHECK_SEED=<int>` — reproduce a previous run by reusing its random seed
-  (the seed is printed at the start of each run).
+- `QCHECK_SEED=<int>` — reproduce a previous run by reusing its random seed.
+  `run_node.sh` sets it to 42 if it is unset. Each process prints the seed when
+  it starts.
 - `QCHECK_VERBOSE=1` — print each generated case.
+
+When the suite is split, both are printed to the shards' logs (see above), of
+which only failing ones are shown.
 
 ### 5. The Weekly Extended Run
 
