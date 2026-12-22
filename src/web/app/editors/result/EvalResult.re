@@ -297,7 +297,8 @@ module Update = {
         and.calc _ = targets;
         switch (queue_worker) {
         // Dynamics is off:
-        | _ when !CoreSettings.evaluating(settings) => ProgramResult.awaiting_worker_ack
+        | Some(_)
+        | None when !CoreSettings.evaluating(settings) => ProgramResult.awaiting_worker_ack
         // Using the webworker:
         | Some(queue_worker) =>
           queue_worker({
