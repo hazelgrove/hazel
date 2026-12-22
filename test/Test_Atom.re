@@ -43,6 +43,19 @@ let tests = (
         },
       )
     ),
+    QCheck_alcotest.to_alcotest(
+      QCheck.Test.make(
+        ~name="Any finite float prints as a decimal that reads back as it",
+        ~count=1000,
+        QCheck.float,
+        f => {
+          let text = Atom.to_literal(Float(f));
+          Util.FloatUtil.same(float_of_string(text), f)
+          && String.contains(text, '.')
+          && !String.contains(text, 'e');
+        },
+      ),
+    ),
     test_case("The least float prints one significant digit", `Quick, () =>
       check(
         string,
