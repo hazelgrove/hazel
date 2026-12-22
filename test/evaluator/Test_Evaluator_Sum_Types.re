@@ -107,7 +107,8 @@ let tests = (
               BadEntry(Typ.unknown(Internal)),
             ]);
           let_(
-            Pat.(constructor("T", Some(Some(t)))),
+            /* free, so it has no type, though the definition is cast to one */
+            Pat.(constructor("T", Some(None))),
             asc(int(1), t),
             empty_hole(),
           );

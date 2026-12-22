@@ -28,7 +28,7 @@ let assert_elab_ids_present = u => {
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), u);
   let _ =
     Grammar.map_exp_annotation(
-      ({ids, _}: IdTagged.IdTag.t) => {
+      ({ ids, _ }: IdTagged.IdTag.t) => {
         if (Id.equal(List.hd_exn(ids), Id.invalid)) {
           Alcotest.fail(
             "Invalid elaborated id in expression: " ++ Exp.show(elab),
@@ -486,33 +486,6 @@ module PlainTests = {
     ),
     test_case("Empty hole", `Quick, empty_hole),
     test_case("Free variable", `Quick, free_var),
-    /* A function's parameter type is normalized like every other elaborated
-       type, so no user alias reaches a runtime cast. */
-    test_case(
-      "An elaborated function's parameter type names no alias",
-      `Quick,
-      () => {
-        let found = ref(false);
-        let _ =
-          Language.Exp.map_term(
-            ~f_typ=
-              (continue, t: Language.Typ.t) => {
-                switch (t.term) {
-                | Var(v) when String.equal(Language.TyVar.written(v), "T") =>
-                  found := true
-                | _ => ()
-                };
-                continue(t);
-              },
-            dhexp_of_uexp(
-              Test_Evaluator_Prelude.parse_exp(
-                "type T = Int in fun (x : T) -> x",
-              ),
-            ),
-          );
-        check(bool, "T in the elaboration", false, found^);
-      },
-    ),
     test_case("Let expression", `Quick, let_exp),
     test_case("Consistent if statement", `Quick, consistent_if),
     /* A `_` outside an application's arguments is a hole, so no rewrite can
@@ -1011,6 +984,32 @@ in 1|},
         },
       ),
     ),
+    /* No parser produces a bare ExplicitNonlabel pattern, so this builds one. */
+    test_case(
+      "A bare explicit nonlabel pattern elaborates to a wildcard",
+      `Quick,
+      () => {
+        let pat = Pat.explicit_non_label();
+        let uexp = Exp.(match(int(1), [(pat, int(2))]));
+        let (info_map, elab) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), uexp);
+        alco_check(
+          "case 1 | _ => 2 end",
+          Exp.(match(int(1), [(Pat.wild(), int(2))])),
+          elab,
+        );
+        check(
+          bool,
+          "keeps its mark",
+          true,
+          switch (Statics.Map.lookup(Language.Pat.rep_id(pat), info_map)) {
+          | Some(InfoPat({ marks: [Mark.ExplicitNonlabel], _ })) => true
+          /* Any other info means the mark was lost. */
+          | _ => false
+          },
+        );
+      },
+    ),
     test_case(
       "A quoted label as a let binder elaborates",
       `Quick,
@@ -1033,10 +1032,11 @@ in 1|},
             ~f_exp=
               (continue, e: Language.Exp.t) => {
                 switch (e.term) {
-                | FixF(_, {term: Asc(_), _}, _) =>
+                | FixF(_, { term: Asc(_), _ }, _) =>
                   casts := casts^ + 1;
                   fixpoints := fixpoints^ + 1;
                 | FixF(_) => fixpoints := fixpoints^ + 1
+                /* only fixpoints are counted */
                 | _ => ()
                 };
                 continue(e);
@@ -1049,30 +1049,6 @@ in 1|},
           );
         check(int, "fixpoint bodies with a cast", 0, casts^);
         check(int, "fixpoints in the elaboration", 1, fixpoints^);
-      },
-    ),
-    /* An alias is erased at runtime, so a cast must not name one. */
-    test_case(
-      "A recursive function's ascriptions name no type alias",
-      `Quick,
-      () => {
-        let aliases = ref([]);
-        let _ =
-          Language.Exp.map_term(
-            ~f_typ=
-              (continue, t: Language.Typ.t) => {
-                switch (t.term) {
-                | Var(a) =>
-                  aliases := [Language.TyVar.written(a), ...aliases^]
-                | _ => ()
-                };
-                continue(t);
-              },
-            dhexp_of_uexp(
-              parse_exp("type T = Int in let f = fun (x : T) -> (x, f) in f"),
-            ),
-          );
-        check(list(string), "type variables", [], aliases^);
       },
     ),
   ];
@@ -1220,10 +1196,11 @@ module MenhirElaborationTests = {
       dynamic_error_hole_uexp,
     );
 
+  /* `undefined` is the keyword (below); `undef` is a plain variable */
   let undef_str = "undef";
-  let undef_uexp: Exp.t = Exp.undefined();
+  let undef_uexp: Exp.t = Exp.var("undef");
   let undef_menhir = () =>
-    alco_check_menhir("Undef test (menhir)", undef_str, undef_uexp);
+    alco_check_menhir("Undef is a variable (menhir)", undef_str, undef_uexp);
 
   let test_str = "test (1 : Bool) end";
   let test_uexp: Exp.t = Exp.(test(int(1)));
@@ -1243,7 +1220,7 @@ module MenhirElaborationTests = {
     alco_check_menhir("Filter test (menhir)", filter_str, filter_uexp);
 
   let undefined_str = "
-undef
+undefined
 ";
   let undefined_uexp: Exp.t = Exp.undefined();
   let undefined_menhir = () =>
@@ -1324,6 +1301,7 @@ x
     test_case("Bin op (menhir)", `Quick, bin_op_menhir),
     test_case("Inconsistent case (menhir)", `Quick, inconsistent_case_menhir),
     test_case("Consistent if (menhir)", `Quick, consistent_if_menhir),
+    test_case("Undef is a variable (menhir)", `Quick, undef_menhir),
     test_case("Undefined test (menhir)", `Quick, undefined_menhir),
     test_case("List exp (menhir)", `Quick, list_exp_menhir),
     test_case("Invalid test (menhir)", `Quick, invalid_menhir),
@@ -1341,47 +1319,201 @@ module RuntimeSafeElaboration = {
   open Test_Evaluator_Prelude;
   open Alcotest;
 
-  /* A BuiltinFun with an unknown name elaborates to Invalid, so applying it
-     doesn't raise. No surface syntax reaches this. */
-  let unknown_builtin_ap_evaluates =
-    check_evaluates(~name="unknown BuiltinFun application", () =>
-      IdTagged.FreshGrammar.(
-        Exp.ap(Forward, Exp.builtin_fun("x"), Exp.empty_hole())
-      )
-    );
+  let statics_of = (e: Exp.t) =>
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
 
-  let tests = [
-    unknown_builtin_ap_evaluates,
-    /* Elaboration puts types where the runtime reads them without a context,
-       so it expands every user alias: `[v]` checked against `[T]` carries
-       and casts to `+ A(Int) + B`, not `T`. */
+  let marks_of = (e: Exp.t, info_map): list(Mark.t) =>
+    switch (Statics.Map.lookup_exp(Exp.rep_id(e), info_map)) {
+    | Some({ marks, _ }) => marks
+    | None => fail("no info for the expression")
+    };
+
+  /* Transition implements no BuiltinFun of this name, so it elaborates to
+     Invalid, marked free, and applying it is indeterminate. No surface syntax
+     reaches this, so the terms are built by hand. */
+  let unimplemented_builtin = (~kind: string, name: string) =>
     test_case(
-      "An elaborated list carries no user alias",
+      "BuiltinFun of " ++ kind ++ " is Invalid",
       `Quick,
       () => {
-        let e =
-          elaborate(
-            parse_exp(
-              "type T = + A(Int) + B in let v : ? = A(3) in let xs : [T] = [v] in xs",
-            ),
-          );
-        let found = ref([]);
+        module E = IdTagged.FreshGrammar.Exp;
+        let builtin = E.builtin_fun(name);
+        let expected = E.(ap(Forward, invalid(name), empty_hole()));
+        let (info_map, elab) =
+          statics_of(E.(ap(Forward, builtin, empty_hole())));
+        check(dhexp_typ, "elaboration", expected, elab);
+        check(
+          list(string),
+          "marks",
+          [Mark.show(Free(name))],
+          List.map(~f=Mark.show, marks_of(builtin, info_map)),
+        );
+        check(dhexp_typ, "result", expected, evaluate(elab));
+      },
+    );
+
+  let implemented_builtin =
+    test_case(
+      "BuiltinFun of an OCaml builtin stays one",
+      `Quick,
+      () => {
+        module E = IdTagged.FreshGrammar.Exp;
+        let builtin = E.builtin_fun("string_length");
+        let ap = E.(ap(Forward, builtin, string("abc")));
+        let (info_map, elab) = statics_of(ap);
+        check(dhexp_typ, "elaboration", ap, elab);
+        check(int, "marks", 0, List.length(marks_of(builtin, info_map)));
+        check(dhexp_typ, "result", E.int(3), evaluate(elab));
+      },
+    );
+
+  /* Evaluation has no context to look a type alias up in, and TyAlias is
+     erased, so no type in an elaboration names one. Checked again on its own,
+     as each step is, the elaboration then has no error and elaborates to
+     itself. The sources call their aliases T, F and S. */
+  let aliases = ["T", "F", "S"];
+  let names_no_alias = (~elaborates_to_itself=true, name: string, src: string) =>
+    test_case(
+      "No alias in the elaboration of " ++ name,
+      `Quick,
+      () => {
+        let elab = elaborate(parse_exp(src));
+        let named = ref([]);
         let _ =
           Exp.map_term(
             ~f_typ=
-              (cont, t: Typ.t) => {
+              (continue, t: Typ.t) => {
                 switch (t.term) {
-                | Var(v) when String.equal(TyVar.written(v), "T") =>
-                  found := ["T", ...found^]
+                | Var(v)
+                    when
+                      List.mem(
+                        aliases,
+                        TyVar.written(v),
+                        ~equal=String.equal,
+                      ) =>
+                  named := [TyVar.written(v), ...named^]
+                /* only a variable names an alias; continue visits the rest */
                 | _ => ()
                 };
-                cont(t);
+                continue(t);
               },
-            e,
+            elab,
           );
-        check(list(string), "user aliases in the elaboration", [], found^);
+        check(list(string), "aliases named", [], named^);
+        let (info_map, again) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(None), elab);
+        check(
+          int,
+          "errors when checked again",
+          0,
+          List.length(Statics.Map.error_ids(info_map)),
+        );
+        if (elaborates_to_itself) {
+          check(dhexp_typ, "elaborated again", elab, again);
+        };
       },
+    );
+
+  let alias_tests = [
+    names_no_alias(
+      "an annotated function",
+      "type T = Int in fun (x : T) -> x",
     ),
+    names_no_alias(
+      "a function checked against an alias",
+      "type T = Int in let f : T -> T = fun x -> x in f",
+    ),
+    names_no_alias(
+      "a function checked against a parenthesized alias",
+      "type F = ((Int) -> Int) in let f : (F) = fun x -> x in f",
+    ),
+    names_no_alias(
+      "a function checked against a signature's alias",
+      "type S = { let x : Int } in let f : S -> Int = fun m -> m.x in f",
+    ),
+    names_no_alias(
+      "a function with a refutable parameter",
+      "type T = + A(Int) in fun (A(n) : T) -> n",
+    ),
+    /* The binder's type is not written, so the fixpoint checked on its own
+       takes it to be unknown and casts the body to that. */
+    names_no_alias(
+      ~elaborates_to_itself=false,
+      "a recursive function",
+      "type T = Int in let f = fun (x : T) -> (x, f) in f",
+    ),
+    names_no_alias(
+      "a cons onto a tail of unknown type",
+      "type T = Int in let l : ? = [1] in (2 : T) :: l",
+    ),
+    names_no_alias(
+      "a list with an element of unknown type",
+      "type T = Int in let v : ? = 1 in [(2 : T), v]",
+    ),
+    names_no_alias(
+      "a list checked against an alias",
+      "type T = + A(Int) + B in let v : ? = A(3) in let xs : [T] = [v] in xs",
+    ),
+    names_no_alias(
+      "an if with a branch of unknown type",
+      "type T = Int in let v : ? = 1 in if true then (2 : T) else v",
+    ),
+    names_no_alias(
+      "a case with a branch of unknown type",
+      "type T = Int in let v : ? = 1 in case 0 | 1 => (2 : T) | _ => v end",
+    ),
+    names_no_alias("a fixpoint", "type T = Int in fix x : T -> (1 : ?)"),
+  ];
+
+  /* A step can leave a constructor pattern under a scrutinee of another type
+     than it was elaborated with. The type it was given then still stands. */
+  let constructor_pattern_keeps_its_type =
+      (~name: string, pat_ty: option(string)) =>
+    test_case(
+      name,
+      `Quick,
+      () => {
+        module E = IdTagged.FreshGrammar.Exp;
+        module P = IdTagged.FreshGrammar.Pat;
+        let typ = (src: string): Typ.t =>
+          switch (elaborate(parse_exp("? : (" ++ src ++ ")")).term) {
+          | Asc(_, t) => t
+          /* the source is an ascription */
+          | _ => fail("expected an ascription")
+          };
+        let elaborated =
+          E.(
+            match(
+              asc(empty_hole(), typ("+ B + C")),
+              [
+                (
+                  P.constructor("B", Some(Option.map(~f=typ, pat_ty))),
+                  int(1),
+                ),
+                (P.wild(), int(2)),
+              ],
+            )
+          );
+        let (_, again) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(None), elaborated);
+        check(dhexp_typ, "elaborated again", elaborated, again);
+      },
+    );
+
+  let tests = [
+    implemented_builtin,
+    unimplemented_builtin(~kind="an unknown name", "x"),
+    unimplemented_builtin(~kind="a builtin written in Hazel", "length"),
+    unimplemented_builtin(~kind="a constant", "pi"),
+    constructor_pattern_keeps_its_type(
+      ~name="A constructor pattern keeps its type when checked again",
+      Some("+ B"),
+    ),
+    constructor_pattern_keeps_its_type(
+      ~name="A free constructor pattern stays free when checked again",
+      None,
+    ),
+    ...alias_tests,
   ];
 };
 

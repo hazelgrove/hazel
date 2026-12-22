@@ -77,7 +77,7 @@ let targets_of_zipper =
           | None => []
           }
         };
-      let spec: Sample.capture_spec = {refs: refs};
+      let spec: Sample.capture_spec = { refs: refs };
       Id.Map.set(acc, ~key=id, ~data=spec);
     },
   );
@@ -107,7 +107,7 @@ let elaborate = u => {
 
 let elaborated_type = (info_map: Statics.Map.t, exp: Exp.t): Typ.t =>
   switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
-  | Some({ana, elab_syn_ty, ctx, _}) =>
+  | Some({ ana, elab_syn_ty, ctx, _ }) =>
     Typ.match_synswitch(ana, elab_syn_ty)
     |> Typ.normalize(ctx)
     |> Typ.all_ids_temp
@@ -140,22 +140,6 @@ let parse_and_evaluate_test =
     Option.value(~default=expected ++ " == " ++ actual, msg),
     parse_exp(expected),
     elaborate(parse_exp(actual)),
-  );
-
-/* Asserts only that evaluation does not raise. */
-let check_evaluates = (~name, mk_uexp) =>
-  test_case(
-    name,
-    `Quick,
-    () => {
-      let _ =
-        Evaluator.evaluate_and_limit(
-          ~env=Builtins.env_init,
-          ~step_limit=10000,
-          elaborate(mk_uexp()),
-        );
-      ();
-    },
   );
 
 let equal_limited_result =
