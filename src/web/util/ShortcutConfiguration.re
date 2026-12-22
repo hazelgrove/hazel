@@ -153,9 +153,9 @@ let entries_of = (v: Exp.t): list(Exp.t) =>
    program leaves `Unbound` maps to None, which CLEARS a default binding
    rather than falling back to it.
 
-   In a slide that names an action Hazel no longer has, the values keep the
-   ascriptions they were checked under. Without stripping them, every other
-   binding would be lost with that one. */
+   While the slide has a type error, such as a misspelled or missing action,
+   the values keep the ascriptions they were checked under. Without stripping
+   them, one such error would drop every key the user has set. */
 let overrides_of_value = (value: Exp.t): list((string, option(string))) =>
   List.concat_map(
     ~f=

@@ -36,10 +36,7 @@ module Evaluation = {
   };
 };
 
-/* Settings saved when a field existed that is gone now still load, without it:
-   a strict t_of_sexp would fail and reset every other setting too. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
-[@sexp.allow_extra_fields]
 type t = {
   statics: bool,
   elaborate: bool,

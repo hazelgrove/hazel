@@ -35,10 +35,9 @@ let analysis_is_engaged = () =>
     > 0,
   );
 
-/* A slide saved when there were three formatting commands, by a user who also
-   changed the key for Undo. The commands that are gone are type errors in it,
-   which must not cost the user the bindings that remain. */
-let slide_with_removed_actions = () => {
+/* The built-in slide after a user moves Undo to Meta+U and then makes one more
+   edit, which leaves a type error. The error must not cost them their keys. */
+let keys_survive = (~edit as (pattern, with_)) => {
   let replace = (text, (pattern, with_)) => {
     check(
       bool,
@@ -48,51 +47,39 @@ let slide_with_removed_actions = () => {
     );
     String.substr_replace_first(text, ~pattern, ~with_);
   };
-  let old_text =
-    List.fold(
-      [
-        (
-          {|Undo = ^^keybinding(Bound([Meta], "z"))|},
-          {|Undo = ^^keybinding(Bound([Meta], "u"))|},
-        ),
-        ("`Tidy Spacing` =", "`Re-indent` = Unbound, `Normalize Spacing` ="),
-        ("Reformat =", "`Pretty Print` ="),
-      ],
-      ~init=Web.ShortcutConfiguration.source.backup_text,
-      ~f=replace,
-    );
-  let old_slide =
-    Haz3lcore.Parser.to_zipper(~root=Exp, old_text)
+  let slide =
+    Web.ShortcutConfiguration.source.backup_text
+    |> replace(
+         _,
+         (
+           {|Undo = ^^keybinding(Bound([Meta], "z"))|},
+           {|Undo = ^^keybinding(Bound([Meta], "u"))|},
+         ),
+       )
+    |> replace(_, (pattern, with_))
+    |> Haz3lcore.Parser.to_zipper(~root=Exp)
     |> Option.value_exn
     |> Haz3lcore.PersistentZipper.persist;
   let ana = Web.ShortcutConfiguration.expected_type;
   check(
     bool,
-    "the slide does not have the expected type",
+    "the edit is a type error",
     true,
-    ConfigSlideCheck.error_count(~ana, old_slide) > 0,
+    ConfigSlideCheck.error_count(~ana, slide) > 0,
   );
   let overrides =
-    ConfigSlideCheck.evaluate(~ana, old_slide)
+    ConfigSlideCheck.evaluate(~ana, slide)
     |> Web.ShortcutConfiguration.overrides_of_value;
-  let hotkey = Web.ShortcutAction.hotkey(~overrides);
-  check(option(string), "the changed key", Some("ctrl+u"), hotkey(Undo));
   check(
     option(string),
-    "a key in a later section",
-    Some("f7"),
-    hotkey(RunBenchmark) |> Option.map(~f=String.lowercase),
-  );
-  check(
-    option(string),
-    "an action the slide does not name has its default",
-    Some("ctrl+s"),
-    hotkey(TidySpacing),
+    "Undo has the user's key",
+    Some("ctrl+u"),
+    Web.ShortcutAction.hotkey(~overrides, Undo),
   );
   check(
     int,
-    "every other binding was read",
-    List.length(Web.ShortcutAction.all) - 2,
+    "every action but the edited one was read",
+    List.length(Web.ShortcutAction.all) - 1,
     List.count(Web.ShortcutAction.all, ~f=a =>
       List.Assoc.mem(
         overrides,
@@ -102,6 +89,11 @@ let slide_with_removed_actions = () => {
     ),
   );
 };
+
+let misspelled_action = () => keys_survive(~edit=("Fold =", "Fodl ="));
+
+let deleted_action = () =>
+  keys_survive(~edit=({|Fold = ^^keybinding(Bound([Alt], "f")),|}, ""));
 
 let tests = [
   (
@@ -114,9 +106,14 @@ let tests = [
       ),
       test_case("analysis is engaged", `Quick, analysis_is_engaged),
       test_case(
-        "a slide with removed actions keeps its other bindings",
+        "misspelling an action keeps the other keys",
         `Quick,
-        slide_with_removed_actions,
+        misspelled_action,
+      ),
+      test_case(
+        "deleting an action keeps the other keys",
+        `Quick,
+        deleted_action,
       ),
     ],
   ),
