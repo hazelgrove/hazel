@@ -1145,7 +1145,7 @@ module CheckMatrix: CheckMatrix = {
         {
           is_exhaustive: true,
           unseen_pattern: UnseenPatternList.empty,
-          redundant_rows: List.range(0, List.length(m)),
+          redundant_rows: List.map(m, ~f=(row: Matrix.row) => row.idx),
         }
       | all_ctrs =>
         let Submatrices.{
