@@ -2666,19 +2666,20 @@ let join_hole_pieces =
     : Segment.t => {
   /* One grout id between each pair of pieces, from the hole's own ids. */
   let ids = PadIds.pad_ids(max(0, List.length(segs) - 1), term_ids);
-  let (@) = concat_segment(~secondary);
+  let spaced = concat_segment(~secondary);
   switch (pieces, segs) {
   | ([_, ...pieces], [first, ...segs]) =>
-    /* Joined the same way at every junction, so a hole reads the same
-       however its pieces nest. */
-    List.fold(
-      List.zip_exn(ids, List.zip_exn(pieces, segs)),
-      ~init=first,
-      ~f=(acc, (id, (piece, seg))) => {
-        let parens_id = MakeTerm.hole_parens_id(id);
-        Id.equal(Any.rep_id(piece), parens_id)
-          ? List.append(
-              acc,
+    /* Each suffix determines how its left neighbour joins it. Build
+       from the right so spacing and append only walk that neighbour,
+       even for a long flat chain of pieces. */
+    let (join, suffix) =
+      List.fold_right(
+        List.zip_exn(ids, List.zip_exn(pieces, segs)),
+        ~init=(List.append, []),
+        ~f=((id, (piece, seg)), (join, suffix)) => {
+          let parens_id = MakeTerm.hole_parens_id(id);
+          if (Id.equal(Any.rep_id(piece), parens_id)) {
+            let seg =
               List.map(seg, ~f=(p: Piece.t) =>
                 switch (p) {
                 | Tile(t) when Id.equal(t.id, parens_id) =>
@@ -2689,18 +2690,23 @@ let join_hole_pieces =
                 /* any other piece is not those parens */
                 | _ => p
                 }
-              ),
-            )
-          : acc
-            @ [
-              Grout({
-                id,
-                shape: Concave,
-              }),
-              ...seg,
-            ];
-      },
-    )
+              );
+            (List.append, join(seg, suffix));
+          } else {
+            (
+              spaced,
+              [
+                Grout({
+                  id,
+                  shape: Concave,
+                }),
+                ...join(seg, suffix),
+              ],
+            );
+          };
+        },
+      );
+    join(first, suffix);
   /* no pieces: there is a segment for each */
   | _ => []
   };
