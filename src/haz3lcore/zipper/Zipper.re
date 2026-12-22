@@ -638,16 +638,26 @@ let grow_selection_raw = (z: t): option(t) => {
   };
 };
 
-// toggles focus and grows if selection is empty
+/* Move the focus one token toward the starting point, and on past it when
+ * nothing separates them: extending moves only the focus, so the starting
+ * point stays where it is. */
 let shrink_selection = (z: t): option(t) => {
-  switch (Selection.pop(z.selection)) {
-  | None =>
+  switch (Selection.pop(z.selection), z.selection.anchor_caret) {
+  | (None, Outer | Inner(_)) =>
     let selection = Selection.toggle_focus(z.selection);
     grow_selection({
       ...z,
       selection,
     });
-  | Some((p, selection)) =>
+  | (Some((_, { content: [], _ })), Inner(_)) =>
+    /* The starting point is inside the last selected token, so that token
+     * stays, now selected from the starting point to its other edge. */
+    Some({
+      ...z,
+      caret: Outer,
+      selection: Selection.toggle_focus(z.selection),
+    })
+  | (Some((p, selection)), Outer | Inner(_)) =>
     let relatives =
       z.relatives
       |> Relatives.push(selection.focus, p)

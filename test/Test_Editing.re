@@ -3991,6 +3991,9 @@ let sel_r = (n: int): list(Action.t) =>
 let sel_l = (n: int): list(Action.t) =>
   List.init(n, ~f=_ => Action.Select(Resize(Local(Left, ByChar))));
 
+let sel_l_token = (n: int): list(Action.t) =>
+  List.init(n, ~f=_ => Action.Select(Resize(Local(Left, ByToken))));
+
 let char_selection_tests = [
   /* A. Intra-token selections */
   test(
@@ -4046,6 +4049,43 @@ let char_selection_tests = [
     ~name="Select by token left from an Inner caret with empty selection",
     ~acts=mk({|foo hel¦lo|}) @ [Select(Resize(Local(Left, ByToken)))],
     ~goal={|foo ~¦hello§|},
+  ),
+  /* Extending moves only the focus: the starting point stays put, even
+   * when the focus crosses it within one token. */
+  test(
+    ~name="Select by token left across a starting point in the same token",
+    ~acts=mk({|foo hel¦lo|}) @ sel_r(1) @ sel_l_token(1),
+    ~goal={|foo ~¦hel§lo|},
+  ),
+  test(
+    ~name="Select by token right across a starting point in the same token",
+    ~acts=mk({|foo hel¦lo|}) @ sel_l(1) @ sel_r_token(1),
+    ~goal={|foo ~hel§lo¦|},
+  ),
+  test(
+    ~name="Select by token left back over several tokens, then across",
+    ~acts=
+      mk({|let he¦llo = 1 in hello|})
+      @ sel_r(1)
+      @ sel_r_token(2)
+      @ sel_l_token(3),
+    ~goal={|let ¦he§llo = 1 in hello|},
+  ),
+  test(
+    ~name="Select by token right back over several tokens, then across",
+    ~acts=
+      mk({|let hel¦lo = 1 in hello|})
+      @ sel_l(1)
+      @ sel_l_token(2)
+      @ sel_r_token(3),
+    ~goal={|let hel§lo¦ = 1 in hello|},
+  ),
+  /* The let is selected whole, as one piece of several tokens */
+  test(
+    ~name="Select by token left from the end of a let that holds the start",
+    ~acts=
+      mk({|l¦et x = 1 in x|}) @ sel_r(1) @ sel_r_token(8) @ sel_l_token(1),
+    ~goal={|l§et x = 1 ¦in x|},
   ),
   /* C. Grow then shrink (round-trip) */
   test(
@@ -6340,6 +6380,7 @@ let fold_tests = [
     },
   ),
 ];
+
 let tests = [
   ("Editing.Fold", fold_tests),
   ("Editing.PendingDelim", pending_delim_tests),
