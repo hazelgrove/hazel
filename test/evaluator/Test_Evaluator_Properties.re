@@ -102,11 +102,12 @@ let stepper_consistency_compares_most =
   );
 
 /* Floors for three more properties that skip what they can't judge, each
-   over a fixed sample of what the property generates. They are low: the
-   generator rarely makes a program with no static error. The template
-   properties beside each one (labeled singletons, recursive lets) are
-   where most of its checking is done; a floor only says the generated
-   half hasn't gone to nothing. */
+   over a fixed sample of what the property generates. Most pairs count for
+   pattern equivalence. The floors for the incremental property (few
+   generated programs hold an `Int` literal to edit) and the gradual
+   guarantee (many list programs bind nothing to annotate) are low: they only
+   say that the generated half hasn't gone to nothing, and the templates
+   beside them (recursive lets, labeled singletons) do the rest. */
 let judged_sample = 1000;
 let judged_terms = (arb: QCheck.arbitrary('a)): list('a) =>
   QCheck.Gen.generate(
