@@ -1,0 +1,16 @@
+# Manually dispatched pre-land full test suite (used by Mergemageddon's
+# merge.preLandWorkflows before merging a PR into dev). Runs only `Full tests`
+# (Static checks and Fast checks already ran on the PR push).
+name: Pre-land full tests
+
+on:
+  workflow_dispatch:
+
+jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+    with:
+      run-static: false
+      run-fast: false
+      run-full: true
+      upload-coverage: false

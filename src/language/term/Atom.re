@@ -2,7 +2,7 @@ open Util;
 
 /* ========== DEFINITIONS ========== */
 
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Int
   | SInt
@@ -21,7 +21,7 @@ type kind('a) =
   | Bool: kind(bool)
   | String: kind(string);
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | Int(Bigint.t)
   | SInt(int)
@@ -105,6 +105,22 @@ let repack = (type a, kind: kind(a), x: a): t =>
   | Float => Float(x)
   | Bool => Bool(x)
   | String => String(x)
+  };
+
+let same = (a: t, b: t): bool =>
+  switch (a, b) {
+  | (Int(m), Int(n))
+  | (Nat(m), Nat(n)) => Bigint.equal(m, n)
+  | (SInt(m), SInt(n)) => Int.equal(m, n)
+  | (Float(x), Float(y)) => FloatUtil.same(x, y)
+  | (Bool(p), Bool(q)) => Bool.equal(p, q)
+  | (String(s), String(t)) => String.equal(s, t)
+  | (Int(_), _)
+  | (SInt(_), _)
+  | (Nat(_), _)
+  | (Float(_), _)
+  | (Bool(_), _)
+  | (String(_), _) => false
   };
 
 // Mpte[Matt]: return wrapper needed for polymorphic types
