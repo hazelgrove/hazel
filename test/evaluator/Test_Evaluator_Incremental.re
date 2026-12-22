@@ -1112,22 +1112,18 @@ r + go(0)|};
 let test_tuple_elab_gives_distinct_tuplabel_ids = () => {
   let exp = parse_exp("let (()) = (a=B, a=false) in 0");
   let (_, elab) = statics_and_elab(exp);
-  /* The RHS keeps the parentheses the user wrote, so peel them. */
-  let rec tuple_elts = (e: Exp.t) =>
-    switch (e.term) {
-    | Parens(inner) => tuple_elts(inner)
-    | Tuple(elts) => elts
-    | _ => []
-    };
   let rhs_tuple_elts =
-    switch (elab.term) {
+    switch (DHExp.strip_ascriptions(elab).term) {
     | Let(_, rhs, _) =>
-      /* The tuple does not fit the pattern, so it is ascribed with it. */
-      switch (rhs.term) {
-      | Asc(tuple, _) => tuple_elts(tuple)
-      | _ => tuple_elts(rhs)
+      /* The RHS keeps the parentheses the user wrote, and the ascription
+         that says it does not fit the pattern: both are peeled. */
+      switch (Exp.strip_wrappers(rhs).term) {
+      | Tuple(elts) => elts
+      /* a tuple elaborates to a tuple: any other term is a failure */
+      | _ => fail("expected the RHS to be a tuple")
       }
-    | _ => []
+    /* a let elaborates to a let: any other term is a failure */
+    | _ => fail("expected an elaborated let")
     };
   let ids = List.map(~f=Exp.rep_id, rhs_tuple_elts);
   check(

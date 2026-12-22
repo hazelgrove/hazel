@@ -257,13 +257,17 @@ let check_pattern_equivalence =
   };
 };
 
-/* Whether `typ`, unrolled, is a tuple with a single, labeled element (which
-   `(i=Int, i=Int)` is too, once its duplicate label is dropped). A let's
-   definition can be lifted into such a tuple where an ascription's body is
-   not, so the two forms differ: see `pattern_equivalence_singleton_label_test`. */
-let is_singleton_labeled_tuple = (typ: Typ.t): bool => {
-  switch (MatchedTyp.head(Ctx.empty, typ).term) {
-  | Prod([elt]) => Option.is_some(Typ.match_tup_label(elt))
+/* Whether `typ` is a recursive type that unrolls to a tuple with a single,
+   labeled element (which `(i=Int, i=Int)` is too, once its duplicate label is
+   dropped). A let's definition can be lifted into such a tuple where an
+   ascription's body is not, so the two forms differ: see
+   `pattern_equivalence_recursive_label_test`. */
+let unrolls_to_singleton_labeled_tuple = (typ: Typ.t): bool => {
+  let unrolled = MatchedTyp.head(Ctx.empty, typ);
+  switch (unrolled.term) {
+  | Prod([elt]) =>
+    !Typ.equal(unrolled, Typ.weak_head_normalize(Ctx.empty, typ))
+    && Option.is_some(Typ.match_tup_label(elt))
   | Prod([])
   | Prod([_, _, ..._])
   | Unknown(_)
@@ -296,7 +300,7 @@ let qcheck_pattern_equivalence_test =
       QCheck_Util.arb_typ(~minimal_idents=true, 10),
     ),
     ((e, typ)) => {
-      if (!is_singleton_labeled_tuple(typ)) {
+      if (!unrolls_to_singleton_labeled_tuple(typ)) {
         check_pattern_equivalence(~require_comparison=false, e, typ);
       };
       true;
@@ -319,67 +323,93 @@ let pattern_equivalence_free_variable_test =
 
 let pattern_equivalence_filter_test =
   test_case(
-    "Pattern equivalence skips only singleton labeled tuples after normalization",
+    "Pattern equivalence skips only recursive singleton labeled tuples",
     `Quick,
     () => {
       open IdTagged.FreshGrammar.Typ;
       let field = name => tup_label(label(name), int());
+      let recursive = typ => rec_(IdTagged.FreshGrammar.TPat.var("t"), typ);
       let skips = (msg, expected, typ) =>
-        check(Alcotest.bool, msg, expected, is_singleton_labeled_tuple(typ));
+        check(
+          Alcotest.bool,
+          msg,
+          expected,
+          unrolls_to_singleton_labeled_tuple(typ),
+        );
+      skips("recursive singleton", true, recursive(prod([field("i")])));
       skips(
         "duplicate labels collapse",
         true,
-        prod([field("i"), field("i")]),
+        recursive(prod([field("i"), field("i")])),
       );
       skips(
         "distinct labels remain",
         false,
-        prod([field("i"), field("j")]),
+        recursive(prod([field("i"), field("j")])),
       );
-      skips("unlabeled singleton", false, prod([int()]));
+      skips("unlabeled singleton", false, recursive(prod([int()])));
+      skips("singleton that is not recursive", false, prod([field("i")]));
       skips("ordinary type", false, int());
     },
   );
 
-/* An ascription keeps `1 : (rec t -> (i=Int))` and `y : (i=Int)` bare, while
-   the let form gives `(i=1)` and `(i=y)`. */
 let pattern_equivalence_singleton_label_test =
   test_case(
-    "Known Bug: Pattern equivalence at a singleton labeled tuple type",
+    "Pattern equivalence at a singleton labeled tuple type",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar.Typ;
+      let field = tup_label(label("i"), int());
+      List.iter(
+        [
+          ("1", prod([field])),
+          ("1", prod([field, field])),
+          ("y", prod([field])),
+        ],
+        ~f=((e, typ)) =>
+        check_pattern_equivalence(
+          ~require_comparison=true,
+          parse_exp(e),
+          typ,
+        )
+      );
+    },
+  );
+
+/* An ascription keeps `1 : (rec t -> (i=Int))` bare, while the let form gives
+   `(i=1)`. */
+let pattern_equivalence_recursive_label_test =
+  test_case(
+    "Known Bug: Pattern equivalence at a recursive singleton labeled tuple type",
     `Quick,
     () => {
       open IdTagged.FreshGrammar;
-      let labeled = Typ.(prod([tup_label(label("i"), int())]));
-      let agree = ((e, typ)) => {
-        check(
-          bool,
-          "the property skips this type",
-          true,
-          is_singleton_labeled_tuple(typ),
-        );
-        let { ascription_result, let_result, _ } =
-          evaluate_pattern_equivalence(parse_exp(e), typ);
-        switch (ascription_result, let_result) {
-        | (
-            LimitedCompleted((ascription_value, _)),
-            LimitedCompleted((let_value, _)),
-          ) =>
-          Equality.ignoring_ascriptions.exp(ascription_value, let_value)
-        | (StepLimitExceeded, StepLimitExceeded)
-        | (StepLimitExceeded, LimitedCompleted(_))
-        | (LimitedCompleted(_), StepLimitExceeded) =>
-          fail("a form exceeded the step limit")
-        };
-      };
-      if (List.exists(
-            [("1", Typ.rec_(TPat.var("t"), labeled)), ("y", labeled)],
-            ~f=agree,
-          )) {
-        fail(
-          "the two forms now agree here: make this an ordinary test, and narrow or drop is_singleton_labeled_tuple",
-        );
-      } else {
-        skip();
+      let typ =
+        Typ.(rec_(TPat.var("t"), prod([tup_label(label("i"), int())])));
+      check(
+        bool,
+        "the property skips this type",
+        true,
+        unrolls_to_singleton_labeled_tuple(typ),
+      );
+      let { ascription_result, let_result, _ } =
+        evaluate_pattern_equivalence(parse_exp("1"), typ);
+      switch (ascription_result, let_result) {
+      | (
+          LimitedCompleted((ascription_value, _)),
+          LimitedCompleted((let_value, _)),
+        ) =>
+        if (Equality.ignoring_ascriptions.exp(ascription_value, let_value)) {
+          fail(
+            "the two forms now agree here: make this an ordinary test, and drop unrolls_to_singleton_labeled_tuple",
+          );
+        } else {
+          skip();
+        }
+      | (StepLimitExceeded, StepLimitExceeded)
+      | (StepLimitExceeded, LimitedCompleted(_))
+      | (LimitedCompleted(_), StepLimitExceeded) =>
+        fail("a form exceeded the step limit")
       };
     },
   );
@@ -1023,6 +1053,7 @@ let tests = (
     QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test),
     pattern_equivalence_free_variable_test,
     pattern_equivalence_singleton_label_test,
+    pattern_equivalence_recursive_label_test,
     pattern_equivalence_filter_test,
     QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edit),
     incremental_literal_edit_stuck_result_test,

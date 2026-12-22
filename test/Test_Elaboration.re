@@ -585,43 +585,50 @@ module PlainTests = {
         )
       )
     }),
+    /* A hole gets no label at any level, and a type that unrolls to labels
+       without end doesn't lift it without end. */
     test_case(
-      "Implicit outer tuple wrapping survives an inner recursive cycle",
-      `Quick,
-      () =>
-      switch (
-        dhexp_of_uexp(parse_exp("let m : (a = rec T -> (x = T)) = ? in m.a")).
-          term
-      ) {
-      | Let(_, def, _) =>
-        alco_check(
-          "the definition keeps its outer label around the hole",
-          Exp.(tuple([tup_label(label("a"), empty_hole())])),
-          def,
-        )
-      | _ => fail("expected an elaborated let")
-      }
+      "A hole at nested and recursive labels keeps no label", `Quick, () =>
+      List.iter(
+        [
+          "let m : (a = rec T -> (x = T)) = ? in m.a",
+          "let m : rec T -> (x = (y = T)) = ? in m",
+          "let m : (a = (b = rec T -> (x = (y = T)))) = ? in m.a.b",
+        ],
+        ~f=source =>
+        switch (dhexp_of_uexp(parse_exp(source)).term) {
+        | Let(_, def, _) => alco_check(source, Exp.empty_hole(), def)
+        /* a let elaborates to a let: any other term is a failure */
+        | _ => fail("expected an elaborated let: " ++ source)
+        }
+      )
     ),
     test_case(
-      "Only wrappers inside a multi-step recursive cycle are discarded",
+      "A value is lifted up to a recursive label, not into it",
       `Quick,
       () => {
         let cases =
           Exp.[
-            ("let m : rec T -> (x = (y = T)) = ? in m", empty_hole()),
             (
-              "let m : (a = (b = rec T -> (x = (y = T)))) = ? in m.a.b",
+              "let m : (a = rec T -> (x = T)) = 1 in m.a",
+              tuple([tup_label(label("a"), int(1))]),
+            ),
+            ("let m : rec T -> (x = (y = T)) = 1 in m", int(1)),
+            (
+              "let m : (a = (b = rec T -> (x = (y = T)))) = 1 in m.a.b",
               tuple([
                 tup_label(
                   label("a"),
-                  tuple([tup_label(label("b"), empty_hole())]),
+                  tuple([tup_label(label("b"), int(1))]),
                 ),
               ]),
             ),
           ];
         List.iter(cases, ~f=((source, expected)) =>
           switch (dhexp_of_uexp(parse_exp(source)).term) {
-          | Let(_, def, _) => alco_check(source, expected, def)
+          | Let(_, def, _) =>
+            alco_check(source, expected, DHExp.strip_ascriptions(def))
+          /* a let elaborates to a let: any other term is a failure */
           | _ => fail("expected an elaborated let: " ++ source)
           }
         );
