@@ -1,5 +1,6 @@
 open Util;
 open OptUtil.Syntax;
+open Poly;
 
 module Action = Haz3lcore.Action;
 module Sidebar = SidebarModel.Settings;
@@ -42,15 +43,7 @@ module Sidebar = SidebarModel.Settings;
 /* Letters and digits, lowercased. Both sides of every name comparison go
    through this, so spacing, case and punctuation cost nothing. */
 let key = (s: string): string =>
-  String.to_seq(s)
-  |> Seq.filter_map(c =>
-       switch (Char.lowercase(c)) {
-       | 'a' .. 'z' as c
-       | '0' .. '9' as c => Some(c)
-       | _ => None
-       }
-     )
-  |> String.of_seq;
+  String.lowercase(s) |> String.filter(~f=Char.is_alphanum);
 
 /* An empty parameter is the same as none: `?slide=` in a hand-written link
    should not override anything. */

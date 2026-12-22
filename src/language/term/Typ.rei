@@ -69,6 +69,7 @@ let show_cls: cls => string;
 let is_arrow: t => bool;
 
 let has_fun: t => bool;
+let count_unknowns: t => int;
 
 let is_sig: t => bool;
 

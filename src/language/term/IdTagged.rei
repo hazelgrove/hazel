@@ -57,6 +57,8 @@ let mk:
   t('a);
 let term_of: Annotated.t('a, 'b) => 'a;
 let unwrap: t('a) => ('a, 'b => Annotated.t('b, IdTag.t));
+let strip_secondary: t('a) => t('a);
+let unwrap_elab: t('a) => ('a, 'b => Annotated.t('b, IdTag.t));
 let rep_id: Annotated.t('a, IdTag.t) => Util.Id.t;
 let fast_copy: (Util.Id.t, t('a)) => t('a);
 let ids: t('a) => list(Util.Id.t);
@@ -157,6 +159,14 @@ module FreshGrammar: {
         Grammar.exp_t(IdTag.t)
       ) =>
       Grammar.exp_t(IdTag.t);
+    let bind_:
+      (
+        ~ann: IdTag.t=?,
+        Grammar.pat_t(IdTag.t),
+        Grammar.exp_t(IdTag.t),
+        Grammar.exp_t(IdTag.t)
+      ) =>
+      Grammar.exp_t(IdTag.t);
     let theorem:
       (
         ~ann: IdTag.t=?,
@@ -223,6 +233,10 @@ module FreshGrammar: {
     let hinted_test:
       (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
       Grammar.exp_t(IdTag.t);
+    let quote:
+      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t)) => Grammar.exp_t(IdTag.t);
+    let unquote:
+      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t)) => Grammar.exp_t(IdTag.t);
     let filter:
       (
         ~ann: IdTag.t=?,
@@ -356,6 +370,9 @@ module FreshGrammar: {
     let prod_extension:
       (~ann: IdTag.t=?, Grammar.typ_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
       Grammar.typ_t(IdTag.t);
+    let sig_:
+      (~ann: IdTag.t=?, list(Grammar.sig_t(IdTag.t))) =>
+      Grammar.typ_t(IdTag.t);
     let label: (~ann: IdTag.t=?, string) => Grammar.typ_t(IdTag.t);
     let explicit_non_label: (~ann: IdTag.t=?, unit) => Grammar.typ_t(IdTag.t);
     let tup_label:
@@ -423,6 +440,10 @@ module FreshGrammar: {
       Grammar.sig_t(IdTag.t);
     let sig_let:
       (~ann: IdTag.t=?, Grammar.pat_t(IdTag.t)) => Grammar.sig_t(IdTag.t);
+    let sig_module:
+      (~ann: IdTag.t=?, Grammar.mpat_t(IdTag.t)) => Grammar.sig_t(IdTag.t);
+    let sig_type_abstract:
+      (~ann: IdTag.t=?, Grammar.tpat_t(IdTag.t)) => Grammar.sig_t(IdTag.t);
     let sig_type:
       (~ann: IdTag.t=?, Grammar.tpat_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
       Grammar.sig_t(IdTag.t);

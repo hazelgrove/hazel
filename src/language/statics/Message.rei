@@ -21,6 +21,10 @@ type ok_common =
 type exp =
   | Default
   | AnaDeferralConsistent(Typ.t)
+  | ModuleMemberNotFound({
+      name: Var.t,
+      members: list(Var.t),
+    })
   | Common(ok_common);
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type pat =
@@ -30,6 +34,8 @@ type pat =
 type underdetermined_typ =
   | ProdExtensionUnderdetermined(list(Typ.t))
   | ProdProjectionMissingLabel(LabeledTuple.label, list(LabeledTuple.label))
+  | ModuleTypeMemberMissing(Var.t, list(Var.t))
+  | AbstractMemberOfSignature(Var.t)
   | ProdProjectionBadArgs({
       product: option(Typ.t),
       label: option(Typ.t),
@@ -44,11 +50,13 @@ type ok_typ =
     })
   | Type(Typ.t)
   | EmptyLabel
+  | PathAbstract(Typ.t)
   | TypeUnderdetermined(underdetermined_typ);
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type ok_tpat =
   | Empty
-  | Var(string);
+  | Var(string)
+  | Alias(string, Typ.t);
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type t =
   | Exp(exp)

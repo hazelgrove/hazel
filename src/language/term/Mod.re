@@ -50,7 +50,7 @@ let show_cls: cls => string =
 let temp: term => t =
   term => {
     term,
-    annotation: IdTagged.IdTag.temp,
+    annotation: IdTagged.IdTag.temp(),
   };
 
 /* ==================== Evaluated bindings (dynamics) ====================
@@ -84,13 +84,11 @@ let with_def = (item: t, d: TermBase.Exp.t): t =>
   };
 
 let is_value_shape = (items: list(t)): bool =>
-  List.for_all(
-    (item: t) =>
-      switch (item.term) {
-      | ModVal(_, _) => true
-      | _ => false
-      },
-    items,
+  List.for_all(items, ~f=(item: t) =>
+    switch (item.term) {
+    | ModVal(_, _) => true
+    | _ => false
+    }
   );
 
 /* Split at the first item that is not yet an evaluated binding. */
@@ -106,13 +104,11 @@ let split_pending = (items: list(t)): (list(t), option((t, list(t)))) => {
 };
 
 let modval_defs = (items: list(t)): list(TermBase.Exp.t) =>
-  List.filter_map(
-    (item: t) =>
-      switch (item.term) {
-      | ModVal(_, d) => Some(d)
-      | _ => None
-      },
-    items,
+  List.filter_map(items, ~f=(item: t) =>
+    switch (item.term) {
+    | ModVal(_, d) => Some(d)
+    | _ => None
+    }
   );
 
 /* Replace the definitions of the evaluated bindings, in order. */
@@ -135,25 +131,20 @@ let with_modval_defs =
 
 /* The value bound to [name]; the last binding wins. */
 let modval_lookup = (items: list(t), name: Var.t): option(TermBase.Exp.t) =>
-  List.fold_left(
-    (acc, item: t) =>
-      switch (item.term) {
-      | ModVal(x, d) when x == name => Some(d)
-      | _ => acc
-      },
-    None,
-    items,
+  List.fold(items, ~init=None, ~f=(acc, item: t) =>
+    switch (item.term) {
+    | ModVal(x, d) when String.equal(x, name) => Some(d)
+    | _ => acc
+    }
   );
 
 /* Record an evaluated binding, replacing an earlier binding of the same
    name so a module value has one entry per exported name. */
 let add_modval = (items: list(t), name: Var.t, d: TermBase.Exp.t): list(t) =>
-  List.filter(
-    (item: t) =>
-      switch (item.term) {
-      | ModVal(x, _) => x != name
-      | _ => true
-      },
-    items,
+  List.filter(items, ~f=(item: t) =>
+    switch (item.term) {
+    | ModVal(x, _) => !String.equal(x, name)
+    | _ => true
+    }
   )
   @ [fresh(ModVal(name, d))];

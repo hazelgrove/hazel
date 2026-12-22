@@ -39,7 +39,7 @@ let ack_timeout_id = ref(None);
 
 /* The request whose messages are still being taken, if any. */
 let latest_request_id = (): option(int) =>
-  Option.map(l => l.request.request_id, latest_request^);
+  Option.map(~f=l => l.request.request_id, latest_request^);
 let eval_timeout_id = ref(None);
 
 let clear_timer = timer_ref => {
@@ -240,7 +240,7 @@ let setup_worker_message_handler = worker => {
               latest.callbacks.on_result(
                 ~final_streams=
                   List.map(
-                    (st: ServerMessage.stream) => (st.key, st.update),
+                    ~f=(st: ServerMessage.stream) => (st.key, st.update),
                     result.final_streams,
                   ),
                 result.response,

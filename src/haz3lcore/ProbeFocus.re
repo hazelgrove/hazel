@@ -86,7 +86,8 @@ let caret_nearest_ephemeral =
   | Some(piece_id) when Id.Map.mem(z.refractors.multis.ephemerals, piece_id) =>
     Some(piece_id)
   | _ =>
-    let caret_pt = Zipper.Caret.point(syntax.measured, z);
+    let caret_pt =
+      Zipper.Caret.point(CachedSyntax.measured(syntax), z);
     Id.Map.to_alist(z.refractors.multis.ephemerals)
     |> List.find_map(~f=((id, _)) =>
          switch (

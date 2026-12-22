@@ -1,3 +1,4 @@
+open Poly;
 /* ^ticket(469): on the livelits slides, `type X = Html in` (the way to ask
    the full view what Html is) said only "Html not found". Html is a
    module; its type is Html.T, where the old global alias HTML lives now.

@@ -162,7 +162,7 @@ let rec compose = (ctx: t, d: DHExp.t): DHExp.t => {
     | ModuleVal(items, ctx, (ld, rd)) =>
       let d = compose(ctx, d);
       Module(
-        Mod.with_modval_defs(items, ListUtil.rev_concat(ld, [d, ...rd])),
+        Mod.with_modval_defs(items, List.rev_append(ld, [d, ...rd])),
       )
       |> wrap;
     | Theorem(dp, d1, ctx) =>

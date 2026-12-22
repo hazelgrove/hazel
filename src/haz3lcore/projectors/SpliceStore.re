@@ -236,7 +236,7 @@ let write_model =
   let type_of = id =>
     switch (
       List.find_map(effects, ~f=fun
-        | Declare(i, t) when i == id => Some(t)
+        | Declare(i, t) when String.equal(i, id) => Some(t)
         | _ => None)
     ) {
     | Some(t) => Some(t)
@@ -249,11 +249,11 @@ let write_model =
     };
   let set_code = id =>
     List.find_map(List.rev(effects), ~f=fun
-      | Set(i, code) when i == id => Some(code)
+      | Set(i, code) when String.equal(i, id) => Some(code)
       | _ => None);
   let new_code = id =>
     List.find_map(effects, ~f=fun
-      | New(i, code) when i == id => Some(code)
+      | New(i, code) when String.equal(i, id) => Some(code)
       | _ => None);
   let splice_for = (id: string): option(TermBase.Exp.t) =>
     switch (set_code(id), new_code(id)) {
@@ -270,7 +270,7 @@ let write_model =
     let named = n =>
       List.find_map(fields, ~f=f =>
           switch (Language.Exp.match_tup_label(f)) {
-          | Some((l, v)) when l == n => Some(v)
+          | Some((l, v)) when String.equal(l, n) => Some(v)
           | _ => None
           });
     switch (List.length(fields), named("ref"), named("value")) {

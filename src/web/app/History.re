@@ -46,7 +46,8 @@ let compact_scratch = (m: ScratchMode.Model.t): ScratchMode.Model.t => {
   ...m,
   scratchpads:
     List.map(
-      (sp: ScratchMode.Scratchpad.t) =>
+      m.scratchpads,
+      ~f=(sp: ScratchMode.Scratchpad.t) =>
         switch (sp.kind) {
         | Code({editor, _} as code) => {
             ...sp,
@@ -58,7 +59,6 @@ let compact_scratch = (m: ScratchMode.Model.t): ScratchMode.Model.t => {
           }
         | Drv(_) => sp
         },
-      m.scratchpads,
     ),
 };
 
@@ -71,23 +71,6 @@ let compact = (m: Page.Model.t): Page.Model.t => {
     | (Tutorial(_) | Exercises(_) | Config(_)) as e => e
     },
 };
-
-/* the newest entry of each stack stays whole, so the latest undo or redo
-   restores without rebuilding (on Full Body, compacted, about an edit's
-   time); it is compacted when the next one is pushed above it. One page
-   model more, at most two. */
-let compact_head =
-    (stack: list(Updated.t(Page.Model.t))): list(Updated.t(Page.Model.t)) =>
-  switch (stack) {
-  | [] => []
-  | [x, ...rest] => [
-      {
-        ...x,
-        model: compact(x.model),
-      },
-      ...rest,
-    ]
-  };
 
 module Model = {
   [@deriving (show({with_path: false}), sexp, yojson)]
@@ -120,6 +103,26 @@ module Model = {
     redo_stack: [],
   };
 };
+
+/* the newest entry of each stack stays whole, so the latest undo or redo
+   restores without rebuilding (on Full Body, compacted, about an edit's
+   time); it is compacted when the next one is pushed above it. One page
+   model more, at most two. */
+let compact_head =
+    (stack: list(Updated.t(Model.entry))): list(Updated.t(Model.entry)) =>
+  switch (stack) {
+  | [] => []
+  | [x, ...rest] => [
+      {
+        ...x,
+        model: {
+          ...x.model,
+          state: compact(x.model.state),
+        },
+      },
+      ...rest,
+    ]
+  };
 
 module Update = {
   open Updated;
@@ -244,11 +247,7 @@ module Update = {
         ];
         /* capped even when cap_undo_stack is off */
         let undo_stack =
-          if (model.current.globals.settings.cap_undo_stack) {
-            List.filteri(~f=(i, _) => i < capped_undo_stack_size, new_stack);
-          } else {
-            new_stack;
-          };
+          List.filteri(~f=(i, _) => i < capped_undo_stack_size, new_stack);
         {
           ...current,
           model: {

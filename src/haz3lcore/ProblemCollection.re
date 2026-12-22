@@ -104,7 +104,7 @@ let make_problem_context =
      marks on unrelated terms. */
   let inherits_marks = (marks: list(Mark.t), id: Id.t): bool =>
     switch (Statics.Map.lookup(id, info_map)) {
-    | Some(anc) => Info.marks_of(anc) === marks
+    | Some(anc) => phys_equal(Info.marks_of(anc), marks)
     | None => false
     };
   let wrappers_of = (id: Id.t): list(Id.t) =>
@@ -120,19 +120,9 @@ let make_problem_context =
   /* The innermost id of a chain owns the mark; the wrappers above it are
      the ones to drop. */
   let inherited =
-    List.fold_left(statics.error_ids, ~init=Id.Set.empty, ~f=(acc, id) =>
-        List.fold_left(wrappers_of(id), ~init=acc, ~f=(acc, anc) => Id.Set.add(anc, acc)));
-  /* Ids under a projector are invisible — absent from `measured` — so
-     when the owner of a mark is hidden, report the innermost wrapper the
-     user can actually see instead of the owner itself. */
-  let reported_id = (id: Id.t): Id.t =>
-    switch (Measured.find_by_id(id, measured)) {
-    | Some(_) => id
-    | None =>
-      wrappers_of(id)
-      |> List.find(~f=anc => Measured.find_by_id(anc, measured) != None)
-      |> Option.value(~default=id)
-    };
+    List.fold(statics.error_ids, ~init=Id.Set.empty, ~f=(acc, id) =>
+      List.fold(wrappers_of(id), ~init=acc, ~f=Id.Set.add)
+    );
   /* Partition error_ids into syntax and static in a single pass */
   let (syntax_error_ids, static_error_ids) =
     List.fold_right(
@@ -143,7 +133,10 @@ let make_problem_context =
              shown, as syntax a projector folds away has no piece here. */
           switch (Statics.Map.lookup(id, info_map), resolve_nearest(id)) {
           | (Some(ci), Some(shown))
-              when Info.is_error(ci) && id_in_this_editor(shown) =>
+              when
+                Info.is_error(ci)
+                && id_in_this_editor(shown)
+                && !Id.Set.mem(inherited, id) =>
             if (Info.is_syntax_error(ci)) {
               ([(id, ci), ...syn], stat);
             } else {

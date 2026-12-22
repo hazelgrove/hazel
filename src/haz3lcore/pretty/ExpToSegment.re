@@ -3773,26 +3773,25 @@ let any_to_segment =
 };
 
 let rec collect_splices = (acc: Id.Map.t(Piece.t), seg: Segment.t) =>
-  List.fold_left(
-    (acc, p: Piece.t) =>
-      switch (p) {
-      | Splice(s) => collect_splices(Id.Map.add(s.id, p, acc), s.content)
-      | Tile(t) => List.fold_left(collect_splices, acc, t.children)
-      | Projector(pr) => collect_splices(acc, pr.syntax)
-      | Grout(_)
-      | Secondary(_) => acc
-      },
-    acc,
-    seg,
+  List.fold(seg, ~init=acc, ~f=(acc, p: Piece.t) =>
+    switch (p) {
+    | Splice(s) =>
+      collect_splices(Id.Map.set(acc, ~key=s.id, ~data=p), s.content)
+    | Tile(t) => List.fold(t.children, ~init=acc, ~f=collect_splices)
+    | Projector(pr) => collect_splices(acc, pr.syntax)
+    | Grout(_)
+    | Secondary(_) => acc
+    }
   );
 
 let rec reuse_splices =
         (splices: Id.Map.t(Piece.t), seg: Segment.t): Segment.t =>
   List.map(
-    (p: Piece.t) =>
+    seg,
+    ~f=(p: Piece.t) =>
       switch (p) {
       | Splice(s) =>
-        switch (Id.Map.find_opt(s.id, splices)) {
+        switch (Id.Map.find(splices, s.id)) {
         | Some(original) => original
         | None =>
           Splice({
@@ -3803,7 +3802,7 @@ let rec reuse_splices =
       | Tile(t) =>
         Tile({
           ...t,
-          children: List.map(reuse_splices(splices), t.children),
+          children: List.map(t.children, ~f=reuse_splices(splices)),
         })
       | Projector(pr) =>
         Projector({
@@ -3813,7 +3812,6 @@ let rec reuse_splices =
       | Grout(_)
       | Secondary(_) => p
       },
-    seg,
   );
 
 let any_to_projector_segment =

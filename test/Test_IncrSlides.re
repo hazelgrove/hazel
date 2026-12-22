@@ -88,7 +88,7 @@ let summary = (e: Exp.t): string =>
    incremental result is the fresh one */
 let case = (~slide, ~from, ~to_, ~nth=0, ()) => {
   let path = playground ++ slide ++ ".hz";
-  let path = Sys.file_exists(path) ? path : "../" ++ path;
+  let path = Stdlib.Sys.file_exists(path) ? path : "../" ++ path;
   let src = In_channel.with_open_bin(path, In_channel.input_all);
   let (term, map, elab) = elab_of(src);
   let (_, state) = eval(map, elab);
@@ -123,7 +123,7 @@ let case = (~slide, ~from, ~to_, ~nth=0, ()) => {
    every playground slide has none. */
 let no_errors = (slide, ()) => {
   let path = playground ++ slide ++ ".hz";
-  let path = Sys.file_exists(path) ? path : "../" ++ path;
+  let path = Stdlib.Sys.file_exists(path) ? path : "../" ++ path;
   let (_, map, _) =
     elab_of(In_channel.with_open_bin(path, In_channel.input_all));
   let marks =

@@ -815,7 +815,7 @@ module View = {
               Some((
                 Measured.find_p(first, CachedSyntax.measured(syntax)),
                 Measured.find_p(
-                  ListUtil.last(content),
+                  List.last_exn(content),
                   CachedSyntax.measured(syntax),
                 ),
               ))
@@ -877,60 +877,6 @@ module View = {
               model.context_menu,
               key_str,
             ),
-          ]
-          @ (
-            switch (model.context_menu) {
-            | Some(_) => [
-                /* Backdrop for scroll-close. Click handling is done via
-                   ContextMenuListener's document-level event listener. */
-                Node.div(
-                  ~attrs=[
-                    Attr.classes(["context-menu-backdrop"]),
-                    Attr.on_wheel_js_of_ocaml(_ =>
-                      inject(ContextMenu(ContextMenu.Model.Close))
-                    ),
-                  ],
-                  [],
-                ),
-                ContextMenu.view(
-                  ~inject=perform_from_menu,
-                  ~inject_menu=a => inject(ContextMenu(a)),
-                  ~syntax=model.editor.syntax,
-                  ~info_map=model.statics.info_map,
-                  ~elaborated=model.statics.elaborated,
-                  ~font_metrics=globals.font_metrics,
-                  ~model=model.context_menu,
-                  model.editor.state.zipper,
-                ),
-              ]
-            | None => []
-            }
-          )
-        : [];
-    let zipper = model.editor.state.zipper;
-    /* never cull a cell that opted out (the range is measured on another
-       cell), and cull only in auto-probe mode, else a stale range could hide
-       manual probes */
-    let visible =
-      cull && globals.settings.autoprobe_mode != Haz3lcore.AutoProbe.Off
-        ? globals.visible_rows : None;
-    let refractor_data =
-      RefractorView.mk_data(
-        ~refractors=
-          Id.Map.merge_skewed(
-            zipper.refractors.manuals |> Id.Map.of_list,
-            zipper.refractors.multis.ephemerals,
-            ~combine=(~key as _, _, b) =>
-            b
-          ),
-        ~syntax=model.editor.syntax,
-        ~indicated=Indicated.for_decoration(zipper),
-        ~statics=model.statics.info_map,
-        ~dynamics,
-        ~sample_focus=zipper.refractors.sample_focus,
-        ~editor_active=selected,
-        ~visible?,
-        ~refractor_rows=model.editor.syntax.refractor_rows,
         (),
       );
     };
@@ -1011,7 +957,7 @@ module View = {
                   Node.div(
                     ~attrs=[
                       Attr.classes(["context-menu-backdrop"]),
-                      Attr.on_wheel(_ =>
+                      Attr.on_wheel_js_of_ocaml(_ =>
                         inject(ContextMenu(ContextMenu.Model.Close))
                       ),
                     ],
@@ -1061,10 +1007,11 @@ module View = {
         let refractor_data =
           RefractorView.mk_data(
             ~refractors=
-              Id.Map.union(
-                (_, _, b) => Some(b),
+              Id.Map.merge_skewed(
                 zipper.refractors.manuals |> Id.Map.of_list,
                 zipper.refractors.multis.ephemerals,
+                ~combine=(~key as _, _, b) =>
+                b
               ),
             ~syntax=model.editor.syntax,
             ~indicated=Indicated.for_decoration(zipper),
@@ -1086,7 +1033,10 @@ module View = {
           ~refractor_rows=model.editor.syntax.refractor_rows,
           refractor_data,
           List.map(zipper.refractors.manuals, ~f=fst)
-          @ List.map(Id.Map.to_list(zipper.refractors.multis.ephemerals), ~f=fst),
+          @ List.map(
+              ~f=fst,
+              Id.Map.to_alist(zipper.refractors.multis.ephemerals),
+            ),
         );
       };
     // let t2 = JsUtil.precise_timestamp();
@@ -1128,8 +1078,8 @@ module View = {
             /* Contain pointer interactions: without this, splice clicks
              * bubble to the projector wrapper (stealing focus into the
              * projector) and drags reach the outer editor's handlers. */
-            Attr.on_pointerdown(_ => Effect.Stop_propagation),
-            Attr.on_mousemove(_ => Effect.Stop_propagation),
+            Attr.on_pointerdown_js_of_ocaml(_ => Effect.Stop_propagation),
+            Attr.on_mousemove_js_of_ocaml(_ => Effect.Stop_propagation),
           ],
           [
             view(
@@ -1416,18 +1366,14 @@ module View = {
                     pixel_loc,
                   );
                 Bonsai.Effect.Expert.handle(
+                  ~on_exn=raise,
                   inject(
                     Perform(Select(Resize(Point(goal, chunk_override)))),
                   ),
                 );
-              Bonsai.Effect.Expert.handle(
-                ~on_exn=raise,
-                inject(
-                  Perform(Select(Resize(Point(goal, chunk_override)))),
-                ),
-              );
-            },
-          );
+              },
+            );
+          };
           inject(
             Perform(Select(Resize(Point(current_loc, chunk_override)))),
           );
@@ -1483,12 +1429,7 @@ module View = {
               alt: Up,
               _,
             }
-              when
-                z.caret == Outer
-                && z.relatives.ancestors == []
-                && Option.is_none(
-                     fst(Siblings.neighbors(z.relatives.siblings)),
-                   ) =>
+              when is_at_left() =>
             Effect.Many([Effect.Prevent_default, escape(Left)])
           | {
               key: D("ArrowRight" | "ArrowDown"),
@@ -1498,12 +1439,7 @@ module View = {
               alt: Up,
               _,
             }
-              when
-                z.caret == Outer
-                && z.relatives.ancestors == []
-                && Option.is_none(
-                     snd(Siblings.neighbors(z.relatives.siblings)),
-                   ) =>
+              when is_at_right() =>
             Effect.Many([Effect.Prevent_default, escape(Right)])
           /* Sub-editor caret confinement (UX layer; see note above):
            * keys whose main-editor semantics would take the caret out

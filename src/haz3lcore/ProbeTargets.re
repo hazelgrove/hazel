@@ -139,7 +139,7 @@ let ids_from_term =
       expansion_inputs^, ~f=((term_data, terms, measured, prev_info_map)) =>
       phys_equal(term_data, syntax.term_data)
       && phys_equal(terms, syntax.terms)
-      && phys_equal(measured, syntax.measured)
+      && phys_equal(measured, CachedSyntax.measured(syntax))
       && phys_equal(prev_info_map, info_map)
     );
   if (!inputs_stable) {
@@ -177,7 +177,11 @@ let sort_ids_lexically =
     List.filter_map(
       ~f=
         id =>
-          TermData.extreme_measures(id, syntax.term_data, syntax.measured)
+          TermData.extreme_measures(
+            id,
+            syntax.term_data,
+            CachedSyntax.measured(syntax),
+          )
           |> Option.map(~f=((start_pt: Measured.Point.t, _)) =>
                (id, start_pt.row, start_pt.col)
              ),

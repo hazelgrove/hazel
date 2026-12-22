@@ -149,7 +149,7 @@ let rec has_hole_binder = (pat: t): bool =>
   | TupLabel(_, pat)
   | Ap(_, pat) => has_hole_binder(pat)
   | Tuple(pats)
-  | ListLit(pats) => List.exists(has_hole_binder, pats)
+  | ListLit(pats) => List.exists(pats, ~f=has_hole_binder)
   | Cons(p1, p2) => has_hole_binder(p1) || has_hole_binder(p2)
   | Invalid(_)
   | Wild
@@ -231,38 +231,6 @@ let rec get_var = (pat: t) => {
   | Ap(_) => None
   };
 };
-
-let rec get_bindings = (pat: t) =>
-  switch (get_var(pat)) {
-  | Some(x) => Some([x])
-  | None =>
-    switch (pat.term) {
-    | Parens(pat)
-    | Projector(_, pat)
-    | Splice(pat)
-    | Asc(pat, _)
-    | TupLabel(_, pat) => get_bindings(pat)
-    | Tuple(pats) =>
-      let vars = pats |> List.map(get_var);
-      if (List.exists(Option.is_none, vars)) {
-        None;
-      } else {
-        Some(List.map(Option.get, vars));
-      };
-    | Label(_)
-    | ExplicitNonlabel
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | Wild
-    | Atom(_)
-    | ListLit(_)
-    | Cons(_, _)
-    | Var(_)
-    | Constructor(_)
-    | Ap(_) => None
-    }
-  };
 
 let rec get_num_of_vars = (pat: t) =>
   switch (is_var(pat)) {

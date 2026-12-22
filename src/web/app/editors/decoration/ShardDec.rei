@@ -30,3 +30,4 @@ let simple:
   ) =>
   Virtual_dom.Vdom.Node.t;
 let relative: shard_dims => Virtual_dom.Vdom.Node.t;
+let relative_tab: (shard_dims, ~rows: int) => Virtual_dom.Vdom.Node.t;

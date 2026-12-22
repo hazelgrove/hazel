@@ -569,11 +569,8 @@ let of_projector_invoke = (input: t): option(t) =>
    SUFFIX and the option split below reads the FIRST `_`, so placement must
    come off first: "probe_table_sidebar" ==> ("probe_table", Sidebar). */
 let strip_suffix = (~suffix, body: t): option(t) =>
-  String.ends_with(~suffix, body)
-    ? Some(
-        String.sub(body, 0, String.length(body) - String.length(suffix)),
-      )
-    : None;
+  String.is_suffix(body, ~suffix)
+    ? Some(String.drop_suffix(body, String.length(suffix))) : None;
 
 let split_invoke_placement = (body: t): (t, ProjectorPlacement.t) =>
   switch (strip_suffix(~suffix=projector_invoke_sidebar, body)) {
@@ -594,11 +591,11 @@ let split_invoke_syntax = (body: t): (t, bool) =>
 let of_projector_invoke_parts =
     (input: t): option((t, ProjectorPlacement.t)) =>
   Option.map(
-    body => {
+    of_projector_invoke(input),
+    ~f=body => {
       let (body, placement) = split_invoke_placement(body);
       (fst(split_invoke_syntax(body)), placement);
     },
-    of_projector_invoke(input),
   );
 
 /* Whether an invoke token asks for its projector's syntax to be shown.

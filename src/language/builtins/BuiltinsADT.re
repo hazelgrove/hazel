@@ -1065,14 +1065,11 @@ module HtmlModules = {
      Rec-bound occurrences (HTML inside Rec(HTML, ...)) are left alone by
      Typ.subst. */
   let qualify = (~self: string, ty: Typ.t): Typ.t =>
-    List.fold_left(
-      (ty, (alias, (m, t))) => {
-        let target = alias == self ? Typ.fresh(Var("T")) : path(m, t);
+    List.fold_left(homes, ~init=ty, ~f=(ty, (alias, (m, t))) => {
+        let target =
+          String.equal(alias, self) ? Typ.fresh(Var("T")) : path(m, t);
         Typ.subst(target, Fresh.TPat.var(alias), ty);
-      },
-      ty,
-      homes,
-    );
+      });
 
   /* CmdNone -> none, OnClickAt -> on_click_at, H1 -> h1, Type -> type_ */
   let member_name = (ctr: string): string =>
@@ -1084,28 +1081,22 @@ module HtmlModules = {
     | "Type" => "type_"
     | _ =>
       let b = Buffer.create(16);
-      String.iteri(
-        (i, c) => {
+      String.iteri(ctr, ~f=(i, c) => {
           if (i > 0
-              && Char.uppercase_ascii(c) == c
-              && Char.lowercase_ascii(c) != c) {
+              && Char.equal(Char.uppercase(c), c)
+              && !Char.equal(Char.lowercase(c), c)) {
             Buffer.add_char(b, '_');
           };
-          Buffer.add_char(b, Char.lowercase_ascii(c));
-        },
-        ctr,
-      );
+          Buffer.add_char(b, Char.lowercase(c));
+        });
       Buffer.contents(b);
     };
 
   let variants = (ty: Typ.t): list((string, option(Typ.t))) => {
     let of_sum = sm =>
-      List.filter_map(
-        fun
+      List.filter_map(sm, ~f=fun
         | ConstructorMap.Variant(c, _, t) => Some((c, t))
-        | _ => None,
-        sm,
-      );
+        | _ => None);
     switch (Typ.term_of(ty)) {
     | Sum(sm) => of_sum(sm)
     | Rec(_, body) =>
@@ -1123,12 +1114,12 @@ module HtmlModules = {
   let mk =
       (~name: string, ~self: string, ~types: list((string, Typ.t)))
       : BuiltinsUtil.const => {
-    let ctors = List.assoc("T", types);
+    let ctors = List.Assoc.find_exn(types, ~equal=String.equal, "T");
     let q = qualify(~self);
     let self_t = Typ.fresh(Var("T"));
     let members =
       variants(ctors)
-      |> List.map(((ctr, arg)) => {
+      |> List.map(~f=((ctr, arg)) => {
            let member_ty =
              switch (arg) {
              | None => self_t
@@ -1149,16 +1140,14 @@ module HtmlModules = {
            );
          });
     let sig_items =
-      List.map(
-        ((n, ty)) => Sig.item_of_member(Sig.TypeManifest(n, q(ty))),
-        types,
+      List.map(types, ~f=((n, ty)) =>
+        Sig.item_of_member(Sig.TypeManifest(n, q(ty)))
       )
-      @ List.map(
-          ((n, ty, _)) => Sig.item_of_member(Sig.Val(n, ty)),
-          members,
+      @ List.map(members, ~f=((n, ty, _)) =>
+          Sig.item_of_member(Sig.Val(n, ty))
         );
     let mod_items =
-      List.map(((n, _, v)) => Mod.fresh(ModVal(n, v)), members);
+      List.map(members, ~f=((n, _, v)) => Mod.fresh(ModVal(n, v)));
     {
       name,
       typ: Sig(sig_items),
@@ -1192,20 +1181,18 @@ let module_builtins: list(BuiltinsUtil.const) = [
 let builtin_module_member = (m: string, x: string): option(Exp.t) =>
   /* (the local module Option above shadows Stdlib.Option) */
   switch (
-    List.find_opt((c: BuiltinsUtil.const) => c.name == m, module_builtins)
+    List.find(module_builtins, ~f=(c: BuiltinsUtil.const) =>
+      String.equal(c.name, m)
+    )
   ) {
   | Some({imp, _}) =>
     switch (Exp.term_of(imp)) {
     | Module(items) =>
-      List.fold_left(
-        (acc, item: Mod.t) =>
+      List.fold_left(items, ~init=None, ~f=(acc, item: Mod.t) =>
           switch (item.term) {
-          | ModVal(y, v) when y == x => Some(v)
+          | ModVal(y, v) when String.equal(y, x) => Some(v)
           | _ => acc
-          },
-        None,
-        items,
-      )
+          })
     | _ => None
     }
   | None => None
@@ -1435,13 +1422,12 @@ let monad_of_typ = (ty: Typ.t): option((cmd_monad, Typ.t)) =>
     switch (named, Typ.term_of(body)) {
     | (Some(which), Sum(variants)) =>
       variants
-      |> List.find_map((v: ConstructorMap.variant(Typ.t)) =>
+      |> List.find_map(~f=(v: ConstructorMap.variant(Typ.t)) =>
            switch (v) {
            | Variant("Pure", _, Some(payload)) => Some((which, payload))
            | Variant(_, _, _)
            | BadEntry(_) => None
-           }
-         )
+           })
     | (_, _) => None
     };
   | _ => None
@@ -1638,7 +1624,10 @@ let rec code_of_exp_value =
             },
         body,
       );
-    failed^ && apply != None ? None : Some(body);
+    switch (failed^, apply) {
+    | (true, Some(_)) => None
+    | _ => Some(body)
+    };
   | Ap(Forward, fn, arg) =>
     switch (strip(fn).term, strip(arg).term) {
     | (Constructor("IntLit", _), Atom(Int(_)) as n)
@@ -1719,14 +1708,11 @@ let fill_quote: BuiltinsUtil.fn = {
              function only the livelit mechanism can run) stays in the body
              as an antiquote of the value itself, for the final decoding. */
           let codes =
-            List.map(
-              v =>
+            List.map(fills, ~f=v =>
                 switch (code_of_exp_value(v)) {
                 | Some(code) => code
                 | None => IdTagged.FreshGrammar.Exp.unquote(v)
-                },
-              fills,
-            );
+                });
 
           let body =
             Exp.map_term(
@@ -1735,9 +1721,10 @@ let fill_quote: BuiltinsUtil.fn = {
                   switch (e.term) {
                   | Var(x) =>
                     switch (
-                      List.find_opt(
-                        ((i, _)) => unquote_placeholder(i) == x,
-                        List.mapi((i, c) => (i, c), codes),
+                      List.find(
+                        List.mapi(codes, ~f=(i, c) => (i, c)),
+                        ~f=((i, _)) =>
+                        String.equal(unquote_placeholder(i), x)
                       )
                     ) {
                     | Some((_, code)) => code
@@ -1886,7 +1873,7 @@ let splice_value: BuiltinsUtil.fn = {
         ~f_exp=
           (continue, e) =>
             switch (found^, ref_payload(e)) {
-            | (None, Some((x, v))) when x == id =>
+            | (None, Some((x, v))) when String.equal(x, id) =>
               found := Some(v);
               e;
             | _ => continue(e)

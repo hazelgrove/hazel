@@ -460,7 +460,7 @@ let reveal_vars = (style: string): list((string, string)) => {
    not something a selector can test. An unknown name is always. */
 let gamma_unfold_target = "hazel-gamma-unfold";
 let gamma_unfold_style = (ctor: string): string =>
-  switch (String.lowercase_ascii(ctor)) {
+  switch (String.lowercase(ctor)) {
   | "onhover"
   | "hover" => "hover"
   | "rightclick"
@@ -475,11 +475,10 @@ let gamma_unfold: ref(string) = ref("always");
 /* Every CSS custom property the slide is responsible for. This, not
    `field_names`, is the output contract: it is what the stylesheets consume,
    what the tests check against, and what `theme_key` must be salted with. */
-let all_targets: list(string) = [
-  polarity_target,
-  contrast_target,
-  ...List.concat_map(~f=((g, n)) => targets_of(g, n), field_names),
-];
+let all_targets: list(string) =
+  [polarity_target, contrast_target, gamma_unfold_target]
+  @ reveal_targets
+  @ List.concat_map(~f=((g, n)) => targets_of(g, n), field_names);
 
 /* The type the editor threads in as `~ana`, so a slide that stops matching
    the contract goes red in the buffer. */
@@ -532,6 +531,22 @@ let decoded_vars = (value: Exp.t): list((string, string)) =>
             | Matches(b) => [(contrast_target, b ? "high" : "normal")]
             | _ => []
             }
+          | Label(l) when String.equal(l, CS.reveal_field) =>
+            switch (body.term) {
+            /* + Eye + Triangle (CS.reveal_type) */
+            | Constructor(c, _) => reveal_vars(String.lowercase(c))
+            | _ =>
+              /* a slide saved while the choice was a string, "triangle" */
+              switch (Unboxing.unbox(Atom(String), body)) {
+              | Matches(style) => reveal_vars(style)
+              | _ => []
+              }
+            }
+          | Label(l) when String.equal(l, CS.gamma_unfold_field) =>
+            switch (body.term) {
+            | Constructor(c, _) => gamma_unfold_vars(c)
+            | _ => []
+            }
           /* roles nest one level deeper: group -> entries */
           | Label("roles") =>
             List.concat_map(
@@ -560,6 +575,15 @@ let decoded_vars = (value: Exp.t): list((string, string)) =>
    honest answer to a slide that cannot fill the contract. */
 let css_vars_of_value = (value: Exp.t): list((string, string)) => {
   let vars = decoded_vars(value);
+  /* The toggle's look is the one optional part: a Colors slide saved
+     before it was a field still yields its colors, with the eye. */
+  let vars =
+    List.exists(vars, ~f=((t, _)) => String.equal(t, reveal_style_target))
+      ? vars : vars @ reveal_vars("eye");
+  /* ...and Gamma's unfold, a slide saved before it was a field: always. */
+  let vars =
+    List.exists(vars, ~f=((t, _)) => String.equal(t, gamma_unfold_target))
+      ? vars : vars @ gamma_unfold_vars("always");
   let produced =
     List.dedup_and_sort(~compare=String.compare, List.map(~f=fst, vars));
   List.equal(

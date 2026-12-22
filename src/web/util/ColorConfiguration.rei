@@ -5,6 +5,8 @@ let aliases: list(((string, string), list(string)));
 let field_names: list((string, string));
 let polarity_target: string;
 let contrast_target: string;
+let gamma_unfold_target: string;
+let gamma_unfold: ref(string);
 let all_targets: list(string);
 let expected_type: Language.Typ.t;
 let css_vars_of_value: Language.Exp.t => list((string, string));

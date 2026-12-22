@@ -267,12 +267,14 @@ module Update = {
     | (ApplyWorkerMessages(plan, streams, result), _) =>
       let model =
         List.fold_left(
-          (model, stream) => with_merged_stream(~settings, stream, model),
-          switch (plan) {
-          | Some(plan) => with_plan(~settings, plan, model)
-          | None => model
-          },
           streams,
+          ~init=
+            switch (plan) {
+            | Some(plan) => with_plan(~settings, plan, model)
+            | None => model
+            },
+          ~f=(model, stream) =>
+          with_merged_stream(~settings, stream, model)
         );
       (
         switch (result) {
@@ -467,10 +469,10 @@ module Update = {
           switch (dynamics |> Calc.get_saved(None)) {
           | Some(old) =>
             let fresh_ids =
-              List.map(fst, fresh.Dynamics.test_results.test_map);
+              List.map(~f=fst, fresh.Dynamics.test_results.test_map);
             let carried =
               List.filter(
-                ((id, _)) => !List.mem(id, fresh_ids),
+                ~f=((id, _)) => !List.mem(fresh_ids, id, ~equal=Id.equal),
                 old.Dynamics.test_results.test_map,
               );
             Some({
@@ -480,10 +482,11 @@ module Update = {
                   fresh.Dynamics.test_results.test_map @ carried,
                 ),
               probe_map:
-                Id.Map.union(
-                  (_, fresh_samples, _old) => Some(fresh_samples),
+                Id.Map.merge_skewed(
                   fresh.Dynamics.probe_map,
                   old.Dynamics.probe_map,
+                  ~combine=(~key as _, fresh_samples, _old) =>
+                  fresh_samples
                 ),
             });
           | None => Some(fresh)

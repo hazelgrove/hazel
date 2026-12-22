@@ -72,16 +72,18 @@ let reassemble = Tuple2.map(~f=Segment.reassemble);
  * first so each shard can be matched independently. */
 let has_incomplete =
   List.exists(
-    fun
-    | Piece.Tile(t) => !Tile.is_complete(t)
-    | _ => false,
+    ~f=
+      fun
+      | Piece.Tile(t) => !Tile.is_complete(t)
+      | _ => false,
   );
 
 let has_multishard_orphan =
   List.exists(
-    fun
-    | Piece.Tile(t) => !Tile.is_complete(t) && List.length(t.shards) > 1
-    | _ => false,
+    ~f=
+      fun
+      | Piece.Tile(t) => !Tile.is_complete(t) && List.length(t.shards) > 1
+      | _ => false,
   );
 
 /* Returns its argument itself when nothing changed: no incomplete tile,

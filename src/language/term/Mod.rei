@@ -6,7 +6,8 @@ type cls =
   | ModLet
   | ModType
   | ModExp
-  | ModuleMod;
+  | ModuleMod
+  | ModVal;
 include (module type of TermBase.Mod);
 let fast_equal: (TermBase.Mod.t, TermBase.Mod.t) => bool;
 let equal: (TermBase.Mod.t, TermBase.Mod.t) => bool;
@@ -16,3 +17,10 @@ let fresh: term => t;
 let hole: list(TermBase.Any.t) => TermBase.Mod.term;
 let cls_of_term: Grammar.mod_term('a) => cls;
 let temp: term => t;
+let with_def: (t, TermBase.Exp.t) => t;
+let is_value_shape: list(t) => bool;
+let split_pending: list(t) => (list(t), option((t, list(t))));
+let modval_defs: list(t) => list(TermBase.Exp.t);
+let with_modval_defs: (list(t), list(TermBase.Exp.t)) => list(t);
+let modval_lookup: (list(t), Var.t) => option(TermBase.Exp.t);
+let add_modval: (list(t), Var.t, TermBase.Exp.t) => list(t);

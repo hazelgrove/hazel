@@ -28,7 +28,7 @@ let rescan_same_pair = (text, ()) => {
     bool,
     "the same pair, not a copy",
     true,
-    Siblings.rescan(sibs) === sibs,
+    phys_equal(Siblings.rescan(sibs), sibs),
   );
 };
 

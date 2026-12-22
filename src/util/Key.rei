@@ -26,6 +26,8 @@ type t = {
   meta: held,
   ctrl: held,
   alt: held,
+  target_tag: option(string),
+  target_id: option(string),
 };
 let ctrl_held:
   Js_of_ocaml.Js.t({

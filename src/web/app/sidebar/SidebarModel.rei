@@ -1,9 +1,10 @@
 module Settings: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({with_path: false}), sexp, yojson, enumerate)]
   type panel =
     | LanguageDocumentation
     | HelpfulAssistant
     | Probes
+    | Projectors
     | LogControl
     | Problems
     | TaskReference

@@ -22,20 +22,16 @@ let init: unit => t =
     refractors: Refractor.init,
   };
 
-let next_blank = _ => Id.mk();
-
 /* Id of the innermost Splice ancestor of the caret, if any.
  * Returns [None] when the caret is not inside any splice. Used by
  * rendering code to decide which viewport should draw the caret and
  * splice-local decorations. */
 let splice_context = (z: t): option(Id.t) =>
-  List.find_map(
-    ((a, _): Ancestors.generation) =>
-      switch (a) {
-      | Ancestor.Splice({id, _}) => Some(id)
-      | _ => None
-      },
-    z.relatives.ancestors,
+  List.find_map(z.relatives.ancestors, ~f=((a, _): Ancestors.generation) =>
+    switch (a) {
+    | Ancestor.Splice({id, _}) => Some(id)
+    | _ => None
+    }
   );
 
 let delete_parent = (z: t): t => {
@@ -252,7 +248,7 @@ let rescan_reassemble = (~with_parent=false, d: Direction.t, z: t, ~root): t => 
     /* Siblings.rescan hands back its argument exactly when nothing changed,
        so identity is the whole test: a structural == would walk every
        sibling and could never be the one to say "unchanged". */
-    if (siblings === z.relatives.siblings) {
+    if (phys_equal(siblings, z.relatives.siblings)) {
       z;
     } else {
       let relatives =

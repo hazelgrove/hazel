@@ -1,3 +1,4 @@
+open Poly;
 open Alcotest;
 open Language;
 
@@ -11,7 +12,7 @@ let read = file => {
     List.find([
         "hazel-programs/docs/livelits/either/" ++ file,
         "../../../hazel-programs/docs/livelits/either/" ++ file,
-      ], ~f=Sys.file_exists)
+      ], ~f=Stdlib.Sys.file_exists)
     |> Option.value(~default="hazel-programs/docs/livelits/either/" ++ file);
   let ic = open_in_bin(path);
   let text = really_input_string(ic, in_channel_length(ic));

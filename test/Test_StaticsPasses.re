@@ -1,3 +1,4 @@
+open Poly;
 /* How many times statics analyzes each expression, over the corpus.
 
    A one-pass checker analyzes every expression once, so its time is
@@ -84,12 +85,12 @@ let corpus = (): list((string, string)) => {
     | exception _ => None
     };
   let rec find = dir =>
-    switch (Sys.readdir(dir)) {
+    switch (Stdlib.Sys.readdir(dir)) {
     | entries =>
       Array.to_list(entries)
       |> List.concat_map(~f=entry => {
            let path = Filename.concat(dir, entry);
-           switch (Sys.is_directory(path)) {
+           switch (Stdlib.Sys.is_directory(path)) {
            | true => entry == "mega" ? [] : find(path)
            | false => Filename.check_suffix(entry, ".hz") ? [path] : []
            | exception _ => []
@@ -98,7 +99,7 @@ let corpus = (): list((string, string)) => {
     | exception _ => []
     };
   let root =
-    Sys.file_exists("hazel-programs")
+    Stdlib.Sys.file_exists("hazel-programs")
       ? "hazel-programs" : "../hazel-programs";
   find(root)
   |> List.sort(~compare=compare)

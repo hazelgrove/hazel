@@ -410,7 +410,7 @@ module Persist = {
     let rec go = (i, xs) =>
       switch (xs) {
       | [] => None
-      | [y, ...ys] => y == x ? Some(i) : go(i + 1, ys)
+      | [y, ...ys] => String.equal(y, x) ? Some(i) : go(i + 1, ys)
       };
     go(0, xs);
   };
@@ -432,17 +432,23 @@ module Persist = {
       (~default_names: list(string), meta: slide_meta): slide_meta => {
     let known =
       switch (meta.known_defaults) {
-      | [] => List.filter(n => List.mem(n, meta.names), default_names)
+      | [] =>
+        List.filter(default_names, ~f=n =>
+          List.mem(meta.names, n, ~equal=String.equal)
+        )
       | known => known
       };
-    let pending = List.filter(n => !List.mem(n, known), default_names);
-    if (pending == []) {
+    let pending =
+      List.filter(default_names, ~f=n =>
+        !List.mem(known, n, ~equal=String.equal)
+      );
+    if (List.is_empty(pending)) {
       {
         ...meta,
         known_defaults: default_names,
       };
     } else {
-      let present = n => List.mem(n, meta.names);
+      let present = n => List.mem(meta.names, n, ~equal=String.equal);
       /* Anchor each new slide to the nearest default ahead of it that
          this browser actually has, and emit it just after. That keeps it
          beside the neighbour it is numbered against even if the saved
@@ -452,22 +458,24 @@ module Persist = {
         let i = index_of(p, default_names) |> Option.value(~default=0);
         let (_, found) =
           List.fold_left(
-            ((j, found), d) =>
-              (j + 1, j < i && present(d) ? Some(d) : found),
-            (0, None),
             default_names,
+            ~init=(0, None),
+            ~f=((j, found), d) =>
+            (j + 1, j < i && present(d) ? Some(d) : found)
           );
         found;
       };
-      let anchored = List.map(p => (anchor(p), p), pending);
+      let anchored = List.map(pending, ~f=p => (anchor(p), p));
       let anchored_to = a =>
-        anchored |> List.filter(((x, _)) => x == a) |> List.map(snd);
+        anchored
+        |> List.filter(~f=((x, _)) => Option.equal(String.equal, x, a))
+        |> List.map(~f=snd);
       let names =
         anchored_to(None)
-        @ List.concat_map(n => [n, ...anchored_to(Some(n))], meta.names);
+        @ List.concat_map(meta.names, ~f=n => [n, ...anchored_to(Some(n))]);
       let current =
         switch (
-          Option.bind(List.nth_opt(meta.names, meta.current), n =>
+          Option.bind(List.nth(meta.names, meta.current), ~f=n =>
             index_of(n, names)
           )
         ) {

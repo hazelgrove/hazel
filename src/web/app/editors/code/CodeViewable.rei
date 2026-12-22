@@ -18,6 +18,7 @@ let view_segment:
     Haz3lcore.Segment.t
   ) =>
   Util.WebUtil.Node.t;
+let lay_out: (~width: int, Haz3lcore.Segment.t) => Haz3lcore.Segment.t;
 let view_typ:
   (
     ~globals: Globals.t,

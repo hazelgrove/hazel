@@ -42,7 +42,7 @@ let to_segment =
    29 KB as a slide, so the bound is below both. */
 let long_text = 25_000;
 
-let in_long_run = Option.is_some(Sys.getenv("QCHECK_LONG"));
+let in_long_run = Option.is_some(Stdlib.Sys.getenv_opt("QCHECK_LONG"));
 
 let skip_if_long = (text: string): unit =>
   if (String.length(text) > long_text && !in_long_run) {

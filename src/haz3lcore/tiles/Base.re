@@ -52,7 +52,7 @@ let rec map_piece = (~f_piece, x: piece) => {
     | Splice(s) =>
       Splice({
         ...s,
-        content: s.content |> List.map(map_piece(~f_piece)),
+        content: s.content |> List.map(~f=map_piece(~f_piece)),
       })
     };
   };

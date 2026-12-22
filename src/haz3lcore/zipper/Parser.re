@@ -104,7 +104,7 @@ let take_run = (chars: list(string)): option((string, list(string))) => {
     | [c, ...rest'] when fits(acc ++ c) => go(acc ++ c, rest')
     | _ => (acc, rest)
     };
-  go(List.hd(chars), List.tl(chars));
+  go(List.hd_exn(chars), List.tl_exn(chars));
 };
 
 /* Insert characters one-by-one into a zipper. Used for paste and
@@ -114,13 +114,19 @@ let take_run = (chars: list(string)): option((string, list(string))) => {
    is done once at the end: regrouting walks the whole sibling run, so
    doing it per insertion made loading quadratic in the run's length. */
 let to_zipper =
-    (~root, ~zipper_init=Zipper.init(), str: string): option(Zipper.t) => {
-  let insert = (z: option(Zipper.t), c: string): option(Zipper.t) => {
-    let* z = z;
-    /* Disable auto_indent so Parser faithfully reproduces input without adding spaces */
+    (~by_run=false, ~root, ~zipper_init=Zipper.init(), str: string)
+    : option(Zipper.t) => {
+  /* auto_indent off, so the parser reproduces its input without adding
+     spaces. */
+  let insert = (z: Zipper.t, c: string): option(Zipper.t) =>
     try(
-      String.equal(c, "\r")
-        ? Some(z) : Insert.go(~auto_indent=false, c, z, ~root)
+      Insert.go(
+        ~auto_indent=false,
+        ~regrout=!by_run,
+        line_ending(c),
+        z,
+        ~root,
+      )
     ) {
     | exn =>
       print_endline("WARN: Parser.to_zipper: " ++ Exn.to_string(exn));
@@ -132,7 +138,9 @@ let to_zipper =
     | [c, ...rest] =>
       let (s, rest) =
         switch (
-          by_run && z.caret == Outer && z.selection.content == []
+          by_run
+          && Zipper.equal_caret(z.caret, Outer)
+          && List.is_empty(z.selection.content)
             ? take_run(chars) : None
         ) {
         | Some(run) => run
@@ -175,7 +183,7 @@ let is_split_point = (~root: Sort.t, c: string, z: Zipper.t): bool =>
       ) {
       | Some(Tile(t)) => Tile.is_semi(t)
       | None
-      | Some(Grout(_) | Projector(_) | Secondary(_)) => false
+      | Some(Grout(_) | Projector(_) | Splice(_) | Secondary(_)) => false
       }
     )
   );
@@ -213,41 +221,72 @@ let to_segment_with_manuals =
   let current_z = ref(Some(Zipper.init()));
   let chars_since_split = ref(0);
   let min_segment_size = 100;
-
-  let insert_char = (z: option(Zipper.t), c: string): option(Zipper.t) => {
-    let* z = z;
-    /* Disable auto_indent so Parser faithfully reproduces input without
-     * adding spaces. Matches to_zipper's behavior. */
+  /* With ~by_run (the default), as in to_zipper: a run that stays one
+     token goes in as one insertion, and the regrout waits for the end of
+     the segment, where it happens anyway. Each segment starts from a fresh
+     zipper, so this always parses text on its own, which is when that is
+     safe. Over all 117 hazel-programs, with and without it, the result is
+     identical. */
+  let insert = (z: Zipper.t, s: string): option(Zipper.t) =>
     try(
-      String.equal(c, "\r")
-        ? Some(z) : Insert.go(~auto_indent=false, c, z, ~root)
+      Insert.go(
+        ~auto_indent=false,
+        ~regrout=!by_run,
+        line_ending(s),
+        z,
+        ~root,
+      )
     ) {
     | exn =>
       print_endline("WARN: Parser.to_segment: " ++ Exn.to_string(exn));
       None;
     };
-  };
-
-  List.iter(
-    ~f=
-      c => {
-        current_z := insert_char(current_z^, c);
-        incr(chars_since_split);
-        switch (current_z^) {
-        | None => ()
-        | Some(z) =>
-          if (chars_since_split^ >= min_segment_size
-              && is_split_point(~root, c, z)) {
-            let z = Zipper.remold_regrout(Left, z, ~root);
-            let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-            segments := [strip_trailing_grout(seg), ...segments^];
-            current_z := Some(Zipper.init());
-            chars_since_split := 0;
-          }
+  /* A direct self call, so js_of_ocaml compiles it to a loop. */
+  let rec go = (chars: list(string)) =>
+    switch (chars, current_z^) {
+    | ([], _)
+    | (_, None) => ()
+    | ([c, ...rest], Some(z)) =>
+      let (s, rest) =
+        switch (
+          by_run
+          && Zipper.equal_caret(z.caret, Outer)
+          && List.is_empty(z.selection.content)
+            ? take_run(chars) : None
+        ) {
+        | Some(run) => run
+        | None => (c, rest)
         };
-      },
-    chars,
-  );
+      current_z := insert(z, s);
+      /* the characters this insertion took, counted along the run alone
+         (List.length of what was left made the whole load quadratic in
+         the text's length: about 3 s of a 41 KB slide's parse) */
+      let rec taken = (xs, n) =>
+        phys_equal(xs, rest)
+          ? n
+          : (
+            switch (xs) {
+            | [_, ...xs] => taken(xs, n + 1)
+            | [] => n
+            }
+          );
+      chars_since_split := chars_since_split^ + taken(chars, 0);
+      switch (current_z^) {
+      | Some(z)
+          when
+            chars_since_split^ >= min_segment_size
+            && is_split_point(~root, line_ending(s), z) =>
+        let z = Zipper.remold_regrout(Left, z, ~root);
+        manuals := z.refractors.manuals @ manuals^;
+        let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+        segments := [strip_trailing_grout(seg), ...segments^];
+        current_z := Some(Zipper.init());
+        chars_since_split := 0;
+      | _ => ()
+      };
+      go(rest);
+    };
+  go(Token.to_list(str));
 
   let+ z = current_z^;
   let z = Zipper.remold_regrout(Left, z, ~root);
@@ -259,7 +298,7 @@ let to_segment_with_manuals =
 };
 
 let to_segment = (~by_run=true, str: string, ~root): option(Segment.t) =>
-  to_segment_with_manuals(~by_run, str, ~root) |> Option.map(fst);
+  to_segment_with_manuals(~by_run, str, ~root) |> Option.map(~f=fst);
 
 /* to_zipper's result, from the segmented parser (hazelgrove/hazel#2610):
    linear where to_zipper is quadratic in a long top-level sequence, and
@@ -272,7 +311,9 @@ let to_zipper_segmented =
   |> Zipper.rescan_reassemble(~with_parent=true, Left, _, ~root)
   |> ZipperBase.update_manuals(existing =>
        manuals
-       @ List.filter(((id, _)) => !List.mem_assoc(id, manuals), existing)
+       @ List.filter(existing, ~f=((id, _)) =>
+           !List.Assoc.mem(manuals, id, ~equal=Id.equal)
+         )
      );
 };
 

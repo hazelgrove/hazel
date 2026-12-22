@@ -8,6 +8,7 @@ let merge_scroll: (scroll, scroll) => scroll;
 type t('a) = {
   model: 'a,
   is_edit: bool,
+  save: bool,
   recalculate: bool,
   scroll,
   logged: bool,
@@ -17,6 +18,7 @@ let ( let* ): (t('a), 'a => 'b) => t('b);
 let return:
   (
     ~is_edit: bool=?,
+    ~save: bool=?,
     ~recalculate: bool=?,
     ~scroll: scroll=?,
     ~logged: bool=?,
@@ -27,6 +29,7 @@ let return:
 let return_quiet:
   (
     ~is_edit: bool=?,
+    ~save: bool=?,
     ~recalculate: bool=?,
     ~scroll: scroll=?,
     ~logged: bool=?,

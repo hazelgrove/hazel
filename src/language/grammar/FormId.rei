@@ -73,6 +73,8 @@ type family =
   | ApExpTyp
   | Case
   | Test
+  | Quote
+  | Unquote
   | ProofOf
   | ProofObject
   | HintedTest
@@ -112,14 +114,17 @@ type family =
   | Impl
   | If
   | Let
+  | Bind
   | Theorem
   | TypeAlias
   | ModBody
   | ModLet
+  | SigTypeAbstract
   | ModType
   | ModuleExp
   | ModuleMod
-  | SigLet;
+  | SigLet
+  | SigModule;
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type t =
   | Compound(family)

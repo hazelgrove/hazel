@@ -28,7 +28,7 @@ let ensure_app =
   | Some(MvuShape.ElmApp(init_model, update_fn, view_fn, subs_fn)) =>
     let bound =
       switch (AppStore.lookup(id, globals.apps)) {
-      | Some(entry) => entry.source_result === app
+      | Some(entry) => phys_equal(entry.source_result, app)
       | None => false
       };
     if (!bound) {

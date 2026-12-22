@@ -103,6 +103,7 @@ type example_id =
   | IfTrue
   | IfFalse
   | SeqBasic
+  | BindBasic
   | SeqTest
   | TestTrue
   | TestFalse
@@ -144,7 +145,8 @@ type example_id =
   | SigLet1
   | SigType1
   | ModuleKeyword1
-  | ModuleKeywordDecl1;
+  | ModuleKeywordDecl1
+  | SigTypeAbstract1;
 type example = {
   sub_id: example_id,
   term: Core.Lazy.t(Haz3lcore.Segment.t),
@@ -211,6 +213,7 @@ type form_id =
   | LivelitName
   | IfExp
   | SeqExp
+  | BindExp
   | UseExp
   | TestExp
   | HintedTestExp
@@ -285,7 +288,8 @@ type form_id =
   | SigLetDecl
   | SigTypeDecl
   | ModuleKeywordExp
-  | ModuleKeywordDecl;
+  | ModuleKeywordDecl
+  | SigTypeAbstractDecl;
 type form = {
   id: form_id,
   syntactic_form: Haz3lcore.Segment.t,

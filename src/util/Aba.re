@@ -30,7 +30,7 @@ let cons = (a: 'a, b: 'b, (as_, bs): t('a, 'b)): t('a, 'b) => (
 let singleton = (a: 'a): t('a, _) => ([a], []);
 
 let map_hd = (f_a: 'a => 'a, (as_, bs): t('a, 'b)): t('a, 'b) => (
-  [as_ |> List.hd |> f_a, ...as_ |> List.tl],
+  [as_ |> List.hd_exn |> f_a, ...as_ |> List.tl_exn],
   bs,
 );
 

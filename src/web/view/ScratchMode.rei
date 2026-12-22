@@ -49,6 +49,7 @@ module Persist: {
   type slide_meta = {
     current: int,
     names: list(string),
+    known_defaults: list(string),
   };
   let meta_key: string => string;
   let slide_key: (string, string) => string;
@@ -68,7 +69,8 @@ module Persist: {
       string,
       ~settings: 'a,
       ~default_names: list(string),
-      ~default_current: int
+      ~default_current: int,
+      ~reconcile: bool
     ) =>
     Model.t;
   let hydrate_current: (~settings: 'a, string, Model.t) => Model.t;

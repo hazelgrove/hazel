@@ -46,7 +46,7 @@ let show_cls: cls => string =
 let temp: term => t =
   term => {
     term,
-    annotation: IdTagged.IdTag.temp,
+    annotation: IdTagged.IdTag.temp(),
   };
 
 /* ==================== Member view ====================
@@ -66,7 +66,7 @@ type member =
 
 let typ_temp = (term: TermBase.Typ.term): TermBase.Typ.t => {
   term,
-  annotation: IdTagged.IdTag.temp,
+  annotation: IdTagged.IdTag.temp(),
 };
 
 let unknown_typ = () => typ_temp(Unknown(Internal));
@@ -102,7 +102,7 @@ let rec name_of_mpat = (mp: TermBase.MPat.t): option(Var.t) =>
 let val_of_mpat = (mp: TermBase.MPat.t): option(member) =>
   switch (mp.term) {
   | Var(x) => Some(Val(x, unknown_typ()))
-  | Asc(inner, ty) => name_of_mpat(inner) |> Option.map(x => Val(x, ty))
+  | Asc(inner, ty) => name_of_mpat(inner) |> Option.map(~f=x => Val(x, ty))
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => None
@@ -122,16 +122,16 @@ let member_of_item = (item: t): option(member) =>
   };
 
 let members = (items: list(t)): list(member) =>
-  List.filter_map(member_of_item, items);
+  List.filter_map(items, ~f=member_of_item);
 
 let pat_var = (x: Var.t): TermBase.Pat.t => {
   term: Var(x),
-  annotation: IdTagged.IdTag.temp,
+  annotation: IdTagged.IdTag.temp(),
 };
 
 let mpat_var = (x: Var.t): TermBase.MPat.t => {
   term: Var(x),
-  annotation: IdTagged.IdTag.temp,
+  annotation: IdTagged.IdTag.temp(),
 };
 
 let item_of_member = (m: member): t =>
@@ -139,19 +139,19 @@ let item_of_member = (m: member): t =>
   | Val(x, ty) =>
     let asc: TermBase.Pat.t = {
       term: Asc(pat_var(x), ty),
-      annotation: IdTagged.IdTag.temp,
+      annotation: IdTagged.IdTag.temp(),
     };
     temp(SigLet(asc));
   | TypeManifest(name, ty) =>
     let tpat: TermBase.TPat.t = {
       term: Var(name),
-      annotation: IdTagged.IdTag.temp,
+      annotation: IdTagged.IdTag.temp(),
     };
     temp(SigType(tpat, ty));
   | TypeAbstract(name) =>
     let tpat: TermBase.TPat.t = {
       term: Var(name),
-      annotation: IdTagged.IdTag.temp,
+      annotation: IdTagged.IdTag.temp(),
     };
     temp(SigTypeAbstract(tpat));
   };
@@ -160,13 +160,13 @@ let item_of_member = (m: member): t =>
 let module_item = (name: Var.t, ty: TermBase.Typ.t): t => {
   let asc: TermBase.MPat.t = {
     term: Asc(mpat_var(name), ty),
-    annotation: IdTagged.IdTag.temp,
+    annotation: IdTagged.IdTag.temp(),
   };
   temp(SigModule(asc));
 };
 
 let of_members = (ms: list(member)): list(t) =>
-  List.map(item_of_member, ms);
+  List.map(ms, ~f=item_of_member);
 
 /* Apply [f] to the type carried by a well-formed item, keeping the item's
    form (`let`, `type` or `module`). A member written without a type carries
@@ -236,16 +236,15 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
 };
 
 let dedup_names = (names: list(Var.t)): list(Var.t) =>
-  List.fold_left(
-    (acc, n) => List.mem(n, acc) ? acc : acc @ [n],
-    [],
-    names,
+  List.fold(names, ~init=[], ~f=(acc, n) =>
+    List.mem(acc, n, ~equal=String.equal) ? acc : acc @ [n]
   );
 
 let value_names = (ms: list(member)): list(Var.t) =>
   ms
   |> List.filter_map(
-       fun
+       ~f=
+         fun
        | Val(x, _) => Some(x)
        | TypeManifest(_)
        | TypeAbstract(_) => None,
@@ -256,7 +255,8 @@ let value_names = (ms: list(member)): list(Var.t) =>
 let type_names = (ms: list(member)): list(Var.t) =>
   ms
   |> List.filter_map(
-       fun
+       ~f=
+         fun
        | TypeManifest(x, _)
        | TypeAbstract(x) => Some(x)
        | Val(_) => None,
@@ -272,7 +272,7 @@ let same_kind = (a: member, b: member) =>
       TypeManifest(x, _) | TypeAbstract(x),
       TypeManifest(y, _) | TypeAbstract(y),
     ) =>
-    x == y
+    String.equal(x, y)
   | (Val(_), TypeManifest(_) | TypeAbstract(_))
   | (TypeManifest(_) | TypeAbstract(_), Val(_)) => false
   };
@@ -284,7 +284,7 @@ let dedup_last = (ms: list(member)): list(member) => {
     switch (ms) {
     | [] => []
     | [m, ...rest] =>
-      List.exists(same_kind(m), rest) ? go(rest) : [m, ...go(rest)]
+      List.exists(rest, ~f=same_kind(m)) ? go(rest) : [m, ...go(rest)]
     };
   go(ms);
 };
@@ -299,13 +299,11 @@ let dedup_last_items = (items: list(t)): list(t) => {
       | None => go(rest)
       | Some(m) =>
         let shadowed =
-          List.exists(
-            later =>
+          List.exists(rest, ~f=later =>
               switch (member_of_item(later)) {
               | Some(m') => same_kind(m, m')
               | None => false
-              },
-            rest,
+              }
           );
         shadowed ? go(rest) : [item, ...go(rest)];
       }
@@ -316,27 +314,21 @@ let dedup_last_items = (items: list(t)): list(t) => {
 /* Lookups take the LAST member with the name: a later binding shadows an
    earlier one, which is also how module bodies export their bindings. */
 let find_value = (ms: list(member), name: Var.t): option(TermBase.Typ.t) =>
-  List.fold_left(
-    (acc, m) =>
-      switch (m) {
-      | Val(x, ty) when x == name => Some(ty)
-      | _ => acc
-      },
-    None,
-    ms,
+  List.fold(ms, ~init=None, ~f=(acc, m) =>
+    switch (m) {
+    | Val(x, ty) when String.equal(x, name) => Some(ty)
+    | _ => acc
+    }
   );
 
 /* The last type member named [name], manifest or abstract. */
 let find_type = (ms: list(member), name: Var.t): option(member) =>
-  List.fold_left(
-    (acc, m) =>
-      switch (m) {
-      | TypeManifest(x, _)
-      | TypeAbstract(x) when x == name => Some(m)
-      | _ => acc
-      },
-    None,
-    ms,
+  List.fold(ms, ~init=None, ~f=(acc, m) =>
+    switch (m) {
+    | TypeManifest(x, _)
+    | TypeAbstract(x) when String.equal(x, name) => Some(m)
+    | _ => acc
+    }
   );
 
 /* The definition of the last MANIFEST type member named [name]. */

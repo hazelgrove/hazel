@@ -62,6 +62,7 @@ let mk_fix: list(list(Haz3lcore.Piece.t)) => Haz3lcore.Piece.t;
 let mk_ap_exp: list(list(Haz3lcore.Piece.t)) => Haz3lcore.Piece.t;
 let mk_ap_pat: list(list(Haz3lcore.Piece.t)) => Haz3lcore.Piece.t;
 let mk_let: list(list(Haz3lcore.Piece.t)) => Haz3lcore.Piece.t;
+let mk_bind: list(list(Haz3lcore.Piece.t)) => Haz3lcore.Piece.t;
 let mk_use: list(list(Haz3lcore.Piece.t)) => Haz3lcore.Piece.t;
 let mk_tyalias: list(list(Haz3lcore.Piece.t)) => Haz3lcore.Piece.t;
 let mk_if: list(list(Haz3lcore.Piece.t)) => Haz3lcore.Piece.t;

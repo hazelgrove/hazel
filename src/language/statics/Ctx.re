@@ -210,40 +210,6 @@ let lookup_tvar = (ctx: t, name: TyVar.t): option(kind) =>
     ~index=ix =>
     Hashtbl.find(ix.tvars, name)
   );
-  tail_index :=
-    Some({
-      tail,
-      tvars,
-      vars,
-      ctrs,
-    });
-};
-
-let lookup_tvar = (ctx: t, name: string): option(kind) => {
-  note_lookup(name);
-  switch (tail_index^) {
-  | None =>
-    List.find_map(
-      fun
-      | TVarEntry(v) when v.name == name => Some(v.kind)
-      | _ => None,
-      ctx.entries,
-    )
-  | Some(ix) =>
-    let rec go = (entries: list(entry)) =>
-      if (entries === ix.tail) {
-        incr(tail_index_hits);
-        Hashtbl.find_opt(ix.tvars, name);
-      } else {
-        switch (entries) {
-        | [] => None
-        | [TVarEntry(v), ..._] when v.name == name => Some(v.kind)
-        | [_, ...rest] => go(rest)
-        };
-      };
-    go(ctx.entries);
-  };
-};
 
 let lookup_tvar_id = (ctx: t, name: TyVar.t): option(Id.t) =>
   List.find_map(

@@ -43,7 +43,7 @@ open Util;
    members. */
 
 let is_livelit_name = (name: string): bool =>
-  String.length(name) > 1 && name.[0] == '^';
+  String.length(name) > 1 && Char.equal(name.[0], '^');
 
 /* The livelit bound by this let pattern, if any (bare name, no caret) */
 let rec binder_name = (p: TermBase.Pat.t): option(string) =>
@@ -151,7 +151,7 @@ let labeled_ty = (fields: list(Typ.t), n: string): option(Typ.t) =>
       switch (Typ.term_of(f)) {
       | TupLabel(l, v) =>
         switch (Typ.term_of(l)) {
-        | Label(x) when x == n => Some(v)
+        | Label(x) when String.equal(x, n) => Some(v)
         | _ => None
         }
       | _ => None
@@ -760,7 +760,7 @@ let splice_code = (model: TermBase.Exp.t, id: string): option(TermBase.Exp.t) =>
       ~f_exp=
         (continue, e) =>
           switch (of_ctr(e), found^) {
-          | (Some(("SpliceRef", body)), None) when ref_id(e) == Some(id) =>
+          | (Some(("SpliceRef", body)), None) when Option.equal(String.equal, ref_id(e), Some(id)) =>
             switch (body.term) {
             | Tuple([_, code]) =>
               found := Some(code);
@@ -944,7 +944,8 @@ let instrument_view =
   let body =
     Exp.map_term(
       ~f_exp=
-        (continue, e) => Exp.rep_id(e) == model_id ? m_ref() : continue(e),
+        (continue, e) =>
+          Id.equal(Exp.rep_id(e), model_id) ? m_ref() : continue(e),
       body,
     );
   IdTagged.FreshGrammar.(

@@ -52,6 +52,22 @@ let parenthesize_typ:
   ) =>
   Language.Typ.t;
 let (@): (Segment.t, Segment.t) => Segment.t;
+module ProjectorHooks: {
+  type t = {
+    init_or_noop:
+      (ProjectorCore.Kind.t, Base.segment, Language.Any.t) => Base.segment,
+    init_or_noop_from_str:
+      (ProjectorCore.Kind.t, Base.segment, Language.Any.t, string) =>
+      Base.segment,
+  };
+  let registered: ref(option(t));
+  let register: t => unit;
+  let init_or_noop:
+    (ProjectorCore.Kind.t, Base.segment, Language.Any.t) => Base.segment;
+  let init_or_noop_from_str:
+    (ProjectorCore.Kind.t, Base.segment, Language.Any.t, string) =>
+    Base.segment;
+};
 let drv_exp_to_pretty:
   (~settings: Settings.t, Language.Drv.Exp.t, ~sort: Language.DrvSort.t) =>
   PrettySegment.pretty;
@@ -77,5 +93,14 @@ let exp_to_segment:
   (~already_paren: bool=?, ~settings: Settings.t, Language.Exp.t) => Segment.t;
 let any_to_segment:
   (~already_paren: bool=?, ~settings: Settings.t, Language.Any.t) => Segment.t;
+let any_to_projector_segment:
+  (
+    ~already_paren: bool=?,
+    ~settings: Settings.t,
+    ~original_syntax: Segment.t,
+    ~preserve_splices: bool,
+    Language.Any.t
+  ) =>
+  Segment.t;
 let collect_shard_masks:
   Language.Any.t => Util.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask);

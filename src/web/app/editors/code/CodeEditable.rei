@@ -3,6 +3,7 @@ module Update: {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
     | Perform(Haz3lcore.Action.t)
+    | PerformConfined(SubEditor.Target.t, Haz3lcore.Action.t)
     | TAB
     | ContextMenu(ContextMenu.Model.action)
     | DebugConsole(string);
@@ -26,6 +27,12 @@ module Update: {
       CodeWithStatics.Model.t
     ) =>
     CodeWithStatics.Model.t;
+};
+module Channel: {
+  type t = {
+    model: Model.t,
+    inject: Update.t => Ui_effect.t(unit),
+  };
 };
 module Selection: {
   [@deriving (show({with_path: false}), sexp, yojson)]
@@ -145,6 +152,7 @@ module View: {
       ~pending_eval_ids: list(Util.Id.t)=?,
       ~show_active_eval: bool=?,
       ~expand_selection: bool=?,
+      ~sub_editor: option(SubEditor.t)=?,
       Model.t
     ) =>
     Virtual_dom.Vdom.Node.t;

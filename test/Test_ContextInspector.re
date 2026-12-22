@@ -1,3 +1,4 @@
+open Poly;
 /* Γ shows a type whole only when it is small enough to print and lay out
    (^ticket(396)): on the Scenes slide one entry, a module of livelit
    definitions, printed to 474,304 characters and froze the page. */

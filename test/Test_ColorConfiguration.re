@@ -627,8 +627,8 @@ let source_with_reveal = (ctor: string) =>
   );
 
 let reveal_of = vars =>
-  List.filter(((n, _)) => List.mem(n, CC.reveal_targets), vars)
-  |> List.sort(compare);
+  List.filter(vars, ~f=((n, _)) => List.mem(CC.reveal_targets, n, ~equal=String.equal))
+  |> List.sort(~compare=Poly.compare);
 
 let triangle_reveals = () => {
   let vars = CC.vars_of_source(source_with_reveal("Triangle"));
@@ -641,14 +641,14 @@ let triangle_reveals = () => {
   check(
     list(pair(string, string)),
     "the triangle's glyphs",
-    List.sort(compare, CC.reveal_vars("triangle")),
+    List.sort(CC.reveal_vars("triangle"), ~compare=Poly.compare),
     reveal_of(vars),
   );
   check(
     string,
     "right while hidden, down while shown",
     "triangle \"\xE2\x96\xB8\" \"\xE2\x96\xBE\" 0px 0deg 1.3em",
-    String.concat(" ", List.map(snd, CC.reveal_vars("triangle"))),
+    String.concat(~sep=" ", List.map(CC.reveal_vars("triangle"), ~f=snd)),
   );
 };
 
@@ -691,8 +691,8 @@ let a_slide_saved_before_the_toggle_keeps_its_colors = () => {
   check(
     list(pair(string, string)),
     "the same colors as with the field",
-    List.sort(compare, committed),
-    List.sort(compare, vars),
+    List.sort(committed, ~compare=Poly.compare),
+    List.sort(vars, ~compare=Poly.compare),
   );
 };
 
@@ -708,10 +708,9 @@ let unfold_choices = () => {
     option(string),
     "the committed slide: always",
     Some("always"),
-    List.assoc_opt(CC.gamma_unfold_target, committed),
+    List.Assoc.find(committed, ~equal=String.equal, CC.gamma_unfold_target),
   );
-  List.iter(
-    ((ctor, published)) => {
+  List.iter([("OnHover", "hover"), ("RightClick", "right-click")], ~f=((ctor, published)) => {
       let text =
         switch (
           split_on_string(~needle=unfold_literal, CC.source.backup_text)
@@ -741,19 +740,17 @@ let unfold_choices = () => {
         option(string),
         ctor ++ " publishes " ++ published,
         Some(published),
-        List.assoc_opt(CC.gamma_unfold_target, vars),
+        List.Assoc.find(vars, ~equal=String.equal, CC.gamma_unfold_target),
       );
       check(
         list(pair(string, string)),
         ctor ++ ": every other property as committed",
-        List.filter(((n, _)) => n != CC.gamma_unfold_target, committed)
-        |> List.sort(compare),
-        List.filter(((n, _)) => n != CC.gamma_unfold_target, vars)
-        |> List.sort(compare),
+        List.filter(committed, ~f=((n, _)) => !String.equal(n, CC.gamma_unfold_target))
+        |> List.sort(~compare=Poly.compare),
+        List.filter(vars, ~f=((n, _)) => !String.equal(n, CC.gamma_unfold_target))
+        |> List.sort(~compare=Poly.compare),
       );
-    },
-    [("OnHover", "hover"), ("RightClick", "right-click")],
-  );
+    });
 };
 
 let chevron_reveals = () => {
@@ -767,14 +764,14 @@ let chevron_reveals = () => {
   check(
     list(pair(string, string)),
     "the chevron's glyphs",
-    List.sort(compare, CC.reveal_vars("chevron")),
+    List.sort(CC.reveal_vars("chevron"), ~compare=Poly.compare),
     reveal_of(vars),
   );
   check(
     string,
     "one angle, turned down while shown",
     "chevron \"\xE2\x9D\xAF\" \"\xE2\x9D\xAF\" 0px 90deg 0.9em",
-    String.concat(" ", List.map(snd, CC.reveal_vars("chevron"))),
+    String.concat(~sep=" ", List.map(CC.reveal_vars("chevron"), ~f=snd)),
   );
 };
 
@@ -790,14 +787,14 @@ let nut_reveals = () => {
   check(
     list(pair(string, string)),
     "the nut's glyphs",
-    List.sort(compare, CC.reveal_vars("nut")),
+    List.sort(CC.reveal_vars("nut"), ~compare=Poly.compare),
     reveal_of(vars),
   );
-  let get = n => List.assoc(n, vars);
+  let get = n => List.Assoc.find_exn(vars, ~equal=String.equal, n);
   let prefix = "url(\"data:image/svg+xml,";
   let is_image = v =>
     String.length(v) > String.length(prefix)
-    && String.sub(v, 0, String.length(prefix)) == prefix;
+    && String.is_prefix(v, ~prefix);
   check(
     bool,
     "shut is an image",
@@ -814,21 +811,18 @@ let nut_reveals = () => {
     bool,
     "and a different one",
     true,
-    get(CC.reveal_closed_target) != get(CC.reveal_open_target),
+    !String.equal(get(CC.reveal_closed_target), get(CC.reveal_open_target)),
   );
   check(
     bool,
     "nothing a url(\"...\") cannot carry",
     false,
-    List.exists(
-      c =>
+    List.exists(['"', '#', '<', '>', '\n'], ~f=c =>
         String.contains(
           get(CC.reveal_open_target)
-          |> (v => String.sub(v, 5, String.length(v) - 7)),
+          |> (v => String.sub(v, ~pos=5, ~len=String.length(v) - 7)),
           c,
-        ),
-      ['"', '#', '<', '>', '\n'],
-    ),
+        )),
   );
 };
 
@@ -849,7 +843,7 @@ let a_slide_saved_with_the_string_keeps_its_choice = () => {
   check(
     list(pair(string, string)),
     "the triangle's glyphs",
-    List.sort(compare, CC.reveal_vars("triangle")),
+    List.sort(CC.reveal_vars("triangle"), ~compare=Poly.compare),
     reveal_of(vars),
   );
 };

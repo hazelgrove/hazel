@@ -1,7 +1,12 @@
-type t = {
-  old: bool,
+type splice = {
   segment: Segment.t,
   measured: Measured.t,
+  projector_list: list(Id.t),
+};
+type t = {
+  old: bool,
+  main_splice: splice,
+  splices: Id.Map.t(splice),
   selection_ids: list(Id.t),
   term_data: TermData.t,
   terms: TermMap.t,
@@ -12,6 +17,7 @@ type t = {
   cached_manuals: Refractors.RefractorList.t,
   cached_ephemerals: Refractors.Map.t,
   projector_errors: Id.Map.t(ProjectorBase.error),
+  splice_layout: Id.Map.t((Id.t, int)),
   missing_shards: list(Tile.t),
   shape_info_map: Language.Statics.Map.t,
   shape_dyn_map: Language.Dynamics.Map.t,
@@ -29,6 +35,9 @@ let mk:
     Zipper.t
   ) =>
   t;
+let splice_projector_list: Segment.t => list(Id.t);
+let mk_splice_map:
+  (Segment.t, ProjectorCore.Shape.Map.t) => Id.Map.t(splice);
 let init: Zipper.t => t;
 let mark_old: t => t;
 let elaborated_phys_eq:
@@ -42,3 +51,9 @@ let calculate:
     t
   ) =>
   t;
+let measured: t => Measured.t;
+let segment: t => Segment.t;
+let splice_opt: (Id.t, t) => option(splice);
+let splice_containing_id: (Id.t, t) => option((Id.t, splice));
+let frame_owns_id: (option(Id.t), Id.t, t) => bool;
+let doc_row_of_splice: (Id.t, t) => option(int);

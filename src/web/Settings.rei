@@ -30,6 +30,7 @@ module Model: {
     show_incremental_deco: bool,
     shortcut_overrides: list((string, option(string))),
     simple_indication: bool,
+    inspector_expanded: bool,
   };
   let init: t;
   let completion_display: t => CompletionDisplay.t;
@@ -104,7 +105,8 @@ module Update: {
     | ShowRowLines
     | ShowIncrementalDeco
     | SetShortcutOverrides(list((string, option(string))))
-    | SimpleIndication;
+    | SimpleIndication
+    | InspectorExpanded;
   let update: (~action: t, ~settings: Model.t) => Updated.t(Model.t);
 };
 [@deriving (show({with_path: false}), sexp, yojson)]

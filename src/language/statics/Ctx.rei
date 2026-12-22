@@ -41,6 +41,8 @@ let empty: t;
 let extend: (t, entry) => t;
 let extend_tvar: (t, tvar_entry) => t;
 let extend_alias: (t, TyVar.t, Util.Id.t, TermBase.Typ.t) => t;
+let extend_sig_item: (t, TermBase.Sig.t) => t;
+let extend_sig_items: (t, list(TermBase.Sig.t)) => t;
 let index_tail: list(entry) => unit;
 /* Whether lookups in CTX reach the indexed tail (for tests). */
 let ends_in_indexed_tail: t => bool;

@@ -34,7 +34,7 @@ let tests = (
       () => {
         let e = elab(program);
         let c = copy(e);
-        check(bool, "separate objects", false, e === c);
+        check(bool, "separate objects", false, phys_equal(e, c));
         check(bool, "same", true, Util.ValueHash.same(e, c));
       },
     ),

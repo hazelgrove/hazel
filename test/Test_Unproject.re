@@ -1,3 +1,4 @@
+open Poly;
 open Alcotest;
 open Language;
 
@@ -16,7 +17,7 @@ open Language;
 let dir = "hazel-programs/docs/livelits";
 
 let root = () =>
-  List.find([dir, "../../../" ++ dir], ~f=Sys.file_exists)
+  List.find([dir, "../../../" ++ dir], ~f=Stdlib.Sys.file_exists)
   |> Option.value(~default=dir);
 
 let read = path => {
@@ -52,13 +53,13 @@ let slides = () => {
   let r = root();
   let hz = (sub, f) =>
     Filename.check_suffix(f, ".hz") ? [Filename.concat(sub, f)] : [];
-  Sys.readdir(r)
+  Stdlib.Sys.readdir(r)
   |> Array.to_list
   |> List.sort(~compare=compare)
   |> List.concat_map(~f=f => {
        let p = Filename.concat(r, f);
-       Sys.is_directory(p)
-         ? Sys.readdir(p)
+       Stdlib.Sys.is_directory(p)
+         ? Stdlib.Sys.readdir(p)
            |> Array.to_list
            |> List.sort(~compare=compare)
            |> List.concat_map(~f=hz(f))
@@ -122,7 +123,7 @@ let check_slide = (file, ()) => {
     file ++ ": no projector is left",
     false,
     try(Str.search_forward(Str.regexp_string("^^livelit("), bare, 0) >= 0) {
-    | Not_found => false
+    | Stdlib.Not_found => false
     },
   );
   let (m_p, elab_p) = load(~source=file, text);

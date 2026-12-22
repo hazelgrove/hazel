@@ -41,6 +41,17 @@ module Action: {
     | SetMetaDown(bool)
     | SetSettingsFilter(string)
     | UpdateVisibleRows(VisibleRows.t)
+    | AppViewMsg(Haz3lcore.Id.t, Language.DHExp.t)
+    | InitAppView(
+        Haz3lcore.Id.t,
+        Language.DHExp.t,
+        Language.DHExp.t,
+        Language.DHExp.t,
+        Language.DHExp.t,
+        Language.DHExp.t,
+      )
+    | ToggleContextUnfold(string)
+    | SetContextMenu(option((string, int, int)))
     | RethrowException
     | ClearException
     | RestoreLastKnownGood;
@@ -52,7 +63,11 @@ module Model: {
     font_metrics: FontMetrics.t,
     meta_down: bool,
     visible_rows: option(VisibleRows.t),
+    apps: AppStore.t,
+    slide_name: option(string),
     settings_filter: string,
+    context_unfolded: list(string),
+    context_menu: option((string, int, int)),
     color_highlights: option(ColorSteps.colorMap),
     inject_global: Action.t => Ui_effect.t(unit),
     get_log_and: (string => unit) => unit,

@@ -1,3 +1,4 @@
+open Poly;
 /* ^ticket(472): a livelit's commit re-prints its use from the term
    (ProjectorPerform.term_to_segment), and the slide is saved as text. A
    module's livelit came back spaced, `Drawing. ^slider(...)`, which does

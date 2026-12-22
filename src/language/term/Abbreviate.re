@@ -897,15 +897,17 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           let pool = available^;
           let budgets = AbbrevBudget.split_evenly(~total=pool, ~parts=3);
           let (p', _) =
-            AbbrevBudget.with_budget(~budget=List.nth(budgets, 0), ~run=() =>
+            AbbrevBudget.with_budget(~budget=List.hd_exn(budgets), ~run=() =>
               abbreviate_pat(p)
             );
           let (e1', _) =
-            AbbrevBudget.with_budget(~budget=List.nth(budgets, 1), ~run=() =>
+            AbbrevBudget.with_budget(
+              ~budget=List.nth_exn(budgets, 1), ~run=() =>
               abbreviate_exp(e1)
             );
           let (e2', _) =
-            AbbrevBudget.with_budget(~budget=List.nth(budgets, 2), ~run=() =>
+            AbbrevBudget.with_budget(
+              ~budget=List.nth_exn(budgets, 2), ~run=() =>
               abbreviate_exp(e2)
             );
           Bind(p', e1', e2');

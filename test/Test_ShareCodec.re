@@ -1,3 +1,4 @@
+open Poly;
 /* Util.ShareCodec: a request carries only the values the worker does not
    hold yet, the rest as references by Merkle hash. The client and the
    worker tables live in one JS runtime here, with Marshal between them as
@@ -105,7 +106,7 @@ let tests = (
           bool,
           "shared, not copied",
           true,
-          first_def(got1) === first_def(got2),
+          phys_equal(first_def(got1), first_def(got2)),
         );
       },
     ),

@@ -356,7 +356,7 @@ let enclosing_splice = (el: Js.t(Dom_html.element)): option(string) => {
   | None => None
   | Some(w) =>
     let id = Js.to_string(Js.Unsafe.get(w, "id"));
-    id == "" ? None : Some(id);
+    String.is_empty(id) ? None : Some(id);
   };
 };
 
@@ -383,7 +383,7 @@ let focus_inside_splice = (wrapper: Js.t(Dom_html.element)): bool => {
 let keep_splice_focus = (): unit => {
   let active = Js.Opt.to_option(Dom_html.document##.activeElement);
   switch (active) {
-  | Some(el) when enclosing_splice(el) != None =>
+  | Some(el) when Option.is_some(enclosing_splice(el)) =>
     /* still in a splice: remember which, in case the next render drops it */
     kept_splice := enclosing_splice(el)
   | _ =>
@@ -396,7 +396,7 @@ let keep_splice_focus = (): unit => {
         | Some(el) =>
           let tag = Js.to_string(el##.tagName);
           let eid = Js.to_string(el##.id);
-          tag == "BODY" || eid == "page";
+          String.equal(tag, "BODY") || String.equal(eid, "page");
         };
       if (fell_to_nothing && pressed_outside_splice^) {
         kept_splice := None; /* a press elsewhere, deliberate */

@@ -75,13 +75,14 @@ module IdTag = {
   };
 
   /* Constant annotation with invalid id and empty secondary (for temporary terms).
-     Not thunked — returns the same physical object every call, enabling === checks. */
-  let temp: t = {
+     Returns the same physical object every call, enabling phys_equal checks. */
+  let temp_value: t = {
     ids: [Id.invalid],
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
   };
+  let temp = (): t => temp_value;
 
   /* Create annotation with specific ids and empty secondary.
      Use for internally-generated terms that don't touch surface syntax. */
@@ -199,7 +200,7 @@ let unwrap = (x: t('a)) => (
 
 /* A term as an elaboration holds it: without its secondary (below). */
 let strip_secondary = (x: t('a)): t('a) =>
-  x.annotation.secondary == IdTag.empty_secondary
+  phys_equal(x.annotation.secondary, IdTag.empty_secondary)
     ? x
     : Annotated.{
         term: x.term,

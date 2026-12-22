@@ -2,6 +2,7 @@ open Util;
 open Virtual_dom.Vdom;
 open ProjectorBase;
 open Language;
+open Poly;
 
 /* TableCore: Shared table rendering utilities for TableProj and TableRenderer */
 
@@ -104,7 +105,7 @@ let map_comma_groups =
     (f: Base.segment => Base.segment, seg: Base.segment): Base.segment =>
   Segment.split_at_commas(seg)
   |> Aba.map_a(f)
-  |> Aba.join(Fun.id, p => [p])
+  |> Aba.join(Fn.id, p => [p])
   |> List.concat;
 
 /* Wrap each cell value of one row — a parenthesized tuple — in a
@@ -150,7 +151,7 @@ let rec splice_table_cells = (seg: Base.segment): option(Base.segment) => {
     let (rows, commas) = Segment.split_at_commas(items);
     let+ rows = Util.OptUtil.traverse(wrap_row_cells, rows);
     let items =
-      Aba.mk(rows, commas) |> Aba.join(Fun.id, p => [p]) |> List.concat;
+      Aba.mk(rows, commas) |> Aba.join(Fn.id, p => [p]) |> List.concat;
     lead
     @ [
       Base.Tile({
@@ -203,8 +204,7 @@ let hole_splice = (): Base.piece =>
  * can inherit the formatting (newline + indent) of an existing one. */
 let fresh_lead_secondary = (group: Base.segment): Base.segment => {
   let (lead, _, _) = split_outer_secondary(group);
-  List.filter_map(
-    (p: Base.piece) =>
+  List.filter_map(lead, ~f=(p: Base.piece) =>
       switch (p) {
       | Secondary(w) =>
         Some(
@@ -214,9 +214,7 @@ let fresh_lead_secondary = (group: Base.segment): Base.segment => {
           }),
         )
       | _ => None
-      },
-    lead,
-  );
+      });
 };
 
 /* The items segment of the (possibly parenthesized) list tile at the
@@ -279,14 +277,14 @@ let rebuild_row =
   switch (split_outer_secondary(row)) {
   | (lead, [Tile({children: [_], _} as t)], trail)
       when Tile.label(t) == ["(", ")"] =>
-    let (_, commas) = Segment.split_at_commas(t.children |> List.hd);
+    let (_, commas) = Segment.split_at_commas(t.children |> List.hd_exn);
     let n_commas = List.length(cells) - 1;
     let commas = {
-      let kept = ListUtil.take(min(n_commas, List.length(commas)), commas);
-      kept @ List.init(n_commas - List.length(kept), _ => comma_tile());
+      let kept = List.take(commas, min(n_commas, List.length(commas)));
+      kept @ List.init(n_commas - List.length(kept), ~f=_ => comma_tile());
     };
     let tuple_child =
-      Aba.mk(cells, commas) |> Aba.join(Fun.id, p => [p]) |> List.concat;
+      Aba.mk(cells, commas) |> Aba.join(Fn.id, p => [p]) |> List.concat;
     Some(
       lead
       @ [
@@ -304,16 +302,13 @@ let rebuild_row =
 let cell_label = (cell: Base.segment): option(string) => {
   open Util.OptUtil.Syntax;
   let* (prefix, _) = split_at_label_sep(cell);
-  List.find_map(
-    (p: Base.piece) =>
+  List.find_map(prefix, ~f=(p: Base.piece) =>
       switch (p) {
       | Tile({children: [], _} as t)
           when Tile.arity(t) == 1 && Tile.token(t, 0) != "=" =>
         Some(Tile.token(t, 0))
       | _ => None
-      },
-    prefix,
-  );
+      });
 };
 
 /* The splice id of a cell's value, if the value is a single splice. */
@@ -351,14 +346,13 @@ let find_cell = (seg: Base.segment, splice_id: Id.t): option(cell_pos) => {
   let* items = list_items(seg);
   let rows = Segment.split_at_commas(items) |> Aba.get_as;
   let n_rows = List.length(rows);
-  List.mapi((i, row) => (i, row), rows)
-  |> List.find_map(((i, row)) => {
+  List.mapi(rows, ~f=(i, row) => (i, row))
+  |> List.find_map(~f=((i, row)) => {
        let* cells = row_cell_segs(row);
        let+ j =
-         List.mapi((j, cell) => (j, cell), cells)
-         |> List.find_map(((j, cell)) =>
-              cell_splice(cell) == Some(splice_id) ? Some(j) : None
-            );
+         List.mapi(cells, ~f=(j, cell) => (j, cell))
+         |> List.find_map(~f=((j, cell)) =>
+              cell_splice(cell) == Some(splice_id) ? Some(j) : None);
        {
          row: i,
          col: j,
@@ -374,11 +368,11 @@ let row_labels = (seg: Base.segment, template: int): list(option(string)) => {
   | None => []
   | Some(items) =>
     let rows = Segment.split_at_commas(items) |> Aba.get_as;
-    switch (List.nth_opt(rows, template)) {
+    switch (List.nth(rows, template)) {
     | None => []
     | Some(row) =>
       row_cell_segs(row)
-      |> Option.map(List.map(cell_label))
+      |> Option.map(~f=List.map(~f=cell_label))
       |> Option.value(~default=[])
     };
   };
@@ -394,15 +388,15 @@ let insert_row =
       open Util.OptUtil.Syntax;
       let (rows, commas) = Segment.split_at_commas(items);
       let n = List.length(rows);
-      let* template_row = List.nth_opt(rows, min(template, n - 1));
+      let* template_row = List.nth(rows, min(template, n - 1));
       let* labels =
-        row_cell_segs(template_row) |> Option.map(List.map(cell_label));
+        row_cell_segs(template_row) |> Option.map(~f=List.map(~f=cell_label));
       let lead =
-        switch (List.nth_opt(rows, min(at, n - 1))) {
+        switch (List.nth(rows, min(at, n - 1))) {
         | Some(row) => fresh_lead_secondary(row)
         | None => []
         };
-      let cells = List.map(mk_cell, labels);
+      let cells = List.map(labels, ~f=mk_cell);
       let rec join_cells = (cs: list(Base.segment)) =>
         switch (cs) {
         | [] => []
@@ -421,7 +415,7 @@ let insert_row =
       let rows = insert_nth(at, new_row, rows);
       let commas = commas @ [comma_tile()];
       Some(
-        Aba.mk(rows, commas) |> Aba.join(Fun.id, p => [p]) |> List.concat,
+        Aba.mk(rows, commas) |> Aba.join(Fn.id, p => [p]) |> List.concat,
       );
     },
     seg,
@@ -437,12 +431,12 @@ let remove_row = (seg: Base.segment, ~at: int): option(Base.segment) =>
         None;
       } else {
         let rows = remove_nth(at, rows);
-        let commas = ListUtil.take(n - 2, commas);
+        let commas = List.take(commas, n - 2);
         /* Dropping row 0 can leave the new first row with a leading
          * newline inherited from its old position; keep it — it only
          * affects unprojected formatting. */
         Some(
-          Aba.mk(rows, commas) |> Aba.join(Fun.id, p => [p]) |> List.concat,
+          Aba.mk(rows, commas) |> Aba.join(Fn.id, p => [p]) |> List.concat,
         );
       };
     },
@@ -480,7 +474,7 @@ let insert_col =
                  : cells;
              rebuild_row(row, cells);
            });
-      Aba.mk(rows, commas) |> Aba.join(Fun.id, p => [p]) |> List.concat;
+      Aba.mk(rows, commas) |> Aba.join(Fn.id, p => [p]) |> List.concat;
     },
     seg,
   );
@@ -516,7 +510,7 @@ let remove_col = (seg: Base.segment, ~at: int): option(Base.segment) =>
                rebuild_row(row, cells);
              };
            });
-      Aba.mk(rows, commas) |> Aba.join(Fun.id, p => [p]) |> List.concat;
+      Aba.mk(rows, commas) |> Aba.join(Fn.id, p => [p]) |> List.concat;
     },
     seg,
   );
@@ -531,25 +525,21 @@ let renameable_labels = (seg: Base.segment): list(string) => {
     let rows = Segment.split_at_commas(items) |> Aba.get_as;
     let row_label_lists =
       rows
-      |> List.map(row =>
-           row_cell_segs(row) |> Option.map(List.map(cell_label))
-         );
+      |> List.map(~f=row =>
+           row_cell_segs(row) |> Option.map(~f=List.map(~f=cell_label)));
     switch (row_label_lists) {
     | [] => []
     | [first, ..._] =>
       let count = (l, labels) =>
-        labels |> List.filter(x => x == Some(l)) |> List.length;
+        labels |> List.filter(~f=x => x == Some(l)) |> List.length;
       first
       |> Option.value(~default=[])
-      |> List.filter_map(Fun.id)
-      |> List.filter(l =>
+      |> List.filter_map(~f=Fn.id)
+      |> List.filter(~f=l =>
            row_label_lists
-           |> List.for_all(
-                fun
+           |> List.for_all(~f=fun
                 | Some(labels) => count(l, labels) == 1
-                | None => false,
-              )
-         );
+                | None => false));
     };
   };
 };
@@ -573,7 +563,7 @@ let rename_label =
           | Some((prefix, value)) when cell_label(cell) == Some(from) =>
             let prefix =
               prefix
-              |> List.map((p: Base.piece) =>
+              |> List.map(~f=(p: Base.piece) =>
                    switch (p) {
                    | Tile({children: [], _} as t)
                        when Tile.arity(t) == 1 && Tile.token(t, 0) == from =>
@@ -583,8 +573,7 @@ let rename_label =
                        form: Form.Tok(to_),
                      })
                    | p => p
-                   }
-                 );
+                   });
             prefix @ value;
           | _ => cell
           };
@@ -594,12 +583,12 @@ let rename_label =
                let* cells = row_cell_segs(row);
                let hits =
                  cells
-                 |> List.filter(c => cell_label(c) == Some(from))
+                 |> List.filter(~f=c => cell_label(c) == Some(from))
                  |> List.length;
                hits == 1
-                 ? rebuild_row(row, List.map(rename_cell, cells)) : None;
+                 ? rebuild_row(row, List.map(cells, ~f=rename_cell)) : None;
              });
-        Aba.mk(rows, commas) |> Aba.join(Fun.id, p => [p]) |> List.concat;
+        Aba.mk(rows, commas) |> Aba.join(Fn.id, p => [p]) |> List.concat;
       },
       seg,
     );
@@ -628,7 +617,6 @@ let first_splice_id = (e: Exp.t): option(Id.t) => {
   | _ => None
   };
 };
-
 /* --- Table Parsing --- */
 
 type table_data = (list(option(string)), list(list(Exp.t)));

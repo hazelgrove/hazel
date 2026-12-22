@@ -39,6 +39,7 @@ and exp_term('a) =
   | LivelitName(string)
   | Var(Var.t)
   | Let(pat_t('a), exp_t('a), exp_t('a))
+  | Bind(pat_t('a), exp_t('a), exp_t('a))
   | Theorem(pat_t('a), exp_t('a), exp_t('a))
   | ProofObject(exp_t('a))
   | Forall(pat_t('a), exp_t('a))
@@ -52,10 +53,13 @@ and exp_term('a) =
   | Seq(exp_t('a), exp_t('a))
   | Test(exp_t('a))
   | HintedTest(exp_t('a), exp_t('a))
+  | Quote(exp_t('a))
+  | Unquote(exp_t('a))
   | Filter(stepper_filter_kind_t('a), exp_t('a))
   | Closure(Environment.t(exp_t('a)), exp_t('a))
   | Parens(exp_t('a))
   | Projector(projector_data, exp_t('a))
+  | Splice(exp_t('a))
   | Cons(exp_t('a), exp_t('a))
   | ListConcat(exp_t('a), exp_t('a))
   | UnOp(Operators.op_un, exp_t('a))
@@ -83,6 +87,7 @@ and pat_term('a) =
   | TupLabel(pat_t('a), pat_t('a))
   | Parens(pat_t('a))
   | Projector(projector_data, pat_t('a))
+  | Splice(pat_t('a))
   | Ap(pat_t('a), pat_t('a))
   | Asc(pat_t('a), typ_t('a))
 and pat_t('a) = Annotated.t(pat_term('a), 'a)
@@ -100,6 +105,7 @@ and typ_term('a) =
   | TupLabel(typ_t('a), typ_t('a))
   | Parens(typ_t('a))
   | Projector(projector_data, typ_t('a))
+  | Splice(typ_t('a))
   | Rec(tpat_t('a), typ_t('a))
   | Poly(tpat_t('a), typ_t('a))
   | ProofOf(exp_t('a))
@@ -126,6 +132,7 @@ and mod_term('a) =
   | ModType(tpat_t('a), typ_t('a))
   | ModExp(exp_t('a))
   | ModuleMod(mpat_t('a), exp_t('a))
+  | ModVal(Var.t, exp_t('a))
 and mod_t('a) = Annotated.t(mod_term('a), 'a)
 and sig_term('a) =
   | Invalid(string)
@@ -133,6 +140,8 @@ and sig_term('a) =
   | MultiHole(list(any_t('a)))
   | SigLet(pat_t('a))
   | SigType(tpat_t('a), typ_t('a))
+  | SigTypeAbstract(tpat_t('a))
+  | SigModule(mpat_t('a))
 and sig_t('a) = Annotated.t(sig_term('a), 'a)
 and mpat_term('a) =
   | Invalid(string)
@@ -312,6 +321,14 @@ module Factory:
           exp_t(DefaultAnnotation.t)
         ) =>
         exp_t(DefaultAnnotation.t);
+      let bind_:
+        (
+          ~ann: DefaultAnnotation.t=?,
+          pat_t(DefaultAnnotation.t),
+          exp_t(DefaultAnnotation.t),
+          exp_t(DefaultAnnotation.t)
+        ) =>
+        exp_t(DefaultAnnotation.t);
       let theorem:
         (
           ~ann: DefaultAnnotation.t=?,
@@ -397,6 +414,18 @@ module Factory:
         (
           ~ann: DefaultAnnotation.t=?,
           exp_t(DefaultAnnotation.t),
+          exp_t(DefaultAnnotation.t)
+        ) =>
+        exp_t(DefaultAnnotation.t);
+      let quote:
+        (
+          ~ann: DefaultAnnotation.t=?,
+          exp_t(DefaultAnnotation.t)
+        ) =>
+        exp_t(DefaultAnnotation.t);
+      let unquote:
+        (
+          ~ann: DefaultAnnotation.t=?,
           exp_t(DefaultAnnotation.t)
         ) =>
         exp_t(DefaultAnnotation.t);
@@ -620,6 +649,12 @@ module Factory:
           typ_t(DefaultAnnotation.t)
         ) =>
         typ_t(DefaultAnnotation.t);
+      let sig_:
+        (
+          ~ann: DefaultAnnotation.t=?,
+          list(sig_t(DefaultAnnotation.t))
+        ) =>
+        typ_t(DefaultAnnotation.t);
       let label:
         (~ann: DefaultAnnotation.t=?, string) => typ_t(DefaultAnnotation.t);
       let explicit_non_label:
@@ -730,6 +765,18 @@ module Factory:
       let sig_let:
         (~ann: DefaultAnnotation.t=?, pat_t(DefaultAnnotation.t)) =>
         sig_t(DefaultAnnotation.t);
+      let sig_module:
+        (
+          ~ann: DefaultAnnotation.t=?,
+          mpat_t(DefaultAnnotation.t)
+        ) =>
+        sig_t(DefaultAnnotation.t);
+      let sig_type_abstract:
+        (
+          ~ann: DefaultAnnotation.t=?,
+          tpat_t(DefaultAnnotation.t)
+        ) =>
+        sig_t(DefaultAnnotation.t);
       let sig_type:
         (
           ~ann: DefaultAnnotation.t=?,
@@ -837,6 +884,8 @@ module UnitGrammar: {
       exp_t(unit);
     let let_:
       (~ann: unit=?, pat_t(unit), exp_t(unit), exp_t(unit)) => exp_t(unit);
+    let bind_:
+      (~ann: unit=?, pat_t(unit), exp_t(unit), exp_t(unit)) => exp_t(unit);
     let theorem:
       (~ann: unit=?, pat_t(unit), exp_t(unit), exp_t(unit)) => exp_t(unit);
     let proof_object: (~ann: unit=?, exp_t(unit)) => exp_t(unit);
@@ -864,6 +913,8 @@ module UnitGrammar: {
     let test: (~ann: unit=?, exp_t(unit)) => exp_t(unit);
     let hinted_test:
       (~ann: unit=?, exp_t(unit), exp_t(unit)) => exp_t(unit);
+    let quote: (~ann: unit=?, exp_t(unit)) => exp_t(unit);
+    let unquote: (~ann: unit=?, exp_t(unit)) => exp_t(unit);
     let filter:
       (~ann: unit=?, stepper_filter_kind_t(unit), exp_t(unit)) =>
       exp_t(unit);
@@ -935,6 +986,7 @@ module UnitGrammar: {
       (~ann: unit=?, typ_t(unit), typ_t(unit)) => typ_t(unit);
     let prod_extension:
       (~ann: unit=?, typ_t(unit), typ_t(unit)) => typ_t(unit);
+    let sig_: (~ann: unit=?, list(sig_t(unit))) => typ_t(unit);
     let label: (~ann: unit=?, string) => typ_t(unit);
     let explicit_non_label: (~ann: unit=?, unit) => typ_t(unit);
     let tup_label: (~ann: unit=?, typ_t(unit), typ_t(unit)) => typ_t(unit);
@@ -974,6 +1026,8 @@ module UnitGrammar: {
     let empty_hole: (~ann: unit=?, unit) => sig_t(unit);
     let multi_hole: (~ann: unit=?, list(any_t(unit))) => sig_t(unit);
     let sig_let: (~ann: unit=?, pat_t(unit)) => sig_t(unit);
+    let sig_module: (~ann: unit=?, mpat_t(unit)) => sig_t(unit);
+    let sig_type_abstract: (~ann: unit=?, tpat_t(unit)) => sig_t(unit);
     let sig_type: (~ann: unit=?, tpat_t(unit), typ_t(unit)) => sig_t(unit);
   };
   module MPat: {

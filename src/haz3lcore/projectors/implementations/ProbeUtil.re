@@ -33,9 +33,8 @@ let abbreviated_seg_of =
     (utility: utility, available: int, exp: Exp.t): (Segment.t, int) => {
   let f =
     switch (
-      List.find_opt(
-        ((u, a, _)) => u === utility && a == available,
-        abbreviated_memos^,
+      List.find(abbreviated_memos^, ~f=((u, a, _)) =>
+        phys_equal(u, utility) && a == available
       )
     ) {
     | Some((_, _, f)) => f
@@ -47,7 +46,7 @@ let abbreviated_seg_of =
       abbreviated_memos :=
         [
           (utility, available, f),
-          ...Util.ListUtil.take(31, abbreviated_memos^),
+          ...List.take(abbreviated_memos^, 31),
         ];
       f;
     };

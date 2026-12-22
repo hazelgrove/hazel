@@ -773,7 +773,7 @@ let incr_eval =
     ids
     |> List.dedup_and_sort(~compare=Id.compare)
     |> List.filter_map(~f=id =>
-         TermData.extreme_measures(id, syntax.term_data, syntax.measured)
+         TermData.extreme_measures(id, syntax.term_data, Haz3lcore.CachedSyntax.measured(syntax))
          |> Option.map(~f=range => (id, range))
        );
   let range_compare = ((_, (o1, l1)), (_, (o2, l2))) =>

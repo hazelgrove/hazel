@@ -1,3 +1,4 @@
+open Poly;
 /* EvalResult's ApplyWorkerMessages is UpdateStreamingEval (a held reuse
    plan), MergeStreamingEval (each stream) and UpdateResult (if the result
    has come), applied in that order, as one action: the page recomputes its

@@ -249,25 +249,46 @@ let is_edit: t => bool =
   | Project(p) =>
     switch (p) {
     | SetSyntax(_)
+    | Unproject(_)
+    | SetTerm(_)
+    | ToggleSyntax(_)
     | SetIndicated(_)
     | NewlineInString
     | JoinTextLines(_)
     | RemoveIndicated => true
+    /* SetModel isn't an edit: CachedSyntax detects shape-affecting model
+     * changes via map reference equality, keeping the statics recompute
+     * out of continuous actions like slider drags. The same holds for
+     * its quiet twin and for TogglePlacement (see recompute_level). */
     | SetModel(_)
     | SetModelQuiet(_)
-    | SetSyntax(_)
-    | Unproject(_)
-    | SetTerm(_)
-    | SetIndicated(_)
     | TogglePlacement
-    | ToggleSyntax(_)
-    | RemoveIndicated => true
     | Focus(_)
     | SampleFocus(_)
     | Escape(_)
     | EscapeToLineEnd(_) => false
     }
   | Probe(_) => true;
+
+/* How much recomputation an edit action requires. Layout edits change
+ * only serialized projector/refractor model strings, which are opaque to
+ * statics/elaboration/evaluation -- projector changes with semantic
+ * import flow through SetSyntax instead. Layout edits still rebuild
+ * CachedSyntax (a projector's placeholder shape can depend on its model)
+ * but reuse the previous CachedStatics and trigger no re-evaluation. */
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
+type recompute_level =
+  | Full
+  | Layout;
+
+let recompute_level: t => recompute_level =
+  fun
+  /* TogglePlacement only moves a projector's UI between the code site and
+   * the sidebar panel; the underlying syntax is untouched, so semantics
+   * can't change. It does change the projector's placeholder shape (full
+   * projector vs. chip), which is a CachedSyntax concern only. */
+  | Project(SetModel(_) | SetModelQuiet(_) | TogglePlacement) => Layout
+  | _ => Full;
 
 /* Determines whether undo/redo skips action. CodeEditable.Update refines
  * two cases: pin_step makes SampleFocus historic when the pin changes, and
@@ -298,6 +319,8 @@ let is_historic: t => bool =
     | SetTerm(_)
     | SetModel(_)
     | SetIndicated(_)
+    | TogglePlacement
+    | ToggleSyntax(_)
     | NewlineInString
     | JoinTextLines(_)
     | RemoveIndicated => true
@@ -346,6 +369,8 @@ let should_animate: t => bool =
     | SetTerm(_)
     | SetModel(_)
     | SetIndicated(_)
+    | TogglePlacement
+    | ToggleSyntax(_)
     | NewlineInString
     | JoinTextLines(_)
     | RemoveIndicated

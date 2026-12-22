@@ -1,3 +1,4 @@
+open Poly;
 /* IncrEval.copy_descendant_entries stops at function bodies, where no
    entry is ever recorded: on a real cache it copies exactly what the full
    walk (kept here as the reference) copies. */

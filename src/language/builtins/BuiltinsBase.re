@@ -211,7 +211,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         let-unbox n = (Atom(Int), d2);
         let digits =
           switch (Bigint.to_int(n)) {
-          | Some(n) => min(max(n, 0), 20)
+          | Some(n) => Int.min(Int.max(n, 0), 20)
           | None => 20
           };
         Some(Exp.string(Printf.sprintf("%.*f", digits, f)));

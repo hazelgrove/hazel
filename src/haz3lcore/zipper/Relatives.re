@@ -144,17 +144,17 @@ let rec find_splice_descent_when =
       let n_kids = List.length(t.children);
       let kid_indices =
         switch (d) {
-        | Right => List.init(n_kids, i => i)
-        | Left => List.init(n_kids, i => n_kids - 1 - i)
+        | Right => List.range(0, n_kids)
+        | Left => List.rev(List.range(0, n_kids))
         };
       let rec try_kids = idx_list =>
         switch (idx_list) {
         | [] => None
         | [i, ...rest_idx] =>
-          let child = List.nth(t.children, i);
+          let child = List.nth_exn(t.children, i);
           let child_sort =
             i < List.length(Tile.mold(t).in_)
-              ? List.nth(Tile.mold(t).in_, i) : Sort.Any;
+              ? List.nth_exn(Tile.mold(t).in_, i) : Sort.Any;
           switch (find_splice_descent_when(~sort=child_sort, d, pred, child)) {
           | None => try_kids(rest_idx)
           | Some((sub_ancs, sub_sibs, sub_splice, child_l, child_r)) =>
@@ -203,14 +203,6 @@ let rec find_splice_descent_when =
   scan([], pieces_in_d_order);
 };
 
-/* Find the first splice in [seg] in direction [d] (recursing into
- * Tile children). Convenience wrapper around [find_splice_descent_when]
- * with a constant-true predicate. */
-let find_splice_descent =
-    (d: Direction.t, seg: Segment.t)
-    : option((Ancestors.t, Siblings.t, Base.splice, Segment.t, Segment.t)) =>
-  find_splice_descent_when(d, _ => true, seg);
-
 /* Enter a projector from outside: pushes a Projector frame plus zero or
  * more Tile frames plus a Splice frame onto the ancestors stack, and
  * seeds the caret inside the leftmost splice (if moving right) or
@@ -249,30 +241,6 @@ let enter_projector =
         @ [(Ancestor.Projector(proj_anc), outer_sibs), ...ancestors],
     });
   };
-
-let enter_splice =
-    (
-      d: Direction.t,
-      sp: Base.splice,
-      ~sort: Sort.t=Sort.Any,
-      outer_sibs: Siblings.t,
-      ancestors: Ancestors.t,
-    )
-    : t => {
-  let splice_anc: Ancestor.splice_anc = {
-    id: sp.id,
-    sort,
-  };
-  let splice_inner_sibs: Siblings.t =
-    switch (d) {
-    | Right => (Segment.empty, sp.content)
-    | Left => (sp.content, Segment.empty)
-    };
-  {
-    siblings: splice_inner_sibs,
-    ancestors: [(Ancestor.Splice(splice_anc), outer_sibs), ...ancestors],
-  };
-};
 
 let exit_splice = (d: Direction.t, rs: t): option(t) => {
   switch (rs.ancestors) {
@@ -332,6 +300,8 @@ let exit_splice = (d: Direction.t, rs: t): option(t) => {
           Base.Projector(
             ProjectorCore.mk(
               ~id=pr_anc.id,
+              ~placement=pr_anc.placement,
+              ~show_syntax=pr_anc.show_syntax,
               pr_anc.kind,
               pr_full_syntax,
               pr_anc.model,

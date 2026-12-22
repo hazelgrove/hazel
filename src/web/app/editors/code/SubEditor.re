@@ -1,5 +1,6 @@
 open Util;
 open Haz3lcore;
+open Poly;
 
 /* A sub-editor is a windowed view onto one term of a host ("main")
  * editor: the splice. The splice's pieces ARE the main editor's pieces —
@@ -316,8 +317,8 @@ let trim_separators = (seg: Segment.t): Segment.t => {
 /* Extent of a splice frame in its own coordinate space. */
 let extent = (splice: CachedSyntax.splice): option((Point.t, Point.t)) => {
   open OptUtil.Syntax;
-  let* first = ListUtil.hd_opt(splice.segment);
-  let* last_piece = ListUtil.last_opt(splice.segment);
+  let* first = List.hd(splice.segment);
+  let* last_piece = List.last(splice.segment);
   let* m_first = Measured.find_by_id(Piece.id(first), splice.measured);
   let+ m_last = Measured.find_by_id(Piece.id(last_piece), splice.measured);
   (m_first.origin, m_last.last);
@@ -332,7 +333,7 @@ let mk = (editor: Editor.t, ~target: Target.t): option(t) => {
   let syntax: CachedSyntax.t = editor.syntax;
   let cached =
     Target.whole_content_id(target)
-    |> OptUtil.and_then(id => CachedSyntax.splice_opt(id, syntax));
+    |> Option.bind(~f=id => CachedSyntax.splice_opt(id, syntax));
   switch (cached) {
   | Some(splice) =>
     /* Splice wrapper: the syntax cache already measured this content in
@@ -348,8 +349,8 @@ let mk = (editor: Editor.t, ~target: Target.t): option(t) => {
   | None =>
     let* segment = Target.resolve(target, CachedSyntax.segment(syntax));
     let segment = trim_separators(segment);
-    let* first = ListUtil.hd_opt(segment);
-    let* last_piece = ListUtil.last_opt(segment);
+    let* first = List.hd(segment);
+    let* last_piece = List.last(segment);
     let* m_first =
       Measured.find_by_id(Piece.id(first), CachedSyntax.measured(syntax));
     let* m_last =
@@ -477,7 +478,7 @@ let caret_at_left = (sub: t, z: Zipper.t): bool =>
   z.caret == Outer
   && {
     open OptUtil.Syntax;
-    let* leftmost = ListUtil.hd_opt(sub.splice.segment);
+    let* leftmost = List.hd(sub.splice.segment);
     let* (right_of_caret, _) = Relatives.pop(Right, z.relatives);
     Piece.id(leftmost) == Piece.id(right_of_caret) ? Some() : None;
   }
@@ -487,7 +488,7 @@ let caret_at_right = (sub: t, z: Zipper.t): bool =>
   z.caret == Outer
   && {
     open OptUtil.Syntax;
-    let* rightmost = ListUtil.last_opt(sub.splice.segment);
+    let* rightmost = List.last(sub.splice.segment);
     let* (left_of_caret, _) = Relatives.pop(Left, z.relatives);
     Piece.id(rightmost) == Piece.id(left_of_caret) ? Some() : None;
   }

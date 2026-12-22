@@ -21,7 +21,7 @@ let tests = (
         let r1 = f(a);
         let r2 = f(a);
         check(int, "one call", 1, calls^);
-        check(bool, "the same answer object", true, r1 === r2);
+        check(bool, "the same answer object", true, phys_equal(r1, r2));
         check(list(int), "the answer", [2, 4, 6], r1);
       },
     ),
@@ -64,8 +64,10 @@ let tests = (
           bool,
           "same object back",
           true,
-          Haz3lcore.MvuShape.close_value(d)
-          === Haz3lcore.MvuShape.close_value(d),
+          phys_equal(
+            Haz3lcore.MvuShape.close_value(d),
+            Haz3lcore.MvuShape.close_value(d),
+          ),
         );
       },
     ),

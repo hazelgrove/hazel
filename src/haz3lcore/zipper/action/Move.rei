@@ -1,3 +1,4 @@
+let exit_current_splice: (Util.Direction.t, Zipper.t) => option(Zipper.t);
 let by_char: (Util.Direction.t, Zipper.t) => option(Zipper.t);
 let by_token: (Util.Direction.t, Zipper.t) => option(Zipper.t);
 let local:
@@ -39,6 +40,16 @@ let vertical:
   option(ZipperBase.t);
 let to_point:
   (~measured: Measured.t, ~goal: Util.Point.t, Zipper.t) => option(Zipper.t);
+let to_top: Zipper.t => Zipper.t;
+let to_splice_point:
+  (
+    ~measured: Measured.t,
+    ~projectors: Util.Id.Map.t(Base.projector),
+    ~splice_id: Util.Id.t,
+    ~goal: Util.Point.t,
+    Zipper.t
+  ) =>
+  option(Zipper.t);
 let to_start: Zipper.t => Zipper.t;
 let to_end: Zipper.t => Zipper.t;
 let to_linebreak_raw: (Util.Direction.t, Zipper.t) => option(Zipper.t);

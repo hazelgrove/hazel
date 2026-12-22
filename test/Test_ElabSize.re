@@ -1,3 +1,4 @@
+open Poly;
 /* A builtin module's type embedded in an elaboration is written by its
    path, `Html.T`, not expanded: expanded it is a Rec of ~7800 nodes, about
    87 KB when the program is marshaled to the eval worker, and each copy was

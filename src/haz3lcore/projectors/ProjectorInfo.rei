@@ -16,9 +16,15 @@ module ShapeMapSemantics: {
       Language.Statics.Map.t,
       Language.Dynamics.Map.t,
       ~elaborated: option(Language.Exp.t),
+      ProjectorBase.View.splice_size,
       Base.projector
     ) =>
-    (ProjectorCore.Shape.t, option(ProjectorBase.error));
+    (
+      ProjectorCore.Shape.t,
+      Language.Id.Map.t(int),
+      option(ProjectorBase.error),
+    );
+  let projector_ids_in: Base.segment => list(Language.Id.t);
   let mk:
     (
       Language.Id.Map.t(Base.projector),
@@ -29,6 +35,7 @@ module ShapeMapSemantics: {
     ) =>
     (
       Language.Id.Map.t(ProjectorCore.Shape.t),
+      Language.Id.Map.t((Language.Id.t, int)),
       Language.Id.Map.t(ProjectorBase.error),
     );
 };

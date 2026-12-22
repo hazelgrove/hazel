@@ -1,3 +1,4 @@
+open Poly;
 open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
@@ -877,7 +878,7 @@ let text_reload_rebuilds_splices = () => {
    `dune test`: try both rather than depend on the working directory. */
 let read_file = path => {
   let path =
-    List.find([path, Filename.concat("../../..", path)], ~f=Sys.file_exists)
+    List.find([path, Filename.concat("../../..", path)], ~f=Stdlib.Sys.file_exists)
     |> Option.value(~default=path);
   let ic = open_in_bin(path);
   let s = really_input_string(ic, in_channel_length(ic));

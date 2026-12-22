@@ -447,7 +447,7 @@ let record_field =
   | Module(items) =>
     List.fold_left(items, ~init=None, ~f=(acc, item: TermBase.Mod.t) =>
         switch (item.term) {
-        | ModVal(x, v) when x == label => Some(v)
+        | ModVal(x, v) when String.equal(x, label) => Some(v)
         | _ => acc
         })
   | _ =>
@@ -455,7 +455,7 @@ let record_field =
     | Some(fs) =>
       List.find_map(fs, ~f=f =>
           switch (of_field(f)) {
-          | Some((l, v)) when l == label => Some(v)
+          | Some((l, v)) when String.equal(l, label) => Some(v)
           | _ => None
           })
     | None => None

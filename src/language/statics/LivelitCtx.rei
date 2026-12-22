@@ -21,7 +21,11 @@ type raw_livelit = {
   action_t: TermBase.Typ.t,
   update: (action_exp, model_exp) => model_exp,
   view: (model_exp, send_action) => Virtual_dom.Vdom.Node.t,
-  size: Util.ProjectorShape.t,
+  shape: Util.ProjectorShape.t,
+  user_def: option(TermBase.Exp.t),
+  tparam: option(string),
+  vparam: bool,
+  runtime: option(TermBase.Exp.t),
 };
 module type BuiltinLivelit = {
   let name: string;
@@ -41,6 +45,6 @@ module type BuiltinLivelit = {
   let update: (action_t, model_t) => model_t;
   let view:
     (model_t, action_t => Ui_effect.t(unit)) => Virtual_dom.Vdom.Node.t;
-  let size: Util.ProjectorShape.t;
+  let shape: Util.ProjectorShape.t;
 };
 let raw_of_builtin: (module BuiltinLivelit) => raw_livelit;

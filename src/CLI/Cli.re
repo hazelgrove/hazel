@@ -72,66 +72,64 @@ let report_pass_counts =
     (
       ~source: string,
       measured: Haz3lcore.Measured.t,
-      counts: Hashtbl.t(Util.Id.t, (int, Language.Exp.t)),
+      counts: Stdlib.Hashtbl.t(Util.Id.t, (int, Language.Exp.t)),
     ) => {
   let entries =
-    Hashtbl.fold((id, (n, _), acc) => [(id, n), ...acc], counts, []);
+    Stdlib.Hashtbl.fold((id, (n, _), acc) => [(id, n), ...acc], counts, []);
   let distinct = List.length(entries);
-  let total = List.fold_left((acc, (_, n)) => acc + n, 0, entries);
+  let total = List.fold(entries, ~init=0, ~f=(acc, (_, n)) => acc + n);
   Printf.printf(
     "passes: %d analyses of %d expressions (%.2f per expression)\n",
     total,
     distinct,
     float_of_int(total) /. float_of_int(max(distinct, 1)),
   );
-  let hist = Hashtbl.create(16);
-  List.iter(
-    ((_, n)) =>
-      Hashtbl.replace(
-        hist,
-        n,
-        1 + Option.value(~default=0, Hashtbl.find_opt(hist, n)),
-      ),
-    entries,
+  let hist = Stdlib.Hashtbl.create(16);
+  List.iter(entries, ~f=((_, n)) =>
+    Stdlib.Hashtbl.replace(
+      hist,
+      n,
+      1 + Option.value(~default=0, Stdlib.Hashtbl.find_opt(hist, n)),
+    )
   );
-  Hashtbl.fold((n, k, acc) => [(n, k), ...acc], hist, [])
-  |> List.sort(compare)
-  |> List.iter(((n, k)) =>
+  Stdlib.Hashtbl.fold((n, k, acc) => [(n, k), ...acc], hist, [])
+  |> List.sort(~compare=Tuple2.compare(~cmp1=Int.compare, ~cmp2=Int.compare))
+  |> List.iter(~f=((n, k)) =>
        Printf.printf("  analyzed %4dx: %6d expressions\n", n, k)
      );
   let lines = Diagnostic.lines_of_string(source);
   let top =
-    List.filter(((_, n)) => n > 1, entries)
-    |> List.sort(((_, a), (_, b)) => compare(b, a));
+    List.filter(entries, ~f=((_, n)) => n > 1)
+    |> List.sort(~compare=((_, a), (_, b)) => Int.compare(b, a));
   let rec take = (k, xs) =>
     switch (xs) {
     | [x, ...rest] when k > 0 => [x, ...take(k - 1, rest)]
     | _ => []
     };
   /* Several ids share a line; show each line once, at its largest count. */
-  let seen = Hashtbl.create(16);
+  let seen = Stdlib.Hashtbl.create(16);
   let shown =
     List.filter_map(
-      ((id, n)) =>
+      top,
+      ~f=((id, n)) =>
         switch (Haz3lcore.Measured.find_by_id(id, measured)) {
-        | Some({origin, _}) when !Hashtbl.mem(seen, origin.row) =>
-          Hashtbl.add(seen, origin.row, ());
+        | Some({origin, _}) when !Stdlib.Hashtbl.mem(seen, origin.row) =>
+          Stdlib.Hashtbl.add(seen, origin.row, ());
           let text =
             origin.row < Array.length(lines)
-              ? String.trim(lines[origin.row]) : "";
+              ? String.strip(lines[origin.row]) : "";
           let text =
             String.length(text) > 70
-              ? String.sub(text, 0, 70) ++ "..." : text;
+              ? String.sub(text, ~pos=0, ~len=70) ++ "..." : text;
           Some(
             Printf.sprintf("  %4dx  line %4d  %s", n, origin.row + 1, text),
           );
         | _ => None
         },
-      top,
     );
-  if (shown != []) {
+  if (!List.is_empty(shown)) {
     print_endline("most analyzed (one per line):");
-    List.iter(print_endline, take(25, shown));
+    List.iter(take(25, shown), ~f=print_endline);
   };
 };
 
@@ -165,7 +163,7 @@ let analyze_hazel =
 
     /* Run static analysis */
     if (count_passes) {
-      Statics.pass_counts := Some(Hashtbl.create(4096));
+      Statics.pass_counts := Some(Stdlib.Hashtbl.create(4096));
     };
     let (static_map, _) =
       Statics.mk(

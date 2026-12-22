@@ -154,7 +154,7 @@ let create = (): t => {
 };
 
 let is_costly = (memo: t, body: Exp.t): bool =>
-  IdentityTable.find_opt(memo.costly, body) != None;
+  Option.is_some(IdentityTable.find_opt(memo.costly, body));
 
 /* A body whose lookups keep missing is given up on. A lookup costs the
    call's key, every value its body reads put in form and hashed, and on a
@@ -197,7 +197,7 @@ let find = (memo: t, body: Exp.t, key: Exp.t): option(Exp.t) => {
   IdentityTable.replace(
     memo.tries,
     body,
-    (lookups + 1, found == None ? hits : hits + 1),
+    (lookups + 1, Option.is_none(found) ? hits : hits + 1),
   );
   found;
 };
@@ -230,8 +230,7 @@ let record =
     IdentityTable.replace(
       memo.entries,
       body,
-      ListUtil.take(
-        max_entries,
+      List.take(
         [
           {
             key: k,
@@ -239,6 +238,7 @@ let record =
           },
           ...old,
         ],
+        max_entries,
       ),
     );
   };

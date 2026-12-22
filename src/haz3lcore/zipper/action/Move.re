@@ -33,7 +33,7 @@ let enter_neighbor_projector = (d: Direction.t, z: t): option(t) =>
     switch (Relatives.pop(d, z.relatives)) {
     | Some((Projector(pr), rs)) =>
       Relatives.enter_projector(d, pr, rs.siblings, rs.ancestors)
-      |> Option.map(relatives =>
+      |> Option.map(~f=relatives =>
            {
              ...z,
              relatives,
@@ -280,14 +280,12 @@ let direct_jumps = ref(0);
 
 let jump_to_side_of_id = (d: Direction.t, z, id): option(t) => {
   let in_splice =
-    List.exists(
-      ((a, _): Ancestors.generation) =>
-        switch (a) {
-        | Ancestor.Tile(_) => false
-        | Projector(_)
-        | Splice(_) => true
-        },
-      z.relatives.ancestors,
+    List.exists(z.relatives.ancestors, ~f=((a, _): Ancestors.generation) =>
+      switch (a) {
+      | Ancestor.Tile(_) => false
+      | Projector(_)
+      | Splice(_) => true
+      }
     );
   let direct =
     in_splice
@@ -295,7 +293,7 @@ let jump_to_side_of_id = (d: Direction.t, z, id): option(t) => {
       : {
         let z = unselect(z);
         relatives_beside_id(d, id, Zipper.zip(z))
-        |> Option.map(relatives =>
+        |> Option.map(~f=relatives =>
              {
                ...z,
                relatives,
@@ -453,68 +451,11 @@ let vertical =
   do_towards_point(~force_progress=true, ~measured, local(ByChar), goal, z);
 };
 
-/* If [goal] falls inside one of [measured]'s splice regions via the
- * provided [splice_offsets] map (origin of each splice on screen), this
- * returns the translated goal and the splice id to enter. Otherwise
- * None, meaning the goal should be resolved against top-level measured.
- *
- * NOTE: the splice_offsets map is currently not populated from the DOM;
- * returning None here means clicks are always resolved against the
- * top-level coordinate frame. Keyboard/arrow entry into splices is
- * handled separately via Relatives.pop. When the view pipeline starts
- * publishing splice offsets, this hook will enable direct splice
- * clicks to translate the goal point into splice-local coordinates. */
-let splice_at_point =
-    (
-      ~splice_offsets: Id.Map.t(Point.t)=Id.Map.empty,
-      ~measured: Measured.t,
-      goal: Point.t,
-    )
-    : option((Id.t, Point.t)) => {
-  ignore(measured);
-  Id.Map.fold(
-    (id, offset: Point.t, acc) =>
-      switch (acc) {
-      | Some(_) => acc
-      | None =>
-        /* A splice's bounding box is recorded in [measured.splices].
-         * Check if [goal] falls within [offset, offset + size]. */
-        switch (Id.Map.find_opt(id, measured.splices)) {
-        | None => None
-        | Some(info) =>
-          let contains =
-            goal.row >= offset.row
-            && goal.row <= offset.row
-            + info.size.row
-            && goal.col >= offset.col
-            && goal.col <= offset.col
-            + info.size.col;
-          contains
-            ? Some((
-                id,
-                Point.{
-                  row: goal.row - offset.row,
-                  col: goal.col - offset.col,
-                },
-              ))
-            : None;
-        }
-      },
-    splice_offsets,
-    None,
+let to_point = (~measured: Measured.t, ~goal: Point.t, z: t): option(t) =>
+  Some(
+    do_towards_point(~measured, local(ByChar), goal, z)
+    |> Option.value(~default=z),
   );
-};
-
-let to_point = (~measured: Measured.t, ~goal: Point.t, z: t): option(t) => {
-  /* If [goal] is inside a splice's on-screen box, translate to splice-
-   * local coords and resolve there. Otherwise resolve against the top-
-   * level measured grid. */
-  let _ = splice_at_point(~measured, goal);
-  switch (do_towards_point(~measured, local(ByChar), goal, z)) {
-  | None => Some(z)
-  | Some(z) => Some(z)
-  };
-};
 
 /* Rebuild the zipper with the caret at the far left of the fully-zipped
  * segment. Used to normalize out of splice/projector descent before a
@@ -528,7 +469,7 @@ let to_top = (z: t): t => {
     caret: Outer,
     relatives: {
       siblings: (Segment.empty, seg),
-      ancestors: Ancestors.empty,
+      ancestors: [],
     },
   };
 };
@@ -543,19 +484,27 @@ let to_top = (z: t): t => {
 let rec enter_splice_by_id =
         (~projectors: Id.Map.t(Base.projector), ~splice_id: Id.t, z: t)
         : option(t) => {
-  let bindings = Id.Map.bindings(projectors);
+  let bindings = Id.Map.to_alist(projectors);
   /* Immediate host: the projector owning the splice within its own
    * frame (not through a nested projector). */
   let* (pr_id, _) =
     List.find(bindings, ~f=((_, pr: Base.projector)) =>
-        List.exists(Segment.direct_splices(pr.syntax), ~f=(s: Base.splice) => Id.equal(s.id, splice_id)));
+      List.exists(Segment.direct_splices(pr.syntax), ~f=(s: Base.splice) =>
+        Id.equal(s.id, splice_id)
+      )
+    );
   /* The frame hosting that projector: some splice, or the top level. */
   let parent_splice =
     bindings
     |> List.concat_map(~f=((_, pr: Base.projector)) =>
-         Segment.direct_splices(pr.syntax))
+         Segment.direct_splices(pr.syntax)
+       )
     |> List.find(~f=(s: Base.splice) =>
-         List.exists(Segment.frame_projector_ids(s.content), ~f=Id.equal(pr_id)));
+         List.exists(
+           Segment.frame_projector_ids(s.content),
+           ~f=Id.equal(pr_id),
+         )
+       );
   let* z =
     switch (parent_splice) {
     | Some(s) => enter_splice_by_id(~projectors, ~splice_id=s.id, z)

@@ -11,7 +11,7 @@ open Alcotest;
 
 let read = file => {
   let path =
-    List.find([file, "../../../" ++ file], ~f=Sys.file_exists)
+    List.find([file, "../../../" ++ file], ~f=Stdlib.Sys.file_exists)
     |> Option.value(~default=file);
   let ic = open_in_bin(path);
   let text = really_input_string(ic, in_channel_length(ic));

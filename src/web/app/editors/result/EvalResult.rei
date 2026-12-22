@@ -52,6 +52,11 @@ module Update: {
         Language.IncrEval.outbox(Language.EvaluatorState.t),
       )
     | MergeStreamingEval(Language.IncrEval.outbox(Language.EvaluatorState.t))
+    | ApplyWorkerMessages(
+        option(Language.IncrEval.outbox(Language.EvaluatorState.t)),
+        list(Language.IncrEval.outbox(Language.EvaluatorState.t)),
+        option(Language.ProgramResult.t(Language.ProgramResult.inner)),
+      )
     | TheoremsAction(Theorems.Update.t);
   let applies_to_read_only: t => bool;
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);

@@ -34,9 +34,8 @@ let endpoint_of = (p: Piece.t): endpoint => {
    searched; a caret inside a projector's splice falls back as for a lost
    ancestor. */
 let tile_ancs = (ancestors: Ancestors.t): list(Ancestor.tile_anc) =>
-  List.filter_map(
-    ((a, _): Ancestors.generation) => Ancestor.is_tile(a),
-    ancestors,
+  List.filter_map(ancestors, ~f=((a, _): Ancestors.generation) =>
+    Ancestor.is_tile(a)
   );
 
 /* None for empty or Buffer selections. */
@@ -150,14 +149,10 @@ let move_to_id_anc = (z: t, (id, shard, child_idx)): option(t) => {
     let match_opt =
       List.find(
         ~f=
-          (a: Ancestors.generation) =>
-            Id.equal(fst(a).id, id)
-            && Option.equal(
-                 Int.equal,
-                 fst(a).shards |> fst |> List.hd,
-                 shard,
-               ),
-        z.relatives.ancestors,
+          (a: Ancestor.tile_anc) =>
+            Id.equal(a.id, id)
+            && Option.equal(Int.equal, a.shards |> fst |> List.hd, shard),
+        tile_ancs(z.relatives.ancestors),
       );
     let (best, found_exact) =
       switch (match_opt) {
@@ -172,8 +167,8 @@ let move_to_id_anc = (z: t, (id, shard, child_idx)): option(t) => {
             | Some(best_z) =>
               switch (
                 List.find(
-                  ~f=(a: Ancestors.generation) => Id.equal(fst(a).id, id),
-                  best_z.relatives.ancestors,
+                  ~f=(a: Ancestor.tile_anc) => Id.equal(a.id, id),
+                  tile_ancs(best_z.relatives.ancestors),
                 )
               ) {
               | Some(best_anc) =>
@@ -290,8 +285,8 @@ let transform = (z: Zipper.t, f: Segment.t => Segment.t): Zipper.t => {
   let refractors = z.refractors;
   let predecessor_ids = collect_predecessor_ids(z);
   let ancestor_ids =
-    z.relatives.ancestors
-    |> List.map(~f=((anc: Ancestor.t, _sibs)) =>
+    tile_ancs(z.relatives.ancestors)
+    |> List.map(~f=(anc: Ancestor.tile_anc) =>
          (
            anc.id,
            anc.shards |> fst |> List.hd,

@@ -59,41 +59,129 @@ let request =
     plan;
   };
   let show_plan = plan =>
-    List.iter(
-      ((key, stream)) =>
-        dispatch(
-          pos_of_key(key),
-          EvalResult.Update.UpdateStreamingEval(stream),
-        ),
-      plan,
+    List.iter(plan, ~f=((key, stream)) =>
+      dispatch(
+        pos_of_key(key),
+        EvalResult.Update.UpdateStreamingEval(stream),
+      )
     );
   WorkerClient.request(
     batch,
     ~on_result=
-      List.iter(~f=((key, result)) => {
-        let result: Language.ProgramResult.t(Language.ProgramResult.inner) =
-          switch (result) {
-          | Ok((r, s)) =>
-            ResultOk({
-              result: r,
-              state: s,
-            })
-          | Error(e) => ResultFail(e)
-          };
-        dispatch(pos_of_key(key), EvalResult.Update.UpdateResult(result));
-      }),
-    ~on_timeout,
+      (~final_streams, results) => {
+        let apply = () => {
+          let plan = Option.value(take_plan(), ~default=[]);
+          List.iter(
+            results,
+            ~f=((key, result)) => {
+              let result:
+                Language.ProgramResult.t(Language.ProgramResult.inner) =
+                switch (result) {
+                | Ok((r, s)) =>
+                  ResultOk({
+                    result: r,
+                    state: s,
+                  })
+                | Error(e) => ResultFail(e)
+                };
+              /* with this item's held plan and final streams, as one
+                 action: one redraw */
+              let of_key = l =>
+                List.filter_map(l, ~f=((k, x)) =>
+                  String.equal(k, key) ? Some(x) : None
+                );
+              switch (of_key(plan), of_key(final_streams)) {
+              | ([], []) =>
+                dispatch(
+                  pos_of_key(key),
+                  EvalResult.Update.UpdateResult(result),
+                )
+              | (plan, streams) =>
+                dispatch(
+                  pos_of_key(key),
+                  EvalResult.Update.ApplyWorkerMessages(
+                    List.hd(plan),
+                    streams,
+                    Some(result),
+                  ),
+                )
+              };
+            },
+          );
+        };
+        if (stream_unpainted^) {
+          /* only if no newer request has been posted since: its own
+             results replace this one's */
+          after_paint(() =>
+            if (Option.is_none(WorkerClient.latest_request_id())) {
+              apply();
+            }
+          );
+        } else {
+          apply();
+        };
+      },
+    ~on_timeout=
+      batch => {
+        ignore(take_plan());
+        on_timeout(batch);
+      },
     ~on_ack=
-      List.iter(~f=((key, stream)) =>
-        dispatch(
-          pos_of_key(key),
-          EvalResult.Update.UpdateStreamingEval(
-            Language.IncrEval.outbox_of_completed(stream),
-          ),
-        )
-      ),
-    ~on_stream=(key, stream) =>
-    dispatch(pos_of_key(key), EvalResult.Update.MergeStreamingEval(stream))
+      initial => {
+        ignore(take_plan());
+        held_plan :=
+          Some(
+            List.map(initial, ~f=((key, stream)) =>
+              (key, Language.IncrEval.outbox_of_completed(stream))
+            ),
+          );
+        held_plan_timer :=
+          Some(
+            Js_of_ocaml.Dom_html.setTimeout(
+              () =>
+                switch (take_plan()) {
+                | Some(plan)
+                    when
+                      Option.is_some(mine^)
+                      && Option.equal(
+                           Int.equal,
+                           WorkerClient.latest_request_id(),
+                           mine^,
+                         ) =>
+                  show_plan(plan)
+                | _ => ()
+                },
+              plan_hold_ms,
+            ),
+          );
+      },
+    ~on_stream=
+      (key, stream) => {
+        if (! stream_unpainted^) {
+          stream_unpainted := true;
+          after_paint(() => stream_unpainted := false);
+        };
+        /* with this key's held plan, as one action: one redraw */
+        switch (take_plan()) {
+        | None =>
+          dispatch(
+            pos_of_key(key),
+            EvalResult.Update.MergeStreamingEval(stream),
+          )
+        | Some(plan) =>
+          show_plan(
+            List.filter(plan, ~f=((k, _)) => !String.equal(k, key)),
+          );
+          dispatch(
+            pos_of_key(key),
+            EvalResult.Update.ApplyWorkerMessages(
+              List.Assoc.find(plan, key, ~equal=String.equal),
+              [stream],
+              None,
+            ),
+          );
+        };
+      },
   );
   mine := WorkerClient.latest_request_id();
 };

@@ -73,11 +73,11 @@ let mk_splice_map =
     (segment: Segment.t, shape_map: ProjectorCore.Shape.Map.t)
     : Id.Map.t(splice) =>
   Segment.splices(segment)
-  |> List.fold_left(
-       (acc, s: Base.splice) =>
-         Id.Map.add(
-           s.id,
-           {
+  |> List.fold(~init=Id.Map.empty, ~f=(acc, s: Base.splice) =>
+         Id.Map.set(
+           acc,
+           ~key=s.id,
+           ~data={
              segment: s.content,
              measured:
                Measured.of_segment(
@@ -88,10 +88,8 @@ let mk_splice_map =
                ),
              projector_list: splice_projector_list(s.content),
            },
-           acc,
-         ),
-       Id.Map.empty,
-     );
+         )
+       );
 
 /* fallback Secondary covers ids with no resolvable segment yet
  * (early frames before MakeTerm has populated term_data). */
@@ -300,7 +298,7 @@ let calculate = (z: Zipper.t, info_map, dyn_map, ~elaborated=None, old: t) => {
 let measured = (syntax: t) => syntax.main_splice.measured;
 let segment = (syntax: t) => syntax.main_splice.segment;
 let splice_opt = (id: Id.t, syntax: t): option(splice) =>
-  Id.Map.find_opt(id, syntax.splices);
+  Id.Map.find(syntax.splices, id);
 
 /* The splice whose content contains the piece/term [id], if any.
  * Splice interiors are merged into the main measured map in their own
@@ -309,21 +307,18 @@ let splice_opt = (id: Id.t, syntax: t): option(splice) =>
  * for the vertical remap. */
 let splice_containing_id = (id: Id.t, syntax: t): option((Id.t, splice)) => {
   let candidates =
-    Id.Map.bindings(syntax.splices)
-    |> List.filter(((_, s: splice)) =>
-         Measured.find_by_id_quiet(id, s.measured) != None
+    Id.Map.to_alist(syntax.splices)
+    |> List.filter(~f=((_, s: splice)) =>
+         Option.is_some(Measured.find_by_id_quiet(id, s.measured))
        );
   /* Splice contents are measured recursively, so an id inside a nested
    * splice is found in every enclosing splice's map too; the id's own
    * frame is the innermost candidate — the one containing no other. */
-  List.find_opt(
-    ((_, s: splice)) =>
-      !
-        List.exists(
-          ((sid, _)) => Measured.has_splice_info(sid, s.measured),
-          candidates,
-        ),
-    candidates,
+  List.find(candidates, ~f=((_, s: splice)) =>
+    !
+      List.exists(candidates, ~f=((sid, _)) =>
+        Measured.has_splice_info(sid, s.measured)
+      )
   );
 };
 
@@ -347,7 +342,7 @@ let frame_owns_id = (frame: option(Id.t), id: Id.t, syntax: t): bool =>
  * projector remain unknowable at this level. */
 let rec doc_row_of_splice = (sid: Id.t, syntax: t): option(int) => {
   open Util.OptUtil.Syntax;
-  let* (host, offset) = Id.Map.find_opt(sid, syntax.splice_layout);
+  let* (host, offset) = Id.Map.find(syntax.splice_layout, sid);
   let+ host_row =
     switch (splice_containing_id(host, syntax)) {
     | Some((outer_sid, outer)) =>
@@ -356,8 +351,9 @@ let rec doc_row_of_splice = (sid: Id.t, syntax: t): option(int) => {
       outer_row + m.origin.row;
     | None =>
       Option.map(
-        (m: Measured.measurement) => m.origin.row,
         Measured.find_by_id_quiet(host, syntax.main_splice.measured),
+        ~f=(m: Measured.measurement) =>
+        m.origin.row
       )
     };
   host_row + offset;

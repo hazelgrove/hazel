@@ -148,6 +148,7 @@ and exp =
   | BinExp(exp, bin_op, exp)
   | UnOp(op_un, exp)
   | Let(pat, exp, exp)
+  | Bind(pat, exp, exp)
   | Theorem(pat, exp, exp)
   | ProofObject(exp)
   | Fun(pat, exp, option(string))
@@ -168,6 +169,8 @@ and exp =
   | Undefined
   | Seq(exp, exp)
   | Test(exp)
+  | Quote(exp)
+  | Unquote(exp)
   | HintedTest(exp, exp)
   | Deferral
   | TypFun(tpat, exp)
@@ -191,7 +194,9 @@ and mod_item =
 [@deriving (show({with_path: false}), sexp, eq)]
 and sig_item =
   | SigItemLet(pat)
-  | SigItemType(tpat, typ);
+  | SigItemType(tpat, typ)
+  | SigItemTypeAbstract(tpat)
+  | SigItemModule(pat);
 let nonascii_name_chars: list(string);
 let nonascii_name_suffix: QCheck.Gen.t(string);
 let gen_constructor_ident: (~minimal_idents: bool) => QCheck.Gen.t(string);

@@ -21,6 +21,7 @@ type move =
   | Local(Util.Direction.t, chunkiness)
   | Vertical(vertical, chunkiness)
   | Point(Util.Point.t, option(chunkiness))
+  | SplicePoint(Util.Id.t, Util.Point.t)
   | Goal(goal);
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type rel =
@@ -54,7 +55,12 @@ type project =
   | NewlineInString /* Convert a string to an editable text projector */
   | JoinTextLines(int, int, int, Util.Direction.t) /* Projector index, UTF-16 selection, deletion direction */
   | SetSyntax(int, ProjectorCore.Kind.t, Base.segment) /* Set underlying syntax */
+  | SetTerm(int, Language.Any.t, bool) /* Set underlying term, optionally preserving original splices */
+  | Unproject(int, Base.segment) /* Replace a projector with this segment, by index */
   | SetModel(int, ProjectorCore.Kind.t, string) /* Set serialized model (projector or refractor) */
+  | SetModelQuiet(int, ProjectorCore.Kind.t, string) /* SetModel minus undo entry */
+  | TogglePlacement /* Dock/undock the indicated projector to/from the sidebar */
+  | ToggleSyntax(int) /* Show/hide a projector's own syntax below its UI */
   | Focus(int, ProjectorCore.Kind.t, option(Util.Direction.t)) /* Pass control to projector */
   | Escape(int, Util.Direction.t) /* Pass control to parent editor */
   | EscapeToLineEnd(int, ProjectorCore.Kind.t); /* Pass control to parent editor, move to end of line */
@@ -162,5 +168,10 @@ module Result: {
   type t('success) = Util.Result.t('success, Failure.t);
 };
 let is_edit: t => bool;
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
+type recompute_level =
+  | Full
+  | Layout;
+let recompute_level: t => recompute_level;
 let is_historic: t => bool;
 let should_animate: t => bool;

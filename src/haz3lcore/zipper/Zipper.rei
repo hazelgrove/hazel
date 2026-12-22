@@ -2,6 +2,8 @@ include (module type of {
   include ZipperBase;
 });
 let init: unit => t;
+let splice_context: t => option(Util.Id.t);
+let delete_parent: t => t;
 let zip: t => Segment.t;
 let unzip: (~direction: Util.Direction.t=?, Segment.t) => t;
 let caret_to_start: t => t;
@@ -46,7 +48,8 @@ let adj_pos: (Util.Direction.t, t) => t;
 let put_down_no_reassemble: (Segment.t, t) => t;
 let put_down_seg: (Util.Direction.t, Segment.t, t) => t;
 let can_put_down: t => bool;
-let put_down_target: (Util.Direction.t, Tile.t, t, ~root: Sort.t) => t;
+let put_down_target:
+  (~regrout: bool=?, Util.Direction.t, Tile.t, t, ~root: Sort.t) => t;
 let put_down: (t, ~root: Sort.t) => option(t);
 let delete: (Util.Direction.t, t) => option(t);
 let adjacent_monotile_id: (Util.Direction.t, t) => option(Util.Id.t);

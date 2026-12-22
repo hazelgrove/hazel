@@ -93,7 +93,7 @@ let impl: Lazy.t(Js.Unsafe.any) =
 /* Whether two values are built the same way, by their hashes. False when
    either has no hash: the caller then compares them itself. */
 let same = (a: 'a, b: 'a): bool =>
-  a === b
+  phys_equal(a, b)
   || Js.to_bool(
        Js.Unsafe.fun_call(
          Js.Unsafe.get(Lazy.force(impl), "same"),

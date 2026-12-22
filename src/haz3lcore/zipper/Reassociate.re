@@ -715,7 +715,7 @@ let split_at_boundary = (ancs: Ancestors.t): (Ancestors.t, Ancestors.t) => {
 
 let within_boundary = (f: t => t, z: t): t => {
   let (inner_ancs, boundary_ancs) = split_at_boundary(z.relatives.ancestors);
-  if (boundary_ancs == []) {
+  if (List.is_empty(boundary_ancs)) {
     f(z);
   } else {
     let z_inner = {

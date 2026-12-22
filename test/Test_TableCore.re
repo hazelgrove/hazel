@@ -101,15 +101,14 @@ let seg_text = (seg: Segment.t): string =>
 
 let splice_texts = (seg: Segment.t): list(string) =>
   Segment.direct_splices(seg)
-  |> List.map((s: Haz3lcore.Base.splice) => seg_text(s.content));
+  |> List.map(~f=(s: Haz3lcore.Base.splice) => seg_text(s.content));
 
 /* Wrap the cells of the first list literal nested anywhere in the
  * segment (test surrogate for projecting a table inside a program). */
 let rec splice_first_list = (seg: Segment.t): Segment.t =>
-  List.map(
-    (p: Haz3lcore.Base.piece) =>
+  List.map(seg, ~f=(p: Haz3lcore.Base.piece) =>
       switch (p) {
-      | Tile(t) when Haz3lcore.Tile.label(t) == ["[", "]"] => (
+      | Tile(t) when List.equal(String.equal, Haz3lcore.Tile.label(t), ["[", "]"]) => (
           switch (TableCore.splice_table_cells([p])) {
           | Some([spliced]) => spliced
           | _ => p
@@ -118,12 +117,10 @@ let rec splice_first_list = (seg: Segment.t): Segment.t =>
       | Tile(t) =>
         Tile({
           ...t,
-          children: List.map(splice_first_list, t.children),
+          children: List.map(t.children, ~f=splice_first_list),
         })
       | p => p
-      },
-    seg,
-  );
+      });
 
 let splice_tests = [
   test_case(
@@ -183,7 +180,7 @@ let splice_tests = [
               int,
               "each cell carries a splice",
               2,
-              row |> List.filter_map(TableCore.first_splice_id) |> List.length,
+              row |> List.filter_map(~f=TableCore.first_splice_id) |> List.length,
             )
           );
         | _ => Alcotest.fail("spliced syntax no longer parses as a table")
@@ -225,7 +222,7 @@ let splice_tests = [
           bool,
           "keyword rejected",
           true,
-          TableCore.rename_label(seg, ~from="age", ~to_="let") == None,
+          TableCore.rename_label(seg, ~from="age", ~to_="let") |> Option.is_none,
         )
       );
       Alcotest.(
@@ -233,7 +230,7 @@ let splice_tests = [
           bool,
           "invalid token rejected",
           true,
-          TableCore.rename_label(seg, ~from="age", ~to_="not a name") == None,
+          TableCore.rename_label(seg, ~from="age", ~to_="not a name") |> Option.is_none,
         )
       );
       /* Auto-labeled tables (no syntactic labels) have no renameable
@@ -260,13 +257,13 @@ let splice_tests = [
       let respliced = splice_of_segment_exn(spliced);
       let ids = (seg: Segment.t) =>
         Segment.direct_splices(seg)
-        |> List.map((s: Haz3lcore.Base.splice) => s.id);
+        |> List.map(~f=(s: Haz3lcore.Base.splice) => s.id);
       Alcotest.(
         check(
           bool,
           "re-running adds no splices and keeps ids",
           true,
-          ids(spliced) == ids(respliced),
+          List.equal(Id.equal, ids(spliced), ids(respliced)),
         )
       );
     },
@@ -307,7 +304,7 @@ let splice_tests = [
             4,
             rows
             |> List.concat
-            |> List.filter_map(TableCore.first_splice_id)
+            |> List.filter_map(~f=TableCore.first_splice_id)
             |> List.length,
           )
         )
@@ -328,9 +325,8 @@ let splice_tests = [
       /* Splices in source order: 100 first, then "Alice". */
       let by_content =
         Segment.direct_splices(seg)
-        |> List.map((s: Haz3lcore.Base.splice) =>
-             (seg_text(s.content), s.id)
-           );
+        |> List.map(~f=(s: Haz3lcore.Base.splice) =>
+             (seg_text(s.content), s.id));
       let exp =
         switch (MakeTerm.for_projection(seg)) {
         | Some(Exp(exp)) => exp
@@ -344,7 +340,7 @@ let splice_tests = [
         };
       switch (TableCore.parse_table(list_exp)) {
       | Some((headers, [row])) =>
-        let header_strs = List.filter_map(Fun.id, headers);
+        let header_strs = List.filter_map(headers, ~f=Fn.id);
         Alcotest.(
           check(
             list(string),
@@ -353,21 +349,17 @@ let splice_tests = [
             header_strs,
           )
         );
-        let cell_ids = List.map(TableCore.first_splice_id, row);
+        let cell_ids = List.map(row, ~f=TableCore.first_splice_id);
         Alcotest.(
           check(
             list(option(string)),
             "cells map to the splices of their (reordered) values",
             [Some({|"Alice"|}), Some("100")],
-            List.map(
-              id =>
-                Option.bind(id, id =>
+            List.map(cell_ids, ~f=id =>
+                Option.bind(id, ~f=id =>
                   by_content
-                  |> List.find_opt(((_, sid)) => sid == id)
-                  |> Option.map(fst)
-                ),
-              cell_ids,
-            ),
+                  |> List.find(~f=((_, sid)) => Id.equal(sid, id))
+                  |> Option.map(~f=fst))),
           )
         );
       | _ => Alcotest.fail("parse_table failed on spliced elaboration")

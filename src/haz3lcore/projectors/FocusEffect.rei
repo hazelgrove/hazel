@@ -24,6 +24,7 @@ let install_press_tracking: unit => unit;
 let focus_no_scroll: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) => unit;
 let remember_textarea: Uuidm.t => unit;
 let keep_focus: unit => unit;
+let keep_splice_focus: unit => unit;
 
 let before_textarea_input: Uuidm.t => unit;
 let after_textarea_input: unit => unit;

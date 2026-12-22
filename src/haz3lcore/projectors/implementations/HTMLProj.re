@@ -135,7 +135,7 @@ let schedule_checkpoint =
       Js_of_ocaml.Js.wrap_callback(() => {
         Stdlib.Hashtbl.remove(checkpoint_timers, id);
         let checkpoint = AppBridge.checkpoint^(id);
-        if (checkpoint != current) {
+        if (!Option.equal(String.equal, checkpoint, current)) {
           Bonsai.Effect.Expert.handle(save(checkpoint));
         };
       }),
@@ -488,7 +488,8 @@ module M: Projector = {
     /* Inline, the projector owns both dimensions: right edge, bottom edge,
        and corner. Docked, the panel owns the width, so only the bottom
        edge is grabbable. */
-    let inline_placement = status.placement == ProjectorCore.Placement.Inline;
+    let inline_placement =
+      ProjectorCore.Placement.equal(status.placement, Inline);
     let handles =
       (
         inline_placement

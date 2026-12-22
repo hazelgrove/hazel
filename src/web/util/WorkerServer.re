@@ -276,17 +276,17 @@ let evaluate_sync = (req_value: Request.value): Response.value => {
    keeps nothing, so its first run is a full one, which is correct. */
 module Held = {
   let max_keys = 32;
-  let table: Hashtbl.t(key, Language.EvaluatorState.incr_eval) =
-    Hashtbl.create(8);
+  let table: Stdlib.Hashtbl.t(key, Language.EvaluatorState.incr_eval) =
+    Stdlib.Hashtbl.create(8);
 
-  let clear = () => Hashtbl.reset(table);
+  let clear = () => Stdlib.Hashtbl.reset(table);
 
   let resolve = (key: key, v: Request.value): Request.value =>
     v.use_held_prev
       ? {
         ...v,
         prev:
-          Hashtbl.find_opt(table, key)
+          Stdlib.Hashtbl.find_opt(table, key)
           |> Option.value(~default=Language.IncrEval.empty),
         use_held_prev: false,
       }
@@ -297,10 +297,11 @@ module Held = {
   let keep = (key: key, response: Response.value): Response.value =>
     switch (response) {
     | Ok((result, state)) =>
-      if (Hashtbl.length(table) >= max_keys && !Hashtbl.mem(table, key)) {
-        Hashtbl.reset(table);
+      if (Stdlib.Hashtbl.length(table) >= max_keys
+          && !Stdlib.Hashtbl.mem(table, key)) {
+        Stdlib.Hashtbl.reset(table);
       };
-      Hashtbl.replace(table, key, state.incr_eval);
+      Stdlib.Hashtbl.replace(table, key, state.incr_eval);
       Ok((
         result,
         {
@@ -309,7 +310,7 @@ module Held = {
         },
       ));
     | Error(_) =>
-      Hashtbl.remove(table, key);
+      Stdlib.Hashtbl.remove(table, key);
       response;
     };
 };
@@ -499,8 +500,8 @@ let held_final_streams: ref(list(ServerMessage.stream)) = ref([]);
 let post_batch_result = (model, request_id, completed) => {
   let final_streams =
     List.filter(
-      (s: ServerMessage.stream) => s.request_id == request_id,
       List.rev(held_final_streams^),
+      ~f=(s: ServerMessage.stream) => s.request_id == request_id,
     );
   held_final_streams := [];
   if (is_latest(model, request_id)) {
@@ -548,7 +549,7 @@ let stream_min_interval_ms = 100.;
 
 let flush_stream_update = (~force=false, model, request_id, key, evaluation) => {
   let now: float = Js.Unsafe.global##.Date##now();
-  if (force || now -. last_stream_post^ >= stream_min_interval_ms) {
+  if (force || Float.(now -. last_stream_post^ >= stream_min_interval_ms)) {
     last_stream_post := now;
     let update = Language.Evaluator.drain_streaming_outbox(evaluation);
     post_stream_update(model, request_id, key, update);
@@ -606,11 +607,11 @@ let rec evaluate_next_batch_item = (model, request_id, completed, remaining) =>
     model;
   | [(key, req_value), ...remaining] =>
     List.iter(
-      (st: ServerMessage.stream) =>
-        if (is_latest(model, st.request_id)) {
-          post_message(ServerMessage.Stream(st));
-        },
       List.rev(held_final_streams^),
+      ~f=(st: ServerMessage.stream) =>
+      if (is_latest(model, st.request_id)) {
+        post_message(ServerMessage.Stream(st));
+      }
     );
     held_final_streams := [];
     switch (timed_eval(() => start_evaluation(req_value))) {
@@ -735,7 +736,7 @@ let run_slices_for_budget = model => {
     | Planning
     | Starting
     | Running(_) =>
-      Util.JsUtil.precise_timestamp() -. t0 < slice_time_budget_ms
+      Float.(Util.JsUtil.precise_timestamp() -. t0 < slice_time_budget_ms)
         ? go(next) : next
     };
   };
@@ -769,9 +770,8 @@ let install_message_handler = () => {
     let request = {
       ...request,
       batch:
-        List.map(
-          ((key, v)) => (key, Held.resolve(key, v)),
-          request.batch,
+        List.map(request.batch, ~f=((key, v)) =>
+          (key, Held.resolve(key, v))
         ),
     };
     post_ack(request);

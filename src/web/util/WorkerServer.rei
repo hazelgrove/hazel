@@ -7,6 +7,7 @@ module Request: {
     expr: Language.Exp.t,
     eval_info_map: Language.EvalInfo.t,
     prev: Language.EvaluatorState.incr_eval,
+    use_held_prev: bool,
   };
   [@deriving (show, sexp, yojson)]
   type batch = list((key, value));
@@ -29,7 +30,9 @@ module Response: {
 module ClientMessage: {
   [@deriving (show, sexp, yojson)]
   type t =
-    | Evaluate(Request.t);
+    | Evaluate(Request.t)
+    | EvaluateShared(bool, Request.t)
+    | ResetResponses;
 };
 module ServerMessage: {
   [@deriving (show, sexp, yojson)]
@@ -55,13 +58,16 @@ module ServerMessage: {
     request_id: int,
     response: Response.t,
     eval_time: Util.TimeUtil.span,
+    final_streams: list(stream),
   };
   [@deriving (show, sexp, yojson)]
   type t =
     | Ack(ack)
+    | Resend(ack)
     | ReusePlan(reuse_plan)
     | Stream(stream)
     | Result(result)
+    | Shared(bool, t)
     | Coverage(string);
 };
 [@deriving (show({with_path: false}), sexp, yojson, enumerate)]
@@ -85,6 +91,12 @@ module SexpEncoding: ENCODING;
 let module_of_encoding: encoding => (module ENCODING);
 module Active = MarshalEncoding;
 let evaluate_sync: Request.value => Response.value;
+module Held: {
+  let max_keys: int;
+  let clear: unit => unit;
+  let resolve: (key, Request.value) => Request.value;
+  let keep: (key, Response.value) => Response.value;
+};
 type evaluation_start =
   | Yielding(Language.Evaluator.yielding_evaluation)
   | CompletedImmediately(Response.value);
@@ -110,4 +122,6 @@ let incremental_min_prev_steps: int;
 let predict_reuse_for_request:
   ((key, Request.value)) =>
   (key, Language.IncrEval.t(Language.EvaluatorState.t));
+let response_reset: ref(bool);
+let share_response: ServerMessage.t => ServerMessage.t;
 let install_message_handler: unit => unit;

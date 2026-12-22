@@ -1,3 +1,4 @@
+open Poly;
 open Alcotest;
 open Haz3lcore;
 
@@ -35,7 +36,7 @@ let widest = seg =>
 
 let no_space = s =>
   String.concat(~sep="", String.split(s, ~on=' '))
-  |> String.split_on_char('\n')
+  |> String.split(~on='\n')
   |> String.concat(~sep="");
 
 /* The Kids' Choice face's model, as an older copy of the slide wrote it. */

@@ -31,7 +31,7 @@ let card =
         ~attrs=[
           clss(["projector-card-header"]),
           Attr.title("Jump to source"),
-          Attr.on_click(jump_to(~globals, p.id)),
+          Attr.on_click_js_of_ocaml(jump_to(~globals, p.id)),
         ],
         [
           div_c(
@@ -44,7 +44,7 @@ let card =
             ~attrs=[
               clss(["projector-card-undock"]),
               Attr.title("Move back inline"),
-              Attr.on_click(_ =>
+              Attr.on_click_js_of_ocaml(_ =>
                 Effect.Many([
                   jump_to(~globals, p.id, ()),
                   inject(Action.Project(TogglePlacement)),
@@ -77,6 +77,8 @@ let view = (~globals: Globals.t, ~editor: CodeWithStatics.Model.t): Node.t => {
       ~sample_focus=zipper.refractors.sample_focus,
       ~editor_active=true,
       ~elaborated=Some(editor.statics.elaborated),
+      ~error_ids=editor.statics.error_ids,
+      ~warning_ids=editor.statics.warning_ids,
     );
   let cards =
     ProjectorView.sidebar_views(
@@ -93,7 +95,7 @@ let view = (~globals: Globals.t, ~editor: CodeWithStatics.Model.t): Node.t => {
       div(~attrs=[clss(["header"])], [text("Projectors")]),
       div(
         ~attrs=[clss(["projector-panel-body"])],
-        cards == [] ? [empty_view()] : cards,
+        List.is_empty(cards) ? [empty_view()] : cards,
       ),
     ],
   );

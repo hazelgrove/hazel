@@ -47,8 +47,21 @@ let utility: ProjectorBase.utility = {
         Some(result);
       };
     };
-  };
+  let lift_term = (fn: Any.t => Any.t, seg: Base.segment): option(Any.t) =>
+    switch (seg |> seg_to_term) {
+    | None => None
+    | Some(s) => Some(s |> fn)
+    };
   let seg_to_string = Printer.of_segment(~holes="?");
+  let string_to_exp = (text: string): option(Exp.t) =>
+    switch (FastParse.of_text(~root=Exp, String.strip(text))) {
+    | None => None
+    | Some(seg) =>
+      switch (seg_to_term(seg)) {
+      | Some(Exp(e)) => Some(e)
+      | _ => None
+      }
+    };
   {
     term_to_seg: (~inline, any) => term_to_seg(inline, any),
     typ_to_seg_with_diff_ids: (~inline, ~ctx, ~against, typ) =>
@@ -143,16 +156,14 @@ module ShapeMapSemantics = {
   /* All projector ids occurring anywhere within a segment, including
    * inside tile children, splice contents, and nested projector syntax. */
   let rec projector_ids_in = (seg: Base.segment): list(Id.t) =>
-    List.concat_map(
-      (p: Base.piece) =>
-        switch (p) {
-        | Projector(pr) => [pr.id, ...projector_ids_in(pr.syntax)]
-        | Splice(s) => projector_ids_in(s.content)
-        | Tile(t) => List.concat_map(projector_ids_in, t.children)
-        | Grout(_)
-        | Secondary(_) => []
-        },
-      seg,
+    List.concat_map(seg, ~f=(p: Base.piece) =>
+      switch (p) {
+      | Projector(pr) => [pr.id, ...projector_ids_in(pr.syntax)]
+      | Splice(s) => projector_ids_in(s.content)
+      | Tile(t) => List.concat_map(t.children, ~f=projector_ids_in)
+      | Grout(_)
+      | Secondary(_) => []
+      }
     );
 
   /* A projector's placeholder shape depends on its splices' sizes,
@@ -175,14 +186,15 @@ module ShapeMapSemantics = {
           Id.Map.t(ProjectorBase.error),
         ) => {
     let contained =
-      Id.Map.map(
-        (p: Base.projector) => projector_ids_in(p.syntax),
-        proj_map,
+      Id.Map.map(proj_map, ~f=(p: Base.projector) =>
+        projector_ids_in(p.syntax)
       );
     let process_one = (id, p: Base.projector, (shapes, layouts, errors)) => {
       let splice_size = (sid: Id.t): Util.Point.t =>
         switch (
-          List.find(Segment.direct_splices(p.syntax), ~f=(s: Base.splice) => Id.equal(s.id, sid))
+          List.find(Segment.direct_splices(p.syntax), ~f=(s: Base.splice) =>
+            Id.equal(s.id, sid)
+          )
         ) {
         | Some(s) => Measured.segment_bbox(~shape_map=shapes, s.content)
         | None => Util.Point.zero
@@ -197,27 +209,52 @@ module ShapeMapSemantics = {
           p,
         );
       (
-        Id.Map.add(id, shape, shapes),
+        Id.Map.set(shapes, ~key=id, ~data=shape),
         {
           /* Every direct splice gets a layout entry (defaulting to the
            * top of the block) so the host is always discoverable, with
            * the projector's own splice_rows offsets layered on top. */
 
           let layouts =
-            List.fold_left(Segment.direct_splices(p.syntax), ~init=layouts, ~f=(acc, s: Base.splice) => Id.Map.add(s.id, (id, 0), acc));
+            List.fold(
+              Segment.direct_splices(p.syntax),
+              ~init=layouts,
+              ~f=(acc, s: Base.splice) =>
+              Id.Map.set(acc, ~key=s.id, ~data=(id, 0))
+            );
           Id.Map.fold(
-            (sid, row, acc) => Id.Map.add(sid, (id, row), acc),
-            splice_rows,
-            layouts,
+            splice_rows, ~init=layouts, ~f=(~key as sid, ~data as row, acc) =>
+            Id.Map.set(acc, ~key=sid, ~data=(id, row))
           );
         },
         switch (err) {
-        | Some(err) => Id.Map.add(id, err, errors)
+        | Some(err) => Id.Map.set(errors, ~key=id, ~data=err)
         | None => errors
         },
       );
-    let shapes = Id.Map.map(both, ~f=((shape, _)) => shape);
-    let errors = Id.Map.filter_map(both, ~f=((_, err)) => err);
-    (shapes, errors);
+    };
+    let rec process = (remaining, acc) =>
+      if (Id.Map.is_empty(remaining)) {
+        acc;
+      } else {
+        let (ready, blocked) =
+          Id.Map.partitioni_tf(remaining, ~f=(~key as id, ~data as _) =>
+            List.for_all(Id.Map.find_exn(contained, id), ~f=cid =>
+              !Id.Map.mem(remaining, cid) || Id.equal(cid, id)
+            )
+          );
+        /* Containment is acyclic, so someone is always ready; the
+         * fallback just guarantees termination regardless. */
+        let (ready, blocked) =
+          Id.Map.is_empty(ready)
+            ? (blocked, Id.Map.empty) : (ready, blocked);
+        process(
+          blocked,
+          Id.Map.fold(ready, ~init=acc, ~f=(~key, ~data, acc) =>
+            process_one(key, data, acc)
+          ),
+        );
+      };
+    process(proj_map, (Id.Map.empty, Id.Map.empty, Id.Map.empty));
   };
 };

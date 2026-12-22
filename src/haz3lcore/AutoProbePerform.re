@@ -162,7 +162,8 @@ let current_toplevel_def =
 };
 
 /* Program root id: the single `All`-mode anchor (expands to one probe per row).
- * Memoized on physical identity of `CachedSyntax.segment(syntax)`, since Segment.skel parses
+ * Memoized on physical identity of `CachedSyntax.segment(syntax)`, since
+ * Segment.skel parses
  * the whole program and update_autoprobe calls this every All-mode frame. */
 let root_id_segment: ref(option(Segment.t)) = ref(None);
 let root_id_result: ref(option(Id.t)) = ref(None);
@@ -170,7 +171,7 @@ let root_id_result: ref(option(Id.t)) = ref(None);
 let program_root_id = (syntax: CachedSyntax.t): option(Id.t) => {
   let stable =
     Option.exists(root_id_segment^, ~f=seg =>
-      phys_equal(seg, syntax.segment)
+      phys_equal(seg, CachedSyntax.segment(syntax))
     );
   if (stable) {
     root_id_result^;

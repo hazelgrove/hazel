@@ -1,3 +1,4 @@
+open Poly;
 /**
  * Tests for SubEditor.Target resolution, separator trimming, and
  * update-time confinement. Locators are structural (host tile id +

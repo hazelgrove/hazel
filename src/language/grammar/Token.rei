@@ -108,6 +108,17 @@ let of_projector_invoke: t => option(t);
 let split_invoke_opt: t => (t, option(t));
 let of_projector_invoke_base: t => option(t);
 let is_projector_invoke: t => bool;
-let mk_projector_invoke: ProjectorKind.t => string;
+let projector_invoke_sidebar: string;
+let projector_invoke_syntax: string;
+let of_projector_invoke_parts: t => option((t, ProjectorPlacement.t));
+let of_projector_invoke_show_syntax: t => bool;
+let mk_projector_invoke:
+  (
+    ~opt: t=?,
+    ~placement: ProjectorPlacement.t=?,
+    ~show_syntax: bool=?,
+    ProjectorKind.t
+  ) =>
+  string;
 let probe_start: string;
 let probe_end: string;

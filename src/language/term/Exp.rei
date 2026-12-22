@@ -20,6 +20,7 @@ type cls =
   | Dot
   | Var
   | Let
+  | Bind
   | Theorem
   | ProofObject
   | Forall
@@ -32,6 +33,8 @@ type cls =
   | If
   | Seq
   | Test
+  | Quote
+  | Unquote
   | HintedTest
   | Filter
   | Closure
@@ -50,6 +53,7 @@ type cls =
   | ModuleExp;
 include (module type of TermBase.Exp);
 let fast_equal: (Equality.Exp.t, Equality.Exp.t) => bool;
+let fast_equal_hashed: (Equality.Exp.t, Equality.Exp.t) => bool;
 let equal: (Equality.Exp.t, Equality.Exp.t) => bool;
 type annotation_entry = IdTagged.annotation_entry;
 let annotation_trace: t => list(annotation_entry);

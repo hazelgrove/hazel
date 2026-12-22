@@ -248,7 +248,7 @@ let mk_grout = (~id=Id.mk(), shape: Grout.shape): t =>
   });
 
 let mk_splice = (~id=Id.mk(), content: segment): t => {
-  let content = content == [] ? [mk_grout(Convex)] : content;
+  let content = List.is_empty(content) ? [mk_grout(Convex)] : content;
   splice({
     id,
     content,

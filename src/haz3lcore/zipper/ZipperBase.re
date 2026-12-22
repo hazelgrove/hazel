@@ -130,13 +130,13 @@ module MapPiece = {
     switch (piece) {
     | Tile(t) =>
       let t' = of_tile(f, t);
-      t' === t ? piece : Tile(t');
+      phys_equal(t', t) ? piece : Tile(t');
     | Projector(pr) =>
       /* Projector syntax and splice contents are ordinary zipped
        * pieces: recurse so updates reach projectors/pieces nested
        * inside other projectors' splices. */
       let syntax = of_segment(f, pr.syntax);
-      syntax === pr.syntax
+      phys_equal(syntax, pr.syntax)
         ? piece
         : Projector({
             ...pr,
@@ -144,7 +144,7 @@ module MapPiece = {
           });
     | Splice(s) =>
       let content = of_segment(f, s.content);
-      content === s.content
+      phys_equal(content, s.content)
         ? piece
         : Splice({
             ...s,

@@ -1410,7 +1410,7 @@ module Transition = (EV: EV_MODE) => {
             kind: ModuleDiscardType,
             /* Evaluated bindings are never re-traversed: once nothing is
                pending, the module is a value. */
-            is_value: suffix == [],
+            is_value: List.is_empty(suffix),
           });
         | ModExp(d1) =>
           let. _ = otherwise(env, d1 => rebuild(Mod.with_def(item, d1)))
@@ -1424,7 +1424,7 @@ module Transition = (EV: EV_MODE) => {
             expr: Module(prefix @ suffix) |> rewrap,
             side_effects: [],
             kind: ModuleDiscardExp,
-            is_value: suffix == [],
+            is_value: List.is_empty(suffix),
           });
         | ModLet(_, _)
         | ModuleMod(_, _) =>
@@ -1450,17 +1450,15 @@ module Transition = (EV: EV_MODE) => {
             /* Export the bindings in pattern order. */
             let order = Pat.bound_vars(dp);
             let index = x =>
-              List.find_index((==)(x), order) |> Option.value(~default=0);
+              List.findi(order, ~f=(_, y) => String.equal(x, y))
+              |> Option.value_map(~f=fst, ~default=0);
             let bound =
-              List.stable_sort(
-                ((x, _), (y, _)) => compare(index(x), index(y)),
-                env',
+              List.stable_sort(env', ~compare=((x, _), (y, _)) =>
+                Int.compare(index(x), index(y))
               );
             let prefix' =
-              List.fold_left(
-                (prefix, (x, v)) => Mod.add_modval(prefix, x, v),
-                prefix,
-                bound,
+              List.fold_left(bound, ~init=prefix, ~f=(prefix, (x, v)) =>
+                Mod.add_modval(prefix, x, v)
               );
             let env'' = Environment.add_bindings(env, env');
             let side_effects: list(EvaluatorState.effect) = [
@@ -1471,7 +1469,9 @@ module Transition = (EV: EV_MODE) => {
               }),
             ];
             let kind =
-              ModuleBind(bound |> List.map(fst) |> String.concat(", "));
+              ModuleBind(
+                bound |> List.map(~f=fst) |> String.concat(~sep=", "),
+              );
             switch (suffix) {
             | [] =>
               /* Nothing pending: the module is a value. Its bindings were
@@ -1600,7 +1600,7 @@ let stepper_justification: step_kind => string =
   | RemoveTypeAlias => "define type"
   | RemoveUse => "set use type"
   | RemoveParens => "remove parentheses"
-  | ModuleBind(s) => String.cat("module binding for ", s)
+  | ModuleBind(s) => "module binding for " ++ s
   | ModuleDiscardExp => "discard module expression"
   | ModuleDiscardType => "define module type"
   | Dot => "member access"

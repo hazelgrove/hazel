@@ -13,6 +13,7 @@ let view:
   (
     ~measured: Haz3lcore.Measured.t,
     ~font_metrics: FontMetrics.t,
+    ~origin: Util.Point.t=?,
     Haz3lcore.Zipper.t
   ) =>
   Util.WebUtil.Node.t;
