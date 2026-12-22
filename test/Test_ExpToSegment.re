@@ -1194,6 +1194,33 @@ let roundtrip_defensive_paren_tests = (
        The type-level construct is `poly` (type poly tpat -> typ). */
     /* Nested rec/poly types */
     roundtrip_test({|Nested rec types|}, {|1 : rec t -> rec u -> (t, u)|}),
+    test_case(
+      "An invalid type face needs protection only outside an enclosure",
+      `Quick,
+      () => {
+        module Fresh = IdTagged.FreshGrammar;
+        let face = Fresh.Typ.unknown(Hole(Invalid("^w^")));
+        let check_type = (t, expected) => {
+          let e =
+            Fresh.Exp.ty_alias(Fresh.TPat.var("R"), t, Fresh.Exp.int(1));
+          let text = print_seg(exp_to_segment(e));
+          check(string, "alias", "type R = " ++ expected ++ " in 1", text);
+          let actual = Parser.to_term(text, ~root=Exp) |> Option.value_exn;
+          let eq =
+            Equality.(
+              equality({
+                ...syntactic_settings,
+                ignore_parens: true,
+              })
+            );
+          check(bool, "editor round trip", true, eq.exp(e, actual));
+        };
+        open Fresh.Typ;
+        check_type(arrow(face, int()), "(^w^) -> Int");
+        check_type(arrow(parens(face), int()), "(^w^) -> Int");
+        check_type(prod([face, int()]), "(^w^, Int)");
+      },
+    ),
     /* Menhir reads a labeled type only in parens, after a module binder as
        after a pattern. */
     test_case(
