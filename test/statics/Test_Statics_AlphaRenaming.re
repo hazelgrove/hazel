@@ -313,9 +313,12 @@ let unbound = (sort, scope): choice(names) =>
     });
   };
 
-let rec typ = (counter, scope, fuel, rs): typ => {
+/* With [closed], no unbound names, and no functions that name themselves:
+   whether a `let` is recursive depends on types, so equality, which reads
+   syntax, does not scope a function's name over its own definition. */
+let rec typ = (~closed, counter, scope, fuel, rs): typ => {
   let leaf = Gen.oneof_list([Int, Bool]);
-  let sub = (~scope=scope, rs) => typ(counter, scope, fuel / 2, rs);
+  let sub = (~scope=scope, rs) => typ(~closed, counter, scope, fuel / 2, rs);
   let var = rs =>
     Option.map(reference(Type, scope, rs), ~f=(a): typ => Var(a));
   let free = rs =>
@@ -338,7 +341,7 @@ let rec typ = (counter, scope, fuel, rs): typ => {
     let a = binder(counter, Type, rs);
     Some(Rec(a.names, sub(~scope=[a, ...scope], rs)));
   };
-  let leaves = [some(leaf), var, var, free];
+  let leaves = [some(leaf), var, var, ...closed ? [] : [free]];
   pick(
     rs,
     fuel <= 1
@@ -350,18 +353,18 @@ let rec typ = (counter, scope, fuel, rs): typ => {
 /* An expression in [scope]: a function only if [fn], a variable only if
    [var]. A binding's body continues it, so it is not shrunk as a part
    is: chains of bindings are where names are shadowed. */
-let rec exp = (counter, scope, fuel, ~fn=true, ~var=true, rs): exp => {
+let rec exp = (~closed, counter, scope, fuel, ~fn=true, ~var=true, rs): exp => {
   let leaf = Gen.oneof_list([One, True]);
   let sub = (~scope=scope, ~fn=true, ~var=true, rs) =>
-    exp(counter, scope, fuel / 2, ~fn, ~var, rs);
-  let typ = (~scope=scope, rs) => typ(counter, scope, fuel / 2, rs);
-  let body = (scope, rs) => exp(counter, scope, fuel - 1, rs);
+    exp(~closed, counter, scope, fuel / 2, ~fn, ~var, rs);
+  let typ = (~scope=scope, rs) => typ(~closed, counter, scope, fuel / 2, rs);
+  let body = (scope, rs) => exp(~closed, counter, scope, fuel - 1, rs);
   /* [scope] under [bs], newest first. */
   let under = (bs: list(bound)) => bs @ scope;
   let reference = rs =>
     Option.map(reference(Value, scope, rs), ~f=x => Var(x));
   let free = rs => Option.map(unbound(Value, scope, rs), ~f=x => Var(x));
-  let vars = var ? [reference, reference, free] : [];
+  let vars = var ? [reference, reference, ...closed ? [] : [free]] : [];
   let ascribe = some(rs => Asc(sub(~fn, rs), typ(rs)));
   let if_ = some(rs => If(sub(rs), sub(rs), sub(rs)));
   let ap = some(rs => Ap(sub(rs), sub(rs)));
@@ -411,14 +414,15 @@ let rec exp = (counter, scope, fuel, ~fn=true, ~var=true, rs): exp => {
     fuel <= 1
       ? [some(leaf), ...vars]
       : List.take(vars, 1)
-        @ [ascribe, if_, ap, ap, typ_ap, alias, alias, let_, let_, let_fun]
+        @ [ascribe, if_, ap, ap, typ_ap, alias, alias, let_, let_]
+        @ (closed ? [] : [let_fun])
         @ (fn ? [typfun, typfun, fun_] : []),
     ~leaf,
   );
 };
 
-let program: Gen.t(exp) = rs =>
-  exp(ref(0), [], 6 + Gen.int_bound(8, rs), rs);
+let program = (~closed): Gen.t(exp) =>
+  rs => exp(~closed, ref(0), [], 6 + Gen.int_bound(8, rs), rs);
 
 /* Each shrink replaces a part by a leaf, or a part by a part of it that is
    in the same scope, so references keep naming the same binders. A `let`'s
@@ -509,6 +513,14 @@ let errors = (e: Exp.t): list(string) =>
   )
   |> List.sort(~compare=String.compare);
 
+let arb_program = (~closed) =>
+  QCheck.make(program(~closed), ~shrink=Shrink.exp, ~print=e =>
+    "left:  "
+    ++ QCheck_Util.show_core_exp(term(Left, e))
+    ++ "\nright: "
+    ++ QCheck_Util.show_core_exp(term(Right, e))
+  );
+
 /* About 0.75ms a program, so 8000 take about 6s. It fails on every seed
    tried with either half of the #2478 fix undone: a shadowing type binder
    not renamed, or an unbound name left for a later binding to capture. */
@@ -516,12 +528,7 @@ let qcheck_renaming_keeps_errors =
   QCheck.Test.make(
     ~name="Renaming binders through their uses keeps static errors",
     ~count=8000,
-    QCheck.make(program, ~shrink=Shrink.exp, ~print=e =>
-      "left:  "
-      ++ QCheck_Util.show_core_exp(term(Left, e))
-      ++ "\nright: "
-      ++ QCheck_Util.show_core_exp(term(Right, e))
-    ),
+    arb_program(~closed=false),
     e =>
     List.equal(
       String.equal,
@@ -530,7 +537,27 @@ let qcheck_renaming_keeps_errors =
     )
   );
 
+/* The two sides of a closed program differ only in the names of its
+   binders, so they are one program up to renaming. */
+let qcheck_renaming_keeps_equality =
+  QCheck.Test.make(
+    ~name="Programs that differ in their binders' names are equal",
+    ~count=4000,
+    arb_program(~closed=true),
+    e => {
+      let (left, right) = (term(Left, e), term(Right, e));
+      Equality.semantic.exp(left, right)
+      && Equality.semantic.exp(right, left);
+    },
+  );
+
 let tests = (
   "Statics.AlphaRenaming",
-  [QCheck_alcotest.to_alcotest(qcheck_renaming_keeps_errors)],
+  [
+    QCheck_alcotest.to_alcotest(qcheck_renaming_keeps_errors),
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Quick,
+      qcheck_renaming_keeps_equality,
+    ),
+  ],
 );
