@@ -1139,6 +1139,22 @@ let (parse_cases, agreement_cases, read_back_cases) =
           "an ascribed expression as a module's member",
           "{ let y = 1; x : A }",
         ),
+        /* In a case rule the editor makes a hole of two pieces of the token and
+           its argument, though elsewhere it reads an application, as Menhir
+           does everywhere. #2888 settles these: with it the editor reads an
+           application here too, and they belong with the texts that agree. */
+        parsers_disagree_test(
+          "an invalid token applied to an argument in a case rule",
+          "case 1 | y => ^o^(1) end",
+        ),
+        parsers_disagree_test(
+          "an invalid token applied to `()` in a case rule",
+          "case 1 | y => ^o^() end",
+        ),
+        parsers_disagree_test(
+          "an invalid token applied after an operator in a case rule",
+          "case 1 | y => 2 + ^o^(1) end",
+        ),
         menhir_gives_up_test(
           "an argument after a fun parameter's bare ascription",
           "fun x : T(y) -> 1",
