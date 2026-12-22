@@ -405,8 +405,9 @@ let tests = (
         ),
       )
     }),
-    /* A hole stepped as a whole keeps its unknown operator. */
-    test_case("A step inside a hole keeps its operator", `Quick, () =>
+    /* A hole stepped as a whole keeps its unknown operator. Nothing inside
+       the hole steps, so each program needs a step whose result is the hole. */
+    test_case("A step to a hole keeps its operator", `Quick, () =>
       List.iter(
         ~f=
           src => {
@@ -420,13 +421,15 @@ let tests = (
               );
               switch (n < 9 ? Test_Evaluator_Prelude.single_step(e) : None) {
               | Some(e) => go(n + 1, e)
-              | None => ()
+              | None => n
               };
             };
-            go(0, Test_Evaluator_Prelude.(elaborate(parse_exp(src))));
+            let steps =
+              go(0, Test_Evaluator_Prelude.(elaborate(parse_exp(src))));
+            check(bool, src ++ ": takes a step", true, steps > 0);
           },
         [
-          "0 w (1 + 1)",
+          "(0 w (1 + 1))",
           "(0 w (1 >=. 2.))(3)",
           "((0 w (1 >=. 2.))(use 1 in 2))",
         ],
