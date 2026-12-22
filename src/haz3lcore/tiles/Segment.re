@@ -885,13 +885,11 @@ module Trim = {
     |> List.concat;
 };
 
-let rec regrout = ((l, r), seg) => {
-  let (trim, r, tl) = regrout_affix(Direction.Right, seg, r);
-  let trim = Trim.regrout((l, r), trim);
-  Trim.to_seg(trim) @ tl;
-}
-and regrout_affix =
-    (d: Direction.t, affix: t, r: Nib.Shape.t): (Trim.t, Nib.Shape.t, t) => {
+/* Regrouts the top level of an affix, and the children of its tiles with
+   ~child. */
+let regrout_affix_with =
+    (~child: t => t, d: Direction.t, affix: t, r: Nib.Shape.t)
+    : (Trim.t, Nib.Shape.t, t) => {
   let (trim, s, affix) =
     fold_right(
       (p: Piece.t, (trim, r, tl)) => {
@@ -906,7 +904,7 @@ and regrout_affix =
         | Tile(t) =>
           let children =
             List.fold_right(t.children, ~init=[], ~f=(hd, tl) =>
-              [regrout(Nib.Shape.(concave(), concave()), hd), ...tl]
+              [child(hd), ...tl]
             );
           let p =
             Piece.Tile({
@@ -924,6 +922,21 @@ and regrout_affix =
   d == Left ? (Trim.rev(trim), s, rev(affix)) : (trim, s, affix);
 };
 
+let regrout_with = (~child: t => t, (l, r): Nibs.shapes, seg: t): t => {
+  let (trim, r, tl) = regrout_affix_with(~child, Direction.Right, seg, r);
+  let trim = Trim.regrout((l, r), trim);
+  Trim.to_seg(trim) @ tl;
+};
+
+let rec regrout = (shapes: Nibs.shapes, seg: t): t =>
+  regrout_with(~child=regrout_child, shapes, seg)
+and regrout_child = (child: t): t =>
+  regrout(Nib.Shape.(concave(), concave()), child);
+
+let regrout_affix = regrout_affix_with(~child=regrout_child);
+
+let regrout_top = regrout_with(~child=Fn.id);
+
 let split_by_matching = (id: Id.t): (t => Aba.t(t, Tile.t)) =>
   Aba.split(
     fun
@@ -931,8 +944,7 @@ let split_by_matching = (id: Id.t): (t => Aba.t(t, Tile.t)) =>
     | p => Either.First(p),
   );
 
-let inner_regrout = (children: list(t)): list(t) =>
-  List.map(~f=regrout((Nib.Shape.concave(), Nib.Shape.concave())), children);
+let inner_regrout: list(t) => list(t) = List.map(~f=regrout_child);
 
 let rec reassemble = (seg: t): t =>
   switch (incomplete_tiles(seg)) {

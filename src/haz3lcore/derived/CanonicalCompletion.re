@@ -1877,7 +1877,9 @@ let verify_holes =
    weak ties innermost-first — then recurse on the result. The
    suggestion set is the trace, so joint application reproduces the
    computed result by construction. Each pass strictly reduces the
-   incomplete-tile count; recursion continues exactly while it does. */
+   incomplete-tile count; recursion continues exactly while it does.
+   Expects the children of seg's tiles as complete_segment_deep leaves
+   them, regrouted at every level. */
 let rec complete_segment =
         (
           ~use_indent_heuristic=true,
@@ -1886,7 +1888,6 @@ let rec complete_segment =
           seg: Segment.t,
         )
         : completion_result => {
-  let n_incomplete_in = List.length(Segment.incomplete_tiles_deep(seg));
   let partitioned = partition_segment(~use_indent_heuristic, seg);
   /* boundary sanitation only matters once a split actually happened */
   let partitioned =
@@ -1946,9 +1947,11 @@ let rec complete_segment =
     {
       /* No structural changes — but still regrout: edits can leave
          stray grout (glom ( onto an orphan )) and Segment.skel
-         silently drops pieces on shape-invalid segments */
+         silently drops pieces on shape-invalid segments. Only this
+         level: the children are regrouted already, and going through
+         them again at every level is quadratic in the nesting. */
       completed_seg:
-        Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave()), seg),
+        Segment.regrout_top((Nib.Shape.concave(), Nib.Shape.concave()), seg),
       shard_records: [],
       insertions: [],
     };
@@ -2201,6 +2204,7 @@ let rec complete_segment =
       verify_holes(~input=seg, ~completed=completed_seg, insertions);
     /* materialization can capture still-broken remnants into the new
        tile's children; recurse until nothing incomplete remains */
+    let n_incomplete_in = List.length(Segment.incomplete_tiles_deep(seg));
     let remaining = Segment.incomplete_tiles_deep(completed_seg);
     if (Option.is_none(only_tile)
         && !List.is_empty(remaining)
