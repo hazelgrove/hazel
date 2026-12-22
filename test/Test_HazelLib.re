@@ -285,6 +285,20 @@ let tests = (
           "1",
           json(call(half, [num(2.)])),
         );
+        let small = value("fun x : SInt -> x");
+        check(string, "an SInt", "-7", json(call(small, [num(-7.)])));
+        check(
+          string,
+          "a whole number too big for an SInt does not wrap round",
+          "string",
+          Js.to_string(
+            Js.typeof(
+              Js.Unsafe.coerce(
+                Js.Unsafe.get(call(small, [num(3e9)]), "hazel"),
+              ),
+            ),
+          ),
+        );
         let tree = "{\"tag\":\"Flip\",\"value\":[2,{\"tag\":\"Flip\",\"value\":[3,{\"tag\":\"Done\"}]}]}";
         let sum =
           value(

@@ -314,7 +314,10 @@ and of_js_at =
     Exp.fresh(
       Atom(Nat(Bigint.of_string(Printf.sprintf("%.0f", number())))),
     )
-  | Atom(SInt) when whole() =>
+  /* one that an SInt cannot hold is left to of_js: int_of_float would wrap
+     it round to another number */
+  | Atom(SInt)
+      when whole() && float_of_int(int_of_float(number())) == number() =>
     Exp.fresh(Atom(SInt(int_of_float(number()))))
   | List(t) when js_is_array(j) =>
     Exp.fresh(ListLit(List.map(x => at(t, x), js_elements(j))))
