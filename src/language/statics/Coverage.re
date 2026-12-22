@@ -177,6 +177,9 @@ module Ctr = {
     | Atom(Float)
     | Atom(Nat)
     | Atom(String)
+    /* It has one value, but no pattern for it: a label is no pattern of its
+       own, so only a wildcard or a variable covers it */
+    | Label(_)
     | DrvQuoteTy(_)
     | Arrow(_)
     | Poly(_)
@@ -185,7 +188,6 @@ module Ctr = {
     | Var(_) => Infinite
     | Parens(_)
     | Projector(_)
-    | Label(_)
     | Sig(_) =>
       failwith(
         "all_ctrs_of_type called with a non-normalized type: " ++ Typ.show(ty),
@@ -457,12 +459,12 @@ module UnseenPatternList: UnseenPatternList = {
     | Poly(_)
     | ProofOf(_)
     | DrvQuoteTy(_)
+    | Label(_)
     | Var(_) => unseen_pattern
     | Parens(_)
     | Projector(_)
     | ProdProjection(_)
     | ProdExtension(_)
-    | Label(_)
     | Sig(_) =>
       failwith(
         "prepend_ctr called with a non-normalized type: "
@@ -593,12 +595,12 @@ module UnseenPatternList: UnseenPatternList = {
     | Poly(_)
     | ProofOf(_)
     | DrvQuoteTy(_)
+    | Label(_)
     | Var(_) => cons_wild(unseen_pattern)
     | Parens(_)
     | Projector(_)
     | ProdProjection(_)
     | ProdExtension(_)
-    | Label(_)
     | Sig(_) =>
       failwith(
         "cons_from_type called with a non-normalized type: "
@@ -656,12 +658,12 @@ module UnseenPatternList: UnseenPatternList = {
     | Poly(_)
     | ProofOf(_)
     | DrvQuoteTy(_)
+    | Label(_)
     | Var(_) => cons_wild(unseen_pattern)
     | Parens(_)
     | Projector(_)
     | ProdProjection(_)
     | ProdExtension(_)
-    | Label(_)
     | Sig(_) =>
       failwith(
         "prepend_from_type called with a non-normalized type: "
