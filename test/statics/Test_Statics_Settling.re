@@ -519,7 +519,6 @@ let fixes = [
   "let p : (a=Int, b=Int) = fix (a=x, a=y) -> (a=1, b=2) in p",
   {|let p : (Int, Bool) = fix (a=x : String, y) -> ("s", true) in p|},
   "let p : (?, Int) = fix ((a=x, a=y), z) -> ((1, 2), 3) in p",
-  "let p : ((a=Int), Int) = fix (x : Bool, y) -> (true, 2) in p",
 ];
 
 let tests = (
@@ -1681,17 +1680,6 @@ let tests = (
         "Pat: Unexpected label c; expecting labels a, b",
         "Typ: Expecting type Int but got inconsistent type String",
       ],
-    ),
-    /* `x : Int` is lifted into (a=x : Int). */
-    marks_by_sort(
-      "A type on a fix binder's entry is kept where the entry is lifted into a label",
-      "let p : ((a=?), Int) = fix (x : Int, y) -> (true, 2) in p",
-      ["Exp: Expecting type Int but got inconsistent type Bool"],
-    ),
-    marks_by_sort(
-      "A type on a fix binder's entry is kept where the entry is lifted into nested labels",
-      "let p : ((a=(b=?)), Int) = fix ((x : Int), y) -> (true, 2) in p",
-      ["Exp: Expecting type Int but got inconsistent type Bool"],
     ),
     unmarked(
       "A fix binder's elements written with different types leave the body's open",

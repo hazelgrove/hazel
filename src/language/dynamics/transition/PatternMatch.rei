@@ -7,6 +7,4 @@ type matches_and_samples = {
   matches: match_result,
   samples: sample_closures,
 };
-/* `arm` says the pattern is a `case` rule's (see PatternMatch.re). */
-let matches:
-  (~arm: bool=?, Sample.targets, Pat.t, DHExp.t) => matches_and_samples;
+let matches: (Sample.targets, Pat.t, DHExp.t) => matches_and_samples;

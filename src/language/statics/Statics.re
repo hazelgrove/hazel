@@ -330,55 +330,53 @@ and uexp_to_info_map =
   };
   let go_pat =
     upat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, ~probe_ids);
-  /* Lifts a value into a one-field labeled tuple: `1` at `(a=Int)` is
-     `(a=1)`. The value is analyzed once, against the field's type, at its
-     own ids; its entry then records the tuple's type and elaboration, so
-     the inspector prints the type as "lifted to", while the marks and the
-     message stay the value's. The field and label nodes exist only in the
-     elaboration, with ids derived from the value's. */
+  /* Analyze an expression in label position. Adds info for the label
+     directly (like TupLabel does for its children) and returns
+     the label name if valid. Used by CustomStatics for builtin label args. */
+  // This lifts an expression into a singleton labeled tuple by rewriting the syntax in the Statics Map.
   let autolabel_singleton_tuple = (uexp: Exp.t, inner_ty, l, m) => {
-    let (value, value_elab, m) = go(~ana=inner_ty, uexp, m);
-    let labeled = singleton_labeled_typ(l);
-    let (_, rewrap) = Exp.unwrap(uexp);
-    /* A value lifted at each level of a nested one-field type (`5` at
-       `(a=(b=Int))`) is the same node at every level, so an outer level
-       derives its ids from the field the level below made: no two levels
-       share one. */
-    let source =
-      switch (value.label_inference, value_elab.term) {
-      | (Some(SingletonLabelInference(_)), Tuple([field])) =>
-        Exp.rep_id(field)
-      /* Only a lift made here records that inference, and it elaborates to
-         that tuple. So any other value, of any form, is not one, and its
-         own ids are not yet used. */
-      | _ => Exp.rep_id(uexp)
-      };
-    let elab_term =
+    let (term, rewrap) = Exp.unwrap(uexp);
+    let original_expression = Exp.fresh(term);
+    let (inner_info, _, m) =
+      uexp_to_info_map(
+        ~ctx,
+        ~ana=inner_ty,
+        ~is_in_filter,
+        ~ancestors=ancestors_inclusive,
+        original_expression,
+        m,
+      );
+    /* SynSwitch pre-pass on uexp misses expectation errors; inner_ty analysis
+       is on a fresh copy — mirror it onto source ids for cursor/tests. */
+    let inner_for_source = {
+      ...inner_info,
+      user_term: uexp,
+    };
+
+    let lifted =
       rewrap(
         Tuple([
-          Exp.labeled_field(
-            ~salt="autolabel:field",
-            ~source,
-            l,
-            with_derived_id(~salt="autolabel:value", ~source, value_elab),
-          ),
+          TupLabel(Label(l) |> Exp.fresh, original_expression) |> Exp.fresh,
         ]),
       );
-    let info: Info.exp = {
-      ...value,
-      syn_ty: labeled(value.syn_ty),
-      elab_term,
-      elab_syn_ty: labeled(value.elab_syn_ty),
+
+    let (info, elab, m) =
+      uexp_to_info_map(~ctx, ~ana, ~ancestors=ancestors_inclusive, lifted, m);
+    let info = {
+      ...info,
+      message: inner_info.message,
       label_inference:
         Some(
-          Info.SingletonLabelInference({
+          SingletonLabelInference({
             label: l,
-            pre_labeled_info: value,
+            pre_labeled_info: inner_for_source,
           }),
         ),
     };
-    let m = add_info(IdTagged.ids(uexp), InfoExp(info), m);
-    (info, elab_term, m);
+
+    let m = add_info(IdTagged.ids(lifted), InfoExp(info), m);
+    let m = add_info(IdTagged.ids(uexp), InfoExp(inner_for_source), m);
+    (info, elab, m);
   };
 
   // HACK: we use the co-context to check for unused variables in surrounding
@@ -1025,12 +1023,7 @@ and uexp_to_info_map =
             (name, (_, e)) =>
               (
                 Some(name),
-                Exp.labeled_field(
-                  ~salt="inferred-label:field",
-                  ~source=Exp.rep_id(e),
-                  name,
-                  e,
-                ),
+                TupLabel(Label(name) |> Exp.fresh, e) |> Exp.fresh,
               ),
           ~expected_labels,
           ana,
@@ -1229,14 +1222,8 @@ and uexp_to_info_map =
               Exp.match_tup_label,
               ts,
               es_elab,
-              /* Reordering fills in labels the expectation supplied. */
               (label, body) =>
-              Exp.labeled_field(
-                ~salt="inferred-label:rearrange",
-                ~source=Exp.rep_id(body),
-                label,
-                body,
-              )
+              TupLabel(Label(label) |> Exp.fresh, body) |> Exp.fresh
             ),
           )
           |> rewrap
@@ -2198,6 +2185,22 @@ and uexp_to_info_map =
         };
       let (p_syn, _, _) =
         go_pat(~is_synswitch=true, ~co_ctx=CoCtx.empty, ~ana=syn, p, m);
+      let (def_term, def_rewrap) = Exp.unwrap(def);
+      let def =
+        switch (
+          def_term,
+          Typ.term_of(Typ.weak_head_normalize(ctx, p_syn.ty)),
+        ) {
+        | (Tuple(ds), Prod(tys)) =>
+          Tuple(
+            LabeledTuple.rearrange(
+              Typ.match_tup_label, DHExp.match_tup_label, tys, ds, (t, b) =>
+              TupLabel(Label(t) |> Exp.fresh, b) |> Exp.fresh
+            ),
+          )
+          |> def_rewrap
+        | (_, _) => def
+        };
       /* Some(n) when the definition is function-shaped: n functions for
          the n variables the pattern binds. Only then can it be recursive. */
       let fn_vars =
@@ -2443,11 +2446,13 @@ and uexp_to_info_map =
            );
       let (elab_term, m) =
         if (!requires_fixf) {
-          let def_elab = def_elab |> Exp.add_name(Pat.get_var(p));
+          let def_elab =
+            LabeledTupleHelpers.align_exp_if_needed(ctx, p_syn.ty, def_elab)
+            |> Exp.add_name(Pat.get_var(p));
           (Let(p_elab, def_elab, body_elab) |> rewrap, m);
         } else {
           let def_elab =
-            def_elab
+            LabeledTupleHelpers.align_exp_if_needed(ctx, p_syn.ty, def_elab)
             |> Exp.add_name(Option.map(~f=s => s ++ "+", Pat.get_var(p)));
           /* Give the fixpoint the function's surface id (which is in
            * info_map, so it gets a cache entry), and give the inner Fun a
@@ -2732,7 +2737,6 @@ and uexp_to_info_map =
             let (info, _, m) =
               go_pat(
                 ~is_synswitch=false,
-                ~arm=true,
                 ~co_ctx=CoCtx.empty,
                 ~ana=scrut.elab_syn_ty,
                 p,
@@ -2768,7 +2772,6 @@ and uexp_to_info_map =
             let (info, p_elab, m) =
               go_pat(
                 ~is_synswitch=false,
-                ~arm=true,
                 ~co_ctx,
                 ~ana=scrut.elab_syn_ty,
                 p,
@@ -3096,267 +3099,21 @@ and uexp_to_info_map =
     };
   };
 
-  /* The tuple case fills and reorders labels. A one-field tuple whose label
-     is a different name is a value to lift (`b=""` at `(a=...)` becomes
-     `(a=(b=""))`), not a tuple to relabel. Anything else expected at a
-     one-field labeled type is lifted, including a wide tuple, which stacks:
-     `(1, 2)` at `(a=(Int, Int))` becomes `(a=(1, 2))`. A value that
-     already has that label is left alone: the label is in the type. */
-  let rec tuple_case_owns = (e: Exp.t, label) =>
-    switch (e.term) {
-    | Parens(inner) => tuple_case_owns(inner, label)
-    | Tuple(es) =>
-      LabeledTuple.is_singleton_of(Exp.match_tup_label, es, label)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | DrvQuote(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Fun(_)
-    | TypFun(_)
-    | Label(_)
-    | ExplicitNonlabel
-    | TupLabel(_)
-    | Dot(_)
-    | LivelitName(_)
-    | Var(_)
-    | Let(_)
-    | Theorem(_)
-    | ProofObject(_)
-    | Forall(_)
-    | FixF(_)
-    | TyAlias(_)
-    | Use(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | If(_)
-    | Seq(_)
-    | Test(_)
-    | HintedTest(_)
-    | Filter(_)
-    | Closure(_)
-    | Projector(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | BuiltinFun(_)
-    | Match(_)
-    | TupleExtension(_)
-    | Asc(_)
-    | Module(_)
-    | ModuleExp(_) => false
-    };
-
-  /* A hole can still be filled by anything, including the label itself, so
-     wrapping it now would decide that for the user. It keeps the whole
-     singleton as its expected type and is lifted once it is filled. */
-  let rec is_raw_hole = (e: Exp.t) =>
-    switch (e.term) {
-    | Parens(inner) => is_raw_hole(inner)
-    | EmptyHole => true
-    | Invalid(_)
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | DrvQuote(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Fun(_)
-    | TypFun(_)
-    | Tuple(_)
-    | Label(_)
-    | ExplicitNonlabel
-    | TupLabel(_)
-    | Dot(_)
-    | LivelitName(_)
-    | Var(_)
-    | Let(_)
-    | Theorem(_)
-    | ProofObject(_)
-    | Forall(_)
-    | FixF(_)
-    | TyAlias(_)
-    | Use(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | If(_)
-    | Seq(_)
-    | Test(_)
-    | HintedTest(_)
-    | Filter(_)
-    | Closure(_)
-    | Projector(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | BuiltinFun(_)
-    | Match(_)
-    | TupleExtension(_)
-    | Asc(_)
-    | Module(_)
-    | ModuleExp(_) => false
-    };
-
-  /* The value of an `if` or a `case` is a branch's, and the branches can
-     differ in what they need: one of unknown type may already be the record,
-     or not, beside one that has to be lifted. The whole has one type, their
-     meet, so lifting it by that type would wrap such a record twice. Whether
-     E ends in such a branch, by the types that M, the analysis of E against
-     nothing, has. */
-  let rec has_unknown_branch = (m: Map.t, e: Exp.t): bool => {
-    let is_unknown = (e: Exp.t) =>
-      switch (Map.lookup_exp(Exp.rep_id(e), m)) {
-      | Some(info) =>
-        Typ.is_unknown(MatchedTyp.head(info.ctx, info.elab_syn_ty))
-      | None => true
-      };
-    let branches = es =>
-      List.exists(es, ~f=e => is_unknown(e) || has_unknown_branch(m, e));
-    switch (e.term) {
-    | If(_, e1, e2) => branches([e1, e2])
-    | Match(_, rules) => branches(List.map(rules, ~f=snd))
-    | Let(_, _, body)
-    | Theorem(_, _, body)
-    | TyAlias(_, _, body)
-    | Use(_, body)
-    | Seq(_, body)
-    | Filter(_, body)
-    | ModuleExp(_, _, body)
-    | Closure(_, body)
-    | Parens(body)
-    | Projector(_, body) => has_unknown_branch(m, body)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | DrvQuote(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Fun(_)
-    | TypFun(_)
-    | Tuple(_)
-    | Label(_)
-    | ExplicitNonlabel
-    | TupLabel(_)
-    | Dot(_)
-    | LivelitName(_)
-    | Var(_)
-    | ProofObject(_)
-    | Forall(_)
-    | FixF(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | Test(_)
-    | HintedTest(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | BuiltinFun(_)
-    | TupleExtension(_)
-    | Asc(_)
-    | Module(_) => false
-    };
-  };
-
-  /* Each branch is then analyzed against the labeled type, and is lifted, or
-     cast to it, on its own. The whole is then the record of its own field,
-     `(a=(if c then (a=1) else v : (a=Int)).a)`, and so on down a nested
-     label: it can be taken apart even while no branch is chosen yet, as when
-     `c` is a hole. */
-  let lift_branches = () => {
-    let (info, elab, m) = default_case();
-    let rec expand = (ty: Typ.t, source: Id.t, e: Exp.t): Exp.t =>
-      switch (Typ.weak_head_normalize(ctx, ty).term) {
-      | Prod([{ term: TupLabel({ term: Label(l), _ }, field_ty), _ }]) =>
-        let label: Exp.term = Label(l);
-        let field =
-          IdTagged.derived(
-            ~salt="branches:dot",
-            source,
-            Dot(e, IdTagged.derived(~salt="branches:label", source, label)): Exp.term,
-          );
-        IdTagged.derived(
-          ~salt="branches:tuple",
-          source,
-          Tuple([
-            Exp.labeled_field(
-              ~salt="branches:field",
-              ~source,
-              l,
-              expand(field_ty, Exp.rep_id(field), field),
-            ),
-          ]): Exp.term,
-        );
-      /* Only this one form of type is a label to take the field of. */
-      | _ => e
-      };
-    /* The record takes the expression's own id, as a lifted value's does. */
-    let source = Exp.rep_id(uexp);
-    let value = with_derived_id(~salt="autolabel:value", ~source, elab);
-    let elab_term = rewrap(expand(ana, source, value).term);
-    let info: Info.exp = {
-      ...info,
-      elab_term,
-    };
-    (info, elab_term, add_info(IdTagged.ids(uexp), InfoExp(info), m));
-  };
+  // This is for lifting single values into a singleton labeled tuple when the label is not present
 
   switch (Typ.weak_head_normalize(ctx, ana).term) {
-  | Prod([{ term: TupLabel({ term: Label(l1), _ }, ana_ty), _ }])
-      when !tuple_case_owns(uexp, l1) && !is_raw_hole(uexp) =>
+  | Prod([{ term: TupLabel({ term: Label(l1), _ }, ana_ty), _ }]) =>
+    // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
+    // So for performance reasons we'll just do it here.
     let (e, _, m) = go(~ana=syn, uexp, m);
-    /* The value's own type, a recursive one unrolled: `rec t -> ?` is as
-       unknown as `?`, and `rec t -> (a=Int)` already has the label. */
-    switch (MatchedTyp.head(ctx, e.elab_syn_ty).term) {
+
+    switch (Typ.weak_head_normalize(ctx, e.elab_syn_ty).term) {
     | Prod([{ term: TupLabel({ term: Label(l2), _ }, _), _ }])
         when String.equal(l1, l2) =>
       default_case()
-    /* A value of unknown type may already be the record at runtime
-       (`let r : ? = (a=1) in r : (a=Int)`); lifting it would wrap it twice.
-       The cast, or the pattern, lifts it at runtime by the same rule once
-       its form shows it isn't the record (Ascriptions.lifts_into). */
-    | Unknown(_) => default_case()
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Var(_)
-    | List(_)
-    | Arrow(_)
-    | Sum(_)
-    | Prod(_)
-    | ExplicitNonlabel
-    | Label(_)
-    | TupLabel(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
-    | Poly(_)
-    | ProofOf(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | Sig(_) =>
-      /* Branches whose types are known are lifted with the whole, like the
-         parts of any other expression. */
-      has_unknown_branch(m, uexp)
-        ? lift_branches() : autolabel_singleton_tuple(uexp, ana_ty, l1, m)
+    | Unknown(_) => default_case() // TODO I don't know if this is correct
+    | _ => autolabel_singleton_tuple(uexp, ana_ty, l1, m)
     };
-  /* Only this one form of type has a single label to lift into, so at any
-     other, whatever it is, there is nothing to lift. */
   | _ => default_case()
   };
 }
@@ -3373,8 +3130,6 @@ and upat_to_info_map =
       /* Whether this pattern is the head of a constructor application
          pattern, i.e. the `C` of `C(p)`, possibly in parens. */
       ~is_ap_head: bool=false,
-      /* Whether this pattern is a `case` rule's, or inside one. */
-      ~arm: bool=false,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~warn_unused: bool=true,
       upat: Pat.t,
@@ -3500,7 +3255,6 @@ and upat_to_info_map =
       ~ana,
       ~under_ascription,
       ~is_ap_head,
-      ~arm,
       ~probe_ids,
       ~warn_unused,
       upat,
@@ -3509,55 +3263,43 @@ and upat_to_info_map =
   };
   let unknown = Unknown(is_synswitch ? SynSwitch : Internal) |> Typ.temp;
 
-  /* As for an expression (autolabel_singleton_tuple): the pattern is
-     analyzed once, against the field's type, and its entry records the
-     tuple's type, elaboration and coverage constraint. That includes `ty`:
-     a function analyzes its parameter again at `ty` and takes its own type
-     from it. */
-  let elaborate_singleton_tuple = (upat: Pat.t, inner_ty, l, m) => {
-    let (value, value_elab, m) = go(~ana=inner_ty, upat, m);
-    let labeled = singleton_labeled_typ(l);
-    let (_, rewrap) = Pat.unwrap(upat);
-    let source =
-      switch (value.label_inference, value_elab.term) {
-      | (Some(SingletonLabelInference(_)), Tuple([field])) =>
-        Pat.rep_id(field)
-      /* Only a lift made here records that inference, and it elaborates to
-         that tuple. So any other value, of any form, is not one, and its
-         own ids are not yet used. */
-      | _ => Pat.rep_id(upat)
-      };
-    let elab_term =
-      rewrap(
-        Tuple([
-          Pat.labeled_field(
-            ~salt="autolabel:field",
-            ~source,
-            l,
-            IdTagged.derived(
-              ~salt="autolabel:value",
-              source,
-              value_elab.term,
-            ),
+  let elaborate_singleton_tuple = (upat: Pat.t, inner_ty, l, m) =>
+    LabeledTupleHelpers.autolabel_singleton_pat(
+      ~analyze_original=
+        (~ana, pat, m) =>
+          upat_to_info_map(
+            ~ctx,
+            ~co_ctx,
+            ~is_synswitch,
+            ~ancestors=ancestors_inclusive,
+            ~ana,
+            ~probe_ids,
+            ~warn_unused,
+            pat,
+            m,
           ),
-        ]),
-      );
-    let info: Info.pat = {
-      ...value,
-      syn_ty: labeled(value.syn_ty),
-      elab_term,
-      ty: labeled(value.ty),
-      constraint_: Coverage.Constraint.Tuple([value.constraint_]),
-      label_inference:
-        Some(
-          Info.SingletonLabelInference({
-            label: l,
-            pre_labeled_info: value,
-          }),
-        ),
-    };
-    (info, elab_term, add_info(IdTagged.ids(upat), InfoPat(info), m));
-  };
+      ~analyze_elaborated=
+        (~ana, pat, m) =>
+          upat_to_info_map(
+            ~ctx,
+            ~co_ctx,
+            ~is_synswitch,
+            ~ancestors=ancestors_inclusive,
+            ~ana,
+            ~probe_ids,
+            ~warn_unused,
+            pat,
+            m,
+          ),
+      ~store_info=
+        (elaborated_pat, info, m) =>
+          add_info(IdTagged.ids(elaborated_pat), InfoPat(info), m),
+      upat,
+      ~inner_ty,
+      ~ana,
+      ~label=l,
+      m,
+    );
 
   let default_case = () =>
     switch (term) {
@@ -3947,12 +3689,7 @@ and upat_to_info_map =
             (name, (_, p)) =>
               (
                 Some(name),
-                Pat.labeled_field(
-                  ~salt="inferred-label:field",
-                  ~source=Pat.rep_id(p),
-                  name,
-                  p,
-                ),
+                TupLabel(Label(name) |> Pat.fresh, p) |> Pat.fresh,
               ),
           ~expected_labels,
           ana,
@@ -4397,90 +4134,20 @@ and upat_to_info_map =
       );
     };
 
-  /* Same split as expressions. A variable whose name is the label is a
-     destructure; any other unknown pattern binds the whole record. */
-  let rec tuple_case_owns = (p: Pat.t, label) =>
-    switch (p.term) {
-    | Parens(inner) => tuple_case_owns(inner, label)
-    | Tuple(ps) =>
-      LabeledTuple.is_singleton_of(Pat.match_tup_label, ps, label)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | Wild
-    | ExplicitNonlabel
-    | Atom(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Cons(_)
-    | Var(_)
-    | Label(_)
-    | TupLabel(_)
-    | Projector(_)
-    | Ap(_)
-    | Asc(_) => false
-    };
-  /* The label of a pattern written as a one-field record. */
-  let record_label = (p: Pat.t): option(LabeledTuple.label) => {
-    let p = Pat.strip_wrappers(p);
-    let entry =
-      switch (p.term) {
-      | Tuple([entry]) => entry
-      | Tuple([] | [_, _, ..._])
-      | TupLabel(_)
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_)
-      | Wild
-      | ExplicitNonlabel
-      | Atom(_)
-      | ListLit(_)
-      | Constructor(_)
-      | Cons(_)
-      | Var(_)
-      | Label(_)
-      | Parens(_)
-      | Projector(_)
-      | Ap(_)
-      | Asc(_) => p
-      };
-    Pat.get_label(entry);
-  };
-  /* Whether a pattern of type `ty` can match what a field of type `field_ty`
-     holds, as it is or lifted into a further label. */
-  let rec fits_field = (ty: Typ.t, field_ty: Typ.t): bool =>
-    Typ.is_consistent(ctx, ty, field_ty)
-    || (
-      switch (Typ.weak_head_normalize(ctx, field_ty).term) {
-      | Prod([{ term: TupLabel({ term: Label(_), _ }, inner_ty), _ }]) =>
-        fits_field(ty, inner_ty)
-      /* Lifting is into this one form of type, so into no other, whatever
-         other types there are. */
-      | _ => false
-      }
-    );
-  /* A rule's pattern is checked against the scrutinee, where a binder's gives
-     the value its type (PatternMatch.match_pattern): a record under another
-     label is another record, which the rule passes over. It is lifted only as
-     a pattern for what the field holds, `(a=x)` at `(b=(a=Int))`. */
-  let is_other_record = (label, ty: Typ.t, field_ty: Typ.t): bool =>
-    arm
-    && Option.exists(record_label(upat), ~f=l => !String.equal(l, label))
-    && !fits_field(ty, field_ty);
+  // This is to allow lifting single values into a singleton labeled tuple when the label is not present
   if (under_ascription) {
     default_case();
   } else {
     switch (Typ.weak_head_normalize(ctx, ana).term) {
-    | Prod([{ term: TupLabel({ term: Label(l1), _ }, ana_ty), _ }])
-        when !tuple_case_owns(upat, l1) =>
+    | Prod([{ term: TupLabel({ term: Label(l1), _ }, ana_ty), _ }]) =>
+      // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
+      // So for performance reasons we'll just do it here.
       let (e, _, m) = go(~ana=syn, ~ctx, upat, m);
 
-      /* As for an expression: a recursive type is seen through. */
-      switch (MatchedTyp.head(ctx, e.ty).term) {
+      switch (Typ.weak_head_normalize(ctx, e.ty).term) {
       | Prod([{ term: TupLabel({ term: Label(l2), _ }, _), _ }])
           when String.equal(l1, l2) =>
         default_case()
-      | _ when is_other_record(l1, e.ty, ana_ty) => default_case()
       | Unknown(_) =>
         /* Unknown type could be a singleton labeled tuple. Only elaborate
            (destructure) if the pattern is a Var whose name matches the label.
@@ -4489,46 +4156,12 @@ and upat_to_info_map =
         | Var(name) when String.equal(name, l1) =>
           /* Pattern name matches label - this is destructuring */
           elaborate_singleton_tuple(upat, ana_ty, l1, m)
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_)
-        | Wild
-        | ExplicitNonlabel
-        | Atom(_)
-        | ListLit(_)
-        | Constructor(_)
-        | Cons(_)
-        | Var(_)
-        | Tuple(_)
-        | Label(_)
-        | TupLabel(_)
-        | Parens(_)
-        | Projector(_)
-        | Ap(_)
-        | Asc(_) =>
+        | _ =>
           /* Pattern name doesn't match label - use full tuple type */
           default_case()
         }
-      | Atom(_)
-      | DrvQuoteTy(_)
-      | Var(_)
-      | List(_)
-      | Arrow(_)
-      | Sum(_)
-      | Prod(_)
-      | ExplicitNonlabel
-      | Label(_)
-      | TupLabel(_)
-      | Parens(_)
-      | Projector(_)
-      | Rec(_)
-      | Poly(_)
-      | ProofOf(_)
-      | ProdProjection(_)
-      | ProdExtension(_)
-      | Sig(_) => elaborate_singleton_tuple(upat, ana_ty, l1, m)
+      | _ => elaborate_singleton_tuple(upat, ana_ty, l1, m)
       };
-    /* As for an expression: no other form of type has a label to lift into. */
     | _ => default_case()
     };
   };

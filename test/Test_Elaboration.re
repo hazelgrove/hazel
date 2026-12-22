@@ -605,50 +605,43 @@ module PlainTests = {
         )
       )
     }),
-    /* A hole gets no label at any level, and a type that unrolls to labels
-       without end doesn't lift it without end. */
     test_case(
-      "A hole at nested and recursive labels keeps no label", `Quick, () =>
-      List.iter(
-        [
-          "let m : (a = rec T -> (x = T)) = ? in m.a",
-          "let m : rec T -> (x = (y = T)) = ? in m",
-          "let m : (a = (b = rec T -> (x = (y = T)))) = ? in m.a.b",
-        ],
-        ~f=source =>
-        switch (dhexp_of_uexp(parse_exp(source)).term) {
-        | Let(_, def, _) => alco_check(source, Exp.empty_hole(), def)
-        /* a let elaborates to a let: any other term is a failure */
-        | _ => fail("expected an elaborated let: " ++ source)
-        }
-      )
+      "Implicit outer tuple wrapping survives an inner recursive cycle",
+      `Quick,
+      () =>
+      switch (
+        dhexp_of_uexp(parse_exp("let m : (a = rec T -> (x = T)) = ? in m.a")).
+          term
+      ) {
+      | Let(_, def, _) =>
+        alco_check(
+          "the definition keeps its outer label around the hole",
+          Exp.(tuple([tup_label(label("a"), empty_hole())])),
+          def,
+        )
+      | _ => fail("expected an elaborated let")
+      }
     ),
     test_case(
-      "A value is lifted up to a recursive label, not into it",
+      "Only wrappers inside a multi-step recursive cycle are discarded",
       `Quick,
       () => {
         let cases =
           Exp.[
+            ("let m : rec T -> (x = (y = T)) = ? in m", empty_hole()),
             (
-              "let m : (a = rec T -> (x = T)) = 1 in m.a",
-              tuple([tup_label(label("a"), int(1))]),
-            ),
-            ("let m : rec T -> (x = (y = T)) = 1 in m", int(1)),
-            (
-              "let m : (a = (b = rec T -> (x = (y = T)))) = 1 in m.a.b",
+              "let m : (a = (b = rec T -> (x = (y = T)))) = ? in m.a.b",
               tuple([
                 tup_label(
                   label("a"),
-                  tuple([tup_label(label("b"), int(1))]),
+                  tuple([tup_label(label("b"), empty_hole())]),
                 ),
               ]),
             ),
           ];
         List.iter(cases, ~f=((source, expected)) =>
           switch (dhexp_of_uexp(parse_exp(source)).term) {
-          | Let(_, def, _) =>
-            alco_check(source, expected, DHExp.strip_ascriptions(def))
-          /* a let elaborates to a let: any other term is a failure */
+          | Let(_, def, _) => alco_check(source, expected, def)
           | _ => fail("expected an elaborated let: " ++ source)
           }
         );
@@ -873,58 +866,6 @@ in 1|},
         parse_exp({|(1, 2)|}),
         DHExp.strip_ascriptions(
           dhexp_of_uexp(parse_exp({|(1, 2) : (a= ,b= ,  )|})),
-        ),
-      )
-    ),
-    /* A hole is still fillable by anything, the label included, so it is
-       left alone until something fills it. */
-    test_case("Does not add a label to a hole", `Quick, () =>
-      alco_check(
-        "Hole keeps no label",
-        Exp.empty_hole(),
-        DHExp.strip_ascriptions(dhexp_of_uexp(parse_exp({|? : (a=Int)|}))),
-      )
-    ),
-    /* The record takes the value's id, so the value needs another, also
-       under the ascription that a type error puts around it. */
-    test_case("A lifted value doesn't share the record's id", `Quick, () =>
-      List.iter(
-        [
-          {|let x : (a=Int) = 1 in x|},
-          {|let x : (a=Int) = "s" in x|},
-          {|let x : (a=(b=Int)) = "s" in x|},
-          {|let x : (a=Int) = if true then "s" else "t" in x|},
-        ],
-        ~f=source => {
-          let ids = ref([]);
-          let _: Language.Exp.t =
-            TermBase.Exp.map_term(
-              ~f_exp=
-                (continue, e: Language.Exp.t) => {
-                  ids := [IdTagged.rep_id(e), ...ids^];
-                  continue(e);
-                },
-              dhexp_of_uexp(parse_exp(source)),
-            );
-          check(
-            bool,
-            source,
-            false,
-            List.contains_dup(ids^, ~compare=Id.compare),
-          );
-        },
-      )
-    ),
-    test_case("Adds a label to a wide tuple", `Quick, () =>
-      alco_check(
-        "Wide tuple becomes the labeled field",
-        Exp.(
-          tuple([
-            tup_label(label("a"), parens(tuple([int(1), int(2)]))),
-          ])
-        ),
-        DHExp.strip_ascriptions(
-          dhexp_of_uexp(parse_exp({|(1, 2) : (a=(Int, Int))|})),
         ),
       )
     ),

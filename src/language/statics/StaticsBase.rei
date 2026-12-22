@@ -35,7 +35,6 @@ let map_m2:
   (list('c), Map.t);
 let syn: Typ.t;
 let fixed_typ: (Ctx.t, Typ.t, Typ.t) => Typ.t;
-let singleton_labeled_typ: (LabeledTuple.label, Typ.t) => Typ.t;
 let refined_where_consistent:
   (~seen: list((Typ.t, Typ.t))=?, Ctx.t, Typ.t, Typ.t) => Typ.t;
 let fix_body_ana: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
@@ -56,7 +55,6 @@ let elab_typ: (Ctx.t, Typ.t) => Typ.t;
 let ascribe: (Ctx.t, Exp.t, Typ.t, option(Typ.t)) => Exp.t;
 let ascribe_branch:
   (Ctx.t, ~marks: list(Mark.t), ~met: Typ.t, Exp.t, Typ.t) => Exp.t;
-let with_derived_id: (~salt: string, ~source: Id.t, Exp.t) => Exp.t;
 let without_inserted_ascription: Exp.t => Exp.t;
 let fold_patterns_with_modes:
   (
