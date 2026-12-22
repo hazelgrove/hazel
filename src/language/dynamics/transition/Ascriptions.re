@@ -167,9 +167,13 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     let* t_unrolled = Typ.unroll(t);
     switch (DHExp.term_of(e), Typ.term_of(t_unrolled)) {
     // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
+    /* The meet of the types as written, not of their unrollings: it keeps a
+       `rec` that both have, so casting twice to one is casting to it once,
+       and the lift below, which passes over a `rec`, still sees it. A
+       self-loop on either side is stuck, as above. */
     | (Asc(e', t'), _) =>
-      let* t' = Typ.unroll(t');
-      let+ t = Typ.meet(Ctx.empty, t_unrolled, t');
+      let* _ = Typ.unroll(t');
+      let+ t = Typ.meet(Ctx.empty, t, t');
       recur(
         IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', t) |> DHExp.fresh),
       );

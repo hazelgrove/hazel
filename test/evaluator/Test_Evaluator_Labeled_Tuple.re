@@ -282,6 +282,14 @@ let tests = (
     ),
     /* Statics lifts at a one-field labeled type, not at a recursive type
        that unrolls to one, which would lift without end. */
+    /* Casting twice to a type is casting to it once: composing the two casts
+       keeps the `rec`, so the value isn't lifted, as it isn't under one. */
+    test_case("Two casts to a recursive type compose to one", `Quick, () =>
+      parse_and_evaluate_test(
+        "1 : rec t -> (a=t)",
+        {|let v : ? = 1 in (v : rec t -> (a=t)) : rec t -> (a=t)|},
+      )
+    ),
     test_case("A cast to a recursive labeled type doesn't lift", `Quick, () =>
       parse_and_evaluate_test(
         "1 : rec t -> (a=t)",
