@@ -19,6 +19,12 @@ let one_error = (name, program) =>
     )
   );
 
+/* [inner] inside [depth] pairs of [left] and [right]. */
+let nested = (~depth, left, inner, right) =>
+  String.concat(List.init(depth, ~f=_ => left))
+  ++ inner
+  ++ String.concat(List.init(depth, ~f=_ => right));
+
 let tests = (
   "Statics.RecursiveLabels",
   [
@@ -61,6 +67,22 @@ let tests = (
       "0",
       nest
       ++ "let b : B(Int) = [] in let f : B(Int) -> Int = fun x -> case x.v | [] => 0 | _ => 1 end in f(b)",
+    ),
+    /* A lift at every level. Were each to analyze what it lifts twice, this
+       would not finish. */
+    Alcotest.(
+      test_case("patterns lifted at many levels", `Quick, () =>
+        check(
+          list(string),
+          "no static errors",
+          [],
+          Test_Statics_FamilyMeet.errors(
+            "type L = (next = Option(L)) in fun (l : L) -> case l | "
+            ++ nested(~depth=40, "Some(", "None", ")")
+            ++ " => 1 | _ => 2 end",
+          ),
+        )
+      )
     ),
     /* No number of labels lifts a value into these. */
     one_error("nothing but labels", "type R = (x = R) in let r : R = 1 in r"),

@@ -3409,10 +3409,10 @@ and upat_to_info_map =
   };
   let unknown = Unknown(is_synswitch ? SynSwitch : Internal) |> Typ.temp;
 
-  let elaborate_singleton_tuple = (upat: Pat.t, inner_ty, l, m) =>
+  let elaborate_singleton_tuple = (upat: Pat.t, l, m) =>
     LabeledTupleHelpers.autolabel_singleton_pat(
-      ~analyze_original=
-        (~ana, pat, m) =>
+      ~analyze=
+        (pat, m) =>
           upat_to_info_map(
             ~ctx,
             ~co_ctx,
@@ -3424,25 +3424,21 @@ and upat_to_info_map =
             pat,
             m,
           ),
-      ~analyze_elaborated=
-        (~ana, pat, m) =>
-          upat_to_info_map(
-            ~ctx,
-            ~co_ctx,
-            ~is_synswitch,
-            ~ancestors=ancestors_inclusive,
-            ~ana,
-            ~probe_ids,
-            ~warn_unused,
-            pat,
-            m,
-          ),
+      ~recorded_info=
+        (pat, m) =>
+          switch (Id.Map.find(m, Pat.rep_id(pat))) {
+          | Some(Info.InfoPat(info)) =>
+            Some({
+              ...info,
+              ancestors: ancestors_inclusive,
+            })
+          /* No pattern was analyzed under this id. */
+          | _ => None
+          },
       ~store_info=
         (elaborated_pat, info, m) =>
           add_info(IdTagged.ids(elaborated_pat), InfoPat(info), m),
       upat,
-      ~inner_ty,
-      ~ana,
       ~label=l,
       m,
     );
@@ -4200,7 +4196,7 @@ and upat_to_info_map =
     default_case();
   } else {
     switch (LabeledTupleStaticsHelpers.lifting_entry(ctx, ana)) {
-    | Some((l1, ana_ty)) =>
+    | Some((l1, _)) =>
       // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
       // So for performance reasons we'll just do it here.
       let (e, _, m) = go(~ana=syn, ~ctx, upat, m);
@@ -4216,12 +4212,12 @@ and upat_to_info_map =
         switch (Pat.strip_wrappers(upat).term) {
         | Var(name) when String.equal(name, l1) =>
           /* Pattern name matches label - this is destructuring */
-          elaborate_singleton_tuple(upat, ana_ty, l1, m)
+          elaborate_singleton_tuple(upat, l1, m)
         | _ =>
           /* Pattern name doesn't match label - use full tuple type */
           default_case()
         }
-      | _ => elaborate_singleton_tuple(upat, ana_ty, l1, m)
+      | _ => elaborate_singleton_tuple(upat, l1, m)
       };
     | None => default_case()
     };
