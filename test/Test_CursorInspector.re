@@ -1,5 +1,5 @@
 /* The cursor inspector as rendered: which names it shows as links to their
-   binding, and where those links go. */
+   binding, where those links go, and the types it shows. */
 
 open Alcotest;
 open Language;
@@ -34,7 +34,7 @@ type token = {
 
 let token: testable(token) =
   testable(
-    (fmt, {text, jumps_to, tag}) =>
+    (fmt, { text, jumps_to, tag }) =>
       Format.fprintf(
         fmt,
         "%s (jumps to %s, tag %s)",
@@ -69,7 +69,7 @@ let inspect = (info: Info.t): list(token) => {
     };
   let view =
     switch (info) {
-    | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
+    | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
       Web.CursorInspector.typ_view(
         ~globals,
         ~ctx,
@@ -78,7 +78,7 @@ let inspect = (info: Info.t): list(token) => {
         ~message,
         ~warnings,
       )
-    | InfoTPat({cls, marks, message, ctx, warnings, _}) =>
+    | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
       Web.CursorInspector.tpat_view(
         ~globals,
         ~ctx,
@@ -87,14 +87,18 @@ let inspect = (info: Info.t): list(token) => {
         ~message,
         ~warnings,
       )
-    | InfoExp(_)
-    | InfoPat(_)
+    | InfoExp({ cls, message, _ } as info) =>
+      Web.CursorInspector.exp_view(~globals, cls, message, info)
+    | InfoPat({ cls, message, _ } as info) =>
+      Web.CursorInspector.pat_view(~globals, cls, message, info)
     | InfoDrv(_)
     | InfoMod(_)
     | InfoSig(_)
     | InfoMPat(_)
     | Secondary(_) =>
-      fail("the inspector's type views show types and binders")
+      fail(
+        "only the inspector's expression, pattern and type views are tested",
+      )
     };
   let jumps_to = (link: H.t): Id.t => {
     injected := [];
@@ -122,7 +126,7 @@ let inspect = (info: Info.t): list(token) => {
     switch (node) {
     | Text(_)
     | Widget => []
-    | Element({children, _}) =>
+    | Element({ children, _ }) =>
       let link =
         H.has_class(node, ~cls="binding-link")
           ? Some(jumps_to(node)) : link;
@@ -153,13 +157,14 @@ let inspect = (info: Info.t): list(token) => {
 let binder = (infos: list(Info.t), name: string, ~shadows: bool): Id.t =>
   find(infos, ~f=info =>
     switch (info) {
-    | InfoTPat({message: Some(TPatOk(Var(n))), ctx, _})
+    | InfoTPat({ message: Some(TPatOk(Var(n))), ctx, _ })
         when String.equal(n, name) =>
       Bool.equal(
         shadows,
         List.exists(ctx.entries, ~f=entry =>
           switch (entry) {
-          | TVarEntry({name: x, _}) => String.equal(TyVar.written(x), name)
+          | TVarEntry({ name: x, _ }) =>
+            String.equal(TyVar.written(x), name)
           | VarEntry(_)
           | ConstructorEntry(_)
           | LivelitEntry(_) => false
@@ -193,9 +198,9 @@ let tests = (
         let outer_t =
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(name, _))), _}) =>
+            | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
-            | _ => false
+            | _ => false /* filter predicate: only the target case; all else is false */
             }
           )
           |> inspect
@@ -227,9 +232,9 @@ let tests = (
             ),
             ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(name, _))), _}) =>
+            | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
-            | _ => false
+            | _ => false /* filter predicate: only the target case; all else is false */
             }
           )
           |> inspect
@@ -261,9 +266,9 @@ let tests = (
           Some(Id.str3(first_t)),
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(name, _))), _}) =>
+            | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
-            | _ => false
+            | _ => false /* filter predicate: only the target case; all else is false */
             }
           )
           |> inspect
@@ -282,7 +287,7 @@ let tests = (
         plain("Foo"),
         find(infos(shadowed_foo), ~f=info =>
           switch (info) {
-          | InfoTyp({message: Some(TypOk(Variant("Foo", _))), _}) => true
+          | InfoTyp({ message: Some(TypOk(Variant("Foo", _))), _ }) => true
           | _ => false
           }
         )
@@ -319,7 +324,7 @@ let tests = (
         plain("T"),
         find(infos("type T = Int in type T = T in 1"), ~f=info =>
           switch (info) {
-          | InfoTPat({warnings: [_, ..._], _}) => true
+          | InfoTPat({ warnings: [_, ..._], _ }) => true
           | _ => false
           }
         )
@@ -342,11 +347,110 @@ let tests = (
           },
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(_))), _}) => true
+            | InfoTyp({ message: Some(TypOk(TypeAlias(_))), _ }) => true
             | _ => false
             }
           )
           |> subject,
+        );
+      },
+    ),
+    /* #2177: a fold is how the editor shows a written type, not part of the
+       type, so the inspector shows what it hides. */
+    test_case(
+      "an expected type written under a fold shows as the type it hides",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("(3 : ^^fold(String))", ["Int", "String"]),
+          ("(3 : [^^fold(String)])", ["Int", "[", "String", "]"]),
+          (
+            "let f : Int -> ^^fold(String) = fun x -> x in f",
+            ["Int", "String"],
+          ),
+          /* ...and in the position of the type found, which comes first.
+             Kept as a behavior guard there, though another path already strips folds. */
+          (
+            "let f : ^^fold(Bool) = true in (f : String)",
+            ["Bool", "String"],
+          ),
+        ],
+        ~f=((code, expected)) =>
+        check(
+          list(string),
+          code,
+          expected,
+          find(infos(code), ~f=info =>
+            switch (info) {
+            | InfoExp(_) when Info.is_error(info) => true
+            | _ => false /* filter predicate: only the target case; all else is false */
+            }
+          )
+          |> inspect
+          |> List.map(~f=t => t.text),
+        )
+      )
+    ),
+    /* The value's own type comes first (and the field's, where it says more
+       or disagrees), then the type the value is lifted to. */
+    test_case(
+      "a value lifted into a one-field labeled tuple shows the tuple's type",
+      `Quick,
+      () => {
+        let lifted = (info: Info.t): bool =>
+          switch (info) {
+          | InfoExp({ label_inference: Some(SingletonLabelInference(_)), _ })
+          | InfoPat({ label_inference: Some(SingletonLabelInference(_)), _ }) =>
+            true
+          | _ => false /* filter predicate: only the target case; all else is false */
+          };
+        List.iter(
+          [
+            (
+              "let r : (a=Int) = 1 in r.a",
+              ["Int", "(", "a", "=", "Int", ")"],
+            ),
+            /* the field's expectation refines the value's type */
+            (
+              "let r : (a=[Int]) = [] in r.a",
+              [
+                "[",
+                "]",
+                "[",
+                "Int",
+                "]",
+                "(",
+                "a",
+                "=",
+                "[",
+                "Int",
+                "]",
+                ")",
+              ],
+            ),
+            (
+              "let r : (a=(b=Int)) = 1 in r.a",
+              ["Int", "(", "a", "=", "(", "b", "=", "Int", ")", ")"],
+            ),
+            (
+              "let r : (a=Int) = true in r.a",
+              ["Bool", "Int", "(", "a", "=", "Int", ")"],
+            ),
+            (
+              "let f : (a=Int) -> Int = fun (a : Int) -> a in f((a=1))",
+              ["Int", "(", "a", "=", "Int", ")"],
+            ),
+          ],
+          ~f=((code, expected)) =>
+          check(
+            list(string),
+            code,
+            expected,
+            find(infos(code), ~f=lifted)
+            |> inspect
+            |> List.map(~f=t => t.text),
+          )
         );
       },
     ),

@@ -472,6 +472,14 @@ let tests =
          ascription (arrow types need parens), single-caret livelits.
          Equivalence against MakeTerm is the contract that matters. */
       menhir_maketerm_equivalent_test("multi-param fun", "fun a, b -> a + b"),
+      menhir_maketerm_equivalent_test(
+        "a labeled bare tuple at a let",
+        "let a, b = x=1, 2 in a",
+      ),
+      menhir_maketerm_equivalent_test(
+        "a module's last member a hole",
+        "let m = {\n  let a = 1;\n  ?\n} in m",
+      ),
       /* Gap fill 2026-08-14: ascribed unit parameter (UNIT lives at the
          funPat level, which had no ascription production). */
       menhir_maketerm_equivalent_test(
@@ -1275,11 +1283,18 @@ let concave_marker_group = (
 
 /* Menhir AST shrinkers, and converting core types to Menhir's AST. */
 let shrink_and_convert_group = {
+  let exp = testable(MenhirParser.AST.pp_exp, MenhirParser.AST.equal_exp);
+  let pat = testable(MenhirParser.AST.pp_pat, MenhirParser.AST.equal_pat);
   let typ = testable(MenhirParser.AST.pp_typ, MenhirParser.AST.equal_typ);
   let of_core = (t: Typ.t) =>
     t
     |> Grammar.map_typ_annotation(_ => false)
     |> MenhirParser.Conversion.Typ.of_core;
+  let shrinks = (shrink, x) => {
+    let shrunk = ref([]);
+    shrink(x, y => shrunk := [y, ...shrunk^]);
+    List.rev(shrunk^);
+  };
   (
     "MenhirParser.ShrinkAndConvert",
     [
@@ -1288,13 +1303,171 @@ let shrink_and_convert_group = {
         "Shrinking ExplicitNonlabel ends",
         `Quick,
         () => {
-          let again = ref(false);
-          MenhirParser.AST.shrink_exp(MenhirParser.AST.ExplicitNonlabel, e =>
-            if (Poly.equal(e, MenhirParser.AST.ExplicitNonlabel)) {
-              again := true;
-            }
+          open MenhirParser.AST;
+          check(
+            bool,
+            "expression",
+            false,
+            List.mem(
+              ~equal=Poly.equal,
+              shrinks(shrink_exp, ExplicitNonlabel: exp),
+              ExplicitNonlabel,
+            ),
           );
-          check(bool, "shrinks to itself", false, again^);
+          check(
+            bool,
+            "pattern",
+            false,
+            List.mem(
+              ~equal=Poly.equal,
+              shrinks(shrink_pat, ExplicitNonlabelPat: pat),
+              ExplicitNonlabelPat,
+            ),
+          );
+          check(
+            bool,
+            "type",
+            false,
+            List.mem(
+              ~equal=Poly.equal,
+              shrinks(shrink_typ, ExplicitNonlabelType: typ),
+              ExplicitNonlabelType,
+            ),
+          );
+        },
+      ),
+      /* So a counterexample inside one of these can still get smaller. */
+      test_case(
+        "Shrinking goes inside parentheses, tuples and modules",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          let check_inside = (name, shrink, wraps, before, after) =>
+            List.iteri(wraps, ~f=(i, wrap) =>
+              check(
+                bool,
+                name ++ " " ++ Int.to_string(i),
+                true,
+                List.mem(
+                  ~equal=Poly.equal,
+                  shrinks(shrink, wrap(before)),
+                  wrap(after),
+                ),
+              )
+            );
+          check_inside(
+            "expression",
+            shrink_exp,
+            [
+              e => ParenExp(e),
+              e => IndicationExp(e),
+              e => TupleExp([TupLabel(Label("x"), e)]),
+              e => Module([ModItemLet(WildPat, e)]),
+              e => Module([ModItemExp(e)]),
+              e => Module([ModItemModule(VarPat("M"), e)]),
+            ],
+            Test(Undefined),
+            Undefined,
+          );
+          check_inside(
+            "pattern",
+            shrink_pat,
+            [p => ParenPat(p), p => IndicationPat(p)],
+            ConsPat(WildPat, EmptyHolePat),
+            WildPat,
+          );
+          check_inside(
+            "type",
+            shrink_typ,
+            [
+              t => ParenTyp(t),
+              t => IndicationTyp(t),
+              t => SumTyp([Variant("A", Some(t))]),
+              t => Sig([SigItemLet(AscPat(WildPat, t))]),
+              t => Sig([SigItemType(EmptyHoleTPat, t)]),
+            ],
+            ArrayType(VoidType),
+            VoidType,
+          );
+          /* Each candidate once, and a labeled field never without its tuple. */
+          check(
+            list(exp),
+            "a tuple of one expression",
+            [TupleExp([]), Undefined, Test(Undefined)],
+            shrinks(shrink_exp, TupleExp([Test(Undefined)])),
+          );
+          check(
+            list(exp),
+            "a tuple of one empty tuple expression",
+            [TupleExp([])],
+            shrinks(shrink_exp, TupleExp([TupleExp([])])),
+          );
+          check(
+            list(exp),
+            "a tuple of one labeled expression",
+            [
+              TupleExp([]),
+              Test(Undefined),
+              TupleExp([TupLabel(Label("x"), Undefined)]),
+            ],
+            shrinks(
+              shrink_exp,
+              TupleExp([TupLabel(Label("x"), Test(Undefined))]),
+            ),
+          );
+          check(
+            list(pat),
+            "a tuple of one pattern",
+            [TuplePat([]), WildPat, VarPat("x"), VarPat("y")],
+            shrinks(shrink_pat, TuplePat([VarPat("y")])),
+          );
+          check(
+            list(pat),
+            "a tuple of one empty tuple pattern",
+            [TuplePat([])],
+            shrinks(shrink_pat, TuplePat([TuplePat([])])),
+          );
+          check(
+            list(pat),
+            "a tuple of one labeled pattern",
+            [
+              TuplePat([]),
+              VarPat("y"),
+              TuplePat([TupLabelPat(LabelPat("x"), WildPat)]),
+              TuplePat([TupLabelPat(LabelPat("x"), VarPat("x"))]),
+            ],
+            shrinks(
+              shrink_pat,
+              TuplePat([TupLabelPat(LabelPat("x"), VarPat("y"))]),
+            ),
+          );
+          check(
+            list(typ),
+            "a tuple of one type",
+            [TupleType([]), VoidType, ArrayType(VoidType)],
+            shrinks(shrink_typ, TupleType([ArrayType(VoidType)])),
+          );
+          check(
+            list(typ),
+            "a tuple of one empty tuple type",
+            [TupleType([])],
+            shrinks(shrink_typ, TupleType([TupleType([])])),
+          );
+          check(
+            list(typ),
+            "a tuple of one labeled type",
+            [
+              TupleType([]),
+              ArrayType(VoidType),
+              TupleType([TupLabelType(LabelType("x"), VoidType)]),
+            ],
+            shrinks(
+              shrink_typ,
+              TupleType([
+                TupLabelType(LabelType("x"), ArrayType(VoidType)),
+              ]),
+            ),
+          );
         },
       ),
       test_case(
@@ -1342,11 +1515,30 @@ let shrink_and_convert_group = {
         `Quick,
         () => {
           let shrunk = ref([]);
-          MenhirParser.AST.shrink_ident("日", s =>
-            shrunk := [s, ...shrunk^]
-          );
+          MenhirParser.AST.shrink_ident("日", s => shrunk := [s, ...shrunk^]);
           check(list(string), "shrinks", ["x"], shrunk^);
         },
+      ),
+      test_case("Shrinking x ends", `Quick, () =>
+        check(
+          list(string),
+          "shrinks",
+          [],
+          shrinks(MenhirParser.AST.shrink_ident, "x"),
+        )
+      ),
+      test_case("Every generated float has a literal", `Quick, () =>
+        check(
+          list(float(0.)),
+          "nan or infinite",
+          [],
+          QCheck.Gen.generate(
+            ~rand=Stdlib.Random.State.make([|42|]),
+            ~n=20000,
+            MenhirParser.AST.gen_float_literal,
+          )
+          |> List.filter(~f=x => !Float.is_finite(x)),
+        )
       ),
       /* Statics leaves SynSwitch types behind; Menhir's AST takes them as holes. */
       test_case("A SynSwitch type converts to a hole", `Quick, () =>

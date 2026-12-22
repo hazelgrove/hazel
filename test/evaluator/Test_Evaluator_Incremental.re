@@ -54,7 +54,7 @@ let replace_int_lit = (~from: int, ~to_: int, ~to_id=?, exp: Exp.t): Exp.t => {
   let f_exp = (continue, e: Exp.t): Exp.t =>
     switch (e.term) {
     | Atom(Int(n))
-        when String.equal(Bigint.to_string(n), Stdlib.string_of_int(from)) =>
+        when String.equal(Bigint.to_string(n), Int.to_string(from)) =>
       let new_term: Exp.term = Atom(Int(Bigint.of_int(to_)));
       {
         annotation: Option.value(~default=e.annotation, to_id),
@@ -86,10 +86,7 @@ let strip_let_with_int_rhs = (~rhs_val: int, exp: Exp.t): Exp.t => {
           when
             switch (def.term) {
             | Atom(Int(n)) =>
-              String.equal(
-                Bigint.to_string(n),
-                Stdlib.string_of_int(rhs_val),
-              )
+              String.equal(Bigint.to_string(n), Int.to_string(rhs_val))
             | _ => false
             } =>
         go(body)
@@ -298,7 +295,7 @@ let check_probe_samples_survive_edit =
   switch (Parser.to_zipper(~root=Exp, src)) {
   | None => failwith(parse_fail)
   | Some(z) =>
-    let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+    let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
     let (info_map1, _) = statics_and_elab(term);
     let targets1 = targets_of_zipper(z, info_map1);
     let (_, state1) = eval_with_targets(~term, ~targets=targets1, ());
@@ -1115,22 +1112,18 @@ r + go(0)|};
 let test_tuple_elab_gives_distinct_tuplabel_ids = () => {
   let exp = parse_exp("let (()) = (a=B, a=false) in 0");
   let (_, elab) = statics_and_elab(exp);
-  /* The RHS keeps the parentheses the user wrote, so peel them. */
-  let rec tuple_elts = (e: Exp.t) =>
-    switch (e.term) {
-    | Parens(inner) => tuple_elts(inner)
-    | Tuple(elts) => elts
-    | _ => []
-    };
   let rhs_tuple_elts =
-    switch (elab.term) {
+    switch (DHExp.strip_ascriptions(elab).term) {
     | Let(_, rhs, _) =>
-      /* The tuple does not fit the pattern, so it is ascribed with it. */
-      switch (rhs.term) {
-      | Asc(tuple, _) => tuple_elts(tuple)
-      | _ => tuple_elts(rhs)
+      /* The RHS keeps the parentheses the user wrote, and the ascription
+         that says it does not fit the pattern: both are peeled. */
+      switch (Exp.strip_wrappers(rhs).term) {
+      | Tuple(elts) => elts
+      /* a tuple elaborates to a tuple: any other term is a failure */
+      | _ => fail("expected the RHS to be a tuple")
       }
-    | _ => []
+    /* a let elaborates to a let: any other term is a failure */
+    | _ => fail("expected an elaborated let")
     };
   let ids = List.map(~f=Exp.rep_id, rhs_tuple_elts);
   check(
@@ -1951,6 +1944,216 @@ let partial_completion_edit_test =
     },
   );
 
+/* Regression (#2462): directly under a `Closure`, a function value is left
+ * unwrapped, since the enclosing `Closure` supplies its environment. Here
+ * the `fun` is the body of `let b`, so it is evaluated under `let b`'s
+ * `Closure`. Editing `b` invalidates the lets but not the `fun`, whose free
+ * variables are unchanged, so the second run reuses its cached value. That
+ * value must carry its environment: replayed without it, the enclosing
+ * `Closure` has nothing to add and the result diverges from a fresh run
+ * (the value is left without its bindings and evaluation gets stuck). */
+let check_reuse_keeps_env = (src: string) => {
+  let exp1 = parse_exp(src);
+  let exp2 = replace_int_lit(~from=2, ~to_=3, exp1);
+  let (_, _, incr1) = eval_incr(exp1);
+  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  let (fresh, _, _) = eval_incr(exp2);
+  check(bool, "second run reused entries", true, has_reuse(plan2));
+  check(dhexp_typ, "incremental result matches a fresh run", fresh, r2);
+};
+
+let test_reuse_keeps_function_env = () =>
+  check_reuse_keeps_env("let a = 1 in let b = 2 in fun x -> a + x");
+
+/* The same for a type function, which is likewise left unwrapped under a
+ * `Closure`. */
+let test_reuse_keeps_type_function_env = () =>
+  check_reuse_keeps_env("let a = 1 in let b = 2 in typfun T -> a");
+
+/* Replace the float literal `from` with `to_` everywhere in `exp`, keeping
+ * ids, as `replace_int_lit` does for ints. */
+let replace_float_lit = (~from: float, ~to_: float, exp: Exp.t): Exp.t =>
+  Exp.map_term(
+    ~f_exp=
+      (continue, t: Exp.t) =>
+        switch (t.term) {
+        | Atom(Float(x)) =>
+          Util.FloatUtil.same(x, from)
+            ? {
+              ...t,
+              term: Atom(Float(to_)),
+            }
+            : t
+        /* Intentionally a wildcard: only float literals change, and every
+           other form, leaf or not, goes to `continue`, the standard
+           traversal, which recurses into its children. So an expression form
+           this doesn't name is still searched for floats rather than
+           skipped, and listing them all would only add churn here. */
+        | _ => continue(t)
+        },
+    exp,
+  );
+
+/* Reuse gates on term equality, which compares floats by bits, so
+ * replacing the literal `from` with `to_` (same ids) must not reuse the stale
+ * result, and the incremental run must agree with a fresh one. `1e-9` and
+ * `2e-9` both print as 0.000000 under "%f"; `0.0` and `-0.0` are equal under
+ * polymorphic equality, which `Statics.mk`'s memo key would otherwise use. */
+let float_literal_edit_test = (~from: float, ~to_: float) =>
+  test_case(
+    Printf.sprintf(
+      "float literal edit %h -> %h invalidates reuse",
+      from,
+      to_,
+    ),
+    `Quick,
+    () => {
+      let exp1 =
+        IdTagged.FreshGrammar.(
+          Exp.let_(
+            Pat.var("x"),
+            Exp.float(from),
+            Exp.tuple([
+              Exp.var("x"),
+              Exp.bin_op(
+                Operators.Float(Divide),
+                Exp.float(1.0),
+                Exp.var("x"),
+              ),
+            ]),
+          )
+        );
+      let (_, _, incr1) = eval_incr(exp1);
+      let root = Exp.rep_id(exp1);
+      check(
+        bool,
+        "unchanged program is reused",
+        true,
+        directly_reused(root, reuse_plan(~prev=incr1, exp1)),
+      );
+      let exp2 = replace_float_lit(~from, ~to_, exp1);
+      check(
+        bool,
+        "edited program is re-evaluated",
+        false,
+        directly_reused(root, reuse_plan(~prev=incr1, exp2)),
+      );
+      let (r2, _, _) = eval_incr(~prev=incr1, exp2);
+      let (fresh, _, _) = eval_incr(exp2);
+      let expected =
+        IdTagged.FreshGrammar.(
+          Exp.tuple([Exp.float(to_), Exp.float(1.0 /. to_)])
+        );
+      check(dhexp_typ, "incremental result matches a fresh run", fresh, r2);
+      check(dhexp_typ, "after the edit", expected, r2);
+    },
+  );
+
+/* Replace the float pattern literal `from` with `to_` everywhere in `exp`,
+ * keeping ids; expression literals are left alone. */
+let replace_float_pat = (~from: float, ~to_: float, exp: Exp.t): Exp.t =>
+  Exp.map_term(
+    ~f_pat=
+      (continue, t: Pat.t) =>
+        switch (t.term) {
+        | Atom(Float(x)) =>
+          Util.FloatUtil.same(x, from)
+            ? {
+              ...t,
+              term: Atom(Float(to_)),
+            }
+            : t
+        /* Intentionally a wildcard: only float literals change, and every
+           other form, leaf or not, goes to `continue`, the standard
+           traversal, which recurses into its children. So a pattern form
+           this doesn't name is still searched for floats rather than
+           skipped, and listing them all would only add churn here. */
+        | _ => continue(t)
+        },
+    exp,
+  );
+
+/* Patterns match floats by bits, so an id-preserving edit of a signed-zero
+ * pattern flips which arm `0.0` takes. The edit changes only a pattern, so
+ * it must still reach statics (whose memo key carries pattern float bits)
+ * and invalidate reuse, and the incremental run must agree with a fresh
+ * one. */
+let signed_zero_pattern_edit_test = (~from: float, ~to_: float) =>
+  test_case(
+    Printf.sprintf(
+      "float pattern edit %h -> %h invalidates reuse",
+      from,
+      to_,
+    ),
+    `Quick,
+    () => {
+      let exp1 =
+        IdTagged.FreshGrammar.(
+          Exp.match(
+            Exp.float(0.0),
+            [
+              (Pat.float(from), Exp.bool(true)),
+              (Pat.wild(), Exp.bool(false)),
+            ],
+          )
+        );
+      let takes_first = x =>
+        IdTagged.FreshGrammar.Exp.bool(Util.FloatUtil.same(x, 0.0));
+      let (r1, _, incr1) = eval_incr(exp1);
+      check(dhexp_typ, "before the edit", takes_first(from), r1);
+      let root = Exp.rep_id(exp1);
+      check(
+        bool,
+        "unchanged program is reused",
+        true,
+        directly_reused(root, reuse_plan(~prev=incr1, exp1)),
+      );
+      let exp2 = replace_float_pat(~from, ~to_, exp1);
+      check(
+        bool,
+        "edited program is re-evaluated",
+        false,
+        directly_reused(root, reuse_plan(~prev=incr1, exp2)),
+      );
+      let (r2, _, _) = eval_incr(~prev=incr1, exp2);
+      let (fresh, _, _) = eval_incr(exp2);
+      check(dhexp_typ, "incremental result matches a fresh run", fresh, r2);
+      check(dhexp_typ, "after the edit", takes_first(to_), r2);
+    },
+  );
+
+/* `==` takes `nan` as equal to itself, and an incremental run must agree
+ * with a fresh one about that after the list's first element changes from
+ * 0.0 to 1.0. */
+let nan_edit_test =
+  test_case(
+    "[0.0, nan] -> [1.0, nan]: nan equality agrees with a fresh run",
+    `Quick,
+    () => {
+      let exp1 =
+        parse_exp(
+          "let n = [nan] in let xs = [0.0, nan] in (xs == [1.0, nan], n == [nan], xs)",
+        );
+      let exp2 = replace_float_lit(~from=0.0, ~to_=1.0, exp1);
+      /* The result tuple, as a value. */
+      let expected = (eq, head) =>
+        IdTagged.FreshGrammar.(
+          Exp.tuple([
+            Exp.bool(eq),
+            Exp.bool(true),
+            Exp.list_lit([Exp.float(head), Exp.float(Float.nan)]),
+          ])
+        );
+      let (r1, _, incr1) = eval_incr(exp1);
+      let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+      let (fresh, _, _) = eval_incr(exp2);
+      check(dhexp_typ, "before the edit", expected(false, 0.0), r1);
+      check(bool, "second run reused entries", true, has_reuse(plan2));
+      check(dhexp_typ, "incremental result matches a fresh run", fresh, r2);
+      check(dhexp_typ, "after the edit", expected(true, 1.0), r2);
+    },
+  );
+
 /* Changes the `Int`s in a program's types to `String`, keeping every id: an
    edit to an annotation alone. */
 let retype_int_to_string = (exp: Exp.t): Exp.t =>
@@ -1987,6 +2190,12 @@ let tests = (
   "Evaluator.Incremental",
   [
     lexeme_edit_test,
+    float_literal_edit_test(~from=1e-9, ~to_=2e-9),
+    float_literal_edit_test(~from=0.0, ~to_=-0.0),
+    float_literal_edit_test(~from=-0.0, ~to_=0.0),
+    signed_zero_pattern_edit_test(~from=0.0, ~to_=-0.0),
+    signed_zero_pattern_edit_test(~from=-0.0, ~to_=0.0),
+    nan_edit_test,
     completion_edit_test,
     partial_completion_edit_test,
     test_case(
@@ -2208,6 +2417,16 @@ let tests = (
       "BUILTIN: string_length(\"hello\") reuses after unrelated _=55 edit",
       `Quick,
       test_builtin_call_reuses_after_unrelated_edit,
+    ),
+    test_case(
+      "Reuse keeps a function value's environment",
+      `Quick,
+      test_reuse_keeps_function_env,
+    ),
+    test_case(
+      "Reused type function value keeps its environment (#2462)",
+      `Quick,
+      test_reuse_keeps_type_function_env,
     ),
   ],
 );
