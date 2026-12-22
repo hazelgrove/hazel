@@ -133,6 +133,42 @@ let examples = [
   case("¦1e-5", "paste a", [Paste("a")], ["a1e", "-", "5"]),
 ];
 
+/* Splitting a number for an edit and joining it again must not show: it keeps
+   its id, which projectors and probes are attached to, and the caret is where
+   it would be in plain text */
+let split_unseen = (at: int, name: string, acts, expected: string) => {
+  let text = "1e-55";
+  let start = String.prefix(text, at) ++ "¦" ++ String.drop_prefix(text, at);
+  let id = (z: Zipper.t) =>
+    switch (Zipper.unselect_and_zip(z)) {
+    | [Tile(t)] => t.id
+    | _ => Alcotest.fail("not one number: " ++ text_of(z))
+    };
+  Alcotest.test_case(
+    start ++ " " ++ name,
+    `Quick,
+    () => {
+      let z = Test_Editing.(mk(start) |> perform(Zipper.init()));
+      let z' = Test_Editing.perform(z, acts);
+      Alcotest.(check(string))("caret", expected, Test_Editing.printer(z'));
+      Alcotest.(check(bool))("same id", true, Id.equal(id(z), id(z')));
+    },
+  );
+};
+let unseen = [
+  split_unseen(0, "7", type_("7"), "7¦1e-55"),
+  split_unseen(1, "7", type_("7"), "17¦e-55"),
+  split_unseen(3, "7", type_("7"), "1e-7¦55"),
+  split_unseen(4, "7", type_("7"), "1e-57¦5"),
+  split_unseen(5, "7", type_("7"), "1e-557¦"),
+  split_unseen(0, "x, backspace", type_("x") @ [bksp], "¦1e-55"),
+  split_unseen(1, "x, backspace", type_("x") @ [bksp], "1¦e-55"),
+  split_unseen(2, "x, backspace", type_("x") @ [bksp], "1e¦-55"),
+  split_unseen(3, "x, backspace", type_("x") @ [bksp], "1e-¦55"),
+  split_unseen(4, "x, backspace", type_("x") @ [bksp], "1e-5¦5"),
+  split_unseen(5, "x, backspace", type_("x") @ [bksp], "1e-55¦"),
+];
+
 /* No `>`: `>>` is never one token (see Token.is_potential_token), but deleting
    the `+` of `+>>` leaves it as one. */
 let edits: array(Action.t) = [|
@@ -240,6 +276,7 @@ let random_edits =
 
 let tests = [
   ("Negative exponent: edits", examples),
+  ("Negative exponent: caret and id", unseen),
   (
     "Negative exponent: random edits",
     [QCheck_alcotest.to_alcotest(random_edits)],
