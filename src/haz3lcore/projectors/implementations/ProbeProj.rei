@@ -168,6 +168,15 @@ module ResizeCursor: {
 let show_pin: (probe_ctx, Language.Sample.t) => bool;
 let show_focus: (probe_ctx, Language.Sample.t) => bool;
 let move_cursor: (probe_ctx, int) => Virtual_dom.Vdom.Effect.t(unit);
+/* What a probe does when the page's focus reaches it: if it came by keyboard
+   and the caret is on another term, the effect that brings the caret here. */
+let indicate_on_focus:
+  (
+    ~indicated: bool,
+    ~indicate: Virtual_dom.Vdom.Effect.t(unit),
+    Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.focusEvent)
+  ) =>
+  Virtual_dom.Vdom.Effect.t(unit);
 type offside_data = {
   ctx: probe_ctx,
   id: Language.Id.t,

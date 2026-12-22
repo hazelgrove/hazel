@@ -26,10 +26,11 @@ let rec lines = (~indent="", o: out): list(string) =>
       switch (body) {
       | Text(t)
       | Summary(_, t) => Lazy.force(t)
-      | Pretty(_) => "<pretty>"
+      | Pretty(_, seg, _) => u.seg_to_string(seg)
       | More(_, hidden, _) => count_note(hidden)
       };
-    [indent ++ prefix(label) ++ text ++ suffix];
+    String.split_lines(prefix(label) ++ text ++ suffix)
+    |> List.map(~f=l => indent ++ l);
   | Block(b) =>
     [indent ++ prefix(b.label) ++ b.opener]
     @ List.concat_map(b.kids, ~f=lines(~indent=indent ++ "  "))
@@ -176,6 +177,32 @@ let test_reopened_list_shows_whole = () => {
     "a 60-item list reopened ends in its last item",
     true,
     List.exists(reopened, ~f=contains("3600")),
+  );
+};
+
+/* A list the drawer opened whole by itself has no chunk. */
+let test_refolded_list_shows_whole = () => {
+  let v =
+    value(
+      sprintf(
+        "^^probe([%s])",
+        String.concat(
+          ~sep=", ",
+          List.init(16, ~f=i =>
+            sprintf({|"a string too long to share a row, %d"|}, i)
+          ),
+        ),
+      ),
+    );
+  let at = folds => show(~width=50, ~rows=30, ~folds, v);
+  check(int, "all sixteen show", 18, List.length(at(no_folds)));
+  check_lines(
+    "and again once folded and opened",
+    at(no_folds),
+    at({
+      opened: [("", true)],
+      shown: [],
+    }),
   );
 };
 
@@ -547,30 +574,36 @@ let wide_tuple =
 let test_other_shapes = () => {
   check_lines("a root number is one row", ["42"], show(value(root_leaf)));
   let nested = show(value(nested_long));
+  check_lines(
+    "a long list in a record opens on the free rows",
+    ["(", "  xs = ["],
+    List.take(nested, 2),
+  );
+  check(int, "and fills the drawer", 15, List.length(nested));
   check(
     bool,
-    "a nested long list stays within the drawer",
+    "up to a count",
     true,
-    List.length(nested) <= 15,
+    matches(".*…\\+[0-9]+$", List.nth_exn(nested, 11)),
+  );
+  check_lines(
+    "before the record's other field",
+    ["  ],", "  y = 1", ")"],
+    List.drop(nested, 12),
   );
   check(
-    bool,
-    "and still shows its first items",
-    true,
-    List.exists(nested, ~f=contains("xs = [1, 4, ")),
+    string,
+    "with two free rows it stays folded",
+    "  xs = [1, 4, ",
+    String.prefix(List.nth_exn(show(~rows=6, value(nested_long)), 1), 14),
   );
   let wide = show(value(wide_tuple));
-  check(
-    bool,
-    "a wide root tuple stays within the drawer",
-    true,
-    List.length(wide) <= 15,
-  );
-  check(
-    bool,
-    "and shows its first item",
-    true,
-    List.exists(wide, ~f=contains("string number 0")),
+  check_lines(
+    "a wide root tuple opens, up to a count",
+    ["("]
+    @ List.init(12, ~f=i => Printf.sprintf({|  "string number %d",|}, i))
+    @ ["  …+6", ")"],
+    wide,
   );
 };
 
@@ -724,7 +757,332 @@ let test_fit_within_cap = () =>
     },
   );
 
+/* What a value's shape in the evaluator says about whether it folds. */
+let test_folding_forms = () => {
+  let opener = code => List.hd_exn(show(~width=30, value(code)));
+  let word = {|"the quick brown fox jumps"|};
+  List.iter(
+    [
+      (
+        "a module is a labeled tuple",
+        "(",
+        {|module M = {let xs = [1, 2, 3, 4, 5, 6, 7, 8]; let y = 1} in ^^probe(M)|},
+      ),
+      (
+        "a constructor missing an argument",
+        "Node(",
+        sprintf(
+          {|type T = + Node(Int, String, String) in ^^probe(Node(_, %s, %s))|},
+          word,
+          word,
+        ),
+      ),
+      (
+        "a builtin function missing an argument",
+        "string_sub(",
+        sprintf("^^probe(string_sub(%s, _, 1))", word),
+      ),
+    ],
+    ~f=((name, expected, code)) =>
+    check(string, name, expected, opener(code))
+  );
+  check(
+    string,
+    "the missing argument keeps its place",
+    "  _,",
+    List.nth_exn(
+      show(
+        ~width=30,
+        value(
+          sprintf(
+            {|type T = + Node(Int, String, String) in ^^probe(Node(_, %s, %s))|},
+            word,
+            word,
+          ),
+        ),
+      ),
+      1,
+    ),
+  );
+  check(
+    int,
+    "an indeterminate list has no brackets to fold at",
+    0,
+    List.length(
+      List.filter(
+        show(value("^^probe([1, 2] @ ? @ [3])")),
+        ~f=String.is_suffix(~suffix="["),
+      ),
+    ),
+  );
+};
+
+/* ===== Properties, over values nested up to three deep ===== */
+
+type value =
+  | Leaf(Language.Exp.t)
+  | Group(
+      [
+        | `List
+        | `Tuple
+        | `Ctor(string)
+      ],
+      list((option(string), value)),
+    );
+
+let rec to_exp = (v: value): Language.Exp.t => {
+  open Language.IdTagged.FreshGrammar.Exp;
+  let item = ((name, v)) =>
+    switch (name) {
+    | Some(l) => tup_label(label(l), to_exp(v))
+    | None => to_exp(v)
+    };
+  switch (v) {
+  | Leaf(e) => e
+  | Group(`List, items) => list_lit(List.map(items, ~f=item))
+  | Group(`Tuple, items) => tuple(List.map(items, ~f=item))
+  | Group(`Ctor(name), items) =>
+    ap(Forward, constructor(name, None), tuple(List.map(items, ~f=item)))
+  };
+};
+
+/* Each part's path, with its number of items. */
+let rec parts = (~key="", v: value): list((string, int)) =>
+  switch (v) {
+  | Leaf(_) => [(key, 0)]
+  | Group(_, items) => [
+      (key, List.length(items)),
+      ...List.concat_mapi(items, ~f=(i, (_, v)) =>
+           parts(
+             ~key=
+               String.is_empty(key)
+                 ? Int.to_string(i) : sprintf("%s.%d", key, i),
+             v,
+           )
+         ),
+    ]
+  };
+
+let gen_value: QCheck.Gen.t(value) = {
+  open QCheck.Gen;
+  module E = Language.IdTagged.FreshGrammar.Exp;
+  let leaf =
+    oneof([
+      map(n => Leaf(E.int(n)), 0 -- 99999),
+      map(
+        s => Leaf(E.string(s)),
+        string_size(
+          ~gen=oneof([char_range('a', 'z'), return(' ')]),
+          0 -- 40,
+        ),
+      ),
+    ]);
+  let rec group = depth => {
+    let part = depth == 1 ? leaf : oneof([leaf, group(depth - 1)]);
+    let unnamed = map(v => (None, v));
+    oneof([
+      map(vs => Group(`List, vs), list_size(1 -- 20, unnamed(leaf))),
+      map(vs => Group(`List, vs), list_size(1 -- 5, unnamed(part))),
+      map(vs => Group(`Tuple, vs), list_size(2 -- 5, unnamed(part))),
+      map(
+        vs =>
+          Group(
+            `Tuple,
+            List.mapi(vs, ~f=(i, v) => (Some(sprintf("f%d", i)), v)),
+          ),
+        list_size(1 -- 6, part),
+      ),
+      map(
+        vs => Group(`Ctor("Node"), vs),
+        list_size(2 -- 4, unnamed(part)),
+      ),
+    ]);
+  };
+  int_range(1, 3) >>= group;
+};
+
+let print_value = v =>
+  u.term_to_seg(~inline=true, Exp(to_exp(v))) |> u.seg_to_string;
+
+/* A value in a drawer of some width and height. */
+let property = (name, ~narrowest, holds) =>
+  QCheck_alcotest.to_alcotest(
+    QCheck.Test.make(
+      ~name,
+      ~count=300,
+      QCheck.make(
+        ~print=
+          ((v, width, rows)) =>
+            sprintf(
+              "%s\nin %d columns, %d rows",
+              print_value(v),
+              width,
+              rows,
+            ),
+        QCheck.Gen.(triple(gen_value, narrowest -- 100, 3 -- 30)),
+      ),
+      ((v, width, rows)) =>
+      holds(
+        v,
+        folds => layout(u, to_exp(v), ~width, ~rows, ~folds),
+        width,
+        rows,
+      )
+    ),
+  );
+
+let set = (key, b): folds => {
+  opened: [(key, b)],
+  shown: [],
+};
+
+/* The groups and leaves that fold or open, with whether each is open, from
+   top to bottom. */
+let rec heads = (o: out): list((string, bool)) =>
+  switch (o) {
+  | Row(_, Summary(key, _), _) => [(key, false)]
+  | Row(_, Pretty(key, _, _), _) =>
+    can_fold_leaf(key) ? [(key, true)] : []
+  | Row(_, Text(_) | More(_), _)
+  | Packed(_) => []
+  | Block(b) => [(b.key, true), ...List.concat_map(b.kids, ~f=heads)]
+  };
+
+let rec counts = (o: out): int =>
+  switch (o) {
+  | Row(_, More(_), _) => 1
+  | Row(_, Text(_) | Summary(_) | Pretty(_), _) => 0
+  | Packed(rows) =>
+    List.count(
+      List.concat(rows),
+      ~f=
+        fun
+        | PackedMore(_) => true
+        | Item(_) => false,
+    )
+  | Block(b) => List.sum((module Int), b.kids, ~f=counts)
+  };
+
+let rec blocks = (o: out): list(block) =>
+  switch (o) {
+  | Row(_)
+  | Packed(_) => []
+  | Block(b) => [b, ...List.concat_map(b.kids, ~f=blocks)]
+  };
+
+let rec replace = (key, row: out, o: out): out =>
+  switch (o) {
+  | Block(b) when String.equal(b.key, key) => row
+  | Block(b) =>
+    Block({
+      ...b,
+      kids: List.map(b.kids, ~f=replace(key, row)),
+    })
+  | Row(_)
+  | Packed(_) => o
+  };
+
+let rec summary_at = (key, o: out): option(string) =>
+  switch (o) {
+  | Row(_, Summary(k, t), _) =>
+    String.equal(k, key) ? Some(Lazy.force(t)) : None
+  | Row(_, Text(_) | Pretty(_) | More(_), _)
+  | Packed(_) => None
+  | Block(b) => List.find_map(b.kids, ~f=summary_at(key))
+  };
+
+let same_lines = (a, b) => List.equal(String.equal, lines(a), lines(b));
+
+let fits_drawer =
+  property(
+    "a layout stays within its rows and width",
+    ~narrowest=min_width,
+    (_, at, width, cap) => {
+      let o = at(no_folds);
+      rows(o) <= cap
+      && List.length(lines(o)) == rows(o)
+      && List.for_all(lines(o), ~f=l => Util.Unicode.length(l) <= width);
+    },
+  );
+
+let unfolded_is_whole =
+  property(
+    "unfolding everything shows the whole value",
+    ~narrowest=min_width,
+    (v, at, _, _) => {
+      let squash = String.filter(~f=c => !Char.is_whitespace(c));
+      let o =
+        at({
+          opened: List.map(parts(v), ~f=((key, _)) => (key, true)),
+          shown: parts(v),
+        });
+      String.equal(
+        squash(String.concat(lines(o))),
+        squash(print_value(v)),
+      );
+    },
+  );
+
+/* From 40 columns, a line three groups in has room for any head. */
+let fold_keeps_head =
+  property(
+    "folding a group changes its rows alone, to one with its label and head",
+    ~narrowest=40,
+    (_, at, width, _) => {
+      let o = at(no_folds);
+      List.for_all(
+        blocks(o),
+        ~f=({ key, label, opener, closer, suffix, _ }) => {
+          let folded = at(set(key, false));
+          switch (summary_at(key, folded)) {
+          | None => false
+          | Some(s) =>
+            String.is_prefix(s, ~prefix=opener)
+            && String.is_suffix(s, ~suffix=closer)
+            && List.for_all(lines(folded), ~f=l =>
+                 Util.Unicode.length(l) <= width
+               )
+            && same_lines(
+                 folded,
+                 replace(key, Row(label, Summary(key, lazy(s)), suffix), o),
+               )
+          };
+        },
+      );
+    },
+  );
+
+let fold_and_back =
+  property(
+    "a fold opened or folded and then put back leaves the layout as it was",
+    ~narrowest=min_width,
+    (_, at, _, _) => {
+      let o = at(no_folds);
+      List.for_all(
+        heads(o),
+        ~f=((key, is_open)) => {
+          let state = o =>
+            List.Assoc.find(heads(o), key, ~equal=String.equal);
+          Option.equal(
+            Bool.equal,
+            state(at(set(key, !is_open))),
+            Some(!is_open),
+          )
+          && same_lines(at(set(key, is_open)), o);
+        },
+      );
+    },
+  );
+
 module H = Virtual_dom_test_helpers.Node_helpers;
+
+let attr = (node: H.t, name): option(string) =>
+  switch (node) {
+  | Element({ attributes, _ }) =>
+    List.Assoc.find(attributes, name, ~equal=String.equal)
+  | Text(_)
+  | Widget => None
+  };
 
 /* The heads of [code]'s drawer that Tab can stop at, each with its path and
    aria-expanded, and what Enter, Space and other keys on each one do. */
@@ -740,13 +1098,6 @@ let test_heads_by_keyboard = () => {
       layout(u, value(code), ~width=40, ~rows, ~folds=no_folds),
     )
     |> H.unsafe_convert_exn;
-  let attr = (node: H.t, name): option(string) =>
-    switch (node) {
-    | Element({ attributes, _ }) =>
-      List.Assoc.find(attributes, name, ~equal=String.equal)
-    | Text(_)
-    | Widget => None
-    };
   let press = (node, key): list(string) => {
     calls := [];
     let js = Js_of_ocaml.Js.Unsafe.inject;
@@ -836,6 +1187,92 @@ let test_heads_by_keyboard = () => {
   );
 };
 
+let tab_stops =
+  property(
+    "Tab stops once at each fold and count, from top to bottom",
+    ~narrowest=min_width,
+    (_, at, _, _) => {
+      let o = at(no_folds);
+      let stops =
+        ValueOutlineView.mk(
+          ~tabbable=true,
+          ~on_fold=(_, _) => Ui_effect.Ignore,
+          ~on_show=(_, _) => Ui_effect.Ignore,
+          ~view_seg=_ => Virtual_dom.Vdom.Node.none,
+          o,
+        )
+        |> H.unsafe_convert_exn
+        |> H.select(_, ~selector="[tabindex=\"0\"]");
+      let folds =
+        List.filter_map(stops, ~f=n =>
+          Option.both(
+            attr(n, "data-fold-head"),
+            Option.map(attr(n, "aria-expanded"), ~f=Bool.of_string),
+          )
+        );
+      List.equal(Poly.equal, folds, heads(o))
+      && List.length(stops) == List.length(folds)
+      + counts(o);
+    },
+  );
+
+/* The caret follows the focus to a probe only when a key moved it there. */
+let test_focus_indicates_probe = () => {
+  let caret_moves = (~indicated, ~by_keyboard) => {
+    let moved = ref(false);
+    let js = Js_of_ocaml.Js.Unsafe.inject;
+    Virtual_dom.Vdom.Node.div(
+      ~attrs=[
+        Virtual_dom.Vdom.Attr.on_focus_js_of_ocaml(
+          ProbeProj.indicate_on_focus(
+            ~indicated,
+            ~indicate=Ui_effect.of_sync_fun(() => moved := true, ()),
+          ),
+        ),
+      ],
+      [],
+    )
+    |> H.unsafe_convert_exn
+    |> H.trigger(
+         ~event_name="onfocus",
+         ~extra_fields=[
+           (
+             "currentTarget",
+             Js_of_ocaml.Js.Unsafe.obj([|
+               (
+                 "matches",
+                 js(
+                   Js_of_ocaml.Js.wrap_callback(_ =>
+                     Js_of_ocaml.Js.bool(by_keyboard)
+                   ),
+                 ),
+               ),
+             |]),
+           ),
+         ],
+       );
+    moved^;
+  };
+  check(
+    bool,
+    "Tab to another probe",
+    true,
+    caret_moves(~indicated=false, ~by_keyboard=true),
+  );
+  check(
+    bool,
+    "a press, which moves the caret itself",
+    false,
+    caret_moves(~indicated=false, ~by_keyboard=false),
+  );
+  check(
+    bool,
+    "back to the probe with the caret",
+    false,
+    caret_moves(~indicated=true, ~by_keyboard=true),
+  );
+};
+
 let tests = (
   "ValueOutline",
   [
@@ -854,6 +1291,11 @@ let tests = (
       "a reopened list shows whole",
       `Quick,
       test_reopened_list_shows_whole,
+    ),
+    test_case(
+      "a refolded list shows whole",
+      `Quick,
+      test_refolded_list_shows_whole,
     ),
     test_case("chunk", `Quick, test_chunk),
     test_case("code leaf summaries", `Quick, test_code_leaf_summaries),
@@ -896,5 +1338,16 @@ let tests = (
     test_case("other shapes", `Quick, test_other_shapes),
     test_case("rows fit the width", `Quick, test_rows_fit_width),
     test_case("fit stays within the cap", `Quick, test_fit_within_cap),
+    test_case("folding forms", `Quick, test_folding_forms),
+    test_case(
+      "keyboard focus indicates the probe",
+      `Quick,
+      test_focus_indicates_probe,
+    ),
+    fits_drawer,
+    unfolded_is_whole,
+    fold_keeps_head,
+    fold_and_back,
+    tab_stops,
   ],
 );
