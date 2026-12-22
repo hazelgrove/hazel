@@ -246,7 +246,7 @@ let meta = (a: t): action_meta =>
       label: "Normalize Spacing",
       section: Formatting,
       mdIcon: "space_bar",
-      default_binding: Unbound,
+      default_binding: Bound([Meta], "s"),
     }
   | PrettyPrint => {
       label: "Pretty Print",
@@ -479,3 +479,10 @@ let string_of_binding = S.string_of_binding;
 
 let default_hotkey = (a: t): option(string) =>
   string_of_binding(default_binding(a));
+
+/* The key that runs an action: the user's from the Shortcuts slide (None if
+   the slide leaves it Unbound), else the default. */
+let hotkey =
+    (~overrides: list((string, option(string))), a: t): option(string) =>
+  List.Assoc.find(overrides, label(a), ~equal=String.equal)
+  |> Option.value(~default=default_hotkey(a));

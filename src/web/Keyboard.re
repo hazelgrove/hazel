@@ -25,6 +25,10 @@ let mouse_modifier_chunk =
 let kbd_default_chunk: Action.chunkiness = ByChar;
 let kbd_modifier_chunk: Action.chunkiness = BySmart;
 
+/* Keys fixed in the code editor. One handled here never reaches the command
+   palette's hotkeys, so an action whose key the user can rebind must not have
+   that key here: ShortcutAction and the Shortcuts slide would no longer
+   decide it. */
 let handle_key_event = (k: Key.t): option(Action.t) => {
   let now = (a: Action.t) => Some(a);
   let def = kbd_default_chunk;
@@ -85,7 +89,6 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | "ArrowRight" => now(Select(Resize(Line(Right))))
     | "ArrowUp" => now(Select(Resize(Start)))
     | "ArrowDown" => now(Select(Resize(End)))
-    | "s" => now(Format(Pretty))
     | _ => None
     }
   | { key: D(key), sys: PC, shift: Down, meta: Up, ctrl: Down, alt: Up, _ } =>
@@ -97,7 +100,6 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | "Home" => now(Select(Resize(Start)))
     | "End" => now(Select(Resize(End)))
     | "e" => now(Probe(ToggleAuto))
-    | "s" => now(Format(Pretty))
     | "Backspace" => now(Destruct(Line(Left)))
     | _ => None
     }
@@ -106,7 +108,6 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | "d" => now(Select(Term(Current)))
     | "a" => now(Select(All))
     | "e" => now(Probe(ToggleManual))
-    | "s" => now(Format(Spacing))
     | "[" => now(AdjustIndent(Left, Always))
     | "]" => now(AdjustIndent(Right, Always))
     | "/" => Some(Buffer(Set(TyDi)))
@@ -123,7 +124,6 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | "d" => now(Select(Term(Current)))
     | "a" => now(Select(All))
     | "e" => now(Probe(ToggleManual))
-    | "s" => now(Format(Spacing))
     | "[" => now(AdjustIndent(Left, Always))
     | "]" => now(AdjustIndent(Right, Always))
     | "/" => Some(Buffer(Set(TyDi)))
