@@ -1079,6 +1079,16 @@ let (parse_cases, agreement_cases, read_back_cases) =
           "ascribed unit fun param, parenthesized type",
           "fun () : (()) -> 2",
         ),
+        agrees_on_each_test(
+          "a lone labeled fun parameter",
+          [
+            "fun a=x -> x",
+            "fun a=x : Int -> x",
+            "fun a=P(b=x) :: y -> x",
+            "fix a=x -> x",
+            "forall a=x -> x",
+          ],
+        ),
         menhir_maketerm_equivalent_test(
           "multi-param fun three",
           "fun nodes, x, y -> nodes + x + y",

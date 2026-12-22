@@ -574,7 +574,9 @@ funConsPat:
     | p = funConsElem; CONS; rest = funConsPat; { ConsPat(p, rest) }
 
 funPat:
-    | p = funAscElem; { p }
+    | p = funHoleChain; { p }
+    (* A lone labeled parameter is a one-field tuple: `fun a=x -> e` *)
+    | l = label; SINGLE_EQUAL; p = funAscElem; { TuplePat([TupLabelPat(LabelPat(l), p)]) }
     (* Multi-parameter sugar: fun a, b -> e binds a tuple pattern *)
     | p = funAscElem; COMMA; ps = separated_nonempty_list(COMMA, funAscElem);
       { TuplePat(p :: ps) }
