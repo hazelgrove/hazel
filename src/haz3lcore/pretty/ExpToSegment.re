@@ -4420,7 +4420,9 @@ let rec strip_synthesized_shards =
           rest,
         )
       };
-    | [p, ...rest] => go([p, ...acc], rest)
+    | [Grout(_) as p, ...rest]
+    | [Secondary(_) as p, ...rest]
+    | [Projector(_) as p, ...rest] => go([p, ...acc], rest)
     };
   go([], seg) |> remold_unclosed;
 };
