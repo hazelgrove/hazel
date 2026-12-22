@@ -317,11 +317,6 @@ map@<Int, Int>((fun x -> x + 1), [1, 2, 3])|},
         );
       },
     ),
-    /* Type-level `abs a -> body` is the prefix-binder spelling
-       of `type T(a) = body`. End-to-end check: declare the alias
-       with the new syntax and use it through a polymorphic
-       constructor — `Some(3)` should evaluate to a fully-
-       specialized constructor (not stuck on a `TypAp` wrapper). */
     /* Constructors of a curried abs alias get a schema over both
        parameters (Max's "D is not found" on #2254). */
     test_case("curried abs alias constructors evaluate", `Quick, () =>
@@ -413,6 +408,11 @@ let f = Some in
 (a, b, f(2))|},
       )
     ),
+    /* Type-level `abs a -> body` is the prefix-binder spelling
+       of `type T(a) = body`. End-to-end check: declare the alias
+       with the new syntax and use it through a polymorphic
+       constructor — `Some(3)` should evaluate to a fully-
+       specialized constructor (not stuck on a `TypAp` wrapper). */
     test_case(
       "type-level abs: type Option = abs a -> + None + Some(a)",
       `Quick,
