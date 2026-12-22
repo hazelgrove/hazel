@@ -174,27 +174,6 @@ let shape_affix =
   go((d == Left ? List.rev : Fn.id)(affix), r);
 };
 
-/* Do these parent sorts place us among the members of a module or signature,
-   where `;` separates members? */
-let among_members =
-  List.exists(~f=s => Sort.equal(s, Sort.Mod) || Sort.equal(s, Sort.Sig));
-
-/* A module or signature body still missing its `}`: any `;` after it separates
-   its own members, not those around it. */
-let opens_body = (t: Tile.t): bool =>
-  Tile.has_label_of(t, ModBody) && !Tile.has_end(Right, t);
-
-/* Split at the `;` that ends the current member. */
-let rec split_member = (seg: t): (t, t) =>
-  switch (seg) {
-  | [] => ([], [])
-  | [Tile(t), ..._] when Tile.is_semi(t) => ([], seg)
-  | [Tile(t), ..._] when opens_body(t) => (seg, [])
-  | [hd, ...tl] =>
-    let (member, rest) = split_member(tl);
-    ([hd, ...member], rest);
-  };
-
 let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t) =>
   switch (s) {
   | Drv(_) => remold_template(s, shape, seg)
@@ -332,19 +311,6 @@ and remold_template_uni = (sort: Sort.t, shape, seg: t): (t, Nib.Shape.t, t) => 
     }
   };
 }
-/* Remold a tile still missing its right end, and what follows it at the sort
-   its right nib asks for (e.g. the rules of a `case` without its `end`).
-   That reaches the end of the segment or, among members, of the member:
-   the members after it are returned as the rest. */
-and remold_open = (t: Tile.t, tl: t, parent_sorts): (t, Nib.Shape.t, t) => {
-  let (_, r) = Tile.nibs(t);
-  let (inside, rest) =
-    among_members(parent_sorts) && !opens_body(t)
-      ? split_member(tl) : (tl, []);
-  let remolded = remold(~shape=r.shape, inside, r.sort);
-  let (_, shape, _) = shape_affix(Left, remolded, r.shape);
-  ([Tile(t), ...remolded], shape, rest);
-}
 and remold_typ = (shape, seg: t): t =>
   switch (seg) {
   | [] => []
@@ -382,14 +348,27 @@ and remold_typ_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
          handle it as ModSeq/SigSeq. This handles cases like `type T = Int;` where ;
          follows a Typ child of ModType or SigType. */
       switch (remold_tile(Typ, shape, t)) {
-      | None when Tile.is_semi(t) && among_members(parent_sorts) => (
+      | None
+          when
+            Tile.is_semi(t)
+            && List.exists(
+                 ~f=
+                   fun
+                   | Sort.Mod
+                   | Sort.Sig => true
+                   | _ => false,
+                 parent_sorts,
+               ) => (
           [],
           shape,
           seg,
         )
       | None => ([], shape, seg)
       | Some(t) when !Tile.has_end(Right, t) =>
-        remold_open(t, tl, parent_sorts)
+        let (_, r) = Tile.nibs(t);
+        let remolded = remold(~shape=r.shape, tl, r.sort);
+        let (_, shape, _) = shape_affix(Left, remolded, r.shape);
+        ([Tile(t), ...remolded], shape, []);
       | Some(t)
           when
             Tile.has_label_of(t, Comma)
@@ -423,7 +402,10 @@ and remold_pat_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
       switch (remold_tile(Pat, shape, t)) {
       | None => ([], shape, seg)
       | Some(t) when !Tile.has_end(Right, t) =>
-        remold_open(t, tl, parent_sorts)
+        let (_, r) = Tile.nibs(t);
+        let remolded = remold(~shape=r.shape, tl, r.sort);
+        let (_, shape, _) = shape_affix(Left, remolded, r.shape);
+        ([Tile(t), ...remolded], shape, []);
       | Some(t) =>
         switch (Tile.nibs(t)) {
         | (_, { shape, sort: Typ }) =>
@@ -483,7 +465,10 @@ and remold_tpat_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
       switch (remold_tile(TPat, shape, t)) {
       | None => ([], shape, seg)
       | Some(t) when !Tile.has_end(Right, t) =>
-        remold_open(t, tl, parent_sorts)
+        let (_, r) = Tile.nibs(t);
+        let remolded = remold(~shape=r.shape, tl, r.sort);
+        let (_, shape, _) = shape_affix(Left, remolded, r.shape);
+        ([Tile(t), ...remolded], shape, []);
       | Some(t) =>
         switch (Tile.nibs(t)) {
         | _ =>
@@ -539,8 +524,19 @@ and remold_exp_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
     | Tile(t) =>
       switch (remold_tile(Exp, shape, t)) {
       | None => ([], shape, seg)
+      /* An open form takes in everything up to its closing delimiter, and
+         until that is typed we cannot know where it will be. So among a
+         module's members the `;` and the members after an open form read as
+         part of it until it closes, as in the rest of the language.
+         Ending it at the `;` instead would misread `(a; let x = 1 in x)`:
+         its `let` would become a member's, without an `in`, and the `in`
+         typed next could go to a `let` around the parentheses. Closing the
+         form could not undo that. */
       | Some(t) when !Tile.has_end(Right, t) =>
-        remold_open(t, tl, parent_sorts)
+        let (_, r) = Tile.nibs(t);
+        let remolded = remold(~shape=r.shape, tl, r.sort);
+        let (_, shape, _) = shape_affix(Left, remolded, r.shape);
+        ([Tile(t), ...remolded], shape, []);
       /* If we encounter ; and Mod is a parent sort, return to let Mod handle it as ModSeq.
          NOTE: This creates a grammatical ambiguity - we're prioritizing ModSeq over CellJoin
          when inside a module context. This may not always be desired if someone wants an
@@ -684,7 +680,10 @@ and remold_mod_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
       switch (remold_tile(Mod, shape, t)) {
       | None => ([], shape, seg)
       | Some(t) when !Tile.has_end(Right, t) =>
-        remold_open(t, tl, [Sort.Mod, ...parent_sorts])
+        let (_, r) = Tile.nibs(t);
+        let remolded = remold(~shape=r.shape, tl, r.sort);
+        let (_, shape, _) = shape_affix(Left, remolded, r.shape);
+        ([Tile(t), ...remolded], shape, []);
       | Some(t) =>
         switch (Tile.nibs(t)) {
         | (_, { shape, sort: Pat }) =>
@@ -740,8 +739,9 @@ and remold_mod = (shape, seg: t): t =>
           remolded @ remold_mod(shape, rest)
         }
       | Some(t) when !Tile.has_end(Right, t) =>
-        let (remolded, shape, rest) = remold_open(t, tl, [Mod]);
-        remolded @ remold_mod(shape, rest);
+        let (_, r) = Tile.nibs(t);
+        let remolded = remold(~shape=r.shape, tl, r.sort);
+        [Tile(t), ...remolded];
       | Some(t) =>
         switch (Tile.nibs(t)) {
         | (_, { shape, sort: Pat }) =>
@@ -773,8 +773,9 @@ and remold_sig = (shape, seg: t): t =>
       switch (remold_tile(Sig, shape, t)) {
       | None => [Tile(t), ...remold_sig(snd(Tile.shapes(t)), tl)]
       | Some(t) when !Tile.has_end(Right, t) =>
-        let (remolded, shape, rest) = remold_open(t, tl, [Sig]);
-        remolded @ remold_sig(shape, rest);
+        let (_, r) = Tile.nibs(t);
+        let remolded = remold(~shape=r.shape, tl, r.sort);
+        [Tile(t), ...remolded];
       | Some(t) =>
         switch (Tile.nibs(t)) {
         | (_, { shape, sort: Pat }) =>

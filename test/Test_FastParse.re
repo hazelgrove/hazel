@@ -73,8 +73,12 @@ let semantic = (name, txt) =>
     },
   );
 
-/* Type `typed` key by key at the ¦ among a module's members, and check the
-   label and sort of every tile at the members' level, in order. */
+/* A module with an empty line, ¦, among its members, and the caret there. */
+let member_line = "let m = {\n  let a = 1;\n  ¦\n} in m";
+let at_member_line = () => Test_TabDispatch.padding_zipper(member_line);
+
+/* The labels and sorts of the tiles at the members' level, in order, after
+   typing `typed` key by key on the member line. */
 let members_typed_in = (name, typed, expected) =>
   test_case(
     name ++ " (typed among members)",
@@ -82,9 +86,7 @@ let members_typed_in = (name, typed, expected) =>
     () => {
       let z =
         Test_Editing.perform(
-          Test_TabDispatch.padding_zipper(
-            "let m = {\n  let a = 1;\n  ¦\n} in m",
-          ),
+          at_member_line(),
           List.map(Token.to_list(typed), ~f=c => Action.Insert(c)),
         );
       let tiles = List.filter_map(~f=Piece.is_tile);
@@ -102,6 +104,132 @@ let members_typed_in = (name, typed, expected) =>
         |> List.map(~f=(t: Tile.t) =>
              (String.concat(~sep=" ", Tile.label(t)), t.sort)
            ),
+      );
+    },
+  );
+
+/* Type `keys` one by one. Test_Editing.perform also derives the statics and
+   the syntax cache after each key. These insertions do not depend on them, and
+   they take most of the time. */
+let type_keys = (z: Zipper.t, keys: string): Zipper.t => {
+  let syntax = CachedSyntax.init(z);
+  List.fold_left(Token.to_list(keys), ~init=z, ~f=(z, c) =>
+    switch (
+      Perform.go(
+        ~settings=Test_Editing.default_settings,
+        ~statics=CachedStatics.empty,
+        ~syntax,
+        ~root=Exp,
+        Insert(c),
+        {
+          zipper: z,
+          col_target: None,
+        },
+      )
+    ) {
+    | Ok(z) => z
+    | Error(e) => fail(Action.Failure.show(e))
+    }
+  );
+};
+
+/* Every tile's text, sort and children, without whitespace and grout. A
+   tile still missing a delimiter is marked `...`. */
+let rec show_tiles = (seg: Segment.t): string =>
+  List.filter_map(seg, ~f=Piece.is_tile)
+  |> List.map(~f=(t: Tile.t) =>
+       String.concat(~sep=" ", Tile.effective_label(t))
+       ++ (Tile.is_complete(t) ? ":" : "...:")
+       ++ Sort.show(t.sort)
+       ++ (
+         List.is_empty(t.children)
+           ? ""
+           : "<"
+             ++ String.concat(
+                  ~sep=" / ",
+                  List.map(t.children, ~f=show_tiles),
+                )
+             ++ ">"
+       )
+     )
+  |> String.concat(~sep="  ");
+
+/* Check that a program typed so far has the tiles and the term of the same
+   text parsed whole. */
+let check_as_whole = (z: Zipper.t, text: string): unit => {
+  let typed = Zipper.unselect_and_zip(z);
+  switch (FastParse.of_text(~root=Exp, text)) {
+  | None => fail("does not parse whole: " ++ text)
+  | Some(whole) =>
+    check(
+      string,
+      "tiles of " ++ text,
+      show_tiles(whole),
+      show_tiles(typed),
+    );
+    check(
+      bool,
+      "same term: " ++ text,
+      true,
+      Language.Equality.(
+        equality({
+          ...syntactic_settings,
+          ignore_parens: false,
+        }).
+          exp
+      )(
+        MakeTerm.go(typed).term,
+        MakeTerm.go(whole).term,
+      ),
+    );
+  };
+};
+
+/* Type each member key by key on the member line, and compare with the text
+   parsed whole twice: when the member is complete, and with a member after
+   it. */
+let members_as_whole = (name, members) =>
+  test_case(
+    name ++ " (typed among members, as parsed whole)",
+    `Quick,
+    () => {
+      let start = at_member_line();
+      let program = member =>
+        String.substr_replace_first(member_line, ~pattern="¦", ~with_=member);
+      List.iter(
+        members,
+        ~f=member => {
+          let z = type_keys(start, member);
+          check_as_whole(z, program(member));
+          let next = "; let d = 2";
+          check_as_whole(type_keys(z, next), program(member ++ next));
+        },
+      );
+    },
+  );
+
+/* Type a member key by key on the member line, and check all its tiles when
+   it is complete and with a member after it. For what the batch parser does
+   not read, such as a bare `;` in a rule. */
+let member_tiles = (typed, expected) =>
+  test_case(
+    typed ++ " (typed among members, tiles)",
+    `Quick,
+    () => {
+      let check_tiles = (z, members) =>
+        check(
+          string,
+          "the program's tiles",
+          "let = in:Exp<m:Pat / { }:Exp<let =:Mod<a:Pat>  1:Exp  ;:Mod  "
+          ++ members
+          ++ ">>  m:Exp",
+          show_tiles(Zipper.unselect_and_zip(z)),
+        );
+      let z = type_keys(at_member_line(), typed);
+      check_tiles(z, expected);
+      check_tiles(
+        type_keys(z, "; let d = 2"),
+        expected ++ "  ;:Mod  let =:Mod<d:Pat>  2:Exp",
       );
     },
   );
@@ -320,140 +448,41 @@ let tests = (
         ("| =>", Rul),
       ],
     ),
-    members_typed_in(
-      "a member after a case without its end",
-      "case a | b => c; let d = 2",
+    /* While a form is open, the members typed after it are part of it, so
+       these check it closed. */
+    members_as_whole(
+      "a form through to its closing delimiter",
       [
-        ("case end", Exp),
-        ("a", Exp),
-        ("| =>", Rul),
-        ("c", Exp),
-        (";", Mod),
-        ("let =", Mod),
-        ("2", Exp),
+        "case a | b => c end",
+        "let b = case a | b => c end",
+        "(a)",
+        "let b = 1",
+        "let (b) = 1",
+        "type t = Int",
+        "type t = (Int)",
+        "fun x -> x",
+        "(case a | b => c end)",
+        "let b : { type t = (Int); type u = Int } = c",
+        "let b : ({ type t = Int; type u = Int }) = c",
       ],
     ),
-    members_typed_in(
-      "a member after a definition's case without its end",
-      "let b = case a | b => c; let d = 2",
+    members_as_whole(
+      "a `;` inside a form",
       [
-        ("let =", Mod),
-        ("case end", Exp),
-        ("a", Exp),
-        ("| =>", Rul),
-        ("c", Exp),
-        (";", Mod),
-        ("let =", Mod),
-        ("2", Exp),
+        "(a; b)",
+        "let f = (a; b)",
+        "(a; let x = 1 in x)",
+        "let f = fun u -> (a; let x = 1 in x)",
+        "let g = let y = (a; let x = 1 in x) in y",
       ],
     ),
-    members_typed_in(
-      "a member after an unclosed paren",
-      "(a; let d = 2",
-      [("( )", Exp), ("a", Exp), (";", Mod), ("let =", Mod), ("2", Exp)],
+    member_tiles(
+      "case a | b => c; k | e => g end",
+      "case end:Exp<a:Exp  | =>:Rul<b:Pat>  c:Exp  ;:Exp  k:Exp  | =>:Rul<e:Pat>  g:Exp>",
     ),
-    members_typed_in(
-      "a member after a let without its =",
-      "let b; let d = 2",
-      [
-        ("let =", Mod),
-        ("b", Pat),
-        (";", Mod),
-        ("let =", Mod),
-        ("2", Exp),
-      ],
-    ),
-    members_typed_in(
-      "a member after an unclosed pattern",
-      "let (b; let d = 2",
-      [
-        ("let =", Mod),
-        ("( )", Pat),
-        ("b", Pat),
-        (";", Mod),
-        ("let =", Mod),
-        ("2", Exp),
-      ],
-    ),
-    members_typed_in(
-      "a member after a type without its =",
-      "type t; let d = 2",
-      [
-        ("type =", Mod),
-        ("t", TPat),
-        (";", Mod),
-        ("let =", Mod),
-        ("2", Exp),
-      ],
-    ),
-    members_typed_in(
-      "a member after an unclosed type",
-      "type t = (Int; let d = 2",
-      [
-        ("type =", Mod),
-        ("( )", Typ),
-        ("Int", Typ),
-        (";", Mod),
-        ("let =", Mod),
-        ("2", Exp),
-      ],
-    ),
-    members_typed_in(
-      "a member after a fun without its ->",
-      "fun x; let d = 2",
-      [
-        ("fun ->", Exp),
-        ("x", Pat),
-        (";", Mod),
-        ("let =", Mod),
-        ("2", Exp),
-      ],
-    ),
-    members_typed_in(
-      "a member after a case without its end in an unclosed paren",
-      "(case a | b => c; let d = 2",
-      [
-        ("( )", Exp),
-        ("case end", Exp),
-        ("a", Exp),
-        ("| =>", Rul),
-        ("c", Exp),
-        (";", Mod),
-        ("let =", Mod),
-        ("2", Exp),
-      ],
-    ),
-    members_typed_in(
-      "a signature's member after an unclosed type",
-      "let b : { type t = (Int; type u = Int",
-      [
-        ("let =", Mod),
-        ("b", Pat),
-        (":", Pat),
-        ("{ }", Typ),
-        ("type =", Sig),
-        ("( )", Typ),
-        ("Int", Typ),
-        (";", Sig),
-        ("type =", Sig),
-        ("Int", Typ),
-      ],
-    ),
-    members_typed_in(
-      "a member of a signature in an unclosed paren",
-      "let b : ({ type t = Int; type u = Int",
-      [
-        ("let =", Mod),
-        ("b", Pat),
-        (":", Pat),
-        ("( )", Typ),
-        ("{ }", Typ),
-        ("type =", Sig),
-        ("Int", Typ),
-        (";", Sig),
-        ("type =", Sig),
-        ("Int", Typ),
-      ],
+    member_tiles(
+      "let f = case a | b => c; k | e => g end",
+      "let =:Mod<f:Pat>  case end:Exp<a:Exp  | =>:Rul<b:Pat>  c:Exp  ;:Exp  k:Exp  | =>:Rul<e:Pat>  g:Exp>",
     ),
     semantic("case with ctor pats", "case a | Down(x, y) => x | Up => 0 end"),
     rejected("unbalanced brace", "let m = { let a = 1 in m"),
