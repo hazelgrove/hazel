@@ -744,7 +744,7 @@ let fits_memo: ref(list(((Exp.t, int, int), base))) = ref([]);
 let layouts: ref(list(((Exp.t, int, int, folds), out))) = ref([]);
 
 let remember = (memo, k, v) => {
-  memo := [(k, v), ...ListUtil.take(memo_size - 1, memo^)];
+  memo := [(k, v), ...List.take(memo^, memo_size - 1)];
   v;
 };
 

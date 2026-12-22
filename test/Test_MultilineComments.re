@@ -132,11 +132,7 @@ let tests = (
         bool,
         "comment rows retained",
         true,
-        StringUtil.plain_search(
-          "# first\n  中🙂\n\nlast #",
-          printed(z),
-          0,
-        )
+        StringUtil.plain_search("# first\n  中🙂\n\nlast #", printed(z), 0)
         >= 0,
       );
     }),
@@ -339,6 +335,12 @@ let tests = (
       check_extents(
         [(1, 5, 6), (2, 2, 3)],
         select("# a\n      \n  b # 1", (1, 5), (2, 3)),
+      )
+    ),
+    run("a selection ending on a whitespace-only row draws its whitespace", () =>
+      check_extents(
+        [(0, 1, 3), (1, 0, 3)],
+        select("# a\n      \n  b # 1", (0, 1), (1, 3)),
       )
     ),
     run("wrap multiline selection as one block", () => {
@@ -822,7 +824,7 @@ let tests = (
         Zipper.unselect_and_zip(z)
         |> List.map(~f=(p: Piece.t) =>
              switch (p) {
-             | Grout({shape: Concave, _}) => "_"
+             | Grout({ shape: Concave, _ }) => "_"
              | _ => Option.value(Piece.token_of(p), ~default="?")
              }
            )

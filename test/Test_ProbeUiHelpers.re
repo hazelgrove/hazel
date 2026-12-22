@@ -263,7 +263,7 @@ let state_tests = [
       );
       check_transition(
         "renders as One",
-        ~active=s.owner,
+        ~active=Util.MenuListener.State.owner(s),
         ~owner="p",
         ~menu_open=false,
         "ignore",
@@ -287,7 +287,12 @@ let state_tests = [
         None,
         Util.MenuListener.State.key(s, ~menu_in_dom=() => false, "Enter"),
       );
-      check(option(string), "no owner", None, s.owner);
+      check(
+        option(string),
+        "no owner",
+        None,
+        Util.MenuListener.State.owner(s),
+      );
       check(
         effect,
         "a later menu-shaped element doesn't revive it",
@@ -334,7 +339,12 @@ let state_tests = [
           ~menu_in_dom=() => false,
         ),
       );
-      check(option(string), "no owner", None, s.owner);
+      check(
+        option(string),
+        "no owner",
+        None,
+        Util.MenuListener.State.owner(s),
+      );
     },
   ),
   test_case(

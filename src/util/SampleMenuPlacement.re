@@ -22,10 +22,10 @@ let place = (menu: Js.t(Dom_html.element)): unit =>
         ~menu_height=float_of_int(menu##.offsetHeight),
         ~menu_width=float_of_int(menu##.offsetWidth) +. inset,
         Menu.space_from(
-          ~anchor_top=rect##.top,
-          ~anchor_bot=rect##.bottom,
-          ~anchor_left=rect##.left,
-          ~anchor_right=rect##.right,
+          ~anchor_top=Js.to_float(rect##.top),
+          ~anchor_bot=Js.to_float(rect##.bottom),
+          ~anchor_left=Js.to_float(rect##.left),
+          ~anchor_right=Js.to_float(rect##.right),
         ),
       );
     Menu.set_open_class(menu, Some(dir));

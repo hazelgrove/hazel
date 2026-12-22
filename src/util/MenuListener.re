@@ -79,6 +79,8 @@ module State = {
     opened_at: 0.0,
   };
 
+  let owner = (s: t('e)): option(string) => s.owner;
+
   let is_open = (s: t('e)): bool => Option.is_some(s.owner);
 
   let clear = (s: t('e)): unit => {
@@ -145,6 +147,18 @@ module State = {
     };
 };
 
+module type S = {
+  let sync:
+    (
+      ~owner: string=?,
+      ~menu_open: bool,
+      ~on_close: unit => Effect.t(unit),
+      ~handle_key: string => option(Effect.t(unit))=?,
+      unit
+    ) =>
+    unit;
+};
+
 let has_ancestor_with_class =
     (elem: Js.t(Dom_html.element), class_name: string): bool => {
   let class_js = Js.string(class_name);
@@ -177,7 +191,7 @@ module Make = (C: Config) => {
 
   let execute_close = () =>
     switch (State.close(state, ~now, ~menu_in_dom)) {
-    | Some(effect) => Effect.Expert.handle(effect)
+    | Some(effect) => Effect.Expert.handle(~on_exn=raise, effect)
     | None => ()
     };
 
@@ -215,7 +229,7 @@ module Make = (C: Config) => {
             ();
           };
         }),
-        0.0,
+        Js.float(0.0),
       );
     ();
   };
@@ -264,7 +278,7 @@ module Make = (C: Config) => {
               | Some(effect) =>
                 Dom.preventDefault(evt);
                 Dom_html.stopPropagation(evt);
-                Effect.Expert.handle(effect);
+                Effect.Expert.handle(~on_exn=raise, effect);
               | None => ()
               }
             }

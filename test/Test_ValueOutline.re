@@ -458,14 +458,14 @@ let test_drawer_width_floor = () => {
   /* a later sample narrowed inline still draws at the floor in the drawer */
   switch (Test_DynamicTypInfer.first_probe_samples_and_ctx(root_leaf)) {
   | ([sample, ..._], _) =>
-    Stdlib.Hashtbl.replace(ProbeProj.SampleLength.lengths, sample.id, 5);
+    Hashtbl.set(ProbeProj.SampleLength.lengths, ~key=sample.id, ~data=5);
     let w =
       ProbeProj.DrawerHeight.sample_width(
         ProbeProj.init_probe_model,
         ~first=None,
         sample,
       );
-    Stdlib.Hashtbl.remove(ProbeProj.SampleLength.lengths, sample.id);
+    Hashtbl.remove(ProbeProj.SampleLength.lengths, sample.id);
     check(int, "a narrow later sample stops at the floor", min_width, w);
   | ([], _) => fail("no sample")
   };

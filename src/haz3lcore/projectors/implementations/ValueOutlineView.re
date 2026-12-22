@@ -1,3 +1,6 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Virtual_dom.Vdom;
 open Node;
 open Js_of_ocaml;
@@ -33,11 +36,14 @@ let reveal_later = (head: Js.t(Dom_html.element), key: string): unit =>
       | Some(el) =>
         let r = el##getBoundingClientRect;
         let c = wrapper##getBoundingClientRect;
-        let below = r##.bottom -. c##.bottom;
+        let below = Js.to_float(r##.bottom) -. Js.to_float(c##.bottom);
         if (Float.(below > 0.)) {
           Util.JsUtil.adjust_scroll(
             wrapper,
-            Float.min(below, Float.max(0., r##.top -. c##.top)),
+            Float.min(
+              below,
+              Float.max(0., Js.to_float(r##.top) -. Js.to_float(c##.top)),
+            ),
           );
         };
       | None => ()
@@ -65,7 +71,7 @@ let head =
     ~attrs=[
       Attr.classes(["fold-head", kind] @ (bare ? ["bare"] : [])),
       /* Alt, Cmd and Ctrl clicks are the sample's (menu, pin) */
-      Attr.on_click(e =>
+      Attr.on_click_js_of_ocaml(e =>
         Js.to_bool(e##.altKey)
         || Util.Key.meta_held(e)
         || Util.Key.ctrl_held(e)
@@ -73,8 +79,8 @@ let head =
       ),
       /* a quick second click must not reach the sample's dbl-click
          (which toggles One/Many), nor select a word */
-      Attr.on_double_click(_ => Effect.Stop_propagation),
-      Attr.on_mousedown(evt => {
+      Attr.on_double_click_js_of_ocaml(_ => Effect.Stop_propagation),
+      Attr.on_mousedown_js_of_ocaml(evt => {
         let detail: int = Js.Unsafe.get(evt, "detail");
         detail > 1 ? Effect.Prevent_default : Effect.Ignore;
       }),
