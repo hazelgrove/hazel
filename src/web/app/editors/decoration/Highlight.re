@@ -729,7 +729,8 @@ let clip_char_selection =
             ? p.col + Token.columns(List.hd_exn(lines(after)))
             : p.col - Token.columns(ListUtil.last(lines(before))),
         );
-      | _ =>
+      | (None, _)
+      | (Some(_), None) =>
         let p = Direction.equal(d, Left) ? m.origin : m.last;
         (p, p.col);
       };
