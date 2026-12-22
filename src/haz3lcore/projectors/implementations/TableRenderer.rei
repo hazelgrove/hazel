@@ -1,9 +1,9 @@
 /* TableRenderer - A reusable module for rendering interactive tables with column operations */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type menu_state = option((int, Util.Menu.t));
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type m = {menu_state};
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type a =
   | CloseMenu
   | ShowMenu(int)

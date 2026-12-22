@@ -1,0 +1,78 @@
+/* Request that the sample focus move to one of these probes; by default an
+   explicit request. An automatic one never replaces a pending explicit one. */
+let set_pending_probe:
+  (~kind: Refractors.request_kind=?, list(Language.Id.t), Zipper.t) =>
+  Zipper.t;
+let auto_focus: Zipper.t => bool;
+let has_probe: (Language.Id.t, Zipper.t) => bool;
+let maybe_reset_cursor: Zipper.t => Zipper.t;
+let rm_multi:
+  (
+    ~drill: bool=?,
+    ~reset: bool=?,
+    ~syntax: CachedSyntax.t,
+    ~info_map: Language.Statics.Map.t,
+    Language.Id.t,
+    Zipper.t
+  ) =>
+  Zipper.t;
+let rm_manual: (list(Language.Id.t), Zipper.t) => Zipper.t;
+let remove_colliding_probes: (~syntax: CachedSyntax.t, Zipper.t) => Zipper.t;
+let add_manual:
+  (~syntax: CachedSyntax.t, Language.Id.t, Language.Statics.Map.t, Zipper.t) =>
+  Zipper.t;
+let toggle_manual:
+  (
+    ~syntax: CachedSyntax.t,
+    Language.Id.t,
+    ~info_map: Language.Statics.Map.t,
+    Zipper.t
+  ) =>
+  Zipper.t;
+/* Exempt terms from auto-probing. */
+let add_suppression: (list(Language.Id.t), Zipper.t) => Zipper.t;
+let add_ids_from_multi_term:
+  (~syntax: CachedSyntax.t, ~info_map: Language.Statics.Map.t, Zipper.t) =>
+  Zipper.t;
+let add_multi:
+  (
+    Language.Id.t,
+    ~drill: bool=?,
+    ~set_pending_cursor: bool=?,
+    ~kind: Refractors.request_kind=?,
+    ~syntax: CachedSyntax.t,
+    ~info_map: Language.Statics.Map.t,
+    Zipper.t
+  ) =>
+  Zipper.t;
+/* The toggle at a term, whatever kind of probe it has now. */
+let toggle_probe:
+  (
+    ~syntax: CachedSyntax.t,
+    Language.Id.t,
+    ~info_map: Language.Statics.Map.t,
+    Zipper.t
+  ) =>
+  Zipper.t;
+let is_definition_form: (Language.Id.t, Language.Statics.Map.t) => bool;
+let function_sugar_param_anchors:
+  (Language.Statics.Map.t, Language.Id.t) => list(Language.Id.t);
+let can_statics: (Language.Id.t, Language.Statics.Map.t) => bool;
+let toggle_statics:
+  (~syntax: CachedSyntax.t, Language.Id.t, Language.Statics.Map.t, Zipper.t) =>
+  Zipper.t;
+let place_statics_at:
+  (~syntax: CachedSyntax.t, Language.Id.t, Language.Statics.Map.t, Zipper.t) =>
+  Zipper.t;
+let remove_statics_at:
+  (Language.Id.t, Language.Statics.Map.t, Zipper.t) => Zipper.t;
+let go:
+  (
+    ~statics: CachedStatics.t,
+    ~syntax: CachedSyntax.t,
+    Action.probe,
+    Zipper.t
+  ) =>
+  Zipper.t;
+let refractor_kind: (Language.Id.t, Zipper.t) => option(ProjectorCore.Kind.t);
+let can_probe: (Language.Id.t, Language.Statics.Map.t) => bool;

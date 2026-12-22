@@ -2,10 +2,10 @@ open Util;
 
 /* Specifies which environment bindings to capture for a sample.
  * This could be extended to specify other aspects of capture. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type capture_spec = {refs: Binding.s};
 
-let empty_capture_spec: capture_spec = {refs: []};
+let empty_capture_spec: capture_spec = { refs: [] };
 
 /* Maps expression/pattern IDs to their capture specifications.
  * Presence in this map means "collect a sample when evaluated". */
@@ -37,12 +37,12 @@ module Env = {
    * we refrain from retaining certain large un-educational values,
    * such as closures. Which values are made opaque can be modulated
    * via the below `elide` function */
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type elided_value = CallStack.elided_value;
 
   /* A probe environment entry is a variable binding
    * along with its corresponding elided value */
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type entry = {
     binding: Binding.t,
     value: elided_value,
@@ -50,7 +50,7 @@ module Env = {
 
   /* A probe environment is a summarized version of the
    * dynamic environment of the probed expression */
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = list(entry);
 
   let empty = [];
@@ -67,7 +67,7 @@ module Env = {
     | _ => Val(d |> DHExp.strip_ascriptions |> Substitution.in_exp(env))
     };
 
-  let mk_entry = (env: Environment.t(Exp.t), {name, id, _}: Binding.t) =>
+  let mk_entry = (env: Environment.t(Exp.t), { name, id, _ }: Binding.t) =>
     switch (Environment.lookup(env, name)) {
     | Some(d) =>
       let binding =
@@ -95,7 +95,7 @@ module Env = {
     );
 };
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type origin =
   | Probe
   | Print; /* Print statements for probes study */
@@ -108,7 +108,7 @@ let is_probe_origin = (o: origin): bool =>
   | Print => false
   };
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   id: int, /* Primary ID (unique-ish) */
   syntax_id: Id.t, /* Syntax ID of probed expression */
@@ -142,12 +142,7 @@ let mk =
     : t => {
   /* content-derived id; cheap discriminators first so hash_param's bounded
    * traversal can't collide deep stacks sharing a prefix */
-  id:
-    Stdlib.Hashtbl.hash_param(
-      64,
-      256,
-      (List.length(stack), syntax_id, stack),
-    ),
+  id: Hashtbl.hash_param(64, 256, (List.length(stack), syntax_id, stack)),
   syntax_id,
   value,
   env: Env.filter(env, spec.refs),
@@ -164,13 +159,13 @@ let mk =
   step_end,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type sample = t;
 
 /* Two orderings: RAW (newest-first; `extend` builds, `lookup`/`fold` reverse
  * on read) and FINALIZED (`finalize` converts once for display). */
 module Map = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Id.Map.t(list(sample));
 
   let empty = Id.Map.empty;
@@ -201,21 +196,19 @@ module Map = {
    * minting path and the batch fold — both go through
    * ObsTrace.fold_step. */
   let dominated = (sample: sample, map: t): bool =>
-    switch (Id.Map.find(map, sample.syntax_id)) {
-    | Some(existing) =>
+    Option.exists(Id.Map.find(map, sample.syntax_id), ~f=existing =>
       List.exists(
         ~f=
           (s: sample) =>
             !List.is_empty(sample.call_stack) && List.is_empty(s.call_stack),
         existing,
       )
-    | None => false
-    };
+    );
 };
 
 /* Display mode for probe samples */
 module Window = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type mode =
     | Single /* Show one sample aligned with sightline */
     | Many; /* Show multiple samples in a scrollable window */
@@ -295,7 +288,7 @@ module Window = {
  * (drops) when no counterpart exists. Focus stores these alongside the
  * legacy coordinate projections, which derive from them and are slated
  * for deletion once consumers migrate. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type span_ref = {
   probe_id: Id.t,
   stack: CallStack.t,
@@ -317,12 +310,7 @@ let ref_of_sample = (s: t): span_ref => {
 let ref_matches = (r: span_ref, s: t): bool =>
   Id.equal(r.probe_id, s.syntax_id)
   && CallStack.equal(r.stack, s.call_stack)
-  && (
-    switch (r.opened) {
-    | None => true
-    | Some(o) => o == s.step_start
-    }
-  );
+  && Option.for_all(r.opened, ~f=o => o == s.step_start);
 
 module Focus = {
   open OptUtil.Syntax;
@@ -330,7 +318,7 @@ module Focus = {
   /* Pending focus state for step-into functionality.
    * When set, the system will focus the matching sample
    * after evaluation completes. */
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type pending_focus = {
     probe_id: Id.t, /* The probe we're stepping into */
     target_stack: CallStack.t /* The call stack to match */
@@ -345,7 +333,7 @@ module Focus = {
    * - seq: Sequence number of focused sample (for ordering-based correlation)
    * - step_range: (start, end) step counts of focused sample
    * - pending_focus: After step-into, where to focus when evaluation completes */
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = {
     call_stack: CallStack.t,
     index: int,
@@ -448,7 +436,10 @@ module Focus = {
      applications and applications with non-variable functions (e.g. lambdas). */
   let cur_var_ap = (info: Info.t): option(Id.t) =>
     switch (info) {
-    | InfoExp({user_term: {term: Ap(_, {term: Var(_), _}, _), _} as ap, _}) =>
+    | InfoExp({
+        user_term: { term: Ap(_, { term: Var(_), _ }, _), _ } as ap,
+        _,
+      }) =>
       Some(Exp.rep_id(ap))
     | _ => None
     };
@@ -517,15 +508,15 @@ module Selection = {
                 /* rule (a) */
           } else if (!Option.equal(Id.equal, target_fn, cursor_fn)) {
             /* rule (b) */
-            ListUtil.is_suffix_of(
-              ~eq=CallStack.equal_frame,
-              sample.call_stack,
+            List.is_suffix(
               effective,
+              ~suffix=sample.call_stack,
+              ~equal=CallStack.equal_frame,
             )
-            || ListUtil.is_suffix_of(
-                 ~eq=CallStack.equal_frame,
-                 effective,
+            || List.is_suffix(
                  sample.call_stack,
+                 ~suffix=effective,
+                 ~equal=CallStack.equal_frame,
                );
           } else {
             false;
@@ -535,7 +526,7 @@ module Selection = {
   };
 
   /* Categorizes why no samples are shown for a probe */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type empty_status =
     | NoSamplesExist /* Probe was never evaluated */
     | HiddenByPin /* Samples exist but filtered by current pin */
@@ -589,12 +580,7 @@ module Selection = {
        *    question — this rule is the one to delete if the latter. */
       let (ps, pe) = Option.value_exn(pinned_interval);
       let is_pinned_probe =
-        switch (
-          Option.bind(pinned, ~f=pinned_stack =>
-            ListUtil.hd_opt(pinned_stack)
-          ),
-          ap_id,
-        ) {
+        switch (Option.bind(pinned, ~f=List.hd), ap_id) {
         | (Some(head), Some(ap)) => Id.equal(head.id, ap)
         | _ => false
         };
@@ -612,10 +598,7 @@ module Selection = {
     | Some(pinned_stack) =>
       /* Extract just the Id.t from head of pinned_stack for comparison */
       let pinned_head_id =
-        Option.map(
-          ~f=(f: CallStack.frame) => f.id,
-          ListUtil.hd_opt(pinned_stack),
-        );
+        Option.map(~f=(f: CallStack.frame) => f.id, List.hd(pinned_stack));
       /* Compare by ID only - pinned_stack may have None for function names
        * but actual samples have real names from evaluation */
       let pinned_ids = CallStack.ids_of_stack(pinned_stack);
@@ -625,16 +608,21 @@ module Selection = {
             let sample_ids = CallStack.ids_of_stack(sample.call_stack);
             Option.equal(Id.equal, pinned_head_id, ap_id)
             /* Sample is at or below pin (current behavior) */
-            || ListUtil.is_suffix_of(pinned_ids, sample_ids)
+            || List.is_suffix(
+                 sample_ids,
+                 ~suffix=pinned_ids,
+                 ~equal=Id.equal,
+               )
             /* Probe is on an application in the pinned call chain,
              * and sample is above pin on same ancestral path (breadcrumbs) */
-            || ListUtil.is_suffix_of(sample_ids, pinned_ids)
-            && (
-              switch (ap_id) {
-              | Some(id) => List.mem(pinned_ids, id, ~equal=Id.equal)
-              | None => false
-              }
-            );
+            || List.is_suffix(
+                 pinned_ids,
+                 ~suffix=sample_ids,
+                 ~equal=Id.equal,
+               )
+            && Option.exists(ap_id, ~f=id =>
+                 List.mem(pinned_ids, id, ~equal=Id.equal)
+               );
           },
         samples,
       );
@@ -658,7 +646,8 @@ module Selection = {
       Id.Map.iter(all, ~f=samples =>
         List.iter(samples, ~f=(s: t) =>
           switch (s.call_stack) {
-          | [{fn_def_id: Some(fn), _}, ..._] when is_probe_origin(s.origin) =>
+          | [{ fn_def_id: Some(fn), _ }, ..._]
+              when is_probe_origin(s.origin) =>
             Stdlib.Hashtbl.replace(fns, fn, ())
           | _ => ()
           }
@@ -685,9 +674,9 @@ module Selection = {
       (~has_lines: Id.t => bool=_ => true, cursor: Focus.t): CallStack.t => {
     let eff = Focus.effective_stack(cursor);
     let below =
-      ListUtil.take(
-        List.length(cursor.call_stack) - List.length(eff),
+      List.take(
         cursor.call_stack,
+        List.length(cursor.call_stack) - List.length(eff),
       );
     let fns_of = (stack: CallStack.t) =>
       List.filter_map(stack, ~f=(f: CallStack.frame) => f.fn_def_id)
@@ -729,8 +718,8 @@ module Selection = {
    * is the one shown, so the sample is shadowed. */
   let shadowed_stack = (~path: CallStack.t, stack: CallStack.t): bool =>
     switch (stack) {
-    | [{fn_def_id: Some(fn), _}, ..._] =>
-      ListUtil.take(List.length(path) - List.length(stack), path)
+    | [{ fn_def_id: Some(fn), _ }, ..._] =>
+      List.take(path, List.length(path) - List.length(stack))
       |> List.exists(~f=(f: CallStack.frame) =>
            Option.equal(Id.equal, f.fn_def_id, Some(fn))
          )
@@ -871,8 +860,8 @@ module Selection = {
     /* a call's function: its innermost frame's, shared by its samples */
     let fn_of = (c: call): option(Id.t) =>
       switch (c.samples) {
-      | [{call_stack: [f, ..._], _}, ..._] => f.fn_def_id
-      | [{call_stack: [], _}, ..._]
+      | [{ call_stack: [f, ..._], _ }, ..._] => f.fn_def_id
+      | [{ call_stack: [], _ }, ..._]
       | [] => None
       };
     let instances = ref([]);
@@ -934,8 +923,8 @@ module Selection = {
       switch (c.caller) {
       | None => true
       | Some(caller) when caller.depth <= n_root => true
-      | Some({status: Some(shown), _}) => shown
-      | Some({inside: Some(shown), _}) => shown
+      | Some({ status: Some(shown), _ }) => shown
+      | Some({ inside: Some(shown), _ }) => shown
       | Some(caller) =>
         let shown = inside_shown(caller);
         caller.inside = Some(shown);
@@ -1022,7 +1011,7 @@ module Selection = {
    *   the line's own alignment reads too.
    * - PerLine: the line's first related sample, chosen on its own. Only
    *   for callers without the whole program's samples. */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type below =
     | Coordinated(option(span_ref), CallStack.t)
     | PerLine;
@@ -1113,11 +1102,16 @@ module Selection = {
       | (Coordinated(_, path), Some(r)) =>
         let r_ids = CallStack.ids_of_stack(r.stack);
         !
-          ListUtil.is_suffix_of(
-            r_ids,
+          List.is_suffix(
             CallStack.ids_of_stack(cursor.call_stack),
+            ~suffix=r_ids,
+            ~equal=Id.equal,
           )
-        || ListUtil.is_suffix_of(r_ids, CallStack.ids_of_stack(path))
+        || List.is_suffix(
+             CallStack.ids_of_stack(path),
+             ~suffix=r_ids,
+             ~equal=Id.equal,
+           )
         && !shadowed_stack(~path, r.stack);
       | (Coordinated(_), None)
       | (PerLine, _) => true
@@ -1151,7 +1145,11 @@ module Selection = {
     let path_ids = CallStack.ids_of_stack(path);
     /* on the sightline: at or above its end, the top level included */
     let is_on_sightline = (s: t) =>
-      ListUtil.is_suffix_of(CallStack.ids_of_stack(s.call_stack), path_ids);
+      List.is_suffix(
+        path_ids,
+        ~suffix=CallStack.ids_of_stack(s.call_stack),
+        ~equal=Id.equal,
+      );
     let is_shadowed = (~on: CallStack.t, s: t) =>
       switch (below) {
       | Coordinated(_) => shadowed(~path=on, s)
@@ -1168,12 +1166,11 @@ module Selection = {
           (best: option((int, int)), (i, sample: t)) => {
             let slen = List.length(sample.call_stack);
             if (slen > 0
-                && slen
-                > (best |> Option.map(~f=snd) |> Option.value(~default=0))
-                && ListUtil.is_suffix_of(
-                     ~eq=CallStack.equal_frame,
-                     sample.call_stack,
+                && slen > Option.value_map(best, ~default=0, ~f=snd)
+                && List.is_suffix(
                      stack,
+                     ~suffix=sample.call_stack,
+                     ~equal=CallStack.equal_frame,
                    )
                 && !is_shadowed(~on=stack, sample)) {
               Some((i, slen));
@@ -1213,14 +1210,9 @@ module Selection = {
              }
            )
         |> List.map(~f=((i, s: t)) => (i, List.length(s.call_stack)))
-        |> List.fold_left(
-             ~f=
-               (best, (i, depth)) =>
-                 switch (best) {
-                 | Some((_, d)) when d <= depth => best
-                 | _ => Some((i, depth))
-                 },
-             ~init=None,
+        /* Core's min_elt keeps the first (lowest-index) sample on a tie */
+        |> List.min_elt(~compare=((_, d1), (_, d2)) =>
+             Int.compare(d1, d2)
            )
         |> Option.map(~f=fst)
       };
@@ -1375,7 +1367,7 @@ module Cursor = Focus;
    In a submodule to avoid type inference issues with Sample.t
    which has overlapping field names. */
 module Capture = {
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = {
     probe_id: Id.t, /* the clicked sample's identity (with call_stack) */
     time: float,

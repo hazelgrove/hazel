@@ -48,6 +48,12 @@ let caret_in_view: unit => bool;
 let scroll_cursor_into_view_if_needed: unit => unit;
 let main_scroll_top: unit => float;
 let set_main_scroll_top: float => unit;
+/** `when_browser_ready(boot)` hands `boot` to the browser check in
+    index.html (`window.__hazelWhenReady`), which runs it at once on a
+    supported browser or once its warning was dismissed, and otherwise when
+    the user clicks "Try Hazel anyway". Without that gate (e.g. a page that
+    lacks the check), runs `boot` at once. */
+let when_browser_ready: (unit => unit) => unit;
 module Fragment: {
   let get_current: unit => option(string);
 };

@@ -1,13 +1,12 @@
 /* Per-calculate probe upkeep (`editor_effects`, from Editor.calculate):
  * collision cleanup, dead-pin drop, ephemeral regeneration, and
  * sample-focus resolution/alignment against the latest dynamics. */
-open Util;
 open Language;
 
 let resolve_pending_focus = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
   switch (z.refractors.sample_focus.pending_focus) {
   | None => z
-  | Some({probe_id, target_stack}) =>
+  | Some({ probe_id, target_stack }) =>
     switch (Dynamics.Map.lookup(probe_id, dynamics)) {
     | None => z
     | Some(samples) =>
@@ -171,16 +170,16 @@ let resolve_pending_probe_cursor =
   /* A pending cursor whose ids no longer name a live probe can never resolve; clear it, else it wedges (suppresses alignment, forces the double-calculate pass every action). */
   let z =
     switch (z.refractors.pending_probe_cursor) {
-    | Some({ids, _})
+    | Some({ ids, _ })
         when !List.exists(~f=id => ProbePerform.has_probe(id, z), ids) =>
       clear_pending_probe_cursor(z)
-    | Some({kind: Fill_gap, _}) when !ProbePerform.auto_focus(z) =>
+    | Some({ kind: Fill_gap, _ }) when !ProbePerform.auto_focus(z) =>
       clear_pending_probe_cursor(z)
     | _ => z
     };
   let request =
     switch (z.refractors.pending_probe_cursor) {
-    | Some({ids, kind}) => Some((ids, kind))
+    | Some({ ids, kind }) => Some((ids, kind))
     | None =>
       if (cursor_is_aligned(~dynamics, z) || !ProbePerform.auto_focus(z)) {
         None;
@@ -224,10 +223,10 @@ let resolve_pending_probe_cursor =
         | Some([]) => resolve(rest)
         | Some(samples) =>
           let ap_id =
-            switch (Statics.Map.lookup(probe_id, info_map)) {
-            | Some(statics) => Sample.Focus.cur_var_ap(statics)
-            | None => None
-            };
+            Option.bind(
+              Statics.Map.lookup(probe_id, info_map),
+              ~f=Sample.Focus.cur_var_ap,
+            );
           /* Under a pin, only samples inside the pinned evaluation can take
              the focus: capturing one outside it would leave the pinned
              lines with nothing to show. */
@@ -330,7 +329,7 @@ let drop_dead_pin = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
         };
       let alive = (s: Sample.t) => {
         let s_ids = CallStack.ids_of_stack(s.call_stack);
-        ListUtil.is_suffix_of(pinned_ids, s_ids)
+        List.is_suffix(s_ids, ~suffix=pinned_ids, ~equal=Id.equal)
         || Option.equal(Id.equal, Some(s.syntax_id), head_id)
         && List.equal(Id.equal, s_ids, tail_ids);
       };

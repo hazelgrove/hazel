@@ -797,7 +797,8 @@ let tests = (
           "explicit request for the line",
           true,
           switch (z.refractors.pending_probe_cursor) {
-          | Some({ids, kind: Explicit}) => List.mem(ids, id, ~equal=Id.equal)
+          | Some({ ids, kind: Explicit }) =>
+            List.mem(ids, id, ~equal=Id.equal)
           | _ => false
           },
         );

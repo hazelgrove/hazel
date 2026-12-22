@@ -127,11 +127,12 @@ let visible_bottom = (anchor: Js.t(Dom_html.element)): float => {
     };
   let bottom =
     Float.min(
-      anchor##getBoundingClientRect##.bottom,
+      Js.to_float(anchor##getBoundingClientRect##.bottom),
       float_of_int(Dom_html.window##.innerHeight),
     );
   switch (scroller(JsUtil.element_to_node(anchor))) {
-  | Some(s) => Float.min(bottom, s##getBoundingClientRect##.bottom)
+  | Some(s) =>
+    Float.min(bottom, Js.to_float(s##getBoundingClientRect##.bottom))
   | None => bottom
   };
 };
@@ -153,7 +154,7 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
       let base_top =
         switch (get_data_string(el, "anchor-edge")) {
         | Some("bottom") => visible_bottom(anchor)
-        | _ => rect##.top
+        | _ => Js.to_float(rect##.top)
         };
       let raw_top = base_top +. local_top;
       /* Raised completion flags stay in the viewport while their pole
@@ -178,7 +179,7 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
           Float.(base_top + float_of_string(bottom) >= y)
         | _ => true
         };
-      let viewport_left = rect##.left +. local_left;
+      let viewport_left = Js.to_float(rect##.left) +. local_left;
       /* `flip`: a menu that opens down-right of its anchor flips above it
        * and/or right-aligns to it when its measured size doesn't fit within
        * #main (Menu.fit_direction); the open-* class names the side taken. */
@@ -193,21 +194,21 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
               ~menu_height=height,
               ~menu_width=width,
               Menu.space_from(
-                ~anchor_top=rect##.top,
+                ~anchor_top=Js.to_float(rect##.top),
                 ~anchor_bot=base_top,
-                ~anchor_left=rect##.left,
-                ~anchor_right=rect##.right,
+                ~anchor_left=Js.to_float(rect##.left),
+                ~anchor_right=Js.to_float(rect##.right),
               ),
             );
           Menu.set_open_class(el, Some(dir));
           (
             switch (dir.vertical) {
             | `Down => viewport_top
-            | `Up => rect##.top -. height
+            | `Up => Js.to_float(rect##.top) -. height
             },
             switch (dir.horizontal) {
             | `Right => viewport_left
-            | `Left => rect##.right -. width
+            | `Left => Js.to_float(rect##.right) -. width
             },
           );
         };

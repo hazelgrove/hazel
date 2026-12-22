@@ -28,26 +28,26 @@ open Util;
  * - syntax is dummy (refractors don't replace syntax, they overlay)
  * When the full Base.projector is needed (for rendering), use to_projector */
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type entry = {
   kind: ProjectorCore.Kind.t,
   model: string,
 };
 
 module Map = {
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = Id.Map.t(entry);
 };
 
 module RefractorList = {
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = list((Id.t, entry));
 };
 
 /* Groups multi-probe related state together.
  * - ids: Set-like map (Id.Map.t(unit)) of multi-probe IDs
  * - ephemerals: Projector instances for rendering multi probes */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type multi_state = {
   ids: Id.Map.t(unit),
   suppressed: Id.Map.t(unit),
@@ -60,7 +60,7 @@ let empty_multi_state = {
   ephemerals: Id.Map.empty,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type request_kind =
   /* adding or focusing a probe: always captures */
   | Explicit
@@ -74,13 +74,13 @@ type request_kind =
    samples: set when a probe is added or focused, after an edit, and when
    Auto Probe adds lines. Resolved by
    ProbeFocus.resolve_pending_probe_cursor. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type pending_probe_cursor = {
   ids: list(Id.t),
   kind: request_kind,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   manuals: RefractorList.t,
   multis: multi_state,
@@ -99,12 +99,9 @@ let init = {
   pending_probe_cursor: None,
 };
 
-let persist = (refractors: t): string =>
-  refractors.manuals |> RefractorList.sexp_of_t |> Sexplib.Sexp.to_string;
-
 /* Prepares refractors for serialization by resetting non-persistable state.
  * Only `manuals` is persisted - see state location docs at top of file.
- * Used by both sexp serialization (persist) and show serialization (Exercise export). */
+ * Used by show serialization (Exercise export). */
 let for_serialization = (refractors: t): t => {
   ...init,
   manuals: refractors.manuals,
@@ -117,12 +114,13 @@ let mk_entry = (~model=?, kind: ProjectorCore.Kind.t): entry => {
   let (module P) = ProjectorInit.to_module(kind);
   let model =
     model
-    |> OptUtil.get(
-         () => {
-           /* Create dummy syntax just to get the initial model string */
-           P.init(Exp(Language.IdTagged.FreshGrammar.Exp.tuple([])))
-           |> OptUtil.get_or_fail("Refractor.mk_entry")
-         },
+    |> Option.value_or_thunk(
+         ~default=
+           () => {
+             /* Create dummy syntax just to get the initial model string */
+             P.init(Exp(Language.IdTagged.FreshGrammar.Exp.tuple([])))
+             |> OptUtil.get_or_fail("Refractor.mk_entry")
+           },
          _,
        );
   {

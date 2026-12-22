@@ -33,7 +33,7 @@ let locus_row = (~measured: Measured.t, z: Zipper.t): int => {
     Measured.find_by_id(id, measured);
   };
   switch (focused_probe) {
-  | Some({last, _}) => last.row
+  | Some({ last, _ }) => last.row
   | None => Zipper.Caret.point(measured, z).row
   };
 };
@@ -65,7 +65,7 @@ let above_locus_delta_rows =
   )
   |> Id.Map.fold(_, ~init=0, ~f=(~key as id, ~data as delta, acc) =>
        switch (Measured.find_by_id(id, measured)) {
-       | Some({last, _}) when last.row < locus_row => acc + delta
+       | Some({ last, _ }) when last.row < locus_row => acc + delta
        | _ => acc
        }
      );

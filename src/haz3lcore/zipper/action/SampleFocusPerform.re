@@ -1,4 +1,3 @@
-open Util;
 open Language;
 
 let update = (z: Zipper.t, f: Sample.Focus.t => Sample.Focus.t) =>
@@ -62,14 +61,14 @@ let capture = (z: Zipper.t, data: Sample.Capture.t, id): Zipper.t => {
              anchored call as where you are (Selection.alignment_path).
              The overlap is refreshed, as below, so the clicked call's
              frame names its function. */
-          if (ListUtil.is_suffix_of(
-                ~eq=CallStack.equal_frame,
-                extended,
+          if (List.is_suffix(
                 sample_focus.call_stack,
+                ~suffix=extended,
+                ~equal=CallStack.equal_frame,
               )) {
-            ListUtil.take(
-              List.length(sample_focus.call_stack) - List.length(extended),
+            List.take(
               sample_focus.call_stack,
+              List.length(sample_focus.call_stack) - List.length(extended),
             )
             @ extended;
           } else {
@@ -85,16 +84,15 @@ let capture = (z: Zipper.t, data: Sample.Capture.t, id): Zipper.t => {
              ensures consumers reading fn_def_id off sample_focus.call_stack
              see accurate values the moment the user walks into a sample
              that would overlap a previously-seeded synthetic frame. */
-          if (ListUtil.is_suffix_of(
-                ~eq=CallStack.equal_frame,
-                data.call_stack,
+          if (List.is_suffix(
                 sample_focus.call_stack,
+                ~suffix=data.call_stack,
+                ~equal=CallStack.equal_frame,
               )) {
             let prefix_len =
               List.length(sample_focus.call_stack)
               - List.length(data.call_stack);
-            ListUtil.take(prefix_len, sample_focus.call_stack)
-            @ data.call_stack;
+            List.take(sample_focus.call_stack, prefix_len) @ data.call_stack;
           } else {
             data.call_stack;
           }
