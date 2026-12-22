@@ -21,6 +21,7 @@ let tests = (
                     ExpectationMismatch({
                       ana: FTemp.Typ.int(),
                       syn: FTemp.Typ.string(),
+                      written_size: None,
                     }),
                   ]),
                 ),

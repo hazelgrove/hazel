@@ -284,11 +284,10 @@ let arb_exp_roundtrip =
     QCheck_Util.arb_exp(~minimal_idents=true, 5),
     exp => {
       let text = render_exp_as_text(exp);
-      switch (MarkerParse.of_text(~root=Exp, text)) {
-      | None => false
-      | Some(z) =>
-        String.equal(MarkerParse.to_text(z), roundtripped_text(z))
-      };
+      MarkerParse.of_text(~root=Exp, text)
+      |> Option.exists(~f=z =>
+           String.equal(MarkerParse.to_text(z), roundtripped_text(z))
+         );
     },
   );
 
@@ -408,7 +407,7 @@ let deep_concave_count = (seg: Segment.t): int => {
       ~f=
         (n, p: Piece.t) =>
           switch (p) {
-          | Grout({shape: Concave, _}) => n + 1
+          | Grout({ shape: Concave, _ }) => n + 1
           | Tile(t) => n + List.sum((module Int), t.children, ~f=go)
           | _ => n
           },
@@ -441,8 +440,8 @@ let molds = (~keyword_sorts=true, seg: Segment.t): string => {
             let children = List.map(t.children, ~f=c => "[" ++ go(c) ++ "]");
             Some(String.concat(~sep=" ", label @ children) ++ sort);
           }
-        | Grout({shape: Concave, _}) => Some("{op hole}")
-        | Grout({shape: Convex, _}) => Some("{hole}")
+        | Grout({ shape: Concave, _ }) => Some("{op hole}")
+        | Grout({ shape: Convex, _ }) => Some("{hole}")
         | Projector(_) => Some("{projector}")
         | Secondary(_) => None,
     )
@@ -737,7 +736,72 @@ let fast_slow_cases =
     ],
   );
 
+let slow_parse_note_cases = [
+  test_case(
+    "The note reports UTF-8 bytes",
+    `Quick,
+    () => {
+      let note =
+        PersistentZipper.slow_parse_note(
+          ~source="cli",
+          ~why="failed",
+          "1 ¿ 2",
+        );
+      check(
+        bool,
+        "the hole marker occupies two bytes",
+        true,
+        String.is_substring(note, ~substring=", 6 bytes)"),
+      );
+    },
+  ),
+  test_case(
+    "The note keeps non-ASCII text readable",
+    `Quick,
+    () => {
+      let note =
+        PersistentZipper.slow_parse_note(
+          ~source="cli",
+          ~why="found ⧖",
+          String.make(59, 'a') ++ "¿¿",
+        );
+      check(
+        bool,
+        "markers as typed, cut between characters: " ++ note,
+        true,
+        String.is_substring(note, ~substring="found ⧖")
+        && String.is_suffix(note, ~suffix="a¿..."),
+      );
+    },
+  ),
+  test_case(
+    "A slow parse's note is one line",
+    `Quick,
+    () => {
+      let note =
+        PersistentZipper.slow_parse_note(
+          ~source="lesson\nname",
+          ~why="menhir: (Failure\n  \"at line 1\")",
+          "let x = f y in\nx",
+        );
+      check(
+        bool,
+        "preserves the escaped source label",
+        true,
+        String.is_substring(note, ~substring="lesson\\nname"),
+      );
+      check(
+        bool,
+        "no line break in " ++ note,
+        false,
+        String.contains(note, '\n'),
+      );
+    },
+  ),
+];
+
 let tests = [
+  ("TextRoundtrip.SlowParseNote", slow_parse_note_cases),
   ("TextRoundtrip.TextReproducers", text_reproducer_cases),
   ("TextRoundtrip.SoleHoles", sole_hole_cases),
   ("TextRoundtrip.ProjectorHoles", projector_hole_cases),
