@@ -23,10 +23,7 @@ module Print = {
 
   /* User-written terms: an empty hole is shown as nothing. */
   let term = (term: Any.t): string =>
-    term
-    |> Any.written_apart
-    |> ExpToSegment.any_to_pretty(~settings)
-    |> seg(~holes="");
+    term |> ExpToSegment.any_to_segment(~settings) |> seg(~holes="");
 
   /* [ty], shown among other types as [show] says (see Typ.show_vars_in): a
      type variable's tag follows its name, as `T~3f2` or `T'`. Types in
