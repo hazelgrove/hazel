@@ -79,6 +79,21 @@ let menhir_gives_up_test = (name: string, actual: string) =>
     }
   );
 
+let gives_up_on_each_test = (name: string, texts: list(string)) =>
+  test_case(name, `Quick, () =>
+    check(
+      list(string),
+      "Menhir reads",
+      [],
+      List.filter(texts, ~f=text =>
+        switch (Interface.parse_program(text)) {
+        | exception (Failure(_)) => false
+        | _ => true
+        }
+      ),
+    )
+  );
+
 /* A known disagreement between the parsers: goes red once they agree. */
 let parsers_disagree_test = (name: string, actual: string) =>
   test_case(name, `Quick, () =>
@@ -188,6 +203,20 @@ let menhir_maketerm_equivalent_test =
       ),
     )
   });
+
+let agrees_on_each_test = (name: string, texts: list(string)) =>
+  test_case(name, `Quick, () =>
+    List.iter(texts, ~f=text =>
+      alco_check(
+        text,
+        make_term_parse(text),
+        Grammar.map_exp_annotation(
+          _: IdTagged.IdTag.t => IdTagged.IdTag.temp(),
+          Conversion.Exp.of_menhir_ast(Interface.parse_program(text)),
+        ),
+      )
+    )
+  );
 
 /* Deterministic version of qcheck_menhir_maketerm_equivalent_test: print a
    generator term the way the PBT does, then require both parsers to agree on
@@ -940,6 +969,85 @@ let (parse_cases, agreement_cases, read_back_cases) =
         menhir_maketerm_equivalent_test(
           "sum ending in a binder type",
           "type t = A + rec t -> B + C(t) in 1",
+        ),
+        /* The editor reads each of these as part of the type. */
+        gives_up_on_each_test(
+          "an argument or `-` after an expression's bare ascription",
+          [
+            "x : A(1)",
+            "x : Int(1)",
+            "x : a(y, z)",
+            "x : A(a=1)",
+            "x : A(_=1)",
+            "x : A()",
+            "x : A@<B>",
+            "x : A - 1",
+            "x : A -> B(1)",
+            "x : A -> B()",
+            "x : A -> B@<C>",
+            "x : A -> B - 1",
+            "x : A : B(1)",
+            "1 + x : A(1)",
+            "-x : A - 1",
+            "fun y -> x : A(1)",
+            "if a then b else x : A - 1",
+          ],
+        ),
+        gives_up_on_each_test(
+          "an argument after a pattern's bare ascription",
+          [
+            "let x : Int(y) = 1 in 2",
+            "let x : A() = 1 in 2",
+            "case 1 | x : Int(y) => 2 end",
+            "fun (x : Int(y, z)) -> 2",
+          ],
+        ),
+        gives_up_on_each_test(
+          "an operator after an ascription's binder type or leading-plus sum",
+          [
+            "x : poly t -> t + 1",
+            "x : rec t -> t :: y",
+            "x : A -> poly t -> t; 1",
+            "x : poly t -> t : A",
+            "x : poly t -> t @ y",
+            "x : poly t -> t |> y",
+            "let x : rec t -> t :: y = 1 in 2",
+            "let x : + A :: y = 1 in 2",
+            "fun x : poly t -> t :: y -> 2",
+            "module M : poly t -> t : A = 1 in 2",
+          ],
+        ),
+        /* What does end a bare ascription, and what an argument may follow. */
+        agrees_on_each_test(
+          "operators after an expression's bare ascription",
+          List.map(
+            ~f=op => "x : A -> B " ++ op ++ " y",
+            String.split(
+              ~on=' ',
+              "+ * / ** < <= > >= +. -. *. /. **. <. <=. >. >=. ==. !=. "
+              ++ "== != ++ && || |> @ :: ; : ...",
+            ),
+          ),
+        ),
+        agrees_on_each_test(
+          "an argument or `-` after a parenthesized ascription",
+          [
+            "(x : A)(1)",
+            "(x : A)()",
+            "(x : A)@<B>",
+            "(x : A) - 1",
+            "x : (poly t -> t) + 1",
+            "let (x : A) :: y = 1 in 2",
+          ],
+        ),
+        agrees_on_each_test(
+          "`()` applies a projection",
+          ["a.b()", "a.b.c()", "1 + a.b().c", "a.b () :: d"],
+        ),
+        /* The editor splits the member in two, `x` and a hole with `A`. */
+        parsers_disagree_test(
+          "an ascribed expression as a module's member",
+          "{ let y = 1; x : A }",
         ),
         menhir_gives_up_test(
           "an argument after a fun parameter's bare ascription",

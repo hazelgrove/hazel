@@ -178,12 +178,12 @@ let flatten_sumterms (l : sumterm list) : sumtype =
    `let x : Int y` leaves `y` a type. The editor molds a literal on the
    right (`x : Int ⧖ 1`) as a pattern instead; patOnlyAtom covers
    those, and its first set is disjoint from typ's, so no conflict.
-   (Expression ascription keeps COLON's level: the editor molds a
-   literal there as an expression, and `1 : Int ⧖ y` already reloads
-   as typed.) PAT_ASC also lets a type-level `->` or `...` shift instead
+   EXP_ASC: an expression ascription, whose type takes in the tokens of
+   type_goes_on but not a hole: the editor molds a literal there as an
+   expression, and `1 : Int ⧖ y` already reloads as typed. PAT_ASC also lets a type-level `->` or `...` shift instead
    of closing the ascription early; the COLON token is declared later,
    tighter than binops, so `a ++ b:T` still attaches to `b`. */
-%nonassoc PAT_ASC
+%nonassoc PAT_ASC EXP_ASC
 %left CONCAVE_HOLE
 /* Type-level `...` is stratified above typ_inner so it stays looser than `->`
    (Precedence: ProdExtension=ap, Arrow=type_arrow). %prec cannot express it:
@@ -207,11 +207,15 @@ let flatten_sumterms (l : sumterm list) : sumtype =
 %left COLON
 %nonassoc TYP_AP_SYMBOL
 
-%left OPEN_PAREN CLOSE_PAREN
+%left OPEN_PAREN CLOSE_PAREN UNIT
 %left DOT
 
 %left TILDE
 %token SLASH_TILDE
+
+/* The lexer never makes this token. A production that asks for it is one
+   Menhir can start but not finish, so the parser gives up there. */
+%token GIVE_UP
 
 
 
@@ -362,6 +366,7 @@ typAtom:
 sumTyp:
     | PLUS; s = sumTerm; { splice_sumterm s } %prec SUM_TYP
     | PLUS; s = sumTerm; t = sumTyp { splice_sumterm s @ flatten_sumterms t } 
+    | PLUS; sumTerm; pat_op; GIVE_UP { [] }
     
 /* Concave grout is the loosest type operator, as in the editor, so a
    chain of holes sits outside everything else: sums, arrows and `...`
@@ -393,7 +398,7 @@ typ_no_hole:
    an entry holds none of them bare: `A + B -> C` is `(A + B) -> C`. *)
 noLeadSumTerm:
     | v = appliedVariant { v }
-    | t = typ_operand(typ) { sumterm_of_typ t }
+    | t = typ_operand(typ_body) { sumterm_of_typ t }
 
 (* The body every typ_inner variant shares; `self` is the variant itself, so
    recursive positions stay in the same variant, and `outer` is the variant's
@@ -404,7 +409,7 @@ noLeadSumTerm:
     | t1 = self; DOT; t2 = self { ProdProjection(t1, t2) }
 
 typ_inner:
-    | t = typ_core(typ_inner, typ) { t }
+    | t = typ_core(typ_inner, typ_body) { t }
     | s = sumTyp; { SumTyp(s) }
     (* Sums without the leading plus: `Nil + Cons(Int, T)`. The head is its own
        nonterminal, restricted to constructor forms and atoms, so LR tells it
@@ -427,6 +432,30 @@ exp_asc_typ:
 exp_asc_body:
     | t = exp_asc_typ { t }
     | t1 = exp_asc_body; CONCAVE_HOLE; t2 = exp_asc_typ { BinHoleTyp(t1, t2) }
+    | exp_asc_body; exp_op; GIVE_UP { UnknownType(EmptyHole) }
+
+(* A binder's body, and a sum with a leading plus, are looser than any operator
+   that can follow the ascription, so the editor reads that operator inside
+   them, in a hole: `x : poly t -> t + 1`, `let x : + A :: y`. Menhir gives up,
+   as in type_goes_on below. *)
+typ_body:
+    | t = typ { t } %prec BINDER_BODY
+    | typ; pat_op; GIVE_UP { UnknownType(EmptyHole) }
+
+(* The operators that can follow an ascription in a pattern, and in an
+   expression. *)
+pat_op:
+    | CONS | COLON { () }
+exp_op:
+    | binOp | CONS | COLON | AT_SYMBOL | PIPELINE | SEMI_COLON { () }
+
+(* What the editor reads as more of the type after a bare ascription, though an
+   expression could go on with it: `x : A(1)`, `x : A()`, `x : A@<B>`, and
+   `x : A - 1`, whose `-` may become an arrow. That type has a hole in it that
+   the AST cannot say, and `(x : A)(1)` would be wrong, so Menhir gives up.
+   Every other operator ends the type, as in the editor. *)
+type_goes_on:
+    | OPEN_PAREN | UNIT | TYP_AP_SYMBOL | MINUS { () }
 
 exp_asc_typ_inner:
     | t = typ_core(exp_asc_typ_inner, exp_asc_body) { t }
@@ -500,7 +529,7 @@ funAscAtom:
     | p = funConsPat; { p }
     | p = funConsElem; COLON; t = ascTyp; CONCAVE_HOLE; q = patOnlyAtom; { BinHolePat(AscPat(p, t), q) }
 
-(* KNOWN CONFLICT FAMILIES: 61 shift/reduce states and 9 reduce/reduce
+(* KNOWN CONFLICT FAMILIES: 10 shift/reduce states and 9 reduce/reduce
    states, all resolved by menhir's defaults and pinned by the
    MenhirParser/MenhirFuzz/MenhirCorpus differential suites.
    1. Fun parameters. After `FUN nonAscriptingPat`, CONS, COLON and
@@ -510,10 +539,9 @@ funAscAtom:
       `pat` takes funApElem, which never reduces back to `pat`. So an
       application form that funApElem lacks is a parse error in a parameter,
       even though `pat` has it.
-   2. UNIT (and COMMA) after a complete exp or pat: `()` could be a
-      nullary application of what came before. Shift continues the inner
-      exp, which is MakeTerm parity. The `exp ⧖ exp` and `pat ⧖ pat`
-      productions add one each.
+   2. `->`, `.` and `...` after a type inside a leading-plus sum or an
+      expression ascription, which could end there. Shift goes on with the
+      type, which is MakeTerm parity.
    3. PLUS (and OPEN_PAREN) after `C~T`, where T could head a sum without
       a leading plus. Shift continues the sum.
    4. r/r on PLUS (and OPEN_PAREN) after an atom or a constructor inside a
@@ -553,6 +581,7 @@ funPat:
 
 pat:
     | p1 = pat; COLON; t1 = typ;  { AscPat(p1, t1) } %prec PAT_ASC
+    | pat; COLON; typ; type_goes_on; GIVE_UP { EmptyHolePat }
     | p1 = pat; COLON; t1 = typ; CONCAVE_HOLE; q = patOnlyAtom { BinHolePat(AscPat(p1, t1), q) }
     (* | p1 = pat; AS; p2 = pat; { AsPat(p1, p2) } *)
     | p1 = pat; CONS; p2 = pat { ConsPat(p1, p2) } 
@@ -594,6 +623,8 @@ ascTyp:
     | t = typAtom { t }
     | t = tupleType { t }
     | t1 = ascTyp; CONCAVE_HOLE; t2 = ascTyp { BinHoleTyp(t1, t2) }
+    | POLY; tpat; DASH_ARROW; ascTyp; pat_op; GIVE_UP { UnknownType(EmptyHole) }
+    | REC; tpat; DASH_ARROW; ascTyp; pat_op; GIVE_UP { UnknownType(EmptyHole) }
 
 (* A fun body takes in a following `;`, as in Hazel: `fun x -> 1; 2` is
    Fun(x, Seq(1, 2)). Module members aren't affected: the lexer emits
@@ -649,7 +680,8 @@ exp:
     | l = QUOTED_LABEL { Label(l) }
     | c = CONSTRUCTOR_IDENT; SLASH_TILDE; { Constructor(c, Some(None)) }
     | c = CONSTRUCTOR_IDENT; TILDE; t = typ;  { Constructor(c, Some(Some(t))) }
-    | e = exp; COLON; t = exp_asc_typ { Asc(e, t) }
+    | e = exp; COLON; t = exp_asc_typ { Asc(e, t) } %prec EXP_ASC
+    | exp; COLON; exp_asc_typ; type_goes_on; GIVE_UP { EmptyHole }
     | PROJECTOR_INVOKE; OPEN_PAREN; e = exp; CLOSE_PAREN; { e }
     | s = STRING { Atom (String s)}
     | OPEN_TRIPLE_CURLY; e = exp; CLOSE_TRIPLE_CURLY { IndicationExp(e) }
