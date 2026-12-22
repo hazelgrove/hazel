@@ -84,27 +84,29 @@ shard_count() {
   echo $((wanted < fit ? wanted : fit))
 }
 
+run_in_one_process() {
+  exec "${TEST_CMD[@]}" "$@"
+}
+
+# A caller naming tests or asking for other output wants Alcotest's own output,
+# and one setting HAZEL_TEST_SHARD is doing the splitting. -q and --quick-tests
+# are Alcotest's only spellings of its quick filter (--help): an option it
+# rejects must not be split. This comes before the number of processes is read,
+# as these runs do not use it.
+[ -z "$HAZEL_TEST_SHARD" ] || run_in_one_process "$@"
+for arg in "$@"; do
+  case "$arg" in
+    -q | --quick-tests) ;;
+    *) run_in_one_process "$@" ;;
+  esac
+done
+
 SHARDS="$(shard_count)"
 if ! is_count "$SHARDS"; then
   echo "HAZEL_TEST_SHARDS must be a positive integer, not '$SHARDS'" >&2
   exit 2
 fi
-
-# A caller naming tests or asking for other output wants Alcotest's own output,
-# and one setting HAZEL_TEST_SHARD is doing the splitting. -q and --quick-tests
-# are Alcotest's only spellings of its quick filter (--help): an option it
-# rejects must not be split.
-[ -z "$HAZEL_TEST_SHARD" ] || SHARDS=1
-for arg in "$@"; do
-  case "$arg" in
-    -q | --quick-tests) ;;
-    *) SHARDS=1 ;;
-  esac
-done
-
-if [ "$SHARDS" -eq 1 ]; then
-  exec "${TEST_CMD[@]}" "$@"
-fi
+[ "$SHARDS" -ne 1 ] || run_in_one_process "$@"
 
 # Each run keeps its shards' logs and JUnit reports in a directory of its own,
 # as Alcotest does. Dune deletes unknown files from its build context

@@ -248,6 +248,13 @@ test('quick runs are split, runs of named tests are not', () => {
   assert.ok(stdout.startsWith('args [] shard 1 5'));
 });
 
+test('runs that are not split ignore HAZEL_TEST_SHARDS', () => {
+  const HAZEL_TEST_SHARDS = '0';
+  assert.equal(processes(run({ HAZEL_TEST_SHARDS }, ['--help'])), 1);
+  assert.equal(processes(run({ HAZEL_TEST_SHARDS }, ['test', 'A'])), 1);
+  assert.equal(run({ HAZEL_TEST_SHARDS, HAZEL_TEST_SHARD: '1/5' }).status, 0);
+});
+
 test('HAZEL_JUNIT_PATH names the merged report', () => {
   const { cwd, xml } = run({ HAZEL_TEST_SHARDS: '2', HAZEL_JUNIT_PATH: 'r.xml' });
   assert.equal(testcases(xml).length, CASES);
