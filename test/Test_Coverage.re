@@ -556,6 +556,70 @@ let has_redundant_arm = (name, src, expected) =>
     )
   );
 
+/* The distinct witnesses that [src]'s inexhaustive matches report. A term's
+   marks are stored under each of its ids, so one match can list its witness
+   more than once. */
+let inexhaustive_witnesses = (name, src, expected: list(Pat.t)) =>
+  test_case(name, `Quick, () =>
+    check(
+      list(testable(Fmt.using(Any.show, Fmt.string), Any.fast_equal)),
+      src,
+      List.map(~f=p => Grammar.Pat(p), expected),
+      statics(parse_exp(src))
+      |> collect_errors
+      |> Id.Map.data
+      |> List.concat
+      |> List.filter_map(~f=mark =>
+           switch (mark) {
+           | InexhaustiveMatch(_, _, witness) => Some(witness)
+           /* Only this mark carries a witness; the source's other errors
+              aren't under test. */
+           | _ => None
+           }
+         )
+      |> List.fold(~init=[], ~f=(seen, witness) =>
+           List.mem(seen, witness, ~equal=Any.fast_equal)
+             ? seen : seen @ [witness]
+         ),
+    )
+  );
+
+/* A label type or a bare `_` type survives normalization. Neither is a sum,
+   so coverage treats it as it does Int: only a wildcard covers it. */
+let label_typed_tests =
+  IdTagged.FreshGrammar.Pat.[
+    inexhaustive_witnesses(
+      "Label types: no arms",
+      "case (1 : `a`) end",
+      [wild()],
+    ),
+    inexhaustive_witnesses(
+      "Label types: a quoted-label binder's function type, no arms",
+      "case fix `a` -> () end",
+      [wild()],
+    ),
+    inexhaustive_witnesses(
+      "Label types: in a later column",
+      "case (true, (1 : `a`)) | (true, _) => () end",
+      [tuple([bool(false), wild()])],
+    ),
+    inexhaustive_witnesses(
+      "Bare `_` types: no arms",
+      "case (1 : _) end",
+      [wild()],
+    ),
+    inexhaustive_witnesses(
+      "Bare `_` types: in a later column",
+      "case (true, (1 : _)) | (true, _) => () end",
+      [tuple([bool(false), wild()])],
+    ),
+    inexhaustive_witnesses(
+      "Bare `_` types: in an earlier column",
+      "case ((1 : _), true) | (_, true) => () end",
+      [tuple([wild(), bool(false)])],
+    ),
+  ];
+
 let floats_signed_zeros =
   has_redundant_arm(
     "Floats: -0.0 is a different arm from 0.0",
@@ -1530,5 +1594,6 @@ let tests = (
     exhaustive_bools_with_wilds,
     regression_2074_tuplabel_emptyhole_label,
   ]
-  @ float_ctr_decoding_tests,
+  @ float_ctr_decoding_tests
+  @ label_typed_tests,
 );

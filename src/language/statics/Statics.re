@@ -3564,8 +3564,9 @@ and upat_to_info_map =
         );
       (p, p_elab, add_info(ids, InfoPat(p), m));
     | ExplicitNonlabel =>
-      /* MakeTerm parses a bare `_` pattern as ExplicitNonlabel, but
-         PatternMatch expects Wild: elaborate it as Wild and keep the mark. */
+      /* No parser produces this: both read a bare `_` pattern as Wild. A term
+         built directly can hold it, and PatternMatch raises on it, so it
+         elaborates to Wild and keeps the mark. */
       add(
         ~elab_term=Wild |> rewrap,
         ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
