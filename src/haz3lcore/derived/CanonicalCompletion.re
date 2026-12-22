@@ -1538,13 +1538,14 @@ let place_trailing_shards =
            let i = Tile.r_shard(sh);
            (i, Piece.Tile(Tile.shard_of(t, i)));
          });
-    let rec find_pos = (j, ps) =>
-      switch (ps) {
-      | [] => None
-      | [pc, ...rest] =>
-        Id.equal(Piece.id(pc), t.id) ? Some(j) : find_pos(j + 1, rest)
-      };
-    switch (find_pos(0, seg)) {
+    /* The last piece with t's id is t itself: openers synthesized for it
+       (insert_openers) carry the id too, and stand to its left. A trailing
+       shard placed from one of those could land before t. */
+    let pos =
+      List.foldi(seg, ~init=None, ~f=(j, found, pc) =>
+        Id.equal(Piece.id(pc), t.id) ? Some(j) : found
+      );
+    switch (pos) {
     | None => (
         seg @ List.map(~f=snd, entries),
         ins,

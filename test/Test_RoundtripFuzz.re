@@ -199,6 +199,30 @@ let typed_regressions = (
   ],
 );
 
+/* A keyword with its form's other shards still there, typed on into a name:
+   completion puts the keyword back in front of that name, and the closing
+   delimiter must still land after the shards that were typed. */
+let retyped_case = (name, ~typed, ~left, ~insert) =>
+  Alcotest.test_case(
+    name,
+    `Quick,
+    () => {
+      let actions =
+        List.init(left, ~f=_ => Action.Move(Local(Left, ByChar)))
+        @ [Action.Insert(insert)];
+      let z = List.fold_left(~f=apply, ~init=type_string(typed), actions);
+      let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+      Alcotest.(check(bool))(name, true, roundtrips(seg));
+    },
+  );
+
+let retyped_regressions = (
+  "Round-Trip: Retyped Keywords",
+  [
+    retyped_case("let becomes lets", ~typed="let x = 1", ~left=6, ~insert="s"),
+  ],
+);
+
 /* Replayed action sequences for shrunk counterexamples that pure
    typing cannot reproduce. */
 let replay_case = (name, ns) =>
@@ -243,6 +267,7 @@ let replay_regressions = (
 
 let tests = [
   typed_regressions,
+  retyped_regressions,
   replay_regressions,
   (
     "Round-Trip: Fuzz",
