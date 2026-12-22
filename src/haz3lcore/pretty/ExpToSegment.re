@@ -847,7 +847,7 @@ let rec parenthesize =
     Fun(
       parenthesize_pat(p) |> paren_pat_at(Precedence.min),
       parenthesize(e) |> paren_assoc_at(Precedence.fun_),
-      typ, // this typ is currently never output
+      typ, // fun_pat groups the elaborated type with the pattern at print time
       n,
     )
     |> rewrap
@@ -1402,10 +1402,9 @@ and parenthesize_pat =
     )
     |> rewrap
   | Asc(p, t) when show_ascriptions =>
-    /* Always paren the type: Menhir's fast parse reads a function
-       parameter's ascription only in parens (`fun x : (Void) ->`). A type
-       already in parens, from the source or from fun_pat ascribing a
-       parameter that has been through here, keeps the parens it has. */
+    /* Menhir accepts bare parameter types such as Int, but Void and
+       arrows need grouping (`fun x : (Void) ->`). Use one pair for every
+       type, keeping existing parens when fun_pat revisits the pattern. */
     let t = parenthesize_typ(t);
     Asc(
       parenthesize_pat(p) |> paren_pat_assoc_at(Precedence.asc),
