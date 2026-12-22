@@ -2,6 +2,7 @@ open Alcotest;
 open Language;
 open Test_Statics_Prelude;
 module T = IdTagged.FreshGrammar.Typ;
+module TP = IdTagged.FreshGrammar.TPat;
 
 let infos = (map: Statics.Map.t): list(Info.exp) =>
   Statics.Map.error_ids(map)
@@ -1301,6 +1302,22 @@ let tests = (
         "Expecting type Int but got inconsistent type String",
       ],
     ),
+    marks_by_sort(
+      "A fix binder that does not fit within a polymorphic type keeps ana for the rest",
+      {|let f : poly a -> (Int, a -> Bool) = fix (x : poly b -> (String, ?)) -> typfun c -> ("s", fun y -> "no") in f|},
+      [
+        "Exp: Expecting type Bool but got inconsistent type String",
+        "Typ: Expecting type Int but got inconsistent type String",
+      ],
+    ),
+    marks_by_sort(
+      "A fix binder that does not fit within a recursive type keeps ana for the rest",
+      {|let x : rec t -> (Int, Bool) = fix (x : rec u -> (String, ?)) -> ("s", "no") in x|},
+      [
+        "Exp: Expecting type Bool but got inconsistent type String",
+        "Typ: Expecting type Int but got inconsistent type String",
+      ],
+    ),
     types_of(
       "A function's syn type keeps its body's error",
       "let f : Int -> Bool = fun x -> x + 1 in f",
@@ -1472,6 +1489,18 @@ let tests = (
       ~ana=T.(list(prod([int(), int()]))),
       ~syn=T.(list(prod([bool(), unknown(Internal)]))),
       T.(list(prod([bool(), int()]))),
+    ),
+    refines(
+      "Refinement reaches the body of a polymorphic type, under the binder syn is written with",
+      ~ana=T.(poly(TP.var("a"), prod([int(), var("a")]))),
+      ~syn=T.(poly(TP.var("b"), prod([bool(), unknown(Internal)]))),
+      T.(poly(TP.var("b"), prod([bool(), var("b")]))),
+    ),
+    refines(
+      "Refinement reaches the body of a recursive type, under the binder syn is written with",
+      ~ana=T.(rec_(TP.var("a"), prod([int(), var("a")]))),
+      ~syn=T.(rec_(TP.var("b"), prod([bool(), unknown(Internal)]))),
+      T.(rec_(TP.var("b"), prod([bool(), var("b")]))),
     ),
     refines(
       "Refinement leaves a type of another form as it is",

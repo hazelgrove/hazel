@@ -274,8 +274,9 @@ let fixed_typ = (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): Typ.t =>
   };
 
 /* `syn` refined by `ana` where the two agree: their meet if they have one;
-   otherwise, for products of one size, arrows, lists, or entries with one
-   label, each part refined on its own; otherwise `syn`. So a binder that
+   otherwise, for products of one size, arrows, lists, entries with one
+   label, or the bodies of two `poly` or two `rec` types read under one
+   binder, each part refined on its own; otherwise `syn`. So a binder that
    conflicts with `ana` in one part still has what `ana` expects of the
    others. */
 let rec refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t =>
@@ -283,6 +284,18 @@ let rec refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t =
   | Some(ty) => ty
   | None =>
     let refine = refined_where_consistent(ctx);
+    let under_binder = (ana_tp, ana_body, syn_tp, syn_body) => {
+      let (tp, ana_body, syn_body) =
+        Typ.shared_binder(ctx, ana_tp, ana_body, syn_tp, syn_body);
+      (
+        tp,
+        refined_where_consistent(
+          Typ.bind_apart(ctx, tp),
+          ana_body,
+          syn_body,
+        ),
+      );
+    };
     switch (Typ.match_tup_label(ana), Typ.match_tup_label(syn)) {
     | (Some((ana_name, ana_ty)), Some((syn_name, syn_ty)))
         when String.equal(ana_name, syn_name) =>
@@ -302,6 +315,12 @@ let rec refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t =
         Arrow(refine(ana_in, syn_in), refine(ana_out, syn_out)) |> Typ.temp
       | (List(ana_elem), List(syn_elem)) =>
         List(refine(ana_elem, syn_elem)) |> Typ.temp
+      | (Poly(ana_tp, ana_body), Poly(syn_tp, syn_body)) =>
+        let (tp, body) = under_binder(ana_tp, ana_body, syn_tp, syn_body);
+        Poly(tp, body) |> Typ.temp;
+      | (Rec(ana_tp, ana_body), Rec(syn_tp, syn_body)) =>
+        let (tp, body) = under_binder(ana_tp, ana_body, syn_tp, syn_body);
+        Rec(tp, body) |> Typ.temp;
       | (
           Prod(_) | Arrow(_) | Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) |
           List(_) |
