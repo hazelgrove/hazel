@@ -815,20 +815,20 @@ and remold_mod = (shape, seg: t): t =>
     | Tile(t) =>
       switch (remold_tile(Mod, shape, t)) {
       | None =>
-        /* No Mod form - try Exp since bare expressions are valid module items */
+        /* No Mod form: an expression is an item too, and reads as it does
+           anywhere else, from this tile on (the `x` of `{ fun x -> x }` is a
+           pattern, the type after the `:` of `{ ^w^:T }` a type). The `;`
+           between items has a Mod form, so it never comes here, and
+           `remold_exp_uni` always takes this tile. */
         switch (remold_tile(Exp, shape, t)) {
-        /* A token no sort reads (`^w^`, `!!!`) starts an expression item
-           all the same: what follows it keeps an expression's sorts (the
-           type after the `:` of `{ ^w^:T }`), as it does inside one. */
-        | None when is_unmolded(t) =>
-          let (remolded, shape, rest) =
-            remold_exp_uni(snd(Tile.shapes(t)), tl, [Mod]);
-          [Piece.Tile(t), ...remolded] @ remold_mod(shape, rest);
-        | None => [Tile(t), ...remold_mod(snd(Tile.shapes(t)), tl)]
-        | Some(t) =>
-          let (remolded, shape, rest) =
-            remold_exp_uni(snd(Tile.shapes(t)), tl, [Mod]);
-          [Piece.Tile(t), ...remolded] @ remold_mod(shape, rest);
+        | None when !is_unmolded(t) => [
+            Tile(t),
+            ...remold_mod(snd(Tile.shapes(t)), tl),
+          ]
+        | None
+        | Some(_) =>
+          let (remolded, shape, rest) = remold_exp_uni(shape, seg, [Mod]);
+          remolded @ remold_mod(shape, rest);
         }
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
