@@ -657,6 +657,50 @@ let test_setting_off_sync_evaluation_ignores_cache = (): test_case(_) =>
     },
   );
 
+/* On the main thread EvalResult predicts reuse itself, for the frozen tint;
+ * with the setting off it must predict none, as the evaluation reuses none. */
+let test_setting_off_main_thread_predicts_no_reuse = (): test_case(_) =>
+  test_case(
+    "with the setting off, the main thread predicts no reuse",
+    `Quick,
+    () => {
+      let calculate = (~incremental=true, exp, model) => {
+        let settings = {
+          ...CoreSettings.on,
+          incremental_eval: incremental,
+        };
+        Web.EvalResult.Update.calculate(
+          ~settings,
+          ~queue_worker=None,
+          ~is_edited=true,
+          Haz3lcore.CachedStatics.init_from_term(
+            ~settings,
+            ~is_dynamic_term=false,
+            exp,
+          ),
+          model,
+        );
+      };
+      let predicts_nothing = model =>
+        IncrEval.is_empty(Web.EvalResult.Model.predicted_reuse(model));
+      let exp1 = Test_Evaluator_Prelude.parse_exp(fib_src);
+      let first = calculate(exp1, Web.EvalResult.Model.init);
+      let exp2 = set_addend(2, exp1);
+      check(
+        bool,
+        "with the setting on, reuse is predicted",
+        false,
+        predicts_nothing(calculate(exp2, first)),
+      );
+      check(
+        bool,
+        "with the setting off, none is",
+        true,
+        predicts_nothing(calculate(~incremental=false, exp2, first)),
+      );
+    },
+  );
+
 let tests = [
   (
     "WorkerClient",
@@ -675,6 +719,7 @@ let tests = [
       test_cheap_small_program_skips_prepass(),
       test_setting_off_forces_from_scratch(),
       test_setting_off_sync_evaluation_ignores_cache(),
+      test_setting_off_main_thread_predicts_no_reuse(),
     ],
   ),
   (
