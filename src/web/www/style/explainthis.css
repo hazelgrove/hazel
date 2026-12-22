@@ -215,8 +215,7 @@
 }
 
 /* Example messages are markdown, so a lone message renders as a <p>; drop its
-   outer margins so it sits flush with the feedback buttons, as the old bare
-   text did. */
+   outer margins so it sits flush with the feedback buttons. */
 #explain-this .example .explanation-contents p:first-child {
   margin-top: 0;
 }
