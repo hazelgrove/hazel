@@ -165,7 +165,11 @@ let strip_projectors =
 let rec strip_wrappers = (e: t): t =>
   switch (e.term) {
   | Parens(e)
+  | Splice(e)
   | Projector(_, e) => strip_wrappers(e)
+  | Bind(_)
+  | Quote(_)
+  | Unquote(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -534,7 +538,11 @@ let rec ctr_name = (e: t): option(Constructor.t) =>
   switch (e.term) {
   | Constructor(name, _) => Some(name)
   | Parens(e)
+  | Splice(e)
   | Projector(_, e) => ctr_name(e)
+  | Bind(_)
+  | Quote(_)
+  | Unquote(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
