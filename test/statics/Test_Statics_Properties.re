@@ -27,12 +27,7 @@ let qcheck_statics_does_not_crash =
     }
   });
 
-let safe_statics = (~ctx=?, exp) => {
-  let ctx =
-    switch (ctx) {
-    | Some(c) => c
-    | None => Builtins.ctx_init(Some(Int))
-    };
+let safe_statics = (~ctx=Builtins.ctx_init(Some(Int)), exp) => {
   switch (Statics.mk(CoreSettings.on, ctx, exp)) {
   | result => `Ok(result)
   | exception Stack_overflow => `Skip
@@ -71,7 +66,7 @@ let check_no_violations =
 let elab_type_of =
     (info_map: Statics.Map.t, exp: Language.Exp.t): option(Typ.t) =>
   switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
-  | Some({ana, elab_syn_ty, ctx, _}) =>
+  | Some({ ana, elab_syn_ty, ctx, _ }) =>
     Some(
       Typ.match_synswitch(ana, elab_syn_ty)
       |> Typ.normalize(ctx)
@@ -145,7 +140,7 @@ type syn_disagreement = {
   fresh_ty: Typ.t,
 };
 
-let show_syn_disagreement = ({sub, parent_ty, fresh_ty}: syn_disagreement) =>
+let show_syn_disagreement = ({ sub, parent_ty, fresh_ty }: syn_disagreement) =>
   Printf.sprintf(
     "%s: parent %s, fresh %s",
     QCheck_Util.show_core_exp(sub),
@@ -157,7 +152,7 @@ let syn_and_elab_of =
     (info_map: Statics.Map.t, exp: Language.Exp.t)
     : option((Typ.t, Ctx.t, Language.Exp.t)) =>
   switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
-  | Some({elab_syn_ty, ctx, elab_term, _}) =>
+  | Some({ elab_syn_ty, ctx, elab_term, _ }) =>
     Some((elab_syn_ty, ctx, elab_term))
   | None => None
   };
@@ -188,7 +183,7 @@ let differing_subs =
                   Statics.Map.lookup_exp(Exp.rep_id(elab_term), m_elab)
                 ) {
                 | None => ()
-                | Some({elab_syn_ty, ctx: elab_ctx, _}) =>
+                | Some({ elab_syn_ty, ctx: elab_ctx, _ }) =>
                   let fresh_ty =
                     elab_syn_ty |> Typ.normalize(elab_ctx) |> Typ.all_ids_temp;
                   if (!Typ.fast_equal(parent_ty, fresh_ty)) {
@@ -255,7 +250,7 @@ type elab_id_mismatch = {
   elab_id: Id.t,
 };
 
-let show_elab_id_mismatch = ({info_id, elab_id}: elab_id_mismatch) =>
+let show_elab_id_mismatch = ({ info_id, elab_id }: elab_id_mismatch) =>
   Printf.sprintf(
     "info %s holds an elab_term rooted at %s",
     Id.to_string(info_id),
@@ -277,7 +272,7 @@ let elab_ids_outside_user_term =
   let user_ids = collect_user_term_ids(exp);
   Id.Map.fold(info_map, ~init=[], ~f=(~key as info_id, ~data as info, acc) =>
     switch (info) {
-    | Info.InfoExp({elab_term, _}) =>
+    | Info.InfoExp({ elab_term, _ }) =>
       let elab_id = Exp.rep_id(elab_term);
       let mismatch = {
         info_id,

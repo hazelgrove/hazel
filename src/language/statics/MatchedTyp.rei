@@ -1,0 +1,36 @@
+let head: (Ctx.t, Typ.t) => Typ.t;
+let arrow:
+  (Ctx.t, Typ.t) =>
+  option(
+    (Grammar.typ_t(IdTagged.IdTag.t), Grammar.typ_t(IdTagged.IdTag.t)),
+  );
+let arrow_tolerant: (Ctx.t, Typ.t) => (Typ.t, Typ.t);
+let poly_pair_tolerant:
+  (Ctx.t, Typ.t) => (option(Grammar.tpat_t(IdTagged.IdTag.t)), Typ.t);
+let prod_strict:
+  (
+    Ctx.t,
+    list('a),
+    'a => option((LabeledTuple.label, 'a)),
+    Typ.t,
+    (LabeledTuple.label, 'a) => 'a
+  ) =>
+  (list('a), option(list(Typ.t)));
+let prod:
+  (
+    Ctx.t,
+    list('a),
+    'a => option((LabeledTuple.label, 'a)),
+    Typ.t,
+    (LabeledTuple.label, 'a) => 'a
+  ) =>
+  (list('a), list(Typ.t));
+let list_strict: (Ctx.t, Typ.t) => option(Grammar.typ_t(IdTagged.IdTag.t));
+let list_tolerant: (Ctx.t, Typ.t) => Typ.t;
+let args: (Ctx.t, Typ.t, int) => Core.result(list(Typ.t), int);
+let entries: (Ctx.t, Typ.t) => option(list(Typ.t));
+let label: (Ctx.t, Typ.t) => option((Typ.t, Typ.t));
+
+/* Unroll a type already in weak head normal form. A self-loop has no
+   unrolling and stays a Rec, which has no shape. */
+let head_of_whnf: (Ctx.t, Typ.t) => Typ.t;

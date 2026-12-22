@@ -2,7 +2,7 @@ open Util.OptUtil.Syntax;
 module Info = Info;
 
 module Map = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Id.Map.t(Info.t);
 
   let empty = Id.Map.empty;
@@ -46,7 +46,7 @@ module Map = {
   /* The ids of binding sites for for all references in term with `id` */
   let refs_in = (m: t, id: Id.t): Binding.s =>
     switch (lookup(id, m)) {
-    | Some(InfoExp({co_ctx, ctx, _})) =>
+    | Some(InfoExp({ co_ctx, ctx, _ })) =>
       co_ctx
       |> Util.VarMap.to_list
       |> List.map(~f=((n, _)) => Ctx.binding_of(ctx, n))
@@ -55,7 +55,7 @@ module Map = {
 
   let bound_in = (m: t, id: Id.t): Binding.s =>
     switch (lookup(id, m)) {
-    | Some(InfoPat({user_term, _})) => Pat.bindings(user_term)
+    | Some(InfoPat({ user_term, _ })) => Pat.bindings(user_term)
     | _ => []
     };
 
@@ -80,10 +80,10 @@ module Map = {
       | Some(_) as b => b
       | None =>
         switch (ci) {
-        | Info.InfoPat({user_term: {term: Var(_), _}, _})
-        | Info.InfoTPat({user_term: {term: Var(_), _}, _})
+        | Info.InfoPat({ user_term: { term: Var(_), _ }, _ })
+        | Info.InfoTPat({ user_term: { term: Var(_), _ }, _ })
         | Info.InfoTyp({
-            user_term: {term: Var(_), _},
+            user_term: { term: Var(_), _ },
             expects:
               TypExpectation.ConstructorExpected(_, _) |
               TypExpectation.VariantExpected(_),
@@ -93,11 +93,9 @@ module Map = {
         | _ => None
         }
       };
-    switch (binding_id) {
-    | None => []
-    | Some(binding_id) =>
+    Option.value_map(binding_id, ~default=[], ~f=binding_id =>
       Id.Set.to_list(ids_referencing_binding(m, binding_id))
-    };
+    );
   };
 
   let parent_ci_of = (map: t, id: Id.t): option(Info.t) => {
@@ -124,7 +122,7 @@ module Map = {
       | [ancestor_id, ...rest] =>
         let* ci = lookup(ancestor_id, statics);
         switch (ci) {
-        | InfoExp({user_term: {term: Let(pat, def, _), _}, _}) =>
+        | InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ }) =>
           let binds = Pat.bindings(pat);
           /* function-def sugar: Pat.bindings drops the function name f, so
              also match f's own binding here, else the enclosing let is never
@@ -178,22 +176,16 @@ module Map = {
 
   let ty_of = (id: Id.t, m: t): option(Typ.t) =>
     switch (lookup(id, m)) {
-    | Some(InfoExp({elab_syn_ty, _})) => Some(elab_syn_ty)
-    | Some(InfoPat({ty, _})) => Some(ty)
+    | Some(InfoExp({ elab_syn_ty, _ })) => Some(elab_syn_ty)
+    | Some(InfoPat({ ty, _ })) => Some(ty)
     | _ => None
     };
 
   let ctx_of = (id: Id.t, m: t): option(Ctx.t) =>
-    switch (lookup(id, m)) {
-    | Some(info) => Some(Info.ctx_of(info))
-    | None => None
-    };
+    Option.map(lookup(id, m), ~f=Info.ctx_of);
 
   let ancestors_of = (id: Id.t, m: t): list(Id.t) =>
-    switch (lookup(id, m)) {
-    | Some(info) => Info.ancestors_of(info)
-    | None => []
-    };
+    Option.value_map(lookup(id, m), ~default=[], ~f=Info.ancestors_of);
 };
 
 let set_marks_exp = (m: Map.t, e: Exp.t, marks: list(Mark.t)): Map.t =>
@@ -254,11 +246,8 @@ let set_dot_labels_exp =
   };
 
 let map_m = (f, xs, m: Map.t) =>
-  List.fold_left(
-    ~f=((xs, m), x) => f(x, m) |> (((x, m)) => (xs @ [x], m)),
-    ~init=([], m),
-    xs,
-  );
+  List.fold_map(xs, ~init=m, ~f=(m, x) => Tuple2.swap(f(x, m)))
+  |> Tuple2.swap;
 
 let map_m2 = (f, xs, ys, m: Map.t) =>
   List.fold2_exn(
@@ -284,9 +273,20 @@ let fixed_typ = (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): Typ.t =>
     }
   };
 
-/* An expression's elab syn type refined by what its parent expects. */
-let refined_by_ana = (info: Info.exp): Typ.t =>
-  fixed_typ(info.ctx, info.ana, info.elab_syn_ty);
+/* The one-field labeled type `(label=ty)`. */
+let singleton_labeled_typ = (label: LabeledTuple.label, ty: Typ.t): Typ.t =>
+  Prod([TupLabel(Label(label) |> Typ.temp, ty) |> Typ.temp]) |> Typ.temp;
+
+/* An expression's elab syn type refined by what its parent expects. A value
+   lifted into a one-field labeled tuple keeps the field's expectation as its
+   ana, so what refines the tuple's type is the refined type of the value. */
+let rec refined_by_ana = (info: Info.exp): Typ.t =>
+  switch (info.label_inference) {
+  | Some(SingletonLabelInference({ label, pre_labeled_info })) =>
+    singleton_labeled_typ(label, refined_by_ana(pre_labeled_info))
+  | Some(MultiLabelInference(_))
+  | None => fixed_typ(info.ctx, info.ana, info.elab_syn_ty)
+  };
 
 /* The syn type of several things written together (list elements, branches):
    their meet. If they have none, the type they were settled to, `settled`:
@@ -316,7 +316,7 @@ let patch_syn_tys_exp = (m: Map.t, e: Exp.t, new_syn_ty: Typ.t): Map.t =>
 /* Strip TupLabel(ExplicitNonlabel, _) wrappers on expectation. */
 let rec ana_skip_explicit_nonlabel = (ty_ana: Typ.t): Typ.t =>
   switch (ty_ana.term) {
-  | TupLabel({term: ExplicitNonlabel, _}, ana_inner) =>
+  | TupLabel({ term: ExplicitNonlabel, _ }, ana_inner) =>
     ana_skip_explicit_nonlabel(ana_inner)
   | _ => ty_ana
   };
@@ -329,21 +329,18 @@ let rec ana_skip_explicit_nonlabel = (ty_ana: Typ.t): Typ.t =>
 let should_emit_nomeet_mark =
     (ctx: Ctx.t, ana: Typ.t, syn_no_meet: Typ.t): bool => {
   let ana = ana_skip_explicit_nonlabel(ana);
-  switch (ana.term) {
-  | Unknown(SynSwitch) => true
-  | _ =>
-    Option.is_none(
-      Typ.meet(ctx, ana, ana_skip_explicit_nonlabel(syn_no_meet)),
-    )
-  };
+  Typ.is_syn_switch(ana)
+  || Option.is_none(
+       Typ.meet(ctx, ana, ana_skip_explicit_nonlabel(syn_no_meet)),
+     );
 };
 
 let syn_ana_ok_common =
     (ctx: Ctx.t, ty_ana: Typ.t, syn_ty: Typ.t): Message.ok_common => {
   let ana = ana_skip_explicit_nonlabel(ty_ana);
-  switch (ana.term) {
-  | Unknown(SynSwitch) => Message.Syn(syn_ty)
-  | _ =>
+  if (Typ.is_syn_switch(ana)) {
+    Message.Syn(syn_ty);
+  } else {
     switch (Typ.meet(ctx, ana, syn_ty)) {
     | None =>
       Message.Ana(
@@ -360,7 +357,7 @@ let syn_ana_ok_common =
           meet,
         }),
       )
-    }
+    };
   };
 };
 
@@ -368,9 +365,9 @@ let expectation_mismatch_mark =
     (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): option(Mark.t) => {
   let ana' = ana_skip_explicit_nonlabel(ana);
   let syn' = ana_skip_explicit_nonlabel(elab_syn_ty);
-  switch (ana'.term) {
-  | Unknown(SynSwitch) => None
-  | _ =>
+  if (Typ.is_syn_switch(ana')) {
+    None;
+  } else {
     switch (Typ.meet(ctx, ana', syn')) {
     | Some(_) => None
     | None =>
@@ -380,7 +377,7 @@ let expectation_mismatch_mark =
           syn: syn',
         }),
       )
-    }
+    };
   };
 };
 
@@ -416,16 +413,30 @@ let prepend_pat_mark =
   };
 };
 
-/* A type elaboration inserts: canonical, like every type embedded in an
-   elaboration (see Typ.canonicalize). */
+/* `ty`, a type of `ctx`, as elaboration embeds it in a term: in a cast or
+   an ascription, or as the element type of a list.
+
+   INVARIANT: a type embedded in an elaborated term means the same in the
+   empty context. Evaluation reads types there, so a type name it meets is
+   one it can never resolve, and a cast to it is stuck. So every name of an
+   alias is resolved here, the predefined ones (`Option`, `JSON`) too, which
+   evaluation does not know either. The names left are the type variables of
+   the `typfun`s around the term, for which evaluation substitutes, and
+   those the type binds itself.
+
+   The types statics records beside the term (`elab_syn_ty`) are read in
+   `ctx` and keep their names. */
+let embedded_typ = (ctx: Ctx.t, ty: Typ.t): Typ.t => Typ.normalize(ctx, ty);
+
+/* The same for a type elaboration inserts. The program writes it nowhere, so
+   its ids are temporary. */
 let elab_typ = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
-  Typ.canonicalize(ctx, ty) |> Typ.all_ids_temp;
+  embedded_typ(ctx, ty) |> Typ.all_ids_temp;
 
 let elab_ascription_salt = "elab-ascription";
 
 /* `d`, of type `t`, cast to `ty` unless the two are equal up to aliases. The
-   cast's id derives from `d`'s, and its type is canonical, like every type
-   embedded in an elaboration (see Typ.canonicalize). */
+   cast's id derives from `d`'s. */
 let cast_unless_equal = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty: Typ.t): Exp.t =>
   /* Settle the common case before resolving anything: equal types need no
      ascription, and comparing normalized forms expands every alias on both
@@ -444,7 +455,7 @@ let cast_unless_equal = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty: Typ.t): Exp.t =>
 /* `d`, of type `t`, cast to `t'` if there is one, except to the internal `?`. */
 let ascribe = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
   switch (t') {
-  | Some({term: Unknown(Internal), _})
+  | Some({ term: Unknown(Internal), _ })
   | None => d
   | Some(ty) => cast_unless_equal(ctx, d, t, ty)
   };
@@ -473,6 +484,25 @@ let inserted_ascription = (d: Exp.t): option(Exp.t) =>
     Some(inner)
   | _ => None
   };
+
+/* `d` under an id derived from `source`, for a node that takes `d`'s own. If
+   `ascribe` inserted an ascription on `d`, the node it wraps has that id and
+   the ascription one derived from it, so both change. */
+let with_derived_id = (~salt: string, ~source: Id.t, d: Exp.t): Exp.t => {
+  let derived = (d: Exp.t) => IdTagged.derived(~salt, source, d.term);
+  switch (d.term) {
+  | Asc(inner, ty) when Option.is_some(inserted_ascription(d)) =>
+    let inner = derived(inner);
+    IdTagged.derived(
+      ~salt=elab_ascription_salt,
+      Exp.rep_id(inner),
+      Asc(inner, ty): Exp.term,
+    );
+  /* Only an ascription can be one that `ascribe` inserted; a node of any
+     other form carries its own id. */
+  | _ => derived(d)
+  };
+};
 
 /* `d` without the ascription `ascribe` inserted on it, looking through
    parentheses and projectors for it. */

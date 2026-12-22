@@ -65,37 +65,41 @@ let poly_pair_tolerant = (ctx, ty) =>
   poly_pair(ctx, ty)
   |> Option.value(~default=(None, Unknown(Internal) |> temp));
 
-let rec prod_strict:
-  type a.
-    (Ctx.t, list(a), a => option((string, a)), Typ.t, (string, a) => a) =>
-    (list(a), option(list(Typ.t))) =
-  (ctx: Ctx.t, es, get_label_es, ty: Typ.t, constructor) => {
-    switch (term_of(head(ctx, ty))) {
-    | Parens(ty) => prod_strict(ctx, es, get_label_es, ty, constructor)
-    | Prod(tys: list(Typ.t)) =>
-      if (List.length(es) != List.length(tys)) {
-        (es, None);
-      } else {
-        (
-          LabeledTuple.rearrange(
-            match_tup_label,
-            get_label_es,
-            tys,
-            es,
-            constructor,
-          ),
-          Some(tys),
-        );
-      }
-    | Unknown(SynSwitch) => (
-        es,
-        Some(
-          List.init(List.length(es), ~f=_ => Unknown(SynSwitch) |> temp),
+let rec prod_strict
+        : type a.
+            (
+              Ctx.t,
+              list(a),
+              a => option((string, a)),
+              Typ.t,
+              (string, a) => a
+            ) =>
+            (list(a), option(list(Typ.t))) =
+        (ctx: Ctx.t, es, get_label_es, ty: Typ.t, constructor) => {
+  switch (term_of(head(ctx, ty))) {
+  | Parens(ty) => prod_strict(ctx, es, get_label_es, ty, constructor)
+  | Prod(tys: list(Typ.t)) =>
+    if (List.length(es) != List.length(tys)) {
+      (es, None);
+    } else {
+      (
+        LabeledTuple.rearrange(
+          match_tup_label,
+          get_label_es,
+          tys,
+          es,
+          constructor,
         ),
-      )
-    | _ => (es, None)
-    };
+        Some(tys),
+      );
+    }
+  | Unknown(SynSwitch) => (
+      es,
+      Some(List.init(List.length(es), ~f=_ => Unknown(SynSwitch) |> temp)),
+    )
+  | _ => (es, None)
   };
+};
 
 let prod = (ctx, es, get_label_es, ty, constructor) => {
   let (es, tys_opt) = prod_strict(ctx, es, get_label_es, ty, constructor);
@@ -133,9 +137,38 @@ let rec args = (ctx, ty, arity): result(list(Typ.t), int) => {
   };
 };
 
+/* The entries of a product type. */
+let entries = (ctx, ty): option(list(Typ.t)) =>
+  switch (term_of(head(ctx, ty))) {
+  | Prod(tys) => Some(tys)
+  /* Heads of other types. */
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Poly(_)
+  | ProofOf(_) => None
+  /* `head` leaves these only where they have no shape: a type variable, or a
+     type that unrolls to itself. */
+  | Var(_)
+  | Rec(_) => None
+  /* `head` resolves the first four. A signature's entries are found by
+     normalizing it, as elaboration does with every type it embeds. */
+  | Parens(_)
+  | Projector(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => None
+  };
+
 let label = (ctx, ty): option((Typ.t, Typ.t)) =>
   switch (term_of(head(ctx, ty))) {
-  | TupLabel({term: Label(ml), _}, ty) => Some((Label(ml) |> temp, ty))
+  | TupLabel({ term: Label(ml), _ }, ty) => Some((Label(ml) |> temp, ty))
   | Unknown(SynSwitch) =>
     Some((Unknown(SynSwitch) |> temp, Unknown(SynSwitch) |> temp))
   | _ => None

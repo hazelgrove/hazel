@@ -309,6 +309,37 @@ let tests = (
         );
       },
     ),
+    /* The branches' types are known, so the lift doesn't analyze them once
+       more, which took three times as long for each level. */
+    test_case(
+      "Lifts nested in the branches of an if or a case don't multiply its passes",
+      `Quick,
+      () => {
+        let rec program = (wrap, depth) =>
+          depth == 0
+            ? "1"
+            : "let y : (a=Int) = "
+              ++ wrap("(" ++ program(wrap, depth - 1) ++ ")")
+              ++ " in y.a";
+        List.iter(
+          [
+            e => "if true then " ++ e ++ " else 2",
+            e => "case 0 | 0 => " ++ e ++ " | _ => 2 end",
+          ],
+          ~f=wrap => {
+            let exp = parse_exp(program(wrap, 10));
+            let start = Stdlib.Sys.time();
+            ignore(statics(exp));
+            check(
+              Alcotest.bool,
+              "under 3 s",
+              true,
+              Float.(Stdlib.Sys.time() - start < 3.0),
+            );
+          },
+        );
+      },
+    ),
     test_case(
       "Typechecking fails for unlabeled variable being assigned to labeled tuple",
       `Quick,
@@ -509,6 +540,16 @@ let tests = (
     fully_consistent_typecheck(
       "Singleton labeled argument not labeled in pattern",
       {|let x : (a=Int) -> Int = fun a -> a in x(2)|},
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "Singleton labeled argument annotated in pattern",
+      {|let x : (a=Int) -> Int = fun (a : Int) -> a in x(2)|},
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "Wide tuple pattern at a singleton labeled argument",
+      {|let x : (a=(Int, Int)) -> Int = fun (b, c) -> b in x((1, 2))|},
       Some(int()),
     ),
     test_case("Unknown label in last position", `Quick, () => {

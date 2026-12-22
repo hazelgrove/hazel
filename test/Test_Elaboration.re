@@ -29,7 +29,7 @@ let assert_elab_ids_present = u => {
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), u);
   let _ =
     Grammar.map_exp_annotation(
-      ({ids, _}: IdTagged.IdTag.t) => {
+      ({ ids, _ }: IdTagged.IdTag.t) => {
         if (Id.equal(List.hd_exn(ids), Id.invalid)) {
           Alcotest.fail(
             "Invalid elaborated id in expression: " ++ Exp.show(elab),
@@ -586,43 +586,50 @@ module PlainTests = {
         )
       )
     }),
+    /* A hole gets no label at any level, and a type that unrolls to labels
+       without end doesn't lift it without end. */
     test_case(
-      "Implicit outer tuple wrapping survives an inner recursive cycle",
-      `Quick,
-      () =>
-      switch (
-        dhexp_of_uexp(parse_exp("let m : (a = rec T -> (x = T)) = ? in m.a")).
-          term
-      ) {
-      | Let(_, def, _) =>
-        alco_check(
-          "the definition keeps its outer label around the hole",
-          Exp.(tuple([tup_label(label("a"), empty_hole())])),
-          def,
-        )
-      | _ => fail("expected an elaborated let")
-      }
+      "A hole at nested and recursive labels keeps no label", `Quick, () =>
+      List.iter(
+        [
+          "let m : (a = rec T -> (x = T)) = ? in m.a",
+          "let m : rec T -> (x = (y = T)) = ? in m",
+          "let m : (a = (b = rec T -> (x = (y = T)))) = ? in m.a.b",
+        ],
+        ~f=source =>
+        switch (dhexp_of_uexp(parse_exp(source)).term) {
+        | Let(_, def, _) => alco_check(source, Exp.empty_hole(), def)
+        /* a let elaborates to a let: any other term is a failure */
+        | _ => fail("expected an elaborated let: " ++ source)
+        }
+      )
     ),
     test_case(
-      "Only wrappers inside a multi-step recursive cycle are discarded",
+      "A value is lifted up to a recursive label, not into it",
       `Quick,
       () => {
         let cases =
           Exp.[
-            ("let m : rec T -> (x = (y = T)) = ? in m", empty_hole()),
             (
-              "let m : (a = (b = rec T -> (x = (y = T)))) = ? in m.a.b",
+              "let m : (a = rec T -> (x = T)) = 1 in m.a",
+              tuple([tup_label(label("a"), int(1))]),
+            ),
+            ("let m : rec T -> (x = (y = T)) = 1 in m", int(1)),
+            (
+              "let m : (a = (b = rec T -> (x = (y = T)))) = 1 in m.a.b",
               tuple([
                 tup_label(
                   label("a"),
-                  tuple([tup_label(label("b"), empty_hole())]),
+                  tuple([tup_label(label("b"), int(1))]),
                 ),
               ]),
             ),
           ];
         List.iter(cases, ~f=((source, expected)) =>
           switch (dhexp_of_uexp(parse_exp(source)).term) {
-          | Let(_, def, _) => alco_check(source, expected, def)
+          | Let(_, def, _) =>
+            alco_check(source, expected, DHExp.strip_ascriptions(def))
+          /* a let elaborates to a let: any other term is a failure */
           | _ => fail("expected an elaborated let: " ++ source)
           }
         );
@@ -857,6 +864,36 @@ in 1|},
         "Hole keeps no label",
         Exp.empty_hole(),
         DHExp.strip_ascriptions(dhexp_of_uexp(parse_exp({|? : (a=Int)|}))),
+      )
+    ),
+    /* The record takes the value's id, so the value needs another, also
+       under the ascription that a type error puts around it. */
+    test_case("A lifted value doesn't share the record's id", `Quick, () =>
+      List.iter(
+        [
+          {|let x : (a=Int) = 1 in x|},
+          {|let x : (a=Int) = "s" in x|},
+          {|let x : (a=(b=Int)) = "s" in x|},
+          {|let x : (a=Int) = if true then "s" else "t" in x|},
+        ],
+        ~f=source => {
+          let ids = ref([]);
+          let _: Language.Exp.t =
+            TermBase.Exp.map_term(
+              ~f_exp=
+                (continue, e: Language.Exp.t) => {
+                  ids := [IdTagged.rep_id(e), ...ids^];
+                  continue(e);
+                },
+              dhexp_of_uexp(parse_exp(source)),
+            );
+          check(
+            bool,
+            source,
+            false,
+            List.contains_dup(ids^, ~compare=Id.compare),
+          );
+        },
       )
     ),
     test_case("Adds a label to a wide tuple", `Quick, () =>
@@ -1135,10 +1172,11 @@ module MenhirElaborationTests = {
       dynamic_error_hole_uexp,
     );
 
+  /* `undefined` is the keyword (below); `undef` is a plain variable */
   let undef_str = "undef";
-  let undef_uexp: Exp.t = Exp.undefined();
+  let undef_uexp: Exp.t = Exp.var("undef");
   let undef_menhir = () =>
-    alco_check_menhir("Undef test (menhir)", undef_str, undef_uexp);
+    alco_check_menhir("Undef is a variable (menhir)", undef_str, undef_uexp);
 
   let test_str = "test (1 : Bool) end";
   let test_uexp: Exp.t = Exp.(test(int(1)));
@@ -1158,7 +1196,7 @@ module MenhirElaborationTests = {
     alco_check_menhir("Filter test (menhir)", filter_str, filter_uexp);
 
   let undefined_str = "
-undef
+undefined
 ";
   let undefined_uexp: Exp.t = Exp.undefined();
   let undefined_menhir = () =>
@@ -1239,6 +1277,7 @@ x
     test_case("Bin op (menhir)", `Quick, bin_op_menhir),
     test_case("Inconsistent case (menhir)", `Quick, inconsistent_case_menhir),
     test_case("Consistent if (menhir)", `Quick, consistent_if_menhir),
+    test_case("Undef is a variable (menhir)", `Quick, undef_menhir),
     test_case("Undefined test (menhir)", `Quick, undefined_menhir),
     test_case("List exp (menhir)", `Quick, list_exp_menhir),
     test_case("Invalid test (menhir)", `Quick, invalid_menhir),

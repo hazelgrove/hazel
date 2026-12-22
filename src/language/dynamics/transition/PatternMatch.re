@@ -1,7 +1,7 @@
 open Util;
 open Unboxing;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type match_result = unboxed(list(Environment.binding(Exp.t)));
 
 let ( let* ) = Unboxing.( let* );
@@ -28,7 +28,52 @@ let rec other_record = (l: LabeledTuple.label, d: DHExp.t): bool =>
     | Some((l', _)) => !String.equal(l, l')
     | None => false
     }
-  | _ => false
+  | Tuple([] | [_, _, ..._])
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Parens(_)
+  | Projector(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_)
+  | ModuleExp(_) => false
   };
 
 /* Core pattern matching logic - just a switch on pattern structure.
@@ -56,9 +101,9 @@ let match_pattern =
   /* Elab rewrites bare pat ExplicitNonlabel to Wild; treat leftovers the same. */
   | ExplicitNonlabel => Matches([])
   | Atom(c) =>
-    let V(value, kind) = Atom.unpack(c);
+    let V(_, kind) = Atom.unpack(c);
     let* d' = Unboxing.unbox(Atom(kind), d);
-    Poly.equal(value, d') ? Matches([]) : DoesNotMatch;
+    Atom.same(c, Atom.repack(kind, d')) ? Matches([]) : DoesNotMatch;
   | ListLit(xs) =>
     let* s' = Unboxing.unbox(ListLitn(List.length(xs)), d);
     List.map2_exn(xs, s', ~f=recur)
@@ -85,7 +130,7 @@ let match_pattern =
   | TupLabel(_, x) =>
     let* x' = Unboxing.unbox(TupLabel(dp), d);
     recur(x, x');
-  | Tuple([{term: TupLabel({term: Label(l), _}, p), _}])
+  | Tuple([{ term: TupLabel({ term: Label(l), _ }, p), _ }])
       when Ascriptions.lifts_into(l, d) && !(arm && other_record(l, d)) =>
     recur(p, d)
   | Tuple(ps) =>
@@ -98,12 +143,29 @@ let match_pattern =
     let labeled = (p: Pat.t): bool =>
       switch (Pat.strip_wrappers(p).term) {
       | TupLabel(_)
-      | Tuple([{term: TupLabel(_), _}]) => true
-      | _ => false
+      | Tuple([{ term: TupLabel(_), _ }]) => true
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Wild
+      | ExplicitNonlabel
+      | Atom(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Cons(_)
+      | Var(_)
+      | Tuple(_)
+      | Label(_)
+      | Parens(_)
+      | Projector(_)
+      | Ap(_)
+      | Asc(_) => false
       };
     let unmarked = (p: Pat.t, d: DHExp.t): DHExp.t =>
       switch (DHExp.term_of(d)) {
-      | TupLabel({term: ExplicitNonlabel, _}, value) when !labeled(p) => value
+      | TupLabel({ term: ExplicitNonlabel, _ }, value) when !labeled(p) => value
+      /* There is only this one mark to take off: a value without it, of
+         any form, is matched as it is. */
       | _ => d
       };
     List.map2_exn(ps, ds, ~f=(p, d) => recur(p, unmarked(p, d)))

@@ -51,7 +51,7 @@ let deep_reassociate_tests = [
       let count_complete_lets = (z: Zipper.t) => {
         let seg = Zipper.zip(z);
         let lets = Test_Editing.find_tiles_by_label(["let", "=", "in"], seg);
-        List.length(List.filter(~f=Tile.is_complete, lets));
+        List.count(lets, ~f=Tile.is_complete);
       };
       let z1 =
         Test_Editing.string_to_ltr_actions("let ")
@@ -95,7 +95,7 @@ let deep_reassociate_tests = [
       let count_complete_lets = (z: Zipper.t) => {
         let seg = Zipper.zip(z);
         let lets = Test_Editing.find_tiles_by_label(["let", "=", "in"], seg);
-        List.length(List.filter(~f=Tile.is_complete, lets));
+        List.count(lets, ~f=Tile.is_complete);
       };
       let z1 =
         Test_Editing.string_to_ltr_actions(" let b = ")
@@ -134,7 +134,7 @@ let deep_reassociate_tests = [
       let count_complete_lets = (z: Zipper.t) => {
         let seg = Zipper.zip(z);
         let lets = Test_Editing.find_tiles_by_label(["let", "=", "in"], seg);
-        List.length(List.filter(~f=Tile.is_complete, lets));
+        List.count(lets, ~f=Tile.is_complete);
       };
       let z1 =
         Test_Editing.perform(
@@ -179,7 +179,7 @@ let deep_reassociate_tests = [
       let count_complete_lets = (z: Zipper.t) => {
         let seg = Zipper.zip(z);
         let lets = Test_Editing.find_tiles_by_label(["let", "=", "in"], seg);
-        List.length(List.filter(~f=Tile.is_complete, lets));
+        List.count(lets, ~f=Tile.is_complete);
       };
       let z1 =
         Test_Editing.string_to_ltr_actions("let c = ")
@@ -250,7 +250,7 @@ let deep_reassociate_tests = [
         let seg = Zipper.zip(z);
         let ifs =
           Test_Editing.find_tiles_by_label(["if", "then", "else"], seg);
-        List.length(List.filter(~f=Tile.is_complete, ifs));
+        List.count(ifs, ~f=Tile.is_complete);
       };
       let z1 =
         Test_Editing.string_to_ltr_actions("if ")
@@ -290,7 +290,7 @@ let deep_reassociate_tests = [
       let count_complete_funs = (z: Zipper.t) => {
         let seg = Zipper.zip(z);
         let funs = Test_Editing.find_tiles_by_label(["fun", "->"], seg);
-        List.length(List.filter(~f=Tile.is_complete, funs));
+        List.count(funs, ~f=Tile.is_complete);
       };
       let z1 =
         Test_Editing.string_to_ltr_actions("fun ")
@@ -325,7 +325,7 @@ let deep_reassociate_tests = [
       let count_complete_parens = (z: Zipper.t) => {
         let seg = Zipper.zip(z);
         let ps = Test_Editing.find_tiles_by_label(["(", ")"], seg);
-        List.length(List.filter(~f=Tile.is_complete, ps));
+        List.count(ps, ~f=Tile.is_complete);
       };
       if (count_complete_parens(z1) < 2) {
         Alcotest.fail(
@@ -363,7 +363,7 @@ let deep_reassociate_tests = [
         let seg = Zipper.zip(z);
         let ifs =
           Test_Editing.find_tiles_by_label(["if", "then", "else"], seg);
-        List.length(List.filter(~f=Tile.is_complete, ifs));
+        List.count(ifs, ~f=Tile.is_complete);
       };
       let z1 =
         Test_Editing.string_to_ltr_actions("let x = ")
@@ -380,7 +380,7 @@ let deep_reassociate_tests = [
       let count_complete_lets = (z: Zipper.t) => {
         let seg = Zipper.zip(z);
         let lets = Test_Editing.find_tiles_by_label(["let", "=", "in"], seg);
-        List.length(List.filter(~f=Tile.is_complete, lets));
+        List.count(lets, ~f=Tile.is_complete);
       };
       if (count_complete_lets(z2) != 1) {
         Alcotest.fail(
@@ -621,8 +621,7 @@ let deep_reassociate_tests = [
                 else c)
         else r)|},
         );
-      let sel_text =
-        Printer.of_segment(~holes="?", ~indent=" ", z.selection.content);
+      let sel_text = Printer.of_segment(~holes="?", z.selection.content);
       let z_cut =
         [Action.Destruct(Local(Right, ByChar))]
         |> Test_Editing.perform(~settings=deep_reassociate_settings, z);
@@ -643,8 +642,7 @@ let deep_reassociate_tests = [
           ~settings=deep_reassociate_settings,
           {|if true §then if false then 1¦ else 2 else 3|},
         );
-      let sel_text =
-        Printer.of_segment(~holes="?", ~indent=" ", z.selection.content);
+      let sel_text = Printer.of_segment(~holes="?", z.selection.content);
       let z_cut =
         [Action.Destruct(Local(Right, ByChar))]
         |> Test_Editing.perform(~settings=deep_reassociate_settings, z);
@@ -681,8 +679,7 @@ let deep_reassociate_tests = [
       let z_sel =
         sel_l(15)
         |> Test_Editing.perform(~settings=deep_reassociate_settings, z);
-      let sel_text =
-        Printer.of_segment(~holes="?", ~indent=" ", z_sel.selection.content);
+      let sel_text = Printer.of_segment(~holes="?", z_sel.selection.content);
       let z_cut =
         [Action.Destruct(Local(Right, ByChar))]
         |> Test_Editing.perform(~settings=deep_reassociate_settings, z_sel);
@@ -710,8 +707,7 @@ let deep_reassociate_tests = [
       let z_sel =
         sel_l(13)
         |> Test_Editing.perform(~settings=deep_reassociate_settings, z);
-      let sel_text =
-        Printer.of_segment(~holes="?", ~indent=" ", z_sel.selection.content);
+      let sel_text = Printer.of_segment(~holes="?", z_sel.selection.content);
       let z_cut =
         [Action.Destruct(Local(Right, ByChar))]
         |> Test_Editing.perform(~settings=deep_reassociate_settings, z_sel);
@@ -739,8 +735,7 @@ let deep_reassociate_tests = [
       let z_sel =
         sel_l(19)
         |> Test_Editing.perform(~settings=deep_reassociate_settings, z);
-      let sel_text =
-        Printer.of_segment(~holes="?", ~indent=" ", z_sel.selection.content);
+      let sel_text = Printer.of_segment(~holes="?", z_sel.selection.content);
       let z_cut =
         [Action.Destruct(Local(Right, ByChar))]
         |> Test_Editing.perform(~settings=deep_reassociate_settings, z_sel);
@@ -884,8 +879,7 @@ let complete_count = (label, z: Zipper.t): int =>
 
 /* Cut the current selection (Destruct), then paste the same text back. */
 let cut_and_paste = (z: Zipper.t): Zipper.t => {
-  let sel_text =
-    Printer.of_segment(~holes="?", ~indent=" ", z.selection.content);
+  let sel_text = Printer.of_segment(~holes="?", z.selection.content);
   let z =
     Test_Editing.perform(
       ~settings=deep_reassociate_settings,
