@@ -26,10 +26,6 @@ module Entry = {
   [@deriving (show({ with_path: false }), yojson, sexp)]
   type s = list(t);
 
-  let mk = (update): t => {
-    (JsUtil.timestamp(), update);
-  };
-
   let save = ((ts, action): t) =>
     DB.add(
       sprintf("%.0f", ts),
@@ -74,9 +70,10 @@ let import = (data: string): unit =>
     sync_count();
   });
 
-let update = (action: Page.Update.t, result: Updated.t('a)): unit =>
+let update =
+    (~now: float, action: Page.Update.t, result: Updated.t('a)): unit =>
   if (result.logged) {
-    Entry.save(Entry.mk(action));
+    Entry.save((now, action));
   };
 
 let to_actions = () => {
