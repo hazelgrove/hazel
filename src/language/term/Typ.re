@@ -1986,9 +1986,10 @@ let meet_all = (~empty: t, ctx: Ctx.t, ts: list(t)): option(t) =>
 let is_consistent = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
   Option.is_some(meet(ctx, ty1, ty2));
 
-/* Both are normalized first: `meet` returns a normalized type, which a raw
-   `ty1` (an alias, a `ProdProjection`, parens) would not equal. A `rec`
-   whose body never uses its binder is its body, but `meet` keeps the
+/* Both are normalized first: `meet` may answer with either side's spelling
+   (the meet of `Int` and an alias of it is the alias) or with a reduced form
+   (a `ProdProjection`'s field), neither of which a raw `ty1` need equal. A
+   `rec` whose body never uses its binder is its body, but `meet` keeps the
    binder, so both sides drop such binders. */
 let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool => {
   let drop_unused_recs = (ty: t): t =>
