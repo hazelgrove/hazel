@@ -48,6 +48,7 @@ let hole = (tms: list(TermBase.Any.t)): TermBase.Pat.term =>
 let rec strip_wrappers = (p: t): t =>
   switch (p.term) {
   | Parens(p)
+  | Splice(p)
   | Projector(_, p) => strip_wrappers(p)
   | Invalid(_)
   | EmptyHole
@@ -70,6 +71,7 @@ let rec ctr_name = (p: Grammar.pat_t('a)): option(Constructor.t) =>
   switch (p.term) {
   | Constructor(name, _) => Some(name)
   | Parens(p)
+  | Splice(p)
   | Projector(_, p) => ctr_name(p)
   | Asc(_)
   | Invalid(_)
@@ -291,6 +293,7 @@ let rec match_tup_label: t => option((LabeledTuple.label, t)) =
   p =>
     switch (p.term) {
     | Parens(p)
+    | Splice(p)
     | Projector(_, p) => match_tup_label(p)
     | TupLabel(plab, p') =>
       switch (strip_wrappers(plab).term) {
