@@ -1294,6 +1294,14 @@ let tests = (
         "Expecting type Int but got inconsistent type String",
       ],
     ),
+    marks_by_sort(
+      "A fix binder with labels in another order keeps ana for the entries that fit",
+      {|let f : (a=Int, b=Bool) = fix (x : (b=?, a=String)) -> (b="no", a="s") in f|},
+      [
+        "Exp: Expecting type Bool but got inconsistent type String",
+        "Typ: Expecting type (a=Int, b=Bool) but got inconsistent type (b=?, a=String)",
+      ],
+    ),
     marks_anywhere(
       "A fix binder that does not fit within a list keeps ana for the rest",
       {|let f : [(Int, Bool)] = fix [(x : String, y)] -> [(x, "not_bool")] in f|},
@@ -1471,6 +1479,55 @@ let tests = (
       ~ana=T.(prod([int(), unknown(Internal)])),
       ~syn=T.(prod([bool(), string()])),
       T.(prod([bool(), string()])),
+    ),
+    refines(
+      "Refinement pairs a tuple's entries by label, in the order syn is written in",
+      ~ana=
+        T.(
+          prod([
+            tup_label(label("a"), int()),
+            string(),
+            tup_label(label("b"), bool()),
+          ])
+        ),
+      ~syn=
+        T.(
+          prod([
+            tup_label(label("b"), unknown(Internal)),
+            tup_label(label("a"), string()),
+            unknown(Internal),
+          ])
+        ),
+      T.(
+        prod([
+          tup_label(label("b"), bool()),
+          tup_label(label("a"), string()),
+          string(),
+        ])
+      ),
+    ),
+    refines(
+      "Refinement leaves an entry whose label ana does not have as it is",
+      ~ana=
+        T.(
+          prod([
+            tup_label(label("a"), int()),
+            tup_label(label("b"), bool()),
+          ])
+        ),
+      ~syn=
+        T.(
+          prod([
+            tup_label(label("c"), unknown(Internal)),
+            tup_label(label("a"), string()),
+          ])
+        ),
+      T.(
+        prod([
+          tup_label(label("c"), unknown(Internal)),
+          tup_label(label("a"), string()),
+        ])
+      ),
     ),
     refines(
       "Refinement reaches inside a shared label",

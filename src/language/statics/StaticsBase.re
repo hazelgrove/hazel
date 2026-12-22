@@ -310,7 +310,14 @@ let rec refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t =
       ) {
       | (Prod(anas), Prod(syns))
           when List.length(anas) == List.length(syns) =>
-        Prod(List.map2_exn(anas, syns, ~f=refine)) |> Typ.temp
+        /* Paired by label where they share one, as a tuple's entries are,
+           and otherwise in order. The result keeps syn's order. */
+        let anas =
+          LabeledTuple.rearrange(
+            Typ.match_tup_label, Typ.match_tup_label, syns, anas, (_, ana) =>
+            ana
+          );
+        Prod(List.map2_exn(anas, syns, ~f=refine)) |> Typ.temp;
       | (Arrow(ana_in, ana_out), Arrow(syn_in, syn_out)) =>
         Arrow(refine(ana_in, syn_in), refine(ana_out, syn_out)) |> Typ.temp
       | (List(ana_elem), List(syn_elem)) =>
