@@ -1323,12 +1323,10 @@ let join_and = (tokens: list(string)): list(Node.t) => {
 };
 
 /* The syntax error of the indicated piece: the delimiters a tile lacks,
-   as in `let x = 1` (no `in`), `case x` (no `end`) or an unmatched `)`.
-   Other malformed syntax is marked by statics: grout between operands is
-   a MultiHole, and other grout is an empty hole. An unmatched `(` says
-   nothing: the parser completes it with a `)` rather than leaving a shard
-   missing. Only a tile can lack delimiters, so this never coincides with
-   a projector error. */
+   as in `let x = 1` (no `in`), `case x` (no `end`), or an unmatched `(`
+   or `)`. Other malformed syntax is marked by statics: grout between
+   operands is a MultiHole, and other grout is an empty hole. Only a tile
+   can lack delimiters, so this never coincides with a projector error. */
 let syntax_error = (piece: Haz3lcore.Piece.t): option(list(Node.t)) =>
   switch (piece) {
   | Tile(t) =>

@@ -268,7 +268,8 @@ let tests = (
       Some("Missing in"),
     ),
     syntax_error_case("l¦et x = 1 in x", None),
-    syntax_error_case("(¦1 + 2", None),
+    syntax_error_case("¦(1 + 2", Some("Missing )")),
+    syntax_error_case("¦(", Some("Missing )")),
     test_case(
       "a part of an ascribed type that does not fit shows both types",
       `Quick,
