@@ -835,6 +835,7 @@ and Typ: {
     /* [?] says nothing about a type, so the bound of [?] with any type, of
        whatever constructor, is that type: [?] is the identity of [glb]. */
     | (TypHole, _) => t2
+    /* The same identity on the other side. */
     | (_, TypHole) => t1
     | (Arrow(t11, t12), Arrow(t21, t22)) =>
       Arrow(glb(t11, t21), glb(t12, t22)) |> fresh
