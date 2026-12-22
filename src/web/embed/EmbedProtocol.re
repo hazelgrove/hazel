@@ -100,7 +100,8 @@ let decode = (data: Js.Unsafe.any): option(incoming) =>
                 string_field(data, "result"),
               ) {
               | (None, Some(result)) => result
-              | _ => spec.tail
+              | (Some(_), _)
+              | (None, None) => spec.tail
               },
           }),
         ),

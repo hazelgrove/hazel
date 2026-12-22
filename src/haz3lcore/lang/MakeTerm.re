@@ -2084,6 +2084,8 @@ let from_zip_for_sem_with_completion = (z: Zipper.t, ~root: Sort.t) => {
     let completed =
       switch (result.completed_seg) {
       | [Tile({ children: [inner], _ })] => inner
+      /* completion adds shards to the one ModBody tile it is given and
+         takes nothing away, so there is no other shape to unwrap */
       | completed => completed
       };
     let made = go_impl(~masks, result.completed_seg);
@@ -2109,6 +2111,8 @@ let from_zip_for_sem_with_completion = (z: Zipper.t, ~root: Sort.t) => {
         completed,
       },
     );
+  /* a root says what an editor holds, and only a module body is not an
+     expression, or completed as one */
   | _ => of_semantic_source(seg)
   };
 };

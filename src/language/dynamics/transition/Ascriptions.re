@@ -82,7 +82,8 @@ let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool => {
    field whose type was not its own stayed stuck under it ((y = [1], x = 5)
    against (x = Int, y = [Int]) gave x = 5 : [Int]). None when there is
    nothing to put in order: the tuple is then pushed by position, as
-   before. */
+   before. The `_`s below are each "not a labeled field", which any form
+   but TupLabel on a Label is. */
 let in_type_order =
     (es: list(DHExp.t), tys: list(Typ.t)): option(list(DHExp.t)) => {
   let exp_label = (e: DHExp.t) =>

@@ -250,7 +250,8 @@ module Outbox = {
       | Some(status) when !Poly.equal(sent.status, Some(status)) => [
           Status(status),
         ]
-      | _ => []
+      | Some(_)
+      | None => []
       };
     (
       size @ status,

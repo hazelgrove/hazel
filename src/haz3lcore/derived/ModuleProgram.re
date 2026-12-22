@@ -142,7 +142,9 @@ let ids_of = (e: Exp.t): list(Id.t) => {
 };
 
 /* The ids of a term's holes: empty holes of every sort, typed `?` or
-   left by the editor */
+   left by the editor. Each sort's test names the one form that is an empty
+   hole, so its `_` is right for any form there is or could be: it is
+   another form. */
 let hole_ids = (e: Exp.t): list(Id.t) => {
   let acc = ref([]);
   let note = (is_hole, continue, x) => {
@@ -386,7 +388,8 @@ let read_part =
   | Some(cache) =>
     switch (Hashtbl.find(cache, part)) {
     | Some((read_from, e)) when String.equal(read_from, text) => e
-    | _ =>
+    | Some(_)
+    | None =>
       let e = read(text);
       Hashtbl.set(cache, ~key=part, ~data=(text, e));
       e;
@@ -588,7 +591,9 @@ let zipper_of_parts =
               }),
             ]
           }
-        | p => [p]
+        | Secondary(_)
+        | Grout(_)
+        | Projector(_) => [p]
         }
       );
     let filled = fill(Zipper.unselect_and_zip(~erase_buffer=true, layout));
@@ -615,7 +620,9 @@ let rec name_of_module_pat = (mp: MPat.t): option(string) =>
   switch (mp.term) {
   | Var(name) => Some(name)
   | Asc(mp, _) => name_of_module_pat(mp)
-  | _ => None
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => None
   };
 
 /* A program written out as one term (text_of_parts read back, or any
@@ -688,6 +695,7 @@ let member_uses = (p: t): Id.Map.t(string) => {
     | Var(name)
     | Constructor(name, _) when List.mem(p.names, name, ~equal=String.equal) =>
       Some(name)
+    /* a member is of a module only when its head is the module's name */
     | _ => None
     };
   let uses = ref(Id.Map.empty);
@@ -706,6 +714,7 @@ let member_uses = (p: t): Id.Map.t(string) => {
               )
             | None => ()
             }
+          /* only a Dot uses a member */
           | _ => ()
           };
           continue(e);

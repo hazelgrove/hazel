@@ -112,7 +112,10 @@ let js_kind = (j: Js.Unsafe.any): string =>
 
 /* (^ticket(736)) The type a function declares for its parameter, as its
    value has it after elaboration (a type's name already its definition):
-   fun s : S -> ..., fun (m, t) : (Int, Bool) -> ..., or none. */
+   fun s : S -> ..., fun (m, t) : (Int, Bool) -> ..., or none. The `_`s of
+   the three functions here are the forms that declare no type: missing one
+   that does only means that its argument is read with no type to go by
+   (of_js), which is always allowed. */
 let rec pat_type = (p: Pat.t): option(Typ.t) =>
   switch (p.term) {
   | Asc(_, t) => Some(t)
@@ -223,7 +226,8 @@ and function_of = (f: Exp.t): Js.Unsafe.any => {
     }),
   );
 }
-/* a product type's components, under its parentheses */
+/* a product type's components, under its parentheses; no other type has
+   any */
 and prod_components = (t: Typ.t): option(list(Typ.t)) =>
   switch (Typ.term_of(t)) {
   | Parens(t) => prod_components(t)
@@ -313,7 +317,9 @@ and of_js_at =
     switch (tp.term) {
     | Var(name) =>
       of_js_at(~recs=[(TyVar.written(name), ty), ...recs], t, j)
-    | _ => at(t, j)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => at(t, j)
     }
   | Var(name) when List.mem_assoc(TyVar.written(name), recs) =>
     at(List.assoc(TyVar.written(name), recs), j)
@@ -366,15 +372,20 @@ and of_js_at =
         v =>
           switch (v) {
           | ConstructorMap.Variant(c, _, Some(t)) when c == name => Some(t)
-          | _ => None
+          | Variant(_)
+          | BadEntry(_) => None
           },
         variants,
       );
     switch (arg) {
     | Some(t) when js_kind(value) != "undefined" =>
       constructor_of(name, Some(at(t, value)))
-    | _ => of_js(j)
+    | Some(_)
+    | None => of_js(j)
     };
+  /* a type that gives nothing to go by, or a value that is not of its
+     shape: the reading with no type, whose ascription to ty Hazel then
+     checks */
   | _ => of_js(j)
   };
 }
