@@ -568,7 +568,7 @@ let test_add_abbr_shifts_references = () => {
       "expected Abbr(Some(1)) after shift, got Abbr(%s)",
       switch (other) {
       | None => "None"
-      | Some(n) => "Some(" ++ Stdlib.string_of_int(n) ++ ")"
+      | Some(n) => "Some(" ++ Int.to_string(n) ++ ")"
       },
     )
   | Just(_) => Alcotest.fail("expected an Abbr node, got Just")
