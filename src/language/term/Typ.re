@@ -614,7 +614,8 @@ let forget_tokens = (ty: t): t =>
         | Poly(_)
         | ProdProjection(_)
         | ProdExtension(_)
-        | Sig(_) => continue(ty)
+        | Sig(_)
+        | Splice(_) => continue(ty)
         },
     ty,
   );
@@ -822,7 +823,8 @@ let rec resolve_vars = (ctx: Ctx.t, ty: t): t =>
         | Parens(_)
         | Projector(_)
         | ProdProjection(_)
-        | ProdExtension(_) => continue(ty)
+        | ProdExtension(_)
+        | Splice(_) => continue(ty)
         };
       },
     ty,
@@ -834,7 +836,8 @@ and resolve_vars_in_sig =
   | [item, ...items] =>
     let ctx =
       switch (item.term) {
-      | SigType(tp, _) =>
+      | SigType(tp, _)
+      | SigTypeAbstract(tp) =>
         switch (TPat.tyvar_of_utpat(tp)) {
         | Some(name) =>
           Ctx.extend_tvar(
@@ -848,6 +851,7 @@ and resolve_vars_in_sig =
         | None => ctx
         }
       | SigLet(_)
+      | SigModule(_)
       | Invalid(_)
       | EmptyHole
       | MultiHole(_) => ctx
@@ -935,7 +939,8 @@ let show_vars_in =
     | Projector(_, ty)
     | List(ty)
     | TupLabel(_, ty)
-    | ProdProjection(ty, _) => occurrences(ctx, ty)
+    | ProdProjection(ty, _)
+    | Splice(ty) => occurrences(ctx, ty)
     | ProdExtension(t1, t2)
     | Arrow(t1, t2) => occurrences(ctx, t1) @ occurrences(ctx, t2)
     | Sum(sm) => ConstructorMap.free_variables(occurrences(ctx), sm)
@@ -944,17 +949,24 @@ let show_vars_in =
       let members =
         List.filter_map(items, ~f=(item: TermBase.Sig.t) =>
           switch (item.term) {
-          | SigType(tp, ty) => Some((tp, ty))
+          | SigType(tp, ty) => Some((tp, Some(ty)))
+          | SigTypeAbstract(tp) => Some((tp, None))
           | Invalid(_)
           | EmptyHole
           | MultiHole(_)
+          | SigModule(_)
           | SigLet(_) => None
           }
         );
       let ctx =
         List.fold(members, ~init=ctx, ~f=(ctx, (tp, _)) => bind(ctx, tp));
       List.filter_map(members, ~f=((tp, _)) => binder(tp))
-      @ List.concat_map(members, ~f=((_, ty)) => occurrences(ctx, ty));
+      @ List.concat_map(members, ~f=((_, ty)) =>
+          switch (ty) {
+          | Some(ty) => occurrences(ctx, ty)
+          | None => []
+          }
+        );
     };
   /* A tag shows the start of its site's id: three characters, or as many
      more as tell apart the sites tagged under one written name. */
@@ -1090,7 +1102,8 @@ let var_of = (ty: t): option(TyVar.t) =>
   | Arrow(_)
   | Sum(_)
   | Prod(_)
-  | Sig(_) => None
+  | Sig(_)
+  | Splice(_) => None
   };
 
 /* [f_typ], for a walk with these hooks, kept from a sum's constructors:
@@ -1137,7 +1150,8 @@ let rec past_ctrs =
       | ProdExtension(_)
       | Arrow(_)
       | Prod(_)
-      | Sig(_) => continue(ty)
+      | Sig(_)
+      | Splice(_) => continue(ty)
       };
     },
     ty,
@@ -1198,10 +1212,12 @@ let written_apart_by =
     | Sig(items) =>
       List.filter_map(items, ~f=(item: TermBase.Sig.t) =>
         switch (item.term) {
-        | SigType(tp, _) => Some(tp)
+        | SigType(tp, _)
+        | SigTypeAbstract(tp) => Some(tp)
         | Invalid(_)
         | EmptyHole
         | MultiHole(_)
+        | SigModule(_)
         | SigLet(_) => None
         }
       )
@@ -1220,7 +1236,8 @@ let written_apart_by =
     | ProdExtension(_)
     | Arrow(_)
     | Sum(_)
-    | Prod(_) => []
+    | Prod(_)
+    | Splice(_) => []
     };
   /* The type variables free in a node: those no binder in the node binds
      where they are used, as [map] walks a node of its sort. */
@@ -2836,7 +2853,8 @@ let rec is_syn_plus = (ty: t): bool =>
   | Sum(_)
   | ProdProjection(_)
   | ProdExtension(_)
-  | Sig(_) => false
+  | Sig(_)
+  | Splice(_) => false
   };
 
 let rec is_arrow_like = (ty: t): bool =>

@@ -141,7 +141,7 @@ let missing = (required: list(string), have: list((string, 'a))) =>
    programs written that way still load. */
 let rec is_splice_ref_ty = (t: Typ.t): bool =>
   switch (Typ.term_of(t)) {
-  | Var("SpliceRef") => true
+  | Var(v) when String.equal(TyVar.written(v), "SpliceRef") => true
   | Parens(t) => is_splice_ref_ty(t)
   | _ => false
   };

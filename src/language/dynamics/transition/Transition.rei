@@ -32,7 +32,10 @@ type step_kind =
   | Ascription
   | RemoveTypeAlias
   | RemoveUse
-  | RemoveParens;
+  | RemoveParens
+  | ModuleBind(string)
+  | ModuleDiscardExp
+  | ModuleDiscardType;
 [@deriving (show({with_path: false}), sexp, yojson)]
 type provenance =
   | Proper
