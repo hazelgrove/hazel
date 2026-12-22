@@ -398,7 +398,8 @@ let rec refined_where_consistent =
    Nothing else marked on the binder -- a label that is unexpected, repeated,
    malformed or empty, or a tuple's size -- changes it. One exception: a type
    written under a malformed or empty label does not win over `ana`. Its value
-   is checked against `?`, so no conflict shows; the label is marked already.
+   is checked against `?`, so no conflict shows there. The binder is marked
+   already: on a malformed label or, under an empty one, on its entry.
 
    It is defined by recursion on the binder. Where ana is open, the type has
    the binder's own form, with its parts open in turn. The syn type of a tuple
