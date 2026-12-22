@@ -2359,7 +2359,139 @@ let renamed_binder_tests = (
   ],
 );
 
+/* A term printed for editing, `printed`, reads back as the term `input`
+   does. */
+let reads_back_test = (~settings=?, input: string, printed: string) =>
+  test_case(
+    input ++ " prints as " ++ printed,
+    `Quick,
+    () => {
+      let settings = Option.value(settings, ~default=exp_to_segment_settings);
+      let read = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
+      let term = read(input);
+      let text = print_seg(ExpToSegment.exp_to_segment(~settings, term));
+      check(string, "printed", printed, text);
+      let eq =
+        Equality.(
+          equality({
+            ...syntactic_settings,
+            ignore_parens: true,
+          })
+        );
+      check(bool, "read back", true, eq.exp(term, read(text)));
+    },
+  );
+
+/* The pieces of `(x` with `pieces` typed after it inside `depth` more open
+   parentheses, printed from the term `(x` completes to: the printer has to
+   take every `)` off again and read the molds of what then follows. */
+let strip_open_parens = (~depth: int, pieces: Segment.t): Segment.t => {
+  let seg = Option.value_exn(Parser.to_segment("(x", ~root=Exp));
+  let result = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+  let masks = CanonicalCompletion.masks_of_records(result.shard_records);
+  let term = MakeTerm.go_impl(~masks, result.completed_seg).term;
+  let mask = List.hd_exn(term.annotation.incomplete) |> snd;
+  let ids = List.init(depth, ~f=_ => Id.mk());
+  let term = {
+    ...term,
+    annotation: {
+      ...term.annotation,
+      incomplete:
+        term.annotation.incomplete @ List.map(ids, ~f=id => (id, mask)),
+    },
+  };
+  let nested =
+    List.fold_left(ids, ~init=pieces, ~f=(child, id) =>
+      [
+        Piece.Tile({
+          id,
+          form: Compound(Parens),
+          sort: Exp,
+          shards: [0, 1],
+          children: [child],
+        }),
+      ]
+    );
+  let extended =
+    List.map(result.completed_seg, ~f=(p: Piece.t) =>
+      switch (p) {
+      | Tile(t) =>
+        Piece.Tile({
+          ...t,
+          children: List.map(t.children, ~f=child => nested @ child),
+        })
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => p
+      }
+    );
+  ExpToSegment.finish(
+    ~settings=exp_to_segment_roundtrip_settings,
+    Exp(term),
+    extended,
+  );
+};
+
+let hole_operator_tests = (
+  "ExpToSegment.HoleOperators",
+  [
+    /* Added parentheses do not cross a delimiter that is missing. */
+    reads_back_test("1 : (a > b, c", "1:(a > b, c"),
+    reads_back_test("(1 : [a > b, c", "(1:[a > b, c"),
+    roundtrip_incomplete_test(
+      "Stray test in a list type",
+      "1 : [test a -> b]",
+    ),
+    roundtrip_incomplete_test(
+      "Stray test in a nested type",
+      "1 : [(test a -> b)]",
+    ),
+    roundtrip_test("Arrow after an operator in a type", "1 : (a > b -> c)"),
+    roundtrip_test("Arrow in a list type", "1 : [a > b -> c]"),
+    roundtrip_incomplete_test("Arrow in an open type", "1 : (a > b -> c"),
+    test_case(
+      "Stripping delimiters from a long program",
+      `Quick,
+      () => {
+        let comma: Piece.t =
+          Tile({
+            id: Id.mk(),
+            form: Compound(Comma),
+            sort: Exp,
+            shards: [0],
+            children: [],
+          });
+        let x: Piece.t =
+          Tile({
+            id: Id.mk(),
+            form: Tok("x"),
+            sort: Exp,
+            shards: [0],
+            children: [],
+          });
+        let pairs = n => List.concat(List.init(n, ~f=_ => [x, comma]));
+        /* The tests run with a stack of 8 MB. A frame for each piece was too
+           much at 16,000 pairs. */
+        List.iter(
+          [(0, 50_000), (30, 50_000)],
+          ~f=((depth, n)) => {
+            let printed = strip_open_parens(~depth, pairs(n));
+            check(
+              int,
+              "every piece is printed, at one level",
+              /* and the `x` and one `(` of `(x` */
+              2 * n + depth + 2,
+              List.length(printed),
+            );
+          },
+        );
+      },
+    ),
+  ],
+);
+
 let all = [
+  hole_operator_tests,
   renamed_binder_tests,
   tests,
   pad_ids_tests,

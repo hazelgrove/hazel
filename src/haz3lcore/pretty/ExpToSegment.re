@@ -4283,14 +4283,7 @@ and label_to_pretty =
    Limitations: masks on Drv terms are not collected (drv has its own
    traversal machinery), and projector-internal syntax is left alone. */
 
-let collect_shard_masks =
-    (any: Any.t): Id.Map.t(IdTagged.IdTag.incomplete_mask) => {
-  let acc = ref(Id.Map.empty);
-  let record = (ann: IdTagged.IdTag.t) =>
-    List.iter(
-      ~f=((id, mask)) => acc := Id.Map.set(acc^, ~key=id, ~data=mask),
-      ann.incomplete,
-    );
+let iter_annotations = (record: IdTagged.IdTag.t => unit, any: Any.t): unit => {
   let f = (continue, t: IdTagged.t(_)) => {
     record(t.annotation);
     continue(t);
@@ -4307,31 +4300,138 @@ let collect_shard_masks =
       ~f_mpat=f,
       any,
     );
+  ();
+};
+
+let collect_shard_masks =
+    (any: Any.t): Id.Map.t(IdTagged.IdTag.incomplete_mask) => {
+  let acc = ref(Id.Map.empty);
+  iter_annotations(
+    ann =>
+      List.iter(ann.incomplete, ~f=((id, mask)) =>
+        acc := Id.Map.set(acc^, ~key=id, ~data=mask)
+      ),
+    any,
+  );
   acc^;
 };
 
-/* What follows a tile whose last delimiter is missing reads as that tile's
-   contents (Segment.remold), but the term was parsed with the delimiter in
-   place, before it: the `->` of `1 : (a > b -> c` is a type's as typed, and
-   no form's in `1 : (a) > b -> c`. */
-let remold_unclosed = (seg: Segment.t): Segment.t => {
-  let is_unclosed = (p: Piece.t) =>
+/* The operator tiles that holes print: see hole_pieces. */
+let collect_operators = (any: Any.t): Id.Set.t => {
+  let acc = ref(Id.Set.empty);
+  iter_annotations(
+    ann =>
+      switch (op_lexeme(ann), ann.ids) {
+      | (Some(_), [id, ..._]) => acc := Id.Set.add(acc^, id)
+      | (Some(_), [])
+      | (None, _) => ()
+      },
+    any,
+  );
+  acc^;
+};
+
+let collect_ids = (any: Any.t): Id.Set.t => {
+  let acc = ref(Id.Set.empty);
+  iter_annotations(
+    ann => List.iter(ann.ids, ~f=id => acc := Id.Set.add(acc^, id)),
+    any,
+  );
+  acc^;
+};
+
+/* Parentheses the printer put around a part that turns out to lack its own
+   first or last delimiter come off again: they would pair with the delimiter
+   it has (`(1 : (a > b, c)` closes the type and not the tuple). [written] are
+   the ids of the term as it was before any were added. */
+let rec drop_crossed_parens =
+        (~secondary: Settings.secondary_handling, ~written: Id.Set.t, seg)
+        : Segment.t => {
+  let is_open = (p: Piece.t) =>
     switch (p) {
-    | Tile(t) => !Tile.has_end(Right, t)
+    | Tile(t) => !Tile.has_end(Left, t) || !Tile.has_end(Right, t)
     | Grout(_)
     | Secondary(_)
     | Projector(_) => false
     };
-  switch (List.split_while(seg, ~f=p => !is_unclosed(p))) {
-  | (before, [Tile(t), ...rest]) =>
-    let (_, r) = Tile.nibs(t);
-    List.append(
-      before,
-      [Tile(t), ...Segment.remold(~shape=r.shape, rest, r.sort)],
-    );
-  | (_, [])
-  | (_, [Grout(_) | Secondary(_) | Projector(_), ..._]) => seg
-  };
+  /* Spaces what a pair stood between as it is spaced without one. */
+  let join = (before: Segment.t, after: Segment.t): Segment.t =>
+    switch (before, after) {
+    | ([last, ..._], [_, ..._]) =>
+      switch (concat_segment(~secondary, [last], after)) {
+      | [_, ...after] => List.rev_append(after, before)
+      | [] => before
+      }
+    | ([], _)
+    | (_, []) => List.rev_append(after, before)
+    };
+  List.fold_left(seg, ~init=([], false), ~f=((before, dropped), p: Piece.t) =>
+    switch (p) {
+    | Tile(t) =>
+      let children =
+        List.map(t.children, ~f=drop_crossed_parens(~secondary, ~written));
+      switch (t.form, children) {
+      | (Compound(Parens), [child])
+          when !Id.Set.mem(written, t.id) && List.exists(child, ~f=is_open) => (
+          join(before, child),
+          true,
+        )
+      | _ =>
+        let p =
+          Piece.Tile({
+            ...t,
+            children,
+          });
+        (dropped ? join(before, [p]) : [p, ...before], false);
+      };
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => (dropped ? join(before, [p]) : [p, ...before], false)
+    }
+  )
+  |> fst
+  |> List.rev;
+};
+
+/* The mold of a tile depends on the text around it, which a term's node does
+   not know. Where a run of pieces holds the operator of a hole, or a tile
+   without its last delimiter, whose child is then all that follows it, read
+   the molds off the finished text, as the editor does: the `->` of
+   `1 : (a > b -> c` is a type's, and that of `1 -> 2` no form's. Each run
+   once, outermost first, as the sort of a child follows from its tile. */
+let rec remold_printed =
+        (~operators: Id.Set.t, sort: Sort.t, seg: Segment.t): Segment.t => {
+  let depends_on_text = (p: Piece.t) =>
+    switch (p) {
+    | Tile(t) => !Tile.has_end(Right, t) || Id.Set.mem(operators, t.id)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    };
+  (List.exists(seg, ~f=depends_on_text) ? Segment.remold(seg, sort) : seg)
+  |> List.map(~f=(p: Piece.t) =>
+       switch (p) {
+       | Tile(t) when !List.is_empty(t.children) =>
+         let mold = Tile.mold(t);
+         let children =
+           List.mapi(
+             t.children,
+             ~f=(i, child) => {
+               let (_, r) =
+                 Mold.nibs(~index=List.nth_exn(t.shards, i), mold);
+               remold_printed(~operators, r.sort, child);
+             },
+           );
+         Piece.Tile({
+           ...t,
+           children,
+         });
+       | Tile(_)
+       | Grout(_)
+       | Secondary(_)
+       | Projector(_) => p
+       }
+     );
 };
 
 let rec strip_synthesized_shards =
@@ -4444,12 +4544,51 @@ let rec strip_synthesized_shards =
          };
        | p => [p]
        }
-     )
-  |> remold_unclosed;
+     );
 
-let strip_if_incomplete = (any: Any.t, seg: Segment.t): Segment.t => {
+let sort_of_any: Any.t => Sort.t =
+  fun
+  | Exp(_) => Exp
+  | Pat(_) => Pat
+  | Typ(_) => Typ
+  | TPat(_) => TPat
+  | Rul(_) => Rul
+  | Mod(_) => Mod
+  | Sig(_) => Sig
+  | MPat(_) => MPat
+  /* a derivation prints with the molds it has */
+  | Drv(_)
+  | Any(_) => Any;
+
+/* What printing decides last, from the text as a whole. Without [written] all
+   parentheses count as the term's own. */
+let finish =
+    (
+      ~settings: Settings.t,
+      ~written: option(Any.t)=?,
+      any: Any.t,
+      seg: Segment.t,
+    )
+    : Segment.t => {
   let masks = collect_shard_masks(any);
-  Id.Map.is_empty(masks) ? seg : seg |> strip_synthesized_shards(masks);
+  let operators = collect_operators(any);
+  let seg =
+    if (Id.Map.is_empty(masks)) {
+      seg;
+    } else {
+      let seg = strip_synthesized_shards(masks, seg);
+      switch (written) {
+      | None => seg
+      | Some(written) =>
+        drop_crossed_parens(
+          ~secondary=settings.secondary,
+          ~written=collect_ids(written),
+          seg,
+        )
+      };
+    };
+  Id.Map.is_empty(masks) && Id.Set.is_empty(operators)
+    ? seg : remold_printed(~operators, sort_of_any(any), seg);
 };
 
 /* Display segments must never contain two tile pieces claiming the same
@@ -4566,20 +4705,19 @@ let any_to_segment =
     | _ => p
     };
   };
+  let written = any |> Any.written_apart |> Any.map_term(~f_exp, ~f_pat);
   let any =
-    any
-    |> Any.written_apart
-    |> Any.map_term(~f_exp, ~f_pat)
-    |> parenthesize_any(
-         ~parenthesization=settings.parenthesization,
-         ~already_paren,
-         ~show_filters=settings.show_filters,
-         ~show_ascriptions=settings.show_ascriptions,
-       );
+    parenthesize_any(
+      ~parenthesization=settings.parenthesization,
+      ~already_paren,
+      ~show_filters=settings.show_filters,
+      ~show_ascriptions=settings.show_ascriptions,
+      written,
+    );
   let p = any_to_pretty(~settings, any);
   p
   |> PrettySegment.select
-  |> strip_if_incomplete(any)
+  |> finish(~settings, ~written, any)
   |> uniquify_repeated_tiles;
 };
 
