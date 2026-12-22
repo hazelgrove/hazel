@@ -268,6 +268,22 @@ let replay_regressions = (
         Destruct(Local(Left, ByChar)),
       ],
     ),
+    /* The other way around: deleting the `:` leaves a projected type, with
+       spaces around it, where an expression belongs. */
+    actions_case(
+      "projected type at exp",
+      List.map(
+        ~f=c => Action.Insert(String.make(1, c)),
+        String.to_list(": ^^fold(Int -> Int) "),
+      )
+      @ [
+        /* past the space, the projector and the other space */
+        Move(Local(Left, ByChar)),
+        Move(Local(Left, ByChar)),
+        Move(Local(Left, ByChar)),
+        Destruct(Local(Left, ByChar)),
+      ],
+    ),
   ],
 );
 
