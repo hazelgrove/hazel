@@ -1684,6 +1684,19 @@ let tests = (
       "A fix binder's elements written with different types leave the body's open",
       {|let p : [?] = fix [x : String, y : Bool] -> ["s", true] in p|},
     ),
+    marks_by_sort(
+      "A type on a fix binder's entry is kept where a recursive type is expected",
+      {|let p : (rec A -> (Int, Bool, [A])) = fix (x : String, y, z) -> ("s", 3, []) in p|},
+      [
+        "Exp: Expecting type Bool but got inconsistent type Int",
+        "Typ: Expecting type Int but got inconsistent type String",
+      ],
+    ),
+    marks_by_sort(
+      "A type on a fix binder's element is kept where a recursive type is expected",
+      {|let p : (rec A -> [(Int, A)]) = fix [(x : String, y)] -> [("s", [])] in p|},
+      ["Typ: Expecting type Int but got inconsistent type String"],
+    ),
     types_of(
       "A function's syn type keeps its body's error",
       "let f : Int -> Bool = fun x -> x + 1 in f",

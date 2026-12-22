@@ -433,7 +433,9 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
     | Some({ syn_ty, _ }) => syn_ty
     | None => Unknown(Internal) |> Typ.temp
     };
-  let ana_head = Typ.weak_head_normalize(ctx, ana);
+  /* A rec type is its unrolling, as it is where the binder's parts are
+     matched with ana's. */
+  let ana_head = MatchedTyp.head(ctx, ana);
   /* ana as it is written, where nothing refines it. */
   let rebuilt = (term: Typ.term) => {
     let ty = Typ.temp(term);
