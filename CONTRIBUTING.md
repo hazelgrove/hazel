@@ -154,7 +154,7 @@ Unit-test coverage can't see what a person exercises in the editor. To get cover
 ### When a property test fails
 QCheck properties run in `Full tests` (the merge queue) and the weekly Extended Tests. CI draws a new seed per run and prints it in the job summary; a re-run keeps the seed, so don't re-run to get past a counterexample. Locally the seed is `42` unless `QCHECK_SEED` is set.
 
-1. **Reproduce:** `QCHECK_SEED=<seed> ./run_tests`.
+1. **Reproduce:** for `Full tests`, `QCHECK_SEED=<seed> ./run_tests`. For Extended Tests, `QCHECK_LONG=1 QCHECK_LONG_FACTOR=<factor> QCHECK_SEED=<seed> ./run_tests`, as printed in the run's job summary and its issue: it runs `<factor>` times as many cases (100 by default), so without long mode the run can stop before the counterexample.
 2. **Check `dev`:** add the shrunk counterexample as a regression test and run it on `dev`. Use the counterexample, not the seed: the seed draws different cases once the generators differ.
 3. **Your change caused it:** fix it.
 4. **`dev` fails too:** file an issue (seed, counterexample, property), keep the regression test as a known bug, skip the property with a case naming the issue, and requeue.
