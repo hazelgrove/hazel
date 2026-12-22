@@ -106,7 +106,7 @@ let rerun = () =>
   check(
     string,
     "the title matches literally",
-    "./run_tests test '^Statics\\.Let \\(a\\|b\\)$' 12",
+    "HAZEL_TEST_SHARD= ./run_tests test '^Statics\\.Let \\(a\\|b\\)$' 12",
     SuiteShard.rerun_command(
       ~getenv=_ => None,
       ~title="Statics.Let (a|b)",
@@ -124,7 +124,8 @@ let rerun_qcheck = () => {
   check(
     string,
     "the QCheck variables that are set",
-    "QCHECK_SEED='7' QCHECK_LONG='1' QCHECK_LONG_FACTOR='100' "
+    "HAZEL_TEST_SHARD= "
+    ++ "QCHECK_SEED='7' QCHECK_LONG='1' QCHECK_LONG_FACTOR='100' "
     ++ "./run_tests test '^A$' 0",
     SuiteShard.rerun_command(
       ~getenv=name => List.Assoc.find(env, name, ~equal=String.equal),

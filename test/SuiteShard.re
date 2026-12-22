@@ -82,8 +82,9 @@ let rerun_command = (~getenv, ~title, ~index) => {
       )
     )
     |> String.concat;
+  /* HAZEL_TEST_SHARD is cleared: an exported one would renumber the cases. */
   Printf.sprintf(
-    "%s./run_tests test %s %d",
+    "HAZEL_TEST_SHARD= %s./run_tests test %s %d",
     env,
     Filename.quote("^" ++ quote_regex(title) ++ "$"),
     index,

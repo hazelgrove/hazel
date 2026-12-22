@@ -18,6 +18,7 @@ let select:
 
 /* The command that runs one case alone, from its suite's title and its index
    in the full suite, setting the QCHECK_* variables [getenv] has so that it
-   draws the same values. */
+   draws the same values. It clears HAZEL_TEST_SHARD: in a shell that exports
+   it, the index would be counted within that shard. */
 let rerun_command:
   (~getenv: string => option(string), ~title: string, ~index: int) => string;
