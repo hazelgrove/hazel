@@ -60,10 +60,12 @@ let one_place = () =>
     },
   );
 
-/* An element in the text field with this class */
-let target = (cls: string): Js.Unsafe.any => {
+/* An element that [closest] finds by this part of a selector: a text field's
+   class, or a tag */
+let target = (part: string): Js.Unsafe.any => {
   let closest = selector =>
-    String.is_substring(Js.to_string(selector), ~substring="." ++ cls)
+    String.split(Js.to_string(selector), ~on=',')
+    |> List.exists(~f=s => String.equal(String.strip(s), part))
       ? Js.some(Js.Unsafe.obj([||])) : Js.null;
   Js.Unsafe.obj([|
     ("tagName", Js.Unsafe.inject(Js.string("TEXTAREA"))),
@@ -72,17 +74,17 @@ let target = (cls: string): Js.Unsafe.any => {
 };
 
 let in_text = () => {
-  let accepts = (cls, action) =>
+  let accepts = (part, action) =>
     Web.NinjaKeys.accepts(
       action,
-      Js.Unsafe.obj([|("target", target(cls))|]),
+      Js.Unsafe.obj([|("target", target(part))|]),
     );
-  let accepted = cls =>
-    List.filter(A.all, ~f=accepts(cls)) |> List.map(~f=A.label);
-  List.iter(["text-projector-input", "cp-text"], ~f=cls =>
-    check(list(string), cls, ["Undo", "Redo"], accepted(cls))
+  let accepted = part =>
+    List.filter(A.all, ~f=accepts(part)) |> List.map(~f=A.label);
+  List.iter([".text-projector-input", ".cp-text", "select"], ~f=part =>
+    check(list(string), part, ["Undo", "Redo"], accepted(part))
   );
-  check(bool, "elsewhere", true, accepts("code-editor", SelectAll));
+  check(bool, "elsewhere", true, accepts(".code-editor", SelectAll));
 };
 
 /* hotkeys-js sees a key only if prebundle.js lets it */
@@ -99,12 +101,12 @@ let hotkeys_hear = () => {
       ++ Test_BrowserCheck.marker
       ++ {| return hotkeys.filter; |},
     );
-  let hears = (cls, key) =>
+  let hears = (part, key) =>
     Js.Unsafe.fun_call(
       filter,
       [|
         Js.Unsafe.obj([|
-          ("target", target(cls)),
+          ("target", target(part)),
           ("key", Js.Unsafe.inject(Js.string(key))),
           ("ctrlKey", Js.Unsafe.inject(Js._true)),
         |]),
@@ -112,13 +114,13 @@ let hotkeys_hear = () => {
     )
     |> Js.to_bool;
   List.iter(
-    ["text-projector-input", "cp-text"],
-    ~f=cls => {
-      check(bool, cls ++ ", Ctrl+U", true, hears(cls, "u"));
-      check(bool, cls ++ ", Ctrl+K", false, hears(cls, "k"));
+    [".text-projector-input", ".cp-text", "select"],
+    ~f=part => {
+      check(bool, part ++ ", Ctrl+U", true, hears(part, "u"));
+      check(bool, part ++ ", Ctrl+K", false, hears(part, "k"));
     },
   );
-  check(bool, "another text field", false, hears("chat-input", "u"));
+  check(bool, "another text field", false, hears(".chat-input", "u"));
 };
 
 let text_area = () => {
@@ -162,8 +164,8 @@ let tests = [
     "UndoKeys",
     [
       test_case("Undo and Redo run from one place", `Quick, one_place),
-      test_case("in a projector's text", `Quick, in_text),
-      test_case("hotkeys-js hears a projector's text", `Quick, hotkeys_hear),
+      test_case("in a projector's text or a dropdown", `Quick, in_text),
+      test_case("hotkeys-js hears those", `Quick, hotkeys_hear),
       test_case("the keys a text area keeps", `Quick, text_area),
     ],
   ),

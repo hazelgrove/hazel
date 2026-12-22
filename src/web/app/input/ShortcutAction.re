@@ -628,7 +628,7 @@ let works_in_probe = (a: t): bool =>
   | ApplyCompletion => false
   };
 
-/* Whether the action's key also works while the text of a projector has the
-   focus. All other keys are for editing that text. */
-let works_in_text_projector = (a: t): bool =>
+/* Whether the action's key also works while the text of a projector or a
+   dropdown has the focus. All other keys are for the field itself. */
+let works_in_field = (a: t): bool =>
   List.mem([Undo, Redo], a, ~equal=Poly.equal);

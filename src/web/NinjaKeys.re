@@ -19,8 +19,8 @@ let accepts =
     (action: ShortcutAction.t, evt: Js.t(Dom_html.keyboardEvent)): bool =>
   (!JsUtil.from_probe(evt) || ShortcutAction.works_in_probe(action))
   && (
-    !JsUtil.from_text_projector(evt)
-    || ShortcutAction.works_in_text_projector(action)
+    !(JsUtil.from_text_projector(evt) || JsUtil.from_dropdown(evt))
+    || ShortcutAction.works_in_field(action)
   );
 
 let of_contextual_action =

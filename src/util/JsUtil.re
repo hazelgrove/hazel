@@ -820,6 +820,9 @@ let text_projector_selector = ".text-projector-input, " ++ color_text_selector;
 
 let from_text_projector = evt => from(text_projector_selector, evt);
 
+/* A dropdown keeps the focus once a slide or a mode is picked from it. */
+let from_dropdown = evt => from("select", evt);
+
 let run_in_color_text = (command: string): bool =>
   /* The tests have no document. */
   switch (Js.Optdef.to_option(Js.Unsafe.global##.document)) {
