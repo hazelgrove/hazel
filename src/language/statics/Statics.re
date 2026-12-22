@@ -466,7 +466,7 @@ and uexp_to_info_map =
         ~elab_term=
           Asc(
             e_elab,
-            Typ.normalize(ctx, Kinding.erase_kind_errors(ctx, t.user_term)),
+            embedded_typ(ctx, Kinding.erase_kind_errors(ctx, t.user_term)),
           )
           |> rewrap,
         ~elab_syn_ty=t_ty,
@@ -620,15 +620,11 @@ and uexp_to_info_map =
         Typ.match_synswitch(ana, List(hd.elab_syn_ty) |> Typ.temp);
       let (tl, tl_elab, m) = go(~ana=tail_ana_ty, tl, m);
       /* The head's elab syn type is the element type: it is already settled
-         against the element-level ana. normalize_ctr_type, not full
-         normalize: a compact builtin alias (Var("HTML")) must stay compact
-         here — full normalization expanded the whole recursive sum PER CONS
-         CELL and embedded it in the ascriptions, making every list of
-         HTML/Attr elements quadratically expensive downstream (the
-         large-sum-types contract: consumers weak_head_normalize on
-         demand). */
-      let inner_elab_syn_ty =
-        hd.elab_syn_ty |> Typ.canonicalize(ctx) |> Typ.all_ids_temp;
+         against the element-level ana. It keeps its names: resolving them
+         expands a large sum once per cons cell. Only the ascription on a
+         tail of another type resolves them (`embedded_typ`), and the tails
+         of a long list have the element type already. */
+      let inner_elab_syn_ty = Typ.all_ids_temp(hd.elab_syn_ty);
       let elab_term =
         Cons(
           hd_elab,
@@ -1830,7 +1826,7 @@ and uexp_to_info_map =
           | Some(_) => ty
           };
         let ctor_ty = refined(syn_res);
-        let ctor_ty_for_ann = Typ.normalize(ctx, ctor_ty) |> Typ.all_ids_temp;
+        let ctor_ty_for_ann = embedded_typ(ctx, ctor_ty) |> Typ.all_ids_temp;
         /* The annotation the elaborated `Constructor` carries:
            - Polymorphic ctx-schema constructors carry the schema
              *normalized* — a `Poly` whose body exposes the
@@ -1847,7 +1843,7 @@ and uexp_to_info_map =
         let poly_schema =
           switch (ConstructorStaticsHelpers.lookup_ctr_for_ana(ctx, ctr, ana)) {
           | Some({ typ: { term: Poly(_), _ } as schema, _ }) =>
-            Some(Typ.normalize(ctx, schema) |> Typ.all_ids_temp)
+            Some(embedded_typ(ctx, schema) |> Typ.all_ids_temp)
           /* An alias without parameters: its constructors' types are not
              quantified (Ctx.quantify_params). */
           | Some(_)
@@ -1876,7 +1872,7 @@ and uexp_to_info_map =
             let elab_type_args =
               List.map(type_args, ~f=arg =>
                 Kinding.erase_kind_errors(ctx, arg)
-                |> Typ.normalize(ctx)
+                |> embedded_typ(ctx)
                 |> Typ.all_ids_temp
               );
             ConstructorStaticsHelpers.wrap_typ_param_aps(
@@ -2061,7 +2057,7 @@ and uexp_to_info_map =
         );
       let utyp_clean = Kinding.erase_kind_errors(ctx, utyp_info.user_term);
       let elab_term =
-        TypAp(fn_elab, Typ.normalize(ctx, utyp_clean)) |> rewrap;
+        TypAp(fn_elab, embedded_typ(ctx, utyp_clean)) |> rewrap;
       let (option_name, ty_body) =
         MatchedTyp.poly_pair_tolerant(ctx, fn.elab_syn_ty);
       /* `e@<T1, T2>` (a `TypTuple`) instantiates every binder of a
@@ -2240,7 +2236,8 @@ and uexp_to_info_map =
             ]
           };
         };
-      let elab_term = Fun(p_elab, e_elab, Some(p.ty), n) |> rewrap;
+      let elab_term =
+        Fun(p_elab, e_elab, Some(embedded_typ(ctx, p.ty)), n) |> rewrap;
       add(
         ~elab_term,
         ~elab_syn_ty=elab_syn_ty_fun,
@@ -2810,7 +2807,12 @@ and uexp_to_info_map =
         go_pat(~is_synswitch=false, ~co_ctx=e'.co_ctx, ~ana, p, m);
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let elab_term =
-        FixF(p_elab, Asc(e_elab, p'.ty) |> Exp.fresh, env) |> rewrap;
+        FixF(
+          p_elab,
+          Asc(e_elab, embedded_typ(ctx, p'.ty)) |> Exp.fresh,
+          env,
+        )
+        |> rewrap;
       add(
         ~elab_term,
         ~elab_syn_ty=p'.elab_syn_ty,
@@ -4103,9 +4105,9 @@ and upat_to_info_map =
           ConstructorStaticsHelpers.lookup_ctr_for_ana(ctx, ctr, ana),
         ) {
         | (Some(ana_ty), _) =>
-          Some(Typ.normalize(ctx, ana_ty) |> Typ.all_ids_temp)
+          Some(embedded_typ(ctx, ana_ty) |> Typ.all_ids_temp)
         | (_, Some(_)) =>
-          Some(Typ.normalize(ctx, syn_ctr) |> Typ.all_ids_temp)
+          Some(embedded_typ(ctx, syn_ctr) |> Typ.all_ids_temp)
         /* With neither an expected type nor a constructor in scope, there is no
            type to record. */
         | _ => None
@@ -4159,10 +4161,7 @@ and upat_to_info_map =
         ~elab_term=
           Asc(
             p_elab,
-            Typ.normalize(
-              ctx,
-              Kinding.erase_kind_errors(ctx, ann.user_term),
-            ),
+            embedded_typ(ctx, Kinding.erase_kind_errors(ctx, ann.user_term)),
           )
           |> rewrap,
         ~elab_syn_ty=ann_ty,

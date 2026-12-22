@@ -405,7 +405,6 @@ let law_tests = [
       same(n ++ " whnf", whnf, Typ.weak_head_normalize(ctx(), whnf));
       let normal = Typ.normalize(ctx(), ty);
       same(n ++ " normalize", normal, Typ.normalize(ctx(), normal));
-      ignore(Typ.canonicalize(ctx(), ty): Typ.t);
       ignore(Typ.desugar_sig(ctx(), ty): Typ.t);
       ignore(Typ.has_fun_up_to_aliases(ctx(), ty): bool);
       ignore(Typ.unfold_recursive(ctx(), ty): option(Typ.t));

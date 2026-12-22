@@ -2509,14 +2509,6 @@ let type_function_tests = {
           Typ.apply_written_abs(parse("(abs a -> poly b -> (a, b))(b)")),
         )
       ),
-      test_case("canonicalize keeps an applied alias compact", `Quick, () =>
-        check(
-          string,
-          "compact",
-          "Option(Int)",
-          Typ.pretty_print(Typ.canonicalize(ctx, parse("Option(Int)"))),
-        )
-      ),
       test_case("normalize expands an applied alias", `Quick, () =>
         check(
           bool,

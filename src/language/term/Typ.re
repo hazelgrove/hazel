@@ -2777,9 +2777,6 @@ let recursive_def = (tpat: TPat.t, def: t): alias_def =>
   | None => Plain
   };
 
-let canonicalize = (ctx: Ctx.t, ty: t): t =>
-  normalize(~expand=_ => false, ctx, ty);
-
 /* Lattice meet on types. This was called 'join' in the 2019 Hazelnut live paper,
    but we're now calling it 'meet' to clarify that Unknown represents the top
    (least precise) element in the precision ordering: specific types dominate Unknown.
