@@ -151,7 +151,7 @@ let weave =
      spellings, label quoting, optional leading sum +, nullary f() vs
      f(()). */
   /* Float literals lose their source spelling through the menhir AST
-     (the printer emits e.g. "400.000000" for source "400.0"). Accept
+     (the printer emits e.g. "400.0" for source "400.000"). Accept
      value-equal float spellings — the SOURCE token is what lands, so
      MakeTerm re-reads the source spelling and meaning is preserved.
      Both sides must be float-syntax (dot/exponent): an int/float pair
