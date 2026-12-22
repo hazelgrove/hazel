@@ -277,9 +277,6 @@ let setup_scroll_listener = (): unit =>
           ();
         });
       let _ = main_coerced##addEventListener("scroll", handler, Js._true);
-      /* A sample slides to its depth in the call stack (proj-probe.css). */
-      let _ =
-        main_coerced##addEventListener("transitionend", handler, Js._true);
       ();
     };
   };
