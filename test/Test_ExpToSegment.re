@@ -108,6 +108,52 @@ let tests = (
       | None => Alcotest.fail("Failed to parse")
       }
     ),
+    /* An item needs parens only where it would read as another item, or take
+       in the next one. */
+    test_case("Parentheses around a module's expression items", `Quick, () =>
+      List.iter(
+        ~f=
+          text =>
+            switch (Parser.to_term(text, ~root=Exp)) {
+            | Some(e) =>
+              check(string, text, text, print_seg(exp_to_segment(e)))
+            | None => Alcotest.fail("Failed to parse " ++ text)
+            },
+        [
+          "{ fun (x, y) -> x; 3 }",
+          "{ typfun A -> 1; 2 }",
+          "{ (1; 2); 3 }",
+          "{ (fun x -> 1; 2); 3 }",
+          "{ (let x = 1 in x); 3 }",
+        ],
+      )
+    ),
+    /* Text → term → text (parenthesized as for display) → the same term. */
+    test_case("A type in a hole follows the type before it", `Quick, () =>
+      List.iter(
+        ~f=
+          text => {
+            let parse = (s): Language.Exp.t =>
+              Option.value_exn(Parser.to_term(s, ~root=Exp));
+            let printed = print_seg(exp_to_segment(parse(text)));
+            let same =
+              Language.Equality.(
+                equality({
+                  ...syntactic_settings,
+                  ignore_parens: true,
+                }).
+                  exp
+              );
+            check(
+              bool,
+              text ++ " as " ++ printed,
+              true,
+              same(parse(text), parse(printed)),
+            );
+          },
+        ["fun x : Int  y -> 1", "x:[Bool]  [1, 2]", "x:a b() + 1"],
+      )
+    ),
     test_case(
       "Literals",
       `Quick,
@@ -1085,6 +1131,13 @@ end|}),
       {|{ let x = ^w^:Void }|},
     ),
     roundtrip_test({|Module: ascribed bare exp item|}, {|{ 1; x:Int; 2 }|}),
+    roundtrip_test(
+      {|Module: function item|},
+      {|{ fun (x, y) -> x; fun x : Int -> x }|},
+    ),
+    /* The kept parens are the postfix ones the source has. */
+    roundtrip_test({|Type hole: applied name|}, {|1 : A(Int)|}),
+    roundtrip_test({|Type alias: applied name|}, {|type T = A(Int) in 1|}),
     roundtrip_test({|Module: hole binder|}, {|{ module ? = 1 }|}),
     roundtrip_test({|Module: explicit hole item|}, {|{ let x = 1; ? }|}),
     roundtrip_test({|Signature: explicit hole item|}, {|1 : { let x; ? }|}),

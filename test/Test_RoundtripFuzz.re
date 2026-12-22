@@ -194,6 +194,13 @@ let typed_regressions = (
     typed_case("line-initial prefix minus", "(\n\n-?"),
     typed_case("typ-side incomplete paren", "?:?("),
     typed_case("orphan closer under incomplete parens", "(?\n(]"),
+    /* The hole a missing delimiter implies is not printed; what the user
+       typed around it is. */
+    typed_case("space before an orphan closer", " )"),
+    typed_case("line before an orphan closer", "\n]"),
+    typed_case("comment before an orphan closer", "# c #\n)"),
+    typed_case("space after an unfinished let", "let y  "),
+    typed_case("comment after an unfinished let", "let y = 1 # c # "),
     typed_case("prefix witness: i completes to in", "let x = 1 i 2"),
     typed_case("prefix witness: e completes to else", "if true then 1 e 2"),
   ],

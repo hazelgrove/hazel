@@ -751,8 +751,22 @@ let paren_juxtaposed =
     | (None, [first, ...rest]) => [paren(first), ...rest]
     | (None, []) => []
     };
-  let last = List.length(pieces) - 1;
-  List.mapi(pieces, ~f=(i, piece) => i < last ? close_type(piece) : piece);
+  let rec close_types = (pieces: list(Any.t)): list(Any.t) =>
+    switch (pieces) {
+    /* A type is a piece of a term's hole only where it follows a type (the
+       `y` of `fun x : Int  y -> 1`): parens would give it a term to follow. */
+    | [piece, Typ(_) as next, ...rest] => [
+        piece,
+        ...close_types([next, ...rest]),
+      ]
+    | [piece, next, ...rest] => [
+        close_type(piece),
+        ...close_types([next, ...rest]),
+      ]
+    | [_]
+    | [] => pieces
+    };
+  close_types(pieces);
 };
 
 let rec parenthesize =
@@ -1152,11 +1166,6 @@ and parenthesize_mod_item =
      last part is a sequence that nothing closes (`fun x -> a; b`). Any
      other reads the same without them (`let f = fun x -> x`).
 
-     An expression that is an item by itself keeps the parens of anything
-     as loose as a `;`: where an item starts, the editor molds a form's
-     binder by the module's sort (the `y` of a bare `forall y -> …` as an
-     expression), and in parens it is molded as it is anywhere else.
-
      Parens around a part missing a delimiter would cross it, so those
      stay bare. */
   let rec ends_in_seq = (e: Exp.t): bool =>
@@ -1188,9 +1197,9 @@ and parenthesize_mod_item =
     /* no other form starts with a word that opens an item */
     | _ => false
     };
-  let payload = (~bare=false, e: Exp.t): Exp.t => {
+  let payload = (e: Exp.t): Exp.t => {
     let e = parenthesize(e);
-    (bare || opens_item(e) || ends_in_seq(e)) && !has_incomplete(e)
+    (opens_item(e) || ends_in_seq(e)) && !has_incomplete(e)
       ? paren_at(Precedence.semi, e) : e;
   };
   let term: Mod.term =
@@ -1216,7 +1225,7 @@ and parenthesize_mod_item =
         ),
         payload(e),
       )
-    | ModExp(e) => ModExp(payload(~bare=true, e))
+    | ModExp(e) => ModExp(payload(e))
     | ModType(tp, t) =>
       ModType(
         tp,
@@ -2587,6 +2596,26 @@ let item_hole_to_pretty =
   p_just(wrap_with_secondary(~secondary=settings.secondary, item, seg));
 };
 
+/* The tile of a parenthesized operand, as the postfix `(…)` that follows an
+   operand with no grout between (`A(Int)`), at the same sort. */
+let postfix_parens = (t: Tile.t): Tile.t =>
+  Form.remold_candidates(Tile.label(t), t.sort)
+  |> List.map(~f=((form, sort)) =>
+       {
+         ...t,
+         form,
+         sort,
+       }
+     )
+  |> List.find(~f=t =>
+       switch (fst(Tile.shapes(t))) {
+       | Concave(_) => true
+       | Convex => false
+       }
+     )
+  /* a sort with no postfix parens */
+  |> Option.value(~default=t);
+
 /* A hole's pieces with grout between them, except before the parens
    MakeTerm keeps for a postfix `(…)` (MakeTerm.hole_parens_annotation):
    those follow their head with nothing between, as typed (`1(?`), and
@@ -2618,7 +2647,7 @@ let join_hole_pieces =
                 switch (p) {
                 | Tile(t) when Id.equal(t.id, parens_id) =>
                   Piece.Tile({
-                    ...t,
+                    ...postfix_parens(t),
                     id,
                   })
                 /* any other piece is not those parens */
@@ -4187,7 +4216,11 @@ let collect_shard_masks =
 /* Walks a run of pieces with an accumulator: a program is one long run, and
    a stack frame per piece would overflow on a long one. */
 let rec strip_synthesized_shards =
-        (masks: Id.Map.t(IdTagged.IdTag.incomplete_mask), seg: Segment.t)
+        (
+          ~secondary: Settings.secondary_handling,
+          masks: Id.Map.t(IdTagged.IdTag.incomplete_mask),
+          seg: Segment.t,
+        )
         : Segment.t => {
   /* A form missing a delimiter still has a hole for each operand that
      delimiter would introduce (`let y` is `let y = ? in ?`). Such a hole
@@ -4209,17 +4242,20 @@ let rec strip_synthesized_shards =
     /* an operand someone wrote, or nothing */
     | _ => false
     };
-  /* Drops a leading implicit hole and the whitespace before it. */
+  /* The whitespace and comments around a dropped hole: the user's own under
+     PreserveExact (the space of ` )`), made up for the hole otherwise. */
+  let kept_secondary = (seg: Segment.t): Segment.t =>
+    switch (secondary) {
+    | PreserveExact => List.filter(seg, ~f=Piece.is_secondary)
+    | AutoFormat => []
+    };
+  /* Drops a leading implicit hole. */
   let drop_implicit_hole = (seg: Segment.t): Segment.t => {
-    let rec past_whitespace = (seg: Segment.t) =>
-      switch (seg) {
-      | [Secondary(_), ...rest] => past_whitespace(rest)
-      | []
-      | [Tile(_) | Grout(_) | Projector(_), ..._] => seg
-      };
-    switch (past_whitespace(seg)) {
-    | [Grout({ shape: Convex, _ }), ...rest] => rest
-    /* an operand someone wrote: keep the whitespace too */
+    let (before, after) = List.split_while(seg, ~f=Piece.is_secondary);
+    switch (after) {
+    | [Grout({ shape: Convex, _ }), ...rest] =>
+      list_append(kept_secondary(before), rest)
+    /* an operand someone wrote */
     | _ => seg
     };
   };
@@ -4228,7 +4264,7 @@ let rec strip_synthesized_shards =
     | [] => List.rev(acc)
     | [Tile(t), ...rest] =>
       let children =
-        List.map(~f=strip_synthesized_shards(masks), t.children);
+        List.map(~f=strip_synthesized_shards(~secondary, masks), t.children);
       let rec is_subsequence = (xs: list(int), ys: list(int)) =>
         switch (xs, ys) {
         | ([], _) => true
@@ -4290,7 +4326,7 @@ let rec strip_synthesized_shards =
         let present = j => List.mem(orig, j, ~equal=Int.equal);
         let child = i => {
           let c = List.nth_exn(children, i);
-          !present(i) && is_implicit_hole(c) ? [] : c;
+          !present(i) && is_implicit_hole(c) ? kept_secondary(c) : c;
         };
         /* children a..b-1 with prefix tokens at interior dropped-
            shard boundaries; ~end_tok also emits the token for
@@ -4350,9 +4386,12 @@ let rec strip_synthesized_shards =
   go([], seg);
 };
 
-let strip_if_incomplete = (any: Any.t, seg: Segment.t): Segment.t => {
+let strip_if_incomplete =
+    (~settings: Settings.t, any: Any.t, seg: Segment.t): Segment.t => {
   let masks = collect_shard_masks(any);
-  Id.Map.is_empty(masks) ? seg : seg |> strip_synthesized_shards(masks);
+  Id.Map.is_empty(masks)
+    ? seg
+    : strip_synthesized_shards(~secondary=settings.secondary, masks, seg);
 };
 
 /* Display segments must never contain two tile pieces claiming the same
@@ -4439,7 +4478,7 @@ let any_to_segment =
   let p = any_to_pretty(~settings, any);
   p
   |> PrettySegment.select
-  |> strip_if_incomplete(any)
+  |> strip_if_incomplete(~settings, any)
   |> uniquify_repeated_tiles;
 };
 

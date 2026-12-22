@@ -62,6 +62,27 @@ let tests =
           {|{ (9; 8) }|},
         )
       ),
+      /* An expression item reads as it does anywhere else: what follows its
+       * first tile is remolded at the sort that tile leads into, so a binder
+       * is a pattern. */
+      test_case("Module item: function over a pair", `Quick, () =>
+        exp_check(
+          module_([
+            Mod.mod_exp(parse_exp({|fun (x, y) -> x + y|})),
+            Mod.mod_exp(int(3)),
+          ]),
+          {|{ fun (x, y) -> x + y; 3 }|},
+        )
+      ),
+      test_case("Module item: function with a typed binder", `Quick, () =>
+        exp_check(
+          module_([
+            Mod.mod_exp(parse_exp({|fun x : Int -> x|})),
+            Mod.mod_exp(int(3)),
+          ]),
+          {|{ fun x : Int -> x; 3 }|},
+        )
+      ),
       test_case("Free Variable", `Quick, () => exp_check(var("x"), "x")),
       test_case("Parenthesized Expression", `Quick, () =>
         exp_check(parens(int(0)), "(0)")
