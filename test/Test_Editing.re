@@ -1047,6 +1047,16 @@ let destruct_tests = [
     ~acts=mk({|1 =>¦>> 2|}) @ [Destruct(Local(Left, ByChar))],
     ~goal={|1 =¦>> 2|},
   ),
+  test(
+    ~name="Backspace a float's leading digit, then retype it",
+    ~acts=mk({|1¦.5|}) @ [Destruct(Local(Left, ByChar)), Insert("2")],
+    ~goal={|2¦.5|},
+  ),
+  test(
+    ~name="Delete a float's leading digit, then retype it",
+    ~acts=mk({|¦1.5|}) @ [Destruct(Local(Right, ByChar)), Insert("2")],
+    ~goal={|2¦.5|},
+  ),
   /* DESTRUCTION: AMPHIBIOUS PREFIX/INFIX OP */
   test(
     ~name="Amphibious Plus Destruct 1",

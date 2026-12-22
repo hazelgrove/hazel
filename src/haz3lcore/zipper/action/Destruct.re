@@ -58,51 +58,42 @@ let delete = (d: Direction.t, z: t): option(t) => {
   destroy_selection(z);
 };
 
-/* Unwrap a string/comment/label: delete the token and re-insert
- * its content character-by-character, as if the user had typed it.
+/* Insert the characters `cs` one by one, as if the user had typed them. */
+let type_chars = (cs: list(Token.t), z: t, ~root): option(t) =>
+  OptUtil.fold_left_opt((z, c) => Insert.go(c, z, ~root), cs, z);
+
+/* Unwrap a string/comment/label: delete the token and retype its content.
  * This is the inverse of selection wrapping for quote delimiters. */
 let unwrap_quote = (d: Direction.t, t: Token.t, z: t, ~root): option(t) => {
   let content = String.sub(t, ~pos=1, ~len=String.length(t) - 2);
-  let+ z = delete(d, z);
-  if (String.length(content) == 0) {
-    z;
-  } else {
-    OptUtil.fold_left_opt(
-      (z, c) => Insert.go(c, z, ~root),
-      Token.to_list(content),
-      z,
-    )
-    |> Option.value(~default=z);
-  };
+  let* z = delete(d, z);
+  type_chars(Token.to_list(content), z, ~root);
 };
 
-/* Replace the `d`-neighbor token with `t`, a shortened form of it. If `t`
- * is not itself a token (e.g. `>>` from `=>>`), shard replacement would
- * keep it as one malformed token, so instead delete the neighbor and
- * re-insert `t` as if typed, letting it re-lex (`>` `>`). `caret_at` is
- * the number of characters of `t` that should end up left of the caret. */
+/* Replace the `d`-neighbor token with `t`, a shortened form of it. Operator
+ * characters may no longer make one token (e.g. `>>` from `=>>`), and shard
+ * replacement would keep them as one malformed token, so instead delete the
+ * neighbor and retype `t`, letting it re-lex (`>` `>`). Other remainders
+ * stay whole, so that what is typed next can complete them (`.5` from
+ * `1.5`). `caret_at` is the number of characters of `t` that should end up
+ * left of the caret. */
 let replace_token =
     (d: Direction.t, ~caret_at: int, t: Token.t, z: t, ~root): option(t) =>
-  if (Token.is_potential_token(t)) {
-    Insert.replace_shard(d, t, z, ~root);
-  } else {
-    let type_chars = (cs, z) =>
-      List.fold_left(
-        ~f=(z_opt, c) => Option.bind(z_opt, ~f=Insert.go(c, ~root)),
-        ~init=Some(z),
-        cs,
-      );
+  if (Token.is_potential_operator(t) && !Token.is_potential_token(t)) {
     let left_len = (z: t) => List.length(fst(z.relatives.siblings));
     let chars = Token.to_list(t);
     let* z = delete(d, z);
     /* Typing the characters left of the caret shows where the caret
      * belongs; typing the rest (which may add grout) overshoots it. */
-    let* z_caret = type_chars(fst(ListUtil.split_n(caret_at, chars)), z);
-    let* z = type_chars(chars, z);
+    let* z_caret =
+      type_chars(fst(ListUtil.split_n(caret_at, chars)), z, ~root);
+    let* z = type_chars(chars, z, ~root);
     let rec back_to = (z: t) =>
       left_len(z) <= left_len(z_caret)
         ? Some(z) : Option.bind(Zipper.move(Left, z), ~f=back_to);
     back_to(z);
+  } else {
+    Insert.replace_shard(d, t, z, ~root);
   };
 
 let outer = (d: Direction.t, z: t, ~root): option(t) =>
