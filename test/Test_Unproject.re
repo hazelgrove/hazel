@@ -50,7 +50,8 @@ let contains = (text: string, sub: string): bool => {
 let slides = () => {
   let r = root();
   let hz = (sub, f) =>
-    Filename.check_suffix(f, ".hz") ? [Filename.concat(sub, f)] : [];
+    Filename.check_suffix(f, ".hz")
+      ? [String.is_empty(sub) ? f : Filename.concat(sub, f)] : [];
   Stdlib.Sys.readdir(r)
   |> Array.to_list
   |> List.sort(~compare=compare)
