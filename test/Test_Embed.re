@@ -709,6 +709,16 @@ let tests = (
           ["crash to " ++ page],
           take(),
         );
+        EmbedLink.crash(link, "Stack_overflow");
+        check(list(string), "the same crash again, once", [], take());
+        let _ = EmbedLink.receive(link, event(~origin=page, a_set));
+        EmbedLink.crash(link, "Stack_overflow");
+        check(
+          list(string),
+          "the same crash on the next program is posted",
+          ["crash to " ++ page],
+          take(),
+        );
       },
     ),
   ],

@@ -98,7 +98,7 @@ Frame to page:
 - `{type: "ready", protocol: 1, build}`, after the frame's first display. `build` is the commit the frame was built from, as `Hazel.build` gives it in that build's `hazel-lib.js`, so a page can tell whether the two came from one deploy (a branch build is cached for up to 10 minutes).
 - `{type: "size", height}`: the height of the frame's content in CSS pixels, rounded up, for the page to size the frame to. The frame does not scroll itself (long lines scroll sideways inside it), so a frame given less shows less.
 - `{type: "status", ok, errors, holes, programHoles, incomplete, programIncomplete}`: the program's errors, holes and incomplete tiles, the fields as `analyzeProgram` gives them, on the frame's own ids. For a `set` with `text`, `holes` and `incomplete` name the modules the text defines.
-- `{type: "crash", message}`: an exception in the frame, each message once. A page can fall back to showing text.
+- `{type: "crash", message}`: an exception in the frame, each message once for each `set`. A page can fall back to showing text.
 
 `size` and `status` are posted only when they change. The frame looks after every display, which comes every animation frame.
 

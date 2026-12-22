@@ -20,7 +20,8 @@ type t = {
   mutable page_origin: option(string),
   /* the size and status the page has been told */
   mutable sent: EmbedModel.Outbox.sent,
-  /* the crashes already posted, each posted once */
+  /* the crashes posted since the page last sent a program: each is posted
+     once for that program, though a display may repeat it every frame */
   mutable crashes: list(string),
 };
 
@@ -75,6 +76,7 @@ let receive = (link: t, event: Js.Unsafe.any): option(EmbedModel.Program.t) => {
     switch (EmbedProtocol.decode(Js.Unsafe.get(event, "data"))) {
     | Some(Set(program)) =>
       link.page_origin = Some(origin);
+      link.crashes = [];
       Some(program);
     | Some(Ping) =>
       link.page_origin = Some(origin);
