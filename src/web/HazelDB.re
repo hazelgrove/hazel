@@ -324,6 +324,13 @@ let log_get_all = (f: list(string) => unit): unit => {
   );
 };
 
+/* Reads no entry: an imported file is logged whole, so entries can be
+   megabytes. */
+let log_count = (f: int => unit): unit => {
+  let error = _ => print_endline("ERROR: HazelDB.log_count");
+  with_db(db => IDBStore.count(~error, log_store(db), f));
+};
+
 let log_clear = (~callback=() => (), ()): unit => {
   let error = _ => print_endline("ERROR: HazelDB.log_clear");
   with_db(db => IDBStore.clear(~error, ~callback, log_store(db)));

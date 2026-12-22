@@ -15,7 +15,7 @@ let other_key = "sk-or-v1-another-invented-key-0-9Zk4";
 let fake_browser = {|
 (function () {
   var before = { indexedDB: globalThis.indexedDB, XMLHttpRequest: globalThis.XMLHttpRequest };
-  var kv = {}, log = [], headers = [];
+  var kv = {}, log = [], headers = [], reads = 0;
   function request(result) {
     return { result: result, set onsuccess(f) { if (f) f({}); }, set onerror(f) {}, set onupgradeneeded(f) {} };
   }
@@ -38,7 +38,8 @@ let fake_browser = {|
       add: function (v, k) { log.push(v); return request(k); },
       put: function (v, k) { kv[k] = v; return request(k); },
       clear: function () { if (is_log) log = []; else kv = {}; return request(null); },
-      getAll: function () { return request(log.slice()); },
+      getAll: function () { reads++; return request(log.slice()); },
+      count: function () { return request(log.length); },
       openCursor: cursor
     };
   }
@@ -52,6 +53,7 @@ let fake_browser = {|
   globalThis.__fake_browser = {
     log: function () { return log.join("\n"); },
     kv: function () { return JSON.stringify(kv); },
+    log_reads: function () { return String(reads); },
     headers: function () { return headers.join("\n"); },
     restore: function () { Object.assign(globalThis, before); delete globalThis.__fake_browser; }
   };
@@ -462,6 +464,19 @@ let tests = (
           "(content\"OpenRouter API key: get one, then set api_key\")",
         ],
       )
+    ),
+    test_case("counting the log does not read it", `Quick, () =>
+      in_browser(() => {
+        List.iter(old_log(), ~f=HazelDB.log_add("1700000000000"));
+        Log.sync_count();
+        check(int, "entries", 3, LogCount.get());
+        check(
+          string,
+          "reads of the whole log",
+          "0",
+          ask_browser("log_reads"),
+        );
+      })
     ),
     test_case("slides may have the name of a constructor", `Quick, () =>
       in_browser(() => {

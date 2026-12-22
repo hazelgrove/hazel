@@ -56,8 +56,7 @@ let get_and = (f: string => unit): unit =>
   DB.get_all(entries => f("(" ++ String.concat(~sep=" ", entries) ++ ")"));
 
 // Sync the cached count with the database
-let sync_count = (): unit =>
-  DB.get_all(entries => LogCount.set(List.length(entries)));
+let sync_count = (): unit => HazelDB.log_count(LogCount.set);
 
 let import = (data: string): unit =>
   /* Should be fine to fire saves concurrently? */

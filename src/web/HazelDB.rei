@@ -355,5 +355,6 @@ let recover_journal: unit => unit;
 let log_add: (string, string) => unit;
 /* Without the API keys that earlier versions logged: see Keyless. */
 let log_get_all: (list(string) => unit) => unit;
+let log_count: (int => unit) => unit;
 let log_clear: (~callback: unit => unit=?, unit) => unit;
 let clear_all: (~callback: unit => unit=?, unit) => unit;
