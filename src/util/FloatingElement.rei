@@ -13,8 +13,13 @@
    bottom rather than its top, `data-float-anchor-edge-x="right"` to measure
    from its right edge rather than its left, and inline `position: fixed;
    visibility: hidden`. It stays hidden until positioned, so nothing
-   flashes at 0,0, and while the point it hangs from is clipped by an
-   ancestor of its anchor (scrolled out of a code box or the pane). */
+   flashes at 0,0, and while what it hangs from is clipped by an ancestor of
+   its anchor (scrolled out of a code box or the pane). One that hangs from
+   an edge of an anchor partly in view hangs from the visible part. */
+
+/* The part of a span (start, stop) that shows through a clip, if any. */
+let clip_span:
+  (~clip: (float, float), (float, float)) => option((float, float));
 
 /* Position every `.floating-fixed` in the document. Call after each render. */
 let update_all: unit => unit;

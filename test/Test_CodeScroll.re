@@ -84,4 +84,52 @@ let anchor_tests = [
   ),
 ];
 
-let tests = ("CodeScroll", edge_speed_tests @ reveal_tests @ anchor_tests);
+let clip = span => Util.FloatingElement.clip_span(~clip=(0., 1000.), span);
+let span = option(pair(px, px));
+
+let clip_tests = [
+  test_case("a span in view is whole", `Quick, () =>
+    check(span, "inside", Some((200., 300.)), clip((200., 300.)))
+  ),
+  test_case(
+    "a span partly in view keeps the part that is",
+    `Quick,
+    () => {
+      check(span, "off the left", Some((0., 300.)), clip(((-20.), 300.)));
+      check(
+        span,
+        "off the right",
+        Some((900., 1000.)),
+        clip((900., 1100.)),
+      );
+      check(span, "off both", Some((0., 1000.)), clip(((-20.), 1100.)));
+    },
+  ),
+  test_case(
+    "a span out of view is gone",
+    `Quick,
+    () => {
+      check(span, "left", None, clip(((-300.), (-200.))));
+      check(span, "right", None, clip((1200., 1300.)));
+    },
+  ),
+  test_case(
+    "a point on the edge is in view, a pixel's rounding included",
+    `Quick,
+    () => {
+      check(span, "on it", Some((1000., 1000.)), clip((1000., 1000.)));
+      check(
+        span,
+        "within 1px",
+        Some((1000., 1000.)),
+        clip((1000.5, 1000.5)),
+      );
+      check(span, "past 1px", None, clip((1002., 1002.)));
+    },
+  ),
+];
+
+let tests = (
+  "CodeScroll",
+  edge_speed_tests @ reveal_tests @ anchor_tests @ clip_tests,
+);
