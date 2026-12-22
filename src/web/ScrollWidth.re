@@ -4,7 +4,8 @@
  * editor; any other spans #main, whose effective scrollWidth is published
  * as the `--main-scroll-width` CSS var (JsUtil.update_main_scroll_width).
  * Measuring #main forces whole-document layouts (cost scales with probe
- * count), so we gate it on `key` and re-measure only when an input changes.
+ * count), so we do it only while such a stripe is drawn, gated on `key` to
+ * re-measure only when an input changes.
  * The code boxes are only read, so they are fitted after every render: what
  * a probe draws also changes with its samples, which `key` doesn't cover.
  * Width changes that come without a re-render (a sidebar drag, a window
@@ -135,8 +136,22 @@ type key = (
 
 let last_key: ref(option(key)) = ref(None);
 
+/* Whether a stripe outside every code box is drawn: only such a stripe reads
+ * --main-scroll-width. */
+let main_stripe_drawn = (): bool =>
+  Dom_html.document##querySelector(
+    Js.string(
+      ".below-wrapper:not(."
+      ++ Util.JsUtil.CodeScroll.class_name
+      ++ " .below-wrapper)",
+    ),
+  )
+  |> Js.Opt.test;
+
 let measure = () => {
-  Util.JsUtil.update_main_scroll_width();
+  if (main_stripe_drawn()) {
+    Util.JsUtil.update_main_scroll_width();
+  };
   fit_code_boxes();
 };
 
@@ -203,7 +218,10 @@ let update =
       || !Option.equal(Globals.VisibleRows.equal, vr, visible_rows)
     | None => true
     };
-  if (stale) {
+  if (!main_stripe_drawn()) {
+    /* Measure afresh once there is one. */
+    last_key := None;
+  } else if (stale) {
     Util.JsUtil.update_main_scroll_width();
     last_key :=
       Some((
