@@ -98,6 +98,7 @@ module rec StepKind: {
       type focus = step_kind_focus;
 
   let is_missing_step: step_kind_model => bool;
+  let has_open_box: step_kind_model => bool;
 } = {
   /* The StepKind code here is almost all dispatch to the
      individual step modules. */
@@ -155,6 +156,17 @@ module rec StepKind: {
     switch (sk) {
     | MissingStep(_) => true
     | _ => false
+    };
+  };
+
+  let has_open_box = (sk: step_kind_model): bool => {
+    switch (sk) {
+    | MissingStep(m) => MissingStep.Model.has_open_box(m)
+    | SingleStep(_)
+    | InductionStep(_)
+    | ForallStep(_)
+    | AxiomStep(_)
+    | AlgebriteStep(_) => false
     };
   };
 
@@ -619,8 +631,11 @@ and Stepper: {
     };
   };
 
+  /* The rewrite or assumptions box is drawn at the selection in its step's
+     editor, so a step with an open box keeps that editor, and the expression
+     by which [calculate] knows that the editor still fits. */
   let rec drop_caches = (model: model): model => {
-    ...init,
+    ...StepKind.has_open_box(model.step_kind) ? model : init,
     step_kind: StepKind.drop_caches(model.step_kind),
     next_step: Option.map(~f=drop_caches, model.next_step),
   };
@@ -748,7 +763,7 @@ and Stepper: {
             ~ctx: Calc.t(SemanticCtx.t),
             ~ana: Calc.t(Typ.t),
             {
-              expr: _,
+              expr: saved_expr,
               editor,
               step_kind,
               next_step,
@@ -758,13 +773,23 @@ and Stepper: {
             }: step_model,
           )
           : (step_model, Calc.t(Exp.t), Calc.t(option(bool))) => {
+    /* The steps before this one may have been calculated again and come to the
+       same expression with new ids. Keep the saved one, also on later passes:
+       its ids are those in the editor, whose selection then survives. */
+    let expr =
+      switch (saved_expr, expr) {
+      | (Calculated(saved), OldValue(_)) => Calc.OldValue(saved)
+      | (Calculated(saved), NewValue(e))
+          when Exp.fast_equal_with_annotations(e, saved) =>
+        Calc.OldValue(saved)
+      | (Calculated(_), NewValue(_))
+      | (Pending, OldValue(_) | NewValue(_)) => expr
+      };
     let editor =
       editor
       |> {
         let.calc settings = settings
-        and.calc expr = expr
-        and.calc _ctx = ctx
-        and.calc _ana = ana;
+        and.calc expr = expr;
         expr |> CodeWithStatics.Model.mk_from_exp(~settings, ~root=Exp);
       };
     let info_map =

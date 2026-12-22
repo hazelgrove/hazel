@@ -193,9 +193,12 @@ module Model = {
         model: t,
       )
       : t => {
-    ...model,
+    spec: model.spec,
     editors: DerivationExercise.map(model.editors, editor),
     cells: DerivationExercise.map_stitched((_, c) => cell(c), model.cells),
+    verified_tree: [],
+    pos: model.pos,
+    editing_flags: model.editing_flags,
   };
 };
 
