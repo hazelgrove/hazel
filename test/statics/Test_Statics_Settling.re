@@ -1030,10 +1030,7 @@ let tests = (
               "type t = Int in let x : rec u -> (t, u) = (? : rec t -> (String, t)) in x",
             ),
           );
-        let marked =
-          Statics.Map.error_ids(map)
-          |> List.filter_map(~f=id => Statics.Map.lookup(id, map));
-        switch (marked) {
+        switch (marked(map)) {
         | [
             InfoTyp({
               user_term: { term: Atom(String), _ },
