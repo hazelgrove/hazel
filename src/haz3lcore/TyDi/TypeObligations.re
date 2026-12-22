@@ -12,7 +12,7 @@ open Poly;
    synthesized type already satisfies the whole Prod suppresses it
    (typing a tuple-typed var resolves; it never errors). */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   site: Id.t, /* the paren/ap tile whose child owes structure */
   present: int,
@@ -86,7 +86,7 @@ let present_of = (inner: Exp.t, info_map: Statics.Map.t): option(int) =>
   | Parens(_) => None
   | _ =>
     switch (Id.Map.find(info_map, Exp.rep_id(inner))) {
-    | Some(Info.InfoExp({syn_ty, ctx, ana, _})) =>
+    | Some(Info.InfoExp({ syn_ty, ctx, ana, _ })) =>
       let syn = Typ.weak_head_normalize(ctx, syn_ty);
       switch (Typ.term_of(syn)) {
       | Unknown(_) => Some(1)
@@ -119,7 +119,7 @@ let mk = (~commas_at=None, ~junctions=false, site, ~present as k, tys): t => {
 
 let syn_of = (e: Exp.t, info_map): option((Ctx.t, Typ.t)) =>
   switch (Id.Map.find(info_map, Exp.rep_id(e))) {
-  | Some(Info.InfoExp({syn_ty, ctx, _})) =>
+  | Some(Info.InfoExp({ syn_ty, ctx, _ })) =>
     Some((ctx, Typ.weak_head_normalize(ctx, syn_ty)))
   | _ => None
   };
@@ -233,7 +233,7 @@ let of_wrapper =
 
 let ana_elements = (e: Exp.t, info_map): option((Ctx.t, list(Typ.t))) =>
   switch (Id.Map.find(info_map, Exp.rep_id(e))) {
-  | Some(Info.InfoExp({ana, ctx, _})) =>
+  | Some(Info.InfoExp({ ana, ctx, _ })) =>
     prod_elements(ctx, ana) |> Option.map(~f=tys => (ctx, tys))
   | _ => None
   };
@@ -290,7 +290,7 @@ let split_nested =
 let derive = (info_map: Statics.Map.t): list(t) =>
   Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (info) {
-    | InfoExp({user_term, ancestors, _})
+    | InfoExp({ user_term, ancestors, _ })
         when Id.equal(id, Exp.rep_id(user_term)) =>
       /* an ap's argument parens are claimed by the ap entry
          (split_nested); don't double-derive from the parens */
@@ -298,7 +298,7 @@ let derive = (info_map: Statics.Map.t): list(t) =>
         switch (ancestors) {
         | [parent, ..._] =>
           switch (Id.Map.find(info_map, parent)) {
-          | Some(Info.InfoExp({user_term: p, _})) =>
+          | Some(Info.InfoExp({ user_term: p, _ })) =>
             switch (Exp.term_of(p)) {
             | Ap(Forward, _, arg) => Id.equal(Exp.rep_id(arg), id)
             | _ => false
@@ -416,12 +416,12 @@ let junction_grouts =
     ps
     |> List.filter_map(~f=(p: Piece.t) =>
          switch (p) {
-         | Grout({id, shape: Concave}) => Some(id)
+         | Grout({ id, shape: Concave }) => Some(id)
          | _ => None
          }
        );
   switch (find_tile(site, seg)) {
-  | Some({children: [_, ..._] as children, _}) =>
+  | Some({ children: [_, ..._] as children, _ }) =>
     switch (Util.ListUtil.split_last_opt(children)) {
     | Some((_, child)) => grouts(child)
     | None => []
@@ -433,7 +433,7 @@ let junction_grouts =
         switch (ps) {
         | [] => List.rev(acc)
         | [p, ..._] when Id.equal(Piece.id(p), stop) => List.rev(acc)
-        | [Piece.Grout({id, shape: Concave}), ...tl] =>
+        | [Piece.Grout({ id, shape: Concave }), ...tl] =>
           take(tl, [id, ...acc])
         | [_, ...tl] => take(tl, acc)
         };
@@ -473,8 +473,7 @@ let splice_of_site = (seg: Segment.t, site: Id.t): option(Id.t) => {
   switch (find_tile(site, seg)) {
   | Some(t) =>
     switch (List.rev(t.children)) {
-    | [child, ..._] =>
-      Util.ListUtil.last_opt(child) |> Option.map(~f=Piece.id)
+    | [child, ..._] => List.last(child) |> Option.map(~f=Piece.id)
     | [] => None
     }
   | None => None
@@ -491,7 +490,7 @@ let splice_of_site = (seg: Segment.t, site: Id.t): option(Id.t) => {
    a presumed comma updates the deficit instantly. */
 let present_now = (completed: Segment.t, site: Id.t): option(int) =>
   switch (find_tile(site, completed)) {
-  | Some({children: [_, ..._] as children, _}) =>
+  | Some({ children: [_, ..._] as children, _ }) =>
     switch (Util.ListUtil.split_last_opt(children)) {
     | Some((_, child)) =>
       let seps =
@@ -499,7 +498,7 @@ let present_now = (completed: Segment.t, site: Id.t): option(int) =>
         |> List.filter(~f=(p: Piece.t) =>
              switch (p) {
              | Tile(t) when Tile.is_comma(t) => true
-             | Grout({shape: Concave, _}) => true
+             | Grout({ shape: Concave, _ }) => true
              | _ => false
              }
            )
@@ -648,14 +647,14 @@ let synthesize_new_sites =
     switch (Tile.label(fn)) {
     | [name] =>
       switch (Id.Map.find(info_map, fn.id)) {
-      | Some(Info.InfoExp({syn_ty, ctx, _})) => arrow_arg_tys(ctx, syn_ty)
+      | Some(Info.InfoExp({ syn_ty, ctx, _ })) => arrow_arg_tys(ctx, syn_ty)
       | _ =>
         /* burst-typed name: its id postdates the pass — the BINDING
            doesn't; find it by name in any stale entry's ctx */
         Id.Map.fold(info_map, ~init=None, ~f=(~key as _, ~data as info, acc) =>
           switch (acc, info) {
           | (Some(_), _) => acc
-          | (None, Info.InfoExp({ctx, _})) =>
+          | (None, Info.InfoExp({ ctx, _ })) =>
             switch (Ctx.lookup_var(ctx, name)) {
             | Some(entry) => arrow_arg_tys(ctx, entry.typ)
             | None => None
@@ -822,7 +821,7 @@ let reify = (obs: list(t), seg: Segment.t): Segment.t => {
                  last
                  |> List.map(~f=(q: Piece.t) =>
                       switch (q) {
-                      | Grout({id, shape: Concave}) =>
+                      | Grout({ id, shape: Concave }) =>
                         let i = jdx^;
                         incr(jdx);
                         switch (ob.commas_at) {
@@ -849,94 +848,6 @@ let reify = (obs: list(t), seg: Segment.t): Segment.t => {
        );
   go(seg);
 };
-
-/* === Tab dispatch ===
- * The T1 obligation whose chip zone contains the caret. Zone
- * resolution mirrors CanonicalCompletion.obligation_at_caret: the
- * caret's whitespace/grout run plus bounding content pieces. A
- * merged chip (incomplete site) anchors at its closer insertion's
- * anchor; a complete site anchors at its inner right edge. Commas
- * order before closers in the chip, so Tab consumes the T1 chunk
- * first; once the deficit is filled the same position dispatches
- * the closer (T0). */
-/* Tab payload: a junction owes a bare comma (content both sides);
-   a trailing slot owes comma + space, caret ready for the element */
-let at_caret = (z: Zipper.t, obs: list(t)): option(string) =>
-  switch (z.caret, obs) {
-  | (_, [])
-  | (Inner(_), _) => None
-  | (Outer, _) =>
-    let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-    let existing = CanonicalCompletion.for_editor(seg).insertions;
-    let anchor_of = (ob: t): option(Id.t) => {
-      let merged =
-        existing
-        |> List.find(~f=(ins: CanonicalCompletion.insertion) =>
-             ins.delimiters
-             |> List.exists(~f=(d: CanonicalCompletion.delimiter_info) =>
-                  switch (d.of_shard) {
-                  | Some((tid, _)) => Id.equal(tid, ob.site)
-                  | None => false
-                  }
-                )
-           );
-      switch (merged) {
-      | Some(ins) => Some(ins.adjacent_id)
-      | None => anchor_of_site(seg, ob.site)
-      };
-    };
-    let anchored =
-      (
-        obs
-        |> List.filter_map(~f=ob =>
-             deficit(ob) > 0
-               ? anchor_of(ob) |> Option.map(~f=a => (a, ", ")) : None
-           )
-      )
-      @ (
-        obs
-        |> List.concat_map(~f=ob => {
-             let upto =
-               existing
-               |> List.find_map(~f=(ins: CanonicalCompletion.insertion) =>
-                    ins.delimiters
-                    |> List.exists(~f=(d: CanonicalCompletion.delimiter_info) =>
-                         switch (d.of_shard) {
-                         | Some((tid, _)) => Id.equal(tid, ob.site)
-                         | None => false
-                         }
-                       )
-                      ? Some(ins.adjacent_id) : None
-                  );
-             chosen(ob, junction_grouts(~upto?, seg, ob.site))
-             |> List.map(~f=gid => (gid, ","));
-           })
-      );
-    let is_content = (p: Piece.t): bool =>
-      switch (p) {
-      | Secondary(_)
-      | Grout(_) => false
-      | _ => true
-      };
-    let find = (id: Id.t): option(string) =>
-      anchored
-      |> List.find(~f=((a, _)) => Id.equal(a, id))
-      |> Option.map(~f=snd);
-    let rec probe = (ps: list(Piece.t)) =>
-      switch (ps) {
-      | [] => None
-      | [p, ...rest] =>
-        switch (find(Piece.id(p))) {
-        | Some(_) as hit => hit
-        | None => is_content(p) ? None : probe(rest)
-        }
-      };
-    let (l, r) = z.relatives.siblings;
-    switch (probe(List.rev(l))) {
-    | Some(_) as hit => hit
-    | None => probe(r)
-    };
-  };
 
 /* Display fork: the ghost as STRUCTURAL pieces — real comma
    tiles, real grout, the real tile's own closer shards — so the

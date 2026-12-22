@@ -209,7 +209,7 @@ let witness_shard =
         (Id.t, Segment.t, ((Id.t, int), int), (Id.t, (Id.t, int, int))),
       ) =>
   switch (ins.delimiters) {
-  | [{of_shard: Some((tid, i)), typed_len: Some(n), trailing_hole, _}] =>
+  | [{ of_shard: Some((tid, i)), typed_len: Some(n), trailing_hole, _ }] =>
     switch (
       PromiseArtifact.find_reified(art, tid),
       PromiseArtifact.prefix_of(art, tid, i),

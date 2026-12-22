@@ -90,7 +90,7 @@ type display = {
 };
 
 let display_of = (z: Zipper.t): display => {
-  let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Sort.Exp);
+  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Sort.Exp);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   let obligations = TypeObligations.derive(info_map);
@@ -136,20 +136,21 @@ let completed_text = (z: Zipper.t): string => {
   let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
   CanonicalCompletion.for_editor(seg).completed_seg
   |> Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[])
-  |> Stdlib.String.to_seq
-  |> Seq.filter(c => c != ' ' && c != '\n' && c != '\t')
-  |> Stdlib.String.of_seq;
+  |> String.filter(~f=c =>
+       !List.mem([' ', '\n', '\t'], c, ~equal=Char.equal)
+     );
 };
 
 let missing_shards = (z: Zipper.t): int =>
   Zipper.unselect_and_zip(~erase_buffer=true, z)
   |> Segment.incomplete_tiles_deep
-  |> List.map(~f=t => List.length(Tile.missing_shard_indices(t)))
-  |> List.fold_left(~f=(+), ~init=0);
+  |> List.sum((module Int), ~f=t =>
+       List.length(Tile.missing_shard_indices(t))
+     );
 
 let is_engine_record = (ins: CanonicalCompletion.insertion) =>
   switch (ins.delimiters) {
-  | [{of_shard: Some(_), _}, ..._] => true
+  | [{ of_shard: Some(_), _ }, ..._] => true
   | _ => false
   };
 
@@ -287,7 +288,7 @@ let positions = (z: Zipper.t): list(Zipper.t) => {
 let sweep = (z: Zipper.t): list(string) =>
   positions(z)
   |> List.concat_map(~f=z =>
-       List.filter_map(~f=x => x, [unfaithful(z), display_broken(z)])
+       List.filter_opt([unfaithful(z), display_broken(z)])
      );
 
 let check_sweep = (name, z) =>
@@ -430,7 +431,7 @@ let fuzz_tab =
   QCheck.Test.make(
     ~name="editor-action fuzz: Tab is faithful and drawn, at every caret",
     ~count=30,
-    QCheck.(list_of_size(Gen.int_range(10, 40), int_bound(1000000))),
+    QCheck.(list_size(Gen.int_range(10, 40), int_bound(1000000))),
     ns => {
       let z =
         List.fold_left(
@@ -456,7 +457,7 @@ let padding_zipper = input => {
     let point =
       Util.Point.{
         row: List.length(lines) - 1,
-        col: List.length(Token.to_list(Util.ListUtil.last(lines))),
+        col: List.length(Token.to_list(List.last_exn(lines))),
       };
     switch (MarkerParse.of_text(~root=Exp, before ++ after)) {
     | None => fail("Cannot parse " ++ input)
@@ -498,7 +499,7 @@ let padding_case = (input, preview, expected) =>
       let text =
         Token.to_list(text)
         |> List.map(~f=c => c == Token.implicit_hole_marker ? "?" : c)
-        |> String.concat(~sep="");
+        |> String.concat;
       check(string, "preview (including spaces and holes)", preview, text);
       let action =
         switch (CompletionQuery.tab_action(z, assist)) {
@@ -558,16 +559,8 @@ let padding_tests =
     /* ¿ is an existing implicit hole; ? is an explicit hole. Both sides
        must agree even when the right hole is on the next line. */
     padding_case("if true then¦\n", " ? else", "if true then ? else¦\n?"),
-    padding_case(
-      "if true then ¿ ¦\n¿",
-      "else",
-      "if true then ? else¦\n?",
-    ),
-    padding_case(
-      "if true then ¿¦\n",
-      " else ?",
-      "if true then ? else ¦?\n",
-    ),
+    padding_case("if true then ¿ ¦\n¿", "else", "if true then ? else¦\n?"),
+    padding_case("if true then ¿¦\n", " else ?", "if true then ? else ¦?\n"),
     padding_case("let x = 1¦\n¿", " in", "let x = 1 in¦\n?"),
     padding_case("let x = 1¦\n?", " in", "let x = 1 in¦\n?"),
     padding_case("let x = 1¦ ?", " in", "let x = 1 in¦ ?"),

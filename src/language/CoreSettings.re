@@ -1,7 +1,7 @@
 open Util;
 
 module Evaluation = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     show_case_clauses: bool,
     show_fn_bodies: bool,
@@ -39,7 +39,7 @@ module Evaluation = {
 module FormatShortcut = {
   /* What cmd/ctrl+S does. Cumulative ladder: each level includes the
    * previous. Cmd+Shift+S is always Breaks regardless. */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Nothing /* no formatting */
     | Indent /* re-indent only */
@@ -47,7 +47,7 @@ module FormatShortcut = {
     | Breaks; /* full pretty print (may change linebreaks) */
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   statics: bool,
   elaborate: bool,

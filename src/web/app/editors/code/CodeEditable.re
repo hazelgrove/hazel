@@ -1,3 +1,6 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Js_of_ocaml;
 open Haz3lcore;
 open Virtual_dom.Vdom;
@@ -10,7 +13,7 @@ open Poly;
 module Model = CodeWithStatics.Model;
 
 module Update = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Perform(Action.t)
     | TAB
@@ -221,7 +224,7 @@ module Selection = {
   open Cursor;
 
   // Editor selection is handled within Editor.t
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = unit;
 
   let is_command_palette_open = (): bool => {
@@ -318,17 +321,13 @@ module Selection = {
     let z = model.editor.state.zipper;
     let refractors =
       z.refractors.manuals @ Id.Map.to_alist(z.refractors.multis.ephemerals);
-    switch (Indicated.index(z)) {
-    | Some(id) =>
-      switch (
-        List.findi(refractors, ~f=(_, (rid, _)) => rid == id)
-        |> Option.map(~f=fst)
-      ) {
-      | Some(idx) => Some(Update.Perform(Project(Focus(idx, Probe, None))))
-      | None => None
-      }
-    | None => None
-    };
+    Indicated.index(z)
+    |> Option.bind(~f=id =>
+         List.findi(refractors, ~f=(_, (rid, _)) => rid == id)
+       )
+    |> Option.map(~f=((idx, _)) =>
+         Update.Perform(Project(Focus(idx, Probe, None)))
+       );
   };
 
   /* Focus a probe on the current line (for end-of-line bounce) */
@@ -338,33 +337,26 @@ module Selection = {
     let caret_row = Zipper.Caret.point(measured, z).row;
     let refractors =
       z.refractors.manuals @ Id.Map.to_alist(z.refractors.multis.ephemerals);
-    let probe_on_row =
-      refractors
-      |> (
-        l =>
-          List.findi(l, ~f=(_, (id, _)) =>
-            switch (Measured.find_by_id(id, measured)) {
-            | Some(m) => m.last.row == caret_row
-            | None => false
-            }
-          )
-          |> Option.map(~f=fst)
-      );
-    switch (probe_on_row) {
-    | Some(idx) => Some(Update.Perform(Project(Focus(idx, Probe, None))))
-    | None => None
-    };
+    List.findi(refractors, ~f=(_, (id, _)) =>
+      Measured.find_by_id(id, measured)
+      |> Option.exists(~f=(m: Measured.measurement) =>
+           m.last.row == caret_row
+         )
+    )
+    |> Option.map(~f=((idx, _)) =>
+         Update.Perform(Project(Focus(idx, Probe, None)))
+       );
   };
 
   let handle_key_event =
       (~selection as (), model: Model.t): (Key.t => option(Update.t)) =>
     fun
-    | {key: D("Escape"), _} when is_command_palette_open() =>
+    | { key: D("Escape"), _ } when is_command_palette_open() =>
       /* Let Escape bubble so NinjaKeys can close itself. */
       None
-    | {key: D("Tab"), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Up, _} =>
+    | { key: D("Tab"), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Up, _ } =>
       Some(Update.TAB)
-    | {key: D("Enter"), meta: Up, ctrl: Up, alt: Up, _}
+    | { key: D("Enter"), meta: Up, ctrl: Up, alt: Up, _ }
         when ProjectorPerform.can_newline_in_string(model.editor.state.zipper) =>
       Some(Update.Perform(Project(NewlineInString)))
     /* Cmd+Enter (Mac) / Ctrl+Enter (PC) focuses indicated probe */
@@ -377,7 +369,15 @@ module Selection = {
         alt: Up,
         _,
       }
-    | {key: D("Enter"), sys: PC, shift: Up, meta: Up, ctrl: Down, alt: Up, _} =>
+    | {
+        key: D("Enter"),
+        sys: PC,
+        shift: Up,
+        meta: Up,
+        ctrl: Down,
+        alt: Up,
+        _,
+      } =>
       switch (focus_indicated_probe(model)) {
       | Some(_) as result => result
       | None => focus_probe_on_row(model)
@@ -401,7 +401,7 @@ module Selection = {
       | Some(_) as result => result
       | None => Some(Update.Perform(Move(Line(Right))))
       }
-    | {key: D("End"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Up, _}
+    | { key: D("End"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Up, _ }
         when
           Zipper.linebreak_on(
             Right,
@@ -412,15 +412,15 @@ module Selection = {
       | None => Some(Update.Perform(Move(Line(Right))))
       }
     /* Cmd+/ (Mac) / Ctrl+/ (PC) toggles line comment */
-    | {key: D("/"), sys: Mac, shift: Up, meta: Down, ctrl: Up, alt: Up, _}
-    | {key: D("/"), sys: PC, shift: Up, meta: Up, ctrl: Down, alt: Up, _} =>
+    | { key: D("/"), sys: Mac, shift: Up, meta: Down, ctrl: Up, alt: Up, _ }
+    | { key: D("/"), sys: PC, shift: Up, meta: Up, ctrl: Down, alt: Up, _ } =>
       Some(Update.Perform(ToggleLineComment))
     /* Cmd+. (Mac) / Ctrl+. (PC) opens context menu - VS Code Quick Fix convention */
-    | {key: D("."), sys: Mac, shift: Up, meta: Down, ctrl: Up, alt: Up, _}
-    | {key: D("."), sys: PC, shift: Up, meta: Up, ctrl: Down, alt: Up, _} =>
+    | { key: D("."), sys: Mac, shift: Up, meta: Down, ctrl: Up, alt: Up, _ }
+    | { key: D("."), sys: PC, shift: Up, meta: Up, ctrl: Down, alt: Up, _ } =>
       Some(Update.ContextMenu(ContextMenu.Model.Open))
     /* Shift+F10 opens context menu (VS Code convention) */
-    | {key: D("F10"), sys: _, shift: Down, meta: Up, ctrl: Up, alt: Up, _} =>
+    | { key: D("F10"), sys: _, shift: Down, meta: Up, ctrl: Up, alt: Up, _ } =>
       Some(Update.ContextMenu(ContextMenu.Model.Open))
     | {
         key: D(key),
@@ -452,10 +452,8 @@ module Selection = {
     };
 
   let jump_to_tile = (id: Id.t, model: Model.t): option(Update.t) => {
-    switch (TermData.root_piece(id, model.editor.syntax.term_data)) {
-    | Some(_) => Some(Perform(Move(Goal(TileId(id)))))
-    | None => None
-    };
+    TermData.root_piece(id, model.editor.syntax.term_data)
+    |> Option.map(~f=_ => Update.Perform(Move(Goal(TileId(id)))));
   };
 };
 
@@ -467,8 +465,8 @@ module View = {
     current_target
     |> Js.Opt.get(_, _ => failwith(""))
     |> JsUtil.get_child_with_class(_, "code-container")
-    |> OptUtil.value_exn(
-         ~none=Invalid_argument("CodeEditable.View.container_target"),
+    |> OptUtil.get_or_raise(
+         Invalid_argument("CodeEditable.View.container_target"),
        );
 
   module PointerCapture = {
@@ -639,12 +637,12 @@ module View = {
     let inject =
       switch (edit_mode) {
       | ReadOnly => (_ => Ui_effect.Ignore)
-      | Editable({inject, _}) => inject
+      | Editable({ inject, _ }) => inject
       };
     let escape =
       switch (edit_mode) {
       | ReadOnly => (_ => Ui_effect.Ignore)
-      | Editable({escape, _}) => escape
+      | Editable({ escape, _ }) => escape
       };
     /* Editor-level clipboard helpers: Firefox won't dispatch native
        clipboard events to a focused non-editable element (the editor
@@ -769,7 +767,7 @@ module View = {
                 Node.div(
                   ~attrs=[
                     Attr.classes(["context-menu-backdrop"]),
-                    Attr.on_wheel(_ =>
+                    Attr.on_wheel_js_of_ocaml(_ =>
                       inject(ContextMenu(ContextMenu.Model.Close))
                     ),
                   ],
@@ -923,7 +921,7 @@ module View = {
           try(
             Some((
               Measured.find_p(first, measured),
-              Measured.find_p(ListUtil.last(content), measured),
+              Measured.find_p(List.last_exn(content), measured),
             ))
           ) {
           | _ => None
@@ -939,7 +937,7 @@ module View = {
 
     let move_or_select = (mouse: Pointer.Event.t, pointer_id: int) =>
       switch (mouse) {
-      | {button: Left, shift: Down, _} =>
+      | { button: Left, shift: Down, _ } =>
         /* Shift+click extends (or starts) a selection and arms a
          * drag-resize. Registered without click-counting so a
          * following plain click starts a fresh streak. */
@@ -956,14 +954,14 @@ module View = {
             ),
           ),
         ]);
-      | {button: Left, sys: PC, ctrl: Down, _}
-      | {button: Left, sys: Mac, meta: Down, _} =>
+      | { button: Left, sys: PC, ctrl: Down, _ }
+      | { button: Left, sys: Mac, meta: Down, _ } =>
         Effect.Many([
           signal(MakeActive),
           inject(Perform(Move(Point(loc(mouse), None)))),
           inject(Perform(Move(Goal(BindingSiteOfIndicatedVar)))),
         ])
-      | {button: Right, ctrl, _} when ctrl != Down =>
+      | { button: Right, ctrl, _ } when ctrl != Down =>
         /* Right-click inside the selection keeps it (so the menu's
            Cut/Copy apply to it); outside, move the caret to the click
            location as a plain click would before opening the menu.
@@ -988,7 +986,7 @@ module View = {
           )
           @ [inject(ContextMenu(ContextMenu.Model.Toggle))],
         )
-      | {button: Left, _} =>
+      | { button: Left, _ } =>
         MouseState.pointerdown(loc(mouse));
         DragClass.add(mouse.current_target);
         let click_count = MouseState.count();
@@ -1041,7 +1039,7 @@ module View = {
           !MouseState.has_left_down_loc()
           && Point.equals(current_loc, MouseState.get_down_loc());
         switch (pointer) {
-        | {button: Left, _}
+        | { button: Left, _ }
             when
               left_button_held
               && MouseState.is_button_down()
@@ -1061,6 +1059,7 @@ module View = {
                   pixel_loc,
                 );
               Bonsai.Effect.Expert.handle(
+                ~on_exn=raise,
                 inject(
                   Perform(Select(Resize(Point(goal, chunk_override)))),
                 ),
@@ -1225,20 +1224,20 @@ module View = {
            (see JsUtil.active_cell_id / FocusEffect). */
         selected ? Attr.id(JsUtil.active_cell_id) : Attr.empty,
         key_handler_attr,
-        Attr.on_contextmenu(evt =>
+        Attr.on_contextmenu_js_of_ocaml(evt =>
           switch (Pointer.Event.mk(evt)) {
-          | {button: Right, ctrl: Up, _} =>
+          | { button: Right, ctrl: Up, _ } =>
             Effect.Many([Effect.Stop_propagation, Effect.Prevent_default])
           | _ => Effect.Ignore
           }
         ),
-        Attr.on_pointerdown(evt =>
+        Attr.on_pointerdown_js_of_ocaml(evt =>
           move_or_select(Pointer.Event.mk(evt), Pointer.Event.id_of(evt))
         ),
-        Attr.on_pointerup(evt =>
+        Attr.on_pointerup_js_of_ocaml(evt =>
           toggle_button(Pointer.Event.mk(evt), Pointer.Event.id_of(evt))
         ),
-        Attr.on_mousemove(evt =>
+        Attr.on_mousemove_js_of_ocaml(evt =>
           drag_select_or_hover(Pointer.Event.mk(evt))
         ),
       ],

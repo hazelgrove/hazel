@@ -115,7 +115,7 @@ let slide_to_caret =
       | [] => None
       | [p, ...rest] when ref_ok(p) =>
         rest != [] && all_spaces(rest)
-          ? Util.ListUtil.last_opt(rest)
+          ? List.last(rest)
             |> Option.map(~f=last =>
                  (Piece.id(last), None, Util.Direction.Right)
                )
@@ -154,7 +154,7 @@ let restore_ghost_holes =
      regrout's verdict is structural truth and stands */
   let is_comment = (p: Piece.t) =>
     switch (p) {
-    | Secondary({content: Comment(_), _}) => true
+    | Secondary({ content: Comment(_), _ }) => true
     | _ => false
     };
   let rec dropped = (acc, prev: option(Piece.t), sg: Segment.t) =>
@@ -378,37 +378,41 @@ let ghost_selection =
    insertions slid to the caret) resolve by ORIGINAL material order
    (the `_ ¦` arm case: `=>` slid across the typed space must land
    before `end in`) */
-let splice_sort:
-  (
-    Segment.t,
-    list((CanonicalCompletion.insertion, CanonicalCompletion.insertion, 'a))
-  ) =>
-  list((CanonicalCompletion.insertion, CanonicalCompletion.insertion, 'a)) =
-  (raw, ghosts) => {
-    let rank = CanonicalCompletion.rank_map(raw);
-    let rank_of = (ins: CanonicalCompletion.insertion) =>
-      switch (ins.splice) {
-      | Some((id, sh, _)) =>
-        switch (
-          Stdlib.Hashtbl.find_opt(
-            rank,
-            (
-              id,
-              switch (sh) {
-              | Some(i) => i
-              | None => (-1)
-              },
-            ),
-          )
-        ) {
-        | Some(r) => r
-        | None => Int.max_value
-        }
+let splice_sort
+    : (
+        Segment.t,
+        list(
+          (CanonicalCompletion.insertion, CanonicalCompletion.insertion, 'a),
+        )
+      ) =>
+      list(
+        (CanonicalCompletion.insertion, CanonicalCompletion.insertion, 'a),
+      ) =
+    (raw, ghosts) => {
+  let rank = CanonicalCompletion.rank_map(raw);
+  let rank_of = (ins: CanonicalCompletion.insertion) =>
+    switch (ins.splice) {
+    | Some((id, sh, _)) =>
+      switch (
+        Stdlib.Hashtbl.find_opt(
+          rank,
+          (
+            id,
+            switch (sh) {
+            | Some(i) => i
+            | None => (-1)
+            },
+          ),
+        )
+      ) {
+      | Some(r) => r
       | None => Int.max_value
-      };
-    let key = ((orig, ins, _)) => (rank_of(ins), rank_of(orig));
-    List.sort(ghosts, ~compare=(a, b) => compare(key(b), key(a)));
-  };
+      }
+    | None => Int.max_value
+    };
+  let key = ((orig, ins, _)) => (rank_of(ins), rank_of(orig));
+  List.sort(ghosts, ~compare=(a, b) => compare(key(b), key(a)));
+};
 
 /* a splice can produce a tile violating the shards/children arity
    invariant (Base.re) yet still PARSE — the renderer's Aba walk

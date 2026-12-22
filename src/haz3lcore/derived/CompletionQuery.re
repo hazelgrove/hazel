@@ -15,24 +15,20 @@ type insertion = CanonicalCompletion.insertion;
 
 /* These gapless pairs are single atomic tokens, with no child hole. */
 let fuses_empty = (left: Segment.t, text: string): bool =>
-  switch (List.rev(left)) {
-  | [p, ..._] =>
-    switch (SpaceNormalize.last_token(p)) {
-    | Some(token) =>
-      List.mem(
-        [
-          Token.empty_tuple,
-          Token.empty_list,
-          Token.empty_module,
-          Token.empty_string,
-        ],
-        token ++ text,
-        ~equal=String.equal,
-      )
-    | None => false
-    }
-  | [] => false
-  };
+  List.last(left)
+  |> Option.bind(~f=SpaceNormalize.last_token)
+  |> Option.exists(~f=token =>
+       List.mem(
+         [
+           Token.empty_tuple,
+           Token.empty_list,
+           Token.empty_module,
+           Token.empty_string,
+         ],
+         token ++ text,
+         ~equal=String.equal,
+       )
+     );
 
 /* the atom (piece, or tile shard) immediately left of the caret —
    the boundary for the no-changes-before-the-cursor policy */
@@ -40,7 +36,7 @@ let caret_left_atom = (z: Zipper.t): option((Id.t, int)) => {
   let of_piece = (p: Piece.t) =>
     switch (p) {
     | Tile(t) =>
-      switch (ListUtil.last_opt(t.shards)) {
+      switch (List.last(t.shards)) {
       | Some(i) => (t.id, i)
       | None => (t.id, (-1))
       }
@@ -54,7 +50,7 @@ let caret_left_atom = (z: Zipper.t): option((Id.t, int)) => {
      picking a grout neighbor let pads mint left of the caret. */
   switch (z.caret) {
   | Inner(_) =>
-    let ll = ListUtil.last_opt(fst(z.relatives.siblings));
+    let ll = List.last(fst(z.relatives.siblings));
     let rh =
       switch (snd(z.relatives.siblings)) {
       | [p, ..._] => Some(p)
@@ -73,19 +69,19 @@ let caret_left_atom = (z: Zipper.t): option((Id.t, int)) => {
        Right (e.g. a delimiter deletion leaving content selected) */
     switch (z.selection.content, z.selection.focus) {
     | ([_, ..._] as content, Direction.Right) =>
-      ListUtil.last_opt(content) |> Option.map(~f=of_piece)
+      List.last(content) |> Option.map(~f=of_piece)
     | _ =>
-      switch (ListUtil.last_opt(fst(z.relatives.siblings))) {
+      switch (List.last(fst(z.relatives.siblings))) {
       | Some(p) => Some(of_piece(p))
       | None =>
         let rec go = ancs =>
           switch (ancs) {
           | [] => None
           | [(a: Ancestor.t, sibs: Siblings.t), ...rest] =>
-            switch (ListUtil.last_opt(fst(a.shards))) {
+            switch (List.last(fst(a.shards))) {
             | Some(i) => Some((a.id, i))
             | None =>
-              switch (ListUtil.last_opt(fst(sibs))) {
+              switch (List.last(fst(sibs))) {
               | Some(p) => Some(of_piece(p))
               | None => go(rest)
               }
@@ -100,7 +96,7 @@ let caret_left_atom = (z: Zipper.t): option((Id.t, int)) => {
 /* a witness record: its head delimiter carries a typed prefix */
 let is_pure_witness = (ins: insertion): bool =>
   switch (ins.delimiters) {
-  | [{typed_len: Some(_), _}, ..._] => true
+  | [{ typed_len: Some(_), _ }, ..._] => true
   | _ => false
   };
 
@@ -110,7 +106,7 @@ let is_pure_witness = (ins: insertion): bool =>
    remainder would land as a stray `lse`. Owned only when adjacent. */
 let is_partial_witness = (ins: insertion): bool =>
   switch (ins.delimiters) {
-  | [{typed_len: Some(n), text, _}, ..._] => n < String.length(text)
+  | [{ typed_len: Some(n), text, _ }, ..._] => n < String.length(text)
   | _ => false
   };
 
@@ -288,7 +284,7 @@ let with_boundary_holes =
          across spaces/newlines. A hole already there is not an insertion. */
       let right_hole =
         switch (List.find(r, ~f=p => !Piece.is_secondary(p))) {
-        | Some(Grout({shape, _})) => Some(shape)
+        | Some(Grout({ shape, _ })) => Some(shape)
         | Some(Tile(t)) when Tile.is_explicit_hole(t) => Some(Grout.Convex)
         | _ => None
         };
@@ -363,7 +359,7 @@ let left_separated = (z: Zipper.t): bool =>
   | [] => true
   | [Secondary(_), ..._] => true
   | [Tile(t), ..._] =>
-    switch (Util.ListUtil.last_opt(t.shards)) {
+    switch (List.last(t.shards)) {
     | Some(i) => CanonicalCompletion.f1_opens(Tile.token(t, i))
     | None => false
     }
@@ -459,7 +455,7 @@ let tab_text = (z: Zipper.t, ins: insertion): option(string) => {
 /* An opener: the tile's LEADING shard, not a witness in progress */
 let is_opener = (ins: insertion): bool =>
   switch (ins.delimiters) {
-  | [{of_shard: Some((_, 0)), typed_len: None, _}, ..._] => true
+  | [{ of_shard: Some((_, 0)), typed_len: None, _ }, ..._] => true
   | _ => false
   };
 
@@ -480,7 +476,7 @@ let tab_action = (z: Zipper.t, assist: list(insertion)): option(Action.t) =>
     | None => None
     | Some(ins) when is_opener(ins) =>
       switch (ins.delimiters) {
-      | [{of_shard: Some((tid, _)), _}, ..._] =>
+      | [{ of_shard: Some((tid, _)), _ }, ..._] =>
         Some(Action.ApplyCompletion(One(tid)))
       | _ => None
       }
@@ -488,7 +484,7 @@ let tab_action = (z: Zipper.t, assist: list(insertion)): option(Action.t) =>
        shared payload at the caret and keeps hole and whitespace positions.
        Atomic empty forms use Paste so their placeholder hole can vanish. */
     | Some({
-        delimiters: [{text, typed_len: None, of_shard: Some(_), _}, ..._],
+        delimiters: [{ text, typed_len: None, of_shard: Some(_), _ }, ..._],
         _,
       })
         when !fuses_empty(fst(z.relatives.siblings), text) =>
@@ -516,7 +512,7 @@ let chip_at_caret =
    Closers with convex right nibs consume trailing grout instead. */
 let accepts_right_hole = (z: Zipper.t): bool =>
   switch (chip_at_caret(z)) {
-  | Some({delimiters: [{of_shard: Some((id, shard)), _}, ..._], _}) =>
+  | Some({ delimiters: [{ of_shard: Some((id, shard)), _ }, ..._], _ }) =>
     let result =
       CanonicalCompletion.for_editor(
         Zipper.unselect_and_zip(~erase_buffer=true, z),
@@ -532,13 +528,3 @@ let accepts_right_hole = (z: Zipper.t): bool =>
     };
   | _ => false
   };
-
-let obligation_at_caret = (z: Zipper.t): option(Id.t) =>
-  chip_at_caret(z)
-  |> Option.map(~f=(ins: insertion) =>
-       switch (ins.delimiters) {
-       | [{of_shard: Some((tid, _)), _}, ..._] => Some(tid)
-       | _ => None
-       }
-     )
-  |> Option.join;

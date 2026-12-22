@@ -670,7 +670,8 @@ let crash_stage_probe = {
   let out =
     switch (
       {
-        let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Sort.Exp);
+        let MakeTerm.{ term, _ } =
+          MakeTerm.from_zip_for_sem(z, ~root=Sort.Exp);
         stage := "statics";
         let (info_map, _) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);

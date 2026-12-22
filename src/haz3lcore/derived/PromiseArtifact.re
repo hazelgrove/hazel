@@ -79,18 +79,6 @@ let record_of = (art: t, tid: Id.t): option(CanonicalCompletion.shard_record) =>
     Id.equal(r.tile_id, tid)
   );
 
-/* is a leaf USER material (present as-typed) vs SYSTEM material
-   (synthesized by completion/reification)? */
-let shard_is_user = (art: t, t: Tile.t, i: int): bool =>
-  if (!Stdlib.Hashtbl.mem(art.orig_ids, t.id)) {
-    false; /* whole tile synthesized (a reified comma) */
-  } else {
-    switch (record_of(art, t.id)) {
-    | Some(r) => List.mem(r.original_shards, i, ~equal=Poly.equal)
-    | None => true /* untouched tile: every shard is the user's */
-    };
-  };
-
 let piece_is_user = (art: t, p: Piece.t): bool =>
   Stdlib.Hashtbl.mem(art.orig_ids, Piece.id(p));
 
@@ -106,12 +94,6 @@ let prefix_of =
     )
   | None => None
   };
-
-/* the typed-prefix length of a witness shard (the user typed this
-   many chars of the delimiter); None = fully synthesized */
-let typed_len_of = (art: t, tid: Id.t, i: int): option(int) =>
-  prefix_of(art, tid, i)
-  |> Option.map(~f=(sp: IdTagged.IdTag.shard_prefix) => sp.len);
 
 /* find a tile by id anywhere in the reified artifact */
 let find_reified = (art: t, id: Id.t): option(Tile.t) => {
@@ -145,7 +127,7 @@ let site_owed_pieces = (art: t, site: Id.t): list(Piece.t) =>
       |> List.filter(~f=(p: Piece.t) =>
            switch (p) {
            | Tile(t) when Tile.is_comma(t) => true
-           | Grout({shape: Convex, _}) => true
+           | Grout({ shape: Convex, _ }) => true
            | _ => false
            }
          )

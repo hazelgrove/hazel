@@ -41,7 +41,7 @@ let display_parts =
         list(CanonicalCompletion.insertion),
         list(CanonicalCompletion.insertion),
       ) => {
-  let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Sort.Exp);
+  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Sort.Exp);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   let obligations = TypeObligations.derive(info_map);
@@ -1671,7 +1671,7 @@ NONE|},
               Test_Editing.mk("string_replace(a¦"),
             );
           let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-          let MakeTerm.{term, _} =
+          let MakeTerm.{ term, _ } =
             MakeTerm.from_zip_for_sem(z, ~root=Sort.Exp);
           let (info_map0, _) =
             Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
@@ -1687,7 +1687,7 @@ NONE|},
             List.fold_left(sg, ~init=None, ~f=(acc, p: Piece.t) =>
               switch (acc, p) {
               | (Some(_), _) => acc
-              | (None, Grout({id, shape: Convex}))
+              | (None, Grout({ id, shape: Convex }))
                   when !Stdlib.Hashtbl.mem(orig, id) =>
                 Some(id)
               | (None, Tile(t)) =>
@@ -1702,7 +1702,7 @@ NONE|},
           | Some(hole_id) =>
             /* run statics on the reified term exactly as CachedStatics'
                second pass does */
-            let MakeTerm.{term: rterm, _} =
+            let MakeTerm.{ term: rterm, _ } =
               MakeTerm.from_zip_for_sem_spliced(
                 z,
                 ~root=Sort.Exp,

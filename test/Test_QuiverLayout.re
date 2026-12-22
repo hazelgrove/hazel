@@ -11,7 +11,7 @@ open Language;
 let string_testable = testable(Fmt.string, String.equal);
 
 let statics_of = (z: Zipper.t) => {
-  let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Sort.Exp);
+  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Sort.Exp);
   fst(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term));
 };
 

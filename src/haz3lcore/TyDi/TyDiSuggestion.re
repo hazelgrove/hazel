@@ -31,31 +31,31 @@ open Util;
 
    */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type strategy_all =
   | FromMissingShards;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type strategy_common =
   | NewForm(Language.Typ.t)
   | FromCtx(Language.Typ.t)
   | FromCtxAp(Language.Typ.t);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type strategy_exp =
   | Common(strategy_common);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type strategy_pat =
   | Common(strategy_common)
   | FromCoCtx(Language.Typ.t);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type strategy_typ =
   | NewForm
   | FromCtx;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type strategy =
   | Any(strategy_all)
   | Exp(strategy_exp)
@@ -65,13 +65,13 @@ type strategy =
 /* A delimiter promised AFTER a lookahead suggestion's head token,
    e.g. the ")" and "::" of "foo( )::". hole_before: a hole sits
    between this delimiter and the previous one (or the head). */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tail_delim = {
   text: string,
   hole_before: bool,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   content: string, /* full flat text: head ++ flat_of_tail(tail) */
   strategy,
@@ -86,7 +86,7 @@ let flat_of_tail = (tail: list(tail_delim)): string =>
   |> String.concat(~sep="");
 
 /* the head token: content minus the tail's flat rendering */
-let head_of = ({content, tail, _}: t): string =>
+let head_of = ({ content, tail, _ }: t): string =>
   String.sub(
     content,
     ~pos=0,

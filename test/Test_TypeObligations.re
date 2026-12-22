@@ -12,7 +12,7 @@ let string_testable = testable(Fmt.string, String.equal);
 
 let derive = (code: string): string => {
   let z = Test_Editing.perform(Zipper.init(), Test_Editing.mk(code));
-  let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Sort.Exp);
+  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Sort.Exp);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   switch (TypeObligations.derive(info_map)) {
@@ -56,13 +56,13 @@ let statics_of = (code: string, ~reify: bool) => {
   let z = Test_Editing.perform(Zipper.init(), Test_Editing.mk(code));
   let mk = term =>
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Sort.Exp);
+  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Sort.Exp);
   let (info_map, _) = mk(term);
   if (reify) {
     switch (TypeObligations.derive(info_map)) {
     | [] => info_map
     | obs =>
-      let MakeTerm.{term, _} =
+      let MakeTerm.{ term, _ } =
         MakeTerm.from_zip_for_sem_spliced(
           z,
           ~root=Sort.Exp,
@@ -208,8 +208,7 @@ let scenario_tests = [
   ob_case(
     ~name="multi-site: two deficient calls owe simultaneously",
     ~code=
-      f2
-      ++ "let g : (Bool, Bool, Bool) -> Int = fun y -> 2 in f(1¦) + g(true)",
+      f2 ++ "let g : (Bool, Bool, Bool) -> Int = fun y -> 2 in f(1¦) + g(true)",
     ~expected="1/2 owes String | 1/3 owes Bool,Bool",
   ),
 ];
@@ -282,7 +281,8 @@ let probe_chips = [
       let code = "let f : (Int, String, Bool)->Int = fun x -> f(1  2¦";
       let z = Test_Editing.perform(Zipper.init(), Test_Editing.mk(code));
       let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-      let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Sort.Exp);
+      let MakeTerm.{ term, _ } =
+        MakeTerm.from_zip_for_sem(z, ~root=Sort.Exp);
       let (info_map, _) =
         Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
       let obs = TypeObligations.derive(info_map);
@@ -299,7 +299,7 @@ let probe_chips = [
         Id.Map.fold(
           info_map, ~init="", ~f=(~key as _, ~data as info: Info.t, acc) =>
           switch (info) {
-          | InfoExp({user_term, _}) =>
+          | InfoExp({ user_term, _ }) =>
             switch (Exp.term_of(user_term)) {
             | Ap(Forward, _, arg) =>
               let d =
@@ -365,7 +365,7 @@ let overfull_tests = [
    produces an unrelated id universe and silently never merges). */
 let ghost = (code: string): string => {
   let z = Test_Editing.perform(Zipper.init(), Test_Editing.mk(code));
-  let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Sort.Exp);
+  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Sort.Exp);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   let obs = TypeObligations.derive(info_map);
@@ -402,7 +402,7 @@ let stale_tests = {
     |> String.concat(~sep=" | ");
   let statics_at = (code: string) => {
     let z = Test_Editing.perform(Zipper.init(), Test_Editing.mk(code));
-    let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Sort.Exp);
+    let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Sort.Exp);
     fst(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term));
   };
   let stale_case = (~name, ~stale: string, ~typed: string, ~expected) =>
@@ -461,11 +461,7 @@ let ghost_tests = [
     ~code="let _: (Int, Bool) ¦",
     ~expected="<=?in?>",
   ),
-  ghost_case(
-    ~name="ghost: let a = 4",
-    ~code="let a = 4¦",
-    ~expected="<in?>",
-  ),
+  ghost_case(~name="ghost: let a = 4", ~code="let a = 4¦", ~expected="<in?>"),
   ghost_case(
     ~name="ghost: none in complete code",
     ~code="1 + 2¦",

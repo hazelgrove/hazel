@@ -9,7 +9,7 @@ let tydi_suggest = (code: string): option(string) => {
   open Util.OptUtil.Syntax;
   let actions = Test_Editing.mk(code);
   let z = Test_Editing.perform(Zipper.init(), actions);
-  let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   let ci = Indicated.ci_for_completion(z, info_map);
@@ -623,13 +623,10 @@ let base_typ_suppression_tests = (
 let ci_sort = (code: string): option(Sort.t) => {
   let actions = Test_Editing.mk(code);
   let z = Test_Editing.perform(Zipper.init(), actions);
-  let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  switch (Indicated.ci_of(z, info_map)) {
-  | Some(ci) => Some(Info.sort_of(ci))
-  | None => None
-  };
+  Indicated.ci_of(z, info_map) |> Option.map(~f=Info.sort_of);
 };
 
 let ci_sort_test = (~name, ~code, ~expect) =>
@@ -671,17 +668,17 @@ let ci_sort_tests = (
 let prefix_pruning_is_exact = code => {
   let actions = Test_Editing.mk(code);
   let z = Test_Editing.perform(Zipper.init(), actions);
-  let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   switch (Indicated.ci_for_completion(z, info_map), TyDi.token_to_left(z)) {
   | (Some(ci), Some(tok)) =>
     let kept = l =>
       l
-      |> List.filter(~f=({content, _}: TyDiSuggestion.t) =>
+      |> List.filter(~f=({ content, _ }: TyDiSuggestion.t) =>
            String.is_prefix(content, ~prefix=tok)
          )
-      |> List.map(~f=({content, _}: TyDiSuggestion.t) => content);
+      |> List.map(~f=({ content, _ }: TyDiSuggestion.t) => content);
     let all = kept(TyDi.suggest(ci, z));
     check(list(string), code, all, kept(TyDi.suggest(~prefix=tok, ci, z)));
     all;
@@ -735,16 +732,16 @@ let prefix_pruning_tests = (
    would offer a bare `foo` (a type error after `x +`). */
 let completion_at = (code: string): (list(string), Ctx.t) => {
   let z = Test_Editing.perform(Zipper.init(), Test_Editing.mk(code));
-  let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   switch (Indicated.ci_for_completion(z, info_map), TyDi.token_to_left(z)) {
   | (Some(ci), Some(tok)) => (
       TyDi.suggest(ci, z)
-      |> List.filter(~f=({content, _}: TyDiSuggestion.t) =>
+      |> List.filter(~f=({ content, _ }: TyDiSuggestion.t) =>
            String.is_prefix(content, ~prefix=tok)
          )
-      |> List.map(~f=({content, _}: TyDiSuggestion.t) => content),
+      |> List.map(~f=({ content, _ }: TyDiSuggestion.t) => content),
       Info.ctx_of(ci),
     )
   | _ => fail("no completion point in " ++ code)

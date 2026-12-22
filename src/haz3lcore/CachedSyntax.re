@@ -169,7 +169,7 @@ let mk =
     ghosted,
     parsed,
   } = fork;
-  let MakeTerm.{term: _, terms, projectors, projector_list, term_data} = parsed;
+  let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } = parsed;
   let (projector_shapes, projector_errors) =
     ProjectorInfo.ShapeMapSemantics.mk(
       projectors,
@@ -212,11 +212,10 @@ let mk =
 let init = (z: Zipper.t) =>
   mk(z, ~info_map=Id.Map.empty, ~dyn_map=Id.Map.empty);
 
-let mark_old: t => t =
-  old => {
-    ...old,
-    old: true,
-  };
+let mark_old: t => t = old => {
+  ...old,
+  old: true,
+};
 
 /* statics or refractor model changed but the segment didn't: reuse
  * segment/term_data, recompute only the shape-derived fields. */

@@ -13,7 +13,7 @@ module Delims = {
     Form.delims
     |> List.filter_map(~f=token => {
          let (lbl, _) = Form.Expansion.get(sort, token);
-         Form.remold_candidates(lbl, sort) != []
+         !List.is_empty(Form.remold_candidates(lbl, sort))
          && List.length(lbl) > 1
          && token == List.hd_exn(lbl)
            ? Some(token ++ leading_expander) : None;
@@ -75,7 +75,9 @@ module Delims = {
 
   let const_mono = (sort: Sort.t): list(Token.t) =>
     Token.const_mono_delims
-    |> List.filter(~f=token => Form.remold_candidates([token], sort) != [])
+    |> List.filter(~f=token =>
+         !List.is_empty(Form.remold_candidates([token], sort))
+       )
     |> Token.sort_uniq;
 
   /* base_typs (String, Int, Float, Bool, Nat, SInt) have Exp/Pat-sort
@@ -135,7 +137,7 @@ module Typ = {
       | Some(term) =>
         let (info_map, _) = Statics.mk(CoreSettings.on, Ctx.empty, term);
         switch (Id.Map.find(info_map, Exp.rep_id(term))) {
-        | Some(InfoExp({elab_syn_ty, _})) =>
+        | Some(InfoExp({ elab_syn_ty, _ })) =>
           Some(normalize_unknowns(elab_syn_ty))
         | Some(
             InfoDrv(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
@@ -200,8 +202,8 @@ module Typ = {
 
   let expected: Info.t => Typ.t =
     fun
-    | InfoExp({ana, _})
-    | InfoPat({ana, _}) => ana
+    | InfoExp({ ana, _ })
+    | InfoPat({ ana, _ }) => ana
     | _ => Unknown(Internal) |> Typ.fresh;
 
   let filter_by =

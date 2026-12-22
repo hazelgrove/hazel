@@ -57,9 +57,6 @@ let rec find_piece_ctx =
   go(0, sg);
 };
 
-let find_piece_deep = (sg: Segment.t, id: Id.t): option(Piece.t) =>
-  find_piece_ctx(sg, id) |> Option.map(~f=((_, _, p)) => p);
-
 /* A record the caret does NOT own rests at the run's TRUE position
    (the splice ref — grout and whitespace included), not the content
    anchor: a chip for material landing after `..., ?` parks after the
@@ -84,7 +81,7 @@ let rest_position =
     let (row, col) =
       switch (
         ins.splice
-        |> Util.OptUtil.and_then(((id, _, sside)) =>
+        |> Option.bind(~f=((id, _, sside)) =>
              Measured.find_by_id(id, measured)
              |> Option.map(~f=(sm: Measured.measurement) =>
                   point_of(sm, sside)
