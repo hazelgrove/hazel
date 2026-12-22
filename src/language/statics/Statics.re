@@ -1321,17 +1321,7 @@ and uexp_to_info_map =
         | List({ term: Prod(ts), _ }) => labels_of(ts)
         | _ => []
         };
-      let (ty, m) =
-        switch (info_e1.elab_syn_ty.term, l.term) {
-        | (Unknown(_), Label(name)) =>
-          // This is so that the statics will result in Unknown(Internal)
-          let ty =
-            Prod([Typ.labeled_entry(name, Unknown(Internal) |> Typ.temp)])
-            |> Typ.temp;
-          let (_, _, m) = go(~ana=ty, e1, m);
-          (ty, m);
-        | _ => (whnf_dot(info_e1.elab_syn_ty), m)
-        };
+      let ty = whnf_dot(info_e1.elab_syn_ty);
       /* The field's type, or why the label names no field */
       let field = (ts): (option(Typ.t), list(Mark.t)) =>
         switch (l.term) {

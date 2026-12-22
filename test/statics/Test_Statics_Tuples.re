@@ -399,6 +399,11 @@ module OpenEntries = {
       "let g = fun (y : ?) -> let t = (_=y, 2) in (t : (a=Int, Int)) in g(1)",
       ["Expecting type (a=Int, Int) but got inconsistent type (_=?, Int)"],
     ),
+    /* 2782/F78: exponential before, over 100 s for 16 */
+    LetPatternLabels.no_marks(
+      "A long chain of projections from an unknown value is checked at once",
+      "fun (x : ?) -> x" ++ String.concat(List.init(40, ~f=_ => ".a")),
+    ),
   ];
 };
 
