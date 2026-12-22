@@ -731,6 +731,77 @@ late|},
         );
       },
     ),
+    /* A result that arrives while an edit's statics wait judges nothing. If
+       the refresh then starts no re-run, it has to. */
+    test_case(
+      "A refresh that starts no re-run still judges the pin",
+      `Quick,
+      () => {
+        let queued = ref([]);
+        let waiting = Web.CodeWithStatics.StaticsDebounce.force_on_next;
+        let z =
+          switch (
+            Haz3lcore.Parser.to_zipper(
+              ~root=Exp,
+              "let f = fun x -> ^^probe(x * 10) in f(1)",
+            )
+          ) {
+          | Some(z) => z
+          | None => fail("Failed to parse")
+          };
+        let cell =
+          Web.CellEditor.Model.mk(Haz3lcore.Editor.Model.mk(~root=Exp, z))
+          |> cell_calculate(~is_edited=true, ~queued);
+        /* a pin on a call the program does not make */
+        let z =
+          Haz3lcore.SampleFocusPerform.toggle_pin_call(
+            cell_zipper(cell),
+            [
+              {
+                id: Id.mk(),
+                name: None,
+                fn_def_id: None,
+              },
+            ],
+            None,
+          );
+        let cell = {
+          ...cell,
+          editor: {
+            ...cell.editor,
+            editor: Haz3lcore.Editor.Model.mk(~root=Exp, z),
+          },
+        };
+        let cell =
+          cell_calculate(~is_edited=true, ~statics_mode=Defer, ~queued, cell);
+        waiting := true;
+        let cell =
+          cell
+          |> deliver(~queued)
+          |> cell_calculate(~is_edited=false, ~queued);
+        waiting := false;
+        check(
+          bool,
+          "while statics wait the pin is not judged",
+          true,
+          Option.is_some(pinned(cell_zipper(cell))),
+        );
+        let cell =
+          cell_calculate(
+            ~is_edited=false,
+            ~statics_mode=Force,
+            ~queued,
+            cell,
+          );
+        check(bool, "no re-run", true, List.is_empty(queued^));
+        check(
+          bool,
+          "the refresh drops the dead pin",
+          true,
+          Option.is_none(pinned(cell_zipper(cell))),
+        );
+      },
+    ),
     request_after_edit("", Off),
     request_after_edit(", with Auto Probe", All),
   ],
