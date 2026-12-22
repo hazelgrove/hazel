@@ -5060,33 +5060,27 @@ let test_cut_paste =
     },
   );
 
-/* Helper: destruct test for char-level selections. Selects the range,
- * destructs, and checks the resulting text. */
-let test_destruct_char = (~name, ~init: string, ~goal: string): test_case(_) =>
+/* Helper: test for char-level selections. Selects the range, performs the
+ * action over it, and checks the resulting text. */
+let test_char_selection =
+    (~action: Action.t, ~name, ~init: string, ~goal: string): test_case(_) =>
   test_case(
     name,
     `Quick,
     () => {
       let z = mk_zipper(init);
-      let z = perform(z, [Destruct(Local(Left, ByChar))]);
+      let z = perform(z, [action]);
       let actual = printer(z);
       check(testable(Fmt.string, String.equal), name, goal, actual);
     },
   );
 
-/* Helper: like test_destruct_char, but types a character over the selection. */
-let test_insert_char =
-    (~name, ~init: string, ~insert: string, ~goal: string): test_case(_) =>
-  test_case(
-    name,
-    `Quick,
-    () => {
-      let z = mk_zipper(init);
-      let z = perform(z, [Insert(insert)]);
-      let actual = printer(z);
-      check(testable(Fmt.string, String.equal), name, goal, actual);
-    },
-  );
+let test_destruct_char =
+  test_char_selection(~action=Destruct(Local(Left, ByChar)));
+
+/* Types a character over the selection. */
+let test_insert_char = (~insert: string) =>
+  test_char_selection(~action=Insert(insert));
 
 /* Q. Cross-boundary cut-paste tests */
 let cross_boundary_tests = [
@@ -5263,6 +5257,12 @@ let cross_boundary_tests = [
     ~name="Delete selection spanning two strings keeps both outer quotes",
     ~init={|"a§b" ++ "c¦d"|},
     ~goal={|"a"¦~"d"|},
+  ),
+  test_destruct_char(
+    ~name=
+      "Delete selection from just inside a string into another keeps both outer quotes",
+    ~init={|"§ab" ++ "¦cd"|},
+    ~goal={|""¦~"cd"|},
   ),
   test_destruct_char(
     ~name=
