@@ -678,7 +678,72 @@ let fast_slow_cases =
     ],
   );
 
+let slow_parse_note_cases = [
+  test_case(
+    "The note reports UTF-8 bytes",
+    `Quick,
+    () => {
+      let note =
+        PersistentZipper.slow_parse_note(
+          ~source="cli",
+          ~why="failed",
+          "1 ¿ 2",
+        );
+      check(
+        bool,
+        "the hole marker occupies two bytes",
+        true,
+        String.is_substring(note, ~substring=", 6 bytes)"),
+      );
+    },
+  ),
+  test_case(
+    "The note keeps non-ASCII text readable",
+    `Quick,
+    () => {
+      let note =
+        PersistentZipper.slow_parse_note(
+          ~source="cli",
+          ~why="found ⧖",
+          String.make(59, 'a') ++ "¿¿",
+        );
+      check(
+        bool,
+        "markers as typed, cut between characters: " ++ note,
+        true,
+        String.is_substring(note, ~substring="found ⧖")
+        && String.is_suffix(note, ~suffix="a¿..."),
+      );
+    },
+  ),
+  test_case(
+    "A slow parse's note is one line",
+    `Quick,
+    () => {
+      let note =
+        PersistentZipper.slow_parse_note(
+          ~source="lesson\nname",
+          ~why="menhir: (Failure\n  \"at line 1\")",
+          "let x = f y in\nx",
+        );
+      check(
+        bool,
+        "preserves the escaped source label",
+        true,
+        String.is_substring(note, ~substring="lesson\\nname"),
+      );
+      check(
+        bool,
+        "no line break in " ++ note,
+        false,
+        String.contains(note, '\n'),
+      );
+    },
+  ),
+];
+
 let tests = [
+  ("TextRoundtrip.SlowParseNote", slow_parse_note_cases),
   ("TextRoundtrip.TextReproducers", text_reproducer_cases),
   ("TextRoundtrip.SoleHoles", sole_hole_cases),
   ("TextRoundtrip.ConcaveMarker", concave_marker_cases),
