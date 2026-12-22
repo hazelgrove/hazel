@@ -219,7 +219,7 @@ let gen_ppx_atom: QCheck.Gen.t(Language.Atom.t) =
       map(x => Language.Atom.Int(Bigint.of_int(x)), nat_small),
       map(x => Language.Atom.SInt(x), nat_small),
       map(x => Language.Atom.Nat(Bigint.of_int(x)), nat_small),
-      map(x => Language.Atom.Float(x), QCheck.float_pos.gen),
+      map(x => Language.Atom.Float(x), gen_float_literal),
       map(x => Language.Atom.Bool(x), bool),
       map(x => Language.Atom.String(x), gen_string_literal),
     ])
