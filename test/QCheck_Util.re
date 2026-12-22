@@ -32,6 +32,8 @@ let erase_proof_props = (ty: Typ.t): Typ.t =>
             ...t,
             term: Unknown(Internal),
           }
+        /* Every other type is kept, with the erasure done inside it: also
+           right for a type former added later. */
         | _ => continue(t)
         },
     ty,
