@@ -124,6 +124,111 @@ let same = (what, a: Typ.t, b: Typ.t) =>
 let each = (f: (string, Typ.t) => unit) =>
   List.iter(forms(), ~f=((n, ty)) => f(n, ty));
 
+/* [ty] written through an alias, and the context binding the alias: comparing
+   the two runs the comparison of their form, where a type given twice is equal
+   at once. The names free in the samples are bound as well, as an unbound name
+   is unknown, and equal to any other. */
+let through_alias = (ty: Typ.t): (Ctx.t, Typ.t) => {
+  let ctx =
+    List.fold(
+      [
+        ("a", TypKind.Type),
+        ("b", TypKind.Type),
+        ("F", TypKind.of_param_count(1)),
+        ("G", TypKind.of_param_count(1)),
+      ],
+      ~init=ctx(),
+      ~f=(ctx, (x, typ_kind)) =>
+      Ctx.extend_tvar(
+        ctx,
+        {
+          name: name(x),
+          id: Id.mk(),
+          kind: Abstract,
+          typ_kind,
+        },
+      )
+    );
+  (
+    Ctx.extend_alias(ctx, name("Alias"), Id.mk(), ty),
+    t(Var(name("Alias"))),
+  );
+};
+
+/* A type no sample is, or is equal to. */
+let other = () => t(List(t(List(t(Atom(String))))));
+
+/* Samples of `forms`, by name, with one part changed: one for each part of
+   each form that has parts. A signature is compared as its `let`s alone
+   (Typ.desugar_sig), and here so are the results of a projection and an
+   extension. */
+let one_part_changed = (): list((string, Typ.t)) => [
+  ("quote", t(DrvQuoteTy(Typ))),
+  ("var", var("b")),
+  ("list", t(List(bool_()))),
+  ("arrow", arrow(bool_(), bool_())),
+  ("arrow", arrow(int_(), int_())),
+  ("abs", t(TypAbs(tvar("a"), int_()))),
+  ("abs", t(TypAbs(tp(Tuple([tvar("a"), tvar("b")])), var("a")))),
+  ("apply", t(TypParamAp(var("G"), int_()))),
+  ("apply", t(TypParamAp(var("F"), bool_()))),
+  ("apply many", t(TypParamAp(var("F"), t(TypTuple([int_(), int_()]))))),
+  ("deferred", t(TypParamAp(var("G"), hole()))),
+  ("group", t(TypTuple([int_(), int_()]))),
+  ("group", t(TypTuple([int_(), bool_(), int_()]))),
+  ("sum", t(Sum([variant("A", None), variant("B", Some(bool_()))]))),
+  ("sum", t(Sum([variant("A", None), variant("B", None)]))),
+  ("sum", t(Sum([variant("A", None), variant("C", Some(int_()))]))),
+  ("sum", t(Sum([variant("A", None)]))),
+  ("tuple", t(Prod([int_(), int_()]))),
+  ("tuple", t(Prod([int_(), bool_(), int_()]))),
+  ("record", t(Prod([tup_label("x", bool_())]))),
+  ("record", t(Prod([tup_label("y", int_())]))),
+  ("label", label("y")),
+  ("tup label", tup_label("x", bool_())),
+  ("tup label", tup_label("y", int_())),
+  ("parens", t(Parens(bool_()))),
+  ("rec", t(Rec(tvar("r"), t(List(int_()))))),
+  ("poly", t(Poly(tvar("a"), arrow(var("a"), int_())))),
+  (
+    "poly many",
+    t(
+      Poly(
+        tp(Tuple([tvar("a"), tvar("b")])),
+        arrow(var("b"), var("b")),
+      ),
+    ),
+  ),
+  ("proof", t(ProofOf(exp(Var("q"))))),
+  (
+    "projection",
+    t(ProdProjection(t(Prod([tup_label("x", bool_())])), label("x"))),
+  ),
+  (
+    "extension",
+    t(
+      ProdExtension(
+        t(Prod([tup_label("x", int_())])),
+        t(Prod([tup_label("y", bool_())])),
+      ),
+    ),
+  ),
+  (
+    "signature",
+    t(Sig([sig_item(SigLet(IdTagged.fresh(Var("w"): Pat.term)))])),
+  ),
+];
+
+let check_equal_up_to_aliases = (what, expected, ctx, a, b) => {
+  check(bool, what, expected, Typ.equal_up_to_aliases(ctx, a, b));
+  check(
+    bool,
+    what ++ ", the other way round",
+    expected,
+    Typ.equal_up_to_aliases(ctx, b, a),
+  );
+};
+
 let classification_tests = [
   test_case(
     "which forms each predicate accepts",
@@ -192,11 +297,13 @@ let law_tests = [
     each((n, ty) => {
       check(bool, n ++ " fast_equal", true, Typ.fast_equal(ty, ty));
       check(bool, n ++ " equal", true, Typ.equal(ty, ty));
-      check(
-        bool,
+      let (aliased, alias) = through_alias(ty);
+      check_equal_up_to_aliases(
         n ++ " equal_up_to_aliases",
         true,
-        Typ.equal_up_to_aliases(ctx(), ty, ty),
+        aliased,
+        ty,
+        alias,
       );
       check(
         bool,
@@ -212,6 +319,16 @@ let law_tests = [
       );
       check(int, n ++ " diff", 0, List.length(Typ.diff(ty, ty)));
     })
+  ),
+  test_case("a form with one part changed is told apart", `Quick, () =>
+    List.iter(
+      one_part_changed(),
+      ~f=((n, changed)) => {
+        let ty = List.Assoc.find_exn(forms(), n, ~equal=String.equal);
+        let (aliased, alias) = through_alias(changed);
+        check_equal_up_to_aliases(n, false, aliased, ty, alias);
+      },
+    )
   ),
   test_case("meet is defined the same way round for every pair", `Quick, () =>
     each((n1, a) =>
@@ -305,27 +422,53 @@ let law_tests = [
   ),
   test_case("every form inside every type former", `Quick, () =>
     each((n, ty) => {
-      let inside = [
-        t(List(ty)),
-        t(Parens(ty)),
-        arrow(ty, ty),
-        t(Prod([ty, int_()])),
-        t(TypTuple([ty, int_()])),
-        t(TypParamAp(var("F"), ty)),
-        t(TypParamAp(ty, int_())),
-        tup_label("x", ty),
-        t(ProdProjection(ty, label("x"))),
-        t(ProdExtension(ty, ty)),
-        t(Sum([variant("C", Some(ty))])),
-        t(Rec(tvar("s"), ty)),
-        t(Poly(tvar("s"), ty)),
-        t(TypAbs(tvar("s"), ty)),
-        t(Sig([sig_item(SigType(tvar("S"), ty))])),
+      let (aliased, alias) = through_alias(ty);
+      /* What the former holds, all of which its type depends on. */
+      let holding = [
+        ty => t(List(ty)),
+        ty => t(Parens(ty)),
+        ty => arrow(ty, ty),
+        ty => t(Prod([ty, int_()])),
+        ty => t(TypTuple([ty, int_()])),
+        ty => t(TypParamAp(ty, int_())),
+        ty => tup_label("x", ty),
+        ty => t(Sum([variant("C", Some(ty))])),
+        ty => t(Rec(tvar("s"), ty)),
+        ty => t(Poly(tvar("s"), ty)),
+        ty => t(TypAbs(tvar("s"), ty)),
       ];
+      /* Those whose type may not depend on it: projecting from or extending
+         what is not a product is unknown, and a signature's type members are
+         no part of the type it stands for. */
+      let dropping = [
+        ty => t(ProdProjection(ty, label("x"))),
+        ty => t(ProdExtension(ty, ty)),
+        ty => t(Sig([sig_item(SigType(tvar("S"), ty))])),
+      ];
+      List.iter(holding, ~f=former =>
+        check_equal_up_to_aliases(
+          n ++ " or another",
+          false,
+          aliased,
+          former(other()),
+          former(alias),
+        )
+      );
+      List.iter(holding @ dropping, ~f=former =>
+        check_equal_up_to_aliases(
+          n,
+          true,
+          aliased,
+          former(ty),
+          former(alias),
+        )
+      );
+      /* `F` applied to each is compared with the other applications, in
+         "every form applies, and is applied, without expanding". */
       List.iter(
-        inside,
-        ~f=outer => {
-          check(bool, n, true, Typ.equal_up_to_aliases(ctx(), outer, outer));
+        [ty => t(TypParamAp(var("F"), ty)), ...holding @ dropping],
+        ~f=former => {
+          let outer = former(ty);
           ignore(Typ.meet(ctx(), outer, outer): option(Typ.t));
           ignore(Typ.normalize(ctx(), outer): Typ.t);
           ignore(Typ.has_fun_up_to_aliases(ctx(), outer): bool);
@@ -1203,12 +1346,32 @@ let coverage_tests = [
       let family = () =>
         t(Rec(tvar("R"), t(TypAbs(tvar("a"), t(List(var("a")))))));
       each((n, ty) => {
-        let applied = t(TypParamAp(family(), ty));
-        let applies = t(TypParamAp(ty, int_()));
+        let (aliased, alias) = through_alias(ty);
+        /* `_` defers only where it is written as the argument, so an alias
+           of it does not. */
+        let as_argument = !TypDeferral.has_deferral(ty);
         List.iter(
-          [applied, applies, t(TypParamAp(var("F"), ty))],
-          ~f=app => {
-            check(bool, n, true, Typ.equal_up_to_aliases(ctx(), app, app));
+          [
+            (ty => t(TypParamAp(family(), ty)), as_argument),
+            (ty => t(TypParamAp(ty, int_())), true),
+            (ty => t(TypParamAp(var("F"), ty)), as_argument),
+          ],
+          ~f=((applying, same_through_alias)) => {
+            let app = applying(ty);
+            check_equal_up_to_aliases(
+              n,
+              same_through_alias,
+              aliased,
+              app,
+              applying(alias),
+            );
+            check_equal_up_to_aliases(
+              n ++ " or another",
+              false,
+              aliased,
+              applying(other()),
+              applying(alias),
+            );
             ignore(Typ.has_fun_up_to_aliases(ctx(), app): bool);
             ignore(Typ.weak_head_normalize(ctx(), app): Typ.t);
             ignore(Kinding.kind_of_typ(ctx(), app): TypKind.t);
