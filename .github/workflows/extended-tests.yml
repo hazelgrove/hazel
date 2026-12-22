@@ -109,9 +109,9 @@ jobs:
       - uses: ./.github/actions/setup-hazel-toolchain
 
       - name: Run the suite in long mode
-        # The Report job reads this step's outcome rather than the job's, so
-        # that a failure here stays distinguishable from one of the always-steps
-        # after it going red on its own.
+        # The Report job looks up how this step ended, by the names of the job
+        # and the step, so that a failure here stays distinguishable from one of
+        # the always-steps after it going red on its own.
         id: suite
         env:
           QCHECK_LONG_FACTOR: ${{ needs.Plan.outputs.factor }}
@@ -149,26 +149,13 @@ jobs:
             echo "Narrow it to one group by appending, say, \`test 'Evaluator.Properties'\`."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # What the Report job reads: how the suite step ended, and its report,
-      # both named by the seed so that every job's files fit in one directory.
-      - name: Collect the results
-        if: ${{ always() }}
-        env:
-          SEED: ${{ matrix.run.seed }}
-          OUTCOME: ${{ steps.suite.outcome }}
-        run: |
-          mkdir results
-          echo "$OUTCOME" > "results/$SEED.outcome"
-          report=_build/default/test/junit_tests.xml
-          # A failure before the suite ran leaves none.
-          if [ -f "$report" ]; then cp "$report" "results/$SEED.xml"; fi
-
+      # Where the Report job finds the failing tests.
       - name: Upload the results
         if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
           name: extended-tests-junit-${{ matrix.run.seed }}
-          path: results
+          path: _build/default/test/junit_tests.xml
           # A re-run of the job replaces its artifact instead of failing.
           overwrite: true
 
@@ -215,12 +202,13 @@ jobs:
   # issue instead. The issue bodies say all this too, since a reader has no way
   # to guess it.
   #
-  # Whether a seed failed is read from its suite step's outcome rather than
-  # from the job's result, which also goes red when the upload or the reporter
-  # fails on its own -- a comment saying the suite failed when it passed is
-  # worse than no comment at all. `!= success` rather than `== failure` covers
-  # three things at once: a red suite, a skipped one where the toolchain broke
-  # first, and a job that left nothing behind.
+  # Whether a seed failed is how its suite step ended, which the script asks the
+  # Actions API. The job's result also goes red when the upload or the reporter
+  # fails on its own, and the artifact can be lost: a comment saying the suite
+  # failed when it passed is worse than no comment at all. So the artifact only
+  # supplies the details. Anything but `success` counts as failed: a red suite, a
+  # skipped one where the toolchain broke first, and no answer, as from a job
+  # that died.
   #
   # It must be inputs.file-issue and never github.event.inputs.file-issue: the
   # latter is the string "false", which is truthy, so an unchecked box would
@@ -236,16 +224,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      actions: read
       issues: write
     steps:
-      # continue-on-error so that the script below still reports the seeds that
-      # left nothing to fetch.
+      # Each into a directory of its artifact's name. continue-on-error so that
+      # the script below still reports the seeds whose details are lost.
       - name: Fetch the results
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           pattern: extended-tests-junit-*
-          merge-multiple: true
           path: results
 
       - name: File or update an issue per failing property
@@ -329,6 +317,27 @@ jobs:
             const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
             const read = (path) => (fs.existsSync(path) ? fs.readFileSync(path, 'utf8') : null);
 
+            // How each seed's suite step ended.
+            const jobs = await github.rest.actions
+              .listJobsForWorkflowRunAttempt({
+                owner,
+                repo,
+                run_id: context.runId,
+                attempt_number: Number(process.env.GITHUB_RUN_ATTEMPT),
+                per_page: 100,
+              })
+              .then(
+                ({ data }) => data.jobs,
+                (e) => {
+                  core.warning(`Could not list the run's jobs (${e.status || '?'} ${e.message}).`);
+                  return [];
+                });
+            const outcomeOf = (seed) =>
+              jobs
+                .find((job) => job.name === `Extended property tests, seed ${seed}`)
+                ?.steps?.find((step) => step.name === 'Run the suite in long mode')
+                ?.conclusion;
+
             // Each failing test once, with the seeds it failed on, and the
             // seeds that failed without naming one.
             const runs = JSON.parse(process.env.RUNS);
@@ -336,10 +345,10 @@ jobs:
             const failing = new Map();
             const unnamed = [];
             for (const run of runs) {
-              const outcome = (read(`results/${run.seed}.outcome`) || '').trim();
+              const outcome = outcomeOf(run.seed);
               if (outcome === 'success') continue;
               red.push(run);
-              const xml = read(`results/${run.seed}.xml`);
+              const xml = read(`results/extended-tests-junit-${run.seed}/junit_tests.xml`);
               let named = false;
               // The self-closing alternative is not optional tidiness: a passing
               // case may print as <testcase .../>, and a pattern that only knew
@@ -373,17 +382,17 @@ jobs:
               const counted = suite
                 ? Number(attr(suite[0], 'failures')) + Number(attr(suite[0], 'errors'))
                 : 0;
-              // Each of these is likely enough in a multi-hour run: a build
-              // that never reached the test binary, a suite killed while in one
-              // process, or a report that stops partway.
+              // Each of these is likely enough in a multi-hour run.
               const why = !outcome
-                ? 'left no results: the job died, or its upload failed'
-                : xml === null
-                  ? 'wrote no JUnit report: it was killed or never started (the step' +
-                    ' timeout, a crash, or a failed build)'
-                  : counted > 0
-                    ? `has a report that stops partway, counting ${counted} failing`
-                    : 'exited non-zero with no failing test in its report';
+                ? 'has no outcome: the job died, or GitHub did not say how it ended'
+                : outcome === 'skipped'
+                  ? 'never ran the suite: an earlier step failed'
+                  : xml === null
+                    ? 'failed, but its details were lost: it wrote no report (a failed' +
+                      ' build, a crash or the step timeout), or the upload or download failed'
+                    : counted > 0
+                      ? `has a report that stops partway, counting ${counted} failing`
+                      : 'exited non-zero with no failing test in its report';
               unnamed.push({ run, why });
             }
             if (red.length === 0) {
@@ -499,7 +508,7 @@ jobs:
               const runIntro =
                 `Nightly [Extended Tests](${context.serverUrl}/${owner}/${repo}` +
                 '/actions/workflows/extended-tests.yml) failures that have no property issue of' +
-                ' their own: a seed whose report names no failing test, or failing tests past the' +
+                ' their own: a failed seed with no report that names a test, or failing tests past the' +
                 ` cap of ${CAP} new issues per run. Each such run arrives as a comment here.` +
                 ' Close this once nothing new is arriving.';
               const toRunIssue = async (entry) => {
