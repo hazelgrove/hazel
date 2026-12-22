@@ -1,6 +1,7 @@
 (* Writes the bisect_ppx exclusions file, naming every serializer that
-   [@@deriving sexp] / [@@deriving yojson] may generate under the directory
-   given as argument, so that coverage measures handwritten code.
+   [@@deriving sexp] / [@@deriving yojson] may generate in the [.re] and [.ml]
+   files given as arguments, so that coverage measures handwritten code.
+   Arguments with other extensions are skipped without being opened.
 
    Exclusions match top-level binding names, and a handwritten [t_of_sexp] has
    the same name as a derived one. So each file gets its own list of exact
@@ -232,12 +233,10 @@ let exclude path =
           List.iter (Printf.printf "  name \"%s\";\n") names;
           print_string "]\n")
 
-let rec walk path =
-  if Sys.is_directory path then (
-    let entries = Sys.readdir path in
-    Array.sort String.compare entries;
-    Array.iter (fun entry -> walk (path ^ "/" ^ entry)) entries)
-  else if Filename.check_suffix path ".re" || Filename.check_suffix path ".ml"
-  then exclude path
-
-let () = walk Sys.argv.(1)
+let () =
+  Array.to_list Sys.argv |> List.tl
+  |> List.filter (fun path ->
+      Filename.check_suffix path ".re" || Filename.check_suffix path ".ml")
+  |> List.map (String.split_on_char '/')
+  |> List.sort (List.compare String.compare)
+  |> List.iter (fun segments -> exclude (String.concat "/" segments))
