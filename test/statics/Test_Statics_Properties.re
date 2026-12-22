@@ -220,6 +220,15 @@ let differing_subs =
   results^;
 };
 
+let synthesis_msg = "every sub-expression's recorded elab_syn_ty agrees with a fresh synthesis";
+
+let check_subexp_synthesis_agrees_never_skipped =
+  check_no_violations_never_skipped(
+    ~violations=differing_subs,
+    ~show=show_syn_disagreement,
+    ~msg=synthesis_msg,
+  );
+
 let qcheck_subexp_synthesis_agrees =
   QCheck.Test.make(
     ~name="Sub-expression synthesis agrees with a fresh run",
@@ -229,8 +238,7 @@ let qcheck_subexp_synthesis_agrees =
       check_no_violations(
         ~violations=differing_subs,
         ~show=show_syn_disagreement,
-        ~msg=
-          "every sub-expression's recorded elab_syn_ty agrees with a fresh synthesis",
+        ~msg=synthesis_msg,
         exp,
       );
       true;
@@ -317,7 +325,7 @@ let qcheck_elab_carries_no_alias =
 let check_elaboration_preserves_type_never_skipped = exp =>
   check_elaboration_preserves_type(~skipped=Alcotest.fail, exp);
 
-let regression_tests = [
+let known_gap_tests = [
   /* `module x = def in body` is checked non-recursively but elaborates to
      a `let`, which a fresh run checks as recursive. The two differ only in
      what a `proof_of` quotes, which the properties erase, so they don't
@@ -347,7 +355,7 @@ let regression_tests = [
   ),
 ];
 
-let found_cause_tests = [
+let counterexample_tests = [
   /* A placeholder `_` outside an application, behind a type alias that
      elaboration erases, must not become a second placeholder. */
   Alcotest.test_case(
@@ -358,22 +366,14 @@ let found_cause_tests = [
   ),
   Alcotest.test_case(
     "Sub-expression synthesis: _(_, (type ? = () in _))", `Quick, () =>
-    check_no_violations_never_skipped(
-      ~violations=differing_subs,
-      ~show=show_syn_disagreement,
-      ~msg=
-        "every sub-expression's recorded elab_syn_ty agrees with a fresh synthesis",
+    check_subexp_synthesis_agrees_never_skipped(
       parse_exp("_(_, (type ? = () in _))"),
     )
   ),
   /* A negation's kind must not be re-decided when its elaboration is
      re-checked. */
   Alcotest.test_case("Sub-expression synthesis: () <= - 0.000002", `Quick, () =>
-    check_no_violations_never_skipped(
-      ~violations=differing_subs,
-      ~show=show_syn_disagreement,
-      ~msg=
-        "every sub-expression's recorded elab_syn_ty agrees with a fresh synthesis",
+    check_subexp_synthesis_agrees_never_skipped(
       parse_exp("() <= - 0.000002"),
     )
   ),
@@ -383,11 +383,7 @@ let found_cause_tests = [
     "Sub-expression synthesis: type x = Int in type x = [x] in 5 : x",
     `Quick,
     () =>
-    check_no_violations_never_skipped(
-      ~violations=differing_subs,
-      ~show=show_syn_disagreement,
-      ~msg=
-        "every sub-expression's recorded elab_syn_ty agrees with a fresh synthesis",
+    check_subexp_synthesis_agrees_never_skipped(
       parse_exp("type x = Int in type x = [x] in 5 : x"),
     )
   ),
@@ -402,13 +398,7 @@ let found_cause_tests = [
         "let f = fun x -> f(x) + 1 in f",
       ],
       ~f=src =>
-      check_no_violations_never_skipped(
-        ~violations=differing_subs,
-        ~show=show_syn_disagreement,
-        ~msg=
-          "every sub-expression's recorded elab_syn_ty agrees with a fresh synthesis",
-        parse_exp(src),
-      )
+      check_subexp_synthesis_agrees_never_skipped(parse_exp(src))
     )
   ),
   /* The disagreement differing_subs skips (see is_checked_module): each
@@ -523,6 +513,6 @@ let tests = (
       )
     ),
   ]
-  @ regression_tests
-  @ found_cause_tests,
+  @ known_gap_tests
+  @ counterexample_tests,
 );
