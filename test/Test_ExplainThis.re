@@ -817,7 +817,6 @@ let message_programs = [
   "1. >. 2.",
   "1. >=. 2.",
   "1. ==. 2.",
-  "1. !=. 2.",
 ];
 
 /* `example_explanation_view` (the part of `example_view` beside the example
