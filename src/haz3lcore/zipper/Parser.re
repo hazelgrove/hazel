@@ -7,6 +7,15 @@ open Poly;
    reparsing. Cache is set from Page.re on copy/cut. */
 let segment_cache: ref(option((string, Segment.t))) = ref(None);
 
+/* Clipboard preprocessing must retain indentation in text bodies,
+   including fragments pasted at an existing comment's inner caret. */
+let prepare_clipboard = (z: Zipper.t, text: string): string =>
+  switch (z.caret, Zipper.caret_token(z)) {
+  | (Inner(_), Some(token))
+      when Token.is_comment(token) || Token.is_string(token) => text
+  | _ => Token.trim_leading_code_whitespace(text)
+  };
+
 let set_segment_cache = (seg: option(Segment.t), str: string): unit =>
   switch (seg) {
   | Some(seg) when Segment.deep_tile_complete(seg) =>
@@ -28,17 +37,15 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
   | [] => false
   | [first_char, ..._] as chars =>
     let z = Zipper.destroy_selection(z);
-    let last_char = Util.ListUtil.last(chars);
+    let last_char = List.last_exn(chars);
     let left =
-      switch (Zipper.neighbor_token(Left, z)) {
-      | None => false
-      | Some(t) => Token.is_potential_token(Token.append(t, first_char))
-      };
+      Option.exists(Zipper.neighbor_token(Left, z), ~f=t =>
+        Token.is_potential_token(Token.append(t, first_char))
+      );
     let right =
-      switch (Zipper.neighbor_token(Right, z)) {
-      | None => false
-      | Some(t) => Token.is_potential_token(Token.append(last_char, t))
-      };
+      Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
+        Token.is_potential_token(Token.append(last_char, t))
+      );
     left || right;
   };
 };
@@ -48,7 +55,7 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
    The segment gets fresh IDs to support multiple pastes. */
 let try_segment_paste =
     (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
-  let trim = Util.StringUtil.trim_leading;
+  let trim = Token.trim_leading_code_whitespace;
   switch (segment_cache^) {
   | Some((cached, seg)) when String.equal(trim(cached), trim(clipboard)) =>
     if (z.caret != Outer) {
@@ -93,6 +100,8 @@ let to_zipper =
    token boundary, not mid-identifier like 't' before 'type'). The left
    side must also end in a tile expecting an operand of the root sort
    (after `in` or `;`): what follows is then parsed alone at that sort.
+   At a Mod root that is a member's `;` alone: a definition follows its
+   member's `let … =` at the top level, but at sort Exp.
    After an operand, an infix's mold depends on it (the `...` in
    `x : (T) ... U`), and after a type's `...` the operand is a type. */
 let is_split_point = (~root: Sort.t, c: string, z: Zipper.t): bool =>
@@ -114,8 +123,8 @@ let is_split_point = (~root: Sort.t, c: string, z: Zipper.t): bool =>
     ) {
     | Some(Tile(t)) =>
       switch (snd(Tile.nibs(t))) {
-      | {shape: Concave(_), sort} => Sort.equal(sort, root)
-      | {shape: Convex, _} => false
+      | { shape: Concave(_), sort } => Sort.equal(sort, root)
+      | { shape: Convex, _ } => false
       }
     | Some(Projector(_) | Secondary(_) | Grout(_))
     | None => false
@@ -128,7 +137,7 @@ let is_split_point = (~root: Sort.t, c: string, z: Zipper.t): bool =>
 let strip_trailing_grout = (seg: Segment.t): Segment.t => {
   let rec strip_right = (rev_seg: Segment.t): Segment.t =>
     switch (rev_seg) {
-    | [Grout({shape: Convex, _}), ...rest] => rest
+    | [Grout({ shape: Convex, _ }), ...rest] => rest
     | [Secondary(_) as s, ...rest] =>
       switch (strip_right(rest)) {
       | stripped when stripped != rest => [s, ...stripped]
@@ -221,7 +230,7 @@ let has_balanced_delimiters = (s: string): bool => {
         },
     chars,
   );
-  ok^ && stack^ == [];
+  ok^ && List.is_empty(stack^);
 };
 
 /* Gate for the FastParse paste attempt (segment splice at the caret).
@@ -272,7 +281,7 @@ let fast_paste =
       )
     ) {
     | Error(why) => Error("parse bailed — " ++ why)
-    | Ok({segment, refractors}) =>
+    | Ok({ segment, refractors }) =>
       /* Like Zipper.insert_segment, but regrout with Left so the caret
          lands BEFORE any grout a body-less fragment opens (matching the
          typing path), not after it. */
