@@ -4,31 +4,14 @@ let capped_undo_stack_size = 250;
 
 /* An undo entry is a whole page model (its state) plus the focus to
    restore. Restoring one rebuilds the state's syntax (marked stale) and
-   statics (missing), so entries drop them. The newest few
-   keep their evaluation results, so undoing recent edits doesn't
-   re-evaluate; older entries drop those too. */
+   statics (missing), so entries drop them. The newest few keep their
+   evaluation results, so undoing recent edits doesn't re-evaluate; older
+   entries drop those too. */
 let entries_with_results = 8;
-
-let stale_syntax =
-  lazy(
-    Haz3lcore.CachedSyntax.mark_old(
-      Haz3lcore.CachedSyntax.init(
-        Haz3lcore.Zipper.unzip(
-          ~direction=Left,
-          [
-            Haz3lcore.Piece.Grout({
-              id: Haz3lcore.Id.mk(),
-              shape: Convex,
-            }),
-          ],
-        ),
-      ),
-    )
-  );
 
 let slim_editor = (e: Haz3lcore.Editor.t): Haz3lcore.Editor.t => {
   ...e,
-  syntax: Lazy.force(stale_syntax),
+  syntax: Lazy.force(CodeWithStatics.Model.stale_syntax),
 };
 
 let slim_cell =
@@ -43,9 +26,10 @@ let slim_cell =
 
 /* Slim every editor and cell in the page through one mode-agnostic pass.
    Restoring an entry runs calculate on the active slide/exercise, which
-   rebuilds stale syntax and empty statics from the zippers; non-current slides/exercises keep the placeholder until switched
-   to, when their switch action triggers calculate (and, for dormant
-   scratchpads, Persist.hydrate_current). */
+   rebuilds stale syntax and empty statics from the zippers; non-current
+   slides/exercises keep the placeholder until switched to, when their
+   switch action triggers calculate (and, for dormant scratchpads,
+   Persist.hydrate_current). */
 let slim = (~drop_results=false, m: Page.Model.t): Page.Model.t => {
   ...m,
   editors:

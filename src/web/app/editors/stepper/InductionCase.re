@@ -71,6 +71,17 @@ module F = (Stepper: STEPPER) => {
     };
   };
 
+  let drop_caches = (model: model): model => {
+    pattern: CodeEditable.Model.drop_caches(model.pattern),
+    elab_pattern: Calc.Pending,
+    inner_exp: Calc.Pending,
+    step: Stepper.drop_caches(model.step),
+    last_exp: Calc.Pending,
+    inner_ctx: Calc.Pending,
+    hypotheses: Calc.Pending,
+    constraint_: Calc.Pending,
+  };
+
   let update = (~settings: Settings.t, action: action, model: model) => {
     Updated.(
       switch (action) {

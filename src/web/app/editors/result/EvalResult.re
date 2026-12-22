@@ -121,7 +121,8 @@ module Model = {
     model.elab |> Calc.get_saved_opt;
 
   /* Drop derived evaluation caches (result, dynamics, elaboration, incremental
-     state, evaluation display, and theorem eval contexts) while keeping
+     state, evaluation display, theorem eval contexts, and what the steps of a
+     stepper derive) while keeping
      user-authored state (an open stepper or theorem proofs). Cells with
      neither return [init] directly. */
   let drop_results = (model: t): t => {
@@ -138,10 +139,7 @@ module Model = {
                 env: Calc.Pending,
                 sem_ctx: Calc.Pending,
                 goal_exp: Calc.Pending,
-                stepper_view: {
-                  ...thm.stepper_view,
-                  cached_elab_subst: Calc.Pending,
-                },
+                stepper_view: StepperView.Model.drop_caches(thm.stepper_view),
               }
             ),
           thms: Calc.Pending,
@@ -154,11 +152,7 @@ module Model = {
       }
     | Stepper(stepper) => {
         ...init,
-        display:
-          Stepper({
-            ...stepper,
-            cached_elab_subst: Calc.Pending,
-          }),
+        display: Stepper(StepperView.Model.drop_caches(stepper)),
         theorems,
       }
     };

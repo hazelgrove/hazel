@@ -63,6 +63,12 @@ module F =
     };
   };
 
+  let drop_caches = (model: model): model => {
+    persistent_evalobj: model.persistent_evalobj,
+    evalobj: Calc.Pending,
+    next_exp: Calc.Pending,
+  };
+
   let update = (~settings as _: Settings.t, action: action, _model: model) =>
     switch (action) {
     | _ => .

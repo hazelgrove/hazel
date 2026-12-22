@@ -55,6 +55,35 @@ module Model = {
     seg |> Zipper.unzip |> Editor.Model.mk(~root) |> mk;
   };
 
+  /* What an editor whose syntax was dropped holds until calculate rebuilds
+     it: shared, and marked old. */
+  let stale_syntax =
+    lazy(
+      CachedSyntax.mark_old(
+        CachedSyntax.init(
+          Zipper.unzip(
+            ~direction=Left,
+            [
+              Piece.Grout({
+                id: Id.mk(),
+                shape: Convex,
+              }),
+            ],
+          ),
+        ),
+      )
+    );
+
+  let drop_caches = (model: t): t => {
+    ...model,
+    editor: {
+      ...model.editor,
+      syntax: Lazy.force(stale_syntax),
+    },
+    statics: CachedStatics.empty,
+    dynamics: Language.Dynamics.Map.empty,
+  };
+
   let get_statics = (model: t) => model.statics;
 
   let get_cursor_info = (model: t): Cursor.cursor(Action.t) => {

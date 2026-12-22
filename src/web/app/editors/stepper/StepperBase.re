@@ -140,6 +140,17 @@ module rec StepKind: {
     };
   };
 
+  let drop_caches = (model: model): model => {
+    switch (model) {
+    | SingleStep(m) => SingleStep(SingleStep.drop_caches(m))
+    | InductionStep(m) => InductionStep(InductionStep.drop_caches(m))
+    | ForallStep(m) => ForallStep(ForallStep.drop_caches(m))
+    | MissingStep(m) => MissingStep(MissingStep.Model.drop_caches(m))
+    | AxiomStep(m) => AxiomStep(AxiomStep.drop_caches(m))
+    | AlgebriteStep(m) => AlgebriteStep(AlgebriteStep.drop_caches(m))
+    };
+  };
+
   let is_missing_step = (sk: step_kind_model): bool => {
     switch (sk) {
     | MissingStep(_) => true
@@ -606,6 +617,12 @@ and Stepper: {
       proof_validity: Calc.Pending,
       editor_info_map: Calc.Pending,
     };
+  };
+
+  let rec drop_caches = (model: model): model => {
+    ...init,
+    step_kind: StepKind.drop_caches(model.step_kind),
+    next_step: Option.map(~f=drop_caches, model.next_step),
   };
 
   let get_validity = (model: model) =>

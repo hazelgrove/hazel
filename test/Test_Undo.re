@@ -186,6 +186,64 @@ let model_step_historic =
   ).
     historic;
 
+/* Steppers */
+
+let stepper_exp =
+  lazy(
+    Haz3lcore.Parser.to_term("(1 + 2) + (3 + 4)", ~root=Language.Sort.Exp)
+    |> Option.value_exn
+  );
+let calculate_stepper = (m: StepperView.Model.t): StepperView.Model.t =>
+  StepperView.Update.calculate(
+    ~settings=Util.Calc.OldValue(Language.CoreSettings.on),
+    ~ctx=
+      Util.Calc.OldValue(
+        Language.SemanticCtx.of_ctx_and_env(
+          Language.Builtins.ctx_init(None),
+          Language.Builtins.closure_env,
+        ),
+      ),
+    Util.Calc.OldValue(Lazy.force(stepper_exp)),
+    m,
+  );
+let rec last_step = (s: StepperBase.step_model): StepperBase.step_model =>
+  Option.value_map(s.next_step, ~default=s, ~f=last_step);
+/* An action on the last step, which is where a click lands. */
+let at_last_step = (a: StepperBase.step_action, m: StepperView.Model.t) => {
+  let rec wrap = (s: StepperBase.step_model): StepperBase.step_action =>
+    switch (s.next_step) {
+    | Some(n) => NextStep(wrap(n))
+    | None => a
+    };
+  StepperView.Update.update(~settings=Settings.Model.init, wrap(m.root), m).
+    model
+  |> calculate_stepper;
+};
+let stepper_action = (a: StepperBase.step_kind_action) =>
+  at_last_step(StepKindAction(a));
+/* Two steps taken by hand. */
+let stepped = () =>
+  calculate_stepper(StepperView.Model.init)
+  |> at_last_step(StepForward(0))
+  |> at_last_step(StepForward(0));
+let steps_of = (m: StepperView.Model.t): string =>
+  StepperView.Model.persist(m)
+  |> StepperView.Model.sexp_of_persistent
+  |> Sexp.to_string;
+/* Whether any Calc.saved in it, however deep, holds a value. Only for a
+   stepper whose caches were dropped: a cached editor has no sexp. */
+let has_caches = (m: StepperView.Model.t): bool =>
+  String.is_substring(
+    Sexp.to_string(StepperView.Model.sexp_of_t(m)),
+    ~substring="Calculated",
+  );
+let rewrite_editor = (m: StepperView.Model.t): CodeEditable.Model.t =>
+  switch (last_step(m.root).step_kind) {
+  | MissingStep({ open_box: RewritesOpen({ editor, _ }), _ }) => editor
+  | _ => fail("expected an open rewrite box")
+  };
+let rewrite_text = m => CodeEditable.Model.to_string(rewrite_editor(m));
+
 let tests = (
   "Undo",
   [
@@ -202,7 +260,7 @@ let tests = (
           true,
           phys_equal(
             Page.Update.get_editor(entry).editor.syntax,
-            Lazy.force(History.stale_syntax),
+            Lazy.force(CodeWithStatics.Model.stale_syntax),
           ),
         );
         check(
@@ -279,7 +337,7 @@ let tests = (
           editors,
           selection: Editors.Selection.default_selection(editors),
         };
-        let stale = Lazy.force(History.stale_syntax);
+        let stale = Lazy.force(CodeWithStatics.Model.stale_syntax);
         switch (History.slim(page).editors) {
         | Tutorial({ exercises: [ex], _ }) =>
           check(
@@ -344,7 +402,7 @@ let tests = (
           true,
           phys_equal(
             kept.editor.editor.syntax,
-            Lazy.force(History.stale_syntax),
+            Lazy.force(CodeWithStatics.Model.stale_syntax),
           ),
         );
         check(
@@ -370,7 +428,7 @@ let tests = (
       () => {
         let m = mk_model();
         let globals = m.current.globals;
-        let stale = Lazy.force(History.stale_syntax);
+        let stale = Lazy.force(CodeWithStatics.Model.stale_syntax);
         let is_stale_editor = (e: Haz3lcore.Editor.t) =>
           phys_equal(e.syntax, stale);
         let is_slim_cell = (~dropped: bool, c: CellEditor.Model.t) =>
@@ -632,7 +690,7 @@ let tests = (
       () => {
         let base = mk_model();
         let globals = base.current.globals;
-        let stale = Lazy.force(History.stale_syntax);
+        let stale = Lazy.force(CodeWithStatics.Model.stale_syntax);
         let drv_name = List.hd_exn(Init.documentation_drv_slide_names());
         let drv_spec =
           Option.value_exn(Init.find_documentation_drv_spec(drv_name));
@@ -757,34 +815,52 @@ let tests = (
       "dropping results keeps an open stepper and clears its caches",
       `Quick,
       () => {
-        let stepper: StepperView.Model.t = {
-          cached_elab_subst:
-            Util.Calc.Calculated(Language.Exp.fresh(EmptyHole)),
-          root: StepperBase.init_step,
+        let stepper = stepped();
+        let theorem: Theorems.Model.theorem = {
+          ...Theorems.Model.theorem_init("t"),
+          stepper_view: stepper,
         };
         let model: EvalResult.Model.t = {
           ...EvalResult.Model.init,
           elab: Util.Calc.Calculated(Language.Exp.fresh(EmptyHole)),
           pending_eval_ids: [marker_id],
           display: Stepper(stepper),
+          theorems: {
+            thm_map: Haz3lcore.Id.Map.singleton(marker_id, theorem),
+            thms: Util.Calc.Calculated([marker_id]),
+          },
         };
+        check(
+          bool,
+          "a step has a cached editor before",
+          false,
+          Poly.equal(
+            Util.Calc.map_saved(_ => (), stepper.root.editor),
+            Util.Calc.Pending,
+          ),
+        );
         let dropped = EvalResult.Model.drop_results(model);
-        switch (dropped.display) {
-        | Stepper(s) =>
-          check(
-            bool,
-            "stepper steps kept",
-            true,
-            phys_equal(s.root, stepper.root),
-          );
-          check(
-            bool,
-            "stepper elaboration cache cleared",
-            true,
-            Poly.equal(s.cached_elab_subst, Util.Calc.Pending),
-          );
-        | Evaluation(_) => fail("stepper was replaced by evaluation")
-        };
+        let kept =
+          switch (dropped.display) {
+          | Stepper(s) => s
+          | Evaluation(_) => fail("stepper was replaced by evaluation")
+          };
+        let kept_theorem =
+          Haz3lcore.Id.Map.find_exn(dropped.theorems.thm_map, marker_id).
+            stepper_view;
+        List.iter(
+          [kept, kept_theorem],
+          ~f=s => {
+            check(string, "steps kept", steps_of(stepper), steps_of(s));
+            check(bool, "no step keeps a cache", false, has_caches(s));
+            check(
+              string,
+              "and calculate rebuilds the same steps",
+              steps_of(stepper),
+              steps_of(calculate_stepper(s)),
+            );
+          },
+        );
         check(
           bool,
           "elaboration dropped",
@@ -796,6 +872,83 @@ let tests = (
           "pending eval ids dropped",
           true,
           List.is_empty(dropped.pending_eval_ids),
+        );
+      },
+    ),
+    test_case(
+      "dropping a stepper's caches keeps a half-typed rewrite",
+      `Quick,
+      () => {
+        let stepper =
+          stepper_action(MissingStep(ProposeRewrite), stepped())
+          |> stepper_action(
+               MissingStep(RewriteEditorAction(Perform(Insert("42")))),
+             );
+        check(string, "typed", "42", rewrite_text(stepper));
+        let dropped = StepperView.Model.drop_caches(stepper);
+        check(string, "kept", "42", rewrite_text(dropped));
+        check(
+          bool,
+          "without its syntax",
+          true,
+          phys_equal(
+            rewrite_editor(dropped).editor.syntax,
+            Lazy.force(CodeWithStatics.Model.stale_syntax),
+          ),
+        );
+        check(
+          bool,
+          "the step's other caches dropped",
+          true,
+          Poly.equal(
+            Util.Calc.map_saved(_ => (), last_step(dropped.root).editor),
+            Util.Calc.Pending,
+          ),
+        );
+        check(
+          string,
+          "and after calculate",
+          "42",
+          rewrite_text(calculate_stepper(dropped)),
+        );
+      },
+    ),
+    test_case(
+      "dropping a stepper's caches reaches the editors of an induction",
+      `Quick,
+      () => {
+        let scrut: Language.Exp.t =
+          Language.Exp.fresh(Atom(Int(Bigint.of_int(7))));
+        let stepper = at_last_step(AddInduction(Some(scrut)), stepped());
+        let rec scrut_of = (s: StepperBase.step_model) =>
+          switch (s.step_kind, s.next_step) {
+          | (InductionStep({ scrut, _ }), _) => scrut
+          | (_, Some(next)) => scrut_of(next)
+          | (_, None) => fail("expected an induction step")
+          };
+        let scrut_editor = (m: StepperView.Model.t) => scrut_of(m.root);
+        let dropped = StepperView.Model.drop_caches(stepper);
+        check(
+          bool,
+          "the scrutinee's syntax is dropped",
+          true,
+          phys_equal(
+            scrut_editor(dropped).editor.syntax,
+            Lazy.force(CodeWithStatics.Model.stale_syntax),
+          ),
+        );
+        let restored = scrut_editor(calculate_stepper(dropped));
+        check(
+          string,
+          "and calculate rebuilds it",
+          "7",
+          CodeEditable.Model.to_string(restored),
+        );
+        check(
+          bool,
+          "with statics",
+          false,
+          Language.Id.Map.is_empty(restored.statics.info_map),
         );
       },
     ),
