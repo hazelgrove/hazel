@@ -24,9 +24,12 @@
   merge_junit.js
   ../src/web/www/index.html
   ../src/web/www/prebundle.js
-  ; Or a run of one shard would be cached as a run of the suite.
+  ; Or a run of one shard, or of the tests these select, would be cached as a
+  ; run of the suite.
   (env_var HAZEL_TEST_SHARD)
-  (env_var HAZEL_TEST_SHARDS))
+  (env_var HAZEL_TEST_SHARDS)
+  (env_var ALCOTEST_QUICK_TESTS)
+  (env_var ALCOTEST_TAGS))
  (action
   (setenv
    IDB_STUB
@@ -42,9 +45,12 @@
   merge_junit.js
   ../src/web/www/index.html
   ../src/web/www/prebundle.js
-  ; Or a run of one shard would be cached as a run of the suite.
+  ; Or a run of one shard, or of the tests these select, would be cached as a
+  ; run of the suite.
   (env_var HAZEL_TEST_SHARD)
-  (env_var HAZEL_TEST_SHARDS))
+  (env_var HAZEL_TEST_SHARDS)
+  (env_var ALCOTEST_QUICK_TESTS)
+  (env_var ALCOTEST_TAGS))
  (action
   (setenv
    IDB_STUB
@@ -93,6 +99,7 @@
  (deps
   run_node.sh
   merge_junit.js
+  dune
   README.md
   ../run_tests
   ../src/web/www/index.html

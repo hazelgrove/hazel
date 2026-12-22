@@ -163,8 +163,8 @@ ci-check:
 #
 # --force because the runtest alias is otherwise cached, and dune does not track
 # QCHECK_* as a dependency of the rule (test/dune's (env_var)s name only the
-# shard settings), so an env-only change would be a no-op against a cached
-# result.
+# settings that select tests), so an env-only change would be a no-op against a
+# cached result.
 ci-extended:
 	QCHECK_LONG=1 dune runtest --force
 

@@ -132,6 +132,22 @@ test('under dune, logs are kept outside the build context', () => {
   assert.deepEqual(shardFiles(root), ['0.log', '0.xml', '1.log', '1.xml']);
 });
 
+// Dune reuses a rule's last success unless a dependency changed, and it takes
+// an (env_var) to make a variable one.
+test('dune reruns the suite when a setting that selects tests changes', () => {
+  const rules = fs.readFileSync(path.join(__dirname, 'dune'), 'utf8')
+    .split(/^(?=\()/m)
+    .filter((stanza) => stanza.includes('%{dep:run_node.sh}'));
+  assert.equal(rules.length, 2);
+  for (const rule of rules) {
+    for (const name of ['HAZEL_TEST_SHARD', 'HAZEL_TEST_SHARDS',
+      'ALCOTEST_QUICK_TESTS', 'ALCOTEST_TAGS']) {
+      assert.ok(rule.includes(`(env_var ${name})`),
+        `${rule}does not declare ${name}`);
+    }
+  }
+});
+
 // A /proc/meminfo with this much available.
 function meminfo(gib) {
   const file = path.join(
