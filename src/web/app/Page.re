@@ -780,6 +780,8 @@ module View = {
         _,
       } =>
       Some(Update.Globals(Undo))
+    /* The page claims only the chords above. Every other key, whatever is
+       held with it, must go on to the palette's hotkeys and the browser. */
     | _ => None
     };
 

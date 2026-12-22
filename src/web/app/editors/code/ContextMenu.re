@@ -325,8 +325,17 @@ module Projectors = {
     switch (kind) {
     | Fold => key_label(Fold)
     | Statics => key_label(Statics)
-    | _ when chosen_livelit == Some(kind) => key_label(Livelit)
-    | _ => None
+    | Checkbox
+    | Slider
+    | SliderF
+    | Card
+    | TextArea
+    | Csv
+    | Table
+    | Livelit
+    | Keybinding
+    | Color
+    | Probe => chosen_livelit == Some(kind) ? key_label(Livelit) : None
     };
 
   let display_name = (kind: ProjectorCore.Kind.t): string =>

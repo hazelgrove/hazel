@@ -300,7 +300,14 @@ let qr_row =
         [text("Click editor")],
       ),
     )
-  | _ => None
+  /* Shown elsewhere: as toggles, or in the icon and color legends */
+  | AutoProbe
+  | SamplesToggle
+  | Console
+  | IconEmpty
+  | IconPinHidden
+  | IconOutsideFocus
+  | Legend => None
   };
 };
 

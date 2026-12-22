@@ -151,6 +151,8 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | "ArrowRight" => now(Select(Resize(Local(Right, modif))))
     | _ => None
     }
+  /* The editor claims only the chords above. Every other one, and every
+     key-up, must go on to the page and the palette's hotkeys. */
   | _ => None
   };
 };
