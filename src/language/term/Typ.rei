@@ -91,6 +91,10 @@ let strip_wrappers: t => t;
 /* What a product entry says about its label (TupleEntry.claim) */
 let label_claim: TupleEntry.t(t) => TupleEntry.claim;
 
+/* Whether two product entries' labels agree, or may once their label holes
+   are filled (TupleEntry.line_up) */
+let may_line_up: (TupleEntry.t(t), TupleEntry.t(t)) => bool;
+
 let match_tup_optional_label:
   TupleEntry.t(t) => option((option(LabeledTuple.label), t));
 

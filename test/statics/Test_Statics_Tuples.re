@@ -353,6 +353,15 @@ module OpenEntries = {
       "? : ((a=Bool) ... (?, Int))",
       unknown(Internal),
     ),
+    /* 2782/F77 */
+    LetPatternLabels.no_marks(
+      "A one-entry tuple with a label hole may have the label asked for",
+      "(?=1) : (a=Int)",
+    ),
+    LetPatternLabels.no_marks(
+      "A one-entry pattern with a label hole may have the label asked for",
+      "case (a=1) | (?=y) => y end",
+    ),
     /* 2782/F76: ? without a label may have one, and `_` may not */
     LetPatternLabels.marks(
       "An unknown value written with _ takes no label",

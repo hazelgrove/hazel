@@ -2954,15 +2954,13 @@ and uexp_to_info_map =
   // This is for lifting single values into a singleton labeled tuple when the label is not present
 
   switch (Typ.weak_head_normalize(ctx, ana).term) {
-  | Prod([Labeled(_, { term: Label(l1), _ }, ana_ty)]) =>
+  | Prod([Labeled(_, { term: Label(l1), _ }, ana_ty) as ana_entry]) =>
     // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
     // So for performance reasons we'll just do it here.
     let (e, _, m) = go(~ana=syn, uexp, m);
 
     switch (Typ.weak_head_normalize(ctx, e.elab_syn_ty).term) {
-    | Prod([Labeled(_, { term: Label(l2), _ }, _)])
-        when String.equal(l1, l2) =>
-      default_case()
+    | Prod([entry]) when Typ.may_line_up(ana_entry, entry) => default_case()
     | Unknown(_) => default_case() // TODO I don't know if this is correct
     | _ => autolabel_singleton_tuple(uexp, ana_ty, l1, m)
     };
@@ -3643,14 +3641,13 @@ and upat_to_info_map =
     default_case();
   } else {
     switch (Typ.weak_head_normalize(ctx, ana).term) {
-    | Prod([Labeled(_, { term: Label(l1), _ }, ana_ty)]) =>
+    | Prod([Labeled(_, { term: Label(l1), _ }, ana_ty) as ana_entry]) =>
       // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
       // So for performance reasons we'll just do it here.
       let (e, _, m) = go(~ana=syn, ~ctx, upat, m);
 
       switch (Typ.weak_head_normalize(ctx, e.ty).term) {
-      | Prod([Labeled(_, { term: Label(l2), _ }, _)])
-          when String.equal(l1, l2) =>
+      | Prod([entry]) when Typ.may_line_up(ana_entry, entry) =>
         default_case()
       | Unknown(_) =>
         /* Unknown type could be a singleton labeled tuple. Only elaborate

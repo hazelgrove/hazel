@@ -394,6 +394,13 @@ let label_claim = (entry: TupleEntry.t(t)): TupleEntry.claim =>
     entry,
   );
 
+let may_line_up = (e1: TupleEntry.t(t), e2: TupleEntry.t(t)): bool =>
+  switch (TupleEntry.line_up(label_claim(e1), label_claim(e2))) {
+  | Agree(_)
+  | NotKnownYet(_) => true
+  | Differ => false
+  };
+
 /* A product entry that is labeled or may be: its label if known, and its
    type. An unknown entry or one with an unknown label may be labeled. */
 let match_tup_optional_label =
