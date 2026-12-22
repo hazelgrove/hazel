@@ -1101,6 +1101,8 @@ let sole_exp = (l: list(exp)): option(exp) =>
   | []
   | [TupLabel(_, _)]
   | [_, _, ..._] => None
+  /* Only a label belongs to its tuple. Any other form, new ones included, is
+     an expression by itself. */
   | [e] => Some(e)
   };
 let sole_pat = (l: list(pat)): option(pat) =>
@@ -1108,6 +1110,8 @@ let sole_pat = (l: list(pat)): option(pat) =>
   | []
   | [TupLabelPat(_, _)]
   | [_, _, ..._] => None
+  /* Only a label belongs to its tuple. Any other form, new ones included, is
+     a pattern by itself. */
   | [p] => Some(p)
   };
 let sole_typ = (l: list(typ)): option(typ) =>
@@ -1115,6 +1119,8 @@ let sole_typ = (l: list(typ)): option(typ) =>
   | []
   | [TupLabelType(_, _)]
   | [_, _, ..._] => None
+  /* Only a label belongs to its tuple. Any other form, new ones included, is
+     a type by itself. */
   | [t] => Some(t)
   };
 
