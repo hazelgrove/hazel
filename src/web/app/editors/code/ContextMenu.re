@@ -26,10 +26,10 @@ let menu_width_estimate = 180.0; /* px - based on min-width: 160px + padding */
  * stays local to the editor menu. */
 let direction_class = (dir: Menu.open_direction): string =>
   switch (dir) {
-  | {vertical: `Down, horizontal: `Right} => "open-down-right"
-  | {vertical: `Down, horizontal: `Left} => "open-down-left"
-  | {vertical: `Up, horizontal: `Right} => "open-up-right"
-  | {vertical: `Up, horizontal: `Left} => "open-up-left"
+  | { vertical: `Down, horizontal: `Right } => "open-down-right"
+  | { vertical: `Down, horizontal: `Left } => "open-down-left"
+  | { vertical: `Up, horizontal: `Right } => "open-up-right"
+  | { vertical: `Up, horizontal: `Left } => "open-up-left"
   };
 
 let caret_menu_gap = 0.0;
@@ -40,13 +40,17 @@ let caret_bottom_offset = (font_metrics: FontMetrics.t): float => {
   row_height +. shadow;
 };
 
-let pos_style =
+/* Where the menu's corner goes, in pixels from the code container's
+ * origin. The menu is position: fixed (see FloatingElement): it usually
+ * extends past the code's top or bottom edge, where the box a cell's code
+ * scrolls in (cell.css) would clip it. */
+let pos_attrs =
     (
       point: Point.t,
       font_metrics: FontMetrics.t,
       direction: Menu.open_direction,
     )
-    : string => {
+    : list(Attr.t) => {
   let left = Float.of_int(point.col) *. font_metrics.col_width;
   let caret_top = Float.of_int(point.row) *. font_metrics.row_height;
   let caret_bottom = caret_top +. caret_bottom_offset(font_metrics);
@@ -55,7 +59,15 @@ let pos_style =
     | `Down => caret_bottom +. caret_menu_gap
     | `Up => caret_top -. caret_menu_gap
     };
-  sprintf("position: absolute; left: %fpx; top: %fpx;", left, top);
+  [
+    Attr.create("data-float-anchor-class", "code-container"),
+    Attr.create("data-float-local-top", Float.to_string(top)),
+    Attr.create("data-float-local-left", Float.to_string(left)),
+    Attr.create(
+      "style",
+      "position: fixed; visibility: hidden; top: 0; left: 0;",
+    ),
+  ];
 };
 
 /* ============================================================
@@ -166,7 +178,7 @@ let type_annotation_data =
 
 let jump_to_binding_data =
     (ci: option(Language.Info.t)): list(Menu.item(command)) =>
-  switch (OptUtil.and_then(Language.Info.get_binding_site, ci)) {
+  switch (Option.bind(ci, ~f=Language.Info.get_binding_site)) {
   | Some(_) => [
       action_item(
         ~shortcut=Shortcuts.goto_definition,
@@ -183,7 +195,7 @@ let introduce_data =
   | Some(
       Language.Info.InfoExp({
         cls: Exp(EmptyHole),
-        message: Language.Message.Exp(Common(Ana(Consistent({ana, _})))),
+        message: Language.Message.Exp(Common(Ana(Consistent({ ana, _ })))),
         ctx,
         _,
       }),
@@ -199,7 +211,7 @@ let introduce_data =
   | Some(
       Language.Info.InfoPat({
         cls: Pat(EmptyHole),
-        message: Language.Message.Pat(Common(Ana(Consistent({ana, _})))),
+        message: Language.Message.Pat(Common(Ana(Consistent({ ana, _ })))),
         ctx,
         _,
       }),
@@ -259,13 +271,13 @@ module Projectors = {
     switch (z.selection.content) {
     | [] =>
       switch (Indicated.for_index(z)) {
-      | Some({piece: Projector({syntax, _}), _}) =>
+      | Some({ piece: Projector({ syntax, _ }), _ }) =>
         MakeTerm.for_projection(Piece.unparenthesize(syntax))
       | _ =>
         let* info = Indicated.ci_of(z, info_map);
         Language.Info.any_of(info);
       }
-    | [Projector({syntax, _})] =>
+    | [Projector({ syntax, _ })] =>
       MakeTerm.for_projection(Piece.unparenthesize(syntax))
     | seg => MakeTerm.for_projection(seg)
     };
@@ -302,9 +314,9 @@ module Projectors = {
   };
 
   let indicated_kind = (z: Zipper.t): option(ProjectorCore.Kind.t) => {
-    let* {piece, _} = Indicated.for_index(z);
+    let* { piece, _ } = Indicated.for_index(z);
     switch (piece) {
-    | Projector({kind, _}) => Some(kind)
+    | Projector({ kind, _ }) => Some(kind)
     | _ => None
     };
   };
@@ -453,17 +465,10 @@ let get_sections =
 /* Flatten sections by interspersing `Menu.Divider` between non-empty ones. */
 let flatten_sections =
     (sections: list(list(Menu.item(command)))): list(Menu.item(command)) =>
-  List.fold_left(
-    ~f=
-      (acc, section) =>
-        switch (acc, section) {
-        | (_, []) => acc
-        | ([], items) => items
-        | (acc, items) => acc @ [Menu.divider] @ items
-        },
-    ~init=[],
-    sections,
-  );
+  sections
+  |> List.filter(~f=section => !List.is_empty(section))
+  |> List.intersperse(~sep=[Menu.divider])
+  |> List.concat;
 
 let get_all_items =
     (
@@ -537,9 +542,13 @@ let get_direction =
   | Some(container) =>
     let rect = container##getBoundingClientRect;
     let caret_left =
-      rect##.left +. Float.of_int(point.col) *. font_metrics.col_width;
+      Js_of_ocaml.Js.to_float(rect##.left)
+      +. Float.of_int(point.col)
+      *. font_metrics.col_width;
     let caret_top =
-      rect##.top +. Float.of_int(point.row + 1) *. font_metrics.row_height;
+      Js_of_ocaml.Js.to_float(rect##.top)
+      +. Float.of_int(point.row + 1)
+      *. font_metrics.row_height;
     let space =
       Menu.space_from(
         ~anchor_top=caret_top,
@@ -583,12 +592,15 @@ let view =
   } else {
     let direction = get_direction(caret_point, font_metrics);
     let dir_class = direction_class(direction);
-    let style = pos_style(caret_point, font_metrics, direction);
-
     div(
       ~attrs=[
-        Attr.classes(["context-menu", "nut-menu", dir_class]),
-        Attr.create("style", style),
+        Attr.classes([
+          "context-menu",
+          "nut-menu",
+          "floating-fixed",
+          dir_class,
+        ]),
+        ...pos_attrs(caret_point, font_metrics, direction),
       ],
       [div_c("group", [div_c("contents", menu_items)])],
     );

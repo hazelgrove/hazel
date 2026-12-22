@@ -239,6 +239,12 @@ let tests = (
                 );
                 check(
                   bool,
+                  "anchored at a point, not a clipped edge",
+                  false,
+                  has("data-float-anchor-edge="),
+                );
+                check(
+                  bool,
                   "at the pointer (x)",
                   true,
                   has("data-float-local-left=\"30\""),
@@ -275,10 +281,10 @@ let tests = (
         );
         check(
           bool,
-          "SetDropdown(None), then ToggleModal",
+          "SetDropdown(None), then ToggleRenderer",
           true,
           switch (List.rev(locals^)) {
-          | [SetDropdown(None), ToggleModal(_)] => true
+          | [SetDropdown(None), ToggleRenderer(_)] => true
           | _ => false
           },
         );
