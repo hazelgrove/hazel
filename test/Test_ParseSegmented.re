@@ -11,7 +11,7 @@ open Alcotest;
 
 let read = file => {
   let path =
-    List.find_opt(Sys.file_exists, [file, "../../../" ++ file])
+    List.find([file, "../../../" ++ file], ~f=Sys.file_exists)
     |> Option.value(~default=file);
   let ic = open_in_bin(path);
   let text = really_input_string(ic, in_channel_length(ic));
@@ -21,13 +21,10 @@ let read = file => {
 
 let hole = Haz3lcore.MarkerParse.default_implicit_hole;
 let printed = (z: option(Haz3lcore.Zipper.t)) =>
-  Option.map(
-    z =>
+  Option.map(z, ~f=z =>
       Haz3lcore.MarkerParse.to_text(
         Haz3lcore.MarkerParse.strip_implicit_holes(~implicit_hole=hole, z),
-      ),
-    z,
-  );
+      ));
 
 let same_as_to_zipper = text => {
   let by_char = printed(Haz3lcore.Parser.to_zipper(~root=Exp, text));
@@ -68,8 +65,8 @@ let fresh_prose = () => {
   check(
     option(string),
     "the same text but for where holes sit",
-    Option.map(strip, by_char),
-    Option.map(strip, segmented),
+    Option.map(by_char, ~f=strip),
+    Option.map(segmented, ~f=strip),
   );
 };
 

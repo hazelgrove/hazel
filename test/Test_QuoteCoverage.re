@@ -190,7 +190,7 @@ let check_form = (cls: Exp.cls, sample: string) => {
     bool,
     name ++ ": the sample `" ++ plain ++ "` contains that form",
     true,
-    List.mem(cls, classes(body)),
+    List.mem(classes(body), cls, ~equal=Poly.equal),
   );
   /* Evaluation leaves a quotation alone. */
   let value = evaluate(program);
@@ -238,12 +238,11 @@ let check_form = (cls: Exp.cls, sample: string) => {
 let tests = (
   "QuoteCoverage",
   Exp.all_of_cls
-  |> List.map(cls =>
+  |> List.map(~f=cls =>
        test_case(Exp.show_cls(cls), `Quick, () =>
          switch (coverage(cls)) {
          | Sample(s) => check_form(cls, s)
          | Exempt(_) => ()
          }
-       )
-     ),
+       )),
 );

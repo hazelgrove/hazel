@@ -2,6 +2,8 @@ include TermBase.Any;
 
 let fast_equal = Equality.syntactic.any;
 let equal = fast_equal;
+let annotation_trace = Equality.annotation_trace;
+let fast_equal_with_annotations = Equality.syntactic_with_annotations.any;
 
 let is_exp: t => option(TermBase.Exp.t) =
   fun
@@ -23,9 +25,10 @@ let is_drv_exp: t => option(DrvTermBase.Exp.t) =
 let drv_hole = (tms: list(TermBase.Any.t)): DrvTermBase.type_hole =>
   tms
   |> List.filter_map(
-       fun
-       | Grammar.Drv(exp) => Some(exp)
-       | _ => None,
+       ~f=
+         fun
+         | Grammar.Drv(exp) => Some(exp)
+         | _ => None,
      )
   |> (
     fun
@@ -42,6 +45,23 @@ let is_sig: t => option(TermBase.Sig.t) =
   fun
   | Sig(s) => Some(s)
   | _ => None;
+
+/* Whether the term is a module expression (Exp Module) or a signature type
+   (Typ Sig), not looking through parens. Unlike is_mod and is_sig, which
+   select the module-item and signature-item sorts, this asks about the
+   braced forms whose items those sorts are. */
+let is_module_or_sig: t => bool =
+  fun
+  | Exp(e) => Exp.is_module(e)
+  | Typ(t) => Typ.is_sig(t)
+  | Pat(_)
+  | TPat(_)
+  | Rul(_)
+  | Drv(_)
+  | Mod(_)
+  | Sig(_)
+  | MPat(_)
+  | Any () => false;
 
 let rec ids: TermBase.any_t => list(Id.t) =
   fun
@@ -79,3 +99,11 @@ let rep_id =
   | Sig(tm) => IdTagged.rep_id(tm)
   | MPat(tm) => IdTagged.rep_id(tm)
   | Any () => raise(Invalid_argument("Term.rep_id"));
+
+/* The term with the type variables in its types printed apart (see
+   Typ.written_apart_by). */
+let written_apart =
+  Typ.written_apart_by(
+    ~exp_binder=Exp.tpat_binder, (~f_exp, ~f_typ, ~f_tpat, any) =>
+    map_term(~f_exp, ~f_typ, ~f_tpat, any)
+  );

@@ -98,10 +98,10 @@ let mk_splice_map =
 let refractor_syntax_piece = (id: Id.t, term_data: TermData.t): Base.piece =>
   Option.value(
     TermData.segment(id, term_data)
-    |> Option.map(Segment.unparenthesize)
-    |> Option.map(Segment.trim_secondary(Left))
-    |> Option.map(Segment.trim_secondary(Right))
-    |> Option.map(Segment.parenthesize),
+    |> Option.map(~f=Segment.unparenthesize)
+    |> Option.map(~f=Segment.trim_secondary(Left))
+    |> Option.map(~f=Segment.trim_secondary(Right))
+    |> Option.map(~f=Segment.parenthesize),
     ~default=
       Base.Secondary({
         id: Id.invalid,
@@ -119,13 +119,15 @@ let mk_refractor_rows =
     )
     : Id.Map.t(int) => {
   let entries =
-    Id.Map.union(
-      (_, _, b) => Some(b),
+    Id.Map.merge_skewed(
       z.refractors.manuals |> Id.Map.of_list,
       z.refractors.multis.ephemerals,
+      ~combine=(~key as _, _, b) =>
+      b
     );
-  Id.Map.filter_map(
-    (id, entry: Refractors.entry) => {
+  Id.Map.filter_mapi(
+    entries,
+    ~f=(~key as id, ~data as entry: Refractors.entry) => {
       let syntax_piece = refractor_syntax_piece(id, term_data);
       let p = Refractors.to_projector(syntax_piece, id, entry);
       let info =
@@ -150,13 +152,12 @@ let mk_refractor_rows =
       | Block(n) => Some(n)
       };
     },
-    entries,
   );
 };
 
 let mk = (~info_map, ~dyn_map, ~elaborated=None, z): t => {
   let segment = Zipper.unselect_and_zip(z);
-  let MakeTerm.{term: _, terms, projectors, projector_list, term_data} =
+  let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } =
     MakeTerm.go(segment);
   let (projector_shapes, splice_layout, projector_errors) =
     ProjectorInfo.ShapeMapSemantics.mk(
@@ -169,7 +170,7 @@ let mk = (~info_map, ~dyn_map, ~elaborated=None, z): t => {
   let refractor_rows =
     mk_refractor_rows(z, term_data, info_map, dyn_map, ~elaborated);
   let measured =
-    Measured.of_segment(segment, projector_shapes, refractor_rows);
+    Measured.of_program_segment(segment, projector_shapes, refractor_rows);
   {
     old: false,
     main_splice: {
@@ -204,11 +205,10 @@ let mk = (~info_map, ~dyn_map, ~elaborated=None, z): t => {
 let init = (z: Zipper.t) =>
   mk(z, ~info_map=Id.Map.empty, ~dyn_map=Id.Map.empty);
 
-let mark_old: t => t =
-  old => {
-    ...old,
-    old: true,
-  };
+let mark_old: t => t = old => {
+  ...old,
+  old: true,
+};
 
 /* statics or refractor model changed but the segment didn't: reuse
  * segment/term_data, recompute only the shape-derived fields. */
@@ -232,14 +232,14 @@ let refresh_shapes =
    * a sample refresh), the whole-program re-measure is pure waste. Keep the
    * old shape_map ref too so downstream phys-eq caches stay warm. */
   let shapes_equal =
-    Id.Map.equal((a, b) => a == b, shape_map, old.shape_map)
-    && refractor_rows === old.refractor_rows;
+    Id.Map.equal(Poly.equal, shape_map, old.shape_map)
+    && phys_equal(refractor_rows, old.refractor_rows);
   let (shape_map, measured) =
     shapes_equal
       ? (old.shape_map, old.main_splice.measured)
       : (
         shape_map,
-        Measured.of_segment(
+        Measured.of_program_segment(
           old.main_splice.segment,
           shape_map,
           refractor_rows,
@@ -264,30 +264,30 @@ let refresh_shapes =
   };
 };
 
-/* phys-eq on option(Exp.t): None===None holds but Some(x)===Some(y) is
- * always false (new box), so compare the inner Exp ref. */
+/* phys-eq on option(Exp.t): phys_equal(None, None) holds but Some(x) and
+ * Some(y) never match (new box), so compare the inner Exp ref. */
 let elaborated_phys_eq =
     (a: option(Language.Exp.t), b: option(Language.Exp.t)): bool =>
   switch (a, b) {
   | (None, None) => true
-  | (Some(x), Some(y)) => x === y
+  | (Some(x), Some(y)) => phys_equal(x, y)
   | _ => false
   };
 
 let calculate = (z: Zipper.t, info_map, dyn_map, ~elaborated=None, old: t) => {
   let refractor_inputs_changed =
-    z.refractors.manuals !== old.cached_manuals
-    || z.refractors.multis.ephemerals !== old.cached_ephemerals;
+    !phys_equal(z.refractors.manuals, old.cached_manuals)
+    || !phys_equal(z.refractors.multis.ephemerals, old.cached_ephemerals);
   if (old.old) {
     mk(z, ~info_map, ~dyn_map, ~elaborated);
-  } else if (info_map !== old.shape_info_map
-             || dyn_map !== old.shape_dyn_map
+  } else if (!phys_equal(info_map, old.shape_info_map)
+             || !phys_equal(dyn_map, old.shape_dyn_map)
              || !elaborated_phys_eq(elaborated, old.shape_elaborated)
              || refractor_inputs_changed) {
     refresh_shapes(z, info_map, dyn_map, ~elaborated, old);
   } else {
     let selection_ids = Selection.selection_ids(z.selection);
-    selection_ids == old.selection_ids
+    List.equal(Id.equal, selection_ids, old.selection_ids)
       ? old
       : {
         ...old,

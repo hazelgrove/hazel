@@ -26,7 +26,7 @@ let set_encodings = (encodings: list(WorkerServer.encoding)): unit =>
 
 let active_encodings = (): list(WorkerServer.encoding) =>
   List.filter(
-    e => List.mem(e, enabled_encodings^),
+    ~f=e => List.mem(enabled_encodings^, e, ~equal=Poly.equal),
     WorkerServer.all_of_encoding,
   );
 
@@ -57,8 +57,8 @@ include Metrics.Make({
 /* structuredClone: the serializer postMessage applies to its argument. */
 let clone_fn =
   Js.Unsafe.pure_js_expr("(function (x) { return structuredClone(x); })");
-let structured_clone: 'a. 'a => 'a =
-  x => Js.Unsafe.fun_call(clone_fn, [|Js.Unsafe.inject(x)|]);
+let structured_clone: 'a. 'a => 'a = x =>
+  Js.Unsafe.fun_call(clone_fn, [|Js.Unsafe.inject(x)|]);
 
 let timed = Util.TimeUtil.timed;
 
@@ -66,67 +66,64 @@ let timed = Util.TimeUtil.timed;
  * stage that completes records its value; the first stage to throw sets `error`
  * and leaves it and later stages None (never a misleading 0). Size is asked of
  * the encoding via `size`. */
-let measure:
-  'w 'a.
-  (
-    ~encoding: WorkerServer.encoding,
-    ~encode: unit => 'w,
-    ~size: 'w => Core.Byte_units.t,
-    ~decode: 'w => 'a
-  ) =>
-  dir_metric
- =
-  (~encoding, ~encode, ~size, ~decode) => {
-    let enc = ref(None)
-    and cln = ref(None)
-    and dec = ref(None)
-    and sz = ref(None);
-    let error =
-      switch (
-        {
-          let (e, encoded) = timed(encode);
-          enc := Some(e);
-          sz := Some(size(encoded));
-          let (c, cloned) = timed(() => structured_clone(encoded));
-          cln := Some(c);
-          let (d, _) = timed(() => decode(cloned));
-          dec := Some(d);
-        }
-      ) {
-      | () => None
-      | exception exn => Some(Printexc.to_string(exn))
-      };
-    {
-      encoding,
-      encode: enc^,
-      clone: cln^,
-      decode: dec^,
-      size: sz^,
-      error,
+let measure
+    :
+        'w 'a.
+        (
+          ~encoding: WorkerServer.encoding,
+          ~encode: unit => 'w,
+          ~size: 'w => Core.Byte_units.t,
+          ~decode: 'w => 'a
+        ) =>
+        dir_metric
+       =
+    (~encoding, ~encode, ~size, ~decode) => {
+  let enc = ref(None)
+  and cln = ref(None)
+  and dec = ref(None)
+  and sz = ref(None);
+  let error =
+    switch (
+      {
+        let (e, encoded) = timed(encode);
+        enc := Some(e);
+        sz := Some(size(encoded));
+        let (c, cloned) = timed(() => structured_clone(encoded));
+        cln := Some(c);
+        let (d, _) = timed(() => decode(cloned));
+        dec := Some(d);
+      }
+    ) {
+    | () => None
+    | exception exn => Some(Exn.to_string(exn))
     };
+  {
+    encoding,
+    encode: enc^,
+    clone: cln^,
+    decode: dec^,
+    size: sz^,
+    error,
   };
+};
 
 let record_request = (id: int, msg: WorkerServer.ClientMessage.t): unit =>
   when_enabled(() => {
     let request =
       List.map(
-        (e: WorkerServer.encoding) => {
-          module M = (val WorkerServer.module_of_encoding(e));
-          measure(
-            ~encoding=e,
-            ~encode=() => M.encode_request(msg),
-            ~size=M.size_request,
-            ~decode=M.decode_request,
-          );
-        },
+        ~f=
+          (e: WorkerServer.encoding) => {
+            module M = (val WorkerServer.module_of_encoding(e));
+            measure(
+              ~encoding=e,
+              ~encode=() => M.encode_request(msg),
+              ~size=M.size_request,
+              ~decode=M.decode_request,
+            );
+          },
         active_encodings(),
       );
-    let batch =
-      switch (msg) {
-      | WorkerServer.ClientMessage.Evaluate({batch, _})
-      | WorkerServer.ClientMessage.EvaluateShared(_, {batch, _}) => batch
-      | WorkerServer.ClientMessage.ResetResponses => []
-      };
+    let WorkerServer.ClientMessage.Evaluate({ batch, _ }) = msg;
     push({
       id,
       entries: List.length(batch),
@@ -139,15 +136,16 @@ let record_response = (id: int, resp: WorkerServer.ServerMessage.t): unit =>
   when_enabled(() => {
     let response =
       List.map(
-        (e: WorkerServer.encoding) => {
-          module M = (val WorkerServer.module_of_encoding(e));
-          measure(
-            ~encoding=e,
-            ~encode=() => M.encode_response(resp),
-            ~size=M.size_response,
-            ~decode=M.decode_response,
-          );
-        },
+        ~f=
+          (e: WorkerServer.encoding) => {
+            module M = (val WorkerServer.module_of_encoding(e));
+            measure(
+              ~encoding=e,
+              ~encode=() => M.encode_response(resp),
+              ~size=M.size_response,
+              ~decode=M.decode_response,
+            );
+          },
         active_encodings(),
       );
     update(

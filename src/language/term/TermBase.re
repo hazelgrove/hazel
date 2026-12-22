@@ -41,53 +41,53 @@ let continue = x => x;
      the id of the closure.
  */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type any_t = Grammar.any_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type exp_t = Grammar.exp_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type exp_term = Grammar.exp_term(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type pat_t = Grammar.pat_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type pat_term = Grammar.pat_term(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type typ_t = Grammar.typ_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type typ_term = Grammar.typ_term(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tpat_t = Grammar.tpat_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tpat_term = Grammar.tpat_term(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type rul_t = Grammar.rul_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type rul_term = Grammar.rul_term(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type mod_t = Grammar.mod_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type mod_term = Grammar.mod_term(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type sig_t = Grammar.sig_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type sig_term = Grammar.sig_term(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type mpat_t = Grammar.mpat_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type mpat_term = Grammar.mpat_term(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type stepper_filter_kind_t = Grammar.stepper_filter_kind_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type type_hole = Grammar.type_hole(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type type_provenance = Grammar.type_provenance(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type filter = Grammar.filter(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type deferral_position_t = Grammar.deferral_position_t;
 
 module rec Any: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = any_t;
 
   let map_term:
@@ -105,7 +105,7 @@ module rec Any: {
     ) =>
     t;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = any_t;
 
   let map_term =
@@ -252,11 +252,11 @@ module rec Any: {
   };
 }
 and Exp: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = exp_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = exp_t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type deferral_position = deferral_position_t;
   let map_term:
     (
@@ -273,11 +273,11 @@ and Exp: {
     ) =>
     t;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = exp_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = exp_t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type deferral_position = deferral_position_t;
 
   let map_term =
@@ -372,9 +372,12 @@ and Exp: {
         ~f_typ,
         ~f_tpat,
         ~f_rul,
+        ~f_mod,
+        ~f_sig,
+        ~f_mpat,
         ~f_any,
       );
-    let rec_call = ({term, _} as exp: t) => {
+    let rec_call = ({ term, _ } as exp: t) => {
       ...exp,
       term:
         switch (term) {
@@ -389,20 +392,20 @@ and Exp: {
         | Var(_)
         | LivelitName(_)
         | Undefined => term
-        | MultiHole(things) => MultiHole(List.map(any_map_term, things))
+        | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         | DynamicErrorHole(e, err) => DynamicErrorHole(exp_map_term(e), err)
-        | ListLit(ts) => ListLit(List.map(exp_map_term, ts))
+        | ListLit(ts) => ListLit(List.map(~f=exp_map_term, ts))
         | Fun(p, e, t, f) =>
           Fun(
             pat_map_term(p),
             exp_map_term(e),
-            Option.map(typ_map_term, t),
+            Option.map(~f=typ_map_term, t),
             f,
           )
         | TypFun(tp, e, f) => TypFun(tpat_map_term(tp), exp_map_term(e), f)
         | TupLabel(label, e) =>
           TupLabel(exp_map_term(label), exp_map_term(e))
-        | Tuple(xs) => Tuple(List.map(exp_map_term, xs))
+        | Tuple(xs) => Tuple(List.map(~f=exp_map_term, xs))
         | TupleExtension(e1, e2) =>
           TupleExtension(exp_map_term(e1), exp_map_term(e2))
         | Dot(e1, e2) => Dot(exp_map_term(e1), exp_map_term(e2))
@@ -421,7 +424,7 @@ and Exp: {
         | Ap(op, e1, e2) => Ap(op, exp_map_term(e1), exp_map_term(e2))
         | TypAp(e, t) => TypAp(exp_map_term(e), typ_map_term(t))
         | DeferredAp(e, es) =>
-          DeferredAp(exp_map_term(e), List.map(exp_map_term, es))
+          DeferredAp(exp_map_term(e), List.map(~f=exp_map_term, es))
         | If(e1, e2, e3) =>
           If(exp_map_term(e1), exp_map_term(e2), exp_map_term(e3))
         | Seq(e1, e2) => Seq(exp_map_term(e1), exp_map_term(e2))
@@ -445,7 +448,7 @@ and Exp: {
           Match(
             exp_map_term(e),
             List.map(
-              ((p, e)) => (pat_map_term(p), exp_map_term(e)),
+              ~f=((p, e)) => (pat_map_term(p), exp_map_term(e)),
               rls,
             ),
           )
@@ -453,17 +456,18 @@ and Exp: {
         | Module(items) =>
           Module(
             List.map(
-              Mod.map_term(
-                ~f_exp,
-                ~f_pat,
-                ~f_typ,
-                ~f_tpat,
-                ~f_rul,
-                ~f_mod,
-                ~f_sig,
-                ~f_mpat,
-                ~f_any,
-              ),
+              ~f=
+                Mod.map_term(
+                  ~f_exp,
+                  ~f_pat,
+                  ~f_typ,
+                  ~f_tpat,
+                  ~f_rul,
+                  ~f_mod,
+                  ~f_sig,
+                  ~f_mpat,
+                  ~f_any,
+                ),
               items,
             ),
           )
@@ -475,13 +479,17 @@ and Exp: {
           )
         },
     };
+    let rec_call = node => {
+      incr(IdTagged.built);
+      rec_call(node);
+    };
     x |> f_exp(rec_call);
   };
 }
 and Pat: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = pat_term; // The second Typ.t field is only meaningful in dynamic patterns
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = pat_t;
 
   let map_term:
@@ -499,9 +507,9 @@ and Pat: {
     ) =>
     t;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = pat_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = pat_t;
 
   let map_term =
@@ -553,7 +561,7 @@ and Pat: {
         ~f_mpat,
         ~f_any,
       );
-    let rec_call = ({term, _} as exp: t) => {
+    let rec_call = ({ term, _ } as exp: t) => {
       ...exp,
       term:
         switch (term) {
@@ -565,11 +573,11 @@ and Pat: {
         | Label(_)
         | Var(_)
         | ExplicitNonlabel => term
-        | MultiHole(things) => MultiHole(List.map(any_map_term, things))
-        | ListLit(ts) => ListLit(List.map(pat_map_term, ts))
+        | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
+        | ListLit(ts) => ListLit(List.map(~f=pat_map_term, ts))
         | Ap(e1, e2) => Ap(pat_map_term(e1), pat_map_term(e2))
         | Cons(e1, e2) => Cons(pat_map_term(e1), pat_map_term(e2))
-        | Tuple(xs) => Tuple(List.map(pat_map_term, xs))
+        | Tuple(xs) => Tuple(List.map(~f=pat_map_term, xs))
         | TupLabel(label, e) =>
           TupLabel(pat_map_term(label), pat_map_term(e))
         | Parens(e) => Parens(pat_map_term(e))
@@ -578,13 +586,17 @@ and Pat: {
         | Asc(e, t) => Asc(pat_map_term(e), typ_map_term(t))
         },
     };
+    let rec_call = node => {
+      incr(IdTagged.built);
+      rec_call(node);
+    };
     x |> f_pat(rec_call);
   };
 }
 and Typ: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = typ_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = typ_t;
 
   type sum_map = ConstructorMap.t(t);
@@ -604,9 +616,9 @@ and Typ: {
     ) =>
     t;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = typ_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = typ_t;
 
   type sum_map = ConstructorMap.t(t);
@@ -672,7 +684,7 @@ and Typ: {
         ~f_mpat,
         ~f_any,
       );
-    let rec_call = ({term, _} as exp: t) => {
+    let rec_call = ({ term, _ } as exp: t) => {
       ...exp,
       term:
         switch (term) {
@@ -687,8 +699,8 @@ and Typ: {
         | Var(_) => term
         | List(t) => List(typ_map_term(t))
         | Unknown(Hole(MultiHole(things))) =>
-          Unknown(Hole(MultiHole(List.map(any_map_term, things))))
-        | Prod(xs) => Prod(List.map(typ_map_term, xs))
+          Unknown(Hole(MultiHole(List.map(~f=any_map_term, things))))
+        | Prod(xs) => Prod(List.map(~f=typ_map_term, xs))
         | TupLabel(label, e) =>
           TupLabel(typ_map_term(label), typ_map_term(e))
         | Parens(e) => Parens(typ_map_term(e))
@@ -698,31 +710,32 @@ and Typ: {
         | Sum(variants) =>
           Sum(
             List.map(
-              fun
-              | ConstructorMap.Variant(c, ann, t) => {
-                  /* We turn a variant back into its original term (see MakeTerm.parse_sum_term)
-                   * in order to map over it. The main reason this was implemented is so that
-                   * id renaming passes work. */
-                  switch (
-                    typ_map_term({
-                      term: Var(c),
-                      annotation: IdTagged.IdTag.mk_internal(ann.ids),
-                    })
-                  ) {
-                  | {term: Var(c), annotation: {ids, _}} =>
-                    ConstructorMap.Variant(
-                      c,
-                      {
-                        ids,
-                        secondary: ann.secondary,
-                      },
-                      Option.map(typ_map_term, t),
-                    )
-                  | t => BadEntry(typ_map_term(t))
-                  };
-                }
-              | ConstructorMap.BadEntry(t) =>
-                ConstructorMap.BadEntry(typ_map_term(t)),
+              ~f=
+                fun
+                | ConstructorMap.Variant(c, ann, t) => {
+                    /* We turn a variant back into its original term (see MakeTerm.parse_sum_term)
+                     * in order to map over it. The main reason this was implemented is so that
+                     * id renaming passes work. */
+                    switch (
+                      typ_map_term({
+                        term: Var(TyVar.of_written(c)),
+                        annotation: IdTagged.IdTag.mk_internal(ann.ids),
+                      })
+                    ) {
+                    | { term: Var(c), annotation: { ids, _ } } =>
+                      ConstructorMap.Variant(
+                        TyVar.written(c),
+                        {
+                          ids,
+                          secondary: ann.secondary,
+                        },
+                        Option.map(~f=typ_map_term, t),
+                      )
+                    | t => BadEntry(typ_map_term(t))
+                    };
+                  }
+                | ConstructorMap.BadEntry(t) =>
+                  ConstructorMap.BadEntry(typ_map_term(t)),
               variants,
             ),
           )
@@ -736,29 +749,34 @@ and Typ: {
         | Sig(items) =>
           Sig(
             List.map(
-              Sig.map_term(
-                ~f_exp,
-                ~f_pat,
-                ~f_typ,
-                ~f_tpat,
-                ~f_rul,
-                ~f_mod,
-                ~f_sig,
-                ~f_mpat,
-                ~f_any,
-              ),
+              ~f=
+                Sig.map_term(
+                  ~f_exp,
+                  ~f_pat,
+                  ~f_typ,
+                  ~f_tpat,
+                  ~f_rul,
+                  ~f_mod,
+                  ~f_sig,
+                  ~f_mpat,
+                  ~f_any,
+                ),
               items,
             ),
           )
         },
     };
+    let rec_call = node => {
+      incr(IdTagged.built);
+      rec_call(node);
+    };
     x |> f_typ(rec_call);
   };
 }
 and TPat: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = tpat_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = tpat_t;
 
   let map_term:
@@ -776,11 +794,11 @@ and TPat: {
     ) =>
     t;
 
-  let tyvar_of_utpat: t => option(string);
+  let tyvar_of_utpat: t => option(TyVar.t);
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = tpat_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = tpat_t;
 
   let map_term =
@@ -808,29 +826,33 @@ and TPat: {
         ~f_mpat,
         ~f_any,
       );
-    let rec_call = ({term, _} as exp: t) => {
+    let rec_call = ({ term, _ } as exp: t) => {
       ...exp,
       term:
         switch (term) {
         | EmptyHole
         | Invalid(_)
         | Var(_) => term
-        | MultiHole(things) => MultiHole(List.map(any_map_term, things))
+        | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         },
+    };
+    let rec_call = node => {
+      incr(IdTagged.built);
+      rec_call(node);
     };
     x |> f_tpat(rec_call);
   };
 
-  let tyvar_of_utpat = ({term, _}: t) =>
+  let tyvar_of_utpat = ({ term, _ }: t) =>
     switch (term) {
     | Var(x) => Some(x)
     | _ => None
     };
 }
 and Rul: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = rul_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = rul_t;
 
   let map_term:
@@ -848,9 +870,9 @@ and Rul: {
     ) =>
     t;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = rul_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = rul_t;
 
   let map_term =
@@ -902,29 +924,33 @@ and Rul: {
         ~f_mpat,
         ~f_any,
       );
-    let rec_call = ({term, _} as exp: t) => {
+    let rec_call = ({ term, _ } as exp: t) => {
       ...exp,
       term:
         switch (term) {
         | Invalid(_) => term
-        | MultiHole(things) => MultiHole(List.map(any_map_term, things))
+        | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         | Rules(e, rls) =>
           Rules(
             exp_map_term(e),
             List.map(
-              ((p, e)) => (pat_map_term(p), exp_map_term(e)),
+              ~f=((p, e)) => (pat_map_term(p), exp_map_term(e)),
               rls,
             ),
           )
         },
     };
+    let rec_call = node => {
+      incr(IdTagged.built);
+      rec_call(node);
+    };
     x |> f_rul(rec_call);
   };
 }
 and Mod: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = mod_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = mod_t;
 
   let map_term:
@@ -942,9 +968,9 @@ and Mod: {
     ) =>
     t;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = mod_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = mod_t;
 
   let map_term =
@@ -1032,13 +1058,13 @@ and Mod: {
         ~f_mpat,
         ~f_any,
       );
-    let rec_call = ({term, _} as m: t) => {
+    let rec_call = ({ term, _ } as m: t) => {
       ...m,
       term:
         switch (term) {
         | EmptyHole
         | Invalid(_) => term
-        | MultiHole(things) => MultiHole(List.map(any_map_term, things))
+        | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         | ModLet(p, e) => ModLet(pat_map_term(p), exp_map_term(e))
         | ModType(tp, t) => ModType(tpat_map_term(tp), typ_map_term(t))
         | ModExp(e) => ModExp(exp_map_term(e))
@@ -1046,13 +1072,17 @@ and Mod: {
         | ModVal(x, e) => ModVal(x, exp_map_term(e))
         },
     };
+    let rec_call = node => {
+      incr(IdTagged.built);
+      rec_call(node);
+    };
     x |> f_mod(rec_call);
   };
 }
 and Sig: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = sig_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = sig_t;
 
   let map_term:
@@ -1070,9 +1100,9 @@ and Sig: {
     ) =>
     t;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = sig_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = sig_t;
 
   let map_term =
@@ -1136,13 +1166,13 @@ and Sig: {
         ~f_mpat,
         ~f_any,
       );
-    let rec_call = ({term, _} as s: t) => {
+    let rec_call = ({ term, _ } as s: t) => {
       ...s,
       term:
         switch (term) {
         | EmptyHole
         | Invalid(_) => term
-        | MultiHole(things) => MultiHole(List.map(any_map_term, things))
+        | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         | SigLet(p) => SigLet(pat_map_term(p))
         | SigType(tp, t) => SigType(tpat_map_term(tp), typ_map_term(t))
         | SigTypeAbstract(tp) => SigTypeAbstract(tpat_map_term(tp))
@@ -1160,14 +1190,18 @@ and Sig: {
           )
         },
     };
+    let rec_call = node => {
+      incr(IdTagged.built);
+      rec_call(node);
+    };
     x |> f_sig(rec_call);
   };
 }
 
 and MPat: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = mpat_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = mpat_t;
 
   let map_term:
@@ -1185,9 +1219,9 @@ and MPat: {
     ) =>
     t;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = mpat_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = mpat_t;
 
   let map_term =
@@ -1228,14 +1262,18 @@ and MPat: {
         ~f_mpat,
         ~f_any,
       );
-    let rec rec_call = ({term, _} as mp: t) => {
+    let rec rec_call = node => {
+      incr(IdTagged.built);
+      rebuild(node);
+    }
+    and rebuild = ({ term, _ } as mp: t) => {
       ...mp,
       term:
         switch (term) {
         | EmptyHole
         | Invalid(_)
         | Var(_) => term
-        | MultiHole(things) => MultiHole(List.map(any_map_term, things))
+        | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         | Asc(inner, ty) => Asc(f_mpat(rec_call, inner), typ_map_term(ty))
         },
     };
@@ -1243,7 +1281,7 @@ and MPat: {
   };
 }
 and StepperFilterKind: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = stepper_filter_kind_t;
 
   let map_term:
@@ -1263,12 +1301,12 @@ and StepperFilterKind: {
 
   let map: (Exp.t => Exp.t, t) => t;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = stepper_filter_kind_t;
 
   let map = (mapper, filter: t): t => {
     switch (filter) {
-    | Filter({act, pat}) =>
+    | Filter({ act, pat }) =>
       Filter({
         act,
         pat: mapper(pat),
@@ -1303,7 +1341,7 @@ and StepperFilterKind: {
       );
     (
       fun
-      | Filter({pat: e, act}) =>
+      | Filter({ pat: e, act }) =>
         Filter({
           pat: exp_map_term(e),
           act,

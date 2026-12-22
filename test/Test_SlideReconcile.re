@@ -120,11 +120,11 @@ let tests = (
       `Quick,
       () => {
         let shipped =
-          List.map(fst, snd(Lazy.force(Init.startup).documentation));
+          List.map(snd(Lazy.force(Init.startup).documentation), ~f=fst);
         /* This branch's newest slide, renamed after browsers had saved
            the list under its old name. */
         let stale =
-          List.filter(n => n != "Livelits / Dynamic Row or Column", shipped);
+          List.filter(shipped, ~f=n => n != "Livelits / Dynamic Row or Column");
         check(
           bool,
           "the stale list really is missing it",

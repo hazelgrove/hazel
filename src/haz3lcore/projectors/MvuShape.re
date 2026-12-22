@@ -166,7 +166,7 @@ let of_constructor_open = (d: DHExp.t): option((string, DHExp.t)) => {
 let of_tuple_open = (d: DHExp.t): option(list(DHExp.t)) => {
   let (wrap, core) = peel(d);
   switch (core.term) {
-  | Tuple(items) => Some(List.map(wrap, items))
+  | Tuple(items) => Some(List.map(items, ~f=wrap))
   | _ => None
   };
 };
@@ -225,7 +225,7 @@ let of_string_list = (d: DHExp.t): option(list(string)) => {
   let d = strip_wrappers(d);
   switch (d.term) {
   | ListLit(items) =>
-    let strings = List.filter_map(of_string, items);
+    let strings = List.filter_map(items, ~f=of_string);
     if (List.length(strings) == List.length(items)) {
       Some(strings);
     } else {
@@ -272,7 +272,7 @@ let evaluate = exp => fst(Evaluator.evaluate(~env=Builtins.env_init, exp));
 // Error boundary: wrap evaluate to catch exceptions
 let safe_evaluate = (exp: DHExp.t): result(DHExp.t, string) =>
   try(Ok(evaluate(exp))) {
-  | exn => Error(Printexc.to_string(exn))
+  | exn => Error(Exn.to_string(exn))
   };
 
 /* safe_evaluate, but the value as the evaluator left it: its functions
@@ -282,7 +282,7 @@ let safe_evaluate = (exp: DHExp.t): result(DHExp.t, string) =>
 let safe_evaluate_open =
     (~call_memo=?, exp: DHExp.t): result(DHExp.t, string) =>
   try(Ok(Evaluator.evaluate_open(~call_memo?, ~env=Builtins.env_init, exp))) {
-  | exn => Error(Printexc.to_string(exn))
+  | exn => Error(Exn.to_string(exn))
   };
 
 // === App-shape detection ===
@@ -313,9 +313,9 @@ let of_field = (d: DHExp.t): option((string, DHExp.t)) =>
 // labeled (order is then irrelevant); a partially labeled tuple falls
 // through to the positional reading.
 let of_labeled_app = (elements: list(DHExp.t)): option(app_kind) => {
-  let fields = List.filter_map(of_field, elements);
+  let fields = List.filter_map(elements, ~f=of_field);
   let all_labeled = List.length(elements) == 4 && List.length(fields) == 4;
-  let get = name => all_labeled ? List.assoc_opt(name, fields) : None;
+  let get = name => all_labeled ? List.Assoc.find(fields, ~equal=Poly.equal, name) : None;
   switch (get("init"), get("update"), get("view"), get("subs")) {
   | (Some(init_model), Some(update_fn), Some(view_fn), Some(subs_fn))
       when is_function(update_fn) && is_function(view_fn) =>
@@ -352,12 +352,9 @@ let looks_like_mvu_app = (exp: DHExp.t): bool =>
 // Collect variant names from a (possibly Rec-wrapped) Sum type
 let variant_names = (ty: Language.Typ.t): list(string) => {
   let of_sum = variants =>
-    List.filter_map(
-      fun
+    List.filter_map(variants, ~f=fun
       | ConstructorMap.Variant(name, _, _) => Some(name)
-      | ConstructorMap.BadEntry(_) => None,
-      variants,
-    );
+      | ConstructorMap.BadEntry(_) => None);
   switch (ty.term) {
   | Rec(_, {term: Sum(variants), _}) => of_sum(variants)
   | Sum(variants) => of_sum(variants)
@@ -370,7 +367,7 @@ let variant_names = (ty: Language.Typ.t): list(string) => {
 let html_constructor_names: list(string) = variant_names(BuiltinsADT.HTML.t);
 
 let is_html_constructor = (name: string): bool =>
-  List.mem(name, html_constructor_names);
+  List.mem(html_constructor_names, name, ~equal=Poly.equal);
 
 // Is this value HTML (an application of an HTML constructor, or a nullary
 // one like Br)?
@@ -448,26 +445,19 @@ let record_field =
   let record = strip_wrappers(record);
   switch (record.term) {
   | Module(items) =>
-    List.fold_left(
-      (acc, item: TermBase.Mod.t) =>
+    List.fold_left(items, ~init=None, ~f=(acc, item: TermBase.Mod.t) =>
         switch (item.term) {
         | ModVal(x, v) when x == label => Some(v)
         | _ => acc
-        },
-      None,
-      items,
-    )
+        })
   | _ =>
     switch (of_tuple(record)) {
     | Some(fs) =>
-      List.find_map(
-        f =>
+      List.find_map(fs, ~f=f =>
           switch (of_field(f)) {
           | Some((l, v)) when l == label => Some(v)
           | _ => None
-          },
-        fs,
-      )
+          })
     | None => None
     }
   };
@@ -485,12 +475,11 @@ let rec record_field_open =
   switch (record.term) {
   | Closure(env, inner) =>
     record_field_open(inner, label)
-    |> Option.map(v =>
+    |> Option.map(~f=v =>
          {
            ...record,
            term: (Closure(env, v): TermBase.Exp.term),
-         }
-       )
+         })
   | Asc(inner, _)
   | Parens(inner) => record_field_open(inner, label)
   | _ => record_field(record, label)

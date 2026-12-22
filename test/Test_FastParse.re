@@ -1,5 +1,6 @@
 open Alcotest;
 open Haz3lcore;
+open Poly;
 
 /* The fast path's contract: on success, the zipped segment IS the source —
    same tokens, same whitespace, same comments — with molds from
@@ -9,27 +10,15 @@ open Haz3lcore;
 
 let print_seg = seg => Printer.of_segment(~holes="?", ~refractors=[], seg);
 
-let graph_module = {
-  let src =
-    switch (
-      List.find_opt(
-        Sys.file_exists,
-        [
-          "hazel-programs/docs/livelits/graph-editor.hz",
-          "../hazel-programs/docs/livelits/graph-editor.hz",
-        ],
-      )
-    ) {
-    | Some(p) =>
-      let ic = open_in_bin(p);
-      let n = in_channel_length(ic);
-      let s = really_input_string(ic, n);
-      close_in(ic);
-      Some(s);
-    | None => None
-    };
-  src;
-};
+let graph_module =
+  List.find(
+    ~f=Stdlib.Sys.file_exists,
+    [
+      "hazel-programs/docs/livelits/graph-editor.hz",
+      "../hazel-programs/docs/livelits/graph-editor.hz",
+    ],
+  )
+  |> Option.map(~f=In_channel.read_all);
 
 let verbatim = (name, txt) =>
   test_case(name, `Quick, () => {
@@ -57,15 +46,11 @@ let semantic = (name, txt) =>
     `Quick,
     () => {
       let fast_term =
-        switch (FastParse.of_text(~root=Exp, txt)) {
-        | Some(seg) => Some(MakeTerm.go(seg).term)
-        | None => None
-        };
+        FastParse.of_text(~root=Exp, txt)
+        |> Option.map(~f=seg => MakeTerm.go(seg).term);
       let slow_term =
-        switch (Parser.to_segment(txt, ~root=Exp)) {
-        | Some(seg) => Some(MakeTerm.go(seg).term)
-        | None => None
-        };
+        Parser.to_segment(txt, ~root=Exp)
+        |> Option.map(~f=seg => MakeTerm.go(seg).term);
       switch (fast_term, slow_term) {
       | (Some(f), Some(s)) =>
         check(
@@ -85,6 +70,36 @@ let semantic = (name, txt) =>
         )
       | _ => fail("a parser rejected: " ++ name)
       };
+    },
+  );
+
+/* typed key by key at the caret (¦) of a loaded program: each `(`, `[`
+   or `{` typed opens its delimited form */
+let delims_typed_in = (name, marked, typed) =>
+  test_case(
+    name ++ " (typed in place)",
+    `Quick,
+    () => {
+      let z =
+        Test_Editing.perform(
+          Test_TabDispatch.padding_zipper(marked),
+          List.map(Token.to_list(typed), ~f=c => Action.Insert(c)),
+        );
+      let rec lone = seg =>
+        List.exists(seg, ~f=(p: Piece.t) =>
+          switch (p) {
+          | Tile(t) =>
+            List.mem([["("], ["["], ["{"]], Tile.label(t), ~equal=(==))
+            || List.exists(t.children, ~f=lone)
+          | _ => false
+          }
+        );
+      check(
+        bool,
+        "an opening delimiter without its form",
+        false,
+        lone(Zipper.unselect_and_zip(z)),
+      );
     },
   );
 
@@ -122,14 +137,15 @@ let tests = (
         let has = (pred, seg) => {
           let rec go = s =>
             List.exists(
-              (p: Piece.t) =>
-                pred(p)
-                || (
-                  switch (p) {
-                  | Tile({children, _}) => List.exists(go, children)
-                  | _ => false
-                  }
-                ),
+              ~f=
+                (p: Piece.t) =>
+                  pred(p)
+                  || (
+                    switch (p) {
+                    | Tile({ children, _ }) => List.exists(~f=go, children)
+                    | _ => false
+                    }
+                  ),
               s,
             );
           go(seg);
@@ -145,11 +161,12 @@ let tests = (
           | _ => false
           };
         let explicit =
-          FastParse.of_text(~root=Exp, "let x = ? in x") |> Option.get;
+          FastParse.of_text(~root=Exp, "let x = ? in x") |> Option.value_exn;
         check(bool, "? gives a tile", true, has(is_hole_tile, explicit));
         check(bool, "? gives no Grout", false, has(is_grout, explicit));
         let implicit =
-          FastParse.of_text(~root=Exp, "let x = \xc2\xbf in x") |> Option.get;
+          FastParse.of_text(~root=Exp, "let x = \xc2\xbf in x")
+          |> Option.value_exn;
         check(bool, "\xc2\xbf gives Grout", true, has(is_grout, implicit));
         check(
           bool,
@@ -221,6 +238,75 @@ let tests = (
       "type T = (Int, Bool) in let x : T = (1, true) in x",
     ),
     semantic("module with members", "let m = { let a = 1; let b = 2 } in m"),
+    semantic(
+      "a module's last member a hole",
+      "let m = {\n  let a = 1;\n  ?\n} in m",
+    ),
+    semantic(
+      "bare tuples at a member",
+      "let m = {\n  let a, b = 1, 2;\n  let c = a, b\n} in m",
+    ),
+    semantic("a labeled bare tuple at a let", "let a = x=1, y=2 in a.y"),
+    semantic(
+      "a labeled bare tuple at a member",
+      "let m = {\n  let a = x=1, y=2;\n  let b, c = 1, z=3\n} in m",
+    ),
+    semantic(
+      "a member destructuring a labeled tuple",
+      "let m = {\n  let (a, b=c) = (1, b=2)\n} in m",
+    ),
+    test_case(
+      "the typing parser's pieces end at a member's `;`",
+      `Quick,
+      () => {
+        let name = "a_name_long_enough_that_the_typing_parser_splits_its_text_after_it";
+        let src =
+          "let f = fun x ->\n  let "
+          ++ name
+          ++ " = x + 1 in\n  let b = "
+          ++ name
+          ++ " + 2 in\n  b;\nf(1)";
+        let members =
+          List.filter(
+            Option.value_exn(Parser.to_segment(src, ~root=Mod)),
+            ~f=(p: Piece.t) =>
+            switch (p) {
+            | Tile(t) => Tile.label(t) == ["let", "="]
+            | _ => false
+            }
+          );
+        check(int, "members", 1, List.length(members));
+      },
+    ),
+    test_case(
+      "at a Mod root the typing parser still splits after a member's `;`",
+      `Quick,
+      () => {
+        let split_after = txt =>
+          Parser.is_split_point(
+            ~root=Mod,
+            " ",
+            Option.value_exn(Parser.to_zipper(~root=Mod, txt)),
+          );
+        check(bool, "after `;`", true, split_after("let a = 1; "));
+        check(bool, "in a definition", false, split_after("let a = 1 + "));
+      },
+    ),
+    delims_typed_in(
+      "a case's scrutinee in parens, among members",
+      "let m = {\n  let a = 1;\n  ¦\n} in m",
+      "case (a)",
+    ),
+    delims_typed_in(
+      "a case's scrutinee a list, among members",
+      "let m = {\n  let a = 1;\n  ¦\n} in m",
+      "case [a]",
+    ),
+    delims_typed_in(
+      "a case's scrutinee a module, among members",
+      "let m = {\n  let a = 1;\n  ¦\n} in m",
+      "case {let b = a}",
+    ),
     semantic("case with ctor pats", "case a | Down(x, y) => x | Up => 0 end"),
     rejected("unbalanced brace", "let m = { let a = 1 in m"),
     test_case("projector trigger materializes", `Quick, () => {
@@ -239,21 +325,23 @@ let tests = (
       | Some(seg) =>
         let has_projector =
           List.exists(
-            (p: Piece.t) =>
-              switch (p) {
-              | Tile({children, _}) =>
-                List.exists(
-                  List.exists(q =>
-                    switch ((q: Piece.t)) {
-                    | Projector(_) => true
-                    | _ => false
-                    }
-                  ),
-                  children,
-                )
-              | Projector(_) => true
-              | _ => false
-              },
+            ~f=
+              (p: Piece.t) =>
+                switch (p) {
+                | Tile({ children, _ }) =>
+                  List.exists(
+                    ~f=
+                      List.exists(~f=q =>
+                        switch ((q: Piece.t)) {
+                        | Projector(_) => true
+                        | _ => false
+                        }
+                      ),
+                    children,
+                  )
+                | Projector(_) => true
+                | _ => false
+                },
             seg,
           );
         check(bool, "projector piece present", true, has_projector);
@@ -266,12 +354,12 @@ let tests = (
         let text = "let f = fun x -> x + 1 in\n^^probe(f(1));\n^^probe(f(2));";
         let z = PersistentZipper.from_backup_text(text, ~root=Exp);
         check(int, "two manual pins", 2, List.length(z.refractors.manuals));
-        let out = String.trim(MarkerParse.to_text(z));
+        let out = String.strip(MarkerParse.to_text(z));
         check(
           bool,
           "reprint ends with the materialized hole marker",
           true,
-          String.ends_with(~suffix="\xc2\xbf", out),
+          String.is_suffix(out, ~suffix="\xc2\xbf"),
         );
         let z2 = PersistentZipper.from_backup_text(out, ~root=Exp);
         check(
@@ -284,7 +372,7 @@ let tests = (
           string,
           "fixed point",
           out,
-          String.trim(MarkerParse.to_text(z2)),
+          String.strip(MarkerParse.to_text(z2)),
         );
       },
     ),
@@ -296,7 +384,7 @@ let tests = (
         let z = PersistentZipper.from_backup_text(text, ~root=Exp);
         check(int, "one manual pin", 1, List.length(z.refractors.manuals));
         let (_, entry: ZipperBase.Refractor.entry) =
-          List.hd(z.refractors.manuals);
+          List.hd_exn(z.refractors.manuals);
         check(
           bool,
           "pin is a Probe",
@@ -307,7 +395,7 @@ let tests = (
           string,
           "pin reprints as its trigger",
           text,
-          String.trim(MarkerParse.to_text(z)),
+          String.strip(MarkerParse.to_text(z)),
         );
       },
     ),
@@ -339,22 +427,19 @@ let tests = (
           bool,
           "wrapped projector materialized",
           true,
-          List.exists(
-            (p: Piece.t) =>
-              switch (p) {
-              | Tile({children, _}) =>
-                List.exists(
-                  List.exists((p: Piece.t) =>
-                    switch (p) {
-                    | Projector({kind: Slider, _}) => true
-                    | _ => false
-                    }
-                  ),
-                  children,
+          List.exists(parsed.segment, ~f=(p: Piece.t) =>
+            switch (p) {
+            | Tile({ children, _ }) =>
+              List.exists(children, ~f=child =>
+                List.exists(child, ~f=(p: Piece.t) =>
+                  switch (p) {
+                  | Projector({ kind: Slider, _ }) => true
+                  | _ => false
+                  }
                 )
-              | _ => false
-              },
-            parsed.segment,
+              )
+            | _ => false
+            }
           ),
         );
         /* end-to-end: the load path pins the probe and reprints verbatim */
@@ -364,7 +449,7 @@ let tests = (
           string,
           "nest reprints as written",
           text,
-          String.trim(MarkerParse.to_text(z)),
+          String.strip(MarkerParse.to_text(z)),
         );
       },
     ),
@@ -375,7 +460,7 @@ let tests = (
         let text = "let a = 1 in\n^^probe_table(a + 1)";
         let z = PersistentZipper.from_backup_text(text, ~root=Exp);
         let (_, entry: ZipperBase.Refractor.entry) =
-          List.hd(z.refractors.manuals);
+          List.hd_exn(z.refractors.manuals);
         check(
           bool,
           "model selects the table renderer",
@@ -386,7 +471,7 @@ let tests = (
           string,
           "_table reprints",
           text,
-          String.trim(MarkerParse.to_text(z)),
+          String.strip(MarkerParse.to_text(z)),
         );
       },
     ),
@@ -459,13 +544,13 @@ let tests = (
           Str.search_forward(Str.regexp_string("let ^graph"), src, 0);
         let stop =
           Str.search_forward(Str.regexp_string("} in"), src, start) + 4;
-        let src = String.sub(src, start, stop - start) ++ " ?";
-        let t0 = Sys.time();
+        let src = String.sub(src, ~pos=start, ~len=stop - start) ++ " ?";
+        let t0 = Stdlib.Sys.time();
         switch (FastParse.of_text(~root=Exp, src)) {
         | None => fail("fast path rejected the graph program")
         | Some(seg) =>
-          let ms = (Sys.time() -. t0) *. 1000.;
-          Printf.printf("FASTPARSE-PERF: graph program in %.1fms\n", ms);
+          let ms = (Stdlib.Sys.time() -. t0) *. 1000.;
+          printf("FASTPARSE-PERF: graph program in %.1fms\n", ms);
           check(
             testable(Fmt.string, String.equal),
             "graph module chunk verbatim",

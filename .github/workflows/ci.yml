@@ -1,15 +1,7 @@
-# Checks for everything that lands in this repository: every branch push, and
-# every merge group once a queue is enabled. Fork pull requests go through
-# fork-ci.yml instead, since a fork's push happens in the fork, not here.
-#
-# Both triggers are load-bearing and neither substitutes for the other. A merge
-# queue does push its gh-readonly-queue/** branch, but Actions status checks are
-# only reported into the queue from a `merge_group` run -- so the trigger is
-# what makes the queue's checks exist, and the branches-ignore below is what
-# stops the same commit being checked twice.
-#
-# There is no `pull_request` trigger on purpose. A same-repo pull request would
-# fire it *and* `push` for the same commit, running the full suite twice.
+# Checks every branch push (draft PR or not) and every merge-queue entry. Fork
+# PRs go through fork-ci.yml. The queue reports checks only from `merge_group`
+# runs, so its pushed gh-readonly-queue/** branches are ignored here. No `paths`
+# filter: every commit must report the required checks, or PRs stall.
 name: CI
 
 on:
@@ -19,12 +11,175 @@ on:
   merge_group:
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push cancels the branch's older run. Queue and dev runs each get
+  # their own group, so they are never cancelled or evicted from a pending slot.
+  group: >-
+    ${{
+    (github.event_name == 'merge_group' || github.ref == 'refs/heads/dev')
+    && format('ci-{0}', github.run_id)
+    || format('ci-{0}', github.ref)
+    }}
+  cancel-in-progress: ${{ github.event_name != 'merge_group' && github.ref != 'refs/heads/dev' }}
 
 jobs:
-  # Required-check names for branch protection are reported as
-  # "CI / checks / Fast checks" and "CI / checks / Full tests".
+  # Each check runs once per commit: check runs belong to the commit, so one
+  # whose latest completed run on it passed (in the queue before dev moved
+  # there, or on another branch) is skipped. Runs still in progress are not
+  # waited for. A re-run (attempt 2+) runs everything. `Full tests` is wanted
+  # only in the queue and on dev, to spare the runner limit. The rules live in
+  # .github/scripts/plan-checks.js, tested by Static checks.
+  plan:
+    name: Plan checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      run-static: ${{ steps.plan.outputs.run-static }}
+      run-fast: ${{ steps.plan.outputs.run-fast }}
+      run-full: ${{ steps.plan.outputs.run-full }}
+    steps:
+      - name: Checkout the planner
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Skip checks this commit already passed
+        id: plan
+        uses: actions/github-script@v7
+        env:
+          WANT_FULL: ${{ github.event_name == 'merge_group' || github.ref == 'refs/heads/dev' }}
+        with:
+          script: |
+            await require('./.github/scripts/plan-checks.js').run({ github, context, core });
+
+  # Pick one self-hosted pool for both Static and Fast checks: `batcat` (Linux
+  # ARM64) first, else `fplab` (Linux X64), where a pool qualifies only if it
+  # has enough online, idle runners to run the planned checks in parallel. Fall
+  # back to GitHub's `ubuntu-24.04-arm` when neither does, or when
+  # RUNNER_CHECK_TOKEN is unset or the query fails. If the plan leaves neither
+  # check to run, no runner is queried. Full tests always stays on
+  # `ubuntu-24.04-arm` (keeping the hosted fallback cache warm on `dev`), while
+  # Static/Fast on `dev` keep the chosen pool's local switch caches warm.
+  # Fork PRs run via fork-ci.yml and never call this job.
+  choose-runner:
+    name: Choose runner
+    needs: plan
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runs-on: ${{ steps.pick.outputs.runs-on }}
+    steps:
+      - name: Check self-hosted runner availability
+        id: pick
+        uses: actions/github-script@v7
+        env:
+          RUNNER_CHECK_TOKEN: ${{ secrets.RUNNER_CHECK_TOKEN }}
+          # A failed plan leaves these empty, and `checks` then runs both.
+          RUN_STATIC: ${{ needs.plan.outputs.run-static != 'false' }}
+          RUN_FAST: ${{ needs.plan.outputs.run-fast != 'false' }}
+        with:
+          script: |
+            const fallback = JSON.stringify(['ubuntu-24.04-arm']);
+            // In order of preference. Labels are matched case-insensitively.
+            const pools = [
+              { name: 'batcat', labels: ['self-hosted', 'Linux', 'ARM64', 'batcat'] },
+              { name: 'fplab', labels: ['self-hosted', 'Linux', 'X64', 'fplab'] },
+            ];
+            const needed =
+              (process.env.RUN_STATIC === 'true' ? 1 : 0) + (process.env.RUN_FAST === 'true' ? 1 : 0);
+            if (needed === 0) {
+              core.info('Neither Static nor Fast checks will run; not querying runners.');
+              core.setOutput('runs-on', fallback);
+              return;
+            }
+            const token = process.env.RUNNER_CHECK_TOKEN;
+            if (!token) {
+              core.info('RUNNER_CHECK_TOKEN is not set; using GitHub ubuntu-24.04-arm.');
+              core.setOutput('runs-on', fallback);
+              return;
+            }
+            const { owner, repo } = context.repo;
+            try {
+              const runners = [];
+              let page = 1;
+              while (true) {
+                const res = await fetch(
+                  `https://api.github.com/repos/${owner}/${repo}/actions/runners?per_page=100&page=${page}`,
+                  {
+                    headers: {
+                      Authorization: `Bearer ${token}`,
+                      Accept: 'application/vnd.github+json',
+                      'X-GitHub-Api-Version': '2022-11-28',
+                    },
+                  }
+                );
+                if (!res.ok) {
+                  core.warning(
+                    `Runner status query returned HTTP ${res.status}; falling back to ubuntu-24.04-arm.`
+                  );
+                  core.setOutput('runs-on', fallback);
+                  return;
+                }
+                const data = await res.json();
+                const batch = Array.isArray(data.runners) ? data.runners : [];
+                runners.push(...batch);
+                const total = typeof data.total_count === 'number' ? data.total_count : runners.length;
+                if (batch.length < 100 || runners.length >= total) {
+                  break;
+                }
+                page += 1;
+              }
+              const matchesLabels = (r, labels) => {
+                if (!Array.isArray(r.labels)) return false;
+                const present = new Set(r.labels.map((l) => String(l.name || '').toLowerCase()));
+                return labels.every((req) => present.has(req.toLowerCase()));
+              };
+              for (const pool of pools) {
+                const online = runners.filter(
+                  (r) => r.status === 'online' && matchesLabels(r, pool.labels)
+                );
+                const idle = online.filter((r) => !r.busy);
+                if (idle.length >= needed) {
+                  core.info(
+                    `Found ${idle.length} online idle ${pool.name} runner(s) (need ${needed}): ${idle.map((r) => r.name).join(', ')}.`
+                  );
+                  core.setOutput('runs-on', JSON.stringify(pool.labels));
+                  return;
+                }
+                core.info(
+                  `Not enough idle ${pool.name} runners (idle=${idle.length}, online=${online.length}, need=${needed}).`
+                );
+              }
+              core.info('No self-hosted pool qualifies; falling back to ubuntu-24.04-arm.');
+              core.setOutput('runs-on', fallback);
+            } catch (err) {
+              core.warning(
+                `Failed to query self-hosted runners (${err.message}); falling back to ubuntu-24.04-arm.`
+              );
+              core.setOutput('runs-on', fallback);
+            }
+
+  # Reports "checks / Static checks", "checks / Fast checks", "checks / Full
+  # tests". Always called, even when the plan reuses every check, so every
+  # run's check suite carries all three names; reused checks show as skipped.
+  # If `plan` fails, every wanted check runs; if `choose-runner` fails, Static
+  # and Fast run on `ubuntu-24.04-arm`. pre-land-full-tests.yml runs `Full
+  # tests` on demand under the same name.
   checks:
+    needs: [plan, choose-runner]
+    if: ${{ always() && !cancelled() }}
     uses: ./.github/workflows/checks.yml
+    with:
+      run-static: ${{ needs.plan.outputs.run-static != 'false' }}
+      run-fast: ${{ needs.plan.outputs.run-fast != 'false' }}
+      run-full: >-
+        ${{
+        needs.plan.result == 'success' && needs.plan.outputs.run-full == 'true' ||
+        needs.plan.result != 'success' && (github.event_name == 'merge_group' || github.ref == 'refs/heads/dev')
+        }}
+      runs-on: ${{ needs.choose-runner.result == 'success' && needs.choose-runner.outputs.runs-on || '["ubuntu-24.04-arm"]' }}
     secrets: inherit

@@ -3,13 +3,13 @@ open Util;
 
 /* Secondary runs type - duplicated here from IdTagged to avoid dependency cycle.
    Stores (before, after) pairs for round-tripping whitespace/comments. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type secondary_runs = (list(Secondary.t), list(Secondary.t));
 
 let empty_secondary: secondary_runs = ([], []);
 
 /* Annotation for variants - stores ids and secondary for round-tripping. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type variant_ann = {
   ids: list(Id.t),
   secondary: secondary_runs,
@@ -26,12 +26,12 @@ let mk_variant_ann = (~ids, ~secondary=empty_secondary, ()): variant_ann => {
 
 /* Variant now stores full annotation to preserve secondary for round-tripping.
    Previously stored only list(Id.t), losing whitespace information. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type variant('a) =
   | Variant(Constructor.t, variant_ann, option('a))
   | BadEntry('a);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = list(variant('a));
 
 let equal_constructor =
@@ -49,9 +49,10 @@ let equal_constructor =
 
 let is_empty = (x: t('a)): bool =>
   List.for_all(
-    fun
-    | Variant(_, _, _) => false
-    | BadEntry(_) => true,
+    ~f=
+      fun
+      | Variant(_, _, _) => false
+      | BadEntry(_) => true,
     x,
   );
 
@@ -67,28 +68,31 @@ let same_constructor =
 
 let has_bad_entry = (x: t('a)): bool =>
   List.exists(
-    fun
-    | BadEntry(_) => true
-    | Variant(_) => false,
+    ~f=
+      fun
+      | BadEntry(_) => true
+      | Variant(_) => false,
     x,
   );
 
 let has_good_entry = (x: t('a)): bool =>
   List.exists(
-    fun
-    | BadEntry(_) => false
-    | Variant(_) => true,
+    ~f=
+      fun
+      | BadEntry(_) => false
+      | Variant(_) => true,
     x,
   );
 
 let free_variables = (f, m) =>
-  m
-  |> List.map(
-       fun
-       | Variant(_, _, Some(value)) => f(value)
-       | _ => [],
-     )
-  |> List.flatten;
+  List.concat_map(
+    m,
+    ~f=
+      fun
+      | Variant(_, _, Some(value)) => f(value)
+      | Variant(_, _, None)
+      | BadEntry(_) => [],
+  );
 
 /* Extract constructor name from a variant, if it has one */
 let constructor_key =
@@ -108,15 +112,15 @@ let constructor_key =
 let venn_regions =
     (f: ('a, 'a) => bool, xs: list('a), ys: list('a))
     : (list(('a, 'a)), list('a), list('a)) => {
-  /* First ys entry per constructor name, plus the positions of ys BadEntries */
-  let ys_first: Hashtbl.t(string, 'a) = Hashtbl.create(List.length(ys));
-  let ys_bad = ref([]);
-  List.iteri(
-    (i, y) =>
-      switch (constructor_key(y)) {
-      | Some(key) =>
-        if (!Hashtbl.mem(ys_first, key)) {
-          Hashtbl.add(ys_first, key, y);
+  let rec go = (xs, ys, seen_xs, acc, left, right) =>
+    switch (xs) {
+    | [] => (acc |> List.rev, left |> List.rev, List.rev_append(right, ys))
+    | [x, ...xs] =>
+      switch (List.partition_tf(ys, ~f=f(x, _))) {
+      | ([], _) =>
+        switch (List.partition_tf(seen_xs, ~f=f(x, _))) {
+        | ([], _) => go(xs, ys, [x, ...seen_xs], acc, [x, ...left], right)
+        | (_, _) => go(xs, ys, seen_xs, acc, left, right)
         }
       | None => ys_bad := [(i, y), ...ys_bad^]
       },
@@ -197,7 +201,13 @@ let meet_entry =
       when Constructor.equal(ctr1, ctr2) =>
     Some(Variant(ctr1, ids1, None))
   | (BadEntry(x), BadEntry(_)) => Some(BadEntry(x))
-  | _ => None
+  /* Different constructors (the guards above failed), an arity mismatch, or
+     a good entry against a bad one. */
+  | (Variant(_, _, Some(_)), Variant(_, _, Some(_)))
+  | (Variant(_, _, None), Variant(_, _, None))
+  | (Variant(_, _, Some(_)), Variant(_, _, None) | BadEntry(_))
+  | (Variant(_, _, None), Variant(_, _, Some(_)) | BadEntry(_))
+  | (BadEntry(_), Variant(_, _, Some(_)) | Variant(_, _, None)) => None
   };
 
 let meet =
@@ -207,10 +217,23 @@ let meet =
       m1: t('a),
       m2: t('a),
     )
-    : option(t('a)) =>
-  /* Short-circuit: physical equality - meet of identical maps is that map */
-  if (m1 === m2) {
-    Some(m1);
+    : option(t('a)) => {
+  let (inter, left, right) = venn_regions(same_constructor(eq), m1, m2);
+  let meet_entries = List.filter_map(~f=meet_entry(meet), inter);
+  if (List.length(meet_entries) == List.length(inter)) {
+    switch (
+      has_good_entry(left),
+      has_bad_entry(m1),
+      has_good_entry(right),
+      has_bad_entry(m2),
+    ) {
+    | (_, true, _, true) => Some(meet_entries @ left @ right)
+    | (false, true, _, _) => Some(meet_entries @ right)
+    | (_, _, false, true) => Some(meet_entries @ left)
+    | _ when List.is_empty(left) && List.is_empty(right) =>
+      Some(meet_entries)
+    | _ => None
+    };
   } else {
     let (inter, left, right) = venn_regions(same_constructor(eq), m1, m2);
     let meet_entries = List.filter_map(meet_entry(meet), inter);
@@ -239,79 +262,63 @@ let match_synswitch =
       m1: t('a),
       m2: t('a),
     )
-    : t('a) =>
-  /* Short-circuit: physical equality */
-  if (m1 === m2) {
-    m1;
-  } else {
-    let (inter, left, _) = venn_regions(same_constructor(eq), m1, m2);
-    let inter' =
-      List.map(
+    : t('a) => {
+  let (inter, left, _) = venn_regions(same_constructor(eq), m1, m2);
+  let inter' =
+    List.map(
+      ~f=
         fun
         | (Variant(ctr, ids, Some(value1)), Variant(_, _, Some(value2))) =>
           Variant(ctr, ids, Some(match_synswitch(value1, value2)))
-        | (v, _) => v,
-        inter,
-      );
-    inter' @ left;
-  };
+        | (Variant(_, _, Some(_)) as v, Variant(_, _, None) | BadEntry(_))
+        | (
+            (Variant(_, _, None) | BadEntry(_)) as v,
+            Variant(_, _, Some(_)) | Variant(_, _, None) | BadEntry(_),
+          ) => v,
+      inter,
+    );
+  inter' @ left;
+};
 
-let equal = (eq: ('a, 'a) => bool, m1: t('a), m2: t('a)) =>
-  /* Short-circuit: physical equality */
-  if (m1 === m2) {
-    true;
-  } else if (List.length(m1) != List.length(m2)) {
-    false;
-         /* Short-circuit: length mismatch means not equal */
-  } else {
-    switch (venn_regions(same_constructor(eq), m1, m2)) {
-    | (inter, [], []) =>
-      List.for_all(
+let equal = (eq: ('a, 'a) => bool, m1: t('a), m2: t('a)) => {
+  switch (venn_regions(same_constructor(eq), m1, m2)) {
+  | (inter, [], []) =>
+    List.for_all(
+      ~f=
         ((x, y)) =>
           switch (x, y) {
           | (Variant(_, _, Some(value1)), Variant(_, _, Some(value2))) =>
             eq(value1, value2)
           | (Variant(_, _, None), Variant(_, _, None)) => true
           | (BadEntry(x), BadEntry(y)) => eq(x, y)
-          | _ => false
+          | (Variant(_, _, Some(_)), Variant(_, _, None) | BadEntry(_))
+          | (Variant(_, _, None), Variant(_, _, Some(_)) | BadEntry(_))
+          | (BadEntry(_), Variant(_, _, Some(_)) | Variant(_, _, None)) =>
+            false
           },
-        inter,
-      )
-    | _ => false
-    };
+      inter,
+    )
+  | _ => false
   };
 
 let map = (type a, f: option(a) => option(a), m: t(a)): t(a) => {
-  let changed = ref(false);
-  let result =
-    List.map(
-      variant => {
-        switch (variant) {
-        | Variant(ctr, args, value) =>
-          let value' = f(value);
-          if (value' !== value) {
-            changed := true;
-          };
-          Variant(ctr, args, value');
-        | BadEntry(value) => BadEntry(value)
-        }
-      },
-      m,
-    );
-  if (changed^) {
-    result;
-  } else {
-    m;
-  };
+  List.map(
+    ~f=
+      fun
+      | Variant(ctr, args, value) => Variant(ctr, args, f(value))
+      | BadEntry(value) => BadEntry(value),
+    m,
+  );
 };
 
 let map_preserving = (type a, type b, f: a => b, m: t(a)): t(b) => {
   List.map(
-    fun
-    | Variant(ctr, args, Some(value)) =>
-      Variant(ctr, args, Some(f(value)))
-    | Variant(ctr, args, None) => Variant(ctr, args, None)
-    | BadEntry(value) => BadEntry(f(value)),
+    ~f=
+      fun
+      | Variant(ctr, args, Some(value)) =>
+        Variant(ctr, args, Some(f(value)))
+      | Variant(ctr, args, None) => Variant(ctr, args, None)
+      | BadEntry(value) => BadEntry(f(value)),
     m,
   );
 };
@@ -319,10 +326,11 @@ let map_preserving = (type a, type b, f: a => b, m: t(a)): t(b) => {
 // TODO: maybe define a variant here instead of double option
 let get_entry = (ctr, m) =>
   List.find_map(
-    fun
-    | Variant(ctr', _, value) when Constructor.equal(ctr, ctr') =>
-      Some(value)
-    | Variant(_)
-    | BadEntry(_) => None,
+    ~f=
+      fun
+      | Variant(ctr', _, value) when Constructor.equal(ctr, ctr') =>
+        Some(value)
+      | Variant(_)
+      | BadEntry(_) => None,
     m,
   );

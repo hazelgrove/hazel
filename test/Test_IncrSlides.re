@@ -139,16 +139,13 @@ let no_errors = (slide, ()) => {
       map,
       [],
     )
-    |> List.sort_uniq(String.compare);
+    |> List.dedup_and_sort(~compare=String.compare);
   check(list(string), slide ++ ": no static errors", [], marks);
 };
 
 let tests = (
   "IncrSlides",
-  List.map(
-    slide =>
-      test_case(slide ++ ": no static errors", `Quick, no_errors(slide)),
-    [
+  List.map([
       "hair",
       "shoes",
       "arms",
@@ -158,8 +155,8 @@ let tests = (
       "full-body",
       "witch",
       "scenes",
-    ],
-  )
+    ], ~f=slide =>
+      test_case(slide ++ ": no static errors", `Quick, no_errors(slide)))
   @ [
     /* each slide's first ^choice is an inline use with a type
        argument, Drawing.^choice@<T>, whose type application's result

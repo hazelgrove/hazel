@@ -35,7 +35,7 @@ let first_splice_id: Exp.t => option(Id.t);
  * syntax doesn't have the expected list-of-tuples shape (or the edit
  * would leave the table without any row/column). */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type cell_pos = {
   row: int,
   col: int,

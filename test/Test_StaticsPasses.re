@@ -37,7 +37,7 @@ type passes = {
 };
 
 let passes = (term: Exp.t): passes => {
-  let counts = Hashtbl.create(4096);
+  let counts = Stdlib.Hashtbl.create(4096);
   Statics.pass_counts := Some(counts);
   Fun.protect(
     ~finally=() => Statics.pass_counts := None,
@@ -51,7 +51,7 @@ let passes = (term: Exp.t): passes => {
         ),
       ),
   );
-  Hashtbl.fold(
+  Stdlib.Hashtbl.fold(
     (_, (n, _), p) =>
       {
         most: max(p.most, n),
@@ -70,7 +70,7 @@ let passes = (term: Exp.t): passes => {
 /* Parsed as the app and `hazel analyze` load a program. */
 let term_of_text = (src: string): option(Exp.t) =>
   PersistentZipper.parse_text(~source="statics-passes", ~root=Exp, src)
-  |> Option.map(z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term);
+  |> Option.map(~f=z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term);
 
 /* Every .hz program under hazel-programs but mega/, with its path.
    Paths resolve from the repo root (run_node.sh) or one level down. */
@@ -87,7 +87,7 @@ let corpus = (): list((string, string)) => {
     switch (Sys.readdir(dir)) {
     | entries =>
       Array.to_list(entries)
-      |> List.concat_map(entry => {
+      |> List.concat_map(~f=entry => {
            let path = Filename.concat(dir, entry);
            switch (Sys.is_directory(path)) {
            | true => entry == "mega" ? [] : find(path)
@@ -101,8 +101,8 @@ let corpus = (): list((string, string)) => {
     Sys.file_exists("hazel-programs")
       ? "hazel-programs" : "../hazel-programs";
   find(root)
-  |> List.sort(compare)
-  |> List.filter_map(path => Option.map(src => (path, src), read(path)));
+  |> List.sort(~compare=compare)
+  |> List.filter_map(~f=path => Option.map(read(path), ~f=src => (path, src)));
 };
 
 /* KNOWN MULTIPLIERS: each alone, and two nested. */
@@ -239,7 +239,7 @@ let budgets = [
 let max_ratio = 2.5;
 
 let budget_of = (path: string): int =>
-  switch (List.assoc_opt(Filename.basename(path), budgets)) {
+  switch (List.Assoc.find(budgets, ~equal=Poly.equal, Filename.basename(path))) {
   | Some(n) => n
   | None => default_most
   };
@@ -248,8 +248,7 @@ let corpus_case = () => {
   let programs = corpus();
   check(bool, "the corpus was found", true, List.length(programs) > 100);
   let over =
-    List.filter_map(
-      ((path, src)) =>
+    List.filter_map(programs, ~f=((path, src)) =>
         switch (term_of_text(src)) {
         | None => Some(path ++ ": did not parse")
         | Some(term) =>
@@ -278,9 +277,7 @@ let corpus_case = () => {
           } else {
             None;
           };
-        },
-      programs,
-    );
+        });
   check(
     list(string),
     "over budget (see `hazel analyze --count-passes` for the lines)",

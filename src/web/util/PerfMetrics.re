@@ -10,7 +10,7 @@
 /* What became of statics on a frame — the Statics panel's `outcome` column.
  * Distinct from StaticsMode.t, which is what the throttle *asked* for; this is
  * what happened, derived from that request plus whether the recompute ran. */
-[@deriving show({with_path: false})]
+[@deriving show({ with_path: false })]
 type statics_outcome =
   | Recomputed /* an edit landed and statics ran this frame */
   | Forced /* the debounce timer fired and forced a run */
@@ -88,21 +88,21 @@ let add =
     (cur: option(Core.Time_ns.Span.t), span: Core.Time_ns.Span.t)
     : option(Core.Time_ns.Span.t) =>
   Some(
-    Option.fold(~none=span, ~some=s => Core.Time_ns.Span.(s + span), cur),
+    Option.value_map(cur, ~default=span, ~f=s => Core.Time_ns.Span.(s + span)),
   );
 
 /* Time f, folding its span into the frame under construction with `into`, and
  * return f's result. Only times when telemetry is on, so call sites needn't
  * duplicate the wrapped call. */
 let time: 'a. ((frame, Core.Time_ns.Span.t) => frame, unit => 'a) => 'a =
-  (into, f) =>
-    if (enabled^) {
-      let (span, x) = Util.TimeUtil.timed(f);
-      current := into(current^, span);
-      x;
-    } else {
-      f();
-    };
+    (into, f) =>
+  if (enabled^) {
+    let (span, x) = Util.TimeUtil.timed(f);
+    current := into(current^, span);
+    x;
+  } else {
+    f();
+  };
 
 let time_statics = f =>
   time(
@@ -146,55 +146,54 @@ let time_colors = f =>
  * is open — and the frame stores the label rather than the action so it runs once
  * per frame instead of once per render. Assigns: one perform runs per update. */
 let time_perform: 'a. (~action: Haz3lcore.Action.t, unit => 'a) => 'a =
-  (~action, f) =>
-    if (enabled^) {
-      let (span, x) = Util.TimeUtil.timed(f);
-      current :=
-        {
-          ...current^,
-          perform: Some((Haz3lcore.Action.show(action), span)),
-        };
-      x;
-    } else {
-      f();
-    };
+    (~action, f) =>
+  if (enabled^) {
+    let (span, x) = Util.TimeUtil.timed(f);
+    current :=
+      {
+        ...current^,
+        perform: Some((Haz3lcore.Action.show(action), span)),
+      };
+    x;
+  } else {
+    f();
+  };
 
 /* Run one update cycle's calculate phase and commit a frame for it. The reported
  * total is perform + calculate, since the edit action's perform ran in the
  * earlier update phase — so total is always >= perform. */
-let time_frame: 'a. (unit => 'a) => 'a =
-  f =>
-    if (enabled^) {
-      /* Clear the previous frame's calculate stages; `perform` stays as the
-       * preceding update phase set it, since that update belongs to this
-       * frame. */
-      current :=
-        {
-          ...current^,
-          statics: None,
-          syntax: None,
-          cursor_info: None,
-          color_map: None,
-        };
-      let (calc, x) = Util.TimeUtil.timed(f);
-      let frame = current^;
-      let total =
-        frame.perform
-        |> Option.map(snd)
-        |> Option.fold(~none=calc, ~some=p => Core.Time_ns.Span.(p + calc));
-      push({
+let time_frame: 'a. (unit => 'a) => 'a = f =>
+  if (enabled^) {
+    /* Clear the previous frame's calculate stages; `perform` stays as the
+     * preceding update phase set it, since that update belongs to this
+     * frame. */
+    current :=
+      {
+        ...current^,
+        statics: None,
+        syntax: None,
+        cursor_info: None,
+        color_map: None,
+      };
+    let (calc, x) = Util.TimeUtil.timed(f);
+    let frame = current^;
+    let total =
+      frame.perform
+      |> Option.map(~f=snd)
+      |> Option.value_map(~default=calc, ~f=p => Core.Time_ns.Span.(p + calc));
+    push({
+      ...frame,
+      total: Some(total),
+    });
+    current :=
+      {
         ...frame,
-        total: Some(total),
-      });
-      current :=
-        {
-          ...frame,
-          perform: None,
-        };
-      x;
-    } else {
-      f();
-    };
+        perform: None,
+      };
+    x;
+  } else {
+    f();
+  };
 
 /* --- count recorders --- */
 
@@ -218,7 +217,7 @@ let record_statics_counts =
     current :=
       {
         ...current^,
-        info_map_entries: Haz3lcore.Id.Map.cardinal(statics.info_map),
+        info_map_entries: Haz3lcore.Id.Map.length(statics.info_map),
         errors: List.length(statics.error_ids),
         warnings: List.length(statics.warning_ids),
         statics_outcome: Some(statics_outcome),
@@ -233,15 +232,9 @@ let record_syntax_counts = (syntax: Haz3lcore.CachedSyntax.t): unit =>
     current :=
       {
         ...current^,
-        segment_tokens: List.length(Haz3lcore.CachedSyntax.segment(syntax)),
-        tiles:
-          Haz3lcore.Id.Map.cardinal(
-            Haz3lcore.CachedSyntax.measured(syntax).tiles,
-          ),
-        rows:
-          Haz3lcore.Measured.Rows.cardinal(
-            Haz3lcore.CachedSyntax.measured(syntax).rows,
-          ),
+        segment_tokens: List.length(syntax.segment),
+        tiles: Haz3lcore.Id.Map.length(syntax.measured.tiles),
+        rows: Haz3lcore.Measured.Rows.cardinal(syntax.measured.rows),
         projectors: List.length(syntax.projector_list),
       };
     live :=

@@ -11,8 +11,8 @@ let table_of =
   switch (any) {
   | Exp(exp) =>
     parse_table(exp)
-    |> Option.bind(_, ((headers, rows)) =>
-         OptUtil.traverse(Fun.id, headers) |> Option.map(hs => (hs, rows))
+    |> Option.bind(_, ~f=((headers, rows)) =>
+         OptUtil.traverse(Fn.id, headers) |> Option.map(~f=hs => (hs, rows))
        )
   | _ => None
   };
@@ -21,11 +21,7 @@ let get =
     (info: info): option((list(LabeledTuple.label), list(list(Exp.t)))) =>
   switch (info.elaborated) {
   | Some(elab_exp) => table_of(Exp(elab_exp))
-  | None =>
-    switch (info.syntax |> info.utility.seg_to_term) {
-    | Some(s) => table_of(s)
-    | None => None
-    }
+  | None => Option.bind(info.syntax |> info.utility.seg_to_term, ~f=table_of)
   };
 
 /* Map a cell expression to the splice hosting it in the projector's
@@ -106,7 +102,7 @@ let table =
      own fill. header_input applies the class itself (plus
      `.column-label-input`), so only the static side adds it here. */
   let header_cell = (h: string): Node.t =>
-    List.mem(h, renameable)
+    List.mem(renameable, h, ~equal=String.equal)
       ? Node.th([header_input(info, ~parent, h)])
       : Node.th([
           Node.span(
@@ -115,15 +111,15 @@ let table =
           ),
         ]);
   table_view(
-    ~header_cells=List.map(header_cell, headers),
-    ~rows=List.map(row_cells(info.utility, view_seg, ~splice_cell), rows),
+    ~header_cells=List.map(~f=header_cell, headers),
+    ~rows=List.map(~f=row_cells(info.utility, view_seg, ~splice_cell), rows),
   );
 };
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = unit;
 
   let init = (any: Any.t, seg: Base.segment) =>
@@ -136,7 +132,7 @@ module M: Projector = {
        * syntax isn't literally a list of tuples, keep it unchanged and
        * render read-only as before. */
       let override =
-        splice_table_cells(seg) |> Option.map(seg => Syntax(seg));
+        splice_table_cells(seg) |> Option.map(~f=seg => Syntax(seg));
       Some(((), override));
     };
 
@@ -190,7 +186,7 @@ module M: Projector = {
     switch (get(info)) {
     | None =>
       let s = info.utility.seg_to_string(info.syntax);
-      let lines = String.split_on_char('\n', s);
+      let lines = String.split(s, ~on='\n');
       let n_lines = List.length(lines);
       let max_width = Unicode.Width.max_columns(lines);
       /* +1 vertical line reserved for the inline error banner
@@ -210,15 +206,16 @@ module M: Projector = {
       let sizes = List.map(List.map(cell_size(splices, splice_size)), rows);
 
       let header_row_chars =
-        header
-        |> List.map(Unicode.Width.columns_of_string)
-        |> List.fold_left((+), 0);
+        List.sum((module Int), header, ~f=Unicode.Width.columns_of_string);
       let widest_row_chars =
-        sizes
-        |> List.map(row =>
-             row |> List.map((p: Point.t) => p.col) |> List.fold_left((+), 0)
+        rows
+        |> List.map(~f=row =>
+             List.sum((module Int), row, ~f=e =>
+               Abbreviate.abbreviate_exp(~available=max_column_length, e)
+               |> snd
+             )
            )
-        |> List.fold_left(max, 0, _);
+        |> List.fold_left(~f=max, ~init=0, _);
       let content_chars = max(header_row_chars, widest_row_chars);
 
       let row_heights = row_heights_of(sizes);
@@ -274,14 +271,14 @@ module M: Projector = {
   let error = (_, info) =>
     switch (get(info)) {
     | Some(_) => None
-    | None => Some(ProjectorBase.{message: error_message})
+    | None => Some(ProjectorBase.{ message: error_message })
     };
 
   /* A fresh column label colliding with neither the syntactic labels
    * nor the (possibly type-derived) rendered headers. */
   let fresh_column_label = (info: info): string => {
     let taken =
-      List.filter_map(Fun.id, TableCore.row_labels(info.syntax, 0))
+      List.filter_map(TableCore.row_labels(info.syntax, 0), ~f=Fn.id)
       @ (
         switch (get(info)) {
         | Some((headers, _)) => headers
@@ -290,7 +287,7 @@ module M: Projector = {
       );
     let rec go = n => {
       let candidate = "col" ++ string_of_int(n);
-      List.mem(candidate, taken) ? go(n + 1) : candidate;
+      List.mem(taken, candidate, ~equal=String.equal) ? go(n + 1) : candidate;
     };
     go(1);
   };
@@ -317,7 +314,7 @@ module M: Projector = {
        * mixed labeled/unlabeled row would change the elaborated order. */
       let labeled =
         TableCore.row_labels(info.syntax, row)
-        |> List.for_all(Option.is_some);
+        |> List.for_all(~f=Option.is_some);
       let col_label = () => labeled ? Some(fresh_column_label(info)) : None;
       let syntax = info.syntax;
       mk(

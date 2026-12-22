@@ -3,6 +3,7 @@ open Util;
 open Util.OptUtil.Syntax;
 open WebUtil;
 open Node;
+open Poly;
 
 /* Editor right-click context menu.
  *
@@ -25,10 +26,10 @@ let menu_width_estimate = 180.0; /* px - based on min-width: 160px + padding */
  * stays local to the editor menu. */
 let direction_class = (dir: Menu.open_direction): string =>
   switch (dir) {
-  | {vertical: `Down, horizontal: `Right} => "open-down-right"
-  | {vertical: `Down, horizontal: `Left} => "open-down-left"
-  | {vertical: `Up, horizontal: `Right} => "open-up-right"
-  | {vertical: `Up, horizontal: `Left} => "open-up-left"
+  | { vertical: `Down, horizontal: `Right } => "open-down-right"
+  | { vertical: `Down, horizontal: `Left } => "open-down-left"
+  | { vertical: `Up, horizontal: `Right } => "open-up-right"
+  | { vertical: `Up, horizontal: `Left } => "open-up-left"
   };
 
 let caret_menu_gap = 0.0;
@@ -54,7 +55,7 @@ let pos_style =
     | `Down => caret_bottom +. caret_menu_gap
     | `Up => caret_top -. caret_menu_gap
     };
-  Printf.sprintf("position: absolute; left: %fpx; top: %fpx;", left, top);
+  sprintf("position: absolute; left: %fpx; top: %fpx;", left, top);
 };
 
 /* ============================================================
@@ -171,7 +172,7 @@ let type_annotation_data =
 
 let jump_to_binding_data =
     (ci: option(Language.Info.t)): list(Menu.item(command)) =>
-  switch (OptUtil.and_then(Language.Info.get_binding_site, ci)) {
+  switch (Option.bind(ci, ~f=Language.Info.get_binding_site)) {
   | Some(_) => [
       action_item(
         ~shortcut=Shortcuts.goto_definition,
@@ -188,15 +189,13 @@ let introduce_data =
   | Some(
       Language.Info.InfoExp({
         cls: Exp(EmptyHole),
-        message: Language.Message.Exp(Common(Ana(Consistent({ana, _})))),
+        message: Language.Message.Exp(Common(Ana(Consistent({ ana, _ })))),
         ctx,
         _,
       }),
     )
       when
-        Introduce.can_introduce_exp_type(
-          Language.Typ.weak_head_normalize(ctx, ana),
-        ) => [
+        Introduce.can_introduce_exp_type(Language.MatchedTyp.head(ctx, ana)) => [
       action_item(
         ~shortcut=Shortcuts.introduce(),
         "Introduce",
@@ -206,15 +205,13 @@ let introduce_data =
   | Some(
       Language.Info.InfoPat({
         cls: Pat(EmptyHole),
-        message: Language.Message.Pat(Common(Ana(Consistent({ana, _})))),
+        message: Language.Message.Pat(Common(Ana(Consistent({ ana, _ })))),
         ctx,
         _,
       }),
     )
       when
-        Introduce.can_introduce_pat_type(
-          Language.Typ.weak_head_normalize(ctx, ana),
-        ) => [
+        Introduce.can_introduce_pat_type(Language.MatchedTyp.head(ctx, ana)) => [
       action_item(
         ~shortcut=Shortcuts.introduce(),
         "Introduce",
@@ -284,13 +281,14 @@ module Projectors = {
     switch (z.selection.content) {
     | [] =>
       switch (Indicated.for_index(z)) {
-      | Some({piece: Projector({syntax, _}), _}) =>
-        MakeTerm.for_projection(syntax)
+      | Some({ piece: Projector({ syntax, _ }), _ }) =>
+        MakeTerm.for_projection(Piece.unparenthesize(syntax))
       | _ =>
         let* info = Indicated.ci_of(z, info_map);
         Language.Info.any_of(info);
       }
-    | [Projector({syntax, _})] => MakeTerm.for_projection(syntax)
+    | [Projector({ syntax, _ })] =>
+      MakeTerm.for_projection(Piece.unparenthesize(syntax))
     | seg => MakeTerm.for_projection(seg)
     };
 
@@ -326,9 +324,9 @@ module Projectors = {
   };
 
   let indicated_kind = (z: Zipper.t): option(ProjectorCore.Kind.t) => {
-    let* {piece, _} = Indicated.for_index(z);
+    let* { piece, _ } = Indicated.for_index(z);
     switch (piece) {
-    | Projector({kind, _}) => Some(kind)
+    | Projector({ kind, _ }) => Some(kind)
     | _ => None
     };
   };
@@ -399,7 +397,7 @@ module Projectors = {
       is_applicable(z, info_map, ~elaborated, Fold) |> Option.to_list;
     let livelit_applicable =
       List.filter_map(
-        is_applicable(z, info_map, ~elaborated),
+        ~f=is_applicable(z, info_map, ~elaborated),
         ProjectorCore.Kind.livelit_projectors,
       );
     ListUtil.dedup(fold_applicable @ livelit_applicable);
@@ -416,12 +414,19 @@ module Projectors = {
     let applicable = applicable_kinds(z, info_map, ~elaborated);
     let kinds =
       switch (current_kind) {
-      | Some(k) when !List.mem(k, applicable) => applicable @ [k]
+      | Some(k) when !List.mem(applicable, k, ~equal=Poly.equal) =>
+        applicable @ [k]
       | _ => applicable
       };
     let chosen_livelit =
-      List.find_opt(
-        kind => List.mem(kind, ProjectorCore.Kind.livelit_projectors),
+      List.find(
+        ~f=
+          kind =>
+            List.mem(
+              ProjectorCore.Kind.livelit_projectors,
+              kind,
+              ~equal=Poly.equal,
+            ),
         applicable,
       );
 
@@ -441,7 +446,7 @@ module Projectors = {
       );
     };
 
-    List.map(make_item, kinds) @ placement_data(z);
+    List.map(~f=make_item, kinds);
   };
 };
 
@@ -550,22 +555,16 @@ let get_sections =
     /* Section 5: Projectors (fold, livelits) */
     Projectors.actions_data(z, info_map, ~elaborated),
   ]
-  |> List.filter(section => section != []);
+  |> List.filter(~f=section => section != []);
 };
 
 /* Flatten sections by interspersing `Menu.Divider` between non-empty ones. */
 let flatten_sections =
     (sections: list(list(Menu.item(command)))): list(Menu.item(command)) =>
-  List.fold_left(
-    (acc, section) =>
-      switch (acc, section) {
-      | (_, []) => acc
-      | ([], items) => items
-      | (acc, items) => acc @ [Menu.divider] @ items
-      },
-    [],
-    sections,
-  );
+  sections
+  |> List.filter(~f=section => !List.is_empty(section))
+  |> List.intersperse(~sep=[Menu.divider])
+  |> List.concat;
 
 let get_all_items =
     (
@@ -655,9 +654,13 @@ let get_direction =
   | Some(container) =>
     let rect = container##getBoundingClientRect;
     let caret_left =
-      rect##.left +. Float.of_int(point.col) *. font_metrics.col_width;
+      Js_of_ocaml.Js.to_float(rect##.left)
+      +. Float.of_int(point.col)
+      *. font_metrics.col_width;
     let caret_top =
-      rect##.top +. Float.of_int(point.row + 1) *. font_metrics.row_height;
+      Js_of_ocaml.Js.to_float(rect##.top)
+      +. Float.of_int(point.row + 1)
+      *. font_metrics.row_height;
     let space =
       Menu.space_from(
         ~anchor_top=caret_top,
@@ -699,7 +702,7 @@ let view =
       model,
     );
 
-  if (menu_items == []) {
+  if (List.is_empty(menu_items)) {
     div([]);
   } else {
     let direction = get_direction(caret_point, font_metrics);

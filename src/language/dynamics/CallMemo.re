@@ -45,7 +45,7 @@ let vars_of: Exp.t => list(Var.t) =
           },
         body,
       );
-    List.sort_uniq(String.compare, names^);
+    List.dedup_and_sort(names^, ~compare=String.compare);
   });
 
 /* An id-free form of a value, for comparing by structure: every id the
@@ -118,14 +118,11 @@ and values = (env: Environment.t(Exp.t), body: Exp.t): Exp.t => {
   let undefined: TermBase.Exp.term = Grammar.Undefined;
   let term: TermBase.Exp.term =
     Grammar.Tuple(
-      List.map(
-        x =>
+      List.map(vars_of(body), ~f=x =>
           switch (Environment.lookup(env, x)) {
           | Some(v) => norm(v)
           | None => IdTagged.mk_internal([Id.invalid], undefined)
-          },
-        vars_of(body),
-      ),
+          }),
     );
   IdTagged.mk_internal([Id.invalid], term);
 };
@@ -189,7 +186,7 @@ let find = (memo: t, body: Exp.t, key: Exp.t): option(Exp.t) => {
     | None => None
     | Some(entries) =>
       switch (
-        List.find_opt((e: entry) => ValueHash.same(e.key, key), entries)
+        List.find(entries, ~f=(e: entry) => ValueHash.same(e.key, key))
       ) {
       | Some(e) =>
         incr(memo.hits);
@@ -227,7 +224,7 @@ let record =
       };
     let old =
       switch (IdentityTable.find_opt(memo.entries, body)) {
-      | Some(es) => List.filter((e: entry) => !ValueHash.same(e.key, k), es)
+      | Some(es) => List.filter(es, ~f=(e: entry) => !ValueHash.same(e.key, k))
       | None => []
       };
     IdentityTable.replace(

@@ -45,7 +45,7 @@ To format a Hazel program, use the `format` command followed by the path to the 
 ```sh
 $ ./hazel format path/to/hazel_file.hz
 ```
-This command will reformat the Hazel code, inserting line breaks to fit within a target width (`-w`/`--width`, default 60). Comments are preserved, but original whitespace is replaced with structured formatting. Manual refractors written with `^^probe(...)` / `^^statics(...)` trigger syntax round-trip through the formatter. Implicit holes (Grout) are rendered using the marker character set by `--implicit-hole` (default `¿`); see [Slides — round-trip](#round-tripping-a-slide-through-the-formatter) for why a marker is needed.
+This command will reformat the Hazel code, inserting line breaks to fit within a target width (`-w`/`--width`, default 60). Comments are preserved, but original whitespace is replaced with structured formatting. Manual refractors written with `^^probe(...)` / `^^statics(...)` trigger syntax round-trip through the formatter. Implicit operand holes (convex Grout) are rendered using the marker character set by `--implicit-hole` (default `¿`), and operator holes (concave Grout, as in `1 ⧖ 2`) always as `⧖`; see [Slides — round-trip](#round-tripping-a-slide-through-the-formatter) for why a marker is needed.
 
 You can also use `-` instead of a file path to read from standard input. For example:
 

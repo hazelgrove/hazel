@@ -8,13 +8,10 @@ open Language;
 
 let read = file => {
   let path =
-    List.find_opt(
-      Sys.file_exists,
-      [
+    List.find([
         "hazel-programs/docs/livelits/either/" ++ file,
         "../../../hazel-programs/docs/livelits/either/" ++ file,
-      ],
-    )
+      ], ~f=Sys.file_exists)
     |> Option.value(~default="hazel-programs/docs/livelits/either/" ++ file);
   let ic = open_in_bin(path);
   let text = really_input_string(ic, in_channel_length(ic));
@@ -39,13 +36,13 @@ let edited = (file, ~from, ~to_) => {
   let rec find = i =>
     if (i + k > n) {
       fail(file ++ ": no " ++ from);
-    } else if (String.sub(text, i, k) == from) {
+    } else if (String.sub(text, ~pos=i, ~len=k) == from) {
       i;
     } else {
       find(i + 1);
     };
   let i = find(0);
-  String.sub(text, 0, i) ++ to_ ++ String.sub(text, i + k, n - i - k);
+  String.sub(text, ~pos=0, ~len=i) ++ to_ ++ String.sub(text, ~pos=i + k, ~len=n - i - k);
 };
 
 let messages = Test_ExpansionErrors.messages;
@@ -150,9 +147,7 @@ let tests = (
         bool,
         "marked",
         true,
-        List.mem(
-          "^either takes a type argument: give it one with let ^name = ^either@<Type> in",
-          messages(
+        List.mem(messages(
             fst(
               load(
                 ~source="typed-direct",
@@ -163,8 +158,7 @@ let tests = (
                 ),
               ),
             ),
-          ),
-        ),
+          ), "^either takes a type argument: give it one with let ^name = ^either@<Type> in", ~equal=Poly.equal),
       )
     ),
   ],

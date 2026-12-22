@@ -6,7 +6,7 @@ open Ppx_yojson_conv_lib.Yojson_conv;
 module Model = {
   /** Typed payloads for the inline output of chat slash commands (/cost, /credits, /usage, /help).
       Carries the raw values so the view layer owns formatting. */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type cost_output = {
     cost_model: string, // "" if no model selected
     cost_input_tokens: int,
@@ -14,13 +14,13 @@ module Model = {
     cost_estimated_usd: option(float) // None when no model selected
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type credits_output = {
     credits_used: float,
     credits_total: float,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type usage_output = {
     usage_label: option(string),
     usage_is_free_tier: bool,
@@ -32,16 +32,16 @@ module Model = {
     usage_remaining: option(float),
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type help_entry = {
     help_name: string,
     help_description: string,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type help_output = {help_entries: list(help_entry)};
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type slash_command_payload =
     | CostOutput(cost_output)
     | CreditsOutput(credits_output)
@@ -51,7 +51,7 @@ module Model = {
     | Notice(string) // plain-text confirmation (e.g., toggle ack)
     | SlashError(string);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type system_kind =
     | ApiFailure
     | DeveloperNotes // Only one should exist
@@ -62,7 +62,7 @@ module Model = {
     | SlashCommandOutput(slash_command_payload) // Inline result of a chat slash command. UI-only.
     | CompactionSummary(string); // method label for UI; ends API prefix before this on older turns
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   // Separating like such, as agent messages appear on left
   // User messages appear on right
   // System messages auxillary
@@ -72,7 +72,7 @@ module Model = {
     | User
     | System(system_kind);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     id: Id.t,
     content: string,
@@ -99,7 +99,7 @@ module Utils = {
   };
 
   let mk_prompt_message = (content: string): Model.t => {
-    let sanitized_content = String.trim(content);
+    let sanitized_content = String.strip(content);
     {
       id: Id.mk(),
       content: sanitized_content,
@@ -115,7 +115,7 @@ module Utils = {
   };
   /** Shown when the user stops the agent or compaction and the HTTP reply arrives later. */
   let mk_response_cancelled_message = (~content: string): Model.t => {
-    let sanitized_content = String.trim(content);
+    let sanitized_content = String.strip(content);
     {
       id: Id.mk(),
       content: sanitized_content,
@@ -134,7 +134,7 @@ module Utils = {
       reads the typed payload off the role. Never sent to the API. */
   let mk_slash_command_output_message =
       (~payload: Model.slash_command_payload, ~content: string): Model.t => {
-    let sanitized_content = String.trim(content);
+    let sanitized_content = String.strip(content);
     {
       id: Id.mk(),
       content: sanitized_content,
@@ -151,7 +151,7 @@ module Utils = {
   let mk_retry_note_message =
       (~content: string, ~sent_to_api: bool, ~deliver_as_user_on_api: bool)
       : Model.t => {
-    let sanitized_content = String.trim(content);
+    let sanitized_content = String.strip(content);
     let api_message =
       switch (sent_to_api, deliver_as_user_on_api) {
       | (false, _) => None
@@ -179,7 +179,7 @@ module Utils = {
   };
 
   let mk_developer_notes_message = (content: string): Model.t => {
-    let sanitized_content = String.trim(content);
+    let sanitized_content = String.strip(content);
     {
       id: Id.mk(),
       content: sanitized_content,
@@ -208,10 +208,11 @@ module Utils = {
         usage: option(OpenRouter.Reply.Model.usage),
       )
       : Model.t => {
-    let sanitized_content = String.trim(content);
+    let sanitized_content = String.strip(content);
     let reasoning =
       switch (reasoning) {
-      | Some(s) when String.trim(s) != "" => Some(String.trim(s))
+      | Some(s) when !String.equal(String.strip(s), "") =>
+        Some(String.strip(s))
       | _ => None
       };
     {
@@ -235,7 +236,7 @@ module Utils = {
 
   let mk_tool_result_message =
       (tool_result: AgentToolResult.tool_result): Model.t => {
-    let sanitized_content = String.trim(tool_result.content);
+    let sanitized_content = String.strip(tool_result.content);
 
     let msg =
       switch (tool_result.success, tool_result.content_is_payload) {
@@ -269,7 +270,7 @@ module Utils = {
   };
 
   let mk_user_message = (content: string): Model.t => {
-    let sanitized_content = String.trim(content);
+    let sanitized_content = String.strip(content);
     {
       id: Id.mk(),
       content: sanitized_content,
@@ -294,10 +295,10 @@ module Utils = {
         workbench_content: string,
       )
       : string => {
-    let sanitized_agent_editor_content = String.trim(agent_editor_content);
-    let sanitized_static_errors_content = String.trim(static_errors_content);
-    let sanitized_test_results_content = String.trim(test_results_content);
-    let sanitized_workbench_content = String.trim(workbench_content);
+    let sanitized_agent_editor_content = String.strip(agent_editor_content);
+    let sanitized_static_errors_content = String.strip(static_errors_content);
+    let sanitized_test_results_content = String.strip(test_results_content);
+    let sanitized_workbench_content = String.strip(workbench_content);
 
     let session_mode_label = AgentGlobals.session_mode_label(session_mode);
     let session_mode_block =
@@ -382,7 +383,7 @@ module Utils = {
   };
 
   let mk_api_failure_message = (content: string): Model.t => {
-    let sanitized_content = String.trim(content);
+    let sanitized_content = String.strip(content);
     {
       id: Id.mk(),
       content: sanitized_content,
@@ -398,7 +399,7 @@ module Utils = {
 
   /** Summary of prior turns for the API; [method] is shown in the chat UI. */
   let mk_compaction_summary = (~method: string, content: string): Model.t => {
-    let sanitized_content = String.trim(content);
+    let sanitized_content = String.strip(content);
     let api_text =
       "[Prior conversation summary — "
       ++ method
@@ -414,14 +415,6 @@ module Utils = {
       current_child: None,
       reasoning: None,
       reasoning_duration_ms: None,
-    };
-  };
-
-  let api_message_of_message =
-      (message: Model.t): option(OpenRouter.Message.Model.t) => {
-    switch (message.api_message) {
-    | Some(api_message) => Some(api_message)
-    | None => None
     };
   };
 
@@ -522,7 +515,7 @@ module Utils = {
 };
 
 module Update = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | SetToolResultExpanded(bool);
 

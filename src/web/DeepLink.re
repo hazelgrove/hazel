@@ -44,7 +44,7 @@ module Sidebar = SidebarModel.Settings;
 let key = (s: string): string =>
   String.to_seq(s)
   |> Seq.filter_map(c =>
-       switch (Char.lowercase_ascii(c)) {
+       switch (Char.lowercase(c)) {
        | 'a' .. 'z' as c
        | '0' .. '9' as c => Some(c)
        | _ => None
@@ -73,10 +73,10 @@ let variant =
       name: string,
     )
     : option('a) => {
-  let* wanted = param(name) |> Option.map(key);
-  switch (List.find_opt(((alias, _)) => key(alias) == wanted, aliases)) {
+  let* wanted = param(name) |> Option.map(~f=key);
+  switch (List.find(aliases, ~f=((alias, _)) => key(alias) == wanted)) {
   | Some((_, value)) => Some(value)
-  | None => List.find_opt(value => key(show(value)) == wanted, all)
+  | None => List.find(all, ~f=value => key(show(value)) == wanted)
   };
 };
 
@@ -89,11 +89,11 @@ let slide = (): option(string) => param("slide");
    slide being added, removed or renamed in a browser that has been here
    before. */
 let slide_index = (names: list(string)): option(int) => {
-  let* wanted = slide() |> Option.map(key);
+  let* wanted = slide() |> Option.map(~f=key);
   names
-  |> List.mapi((i, name) => (i, key(name)))
-  |> List.find_opt(((_, name)) => name == wanted)
-  |> Option.map(fst);
+  |> List.mapi(~f=(i, name) => (i, key(name)))
+  |> List.find(~f=((_, name)) => name == wanted)
+  |> Option.map(~f=fst);
 };
 
 /* --- The sidebar --- */
@@ -116,7 +116,7 @@ type panel_request =
   | Open(Sidebar.panel);
 
 let panel = (): option(panel_request) =>
-  switch (param("panel") |> Option.map(key)) {
+  switch (param("panel") |> Option.map(~f=key)) {
   | None => None
   | Some("none" | "off" | "closed") => Some(Closed)
   | Some(_) =>
@@ -126,7 +126,7 @@ let panel = (): option(panel_request) =>
       ~aliases=panel_aliases @ [("documentation", LanguageDocumentation)],
       "panel",
     )
-    |> Option.map(p => Open(p))
+    |> Option.map(~f=p => Open(p))
   };
 
 /* The settings a link asks for, over the ones that were stored. */
@@ -158,16 +158,16 @@ let line_end = 10_000;
 /* `<line>` or `<line>,<column>`, 1-based, as the gutter numbers them. */
 let point = (~default_col: int, s: string): option(Point.t) => {
   let clamp = n => max(n - 1, 0);
-  switch (String.split_on_char(',', String.trim(s))) {
+  switch (String.split(String.strip(s), ~on=',')) {
   | [row] =>
-    let+ row = int_of_string_opt(String.trim(row));
+    let+ row = Int.of_string_opt(String.strip(row));
     Point.{
       row: clamp(row),
       col: clamp(default_col),
     };
   | [row, col] =>
-    let* row = int_of_string_opt(String.trim(row));
-    let+ col = int_of_string_opt(String.trim(col));
+    let* row = Int.of_string_opt(String.strip(row));
+    let+ col = Int.of_string_opt(String.strip(col));
     Point.{
       row: clamp(row),
       col: clamp(col),
@@ -179,7 +179,7 @@ let point = (~default_col: int, s: string): option(Point.t) => {
 /* `<point>-<point>`: the first point without a column starts at the head of
    its line, the second without one runs to the end of its line. */
 let span = (s: string): option((Point.t, Point.t)) =>
-  switch (String.split_on_char('-', s)) {
+  switch (String.split(s, ~on='-')) {
   | [from_, to_] =>
     let* from_ = point(~default_col=1, from_);
     let+ to_ = point(~default_col=line_end, to_);
@@ -194,10 +194,10 @@ let action = (): option(Action.t) =>
   switch (param("select"), param("caret")) {
   | (Some(select), _) =>
     span(select)
-    |> Option.map(points => Action.Select(Action.PointToPoint(points)))
+    |> Option.map(~f=points => Action.Select(Action.PointToPoint(points)))
   | (None, Some(caret)) =>
     point(~default_col=1, caret)
-    |> Option.map(p => Action.Move(Action.Point(p, None)))
+    |> Option.map(~f=p => Action.Move(Action.Point(p, None)))
   | (None, None) => None
   };
 
@@ -208,27 +208,24 @@ let action = (): option(Action.t) =>
    percent-encoded title would work too and is unreadable. */
 let slug = (s: string): string => {
   let out = Buffer.create(String.length(s));
-  String.iter(
-    c =>
-      switch (Char.lowercase_ascii(c)) {
+  String.iter(s, ~f=c =>
+      switch (Char.lowercase(c)) {
       | ('a' .. 'z' | '0' .. '9') as c => Buffer.add_char(out, c)
       | _ =>
         if (Buffer.length(out) > 0
             && Buffer.nth(out, Buffer.length(out) - 1) != '-') {
           Buffer.add_char(out, '-');
         }
-      },
-    s,
-  );
+      });
   let out = Buffer.contents(out);
   /* A trailing separator comes from trailing punctuation, and says nothing. */
   String.length(out) > 0 && out.[String.length(out) - 1] == '-'
-    ? String.sub(out, 0, String.length(out) - 1) : out;
+    ? String.sub(out, ~pos=0, ~len=String.length(out) - 1) : out;
 };
 
 /* The shortest spelling that reads back as this panel. */
 let panel_key = (p: Sidebar.panel): string =>
-  switch (List.find_opt(((_, q)) => q == p, panel_aliases)) {
+  switch (List.find(panel_aliases, ~f=((_, q)) => q == p)) {
   | Some((alias, _)) => alias
   | None => slug(Sidebar.show_panel(p))
   };

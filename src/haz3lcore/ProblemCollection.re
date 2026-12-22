@@ -1,9 +1,10 @@
 open Util;
 open Language;
+open Poly;
 
 /* ---------- Problem category ---------- */
 
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type problem_category =
   | Syntax
   | Hole
@@ -45,13 +46,8 @@ type problem_context = {
   nearest_measured_id: Id.t => option(Id.t),
 };
 
-/* Walk `id` and its ancestors (innermost-first via Statics.Map) and
-   return the first one present in `measured`. The ancestor lookup is
-   only forced if `id` itself is missing from `measured`. */
-let nearest_measured_id =
-    (~info_map: Statics.Map.t, ~measured: Measured.t, id: Id.t): option(Id.t) =>
-  Seq.cons(id, () => List.to_seq(Statics.Map.ancestors_of(id, info_map), ()))
-  |> Seq.find(anc => Measured.find_by_id(anc, measured) != None);
+/* `id`, or its nearest ancestor present in `measured`. */
+let nearest_measured_id = ErrorSites.located;
 
 let make_problem_context =
     (
@@ -66,12 +62,13 @@ let make_problem_context =
     let reversed = List.rev(measured.piece_rows);
     let (line_numbers_rev, _) =
       List.fold_left(
-        ((acc, line_count), row) =>
-          switch (row) {
-          | [] => ([None, ...acc], line_count)
-          | _ => ([Some(line_count), ...acc], line_count + 1)
-          },
-        ([], 1),
+        ~f=
+          ((acc, line_count), row) =>
+            switch (row) {
+            | [] => ([None, ...acc], line_count)
+            | _ => ([Some(line_count), ...acc], line_count + 1)
+            },
+        ~init=([], 1),
         reversed,
       );
     let mapping = Array.of_list(List.rev(line_numbers_rev));
@@ -82,20 +79,20 @@ let make_problem_context =
   let resolve_nearest = id => nearest_measured_id(~info_map, ~measured, id);
   let pos = id =>
     switch (
-      Option.bind(resolve_nearest(id), anc =>
+      Option.bind(resolve_nearest(id), ~f=anc =>
         Measured.find_by_id(anc, measured)
       )
     ) {
     | Some(m) => m.origin
     | None => {
-        row: max_int,
-        col: max_int,
+        row: Int.max_value,
+        col: Int.max_value,
       }
     };
   /* Statics may span multiple editors; restrict ids to this editor's
      own term so problems don't leak across groups. */
   let id_in_this_editor = id =>
-    TermData.root_piece(id, syntax.term_data) != None;
+    Option.is_some(TermData.root_piece(id, syntax.term_data));
   /* One error, one row. A transparent wrapper re-states the marks of the
      term it wraps (`Parens` and `Projector` in Statics pass `~marks`
      straight through), so a single error occupies a chain of nested ids:
@@ -111,28 +108,20 @@ let make_problem_context =
     | None => false
     };
   let wrappers_of = (id: Id.t): list(Id.t) =>
-    switch (Option.map(Info.marks_of, Statics.Map.lookup(id, info_map))) {
+    switch (Option.map(Statics.Map.lookup(id, info_map), ~f=Info.marks_of)) {
     /* An error reported without marks (Drv) has no chain to collapse;
        [] is physically equal to every other [], so never compare it. */
     | None
     | Some([]) => []
     | Some(marks) =>
       Statics.Map.ancestors_of(id, info_map)
-      |> List.filter(inherits_marks(marks))
+      |> List.filter(~f=inherits_marks(marks))
     };
   /* The innermost id of a chain owns the mark; the wrappers above it are
      the ones to drop. */
   let inherited =
-    List.fold_left(
-      (acc, id) =>
-        List.fold_left(
-          (acc, anc) => Id.Set.add(anc, acc),
-          acc,
-          wrappers_of(id),
-        ),
-      Id.Set.empty,
-      statics.error_ids,
-    );
+    List.fold_left(statics.error_ids, ~init=Id.Set.empty, ~f=(acc, id) =>
+        List.fold_left(wrappers_of(id), ~init=acc, ~f=(acc, anc) => Id.Set.add(anc, acc)));
   /* Ids under a projector are invisible — absent from `measured` — so
      when the owner of a mark is hidden, report the innermost wrapper the
      user can actually see instead of the owner itself. */
@@ -141,40 +130,42 @@ let make_problem_context =
     | Some(_) => id
     | None =>
       wrappers_of(id)
-      |> List.find_opt(anc => Measured.find_by_id(anc, measured) != None)
+      |> List.find(~f=anc => Measured.find_by_id(anc, measured) != None)
       |> Option.value(~default=id)
     };
   /* Partition error_ids into syntax and static in a single pass */
   let (syntax_error_ids, static_error_ids) =
     List.fold_right(
-      (id, (syn, stat)) =>
-        switch (Statics.Map.lookup(id, info_map)) {
-        | Some(ci)
-            when
-              Info.is_error(ci)
-              && id_in_this_editor(id)
-              && !Id.Set.mem(id, inherited) =>
-          let id = reported_id(id);
-          if (Info.is_syntax_error(ci)) {
-            ([(id, ci), ...syn], stat);
-          } else {
-            (syn, [(id, ci), ...stat]);
-          };
-        | _ => (syn, stat)
-        },
+      ~f=
+        (id, (syn, stat)) =>
+          /* Each problem keeps its own id: several can be folded into one
+             projector. Whether it is in this editor is judged where it is
+             shown, as syntax a projector folds away has no piece here. */
+          switch (Statics.Map.lookup(id, info_map), resolve_nearest(id)) {
+          | (Some(ci), Some(shown))
+              when Info.is_error(ci) && id_in_this_editor(shown) =>
+            if (Info.is_syntax_error(ci)) {
+              ([(id, ci), ...syn], stat);
+            } else {
+              (syn, [(id, ci), ...stat]);
+            }
+          | _ => (syn, stat)
+          },
+      ~init=([], []),
       statics.error_ids,
-      ([], []),
     );
   /* Collect warning ids with their info */
   let warning_ids =
     if (display_warnings) {
       List.filter_map(
-        id =>
-          switch (Statics.Map.lookup(id, info_map)) {
-          | Some(ci) when Info.is_warning(ci) && id_in_this_editor(id) =>
-            Some((id, ci))
-          | _ => None
-          },
+        ~f=
+          id =>
+            switch (Statics.Map.lookup(id, info_map), resolve_nearest(id)) {
+            | (Some(ci), Some(shown))
+                when Info.is_warning(ci) && id_in_this_editor(shown) =>
+              Some((id, ci))
+            | _ => None
+            },
         statics.warning_ids,
       );
     } else {
@@ -183,17 +174,17 @@ let make_problem_context =
   /* Collect holes once and partition into convex (empty holes) and concave (missing operators) */
   let all_holes = Segment.holes(syntax.main_splice.segment);
   let (hole_ids, concave_holes) =
-    List.partition((g: Grout.t) => g.shape == Convex, all_holes);
+    List.partition_tf(~f=(g: Grout.t) => g.shape == Convex, all_holes);
   /* Collect projector errors with their kinds */
   let projector_errors =
     Id.Map.fold(
-      (id, err: ProjectorBase.error, acc) =>
-        switch (Id.Map.find_opt(id, syntax.projectors)) {
-        | Some(p) => [(id, p.kind, err), ...acc]
-        | None => acc
-        },
       syntax.projector_errors,
-      [],
+      ~init=[],
+      ~f=(~key as id, ~data as err: ProjectorBase.error, acc) =>
+      switch (Id.Map.find(syntax.projectors, id)) {
+      | Some(p) => [(id, p.kind, err), ...acc]
+      | None => acc
+      }
     );
   {
     info_map,
@@ -214,13 +205,13 @@ let make_problem_context =
 /* ---------- Per-category collection (lazy) ---------- */
 
 let collect_category =
-    (ctx: problem_context, cat: problem_category): Seq.t(problem) =>
+    (ctx: problem_context, cat: problem_category): Sequence.t(problem) =>
   switch (cat) {
   | Syntax =>
     let grout_seq =
       ctx.concave_holes
-      |> List.to_seq
-      |> Seq.map((g: Grout.t) =>
+      |> Sequence.of_list
+      |> Sequence.map(~f=(g: Grout.t) =>
            {
              id: g.id,
              category: Syntax,
@@ -229,14 +220,18 @@ let collect_category =
          );
     let incomplete_seq =
       Segment.incomplete_tiles_deep(ctx.segment)
-      |> List.to_seq
-      |> Seq.map((t: Tile.t) => {
-           let all_indices = List.init(Tile.arity(t), Fun.id);
+      |> Sequence.of_list
+      |> Sequence.map(~f=(t: Tile.t) => {
+           let all_indices = List.init(Tile.arity(t), ~f=Fn.id);
            let missing_labels =
-             List.filter(i => !List.mem(i, t.shards), all_indices)
-             |> List.map(i => Tile.token(t, i));
+             List.filter(
+               ~f=i => !List.mem(t.shards, i, ~equal=Int.equal),
+               all_indices,
+             )
+             |> List.map(~f=i => Tile.token(t, i));
            let description =
-             "Incomplete: missing " ++ String.concat(", ", missing_labels);
+             "Incomplete: missing "
+             ++ String.concat(~sep=", ", missing_labels);
            {
              id: t.id,
              category: Syntax,
@@ -245,19 +240,22 @@ let collect_category =
          });
     let syntax_info_seq =
       ctx.syntax_error_ids
-      |> List.to_seq
-      |> Seq.map(((id, ci)) =>
+      |> Sequence.of_list
+      |> Sequence.map(~f=((id, ci)) =>
            {
              id,
              category: Syntax,
              source: FromInfo(ci),
            }
          );
-    Seq.append(grout_seq, Seq.append(incomplete_seq, syntax_info_seq));
+    Sequence.append(
+      grout_seq,
+      Sequence.append(incomplete_seq, syntax_info_seq),
+    );
   | Hole =>
     ctx.hole_ids
-    |> List.to_seq
-    |> Seq.map((g: Grout.t) =>
+    |> Sequence.of_list
+    |> Sequence.map(~f=(g: Grout.t) =>
          {
            id: g.id,
            category: Hole,
@@ -266,8 +264,8 @@ let collect_category =
        )
   | Static =>
     ctx.static_error_ids
-    |> List.to_seq
-    |> Seq.map(((id, ci)) =>
+    |> Sequence.of_list
+    |> Sequence.map(~f=((id, ci)) =>
          {
            id,
            category: Static,
@@ -276,8 +274,8 @@ let collect_category =
        )
   | Warning =>
     ctx.warning_ids
-    |> List.to_seq
-    |> Seq.map(((id, ci)) =>
+    |> Sequence.of_list
+    |> Sequence.map(~f=((id, ci)) =>
          {
            id,
            category: Warning,
@@ -286,8 +284,8 @@ let collect_category =
        )
   | Projector =>
     ctx.projector_errors
-    |> List.to_seq
-    |> Seq.map(((id, kind, err)) =>
+    |> Sequence.of_list
+    |> Sequence.map(~f=((id, kind, err)) =>
          {
            id,
            category: Projector,
@@ -300,7 +298,7 @@ let collect_category =
 
 let collect_all_problems = (ctx: problem_context): list(problem) => {
   [Syntax, Hole, Static, Warning, Projector]
-  |> List.concat_map(cat => collect_category(ctx, cat) |> List.of_seq);
+  |> List.concat_map(~f=cat => collect_category(ctx, cat) |> Sequence.to_list);
 };
 
 /* ---------- Grouped multi-editor collection ---------- */
@@ -361,7 +359,7 @@ type problem_collection = {
 let make =
     (~display_warnings: bool, inputs: list(editor_group_input))
     : problem_collection => {
-  let seen: Hashtbl.t((Id.t, problem_category), unit) = Hashtbl.create(64);
+  let seen: Hash_set.t((Id.t, problem_category)) = Hash_set.Poly.create();
   let collect_source = (source: editor_source) => {
     let ctx =
       make_problem_context(
@@ -371,85 +369,93 @@ let make =
       );
     let problems_by_category =
       List.map(
-        cat => {
-          let deduped =
-            collect_category(ctx, cat)
-            |> Seq.filter((p: problem) => {
-                 let key = (p.id, cat);
-                 if (Hashtbl.mem(seen, key)) {
-                   false;
-                 } else {
-                   Hashtbl.add(seen, key, ());
-                   true;
-                 };
-               })
-            |> List.of_seq;
-          let located =
-            deduped
-            |> List.map(p =>
-                 {
-                   problem: p,
-                   measured: ctx.measured,
-                   row_to_line: ctx.row_to_line,
-                   nearest_measured_id: ctx.nearest_measured_id,
-                   pos: ctx.pos(p.id),
-                 }
-               )
-            |> List.sort((a, b) => compare(a.pos, b.pos));
-          (cat, located);
-        },
+        ~f=
+          cat => {
+            let deduped =
+              collect_category(ctx, cat)
+              |> Sequence.filter(~f=(p: problem) => {
+                   let key = (p.id, cat);
+                   if (Hash_set.mem(seen, key)) {
+                     false;
+                   } else {
+                     Hash_set.add(seen, key);
+                     true;
+                   };
+                 })
+              |> Sequence.to_list;
+            let located =
+              deduped
+              |> List.map(~f=p =>
+                   {
+                     problem: p,
+                     measured: ctx.measured,
+                     row_to_line: ctx.row_to_line,
+                     nearest_measured_id: ctx.nearest_measured_id,
+                     pos: ctx.pos(p.id),
+                   }
+                 )
+              |> List.sort(~compare=(a, b) => compare(a.pos, b.pos));
+            (cat, located);
+          },
         [Syntax, Hole, Static, Warning],
       );
     problems_by_category;
   };
   let groups =
     List.map(
-      (input: editor_group_input) => {
-        let per_source = List.map(collect_source, input.sources);
-        /* Concat per-source problems per category, preserving input
-           order across sources. */
-        let problems_by_category =
-          List.map(
-            cat =>
-              (
-                cat,
-                List.concat_map(
-                  pbc => Option.value(List.assoc_opt(cat, pbc), ~default=[]),
-                  per_source,
-                ),
-              ),
-            [Syntax, Hole, Static, Warning],
-          );
-        let counts =
-          List.map(
-            ((cat, ps)) => (cat, List.length(ps)),
+      ~f=
+        (input: editor_group_input) => {
+          let per_source = List.map(~f=collect_source, input.sources);
+          /* Concat per-source problems per category, preserving input
+             order across sources. */
+          let problems_by_category =
+            List.map(
+              ~f=
+                cat =>
+                  (
+                    cat,
+                    List.concat_map(
+                      ~f=
+                        pbc =>
+                          Option.value(
+                            List.Assoc.find(pbc, cat, ~equal=Poly.equal),
+                            ~default=[],
+                          ),
+                      per_source,
+                    ),
+                  ),
+              [Syntax, Hole, Static, Warning],
+            );
+          let counts =
+            List.map(
+              ~f=((cat, ps)) => (cat, List.length(ps)),
+              problems_by_category,
+            );
+          {
+            label: input.label,
+            single_source:
+              switch (input.sources) {
+              | []
+              | [_] => true
+              | _ => false
+              },
             problems_by_category,
-          );
-        {
-          label: input.label,
-          single_source:
-            switch (input.sources) {
-            | []
-            | [_] => true
-            | _ => false
-            },
-          problems_by_category,
-          counts,
-        };
-      },
+            counts,
+          };
+        },
       inputs,
     );
   let counts =
     [Syntax, Hole, Static, Warning]
-    |> List.map(cat =>
+    |> List.map(~f=cat =>
          (
            cat,
-           groups
-           |> List.to_seq
-           |> Seq.map((g: problem_group) =>
-                Option.value(List.assoc_opt(cat, g.counts), ~default=0)
-              )
-           |> Seq.fold_left((+), 0),
+           List.sum((module Int), groups, ~f=(g: problem_group) =>
+             Option.value(
+               List.Assoc.find(g.counts, cat, ~equal=Poly.equal),
+               ~default=0,
+             )
+           ),
          )
        );
   {

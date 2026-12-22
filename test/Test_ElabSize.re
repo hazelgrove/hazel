@@ -44,8 +44,7 @@ let small = () => {
 let by_path = () => {
   let e = elab(builder);
   let html_list =
-    List.exists(
-      (t: Typ.t) =>
+    List.exists(ascribed(e), ~f=(t: Typ.t) =>
         switch (Typ.term_of(t)) {
         | List(inner) =>
           switch (Typ.term_of(inner)) {
@@ -53,9 +52,7 @@ let by_path = () => {
           | _ => false
           }
         | _ => false
-        },
-      ascribed(e),
-    );
+        });
   check(bool, "[] is ascribed [Html.T]", true, html_list);
 };
 

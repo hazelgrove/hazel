@@ -13,19 +13,16 @@ let free_marks = (m: Statics.Map.t): list(string) =>
     (_, info, acc) =>
       switch ((info: Info.t)) {
       | InfoExp({marks, _}) =>
-        List.filter_map(
-          fun
+        List.filter_map(marks, ~f=fun
           | Mark.Free(x) => Some(x)
-          | _ => None,
-          marks,
-        )
+          | _ => None)
         @ acc
       | _ => acc
       },
     m,
     [],
   )
-  |> List.sort_uniq(compare);
+  |> List.dedup_and_sort(~compare=compare);
 
 let error_count = (m: Statics.Map.t): int =>
   Id.Map.fold(
@@ -72,14 +69,11 @@ let tests = (
           list(string),
           "one tile",
           ["quote end"],
-          List.filter_map(
-            (p: Piece.t) =>
+          List.filter_map(seg, ~f=(p: Piece.t) =>
               switch (p) {
-              | Tile(t) => Some(String.concat(" ", Tile.label(t)))
+              | Tile(t) => Some(String.concat(~sep=" ", Tile.label(t)))
               | _ => None
-              },
-            seg,
-          ),
+              }),
         );
         check(
           string,
@@ -168,14 +162,11 @@ let tests = (
           bool,
           "a quote ... end tile, not a variable",
           true,
-          List.exists(
-            (p: Piece.t) =>
+          List.exists(seg, ~f=(p: Piece.t) =>
               switch (p) {
               | Tile(t) => Tile.label(t) == ["quote", "end"]
               | _ => false
-              },
-            seg,
-          ),
+              }),
         );
       },
     ),
@@ -232,13 +223,10 @@ let bad_expansion = (m: Statics.Map.t): bool =>
 /* The Color slide, loaded as the editor loads it, statics and all. */
 let slide = (file: string) => {
   let path =
-    List.find_opt(
-      Sys.file_exists,
-      [
+    List.find([
         "hazel-programs/docs/livelits/" ++ file,
         "../../../hazel-programs/docs/livelits/" ++ file,
-      ],
-    )
+      ], ~f=Sys.file_exists)
     |> Option.value(~default="hazel-programs/docs/livelits/" ++ file);
   let ic = open_in_bin(path);
   let text = really_input_string(ic, in_channel_length(ic));
@@ -336,7 +324,7 @@ let macro_tests = (
           list(list(string)),
           "one closure, over string_length",
           [["string_length"]],
-          List.map(env => List.map(fst, Environment.to_list(env)), envs^),
+          List.map(envs^, ~f=env => List.map(Environment.to_list(env), ~f=fst)),
         );
       },
     ),
@@ -388,7 +376,7 @@ let macro_tests = (
             m,
             [],
           )
-          |> List.sort_uniq(String.compare),
+          |> List.dedup_and_sort(~compare=String.compare),
         );
         let v = Evaluator.evaluate(~env=Builtins.env_init, elab) |> fst;
         /* shown: 10..20 at 50%; by_name, nested: 0..100; computed:
@@ -584,8 +572,13 @@ let abs_tests = (
       )
     ),
     test_case("each Livelit Hygiene slide means what it says", `Quick, () =>
-      List.iter(
-        ((file, expected)) => {
+      List.iter([
+          ("about.hz", "\"see the four slides that follow\""),
+          ("capture.hz", "11"),
+          ("context.hz", "3"),
+          ("generated-binders.hz", "[2, 2]"),
+          ("abs.hz", "[1, 2]"),
+        ], ~f=((file, expected)) => {
           let (m, elab) = slide("hygiene/" ++ file);
           check(
             bool,
@@ -595,15 +588,7 @@ let abs_tests = (
           );
           let v = Evaluator.evaluate(~env=Builtins.env_init, elab) |> fst;
           check(Test_Evaluator_Prelude.dhexp_typ, file, run(expected), v);
-        },
-        [
-          ("about.hz", "\"see the four slides that follow\""),
-          ("capture.hz", "11"),
-          ("context.hz", "3"),
-          ("generated-binders.hz", "[2, 2]"),
-          ("abs.hz", "[1, 2]"),
-        ],
-      )
+        })
     ),
     test_case("a client's x is not confused with an Abs binder", `Quick, () =>
       Test_UserLivelits.run_test(

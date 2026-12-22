@@ -29,7 +29,7 @@ let messages = (m: Statics.Map.t): list(string) =>
     m,
     [],
   )
-  |> List.sort_uniq(String.compare);
+  |> List.dedup_and_sort(~compare=String.compare);
 
 /* How many uses carry a use-site expansion mark. A use spreads one info
    over several ids, and the editor's ^^livelit(...) wrapper carries the
@@ -46,13 +46,10 @@ let marked_uses = (m: Statics.Map.t): int =>
               | _ => false
               }
             )
-            && List.exists(
-                 fun
+            && List.exists(marks, ~f=fun
                  | Mark.BadMacroExpansion(_)
                  | Mark.BadLivelitExpansion(_) => true
-                 | _ => false,
-                 marks,
-               ) =>
+                 | _ => false) =>
         Id.Set.add(Exp.rep_id(user_term), acc)
       | _ => acc
       },

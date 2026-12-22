@@ -13,7 +13,7 @@ type context = {
 let of_lesson = (lesson: Tutorial.p('a)): option(context) => {
   let config = TutorialProbeConfig.of_slide(lesson.module_name);
   let probe_config: option(TutorialProbeConfig.t) =
-    config.flags == [] ? None : Some(config);
+    List.is_empty(config.flags) ? None : Some(config);
   switch (lesson.task_reference, probe_config) {
   | (None, None) => None
   | (reference, probe_config) =>
@@ -35,7 +35,7 @@ let strip_view =
       ~config: TutorialProbeConfig.t,
     )
     : list(Node.t) => {
-  let {TutorialProbeConfig.flags, new_flags, initial: _} = config;
+  let { TutorialProbeConfig.flags, new_flags, initial: _ } = config;
   let toggles =
     (
       mem(flags, AutoProbe)
@@ -53,7 +53,7 @@ let strip_view =
         : []
     );
   let toggle_panel =
-    toggles == []
+    List.is_empty(toggles)
       ? [] : [div(~attrs=[clss(["toggle-controls", "panel"])], toggles)];
   let legend =
     mem(flags, Legend)
@@ -81,20 +81,25 @@ let console_header = (~explain_this_inject): Node.t => {
     explain_this_inject(ExplainThisUpdate.SpecificityOpen(true));
   };
   let is_ref = ! console_mode^;
-  div(
-    ~attrs=[clss(["main-title"])],
+  div_c(
+    "main-title",
     [
       span(
         ~attrs=
           [clss(["mode-label"] @ (is_ref ? ["active"] : ["inactive"]))]
-          @ (is_ref ? [] : [Attr.on_pointerdown(switch_to(false))]),
+          @ (
+            is_ref
+              ? [] : [Attr.on_pointerdown_js_of_ocaml(switch_to(false))]
+          ),
         [text("Reference")],
       ),
-      span(~attrs=[clss(["mode-separator"])], [text(" / ")]),
+      span_c("mode-separator", [text(" / ")]),
       span(
         ~attrs=
           [clss(["mode-label"] @ (is_ref ? ["inactive"] : ["active"]))]
-          @ (is_ref ? [Attr.on_pointerdown(switch_to(true))] : []),
+          @ (
+            is_ref ? [Attr.on_pointerdown_js_of_ocaml(switch_to(true))] : []
+          ),
         [text("Console")],
       ),
     ],
@@ -120,39 +125,32 @@ let view =
     };
   let section_nodes =
     List.map(
-      ((heading, content)) =>
-        switch (heading) {
-        | Option.None =>
-          div(
-            ~attrs=[clss(["task-reference-preamble"])],
-            render_md(content),
-          )
-        | Option.Some(h) =>
-          Node.details(
-            ~attrs=[
-              clss(["task-reference-section"]),
-              Attr.create("open", ""),
-            ],
-            [
-              Node.summary(
-                ~attrs=[clss(["task-reference-section-title"])],
-                [text(h)],
-              ),
-              div(
-                ~attrs=[clss(["task-reference-section-body"])],
-                render_md(content),
-              ),
-            ],
-          )
-        },
+      ~f=
+        ((heading: option(string), content)) =>
+          switch (heading) {
+          | None => div_c("task-reference-preamble", render_md(content))
+          | Some(h) =>
+            Node.details(
+              ~attrs=[
+                clss(["task-reference-section"]),
+                Attr.create("open", ""),
+              ],
+              [
+                Node.summary(
+                  ~attrs=[clss(["task-reference-section-title"])],
+                  [text(h)],
+                ),
+                div_c("task-reference-section-body", render_md(content)),
+              ],
+            )
+          },
       sections,
     );
-  let body_div = div(~attrs=[clss(["task-reference-body"])], section_nodes);
+  let body_div = div_c("task-reference-body", section_nodes);
   let console_on =
-    switch (context.probe_config) {
-    | Some(config) => mem(config.flags, Console)
-    | None => false
-    };
+    Option.exists(context.probe_config, ~f=config =>
+      mem(config.flags, Console)
+    );
   let strip = () =>
     switch (context.probe_config) {
     | Some(config) => strip_view(~globals, ~explain_this_inject, ~config)
@@ -169,8 +167,8 @@ let view =
       console_mode^
         ? ProbeSidebar.printarium_body(~explain_this_inject, ~editor)
         : strip() @ [body_div];
-    div(
-      ~attrs=[clss(["task-reference-panel"])],
+    div_c(
+      "task-reference-panel",
       [
         div(
           ~attrs=[Attr.id("probe-sidebar"), clss(["tutorial-probe-strip"])],
@@ -181,7 +179,7 @@ let view =
   } else {
     let strip = strip();
     let strip_div =
-      strip == []
+      List.is_empty(strip)
         ? []
         : [
           div(
@@ -192,17 +190,12 @@ let view =
             strip,
           ),
         ];
-    div(
-      ~attrs=[clss(["task-reference-panel"])],
+    div_c(
+      "task-reference-panel",
       [
-        div(
-          ~attrs=[clss(["task-reference-header"])],
-          [
-            div(
-              ~attrs=[clss(["task-reference-title"])],
-              [text("Task Reference")],
-            ),
-          ],
+        div_c(
+          "task-reference-header",
+          [div_c("task-reference-title", [text("Task Reference")])],
         ),
         ...strip_div @ [body_div],
       ],

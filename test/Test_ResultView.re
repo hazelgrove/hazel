@@ -9,13 +9,10 @@ let file = "result-view.hz";
 
 let read = () => {
   let path =
-    List.find_opt(
-      Sys.file_exists,
-      [
+    List.find([
         "hazel-programs/docs/livelits/" ++ file,
         "../../../hazel-programs/docs/livelits/" ++ file,
-      ],
-    )
+      ], ~f=Sys.file_exists)
     |> Option.value(~default="hazel-programs/docs/livelits/" ++ file);
   let ic = open_in_bin(path);
   let text = really_input_string(ic, in_channel_length(ic));
@@ -40,13 +37,13 @@ let edited = (~from, ~to_) => {
   let rec find = i =>
     if (i + k > n) {
       fail(file ++ ": no " ++ from);
-    } else if (String.sub(text, i, k) == from) {
+    } else if (String.sub(text, ~pos=i, ~len=k) == from) {
       i;
     } else {
       find(i + 1);
     };
   let i = find(0);
-  String.sub(text, 0, i) ++ to_ ++ String.sub(text, i + k, n - i - k);
+  String.sub(text, ~pos=0, ~len=i) ++ to_ ++ String.sub(text, ~pos=i + k, ~len=n - i - k);
 };
 
 let messages = Test_ExpansionErrors.messages;
@@ -60,7 +57,7 @@ let rec count = (name, d) =>
       switch (of_tuple(d), of_list(d)) {
       | (Some(ds), _)
       | (None, Some(ds)) =>
-        List.fold_left((k, d) => k + count(name, d), 0, ds)
+        List.fold_left(ds, ~init=0, ~f=(k, d) => k + count(name, d))
       | (None, None) => 0
       }
     }
@@ -94,13 +91,13 @@ let tests = (
         let rec find = i =>
           if (i + String.length(marker) > String.length(slide)) {
             fail("no end of the ^sheet definition");
-          } else if (String.sub(slide, i, String.length(marker)) == marker) {
+          } else if (String.sub(slide, ~pos=i, ~len=String.length(marker)) == marker) {
             i + String.length(marker);
           } else {
             find(i + 1);
           };
         let program =
-          String.sub(slide, 0, find(0))
+          String.sub(slide, ~pos=0, ~len=find(0))
           ++ " ^sheet.view((sel = 0, a = SpliceRef((\"a\", 12)), "
           ++ "b = SpliceRef((\"b\", ?)), c = SpliceRef((\"c\", 36))))";
         switch (Haz3lcore.ViewCmdRunner.run(Test_UserLivelits.run(program))) {

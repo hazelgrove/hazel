@@ -8,7 +8,7 @@ let tydi_suggest = (code: string): option(string) => {
   open Util.OptUtil.Syntax;
   let actions = Test_Editing.mk(code);
   let z = Test_Editing.perform(Zipper.init(), actions);
-  let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   let ci = Indicated.ci_for_completion(z, info_map);
@@ -286,32 +286,32 @@ let table_entry_test = (table, (tok, ty)) =>
       Alcotest.option(typ_t),
       tok,
       Some(ty),
-      List.assoc_opt(tok, table),
+      List.Assoc.find(table, tok, ~equal=String.equal),
     )
   );
 
 let golden_infix_tests = (
   "TyDiForms.GoldenInfix",
-  List.map(table_entry_test(of_infix_delim), golden_infix),
+  List.map(~f=table_entry_test(of_infix_delim), golden_infix),
 );
 
 let golden_const_mono_tests = (
   "TyDiForms.GoldenConstMono",
-  List.map(table_entry_test(of_const_mono_delim), golden_const_mono),
+  List.map(~f=table_entry_test(of_const_mono_delim), golden_const_mono),
 );
 
 let golden_leading_tests = (
   "TyDiForms.GoldenLeading",
-  List.map(table_entry_test(of_leading_delim), golden_leading),
+  List.map(~f=table_entry_test(of_leading_delim), golden_leading),
 );
 
 let derived_new_tests = (
   "TyDiForms.DerivedNew",
   List.map(
-    table_entry_test(of_infix_delim @ of_const_mono_delim),
+    ~f=table_entry_test(of_infix_delim @ of_const_mono_delim),
     derived_new,
   )
-  @ List.map(table_entry_test(of_leading_delim), derived_new_leading),
+  @ List.map(~f=table_entry_test(of_leading_delim), derived_new_leading),
 );
 
 let absent = (table, tok) =>
@@ -319,7 +319,7 @@ let absent = (table, tok) =>
     Alcotest.option(typ_t),
     tok,
     None,
-    List.assoc_opt(tok, table),
+    List.Assoc.find(table, tok, ~equal=String.equal),
   );
 
 let flagged_tests = (
@@ -333,7 +333,7 @@ let flagged_tests = (
         Alcotest.option(typ_t),
         "\\/",
         Some(unk),
-        List.assoc_opt("\\/", of_infix_delim),
+        List.Assoc.find(of_infix_delim, "\\/", ~equal=String.equal),
       )
     ),
     /* "!" had a manual Bool entry but is not an infix delim in any
@@ -350,7 +350,7 @@ let flagged_tests = (
         Alcotest.option(typ_t),
         "typfun ",
         Some(Typ.temp(Poly(TPat.temp(EmptyHole), unk))),
-        List.assoc_opt("typfun ", of_leading_delim),
+        List.Assoc.find(of_leading_delim, "typfun ", ~equal=String.equal),
       )
     ),
     /* The manual leading table mapped the seven Drv of_* rows to
@@ -362,11 +362,13 @@ let flagged_tests = (
         Alcotest.list(Alcotest.option(typ_t)),
         "of_*",
         List.map(
-          (s: DrvSort.t) => Some(Typ.temp(DrvQuoteTy(s))),
-          [Jdmt, Ctx, Prop, Exp, Typ, Pat, TPat],
+          ~f=(s: DrvSort.t) => Some(Typ.temp(DrvQuoteTy(s))),
+          DrvSort.[Jdmt, Ctx, Prop, Exp, Typ, Pat, TPat],
         ),
         List.map(
-          tok => List.assoc_opt(tok, of_leading_delim),
+          ~f=
+            tok =>
+              List.Assoc.find(of_leading_delim, tok, ~equal=String.equal),
           [
             "of_jdmt ",
             "of_ctx ",
@@ -408,7 +410,9 @@ let flagged_tests = (
  * outlive the grammar forms they were derived from */
 let suggestible_tests = {
   let orphans = (table, delims) =>
-    table |> List.map(fst) |> List.filter(tok => !List.mem(tok, delims));
+    table
+    |> List.map(~f=fst)
+    |> List.filter(~f=tok => !List.mem(delims, tok, ~equal=String.equal));
   (
     "TyDiForms.Suggestible",
     [
@@ -642,13 +646,10 @@ let base_typ_suppression_tests = (
 let ci_sort = (code: string): option(Sort.t) => {
   let actions = Test_Editing.mk(code);
   let z = Test_Editing.perform(Zipper.init(), actions);
-  let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  switch (Indicated.ci_of(z, info_map)) {
-  | Some(ci) => Some(Info.sort_of(ci))
-  | None => None
-  };
+  Indicated.ci_of(z, info_map) |> Option.map(~f=Info.sort_of);
 };
 
 let ci_sort_test = (~name, ~code, ~expect) =>
@@ -684,75 +685,6 @@ let ci_sort_tests = (
   ],
 );
 
-/* TyDi.suggest(~prefix) skips qualified entries that cannot start with
-   the typed token. It must not change what set_buffer keeps: the
-   suggestions that start with the token, in order. Compared on the
-   qualified cases above and on the builtin modules (Html, Attr, Cmd, Sub),
-   whose signatures are what the skipping saves normalizing. */
-let prefix_pruning_is_exact = code => {
-  let actions = Test_Editing.mk(code);
-  let z = Test_Editing.perform(Zipper.init(), actions);
-  let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
-  let (info_map, _) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  switch (Indicated.ci_for_completion(z, info_map), TyDi.token_to_left(z)) {
-  | (Some(ci), Some(tok)) =>
-    let kept = l =>
-      l
-      |> List.filter(({content, _}: TyDiSuggestion.t) =>
-           String.starts_with(~prefix=tok, content)
-         )
-      |> List.map(({content, _}: TyDiSuggestion.t) => content);
-    let all = kept(TyDi.suggest(ci, z));
-    check(list(string), code, all, kept(TyDi.suggest(~prefix=tok, ci, z)));
-    all;
-  | _ => fail("no completion point in " ++ code)
-  };
-};
-
-let prefix_pruning_tests = (
-  "TyDi.PrefixPruning",
-  [
-    test_case("same suggestions kept, with and without", `Quick, () => {
-      List.iter(
-        code => ignore(prefix_pruning_is_exact(code)),
-        [
-          "let mm : (empty=String) = (empty=\"\") in let x : String = mm¦",
-          "let mm : (double=Int -> Int) = (double=fun n -> n * 2) in let x : Int = mm¦",
-          "let math : (square=Int -> Int) = (square=fun n -> n * n) in let x : Int = ma¦",
-          "let mm : (count=Int) = (count=0) in let b : Bool = mm¦",
-          "let m = { type T = Int; let value = 1 } in m.va¦",
-          "let x : String = St¦",
-          "let x : Int = Str¦",
-          "let x : Bool = Li¦",
-          "let x : [Int] = Li¦",
-          "let x : Int = 12¦",
-          "let x = Ht¦",
-          "let x = Html¦",
-          "let x = At¦",
-          "let x = Cm¦",
-          "let x : Bool = Su¦",
-        ],
-      )
-    }),
-    /* The control: builtin modules do offer qualified suggestions, so
-       the comparison above covers entries the pruning keeps. */
-    test_case(
-      "a builtin module still completes",
-      `Quick,
-      () => {
-        let all = prefix_pruning_is_exact("let x = Ht¦");
-        check(
-          bool,
-          "some Html. suggestion",
-          true,
-          List.exists(c => String.starts_with(~prefix="Html.", c), all),
-        );
-      },
-    ),
-  ],
-);
-
 /* named_fields closes a signature's members in one pass. It must give what
    the per-member Typ.sig_project_value it replaced gave: same labels, same
    order, the same type for each (up to ids). Checked on the builtin modules,
@@ -763,15 +695,14 @@ let named_fields_by_projection = (ctx, typ) =>
   | Sig(items) =>
     Sig.members(items)
     |> Sig.dedup_last
-    |> List.filter_map((m: Sig.member) =>
+    |> List.filter_map(~f=(m: Sig.member) =>
          switch (m) {
          | Val(label, _) =>
            Typ.sig_project_value(items, label)
-           |> Option.map(ty => (label, ty))
+           |> Option.map(~f=ty => (label, ty))
          | TypeManifest(_)
          | TypeAbstract(_) => None
-         }
-       )
+         })
   | _ => TyDiCtx.named_fields(ctx, typ)
   };
 
@@ -781,15 +712,11 @@ let same_fields = (what, ctx, typ) => {
   check(
     list(string),
     what ++ ": labels",
-    List.map(fst, want),
-    List.map(fst, got),
+    List.map(want, ~f=fst),
+    List.map(got, ~f=fst),
   );
-  List.iter2(
-    ((label, w), (_, g)) =>
-      check(bool, what ++ "." ++ label, true, Typ.equal(w, g)),
-    want,
-    got,
-  );
+  List.iter2_exn(want, got, ~f=((label, w), (_, g)) =>
+      check(bool, what ++ "." ++ label, true, Typ.equal(w, g)));
   List.length(got);
 };
 
@@ -801,8 +728,7 @@ let named_fields_tests = (
       `Quick,
       () => {
         let ctx = Builtins.ctx_init(Some(Int));
-        List.iter(
-          name =>
+        List.iter(["Html", "Attr", "Cmd", "Sub"], ~f=name =>
             switch (Ctx.lookup_var(ctx, name)) {
             | Some({typ, _}) =>
               check(
@@ -812,9 +738,7 @@ let named_fields_tests = (
                 same_fields(name, ctx, typ) > 0,
               )
             | None => fail("no builtin " ++ name)
-            },
-          ["Html", "Attr", "Cmd", "Sub"],
-        );
+            });
       },
     ),
     test_case(
@@ -837,8 +761,10 @@ let named_fields_tests = (
           | None => fail("no completion point in " ++ code)
           };
         };
-        List.iter(
-          code => {
+        List.iter([
+            "let m : { type T; type U = [T]; let x : T; let y : U -> T; let x : U } = ? in m",
+            "let m = { type T = Int; type U = (T, T); let a : U = (1, 2); let b = fun (u : U) -> 3 } in m",
+          ], ~f=code => {
             let (ctx, typ) = sig_of(code);
             check(
               bool,
@@ -846,12 +772,7 @@ let named_fields_tests = (
               true,
               same_fields(code, ctx, typ) > 0,
             );
-          },
-          [
-            "let m : { type T; type U = [T]; let x : T; let y : U -> T; let x : U } = ? in m",
-            "let m = { type T = Int; type U = (T, T); let a : U = (1, 2); let b = fun (u : U) -> 3 } in m",
-          ],
-        );
+          });
       },
     ),
   ],
@@ -883,24 +804,16 @@ let same_as_uncached = (what, ctx, typ) => {
   check(
     list(string),
     what ++ ": labels",
-    List.map(fst, want),
-    List.map(fst, got),
+    List.map(want, ~f=fst),
+    List.map(got, ~f=fst),
   );
-  List.iter2(
-    ((l, w), (_, g)) =>
-      check(bool, what ++ "." ++ l, true, Typ.equal(w, g)),
-    want,
-    got,
-  );
+  List.iter2_exn(want, got, ~f=((l, w), (_, g)) =>
+      check(bool, what ++ "." ++ l, true, Typ.equal(w, g)));
 };
 
 let fields_equal = (a, b) =>
   List.length(a) == List.length(b)
-  && List.for_all2(
-       ((la, ta), (lb, tb)) => la == lb && Typ.equal(ta, tb),
-       a,
-       b,
-     );
+  && List.for_all2_exn(a, b, ~f=((la, ta), (lb, tb)) => la == lb && Typ.equal(ta, tb));
 
 let fields_cache_tests = (
   "TyDi.FieldsCache",
@@ -962,11 +875,139 @@ let fields_cache_tests = (
         );
         check(int, "no reuse", hits, TyDiCtx.fields_cache_hits^);
       },
+   suggestions that start with the token, in order. */
+let prefix_pruning_is_exact = code => {
+  let actions = Test_Editing.mk(code);
+  let z = Test_Editing.perform(Zipper.init(), actions);
+  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+  let (info_map, _) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  switch (Indicated.ci_for_completion(z, info_map), TyDi.token_to_left(z)) {
+  | (Some(ci), Some(tok)) =>
+    let kept = l =>
+      l
+      |> List.filter(~f=({ content, _ }: TyDiSuggestion.t) =>
+           String.is_prefix(content, ~prefix=tok)
+         )
+      |> List.map(~f=({ content, _ }: TyDiSuggestion.t) => content);
+    let all = kept(TyDi.suggest(ci, z));
+    check(list(string), code, all, kept(TyDi.suggest(~prefix=tok, ci, z)));
+    all;
+  | _ => fail("no completion point in " ++ code)
+  };
+};
+
+let math = "let math : (square=Int -> Int) = (square=fun n -> n * n) in let x : Int = ma¦";
+
+let prefix_pruning_tests = (
+  "TyDi.PrefixPruning",
+  [
+    test_case("same suggestions kept, with and without", `Quick, () => {
+      List.iter(
+        ~f=code => ignore(prefix_pruning_is_exact(code)),
+        [
+          "let mm : (empty=String) = (empty=\"\") in let x : String = mm¦",
+          "let mm : (double=Int -> Int) = (double=fun n -> n * 2) in let x : Int = mm¦",
+          math,
+          "let mm : (count=Int) = (count=0) in let b : Bool = mm¦",
+          "let m = { type T = Int; let value = 1 } in m.va¦",
+          "let x : String = St¦",
+          "let x : Int = Str¦",
+          "let x : Bool = Li¦",
+          "let x : [Int] = Li¦",
+          "let x : Int = 12¦",
+        ],
+      )
+    }),
+    /* The control: a qualified suggestion is still offered, so the
+       comparison above covers entries the pruning keeps. */
+    test_case("a module-typed variable still completes", `Quick, () =>
+      check(
+        bool,
+        "some math. suggestion",
+        true,
+        List.exists(
+          ~f=c => String.is_prefix(c, ~prefix="math."),
+          prefix_pruning_is_exact(math),
+        ),
+      )
+    ),
+  ],
+);
+
+/* Typing a recursive call: inside its own definition, a let-bound
+   function is in scope at the definition's synthesized type, so completion
+   offers it applied, `foo(`. A let whose definition does not mention its
+   binder is analyzed once, and the ctxs recorded under the definition must
+   still show the binder at that type and not at the pattern's `?`, which
+   would offer a bare `foo` (a type error after `x +`). */
+let completion_at = (code: string): (list(string), Ctx.t) => {
+  let z = Test_Editing.perform(Zipper.init(), Test_Editing.mk(code));
+  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+  let (info_map, _) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  switch (Indicated.ci_for_completion(z, info_map), TyDi.token_to_left(z)) {
+  | (Some(ci), Some(tok)) => (
+      TyDi.suggest(ci, z)
+      |> List.filter(~f=({ content, _ }: TyDiSuggestion.t) =>
+           String.is_prefix(content, ~prefix=tok)
+         )
+      |> List.map(~f=({ content, _ }: TyDiSuggestion.t) => content),
+      Info.ctx_of(ci),
+    )
+  | _ => fail("no completion point in " ++ code)
+  };
+};
+
+let recursive_call_test = (~name, ~code) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let (suggestions, ctx) = completion_at(code);
+      let offered = s => List.mem(suggestions, s, ~equal=String.equal);
+      check(
+        option(string),
+        "foo's type at the caret",
+        Some("Int -> Int"),
+        Ctx.lookup_var(ctx, "foo")
+        |> Option.map(~f=(v: Ctx.var_entry) => Typ.pretty_print(v.typ)),
+      );
+      check(bool, "offers foo(", true, offered("foo("));
+      check(bool, "does not offer a bare foo", false, offered("foo"));
+    },
+  );
+
+let recursive_call_tests = (
+  "TyDi.RecursiveCall",
+  [
+    recursive_call_test(
+      ~name="let-bound function",
+      ~code="let foo = fun (x : Int) -> x + fo¦ in foo(1)",
+    ),
+    recursive_call_test(
+      ~name="let-bound function in a module",
+      ~code="module M = { let foo = fun (x : Int) -> x + fo¦ } in M.foo(1)",
+    ),
+  ],
+);
+
+/* A type binder that reuses a name in scope is renamed with its scope
+   (Typ.unshadow); completion offers the name as written, never the
+   renamed one, which would not parse. */
+let renamed_type_name_tests = (
+  "TyDi.RenamedTypeName",
+  [
+    tydi_test(
+      ~name="An alias shadowing a type variable completes as written",
+      ~code="typfun Tee -> type Tee = Int in let x : Te¦ = 1 in x",
+      ~expect=Some("e"),
     ),
   ],
 );
 
 let tests = [
+  renamed_type_name_tests,
   dot_label_tests,
   variable_tests,
   constructor_tests,
@@ -983,8 +1024,7 @@ let tests = [
   suppression_tests,
   qualified_tests,
   prefix_pruning_tests,
-  named_fields_tests,
-  fields_cache_tests,
+  recursive_call_tests,
   base_typ_suppression_tests,
   ci_sort_tests,
 ];

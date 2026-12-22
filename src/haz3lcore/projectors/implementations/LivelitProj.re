@@ -324,9 +324,9 @@ let splice_marked_fields = (seg: Base.segment): option(Base.segment) => {
 };
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = unit;
 
   /* The statics at the projector's id describe the Projector node itself,

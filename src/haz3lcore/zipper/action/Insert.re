@@ -1,6 +1,7 @@
 open Zipper;
 open Util;
 open OptUtil.Syntax;
+open Poly;
 
 /* Get the form label a token expands into, and the direction
  * that expansion should happen in. This is rightwards for leading
@@ -10,11 +11,12 @@ open OptUtil.Syntax;
 let expansion = (sort: Sort.t, t: Token.t, z: t): (Label.t, Direction.t) => {
   let before_case_shard = (z: t): bool =>
     List.exists(
-      (p: Piece.t) =>
-        switch (p) {
-        | Tile({shards: [0], _} as t) when Tile.is_case(t) => true
-        | _ => false
-        },
+      ~f=
+        (p: Piece.t) =>
+          switch (p) {
+          | Tile({ shards: [0], _ } as t) when Tile.is_case(t) => true
+          | _ => false
+          },
       z.relatives.siblings |> fst,
     );
   let inside_case = (z: t): bool =>
@@ -50,29 +52,36 @@ let expansion = (sort: Sort.t, t: Token.t, z: t): (Label.t, Direction.t) => {
    Default: local-first (try local sort, fall back to parent).
    Special cases:
    - Semicolon with Mod parent prefers Mod (for ModSeq over CellJoin)
-   - Mod context falls back to Exp since bare expressions are valid module items */
+   - Mod context (local, or the parent's when Mod can't expand the token)
+     falls back to Exp since bare expressions are valid module items */
 let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
   let local_sort = Relatives.sort(~root, z.relatives);
   let parent_sort = Ancestors.sort(root, z.relatives.ancestors);
 
   /* Special case: semicolon inside module/sig context should be ModSeq/SigSeq, not CellJoin */
-  if (t == ";" && (parent_sort == Sort.Mod || parent_sort == Sort.Sig)) {
+  if (String.equal(t, ";")
+      && (parent_sort == Sort.Mod || parent_sort == Sort.Sig)) {
     parent_sort;
   } else {
     /* Default: local-first with parent fallback */
     switch (Form.Expansion.try_get(local_sort, t)) {
     | Some(_) => local_sort
     | None =>
-      /* In Mod context, try Exp since bare expressions are valid module items.
-         This mirrors remold_mod which also falls back to Exp. */
-      if (local_sort == Sort.Mod) {
-        switch (Form.Expansion.try_get(Exp, t)) {
-        | Some(_) => Exp
-        | None => parent_sort
-        };
-      } else {
-        parent_sort;
-      }
+      /* In Mod context, here or the parent's, try Exp since bare
+         expressions are valid module items. This mirrors remold_mod
+         which also falls back to Exp. With a Mod parent, Mod's own
+         expansions (`let`, `type`, `module`) still win over Exp's. */
+      let local_mod = local_sort == Sort.Mod;
+      let parent_mod_no_expansion =
+        parent_sort == Sort.Mod
+        && Option.is_none(Form.Expansion.try_get(Sort.Mod, t));
+      switch (
+        local_mod || parent_mod_no_expansion
+          ? Form.Expansion.try_get(Exp, t) : None
+      ) {
+      | Some(_) => Exp
+      | None => parent_sort
+      };
     };
   };
 };
@@ -81,7 +90,7 @@ let insert_indentation_spaces = (~linebreak_id: Id.t, z: t): t => {
   let seg = Zipper.unselect_and_zip(z);
   let indent_level = Indentation.level_of(~target_id=linebreak_id, seg);
   let spaces = Indentation.make_indent_spaces(indent_level);
-  if (spaces == []) {
+  if (List.is_empty(spaces)) {
     z;
   } else {
     Zipper.put_down_seg(Left, spaces, z);
@@ -115,8 +124,8 @@ let insert_shard_core =
     let (label, delim_d) = expansion(sort, t, z);
     let (form, sort) = Form.classify_label(sort, label);
     let shard =
-      Tile.split_shards(id, form, sort, List.mapi((i, _) => i, label))
-      |> (delim_d == Right ? ListUtil.last : List.hd);
+      Tile.split_shards(id, form, sort, List.mapi(~f=(i, _) => i, label))
+      |> (Direction.equal(delim_d, Right) ? List.last_exn : List.hd_exn);
     put_down([Tile(shard)], z);
   };
 };
@@ -176,12 +185,11 @@ let insert_shard =
       z: t,
       ~root,
     )
-    : t => {
-  let z = t == "=" ? Option.value(upgrade_bare_sig_type(z), ~default=z) : z;
-  if (Zipper.find_missing_shard(t, z) != None) {
+    : t =>
+  if (Option.is_some(Zipper.find_missing_shard(t, z))) {
     let z = destroy_selection(z);
-    let target = Zipper.find_missing_shard(t, z) |> Option.get;
-    Zipper.put_down_target(~regrout, d, target, z, ~root);
+    let target = Zipper.find_missing_shard(t, z) |> Option.value_exn;
+    Zipper.put_down_target(d, target, z, ~root);
   } else {
     insert_shard_core(
       ~put_down=Zipper.put_down_seg(d),
@@ -194,18 +202,17 @@ let insert_shard =
   };
 };
 
-/* Replace `d`-neighbor shard with a new one based on token `t` */
+/* Replace `d`-neighbor shard with a new one based on token `t`.
+ * `~id` overrides the default id choice (adjacent monotile or fresh);
+ * used by merge_or_noop to keep a tile's id through a shard merge. */
 let replace_shard =
-    (
-      ~auto_indent: bool=true,
-      ~regrout: bool=true,
-      d: Direction.t,
-      t: Token.t,
-      z: t,
-      ~root,
-    )
+    (~auto_indent: bool=true, ~id=?, d: Direction.t, t: Token.t, z: t, ~root)
     : option(t) => {
-  let id = Zipper.adjacent_monotile_or_new_id(d, z);
+  let id =
+    switch (id) {
+    | Some(id) => id
+    | None => Zipper.adjacent_monotile_or_new_id(d, z)
+    };
   let+ z = delete(d, z);
   insert_shard(~auto_indent, ~regrout, ~id, ~d, t, z, ~root);
 };
@@ -268,10 +275,10 @@ let replace_shard_inplace =
  * that the general insert path provides; everywhere else the merged token
  * has an enclosing tile/form the caret must not escape. */
 let keep_caret_inside_on_append = (z: t): bool =>
-  Siblings.neighbor(Left, z.relatives.siblings) != None
-  || z.relatives.ancestors != [];
+  Option.is_some(Siblings.neighbor(Left, z.relatives.siblings))
+  || !List.is_empty(z.relatives.ancestors);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type appendability = option((Direction.t, Token.t));
 
 /* This papers over an edge case which needs non-local rematching
@@ -345,7 +352,7 @@ let preserve_grout_id = (char: string, z: t): (Id.t, t) =>
     )
   | (_, Some(Grout(g))) => (
       g.id,
-      update_siblings(((l, r)) => (l, List.tl(r)), z),
+      update_siblings(((l, r)) => (l, List.tl_exn(r)), z),
     )
   | _ => (Id.mk(), z)
   };
@@ -405,7 +412,10 @@ let split =
         |> insert_shard(~auto_indent, ~id, ~d=Left, l)
         |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Right, r);
   let z =
-    switch (Token.space == char ? grout_for_suppressed_space(z, ~root) : None) {
+    switch (
+      String.equal(Token.space, char)
+        ? grout_for_suppressed_space(z, ~root) : None
+    ) {
     | Some(g) =>
       Grout.mark_space_owed(g.id);
       Zipper.put_down_seg(Left, [Grout(g)], z);
@@ -437,11 +447,31 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
 let merge_or_noop = (~regrout: bool=true, z: t, ~root): t =>
   switch (will_merge(z)) {
   | Some((l, r)) =>
+    /* The merged token takes the place of both neighbors. When they are the
+     * two shards of one tile (e.g. the `(` and `)` of an ap collapsing into
+     * the nullary-ap token `()` when its argument is deleted), it keeps that
+     * tile's id, so state keyed on the term's id (e.g. probes) survives. A
+     * longer tile has another shard still holding the id (`if` and `then`
+     * merging into `ifthen` leave `else`), and reassembly would take two
+     * pieces sharing an id for one tile, so there replace_shard picks. */
+    let id =
+      switch (Zipper.generalized_neighbors(z)) {
+      | (Some(Tile(lt)), Some(Tile(rt)))
+          when lt.id == rt.id && Tile.arity(lt) == 2 =>
+        Some(lt.id)
+      | (Some(Tile(_)), Some(Tile(_))) => None
+      | (
+          None | Some(Grout(_) | Secondary(_) | Projector(_)),
+          None | Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_)),
+        )
+      | (Some(Tile(_)), None | Some(Grout(_) | Secondary(_) | Projector(_))) =>
+        None
+      };
     /* We remove the left manually, and then replace the right */
-    let z = Zipper.delete(Left, z) |> Option.get;
+    let z = Zipper.delete(Left, z) |> Option.value_exn;
     let z =
-      replace_shard(~regrout, Right, Token.append(l, r), z, ~root)
-      |> Option.get;
+      replace_shard(~id?, Right, Token.append(l, r), z, ~root)
+      |> Option.value_exn;
     let z = Caret.set(Inner(Token.length(l) - 1), z);
     /* Regrouting direction needed to merge prefixs into infix eg ! */
     remold_maybe_regrout(~regrout, Right, z, ~root);
@@ -472,14 +502,14 @@ let insert_or_append =
   switch (sibling_appendability(char, z)) {
   | Some((Right, t))
       when
-        Zipper.adjacent_monotile_id(Right, z) != None
+        Option.is_some(Zipper.adjacent_monotile_id(Right, z))
         && keep_caret_inside_on_append(z) =>
     /* Prepend to a right monotile, keeping the caret Inner(0) inside the
      * merged token. The in-place insert skips adj_pos, whose move(Left)
      * would escape the enclosing tile/form (e.g. length(¦oo) + f). */
     Caret.set(Inner(0), z)
     |> replace_shard_inplace(Right, t, ~root)
-    |> Option.map(remold_maybe_regrout(~regrout, Right, ~root))
+    |> Option.map(~f=remold_regrout(Right, ~root))
   | appendability =>
     let z =
       Caret.set(
@@ -559,16 +589,20 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
    * terms, leading to infinite recursion in the elaborator. */
   let outer_ids =
     Segment.incomplete_tiles(left_sibs @ right_sibs)
-    |> List.map((t: Tile.t) => t.id);
+    |> List.map(~f=(t: Tile.t) => t.id);
   let content =
     List.map(
-      fun
-      | Piece.Tile(t) when !Tile.is_complete(t) && List.mem(t.id, outer_ids) =>
-        Piece.Tile({
-          ...t,
-          id: Id.mk(),
-        })
-      | p => p,
+      ~f=
+        fun
+        | Piece.Tile(t)
+            when
+              !Tile.is_complete(t)
+              && List.mem(outer_ids, t.id, ~equal=Poly.equal) =>
+          Piece.Tile({
+            ...t,
+            id: Id.mk(),
+          })
+        | p => p,
       content,
     );
   /* Place content as right siblings inside the new ancestor,
@@ -606,37 +640,16 @@ let segment_text = (content: Segment.t): string =>
     content,
   );
 
-/* Text actually covered by the selection. A char-level selection keeps whole
- * pieces in `selection.content`, with the real boundaries recorded as Inner
- * offsets, so trim the unselected head/tail of the boundary tokens. */
-let selected_text = (z: t): string => {
-  let content = z.selection.content;
-  let text = segment_text(content);
-  let (left_offset, right_offset) = Zipper.char_selection_offsets(z);
-  let trim = (n: int, s: string) =>
-    Token.split_nth(s, max(0, min(n, Token.length(s))));
-  let drop_left =
-    switch (left_offset, content) {
-    | (Some(n), [p, ..._]) when Piece.token_of(p) != None => n + 1
-    | _ => 0
-    };
-  let drop_right =
-    switch (right_offset, ListUtil.last_opt(content)) {
-    | (Some(n), Some(p)) =>
-      switch (Piece.token_of(p)) {
-      | Some(tok) => Token.length(tok) - (n + 1)
-      | None => 0
-      }
-    | _ => 0
-    };
-  let text = snd(trim(drop_left, text));
-  fst(trim(Token.length(text) - drop_right, text));
-};
+/* Text actually covered by the selection: a char-level selection keeps whole
+ * boundary pieces in `selection.content`, so trim their unselected parts. */
+let selected_text = (z: t): string =>
+  Zipper.trim_selected_text(z, segment_text(z.selection.content));
 
 /* Check if text is valid for wrapping in the given delimiter.
- * Rejects text containing the delimiter char or newlines. */
+ * Comments allow linebreaks; strings and labels remain single-line. */
 let is_valid_quote_content = (delim: string, text: string): bool =>
-  !String.contains(text, '\n') && !String.contains(text, delim.[0]);
+  (Token.is_comment_delim(delim) || !String.contains(text, '\n'))
+  && !String.contains(text, delim.[0]);
 
 /* Wrap selection in a quote delimiter (string, label, or comment).
  * Returns None if the text contains invalid characters, causing
@@ -701,15 +714,15 @@ let go =
     : option(t) => {
   /* If there's a selection, try wrapping before falling through */
   switch (
-    z.selection.content != []
+    !List.is_empty(z.selection.content)
       ? try_wrap_selection(~auto_indent, char, z, ~root) : None
   ) {
   | Some(z) => Some(z)
   | None =>
     /* Normal path: normalize char selection then delete (if any) */
     let z =
-      z.selection.content != []
-        ? Zipper.normalize_char_selection(z) |> Zipper.destroy_selection : z;
+      !List.is_empty(z.selection.content)
+        ? Zipper.normalize_and_destroy_selection(z) : z;
     switch (z.caret, neighbor_tokens(z)) {
     /* If we try to insert a quote inside an existing string, or a #
      * in a comment, we are instead moved to the righthand side of
@@ -721,14 +734,38 @@ let go =
       Some(z)
     | (Inner(idx), (_, Some(t))) =>
       let idx = idx + 1;
+      let char =
+        if (auto_indent && char == "\n" && Token.is_comment(t)) {
+          let (prefix, _) = Token.split_nth(t, idx);
+          let lines = String.split(prefix, ~on='\n');
+          let indent =
+            if (List.length(lines) == 1) {
+              let measured =
+                Measured.of_segment(
+                  Zipper.unselect_and_zip(z),
+                  Id.Map.empty,
+                  Id.Map.empty,
+                );
+              switch (Zipper.generalized_neighbor(Right, z)) {
+              | Some(p) => Measured.find_p(p, measured).origin.col
+              | None => 0
+              };
+            } else {
+              Token.leading_spaces(List.last_exn(lines));
+            };
+          "\n" ++ String.make(indent, ' ');
+        } else {
+          char;
+        };
       let new_token = Token.insert_nth(idx, char, t);
-      let z = Caret.set(Inner(idx), z);
+      let z = Caret.set(Inner(idx + Token.length(char) - 1), z);
       Token.is_potential_token(new_token)
         ? z
           |> replace_shard_inplace(Right, new_token, ~root)
           |> Option.map(
-               Token.is_secondary(new_token)
-                 ? Fun.id : remold_maybe_regrout(~regrout, Right, ~root),
+               ~f=
+                 Token.is_secondary(new_token)
+                   ? Fn.id : remold_regrout(Right, ~root),
              )
         : split(~auto_indent, ~regrout, z, char, idx, t, ~root);
     | (Inner(_), (_, None)) => None
@@ -749,7 +786,9 @@ let go =
       ~root,
     )
     : option(t) => {
-  let+ z = go(~auto_indent, ~regrout, char, z, ~root);
+  /* Grapheme segmentation keeps a CRLF pair together during paste. */
+  let char = char == "\r\n" ? "\n" : char;
+  let+ z = go(~auto_indent, char, z, ~root);
   let z = Triggers.insert(~ci, z);
   let z =
     switch (z.caret) {

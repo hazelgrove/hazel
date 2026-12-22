@@ -1,7 +1,7 @@
 open Util;
 open Language;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   term: Exp.t,
   elaborated: Exp.t,
@@ -42,9 +42,8 @@ let should_probe = (info: Info.t): bool =>
 /* Collect all expression and pattern IDs from info_map that pass the should_probe predicate. */
 let all_probeable_ids = (info_map: Statics.Map.t): Id.Map.t(unit) =>
   Id.Map.fold(
-    (id, info, acc) => should_probe(info) ? Id.Map.add(id, (), acc) : acc,
-    info_map,
-    Id.Map.empty,
+    info_map, ~init=Id.Map.empty, ~f=(~key as id, ~data as info, acc) =>
+    should_probe(info) ? Id.Map.set(acc, ~key=id, ~data=()) : acc
   );
 
 /* Compute targets from probe_ids. For each ID, determine whether it's
@@ -84,10 +83,12 @@ let compute_targets =
      sample's env copy of the enclosing bindings was ~80% of the
      retained memory (each of a site's samples ships its own copy of
      every bound list and view). Explicit probes keep their env. */
-  let ambient = id => settings.probe_all && !Id.Map.mem(id, probe_ids);
+  let ambient = id => settings.probe_all && !Id.Map.mem(probe_ids, id);
   Id.Map.fold(
-    (id, (), acc) => {
-      let entries =
+    effective_probe_ids,
+    ~init=Id.Map.empty,
+    ~f=(~key as id, ~data as (), acc) => {
+      let refs =
         switch (Statics.Map.lookup_exp(id, info_map)) {
         /* A livelit projector's samples are read only for their value;
            its refs would capture the whole livelit record per sample.
@@ -111,14 +112,9 @@ let compute_targets =
           | None => [(id, {refs: []})]
           }
         };
-      List.fold_left(
-        (acc, (id, spec)) => Id.Map.add(id, spec, acc),
-        acc,
-        entries,
-      );
+      let spec: Sample.capture_spec = { refs: refs };
+      Id.Map.set(acc, ~key=id, ~data=spec);
     },
-    effective_probe_ids,
-    Id.Map.empty,
   );
 };
 
@@ -139,16 +135,12 @@ let projector_probe_ids =
 /* Extract probe IDs directly from zipper's refractors (manuals + ephemerals),
  * plus the ids of any dynamics-requesting projectors.
  * Map values to unit since we only need the IDs as keys. */
-let probe_ids_of_zipper =
-    (~projectors=Id.Map.empty, z: Zipper.t): Id.Map.t(unit) =>
-  Id.Map.union(
-    (_, _, _) => Some(),
-    Id.Map.union(
-      (_, _, _) => Some(),
-      Id.Map.map(_ => (), Id.Map.of_list(z.refractors.manuals)),
-      Id.Map.map(_ => (), z.refractors.multis.ephemerals),
-    ),
-    projector_probe_ids(projectors),
+let probe_ids_of_zipper = (z: Zipper.t): Id.Map.t(unit) =>
+  Id.Map.merge_skewed(
+    Id.Map.map(Id.Map.of_list(z.refractors.manuals), ~f=_ => ()),
+    Id.Map.map(z.refractors.multis.ephemerals, ~f=_ => ()),
+    ~combine=(~key as _, _, _) =>
+    ()
   );
 
 let init_from_term =
@@ -222,25 +214,25 @@ let entry = (~settings, z: Zipper.t, statics: t): cache_entry => {
   statics,
 };
 let matches = (~settings, z: Zipper.t, e: cache_entry): bool =>
-  settings == e.settings
-  && Id.Map.equal((==), probe_ids_of_zipper(z), e.probes)
-  && compare(Zipper.unselect_and_zip(~erase_buffer=true, z), e.source) == 0;
+  Poly.equal(settings, e.settings)
+  && Id.Map.equal(Unit.equal, probe_ids_of_zipper(z), e.probes)
+  && Poly.compare(Zipper.unselect_and_zip(~erase_buffer=true, z), e.source)
+  == 0;
 let remember = e =>
-  last_inits := [e, ...List.filteri((i, _) => i < 5, last_inits^)];
+  last_inits := [e, ...List.filteri(last_inits^, ~f=(i, _) => i < 5)];
 let offer = (~settings, z: Zipper.t, st: t): unit => {
   let e = entry(~settings, z, st);
-  offered := [e, ...List.filteri((i, _) => i < 3, offered^)];
+  offered := [e, ...List.filteri(offered^, ~f=(i, _) => i < 3)];
   remember(e);
 };
 let offered_for = (~settings, z: Zipper.t): option(t) =>
-  List.find_opt(matches(~settings, z), offered^)
-  |> Option.map(e => e.statics);
+  List.find(offered^, ~f=matches(~settings, z))
+  |> Option.map(~f=e => e.statics);
 let for_zipper = (~settings, z: Zipper.t, st: t): option(t) =>
-  List.find_opt(
-    e => e.statics.info_map === st.info_map && matches(~settings, z, e),
-    last_inits^,
+  List.find(last_inits^, ~f=e =>
+    phys_equal(e.statics.info_map, st.info_map) && matches(~settings, z, e)
   )
-  |> Option.map(_ => st);
+  |> Option.map(~f=_ => st);
 
 let init =
     (
@@ -274,10 +266,10 @@ let init =
   /* The agent's handoff is only valid for the ordinary, unstitched Exp
      editor. Contextual/analysis editors compute their own statics. */
   if (!is_dynamic_term
-      && root == Sort.Exp
-      && ctx == None
-      && ana == None
-      && term === make_term_result.term) {
+      && Sort.equal(root, Sort.Exp)
+      && Option.is_none(ctx)
+      && Option.is_none(ana)
+      && phys_equal(term, make_term_result.term)) {
     remember(entry(~settings, z, st));
   };
   st;

@@ -39,7 +39,7 @@ open Haz3lcore;
  *         |> Target.descend(Target.nthTile(["|", "=>"], i), ~child=0);
  */
 module Target = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type selector =
     | /* The n-th (0-based) direct tile piece whose label matches. Nested
        * tiles inside children are ignored. */ NthTile(
@@ -47,7 +47,7 @@ module Target = {
         int,
       );
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type bound =
     | Start
     | End
@@ -59,13 +59,13 @@ module Target = {
       )
     | After(selector);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type step =
     | /* Enter the i-th mold child of the current tile. */ IntoChild(int) /* Among the current segment's direct pieces, select a tile and
      * enter its i-th mold child. */
     | IntoSelected(selector, int);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     anchor: Id.t,
     steps: list(step),
@@ -193,8 +193,7 @@ module Target = {
    * content, which is what makes a bare `of_splice` target resolve to
    * the whole splice. */
   let rec find_anchor = (id: Id.t, seg: Segment.t): option(cursor) =>
-    List.fold_left(
-      (found, p: Piece.t) =>
+    List.fold_left(seg, ~init=None, ~f=(found, p: Piece.t) =>
         switch (found) {
         | Some(_) => found
         | None =>
@@ -202,12 +201,8 @@ module Target = {
           | Tile(tile) =>
             tile.id == id
               ? Some(AtTile(tile))
-              : List.fold_left(
-                  (found, child) =>
-                    found == None ? find_anchor(id, child) : found,
-                  None,
-                  tile.children,
-                )
+              : List.fold_left(tile.children, ~init=None, ~f=(found, child) =>
+                    found == None ? find_anchor(id, child) : found)
           | Splice(s) =>
             s.id == id
               ? Some(AtSegment(s.content)) : find_anchor(id, s.content)
@@ -215,10 +210,7 @@ module Target = {
           | Grout(_)
           | Secondary(_) => None
           }
-        },
-      None,
-      seg,
-    );
+        });
 
   let apply_step = (cur: cursor, step: step): option(cursor) => {
     OptUtil.Syntax.(
@@ -243,14 +235,10 @@ module Target = {
     open OptUtil.Syntax;
     let* anchor = find_anchor(target.anchor, root);
     let* cur =
-      List.fold_left(
-        (cur, step) => {
+      List.fold_left(target.steps, ~init=Some(anchor), ~f=(cur, step) => {
           let* cur = cur;
           apply_step(cur, step);
-        },
-        Some(anchor),
-        target.steps,
-      );
+        });
     switch (cur) {
     | AtSegment(seg) => slice(seg, ~from=target.from, ~until=target.until)
     | AtTile(_) => None
@@ -328,8 +316,8 @@ let trim_separators = (seg: Segment.t): Segment.t => {
 /* Extent of a splice frame in its own coordinate space. */
 let extent = (splice: CachedSyntax.splice): option((Point.t, Point.t)) => {
   open OptUtil.Syntax;
-  let* first = ListUtil.hd_opt(splice.segment);
-  let* last_piece = ListUtil.last_opt(splice.segment);
+  let* first = List.hd(splice.segment);
+  let* last_piece = List.last(splice.segment);
   let* m_first = Measured.find_by_id(Piece.id(first), splice.measured);
   let+ m_last = Measured.find_by_id(Piece.id(last_piece), splice.measured);
   (m_first.origin, m_last.last);
@@ -360,8 +348,8 @@ let mk = (editor: Editor.t, ~target: Target.t): option(t) => {
   | None =>
     let* segment = Target.resolve(target, CachedSyntax.segment(syntax));
     let segment = trim_separators(segment);
-    let* first = ListUtil.hd_opt(segment);
-    let* last_piece = ListUtil.last_opt(segment);
+    let* first = List.hd(segment);
+    let* last_piece = List.last(segment);
     let* m_first =
       Measured.find_by_id(Piece.id(first), CachedSyntax.measured(syntax));
     let* m_last =
@@ -470,15 +458,14 @@ let caret_point = (sub: t, z: Zipper.t): option(Point.t) =>
     switch (Siblings.neighbors(ZipperBase.sibs_with_sel(z))) {
     | (_, Some(r)) =>
       Measured.find_by_id(Piece.id(r), sub.splice.measured)
-      |> Option.map((m: Measured.measurement) =>
+      |> Option.map(~f=(m: Measured.measurement) =>
            Point.{
              row: m.origin.row,
              col: m.origin.col + Zipper.Caret.offset(z),
-           }
-         )
+           })
     | (Some(l), _) =>
       Measured.find_by_id(Piece.id(l), sub.splice.measured)
-      |> Option.map((m: Measured.measurement) => m.last)
+      |> Option.map(~f=(m: Measured.measurement) => m.last)
     | _ => None
     }
   };
@@ -490,7 +477,7 @@ let caret_at_left = (sub: t, z: Zipper.t): bool =>
   z.caret == Outer
   && {
     open OptUtil.Syntax;
-    let* leftmost = ListUtil.hd_opt(sub.splice.segment);
+    let* leftmost = List.hd(sub.splice.segment);
     let* (right_of_caret, _) = Relatives.pop(Right, z.relatives);
     Piece.id(leftmost) == Piece.id(right_of_caret) ? Some() : None;
   }
@@ -500,7 +487,7 @@ let caret_at_right = (sub: t, z: Zipper.t): bool =>
   z.caret == Outer
   && {
     open OptUtil.Syntax;
-    let* rightmost = ListUtil.last_opt(sub.splice.segment);
+    let* rightmost = List.last(sub.splice.segment);
     let* (left_of_caret, _) = Relatives.pop(Left, z.relatives);
     Piece.id(rightmost) == Piece.id(left_of_caret) ? Some() : None;
   }

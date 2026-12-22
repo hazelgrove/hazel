@@ -9,15 +9,17 @@ open Util;
    expectation there, and that is the absence of one, not an unknown type. */
 let expected_ty = (info: Info.t): option(Typ.t) =>
   switch (info) {
-  | InfoExp({ana, _})
-  | InfoPat({ana, _}) => Typ.is_syn(ana) ? None : Some(ana)
+  | InfoExp({ ana, _ })
+  | InfoPat({ ana, _ }) => Typ.is_syn(ana) ? None : Some(ana)
   | _ => None
   };
 
+/* The type of what is written: not its elab syn type, which is settled on
+   the expected type exactly where the two disagree. */
 let self_ty = (info: Info.t): option(Typ.t) =>
   switch (info) {
-  | InfoExp({elab_syn_ty, _})
-  | InfoPat({elab_syn_ty, _}) => Some(elab_syn_ty)
+  | InfoExp({ syn_ty, _ })
+  | InfoPat({ syn_ty, _ }) => Some(syn_ty)
   | _ => None
   };
 
@@ -28,13 +30,13 @@ let totalize_ty = (expected_ty: option(Typ.t)): Typ.t =>
   };
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model =
     | Expected
     | Self
     | Dynamic;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | ToggleDisplay;
 
@@ -84,10 +86,10 @@ module M: Projector = {
   };
 
   let samples_of = (info: info): list(Sample.t) =>
-    switch (info.dynamics) {
-    | None => []
-    | Some(dynamics: Dynamics.Info.t) => dynamics.samples
-    };
+    Option.value_map(
+      info.dynamics, ~default=[], ~f=(dynamics: Dynamics.Info.t) =>
+      dynamics.samples
+    );
 
   let reading =
       (~samples: list(Sample.t), model: model, statics: Info.t): reading => {
@@ -143,7 +145,7 @@ module M: Projector = {
        them. */
     let (classes, seg) =
       switch (content) {
-      | FromRuntime({dynamic, static}) =>
+      | FromRuntime({ dynamic, static }) =>
         let (seg, dynamic_ids) =
           DynamicTypInfer.segment_and_dynamic_ids(
             ~typ_to_seg_with_diff_ids=
@@ -154,7 +156,7 @@ module M: Projector = {
                against itself, so nothing is coloured. */
             ~dynamic_typ=dynamic |> Option.value(~default=static),
           );
-        ((id => Id.Set.mem(id, dynamic_ids) ? ["dynamic"] : []), seg);
+        ((id => Id.Set.mem(dynamic_ids, id) ? ["dynamic"] : []), seg);
       | OfTyp(typ) => (
           (_ => []),
           utility.term_to_seg(~inline=true, Typ(typ)),
@@ -162,7 +164,7 @@ module M: Projector = {
       };
     div(
       ~attrs=[Attr.classes(["type-cell"])],
-      [seg |> view_seg(~single_line=true, ~classes, Sort.Typ)],
+      [seg |> view_seg(~classes, Sort.Typ)],
     );
   };
 
@@ -180,7 +182,7 @@ module M: Projector = {
 
   let update = (model, info, a: action) => {
     let has_expected =
-      Option.bind(info.statics, expected_ty) |> Option.is_some;
+      Option.bind(info.statics, ~f=expected_ty) |> Option.is_some;
     switch (a, model) {
     | (ToggleDisplay, Expected) => if (has_expected) {Self} else {Dynamic}
     | (ToggleDisplay, Self) => Dynamic
@@ -194,7 +196,7 @@ module M: Projector = {
   let error = (_, _): option(ProjectorBase.error) => None;
   let context_actions = (_, _, ~splice as _) => [];
 
-  let view = ({model, info, local, view_seg, _}: View.args(model, action)) =>
+  let view = ({ model, info, local, view_seg, _ }: View.args(model, action)) =>
     View.{
       inline: div([]),
       offside:
@@ -204,12 +206,12 @@ module M: Projector = {
               Attr.id(Id.cls(info.id)),
               Attr.tabindex(0),
               Attr.classes(["offside"]),
-              Attr.on_double_click(_ => local(ToggleDisplay)),
+              Attr.on_double_click_js_of_ocaml(_ => local(ToggleDisplay)),
             ],
             switch (info.statics) {
             | None => [unavailable_view()]
             | Some(statics) =>
-              let {glyph, description, content} =
+              let { glyph, description, content } =
                 reading(~samples=samples_of(info), model, statics);
               [
                 mode_view(glyph, description),

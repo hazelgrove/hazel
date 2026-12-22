@@ -16,17 +16,8 @@ open Util;
  * sharing with Grammar.re (which is in the language library) */
 module Kind = Language.ProjectorKind;
 
-/* Where a projector instance draws its primary UI. Inline means
- * in-place in the code; Sidebar means docked in the projector panel,
- * leaving a compact chip at the code site. */
-/* Placement is defined in src/language/ProjectorPlacement.re, beside
- * Kind, so that Token can parse an invoke token's placement suffix. */
-module Placement = Language.ProjectorPlacement;
-
-/* Projectors in syntax.
- * `placement` is defaulted on deserialization so documents persisted
- * before placement existed (init slides, localStorage) still load. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+/* Projectors in syntax */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t('syntax) = {
   id: Id.t,
   kind: Kind.t,

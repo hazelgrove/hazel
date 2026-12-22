@@ -16,7 +16,7 @@ open Language;
 let dir = "hazel-programs/docs/livelits";
 
 let root = () =>
-  List.find_opt(Sys.file_exists, [dir, "../../../" ++ dir])
+  List.find([dir, "../../../" ++ dir], ~f=Sys.file_exists)
   |> Option.value(~default=dir);
 
 let read = path => {
@@ -54,17 +54,17 @@ let slides = () => {
     Filename.check_suffix(f, ".hz") ? [Filename.concat(sub, f)] : [];
   Sys.readdir(r)
   |> Array.to_list
-  |> List.sort(compare)
-  |> List.concat_map(f => {
+  |> List.sort(~compare=compare)
+  |> List.concat_map(~f=f => {
        let p = Filename.concat(r, f);
        Sys.is_directory(p)
          ? Sys.readdir(p)
            |> Array.to_list
-           |> List.sort(compare)
-           |> List.concat_map(hz(f))
+           |> List.sort(~compare=compare)
+           |> List.concat_map(~f=hz(f))
          : hz("", f);
      })
-  |> List.filter(f => contains(read(Filename.concat(r, f)), "^^livelit("));
+  |> List.filter(~f=f => contains(read(Filename.concat(r, f)), "^^livelit("));
 };
 
 /* The text with each `^^livelit(e)` replaced by `e`: what removing the
@@ -91,9 +91,9 @@ let unproject = (text: string): string => {
   let rec go = (i, closes) =>
     if (i >= n) {
       ();
-    } else if (List.mem(i, closes)) {
-      go(i + 1, List.filter(c => c != i, closes));
-    } else if (i + k <= n && String.sub(text, i, k) == tag) {
+    } else if (List.mem(closes, i, ~equal=Poly.equal)) {
+      go(i + 1, List.filter(closes, ~f=c => c != i));
+    } else if (i + k <= n && String.sub(text, ~pos=i, ~len=k) == tag) {
       go(i + k, [close(i + k, 0, false), ...closes]);
     } else {
       Buffer.add_char(buf, text.[i]);
@@ -158,13 +158,9 @@ let splices_in_text = () => {
   let from = "let by_hand = ^pair((a = (x : Int)";
   let i = Str.search_forward(Str.regexp_string(from), text, 0);
   let bare =
-    String.sub(text, 0, i)
+    String.sub(text, ~pos=0, ~len=i)
     ++ "let by_hand = ^pair((a = x"
-    ++ String.sub(
-         text,
-         i + String.length(from),
-         String.length(text) - i - String.length(from),
-       );
+    ++ String.sub(text, ~pos=i + String.length(from), ~len=String.length(text) - i - String.length(from));
   check(
     bool,
     "a = x, without parens, is an error",
@@ -211,7 +207,7 @@ let kids_emotion = () => {
   let cut = Str.search_forward(Str.regexp_string(marker), text, 0) + 5;
   let circles = (~attr="opacity", ~sd=0, ~r=0, c, b, k) => {
     let program =
-      String.sub(text, 0, cut)
+      String.sub(text, ~pos=0, ~len=cut)
       ++ " ^kid_face.view((smile = 85, brow = 30, drag = Idle, "
       ++ "color = SpliceRef((\"c\", "
       ++ string_of_int(c)
@@ -242,8 +238,7 @@ let kids_emotion = () => {
         Haz3lcore.MvuShape.(
           switch (of_list(attrs)) {
           | Some(xs) =>
-            List.exists(
-              a =>
+            List.exists(xs, ~f=a =>
                 switch (of_constructor_raw(strip_wrappers(a))) {
                 | Some(("Create", nv)) =>
                   switch (of_tuple(strip_wrappers(nv))) {
@@ -253,9 +248,7 @@ let kids_emotion = () => {
                   | _ => false
                   }
                 | _ => false
-                },
-              xs,
-            )
+                })
           | None => false
           }
         );
@@ -274,7 +267,7 @@ let kids_emotion = () => {
             switch (of_tuple(d), of_list(d)) {
             | (Some(ds), _)
             | (None, Some(ds)) =>
-              List.fold_left((n, d) => n + count(d), 0, ds)
+              List.fold_left(ds, ~init=0, ~f=(n, d) => n + count(d))
             | (None, None) => 0
             };
           }
@@ -357,15 +350,14 @@ let tests = (
   /* A slide too long for the per-PR corpus parses (ParsedCorpus.long_text,
      the Dress Up slides) is checked here in the full tests only: these
      ten were 229 s of the quick suite's 571 s, on a laptop. */
-  |> List.map(f =>
+  |> List.map(~f=f =>
        test_case(
          f,
          String.length(read(Filename.concat(root(), f)))
          > ParsedCorpus.long_text
            ? `Slow : `Quick,
          check_slide(f),
-       )
-     )
+       ))
   |> List.append([
        test_case("Splices in Text", `Quick, splices_in_text),
        test_case("Emotion (Kids' Choice)", `Quick, kids_emotion),

@@ -1,12 +1,12 @@
 open Sexplib.Std;
 open Ppx_yojson_conv_lib.Yojson_conv;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type row = int;
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type col = int;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   row,
   col,
@@ -33,12 +33,15 @@ type comparison =
   | Under
   | Over;
 
-let comp = (current, target): comparison =>
-  switch () {
-  | _ when current == target => Exact
-  | _ when current < target => Under
-  | _ => Over
-  };
+let comp = (current, target): comparison => {
+  Poly.(
+    switch () {
+    | _ when current == target => Exact
+    | _ when current < target => Under
+    | _ => Over
+    }
+  );
+};
 let compare = (p1, p2) =>
   switch (comp(p1, p2)) {
   | Exact => 0

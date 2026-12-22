@@ -5,7 +5,7 @@ open ProjectorBase;
 let clss = Attr.classes;
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model =
     | NoFile // No file selected
     | FileLoaded({
@@ -13,7 +13,7 @@ module M: Projector = {
         content: string,
         with_headers: bool,
       }); // File loaded with header toggle
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | SetFile({
         filename: string,
@@ -24,7 +24,7 @@ module M: Projector = {
 
   let init = (a: Language.Any.t, _) => {
     switch (a) {
-    | Exp({term: ListLit([]), _}) => Some((NoFile, None)) // No file selected
+    | Exp({ term: ListLit([]), _ }) => Some(NoFile) // No file selected
     | _ => None
     };
   };
@@ -34,39 +34,45 @@ module M: Projector = {
       | CsvUtil.WithHeaders(rows) =>
         ListLit(
           List.map(
-            (row: list((string, string))) =>
-              Language.IdTagged.FreshGrammar.Exp.(
-                tuple(
-                  List.map(
-                    ((header: string, value: string)) =>
-                      tup_label(
-                        label(StringUtil.sanitize_for_label(header)),
-                        string(
-                          StringUtil.sanitize_for_string_expression(value),
-                        ),
-                      ),
-                    row,
-                  ),
-                )
-              ),
+            ~f=
+              (row: list((string, string))) =>
+                Language.IdTagged.FreshGrammar.Exp.(
+                  tuple(
+                    List.map(
+                      ~f=
+                        ((header: string, value: string)) =>
+                          tup_label(
+                            label(StringUtil.sanitize_for_label(header)),
+                            string(
+                              StringUtil.sanitize_for_string_expression(
+                                value,
+                              ),
+                            ),
+                          ),
+                      row,
+                    ),
+                  )
+                ),
             rows,
           ),
         )
       | CsvUtil.WithoutHeaders(rows) =>
         ListLit(
           List.map(
-            (row: list(string)) =>
-              Language.IdTagged.FreshGrammar.Exp.(
-                tuple(
-                  List.map(
-                    (value: string) =>
-                      string(
-                        StringUtil.sanitize_for_string_expression(value),
-                      ),
-                    row,
-                  ),
-                )
-              ),
+            ~f=
+              (row: list(string)) =>
+                Language.IdTagged.FreshGrammar.Exp.(
+                  tuple(
+                    List.map(
+                      ~f=
+                        (value: string) =>
+                          string(
+                            StringUtil.sanitize_for_string_expression(value),
+                          ),
+                      row,
+                    ),
+                  )
+                ),
             rows,
           ),
         )
@@ -98,7 +104,7 @@ module M: Projector = {
   let elaborate_syntax = false;
   let placeholder = (m, _, _) =>
     switch (m) {
-    | FileLoaded({filename, _}) =>
+    | FileLoaded({ filename, _ }) =>
       ProjectorCore.Shape.inline(
         Unicode.Width.columns_of_string(filename) + 6,
       ) // Account for reset button and toggle
@@ -107,7 +113,7 @@ module M: Projector = {
   let splice_rows = (_, _, _) => Id.Map.empty;
   let update = (m: model, _, action: action) => {
     switch (action) {
-    | SetFile({filename, content}) =>
+    | SetFile({ filename, content }) =>
       FileLoaded({
         filename,
         content,
@@ -115,13 +121,13 @@ module M: Projector = {
       })
     | ToggleHeaders =>
       switch (m) {
-      | FileLoaded({filename, content, with_headers}) =>
+      | FileLoaded({ filename, content, with_headers }) =>
         FileLoaded({
           filename,
           content,
           with_headers: !with_headers,
         })
-      | _ => m
+      | NoFile => m
       }
     | Reset => NoFile
     };
@@ -172,7 +178,7 @@ module M: Projector = {
   let error = (_, _): option(ProjectorBase.error) => None;
   let context_actions = (_, _, ~splice as _) => [];
 
-  let view = ({model, info, local, parent, _}: View.args(model, action)) =>
+  let view = ({ model, info, local, parent, _ }: View.args(model, action)) =>
     View.mk(
       Node.span(
         switch (model) {
@@ -194,6 +200,7 @@ module M: Projector = {
                         CsvUtil.parse_csv_with_headers(content),
                       );
                     Bonsai.Effect.Expert.handle(
+                      ~on_exn=raise,
                       Effect.Many([
                         local(
                           SetFile({
@@ -211,13 +218,13 @@ module M: Projector = {
               }
             }),
           ]
-        | FileLoaded({filename, content, with_headers}) => [
+        | FileLoaded({ filename, content, with_headers }) => [
             Node.div(
               ~attrs=[Attr.class_("csv-loaded-container")],
               [
                 Node.span(
                   ~attrs=[
-                    Attr.on_click(_ => {
+                    Attr.on_click_js_of_ocaml(_ => {
                       Effect.Many([
                         local(Reset),
                         parent(SetTerm(reset_syntax(info), false)),
@@ -237,7 +244,7 @@ module M: Projector = {
                     clss(
                       ["toggle-switch"] @ (with_headers ? ["active"] : []),
                     ),
-                    Attr.on_click(_ => {
+                    Attr.on_click_js_of_ocaml(_ => {
                       let csv_data =
                         if (with_headers) {
                           CsvUtil.WithoutHeaders(

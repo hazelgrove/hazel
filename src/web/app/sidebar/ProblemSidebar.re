@@ -7,7 +7,7 @@ open Haz3lcore.ProblemCollection;
 /* ---------- Scroll-into-view hook ---------- */
 
 module ScrollIntoViewHook =
-  Attr.Hooks.Make({
+  Attr.Hooks.Make_js_of_ocaml({
     module State = Unit;
     module Input = {
       type t = unit;
@@ -15,7 +15,7 @@ module ScrollIntoViewHook =
       let combine = ((), ()) => ();
     };
     let init = ((), _el) => ();
-    let on_mount = ((), (), el) =>
+    let on_mount_now = ((), (), el) =>
       Js_of_ocaml.Js.Unsafe.coerce(el)##scrollIntoView(
         Js_of_ocaml.Js.Unsafe.obj([|
           (
@@ -28,6 +28,8 @@ module ScrollIntoViewHook =
           ),
         |]),
       );
+    /* v0.16 always ran on_mount on the next animation frame */
+    let on_mount = `Schedule_animation_frame(on_mount_now);
     let update = (~old_input as (), ~new_input as (), (), _el) => ();
     let destroy = ((), (), _el) => ();
   });
@@ -42,7 +44,7 @@ let jump_to = (~globals: Globals.t, id: Id.t, _) =>
 
 let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
   switch (ci) {
-  | InfoExp({cls, message, _} as ie) =>
+  | InfoExp({ cls, message, _ } as ie) =>
     CursorInspector.exp_view(
       ~globals,
       ~show_type_colon=false,
@@ -50,7 +52,7 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
       message,
       ie,
     )
-  | InfoPat({cls, message, _} as ip) =>
+  | InfoPat({ cls, message, _ } as ip) =>
     CursorInspector.pat_view(
       ~globals,
       ~show_type_colon=false,
@@ -58,21 +60,25 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
       message,
       ip,
     )
-  | InfoTyp({cls, marks, message, ctx, _}) =>
-    CursorInspector.typ_view(~globals, ~ctx, cls, ~marks, ~message)
-  | InfoTPat({cls, marks, message, ctx, _}) =>
-    CursorInspector.tpat_view(~globals, ~ctx, cls, ~marks, ~message)
+  | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
+    CursorInspector.typ_view(~globals, ~ctx, cls, ~marks, ~message, ~warnings)
+  | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
+    CursorInspector.tpat_view(
+      ~globals,
+      ~ctx,
+      cls,
+      ~marks,
+      ~message,
+      ~warnings,
+    )
   /* InfoDrv has no marks and routes errors through its own renderer, so
      defer entirely to the cursor inspector's drv_view rather than building
      a generic problem-row from cls/marks/message like the cases above. */
   | InfoDrv(ci) => DrvCursorInspector.drv_view(~globals, ci)
-  | InfoMod({cls, _})
-  | InfoSig({cls, _})
-  | InfoMPat({cls, _}) =>
-    span(
-      ~attrs=[clss(["problem-description"])],
-      [text(Language.Cls.show(cls))],
-    )
+  | InfoMod({ cls, _ })
+  | InfoSig({ cls, _ })
+  | InfoMPat({ cls, _ }) =>
+    span_c("problem-description", [text(Language.Cls.show(cls))])
   | Secondary(_) => div([])
   };
 
@@ -90,18 +96,15 @@ let line_num_view =
     switch (Haz3lcore.Measured.find_by_id(id, measured)) {
     | Some(_) as m => m
     | None =>
-      Option.bind(nearest_measured_id(id), anc =>
+      Option.bind(nearest_measured_id(id), ~f=anc =>
         Haz3lcore.Measured.find_by_id(anc, measured)
       )
     };
   switch (resolved) {
-  | Some({origin, _}) =>
+  | Some({ origin, _ }) =>
     switch (row_to_line(origin.row)) {
     | Some(line) =>
-      span(
-        ~attrs=[clss(["problem-line-num"])],
-        [text("L" ++ string_of_int(line))],
-      )
+      span_c("problem-line-num", [text("L" ++ string_of_int(line))])
     | None =>
       span(~attrs=[clss(["problem-line-num", "no-line"])], [text("L?")])
     }
@@ -125,8 +128,8 @@ let row_view =
     )
     : Node.t => {
   let is_active =
-    Option.map(Id.equal(id), cursor_id) |> Option.value(~default=false);
-  let is_expanded = is_active || List.mem(id, expanded);
+    Option.map(~f=Id.equal(id), cursor_id) |> Option.value(~default=false);
+  let is_expanded = is_active || List.mem(expanded, id, ~equal=Id.equal);
   let classes =
     ["problem-row", cls]
     @ (is_active ? ["active"] : [])
@@ -135,7 +138,7 @@ let row_view =
     span(
       ~attrs=[
         clss(["problem-row-chevron"]),
-        Attr.on_pointerdown(evt => {
+        Attr.on_pointerdown_js_of_ocaml(evt => {
           Js_of_ocaml.Dom.preventDefault(evt);
           Js_of_ocaml.Dom_html.stopPropagation(evt);
           globals.inject_global(
@@ -154,7 +157,7 @@ let row_view =
     ~attrs=[
       clss(classes),
       /* click, not pointerdown: a drag over the row selects its text */
-      Attr.on_click(jump_to(~globals, jump_id)),
+      Attr.on_click_js_of_ocaml(jump_to(~globals, jump_id)),
       scroll_attr,
     ],
     [chevron] @ line_num @ [content],
@@ -165,29 +168,30 @@ let legend_view =
     (counts: list((SidebarModel.Settings.problem_category, int))): Node.t => {
   let items =
     List.filter_map(
-      ((cat, n)) =>
-        n > 0
-          ? Some(
-              span(
-                ~attrs=[clss(["legend-item"])],
-                [
-                  span(
-                    ~attrs=[
-                      clss([
-                        "legend-swatch",
-                        SidebarModel.Settings.category_cls(cat),
-                      ]),
-                    ],
-                    [],
-                  ),
-                  text(SidebarModel.Settings.category_short_label(cat)),
-                ],
-              ),
-            )
-          : None,
+      ~f=
+        ((cat, n)) =>
+          n > 0
+            ? Some(
+                span_c(
+                  "legend-item",
+                  [
+                    span(
+                      ~attrs=[
+                        clss([
+                          "legend-swatch",
+                          SidebarModel.Settings.category_cls(cat),
+                        ]),
+                      ],
+                      [],
+                    ),
+                    text(SidebarModel.Settings.category_short_label(cat)),
+                  ],
+                ),
+              )
+            : None,
       counts,
     );
-  div(~attrs=[clss(["problem-legend"])], items);
+  div_c("problem-legend", items);
 };
 
 let section_view =
@@ -196,7 +200,10 @@ let section_view =
     ~attrs=[clss(["problem-section", cls])],
     [
       div(
-        ~attrs=[clss(["problem-section-header"]), Attr.on_click(on_toggle)],
+        ~attrs=[
+          clss(["problem-section-header"]),
+          Attr.on_click_js_of_ocaml(on_toggle),
+        ],
         [
           text(collapsed ? "▸ " : "▾ "),
           text(title ++ " (" ++ string_of_int(List.length(items)) ++ ")"),
@@ -220,11 +227,10 @@ let problem_row =
   let cls = SidebarModel.Settings.category_row_cls(lp.problem.category);
   let content =
     switch (lp.problem.source) {
-    | Structural(desc) =>
-      span(~attrs=[clss(["problem-description"])], [text(desc)])
+    | Structural(desc) => span_c("problem-description", [text(desc)])
     | FromInfo(ci) => problem_status_view(~globals, ci)
-    | FromProjector(_, {message}) =>
-      span(~attrs=[clss(["problem-description"])], [text(message)])
+    | FromProjector(_, { message }) =>
+      span_c("problem-description", [text(message)])
     };
   row_view(
     ~globals,
@@ -253,7 +259,7 @@ let nav_btn =
   div(
     ~attrs=[
       clss(["problem-nav-btn"]),
-      Attr.on_pointerdown(evt => {
+      Attr.on_pointerdown_js_of_ocaml(evt => {
         Js_of_ocaml.Dom.preventDefault(evt);
         globals.inject_global(
           ActiveEditor(Move(Goal(NextProblem(direction)))),
@@ -273,25 +279,25 @@ let view =
       ~collection: Haz3lcore.ProblemCollection.problem_collection,
     )
     : Node.t => {
-  let cursor_id =
-    switch (cursor.info) {
-    | Some(ci) => Some(Language.Info.id_of(ci))
-    | None => None
-    };
+  let cursor_id = Option.map(cursor.info, ~f=Language.Info.id_of);
   let problems_settings = globals.settings.sidebar.problems;
   let group_has_problems = (g: problem_group) =>
-    List.exists(((_, ps)) => !List.is_empty(ps), g.problems_by_category);
-  let has_any_problems = List.exists(group_has_problems, collection.groups);
+    List.exists(
+      ~f=((_, ps)) => !List.is_empty(ps),
+      g.problems_by_category,
+    );
+  let has_any_problems =
+    List.exists(~f=group_has_problems, collection.groups);
   let toggle_view =
-    div(
-      ~attrs=[clss(["problem-view-toggle"])],
+    div_c(
+      "problem-view-toggle",
       [
         span(
           ~attrs=[
             clss(
               ["toggle-option"] @ (problems_settings.flat ? [] : ["active"]),
             ),
-            Attr.on_click(_ =>
+            Attr.on_click_js_of_ocaml(_ =>
               if (problems_settings.flat) {
                 globals.inject_global(Set(Sidebar(Problems(ToggleFlat))));
               } else {
@@ -306,7 +312,7 @@ let view =
             clss(
               ["toggle-option"] @ (problems_settings.flat ? ["active"] : []),
             ),
-            Attr.on_click(_ =>
+            Attr.on_click_js_of_ocaml(_ =>
               if (!problems_settings.flat) {
                 globals.inject_global(Set(Sidebar(Problems(ToggleFlat))));
               } else {
@@ -316,8 +322,8 @@ let view =
           ],
           [text("Flat")],
         ),
-        div(
-          ~attrs=[clss(["problem-nav-buttons"])],
+        div_c(
+          "problem-nav-buttons",
           [
             nav_btn(
               ~globals,
@@ -352,40 +358,46 @@ let view =
       );
     if (problems_settings.flat) {
       g.problems_by_category
-      |> List.concat_map(snd)
-      |> List.sort((a: located_problem, b) => compare(a.pos, b.pos))
-      |> List.map(render);
+      |> List.concat_map(~f=snd)
+      |> List.sort(~compare=(a: located_problem, b) =>
+           Poly.compare(a.pos, b.pos)
+         )
+      |> List.map(~f=render);
     } else {
       let label = Option.value(g.label, ~default="");
       List.filter_map(
-        ((cat, lps)) =>
-          if (lps == []) {
-            None;
-          } else {
-            Some(
-              section_view(
-                ~title=SidebarModel.Settings.category_label(cat),
-                ~cls=SidebarModel.Settings.category_section_cls(cat),
-                ~collapsed=
-                  SidebarModel.Settings.is_collapsed(
-                    label,
-                    cat,
-                    problems_settings,
-                  ),
-                ~on_toggle=
-                  _ =>
-                    globals.inject_global(
-                      Set(Sidebar(Problems(ToggleCollapsed(label, cat)))),
+        ~f=
+          ((cat, lps)) =>
+            if (List.is_empty(lps)) {
+              None;
+            } else {
+              Some(
+                section_view(
+                  ~title=SidebarModel.Settings.category_label(cat),
+                  ~cls=SidebarModel.Settings.category_section_cls(cat),
+                  ~collapsed=
+                    SidebarModel.Settings.is_collapsed(
+                      label,
+                      cat,
+                      problems_settings,
                     ),
-                List.map(render, lps),
-              ),
-            );
-          },
+                  ~on_toggle=
+                    _ =>
+                      globals.inject_global(
+                        Set(
+                          Sidebar(Problems(ToggleCollapsed(label, cat))),
+                        ),
+                      ),
+                  List.map(~f=render, lps),
+                ),
+              );
+            },
         g.problems_by_category,
       );
     };
   };
-  let non_empty_groups = List.filter(group_has_problems, collection.groups);
+  let non_empty_groups =
+    List.filter(~f=group_has_problems, collection.groups);
   let group_sections =
     switch (non_empty_groups) {
     | [] => []
@@ -396,45 +408,45 @@ let view =
       /* Multiple groups: each is a collapsible labelled section with a
          count. */
       List.map(
-        (g: problem_group) => {
-          let label = Option.value(g.label, ~default="");
-          let total =
-            g.counts |> List.to_seq |> Seq.map(snd) |> Seq.fold_left((+), 0);
-          let collapsed =
-            SidebarModel.Settings.is_editor_collapsed(
-              label,
-              problems_settings,
+        ~f=
+          (g: problem_group) => {
+            let label = Option.value(g.label, ~default="");
+            let total = List.sum((module Int), g.counts, ~f=snd);
+            let collapsed =
+              SidebarModel.Settings.is_editor_collapsed(
+                label,
+                problems_settings,
+              );
+            div_c(
+              "problem-editor-group",
+              [
+                div(
+                  ~attrs=[
+                    clss(["problem-editor-header"]),
+                    Attr.on_click_js_of_ocaml(_ =>
+                      globals.inject_global(
+                        Set(
+                          Sidebar(Problems(ToggleEditorCollapsed(label))),
+                        ),
+                      )
+                    ),
+                  ],
+                  [
+                    text(collapsed ? "▸ " : "▾ "),
+                    text(label ++ " (" ++ string_of_int(total) ++ ")"),
+                  ],
+                ),
+              ]
+              @ (collapsed ? [] : render_group(g)),
             );
-          div(
-            ~attrs=[clss(["problem-editor-group"])],
-            [
-              div(
-                ~attrs=[
-                  clss(["problem-editor-header"]),
-                  Attr.on_click(_ =>
-                    globals.inject_global(
-                      Set(Sidebar(Problems(ToggleEditorCollapsed(label)))),
-                    )
-                  ),
-                ],
-                [
-                  text(collapsed ? "▸ " : "▾ "),
-                  text(label ++ " (" ++ string_of_int(total) ++ ")"),
-                ],
-              ),
-            ]
-            @ (collapsed ? [] : render_group(g)),
-          );
-        },
+          },
         gs,
       )
     };
-  div(
-    ~attrs=[clss(["problems-panel"])],
+  div_c(
+    "problems-panel",
     if (!has_any_problems) {
-      [
-        div(~attrs=[clss(["no-problems-message"])], [text("No problems")]),
-      ];
+      [div_c("no-problems-message", [text("No problems")])];
     } else {
       [legend_view(collection.counts), toggle_view] @ group_sections;
     },

@@ -19,7 +19,7 @@ let settings = ProjectorInfo.seg_settings(~inline=true);
 /* The ids of the tiles alone. Code.re classes tiles and ignores Grout and
    Secondary, so this is the set of ids a decoration can actually colour. */
 let rec tile_ids = (s: Segment.t): list(Id.t) =>
-  List.concat_map(tile_ids_of_piece, s)
+  List.concat_map(~f=tile_ids_of_piece, s)
 and tile_ids_of_piece = (p: Piece.t): list(Id.t) =>
   switch (p) {
   | Tile(t) => [Piece.id(p), ...tile_ids(List.concat(t.children))]
@@ -33,7 +33,7 @@ and tile_ids_of_piece = (p: Piece.t): list(Id.t) =>
 let rec segment_fragments =
         (classes: Id.t => list(string), seg: Segment.t)
         : list((string, list(string))) =>
-  List.concat_map(piece_fragments(classes), seg)
+  List.concat_map(~f=piece_fragments(classes), seg)
 and piece_fragments =
     (classes: Id.t => list(string), p: Piece.t)
     : list((string, list(string))) =>
@@ -72,18 +72,18 @@ let group_regions =
     | [] => []
     | [(text, status), ...rest] => {
         let (group_text, remaining) = collect(status, text, rest);
-        [(String.trim(group_text), status), ...go(remaining)];
+        [(String.strip(group_text), status), ...go(remaining)];
       }
   and collect = (status, acc, rest) =>
     switch (rest) {
-    | [(text, s), ...rest'] when s == status =>
+    | [(text, s), ...rest'] when List.equal(String.equal, s, status) =>
       collect(status, acc ++ text, rest')
     /* Absorb whitespace-only fragments into current group */
-    | [(text, _), ...rest'] when String.trim(text) == "" =>
+    | [(text, _), ...rest'] when String.is_empty(String.strip(text)) =>
       collect(status, acc ++ text, rest')
     | _ => (acc, rest)
     };
-  go(fragments) |> List.filter(((text, _)) => text != "");
+  go(fragments) |> List.filter(~f=((text, _)) => !String.is_empty(text));
 };
 
 /* A type written as source, so a test reads as the type it is about. Not for
@@ -91,7 +91,8 @@ let group_regions =
    constructor annotations, ids shared with a context. */
 let typ = (src: string): Typ.t =>
   switch (
-    Parser.to_segment(src, ~root=Typ) |> Option.map(MakeTerm.for_projection)
+    Parser.to_segment(src, ~root=Typ)
+    |> Option.map(~f=MakeTerm.for_projection)
   ) {
   | Some(Some(Typ(t))) => t
   | _ => Alcotest.failf("could not parse the type `%s`", src)
@@ -109,7 +110,7 @@ let classify_regions =
       ~against=static_typ,
       dynamic_typ,
     );
-  let classes = id => Id.Set.mem(id, dynamic_ids) ? ["dynamic"] : [];
+  let classes = id => Id.Set.mem(dynamic_ids, id) ? ["dynamic"] : [];
   segment_fragments(classes, segment) |> group_regions;
 };
 
@@ -120,13 +121,14 @@ let region =
         let label =
           switch (clss) {
           | [] => "static"
-          | _ => String.concat(" ", clss)
+          | _ => String.concat(~sep=" ", clss)
           };
         label ++ "(\"" ++ text ++ "\")";
       },
       Fmt.string,
     ),
-    (==),
+    ((t1, c1), (t2, c2)) =>
+    String.equal(t1, t2) && List.equal(String.equal, c1, c2)
   );
 
 let s = text => (text, []);
@@ -239,7 +241,7 @@ let alias_exact_match_test =
         Ctx.extend_tvar(
           Ctx.empty,
           {
-            name: "MyList",
+            name: TyVar.of_written("MyList"),
             id: Id.mk(),
             kind: Singleton(typ("[Int]")),
           },
@@ -258,7 +260,7 @@ let alias_partial_diff_test =
         Ctx.extend_tvar(
           Ctx.empty,
           {
-            name: "Pair",
+            name: TyVar.of_written("Pair"),
             id: Id.mk(),
             kind: Singleton(typ("(Int, ?)")),
           },
@@ -306,7 +308,7 @@ let alias_on_dynamic_side_test =
         Ctx.extend_tvar(
           Ctx.empty,
           {
-            name: "MyList",
+            name: TyVar.of_written("MyList"),
             id: Id.mk(),
             kind: Singleton(typ("[Int]")),
           },
@@ -369,9 +371,9 @@ let qcheck_dynamic_ids_are_emitted =
       QCheck_Util.arb_typ(~minimal_idents=false, 12),
     ),
     ((static_typ, dynamic_typ)) => {
-      let {dynamic_ids, emitted, _} =
+      let { dynamic_ids, emitted, _ } =
         dynamic_ids_and_printed(~static_typ, ~dynamic_typ);
-      Id.Set.subset(dynamic_ids, emitted);
+      Id.Set.is_subset(dynamic_ids, ~of_=emitted);
     },
   );
 
@@ -391,12 +393,12 @@ let qcheck_fully_dynamic_colours_everything =
         | _ => true
         },
       );
-      let {dynamic_ids, tiles, _} =
+      let { dynamic_ids, tiles, _ } =
         dynamic_ids_and_printed(
           ~static_typ=Typ.fresh(Unknown(Internal)),
           ~dynamic_typ,
         );
-      Id.Set.subset(tiles, dynamic_ids);
+      Id.Set.is_subset(tiles, ~of_=dynamic_ids);
     },
   );
 
@@ -407,7 +409,7 @@ let qcheck_identical_colours_nothing =
     ~count=300,
     QCheck_Util.arb_typ(~minimal_idents=false, 12),
     typ => {
-      let {dynamic_ids, _} =
+      let { dynamic_ids, _ } =
         dynamic_ids_and_printed(~static_typ=typ, ~dynamic_typ=typ);
       Id.Set.is_empty(dynamic_ids);
     },
@@ -504,7 +506,7 @@ let full_view_tests = (
           int,
           "one line:\n" ++ laid,
           1,
-          List.length(String.split_on_char('\n', laid)),
+          List.length(String.split(laid, ~on='\n')),
         );
       },
     ),
@@ -512,19 +514,15 @@ let full_view_tests = (
       "a module type that does not fit: its members at one indentation, each on a line",
       `Quick,
       () =>
-      List.iter(
-        width => {
+      List.iter([60, 100], ~f=width => {
           let laid = full_view(~width, slider_typ);
-          let lines = String.split_on_char('\n', laid);
+          let lines = String.split(laid, ~on='\n');
           let members =
-            List.filter(
-              l => {
+            List.filter(lines, ~f=l => {
                 let t = StringUtil.trim_leading(l);
-                String.starts_with(~prefix="type ", t)
-                || String.starts_with(~prefix="let ", t);
-              },
-              lines,
-            );
+                String.is_prefix(t, ~prefix="type ")
+                || String.is_prefix(t, ~prefix="let ");
+              });
           let show = Printf.sprintf("at width %d:\n%s", width, laid);
           check(
             int,
@@ -535,43 +533,165 @@ let full_view_tests = (
           check(
             list(int),
             "the members share one indentation, " ++ show,
-            List.map(_ => indent_of(List.hd(members)), members),
-            List.map(indent_of, members),
+            List.map(members, ~f=_ => indent_of(List.hd_exn(members))),
+            List.map(members, ~f=indent_of),
           );
           check(
             bool,
             "no member is broken at its = (each fits), " ++ show,
             true,
-            List.for_all(
-              l => {
-                let t = String.trim(l);
-                t != "=" && !String.starts_with(~prefix="= ", t);
-              },
-              lines,
-            )
-            && List.for_all(
-                 l =>
-                   !String.starts_with(~prefix="type ", String.trim(l))
-                   || String.contains(l, '='),
-                 members,
-               ),
+            List.for_all(lines, ~f=l => {
+                let t = String.strip(l);
+                t != "=" && !String.is_prefix(t, ~prefix="= ");
+              })
+            && List.for_all(members, ~f=l =>
+                   !String.is_prefix(String.strip(l), ~prefix="type ")
+                   || String.contains(l, '=')),
           );
           check(
             bool,
             "no line is wider than the panel, " ++ show,
             true,
-            List.for_all(l => String.length(l) <= width, lines),
+            List.for_all(lines, ~f=l => String.length(l) <= width),
           );
-        },
-        [60, 100],
-      )
+        })
     ),
   ],
 );
+/* The tiles of a segment that print one token, by id, with that token. */
+let rec token_tiles = (s: Segment.t): list((Id.t, string)) =>
+  List.concat_map(
+    s,
+    ~f=
+      fun
+      | Piece.Tile(t) =>
+        (
+          switch (Tile.label(t)) {
+          | [token] => [(t.id, token)]
+          | _ => []
+          }
+        )
+        @ token_tiles(List.concat(t.children))
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => [],
+  );
+
+/* Each token [typ], shown where [ctx] is in scope, prints for a type
+   variable, with the name it shows and then its tag, by
+   typ_to_segment_shown. */
+let printed_vars = (~ctx=?, typ: Typ.t): list((string, string)) => {
+  let (segment, shown) =
+    TypToSegment.typ_to_segment_shown(
+      ~settings,
+      ~show=Typ.show_vars_in(~ctx?, [typ]),
+      typ,
+    );
+  List.filter_map(token_tiles(segment), ~f=((id, token)) =>
+    Id.Map.find(shown, id)
+    |> Option.map(~f=({ written, tag, _ }: Typ.shown_var) =>
+         (token, written ++ Option.value(tag, ~default=""))
+       )
+  );
+};
+
+let shown_var_tests = [
+  test_case(
+    "each binder shown is the tile printing it, even when the type repeats it",
+    `Quick,
+    () => {
+      /* An alias expanded twice repeats its rec binder node, ids and all. */
+      let rec_e =
+        IdTagged.mk_internal(
+          [Id.mk()],
+          Rec(
+            IdTagged.mk_internal(
+              [Id.mk()],
+              Var(TyVar.of_written("E")): TPat.term,
+            ),
+            IdTagged.mk_internal(
+              [Id.mk()],
+              Var(TyVar.of_written("E")): Typ.term,
+            ),
+          ): Typ.term,
+        );
+      check(
+        list(pair(string, string)),
+        "each token printed for a type variable, and the name it shows",
+        List.init(4, ~f=_ => ("E", "E")),
+        printed_vars(Prod([rec_e, rec_e]) |> Typ.temp),
+      );
+    },
+  ),
+  test_case(
+    "a binder the type repeats shows by where each copy is",
+    `Quick,
+    () => {
+      /* `poly A -> poly X -> (A, X)` applied to an `X` in scope and to
+         `Int`: both instances keep the ids of the type they instantiate,
+         and the first's binder is renamed apart from its argument. */
+      let (outer, binder, use) = (Id.mk(), Id.mk(), Id.mk());
+      let x = TyVar.of_written("X");
+      let instance = (bound, arg) =>
+        Poly(
+          IdTagged.mk_internal([binder], Var(bound): TPat.term),
+          Prod([arg, IdTagged.mk_internal([use], Var(bound): Typ.term)])
+          |> Typ.temp,
+        )
+        |> Typ.temp;
+      check(
+        list(pair(string, string)),
+        "each token printed for a type variable, and how it shows",
+        [
+          ("X", "X"),
+          ("X", "X~" ++ Id.str3(outer)),
+          ("X", "X"),
+          ("X", "X"),
+          ("X", "X"),
+        ],
+        printed_vars(
+          ~ctx=
+            Ctx.extend_tvar(
+              Ctx.empty,
+              {
+                name: x,
+                id: outer,
+                kind: Abstract,
+              },
+            ),
+          Prod([
+            instance(TyVar_Util.renamed("X", 1), Var(x) |> Typ.temp),
+            instance(x, Atom(Int) |> Typ.temp),
+          ])
+          |> Typ.temp,
+        ),
+      );
+    },
+  ),
+  test_case(
+    "each type variable shown is the tile printing it",
+    `Quick,
+    () => {
+      let var = x => Var(TyVar.of_written(x)) |> Typ.temp;
+      check(
+        list(pair(string, string)),
+        "each token printed for a type variable, and the name it shows",
+        [("T", "T"), ("U", "U"), ("T", "T")],
+        printed_vars(
+          Arrow(
+            var("T"),
+            Prod([var("U"), List(var("T")) |> Typ.temp]) |> Typ.temp,
+          )
+          |> Typ.temp,
+        ),
+      );
+    },
+  ),
+];
 
 let tests = [
   ("TypToSegment.Regions", region_tests),
-  full_view_tests,
+  ("TypToSegment.ShownVars", shown_var_tests),
   (
     "TypToSegment.Ids",
     count_tests

@@ -45,13 +45,7 @@ let init =
 
   /* Try raw syntax first; for elaborate_syntax projectors, fall back to the
      elaborated form keyed by the term's id. */
-  switch (
-    Option.bind(
-      any,
-      ProjectorInit.init(kind, seg, ~placement, ~show_syntax, _),
-    ),
-    any,
-  ) {
+  switch (Option.bind(any, ~f=ProjectorInit.init(kind, orig_piece, _)), any) {
   | (Some(_) as result, _) => result
   | (None, Some(Exp(exp))) when P.elaborate_syntax =>
     let* elab_exp =
@@ -66,8 +60,8 @@ let init =
 /* Migrate a refractor from one ID to another (if present) */
 let migrate_refractor = (from_id: Id.t, to_id: Id.t, z: Zipper.t): Zipper.t =>
   ZipperBase.update_manuals(
-    List.map(((id, entry)) =>
-      if (id == from_id) {
+    List.map(~f=((id, entry)) =>
+      if (Id.equal(id, from_id)) {
         (to_id, entry);
       } else {
         (id, entry);
@@ -142,7 +136,7 @@ let update_piece =
     (f: Base.projector => Base.projector, id: Id.t, piece: Base.piece)
     : Base.segment =>
   switch (piece) {
-  | Projector(pr) when pr.id == id => [Base.Projector(f(pr))]
+  | Projector(pr) when Id.equal(pr.id, id) => [Base.Projector(f(pr))]
   | x => [x]
   };
 
@@ -152,24 +146,18 @@ let update =
   ZipperBase.MapPiece.fast_local_seg(update_piece(f, id), id, z);
 
 let inside_projector = (id: Id.t, z: Zipper.t): bool =>
-  List.exists(
-    ((ancestor, _)) =>
+  List.exists(z.relatives.ancestors, ~f=((ancestor, _)) =>
       switch (ancestor) {
       | Ancestor.Projector({id: projector_id, _}) => projector_id == id
       | _ => false
-      },
-    z.relatives.ancestors,
-  );
+      });
 
 let containing_projector = (z: Zipper.t): option(Id.t) =>
-  List.find_map(
-    ((ancestor, _)) =>
+  List.find_map(z.relatives.ancestors, ~f=((ancestor, _)) =>
       switch (ancestor) {
       | Ancestor.Projector({id, _}) => Some(id)
       | _ => None
-      },
-    z.relatives.ancestors,
-  );
+      });
 
 let update_from_root =
     (f: Base.projector => Base.projector, id: Id.t, z: Zipper.t): Zipper.t => {
@@ -184,17 +172,14 @@ let update_from_root =
 
 let rec find_projector =
         (id: Id.t, seg: Base.segment): option(Base.projector) =>
-  List.find_map(
-    (p: Base.piece) =>
+  List.find_map(seg, ~f=(p: Base.piece) =>
       switch (p) {
       | Projector(pr) when pr.id == id => Some(pr)
       | Projector(pr) => find_projector(id, pr.syntax)
       | Splice(s) => find_projector(id, s.content)
-      | Tile(t) => List.find_map(find_projector(id), t.children)
+      | Tile(t) => List.find_map(t.children, ~f=find_projector(id))
       | _ => None
-      },
-    seg,
-  );
+      });
 
 /* [~replacement], when given, takes the projector's place instead of its
    own syntax (Unproject). */
@@ -243,7 +228,7 @@ let laid_out_for_pane = (syntax: Base.segment): Base.segment => {
       syntax,
     )
     |> String.split_on_char('\n')
-    |> List.fold_left((w, line) => max(w, String.length(line)), 0);
+    |> List.fold_left(~init=0, ~f=(w, line) => max(w, String.length(line)));
   widest > pane_widest ? PrettySegment.prettify(syntax) : syntax;
 };
 
@@ -252,6 +237,157 @@ let laid_out_for_pane = (syntax: Base.segment): Base.segment => {
    Measured measures a splice nested in the pane inline, as it is drawn. */
 let pane_syntax = (syntax: Base.segment): Base.segment =>
   laid_out_for_pane(syntax);
+/* Contextual text edits are separate from parsing literal source. Inner
+ * offsets count graphemes after the quote; native selections count UTF-16. */
+let string_range = (z: Zipper.t) => {
+  let candidate =
+    switch (z.caret, z.selection.content, z.selection.anchor_caret) {
+    | (Inner(idx), [], _) =>
+      Option.map(Zipper.generalized_neighbor(Right, z), ~f=piece =>
+        (piece, idx, idx)
+      )
+    | (Inner(focus), [piece], Inner(anchor))
+        when !z.selection.smart_rounded =>
+      Some((piece, min(focus, anchor), max(focus, anchor)))
+    | _ => None
+    };
+  switch (candidate) {
+  | Some((Tile({ form: Tok(token), _ } as tile), start, finish))
+      when Token.is_string(token) =>
+    let body = Token.strip_quotes(token);
+    if (start >= 0 && finish <= Token.length(body)) {
+      let* term = MakeTerm.for_projection([Tile(tile)]);
+      let* _ = TextAreaProj.string_of(term);
+      Some((tile, body, start, finish));
+    } else {
+      None;
+    };
+  | _ => None
+  };
+};
+
+let can_newline_in_string = (z: Zipper.t) =>
+  Option.is_some(string_range(z));
+
+let insert_text_in_string = (z: Zipper.t, text: string, ~elaborated) => {
+  let* (tile, body, start, finish) = string_range(z);
+  /* Snap an endpoint inside an existing \n escape after the escape. */
+  let split = idx => {
+    let (prefix, suffix) = Token.split_nth(body, idx);
+    if (String.is_suffix(prefix, ~suffix="\\")
+        && String.is_prefix(suffix, ~prefix="n")) {
+      (
+        prefix ++ "n",
+        String.sub(suffix, ~pos=1, ~len=String.length(suffix) - 1),
+      );
+    } else {
+      (prefix, suffix);
+    };
+  };
+  let prefix = fst(split(start));
+  let suffix = snd(split(finish));
+  let inserted = StringUtil.escape_linebreaks(text);
+  let source = prefix ++ inserted ++ suffix;
+  let token = Token.string_quote(source);
+  /* Until general escaping lands, some text (quotes and literal backslash-n)
+   * cannot round-trip through this representation. Refuse a lossy paste. */
+  let expected =
+    StringUtil.unescape_linebreaks(prefix)
+    ++ text
+    ++ StringUtil.unescape_linebreaks(suffix);
+  let* () =
+    Token.is_string(token)
+    && String.equal(StringUtil.unescape_linebreaks(source), expected)
+      ? Some() : None;
+  let offset =
+    HazelString.utf16_length(
+      StringUtil.unescape_linebreaks(prefix ++ inserted),
+    );
+  let* piece =
+    init(
+      TextArea,
+      [
+        Tile({
+          ...tile,
+          form: Tok(token),
+        }),
+      ],
+      ~elaborated,
+    );
+  switch (piece) {
+  | Projector(pr) =>
+    let z = Zipper.unselect(z);
+    let* z = Move.jump_to_side_of_id(Left, z, tile.id);
+    let+ z = Zipper.select(Right, z);
+    let z = migrate_refractor(tile.id, pr.id, z);
+    (replace_selection_and_unselect(piece, Left, z), pr.id, offset);
+  | _ => None
+  };
+};
+
+let newline_in_string = (z, ~elaborated) =>
+  can_newline_in_string(z)
+    ? insert_text_in_string(z, "\n", ~elaborated) : None;
+
+/* One action updates the string, removes the projector, and restores its
+ * inner caret, so joining is a single undo step. Resolve by projector ID even
+ * if the code caret has moved since the textarea received focus. */
+let join_text_lines = (z: Zipper.t, id: Id.t, start, finish, d) => {
+  let* z = Move.jump_to_side_of_id(Left, z, id);
+  switch (Zipper.generalized_neighbor(Right, z)) {
+  | Some(Projector(pr))
+      when Id.equal(pr.id, id) && ProjectorCore.Kind.equal(pr.kind, TextArea) =>
+    let seg = Piece.unparenthesize(pr.syntax);
+    let* any = MakeTerm.for_projection(seg);
+    let* text = TextAreaProj.string_of(any);
+    let* (joined, caret) =
+      TextAreaProj.joined_string(text, start, finish, d);
+    switch (seg) {
+    | [Tile(tile)] =>
+      let* z = Zipper.select(Right, z);
+      let piece =
+        Base.Tile({
+          ...tile,
+          form: Tok(Token.string_quote(joined)),
+        });
+      let z = migrate_refractor(pr.id, tile.id, z);
+      let z = replace_selection_and_unselect(piece, Left, z);
+      Some(Zipper.Caret.set(Inner(caret), z));
+    | _ => None
+    };
+  | _ => None
+  };
+};
+
+/* The order refractor actions index into. */
+let refractor_list = (z: ZipperBase.t): list(Id.t) =>
+  List.map(~f=fst, z.refractors.manuals)
+  @ List.map(~f=fst, Id.Map.to_alist(z.refractors.multis.ephemerals));
+
+/* The model that SetModel(idx, kind, _) would replace, resolved as `go`
+ * resolves it. */
+let model_at =
+    (
+      ~projector_list: list(Id.t),
+      ~projectors: Id.Map.t(Base.projector),
+      z: ZipperBase.t,
+      kind: ProjectorCore.Kind.t,
+      idx: int,
+    )
+    : option(string) =>
+  if (ProjectorCore.Kind.is_refractor(kind)) {
+    let* id = List.nth(refractor_list(z), idx);
+    switch (List.Assoc.find(z.refractors.manuals, ~equal=Id.equal, id)) {
+    | Some(entry) => Some(entry.model)
+    | None =>
+      Id.Map.find(z.refractors.multis.ephemerals, id)
+      |> Option.map(~f=(entry: Refractors.entry) => entry.model)
+    };
+  } else {
+    let* id = List.nth(projector_list, idx);
+    let+ pr = Id.Map.find(projectors, id);
+    pr.model;
+  };
 
 let go =
     (
@@ -268,9 +404,9 @@ let go =
    * by the time the action runs, so resolve via nth_opt: an out-of-range
    * index drops the action (Cant_project) rather than raising mid-update. */
   let projector_idx_to_id = (idx: int): option(Id.t) =>
-    List.nth_opt(projector_list, idx);
+    List.nth(projector_list, idx);
   let refractor_idx_to_id = (idx: int): option(Id.t) =>
-    List.nth_opt(refractor_list, idx);
+    List.nth(refractor_list, idx);
   let idx_to_id = (kind: ProjectorCore.Kind.t, idx: int): option(Id.t) =>
     ProjectorCore.Kind.is_refractor(kind)
       ? refractor_idx_to_id(idx) : projector_idx_to_id(idx);
@@ -303,7 +439,7 @@ let go =
      * Also migrate any refractor on the term to/from the projector. */
     let* (focus, z) = setup_selection(z);
     switch (z.selection.content) {
-    | [Projector(pr)] when pr.kind == kind =>
+    | [Projector(pr)] when ProjectorCore.Kind.equal(pr.kind, kind) =>
       /* Remove projector: restore original syntax */
       let z =
         switch (seg_root_id(pr.syntax)) {
@@ -321,12 +457,15 @@ let go =
         };
       replace_selection_and_unselect(piece, focus, z);
     | seg =>
-      /* Add projector: migrate refractor from term to projector */
+      /* Add projector: migrate refractor from term to projector. A
+         projector stands for a whole term, so a selection that isn't one,
+         like a `let ... in` header without its body, doesn't project:
+         the code around it would expect the missing part. */
+      let* term_id = seg_root_id(seg);
       let+ piece = init(kind, seg, ~elaborated);
       let z =
-        switch (seg_root_id(seg), piece) {
-        | (Some(term_id), Projector(new_pr)) =>
-          migrate_refractor(term_id, new_pr.id, z)
+        switch (piece) {
+        | Projector(new_pr) => migrate_refractor(term_id, new_pr.id, z)
         | _ => z
         };
       replace_selection_and_unselect(piece, focus, z);
@@ -399,6 +538,22 @@ let go =
       } else {
         Ok(update(f, id, z));
       };
+  | JoinTextLines(idx, start, finish, d) =>
+    let result = {
+      let* id = projector_idx_to_id(idx);
+      let+ z = join_text_lines(z, id, start, finish, d);
+      FocusEffect.schedule_editor_if_missing(id);
+      z;
+    };
+    switch (result) {
+    | Some(z) => Ok(z)
+    | None => Error(Cant_project)
+    };
+  | NewlineInString =>
+    switch (newline_in_string(z, ~elaborated)) {
+    | Some((z, id, offset)) =>
+      FocusEffect.schedule_textarea(id, offset);
+      Ok(z);
     | None => Error(Cant_project)
     }
   | SetIndicated(Specific(kind)) =>
@@ -409,7 +564,7 @@ let go =
   | SetIndicated(ChooseLivelit) =>
     switch (
       List.filter_map(
-        set_indicated(z),
+        ~f=set_indicated(z),
         ProjectorCore.Kind.livelit_projectors,
       )
     ) {
@@ -474,9 +629,10 @@ let go =
       if (ProjectorCore.Kind.is_refractor(kind)) {
         let parenthesized_seg = [parenthesized_piece];
         let manual_model =
-          List.assoc_opt(id, z.refractors.manuals)
-          |> Option.map((pr: Refractors.entry) => pr.model);
-        let is_ephemeral = Id.Map.mem(id, z.refractors.multis.ephemerals);
+          List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal)
+          |> Option.map(~f=(pr: Refractors.entry) => pr.model);
+        let is_ephemeral = Id.Map.mem(z.refractors.multis.ephemerals, id);
+        /* don't unselect/remold here — the normal update cycle handles that */
         let do_replace = () => {
           let* (l, r) = TermData.extremes_shards(id, term_data);
           let+ z = Select.shard_range(l, r, z);
@@ -499,7 +655,7 @@ let go =
           | Some(z) =>
             let z =
               Zipper.update_manuals(
-                List.filter(((mid, _)) => mid != id),
+                List.filter(~f=((mid, _)) => !Id.equal(mid, id)),
                 z,
               );
             Ok(ZipperBase.add_manual(~model=?manual_model, new_id, kind, z));
@@ -657,7 +813,7 @@ let go =
     }
   | Escape(idx, d) =>
     switch (
-      Option.bind(projector_idx_to_id(idx), id =>
+      Option.bind(projector_idx_to_id(idx), ~f=id =>
         Move.jump_to_side_of_id(d, z, id)
       )
     ) {
@@ -666,7 +822,7 @@ let go =
     }
   | EscapeToLineEnd(idx, kind) =>
     switch (
-      Option.bind(idx_to_id(kind, idx), id =>
+      Option.bind(idx_to_id(kind, idx), ~f=id =>
         Move.jump_to_side_of_id(Right, z, id)
       )
     ) {
@@ -715,7 +871,8 @@ let try_place_syntax_projector =
     : option(Zipper.t) => {
   with_selection_after_term(~term_data, id, z, (focus, z) =>
     switch (z.selection.content) {
-    | [Projector(pr)] when pr.kind == kind => Some(z)
+    | [Projector(pr)] when ProjectorCore.Kind.equal(pr.kind, kind) =>
+      Some(z)
     | [Projector(pr)] =>
       let* piece =
         init(kind, Segment.unparenthesize(pr.syntax), ~elaborated);
@@ -750,8 +907,8 @@ let try_toggle_syntax_projector =
     : option(Zipper.t) => {
   with_selection_after_term(~term_data, id, z, (focus, z) =>
     switch (z.selection.content) {
-    | [Projector(pr)] when pr.kind == kind =>
-      let underlying_seg = Segment.unparenthesize(pr.syntax);
+    | [Projector(pr)] when ProjectorCore.Kind.equal(pr.kind, kind) =>
+      let underlying_seg = Piece.unparenthesize(pr.syntax);
       let z =
         switch (seg_root_id(underlying_seg)) {
         | Some(term_id) => migrate_refractor(pr.id, term_id, z)
@@ -807,11 +964,12 @@ let revalidate_projectors_in_segment =
   let rec go_seg =
           (z: Zipper.t, seg: Base.segment): (Zipper.t, Base.segment, bool) => {
     List.fold_left(
-      ((z, acc, any_ch), p) => {
-        let (z'', parts, p_ch) = go_piece(z, p);
-        (z'', acc @ parts, any_ch || p_ch);
-      },
-      (z, [], false),
+      ~f=
+        ((z, acc, any_ch), p) => {
+          let (z'', parts, p_ch) = go_piece(z, p);
+          (z'', acc @ parts, any_ch || p_ch);
+        },
+      ~init=(z, [], false),
       seg,
     );
   }
@@ -821,11 +979,12 @@ let revalidate_projectors_in_segment =
     | Tile(t) =>
       let (z', children, ch) =
         List.fold_left(
-          ((z, rev_chs, any_ch), c) => {
-            let (z'', c', c_ch) = go_seg(z, c);
-            (z'', [c', ...rev_chs], any_ch || c_ch);
-          },
-          (z, [], false),
+          ~f=
+            ((z, rev_chs, any_ch), c) => {
+              let (z'', c', c_ch) = go_seg(z, c);
+              (z'', [c', ...rev_chs], any_ch || c_ch);
+            },
+          ~init=(z, [], false),
           t.children,
         );
       let children = List.rev(children);

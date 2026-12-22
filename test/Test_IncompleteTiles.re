@@ -6,17 +6,13 @@ open Haz3lcore;
 
 /* the walk before the memo */
 let rec reference = (acc, seg: Segment.t) =>
-  List.fold_left(
-    (acc, p) =>
+  List.fold_left(seg, ~init=acc, ~f=(acc, p) =>
       switch (p) {
       | Piece.Tile(t) =>
         let acc = !Tile.is_complete(t) ? [t, ...acc] : acc;
-        List.fold_left(reference, acc, t.children);
+        List.fold_left(t.children, ~init=acc, ~f=reference);
       | _ => acc
-      },
-    acc,
-    seg,
-  );
+      });
 let reference = seg => List.rev(reference([], seg));
 
 let parse = (s: string): Segment.t =>
@@ -26,7 +22,7 @@ let parse = (s: string): Segment.t =>
   };
 
 let ids = (ts: list(Tile.t)) =>
-  List.map((t: Tile.t) => Id.to_string(t.id), ts);
+  List.map(ts, ~f=(t: Tile.t) => Id.to_string(t.id));
 
 let programs = [
   "let x = 1 in x",
@@ -46,8 +42,7 @@ let tests = (
       "the same tiles, in the same order, as the plain walk",
       `Quick,
       () => {
-        List.iter(
-          src => {
+        List.iter(programs, ~f=src => {
             let seg = parse(src);
             check(
               list(string),
@@ -61,15 +56,13 @@ let tests = (
               ids(reference(seg)),
               ids(Segment.incomplete_tiles_deep(seg)),
             );
-          },
-          programs,
-        );
+          });
         check(
           bool,
           "the programs have incomplete tiles",
           true,
           List.length(
-            List.concat_map(src => reference(parse(src)), programs),
+            List.concat_map(programs, ~f=src => reference(parse(src))),
           )
           >= 6,
         );

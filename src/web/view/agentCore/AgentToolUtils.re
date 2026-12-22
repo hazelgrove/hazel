@@ -1,26 +1,13 @@
 open Util;
 
-let get_name = (tool: API.Json.t): option(string) => {
-  switch (API.Json.dot("function", tool)) {
-  | Some(func) =>
-    switch (API.Json.dot("name", func)) {
-    | Some(name_json) => API.Json.str(name_json)
-    | None => None
-    }
-  | None => None
-  };
-};
+let function_string_field = (key: string, tool: API.Json.t): option(string) =>
+  API.Json.dot("function", tool)
+  |> Option.bind(~f=API.Json.dot(key))
+  |> Option.bind(~f=API.Json.str);
 
-let get_description = (tool: API.Json.t): option(string) => {
-  switch (API.Json.dot("function", tool)) {
-  | Some(func) =>
-    switch (API.Json.dot("description", func)) {
-    | Some(desc_json) => API.Json.str(desc_json)
-    | None => None
-    }
-  | None => None
-  };
-};
+let get_name = function_string_field("name");
+
+let get_description = function_string_field("description");
 
 /** How a tool is gated by session mode (see [[AgentUpdate.tool_allowed_in_mode]]):
     EditGated tools are blocked in Plan and Converse; WorkbenchGated and
@@ -45,20 +32,21 @@ type entry = {
 let registry: list((string, entry)) = {
   let entries = (category, gating, names) =>
     List.map(
-      name =>
-        (
-          name,
-          {
-            category,
-            gating,
-          },
-        ),
+      ~f=
+        name =>
+          (
+            name,
+            {
+              category,
+              gating,
+            },
+          ),
       names,
     );
   entries("View", Ungated, ["expand", "collapse"])
   /* mirrors the conditional offer in CompositionUtils.Local.tools */
   @ (
-    Haz3lcore.DocPacks.all == []
+    List.is_empty(Haz3lcore.DocPacks.all)
       ? [] : entries("Docs", Ungated, ["read_docs"])
   )
   @ entries(
@@ -124,14 +112,14 @@ let registry: list((string, entry)) = {
 };
 
 let category_of_tool = (name: string): string =>
-  switch (List.assoc_opt(name, registry)) {
+  switch (List.Assoc.find(registry, name, ~equal=String.equal)) {
   | Some(entry) => entry.category
   | None => "Other"
   };
 
 let names_with_gating = (g: gating): list(string) =>
   List.filter_map(
-    ((name, entry)) => entry.gating == g ? Some(name) : None,
+    ~f=((name, entry)) => Poly.equal(entry.gating, g) ? Some(name) : None,
     registry,
   );
 

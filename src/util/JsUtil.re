@@ -33,12 +33,13 @@ let get_child_with_class = (element: Js.t(Dom_html.element), className) => {
         Some(s);
       } else {
         loop(
-          Js.Opt.to_option(s##.nextSibling) |> Option.map(Js.Unsafe.coerce),
+          Js.Opt.to_option(s##.nextSibling)
+          |> Option.map(~f=Js.Unsafe.coerce),
         );
       }
     };
   loop(
-    Js.Opt.to_option(element##.firstChild) |> Option.map(Js.Unsafe.coerce),
+    Js.Opt.to_option(element##.firstChild) |> Option.map(~f=Js.Unsafe.coerce),
   );
 };
 
@@ -46,7 +47,7 @@ let date_now = () => {
   [%js new Js.date_now];
 };
 
-let timestamp = () => date_now()##valueOf;
+let timestamp = () => Js.to_float(date_now()##valueOf);
 
 let precise_timestamp = () => Js.Unsafe.global##.performance##now()##valueOf;
 
@@ -83,7 +84,7 @@ let read_file = (file, k) => {
     Dom.handler(_ => {
       let result = reader##.result;
       let option = Js.Opt.to_option(File.CoerceTo.string(result));
-      let data = Option.map(Js.to_string, option);
+      let data = Option.map(~f=Js.to_string, option);
       k(data);
       Js._true;
     });
@@ -231,7 +232,7 @@ let show_copy_toast = (): unit => {
           Js.wrap_callback(() => {
             toast##.classList##remove(Js.string("show"))
           }),
-          2000.0,
+          Js.float(2000.0),
         ),
       );
     },
@@ -263,7 +264,8 @@ module ClipboardHandler = {
       | Read_text: t(string)
       | Write_text(string): t(unit);
   };
-  let handle = (type a, action: Action.t(a), ~on_response: a => unit) =>
+  let handle =
+      (type a, action: Action.t(a), ~on_response: a => unit, ~on_exn as _) =>
     switch (action) {
     | Read_text =>
       let cb = Js.wrap_callback(text => on_response(Js.to_string(text)));
@@ -297,7 +299,11 @@ let sync_at_bottom_class = (evt: Js.t(Dom_html.event)): unit =>
   | Some(el) =>
     /* Tolerance: scrollTop is truncated from a sub-pixel position. */
     let at_bottom =
-      el##.scrollTop + el##.clientHeight >= el##.scrollHeight - 2;
+      int_of_float(Js.to_float(el##.scrollTop))
+      +
+      el##.clientHeight >=
+      el##.scrollHeight
+      - 2;
     if (at_bottom) {
       el##.classList##add(Js.string("at-bottom"));
     } else {
@@ -428,10 +434,10 @@ let find_ancestor_with_class =
 };
 
 let adjust_scroll = (container: Js.t(Dom_html.element), delta: float) =>
-  if (delta != 0.) {
-    let current = float_of_int(container##.scrollTop);
+  if (Float.(delta != 0.)) {
+    let current = Js.to_float(container##.scrollTop);
     let target = current +. delta;
-    container##.scrollTop := int_of_float(target);
+    container##.scrollTop := Js.float(target);
   };
 
 /* Scroll vertically so that el_rect is visible within the container,
@@ -441,15 +447,17 @@ let scroll_vertically_into_view =
   let el_rect = el##getBoundingClientRect;
   let container_rect = container##getBoundingClientRect;
   let margin_ratio = 0.10;
-  let margin_px =
-    Js.Optdef.get(container_rect##.height, _ => 0.) *. margin_ratio;
-  let top_gap = el_rect##.top -. (container_rect##.top +. margin_px);
-  if (top_gap < 0.) {
+  let margin_px = Js.to_float(container_rect##.height) *. margin_ratio;
+  let top_gap =
+    Js.to_float(el_rect##.top)
+    -. (Js.to_float(container_rect##.top) +. margin_px);
+  if (Float.(top_gap < 0.)) {
     adjust_scroll(container, top_gap);
   } else {
     let bottom_gap =
-      el_rect##.bottom -. (container_rect##.bottom -. margin_px);
-    if (bottom_gap > 0.) {
+      Js.to_float(el_rect##.bottom)
+      -. (Js.to_float(container_rect##.bottom) -. margin_px);
+    if (Float.(bottom_gap > 0.)) {
       adjust_scroll(container, bottom_gap);
     };
   };
@@ -470,6 +478,26 @@ let scroll_vertically_into_view_ancestors =
     };
   go(element_to_node(el));
 };
+
+/* Whether any of the caret shows in its scroll container, or in the
+ * viewport if it has none. Read before a re-render, this is what the user
+ * sees now, not what the coming layout will show. */
+let caret_in_view = (): bool =>
+  switch (get_elem_by_id_opt("caret")) {
+  | None => false
+  | Some(caret) =>
+    let rect = caret##getBoundingClientRect;
+    let (top, bottom) =
+      switch (find_scroll_container(caret)) {
+      | Some(container) =>
+        let c = container##getBoundingClientRect;
+        (Js.to_float(c##.top), Js.to_float(c##.bottom));
+      | None => (0., Float.of_int(Dom_html.window##.innerHeight))
+      };
+    Float.(
+      Js.to_float(rect##.bottom) > top && Js.to_float(rect##.top) < bottom
+    );
+  };
 
 let scroll_cursor_into_view_if_needed = () =>
   try({
@@ -492,7 +520,7 @@ let scroll_cursor_into_view_if_needed = () =>
 let main_scroll_top = (): float =>
   try({
     let main = get_elem_by_id("main");
-    float_of_int(main##.scrollTop);
+    Js.to_float(main##.scrollTop);
   }) {
   | Assert_failure(_) => 0.
   };
@@ -500,20 +528,34 @@ let main_scroll_top = (): float =>
 let set_main_scroll_top = (top: float) =>
   try({
     let main = get_elem_by_id("main");
-    main##.scrollTop := int_of_float(top);
+    main##.scrollTop := Js.float(top);
   }) {
   | Assert_failure(_) => ()
   };
+
+let when_browser_ready = (boot: unit => unit): unit => {
+  let gate = Js.Unsafe.get(Js.Unsafe.global, "__hazelWhenReady");
+  if (String.equal(Js.to_string(Js.typeof(gate)), "function")) {
+    ignore(
+      Js.Unsafe.fun_call(
+        gate,
+        [|Js.Unsafe.inject(Js.wrap_callback(boot))|],
+      ),
+    );
+  } else {
+    boot();
+  };
+};
 
 module Fragment = {
   let get_current = () => {
     let fragment_of_url = (url: Url.url): string =>
       switch (url) {
-      | Http({hu_fragment: str, _})
-      | Https({hu_fragment: str, _})
-      | File({fu_fragment: str, _}) => str
+      | Http({ hu_fragment: str, _ })
+      | Https({ hu_fragment: str, _ })
+      | File({ fu_fragment: str, _ }) => str
       };
-    Url.Current.get() |> Option.map(fragment_of_url);
+    Url.Current.get() |> Option.map(~f=fragment_of_url);
   };
 };
 
@@ -552,7 +594,7 @@ let delay = (delay: float, callback: unit => unit) => {
   let _ =
     Js_of_ocaml.Dom_html.window##setTimeout(
       Js.wrap_callback(callback),
-      delay,
+      Js.float(delay),
     );
   ();
 };
@@ -639,7 +681,7 @@ let setup_focus_bar_scroll_compensation = () =>
           last_height := new_height;
           let scroll_top: float =
             Js.Unsafe.get(main, Js.string("scrollTop"));
-          if (delta != 0.0 && scroll_top > 0.0) {
+          if (Float.(delta != 0.0) && Float.(scroll_top > 0.0)) {
             Js.Unsafe.set(main, Js.string("scrollTop"), scroll_top +. delta);
           };
         });
@@ -670,7 +712,7 @@ let get_local_storage = (key: string): option(string) =>
     let store =
       Dom_html.window##.localStorage |> Js.Optdef.get(_, () => assert(false));
     store##getItem(Js.string(key))
-    |> (x => Js.Opt.to_option(x) |> Option.map(Js.to_string));
+    |> (x => Js.Opt.to_option(x) |> Option.map(~f=Js.to_string));
   }) {
   | _ => None
   };
@@ -688,7 +730,7 @@ let prompt = (message: string, default: string): option(string) => {
   Js.Opt.to_option(
     Dom_html.window##prompt(Js.string(message), Js.string(default)),
   )
-  |> Option.map(Js.to_string);
+  |> Option.map(~f=Js.to_string);
 };
 
 /* Measure actual font metrics from the #font-specimen element.
@@ -697,8 +739,10 @@ let font_metrics_from_specimen = (): (float, float) =>
   switch (get_elem_by_id_opt("font-specimen")) {
   | Some(specimen) =>
     let rect = specimen##getBoundingClientRect;
-    let col_width = max(1.0, rect##.right -. rect##.left);
-    let row_height = max(1.0, rect##.bottom -. rect##.top);
+    let col_width =
+      Float.max(1.0, Js.to_float(rect##.right) -. Js.to_float(rect##.left));
+    let row_height =
+      Float.max(1.0, Js.to_float(rect##.bottom) -. Js.to_float(rect##.top));
     (col_width, row_height);
   | None => (10.0, 10.0)
   };
@@ -709,10 +753,8 @@ let font_metrics_from_specimen = (): (float, float) =>
 let on_dpr_change = (callback: unit => unit): unit => {
   let rec listen = () => {
     let dpr: float =
-      Js.Unsafe.get(Dom_html.window, "devicePixelRatio")
-      |> Js.float_of_number
-      |> Js.to_float;
-    let query = Printf.sprintf("(resolution: %fdppx)", dpr);
+      Js.Unsafe.get(Dom_html.window, "devicePixelRatio") |> Js.float_of_number;
+    let query = sprintf("(resolution: %fdppx)", dpr);
     let mql =
       Js.Unsafe.meth_call(
         Dom_html.window,
@@ -738,12 +780,39 @@ let on_dpr_change = (callback: unit => unit): unit => {
   listen();
 };
 
+/* Runs `f` when the page is hidden or unloaded (tab switch, close,
+   reload). */
+let on_page_leave = (f: unit => unit): unit => {
+  let listen = (target, event, run) =>
+    ignore(
+      Dom_html.addEventListener(
+        target,
+        Dom_html.Event.make(event),
+        Dom_html.handler(_ => {
+          run();
+          Js._true;
+        }),
+        Js._false,
+      ),
+    );
+  listen(Dom_html.window, "pagehide", f);
+  /* visibilityState is not in js_of_ocaml's Dom_html.document type */
+  listen(Dom_html.document, "visibilitychange", () =>
+    if (String.equal(
+          Js.to_string(Js.Unsafe.get(Dom_html.document, "visibilityState")),
+          "hidden",
+        )) {
+      f();
+    }
+  );
+};
+
 module QueryParams = {
   let get_arguments = (url: Url.url): list((string, string)) =>
     switch (url) {
-    | Http({hu_arguments, _}) => hu_arguments
-    | Https({hu_arguments, _}) => hu_arguments
-    | File({fu_arguments, _}) => fu_arguments
+    | Http({ hu_arguments, _ }) => hu_arguments
+    | Https({ hu_arguments, _ }) => hu_arguments
+    | File({ fu_arguments, _ }) => fu_arguments
     };
 
   let set_arguments = (url: Url.url, args: list((string, string))): Url.url =>
@@ -768,8 +837,10 @@ module QueryParams = {
   let get_param = (name: string): option(string) => {
     let q_opt =
       Url.Current.get()
-      |> Option.map(url =>
-           url |> get_arguments |> List.find_opt(((k, _)) => k == name)
+      |> Option.map(~f=url =>
+           url
+           |> get_arguments
+           |> List.find(~f=((k, _)) => String.equal(k, name))
          );
     switch (q_opt) {
     | Some(Some((_, v))) => Some(v)
@@ -810,10 +881,10 @@ module QueryParams = {
 
   let set_param = (name: string, value: string) => {
     Url.Current.get()
-    |> Option.iter(url => {
+    |> Option.iter(~f=url => {
          let args =
            get_arguments(url)
-           |> List.filter(((k, _)) => k != name)
+           |> List.filter(~f=((k, _)) => !String.equal(k, name))
            |> List.cons((name, value));
 
          let new_url = set_arguments(url, args);
@@ -865,25 +936,27 @@ let navigate_probes =
   /* Sort by top, then left */
   let sorted =
     List.sort(
-      ((_, t1, l1), (_, t2, l2)) => {
-        let c = compare(t1, t2);
-        if (c != 0) {
-          c;
-        } else {
-          compare(l1, l2);
-        };
-      },
+      ~compare=
+        ((_, t1, l1), (_, t2, l2)) => {
+          let c = Float.compare(t1, t2);
+          if (c != 0) {
+            c;
+          } else {
+            Float.compare(l1, l2);
+          };
+        },
       items^,
     );
   /* Find current index */
   let current_idx = ref(-1);
   List.iteri(
-    (i, (el, _, _)) => {
-      let id: string = Js.to_string(el##.id);
-      if (id == current_id) {
-        current_idx := i;
-      };
-    },
+    ~f=
+      (i, (el, _, _)) => {
+        let id: string = Js.to_string(el##.id);
+        if (String.equal(id, current_id)) {
+          current_idx := i;
+        };
+      },
     sorted,
   );
   /* Find target, optionally skipping unaligned probes */
@@ -897,17 +970,16 @@ let navigate_probes =
     if (idx < 0 || idx >= n) {
       None;
     } else {
-      let (el, _, _) = List.nth(sorted, idx);
+      let (el, _, _) = List.nth_exn(sorted, idx);
       let dominated =
         skip_unaligned
         && {
           let attr =
             el##getAttribute(Js.string("data-cursor-aligned"))
             |> Js.Opt.to_option;
-          switch (attr) {
-          | Some(s) => Js.to_string(s) != "true"
-          | None => true
-          };
+          Option.for_all(attr, ~f=s =>
+            !String.equal(Js.to_string(s), "true")
+          );
         };
       dominated ? find_target(idx + offset) : Some(el);
     };
@@ -919,10 +991,7 @@ let navigate_probes =
     scroll_vertically_into_view_ancestors(Js.Unsafe.coerce(el));
     let probe_id_str =
       el##getAttribute(Js.string("data-probe-id")) |> Js.Opt.to_option;
-    switch (probe_id_str) {
-    | Some(s) => Id.of_string(Js.to_string(s))
-    | None => None
-    };
+    Option.bind(probe_id_str, ~f=s => Id.of_string(Js.to_string(s)));
   | None => None
   };
 };

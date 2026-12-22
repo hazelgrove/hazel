@@ -11,12 +11,13 @@
  * Form.get_atomic_form). Declaration order is classification and
  * remolding priority for tokens matching more than one class. */
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type atomic_form =
   | Var
   | DrvVar
   | ExplicitHole
   | ImplicitHoleMarker
+  | ConcaveHoleMarker
   | LLMHole
   | Wild
   | String
@@ -47,7 +48,7 @@ type atomic_form =
  * prefix `+` = SumSingle). Within a family, (out sort -> mold) is a
  * function, so (family, sort) determines a mold; the family
  * invariants are machine-checked in test/Test_FormId.re. */
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type family =
   | TypeArrow
   | CellJoin
@@ -162,7 +163,7 @@ type family =
  *   solely for the InfixDelimiterPrefix mechanism (see Form.re's
  *   infix_delimiter_ops_prefixes rationale); never produced by
  *   classification, only by remold shape-fitting. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | Compound(family)
   | Tok(Token.t)
@@ -283,13 +284,11 @@ let label_of: t => Label.t =
  * ["(",")"] is both Parens and Ap), and Tok ids can spell the same
  * tokens as a registered form. */
 let has_label_of = (f: t, fam: family): bool =>
-  label_of(f) == label_of_family(fam);
+  Label.equal(label_of(f), label_of_family(fam));
 
 /* Every delimiter token of the grammar's compound forms. */
 let delims: list(Token.t) =
-  all_of_family
-  |> List.concat_map(label_of_family)
-  |> List.sort_uniq(compare);
+  all_of_family |> List.concat_map(~f=label_of_family) |> Token.sort_uniq;
 
 /* The surface family of each binary operator; bin_op_to_string
  * below reads operator spellings off these maps and the label
@@ -349,4 +348,4 @@ let bin_op_family: Operators.op_bin => family =
 
 /* All these families are single-token, so hd is total. */
 let bin_op_to_string = (op: Operators.op_bin): Token.t =>
-  List.hd(label_of_family(bin_op_family(op)));
+  List.hd_exn(label_of_family(bin_op_family(op)));

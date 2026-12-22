@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type segment = list(piece)
 and piece =
   | Tile(tile)
@@ -17,7 +17,11 @@ and tile = {
   id: Id.t,
   form: Form.t,
   // the local sort guess cached at insertion classification / remold
-  // (the only writers); mold = Form.mold_of(form, sort)
+  // (the only writers); mold = Form.mold_of(form, sort). The mold is a
+  // row of the form, so for a misplaced compound (stored sort Any)
+  // mold.out is that row's sort rather than Any: check `t.form` (e.g.
+  // Tile.is_case_rule) to test the form, or `t.sort` to test whether
+  // the tile actually fit at that sort.
   [@sexp.default Sort.Exp] [@sexp_drop_default.sexp]
   sort: Sort.t,
   // the sexp defaults spell the complete arity-1 tile, the common case
@@ -39,7 +43,8 @@ let rec map_piece = (~f_piece, x: piece) => {
     | Tile(t) =>
       Tile({
         ...t,
-        children: t.children |> List.map(List.map(map_piece(~f_piece))),
+        children:
+          t.children |> List.map(~f=List.map(~f=map_piece(~f_piece))),
       })
     | Grout(_)
     | Secondary(_)
@@ -61,7 +66,7 @@ let rec map_piece = (~f_piece, x: piece) => {
  * this helper is for the parenthesized-tile case. */
 let unparenthesize = (piece: piece): segment =>
   switch (piece) {
-  | Tile({form: Form.Compound(Parens), children: [seg], _}) => seg
+  | Tile({ form: Form.Compound(Parens), children: [seg], _ }) => seg
   | _ => [piece]
   };
 
@@ -79,15 +84,16 @@ let rec segment_to_string =
   let (refractors, seg) = refractor_seg_to_seg(refractors, seg);
   seg
   |> List.map(
-       piece_to_string(
-         ~holes,
-         ~concave_holes,
-         ~refractors,
-         ~refractor_seg_to_seg,
-         ~projector_to_segment,
-       ),
+       ~f=
+         piece_to_string(
+           ~holes,
+           ~concave_holes,
+           ~refractors,
+           ~refractor_seg_to_seg,
+           ~projector_to_segment,
+         ),
      )
-  |> String.concat("");
+  |> String.concat(~sep="");
 }
 and piece_to_string =
     (
@@ -109,8 +115,8 @@ and piece_to_string =
       ~projector_to_segment,
       t,
     )
-  | Grout({shape: Concave, _}) => concave_holes
-  | Grout({shape: Convex, _}) => holes
+  | Grout({ shape: Concave, _ }) => concave_holes
+  | Grout({ shape: Convex, _ }) => holes
   | Secondary(w) => Secondary.get_string(w.content)
   | Projector(p) =>
     segment_to_string(
@@ -143,7 +149,7 @@ and tile_to_string =
     : string =>
   Aba.mk(t.shards, t.children)
   |> Aba.join(
-       List.nth(Form.label_of(t.form)),
+       List.nth_exn(Form.label_of(t.form)),
        segment_to_string(
          ~holes,
          ~concave_holes,
@@ -152,4 +158,4 @@ and tile_to_string =
          ~projector_to_segment,
        ),
      )
-  |> String.concat("");
+  |> String.concat(~sep="");

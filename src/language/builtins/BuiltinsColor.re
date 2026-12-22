@@ -23,10 +23,10 @@ let ty = C.typ.term;
 
 /* Lightness and alpha are percentages; chroma is unbounded in principle but
    negative values are meaningless. Hue wraps rather than clamps. */
-let clamp = (lo, hi, x) => Float.min(hi, Float.max(lo, x));
+let clamp = (lo, hi, x) => HazelFloat.clamp(x, ~lo, ~hi);
 let wrap_hue = h => {
-  let r = Float.rem(h, 360.);
-  r < 0. ? r +. 360. : r;
+  let r = Float.mod_float(h, 360.);
+  Float.(r < 0.) ? r +. 360. : r;
 };
 
 /* The OKLCH components of a color, where they can be known -- THE one place
@@ -52,7 +52,7 @@ let rec map_oklch = (f, c: C.t): C.t =>
     switch (components(c)) {
     | Some(t) =>
       let (l, ch, h) = f(t);
-      Oklch(clamp(0., 100., l), Float.max(0., ch), wrap_hue(h));
+      Oklch(clamp(0., 100., l), HazelFloat.max(0., ch), wrap_hue(h));
     | None => c
     }
   };
@@ -64,14 +64,17 @@ let rec lightness = (c: C.t): float =>
   | None =>
     switch (c) {
     | Fade(inner, _) => lightness(inner)
-    | _ => 0.
+    | Transparent
+    /* unreachable: components knows both */
+    | Oklch(_)
+    | Rgb(_) => 0.
     }
   };
 
 /* Shortest-path hue interpolation: going from 350 to 10 should cross 0, not
    sweep backwards through the whole wheel. */
 let mix_hue = (h1, h2, t) => {
-  let d = Float.rem(h2 -. h1 +. 540., 360.) -. 180.;
+  let d = Float.mod_float(h2 -. h1 +. 540., 360.) -. 180.;
   wrap_hue(h1 +. d *. t);
 };
 
@@ -85,7 +88,7 @@ let mix = (c1: C.t, c2: C.t, t: float): C.t => {
       mix_hue(h1, h2, t),
     )
   /* Nothing sensible to interpolate: pick the nearer endpoint. */
-  | _ => t < 0.5 ? c1 : c2
+  | _ => Float.(t < 0.5) ? c1 : c2
   };
 };
 
@@ -98,10 +101,7 @@ let color_unary = (name, f): BuiltinsUtil.fn => {
   imp:
     binary((d1, d2) => {
       let-unbox amount = (Atom(Float), d2);
-      switch (C.of_exp(d1)) {
-      | Some(c) => Some(C.exp_of(f(c, amount)))
-      | None => None
-      };
+      C.of_exp(d1) |> Option.map(~f=c => C.exp_of(f(c, amount)));
     }),
   custom_statics: None,
 };
@@ -134,10 +134,8 @@ let builtins: list(BuiltinsUtil.fn) = [
     imp:
       binary((d1, d2) => {
         let-unbox a = (Atom(Float), d2);
-        switch (C.of_exp(d1)) {
-        | Some(c) => Some(C.exp_of(C.Fade(c, clamp(0., 100., a))))
-        | None => None
-        };
+        C.of_exp(d1)
+        |> Option.map(~f=c => C.exp_of(C.Fade(c, clamp(0., 100., a))));
       }),
     custom_statics: None,
   },
@@ -150,10 +148,7 @@ let builtins: list(BuiltinsUtil.fn) = [
     arg: ty,
     ret: Atom(Float),
     imp: d =>
-      switch (C.of_exp(d)) {
-      | Some(c) => Some(Fresh.Exp.float(lightness(c)))
-      | None => None
-      },
+      C.of_exp(d) |> Option.map(~f=c => Fresh.Exp.float(lightness(c))),
     custom_statics: None,
   },
   {

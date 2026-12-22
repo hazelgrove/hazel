@@ -25,6 +25,14 @@ type latest = {
   ack_retries: int,
 };
 
+/* The live worker's latest coverage, and the last from each worker
+ * restart_worker terminated. See CoverageHook. */
+let live_coverage: ref(option(string)) = ref(None);
+let retired_coverage: ref(list(string)) = ref([]);
+
+let worker_coverage = (): list(string) =>
+  Option.to_list(live_coverage^) @ retired_coverage^;
+
 let next_request_id = ref(0);
 let latest_request: ref(option(latest)) = ref(None);
 let ack_timeout_id = ref(None);
@@ -50,40 +58,64 @@ let clear_timeouts = () => {
 /* A deadline measured on a main-thread timer is only fair if the page could
    hear the worker meanwhile. When the main thread is blocked -- statics on a
    large slide held Firefox's for 22-26 s at a stretch -- the timer fires late,
-   and the worker's reply, sent long before, is queued BEHIND it: the timeout
-   ran first, killed a healthy worker that had answered in 30 ms, respawned
-   it, and the respawn's own blocked stretch did it again, so the slide never
-   drew ("Evaluation timed out").
+   and the worker's reply, sent long before, can be queued BEHIND it: the
+   timeout ran first, killed a healthy worker that had answered in 30 ms,
+   respawned it, and the respawn's own blocked stretch did it again, so the
+   slide never drew ("Evaluation timed out").
 
    So a timer that fires more than [late_slack_ms] late does not decide. It
    waits [grace_ms] more, long enough for anything already queued to be
-   handled first, and asks again; a grace timer that is itself late waits
-   again. A worker that is really gone is still caught, as soon as the page
-   has been free to hear it. */
+   handled first, and asks again. A grace timer that is itself late may wait
+   again, but at most [max_postponements] times per deadline: a hidden tab's
+   timers are throttled to about once a second, so every grace timer there
+   fires late, and without a cap a runaway loop in a background tab would
+   never be stopped (until the worker's own ~200 s step limit) and a dead
+   worker never reported. The cap bounds that to a few seconds past the
+   deadline (about 3 s with timers throttled to 1 s), while a busy but
+   visible page still hears any queued reply first. */
 let late_slack_ms = 250.;
 let grace_ms = 500;
-let rec set_deadline = (timer_ref, ~delay_ms: int, on_expire: unit => unit) => {
-  let due = Util.JsUtil.precise_timestamp() +. float_of_int(delay_ms);
-  timer_ref :=
-    Some(
-      Dom_html.window##setTimeout(
-        Js.wrap_callback(() =>
-          if (Util.JsUtil.precise_timestamp() -. due > late_slack_ms) {
-            set_deadline(timer_ref, ~delay_ms=grace_ms, on_expire);
-          } else {
-            on_expire();
-          }
+let max_postponements = 2;
+
+type deadline_check =
+  | Expire
+  | Postpone;
+
+/* What a deadline timer does when it fires [late_ms] after it was due,
+   having already been postponed [postponed] times. */
+let check_deadline = (~late_ms: float, ~postponed: int): deadline_check =>
+  Float.(late_ms > late_slack_ms) && postponed < max_postponements
+    ? Postpone : Expire;
+
+let set_deadline = (timer_ref, ~delay_ms: int, on_expire: unit => unit) => {
+  let rec arm = (~delay_ms, ~postponed) => {
+    let due = Util.JsUtil.precise_timestamp() +. float_of_int(delay_ms);
+    timer_ref :=
+      Some(
+        Dom_html.window##setTimeout(
+          Js.wrap_callback(() =>
+            switch (
+              check_deadline(
+                ~late_ms=Util.JsUtil.precise_timestamp() -. due,
+                ~postponed,
+              )
+            ) {
+            | Postpone => arm(~delay_ms=grace_ms, ~postponed=postponed + 1)
+            | Expire => on_expire()
+            }
+          ),
+          Js.float(float_of_int(delay_ms)),
         ),
-        float_of_int(delay_ms),
-      ),
-    );
+      );
+  };
+  arm(~delay_ms, ~postponed=0);
 };
 
 /* Run f on the current request iff request_id still matches it; messages
  * and timers for superseded requests are dropped. */
 let with_latest = (request_id, f) =>
   switch (latest_request^) {
-  | Some({request: {request_id: latest_id, _}, _} as latest)
+  | Some({ request: { request_id: latest_id, _ }, _ } as latest)
       when request_id == latest_id =>
     f(latest)
   | Some(_)
@@ -176,72 +208,47 @@ let setup_worker_message_handler = worker => {
     Dom.handler(evt => {
       /* Stop the latency clock first thing, before any decode/benchmark. */
       let now = Util.JsUtil.precise_timestamp();
-      let handle = (msg: ServerMessage.t) =>
-        switch (msg) {
-        | ServerMessage.Shared(_) => () /* unshared before here */
-        | ServerMessage.Resend({request_id}) =>
-          with_latest(
-            request_id,
-            latest => {
-              share_reset := true;
-              post_evaluate(worker, latest.request);
-            },
-          )
-        | ServerMessage.Ack({request_id}) =>
-          /* Liveness only — reuse tinting arrives next via ReusePlan. */
-          with_latest(request_id, _ => clear_timer(ack_timeout_id))
-        | ServerMessage.ReusePlan({request_id, initial}) =>
-          with_latest(request_id, latest => latest.callbacks.on_ack(initial))
-        | ServerMessage.Stream({request_id, key, update}) =>
-          with_latest(request_id, latest =>
-            latest.callbacks.on_stream(key, update)
-          )
-        | ServerMessage.Result(result) as msg =>
-          with_latest(
-            result.request_id,
-            latest => {
-              clear_timeouts();
-              latest_request := None;
-              /* Hand the result off first; benchmarking the other encodings
-               * can take tens of ms and must not delay evaluation latency. */
-              latest.callbacks.on_result(
-                ~final_streams=
-                  List.map(
-                    (st: ServerMessage.stream) => (st.key, st.update),
-                    result.final_streams,
-                  ),
-                result.response,
-              );
-              WorkerMetrics.record_response(result.request_id, msg);
-              EvalMetrics.record_done(~now, ~encoded=evt##.data, result);
-            },
-          )
-        };
-      switch (unshare(Active.decode_response(evt##.data))) {
-      | Some(Ok(msg)) => handle(msg)
-      | None => ()
-      | Some(Error ()) =>
-        worker##postMessage(
-          Active.encode_request(ClientMessage.ResetResponses),
-        );
-        switch (latest_request^) {
-        | Some(latest) => post_evaluate(worker, latest.request)
-        | None => ()
-        };
+      switch (Active.decode_response(evt##.data)) {
+      | ServerMessage.Ack({ request_id }) =>
+        /* Liveness only — reuse tinting arrives next via ReusePlan. */
+        with_latest(request_id, _ => clear_timer(ack_timeout_id))
+      | ServerMessage.ReusePlan({ request_id, initial }) =>
+        with_latest(request_id, latest => latest.callbacks.on_ack(initial))
+      | ServerMessage.Stream({ request_id, key, update }) =>
+        with_latest(request_id, latest =>
+          latest.callbacks.on_stream(key, update)
+        )
+      | ServerMessage.Result(result) as msg =>
+        with_latest(
+          result.request_id,
+          latest => {
+            clear_timeouts();
+            latest_request := None;
+            /* Hand the result off first; benchmarking the other encodings
+             * can take tens of ms and must not delay evaluation latency. */
+            latest.callbacks.on_result(result.response);
+            WorkerMetrics.record_response(result.request_id, msg);
+            EvalMetrics.record_done(~now, ~encoded=evt##.data, result);
+          },
+        )
+      | ServerMessage.Coverage(coverage) => live_coverage := Some(coverage)
       };
       Js._true;
     });
 };
 
-let init_worker: unit => Js.t(Worker.worker(Active.request, Active.response)) =
-  () => {
-    let worker = Worker.create(name);
-    setup_worker_message_handler(worker);
-    worker;
-  };
+let init_worker
+    : unit => Js.t(Worker.worker(Active.request, Active.response)) =
+    () => {
+  let worker = Worker.create(name);
+  setup_worker_message_handler(worker);
+  worker;
+};
 
-/* Created on first use, not at module init: the test binary links this
-   module (via ScratchMode) under node, where Worker doesn't exist. */
+/* Main starts the worker at page load (see there); get_worker also creates
+   it on first use if nothing has yet. Not at module init: the test binary
+   links this module (via ScratchMode) under node, where Worker doesn't
+   exist. */
 let worker_ref:
   ref(option(Js.t(Worker.worker(Active.request, Active.response)))) =
   ref(None);
@@ -262,6 +269,8 @@ let restart_worker = (): unit => {
   | Some(w) => w##terminate
   | None => ()
   };
+  retired_coverage := worker_coverage();
+  live_coverage := None;
   worker_ref.contents = Some(init_worker());
 };
 
@@ -303,6 +312,55 @@ let rec start_ack_timeout = (~cold_start, latest) => {
   );
 };
 
+/* A request supersedes the one in flight only for the keys it carries:
+   the rest of the old batch rides along, its replies still going to the
+   old callbacks. Otherwise a cell whose inputs have not changed since
+   never hears back (Next onto a task slide: the slide's Auto Probe
+   default re-requests YourImpl alone, and HiddenTests stayed empty). */
+let supersede =
+    (prev: option(latest), batch: Request.batch, callbacks: callbacks)
+    : (Request.batch, callbacks) =>
+  switch (prev) {
+  | None => (batch, callbacks)
+  | Some(prev) =>
+    /* Invariant: a key is absent from [batch] only because its inputs did not
+       change, so the old request's expr/prev for it are still current. A
+       caller that omits a cell for any other reason (say, after an edit)
+       would get the stale value evaluated and delivered as if fresh. */
+    let carried =
+      List.filter(prev.request.batch, ~f=((key, _)) =>
+        !List.Assoc.mem(batch, key, ~equal=String.equal)
+      );
+    switch (carried) {
+    | [] => (batch, callbacks)
+    | [_, ..._] =>
+      let is_old = key => List.Assoc.mem(carried, key, ~equal=String.equal);
+      let split = (old_f, new_f, items) => {
+        let (old, fresh) =
+          List.partition_tf(items, ~f=((key, _)) => is_old(key));
+        if (!List.is_empty(old)) {
+          old_f(old);
+        };
+        if (!List.is_empty(fresh)) {
+          new_f(fresh);
+        };
+      };
+      (
+        batch @ carried,
+        {
+          on_result: split(prev.callbacks.on_result, callbacks.on_result),
+          on_timeout: split(prev.callbacks.on_timeout, callbacks.on_timeout),
+          on_ack: split(prev.callbacks.on_ack, callbacks.on_ack),
+          on_stream: (key, update) =>
+            (is_old(key) ? prev.callbacks.on_stream : callbacks.on_stream)(
+              key,
+              update,
+            ),
+        },
+      );
+    };
+  };
+
 let request =
     (
       batch: Request.batch,
@@ -321,6 +379,17 @@ let request =
   | [] => ()
   | _ =>
     clear_timeouts();
+    let (batch, callbacks) =
+      supersede(
+        latest_request^,
+        batch,
+        {
+          on_result,
+          on_timeout,
+          on_ack,
+          on_stream,
+        },
+      );
     next_request_id := next_request_id^ + 1;
     let request: Request.t = {
       request_id: next_request_id^,
@@ -335,12 +404,7 @@ let request =
     );
     let latest = {
       request,
-      callbacks: {
-        on_result,
-        on_timeout,
-        on_ack,
-        on_stream,
-      },
+      callbacks,
       ack_retries: 0,
     };
     latest_request := Some(latest);

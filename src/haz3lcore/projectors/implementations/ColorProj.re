@@ -24,12 +24,12 @@ module C = Language.BuiltinsADT.Color;
 module M: Projector = {
   /* Read off the term, not held in the model, so the lit tab and the
      constructor on screen cannot disagree. */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type form =
     | AsOklch
     | AsRgb;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type target =
     | Plane /* Oklch: lightness x chroma.  Rgb: saturation x value */
     | Hue;
@@ -38,12 +38,12 @@ module M: Projector = {
      because that is what a saturation x value square addresses: drag value to
      the floor and the hue must still be there on the way back up, which is
      what `C.hsv_of_rgb`'s `~like` preserves. */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type components =
     | Lch(float, float, float) /* l 0..100, chroma, hue 0..360 */
     | Hsv(float, float, float); /* hue 0..360, s 0..1, v 0..1 */
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = {
     open_: bool,
     /* Feedback only; the syntax is written once, on pointerup, so a drag is
@@ -57,7 +57,7 @@ module M: Projector = {
     dragging: bool,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | Toggle
     | Set(target, float, float)
@@ -151,7 +151,7 @@ module M: Projector = {
     switch (
       info.syntax
       |> info.utility.seg_to_term
-      |> OptUtil.and_then(literal_of_any)
+      |> Option.bind(~f=literal_of_any)
     ) {
     | Some(t) => t
     | None => failwith("Color: Get: not an Oklch or Rgb literal")
@@ -161,18 +161,14 @@ module M: Projector = {
     switch (
       info.syntax
       |> info.utility.seg_to_term
-      |> OptUtil.and_then(literal_of_any)
+      |> Option.bind(~f=literal_of_any)
     ) {
     | Some(l) => form_of_literal(l)
     | None => AsOklch
     };
 
-  let init = (any: Language.Any.t, _) =>
-    switch (literal_of_any(any)) {
-    /* No init_override: this projector keeps the syntax it was given. */
-    | Some(_) => Some((init_model, None))
-    | None => None
-    };
+  let init = (any: Language.Any.t, _: Base.segment) =>
+    Option.map(literal_of_any(any), ~f=_ => (init_model, None));
 
   /* --- moving between the two representations --- */
 
@@ -221,7 +217,7 @@ module M: Projector = {
   /* Same form rewrites only the three leaves, so every id survives. Changing
      form replaces the constructor token too, and is the only thing that does. */
   let put = (info: info, l: literal): Base.segment => {
-    let same_form = form_of_info(info) == form_of_literal(l);
+    let same_form = Poly.equal(form_of_info(info), form_of_literal(l));
     let (v1, v2, v3) =
       switch (l) {
       | LOklch(l, c, h) => Language.Atom.(Float(l), Float(c), Float(h))
@@ -247,7 +243,7 @@ module M: Projector = {
       );
     let rewrite = (e: Language.Exp.t): Language.Exp.t =>
       switch (e.term) {
-      | Ap(d, c, {term: Tuple([el, ec, eh]), _} as tup) => {
+      | Ap(d, c, { term: Tuple([el, ec, eh]), _ } as tup) => {
           ...e,
           term:
             Ap(
@@ -300,40 +296,39 @@ module M: Projector = {
      tabs change representation. Hex parses to bytes, so pasting one into an
      `Rgb` literal is exact. */
   let parse_text = (form: form, s: string): option(literal) => {
-    let s = String.trim(s);
+    let s = String.strip(s);
     let inside_oklch =
-      switch (String.index_opt(s, '('), String.rindex_opt(s, ')')) {
-      | (Some(i), Some(j)) when j > i && String.sub(s, 0, i) == "oklch" =>
-        Some(String.sub(s, i + 1, j - i - 1))
+      switch (String.index(s, '('), String.rindex(s, ')')) {
+      | (Some(i), Some(j))
+          when j > i && String.equal(String.sub(s, ~pos=0, ~len=i), "oklch") =>
+        Some(String.sub(s, ~pos=i + 1, ~len=j - i - 1))
       | _ => None
       };
     let parsed =
       switch (inside_oklch) {
       | Some(body) =>
         let num = t => {
-          let t = String.trim(t);
+          let t = String.strip(t);
           let t =
-            String.length(t) > 0 && t.[String.length(t) - 1] == '%'
-              ? String.sub(t, 0, String.length(t) - 1) : t;
-          float_of_string_opt(t);
+            String.length(t) > 0
+            && Char.equal(t.[String.length(t) - 1], '%')
+              ? String.sub(t, ~pos=0, ~len=String.length(t) - 1) : t;
+          Float.of_string_opt(t);
         };
         switch (
-          String.split_on_char(' ', body)
-          |> List.filter(t => String.trim(t) != "")
-          |> List.map(num)
+          String.split(body, ~on=' ')
+          |> List.filter(~f=t => !String.equal(String.strip(t), ""))
+          |> List.map(~f=num)
         ) {
         | [Some(l), Some(c), Some(h), ..._] => Some(LOklch(l, c, h))
         | _ => None
         };
       | None =>
-        switch (C.rgb_of_css(s)) {
-        | Some((r, g, b)) => Some(LRgb(r, g, b))
-        | None => None
-        }
+        Option.map(C.rgb_of_css(s), ~f=((r, g, b)) => LRgb(r, g, b))
       };
     switch (parsed) {
     | None => None
-    | Some(l) when form_of_literal(l) == form => Some(l)
+    | Some(l) when Poly.equal(form_of_literal(l), form) => Some(l)
     | Some(l) => Some(literal_of_components(form, components_of_literal(l)))
     };
   };
@@ -351,11 +346,12 @@ module M: Projector = {
     let target = e##.currentTarget |> Js.Opt.get(_, _ => failwith("target"));
     let r = target##getBoundingClientRect;
     let clamp = x => Float.min(1., Float.max(0., x));
-    let w = r##.right -. r##.left;
-    let h = r##.bottom -. r##.top;
+    let (left, top) = (Js.to_float(r##.left), Js.to_float(r##.top));
+    let w = Js.to_float(r##.right) -. left;
+    let h = Js.to_float(r##.bottom) -. top;
     (
-      clamp((float_of_int(e##.clientX) -. r##.left) /. Float.max(1., w)),
-      clamp((float_of_int(e##.clientY) -. r##.top) /. Float.max(1., h)),
+      clamp((Js.to_float(e##.clientX) -. left) /. Float.max(1., w)),
+      clamp((Js.to_float(e##.clientY) -. top) /. Float.max(1., h)),
     );
   };
 
@@ -406,7 +402,7 @@ module M: Projector = {
         }
       : ProjectorCore.Shape.inline(2);
 
-  let view = ({model, info, local, parent, _}: View.args(model, action)) => {
+  let view = ({ model, info, local, parent, _ }: View.args(model, action)) => {
     let current = showing(model, info);
     let form = form_of_info(info);
     let swatch = (~extra=[], ()) =>
@@ -426,7 +422,7 @@ module M: Projector = {
         Node.div(
           ~attrs=[
             Attr.classes(["cp-closed"]),
-            Attr.on_pointerdown(e =>
+            Attr.on_pointerdown_js_of_ocaml(e =>
               primary(e)
                 ? Effect.Many([local(Toggle), Effect.Stop_propagation])
                 : Effect.Ignore
@@ -443,7 +439,7 @@ module M: Projector = {
          arrived; without that, clicking the plane did nothing. */
       let element = e =>
         e##.currentTarget |> Js.Opt.get(_, _ => failwith("target"));
-      let mine = t => gesture^ == Some(t);
+      let mine = t => Poly.equal(gesture^, Some(t));
       let grab = (t, e: Js.t(Dom_html.pointerEvent)) =>
         if (!primary(e)) {
           Effect.Ignore;
@@ -473,9 +469,9 @@ module M: Projector = {
           ]);
         };
       let drag_attrs = t => [
-        Attr.on_pointerdown(grab(t)),
-        Attr.on_mousemove(move(t)),
-        Attr.on_pointerup(release(t)),
+        Attr.on_pointerdown_js_of_ocaml(grab(t)),
+        Attr.on_mousemove_js_of_ocaml(move(t)),
+        Attr.on_pointerup_js_of_ocaml(release(t)),
       ];
       let pct = x => Printf.sprintf("%.2f%%", x *. 100.);
       let dot = (~extra=[], style) =>
@@ -488,7 +484,7 @@ module M: Projector = {
         );
       let gradient = stops =>
         "background: linear-gradient(to right, "
-        ++ String.concat(", ", stops)
+        ++ String.concat(~sep=", ", stops)
         ++ ")";
       let track = (~cls, ~style, ~t, ~at, children) =>
         Node.div(
@@ -530,7 +526,7 @@ module M: Projector = {
           [
             Node.div(
               ~attrs=[Attr.classes(["cp-plane"]), ...drag_attrs(Plane)],
-              List.init(strips, strip)
+              List.init(strips, ~f=strip)
               @ [
                 dot(
                   "left: "
@@ -544,7 +540,7 @@ module M: Projector = {
               ~cls="cp-hue",
               ~style=
                 gradient(
-                  List.init(13, i =>
+                  List.init(13, ~f=i =>
                     C.to_css(C.Oklch(70., 0.18, float_of_int(i) *. 30.))
                   ),
                 ),
@@ -578,7 +574,7 @@ module M: Projector = {
               ~cls="cp-hue",
               ~style=
                 gradient(
-                  List.init(13, i =>
+                  List.init(13, ~f=i =>
                     srgb(C.rgb_of_hsv((float_of_int(i) *. 30., 1., 1.)))
                   ),
                 ),
@@ -590,15 +586,15 @@ module M: Projector = {
         };
 
       let tab = (f, text) => {
-        let lossy = f == AsRgb && form == AsOklch;
+        let lossy = Poly.equal(f, AsRgb) && Poly.equal(form, AsOklch);
         Node.div(
           ~attrs=
             [
-              Attr.classes(["cp-tab", ...form == f ? ["on"] : []]),
-              Attr.on_pointerdown(e =>
+              Attr.classes(["cp-tab", ...Poly.equal(form, f) ? ["on"] : []]),
+              Attr.on_pointerdown_js_of_ocaml(e =>
                 if (!primary(e)) {
                   Effect.Ignore;
-                } else if (f == form) {
+                } else if (Poly.equal(f, form)) {
                   Effect.Stop_propagation;
                 } else {
                   Effect.Many([
@@ -633,7 +629,7 @@ module M: Projector = {
           ~attrs=[
             Attr.classes(["cp-text"]),
             Attr.string_property("value", text_of(form, current)),
-            Attr.on_change((_, v) =>
+            Attr.on_change_js_of_ocaml((_, v) =>
               switch (parse_text(form, v)) {
               | Some(l) => parent(SetSyntax(put(info, l)))
               | None => Effect.Ignore
@@ -641,7 +637,7 @@ module M: Projector = {
             ),
             /* The editor treats keystrokes as edits; the text field needs
                them. */
-            Attr.on_keydown(_ => Effect.Stop_propagation),
+            Attr.on_keydown_js_of_ocaml(_ => Effect.Stop_propagation),
           ],
           (),
         );
@@ -655,7 +651,7 @@ module M: Projector = {
                rather than opening the editor's menu on top of it. The closed
                swatch is the opposite -- there the code underneath is what you
                are pointing at. */
-            Attr.on_pointerdown(_ => Effect.Stop_propagation),
+            Attr.on_pointerdown_js_of_ocaml(_ => Effect.Stop_propagation),
           ],
           surface
           @ [
@@ -665,7 +661,7 @@ module M: Projector = {
                 Node.div(
                   ~attrs=[
                     Attr.classes(["cp-close"]),
-                    Attr.on_pointerdown(e =>
+                    Attr.on_pointerdown_js_of_ocaml(e =>
                       primary(e)
                         ? Effect.Many([
                             local(Toggle),

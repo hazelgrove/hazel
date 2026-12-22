@@ -40,7 +40,7 @@ let known_gaps: list((string, string)) =
     ),
   ]
   @ List.map(
-      name => (name, "menhir grammar gap (Test_FastParseCorpus ledger)"),
+      ~f=name => (name, "menhir grammar gap (Test_FastParseCorpus ledger)"),
       Test_FastParseCorpus.known_gaps,
     );
 
@@ -49,30 +49,6 @@ let corpus_roots = [
   "../hazel-programs",
   "../../hazel-programs",
 ];
-
-let rec find_hz = (dir: string): list(string) =>
-  switch (Sys.readdir(dir)) {
-  | entries =>
-    entries
-    |> Array.to_list
-    |> List.concat_map(entry => {
-         let path = Filename.concat(dir, entry);
-         switch (Sys.is_directory(path)) {
-         | true => find_hz(path)
-         | false => Filename.check_suffix(entry, ".hz") ? [path] : []
-         | exception _ => []
-         };
-       })
-  | exception _ => []
-  };
-
-let read_file = (path: string): string => {
-  let ic = open_in_bin(path);
-  let n = in_channel_length(ic);
-  let s = really_input_string(ic, n);
-  close_in(ic);
-  s;
-};
 
 /* Strict on parens: the two parsers agree on Parens placement (verified
    corpus-wide — every previous loose-mode reliance was actually the
@@ -92,12 +68,10 @@ let check_file = (path: string): unit => {
   /* Normalize as the load path does, rather than String.trim: that is the
      form the editor ever sees, and it lets ParsedCorpus share the parse with
      DocSlides.ReparseBackuptext, which checks the same programs. */
-  let txt = read_file(path) |> ParsedCorpus.normalize;
+  let txt = In_channel.read_all(path) |> ParsedCorpus.normalize;
   let mk =
-    switch (ParsedCorpus.to_segment(~root=Exp, txt)) {
-    | Some(seg) => Some(MakeTerm.go(seg).term)
-    | None => None
-    };
+    ParsedCorpus.to_segment(~root=Exp, txt)
+    |> Option.map(~f=seg => MakeTerm.go(seg).term);
   let mh =
     switch (MenhirParser.Interface.parse_program(txt)) {
     | ast =>
@@ -107,9 +81,10 @@ let check_file = (path: string): unit => {
           MenhirParser.Conversion.Exp.of_menhir_ast(ast),
         ),
       )
-    | exception e => Error(Printexc.to_string(e))
+    | exception e => Error(Exn.to_string(e))
     };
-  let gap = List.assoc_opt(path |> Filename.basename, known_gaps);
+  let gap =
+    List.Assoc.find(known_gaps, path |> Filename.basename, ~equal=Poly.equal);
   switch (mk, mh, gap) {
   | (_, _, Some(_reason)) => () /* known gap: tolerated, tracked above */
   | (Some(mk), Ok(mh), None) =>
@@ -124,22 +99,20 @@ let tests = (
   "MenhirCorpus",
   {
     let files =
-      corpus_roots |> List.concat_map(find_hz) |> List.sort_uniq(compare);
+      corpus_roots
+      |> List.concat_map(~f=ParsedCorpus.find_hz)
+      |> List.dedup_and_sort(~compare=Poly.compare);
     switch (files) {
     | [] => [
         test_case("corpus unavailable (sandboxed run)", `Quick, () => ()),
       ]
     | files =>
       List.map(
-        path =>
-          test_case(
-            "differential: " ++ path,
-            `Slow,
-            () => {
-              ParsedCorpus.skip_if_long(read_file(path));
-              check_file(path);
-            },
-          ),
+        ~f=
+          path =>
+            test_case("differential: " ++ path, `Slow, () =>
+              check_file(path)
+            ),
         files,
       )
     };

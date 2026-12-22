@@ -2,6 +2,7 @@ open Alcotest;
 open Language;
 open Mark;
 open Test_Statics_Prelude;
+open Poly;
 
 /* InexhaustiveMatch carries elab_syn_ty for the match head; statics may use a type
    alias (e.g. Var("Tree")) vs Unknown. Coverage tests care about the example
@@ -17,24 +18,26 @@ let equal_issue_for_coverage =
     (a: Test_Statics_Prelude.issue, b: Test_Statics_Prelude.issue): bool =>
   switch (a, b) {
   | (Marks(xs), Marks(ys)) => List.equal(equal_mark_for_coverage, xs, ys)
+  | (Warnings(_), _)
+  | (_, Warnings(_)) => equal_issue(a, b)
   };
 
 let equal_errors_map_coverage = Id.Map.equal(equal_issue_for_coverage);
 
 let issue_map_of_marks_map =
     (m: Id.Map.t(list(Mark.t))): Id.Map.t(Test_Statics_Prelude.issue) =>
-  Id.Map.map(ms => Marks(ms), m);
+  Id.Map.map(m, ~f=ms => Marks(ms));
 
 let testable_error_map =
   testable(
     Fmt.using(
       m =>
-        Id.Map.bindings(m)
-        |> List.sort((a, b) => Id.compare(fst(a), fst(b)))
-        |> List.map(((id, iss)) =>
+        Id.Map.to_alist(m)
+        |> List.sort(~compare=(a, b) => Id.compare(fst(a), fst(b)))
+        |> List.map(~f=((id, iss)) =>
              Id.show(id) ++ " => " ++ show_issue(iss)
            )
-        |> String.concat("\n"),
+        |> String.concat(~sep="\n"),
       Fmt.string,
     ),
     equal_errors_map_coverage,
@@ -76,14 +79,14 @@ let has_errors =
         };
 
       let show_error_map = (m: Id.Map.t(Test_Statics_Prelude.issue)): string =>
-        Id.Map.bindings(m)
-        |> List.sort((a, b) => Id.compare(fst(a), fst(b)))
-        |> List.map(((id, iss)) =>
+        Id.Map.to_alist(m)
+        |> List.sort(~compare=(a, b) => Id.compare(fst(a), fst(b)))
+        |> List.map(~f=((id, iss)) =>
              Id.show(id) ++ " => " ++ show_issue(iss)
            )
-        |> String.concat("\n");
+        |> String.concat(~sep="\n");
       print_endline("Actual errors: " ++ show_error_map(actual_errors));
-      let expected_errors = Id.Map.of_list(List.combine(ids, errors));
+      let expected_errors = Id.Map.of_list(List.zip_exn(ids, errors));
 
       print_endline("Expected errors: " ++ show_error_map(expected_errors));
 
@@ -539,6 +542,67 @@ case x
 end|},
   );
 
+/* The Menhir parser reads no negative float patterns, so these parse
+   with the editor's parser. */
+let has_redundant_arm = (name, src, expected) =>
+  test_case(name, `Quick, () =>
+    check(
+      bool,
+      src,
+      expected,
+      statics(parse_exp(src))
+      |> collect_errors
+      |> Id.Map.exists(~f=marks => List.mem(marks, Redundant, ~equal=(==))),
+    )
+  );
+
+let floats_signed_zeros =
+  has_redundant_arm(
+    "Floats: -0.0 is a different arm from 0.0",
+    "let x : Float = ? in case x | 0.0 => 1 | -0.0 => 2 | _ => 3 end",
+    false,
+  );
+
+let floats_signed_zero_redundant =
+  has_redundant_arm(
+    "Floats: a repeated -0.0 is redundant",
+    "let x : Float = ? in case x | -0.0 => 1 | -0.0 => 2 | _ => 3 end",
+    true,
+  );
+
+/* In a later column, 0.0 and -0.0 key different submatrices. */
+let floats_signed_zeros_tuple =
+  has_redundant_arm(
+    "Floats: (-0.0, true) is a different arm from (0.0, true)",
+    "let x : (Float, Bool) = ? in case x | (0.0, true) => 1 | (-0.0, true) => 2 | _ => 3 end",
+    false,
+  );
+
+/* Coverage keys a later column by bits too, not by a 12-digit
+   `string_of_float`. */
+let floats_twelve_digits_tuple =
+  has_redundant_arm(
+    "Floats: floats that agree to 12 digits are different arms",
+    "let x : (Float, Bool) = ? in case x | (_, true) => 1 | (1.0000000000001, false) => 2 | (1.0000000000002, false) => 3 | _ => 4 end",
+    false,
+  );
+
+let floats_ints_unknown =
+  has_redundant_arm(
+    "Floats: 0.0 is a different arm from 0 under ? in one column",
+    "let x : ? = ? in case x | 0 => 1 | 0.0 => 2 | _ => 3 end",
+    false,
+  );
+
+/* Under `?`, int and float arms key different submatrices, so 0 and 0.0
+   don't merge: (0.0, true) reaches arm 3. */
+let floats_ints_unknown_tuple =
+  has_redundant_arm(
+    "Floats: 0.0 is a different arm from 0 under ?",
+    "let x : ? = ? in case x | (0, true) => 1 | (0.0, false) => 2 | (0.0, true) => 3 | _ => 4 end",
+    false,
+  );
+
 let floats_non_exhaustive =
   has_errors(
     "Floats: Non-Exhaustive",
@@ -928,6 +992,23 @@ let f = fun (x : Tree) ->
 in ?|},
   );
 
+let seen_ctrs_then_truth_exhaustive =
+  no_errors(
+    "Seen constructors, ints and strings followed by a wildcard column",
+    {|
+type T = +A + B(Int) + C(String) in
+let f = fun (x : (T, Int)) ->
+  case x
+    | (A, 1) => 0
+    | (B(2), 2) => 0
+    | (C("s"), _) => 0
+    | (A, _) => 0
+    | (B(_), _) => 0
+    | (C(_), _) => 0
+  end
+in ?|},
+  );
+
 let multiple_holes_irredundant =
   no_errors(
     "Multiple Holes: Irredundant",
@@ -1291,6 +1372,89 @@ let regression_2074_tuplabel_emptyhole_label =
     }
   );
 
+/* `Ctr.float_of_ctr` decodes the ctrs `Ctr.of_float` makes, compared by
+   bits so -0.0 survives, and gives `None` (shown as a wildcard) for any
+   other ctr: one without the "f" prefix, one whose payload after it is not
+   an int64, or one `of_float` wouldn't write even though the payload
+   parses as an int64. */
+let float_ctr_decoding = (name, ctr, expected: option(float)) =>
+  test_case(name, `Quick, () =>
+    check(
+      option(int64),
+      name,
+      Option.map(~f=Util.FloatUtil.bits, expected),
+      Option.map(~f=Util.FloatUtil.bits, Coverage.Ctr.float_of_ctr(ctr)),
+    )
+  );
+
+let float_ctr_decoding_tests = [
+  float_ctr_decoding(
+    "Float ctr: round-trips 1.5",
+    Coverage.Ctr.of_float(1.5),
+    Some(1.5),
+  ),
+  float_ctr_decoding(
+    "Float ctr: round-trips -0.0",
+    Coverage.Ctr.of_float(-0.0),
+    Some(-0.0),
+  ),
+  float_ctr_decoding(
+    "Float ctr: missing prefix (int ctr)",
+    Coverage.Ctr.of_sint(5),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: missing prefix (string ctr)",
+    Coverage.Ctr.of_string("f1"),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: missing prefix (empty)",
+    Coverage.Ctr.mk("", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: malformed payload (false ctr)",
+    Coverage.Ctr.false_ctr,
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: malformed payload (empty)",
+    Coverage.Ctr.mk("f", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: malformed payload (int64 overflow)",
+    Coverage.Ctr.mk("f99999999999999999999", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: non-canonical payload (leading zeros)",
+    Coverage.Ctr.mk("f007", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: non-canonical payload (plus sign)",
+    Coverage.Ctr.mk("f+5", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: non-canonical payload (hex)",
+    Coverage.Ctr.mk("f0x10", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: non-canonical payload (underscore)",
+    Coverage.Ctr.mk("f1_0", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: canonical payload with arguments",
+    Coverage.Ctr.mk("f0", 1),
+    None,
+  ),
+];
+
 let tests = (
   "Pattern Coverage Checker",
   [
@@ -1322,6 +1486,12 @@ let tests = (
     integers_tuple_non_exhaustive,
     integers_redundant,
     floats_exhaustive,
+    floats_signed_zeros,
+    floats_signed_zero_redundant,
+    floats_signed_zeros_tuple,
+    floats_twelve_digits_tuple,
+    floats_ints_unknown,
+    floats_ints_unknown_tuple,
     floats_non_exhaustive,
     floats_tuple_non_exhaustive,
     floats_redundant,
@@ -1341,6 +1511,7 @@ let tests = (
     rank_fun_inexhaustive,
     nested_constructors_inexhaustive,
     nested_constructors_exhaustive,
+    seen_ctrs_then_truth_exhaustive,
     multiple_holes_irredundant,
     unknown_scrutinee_exhaustive,
     unknown_scrutinee_redundant_vars,
@@ -1358,5 +1529,6 @@ let tests = (
     exhaustive_strings_with_wilds,
     exhaustive_bools_with_wilds,
     regression_2074_tuplabel_emptyhole_label,
-  ],
+  ]
+  @ float_ctr_decoding_tests,
 );

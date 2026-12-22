@@ -7,13 +7,21 @@
    What it is for: answering a question about two types -- is_consistent,
    say -- once per pair of types, however many copies of them come by. The
    evaluator asks is_consistent of a constructor's own sum type against the
-   type it is ascribed, for every node of a livelit's Html tree, every step;
-   the two are copies of the same large Html type, and the answers were 88%
-   of a Polygons click in Firefox.
+   type it is ascribed, for every constructor application it ascribes, every
+   step; the two are copies of the same sum type. On the livelits branch,
+   whose Html views are trees of such applications, the answers were 88% of
+   a click on a drawing editor in Firefox.
 
-   Two independent 30-bit hashes make the key, about 60 bits: two different
-   types sharing one is negligible at the sizes involved, and the price of
-   it would be one wrong cached answer to a question about those two types.
+   Three 30-bit lanes make the key, about 90 bits: two different types
+   sharing one is negligible at any size, and the price of it would be one
+   wrong cached answer to a question about those two types. Each lane runs
+   its own finalizer after every step, so a difference in any bit of a part
+   reaches every bit of the lane, and two parts that differ the same way
+   cannot cancel. (With a multiply alone, a difference only moved toward
+   the high bits: two of three parts flipped in bit 28 or 29 hashed alike.)
+   The lanes are independent only above the leaves: a leaf is one int, and
+   all three lanes are derived from it (of_int). Names become leaves by
+   interning (of_string), so source text cannot choose them.
 
    A type holding an expression, a signature or projector data gets no hash
    (None), and callers then compute as if there were no cache. Binder names
@@ -22,23 +30,79 @@
    depends on it must not use this. */
 open Js_of_ocaml;
 
-type t = (int, int);
+type t = (int, int, int);
 
 let mask = 0x3FFFFFFF;
-let mix = ((a, b): t, (x, y): t): t => (
-  (a * 31 + x) land mask,
-  b lxor y * 1000003 land mask,
+/* A 30-bit finalizer, the shape of Murmur3's fmix32: the xor-shifts bring
+   the high bits down and the odd multiplies carry them up. Every step is
+   invertible, so no two inputs meet. The products are taken mod 2^30, the
+   same in native code and under js_of_ocaml, whose ints are 32 bits. */
+let fin = (k1: int, k2: int, h: int): int => {
+  let h = h lxor h lsr 15;
+  let h = h * k1 land mask;
+  let h = h lxor h lsr 13;
+  let h = h * k2 land mask;
+  h lxor h lsr 16;
+};
+let fin0 = fin(0x05ebca6b, 0x02b2ae35);
+let fin1 = fin(0x3feb352d, 0x046ca68b);
+let fin2 = fin(0x27d4eb2d, 0x165667b1);
+let mix = ((a, b, c): t, (x, y, z): t): t => (
+  fin0(a lxor x),
+  fin1(b lxor y),
+  fin2(c lxor z),
 );
-let of_int = (n: int): t => (n land mask, (n * 2654435 + 97) land mask);
-let of_string = (s: string): t => (
-  Hashtbl.hash(s) land mask,
-  Hashtbl.seeded_hash(7919, s) land mask,
+/* A leaf: all three lanes from one 30-bit int, each lane a bijection of
+   it, so two leaves meet only if their ints do. */
+let of_int = (n: int): t => (
+  fin0(n land mask),
+  fin1(n lxor 0x2545f491 land mask),
+  fin2(n lxor 0x1e3779b9 land mask),
 );
+/* (Cyrus's review of #2661: names hashed by Stdlib.Hashtbl.hash, Murmur3's
+   block mix, under three seeds, could be made to collide on purpose, since
+   Murmur3's differentials hold for every seed; a pair of constructor names
+   found in a minute made a failing cast pass) each name is interned: the
+   first time it is seen, a number of its own, from 2^20 up so no tag
+   (n * 1009 + 17, n small) meets one; and the number hashed as an int. Two
+   names hash alike only if they are the same name. */
+let interned: Hashtbl.t(string, int) =
+  Hashtbl.create(~size=256, (module String));
+let of_string = (s: string): t =>
+  of_int(
+    switch (Hashtbl.find(interned, s)) {
+    | Some(n) => n
+    | None =>
+      let n = 0x100000 + Hashtbl.length(interned);
+      Hashtbl.set(interned, ~key=s, ~data=n);
+      n;
+    },
+  );
+let interned_tyvars: Hashtbl.t(TyVar.t, int) =
+  Hashtbl.create(~size=256, (module TyVar));
+let of_tyvar = (x: TyVar.t): t =>
+  of_int(
+    switch (Hashtbl.find(interned_tyvars, x)) {
+    | Some(n) => n
+    | None =>
+      let n = 0x100000 + Hashtbl.length(interned_tyvars);
+      Hashtbl.set(interned_tyvars, ~key=x, ~data=n);
+      n;
+    },
+  );
 let tag = (n: int): t => of_int(n * 1009 + 17);
 let combine = (n: int, parts: list(t)): t =>
-  List.fold_left(mix, tag(n), parts);
+  List.fold(parts, ~init=tag(n), ~f=mix);
 
-/* The WeakMap, made on first use: native builds never evaluate. */
+/* The WeakMap, made on first use. Only under js_of_ocaml: elsewhere
+   [hash] gives None and callers compute as if there were no cache. */
+let on_js =
+  switch (Stdlib.Sys.backend_type) {
+  | Other("js_of_ocaml") => true
+  | Native
+  | Bytecode
+  | Other(_) => false
+  };
 let table: Lazy.t(Js.Unsafe.any) =
   lazy(Js.Unsafe.new_obj(Js.Unsafe.get(Js.Unsafe.global, "WeakMap"), [||]));
 
@@ -63,37 +127,42 @@ let remember = (ty: TermBase.Typ.t, h: option(t)): option(t) => {
 };
 
 let rec hash = (ty: TermBase.Typ.t): option(t) =>
-  switch (remembered(ty)) {
-  | Some(h) => h
-  | None => remember(ty, compute(ty))
+  if (!on_js) {
+    None;
+  } else {
+    switch (remembered(ty)) {
+    | Some(h) => h
+    | None => remember(ty, compute(ty))
+    };
   }
 and compute = (ty: TermBase.Typ.t): option(t) => {
   open Util.OptUtil.Syntax;
   let all = (n, tys) => {
-    let+ hs = Util.OptUtil.sequence(List.map(hash, tys));
+    let+ hs = Option.all(List.map(tys, ~f=hash));
     combine(n, hs);
   };
   switch (ty.term) {
   | Unknown(_) => Some(tag(1))
   | Atom(c) => Some(combine(2, [of_int(Hashtbl.hash(c))]))
   | DrvQuoteTy(s) => Some(combine(3, [of_int(Hashtbl.hash(s))]))
-  | Var(x) => Some(combine(4, [of_string(x)]))
+  | Var(x) => Some(combine(4, [of_tyvar(x)]))
   | List(t) => all(5, [t])
   | Arrow(a, b) => all(6, [a, b])
   | Sum(m) =>
     let+ entries =
-      Util.OptUtil.sequence(
+      Option.all(
         List.map(
-          (v: ConstructorMap.variant(TermBase.Typ.t)) =>
-            switch (v) {
-            | Variant(c, _, None) => Some(combine(31, [of_string(c)]))
-            | Variant(c, _, Some(t)) =>
-              let+ h = hash(t);
-              combine(32, [of_string(c), h]);
-            | BadEntry(t) =>
-              let+ h = hash(t);
-              combine(33, [h]);
-            },
+          ~f=
+            (v: ConstructorMap.variant(TermBase.Typ.t)) =>
+              switch (v) {
+              | Variant(c, _, None) => Some(combine(31, [of_string(c)]))
+              | Variant(c, _, Some(t)) =>
+                let+ h = hash(t);
+                combine(32, [of_string(c), h]);
+              | BadEntry(t) =>
+                let+ h = hash(t);
+                combine(33, [h]);
+              },
           m,
         ),
       );
@@ -121,7 +190,7 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
 }
 and tpat = (p: TermBase.TPat.t): option(t) =>
   switch (p.term) {
-  | Var(x) => Some(combine(21, [of_string(x)]))
+  | Var(x) => Some(combine(21, [of_tyvar(x)]))
   | EmptyHole => Some(tag(22))
   | Invalid(s) => Some(combine(23, [of_string(s)]))
   | MultiHole(_) => None

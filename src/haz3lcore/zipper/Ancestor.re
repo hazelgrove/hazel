@@ -2,11 +2,11 @@ open Util;
 
 exception Empty_shard_affix;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type step = int;
 
 /* A Tile-shaped ancestor: the caret is inside one of a tile's children. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type tile_anc = {
   [@equal (_, _) => true]
   id: Id.t,
@@ -21,7 +21,7 @@ type tile_anc = {
  * recovered by splicing the currently-zipped Splice piece between
  * [before] and [after]. Any other pieces of projector.syntax (including
  * sibling splices) live in these two segments. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type proj_anc = {
   [@equal (_, _) => true]
   id: Id.t,
@@ -43,14 +43,14 @@ type proj_anc = {
 /* A Splice-shaped ancestor: caret is directly inside a splice's content.
  * The parent projector context lives in the next-up generation as a
  * Projector ancestor. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type splice_anc = {
   [@equal (_, _) => true]
   id: Id.t,
   sort: Sort.t,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | Tile(tile_anc)
   | Projector(proj_anc)
@@ -82,9 +82,9 @@ let mold = (a: tile_anc): Mold.t => Form.mold_of(a.form, a.sort);
 
 // TODO(d) revisit naming w.r.t. outer vs inner shards
 let l_shard = (a: tile_anc) =>
-  ListUtil.hd_opt(fst(a.shards)) |> OptUtil.get_or_raise(Empty_shard_affix);
+  List.hd(fst(a.shards)) |> OptUtil.get_or_raise(Empty_shard_affix);
 let r_shard = (a: tile_anc) =>
-  ListUtil.last_opt(snd(a.shards))
+  List.last(snd(a.shards))
   |> OptUtil.get_or_raise(Empty_shard_affix);
 
 let tile_nibs = (a: tile_anc) => {
@@ -171,10 +171,10 @@ let disassemble = (a: t): Siblings.t =>
   | Tile({id, form, sort, shards, children: (kids_l, kids_r)}) =>
     let (shards_l, shards_r) =
       shards
-      |> TupleUtil.map2(Tile.split_shards(id, form, sort))
-      |> TupleUtil.map2(List.map(Tile.to_piece));
+      |> Tuple2.map(~f=Tile.split_shards(id, form, sort))
+      |> Tuple2.map(~f=List.map(~f=Tile.to_piece));
     let flatten = (shards, kids) =>
-      Aba.mk(shards, kids) |> Aba.join(p => [p], Fun.id) |> List.flatten;
+      Aba.mk(shards, kids) |> Aba.join(p => [p], Fn.id) |> List.concat;
     (flatten(shards_l, kids_l), flatten(shards_r, kids_r));
   | Projector(_)
   | Splice(_) => (Segment.empty, Segment.empty)
@@ -185,10 +185,10 @@ let missing_middle_shards = (a: t): list(Tile.t) =>
   | Tile(a) =>
     let (shards_l, shards_r) = a.shards;
     let last_l =
-      ListUtil.last_opt(shards_l) |> OptUtil.get_or_raise(Empty_shard_affix);
+      List.last(shards_l) |> OptUtil.get_or_raise(Empty_shard_affix);
     let first_r =
-      ListUtil.hd_opt(shards_r) |> OptUtil.get_or_raise(Empty_shard_affix);
-    let ls = List.init(first_r - last_l - 1, i => last_l + i + 1);
+      List.hd(shards_r) |> OptUtil.get_or_raise(Empty_shard_affix);
+    let ls = List.init(first_r - last_l - 1, ~f=i => last_l + i + 1);
     Tile.split_shards(a.id, a.form, a.sort, ls);
   | Projector(_)
   | Splice(_) => []

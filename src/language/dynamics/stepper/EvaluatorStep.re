@@ -2,7 +2,7 @@ open Util;
 open Transition;
 
 module EvalObj = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     env: Environment.t(Exp.t), // technically can be calculated from ctx
     d_loc: DHExp.t,
@@ -22,7 +22,7 @@ module EvalObj = {
     ctx: obj.ctx |> f,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     exp_idx: int, // The index of the expression being stepped
     at_exp: Exp.t // The expression being stepped
@@ -52,7 +52,7 @@ let rec matches =
   let (mact, midx) = FilterMatcher.matches(~env, ~exp=composed, ~act, flt);
   let (act, idx) =
     switch (ctx) {
-    | Term({term: Filter(_, _), _}) => (pact, pidx)
+    | Term({ term: Filter(_, _), _ }) => (pact, pidx)
     | _ => midx > pidx ? (mact, midx) : (pact, pidx)
     };
   let map = ((a, i, c), f) => {
@@ -62,7 +62,7 @@ let rec matches =
   let (ract, ridx, rctx) =
     switch (ctx) {
     | Mark => (act, idx, EvalCtx.Mark)
-    | Term({term, ids}) =>
+    | Term({ term, ids }) =>
       let rewrap = term =>
         EvalCtx.Term({
           term,
@@ -78,7 +78,7 @@ let rec matches =
         Filter(Filter(flt'), ctx) |> rewrap;
       | Filter(Residue(idx, act), ctx) =>
         let (ract, ridx, rctx) = matches(env, flt, ctx, exp, act, idx);
-        if (ridx == idx && ract |> snd == All) {
+        if (ridx == idx && FilterAction.equal_count(snd(ract), All)) {
           (ract, ridx, Filter(Residue(idx, act), rctx) |> rewrap);
         } else {
           (ract, ridx, rctx);
@@ -193,9 +193,6 @@ let rec matches =
       | Asc(ctx, ty) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         Asc(ctx, ty) |> rewrap;
-      | DynamicErrorHole(ctx, error) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        DynamicErrorHole(ctx, error) |> rewrap;
       | MatchScrut(ctx, rs) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         MatchScrut(ctx, rs) |> rewrap;
@@ -205,8 +202,12 @@ let rec matches =
       };
     };
   switch (ctx) {
-  | Term({term: Filter(_), _}) => (ract, ridx, rctx)
-  | _ when midx == ridx && midx > pidx && mact |> snd == All => (
+  | Term({ term: Filter(_), _ }) => (ract, ridx, rctx)
+  | _
+      when
+        midx == ridx
+        && midx > pidx
+        && FilterAction.equal_count(snd(mact), All) => (
       ract,
       ridx,
       Term({
@@ -268,17 +269,16 @@ module Decompose = {
     type result = Result.t;
     type inner_result = result;
 
-    let (&&&): (Result.t, Result.t) => Result.t =
-      (u, v) =>
-        switch (u, v) {
-        | (Step(ss1), Step(ss2)) => Step(ss1 @ ss2)
-        | (Step(ss), _)
-        | (_, Step(ss)) => Step(ss)
-        | (Indet, BoxedValue)
-        | (BoxedValue, Indet)
-        | (Indet, Indet) => Indet
-        | (BoxedValue, BoxedValue) => BoxedValue
-        };
+    let (&&&): (Result.t, Result.t) => Result.t = (u, v) =>
+      switch (u, v) {
+      | (Step(ss1), Step(ss2)) => Step(ss1 @ ss2)
+      | (Step(ss), _)
+      | (_, Step(ss)) => Step(ss)
+      | (Indet, BoxedValue)
+      | (BoxedValue, Indet)
+      | (Indet, Indet) => Indet
+      | (BoxedValue, BoxedValue) => BoxedValue
+      };
 
     let req_final = (cont, wr, d) => {
       (
@@ -286,7 +286,7 @@ module Decompose = {
         | Result.Indet => Result.Indet
         | Result.BoxedValue => Result.BoxedValue
         | Result.Step(objs) =>
-          Result.Step(List.map(EvalObj.wrap(wr), objs))
+          Result.Step(List.map(~f=EvalObj.wrap(wr), objs))
         },
         d,
       );
@@ -305,49 +305,44 @@ module Decompose = {
       req_all_final'(cont, wr, [], ds);
     };
 
-    let (let.): (requirements('a, DHExp.t), 'a => rule) => result =
-      (rq, rl) => {
-        let (undo, r, env, v) = rq;
-        let rq_steps =
-          switch (r) {
-          | Result.Step(ss) => ss
-          | Result.BoxedValue
-          | Result.Indet => []
-          };
-        switch (rl(v)) {
-        | Constructor => r
-        | Value => List.is_empty(rq_steps) ? Result.BoxedValue : r
-        | Indet => List.is_empty(rq_steps) ? Result.Indet : r
-        | Step(s) when s.kind == CompleteFilter && !List.is_empty(rq_steps) =>
-          Result.Step(rq_steps)
-        | Step(s) =>
-          Result.Step([EvalObj.mk(Mark, env, undo, s.kind), ...rq_steps])
-        // TODO: Actually show these exceptions to the user!
-        | exception (EvaluatorError.Exception(_)) => Result.Indet
+    let (let.): (requirements('a, DHExp.t), 'a => rule) => result = (rq, rl) => {
+      let (undo, r, env, v) = rq;
+      let rq_steps =
+        switch (r) {
+        | Result.Step(ss) => ss
+        | Result.BoxedValue
+        | Result.Indet => []
         };
+      switch (rl(v)) {
+      | Constructor => r
+      | Value => List.is_empty(rq_steps) ? Result.BoxedValue : r
+      | Indet => List.is_empty(rq_steps) ? Result.Indet : r
+      | Step(s)
+          when Poly.equal(s.kind, CompleteFilter) && !List.is_empty(rq_steps) =>
+        Result.Step(rq_steps)
+      | Step(s) =>
+        Result.Step([EvalObj.mk(Mark, env, undo, s.kind), ...rq_steps])
+      // TODO: Actually show these exceptions to the user!
+      | exception (EvaluatorError.Exception(_)) => Result.Indet
       };
+    };
 
-    let (and.):
-      (requirements('a, 'c => 'b), requirement('c)) =>
-      requirements(('a, 'c), 'b) =
-      ((u, r1, env, v1), (r2, v2)) => (u(v2), r1 &&& r2, env, (v1, v2));
+    let (and.)
+        : (requirements('a, 'c => 'b), requirement('c)) =>
+          requirements(('a, 'c), 'b) =
+        ((u, r1, env, v1), (r2, v2)) => (
+      u(v2),
+      r1 &&& r2,
+      env,
+      (v1, v2),
+    );
 
     let otherwise = (env, o) => (o, Result.BoxedValue, env, ());
   };
 
   module Decomp = Transition(DecomposeEVMode);
-  let rec decompose = (~in_closure=?, env, exp) => {
-    switch (exp) {
-    | _ =>
-      Decomp.transition(
-        decompose,
-        ~mode=`Substitution,
-        ~in_closure?,
-        env,
-        exp,
-      )
-    };
-  };
+  let rec decompose = (~in_closure=?, env, exp) =>
+    Decomp.transition(decompose, ~mode=`Substitution, ~in_closure?, env, exp);
 };
 
 module TakeStep = {
@@ -367,7 +362,7 @@ module TakeStep = {
 
     let (let.) = (rq: requirements('a, DHExp.t), rl: 'a => rule) =>
       switch (rl(rq)) {
-      | Step({expr, _}) => Some(expr)
+      | Step({ expr, _ }) => Some(expr)
       | Constructor
       | Value
       | Indet => None
@@ -388,7 +383,7 @@ module TakeStep = {
       env,
       d,
     )
-    |> Option.map(DHExp.replace_all_ids);
+    |> Option.map(~f=DHExp.replace_all_ids);
 };
 
 let take_step = TakeStep.take_step;
@@ -401,15 +396,15 @@ let decompose = (d: DHExp.t, env: Environment.t(Exp.t)) => {
 /* ========== PUBLIC METHODS ========== */
 open OptUtil.Syntax;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type step = EvalObj.t;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent = EvalObj.persistent;
 
 let persist = EvalObj.persist;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type status =
   | AutoStep(step)
   | AvailableSteps(list(step));
@@ -417,10 +412,12 @@ type status =
 let get_status = (~settings: CoreSettings.t, exp, env) => {
   let eos =
     decompose(exp, env)
-    |> List.map(should_hide_eval_obj(~settings=settings.evaluation)); // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
-  switch (List.find_opt(((x, _)) => x == FilterAction.Eval, eos)) {
+    |> List.map(~f=should_hide_eval_obj(~settings=settings.evaluation)); // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
+  switch (
+    List.find(~f=((x, _)) => FilterAction.equal_action(x, Eval), eos)
+  ) {
   | Some((_, x)) => AutoStep(x)
-  | None => AvailableSteps(List.map(((_, x)) => x, eos))
+  | None => AvailableSteps(List.map(~f=((_, x)) => x, eos))
   };
 };
 
@@ -456,13 +453,15 @@ let refresh_step =
     ) => {
   let eos =
     decompose(exp, env)
-    |> List.map(should_hide_eval_obj(~settings=settings.evaluation)); // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
+    |> List.map(~f=should_hide_eval_obj(~settings=settings.evaluation)); // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
   let* desired_id =
     ProofHacks.nth_exp(step.at_exp, step.exp_idx, exp)
-    |> Option.map(IdTagged.ids);
+    |> Option.map(~f=IdTagged.ids);
   let* (h, x) =
-    List.find_opt(
-      ((_, step': step)) => IdTagged.ids(step'.d_loc) == desired_id,
+    List.find(
+      ~f=
+        ((_, step': step)) =>
+          List.equal(Id.equal, IdTagged.ids(step'.d_loc), desired_id),
       eos,
     );
   Some((h, x));
