@@ -82,9 +82,14 @@ function shardFiles(root) {
 
 const testcases = (xml) =>
   xml.match(/<testcase\b[\s\S]*?<\/testcase>/g).sort();
-const processes = ({ stdout }) => {
+// How many processes ran the suite. One is not announced, so the stand-in must
+// show that it ran, or a script that gave up would count as one.
+const processes = ({ status, stdout, stderr }) => {
   const match = stdout.match(/in (\d+) processes/);
-  return match ? Number(match[1]) : 1;
+  if (match) return Number(match[1]);
+  assert.equal(status, 0, stderr);
+  assert.match(stdout, /^args .* shard 0 1$/m);
+  return 1;
 };
 
 for (const FAIL of ['', '1']) {
