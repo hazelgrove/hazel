@@ -1,3 +1,6 @@
+(* check_test_linkage RUNNER... < OCAMLDEP_MODULES
+   Fails if a test module is reachable from none of the runners. *)
+
 module Modules = Map.Make (String)
 
 let error fmt =
@@ -43,14 +46,21 @@ let rec visit remaining name =
   | Some (_, refs) -> List.fold_left visit (Modules.remove name remaining) refs
 
 let () =
+  let runners = List.tl (Array.to_list Sys.argv) in
+  let names = List.map String.capitalize_ascii runners in
+  let files = String.concat " or " (List.map (fun r -> r ^ ".re") runners) in
   let modules = In_channel.fold_lines add_module Modules.empty stdin in
-  if not (Modules.mem "Haz3ltest" modules) then
-    error "Missing test runner haz3ltest.re";
-  let unlinked = visit modules "Haz3ltest" in
+  List.iter2
+    (fun runner name ->
+      if not (Modules.mem name modules) then
+        error "Missing test runner %s.re" runner)
+    runners names;
+  let unlinked = List.fold_left visit modules names in
   if not (Modules.is_empty unlinked) then (
-    prerr_endline
-      "Test modules unreachable from haz3ltest.re (compiled but never run):";
+    Printf.eprintf
+      "Test modules unreachable from %s (compiled but never run):\n" files;
     Modules.iter (fun _ (path, _) -> Printf.eprintf "  %s\n" path) unlinked;
     error
-      "Reference each from haz3ltest.re or a reachable suite (e.g. \
-       Test_Foo.tests), or delete it.")
+      "Reference each from %s or a reachable suite (e.g. Test_Foo.tests), or \
+       delete it."
+      files)
