@@ -84,9 +84,11 @@ type t =
   | ExtendSelectionRightByToken
   | Fold
   | Probe
+  | AutoProbe
   | Statics
   | Livelit
   | Introduce
+  | ApplyCompletion
   | ReIndent
   | NormalizeSpacing
   | PrettyPrint
@@ -225,6 +227,12 @@ let meta = (a: t): action_meta =>
       mdIcon: "camera",
       default_binding: Bound([Meta], "e"),
     }
+  | AutoProbe => {
+      label: "Auto Probe",
+      section: Projection,
+      mdIcon: "camera",
+      default_binding: Bound([Meta], "p"),
+    }
   | Statics => {
       label: "Statics",
       section: Projection,
@@ -242,6 +250,12 @@ let meta = (a: t): action_meta =>
       section: Refactoring,
       mdIcon: "bolt",
       default_binding: Bound([Meta], "i"),
+    }
+  | ApplyCompletion => {
+      label: "Apply Completion",
+      section: Refactoring,
+      mdIcon: "done_all",
+      default_binding: Bound([Alt], "m"),
     }
   | ReIndent => {
       label: "Re-indent",
@@ -486,3 +500,10 @@ let string_of_binding = S.string_of_binding;
 
 let default_hotkey = (a: t): option(string) =>
   string_of_binding(default_binding(a));
+
+/* The key that runs an action: the user's from the Shortcuts slide (None if
+   the slide leaves it Unbound), else the default. */
+let hotkey =
+    (~overrides: list((string, option(string))), a: t): option(string) =>
+  List.Assoc.find(overrides, label(a), ~equal=String.equal)
+  |> Option.value(~default=default_hotkey(a));

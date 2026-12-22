@@ -130,7 +130,6 @@ module Structural = {
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type probe =
   | ToggleManual
-  | ToggleAuto
   | ToggleStatics
   | StepInto(Language.CallStack.t, Language.CallStack.frame)
   | Pin(Language.CallStack.t, Id.t)

@@ -260,7 +260,7 @@ let update_autoprobe =
     };
   let prev_anchors = z.refractors.autoprobe_target;
   /* Anchors can be removed from multis.ids while autoprobe_target still lists
-     them (RemoveAll, or Cmd+E on a term that is an anchor); without this check
+     them (RemoveAll, or the Probe shortcut on a term that is an anchor); without this check
      the same-anchors short-circuit would be a permanent no-op. Self-heal. */
   let anchors_intact =
     List.for_all(

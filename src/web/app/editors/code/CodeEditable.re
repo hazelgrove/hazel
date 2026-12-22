@@ -319,6 +319,7 @@ module Selection = {
            ReparseCurrentEditor,
          ),
          of_shortcut(~action=action(Introduce), Introduce),
+         of_shortcut(~action=action(ApplyCompletion(All)), ApplyCompletion),
          of_shortcut(~action=action(Format(Indent)), ReIndent),
          of_shortcut(~action=action(Format(Spacing)), NormalizeSpacing),
          of_shortcut(~action=action(Format(Pretty)), PrettyPrint),

@@ -183,7 +183,8 @@ module View = {
  * 2. Add an entry for it in ProjectorCore.Kind.t
  * 3. Register the module in ProjectorInit.to_module
  * 4. If you want to expose the projector via a keyboard
- *    shortcut, add a Project(...) entry in Keyboard.re
+ *    shortcut, add an entry in ShortcutAction.re and its
+ *    Project(...) action in CodeEditable.re
  * 5. If you want to expose the projector in the projector
  *    panel bottom bar UI, update ProjectorCore.Kind.name,
  *    ProjectorCore.Kind.of_name, and ProjectorCore.projectors

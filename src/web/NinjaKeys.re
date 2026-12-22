@@ -57,14 +57,10 @@ let apply_override =
       ~overrides: list((string, option(string))),
       action: ContextualAction.t,
     )
-    : ContextualAction.t =>
-  switch (List.Assoc.find(overrides, action.label, ~equal=String.equal)) {
-  | Some(hotkey) => {
-      ...action,
-      hotkey,
-    }
-  | None => action
-  };
+    : ContextualAction.t => {
+  ...action,
+  hotkey: ShortcutAction.hotkey(~overrides, action.id),
+};
 
 let initialize =
     (

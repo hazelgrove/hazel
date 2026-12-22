@@ -633,6 +633,10 @@ module Selection = {
          /* Undo / Redo */
          of_shortcut(~action=inject(Globals(Undo)), Undo),
          of_shortcut(~action=inject(Globals(Redo)), Redo),
+         of_shortcut(
+           ~action=inject(Globals(Set(AutoprobeMode))),
+           AutoProbe,
+         ),
          /* Settings */
          of_shortcut(~action=inject(Globals(Set(Statics))), ToggleStatics),
          of_shortcut(
@@ -723,92 +727,70 @@ module Selection = {
 };
 
 module View = {
+  /* The keys the page handles itself, wherever the focus is. Keys an editor
+   * handles don't bubble here (it calls Stop_propagation), and an action whose
+   * key the user can rebind belongs in Selection.get_cursor_info instead. */
+  let page_action = (key: Key.t): option(Update.t) =>
+    switch (key) {
+    | {
+        key: D("F7"),
+        sys: Mac | PC,
+        shift: Down,
+        meta: Up,
+        ctrl: Up,
+        alt: Up,
+        _,
+      } =>
+      Some(Update.Benchmark(Start))
+    | {
+        key: D("Z" | "z"),
+        sys: Mac,
+        shift: Down,
+        meta: Down,
+        ctrl: Up,
+        alt: Up,
+        _,
+      }
+    | {
+        key: D("Z" | "z"),
+        sys: PC,
+        shift: Down,
+        meta: Up,
+        ctrl: Down,
+        alt: Up,
+        _,
+      } =>
+      Some(Update.Globals(Redo))
+    | {
+        key: D("Z" | "z"),
+        sys: Mac,
+        shift: Up,
+        meta: Down,
+        ctrl: Up,
+        alt: Up,
+        _,
+      }
+    | {
+        key: D("Z" | "z"),
+        sys: PC,
+        shift: Up,
+        meta: Up,
+        ctrl: Down,
+        alt: Up,
+        _,
+      } =>
+      Some(Update.Globals(Undo))
+    | _ => None
+    };
+
   let handlers = (~inject: Update.t => Ui_effect.t(unit), model: Model.t) => {
     let handle_key_event = (key: Key.t): Effect.t(unit) => {
       let meta_down = key.meta == Down;
       let meta_effects =
         Bool.equal(model.globals.meta_down, meta_down)
           ? [] : [inject(Globals(SetMetaDown(meta_down)))];
-      /* Page-level keys only. Editor-specific keys are handled by
-       * each editor's own Key.handler and won't bubble here
-       * (they call Stop_propagation). */
-      let page_action =
-        switch (key) {
-        | {
-            key: D("F7"),
-            sys: Mac | PC,
-            shift: Down,
-            meta: Up,
-            ctrl: Up,
-            alt: Up,
-            _,
-          } =>
-          Some(Update.Benchmark(Start))
-        | {
-            key: D("Z" | "z"),
-            sys: Mac,
-            shift: Down,
-            meta: Down,
-            ctrl: Up,
-            alt: Up,
-            _,
-          }
-        | {
-            key: D("Z" | "z"),
-            sys: PC,
-            shift: Down,
-            meta: Up,
-            ctrl: Down,
-            alt: Up,
-            _,
-          } =>
-          Some(Update.Globals(Redo))
-        | {
-            key: D("Z" | "z"),
-            sys: Mac,
-            shift: Up,
-            meta: Down,
-            ctrl: Up,
-            alt: Up,
-            _,
-          }
-        | {
-            key: D("Z" | "z"),
-            sys: PC,
-            shift: Up,
-            meta: Up,
-            ctrl: Down,
-            alt: Up,
-            _,
-          } =>
-          Some(Update.Globals(Undo))
-        /* Cmd+P (Mac) / Ctrl+P (PC) toggles auto-probe mode.
-           Lost in the keyboard-handling refactor; re-added at the page
-           level since the toggle dispatches Globals(Set(AutoprobeMode)),
-           matching the deferral comment in ProbeProj.re. */
-        | {
-            key: D("P" | "p"),
-            sys: Mac,
-            shift: Up,
-            meta: Down,
-            ctrl: Up,
-            alt: Up,
-            _,
-          }
-        | {
-            key: D("P" | "p"),
-            sys: PC,
-            shift: Up,
-            meta: Up,
-            ctrl: Down,
-            alt: Up,
-            _,
-          } =>
-          Some(Update.Globals(Set(AutoprobeMode)))
-        | _ => None
-        };
       Effect.(
-        switch (page_action) {
+        switch (page_action(key)) {
         | None => meta_effects == [] ? Ignore : Many(meta_effects)
         | Some(action) =>
           Many(

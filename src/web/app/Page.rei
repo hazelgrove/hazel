@@ -80,6 +80,7 @@ module Selection: {
     Cursor.cursor(Editors.Update.t);
 };
 module View: {
+  let page_action: Util.Key.t => option(Update.t);
   let handlers:
     (~inject: Update.t => Ui_effect.t(unit), Model.t) =>
     list(Virtual_dom.Vdom.Attr.t);
