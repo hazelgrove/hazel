@@ -227,6 +227,10 @@ Constructors of parameterized types bridge the two levels: `Some` has the
 schema `poly a -> a -> Option(a)`. Hazel instantiates it from the expected
 type (`let x : Option(Int) = Some(3)`), or at `?` when the expected type
 says nothing, and it can also be instantiated explicitly: `Some@<Int>(3)`.
+An unknown type says nothing, so `Some` is instantiated at `?` there and
+takes no type argument afterwards: `let f : ? = Some in f@<Int>(3)` has no
+error but gets stuck, while it runs with `f : poly a -> a -> Option(a)`, so a
+less precise annotation can stop a working program.
 
 ### Keywords
 
