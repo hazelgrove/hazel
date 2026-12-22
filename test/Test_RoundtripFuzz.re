@@ -254,6 +254,53 @@ let typing_order_case = (before, inserted) =>
     String.suffix(before, 1),
   );
 
+/* Deleting the parens turns both `in`s from operands into delimiters at once,
+   and with them the hole between: left an operator's, it fits neither side,
+   and the next action raises. */
+let hole_between_delimiters =
+  Alcotest.test_case(
+    "a hole between two operands that become delimiters",
+    `Quick,
+    () => {
+      let type_ = (s, z) =>
+        String.to_list(s)
+        |> List.fold_left(
+             ~f=(z, c) => apply(z, Insert(String.make(1, c))),
+             ~init=z,
+           );
+      let times = (n, a, z) =>
+        List.fold_left(
+          ~f=(z, _) => apply(z, a),
+          ~init=z,
+          List.range(0, n),
+        );
+      let left = n => times(n, Action.Move(Local(Left, ByChar)));
+      let delete = times(1, Action.Destruct(Local(Left, ByChar)));
+      /* The caret also stops at each hole. */
+      let z =
+        type_string("of_alfa_exp  (1 in in 2) end")
+        |> left(String.length("(1 in in 2) end") + 3)
+        |> type_("let x = let y =")
+        |> times(1, Action.Move(End))
+        |> left(String.length(" end"))
+        |> delete
+        |> left(String.length("1 in in 2") + 3)
+        |> delete
+        |> times(1, Action.Move(End))
+        |> type_(" ");
+      Alcotest.(check(string))(
+        "an operand's hole, and the last space typed",
+        "of_alfa_exp  let x = let y =1 in ?in 2 end ",
+        Printer.of_segment(
+          ~holes="?",
+          ~concave_holes="~",
+          ~refractors=[],
+          Zipper.unselect_and_zip(~erase_buffer=true, z),
+        ),
+      );
+    },
+  );
+
 let replay_regressions = (
   "Round-Trip: Edit-Derived Replays",
   [
@@ -294,6 +341,7 @@ let replay_regressions = (
     typed_between_case("(1 : a", ")", " -> (b)"),
     /* The run of a derivation's type goes on past an unknown token. */
     typed_between_case("", "of_alfa_exp", " x : ^w^ -> b end"),
+    hole_between_delimiters,
     replay_case(
       "complete non-ctor post-parens at typ",
       [850550, 320, 390390],
