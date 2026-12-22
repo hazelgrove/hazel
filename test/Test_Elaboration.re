@@ -1650,7 +1650,8 @@ module RuntimeSafeElaboration = {
                     let is_stuck =
                       switch (evaluate(elaborate(e)).term) {
                       | Ap(_) => true
-                      /* the builtin's result */
+                      /* A stuck call is still a call. Any other term, whatever
+                         its constructor, is something the builtin returned. */
                       | _ => false
                       };
                     check(bool, src ++ ": stuck", true, is_stuck);
