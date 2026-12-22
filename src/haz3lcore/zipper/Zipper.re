@@ -449,7 +449,9 @@ let join_exponent = (m: Piece.t, minus: Piece.t, e: Piece.t): option(Piece.t) =>
       form,
       sort,
     });
-  | _ => None /* not three tiles, or no `-` between the outer two */
+  /* Only a tile can hold a part of a number, so a piece of any other kind,
+   * also one added later, has nothing to join */
+  | _ => None
   };
 
 /* Physically the same segment if there is nothing to join */
