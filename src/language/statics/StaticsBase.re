@@ -413,16 +413,30 @@ let prepend_pat_mark =
   };
 };
 
-/* A type elaboration inserts: canonical, like every type embedded in an
-   elaboration (see Typ.canonicalize). */
+/* `ty`, a type of `ctx`, as elaboration embeds it in a term: in a cast or
+   an ascription, or as the element type of a list.
+
+   INVARIANT: a type embedded in an elaborated term means the same in the
+   empty context. Evaluation reads types there, so a type name it meets is
+   one it can never resolve, and a cast to it is stuck. So every name of an
+   alias is resolved here, the predefined ones (`Option`, `JSON`) too, which
+   evaluation does not know either. The names left are the type variables of
+   the `typfun`s around the term, for which evaluation substitutes, and
+   those the type binds itself.
+
+   The types statics records beside the term (`elab_syn_ty`) are read in
+   `ctx` and keep their names. */
+let embedded_typ = (ctx: Ctx.t, ty: Typ.t): Typ.t => Typ.normalize(ctx, ty);
+
+/* The same for a type elaboration inserts. The program writes it nowhere, so
+   its ids are temporary. */
 let elab_typ = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
-  Typ.canonicalize(ctx, ty) |> Typ.all_ids_temp;
+  embedded_typ(ctx, ty) |> Typ.all_ids_temp;
 
 let elab_ascription_salt = "elab-ascription";
 
 /* `d`, of type `t`, cast to `ty` unless the two are equal up to aliases. The
-   cast's id derives from `d`'s, and its type is canonical, like every type
-   embedded in an elaboration (see Typ.canonicalize). */
+   cast's id derives from `d`'s. */
 let cast_unless_equal = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty: Typ.t): Exp.t =>
   /* Settle the common case before resolving anything: equal types need no
      ascription, and comparing normalized forms expands every alias on both

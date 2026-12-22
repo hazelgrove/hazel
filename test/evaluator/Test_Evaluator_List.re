@@ -169,6 +169,22 @@ module ElementTypes = {
         "Stepper agrees: a projection from a typed empty list", `Quick, () =>
         stepper_agrees("([] : [(a=Int, b=Bool)]).a")
       ),
+      /* The name of an alias means nothing where the value ends up. */
+      test_case("A list typed by a module's alias keeps its type", `Quick, () =>
+        evaluates_to_type(
+          "module M = { type T = Int; let e : [T] = [] } in M.e",
+          List(Atom(Int) |> Typ.fresh),
+        )
+      ),
+      test_case(
+        "A projection from a list of an aliased record keeps its type",
+        `Quick,
+        () =>
+        evaluates_to_type(
+          "module M = { type R = (a=Int); let e : [R] = [] } in M.e.a",
+          List(Atom(Int) |> Typ.fresh),
+        )
+      ),
     ],
   );
 };
