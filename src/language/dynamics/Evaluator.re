@@ -107,6 +107,9 @@ let rec evaluate =
           ~track_reuse: bool,
           ~reused_ids: Id.Map.t(unit),
           ~eval_info: EvalInfo.t,
+          /* calls reused from earlier evaluations (CallMemo): for evaluating
+             a livelit's view again; None everywhere else */
+          ~call_memo: option(CallMemo.t),
           // Call Stack
           ~in_closure=?,
           ~call_stack: CallStack.t,
@@ -126,7 +129,14 @@ let rec evaluate =
    * running. */
 
   let evaluate =
-    evaluate(~prev, ~track_reuse, ~reused_ids, ~eval_info, ~outbox);
+    evaluate(
+      ~prev,
+      ~track_reuse,
+      ~reused_ids,
+      ~eval_info,
+      ~call_memo,
+      ~outbox,
+    );
   let expr_id = DHExp.rep_id(exp);
   /* Directly under a `Closure`, a value that needs an environment (a
    * function, a hole, ...) is left unwrapped, since the enclosing `Closure`
@@ -289,19 +299,47 @@ let rec evaluate =
           ]
         | _ => delegations
         };
-      Trampoline.Next(
-        () =>
-          evaluate(
-            ~reuse_map=body_reuse_map,
-            ~in_closure?,
-            ~call_stack,
-            ~delegations,
-            ~parent_state=state,
-            ~current_top_id,
-            env,
-            next,
-          ),
-      );
+      let continue = () =>
+        evaluate(
+          ~reuse_map=body_reuse_map,
+          ~in_closure?,
+          ~call_stack,
+          ~delegations,
+          ~parent_state=state,
+          ~current_top_id,
+          env,
+          next,
+        );
+      switch (call_memo, kind, next.term) {
+      | (Some(memo), Some(FunAp), Closure(call_env, body))
+          when
+            !CallMemo.is_costly(memo, body)
+            || CallMemo.worth_a_lookup(memo, body) =>
+        /* a call: the same call as before gives what it gave before */
+        let key =
+          CallMemo.is_costly(memo, body)
+            ? Some(CallMemo.key(call_env, body)) : None;
+        switch (Option.bind(key, ~f=key => CallMemo.find(memo, body, key))) {
+        | Some(value) => Trampoline.return(value)
+        | None =>
+          let steps_before = state^.step_count;
+          Trampoline.Next(
+            () => {
+              let.trampoline value = continue();
+              CallMemo.record(
+                memo,
+                ~steps=state^.step_count - steps_before,
+                ~key?,
+                call_env,
+                body,
+                value,
+              );
+              Trampoline.return(value);
+            },
+          );
+        };
+      | _ => Trampoline.Next(continue)
+      };
     };
   };
 
@@ -548,6 +586,7 @@ let prepare_evaluation =
       ~eval_info: EvalInfo.t,
       ~env,
       ~reuse_map: option(IncrEval.reuse_map),
+      ~call_memo: option(CallMemo.t)=None,
       /* the reuse pre-pass for THIS request, when the caller already ran
          it (the worker posts it as the reuse plan): the pass is a full
          walk of the program and was costing as much as the evaluation */
@@ -598,6 +637,7 @@ let prepare_evaluation =
       ~delegations=[],
       ~reuse_map,
       ~reused_ids,
+      ~call_memo,
       ~parent_state=state,
       ~outbox,
       ~current_top_id=None,
@@ -791,16 +831,15 @@ let evaluate =
    closing over the whole livelit -- comes out with a copy of each, every
    time. A caller that only reads the value's data, and applies its
    functions by evaluating again, can take it as it is. The livelits
-   branch's call memo (CallMemo) is not ported to dev's evaluator yet, so
-   ~call_memo is accepted and ignored. */
+   branch's call memo (CallMemo) reuses a call's value across evaluations. */
 let evaluate_open = (~call_memo=?, ~env, d: DHExp.t): Exp.t => {
-  ignore(call_memo: option(CallMemo.t));
   let (_, result) =
     prepare_evaluation(
       ~prev=IncrEval.empty,
       ~eval_info=EvalInfo.empty,
       ~env,
       ~reuse_map=None,
+      ~call_memo,
       ~outbox=None,
       d,
     );

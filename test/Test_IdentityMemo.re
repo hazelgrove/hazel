@@ -35,8 +35,9 @@ let tests = (
             incr(calls);
             List.length(xs);
           });
-        ignore(f([1, 2]));
-        ignore(f([1, 2]));
+        /* Built at run time: the compiler shares equal constant lists. */
+        ignore(f(List.map(~f=Fn.id, [1, 2])));
+        ignore(f(List.map(~f=Fn.id, [1, 2])));
         check(int, "two calls", 2, calls^);
       },
     ),

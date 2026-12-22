@@ -104,9 +104,10 @@ let tests = (
       `Quick,
       () => {
         let m = Util.ValueHash.Pairs.create();
-        let a = [1, 2];
-        let b = [1, 2];
-        let c = [1, 2];
+        /* Built at run time: the compiler shares equal constant lists. */
+        let a = List.map(~f=Fn.id, [1, 2]);
+        let b = List.map(~f=Fn.id, [1, 2]);
+        let c = List.map(~f=Fn.id, [1, 2]);
         check(
           option(bool),
           "unknown",

@@ -2153,13 +2153,26 @@ let x : M.U = true in
 x|},
   );
 
+/* A known bug of dev's that the livelits branch's modules (modules II)
+   fixes: an ordinary test, of the error count skip_known_bug names. */
+let fixed_known_bug =
+    (~fixed_errors: int, message: string, expression: string) =>
+  Alcotest.test_case("Fixed (modules II): " ++ message, `Quick, () =>
+    Alcotest.check(
+      Alcotest.int,
+      "nodes with errors",
+      fixed_errors,
+      List.length(errors(statics(parse_exp(expression)))),
+    )
+  );
+
 /* A signature's items are resolved in the outer ctx, not where its type
    members are bound (known gap, #2732; modules-ii part 1 fixes it). The
    [T] in [x]'s type names the member [type T = Bool], but desugaring drops
    the member and the written [T] finds the first outer [T], so [m.x] is
    Int: a false error. */
 let test_sig_item_names_its_own_type_member =
-  skip_known_bug(
+  fixed_known_bug(
     ~fixed_errors=0,
     "A signature's item names its own type member, not an outer alias",
     {|type T = Int in
@@ -2199,7 +2212,7 @@ x|},
 /* [P.A]'s [B] is [M]'s item, Int, but is read against the later alias
    [B], Bool: false errors. */
 let test_nested_module_type_keeps_enclosing_item =
-  skip_known_bug(
+  fixed_known_bug(
     ~fixed_errors=0,
     "A nested module's type naming an item of its enclosing module is not captured by a later alias",
     {|module M = { type B = Int; module P = { type A = B } } in
@@ -2225,7 +2238,7 @@ l|},
    [y] and the ascription checks. With the type named apart, [x] is an
    unbound type. */
 let test_let_of_variable_is_not_a_type_alias =
-  skip_known_bug(
+  fixed_known_bug(
     ~fixed_errors=1,
     "A let whose definition is a variable does not alias a type of that name", // https://github.com/hazelgrove/hazel/issues/2956
     {|let y = 1 in type y = Bool in let x = y in (true : x)|},
@@ -2237,7 +2250,7 @@ let test_let_of_variable_is_not_a_type_alias =
    how many (fixed by #2493 / Modules II part 1). */
 let test_let_of_variable_aliases_shadowed_type =
   Alcotest.test_case(
-    "Known Bug: A let whose definition is a variable does not alias a shadowed type of that name",
+    "Fixed (modules II): A let whose definition is a variable does not alias a shadowed type of that name",
     `Quick,
     () => {
       let marks =
@@ -2246,13 +2259,12 @@ let test_let_of_variable_aliases_shadowed_type =
         |> statics
         |> errors
         |> List.concat_map(~f=snd);
-      switch (marks) {
-      | [TypFreeTypeVariable("x")] =>
-        Alcotest.fail(
-          "the shadowed-type alias is fixed: make it an ordinary test",
-        )
-      | _ => Alcotest.skip()
-      };
+      Alcotest.check(
+        Alcotest.bool,
+        "x is unbound, as modules II reports it",
+        true,
+        Poly.equal(marks, [TypFreeTypeVariable("x")]),
+      );
     },
   );
 
@@ -2261,7 +2273,7 @@ let test_let_of_variable_aliases_shadowed_type =
    written, unresolved, which reports a false error (fixed by #2493 /
    Modules II part 1). */
 let test_module_sig_rechecked_unresolved =
-  skip_known_bug(
+  fixed_known_bug(
     ~fixed_errors=0,
     "A module's signature names the type in scope where it is written",
     {|type T = Int in type T = Bool in module M : { let x : T } = { let x = true } in !M.x|},
