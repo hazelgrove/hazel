@@ -1,0 +1,3 @@
+{"op":"step","expected_revision":0,"tool":"insert_after","args":{"code":"1"}}
+{"op":"step","expected_revision":0,"tool":"insert_before","args":{"code":"3"}}
+{"op":"look"}

@@ -8,6 +8,7 @@ The Hazel CLI is a command-line interface for working with Hazel programs. It pr
 - **Format Hazel Code**: Reconstruct Hazel code from its abstract syntax tree (AST), using tylr to ensure syntactic correctness. Comments and refractor trigger syntax are preserved; original whitespace is replaced with structured formatting.
 - **Static Analysis**: Perform static analysis on Hazel code to identify and report errors (with Rust-style source locations). Optionally also report warnings such as unused variables.
 - **Grade Submissions**: Grade an exported submission JSON and emit either the raw grading data as JSON (`grade-json`) or a human-readable text report (`grade-report`).
+- **Headless editing sessions**: Drive Hazel's structural editor from another program over NDJSON on stdin/stdout, with explicit revisions so a stale edit is refused rather than applied (`headless-session`).
 - **Slide tooling**: List, decode, and encode the documentation slides linked into the binary, so they can be edited as plaintext and re-emitted as `.ml` modules.
 
 ## Usage
@@ -79,3 +80,94 @@ You can also use `-` instead of a file path to read from standard input. For exa
 $ echo "let x = 5 in x + 3" | ./hazel analyze -
 No static errors found.
 ```
+
+### Headless Editing Sessions
+
+For an editor or other driver, run the already-built JS artifact without entering Dune or
+waiting for its build lock:
+
+```sh
+./hazel --built headless-session program.hz ops.ndjson
+```
+
+`--built` refuses with exit 66 when the artifact is absent. Developers omit
+it to build before running. That build is bounded to 180 seconds by default
+(`HAZEL_BUILD_TIMEOUT_SECONDS` overrides it), using `timeout` (GNU coreutils)
+or `gtimeout` (Homebrew coreutils on macOS) when one is installed and a
+plain-bash watchdog that sends TERM at the deadline otherwise. The launcher
+recommends `--built` when the build fails or times out. With `--built`,
+`HAZEL_CLI_JS_TARGET` can name a released/pinned artifact outside the working
+tree; without `--built` it is refused (exit 64), since the launcher would build
+one CLI and run another.
+
+The protocol consumes one NDJSON command per line while retaining editor state
+and a monotonically increasing revision **for that process invocation only**.
+Each new `headless-session` invocation reparses the program at revision 0. A durable
+client therefore keeps a cumulative operations file and replays it on every run.
+
+When the commands argument is `-` (stdin), the session is interactive: it
+reads one line, writes that command's JSON reply row and flushes stdout, then
+reads the next line, until EOF. An editor can therefore keep one session open
+and converse with it, sending one command at a time. (A commands file is
+consumed by the same line loop.)
+
+Start a session with a `tools` (or `help`) operation instead of discovering
+editor actions by trial and error:
+
+```json
+{"op":"tools"}
+```
+
+The response lists only the structural tools supported by the headless
+session, their arguments, effects, and examples. In particular, for:
+
+```hazel
+let certificate_id = ¿ in
+...
+```
+
+fill the named hole with `update_definition`:
+
+```json
+{"op":"step","expected_revision":0,"tool":"update_definition","args":{"path":"certificate_id","code":"\"cert-id\""}}
+```
+
+For a cumulative replay log, use `"expected_revision":"next"`. It accepts the
+current live revision, so appending a fill never requires hand-counting earlier
+accepted edits. An integer remains available when a caller wants optimistic
+concurrency checking.
+
+```json
+{"op":"step","expected_revision":"next","tool":"update_definition","args":{"path":"certificate_id","code":"\"cert-id\""}}
+```
+
+`update_body` has different semantics: for a named `let`, it replaces the
+continuation after `in`; it does not fill the binding's right-hand side.
+Accepted edits increment the revision. A later edit must send that new value
+as an integer `expected_revision`, or use `"next"`. A mismatched integer is
+refused with `revision_conflict`.
+
+Observation `value` fields are computed under a step bound, so a
+non-terminating program cannot wedge an interactive session: evaluation uses
+Hazel's own `Evaluator.evaluate_and_limit` trampoline budget (default
+1,000,000 steps, the same bound the CLI's grading uses; override with the
+`HAZEL_SESSION_STEP_LIMIT` environment variable, which must be a positive
+integer; other values are ignored). When the budget is exhausted
+the observation is still emitted and `value` is the string
+`"Evaluation timed out"` — the marker Hazel's web UI shows for the same
+condition — and later commands are answered as usual.
+
+Every observation includes `open` and `open_holes`, both computed from
+Hazel's syntax rather than the printed text. `open` lists the name paths of
+let bindings whose right-hand side is an empty hole, at any nesting
+`update_definition` can address: a top-level hole is `"certificate_id"`, a
+hole in a nested let is `"outer/inner"`. When more than one binding shares a
+name path (shadowing), each listed hole carries the resolver's occurrence
+qualifier instead — `"x#1"`, `"x#2"` — numbered over all bindings of that
+name in program order, open or not, exactly as `update_definition` counts
+them; sending a listed path back fills that binding. `open_holes` is the
+compatibility boolean: true iff the program contains any structural hole (an
+empty hole, an operator hole, or an explicit `?` hole tile). Holes that are not named let right-hand
+sides — operator holes, unnamed holes, pattern or type holes — make
+`open_holes` true without appearing in `open`. Hole markers inside string
+literals or comments count as neither.

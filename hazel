@@ -1,21 +1,75 @@
 #!/usr/bin/env bash
-# Builds the JS file and runs it with node, forwarding any arguments.
+# Runs the Hazel CLI, building it first for developers unless --built selects
+# the already-built, lock-free driver path.
 # All paths are resolved relative to this script's location.
 
-set -e
+set -eu
 
 # Resolve the directory this script lives in
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Path to the JS target relative to the script
-JS_TARGET="$SCRIPT_DIR/_build/default/src/CLI/cli.bc.js"
+JS_TARGET="${HAZEL_CLI_JS_TARGET:-$SCRIPT_DIR/_build/default/src/CLI/cli.bc.js}"
 # Preload that stubs browser globals (IndexedDB, localStorage, DOM, Worker)
 # which the web library references at module load time but that the CLI
 # does not actually use at runtime.
 POLYFILL="$SCRIPT_DIR/src/CLI/polyfill.js"
 
-# Run Dune in the script's directory
-(cd "$SCRIPT_DIR" && dune build ./src/CLI/cli.bc.js)
+if [[ "${1:-}" == "--built" ]]; then
+  shift
+  if [[ ! -r "$JS_TARGET" ]]; then
+    echo "hazel --built: no readable built CLI at $JS_TARGET" >&2
+    echo "Run ./hazel once as a developer to build it." >&2
+    exit 66
+  fi
+else
+  # Build-first mode runs the artifact it just built.  An override would
+  # build one CLI and launch another, so it is accepted only with --built.
+  if [[ -n "${HAZEL_CLI_JS_TARGET:-}" ]]; then
+    echo "hazel: HAZEL_CLI_JS_TARGET applies only with --built; unset it or run ./hazel --built <command> ..." >&2
+    exit 64
+  fi
+  BUILD_TIMEOUT_SECONDS="${HAZEL_BUILD_TIMEOUT_SECONDS:-180}"
+  # Run "$@" with a deadline of $1 seconds.  GNU timeout, or gtimeout from
+  # Homebrew coreutils on macOS; otherwise a plain-bash watchdog that sends
+  # TERM when the deadline passes and exits as soon as the command does.
+  run_with_deadline() {
+    local secs=$1
+    shift
+    if command -v timeout >/dev/null 2>&1; then
+      timeout "$secs" "$@"
+    elif command -v gtimeout >/dev/null 2>&1; then
+      gtimeout "$secs" "$@"
+    else
+      "$@" &
+      local pid=$! status
+      (
+        waited=0
+        while kill -0 "$pid" 2>/dev/null; do
+          if ((waited >= secs)); then
+            kill -TERM "$pid" 2>/dev/null
+            exit 0
+          fi
+          sleep 1
+          waited=$((waited + 1))
+        done
+      ) &
+      local watchdog=$!
+      wait "$pid"
+      status=$?
+      wait "$watchdog" 2>/dev/null
+      return "$status"
+    fi
+  }
+  if (cd "$SCRIPT_DIR" && run_with_deadline "$BUILD_TIMEOUT_SECONDS" dune build ./src/CLI/cli.bc.js); then
+    :
+  else
+    status=$?
+    echo "hazel: Dune build failed or exceeded ${BUILD_TIMEOUT_SECONDS}s." >&2
+    echo "If a reviewed build already exists, run ./hazel --built <command> ..." >&2
+    exit "$status"
+  fi
+fi
 
 # Execute the compiled JavaScript with node
 node -r "$POLYFILL" "$JS_TARGET" "$@"

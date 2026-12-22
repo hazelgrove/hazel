@@ -419,10 +419,10 @@ let rec go =
       let n = string_of_int(String.length(clipboard)) ++ " chars";
       switch (Parser.fast_paste(clipboard, z, ~root)) {
       | Ok(z) =>
-        print_endline("FastParse paste (" ++ n ++ "): linear path");
+        prerr_endline("FastParse paste (" ++ n ++ "): linear path");
         Ok(finish(z));
       | Error(why) =>
-        print_endline("FastParse paste fallback (" ++ n ++ "): " ++ why);
+        prerr_endline("FastParse paste fallback (" ++ n ++ "): " ++ why);
         (
           Parser.can_splice_paste(clipboard, z, ~root)
             ? Parser.splice_paste(clipboard, z, ~root)

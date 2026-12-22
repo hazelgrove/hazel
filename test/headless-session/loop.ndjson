@@ -1,0 +1,2 @@
+{"op":"look"}
+{"op":"step","expected_revision":"next","tool":"update_definition","args":{"path":"loop","code":"fun x -> x"}}

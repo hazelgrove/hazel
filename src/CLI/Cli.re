@@ -642,6 +642,28 @@ let bench_eval_cmd = {
   Cmd.v(info, Term.(const(bench_eval) $ iterations_arg $ files_arg));
 };
 
+let headless_session_cmd = {
+  let source_arg = {
+    let doc = "Initial Hazel program, or '-' for stdin (commands must then be a file).";
+    Arg.(
+      required
+      & pos(0, some(string), None)
+      & info([], ~docv="PROGRAM", ~doc)
+    );
+  };
+  let commands_arg = {
+    let doc = "NDJSON command file, or '-' for stdin.";
+    Arg.(
+      required
+      & pos(1, some(string), None)
+      & info([], ~docv="COMMANDS", ~doc)
+    );
+  };
+  let doc = "Run a warm, revision-checked structural editing session over NDJSON.";
+  let info = Cmd.info("headless-session", ~doc);
+  Cmd.v(info, Term.(const(HeadlessSession.run) $ source_arg $ commands_arg));
+};
+
 /* Default to help if no subcommand is given */
 let default_cmd = {
   let doc = "CLI tool for running and analyzing Hazel programs.";
@@ -659,6 +681,7 @@ let default_cmd = {
       grade_json_cmd,
       grade_report_cmd,
       bench_eval_cmd,
+      headless_session_cmd,
     ],
   );
 };
