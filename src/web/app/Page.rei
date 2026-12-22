@@ -81,6 +81,10 @@ module Selection: {
 };
 module View: {
   let page_action: Util.Key.t => option(Update.t);
+  /* Whether a key press would open the browser's print dialog although an
+     action has that key */
+  let keeps_from_printing:
+    (~overrides: list((string, option(string))), Util.Key.t) => bool;
   let handlers:
     (~inject: Update.t => Ui_effect.t(unit), Model.t) =>
     list(Virtual_dom.Vdom.Attr.t);

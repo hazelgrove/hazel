@@ -31,6 +31,7 @@ let press =
       ~ctrl=false,
       ~alt=false,
       ~alt_gr=false,
+      ~code="",
       key: string,
     )
     : Key.t => {
@@ -42,7 +43,7 @@ let press =
   let event: Js.t(Dom_html.keyboardEvent) =
     Js.Unsafe.obj([|
       ("key", string(key)),
-      ("code", string("")),
+      ("code", string(code)),
       ("shiftKey", bool(shift)),
       ("metaKey", bool(cmd)),
       ("ctrlKey", bool(ctrl)),
@@ -277,6 +278,44 @@ let page_keys = () => {
   );
   on(Mac, () => {is("Cmd+P", None, press(~cmd=true, "p"))});
 };
+
+/* Whether Cmd/Ctrl+P is kept from the browser, by the page's handler for the
+   whole window, wherever the focus is and whatever cell is selected */
+let printing = () =>
+  on_both(sys => {
+    let (cmd, ctrl) =
+      switch (sys) {
+      | Mac => (true, false)
+      | PC => (false, true)
+      };
+    let press = press(~cmd, ~ctrl);
+    let chord = key => (cmd ? "cmd+" : "ctrl+") ++ key;
+    let kept = (name, ~overrides, expected, key) =>
+      check(
+        bool,
+        name ++ ", " ++ sys_name(sys),
+        expected,
+        Web.Page.View.keeps_from_printing(~overrides, key),
+      );
+    let moved = ("Probe", Some(chord("j")));
+    let p = press(~code="KeyP", "p");
+    kept("Probe has it", ~overrides=[], true, p);
+    kept(
+      "on a Cyrillic layout",
+      ~overrides=[],
+      true,
+      press(~code="KeyP", {js|з|js}),
+    );
+    kept("another key", ~overrides=[], false, press(~code="KeyF", "f"));
+    kept("Probe has another key", ~overrides=[moved], false, p);
+    kept("Probe has no key", ~overrides=[("Probe", None)], false, p);
+    kept(
+      "Fold has it",
+      ~overrides=[moved, ("Fold", Some(chord("p")))],
+      true,
+      p,
+    );
+  });
 
 /* What the palette runs for its key, with the caret in the editor */
 let run_from_page = (action: A.t): list(Web.Page.Update.t) => {
@@ -545,6 +584,7 @@ let tests = [
       test_case("the old keys do nothing", `Quick, old_keys),
       test_case("labels", `Quick, labels),
       test_case("the page's own keys", `Quick, page_keys),
+      test_case("Cmd/Ctrl+P does not print", `Quick, printing),
       test_case("the page offers the actions", `Quick, page_offers_actions),
     ],
   ),

@@ -754,7 +754,34 @@ module View = {
     | _ => None
     };
 
+  /* Cmd/Ctrl+P is the browser's, to print, only if no action has it. It must
+     not print either where that action is not offered (no code selected) or its
+     key does not work (a text field). */
+  let keeps_from_printing = (~overrides, key: Key.t): bool => {
+    let is_p =
+      switch (key) {
+      | { key: D("p" | "P"), _ } => true
+      /* The letter of a layout with another alphabet */
+      | { key: D(letter), code: "KeyP", _ } =>
+        !String.for_all(letter, ~f=c => Char.to_int(c) < 128)
+      | { key: D(_) | U(_), _ } => false
+      };
+    let prints =
+      switch (key) {
+      | { sys: Mac, meta: Down, ctrl: Up, shift: Up, alt: Up, _ }
+      | { sys: PC, meta: Up, ctrl: Down, shift: Up, alt: Up, _ } => is_p
+      | { sys: Mac | PC, _ } => false
+      };
+    let hotkey = ShortcutAction.S.string_of_chord([Meta], "p");
+    prints
+    && List.exists(ShortcutAction.all, ~f=a =>
+         ShortcutAction.hotkey(~overrides, a)
+         |> Option.exists(~f=String.Caseless.equal(hotkey))
+       );
+  };
+
   let handlers = (~inject: Update.t => Ui_effect.t(unit), model: Model.t) => {
+    let overrides = model.globals.settings.shortcut_overrides;
     let handle_key_event = (key: Key.t): Effect.t(unit) => {
       let meta_down = key.meta == Down;
       let meta_effects =
@@ -773,6 +800,18 @@ module View = {
     };
     [
       Key.listener(~f=handle_key_event),
+      /* On the window and before any other handler, since a text field may stop
+         its keys and the focus may be outside the page */
+      Attr.Global_listeners.keydown(~phase=Capture, ~f=evt =>
+        keeps_from_printing(
+          ~overrides,
+          Key.mk(
+            KeyDown,
+            Js.Unsafe.coerce(evt): Js.t(Dom_html.keyboardEvent),
+          ),
+        )
+          ? Effect.Prevent_default : Effect.Ignore
+      ),
       /* A press on plain text leaves focus on #page itself. Don't move it
          on from here: that would cancel the text selection being started. */
       Attr.on_blur_js_of_ocaml(_ =>
