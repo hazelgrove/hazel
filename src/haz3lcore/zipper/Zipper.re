@@ -3,24 +3,23 @@ open OptUtil.Syntax;
 open Poly;
 include ZipperBase;
 
-let init: unit => t =
-  () => {
-    selection: Selection.mk([]),
-    relatives: {
-      siblings: (
-        [],
-        [
-          Grout({
-            id: Id.mk(),
-            shape: Convex,
-          }),
-        ],
-      ),
-      ancestors: [],
-    },
-    caret: Outer,
-    refractors: Refractor.init,
-  };
+let init: unit => t = () => {
+  selection: Selection.mk([]),
+  relatives: {
+    siblings: (
+      [],
+      [
+        Grout({
+          id: Id.mk(),
+          shape: Convex,
+        }),
+      ],
+    ),
+    ancestors: [],
+  },
+  caret: Outer,
+  refractors: Refractor.init,
+};
 
 let zip = (z: t): Segment.t =>
   Relatives.zip(~sel=z.selection.content, z.relatives);
@@ -192,7 +191,7 @@ let rescan_parent_shards = (z: t): t => {
       (sibs: Siblings.t, target: Ancestor.t)
       : option((Siblings.t, Ancestor.t)) => {
     let missing = ancestor_missing(target);
-    if (missing == []) {
+    if (List.is_empty(missing)) {
       None;
     } else {
       let convert = convert_piece(target, missing);
@@ -211,7 +210,7 @@ let rescan_parent_shards = (z: t): t => {
         let (l_match, r_match) =
           new_sibs
           |> Siblings.split_by_matching(target.Ancestor.id)
-          |> TupleUtil.map2(Aba.trim);
+          |> Tuple2.map(~f=Aba.trim);
         let (target, new_l) =
           switch (l_match) {
           | None => (target, fst(new_sibs))
@@ -219,10 +218,10 @@ let rescan_parent_shards = (z: t): t => {
             let (shards_l, kids_l) = flatten_match(match_l);
             let target = {
               ...target,
-              shards: target.shards |> PairUtil.map_fst(ss => ss @ shards_l),
+              shards: target.shards |> Tuple2.map_fst(~f=ss => ss @ shards_l),
               children:
                 target.children
-                |> PairUtil.map_fst(kids =>
+                |> Tuple2.map_fst(~f=kids =>
                      Segment.inner_regrout(kids @ [outer_l, ...kids_l])
                    ),
             };
@@ -235,10 +234,10 @@ let rescan_parent_shards = (z: t): t => {
             let (shards_r, kids_r) = flatten_match(match_r);
             let target = {
               ...target,
-              shards: target.shards |> PairUtil.map_snd(ss => shards_r @ ss),
+              shards: target.shards |> Tuple2.map_snd(~f=ss => shards_r @ ss),
               children:
                 target.children
-                |> PairUtil.map_snd(kids =>
+                |> Tuple2.map_snd(~f=kids =>
                      Segment.inner_regrout([outer_r, ...kids_r] @ kids)
                    ),
             };
@@ -353,7 +352,8 @@ let clear_unparsed_buffer = (z: t) =>
       ...z,
       selection: Selection.empty,
     }
-  | _ => z
+  | Buffer(Parsed)
+  | Normal => z
   };
 
 let unselect = (~erase_buffer=false, z: t): t => {
@@ -391,12 +391,11 @@ let mk_remainder_piece = (tok: Token.t): Piece.t =>
     });
   };
 
-let destroy_selection: t => t =
-  z =>
-    unselect({
-      ...z,
-      selection: Selection.empty,
-    });
+let destroy_selection: t => t = z =>
+  unselect({
+    ...z,
+    selection: Selection.empty,
+  });
 
 /* Inner offsets of a char selection's boundaries, in the frame of the first
  * and last selected pieces; `None` means that side reaches the piece's outer
@@ -442,7 +441,7 @@ let splittable_token = (p: Piece.t): option(Token.t) =>
  * have no mold to reuse and fall back to the generic monotile. */
 let split_piece = (p: Piece.t, tok: Token.t): Piece.t =>
   switch (p) {
-  | Tile({shards: [0], _} as t) when Tile.arity(t) == 1 =>
+  | Tile({ shards: [0], _ } as t) when Tile.arity(t) == 1 =>
     /* Tok at the source tile's stored sort, so mold_of lands on that
      * sort's mold rather than the Any fallback mk_remainder_piece gives */
     Tile({
@@ -539,7 +538,7 @@ let normalize_char_selection = (z: t): t =>
       switch (right_offset) {
       | None => None
       | Some(n) =>
-        switch (ListUtil.last_opt(content)) {
+        switch (List.last(content)) {
         | None => None
         | Some(p) =>
           switch (Piece.token_of(p)) {
@@ -825,7 +824,8 @@ let directional_unselect = (d: Direction.t, z: t): t => {
 };
 
 let unselect = (z: t): t =>
-  z.selection.content == [] ? z : directional_unselect(z.selection.focus, z);
+  List.is_empty(z.selection.content)
+    ? z : directional_unselect(z.selection.focus, z);
 
 let move = (d: Direction.t, z: t): option(t) =>
   if (Selection.is_empty(z.selection)) {
@@ -969,7 +969,7 @@ let local_missing_shards = (z: t): list(Tile.t) =>
   Relatives.local_missing_shards(z.relatives);
 
 let missing_shards_hd = (z: t): option(Tile.t) =>
-  z |> local_missing_shards |> ListUtil.hd_opt;
+  z |> local_missing_shards |> List.hd;
 
 let find_missing_shard = (tok: Token.t, z: t): option(Tile.t) =>
   if (Form.is_ambiguous_polymorph(tok)) {
@@ -997,11 +997,7 @@ let insert_segment = (z: t, seg: Segment.t, ~root): t =>
 let adj_pos = (d: Direction.t, z: t): t =>
   switch (d) {
   | Left => z
-  | Right =>
-    switch (move(Left, z)) {
-    | None => z
-    | Some(z) => z
-    }
+  | Right => OptUtil.replace(move(Left), z)
   };
 
 /* Unselect with the caret Outer: directional_unselect would step an Inner
@@ -1066,18 +1062,15 @@ let delete = (d: Direction.t, z: t): option(t) =>
 
 let adjacent_monotile_id = (d: Direction.t, z: t): option(Id.t) =>
   switch (Siblings.neighbors(z.relatives.siblings)) {
-  | (Some(Tile({id, _} as t)), _) when d == Left && Tile.arity(t) == 1 =>
+  | (Some(Tile({ id, _ } as t)), _) when d == Left && Tile.arity(t) == 1 =>
     Some(id)
-  | (_, Some(Tile({id, _} as t))) when d == Right && Tile.arity(t) == 1 =>
+  | (_, Some(Tile({ id, _ } as t))) when d == Right && Tile.arity(t) == 1 =>
     Some(id)
   | _ => None
   };
 
 let adjacent_monotile_or_new_id = (d, z) =>
-  switch (adjacent_monotile_id(d, z)) {
-  | Some(id) => id
-  | None => Id.mk()
-  };
+  Option.value_or_thunk(adjacent_monotile_id(d, z), ~default=Id.mk);
 
 let representative_piece = (z: t): option((Piece.t, Direction.t)) => {
   /* The piece to the left of the caret, or if none exists, the piece to the right */
@@ -1094,7 +1087,7 @@ let base_point = (measured: Measured.t, z: t): Point.t => {
     let seg = Piece.disassemble(p);
     switch (d) {
     | Left =>
-      let p = ListUtil.last(seg);
+      let p = List.last_exn(seg);
       let m = Measured.find_p(~msg="base_point", p, measured);
       m.last;
     | Right =>
@@ -1285,13 +1278,13 @@ let selection_trim_offsets =
     let p =
       switch (side) {
       | Left => List.hd_exn(seg)
-      | Right => ListUtil.last(seg)
+      | Right => List.last_exn(seg)
       };
     let shards = Piece.disassemble(p);
     Piece.token_of(
       switch (side) {
       | Left => List.hd_exn(shards)
-      | Right => ListUtil.last(shards)
+      | Right => List.last_exn(shards)
       },
     );
   };
@@ -1356,17 +1349,18 @@ let do_towards_point =
   let caret_point = Caret.point(measured);
 
   let is_at_side_of_row = (d: Direction.t, z: t) => {
-    let Point.{row, col} = caret_point(z);
+    let Point.{ row, col } = caret_point(z);
     /* Use the same caret step as the search. A structural move preserves
      * Inner's character offset while changing its token, which can both
      * miss a comment's internal row boundary and index past the next token
      * when clicking beyond a short or blank continuation line. */
-    switch (f(d, z)) {
-    | None => true
-    | Some(z) =>
-      let Point.{row: rowp, col: colp} = caret_point(z);
-      row != rowp || col == colp;
-    };
+    Option.for_all(
+      f(d, z),
+      ~f=z => {
+        let Point.{ row: rowp, col: colp } = caret_point(z);
+        row != rowp || col == colp;
+      },
+    );
   };
 
   let direction_to_from = (p1: Point.t, p2: Point.t): Direction.t => {
@@ -1488,7 +1482,7 @@ let selection_anchor_point = (measured, z: t): option(Point.t) => {
       };
     | Left =>
       /* Anchor is at the RIGHT end */
-      let p = ListUtil.last(seg);
+      let p = List.last_exn(seg);
       let m = Measured.find_p(~msg="selection_anchor_point", p, measured);
       switch (anchor_caret) {
       | CaretBase.Outer => Some(m.last)
@@ -1514,12 +1508,4 @@ let selection_anchor_point = (measured, z: t): option(Point.t) => {
 let set_buffer = (z: t, ~mode: Selection.buffer, ~content: Segment.t): t => {
   ...z,
   selection: Selection.mk_buffer(mode, content),
-};
-
-let is_linebreak_to_right_of_caret =
-    ({relatives: {siblings: (_, r), _}, _}: t): bool => {
-  switch (r) {
-  | [Secondary(s), ..._] when Secondary.is_linebreak(s) => true
-  | _ => false
-  };
 };
