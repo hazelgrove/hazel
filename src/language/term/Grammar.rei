@@ -7,11 +7,6 @@ type projector_data = {
 type deferral_position_t =
   | InAp
   | OutsideAp;
-/* A list literal's elements and element type. */
-module ListLitArgs: {
-  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
-  type t('e, 't) = (list('e), option('t));
-};
 type any_t('a) =
   | Exp(exp_t('a))
   | Pat(pat_t('a))
@@ -32,7 +27,7 @@ and exp_term('a) =
   | Undefined
   | Atom(Atom.t)
   | DrvQuote(DrvGrammar.any_t('a), DrvSort.t)
-  | ListLit(ListLitArgs.t(exp_t('a), typ_t('a)))
+  | ListLit((list(exp_t('a)), option(typ_t('a))))
   | Constructor(string, option(option(typ_t('a))))
   | Fun(pat_t('a), exp_t('a), option(typ_t('a)), option(Var.t))
   | TypFun(tpat_t('a), exp_t('a), option(Var.t))

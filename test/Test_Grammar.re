@@ -444,35 +444,8 @@ module SavedLists = {
   open Language;
   open Test_Evaluator_Prelude;
   open Alcotest;
-  open Poly;
 
   let tests = [
-    /* A saved stepper state can hold an untyped list literal,
-       `(ListLit (elements…))`. */
-    test_case(
-      "An untyped saved list literal loads",
-      `Quick,
-      () => {
-        let hole = Exp.sexp_of_t(Exp.fresh(EmptyHole));
-        let loads = (saved: Sexplib.Sexp.t, n: int) =>
-          switch (Exp.term_of_sexp(saved)) {
-          | ListLit((es, None)) => List.length(es) == n
-          | _ => false
-          };
-        check(
-          bool,
-          "[]",
-          true,
-          loads(Sexplib.Sexp.of_string("(ListLit ())"), 0),
-        );
-        check(
-          bool,
-          "[?]",
-          true,
-          loads(List([Atom("ListLit"), List([hole])]), 1),
-        );
-      },
-    ),
     test_case(
       "A typed list survives saving and loading",
       `Quick,

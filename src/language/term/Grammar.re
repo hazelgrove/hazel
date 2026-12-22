@@ -12,34 +12,6 @@ type deferral_position_t =
   | InAp
   | OutsideAp;
 
-/* A list literal's elements and element type. An untyped list's sexp is
-   its elements alone, so saved stepper states that hold untyped lists still
-   load; a typed one is tagged `typed`. */
-module ListLitArgs = {
-  [@deriving (show({ with_path: false }), yojson, eq)]
-  type t('e, 't) = (list('e), option('t));
-
-  let sexp_of_t = (sexp_of_elem, sexp_of_ty, (es, ty): t('e, 't)) =>
-    switch (ty) {
-    | None => Sexplib.Std.sexp_of_list(sexp_of_elem, es)
-    | Some(ty) =>
-      Sexplib.Sexp.List([
-        Atom("typed"),
-        Sexplib.Std.sexp_of_list(sexp_of_elem, es),
-        sexp_of_ty(ty),
-      ])
-    };
-
-  let t_of_sexp = (elem_of_sexp, ty_of_sexp, sexp): t('e, 't) =>
-    switch (sexp) {
-    | Sexplib.Sexp.List([Atom("typed"), es, ty]) => (
-        Sexplib.Std.list_of_sexp(elem_of_sexp, es),
-        Some(ty_of_sexp(ty)),
-      )
-    | _ => (Sexplib.Std.list_of_sexp(elem_of_sexp, sexp), None)
-    };
-};
-
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type any_t('a) =
   | Exp(exp_t('a))
@@ -68,7 +40,7 @@ and exp_term('a) =
      the elements' meet from it.
      Only change detection (Exp.fast_equal) compares it: equal lists reached
      along different paths carry different types. */
-  | ListLit(ListLitArgs.t(exp_t('a), typ_t('a)))
+  | ListLit((list(exp_t('a)), option(typ_t('a))))
   /* The type double-option field of this constructor is required to assign the correct
      statics to constructors after evaluation. In dynamic expressions `Some(None)` means
      that it is a free constructor, while Some(Some(t)) means it has type t. In user expressions
