@@ -816,9 +816,41 @@ and parenthesize_mod_item =
     | If(_, _, body)
     | Projector(_, body)
     | DynamicErrorHole(body, _) => ends_in_seq(body)
-    /* closed by a delimiter of its own, or its last operand binds tighter
-       than `;` and so has its parens already */
-    | _ => false
+    /* Atomic or delimited forms and operators whose trailing operand
+       has already been parenthesized at a tighter precedence. */
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Tuple(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | ProofObject(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | Test(_)
+    | HintedTest(_)
+    | Closure(_)
+    | Parens(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_) => false
     };
   let opens_item = (e: Exp.t): bool =>
     switch (e.term) {
