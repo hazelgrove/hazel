@@ -283,11 +283,17 @@ let replay_regressions = (
     typing_order_case("1 : [a]", " > b"),
     typing_order_case("1 : (a)", " : b"),
     typing_order_case("fun (a)", " + b"),
+    typed_between_case("", "typfun (a > b) ", "-> 1"),
+    /* Only modules have these two sorts: a binder and a signature. */
+    typed_between_case("", "module M > ", "N = 1 in 2"),
+    typed_between_case("", "1 : { x >", " y }"),
     typed_between_case("{ ", "let ", "x = 1; x }"),
     typed_between_case("1 : { ", "type ", "T = Int; type U = Int }"),
     typed_between_case("case 1 ", "| ", "x => f(x) end"),
     typed_between_case("", "let ", "x = f(1) in x"),
     typed_between_case("(1 : a", ")", " -> (b)"),
+    /* The run of a derivation's type goes on past an unknown token. */
+    typed_between_case("", "of_alfa_exp", " x : ^w^ -> b end"),
     replay_case(
       "complete non-ctor post-parens at typ",
       [850550, 320, 390390],
