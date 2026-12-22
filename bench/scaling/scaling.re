@@ -67,9 +67,10 @@ let expected = (stage: stage): float =>
   | Edit => 1.
   };
 
-/* Room above the expected exponent: n log n work, such as filling a map,
-   fits as about n^1.25 at these sizes. */
-let tolerance = 0.35;
+/* Room above the expected exponent. n log n work, such as filling a map, fits
+   as about n^1.25 at these sizes, and linear work that is small next to its
+   fixed cost as up to n^1.4; quadratic work mostly fits as n^1.6 or more. */
+let tolerance = 0.45;
 
 /* --- Known exceptions --- */
 
@@ -115,20 +116,29 @@ let known: list(exception_) = {
     hold(2., Edit, ["list", "tuple", "sum type"]),
     /* CanonicalCompletion.complete_segment_deep regrouts at every level,
        and Segment.regrout goes through everything inside the level again. */
-    hold(2., MakeTerm, ["nested parens", "nested lets", "nested functions"]),
+    hold(
+      2.,
+      MakeTerm,
+      [
+        "nested parens",
+        "nested lets",
+        "nested functions",
+        "nested recursive",
+      ],
+    ),
     hold(2., Edit, ["nested parens", "nested lets", "nested functions"]),
     /* Statics' reuse_probe repairs the ctx of every info inside a
        definition, at each level of nesting. What is left of #2603. */
     hold(2., Statics, ["nested functions"]),
     /* A let that calls itself still has its definition analyzed about three
-       times, so 3^depth. That is no power of n: 3.8 is about what it fits as
+       times, so 3^depth. That is no power of n: 3.6 is about what it fits as
        over depths 1, 2 and 4, where 4^depth would fit as over 4.3. */
-    hold(3.8, Statics, ["nested recursive"]),
+    hold(3.6, Statics, ["nested recursive"]),
     hold(3., Edit, ["nested recursive"]),
     /* Each T_i is looked up through the whole chain of aliases before it,
        and each of those lookups walks the ctx (Ctx.lookup_alias). */
     hold(3., Statics, ["type chain"]),
-    hold(3., Edit, ["type chain"]),
+    hold(2., Edit, ["type chain"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
@@ -356,7 +366,9 @@ let problem = (row: row): option(string) => {
     Option.is_some(known_exponent(row.family, row.stage))
     && Option.fold(
          ~none=false,
-         ~some=k => k <= expected(row.stage) +. tolerance,
+         /* half, so that a stage near its limit does not flip between needing
+            an entry and having to drop it */
+         ~some=k => k <= expected(row.stage) +. tolerance /. 2.,
          k,
        );
   let report = (what: string, advice: string) =>

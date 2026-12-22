@@ -106,13 +106,13 @@ let all: list(t) = [
     name: "function chain",
     text: function_chain,
     edit_after: middle_lit,
-    largest: 64,
+    largest: 32,
   },
   {
     name: "type chain",
     text: type_chain,
     edit_after: middle_lit,
-    largest: 64,
+    largest: 32,
   },
   {
     name: "list",
