@@ -780,6 +780,16 @@ let tests = (
             "(fun (m : { ? }) -> fun (x : m.P.c) -> x)({ type P = (a=Int, b=Bool) })",
             "?",
           ),
+          /* A member whose type is a signature: its type member projects,
+             a label it lacks is unknown */
+          (
+            "(fun (m : { ? }) -> fun (x : m.P.Q) -> x)({ type P = { type Q = Int } })",
+            "{ type Q = Int }.Q",
+          ),
+          (
+            "(fun (m : { ? }) -> fun (x : m.P.R) -> x)({ type P = { type Q = Int } })",
+            "?",
+          ),
           (
             "(fun (m : { ? }) -> fun (x : m.N.S) -> x)({ module N = { type S = Int } })",
             "Int",
