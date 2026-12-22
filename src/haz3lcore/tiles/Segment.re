@@ -1401,46 +1401,10 @@ module SecondaryCollection = {
     go(idx + 1, []);
   };
 
-  /* Collect secondary from a segment by directly walking through pieces.
-     This handles segments with embedded Secondary pieces (like projector children)
-     where skel() would throw Input_contains_secondary. */
-  let rec collect_from_seg_direct =
-          (seg: t, acc: secondary_map): secondary_map => {
-    let pieces = Array.of_list(seg);
-    Array.foldi(
-      pieces,
-      ~init=acc,
-      ~f=(idx, acc, piece) => {
-        let set = (id: Id.t): secondary_map =>
-          Id.Map.set(
-            acc,
-            ~key=id,
-            ~data=(collect_before(pieces, idx), collect_after(pieces, idx)),
-          );
-        switch (piece) {
-        | Secondary(_) => acc
-        | Grout({ id, _ }) => set(id)
-        | Tile({ id, children, _ }) =>
-          List.fold_left(
-            ~f=(acc, child_seg) => collect_from_seg(child_seg, acc),
-            ~init=set(id),
-            children,
-          )
-        | Projector({ id, syntax, _ }) =>
-          collect_from_seg(Piece.unparenthesize(syntax), set(id))
-        };
-      },
-    );
-  }
-
-  /* Recursively collect secondary from a segment (for compound tile children).
-     Falls back to direct collection when the segment contains Secondary pieces. */
-  and collect_from_seg = (child_seg: t, acc: secondary_map): secondary_map =>
+  /* Recursively collect secondary from a segment (for compound tile children). */
+  let rec collect_from_seg = (child_seg: t, acc: secondary_map): secondary_map =>
     try(collect_from_skel(Array.of_list(child_seg), skel(child_seg), acc)) {
     | Skel.Nonconvex_segment => acc
-    | Skel.Input_contains_secondary =>
-      /* Segment has embedded Secondary pieces, use direct collection */
-      collect_from_seg_direct(child_seg, acc)
     }
   /* Recursively collect secondary for all terms in the skeleton.
 
@@ -1535,8 +1499,7 @@ module SecondaryCollection = {
   /* Main entry point: collect outer secondary for all terms in segment */
   let collect = (seg: t): secondary_map =>
     try(collect_from_skel(Array.of_list(seg), skel(seg), Id.Map.empty)) {
-    | Skel.Nonconvex_segment
-    | Skel.Input_contains_secondary => Id.Map.empty
+    | Skel.Nonconvex_segment => Id.Map.empty
     };
 };
 
