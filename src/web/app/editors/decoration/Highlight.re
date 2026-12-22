@@ -80,11 +80,10 @@ type row =
  * only (a multiline comment's indentation counts) — comments are
  * Secondary too and stay. The first row is never
  * trimmed: its left edge is the segment start. A blank row between the
- * first row and the last one with anything on it spans the overlap of the
- * rows around it, or both if they don't overlap, so the backing stays
- * continuous. Whitespace has no nibs of its own, so an edge made of
- * whitespace is straight; the segment's start and the end of its last
- * drawn row keep their tips. */
+ * first row and the last one with anything on it is left as Blank, for
+ * bridge to give it an extent. Whitespace has no nibs of its own, so an
+ * edge made of whitespace is straight; the segment's start and the end of
+ * its last drawn row keep their tips. */
 let segment_rows =
     (
       ~measured: Measured.t,
@@ -336,13 +335,15 @@ let segment_rows =
              ),
            ),
          );
-       | _ => None
+       | (_, []) => None
        };
      });
 };
 
-/* Give each blank row its extent from the drawn rows around it, dropping
- * one with no drawn row on either side */
+/* Give each blank row its extent from the drawn rows around it: the
+ * overlap of the nearest drawn rows above and below, or the span of both
+ * if they don't overlap, so the backing stays continuous. A blank row
+ * missing a drawn row above or below is dropped */
 let bridge =
     (rows: list(row))
     : list((Measured.measurement, (ShardDec.tip, ShardDec.tip))) => {
@@ -354,7 +355,7 @@ let bridge =
         | Blank(_) => None,
       rows,
     );
-  let bridge = (row: int): option(Measured.measurement) => {
+  let extent = (row: int): option(Measured.measurement) => {
     let above =
       drawn
       |> List.filter(~f=(m: Measured.measurement) => m.origin.row < row)
@@ -383,14 +384,15 @@ let bridge =
           },
         },
       );
-    | _ => None
+    | (None, _)
+    | (_, None) => None
     };
   };
   List.filter_map(
     ~f=
       fun
       | Drawn(m, tips) => Some((m, tips))
-      | Blank(row) => bridge(row) |> Option.map(~f=m => (m, (None, None))),
+      | Blank(row) => extent(row) |> Option.map(~f=m => (m, (None, None))),
     rows,
   );
 };
@@ -666,16 +668,19 @@ let svg_of_group =
     );
   };
 
-/* Clip partial-token boundaries for char-level selections.
- * Adjusts the first/last row's left/right columns when the
- * selection boundary falls mid-token (Inner caret). */
+/* Clip a char-level selection's rows to its boundaries. Drops rows
+ * outside [left.row, right.row], adjusts the boundary rows' left/right
+ * columns when a boundary falls mid-token (Inner caret), and turns a
+ * blank row such a boundary falls on into a zero-width Drawn row at the
+ * boundary, which is then clipped like any other. Blank rows between the
+ * boundaries stay Blank, for bridge. */
 let clip_char_selection =
     (~measured: Measured.t, z: Zipper.t, rows: list(row)): list(row) => {
   let content = z.selection.content;
   switch (content, rows) {
   | ([], _)
   | (_, []) => rows
-  | _ =>
+  | ([_, ..._], [_, ..._]) =>
     /* Determine left/right inner offsets based on focus direction.
      * Content is always left-to-right spatially.
      * focus=Right: anchor at left, focus at right.
