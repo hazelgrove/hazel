@@ -1093,6 +1093,18 @@ module Selection = {
     | Drv(DerivationExerciseMode.Selection.t)
     | TextBox;
 
+  let clamp = (~selection: t, model: Model.t): t =>
+    switch (selection) {
+    | Drv(s) =>
+      switch (List.nth_exn(model.scratchpads, model.current).kind) {
+      | Drv(m) =>
+        Drv(DerivationExerciseMode.Selection.clamp(~selection=s, m))
+      | Code(_) => selection
+      }
+    | Cell(_)
+    | TextBox => selection
+    };
+
   let get_cursor_info =
       (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
       : cursor(Update.t) => {

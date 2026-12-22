@@ -506,6 +506,13 @@ module Update = {
         action,
         model,
       );
+    /* The selection is held apart from the editors it points into, so any
+       edit or slide switch may strand it. */
+    let model = {
+      ...model,
+      selection:
+        Editors.Selection.clamp(~selection=model.selection, model.editors),
+    };
     /* Synchronize after every update, including startup and mode changes.
        Only Probes lessons apply overrides; leaving restores user settings. */
     let lesson =

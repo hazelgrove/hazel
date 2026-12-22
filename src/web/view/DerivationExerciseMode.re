@@ -122,33 +122,31 @@ module Model = {
     let eds = model.editors;
     switch (pos) {
     | Trees(i, pos) =>
-      try({
-        let tree = List.nth_exn(trees, i);
-        let res = Tree.nth(tree, pos);
-        let tree = List.nth_exn(eds.trees, i);
-        let ed = Tree.nth(tree, pos);
-        switch (ed, res) {
-        | (Just({ rule: Some(rule), _ }), { rule: None, _ }) =>
-          Language.(
-            switch (RuleImage.to_rule(eds.rule_set, rule)) {
-            | Some(rule) =>
-              Some({
-                ...res,
-                rule:
-                  Some({
-                    rule,
-                    spec: RuleSpec.of_spec(rule),
-                  }),
-              })
-            | _ => Some(res)
-            }
-          )
-        | _ => Some(res)
-        };
-      }) {
-      | _ => None
-      }
-    | _ => None
+      let nth_of = (trees, i) =>
+        Option.bind(List.nth(trees, i), ~f=Tree.nth_opt(_, pos));
+      Option.bind(nth_of(trees, i), ~f=res =>
+        Option.map(nth_of(eds.trees, i), ~f=ed =>
+          switch (ed, res) {
+          | (Just({ rule: Some(rule), _ }), { rule: None, _ }) =>
+            Language.(
+              switch (RuleImage.to_rule(eds.rule_set, rule)) {
+              | Some(rule) => {
+                  ...res,
+                  rule:
+                    Some({
+                      rule,
+                      spec: RuleSpec.of_spec(rule),
+                    }),
+                }
+              | None => res
+              }
+            )
+          | _ => res
+          }
+        )
+      );
+    | Prelude
+    | Setup => None
     };
   };
 
@@ -329,12 +327,17 @@ module Update = {
       | None => Updated.return_quiet(model)
       }
     | Editor(pos, ResultAction(UpdateResult(_)) as action) =>
-      let cell = DerivationExercise.get_stitched(pos, model.cells);
-      let* new_cell = CellEditor.Update.update(~settings, action, cell);
-      {
-        ...model,
-        cells: DerivationExercise.put_stitched(pos, model.cells, new_cell),
-      };
+      /* A result computed before a tree-shape edit may name a cell that is
+         gone; drop it, as calculate re-evaluates the current cells. */
+      switch (DerivationExercise.get_stitched_opt(pos, model.cells)) {
+      | None => Updated.return_quiet(model)
+      | Some(cell) =>
+        let* new_cell = CellEditor.Update.update(~settings, action, cell);
+        {
+          ...model,
+          cells: DerivationExercise.put_stitched(pos, model.cells, new_cell),
+        };
+      }
     | Editor(_, ResultAction(_)) => Updated.return_quiet(model)
     | MapEditor(f) =>
       let editors = model.editors |> f;
@@ -385,9 +388,8 @@ module Update = {
       DerivationExercise.map_stitched(
         (pos, { term, editor }: DerivationExercise.TermItem.t) => {
           (
-            try({
-              let cell = DerivationExercise.get_stitched(pos, model.cells);
-              {
+            switch (DerivationExercise.get_stitched_opt(pos, model.cells)) {
+            | Some(cell) => {
                 editor: {
                   editor,
                   statics: cell.editor.statics,
@@ -395,10 +397,8 @@ module Update = {
                   context_menu: cell.editor.context_menu,
                 },
                 result: cell.result,
-              };
-            }) {
-            | Invalid_argument(_)
-            | Stdlib.Not_found =>
+              }
+            | None =>
               let root = DerivationExercise.root_of_pos(pos);
               ""
               |> DerivationExercise.zipper_of_code(~root)
@@ -532,20 +532,32 @@ module Selection = {
     | TextBox => None
     | InCell(pos, _) => Some(pos);
 
+  /* A tree-shape edit, or a switch to another derivation, can leave a selection
+     naming no cell. Move it to one that exists, as MapEditor does `model.pos`. */
+  let clamp = (~selection: t, model: Model.t): t =>
+    switch (selection) {
+    | TextBox => TextBox
+    | InCell(pos, s) =>
+      InCell(DerivationExercise.farthest_pos(pos, model.editors), s)
+    };
+
   let get_cursor_info =
       (~inject: Update.t => Ui_effect.t(unit), ~selection: t, model: Model.t)
       : cursor(Update.t) => {
     switch (selection) {
     | TextBox => empty
     | InCell(pos, s) =>
-      let cell_editor = DerivationExercise.get_stitched(pos, model.cells);
-      let+ a =
-        CellEditor.Selection.get_cursor_info(
-          ~inject=a => inject(Editor(pos, a)),
-          ~selection=s,
-          cell_editor,
-        );
-      Update.Editor(pos, a);
+      switch (DerivationExercise.get_stitched_opt(pos, model.cells)) {
+      | None => empty
+      | Some(cell_editor) =>
+        let+ a =
+          CellEditor.Selection.get_cursor_info(
+            ~inject=a => inject(Editor(pos, a)),
+            ~selection=s,
+            cell_editor,
+          );
+        Update.Editor(pos, a);
+      }
     };
   };
 
