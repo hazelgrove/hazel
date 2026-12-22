@@ -107,6 +107,13 @@ let test_let_ann = () => {
   );
 };
 
+let test_fix_ann = () => {
+  let concl = "|- (fix (x : Num) -> y) : Num";
+  wrong(T_FixAnn, concl, ["[y : Num] |- y : Num"]);
+  wrong(T_FixAnn, concl, ["[x : Bool] |- y : Num"]);
+  correct(T_FixAnn, concl, ["[x : Num] |- y : Num"]);
+};
+
 let tests = (
   "DerivationRules",
   [
@@ -117,5 +124,6 @@ let tests = (
       test_binder_annotations,
     ),
     test_case("LetAnn rules check the context", `Quick, test_let_ann),
+    test_case("T_FixAnn checks the context", `Quick, test_fix_ann),
   ],
 );

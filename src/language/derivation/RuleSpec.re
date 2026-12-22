@@ -870,7 +870,8 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
   | T_FixAnn => {
       concl: has(gamma, Fix(Cast(x, t), e), t),
       prems: [has(gamma', e, t)],
-      tests: [],
+      tests:
+        T.[EqCtx(UnboxCtx(gamma'), Cons(Binds(x, t), UnboxCtx(gamma)))],
     }
   | T_FixAnn_TV => {
       concl: has(gamma, Fix(Cast(x, t), e), t),
