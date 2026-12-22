@@ -152,6 +152,11 @@ let tests = [
         "let a = 1 in\nlet b = ¦ §2 in\nb",
         "let a = 1 in\nlet b =¦ 2 in\nb",
       ),
+      spaces(
+        ~name="keeping to its side of the space that is left",
+        "let x = 1 in   ¦ x",
+        "let x = 1 in ¦x",
+      ),
     ],
   ),
   (

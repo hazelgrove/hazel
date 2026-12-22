@@ -280,13 +280,15 @@ let places = (z: t): list(place) => {
   );
 };
 
-/* The places past the spaces around the cursor, for when the transform has
-   replaced them all, the one before first. A line break is not passed, so the
-   cursor keeps to its line if that survives. */
-let places_past_space = (z: t): list(place) => {
+/* The places past the spaces around the cursor that the transform replaced,
+   for when both its neighbors are such spaces, the one before first. A space
+   that survives is a place too, so the cursor keeps to its side of it. A line
+   break is not passed, so the cursor keeps to its line if that survives. */
+let places_past_space = (~survives, z: t): list(place) => {
   let rec past = (d: Direction.t, relatives: Relatives.t) =>
     Option.bind(Relatives.pop(d, relatives), ~f=((p, relatives)) =>
-      Piece.is_space(p) ? past(d, relatives) : Some(p)
+      Piece.is_space(p) && !survives(token_of(p))
+        ? past(d, relatives) : Some(p)
     );
   switch (z.caret) {
   /* Only the token the caret is inside will do */
@@ -331,14 +333,14 @@ let reselect = (~survives, z_init: t, z: t): option(t) =>
 
 /* Put the cursor of z_init, which has no selection, in the transformed z,
    using layered fallback strategy:
-   1. Try to find one of the places the cursor was at, or one past the space
-      around it
+   1. Try to find one of the places the cursor was at, or one past the
+      replaced space around it
    2. If all are gone, find the rightmost "same-segment predecessor" that
       survives
    3. Fall back to ancestor-based positioning */
 let reposition_cursor = (~survives, z_init: t, z: t): t =>
   switch (
-    List.find(places(z_init) @ places_past_space(z_init), ~f=p =>
+    List.find(places(z_init) @ places_past_space(~survives, z_init), ~f=p =>
       survives(p.token)
     )
     |> Option.bind(~f=move_to_place(z_init, z))
