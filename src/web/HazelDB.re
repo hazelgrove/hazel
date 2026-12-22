@@ -271,7 +271,7 @@ let recover_journal = (): unit =>
   };
 
 let kv_get = (key: string): option(string) =>
-  Option.bind(Util.Maps.StringMap.find(cache^, key), ~f=Keyless.clean);
+  Util.Maps.StringMap.find(cache^, key);
 
 let kv_clear = (~callback=() => (), ()): unit => {
   /* Any tab's pending entries would replay into the cleared store */

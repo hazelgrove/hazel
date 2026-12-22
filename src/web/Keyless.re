@@ -66,11 +66,19 @@ and clean_sexp = (sexp: Sexp.t): Sexp.t =>
     List([set, List([])])
   | List([Atom("KeyOutput") as output, Atom(key)]) =>
     List([output, ApiKey.sexp_of_hint(ApiKey.hint_of_text(key))])
-  | List([Atom("content") as content, Atom(text)])
-      when String.is_prefix(text, ~prefix=key_message) =>
-    let key = String.chop_prefix_exn(text, ~prefix=key_message);
-    let hint = ApiKey.hint_to_string(ApiKey.hint_of_text(key));
-    List([content, Atom(key_message ++ hint)]);
+  | List([Atom("content") as content, Atom(text)]) =>
+    /* Prose that starts the same way has spaces, which a key can't */
+    let key =
+      Option.bind(
+        String.chop_prefix(text, ~prefix=key_message),
+        ~f=ApiKey.of_input,
+      );
+    switch (key) {
+    | Some(_) =>
+      let hint = ApiKey.hint_to_string(ApiKey.hint_of_slot(key));
+      List([content, Atom(key_message ++ hint)]);
+    | None => List([content, clean_sexp(Atom(text))])
+    };
   | List([Atom("agent_globals" | "assistant") as name, List(fields)]) =>
     List([name, List(List.map(fields, ~f=clean_agent_field))])
   | List(sexps) => List(List.map(sexps, ~f=clean_sexp))

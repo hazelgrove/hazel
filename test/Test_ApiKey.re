@@ -452,8 +452,31 @@ let tests = (
           "(Insert api_key)",
           "((label(api_key))(shards(0)))",
           "(content\"let api_key = 1 in KeyOutput\")",
+          "(content\"OpenRouter API key: get one, then set api_key\")",
         ],
       )
+    ),
+    test_case("slides may have the name of a constructor", `Quick, () =>
+      in_browser(() => {
+        let names = ["SetApiKey", "my homework"];
+        ScratchMode.Persist.save_meta(
+          "scratch",
+          {
+            current: 1,
+            names,
+          },
+        );
+        check(
+          option(list(string)),
+          "both slides are still listed",
+          Some(names),
+          Option.map(
+            ScratchMode.Persist.load_meta("scratch"),
+            ~f=(meta: ScratchMode.Persist.slide_meta) =>
+            meta.names
+          ),
+        );
+      })
     ),
     test_case(
       "what can be a key",
