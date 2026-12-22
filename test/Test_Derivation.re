@@ -622,19 +622,21 @@ let test_parse_large_numbers = () =>
   );
 
 let check_evaluates =
-    (check_rule, ~msg, rule, e1: string, e2: string, value: string) => {
+    (
+      check_rule,
+      ~msg,
+      rule,
+      op: DrvGrammar.op_bin,
+      e1: string,
+      e2: string,
+      value: string,
+    ) => {
   let eval = (e, v) => Drv.Exp.fresh(Eval(e, v));
   let (n1, n2) = (parse_prop(e1), parse_prop(e2));
-  let op =
-    switch ((rule: Rule.t)) {
-    | E_Times => Drv.Exp.fresh(BinOp(Times, n1, n2))
-    | E_Lt_T => Drv.Exp.fresh(BinOp(Lt, n1, n2))
-    | _ => Alcotest.fail("no operator for this rule")
-    };
   check_rule(
     ~msg,
     rule,
-    eval(op, parse_prop(value)),
+    eval(Drv.Exp.fresh(BinOp(op, n1, n2)), parse_prop(value)),
     [eval(n1, n1), eval(n2, n2)],
   );
 };
@@ -645,6 +647,7 @@ let test_times_is_exact = () => {
     check_correct,
     ~msg="exact product",
     E_Times,
+    Times,
     "100000",
     "100000",
     "10000000000",
@@ -653,6 +656,7 @@ let test_times_is_exact = () => {
     check_incorrect,
     ~msg="wrapped product",
     E_Times,
+    Times,
     "100000",
     "100000",
     "1410065408",
@@ -664,6 +668,7 @@ let test_compare_large_numbers = () =>
     check_correct,
     ~msg="numbers past 64 bits that differ by one",
     E_Lt_T,
+    Lt,
     "99999999999999999999",
     "100000000000000000000",
     "True",
