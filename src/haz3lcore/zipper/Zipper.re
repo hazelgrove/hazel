@@ -675,6 +675,10 @@ let toggle_focus = (z: t): t =>
     };
   };
 
+/* Make the end on side d the focus, leaving both ends where they are */
+let focus_on = (d: Direction.t, z: t): t =>
+  Direction.equal(d, z.selection.focus) ? z : toggle_focus(z);
+
 let set_focus = (z: t, d: Direction.t): t => {
   let selection = {
     ...z.selection,

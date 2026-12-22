@@ -22,6 +22,7 @@ let replace_selection: (Util.Direction.t, Segment.t, t) => t;
 let grow_selection: t => option(t);
 let shrink_selection: t => option(t);
 let toggle_focus: t => t;
+let focus_on: (Util.Direction.t, t) => t;
 let set_focus: (t, Util.Direction.t) => t;
 let directional_unselect: (Util.Direction.t, t) => t;
 let unselect: t => t;

@@ -6797,6 +6797,11 @@ let selection_form_tests = {
     toggles_comments("by token", sel_r_token(12)),
     toggles_comments("by smart steps", sel_smart_r(14)),
     test(
+      ~name="Lines are toggled when the selection ends inside a token",
+      ~acts=mk("let x = 1 in¦\nxyz") @ sel_r(3) @ [ToggleLineComment],
+      ~goal="§?#let x = 1 in#\n#xyz#¦",
+    ),
+    test(
       ~name="Indenting keeps a form selected by char, then by token",
       ~acts=
         mk({|l¦et x = 1 in x|})
