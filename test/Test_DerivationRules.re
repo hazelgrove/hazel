@@ -227,6 +227,30 @@ let test_contexts = () => {
   wrong(Implies_I, "[A] |- B ==> A", ["[A, B, C] |- A"]);
 };
 
+/* The types are checked in a context that can be any part of the step's. */
+let test_type_validity_context = () => {
+  let check = (rule, concl, last) => {
+    let step = (verdict, gamma, delta) =>
+      verdict(
+        rule,
+        gamma ++ " |- " ++ concl,
+        [delta ++ " |- valid a end"] @ last(gamma),
+      );
+    let gamma = "[valid a end, (z : a)]";
+    step(correct, gamma, "[valid a end]");
+    step(correct, gamma, gamma);
+    step(wrong, "[(z : a)]", "[valid a end]");
+  };
+  let under_x = (e, gamma) => [
+    "(x : a) :: " ++ gamma ++ " |- " ++ e ++ " : a",
+  ];
+  check(T_FunAnn_TV, "(fun (x : a) -> x) : (a -> a)", under_x("x"));
+  check(T_FixAnn_TV, "(fix (x : a) -> x) : a", under_x("x"));
+  check(T_LetAnn_TV, "(let x : a = z in x) : a", gamma =>
+    [gamma ++ " |- z : a"] @ under_x("x", gamma)
+  );
+};
+
 /* ----------------------- every rule ----------------------- */
 
 /* A correct step by a rule. Its metavariables stand for different things, so
@@ -234,18 +258,21 @@ let test_contexts = () => {
    the parts that a rule does not constrain, by what the rule says and not by
    what the checker does: a part the rule mentions once. [free_numbers] lists
    the same for a part that must be a number, or that in a comparison can be
-   any number on the same side of the other one. */
+   any number on the same side of the other one. [looks_up] says that the rule
+   only asks for something to be in its context, so there can be more in it. */
 type step = {
   concl: string,
   prems: list(string),
+  looks_up: bool,
   free: list(Drv.Any.t),
   free_numbers: list(Drv.Any.t),
 };
 
 let step = (rule: Rule.t): step => {
-  let mk = (~free=[], ~free_numbers=[], concl, prems) => {
+  let mk = (~looks_up=false, ~free=[], ~free_numbers=[], concl, prems) => {
     concl,
     prems,
+    looks_up,
     free,
     free_numbers: List.map(~f=exp_part, free_numbers),
   };
@@ -323,7 +350,7 @@ let step = (rule: Rule.t): step => {
       d ++ "valid rec b -> Num end",
       ["[valid a end, valid b end] |- valid Num end"],
     )
-  | TV_TVar => mk(d ++ "valid a end", [])
+  | TV_TVar => mk(d ++ "valid a end", [], ~looks_up=true)
 
   | A_Subsumption => mk(g ++ "p <= Num", [g ++ "p => Num"])
   | A_Subsumption_GT =>
@@ -372,8 +399,8 @@ let step = (rule: Rule.t): step => {
   | T_Eq => arith("==", ":", ": Bool")
   | S_Eq => arith("==", "<=", "=> Bool")
 
-  | T_Var => mk("[x : Num] |- x : Num", [])
-  | S_Var => mk("[x : Num] |- x => Num", [])
+  | T_Var => mk("[x : Num] |- x : Num", [], ~looks_up=true)
+  | S_Var => mk("[x : Num] |- x => Num", [], ~looks_up=true)
   | T_LetAnn =>
     mk(
       g ++ "(let x : Num = p in q) : Unit",
@@ -664,7 +691,7 @@ let step = (rule: Rule.t): step => {
   | E_Roll => mk("roll(p) \\=/ roll(1)", ["p \\=/ 1"])
   | E_Unroll => mk("unroll(p) \\=/ 1", ["p \\=/ roll(1)"])
 
-  | Assumption => mk("[A] |- A", [])
+  | Assumption => mk("[A] |- A", [], ~looks_up=true)
   | And_I => mk(h ++ "A /\\ B", [h ++ "A", h ++ "B"])
   | And_E_L => mk(h ++ "A", [h ++ "A /\\ B"], ~free=[exp_part("B")])
   | And_E_R => mk(h ++ "B", [h ++ "A /\\ B"], ~free=[exp_part("A")])
@@ -689,7 +716,7 @@ let other_exps = (e: Drv.Exp.t): list(Drv.Exp.t) => {
     switch (Drv.Exp.term_of(e)) {
     | NumLit(_) => [NumLit(99), w]
     | Ctx([]) => [Ctx([Drv.Exp.fresh(w)])]
-    | Ctx([_, ..._]) => [Ctx([])]
+    | Ctx([_, ..._] as es) => [Ctx([]), Ctx([Drv.Exp.fresh(w), ...es])]
     | HasType(e, t) => [Syn(e, t), Ana(e, t)]
     | Syn(e, t) => [HasType(e, t), Ana(e, t)]
     | Ana(e, t) => [HasType(e, t), Syn(e, t)]
@@ -742,7 +769,8 @@ let other_tpats = (_: Drv.TPat.t): list(Drv.TPat.t) => [
    correct: whether the part is in a free one, and what replaces it can stand
    there. No rule has a pair where it shows a variable. */
 let changes =
-    (~annotate, ~free, ~free_numbers, d: Drv.Exp.t): list((Drv.Exp.t, bool)) => {
+    (~annotate, ~looks_up, ~free, ~free_numbers, d: Drv.Exp.t)
+    : list((Drv.Exp.t, bool)) => {
   let found = ref([]);
   let in_free = ref(false);
   /* Visits the parts in order. [put(x)] is [d] with [x] at this part. */
@@ -765,6 +793,8 @@ let changes =
     let still_correct = (x: Drv.Any.t) =>
       switch (x) {
       | Exp({ term: NumLit(_), _ }) => is_free || is_free_number
+      /* What was there, and one more hypothesis. */
+      | Exp({ term: Ctx([_, _, ..._]), _ }) => is_free || looks_up
       | Pat({ term: Pair(_), _ }) => false
       | Exp(_)
       | Pat(_)
@@ -868,7 +898,7 @@ let test_every_rule = () => {
     List.concat_map(
       Rule.all,
       ~f=rule => {
-        let { concl, prems, free, free_numbers } = step(rule);
+        let { concl, prems, looks_up, free, free_numbers } = step(rule);
         let (concl, prems) = (jdmt(concl), List.map(~f=jdmt, prems));
         let annotate =
           switch (RuleImage.of_kind(RuleImage.to_image(rule))) {
@@ -882,7 +912,7 @@ let test_every_rule = () => {
           | Evaluation
           | PropositionalLogic => false
           };
-        let changes = changes(~annotate, ~free, ~free_numbers);
+        let changes = changes(~annotate, ~looks_up, ~free, ~free_numbers);
         let changed_steps =
           List.map(changes(concl), ~f=((d, free)) => ((d, prems), free))
           @ List.concat_mapi(prems, ~f=(i, prem) =>
@@ -930,6 +960,11 @@ let tests = (
     test_case("E_LetPair substitutes at once", `Quick, test_e_let_pair),
     test_case("unrolling an open type", `Quick, test_roll_open_type),
     test_case("contexts are sets of hypotheses", `Quick, test_contexts),
+    test_case(
+      "types are checked in a part of the context",
+      `Quick,
+      test_type_validity_context,
+    ),
     test_case("every rule, changing one part", `Quick, test_every_rule),
   ],
 );
