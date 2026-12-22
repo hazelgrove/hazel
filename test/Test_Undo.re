@@ -193,21 +193,29 @@ let stepper_exp =
     Haz3lcore.Parser.to_term("(1 + 2) + (3 + 4)", ~root=Language.Sort.Exp)
     |> Option.value_exn
   );
+/* [is_new]: the program and its context were calculated again. */
 let calculate_stepper =
-    (~exp=Lazy.force(stepper_exp), m: StepperView.Model.t)
-    : StepperView.Model.t =>
+    (
+      ~exp=Lazy.force(stepper_exp),
+      ~settings=Util.Calc.OldValue(Language.CoreSettings.on),
+      ~is_new=false,
+      m: StepperView.Model.t,
+    )
+    : StepperView.Model.t => {
+  let input = x => is_new ? Util.Calc.NewValue(x) : Util.Calc.OldValue(x);
   StepperView.Update.calculate(
-    ~settings=Util.Calc.OldValue(Language.CoreSettings.on),
+    ~settings,
     ~ctx=
-      Util.Calc.OldValue(
+      input(
         Language.SemanticCtx.of_ctx_and_env(
           Language.Builtins.ctx_init(None),
           Language.Builtins.closure_env,
         ),
       ),
-    Util.Calc.OldValue(exp),
+    input(exp),
     m,
   );
+};
 let rec last_step = (s: StepperBase.step_model): StepperBase.step_model =>
   Option.value_map(s.next_step, ~default=s, ~f=last_step);
 /* An action on the last step, which is where a click lands. */
@@ -1010,19 +1018,93 @@ let tests = (
           ),
         );
         check(
-          bool,
-          "the step's other caches dropped",
-          true,
-          Poly.equal(
-            Util.Calc.map_saved(_ => (), last_step(dropped.root).editor),
-            Util.Calc.Pending,
-          ),
-        );
-        check(
           string,
           "and after calculate",
           "42",
           rewrite_text(calculate_stepper(dropped)),
+        );
+      },
+    ),
+    test_case(
+      "an old entry of a proof keeps the selection its open box is drawn at",
+      `Quick,
+      () => {
+        let typed =
+          stepped()
+          |> at_last_step(EditorAction(Select(All)))
+          |> stepper_action(MissingStep(ProposeRewrite))
+          |> stepper_action(
+               MissingStep(RewriteEditorAction(Perform(Insert("10")))),
+             );
+        let assumptions =
+          stepped()
+          |> at_last_step(EditorAction(Select(All)))
+          |> stepper_action(MissingStep(ToggleAxioms));
+        let selected = (m: StepperView.Model.t): string =>
+          switch (last_step(m.root).editor) {
+          | Calculated(e) =>
+            e.editor.state.zipper.selection.content
+            |> Haz3lcore.Printer.of_segment(~holes="?", ~refractors=[])
+          | Pending => "nothing"
+          };
+        /* The expression that a rewrite or an assumption would replace. */
+        let to_replace = (m: StepperView.Model.t) =>
+          switch (last_step(m.root).step_kind) {
+          | MissingStep(s) =>
+            Util.Calc.get_saved(None, s.selected_exp) |> Option.is_some
+          | SingleStep(_)
+          | InductionStep(_)
+          | ForallStep(_)
+          | AxiomStep(_)
+          | AlgebriteStep(_) => fail("expected an unfinished proof")
+          };
+        List.iter(
+          [typed, assumptions],
+          ~f=before => {
+            check(string, "selected", "3 + 7", selected(before));
+            /* On the page the proof is a result, whose settings and program
+               are calculated again after an undo, and a theorem's context is
+               new too. */
+            let drop_and_restore = proof => {
+              let old =
+                EvalResult.Model.drop_results({
+                  ...EvalResult.Model.init,
+                  cached_settings:
+                    Util.Calc.Calculated(Language.CoreSettings.on),
+                  display: Stepper(proof),
+                });
+              let dropped =
+                switch (old.display) {
+                | Stepper(s) => s
+                | Evaluation(_) => fail("stepper was replaced by evaluation")
+                };
+              check(
+                bool,
+                "the steps before it keep no editor",
+                true,
+                Poly.equal(
+                  Util.Calc.map_saved(_ => (), dropped.root.editor),
+                  Util.Calc.Pending,
+                ),
+              );
+              calculate_stepper(
+                ~settings=
+                  Util.Calc.set(
+                    Language.CoreSettings.on,
+                    old.cached_settings,
+                  ),
+                ~is_new=true,
+                dropped,
+              );
+            };
+            let restored = drop_and_restore(before);
+            check(string, "still selected", "3 + 7", selected(restored));
+            check(bool, "and found in the step", true, to_replace(restored));
+            /* Later passes, and an entry made after them, find it too. */
+            let again = drop_and_restore(calculate_stepper(restored));
+            check(string, "selected again", "3 + 7", selected(again));
+            check(bool, "and found again", true, to_replace(again));
+          },
         );
       },
     ),

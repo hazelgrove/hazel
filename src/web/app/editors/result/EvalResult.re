@@ -125,7 +125,9 @@ module Model = {
      steps of a stepper derive) while keeping user-authored state (an open
      stepper or theorem proofs) and the test results: a page shows those of
      slides it does not recalculate (the check marks on finished tutorial
-     lessons). Cells with none of these return [init] directly. */
+     lessons). Proofs keep the settings they were calculated with, or their
+     steps would all count as changed. Cells with none of these return [init]
+     directly. */
   let drop_results = (model: t): t => {
     let init =
       switch (test_results(model)) {
@@ -167,10 +169,12 @@ module Model = {
     | Evaluation(_) when phys_equal(theorems, Theorems.Model.init) => init
     | Evaluation(_) => {
         ...init,
+        cached_settings: model.cached_settings,
         theorems,
       }
     | Stepper(stepper) => {
         ...init,
+        cached_settings: model.cached_settings,
         display: Stepper(StepperView.Model.drop_caches(stepper)),
         theorems,
       }
