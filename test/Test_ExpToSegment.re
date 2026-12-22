@@ -51,6 +51,24 @@ let type_equivalent_to_make_term = (type_serialized: string) => {
   equivalent_to_make_term(expr_serialized);
 };
 
+/* Each input's Defensive print is [expected], and so is the print of what
+   that reads back as. */
+let prints_stably = (cases: list((string, string))) => {
+  let print = (input: string) =>
+    switch (Parser.to_term(input, ~root=Exp)) {
+    | Some(e) => print_seg(exp_to_segment(e))
+    | None => Alcotest.fail("Failed to parse: " ++ input)
+    };
+  List.iter(
+    ~f=
+      ((input, expected)) => {
+        check(string, "first print: " ++ input, expected, print(input));
+        check(string, "second print: " ++ input, expected, print(expected));
+      },
+    cases,
+  );
+};
+
 module TempGrammar =
   Grammar.Factory({
     type t = IdTagged.IdTag.t;
@@ -566,38 +584,32 @@ let tests = (
     }),
     /* #2989: a parenthesized multihole is already delimited, so Defensive
        printing must not wrap it again (which grew a layer per print). */
-    test_case(
-      "Parenthesized multiholes print stably",
-      `Quick,
-      () => {
-        let print_twice = (input: string) =>
-          switch (Parser.to_term(input, ~root=Exp)) {
-          | Some(e) =>
-            let once = print_seg(exp_to_segment(e));
-            switch (Parser.to_term(once, ~root=Exp)) {
-            | Some(e') => (once, print_seg(exp_to_segment(e')))
-            | None => Alcotest.fail("Failed to reparse: " ++ once)
-            };
-          | None => Alcotest.fail("Failed to parse: " ++ input)
-          };
-        List.iter(
-          ~f=
-            ((input, expected)) => {
-              let (once, twice) = print_twice(input);
-              check(string, "first print: " ++ input, expected, once);
-              check(string, "second print: " ++ input, expected, twice);
-            },
-          [
-            ("let x = (1 2) in x", "let x = (1  2) in x"),
-            ("let x = 1 2 in x", "let x = (1  2) in x"),
-            ("let (a b) = 1 in a", "let (a  b) = 1 in a"),
-            ("1 : (Int Int)", "1:(Int  Int)"),
-            ("f(1 2)", "f((1  2))"),
-            ("1 : (+A + B)", "1:(+ A + B)"),
-            ("1 : ((+A + B) -> Int)", "1:((+ A + B) -> Int)"),
-          ],
-        );
-      },
+    test_case("Parenthesized multiholes print stably", `Quick, () =>
+      prints_stably([
+        ("let x = (1 2) in x", "let x = (1  2) in x"),
+        ("let x = 1 2 in x", "let x = (1  2) in x"),
+        ("let (a b) = 1 in a", "let (a  b) = 1 in a"),
+        ("1 : (Int Int)", "1:(Int  Int)"),
+        ("f(1 2)", "f((1  2))"),
+        ("1 : (+A + B)", "1:(+ A + B)"),
+        ("1 : ((+A + B) -> Int)", "1:((+ A + B) -> Int)"),
+      ])
+    ),
+    /* A pattern's annotation is parenthesized only where its type would
+       otherwise run into what follows: a fun's `->` is an arrow's token. */
+    test_case("Pattern annotations print stably", `Quick, () =>
+      prints_stably([
+        ("let x : Int = 1 in x", "let x:Int = 1 in x"),
+        ("let x : (Int) = 1 in x", "let x:(Int) = 1 in x"),
+        ("let x : [Int] = [] in x", "let x:[Int] = [] in x"),
+        ("let x : (Int, Int) = y in x", "let x:(Int, Int) = y in x"),
+        ("let x : (Int Int) = 1 in x", "let x:(Int  Int) = 1 in x"),
+        ("let x : (+A + B) = A in x", "let x:(+ A + B) = A in x"),
+        ("let f : Int -> Int = g in f", "let f:(Int -> Int) = g in f"),
+        ("fun x : Int -> x", "fun x:Int -> x"),
+        ("fun f : (Int -> Int) -> f", "fun f:(Int -> Int) -> f"),
+        ("fun f : (poly t -> t) -> f", "fun f:(poly t -> t) -> f"),
+      ])
     ),
     test_case("Singleton unlabeled tuple", `Quick, () =>
       check(

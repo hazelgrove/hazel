@@ -423,21 +423,21 @@ true => BoolExp colorings=[]|},
   (
     "fun-annot-pat",
     {|Int => IntTyp colorings=[]
-fun x:(Int) -> x => (FunctionExp Base) colorings=[x,x:(Int)]
-fun x:(Int) -> x => (FunctionExp Var) colorings=[x,x]
+fun x:Int -> x => (FunctionExp Base) colorings=[x,x:Int]
+fun x:Int -> x => (FunctionExp Var) colorings=[x,x]
 x => VarExp colorings=[]
 x => VarPat colorings=[]
-x:(Int) => TypAnnPat colorings=[Int,x]|},
+x:Int => TypAnnPat colorings=[Int,x]|},
   ),
   (
     "let-annot-pat",
     {|1 => IntExp colorings=[]
 Int => IntTyp colorings=[]
-let x:(Int) = 1 in x => (LetExp Base) colorings=[1,x]
-let x:(Int) = 1 in x => (LetExp Var) colorings=[1,x,x]
+let x:Int = 1 in x => (LetExp Base) colorings=[1,x]
+let x:Int = 1 in x => (LetExp Var) colorings=[1,x,x]
 x => VarExp colorings=[]
 x => VarPat colorings=[]
-x:(Int) => TypAnnPat colorings=[Int,x]|},
+x:Int => TypAnnPat colorings=[Int,x]|},
   ),
   (
     "ap-pat",
@@ -459,12 +459,12 @@ x => VarPat colorings=[]|},
     "typfun",
     {|a => VarTPat colorings=[]
 a => VarTyp colorings=[]
-fun x:(a) -> x => (FunctionExp Base) colorings=[x,x:(a)]
-fun x:(a) -> x => (FunctionExp Var) colorings=[x,x]
-typfun a -> fun x:(a) -> x => TypFunctionExp colorings=[a,fun x:(a) -> x]
+fun x:a -> x => (FunctionExp Base) colorings=[x,x:a]
+fun x:a -> x => (FunctionExp Var) colorings=[x,x]
+typfun a -> fun x:a -> x => TypFunctionExp colorings=[a,fun x:a -> x]
 x => VarExp colorings=[]
 x => VarPat colorings=[]
-x:(a) => TypAnnPat colorings=[a,x]|},
+x:a => TypAnnPat colorings=[a,x]|},
   ),
   (
     "fun-tuplabel",

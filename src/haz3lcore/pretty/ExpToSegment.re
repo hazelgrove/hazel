@@ -833,9 +833,12 @@ and parenthesize_pat =
     )
     |> rewrap
   | Asc(p, t) when show_ascriptions =>
+    /* The annotation may be followed by a binder's `->`, as in
+       `fun f : (Int -> Int) -> f`, which a bare arrow type would take as
+       its own. So this is an operand of an arrow, not of the `:`. */
     Asc(
       parenthesize_pat(p) |> paren_pat_assoc_at(Precedence.asc),
-      parenthesize_typ(t) |> paren_typ_at(Precedence.max) // Hack[Matt]: always add parens to get the arrows right
+      parenthesize_typ(t) |> paren_typ_at(Precedence.type_arrow),
     )
     |> rewrap
   | Asc(p, _) => parenthesize_pat(p) // skip ascription if not showing
