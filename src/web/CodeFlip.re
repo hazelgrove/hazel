@@ -923,7 +923,10 @@ let go = (~syntax: CachedSyntax.t, ~font_metrics: FontMetrics.t): unit => {
       switch (scroll_bump^) {
       | Some((el, rows)) =>
         let px = float_of_int(rows) *. font_metrics.row_height;
-        el##.scrollTop :=  el##.scrollTop + int_of_float(px);
+        el##.scrollTop :=
+          Js.float(
+            Js.to_float(el##.scrollTop) +. float_of_int(int_of_float(px)),
+          );
         px;
       | None => 0.
       };

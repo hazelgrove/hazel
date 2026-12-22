@@ -61,14 +61,14 @@ let by_token = (d: Direction.t, z: t): option(t) =>
    and movement is normal until the caret exits the run. */
 let in_skippable_indent = (z: t): bool =>
   z.caret == Outer
-  && z.selection.content == []
+  && List.is_empty(z.selection.content)
   && (
     switch (z.relatives.siblings) {
     | (l, [Piece.Secondary(w), ..._]) when Secondary.is_space(w) =>
       let rec all_white = (ps: list(Piece.t)) =>
         /* scanning right-to-left from the caret */
         switch (ps) {
-        | [] => z.relatives.ancestors == [] /* buffer start */
+        | [] => List.is_empty(z.relatives.ancestors) /* buffer start */
         | [Piece.Secondary(s), ...rest] =>
           Secondary.is_space(s)
             ? all_white(rest) : Secondary.is_linebreak(s)
@@ -375,7 +375,7 @@ let skip_refractor_dead_rows =
   Id.Map.fold(
     refractor_rows, ~init=candidate, ~f=(~key as id, ~data as height, acc) =>
     switch (Measured.find_by_id(id, measured)) {
-    | Some({last, _})
+    | Some({ last, _ })
         when height > 0 && acc >= last.row + 1 && acc <= last.row + height =>
       dir > 0 ? last.row + height + 1 : last.row
     | _ => acc
@@ -416,17 +416,15 @@ let to_point = (~measured: Measured.t, ~goal: Point.t, z: t): option(t) =>
 /* P8: structural placement — rebuild the zipper at the extreme
    instead of token-walking there (the walk costs ~90ms/press on a
    few-page buffer; zip + rebuild is one pass) */
-let to_start: t => t =
-  z => {
-    ...Zipper.unzip(~direction=Left, Zipper.unselect_and_zip(z)),
-    refractors: z.refractors,
-  };
+let to_start: t => t = z => {
+  ...Zipper.unzip(~direction=Left, Zipper.unselect_and_zip(z)),
+  refractors: z.refractors,
+};
 
-let to_end: t => t =
-  z => {
-    ...Zipper.unzip(~direction=Right, Zipper.unselect_and_zip(z)),
-    refractors: z.refractors,
-  };
+let to_end: t => t = z => {
+  ...Zipper.unzip(~direction=Right, Zipper.unselect_and_zip(z)),
+  refractors: z.refractors,
+};
 
 /* Neighbor in direction d is horizontal whitespace (space, not linebreak) */
 let space_on = (d: Direction.t, z: t): bool =>
@@ -470,7 +468,7 @@ let to_linebreak = (d: Direction.t, z: t): option(t) => {
 let to_next_problem =
     (
       ~measured: Measured.t,
-      ~problem_ids: Stdlib.Seq.t(Id.t),
+      ~problem_ids: Sequence.t(Id.t),
       d: Direction.t,
       z: t,
     )
@@ -479,13 +477,13 @@ let to_next_problem =
   /* Sort problem IDs by measured position */
   let sorted =
     problem_ids
-    |> Stdlib.Seq.filter_map(id =>
+    |> Sequence.filter_map(~f=id =>
          switch (Measured.find_by_id(id, measured)) {
-         | Some({origin, _}) => Some((id, origin))
+         | Some({ origin, _ }) => Some((id, origin))
          | None => None
          }
        )
-    |> Stdlib.List.of_seq
+    |> Sequence.to_list
     |> List.sort(~compare=((_, p1), (_, p2)) => Point.compare(p1, p2));
   switch (sorted) {
   | [] => None
@@ -524,7 +522,7 @@ let to_next_problem =
 let move_dispatch =
     (
       ~statics: Language.Statics.Map.t,
-      ~problem_ids: Stdlib.Seq.t(Id.t),
+      ~problem_ids: Sequence.t(Id.t),
       ~col_target: int,
       ~measured: Measured.t,
       ~refractor_rows: Id.Map.t(int),
@@ -585,7 +583,7 @@ let rec skip_indent = (~fuel=10000, d: Direction.t, z: t): t =>
 let go =
     (
       ~statics: Language.Statics.Map.t,
-      ~problem_ids: Stdlib.Seq.t(Id.t),
+      ~problem_ids: Sequence.t(Id.t),
       ~col_target: int,
       ~measured: Measured.t,
       ~refractor_rows: Id.Map.t(int),

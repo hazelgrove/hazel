@@ -11,7 +11,6 @@ open Js_of_ocaml;
 let clss = Attr.classes;
 
 let div_c = cls => div(~attrs=[Attr.class_(cls)]);
-let div_id_c = (id, cls) => div(~attrs=[Attr.id(id), Attr.class_(cls)]);
 let span_c = cls => span(~attrs=[Attr.class_(cls)]);
 
 let div_empty = div(~attrs=[Attr.create("style", "display:none")], []);
@@ -34,19 +33,19 @@ let range = (~attrs=[], ~min="0", ~max="100", value) =>
 module TextArea = {
   type t = Js.t(Dom_html.textAreaElement);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type pos = {
     row: int,
     col: int,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type rel =
     | First
     | Middle
     | Last;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type rel_pos = {
     rows: rel,
     cols: rel,
@@ -102,7 +101,7 @@ module TextArea = {
   let caret_rel_pos = (textarea: t): rel_pos => {
     /* precondition: lines nonempty */
     let lines = textarea |> lines;
-    let {row, col} = caret_pos(textarea);
+    let { row, col } = caret_pos(textarea);
     let full_row = List.nth_exn(lines, row);
     {
       rows: rel(row, List.length(lines) - 1),
@@ -150,14 +149,14 @@ module EmptyHole = {
   open SvgUtil.Path;
 
   let tr_bl_north = [
-    H_({dx: 0.}),
+    H_({ dx: 0. }),
     L_({
       dx: -. tip_width,
       dy: 0.5,
     }),
   ];
   let tl_br_north = [
-    H_({dx: 0.}),
+    H_({ dx: 0. }),
     L_({
       dx: tip_width,
       dy: 0.5,
@@ -168,14 +167,14 @@ module EmptyHole = {
       dx: -. tip_width,
       dy: 0.5,
     }),
-    H_({dx: 0.}),
+    H_({ dx: 0. }),
   ];
   let tl_br_south = [
     L_({
       dx: tip_width,
       dy: 0.5,
     }),
-    H_({dx: 0.}),
+    H_({ dx: 0. }),
   ];
 
   let bl_tr_north = SvgUtil.Path.reverse(tr_bl_north);
@@ -187,13 +186,13 @@ module EmptyHole = {
   let right_tip_path_convex = tl_br_north @ tr_bl_south;
 
   let left_tip_path_concave =
-    [H_({dx: Float.neg(tip_width)}), ...bl_tr_south]
+    [H_({ dx: Float.neg(tip_width) }), ...bl_tr_south]
     @ br_tl_north
-    @ [H_({dx: tip_width})];
+    @ [H_({ dx: tip_width })];
   let right_tip_path_concave =
-    [H_({dx: tip_width}), ...tr_bl_north]
+    [H_({ dx: tip_width }), ...tr_bl_north]
     @ tl_br_south
-    @ [H_({dx: Float.neg(tip_width)})];
+    @ [H_({ dx: Float.neg(tip_width) })];
 
   let path = (tip_l, tip_r): list(SvgUtil.Path.cmd) =>
     List.concat([
@@ -202,10 +201,10 @@ module EmptyHole = {
           x: 0.5,
           y: 0.5 -. s_y /. 2.,
         }),
-        H_({dx: s_x /. 2.}),
+        H_({ dx: s_x /. 2. }),
       ],
       SvgUtil.Path.scale_x(s_x, SvgUtil.Path.scale_y(s_y, tip_l)),
-      [H_({dx: -. s_x})],
+      [H_({ dx: -. s_x })],
       SvgUtil.Path.scale_x(s_x, SvgUtil.Path.scale_y(s_y, tip_r)),
       [Z],
     ]);

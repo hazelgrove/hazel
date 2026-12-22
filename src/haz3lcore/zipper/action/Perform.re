@@ -1,7 +1,7 @@
 open Util;
 open Poly;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type state = {
   zipper: Zipper.t,
   col_target: option(int),
@@ -83,13 +83,13 @@ let comment_indent_prefix = (z: Zipper.t) =>
    left of it at its level, up to a linebreak (or buffer start), is
    spaces. True at first-content and inside the indentation run. */
 let at_line_leading_whitespace = (z: Zipper.t): bool =>
-  comment_indent_prefix(z) != None
+  Option.is_some(comment_indent_prefix(z))
   || z.caret == Outer
-  && z.selection.content == []
+  && List.is_empty(z.selection.content)
   && {
     let rec all_white = (ps: list(Piece.t)) =>
       switch (ps) {
-      | [] => z.relatives.ancestors == []
+      | [] => List.is_empty(z.relatives.ancestors)
       | [Piece.Secondary(s), ...rest] =>
         Secondary.is_space(s) ? all_white(rest) : Secondary.is_linebreak(s)
       | _ => false
@@ -105,7 +105,7 @@ let at_line_leading_whitespace = (z: Zipper.t): bool =>
    AUTO-INDENT level: spaces the user typed beyond the indent are
    real material, deleted one per press. */
 let indent_join_run = (z: Zipper.t): option((int, Id.t)) =>
-  if (z.caret != Outer || z.selection.content != []) {
+  if (z.caret != Outer || !List.is_empty(z.selection.content)) {
     None;
   } else {
     let right_is_space =
@@ -176,12 +176,9 @@ let governing_lb = (z: Zipper.t): option(Id.t) =>
   switch (last_lb_in_seg(fst(z.relatives.siblings))) {
   | Some(id) => Some(id)
   | None =>
-    List.fold_left(
-      ~f=
-        (acc, (_, sibs): Ancestors.generation) =>
-          acc != None ? acc : last_lb_in_seg(fst(sibs)),
-      ~init=None,
-      z.relatives.ancestors,
+    List.find_map(
+      z.relatives.ancestors, ~f=((_, sibs): Ancestors.generation) =>
+      last_lb_in_seg(fst(sibs))
     )
   };
 
@@ -190,15 +187,10 @@ let governing_lb = (z: Zipper.t): option(Id.t) =>
 let adjust_indent = (d: Direction.t, z: Zipper.t): Zipper.t => {
   let first_line_lb = governing_lb(z);
   let affected =
-    (
-      switch (first_line_lb) {
-      | Some(id) => [id]
-      | None => []
-      }
-    )
+    Option.to_list(first_line_lb)
     @ all_lbs_in_seg(z.selection.content)
     |> Id.Set.of_list;
-  let line0 = first_line_lb == None;
+  let line0 = Option.is_none(first_line_lb);
   let indent = d == Direction.Right;
   let adjust_run = (seg: Segment.t): Segment.t =>
     if (indent) {
@@ -358,7 +350,7 @@ let rec go =
           ~syntax: CachedSyntax.t,
           ~root,
           a: Action.t,
-          {zipper: z, col_target}: state,
+          { zipper: z, col_target }: state,
         )
         : Action.Result.t(Zipper.t) => {
   let maybe_reassoc = Reassociate.go;
@@ -374,8 +366,8 @@ let rec go =
       ~case_rules=false,
       z,
     )
-    |> OptUtil.and_then(
-         Introduce.introduce(Indicated.ci_of(z, statics.info_map)),
+    |> Option.bind(
+         ~f=Introduce.introduce(Indicated.ci_of(z, statics.info_map)),
        )
     |> return(CantIntroduce)
   /* A linebreak never splits a string or label: an expression string
@@ -383,7 +375,7 @@ let rec go =
   | Paste(clipboard)
       when
         String.contains(clipboard, '\n') && Zipper.within_string_or_label(z) =>
-    StringUtil.plain_replace("\r\n", clipboard, "\n")
+    String.substr_replace_all(clipboard, ~pattern="\r\n", ~with_="\n")
     |> text_in_string(~elaborated=statics.elaborated, z)
     |> return(CantPaste)
   | Insert(char)
@@ -560,19 +552,20 @@ let rec go =
     Move.go(
       ~statics=statics.info_map,
       ~problem_ids=
-        Stdlib.Seq.append(
+        Sequence.append(
           /* A mark on syntax a projector folds away is reached at the
              projector. */
-          Stdlib.Seq.filter_map(
-            ErrorSites.located(
-              ~info_map=statics.info_map,
-              ~measured=syntax.measured,
-            ),
-            Stdlib.List.to_seq(statics.error_ids @ statics.warning_ids),
+          Sequence.filter_map(
+            Sequence.of_list(statics.error_ids @ statics.warning_ids),
+            ~f=
+              ErrorSites.located(
+                ~info_map=statics.info_map,
+                ~measured=syntax.measured,
+              ),
           ),
-          Stdlib.Seq.filter_map(
-            (g: Grout.t) => g.shape == Convex ? Some(g.id) : None,
-            Stdlib.List.to_seq(Segment.holes(syntax.segment)),
+          Sequence.filter_map(
+            Sequence.of_list(Segment.holes(syntax.segment)), ~f=(g: Grout.t) =>
+            g.shape == Convex ? Some(g.id) : None
           ),
         ),
       ~col_target=Option.value(col_target, ~default=0),
@@ -622,10 +615,10 @@ let rec go =
      * `Some(chunkiness)` to override — e.g. Alt+drag on Mac (Ctrl+drag
      * on PC) selects the opposite chunkiness. */
     let chunkiness: Action.chunkiness =
-      switch (override) {
-      | Some(c) => c
-      | None => settings.selection_chunkiness ? ByChar : BySmart
-      };
+      Option.value(
+        override,
+        ~default=settings.selection_chunkiness ? ByChar : BySmart,
+      );
     Select.to_point(~chunkiness, ~measured=syntax.measured, ~goal, z)
     |> return(Cant_select);
   | Select(Resize(Goal(_))) => failwith("Select not implemented for goals")
@@ -636,7 +629,7 @@ let rec go =
      * overshoot the intended endpoints. */
     z
     |> Move.to_point(~measured=syntax.measured, ~goal=p1)
-    |> OptUtil.and_then(z =>
+    |> Option.bind(~f=z =>
          Select.to_point(
            ~chunkiness=ByChar,
            ~measured=syntax.measured,
@@ -733,7 +726,7 @@ let rec go =
           let indent =
             if (String.contains(prefix, '\n')) {
               Token.leading_spaces(
-                ListUtil.last(String.split(prefix, ~on='\n')),
+                List.last_exn(String.split(prefix, ~on='\n')),
               );
             } else {
               switch (Zipper.generalized_neighbor(Right, z)) {
@@ -841,7 +834,7 @@ let rec go =
         ZipperBase.MapPiece.go(
           p => {
             switch (p) {
-            | Tile({id, form: Tok(marker), _})
+            | Tile({ id, form: Tok(marker), _ })
                 when marker == Token.implicit_hole_marker =>
               old_markers := [id, ...old_markers^]
             | _ => ()
@@ -857,7 +850,7 @@ let rec go =
         List.map(
           ~f=
             fun
-            | Piece.Grout({id, shape: Convex}) =>
+            | Piece.Grout({ id, shape: Convex }) =>
               Piece.Tile({
                 id,
                 form: Tok(Token.implicit_hole_marker),
@@ -884,7 +877,7 @@ let rec go =
                ~f=
                  ZipperBase.MapPiece.go(p =>
                    switch (p) {
-                   | Tile({id, form: Tok(marker), _})
+                   | Tile({ id, form: Tok(marker), _ })
                        when
                          String.equal(marker, Token.implicit_hole_marker)
                          && !List.mem(old_markers^, id, ~equal=Id.equal) => [

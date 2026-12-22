@@ -266,8 +266,8 @@ let remove_overlay = () =>
 let box_origin = (s: session): vec => {
   let r = s.text_box##getBoundingClientRect;
   {
-    x: r##.left,
-    y: r##.top,
+    x: Js.to_float(r##.left),
+    y: Js.to_float(r##.top),
   };
 };
 
@@ -1320,10 +1320,10 @@ let update_readout = (s: session): unit =>
         Js.string(
           Printf.sprintf(
             "left:%fpx;top:%fpx;width:%fpx;height:%fpx;",
-            r##.left,
-            r##.top,
-            r##.right -. r##.left,
-            r##.bottom -. r##.top,
+            Js.to_float(r##.left),
+            Js.to_float(r##.top),
+            Js.to_float(r##.right) -. Js.to_float(r##.left),
+            Js.to_float(r##.bottom) -. Js.to_float(r##.top),
           ),
         );
       el##.className := Js.string(lands ? "lands" : "");
@@ -1525,8 +1525,8 @@ let arm =
     last_z: None,
     last_term: None,
     down_at: {
-      x: cx -. r##.left,
-      y: cy -. r##.top,
+      x: cx -. Js.to_float(r##.left),
+      y: cy -. Js.to_float(r##.top),
     },
     extend: None,
     extending: false,
@@ -2073,7 +2073,7 @@ let sync =
             let pts = shards_of(tokens, meas) |> List.sort(~compare);
             switch (pts) {
             | [] => []
-            | [first, ..._] => [first, ListUtil.last(pts)]
+            | [first, ..._] => [first, List.last_exn(pts)]
             };
           };
           let points = (meas: (Id.t, int) => option(Measured.Point.t)) =>

@@ -77,7 +77,7 @@ let inline_let_impl: impl = {
                 typ_known(ty)
                 && (
                   switch (Id.Map.find(info_map, Exp.rep_id(def))) {
-                  | Some(InfoExp({ctx, _})) =>
+                  | Some(InfoExp({ ctx, _ })) =>
                     Typ.equal(
                       Typ.normalize(ctx, ann),
                       Typ.normalize(ctx, ty),
@@ -187,7 +187,7 @@ let inline_let_impl: impl = {
                    line opens up) */
                 let starts_with_break =
                   switch (b) {
-                  | [{content: Whitespace("\n"), _}, ..._] => true
+                  | [{ content: Whitespace("\n"), _ }, ..._] => true
                   | _ => false
                   };
                 {
@@ -804,7 +804,7 @@ let feed_let_impl: impl = {
  * warning (co-ctx says the body never uses it) */
 let pat_unused = (~info_map: Statics.Map.t, p: Pat.t): bool =>
   switch (Id.Map.find(info_map, Pat.rep_id(p))) {
-  | Some(InfoPat({warnings, _})) =>
+  | Some(InfoPat({ warnings, _ })) =>
     warnings
     |> List.exists(~f=(w: Warning.list_item) =>
          switch (w) {
@@ -885,7 +885,7 @@ let annotation_unambiguous =
                         c.entries,
                         ~f=
                           fun
-                          | Ctx.TVarEntry({name, _}) =>
+                          | Ctx.TVarEntry({ name, _ }) =>
                             String.equal(TyVar.written(name), n)
                           | _ => false,
                       ),
@@ -1295,7 +1295,7 @@ let extract_let_impl: impl = {
 
 let free_marked = (~info_map: Statics.Map.t, e: Exp.t): bool =>
   switch (Id.Map.find(info_map, Exp.rep_id(e))) {
-  | Some(InfoExp({marks, _})) =>
+  | Some(InfoExp({ marks, _ })) =>
     marks
     |> List.exists(~f=(m: Mark.t) =>
          switch (m) {
@@ -2072,7 +2072,7 @@ let rename_typ_pairs =
     Id.Map.fold(
       info_map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
       switch (info) {
-      | InfoTyp({user_term: {term: Var(x), _}, ctx, _})
+      | InfoTyp({ user_term: { term: Var(x), _ }, ctx, _ })
           when Ctx.lookup_tvar(ctx, x) == None && Info.is_error(info) => [
           TyVar.written(x),
           ...acc,

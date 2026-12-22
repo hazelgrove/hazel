@@ -28,8 +28,8 @@ let resolutions = (info_map: Statics.Map.t): Id.Map.t((option(Id.t), held)) =>
     } else {
       let held =
         switch (info) {
-        | InfoExp({user_term: {term: Var(_), _}, _}) => Exact
-        | InfoTyp({user_term: {term: Var(t), _}, ctx, _})
+        | InfoExp({ user_term: { term: Var(_), _ }, _ }) => Exact
+        | InfoTyp({ user_term: { term: Var(t), _ }, ctx, _ })
             when Ctx.lookup_tvar(ctx, t) == Some(Abstract) =>
           AbstractTVar
         | _ => Free
@@ -84,7 +84,7 @@ let preserves =
       Id.Map.fold(
         m, ~init=Id.Map.empty, ~f=(~key as id, ~data as info: Info.t, acc) =>
         switch (info) {
-        | InfoExp({user_term: {term: Atom(_), _}, ctx, _} as e)
+        | InfoExp({ user_term: { term: Atom(_), _ }, ctx, _ } as e)
             when id == Info.id_of(info) =>
           switch (
             IdTagged.term_of(Typ.normalize(ctx, Statics.refined_by_ana(e)))

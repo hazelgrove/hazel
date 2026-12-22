@@ -26,7 +26,7 @@ let hoist_blockers = (~target: Id.t, program: Exp.t): list(Id.t) =>
            all-swappable case, so only a genuine collision blocks. */
         let shadow_x =
           switch (dep_run_walk(path)) {
-          | Some({block_dls, stop: StopLine(_, dl), _})
+          | Some({ block_dls, stop: StopLine(_, dl), _ })
               when
                 !(block_dls |> List.for_all(~f=m => lines_swappable(dl, m))) =>
             let block_names = block_dls |> List.concat_map(~f=line_exp_names);

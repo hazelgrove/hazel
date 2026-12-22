@@ -309,8 +309,7 @@ let gating_tests = [
     "inline keeps a load-bearing annotation as ascription",
     `Quick,
     () => {
-      let got =
-        inline("¦let f : Int -> Int = fun y -> y in f(1)") |> text_of;
+      let got = inline("¦let f : Int -> Int = fun y -> y in f(1)") |> text_of;
       check(string, "ascribed", "((fun y -> y) : Int -> Int)(1)", got);
     },
   ),
@@ -701,8 +700,7 @@ let wave_tests = [
     `Quick,
     () => {
       let got =
-        inline(~kind=EvaluateInPlace, "let l = 1 ¦:: [2 + 3] in l")
-        |> text_of;
+        inline(~kind=EvaluateInPlace, "let l = 1 ¦:: [2 + 3] in l") |> text_of;
       check(string, "list value", "let l = [1, 5] in l", got);
     },
   ),
@@ -717,8 +715,7 @@ let wave_tests = [
     `Quick,
     () => {
       let got =
-        inline(~kind=EvaluateInPlace, "type T = A + B in\nA ¦== A")
-        |> text_of;
+        inline(~kind=EvaluateInPlace, "type T = A + B in\nA ¦== A") |> text_of;
       check(string, "ctor eq", "type T = A + B in\ntrue", got);
     },
   ),
@@ -727,10 +724,7 @@ let wave_tests = [
     `Quick,
     () => {
       let got =
-        inline(
-          ~kind=EvaluateInPlace,
-          "type T = A(Int) + B in\nA(1) ¦== A(2)",
-        )
+        inline(~kind=EvaluateInPlace, "type T = A(Int) + B in\nA(1) ¦== A(2)")
         |> text_of;
       check(string, "payload eq", "type T = A(Int) + B in\nfalse", got);
     },
@@ -992,8 +986,7 @@ let more_tests = [
     "extract picks fresh name",
     `Quick,
     () => {
-      let got =
-        inline(~kind=ExtractLet, "let x = 1 in x * f¦(x)") |> text_of;
+      let got = inline(~kind=ExtractLet, "let x = 1 in x * f¦(x)") |> text_of;
       check(
         string,
         "fresh x1, own line",
@@ -1017,8 +1010,7 @@ let more_tests = [
     "negate and swap",
     `Quick,
     () => {
-      let got =
-        inline(~kind=NegateIf, "¦if a && b then 1 else 2") |> text_of;
+      let got = inline(~kind=NegateIf, "¦if a && b then 1 else 2") |> text_of;
       check(string, "flipped", "if !(a && b) then 2 else 1", got);
     },
   ),
@@ -1054,8 +1046,7 @@ let more_tests = [
     "extract joins a multiline chain",
     `Quick,
     () => {
-      let got =
-        inline(~kind=ExtractLet, "let a = 1 in\ng(f¦(2))") |> text_of;
+      let got = inline(~kind=ExtractLet, "let a = 1 in\ng(f¦(2))") |> text_of;
       check(
         string,
         "own line, chain order",
@@ -1228,10 +1219,7 @@ let param_tests = [
     `Quick,
     () => {
       let got =
-        inline(
-          ~kind=AddParameter,
-          "¦let f : Int -> Int = fun x -> x in f(1)",
-        )
+        inline(~kind=AddParameter, "¦let f : Int -> Int = fun x -> x in f(1)")
         |> text_of;
       check(
         string,
@@ -1683,10 +1671,7 @@ let move_tests = [
     `Quick,
     () => {
       let got =
-        inline(
-          ~kind=SinkLet,
-          "¦let x = 2 in let y = let a = 1 in x + a in y",
-        )
+        inline(~kind=SinkLet, "¦let x = 2 in let y = let a = 1 in x + a in y")
         |> text_of;
       check(
         string,
@@ -1744,8 +1729,7 @@ let move_tests = [
     `Quick,
     () => {
       let got =
-        inline(~kind=SinkLet, "¦let x = 2 in\nlet a = 1 in\nx + a")
-        |> text_of;
+        inline(~kind=SinkLet, "¦let x = 2 in\nlet a = 1 in\nx + a") |> text_of;
       check(
         string,
         "lines swapped",
@@ -1801,10 +1785,7 @@ let move_tests = [
     `Quick,
     () => {
       let got =
-        inline(
-          ~kind=CaseToIf,
-          "¦case c | true =>\n  1\n| false =>\n  2\nend",
-        )
+        inline(~kind=CaseToIf, "¦case c | true =>\n  1\n| false =>\n  2\nend")
         |> text_of;
       check(string, "arm layout kept", "if c then\n  1\nelse\n  2", got);
     },
@@ -3070,11 +3051,7 @@ let reparse_safety_tests = {
       "let x1 = f(9) in\ntest g(2) == ¦x1 end",
     ),
     case("annotate simple", AddTypeAnnotation, "¦let x = 1 in x"),
-    case(
-      "annotate tuple type",
-      AddTypeAnnotation,
-      "¦let p = (1, true) in p",
-    ),
+    case("annotate tuple type", AddTypeAnnotation, "¦let p = (1, true) in p"),
     case("negate compound cond", NegateIf, "¦if a && b then 1 else 2"),
     case(
       "extract at indented arm body (compound-secondary repro)",
@@ -3205,8 +3182,7 @@ let caret_tests = [
         bool,
         "caret at copy: " ++ caret_text(z),
         true,
-        has_sub(caret_text(z), "f¦(9)")
-        || has_sub(caret_text(z), "¦f(9)"),
+        has_sub(caret_text(z), "f¦(9)") || has_sub(caret_text(z), "¦f(9)"),
       );
     },
   ),
@@ -3219,8 +3195,7 @@ let caret_tests = [
         bool,
         "caret at copy: " ++ caret_text(z),
         true,
-        has_sub(caret_text(z), "f¦(9)")
-        || has_sub(caret_text(z), "¦f(9)"),
+        has_sub(caret_text(z), "f¦(9)") || has_sub(caret_text(z), "¦f(9)"),
       );
     },
   ),
@@ -3894,11 +3869,7 @@ let policy_tests = [
 let audit_round_tests = [
   /* P2: the last unasserted caret placements */
   caret_at(~kind=EvaluateInPlace, "let y = 1 ¦+ 2 in y", "¦3"),
-  caret_at(
-    ~kind=RemoveParameter,
-    "let f = fun (a, ¦b) -> a in f(1, 2)",
-    "¦",
-  ),
+  caret_at(~kind=RemoveParameter, "let f = fun (a, ¦b) -> a in f(1, 2)", "¦"),
   caret_at(~kind=RenameFree("x", "y"), "let ¦y = 1 in x + 1", "¦y"),
   /* P4: comments survive in-place strips and inline re-homing */
   test_case(
@@ -4023,8 +3994,7 @@ let beta_tests = [
     "bind argument: root ap with right sibling takes parens",
     `Quick,
     () => {
-      let got =
-        inline(~kind=BindArgument, "¦(fun x -> x)(5) + 3") |> text_of;
+      let got = inline(~kind=BindArgument, "¦(fun x -> x)(5) + 3") |> text_of;
       check(string, "parens", "(let x = 5 in\nx) + 3", got);
     },
   ),
@@ -4776,12 +4746,7 @@ let tyalias_tests = [
     },
   ),
   test_case("tyalias: inline offered when no alias crossed", `Quick, () => {
-    check(
-      bool,
-      "offered",
-      true,
-      offers(InlineLet, "let ¦a = (1 : t) in\na"),
-    )
+    check(bool, "offered", true, offers(InlineLet, "let ¦a = (1 : t) in\na"))
   }),
   test_case(
     "tyalias: feed freshens a crossed same-name alias",
@@ -5436,8 +5401,7 @@ let def_line_tests = [
     `Quick,
     () => {
       let z =
-        inline(~kind=HoistLet, "type t = Int in\nlet ¦a = 1 in\na")
-        |> text_of;
+        inline(~kind=HoistLet, "type t = Int in\nlet ¦a = 1 in\na") |> text_of;
       check(string, "hoist", "let a = 1 in\ntype t = Int in\na", z);
     },
   ),
@@ -5676,10 +5640,7 @@ let inline_alias_tests = [
     `Quick,
     () => {
       let z =
-        inline(
-          ~kind=ExtractAlias,
-          "let f: ¦Int -> Int = fun x -> x in\nf(1)",
-        )
+        inline(~kind=ExtractAlias, "let f: ¦Int -> Int = fun x -> x in\nf(1)")
         |> text_of;
       check(
         string,
@@ -5951,12 +5912,7 @@ let explode_tests = [
     },
   ),
   test_case("explode: ctor wrap holds one op (stays)", `Quick, () => {
-    check(
-      bool,
-      "gated",
-      false,
-      offers(Explode, "let ¦y = Some(f(2)) in\ny"),
-    )
+    check(bool, "gated", false, offers(Explode, "let ¦y = Some(f(2)) in\ny"))
   }),
   test_case("explode: tuple of one-op components stays", `Quick, () => {
     check(
@@ -5970,8 +5926,7 @@ let explode_tests = [
     "explode: deep tuple component reduces to depth 1",
     `Quick,
     () => {
-      let z =
-        inline(~kind=Explode, "let ¦y = (f(g(2)), 3) in\ny") |> text_of;
+      let z = inline(~kind=Explode, "let ¦y = (f(g(2)), 3) in\ny") |> text_of;
       check(string, "x", "let bar = g(2) in\nlet y = (f(bar), 3) in\ny", z);
     },
   ),
@@ -6250,8 +6205,7 @@ let intro_landing_tests = [
     `Quick,
     () => {
       let got =
-        inline(~kind=BindArm, "¦case (1, 2) | (a, b) => a + b end")
-        |> text_of;
+        inline(~kind=BindArm, "¦case (1, 2) | (a, b) => a + b end") |> text_of;
       check(string, "flat", "let a = 1 in\nlet b = 2 in\na + b", got);
     },
   ),
@@ -6497,10 +6451,7 @@ let sugar_lift_tests = [
       bool,
       "recursive def gated",
       false,
-      offers(
-        HoistLet,
-        "let f =\n  ¦let g = f in\n  fun x -> g(x)\nin\nf(2)",
-      ),
+      offers(HoistLet, "let f =\n  ¦let g = f in\n  fun x -> g(x)\nin\nf(2)"),
     )
   ),
   test_case(
@@ -6825,8 +6776,7 @@ let review_fix_tests = {
       `Quick,
       () => {
         let got =
-          inline(~kind=Explode, "let ¦n = (2 + 3) * (10 - 4) in n")
-          |> text_of;
+          inline(~kind=Explode, "let ¦n = (2 + 3) * (10 - 4) in n") |> text_of;
         let at = needle =>
           switch (Util.StringUtil.plain_split(got, needle)) {
           | [before, _, ..._] => String.length(before)

@@ -390,7 +390,7 @@ let applies =
       && !is_value_literal(e)
       && (
         switch (Id.Map.find(info_map, Exp.rep_id(e))) {
-        | Some(InfoExp({co_ctx, ctx, _})) => builtin_only(ctx, co_ctx)
+        | Some(InfoExp({ co_ctx, ctx, _ })) => builtin_only(ctx, co_ctx)
         | _ => false
         }
       );
@@ -590,8 +590,8 @@ let land_result =
        vanished focus must not dump the caret at the document end */
     let ancestors =
       switch (Id.Map.find(info_map, target)) {
-      | Some(InfoExp({ancestors, _}))
-      | Some(InfoPat({ancestors, _})) => ancestors
+      | Some(InfoExp({ ancestors, _ }))
+      | Some(InfoPat({ ancestors, _ })) => ancestors
       | _ => []
       };
     /* structural caret placement (O(depth) splits); Move's token-walk

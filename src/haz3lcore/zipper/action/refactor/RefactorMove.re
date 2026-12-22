@@ -235,7 +235,7 @@ let negate_if_impl: impl = {
 /* witness for an inexhaustive match, from statics marks */
 let match_witness = (~info_map: Statics.Map.t, e: Exp.t): option(Pat.t) =>
   switch (Id.Map.find(info_map, Exp.rep_id(e))) {
-  | Some(InfoExp({marks, _})) =>
+  | Some(InfoExp({ marks, _ })) =>
     marks
     |> List.find_map(~f=(m: Mark.t) =>
          switch (m) {
@@ -307,8 +307,8 @@ let pat_needs_parens = (p: Pat.t): bool =>
    no payload, or with an irrefutable one */
 let covered_case = (~info_map: Statics.Map.t, p: Pat.t): option(string) =>
   switch (Id.Map.find(info_map, Pat.rep_id(p))) {
-  | Some(InfoPat({constraint_: Ap(c, None), _})) => Some(c)
-  | Some(InfoPat({constraint_: Ap(c, Some(arg)), _}))
+  | Some(InfoPat({ constraint_: Ap(c, None), _ })) => Some(c)
+  | Some(InfoPat({ constraint_: Ap(c, Some(arg)), _ }))
       when Coverage.Constraint.is_irrefutable(arg) =>
     Some(c)
   | _ => None
@@ -319,7 +319,7 @@ let covered_case = (~info_map: Statics.Map.t, p: Pat.t): option(string) =>
 let scrutinee_cases =
     (~info_map: Statics.Map.t, scrut: Exp.t): list((string, bool)) =>
   switch (Id.Map.find(info_map, Exp.rep_id(scrut))) {
-  | Some(InfoExp({ctx, _} as info)) =>
+  | Some(InfoExp({ ctx, _ } as info)) =>
     let ty = Statics.refined_by_ana(info);
     let rec cases_of = (t: Typ.t) =>
       switch (IdTagged.term_of(t)) {
@@ -1698,7 +1698,7 @@ let hoist_carry_site = (~target: Id.t, program: Exp.t): option(carry_site) =>
   | None => None
   | Some(path) =>
     switch (dep_run_walk(path)) {
-    | Some({block, block_dls, stop: StopLine(x, dl)}) =>
+    | Some({ block, block_dls, stop: StopLine(x, dl) }) =>
       /* Only offered when something is carried (plain hoist owns the
          no-dependency case), and every block member can legally
          cross X */
@@ -1706,7 +1706,7 @@ let hoist_carry_site = (~target: Id.t, program: Exp.t): option(carry_site) =>
       && block_dls
       |> List.for_all(~f=m => lines_swappable(dl, m))
         ? Some(CarrySwap(x, block)) : None
-    | Some({block, stop: StopCeiling(_, anc), _})
+    | Some({ block, stop: StopCeiling(_, anc), _ })
         when List.length(block) >= 2 =>
       switch (IdTagged.term_of(anc)) {
       | Let(op, odef, _)
@@ -2343,7 +2343,7 @@ let rec constraints_disjoint =
 let arms_disjoint = (~info_map: Statics.Map.t, a: Pat.t, b: Pat.t): bool => {
   let constraint_of = (p: Pat.t) =>
     switch (Id.Map.find(info_map, Pat.rep_id(p))) {
-    | Some(InfoPat({constraint_, _})) => Some(constraint_)
+    | Some(InfoPat({ constraint_, _ })) => Some(constraint_)
     | _ => None
     };
   (
@@ -2984,7 +2984,7 @@ let swap_site =
         | Ap(Forward, f, arg) =>
           switch (IdTagged.term_of(f), IdTagged.term_of(arg)) {
           | (Var(_), Tuple(items))
-          | (Var(_), Parens({term: Tuple(items), _})) =>
+          | (Var(_), Parens({ term: Tuple(items), _ })) =>
             items
             |> List.exists(~f=it =>
                  List.mem(exp_subtree_ids(it), target, ~equal=Poly.equal)
@@ -3001,7 +3001,7 @@ let swap_site =
           let items =
             switch (IdTagged.term_of(arg)) {
             | Tuple(items) => items
-            | Parens({term: Tuple(items), _}) => items
+            | Parens({ term: Tuple(items), _ }) => items
             | _ => []
             };
           let j =

@@ -50,7 +50,7 @@ let check = (seg: Haz3lcore.Segment.t): unit => {
       |> String.concat(~sep=", ");
     if (!String.equal(msg, last_report^)) {
       last_report := msg;
-      Js_of_ocaml.Firebug.console##error(
+      Js_of_ocaml.Console.console##error(
         Js_of_ocaml.Js.string("DUPLICATE PIECE IDS in buffer: " ++ msg),
       );
     };

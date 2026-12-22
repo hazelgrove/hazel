@@ -182,7 +182,7 @@ let split_eol =
   let rec go = (acc, rest: list(Secondary.t)) =>
     switch (rest) {
     | [] => (List.rev(acc), [])
-    | [{content: Whitespace("\n"), _}, ..._] => (List.rev(acc), rest)
+    | [{ content: Whitespace("\n"), _ }, ..._] => (List.rev(acc), rest)
     | [w, ...tl] => go([w, ...acc], tl)
     };
   let (eol, rest) = go([], run);
@@ -1065,7 +1065,7 @@ let binder_of_occurrence =
   switch (occ^) {
   | Some((name, id)) =>
     switch (Id.Map.find(info_map, id)) {
-    | Some(InfoExp({ctx, _})) =>
+    | Some(InfoExp({ ctx, _ })) =>
       Ctx.lookup_var(ctx, name)
       |> Option.map(~f=(entry: Ctx.var_entry) => entry.id)
     | _ => None
@@ -1630,18 +1630,18 @@ let resolution_of = (info: Info.t): option(option(Id.t)) => {
   let entry = (e: option(Ctx.var_entry)) =>
     Some(Option.map(~f=(e: Ctx.var_entry) => e.id, e));
   switch (info) {
-  | InfoExp({user_term, ctx, _}) =>
+  | InfoExp({ user_term, ctx, _ }) =>
     switch (IdTagged.term_of(user_term)) {
     | Var(x) => entry(Ctx.lookup_var(ctx, x))
     | Constructor(c, _) => entry(Ctx.lookup_ctr(ctx, c))
     | _ => None
     }
-  | InfoPat({user_term, ctx, _}) =>
+  | InfoPat({ user_term, ctx, _ }) =>
     switch (IdTagged.term_of(user_term)) {
     | Constructor(c, _) => entry(Ctx.lookup_ctr(ctx, c))
     | _ => None
     }
-  | InfoTyp({user_term, ctx, _}) =>
+  | InfoTyp({ user_term, ctx, _ }) =>
     switch (IdTagged.term_of(user_term)) {
     | Var(t) => Some(Ctx.lookup_tvar_id(ctx, t))
     | _ => None
@@ -1783,7 +1783,7 @@ let rec run_before_in_seg =
       } else {
         let deeper =
           switch (pc) {
-          | Piece.Tile({children, _}) =>
+          | Piece.Tile({ children, _ }) =>
             children |> List.find_map(~f=run_before_in_seg(id))
           | _ => None
           };

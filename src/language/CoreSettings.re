@@ -1,7 +1,7 @@
 open Util;
 
 module Evaluation = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     show_case_clauses: bool,
     show_fn_bodies: bool,
@@ -39,7 +39,7 @@ module Evaluation = {
 module FormatShortcut = {
   /* What cmd/ctrl+S does. Cumulative ladder: each level includes the
    * previous. Cmd+Shift+S is always Breaks regardless. */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Nothing /* no formatting */
     | Indent /* re-indent only */
@@ -52,7 +52,7 @@ module DragChain = {
      (D2's list reorder — every position a state of one drag), landing
      on the nearest rung at release. Off = one rung. (Everything is
      reserved for mixing kinds in one pull; it acts as SameKind.) */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Off
     | SameKind /* only more of the first commit's kind */
@@ -61,7 +61,7 @@ module DragChain = {
 
 /* Extra fields are tolerated so settings saved by an older build (e.g.
    the removed `drag_refactor`) still load instead of resetting. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 [@sexp.allow_extra_fields]
 type t = {
   statics: bool,

@@ -42,7 +42,7 @@ let lift_site = (~target: Id.t, program: Exp.t): option(lift_site_t) =>
       /* the convoy walk; at the ceiling the enclosure decides */
       let site =
         switch (dep_run_walk(path)) {
-        | Some({block, stop: StopCeiling(i, anc), _}) =>
+        | Some({ block, stop: StopCeiling(i, anc), _ }) =>
           let top = List.hd_exn(block);
           switch (IdTagged.term_of(anc)) {
           | Fun(fp, fbody, _, _) when same_node(fbody, top) && i >= 1 =>
