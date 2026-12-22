@@ -138,7 +138,8 @@ module Stacks = {
           try(
             ListUtil.split_n(n, stacks.output) |> Tuple2.map_fst(~f=List.rev)
           ) {
-          | _ => failwith("Skel.push_output: split_kids: index out of bounds")
+          | Invalid_argument(_) =>
+            failwith("Skel.push_output: split_kids: index out of bounds")
           };
         let output =
           switch (l, r) {
