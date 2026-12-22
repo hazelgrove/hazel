@@ -40,7 +40,7 @@ let int_lt1_ex = {
 let int_lt2_ex = {
   sub_id: Int(LessThanFalse),
   term: mk_example("4 < 3"),
-  message: "4 is less not less than 3, so the expression evaluates to false.",
+  message: "4 is not less than 3, so the expression evaluates to false.",
 };
 let int_lte1_ex = {
   sub_id: Int(LessThanEqualLess),
@@ -50,7 +50,7 @@ let int_lte1_ex = {
 let int_lte2_ex = {
   sub_id: Int(LessThanEqualFalse),
   term: mk_example("4 <= 3"),
-  message: "4 is less not less than or equal to 3, so the expression evaluates to false.",
+  message: "4 is not less than or equal to 3, so the expression evaluates to false.",
 };
 let int_lte3_ex = {
   sub_id: Int(LessThanEqualEqual),
@@ -137,7 +137,7 @@ let float_lt1_ex = {
 let float_lt2_ex = {
   sub_id: Float(LessThanFalse),
   term: mk_example("4. <. 3.1"),
-  message: "4\\. is less not less than 3.1, so the expression evaluates to false.",
+  message: "4\\. is not less than 3.1, so the expression evaluates to false.",
 };
 let float_lte1_ex = {
   sub_id: Float(LessThanEqualLess),
@@ -147,7 +147,7 @@ let float_lte1_ex = {
 let float_lte2_ex = {
   sub_id: Float(LessThanEqualFalse),
   term: mk_example("4. <=. 3.1"),
-  message: "4\\. is less not less than or equal to 3.1, so the expression evaluates to false.",
+  message: "4\\. is not less than or equal to 3.1, so the expression evaluates to false.",
 };
 let float_lte3_ex = {
   sub_id: Float(LessThanEqualEqual),
