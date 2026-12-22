@@ -347,11 +347,16 @@ let typ_bound = (tp: Typ.t): typ_bound =>
   | ProdProjection(_) => Bare(Precedence.dot)
   | ProdExtension(_) => Bare(Precedence.ap)
   // Same goes for forms which are already surrounded
-  | Parens(_)
   | Projector(_)
-  | ProofOf(_)
-  | List(_)
   | Prod([]) => Delimited // the atomic () unit-type token (#2296)
+  /* Unless the parser completed it: the closing delimiter the user never
+     typed is not printed (strip_if_incomplete), so nothing would close the
+     form off from what follows it. */
+  | Parens(_)
+  | ProofOf(_)
+  | List(_) =>
+    List.is_empty(tp.annotation.incomplete)
+      ? Delimited : Bare(Precedence.max)
 
   // Other forms
   | Prod([_, ..._]) => Bare(Precedence.comma)

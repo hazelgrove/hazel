@@ -1642,6 +1642,30 @@ let roundtrip_incomplete_test = (name: string, input: string) =>
     }
   });
 
+/* The parser completes `[Int` to a list type, and printing drops the `]`
+   nobody typed; the ascription's parentheses must still close it off. */
+let unclosed_ascription_test =
+  test_case(
+    "An ascribed type whose closing delimiter was never typed stays closed off",
+    `Quick,
+    () => {
+      let printed =
+        print_seg(
+          exp_to_segment(
+            Test_Evaluator_Prelude.(
+              elaborate(parse_exp("let x : [Int in x"))
+            ),
+          ),
+        );
+      check(
+        bool,
+        printed ++ " parenthesizes [Int",
+        true,
+        String.is_substring(printed, ~substring="([Int)"),
+      );
+    },
+  );
+
 let result_display_test =
   test_case(
     "Result display: hole flavor, canonical literals, stuck ops",
@@ -1702,6 +1726,7 @@ let roundtrip_incomplete_tests = (
   "Round-Trip: Incomplete (completion provenance)",
   [
     result_display_test,
+    unclosed_ascription_test,
     roundtrip_incomplete_test({|Let missing in|}, {|let x = 1 |}),
     roundtrip_incomplete_test({|If missing else|}, {|if true then 1 |}),
     roundtrip_incomplete_test({|Fun missing arrow|}, {|fun x |}),
