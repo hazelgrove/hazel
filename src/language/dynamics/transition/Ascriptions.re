@@ -87,7 +87,9 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
     | (Asc(e', t'), _) =>
       let* t' = Typ.unroll(t');
-      let+ t = Typ.meet(Ctx.empty, t_unrolled, t');
+      /* The inner one may be stuck on a label hole, and the outer one must not
+         undo that. */
+      let+ t = Typ.meet(~labels_known=true, Ctx.empty, t_unrolled, t');
       recur(
         IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', t) |> DHExp.fresh),
       );

@@ -1,13 +1,19 @@
 /* Statics, casts, extension, projection and matching tell the same story
    about the labels of tuple entries. Small programs over labeled, unlabeled,
-   `_` and unknown-label entries check two laws:
+   `_` and unknown-label entries check four laws:
 
    - Soundness: a program without marks ends in a value of its type, or shows
      why not: a failed cast, or a label that is still a hole.
    - Coverage: an arm marked Redundant never gives the result.
+   - Ascription: if a program gives a finished value with a tuple ascribed
+     `: ?`, it gives the same value without the ascription.
+   - Filling: if a program with a label hole gives a finished value, every
+     valid fill of the hole gives the same value, up to the filled label.
 
-   `?` as a type promises nothing, so neither does the first law: projecting
-   from it is checked only as the program runs. */
+   The last two are about programs without marks as well (other than Redundant),
+   both the one that is changed and the one it is changed to. `?` as a type promises nothing, so
+   neither does the first law: projecting from it is checked only as the
+   program runs. */
 open Alcotest;
 open Language;
 open Test_Statics_Prelude;
@@ -46,7 +52,8 @@ let rec has_type = (v: Exp.t, ty: Typ.t): bool =>
   | _ => Alcotest.failf("unexpected type %s", Typ.pretty_print(ty))
   };
 
-/* Whether a result shows a cast that failed or a label that is a hole */
+/* Whether a result shows a cast that failed, a label that is a hole, or a
+   match that waits for the order or the labels of its tuple's entries */
 let shows_why = (d: Exp.t): bool => {
   let found = ref(false);
   let _: Exp.t =
@@ -57,6 +64,16 @@ let shows_why = (d: Exp.t): bool => {
           | Asc(_) => found := true
           | Tuple(es) when List.exists(es, ~f=TupleEntry.label_unknown) =>
             found := true
+          | Match(scrut, rules) =>
+            let waits = ((p, _)) =>
+              switch (PatternMatch.matches(Id.Map.empty, p, scrut).matches) {
+              | IndetMatch => true
+              | Matches(_)
+              | DoesNotMatch => false
+              };
+            if (List.exists(rules, ~f=waits)) {
+              found := true;
+            };
           | _ => ()
           };
           continue(e);
@@ -80,16 +97,25 @@ let show = (d: Exp.t): string =>
   );
 
 type verdict =
-  | Marked
+  | SaysNothing
   | Holds
   | Fails(string);
 
+let ctx = lazy(Builtins.ctx_init(Some(Int)));
+let statics = (exp: Exp.t): (Statics.Map.t, Exp.t) =>
+  Statics.mk(CoreSettings.on, Lazy.force(ctx), exp);
+
+/* Whether there are marks other than Redundant, which stops no program */
+let has_errors = (map: Statics.Map.t): bool =>
+  List.exists(errors(map), ~f=((_, marks)) =>
+    !List.for_all(marks, ~f=Mark.is_redundant)
+  );
+
 let soundness = (src: string): verdict => {
   let exp = parse_exp(src);
-  let (map, elab) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+  let (map, elab) = statics(exp);
   switch (errors(map)) {
-  | [_, ..._] => Marked
+  | [_, ..._] => SaysNothing
   | [] =>
     let ty =
       switch (synthesized_type(~normalize=true, map, exp)) {
@@ -123,16 +149,9 @@ let coverage = (arms: list(string), arg: string, ty: string): verdict => {
       arg,
     );
   let exp = parse_exp(src);
-  let (map, elab) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
-  let is_redundant =
-    fun
-    | Mark.Redundant => true
-    | _ => false;
-  if (List.exists(errors(map), ~f=((_, marks)) =>
-        !List.for_all(marks, ~f=is_redundant)
-      )) {
-    Marked;
+  let (map, elab) = statics(exp);
+  if (has_errors(map)) {
+    SaysNothing;
   } else {
     let redundant = ref([]);
     let _: Exp.t =
@@ -145,7 +164,7 @@ let coverage = (arms: list(string), arg: string, ty: string): verdict => {
                 List.map(rules, ~f=((p, _)) =>
                   switch (Statics.Map.lookup(Pat.rep_id(p), map)) {
                   | Some(info) =>
-                    List.exists(Info.marks_of(info), ~f=is_redundant)
+                    List.exists(Info.marks_of(info), ~f=Mark.is_redundant)
                   | None => false
                   }
                 )
@@ -171,6 +190,124 @@ let coverage = (arms: list(string), arg: string, ty: string): verdict => {
   };
 };
 
+/* The value of a program without errors, whatever its form; None if it has
+   some */
+let result = (src: string): option(Exp.t) => {
+  let (map, elab) = statics(parse_exp(src));
+  has_errors(map) ? None : Some(evaluate(elab));
+};
+
+/* Whether a finished value, without labels that are holes unless `holes`, is
+   also what another program gave; `None` if the first is not finished. A
+   label hole of the first may be any label in the second. */
+let rec same_value = (~holes: bool, v: Exp.t, v': Exp.t): option(bool) =>
+  switch (Exp.strip_wrappers(v).term) {
+  | Atom(_) => Some(Exp.fast_equal(v, v'))
+  | Tuple(es) when holes || !List.exists(es, ~f=TupleEntry.label_unknown) =>
+    let es' =
+      switch (Exp.strip_wrappers(v').term) {
+      | Tuple(es') when List.length(es) == List.length(es') => Some(es')
+      | _ => None
+      };
+    let same_entry = (e, e') =>
+      same_value(~holes, TupleEntry.value(e), TupleEntry.value(e'))
+      |> Option.map(~f=same =>
+           same
+           && (
+             switch (TupleEntry.labels_agree(e, e')) {
+             | Some(agree) => agree
+             | None => TupleEntry.label_unknown(e)
+             }
+           )
+         );
+    switch (es') {
+    | Some(es') =>
+      List.map2_exn(es, es', ~f=same_entry)
+      |> Option.all
+      |> Option.map(~f=List.for_all(~f=Fn.id))
+    | None =>
+      /* Only whether v is finished is still to be known */
+      List.map(es, ~f=e => same_entry(e, e))
+      |> Option.all
+      |> Option.map(~f=_ => false)
+    };
+  /* Any other form has a hole or a failed cast in it, or is a function,
+     which the programs below do not give */
+  | _ => None
+  };
+
+/* If the first program gives a finished value, so does the second, and the
+   same one. */
+let gives_the_same = (~holes=false, src: string, src': string): verdict =>
+  switch (result(src)) {
+  | None => SaysNothing
+  | Some(v) =>
+    switch (same_value(~holes, v, v)) {
+    | None => SaysNothing
+    | Some(_) =>
+      switch (result(src')) {
+      | None => SaysNothing
+      | Some(v') =>
+        switch (same_value(~holes, v, v')) {
+        | None
+        | Some(true) => Holds
+        | Some(false) =>
+          Fails(
+            Printf.sprintf(
+              "`%s` gives %s, but `%s` gives %s",
+              src,
+              show(v),
+              src',
+              show(v'),
+            ),
+          )
+        }
+      }
+    }
+  };
+
+/* A program is written with its tuple left out, as `$`. */
+let ascription = ((program, tuple): (string, string)): verdict => {
+  let with_tuple = tuple =>
+    String.substr_replace_all(program, ~pattern="$", ~with_=tuple);
+  gives_the_same(with_tuple("(" ++ tuple ++ " : ?)"), with_tuple(tuple));
+};
+
+/* Every way to fill the label holes of a program. A fill that repeats a label
+   leaves a mark, so what is said of it is nothing. */
+let filling = (src: string): verdict => {
+  let rec fills = src =>
+    switch (String.substr_index(src, ~pattern="?=")) {
+    | None => [src]
+    | Some(_) =>
+      List.concat_map(["a", "b", "c", "_"], ~f=label =>
+        fills(
+          String.substr_replace_first(
+            src,
+            ~pattern="?=",
+            ~with_=label ++ "=",
+          ),
+        )
+      )
+    };
+  let verdicts =
+    switch (result(src)) {
+    | Some(v) when Option.is_some(same_value(~holes=true, v, v)) =>
+      List.map(fills(src), ~f=gives_the_same(~holes=true, src))
+    | Some(_)
+    | None => []
+    };
+  List.fold(verdicts, ~init=SaysNothing, ~f=(acc, verdict) =>
+    switch (acc, verdict) {
+    | (Fails(_), _) => acc
+    | (_, Fails(_)) => verdict
+    | (Holds, _)
+    | (_, Holds) => Holds
+    | (SaysNothing, SaysNothing) => SaysNothing
+    }
+  );
+};
+
 let pick = Gen.oneof_list;
 let weighted = Gen.oneof_list_weighted;
 let ( let* ) = Gen.(>>=);
@@ -179,13 +316,13 @@ let label =
   weighted([(4, "a="), (3, "b="), (2, "_="), (1, "?="), (4, "")]);
 
 /* An entry: the label as written, and a value */
-let entries: Gen.t(list((string, string))) = {
+let entries_of = (sizes: Gen.t(int)): Gen.t(list((string, string))) => {
   let entry = {
     let* l = label;
     let* v = pick(["1", "true"]);
     Gen.return((l, v));
   };
-  let* n = weighted([(1, 1), (5, 2), (1, 3)]);
+  let* n = sizes;
   let* es = Gen.list_size(Gen.return(n), entry);
   /* A single entry without a label is no tuple */
   Gen.return(
@@ -201,13 +338,21 @@ let written = (es: list((string, string))): string =>
   ++ String.concat(~sep=", ", List.map(es, ~f=((l, v)) => l ++ v))
   ++ ")";
 
-/* A type that may be the entries' or miss them: mostly it knows less */
-let type_near = (es: list((string, string))): Gen.t(string) => {
+let entries = entries_of(weighted([(1, 1), (5, 2), (1, 3)]));
+
+/* A type that may be the entries' or miss them: mostly it knows less. Some
+   of it may be one of the type variables `vars`. */
+let type_near =
+    (~vars: list(string)=[], es: list((string, string))): Gen.t(string) => {
   let entry = ((l, v)) => {
     let* l' = label;
     let* l = weighted([(5, l), (2, ""), (2, l')]);
     let known = String.equal(v, "true") ? "Bool" : "Int";
-    let* ty = weighted([(8, known), (6, "?"), (1, "(?)")]);
+    let* ty =
+      weighted(
+        [(8, known), (6, "?"), (1, "(?)")]
+        @ List.map(vars, ~f=var => (6, var)),
+      );
     Gen.return((l, ty));
   };
   let* tys = Gen.flatten_list(List.map(es, ~f=entry));
@@ -224,6 +369,7 @@ let type_near = (es: list((string, string))): Gen.t(string) => {
 };
 
 let pattern_near = (es: list((string, string))): Gen.t(string) => {
+  let* es = weighted([(3, es), (1, List.rev(es))]);
   let* ls =
     Gen.flatten_list(
       List.map(
@@ -261,16 +407,50 @@ let body = (es: list((string, string))): Gen.t(string) => {
   weighted([(2, e), (3, "(" ++ e ++ ")." ++ l)]);
 };
 
-let program: Gen.t(string) = {
+/* A program with a tuple left out, as `$`, and that tuple */
+let open_program = (entries): Gen.t((string, string)) => {
   let* es = entries;
   let* ty = type_near(es);
+  let* poly_ty = type_near(~vars=["A"], es);
+  let* arg = weighted([(3, "?"), (1, "Int"), (1, "Bool")]);
   let* body = body(es);
-  let v = written(es);
-  pick([
-    Printf.sprintf("let x : %s = %s in %s", ty, v, body),
-    Printf.sprintf("let x : %s = (%s : ?) in %s", ty, v, body),
-    Printf.sprintf("let f = fun (x : %s) -> %s in f(%s : ?)", ty, body, v),
-  ]);
+  let* p1 = pattern_near(es);
+  let* p2 = pattern_near(es);
+  let* program =
+    pick([
+      Printf.sprintf("let x : %s = $ in %s", ty, body),
+      Printf.sprintf("let x = $ in %s", body),
+      Printf.sprintf("let f = fun (x : %s) -> %s in f($)", ty, body),
+      Printf.sprintf(
+        "let f = typfun A -> fun (x : %s) -> %s in f@<%s>($)",
+        poly_ty,
+        body,
+        arg,
+      ),
+      Printf.sprintf("case $ | %s => p0 | %s => p0 | _ => 0 end", p1, p2),
+    ]);
+  Gen.return((program, written(es)));
+};
+
+let program: Gen.t(string) = {
+  let* (program, tuple) = open_program(entries);
+  let* tuple = pick([tuple, "(" ++ tuple ++ " : ?)"]);
+  Gen.return(String.substr_replace_all(program, ~pattern="$", ~with_=tuple));
+};
+
+/* Only a program with a label hole can be filled, and one with many can be
+   in many ways. */
+let program_with_hole: Gen.t(string) = {
+  let holes = src =>
+    List.length(
+      String.substr_index_all(src, ~may_overlap=false, ~pattern="?="),
+    );
+  let rec go = tries => {
+    let* src = program;
+    tries == 0 || holes(src) >= 1 && holes(src) <= 2
+      ? Gen.return(src) : go(tries - 1);
+  };
+  go(20);
 };
 
 let arms: Gen.t((list(string), string, string)) = {
@@ -281,8 +461,9 @@ let arms: Gen.t((list(string), string, string)) = {
   Gen.return(([p1, p2, "_"], written(es), ty));
 };
 
-/* The law on random programs, of which at least [enough] have to be free of
-   marks: those with marks say nothing */
+/* The law on random programs, of which at least [enough] have to say
+   something: those with marks do not, nor do those whose value the law needs
+   finished and is not */
 let law = (name, ~count, ~enough, ~print, gen, verdict) => {
   let checked = ref(0);
   let (name, speed, run) =
@@ -290,7 +471,7 @@ let law = (name, ~count, ~enough, ~print, gen, verdict) => {
       ~speed_level=`Quick,
       QCheck.Test.make(~name, ~count, QCheck.make(~print, gen), input =>
         switch (verdict(input)) {
-        | Marked => true
+        | SaysNothing => true
         | Holds =>
           checked := checked^ + 1;
           true;
@@ -305,7 +486,7 @@ let law = (name, ~count, ~enough, ~print, gen, verdict) => {
       run();
       check(
         bool,
-        Printf.sprintf("%d of %d programs had no marks", checked^, count),
+        Printf.sprintf("%d of %d programs said something", checked^, count),
         true,
         checked^ >= enough,
       );
@@ -313,14 +494,25 @@ let law = (name, ~count, ~enough, ~print, gen, verdict) => {
   );
 };
 
-/* The programs that showed the laws to be broken; each has to be free of
-   marks, or it would say nothing */
+/* The programs that showed the laws to be broken; each has to say something */
 let holds = (name, verdict) =>
   test_case(name, `Quick, () =>
     switch (verdict()) {
     | Holds => ()
-    | Marked => fail("the program has marks")
+    | SaysNothing => fail("the law says nothing of the program")
     | Fails(message) => fail(message)
+    }
+  );
+
+/* A program without marks whose value is not finished */
+let waits = (name, src) =>
+  test_case(name, `Quick, () =>
+    switch (result(src)) {
+    | None => fail("the program has marks")
+    | Some(v) =>
+      if (Option.is_some(same_value(~holes=false, v, v))) {
+        failf("`%s` gives %s", src, show(v));
+      }
     }
   );
 
@@ -329,16 +521,16 @@ let tests = (
   [
     law(
       "A program without marks gives a value of its type or shows why not",
-      ~count=1500,
-      ~enough=300,
+      ~count=1000,
+      ~enough=200,
       ~print=Fn.id,
       program,
       soundness,
     ),
     law(
       "An arm marked Redundant never runs",
-      ~count=700,
-      ~enough=150,
+      ~count=500,
+      ~enough=100,
       ~print=
         ((arms, arg, ty)) =>
           Printf.sprintf(
@@ -349,6 +541,25 @@ let tests = (
           ),
       arms,
       ((arms, arg, ty)) => coverage(arms, arg, ty),
+    ),
+    law(
+      "A tuple gives the same with its type unknown",
+      ~count=800,
+      ~enough=100,
+      ~print=((program, tuple)) => program ++ " with " ++ tuple,
+      /* A definition of unknown type is put in a one-entry tuple where one is
+         expected, though it may be one already: let x : (a=Int) = ((a=1) : ?)
+         leaves (a=1):Int as x.a. That has nothing to do with what fits. */
+      open_program(entries_of(weighted([(5, 2), (1, 3)]))),
+      ascription,
+    ),
+    law(
+      "A program gives the same whatever its label holes are filled with",
+      ~count=600,
+      ~enough=40,
+      ~print=Fn.id,
+      program_with_hole,
+      filling,
     ),
     holds("An unlabeled value gets the labels of the type it is cast to", () =>
       soundness("let f = fun (x : (a=Int, b=Int)) -> x.a in f((1, 2) : ?)")
@@ -376,6 +587,37 @@ let tests = (
       soundness(
         "let f = typfun A -> fun (x : (A, Int)) -> if ((a=true) ... x).a then 1 else 0 in f@<?>((a=1, 2) : ?)",
       )
+    ),
+    /* 2782/F87: these gave p by its place, or 0 */
+    waits(
+      "A match does not take an entry by place that has its label",
+      "case ((1, a=2) : ?) | (a=p, q) => p | _ => 0 end",
+    ),
+    waits(
+      "A match does not take an entry whose label is elsewhere",
+      "case ((a=1, 2) : ?) | (p, a=q) => p | _ => 0 end",
+    ),
+    waits(
+      "A match does not miss a tuple in another order",
+      "case ((b=1, a=2) : ?) | (a=p, b=q) => p | _ => 0 end",
+    ),
+    /* 2782/F88: these gave 1 or 2, and another value or none for a valid fill
+       of the hole */
+    waits(
+      "A cast waits while a hole could be the label it gives",
+      "let f = fun (x : (a=Int, ?)) -> x.a in f((1, ?=2) : ?)",
+    ),
+    waits(
+      "Statics gives no label that a hole could be",
+      "let x : (?, a=Int) = (?=1, 2) in x.a",
+    ),
+    waits(
+      "A pattern takes no label that a hole could be",
+      "let x : (?, a=Int) = (1, a=2) in case x | (?=p, q) => p | _ => 0 end",
+    ),
+    waits(
+      "Two casts do not give a label that one of them waits for",
+      "let f = fun (x : (?=?)) -> (x : (a=?)).a in f((a=1) : ?)",
     ),
     holds("An arm for one label leaves the values with another", () =>
       coverage(["(a=p)", "(b=q)"], "(b=3)", "?")

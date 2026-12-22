@@ -373,8 +373,11 @@ let recursive_def: (TPat.t, t) => alias_def;
 let canonicalize: (Ctx.t, t) => t;
 
 /* [seen] holds the (recursive type, other type) pairs being met through an
-   unrolling on the way here. */
-let meet: (~seen: list((t, t))=?, Ctx.t, t, t) => option(t);
+   unrolling on the way here. With `labels_known`, there is no meet while it
+   is not known whether the labels of two products fit: a label hole could be
+   filled so that they do not. */
+let meet:
+  (~seen: list((t, t))=?, ~labels_known: bool=?, Ctx.t, t, t) => option(t);
 
 /* REQUIRES NORMALIZED TYPES
    Remove synswitches from t1 by matching against t2 */

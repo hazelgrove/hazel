@@ -2031,7 +2031,15 @@ let canonicalize = (ctx: Ctx.t, ty: t): t =>
   normalize(~expand=_ => false, ctx, ty);
 
 let rec meet =
-        (~seen: list((t, t))=[], ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
+        (
+          ~seen: list((t, t))=[],
+          ~labels_known=false,
+          ctx: Ctx.t,
+          ty1: t,
+          ty2: t,
+        )
+        : option(t) => {
+  let meet = meet(~labels_known);
   let meet' = meet(~seen, ctx);
   /* [ty_rec] against [ty] through [ty_rec]'s unrolling, which [meet_unrolled]
      meets in [ty_rec]'s position. A pair already in [seen] is consistent: the
@@ -2123,10 +2131,11 @@ let rec meet =
       );
     let (tys1, tys2) = (dedup(tys1), dedup(tys2));
     /* Entries meet in place: products are not reordered by label here. A
-       label not known yet meets any. */
+       label not known yet meets any, unless `labels_known`. */
     let claims = List.map(~f=label_claim);
     switch (TupleEntry.line_up_all(claims(tys1), claims(tys2))) {
     | Misfit => None
+    | MayFit(_) when labels_known => None
     | Fit(slots)
     | MayFit(slots) =>
       let+ tys =
