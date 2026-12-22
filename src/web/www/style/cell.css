@@ -38,12 +38,11 @@
   width: 100%;
 }
 
-/* The result row (not a stepper, which is a .cell-result too) grows with a
- * value that can't wrap to the pane, keeping its background under the value
- * and its toggle beyond it. */
+/* The result row, or the stepper, grows with a value or a step that can't
+ * wrap to the pane, keeping its background under it and its toggle beyond. */
 :is(#main.Scratch,
 #main.Documentation,
-#main.Configuration):not(.Derivations) .cell > .cell-result:not(.stepper) {
+#main.Configuration):not(.Derivations) .cell > .cell-result {
   min-width: max-content;
 }
 
