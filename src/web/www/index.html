@@ -19,11 +19,13 @@
          asynchronously — either way the spinner would paint light first.
          ConfigurationMode writes this cache and re-validates it on startup;
          see apply_theme_at_startup. Newline-delimited: key, then name/value
-         pairs, names stored bare. -->
+         pairs, names stored bare. Not in embed mode (#embed), where the
+         page around the frame would get whatever theme the reader last
+         chose in the app. -->
     <script>
       try {
         var hazelTheme = localStorage.getItem("HAZEL_THEME");
-        if (hazelTheme) {
+        if (hazelTheme && location.hash !== "#embed") {
           var hazelDecls = hazelTheme.split("\n");
           for (var i = 1; i + 1 < hazelDecls.length; i += 2) {
             document.documentElement.style.setProperty(
