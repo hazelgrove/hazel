@@ -466,9 +466,10 @@ let inserted_ascription = (d: Exp.t): option(Exp.t) =>
   switch (d.term) {
   | Asc(inner, _)
       when
-        Id.equal(
-          Exp.rep_id(d),
-          Id.derive(~salt=elab_ascription_salt, Exp.rep_id(inner)),
+        IdTagged.is_derived_from(
+          ~salt=elab_ascription_salt,
+          Exp.rep_id(inner),
+          d,
         ) =>
     Some(inner)
   | _ => None

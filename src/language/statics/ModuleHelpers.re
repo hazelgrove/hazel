@@ -402,16 +402,12 @@ let wrap_item =
 /* Whether `pat` is an ascription modlet_pat added to `inner`. It checks the
    item against the signature, but the module's elaboration leaves it out:
    the user didn't write it. */
-let is_signature_ascription = (~inner: Pat.t, pat: Pat.t): bool => {
-  let id = Pat.rep_id(pat);
-  /* an ascription the user wrote has an id of its own, so only a derived
-     one is worth the hash */
-  Id.is_derived(id)
-  && Id.equal(
-       id,
-       Id.derive(~salt=signature_ascription_salt, Pat.rep_id(inner)),
-     );
-};
+let is_signature_ascription = (~inner: Pat.t, pat: Pat.t): bool =>
+  IdTagged.is_derived_from(
+    ~salt=signature_ascription_salt,
+    Pat.rep_id(inner),
+    pat,
+  );
 
 /* TODO: lowering goes away when modules-ii (#2493) gives modules real
    values. */

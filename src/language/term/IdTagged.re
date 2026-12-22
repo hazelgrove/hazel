@@ -213,6 +213,14 @@ let unwrap = (x: t('a)) => (
 let rep_id = ({annotation: {ids, _}, _}: Annotated.t('a, IdTag.t)) =>
   List.hd_exn(ids);
 
+/* Whether `node` is what `derived` made of a source with the id `base` under
+   `salt`. Most nodes have an id of their own, and Id.is_derived rules those
+   out without a hash. */
+let is_derived_from = (~salt: string, base: Id.t, node: t('a)): bool => {
+  let id = rep_id(node);
+  Id.is_derived(id) && Id.equal(id, Id.derive(~salt, base));
+};
+
 /* Copy term with a new id, discarding secondary.
    Note: This discards secondary (formatting) information. If preserving
    formatting through evaluation becomes important, this would need to
