@@ -266,6 +266,10 @@ let k : poly a -> a -> a = fun x -> x in     # typfun inserted #
   pass the expected type to their parts, and a variable or application
   synthesizes its own type, which may be a `poly`. An expected `?` inserts
   nothing.
+  A module literal under an implicit `typfun` exports no type aliases, as
+  under a written one, since they may mention its binders: after
+  `module M : { let x : [a] } = { type T = a; let x = [] }`, there is no
+  `M.T`, nor `N.M.T` if `M` is in a module `N`.
 - **Instantiation is unchanged**: `id@<Int>(1)`. Applying a `poly` without
   `@<…>` is an error, as before (implicit instantiation is #1271).
 

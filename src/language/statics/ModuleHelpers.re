@@ -216,6 +216,36 @@ let type_exports_alias_type = (exports: list(type_export)): option(Typ.t) =>
   | _ => Some(type_exports_type(exports))
   };
 
+/* Whether the module literal [def] of the item `module mp = def` is
+   quantified, by [mp]'s signature. */
+let quantifies_module = (ctx: Ctx.t, mp: MPat.t, def: Exp.t): bool =>
+  switch (
+    ImplicitQuantification.quantify_let_pat(~ctx, mpat_to_pat(mp)).term
+  ) {
+  | Asc(_, signature) =>
+    ImplicitQuantification.quantifies_module(
+      ~ctx,
+      ~ana=Typ.resolve_vars(ctx, signature),
+      def,
+    )
+  | Var(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | ExplicitNonlabel
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Tuple(_)
+  | Label(_)
+  | TupLabel(_)
+  | Ap(_)
+  | Parens(_)
+  | Projector(_) => false
+  };
+
 /* Each type item is resolved where it is written, as statics binds it in
    the lowered body: a name shadowing one in scope is renamed, its
    definition's names refer to the latest bindings, and an unbound name is
@@ -319,6 +349,8 @@ let rec collect_type_exports =
            | ModuleMod(mp, def) =>
              let rhs_exports_ty =
                switch (Exp.strip_wrappers(def).term) {
+               /* as for a module bound by a let (Statics' Let) */
+               | Module(_) when quantifies_module(ctx, mp, def) => None
                | Module(inner_items) =>
                  collect_type_exports(ctx, inner_items)
                  |> type_exports_alias_type
@@ -326,8 +358,12 @@ let rec collect_type_exports =
                | Constructor(rhs, _) =>
                  switch (Ctx.lookup_tvar(ctx, TyVar.of_written(rhs))) {
                  | Some(Singleton(exports_ty)) => Some(exports_ty)
-                 | _ => None
+                 | Some(Abstract)
+                 | None => None
                  }
+               /* Only a module literal or a module's name exports type
+                  aliases. Any other definition, including a form added
+                  later, exports nothing unless it is handled here. */
                | _ => None
                };
              switch (MPat.names(mp), rhs_exports_ty) {
@@ -347,9 +383,14 @@ let rec collect_type_exports =
                    ...acc,
                  ],
                );
-             | _ => (ctx, locals, acc)
+             | ([_], None)
+             | ([] | [_, _, ..._], _) => (ctx, locals, acc)
              };
-           | _ => (ctx, locals, acc)
+           | ModLet(_)
+           | ModExp(_)
+           | Invalid(_)
+           | EmptyHole
+           | MultiHole(_) => (ctx, locals, acc)
            },
        ~init=(ctx, [], []),
      )

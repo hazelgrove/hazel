@@ -2442,6 +2442,7 @@ and uexp_to_info_map_core =
       let p = ImplicitQuantification.quantify_let_pat(~ctx, p);
       /* `let f = fun (x : a) -> …` quantifies `a` at the function literal */
       let generalize = ImplicitQuantification.generalizes(p);
+      let def_written = def;
       /* Save module items and RHS variable name before def is shadowed */
       let module_items =
         switch (Exp.strip_wrappers(def).term) {
@@ -2656,7 +2657,13 @@ and uexp_to_info_map_core =
         switch (module_items) {
         /* Under an implicit `typfun`, a module literal exports no type
            aliases, just as under an explicit one (2955/F12). */
-        | Some(_) when ImplicitQuantification.is_implicit_typfun(def_elab) => p_ana_ctx
+        | Some(_)
+            when
+              ImplicitQuantification.quantifies_module(
+                ~ctx,
+                ~ana=p_syn.ty,
+                def_written,
+              ) => p_ana_ctx
         | Some(items) =>
           switch (ModuleHelpers.single_bound_var(p)) {
           | Some(name) =>

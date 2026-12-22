@@ -707,60 +707,20 @@ let wrap_exp =
     );
 };
 
-/* Whether an elaborated term, through parentheses and projectors, is an
-   implicit `typfun` that [wrap_exp] inserted. A module literal under one
-   exports no type aliases, as under an explicit `typfun`: they may
-   mention its binders, which are out of scope outside it. */
-let is_implicit_typfun = (e: Exp.t): bool =>
-  switch (Exp.strip_wrappers(e).term) {
-  | TypFun(tp, _, _) => is_implicit_tpat(tp)
-  | Parens(_)
-  | Projector(_)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Fun(_)
-  | Tuple(_)
-  | Label(_)
-  | ExplicitNonlabel
-  | TupLabel(_)
-  | Dot(_)
-  | LivelitName(_)
-  | Var(_)
-  | Let(_)
-  | Theorem(_)
-  | ProofObject(_)
-  | Forall(_)
-  | FixF(_)
-  | TyAlias(_)
-  | Use(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Closure(_)
-  | Cons(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | BuiltinFun(_)
-  | Match(_)
-  | TupleExtension(_)
-  | Asc(_)
-  | Module(_)
-  | ModuleExp(_) => false
-  };
+/* Whether the module literal [def], checked against [ana], gets an implicit
+   `typfun`. One that does exports no type aliases, as under an explicit
+   `typfun`: they may mention its binders, which are out of scope outside
+   it. Every place that exports a module literal's aliases asks this. */
+let quantifies_module = (~ctx: Ctx.t, ~ana: Typ.t, def: Exp.t): bool =>
+  Option.is_some(
+    wrap_exp(
+      ~ctx,
+      ~ana,
+      ~generalize=false,
+      ~chain=empty_chain,
+      Exp.strip_wrappers(def),
+    ),
+  );
 
 /* Display. An implicit `poly` that is outermost in a type (looking
    through parentheses and projectors): its binder pattern, and its body. */

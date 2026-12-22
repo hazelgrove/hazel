@@ -71,6 +71,7 @@ let elab_binders =
         (continue, e) => {
           switch (e.term) {
           | TypFun(tp, _, _) => typfuns := [entry(tp), ...typfuns^]
+          /* only these nodes are collected; map_term visits every node */
           | _ => ()
           };
           continue(e);
@@ -79,6 +80,7 @@ let elab_binders =
         (continue, t) => {
           switch (t.term) {
           | Poly(tp, _) => polys := [entry(tp), ...polys^]
+          /* only these nodes are collected; map_term visits every node */
           | _ => ()
           };
           continue(t);
@@ -109,6 +111,7 @@ let implicit_typfun_ids = (exp: Exp.t): list(string) => {
               |> List.dedup_and_sort(~compare=String.compare);
             ids :=
               ids^ @ List.map(~f=Id.to_string, IdTagged.ids(e)) @ tpat_ids;
+          /* only these nodes are collected; map_term visits every node */
           | _ => ()
           };
           continue(e);
@@ -712,6 +715,38 @@ y@<Int>|},
         );
         has_error(
           {|module M : { let x : [a] } = { type T = Int; let x = [] } in (1 : M.T) + 1|},
+        );
+        /* Nested in another module's items, which export it in turn. */
+        has_error(
+          {|module N = { module M : { let x : [a] } = { type T = a; let x = [] } } in (true : N.M.T) + 1|},
+        );
+        has_error(
+          {|module N = { module M : { let x : [a] } = typfun a -> { type T = a; let x = [] } } in (true : N.M.T) + 1|},
+        );
+        has_error(
+          {|module N = { module M : { let x : [a] } = { type T = a; let x = [] }; let y = (true : M.T) + 1 } in N.y|},
+        );
+        /* The outer module still exports its own aliases. */
+        has_error(
+          {|module N = { type U = Int; module M : { let x : [a] } = { type T = a; let x = [] } } in (true : N.M.T) + (1 : N.U)|},
+        );
+        no_errors(
+          {|module N = { type U = Int; module M : { let x : [a] } = { type T = a; let x = [] } } in 1 + (1 : N.U)|},
+        );
+        /* Through a signature alias, written before or in the module. */
+        has_error(
+          {|type S = poly a -> { let x : [a] } in module N = { module M : S = { type T = Int; let x = [] } } in (1 : N.M.T) + 1|},
+        );
+        has_error(
+          {|module N = { type S = poly a -> { let x : [a] }; module M : S = { type T = Int; let x = [] } } in (1 : N.M.T) + 1|},
+        );
+        /* A member type of the enclosing module is not free, so nothing is
+           quantified and the aliases are exported. */
+        no_errors(
+          {|module N = { type t = Int; module M : { let x : [t] } = { type T = t; let x = [1] } } in (1 : N.M.T) + 1|},
+        );
+        no_errors(
+          {|module N = { module M : { let x : Int; let y : Int } = { type T = Int; let x = 1; let y = 2 } } in (1 : N.M.T) + N.M.x|},
         );
         /* The alias is still usable inside the module. */
         no_errors(
