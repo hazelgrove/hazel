@@ -504,34 +504,32 @@ let curried_spine = (pat: Pat.t): option((Pat.t, list(Pat.t))) => {
   };
 };
 
-let rec bypass_parens_and_annot_pat = (pat: Pat.t) => {
+let rec strip_wrappers_and_annot_pat = (pat: Pat.t): Pat.t => {
+  let pat = Pat.strip_wrappers(pat);
   switch (pat.term) {
-  | Parens(p)
-  | Projector(_, p)
-  | Asc(p, _) => bypass_parens_and_annot_pat(p)
-  | _ => pat
-  };
-};
-
-let rec bypass_parens_pat = (pat: Pat.t) => {
-  switch (pat.term) {
-  | Parens(p)
-  | Projector(_, p) => bypass_parens_pat(p)
-  | _ => pat
+  | Asc(p, _) => strip_wrappers_and_annot_pat(p)
+  | Parens(_)
+  | Projector(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | ExplicitNonlabel
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Var(_)
+  | Tuple(_)
+  | Label(_)
+  | TupLabel(_)
+  | Ap(_) => pat
   };
 };
 
 /* Representative id of the nth element of a tuple/list child sequence. */
 let nth_rep_id = (elements, n) =>
   IdTagged.rep_id(List.nth_exn(elements, n));
-
-let rec bypass_parens_typ = (typ: Typ.t) => {
-  switch (typ.term) {
-  | Parens(t)
-  | Projector(_, t) => bypass_parens_typ(t)
-  | _ => typ
-  };
-};
 
 /* The doc decision for one term: which group the cursor dispatched to, which of
    its forms is selected, that form's filled explanation, and the
@@ -927,7 +925,7 @@ let decide =
             group,
           );
         };
-        let pat = bypass_parens_and_annot_pat(pat);
+        let pat = strip_wrappers_and_annot_pat(pat);
         let pat_id = IdTagged.rep_id(pat);
         let body_id = IdTagged.rep_id(body);
         switch (pat.term) {
@@ -1102,7 +1100,7 @@ let decide =
         };
       | Var(n) => get_message(TerminalExp.var_exps(n))
       | Let(pat, def, body) =>
-        let pat = bypass_parens_and_annot_pat(pat);
+        let pat = strip_wrappers_and_annot_pat(pat);
         let pat_id = IdTagged.rep_id(pat);
         let def_id = IdTagged.rep_id(def);
         let body_id = IdTagged.rep_id(body);
@@ -1461,7 +1459,7 @@ let decide =
       };
     get_message_exp(term.term);
   | Some(InfoPat({ user_term: term, _ })) =>
-    switch (bypass_parens_pat(term).term) {
+    switch (Pat.strip_wrappers(term).term) {
     | EmptyHole => get_message(HolePat.empty_hole)
     | MultiHole(_) => get_message(HolePat.multi_hole)
     | Wild => get_message(TerminalPat.wild)
@@ -1528,7 +1526,7 @@ let decide =
     | Ap(x, arg) =>
       let x_id = IdTagged.rep_id(x);
       let arg_id = IdTagged.rep_id(arg);
-      switch (Pat.ctr_name(x), curried_spine(bypass_parens_pat(term))) {
+      switch (Pat.ctr_name(x), curried_spine(Pat.strip_wrappers(term))) {
       | (Some(_), _) => get_message(AppPat.conaps(~x_id, ~arg_id))
       | (None, Some((head, args))) =>
         get_message(
@@ -1551,7 +1549,7 @@ let decide =
       NoDoc
     }
   | Some(InfoTyp({ user_term: term, _ } as typ_info)) =>
-    let typ = bypass_parens_typ(term);
+    let typ = Typ.strip_wrappers(term);
     switch (typ.term) {
     | _ when Typ.is_void(typ) => get_message(TerminalTyp.void)
     | Unknown(SynSwitch)
