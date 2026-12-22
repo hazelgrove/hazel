@@ -1017,6 +1017,49 @@ let (parse_cases, agreement_cases, read_back_cases) =
             "module M : poly t -> t : A = 1 in 2",
           ],
         ),
+        /* The editor makes a hole of several pieces of these, or ends the
+           ascription. */
+        gives_up_on_each_test(
+          "a type operator after an invalid token",
+          [
+            "x : ^o^ -> C",
+            "x : A -> ^o^ -> C",
+            "x : ^o^ . C",
+            "x : ^o^ ... C",
+            "x : poly t -> ^o^ -> C",
+            "let x : ^o^ -> C = 1 in 2",
+            "let x : ^o^ . C = 1 in 2",
+            "let x : ^o^ + C = 1 in 2",
+            "let x : A + ^o^ + C = 1 in 2",
+            "let x : A + ^o^ -> C = 1 in 2",
+            "case 1 | x : ^o^ -> C => 2 end",
+            "module M : ^o^ -> C = 1 in 2",
+            "{ type t = ^o^ -> C }",
+            "{ type t = ^o^ + C }",
+            "let x : { type t = ^o^ -> C } = 1 in 2",
+          ],
+        ),
+        /* Here the editor reads the token as a type, but Menhir's type grammar
+           is the same as in the cases above. */
+        gives_up_on_each_test(
+          "a type operator after an invalid token in an enclosed type",
+          ["x : (^o^ -> C)", "type t = ^o^ + C in 1"],
+        ),
+        agrees_on_each_test(
+          "an invalid token last in a type or in parentheses",
+          [
+            "x : ^o^",
+            "x : A -> ^o^",
+            "x : (^o^) -> C",
+            "x : ^o^ + 1",
+            "let x : A -> (^o^) -> C = 1 in 2",
+            "let x : A + ^o^ = 1 in 2",
+            "let x : ^o^ :: y = 1 in 2",
+            "fun x : ^o^ -> 1",
+            "module M : (^o^) -> C = 1 in 2",
+            "{ type t = (^o^) + C }",
+          ],
+        ),
         /* What does end a bare ascription, and what an argument may follow. */
         agrees_on_each_test(
           "operators after an expression's bare ascription",

@@ -344,7 +344,8 @@ noLeadSumHead:
    parameter's ascription (ascTyp) reads the same atoms. *)
 typAtom:
     | T_TYP; s = STRING { InvalidTyp(s) }
-    | s = INVALID { InvalidTyp(s) }
+    /* Looser than any operator, so invalid_operand below takes one after it. */
+    | s = INVALID { InvalidTyp(s) } %prec BINDER_BODY
     | INT_TYPE { IntType }
     | SINT_TYPE { SIntType }
     | NAT_TYPE { NatType }
@@ -393,12 +394,28 @@ typ_no_hole:
     | t = tupleType { t }
     | OPEN_TRIPLE_CURLY; t = typ; CLOSE_TRIPLE_CURLY { IndicationTyp(t) }
     | OPEN_CURLY; items = separated_list(MOD_SEMI, sigItem); CLOSE_CURLY { Sig(items) }
+    | t = invalid_operand(typ_op) { t }
+
+(* An invalid token before an infix operator. In an ascription, and in a
+   module's type member, the editor reads the token as an expression, and with
+   the operator that makes a hole of several pieces, or ends the ascription:
+   `x : ^o^ -> C`. Menhir gives up, as in type_goes_on below. Where something
+   encloses the type, as in `(^o^ -> C)` or `type t = ^o^ -> C in x`, the editor
+   does take the token as an operand. Menhir gives up there too: telling those
+   apart would take a second copy of the type grammar, and giving up is only
+   slower. The token last, or in its own parentheses, reads the same
+   everywhere: `A -> ^o^`, `(^o^) -> C`. *)
+%inline invalid_operand(op):
+    | INVALID; op; GIVE_UP { UnknownType(EmptyHole) }
+%inline typ_op:
+    | DASH_ARROW | DOT | TUPLE_EXTENSION { () }
 
 (* A later entry of a no-lead sum. `+` is tighter than `->`, `...` and `.`, so
    an entry holds none of them bare: `A + B -> C` is `(A + B) -> C`. *)
 noLeadSumTerm:
     | v = appliedVariant { v }
     | t = typ_operand(typ_body) { sumterm_of_typ t }
+    | t = invalid_operand(PLUS) { BadEntry t }
 
 (* The body every typ_inner variant shares; `self` is the variant itself, so
    recursive positions stay in the same variant, and `outer` is the variant's
@@ -411,6 +428,7 @@ noLeadSumTerm:
 typ_inner:
     | t = typ_core(typ_inner, typ_body) { t }
     | s = sumTyp; { SumTyp(s) }
+    | t = invalid_operand(PLUS) { t }
     (* Sums without the leading plus: `Nil + Cons(Int, T)`. The head is its own
        nonterminal, restricted to constructor forms and atoms, so LR tells it
        from a plain typ on the PLUS lookahead. A general `sumTerm PLUS …` head
