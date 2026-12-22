@@ -7,14 +7,25 @@ open Parser
    anywhere else (incl. inside parens/brackets nested in braces) it is
    the Seq operator. Track it here so the parser sees two tokens.
    NB stateful across lexbufs is fine: each parse starts fresh via
-   reset_delims from Interface. *)
+   reset from Interface. *)
 let delim_stack : char list ref = ref []
-let reset_delims () = delim_stack := []
 let push_delim c = delim_stack := c :: !delim_stack
 let pop_delim () =
   match !delim_stack with [] -> () | _ :: tl -> delim_stack := tl
 let semi_token () =
   match !delim_stack with '{' :: _ -> MOD_SEMI | _ -> SEMI_COLON
+
+(* The hints still waiting for their `test`. The editor gives the next `test`
+   to the innermost of them, whatever parentheses, brackets or `end` lie
+   between: `hint (test 1 end) test 2 end` is no hinted test with a test in
+   its hint. As a token of its own, HINT_TEST cannot start a test there, so
+   the parser gives up. *)
+let open_hints = ref 0
+let hint_token () = Int.incr open_hints; HINT
+let test_token () =
+  if !open_hints > 0 then (Int.decr open_hints; HINT_TEST) else TEST
+
+let reset () = delim_stack := []; open_hints := 0
 
 (* Keywords matched after lexing an identifier rather than as rules of their
    own: one more literal rule per keyword overflows ocamllex's transition
@@ -233,8 +244,8 @@ rule token =
     | "eval" {EVAL}
     (* Other *)
     | ";" { semi_token () }
-    | "test" {TEST}
-    | "hint" {HINT}
+    | "test" { test_token () }
+    | "hint" { hint_token () }
     | "|>" { PIPELINE }
     | "::" { CONS }
     | "@<" {TYP_AP_SYMBOL}

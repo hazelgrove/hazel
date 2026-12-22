@@ -1079,6 +1079,34 @@ let (parse_cases, agreement_cases, read_back_cases) =
             "{ type t = (^o^) + C }",
           ],
         ),
+        /* The editor ends a hint at the next `test`, wherever it stands. */
+        gives_up_on_each_test(
+          "a test in a hint",
+          [
+            "hint (test 1 end) test 2 end",
+            "hint [test 1 end] test 2 end",
+            "hint [0, (test 1 end)] test 2 end",
+            "hint test 1 end test 2 end",
+            "hint 0 + test 1 end test 2 end",
+            "hint {let x = test 1 end} test 2 end",
+            "hint (0 : proof_of test 1 end end) test 2 end",
+            "hint (hint (test 1 end) test 2 end) test 3 end",
+            /* The second `test` goes to the outer hint. */
+            "hint (hint 0 test (test 1 end) end) test 2 end",
+          ],
+        ),
+        agrees_on_each_test(
+          "a hint with a hinted test in it, and tests in a tested expression",
+          [
+            "hint (hint 0 test 1 end) test 2 end",
+            "hint [hint 0 test 1 end] test 2 end",
+            "hint hint 0 test 1 end test 2 end",
+            "hint 0 test test 1 end end",
+            "hint 0 test (test 1 end) end",
+            "hint 0 test hint 1 test 2 end end",
+            "hint 0 test 1 end; test 2 end",
+          ],
+        ),
         /* What does end a bare ascription, and what an argument may follow. */
         agrees_on_each_test(
           "operators after an expression's bare ascription",
@@ -2172,7 +2200,7 @@ let found_parse = [
     List.iter(
       ~f=
         example => {
-          Lexer.reset_delims();
+          Lexer.reset();
           let lexbuf = Lexing.from_string(example);
           let first = Lexer.token(lexbuf);
           let rest = Lexer.token(lexbuf);

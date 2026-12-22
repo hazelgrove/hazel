@@ -10,7 +10,7 @@ let string_of_pos = (pos: position) => {
 };
 
 let parse = (f, s) => {
-  Lexer.reset_delims();
+  Lexer.reset();
   let lexbuf = Lexing.from_string(s);
   try(f(Lexer.token, lexbuf)) {
   | Parser.Error as e =>

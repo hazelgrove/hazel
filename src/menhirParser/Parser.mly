@@ -53,6 +53,7 @@ let flatten_sumterms (l : sumterm list) : sumtype =
 %token CONS
 %token TEST
 %token HINT
+%token HINT_TEST
 %token PAUSE
 %token DEBUG
 %token HIDE
@@ -740,7 +741,8 @@ exp:
     | QUESTION { EmptyHole }
     | a = filterAction; cond = exp; IN; body = exp { Filter(a, cond, body)} %prec LET_EXP
     | TEST; e = exp; END { Test(e) }
-    | HINT; hint = exp; TEST; e = exp; END { HintedTest(e, hint) }
+    (* HINT_TEST: see open_hints in the lexer. *)
+    | HINT; hint = exp; HINT_TEST; e = exp; END { HintedTest(e, hint) }
     | PROOF_OBJECT; e = exp; END { ProofObject(e) }
     | e1 = exp; AT_SYMBOL; e2 = exp { ListConcat(e1, e2) }
     | e1 = exp; CONS; e2 = exp { Cons(e1, e2) }
