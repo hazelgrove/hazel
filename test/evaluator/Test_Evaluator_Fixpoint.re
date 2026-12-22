@@ -13,6 +13,8 @@ let fix_binder_names = (e: Language.Exp.t): list(string) => {
               ~f=f => names := [f, ...names^],
               Language.Pat.get_var(p),
             )
+          /* Intentionally a wildcard: no other form is a fixpoint, and
+             continue visits the parts of each. */
           | _ => ()
           };
           continue(e);
