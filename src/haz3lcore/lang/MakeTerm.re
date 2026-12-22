@@ -1647,11 +1647,8 @@ and mod_term: unsorted => TermBase.Mod.term = {
       | Post(_) => holds_item ? hole(tm) : ModExp(e)
       | Op(_) => hole(tm)
       };
-    /* Keep face/invalid tiles: kids_of_unsorted is empty for a leaf
-       invalid, so Mod.hole would erase the token and `{ o^o }` would
-       disagree with Menhir. */
-    | Invalid(s) => Invalid(s)
-    /* every other expression is an item as it stands */
+    /* Any expression can be an item. Keep even an invalid expression
+       intact, as Menhir does: a leaf has no kids to recover from a hole. */
     | _ => ModExp(e)
     };
   };

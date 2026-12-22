@@ -805,6 +805,10 @@ let tests =
                  `Quick,
                  () => {
                    exp_check(invalid(tok), tok);
+                   exp_check(
+                     module_([Mod.mod_exp(invalid(tok))]),
+                     "{ " ++ tok ++ " }",
+                   );
                    /* Term → text → term keeps the same invalid payload. */
                    let printed =
                      Haz3lcore.(
