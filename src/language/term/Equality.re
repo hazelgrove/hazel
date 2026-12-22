@@ -643,7 +643,7 @@ let equality =
         pat_names_equal(alphas_exp, alphas_typ, p1, p2)
         |> Option.filter(~f=_ => exp'(e1, e2))
         |> Option.map(~f=bound => (bound, Alphas.empty))
-      | (Some(_), _)
+      | (Some(_), None)
       | (None, Some(_)) => None
       }
     | (ModLet(_, _), _) => None

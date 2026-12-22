@@ -1010,6 +1010,19 @@ let tests = (
       },
     ),
     test_case(
+      "module functions are equal only to functions of the same name",
+      `Quick,
+      () => {
+        let funlet = f => mod_with(Pat.ap(Pat.var(f), Pat.var("a")));
+        let plain = f => mod_with(Pat.var(f));
+        let eq = Equality.semantic.exp;
+        check(bool, "f(a) === f(a)", true, eq(funlet("f"), funlet("f")));
+        check(bool, "f(a) !== g(a)", false, eq(funlet("f"), funlet("g")));
+        check(bool, "f(a) !== f", false, eq(funlet("f"), plain("f")));
+        check(bool, "f !== f(a)", false, eq(plain("f"), funlet("f")));
+      },
+    ),
+    test_case(
       "signature type names are literal and do not shadow outer types",
       `Quick,
       () => {
