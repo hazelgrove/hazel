@@ -906,6 +906,10 @@ let (parse_cases, agreement_cases, read_back_cases) =
         ),
         menhir_maketerm_equivalent_test("projection from `_`", "_.a"),
         menhir_gives_up_test(
+          "a list type ending in a comma",
+          "type t = [Int,] in 1",
+        ),
+        menhir_gives_up_test(
           "a leading plus after an expression ascription",
           "x : + A + B",
         ),
