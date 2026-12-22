@@ -446,6 +446,29 @@ let entry_may_fit =
     ? Option.is_none(match_tup_label(ty))
     : TupleEntry.may_line_up(label_claim(ty), TupleEntry.term_claim(entry));
 
+/* A tuple's entries arranged as a product's are, each without a label with
+   the name of its place */
+let align_entries =
+    (tys: list(TupleEntry.t(t)), entries: list(TupleEntry.t('e)))
+    : list(TupleEntry.t('e)) =>
+  switch (
+    TupleEntry.arrange(
+      ~place=label_claim,
+      ~entry=TupleEntry.term_claim,
+      tys,
+      entries,
+    )
+    |> List.map2(tys, ~f=(ty, entry) =>
+         switch (match_tup_label(ty)) {
+         | Some((name, _)) => TupleEntry.with_inferred_label(name, entry)
+         | None => entry
+         }
+       )
+  ) {
+  | Ok(entries) => entries
+  | Unequal_lengths => entries
+  };
+
 /* match_tup_label in the shape LabeledTuple's helpers take */
 let get_label =
     (entry: TupleEntry.t(t))

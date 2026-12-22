@@ -87,6 +87,219 @@ let may_line_up = (c1: claim, c2: claim): bool =>
   | Differ => false
   };
 
+/* The name an entry's label is known to be, if it has one */
+let claimed_name = (c: claim): option(LabeledTuple.label) =>
+  switch (c) {
+  | Written(_, l) => Label.name(l)
+  | Open
+  | Closed => None
+  };
+
+type all_lined_up =
+  | Fit(list(slot))
+  | MayFit(list(slot))
+  | Misfit;
+
+let line_up_all = (cs1: list(claim), cs2: list(claim)): all_lined_up => {
+  /* A label hole cannot be a name another entry of its own tuple has. */
+  let ruled_out = (own: list(claim), hole: claim, across: claim): bool =>
+    switch (hole, across) {
+    | (Written(_, l), Written(_, l')) =>
+      switch (Label.status(l), Label.status(l')) {
+      | (UnknownLabel, Named(name)) =>
+        List.exists(own, ~f=c =>
+          Option.exists(claimed_name(c), ~f=LabeledTuple.equal_label(name))
+        )
+      | (UnknownLabel, NoLabel | UnknownLabel)
+      | (Named(_) | NoLabel, _) => false
+      }
+    | (Written(_), Open | Closed)
+    | (Open | Closed, _) => false
+    };
+  /* The names the open entries of the other side take from this one */
+  let given = (c: claim, across: claim, names) =>
+    switch (across) {
+    | Open => Option.to_list(claimed_name(c)) @ names
+    | Written(_)
+    | Closed => names
+    };
+  let rec go = (rest1, rest2, ~slots, ~all_known, ~given1, ~given2) =>
+    switch (rest1, rest2) {
+    | ([], []) =>
+      /* A name each side gives the other would label two entries. */
+      let repeats =
+        !List.is_empty(given1)
+        && !List.is_empty(given2)
+        && !
+             Set.are_disjoint(
+               String.Set.of_list(given1),
+               String.Set.of_list(given2),
+             );
+      if (repeats) {
+        Misfit;
+      } else {
+        all_known ? Fit(List.rev(slots)) : MayFit(List.rev(slots));
+      };
+    | ([], [_, ..._])
+    | ([_, ..._], []) => Misfit
+    | ([c1, ...rest1], [c2, ...rest2]) =>
+      let go =
+        go(
+          rest1,
+          rest2,
+          ~given1=given(c1, c2, given1),
+          ~given2=given(c2, c1, given2),
+        );
+      switch (line_up(c1, c2)) {
+      | Differ => Misfit
+      | Agree(slot) => go(~slots=[slot, ...slots], ~all_known)
+      | NotKnownYet(slot) =>
+        ruled_out(cs1, c1, c2) || ruled_out(cs2, c2, c1)
+          ? Misfit : go(~slots=[slot, ...slots], ~all_known=false)
+      };
+    };
+  go(cs1, cs2, ~slots=[], ~all_known=true, ~given1=[], ~given2=[]);
+};
+
+/* How freely an entry can be placed, once no name is on both sides any more.
+   Entries of one of these fit the same places. */
+type freedom =
+  | AnyLabel
+  | AnyLabelYet
+  | OneName
+  | NoName;
+let freedom = (c: claim): freedom =>
+  switch (c) {
+  | Open => AnyLabel
+  | Closed => NoName
+  | Written(_, l) =>
+    switch (Label.status(l)) {
+    | UnknownLabel => AnyLabelYet
+    | Named(_) => OneName
+    | NoLabel => NoName
+    }
+  };
+
+let arrange =
+    (
+      ~place: 'p => claim,
+      ~entry: 'e => claim,
+      places: list('p),
+      entries: list('e),
+    )
+    : list('e) => {
+  let place_claims = List.map(places, ~f=place);
+  let entry_claims = List.map(entries, ~f=entry);
+  let count = (claims, freedoms) =>
+    List.count(claims, ~f=c =>
+      List.mem(freedoms, freedom(c), ~equal=Poly.equal)
+    );
+  /* How many entries have no place whatever the order: a name fits only
+     where any label does, on either side (Hall's theorem). */
+  let unplaced = (places, entries) => {
+    let any = [AnyLabel, AnyLabelYet];
+    Int.max(
+      0,
+      Int.max(
+        count(entries, [OneName]) - count(places, any),
+        count(places, [OneName]) - count(entries, any),
+      ),
+    );
+  };
+  /* Fills the places in order, each with the first entry of those that leave
+     the fewest entries unplaced */
+  let rec fill = (places, entries) =>
+    switch (places) {
+    | [] => []
+    | [place, ...places] =>
+      let without = i =>
+        List.filteri(entries, ~f=(j, _) => !Int.equal(i, j));
+      let cost = ((i, claim, _)) =>
+        (may_line_up(place, claim) ? 0 : 1)
+        + unplaced(places, List.map(without(i), ~f=fst));
+      let candidates =
+        List.mapi(entries, ~f=(i, (claim, e)) => (i, claim, e))
+        |> List.fold(~init=[], ~f=(seen, (_, claim, _) as candidate) =>
+             List.exists(seen, ~f=((_, claim', _)) =>
+               Poly.equal(freedom(claim), freedom(claim'))
+             )
+               ? seen : seen @ [candidate]
+           )
+        |> List.map(~f=candidate => (cost(candidate), candidate));
+      switch (
+        List.min_elt(candidates, ~compare=((cost1, _), (cost2, _)) =>
+          Int.compare(cost1, cost2)
+        )
+      ) {
+      | None => []
+      | Some((_, (i, _, e))) => [e, ...fill(places, without(i))]
+      };
+    };
+  switch (line_up_all(place_claims, entry_claims)) {
+  | Fit(_)
+  | MayFit(_) => entries
+  | Misfit when List.length(places) != List.length(entries) => entries
+  | Misfit =>
+    /* Entries go to the places of their names first. */
+    let by_name =
+      List.foldi(
+        List.zip_exn(entry_claims, entries),
+        ~init=String.Map.empty,
+        ~f=(i, by_name, (claim, e)) =>
+        switch (claimed_name(claim)) {
+        | Some(name) =>
+          Map.update(by_name, name, ~f=found =>
+            Option.value(found, ~default=[]) @ [(i, e)]
+          )
+        | None => by_name
+        }
+      );
+    let (_, named) =
+      List.fold_map(place_claims, ~init=by_name, ~f=(by_name, claim) =>
+        switch (
+          claimed_name(claim)
+          |> Option.bind(~f=name =>
+               Map.find(by_name, name) |> Option.map(~f=es => (name, es))
+             )
+        ) {
+        | Some((name, [found, ...rest])) => (
+            Map.set(by_name, ~key=name, ~data=rest),
+            Some(found),
+          )
+        | Some((_, []))
+        | None => (by_name, None)
+        }
+      );
+    let taken =
+      Int.Set.of_list(List.filter_map(named, ~f=Option.map(~f=fst)));
+    let left =
+      List.zip_exn(entry_claims, entries)
+      |> List.filteri(~f=(i, _) => !Set.mem(taken, i));
+    let places_left =
+      List.zip_exn(place_claims, named)
+      |> List.filter_map(~f=((claim, found)) =>
+           Option.is_none(found) ? Some(claim) : None
+         );
+    /* If the names left over cannot all be placed, they are what is wrong,
+       and their entries go where an entry without a label would. */
+    let left =
+      unplaced(places_left, List.map(left, ~f=fst)) == 0
+        ? left
+        : List.map(left, ~f=((claim, e)) =>
+            (Option.is_some(claimed_name(claim)) ? Closed : claim, e)
+          );
+    let (_, arranged) =
+      List.fold_map(named, ~init=fill(places_left, left), ~f=(rest, found) =>
+        switch (found, rest) {
+        | (Some((_, e)), _) => (rest, Some(e))
+        | (None, [e, ...rest]) => (rest, Some(e))
+        | (None, []) => ([], None)
+        }
+      );
+    List.filter_opt(arranged);
+  };
+};
+
 /* Two finished values: an entry without a written label has none */
 let labels_agree = (e1: t('e1), e2: t('e2)): option(bool) => {
   let closed = entry => claim(~unwritten=_ => Closed, entry);

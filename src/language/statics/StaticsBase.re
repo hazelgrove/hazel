@@ -427,9 +427,11 @@ let rec refined_where_consistent =
       /* Paired by label where they share one, as a tuple's entries are,
          and otherwise in order. The result keeps syn's order. */
       let anas =
-        LabeledTuple.rearrange(
-          Typ.get_label, Typ.get_label, syns, anas, (_, ana) =>
-          ana
+        TupleEntry.arrange(
+          ~place=Typ.label_claim,
+          ~entry=Typ.label_claim,
+          syns,
+          anas,
         );
       Prod(List.map2_exn(anas, syns, ~f=refine_entry)) |> Typ.temp;
     | (Arrow(ana_in, ana_out), Arrow(syn_in, syn_out)) =>

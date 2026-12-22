@@ -314,29 +314,38 @@ let match_entries =
       !List.is_empty(check_label(~expected_labels, ~repeated, l))
     | Unlabeled(_) => false
     };
-  /* The label an entry is matched by. A repeated one is matched like one that
-     ana does not have, so that it takes no other entry's place: by a name no
+  /* What an entry is matched by. A repeated label is matched like one that
+     ana does not have, so that it takes no other entry's place: as a name no
      label has. */
-  let matched_label = (entry: TupleEntry.t('e)) =>
+  let claim = (entry: TupleEntry.t('e)): TupleEntry.claim =>
     switch (entry) {
-    | Labeled(_, l, _) when List.mem(repeated, l, ~equal=phys_equal) =>
-      Some("")
+    | Labeled(eq, l, _) when List.mem(repeated, l, ~equal=phys_equal) =>
+      Written(eq, Label.temp(Label("")))
     | Labeled(_)
-    | Unlabeled(_) => TupleEntry.known_label_name(entry)
+    | Unlabeled(_) => TupleEntry.term_claim(entry)
     };
   let nothing_expected = Grammar.Unlabeled(Unknown(Internal) |> Typ.temp);
   /* An unlabeled entry matched to a labeled field records the label it is
      inferred to have. */
-  let match_with_ana = entries =>
-    MatchedTyp.prod_strict(
-      ctx,
-      List.map(~f=entry => (None: option(string), entry), entries),
-      ((_, entry) as matched) =>
-        matched_label(entry) |> Option.map(~f=name => (name, matched)),
-      ana,
-      (name, (_, entry)) =>
-        (TupleEntry.inferred_label(name, entry), entry),
-    );
+  let match_with_ana = entries => {
+    let (entries, tys) = MatchedTyp.prod_strict(ctx, entries, claim, ana);
+    let unnamed = List.map(~f=entry => (None: option(string), entry));
+    switch (tys) {
+    | None => (unnamed(entries), None)
+    | Some(fields) => (
+        List.map2_exn(fields, entries, ~f=(field, entry) =>
+          (
+            Typ.match_tup_label(field)
+            |> Option.bind(~f=((name, _)) =>
+                 TupleEntry.inferred_label(name, entry)
+               ),
+            entry,
+          )
+        ),
+        tys,
+      )
+    };
+  };
   /* Its own error, if not one check_label sees */
   let malformed = (entry: TupleEntry.t('e)) =>
     switch (entry) {

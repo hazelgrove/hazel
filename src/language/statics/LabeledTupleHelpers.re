@@ -25,14 +25,7 @@ let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
       switch (exp.term) {
       | Parens(inner) => Ok(align(expected_ty, inner))
       | Tuple(ds) =>
-        let arranged =
-          LabeledTuple.rearrange(
-            Typ.get_label,
-            TupleEntry.get_label,
-            tys,
-            ds,
-            TupleEntry.with_inferred_label,
-          );
+        let arranged = Typ.align_entries(tys, ds);
         let arranged =
           List.length(tys) == List.length(arranged)
             ? List.map2_exn(tys, arranged, ~f=align_entry) : arranged;

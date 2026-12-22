@@ -8,22 +8,10 @@ let arrow_tolerant: (Ctx.t, Typ.t) => (Typ.t, Typ.t);
 let poly_pair_tolerant:
   (Ctx.t, Typ.t) => (option(Grammar.tpat_t(IdTagged.IdTag.t)), Typ.t);
 let prod_strict:
-  (
-    Ctx.t,
-    list('a),
-    'a => option((LabeledTuple.label, 'a)),
-    Typ.t,
-    (LabeledTuple.label, 'a) => 'a
-  ) =>
+  (Ctx.t, list('a), 'a => TupleEntry.claim, Typ.t) =>
   (list('a), option(list(TupleEntry.t(Typ.t))));
 let prod:
-  (
-    Ctx.t,
-    list('a),
-    'a => option((LabeledTuple.label, 'a)),
-    Typ.t,
-    (LabeledTuple.label, 'a) => 'a
-  ) =>
+  (Ctx.t, list('a), 'a => TupleEntry.claim, Typ.t) =>
   (list('a), list(TupleEntry.t(Typ.t)));
 let list_strict: (Ctx.t, Typ.t) => option(Grammar.typ_t(IdTagged.IdTag.t));
 let list_tolerant: (Ctx.t, Typ.t) => Typ.t;

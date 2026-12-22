@@ -47,6 +47,27 @@ let line_up: (claim, claim) => lined_up;
 /* Whether two entries fit each other or may yet, by line_up */
 let may_line_up: (claim, claim) => bool;
 
+/* Whether two tuples fit each other in place, as far as their labels go, and
+   the labels a tuple that is both would have. Besides line_up of each pair
+   of entries, no tuple has a label twice: (?, a=Int) and (a=Int, ?) do not
+   fit, as both entries would be labeled a, nor can a label hole be a name
+   that its own tuple has already. A label one tuple repeats by itself is an
+   error of its own, and is not counted. */
+type all_lined_up =
+  | Fit(list(slot))
+  | MayFit(list(slot)) /* once the label holes are filled */
+  | Misfit;
+let line_up_all: (list(claim), list(claim)) => all_lined_up;
+
+/* The entries in the order of the places they go to, given what each says
+   about its label. They stay as they are if they fit or may fit in place
+   (line_up_all). Otherwise each goes to the place of its name, if there is
+   one, and the others keep their order as far as line_up lets them. Whenever
+   some order may fit, this is one that may. If none does, as many entries as
+   can have a place that fits. */
+let arrange:
+  (~place: 'p => claim, ~entry: 'e => claim, list('p), list('e)) => list('e);
+
 /* Whether two finished values' labels agree, by line_up; None if it is not
    known yet */
 let labels_agree: (t('e1), t('e2)) => option(bool);

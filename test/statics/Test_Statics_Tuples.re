@@ -151,8 +151,13 @@ module ExplicitNonlabelSlots = {
   let tests = [
     LetPatternLabels.marks(
       "A labeled definition misfits an explicitly unlabeled pattern",
+      "let (_=a, _=b) = (a=1, 2) in a",
+      ["Unexpected label a; no labels were expected"],
+    ),
+    /* b may have any label (2782/F89) */
+    LetPatternLabels.no_marks(
+      "A labeled definition goes past an explicitly unlabeled pattern",
       "let (_=a, b) = (a=1, 2) in a",
-      ["Expecting type (_=?, ?) but got inconsistent type (a=Int, Int)"],
     ),
     LetPatternLabels.marks(
       "A function keeps its explicitly unlabeled parameter",
@@ -400,6 +405,27 @@ module OpenEntries = {
     LetPatternLabels.no_marks(
       "An unknown entry leaves the unlabeled one to the label",
       "(2, b=1) : (?, a=Int)",
+    ),
+    /* 2782/F89 */
+    LetPatternLabels.no_marks(
+      "A labeled entry leaves the place without a label to one without",
+      "(b=1, 2) : (Int, ?)",
+    ),
+    LetPatternLabels.no_marks(
+      "An entry written with _ leaves the label to one without",
+      "(_=1, 2) : (a=Int, Int)",
+    ),
+    LetPatternLabels.no_marks(
+      "An entry written with _ goes behind one that takes the label",
+      "(2, _=1) : (Int, a=Int)",
+    ),
+    LetPatternLabels.no_marks(
+      "Pattern entries go where their labels let them",
+      "fun ((b=x, y) : (Int, ?)) -> (x, y)",
+    ),
+    LetPatternLabels.no_marks(
+      "Arguments go where their labels let them",
+      "let f = fun (x : (a=Int, Int)) -> x in (f(_=1, 2), f(_=1, _))",
     ),
     /* 2782/F76: ? without a label may have one, and `_` may not */
     LetPatternLabels.marks(

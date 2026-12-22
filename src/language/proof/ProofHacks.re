@@ -181,10 +181,7 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
     | LabelLit(name) =>
       Typ.equal(ty, Label(name) |> Typ.temp) ? Some([]) : None
     | Tuple(l1) =>
-      let (l1, ts) =
-        MatchedTyp.prod(ctx, l1, TupleEntry.get_label, ty, (_, entry) =>
-          entry
-        );
+      let (l1, ts) = MatchedTyp.prod(ctx, l1, TupleEntry.term_claim, ty);
       /* A label not known yet may still be filled to fit */
       let entry_var_entry =
           (entry: TupleEntry.t(DHPat.t), field: TupleEntry.t(Typ.t)) =>

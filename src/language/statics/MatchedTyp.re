@@ -63,26 +63,21 @@ let poly_pair_tolerant = (ctx, ty) =>
   poly_pair(ctx, ty)
   |> Option.value(~default=(None, Unknown(Internal) |> temp));
 
-/* The elements rearranged to the product's fields, and the fields */
+/* The elements arranged as the product's fields are, by what each says about
+   its label (TupleEntry.arrange), and the fields */
 let rec prod_strict
         : type a.
-            (
-              Ctx.t,
-              list(a),
-              a => option((string, a)),
-              Typ.t,
-              (string, a) => a
-            ) =>
+            (Ctx.t, list(a), a => TupleEntry.claim, Typ.t) =>
             (list(a), option(list(TupleEntry.t(Typ.t)))) =
-        (ctx: Ctx.t, es, get_label_es, ty: Typ.t, constructor) => {
+        (ctx: Ctx.t, es, claim, ty: Typ.t) => {
   switch (term_of(head(ctx, ty))) {
-  | Parens(ty) => prod_strict(ctx, es, get_label_es, ty, constructor)
+  | Parens(ty) => prod_strict(ctx, es, claim, ty)
   | Prod(tys) =>
     if (List.length(es) != List.length(tys)) {
       (es, None);
     } else {
       (
-        LabeledTuple.rearrange(get_label, get_label_es, tys, es, constructor),
+        TupleEntry.arrange(~place=label_claim, ~entry=claim, tys, es),
         Some(tys),
       );
     }
@@ -98,8 +93,8 @@ let rec prod_strict
   };
 };
 
-let prod = (ctx, es, get_label_es, ty, constructor) => {
-  let (es, tys_opt) = prod_strict(ctx, es, get_label_es, ty, constructor);
+let prod = (ctx, es, claim, ty) => {
+  let (es, tys_opt) = prod_strict(ctx, es, claim, ty);
   (
     es,
     tys_opt

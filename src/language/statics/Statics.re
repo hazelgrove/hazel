@@ -1700,14 +1700,7 @@ and uexp_to_info_map =
           let num_args = List.length(args);
           switch (MatchedTyp.args(ctx, ty_in, num_args)) {
           | Ok(fields) =>
-            let args =
-              LabeledTuple.rearrange(
-                Typ.get_label,
-                TupleEntry.get_label,
-                fields,
-                args,
-                TupleEntry.with_inferred_label,
-              );
+            let args = Typ.align_entries(fields, args);
             let arg_values = List.map(args, ~f=TupleEntry.value);
             let ty_ins = List.map(fields, ~f=TupleEntry.value);
             let ((args_infos, args_elabs), m) =
@@ -1964,16 +1957,7 @@ and uexp_to_info_map =
           Typ.term_of(Typ.weak_head_normalize(ctx, p_syn.ty)),
         ) {
         | (Tuple(ds), Prod(tys)) =>
-          Tuple(
-            LabeledTuple.rearrange(
-              Typ.get_label,
-              TupleEntry.get_label,
-              tys,
-              ds,
-              TupleEntry.with_inferred_label,
-            ),
-          )
-          |> def_rewrap
+          Tuple(Typ.align_entries(tys, ds)) |> def_rewrap
         | (_, _) => def
         };
       /* Some(n) when the definition is function-shaped: n functions for

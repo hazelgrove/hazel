@@ -99,6 +99,13 @@ let may_line_up: (TupleEntry.t(t), TupleEntry.t(t)) => bool;
 let entry_may_fit:
   (~label_is_marked: bool, TupleEntry.t(t), TupleEntry.t('e)) => bool;
 
+/* A tuple's entries in the order of the product's they go with
+   (TupleEntry.arrange), an entry without a label with the name of its
+   place. A tuple of another size is left as it is. */
+let align_entries:
+  (list(TupleEntry.t(t)), list(TupleEntry.t('e))) =>
+  list(TupleEntry.t('e));
+
 let match_tup_optional_label:
   TupleEntry.t(t) => option((option(LabeledTuple.label), t));
 
