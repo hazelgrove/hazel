@@ -568,24 +568,6 @@ let tests = (
         );
       },
     ),
-    /* A form missing a delimiter prints no holes for that delimiter's
-       operands. */
-    test_case("An incomplete form reprints as typed", `Quick, () =>
-      List.iter(
-        ~f=
-          text => {
-            let squeeze = s => String.filter(s, ~f=c => !Char.equal(c, ' '));
-            let printed =
-              print_seg(
-                exp_to_segment(
-                  Option.value_exn(Parser.to_term(text, ~root=Exp)),
-                ),
-              );
-            check(string, text, squeeze(text), squeeze(printed));
-          },
-        ["let y", "if 1 then 2", "type t = Int"],
-      )
-    ),
     test_case("Unit type", `Quick, () => {
       check(
         string,
@@ -2583,8 +2565,116 @@ let hole_operator_tests = (
   ],
 );
 
+/* An incomplete program prints as typed, without holes or space for the
+   delimiters it lacks, and on one line or several it reads back as the same
+   term: line breaks tell which operand a missing delimiter comes before. */
+let incomplete_layout_tests = (
+  "ExpToSegment.IncompleteLayout",
+  List.map(
+    [
+      "let y",
+      "let y = 1",
+      "let y = 1\n2",
+      "let x in 2",
+      "(let y)",
+      "f(let y = 1)",
+      "if 1",
+      "if 1 then 2",
+      "if 1 else 2",
+      "if true\n1",
+      "if 1 then 2\n3",
+      "if 1 then let x = 2 in x",
+      "let y = if 1 then 2",
+      "fun x",
+      "fun x -> if 1 then 2",
+      "type T",
+      "type t = Int",
+      "type T = Int\n1",
+      "1, 2)",
+      "[1 + (2, 3",
+      "(1\n2",
+      "case 1 | x => 2\n3",
+      "test 1\n2",
+      "1:(a > b, c",
+      "let x = 1 i 2",
+    ],
+    ~f=text =>
+    test_case(
+      text,
+      `Quick,
+      () => {
+        let read = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
+        let print_without_grout =
+          Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
+        let term = read(text);
+        let eq =
+          Equality.(
+            equality({
+              ...syntactic_settings,
+              ignore_parens: true,
+            })
+          );
+        List.iter(
+          [true, false],
+          ~f=inline => {
+            let seg =
+              ExpToSegment.exp_to_segment(
+                ~settings=ExpToSegment.Settings.editable(~inline),
+                term,
+              );
+            let printed = print_seg(seg);
+            if (inline) {
+              /* the hole between two pieces prints as a space otherwise */
+              check(
+                string,
+                "on one line",
+                text,
+                print_without_grout(seg),
+              );
+            };
+            check(
+              bool,
+              "reads back: " ++ printed,
+              true,
+              eq.exp(term, read(printed)),
+            );
+          },
+        );
+      },
+    )
+  )
+  @ [
+    /* ProjectorInfo prints unknown types as `?` tiles. */
+    test_case(
+      "A `?` is printed where it was typed only",
+      `Quick,
+      () => {
+        let settings = {
+          ...ExpToSegment.Settings.editable(~inline=true),
+          show_unknown_as_hole: false,
+        };
+        List.iter(
+          ["type T", "type T in 2", "type T = ?", "type T = ? in 2"], ~f=text =>
+          check(
+            string,
+            text,
+            text,
+            print_seg(
+              ExpToSegment.exp_to_segment(
+                ~settings,
+                Option.value_exn(Parser.to_term(text, ~root=Exp)),
+              ),
+            ),
+          )
+        );
+      },
+    ),
+  ],
+);
+
 let all = [
   hole_operator_tests,
+  incomplete_layout_tests,
   renamed_binder_tests,
   tests,
   pad_ids_tests,

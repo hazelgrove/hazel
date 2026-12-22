@@ -5,6 +5,7 @@ open Poly;
 let mk_space = Secondary.mk_space;
 let mk_newline = Secondary.mk_newline;
 let secondary_text = Secondary.get_string;
+let is_linebreak = Secondary.is_linebreak;
 open Language;
 
 /* Convert a list of Secondary.t to a Segment.t */
@@ -2114,6 +2115,14 @@ let invalid_to_pretty = (id, sort, str): pretty => {
   ]);
 };
 
+/* A child between two delimiters, spaced from them. */
+let pad_child = (l: Token.t, child: Segment.t, r: Token.t): Segment.t => {
+  let lspace = should_add_space(l, child |> Segment.first_string);
+  let rspace = should_add_space(child |> Segment.last_string, r);
+  (lspace ? [Secondary(mk_space(Id.mk()))] : [])
+  @ (rspace ? child @ [Secondary(mk_space(Id.mk()))] : child);
+};
+
 /* Settings-aware form builder: the family member at the given out
    sort (the printer always targets a specific registered row).
    PreserveExact: no heuristic spacing (children already have stored secondary)
@@ -2149,12 +2158,7 @@ let mk_form =
       children
     | AutoFormat =>
       Aba.map_abas(
-        ((l, child, r)) => {
-          let lspace = should_add_space(l, child |> Segment.first_string);
-          let rspace = should_add_space(child |> Segment.last_string, r);
-          (lspace ? [Secondary(mk_space(Id.mk()))] : [])
-          @ (rspace ? child @ [Secondary(mk_space(Id.mk()))] : child);
-        },
+        ((l, child, r)) => pad_child(l, child, r),
         Aba.mk(form.label, children),
       )
       |> Aba.get_bs
@@ -4493,6 +4497,20 @@ let collect_operators = (any: Any.t): Id.Set.t => {
   acc^;
 };
 
+/* The holes someone wrote. Any other is implied by the text around it, even
+   where the settings print it as a `?` too. */
+let collect_written_holes = (any: Any.t): Id.Set.t => {
+  let acc = ref(Id.Set.empty);
+  iter_annotations(
+    ann =>
+      if (Option.is_some(hole_lexeme(ann))) {
+        List.iter(ann.ids, ~f=id => acc := Id.Set.add(acc^, id));
+      },
+    any,
+  );
+  acc^;
+};
+
 let collect_ids = (any: Any.t): Id.Set.t => {
   let acc = ref(Id.Set.empty);
   iter_annotations(
@@ -4501,6 +4519,25 @@ let collect_ids = (any: Any.t): Id.Set.t => {
   );
   acc^;
 };
+
+/* [after] behind the pieces [before] (reversed), spaced as if printed side by
+   side. For where a delimiter between the two was taken out. */
+let append_spaced =
+    (
+      ~secondary: Settings.secondary_handling,
+      before: Segment.t,
+      after: Segment.t,
+    )
+    : Segment.t =>
+  switch (before, after) {
+  | ([last, ..._], [_, ..._]) =>
+    switch (concat_segment(~secondary, [last], after)) {
+    | [_, ...after] => List.rev_append(after, before)
+    | [] => before
+    }
+  | ([], _)
+  | (_, []) => List.rev_append(after, before)
+  };
 
 /* Parentheses the printer put around a part that turns out to lack its own
    first or last delimiter come off again: they would pair with the delimiter
@@ -4516,17 +4553,6 @@ let rec drop_crossed_parens =
     | Secondary(_)
     | Projector(_) => false
     };
-  /* Spaces what a pair stood between as it is spaced without one. */
-  let join = (before: Segment.t, after: Segment.t): Segment.t =>
-    switch (before, after) {
-    | ([last, ..._], [_, ..._]) =>
-      switch (concat_segment(~secondary, [last], after)) {
-      | [_, ...after] => List.rev_append(after, before)
-      | [] => before
-      }
-    | ([], _)
-    | (_, []) => List.rev_append(after, before)
-    };
   List.fold_left(seg, ~init=([], false), ~f=((before, dropped), p: Piece.t) =>
     switch (p) {
     | Tile(t) =>
@@ -4535,7 +4561,7 @@ let rec drop_crossed_parens =
       switch (t.form, children) {
       | (Compound(Parens), [child])
           when !Id.Set.mem(written, t.id) && List.exists(child, ~f=is_open) => (
-          join(before, child),
+          append_spaced(~secondary, before, child),
           true,
         )
       | _ =>
@@ -4544,11 +4570,17 @@ let rec drop_crossed_parens =
             ...t,
             children,
           });
-        (dropped ? join(before, [p]) : [p, ...before], false);
+        (
+          dropped ? append_spaced(~secondary, before, [p]) : [p, ...before],
+          false,
+        );
       };
     | Grout(_)
     | Secondary(_)
-    | Projector(_) => (dropped ? join(before, [p]) : [p, ...before], false)
+    | Projector(_) => (
+        dropped ? append_spaced(~secondary, before, [p]) : [p, ...before],
+        false,
+      )
     }
   )
   |> fst
@@ -4596,53 +4628,127 @@ let rec remold_printed =
      );
 };
 
-/* Walks a run of pieces with an accumulator: a program is one long run, and
+/* Takes the delimiters a term was read as missing out of its print, and with
+   them what was printed only for their sake: the hole of an operand that is
+   not there, and under AutoFormat, where all whitespace is the printer's, the
+   space and line breaks beside them.
+
+   Walks a run of pieces with an accumulator: a program is one long run, and
    a stack frame per piece would overflow on a long one. */
 let rec strip_synthesized_shards =
         (
           ~secondary: Settings.secondary_handling,
+          ~written_holes: Id.Set.t,
           masks: Id.Map.t(IdTagged.IdTag.incomplete_mask),
           seg: Segment.t,
         )
         : Segment.t => {
-  /* Plain list append, not the file's, which spaces what it joins: the
-     pieces here were printed already, and `]t` would come out as `] t`. */
+  /* Plain list append, not the file's, which spaces what it joins: what is
+     to be spaced here goes through append_spaced. */
   let (@) = list_append;
   /* A form missing a delimiter still has a hole for each operand that
      delimiter would introduce (`let y` is `let y = ? in ?`). Such a hole
      is printed only where its delimiter is, or it reads back as part of the
      operand before it: `let y ? ?` makes `y ? ?` the pattern. A hole the
-     user typed prints as a token, not grout, and stays. */
-  let is_implicit_hole = (seg: Segment.t): bool =>
-    switch (
-      List.filter(seg, ~f=(p: Piece.t) =>
-        switch (p) {
-        | Secondary(_) => false
-        | Tile(_)
-        | Grout(_)
-        | Projector(_) => true
-        }
-      )
-    ) {
-    | [Grout({ shape: Convex, _ })] => true
-    /* an operand someone wrote, or nothing */
-    | _ => false
+     user typed stays. */
+  let is_implied_hole = (p: Piece.t): bool =>
+    switch (p) {
+    | Grout({ shape: Convex, _ }) => true
+    | Tile({ form: Tok(t), id, _ }) =>
+      Token.is_explicit_hole(t) && !Id.Set.mem(written_holes, id)
+    | Tile({ form: TokInfix(_) | Compound(_), _ })
+    | Grout({ shape: Concave, _ })
+    | Secondary(_)
+    | Projector(_) => false
     };
-  /* The whitespace and comments around a dropped hole: the user's own under
-     PreserveExact (the space of ` )`), made up for the hole otherwise. */
-  let kept_secondary = (seg: Segment.t): Segment.t =>
+  let (is_exact, spaced) =
     switch (secondary) {
-    | PreserveExact => List.filter(seg, ~f=Piece.is_secondary)
-    | AutoFormat => []
+    | PreserveExact => (true, List.append)
+    | AutoFormat => (
+        false,
+        ((l, r) => List.rev(append_spaced(~secondary, List.rev(l), r))):
+          (Segment.t, Segment.t) => Segment.t,
+      )
     };
-  /* Drops a leading implicit hole. */
-  let drop_implicit_hole = (seg: Segment.t): Segment.t => {
-    let (before, after) = List.split_while(seg, ~f=Piece.is_secondary);
-    switch (after) {
-    | [Grout({ shape: Convex, _ }), ...rest] =>
-      kept_secondary(before) @ rest
-    /* an operand someone wrote */
-    | _ => seg
+  let trim = (seg: Segment.t): Segment.t => {
+    let trim_start = List.drop_while(~f=Piece.is_secondary);
+    is_exact ? seg : seg |> trim_start |> List.rev |> trim_start |> List.rev;
+  };
+  /* An operand someone wrote, or what is left of one that is implied: the
+     user's own whitespace and comments (the space of ` )`). */
+  let operand = (seg: Segment.t): Segment.t =>
+    switch (List.filter(seg, ~f=p => !Piece.is_secondary(p))) {
+    | [p] when is_implied_hole(p) =>
+      is_exact ? List.filter(seg, ~f=Piece.is_secondary) : []
+    /* an operand someone wrote, or nothing */
+    | _ => trim(seg)
+    };
+  /* A line break tells what comes before a missing delimiter from what comes
+     after (CanonicalCompletion, PARTITION), so before one, there is none. */
+  let on_one_line = (seg: Segment.t): Segment.t =>
+    is_exact
+      ? seg
+      : List.map(seg, ~f=(p: Piece.t) =>
+          switch (p) {
+          | Secondary(w) when is_linebreak(w) =>
+            Piece.Secondary(mk_space(w.id))
+          | Secondary(_)
+          | Tile(_)
+          | Grout(_)
+          | Projector(_) => p
+          }
+        );
+  /* What follows a form whose last delimiter is missing: the form's last
+     operand, if it takes one there, or else another piece of the hole that
+     the form is in. Either starts the next line, or it would be read before
+     that delimiter: `if true` and `1` below it is an `else`, `if true 1` a
+     `then`. */
+  let after_missing_end =
+      (
+        acc: Segment.t,
+        ~takes_operand: bool,
+        ~has_prefix: bool,
+        rest: Segment.t,
+      ) => {
+    let (space, next) = List.split_while(rest, ~f=Piece.is_secondary);
+    let on_next_line = (
+      [Piece.Secondary(mk_newline(Id.mk())), ...acc],
+      next,
+    );
+    switch (next) {
+    | [p, ...rest] when takes_operand && is_implied_hole(p) =>
+      is_exact
+        ? (List.rev_append(space, acc), rest)
+        : (
+          switch (List.split_while(rest, ~f=Piece.is_secondary)) {
+          | (_, []) => (acc, [])
+          | (_, [p, ...rest]) => (
+              switch (append_spaced(~secondary, acc, [p])) {
+              | [_, ...acc] => acc
+              | [] => acc
+              },
+              [p, ...rest],
+            )
+          }
+        )
+    /* the user's own whitespace, or that after a delimiter's prefix */
+    | _ when is_exact || has_prefix => (acc, rest)
+    | [] => (acc, [])
+    | [_, ..._] when takes_operand => on_next_line
+    | [Grout({ shape: Concave, _ }) as g, ...rest] => (
+        /* the hole ends the line: before the operand, it would indent it */
+        [Piece.Secondary(mk_newline(Id.mk())), g, ...acc],
+        List.drop_while(rest, ~f=Piece.is_secondary),
+      )
+    /* the form is the operand of what follows, which cannot start a line but
+       goes on the one before (CanonicalCompletion, PARTITION) */
+    | [
+        Grout({ shape: Convex, _ }) | Tile(_) | Projector(_) | Secondary(_),
+        ..._,
+      ] => (
+        acc,
+        rest,
+      )
     };
   };
   let rec go = (acc: Segment.t, seg: Segment.t): Segment.t =>
@@ -4650,7 +4756,10 @@ let rec strip_synthesized_shards =
     | [] => List.rev(acc)
     | [Tile(t), ...rest] =>
       let children =
-        List.map(~f=strip_synthesized_shards(~secondary, masks), t.children);
+        List.map(
+          ~f=strip_synthesized_shards(~secondary, ~written_holes, masks),
+          t.children,
+        );
       let rec is_subsequence = (xs: list(int), ys: list(int)) =>
         switch (xs, ys) {
         | ([], _) => true
@@ -4662,7 +4771,14 @@ let rec strip_synthesized_shards =
       | Some({ present: [], _ }) =>
         /* Fully synthetic tile (e.g. the case/end wrapped around an
            orphaned rule chain): drop it, splice out all children */
-        go(List.rev_append(List.concat(children), acc), rest)
+        go(
+          List.fold_left(children, ~init=acc, ~f=(acc, child) =>
+            is_exact
+              ? List.rev_append(child, acc)
+              : append_spaced(~secondary, acc, trim(child))
+          ),
+          rest,
+        )
       | Some({ present: orig, prefixes })
           when orig != t.shards && is_subsequence(orig, t.shards) =>
         /* General mask (prefix = trailing completion, suffix = leading,
@@ -4708,49 +4824,73 @@ let rec strip_synthesized_shards =
             )
           };
         let present = j => List.mem(orig, j, ~equal=Int.equal);
+        let last_shard = List.length(t.shards) - 1;
+        /* Child i, between shards i and i+1: as printed between the two,
+           else as what is left of it. */
         let child = i => {
           let c = List.nth_exn(children, i);
-          !present(i) && is_implicit_hole(c) ? kept_secondary(c) : c;
+          present(i) && present(i + 1)
+            ? c : present(i) ? trim(c) : operand(c);
         };
+        let join = List.fold_left(~f=spaced, ~init=[]);
         /* children a..b-1 with prefix tokens at interior dropped-
            shard boundaries; ~end_tok also emits the token for
            shard b (used past the last kept shard) */
         let span = (~end_tok, a: int, b: int): list(Piece.t) =>
-          List.init(b - a, ~f=k => a + k)
+          List.range(a, b)
           |> List.concat_map(~f=i =>
-               child(i) @ (i + 1 < b || end_tok ? tok(i + 1) : [])
-             );
+               [child(i), i + 1 < b || end_tok ? tok(i + 1) : []]
+             )
+          |> join;
+        /* spaced from the delimiters on both sides, as mk_form does */
+        let slot = (a: int, b: int): list(Piece.t) =>
+          is_exact || b == a + 1
+            ? span(~end_tok=false, a, b)
+            : pad_child(
+                Tile.token(t, a),
+                span(~end_tok=false, a, b),
+                Tile.token(t, b),
+              );
         let first = List.hd_exn(orig);
         let last = List.last_exn(orig);
         let before =
-          List.range(0, first) |> List.concat_map(~f=i => tok(i) @ child(i));
-        let after = span(~end_tok=true, last, List.length(children));
+          List.range(0, first)
+          |> List.concat_map(~f=i => [tok(i), child(i)])
+          |> join
+          |> on_one_line;
+        let after =
+          span(~end_tok=true, last, List.length(children)) |> on_one_line;
         let rec kept_slots = m =>
           switch (m) {
-          | [a, b, ...rest] => [
-              span(~end_tok=false, a, b),
-              ...kept_slots([b, ...rest]),
-            ]
+          | [a, b, ...rest] => [slot(a, b), ...kept_slots([b, ...rest])]
           | [_]
           | [] => []
           };
-        /* The operand after a dropped last delimiter follows the tile. */
-        let rest =
-          present(List.length(t.shards) - 1)
-            ? rest : drop_implicit_hole(rest);
-        let emitted =
-          List.concat([
-            before,
-            [
-              Piece.Tile({
-                ...t,
-                shards: orig,
-                children: kept_slots(orig),
-              }),
-            ],
-            after,
-          ]);
-        go(List.rev_append(emitted, acc), rest);
+        let kept =
+          Piece.Tile({
+            ...t,
+            shards: orig,
+            children: kept_slots(orig),
+          });
+        let emitted = join([before, [kept], after]);
+        let acc =
+          is_exact || first == 0
+            ? List.rev_append(emitted, acc)
+            : append_spaced(~secondary, acc, emitted);
+        let (acc, rest) =
+          present(last_shard)
+            ? (acc, rest)
+            : after_missing_end(
+                acc,
+                ~takes_operand=
+                  switch (snd(Tile.shapes(t))) {
+                  | Concave(_) => true
+                  | Convex => false
+                  },
+                ~has_prefix=!List.is_empty(tok(last_shard)),
+                rest,
+              );
+        go(acc, rest);
       /* no mask, or one that drops nothing: the tile prints whole */
       | None
       | Some({ present: [_, ..._], _ }) =>
@@ -4803,7 +4943,12 @@ let finish =
       seg;
     } else {
       let seg =
-        strip_synthesized_shards(~secondary=settings.secondary, masks, seg);
+        strip_synthesized_shards(
+          ~secondary=settings.secondary,
+          ~written_holes=collect_written_holes(any),
+          masks,
+          seg,
+        );
       switch (written) {
       | None => seg
       | Some(written) =>
