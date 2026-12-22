@@ -108,8 +108,8 @@ type indent_gate =
   | AtBoundary;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type format =
-  | Spacing
-  | Pretty;
+  | TidySpacing
+  | Reformat;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type apply_target =
   | All

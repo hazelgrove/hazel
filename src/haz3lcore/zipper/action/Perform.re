@@ -330,7 +330,7 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
   };
 };
 
-/* Whole-buffer re-indentation, the first half of Format(Spacing). Lives
+/* Whole-buffer re-indentation, the first half of Format(TidySpacing). Lives
  * here, not in Indentation.re: PrettySegment depends on Indentation, and Zipper's
  * dependency cone reaches PrettySegment through ProbeProj. */
 let reindent_zipper = (z: Zipper.t): Zipper.t => {
@@ -454,15 +454,15 @@ let rec go =
       Printer.of_zipper(~holes="", z),
     )
     |> return(CantReparse)
-  | Format(Spacing) =>
+  | Format(TidySpacing) =>
     /* Re-indent, then canonicalize within-line spacing. Linebreaks
-       and comments untouched; caret restored as in Format(Pretty). */
+       and comments untouched; caret restored as in Format(Reformat). */
     let z = reindent_zipper(z);
     Some(
       CaretPreserving.transform(z, SpaceNormalize.go(~canonicalize=true)),
     )
     |> return(CantReparse);
-  | Format(Pretty) =>
+  | Format(Reformat) =>
     /* SpaceNormalize first: a no-op on parsed buffers (they can't
        contain bare glom junctions) but repairs the glom junctions in
        synthesized segments (agent/structural edits) so prettify is

@@ -569,12 +569,12 @@ let tests = (
         perform(parse(text), [Format(f)]) |> printed;
       let reindent = text => parse(text) |> Test_Editing.reindent |> printed;
       check(string, "re-indenting", indented, reindent(text));
-      check(string, "Spacing", indented, format(Spacing, text));
+      check(string, "tidying", indented, format(TidySpacing, text));
       check(
         string,
-        "Pretty",
+        "reformatting",
         "let f = fun x ->\n  # note one\n  note two #\n  x + 1 in\nf(1)",
-        format(Pretty, text),
+        format(Reformat, text),
       );
       check(
         string,

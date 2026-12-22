@@ -59,11 +59,11 @@ let default_keys = () => {
   on_os(
     ~is_mac=true,
     () => {
-      check(actions, "Cmd+S", [Format(Spacing)], press("cmd+s"));
+      check(actions, "Cmd+S", [Format(TidySpacing)], press("cmd+s"));
       check(
         actions,
         "Cmd+Shift+S",
-        [Format(Pretty)],
+        [Format(Reformat)],
         press("cmd+shift+s"),
       );
     },
@@ -71,11 +71,11 @@ let default_keys = () => {
   on_os(
     ~is_mac=false,
     () => {
-      check(actions, "Ctrl+S", [Format(Spacing)], press("ctrl+s"));
+      check(actions, "Ctrl+S", [Format(TidySpacing)], press("ctrl+s"));
       check(
         actions,
         "Ctrl+Shift+S",
-        [Format(Pretty)],
+        [Format(Reformat)],
         press("ctrl+shift+s"),
       );
     },
@@ -84,27 +84,32 @@ let default_keys = () => {
 
 let rebound_keys = () => {
   let overrides = [
-    (A.label(NormalizeSpacing), Some("ctrl+j")),
-    (A.label(PrettyPrint), Some("ctrl+shift+j")),
+    (A.label(TidySpacing), Some("ctrl+j")),
+    (A.label(Reformat), Some("ctrl+shift+j")),
   ];
   let press_rebound = press(~overrides);
-  check(actions, "new key", [Format(Spacing)], press_rebound("ctrl+j"));
   check(
     actions,
     "new key",
-    [Format(Pretty)],
+    [Format(TidySpacing)],
+    press_rebound("ctrl+j"),
+  );
+  check(
+    actions,
+    "new key",
+    [Format(Reformat)],
     press_rebound("ctrl+shift+j"),
   );
   check(actions, "old key", [], press_rebound("ctrl+s"));
   check(actions, "old key", [], press_rebound("ctrl+shift+s"));
   let overrides = [
-    (A.label(NormalizeSpacing), None),
-    (A.label(PrettyPrint), Some("ctrl+s")),
+    (A.label(TidySpacing), None),
+    (A.label(Reformat), Some("ctrl+s")),
   ];
   check(
     actions,
     "a key can move from one to the other",
-    [Format(Pretty)],
+    [Format(Reformat)],
     press(~overrides, "ctrl+s"),
   );
 };

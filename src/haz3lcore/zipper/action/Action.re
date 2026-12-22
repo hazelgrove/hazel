@@ -152,9 +152,10 @@ type indent_gate =
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type format =
-  /* re-indent + canonicalize within-line spacing */
-  | Spacing
-  | Pretty;
+  /* re-indent, then canonicalize the spaces within lines; keeps line breaks */
+  | TidySpacing
+  /* lay the whole program out again, choosing the line breaks */
+  | Reformat;
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type apply_target =

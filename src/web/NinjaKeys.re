@@ -29,7 +29,11 @@ let of_contextual_action =
   [%js
    {
      val id = action.label;
-     val title = action.label;
+     val title =
+       switch (action.description) {
+       | Some(description) => action.label ++ ": " ++ description
+       | None => action.label
+       };
      val mdIcon = Js.Optdef.option(action.mdIcon);
      val hotkey = Js.Optdef.option(action.hotkey);
      val section = Js.Optdef.option(action.section);

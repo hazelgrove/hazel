@@ -33,8 +33,8 @@ type t =
   | Statics
   | Livelit
   | Introduce
-  | NormalizeSpacing
-  | PrettyPrint
+  | TidySpacing
+  | Reformat
   | AddNewCodeScratchpad
   | AddNewDerivationScratchpad
   | RenameCurrentScratchpad
@@ -70,11 +70,13 @@ type t =
   | ToggleShowDocsFeedback;
 type action_meta = {
   label: string,
+  description: option(string),
   section,
   mdIcon: string,
   default_binding: binding,
 };
 let label: t => string;
+let description: t => option(string);
 let md_icon: t => string;
 let default_binding: t => binding;
 let in_section: section => list(t);

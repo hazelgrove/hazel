@@ -249,9 +249,30 @@ let code_display = (~globals: Globals.t): section => {
 };
 
 let editing = (~globals: Globals.t): section => {
+  /* The two formatting commands, with the keys that run them now */
+  let command = (a: ShortcutAction.t, action: Haz3lcore.Action.t): row => {
+    let key =
+      ShortcutAction.hotkey(~overrides=globals.settings.shortcut_overrides, a)
+      |> Option.value_map(~default="", ~f=key =>
+           " ("
+           ++ (
+             String.split(key, ~on='+')
+             |> List.map(~f=String.capitalize)
+             |> String.concat(~sep="+")
+           )
+           ++ ")"
+         );
+    Action(
+      ShortcutAction.label(a) ++ key,
+      Option.value(ShortcutAction.description(a), ~default=""),
+      globals.inject_global(ActiveEditor(action)),
+    );
+  };
   {
     s_name: "Editing",
     s_rows: [
+      command(TidySpacing, Format(TidySpacing)),
+      command(Reformat, Format(Reformat)),
       toggle(
         "Auto re-indent",
         globals.settings.core.auto_reindent,

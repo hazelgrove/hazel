@@ -562,8 +562,9 @@ let make_indent_spaces = (indent_level: int): Segment.t =>
 
 /* Whole-buffer re-indentation of a segment, as Perform.reindent_zipper does
  * for a zipper. Rewrites only the leading space runs after linebreaks, never
- * linebreaks themselves: tidying (Cmd+S) starts with this and keeps the
- * user's line breaks, while the pretty printer (Cmd+Shift+S) chooses them. */
+ * linebreaks themselves: Format(TidySpacing) starts with this and keeps
+ * the user's line breaks, while Format(Reformat) runs the pretty printer, which
+ * chooses them. */
 let reindent_segment = (seg: Segment.t): Segment.t =>
   fix_indentation_in_segment(level_map(seg), seg)
   |> follow_comments(~before=comment_columns(seg));
