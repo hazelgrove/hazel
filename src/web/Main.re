@@ -312,9 +312,6 @@ let start = default_model => {
         Haz3lcore.FocusEffect.keep_focus();
         /* Scroll-compensate when focus bar appears/disappears */
         JsUtil.setup_focus_bar_scroll_compensation();
-        /* Update floating elements (probe menus) to viewport coordinates */
-        FloatingElement.setup_scroll_listener();
-        FloatingElement.update_all();
         let editor =
           Page.Update.get_editor(model.model.current.current).editor;
         let zipper = editor.state.zipper;
@@ -340,6 +337,10 @@ let start = default_model => {
         ProbeStagger.update(~font_metrics);
         ScrollWidth.fit_code_boxes();
         SampleAnchor.consume();
+        /* Update floating elements (probe menus) to viewport coordinates,
+           once what they hang from has its place */
+        FloatingElement.setup_scroll_listener();
+        FloatingElement.update_all();
         seed_visible_rows(model, ~dispatch=a =>
           app_inject(a) |> Bonsai.Effect.Expert.handle(~on_exn=raise)
         );

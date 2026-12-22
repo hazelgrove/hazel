@@ -338,7 +338,6 @@
   transition:
     scale 0.1s ease-in-out,
     transform 0.1s ease-in-out,
-    translate 0.1s ease-in-out,
     top 0.1s ease-in-out;
 }
 
@@ -377,8 +376,9 @@
   --bottom-border-clr: var(--exp-shadow);
 }
 /* Structural layer: depth effects from call stack (colors from --depth-shadow).
- * Layout transforms (top/translate/height) stay on .sample so the whole
- * sample (including its context menu) moves together; visual box-shadow
+ * Layout offsets (top/height) stay on .sample so the whole sample moves
+ * together. They are not transforms (`translate`): the sample would become
+ * the containing block of its context menu, which is position: fixed; visual box-shadow
  * and border edges live on .value so they don't wrap the menu. */
 .live-offside.Many .sample:has(.value.depth-above) {
   position: relative;
@@ -390,7 +390,7 @@
   border-bottom-style: solid;
 }
 .live-offside.Many .sample:has(.value.depth-below) {
-  translate: 0 3px;
+  top: 3px;
   height: calc(1.45em - 4.25px);
 }
 .live-offside.Many .value.depth-below {
@@ -428,7 +428,7 @@
   box-shadow: 0 2.5px 0 var(--depth-shadow);
 }
 .live-offside.Many .sample:has(.value.depth-below.depth-1) {
-  translate: 0 0.75px;
+  top: 0.75px;
   height: calc(1.45em - 2px);
 }
 .live-offside.Many .value.depth-below.depth-1 {
@@ -437,7 +437,7 @@
 }
 
 .live-offside.Many .sample:has(.value.depth-below.depth-2) {
-  translate: 0 1.5px;
+  top: 1.5px;
   height: calc(1.45em - 2.75px);
 }
 .live-offside.Many .value.depth-below.depth-2 {
@@ -448,7 +448,7 @@
 }
 
 .live-offside.Many .sample:has(.value.depth-below.depth-3) {
-  translate: 0 2.25px;
+  top: 2.25px;
   height: calc(1.45em - 3.5px);
 }
 .live-offside.Many .value.depth-below.depth-3 {
@@ -460,7 +460,7 @@
 }
 
 .live-offside.Many .sample:has(.value.depth-below.depth-4) {
-  translate: 0 3px;
+  top: 3px;
   height: calc(1.45em - 4.25px);
 }
 .live-offside.Many .value.depth-below.depth-4 {
@@ -477,7 +477,7 @@
  * natural height. Clamped, the sample-group's align-items:center put
  * the ~1-row box a third of the way down the group, so its overflowing
  * content sat a full row below its unclamped (depth-same/above)
- * neighbours and jumped as the focus moved. The translate stays: that
+ * neighbours and jumped as the focus moved. The offset stays: that
  * IS the stagger. Placed after the depth-N rules to outrank them. */
 .live-offside.Many .sample:has(.value.depth-below):has(.value-rich) {
   height: auto;
@@ -872,13 +872,12 @@
  * CSS — so no override is needed here. */
 
 /* Many-mode depth-stacking hardcodes a one-row .sample height (right for
- * inline cells); release it + the translate in drawer mode so multi-row
+ * inline cells); release it + the offset in drawer mode so multi-row
  * cells aren't clamped. */
 .below-wrapper .live-offside.Many .sample:has(.value.depth-above),
 .below-wrapper .live-offside.Many .sample:has(.value.depth-below) {
   height: auto;
   top: auto;
-  translate: none;
 }
 
 /* --- Inner: call display section --- */
