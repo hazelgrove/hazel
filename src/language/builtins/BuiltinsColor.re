@@ -23,7 +23,7 @@ let ty = C.typ.term;
 
 /* Lightness and alpha are percentages; chroma is unbounded in principle but
    negative values are meaningless. Hue wraps rather than clamps. */
-let clamp = (lo, hi, x) => Stdlib.Float.min(hi, Stdlib.Float.max(lo, x));
+let clamp = (lo, hi, x) => HazelFloat.clamp(x, ~lo, ~hi);
 let wrap_hue = h => {
   let r = Float.mod_float(h, 360.);
   Float.(r < 0.) ? r +. 360. : r;
@@ -52,7 +52,7 @@ let rec map_oklch = (f, c: C.t): C.t =>
     switch (components(c)) {
     | Some(t) =>
       let (l, ch, h) = f(t);
-      Oklch(clamp(0., 100., l), Stdlib.Float.max(0., ch), wrap_hue(h));
+      Oklch(clamp(0., 100., l), HazelFloat.max(0., ch), wrap_hue(h));
     | None => c
     }
   };
@@ -64,7 +64,10 @@ let rec lightness = (c: C.t): float =>
   | None =>
     switch (c) {
     | Fade(inner, _) => lightness(inner)
-    | _ => 0.
+    | Transparent
+    /* unreachable: components knows both */
+    | Oklch(_)
+    | Rgb(_) => 0.
     }
   };
 
@@ -98,10 +101,7 @@ let color_unary = (name, f): BuiltinsUtil.fn => {
   imp:
     binary((d1, d2) => {
       let-unbox amount = (Atom(Float), d2);
-      switch (C.of_exp(d1)) {
-      | Some(c) => Some(C.exp_of(f(c, amount)))
-      | None => None
-      };
+      C.of_exp(d1) |> Option.map(~f=c => C.exp_of(f(c, amount)));
     }),
   custom_statics: None,
 };
@@ -134,10 +134,8 @@ let builtins: list(BuiltinsUtil.fn) = [
     imp:
       binary((d1, d2) => {
         let-unbox a = (Atom(Float), d2);
-        switch (C.of_exp(d1)) {
-        | Some(c) => Some(C.exp_of(C.Fade(c, clamp(0., 100., a))))
-        | None => None
-        };
+        C.of_exp(d1)
+        |> Option.map(~f=c => C.exp_of(C.Fade(c, clamp(0., 100., a))));
       }),
     custom_statics: None,
   },
@@ -150,10 +148,7 @@ let builtins: list(BuiltinsUtil.fn) = [
     arg: ty,
     ret: Atom(Float),
     imp: d =>
-      switch (C.of_exp(d)) {
-      | Some(c) => Some(Fresh.Exp.float(lightness(c)))
-      | None => None
-      },
+      C.of_exp(d) |> Option.map(~f=c => Fresh.Exp.float(lightness(c))),
     custom_statics: None,
   },
   {

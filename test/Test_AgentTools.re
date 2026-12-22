@@ -22,8 +22,6 @@ let mk_statics = (z: Zipper.t): StaticsBase.Map.t =>
     ),
   );
 
-/* literal text only: indentation is materialized as space pieces, so
-   re-deriving it at print time (~indent) would double-count */
 let render_zipper = (z: Zipper.t): string =>
   Printer.of_zipper(~holes="?", z);
 
@@ -3295,25 +3293,15 @@ let error_print_tests = (
    ============================================================ */
 
 let get_tool_name = (tool: API.Json.t): option(string) => {
-  switch (API.Json.dot("function", tool)) {
-  | Some(func) =>
-    switch (API.Json.dot("name", func)) {
-    | Some(name_json) => API.Json.str(name_json)
-    | None => None
-    }
-  | None => None
-  };
+  API.Json.dot("function", tool)
+  |> Option.bind(~f=API.Json.dot("name"))
+  |> Option.bind(~f=API.Json.str);
 };
 
 let get_tool_description = (tool: API.Json.t): option(string) => {
-  switch (API.Json.dot("function", tool)) {
-  | Some(func) =>
-    switch (API.Json.dot("description", func)) {
-    | Some(desc_json) => API.Json.str(desc_json)
-    | None => None
-    }
-  | None => None
-  };
+  API.Json.dot("function", tool)
+  |> Option.bind(~f=API.Json.dot("description"))
+  |> Option.bind(~f=API.Json.str);
 };
 
 let tool_json_tests = (
@@ -3383,7 +3371,7 @@ let tool_json_tests = (
       `Quick,
       () => {
         let tools = CompositionUtils.Public.tools;
-        let first_tool = List.nth_exn(tools, 0);
+        let first_tool = List.hd_exn(tools);
         switch (get_tool_name(first_tool)) {
         | Some("expand") => ()
         | Some(name) =>
