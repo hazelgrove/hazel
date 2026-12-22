@@ -2744,8 +2744,61 @@ let incomplete_layout_tests = (
   ],
 );
 
+/* A type that a hole leaves in an expression, beside and around an operator no
+   form has, and a constructor's argument against an operator before
+   parentheses: the print reads back, and the pieces keep ids and molds. */
+let stranded_type_tests = (
+  "ExpToSegment.StrandedTypes",
+  List.concat_map(
+    [
+      "x:a b(c) + 1",
+      "x:a b.c + 1",
+      "x:a b(c).d",
+      "type T = + A !!! (Int) in 1",
+      "type T = + A(Int",
+      "x:a b(c) !!! 1",
+      "x:a !!! b(c) + 1",
+      "x:a !!! b(c)",
+      "x:a [b] !!! 1",
+      "x:a !!! [b] + 1",
+      "x:a b.c !!! 1",
+      "x:a !!! b.c + 1",
+      "x:a b(c).d !!! 1",
+      "x:a !!! b(c).d",
+      "type T = + A(Int) !!! B in 1",
+      "type T = + A !!! (Int) + B in 1",
+      "type T = + A(Int) + B !!! C in 1",
+      "type T = + A !!! (Int",
+      "type T = + A(Int !!! b",
+    ],
+    ~f=text =>
+    [
+      test_case(
+        "reads back: " ++ text,
+        `Quick,
+        () => {
+          let read = text =>
+            Option.value_exn(Parser.to_term(text, ~root=Exp));
+          let term = read(text);
+          let eq =
+            Equality.(
+              equality({
+                ...syntactic_settings,
+                ignore_parens: true,
+              })
+            );
+          let printed = print_seg(exp_to_segment(term));
+          check(bool, printed, true, eq.exp(term, read(printed)));
+        },
+      ),
+      roundtrip_incomplete_test("as typed: " ++ text, text),
+    ]
+  ),
+);
+
 let all = [
   hole_operator_tests,
+  stranded_type_tests,
   incomplete_layout_tests,
   renamed_binder_tests,
   tests,
