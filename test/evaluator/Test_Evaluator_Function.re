@@ -41,8 +41,10 @@ let tests = (
     test_case("Preservation: - undefined:Float:?_?", `Quick, () =>
       one_step_preserves("- undefined:Float:?_?")
     ),
+    /* The step drops the scrutinee's ascription, so the case goes from `?` to
+       Float under a negation elaborated as Int's. */
     test_case("Preservation: negating a case that yields a float", `Quick, () =>
-      one_step_preserves("- case _ | ? => 1.5| ? => proof_object x end end")
+      one_step_preserves("- case 1.5 : ? | x => x end")
     ),
     test_case("Function deferral", `Quick, () =>
       evaluation_test(

@@ -163,6 +163,11 @@ let gen_string_literal: QCheck.Gen.t(string) =
     ascii ++ extra
   );
 
+/* A float a literal can write. `float_pos` draws raw bits, so one in some 2000
+ * is nan or infinite, which have no literal: `nan` is a builtin variable. */
+let gen_float_literal: QCheck.Gen.t(float) =
+  QCheck.Gen.map(x => Float.is_finite(x) ? x : 0., QCheck.float_pos.gen);
+
 /* Payload generators for the [@deriving qcheck] annotations below, which
  * derive generators covering every constructor of the grammar.
  *
@@ -200,8 +205,9 @@ module Label = {
   let gen = Var.gen;
 };
 
-/* LivelitName stores the lexeme including its leading caret, so the generated
- * name must match Lexer.livelit_ident: '^' ['a'-'z'] ['a'-'z' 'A'-'Z' '0'-'9' '_']*. */
+/* LivelitName stores the lexeme including its leading caret. The lexer's
+ * livelit_ident allows after the caret any variable name without a `'`, and
+ * Var.gen makes none with one. */
 let gen_ppx_livelit_ident: QCheck.Gen.t(string) =
   QCheck.Gen.map(name => "^" ++ name, Var.gen);
 
@@ -213,7 +219,7 @@ let gen_ppx_atom: QCheck.Gen.t(Language.Atom.t) =
       map(x => Language.Atom.Int(Bigint.of_int(x)), nat_small),
       map(x => Language.Atom.SInt(x), nat_small),
       map(x => Language.Atom.Nat(Bigint.of_int(x)), nat_small),
-      map(x => Language.Atom.Float(x), QCheck.float_pos.gen),
+      map(x => Language.Atom.Float(x), gen_float_literal),
       map(x => Language.Atom.Bool(x), bool),
       map(x => Language.Atom.String(x), gen_string_literal),
     ])
@@ -242,17 +248,18 @@ let invalid_token_examples: list(string) = [
 ];
 
 let gen_invalid_token: QCheck.Gen.t(string) =
-  QCheck.Gen.oneof(List.map(~f=QCheck.Gen.pure, invalid_token_examples));
+  QCheck.Gen.oneof_list(invalid_token_examples);
 
 /* Size, separate from depth (proptest-style). The ppx's fuel `n` bounds
  * depth: it halves at each level, and the derived generator is built
  * eagerly, so it can't grow far. List-like positions (lists, tuples, case
  * rules, sum entries, module and signature items) instead draw from a size
- * budget: the most elements the whole generated term may have. A list takes
- * its length out of the budget and splits what is left among its elements,
- * so each element's own lists are bounded by its share. Consulted at
- * generation time, so it costs nothing to build;
- * suites set it per term (with_ppx_size, below). */
+ * budget: how many elements the whole generated term may have, not counting
+ * the one that a sum type or a `case` needs even when the budget is used up.
+ * A list takes its length out of the budget and splits what is left among
+ * its elements, so each element's own lists are bounded by its share.
+ * Consulted at generation time, so it costs nothing to build. Each draw of a
+ * full generator starts with a budget of its own (with_ppx_size, below). */
 let default_ppx_size = 50;
 let ppx_size_budget: ref(int) = ref(default_ppx_size);
 
@@ -344,6 +351,18 @@ type tpat =
   | [@weight 0] BinHoleTPat(tpat, tpat) /* concave grout (the `⧖` marker) */
   | VarTPat([@gen Var.gen] string);
 
+/* The ppx builds a generator for every payload before it looks at the
+ * weights, and for a recursive type that is a whole tree. For a constructor
+ * at [@weight 0] nothing ever draws from it, so don't build it.
+ *
+ * Here, that is fuel 0: only `BinHoleTPat` recurses, so the leaves are all a
+ * type pattern can be. The derived gen_tpat would build a new tree on every
+ * draw, to a depth taken from QCheck's size. */
+let gen_tpat = gen_tpat_sized(0);
+/* And below, this for each payload. */
+let not_generated: 'a. QCheck.Gen.t('a) = _ =>
+  failwith("AST.not_generated: drew a constructor at [@weight 0]");
+
 [@deriving (show({ with_path: false }), sexp, qcheck, eq)]
 type typ =
   | ParenTyp(typ)
@@ -369,7 +388,7 @@ type typ =
   | ArrayType(typ)
   | ArrowType(typ, typ)
   /* Not generated, like `BinHoleTPat`. */
-  | [@weight 0] BinHoleTyp(typ, typ) /* concave grout (the `⧖` marker) */
+  | [@weight 0] BinHoleTyp([@gen not_generated] typ, [@gen not_generated] typ) /* concave grout (the `⧖` marker) */
   | TypVar([@gen Var.gen] string)
   | InvalidTyp([@gen gen_invalid_token] string)
   | PolyType(tpat, typ)
@@ -378,7 +397,7 @@ type typ =
      differences no other type can (an inserted cast re-read as an
      ascription turns `0` into `0.0` inside it).
      TODO: generate once proofs are separate from expressions (#2753). */
-  | [@weight 0] ProofOfType(exp)
+  | [@weight 0] ProofOfType([@gen not_generated] exp)
   /* Also injected as tuple fields via TupleType above. */
   | LabelType([@gen Label.gen] string)
   | ExplicitNonlabelType
@@ -407,7 +426,7 @@ and pat =
   | AscPat(pat, typ)
   | EmptyHolePat
   /* Not generated, like `BinHoleTPat`. */
-  | [@weight 0] BinHolePat(pat, pat) /* concave grout (the `⧖` marker) */
+  | [@weight 0] BinHolePat([@gen not_generated] pat, [@gen not_generated] pat) /* concave grout (the `⧖` marker) */
   | WildPat
   | AtomPat([@gen gen_ppx_atom] Language.Atom.t)
   | VarPat([@gen Var.gen] string)
@@ -464,7 +483,7 @@ and exp =
   | Let(pat, exp, exp)
   | Theorem(pat, exp, exp)
   /* Not generated, for the same reason as `ProofOfType`. */
-  | [@weight 0] ProofObject(exp)
+  | [@weight 0] ProofObject([@gen not_generated] exp)
   /* Named funs print as plain `fun`. */
   | Fun(pat, exp, [@gen QCheck.Gen.option(Var.gen)] option(string))
   | ForallExp(pat, exp)
@@ -495,7 +514,7 @@ and exp =
   | Asc(exp, typ)
   | EmptyHole
   /* Not generated, like `BinHoleTPat`. */
-  | [@weight 0] BinHole(exp, exp) /* concave grout: an operator hole (the `⧖` marker) */
+  | [@weight 0] BinHole([@gen not_generated] exp, [@gen not_generated] exp) /* concave grout: an operator hole (the `⧖` marker) */
   | Filter(filter_action, exp, exp)
   /* Prints as a bare name. */
   | BuiltinFun([@gen Var.gen] string)
@@ -548,7 +567,7 @@ and sig_item =
 
 /* The derived generators build their whole frequency tree before the first
  * draw, about positions^levels closures. Fuel halves at each level, so fuel
- * 5 is three levels (5, 2, 1) and takes about 0.5 GB; 8 adds a fourth and
+ * 5 is three levels (5, 2, 1) and takes about 0.7 GB; 8 adds a fourth and
  * runs out of memory. So the fuel is fixed, and each tree is built once, on
  * first use. Bound here, before the curated generators below shadow the
  * derived names. */
@@ -672,7 +691,7 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
     oneof([
       map(x => Atom(Int(x |> Bigint.of_int)), nat_small),
       map(x => Atom(String(x)), gen_string_literal),
-      map(x => Atom(Float(x)), QCheck.float_pos.gen), // Floats are positive because we use UnOp minus
+      map(x => Atom(Float(x)), gen_float_literal), // Floats are positive because we use UnOp minus
       map(x => Var(x), gen_ident),
       map(x => Atom(Bool(x)), bool),
       pure(EmptyHole),
@@ -997,7 +1016,7 @@ and gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat) =
             return(WildPat),
             return(EmptyHolePat),
             map(x => AtomPat(Int(x |> Bigint.of_int)), nat_small),
-            map(x => AtomPat(Float(x)), QCheck.float_pos.gen),
+            map(x => AtomPat(Float(x)), gen_float_literal),
             map(x => VarPat(x), gen_ident),
             map(x => AtomPat(String(x)), gen_string_literal),
             map(x => AtomPat(Bool(x)), bool),
@@ -1080,12 +1099,43 @@ let pat_typ_opt = (p: pat): option(typ) =>
   | _ => None
   };
 
+/* The element of a one-element tuple, if it can stand without the tuple. A
+   labeled field can't. */
+let sole_exp = (l: list(exp)): option(exp) =>
+  switch (l) {
+  | []
+  | [TupLabel(_, _)]
+  | [_, _, ..._] => None
+  /* Only a label belongs to its tuple. Any other form, new ones included, is
+     an expression by itself. */
+  | [e] => Some(e)
+  };
+let sole_pat = (l: list(pat)): option(pat) =>
+  switch (l) {
+  | []
+  | [TupLabelPat(_, _)]
+  | [_, _, ..._] => None
+  /* Only a label belongs to its tuple. Any other form, new ones included, is
+     a pattern by itself. */
+  | [p] => Some(p)
+  };
+let sole_typ = (l: list(typ)): option(typ) =>
+  switch (l) {
+  | []
+  | [TupLabelType(_, _)]
+  | [_, _, ..._] => None
+  /* Only a label belongs to its tuple. Any other form, new ones included, is
+     a type by itself. */
+  | [t] => Some(t)
+  };
+
 let rec shrink_exp: QCheck.Shrink.t(exp) =
   QCheck.(
     (exp: exp) =>
       Iter.(
         switch (exp) {
-        | ParenExp(e) => return(e)
+        | ParenExp(e) =>
+          return(e) <+> (shrink_exp(e) >|= ((e: exp) => ParenExp(e)))
         | Atom(a) =>
           return(TupleExp([]))
           <+> (
@@ -1121,20 +1171,19 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
           | _ => return(ListExp(shrunk))
           };
         | TupleExp(l) =>
-          if (List.length(l) <= 1) {
-            Iter.empty;
-          } else {
+          {
             let* shrunk = Shrink.list(l, ~shrink=shrink_exp);
-            switch (shrunk) {
-            | [] => Iter.return(TupleExp([]))
-            | [x] =>
-              switch (x) {
-              | TupLabel(_, _) => Iter.return(TupleExp(shrunk))
-              | _ => Iter.return(x)
-              }
-            | _ => return(TupleExp(shrunk))
-            };
+            return(
+              Option.value(sole_exp(shrunk), ~default=TupleExp(shrunk)),
+            );
           }
+          <+> (
+            switch (sole_exp(l)) {
+            | None
+            | Some(TupleExp([])) /* already offered, as the empty list */ => Iter.empty
+            | Some(e) => return(e)
+            }
+          )
         | BinExp(e1, op, e2) =>
           {
             of_list([e1, e2]);
@@ -1487,14 +1536,48 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
             let* shrunk = shrink_pat(p);
             return(ModuleExp(shrunk, e1, e2));
           }
-        | IndicationExp(_)
+        | IndicationExp(e) =>
+          return(e) <+> (shrink_exp(e) >|= ((e: exp) => IndicationExp(e)))
+        | Module(items) =>
+          of_list(
+            List.filter_map(
+              ~f=
+                fun
+                | ModItemLet(_, e)
+                | ModItemExp(e)
+                | ModItemModule(_, e) => Some(e)
+                | ModItemType(_) => None,
+              items,
+            ),
+          )
+          <+> (
+            Shrink.list(items, ~shrink=shrink_mod_item)
+            >|= ((items: list(mod_item)) => Module(items))
+          )
         | EmptyHole
         | BuiltinFun(_)
         | Undefined
         | InvalidExp(_)
         | LivelitName(_)
-        | BinHole(_) /* not generated; see gen_exp_sized */
-        | Module(_) => Iter.empty
+        | BinHole(_) /* not generated; see gen_exp_sized */ => Iter.empty
+        }
+      )
+  )
+and shrink_mod_item: QCheck.Shrink.t(mod_item) =
+  QCheck.(
+    (item: mod_item) =>
+      Iter.(
+        switch (item) {
+        | ModItemLet(p, e) =>
+          shrink_exp(e)
+          >|= ((e: exp) => ModItemLet(p, e))
+          <+> (shrink_pat(p) >|= ((p: pat) => ModItemLet(p, e)))
+        | ModItemType(tpat, t) =>
+          shrink_typ(t) >|= ((t: typ) => ModItemType(tpat, t))
+        | ModItemExp(e) => shrink_exp(e) >|= ((e: exp) => ModItemExp(e))
+        /* The binder can only be a name. */
+        | ModItemModule(p, e) =>
+          shrink_exp(e) >|= ((e: exp) => ModItemModule(p, e))
         }
       )
   )
@@ -1503,7 +1586,10 @@ and shrink_pat: QCheck.Shrink.t(pat) =
     (pat: pat) =>
       Iter.(
         switch (pat) {
-        | ParenPat(p) => return(p)
+        | ParenPat(p) =>
+          return(p) <+> (shrink_pat(p) >|= ((p: pat) => ParenPat(p)))
+        | IndicationPat(p) =>
+          return(p) <+> (shrink_pat(p) >|= ((p: pat) => IndicationPat(p)))
         | AtomPat(a) =>
           return(WildPat)
           <+> (
@@ -1562,12 +1648,19 @@ and shrink_pat: QCheck.Shrink.t(pat) =
             return(ApPat(p1, shrunk));
           }
         | TuplePat(l) =>
-          let* shrunk = Shrink.list(l, ~shrink=shrink_pat);
-          switch (shrunk) {
-          | [] => Iter.return(TuplePat([]))
-          | [x] => Iter.return(x)
-          | _ => return(TuplePat(shrunk))
-          };
+          {
+            let* shrunk = Shrink.list(l, ~shrink=shrink_pat);
+            return(
+              Option.value(sole_pat(shrunk), ~default=TuplePat(shrunk)),
+            );
+          }
+          <+> (
+            switch (sole_pat(l)) {
+            | None
+            | Some(TuplePat([])) /* already offered, as the empty list */ => Iter.empty
+            | Some(p) => return(p)
+            }
+          )
         | ConsPat(p1, p2) =>
           {
             of_list([p1, p2]);
@@ -1597,7 +1690,6 @@ and shrink_pat: QCheck.Shrink.t(pat) =
         | LabelPat(l) => shrink_ident(l) >|= ((l: string) => LabelPat(l))
         | ExplicitNonlabelPat
         | InvalidPat(_)
-        | IndicationPat(_)
         | WildPat
         | BinHolePat(_) /* not generated; see gen_exp_sized */
         | EmptyHolePat => Iter.empty
@@ -1609,7 +1701,10 @@ and shrink_typ: QCheck.Shrink.t(typ) =
     (typ: typ) =>
       Iter.(
         switch (typ) {
-        | ParenTyp(t) => return(t)
+        | ParenTyp(t) =>
+          return(t) <+> (shrink_typ(t) >|= ((t: typ) => ParenTyp(t)))
+        | IndicationTyp(t) =>
+          return(t) <+> (shrink_typ(t) >|= ((t: typ) => IndicationTyp(t)))
         | SumTyp(l) =>
           let payloads =
             List.filter_map(
@@ -1626,7 +1721,12 @@ and shrink_typ: QCheck.Shrink.t(typ) =
                 (sumterm: sumterm) =>
                   Iter.(
                     switch (sumterm) {
-                    | Variant(_) => Iter.empty
+                    | Variant(_, None) => Iter.empty
+                    | Variant(c, Some(t)) =>
+                      return(Variant(c, None))
+                      <+> (
+                        shrink_typ(t) >|= ((t: typ) => Variant(c, Some(t)))
+                      )
                     | BadEntry(t) =>
                       let* shrunk = shrink_typ(t);
                       return(BadEntry(shrunk));
@@ -1643,11 +1743,19 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             };
           };
         | TupleType(l) =>
-          let* shrunk = Shrink.list(l, ~shrink=shrink_typ);
-          switch (shrunk) {
-          | [x] => Iter.return(x)
-          | _ => return(TupleType(shrunk))
-          };
+          {
+            let* shrunk = Shrink.list(l, ~shrink=shrink_typ);
+            return(
+              Option.value(sole_typ(shrunk), ~default=TupleType(shrunk)),
+            );
+          }
+          <+> (
+            switch (sole_typ(l)) {
+            | None
+            | Some(TupleType([])) /* already offered, as the empty list */ => Iter.empty
+            | Some(t) => return(t)
+            }
+          )
         | ArrayType(t) =>
           return(t)
           <+> {
@@ -1718,12 +1826,24 @@ and shrink_typ: QCheck.Shrink.t(typ) =
         | FloatType
         | BoolType
         | NatType => return(TupleType([]))
+        | Sig(items) =>
+          Shrink.list(items, ~shrink=shrink_sig_item)
+          >|= ((items: list(sig_item)) => Sig(items))
         | VoidType
-        | IndicationTyp(_)
         | UnknownType(_)
         | InvalidTyp(_)
-        | BinHoleTyp(_) /* not generated; see gen_exp_sized */
-        | Sig(_) => Iter.empty
+        | BinHoleTyp(_) /* not generated; see gen_exp_sized */ => Iter.empty
+        }
+      )
+  )
+and shrink_sig_item: QCheck.Shrink.t(sig_item) =
+  QCheck.(
+    (item: sig_item) =>
+      Iter.(
+        switch (item) {
+        | SigItemLet(p) => shrink_pat(p) >|= ((p: pat) => SigItemLet(p))
+        | SigItemType(tpat, t) =>
+          shrink_typ(t) >|= ((t: typ) => SigItemType(tpat, t))
         }
       )
   );
@@ -1740,8 +1860,8 @@ let arb_exp = (~minimal_idents=false, size) =>
     gen_exp_sized(~minimal_idents, size),
   );
 
-/* Every constructor, to a fixed depth (see full_fuel). `size` is the most
-   list-like elements the term may have (see gen_ppx_list). */
+/* Every constructor, to a fixed depth (see full_fuel). `size` is the term's
+   budget of list-like elements (see ppx_size_budget). */
 let arb_typ_full = (~size=?, ()) =>
   QCheck.make(~print=show_typ, ~shrink=shrink_typ, gen_typ_full(~size?, ()));
 let arb_exp_full = (~size=?, ()) =>
