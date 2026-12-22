@@ -23,6 +23,12 @@ if [[ "${1:-}" == "--built" ]]; then
     exit 66
   fi
 else
+  # Build-first mode runs the artifact it just built.  An override would
+  # build one CLI and launch another, so it is accepted only with --built.
+  if [[ -n "${HAZEL_CLI_JS_TARGET:-}" ]]; then
+    echo "hazel: HAZEL_CLI_JS_TARGET applies only with --built; unset it or run ./hazel --built <command> ..." >&2
+    exit 64
+  fi
   BUILD_TIMEOUT_SECONDS="${HAZEL_BUILD_TIMEOUT_SECONDS:-180}"
   # Run "$@" with a deadline of $1 seconds.  GNU timeout, or gtimeout from
   # Homebrew coreutils on macOS; otherwise a plain-bash watchdog that sends

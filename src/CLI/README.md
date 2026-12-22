@@ -95,8 +95,10 @@ it to build before running. That build is bounded to 180 seconds by default
 (`HAZEL_BUILD_TIMEOUT_SECONDS` overrides it), using `timeout` (GNU coreutils)
 or `gtimeout` (Homebrew coreutils on macOS) when one is installed and a
 plain-bash watchdog that sends TERM at the deadline otherwise. The launcher
-recommends `--built` when the build fails or times out. `HAZEL_CLI_JS_TARGET` can name a released/pinned artifact
-outside the working tree.
+recommends `--built` when the build fails or times out. With `--built`,
+`HAZEL_CLI_JS_TARGET` can name a released/pinned artifact outside the working
+tree; without `--built` it is refused (exit 64), since the launcher would build
+one CLI and run another.
 
 The protocol consumes one NDJSON command per line while retaining editor state
 and a monotonically increasing revision **for that process invocation only**.
