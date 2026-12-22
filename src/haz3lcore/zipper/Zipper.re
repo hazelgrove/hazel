@@ -1201,20 +1201,13 @@ let selection_trim_offsets =
     (~printed: option(Segment.t)=?, z: t): (int, int) => {
   let content = z.selection.content;
   let printed = Option.value(printed, ~default=content);
-  let boundary = (side: Direction.t, seg: Segment.t): option(Token.t) => {
-    let p =
-      switch (side) {
-      | Left => List.hd_exn(seg)
-      | Right => List.last_exn(seg)
-      };
-    let shards = Piece.disassemble(p);
+  let boundary = (side: Direction.t, seg: Segment.t): option(Token.t) =>
     Piece.token_of(
       switch (side) {
-      | Left => List.hd_exn(shards)
-      | Right => List.last_exn(shards)
+      | Left => Piece.l_shard_of(List.hd_exn(seg))
+      | Right => Piece.r_shard_of(List.last_exn(seg))
       },
     );
-  };
   /* Graphemes of the printed boundary token before the Inner(n) caret,
      and that token's length */
   let split = (inner_n, side: Direction.t) =>
