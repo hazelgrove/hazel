@@ -227,24 +227,20 @@ let qcheck_subexp_synthesis_agrees =
     },
   );
 
-/* The user aliases an elaborated term's types mention. The runtime reads
-   those types with no context, so there should be none. A node's context
+/* The aliases an elaborated term's types mention, builtin ones included.
+   The runtime reads those types with no context to look one up in, so there
+   should be none (StaticsBase.elab_typ expands them). A node's context
    is its own info's, else its nearest enclosing node's; a type's own
    binders (`rec`, `forall`) rebind their names. */
-let elab_user_aliases = (info_map: Statics.Map.t, elab: Exp.t): list(string) => {
+let elab_aliases = (info_map: Statics.Map.t, elab: Exp.t): list(string) => {
   let ctx = ref(Builtins.ctx_init(Some(Int)));
   let bound = ref([]);
   let found = ref([]);
-  let is_user_alias = (ctx, x) =>
-    switch (Ctx.lookup_tvar(ctx, x), Ctx.lookup_tvar_id(ctx, x)) {
-    | (Some(Singleton(_)), Some(id)) => !Id.equal(id, Id.invalid)
-    | _ => false
-    };
   let f_typ = (cont, t: Typ.t) => {
     switch (t.term) {
     | Var(x)
         when
-          !List.mem(bound^, x, ~equal=TyVar.equal) && is_user_alias(ctx^, x) =>
+          !List.mem(bound^, x, ~equal=TyVar.equal) && Ctx.is_alias(ctx^, x) =>
       found := [TyVar.written(x), ...found^]
     | _ => ()
     };
@@ -273,20 +269,20 @@ let elab_user_aliases = (info_map: Statics.Map.t, elab: Exp.t): list(string) => 
   List.rev(found^);
 };
 
-let qcheck_elab_carries_no_user_alias =
+let qcheck_elab_carries_no_alias =
   QCheck.Test.make(
-    ~name="An elaborated term carries no user alias",
+    ~name="An elaborated term carries no alias",
     ~count=2000,
     QCheck_Util.arb_exp_full(),
     exp => {
     switch (safe_statics(exp)) {
     | `Skip => true
     | `Ok(info_map, elab) =>
-      switch (elab_user_aliases(info_map, elab)) {
+      switch (elab_aliases(info_map, elab)) {
       | [] => true
       | aliases =>
         QCheck.Test.fail_reportf(
-          "user aliases %s in %s",
+          "aliases %s in %s",
           String.concat(~sep=", ", aliases),
           QCheck_Util.show_core_exp(elab),
         )
@@ -477,24 +473,31 @@ let tests = (
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
     QCheck_alcotest.to_alcotest(qcheck_elaboration_preserves_type),
     QCheck_alcotest.to_alcotest(qcheck_subexp_synthesis_agrees),
-    QCheck_alcotest.to_alcotest(qcheck_elab_carries_no_user_alias),
+    QCheck_alcotest.to_alcotest(qcheck_elab_carries_no_alias),
     Alcotest.test_case(
-      "An explicit fixpoint's body cast carries no user alias",
+      "An elaboration carries no alias: a fixpoint's body cast, builtins",
       `Quick,
-      () => {
-        let exp =
-          parse_exp("type T = Int -> Int in (fix (f : T) -> fun x -> x)(1)");
-        let (info_map, elab) =
-          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
-        Alcotest.(
-          check(
-            list(string),
-            "user aliases in the elaboration",
-            [],
-            elab_user_aliases(info_map, elab),
-          )
-        );
-      },
+      () =>
+      List.iter(
+        [
+          "type T = Int -> Int in (fix (f : T) -> fun x -> x)(1)",
+          "Some(1) : Option",
+          "let f : Option -> Ord = fun x -> ? in f",
+        ],
+        ~f=src => {
+          let exp = parse_exp(src);
+          let (info_map, elab) =
+            Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+          Alcotest.(
+            check(
+              list(string),
+              "aliases in the elaboration of " ++ src,
+              [],
+              elab_aliases(info_map, elab),
+            )
+          );
+        },
+      )
     ),
   ]
   @ regression_tests
