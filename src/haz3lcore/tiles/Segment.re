@@ -356,7 +356,11 @@ and remold_uni =
           let remolded = remold(~shape=r.shape, tl, r.sort);
           let (_, shape, _) = shape_affix(Left, remolded, r.shape);
           (List.rev_append(remolded, [Piece.Tile(t), ...acc]), shape, []);
-        /* Prefer ModSeq to CellJoin inside a module. */
+        /* If we encounter ; and Mod is a parent sort, return to let Mod handle it as ModSeq.
+           NOTE: This creates a grammatical ambiguity - we're prioritizing ModSeq over CellJoin
+           when inside a module context. This may not always be desired if someone wants an
+           expression-level sequence inside a module. Future consideration: may want to remove
+           Exp-level semicolon entirely or find a more principled disambiguation approach. */
         | Some(t)
             when
               sort == Exp
@@ -393,7 +397,14 @@ and remold_uni =
             let (prefix, shape, rest) =
               remold_template_uni(r.sort, r.shape, tl);
             go(List.rev_append(prefix, acc), sort, shape, rest, []);
-          | _ => go(acc, sort, r.shape, tl, parents)
+          | (Mod, Any | Rul | Mod | Sig | MPat | Drv(_))
+          | (Exp, Any | Exp | Mod | Sig | MPat)
+          | (Pat, Any | Pat | TPat | Rul | Exp | Mod | Sig | MPat | Drv(_))
+          | (
+              Any | Typ | TPat | Rul | Sig | MPat | Drv(_),
+              Any | Pat | Typ | TPat | Rul | Exp | Mod | Sig | MPat | Drv(_),
+            ) =>
+            go(acc, sort, r.shape, tl, parents)
           };
         }
       }
@@ -865,7 +876,10 @@ let rec reassemble = (seg: t): t => {
       switch (p) {
       | Piece.Tile(t) when !Tile.is_complete(t) =>
         Id.Map.set(acc, ~key=t.id, ~data=i)
-      | _ => acc
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => acc
       }
     );
   let rec go = (acc, i, seg: t) =>
