@@ -5,10 +5,10 @@
    Functions taking a `pos` raise when it leads past the tree, except
    `farthest_cond`, which stops instead. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type p('a) =
   | Node('a, list(p('a)));
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type pos =
   | Value
   | Children(int, pos);
@@ -22,6 +22,8 @@ let farthest_cond: ('a => bool, p('a), pos) => pos;
 let value: p('a) => 'a;
 let nth_node: (p('a), pos) => p('a);
 let nth: (p('a), pos) => 'a;
+/** `None` when the path leads past the tree. */
+let nth_opt: (p('a), pos) => option('a);
 /** A leaf. */
 let empty: 'a => p('a);
 /** Pre-order. */

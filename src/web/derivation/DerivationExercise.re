@@ -1,11 +1,11 @@
 open Util;
 open Haz3lcore;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tree('a) = Tree.p('a);
 
 module Abbr = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type p('a) =
     | Just('a)
     | Abbr(option(index))
@@ -38,13 +38,13 @@ module Abbr = {
     | _ as a => a;
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type abbr('a) = Abbr.p('a);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type abbr_trees('a) = list(tree(abbr('a)));
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type p('code) = {
   id: Id.t,
   title: string,
@@ -69,7 +69,7 @@ let map_jdmt = f =>
     }
   );
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type pos =
   | Prelude
   | Setup
@@ -215,8 +215,7 @@ let switch_rule = (m: p('a), ~pos: pos, ~rule): p('a) => {
     tree
     |> Tree.nth(_, pos)
     |> Abbr.get_just_opt
-    |> Option.map(~f=d => d.jdmt)
-    |> Option.value(~default=init(~root))
+    |> Option.value_map(~default=init(~root), ~f=d => d.jdmt)
     |> (
       jdmt =>
         Abbr.Just({
@@ -252,13 +251,13 @@ let with_none = l => [None, ...List.map(~f=Option.some, l)];
 let all_abbrs = pos =>
   pos |> get_trees_pos |> fst |> List.init(_, ~f=Fn.id) |> with_none;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type hint = string;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type spec = p(Zipper.t);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type transitionary_spec = p(string);
 
 let farthest_pos = (pos: pos, editors: p('a)): pos =>
@@ -309,10 +308,10 @@ let mapi = (p: p('a), f: (pos, 'a) => 'b): p('b) => {
   };
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type eds = p(Editor.t);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type state = {eds};
 
 let main_editor_of_state = (~selection: pos, eds) =>
@@ -366,8 +365,7 @@ let editors = (eds: p('a)) =>
   [eds.prelude, eds.setup]
   @ (
     eds.trees
-    |> List.map(~f=Tree.flatten)
-    |> List.concat
+    |> List.concat_map(~f=Tree.flatten)
     |> List.filter_map(~f=Abbr.get_just_opt)
     |> List.map(~f=d => d.jdmt)
   );
@@ -377,8 +375,7 @@ let editor_positions = eds =>
   @ (
     eds.trees
     |> List.mapi(~f=i => Tree.mapi(pos => map_jdmt(_ => Trees(i, pos))))
-    |> List.map(~f=Tree.flatten)
-    |> List.concat
+    |> List.concat_map(~f=Tree.flatten)
     |> List.filter_map(~f=Abbr.get_just_opt)
     |> List.map(~f=d => d.jdmt)
   );
@@ -406,7 +403,7 @@ module StaticsItem = {
   type t = CachedStatics.t;
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type stitched('a) = {
   prelude: 'a, // prelude
   setup: 'a,
@@ -421,17 +418,17 @@ let map_stitched = (f: (pos, 'a) => 'b, s: stitched('a)): stitched('b) => {
     |> List.mapi(~f=i => Tree.mapi(pos => Option.map(~f=f(Trees(i, pos))))),
 };
 
-let get_stitched = (pos, s: stitched('a)): 'a =>
+/* `None` when `pos` names no cell: an abbreviation node, or a position the
+   trees no longer reach (e.g. a worker result that outlived a tree-shape
+   edit). */
+let get_stitched_opt = (pos, s: stitched('a)): option('a) =>
   switch (pos) {
-  | Prelude => s.prelude
-  | Setup => s.setup
+  | Prelude => Some(s.prelude)
+  | Setup => Some(s.setup)
   | Trees(i, pos) =>
-    s.trees
-    |> List.nth_exn(_, i)
-    |> Tree.nth(_, pos)
-    |> OptUtil.value_exn(
-         ~none=Invalid_argument("DerivationExercise.get_stitched"),
-       )
+    Option.bind(List.nth(s.trees, i), ~f=tree =>
+      Option.join(Tree.nth_opt(tree, pos))
+    )
   };
 
 let put_stitched = (pos, s: stitched('a), x: 'a): stitched('a) =>
@@ -487,7 +484,12 @@ let stitch_term = (eds: p('a)): stitched(TermItem.t) => {
 /* Hits come from calculate re-stitching editors stitched a call or two
    earlier (by of_spec or MapEditor's update, or by calculate itself as
    worker results land), so 8 entries keep them. Keys hold whole exercises. */
-let stitch_term = Core.Memo.general(~cache_size_bound=8, stitch_term);
+let stitch_term =
+  Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly,
+    ~cache_size_bound=8,
+    stitch_term,
+  );
 
 let prelude_key = "prelude";
 let setup_key = "setup";
@@ -512,25 +514,15 @@ let pos_of_key = (key: string): pos =>
   | _ when String.equal(key, prelude_key) => Prelude
   | _ when String.equal(key, setup_key) => Setup
   | _ when String.is_prefix(key, ~prefix="derivation_") =>
-    let i = Stdlib.String.index(key, '_');
-    let key = String.sub(key, ~pos=i + 1, ~len=String.length(key) - i - 1);
-    try({
-      let i = Stdlib.String.index(key, '_');
-      let n = String.sub(key, ~pos=0, ~len=i) |> int_of_string;
-      let key = String.sub(key, ~pos=i + 1, ~len=String.length(key) - i - 1);
-      let rec aux = (key: string): Tree.pos =>
-        try({
-          let i = Stdlib.String.index(key, '_');
-          let n = String.sub(key, ~pos=0, ~len=i) |> int_of_string;
-          let key =
-            String.sub(key, ~pos=i + 1, ~len=String.length(key) - i - 1);
-          Children(n, aux(key));
-        }) {
-        | Stdlib.Not_found => Children(key |> int_of_string, Value)
-        };
-      Trees(n, aux(key));
-    }) {
-    | Stdlib.Not_found => Trees(key |> int_of_string, Value)
+    let rec aux = (key: string): Tree.pos =>
+      switch (String.lsplit2(key, ~on='_')) {
+      | Some((n, key)) => Children(int_of_string(n), aux(key))
+      | None => Children(int_of_string(key), Value)
+      };
+    let key = String.chop_prefix_exn(key, ~prefix="derivation_");
+    switch (String.lsplit2(key, ~on='_')) {
+    | Some((n, key)) => Trees(int_of_string(n), aux(key))
+    | None => Trees(int_of_string(key), Value)
     };
   | _ => failwith("invalid key")
   };
@@ -544,7 +536,7 @@ let editor_pp = (fmt, editor: Editor.t) => {
   Format.pp_print_string(fmt, serialization);
 };
 
-let export_module = ({eds, _}: state) => {
+let export_module = ({ eds, _ }: state) => {
   let prefix = "let exercise: Exercise.t = Derivation ";
   let record = show_p(editor_pp, eds);
   let data = prefix ++ record ++ "\n";
@@ -565,7 +557,7 @@ let transitionary_editor_pp = (fmt, editor: Editor.t) => {
   Format.pp_print_string(fmt, "\"" ++ String.escaped(code) ++ "\"");
 };
 
-let export_transitionary_module = (_module_name, {eds, _}: state) => {
+let export_transitionary_module = (_module_name, { eds, _ }: state) => {
   let prefix = "let exercise: Exercise.t = Derivation (DerivationExercise.transition(";
   let record = show_p(transitionary_editor_pp, eds);
   let data = prefix ++ record ++ "))\n";
@@ -594,7 +586,7 @@ let blank_spec = (~title, ~module_name): spec => {
   transition(ts);
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent_state = p(PersistentZipper.t);
 
 /* Persistent counterpart of [spec] (see CodeExercise.persistent_spec):
