@@ -932,7 +932,7 @@ in 1|},
         dhexp_of_uexp(parse_exp("type x = x in (()) @< x >")),
       )
     ),
-    test_case("Mutually recursive type aliases", `Quick, () =>
+    test_case("An alias of an alias of an unbound name", `Quick, () =>
       alco_check(
         "the first alias's y is unbound, so both are unknown",
         Exp.(typ_ap(parens(tuple([])), Typ.unknown(Hole(Invalid("y"))))),
