@@ -2873,6 +2873,23 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
   | EmptyHole => item_hole_to_pretty(~settings, Sort.MPat, mp)
   | Invalid(tok) =>
     wrap(mp, invalid_to_pretty(MPat.rep_id(mp), Sort.MPat, tok))
+  /* A lone expression kid was inside tiles the term does not keep (`(M)`,
+     `-M`). Bare, `M` would read back as a binder; in parentheses it reads
+     back as the same term. */
+  | MultiHole([Exp(_) as x]) =>
+    let+ x = any_to_pretty(~settings, x);
+    wrap(
+      mp,
+      [
+        mk_form(
+          ~secondary=settings.secondary,
+          ~sort=Sort.Exp,
+          Parens,
+          MPat.rep_id(mp),
+          [x],
+        ),
+      ],
+    );
   | MultiHole(xs) =>
     let+ xs = xs |> List.map(~f=any_to_pretty(~settings)) |> all;
     wrap(

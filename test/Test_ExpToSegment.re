@@ -1066,6 +1066,12 @@ end|}),
     ),
     roundtrip_test({|Module: hole binder|}, {|{ module ? = 1 }|}),
     roundtrip_test({|Module: invalid binder|}, {|{ module 42 = 1 }|}),
+    /* Text only: the editor molds the `M` inside the parentheses at MPat,
+       and the term records only the expression. */
+    roundtrip_text_test(
+      {|Module: parenthesized binder|},
+      {|{ module (M) = 1 }|},
+    ),
     roundtrip_test(
       {|Module expression: LLM hole binder|},
       {|module ?? = 1 in 2|},
