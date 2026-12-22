@@ -1701,7 +1701,7 @@ let resize_grip = (): Node.t => {
   };
   let handle_mousedown = _ => {
     switch (Util.JsUtil.get_elem_by_id_opt("ci-expanded")) {
-    | Some(elem) => bottom :=  elem##getBoundingClientRect##.bottom
+    | Some(elem) => bottom := Js.to_float(elem##getBoundingClientRect##.bottom)
     | None => ()
     };
     let doc = Js.Unsafe.coerce(Dom_html.document);

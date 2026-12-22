@@ -180,13 +180,13 @@ let tests = (
           bool,
           "doubly parenthesised",
           true,
-          Option.is_some(LivelitProj.M.init(init)),
+          Option.is_some(LivelitProj.M.init(init, [])),
         );
         check(
           bool,
           "not a livelit",
           true,
-          Option.is_none(LivelitProj.M.init(Exp(int_lit(1)))),
+          Option.is_none(LivelitProj.M.init(Exp(int_lit(1)), [])),
         );
       },
     ),

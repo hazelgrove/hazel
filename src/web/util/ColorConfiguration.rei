@@ -9,6 +9,8 @@ let gamma_unfold_target: string;
 let gamma_unfold: ref(string);
 let all_targets: list(string);
 let reveal_targets: list(string);
+let reveal_open_target: string;
+let reveal_closed_target: string;
 let reveal_vars: string => list((string, string));
 let expected_type: Language.Typ.t;
 let css_vars_of_value: Language.Exp.t => list((string, string));

@@ -42,14 +42,14 @@ let program_ty = (text: string): Typ.t => {
   let (m, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   switch (Id.Map.find(m, Exp.rep_id(term))) {
-  | Some(InfoExp({ty, _})) => ty
+  | Some(InfoExp({syn_ty, _})) => syn_ty
   | _ => fail("no info for the program")
   };
 };
 
 let is_exp_typ = (ty: Typ.t): bool =>
   switch (Typ.term_of(ty)) {
-  | Var("Exp") => true
+  | Var(v) => String.equal(TyVar.written(v), "Exp")
   | _ => false
   };
 

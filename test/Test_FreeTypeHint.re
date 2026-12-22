@@ -108,7 +108,7 @@ let tests = (
         let t = var_info("type X = Html.T in 1", "Html");
         let path =
           Typ.temp(
-            ProdProjection(Typ.temp(Var("Html")), Typ.temp(Label("T"))),
+            ProdProjection(Typ.temp(Var(TyVar.of_written("Html"))), Typ.temp(Label("T"))),
           );
         check(
           bool,
