@@ -100,7 +100,7 @@ let corpus_types =
                info_map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
                switch (info) {
                | InfoExp(e) => [e.syn_ty, e.ana, e.elab_syn_ty, ...acc]
-               | InfoPat(p) => [p.ty, p.ana, p.elab_syn_ty, ...acc]
+               | InfoPat(p) => [p.ty, p.ana, p.syn_ty, ...acc]
                | InfoTyp(t) => [t.user_term, ...acc]
                | _ => acc
                }

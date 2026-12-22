@@ -44,6 +44,9 @@ type lined_up =
   | NotKnownYet(slot);
 let line_up: (claim, claim) => lined_up;
 
+/* Whether two entries fit each other or may yet, by line_up */
+let may_line_up: (claim, claim) => bool;
+
 /* Whether two finished values' labels agree, by line_up; None if it is not
    known yet */
 let labels_agree: (t('e1), t('e2)) => option(bool);

@@ -430,7 +430,8 @@ module SelectLabels = {
       )
     ),
     /* As in a written tuple (2782/F83) */
-    test_case("select_labels marks a repeated label", `Quick, () =>
+    test_case(
+      "select_labels marks a label each time it is repeated", `Quick, () =>
       annotated_tree_test(
         {|select_labels((a=1,b=2,c=3), `c`, `a`, `c`)|},
         prod_entries([
@@ -449,7 +450,7 @@ module SelectLabels = {
                 labeled("b", int(2)),
                 labeled("c", int(3)),
               ]),
-              label_lit(~ann=repeated, "c"),
+              label_lit("c"),
               label_lit("a"),
               label_lit(~ann=repeated, "c"),
             ]),
@@ -1534,10 +1535,13 @@ module PositionalArguments = {
              ),
         )
       ),
-      test_case("Duplicate argument labels are each marked once", `Quick, () =>
+      test_case("Repeated argument labels are each marked once", `Quick, () =>
         reports(
           "project_labels(tup=(a=1), tup=`a`)",
-          ["Duplicate label", "Duplicate label"],
+          [
+            "Unexpected label tup; no labels were expected",
+            "Unexpected label tup; no labels were expected",
+          ],
         )
       ),
       test_case("An unknown argument label is not reported", `Quick, () =>

@@ -25,8 +25,7 @@ module Map: {
 };
 let set_marks_exp: (Map.t, Exp.t, list(Mark.t)) => Map.t;
 let append_mark_exp: (Map.t, Exp.t, list(Mark.t)) => Map.t;
-/* Mark a label that has no mark yet; a marked one is left as it is */
-let mark_label_unless_marked: (Map.t, Label.t, Mark.t) => Map.t;
+let set_marks_label: (Map.t, Label.t, list(Mark.t)) => Map.t;
 /* append_mark_exp for whichever sort `any` is; sorts without marks on their
    info are left alone */
 let append_mark_any: (Map.t, Any.t, list(Mark.t)) => Map.t;
@@ -38,12 +37,18 @@ let map_m2:
   (list('c), Map.t);
 let syn: Typ.t;
 let fixed_typ: (Ctx.t, Typ.t, Typ.t) => Typ.t;
+let refined_where_consistent:
+  (~seen: list((Typ.t, Typ.t))=?, Ctx.t, Typ.t, Typ.t) => Typ.t;
+let fix_body_ana: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
 let refined_by_ana: Info.exp => Typ.t;
 let meet_syn_types: (Ctx.t, ~settled: Typ.t, list(Typ.t)) => Typ.t;
 let patch_syn_tys_exp: (Map.t, Exp.t, Typ.t) => Map.t;
 let should_emit_nomeet_mark: (Ctx.t, Typ.t, Typ.t) => bool;
 let syn_ana_ok_common: (Ctx.t, Typ.t, Typ.t) => Message.ok_common;
-let expectation_mismatch_mark: (Ctx.t, Typ.t, Typ.t) => option(Mark.t);
+let expectation_mismatch_mark:
+  (~written_size: int=?, Ctx.t, Typ.t, Typ.t) => option(Mark.t);
+let mark_misfit_ascription:
+  (Ctx.t, ~ann: Typ.t, ~ana: Typ.t, Map.t) => (bool, Map.t);
 let prepend_pat_mark:
   (Info.pat, Mark.t, ~warnings: list(Warning.list_item)=?, unit) => Info.pat;
 let ascribe: (Ctx.t, Exp.t, Typ.t, option(Typ.t)) => Exp.t;
@@ -103,6 +108,7 @@ module type ExpressionStatics = {
       ~label_inference: option(Info.label_inference(Info.exp))=?,
       ~inferred_label: option(string)=?,
       ~mark_mismatch: bool=?,
+      ~written_size: int=?,
       Map.t
     ) =>
     (Info.exp, Exp.t, Map.t);

@@ -47,6 +47,16 @@ let status = (l: t): status =>
   | MultiHole(_) => UnknownLabel
   };
 
+/* What a type built from an entry with label `l` says about it: a malformed
+   label is one not known yet */
+let for_type = (l: t): t =>
+  switch (l.term) {
+  | (Label(_) | ExplicitNonlabel) as term => temp(term)
+  | EmptyHole
+  | Invalid(_)
+  | MultiHole(_) => temp(EmptyHole)
+  };
+
 /* Same kind of label with the same text; a malformed label's pieces are
    not compared */
 let equal = (l1: t, l2: t): bool =>

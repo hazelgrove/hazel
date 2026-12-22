@@ -1233,6 +1233,7 @@ let labeled_tuple_additional_error = {
                       labeled("a", unknown(Internal)),
                     ])
                   ),
+                written_size: Some(2),
               }),
             ]),
           )

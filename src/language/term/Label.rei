@@ -23,6 +23,9 @@ type status =
   | NoLabel
   | UnknownLabel;
 let status: t => status;
+/* The label an entry labeled `l` has in its tuple's type, where a malformed
+   one is a label hole */
+let for_type: t => t;
 /* Same kind of label with the same text; a malformed label's pieces are
    not compared */
 let equal: (t, t) => bool;

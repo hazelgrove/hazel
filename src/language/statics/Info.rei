@@ -37,13 +37,12 @@ type pat = {
   co_ctx: CoCtx.t,
   probe_targets: SubexpProbeTargets.t,
   ana: Typ.t,
-  elab_syn_ty: Typ.t,
-  syn_ty: Typ.t,
+  syn_ty: Typ.t, /* What the pattern demands on its own, built from its parts' syn_ty */
   marks: list(Mark.t),
   cls: Cls.t,
   message: Message.t,
   warnings: list(Warning.list_item),
-  ty: Typ.t,
+  ty: Typ.t, /* The type of the value it matches: settled on ana, and what parents build from */
   constraint_: Coverage.Constraint.t,
   label_inference: option(label_inference(pat)),
   inferred_label: option(LabeledTuple.label),

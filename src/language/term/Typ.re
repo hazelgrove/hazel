@@ -395,11 +395,7 @@ let label_claim = (entry: TupleEntry.t(t)): TupleEntry.claim =>
   );
 
 let may_line_up = (e1: TupleEntry.t(t), e2: TupleEntry.t(t)): bool =>
-  switch (TupleEntry.line_up(label_claim(e1), label_claim(e2))) {
-  | Agree(_)
-  | NotKnownYet(_) => true
-  | Differ => false
-  };
+  TupleEntry.may_line_up(label_claim(e1), label_claim(e2));
 
 /* A product entry that is labeled or may be: its label if known, and its
    type. An unknown entry or one with an unknown label may be labeled. */
@@ -425,6 +421,16 @@ let match_tup_label =
   | Some((Some(name), t')) => Some((name, t'))
   | _ => None
   };
+/* Whether a tuple's entry may stand where `ty` is expected, as far as labels
+   go. A marked label is set aside, so its entry fits where no label is
+   expected. */
+let entry_may_fit =
+    (~label_is_marked: bool, ty: TupleEntry.t(t), entry: TupleEntry.t('e))
+    : bool =>
+  label_is_marked
+    ? Option.is_none(match_tup_label(ty))
+    : TupleEntry.may_line_up(label_claim(ty), TupleEntry.term_claim(entry));
+
 /* match_tup_label in the shape LabeledTuple's helpers take */
 let get_label =
     (entry: TupleEntry.t(t))
@@ -1594,7 +1600,13 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
       /* It would be better to recover from a projection that finds nothing
          more directly in statics */
       switch (normalized_ty.term) {
-      | Prod(tys) => Option.bind(Label.name(label), ~f=project_type(tys))
+      | Prod(tys) =>
+        /* The field is in the program's own form, such as an alias or a
+           tuple type in parentheses. */
+        Option.bind(Label.name(label), ~f=project_type(tys))
+        |> Option.map(
+             ~f=weak_head_normalize(~rec_counter=rec_counter + 1, ctx),
+           )
       | Unknown(_)
       | Atom(_)
       | DrvQuoteTy(_)

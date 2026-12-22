@@ -176,11 +176,17 @@ let core_mark_err_view =
     ) => {
   let view_type = view_type(~globals, ~ctx);
   let view_any = view_any(~globals);
-  let shape_mismatch = (~ana, ~syn) =>
-    LabeledTupleStaticsHelpers.shape_mismatch_message(ctx, ~ana, ~syn)
+  let shape_mismatch = (~written_size, ~ana, ~syn) =>
+    LabeledTupleStaticsHelpers.shape_mismatch_message(
+      ~written_size?,
+      ctx,
+      ~ana,
+      ~syn,
+    )
     |> Option.map(~f=message => [text(message)]);
-  let expectation_view = (~ana: Typ.t, ~syn: Typ.t) =>
-    switch (shape_mismatch(~ana, ~syn), syn.term, ana.term) {
+  let expectation_view =
+      (~written_size: option(int), ~ana: Typ.t, ~syn: Typ.t) =>
+    switch (shape_mismatch(~written_size, ~ana, ~syn), syn.term, ana.term) {
     | (Some(message), _, _) => message
     | (None, Label(syn_l), Label(an_label)) => [
         code(syn_l),
@@ -259,7 +265,8 @@ let core_mark_err_view =
         label_view(name),
       ]
     | CompareFun(ty) => [text("values cannot be compared:"), view_type(ty)]
-    | ExpectationMismatch({ ana, syn }) => expectation_view(~ana, ~syn)
+    | ExpectationMismatch({ ana, syn, written_size }) =>
+      expectation_view(~written_size, ~ana, ~syn)
     | NoMeet(PolyEq, tys)
     | NoMeet(_, tys) when Typ.is_syn_switch(ana) => [
         text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
@@ -278,7 +285,9 @@ let core_mark_err_view =
       | None =>
         switch (ana.term, syn.term) {
         | (Label(_), _) => [text("Malformed Label: "), view_any(Typ(syn))]
-        | _ => expectation_view(~ana, ~syn)
+        /* Only a label has a message of its own. The general one shows the
+           two types, whatever their forms. */
+        | _ => expectation_view(~written_size=None, ~ana, ~syn)
         }
       };
     | Free(_)
@@ -579,24 +588,6 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | TypWantConstructorFoundAp
   | TypWantConstructorFoundType(_) => [text("Expected a constructor")]
   | TypWantTypeFoundAp => [text("Must be part of a sum type")]
-  | InvalidLabel(name, expected_labels) =>
-    switch (expected_labels) {
-    | [] => [
-        text("Member "),
-        label_view(name),
-        text(" not found — no members available"),
-      ]
-    | _ => [
-        text("Member "),
-        label_view(name),
-        text(" not found. Available: "),
-        text(String.concat(~sep=", ", expected_labels)),
-      ]
-    }
-  | DuplicateLabel(name, _) => [
-      text("Duplicate Label: "),
-      label_view(name),
-    ]
   | TypDuplicateConstructor(name) => [
       view_typ_name(~globals, name),
       text("already used in this sum"),
@@ -610,6 +601,26 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
       text("Malformed Label: "),
       view_any(~globals, label),
     ]
+  | ExpectationMismatch({ ana, syn, written_size }) =>
+    switch (
+      LabeledTupleStaticsHelpers.shape_mismatch_message(
+        ~written_size?,
+        ctx,
+        ~ana,
+        ~syn,
+      )
+    ) {
+    | Some(message) => [text(message)]
+    | None => [
+        view_type(~together=[syn, ana], syn),
+        text("inconsistent with expected type"),
+        view_type(~together=[syn, ana], ana),
+      ]
+    }
+  /* Not marks statics puts on a type. The marks on a label in it are on the
+     label's own node. */
+  | InvalidLabel(_)
+  | DuplicateLabel(_)
   | BuiltinError(_)
   | Free(_)
   | IsBadPartialAp(_)
@@ -623,7 +634,6 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | BadLivelitModel(_)
   | BadTheorem(_)
   | IsLivelitName(_)
-  | ExpectationMismatch(_)
   | UnexpectedLabelSort(_)
   | TPatShadowsType(_)
   | TPatNotAVar(_)

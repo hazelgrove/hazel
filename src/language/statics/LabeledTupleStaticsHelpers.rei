@@ -1,14 +1,18 @@
 module Map = StaticsBase.Map;
 module Info = StaticsBase.Info;
-/* A tuple entry's label: the errors on it, and the label its entry has
-   in the tuple's type, as written */
+/* The written labels that repeat an earlier entry's, which are the ones marked
+   as repeated */
+let repeated_labels: list(TupleEntry.t('e)) => list(Label.t);
+/* The error on a tuple entry's label, if it has one that can be seen only
+   from its tuple: the analyzed type lacks it, or it is among the tuple's
+   `repeated` labels */
 let check_label:
   (
     ~expected_labels: option(list(string)),
-    ~duplicate_labels: list(string),
+    ~repeated: list(Label.t),
     Label.t
   ) =>
-  (list(Mark.t), Label.t);
+  list(Mark.t);
 /* The known labels of the product [ana], if it is one */
 let labels_of_ana: (Ctx.t, Typ.t) => option(list(string));
 /* The labels a tuple with the written [labels], analyzed against [ana],
@@ -17,7 +21,28 @@ let labels_of_ana: (Ctx.t, Typ.t) => option(list(string));
 let expected_labels_of_ana:
   (Ctx.t, Typ.t, ~labels: list(string)) => option(list(string));
 let shape_mismatch_message:
-  (Ctx.t, ~ana: Typ.t, ~syn: Typ.t) => option(string);
+  (~written_size: int=?, Ctx.t, ~ana: Typ.t, ~syn: Typ.t) => option(string);
+/* Whether the labels a tuple repeats, marked themselves, already say why it
+   does not fit `ana`, given how many entries are `written` and how many of
+   them are `distinct`, those its type has */
+let repeats_explain_misfit:
+  (Ctx.t, ~ana: Typ.t, ~written: int, ~distinct: int) => bool;
+/* Match a tuple's entries with the tuple type it is expected to be: the
+   entries as matched, with the labels they are inferred to have; their
+   expected types; and whether the labels check_label marks are all that is
+   wrong with the tuple */
+let match_entries:
+  (
+    Ctx.t,
+    ~expected_labels: option(list(string)),
+    Typ.t,
+    list(TupleEntry.t('e))
+  ) =>
+  (
+    list((option(string), TupleEntry.t('e))),
+    list(TupleEntry.t(Typ.t)),
+    bool,
+  );
 let apply_inferred_label_exp:
   (~inferred_label: option(string), Info.exp, Map.t) => (Info.exp, Map.t);
 let apply_inferred_label_pat:

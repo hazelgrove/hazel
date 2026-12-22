@@ -80,6 +80,13 @@ let line_up = (c1: claim, c2: claim): lined_up =>
     }
   };
 
+let may_line_up = (c1: claim, c2: claim): bool =>
+  switch (line_up(c1, c2)) {
+  | Agree(_)
+  | NotKnownYet(_) => true
+  | Differ => false
+  };
+
 /* Two finished values: an entry without a written label has none */
 let labels_agree = (e1: t('e1), e2: t('e2)): option(bool) => {
   let closed = entry => claim(~unwritten=_ => Closed, entry);

@@ -225,15 +225,15 @@ let positional_arguments =
     (entries: list(TupleEntry.t(Exp.t))): list(Exp.t) =>
   List.map(~f=TupleEntry.value, entries);
 
-/* A label the general label check already marked (as a group_by_label
-   argument is, its argument type being a product) gets nothing more: one
+/* No label is expected on an argument. That is all a label is marked for, also
+   where the general label check marked it already, as a repeated one, say: one
    error per label (2782/F40) */
 let mark_argument_labels =
     (entries: list(TupleEntry.t(Exp.t)), m: Map.t): Map.t =>
   List.fold(entries, ~init=m, ~f=(m, entry) =>
     switch (entry) {
     | Labeled(_, { term: Label(name), _ } as l, _) =>
-      mark_label_unless_marked(m, l, InvalidLabel(name, []))
+      set_marks_label(m, l, [InvalidLabel(name, [])])
     | Labeled(
         _,
         { term: ExplicitNonlabel | EmptyHole | Invalid(_) | MultiHole(_), _ },
@@ -429,23 +429,28 @@ let project_labels_statics =
 };
 
 /* A repeated label gives select_labels a tuple with that label twice, which is
-   marked and typed as a written one is (Typ.remove_duplicate_labels) */
+   marked and typed as a written one is: each time it is repeated
+   (LabeledTupleStaticsHelpers.repeated_labels), and unknown
+   (Typ.remove_duplicate_labels) */
 let mark_duplicate_labels =
     (labs: list(Exp.t), labels: list(option(string)), m: Map.t): Map.t => {
-  let duplicates =
-    LabeledTuple.get_duplicate_labels_base(List.filter_opt(labels));
-  List.fold2_exn(labs, labels, ~init=m, ~f=(m, lab, label) =>
-    switch (label) {
-    | Some(name) when List.mem(duplicates, name, ~equal=String.equal) =>
-      append_mark_exp(
-        m,
-        lab,
-        [DuplicateLabel(name, Label(name) |> Typ.temp)],
-      )
-    | Some(_)
-    | None => m
-    }
-  );
+  let (_, m) =
+    List.fold2_exn(
+      labs, labels, ~init=(String.Set.empty, m), ~f=((seen, m), lab, label) =>
+      switch (label) {
+      | Some(name) when Set.mem(seen, name) => (
+          seen,
+          append_mark_exp(
+            m,
+            lab,
+            [DuplicateLabel(name, Label(name) |> Typ.temp)],
+          ),
+        )
+      | Some(name) => (Set.add(seen, name), m)
+      | None => (seen, m)
+      }
+    );
+  m;
 };
 
 let select_labels_statics =

@@ -184,8 +184,7 @@ module ExplicitNonlabelSlots = {
       "An explicitly unlabeled case pattern misfits a labeled scrutinee",
       "case (a=1, b=2) | (_=x, _=y) => x end",
       [
-        "Expecting type (a=Int, b=Int) but got inconsistent type (_=?, _=?)",
-        "Expecting type (a=Int, b=Int) but got inconsistent type (_=?, _=?)",
+        "Expecting type (a=Int, b=Int) but got inconsistent type (_=Int, _=Int)",
       ],
     ),
     LetPatternLabels.marks(
@@ -627,6 +626,7 @@ module ProductProjection = {
                                 FTemp.Label.label("a"),
                               ),
                             syn: string(),
+                            written_size: None,
                           }),
                         ]),
                       )
@@ -718,6 +718,7 @@ module ExplicitlyUnlabeledTuples = {
                             ExpectationMismatch({
                               ana: string(),
                               syn: int(),
+                              written_size: None,
                             }),
                           ])
                         ),
@@ -848,6 +849,7 @@ let tests = (
                                 ]),
                               ),
                             syn: prod([int(), int()]),
+                            written_size: None,
                           }),
                         ])
                       ),
@@ -895,6 +897,7 @@ let tests = (
                         ExpectationMismatch({
                           ana: string(),
                           syn: int(),
+                          written_size: None,
                         }),
                       ])
                     ),
@@ -1034,7 +1037,7 @@ let tests = (
             Exp.(
               parens(
                 tuple_entries([
-                  labeled(~label_ann=label_error, "a", string("hello")),
+                  labeled("a", string("hello")),
                   labeled(~label_ann=label_error, "a", int(3)),
                 ]),
               )
@@ -1165,6 +1168,7 @@ let tests = (
                   FTemp.Typ.(
                     prod_entries([labeled("a", int()), labeled("b", int())])
                   ),
+                written_size: Some(2),
               }),
             ]),
           );
@@ -1287,11 +1291,7 @@ let tests = (
               tuple([
                 parens(
                   tuple_entries([
-                    labeled(
-                      ~label_ann=duplicate_a_label_exp_ann,
-                      "a",
-                      int(1),
-                    ),
+                    labeled("a", int(1)),
                     labeled(
                       ~label_ann=duplicate_a_label_exp_ann,
                       "a",
@@ -1322,7 +1322,6 @@ let tests = (
                   parens(
                     tuple_entries([
                       labeled(
-                        ~label_ann=duplicate_a_label_pat_ann,
                         "a",
                         var(
                           ~ann=Some(Warnings([Pat(UnusedVar("a"))])),
@@ -1364,7 +1363,7 @@ let tests = (
                 tuple_entries([labeled("a", empty_hole())]),
                 Typ.(
                   prod_entries([
-                    labeled(~label_ann=duplicate_a, "a", int()),
+                    labeled("a", int()),
                     labeled(~label_ann=duplicate_a, "a", string()),
                   ])
                 ),
@@ -1393,7 +1392,7 @@ let tests = (
                 empty_hole(),
                 Typ.(
                   prod_entries([
-                    labeled(~label_ann=duplicate_a, "a", int()),
+                    labeled("a", int()),
                     labeled(~label_ann=duplicate_a, "a", string()),
                     Unlabeled(float()),
                   ])
