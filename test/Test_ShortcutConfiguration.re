@@ -35,6 +35,74 @@ let analysis_is_engaged = () =>
     > 0,
   );
 
+/* A slide saved when there were three formatting commands, by a user who also
+   changed the key for Undo. The commands that are gone are type errors in it,
+   which must not cost the user the bindings that remain. */
+let slide_with_removed_actions = () => {
+  let replace = (text, (pattern, with_)) => {
+    check(
+      bool,
+      "the slide has " ++ pattern,
+      true,
+      String.is_substring(text, ~substring=pattern),
+    );
+    String.substr_replace_first(text, ~pattern, ~with_);
+  };
+  let old_text =
+    List.fold(
+      [
+        (
+          {|Undo = ^^keybinding(Bound([Meta], "z"))|},
+          {|Undo = ^^keybinding(Bound([Meta], "u"))|},
+        ),
+        ("`Tidy Spacing` =", "`Re-indent` = Unbound, `Normalize Spacing` ="),
+        ("Reformat =", "`Pretty Print` ="),
+      ],
+      ~init=Web.ShortcutConfiguration.source.backup_text,
+      ~f=replace,
+    );
+  let old_slide =
+    Haz3lcore.Parser.to_zipper(~root=Exp, old_text)
+    |> Option.value_exn
+    |> Haz3lcore.PersistentZipper.persist;
+  let ana = Web.ShortcutConfiguration.expected_type;
+  check(
+    bool,
+    "the slide does not have the expected type",
+    true,
+    ConfigSlideCheck.error_count(~ana, old_slide) > 0,
+  );
+  let overrides =
+    ConfigSlideCheck.evaluate(~ana, old_slide)
+    |> Web.ShortcutConfiguration.overrides_of_value;
+  let hotkey = Web.ShortcutAction.hotkey(~overrides);
+  check(option(string), "the changed key", Some("ctrl+u"), hotkey(Undo));
+  check(
+    option(string),
+    "a key in a later section",
+    Some("f7"),
+    hotkey(RunBenchmark) |> Option.map(~f=String.lowercase),
+  );
+  check(
+    option(string),
+    "an action the slide does not name has its default",
+    Some("ctrl+s"),
+    hotkey(TidySpacing),
+  );
+  check(
+    int,
+    "every other binding was read",
+    List.length(Web.ShortcutAction.all) - 2,
+    List.count(Web.ShortcutAction.all, ~f=a =>
+      List.Assoc.mem(
+        overrides,
+        Web.ShortcutAction.label(a),
+        ~equal=String.equal,
+      )
+    ),
+  );
+};
+
 let tests = [
   (
     "ShortcutConfiguration.expected_type",
@@ -45,6 +113,11 @@ let tests = [
         builtin_source_satisfies_expected_type,
       ),
       test_case("analysis is engaged", `Quick, analysis_is_engaged),
+      test_case(
+        "a slide with removed actions keeps its other bindings",
+        `Quick,
+        slide_with_removed_actions,
+      ),
     ],
   ),
 ];

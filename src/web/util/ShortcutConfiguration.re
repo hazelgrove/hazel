@@ -151,7 +151,11 @@ let entries_of = (v: Exp.t): list(Exp.t) =>
 /* Read the evaluated slide back out as an override table, flattening the
    sections away — the palette keys off the action label alone. An action the
    program leaves `Unbound` maps to None, which CLEARS a default binding
-   rather than falling back to it. */
+   rather than falling back to it.
+
+   In a slide that names an action Hazel no longer has, the values keep the
+   ascriptions they were checked under. Without stripping them, every other
+   binding would be lost with that one. */
 let overrides_of_value = (value: Exp.t): list((string, option(string))) =>
   List.concat_map(
     ~f=
@@ -174,5 +178,5 @@ let overrides_of_value = (value: Exp.t): list((string, option(string))) =>
           )
         | _ => []
         },
-    entries_of(value),
+    entries_of(DHExp.strip_ascriptions(value)),
   );
