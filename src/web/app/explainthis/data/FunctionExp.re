@@ -44,7 +44,7 @@ let triv_fun_ex = {
 let listnil_fun_ex = {
   sub_id: Fun(ListNil),
   term: mk_example("fun [] -> 2"),
-  message: "When given the argument `[]`, the empty list, the function throws away the supplied argument and always evaluates to `2`. The pattern does not match every list, so this is marked with an inexhaustive match error.",
+  message: "When given the argument `[]` (the empty list), the function throws away the supplied argument and always evaluates to `2`. The pattern does not match every list, so this is marked with an inexhaustive match error.",
 };
 let listlit_fun_ex = {
   sub_id: Fun(ListLit),
@@ -89,7 +89,7 @@ let tuplabel_fun_ex = {
 let ctr_fun_ex = {
   sub_id: Fun(Ctr),
   term: mk_example("fun None -> 1"),
-  message: "When given the argument `None`, a constructor, the function evaluates to `1`. The pattern does not match other constructors, so this is marked with an inexhaustive match error.",
+  message: "When given the argument `None`, the function evaluates to `1`. The pattern matches only the constructor `None`, so this is marked with an inexhaustive match error.",
 };
 let ap_fun_ex = {
   sub_id: Fun(Ap),
