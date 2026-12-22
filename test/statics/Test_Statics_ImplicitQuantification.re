@@ -1140,14 +1140,15 @@ y@<Int>|},
         let m = "module m = { let x = 1 } in ";
         List.iter(
           [
-            {|let y : m.t = 2 in y + 1|},
-            {|let y : (m).t = 2 in y + 1|},
-            {|let f = fun (y : m.t) -> y in f(1) + 1|},
+            ({|let y : m.t = 2 in y + 1|}, 1),
+            /* marked on the parentheses and on the name inside them */
+            ({|let y : (m).t = 2 in y + 1|}, 2),
+            ({|let f = fun (y : m.t) -> y in f(1) + 1|}, 1),
           ],
-          ~f=body => {
+          ~f=((body, errors)) => {
             let src = m ++ body;
-            /* `m` exports no types: that is the only error. */
-            check(int, src, 1, List.length(marks(src)));
+            /* `m` exports no types: only the projection is an error. */
+            check(int, src, errors, List.length(marks(src)));
             check(binders, src, [], fst(elab_binders(src)));
           },
         );
