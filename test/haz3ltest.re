@@ -81,6 +81,7 @@ let (suite, exit_with_test_status) =
     @ Test_ImpliedHole.tests
     @ Test_CaretPreserving.tests
     @ [Test_Coverage.tests, Test_Unboxing.tests]
+    @ [Test_ExhaustiveEditorCore.tests]
     @ [Test_ExhaustiveLanguage.tests]
     @ Test_ProblemCollection.tests
     @ [Test_TermData.tests]
@@ -133,7 +134,7 @@ let (suite, exit_with_test_status) =
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests
     @ Test_BrowserCheck.tests
-    @ [Test_SettingsPanel.tests]
+    @ [Test_SettingsPanel.tests, Test_SidebarDefaults.tests]
     @ Test_ShortcutAction.tests
     @ Test_Color.tests
     @ [Test_ExplainThis.tests, Test_RefractorShift.tests],

@@ -8,12 +8,20 @@ Run by the performance report's workflow before it measures anything.
 """
 
 import argparse
+import contextlib
+import io
+import json
 import os
+from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import perf_report as pr  # noqa: E402
+import test_perf_incr as smoke  # noqa: E402
 
 
 def work_side(**programs):
@@ -75,7 +83,118 @@ def report(work, timings, incr=NO_INCR):
                             or incr["significant"])}
 
 
+def editor_side(calls, **programs):
+    """A work-count side with editor call counts."""
+    return dict(work_side(**programs), editor={"status": "ok", "calls": calls})
+
+
+class EditorFailure(unittest.TestCase):
+    OK = {"status": "ok", "calls": {"let100/move": 100}}
+    SUPPORTED = dict(work_side(a=1), editor_supported=True)
+
+    def sides(self, outcomes, head=SUPPORTED, base=SUPPORTED):
+        ran = []
+
+        def measure(side):
+            ran.append(side)
+            return outcomes[side]
+
+        return pr.editor_sides(base, head, measure), ran
+
+    def test_head_not_run_when_base_failed(self):
+        (_, head), ran = self.sides({"base": failed()})
+        self.assertEqual((ran, head["status"]), (["base"], "not-run"))
+
+    def test_nothing_to_compare(self):
+        for kwargs in ({"base": work_side(a=1)}, {"head": failed()}):
+            self.assertEqual(self.sides({}, **kwargs), ((None, None), []))
+
+    def test_head_without_counters_is_flagged(self):
+        sides, ran = self.sides({"base": self.OK}, head=work_side(a=1))
+        self.assertEqual(ran, ["base"])
+        self.assertTrue(pr.compare_editor(*sides)["editor_calls"][0]["significant"])
+
+    def test_failure_keeps_evaluator_results(self):
+        timings = pr.compare_timings(time_side({}), time_side({}), 5, 5)
+        for side, significant in (("base", False), ("head", True)):
+            base = dict(work_side(a=1000), editor=self.OK)
+            head = dict(work_side(a=2000), editor=self.OK)
+            (base if side == "base" else head)["editor"] = failed()
+            work = pr.compare_work(base, head)
+            self.assertEqual(work["editor_failed"], side)
+            self.assertTrue(work["available"])
+            self.assertEqual(work["total_head"], 2000)
+            text = pr.render(report(work, timings))
+            self.assertIn("editor profiling", text)
+            self.assertIn("evaluator work (1 program)", text)
+            quiet = pr.compare_work(base, dict(head, programs=base["programs"]))
+            self.assertEqual(quiet["significant"], significant)
+            text = pr.render(report(quiet, timings))
+            self.assertNotIn("No significant change. Advisory", text)
+
+    def test_end_to_end(self):
+        """The whole script, with a stand-in harness whose editor mode
+        crashes on one side."""
+        harness = """
+            const fs = require('fs');
+            const args = process.argv.slice(2);
+            const out = args[args.indexOf('--out') + 1];
+            if (args[0] === '--editor-calls') {
+              if (CRASH) throw new Error('boom');
+              fs.writeFileSync(out, JSON.stringify({editor_calls: {m: 100}}));
+            } else {
+              fs.writeFileSync(out, JSON.stringify({editor_calls_supported: true,
+                programs: [{program: 'a.hz', status: 'ok', steps: 5}]}));
+            }"""
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "perf_report.py")
+        for crashing, verdict in (("base", "incomplete"), ("head", "true"), (None, "false")):
+            with self.subTest(crashing=crashing), tempfile.TemporaryDirectory() as tmp:
+                for side in ("base", "head"):
+                    os.mkdir(os.path.join(tmp, side))
+                    Path(tmp, side, "perf_work.bc.js").write_text(
+                        harness.replace("CRASH", "true" if side == crashing else "false"))
+                subprocess.run([sys.executable, script, "--base-bundles", "base",
+                                "--head-bundles", "head", "--programs", ".",
+                                "--out", "out"], cwd=tmp, check=True, capture_output=True)
+                self.assertEqual(Path(tmp, "out/significant").read_text().strip(), verdict)
+                work = json.loads(Path(tmp, "out/report.json").read_text())["work"]
+                self.assertEqual((work["total_base"], work["total_head"]), (5, 5))
+                self.assertEqual(work["editor_failed"], crashing)
+
+
 class CompareWork(unittest.TestCase):
+    def test_editor_work_independent_of_timing(self):
+        timings = pr.compare_timings(time_side({"move": [1, 3]}),
+                                     time_side({"move": [2, 4]}), 2, 1)
+        for name in ("let100/move", "let500/move", "let100/edit", "let500/edit"):
+            base = editor_side({name: 10000}, a=42)
+            head = editor_side({name: 15000}, a=42)
+            result = report(pr.compare_work(base, head), timings)
+            self.assertTrue(result["significant"])
+            comment = pr.render(result, full=False)
+            self.assertIn(name, comment)
+            self.assertIn("editor work", comment)
+            self.assertNotIn("0 programs)", comment)
+            self.assertEqual(result["work"]["total_head"], 42)
+            self.assertFalse(pr.compare_work(work_side(a=42), head)["significant"])
+            self.assertTrue(pr.compare_work(base, editor_side({}, a=42))["significant"])
+            head["editor"]["calls"][name] = 10001
+            self.assertFalse(pr.compare_work(base, head)["significant"])
+
+    def test_memo_hit_ast_walk(self):
+        # Release builds with and without FloatLitBits.of_key on every hit.
+        base = editor_side({"let100/move": 20782, "let500/move": 97317})
+        head = editor_side({"let100/move": 26966, "let500/move": 106706})
+        work = pr.compare_work(base, head)
+        self.assertEqual([r["significant"] for r in work["editor_calls"]], [True, True])
+
+    def test_editor_threshold_matches_display(self):
+        for head, shown, flagged in ((10494, "+4.9%", False), (10499, "+5.0%", True),
+                                     (10500, "+5.0%", True), (9501, "-5.0%", True)):
+            row, = pr.compare_work(editor_side({"m": 10000}),
+                                   editor_side({"m": head}))["editor_calls"]
+            self.assertEqual((pr.fmt_pct(row["pct"]), row["significant"]), (shown, flagged))
+
     def test_identical_counts(self):
         w = pr.compare_work(work_side(a=1000, b=5), work_side(a=1000, b=5))
         self.assertFalse(w["significant"])
@@ -401,6 +520,19 @@ class CompareIncr(unittest.TestCase):
         self.assertNotIn("crossed the line", comment)
         self.assertIn("<summary>All programs</summary>", full)
 
+    def test_generated_edits_described_only_when_present(self):
+        def text(*names):
+            side = incr_side([incr_program(n, [10.0], [5.0]) for n in names])
+            lines = []
+            pr.render_incr(pr.compare_incr(side, side), lines, False,
+                           {"key": "incr", "used": "head"})
+            return "\n".join(lines)
+
+        self.assertNotIn("generated", text("a.hz"))
+        self.assertIn("generated early edit,", text("a.hz", "generated/early-literal"))
+        self.assertIn("generated early and structural edits",
+                      text("generated/early-literal", "generated/structural"))
+
     def test_unavailable(self):
         i = pr.compare_incr(incr_side([incr_program("a.hz", [1.0], [1.0])]),
                             {"status": "unbuilt"})
@@ -408,6 +540,35 @@ class CompareIncr(unittest.TestCase):
                      pr.compare_timings(time_side({}), time_side({}), 5, 5), i)
         self.assertIn("Incremental measurements unavailable: the harness did "
                       "not build on the head.", pr.render(rep))
+
+
+class EditorSmokeCheck(unittest.TestCase):
+    def test_profiler_failure_does_not_fail_the_report_job(self):
+        harnesses = {
+            "crashed": "process.exit(3);",
+            "timed out": "setInterval(() => {}, 1000);",
+            "exit code 0": "",  # no output file
+        }
+        for how, source in harnesses.items():
+            with self.subTest(how=how), tempfile.TemporaryDirectory() as tmp:
+                js = Path(tmp) / "perf_work.bc.js"
+                js.write_text(source)
+                case = smoke.PerfWorkEditor("test_editor_counts")
+                out = io.StringIO()
+                with mock.patch.object(smoke, "WORK_HARNESS", js), \
+                        mock.patch.object(pr, "EDITOR_TIMEOUT_S", 2), \
+                        contextlib.redirect_stdout(out), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    # in CI: reported, and skipped
+                    with mock.patch.object(smoke, "REQUIRED", str(js)), \
+                            self.assertRaises(unittest.SkipTest):
+                        case.calls()
+                    self.assertIn("::warning::editor profiling", out.getvalue())
+                    self.assertIn(how, out.getvalue())
+                    # run by hand: still a failure
+                    with mock.patch.object(smoke, "REQUIRED", None), \
+                            self.assertRaises(AssertionError):
+                        case.calls()
 
 
 class Rendering(unittest.TestCase):

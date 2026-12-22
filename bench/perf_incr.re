@@ -58,6 +58,7 @@ let rec find_programs = (path: string): list(string) =>
     |> List.sort(compare)
     |> List.concat_map(entry => find_programs(Filename.concat(path, entry)))
   | false => is_program(path) ? [path] : []
+  /* Skip inaccessible entries such as dangling links inside a corpus. */
   | exception (Sys_error(_)) => []
   };
 
@@ -101,10 +102,7 @@ let lesson_program = (text: string): string => {
   String.trim(solution) == "" ? section("@code") : solution;
 };
 
-let parse = (path: string): option((MakeTerm.t, list(Id.t))) => {
-  let text = read_file(path);
-  let text =
-    Filename.check_suffix(path, ".hzt") ? lesson_program(text) : text;
+let parse_text = text => {
   text
   |> Util.StringUtil.trim_leading
   |> PersistentZipper.parse_text(~source="perf_incr", ~root=Exp)
@@ -115,7 +113,32 @@ let parse = (path: string): option((MakeTerm.t, list(Id.t))) => {
      });
 };
 
-/* --- The edit --- */
+let parse = path => {
+  let text = read_file(path);
+  parse_text(
+    Filename.check_suffix(path, ".hzt") ? lesson_program(text) : text,
+  );
+};
+
+/* Change a dependency of the left branch while the right remains reusable. */
+let fixture = {
+  let branch = name =>
+    String.concat(
+      "",
+      List.init(24, i =>
+        Printf.sprintf("let %s%d = %s%d + 1 in\n", name, i + 1, name, i)
+      ),
+    );
+  "let a0 = 2 in let b0 = 10 in\n"
+  ++ branch("a")
+  ++ branch("b")
+  ++ "(a24, b24)";
+};
+
+type scenario =
+  | Last
+  | Early
+  | Structural;
 
 /* The literal the edit changes, and what it becomes: the same type, so the
    edited program typechecks as the original did. Bool is not one: there
@@ -134,30 +157,36 @@ let bumped = (a: Atom.t): option(Atom.t) =>
   };
 
 /* Segment.IDs.all visits sibling tiles and their children in source order,
-   including the syntax inside projectors. Look up expression literals from
-   the end, skipping e.g. patterns. */
-let last_literal =
-    ((parsed: MakeTerm.t, ids)): option((Id.t, Atom.t, Atom.t)) =>
+   including the syntax inside projectors. Search from the end for corpus edits
+   and the start for generated edits, skipping e.g. patterns. */
+let literal =
+    (scenario, (parsed: MakeTerm.t, ids)): option((Id.t, Atom.t, Atom.t)) =>
   List.find_map(
     id =>
       switch (Id.Map.find(parsed.terms, id)) {
       | Some(Exp({ term: Atom(a), _ } as e)) =>
         Option.map(a' => (Exp.rep_id(e), a, a'), bumped(a))
-      /* All tiles except expression atoms are ineligible for the edit. */
+      /* Skip patterns, types and non-atom expressions: only an expression
+         atom has a value that can be bumped in place. */
       | _ => None
       },
-    List.rev(ids),
+    scenario == Last ? List.rev(ids) : ids,
   );
 
-/* exp with the literal at target replaced, every id kept */
-let edit = (~target: Id.t, ~to_: Atom.t, exp: Exp.t): Exp.t => {
+/* Keep the original literal as the left operand of a new subtree. */
+let edit = (scenario, ~target: Id.t, ~to_: Atom.t, exp: Exp.t): Exp.t => {
   let f_exp = (continue, e: Exp.t): Exp.t =>
     switch (e.term) {
+    | Atom(_) when scenario == Structural && Id.equal(Exp.rep_id(e), target) =>
+      Exp.fresh(
+        BinOp(Int(Plus), e, Exp.fresh(Atom(Int(Util.Bigint.of_int(1))))),
+      )
     | Atom(_) when Id.equal(Exp.rep_id(e), target) => {
         ...e,
         term: Atom(to_),
       }
-    /* not the literal, whatever form it is: keep it, and look inside */
+    /* Not the edit's target: leave this node's own form to the recursive
+       expression mapper, which visits its children. */
     | _ => continue(e)
     };
   TermBase.Exp.map_term(~f_exp, exp);
@@ -376,21 +405,23 @@ let rep = (~step_limit, ~fresh): rep => {
   };
 };
 
-let measure = (~reps, ~budget_ms, ~step_limit, path: string): outcome =>
+let measure =
+    (~reps, ~budget_ms, ~step_limit, scenario, path: string): outcome => {
+  let load = () => scenario == Last ? parse(path) : parse_text(fixture);
   try(
-    switch (parse(path)) {
+    switch (load()) {
     | None => Unparsed
     | Some(original) =>
-      switch (last_literal(original)) {
+      switch (literal(scenario, original)) {
       | None => NoLiteral
       | Some((_, from, to_)) =>
         let fresh = () =>
-          switch (parse(path)) {
+          switch (load()) {
           | Some((parsed, ids) as input) =>
-            switch (last_literal(input)) {
+            switch (literal(scenario, input)) {
             | Some((target, _, to_)) => (
                 parsed.term,
-                edit(~target, ~to_, parsed.term),
+                edit(scenario, ~target, ~to_, parsed.term),
                 ids,
               )
             | None => failwith("perf_incr: a second parse differs")
@@ -410,7 +441,9 @@ let measure = (~reps, ~budget_ms, ~step_limit, path: string): outcome =>
             go(remaining - 1, [next, ...acc]);
           };
         Measured({
-          literal: describe(from) ++ " -> " ++ describe(to_),
+          literal:
+            scenario == Structural
+              ? "2 -> (2 + 1)" : describe(from) ++ " -> " ++ describe(to_),
           reps: go(reps - 1, [first]),
           counts: first.counts,
         });
@@ -420,6 +453,7 @@ let measure = (~reps, ~budget_ms, ~step_limit, path: string): outcome =>
   | Unmeasured(outcome) => outcome
   | e => Failed(Printexc.to_string(e))
   };
+};
 
 let status = outcome =>
   switch (outcome) {
@@ -495,6 +529,8 @@ let same_result_of_files = (a: string, b: string) => {
 let () = {
   switch (List.tl(Array.to_list(Sys.argv))) {
   | ["--same-result", a, b] => same_result_of_files(a, b)
+  /* Only the comparison mode is special: leave any other argv untouched
+     for the option parser below. */
   | _ => ()
   };
   let invalid_reps = () => {
@@ -525,7 +561,7 @@ let () = {
       );
   let (reps, budget_ms, step_limit, out, roots) =
     parse_args(
-      /* As INCR_REPS in perf_report.py */
+      /* Standalone runs check repeatability. The PR report passes --reps. */
       (3, 1000.0, default_step_limit, None, []),
       List.tl(Array.to_list(Sys.argv)),
     );
@@ -538,11 +574,16 @@ let () = {
     roots,
   );
   let results =
-    List.concat_map(find_programs, roots)
-    |> List.map(path => {
+    List.map(path => (Last, path), List.concat_map(find_programs, roots))
+    @ [
+      (Early, "generated/early-literal"),
+      (Structural, "generated/structural"),
+    ]
+    |> List.map(((scenario, path)) => {
          /* the path first, so a hang or crash names the program */
          Printf.eprintf("%s: %!", path);
-         let outcome = measure(~reps, ~budget_ms, ~step_limit, path);
+         let outcome =
+           measure(~reps, ~budget_ms, ~step_limit, scenario, path);
          Printf.eprintf(
            "%s\n%!",
            switch (outcome) {
