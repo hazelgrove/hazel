@@ -945,10 +945,10 @@ in f(42)|},
       {|QuotedLabel: keyword label in type|},
       {|let t : (`if`=Int) = (`if`=1) in t|},
     ),
-    /* Float power operator (**.) - using normalized float format */
-    roundtrip_test({|FPower: standard|}, {|2.000000 **. 3.000000|}),
-    roundtrip_test({|FPower: compact|}, {|2.000000**.3.000000|}),
-    roundtrip_test({|FPower: extra spaces|}, {|2.000000  **.  3.000000|}),
+    /* Float power operator (**.) */
+    roundtrip_test({|FPower: standard|}, {|2.0 **. 3.0|}),
+    roundtrip_test({|FPower: compact|}, {|2.0**.3.0|}),
+    roundtrip_test({|FPower: extra spaces|}, {|2.0  **.  3.0|}),
     /* Test expressions (test ... end) */
     roundtrip_test({|Test: simple|}, {|test true end|}),
     roundtrip_test({|Test: with expression|}, {|test 1 == 1 end|}),
