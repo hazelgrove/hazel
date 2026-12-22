@@ -118,9 +118,10 @@
 /* At least as wide as the box, so the whole visible row takes clicks. */
 .cell > .code-scroll > .code-editor {
   width: max-content;
-  min-width: 100%;
-  /* down to the end of the probe displays (ScrollWidth) */
-  min-height: var(--code-box-displays-height, 0);
+  /* Out to the end of the probe displays, and down to it (ScrollWidth). The
+   * padding is the gap that the code's own end has from the edge. */
+  min-width: max(100%, var(--code-box-displays-width, 0px) + 1em);
+  min-height: var(--code-box-displays-height, 0px);
   /* Clipped here, vertical overflow adds no scrollable height to the box,
    * which overflow-y: hidden would otherwise let scrollIntoView scroll. */
   overflow-y: clip;

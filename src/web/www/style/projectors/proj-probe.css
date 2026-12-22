@@ -752,9 +752,10 @@
 
 /* Scroll affordance. The stripe spans the pane's full scroll width, so
  * the native scrollbar at its right edge is usually off-screen. Instead,
- * pin a fade to the scrollport bottom (sticky both axes: `bottom` against
- * the wrapper's own vertical scroll, `left` against the pane's horizontal
- * scroll) while more content is below. The wrapper's scroll listener
+ * pin a fade to the scrollport bottom (sticky against the wrapper's own
+ * vertical scroll) while more content is below. It spans the stripe but
+ * adds nothing to the stripe's max-content width, which would have a code
+ * box scroll sideways past its code. The wrapper's scroll listener
  * (JsUtil.sync_at_bottom_class) maintains .at-bottom; `drawer-overflow`
  * is set by ProbeProj when content exceeds the drawer cap. */
 .below-wrapper:has(.drawer-overflow)::after {
@@ -762,8 +763,8 @@
   display: block;
   position: sticky;
   bottom: 0;
-  left: 0;
-  width: 100vw;
+  width: 0;
+  min-width: 100%;
   height: 22px;
   margin-top: -22px;
   background: linear-gradient(transparent, var(--probe-drawer-fade));

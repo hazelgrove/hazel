@@ -51,28 +51,60 @@ let fit_stripes = (box: Js.t(Dom_html.element)): unit =>
   | (_, None) => ()
   };
 
+let right_and_bottom = (el: Js.t(Dom_html.element)): (float, float) => {
+  let rect = el##getBoundingClientRect;
+  (Js.to_float(rect##.right), Js.to_float(rect##.bottom));
+};
+
+/* The largest right and bottom edge of the elements that match. */
+let extent =
+    (box: Js.t(Dom_html.element), selector: string): option((float, float)) => {
+  let els = box##querySelectorAll(Js.string(selector));
+  List.init(els##.length, ~f=i => Js.Opt.to_option(els##item(i)))
+  |> List.filter_opt
+  |> List.map(~f=right_and_bottom)
+  |> List.reduce(~f=((r1, b1), (r2, b2)) =>
+       (Float.max(r1, r2), Float.max(b1, b2))
+     );
+};
+
 /* Probe displays are absolutely positioned, so the code editor doesn't grow
- * with them. Where one ends below the code (a tall view near the last line,
- * a drawer under it, for which Measured has no next line to push down), have
- * the editor reserve the height (cell.css), or the box would cut it off. */
+ * with them, and has to reserve their extent (cell.css). Height: where one
+ * ends below the code (a tall view near the last line, a drawer under it,
+ * for which Measured has no next line to push down), the box would cut it
+ * off. Width: the box scrolls to the end of a long sample, and the editor
+ * must reach as far, for its line numbers to stick to the box's edge and its
+ * rows to take clicks. A drawer's stripe is as wide as the editor, so its
+ * content counts instead, or the editor could never shrink again. */
 let reserve_displays = (box: Js.t(Dom_html.element)): unit =>
   Option.iter(
     code_editor(box),
     ~f=editor => {
-      let displays =
-        box##querySelectorAll(Js.string(".offside-wrapper, .below-wrapper"));
-      let top = Js.to_float(editor##getBoundingClientRect##.top);
-      let height = ref(0.);
-      for (i in 0 to displays##.length - 1) {
-        Js.Opt.iter(displays##item(i), display =>
-          height :=
-            Float.max(
-              height^,
-              Js.to_float(display##getBoundingClientRect##.bottom) -. top,
-            )
+      let rect = editor##getBoundingClientRect;
+      let width_and_height = selector =>
+        Option.value_map(
+          extent(box, selector), ~default=(0., 0.), ~f=((right, bottom)) =>
+          (
+            right -. Js.to_float(rect##.left),
+            bottom -. Js.to_float(rect##.top),
+          )
         );
-      };
-      set_box_var(box, "--code-box-displays-height", height^);
+      let (width, height) = width_and_height(".offside-wrapper");
+      let (_, stripe_height) = width_and_height(".below-wrapper");
+      let (stripe_width, _) =
+        width_and_height(
+          ".below-wrapper > .rich-drawer, .below-wrapper > .live-offside > *",
+        );
+      set_box_var(
+        box,
+        "--code-box-displays-width",
+        Float.max(width, stripe_width),
+      );
+      set_box_var(
+        box,
+        "--code-box-displays-height",
+        Float.max(height, stripe_height),
+      );
     },
   );
 
