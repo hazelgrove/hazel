@@ -268,6 +268,43 @@ let typing_order_case = (before, inserted) =>
     String.suffix(before, 1),
   );
 
+/* Deleting any one character of `text` and typing it again, with the caret
+   still there, holds the same segment as before. The caret is inside a token
+   when the character is, as at the `n` of `end`. */
+let retyped_case = text =>
+  Alcotest.test_case(
+    "each character retyped: " ++ text,
+    `Quick,
+    () => {
+      let typed = type_string(text);
+      let segment = Zipper.unselect_and_zip(~erase_buffer=true);
+      let read = segment(typed);
+      let _: Zipper.t =
+        List.fold_right(
+          String.to_list(text),
+          ~init=typed,
+          ~f=(c, z) => {
+            let retyped =
+              z
+              |> apply(_, Destruct(Local(Left, ByChar)))
+              |> apply(_, Insert(String.make(1, c)));
+            Alcotest.(check(string))(
+              "text",
+              text,
+              print_g(segment(retyped)),
+            );
+            Alcotest.(check(EditingPrelude.segment))(
+              "segment",
+              read,
+              segment(retyped),
+            );
+            apply(z, Move(Local(Left, ByChar)));
+          },
+        );
+      ();
+    },
+  );
+
 /* Deleting the parens turns both `in`s from operands into delimiters at once,
    and with them the hole between: left an operator's, it fits neither side,
    and the next action raises. */
@@ -314,6 +351,23 @@ let hole_between_delimiters =
       );
     },
   );
+
+let retyped_regressions = (
+  "Round-Trip: Characters Retyped",
+  List.map(
+    ~f=retyped_case,
+    [
+      "let m = {let a = 1; case a | b => c end; let d = 2} in m",
+      "let m = {let f = if a then b else c; type t = Int} in m",
+      "let m = {let f = fun x -> x; test f end; let d = 2} in m",
+      "let m = {let u = typfun t -> fix f -> a; type u = Int} in m",
+      "let m = {module M = {let x = 1}; let f = (a; let x = 1 in x)} in m",
+      "let m : {let (a, c) : t; type t = Int -> t} = c in m",
+      "let f = fun x -> case x | (a, b) => {let y = a; b} | c => d end in f",
+      "type t = + A(Int) + B in let (a, b) : (t, t) = c in [a, b]",
+    ],
+  ),
+);
 
 let replay_regressions = (
   "Round-Trip: Edit-Derived Replays",
@@ -409,6 +463,7 @@ let replay_regressions = (
 let tests = [
   typed_regressions,
   replay_regressions,
+  retyped_regressions,
   (
     "Round-Trip: Fuzz",
     [QCheck_alcotest.to_alcotest(~speed_level=`Slow, fuzz_roundtrip)],

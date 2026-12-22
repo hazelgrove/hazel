@@ -714,6 +714,22 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
   };
 };
 
+/* Whether the token to the right of the caret opens a form of several
+ * delimiters, or is a delimiter that a form around the caret is missing. Asks
+ * the tile, not the token: `<=` is a leading delimiter to Form.Expansion,
+ * but of a form with no other delimiter. */
+let at_form_delimiter = (z: t): bool =>
+  switch (Siblings.neighbor(Right, z.relatives.siblings)) {
+  | None
+  | Some(Grout(_) | Secondary(_) | Projector(_)) => false
+  | Some(Tile(t)) =>
+    switch (Tile.label(t)) {
+    | [] => false
+    | [token] => Option.is_some(Zipper.find_missing_shard(token, z))
+    | [_, _, ..._] => Tile.has_end(Left, t)
+    }
+  };
+
 /* This is a wrapper intended to effectuate after-insertion conditional
  * operations. See Triggers.re for more details */
 let go =
@@ -729,10 +745,16 @@ let go =
   let char = char == "\r\n" ? "\n" : char;
   let+ z = go(~auto_indent, char, z, ~root);
   let z = Triggers.insert(~ci, z);
-  let z =
-    switch (z.caret) {
-    | Inner(_) => z
-    | Outer => Zipper.rescan_reassemble(Left, z, ~root)
-    };
-  z;
+  switch (z.caret) {
+  /* insert_shard_inplace does not look for a form missing the token, as
+     insert_shard does, so look around the caret too. Only for a delimiter,
+     though: any other token may have just broken one (`=` typed into `==`),
+     and its form would then take a later token instead, which deleting the
+     character again does not undo. New grout goes left of the caret: the
+     token it is inside has to stay on its right. */
+  | Inner(_) =>
+    at_form_delimiter(z)
+      ? Zipper.rescan_reassemble(~with_parent=true, Right, z, ~root) : z
+  | Outer => Zipper.rescan_reassemble(Left, z, ~root)
+  };
 };
