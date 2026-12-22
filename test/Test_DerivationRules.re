@@ -9,6 +9,7 @@ open Language;
 
 /* ----------------------- judgements as text ----------------------- */
 
+/* Text that is no judgement, whatever it is instead, fails the test. */
 let jdmt = (code: string): Drv.Exp.t =>
   switch (Parser.to_zipper(~root=Drv(Exp), code)) {
   | None => failf("could not parse %S", code)
@@ -22,7 +23,9 @@ let jdmt = (code: string): Drv.Exp.t =>
     };
   };
 
-/* A part of a judgement on its own, read out of a judgement around it. */
+/* A part of a judgement on its own, read out of a judgement around it. Each
+   expects the one form it wrote; any other, of whatever constructor, is a
+   mistake in the test and fails it. */
 let exp_part = (code: string): Drv.Any.t =>
   switch (Drv.Exp.term_of(jdmt("val " ++ code ++ " end"))) {
   | Val(e) => Exp(e)
