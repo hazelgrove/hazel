@@ -17,16 +17,7 @@ let walk_elaboration = (src, visit) => {
   let exp = parse_menhir_exp(src);
   let (_info_map, elab) =
     Statics.mk(CoreSettings.on, Language.Builtins.ctx_init(Some(Int)), exp);
-  ignore(
-    Exp.map_term(
-      ~f_exp=
-        (continue, e) => {
-          visit(e);
-          continue(e);
-        },
-      elab,
-    ),
-  );
+  iter_exp(visit, elab);
 };
 
 let elaboration_contains = (src, predicate) => {
