@@ -185,6 +185,8 @@ let tests = (
             Mod.mod_let(Pat.var("z"), Exp.var("x")),
           ]);
         check(exp, "x is the member, not 9", expected, result);
+      },
+    ),
     named_case(
       "an argument's free variable is not captured",
       [("x", "y")],

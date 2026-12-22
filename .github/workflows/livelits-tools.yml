@@ -1,0 +1,37 @@
+# Temporary, for the livelits MVP merge: builds .rei starters for modules
+# that lack one, and a Reason 3.18 formatting patch. Triggered by editing
+# .github/tools-request. Removed when the merge is done.
+name: livelits-tools
+on:
+  push:
+    branches: [livelits-mvp-core2]
+    paths: [.github/tools-request]
+jobs:
+  tools:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-hazel-toolchain
+      - name: Generate .rei starters
+        run: |
+          eval $(opam env)
+          dune build @check --profile dev 2>&1 | tail -50 || true
+          for f in $(bash scripts/check-interfaces.sh 2>&1 | grep '^  src/.*\.re$'); do
+            scripts/gen_rei.sh "$f" || echo "FAILED $f"
+          done
+          git add -N . ; git diff > rei.patch || true
+      - name: Reason 3.18 format patch
+        run: |
+          eval $(opam env)
+          git stash -u || true
+          dune build @fmt --auto-promote --profile dev >/dev/null 2>&1 || true
+          git diff > refmt.patch || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: patches
+          path: |
+            rei.patch
+            refmt.patch

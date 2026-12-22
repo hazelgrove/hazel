@@ -384,6 +384,9 @@ let test_shared_response_recovery = (): test_case(_) =>
         "after the reset, whole again",
         true,
         Util.ValueHash.same(e, result_exp(unshared(fresh))),
+      );
+    },
+  );
 
 /* A request that covers only some keys must not drop the rest of the one in
  * flight: Next onto a task slide re-requested YourImpl alone, and HiddenTests
