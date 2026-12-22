@@ -290,13 +290,12 @@ let rec external_precedence = (exp: Exp.t): Precedence.t => {
   | Let(_)
   | Theorem(_) => Precedence.let_
 
-  // Matt: I think multiholes are min because we don't know the precedence of the `⟩?⟨`s
-  | MultiHole(_) => Precedence.min
+  | MultiHole(xs) => external_precedence_multihole(exp.annotation, xs)
   | ModuleExp(_) => Precedence.let_
   };
-};
+}
 
-let external_precedence_pat = (dp: Pat.t) =>
+and external_precedence_pat = (dp: Pat.t): Precedence.t =>
   switch (DHPat.term_of(dp)) {
   // Indivisible forms never need parentheses around them
   | EmptyHole
@@ -321,11 +320,10 @@ let external_precedence_pat = (dp: Pat.t) =>
   | Tuple([]) => Precedence.max // the atomic () token (#2296)
   | Tuple(_) => Precedence.comma
 
-  // Matt: I think multiholes are min because we don't know the precedence of the `⟩?⟨`s
-  | MultiHole(_) => Precedence.min
-  };
+  | MultiHole(xs) => external_precedence_multihole(dp.annotation, xs)
+  }
 
-let external_precedence_typ = (tp: Typ.t) =>
+and external_precedence_typ = (tp: Typ.t): Precedence.t =>
   switch (Typ.term_of(tp)) {
   // Indivisible forms never need parentheses around them
   | Unknown(Hole(Invalid(_)))
@@ -360,9 +358,36 @@ let external_precedence_typ = (tp: Typ.t) =>
   | Rec(_, _) => Precedence.let_
   | Poly(_, _) => Precedence.let_
 
-  // Matt: I think multiholes are min because we don't know the precedence of the `⟩?⟨`s
-  | Unknown(Hole(MultiHole(_))) => Precedence.min
+  | Unknown(Hole(MultiHole(xs))) =>
+    external_precedence_multihole(tp.annotation, xs)
   | Sig(_) => Precedence.min
+  }
+
+/* A multihole around one term, such as MakeTerm's marker for a non-label
+   after a dot, prints as that term, unless it recorded a stranded prefix
+   operator. Any other is min because we don't know the precedence of the
+   `⟩?⟨`s. */
+and external_precedence_multihole =
+    (ann: IdTagged.IdTag.t, xs: list(Any.t)): Precedence.t =>
+  switch (xs) {
+  | [x] when Option.is_none(op_lexeme(ann)) => external_precedence_any(x)
+  | []
+  | [_, ..._] => Precedence.min
+  }
+
+and external_precedence_any = (any: Any.t): Precedence.t =>
+  switch (any) {
+  | Exp(e) => external_precedence(e)
+  | Pat(p) => external_precedence_pat(p)
+  | Typ(t) => external_precedence_typ(t)
+  /* No precedence is defined for these sorts, so assume the loosest. */
+  | TPat(_)
+  | Rul(_)
+  | Drv(_)
+  | Mod(_)
+  | Sig(_)
+  | MPat(_)
+  | Any(_) => Precedence.min
   };
 
 /* Conditional parenthesization helpers.

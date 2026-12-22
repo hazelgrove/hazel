@@ -595,6 +595,15 @@ let tests = (
         ("1 : ((+A + B) -> Int)", "1:((+ A + B) -> Int)"),
       ])
     ),
+    /* What follows a dot, if not a label, reads as a multihole around that
+       one term, which prints with no operator to delimit. */
+    test_case("Non-labels after a dot print stably", `Quick, () =>
+      prints_stably([
+        ("x.(1)", "x. (1)"),
+        ("x.(1 + 2)", "x. (1 + 2)"),
+        ("x.[1]", "x. [1]"),
+      ])
+    ),
     /* A pattern's annotation is parenthesized only where its type would
        otherwise run into what follows: a fun's `->` is an arrow's token. */
     test_case("Pattern annotations print stably", `Quick, () =>
