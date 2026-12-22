@@ -38,11 +38,12 @@
   width: 100%;
 }
 
-/* The result row, or the stepper, grows with a value or a step that can't
- * wrap to the pane, keeping its background under it and its toggle beyond. */
+/* The result row, the stepper, or a theorem's proof grows with a value or a
+ * step that can't wrap to the pane, keeping its background under it and its
+ * toggle beyond. */
 :is(#main.Scratch,
 #main.Documentation,
-#main.Configuration):not(.Derivations) .cell > .cell-result {
+#main.Configuration):not(.Derivations) .cell > :is(.cell-result, .theorems) {
   min-width: max-content;
 }
 
