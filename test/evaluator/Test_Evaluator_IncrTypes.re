@@ -266,6 +266,8 @@ let replace_type = (~index: int, ~to_: string, exp: Exp.t): Exp.t => {
   let to_ =
     switch (parse("? : " ++ to_).term) {
     | Asc(_, t) => t
+    /* An ascription was written, so any other form means that the
+       replacement does not parse. */
     | _ => failwith("not a type: " ++ to_)
     };
   let count = ref(0);

@@ -1977,6 +1977,8 @@ let rec replace_last_line = (~line: string, exp: Exp.t): Exp.t =>
       ...exp,
       term: Let(p, def, replace_last_line(~line, body)),
     }
+  /* The last line is whatever is not a definition, in any form there is or
+     will be. */
   | _ => parse_exp(line)
   };
 
@@ -2055,6 +2057,8 @@ let replace_annotation = (~from: string, ~to_: string, exp: Exp.t): Exp.t => {
   let typ = (s: string): Typ.t =>
     switch (parse_exp("? : " ++ s).term) {
     | Asc(_, t) => t
+    /* An ascription was written, so any other form means that the test's
+       type does not parse. */
     | _ => failwith("replace_annotation: not a type: " ++ s)
     };
   let (from, to_) = (typ(from), typ(to_));

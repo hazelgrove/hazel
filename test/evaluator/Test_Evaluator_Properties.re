@@ -578,13 +578,15 @@ let check_incremental_against_fresh =
         ) =>
         Option.iter(compared, ~f=incr);
         check(testable, msg, e_fresh, e_incr);
-      | _ =>
+      | (None | Some(StepLimitExceeded), _)
+      | (_, None | Some(StepLimitExceeded)) =>
         no_comparison(
           "the edited program did not evaluate to a result both ways",
         )
       };
     };
-  | _ => no_comparison("the program did not pass statics")
+  | (None, _)
+  | (_, None) => no_comparison("the program did not pass statics")
   };
 };
 
