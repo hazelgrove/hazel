@@ -464,6 +464,19 @@ module PlainTests = {
     );
   };
 
+  let does_not_crash = (~name: string, exps: QCheck.arbitrary(Exp.t)) =>
+    QCheck_alcotest.to_alcotest(
+      QCheck.Test.make(
+        ~name,
+        ~count=1000,
+        exps,
+        exp => {
+          let _ = dhexp_of_uexp(exp);
+          true;
+        },
+      ),
+    );
+
   /* Elaborates without raising. */
   let elaborates = (message: string, expression: string) =>
     test_case(message, `Quick, () =>
@@ -922,32 +935,40 @@ in 1|},
         );
       },
     ),
-    elaborates(
-      "A type alias of itself, used in a type application",
-      {|type x = x in (([] @ false) @ [] @< Float >) @< x([(())]) > @ case test 0.000006 end:: "f":: ? | B => (())| x => (())| (()) => ?| [] => ?| ? => 12 end|},
+    /* Normalization stops at its cap without raising, so a loop between
+       aliases shows only in the type it leaves. */
+    test_case(
+      "A type alias of itself elaborates to a recursive type", `Quick, () =>
+      alco_check(
+        "(()) @< (rec x -> x) >",
+        parse_exp("(()) @< (rec x -> x) >"),
+        dhexp_of_uexp(parse_exp("type x = x in (()) @< x >")),
+      )
+    ),
+    test_case("An alias of an alias of an unbound name", `Quick, () =>
+      alco_check(
+        "the first alias's y is unbound, so both are unknown",
+        Exp.(typ_ap(parens(tuple([])), Typ.unknown(Hole(Invalid("y"))))),
+        dhexp_of_uexp(parse_exp("type x = y in type y = x in (()) @< x >")),
+      )
     ),
     elaborates(
-      "Mutually recursive type aliases",
-      "type x = y in type y = x in (()) @< x >",
-    ),
-    elaborates(
-      "A type applied in a pattern's ascription",
+      "A type applied in a pattern's ascription (#1625)",
       "let [(A: (Bool(Bool))), (_: (String))] = 0 in ()",
     ),
     elaborates(
-      "A type application in a sum's argument",
+      "A type application in a sum's argument (#1625)",
       "type x = + B((poly x -> ?)(?)) in case a | B => 0| B => 0 end",
     ),
-    QCheck_alcotest.to_alcotest(
-      QCheck.Test.make(
-        ~name="Elaboration does not crash",
-        ~count=1000,
-        QCheck_Util.arb_exp_full(),
-        exp => {
-          let _ = dhexp_of_uexp(exp);
-          true;
-        },
-      ),
+    /* Both generators, as each has caught crashes the other missed: the full
+       one has every form, and arb_exp makes much larger terms. */
+    does_not_crash(
+      ~name="Elaboration does not crash",
+      QCheck_Util.arb_exp_full(),
+    ),
+    does_not_crash(
+      ~name="Elaboration does not crash on larger terms",
+      QCheck_Util.arb_exp(~minimal_idents=true, 50),
     ),
     /* No parser produces a bare ExplicitNonlabel pattern, so this builds one. */
     test_case(
@@ -977,14 +998,9 @@ in 1|},
     ),
     /* `true` makes the pattern refutable: coverage, which must accept the
        `Label` type beside it, skips an irrefutable one. */
-    test_case(
+    elaborates(
       "A quoted label in a refutable let pattern elaborates",
-      `Quick,
-      () => {
-        let uexp = parse_exp("let (`a`, true) = (x, x) in x");
-        let _ = dhexp_of_uexp(uexp);
-        ();
-      },
+      "let (`a`, true) = (x, x) in x",
     ),
     /* A binder typed by an alias of the function's whole type is the
        function's type, so the fixpoint's body needs no cast. The fixpoint is
