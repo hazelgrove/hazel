@@ -8,19 +8,13 @@ let sumterm_of_typ (t : typ) : sumterm =
   | TypVar name -> Variant (name, None)
   | t -> BadEntry t
 
-(* `+ A + B`: since sumTerm derives typ, the tail can reduce to a whole SumTyp
-   that sumterm_of_typ wraps as one BadEntry, giving Sum([BadEntry(Sum …)])
-   where MakeTerm has a flat Sum. A genuine parenthesized inner sum is a
-   ParenTyp, so it is left alone. *)
-let splice_sumterm (s : sumterm) : sumtype =
-  match s with
-  | BadEntry (SumTyp inner) -> inner
-  | s -> [s]
-
-(* Entries anywhere in a sum list can carry a nested SumTyp, not just the
-   heads: in `+A +B +C(Int)` the tail reduces to one sumTerm. *)
-let flatten_sumterms (l : sumterm list) : sumtype =
-  List.concat_map l ~f:splice_sumterm
+(* `+ A + B`: the leading plus takes the whole sum after it, whose entries
+   are its own. A parenthesized inner sum is a ParenTyp, so it is left
+   alone. *)
+let sum_of_typ (t : typ) : sumtype =
+  match t with
+  | SumTyp inner -> inner
+  | t -> [sumterm_of_typ t]
 %}
 
 
@@ -154,7 +148,6 @@ let flatten_sumterms (l : sumterm list) : sumtype =
 /* Structural mixfix forms - loosest binding (bodies include flat sequences) */
 %nonassoc LET_EXP
 %nonassoc BINDER_BODY
-%right SUM_TYP
 %nonassoc IF_EXP
 
 /* Flat sequences - tighter than structural forms */
@@ -292,29 +285,19 @@ tupTypeEntry:
     | OPEN_PAREN; hd = tupTypeEntry; COMMA; types = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN { ParenTyp(TupleType(hd :: types)) }
 
 
-%inline sumTerm:
-    /* Applied constructors must stay explicit — `A(T)` is not a Menhir typ. */
+(* An applied constructor, a type only as a sum's entry. *)
+appliedCtor:
     | i = CONSTRUCTOR_IDENT; OPEN_PAREN; hd = tupTypeEntry; COMMA; types = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN  { Variant(i, Some(TupleType(hd :: types))) }
     /* One labeled argument is a one-field tuple, written bare in the parens. */
     | i = CONSTRUCTOR_IDENT; t = labeledSingletonTyp { Variant(i, Some(t)) }
     | i = CONSTRUCTOR_IDENT; OPEN_PAREN; t = typ; CLOSE_PAREN;  { Variant(i, Some(t)) }
-    /* Bare typ: TypVar → Variant (incl. CONSTRUCTOR_IDENT / IDENT); else BadEntry.
-       Covers `+?`, `+(())`, `+Int`, etc. the way MakeTerm does. A hole after
-       an entry ends the sum: sums are tighter than concave grout. */
-    | t = typ_no_hole { sumterm_of_typ t }
 
-
-(* Head of a no-lead sum: constructor forms, applied or not, and the atomic
-   types MakeTerm also accepts there (`? + A`, `` `a` + b ``), classified as
-   sumterm_of_typ would. The printer emits these bare whenever the sum carries
-   a single id, as evaluator-built and generated sums do. Compound heads
-   (arrows, sums) are left out: a no-lead head never needs one, since the
-   printer parenthesizes them. *)
-noLeadSumHead:
+(* An entry of `A + B(Int) + ?`: `+` between entries binds tighter than `->`
+   and `...`, as in the editor (Precedence.type_plus), so an entry is a
+   constructor or an atomic type and never takes in what follows it. *)
+sumEntry:
+    | v = appliedCtor { v }
     | c = CONSTRUCTOR_IDENT { Variant(c, None) }
-    | c = CONSTRUCTOR_IDENT; OPEN_PAREN; t = typ; CLOSE_PAREN { Variant(c, Some(t)) }
-    | c = CONSTRUCTOR_IDENT; OPEN_PAREN; hd = tupTypeEntry; COMMA; types = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN { Variant(c, Some(TupleType(hd :: types))) }
-    | c = CONSTRUCTOR_IDENT; t = labeledSingletonTyp { Variant(c, Some(t)) }
     | c = IDENT { Variant(c, None) }
     | t = typAtom { BadEntry(t) }
 
@@ -335,9 +318,8 @@ noLeadSumHead:
     | OPEN_SQUARE_BRACKET; l = label; SINGLE_EQUAL; t = typ; CLOSE_SQUARE_BRACKET { ArrayType(TupleType([TupLabelType(LabelType(l), t)])) }
     | OPEN_SQUARE_BRACKET; WILD; SINGLE_EQUAL; t = typ; CLOSE_SQUARE_BRACKET { ArrayType(TupleType([TupLabelType(ExplicitNonlabelType, t)])) }
 
-(* Atomic types: shared by typ_inner and noLeadSumHead so the two meet in
-   one reduce/reduce state (on PLUS, inside a leading-plus sum, where either
-   reduction flattens to the same Sum) rather than one per atom. *)
+(* Atomic types: the types a sum's entry and a fun parameter's ascription
+   take bare. *)
 typAtom:
     | T_TYP; s = STRING { InvalidTyp(s) }
     | s = INVALID { InvalidTyp(s) }
@@ -358,12 +340,12 @@ typAtom:
     | t = tupleType { t }
     | t = listTyp { t }
 
-// A sum with its leading plus. One without is read from its first variant
-// (noLeadSumHead above, used in typ_inner).
+// A sum with its leading plus, which is looser than every type operator but
+// the hole: `+ A + B -> C` is `+ ((A + B) -> C)`, one bad entry.
 sumTyp:
-    | PLUS; s = sumTerm; { splice_sumterm s } %prec SUM_TYP
-    | PLUS; s = sumTerm; t = sumTyp { splice_sumterm s @ flatten_sumterms t } 
-    
+    | PLUS; v = appliedCtor { [v] }
+    | PLUS; t = typ_no_hole { sum_of_typ t }
+
 /* Concave grout is the loosest type operator, as in the editor, so a
    chain of holes sits outside everything else: sums, arrows and `...`
    (Test_Menhir's ConcaveMarker group). */
@@ -395,12 +377,8 @@ typ_no_hole:
 
 typ_inner:
     | t = typ_core(typ_inner, typ) { t }
-    (* Sums without the leading plus: `Nil + Cons(Int, T)`. The head is its own
-       nonterminal, restricted to constructor forms and atoms, so LR tells it
-       from a plain typ on the PLUS lookahead. A general `sumTerm PLUS …` head
-       would not work: sumTerm derives `typ`, hence also a leading-plus sum,
-       which the sumTyp rules would then swallow whole. *)
-    | h = noLeadSumHead; PLUS; rest = separated_nonempty_list(PLUS, sumTerm) { SumTyp(h :: flatten_sumterms rest) }
+    (* Sums without the leading plus: `Nil + Cons(Int, T)`. *)
+    | h = sumEntry; PLUS; rest = separated_nonempty_list(PLUS, sumEntry) { SumTyp(h :: rest) }
 
 (* An expression ascription's type: typ without a top-level no-lead sum.
    MakeTerm ends an expression ascription before `+` (`x : SInt + 1` is
@@ -482,7 +460,7 @@ funAscAtom:
     | p = funConsPat; { p }
     | p = funConsElem; COLON; t = ascTyp; CONCAVE_HOLE; q = patOnlyAtom; { BinHolePat(AscPat(p, t), q) }
 
-(* KNOWN CONFLICT FAMILIES: 65 shift/reduce states and 14 reduce/reduce
+(* KNOWN CONFLICT FAMILIES: 56 shift/reduce states and 5 reduce/reduce
    states, all resolved by menhir's defaults and pinned by the
    MenhirParser/MenhirFuzz/MenhirCorpus differential suites.
    1. Fun parameters. After `FUN nonAscriptingPat`, CONS, COLON and

@@ -1889,20 +1889,13 @@ let found_agreement = [
     "An unknown token starts a module item: applied to a type",
     {|{ 1; ^w^ @< (^_^) >; 2 }|},
   ),
-  /* The two parsers order a type's operators differently. The editor's
-     reads `+` tighter than `->` (Precedence.type_plus, type_arrow) and
-     `.` looser than both (Form's Typ row for Dot has the expression's
-     precedence, which is looser than every type operator's): `A + B -> C`
-     is `(A + B) -> C`, and `M.t -> Int` is `M.(t -> Int)`. Menhir reads
-     `A + (B -> C)` and `(M.t) -> Int`. The printer parenthesizes these, so
-     no generated term prints one bare, and the properties don't meet them.
+  /* The two parsers place a type's `.` differently. The editor's reads it
+     looser than `->` (Form's Typ row for Dot has the expression's
+     precedence, which is looser than every type operator's): `M.t -> Int`
+     is `M.(t -> Int)`, where Menhir reads `(M.t) -> Int`. The printer
+     parenthesizes these, so no generated term prints one bare, and the
+     properties don't meet them.
      TODO: make the two parsers agree on these. */
-  parsers_read_test(
-    "Parsers group a sum type before an arrow differently",
-    ~text={|type T = A + B -> C in 1|},
-    ~editor={|type T = (A + B) -> C in 1|},
-    ~menhir={|type T = A + (B -> C) in 1|},
-  ),
   parsers_read_test(
     "Parsers group an arrow type before a projection differently",
     ~text={|1 : A -> B.c|},
@@ -2093,6 +2086,24 @@ let found_agreement = [
   menhir_maketerm_equivalent_test(
     "No-lead sum headed by a tuple type",
     {|type T = (Int, Bool) + A in 1|},
+  ),
+  /* `+` between a sum's entries is tighter than `->` and `...`; a leading
+     `+` is looser than both. */
+  menhir_maketerm_equivalent_test(
+    "Sum type before an arrow",
+    {|type T = A + B -> C in 1|},
+  ),
+  menhir_maketerm_equivalent_test(
+    "Sum type before a tuple extension",
+    {|type T = A + B ... C in 1|},
+  ),
+  menhir_maketerm_equivalent_test(
+    "Applied constructors before an arrow",
+    {|type T = A(Int) + B(Int) -> C + D in 1|},
+  ),
+  menhir_maketerm_equivalent_test(
+    "Leading plus over an arrow",
+    {|type T = + A + B -> C in 1|},
   ),
 ];
 
