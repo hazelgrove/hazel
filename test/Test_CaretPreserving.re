@@ -69,6 +69,21 @@ let tests = [
     ],
   ),
   (
+    "CaretPreserving: caret inside a delimiter",
+    [
+      indents(
+        ~name="a middle delimiter that starts a line",
+        "if ab then 1\nels¦e 2",
+        "if ab then 1\n  els¦e 2",
+      ),
+      indents(
+        ~name="a last delimiter that starts a line",
+        "case xy\n| ab => 1\ne¦nd",
+        "case xy\n| ab => 1\n  e¦nd",
+      ),
+    ],
+  ),
+  (
     "CaretPreserving: formatting an unfinished program",
     [
       formats(

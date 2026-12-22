@@ -288,22 +288,32 @@ let transform = (z: Zipper.t, f: Segment.t => Segment.t): Zipper.t => {
      side of it the cursor sits; cursor_edge: for a selection, which
      edge of the selection that puts the cursor at after reposition */
   let (token_init, d_init: Direction.t, cursor_edge: Direction.t) =
-    switch (z.relatives.siblings) {
-    | (_, [p, ..._]) => (
-        Some(token_of(Piece.l_shard_of(p))),
+    switch (z.caret, z.selection.content) {
+    | (Inner(_), []) => (
+        /* The caret's place is in this token, which can be the parent's */
+        Zipper.generalized_neighbor(Right, z) |> Option.map(~f=token_of),
         Right,
         Right,
       )
-    | ([_, ..._] as l, []) => (
-        Some(token_of(Piece.r_shard_of(List.last_exn(l)))),
-        Left,
-        Left,
-      )
-    | ([], []) => (
-        Selection.focus_piece(z.selection) |> Option.map(~f=token_of),
-        Direction.toggle(z.selection.focus),
-        z.selection.focus,
-      )
+    | (Inner(_), [_, ..._])
+    | (Outer, _) =>
+      switch (z.relatives.siblings) {
+      | (_, [p, ..._]) => (
+          Some(token_of(Piece.l_shard_of(p))),
+          Right,
+          Right,
+        )
+      | ([_, ..._] as l, []) => (
+          Some(token_of(Piece.r_shard_of(List.last_exn(l)))),
+          Left,
+          Left,
+        )
+      | ([], []) => (
+          Selection.focus_piece(z.selection) |> Option.map(~f=token_of),
+          Direction.toggle(z.selection.focus),
+          z.selection.focus,
+        )
+      }
     };
   let caret_init = z.caret;
   let refractors = z.refractors;
