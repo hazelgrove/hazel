@@ -280,29 +280,27 @@ let places = (z: t): list(place) => {
   );
 };
 
-/* The first of the places that can be found, with the cursor there */
-let move_to_place = (z_init: t, z: t): option((t, place)) =>
-  List.find_map(places(z_init), ~f=place =>
-    move_to_token(place.side, place.token, z)
-    |> Option.map(~f=z =>
-         (
-           {
-             ...z,
-             caret: z_init.caret,
-           },
-           place,
-         )
-       )
-  );
+/* The transformed z with its cursor at a place where the one of z_init was */
+let move_to_place = (z_init: t, z: t, { token, side, _ }: place): option(t) =>
+  move_to_token(side, token, z)
+  |> Option.map(~f=z =>
+       {
+         ...z,
+         caret: z_init.caret,
+       }
+     );
 
 /* The selection of z_init in the transformed z, if both its ends are found */
-let reselect = (z_init: t, z: t): option(t) =>
+let reselect = (~survives, z_init: t, z: t): option(t) =>
   if (Selection.is_empty(z_init.selection)) {
     None;
   } else {
     open OptUtil.Syntax;
-    let* (z, { cursor_edge, _ }) = move_to_place(z_init, z);
-    let* anchor_info = get_selection_anchor_info(~cursor_edge, z_init);
+    let* place = List.find(places(z_init), ~f=p => survives(p.token));
+    let* anchor_info =
+      get_selection_anchor_info(~cursor_edge=place.cursor_edge, z_init);
+    let* z =
+      survives(anchor_info.far) ? move_to_place(z_init, z, place) : None;
     restore_selection(z, anchor_info);
   };
 
@@ -312,9 +310,12 @@ let reselect = (z_init: t, z: t): option(t) =>
    2. If all are gone, find the rightmost "same-segment predecessor" that
       survives
    3. Fall back to ancestor-based positioning */
-let reposition_cursor = (z_init: t, z: t): t =>
-  switch (move_to_place(z_init, z)) {
-  | Some((z, _)) => z
+let reposition_cursor = (~survives, z_init: t, z: t): t =>
+  switch (
+    List.find(places(z_init), ~f=p => survives(p.token))
+    |> Option.bind(~f=move_to_place(z_init, z))
+  ) {
+  | Some(z) => z
   | None =>
     switch (move_to_predecessor(z, collect_predecessor_ids(z_init))) {
     | Some(z) => z
@@ -336,17 +337,22 @@ let reposition_cursor = (z_init: t, z: t): t =>
    Saves cursor state, unzips to segment, applies the transform,
    re-zips, and finds the selection again or, without one, the caret. */
 let transform = (z_init: Zipper.t, f: Segment.t => Segment.t): Zipper.t => {
+  let seg = f(Zipper.unselect_and_zip(z_init));
+  let tokens = Segment.disassemble(seg);
+  /* Looking for a token that is gone would walk through the whole program */
+  let survives = (tok: token) =>
+    List.exists(tokens, ~f=p => is_token(p, tok));
   let z = {
-    ...Zipper.unzip(~direction=Left, f(Zipper.unselect_and_zip(z_init))),
+    ...Zipper.unzip(~direction=Left, seg),
     refractors: z_init.refractors,
   };
-  switch (reselect(z_init, z)) {
+  switch (reselect(~survives, z_init, z)) {
   | Some(z) => z
   /* What cannot stay selected leaves the caret where its focus was */
   | None =>
     let z_init =
       Selection.is_empty(z_init.selection)
         ? z_init : Move.pre_unselect(Line(Left), z_init);
-    reposition_cursor(z_init, z);
+    reposition_cursor(~survives, z_init, z);
   };
 };
