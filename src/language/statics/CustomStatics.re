@@ -20,8 +20,10 @@ let mk_builtin_ap_elab =
 
 let append_marks_for_term = append_mark_exp;
 
-let extract_labels = (entries: tuple_type) =>
-  List.filter_map(~f=TupleEntry.known_label_name, entries);
+/* A tuple's labels, if they are all known: an open entry may have any */
+let extract_labels = (entries: tuple_type): option(list(string)) =>
+  List.exists(entries, ~f=Typ.is_open_entry)
+    ? None : Some(List.filter_map(~f=TupleEntry.known_label_name, entries));
 
 let get_tuple_label = (tuple: tuple_type, label: string): Typ.t =>
   TupleEntry.find(label, tuple) |> Option.value(~default=unknown);
@@ -329,7 +331,7 @@ let handle_tuple_operation =
       let (labeled_tup_info: option(tuple_type), tup_info, m: Map.t) =
         analyze_tuple_argument((module S), ~ctx, m, tup);
 
-      let expected_labels = Option.map(~f=extract_labels, labeled_tup_info);
+      let expected_labels = Option.bind(labeled_tup_info, ~f=extract_labels);
       let (labels, m) =
         labels_to_info_map((module S), ~ctx, ~expected_labels?, labs, m);
 
@@ -476,6 +478,13 @@ let omit_labels_statics =
         let labels_to_drop = List.filter_opt(labels);
         switch (labeled_tup_info) {
         | None => unknown
+        /* An open entry may be the one to drop */
+        | Some(labeled_tup_info)
+            when
+              List.exists(labeled_tup_info, ~f=Typ.is_open_entry)
+              && List.exists(labels_to_drop, ~f=label =>
+                   Option.is_none(TupleEntry.find(label, labeled_tup_info))
+                 ) => unknown
         | Some(labeled_tup_info) =>
           let tys =
             List.filter(
@@ -514,7 +523,7 @@ let group_by_label_statics =
       let (row_info: option(tuple_type), table_info, m) =
         analyze_table_argument((module S), ~ctx, m, table);
 
-      let expected_labels = Option.map(~f=extract_labels, row_info);
+      let expected_labels = Option.bind(row_info, ~f=extract_labels);
       let (label, m) =
         analyze_label_to_info_map((module S), ~ctx, syn, pivot_label, m);
       let m =

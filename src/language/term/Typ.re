@@ -1519,8 +1519,12 @@ let equal = (t1: t, t2: t): bool => Equality.syntactic.typ(t1, t2);
 let equal_with_annotations = Equality.syntactic_with_annotations.typ;
 
 let project_type = (tys: list(TupleEntry.t(t)), label: string): option(t) =>
-  LabeledTuple.find_label(get_label, tys, label)
-  |> Option.map(~f=TupleEntry.value);
+  switch (LabeledTuple.find_label(get_label, tys, label)) {
+  | Some(entry) => Some(TupleEntry.value(entry))
+  | None =>
+    List.exists(tys, ~f=is_open_entry)
+      ? Some(Unknown(Internal) |> temp) : None
+  };
 
 let product_extension =
     (tys1: list(TupleEntry.t(t)), tys2: list(TupleEntry.t(t))): option(t) =>

@@ -3926,22 +3926,24 @@ and resolved_utyp_to_info_map =
       );
     add(m);
   | ProdProjection(t, label) =>
-    let labels =
+    let entries =
       switch (Typ.weak_head_normalize(ctx, t).term) {
-      | Prod(ts) =>
-        Some(
-          List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst),
-        )
+      | Prod(ts) => Some(ts)
       | _ => None
       };
+    let labels =
+      Option.map(entries, ~f=ts =>
+        List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst)
+      );
     let marks =
       switch (label.term) {
       | Label(name) =>
-        switch (labels) {
-        | Some(labels) when !List.mem(labels, name, ~equal=String.equal) => [
-            Mark.InvalidLabel(name, labels),
+        switch (entries) {
+        | Some(ts) when Option.is_none(Typ.project_type(ts, name)) => [
+            Mark.InvalidLabel(name, Option.value(labels, ~default=[])),
           ]
-        | _ => []
+        | Some(_)
+        | None => []
         }
       /* `_` leaves an entry unlabeled; it names no field to project */
       | ExplicitNonlabel => [Mark.BadLabel(Label(label))]

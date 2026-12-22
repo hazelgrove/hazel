@@ -353,6 +353,37 @@ module OpenEntries = {
       "? : ((a=Bool) ... (?, Int))",
       unknown(Internal),
     ),
+    /* 2782/F82 */
+    typed(
+      "A field may be behind a label hole",
+      "(?=1).a",
+      unknown(Internal),
+    ),
+    typed(
+      "A field may be behind an unknown entry",
+      "let x : (?, Int) = (a=1, 2) in x.a",
+      unknown(Internal),
+    ),
+    typed(
+      "A field type may be behind a label hole",
+      "? : (?=Int).a",
+      unknown(Internal),
+    ),
+    typed(
+      "A label to project may be behind a label hole",
+      "project_labels((?=1, b=2), `a`, `b`)",
+      prod([unknown(Internal), int()]),
+    ),
+    typed(
+      "Omitting a label that may be behind a label hole gives no known type",
+      "omit_labels((?=1, b=2), `a`)",
+      unknown(Internal),
+    ),
+    LetPatternLabels.marks(
+      "A field is missing where every label is known",
+      "(_=1, b=2).a",
+      ["Label not found"],
+    ),
     /* 2782/F77 */
     LetPatternLabels.no_marks(
       "A one-entry tuple with a label hole may have the label asked for",

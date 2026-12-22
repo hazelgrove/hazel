@@ -263,6 +263,8 @@ let equal: (t, t) => bool;
 
 let equal_with_annotations: (t, t) => bool;
 
+/* The type of a product's field, or None if it has no such field. It is
+   unknown while an open entry (is_open_entry) may be that field. */
 let project_type: (list(TupleEntry.t(t)), string) => option(t);
 
 /* The type of a tuple of the first product extended with one of the second.
