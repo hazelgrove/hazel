@@ -156,6 +156,6 @@ let all: list(t) = [
     name: "nested recursive",
     text: nested_recursive,
     edit_after: middle_lit,
-    largest: 4,
+    largest: 16,
   },
 ];

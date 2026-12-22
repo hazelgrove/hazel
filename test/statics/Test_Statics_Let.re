@@ -3,7 +3,7 @@ open Test_Statics_Prelude;
 open FTemp;
 open Typ;
 
-let checks_in_seconds = (name, code) =>
+let checks_in_seconds = (~well_typed=true, name, code) =>
   Alcotest.test_case(
     name,
     `Quick,
@@ -13,10 +13,10 @@ let checks_in_seconds = (name, code) =>
       let s = statics(exp);
       let dt = Stdlib.Sys.time() -. t0;
       Alcotest.check(
-        Alcotest.int,
+        Alcotest.bool,
         "no static errors",
-        0,
-        List.length(errors(s)),
+        well_typed,
+        List.is_empty(errors(s)),
       );
       Alcotest.check(
         Alcotest.option(testable_typ),
@@ -47,11 +47,12 @@ let nested_lets_are_fast = (~name=Printf.sprintf("f%d"), what) =>
 
 /* The same for functions that call themselves, which took 3^n passes: over
    a minute. LEVEL(i, inner) is the i-th let, holding INNER. */
-let nested_recursive_lets_are_fast = (what, level) =>
+let nested_recursive_lets_are_fast = (~well_typed=?, ~depth=12, what, level) =>
   checks_in_seconds(
-    Printf.sprintf("twelve nested %s check in a few seconds", what),
+    ~well_typed?,
+    Printf.sprintf("%d nested %s check in a few seconds", depth, what),
     "let x = 1 in "
-    ++ List.fold_right(List.init(12, ~f=Fn.id), ~init="x", ~f=level),
+    ++ List.fold_right(List.init(depth, ~f=Fn.id), ~init="x", ~f=level),
   );
 
 /* Programs of let-bound functions that call themselves, each other and the
@@ -371,10 +372,65 @@ let tests = (
       ~name=_ => "length",
       "helpers all named length, a builtin",
     ),
+    nested_recursive_lets_are_fast("recursive functions", (i, inner) =>
+      Printf.sprintf(
+        "let f%d = fun x : Int -> if x < 1 then 1 else (%s) + f%d(x - 1) in f%d(1)",
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
     nested_recursive_lets_are_fast(
       "annotated recursive functions", (i, inner) =>
       Printf.sprintf(
         "let f%d : Int -> Int = fun x -> (%s) + f%d(x - 1) in f%d(1)",
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    nested_recursive_lets_are_fast(
+      "pairs of mutually recursive functions", (i, inner) =>
+      Printf.sprintf(
+        "let (f%d, g%d) = (fun x -> g%d(x) + (%s), fun x -> f%d(x) + 1) in f%d(1) + 1",
+        i,
+        i,
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    nested_recursive_lets_are_fast(
+      "recursive functions that call the outermost", (i, inner) =>
+      Printf.sprintf(
+        "let f%d = fun x -> (%s) + f%d(x) + f0(x) in f%d(1) + 1",
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    nested_recursive_lets_are_fast(
+      ~well_typed=false, "ill-typed recursive functions", (i, inner) =>
+      Printf.sprintf(
+        "let f%d = fun x : Int -> (%s) + f%d(true) in f%d(1)",
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    nested_recursive_lets_are_fast(
+      ~well_typed=false,
+      /* 2^n passes, not 3^n */
+      ~depth=20,
+      "functions annotated with a type that is not a function's",
+      (i, inner) =>
+      Printf.sprintf(
+        "let f%d : Int = fun x -> (%s) + f%d(x) in f%d + 1",
         i,
         inner,
         i,

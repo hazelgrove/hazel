@@ -200,6 +200,13 @@ and uexp_to_info_map =
       ~ctx: Ctx.t,
       ~ana=syn,
       ~is_in_filter=false,
+      /* Whether the caller reads nothing but the type this gives UEXP. The
+         co_ctx, elaboration and infos may then come from an earlier pass over
+         a definition than the final one (see Let). */
+      ~only_type=false,
+      /* Whether UEXP is in the definition of a function-shaped let, whose
+         passes multiply those of the lets in UEXP. */
+      ~nested=false,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       uexp: Exp.t,
@@ -299,6 +306,8 @@ and uexp_to_info_map =
         ~ctx=ctx,
         ~ana=syn,
         ~is_in_filter=is_in_filter,
+        ~only_type=only_type,
+        ~nested=nested,
         ~ancestors=ancestors_inclusive,
         uexp: Exp.t,
         m: Map.t,
@@ -308,6 +317,8 @@ and uexp_to_info_map =
       ~ctx,
       ~ana,
       ~is_in_filter,
+      ~only_type,
+      ~nested,
       ~ancestors,
       ~probe_ids,
       uexp,
@@ -339,6 +350,8 @@ and uexp_to_info_map =
         ~ctx,
         ~ana=inner_ty,
         ~is_in_filter,
+        ~only_type,
+        ~nested,
         ~ancestors=ancestors_inclusive,
         original_expression,
         m,
@@ -358,7 +371,15 @@ and uexp_to_info_map =
       );
 
     let (info, elab, m) =
-      uexp_to_info_map(~ctx, ~ana, ~ancestors=ancestors_inclusive, lifted, m);
+      uexp_to_info_map(
+        ~ctx,
+        ~ana,
+        ~only_type,
+        ~nested,
+        ~ancestors=ancestors_inclusive,
+        lifted,
+        m,
+      );
     let info = {
       ...info,
       message: inner_info.message,
@@ -2295,45 +2316,75 @@ and uexp_to_info_map =
           };
         };
       /* Passes MULTIPLY with let nesting, since each re-analyzes the whole
-         definition: every let-bound function took the recursive path's four
-         passes (is_recursive is structural -- any function counts), and any
-         other let two (the probe, then the real pass), which is up to
-         4^depth. So:
+         definition. A definition that is not function-shaped cannot be
+         recursive, and gets one pass, in ctx. A function-shaped one may need
+         three:
 
-         - A definition that is not function-shaped cannot be recursive, so
-           it gets the single ordinary pass in ctx and no probe at all.
-           Exact.
-         - A function-shaped one gets the recursion probe, with its binders
-           in scope at the pattern's type (? when unannotated). When the
-           definition does not mention its own binders (its co_ctx: every
-           variable lookup records one there, except a derivation's quotes,
-           so a definition holding a derivation is never reused), what the
-           ctx says about them changed nothing the probe computed but the
-           ctxs it recorded. So the probe IS the analysis the later passes
-           would repeat, once those ctxs are given the later pass's tail
-           (reuse_probe): the binders at the probe's synthesized type when
-           the let is recursive, and out of scope when it is not. That is
-           exact whatever the binders shadow (but for the id of a tuple
-           definition's expected type, which that pass would build afresh),
-           so nesting costs nothing for a let whose definition does not call
-           itself.
-         - When it does mention them, the probe is still the later passes'
-           analysis if their ctx says the same about them, as it does when
-           they are annotated.
-         - Otherwise the old passes run, reusing the probe only where a pass
-           had exactly its inputs.
+         1. the probe, with its binders at the pattern's type (? when
+            unannotated), whose type is the one the binders get;
+         2. one with the binders at that type;
+         3. the final one, whose infos and elaboration are kept. It has the
+            inputs of 2, unless 2 gave an unannotated binder another type than
+            the probe did: then that binder's part of the definition is
+            analyzed against the probe's type.
 
-         is_rec, and so the elaboration (requires_fixf below), is unchanged.
+         Two facts keep the passes from multiplying, and both are exact:
+
+         - Of 1 and 2, only the type is read. The type of a let depends on its
+           definition only through the probe: that is the type the binders have
+           in the body, and no rule takes a type from a co_ctx, an elaboration
+           or an info inside the definition. So under ~only_type a recursive
+           let needs no more than its probe, and passes 1 and 2 take one pass
+           over each definition nested in this one.
+         - The probe IS the final pass when what the ctx says about the binders
+           is the same in both, as when they are annotated, or when the
+           definition does not mention them (its co_ctx: every variable lookup
+           records one there, except a derivation's quotes, so a definition
+           holding a derivation is not reused then). It only recorded another
+           ctx, which reuse_probe repairs. This is exact whatever the binders
+           shadow (but for the id of a tuple definition's expected type, which
+           the final pass would build afresh).
+
+         So the probe must run in full when it may be the final pass, and for
+         its type alone when it may not. may_be_final guesses which. A wrong
+         guess costs time only: reuse_probe is what decides. Looking for the
+         binders in the definition costs time as well, so it is not done for a
+         let that no other multiplies: that one's probe is always in full.
+
          The probe starts from an empty info map, so that its map holds
          exactly the infos it added. */
-      let probe = lazy(go(~ctx=p_syn.ctx, ~ana=p_syn.ty, def, Map.empty));
+      let may_be_final =
+        lazy({
+          let bound = Pat.bound_vars(p);
+          !nested
+          || !Typ.contains_unknown(p_syn.ty)
+          && is_recursive(ctx, p_syn.ty)
+          || !
+               List.exists(Exp.free_vars(def), ~f=x =>
+                 List.mem(bound, x, ~equal=String.equal)
+               );
+        });
+      let probe =
+        lazy(
+          go(
+            ~ctx=p_syn.ctx,
+            ~ana=p_syn.ty,
+            ~only_type=only_type || !Lazy.force(may_be_final),
+            ~nested=true,
+            def,
+            Map.empty,
+          )
+        );
       let is_rec =
         fn_shaped
         && {
-          let (def_rec_probe, _, _) = Lazy.force(probe);
           let rec_check_ty =
-            Typ.is_syn_switch(Typ.weak_head_normalize(ctx, p_syn.ty))
-              ? def_rec_probe.elab_syn_ty : p_syn.ty;
+            if (Typ.is_syn_switch(Typ.weak_head_normalize(ctx, p_syn.ty))) {
+              let (def_probe, _, _) = Lazy.force(probe);
+              def_probe.elab_syn_ty;
+            } else {
+              p_syn.ty;
+            };
           is_recursive(ctx, rec_check_ty);
         };
       /* The probe's analysis as if run in ONTO, the ctx of the final pass:
@@ -2343,7 +2394,8 @@ and uexp_to_info_map =
       let reuse_probe = (onto: Ctx.t): option((Info.exp, Exp.t, Map.t)) => {
         open OptUtil.Syntax;
         let* (def_info, def_elab, m_def) =
-          fn_shaped ? Some(Lazy.force(probe)) : None;
+          fn_shaped && Lazy.force(may_be_final)
+            ? Some(Lazy.force(probe)) : None;
         /* Both ctxs are entries consed onto ctx's, so this stops there. */
         let rec same = (es: list(Ctx.entry), es': list(Ctx.entry)) =>
           phys_equal(es, es')
@@ -2394,7 +2446,7 @@ and uexp_to_info_map =
           let (def, def_elab, m) =
             switch (reuse_probe(ctx)) {
             | Some(reused) => reused
-            | None => go(~ana=p_syn.ty, def, m)
+            | None => go(~ana=p_syn.ty, ~nested=nested || fn_shaped, def, m)
             };
           let ty_p_ana = def.elab_syn_ty;
           let (p_ana', _, _) =
@@ -2407,9 +2459,7 @@ and uexp_to_info_map =
             );
           (def, def_elab, p_ana'.ctx, m, ty_p_ana);
         } else {
-          /* The recursive path's first pass had exactly the probe's inputs,
-             so it IS the probe. */
-          let (def_base, _, _) = Lazy.force(probe);
+          let (def_base, def_base_elab, _) = Lazy.force(probe);
           let ty_p_ana = def_base.elab_syn_ty;
           /* Analyze pattern to incorporate def type into ctx */
           let (p_ana', _, _) =
@@ -2421,15 +2471,24 @@ and uexp_to_info_map =
               m,
             );
           let def_ctx = p_ana'.ctx;
-          switch (reuse_probe(def_ctx)) {
+          switch (
+            only_type
+              ? Some((def_base, def_base_elab, m)) : reuse_probe(def_ctx)
+          ) {
           | Some((def, def_elab, m)) =>
-            /* The two passes below would re-derive the probe's type and
-               then re-run it in def_ctx. Both passes synthesize the same
-               type, so ana_ty_fn picks p_syn.ty, and the probe, moved into
-               def_ctx, is the final analysis. */
+            /* Where the probe is reused, pass 2 would give its type, so
+               ana_ty_fn would pick p_syn.ty, and pass 3 would repeat it. */
             (def, def_elab, def_ctx, m, ty_p_ana)
           | None =>
-            let (def_base2, _, _) = go(~ctx=def_ctx, ~ana=p_syn.ty, def, m);
+            let (def_base2, _, _) =
+              go(
+                ~ctx=def_ctx,
+                ~ana=p_syn.ty,
+                ~only_type=true,
+                ~nested=true,
+                def,
+                m,
+              );
             let ana_ty_fn = ((ty_fn1, ty_fn2), ty_p) => {
               Typ.is_syn_switch(ty_p) && !Typ.equal(ty_fn1, ty_fn2)
                 ? ty_fn1 : ty_p;
@@ -2456,7 +2515,8 @@ and uexp_to_info_map =
                   p_syn.ty,
                 )
               };
-            let (def, def_elab, m) = go(~ctx=def_ctx, ~ana, def, m);
+            let (def, def_elab, m) =
+              go(~ctx=def_ctx, ~ana, ~nested=true, def, m);
             (def, def_elab, def_ctx, m, ty_p_ana);
           };
         };

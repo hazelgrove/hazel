@@ -121,20 +121,31 @@ let known: list(exception_) = {
     hold(2., Syntax, ["list", "tuple", "sum type"]),
     hold(2., Edit, ["list", "tuple", "sum type"]),
     /* CanonicalCompletion.complete_segment_deep regrouts at every level,
-       and Segment.regrout goes through everything inside the level again. It
-       happens in "nested recursive" too, but does not show by depth 4. */
-    hold(2., MakeTerm, ["nested parens", "nested lets", "nested functions"]),
-    hold(2., Edit, ["nested parens", "nested lets", "nested functions"]),
-    /* Statics' reuse_probe repairs the ctx of every info inside a
-       definition, at each level of nesting. What is left of #2603. */
-    hold(2., Statics, ["nested functions"]),
-    /* A let that calls itself still has its definition analyzed about three
-       times, so 3^depth. That is no power of n: 3.6 is about what it fits as
-       over depths 1, 2 and 4, where 4^depth would fit as over 4.3. */
-    hold(3.6, Statics, ["nested recursive"]),
-    /* The same 3^depth, but still small next to the rest of an edit at these
-       depths: it fits as about 2.3, and 4^depth would as about 3.1. */
-    hold(2., Edit, ["nested recursive"]),
+       and Segment.regrout goes through everything inside the level again. */
+    hold(
+      2.,
+      MakeTerm,
+      [
+        "nested parens",
+        "nested lets",
+        "nested functions",
+        "nested recursive",
+      ],
+    ),
+    hold(
+      2.,
+      Edit,
+      [
+        "nested parens",
+        "nested lets",
+        "nested functions",
+        "nested recursive",
+      ],
+    ),
+    /* Every level of nesting goes through all the definition holds again:
+       Statics' reuse_probe repairs the ctx of each info in it, and a let that
+       calls itself takes two passes over it for its type alone. */
+    hold(2., Statics, ["nested functions", "nested recursive"]),
     /* Each T_i is looked up through the whole chain of aliases before it,
        and each of those lookups walks the ctx (Ctx.lookup_alias). Statics
        fits as 2.6 to 2.7, too much for 2. */
