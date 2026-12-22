@@ -335,6 +335,17 @@ and remold_stray = (shape, t: Tile.t): Tile.t =>
       sort,
     };
   }
+/* What follows an unfinished stray form is its child, as after any other
+   unfinished form: `x - 1` in `fun x if y then x - 1 else 2` subtracts, and
+   still does once the `->` is typed. Only a complete one leaves the rest to
+   the sort around it. */
+and remold_after_stray = (t: Tile.t, tl: t, remold_rest): t =>
+  if (Tile.has_end(Right, t)) {
+    remold_rest(snd(Tile.shapes(t)), tl);
+  } else {
+    let (_, r) = Tile.nibs(t);
+    remold(~shape=r.shape, tl, r.sort);
+  }
 and remold_template = (sort: Sort.t, shape, seg: t): t => {
   let remold = remold_template(sort);
   let subsort = subsort_of(sort);
@@ -411,7 +422,7 @@ and remold_typ = (shape, seg: t): t =>
       switch (remold_tile(Typ, shape, t)) {
       | None =>
         let t = remold_stray(shape, t);
-        [Tile(t), ...remold_typ(snd(Tile.shapes(t)), tl)];
+        [Tile(t), ...remold_after_stray(t, tl, remold_typ)];
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
@@ -518,7 +529,7 @@ and remold_pat = (shape, seg: t): t =>
       switch (remold_tile(Pat, shape, t)) {
       | None =>
         let t = remold_stray(shape, t);
-        [Tile(t), ...remold_pat(snd(Tile.shapes(t)), tl)];
+        [Tile(t), ...remold_after_stray(t, tl, remold_pat)];
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
@@ -549,7 +560,7 @@ and remold_tpat = (shape, seg: t): t =>
       switch (remold_tile(TPat, shape, t)) {
       | None =>
         let t = remold_stray(shape, t);
-        [Tile(t), ...remold_tpat(snd(Tile.shapes(t)), tl)];
+        [Tile(t), ...remold_after_stray(t, tl, remold_tpat)];
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
@@ -669,7 +680,7 @@ and remold_rul = (shape, seg: t): t =>
           /* Continue from the stray tile's own right nib, so that a `()`
              after it molds as what fits there. */
           let t = remold_stray(shape, t);
-          [Piece.Tile(t), ...remold_rul(snd(Tile.shapes(t)), tl)];
+          [Piece.Tile(t), ...remold_after_stray(t, tl, remold_rul)];
         | [_, ..._] => remolded @ remold_rul(shape, rest)
         };
       }
@@ -687,7 +698,7 @@ and remold_exp = (shape, seg: t): t =>
       switch (remold_tile(Exp, shape, t)) {
       | None =>
         let t = remold_stray(shape, t);
-        [Tile(t), ...remold_exp(snd(Tile.shapes(t)), tl)];
+        [Tile(t), ...remold_after_stray(t, tl, remold_exp)];
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
@@ -728,7 +739,7 @@ and remold_mod = (shape, seg: t): t =>
         switch (remold_tile(Exp, shape, t)) {
         | None when !is_unmolded(t) =>
           let t = remold_stray(shape, t);
-          [Tile(t), ...remold_mod(snd(Tile.shapes(t)), tl)];
+          [Tile(t), ...remold_after_stray(t, tl, remold_mod)];
         | None
         | Some(_) =>
           let (remolded, shape, rest) = remold_exp_uni(shape, seg, [Mod]);
@@ -768,7 +779,7 @@ and remold_sig = (shape, seg: t): t =>
         /* Only a signature needs this: an expression in one (`{ f(x) }`),
            which has no place there but should not gain a hole. */
         let t = remold_stray(shape, t);
-        [Tile(t), ...remold_sig(snd(Tile.shapes(t)), tl)];
+        [Tile(t), ...remold_after_stray(t, tl, remold_sig)];
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
@@ -802,7 +813,7 @@ and remold_mpat = (shape, seg: t): t =>
       | None =>
         /* Only a module's binder needs this: `module f(x) = 1 in 2`. */
         let t = remold_stray(shape, t);
-        [Tile(t), ...remold_mpat(snd(Tile.shapes(t)), tl)];
+        [Tile(t), ...remold_after_stray(t, tl, remold_mpat)];
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
