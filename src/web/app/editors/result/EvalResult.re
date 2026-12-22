@@ -162,12 +162,66 @@ module Update = {
     switch (action) {
     | UpdateResult(_)
     | UpdateStreamingEval(_)
-    | MergeStreamingEval(_) => true
+    | MergeStreamingEval(_)
+    | ApplyWorkerMessages(_) => true
     | ToggleStepper
     | StepperAction(_)
     | EvalEditorAction(_)
     | TheoremsAction(_) => false
     };
+
+  let with_result = (result, model: Model.t): Model.t => {
+    ...model,
+    result: Calc.NewValue(result),
+    pending_eval_ids:
+      switch (result) {
+      | ProgramResult.ResultPending(_) => model.pending_eval_ids
+      | ProgramResult.ResultOk(_)
+      | ProgramResult.ResultFail(_) => []
+      },
+  };
+
+  /* Worker ReusePlan arrives here (via on_ack). Snapshot it for the
+   * frozen debug tint; also seed the streaming outbox / pending worklist. */
+  let with_plan =
+      (
+        ~settings: Settings.t,
+        stream: IncrEval.outbox(EvaluatorState.t),
+        model: Model.t,
+      )
+      : Model.t => {
+    ...model,
+    result: Calc.NewValue(ProgramResult.evaluating),
+    predicted_reuse: stream.completed,
+    streaming_outbox: Calc.Calculated(Some(stream)),
+    streaming_state: Calc.Pending,
+    pending_eval_ids:
+      /* The pending sweep feeds only the (default-off) incremental
+         deco, and clearing it walks every reused elaboration subtree
+         — skip the walk when nothing will read it. */
+      settings.show_incremental_deco
+        ? EvalWorklist.remove_streamed_ids(stream, model.pending_eval_ids)
+        : [],
+  };
+
+  let with_merged_stream =
+      (~settings: Settings.t, stream, model: Model.t): Model.t => {
+    let current =
+      model.streaming_outbox
+      |> Calc.get_saved(None)
+      |> Option.value(~default=IncrEval.empty_outbox);
+    {
+      ...model,
+      streaming_outbox:
+        Calc.Calculated(Some(IncrEval.merge_outbox(stream, current))),
+      streaming_state: Calc.Pending,
+      pending_eval_ids:
+        settings.show_incremental_deco
+          ? EvalWorklist.remove_streamed_ids(stream, model.pending_eval_ids)
+          : [],
+    };
+  };
+
 
   // Update is meant to make minimal changes to the model, and calculate will do the rest.
   let update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
