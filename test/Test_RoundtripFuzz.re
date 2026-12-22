@@ -192,8 +192,9 @@ let typed_regressions = (
     typed_case("cross-sort list closer at typ", "?:?]"),
     typed_case("typ-side postfix parens", "?:1("),
     typed_case("line-initial prefix minus", "(\n\n-?"),
-    /* From fuzz seeds 108 and 116: a hole's pieces after a `:` */
+    /* From fuzz seeds 108, 110 and 116: a hole's pieces after a `:` */
     typed_case("stranded paren and operator at typ", ":? ?(>"),
+    typed_case("stranded bar in a list at typ", ":[|l["),
     typed_case("unit applied at typ", ":1()l"),
     typed_case("typ-side incomplete paren", "?:?("),
     typed_case("orphan closer under incomplete parens", "(?\n(]"),
