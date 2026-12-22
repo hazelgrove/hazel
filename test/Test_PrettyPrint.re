@@ -1449,6 +1449,27 @@ let incomplete_tile_tests = [
     ~expected="hint \"m\" test 1",
     (),
   ),
+  /* The parser reads a linebreak after an unfinished header as the place of
+     the missing delimiter, so Pretty Print neither adds nor drops one. The
+     blank line in the output is where the concave grout prints. */
+  test_format_seg(
+    ~name="let/= without in, then a let on the next line",
+    ~input="let x : Int = 1\nlet y = 2 in\ny",
+    ~expected="let x : Int = 1\n\nlet y = 2 in\ny",
+    (),
+  ),
+  test_format_seg(
+    ~name="if/then without else, then a let on the next line",
+    ~input="if c then 1\nlet y = 2 in\ny",
+    ~expected="if c then 1\n\nlet y = 2 in\ny",
+    (),
+  ),
+  test_format_seg(
+    ~name="let/= without in, linebreak after = kept",
+    ~input="let x =\nlet y = 2 in\ny",
+    ~expected="let x =\nlet y = 2 in\ny",
+    (),
+  ),
   /* A lone trailing hole is deliberately put on its own line by
      body_doc (as for complete forms), so the space is not kept here. */
   test_format_seg(

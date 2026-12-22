@@ -290,6 +290,37 @@ let is_comment = (p: Piece.t): bool =>
   | _ => false
   };
 
+/* Pieces that began a line in the original segment. An unfinished tile gets
+   a linebreak before what follows it only where there was one: the parser
+   reads that linebreak as the place of the missing delimiter, so adding or
+   dropping it changes the program. Set per format run. */
+let line_starts: ref(Id.Map.t(unit)) = ref(Id.Map.empty);
+
+let rec classify_line_starts =
+        (acc: Id.Map.t(unit), seg: Segment.t): Id.Map.t(unit) =>
+  List.fold_left(
+    ~f=
+      ((acc, after_break), p: Piece.t) =>
+        if (is_whitespace(p)) {
+          (acc, after_break || is_linebreak(p));
+        } else {
+          let acc =
+            after_break ? Id.Map.set(acc, ~key=Piece.id(p), ~data=()) : acc;
+          switch (p) {
+          | Tile(t) => (
+              List.fold_left(~f=classify_line_starts, ~init=acc, t.children),
+              false,
+            )
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => (acc, false)
+          };
+        },
+    ~init=(acc, false),
+    seg,
+  )
+  |> fst;
+
 /* Comments that were on the SAME LINE as preceding content in the
    original segment (and only those) may be absorbed onto the previous
    piece's line. Standalone comments/comment blocks keep their own
@@ -604,9 +635,11 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
      relative to keywords. It suits a tile of any form and shape: shards and
      children come from the triples (not indices 0..arity-1), so it prints
      exactly those the tile has, each once, in order and apart (#3052); a
-     tile without children is printed whole. Must be a thunk to avoid eagerly
-     processing the entire rest segment. */
+     tile without children is printed whole. An unfinished tile is not broken
+     apart, nor from what follows it unless [line_starts] says so. Must be a
+     thunk to avoid eagerly processing the entire rest segment. */
   let generic = () => {
+    let complete = Tile.is_complete(t);
     let tile_doc =
       switch (triples) {
       | [] => piece_doc(Tile.to_piece(t))
@@ -617,7 +650,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
                cats([
                  Space,
                  Nest(indent_unit, child_doc(s, child)),
-                 Break,
+                 complete ? Break : Space,
                  piece_doc(Tile.to_piece(r)),
                ])
              ),
@@ -625,6 +658,15 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
       };
     switch (rest) {
     | [] => tile_doc
+    /* A lone hole takes its own line, as after a complete tile */
+    | [p, ...after]
+        when !complete && !(List.is_empty(after) && is_trailing_hole(p)) =>
+      cats([
+        Group(tile_doc),
+        Id.Map.mem(line_starts^, Piece.id(p)) ? HardBreak : Space,
+        /* ungrouped, so that the header's fit stops at its first break */
+        segment_to_doc(s, rest),
+      ])
     | _ => cats([Group(tile_doc), body_doc(false)])
     };
   };
@@ -1424,6 +1466,7 @@ let format_segment = (~settings: settings, seg: Segment.t): Segment.t => {
   /* Step 1: Detect blank lines in original segment before stripping */
   let blank_lines = classify_blank_lines(seg);
   absorbable_comments := classify_trailing_comments(seg);
+  line_starts := classify_line_starts(Id.Map.empty, seg);
 
   /* Step 2: Strip whitespace, build doc */
   let content = strip_whitespace(seg);
