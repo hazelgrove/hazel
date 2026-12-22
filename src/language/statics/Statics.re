@@ -2549,8 +2549,8 @@ and uexp_to_info_map =
              `let f = fun _ -> f` would elaborate to a fixpoint that
              re-checks as `?`. Annotate the binder with the type the name is
              bound at, as `let f : ? -> ? = …` already gets, and cast the
-             body as the FixF case does, so re-checking the fixpoint gives it
-             back unchanged. */
+             body as the FixF case does, so re-checking the fixpoint gives
+             its type, fix_ty, back. */
           let (p_fix, fix_ty) =
             switch (Pat.term_of(p_elab)) {
             | Asc(_) => (p_elab, p_ana.elab_syn_ty)
