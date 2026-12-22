@@ -1135,23 +1135,42 @@ module CheckMatrix: CheckMatrix = {
     );
   };
 
-  /* A column's type, normalized, with its table of constructors. Every
-     submatrix has the columns after the first, so the table is made at most
-     once for all of them. */
+  /* A column's type, normalized, with its table of constructors and the
+     columns that each constructor's arguments split it into. Every submatrix
+     has the columns after the first, so a table is made at most once for all of
+     them, in the columns split from them too. */
   type col_ty = {
     ty: Typ.t,
-    all_ctrs: Lazy.t(Ctr.all_ctrs),
+    table: Lazy.t(table),
+  }
+  and table = {
+    all_ctrs: Ctr.all_ctrs,
+    arg_cols: Ctr.Map.t(Lazy.t(list(col_ty))),
   };
-  let col_ty = (ty: Typ.t): col_ty => {
+  let rec col_ty = (ty: Typ.t): col_ty => {
     ty,
-    all_ctrs: lazy(Ctr.all_ctrs_of_typ(ty)),
+    table:
+      lazy({
+        let all_ctrs = Ctr.all_ctrs_of_typ(ty);
+        {
+          all_ctrs,
+          arg_cols:
+            switch (all_ctrs) {
+            | Unknown
+            | Infinite => Ctr.Map.empty
+            | Finite(ctrs) =>
+              Ctr.Map.map(ctrs, ~f=arity => lazy(List.map(arity, ~f=col_ty)))
+            },
+        };
+      }),
   };
 
   let rec check_matrix = (m: Matrix.t, col_tys: list(col_ty)): result => {
     switch (col_tys) {
     | [] => failwith("Empty column types.")
-    | [{ ty: first_col_ty, all_ctrs }, ...rem_col_tys] =>
-      switch (Lazy.force(all_ctrs)) {
+    | [{ ty: first_col_ty, table }, ...rem_col_tys] =>
+      let { all_ctrs, arg_cols } = Lazy.force(table);
+      switch (all_ctrs) {
       | Finite(map) when Ctr.Map.is_empty(map) =>
         /* No constructors (e.g. Void): no value of this type can exist, so
            every row is unreachable and the match is vacuously exhaustive. */
@@ -1184,8 +1203,13 @@ module CheckMatrix: CheckMatrix = {
                ) => {
               // for each submatrix, recursively check_matrix, computing the col_tys based
               // on the first_col_ty and the constructor name.
-              let arity = Ctr.arity_of(ctr, all_ctrs);
-              let col_tys = List.map(arity, ~f=col_ty) @ rem_col_tys;
+              // a constructor from outside the table has arguments of unknown type
+              let arg_col_tys =
+                switch (Ctr.Map.find(arg_cols, ctr)) {
+                | Some(cols) => Lazy.force(cols)
+                | None => List.map(Ctr.arity_of(ctr, all_ctrs), ~f=col_ty)
+                };
+              let col_tys = arg_col_tys @ rem_col_tys;
               switch (col_tys) {
               | [] =>
                 let unseen_pattern' =
@@ -1241,7 +1265,7 @@ module CheckMatrix: CheckMatrix = {
               !Set.mem(useful_rows, idx)
             ),
         };
-      }
+      };
     };
   };
 
