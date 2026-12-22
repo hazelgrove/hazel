@@ -330,9 +330,8 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
   };
 };
 
-/* Whole-buffer re-indentation (the Format(Indent) action; also runs
- * before spacing normalization in Format(Spacing)). Lives here, not in
- * Indentation.re: PrettySegment depends on Indentation, and Zipper's
+/* Whole-buffer re-indentation, the first half of Format(Spacing). Lives
+ * here, not in Indentation.re: PrettySegment depends on Indentation, and Zipper's
  * dependency cone reaches PrettySegment through ProbeProj. */
 let reindent_zipper = (z: Zipper.t): Zipper.t => {
   let indent_map = Indentation.level_map(Zipper.unselect_and_zip(z));
@@ -458,18 +457,7 @@ let rec go =
   | Format(Preferred) =>
     switch (settings.format_shortcut) {
     | Language.CoreSettings.FormatShortcut.Nothing => Ok(z)
-    | Language.CoreSettings.FormatShortcut.Indent =>
-      go(
-        ~settings,
-        ~statics,
-        ~syntax,
-        ~root,
-        Action.Format(Indent),
-        {
-          zipper: z,
-          col_target,
-        },
-      )
+    | Language.CoreSettings.FormatShortcut.Indent => Ok(reindent_zipper(z))
     | Language.CoreSettings.FormatShortcut.Spaces =>
       go(
         ~settings,
@@ -848,7 +836,6 @@ let rec go =
     )
     |> return(Cant_put_down)
   | Probe(a) => Ok(ProbePerform.go(~statics, ~syntax, a, z))
-  | Format(Indent) => Ok(reindent_zipper(z))
   | ToggleLineComment =>
     /* uncommenting can restore delimiters that complete enclosing
        forms; the comment-out direction leaves the trigger silent */

@@ -87,7 +87,6 @@ type t =
   | Statics
   | Livelit
   | Introduce
-  | ReIndent
   | NormalizeSpacing
   | PrettyPrint
   | AddNewCodeScratchpad
@@ -242,12 +241,6 @@ let meta = (a: t): action_meta =>
       section: Refactoring,
       mdIcon: "bolt",
       default_binding: Bound([Meta], "i"),
-    }
-  | ReIndent => {
-      label: "Re-indent",
-      section: Formatting,
-      mdIcon: "format_indent_increase",
-      default_binding: Unbound,
     }
   | NormalizeSpacing => {
       label: "Normalize Spacing",

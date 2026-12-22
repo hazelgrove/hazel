@@ -33,7 +33,6 @@ type t =
   | Statics
   | Livelit
   | Introduce
-  | ReIndent
   | NormalizeSpacing
   | PrettyPrint
   | AddNewCodeScratchpad

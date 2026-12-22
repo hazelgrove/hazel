@@ -152,7 +152,6 @@ type indent_gate =
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type format =
-  | Indent
   /* re-indent + canonicalize within-line spacing */
   | Spacing
   | Pretty

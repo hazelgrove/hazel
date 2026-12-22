@@ -560,14 +560,10 @@ let make_indent_spaces = (indent_level: int): Segment.t =>
     Piece.Secondary(Secondary.mk_space(Id.mk()))
   );
 
-/* Whole-buffer re-indentation (the Format(Indent) action; also runs
- * before spacing normalization in Format(Spacing)). Rewrites only the
- * leading space runs after linebreaks — never linebreaks themselves.
- * TODO(andrew): once the pretty printer is fixed (it incorporates
- * level_map but has remaining issues), rip out the Format Action.t in
- * favor of an indentation-incorporating PrettyPrint as the single
- * reformat action; related cleanup: the Format/PrettyPrint menu +
- * keybinding split. */
+/* Whole-buffer re-indentation of a segment, as Perform.reindent_zipper does
+ * for a zipper. Rewrites only the leading space runs after linebreaks, never
+ * linebreaks themselves: tidying (Cmd+S) starts with this and keeps the
+ * user's line breaks, while the pretty printer (Cmd+Shift+S) chooses them. */
 let reindent_segment = (seg: Segment.t): Segment.t =>
   fix_indentation_in_segment(level_map(seg), seg)
   |> follow_comments(~before=comment_columns(seg));
