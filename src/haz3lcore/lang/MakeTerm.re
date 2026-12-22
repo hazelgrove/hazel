@@ -1404,11 +1404,15 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     switch (tiles) {
     | ([(_id, (F(Compound(ModBody)), [Sig(body)]))], []) =>
       /* SigBody: parse signature body, similar to ModBody in exp_term */
-      switch (body) {
-      | { annotation: { ids, _ }, term: MultiHole(_) } =>
+      switch (body.term) {
+      | MultiHole(_) =>
+        let ids = body.annotation.ids;
         adopted_ids := ids @ adopted_ids^;
         (Sig(flatten_sig(body)), ids);
-      | _ => ret(Sig(flatten_sig(body)))
+      | SigLet(_)
+      | SigType(_)
+      | Invalid(_)
+      | EmptyHole => ret(Sig([body]))
       }
     | ([(_id, tile)], []) =>
       /* Atomic type spellings (base atoms, Void, Drv quote types):
