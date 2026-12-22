@@ -1246,5 +1246,49 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
         no_errors(src, src)
       )
     ),
+    /* A labeled argument is a tuple of that one label, whether or not other
+       arguments stand beside it. */
+    test_case(
+      "labeled type arguments",
+      `Quick,
+      () => {
+        let accepted = src =>
+          check(
+            list(testable_issue),
+            src,
+            [],
+            errors(statics(parse_exp(src)))
+            |> List.map(~f=((_, marks)) => Marks(marks)),
+          );
+        List.iter(
+          [
+            {|let x : Option(a=Int) = Some(3) in x|},
+            {|let x : Either(a=Int, b=Bool) = L(3) in x|},
+            {|let x : Either(a=Int, b=Bool) = R(b=true) in x|},
+            {|let x : Either(a=Int, b=Bool) = L(3) in (x : Either((a=Int), (b=Bool)))|},
+            {|type Pair(p, q) = (p, q) in let x : Pair(a=Int, Bool) = (3, true) in x|},
+            /* Two tuples of one label each, not one tuple with the label
+               twice */
+            {|let x : Either(a=Int, a=Bool) = L(3) in x|},
+            /* No label, as in a tuple */
+            {|let x : Either(_ = Int, b=Bool) = L(3) in x|},
+            {|let f : poly p, q -> p -> p = typfun p, q -> fun x -> x in f@<a=Int, b=Bool>(3)|},
+          ],
+          ~f=accepted,
+        );
+      },
+    ),
+    test_case("a labeled payload of two entries is one tuple", `Quick, () =>
+      check(
+        bool,
+        "the repeated label is marked",
+        false,
+        List.is_empty(
+          errors(
+            statics(parse_exp({|type T = + C(a=Int, a=Bool) + D in 1|})),
+          ),
+        ),
+      )
+    ),
   ],
 );

@@ -959,6 +959,24 @@ let typ_width_tests = {
         );
       },
     ),
+    test_case(
+      "labeled type arguments keep one pair of parentheses", `Quick, () =>
+      check_full(
+        "as type arguments",
+        ~expected="F(a=Int, b=Bool)",
+        t(
+          TypParamAp(
+            var("F"),
+            t(
+              TypTuple([
+                t(Prod([t(TupLabel(t(Label("a")), atom(Int)))])),
+                t(Prod([t(TupLabel(t(Label("b")), atom(Bool)))])),
+              ]),
+            ),
+          ),
+        ),
+      )
+    ),
     /* 2254/F89 */
     test_case(
       "arrows are charged the spaces around ->",

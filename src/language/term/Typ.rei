@@ -452,6 +452,13 @@ let pretty_print: t => string;
    argument is written in its own parentheses: `T((a, b))`. */
 let tuple_elements: t => option(list(t));
 
+/* A labeled argument `a=Int` of `T(a=Int, b)` is the tuple of one label that
+   it is in `T(a=Int)`: [arg_of_entry] makes it one, and [entry_of_arg] gives
+   the entry back, for the places that list entries. Any other argument is
+   returned as it is, also `_=Int`, which is an `Int` as it is in a tuple. */
+let arg_of_entry: t => t;
+let entry_of_arg: t => t;
+
 /**
  * Converts a list of types (`tys`) into a product type.
  *

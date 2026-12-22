@@ -274,11 +274,16 @@ of the argument:
   unwraps to `Prod`; the `TypTuple` form is *only* produced when the comma
   list sits directly under `T(...)` without extra wrapping.)
 - `T(a)` → `TypParamAp(T, a)` — single argument, not in a `TypTuple`.
+- `T(a=Int, b)` → `TypParamAp(T, TypTuple([Prod([a=Int]), b]))` — a labeled
+  argument is a tuple of one label, as it is in `T(a=Int)`. So a label is
+  never an argument by itself, and `T(a=Int, a=Bool)` repeats none. The
+  explicitly unlabeled `T(_ = Int, b)` still has the argument `Int`.
 
 `MakeTerm.typ_args` and the Menhir parser implement this lift;
 the sum-variant extractor reverses it locally when a `Cons(a, b)` shape
 sits in a sum-type position (so a constructor variant with a tuple payload
-remains a `Prod`, not a `TypTuple`).
+remains a `Prod`, not a `TypTuple`, and `Cons(a=Int, b=Bool)` has one payload
+with two labels).
 
 ## Kinds
 

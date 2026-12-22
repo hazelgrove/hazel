@@ -3376,6 +3376,22 @@ let tuple_elements = (ty: t): option(list(t)) =>
   | Sig(_) => None
   };
 
+let arg_of_entry = (ty: t): t =>
+  switch (term_of(ty)) {
+  | TupLabel({ term: ExplicitNonlabel, _ }, _) => ty
+  | TupLabel(_) => Prod([ty]) |> fresh
+  /* `TupLabel` is the form of an entry, so no other form is one. */
+  | _ => ty
+  };
+
+let entry_of_arg = (ty: t): t =>
+  switch (term_of(ty)) {
+  | Prod([{ term: TupLabel({ term: ExplicitNonlabel, _ }, _), _ }]) => ty
+  | Prod([{ term: TupLabel(_), _ } as entry]) => entry
+  /* Only the shape above comes from an entry (`arg_of_entry`). */
+  | _ => ty
+  };
+
 /* Does the type require parentheses when on the left of an arrow for printing? */
 let rec needs_parens = (ty: t): bool =>
   switch (term_of(ty)) {

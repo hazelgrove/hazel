@@ -901,6 +901,22 @@ in f(42)|},
       {|Ids stable: let/fun/case|},
       {|let f = fun x -> case x | A => 1 end in f(2)|},
     ),
+    roundtrip_test(
+      {|Sum type: labeled payload|},
+      {|type T = +A(a=Int, b=Bool) + B in T|},
+    ),
+    roundtrip_test(
+      {|Labeled type arguments|},
+      {|let x : Either(a=Int, b=Bool) = L(3) in f@<a=Int, b=Bool>|},
+    ),
+    roundtrip_test(
+      {|Explicitly unlabeled type argument|},
+      {|let x : Either(_=Int, b=Bool) = L(3) in x|},
+    ),
+    roundtrip_ids_test(
+      {|Labeled type arguments: ids stable|},
+      {|let x : Either(a=Int, b=Bool) = L(3) in f@<a=Int, b=Bool>|},
+    ),
     roundtrip_test({|Sum type: spaced|}, {|type T = + A + B in T|}),
     roundtrip_test({|Sum type: compact|}, {|type T = +A+B in T|}),
     /* Bare sums: the parse's id count distinguishes `A + B` from

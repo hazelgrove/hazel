@@ -560,7 +560,21 @@ and Typ: {
     | ArrowType(t1, t2) => arrow(of_menhir_ast(t1), of_menhir_ast(t2))
     | TypParamAp(t1, t2) =>
       typ_param_ap(of_menhir_ast(t1), of_menhir_ast(t2))
-    | TypTuple(ts) => typ_tuple(List.map(~f=of_menhir_ast, ts))
+    /* A labeled argument is a tuple of one label (Typ.arg_of_entry). */
+    | TypTuple(ts) =>
+      typ_tuple(
+        List.map(
+          ~f=
+            fun
+            | AST.TupLabelType(ExplicitNonlabel, _) as entry =>
+              of_menhir_ast(entry)
+            | TupLabelType(_) as entry => prod([of_menhir_ast(entry)])
+            /* `TupLabelType` is the form of an entry, so no other form is
+               one. */
+            | t => of_menhir_ast(t),
+          ts,
+        ),
+      )
     | BinHoleTyp(_) as t =>
       unknown(
         Hole(

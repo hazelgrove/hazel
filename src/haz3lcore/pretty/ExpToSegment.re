@@ -994,9 +994,18 @@ and parenthesize_typ =
     )
     |> rewrap;
   | TypTuple(ts) =>
+    /* A tuple of one label is written bare, `T(a=Int, b)`: it reads as that
+       tuple without parentheses of its own (MakeTerm.typ_args). */
     TypTuple(
       List.map(
-        ~f=t => parenthesize_typ(t) |> paren_typ_at(Precedence.comma),
+        ~f=
+          t =>
+            switch (Typ.term_of(Typ.entry_of_arg(t))) {
+            | TupLabel(_) => parenthesize_typ(~already_paren=true, t)
+            /* Precedence decides for every type that is no entry, as in a
+               tuple. */
+            | _ => parenthesize_typ(t) |> paren_typ_at(Precedence.comma)
+            },
         ts,
       ),
     )

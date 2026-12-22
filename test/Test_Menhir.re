@@ -1365,6 +1365,18 @@ let ex5 = list_of_mylist(x) in
         ),
         {|let x : (a=Int) = 1 in x|},
       ),
+      menhir_maketerm_equivalent_test(
+        "Labeled type arguments",
+        {|let x : Either(a=Int, b=Bool) = L(3) in x|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Explicitly unlabeled type argument",
+        {|let x : Either(_ = Int, b=Bool) = L(3) in x|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Labeled entries of a constructor's payload",
+        {|type T = + C(a=Int, b=Bool) + D in 1|},
+      ),
       /* H.2 fix: capitalized name on RHS of dot converts to label */
       menhir_only_test(
         "Capitalized name in dot RHS",

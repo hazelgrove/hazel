@@ -624,9 +624,12 @@ let rec typ_last_token = (t: Typ.t): option(string) =>
   | ProofOf(_) => Some("end")
   | Projector(_) => None
   | TypTuple(ts) =>
-    Option.bind(
-      List.last(ts),
-      ~f=typ_operand_last_token(~at=typ_prec_comma, ~assoc=false),
+    Option.bind(List.last(ts), ~f=t =>
+      typ_operand_last_token(
+        ~at=typ_prec_comma,
+        ~assoc=false,
+        Typ.entry_of_arg(t),
+      )
     )
   | Arrow(_, t2) =>
     typ_operand_last_token(~at=typ_prec_arrow, ~assoc=true, t2)
@@ -2341,8 +2344,13 @@ and abbreviate_typ_ctx = (~in_parens: bool, typ: Typ.t): Typ.t => {
           );
         }
       /* The bare arguments `a, b` of `T(a, b)`: the parens are the
-         application's. */
-      | TypTuple(ts) => TypTuple(sequence(ts))
+         application's. A labeled one is printed as an entry is. */
+      | TypTuple(ts) =>
+        TypTuple(
+          List.map(~f=Typ.entry_of_arg, ts)
+          |> sequence
+          |> List.map(~f=Typ.arg_of_entry),
+        )
       | Prod([t]) when !is_tup_label(t) =>
         /* Printed as `(_=t)`. */
         let parens = in_parens ? 0 : 2;

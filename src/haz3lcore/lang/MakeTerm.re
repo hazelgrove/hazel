@@ -392,11 +392,11 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
          outer parser produces `TypParamAp(Cons, TypTuple([a, b]))` because the
          comma-list looked like a multi-arg apply syntactically; here we
          unwrap the TypTuple back to a `Prod` so the payload is a regular
-         tuple type. */
+         tuple type, with its labeled entries. */
       let payload: Typ.t =
         switch (TypDeferral.group(u)) {
         | Some(ts) => {
-            term: Prod(ts),
+            term: Prod(List.map(~f=Typ.entry_of_arg, ts)),
             annotation: u.annotation,
           }
         | None => u
@@ -483,12 +483,13 @@ let rec binder_of_tpat = (tpat: TPat.t): TPat.t =>
 /* The argument of `T(…)` or `e@<…>` as parsed: a bare comma list supplies
    several arguments at once, one `TypTuple`, matching `T`'s tuple-arrow kind
    or `e`'s binder list, while `(a, b)` in its own parentheses is a single
-   tuple argument. The `TypTuple` reuses the comma list's annotation so tile
-   ids stay aligned. */
+   tuple argument. Each argument is a type of its own, so a labeled one is a
+   tuple of one label, as it is in `T(a=Int)`. The `TypTuple` reuses the
+   comma list's annotation so tile ids stay aligned. */
 let typ_args = (arg: Typ.t): Typ.t =>
   switch (Typ.tuple_elements(arg)) {
   | Some(ts) => {
-      term: TypTuple(ts),
+      term: TypTuple(List.map(~f=Typ.arg_of_entry, ts)),
       annotation: arg.annotation,
     }
   | None => arg
