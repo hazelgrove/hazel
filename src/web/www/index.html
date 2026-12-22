@@ -34,6 +34,240 @@
         }
       } catch (e) {}
     </script>
+    <!-- Browser check: this app relies on a few newer web features, and on a
+         browser without them it loads and then silently misbehaves (broken
+         layout, menus drawn under proofs). So detect the features themselves
+         (never the user agent) and, if any is missing, cover the page with a
+         modal styled like the crash screen (hsod.css) that names the missing
+         features and the supported browsers. The user must click "Try Hazel
+         anyway" to continue. That click stores the advice text in
+         localStorage, so the modal comes back if the advice changes (i.e. the
+         minimums rise).
+
+         hazel.js still downloads and runs in parallel, but Main.re does not
+         boot Hazel (eval worker, IndexedDB load, UI, keyboard shortcuts)
+         itself: it hands its boot function to window.__hazelWhenReady,
+         defined here. On a supported browser, or once the warning has been
+         dismissed, that calls the function at once. Otherwise it holds the
+         function until "Try Hazel anyway" is clicked, so no app is running
+         behind the modal to take keys or focus, and the user sees the normal
+         loading spinner once it goes.
+
+         The modal is shown exactly on browsers that lack these features, so
+         its styling must not use them: its own <style>, plain hex colours
+         (the default light theme's oklch() values, converted), and no flex
+         `gap` (Safari 14.1). Keep this script ES5 too: no let, arrow
+         functions or optional chaining, which would fail to parse on old
+         browsers and so skip the check entirely.
+
+         MINIMUM BROWSERS live here, in one place: when we start relying on a
+         newer feature, add its test to `needs` and update `advice`.
+         Gated (tested in `needs`; the app breaks without them):
+           :has()      CSS rules throughout src/web/www/style/
+                       (Chrome/Edge 105, Safari 15.4, Firefox 121)
+           oklch() / color-mix()
+                       colours throughout src/web/www/style/, including
+                       theme-generated.css
+                       (Chrome/Edge 111, Safari 16.2, Firefox 113)
+           showPopover context menus in the top layer
+                       (Chrome/Edge 114, Safari 17, Firefox 125)
+         Not gated (a browser passing the checks may lack them; it degrades):
+           relative colours, oklch(from var(--x) l c h)
+                       some tints in nut-menu.css and
+                       agent/agent-chat-messages.css
+                       (Chrome/Edge 119, Safari 18, Firefox 128)
+           @container style(...)
+                       high-contrast tweaks in stepper.css and
+                       projectors/proj-table.css
+                       (Chrome/Edge 111, Safari 18, not yet Firefox)
+         test/Test_BrowserCheck.re runs this script against stubbed browsers. -->
+    <script id="browser-check">
+      (function () {
+        var needs = [
+          {
+            name: "CSS :has()",
+            test: function () {
+              return CSS.supports("selector(:has(*))");
+            },
+          },
+          {
+            name: "CSS color-mix() and oklch()",
+            test: function () {
+              return CSS.supports("color", "color-mix(in oklch, red, blue)");
+            },
+          },
+          {
+            name: "Popover API (showPopover)",
+            test: function () {
+              return "showPopover" in HTMLElement.prototype;
+            },
+          },
+        ];
+        var advice =
+          "Hazel relies on modern browser features, so some things may not " +
+          "display or work correctly in this browser. Please use Chrome or " +
+          "Edge 114+, Safari 17+ (iOS 17+), or Firefox 125+.";
+        var key = "HAZEL_BROWSER_WARNING_DISMISSED";
+        /* Boot at once unless the modal below takes over the gate. Set
+           first, so every early return (and any error before the modal
+           takes over) leaves Hazel free to boot. While
+           __hazelBrowserBlocked is true, prebundle.js keeps ninja-keys'
+           global shortcuts (e.g. Ctrl+K) from firing under the modal. */
+        window.__hazelWhenReady = function (fn) {
+          fn();
+        };
+        window.__hazelBrowserBlocked = false;
+        var missing = [];
+        for (var i = 0; i < needs.length; i++) {
+          var ok;
+          try {
+            ok = needs[i].test();
+          } catch (e) {
+            ok = false;
+          }
+          if (!ok) missing.push(needs[i].name);
+        }
+        if (missing.length === 0) return;
+        try {
+          if (localStorage.getItem(key) === advice) return;
+        } catch (e) {}
+
+        /* Mirrors hsod.css. Colours: #e8e1cf --surface-sunken,
+           #ded7c5 --surface-deep, #f2ebd9 --border-raised,
+           #736131 --text-strong and --border-stronger,
+           #566d75 --text-default, #fffcf3 --text-inverse.
+           The button uses darker shades than the theme's (#6b5727,
+           #53431d, #3f3315, border #4d3e1b) so its label meets WCAG AA
+           contrast in every state. */
+        var css =
+          ".hazel-bc{position:fixed;top:0;left:0;width:100%;height:100%;" +
+          "z-index:2147483647;display:flex;align-items:center;" +
+          "justify-content:center;overflow-y:auto;box-sizing:border-box;" +
+          "padding:1em;background:#e8e1cf;color:#566d75;text-align:left;" +
+          "font:16px/1.5 'IBM Plex Sans',sans-serif}" +
+          ".hazel-bc-box{max-width:900px;width:100%;margin:auto;" +
+          "padding:2.5em;box-sizing:border-box}" +
+          ".hazel-bc-inner{display:flex;align-items:flex-start}" +
+          ".hazel-bc-img{flex:0 0 280px;margin-right:2em}" +
+          ".hazel-bc-img img{max-width:100%;height:auto;display:block;" +
+          "border-radius:0.4em}" +
+          ".hazel-bc-body{flex:1;min-width:0}" +
+          ".hazel-bc h1{margin:0 0 1em 0;font-size:1.8em;font-weight:600;" +
+          "line-height:1.2;color:#736131;font-family:inherit}" +
+          ".hazel-bc p{margin:0 0 1.5em 0}" +
+          ".hazel-bc pre{background:#ded7c5;border:1px solid #f2ebd9;" +
+          "border-radius:0.4em;padding:1.2em;overflow-x:auto;" +
+          "white-space:pre-wrap;color:#566d75;margin:0 0 1.5em 0;" +
+          "font:0.9em/1.5 'Source Code Pro',monospace}" +
+          ".hazel-bc-button{color:#fffcf3;font-size:0.9em;" +
+          "padding:0.65em 1em;border-radius:4px;font-weight:bold;" +
+          "cursor:pointer;border:1px solid #4d3e1b;background:#6b5727;" +
+          "font-family:inherit}" +
+          ".hazel-bc-button:hover{background:#53431d;color:#fffcf3}" +
+          ".hazel-bc-button:active{background:#3f3315;color:#fffcf3}" +
+          ".hazel-bc-button:focus-visible{outline:2px solid #6b5727;" +
+          "outline-offset:2px}" +
+          "@media (max-width:768px){" +
+          ".hazel-bc-box{padding:1.5em}" +
+          ".hazel-bc-inner{flex-direction:column;align-items:stretch}" +
+          ".hazel-bc-img{flex:none;width:100%;max-width:280px;" +
+          "margin:0 auto 1.5em auto}" +
+          ".hazel-bc h1{font-size:1.5em}" +
+          ".hazel-bc-button{width:100%;text-align:center}}";
+
+        /* Hold Hazel's boot, and its shortcuts, until the user clicks
+           through. */
+        window.__hazelBrowserBlocked = true;
+        var ready = false;
+        var waiters = [];
+        window.__hazelWhenReady = function (fn) {
+          if (ready) {
+            fn();
+          } else {
+            waiters.push(fn);
+          }
+        };
+        function release() {
+          if (ready) return;
+          ready = true;
+          window.__hazelBrowserBlocked = false;
+          var q = waiters;
+          waiters = [];
+          for (var w = 0; w < q.length; w++) {
+            q[w]();
+          }
+        }
+
+        function make(tag, className, text) {
+          var node = document.createElement(tag);
+          if (className) node.className = className;
+          if (text) node.textContent = text;
+          return node;
+        }
+
+        document.addEventListener("DOMContentLoaded", function () {
+          try {
+            showModal();
+          } catch (e) {
+            /* A modal that cannot be shown must not leave the page stuck
+               on the loading spinner. */
+            release();
+          }
+        });
+
+        function showModal() {
+          var style = make("style", "", css);
+          var overlay = make("div", "hazel-bc");
+          overlay.setAttribute("role", "alertdialog");
+          overlay.setAttribute("aria-modal", "true");
+          overlay.setAttribute("aria-labelledby", "hazel-bc-title");
+          overlay.setAttribute("aria-describedby", "hazel-bc-advice");
+          var box = make("div", "hazel-bc-box");
+          var inner = make("div", "hazel-bc-inner");
+          var picture = make("div", "hazel-bc-img");
+          var img = make("img");
+          img.setAttribute("src", "img/dead-hazel.png");
+          img.setAttribute("alt", "Hazel");
+          var body = make("div", "hazel-bc-body");
+          var title = make("h1", "", "Hazel needs a newer browser");
+          title.id = "hazel-bc-title";
+          var text = make("p", "", advice);
+          text.id = "hazel-bc-advice";
+          var details = make("pre", "", "Missing: " + missing.join(", "));
+          var button = make("button", "hazel-bc-button", "Try Hazel anyway");
+          button.setAttribute("type", "button");
+
+          /* Keep focus on the modal's button while it is open. */
+          function keepFocus(e) {
+            if (!overlay.contains(e.target)) button.focus();
+          }
+          button.addEventListener("click", function () {
+            try {
+              localStorage.setItem(key, advice);
+            } catch (e) {}
+            document.removeEventListener("focusin", keepFocus, true);
+            overlay.parentNode.removeChild(overlay);
+            style.parentNode.removeChild(style);
+            /* With the modal gone the loading spinner shows; boot. */
+            release();
+          });
+
+          picture.appendChild(img);
+          body.appendChild(title);
+          body.appendChild(text);
+          body.appendChild(details);
+          body.appendChild(button);
+          inner.appendChild(picture);
+          inner.appendChild(body);
+          box.appendChild(inner);
+          overlay.appendChild(box);
+          document.head.appendChild(style);
+          document.body.appendChild(overlay);
+          document.addEventListener("focusin", keepFocus, true);
+          button.focus();
+        }
+      })();
+    </script>
     <link rel="icon" type="image/svg" href = "img/hazelnut.svg">
 
   <script type="module" src="bundled.js"></script>

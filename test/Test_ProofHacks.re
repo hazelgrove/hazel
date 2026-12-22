@@ -22,8 +22,8 @@ let tests = (
               src,
               true,
               switch (Language.ProofRule.exp_to_rule(parse_exp(src))) {
-              | {conclusion: Equality(_), _} => true
-              | {conclusion: Other(_), _} => false
+              | { conclusion: Equality(_), _ } => true
+              | { conclusion: Other(_), _ } => false
               },
             ),
         [
