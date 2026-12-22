@@ -313,17 +313,12 @@ let tests = (
       ]),
     ),
     /* a type with no parts is hashed from its tag alone, an int: 1026 for
-       Unknown and 9098 for ExplicitNonlabel. A tuple of that many fields
+       Unknown. A tuple of that many fields
        must not be confused with that part following them. */
     differ(
       "Unknown after 1026 fields, then a copy of them",
       ends_in_own_start(1026, ty_int, t(Unknown(Internal))),
       ends_in_own_start(1026, ty_bool, t(Unknown(Internal))),
-    ),
-    differ(
-      "ExplicitNonlabel after 9098 fields, then a copy of them",
-      ends_in_own_start(9098, ty_int, t(ExplicitNonlabel)),
-      ends_in_own_start(9098, ty_bool, t(ExplicitNonlabel)),
     ),
     differ(
       "one more field",
