@@ -645,13 +645,7 @@ module Transition = (EV: EV_MODE) => {
              on the pattern without its ascription: with it, every
              reference to one of the names would cast the whole tuple
              again (`let (even, odd) = …`). */
-          let rec unascribed = (p: Pat.t): Pat.t =>
-            switch (p.term) {
-            | Asc(p, _)
-            | Parens(p) => unascribed(p)
-            | _ => p
-            };
-          let parts = unascribed(dp);
+          let parts = Pat.strip_ascriptions(dp);
           /* Taking the value apart is the evaluator's step, not a match the
              program makes. Without the binder's ids, a probe on the binder
              samples the binding itself, not every recursive reference. */

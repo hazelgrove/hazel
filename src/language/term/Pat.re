@@ -77,6 +77,30 @@ let rec strip_wrappers = (p: t): t =>
   | Asc(_) => p
   };
 
+/* The pattern under any ascriptions, and any wrappers around them. */
+let rec strip_ascriptions = (p: t): t => {
+  let p = strip_wrappers(p);
+  switch (p.term) {
+  | Asc(p, _) => strip_ascriptions(p)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | ExplicitNonlabel
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Var(_)
+  | Tuple(_)
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Ap(_) => p
+  };
+};
+
 let rec ctr_name = (p: Grammar.pat_t('a)): option(Constructor.t) =>
   switch (p.term) {
   | Constructor(name, _) => Some(name)

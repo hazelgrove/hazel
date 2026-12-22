@@ -621,29 +621,9 @@ let (replace_all_ids, replace_all_ids_typ) = {
    binder is the `let`'s, ascribed with the type it is bound at when the
    `let`'s isn't. */
 let unfix = (e: t, p: Pat.t) => {
-  let rec unascribed = (p: Pat.t) =>
-    switch (p.term) {
-    | Asc(p, _) => unascribed(p)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | Wild
-    | ExplicitNonlabel
-    | Atom(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Cons(_)
-    | Var(_)
-    | Tuple(_)
-    | Label(_)
-    | TupLabel(_)
-    | Parens(_)
-    | Projector(_)
-    | Ap(_) => p
-    };
   switch (e.term) {
   | FixF(p1, e1, _) =>
-    if (Pat.fast_equal(unascribed(p), unascribed(p1))) {
+    if (Pat.fast_equal(Pat.strip_ascriptions(p), Pat.strip_ascriptions(p1))) {
       e1;
     } else {
       e;
