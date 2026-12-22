@@ -169,7 +169,24 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           && (
             switch (Typ.term_of(t)) {
             | Rec(_) => false
-            | _ => true
+            | Unknown(_)
+            | Atom(_)
+            | DrvQuoteTy(_)
+            | Var(_)
+            | List(_)
+            | Arrow(_)
+            | Sum(_)
+            | Prod(_)
+            | ExplicitNonlabel
+            | Label(_)
+            | TupLabel(_)
+            | Parens(_)
+            | Projector(_)
+            | Poly(_)
+            | ProofOf(_)
+            | ProdProjection(_)
+            | ProdExtension(_)
+            | Sig(_) => true
             }
           ) =>
       let label: DHExp.t = Label(l) |> DHExp.fresh;
@@ -201,7 +218,24 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           switch (Typ.term_of(t_unrolled)) {
           | TupLabel({ term: Label(_), _ }, _) => true
           | TupLabel(_) => false
-          | _ => true
+          | Unknown(_)
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | Var(_)
+          | List(_)
+          | Arrow(_)
+          | Sum(_)
+          | Prod(_)
+          | ExplicitNonlabel
+          | Label(_)
+          | Parens(_)
+          | Projector(_)
+          | Rec(_)
+          | Poly(_)
+          | ProofOf(_)
+          | ProdProjection(_)
+          | ProdExtension(_)
+          | Sig(_) => true
           } =>
       Some(recur(Asc(inner, t) |> DHExp.fresh))
     | (TupLabel(l, inner), TupLabel(_l2, inner_ty)) =>
