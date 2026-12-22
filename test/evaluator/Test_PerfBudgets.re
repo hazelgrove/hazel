@@ -170,7 +170,10 @@ let nodes_test = () => {
   within_budget("nodes: cold run", ~what=Nodes, ~budget=19_500, cold);
   let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
   let (_, _, _, rerun) = work_and_nodes(~prev, edited);
-  /* 1,128 nodes on 2026-12-22: the reuse check now compares the types that
+  /* 854 nodes on 2026-12-22: the reuse check goes through each part of an
+     elaboration once, in the reuse pass or the evaluation after it, not in
+     both.
+     1,128 before that, on the same day: the reuse check now compares the types that
      annotated variables have too, a few nodes for each variable read (the
      steps are the same 270).
      800 on 2026-12-20, after merging dev (#3011, as above). 799
@@ -181,7 +184,7 @@ let nodes_test = () => {
   within_budget(
     "nodes: re-run after an edit",
     ~what=Nodes,
-    ~budget=1_240,
+    ~budget=940,
     rerun,
   );
 };
