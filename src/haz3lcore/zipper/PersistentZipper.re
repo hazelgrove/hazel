@@ -49,7 +49,7 @@ let slow_parse_note = (~source: string, ~why: string, text: string): string =>
   ++ String.escaped(source)
   ++ ", "
   ++ string_of_int(String.length(text))
-  ++ " chars): "
+  ++ " bytes): "
   ++ String.escaped(why)
   ++ " | head: "
   ++ String.escaped(

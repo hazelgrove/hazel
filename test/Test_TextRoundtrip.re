@@ -661,6 +661,24 @@ let fast_slow_cases =
 
 let slow_parse_note_cases = [
   test_case(
+    "The note reports UTF-8 bytes",
+    `Quick,
+    () => {
+      let note =
+        PersistentZipper.slow_parse_note(
+          ~source="cli",
+          ~why="failed",
+          "1 ¿ 2",
+        );
+      check(
+        bool,
+        "the hole marker occupies two bytes",
+        true,
+        String.is_substring(note, ~substring=", 6 bytes)"),
+      );
+    },
+  ),
+  test_case(
     "A slow parse's note is one line",
     `Quick,
     () => {
