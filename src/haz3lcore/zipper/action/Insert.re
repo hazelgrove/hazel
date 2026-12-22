@@ -269,7 +269,8 @@ let parens_edge_case = (char: string, z: t): bool =>
 let has_multishard_right_sibling = (z: t): bool =>
   switch (Siblings.neighbor(Right, z.relatives.siblings)) {
   | Some(Tile(t)) => List.length(t.shards) > 1
-  | _ => false
+  | Some(Grout(_) | Secondary(_) | Projector(_))
+  | None => false
   };
 
 /* Decide which if any sibling we can append `char` to.

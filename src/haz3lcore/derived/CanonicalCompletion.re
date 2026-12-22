@@ -1392,7 +1392,10 @@ let rec as_members = (seg: Segment.t): Segment.t =>
       @ as_members(rest);
     | [] => Tile.is_complete(t) ? [p, ...as_members(tl)] : seg
     }
-  | [p, ...tl] => [p, ...as_members(tl)]
+  | [(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p, ...tl] => [
+      p,
+      ...as_members(tl),
+    ]
   };
 
 /* === Trailing-shard placement (sort-frontier clipping) ===
