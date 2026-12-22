@@ -755,16 +755,10 @@ let tests = (
       `Quick,
       () => {
         let map = statics(parse_exp("let x : Int = (? : (Int, Int)) in x"));
-        let marked =
-          Statics.Map.error_ids(map)
-          |> List.filter_map(~f=id =>
-               switch (Statics.Map.lookup(id, map)) {
-               | Some(InfoTyp(info)) => Some((id, info))
-               | _ => None
-               }
-             );
-        switch (marked) {
-        | [(id, { user_term: { term: Prod(_), _ }, _ } as info)] =>
+        switch (marked(map)) {
+        | [
+            InfoTyp({ user_term: { term: Prod(_), _ } as tuple, _ } as info),
+          ] =>
           check(
             string,
             "message",
@@ -775,15 +769,14 @@ let tests = (
             bool,
             "drawn with its parentheses",
             true,
-            switch (Haz3lcore.ErrorSites.enclosing_parens(~info_map=map, id)) {
-            | Some(parens) =>
-              switch (Statics.Map.lookup(parens, map)) {
-              | Some(InfoTyp({ user_term: { term: Parens(_), _ }, _ })) =>
-                true
-              | _ => false
-              }
-            | None => false
-            },
+            Haz3lcore.ErrorSites.enclosing_parens(
+              ~info_map=map,
+              Typ.rep_id(tuple),
+            )
+            |> Option.bind(~f=parens => Statics.Map.lookup(parens, map))
+            |> Option.exists(~f=info =>
+                 String.equal(Info.cls_label(info), Cls.show(Typ(Parens)))
+               ),
           );
         | _ => fail("expected one marked tuple type")
         };
