@@ -63,6 +63,9 @@ let caret_token: t => option(string);
 /* Caret (and any selection) within one string or quoted label, where an
    inserted linebreak would split the token. */
 let within_string_or_label: t => bool;
+/* Whether the caret's row ends (Right) or starts (Left) at the caret, which
+   can be inside a token, with or without a selection */
+let text_linebreak_on: (Util.Direction.t, t) => bool;
 /* Token-wise Home/End remains cheap on code; within multiline comments
    the caller steps by grapheme so internal line boundaries are reachable. */
 let do_until_text_linebreak:
