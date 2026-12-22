@@ -3,7 +3,7 @@ open Zipper;
 open Language;
 
 /* Selection restoration data: which EDGE of the selection reposition will
-   park the cursor at — the side whose neighbor token_init tracks — and the
+   park the cursor at — the side of the place it was found at — and the
    tokens that restoration, growing from that edge toward the far one, has to
    find. The anchor's place in its token is kept as is; the focus's is the
    caret, which reposition restores. */
@@ -241,29 +241,77 @@ let rec move_to_token = (d_init: Direction.t, tok: token, z: t): option(t) =>
     )
   };
 
+/* A place next to which the cursor was: the token there, the side of the
+   cursor it is on and, for a selection, the edge of it the cursor was at. */
+type place = {
+  token,
+  side: Direction.t,
+  cursor_edge: Direction.t,
+};
+
+/* The places to look for the cursor at after a transform, best first. The
+   transform may replace space, so one of them may be gone. */
+let places = (z: t): list(place) => {
+  let outside = (d: Direction.t) =>
+    Relatives.pop(d, z.relatives)
+    |> Option.map(~f=((p, _)) =>
+         {
+           token: token_of(p),
+           side: d,
+           cursor_edge: d,
+         }
+       );
+  let selected =
+    Selection.focus_piece(z.selection)
+    |> Option.map(~f=p =>
+         {
+           token: token_of(p),
+           side: Direction.toggle(z.selection.focus),
+           cursor_edge: z.selection.focus,
+         }
+       );
+  List.filter_opt(
+    switch (z.caret, z.selection.content) {
+    /* The caret is inside this token, so it can be nowhere else */
+    | (Inner(_), []) => [outside(Right)]
+    | (Inner(_), [_, ..._])
+    | (Outer, _) =>
+      /* At the end of a child, keep to what is in it */
+      List.is_empty(snd(z.relatives.siblings))
+        ? [outside(Left), outside(Right), selected]
+        : [outside(Right), outside(Left), selected]
+    },
+  );
+};
+
 /* Reposition cursor after a transform, using layered fallback strategy:
-   1. Try to find the exact token the cursor was on
-   2. If deleted, find the rightmost "same-segment predecessor" that survives
+   1. Try to find one of the places the cursor was at
+   2. If all are gone, find the rightmost "same-segment predecessor" that
+      survives
    3. Fall back to ancestor-based positioning
 
-   Returns (zipper, found_exact) where found_exact is true only if case 1 succeeded. */
+   Returns (zipper, place), where place is the one found in case 1. */
 let reposition_cursor =
     (
       z: t,
       ~predecessor_ids: Id.Map.t(unit),
       ~ancestor_ids: list((Id.t, option(int), int)),
-      ~token_init: option(token),
-      ~d_init: Direction.t,
+      ~places: list(place),
       ~caret_init: Caret.t,
     )
-    : (Zipper.t, bool) =>
-  switch (Option.bind(token_init, ~f=tok => move_to_token(d_init, tok, z))) {
-  | Some(z) => (
+    : (Zipper.t, option(place)) =>
+  switch (
+    List.find_map(places, ~f=place =>
+      move_to_token(place.side, place.token, z)
+      |> Option.map(~f=z => (z, place))
+    )
+  ) {
+  | Some((z, place)) => (
       {
         ...z,
         caret: caret_init,
       },
-      true,
+      Some(place),
     )
   | None =>
     let z = {
@@ -277,44 +325,14 @@ let reposition_cursor =
         List.find_map(ancestor_ids, ~f=move_to_id_anc(z))
         |> Option.value(~default=z)
       };
-    (z, false);
+    (z, None);
   };
 
 /* Apply a segment transformation while preserving caret position.
    Saves cursor state, unzips to segment, applies the transform,
    re-zips, and repositions the cursor using layered fallback. */
 let transform = (z: Zipper.t, f: Segment.t => Segment.t): Zipper.t => {
-  /* token_init: the token the cursor is tracked against; d_init: which
-     side of it the cursor sits; cursor_edge: for a selection, which
-     edge of the selection that puts the cursor at after reposition */
-  let (token_init, d_init: Direction.t, cursor_edge: Direction.t) =
-    switch (z.caret, z.selection.content) {
-    | (Inner(_), []) => (
-        /* The caret's place is in this token, which can be the parent's */
-        Zipper.generalized_neighbor(Right, z) |> Option.map(~f=token_of),
-        Right,
-        Right,
-      )
-    | (Inner(_), [_, ..._])
-    | (Outer, _) =>
-      switch (z.relatives.siblings) {
-      | (_, [p, ..._]) => (
-          Some(token_of(Piece.l_shard_of(p))),
-          Right,
-          Right,
-        )
-      | ([_, ..._] as l, []) => (
-          Some(token_of(Piece.r_shard_of(List.last_exn(l)))),
-          Left,
-          Left,
-        )
-      | ([], []) => (
-          Selection.focus_piece(z.selection) |> Option.map(~f=token_of),
-          Direction.toggle(z.selection.focus),
-          z.selection.focus,
-        )
-      }
-    };
+  let z_init = z;
   let caret_init = z.caret;
   let refractors = z.refractors;
   let predecessor_ids = collect_predecessor_ids(z);
@@ -327,7 +345,6 @@ let transform = (z: Zipper.t, f: Segment.t => Segment.t): Zipper.t => {
            List.length(fst(anc.children)),
          )
        );
-  let selection_anchor = get_selection_anchor_info(~cursor_edge, z);
 
   let current_seg = Zipper.unselect_and_zip(z);
   let new_seg = f(current_seg);
@@ -338,18 +355,21 @@ let transform = (z: Zipper.t, f: Segment.t => Segment.t): Zipper.t => {
     refractors,
   };
 
-  let (z, found_exact) =
+  let (z, place) =
     reposition_cursor(
       z,
       ~predecessor_ids,
       ~ancestor_ids,
-      ~token_init,
-      ~d_init,
+      ~places=places(z_init),
       ~caret_init,
     );
 
-  switch (selection_anchor) {
-  | Some(anchor_info) when found_exact => restore_selection(z, anchor_info)
-  | _ => z
+  switch (
+    Option.bind(place, ~f=({ cursor_edge, _ }) =>
+      get_selection_anchor_info(~cursor_edge, z_init)
+    )
+  ) {
+  | Some(anchor_info) => restore_selection(z, anchor_info)
+  | None => z
   };
 };

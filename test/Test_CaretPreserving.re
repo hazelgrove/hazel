@@ -33,19 +33,19 @@ let formats = (~name, init, goal) =>
     },
   );
 
-let indents = (~name, init, goal) =>
+let performs = (action: Action.t, ~name, init, goal) =>
   test_case(
     name,
     `Quick,
     () => {
       let z =
-        Test_Editing.perform(
-          Test_Editing.mk_zipper(init),
-          [AdjustIndent(Right, Always)],
-        );
+        Test_Editing.perform(Test_Editing.parse_zipper(init), [action]);
       check(string, name, goal, Test_Editing.printer(z));
     },
   );
+let indents = performs(AdjustIndent(Right, Always));
+let dedents = performs(AdjustIndent(Left, Always));
+let prettifies = performs(Format(Pretty));
 
 let tests = [
   (
@@ -80,6 +80,31 @@ let tests = [
         ~name="a last delimiter that starts a line",
         "case xy\n| ab => 1\ne¦nd",
         "case xy\n| ab => 1\n  e¦nd",
+      ),
+    ],
+  ),
+  (
+    "CaretPreserving: next to space that is replaced",
+    [
+      prettifies(
+        ~name="selection before a space",
+        "let x = §foo¦ + bar in\nx",
+        "let x = §foo¦ + bar in\nx",
+      ),
+      prettifies(
+        ~name="selection between spaces",
+        "let x = foo ¦+§ bar in\nx",
+        "let x = foo ¦+§ bar in\nx",
+      ),
+      prettifies(
+        ~name="caret before a space",
+        "let x = fun¦ y -> y in\nx",
+        "let x = fun¦ y -> y in\nx",
+      ),
+      dedents(
+        ~name="selection up to indentation",
+        "let x = 1 §in\n¦  x",
+        "let x = 1 §in\n¦x",
       ),
     ],
   ),
