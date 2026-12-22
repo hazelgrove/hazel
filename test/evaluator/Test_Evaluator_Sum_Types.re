@@ -353,5 +353,43 @@ let tests = (
         "let f = fun (v : rec x -> rec y -> + A + B(y)) -> case v | A => 0 | B(_) => 1 end in f(B(A))",
       )
     ),
+    /* In each, the branches meet at a type known by an alias, and the branch
+       that runs has type ?, so statics casts it to that type. */
+    test_case("A branch cast to an alias of a sum is matched", `Quick, () =>
+      parse_and_evaluate_test(
+        "2",
+        "type T = A + B(Int) in let u : ? = B(2) in case (if true then u else A) | B(y) => y | A => 0 end",
+      )
+    ),
+    test_case("A branch cast to a builtin sum is matched", `Quick, () =>
+      parse_and_evaluate_test(
+        "2",
+        "let u : ? = Some(2) in case (case 1 | 1 => u | _ => None end) | Some(y) => y | None => 0 end",
+      )
+    ),
+    test_case(
+      "A branch cast to a recursive builtin sum is matched", `Quick, () =>
+      parse_and_evaluate_test(
+        "2",
+        "let u : ? = Int(2) in case (if true then u else Bool(true)) | Int(y) => y | _ => 0 end",
+      )
+    ),
+    test_case("List elements cast to a builtin sum are matched", `Quick, () =>
+      parse_and_evaluate_test(
+        "(2, 3)",
+        {|let u : ? = Some(2) in
+          let us : ? = [Some(3)] in
+          (
+            case [None, u] | [_, Some(y)] => y | _ => 0 end,
+            case None :: us | [_, Some(y)] => y | _ => 0 end
+          )|},
+      )
+    ),
+    test_case("A branch cast to an alias of a function is applied", `Quick, () =>
+      parse_and_evaluate_test(
+        "3",
+        "type F = Int -> Int in let f : F = fun x -> x in let u : ? = fun x -> x + 1 in (if true then u else f)(2)",
+      )
+    ),
   ],
 );

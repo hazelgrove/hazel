@@ -2693,7 +2693,12 @@ and uexp_to_info_map =
         go_pat(~is_synswitch=false, ~co_ctx=e'.co_ctx, ~ana, p, m);
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let elab_term =
-        FixF(p_elab, Asc(e_elab, p'.ty) |> Exp.fresh, env) |> rewrap;
+        FixF(
+          p_elab,
+          Asc(e_elab, Typ.normalize(ctx, p'.ty)) |> Exp.fresh,
+          env,
+        )
+        |> rewrap;
       add(
         ~elab_term,
         ~elab_syn_ty=p'.elab_syn_ty,

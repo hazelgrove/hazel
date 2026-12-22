@@ -58,5 +58,11 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
     test_case("Fixpoint that evaluates to the correct form", `Quick, () =>
       parse_and_evaluate_test("(1, 2)", {|let x = (1, 2) in fix f -> x|})
     ),
+    test_case("Fixpoint annotated with an alias in its result", `Quick, () =>
+      parse_and_evaluate_test(
+        "2",
+        "type T = A + B(Int) in let g = fix (f : Int -> T) -> fun n -> if n == 0 then B(2) else f(n - 1) in case g(1) | B(y) => y | A => 0 end",
+      )
+    ),
   ],
 );
