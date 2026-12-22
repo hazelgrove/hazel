@@ -115,6 +115,24 @@ jobs:
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
+      # Informational too: the same counts with the commit, kept with the run for
+      # tools that ask which lines no test ran (test/README.md).
+      - name: Write coverage report
+        if: ${{ inputs.upload-coverage }}
+        continue-on-error: true
+        run: bisect-ppx-report coveralls --git coverage-quick.json
+
+      - name: Keep coverage report
+        if: ${{ inputs.upload-coverage }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-quick
+          path: coverage-quick.json
+          retention-days: 30
+          # A re-run of the job replaces its artifact instead of failing.
+          overwrite: true
+
       # Results UI, not the gate: the steps above already fail the job.
       - name: Quick Test Report
         if: ${{ always() }}
@@ -185,6 +203,24 @@ jobs:
         run: bisect-ppx-report send-to Codecov --verbose
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+      # Informational too: the same counts with the commit, kept with the run for
+      # tools that ask which lines no test ran (test/README.md).
+      - name: Write coverage report
+        if: ${{ inputs.upload-coverage }}
+        continue-on-error: true
+        run: bisect-ppx-report coveralls --git coverage-full.json
+
+      - name: Keep coverage report
+        if: ${{ inputs.upload-coverage }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-full
+          path: coverage-full.json
+          retention-days: 30
+          # A re-run of the job replaces its artifact instead of failing.
+          overwrite: true
 
       # Results UI, not the gate: the Run tests step above already fails on a red suite.
       - name: Test Report
