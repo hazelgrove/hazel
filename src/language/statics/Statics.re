@@ -3204,7 +3204,8 @@ and uexp_to_info_map =
             | (Some(num_vars), Some(num_fns))
                 when num_vars != 0 && num_vars == num_fns =>
               let norm = MatchedTyp.head(ctx, syn);
-              let arrow_like = t => Typ.is_arrow_like(MatchedTyp.head(ctx, t));
+              let arrow_like = t =>
+                Typ.is_arrow_like(MatchedTyp.head(ctx, t));
               switch (norm |> Typ.term_of) {
               | Prod(syns) when List.length(syns) == num_vars =>
                 syns |> List.for_all(arrow_like)
