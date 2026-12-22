@@ -6083,8 +6083,9 @@ let inner_destruct_tests = [
    * selection; it goes inside the parens like everything else selected. */
   test(
     ~name="Wrap a selection holding a middle delimiter of the form around it",
-    ~acts=mk({|let x¦ = 1 in x|}) @ sel_r_token(4) @ [Insert("(")],
-    ~goal={|let x(?§ = 1¦) in x|},
+    ~acts=
+      mk({|let ab¦ = (12, 34) in ab|}) @ sel_r_token(5) @ [Insert("(")],
+    ~goal={|let ab(?§ = (12¦), 34) in ab|},
   ),
   /* Whole-piece selections are untouched by the split. */
   test(
