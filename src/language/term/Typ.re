@@ -288,13 +288,59 @@ let meet_type_provenance =
   | (SynSwitch, SynSwitch) => SynSwitch
   };
 
+/* Parens and Projector are transparent: code that inspects the head or
+   shape of a type without normalizing it must look through them. */
+let rec strip_wrappers = (ty: t): t =>
+  switch (term_of(ty)) {
+  | Parens(ty)
+  | Projector(_, ty)
+  | Splice(ty) => strip_wrappers(ty)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => ty
+  };
+
 let rec match_tup_optional_label = (ty: t) =>
   switch (term_of(ty)) {
-  | Parens(ty) => match_tup_optional_label(ty)
-  | TupLabel({term: Label(name), _}, t') => Some((Some(name), t'))
-  | TupLabel({term: Unknown(_), _}, t') => Some((None, t'))
+  | Parens(ty)
+  | Projector(_, ty)
+  | Splice(ty) => match_tup_optional_label(ty)
+  | TupLabel(label, t') =>
+    switch (term_of(strip_wrappers(label))) {
+    | Label(name) => Some((Some(name), t'))
+    | Unknown(_) => Some((None, t'))
+    | _ => None
+    }
   | Unknown(_) => Some((None, ty))
-  | _ => None
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => None
   };
 let match_tup_label = ty => {
   switch (match_tup_optional_label(ty)) {
@@ -668,35 +714,74 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
   };
 };
 
-let unroll = (ty: t): t =>
-  switch (term_of(ty)) {
-  | Rec(tp, ty_body) =>
-    switch (TPat.tyvar_of_utpat(tp)) {
-    | None => ty_body
-    | Some(_) => subst(ty, tp, ty_body)
-    }
-  | _ => ty
-  };
+/* A recursive type whose body, under any binders, parentheses, projectors
+   and non-labels, is one of its own bound variables: `rec x -> x`,
+   `rec x -> (x)`, `rec x -> rec y -> x`. It has no unrolling and stands for
+   no type. Some(binder) when [ty] is one, with [binder] the binder its body
+   refers to: the innermost of that name, so the inner one in
+   `rec x -> rec x -> x`. */
+let non_contractive = (ty: t): option(TPat.t) => {
+  let rec go = (bound: list((string, TPat.t)), ty: t): option(TPat.t) =>
+    switch (term_of(ty)) {
+    | Parens(ty)
+    | Projector(_, ty)
+    | Splice(ty)
+    | TupLabel({term: ExplicitNonlabel, _}, ty) => go(bound, ty)
+    | Rec(tp, body) =>
+      let named =
+        TPat.tyvar_of_utpat(tp) |> Option.map(x => (x, tp)) |> Option.to_list;
+      go(named @ bound, body);
+    | Var(x) => List.assoc_opt(x, bound)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => None
+    };
+  go([], ty);
+};
 
-/* Unroll a Rec type until its head is not a Rec. Returns None on self-loop
-   types like `rec x -> x` where unrolling cannot make progress. Normalizes
-   the body first so that vacuous inner Recs (e.g. `rec x -> (rec ? -> x)`)
-   are recognized as the equivalent self-loop. See hazelgrove/hazel#2235,
-   #1624. */
-let rec unroll_to_non_rec = (ty: t): option(t) =>
+/* Unroll a recursive type until its head is not a Rec; None when it is
+   non-contractive. */
+let rec unroll = (ty: t): option(t) =>
   switch (term_of(ty)) {
+  | Rec(_) when Option.is_some(non_contractive(ty)) => None
   | Rec(tp, body) =>
-    switch (unroll_to_non_rec(body)) {
-    | None => None
-    | Some(body') =>
-      switch (TPat.tyvar_of_utpat(tp), term_of(body')) {
-      | (Some(w), Var(v)) when v == w => None
-      | _ =>
-        let (_, rewrap) = Annotated.unwrap(ty);
-        unroll_to_non_rec(unroll(Grammar.Rec(tp, body') |> rewrap));
-      }
-    }
-  | _ => Some(ty)
+    let* body = unroll(body);
+    let (_, rewrap) = unwrap(ty);
+    switch (TPat.tyvar_of_utpat(tp)) {
+    | None => Some(body)
+    | Some(_) => Some(subst(Rec(tp, body) |> rewrap, tp, body))
+    };
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Splice(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => Some(ty)
   };
 
 /* ==================== Signature member projection ====================
@@ -903,10 +988,14 @@ let exact_equal =
 let equal = (t1: t, t2: t): bool => Equality.syntactic.typ(t1, t2);
 
 let project_type = (tys: list(t), label: string): option(t) =>
-  switch (LabeledTuple.find_label(match_tup_label, tys, label)) {
-  | Some({term: TupLabel(_, ty), _}) => Some(ty)
-  | _ => None
-  };
+  List.find_map(
+    ty =>
+      switch (match_tup_label(ty)) {
+      | Some((l, ty)) when l == label => Some(ty)
+      | _ => None
+      },
+    tys,
+  );
 
 let product_extension = (tys1: list(t), tys2: list(t)): term => {
   let get_lv = (t: t) => {
@@ -1094,7 +1183,11 @@ and as_sig = (~rec_counter, ctx: Ctx.t, ty: t): option(list(Sig.t)) => {
   let ty =
     switch (term_of(ty)) {
     | Rec(_) =>
-      weak_head_normalize(~rec_counter=rec_counter + 1, ctx, unroll(ty))
+      switch (unroll(ty)) {
+      | Some(ty') =>
+        weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty')
+      | None => ty
+      }
     | _ => ty
     };
   switch (term_of(ty)) {
@@ -1147,6 +1240,52 @@ let sig_module_member_names = (ctx: Ctx.t, items: list(Sig.t)): list(Var.t) =>
        | None => false
        }
      );
+
+/* The field a signature's `let` item declares: `let x : T` gives
+   ("x", Some(T)) and `let x` gives ("x", None), looking through Parens and
+   Projector on both the item and the bound variable. Other patterns
+   declare no field. */
+let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
+  let var_of = (p: Pat.t): option(Var.t) =>
+    switch (Pat.strip_wrappers(p).term) {
+    | Var(name) => Some(name)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | ExplicitNonlabel
+    | Atom(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Cons(_)
+    | Tuple(_)
+    | Label(_)
+    | TupLabel(_)
+    | Parens(_)
+    | Projector(_)
+    | Ap(_)
+    | Asc(_) => None
+    };
+  switch (Pat.strip_wrappers(pat).term) {
+  | Var(name) => Some((name, None))
+  | Asc(p, typ) => var_of(p) |> Option.map(name => (name, Some(typ)))
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | ExplicitNonlabel
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Tuple(_)
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Ap(_) => None
+  };
+};
 
 /* ~expand restricts which alias names get expanded (default: all). Used
    by module lowering to expand only module-LOCAL aliases when a member
@@ -1234,6 +1373,68 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
         items,
       );
     Sig(List.rev(rev)) |> rewrap;
+  };
+};
+
+/* Targeted Sig desugaring: Only converts Sig nodes to Prod (labeled tuples),
+   preserving Parens and everything else. Use this instead of normalize when
+   you need to desugar Sig types without stripping Parens wrappers. */
+let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
+  let (term, rewrap) = unwrap(ty);
+  switch (term) {
+  | Sig(items) =>
+    let fields =
+      items
+      |> List.filter_map((item: Sig.t) =>
+           switch (item.term) {
+           | SigLet(pat) =>
+             sig_let_field(pat)
+             |> Option.map(((name, typ)) =>
+                  TupLabel(
+                    Label(name) |> temp,
+                    switch (typ) {
+                    | Some(typ) => desugar_sig(ctx, typ)
+                    | None => Unknown(Internal) |> temp
+                    },
+                  )
+                  |> temp
+                )
+           | SigType(_, _)
+           | SigTypeAbstract(_)
+           | SigModule(_)
+           | Invalid(_)
+           | EmptyHole
+           | MultiHole(_) => None
+           }
+         );
+    switch (fields) {
+    | [] => Prod([]) |> rewrap
+    | _ => Prod(fields) |> rewrap
+    };
+  | Parens(t) => Parens(desugar_sig(ctx, t)) |> rewrap
+  | Projector(_, t) => desugar_sig(ctx, t)
+  | Arrow(t1, t2) =>
+    Arrow(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
+  | Prod(ts) => Prod(List.map(desugar_sig(ctx), ts)) |> rewrap
+  | List(t) => List(desugar_sig(ctx, t)) |> rewrap
+  | TupLabel(label, ty) =>
+    TupLabel(desugar_sig(ctx, label), desugar_sig(ctx, ty)) |> rewrap
+  | Sum(sm) =>
+    Sum(ConstructorMap.map(Option.map(desugar_sig(ctx)), sm)) |> rewrap
+  | Rec(tpat, t) => Rec(tpat, desugar_sig(ctx, t)) |> rewrap
+  | Splice(t) => Splice(desugar_sig(ctx, t)) |> rewrap
+  | Poly(tpat, t) => Poly(tpat, desugar_sig(ctx, t)) |> rewrap
+  | ProdProjection(t, label) =>
+    ProdProjection(desugar_sig(ctx, t), label) |> rewrap
+  | ProdExtension(t1, t2) =>
+    ProdExtension(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | ProofOf(_) => ty
   };
 };
 
@@ -1388,6 +1589,21 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
   go(~depth=0, ctx, a, b);
 };
 
+/* Whether a type alias [name] is recursive, given its definition [def]:
+   Recursive(`rec name -> def`) when [def] mentions [name], and Plain, with
+   [def] standing as written, otherwise. `type T = T` is Recursive, with the
+   non-contractive `rec T -> T`. Only [def]'s own free variables are read,
+   so a definition reaching [name] through another alias, as in
+   `type y = x in type x = y`, is Plain. */
+[@deriving show({with_path: false})]
+type alias_def =
+  | Plain
+  | Recursive(t);
+
+let recursive_def = (name: Var.t, def: t): alias_def =>
+  List.exists(String.equal(name), free_vars(def))
+    ? Recursive(Rec(TPat.fresh(Var(name)), def) |> temp) : Plain;
+
 /* Structural canonicalization WITHOUT alias expansion: desugars Sig,
    computes tuple projections/extensions, dedups labels, strips wrapper
    noise — but leaves every alias compact. This is the right form for
@@ -1396,15 +1612,81 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
    made large-sum programs quadratically slow downstream. */
 let canonicalize = (ctx: Ctx.t, ty: t): t =>
   normalize(~expand=_ => false, ctx, ty);
-/* Physically equal types meet themselves. A path like `Html.T` is compared
-   against itself constantly, and normalizing a 47-constructor sum each time
-   is what the path-preserving projection exists to avoid. Split from the
-   body so the fast path costs one pointer comparison. */
-let rec meet = (ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
-  ty1 === ty2 ? Some(ty1) : meet_body(ctx, ty1, ty2)
 
-and meet_body = (ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
-  let meet' = meet(ctx);
+/* One binder to compare the bodies of two binding forms under, [body1]
+   bound by [tp1] and [body2] by [tp2], with each body renamed to it. Its
+   name must not be free in either form, or renaming would capture that
+   free variable: the second binder, else the first, else a fresh name. */
+let shared_binder =
+    (tp1: TPat.t, body1: t, tp2: TPat.t, body2: t): (TPat.t, t, t) => {
+  let free = (tp, body) =>
+    lazy(free_vars(~bound=Option.to_list(TPat.tyvar_of_utpat(tp)), body));
+  let (free1, free2) = (free(tp1, body1), free(tp2, body2));
+  let free_in = (x, free) =>
+    List.exists(String.equal(x), Lazy.force(free));
+  let rename = (x, tp, body) => subst(Var(x) |> temp, tp, body);
+  switch (TPat.tyvar_of_utpat(tp1), TPat.tyvar_of_utpat(tp2)) {
+  | (Some(x1), Some(x2)) when String.equal(x1, x2) => (tp1, body1, body2) /* no renaming needed */
+  | (_, Some(x2)) when !free_in(x2, free1) => (
+      tp2,
+      rename(x2, tp1, body1),
+      body2,
+    )
+  | (Some(x1), _) when !free_in(x1, free2) => (
+      tp1,
+      body1,
+      rename(x1, tp2, body2),
+    )
+  | (Some(x), _)
+  | (None, Some(x)) =>
+    /* Source names may contain `_α`, so a generated name is checked. */
+    let rec fresh = () => {
+      let x' = fresh_var(x);
+      free_in(x', free1) || free_in(x', free2) ? fresh() : x';
+    };
+    let fresh_name = fresh();
+    let fresh_tp = Var(fresh_name) |> TPat.fresh;
+    (
+      fresh_tp,
+      rename(fresh_name, tp1, body1),
+      rename(fresh_name, tp2, body2),
+    );
+  | (None, None) => (tp2, body1, body2)
+  };
+};
+
+/* [seen] holds the (recursive type, other type) pairs being met through an
+   unrolling on the way here. Physically equal types meet themselves. A path
+   like `Html.T` is compared against itself constantly, and normalizing a
+   47-constructor sum each time is what the path-preserving projection exists
+   to avoid. Split from the body so the fast path costs one pointer
+   comparison. */
+let rec meet =
+        (~seen: list((t, t))=[], ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
+  ty1 === ty2 ? Some(ty1) : meet_body(~seen, ctx, ty1, ty2)
+
+and meet_body =
+    (~seen: list((t, t)), ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
+  let meet' = meet(~seen, ctx);
+  /* [ty_rec] against [ty] through [ty_rec]'s unrolling, which [meet_unrolled]
+     meets in [ty_rec]'s position. A pair already in [seen] is consistent: the
+     only way back to it is through heads that matched (Amadio and Cardelli),
+     and the recursive type is its meet. The result is [ty_rec] itself when
+     the meet is exactly its unrolling. */
+  let through_unrolling =
+      (
+        ty_rec: t,
+        ty: t,
+        meet_unrolled: (~seen: list((t, t)), t) => option(t),
+      )
+      : option(t) =>
+    if (List.exists(((r, o)) => equal(r, ty_rec) && equal(o, ty), seen)) {
+      Some(ty_rec);
+    } else {
+      let* ty_rec' = unroll(ty_rec);
+      let+ ty_meet = meet_unrolled(~seen=[(ty_rec, ty), ...seen], ty_rec');
+      equal(ty_rec', ty_meet) ? ty_rec : ty_meet;
+    };
   switch (term_of(ty1), term_of(ty2)) {
   | (_, Parens(ty2))
   | (_, Projector(_, ty2))
@@ -1477,35 +1759,20 @@ and meet_body = (ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
      with no normalizing and no allocation, instead of a meet that expands
      every variant's paths. */
   | (Rec(_), Rec(_)) when exact_equal(ty1, ty2) => Some(ty1)
-  | (Rec(tp1, ty1), Rec(tp2, ty2)) =>
-    let ctx = Ctx.extend_dummy_tvar(ctx, tp1);
-    let ty1' =
-      switch (TPat.tyvar_of_utpat(tp2)) {
-      /* Same binder name: the substitution is the identity, and skipping
-         it keeps the body's shared subterms shared, so the meet below can
-         pass over them by identity (see BuiltinsADT.view_cmd_arms). */
-      | Some(x2) when TPat.tyvar_of_utpat(tp1) == Some(x2) => ty1
-      | Some(x2) => subst(Var(x2) |> temp, tp1, ty1)
-      | None => ty1
-      };
-    let+ ty_body = meet(ctx, ty1', ty2);
-    Rec(tp1, ty_body) |> temp;
-  | (Rec(_), _) => None
-  | (Poly(x1, ty1), Poly(x2, ty2)) =>
-    let ty1' =
-      switch (TPat.tyvar_of_utpat(x2)) {
-      | Some(x2) => subst(Var(x2) |> temp, x1, ty1)
-      | None => ty1
-      };
-    let ctx = Ctx.extend_dummy_tvar(ctx, x2);
-    let+ ty_body = meet(ctx, ty1', ty2);
-    Poly(x2, ty_body) |> temp;
-  /* Note for above: `subst` is capture-avoiding (see its definition),
-     so renaming `x1` to `x2` via substitution is safe. In rare cases
-     where capture does trigger, `subst` generates fresh internal type
-     variable names via `fresh_var` that may be exposed to the user. We
-     preserve the variable name of the second type to preserve
-     synthesized type variable names, which come from user annotations. */
+  | (Rec(tp1, body1), Rec(tp2, body2)) =>
+    let (tp, body1, body2) = shared_binder(tp1, body1, tp2, body2);
+    let+ ty_body = meet(~seen, Ctx.extend_dummy_tvar(ctx, tp), body1, body2);
+    Rec(tp, ty_body) |> temp;
+  /* A recursive type meets a structural one through its unrolling; a
+     non-contractive type has no unrolling and meets nothing. */
+  | (Rec(_), _) =>
+    through_unrolling(ty1, ty2, (~seen, ty1') => meet(~seen, ctx, ty1', ty2))
+  | (_, Rec(_)) =>
+    through_unrolling(ty2, ty1, (~seen, ty2') => meet(~seen, ctx, ty1, ty2'))
+  | (Poly(tp1, body1), Poly(tp2, body2)) =>
+    let (tp, body1, body2) = shared_binder(tp1, body1, tp2, body2);
+    let+ ty_body = meet(~seen, Ctx.extend_dummy_tvar(ctx, tp), body1, body2);
+    Poly(tp, ty_body) |> temp;
   | (Poly(_), _) => None
   | (Atom(c1), Atom(c2)) when c1 == c2 => Some(ty1)
   | (Atom(_), _) => None
@@ -1550,7 +1817,7 @@ and meet_body = (ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
     };
   | (Prod(_), _) => None
   | (Sum(sm1), Sum(sm2)) =>
-    let+ sm' = ConstructorMap.meet(equal, meet(ctx), sm1, sm2);
+    let+ sm' = ConstructorMap.meet(equal, meet(~seen, ctx), sm1, sm2);
     Sum(sm') |> temp;
   | (Sum(_), _) => None
   | (List(ty1), List(ty2)) =>
@@ -1827,29 +2094,34 @@ let rec get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
   | Parens(ty) => get_sum_constructors(ctx, ty)
   | Sum(sm) => Some(sm)
   | Rec(_) =>
-    /* Note: We must unroll here to get right ctr types;
-       otherwise the rec parameter will leak. However, seeing
-       as substitution is too expensive to be used here, we
-       currently making the optimization that, since all
-       recursive types are type alises which use the alias name
-       as the recursive parameter, and type aliases cannot be
-       shadowed, it is safe to simply remove the Rec constructor,
-       provided we haven't escaped the context in which the alias
-       is bound. If either of the above assumptions become invalid,
-       the below code will be incorrect! */
-    let ty =
-      switch (ty |> term_of) {
-      | Rec({term: Var(x), _}, _ty_body) =>
-        switch (Ctx.lookup_alias(ctx, x)) {
-        | None => unroll(ty)
-        | Some(_) => unroll(ty)
-        }
-      | _ => ty
-      };
-    switch (ty |> term_of) {
-    | Sum(sm) => Some(sm)
-    | _ => None
-    };
+    /* Unrolled so that the constructor types do not mention the rec
+       parameter. */
+    switch (unroll(ty)) {
+    | None => None
+    | Some(ty) =>
+      switch (term_of(ty)) {
+      | Sum(sm) => Some(sm)
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | List(_)
+      | Arrow(_)
+      | Prod(_)
+      | ExplicitNonlabel
+      | Label(_)
+      | TupLabel(_)
+      | Parens(_)
+      | Projector(_)
+      | Splice(_)
+      | Rec(_)
+      | Poly(_)
+      | ProofOf(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Sig(_) => None
+      }
+    }
   | _ => None
   };
 };

@@ -48,7 +48,11 @@ type entry('state) = {
 };
 
 [@deriving (show({with_path: false}), sexp, yojson)]
-type t('state) = {entries: Id.Map.t(entry('state))};
+type t('state) = {
+  entries: Id.Map.t(entry('state)),
+  /* Steps of the evaluation that produced this cache. */
+  steps: int,
+};
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type current('state) = {
@@ -62,7 +66,10 @@ type outbox('state) = {
   current: option(current('state)),
 };
 
-let empty: t('state) = {entries: Id.Map.empty};
+let empty: t('state) = {
+  entries: Id.Map.empty,
+  steps: 0,
+};
 
 let empty_outbox: outbox('state) = {
   completed: empty,
@@ -81,6 +88,7 @@ let outbox_is_empty = (outbox: outbox('state)): bool =>
 
 let add_entry =
     (id: Id.t, entry: entry('state), incr: t('state)): t('state) => {
+  ...incr,
   entries: Id.Map.add(id, entry, incr.entries),
 };
 
@@ -102,6 +110,7 @@ let set_outbox_current =
 };
 
 let add_stream = (stream: t('state), incr: t('state)): t('state) => {
+  ...incr,
   entries:
     Id.Map.union(
       (_, _old, new_) => Some(new_),
@@ -353,6 +362,13 @@ let reuse_check =
   let* entry = Id.Map.find_opt(id, prev.entries);
   let* info = EvalInfo.find_opt(id, eval_info);
 
+  let* current_reuse_map = reuse_map_for_co_ctx(reuse_map, info.co_ctx);
+  let* () =
+    OptUtil.some_if(
+      equal_reuse_map(entry.prev_reuse_map, current_reuse_map),
+      (),
+    );
+
   /* The same build, by Merkle hash, is the same elaboration with the same
      lexemes, and costs one lookup once both are hashed. Otherwise compare:
      the cached elaboration is usually a near-copy of the new one (the
@@ -372,13 +388,6 @@ let reuse_check =
        picture's cell open; performance analysis issue 008). */
     || Exp.fast_equal_hashed_with_lexemes(entry.prev_elab, info.elab_term);
   let* () = OptUtil.some_if(elab_same, ());
-
-  let* current_reuse_map = reuse_map_for_co_ctx(reuse_map, info.co_ctx);
-  let* () =
-    OptUtil.some_if(
-      equal_reuse_map(entry.prev_reuse_map, current_reuse_map),
-      (),
-    );
 
   let* () =
     OptUtil.some_if(

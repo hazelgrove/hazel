@@ -109,7 +109,7 @@ let apply =
       updated.model,
     );
 
-  if (updated.save) {
+  if (updated.is_edit) {
     schedule_autosave(
       BonsaiUtil.Alarm.Action.SetAlarm(
         Core.Time_ns.add(Core.Time_ns.now(), Core.Time_ns.Span.of_sec(1.0)),
@@ -122,8 +122,13 @@ let apply =
       ),
     );
   };
-  if (updated.scroll_active) {
-    scroll_to_caret := true;
+  /* Runs before the re-render, so caret_in_view sees the layout the user is
+     looking at, not the one this action is about to make. */
+  switch (updated.scroll) {
+  | Updated.Always => scroll_to_caret := true
+  | IfCaretVisible when JsUtil.caret_in_view() => scroll_to_caret := true
+  | IfCaretVisible
+  | Never => ()
   };
   /* When the tutorial slide changes, stash the outgoing slide's scroll
      position and queue a restore of the incoming slide's saved position
@@ -211,13 +216,6 @@ let start = default_model => {
                "--row-height-px",
                Printf.sprintf("%fpx", rect.height),
              );
-             /* one code column, for a stylesheet that must line up with
-                the text grid (proj-livelit.css: the syntax toggle's
-                columns) */
-             JsUtil.set_css_custom_property(
-               "--col-width-px",
-               Printf.sprintf("%fpx", rect.width),
-             );
              i(
                Page.Update.Globals(
                  SetFontMetrics({
@@ -231,6 +229,10 @@ let start = default_model => {
 
   // Other Initialization
   let on_startup = (schedule_action, ()): unit => {
+    /* Identify non-dev builds in the page title */
+    if (!BuildMeta.is_clean_dev) {
+      Dom_html.document##.title := Js.string("hazel · " ++ BuildMeta.label);
+    };
     Os.is_mac :=
       Dom_html.window##.navigator##.platform##toUpperCase##indexOf(
         Js.string("MAC"),
@@ -254,17 +256,6 @@ let start = default_model => {
         ),
       );
     });
-    /* A deep link's slide and panel are settled before Bonsai starts, but its
-       caret is an action, and there is no editor to act on until the model is
-       up. `scroll_to_caret` because a Point move does not ask for a scroll --
-       it comes from a click, which is already in view -- and a link's does
-       not: the span it names is the whole reason someone followed it. */
-    switch (DeepLink.action()) {
-    | None => ()
-    | Some(action) =>
-      schedule_action(Page.Update.Globals(ActiveEditor(action)));
-      scroll_to_caret := true;
-    };
     // Sync log count from database
     Log.sync_count();
   };
@@ -307,8 +298,6 @@ let start = default_model => {
         let _ = Haz3lcore.FocusEffect.execute();
         /* restore probe focus dropped by vdom reorder moves */
         Haz3lcore.FocusEffect.keep_focus();
-        /* and splice focus dropped when an edit rebuilds the code view */
-        Haz3lcore.FocusEffect.keep_splice_focus();
         /* Scroll-compensate when focus bar appears/disappears */
         JsUtil.setup_focus_bar_scroll_compensation();
         /* Update floating elements (probe menus) to viewport coordinates */
@@ -317,8 +306,15 @@ let start = default_model => {
         let editor =
           Page.Update.get_editor(model.model.current.current).editor;
         let zipper = editor.state.zipper;
-        let measured = Haz3lcore.CachedSyntax.measured(editor.syntax);
+        let measured = editor.syntax.measured;
         let font_metrics = model.model.current.current.globals.font_metrics;
+        ScrollWidth.update(
+          ~measured,
+          ~refractor_rows=editor.syntax.refractor_rows,
+          ~sample_focus=zipper.refractors.sample_focus,
+          ~font_metrics,
+          ~visible_rows=model.model.current.current.globals.visible_rows,
+        );
         RefractorShift.update(
           ~editor_key=
             Editors.Model.editor_key(model.model.current.current.editors),
@@ -330,15 +326,6 @@ let start = default_model => {
         /* stagger multi-row offside displays clear of code and of each
            other (top-down priority, first-fit), per code container */
         ProbeStagger.update(~font_metrics);
-        /* after the displays are placed: its read sees where they are,
-           and shares their layout */
-        ScrollWidth.update(
-          ~measured,
-          ~refractor_rows=editor.syntax.refractor_rows,
-          ~sample_focus=zipper.refractors.sample_focus,
-          ~font_metrics,
-          ~visible_rows=model.model.current.current.globals.visible_rows,
-        );
         SampleAnchor.consume();
         seed_visible_rows(model, ~dispatch=a =>
           app_inject(a) |> Bonsai.Effect.Expert.handle
@@ -372,18 +359,20 @@ let start = default_model => {
   };
 };
 
+CoverageExport.install();
+
 switch (JsUtil.Fragment.get_current()) {
 | Some("debug") => DebugMode.go()
 | _ =>
   /* Start the eval worker now, while the page is idle waiting on
-     IndexedDB, not on first use. Firefox loads a worker's script through
-     the main thread, so a worker first created mid-calculation -- whose
-     statics held the main thread for 20+ s on the Livelit Playground's
-     largest slides -- could not even load until the calculation ended:
-     it never acknowledged, the page reported "Evaluation timed out", and
-     the slide never drew. Created here, it is loaded and listening before
-     the first request. (Chromium fetches worker scripts off the main
-     thread, which is why it never showed there.) */
+     IndexedDB, not on first use. First use comes in the middle of a
+     calculation, and a worker created while the main thread is busy does
+     not start running until that task ends, in Chrome as in Firefox
+     (Firefox even loads the worker's script through the main thread). On
+     the Livelit Playground's largest slides, statics held Firefox's main
+     thread for 20+ s, so the worker never acknowledged, the page reported
+     "Evaluation timed out", and the slide never drew. Created here, it is
+     loaded and listening before the first request. */
   ignore(WorkerClient.get_worker());
   /* Load all IndexedDB data, then construct model and start Bonsai.
      The hazelnut loading spinner (in index.html) stays visible until

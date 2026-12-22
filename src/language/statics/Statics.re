@@ -337,7 +337,10 @@ and uexp_to_info_map =
     (info, elab_term, add_info(IdTagged.ids(user_term), InfoExp(info), m));
   };
   let ancestors_inclusive = [Exp.rep_id(uexp)] @ ancestors;
-  let ancestors = (); // Deliberately shadowed so there's no risk of using it by mistake
+  // Deliberately shadowed so there's no risk of using it by mistake. Nothing
+  // reads it, which is the point, so it is exempt from the unused warning.
+  [@warning "-26"]
+  let ancestors = ();
   let go =
       (
         ~ctx=ctx,
@@ -1321,7 +1324,9 @@ and uexp_to_info_map =
           LabeledTupleStaticsHelpers.collect_malformed_labels(
             ~has_tup_label=
               (e: Info.exp) =>
-                switch (e.user_term.term) {
+                /* Asc is opaque here on purpose: an ascribed entry is not a
+                   bare labeled entry of this tuple. */
+                switch (Exp.strip_wrappers(e.user_term).term) {
                 | TupLabel(_, _) => true
                 | _ => false
                 },
@@ -1336,7 +1341,7 @@ and uexp_to_info_map =
             ty_list,
           );
         let tuple_elab =
-          switch (Typ.weak_head_normalize(ctx, ana).term) {
+          switch (MatchedTyp.head(ctx, ana).term) {
           | Prod(ts) =>
             Tuple(
               LabeledTuple.rearrange(
@@ -2665,7 +2670,7 @@ and uexp_to_info_map =
         | _ =>
           /* If this is a builtin with custom statics */
           let custom_statics =
-            switch (fn.term) {
+            switch (Exp.strip_wrappers(fn).term) {
             | Var(v) =>
               Ctx.lookup_var(ctx, v)
               |> Option.bind(_, (e: Ctx.var_entry) => e.custom_statics)
@@ -2783,7 +2788,7 @@ and uexp_to_info_map =
       let deferred_ap_case = (fn: Exp.t, args: list(Exp.t)) => {
         /* If this is a builtin with custom statics */
         let custom_statics =
-          switch (fn.term) {
+          switch (Exp.strip_wrappers(fn).term) {
           | Var(v) =>
             Ctx.lookup_var(ctx, v)
             |> Option.bind(_, (e: Ctx.var_entry) => e.custom_statics)
@@ -2815,7 +2820,7 @@ and uexp_to_info_map =
           CustomStatics.custom_statics_deferred_ap(
             ~elab_term=DeferredAp(fn_elab, args) |> rewrap,
             ~ctx,
-            ~ancestors,
+            ~ancestors=ancestors_inclusive,
             ~fn_info=fn,
             kind,
             (module
@@ -2959,10 +2964,14 @@ and uexp_to_info_map =
       fun_case(p, e, typ, n);
     | Forall(p, e) =>
       let forall_case = (p: Pat.t, e: Exp.t) => {
-        let (p, p_elab, m) =
+        let (p', _, _) =
           go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, p, m);
         let (e, e_elab, m) =
-          go(~ctx=p.ctx, ~ana=Atom(Bool) |> Typ.temp, e, m);
+          go(~ctx=p'.ctx, ~ana=Atom(Bool) |> Typ.temp, e, m);
+        /* Re-analyze the binder with the body's co_ctx so its unused warning
+           sees uses in the body. */
+        let (p, p_elab, m) =
+          go_pat(~is_synswitch=false, ~co_ctx=e.co_ctx, p, m);
         add(
           ~elab_term=Forall(p_elab, e_elab) |> rewrap,
           ~elab_syn_ty=Atom(Bool) |> Typ.temp,
@@ -3194,9 +3203,8 @@ and uexp_to_info_map =
             switch (Pat.get_num_of_vars(p), Exp.get_num_of_functions(def)) {
             | (Some(num_vars), Some(num_fns))
                 when num_vars != 0 && num_vars == num_fns =>
-              let norm = Typ.weak_head_normalize(ctx, syn);
-              let arrow_like = t =>
-                Typ.is_arrow_like(Typ.weak_head_normalize(ctx, t));
+              let norm = MatchedTyp.head(ctx, syn);
+              let arrow_like = t => Typ.is_arrow_like(MatchedTyp.head(ctx, t));
               switch (norm |> Typ.term_of) {
               | Prod(syns) when List.length(syns) == num_vars =>
                 syns |> List.for_all(arrow_like)
@@ -3717,9 +3725,15 @@ and uexp_to_info_map =
           m,
         );
       let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
-      /* add co_ctx to pattern */
       let (p, p_elab, m) =
-        go_pat(~is_synswitch=false, ~co_ctx=e2.co_ctx, ~ana=syn, p, m);
+        go_pat(
+          ~is_synswitch=false,
+          ~warn_unused=false,
+          ~co_ctx=e2.co_ctx,
+          ~ana=p'.ty,
+          p,
+          m,
+        );
       add(
         ~elab_term=Theorem(p_elab, e1_elab, e2_elab) |> rewrap,
         ~elab_syn_ty=e2.elab_syn_ty,
@@ -3742,13 +3756,20 @@ and uexp_to_info_map =
     | Theorem(p, e1, e2) =>
       let theorem_case = (p: Pat.t, e1: Exp.t, e2: Exp.t) => {
         let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
-        let (_, e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
+        let (e1', e1_elab, m) =
+          go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
         let (p', _, _) =
           go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana=syn, p, m);
         let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
-        /* add co_ctx to pattern */
         let (p, p_elab, m) =
-          go_pat(~is_synswitch=false, ~co_ctx=e2.co_ctx, ~ana=syn, p, m);
+          go_pat(
+            ~is_synswitch=false,
+            ~warn_unused=false,
+            ~co_ctx=e2.co_ctx,
+            ~ana=syn,
+            p,
+            m,
+          );
         add(
           ~elab_term=Theorem(p_elab, e1_elab, e2_elab) |> rewrap,
           ~elab_syn_ty=e2.elab_syn_ty,
@@ -3756,11 +3777,16 @@ and uexp_to_info_map =
           ~co_ctx=
             CoCtx.union([
               p'.co_ctx,
+              e1'.co_ctx,
               CoCtx.mk(ctx, p.ctx, e2.co_ctx),
               pat_typ_refs,
             ]),
           ~probe_targets=
-            SubexpProbeTargets.union_all([p.probe_targets, e2.probe_targets]),
+            SubexpProbeTargets.union_all([
+              p.probe_targets,
+              e1'.probe_targets,
+              e2.probe_targets,
+            ]),
           m,
         );
       };
@@ -4011,11 +4037,21 @@ and uexp_to_info_map =
       match_case(scrut, rules);
     | TyAlias(typat, utyp, body) =>
       let ty_alias_case = (typat: TPat.t, utyp: Typ.t, body: Exp.t) => {
+        let warnings =
+          switch (typat.term) {
+          | Var(name) when !Ctx.is_base_typ(name) =>
+            Warning.type_binding(name, Typ.recursive_def(name, utyp))
+          | Var(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => []
+          };
         let m =
           utpat_to_info_map(
             ~ctx,
             ~ancestors=ancestors_inclusive,
             ~alias_def=utyp,
+            ~warnings,
             typat,
             m,
           )
@@ -4369,6 +4405,7 @@ and upat_to_info_map =
       ~ana: Typ.t=Unknown(Internal) |> Typ.temp,
       ~under_ascription: bool=false,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
+      ~warn_unused: bool=true,
       upat: Pat.t,
       m: Map.t,
     )
@@ -4420,7 +4457,7 @@ and upat_to_info_map =
       warnings
       @ (
         switch (user_term.term) {
-        | Var(name) => Warning.to_list(Warning.var_is_unused(co_ctx, name))
+        | Var(name) when warn_unused => Warning.var_is_unused(co_ctx, name)
         | _ => []
         }
       );
@@ -4480,6 +4517,7 @@ and upat_to_info_map =
       ~ana,
       ~under_ascription,
       ~probe_ids,
+      ~warn_unused,
       upat,
       m: Map.t,
     );
@@ -4497,6 +4535,7 @@ and upat_to_info_map =
             ~ancestors=ancestors_inclusive,
             ~ana,
             ~probe_ids,
+            ~warn_unused,
             pat,
             m,
           ),
@@ -4509,6 +4548,7 @@ and upat_to_info_map =
             ~ancestors=ancestors_inclusive,
             ~ana,
             ~probe_ids,
+            ~warn_unused,
             pat,
             m,
           ),
@@ -5105,7 +5145,9 @@ and upat_to_info_map =
         LabeledTupleStaticsHelpers.collect_malformed_labels(
           ~has_tup_label=
             (e: Info.pat) =>
-              switch (e.user_term.term) {
+              /* Asc is opaque here on purpose: an ascribed entry is not a
+                 bare labeled entry of this tuple. */
+              switch (Pat.strip_wrappers(e.user_term).term) {
               | TupLabel(_, _) => true
               | _ => false
               },
@@ -5274,7 +5316,7 @@ and upat_to_info_map =
         /* Unknown type could be a singleton labeled tuple. Only elaborate
            (destructure) if the pattern is a Var whose name matches the label.
            Otherwise, the pattern should have the full tuple type. */
-        switch (upat.term) {
+        switch (Pat.strip_wrappers(upat).term) {
         | Var(name) when name == l1 =>
           /* Pattern name matches label - this is destructuring */
           elaborate_singleton_tuple(upat, ana_ty, l1, m)
@@ -5528,7 +5570,7 @@ and utyp_to_info_map =
     | (TypeExpected, _) => ok(Message.Type(utyp))
     };
   };
-  let add = (~expects=expects, ~utyp=utyp, m) => {
+  let add = (~expects=expects, ~utyp=utyp, ~warnings=[], m) => {
     let st = status_for_node(~expects, utyp);
     let cls: Cls.t =
       switch (expects, Typ.cls_of_term(utyp.term)) {
@@ -5547,7 +5589,7 @@ and utyp_to_info_map =
       marks: fst(st),
       message: Option.map(x => Message.TypOk(x), snd(st)),
       expects,
-      warnings: [],
+      warnings,
       user_term: utyp,
     };
     (info, add_info(ids, InfoTyp(info), m));
@@ -5773,7 +5815,7 @@ and utyp_to_info_map =
       |> snd;
     let m =
       utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m) |> snd;
-    add(m); // TODO: check with andrew
+    add(~warnings=Warning.rec_type(utpat, utyp), m); // TODO: check with andrew
   | Rec(utpat, tbody) =>
     let m =
       utyp_to_info_map(
@@ -5808,7 +5850,14 @@ and utyp_to_info_map =
   };
 }
 and utpat_to_info_map =
-    (~ctx, ~ancestors, ~alias_def: option(Typ.t)=?, utpat: TPat.t, m: Map.t)
+    (
+      ~ctx,
+      ~ancestors,
+      ~alias_def: option(Typ.t)=?,
+      ~warnings=[],
+      utpat: TPat.t,
+      m: Map.t,
+    )
     : (Info.tpat, Map.t) => {
   let ids = IdTagged.ids(utpat);
   let term = IdTagged.term_of(utpat);
@@ -5835,7 +5884,7 @@ and utpat_to_info_map =
       ancestors,
       marks: fst(st),
       message: Option.map(x => Message.TPatOk(x), snd(st)),
-      warnings: [],
+      warnings,
       ctx,
       user_term: utpat,
     };

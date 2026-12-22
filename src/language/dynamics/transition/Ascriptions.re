@@ -1,4 +1,5 @@
 /* Ascription Transitions */
+open Util.OptUtil.Syntax;
 
 /*
  Handles the transition of type ascriptions.
@@ -76,9 +77,9 @@ let consistent_by_hash = (a: Typ.t, b: Typ.t, compute: unit => bool): bool =>
    substitutes through the whole sum: on the Scenes slide's woods, a sixth
    of the picture view's time was this one unrolling, done again for each
    node. Unrolling depends only on the type. */
-let unroll_memo: Util.IdentityTable.t(Typ.t, Typ.t) =
+let unroll_memo: Util.IdentityTable.t(Typ.t, option(Typ.t)) =
   Util.IdentityTable.create();
-let unrolled = (t: Typ.t): Typ.t =>
+let unrolled = (t: Typ.t): option(Typ.t) =>
   switch (Util.IdentityTable.find_opt(unroll_memo, t)) {
   | Some(u) => u
   | None =>
@@ -186,6 +187,14 @@ let resolve = (ctx: Ctx.t, t: Typ.t): Typ.t =>
 let unchanged = (ds: list(DHExp.t), ds': list(DHExp.t)): bool =>
   List.for_all2((d, d') => d === d', ds, ds');
 
+/* Whether [ty_rec], resolved and unrolled, is consistent with [ty]. A
+   self-loop has no unrolling and is consistent with nothing. */
+let unrolled_consistent = (ctx: Ctx.t, ty_rec: Typ.t, ty: Typ.t): bool =>
+  switch (Typ.unroll(Typ.weak_head_normalize(ctx, ty_rec))) {
+  | Some(ty_rec) => Typ.is_consistent(ctx, ty_rec, ty)
+  | None => false
+  };
+
 /* A recursive push through a value known to have the type gives it back
    without walking it (has_type). */
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) =>
@@ -206,21 +215,19 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
   | Asc(e, t) =>
     /* Resolve the type for structural matching. Types may be Var("HTML")
        which needs weak_head_normalize to get the structural form (Rec/Sum/Arrow).
-       The ORIGINAL compact type `t` is preserved in newly created Asc nodes. */
+       The ORIGINAL compact type `t` is preserved in newly created Asc nodes.
+       A self-loop ascribes nothing, so the ascription is stuck. */
     let t_resolved = resolve(ctx, t);
-    switch (DHExp.term_of(e), Typ.term_of(unrolled(t_resolved))) {
-    | (Asc(e', t'), _)
-        // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
-        when Typ.is_consistent(ctx, Typ.unroll(t), Typ.unroll(t')) =>
-      switch (Typ.meet(ctx, Typ.unroll(t), Typ.unroll(t'))) {
-      | Some(t) =>
-        Some(
-          recur(
-            IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', t) |> DHExp.fresh),
-          ),
-        )
-      | None => None //TODO  This is an impossible case since we checked consistency
-      }
+    let* t_unrolled = unrolled(t_resolved);
+    switch (DHExp.term_of(e), Typ.term_of(t_unrolled)) {
+    // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
+    | (Asc(e', t'), _) =>
+      let* t_u = Typ.unroll(t);
+      let* t' = Typ.unroll(t');
+      let+ t = Typ.meet(ctx, t_u, t');
+      recur(
+        IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', t) |> DHExp.fresh),
+      );
     | (_, Parens(t)) =>
       /* An impossible case: types are normalized before they come to
          transitions. e as it is, not a fresh copy: its id is kept, as
@@ -389,11 +396,7 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
       )
         when
           consistent_by_hash(sumt, t, () =>
-            Typ.is_consistent(
-              ctx,
-              Typ.unroll(Typ.weak_head_normalize(ctx, sumt)),
-              sumt' |> Typ.temp,
-            )
+            unrolled_consistent(ctx, sumt, sumt' |> Typ.temp)
           ) =>
       let entry = ConstructorMap.get_entry(c, m);
       switch (entry) {
@@ -413,18 +416,14 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
     | (Constructor(_, Some(Some(ct))), t')
         /* by hash, keyed as for an applied constructor above (the
            constructor's type and the ascription's): every Html leaf a
-           view builds asks this of the same two types */
+           view builds asks this of the same two types. The constructor's
+           own type may be a compact alias of a recursive builtin sum
+           (Null : JSON): unrolled_consistent resolves it the way the
+           ascription's type was, or the unrolled target never reads as
+           consistent and the cast sticks */
         when
           consistent_by_hash(ct, t, () =>
-            Typ.is_consistent(
-              ctx,
-              /* the constructor's own type may be a compact alias of a
-                 recursive builtin sum (Null : JSON): resolve it the way
-                 the ascription's type was, or the unrolled target never
-                 reads as consistent and the cast sticks */
-              Typ.unroll(Typ.weak_head_normalize(ctx, ct)),
-              t' |> Typ.temp,
-            )
+            unrolled_consistent(ctx, ct, t' |> Typ.temp)
           ) =>
       Some(e)
     | (ProofObject(e1), ProofOf(e2)) when Exp.fast_equal(e1, e2) =>
@@ -530,8 +529,7 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
     | (Filter(_), _)
     | (TyAlias(_), _)
     | (Theorem(_), _)
-    | (Forall(_), _)
-    | (Asc(_), _) => None
+    | (Forall(_), _) => None
     // These are non-value cases we don't want to handle
     | (EmptyHole, _)
     | (DynamicErrorHole(_), _)

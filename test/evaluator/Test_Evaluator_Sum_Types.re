@@ -269,5 +269,14 @@ let tests = (
        are gone: HTML, Attr, Cmd and Sub are no longer global aliases but
        members of the builtin modules Html, Attr, Cmd and Sub, so the
        compact_builtin_recs fast path no longer applies to them. */
+    test_case(
+      "A constructor ascribed a sum under nested rec binders is matched",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "1",
+        "let f = fun (v : rec x -> rec y -> + A + B(y)) -> case v | A => 0 | B(_) => 1 end in f(B(A))",
+      )
+    ),
   ],
 );

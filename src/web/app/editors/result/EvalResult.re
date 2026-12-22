@@ -155,57 +155,19 @@ module Update = {
       )
     | TheoremsAction(Theorems.Update.t);
 
-  let with_result = (result, model: Model.t): Model.t => {
-    ...model,
-    result: Calc.NewValue(result),
-    pending_eval_ids:
-      switch (result) {
-      | ProgramResult.ResultPending(_) => model.pending_eval_ids
-      | ProgramResult.ResultOk(_)
-      | ProgramResult.ResultFail(_) => []
-      },
-  };
-
-  /* Worker ReusePlan arrives here (via on_ack). Snapshot it for the
-   * frozen debug tint; also seed the streaming outbox / pending worklist. */
-  let with_plan =
-      (
-        ~settings: Settings.t,
-        stream: IncrEval.outbox(EvaluatorState.t),
-        model: Model.t,
-      )
-      : Model.t => {
-    ...model,
-    result: Calc.NewValue(ProgramResult.evaluating),
-    predicted_reuse: stream.completed,
-    streaming_outbox: Calc.Calculated(Some(stream)),
-    streaming_state: Calc.Pending,
-    pending_eval_ids:
-      /* The pending sweep feeds only the (default-off) incremental
-         deco, and clearing it walks every reused elaboration subtree
-         — skip the walk when nothing will read it. */
-      settings.show_incremental_deco
-        ? EvalWorklist.remove_streamed_ids(stream, model.pending_eval_ids)
-        : [],
-  };
-
-  let with_merged_stream =
-      (~settings: Settings.t, stream, model: Model.t): Model.t => {
-    let current =
-      model.streaming_outbox
-      |> Calc.get_saved(None)
-      |> Option.value(~default=IncrEval.empty_outbox);
-    {
-      ...model,
-      streaming_outbox:
-        Calc.Calculated(Some(IncrEval.merge_outbox(stream, current))),
-      streaming_state: Calc.Pending,
-      pending_eval_ids:
-        settings.show_incremental_deco
-          ? EvalWorklist.remove_streamed_ids(stream, model.pending_eval_ids)
-          : [],
+  /* Whether a cell the user can't edit still takes this action: evaluation
+     results arrive as these whether or not the cell is editable. Exhaustive on
+     purpose, so a new action has to be classified here. */
+  let applies_to_read_only = (action: t): bool =>
+    switch (action) {
+    | UpdateResult(_)
+    | UpdateStreamingEval(_)
+    | MergeStreamingEval(_) => true
+    | ToggleStepper
+    | StepperAction(_)
+    | EvalEditorAction(_)
+    | TheoremsAction(_) => false
     };
-  };
 
   // Update is meant to make minimal changes to the model, and calculate will do the rest.
   let update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
@@ -488,8 +450,10 @@ module Update = {
         let.calc result = result
         and.calc streaming_outbox = streaming_outbox;
         switch (result, streaming_outbox) {
-        | (ProgramResult.ResultPending(_), Some(streaming_outbox)) =>
-          streaming_outbox.completed
+        | (ProgramResult.ResultPending(_), Some(streaming_outbox)) => {
+            ...streaming_outbox.completed,
+            steps: Calc.get_saved(IncrEval.empty, incr_eval).steps,
+          }
         | (ProgramResult.ResultPending(_), None) =>
           incr_eval |> Calc.get_saved(IncrEval.empty)
         | (ProgramResult.ResultFail(_), _) => IncrEval.empty
