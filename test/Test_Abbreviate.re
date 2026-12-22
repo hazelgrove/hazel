@@ -10,7 +10,7 @@ let ellipsis = "…";
 let display_width = Util.Unicode.Width.columns_of_string;
 
 /* Settings matching what ProbeProj uses for rendering abbreviated terms.
-   project_tables is disabled here to mirror ProjectorInfo.utility.term_to_seg —
+   project_tables is disabled here to mirror ProjectorInfo.utility.exp_to_seg —
    auto-table-projection is a downstream display concern and would wrap output
    in `^^table(...)`, defeating Abbreviate's budget bound. */
 let abbrev_settings: ExpToSegment.Settings.t = {
