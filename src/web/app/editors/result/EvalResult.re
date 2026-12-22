@@ -120,12 +120,31 @@ module Model = {
   let get_elaboration = (model: t): option(Exp.t) =>
     model.elab |> Calc.get_saved_opt;
 
-  /* Drop derived evaluation caches (result, dynamics, elaboration, incremental
-     state, evaluation display, theorem eval contexts, and what the steps of a
-     stepper derive) while keeping
-     user-authored state (an open stepper or theorem proofs). Cells with
-     neither return [init] directly. */
+  /* Drop derived evaluation caches (result, probe samples, elaboration,
+     incremental state, evaluation display, theorem eval contexts, and what the
+     steps of a stepper derive) while keeping user-authored state (an open
+     stepper or theorem proofs) and the test results: a page shows those of
+     slides it does not recalculate (the check marks on finished tutorial
+     lessons). Cells with none of these return [init] directly. */
   let drop_results = (model: t): t => {
+    let init =
+      switch (test_results(model)) {
+      | Some({ test_map: [_, ..._], _ } as test_results) => {
+          ...init,
+          dynamics:
+            Calc.Calculated(
+              Some(
+                Dynamics.{
+                  probe_map: Sample.Map.empty,
+                  test_results,
+                  theorems: [],
+                },
+              ),
+            ),
+        }
+      | Some({ test_map: [], _ })
+      | None => init
+      };
     let theorems =
       Id.Map.is_empty(model.theorems.thm_map)
         ? Theorems.Model.init
