@@ -663,11 +663,11 @@ and uexp_to_info_map =
         Typ.match_synswitch(ana, List(hd.elab_syn_ty) |> Typ.temp);
       let (tl, tl_elab, m) = go(~ana=tail_ana_ty, tl, m);
       /* The head's elab syn type is the element type: it is already settled
-         against the element-level ana. normalize_ctr_type, not full
-         normalize: a compact builtin alias (Var("HTML")) must stay compact
-         here — full normalization expanded the whole recursive sum PER CONS
-         CELL, making every list of HTML/Attr elements quadratically
-         expensive downstream (the large-sum-types contract: consumers
+         against the element-level ana. canonicalize, not normalize: an alias
+         of a large recursive sum (the builtin JSON, say) must stay compact
+         here — full normalization expanded the whole sum PER CONS CELL,
+         making every list of such elements quadratically expensive
+         downstream (the large-sum-types contract: consumers
          weak_head_normalize on demand). Only a cast that is needed expands
          it, in cast_unless_equal. */
       let inner_elab_syn_ty =
@@ -835,6 +835,26 @@ and uexp_to_info_map =
       );
     | UnOp(op, e) =>
       let op = Operators.replace_un_op(op, ctx.use_mode); // Replace op if necessary due to `use`
+      /* The class that decides this negation's kind, given its operand. Every
+         negation in a chain is of one kind, decided by the operand at the
+         chain's end: a class that decides a negation's kind is also the class
+         of its result, and one that doesn't (Bool, Nat, `?`) leaves the
+         whole chain to the use mode. So only that operand is checked here
+         (with a discarded result): checking each negation's own operand would
+         double the work at every level. */
+      let rec deciding_cls = (e: Exp.t): option(Atom.cls) =>
+        switch (e.term) {
+        | Parens(e)
+        | Projector(_, e)
+        | UnOp(Int(_) | Nat(_) | Float(_) | SInt(_), e) => deciding_cls(e)
+        | UnOp(Bool(_), _) => Some(Bool)
+        /* Checking any term gives its class; the cases above only save that
+           work. So this is right for every other form, new ones included. An
+           ascription's class is its annotation's, whatever it ascribes. */
+        | _ =>
+          let (peek, _, _) = go(~ana=syn, e, m);
+          Typ.is_ana_atom(peek.elab_syn_ty);
+        };
       /* Re-kind numeric negation by the ana class, else by the operand's
          class, so `-1.5` is float negation. Only under an ambient mode:
          use_mode None means the term is already elaborated, and re-deciding
@@ -849,13 +869,7 @@ and uexp_to_info_map =
           | Some(Int | Nat | Float | SInt) as ana_cls =>
             Operators.replace_un_op_cls(op, ana_cls, None)
           | Some(Bool | String)
-          | None =>
-            let (peek, _, _) = go(~ana=syn, e, m);
-            Operators.replace_un_op_cls(
-              op,
-              None,
-              Typ.is_ana_atom(peek.elab_syn_ty),
-            );
+          | None => Operators.replace_un_op_cls(op, None, deciding_cls(e))
           }
         };
       let op_semantics = Operators.semantics_of_un_op(op);
