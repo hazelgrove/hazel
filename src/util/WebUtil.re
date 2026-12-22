@@ -33,19 +33,19 @@ let range = (~attrs=[], ~min="0", ~max="100", value) =>
 module TextArea = {
   type t = Js.t(Dom_html.textAreaElement);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type pos = {
     row: int,
     col: int,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type rel =
     | First
     | Middle
     | Last;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type rel_pos = {
     rows: rel,
     cols: rel,
@@ -70,7 +70,7 @@ module TextArea = {
           col,
         }
       | [line, ...rest] =>
-        let line_length = String.length(line);
+        let line_length = Js.string(line)##.length;
         if (cur_pos <= line_length) {
           {
             row,
@@ -101,33 +101,25 @@ module TextArea = {
   let caret_rel_pos = (textarea: t): rel_pos => {
     /* precondition: lines nonempty */
     let lines = textarea |> lines;
-    let {row, col} = caret_pos(textarea);
+    let { row, col } = caret_pos(textarea);
     let full_row = List.nth_exn(lines, row);
     {
       rows: rel(row, List.length(lines) - 1),
-      cols: rel(col, String.length(full_row)),
+      cols: rel(col, Js.string(full_row)##.length),
     };
   };
 
-  let caret_at_start = (textarea: t): bool => {
-    switch (caret_rel_pos(textarea)) {
-    | {rows: First, cols: First} => true
-    | _ => false
-    };
-  };
+  /* DOM selection offsets are UTF-16, and a range at a boundary is still a
+   * selection: arrows should collapse/extend it before leaving the field. */
+  let caret_at_start = (textarea: t): bool =>
+    textarea##.selectionStart == 0 && textarea##.selectionEnd == 0;
 
-  let caret_at_end = (textarea: t): bool => {
-    /* precondition: lines nonempty */
-    let lines = lines(textarea);
-    let {rows, cols} = caret_rel_pos(textarea);
-    switch (rows, cols, List.rev(lines)) {
-    | (Last, Last, _) => true
-    | (Last, First, ["", ..._]) => true
-    | (First, Last, [_]) => true
-    | (First, First, [""]) => true
-    | _ => false
-    };
-  };
+  let caret_at_end = (textarea: t): bool =>
+    textarea##.selectionStart ==
+    textarea##.value##.length
+    &&
+    textarea##.selectionEnd ==
+    textarea##.value##.length;
 
   let is_last_pos = id => caret_at_end(get(id));
   let is_first_pos = id => caret_at_start(get(id));
@@ -140,7 +132,7 @@ module TextArea = {
 
   let set_caret_to_end = (textarea: t): unit => {
     textarea##focus;
-    let content_length = String.length(content(textarea));
+    let content_length = textarea##.value##.length;
     textarea##.selectionStart := content_length;
     textarea##.selectionEnd := content_length;
   };
@@ -157,14 +149,14 @@ module EmptyHole = {
   open SvgUtil.Path;
 
   let tr_bl_north = [
-    H_({dx: 0.}),
+    H_({ dx: 0. }),
     L_({
       dx: -. tip_width,
       dy: 0.5,
     }),
   ];
   let tl_br_north = [
-    H_({dx: 0.}),
+    H_({ dx: 0. }),
     L_({
       dx: tip_width,
       dy: 0.5,
@@ -175,14 +167,14 @@ module EmptyHole = {
       dx: -. tip_width,
       dy: 0.5,
     }),
-    H_({dx: 0.}),
+    H_({ dx: 0. }),
   ];
   let tl_br_south = [
     L_({
       dx: tip_width,
       dy: 0.5,
     }),
-    H_({dx: 0.}),
+    H_({ dx: 0. }),
   ];
 
   let bl_tr_north = SvgUtil.Path.reverse(tr_bl_north);
@@ -194,13 +186,13 @@ module EmptyHole = {
   let right_tip_path_convex = tl_br_north @ tr_bl_south;
 
   let left_tip_path_concave =
-    [H_({dx: Float.neg(tip_width)}), ...bl_tr_south]
+    [H_({ dx: Float.neg(tip_width) }), ...bl_tr_south]
     @ br_tl_north
-    @ [H_({dx: tip_width})];
+    @ [H_({ dx: tip_width })];
   let right_tip_path_concave =
-    [H_({dx: tip_width}), ...tr_bl_north]
+    [H_({ dx: tip_width }), ...tr_bl_north]
     @ tl_br_south
-    @ [H_({dx: Float.neg(tip_width)})];
+    @ [H_({ dx: Float.neg(tip_width) })];
 
   let path = (tip_l, tip_r): list(SvgUtil.Path.cmd) =>
     List.concat([
@@ -209,10 +201,10 @@ module EmptyHole = {
           x: 0.5,
           y: 0.5 -. s_y /. 2.,
         }),
-        H_({dx: s_x /. 2.}),
+        H_({ dx: s_x /. 2. }),
       ],
       SvgUtil.Path.scale_x(s_x, SvgUtil.Path.scale_y(s_y, tip_l)),
-      [H_({dx: -. s_x})],
+      [H_({ dx: -. s_x })],
       SvgUtil.Path.scale_x(s_x, SvgUtil.Path.scale_y(s_y, tip_r)),
       [Z],
     ]);

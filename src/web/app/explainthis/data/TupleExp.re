@@ -39,10 +39,7 @@ let tuple_exp = (~n: int): form => {
   syntactic_form: tuple_exp_form,
   colorings: [],
   expandable_id:
-    Some((
-      Piece.id(tuple_exp_comma),
-      [exp("e1"), comma_exp(), exp("…")],
-    )),
+    Some((Piece.id(tuple_exp_comma), [exp("e1"), comma_exp(), exp("…")])),
   explanation: tuple_exp_explanation(~n),
   examples: [
     tuple_example_1,
