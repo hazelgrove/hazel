@@ -1099,7 +1099,8 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
     (exp: exp) =>
       Iter.(
         switch (exp) {
-        | ParenExp(e) => return(e)
+        | ParenExp(e) =>
+          return(e) <+> (shrink_exp(e) >|= ((e: exp) => ParenExp(e)))
         | Atom(a) =>
           return(TupleExp([]))
           <+> (
@@ -1135,20 +1136,16 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
           | _ => return(ListExp(shrunk))
           };
         | TupleExp(l) =>
-          if (List.length(l) <= 1) {
-            Iter.empty;
-          } else {
-            let* shrunk = Shrink.list(l, ~shrink=shrink_exp);
-            switch (shrunk) {
-            | [] => Iter.return(TupleExp([]))
-            | [x] =>
-              switch (x) {
-              | TupLabel(_, _) => Iter.return(TupleExp(shrunk))
-              | _ => Iter.return(x)
-              }
-            | _ => return(TupleExp(shrunk))
-            };
-          }
+          let* shrunk = Shrink.list(l, ~shrink=shrink_exp);
+          switch (shrunk) {
+          | [] => Iter.return(TupleExp([]))
+          | [x] =>
+            switch (x) {
+            | TupLabel(_, _) => Iter.return(TupleExp(shrunk))
+            | _ => Iter.return(x)
+            }
+          | _ => return(TupleExp(shrunk))
+          };
         | BinExp(e1, op, e2) =>
           {
             of_list([e1, e2]);
@@ -1501,14 +1498,48 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
             let* shrunk = shrink_pat(p);
             return(ModuleExp(shrunk, e1, e2));
           }
-        | IndicationExp(_)
+        | IndicationExp(e) =>
+          return(e) <+> (shrink_exp(e) >|= ((e: exp) => IndicationExp(e)))
+        | Module(items) =>
+          of_list(
+            List.filter_map(
+              ~f=
+                fun
+                | ModItemLet(_, e)
+                | ModItemExp(e)
+                | ModItemModule(_, e) => Some(e)
+                | ModItemType(_) => None,
+              items,
+            ),
+          )
+          <+> (
+            Shrink.list(items, ~shrink=shrink_mod_item)
+            >|= ((items: list(mod_item)) => Module(items))
+          )
         | EmptyHole
         | BuiltinFun(_)
         | Undefined
         | InvalidExp(_)
         | LivelitName(_)
-        | BinHole(_) /* not generated; see gen_exp_sized */
-        | Module(_) => Iter.empty
+        | BinHole(_) /* not generated; see gen_exp_sized */ => Iter.empty
+        }
+      )
+  )
+and shrink_mod_item: QCheck.Shrink.t(mod_item) =
+  QCheck.(
+    (item: mod_item) =>
+      Iter.(
+        switch (item) {
+        | ModItemLet(p, e) =>
+          shrink_exp(e)
+          >|= ((e: exp) => ModItemLet(p, e))
+          <+> (shrink_pat(p) >|= ((p: pat) => ModItemLet(p, e)))
+        | ModItemType(tpat, t) =>
+          shrink_typ(t) >|= ((t: typ) => ModItemType(tpat, t))
+        | ModItemExp(e) => shrink_exp(e) >|= ((e: exp) => ModItemExp(e))
+        /* The binder can only be a name. */
+        | ModItemModule(p, e) =>
+          shrink_exp(e) >|= ((e: exp) => ModItemModule(p, e))
         }
       )
   )
@@ -1517,7 +1548,10 @@ and shrink_pat: QCheck.Shrink.t(pat) =
     (pat: pat) =>
       Iter.(
         switch (pat) {
-        | ParenPat(p) => return(p)
+        | ParenPat(p) =>
+          return(p) <+> (shrink_pat(p) >|= ((p: pat) => ParenPat(p)))
+        | IndicationPat(p) =>
+          return(p) <+> (shrink_pat(p) >|= ((p: pat) => IndicationPat(p)))
         | AtomPat(a) =>
           return(WildPat)
           <+> (
@@ -1611,7 +1645,6 @@ and shrink_pat: QCheck.Shrink.t(pat) =
         | LabelPat(l) => shrink_ident(l) >|= ((l: string) => LabelPat(l))
         | ExplicitNonlabelPat
         | InvalidPat(_)
-        | IndicationPat(_)
         | WildPat
         | BinHolePat(_) /* not generated; see gen_exp_sized */
         | EmptyHolePat => Iter.empty
@@ -1623,7 +1656,10 @@ and shrink_typ: QCheck.Shrink.t(typ) =
     (typ: typ) =>
       Iter.(
         switch (typ) {
-        | ParenTyp(t) => return(t)
+        | ParenTyp(t) =>
+          return(t) <+> (shrink_typ(t) >|= ((t: typ) => ParenTyp(t)))
+        | IndicationTyp(t) =>
+          return(t) <+> (shrink_typ(t) >|= ((t: typ) => IndicationTyp(t)))
         | SumTyp(l) =>
           let payloads =
             List.filter_map(
@@ -1640,7 +1676,12 @@ and shrink_typ: QCheck.Shrink.t(typ) =
                 (sumterm: sumterm) =>
                   Iter.(
                     switch (sumterm) {
-                    | Variant(_) => Iter.empty
+                    | Variant(_, None) => Iter.empty
+                    | Variant(c, Some(t)) =>
+                      return(Variant(c, None))
+                      <+> (
+                        shrink_typ(t) >|= ((t: typ) => Variant(c, Some(t)))
+                      )
                     | BadEntry(t) =>
                       let* shrunk = shrink_typ(t);
                       return(BadEntry(shrunk));
@@ -1732,12 +1773,24 @@ and shrink_typ: QCheck.Shrink.t(typ) =
         | FloatType
         | BoolType
         | NatType => return(TupleType([]))
+        | Sig(items) =>
+          Shrink.list(items, ~shrink=shrink_sig_item)
+          >|= ((items: list(sig_item)) => Sig(items))
         | VoidType
-        | IndicationTyp(_)
         | UnknownType(_)
         | InvalidTyp(_)
-        | BinHoleTyp(_) /* not generated; see gen_exp_sized */
-        | Sig(_) => Iter.empty
+        | BinHoleTyp(_) /* not generated; see gen_exp_sized */ => Iter.empty
+        }
+      )
+  )
+and shrink_sig_item: QCheck.Shrink.t(sig_item) =
+  QCheck.(
+    (item: sig_item) =>
+      Iter.(
+        switch (item) {
+        | SigItemLet(p) => shrink_pat(p) >|= ((p: pat) => SigItemLet(p))
+        | SigItemType(tpat, t) =>
+          shrink_typ(t) >|= ((t: typ) => SigItemType(tpat, t))
         }
       )
   );

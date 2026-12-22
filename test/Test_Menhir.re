@@ -1334,6 +1334,71 @@ let shrink_and_convert_group = {
           );
         },
       ),
+      /* So a counterexample inside one of these can still get smaller. */
+      test_case(
+        "Shrinking goes inside parentheses, tuples and modules",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          let check_inside = (name, shrink, wraps, before, after) =>
+            List.iteri(wraps, ~f=(i, wrap) =>
+              check(
+                bool,
+                name ++ " " ++ Int.to_string(i),
+                true,
+                List.mem(
+                  ~equal=Poly.equal,
+                  shrinks(shrink, wrap(before)),
+                  wrap(after),
+                ),
+              )
+            );
+          check_inside(
+            "expression",
+            shrink_exp,
+            [
+              e => ParenExp(e),
+              e => IndicationExp(e),
+              e => TupleExp([TupLabel(Label("x"), e)]),
+              e => Module([ModItemLet(WildPat, e)]),
+              e => Module([ModItemExp(e)]),
+              e => Module([ModItemModule(VarPat("M"), e)]),
+            ],
+            Test(Undefined),
+            Undefined,
+          );
+          check_inside(
+            "pattern",
+            shrink_pat,
+            [p => ParenPat(p), p => IndicationPat(p)],
+            ConsPat(WildPat, EmptyHolePat),
+            WildPat,
+          );
+          check_inside(
+            "type",
+            shrink_typ,
+            [
+              t => ParenTyp(t),
+              t => IndicationTyp(t),
+              t => SumTyp([Variant("A", Some(t))]),
+              t => Sig([SigItemLet(AscPat(WildPat, t))]),
+              t => Sig([SigItemType(EmptyHoleTPat, t)]),
+            ],
+            ArrayType(VoidType),
+            VoidType,
+          );
+          check(
+            bool,
+            "a tuple of one expression",
+            true,
+            List.mem(
+              ~equal=Poly.equal,
+              shrinks(shrink_exp, TupleExp([Test(Undefined)])),
+              Undefined,
+            ),
+          );
+        },
+      ),
       test_case(
         "Shrinking a string literal drops whole characters",
         `Quick,
