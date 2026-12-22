@@ -915,14 +915,14 @@ and uexp_to_info_map =
     | TupleExtension(e1, e2) =>
       let (t1, e1_elab, m) = go(e1, m);
       let m =
-        switch (Typ.weak_head_normalize(ctx, t1.elab_syn_ty).term) {
+        switch (MatchedTyp.head(ctx, t1.elab_syn_ty).term) {
         | Prod(_)
         | Unknown(_) => m
         | _ => append_mark_exp(m, e1, [TupleExtensionRequiresTuples])
         };
       let (t2, e2_elab, m) = go(e2, m);
       let m =
-        switch (Typ.weak_head_normalize(ctx, t2.elab_syn_ty).term) {
+        switch (MatchedTyp.head(ctx, t2.elab_syn_ty).term) {
         | Prod(_)
         | Unknown(_) => m
         | _ => append_mark_exp(m, e2, [TupleExtensionRequiresTuples])
@@ -934,8 +934,8 @@ and uexp_to_info_map =
       let elab_term = TupleExtension(e1_elab, e2_elab) |> rewrap;
 
       switch (
-        Typ.weak_head_normalize(ctx, t1.elab_syn_ty).term,
-        Typ.weak_head_normalize(ctx, t2.elab_syn_ty).term,
+        MatchedTyp.head(ctx, t1.elab_syn_ty).term,
+        MatchedTyp.head(ctx, t2.elab_syn_ty).term,
       ) {
       | (Prod(ts1), Prod(ts2)) =>
         let extract_entry: Typ.t => (option(string), Typ.t) = t =>
@@ -1476,11 +1476,11 @@ and uexp_to_info_map =
       let (info_e1, e1_elab, m) = go(~ana=syn, e1, m);
       /* Dot looks through one List level (column projection over a list
          of labeled tuples), so the element head must be resolved too. */
-      let whnf_dot = ty => {
-        let ty = Typ.weak_head_normalize(ctx, ty);
+      let head_dot = ty => {
+        let ty = MatchedTyp.head(ctx, ty);
         switch (Typ.term_of(ty)) {
         | List(inner) =>
-          let inner' = Typ.weak_head_normalize(ctx, inner);
+          let inner' = MatchedTyp.head(ctx, inner);
           phys_equal(inner', inner)
             ? ty
             : {
@@ -1491,7 +1491,7 @@ and uexp_to_info_map =
         };
       };
       let available_labels = {
-        let ty = whnf_dot(info_e1.elab_syn_ty);
+        let ty = head_dot(info_e1.elab_syn_ty);
         switch (ty.term) {
         | Prod(ts) =>
           List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst)
@@ -1559,7 +1559,7 @@ and uexp_to_info_map =
             |> Typ.temp;
           let (_, _, m) = go(~ana=ty, e1, m);
           (ty, m);
-        | _ => (whnf_dot(info_e1.elab_syn_ty), m)
+        | _ => (head_dot(info_e1.elab_syn_ty), m)
         };
       };
       switch (ty.term) {
@@ -3236,20 +3236,20 @@ and uexp_to_info_map =
 
   // This is for lifting single values into a singleton labeled tuple when the label is not present
 
-  switch (Typ.weak_head_normalize(ctx, ana).term) {
-  | Prod([{ term: TupLabel({ term: Label(l1), _ }, ana_ty), _ }]) =>
+  switch (LabeledTupleStaticsHelpers.lifting_entry(ctx, ana)) {
+  | Some((l1, ana_ty)) =>
     // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
     // So for performance reasons we'll just do it here.
     let (e, _, m) = go(~ana=syn, uexp, m);
 
-    switch (Typ.weak_head_normalize(ctx, e.elab_syn_ty).term) {
+    switch (MatchedTyp.head(ctx, e.elab_syn_ty).term) {
     | Prod([{ term: TupLabel({ term: Label(l2), _ }, _), _ }])
         when String.equal(l1, l2) =>
       default_case()
     | Unknown(_) => default_case() // TODO I don't know if this is correct
     | _ => autolabel_singleton_tuple(uexp, ana_ty, l1, m)
     };
-  | _ => default_case()
+  | None => default_case()
   };
 }
 and upat_to_info_map =
@@ -4177,13 +4177,13 @@ and upat_to_info_map =
   if (under_ascription) {
     default_case();
   } else {
-    switch (Typ.weak_head_normalize(ctx, ana).term) {
-    | Prod([{ term: TupLabel({ term: Label(l1), _ }, ana_ty), _ }]) =>
+    switch (LabeledTupleStaticsHelpers.lifting_entry(ctx, ana)) {
+    | Some((l1, ana_ty)) =>
       // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
       // So for performance reasons we'll just do it here.
       let (e, _, m) = go(~ana=syn, ~ctx, upat, m);
 
-      switch (Typ.weak_head_normalize(ctx, e.ty).term) {
+      switch (MatchedTyp.head(ctx, e.ty).term) {
       | Prod([{ term: TupLabel({ term: Label(l2), _ }, _), _ }])
           when String.equal(l1, l2) =>
         default_case()
@@ -4201,7 +4201,7 @@ and upat_to_info_map =
         }
       | _ => elaborate_singleton_tuple(upat, ana_ty, l1, m)
       };
-    | _ => default_case()
+    | None => default_case()
     };
   };
 }

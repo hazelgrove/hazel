@@ -344,8 +344,25 @@ let pattern_equivalence_filter_test =
     },
   );
 
-/* An ascription keeps `1 : (rec t -> (i=Int))` and `y : (i=Int)` bare, while
-   the let form gives `(i=1)` and `(i=y)`. */
+/* Both lift `1` into a recursive tuple of one label, `(i=1)` (2254/F204). */
+let pattern_equivalence_recursive_singleton_test =
+  test_case(
+    "Pattern equivalence at a recursive singleton labeled tuple type",
+    `Quick,
+    () =>
+    check_pattern_equivalence(
+      ~require_comparison=true,
+      parse_exp("1"),
+      IdTagged.FreshGrammar.(
+        Typ.rec_(
+          TPat.var("t"),
+          Typ.(prod([tup_label(label("i"), int())])),
+        )
+      ),
+    )
+  );
+
+/* An ascription keeps `y : (i=Int)` bare, while the let form gives `(i=y)`. */
 let pattern_equivalence_singleton_label_test =
   test_case(
     "Known Bug: Pattern equivalence at a singleton labeled tuple type",
@@ -374,10 +391,7 @@ let pattern_equivalence_singleton_label_test =
           fail("a form exceeded the step limit")
         };
       };
-      if (List.exists(
-            [("1", Typ.rec_(TPat.var("t"), labeled)), ("y", labeled)],
-            ~f=agree,
-          )) {
+      if (List.exists([("y", labeled)], ~f=agree)) {
         fail(
           "the two forms now agree here: make this an ordinary test, and narrow or drop is_singleton_labeled_tuple",
         );
@@ -1025,6 +1039,7 @@ let tests = (
     qcheck_stepper_confluence_disabled,
     QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test),
     pattern_equivalence_free_variable_test,
+    pattern_equivalence_recursive_singleton_test,
     pattern_equivalence_singleton_label_test,
     pattern_equivalence_filter_test,
     QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edit),

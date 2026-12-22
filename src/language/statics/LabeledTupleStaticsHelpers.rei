@@ -28,6 +28,7 @@ let standalone_tup_label_syn_type:
     ~malformed_source: Any.t
   ) =>
   (Typ.t, list(Mark.t));
+let lifting_entry: (Ctx.t, Typ.t) => option((LabeledTuple.label, Typ.t));
 let expected_labels_of_ana: (Ctx.t, Typ.t) => option(list(string));
 let shape_mismatch_message:
   (Ctx.t, ~ana: Typ.t, ~syn: Typ.t) => option(string);

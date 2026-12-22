@@ -1,0 +1,76 @@
+/* 2254/F204. A recursive labeled tuple is a tuple wherever a tuple is
+   expected: at a projection, an extension, and where a single value or
+   pattern is lifted into a tuple of one label. */
+
+let evaluates_to = Test_Statics_EmbeddedTypes.evaluates_to;
+
+let rose = "type R(a) = (hd = a, tl = [R(a)]) in let r : R(Int) = (hd = 1, tl = [(hd = 2, tl = [])]) in ";
+let nest = "type B(a) = (v = [B(a)]) in ";
+
+let one_error = (name, program) =>
+  Alcotest.(
+    test_case(name, `Quick, () =>
+      check(
+        int,
+        "static errors",
+        1,
+        List.length(Test_Statics_FamilyMeet.errors(program)),
+      )
+    )
+  );
+
+let tests = (
+  "Statics.RecursiveLabels",
+  [
+    evaluates_to("a projection", "1", rose ++ "r.hd"),
+    evaluates_to(
+      "a projection from a list of them",
+      "[2]",
+      rose ++ "r.tl.hd",
+    ),
+    evaluates_to("an extension", "3", rose ++ "(r ... (y = 3)).y"),
+    evaluates_to("an extended field", "1", rose ++ "((y = 3) ... r).hd"),
+    evaluates_to(
+      "a type without parameters",
+      "1",
+      "type R = (hd = Int, tl = [R]) in let r : R = (hd = 1, tl = []) in r.hd",
+    ),
+    evaluates_to(
+      "a recursive function over a rose tree",
+      "3",
+      "type Rose(a) = (value = a, children = [Rose(a)]) in let sum : Rose(Int) -> Int = fun t -> t.value + (case t.children | [] => 0 | c :: _ => sum(c) end) in sum((value = 1, children = [(value = 2, children = [])]))",
+    ),
+    evaluates_to(
+      "a tuple of one label, written out",
+      "1",
+      nest
+      ++ "let b : B(Int) = (v = [(v = [])]) in case b.v | [_] => 1 | _ => 2 end",
+    ),
+    evaluates_to(
+      "a value lifted into it",
+      "1",
+      nest ++ "let b : B(Int) = [[]] in case b.v | [_] => 1 | _ => 2 end",
+    ),
+    evaluates_to(
+      "a pattern lifted into it",
+      "1",
+      nest ++ "let b : B(Int) = [] in case b | [] => 1 | _ :: _ => 2 end",
+    ),
+    evaluates_to(
+      "an argument that has the type is not lifted again",
+      "0",
+      nest
+      ++ "let b : B(Int) = [] in let f : B(Int) -> Int = fun x -> case x.v | [] => 0 | _ => 1 end in f(b)",
+    ),
+    /* No number of labels lifts a value into these. */
+    one_error("nothing but labels", "type R = (x = R) in let r : R = 1 in r"),
+    one_error(
+      "nothing but labels, at growing arguments",
+      "type R(a) = (x = R([a])) in let r : R(Int) = 1 in r",
+    ),
+    one_error(
+      "nothing but labels, for a pattern",
+      "type R = (x = R) in let f : R -> Int = fun 1 -> 2 in f",
+    ),
+  ],
+);

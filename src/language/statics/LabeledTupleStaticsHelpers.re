@@ -100,6 +100,38 @@ let standalone_tup_label_syn_type =
     ~malformed_source,
   );
 
+/* The entry of [ty] if it is a tuple of one labeled entry, a recursive one
+   included: the entry's label and type. */
+let singleton_entry =
+    (ctx: Ctx.t, ty: Typ.t): option((LabeledTuple.label, Typ.t)) =>
+  switch (MatchedTyp.head(ctx, ty).term) {
+  | Prod([{ term: TupLabel({ term: Label(l), _ }, ty), _ }]) =>
+    Some((l, ty))
+  | _ => None
+  };
+
+/* The entry that a single value or pattern, expected to have the type
+   [ana], is lifted into: [singleton_entry(ana)]. None for a recursive type
+   that is nothing but such tuples in each other, `type R = (x=R)`, which no
+   number of labels would reach the end of. Those are found by the head of
+   a family, as its arguments can grow, `R(a) = (x=R([a]))`. */
+let lifting_entry =
+    (ctx: Ctx.t, ana: Typ.t): option((LabeledTuple.label, Typ.t)) => {
+  let recursive_head = ty =>
+    Typ.recursive_head(Typ.weak_head_normalize(ctx, ty));
+  let rec endless = (seen, ty) =>
+    switch (singleton_entry(ctx, ty), recursive_head(ty)) {
+    | (None, _) => false
+    | (Some((_, inner)), None) => endless(seen, inner)
+    | (Some((_, inner)), Some(head)) =>
+      List.exists(seen, ~f=Typ.fast_equal(head))
+      || endless([head, ...seen], inner)
+    };
+  Option.filter(singleton_entry(ctx, ana), ~f=_ =>
+    Option.is_none(recursive_head(ana)) || !endless([], ana)
+  );
+};
+
 /* Compute expected labels from an analysis type. */
 let expected_labels_of_ana = (ctx: Ctx.t, ana: Typ.t): option(list(string)) =>
   switch (MatchedTyp.head(ctx, ana).term) {
