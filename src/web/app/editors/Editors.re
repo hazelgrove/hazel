@@ -371,20 +371,20 @@ module Update = {
           )
         }
       )
-      |> return;
+      |> return(~historic=false);
     | (ShowConfig(config_type), Config(m)) =>
       let next = ConfigurationMode.Model.switch_config(config_type, m);
       if (next.current != m.current) {
         WorkerClient.cancel();
       };
-      Model.Config(next) |> return;
+      Model.Config(next) |> return(~historic=false);
     | (ShowConfig(config_type), _) =>
       WorkerClient.cancel();
       let config = Store.load_config(~settings=globals.settings.core);
       Model.Config(
         ConfigurationMode.Model.switch_config(config_type, config),
       )
-      |> return;
+      |> return(~historic=false);
     };
   };
 

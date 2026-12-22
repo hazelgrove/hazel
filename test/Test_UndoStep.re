@@ -519,5 +519,20 @@ let tests = (
         );
       },
     ),
+    /* #2986 */
+    test_case(
+      "opening another mode is not a step",
+      `Quick,
+      () => {
+        let m =
+          Test_Undo.apply(
+            Test_Undo.mk_model(),
+            Editors(SwitchMode(Documentation)),
+          );
+        check(int, "nothing to undo", 0, Test_Undo.undo_len(m));
+        let m = Test_Undo.apply(m, Editors(ShowConfig(ColorScheme)));
+        check(int, "nor after opening a setting", 0, Test_Undo.undo_len(m));
+      },
+    ),
   ],
 );
