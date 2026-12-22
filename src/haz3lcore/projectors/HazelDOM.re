@@ -154,7 +154,7 @@ let on_mouse_at = (mvu: t, ~gesture=Commit, what: string, handler, evt) =>
 let capture_on_pointerdown =
   Attr.on_pointerdown(evt => {
     switch (Js_of_ocaml.Js.Opt.to_option(evt##.currentTarget)) {
-    | Some(el) => JsUtil.setPointerCapture(Js_of_ocaml.Js.Unsafe.coerce(el), evt##.pointerId)
+    | Some(el) => JsUtil.setPointerCapture(Js_of_ocaml.Js.Unsafe.coerce(el), int_of_float(Js_of_ocaml.Js.to_float(evt##.pointerId)))
     | None => ()
     };
     Effect.Ignore;
