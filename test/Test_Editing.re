@@ -200,7 +200,12 @@ let mk = (init: string): list(Action.t) => {
  * 2. Build zippers for both: type their shared text once, then move
  *    the caret left to each version's caret
  * 3. Get Point.t coordinates from each via Measured
- * 4. Apply Select(PointToPoint) to create the selection */
+ * 4. Apply Select(PointToPoint) to create the selection
+ *
+ * Carets are placed by counting the literal's characters, here and in
+ * parse_zipper, but a hole the editor adds is one more caret stop. Write
+ * it as ? in the literal if it follows a caret, or that caret lands one
+ * character too far right. */
 let mk_zipper = (~settings=default_settings, init: string): Zipper.t => {
   let chars = Token.to_list(init);
   let has_anchor =
