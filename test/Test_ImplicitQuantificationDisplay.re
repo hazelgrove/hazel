@@ -48,7 +48,7 @@ let rec implicit_quantifier_texts = (node: H.t): list(string) =>
   switch (node) {
   | Text(_)
   | Widget => []
-  | Element({children, _}) =>
+  | Element({ children, _ }) =>
     let here =
       H.has_class(node, ~cls="implicit-quantifier")
         ? [String.strip(H.inner_text(node))] : [];
@@ -90,7 +90,7 @@ let probe_text_value = (code: string): string => {
     | Some(z) => z
     | None => failf("did not parse: %s", code)
     };
-  let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let probe_ids =
     Id.Map.merge_skewed(
       Id.Map.map(Id.Map.of_list(z.refractors.manuals), ~f=_ => ()),
@@ -106,7 +106,7 @@ let probe_text_value = (code: string): string => {
       Id.Map.set(
         acc,
         ~key=id,
-        ~data=Sample.{refs: Statics.Map.refs_in(info_map, id)},
+        ~data=Sample.{ refs: Statics.Map.refs_in(info_map, id) },
       )
     );
   let (_, state) =
@@ -220,7 +220,7 @@ let rec find_with_handler = (event_name: string, node: H.t): option(H.t) =>
   switch (node) {
   | Text(_)
   | Widget => None
-  | Element({handlers, children, _}) =>
+  | Element({ handlers, children, _ }) =>
     if (List.exists(handlers, ~f=((name, _)) =>
           String.equal(name, event_name)
         )) {
@@ -430,7 +430,7 @@ let tests = (
           | Some(z) => z
           | None => fail("failed to parse test program")
           };
-        let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z0, ~root=Exp);
+        let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z0, ~root=Exp);
         let (info_map, elaborated) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
         /* Attach a drawer-mode Probe refractor on the final `f` reference. */
@@ -442,8 +442,11 @@ let tests = (
           };
         let drawer_model =
           ProbeProj.sexp_of_probe_model({
-            ...ProbeProj.init_probe_model,
+            active_renderer: None,
             drawer_mode: true,
+            dropdown_redraw: 0,
+            auto_rich: false,
+            rich_off: false,
           })
           |> Sexplib.Sexp.to_string;
         let entry: Refractors.entry = {
@@ -460,7 +463,7 @@ let tests = (
         let targets =
           Id.Map.singleton(
             probe_id,
-            Sample.{refs: Statics.Map.refs_in(info_map, probe_id)},
+            Sample.{ refs: Statics.Map.refs_in(info_map, probe_id) },
           );
         let (_, eval_state) =
           Evaluator.evaluate(
@@ -696,6 +699,89 @@ let tests = (
       },
     ),
     test_case(
+      "the pull request's examples, with the setting off and on",
+      `Quick,
+      () => {
+        let design = {|let id : a -> a = fun x -> x in
+let swap = fun (p : (a, b)) -> case p | (x, y) => (y, x) end in
+let k(x : a)(y : b) : a = x in
+let g : poly a -> a -> a = fun x -> x in
+(id@<Int>(1), swap@<Int, Bool>((1, true)), k@<Int, Bool>(1)(true), g@<String>("s"))|};
+        let map = {|let map : (a -> b, [a]) -> [b] = fun (f, xs) ->
+case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in
+map@<Int, String>(string_of_int, [1, 2, 3])|};
+        let stepper_shows = (show_implicit_quantifiers, src) =>
+          implicit_quantifier_texts(
+            render_stepper(~show_implicit_quantifiers, src),
+          );
+        check(
+          list(string),
+          "stepper, off",
+          [],
+          stepper_shows(false, design) @ stepper_shows(false, map),
+        );
+        check(
+          bool,
+          "stepper shows no typfun, off",
+          false,
+          String.is_substring(
+            H.inner_text(
+              render_stepper(~show_implicit_quantifiers=false, design),
+            ),
+            ~substring="typfun",
+          ),
+        );
+        check(
+          list(string),
+          "stepper, on",
+          [
+            "typfun a ->",
+            "typfun a , b ->",
+            "typfun a , b ->",
+            "typfun a ->",
+          ],
+          stepper_shows(true, design),
+        );
+        /* H.inner_text puts spaces between tokens */
+        let unspaced = String.filter(~f=c => !Char.equal(c, ' '));
+        List.iter(
+          [false, true],
+          ~f=show_implicit_quantifiers => {
+            let result = src =>
+              H.inner_text(
+                render_eval_result(~show_implicit_quantifiers, src),
+              );
+            let shows = (src, substring) =>
+              check(
+                bool,
+                substring,
+                true,
+                String.is_substring(
+                  unspaced(result(src)),
+                  ~substring=unspaced(substring),
+                ),
+              );
+            shows(design, {|(1, (true, 1), 1, "s")|});
+            shows(map, {|["1", "2", "3"]|});
+            /* both uses of map: the recursive call and the outer one */
+            check(
+              list(list(string)),
+              "inspector on map",
+              show_implicit_quantifiers
+                ? [["poly a, b ->"], ["poly a, b ->"]] : [[], []],
+              exp_infos(map)
+              |> List.filter(~f=is_var("map"))
+              |> List.map(~f=info =>
+                   implicit_quantifier_texts(
+                     inspect_exp(~show_implicit_quantifiers, info),
+                   )
+                 ),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
       "StepperView hides inserted type instantiations and typfuns when off, dims when on",
       `Quick,
       () => {
@@ -895,7 +981,7 @@ let tests = (
         let z =
           Parser.to_zipper(~root=Exp, src)
           |> Option.value_exn(~message="parse ^^statics(id)");
-        let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+        let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
         let (info_map, _) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
         let render_type_proj = (~show_implicit_quantifiers: bool) => {
@@ -925,7 +1011,8 @@ let tests = (
           let pd =
             switch (data) {
             | [pd] => pd
-            | _ => fail("expected exactly one TypeProj refractor")
+            | []
+            | [_, _, ..._] => fail("expected exactly one TypeProj refractor")
             };
           let view =
             Web.ProjectorView.mk_view(
