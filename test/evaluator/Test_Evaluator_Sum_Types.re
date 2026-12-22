@@ -374,6 +374,18 @@ let tests = (
         "let u : ? = Int(2) in case (if true then u else Bool(true)) | Int(y) => y | _ => 0 end",
       )
     ),
+    test_case(
+      "A color builtin's result cast to ColorValue is matched", `Quick, () =>
+      parse_and_evaluate_test(
+        "(50., 0.)",
+        {|let alpha = fun (c : ColorValue) -> case c | Fade(_, a) => a | _ => 0. end in
+          let u : ? = color_with_lightness(Transparent, 50.) in
+          (
+            alpha(color_fade(Transparent, 50.)),
+            alpha(if true then u else Oklch(1., 0., 0.))
+          )|},
+      )
+    ),
     test_case("List elements cast to a builtin sum are matched", `Quick, () =>
       parse_and_evaluate_test(
         "(2, 3)",
