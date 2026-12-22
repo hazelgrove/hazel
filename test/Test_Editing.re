@@ -521,6 +521,23 @@ let basic_tests = [
   ),
 ];
 
+/* Disconnected shards can print just like a complete tile. After retyping
+   an opener, only the gaps left deliberately elsewhere should remain. */
+let test_reconnection = (~name, ~acts, ~goal, ~missing): test_case(_) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z = perform(Zipper.init(), acts);
+      check(string, "text and caret", goal, printer(z));
+      let remaining =
+        Zipper.zip(z)
+        |> Segment.global_missing_shards
+        |> List.concat_map(~f=Tile.effective_label);
+      check(list(string), "missing delimiters", missing, remaining);
+    },
+  );
+
 let insertion_tests = [
   /* INSERTION : BASIC*/
   test(
@@ -964,11 +981,9 @@ let insertion_tests = [
     ~acts=string_to_ltr_actions("(le=)") @ mv_l(3) @ [Insert("t")],
     ~goal={|(let¦?=?)|},
   ),
-  /* Retyping a deleted leading delimiter reconnects it to the shards it
-     left behind, even with another incomplete form around them: only `|`
-     and leading expanders such as `test` are matched at the top of the
-     missing-shard stack alone. */
-  test(
+  /* Both `(` and `let` are leading expanders. Even when an incomplete outer
+     form blocks a direct match, the rescan can reunite the inner shards. */
+  test_reconnection(
     ~name="Retype a deleted ( under a let missing its in",
     ~acts=
       mk("let a = f(x) in¦ a")
@@ -976,8 +991,9 @@ let insertion_tests = [
       @ mv_l(3)
       @ [Destruct(Local(Left, ByChar)), Insert("(")],
     ~goal="let a = f(¦x) ~ a",
+    ~missing=["in"],
   ),
-  test(
+  test_reconnection(
     ~name="Retype a deleted ( under a case missing its end",
     ~acts=
       mk("case 1 | _ => f(x) end¦")
@@ -985,8 +1001,9 @@ let insertion_tests = [
       @ mv_l(3)
       @ [Destruct(Local(Left, ByChar)), Insert("(")],
     ~goal="case 1 | _ => f(¦x) ",
+    ~missing=["end"],
   ),
-  test(
+  test_reconnection(
     ~name="Retype a deleted inner ( under an orphaned outer )",
     ~acts=
       mk("(¦1 + f(x))")
@@ -994,8 +1011,9 @@ let insertion_tests = [
       @ mv_r(6)
       @ [Destruct(Local(Left, ByChar)), Insert("(")],
     ~goal="1 + f(¦x))",
+    ~missing=["("],
   ),
-  test(
+  test_reconnection(
     ~name="Retype a deleted let under a case missing its end",
     ~acts=
       mk("case 1 | _ => let a = 1 in a end¦")
@@ -1008,8 +1026,9 @@ let insertion_tests = [
         Insert("t"),
       ],
     ~goal="case 1 | _ => let¦ a = 1 in a ",
+    ~missing=["end"],
   ),
-  test(
+  test_reconnection(
     ~name="Retype a deleted let whose in is gone",
     ~acts=
       mk("let a = f(x) in a¦")
@@ -1023,6 +1042,7 @@ let insertion_tests = [
         Insert("t"),
       ],
     ~goal="let¦ a = f(x) ~ a",
+    ~missing=["in"],
   ),
   /* `=>` is also a leading expander (`e => t` in derivations), so it is
      matched at the top of the missing-shard stack only. Typed left to right,
@@ -1059,7 +1079,7 @@ let insertion_tests = [
       );
     },
   ),
-  test(
+  test_reconnection(
     ~name="Retype a deleted test inside parens",
     ~acts=
       mk("let a = (1 + test¦ 2 end) in a")
@@ -1071,6 +1091,7 @@ let insertion_tests = [
         Insert("t"),
       ],
     ~goal="let a = (1 + test¦ 2 end) in a",
+    ~missing=[],
   ),
   /* TODO(#2755): tell a hint's `test` from a test's own. */
   test(
