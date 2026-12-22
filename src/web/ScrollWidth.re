@@ -52,14 +52,15 @@ let fit_stripes = (box: Js.t(Dom_html.element)): unit =>
   };
 
 /* Probe displays are absolutely positioned, so the code editor doesn't grow
- * with them. Where one ends below the code (a tall view near the last line),
- * have the editor reserve the height (cell.css), or the box would cut it
- * off. */
+ * with them. Where one ends below the code (a tall view near the last line,
+ * a drawer under it, for which Measured has no next line to push down), have
+ * the editor reserve the height (cell.css), or the box would cut it off. */
 let reserve_displays = (box: Js.t(Dom_html.element)): unit =>
   Option.iter(
     code_editor(box),
     ~f=editor => {
-      let displays = box##querySelectorAll(Js.string(".offside-wrapper"));
+      let displays =
+        box##querySelectorAll(Js.string(".offside-wrapper, .below-wrapper"));
       let top = Js.to_float(editor##getBoundingClientRect##.top);
       let height = ref(0.);
       for (i in 0 to displays##.length - 1) {
