@@ -45,12 +45,44 @@ let check_message_alone = (error: Language.ProgramResult.error, message) => {
   check(bool, "result editor not built", false, called);
 };
 
-/* A result, pending or not, shows the status block and the result editor. */
-let check_status_and_editor = (result: Language.ProgramResult.t('a)) => {
+/* A result, pending or not, shows the status block and the result editor,
+   with the expected styling classes on [.status] and [.result]. */
+let classes_of = (node: H.t): list(string) =>
+  switch (node) {
+  | Element({ attributes, _ }) =>
+    List.concat_map(attributes, ~f=((k, data)) =>
+      String.equal(k, "class")
+        ? String.split(~on=' ', data)
+          |> List.filter(~f=s => !String.is_empty(s))
+        : []
+    )
+    |> List.sort(~compare=String.compare)
+  | Text(_)
+  | Widget => []
+  };
+
+let check_status_and_editor =
+    (
+      ~status: string,
+      ~status_classes: list(string),
+      result: Language.ProgramResult.t('a),
+    ) => {
   let (node, called) = bar(result);
   check(bool, "≡ status block", true, has_status(node));
   check(bool, "result editor built", true, called);
   check(bool, "result editor in .result", true, has_result_editor(node));
+  check(
+    list(string),
+    ".status classes",
+    List.sort(~compare=String.compare, ["status", ...status_classes]),
+    H.select_first_exn(node, ~selector=".status") |> classes_of,
+  );
+  check(
+    list(string),
+    ".result classes",
+    List.sort(~compare=String.compare, ["result", status]),
+    H.select_first_exn(node, ~selector=".result") |> classes_of,
+  );
 };
 
 let tests = (
@@ -85,6 +117,8 @@ let tests = (
       `Quick,
       () =>
       check_status_and_editor(
+        ~status="ok",
+        ~status_classes=["ok"],
         ResultOk({
           result: Language.Exp.fresh(EmptyHole),
           state: Language.EvaluatorState.empty,
@@ -95,13 +129,21 @@ let tests = (
       "an awaiting-worker result keeps the status block and result editor",
       `Quick,
       () =>
-      check_status_and_editor(ResultPending(AwaitingWorkerAck))
+      check_status_and_editor(
+        ~status="pending",
+        ~status_classes=["pending", "pending-ack"],
+        ResultPending(AwaitingWorkerAck),
+      )
     ),
     test_case(
       "an evaluating result keeps the status block and result editor",
       `Quick,
       () =>
-      check_status_and_editor(ResultPending(Evaluating))
+      check_status_and_editor(
+        ~status="pending",
+        ~status_classes=["pending", "pending-evaluating"],
+        ResultPending(Evaluating),
+      )
     ),
   ],
 );
