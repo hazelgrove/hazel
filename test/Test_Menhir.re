@@ -2082,6 +2082,15 @@ let found_agreement = [
     "Fun parameter applied to labeled and plain arguments",
     {|fun A(x=y, z), w -> y|},
   ),
+  /* A parameter's ascription takes every atomic type bare. */
+  menhir_maketerm_equivalent_test(
+    "Fun parameter ascribed to Void",
+    {|fun x : Void -> x|},
+  ),
+  menhir_maketerm_equivalent_test(
+    "Fun parameter ascribed to a quoted label",
+    {|fun x : `a` -> x|},
+  ),
 ];
 
 let found_read_back = [

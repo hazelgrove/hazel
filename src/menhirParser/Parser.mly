@@ -562,20 +562,10 @@ ascTyp:
        — the poly body is an ascTyp so the NEXT arrow stays the fun's. *)
     | POLY; a = tpat; DASH_ARROW; t = ascTyp { PolyType(a, t) } %prec BINDER_BODY
     | REC; c = tpat; DASH_ARROW; t = ascTyp { RecType(c, t) } %prec BINDER_BODY
+    | t = typAtom { t }
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
     | c = IDENT { TypVar(c) }
-    | INT_TYPE { IntType }
-    | SINT_TYPE { SIntType }
-    | NAT_TYPE { NatType }
-    | FLOAT_TYPE { FloatType }
-    | BOOL_TYPE { BoolType }
-    | STRING_TYPE { StringType }
-    | UNIT { TupleType([]) }
-    | QUESTION { UnknownType(EmptyHole) }
     | t = tupleType { t }
-    | t = listTyp { t }
-    | OPEN_PAREN; t = typ; CLOSE_PAREN { ParenTyp(t) }
-    | t = labeledSingletonTyp { ParenTyp(t) }
     | t1 = ascTyp; CONCAVE_HOLE; t2 = ascTyp { BinHoleTyp(t1, t2) }
 
 (* A fun body takes in a following `;`, as in Hazel: `fun x -> 1; 2` is
