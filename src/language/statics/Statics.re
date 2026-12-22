@@ -2327,12 +2327,12 @@ and uexp_to_info_map =
            definition does not mention them. It only recorded another ctx,
            which reuse_probe repairs. This is exact whatever the binders
            shadow (but for the id of a tuple definition's expected type, which
-           the final pass would build afresh). Neither way of looking for a
-           mention finds them all: the co_ctx leaves out uses in proof_object,
-           in proof_of types and in label position, and Exp.free_vars leaves
-           out modules, which are written as constructors. So both must find
-           none. Neither sees a derivation's quotes, so a definition holding a
-           derivation is not reused then.
+           the final pass would build afresh). The co_ctx does not record
+           every mention (it leaves out uses in proof_object, in proof_of
+           types and in label position), so names_binders, which looks at the
+           definition itself, must find none either. Neither sees a
+           derivation's quotes, so a definition holding a derivation is not
+           reused then.
 
          So the probe must run in full when it may be the final pass, and for
          its type alone when it may not. may_be_final guesses which. A wrong
@@ -2343,9 +2343,26 @@ and uexp_to_info_map =
       let names_binders =
         lazy({
           let bound = Pat.bound_vars(p);
-          List.exists(Exp.free_vars(def), ~f=x =>
-            List.mem(bound, x, ~equal=String.equal)
-          );
+          let is_bound = x => List.mem(bound, x, ~equal=String.equal);
+          /* A module's name is written as a constructor where it is used,
+             which free_vars does not count. */
+          let names_module = () => {
+            let found = ref(false);
+            let f_exp = (continue, e: Exp.t) => {
+              switch (e.term) {
+              | Constructor(x, _) when is_bound(x) => found := true
+              /* Only a constructor writes a module's name other than as a
+                 variable, whatever forms there are. */
+              | _ => ()
+              };
+              continue(e);
+            };
+            ignore(Exp.map_term(~f_exp, def));
+            found^;
+          };
+          List.exists(Exp.free_vars(def), ~f=is_bound)
+          || List.exists(bound, ~f=Token.is_ctr)
+          && names_module();
         });
       let may_be_final =
         lazy(

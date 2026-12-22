@@ -204,6 +204,26 @@ let quote_is_checked = (what, code) =>
     )
   );
 
+/* A submodule can call itself too, by a name written as a constructor. */
+let submodule_use_is_checked = (what, use) =>
+  Alcotest.test_case(
+    "a submodule's recursive use is checked " ++ what,
+    `Quick,
+    () => {
+      let code =
+        Printf.sprintf(
+          "let m = {module F = fun x : Int -> (%s); let v = F(1)} in m.v",
+          use,
+        );
+      Alcotest.check(
+        Alcotest.int,
+        "errors",
+        1,
+        List.length(errors(statics(parse_exp(code)))),
+      );
+    },
+  );
+
 /* The entry for NAME in the ctx at the one empty hole in CODE. */
 let entry_at_hole = (code, name): option(Ctx.var_entry) => {
   let s = statics(parse_exp(code));
@@ -495,6 +515,14 @@ let tests = (
     recursive_use_is_checked(
       "in a proof object",
       "let p = proof_object f(true) == 1 end in 1",
+    ),
+    submodule_use_is_checked(
+      "in a proof type",
+      "let p : proof_of F(true) == 1 end = ? in 1",
+    ),
+    submodule_use_is_checked(
+      "in a proof object",
+      "let p = proof_object F(true) == 1 end in 1",
     ),
     binder_inside(
       "inside its definition, a function has its synthesized type",
