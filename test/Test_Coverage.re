@@ -596,6 +596,11 @@ let label_typed_tests =
       [wild()],
     ),
     inexhaustive_witnesses(
+      "Label types: the type of a fix with a quoted-label pattern, no arms",
+      "case fix `a` -> () end",
+      [wild()],
+    ),
+    inexhaustive_witnesses(
       "Label types: in a later column",
       "case (true, (1 : `a`)) | (true, _) => () end",
       [tuple([bool(false), wild()])],

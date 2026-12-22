@@ -179,9 +179,10 @@ module Ctr = {
     | ProdProjection(_)
     | ProdExtension(_)
     | Var(_)
-    /* A label or a bare `_` written as a type (e.g. `1 : `a``) survives
-       normalization. Neither is a sum, so not a constructor-exhaustion
-       problem. */
+    /* Quoted-label patterns synthesize type Label(name); treat like other
+       non-sum forms — not a constructor-exhaustion problem. Likewise a bare
+       ExplicitNonlabel (e.g. from a pattern ascribed `(_)`) survives
+       normalization. */
     | Label(_)
     | ExplicitNonlabel => Infinite
     | Parens(_)

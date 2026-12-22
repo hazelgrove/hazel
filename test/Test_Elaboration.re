@@ -989,10 +989,10 @@ in 1|},
     /* `true` makes the pattern refutable: coverage, which must accept the
        `Label` type beside it, skips an irrefutable one. */
     test_case(
-      "A label type in a refutable let pattern elaborates",
+      "A quoted label in a refutable let pattern elaborates",
       `Quick,
       () => {
-        let uexp = parse_exp("let ((y : `a`), true) = (x, x) in y");
+        let uexp = parse_exp("let (`a`, true) = (x, x) in x");
         let _ = dhexp_of_uexp(uexp);
         ();
       },
