@@ -134,8 +134,8 @@ let toggle_single = (z: t, ~root): option(t) => {
   };
 };
 
-/* Classify all lines in a segment split by linebreaks.
- * Returns the uniform class if all lines agree, or Mixed. */
+/* Classify all lines in a segment split by linebreaks, those inside its
+ * forms included. Returns the uniform class if all lines agree, or Mixed. */
 let classify_lines = (seg: Segment.t): line_class => {
   /* Split segment on linebreaks into per-line groups */
   let lines =
@@ -151,7 +151,7 @@ let classify_lines = (seg: Segment.t): line_class => {
             }
           },
       ~init=[[]],
-      seg,
+      Segment.disassemble(seg),
     )
     |> List.map(~f=List.rev)
     |> List.rev;

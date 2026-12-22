@@ -6605,6 +6605,14 @@ let extending_keeps_start = {
   );
 };
 
+/* The projectors that can be put on the selection */
+let projectors_offered = (z: Zipper.t): list(ProjectorCore.Kind.t) =>
+  List.filter(
+    [ProjectorCore.Kind.Fold, ...ProjectorCore.Kind.livelit_projectors],
+    ~f=kind =>
+    Result.is_ok(perform_one(Project(SetIndicated(Specific(kind))), z))
+  );
+
 let selection_laws = {
   let copied = z => Printer.selected_text(z);
   let ends = (z: Zipper.t): (Point.t, Point.t) => {
@@ -6689,6 +6697,100 @@ let selection_laws = {
         );
       }
     ),
+    Selecting.law_of_selections(
+      "What is offered and restored depends only on the range selected",
+      z => {
+        let (anchor, focus) = ends(z);
+        let select = (anchor, focus) =>
+          perform(
+            z,
+            [
+              Move(Point(anchor, None)),
+              Select(Resize(Point(focus, Some(ByChar)))),
+            ],
+          );
+        let same_offered = z' =>
+          List.equal(
+            ProjectorCore.Kind.equal,
+            projectors_offered(z),
+            projectors_offered(z'),
+          );
+        let indented = z =>
+          printer(perform(z, [AdjustIndent(Right, Always)]));
+        let again = select(anchor, focus);
+        same_offered(again)
+        && same_offered(select(focus, anchor))
+        && String.equal(indented(z), indented(again));
+      },
+    ),
+  ];
+};
+
+/* A selection taking in all of a form is the same however it was made */
+let selection_form_tests = {
+  let offers = (name, acts, expected) =>
+    test_case(name, `Quick, () =>
+      check(
+        bool,
+        name,
+        expected,
+        List.mem(
+          projectors_offered(perform(Zipper.init(), acts)),
+          Fold,
+          ~equal=ProjectorCore.Kind.equal,
+        ),
+      )
+    );
+  /* One of the lines is a comment already, though it is inside the form */
+  let toggles_comments = (how, select) =>
+    test(
+      ~name="Lines of a form, one a comment, are left alone, selected " ++ how,
+      ~acts=mk("¦let x =\n# c #\n1 in x") @ select @ [ToggleLineComment],
+      ~goal="let x =\n  # c #\n  1 in x¦",
+    );
+  [
+    offers(
+      "Fold is offered on a form selected by token",
+      mk({|¦fun x -> x|}) @ sel_r_token(7),
+      true,
+    ),
+    offers(
+      "Fold is offered on a form selected by char, then by token",
+      mk({|f¦un x -> x|}) @ sel_r(1) @ sel_r_token(6),
+      true,
+    ),
+    offers(
+      "Fold is offered on a form selected by char",
+      mk({|¦fun x -> x|}) @ sel_r(10),
+      true,
+    ),
+    offers(
+      "Fold is offered on a form selected by smart steps",
+      mk({|¦fun x -> x|}) @ sel_smart_r(9),
+      true,
+    ),
+    offers(
+      "Fold is not offered on part of a form",
+      mk({|¦fun x -> x|}) @ sel_r_token(5),
+      false,
+    ),
+    toggles_comments("by token", sel_r_token(12)),
+    toggles_comments("by smart steps", sel_smart_r(14)),
+    test(
+      ~name="Indenting keeps a form selected by char, then by token",
+      ~acts=
+        mk({|l¦et x = 1 in x|})
+        @ sel_r(1)
+        @ sel_r_token(8)
+        @ [AdjustIndent(Right, Always)],
+      ~goal={|  l§et x = 1 in¦ x|},
+    ),
+    test(
+      ~name="Indenting keeps a form selected by char",
+      ~acts=
+        mk({|¦let x = 1 in x|}) @ sel_r(12) @ [AdjustIndent(Right, Always)],
+      ~goal={|  §let x = 1 in¦ x|},
+    ),
   ];
 };
 
@@ -6725,6 +6827,7 @@ let tests = [
   ("Editing.IncompleteListDump", incomplete_list_dump_tests),
   ("Editing.CrossBoundaryPaste", cross_boundary_paste_tests),
   ("Editing.CharSelection", char_selection_tests),
+  ("Editing.SelectionForm", selection_form_tests),
   (
     "Editing.SelectionLaws",
     List.map(

@@ -5,7 +5,9 @@ open Language;
 /* Selection restoration data: both endpoints by piece id (+ shards for
    tiles), and which EDGE of the selection reposition will park the
    cursor at — the side whose neighbor id_init tracks. Restoration
-   grows from that edge toward the far endpoint. */
+   grows from that edge toward the far endpoint. The anchor's place in
+   its token is kept as is; the focus's is the caret, which reposition
+   restores. */
 type endpoint = {
   id: Id.t,
   shards: option(list(int)) /* Some for Tile, None for others */,
@@ -15,6 +17,8 @@ type selection_anchor_info = {
   first: endpoint,
   last: endpoint,
   cursor_edge: Direction.t,
+  anchor_caret: CaretBase.t,
+  smart_rounded: bool,
 };
 
 let endpoint_of = (p: Piece.t): endpoint => {
@@ -34,12 +38,20 @@ let get_selection_anchor_info =
   switch (z.selection) {
   | { content: [], _ } => None
   | { mode: Buffer(_), _ } => None
-  | { focus, content: [first_piece, ..._] as content, mode: Normal, _ } =>
+  | {
+      focus,
+      content: [first_piece, ..._] as content,
+      mode: Normal,
+      anchor_caret,
+      smart_rounded,
+    } =>
     Some({
       focus,
       first: endpoint_of(first_piece),
       last: endpoint_of(List.last_exn(content)),
       cursor_edge,
+      anchor_caret,
+      smart_rounded,
     })
   };
 
@@ -70,7 +82,14 @@ let get_selection_edge_piece =
    grows rightward to the last piece. */
 let restore_selection =
     (z: Zipper.t, anchor_info: selection_anchor_info): Zipper.t => {
-  let { focus: focus_init, first, last, cursor_edge } = anchor_info;
+  let {
+    focus: focus_init,
+    first,
+    last,
+    cursor_edge,
+    anchor_caret,
+    smart_rounded,
+  } = anchor_info;
   let (grow_direction, target) =
     switch (cursor_edge) {
     | Right => (Direction.Left, first)
@@ -82,8 +101,15 @@ let restore_selection =
     | None => Zipper.unselect(z)
     | Some(z) =>
       switch (get_selection_edge_piece(grow_direction, z)) {
-      | Some(p) when piece_matches(p, target) =>
-        Zipper.set_focus(z, focus_init)
+      | Some(p) when piece_matches(p, target) => {
+          ...z,
+          selection: {
+            ...z.selection,
+            focus: focus_init,
+            anchor_caret,
+            smart_rounded,
+          },
+        }
       | _ => grow_to_target(z)
       }
     };

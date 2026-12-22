@@ -23,13 +23,9 @@ let piece_max_idx = (p: Piece.t): option(int) => {
   max_idx < 0 ? None : Some(max_idx);
 };
 
-/* Get the focus-side boundary piece from selection content */
-let focus_boundary_piece = (z: Zipper.t): option(Piece.t) =>
-  Selection.focus_piece(z.selection);
-
-/* Max inner index of the focus-side boundary piece in the selection */
+/* Max inner index of the token at the selection's focus */
 let focus_max_idx = (z: Zipper.t): int =>
-  switch (focus_boundary_piece(z)) {
+  switch (Selection.focus_piece(z.selection)) {
   | Some(p) => piece_max_idx(p) |> Option.value(~default=0)
   | None => 0
   };
@@ -42,53 +38,6 @@ let enter_token_edge = (d: Direction.t, max_idx: int, z: Zipper.t): Zipper.t =>
   | Right => Zipper.Caret.set(Inner(0), z)
   | Left => Zipper.Caret.set(Inner(max_idx), z)
   };
-
-/* If the next sibling in direction d is a multi-shard tile (with
- * children), decompose it in-place so that grow_selection picks up
- * individual shards rather than the entire tile tree. */
-let decompose_multi_shard_neighbor = (d: Direction.t, z: Zipper.t): Zipper.t => {
-  let focus = z.selection.focus;
-  let dir = Selection.is_empty(z.selection) ? d : focus;
-  let (l, r) = z.relatives.siblings;
-  switch (dir) {
-  | Right =>
-    switch (r) {
-    | [Tile(t), ...rest] when List.length(t.shards) > 1 =>
-      let pieces = Tile.disassemble(t);
-      {
-        ...z,
-        relatives: {
-          ...z.relatives,
-          siblings: (l, pieces @ rest),
-        },
-      };
-    | _ => z
-    }
-  | Left =>
-    switch (ListUtil.split_last_opt(l)) {
-    | Some((init, Tile(t))) when List.length(t.shards) > 1 =>
-      let pieces = Tile.disassemble(t);
-      {
-        ...z,
-        relatives: {
-          ...z.relatives,
-          siblings: (init @ pieces, r),
-        },
-      };
-    | _ => z
-    }
-  };
-};
-
-/* Likewise for the selection itself, so that shrinking it steps into the
- * last delimiter of a form selected whole. */
-let decompose_multi_shard_content = (z: Zipper.t): Zipper.t => {
-  ...z,
-  selection: {
-    ...z.selection,
-    content: List.concat_map(z.selection.content, ~f=Piece.disassemble),
-  },
-};
 
 /* Character-level selection: grow the selection by one character in
  * direction d. Uses anchor_caret to track partial tokens at the
@@ -178,19 +127,8 @@ and grow_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
     };
 
   | Outer =>
-    /* `grow_selection_raw` skips reassembly inside selection content
-     * (which would re-fuse shards and break Inner position tracking);
-     * `decompose_multi_shard_neighbor` ensures we select individual
-     * shards rather than whole tile trees. */
-    let z = decompose_multi_shard_neighbor(d, z);
-    let+ z =
-      d == z.selection.focus || Selection.is_empty(z.selection)
-        ? Zipper.grow_selection_raw(z) : Zipper.shrink_selection(z);
-    let p =
-      switch (d) {
-      | Right => List.last_exn(z.selection.content)
-      | Left => List.hd_exn(z.selection.content)
-      };
+    let* z = Zipper.select(d, z);
+    let+ p = Selection.end_piece(d, z.selection);
     switch (piece_max_idx(p)) {
     | None => z
     | Some(max_idx) => enter_token_edge(d, max_idx, z)
@@ -202,14 +140,13 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
   /* Shrinking: d is opposite to focus. Pulling focus toward anchor. */
   switch (z.caret) {
   | Inner(n) =>
-    /* `at_crossover` is meaningful only for single-piece content; with
-     * multiple pieces the anchor lives on the opposite end and these
-     * index comparisons would be coincidental. */
-    let at_crossover = {
-      let sel = z.selection;
-      switch (sel.content) {
-      | [_single] =>
-        switch (sel.anchor_caret) {
+    /* `at_crossover` is meaningful only within one token; with several
+     * the anchor lives in another one and these index comparisons
+     * would be coincidental. */
+    let at_crossover =
+      Selection.is_one_token(z.selection)
+      && (
+        switch (z.selection.anchor_caret) {
         | CaretBase.Outer =>
           switch (d) {
           | Left => n == 0
@@ -223,9 +160,7 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
           | Right => n == an - 1 || n == an
           }
         }
-      | _ => false
-      };
-    };
+      );
 
     if (at_crossover) {
       let anchor_caret = z.selection.anchor_caret;
@@ -269,8 +204,7 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
   | Outer =>
     /* Focus is at a piece boundary. Look at the focus-side boundary
      * piece in the selection to see if we should enter it. */
-    let z = decompose_multi_shard_content(z);
-    switch (focus_boundary_piece(z)) {
+    switch (Selection.focus_piece(z.selection)) {
     | None =>
       /* Empty selection — toggle and grow */
       let selection = Selection.toggle_focus(z.selection);
@@ -291,13 +225,14 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
          * coincide with anchor_caret's Inner index, skip the
          * intermediate state and collapse directly — also keeps the
          * caret column changing, which honors do_towards_point's
-         * no-progress guard. Only meaningful for single-piece content;
+         * no-progress guard. Only meaningful within one token;
          * the Inner-branch at_crossover above has the same guard. */
         let entry_idx = d == Right ? 0 : max_idx;
         let crossover_at_edge =
-          switch (z.selection.content, z.selection.anchor_caret) {
-          | ([_single], CaretBase.Inner(an)) => an == entry_idx
-          | _ => false
+          switch (z.selection.anchor_caret) {
+          | CaretBase.Inner(an) =>
+            Selection.is_one_token(z.selection) && an == entry_idx
+          | Outer => false
           };
         if (crossover_at_edge) {
           let locator =
@@ -314,7 +249,7 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
           Some(enter_token_edge(d, max_idx, z));
         };
       }
-    };
+    }
   };
 };
 
@@ -329,73 +264,44 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
  * a new piece.
  *
  * The underlying `anchor_caret` is preserved across round-up;
- * shrinking back to single-piece content clears `smart_rounded`, so
- * the original partial-token anchor re-displays automatically.
+ * shrinking back to that one token clears `smart_rounded`, so the
+ * original partial-token anchor re-displays automatically.
  *
- * Growing:
- * - empty: bootstrap via local_by_char.
- * - content=[p], Inner(fn): char step (no round-up).
- * - content=[p], Outer, growing: extend past the starting token by
- *   one whole piece. If anchor_caret was Inner, set smart_rounded=true
+ * - Nothing selected: bootstrap via local_by_char.
+ * - One token, caret Inner: char step (no round-up).
+ * - One token, caret Outer, shrinking: char step — re-enter the starting
+ *   token at Inner(max_idx), or pop it if it is a single char.
+ * - One token, caret Outer, growing: extend past the starting token by
+ *   one whole token. If anchor_caret was Inner, set smart_rounded=true
  *   on this step — this is the "going past" transition.
- * - content has >1 piece, growing: extend by next whole piece.
- *
- * Shrinking:
- * - content=[p], Inner: char shrink.
- * - content=[p], Outer: char shrink — re-enter starting token at
- *   Inner(max_idx), or pop if single-char piece.
- * - content has >1 pieces: pop focus-side whole piece. If content
- *   becomes single-piece as a result, Selection.pop clears
- *   smart_rounded so the original anchor re-displays. */
+ * - Several tokens: grow or shrink by a whole token. smart_rounded is
+ *   kept until Selection.pop is back to one token. */
 let local_smart = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
-  /* A form selected whole counts as its several pieces below */
-  let z = decompose_multi_shard_content(z);
-  /* If we arrived here with an Inner caret in multi-piece state
-   * (reachable from a ByChar phase before a chunkiness switch),
-   * round the focus to the Outer edge before dispatching. Smart
-   * mode operates with caret=Outer in multi-piece state; otherwise
-   * the stale Inner(n) gets re-interpreted against later focus
-   * pieces and produces caret jumps several chars into them. The
-   * partial-token offset is intentionally discarded — re-engaging
-   * the modifier resumes ByChar from this Outer position. */
-  let z =
-    switch (z.selection.content, z.caret) {
-    | ([_, _, ..._], Inner(_)) => Zipper.Caret.set(Outer, z)
-    | _ => z
+  let one_token = Selection.is_one_token(z.selection);
+  let growing = d == z.selection.focus;
+  if (Selection.is_empty(z.selection)
+      || one_token
+      && (z.caret != Outer || !growing)) {
+    local_by_char(d, z);
+  } else if (one_token) {
+    let+ z = Zipper.grow_selection(z);
+    {
+      ...z,
+      selection: {
+        ...z.selection,
+        /* only visible if anchor_caret is Inner */
+        smart_rounded: z.selection.anchor_caret != Outer,
+      },
     };
-  let is_growing = Selection.is_empty(z.selection) || d == z.selection.focus;
-  switch (z.selection.content, z.caret, is_growing) {
-  | ([], _, _)
-  | ([_], Inner(_), _)
-  | ([_], Outer, false) =>
-    /* Char phase. No round-up here — reaching the starting token's
-     * outer edge via a char step renders as a normal partial char
-     * selection. */
-    local_by_char(d, z)
-  | ([_], Outer, true) =>
-    /* Single-piece at edge, growing: extend past the starting token.
-     * This is the step that moves *past* the edge; enable
-     * smart_rounded (only visible if anchor_caret is Inner). */
-    let z = decompose_multi_shard_neighbor(d, z);
-    let+ z' = Zipper.grow_selection_raw(z);
-    switch (z'.selection.anchor_caret) {
-    | CaretBase.Inner(_) => {
-        ...z',
-        selection: {
-          ...z'.selection,
-          smart_rounded: true,
-        },
-      }
-    | CaretBase.Outer => z'
-    };
-  | (_, _, true) =>
-    /* Multi-piece growing: extend by next whole piece. smart_rounded
-     * preserved from prior step. */
-    let z = decompose_multi_shard_neighbor(d, z);
-    Zipper.grow_selection_raw(z);
-  | (_, _, false) =>
-    /* Multi-piece shrinking: pop focus-side whole piece. */
-    Zipper.shrink_selection(z)
+  } else {
+    /* The caret can be Inner here (reachable from a ByChar phase before a
+     * chunkiness switch). Round the focus to the Outer edge first: Smart
+     * mode operates with caret=Outer across tokens; otherwise the stale
+     * Inner(n) gets re-interpreted against later focus tokens and produces
+     * caret jumps several chars into them. The partial-token offset is
+     * intentionally discarded — re-engaging the modifier resumes ByChar
+     * from this Outer position. */
+    z |> Zipper.Caret.set(Outer) |> Zipper.select(d);
   };
 };
 

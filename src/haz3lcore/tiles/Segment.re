@@ -953,6 +953,16 @@ let rec reassemble = (seg: t): t =>
     }
   };
 
+let rec disassemble = (seg: t): t =>
+  List.concat_map(
+    seg,
+    ~f=
+      fun
+      | Tile({ shards: [_], _ }) as p => [p]
+      | Tile(t) => disassemble(Tile.disassemble(t))
+      | (Grout(_) | Secondary(_) | Projector(_)) as p => [p],
+  );
+
 /* Label-based rescan: walk a segment left-to-right, and for each
  * standalone monotile whose token matches a missing shard of an
  * earlier incomplete tile, convert it into a committed shard of

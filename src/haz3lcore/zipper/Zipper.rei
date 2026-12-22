@@ -20,7 +20,6 @@ let normalize_and_destroy_selection: t => t;
 let unselect_and_zip: (~erase_buffer: bool=?, t) => Segment.t;
 let replace_selection: (Util.Direction.t, Segment.t, t) => t;
 let grow_selection: t => option(t);
-let grow_selection_raw: t => option(t);
 let shrink_selection: t => option(t);
 let toggle_focus: t => t;
 let set_focus: (t, Util.Direction.t) => t;

@@ -374,7 +374,8 @@ let split_char_selection = (z: t): (Segment.t, Segment.t, Segment.t) =>
   if (!has_char_selection(z)) {
     ([], z.selection.content, []);
   } else {
-    let content = z.selection.content;
+    /* Splitting an end's token takes it out of its form */
+    let content = Segment.disassemble(z.selection.content);
     let (left_offset, right_offset) = char_selection_offsets(z);
     let seg = (p: Piece.t, tok: Token.t): Segment.t =>
       tok == "" ? [] : [split_piece(p, tok)];
@@ -414,7 +415,11 @@ let split_char_selection = (z: t): (Segment.t, Segment.t, Segment.t) =>
           (seg(last, sel), seg(last, tail));
         | _ => ([last], [])
         };
-      (left_rem, first_sel @ middle @ last_sel, right_rem);
+      (
+        left_rem,
+        Segment.reassemble(first_sel @ middle @ last_sel),
+        right_rem,
+      );
     };
   };
 
@@ -430,38 +435,27 @@ let normalize_char_selection = (z: t): t =>
     let content = z.selection.content;
     let (left_offset, right_offset) = char_selection_offsets(z);
 
+    let end_token = side =>
+      Option.bind(Selection.end_piece(side, z.selection), ~f=Piece.token_of);
+
     /* Compute left remainder (exterior chars before left boundary) */
     let left_remainder =
-      switch (left_offset) {
-      | None => None
-      | Some(n) =>
-        switch (content) {
-        | [] => None
-        | [p, ..._] =>
-          switch (Piece.token_of(p)) {
-          | Some(tok) =>
-            let (rest, _) = Token.split_nth(tok, n + 1);
-            String.equal(rest, "") ? None : Some(rest);
-          | None => None
-          }
-        }
+      switch (left_offset, end_token(Left)) {
+      | (Some(n), Some(tok)) =>
+        let (rest, _) = Token.split_nth(tok, n + 1);
+        String.equal(rest, "") ? None : Some(rest);
+      | (None, _)
+      | (_, None) => None
       };
 
     /* Compute right remainder (exterior chars after right boundary) */
     let right_remainder =
-      switch (right_offset) {
-      | None => None
-      | Some(n) =>
-        switch (List.last(content)) {
-        | None => None
-        | Some(p) =>
-          switch (Piece.token_of(p)) {
-          | Some(tok) =>
-            let (_, rest) = Token.split_nth(tok, n + 1);
-            String.equal(rest, "") ? None : Some(rest);
-          | None => None
-          }
-        }
+      switch (right_offset, end_token(Right)) {
+      | (Some(n), Some(tok)) =>
+        let (_, rest) = Token.split_nth(tok, n + 1);
+        String.equal(rest, "") ? None : Some(rest);
+      | (None, _)
+      | (_, None) => None
       };
 
     /* For strings and comments, preserve delimiters that would be
@@ -506,10 +500,9 @@ let normalize_char_selection = (z: t): t =>
 
     let left_str = Option.value(left_remainder, ~default="");
     let right_str = Option.value(right_remainder, ~default="");
-    let is_single_piece = List.length(content) == 1;
 
-    if (is_single_piece) {
-      /* Single-piece: combine remainders into one token to avoid
+    if (Selection.is_one_token(z.selection)) {
+      /* Single token: combine remainders into one token to avoid
        * creating two adjacent pieces that would need grout between them.
        * Caret is set to Inner at the seam position so callers (like
        * Insert.go) can insert at the correct spot within the token. */
@@ -572,7 +565,7 @@ let normalize_char_selection = (z: t): t =>
         };
       };
     } else {
-      /* Multi-piece: separate remainders. Callers (Destruct.go) run
+      /* Several tokens: separate remainders. Callers (Destruct.go) run
        * merge_or_noop which will merge adjacent compatible tokens. */
       let siblings = z.relatives.siblings;
       let siblings =
@@ -617,29 +610,12 @@ let replace_selection = (focus, segment, z: t): t => {
 
 let grow_selection = (z: t): option(t) => {
   let+ (p, relatives) = Relatives.pop(z.selection.focus, z.relatives);
-  let selection =
-    switch (z.selection.anchor_caret) {
-    | Outer => Selection.push(p, z.selection)
-    /* Inner indexes into a single token, so the starting token must not
-     * merge with the rest of its form. */
-    | Inner(_) => Selection.push_raw(p, z.selection)
-    };
   {
     ...z,
-    selection,
-    relatives,
-  };
-};
-
-/* Like grow_selection but skips reassembly in push. Used during
- * char-level selection to prevent shard merging. */
-let grow_selection_raw = (z: t): option(t) => {
-  let+ (p, relatives) = Relatives.pop(z.selection.focus, z.relatives);
-  let selection = Selection.push_raw(p, z.selection);
-  {
-    ...z,
-    selection,
-    relatives,
+    selection: Selection.push(p, z.selection),
+    /* As when shrinking, so that the zipper depends only on what is
+     * selected and not on how it came to be */
+    relatives: Relatives.reassemble(relatives),
   };
 };
 
@@ -778,14 +754,8 @@ let select = (d: Direction.t, z: t): option(t) =>
  * segment it returns the ADJACENT SHARD of the containing parent.
  * Note that this last case necessarily returns an incomplete tile and
  * thus does not retain knowledge of the tile's in-situ completeness */
-let generalized_neighbor = (d: Direction.t, z: t): option(Piece.t) => {
-  let uz = unselect(z);
-  let* z = select(d, uz);
-  switch (z.selection.content) {
-  | [p] => Some(p)
-  | _ => None
-  };
-};
+let generalized_neighbor = (d: Direction.t, z: t): option(Piece.t) =>
+  Relatives.pop(d, unselect(z).relatives) |> Option.map(~f=fst);
 
 type neighbors = (option(Piece.t), option(Piece.t));
 
@@ -1100,16 +1070,10 @@ module Caret = {
       /* Char-level selection: caret is inside the focus-side boundary
        * piece of the selection. Inner(n) always indexes left-to-right
        * from the token's origin, regardless of focus direction. */
-      let focus_piece =
+      let p =
         switch (Selection.focus_piece(z.selection)) {
         | Some(p) => p
         | None => failwith("Caret.point: Inner caret with empty selection")
-        };
-      /* The caret is in the outermost token of the piece */
-      let p =
-        switch (z.selection.focus) {
-        | Right => Piece.r_shard_of(focus_piece)
-        | Left => Piece.l_shard_of(focus_piece)
         };
       let m = Measured.find_p(~msg="caret_point_charsel", p, measured);
       switch (Piece.token_of(p)) {
@@ -1374,14 +1338,7 @@ let do_towards_point =
 };
 
 let selection_anchor_point = (measured, z: t): option(Point.t) => {
-  let+ anchor_piece = Selection.anchor_piece(z.selection);
-  /* The anchor is in the piece's outermost token: a piece can be a tile of
-   * several, when a selection takes in all of a form. */
-  let p =
-    switch (z.selection.focus) {
-    | Right => Piece.l_shard_of(anchor_piece)
-    | Left => Piece.r_shard_of(anchor_piece)
-    };
+  let+ p = Selection.anchor_piece(z.selection);
   let m = Measured.find_p(~msg="selection_anchor_point", p, measured);
   switch (Selection.shown_anchor(z.selection), z.selection.focus) {
   | (Outer, Right) => m.origin

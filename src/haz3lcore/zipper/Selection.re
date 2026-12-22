@@ -14,6 +14,13 @@ type mode =
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type anchor_caret = CaretBase.t;
 
+/* Invariant: content is joined, like any other segment: the delimiters it has
+ * of one form are one tile, however they came to be selected. So it depends
+ * only on which tokens are selected, and can be read as terms as it is.
+ *
+ * A token that an end of the selection is inside of is in content whole. The
+ * inner offsets of the ends (anchor_caret, and the zipper's caret) are in the
+ * outermost token itself, not in the tile it is joined to: see end_piece. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   focus: Direction.t,
@@ -25,7 +32,7 @@ type t = {
    * outer boundary of the anchor-side piece even if anchor_caret is
    * still Inner(n). Set when focus has crossed past the starting
    * token's edge; cleared when the selection shrinks back to a single
-   * piece so the original inner anchor position re-displays. */
+   * token so the original inner anchor position re-displays. */
   smart_rounded: bool,
 };
 
@@ -38,7 +45,7 @@ let mk =
       content: Segment.t,
     ) => {
   focus,
-  content,
+  content: Segment.reassemble(content),
   mode,
   anchor_caret,
   smart_rounded,
@@ -81,80 +88,52 @@ let shown_anchor = (sel: t): CaretBase.t =>
 
 let is_empty = (selection: t) => selection.content == Segment.empty;
 
-/* The focus-side boundary piece of the selection content */
-let focus_piece = (sel: t): option(Piece.t) =>
-  switch (sel.focus, sel.content) {
-  | (_, []) => None
-  | (Right, content) => List.last(content)
-  | (Left, content) => List.hd(content)
+let end_piece = (side: Direction.t, sel: t): option(Piece.t) =>
+  switch (side) {
+  | Left => List.hd(sel.content) |> Option.map(~f=Piece.l_shard_of)
+  | Right => List.last(sel.content) |> Option.map(~f=Piece.r_shard_of)
   };
 
-/* The anchor-side boundary piece of the selection content */
+let focus_piece = (sel: t): option(Piece.t) => end_piece(sel.focus, sel);
+
 let anchor_piece = (sel: t): option(Piece.t) =>
-  switch (sel.focus, sel.content) {
-  | (_, []) => None
-  | (Right, content) => List.hd(content)
-  | (Left, content) => List.last(content)
+  end_piece(Direction.toggle(sel.focus), sel);
+
+let is_one_token = (sel: t): bool =>
+  switch (sel.content) {
+  | [Tile({ shards: [_], _ })]
+  | [Grout(_) | Secondary(_) | Projector(_)] => true
+  | []
+  | [Tile(_)]
+  | [_, _, ..._] => false
   };
 
-let push =
-    (p: Piece.t, { focus, content, mode, anchor_caret, smart_rounded }: t): t => {
-  let content =
+let push = (p: Piece.t, sel: t): t => {
+  ...sel,
+  content:
     Segment.reassemble(
-      switch (focus) {
-      | Left => Segment.cons(p, content)
-      | Right => Segment.snoc(content, p)
+      switch (sel.focus) {
+      | Left => Segment.cons(p, sel.content)
+      | Right => Segment.snoc(sel.content, p)
       },
-    );
-  {
-    focus,
-    content,
-    mode,
-    anchor_caret,
-    smart_rounded,
-  };
-};
-
-/* Like push but without reassembly — used during char-level selection
- * to prevent matching shards from merging into multi-shard tiles,
- * which would break Inner(n) position tracking. */
-let push_raw =
-    (p: Piece.t, { focus, content, mode, anchor_caret, smart_rounded }: t): t => {
-  let content =
-    switch (focus) {
-    | Left => Segment.cons(p, content)
-    | Right => Segment.snoc(content, p)
-    };
-  {
-    focus,
-    content,
-    mode,
-    anchor_caret,
-    smart_rounded,
-  };
+    ),
 };
 
 let pop = (sel: t): option((Piece.t, t)) => {
   /* What is recorded about the starting token ends when the selection no
    * longer has it (anchor_caret) or no longer goes past it (smart_rounded). */
-  let with_content = (content: Segment.t): t =>
-    switch (content) {
-    | [] => {
-        ...sel,
-        content,
-        anchor_caret: CaretBase.Outer,
-        smart_rounded: false,
-      }
-    | [_] => {
-        ...sel,
-        content,
-        smart_rounded: false,
-      }
-    | [_, _, ..._] => {
-        ...sel,
-        content,
-      }
+  let with_content = (content: Segment.t): t => {
+    let sel = {
+      ...sel,
+      content: Segment.reassemble(content),
     };
+    {
+      ...sel,
+      anchor_caret: is_empty(sel) ? Outer : sel.anchor_caret,
+      smart_rounded:
+        sel.smart_rounded && !is_empty(sel) && !is_one_token(sel),
+    };
+  };
   switch (sel.focus, sel.content, ListUtil.split_last_opt(sel.content)) {
   | (_, [], _)
   | (_, _, None) => None
