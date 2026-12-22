@@ -1374,10 +1374,26 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
         Option.iter(~f=l => set_lexeme("-" ++ l), lexeme);
         (Atom(atom): Pat.term, ids);
       };
-      switch (r) {
-      | { term: Atom(Int(n)), _ } => fold(Int(Bigint.neg(n)), r)
-      | { term: Atom(Float(f)), _ } => fold(Float(-. f), r)
-      | _ =>
+      switch (r.term) {
+      | Atom(Int(n)) => fold(Int(Bigint.neg(n)), r)
+      | Atom(Float(f)) => fold(Float(-. f), r)
+      | Atom(SInt(_) | Nat(_) | Bool(_) | String(_))
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Wild
+      | ExplicitNonlabel
+      | ListLit(_)
+      | Constructor(_)
+      | Cons(_)
+      | Var(_)
+      | Tuple(_)
+      | Label(_)
+      | TupLabel(_)
+      | Parens(_)
+      | Projector(_)
+      | Ap(_)
+      | Asc(_) =>
         set_lexeme("-");
         ret(hole(tm));
       };
