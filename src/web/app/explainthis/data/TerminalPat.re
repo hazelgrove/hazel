@@ -47,9 +47,9 @@ let floatlit_pat = (f: float): form => {
   expandable_id: None,
   explanation:
     sprintf(
-      "Only expressions with value `%f` match the *`%f` pattern*.",
-      f,
-      f,
+      "Only expressions with value `%s` match the *`%s` pattern*.",
+      f |> string_of_float |> abbreviate,
+      f |> string_of_float |> abbreviate,
     ),
   examples: [],
 };
@@ -76,8 +76,8 @@ let strlit_pat = (s: string): form => {
   explanation:
     sprintf(
       "Only expressions with value `%s` match the *`%s` pattern*.",
-      s,
-      s,
+      s |> abbreviate |> Haz3lcore.Token.string_quote,
+      s |> abbreviate |> Haz3lcore.Token.string_quote,
     ),
   examples: [],
 };

@@ -24,7 +24,7 @@ let conapp_pat = (~x_id: Id.t, ~arg_id: Id.t): form => {
   examples: [],
 };
 
-let pat_fun = pat("fun");
+let pat_fun = pat("p_fun");
 let pat_arg = pat("p_arg");
 let funapp_pat_coloring_ids =
     (~x_id: Id.t, ~arg_id: Id.t): list((Id.t, Id.t)) => [
@@ -39,7 +39,7 @@ let funapp_pat = (~x_id: Id.t, ~arg_id: Id.t): form => {
   expandable_id: None,
   explanation:
     sprintf(
-      "Defines a function [*function*](%s) with [*arguments*](%s).",
+      "Defines a [*function*](%s) with [*arguments*](%s).",
       Id.to_string(x_id),
       Id.to_string(arg_id),
     ),

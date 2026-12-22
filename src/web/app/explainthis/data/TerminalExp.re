@@ -1,9 +1,9 @@
 open ExplainThisForm;
 open Example;
 
-/* No triv_exp doc: `decide` routes Tuple([]) in expression position to the
-   function/let pattern cases, and in pattern position to TerminalPat.triv, so
-   an exp-side trivial-value group is unreachable. */
+/* No triv_exp doc: `decide` documents `()` in expression position with the
+   tuple doc, whose explanation has a case for it, and in pattern position with
+   TerminalPat.triv. */
 
 let deferral_exp_ex = {
   sub_id: Deferral,
@@ -81,7 +81,7 @@ let string_exp = (s: string): form => {
   syntactic_form: [s |> abbreviate |> Haz3lcore.Token.string_quote |> exp],
   colorings: [],
   expandable_id: None,
-  explanation: "A string literal. Any character besides double quotes (`\"`) can be used.",
+  explanation: "A string literal. Any character except a double quote (`\"`) or a line break can be used.",
   examples: [],
 };
 let string_exps = (s: string): group => singleton(string_exp(s));

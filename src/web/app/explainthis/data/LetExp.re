@@ -160,10 +160,9 @@ let let_empty_hole_exp = (~pat_id: Id.t, ~def_id: Id.t): form => {
   expandable_id: Some((Piece.id(p), [let_empty_hole_exp_expandable])),
   explanation:
     sprintf(
-      "After the [*empty hole pattern*](%s) is filled, the [*definition*](%s) is matched against the [*pattern*](%s).",
+      "This [*pattern*](%s) is still empty. Until it is filled, it matches any value, including that of the [*definition*](%s).",
       Id.to_string(pat_id),
       Id.to_string(def_id),
-      Id.to_string(pat_id),
     ),
   examples: [let_base_ex],
 };
@@ -184,10 +183,9 @@ let let_multi_hole_exp = (~pat_id: Id.t, ~def_id: Id.t): form => {
   expandable_id: Some((Piece.id(p), [pat("INVALID")])),
   explanation:
     sprintf(
-      "After the [invalid pattern](%s) is corrected, the [*definition*](%s) is matched against the [*pattern*](%s).",
+      "This [*pattern*](%s) is not valid. Until it is corrected, it matches any value, including that of the [*definition*](%s).",
       Id.to_string(pat_id),
       Id.to_string(def_id),
-      Id.to_string(pat_id),
     ),
   examples: [let_base_ex],
 };
@@ -311,10 +309,10 @@ let let_float_exp =
   expandable_id: Some((Piece.id(p), [pat("FloatLit")])),
   explanation:
     sprintf(
-      "The only value for the [*definition*](%s) that matches the [*pattern*](%s) is `%f`. The [*definition*](%s) can't be referenced in the [*body*](%s).",
+      "The only value for the [*definition*](%s) that matches the [*pattern*](%s) is `%s`. The [*definition*](%s) can't be referenced in the [*body*](%s).",
       Id.to_string(def_id),
       Id.to_string(pat_id),
-      f,
+      f |> string_of_float |> abbreviate,
       Id.to_string(def_id),
       Id.to_string(body_id),
     ),
@@ -378,7 +376,7 @@ let let_str_exp =
       "The only value for the [*definition*](%s) that matches the [*pattern*](%s) is `%s`. The [*definition*](%s) can't be referenced in the [*body*](%s).",
       Id.to_string(def_id),
       Id.to_string(pat_id),
-      s,
+      s |> abbreviate |> Token.string_quote,
       Id.to_string(def_id),
       Id.to_string(body_id),
     ),
@@ -431,10 +429,11 @@ let let_listlit_exp = (~def_id: Id.t, ~pat_id: Id.t, ~n: int): form => {
   expandable_id: Some((Piece.id(p), [pat("p1"), comma_pat(), pat("…")])),
   explanation:
     sprintf(
-      "The only values for the [*definition*](%s) that match the [*pattern*](%s) are lists with %d-elements, where each element matches the corresponding element pattern.",
+      "The only values for the [*definition*](%s) that match the [*pattern*](%s) are lists with %d %s, where each element matches the corresponding element pattern.",
       Id.to_string(def_id),
       Id.to_string(pat_id),
       n,
+      n == 1 ? "element" : "elements",
     ),
   examples: [let_listlit_ex],
 };

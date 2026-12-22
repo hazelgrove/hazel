@@ -507,6 +507,7 @@ let curried_spine = (pat: Pat.t): option((Pat.t, list(Pat.t))) => {
 let rec bypass_parens_and_annot_pat = (pat: Pat.t) => {
   switch (pat.term) {
   | Parens(p)
+  | Projector(_, p)
   | Asc(p, _) => bypass_parens_and_annot_pat(p)
   | _ => pat
   };
@@ -514,7 +515,8 @@ let rec bypass_parens_and_annot_pat = (pat: Pat.t) => {
 
 let rec bypass_parens_pat = (pat: Pat.t) => {
   switch (pat.term) {
-  | Parens(p) => bypass_parens_pat(p)
+  | Parens(p)
+  | Projector(_, p) => bypass_parens_pat(p)
   | _ => pat
   };
 };
@@ -525,7 +527,8 @@ let nth_rep_id = (elements, n) =>
 
 let rec bypass_parens_typ = (typ: Typ.t) => {
   switch (typ.term) {
-  | Parens(t) => bypass_parens_typ(t)
+  | Parens(t)
+  | Projector(_, t) => bypass_parens_typ(t)
   | _ => typ
   };
 };
@@ -598,7 +601,7 @@ let decide_deduction =
     | Some({ res: PartialCorrect(specced), _ }) =>
       if (globals.settings.explainThis.highlight == All) {
         sprintf(
-          "❓ Correct until stop at a hole %s)",
+          "❓ Correct until stop at a hole %s",
           RuleVerify.show_linked(specced),
         );
       } else {
@@ -866,7 +869,7 @@ let decide =
       switch ((term: Exp.term)) {
       | DrvQuote(_) =>
         Markdown(
-          "A derivation-mode quotation embeds a derivation-mode term into a regular expression. There are 5 forms of quotation:\n1) `of_jdmt`\n2) `of_ctx`\n3) `of_prop`\n4) `of_alfa_exp`\n5) `of_alfa_typ`",
+          "A derivation-mode quotation embeds a derivation-mode term into an ordinary Hazel expression. There are 7 forms of quotation:\n1) `of_jdmt`\n2) `of_ctx`\n3) `of_prop`\n4) `of_alfa_exp`\n5) `of_alfa_typ`\n6) `of_alfa_pat`\n7) `of_alfa_tpat`",
         )
       | Invalid(_) => Prose("Not a valid expression")
       | DynamicErrorHole(_)
@@ -1635,43 +1638,49 @@ let decide =
     | Sum(_) => get_message(SumTyp.labelled_sum_typs)
     | Unknown(Hole(Invalid(_))) => Prose("Not a type or type operator")
     | ProdProjection(_) => get_message(DotTyp.dot)
-    | ExplicitNonlabel
-    | ProdExtension(_)
+    | ExplicitNonlabel => Prose("Explicitly unlabeled entry")
+    | ProdExtension(_) =>
+      Prose(
+        "Combines two tuple types. Entries of the second replace entries of the first with the same label.",
+      )
     | Parens(_)
     | Sig(_) => message_single(SigTyp.single)
     | Projector(_) => NoDoc
     | DrvQuoteTy(Jdmt) =>
-      Prose(
+      Markdown(
         "`DrvJdmt` is the type of derivation-mode judgements. Quote a judgement with `of_jdmt` to embed it as an expression.",
       )
     | DrvQuoteTy(Ctx) =>
-      Prose(
-        "`DrvCtx` is the type of derivation-mode typing contexts, mapping ALFA variables to ALFA types. Quote a context with `of_ctx`.",
+      Markdown(
+        "`DrvCtx` is the type of derivation-mode typing contexts, which are lists of propositions. Quote a context with `of_ctx`.",
       )
     | DrvQuoteTy(Prop) =>
-      Prose(
-        "`DrvProp` is the type of derivation-mode propositions (e.g., equalities between ALFA terms or types). Quote a proposition with `of_prop`.",
+      Markdown(
+        "`DrvProp` is the type of derivation-mode propositions (for example, that an expression has a type). Quote a proposition with `of_prop`.",
       )
     | DrvQuoteTy(Exp) =>
-      Prose(
+      Markdown(
         "`ALFAExp` is the type of ALFA expressions: terms in the object language of the derivation. Quote an ALFA expression with `of_alfa_exp`.",
       )
     | DrvQuoteTy(Pat) =>
-      Prose(
+      Markdown(
         "`DrvPat` is the type of ALFA patterns, used in binding positions within ALFA expressions.",
       )
     | DrvQuoteTy(Typ) =>
-      Prose(
+      Markdown(
         "`ALFATyp` is the type of ALFA types: the types of the object language of the derivation. Quote an ALFA type with `of_alfa_typ`.",
       )
     | DrvQuoteTy(TPat) =>
-      Prose(
+      Markdown(
         "`DrvTPat` is the type of ALFA type patterns, used in binding positions within ALFA type abstractions.",
       )
     };
   | Some(InfoTPat(info)) =>
     switch (info.user_term.term) {
-    | Invalid(_) => Prose("Type names must begin with a capital letter")
+    | Invalid(_) =>
+      Markdown(
+        "Not a valid type name. Type names begin with a letter or `_`, and `_` alone is not one.",
+      )
     | EmptyHole => get_message(HoleTPat.empty_hole_tpats)
     | MultiHole(_) => get_message(HoleTPat.multi_hole_tpats)
     | Var(v) => get_message(VarTPat.var_typ_pats(TyVar.written(v)))

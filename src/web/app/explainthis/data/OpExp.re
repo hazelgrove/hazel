@@ -820,7 +820,7 @@ let str_concat_exp = (~left_id: Id.t, ~right_id: Id.t): form => {
     binop_explanation(
       ~left_id,
       ~right_id,
-      "Returns the concatenation of the [*left operand*](%s) and the [*right operand*](%s),",
+      "Returns the concatenation of the [*left operand*](%s) and the [*right operand*](%s).",
     ),
   examples: [],
 };
