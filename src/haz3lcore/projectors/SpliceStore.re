@@ -33,7 +33,7 @@ let splice_ref = (r: DHExp.t): option((string, DHExp.t)) =>
   switch (of_constructor(r)) {
   | Some(("SpliceRef", body)) =>
     switch (of_tuple(body)) {
-    | Some([id, v]) => Option.map(id => (id, v), of_string(id))
+    | Some([id, v]) => Option.map(of_string(id), ~f=id => (id, v))
     | _ => None
     }
   | _ => None
@@ -235,15 +235,12 @@ let write_model =
      loaded with. set_splice keeps the type of the splice it rewrites. */
   let type_of = id =>
     switch (
-      List.find_map(
-        fun
+      List.find_map(effects, ~f=fun
         | Declare(i, t) when i == id => Some(t)
-        | _ => None,
-        effects,
-      )
+        | _ => None)
     ) {
     | Some(t) => Some(t)
-    | None => List.assoc_opt(id, declared)
+    | None => List.Assoc.find(declared, ~equal=String.equal, id)
     };
   let mk = (~typed_as, id, code) =>
     switch (type_of(typed_as)) {
@@ -251,43 +248,31 @@ let write_model =
     | None => mk_splice(id, code)
     };
   let set_code = id =>
-    List.find_map(
-      fun
+    List.find_map(List.rev(effects), ~f=fun
       | Set(i, code) when i == id => Some(code)
-      | _ => None,
-      List.rev(effects),
-    );
+      | _ => None);
   let new_code = id =>
-    List.find_map(
-      fun
+    List.find_map(effects, ~f=fun
       | New(i, code) when i == id => Some(code)
-      | _ => None,
-      effects,
-    );
+      | _ => None);
   let splice_for = (id: string): option(TermBase.Exp.t) =>
     switch (set_code(id), new_code(id)) {
     | (Some(code), _) => Some(mk(~typed_as=id, Id.mk(), code))
     | (None, Some(code)) =>
-      Option.map(i => mk(~typed_as=id, i, code), Id.of_string(id))
-    | (None, None) when List.mem(id, existing) =>
-      Option.map(
-        i => mk(~typed_as=id, i, Exp.empty_hole()),
-        Id.of_string(id),
-      )
+      Option.map(Id.of_string(id), ~f=i => mk(~typed_as=id, i, code))
+    | (None, None) when List.mem(existing, id, ~equal=String.equal) =>
+      Option.map(Id.of_string(id), ~f=i => mk(~typed_as=id, i, Exp.empty_hole()))
     | (None, None) =>
       print_endline("SpliceStore: a ref to no splice of this use: " ++ id);
       None;
     };
   let pair_ref = (fields: list(TermBase.Exp.t)): option(DHExp.t) => {
     let named = n =>
-      List.find_map(
-        f =>
+      List.find_map(fields, ~f=f =>
           switch (Language.Exp.match_tup_label(f)) {
           | Some((l, v)) when l == n => Some(v)
           | _ => None
-          },
-        fields,
-      );
+          });
     switch (List.length(fields), named("ref"), named("value")) {
     | (2, Some(r), Some(_)) => Some(r)
     | _ => None
@@ -298,18 +283,18 @@ let write_model =
      ref inside one is still a ref, and must be written as its splice. */
   let rec go = (e: TermBase.Exp.t): TermBase.Exp.t => {
     let as_splice = r =>
-      Option.bind(splice_ref(r), ((id, _)) => splice_for(id));
+      Option.bind(splice_ref(r), ~f=((id, _)) => splice_for(id));
     switch (as_splice(e)) {
     | Some(s) => s
     | None =>
       let e = strip_wrappers(e);
       switch (e.term) {
       | Tuple(fs) =>
-        switch (Option.bind(pair_ref(fs), as_splice)) {
+        switch (Option.bind(pair_ref(fs), ~f=as_splice)) {
         | Some(s) => s
         | None => {
             ...e,
-            term: Tuple(List.map(go, fs)),
+            term: Tuple(List.map(fs, ~f=go)),
           }
         }
       | TupLabel(l, v) => {
@@ -318,7 +303,7 @@ let write_model =
         }
       | ListLit(xs) => {
           ...e,
-          term: ListLit(List.map(go, xs)),
+          term: ListLit(List.map(xs, ~f=go)),
         }
       | Ap(dir, c, arg) when Option.is_some(of_constructor(e)) => {
           ...e,
@@ -339,7 +324,7 @@ let rec splice_ids = (e: TermBase.Exp.t): list(string) =>
   | Asc(x, _)
   | TupLabel(_, x) => splice_ids(x)
   | Tuple(xs)
-  | ListLit(xs) => List.concat_map(splice_ids, xs)
+  | ListLit(xs) => List.concat_map(xs, ~f=splice_ids)
   | Ap(_, _, arg) => splice_ids(arg)
   | _ => []
   };

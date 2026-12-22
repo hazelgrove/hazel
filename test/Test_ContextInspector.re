@@ -41,15 +41,12 @@ let slide_ctx = (file: string): Ctx.t => {
 
 let typ_of = (ctx: Ctx.t, name: string): Typ.t =>
   switch (
-    List.find_map(
-      (e: Ctx.entry) =>
+    List.find_map(ctx.entries, ~f=(e: Ctx.entry) =>
         switch (e) {
         | VarEntry({name: n, typ, _})
         | ConstructorEntry({name: n, typ, _}) when n == name => Some(typ)
         | _ => None
-        },
-      ctx.entries,
-    )
+        })
   ) {
   | Some(t) => t
   | None => fail(name ++ " is not in the context")
@@ -60,7 +57,7 @@ let contains = (hay: string, needle: string): bool => {
   let rec go = i =>
     i
     + n <= String.length(hay)
-    && (String.sub(hay, i, n) == needle || go(i + 1));
+    && (String.sub(hay, ~pos=i, ~len=n) == needle || go(i + 1));
   go(0);
 };
 
@@ -114,8 +111,7 @@ let tests = (
       `Slow,
       () => {
         let ctx = slide_ctx("polygons.hz");
-        List.iter(
-          (e: Ctx.entry) =>
+        List.iter(ctx.entries, ~f=(e: Ctx.entry) =>
             switch (typ_of_entry(e)) {
             | Some(t) =>
               check(
@@ -125,9 +121,7 @@ let tests = (
                 CI.typ_within(CI.typ_budget, t),
               )
             | None => ()
-            },
-          ctx.entries,
-        );
+            });
       },
     ),
   ],

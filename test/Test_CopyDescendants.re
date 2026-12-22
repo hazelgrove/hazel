@@ -5,9 +5,7 @@ open Alcotest;
 open Language;
 
 let program =
-  String.concat(
-    "",
-    List.init(30, i =>
+  String.concat(~sep="", List.init(30, ~f=i =>
       Printf.sprintf(
         "let f%d = fun x -> let y = x + %d in (y, [y, y * 2]) in\nlet r%d = (a = f%d(%d), b = [1, 2, %d], c = (if %d > 3 then (4, 5) else (6, 7))) in\nlet s%d = let t = r%d in (t, %d) in\n",
         i,
@@ -20,9 +18,7 @@ let program =
         i,
         i,
         i,
-      )
-    ),
-  )
+      )))
   ++ "(r1, s2)";
 
 let tests = (
@@ -72,13 +68,12 @@ let tests = (
                 },
               root,
             );
-          List.sort_uniq(Id.compare, acc^);
+          List.dedup_and_sort(acc^, ~compare=Id.compare);
         };
         let roots = Id.Map.bindings(prev.entries);
         let with_descendants = ref(0);
         let mismatches = ref(0);
-        List.iter(
-          ((root_id, entry: IncrEval.entry(EvaluatorState.t))) => {
+        List.iter(roots, ~f=((root_id, entry: IncrEval.entry(EvaluatorState.t))) => {
             let want = reference(~root_id, ~root=entry.prev_elab);
             let got =
               IncrEval.copy_descendant_entries(
@@ -89,17 +84,15 @@ let tests = (
               ).
                 entries
               |> Id.Map.bindings
-              |> List.map(fst)
-              |> List.sort_uniq(Id.compare);
+              |> List.map(~f=fst)
+              |> List.dedup_and_sort(~compare=Id.compare);
             if (want != []) {
               incr(with_descendants);
             };
             if (!List.equal(Id.equal, want, got)) {
               incr(mismatches);
             };
-          },
-          roots,
-        );
+          });
         check(
           bool,
           "some entries have descendants",

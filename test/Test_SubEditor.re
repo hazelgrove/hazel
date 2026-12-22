@@ -31,7 +31,7 @@ let mk_tile =
     id,
     form,
     sort,
-    shards: List.init(List.length(label), i => i),
+    shards: List.init(List.length(label), ~f=i => i),
     children,
   };
 };
@@ -322,14 +322,11 @@ let test_stable_under_inner_id_churn = () => {
       let child =
         switch (host.children) {
         | [seg] =>
-          List.map(
-            (p: Piece.t) =>
+          List.map(seg, ~f=(p: Piece.t) =>
               switch (p) {
               | Piece.Tile(t) when t.id == scrut_id => atom(~id=Id.mk(), "yz")
               | p => p
-              },
-            seg,
-          )
+              })
         | _ => fail("expected one child")
         };
       [
@@ -378,10 +375,10 @@ let test_trim_keeps_user_mid_whitespace = () => {
 let caret_char = "¦";
 
 let string_to_ltr_actions = (s: string): list(Action.t) =>
-  s |> Token.to_list |> List.map(c => Action.Insert(c));
+  s |> Token.to_list |> List.map(~f=c => Action.Insert(c));
 
 let mv_l = (n: int): list(Action.t) =>
-  List.init(n, _ => Action.Move(Local(Left, ByChar)));
+  List.init(n, ~f=_ => Action.Move(Local(Left, ByChar)));
 
 let perform_zip = (zip: Zipper.t, actions: list(Action.t)): Zipper.t => {
   let go = (a: Action.t, z: Zipper.t) =>
@@ -396,15 +393,11 @@ let perform_zip = (zip: Zipper.t, actions: list(Action.t)): Zipper.t => {
         col_target: None,
       },
     );
-  List.fold_left(
-    (z, a) =>
+  List.fold_left(actions, ~init=zip, ~f=(z, a) =>
       switch (go(a, z)) {
       | Ok(z) => z
       | Error(err) => fail("Failed on action: " ++ Action.Failure.show(err))
-      },
-    zip,
-    actions,
-  );
+      });
 };
 
 let zipper_with_caret = (init: string): Zipper.t => {
@@ -425,8 +418,7 @@ let zipper_with_caret = (init: string): Zipper.t => {
 
 let find_tile_by_label = (label: Label.t, seg: Segment.t): option(Base.tile) => {
   let rec go = (seg: Segment.t): option(Base.tile) =>
-    List.fold_left(
-      (found, p: Piece.t) =>
+    List.fold_left(seg, ~init=None, ~f=(found, p: Piece.t) =>
         switch (found) {
         | Some(_) => found
         | None =>
@@ -434,17 +426,10 @@ let find_tile_by_label = (label: Label.t, seg: Segment.t): option(Base.tile) => 
           | Piece.Tile(t) =>
             Tile.label(t) == label
               ? Some(t)
-              : List.fold_left(
-                  (found, child) => found == None ? go(child) : found,
-                  None,
-                  t.children,
-                )
+              : List.fold_left(t.children, ~init=None, ~f=(found, child) => found == None ? go(child) : found)
           | _ => None
           }
-        },
-      None,
-      seg,
-    );
+        });
   go(seg);
 };
 

@@ -54,20 +54,16 @@ let find = (sub: string, s: string): option(int) => {
   let n = String.length(sub);
   let rec go = i =>
     i + n > String.length(s)
-      ? None : String.sub(s, i, n) == sub ? Some(i) : go(i + 1);
+      ? None : String.sub(s, ~pos=i, ~len=n) == sub ? Some(i) : go(i + 1);
   go(0);
 };
 
 let swap = (a, b, s) =>
   switch (find(a, s)) {
   | Some(i) =>
-    String.sub(s, 0, i)
+    String.sub(s, ~pos=0, ~len=i)
     ++ b
-    ++ String.sub(
-         s,
-         i + String.length(a),
-         String.length(s) - i - String.length(a),
-       )
+    ++ String.sub(s, ~pos=i + String.length(a), ~len=String.length(s) - i - String.length(a))
   | None => fail("no " ++ a ++ " in the slide")
   };
 
@@ -81,20 +77,17 @@ let tests = (
   "MemberLivelitReprint",
   [
     test_case("a module's livelit re-prints unspaced", `Quick, () =>
-      List.iter(
-        use => {
+      List.iter(uses, ~f=use => {
           let out = reprint(use);
-          let head = List.hd(String.split_on_char('(', use));
-          let head = List.hd(String.split_on_char('@', head));
+          let head = List.hd_exn(String.split(use, ~on='('));
+          let head = List.hd_exn(String.split(head, ~on='@'));
           check(
             bool,
             "`" ++ head ++ "` in `" ++ out ++ "`",
             true,
             Option.is_some(find(head, out)),
           );
-        },
-        uses,
-      )
+        })
     ),
     test_case(
       "the Scenes slide with its uses re-printed still has no errors",
@@ -103,7 +96,7 @@ let tests = (
         let shipped = read("scenes.hz");
         check(list(string), "the shipped slide", [], errors(shipped));
         let reprinted =
-          List.fold_left((s, u) => swap(u, reprint(u), s), shipped, uses);
+          List.fold_left(uses, ~init=shipped, ~f=(s, u) => swap(u, reprint(u), s));
         check(
           list(string),
           "with three uses re-printed",

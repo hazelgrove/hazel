@@ -14,14 +14,11 @@ let parse = text =>
   };
 
 let rec tile_ids = (seg: Segment.t): list(Id.t) =>
-  List.concat_map(
-    (p: Piece.t) =>
+  List.concat_map(seg, ~f=(p: Piece.t) =>
       switch (p) {
-      | Tile(t) => [t.id, ...List.concat_map(tile_ids, t.children)]
+      | Tile(t) => [t.id, ...List.concat_map(t.children, ~f=tile_ids)]
       | _ => []
-      },
-    seg,
-  );
+      });
 
 let text = (seg: Segment.t): string =>
   Base.segment_to_string(
@@ -31,15 +28,15 @@ let text = (seg: Segment.t): string =>
     seg,
   );
 
-let lines = seg => String.split_on_char('\n', text(seg));
+let lines = seg => String.split(text(seg), ~on='\n');
 
 let widest = seg =>
-  List.fold_left((w, l) => max(w, String.length(l)), 0, lines(seg));
+  List.fold_left(lines(seg), ~init=0, ~f=(w, l) => max(w, String.length(l)));
 
 let no_space = s =>
-  String.concat("", String.split_on_char(' ', s))
+  String.concat(~sep="", String.split(s, ~on=' '))
   |> String.split_on_char('\n')
-  |> String.concat("");
+  |> String.concat(~sep="");
 
 /* The Kids' Choice face's model, as an older copy of the slide wrote it. */
 let one_line = "kid_face((smile = 85, brow = 92, drag = Idle, color = (head), burst = (boom), candy = (sweets), stars = (stars), hearts = (hearts), eyes = (eyes), sides = (sides)))";
@@ -70,8 +67,8 @@ let tests = (
         check(
           list(string),
           "every tile keeps its id",
-          List.map(id => Id.to_string(id), tile_ids(seg)),
-          List.map(id => Id.to_string(id), tile_ids(laid)),
+          List.map(tile_ids(seg), ~f=id => Id.to_string(id)),
+          List.map(tile_ids(laid), ~f=id => Id.to_string(id)),
         );
       },
     ),
@@ -94,16 +91,13 @@ let tests = (
           };
         let pane = [Piece.mk_splice(use)];
         let rec find_x = (seg: Segment.t): option(Tile.t) =>
-          List.find_map(
-            (p: Piece.t) =>
+          List.find_map(seg, ~f=(p: Piece.t) =>
               switch (p) {
               | Tile(t) when Tile.label(t) == ["x"] => Some(t)
-              | Tile(t) => List.find_map(find_x, t.children)
+              | Tile(t) => List.find_map(t.children, ~f=find_x)
               | Splice(s) => find_x(s.content)
               | _ => None
-              },
-            seg,
-          );
+              });
         let x =
           switch (find_x(use)) {
           | Some(t) => t

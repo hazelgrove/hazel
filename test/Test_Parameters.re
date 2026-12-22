@@ -10,13 +10,10 @@ let file = "parameters.hz";
 
 let read = () => {
   let path =
-    List.find_opt(
-      Sys.file_exists,
-      [
+    List.find([
         "hazel-programs/docs/livelits/" ++ file,
         "../../../hazel-programs/docs/livelits/" ++ file,
-      ],
-    )
+      ], ~f=Sys.file_exists)
     |> Option.value(~default="hazel-programs/docs/livelits/" ++ file);
   let ic = open_in_bin(path);
   let text = really_input_string(ic, in_channel_length(ic));
@@ -41,13 +38,13 @@ let edited = (~from, ~to_) => {
   let rec find = i =>
     if (i + k > n) {
       fail(file ++ ": no " ++ from);
-    } else if (String.sub(text, i, k) == from) {
+    } else if (String.sub(text, ~pos=i, ~len=k) == from) {
       i;
     } else {
       find(i + 1);
     };
   let i = find(0);
-  String.sub(text, 0, i) ++ to_ ++ String.sub(text, i + k, n - i - k);
+  String.sub(text, ~pos=0, ~len=i) ++ to_ ++ String.sub(text, ~pos=i + k, ~len=n - i - k);
 };
 
 let messages = Test_ExpansionErrors.messages;
@@ -76,7 +73,7 @@ let init_of = (m, name) =>
   | _ => fail("^" ++ name ++ " is not a user livelit here")
   };
 
-let has = (msg, m) => List.mem(msg, messages(m));
+let has = (msg, m) => List.mem(messages(m), msg, ~equal=Poly.equal);
 
 /* ^choose, a livelit taking a type and then values, and [use] after it */
 let choose_text = use =>

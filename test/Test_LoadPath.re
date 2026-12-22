@@ -86,16 +86,12 @@ let tests = (
       `Quick,
       () => {
         let text = n =>
-          String.concat(
-            n,
-            List.init(12, i =>
+          String.concat(~sep=n, List.init(12, ~f=i =>
               "let a"
               ++ string_of_int(i)
               ++ " = "
               ++ string_of_int(i)
-              ++ " in"
-            ),
-          )
+              ++ " in"))
           ++ n
           ++ "a11";
         let printed = n =>

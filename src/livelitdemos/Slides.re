@@ -65,12 +65,11 @@ let all_slides: list((string, Haz3lcore.PersistentZipper.t)) =
        the deck (hazel-programs/docs/livelits/advanced). */
     ("Advanced / JavaScript", [%blob "javascript.hz"]),
   ]
-  |> List.map(((name, text)) =>
+  |> List.map(~f=((name, text)) =>
        (
          "Livelits / " ++ name,
          Haz3lcore.PersistentZipper.of_slide_text(text),
-       )
-     );
+       ));
 
 /* Livelit Playground: its own deck, after Livelits. Where Livelits
  * explains the idea a slide at a time, these are livelits made for the
@@ -94,9 +93,8 @@ let playground_slides: list((string, Haz3lcore.PersistentZipper.t)) =
     ("Witch", [%blob "witch.hz"]),
     ("Scenes", [%blob "scenes.hz"]),
   ]
-  |> List.map(((name, text)) =>
+  |> List.map(~f=((name, text)) =>
        (
          "Livelit Playground / " ++ name,
          Haz3lcore.PersistentZipper.of_slide_text(text),
-       )
-     );
+       ));

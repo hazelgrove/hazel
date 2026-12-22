@@ -15,7 +15,7 @@ let tests = (
         let f =
           Util.IdentityMemo.memo((xs: list(int)) => {
             incr(calls);
-            List.map(x => x * 2, xs);
+            List.map(xs, ~f=x => x * 2);
           });
         let a = [1, 2, 3];
         let r1 = f(a);

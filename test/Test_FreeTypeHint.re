@@ -39,10 +39,7 @@ let typ_infos = (src: string): list(Info.typ) =>
 
 let var_info = (src, name) =>
   switch (
-    List.find_opt(
-      (t: Info.typ) => t.user_term.term == Var(name),
-      typ_infos(src),
-    )
+    List.find(typ_infos(src), ~f=(t: Info.typ) => t.user_term.term == Var(name))
   ) {
   | Some(t) => t
   | None => fail("no type " ++ name ++ " in " ++ src)
@@ -53,7 +50,7 @@ let hint =
     Fmt.of_to_string(
       fun
       | Some(CI.ModuleTypes(ts)) =>
-        "a module, its types " ++ String.concat(", ", ts)
+        "a module, its types " ++ String.concat(~sep=", ", ts)
       | Some(CI.MovedTo(p)) => "moved to " ++ p
       | None => "no hint",
     ),
@@ -72,7 +69,7 @@ let tests = (
           bool,
           "Html is not found as a type",
           true,
-          List.mem(Mark.TypFreeTypeVariable("Html"), t.marks),
+          List.mem(t.marks, Mark.TypFreeTypeVariable("Html"), ~equal=Poly.equal),
         );
         check(
           hint,

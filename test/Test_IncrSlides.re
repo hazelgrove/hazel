@@ -92,7 +92,7 @@ let case = (~slide, ~from, ~to_, ~nth=0, ()) => {
   let src = In_channel.with_open_bin(path, In_channel.input_all);
   let (term, map, elab) = elab_of(src);
   let (_, state) = eval(map, elab);
-  switch (List.nth_opt(int_lits(from, term), nth)) {
+  switch (List.nth(int_lits(from, term), nth)) {
   | None => fail(Printf.sprintf("%s: no int literal %d", slide, from))
   | Some(target) =>
     let edited = replace_int(~target, ~to_, term);
@@ -139,16 +139,13 @@ let no_errors = (slide, ()) => {
       map,
       [],
     )
-    |> List.sort_uniq(String.compare);
+    |> List.dedup_and_sort(~compare=String.compare);
   check(list(string), slide ++ ": no static errors", [], marks);
 };
 
 let tests = (
   "IncrSlides",
-  List.map(
-    slide =>
-      test_case(slide ++ ": no static errors", `Quick, no_errors(slide)),
-    [
+  List.map([
       "hair",
       "shoes",
       "arms",
@@ -158,8 +155,8 @@ let tests = (
       "full-body",
       "witch",
       "scenes",
-    ],
-  )
+    ], ~f=slide =>
+      test_case(slide ++ ": no static errors", `Quick, no_errors(slide)))
   @ [
     /* each slide's first ^choice is an inline use with a type
        argument, Drawing.^choice@<T>, whose type application's result

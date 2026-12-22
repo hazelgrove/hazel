@@ -51,7 +51,7 @@ let rec binder_name = (p: TermBase.Pat.t): option(string) =>
   | Parens(p)
   | Asc(p, _) => binder_name(p)
   | Var(name) when is_livelit_name(name) =>
-    Some(String.sub(name, 1, String.length(name) - 1))
+    Some(String.sub(name, ~pos=1, ~len=String.length(name) - 1))
   | _ => None
   };
 
@@ -102,8 +102,7 @@ let required_types = ["Model", "Action", "Expansion"];
    module shadowing semantics. */
 let module_members =
     (items: list(TermBase.Mod.t)): list((string, TermBase.Exp.t)) =>
-  List.fold_left(
-    (acc, item: TermBase.Mod.t) =>
+  List.fold_left(items, ~init=[], ~f=(acc, item: TermBase.Mod.t) =>
       switch (item.term) {
       | ModLet(p, e) =>
         switch (pat_name(p)) {
@@ -111,13 +110,10 @@ let module_members =
         | None => acc
         }
       | _ => acc
-      },
-    [],
-    items,
-  );
+      });
 
 let missing = (required: list(string), have: list((string, 'a))) =>
-  List.filter(r => !List.mem_assoc(r, have), required);
+  List.filter(required, ~f=r => !List.Assoc.mem(have, ~equal=String.equal, r));
 
 /* Check the definition's members against the builtin `Livelit` signature
    (BuiltinsADT.livelit, in scope as the type alias `Livelit`), which is the
@@ -151,8 +147,7 @@ let rec is_splice_ref_ty = (t: Typ.t): bool =>
   };
 
 let labeled_ty = (fields: list(Typ.t), n: string): option(Typ.t) =>
-  List.find_map(
-    (f: Typ.t) =>
+  List.find_map(fields, ~f=(f: Typ.t) =>
       switch (Typ.term_of(f)) {
       | TupLabel(l, v) =>
         switch (Typ.term_of(l)) {
@@ -160,9 +155,7 @@ let labeled_ty = (fields: list(Typ.t), n: string): option(Typ.t) =>
         | _ => None
         }
       | _ => None
-      },
-    fields,
-  );
+      });
 
 /* (ref=SpliceRef, value=t)  ~>  Some(t) */
 let rec pair_value_ty = (t: Typ.t): option(Typ.t) =>
@@ -201,32 +194,27 @@ let realized_livelit_sig =
     switch (Typ.term_of(ty)) {
     | Sig(items) =>
       let realize = (t: Typ.t): Typ.t =>
-        List.fold_left(
-          (t, name) =>
-            switch (List.assoc_opt(name, types)) {
+        List.fold_left(required_types, ~init=t, ~f=(t, name) =>
+            switch (List.Assoc.find(types, ~equal=String.equal, name)) {
             | Some(d) =>
               Typ.subst(d, IdTagged.FreshGrammar.TPat.var(name), t)
             | None => t
-            },
-          t,
-          required_types,
-        );
+            });
       let members =
         Sig.members(items)
-        |> List.map((mem: Sig.member) =>
+        |> List.map(~f=(mem: Sig.member) =>
              switch (mem) {
              | TypeAbstract(n) =>
-               switch (List.assoc_opt(n, types)) {
+               switch (List.Assoc.find(types, ~equal=String.equal, n)) {
                | Some(d) => Sig.TypeManifest(n, d)
                | None => mem
                }
              | Val(n, t) => Sig.Val(n, realize(t))
              | _ => mem
-             }
-           );
+             });
       Some(
         IdTagged.FreshGrammar.Typ.sig_(
-          List.map(Sig.item_of_member, members),
+          List.map(members, ~f=Sig.item_of_member),
         ),
       );
     | _ => None
@@ -304,12 +292,11 @@ let rec detect =
       };
     let types =
       sig_members
-      |> List.filter_map((mem: Sig.member) =>
+      |> List.filter_map(~f=(mem: Sig.member) =>
            switch (mem) {
            | TypeManifest(n, ty) => Some((n, ty))
            | _ => None
-           }
-         );
+           });
     switch (
       missing(required_members, members),
       missing(required_types, types),
@@ -325,9 +312,9 @@ let rec detect =
     | ([], []) =>
       Ok({
         members,
-        model_t: List.assoc("Model", types),
-        action_t: List.assoc("Action", types),
-        expansion_t: List.assoc("Expansion", types),
+        model_t: List.Assoc.find_exn(types, ~equal=String.equal, "Model"),
+        action_t: List.Assoc.find_exn(types, ~equal=String.equal, "Action"),
+        expansion_t: List.Assoc.find_exn(types, ~equal=String.equal, "Expansion"),
         tparam: None,
         vparam: false,
       })
@@ -359,23 +346,21 @@ let livelit_ana_ty =
     )
     /* fun p -> { ... } is analyzed against ? -> <signature>: the
        parameter's type is whatever its pattern says. */
-    |> Option.map(sig_ =>
+    |> Option.map(~f=sig_ =>
          vparam
            ? (
                Arrow(IdTagged.FreshGrammar.Typ.unknown(Internal), sig_): Typ.term
              )
              |> Typ.temp
-           : sig_
-       )
+           : sig_)
     /* typfun A -> { ... } is analyzed against forall A. <signature>. */
-    |> Option.map(sig_ =>
+    |> Option.map(~f=sig_ =>
          switch (tparam) {
          | Some(a) =>
            (Poly(IdTagged.FreshGrammar.TPat.var(a), sig_): Typ.term)
            |> Typ.temp
          | None => sig_
-         }
-       )
+         })
   };
 
 let unknown = () => IdTagged.FreshGrammar.Typ.unknown(Internal);
@@ -403,28 +388,25 @@ let shape_of = (e: TermBase.Exp.t): option(ProjectorShape.t) => {
     switch (strip_parens(ctr).term) {
     | Constructor("Inline", _) =>
       int_of(arg)
-      |> Option.map(w =>
+      |> Option.map(~f=w =>
            {
              ProjectorShape.horizontal: w,
              vertical: Inline,
-           }
-         )
+           })
     | Constructor("Block", _) =>
       pair_of(arg)
-      |> Option.map(((w, h)) =>
+      |> Option.map(~f=((w, h)) =>
            {
              ProjectorShape.horizontal: w,
              vertical: h <= 1 ? Inline : Block(h - 1),
-           }
-         )
+           })
     | Constructor("Tab", _) =>
       pair_of(arg)
-      |> Option.map(((w, h)) =>
+      |> Option.map(~f=((w, h)) =>
            {
              ProjectorShape.horizontal: w,
              vertical: h <= 1 ? Inline : Tab(h - 1),
-           }
-         )
+           })
     | _ => None
     }
   | _ => None
@@ -532,14 +514,11 @@ let expose_splice_refs =
         }
       | (Tuple(xs), Prod(tys)) =>
         let labeled =
-          List.exists(
-            (x: TermBase.Exp.t) =>
+          List.exists(xs, ~f=(x: TermBase.Exp.t) =>
               switch (x.term) {
               | TupLabel(_) => true
               | _ => false
-              },
-            xs,
-          );
+              });
         let field = (i, x: TermBase.Exp.t) =>
           switch (x.term) {
           | TupLabel({term: Label(name), _} as l, xv) =>
@@ -551,16 +530,16 @@ let expose_splice_refs =
             | None => x
             }
           | _ when !labeled && List.length(xs) == List.length(tys) =>
-            expose(List.nth(tys, i), x)
+            expose(List.nth_exn(tys, i), x)
           | _ => x
           };
         {
           ...v,
-          term: (Tuple(List.mapi(field, xs)): TermBase.Exp.term),
+          term: (Tuple(List.mapi(xs, ~f=field)): TermBase.Exp.term),
         };
       | (ListLit(xs), List(t)) => {
           ...v,
-          term: (ListLit(List.map(expose(t), xs)): TermBase.Exp.term),
+          term: (ListLit(List.map(xs, ~f=expose(t))): TermBase.Exp.term),
         }
       /* A constructor's argument, at the type its variant gives: a Model
          like `+ Frozen(Int, SpliceRef) + Live(SpliceRef)` holds its
@@ -677,14 +656,14 @@ let rec path_key = (e: TermBase.Exp.t): option(string) =>
   | Var(x)
   | Constructor(x, _) => Some(x)
   | Dot(p, {term: Label(l), _}) =>
-    Option.map(k => k ++ "." ++ l, path_key(p))
+    Option.map(path_key(p), ~f=k => k ++ "." ++ l)
   | _ => None
   };
 let head_key = (e: TermBase.Exp.t): option(string) =>
   switch (strip_parens(e).term) {
   | LivelitName(n) => Some(n)
   | Dot(p, {term: LivelitName(n), _}) =>
-    Option.map(k => k ++ "." ++ n, path_key(p))
+    Option.map(path_key(p), ~f=k => k ++ "." ++ n)
   | _ => None
   };
 /* The head inside a direct use with parameters, `^a(args)(model)`, or
@@ -696,13 +675,13 @@ let ap_head = (e: TermBase.Exp.t): option((string, option(TermBase.Typ.t))) =>
     switch (head_key(f), strip_parens(f).term) {
     | (Some(k), _) => Some((k, None))
     | (None, TypAp(tf, ty)) =>
-      Option.map(k => (k, Some(ty)), head_key(tf))
+      Option.map(head_key(tf), ~f=k => (k, Some(ty)))
     | _ => None
     }
   | _ => None
   };
 let ap_head_key = (e: TermBase.Exp.t): option(string) =>
-  Option.map(fst, ap_head(e));
+  Option.map(ap_head(e), ~f=fst);
 
 /* ==================== Macro expansion (Sec. 3.2.5) ====================
    A Macro livelit's use means its quoted function applied to the code of
@@ -838,7 +817,7 @@ let run_macro_expand =
     let* body = BuiltinsADT.code_of_exp_value(~apply, code);
     let* refs =
       switch (strip_value(refs).term) {
-      | ListLit(items) => Util.OptUtil.sequence(List.map(ref_id, items))
+      | ListLit(items) => Util.OptUtil.sequence(List.map(items, ~f=ref_id))
       | _ => None
       };
     Some((body, refs));
@@ -908,11 +887,11 @@ let use_parts =
   switch (strip_use(use).term) {
   | Ap(_, head, model)
       when
-        switch (Option.bind(head_key(head), Ctx.lookup_livelit(ctx))) {
+        switch (Option.bind(head_key(head), ~f=Ctx.lookup_livelit(ctx))) {
         | Some({user_def: Some(_), vparam: false, _}) => true
         | _ => false
         } =>
-    switch (Option.bind(head_key(head), Ctx.lookup_livelit(ctx))) {
+    switch (Option.bind(head_key(head), ~f=Ctx.lookup_livelit(ctx))) {
     | Some(ll) => Some((runtime_ref(ll), model))
     | None => None
     }
@@ -931,7 +910,7 @@ let use_parts =
         let written =
           IdTagged.FreshGrammar.Exp.ap(Operators.Forward, head, args);
         let def =
-          switch (Option.bind(elab, e => Exp.find_by_id(Exp.rep_id(fn), e))) {
+          switch (Option.bind(elab, ~f=e => Exp.find_by_id(Exp.rep_id(fn), e))) {
           | Some(d) => d
           | None => written
           };
@@ -1001,7 +980,7 @@ let mk =
         LivelitCtx.name,
         id,
         model_t,
-        model_default: Exp.replace_all_ids(List.assoc("init", members)),
+        model_default: Exp.replace_all_ids(List.Assoc.find_exn(members, ~equal=String.equal, "init")),
         expansion_t,
         expand: mk_expand_dot(~name, ~expansion_t),
         action_t,
@@ -1009,7 +988,7 @@ let mk =
         view: (_model, _send) =>
           Virtual_dom.Vdom.Node.text("user-defined livelit"),
         shape:
-          switch (Option.bind(List.assoc_opt("shape", members), shape_of)) {
+          switch (Option.bind(List.Assoc.find(members, ~equal=String.equal, "shape"), ~f=shape_of)) {
           | Some(shape) => shape
           | None => default_shape
           },

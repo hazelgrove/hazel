@@ -139,7 +139,7 @@ module Target = {
   let find_selected_tile = (sel: selector, seg: Segment.t): option(Base.tile) =>
     switch (find_selector_index(sel, seg)) {
     | Some(i) =>
-      switch (List.nth_opt(seg, i)) {
+      switch (List.nth(seg, i)) {
       | Some(Piece.Tile(tile)) => Some(tile)
       | _ => None
       }
@@ -193,8 +193,7 @@ module Target = {
    * content, which is what makes a bare `of_splice` target resolve to
    * the whole splice. */
   let rec find_anchor = (id: Id.t, seg: Segment.t): option(cursor) =>
-    List.fold_left(
-      (found, p: Piece.t) =>
+    List.fold_left(seg, ~init=None, ~f=(found, p: Piece.t) =>
         switch (found) {
         | Some(_) => found
         | None =>
@@ -202,12 +201,8 @@ module Target = {
           | Tile(tile) =>
             tile.id == id
               ? Some(AtTile(tile))
-              : List.fold_left(
-                  (found, child) =>
-                    found == None ? find_anchor(id, child) : found,
-                  None,
-                  tile.children,
-                )
+              : List.fold_left(tile.children, ~init=None, ~f=(found, child) =>
+                    found == None ? find_anchor(id, child) : found)
           | Splice(s) =>
             s.id == id
               ? Some(AtSegment(s.content)) : find_anchor(id, s.content)
@@ -215,20 +210,17 @@ module Target = {
           | Grout(_)
           | Secondary(_) => None
           }
-        },
-      None,
-      seg,
-    );
+        });
 
   let apply_step = (cur: cursor, step: step): option(cursor) => {
     OptUtil.Syntax.(
       switch (cur, step) {
       | (AtTile(tile), IntoChild(i)) =>
-        let+ child = List.nth_opt(tile.children, i);
+        let+ child = List.nth(tile.children, i);
         AtSegment(child);
       | (AtSegment(seg), IntoSelected(sel, i)) =>
         let* tile = find_selected_tile(sel, seg);
-        let+ child = List.nth_opt(tile.children, i);
+        let+ child = List.nth(tile.children, i);
         AtSegment(child);
       | (AtSegment(_), IntoChild(_))
       | (AtTile(_), IntoSelected(_)) => None
@@ -243,14 +235,10 @@ module Target = {
     open OptUtil.Syntax;
     let* anchor = find_anchor(target.anchor, root);
     let* cur =
-      List.fold_left(
-        (cur, step) => {
+      List.fold_left(target.steps, ~init=Some(anchor), ~f=(cur, step) => {
           let* cur = cur;
           apply_step(cur, step);
-        },
-        Some(anchor),
-        target.steps,
-      );
+        });
     switch (cur) {
     | AtSegment(seg) => slice(seg, ~from=target.from, ~until=target.until)
     | AtTile(_) => None
@@ -470,15 +458,14 @@ let caret_point = (sub: t, z: Zipper.t): option(Point.t) =>
     switch (Siblings.neighbors(ZipperBase.sibs_with_sel(z))) {
     | (_, Some(r)) =>
       Measured.find_by_id(Piece.id(r), sub.splice.measured)
-      |> Option.map((m: Measured.measurement) =>
+      |> Option.map(~f=(m: Measured.measurement) =>
            Point.{
              row: m.origin.row,
              col: m.origin.col + Zipper.Caret.offset(z),
-           }
-         )
+           })
     | (Some(l), _) =>
       Measured.find_by_id(Piece.id(l), sub.splice.measured)
-      |> Option.map((m: Measured.measurement) => m.last)
+      |> Option.map(~f=(m: Measured.measurement) => m.last)
     | _ => None
     }
   };
