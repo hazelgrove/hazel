@@ -115,11 +115,6 @@ let known: list(exception_) = {
         "nested parens",
       ],
     ),
-    /* Skel.push_shunted pops a whole chain of commas (or of a sum's `+`s)
-       off the stack, and puts it back, for each one it adds. */
-    hold(2., MakeTerm, ["list", "tuple", "sum type"]),
-    hold(2., Syntax, ["list", "tuple", "sum type"]),
-    hold(2., Edit, ["list", "tuple", "sum type"]),
     /* CanonicalCompletion.complete_segment_deep regrouts at every level,
        and Segment.regrout goes through everything inside the level again. It
        happens in "nested recursive" too, but does not show by depth 4. */
