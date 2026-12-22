@@ -203,10 +203,12 @@ let run_suites = () => {
     run_and_report(~and_exit=true, ~argv=Stdlib.Sys.argv, name, suites);
   Junit.to_file(
     Junit.make([suite]),
-    Option.value(
-      Stdlib.Sys.getenv_opt("HAZEL_JUNIT_PATH"),
-      ~default="junit_tests.xml",
-    ),
+    /* Empty counts as unset, as in run_node.sh. */
+    switch (Stdlib.Sys.getenv_opt("HAZEL_JUNIT_PATH")) {
+    | None
+    | Some("") => "junit_tests.xml"
+    | Some(path) => path
+    },
   );
   if (!List.is_empty(reruns^)) {
     Stdlib.print_endline(

@@ -455,6 +455,12 @@ test('a whole run in which no test ran fails', real, () => {
   assert.match(stderr, /no tests ran/);
 });
 
+test('an empty HAZEL_JUNIT_PATH means the default', real, () => {
+  const { xml } =
+    expectReal(0, ['test', '^SuiteShard$'], { HAZEL_JUNIT_PATH: '' });
+  assert.ok(parse(xml).counts.tests > 0);
+});
+
 // merge_junit.js passes reports that count failures, so CI depends on this.
 test('a failing test fails the runner', real, () => {
   // BrowserCheck reads index.html, which is not to be found from here.
