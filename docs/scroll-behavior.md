@@ -1,6 +1,6 @@
 # Scroll Behavior
 
-Last updated 2026-02-14
+Last updated 2026-12-22
 
 ## The Problem
 
@@ -23,6 +23,11 @@ depending on how the user is interacting:
   selection by dragging, and may drag past the visible area. The viewport
   needs to scroll to follow, but smoothly and continuously — not by
   jumping to the caret position after each selection-resize action.
+
+Two containers scroll. `#main` scrolls the page up and down. A cell's code
+scrolls sideways in a box of its own (`.code-scroll`, `JsUtil.CodeScroll`),
+so that a long line doesn't widen the cell; any line numbers stick to the
+box's left edge. A derivation's conclusion has no such box.
 
 Conflating these cases causes scroll jumps: you scroll away from the
 caret, click somewhere visible, and the viewport snaps back. Or you start
@@ -83,10 +88,14 @@ After rendering, the `after_display` hook in `Main.re` calls
 `JsUtil.scroll_cursor_into_view_if_needed`, which:
 
 1. Finds the `#caret` SVG element in the DOM
-2. Finds the nearest scrollable ancestor (walks up the DOM looking for an
-   element with `scrollHeight > clientHeight`)
-3. Computes a **margin** of 10% of the container height
-4. If the caret is above `container.top + margin`, scrolls up just enough
+2. Scrolls the caret's code box sideways, if it has one, by the least that
+   brings the caret within the visible code (the box less its line numbers),
+   with a **margin** of 10% of that width on each side
+3. Finds the nearest ancestor that the user can scroll vertically (walks up
+   the DOM looking for an element with `scrollHeight > clientHeight` whose
+   `overflow-y` is `auto` or `scroll`)
+4. Computes a **margin** of 10% of the container height
+5. If the caret is above `container.top + margin`, scrolls up just enough
    to place it at that boundary. If below `container.bottom - margin`,
    scrolls down. Otherwise does nothing.
 
@@ -99,10 +108,10 @@ and doesn't continuously track.
 - `CodeEditable.re` — `scroll_active` in `Updated.return`
 - `Main.re` — `scroll_to_caret` ref, `after_display` hook
 - `JsUtil.re` — `scroll_cursor_into_view_if_needed`,
-  `find_scroll_container`, `adjust_scroll`
+  `find_scroll_container`, `adjust_scroll`, `CodeScroll.scroll_into_view`
 
-**Tuning:** The margin is `margin_ratio = 0.10` (10%) in
-`scroll_cursor_into_view_if_needed`. Increase for more context around the
+**Tuning:** The margin is 10% both ways: in `scroll_vertically_into_view`,
+and in `CodeScroll.reveal_delta` for the code box. Increase for more context around the
 caret after scroll; decrease to allow the caret closer to the viewport
 edge before triggering.
 
@@ -126,13 +135,14 @@ predictable speed, and it keeps running even when the mouse isn't moving.
 
 ### How it works
 
-When the pointer is near the top or bottom edge of the `#main` container
-(or past it entirely), `EdgeScroll` starts a `setInterval` timer. Each
-tick:
+When the pointer is near the top or bottom edge of the `#main` container,
+or the left or right edge of the code box the drag is in (or past it
+entirely), `EdgeScroll` starts a `setInterval` timer. Each tick:
 
-1. Scrolls the container by a delta proportional to how close the pointer
-   is to the edge (zero at the inner boundary of the edge zone, maximum
-   at the container edge, maximum when past it entirely)
+1. Scrolls each container by a delta proportional to how close the pointer
+   is to its edge (zero at the inner boundary of the edge zone, maximum
+   at the container edge, maximum when past it entirely), and zero once the
+   container has no further to scroll that way
 2. Invokes an `on_scroll` callback that recomputes the grid position for
    the pointer's pixel coordinates — the new scroll offset changes the
    result of `getBoundingClientRect`, so the same pixel position maps to
@@ -144,8 +154,9 @@ tick:
 - **Starts** when `drag_select` detects the pointer in the edge zone
   during an active drag
 - **Stops** on pointer-up or stuck-state recovery
-- **Pauses** when the pointer moves back to the center (timer cleared;
-  restarts if the pointer re-enters the edge zone)
+- **Pauses** when the pointer moves back to the center, or when neither
+  container can scroll further (timer cleared; the next pointer move in an
+  edge zone restarts it)
 
 **Key files:**
 - `EdgeScroll.re` — timer, delta computation, tick, parameters
