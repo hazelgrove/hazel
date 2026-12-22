@@ -6405,6 +6405,90 @@ let fold_tests = [
   ),
 ];
 
+/* Law: extending a selection moves only its focus, so any run of extending
+ * steps, of any size and in any direction, leaves the starting point where
+ * it was. */
+let extending_keeps_start = {
+  let by_char: list(Action.move) = [
+    Local(Left, ByChar),
+    Local(Right, ByChar),
+    Local(Left, BySmart),
+    Local(Right, BySmart),
+    Vertical(Up, ByChar),
+    Vertical(Down, ByChar),
+    Point(Point.mk(~row=0, ~col=6), Some(ByChar)),
+    Point(Point.mk(~row=1, ~col=1), Some(BySmart)),
+  ];
+  let by_token: list(Action.move) = [
+    Local(Left, ByToken),
+    Local(Right, ByToken),
+    Vertical(Up, ByToken),
+    Vertical(Down, ByToken),
+    Point(Point.mk(~row=0, ~col=6), Some(ByToken)),
+    Line(Left),
+    Line(Right),
+    Start,
+    End,
+  ];
+  let start = (z: Zipper.t): Point.t => {
+    /* Smart rounding draws the start at its token's edge but keeps the
+     * point itself, which is what must not move. */
+    let z = {
+      ...z,
+      selection: {
+        ...z.selection,
+        smart_rounded: false,
+      },
+    };
+    let measured = CachedSyntax.init(z).measured;
+    Zipper.selection_anchor_point(measured, z)
+    |> Option.value(~default=Zipper.Caret.point(measured, z));
+  };
+  /* With nothing selected, a step by token from inside a token selects all
+   * of that token: it starts a selection rather than extending one. */
+  let starts_with_whole_token = (z: Zipper.t, step) =>
+    switch (z.selection.content, z.caret) {
+    | ([], Inner(_)) => List.mem(by_token, step, ~equal=Action.equal_move)
+    | ([], Outer)
+    | ([_, ..._], Outer | Inner(_)) => false
+    };
+  let rec holds = (z, steps) =>
+    switch (steps) {
+    | [] => true
+    | [step, ...steps] =>
+      switch (perform_one(Select(Resize(step)), z)) {
+      /* Whatever the reason, a refused step leaves the zipper as it was */
+      | Error(_) => holds(z, steps)
+      | Ok(z') =>
+        (
+          starts_with_whole_token(z, step)
+          || Point.equals(start(z), start(z'))
+        )
+        && holds(z', steps)
+      }
+    };
+  let programs =
+    QCheck.oneof_list(
+      ~print=Fn.id,
+      [
+        "foo hello",
+        "let ab = (12, 34) in\nab + cd",
+        "if ab then # cd # ef\nelse [gh]",
+      ],
+    );
+  let steps =
+    QCheck.(list_small(oneof_list(~print=show_move, by_char @ by_token)));
+  QCheck.Test.make(
+    ~name="Extending a selection never moves its starting point",
+    ~count=200,
+    QCheck.(triple(programs, int_bound(30), steps)),
+    ((text, chars_after, steps)) => {
+      let chars_after = min(chars_after, List.length(Token.to_list(text)));
+      holds(perform(parse_text(text), mv_l(chars_after)), steps);
+    },
+  );
+};
+
 let tests = [
   ("Editing.Fold", fold_tests),
   ("Editing.PendingDelim", pending_delim_tests),
@@ -6438,6 +6522,10 @@ let tests = [
   ("Editing.IncompleteListDump", incomplete_list_dump_tests),
   ("Editing.CrossBoundaryPaste", cross_boundary_paste_tests),
   ("Editing.CharSelection", char_selection_tests),
+  (
+    "Editing.ExtendSelection",
+    [QCheck_alcotest.to_alcotest(extending_keeps_start)],
+  ),
   ("Editing.PasteOverSelection", paste_over_selection_tests),
   ("Editing.MultiDelimSelectionBugs", multi_delim_selection_bug_tests),
   ("Editing.MultiDelimBackpackBugs", multi_delim_backpack_tests),
