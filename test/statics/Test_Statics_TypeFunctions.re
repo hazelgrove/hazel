@@ -804,6 +804,40 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
       },
     ),
     test_case(
+      "an alias application that reduces to a type variable is that variable",
+      `Quick,
+      () => {
+        let no_errors = src => no_errors(src, src);
+        no_errors(
+          {|type Id(t) = t in typfun a -> fun (x : a) -> let y : Id(a) = x in y|},
+        );
+        no_errors(
+          {|type Id(t) = t in typfun a -> fun (x : Id(a)) -> let y : a = x in y|},
+        );
+        no_errors(
+          {|type Const(t, u) = t in typfun a -> fun (x : a) -> let y : Const(a, Int) = x in y|},
+        );
+        /* The other forms that reduce: a projection and a recursive family. */
+        no_errors(
+          {|typfun a -> type P = (l=a, m=Int) in fun (x : a) -> let y : P.l = x in y|},
+        );
+        no_errors(
+          {|type Const(t, u) = t in type G(t) = Const(t, G(t)) in typfun a -> fun (x : a) -> let y : G(a) = x in y|},
+        );
+        /* Another variable is still another type. */
+        check(
+          int,
+          "Id(b) is not a",
+          1,
+          List.length(
+            static_errors(
+              {|type Id(t) = t in typfun a, b -> fun (x : a) -> let y : Id(b) = x in y|},
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
       "a recursive family compares the same before and after it is reduced",
       `Quick,
       () => {

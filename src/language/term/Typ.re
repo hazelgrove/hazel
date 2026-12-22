@@ -2524,6 +2524,7 @@ let max_family_unfoldings = 64;
 let rec meet =
         (~seen: list((t, t))=[], ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
   let meet' = meet(~seen, ctx);
+  let is_alias = name => Option.is_some(Ctx.lookup_alias(ctx, name));
   let is_family = ty => Option.is_some(recursive_head(ty));
   let is_reducible = ty =>
     !is_family(ty) && !equal(ty, weak_head_normalize(ctx, ty));
@@ -2584,11 +2585,11 @@ let rec meet =
       | (None, None) => None
       };
     }
-  | (Var(name), _) =>
+  | (Var(name), _) when is_alias(name) =>
     let* ty_name = Ctx.lookup_alias(ctx, name);
     let+ ty_meet = meet'(ty_name, ty2);
     equal(ty_name, ty_meet) ? ty1 : ty_meet;
-  | (_, Var(name)) =>
+  | (_, Var(name)) when is_alias(name) =>
     let* ty_name = Ctx.lookup_alias(ctx, name);
     let+ ty_meet = meet'(ty_name, ty1);
     equal(ty_name, ty_meet) ? ty2 : ty_meet;
@@ -2655,6 +2656,10 @@ let rec meet =
     through_unrolling(ty1, ty2, (~seen, ty1') => meet(~seen, ctx, ty1', ty2))
   | (_, Rec(_)) =>
     through_unrolling(ty2, ty1, (~seen, ty2') => meet(~seen, ctx, ty1, ty2'))
+  /* An abstract type variable meets only itself. It is a head normal form
+     like the type formers below, so it is judged only here, once the other
+     side has no head left to reduce: `Id(a)` is `a`. */
+  | (Var(_), _) => None
   | (Poly(tp1, body1), Poly(tp2, body2)) =>
     let* (tp, body1, body2) = shared_binders(ctx, tp1, body1, tp2, body2);
     let+ ty_body = meet(~seen, bind_apart(ctx, tp), body1, body2);
