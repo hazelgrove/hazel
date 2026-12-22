@@ -105,4 +105,6 @@ test
     (favorite_color="blue", `Bob`=Some(12), `Alice`=None, `Eve`=None),
     (favorite_color="green", `Bob`=None, `Alice`=Some(17), `Eve`=None),
     (favorite_color="red", `Bob`=None, `Alice`=None, `Eve`=Some(13))
-  ] end
+  ] end;
+# distinct keeps one of each value #
+test distinct([1, 2, 1, 1]) == [2, 1] end
