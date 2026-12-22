@@ -227,6 +227,19 @@ let parse_exp = (s: string) => {
   };
 };
 
+let parse_typ = (s: string): Typ.t =>
+  switch (
+    Haz3lcore.Parser.to_segment(s, ~root=Typ)
+    |> Option.bind(~f=Haz3lcore.MakeTerm.for_projection)
+  ) {
+  | Some(Typ(ty)) => ty
+  | Some(
+      Exp(_) | Pat(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) |
+      Any(_),
+    )
+  | None => Alcotest.fail("Failed to parse type: " ++ s)
+  };
+
 let annotate_static_errors = (exp: TermBase.exp_t, info_map: Statics.Map.t) => {
   Grammar.map_exp_annotation(
     ({ ids, _ }: IdTagged.IdTag.t) => {

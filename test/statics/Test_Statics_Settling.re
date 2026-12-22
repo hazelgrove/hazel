@@ -308,6 +308,23 @@ let refines = (name, ~ana, ~syn, expected) =>
     )
   );
 
+/* As `refines`, with the types as written. This shows the order of a sum's
+   constructors, which type equality ignores. */
+let refines_written = (name, ~ana, ~syn, expected) =>
+  test_case(name, `Quick, () =>
+    check(
+      string,
+      "refined",
+      expected,
+      StaticsBase.refined_where_consistent(
+        Builtins.ctx_init(Some(Int)),
+        parse_typ(ana),
+        parse_typ(syn),
+      )
+      |> Typ.pretty_print,
+    )
+  );
+
 /* Writing `ann` where `ana` is expected marks one type: the part of `ann`
    that does not fit, written `on`. */
 let misfit = (name, ~ana, ~ann, ~on, message) =>
@@ -1470,6 +1487,30 @@ let tests = (
         "Typ: Expecting type Int but got inconsistent type String",
       ],
     ),
+    marks_by_sort(
+      "A fix binder that does not fit within a constructor's argument keeps ana for the rest",
+      {|let x : (+ A(Int, Bool) + B) = fix (x : (+ A(String, ?) + B)) -> A("s", "no") in x|},
+      [
+        "Exp: Expecting type Bool but got inconsistent type String",
+        "Typ: Expecting type Int but got inconsistent type String",
+      ],
+    ),
+    marks_by_sort(
+      "A fix binder with another constructor keeps ana for the constructors that fit",
+      {|let x : (+ A(Int, Bool) + B) = fix (x : (+ C + A(Int, ?))) -> A(1, "no") in x|},
+      [
+        "Exp: Expecting type Bool but got inconsistent type String",
+        "Typ: Expecting type + A(Int, Bool) + B but got inconsistent type + C + A(Int, ?)",
+      ],
+    ),
+    marks_by_sort(
+      "A fix binder with an unknown constructor keeps ana for the constructors it leaves out",
+      {|let x : (+ A(Int) + B(Bool)) = fix (x : (+ A(String) + ?)) -> B("no") in x|},
+      [
+        "Exp: Expecting type Bool but got inconsistent type String",
+        "Typ: Expecting type + A(Int) + B(Bool) but got inconsistent type + A(String) + ?",
+      ],
+    ),
     types_of(
       "A function's syn type keeps its body's error",
       "let f : Int -> Bool = fun x -> x + 1 in f",
@@ -1702,6 +1743,48 @@ let tests = (
       ~ana=T.(rec_(TP.var("a"), prod([int(), var("a")]))),
       ~syn=T.(rec_(TP.var("b"), prod([bool(), unknown(Internal)]))),
       T.(rec_(TP.var("b"), prod([bool(), var("b")]))),
+    ),
+    refines_written(
+      "Refinement pairs a sum's arguments by constructor, in the order syn is written in",
+      ~ana="+ A(Int, Int) + B(Int) + C(Bool)",
+      ~syn="+ C(?) + A(Bool, ?) + B(?)",
+      "C(Bool) + A((Bool, Int)) + B(Int)",
+    ),
+    refines_written(
+      "Refinement leaves a constructor ana does not have as it is, and adds none",
+      ~ana="+ A(Int) + B(Int)",
+      ~syn="+ C(?) + A(?)",
+      "C(?) + A(Int)",
+    ),
+    refines_written(
+      "Refinement leaves a constructor with an argument on one side only as it is",
+      ~ana="+ A + B(Int) + C(Int)",
+      ~syn="+ A(?) + B + C(?)",
+      "A(?) + B + C(Int)",
+    ),
+    refines_written(
+      "Refinement reads syn's unknown constructor as those only ana has",
+      ~ana="+ A(Int) + B(Int) + C",
+      ~syn="+ ? + D(?) + A(Bool)",
+      "D(?) + A(Bool) + B(Int) + C",
+    ),
+    refines_written(
+      "Refinement keeps an unknown constructor that both have",
+      ~ana="+ A(Int) + B(Int) + ?",
+      ~syn="+ A(Bool) + ?",
+      "A(Bool) + B(Int) + ?",
+    ),
+    refines_written(
+      "Refinement does not take an unknown constructor from ana",
+      ~ana="+ A(Int, Int) + ?",
+      ~syn="+ A(Bool, ?) + B(?)",
+      "A((Bool, Int)) + B(?)",
+    ),
+    refines_written(
+      "Refinement reads each repeat of a constructor against ana's first",
+      ~ana="+ A(Int, Int) + A(String, String) + B",
+      ~syn="+ A(Bool, ?) + B + A(?, Bool)",
+      "A((Bool, Int)) + B + A((Int, Bool))",
     ),
     refines(
       "Refinement leaves a type of another form as it is",

@@ -275,10 +275,10 @@ let fixed_typ = (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): Typ.t =>
 
 /* `syn` refined by `ana` where the two agree: their meet if they have one;
    otherwise, for products of one size, arrows, lists, entries with one
-   label, or the bodies of two `poly` or two `rec` types read under one
-   binder, each part refined on its own; otherwise `syn`. So a binder that
-   conflicts with `ana` in one part still has what `ana` expects of the
-   others. */
+   label, the arguments of the constructors two sums share, or the bodies of
+   two `poly` or two `rec` types read under one binder, each part refined on
+   its own; otherwise `syn`. So a binder that conflicts with `ana` in one part
+   still has what `ana` expects of the others. */
 let rec refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t =>
   switch (Typ.meet(ctx, ana, syn)) {
   | Some(ty) => ty
@@ -322,6 +322,9 @@ let rec refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t =
         Arrow(refine(ana_in, syn_in), refine(ana_out, syn_out)) |> Typ.temp
       | (List(ana_elem), List(syn_elem)) =>
         List(refine(ana_elem, syn_elem)) |> Typ.temp
+      | (Sum(ana_ctrs), Sum(syn_ctrs)) =>
+        Sum(ConstructorMap.refine(refine, ~ana=ana_ctrs, ~syn=syn_ctrs))
+        |> Typ.temp
       | (Poly(ana_tp, ana_body), Poly(syn_tp, syn_body)) =>
         let (tp, body) = under_binder(ana_tp, ana_body, syn_tp, syn_body);
         Poly(tp, body) |> Typ.temp;

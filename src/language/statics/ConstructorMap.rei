@@ -24,6 +24,11 @@ let venn_regions:
 let meet:
   (('a, 'a) => bool, ('a, 'a) => option('a), t('a), t('a)) =>
   option(t('a));
+/* `syn`, with each argument refined against the one `ana` gives the same
+   constructor. An unknown entry of `syn` stands for the entries only `ana`
+   has, which replace it, as in `meet`. The order is `syn`'s, with those
+   entries last. */
+let refine: (('a, 'a) => 'a, ~ana: t('a), ~syn: t('a)) => t('a);
 let match_synswitch:
   (('a, 'a) => 'a, ('a, 'a) => bool, t('a), t('a)) => t('a);
 let equal: (('a, 'a) => bool, t('a), t('a)) => bool;
