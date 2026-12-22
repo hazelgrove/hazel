@@ -160,6 +160,7 @@ let cell_calculate =
     (
       ~is_edited,
       ~statics_mode=Web.StaticsMode.Normal,
+      ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
       ~queued,
       cell: Web.CellEditor.Model.t,
     ) =>
@@ -167,6 +168,7 @@ let cell_calculate =
     ~settings=CoreSettings.on,
     ~is_edited,
     ~statics_mode,
+    ~autoprobe_mode,
     ~queue_worker=Some(request => queued := [request, ...queued^]),
     ~stitch=Fn.id,
     cell,
@@ -201,6 +203,100 @@ let cell_zipper = (cell: Web.CellEditor.Model.t) =>
 
 let cell_samples = (cell: Web.CellEditor.Model.t, id: Id.t) =>
   samples_of(Web.EvalResult.Model.dynamics(cell.result), id);
+
+/* An edit's first pass still sees the previous program's result. A
+   focus request must wait for the re-run, not settle on those samples. With Auto Probe the
+   editor resolves requests a second time, after updating the probes. */
+let request_after_edit = (name, autoprobe_mode) =>
+  test_case(
+    "A focus request after an edit waits for the re-run" ++ name,
+    `Quick,
+    () => {
+      let queued = ref([]);
+      let cell_calculate = cell_calculate(~autoprobe_mode);
+      let z =
+        switch (
+          Haz3lcore.Parser.to_zipper(
+            ~root=Exp,
+            "let f = fun x -> ^^probe(x * 10) in f(1)",
+          )
+        ) {
+        | Some(z) => z
+        | None => fail("Failed to parse")
+        };
+      let probe_id =
+        switch (z.refractors.manuals) {
+        | [(id, _)] => id
+        | _ => fail("expected one probe")
+        };
+      let cell =
+        Web.CellEditor.Model.mk(Haz3lcore.Editor.Model.mk(~root=Exp, z))
+        |> cell_calculate(~is_edited=true, ~queued)
+        |> deliver(~queued)
+        |> cell_calculate(~is_edited=false, ~queued);
+      check(
+        int,
+        "the first run's samples",
+        1,
+        List.length(cell_samples(cell, probe_id)),
+      );
+      let edited =
+        switch (
+          Haz3lcore.Parser.to_zipper(
+            ~root=Exp,
+            ~zipper_init=cell_zipper(cell),
+            " + f(2)",
+          )
+        ) {
+        | Some(z) => Haz3lcore.ProbePerform.set_pending_probe([probe_id], z)
+        | None => fail("Failed to edit")
+        };
+      let cell = {
+        ...cell,
+        editor: {
+          ...cell.editor,
+          editor: Haz3lcore.Editor.Model.mk(~root=Exp, edited),
+        },
+      };
+      let cell =
+        cell_calculate(~is_edited=true, ~statics_mode=Defer, ~queued, cell);
+      check(
+        bool,
+        "the re-run waits for statics",
+        true,
+        List.is_empty(queued^),
+      );
+      check(
+        bool,
+        "until statics refresh, the request waits",
+        true,
+        Option.is_some(cell_zipper(cell).refractors.pending_probe_cursor),
+      );
+      let cell =
+        cell_calculate(~is_edited=false, ~statics_mode=Force, ~queued, cell);
+      check(bool, "the edit is re-run", true, !List.is_empty(queued^));
+      check(
+        bool,
+        "until it is, the request waits",
+        true,
+        Option.is_some(cell_zipper(cell).refractors.pending_probe_cursor),
+      );
+      let cell =
+        cell |> deliver(~queued) |> cell_calculate(~is_edited=false, ~queued);
+      check(
+        bool,
+        "on the re-run's result it resolves",
+        true,
+        Option.is_none(cell_zipper(cell).refractors.pending_probe_cursor),
+      );
+      check(
+        int,
+        "the re-run's samples",
+        2,
+        List.length(cell_samples(cell, probe_id)),
+      );
+    },
+  );
 
 let tests = (
   "Evaluator.StreamingFocus",
@@ -438,103 +534,7 @@ let early = run(0, [1, 2]) in
         );
       },
     ),
-    /* An edit's first pass still sees the previous program's result. A
-       focus request must wait for the re-run, not settle on those samples. */
-    test_case(
-      "A focus request after an edit waits for the re-run",
-      `Quick,
-      () => {
-        let queued = ref([]);
-        let z =
-          switch (
-            Haz3lcore.Parser.to_zipper(
-              ~root=Exp,
-              "let f = fun x -> ^^probe(x * 10) in f(1)",
-            )
-          ) {
-          | Some(z) => z
-          | None => fail("Failed to parse")
-          };
-        let probe_id =
-          switch (z.refractors.manuals) {
-          | [(id, _)] => id
-          | _ => fail("expected one probe")
-          };
-        let cell =
-          Web.CellEditor.Model.mk(Haz3lcore.Editor.Model.mk(~root=Exp, z))
-          |> cell_calculate(~is_edited=true, ~queued)
-          |> deliver(~queued)
-          |> cell_calculate(~is_edited=false, ~queued);
-        check(
-          int,
-          "the first run's samples",
-          1,
-          List.length(cell_samples(cell, probe_id)),
-        );
-        let edited =
-          switch (
-            Haz3lcore.Parser.to_zipper(
-              ~root=Exp,
-              ~zipper_init=cell_zipper(cell),
-              " + f(2)",
-            )
-          ) {
-          | Some(z) =>
-            Haz3lcore.ProbePerform.set_pending_probe([probe_id], z)
-          | None => fail("Failed to edit")
-          };
-        let cell = {
-          ...cell,
-          editor: {
-            ...cell.editor,
-            editor: Haz3lcore.Editor.Model.mk(~root=Exp, edited),
-          },
-        };
-        let cell =
-          cell_calculate(~is_edited=true, ~statics_mode=Defer, ~queued, cell);
-        check(
-          bool,
-          "the re-run waits for statics",
-          true,
-          List.is_empty(queued^),
-        );
-        check(
-          bool,
-          "until statics refresh, the request waits",
-          true,
-          Option.is_some(cell_zipper(cell).refractors.pending_probe_cursor),
-        );
-        let cell =
-          cell_calculate(
-            ~is_edited=false,
-            ~statics_mode=Force,
-            ~queued,
-            cell,
-          );
-        check(bool, "the edit is re-run", true, !List.is_empty(queued^));
-        check(
-          bool,
-          "until it is, the request waits",
-          true,
-          Option.is_some(cell_zipper(cell).refractors.pending_probe_cursor),
-        );
-        let cell =
-          cell
-          |> deliver(~queued)
-          |> cell_calculate(~is_edited=false, ~queued);
-        check(
-          bool,
-          "on the re-run's result it resolves",
-          true,
-          Option.is_none(cell_zipper(cell).refractors.pending_probe_cursor),
-        );
-        check(
-          int,
-          "the re-run's samples",
-          2,
-          List.length(cell_samples(cell, probe_id)),
-        );
-      },
-    ),
+    request_after_edit("", Off),
+    request_after_edit(", with Auto Probe", All),
   ],
 );
