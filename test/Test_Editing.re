@@ -6299,7 +6299,36 @@ let first_ap_rep_id = (z: Zipper.t): option(Id.t) =>
        }
      );
 
-let nullary_merge_id_tests = [
+/* The merged `ifthen` or `thenelse` must not take the id of the if-tile,
+ * whose third delimiter is still there: reassembly would crash. */
+let long_tile_merge = (name, ~start, ~expected) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z = mk(start) |> perform(Zipper.init());
+      let z =
+        perform(z, sel_l(3) @ [Action.Destruct(Local(Left, ByChar))]);
+      check(
+        testable(Fmt.string, String.equal),
+        "textual result",
+        expected,
+        printer(z),
+      );
+    },
+  );
+
+let shard_merge_tests = [
+  long_tile_merge(
+    "Deleting all between `if` and `then` merges without crashing",
+    ~start="if x ¦then y else z",
+    ~expected="if¦then~ y else z",
+  ),
+  long_tile_merge(
+    "Deleting all between `then` and `else` merges without crashing",
+    ~start="if x then y ¦else z",
+    ~expected="if x~ then¦else~ z",
+  ),
   test_case(
     "Ap keeps its id when deleting the argument merges `()` (#2410)",
     `Quick,
@@ -6418,5 +6447,5 @@ let tests = [
   ("Editing.CrossBoundary", cross_boundary_tests),
   ("Editing.InnerDestruct", inner_destruct_tests),
   ("Editing.Grapheme", grapheme_tests),
-  ("Editing.NullaryMergeId", nullary_merge_id_tests),
+  ("Editing.ShardMerge", shard_merge_tests),
 ];

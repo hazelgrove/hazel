@@ -393,14 +393,18 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
 let merge_or_noop = (z: t, ~root): t =>
   switch (will_merge(z)) {
   | Some((l, r)) =>
-    /* When the merged tokens are two shards of the same tile (e.g. the
-     * `(` and `)` of an ap collapsing into the nullary-ap token `()`
-     * when its argument is deleted), keep that tile's id so state keyed
-     * on the enclosing term's id (e.g. probes) survives the merge.
-     * Otherwise replace_shard picks the id (right monotile or fresh). */
+    /* The merged token takes the place of both neighbors. When they are the
+     * two shards of one tile (e.g. the `(` and `)` of an ap collapsing into
+     * the nullary-ap token `()` when its argument is deleted), it keeps that
+     * tile's id, so state keyed on the term's id (e.g. probes) survives. A
+     * longer tile has another shard still holding the id (`if` and `then`
+     * merging into `ifthen` leave `else`), and reassembly would take two
+     * pieces sharing an id for one tile, so there replace_shard picks. */
     let id =
       switch (Zipper.generalized_neighbors(z)) {
-      | (Some(Tile(lt)), Some(Tile(rt))) when lt.id == rt.id => Some(lt.id)
+      | (Some(Tile(lt)), Some(Tile(rt)))
+          when lt.id == rt.id && Tile.arity(lt) == 2 =>
+        Some(lt.id)
       | (Some(Tile(_)), Some(Tile(_))) => None
       | (
           None | Some(Grout(_) | Secondary(_) | Projector(_)),
