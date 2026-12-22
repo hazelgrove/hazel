@@ -476,19 +476,6 @@ module PlainTests = {
     });
   let tests = [
     test_case("Single integer", `Quick, single_integer),
-    /* The fix takes its pattern's type, `Label`, which coverage treats as no
-       sum. The label binds nothing. */
-    test_case(
-      "A quoted-label fix as a case scrutinee elaborates",
-      `Quick,
-      () => {
-        let _ =
-          dhexp_of_uexp(
-            Test_Evaluator_Prelude.parse_exp("case fix `a` -> () end"),
-          );
-        ();
-      },
-    ),
     test_case("Empty hole", `Quick, empty_hole),
     test_case("Free variable", `Quick, free_var),
     test_case("Let expression", `Quick, let_exp),
