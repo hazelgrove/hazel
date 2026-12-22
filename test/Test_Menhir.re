@@ -2073,6 +2073,15 @@ let found_agreement = [
     "Ascribed poly body with a tuple extension",
     {|let x : poly a -> (x=a) ... (y=Int) = ? in x|},
   ),
+  /* A constructor pattern with several arguments as a parameter. */
+  menhir_maketerm_equivalent_test(
+    "Fun parameter applied to two arguments",
+    {|fun A(x, y) -> x|},
+  ),
+  menhir_maketerm_equivalent_test(
+    "Fun parameter applied to labeled and plain arguments",
+    {|fun A(x=y, z), w -> y|},
+  ),
 ];
 
 let found_read_back = [

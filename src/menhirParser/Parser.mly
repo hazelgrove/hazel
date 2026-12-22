@@ -510,6 +510,7 @@ funConsElem:
        because a parameter reduces to funConsElem, never back to `pat`. *)
     | f = funConsElem; OPEN_PAREN; a = pat; CLOSE_PAREN { ApPat(f, a) }
     | f = funConsElem; UNIT { ApPat(f, TuplePat([])) }
+    | f = funConsElem; OPEN_PAREN; a = tupPatEntry; COMMA; tl = separated_nonempty_list(COMMA, tupPatEntry); CLOSE_PAREN { ApPat(f, TuplePat(a :: tl)) }
     | f = funConsElem; OPEN_PAREN; l = label; SINGLE_EQUAL; a = pat; CLOSE_PAREN { ApPat(f, TuplePat([TupLabelPat(LabelPat(l), a)])) }
     | f = funConsElem; OPEN_PAREN; WILD; SINGLE_EQUAL; a = pat; CLOSE_PAREN { ApPat(f, TuplePat([TupLabelPat(ExplicitNonlabelPat, a)])) }
 
