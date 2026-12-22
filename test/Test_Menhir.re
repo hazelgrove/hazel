@@ -25,13 +25,26 @@ let strip_wrap =
     _,
   );
 
-/* Two parses, or two conversions, compared as they are: neither side is
-   rewritten, so where the parsers disagree, this does too. */
+/* Two terms, up to what printing one and reading it back loses. */
 let same_term = (e1: Exp.t, e2: Exp.t): bool =>
   Equality.printed.exp(strip_wrap(e1), strip_wrap(e2));
 
+/* Two readings of one text, up to parentheses and projectors. Nothing was
+   printed in between, so this is stricter than `same_term`, which takes any
+   two type holes, constructor types or function names to be equal. */
+let same_reading: (Exp.t, Exp.t) => bool =
+  Equality.(
+    equality({
+      ...syntactic_settings,
+      ignore_parens: true,
+      ignore_projectors: true,
+    })
+  ).
+    exp;
+
 let alco_check =
-  (testable(Fmt.using(Exp.show, Fmt.string)))(same_term) |> Alcotest.check;
+  (testable(Fmt.using(Exp.show, Fmt.string)))(same_reading)
+  |> Alcotest.check;
 
 // Existing recovering parser
 let make_term_parse = (s: string) =>
@@ -217,7 +230,7 @@ let qcheck_menhir_maketerm_equivalent_test =
           let menhir_parsed = Interface.parse_program(serialized);
           let menhir_parsed_converted =
             Conversion.Exp.of_menhir_ast(menhir_parsed);
-          same_term(
+          same_reading(
             make_term_parsed,
             Grammar.map_exp_annotation(
               _ => IdTagged.IdTag.fresh(),
