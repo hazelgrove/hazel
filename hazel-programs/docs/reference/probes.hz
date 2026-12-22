@@ -217,10 +217,9 @@ b;
 # A probe sample's context menu offers "View as ..." entries that open  #
 # domain-specific interactive views of the sample's value. Today there  #
 # are two: table, for lists of labeled tuples, and card, for playing    #
-# cards. Try "View as table" on the sample below. Then, right-click the #
-# probe sample to open its context menu and choose "Hide table" to      #
-# close the modal. Inside the table you can drop columns, rename,       #
-# sort, filter, group by, etc.                                          #
+# cards. Try "View as table" on the sample below. The table opens under #
+# the code; the × beside its header row closes it. Inside the table you #
+# can drop columns, rename, sort, filter, group by, etc.                #
 
 let inventory = ^^table([
   (item="Apple",  qty=24, price=0.50),
@@ -237,7 +236,7 @@ let inventory = ^^table([
 
 
 
-# Actions you take in the table modal are real syntax edits — they    #
+# Actions you take in the table are real syntax edits — they          #
 # rewrite the underlying probed expression. Try dropping a column,    #
-# then close the modal: the source above now ends in `|> map(...)`.   #
+# then close the table: the source above now ends in `|> map(...)`.   #
 
