@@ -97,28 +97,38 @@ let to_zipper =
 /* Check if the zipper is at a "safe split point": top level with
    no incomplete tiles (empty backpack), caret between tokens,
    and we just inserted a whitespace char (ensuring we're at a real
-   token boundary, not mid-identifier like 't' before 'type'). At a Mod
-   root a member's definition follows its `let … =` at the top level, so
-   only a member's `;` ends one there. */
+   token boundary, not mid-identifier like 't' before 'type'). The left
+   side must also end in a tile expecting an operand of the root sort
+   (after `in` or `;`): what follows is then parsed alone at that sort.
+   At a Mod root that is a member's `;` alone: a definition follows its
+   member's `let … =` at the top level, but at sort Exp.
+   After an operand, an infix's mold depends on it (the `...` in
+   `x : (T) ... U`), and after a type's `...` the operand is a type. */
 let is_split_point = (~root: Sort.t, c: string, z: Zipper.t): bool =>
   Token.is_secondary(c)
   && z.caret == Outer
   && List.is_empty(z.relatives.ancestors)
   && List.is_empty(Zipper.local_missing_shards(z))
   && (
-    root != Sort.Mod
-    || (
-      switch (
-        Siblings.neighbor(
-          Left,
-          Siblings.trim_secondary(z.relatives.siblings),
-        )
-      ) {
-      | Some(Tile(t)) => Tile.is_semi(t)
-      | None
-      | Some(Grout(_) | Projector(_) | Secondary(_)) => false
+    /* The last tile, in one pass with no copy of the prefix. */
+    switch (
+      List.fold(fst(z.relatives.siblings), ~init=None, ~f=(last, p) =>
+        switch (p) {
+        | Tile(_)
+        | Projector(_) => Some(p)
+        | Secondary(_)
+        | Grout(_) => last
+        }
+      )
+    ) {
+    | Some(Tile(t)) =>
+      switch (snd(Tile.nibs(t))) {
+      | { shape: Concave(_), sort } => Sort.equal(sort, root)
+      | { shape: Convex, _ } => false
       }
-    )
+    | Some(Projector(_) | Secondary(_) | Grout(_))
+    | None => false
+    }
   );
 
 /* Strip trailing convex grout from a segment. This grout is the
