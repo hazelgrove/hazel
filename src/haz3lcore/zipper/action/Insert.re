@@ -261,16 +261,17 @@ let parens_edge_case = (char: string, z: t): bool =>
   | _ => false
   };
 
-/* Check if the RIGHT sibling (without disassembly) is a complete
- * multi-shard tile. Only block rightward merges (where a new token
- * would steal the leading delimiter of the complete tile and cause
- * shard theft during rescan). Leftward merges (extending the trailing
- * delimiter) are legitimate editing (e.g., typing after `in` to
- * make `inner`). */
-let has_complete_multishard_right_sibling = (z: t): bool =>
+/* Check if the RIGHT sibling (without disassembly) is a multi-shard
+ * tile, complete or not (`let x = 1` before its `in` is typed). Only
+ * block rightward merges (where a new token would steal the leading
+ * delimiter of the tile and cause shard theft during rescan). Leftward
+ * merges (extending the trailing delimiter) are legitimate editing
+ * (e.g., typing after `in` to make `inner`). */
+let has_multishard_right_sibling = (z: t): bool =>
   switch (Siblings.neighbor(Right, z.relatives.siblings)) {
-  | Some(Tile(t)) => Tile.is_complete(t) && Tile.arity(t) > 1
-  | _ => false
+  | Some(Tile(t)) => List.length(t.shards) > 1
+  | Some(Grout(_) | Secondary(_) | Projector(_))
+  | None => false
   };
 
 /* Decide which if any sibling we can append `char` to.
@@ -286,7 +287,7 @@ let sibling_appendability = (char: string, z: t): appendability =>
       when
         Token.is_potential_token(Token.append(char, t))
         && !parens_edge_case(char, z)
-        && !has_complete_multishard_right_sibling(z) =>
+        && !has_multishard_right_sibling(z) =>
     Some((Right, Token.append(char, t)))
   | _ => None
   };
@@ -375,7 +376,7 @@ let split =
 
 /* If the caret is precisely between two tokens, which
  * can become a valid token if merged, merge those tokens.
- * Guarded against merging with a complete multi-shard right
+ * Guarded against merging with a multi-shard right
  * sibling to prevent disassembly and shard theft. */
 let will_merge = (z: t): option((Token.t, Token.t)) =>
   switch (Zipper.neighbor_tokens(z)) {
@@ -383,7 +384,7 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
       when
         Token.is_potential_token(Token.append(l, r))
         && z.caret == Outer
-        && !has_complete_multishard_right_sibling(z) =>
+        && !has_multishard_right_sibling(z) =>
     Some((l, r))
   | _ => None
   };

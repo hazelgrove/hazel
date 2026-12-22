@@ -1538,13 +1538,14 @@ let place_trailing_shards =
            let i = Tile.r_shard(sh);
            (i, Piece.Tile(Tile.shard_of(t, i)));
          });
-    let rec find_pos = (j, ps) =>
-      switch (ps) {
-      | [] => None
-      | [pc, ...rest] =>
-        Id.equal(Piece.id(pc), t.id) ? Some(j) : find_pos(j + 1, rest)
-      };
-    switch (find_pos(0, seg)) {
+    /* The last piece with the tile's id: the leading shards that
+       insert_openers put in before the tile have the same id. */
+    let pos =
+      List.filter_mapi(seg, ~f=(j, pc) =>
+        Id.equal(Piece.id(pc), t.id) ? Some(j) : None
+      )
+      |> List.last;
+    switch (pos) {
     | None => (
         seg @ List.map(~f=snd, entries),
         ins,
