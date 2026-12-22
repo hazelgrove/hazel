@@ -3382,7 +3382,9 @@ and upat_to_info_map =
 
   /* As for an expression (autolabel_singleton_tuple): the pattern is
      analyzed once, against the field's type, and its entry records the
-     tuple's type, elaboration and coverage constraint. */
+     tuple's type, elaboration and coverage constraint. That includes `ty`:
+     a function analyzes its parameter again at `ty` and takes its own type
+     from it. */
   let elaborate_singleton_tuple = (upat: Pat.t, inner_ty, l, m) => {
     let (value, value_elab, m) = go(~ana=inner_ty, upat, m);
     let labeled = (ty: Typ.t): Typ.t =>
@@ -3414,6 +3416,7 @@ and upat_to_info_map =
       syn_ty: labeled(value.syn_ty),
       elab_term,
       elab_syn_ty: labeled(value.elab_syn_ty),
+      ty: labeled(value.ty),
       constraint_: Coverage.Constraint.Tuple([value.constraint_]),
       label_inference:
         Some(

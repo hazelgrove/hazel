@@ -143,6 +143,30 @@ let tests = (
         {|let f : (a=(Int, Int)) -> Int = fun (x, y) -> x in f((1, 2))|},
       )
     ),
+    /* The function's type has the label, not only its parameter's pattern:
+       each is applied at that type. */
+    test_case("A parameter lifted into a singleton label", `Quick, () =>
+      List.iter(
+        [
+          (
+            {|"x!"|},
+            {|let f : (name=String) -> String = fun name -> name ++ "!" in f("x")|},
+          ),
+          ("2", {|let f : (a=Int) -> Int = fun (a : Int) -> a + 1 in f(1)|}),
+          ("2", {|let f : (a=Int) -> Int = fun (b : Int) -> b + 1 in f(1)|}),
+          (
+            "3",
+            {|let f : (a=(Int, Int)) -> Int = fun (x, y) -> x + y in f((1, 2))|},
+          ),
+          (
+            "2",
+            {|let f : (a=(b=Int)) -> Int = fun (b : Int) -> b + 1 in f(1)|},
+          ),
+        ],
+        ~f=((expected, program)) =>
+        parse_and_evaluate_test(expected, program)
+      )
+    ),
     /* A value that already has the labeled type must not be lifted into a
        further field: the label is in its type, not in its syntax. */
     test_case(

@@ -511,6 +511,16 @@ let tests = (
       {|let x : (a=Int) -> Int = fun a -> a in x(2)|},
       Some(int()),
     ),
+    fully_consistent_typecheck(
+      "Singleton labeled argument annotated in pattern",
+      {|let x : (a=Int) -> Int = fun (a : Int) -> a in x(2)|},
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "Wide tuple pattern at a singleton labeled argument",
+      {|let x : (a=(Int, Int)) -> Int = fun (b, c) -> b in x((1, 2))|},
+      Some(int()),
+    ),
     test_case("Unknown label in last position", `Quick, () => {
       annotated_tree_test(
         {|(1, 1.2, z="hello") : (a=Int, b=Float, String)|},
