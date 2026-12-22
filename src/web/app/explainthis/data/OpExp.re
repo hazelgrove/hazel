@@ -102,15 +102,17 @@ let poly_neq2_ex = {
   term: mk_example("true != true"),
   message: "true is equal to true, so the expression evaluates to false.",
 };
+/* A caption is markdown, so one that opens with a float literal escapes its
+   point: a bare "1. " starts a numbered list. */
 let float_plus_ex = {
   sub_id: Float(Plus),
   term: mk_example("1. +. 2.1"),
-  message: "1. added to 2.1 evaluates to 3.1",
+  message: "1\\. added to 2.1 evaluates to 3.1",
 };
 let float_minus_ex = {
   sub_id: Float(Minus),
   term: mk_example("2. -. 1.1"),
-  message: "2. minus 1.1 evaluates to 0.9",
+  message: "2\\. minus 1.1 evaluates to 0.9",
 };
 let float_times_ex = {
   sub_id: Float(Times),
@@ -120,7 +122,7 @@ let float_times_ex = {
 let float_power_ex = {
   sub_id: Float(Power),
   term: mk_example("2. **. 4."),
-  message: "2. raised to 4. evaluates to 16.",
+  message: "2\\. raised to 4. evaluates to 16.",
 };
 let float_divide_ex = {
   sub_id: Float(Divide),
@@ -130,22 +132,22 @@ let float_divide_ex = {
 let float_lt1_ex = {
   sub_id: Float(LessThanTrue),
   term: mk_example("1. <. 2.1"),
-  message: "1. is less than 2.1, so the expression evaluates to true.",
+  message: "1\\. is less than 2.1, so the expression evaluates to true.",
 };
 let float_lt2_ex = {
   sub_id: Float(LessThanFalse),
   term: mk_example("4. <. 3.1"),
-  message: "4. is less not less than 3.1, so the expression evaluates to false.",
+  message: "4\\. is less not less than 3.1, so the expression evaluates to false.",
 };
 let float_lte1_ex = {
   sub_id: Float(LessThanEqualLess),
   term: mk_example("1. <=. 2.1"),
-  message: "1. is less than 2.1, so the expression evaluates to true.",
+  message: "1\\. is less than 2.1, so the expression evaluates to true.",
 };
 let float_lte2_ex = {
   sub_id: Float(LessThanEqualFalse),
   term: mk_example("4. <=. 3.1"),
-  message: "4. is less not less than or equal to 3.1, so the expression evaluates to false.",
+  message: "4\\. is less not less than or equal to 3.1, so the expression evaluates to false.",
 };
 let float_lte3_ex = {
   sub_id: Float(LessThanEqualEqual),
@@ -160,7 +162,7 @@ let float_gt1_ex = {
 let float_gt2_ex = {
   sub_id: Float(GreaterThanTrue),
   term: mk_example("4. >. 3.1"),
-  message: "4. is greater than 3.1, so the expression evaluates to true.",
+  message: "4\\. is greater than 3.1, so the expression evaluates to true.",
 };
 let float_gte1_ex = {
   sub_id: Float(GreaterThanEqualFalse),
@@ -170,7 +172,7 @@ let float_gte1_ex = {
 let float_gte2_ex = {
   sub_id: Float(GreaterThanEqualGreater),
   term: mk_example("4. >=. 3.1"),
-  message: "4. is greater than 3.1, so the expression evaluates to true.",
+  message: "4\\. is greater than 3.1, so the expression evaluates to true.",
 };
 let float_gte3_ex = {
   sub_id: Float(GreaterThanEqualEqual),
@@ -180,7 +182,7 @@ let float_gte3_ex = {
 let float_eq1_ex = {
   sub_id: FloatEqualFalse,
   term: mk_example("1. ==. 2."),
-  message: "1. does not equal 2., so the expression evaluates to false.",
+  message: "1\\. does not equal 2., so the expression evaluates to false.",
 };
 let float_eq2_ex = {
   sub_id: FloatEqualTrue,

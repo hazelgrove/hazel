@@ -766,8 +766,8 @@ let rendered_message = (message: string) =>
     ),
   );
 
-let malformed_example_messages = (_info_map, d: ET.doc): list(string) =>
-  List.concat_map(d.group.forms, ~f=(form: Web.ExplainThisForm.form) =>
+let malformed_in_group = (group: Web.ExplainThisForm.group): list(string) =>
+  List.concat_map(group.forms, ~f=(form: Web.ExplainThisForm.form) =>
     List.filter_map(
       form.examples,
       ~f=(ex: Web.ExplainThisForm.example) => {
@@ -786,6 +786,27 @@ let malformed_example_messages = (_info_map, d: ET.doc): list(string) =>
             );
       },
     )
+  );
+
+/* A float literal ends in a point, so a float operator's caption can open with
+   "1. ", which markdown reads as a list marker. The corpus reaches none of
+   these docs, so they are listed here. */
+let float_operator_groups = () =>
+  List.map(
+    ~f=group => group(~left_id=Id.mk(), ~right_id=Id.mk()),
+    Web.OpExp.[
+      float_plus,
+      float_minus,
+      float_times,
+      float_power,
+      float_divide,
+      float_less_than,
+      float_less_than_equal,
+      float_greater_than,
+      float_greater_than_equal,
+      float_equal,
+      float_not_equal,
+    ],
   );
 
 /* `example_explanation_view` (the part of `example_view` beside the example
@@ -849,8 +870,17 @@ let example_markdown_cases = [
       Alcotest.list(Alcotest.string),
       "example messages not rendered as a single markdown paragraph",
       [],
-      over_corpus_docs(malformed_example_messages)
+      over_corpus_docs((_info_map, d: ET.doc) => malformed_in_group(d.group))
       |> List.dedup_and_sort(~compare=Poly.compare),
+    )
+  ),
+  Alcotest.test_case(
+    "float operator example messages render as markdown", `Quick, () =>
+    Alcotest.check(
+      Alcotest.list(Alcotest.string),
+      "example messages not rendered as a single markdown paragraph",
+      [],
+      List.concat_map(float_operator_groups(), ~f=malformed_in_group),
     )
   ),
   Alcotest.test_case(
