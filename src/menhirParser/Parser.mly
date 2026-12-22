@@ -652,9 +652,9 @@ exp:
     | THEOREM; i = pat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Theorem(i, e1, e2) } %prec LET_EXP
     | USE; t = typ; IN; e = exp { Use(t, e) } %prec LET_EXP
     (* Bare tuples at a let: `let a, b = e in` / `let x = e1, e2 in` *)
-    | LET; p1 = pat; COMMA; ps = separated_nonempty_list(COMMA, pat); SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (TuplePat(p1 :: ps), e1, e2) } %prec LET_EXP
-    | LET; i = pat; SINGLE_EQUAL; e1 = exp; COMMA; es = separated_nonempty_list(COMMA, exp); IN; e2 = exp { Let (i, TupleExp(e1 :: es), e2) } %prec LET_EXP
-    | LET; p1 = pat; COMMA; ps = separated_nonempty_list(COMMA, pat); SINGLE_EQUAL; e1 = exp; COMMA; es = separated_nonempty_list(COMMA, exp); IN; e2 = exp { Let (TuplePat(p1 :: ps), TupleExp(e1 :: es), e2) } %prec LET_EXP
+    | LET; p = bareTuplePat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (p, e1, e2) } %prec LET_EXP
+    | LET; i = pat; SINGLE_EQUAL; e1 = bareTupleExp; IN; e2 = exp { Let (i, e1, e2) } %prec LET_EXP
+    | LET; p = bareTuplePat; SINGLE_EQUAL; e1 = bareTupleExp; IN; e2 = exp { Let (p, e1, e2) } %prec LET_EXP
     | MODULE; mp = mpat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { ModuleExp(mp, e1, e2) } %prec LET_EXP
     | i = ifExp { i }
     | TRUE { Atom (Bool true) }
@@ -681,6 +681,14 @@ exp:
     | e1 = exp; TUPLE_EXTENSION; e2 = exp { TupleExtension(e1, e2) } %prec PLUS
     | e1 = exp; DOT; e2 = exp { Dot(e1, e2) }
     | OPEN_CURLY; items = separated_list(MOD_SEMI, modItem); CLOSE_CURLY { Module(items) }
+
+/* The bare tuples of a let or member, shared by both. Inlined, so the
+   automaton is the same as with the productions spelled out. */
+%inline bareTuplePat:
+    | p1 = pat; COMMA; ps = separated_nonempty_list(COMMA, pat) { TuplePat(p1 :: ps) }
+
+%inline bareTupleExp:
+    | e1 = tupExpEntry; COMMA; es = separated_nonempty_list(COMMA, tupExpEntry) { TupleExp(e1 :: es) }
 
 /* Module item RHS: a complete exp reduces here, so ';' stays an item
    separator rather than becoming Seq. */
@@ -709,6 +717,10 @@ mpat:
 
 modItem:
     | LET; i = pat; SINGLE_EQUAL; e = modItemExp { ModItemLet(i, e) }
+    (* Bare tuples, as at an expression let *)
+    | LET; p = bareTuplePat; SINGLE_EQUAL; e = modItemExp { ModItemLet(p, e) }
+    | LET; i = pat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(i, e) }
+    | LET; p = bareTuplePat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(p, e) }
     | MODULE; mp = mpat; SINGLE_EQUAL; e = modItemExp { ModItemModule(mp, e) }
     | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { ModItemType(tp, ty) }
     | e = modItemExp { ModItemExp(e) }

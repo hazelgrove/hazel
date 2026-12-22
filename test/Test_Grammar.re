@@ -49,7 +49,8 @@ let full_generator_coverage = () => {
       ++ "InvalidTyp PolyType RecType LabelType ExplicitNonlabelType "
       ++ "TupLabelType IndicationTyp ProdProjection ProdExtension Sig Variant "
       ++ "BadEntry InvalidTPat EmptyHoleTPat VarTPat ModItemLet ModItemType "
-      ++ "ModItemExp ModItemModule SigItemLet SigItemType",
+      ++ "ModItemExp ModItemModule InvalidMPat EmptyHoleMPat VarMPat AscMPat "
+      ++ "SigItemLet SigItemType",
     );
   /* Every atom of the sexp: constructor names, plus payloads, which are
      never one of the names above. */

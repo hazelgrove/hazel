@@ -873,6 +873,14 @@ let (parse_cases, agreement_cases, read_back_cases) =
           "fun parameter applied to a labeled argument",
           "fun f(y=z) -> z",
         ),
+        menhir_maketerm_equivalent_test(
+          "a labeled bare tuple at a let",
+          "let a, b = x=1, 2 in a",
+        ),
+        menhir_maketerm_equivalent_test(
+          "a module's last member a hole",
+          "let m = {\n  let a = 1;\n  ?\n} in m",
+        ),
         /* Gap fill 2026-08-14: ascribed unit parameter (UNIT lives at the
            funPat level, which had no ascription production). */
         menhir_maketerm_equivalent_test(
@@ -1508,6 +1516,16 @@ let shrink_and_convert_group = {
     t
     |> Grammar.map_typ_annotation(_ => false)
     |> MenhirParser.Conversion.Typ.of_core;
+  let mpat = testable(MenhirParser.AST.pp_mpat, MenhirParser.AST.equal_mpat);
+  let mpat_of_core = (mp: MPat.t) =>
+    mp
+    |> Grammar.map_mpat_annotation(_ => false)
+    |> MenhirParser.Conversion.MPat.of_core;
+  let shrinks = (shrink, x) => {
+    let shrunk = ref([]);
+    shrink(x, y => shrunk := [y, ...shrunk^]);
+    List.rev(shrunk^);
+  };
   (
     "MenhirParser.ShrinkAndConvert",
     [
@@ -1516,13 +1534,37 @@ let shrink_and_convert_group = {
         "Shrinking ExplicitNonlabel ends",
         `Quick,
         () => {
-          let again = ref(false);
-          MenhirParser.AST.shrink_exp(MenhirParser.AST.ExplicitNonlabel, e =>
-            if (Poly.equal(e, MenhirParser.AST.ExplicitNonlabel)) {
-              again := true;
-            }
+          open MenhirParser.AST;
+          check(
+            bool,
+            "expression",
+            false,
+            List.mem(
+              ~equal=Poly.equal,
+              shrinks(shrink_exp, ExplicitNonlabel: exp),
+              ExplicitNonlabel,
+            ),
           );
-          check(bool, "shrinks to itself", false, again^);
+          check(
+            bool,
+            "pattern",
+            false,
+            List.mem(
+              ~equal=Poly.equal,
+              shrinks(shrink_pat, ExplicitNonlabelPat: pat),
+              ExplicitNonlabelPat,
+            ),
+          );
+          check(
+            bool,
+            "type",
+            false,
+            List.mem(
+              ~equal=Poly.equal,
+              shrinks(shrink_typ, ExplicitNonlabelType: typ),
+              ExplicitNonlabelType,
+            ),
+          );
         },
       ),
       test_case(
@@ -1570,11 +1612,30 @@ let shrink_and_convert_group = {
         `Quick,
         () => {
           let shrunk = ref([]);
-          MenhirParser.AST.shrink_ident("日", s =>
-            shrunk := [s, ...shrunk^]
-          );
+          MenhirParser.AST.shrink_ident("日", s => shrunk := [s, ...shrunk^]);
           check(list(string), "shrinks", ["x"], shrunk^);
         },
+      ),
+      test_case("Shrinking x ends", `Quick, () =>
+        check(
+          list(string),
+          "shrinks",
+          [],
+          shrinks(MenhirParser.AST.shrink_ident, "x"),
+        )
+      ),
+      test_case("Every generated float has a literal", `Quick, () =>
+        check(
+          list(float(0.)),
+          "nan or infinite",
+          [],
+          QCheck.Gen.generate(
+            ~rand=Stdlib.Random.State.make([|42|]),
+            ~n=20000,
+            MenhirParser.AST.gen_float_literal,
+          )
+          |> List.filter(~f=x => !Float.is_finite(x)),
+        )
       ),
       /* Statics leaves SynSwitch types behind; Menhir's AST takes them as holes. */
       test_case("A SynSwitch type converts to a hole", `Quick, () =>
@@ -1591,6 +1652,52 @@ let shrink_and_convert_group = {
           "converts",
           InvalidTyp("@"),
           of_core(Typ.fresh(Unknown(Hole(Invalid("@"))))),
+        )
+      ),
+      test_case("Shrinking a module binder", `Quick, () =>
+        MenhirParser.AST.(
+          check(
+            list(mpat),
+            "shrinks",
+            [VarMPat("M"), AscMPat(VarMPat("x"), TypVar("x"))],
+            shrinks(shrink_mpat, AscMPat(VarMPat("M"), TypVar("x"))),
+          )
+        )
+      ),
+      test_case("Shrinking a module binder with no parts ends", `Quick, () =>
+        MenhirParser.AST.(
+          List.iter(
+            ~f=
+              mp =>
+                check(list(mpat), "shrinks", [], shrinks(shrink_mpat, mp)),
+            [VarMPat("x"), EmptyHoleMPat, InvalidMPat("_")],
+          )
+        )
+      ),
+      test_case("A module binder converts form by form", `Quick, () =>
+        MenhirParser.AST.(
+          List.iter(
+            ~f=
+              ((mp, expected)) =>
+                check(mpat, "converts", expected, mpat_of_core(mp)),
+            [
+              (Fresh.MPat.var("M"), VarMPat("M")),
+              (Fresh.MPat.empty_hole(), EmptyHoleMPat),
+              (Fresh.MPat.invalid("^o^"), InvalidMPat("^o^")),
+              (
+                Fresh.MPat.(asc(var("M"), Fresh.Typ.var("T"))),
+                AscMPat(VarMPat("M"), TypVar("T")),
+              ),
+            ],
+          )
+        )
+      ),
+      /* Menhir has no `⧖` in module binders. */
+      test_case("A module binder's multi-hole does not convert", `Quick, () =>
+        check_raises("raises", Failure("MultiHole not supported"), () =>
+          ignore(
+            mpat_of_core(MPat.fresh(MultiHole([]))): MenhirParser.AST.mpat,
+          )
         )
       ),
     ],

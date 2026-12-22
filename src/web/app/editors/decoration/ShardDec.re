@@ -69,11 +69,11 @@ let chonky_path_base =
           x: -. x_offset,
           y: 0.,
         }),
-        H_({dx: length}),
-        V({y: height}),
+        H_({ dx: length }),
+        V({ y: height }),
       ],
       chevron(r, Right),
-      [H_({dx: -. length}), v(~y=1)],
+      [H_({ dx: -. length }), v(~y=1)],
       chevron(l, Left),
       [Z],
     ],
@@ -97,7 +97,7 @@ let path = ((d_l, d_r), length: int, height: int): list(SvgUtil.Path.cmd) =>
 
 let simple =
     (
-      {font_metrics, tips: (l, r), measurement}: shard_dims,
+      { font_metrics, tips: (l, r), measurement }: shard_dims,
       ~absolute=true,
       ~attr=[],
       classes,

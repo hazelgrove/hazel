@@ -7,7 +7,7 @@ open Util;
 /* Viewport culling for projectors/refractors.
  * None = no culling (all visible), Some(range) = only show in range */
 module VisibleRows = {
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = {
     first: int,
     last: int,
@@ -44,7 +44,7 @@ module VisibleRows = {
 };
 
 module Action = {
-  [@deriving (show({with_path: false}), yojson, sexp)]
+  [@deriving (show({ with_path: false }), yojson, sexp)]
   type log =
     | InitImport([@opaque] Js_of_ocaml.Js.t(Js_of_ocaml.File.file))
     | FinishImport(option(string))
@@ -53,7 +53,7 @@ module Action = {
     | ToggleReplay
     | ClearLog;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | SetFontMetrics(FontMetrics.t)
     | Set(Settings.Update.t)
@@ -80,7 +80,7 @@ module Action = {
 };
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     // Persistent:
     settings: Settings.t,
