@@ -6754,6 +6754,10 @@ let selection_laws = {
       Selection.is_empty(z'.selection)
       || String.equal(without_space(copied(z)), without_space(copied(z')));
     }),
+    Selecting.law_of_selections("Indenting keeps the text selected", z => {
+      let z' = perform(z, [AdjustIndent(Right, Always)]);
+      String.equal(without_space(copied(z)), without_space(copied(z')));
+    }),
     Selecting.law_of_selections("Copying gives the text shown selected", z => {
       let (_, selected, _) = shown(z);
       String.equal(selected, copied(z));

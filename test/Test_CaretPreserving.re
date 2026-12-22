@@ -33,7 +33,41 @@ let formats = (~name, init, goal) =>
     },
   );
 
+let indents = (~name, init, goal) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z =
+        Test_Editing.perform(
+          Test_Editing.mk_zipper(init),
+          [AdjustIndent(Right, Always)],
+        );
+      check(string, name, goal, Test_Editing.printer(z));
+    },
+  );
+
 let tests = [
+  (
+    "CaretPreserving: selections of part of a form",
+    [
+      indents(
+        ~name="from inside a form to its end",
+        {|f(fun ab ->¦ ab)§|},
+        {|  f(fun ab ->¦ ab)§|},
+      ),
+      indents(
+        ~name="up to a middle delimiter",
+        {|let ¦ab §= 12 in ab|},
+        {|  let ¦ab §= 12 in ab|},
+      ),
+      indents(
+        ~name="up to a last delimiter",
+        "if ¦ab then 1\nelse [2§]",
+        "  if ¦ab then 1\n  else [2§]",
+      ),
+    ],
+  ),
   (
     "CaretPreserving: formatting an unfinished program",
     [
