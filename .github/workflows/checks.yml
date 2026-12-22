@@ -120,7 +120,7 @@ jobs:
       - name: Write coverage report
         if: ${{ inputs.upload-coverage }}
         continue-on-error: true
-        run: bisect-ppx-report coveralls --git coverage-quick.json
+        run: bash .github/scripts/write-coverage-report.sh coverage-quick.json
 
       - name: Keep coverage report
         if: ${{ inputs.upload-coverage }}
@@ -209,7 +209,7 @@ jobs:
       - name: Write coverage report
         if: ${{ inputs.upload-coverage }}
         continue-on-error: true
-        run: bisect-ppx-report coveralls --git coverage-full.json
+        run: bash .github/scripts/write-coverage-report.sh coverage-full.json
 
       - name: Keep coverage report
         if: ${{ inputs.upload-coverage }}
