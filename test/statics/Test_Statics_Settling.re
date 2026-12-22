@@ -722,11 +722,13 @@ let tests = (
       ~on="Int, Int, Int",
       "Expecting a tuple of 2 elements but got 3 elements",
     ),
-    one_mark_on_typ(
-      "A tuple type with the wrong labels is marked for its shape",
+    marks_by_sort(
+      "A tuple type with the wrong labels is marked for its shape, and the labels for being wrong",
       "let x : (a=Int, b=Int) = (? : (a=Int, c=Int)) in x",
-      ~on="a=Int, c=Int",
-      "Missing label b; expecting labels a, b",
+      [
+        "Label: Unexpected label c; expecting labels a, b",
+        "Typ: Missing label b; expecting labels a, b",
+      ],
     ),
     one_mark_on_typ(
       "An arrow type wrong in both its parts is marked once, as a whole",
@@ -1305,7 +1307,8 @@ let tests = (
       "A tuple type's size counts its repeated labels",
       "let x : (Int, Int, Int) = (? : (a=Int, a=Int)) in x",
       [
-        "Label: Duplicate label",
+        "Label: Unexpected label a; no labels were expected",
+        "Label: Unexpected label a; no labels were expected",
         "Typ: Expecting a tuple of 3 elements but got 2 elements",
       ],
     ),
@@ -1313,16 +1316,16 @@ let tests = (
       "A tuple type of the right size with its repeats is not marked for its size",
       "let x : (Int, Int) = (? : (a=Int, a=Int)) in x",
       [
-        "Label: Duplicate label",
-        "Typ: Expecting type (Int, Int) but got inconsistent type (a=Int, a=Int)",
+        "Label: Unexpected label a; no labels were expected",
+        "Label: Unexpected label a; no labels were expected",
       ],
     ),
     marks_by_sort(
       "A tuple type in further parentheses is counted with its repeated labels",
       "let x : (Int, Int) = (? : ((a=Int, a=Int))) in x",
       [
-        "Label: Duplicate label",
-        "Typ: Expecting type (Int, Int) but got inconsistent type (a=Int, a=Int)",
+        "Label: Unexpected label a; no labels were expected",
+        "Label: Unexpected label a; no labels were expected",
       ],
     ),
     marks_by_sort(
@@ -1451,7 +1454,8 @@ let tests = (
       {|let x : (Int, Bool) = fix (x : (a=Int, b=?)) -> (a=1, b="no") in x|},
       [
         "Exp: Expecting type Bool but got inconsistent type String",
-        "Typ: Expecting type (Int, Bool) but got inconsistent type (a=Int, b=?)",
+        "Label: Unexpected label a; no labels were expected",
+        "Label: Unexpected label b; no labels were expected",
       ],
     ),
     marks_by_sort(
@@ -1908,7 +1912,6 @@ let tests = (
            ("Int", "Int", "Int"),
            ("[Int]", "[Int]", "[Int]"),
            ("Int -> Int", "Int -> Int", "Int -> Int"),
-           ("(a=Int)", "a=Int", "(a=Int)"),
            ("(Int, Int)", "Int, Int", "(Int, Int)"),
            ("(+ A + B)", "+ A + B", "+ A + B"),
            ("T", "T", "T"),
@@ -1920,6 +1923,15 @@ let tests = (
        ),
   ]
   @ [
+    /* The label is marked, and the type under it is what does not fit. */
+    marks_by_sort(
+      "A type of another form is marked within its label",
+      "let x : Bool = (? : (a=Int)) in 1",
+      [
+        "Label: Unexpected label a; no labels were expected",
+        "Typ: Expecting type Bool but got inconsistent type Int",
+      ],
+    ),
     other_marks_on_a_typ,
     ...List.map(
          ~f=misfit_marks,

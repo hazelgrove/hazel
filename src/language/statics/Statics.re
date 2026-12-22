@@ -523,7 +523,7 @@ and uexp_to_info_map =
       let misfit = Option.is_some(expectation_mismatch_mark(ctx, ana, t_ty));
       let (marked_in_type, m) =
         misfit
-          ? mark_misfit_ascription(ctx, ~ann=t.user_term, ~ana, m)
+          ? MisfitAscription.mark(ctx, ~ann=t.user_term, ~ana, m)
           : (false, m);
       add(
         ~elab_term=Asc(e_elab, Typ.normalize(ctx, t.user_term)) |> rewrap,
@@ -1025,11 +1025,7 @@ and uexp_to_info_map =
 
     | Tuple(es) =>
       let expected_labels =
-        LabeledTupleStaticsHelpers.expected_labels_of_ana(
-          ctx,
-          ana,
-          ~labels=List.filter_map(~f=TupleEntry.known_label_name, es),
-        );
+        LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ana, es);
       let original_labels = List.map(~f=TupleEntry.known_label_name, es);
       let repeated = LabeledTupleStaticsHelpers.repeated_labels(es);
       let (inferred_es, ana_tys, fits_without_unexpected) =
@@ -1650,11 +1646,7 @@ and uexp_to_info_map =
       let arg_values = List.map(~f=TupleEntry.value, args);
       let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
       let expected_labels =
-        LabeledTupleStaticsHelpers.expected_labels_of_ana(
-          ctx,
-          ty_in,
-          ~labels=List.filter_map(~f=TupleEntry.known_label_name, args),
-        );
+        LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ty_in, args);
       let repeated = LabeledTupleStaticsHelpers.repeated_labels(args);
       let (label_co_ctxs, m) =
         List.fold(args, ~init=([], m), ~f=((co_ctxs, m), arg) =>
@@ -2866,7 +2858,15 @@ and uexp_to_info_map =
     let (e, _, m) = go(~ana=syn, uexp, m);
 
     switch (Typ.weak_head_normalize(ctx, e.elab_syn_ty).term) {
-    | Prod([entry]) when Typ.may_line_up(ana_entry, entry) => default_case()
+    | Prod([entry])
+        when
+          Typ.may_line_up(ana_entry, entry)
+          || LabeledTupleStaticsHelpers.mislabels_sole_field(
+               ctx,
+               ~field=ana_ty,
+               entry,
+             ) =>
+      default_case()
     | Unknown(_) => default_case() // TODO I don't know if this is correct
     | _ => autolabel_singleton_tuple(uexp, ana_ty, l1, m)
     };
@@ -3311,11 +3311,7 @@ and upat_to_info_map =
 
     | Tuple(ps) =>
       let expected_labels =
-        LabeledTupleStaticsHelpers.expected_labels_of_ana(
-          ctx,
-          ana,
-          ~labels=List.filter_map(~f=TupleEntry.known_label_name, ps),
-        );
+        LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ana, ps);
       let original_labels = List.map(~f=TupleEntry.known_label_name, ps);
       let repeated = LabeledTupleStaticsHelpers.repeated_labels(ps);
       let (inferred_ps, modes, fits_without_unexpected) =
@@ -3607,7 +3603,7 @@ and upat_to_info_map =
         Option.is_some(expectation_mismatch_mark(ctx, ana, ann_ty));
       let (marked_in_type, m) =
         misfit
-          ? mark_misfit_ascription(ctx, ~ann=ann.user_term, ~ana, m)
+          ? MisfitAscription.mark(ctx, ~ann=ann.user_term, ~ana, m)
           : (false, m);
       add(
         ~elab_term=Asc(p_elab, Typ.normalize(ctx, ann.user_term)) |> rewrap,
@@ -3632,7 +3628,14 @@ and upat_to_info_map =
       let (e, _, m) = go(~ana=syn, ~ctx, upat, m);
 
       switch (Typ.weak_head_normalize(ctx, e.ty).term) {
-      | Prod([entry]) when Typ.may_line_up(ana_entry, entry) =>
+      | Prod([entry])
+          when
+            Typ.may_line_up(ana_entry, entry)
+            || LabeledTupleStaticsHelpers.mislabels_sole_field(
+                 ctx,
+                 ~field=ana_ty,
+                 entry,
+               ) =>
         default_case()
       | Unknown(_) =>
         /* Unknown type could be a singleton labeled tuple. Only elaborate

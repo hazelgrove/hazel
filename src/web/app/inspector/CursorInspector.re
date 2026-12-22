@@ -1230,8 +1230,10 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
       text(" not found in tuple's labels: "),
       ...List.map(~f=label_view, labels),
     ])
-  /* A label's own info carries only the marks above: BadLabel goes on the
-     terms a malformed label holds, whose infos own its tiles */
+  /* `_` where a projection names a field. The terms a malformed label holds
+     have this mark on their own infos, which own its tiles. */
+  | Some(BadLabel(_)) => div_err([text("Invalid label")])
+  /* Not marks statics puts on a label. */
   | Some(
       BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
       InvalidUseMode(_) |
@@ -1243,7 +1245,6 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
       BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |
-      BadLabel(_) |
       UnexpectedLabelSort(_) |
       TPatShadowsType(_) |
       TPatNotAVar(_) |

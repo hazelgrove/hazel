@@ -144,6 +144,7 @@ let suites =
     @ [Test_ExhaustiveEditorCore.tests]
     @ [Test_ExhaustiveLanguage.tests]
     @ Test_ProblemCollection.tests
+    @ Test_LabelMarks.tests
     @ [Test_TermData.tests]
     @ [Test_CtorShadowing.tests]
     @ [Test_LivelitProj.tests]

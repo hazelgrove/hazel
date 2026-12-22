@@ -88,19 +88,80 @@ let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
 let labels_of_ana = (ctx: Ctx.t, ana: Typ.t): option(list(string)) =>
   product_labels(ctx, ana) |> Option.map(~f=fst);
 
-/* The labels a tuple with the written [labels], analyzed against [ana],
-   may have, if they are known. An open entry of [ana] may take a label
-   [ana] lacks: while the tuple has no more such labels than [ana] has open
-   entries, this is None and the tuple's type says whether they fit. None
-   too when [ana] is not a product. */
+/* Whether no tuple is of type `ty`. A type not known yet may still turn out
+   to be a tuple type. */
+let is_no_tuple = (ctx: Ctx.t, ty: Typ.t): bool =>
+  switch (MatchedTyp.head(ctx, ty).term) {
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Label(_)
+  | Poly(_)
+  | ProofOf(_) => true
+  | Prod(_)
+  | Unknown(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => false
+  };
+
+/* What the value of a tuple's only entry is expected to be, whatever the
+   entry's label: the field of a tuple type of one field, or [ana] itself
+   where no tuple is expected, as (1) is just 1. */
+let sole_value_type = (ctx: Ctx.t, ana: Typ.t): option(Typ.t) =>
+  switch (MatchedTyp.head(ctx, ana).term) {
+  | Prod([field]) => Some(TupleEntry.value(field))
+  | Prod([])
+  | Prod([_, _, ..._]) => None
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Label(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => is_no_tuple(ctx, ana) ? Some(ana) : None
+  };
+
+/* Whether a tuple whose only entry is of type `entry` has the wrong label for
+   a tuple type whose only field is of type `field`, as (a=1) has for (b=Int).
+   It is not the value of that field with its label left out, as (a=1) is for
+   (b=(a=Int)): no tuple is of type `field`. */
+let mislabels_sole_field =
+    (ctx: Ctx.t, ~field: Typ.t, entry: TupleEntry.t(Typ.t)): bool =>
+  Option.is_some(Typ.match_tup_label(entry)) && is_no_tuple(ctx, field);
+
+/* The labels a tuple with these entries, analyzed against [ana], may have,
+   if they are known. An open entry of [ana] may take a label [ana] lacks:
+   while the tuple has no more such labels than [ana] has open entries, this
+   is None and the tuple's type says whether they fit. None too when [ana] is
+   not a product, except that a single entry may have no label where no tuple
+   is expected. */
 let expected_labels_of_ana =
-    (ctx: Ctx.t, ana: Typ.t, ~labels: list(string)): option(list(string)) =>
-  switch (product_labels(ctx, ana)) {
-  | Some((names, open_entries)) =>
+    (ctx: Ctx.t, ana: Typ.t, entries: list(TupleEntry.t('e)))
+    : option(list(string)) =>
+  switch (product_labels(ctx, ana), entries) {
+  | (Some((names, open_entries)), _) =>
     let lacked =
-      List.count(labels, ~f=l => !List.mem(names, l, ~equal=String.equal));
+      List.filter_map(entries, ~f=TupleEntry.known_label_name)
+      |> List.count(~f=l => !List.mem(names, l, ~equal=String.equal));
     open_entries > 0 && lacked <= open_entries ? None : Some(names);
-  | None => None
+  | (None, [_]) => is_no_tuple(ctx, ana) ? Some([]) : None
+  | (None, [] | [_, _, ..._]) => None
   };
 
 /* Why a tuple of type `syn` does not fit the tuple type `ana`, when their
@@ -230,7 +291,8 @@ let repeats_explain_misfit =
    still checked against its own type, though the tuple is still too long. If
    they fit by position with their labels set aside, where no label is
    expected, their labels are all that is wrong with the tuple, and the third
-   result says so. */
+   result says so. A single entry's label, unexpected or malformed, is always
+   all that is wrong: its mark says which label is expected, if any. */
 let match_entries =
     (
       ctx: Ctx.t,
@@ -275,12 +337,32 @@ let match_entries =
       (name, (_, entry)) =>
         (TupleEntry.inferred_label(name, entry), entry),
     );
+  /* Its own error, if not one check_label sees */
+  let malformed = (entry: TupleEntry.t('e)) =>
+    switch (entry) {
+    | Labeled(_, { term: Invalid(_) | MultiHole(_), _ }, _) => true
+    | Labeled(_, { term: Label(_) | ExplicitNonlabel | EmptyHole, _ }, _)
+    | Unlabeled(_) => false
+    };
+  let sole_value_type =
+    switch (entries) {
+    | [entry] when unexpected(entry) || malformed(entry) =>
+      sole_value_type(ctx, ana)
+    | [_]
+    | []
+    | [_, _, ..._] => None
+    };
   let (matched, tys, fits_without_unexpected) =
-    switch (List.exists(entries, ~f=unexpected)) {
-    | false =>
+    switch (sole_value_type, List.exists(entries, ~f=unexpected)) {
+    | (Some(ty), _) => (
+        List.map(entries, ~f=entry => (None, entry)),
+        Some([Grammar.Unlabeled(ty)]),
+        true,
+      )
+    | (None, false) =>
       let (matched, tys) = match_with_ana(entries);
       (matched, tys, false);
-    | true =>
+    | (None, true) =>
       switch (
         match_with_ana(List.filter(entries, ~f=entry => !unexpected(entry)))
       ) {

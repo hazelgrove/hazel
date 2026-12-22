@@ -15,11 +15,15 @@ let check_label:
   list(Mark.t);
 /* The known labels of the product [ana], if it is one */
 let labels_of_ana: (Ctx.t, Typ.t) => option(list(string));
-/* The labels a tuple with the written [labels], analyzed against [ana],
-   may have, if they are known; None when an open entry of [ana] may take
-   them, or [ana] is not a product. */
+/* The labels a tuple with these entries, analyzed against [ana], may have, if
+   they are known; None when an open entry of [ana] may take them, or [ana] is
+   not a product. A single entry may have none where no tuple is expected. */
 let expected_labels_of_ana:
-  (Ctx.t, Typ.t, ~labels: list(string)) => option(list(string));
+  (Ctx.t, Typ.t, list(TupleEntry.t('e))) => option(list(string));
+/* Whether a tuple whose only entry is of type `entry` has the wrong label for
+   a tuple type whose only field is of type `field`, rather than being that
+   field's value with its label left out */
+let mislabels_sole_field: (Ctx.t, ~field: Typ.t, TupleEntry.t(Typ.t)) => bool;
 let shape_mismatch_message:
   (~written_size: int=?, Ctx.t, ~ana: Typ.t, ~syn: Typ.t) => option(string);
 /* Whether the labels a tuple repeats, marked themselves, already say why it

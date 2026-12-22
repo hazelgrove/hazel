@@ -29,6 +29,8 @@ let set_marks_label: (Map.t, Label.t, list(Mark.t)) => Map.t;
 /* append_mark_exp for whichever sort `any` is; sorts without marks on their
    info are left alone */
 let append_mark_any: (Map.t, Any.t, list(Mark.t)) => Map.t;
+/* append_mark_exp for a type; None if it has no info of its own */
+let append_mark_typ: (Map.t, Typ.t, list(Mark.t)) => option(Map.t);
 let map_m:
   (('a, Map.t) => Core.Tuple2.t('b, Map.t), list('a), Map.t) =>
   Core.Tuple2.t(list('b), Map.t);
@@ -47,8 +49,6 @@ let should_emit_nomeet_mark: (Ctx.t, Typ.t, Typ.t) => bool;
 let syn_ana_ok_common: (Ctx.t, Typ.t, Typ.t) => Message.ok_common;
 let expectation_mismatch_mark:
   (~written_size: int=?, Ctx.t, Typ.t, Typ.t) => option(Mark.t);
-let mark_misfit_ascription:
-  (Ctx.t, ~ann: Typ.t, ~ana: Typ.t, Map.t) => (bool, Map.t);
 let prepend_pat_mark:
   (Info.pat, Mark.t, ~warnings: list(Warning.list_item)=?, unit) => Info.pat;
 let ascribe: (Ctx.t, Exp.t, Typ.t, option(Typ.t)) => Exp.t;
