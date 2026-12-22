@@ -5594,6 +5594,31 @@ let smart_selection_tests = [
       @ sel_l_token(1),
     ~goal={|§let x = 1 in¦ x|},
   ),
+  /* Switching ends keeps the range shown, which rounding has widened */
+  test(
+    ~name="smart: toggling focus keeps a rounded selection's range",
+    ~acts=
+      mk({|let he¦llo = 1 in hello|})
+      @ sel_smart_r(4)
+      @ [Select(ToggleFocus)],
+    ~goal={|let ¦hello §= 1 in hello|},
+  ),
+  test(
+    ~name="smart: setting the focus side keeps a rounded selection's range",
+    ~acts=
+      mk({|let he¦llo = 1 in hello|})
+      @ sel_smart_r(4)
+      @ [Select(SetFocus(Left))],
+    ~goal={|let ¦hello §= 1 in hello|},
+  ),
+  test(
+    ~name="smart: toggling focus twice keeps a rounded selection's range",
+    ~acts=
+      mk({|let he¦llo = 1 in hello|})
+      @ sel_smart_r(4)
+      @ [Select(ToggleFocus), Select(ToggleFocus)],
+    ~goal={|let §hello ¦= 1 in hello|},
+  ),
   /* E. Left direction: symmetric. */
   test(
     ~name="smart: 1 char left from inner caret",
@@ -6457,10 +6482,9 @@ let fold_tests = [
   ),
 ];
 
-/* Law: extending a selection moves only its focus, so any run of extending
- * steps, of any size and in any direction, leaves the starting point where
- * it was. */
-let extending_keeps_start = {
+/* What the laws below are checked on: random steps, of any size and in any
+ * direction, from a random place in one of a few programs */
+module Selecting = {
   let by_char: list(Action.move) = [
     Local(Left, ByChar),
     Local(Right, ByChar),
@@ -6482,6 +6506,62 @@ let extending_keeps_start = {
     Start,
     End,
   ];
+  let extending: list(Action.select) =
+    List.map(~f=move => Resize(move), by_char @ by_token);
+  let switching_ends: list(Action.select) = [
+    ToggleFocus,
+    SetFocus(Left),
+    SetFocus(Right),
+  ];
+
+  let programs =
+    QCheck.oneof_list(
+      ~print=Fn.id,
+      [
+        "foo hello",
+        "f(fun ab -> ab)",
+        "let ab = (12, 34) in\nab + cd",
+        "if ab then # cd # ef\nelse [gh]",
+      ],
+    );
+
+  let law = (name, steps, holds) =>
+    QCheck.Test.make(
+      ~name,
+      ~count=200,
+      QCheck.(
+        triple(
+          programs,
+          int_bound(30),
+          list_small(oneof_list(~print=show_select, steps)),
+        )
+      ),
+      ((text, chars_after, steps)) => {
+        let chars_after =
+          min(chars_after, List.length(Token.to_list(text)));
+        holds(perform(parse_text(text), mv_l(chars_after)), steps);
+      },
+    );
+
+  /* Whatever the reason, a refused step leaves the zipper as it was */
+  let step = (z: Zipper.t, step: Action.select): Zipper.t =>
+    perform_one(Select(step), z) |> Result.ok |> Option.value(~default=z);
+
+  /* A law of every selection, whatever steps made it */
+  let law_of_selections = (name, holds) =>
+    law(
+      name,
+      extending @ switching_ends,
+      (z, steps) => {
+        let z = List.fold_left(steps, ~init=z, ~f=step);
+        Selection.is_empty(z.selection) || holds(z);
+      },
+    );
+};
+
+/* Law: extending a selection moves only its focus, so any run of extending
+ * steps leaves the starting point where it was. */
+let extending_keeps_start = {
   let start = (z: Zipper.t): Point.t => {
     /* Smart rounding draws the start at its token's edge but keeps the
      * point itself, which is what must not move. */
@@ -6498,9 +6578,12 @@ let extending_keeps_start = {
   };
   /* With nothing selected, a step by token from inside a token selects all
    * of that token: it starts a selection rather than extending one. */
-  let starts_with_whole_token = (z: Zipper.t, step) =>
+  let starts_with_whole_token = (z: Zipper.t, step: Action.select) =>
     switch (z.selection.content, z.caret) {
-    | ([], Inner(_)) => List.mem(by_token, step, ~equal=Action.equal_move)
+    | ([], Inner(_)) =>
+      List.exists(Selecting.by_token, ~f=move =>
+        Action.equal_select(step, Resize(move))
+      )
     | ([], Outer)
     | ([_, ..._], Outer | Inner(_)) => false
     };
@@ -6508,37 +6591,105 @@ let extending_keeps_start = {
     switch (steps) {
     | [] => true
     | [step, ...steps] =>
-      switch (perform_one(Select(Resize(step)), z)) {
-      /* Whatever the reason, a refused step leaves the zipper as it was */
-      | Error(_) => holds(z, steps)
-      | Ok(z') =>
-        (
-          starts_with_whole_token(z, step)
-          || Point.equals(start(z), start(z'))
-        )
-        && holds(z', steps)
-      }
+      let z' = Selecting.step(z, step);
+      (
+        starts_with_whole_token(z, step)
+        || Point.equals(start(z), start(z'))
+      )
+      && holds(z', steps);
     };
-  let programs =
-    QCheck.oneof_list(
-      ~print=Fn.id,
-      [
-        "foo hello",
-        "let ab = (12, 34) in\nab + cd",
-        "if ab then # cd # ef\nelse [gh]",
-      ],
-    );
-  let steps =
-    QCheck.(list_small(oneof_list(~print=show_move, by_char @ by_token)));
-  QCheck.Test.make(
-    ~name="Extending a selection never moves its starting point",
-    ~count=200,
-    QCheck.(triple(programs, int_bound(30), steps)),
-    ((text, chars_after, steps)) => {
-      let chars_after = min(chars_after, List.length(Token.to_list(text)));
-      holds(perform(parse_text(text), mv_l(chars_after)), steps);
-    },
+  Selecting.law(
+    "Extending a selection never moves its starting point",
+    Selecting.extending,
+    holds,
   );
+};
+
+let selection_laws = {
+  let copied = z => Printer.selected_text(z);
+  let ends = (z: Zipper.t): (Point.t, Point.t) => {
+    let measured = CachedSyntax.init(z).measured;
+    (
+      Option.value_exn(Zipper.selection_anchor_point(measured, z)),
+      Zipper.Caret.point(measured, z),
+    );
+  };
+  /* The program before, in and after the range that is shown selected */
+  let shown = (z: Zipper.t): (string, string, string) => {
+    let split = (text, on) =>
+      switch (StringUtil.plain_split(text, on)) {
+      | [before, after] => (before, after)
+      | _ => Alcotest.fail("Expected one " ++ on ++ " in: " ++ text)
+      };
+    let (first, last) =
+      switch (z.selection.focus) {
+      | Right => (selection_char, caret_char)
+      | Left => (caret_char, selection_char)
+      };
+    let (before, rest) =
+      z
+      |> Printer.of_zipper(
+           ~caret=caret_char,
+           ~selection_anchor=selection_char,
+         )
+      |> split(_, first);
+    let (selected, after) = split(rest, last);
+    (before, selected, after);
+  };
+  /* Deleting can change the spaces and holes between what is left */
+  let without_space = String.filter(~f=c => !Char.is_whitespace(c));
+  /* Deleting part of a comment has to leave a comment, so it can keep or add
+   * a delimiter */
+  let ends_within_comment = ({ caret, selection, _ }: Zipper.t) =>
+    List.exists(
+      [
+        (caret, Selection.focus_piece(selection)),
+        (
+          Selection.shown_anchor(selection),
+          Selection.anchor_piece(selection),
+        ),
+      ],
+      ~f=
+        fun
+        | (CaretBase.Inner(_), Some(p)) =>
+          Option.exists(Piece.token_of(p), ~f=Token.is_comment)
+        | (Inner(_), None)
+        | (Outer, _) => false,
+    );
+  [
+    extending_keeps_start,
+    Selecting.law_of_selections("Switching ends keeps the selected text", z =>
+      List.for_all(
+        Selecting.switching_ends,
+        ~f=step => {
+          let z' = Selecting.step(z, step);
+          let (anchor, focus) = ends(z);
+          let switched =
+            !Direction.equal(z.selection.focus, z'.selection.focus);
+          String.equal(copied(z), copied(z'))
+          && Poly.equal(
+               ends(z'),
+               switched ? (focus, anchor) : (anchor, focus),
+             );
+        },
+      )
+    ),
+    Selecting.law_of_selections("Copying gives the text shown selected", z => {
+      let (_, selected, _) = shown(z);
+      String.equal(selected, copied(z));
+    }),
+    Selecting.law_of_selections("Deleting removes the text shown selected", z =>
+      ends_within_comment(z)
+      || {
+        let (before, _, after) = shown(z);
+        let deleted = perform(z, [Destruct(Local(Left, ByChar))]);
+        String.equal(
+          without_space(before ++ after),
+          without_space(Printer.of_zipper(~holes="", deleted)),
+        );
+      }
+    ),
+  ];
 };
 
 let tests = [
@@ -6575,10 +6726,11 @@ let tests = [
   ("Editing.CrossBoundaryPaste", cross_boundary_paste_tests),
   ("Editing.CharSelection", char_selection_tests),
   (
-    "Editing.ExtendSelection",
-    [
-      QCheck_alcotest.to_alcotest(~speed_level=`Quick, extending_keeps_start),
-    ],
+    "Editing.SelectionLaws",
+    List.map(
+      ~f=QCheck_alcotest.to_alcotest(~speed_level=`Quick),
+      selection_laws,
+    ),
   ),
   ("Editing.PasteOverSelection", paste_over_selection_tests),
   ("Editing.MultiDelimSelectionBugs", multi_delim_selection_bug_tests),

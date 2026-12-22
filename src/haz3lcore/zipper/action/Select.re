@@ -933,7 +933,19 @@ let to_point =
       z: t,
     )
     : option(t) => {
-  let anchor = z |> toggle_focus |> Zipper.Caret.point(measured);
+  /* Where the selection began, even while it is rounded */
+  let anchor =
+    Zipper.selection_anchor_point(
+      measured,
+      {
+        ...z,
+        selection: {
+          ...z.selection,
+          smart_rounded: false,
+        },
+      },
+    )
+    |> Option.value(~default=Zipper.Caret.point(measured, z));
   let step =
     switch (chunkiness) {
     | ByChar => local_by_char

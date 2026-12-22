@@ -76,6 +76,9 @@ let toggle_focus = selection => {
   focus: Util.Direction.toggle(selection.focus),
 };
 
+let shown_anchor = (sel: t): CaretBase.t =>
+  sel.smart_rounded ? Outer : sel.anchor_caret;
+
 let is_empty = (selection: t) => selection.content == Segment.empty;
 
 /* The focus-side boundary piece of the selection content */

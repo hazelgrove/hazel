@@ -322,8 +322,7 @@ let char_selection_offsets = (z: t): (option(int), option(int)) => {
     | CaretBase.Inner(n) => Some(n)
     | CaretBase.Outer => None
     };
-  let anchor: CaretBase.t =
-    z.selection.smart_rounded ? Outer : z.selection.anchor_caret;
+  let anchor = Selection.shown_anchor(z.selection);
   switch (z.selection.focus) {
   | Right => (inner(anchor), inner(z.caret))
   | Left => (inner(z.caret), inner(anchor))
@@ -681,16 +680,17 @@ let toggle_focus = (z: t): t =>
     /* Both ends are the caret */
     z;
   } else {
-    /* Swap caret and anchor_caret so each end retains its position.
-     * Both are CaretBase.t so no conversion needed. */
-    let new_anchor_caret = z.caret;
-    let new_caret = z.selection.anchor_caret;
     {
+      /* Swap caret and anchor_caret so each end stays where it is shown. The
+       * end that rounding moved is now the focus, which has no other place to
+       * go back to, so the rounding ends here. */
+
       ...z,
-      caret: new_caret,
+      caret: Selection.shown_anchor(z.selection),
       selection: {
         ...Selection.toggle_focus(z.selection),
-        anchor_caret: new_anchor_caret,
+        anchor_caret: z.caret,
+        smart_rounded: false,
       },
     };
   };
@@ -1383,14 +1383,7 @@ let selection_anchor_point = (measured, z: t): option(Point.t) => {
     | Left => Piece.r_shard_of(anchor_piece)
     };
   let m = Measured.find_p(~msg="selection_anchor_point", p, measured);
-  /* In smart-rounded mode, render the anchor at the outer boundary
-   * of the anchor piece regardless of anchor_caret's inner position.
-   * This lets the partial-token anchor be preserved internally (so
-   * dragging back in restores it) while the current visible
-   * selection rounds up to the whole token. */
-  let anchor_caret: CaretBase.t =
-    z.selection.smart_rounded ? Outer : z.selection.anchor_caret;
-  switch (anchor_caret, z.selection.focus) {
+  switch (Selection.shown_anchor(z.selection), z.selection.focus) {
   | (Outer, Right) => m.origin
   | (Outer, Left) => m.last
   | (Inner(idx), Left | Right) =>

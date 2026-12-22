@@ -32,6 +32,10 @@ let buffer_cls: t => string;
 let selection_ids: t => list(Util.Id.t);
 let empty: t;
 let toggle_focus: t => t;
+/* Where the anchor is shown, and so what is selected: at its token's outer
+   edge while smart_rounded. anchor_caret still has where the selection began,
+   which is shown again once the selection is back within that token. */
+let shown_anchor: t => CaretBase.t;
 let is_empty: t => bool;
 let focus_piece: t => option(Piece.t);
 let anchor_piece: t => option(Piece.t);
