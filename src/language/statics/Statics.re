@@ -1480,19 +1480,37 @@ and uexp_to_info_map =
               ...ty,
               term: List(inner'),
             };
+        /* The dot looks through lists alone, so any other type, whatever its
+           constructor, has no second head to resolve. */
         | _ => ty
         };
       };
       let e1_ty = whnf_dot(info_e1.elab_syn_ty);
-      let available_labels = {
+      /* The fields to offer after the dot */
+      let available_labels =
         switch (e1_ty.term) {
-        | Prod(ts) =>
-          List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst)
+        | Prod(ts)
         | List({ term: Prod(ts), _ }) =>
           List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst)
-        | _ => []
+        | List(_)
+        | Unknown(_)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | Arrow(_)
+        | Sum(_)
+        | ExplicitNonlabel
+        | Label(_)
+        | TupLabel(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | Poly(_)
+        | ProofOf(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | Sig(_) => []
         };
-      };
 
       /* Analyze label child, then patch with label_sort, dot_labels,
          and correct self (Label produces UnexpectedLabelSort by default,
