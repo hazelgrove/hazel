@@ -651,7 +651,7 @@ let tests = (
       },
     ),
     test_case(
-      "a comment ends on its line, so text after an unclosed one is written",
+      "comments, over several lines or left open, are nothing written",
       `Quick,
       () => {
         List.iter(
@@ -667,29 +667,24 @@ let tests = (
             ("  \n", true),
             ("# nothing yet #", true),
             ("# a #\n  # b #\n", true),
-            ("# todo", false),
-            ("# todo\nflip #", false),
+            ("# todo", true),
+            ("# todo\nflip #", true),
             ("# a # x", false),
           ],
         );
-        check(
-          bool,
-          "laid out inside its braces",
-          true,
-          switch (
-            Str.search_forward(
-              Str.regexp_string("module Common = {\n# todo\nflip #\n} in"),
+        List.iter(
+          ((text, laid_out)) =>
+            check(
+              string,
+              String.escaped(text) ++ ": laid out above its module",
+              laid_out ++ "\nmodule Common = {} in\n()",
               ModuleProgram.text_of_parts(
-                ~preamble,
-                ~modules=[("Common", "# todo\nflip #")],
-                ~tail,
+                ~preamble="",
+                ~modules=[("Common", text)],
+                ~tail="()",
               ),
-              0,
-            )
-          ) {
-          | _ => true
-          | exception Stdlib.Not_found => false
-          },
+            ),
+          [("# todo\nflip #", "# todo\nflip #"), ("# todo", "# todo#")],
         );
       },
     ),

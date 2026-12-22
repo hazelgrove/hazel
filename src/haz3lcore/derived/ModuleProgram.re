@@ -393,26 +393,29 @@ let of_texts = read_texts(~cache=None);
    cache last read them */
 let of_texts_cached = (cache: cache) => read_texts(~cache=Some(cache));
 
-/* Whether a body's text has nothing written in it but whitespace and
-   closed comments (`# ... #`). A comment ends on its own line, as Hazel
-   reads one (Token.comment_regexp), so a `#` with no `#` after it on its
-   line is written text. */
-let nothing_written = (body: string): bool => {
+/* A body's text, when nothing is written in it but whitespace and comments
+   (`# ... #`, which may span lines, as Token.is_comment reads them); None
+   when anything else is. A last comment left open is closed, as the editor
+   closes it, so that it does not run on into what follows the body. */
+let only_comments = (body: string): option(string) => {
   let rec go = (i, in_comment) =>
     i >= String.length(body)
-      ? !in_comment
+      ? Some(in_comment ? body ++ "#" : body)
       : (
         switch (body.[i]) {
         | '#' => go(i + 1, !in_comment)
         | '\n'
-        | '\r' => !in_comment && go(i + 1, false)
+        | '\r'
         | ' '
         | '\t' => go(i + 1, in_comment)
-        | _ => in_comment && go(i + 1, in_comment)
+        | _ => in_comment ? go(i + 1, in_comment) : None
         }
       );
   go(0, false);
 };
+
+let nothing_written = (body: string): bool =>
+  Option.is_some(only_comments(body));
 
 /* The program as one text, laid out as stitch lays out its term: the
    preamble, then `module Name = { body } in` for each module in order,
@@ -428,10 +431,12 @@ let text_of_parts =
     ~sep="\n",
     (String.is_empty(String.strip(preamble)) ? [] : [preamble])
     @ List.concat_map(modules, ~f=((name, body)) =>
-        nothing_written(body)
-          ? (String.is_empty(String.strip(body)) ? [] : [body])
-            @ ["module " ++ name ++ " = {} in"]
-          : ["module " ++ name ++ " = {\n" ++ body ++ "\n} in"]
+        switch (only_comments(body)) {
+        | Some(comments) =>
+          (String.is_empty(String.strip(comments)) ? [] : [comments])
+          @ ["module " ++ name ++ " = {} in"]
+        | None => ["module " ++ name ++ " = {\n" ++ body ++ "\n} in"]
+        }
       )
     @ [tail],
   );

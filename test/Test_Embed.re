@@ -152,7 +152,13 @@ let tests = (
             Panel.common,
             "let on_event = fun (g, e) : (Globals, Event) -> ?",
           ),
-          ("an unclosed comment, then code", "# todo\nflip #", Panel.trap),
+          ("a comment over two lines", "# todo\nflip #", Panel.trap),
+          ("an unclosed comment", "# todo", Panel.trap),
+          (
+            "an unclosed comment after a member",
+            "let a = 1 # todo",
+            Panel.trap,
+          ),
           (
             "Common missing its last )",
             Panel.common_missing_paren,
