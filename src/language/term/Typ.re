@@ -2806,6 +2806,235 @@ let recursive_def = (tpat: TPat.t, def: t): alias_def =>
   | None => Plain
   };
 
+/* What a type uses: [vars], those of the variables bound around it that matter
+   in it, and, if it is a type function, whether each of its parameters does.
+   [rest] answers for the parameters past those listed. */
+type usage = {
+  vars: list(TyVar.t),
+  params: list(bool),
+  rest: bool,
+};
+
+/* Which parameters of the type function [fn] matter.
+
+   RULE. A parameter matters if the definition uses it outside the function's
+   own recursive calls, or passes it to a parameter of one that matters: the
+   least such set, with functions defined inside each other taken together. A
+   parameter passed to another function matters if it matters there.
+
+   Two uses of one recursive function are the same type exactly when their
+   arguments agree on the parameters that matter. If one that matters differs,
+   follow the calls that pass it on to the place that uses it: the two types
+   differ there, at a finite depth. And at whatever depth the types are looked
+   at, only those parameters have been used, so a difference in another never
+   shows. No unrolling is needed to see it, which for a function that calls
+   itself at a changing argument, `T(a) = + E + C(T((a, a)))`, would not end.
+
+   Where a parameter is used only in part, `a.x`, all of it counts: two
+   arguments that differ in another entry only are then told apart, and types
+   that differ are never taken for the same. */
+let usage = (ctx: Ctx.t, fn: t): usage => {
+  let none = {
+    vars: [],
+    params: [],
+    rest: false,
+  };
+  let mem = (xs, x) => List.mem(xs, x, ~equal=TyVar.equal);
+  let without = (xs, ys) => List.filter(xs, ~f=x => !mem(ys, x));
+  let written_entry = (tuple, label) =>
+    switch (term_of(strip_wrappers(tuple))) {
+    | Prod(tys) => project_type(tys, label)
+    /* A tuple type of any other form has to be reduced to one. */
+    | _ => None
+    };
+  /* An alias mentions no variable bound here, and is looked at once. */
+  let aliases: Hashtbl.t(TyVar.t, usage) = Hashtbl.create((module TyVar));
+  /* [bound]: the parameters and other variables bound on the way, innermost
+     first; [calls]: the recursive functions around [ty], as far as their
+     usage is known. */
+  let rec go = (~bound, ~calls: list((TyVar.t, usage)), ty: t): usage => {
+    let here = go(~bound, ~calls);
+    let under = (tp, ty) => {
+      let names = TPat.tyvars_of(tp);
+      go(
+        ~bound=names @ bound,
+        ~calls=List.filter(calls, ~f=((x, _)) => !mem(names, x)),
+        ty,
+      );
+    };
+    let all = (tys): usage => {
+      ...none,
+      vars: List.concat_map(tys, ~f=ty => here(ty).vars),
+    };
+    let whole = (): usage => {
+      vars: List.filter(free_vars(ty), ~f=mem(bound)),
+      params: [],
+      rest: true,
+    };
+    switch (term_of(ty)) {
+    | Var(x) =>
+      switch (List.Assoc.find(calls, x, ~equal=TyVar.equal)) {
+      | Some(usage) => usage
+      | None when mem(bound, x) || !Ctx.is_alias(ctx, x) => whole()
+      | None =>
+        Hashtbl.find_or_add(aliases, x, ~default=() =>
+          Option.value_map(
+            Ctx.lookup_alias(ctx, x),
+            ~default=none,
+            ~f=go(~bound=[], ~calls=[]),
+          )
+        )
+      }
+    | TypAbs(tp, body) =>
+      let body = under(tp, body);
+      {
+        ...body,
+        vars: without(body.vars, TPat.tyvars_of(tp)),
+        params:
+          List.map(TPat.binders_of(tp), ~f=b =>
+            Option.exists(TPat.tyvar_of_utpat(b), ~f=mem(body.vars))
+          )
+          @ body.params,
+      };
+    | TypParamAp(fn, arg) =>
+      let fn = here(fn);
+      List.fold(
+        TypDeferral.slots(arg),
+        ~init=(fn, []),
+        ~f=((fn, deferred), slot) => {
+          let (matters, params) =
+            switch (fn.params) {
+            | [matters, ...params] => (matters, params)
+            | [] => (fn.rest, [])
+            };
+          let fn = {
+            ...fn,
+            params,
+          };
+          if (TypDeferral.is_deferral(slot)) {
+            (fn, [matters, ...deferred]);
+          } else if (matters) {
+            (
+              {
+                ...fn,
+                vars: here(slot).vars @ fn.vars,
+              },
+              deferred,
+            );
+          } else {
+            (fn, deferred);
+          };
+        },
+      )
+      |> (
+        ((fn, deferred)) => {
+          ...fn,
+          params: List.rev_append(deferred, fn.params),
+        }
+      );
+    /* Its own calls start out using nothing, and use more as more is found to,
+       until nothing changes. */
+    | Rec(tp, body) =>
+      switch (TPat.tyvar_of_utpat(tp)) {
+      | None => under(tp, body)
+      | Some(name) =>
+        let rec fix = (call: usage) => {
+          let found =
+            go(
+              ~bound=[name, ...bound],
+              ~calls=[(name, call), ...calls],
+              body,
+            );
+          List.equal(Bool.equal, found.params, call.params)
+            ? {
+              ...found,
+              vars: without(found.vars, [name]),
+            }
+            : fix({
+                ...found,
+                vars: [],
+              });
+        };
+        fix(none);
+      }
+    | Poly(tp, body) =>
+      let { vars, _ } = under(tp, body);
+      {
+        ...none,
+        vars: without(vars, TPat.tyvars_of(tp)),
+      };
+    | Parens(ty)
+    | Projector(_, ty) => here(ty)
+    /* The entry named of a tuple written out is all that is used of it. */
+    | ProdProjection(tuple, { term: Label(label), _ })
+        when Option.is_some(written_entry(tuple, label)) =>
+      written_entry(tuple, label) |> Option.value_map(~default=none, ~f=here)
+    | ProdProjection(_)
+    | ProdExtension(_) =>
+      let { vars, _ } as used = whole();
+      if (List.is_empty(vars)
+          && !
+               List.exists(
+                 free_vars(ty),
+                 ~f=List.Assoc.mem(calls, ~equal=TyVar.equal),
+               )) {
+        /* Nothing bound here is in it, so ctx is all it takes to reduce. */
+        let reduct = weak_head_normalize(ctx, ty);
+        switch (term_of(reduct)) {
+        | ProdProjection(_)
+        | ProdExtension(_) => used
+        | Unknown(_)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | List(_)
+        | Arrow(_)
+        | Sum(_)
+        | Prod(_)
+        | ExplicitNonlabel
+        | Label(_)
+        | TupLabel(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | Poly(_)
+        | TypAbs(_)
+        | TypParamAp(_)
+        | TypTuple(_)
+        | ProofOf(_)
+        | Sig(_) => here(reduct)
+        };
+      } else {
+        used;
+      };
+    | List(ty)
+    | TupLabel(_, ty) => all([ty])
+    | Arrow(t1, t2) => all([t1, t2])
+    | Prod(tys)
+    | TypTuple(tys) => all(tys)
+    | Sum(sm) =>
+      all(
+        List.filter_map(
+          sm,
+          ~f=
+            fun
+            | ConstructorMap.Variant(_, _, ty) => ty
+            | BadEntry(ty) => Some(ty),
+        ),
+      )
+    | Sig(_) => whole()
+    /* Substitution leaves a proof's expression alone. */
+    | ProofOf(_)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | ExplicitNonlabel
+    | Label(_) => none
+    };
+  };
+  go(~bound=[], ~calls=[], fn);
+};
+
 /* The nodes of [ty], counted no further than [limit]. */
 let size_up_to = (limit: int, ty: t): int => {
   let count = ref(0);
@@ -2931,6 +3160,46 @@ let rec meet_within =
     | (Some(_), None)
     | (None, Some(_)) => false
     };
+  /* The meet of the arguments of two uses of one family, whose head may be
+     written in two ways, so a parameter matters only if it does in both. The
+     types are the same whatever the other arguments are, so those cannot keep
+     them from meeting: such a pair meets if it can, and is `?` if not, in
+     either order of the two. */
+  let meet_args =
+      (~used1: usage, ~used2: usage, args1, args2): option(list(t)) => {
+    let matters = (used: usage, i) =>
+      List.nth(used.params, i) |> Option.value(~default=used.rest);
+    let rec go = (i, args1, args2) =>
+      switch (args1, args2) {
+      | ([], []) => Some([])
+      | ([arg1, ...args1], [arg2, ...args2]) =>
+        let slots1 = TypDeferral.slots(arg1);
+        let slots2 = TypDeferral.slots(arg2);
+        let* slots =
+          ListUtil.map2_opt(
+            ((i, slot1), slot2) =>
+              switch (meet'(slot1, slot2)) {
+              | Some(_) as met => met
+              | None when matters(used1, i) && matters(used2, i) => None
+              | None => Some(Unknown(Internal) |> temp)
+              },
+            List.mapi(slots1, ~f=(j, slot) => (i + j, slot)),
+            slots2,
+          );
+        let* slots = Option.all(slots);
+        let+ args = go(i + List.length(slots), args1, args2);
+        [
+          switch (slots) {
+          | [slot] => slot
+          | _ => TypTuple(slots) |> temp
+          },
+          ...args,
+        ];
+      | ([], [_, ..._])
+      | ([_, ..._], []) => None
+      };
+    go(0, args1, args2);
+  };
   let through_family = (family, other, continue) => {
     /* The arguments are all that grows from one unfolding to the next. */
     recursive_spine(family)
@@ -2984,11 +3253,9 @@ let rec meet_within =
   | (ProdExtension(_), _) => meet'(weak_head_normalize(ctx, ty1), ty2)
   | (_, ProdExtension(_)) => meet'(ty1, weak_head_normalize(ctx, ty2))
   /* A higher-kinded recursive family applied at an argument,
-     `(rec L -> abs a -> body)(arg)`, is a normal form. One family is
-     taken to be injective, so it meets itself by its arguments (unfolding
-     both sides would never stop for a non-uniform family); against
-     anything else it meets through one unfolding, like a `Rec`, with a
-     depth bound for the same reason. */
+     `(rec L -> abs a -> body)(arg)`, is a normal form. One family meets
+     itself by the arguments that matter ([usage]); against anything else it
+     meets through one unfolding, like a `Rec`, with a depth bound. */
   | (TypParamAp(f1, a1), TypParamAp(f2, a2))
       when
         same_family(f1, f2)
@@ -2997,8 +3264,13 @@ let rec meet_within =
     /* The heads are equal, so either is their meet. */
     let* spine1 = recursive_spine(ty1);
     let* spine2 = recursive_spine(ty2);
-    let* args = ListUtil.map2_opt(meet', spine1.args, spine2.args);
-    let+ args = Option.all(args);
+    let+ args =
+      meet_args(
+        ~used1=usage(ctx, spine1.head),
+        ~used2=usage(ctx, spine2.head),
+        spine1.args,
+        spine2.args,
+      );
     List.fold(args, ~init=spine1.head, ~f=(fn, arg) =>
       TypParamAp(fn, arg) |> temp
     );

@@ -962,8 +962,8 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
       "a recursive family compares the same before and after it is reduced",
       `Quick,
       () => {
-        /* `A` keeps no recursion once reduced, so `A(Bool)` unfolds to Int;
-           one family is compared by its arguments all the same. */
+        /* `A` keeps no recursion once reduced, so `A(Bool)` unfolds to Int, as
+           `A(Int)` does; nor does its argument matter, compared as a family. */
         let { ctx, ana, _ }: Info.exp =
           info_where(
             statics(
@@ -987,7 +987,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
                   check(
                     bool,
                     Typ.pretty_print(a) ++ " ~ " ++ Typ.pretty_print(b),
-                    false,
+                    true,
                     Typ.is_consistent(ctx, a, b),
                   );
                 check(a, b);
