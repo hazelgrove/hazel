@@ -160,11 +160,6 @@ let flatten_sumterms (l : sumterm list) : sumtype =
 /* Flat sequences - tighter than structural forms */
 %right SEMI_COLON
 
-/* Module item expression reduction: higher than SEMI_COLON so that inside
-   module bodies, the parser reduces exp to modItemExp rather than shifting
-   ';' for Seq. This only affects the modItemExp production. */
-%nonassoc MOD_ITEM_EXP
-
 /* Concave grout (the `⧖` operator-hole marker): the editor molds it at
    Precedence.concave_grout in every sort — looser than every binary
    operator, tighter than `;` and the structural forms (let/fun/if/case
@@ -706,11 +701,6 @@ exp:
 %inline bareTupleExp:
     | e1 = tupExpEntry; COMMA; es = separated_nonempty_list(COMMA, tupExpEntry) { TupleExp(e1 :: es) }
 
-/* Module item RHS: a complete exp reduces here, so ';' stays an item
-   separator rather than becoming Seq. */
-modItemExp:
-    | e = exp { e } %prec MOD_ITEM_EXP
-
 (* A module binder, MakeTerm's MPat sort: a name of either case (base-type
    keywords included), a hole, or an ascription. MakeTerm reads `_` there as
    an invalid token. *)
@@ -732,14 +722,14 @@ mpat:
     | mp = mpat; COLON; t = typ { AscMPat(mp, t) }
 
 modItem:
-    | LET; i = pat; SINGLE_EQUAL; e = modItemExp { ModItemLet(i, e) }
+    | LET; i = pat; SINGLE_EQUAL; e = exp { ModItemLet(i, e) }
     (* Bare tuples, as at an expression let *)
-    | LET; p = bareTuplePat; SINGLE_EQUAL; e = modItemExp { ModItemLet(p, e) }
+    | LET; p = bareTuplePat; SINGLE_EQUAL; e = exp { ModItemLet(p, e) }
     | LET; i = pat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(i, e) }
     | LET; p = bareTuplePat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(p, e) }
-    | MODULE; mp = mpat; SINGLE_EQUAL; e = modItemExp { ModItemModule(mp, e) }
+    | MODULE; mp = mpat; SINGLE_EQUAL; e = exp { ModItemModule(mp, e) }
     | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { ModItemType(tp, ty) }
-    | e = modItemExp { ModItemExp(e) }
+    | e = exp { ModItemExp(e) }
 
 sigItem:
     | LET; p = pat { SigItemLet(p) }
