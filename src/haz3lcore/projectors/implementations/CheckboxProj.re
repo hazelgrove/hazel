@@ -58,7 +58,7 @@ module M: Projector = {
           [
             Attr.create("type", "checkbox"),
             Attr.on_input_js_of_ocaml((_, _) =>
-              parent(SetSyntax(toggle(info)))
+              parent(SetTerm(toggle(info), false))
             ),
           ]
           @ (info |> get ? [Attr.checked] : []),

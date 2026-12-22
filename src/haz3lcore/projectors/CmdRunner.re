@@ -128,7 +128,7 @@ let rec run = (ctx: context, cmd: DHExp.t): Ui_effect.t(unit) => {
                 Js_of_ocaml.Js.wrap_callback(() =>
                   Bonsai.Effect.Expert.handle(~on_exn=raise, ctx.inject(msg))
                 ),
-                ms,
+                Js_of_ocaml.Js.float(ms),
               );
             ();
           },

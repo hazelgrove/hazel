@@ -1871,3 +1871,6 @@ let ptr_eq = (a: t, b: t): bool =>
   phys_equal(a, b)
   || List.length(a) == List.length(b)
   && List.for_all2_exn(a, b, ~f=phys_equal);
+
+/* dev's interface name for the branch's rescan_changed. */
+let rescan = (seg: t): t => fst(rescan_changed(seg));

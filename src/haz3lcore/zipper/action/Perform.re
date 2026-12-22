@@ -248,7 +248,8 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
           | Tile(t) => List.exists(t.children, ~f=contains_comment)
           | Secondary(_)
           | Grout(_)
-          | Projector(_) => false
+          | Projector(_)
+          | Splice(_) => false
           },
       seg,
     );

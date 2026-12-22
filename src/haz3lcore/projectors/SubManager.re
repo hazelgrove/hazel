@@ -156,7 +156,7 @@ let rec subscribe = (ctx: context, sub: DHExp.t): list(sub_handle) => {
                 let timestamp = Js.to_float(perf##now());
                 apply_handler(ctx, handler, [Exp.float(timestamp)]);
               }),
-              ms,
+              Js.float(ms),
             );
           [IntervalHandle(interval_id)];
         | None => []
