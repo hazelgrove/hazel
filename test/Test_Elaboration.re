@@ -1617,6 +1617,77 @@ module RuntimeSafeElaboration = {
       },
     );
 
+  /* The same for the builtins that take labels: statics marks the malformed
+     label, and the builtin is stuck on it. */
+  let malformed_builtin_label_stays_malformed =
+      (~name: string, ~data: string, ~result: string) =>
+    test_case(
+      name ++ " does not use a malformed label",
+      `Quick,
+      () => {
+        let bad_labels = (e: Exp.t): int => {
+          let (info_map, _) = statics_of(e);
+          let count = ref(0);
+          let _ =
+            Exp.map_term(
+              ~f_exp=
+                (continue, e) => {
+                  switch (Statics.Map.lookup_exp(Exp.rep_id(e), info_map)) {
+                  | Some({ marks, _ }) =>
+                    let is_bad = Poly.equal(Mark.BadLabel(Exp(e)));
+                    count := count^ + List.count(marks, ~f=is_bad);
+                  | None => fail("no info for a subexpression")
+                  };
+                  continue(e);
+                },
+              e,
+            );
+          count^;
+        };
+        let full = lab => name ++ "(" ++ data ++ ", " ++ lab ++ ")";
+        let partial = lab => name ++ "(_, " ++ lab ++ ")(" ++ data ++ ")";
+        List.iter(
+          ~f=
+            ap => {
+              let src = ap("`a`");
+              let e = parse_exp(src);
+              check(int, src ++ ": marks", 0, bad_labels(e));
+              check(
+                dhexp_typ,
+                src,
+                parse_exp(result),
+                evaluate(elaborate(e)),
+              );
+              List.iter(
+                ~f=
+                  lab => {
+                    let src = ap(lab);
+                    let e = parse_exp(src);
+                    check(int, src ++ ": marks", 1, bad_labels(e));
+                    let is_stuck =
+                      switch (evaluate(elaborate(e)).term) {
+                      | Ap(_) => true
+                      /* the builtin's result */
+                      | _ => false
+                      };
+                    check(bool, src ++ ": stuck", true, is_stuck);
+                  },
+                ["(`a`)", "((`a`))", "(`a` : ?)"],
+              );
+            },
+          [full, partial],
+        );
+        /* A `_` in a label's place is still filled by a later argument. */
+        let src = full("_") ++ "(`a`)";
+        check(
+          dhexp_typ,
+          src,
+          parse_exp(result),
+          evaluate(elaborate(parse_exp(src))),
+        );
+      },
+    );
+
   /* A step can leave a constructor pattern under a scrutinee of another type
      than it was elaborated with. The type it was given then still stands. */
   let constructor_pattern_keeps_its_type =
@@ -1658,6 +1729,26 @@ module RuntimeSafeElaboration = {
     malformed_label_stays_malformed,
     malformed_dot_label_stays_malformed,
     partial_label_builtin,
+    malformed_builtin_label_stays_malformed(
+      ~name="project_labels",
+      ~data={|(a="x", b=2)|},
+      ~result={|(_="x")|},
+    ),
+    malformed_builtin_label_stays_malformed(
+      ~name="select_labels",
+      ~data={|(a="x", b=2)|},
+      ~result={|(a="x")|},
+    ),
+    malformed_builtin_label_stays_malformed(
+      ~name="omit_labels",
+      ~data={|(a="x", b=2, c=3)|},
+      ~result={|(b=2, c=3)|},
+    ),
+    malformed_builtin_label_stays_malformed(
+      ~name="group_by_label",
+      ~data={|[(a="x", b=2, c=3)]|},
+      ~result={|(x=[(b=2, c=3)])|},
+    ),
     implemented_builtin,
     unimplemented_builtin(~kind="an unknown name", "x"),
     unimplemented_builtin(~kind="a builtin written in Hazel", "length"),

@@ -33,6 +33,14 @@ let mk_builtin_deferred_ap_elab =
   annotation,
 };
 
+/* The arguments of a full application, given the elaboration of each. The
+   labels among them have a rule of their own (analyze_label_to_info_map), so
+   the elaboration of `arg` as an ordinary tuple does not serve. */
+let mk_builtin_args_elab = (arg: Exp.t, args_elab: list(Exp.t)): Exp.t => {
+  term: Tuple(args_elab),
+  annotation: arg.annotation,
+};
+
 let append_marks_for_term = append_mark_exp;
 
 let typ_entry_to_tuple_entry = (entry: Typ.t) => {
@@ -148,7 +156,7 @@ let analyze_label_to_info_map =
       m: Map.t,
     ) => {
   let (i, i_elab, m) = S.uexp_to_info_map(~ctx, ~ana=labmode, label, m);
-  let (lab_name, m) =
+  let (lab_name, label_elab, m) =
     switch (LabeledTupleStaticsHelpers.label_form(label)) {
     | Name(name) =>
       /* `uexp_to_info_map` defaults Label(name) to UnexpectedLabelSort with
@@ -158,10 +166,16 @@ let analyze_label_to_info_map =
          shows Label(name) rather than Unknown(Internal). */
       let m = set_marks_exp(m, label, []);
       let m = patch_syn_tys_exp(m, label, Label(name) |> Typ.temp);
-      (Some(name), set_label_sort_exp(m, label, true));
-    | Missing => (None, set_label_sort_exp(m, label, true))
+      (Some(name), i_elab, set_label_sort_exp(m, label, true));
+    | Missing => (None, i_elab, set_label_sort_exp(m, label, true))
     | Malformed => (
         None,
+        /* A `_` here is the placeholder of a partial application, which a
+           later argument fills, so it must stay one. A stray `_` is already a
+           hole. */
+        Exp.is_deferral(label)
+          ? i_elab
+          : LabeledTupleStaticsHelpers.malformed_label_elab(~label, i_elab),
         append_mark_exp(m, label, [BadLabel(Exp(label))])
         |> set_label_sort_exp(_, label, true),
       )
@@ -172,7 +186,7 @@ let analyze_label_to_info_map =
       ...i,
       label_sort: true,
     },
-    i_elab,
+    label_elab,
     m,
   );
 };
@@ -253,14 +267,16 @@ let handle_tuple_operation =
     | Tuple([tup, ...labs]) when !List.is_empty(labs) =>
       /* Ensure all source tuple nodes get baseline info entries before
          specialized builtin tuple/label analysis rewrites parts of the arg. */
-      let (_, arg_elab, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
+      let (_, _, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
       let (labeled_tup_info: option(tuple_type), tup_info, m: Map.t) =
         analyze_tuple_argument((module S), ~ctx, m, tup);
 
       let expected_labels = Option.map(~f=extract_labels, labeled_tup_info);
       let (labels, m) =
         labels_to_info_map((module S), ~ctx, ~expected_labels?, labs, m);
-      let labels = List.map(~f=fst, labels);
+      let (labels, labels_elab) = List.unzip(labels);
+      let arg_elab =
+        mk_builtin_args_elab(arg, [tup_info.elab_term, ...labels_elab]);
 
       let args_typ =
         Typ.to_product(
@@ -452,13 +468,15 @@ let group_by_label_statics =
   S.(
     switch (arg.term) {
     | Tuple([table, pivot_label]) =>
-      let (_, arg_elab, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
+      let (_, _, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
       let (row_info: option(tuple_type), table_info, m) =
         analyze_table_argument((module S), ~ctx, m, table);
 
       let expected_labels = Option.map(~f=extract_labels, row_info);
-      let (label, _, _, m) =
+      let (label, _, label_elab, m) =
         analyze_label_to_info_map((module S), ~ctx, syn, pivot_label, m);
+      let arg_elab =
+        mk_builtin_args_elab(arg, [table_info.elab_term, label_elab]);
       let m =
         switch (pivot_label.term, expected_labels) {
         | (Label(name), Some(expected))
