@@ -730,6 +730,66 @@ let test_fit_within_cap = () =>
     },
   );
 
+/* What a value's shape in the evaluator says about whether it folds. */
+let test_folding_forms = () => {
+  let opener = code => List.hd_exn(show(~width=30, value(code)));
+  let word = {|"the quick brown fox jumps"|};
+  List.iter(
+    [
+      (
+        "a module is a labeled tuple",
+        "(",
+        {|module M = {let xs = [1, 2, 3, 4, 5, 6, 7, 8]; let y = 1} in ^^probe(M)|},
+      ),
+      (
+        "a constructor missing an argument",
+        "Node(",
+        sprintf(
+          {|type T = + Node(Int, String, String) in ^^probe(Node(_, %s, %s))|},
+          word,
+          word,
+        ),
+      ),
+      (
+        "a builtin function missing an argument",
+        "string_sub(",
+        sprintf("^^probe(string_sub(%s, _, 1))", word),
+      ),
+    ],
+    ~f=((name, expected, code)) =>
+    check(string, name, expected, opener(code))
+  );
+  check(
+    string,
+    "the missing argument keeps its place",
+    "  _,",
+    List.nth_exn(
+      show(
+        ~width=30,
+        value(
+          sprintf(
+            {|type T = + Node(Int, String, String) in ^^probe(Node(_, %s, %s))|},
+            word,
+            word,
+          ),
+        ),
+      ),
+      1,
+    ),
+  );
+  check(
+    int,
+    "an indeterminate list has no brackets to fold at",
+    0,
+    List.length(
+      List.filter(
+        show(value("^^probe([1, 2] @ ? @ [3])")),
+        ~f=String.is_suffix(~suffix="["),
+      ),
+    ),
+  );
+};
+
 module H = Virtual_dom_test_helpers.Node_helpers;
 
 /* The heads of [code]'s drawer that Tab can stop at, each with its path and
@@ -959,6 +1019,7 @@ let tests = (
     test_case("other shapes", `Quick, test_other_shapes),
     test_case("rows fit the width", `Quick, test_rows_fit_width),
     test_case("fit stays within the cap", `Quick, test_fit_within_cap),
+    test_case("folding forms", `Quick, test_folding_forms),
     test_case(
       "keyboard focus indicates the probe",
       `Quick,

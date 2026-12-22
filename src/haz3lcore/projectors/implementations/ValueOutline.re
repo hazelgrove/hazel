@@ -22,6 +22,7 @@ module SSet = Stdlib.Set.Make(String);
 type kind =
   | List
   | Tuple
+  /* the arguments of a constructor or a builtin function */
   | Ctor(string);
 
 type node = {
@@ -71,6 +72,16 @@ let label_name = (l: Exp.t): option(string) =>
   | _ => None
   };
 
+/* A callee that a group's opening delimiter can name. */
+let callee_name = (e: Exp.t): option(string) =>
+  switch (Exp.term_of(strip_parens(e))) {
+  | Constructor(name, _)
+  | BuiltinFun(name) => Some(name)
+  /* Any other form, now or later, is code that can be wider than the drawer,
+     so its application is a leaf, which shortens as a whole. */
+  | _ => None
+  };
+
 let rec build = (e: Exp.t): node => {
   let e = strip_parens(e);
   let mk = shape => {
@@ -97,23 +108,25 @@ let rec build = (e: Exp.t): node => {
   switch (Exp.term_of(e)) {
   | ListLit([_, ..._] as es) => group(List, es)
   | Tuple([_, ..._] as es) => group(Tuple, es)
-  | Ap(Forward, ctor, arg) =>
-    switch (Exp.term_of(strip_parens(ctor))) {
-    | Constructor(name, _) =>
-      switch (Exp.term_of(strip_parens(arg))) {
-      | Tuple([_, ..._] as es) => group(Ctor(name), es)
-      | _ => group(Ctor(name), [arg])
-      }
-    | _ => mk(Leaf)
+  | Ap(Forward, callee, arg) =>
+    switch (callee_name(callee), Exp.term_of(strip_parens(arg))) {
+    | (Some(name), Tuple([_, ..._] as es)) => group(Ctor(name), es)
+    | (Some(name), _) => group(Ctor(name), [arg])
+    | (None, _) => mk(Leaf)
     }
-  /* aggregates that could fold but print flat for now: an indeterminate
-     list, a module, a tuple extension, a deferred application */
+  | DeferredAp(callee, args) =>
+    switch (callee_name(callee)) {
+    | Some(name) => group(Ctor(name), args)
+    | None => mk(Leaf)
+    }
+  /* Operands with an operator between them, not items between brackets: an
+     indeterminate list or tuple extension prints flat. */
   | Cons(_)
   | ListConcat(_)
+  | TupleExtension(_)
+  /* no value has these: a module is elaborated to a labeled tuple */
   | Module(_)
   | ModuleExp(_)
-  | TupleExtension(_)
-  | DeferredAp(_)
   /* the rest have no items */
   | ListLit([])
   | Tuple([])
