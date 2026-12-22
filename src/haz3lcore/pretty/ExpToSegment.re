@@ -452,6 +452,22 @@ let paren_typ_assoc_at =
       ? Typ.fresh(Parens(typ)) : typ
   };
 
+/* Whether some part of e is missing a delimiter. Parens around it can't
+   nest with the delimiter it has: `(module M = { … ) }`. */
+let has_incomplete = (e: Exp.t): bool => {
+  exception Found;
+  switch (
+    Grammar.map_exp_annotation(
+      (ann: IdTagged.IdTag.t) =>
+        List.is_empty(ann.incomplete) ? ann : raise(Found),
+      e,
+    )
+  ) {
+  | _ => false
+  | exception Found => true
+  };
+};
+
 let rec parenthesize =
         (
           ~parenthesization: Settings.parenthesization,
@@ -743,8 +759,125 @@ let rec parenthesize =
       ),
     )
     |> rewrap
-  | Module(_) => exp /* Phase 1.2: proper module parenthesization */
-  | ModuleExp(_) => exp
+  | Module(items) =>
+    Module(
+      List.map(
+        items,
+        ~f=
+          parenthesize_mod_item(
+            ~parenthesization,
+            ~show_filters,
+            ~show_ascriptions,
+          ),
+      ),
+    )
+    |> rewrap
+  | ModuleExp(mp, def, body) =>
+    ModuleExp(
+      mp,
+      parenthesize(def) |> paren_at(Precedence.min),
+      parenthesize(body) |> paren_assoc_at(Precedence.let_),
+    )
+    |> rewrap
+  };
+}
+and parenthesize_mod_item =
+    (
+      ~parenthesization: Settings.parenthesization,
+      ~show_filters: bool,
+      ~show_ascriptions: bool,
+      item: Mod.t,
+    )
+    : Mod.t => {
+  let parenthesize =
+    parenthesize(~parenthesization, ~show_filters, ~show_ascriptions);
+  let paren_at = paren_at(~parenthesization);
+  /* An item ends at a `;`, and among items `let`, `type` and `module`
+     open an item, not an expression's `… in` form. So a
+     definition takes parens when it opens with one of those, or when its
+     last part is a sequence that nothing closes (`fun x -> a; b`). Any
+     other reads the same without them (`let f = fun x -> x`).
+
+     Parens around a part missing a delimiter would cross it, so those
+     stay bare. */
+  let rec ends_in_seq = (e: Exp.t): bool =>
+    switch (e.term) {
+    | Seq(_) => true
+    | Fun(_, body, _, _)
+    | FixF(_, body, _)
+    | TypFun(_, body, _)
+    | Forall(_, body)
+    | Let(_, _, body)
+    | Theorem(_, _, body)
+    | TyAlias(_, _, body)
+    | ModuleExp(_, _, body)
+    | Use(_, body)
+    | Filter(_, body)
+    | If(_, _, body)
+    | Projector(_, body)
+    | DynamicErrorHole(body, _) => ends_in_seq(body)
+    /* closed by a delimiter of its own, or its last operand binds tighter
+       than `;` and so has its parens already */
+    | _ => false
+    };
+  let opens_item = (e: Exp.t): bool =>
+    switch (e.term) {
+    | Let(_)
+    | Theorem(_)
+    | TyAlias(_)
+    | ModuleExp(_) => true
+    /* no other form starts with a word that opens an item */
+    | _ => false
+    };
+  let payload = (e: Exp.t): Exp.t => {
+    let e = parenthesize(e);
+    (opens_item(e) || ends_in_seq(e)) && !has_incomplete(e)
+      ? paren_at(Precedence.semi, e) : e;
+  };
+  let term: Mod.term =
+    switch (item.term) {
+    | ModLet(p, e) =>
+      ModLet(
+        parenthesize_pat(
+          ~parenthesization,
+          ~show_filters,
+          ~show_ascriptions,
+          p,
+        )
+        |> paren_pat_at(~parenthesization, Precedence.min),
+        payload(e),
+      )
+    | ModuleMod(mp, e) => ModuleMod(mp, payload(e))
+    | ModExp(e) => ModExp(payload(e))
+    | ModType(tp, t) =>
+      ModType(
+        tp,
+        parenthesize_typ(
+          ~parenthesization,
+          ~show_filters,
+          ~show_ascriptions,
+          t,
+        )
+        |> paren_typ_at(~parenthesization, Precedence.min),
+      )
+    | MultiHole(xs) =>
+      MultiHole(
+        List.map(
+          ~f=
+            parenthesize_any(
+              ~parenthesization,
+              ~show_ascriptions,
+              ~show_filters,
+            ),
+          xs,
+        ),
+      )
+    | Invalid(_)
+    | EmptyHole => item.term
+    };
+  {
+    ...item,
+    term,
   };
 }
 and parenthesize_pat =
@@ -982,7 +1115,39 @@ and parenthesize_typ =
       ),
     )
     |> rewrap
-  | Sig(_) => term |> rewrap
+  | Sig(items) =>
+    Sig(
+      List.map(items, ~f=(item: Sig.t) =>
+        switch (item.term) {
+        /* No delimiter ends the pattern, and grout between signature items
+           separates them, so a pattern at grout level or looser takes
+           parens (`{ let x y }` would read as two items). */
+        | SigLet(p) =>
+          let p =
+            parenthesize_pat(
+              ~parenthesization,
+              ~show_filters,
+              ~show_ascriptions,
+              p,
+            )
+            |> paren_pat_at(~parenthesization, Precedence.concave_grout);
+          {
+            ...item,
+            term: (SigLet(p): Sig.term),
+          };
+        | SigType(tp, t) =>
+          let t = parenthesize_typ(t) |> paren_typ_at(Precedence.min);
+          {
+            ...item,
+            term: (SigType(tp, t): Sig.term),
+          };
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => item
+        }
+      ),
+    )
+    |> rewrap
   };
 }
 
@@ -1130,11 +1295,19 @@ and parenthesize_any =
         r,
       ),
     )
-  /* Parenthesization for Drv, Mod, Sig, MPat, and Any is not yet defined.
+  | Mod(item) =>
+    Mod(
+      parenthesize_mod_item(
+        ~parenthesization,
+        ~show_ascriptions,
+        ~show_filters,
+        item,
+      ),
+    )
+  /* Parenthesization for Drv, Sig, MPat, and Any is not yet defined.
      Pretty-printing produces the term as-is; this is sound (never adds
      invalid parens) but may omit disambiguating parens in nested contexts. */
   | Drv(_) => any
-  | Mod(_) => any
   | Sig(_) => any
   | MPat(_) => any
   | Any(_) => any
@@ -1197,6 +1370,28 @@ let should_add_space = (s1, s2) =>
 
 let text_to_pretty = (id, sort, str): pretty => {
   let (form, sort) = Form.classify_label(sort, [str]);
+  p_just([
+    Tile({
+      id,
+      form,
+      sort,
+      shards: [0],
+      children: [],
+    }),
+  ]);
+};
+
+/* A module item's or module binder's own token (a hole or invalid token):
+   the editor molds it at Mod or MPat and, with no form there, as an
+   expression (remold_mod's Exp fallback; remold_mpat keeps the Exp mold it
+   was inserted with), so `{ ? }` and `module ? = 1` keep an Exp `?` rather
+   than an Any one. */
+let module_token_to_pretty = (sort: Sort.t, id, str): pretty => {
+  let (form, sort) =
+    switch (Form.classify_label(sort, [str])) {
+    | (_, Sort.Any) => Form.classify_label(Sort.Exp, [str])
+    | fs => fs
+    };
   p_just([
     Tile({
       id,
@@ -1872,8 +2067,8 @@ let item_hole_to_pretty =
   let id = item |> IdTagged.rep_id;
   let seg =
     switch (hole_lexeme(item.annotation)) {
-    | Some(tok) => text_to_pretty(id, sort, tok)
-    | None when settings.hole_tiles => text_to_pretty(id, sort, "?")
+    | Some(tok) => module_token_to_pretty(sort, id, tok)
+    | None when settings.hole_tiles => module_token_to_pretty(sort, id, "?")
     | None => [
         Grout({
           id,
@@ -2541,7 +2736,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
            switch (item.term) {
            | ModLet(p, e) =>
              let+ p = pat_to_pretty(~settings, p)
-             and+ e = go(e);
+             and+ e = exp_to_pretty(~settings, e);
              wrap_item(
                item,
                [mk_form(~sort=Sort.Mod, ModLet, item |> Mod.rep_id, [p])]
@@ -2560,7 +2755,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
                 its rep id (hence its secondary) with the inner exp, whose own
                 wrap already emits it — wrapping both duplicates the runs,
                 growing whitespace on every roundtrip. */
-             go(e)
+             exp_to_pretty(~settings, e)
            | EmptyHole => item_hole_to_pretty(~settings, Sort.Mod, item)
            | Invalid(s) =>
              p_just(
@@ -2571,7 +2766,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
              )
            | ModuleMod(mp, e) =>
              let mp_seg = mpat_to_seg(~settings, mp);
-             let+ e = go(e);
+             let+ e = exp_to_pretty(~settings, e);
              wrap_item(
                item,
                [
@@ -2641,7 +2836,7 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
         }),
       ]
       @ typ_seg;
-    | _ => text_to_pretty(mp |> MPat.rep_id, Sort.MPat, "?")
+    | _ => module_token_to_pretty(Sort.MPat, mp |> MPat.rep_id, "?")
     };
   wrap(mp, content);
 }
