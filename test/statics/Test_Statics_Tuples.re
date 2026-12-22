@@ -337,6 +337,16 @@ module DotMarks = {
       [[DotOperatorRequiresTuple]],
     ),
     marks("Known non-tuple rows", "[2].a", [[DotOperatorRequiresTuple]]),
+    marks(
+      "Recursive record, label name",
+      "type T = (a=Int, b=[T]) in fun (r : T) -> r.a",
+      [],
+    ),
+    marks(
+      "Recursive record rows, label name",
+      "type T = (a=Int, b=[T]) in fun (r : T) -> r.b.a",
+      [],
+    ),
     test_case("Known non-tuple, malformed label", `Quick, () =>
       annotated_tree_test(
         "Both the left side and the label are marked",

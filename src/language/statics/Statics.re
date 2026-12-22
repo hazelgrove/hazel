@@ -1467,12 +1467,13 @@ and uexp_to_info_map =
     | Dot(e1, e2) =>
       let (info_e1, e1_elab, m) = go(~ana=syn, e1, m);
       /* Dot looks through one List level (column projection over a list
-         of labeled tuples), so the element head must be resolved too. */
+         of labeled tuples), so the element head must be resolved too. A
+         recursive record has the fields of its unrolling. */
       let whnf_dot = ty => {
-        let ty = Typ.weak_head_normalize(ctx, ty);
+        let ty = MatchedTyp.head(ctx, ty);
         switch (Typ.term_of(ty)) {
         | List(inner) =>
-          let inner' = Typ.weak_head_normalize(ctx, inner);
+          let inner' = MatchedTyp.head(ctx, inner);
           phys_equal(inner', inner)
             ? ty
             : {
