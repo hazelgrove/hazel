@@ -259,6 +259,52 @@ let old_submission = (): string => {
   old;
 };
 
+/* A program with every name that Keyless looks for */
+let key_words = "SetApiKey SetAPIKey KeyOutput agent_globals assistant";
+let program = "let api_key = \"" ++ key_words ++ "\" in (api_key, api_key)";
+
+/* The entries that hold it */
+let saved_programs = (): list((string, string)) =>
+  Maps.StringMap.to_alist(HazelDB.cache^)
+  |> List.filter(~f=((_, data)) =>
+       String.is_substring(data, ~substring=key_words)
+     );
+
+/* In Tutorial mode, the one a new user starts in, if there is no `mode`.
+   `setup` puts the cursor in an editor of the mode. */
+let program_survives = (~mode=?, ~setup: list(Page.Update.t)=[], name) =>
+  test_case("a program with those words is kept: " ++ name, `Quick, () =>
+    in_browser(() => {
+      let model = reload();
+      let model =
+        switch (mode) {
+        | Some(mode) => apply(model, Editors(SwitchMode(mode)))
+        | None => model
+        };
+      let _ = apply(model, Save);
+      let model = List.fold(setup, ~init=reload(), ~f=apply);
+      let model = apply(model, Globals(ActiveEditor(Paste(program))));
+      let _ = apply(model, Save);
+      let saved = saved_programs();
+      check(int, "saved in one entry", 1, List.length(saved));
+      List.iter(saved, ~f=((entry, data)) =>
+        check(
+          option(string),
+          "reads as saved",
+          Some(data),
+          HazelDB.kv_get(entry),
+        )
+      );
+      let _ = apply(reload(), Save);
+      check(
+        list(string),
+        "still there once loaded and saved again",
+        List.map(saved, ~f=fst),
+        List.map(saved_programs(), ~f=fst),
+      );
+    })
+  );
+
 let tests = (
   "ApiKey",
   [
@@ -477,6 +523,27 @@ let tests = (
           ask_browser("log_reads"),
         );
       })
+    ),
+    program_survives("Scratch", ~mode=Scratch),
+    program_survives(
+      "derivation",
+      ~mode=Scratch,
+      ~setup=[
+        Editors(Scratch(AddDrvSlide)),
+        MakeActive(Scratch(Drv(InCell(Setup, MainEditor)))),
+      ],
+    ),
+    program_survives("Documentation", ~mode=Documentation),
+    program_survives("Tutorial"),
+    program_survives(
+      "Exercises",
+      ~mode=Exercises,
+      ~setup=[MakeActive(Exercises(Code(Cell(YourImpl, MainEditor))))],
+    ),
+    program_survives(
+      "Config",
+      ~mode=Config,
+      ~setup=[MakeActive(Configuration(Cell(MainEditor)))],
     ),
     test_case("slides may have the name of a constructor", `Quick, () =>
       in_browser(() => {
