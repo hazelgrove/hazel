@@ -18,8 +18,11 @@ let filter_pause = (~p_id: Id.t, ~body_id: Id.t): Simple.t => {
   examples: [
     {
       sub_id: FilterStep,
-      term: mk_example("pause $v + $v in\n(1 * 2) + (3 * 4)"),
-      message: "The expression `(1 * 2) + (3 * 4)` is guarded by a `pause` filter expression `pause $v + $v`, which instructs the evaluator to pause the evaluation when it sees a value is added to another value. After evaluating subterms `(1 * 2)` and `(3 * 4)`, the expression turns into `2 + 12`. `2` matches the first `$v` pattern, and `12` matches the second `$v` pattern. Therefore, the evaluator stops when the expression steps to `2 + 12`.",
+      term:
+        mk_example(
+          "eval (1 * 2) + (3 * 4) in\npause 2 + 12 in\n(1 * 2) + (3 * 4)",
+        ),
+      message: "The `eval` filter lets the stepper take `1 * 2` and `3 * 4` by itself, and the `pause` filter makes it wait when the expression becomes `2 + 12`, so the stepper stops first at `2 + 12`. Without the `eval` around it, `pause` would change nothing, because the stepper already waits at every step unless a filter says otherwise.",
     },
   ],
 };
@@ -84,8 +87,11 @@ let filter_debug = (~p_id: Id.t, ~body_id: Id.t): Simple.t => {
   examples: [
     {
       sub_id: FilterDebug,
-      term: mk_example("eval $e in\ndebug $v + $v + $v in\n1 + 2 + 3"),
-      message: "The `debug` filter pattern `$v + $v + $v` matches `1 + 2 + 3`, therefore, the evaluator will step into the evaluation of the matched sub-expression `1 + 2 + 3`.",
+      term:
+        mk_example(
+          "eval (5 - 1) + (1 + 2 + 3) in\ndebug 1 + 2 + 3 in\n(5 - 1) + (1 + 2 + 3)",
+        ),
+      message: "The `eval` filter lets the stepper take steps by itself, but the `debug` filter makes it wait for each step inside `1 + 2 + 3`. The stepper takes `5 - 1` by itself and stops first at `4 + (1 + 2 + 3)`. From there, you take `1 + 2` and then `3 + 3` yourself.",
     },
   ],
 };
