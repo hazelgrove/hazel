@@ -283,6 +283,31 @@ let tests = (
       t(Prod([ty_int(), ty_bool(), t(Prod([ty_int(), ty_bool()]))])),
       t(Prod([ty_bool(), ty_int(), t(Prod([ty_bool(), ty_int()]))])),
     ),
+    /* other shapes that cancelled to zero */
+    differ(
+      "an empty tuple in a tuple, and a field with a tuple of it",
+      t(Prod([t(Prod([]))])),
+      t(Prod([ty_int(), t(Prod([ty_int()]))])),
+    ),
+    differ(
+      "a tuple's own start before its last field",
+      t(
+        Prod([
+          ty_int(),
+          ty_bool(),
+          t(Prod([ty_int(), ty_bool()])),
+          ty_int(),
+        ]),
+      ),
+      t(
+        Prod([
+          ty_bool(),
+          ty_int(),
+          t(Prod([ty_bool(), ty_int()])),
+          ty_int(),
+        ]),
+      ),
+    ),
     /* a type with no parts is hashed from its tag alone, an int: 1026 for
        Unknown and 9098 for ExplicitNonlabel. A tuple of that many fields
        must not be confused with that part following them. */

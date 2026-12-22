@@ -91,6 +91,16 @@ let bad : S = v in
 let w : ? = L in
 (bad, f(w))|},
   ),
+  /* (3270/F2) both payloads hashed to (0, 0, 0) */
+  cast_case(
+    "a failing cast fails, tuples that repeat their own start",
+    ~expect="D(5):(C(Int, Bool, (Int, Bool)) + D(Int))",
+    {|type S = C((Int, Bool, (Int, Bool))) + D(Int) in
+let warm : S = D(0) in
+let v : ? = (type S = C((Bool, Int, (Bool, Int))) + D(Int) in D(5)) in
+let y : S = v in
+y|},
+  ),
 ];
 
 let tests = (
