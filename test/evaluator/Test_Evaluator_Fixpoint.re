@@ -24,9 +24,56 @@ let runs_in_labeled_pair = (name, binder) =>
     "let p : (a=Int, b=Int) = fix " ++ binder ++ " -> (a=1, b=2) in p.a + p.b",
   );
 
+/* Labels that are marked or empty are left out wherever `?` is expected of the
+   tuple they are in, so the fix has the value of its body as it is written. */
+let runs_where_open =
+  List.cartesian_product(
+    [
+      ("a repeated label", "(a=x, a=y)"),
+      ("a malformed label", "(1=x, y)"),
+      ("an empty label", "(?=x, y)"),
+      ("only malformed labels", "(1=x, 1=y)"),
+      ("only empty labels", "(?=x, ?=y)"),
+      ("a repeated label and a type", "(a=x : Int, a=y)"),
+    ],
+    [
+      ("where nothing is expected", (b => b, e => "fix " ++ e)),
+      (
+        "where ? is expected",
+        (b => b, e => "let p : ? = fix " ++ e ++ " in p"),
+      ),
+      (
+        "within a tuple",
+        (
+          b => "(" ++ b ++ ", 3)",
+          e => "let p : (?, Int) = fix " ++ e ++ " in p",
+        ),
+      ),
+      (
+        "within a labeled entry",
+        (
+          b => "(a=" ++ b ++ ", b=3)",
+          e => "let p : (a=?, b=Int) = fix " ++ e ++ " in p",
+        ),
+      ),
+      (
+        "within a list",
+        (b => "[" ++ b ++ "]", e => "let p : [?] = fix " ++ e ++ " in p"),
+      ),
+    ],
+  )
+  |> List.map(~f=(((label, entries), (place, (within, program)))) =>
+       runs(
+         label ++ " " ++ place,
+         within("(1, 2)"),
+         program(within(entries) ++ " -> " ++ within("(1, 2)")),
+       )
+     );
+
 let tests = (
   "Evaluator.Fixpoints",
-  [
+  runs_where_open
+  @ [
     runs_in_pair("an unexpected label", "(a=x, y)"),
     runs_in_pair("a repeated unexpected label", "(a=x, a=y)"),
     runs_in_pair("a malformed label", "(1=x, y)"),
@@ -50,6 +97,31 @@ let tests = (
       "an empty label where the expected type is open",
       "3",
       "let p : (?, Int) = fix (?=x, y) -> (1, 2) in let (u, v) = p in u + v",
+    ),
+    runs(
+      "a good label beside repeated ones, where nothing is expected",
+      "(a=1, 2, 3)",
+      "fix (a=x, b=y, b=z) -> (1, 2, 3)",
+    ),
+    runs(
+      "a repeated label within a cons, where the expected type is open",
+      "[(1, 2)]",
+      "let p : ? = fix (a=x, a=y)::t -> [(1, 2)] in p",
+    ),
+    runs(
+      "a label in a list whose elements are open",
+      "[(a=1, 2)]",
+      "let p : [(?, ?)] = fix [(a=x, y)] -> [(1, 2)] in p",
+    ),
+    runs(
+      "a tuple in an entry of a tuple of the wrong size",
+      "(1, (a=2, b=3))",
+      "let p : (?, (a=Int, b=Int)) = fix (c=x, (a=y, b=z), w) -> (1, (a=2, b=3)) in p",
+    ),
+    runs(
+      "a tuple in the entry of a repeated label",
+      "(a=1, b=2)",
+      "let p : (a=?, b=Int) = fix (a=(x, y), a=z) -> (a=1, b=2) in p",
     ),
     runs(
       "a label within a list",

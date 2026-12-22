@@ -518,6 +518,7 @@ let fixes = [
   "let p : (Int, Int) = fix (?=x, y) -> (1, 2) in p",
   "let p : (a=Int, b=Int) = fix (a=x, a=y) -> (a=1, b=2) in p",
   {|let p : (Int, Bool) = fix (a=x : String, y) -> ("s", true) in p|},
+  "let p : (?, Int) = fix ((a=x, a=y), z) -> ((1, 2), 3) in p",
 ];
 
 let tests = (
@@ -1687,6 +1688,39 @@ let tests = (
     unmarked(
       "A fix binder's empty label leaves an open entry of the body open",
       {|let p : (?, Int) = fix (?=x, y) -> ("s", 1) in p|},
+    ),
+    marks_by_sort(
+      "A type on a fix binder's entry is kept beside repeated labels where the expected type is open",
+      "let p : (?, Int) = fix ((a=x : String, a=y), z) -> ((1, 2), 3) in p",
+      [
+        "Exp: Expecting type String but got inconsistent type Int",
+        "Pat: Duplicate label",
+        "Pat: Duplicate label",
+        "Pat: Invalid tuple label",
+        "Pat: Invalid tuple label",
+        "Pat: Invalid tuple label",
+      ],
+    ),
+    marks_by_sort(
+      "A type on a fix binder's entry is kept beside an extra entry where the expected type is open",
+      "let p : (?, Int) = fix (x : String, y, a=z) -> (1, 2) in p",
+      [
+        "Exp: Expecting type String but got inconsistent type Int",
+        "Pat: Expecting a tuple of 2 elements but got 3 elements",
+        "Pat: Unexpected label a; no labels were expected",
+      ],
+    ),
+    marks_by_sort(
+      "A type on a fix binder's element is kept beside one with repeated labels",
+      {|let p : ? = fix [(a=x, a=y), (z : Int, w)] -> [("s", 2)] in p|},
+      [
+        "Exp: Expecting type Int but got inconsistent type String",
+        "Pat: Duplicate label",
+        "Pat: Duplicate label",
+        "Pat: Invalid tuple label",
+        "Pat: Invalid tuple label",
+        "Pat: Invalid tuple label",
+      ],
     ),
     marks_by_sort(
       "A type on a fix binder's entry is kept where a recursive type is expected",

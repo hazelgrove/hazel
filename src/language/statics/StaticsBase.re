@@ -398,41 +398,94 @@ let rec refined_where_consistent =
    Nothing else marked on the binder -- a label that is unexpected, repeated,
    malformed or empty, or a tuple's size -- changes it.
 
+   It is defined by recursion on the binder. Where ana is open, the type has
+   the binder's own form, with its parts open in turn. The syn type of a tuple
+   or a list is not used for that: it is built from its labels as they are
+   written, errors and all.
+
    `p` is the binder's elaboration, whose entries are in the order `ana` has
    them in, and `m` has its infos. */
 let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
   let go = fix_body_ana(ctx, m);
+  let unknown = Unknown(Internal) |> Typ.temp;
   let info = p => Map.lookup_pat(Pat.rep_id(p), m);
-  let fits = (ana, syn) => Option.is_some(Typ.meet(ctx, ana, syn));
   let is_marked = p =>
     Option.exists(info(p), ~f=(info: Info.pat) =>
       !List.is_empty(info.marks)
     );
-  /* An entry whose label has no place in ana expects nothing. */
-  let has_place = p =>
+  /* Whether what is expected of an entry has a label, and so a place for the
+     entry's own. */
+  let expects_label = p =>
     Option.exists(info(p), ~f=(info: Info.pat) =>
-      switch (info.ana.term) {
-      | Unknown(_) => false
-      | _ => true
-      }
+      Option.is_some(Typ.match_tup_label(info.ana))
     );
-  let whole = () =>
-    switch (info(p)) {
-    | Some({ syn_ty, _ }) => fixed_typ(ctx, ana, syn_ty)
-    | None => ana
+  /* Whether an entry has no place in ana: its label is unexpected, or repeats
+     one that has the place. */
+  let is_extra = p =>
+    Option.is_some(Pat.match_tup_label(p))
+    && is_marked(p)
+    && !expects_label(p);
+  let has_written_type = p => {
+    let found = ref(false);
+    let _ =
+      Pat.map_term(
+        ~f_pat=
+          (continue, p) => {
+            if (Pat.equal_cls(Pat.cls_of_term(p.term), Asc)) {
+              found := true;
+            };
+            continue(p);
+          },
+        p,
+      );
+    found^;
+  };
+  /* `ty`, an entry of a tuple type, refined by the binder's entry there. A
+     label that has no place is left out, though ty may be open and so would
+     take it. Where it is only a guess that this is the entry's place, its form
+     says nothing, but a type written on it does. */
+  let entry = (~is_guess, ty, p) =>
+    if (is_guess && !has_written_type(p)) {
+      ty;
+    } else {
+      switch (Pat.match_tup_label(p), Typ.match_tup_label(ty)) {
+      | (Some((_, value)), None) when !expects_label(p) => go(ty, value)
+      | (Some(_) | None, Some(_) | None) => go(ty, p)
+      };
     };
-  /* The elements of a list share one type. Where the types they are written
-     with disagree, they do not say what it is, and the list is compared with
-     ana as a whole. */
-  let agree = tys =>
-    Option.is_some(
-      Typ.meet_all(~empty=Unknown(Internal) |> Typ.temp, ctx, tys),
+  /* The elements of a list binder, and the binder of the rest of the list,
+     if it has one. */
+  let rec list_parts = (p: Pat.t): (list(Pat.t), option(Pat.t)) =>
+    switch (p.term) {
+    | Parens(p)
+    | Projector(_, p) => list_parts(p)
+    | ListLit(ps) => (ps, None)
+    | Cons(hd, tl) =>
+      let (ps, rest) = list_parts(tl);
+      ([hd, ...ps], rest);
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | ExplicitNonlabel
+    | Atom(_)
+    | Constructor(_)
+    | Var(_)
+    | Tuple(_)
+    | Label(_)
+    | TupLabel(_)
+    | Ap(_)
+    | Asc(_) => ([], Some(p))
+    };
+  /* The type a list binder has on its own. The elements of a list share one
+     type: where those they are written with disagree, there is none. */
+  let own_list_ty = (ps, rest) =>
+    Typ.meet_all(
+      ~empty=List(unknown) |> Typ.temp,
+      ctx,
+      List.map(ps, ~f=p => List(go(unknown, p)) |> Typ.temp)
+      @ List.map(Option.to_list(rest), ~f=go(unknown)),
     );
-  let syn_ty = p =>
-    switch (info(p)) {
-    | Some({ syn_ty, _ }) => syn_ty
-    | None => Unknown(Internal) |> Typ.temp
-    };
   /* A rec type is its unrolling, as it is where the binder's parts are
      matched with ana's. */
   let ana_head = MatchedTyp.head(ctx, ana);
@@ -441,40 +494,68 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
     let ty = Typ.temp(term);
     Typ.fast_equal(ty, ana_head) ? ana : ty;
   };
-  switch (ana_head.term, p.term) {
-  | (_, Parens(p) | Projector(_, p)) => go(ana, p)
-  | (_, Asc(_)) =>
+  switch (p.term, ana_head.term) {
+  | (Parens(p) | Projector(_, p), _) => go(ana, p)
+  | (Asc(_), _) =>
     switch (info(p)) {
     /* Where the written type fits what its place expects, it is not what
        conflicts with ana. */
-    | Some({ ana: place, syn_ty: written, _ }) when !fits(place, written) =>
-      refined_where_consistent(ctx, ana, written)
-    | Some(_)
-    | None => whole()
+    | Some({ ana: place, syn_ty: written, _ }) =>
+      Typ.is_consistent(ctx, place, written)
+        ? fixed_typ(ctx, ana, written)
+        : refined_where_consistent(ctx, ana, written)
+    | None => ana
     }
-  | (TupLabel(label, ty), TupLabel(_, p)) =>
-    rebuilt(TupLabel(label, go(ty, p)))
-  /* An empty label is yet to be written, and has no mark. */
-  | (_, TupLabel({ term: EmptyHole, _ }, value)) => go(ana, value)
-  | (_, TupLabel(_, value)) when is_marked(p) => go(ana, value)
-  | (Prod(tys), Tuple(ps)) =>
-    let ps =
-      List.length(ps) == List.length(tys)
-        ? ps : List.filter(ps, ~f=has_place);
-    switch (List.map2(tys, ps, ~f=go)) {
+  | (TupLabel(_, value), TupLabel(label, ty)) =>
+    rebuilt(TupLabel(label, go(ty, value)))
+  | (TupLabel(_, value), Unknown(_)) =>
+    /* An empty label is yet to be written: it has no name, and no mark. */
+    switch (Pat.match_tup_label(p)) {
+    | Some((name, _)) when !is_marked(p) =>
+      TupLabel(Label(name) |> Typ.temp, go(unknown, value)) |> Typ.temp
+    | Some(_)
+    | None => go(ana, value)
+    }
+  /* The label is left out, whatever else ana is: only TupLabel has a place
+     for one, and only Unknown is open to it. */
+  | (TupLabel(_, value), _) => go(ana, value)
+  | (Tuple(ps), Unknown(_)) =>
+    Prod(List.map(ps, ~f=go(unknown))) |> Typ.temp
+  | (Tuple(ps), Prod(tys)) =>
+    /* Which entry of a tuple of the wrong size stands where is a guess, and
+       so is the place of one whose label is repeated or has none. */
+    let same_size = List.length(ps) == List.length(tys);
+    let repeated = LabeledTuple.get_duplicate_labels(Pat.match_tup_label, ps);
+    let is_repeated = p =>
+      Option.exists(
+        Pat.get_label(p),
+        ~f=List.mem(repeated, ~equal=String.equal),
+      );
+    let ps = same_size ? ps : List.filter(ps, ~f=p => !is_extra(p));
+    switch (
+      List.map2(tys, ps, ~f=(ty, p) =>
+        entry(~is_guess=!same_size || is_extra(p) || is_repeated(p), ty, p)
+      )
+    ) {
     | Ok(tys) => rebuilt(Prod(tys))
-    | Unequal_lengths => whole()
+    | Unequal_lengths => ana
     };
-  | (List(ty), ListLit(ps)) when agree(List.map(ps, ~f=syn_ty)) =>
-    rebuilt(List(List.fold(ps, ~init=ty, ~f=go)))
-  | (List(ty), Cons(hd, tl))
-      when agree([List(syn_ty(hd)) |> Typ.temp, syn_ty(tl)]) =>
-    go(rebuilt(List(go(ty, hd))), tl)
-  /* No other pattern has a part of its own to be compared with ana's: a
-     constructor's argument is expected to have the constructor's type. */
+  | (ListLit(_) | Cons(_), Unknown(_)) =>
+    let (ps, rest) = list_parts(p);
+    own_list_ty(ps, rest)
+    |> Option.value(~default=List(unknown) |> Typ.temp);
+  | (ListLit(_) | Cons(_), List(ty)) =>
+    let (ps, rest) = list_parts(p);
+    switch (own_list_ty(ps, rest)) {
+    | Some(_) =>
+      let ana = rebuilt(List(List.fold(ps, ~init=ty, ~f=go)));
+      Option.fold(rest, ~init=ana, ~f=go);
+    | None => ana
+    };
+  /* Two forms that differ conflict as a whole. */
   | (
-      Prod(_) | List(_) | TupLabel(_) | Arrow(_) | Unknown(_) | Atom(_) |
-      DrvQuoteTy(_) |
+      Tuple(_) | ListLit(_) | Cons(_),
+      Prod(_) | List(_) | TupLabel(_) | Arrow(_) | Atom(_) | DrvQuoteTy(_) |
       Var(_) |
       Sum(_) |
       ExplicitNonlabel |
@@ -487,9 +568,22 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
       ProdProjection(_) |
       ProdExtension(_) |
       Sig(_),
+    ) => ana
+  /* No other pattern has a part of its own to be compared with ana's,
+     whatever ana is: a constructor's argument is expected to have the
+     constructor's type. */
+  | (
+      Invalid(_) | EmptyHole | MultiHole(_) | Wild | ExplicitNonlabel | Atom(_) |
+      Constructor(_) |
+      Var(_) |
+      Label(_) |
+      Ap(_),
       _,
     ) =>
-    whole()
+    switch (info(p)) {
+    | Some({ syn_ty, _ }) => fixed_typ(ctx, ana, syn_ty)
+    | None => ana
+    }
   };
 };
 
