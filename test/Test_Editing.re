@@ -6588,6 +6588,26 @@ let long_segment_tests = {
       },
     ),
     test_case(
+      "Format a long list and drop spaces at line ends",
+      `Quick,
+      () => {
+        let rows = numbers(n);
+        let expected = "[\n  " ++ String.concat(~sep=",\n  ", rows) ++ "\n]";
+        let check_text = (msg, seg) =>
+          check(
+            bool,
+            msg,
+            true,
+            String.equal(expected, Printer.of_segment(seg)),
+          );
+        let flat = fast_parse("[" ++ String.concat(~sep=", ", rows) ++ "]");
+        check_text("formatted", PrettySegment.prettify(~width=80, flat));
+        let trailing =
+          fast_parse("[  \n" ++ String.concat(~sep=",  \n", rows) ++ " \n]");
+        check_text("reindented", Indentation.reindent_segment(trailing));
+      },
+    ),
+    test_case(
       "Reassemble sibling singleton lists",
       `Quick,
       () => {

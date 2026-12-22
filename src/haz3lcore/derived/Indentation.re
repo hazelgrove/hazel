@@ -381,17 +381,6 @@ let level_of = (~target_id: Id.t, seg: Segment.t): int =>
 let drop_leading_spaces = (seg: Segment.t): Segment.t =>
   snd(Segment.split_space_run(seg));
 
-/* Drop trailing space pieces from a segment (spaces at the end, before linebreak) */
-let drop_trailing_spaces = (seg: Segment.t): Segment.t => {
-  let rec drop_trailing = (rev_seg: Segment.t): Segment.t =>
-    switch (rev_seg) {
-    | [Piece.Secondary(s), ...rest] when Secondary.is_space(s) =>
-      drop_trailing(rest)
-    | _ => rev_seg
-    };
-  seg |> List.rev |> drop_trailing |> List.rev;
-};
-
 /* Strip trailing spaces before each linebreak in a segment.
    Also processes tile children recursively. */
 let strip_trailing_whitespace = (seg: Segment.t): Segment.t => {
@@ -400,9 +389,8 @@ let strip_trailing_whitespace = (seg: Segment.t): Segment.t => {
       switch (seg) {
       | [] => List.rev(acc)
       | [Piece.Secondary(w) as p, ...rest] when Secondary.is_linebreak(w) =>
-        /* Before emitting linebreak, strip trailing spaces from accumulated */
-        let acc_stripped = drop_trailing_spaces(List.rev(acc));
-        go([p, ...List.rev(acc_stripped)], rest);
+        /* acc is reversed: the spaces before this linebreak come first */
+        go([p, ...drop_leading_spaces(acc)], rest)
       | [p, ...rest] => go([p, ...acc], rest)
       };
     go([], seg);
