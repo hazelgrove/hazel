@@ -34,7 +34,7 @@ on:
         default: ""
       file-issue:
         description: >
-          Also file or update the tracker issue if this run fails. Off by
+          Also file or update the failure issues if this run fails. Off by
           default: a manual run usually has someone watching the log already.
           Scheduled runs always file, since nobody is watching those.
         type: boolean
@@ -87,14 +87,14 @@ jobs:
           echo "seed=$seed" >> "$GITHUB_OUTPUT"
           echo "factor=$factor" >> "$GITHUB_OUTPUT"
           # The one place the reproduction command is spelled out. The summary
-          # step and the tracker issue both read it from here rather than each
+          # step and the failure issues both read it from here rather than each
           # building their own, so the two cannot drift into telling you
           # different things about how to get the failure back.
           echo "repro=QCHECK_LONG=1 QCHECK_LONG_FACTOR=$factor QCHECK_SEED=$seed ./run_tests" >> "$GITHUB_OUTPUT"
           echo "Seed $seed at factor $factor"
 
       - name: Run the suite in long mode
-        # The tracker step at the end keys its gate on this step's outcome by
+        # The Report job keys its gate on this step's outcome by
         # name, so that a failure here stays distinguishable from one of the
         # always-steps after it going red on its own.
         id: suite
@@ -125,7 +125,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the JUnit results
-        # For artifact-url, which the tracker issue links, so that reading the
+        # For artifact-url, which the failure issues link, so that reading an
         # issue does not mean hunting through the Actions tab for the XML.
         id: junit
         if: ${{ always() }}
@@ -166,15 +166,18 @@ jobs:
   # outright: a job-level timeout or a lost runner takes the rest of its steps
   # with it, but not another job.
   #
-  # One rolling issue rather than one per run: the known seed-flaky properties
-  # would otherwise open a near-duplicate every Sunday. The notification shape
-  # follows from GitHub's own -- creating an issue notifies everyone watching
-  # the repo, commenting on one notifies only its participants. So the first
-  # failure pings the repo, the weeks after it are quiet in the thread, and
-  # closing the issue is what re-arms the ping: the lookup is state `open`, so
-  # a closed tracker is never found, never reopened, and the next failure opens
-  # a fresh one. The issue body says so too, since a reader has no way to guess
-  # it.
+  # One issue per failing property rather than one per run: a property that
+  # fails week after week would otherwise open a near-duplicate every Sunday,
+  # and one rolling issue for everything mixes properties until a new failure
+  # looks like the old ones. The notification shape follows from GitHub's own
+  # -- creating an issue notifies everyone watching the repo, commenting on one
+  # notifies only its participants. So a property's first failure pings the
+  # repo, its later weeks are quiet in its own thread, and closing its issue is
+  # what re-arms the ping: the lookup is state `open`, so a closed issue is
+  # never found, never reopened, and the next failure opens a fresh one. A run
+  # whose report names no failing test, and failing tests past the per-run cap
+  # on new issues, go to one rolling run issue instead. The issue bodies say
+  # all this too, since a reader has no way to guess it.
   #
   # The gate reads the suite step's outcome rather than needs.Extended.result,
   # which is the whole job and goes red when the upload or the reporter fails on
@@ -208,7 +211,7 @@ jobs:
           name: extended-tests-junit-${{ needs.Extended.outputs.seed }}
           path: junit
 
-      - name: File or update the tracker issue
+      - name: File or update an issue per failing property
         uses: actions/github-script@v7
         env:
           # Read through env rather than interpolated into the script below. An
@@ -261,6 +264,32 @@ jobs:
               return m ? decode(m[1]) : '';
             };
 
+            // What went wrong, read from the body: junit's tag says almost
+            // nothing here. junit_alcotest writes `failure` only for OCaml's
+            // Failure and `error` for every other exception, and neither
+            // library this suite uses raises Failure: Alcotest's check and
+            // fail raise Check_error (printed "Alcotest assertion failure"),
+            // and QCheck reports a property failure by raising Test_fail or
+            // Test_error. Each library's printer words its outcome
+            // distinctly, so the body is what tells them apart; anything
+            // else is a crash outside any test's own check. \s rather than
+            // ' ' because Format may break the line between the words.
+            const kindOf = (tag, detail) => {
+              if (tag === 'failure' || /\bAlcotest assertion failure\b/.test(detail)) return 'check';
+              if (/\bfailed\s+on\s+\u2265\s*\d+\s+cases/.test(detail)) return 'counterexample';
+              if (/\braised\s+exception\b[\s\S]*\bon\b/.test(detail)) return 'exception';
+              return 'crash';
+            };
+            const kinds = {
+              check: { verb: 'fails', says: 'failed a check (details below)' },
+              counterexample: { verb: 'fails', says: 'failed (shrunk counterexample below)' },
+              exception: { verb: 'raises', says: 'raised an exception on a generated input (below)' },
+              crash: {
+                verb: 'crashes',
+                says: 'crashed with an exception outside the property itself, often the harness',
+              },
+            };
+
             const globber = await glob.create('junit/junit_tests*.xml');
             const paths = await globber.glob();
 
@@ -287,154 +316,213 @@ jobs:
                 /<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)) {
                 const result = (m[2] || '').match(/<(failure|error)\b[^>]*>([\s\S]*)<\/\1>/);
                 if (!result) continue;
+                // The `message` attribute is a constant ("test failed" or
+                // "test crashed") and says nothing. The element body is where
+                // the shrunk counterexample actually is.
+                const detail = decode(result[2]).trim();
                 cases.push({
-                  // junit_alcotest records a `failure` for an OCaml Failure --
-                  // an alcotest check or a QCheck counterexample -- and an
-                  // `error` for any other exception, which is a real crash.
-                  // Different alarms, worth telling apart.
-                  crashed: result[1] === 'error',
+                  kind: kindOf(result[1], detail),
                   group: attr(m[1], 'classname'),
                   name: attr(m[1], 'name'),
-                  // The `message` attribute is the constant "test failed" and
-                  // says nothing. The element body is where the shrunk
-                  // counterexample actually is.
-                  detail: decode(result[2]).trim(),
+                  detail,
                 });
-              }
-            }
-
-            const CAP = 20;
-            let report;
-            if (paths.length === 0) {
-              // The likeliest failure of a multi-hour run rather than an edge
-              // case: haz3ltest.re writes the report only once the suite
-              // returns, so the step timeout, a crash, or a build that never
-              // reached the test binary all leave nothing on disk.
-              report =
-                'No JUnit report was written, so the suite was killed or never started --' +
-                ' the step timeout, a crash, or a build that did not get as far as the test' +
-                ' binary. The run log is the only record.';
-            } else if (cases.length === 0) {
-              // Counts on the suite element with no case readable under them
-              // means the XML stops partway, which is what a killed run leaves
-              // behind. Saying "some other reason" there would contradict the
-              // counts printed alongside it.
-              const counted = totals ? Number(totals.failures) + Number(totals.errors) : 0;
-              report = counted > 0
-                ? `The report counts ${counted} failing case${counted === 1 ? '' : 's'} but` +
-                  ' none could be read back from it, so the XML stops partway. The run log' +
-                  ' and the artifact have them.'
-                : 'The report lists no failing cases, so the suite exited non-zero for some' +
-                  ' other reason. The run log has it.';
-            } else {
-              const lines = cases.slice(0, CAP).map(
-                (c) => `- \`${c.group} :: ${c.name}\`${c.crashed ? ' **(crashed)**' : ''}`);
-              if (cases.length > CAP) {
-                lines.push(`- ...and ${cases.length - CAP} more; the artifact has all of them`);
-              }
-              report = lines.join('\n');
-              const first = cases[0];
-              if (first.detail) {
-                const cut = first.detail.length > 2000 ? '\n[truncated]' : '';
-                // Four backticks: an alcotest diff can contain a fenced block
-                // of its own.
-                report +=
-                  '\n\nFirst failure, `' + first.group + ' :: ' + first.name + '`:\n\n' +
-                  '````\n' + first.detail.slice(0, 2000) + cut + '\n````';
               }
             }
 
             const { owner, repo } = context.repo;
             const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            // failures + errors together: junit's `errors` holds QCheck
+            // counterexamples as well as crashes (see kindOf), so reporting it
+            // as "crashed" would repeat the mislabel the issues avoid.
             const counts = totals
-              ? `${totals.tests} cases, ${totals.failures} failed, ${totals.errors} crashed`
+              ? `${totals.tests} cases, ${Number(totals.failures) + Number(totals.errors)} failing`
               : 'no counts -- the report is missing or truncated';
-
-            const entry = [
+            const runLine =
               `**[Run ${context.runId}](${runUrl})** -- ` +
-                `${new Date().toISOString().slice(0, 10)} -- seed \`${process.env.SEED}\` ` +
-                `at factor \`${process.env.FACTOR}\` -- ${counts}`,
-              '',
-              report,
-              '',
-              '```sh',
-              process.env.REPRO,
-              '```',
-              process.env.ARTIFACT_URL
-                ? `\n[JUnit report artifact](${process.env.ARTIFACT_URL})`
-                : '',
-            ].join('\n');
+              `${new Date().toISOString().slice(0, 10)} -- seed \`${process.env.SEED}\` ` +
+              `at factor \`${process.env.FACTOR}\` -- ${counts}`;
+            const repro = ['```sh', process.env.REPRO, '```'].join('\n');
+            const artifact = process.env.ARTIFACT_URL
+              ? `\n[JUnit report artifact](${process.env.ARTIFACT_URL})`
+              : '';
 
-            // Invisible in the UI and unaffected by anyone editing the title,
-            // which is what makes it a better key than either.
-            const MARKER = '<!-- extended-tests-tracker -->';
+            // Four backticks: an alcotest diff can contain a fenced block of
+            // its own.
+            const detailBlock = (c) => {
+              if (!c.detail) return 'The report has no detail for this case.';
+              const cut = c.detail.length > 2000 ? '\n[truncated]' : '';
+              return '````\n' + c.detail.slice(0, 2000) + cut + '\n````';
+            };
 
+            // Issues are keyed by HTML comments, which survive title edits.
+            // The run marker is new with per-property issues: the old
+            // `extended-tests-tracker` issue describes the single rolling
+            // issue this replaces, and should be closed, not appended to.
+            const RUN_MARKER = '<!-- extended-tests-run -->';
+            const propertyMarker = (c) =>
+              `<!-- extended-tests-property: ${c.group} :: ${c.name} -->`;
+
+            // New issues opened per run. Comments on already-open issues are
+            // not capped: they notify only that issue's participants. Cases
+            // past the cap are listed in the run issue rather than dropped,
+            // so a property late in the report still reaches someone.
+            const CAP = 10;
+
+            // Everything this run means to post, composed before any API call,
+            // so that if filing fails the same entries go to the summary.
+            const posts = [];
+            if (cases.length === 0) {
+              // The likeliest failure of a multi-hour run rather than an
+              // edge case: haz3ltest.re writes the report only once the
+              // suite returns, so the step timeout, a crash, or a build that
+              // never reached the test binary all leave nothing on disk.
+              // Counts on the suite element with no case readable under them
+              // means the XML stops partway, which a killed run leaves
+              // behind.
+              const counted = totals ? Number(totals.failures) + Number(totals.errors) : 0;
+              const why = paths.length === 0
+                ? 'No JUnit report was written, so the suite was killed or never started --' +
+                  ' the step timeout, a crash, or a build that did not get as far as the' +
+                  ' test binary. The run log is the only record.'
+                : counted > 0
+                  ? `The report counts ${counted} failing case${counted === 1 ? '' : 's'} but` +
+                    ' none could be read back from it, so the XML stops partway. The run' +
+                    ' log and the artifact have them.'
+                  : 'The report lists no failing cases, so the suite exited non-zero for' +
+                    ' some other reason. The run log has it.';
+              posts.push({ label: 'run failed without naming a test', run: true,
+                entry: [runLine, '', why, '', repro, artifact].join('\n') });
+            } else {
+              for (const c of cases) {
+                const k = kinds[c.kind];
+                posts.push({
+                  label: `\`${c.group} :: ${c.name}\``,
+                  marker: propertyMarker(c),
+                  title: `Extended Tests: \`${c.name}\` ${k.verb}`,
+                  intro:
+                    `\`${c.group} :: ${c.name}\` failed in the weekly Extended Tests; later` +
+                    ' failures are added as comments. See "When a property test fails" in' +
+                    ' CONTRIBUTING.md, and close this once the property is fixed.',
+                  entry: [runLine, '', `This test ${k.says}:`, '', detailBlock(c), '', repro, artifact]
+                    .join('\n'),
+                });
+              }
+            }
+
+            // What was filed, kept even if a later call fails, so that the
+            // summary can say which issues this run did reach.
+            const filed = [];
+            const reached = new Set();
+            const record = (p, n, note = '') => {
+              filed.push(`#${n}: ${p.label}${note}`);
+              reached.add(p);
+            };
+            let created = 0;
             try {
               // Paginated on purpose: a single page would quietly stop finding
-              // the tracker once the repo had more than a hundred open
-              // `testing` issues, and the symptom would be a fresh tracker
-              // every week rather than anything that looks like an error. The
-              // issues endpoint returns pull requests too, and a pull request
-              // can carry the same label, so those are dropped rather than
-              // commented on.
-              const issues = await github.paginate(github.rest.issues.listForRepo, {
+              // an issue once the repo had more than a hundred open `testing`
+              // issues, and the symptom would be duplicates every week rather
+              // than anything that looks like an error. The issues endpoint
+              // returns pull requests too, and a pull request can carry the
+              // same label, so those are dropped rather than commented on.
+              const open = (await github.paginate(github.rest.issues.listForRepo, {
                 owner,
                 repo,
                 state: 'open',
                 labels: 'testing',
                 per_page: 100,
-              });
-              const tracker = issues.find(
-                (issue) => !issue.pull_request && (issue.body || '').includes(MARKER));
+              })).filter((issue) => !issue.pull_request);
+              const findOpen = (marker) =>
+                open.find((issue) => (issue.body || '').includes(marker));
 
-              if (tracker) {
+              const comment = async (issue, body) => {
                 await github.rest.issues.createComment({
-                  owner,
-                  repo,
-                  issue_number: tracker.number,
-                  body: entry,
+                  owner, repo, issue_number: issue.number, body,
                 });
-                core.notice(`Commented on #${tracker.number}`);
-              } else {
-                const { data: filed } = await github.rest.issues.create({
+                return issue.number;
+              };
+              const create = async (marker, title, intro, entry) => {
+                const { data: issue } = await github.rest.issues.create({
                   owner,
                   repo,
-                  title: 'Extended Tests: the weekly long-mode suite is failing',
-                  // `testing` because it is the label the lookup above keys on
-                  // and one that already exists. If a `ci` label is ever added,
-                  // change both together.
+                  title,
+                  // The label the lookup above keys on; change both together.
                   labels: ['testing'],
-                  body: [
-                    MARKER,
-                    `The weekly [Extended Tests](${context.serverUrl}/${owner}/${repo}` +
-                      '/actions/workflows/extended-tests.yml) run failed. Nothing else' +
-                      ' notifies anyone when it does, so this issue is the notification.',
-                    '',
-                    'It is opened once and then reused: each later failure arrives as a' +
-                      ' comment, so this thread is the record of which weeks were red. Those' +
-                      ' comments reach only the people already subscribed here.' +
-                      ' **Closing this issue re-arms the alert** -- the next failure opens a' +
-                      ' new one, which notifies everyone watching the repository again. So' +
-                      ' close it once the run is green for a reason rather than by luck.',
-                    '',
-                    '---',
-                    '',
-                    entry,
-                  ].join('\n'),
+                  body: [marker, intro, '', '---', '', entry].join('\n'),
                 });
-                core.notice(`Opened #${filed.number}`);
+                open.push(issue);
+                created += 1;
+                return issue.number;
+              };
+              const runTitle = 'Extended Tests: failures not filed under a property';
+              const runIntro =
+                `Weekly [Extended Tests](${context.serverUrl}/${owner}/${repo}` +
+                '/actions/workflows/extended-tests.yml) failures that have no property issue of' +
+                ' their own: a run whose report names no failing test, or failing tests past the' +
+                ` cap of ${CAP} new issues per run. Each such run arrives as a comment here.` +
+                ' Close this once nothing new is arriving.';
+              const toRunIssue = async (entry) => {
+                const existing = findOpen(RUN_MARKER);
+                return existing
+                  ? comment(existing, entry)
+                  : create(RUN_MARKER, runTitle, runIntro, entry);
+              };
+
+              const overflow = [];
+              for (const p of posts) {
+                if (p.run) {
+                  record(p, await toRunIssue(p.entry));
+                  continue;
+                }
+                const existing = findOpen(p.marker);
+                if (existing) record(p, await comment(existing, p.entry));
+                else if (created < CAP) record(p, await create(p.marker, p.title, p.intro, p.entry));
+                else overflow.push(p);
               }
+              if (overflow.length > 0) {
+                const these = overflow.length === 1
+                  ? 'This failing test has'
+                  : `These ${overflow.length} failing tests have`;
+                const n = await toRunIssue([
+                  runLine, '',
+                  `${these} no open issue and came after this` +
+                    ` run's cap of ${CAP} new issues, so ${overflow.length === 1 ? 'it is' : 'they are'} listed here instead:`,
+                  '',
+                  ...overflow.map((p) => `- ${p.label}`),
+                  '', repro, artifact,
+                ].join('\n'));
+                for (const p of overflow) record(p, n, ' (over the cap)');
+              }
+              core.notice(`Filed under ${filed.join(', ')}`);
             } catch (e) {
               // Issues disabled on the repo answers 410, a restricted token or
               // an archived repo 403, and a fork running this schedule would
               // file against itself. None of those is worth a second red step
-              // on a job already red for a real reason, so the entry goes to
+              // on a job already red for a real reason, so the failures go to
               // the summary instead and this step stays green.
               core.warning(
-                `Could not file the tracker issue (${e.status || '?'} ${e.message}).` +
-                ' What it would have said is in this job summary.');
-              await core.summary
-                .addHeading('Extended Tests failure (could not be filed as an issue)', 3)
-                .addRaw(entry)
-                .write();
+                `Could not file the failures as issues (${e.status || '?'} ${e.message}).` +
+                ' The failing tests are written out in this job summary.');
             }
+
+            // Markdown throughout, through addRaw: addList would emit an HTML
+            // <ul>, inside which GitHub renders no backticks, and which
+            // swallows a fence that follows it without a blank line.
+            const summary = core.summary.addRaw(
+              ['### Extended Tests failures', '', runLine, ''].join('\n'), true);
+            if (filed.length > 0) {
+              summary.addRaw(['Filed as issues:', '', ...filed.map((f) => `- ${f}`), ''].join('\n'), true);
+            }
+            // Anything filing did not reach, because GitHub refused partway or
+            // from the start: the summary is its only record, so every entry
+            // goes in full, counterexamples and explanations included.
+            const missed = posts.filter((p) => !reached.has(p));
+            if (missed.length > 0) {
+              summary.addRaw('Not filed (GitHub refused):', true);
+              for (const p of missed) {
+                summary.addRaw([`#### ${p.label}`, '', p.entry, ''].join('\n'), true);
+              }
+            } else {
+              summary.addRaw(repro, true);
+            }
+            await summary.write();

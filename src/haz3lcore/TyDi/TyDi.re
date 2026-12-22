@@ -15,7 +15,7 @@ let min_prefix_len = 2;
 let suggest_witnesses =
     (~root: Sort.t, ~seg: option(Segment.t)=?, z: Zipper.t): list(t) =>
   switch (z.caret, z.relatives.siblings |> fst |> List.rev) {
-  | (Outer, [Tile({id, _} as t), ..._]) when Tile.arity(t) == 1 =>
+  | (Outer, [Tile({ id, _ } as t), ..._]) when Tile.arity(t) == 1 =>
     let tok = Tile.token(t, 0);
     let seg =
       switch (seg) {
@@ -27,7 +27,7 @@ let suggest_witnesses =
     |> List.filter_map(~f=(i: CanonicalCompletion.insertion) =>
          Id.equal(i.adjacent_id, id) && i.side == Util.Direction.Right
            ? switch (i.delimiters) {
-             | [{typed_len: Some(n), text, _}, ..._]
+             | [{ typed_len: Some(n), text, _ }, ..._]
                  when n == Token.length(tok) =>
                Some({
                  content: text,
@@ -43,8 +43,8 @@ let suggest_witnesses =
 /* Check if the expected type is unknown (no type annotation context) */
 let has_unknown_expectation = (ci: Info.t): bool =>
   switch (ci) {
-  | InfoExp({ana, _})
-  | InfoPat({ana, _}) =>
+  | InfoExp({ ana, _ })
+  | InfoPat({ ana, _ }) =>
     switch (Typ.term_of(ana)) {
     | Unknown(_) => true
     | _ => false
@@ -52,14 +52,17 @@ let has_unknown_expectation = (ci: Info.t): bool =>
   | _ => false
   };
 
-let suggest = (~root: Sort.t, ~seg=?, ci: Info.t, z: Zipper.t): list(t) => {
+/* ~prefix: the caller keeps only suggestions starting with it, so the
+ * expensive ones that cannot are not computed. */
+let suggest =
+    (~root: Sort.t, ~seg=?, ~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
   /* NOTE: Sorting ensures that if we have an exact match already,
    * we won't suggest extending it, but straight-up lexical sorting
    * may not be desirable in other ways, for example maybe we want
    * recency bias in ctx. Revisit this later. I'm sorting before
    * combination because we want missing-shard suggestions to show up first */
   switch (ci) {
-  | InfoExp({dot_labels, _}) when dot_labels != [] =>
+  | InfoExp({ dot_labels, _ }) when !List.is_empty(dot_labels) =>
     List.map(
       ~f=
         label =>
@@ -72,10 +75,10 @@ let suggest = (~root: Sort.t, ~seg=?, ci: Info.t, z: Zipper.t): list(t) => {
   | InfoTyp({
       expects:
         TypExpectation.LabelProjectionExpected(Some(labels)) |
-        TypExpectation.ModuleMemberExpected(_, {listed: labels, _}),
+        TypExpectation.ModuleMemberExpected(_, { listed: labels, _ }),
       _,
     })
-      when labels != [] =>
+      when !List.is_empty(labels) =>
     List.map(
       ~f=
         label =>
@@ -85,14 +88,14 @@ let suggest = (~root: Sort.t, ~seg=?, ci: Info.t, z: Zipper.t): list(t) => {
           },
       labels,
     )
-  | InfoExp({label_sort: true, _})
-  | InfoPat({label_sort: true, _})
-  | InfoExp({cls: Exp(Label), _})
-  | InfoPat({cls: Pat(Label), _})
-  | InfoTyp({cls: Typ(Label), _})
-  | InfoExp({cls: Exp(TupLabel), _})
-  | InfoPat({cls: Pat(TupLabel), _})
-  | InfoTyp({cls: Typ(TupLabel), _}) => []
+  | InfoExp({ label_sort: true, _ })
+  | InfoPat({ label_sort: true, _ })
+  | InfoExp({ cls: Exp(Label), _ })
+  | InfoPat({ cls: Pat(Label), _ })
+  | InfoTyp({ cls: Typ(Label), _ })
+  | InfoExp({ cls: Exp(TupLabel), _ })
+  | InfoPat({ cls: Pat(TupLabel), _ })
+  | InfoTyp({ cls: Typ(TupLabel), _ }) => []
   | _ =>
     /* When the expected type is unknown (e.g., no type annotation),
      * prioritize keywords/forms over context variables. This prevents
@@ -102,8 +105,8 @@ let suggest = (~root: Sort.t, ~seg=?, ci: Info.t, z: Zipper.t): list(t) => {
       @ TyDiForms.suggest_operand(ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     let ctx_suggestions =
-      TyDiCtx.suggest_variable(ci)
-      @ TyDiCtx.suggest_lookahead_variable(ci)
+      TyDiCtx.suggest_variable(~prefix?, ci)
+      @ TyDiCtx.suggest_lookahead_variable(~prefix?, ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     let operators =
       TyDiForms.suggest_operator(ci)
@@ -158,7 +161,7 @@ let suffix_of = (candidate: Token.t, current: Token.t): option(Token.t) => {
 /* Returns the text content of the suggestion buffer */
 let get_unparsed_buffer = (z: Zipper.t): option(Token.t) =>
   switch (z.selection.mode, z.selection.content) {
-  | (Buffer(Unparsed), [Secondary({content: Comment(completion), _})]) =>
+  | (Buffer(Unparsed), [Secondary({ content: Comment(completion), _ })]) =>
     Some(completion)
   | _ => None
   };
@@ -180,12 +183,12 @@ let set_buffer =
      states they serve (completion consumed the prefix token) */
   let suggestions =
     switch (ci) {
-    | Some(ci) => suggest(~root, ~seg?, ci, z)
+    | Some(ci) => suggest(~root, ~seg?, ~prefix=tok_to_left, ci, z)
     | None => suggest_witnesses(~root, ~seg?, z)
     };
   let suggestions =
     suggestions
-    |> List.filter(~f=({content, _}: TyDiSuggestion.t) =>
+    |> List.filter(~f=({ content, _ }: TyDiSuggestion.t) =>
          String.is_prefix(content, ~prefix=tok_to_left)
        );
   /* expectation-backed suggestions bypass the length gate: a 1-char
@@ -193,7 +196,7 @@ let set_buffer =
   let expectation_backed =
     List.exists(
       ~f=
-        ({strategy, _}: TyDiSuggestion.t) =>
+        ({ strategy, _ }: TyDiSuggestion.t) =>
           strategy == Any(FromMissingShards),
       suggestions,
     );
@@ -208,12 +211,12 @@ let set_buffer =
   let has_exact_match =
     List.exists(
       ~f=
-        ({content, _}: TyDiSuggestion.t) =>
+        ({ content, _ }: TyDiSuggestion.t) =>
           String.equal(content, tok_to_left),
       suggestions,
     );
   let* _ = has_exact_match ? None : Some();
-  let* top_suggestion = suggestions |> Util.ListUtil.hd_opt;
+  let* top_suggestion = suggestions |> List.hd;
   let* suggestion_suffix = suffix_of(top_suggestion.content, tok_to_left);
   let content = mk_unparsed_buffer(suggestion_suffix);
   let z = Zipper.set_buffer(z, ~content, ~mode=Unparsed);

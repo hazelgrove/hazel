@@ -152,10 +152,10 @@ let equality =
     | (_, Asc(x, _)) when ignore_ascriptions => exp'(e1, x)
     | (Filter(_, x), _) when ignore_filters => exp'(x, e2)
     | (_, Filter(_, x)) when ignore_filters => exp'(e1, x)
-    | (TupLabel({term: ExplicitNonlabel, _}, e1), _)
+    | (TupLabel({ term: ExplicitNonlabel, _ }, e1), _)
         when ignore_explicit_unlabelling =>
       exp'(e1, e2)
-    | (_, TupLabel({term: ExplicitNonlabel, _}, e2))
+    | (_, TupLabel({ term: ExplicitNonlabel, _ }, e2))
         when ignore_explicit_unlabelling =>
       exp'(e1, e2)
 
@@ -184,7 +184,7 @@ let equality =
             let* env1 = env1;
             let v = Environment.lookup(env1, x);
             switch (v) {
-            | Some({term: Var(v), _}) when String.equal(v, x) => None
+            | Some({ term: Var(v), _ }) when String.equal(v, x) => None
             | _ => v
             };
           };
@@ -192,7 +192,7 @@ let equality =
             let* env2 = env2;
             let v = Environment.lookup(env2, y);
             switch (v) {
-            | Some({term: Var(v), _}) when String.equal(v, y) => None
+            | Some({ term: Var(v), _ }) when String.equal(v, y) => None
             | _ => v
             };
           };
@@ -228,10 +228,7 @@ let equality =
         let* env2 = env2;
         Environment.lookup(env2, y);
       };
-      switch (lookup2) {
-      | Some(v2) => exp'(e1, v2)
-      | None => false
-      };
+      Option.exists(lookup2, ~f=v2 => exp'(e1, v2));
 
     // Wrappers otherwise: compare.
     | (DynamicErrorHole(x, err1), DynamicErrorHole(y, err2)) =>
@@ -356,7 +353,7 @@ let equality =
     | (Undefined, _) => false
     | (Deferral(pos1), Deferral(pos2)) => pos1 == pos2
     | (Deferral(_), _) => false
-    | (Atom(c1), Atom(c2)) => c1 == c2
+    | (Atom(c1), Atom(c2)) => Atom.same(c1, c2)
     | (Atom(_), _) => false
     | (Label(l1), Label(l2)) => String.equal(l1, l2)
     | (Label(_), _) => false
@@ -483,7 +480,11 @@ let equality =
     | (MultiHole(xs1), MultiHole(xs2)) =>
       List.length(xs1) == List.length(xs2)
       && List.for_all2_exn(~f=any', xs1, xs2)
-    | _ => false
+    | (Var(_), _)
+    | (Asc(_), _)
+    | (EmptyHole, _)
+    | (Invalid(_), _)
+    | (MultiHole(_), _) => false
     };
   }
   and mod_ =
@@ -503,7 +504,30 @@ let equality =
     let binds = (x, p: Pat.t) =>
       switch (Annotated.term_of(p)) {
       | Var(y) => String.equal(x, y)
-      | _ => false
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Wild
+      | ExplicitNonlabel
+      | Atom(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Cons(_)
+      | Tuple(_)
+      | Label(_)
+      | TupLabel(_)
+      | Parens(_)
+      | Projector(_)
+      | Ap(_)
+      | Asc(_) => false
+      };
+    let binds_mpat = (x, mp: TermBase.MPat.t) =>
+      switch (Annotated.term_of(mp)) {
+      | Var(y) => String.equal(x, y)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Asc(_) => false
       };
     switch (m1 |> Annotated.term_of, m2 |> Annotated.term_of) {
     | (EmptyHole, EmptyHole) => true
@@ -529,6 +553,12 @@ let equality =
     | (ModExp(_), _) => false
     | (ModuleMod(mp1, e1), ModuleMod(mp2, e2)) =>
       mpat'(mp1, mp2) && exp'(e1, e2)
+    /* An evaluated binding with a capitalized name prints as, and so
+       equals, the literal `module X = e` (ExpToSegment). */
+    | (ModVal(x1, e1), ModuleMod(mp2, e2)) =>
+      binds_mpat(x1, mp2) && exp'(e1, e2)
+    | (ModuleMod(mp1, e1), ModVal(x2, e2)) =>
+      binds_mpat(x2, mp1) && exp'(e1, e2)
     | (ModuleMod(_, _), _) => false
     | (ModVal(x1, e1), ModVal(x2, e2)) =>
       String.equal(x1, x2) && exp'(e1, e2)
@@ -621,24 +651,24 @@ let equality =
     // Other forms
     | (Wild, Wild) => Some(Alphas.empty)
     | (Wild, _) => None
-    | (Atom(c1), Atom(c2)) when c1 == c2 => Some(Alphas.empty)
+    | (Atom(c1), Atom(c2)) when Atom.same(c1, c2) => Some(Alphas.empty)
     | (Atom(_), _) => None
     | (Label(l1), Label(l2)) when String.equal(l1, l2) => Some(Alphas.empty)
     | (Label(_), _) => None
     | (Tuple(xs1), Tuple(xs2)) when List.length(xs1) == List.length(xs2) =>
-      ListUtil.fold_left_opt(
+      OptUtil.fold_left_opt(
         (alphas, (x, y)) =>
           pat'(x, y) |> Option.map(~f=Alphas.combine(_, alphas)),
-        Alphas.empty,
         List.zip_exn(xs1, xs2),
+        Alphas.empty,
       )
     | (Tuple(_), _) => None
     | (ListLit(xs1), ListLit(xs2)) when List.length(xs1) == List.length(xs2) =>
-      ListUtil.fold_left_opt(
+      OptUtil.fold_left_opt(
         (alphas, (x, y)) =>
           pat'(x, y) |> Option.map(~f=Alphas.combine(_, alphas)),
-        Alphas.empty,
         List.zip_exn(xs1, xs2),
+        Alphas.empty,
       )
     | (ListLit(_), _) => None
     | (Cons(p1, p2), Cons(p3, p4)) =>
@@ -683,10 +713,10 @@ let equality =
     | (_, Parens(x)) when ignore_parens => typ'(t1, x)
     | (Projector(_, x), _) when ignore_projectors => typ'(x, t2)
     | (_, Projector(_, x)) when ignore_projectors => typ'(t1, x)
-    | (TupLabel({term: ExplicitNonlabel, _}, t1), _)
+    | (TupLabel({ term: ExplicitNonlabel, _ }, t1), _)
         when ignore_explicit_unlabelling =>
       typ'(t1, t2)
-    | (_, TupLabel({term: ExplicitNonlabel, _}, t2))
+    | (_, TupLabel({ term: ExplicitNonlabel, _ }, t2))
         when ignore_explicit_unlabelling =>
       typ'(t1, t2)
 
@@ -924,7 +954,7 @@ let equality =
       : bool => {
     let exp' = exp(alphas_exp, alphas_typ);
     switch (f1, f2) {
-    | (Filter({pat: pat1, act: act1}), Filter({pat: pat2, act: act2})) =>
+    | (Filter({ pat: pat1, act: act1 }), Filter({ pat: pat2, act: act2 })) =>
       exp'(pat1, pat2) && act1 == act2
     | (Filter(_), _) => false
     | (Residue(_), Residue(_)) => f1 == f2
@@ -1085,13 +1115,13 @@ let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
    structural equality. */
 let with_annotations = (eq: equality): equality => {
   let lift: 'a. ('a => Any.t, ('a, 'a) => bool, 'a, 'a) => bool =
-    (wrap, cmp, a, b) =>
-      IdTagged.with_annotation_trace(
-        ~trace=x => annotation_trace(wrap(x)),
-        ~eq=cmp,
-        a,
-        b,
-      );
+      (wrap, cmp, a, b) =>
+    IdTagged.with_annotation_trace(
+      ~trace=x => annotation_trace(wrap(x)),
+      ~eq=cmp,
+      a,
+      b,
+    );
   {
     exp: lift(e => Exp(e), eq.exp),
     pat: lift(p => Pat(p), eq.pat),
