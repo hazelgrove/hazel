@@ -243,7 +243,7 @@ let invalid_token_examples: list(string) = [
 ];
 
 let gen_invalid_token: QCheck.Gen.t(string) =
-  QCheck.Gen.oneof(List.map(~f=QCheck.Gen.pure, invalid_token_examples));
+  QCheck.Gen.oneof_list(invalid_token_examples);
 
 /* Size, separate from depth (proptest-style). The ppx's fuel `n` bounds
  * depth: it halves at each level, and the derived generator is built
