@@ -421,6 +421,18 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
     | Some({ syn_ty, _ }) => fixed_typ(ctx, ana, syn_ty)
     | None => ana
     };
+  /* The elements of a list share one type. Where the types they are written
+     with disagree, they do not say what it is, and the list is compared with
+     ana as a whole. */
+  let agree = tys =>
+    Option.is_some(
+      Typ.meet_all(~empty=Unknown(Internal) |> Typ.temp, ctx, tys),
+    );
+  let syn_ty = p =>
+    switch (info(p)) {
+    | Some({ syn_ty, _ }) => syn_ty
+    | None => Unknown(Internal) |> Typ.temp
+    };
   let ana_head = Typ.weak_head_normalize(ctx, ana);
   /* ana as it is written, where nothing refines it. */
   let rebuilt = (term: Typ.term) => {
@@ -449,9 +461,11 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
     | Ok(tys) => rebuilt(Prod(tys))
     | Unequal_lengths => whole()
     };
-  | (List(ty), ListLit(ps)) =>
+  | (List(ty), ListLit(ps)) when agree(List.map(ps, ~f=syn_ty)) =>
     rebuilt(List(List.fold(ps, ~init=ty, ~f=go)))
-  | (List(ty), Cons(hd, tl)) => go(rebuilt(List(go(ty, hd))), tl)
+  | (List(ty), Cons(hd, tl))
+      when agree([List(syn_ty(hd)) |> Typ.temp, syn_ty(tl)]) =>
+    go(rebuilt(List(go(ty, hd))), tl)
   /* No other pattern has a part of its own to be compared with ana's: a
      constructor's argument is expected to have the constructor's type. */
   | (

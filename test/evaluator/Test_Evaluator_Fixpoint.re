@@ -57,6 +57,11 @@ let tests = (
       "let p : [(Int, Int)] = fix (a=x, y)::t -> [(1, 2)] in case p | [(u, v)] => u + v | _ => 0 end",
     ),
     runs(
+      "elements written with different types, in a list",
+      "true",
+      {|let p : [?] = fix [x : String, y : Bool] -> ["s", true] in case p | [a, b] => b | _ => false end|},
+    ),
+    runs(
       "labels on mutually recursive functions",
       "true",
       {|let (even, odd) : (Int -> Bool, Int -> Bool) =

@@ -1680,6 +1680,10 @@ let tests = (
         "Typ: Expecting type Int but got inconsistent type String",
       ],
     ),
+    unmarked(
+      "A fix binder's elements written with different types leave the body's open",
+      {|let p : [?] = fix [x : String, y : Bool] -> ["s", true] in p|},
+    ),
     types_of(
       "A function's syn type keeps its body's error",
       "let f : Int -> Bool = fun x -> x + 1 in f",
