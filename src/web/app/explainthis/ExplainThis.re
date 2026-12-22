@@ -229,7 +229,6 @@ let mk_translation_doc =
                 Some({
                   ...core,
                   statics: false,
-                  dynamics: false,
                 })
               | _ => None
               };

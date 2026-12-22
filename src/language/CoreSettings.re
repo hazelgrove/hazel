@@ -104,9 +104,8 @@ let on: t = {
 };
 
 /* `dynamics`, `assist`, `elaborate`, `probe_all` and `display_warnings`
-   record the user's
-   choice; each takes effect only while what it needs is on. Turning Types
-   off and on again therefore loses none of them. */
+   record the user's choice; each takes effect only while what it needs is
+   on. Turning Types off and on again therefore loses none of them. */
 let evaluating = (s: t): bool => s.statics && s.dynamics;
 let completing = (s: t): bool => s.statics && s.assist;
 let elaborating = (s: t): bool => s.statics && s.elaborate;

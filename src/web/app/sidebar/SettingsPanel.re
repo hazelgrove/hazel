@@ -85,7 +85,15 @@ let row_view = (~globals: Globals.t, row: NutMenu.row): Node.t =>
           keep_focus,
           Attr.on_click(_ => globals.inject_global(Set(setting))),
         ]
-        @ Option.to_list(Option.map(~f=Attr.title, note)),
+        @ (
+          switch (note) {
+          | None => []
+          | Some(text) => [
+              Attr.title(text),
+              Attr.create("aria-description", text),
+            ]
+          }
+        ),
       [
         span(~attrs=[clss(["settings-name"])], [Node.text(name)]),
         div(

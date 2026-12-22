@@ -89,6 +89,197 @@ let developer_toggles_wait_for_types = () => {
   check(bool, "probe all back", true, CoreSettings.probing_all(on.core));
 };
 
+let probe_all_waiting_for_evaluation = () => {
+  let probing = update(ProbeAll, Settings.Model.init);
+  check(
+    bool,
+    "setup: probing all",
+    true,
+    CoreSettings.probing_all(probing.core),
+  );
+  /* Types on, Evaluation off, Probe all on: clicking Probe all turns
+     Evaluation back on and keeps Probe all on. */
+  let eval_off = update(Dynamics, probing);
+  check(bool, "Types stays on", true, eval_off.core.statics);
+  check(bool, "Evaluation off", false, eval_off.core.dynamics);
+  check(bool, "Probe all stays chosen", true, eval_off.core.probe_all);
+  check(
+    bool,
+    "but does not probe",
+    false,
+    CoreSettings.probing_all(eval_off.core),
+  );
+  let clicked = update(ProbeAll, eval_off);
+  check(bool, "clicking turns Evaluation on", true, clicked.core.dynamics);
+  check(bool, "Types stays on", true, clicked.core.statics);
+  check(bool, "Probe all stays on", true, clicked.core.probe_all);
+  check(
+    bool,
+    "probing all runs again",
+    true,
+    CoreSettings.probing_all(clicked.core),
+  );
+  /* Both Types and Evaluation off while Probe all is on */
+  let both_off = update(Statics, eval_off);
+  check(
+    bool,
+    "does not probe when both are off",
+    false,
+    CoreSettings.probing_all(both_off.core),
+  );
+  let clicked_both = update(ProbeAll, both_off);
+  check(bool, "clicking turns Types on", true, clicked_both.core.statics);
+  check(
+    bool,
+    "clicking turns Evaluation on",
+    true,
+    clicked_both.core.dynamics,
+  );
+  check(bool, "and keeps Probe all on", true, clicked_both.core.probe_all);
+  /* Clicking Probe all while active turns it off */
+  let turned_off = update(ProbeAll, clicked_both);
+  check(bool, "Probe all turns off", false, turned_off.core.probe_all);
+};
+
+let waiting_note_text = () => {
+  check(option(string), "empty", None, NutMenu.waiting_note([]));
+  check(
+    option(string),
+    "single missing dep",
+    Some("Needs Types. Click to turn Types on."),
+    NutMenu.waiting_note(["Types"]),
+  );
+  check(
+    option(string),
+    "single Evaluation dep",
+    Some("Needs Evaluation. Click to turn Evaluation on."),
+    NutMenu.waiting_note(["Evaluation"]),
+  );
+  check(
+    option(string),
+    "plural missing deps",
+    Some("Needs Types and Evaluation. Click to turn them on."),
+    NutMenu.waiting_note(["Types", "Evaluation"]),
+  );
+};
+
+let toggle_waiting_state = () => {
+  let waiting_of = row =>
+    switch (row) {
+    | NutMenu.Toggle({waiting_for, _}) => waiting_for
+    | NutMenu.Choice(_, _, _)
+    | NutMenu.Action(_, _, _) => fail("expected a Toggle row")
+    };
+  check(
+    list(string),
+    "inactive toggle is never waiting",
+    [],
+    waiting_of(
+      NutMenu.toggle(
+        ~needs=[("Types", false), ("Evaluation", false)],
+        "Probe all",
+        false,
+        ProbeAll,
+        "desc",
+      ),
+    ),
+  );
+  check(
+    list(string),
+    "active toggle with satisfied deps is not waiting",
+    [],
+    waiting_of(
+      NutMenu.toggle(
+        ~needs=[("Types", true), ("Evaluation", true)],
+        "Probe all",
+        true,
+        ProbeAll,
+        "desc",
+      ),
+    ),
+  );
+  check(
+    list(string),
+    "active toggle reports only missing deps",
+    ["Evaluation"],
+    waiting_of(
+      NutMenu.toggle(
+        ~needs=[("Types", true), ("Evaluation", false)],
+        "Probe all",
+        true,
+        ProbeAll,
+        "desc",
+      ),
+    ),
+  );
+  let waiting_rows =
+      (settings: Settings.Model.t): list((string, list(string))) => {
+    let globals = Globals.Model.init(~settings, ());
+    let sections = [
+      NutMenu.semantics(~globals),
+      NutMenu.developer(~globals),
+    ];
+    List.concat_map(sections, ~f=(sec: NutMenu.section) =>
+      List.filter_map(sec.s_rows, ~f=row =>
+        switch (row) {
+        | NutMenu.Toggle({name, waiting_for: [_, ..._] as waiting_for, _}) =>
+          Some((name, waiting_for))
+        | NutMenu.Toggle({waiting_for: [], _})
+        | NutMenu.Choice(_, _, _)
+        | NutMenu.Action(_, _, _) => None
+        }
+      )
+    );
+  };
+  let pair = pair(string, list(string));
+  check(
+    list(pair),
+    "default settings: no row is waiting",
+    [],
+    waiting_rows(Settings.Model.init),
+  );
+  let types_off = update(Statics, Settings.Model.init);
+  check(
+    list(pair),
+    "Types off: Warnings, Code completion, Evaluation wait for Types",
+    [
+      ("Warnings", ["Types"]),
+      ("Code completion", ["Types"]),
+      ("Evaluation", ["Types"]),
+    ],
+    waiting_rows(types_off),
+  );
+  let dev = Settings.Model.init |> update(Elaborate) |> update(ProbeAll);
+  let dev_eval_off = update(Dynamics, dev);
+  check(
+    list(pair),
+    "Evaluation off with Probe all on: only Probe all waits for Evaluation",
+    [("Probe all", ["Evaluation"])],
+    waiting_rows(dev_eval_off),
+  );
+  let dev_both_off = update(Statics, dev_eval_off);
+  let rows_both_off = waiting_rows(dev_both_off);
+  check(
+    list(pair),
+    "Types and Evaluation off: Probe all waits for both",
+    [
+      ("Warnings", ["Types"]),
+      ("Code completion", ["Types"]),
+      ("Elaboration", ["Types"]),
+      ("Probe all", ["Types", "Evaluation"]),
+    ],
+    rows_both_off,
+  );
+  let probe_all_waiting =
+    List.Assoc.find_exn(rows_both_off, ~equal=String.equal, "Probe all");
+  check(
+    option(string),
+    "Probe all plural waiting note",
+    Some("Needs Types and Evaluation. Click to turn them on."),
+    NutMenu.waiting_note(probe_all_waiting),
+  );
+};
+
 let warnings_wait_for_types = () => {
   let off = update(Statics, Settings.Model.init);
   check(bool, "Warnings stay chosen", true, off.core.display_warnings);
@@ -147,9 +338,24 @@ let tests = (
       developer_toggles_wait_for_types,
     ),
     test_case(
+      "Update.update: Probe all waiting for Evaluation turns Evaluation on",
+      `Quick,
+      probe_all_waiting_for_evaluation,
+    ),
+    test_case(
       "Update.update: Types off and on keeps Warnings",
       `Quick,
       warnings_wait_for_types,
+    ),
+    test_case(
+      "NutMenu.waiting_note: singular and plural notes",
+      `Quick,
+      waiting_note_text,
+    ),
+    test_case(
+      "NutMenu.toggle: waiting_for across semantics and developer rows",
+      `Quick,
+      toggle_waiting_state,
     ),
   ],
 );
