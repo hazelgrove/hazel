@@ -2085,6 +2085,20 @@ let test_ascription_edit = () => {
   );
 };
 
+/* An annotated pattern ascribes the value it binds, so what reads `l`
+ * depends on the annotation, with the definition as it was. */
+let test_pattern_annotation_edit = () => {
+  let exp =
+    parse_exp(
+      {|let y : ? = "s" in let l : [Int] = y::[y] in case l | [a, b] => a ++ b | _ => "" end|},
+    );
+  check_edit(
+    ~expected={|"ss"|},
+    exp,
+    replace_annotation(~from="[Int]", ~to_="[String]", exp),
+  );
+};
+
 /* Under an annotation that stays, what is inside is reused as before. */
 let test_annotated_reuses_after_unrelated_edit = () => {
   let exp =
@@ -2347,6 +2361,11 @@ let tests = (
       "Editing an ascription re-evaluates what it is pushed into",
       `Quick,
       test_ascription_edit,
+    ),
+    test_case(
+      "Editing a pattern's annotation re-evaluates what reads its variables",
+      `Quick,
+      test_pattern_annotation_edit,
     ),
     test_case(
       "An annotated definition is reused after an unrelated edit",
