@@ -3228,11 +3228,21 @@ and uexp_to_info_map =
   /* The value of an `if` or a `case` is a branch's, and the branches can
      differ in what they need: one of unknown type may already be the record,
      or not, beside one that has to be lifted. The whole has one type, their
-     meet, so lifting it by that type would wrap such a record twice. */
-  let rec ends_in_branches = (e: Exp.t) =>
+     meet, so lifting it by that type would wrap such a record twice. Whether
+     E ends in such a branch, by the types that M, the analysis of E against
+     nothing, has. */
+  let rec has_unknown_branch = (m: Map.t, e: Exp.t): bool => {
+    let is_unknown = (e: Exp.t) =>
+      switch (Map.lookup_exp(Exp.rep_id(e), m)) {
+      | Some(info) =>
+        Typ.is_unknown(MatchedTyp.head(info.ctx, info.elab_syn_ty))
+      | None => true
+      };
+    let branches = es =>
+      List.exists(es, ~f=e => is_unknown(e) || has_unknown_branch(m, e));
     switch (e.term) {
-    | If(_)
-    | Match(_) => true
+    | If(_, e1, e2) => branches([e1, e2])
+    | Match(_, rules) => branches(List.map(rules, ~f=snd))
     | Let(_, _, body)
     | Theorem(_, _, body)
     | TyAlias(_, _, body)
@@ -3242,7 +3252,7 @@ and uexp_to_info_map =
     | ModuleExp(_, _, body)
     | Closure(_, body)
     | Parens(body)
-    | Projector(_, body) => ends_in_branches(body)
+    | Projector(_, body) => has_unknown_branch(m, body)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -3279,8 +3289,9 @@ and uexp_to_info_map =
     | Asc(_)
     | Module(_) => false
     };
+  };
 
-  /* So each branch is analyzed against the labeled type, and is lifted, or
+  /* Each branch is then analyzed against the labeled type, and is lifted, or
      cast to it, on its own. The whole is then the record of its own field,
      `(a=(if c then (a=1) else v : (a=Int)).a)`, and so on down a nested
      label: it can be taken apart even while no branch is chosen yet, as when
@@ -3356,7 +3367,9 @@ and uexp_to_info_map =
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_) =>
-      ends_in_branches(uexp)
+      /* Branches whose types are known are lifted with the whole, like the
+         parts of any other expression. */
+      has_unknown_branch(m, uexp)
         ? lift_branches() : autolabel_singleton_tuple(uexp, ana_ty, l1, m)
     };
   /* Only this one form of type has a single label to lift into, so at any
