@@ -196,7 +196,8 @@ test('a report that is cut short gets an entry', () => {
 
 // Runs run_node.sh in the background of a script that waits until its three
 // shards hang and then does this to it, $pid, whose output is the pipe "out".
-// Returns the script's output and how many shards outlive it by 5 seconds.
+// Returns the script's output, the shards that run_node.sh signals and how many
+// outlive it by 5 seconds.
 // Without set -m, bash would have the script ignore INT, as it does for what it
 // starts in the background, and what is ignored from the start can't be trapped.
 function interrupt(action) {
@@ -204,7 +205,7 @@ function interrupt(action) {
     command: ['bash', '-c', `
       set -m
       mkfifo out
-      bash "$0" >out 2>/dev/null &
+      bash -x "$0" >out 2>trace &
       pid=$!
       exec 3<out
       until [ -s pid0 ] && [ -s pid1 ] && [ -s pid2 ]; do sleep 0.05; done
@@ -217,23 +218,30 @@ function interrupt(action) {
         sleep 0.05
       done`, RUN_NODE],
   });
-  const left = [0, 1, 2].filter((i) => {
+  const read = (file) => fs.readFileSync(path.join(cwd, file), 'utf8');
+  const pids = [0, 1, 2].map((i) => read(`pid${i}`));
+  const [kill] = read('trace').match(/^\++ kill .*$/m) || [''];
+  const signalled = [0, 1, 2].filter((i) => kill.split(' ').includes(pids[i]));
+  const left = pids.filter((pid) => {
     try {
-      return process.kill(Number(fs.readFileSync(path.join(cwd, `pid${i}`), 'utf8')), 'SIGKILL');
+      return process.kill(Number(pid), 'SIGKILL');
     } catch (error) {
       assert.equal(error.code, 'ESRCH');
       return false;
     }
   });
-  return { stdout, left: left.length };
+  return { stdout, signalled, left: left.length };
 }
 
 test('an interrupted run stops its shards', () => {
-  assert.deepEqual(interrupt('kill -INT "$pid"'), { stdout: 'exit 130\n', left: 0 });
-  assert.deepEqual(interrupt('kill -TERM "$pid"'), { stdout: 'exit 143\n', left: 0 });
-  assert.deepEqual(interrupt('kill -HUP "$pid"'), { stdout: 'exit 129\n', left: 0 });
+  const all = { signalled: [0, 1, 2], left: 0 };
+  assert.deepEqual(interrupt('kill -INT "$pid"'), { stdout: 'exit 130\n', ...all });
+  assert.deepEqual(interrupt('kill -TERM "$pid"'), { stdout: 'exit 143\n', ...all });
+  assert.deepEqual(interrupt('kill -HUP "$pid"'), { stdout: 'exit 129\n', ...all });
   // It next writes when a shard ends, so shard 0 waits until the pipe is closed.
-  assert.deepEqual(interrupt('exec 3<&-; : >go'), { stdout: 'exit 141\n', left: 0 });
+  // As that one has ended, its id may be another process's.
+  assert.deepEqual(interrupt('exec 3<&-; : >go'),
+    { stdout: 'exit 141\n', signalled: [1, 2], left: 0 });
 });
 
 test('under dune, logs are kept outside the build context', () => {

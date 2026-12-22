@@ -168,6 +168,8 @@ codes=()
 for ((i = 0; i < SHARDS; i++)); do
   wait "${pids[i]}"
   code=$?
+  # The system may now give its id to another process, which the trap must spare.
+  unset "pids[i]"
   codes[i]=$code
   if [ "$code" -eq 0 ]; then
     [ "$show_skips" -eq 0 ] || skip_lines "$SHARD_DIR/$i.log"
@@ -177,9 +179,6 @@ for ((i = 0; i < SHARDS; i++)); do
     echo "shard $i/$SHARDS: FAILED (exit $code), log below"
   fi
 done
-
-# They have all ended, and the system may reuse their ids.
-pids=()
 
 for i in "${failed[@]}"; do
   echo
