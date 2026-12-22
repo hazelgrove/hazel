@@ -23,7 +23,7 @@ let rec collect_stream_state_for =
     /* Id.invalid is shared by all Exp.temp nodes (probes off). Matching it
      * here collides with temps this walk itself creates and truncates
      * collection — streamed results appear to go backwards. */
-    | Some({id: current_id, state})
+    | Some({ id: current_id, state })
         when Id.equal(id, current_id) && !Id.equal(current_id, Id.invalid) =>
       EvaluatorState.rebase(state)
     | Some(_)
@@ -40,12 +40,12 @@ let rec collect_stream_state_for =
           d,
         );
       switch (rule) {
-      | Step({expr, is_value: false, _}) =>
+      | Step({ expr, is_value: false, _ }) =>
         EvaluatorState.append(
           req_state,
           collect_stream_state_for(stream, expr),
         )
-      | Step({is_value: true, _})
+      | Step({ is_value: true, _ })
       | Constructor
       | Value
       | Indet => req_state

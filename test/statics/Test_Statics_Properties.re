@@ -27,12 +27,33 @@ let qcheck_statics_does_not_crash =
     }
   });
 
-let safe_statics = (~ctx=?, ~ana=?, exp) => {
-  let ctx =
-    switch (ctx) {
-    | Some(c) => c
-    | None => Builtins.ctx_init(Some(Int))
-    };
+/* Statics closes every signature where the type it is part of is well
+   formed (see open_signatures_of): checked here on generated programs, which
+   write signatures in annotations, ascriptions and aliases. */
+let qcheck_statics_outputs_closed_signatures =
+  QCheck.Test.make(
+    ~name="Statics leaves no open signature where a type is well formed",
+    ~count=1000,
+    QCheck_Util.arb_exp(~minimal_idents=true, 50),
+    exp => {
+    switch (open_signatures_of(exp)) {
+    | [] => true
+    | found =>
+      QCheck.Test.fail_reportf(
+        "open signatures in: %s",
+        String.concat(~sep=", ", found),
+      )
+    | exception Stack_overflow => true // TODO https://github.com/hazelgrove/hazel/issues/1622
+    | exception (Failure(f) as e) =>
+      if (is_known_statics_failure(f)) {
+        true;
+      } else {
+        raise(e);
+      }
+    }
+  });
+
+let safe_statics = (~ctx=Builtins.ctx_init(Some(Int)), ~ana=?, exp) => {
   switch (Statics.mk(~ana?, CoreSettings.on, ctx, exp)) {
   | result => `Ok(result)
   | exception Stack_overflow => `Skip
@@ -71,7 +92,7 @@ let check_no_violations =
 let elab_type_of =
     (info_map: Statics.Map.t, exp: Language.Exp.t): option(Typ.t) =>
   switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
-  | Some({ana, elab_syn_ty, ctx, _}) =>
+  | Some({ ana, elab_syn_ty, ctx, _ }) =>
     Some(
       Typ.match_synswitch(ana, elab_syn_ty)
       |> Typ.normalize(ctx)
@@ -142,7 +163,7 @@ type syn_disagreement = {
   fresh_ty: Typ.t,
 };
 
-let show_syn_disagreement = ({sub, parent_ty, fresh_ty}: syn_disagreement) =>
+let show_syn_disagreement = ({ sub, parent_ty, fresh_ty }: syn_disagreement) =>
   Printf.sprintf(
     "%s: parent %s, fresh %s",
     QCheck_Util.show_core_exp(sub),
@@ -165,8 +186,8 @@ let syn_and_elab_of =
   switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
   /* A malformed-label wrapper can share the ids of its contents. Exclude
      the wrapper's recorded type even when reached through a child id. */
-  | Some({user_term, _}) when skip_subexpression_type(user_term) => None
-  | Some({elab_syn_ty, ana, ctx, elab_term, _}) =>
+  | Some({ user_term, _ }) when skip_subexpression_type(user_term) => None
+  | Some({ elab_syn_ty, ana, ctx, elab_term, _ }) =>
     Some((elab_syn_ty, ana, ctx, elab_term))
   | None => None
   };
@@ -193,7 +214,7 @@ let differing_subs =
                   Statics.Map.lookup_exp(Exp.rep_id(elab_term), m_elab)
                 ) {
                 | None => ()
-                | Some({elab_syn_ty, ctx: elab_ctx, _}) =>
+                | Some({ elab_syn_ty, ctx: elab_ctx, _ }) =>
                   let fresh_ty =
                     elab_syn_ty |> Typ.normalize(elab_ctx) |> Typ.all_ids_temp;
                   if (!RecursiveTypeEquality.equal(parent_ty, fresh_ty)) {
@@ -317,7 +338,7 @@ type elab_id_mismatch = {
   elab_id: Id.t,
 };
 
-let show_elab_id_mismatch = ({info_id, elab_id}: elab_id_mismatch) =>
+let show_elab_id_mismatch = ({ info_id, elab_id }: elab_id_mismatch) =>
   Printf.sprintf(
     "info %s holds an elab_term rooted at %s",
     Id.to_string(info_id),
@@ -339,7 +360,7 @@ let elab_ids_outside_user_term =
   let user_ids = collect_user_term_ids(exp);
   Id.Map.fold(info_map, ~init=[], ~f=(~key as info_id, ~data as info, acc) =>
     switch (info) {
-    | Info.InfoExp({elab_term, _}) =>
+    | Info.InfoExp({ elab_term, _ }) =>
       let elab_id = Exp.rep_id(elab_term);
       let mismatch = {
         info_id,
@@ -603,6 +624,7 @@ let tests = (
     recursive_member_recheck,
     recursive_equality_checks,
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
+    QCheck_alcotest.to_alcotest(qcheck_statics_outputs_closed_signatures),
     QCheck_alcotest.to_alcotest(qcheck_elaboration_preserves_type),
     QCheck_alcotest.to_alcotest(qcheck_subexp_recheck_preserves_type),
     qcheck_subexp_synthesis_agrees_disabled,

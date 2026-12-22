@@ -35,7 +35,7 @@ let maybe_rm_pin = (ids: list(Id.t)): (Zipper.t => Zipper.t) =>
   z =>
     SampleFocusPerform.update_pinned_call(z, p =>
       switch (p) {
-      | Some([{id: hd_id, _}, ..._] as call_stack) =>
+      | Some([{ id: hd_id, _ }, ..._] as call_stack) =>
         List.mem(ids, hd_id, ~equal=Id.equal) && !has_probe(hd_id, z)
           ? None : Some(call_stack)
       | x => x
@@ -264,25 +264,18 @@ let add_ids_from_multi_term =
     List.filter_map(
       ~f=
         ((id, _)) =>
-          switch (
-            TermData.extreme_measures(id, syntax.term_data, syntax.measured)
-          ) {
-          | Some((_, end_loc)) => Some(end_loc.row)
-          | None => None
-          },
+          TermData.extreme_measures(id, syntax.term_data, syntax.measured)
+          |> Option.map(~f=((_, end_loc: Measured.Point.t)) => end_loc.row),
       z.refractors.manuals,
     );
   let ids =
     List.filter(
       ~f=
         id =>
-          switch (
-            TermData.extreme_measures(id, syntax.term_data, syntax.measured)
-          ) {
-          | Some((_, end_loc)) =>
-            !List.mem(manual_end_rows, end_loc.row, ~equal=Int.equal)
-          | None => true
-          },
+          TermData.extreme_measures(id, syntax.term_data, syntax.measured)
+          |> Option.for_all(~f=((_, end_loc: Measured.Point.t)) =>
+               !List.mem(manual_end_rows, end_loc.row, ~equal=Int.equal)
+             ),
       ids,
     );
   let old_ephemerals = z.refractors.multis.ephemerals;
@@ -382,8 +375,10 @@ let toggle_multi =
 /* Definition forms (Let/Test): the unified probe action uses a multi probe (per-line expansion) rather than manual. */
 let is_definition_form = (id: Id.t, info_map: Statics.Map.t): bool =>
   switch (Statics.Map.lookup(id, info_map)) {
-  | Some(InfoExp({user_term: {term: Let(_, _, _), _}, _})) => true
-  | Some(InfoExp({user_term: {term: Test(_) | HintedTest(_, _), _}, _})) =>
+  | Some(InfoExp({ user_term: { term: Let(_, _, _), _ }, _ })) => true
+  | Some(
+      InfoExp({ user_term: { term: Test(_) | HintedTest(_, _), _ }, _ }),
+    ) =>
     true
   | _ => false
   };
@@ -493,13 +488,13 @@ let function_sugar_param_anchors =
       | [] => None
       | [anc_id, ...rest] =>
         switch (Statics.Map.lookup(anc_id, info_map)) {
-        | Some(InfoExp({user_term: {term: Let(pat, def, _), _}, _})) =>
+        | Some(InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ })) =>
           /* Anchor params only when def_id is THIS let's def (the fn body); if it's the `in` body (a call site) the params are someone else's. Stop at the first let either way. */
           if (Id.equal(def_id, IdTagged.rep_id(def))) {
-            switch (Pat.function_sugar(pat)) {
-            | Some((_, args, _)) => Some(List.map(args, ~f=Pat.rep_id))
-            | None => None
-            };
+            Pat.function_sugar(pat)
+            |> Option.map(~f=((_, args, _)) =>
+                 List.map(args, ~f=Pat.rep_id)
+               );
           } else {
             None;
           }
@@ -530,7 +525,7 @@ let step_into_call_stack =
     let* binding_id =
       switch (ci_ap) {
       | InfoExp({
-          user_term: {term: Ap(_, {term: Var(_), _} as fun_expr, _), _},
+          user_term: { term: Ap(_, { term: Var(_), _ } as fun_expr, _), _ },
           _,
         }) =>
         let* ci_var =
@@ -590,7 +585,10 @@ let step_into_call_stack =
   let (jump_target, _sample_probe_id) =
     switch (param_anchors, ci_body) {
     | ([args_id, ..._], _) => (args_id, body_id)
-    | ([], InfoExp({user_term: {term: Fun(pat, inner_body, _, _), _}, _})) =>
+    | (
+        [],
+        InfoExp({ user_term: { term: Fun(pat, inner_body, _, _), _ }, _ }),
+      ) =>
       let pat_id = IdTagged.rep_id(pat);
       let inner_body_id = IdTagged.rep_id(inner_body);
       (pat_id, inner_body_id);
@@ -688,7 +686,7 @@ let remove_statics_at =
 
 let go =
     (
-      ~statics as {info_map, _}: CachedStatics.t,
+      ~statics as { info_map, _ }: CachedStatics.t,
       ~syntax: CachedSyntax.t,
       a: Action.probe,
       z: Zipper.t,
@@ -727,10 +725,8 @@ let go =
     | None => z
     }
   | StepInto(call_stack, frame) =>
-    switch (step_into_call_stack(~syntax, ~call_stack, ~frame, info_map, z)) {
-    | Some(z) => z
-    | None => z
-    }
+    step_into_call_stack(~syntax, ~call_stack, ~frame, info_map, z)
+    |> Option.value(~default=z)
   | Pin(call_stack, ap_id) =>
     /* Promote any multi probe to manual so the pin persists across cursor movement. */
     let z =
@@ -762,14 +758,11 @@ let go =
   };
 
 let refractor_kind = (id: Id.t, z: Zipper.t): option(ProjectorCore.Kind.t) => {
-  switch (List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal)) {
-  | Some(entry: Refractors.entry) => Some(entry.kind)
-  | None =>
-    switch (Id.Map.find(z.refractors.multis.ephemerals, id)) {
-    | Some(entry: Refractors.entry) => Some(entry.kind)
-    | None => None
-    }
-  };
+  Option.first_some(
+    List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal),
+    Id.Map.find(z.refractors.multis.ephemerals, id),
+  )
+  |> Option.map(~f=(entry: Refractors.entry) => entry.kind);
 };
 
 let can_probe = (id: Id.t, info_map: Statics.Map.t): bool =>

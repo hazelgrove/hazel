@@ -1,13 +1,13 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type status_variant =
   | Unique
   | Duplicate;
 
 /* What the label of a module path names: a type member, or a sub-module
    the path continues through (`P` in `M.P.T`). */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type module_member =
   | TypeMember
   | SubModule;
@@ -19,13 +19,13 @@ let module_member_to_string =
 
 /* The members of one sort a module path's label may name, and whether a
    hole item among the signature's items could declare another. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type module_members = {
   listed: list(Var.t),
   hole: bool,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | TypeExpected
   | LabelExpected(status_variant, list(LabeledTuple.label))

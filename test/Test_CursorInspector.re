@@ -1,5 +1,5 @@
 /* The cursor inspector as rendered: which names it shows as links to their
-   binding, and where those links go. */
+   binding, where those links go, and the types it shows. */
 
 open Alcotest;
 open Language;
@@ -34,7 +34,7 @@ type token = {
 
 let token: testable(token) =
   testable(
-    (fmt, {text, jumps_to, tag}) =>
+    (fmt, { text, jumps_to, tag }) =>
       Format.fprintf(
         fmt,
         "%s (jumps to %s, tag %s)",
@@ -72,7 +72,7 @@ let inspect = (~sidebar=false, ~text_out=ref(""), info: Info.t): list(token) => 
       ? Web.ProblemSidebar.problem_status_view(~globals, info)
       : (
         switch (info) {
-        | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
+        | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
           Web.CursorInspector.typ_view(
             ~globals,
             ~ctx,
@@ -81,7 +81,7 @@ let inspect = (~sidebar=false, ~text_out=ref(""), info: Info.t): list(token) => 
             ~message,
             ~warnings,
           )
-        | InfoTPat({cls, marks, message, ctx, warnings, _}) =>
+        | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
           Web.CursorInspector.tpat_view(
             ~globals,
             ~ctx,
@@ -90,7 +90,7 @@ let inspect = (~sidebar=false, ~text_out=ref(""), info: Info.t): list(token) => 
             ~message,
             ~warnings,
           )
-        | InfoExp({cls, message, _} as ie) =>
+        | InfoExp({ cls, message, _ } as ie) =>
           Web.CursorInspector.exp_view(
             ~globals,
             ~show_type_colon=false,
@@ -98,7 +98,7 @@ let inspect = (~sidebar=false, ~text_out=ref(""), info: Info.t): list(token) => 
             message,
             ie,
           )
-        | InfoMod({cls, user_term, marks, ty, ctx, _}) =>
+        | InfoMod({ cls, user_term, marks, ty, ctx, _ }) =>
           Web.CursorInspector.mod_view(
             ~globals,
             ~ctx,
@@ -107,7 +107,7 @@ let inspect = (~sidebar=false, ~text_out=ref(""), info: Info.t): list(token) => 
             ~marks,
             ~ty,
           )
-        | InfoSig({cls, marks, member, ctx, _}) =>
+        | InfoSig({ cls, marks, member, ctx, _ }) =>
           Web.CursorInspector.sig_view(~globals, ~ctx, cls, ~marks, ~member)
         | InfoPat(_)
         | InfoDrv(_)
@@ -142,7 +142,7 @@ let inspect = (~sidebar=false, ~text_out=ref(""), info: Info.t): list(token) => 
     switch (node) {
     | Text(_)
     | Widget => []
-    | Element({children, _}) =>
+    | Element({ children, _ }) =>
       let link =
         H.has_class(node, ~cls="binding-link")
           ? Some(jumps_to(node)) : link;
@@ -175,13 +175,14 @@ let inspect = (~sidebar=false, ~text_out=ref(""), info: Info.t): list(token) => 
 let binder = (infos: list(Info.t), name: string, ~shadows: bool): Id.t =>
   find(infos, ~f=info =>
     switch (info) {
-    | InfoTPat({message: Some(TPatOk(Var(n))), ctx, _})
+    | InfoTPat({ message: Some(TPatOk(Var(n))), ctx, _ })
         when String.equal(n, name) =>
       Bool.equal(
         shadows,
         List.exists(ctx.entries, ~f=entry =>
           switch (entry) {
-          | TVarEntry({name: x, _}) => String.equal(TyVar.written(x), name)
+          | TVarEntry({ name: x, _ }) =>
+            String.equal(TyVar.written(x), name)
           | VarEntry(_)
           | ConstructorEntry(_)
           | LivelitEntry(_) => false
@@ -356,7 +357,7 @@ let module_path_links =
         List.filter_map(all, ~f=info =>
           switch (info) {
           | InfoTyp({
-              user_term: {term: Var(v), _},
+              user_term: { term: Var(v), _ },
               expects: ProductExpected,
               _,
             })
@@ -400,6 +401,73 @@ let tests = (
   "CursorInspector",
   [module_path_links, module_member_views, ...module_diagnostic_tests]
   @ [
+    /* A member mismatch beside missing or extra members reads as
+       ErrorPrint has it, joined by "; " (#2493/F37). */
+    test_case(
+      "a module's missing and extra members read as one message",
+      `Quick,
+      () => {
+        let module_info =
+          find(
+            infos(
+              "let m : { let x : Int; let y : Int } = { let x = 1; let z = 2 } in m",
+            ),
+            ~f=info =>
+            switch (info) {
+            | InfoExp({ user_term: { term: Module(_), _ }, _ }) => true
+            | _ => false
+            }
+          );
+        List.iter(
+          [false, true],
+          ~f=sidebar => {
+            let shown = ref("");
+            ignore(inspect(~sidebar, ~text_out=shown, module_info));
+            check(
+              bool,
+              (sidebar ? "sidebar: " : "inspector: ") ++ shown^,
+              true,
+              String.is_substring(shown^, ~substring="signature: y ;")
+              && String.is_substring(shown^, ~substring="does not declare: z"),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "a module's members and member mismatch read as one message",
+      `Quick,
+      () => {
+        let module_info =
+          find(
+            infos(
+              "type T = + A(Int) in let m : { let x : Bool } = { let A(x) = A(1); let z = 2 } in m.x && true",
+            ),
+            ~f=info =>
+            switch (info) {
+            | InfoExp({ user_term: { term: Module(_), _ }, _ }) => true
+            | _ => false
+            }
+          );
+        List.iter(
+          [false, true],
+          ~f=sidebar => {
+            let shown = ref("");
+            ignore(inspect(~sidebar, ~text_out=shown, module_info));
+            check(
+              bool,
+              (sidebar ? "sidebar: " : "inspector: ") ++ shown^,
+              true,
+              String.is_substring(shown^, ~substring="does not declare: z ;")
+              && String.is_substring(
+                   shown^,
+                   ~substring="inconsistent with expected type",
+                 ),
+            );
+          },
+        );
+      },
+    ),
     test_case(
       "a type variable shadowed at the cursor shows its tag",
       `Quick,
@@ -413,9 +481,9 @@ let tests = (
         let outer_t =
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(name, _))), _}) =>
+            | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
-            | _ => false
+            | _ => false /* filter predicate: only the target case; all else is false */
             }
           )
           |> inspect
@@ -447,9 +515,9 @@ let tests = (
             ),
             ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(name, _))), _}) =>
+            | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
-            | _ => false
+            | _ => false /* filter predicate: only the target case; all else is false */
             }
           )
           |> inspect
@@ -481,9 +549,9 @@ let tests = (
           Some(Id.str3(first_t)),
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(name, _))), _}) =>
+            | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
-            | _ => false
+            | _ => false /* filter predicate: only the target case; all else is false */
             }
           )
           |> inspect
@@ -502,7 +570,7 @@ let tests = (
         plain("Foo"),
         find(infos(shadowed_foo), ~f=info =>
           switch (info) {
-          | InfoTyp({message: Some(TypOk(Variant("Foo", _))), _}) => true
+          | InfoTyp({ message: Some(TypOk(Variant("Foo", _))), _ }) => true
           | _ => false
           }
         )
@@ -539,7 +607,7 @@ let tests = (
         plain("T"),
         find(infos("type T = Int in type T = T in 1"), ~f=info =>
           switch (info) {
-          | InfoTPat({warnings: [_, ..._], _}) => true
+          | InfoTPat({ warnings: [_, ..._], _ }) => true
           | _ => false
           }
         )
@@ -562,13 +630,52 @@ let tests = (
           },
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(_))), _}) => true
+            | InfoTyp({ message: Some(TypOk(TypeAlias(_))), _ }) => true
             | _ => false
             }
           )
           |> subject,
         );
       },
+    ),
+    /* #2177: a fold is how the editor shows a written type, not part of the
+       type, so the inspector shows what it hides. */
+    test_case(
+      "an expected type written under a fold shows as the type it hides",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("(3 : ^^fold(String))", ["Int", "String"]),
+          ("(3 : [^^fold(String)])", ["Int", "[", "String", "]"]),
+          (
+            "let f : Int -> ^^fold(String) = fun x -> x in f",
+            ["Int", "String"],
+          ),
+          /* ...and when the fold is in a type alias's definition */
+          ("type T = [^^fold(String)] in ([3] : T)", ["Int", "String"]),
+          /* ...and in the position of the type found, which comes first.
+             Kept as a behavior guard there, though another path already strips folds. */
+          (
+            "let f : ^^fold(Bool) = true in (f : String)",
+            ["Bool", "String"],
+          ),
+        ],
+        ~f=((code, expected)) =>
+        check(
+          list(string),
+          code,
+          expected,
+          find(infos(code), ~f=info =>
+            switch (info) {
+            | InfoExp(_) when Info.is_error(info) => true
+            | _ => false /* filter predicate: only the target case; all else is false */
+            }
+          )
+          |> inspect
+          |> List.map(~f=t => t.text),
+        )
+      )
     ),
   ],
 );

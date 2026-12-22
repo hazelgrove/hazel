@@ -383,7 +383,7 @@ let swaps = ((sort: Sort.t, src: string), ()) => {
   };
   let token = (p: Piece.t) =>
     switch (p) {
-    | Tile({form: Tok(_), _} as t) => Tile.shapes(t) == (Convex, Convex)
+    | Tile({ form: Tok(_), _ } as t) => Tile.shapes(t) == (Convex, Convex)
     | _ => false
     };
   let bases = [

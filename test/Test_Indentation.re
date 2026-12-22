@@ -1012,7 +1012,7 @@ let enter_at = (~root, ~name, ~init, ~goal): test_case(_) =>
       let lines = Stdlib.String.split_on_char('\n', before);
       let pt: Point.t = {
         row: List.length(lines) - 1,
-        col: String.length(ListUtil.last(lines)),
+        col: String.length(List.last_exn(lines)),
       };
       let go = (z: Zipper.t, a: Action.t) =>
         switch (

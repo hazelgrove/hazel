@@ -133,7 +133,7 @@ let type_after_item =
   let z0 = Zipper.unzip(seg);
   let last =
     switch (List.nth(Segment.top_items(seg), k)) {
-    | Some(item) => Option.map(~f=Piece.id, Util.ListUtil.last_opt(item))
+    | Some(item) => Option.map(~f=Piece.id, List.last(item))
     | None => None
     };
   let keys = "\n" ++ keys;
@@ -455,7 +455,7 @@ let unclose = (label: list(string), seg: Segment.t): Segment.t => {
       ~f=
         (p: Piece.t) =>
           switch (p) {
-          | Tile({children: [kid], _} as t)
+          | Tile({ children: [kid], _ } as t)
               when ! found^ && Tile.label(t) == label =>
             found := true;
             [
@@ -522,7 +522,7 @@ let member_end = (~root, seg: Segment.t, m: int, k: int): option(Id.t) => {
   Option.bind(List.nth(modules, m), ~f=j =>
     Option.bind(ItemSpans.members(top, j), ~f=(ml: ItemSpans.level) =>
       Option.bind(List.nth(ItemSpans.slices(ml), k), ~f=member =>
-        Option.map(~f=Piece.id, Util.ListUtil.last_opt(member))
+        Option.map(~f=Piece.id, List.last(member))
       )
     )
   );
