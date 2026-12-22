@@ -6275,6 +6275,77 @@ let delim_prefix_class_tests = [
   ),
 ];
 
+/* Probe the term ending at the caret, edit it, and check what the probe is
+ * on afterwards: ProbeText brackets that code as ⟦code⟧. */
+let probe_survives = (name, ~start, ~edit, ~expected) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z = mk(start) |> perform(Zipper.init());
+      let z = perform(z, [Action.Probe(ToggleManual), ...edit]);
+      check(
+        testable(Fmt.string, String.equal),
+        "probe text",
+        expected ++ "     ≡ ∅",
+        ProbeText.of_zipper(~probe_map=Language.Sample.Map.empty, z),
+      );
+    },
+  );
+
+let backspace = Action.Destruct(Local(Left, ByChar));
+
+let shard_merge_tests = [
+  probe_survives(
+    "Probe survives backspacing the argument of f(x) (#2410)",
+    ~start="f(x)¦",
+    ~edit=mv_l(1) @ [backspace],
+    ~expected="⟦f()⟧",
+  ),
+  probe_survives(
+    "Probe survives forward-deleting the argument",
+    ~start="f(x)¦",
+    ~edit=mv_l(2) @ [Action.Destruct(Local(Right, ByChar))],
+    ~expected="⟦f()⟧",
+  ),
+  probe_survives(
+    "Probe survives in a call written with a space",
+    ~start="f (x)¦",
+    ~edit=mv_l(1) @ [backspace],
+    ~expected="⟦f ()⟧",
+  ),
+  probe_survives(
+    "Probe survives deleting a selected tuple argument",
+    ~start="f(x, y)¦",
+    ~edit=mv_l(1) @ sel_l(4) @ [backspace],
+    ~expected="⟦f()⟧",
+  ),
+  probe_survives(
+    "Probe survives emptying a list literal",
+    ~start="[x]¦",
+    ~edit=mv_l(1) @ [backspace],
+    ~expected="⟦[]⟧",
+  ),
+  probe_survives(
+    "Probe survives emptying a constructor pattern",
+    ~start="fun Some(x)¦ -> 1",
+    ~edit=mv_l(1) @ [backspace],
+    ~expected="fun ⟦Some()⟧ -> 1",
+  ),
+  /* The merged `ifthen` or `thenelse` must not take the id of the if-tile,
+   * whose third delimiter is still there: reassembly would crash. */
+  test(
+    ~name="Deleting all between `if` and `then` merges without crashing",
+    ~acts=mk("if x ¦then y else z") @ sel_l(3) @ [backspace],
+    ~goal="if¦then~ y else z",
+  ),
+  test(
+    ~name="Deleting all between `then` and `else` merges without crashing",
+    ~acts=mk("if x then y ¦else z") @ sel_l(3) @ [backspace],
+    ~goal="if x~ then¦else~ z",
+  ),
+];
+
 let fold = Action.Project(SetIndicated(Specific(Fold)));
 
 let has_fold = (z: Zipper.t): bool =>
@@ -6366,4 +6437,5 @@ let tests = [
   ("Editing.CrossBoundary", cross_boundary_tests),
   ("Editing.InnerDestruct", inner_destruct_tests),
   ("Editing.Grapheme", grapheme_tests),
+  ("Editing.ShardMerge", shard_merge_tests),
 ];
