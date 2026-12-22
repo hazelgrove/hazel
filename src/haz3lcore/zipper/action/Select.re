@@ -907,8 +907,19 @@ let all = (z: t): t => z |> Move.to_start |> to_end;
 let by_linebreak = (step: step, d: Direction.t, z: t): option(t) =>
   Zipper.do_until_text_linebreak(
     (d, z) =>
-      Zipper.multiline_step(d, z)
-        ? by_char(step, d, z) : by_token(step, d, z),
+      if (Zipper.multiline_step(d, z)) {
+        by_char(step, d, z);
+      } else if (z.caret != Outer
+                 && !Selection.is_empty(z.selection)
+                 && d == z.selection.focus) {
+        /* The line can end at the edge of the token the caret is in, which
+         * is selected whole already */
+        Some(
+          Zipper.Caret.set(Outer, z),
+        );
+      } else {
+        by_token(step, d, z);
+      },
     d,
     z,
   );

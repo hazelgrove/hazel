@@ -1156,13 +1156,15 @@ let within_string_or_label = (z: t): bool =>
 
 let text_linebreak_on = (d: Direction.t, z: t): bool =>
   switch (z.caret, caret_token(z)) {
-  | (Inner(idx), Some(token)) when String.contains(token, '\n') =>
+  | (Inner(idx), Some(token)) =>
+    /* Next to the caret is the token's own text, not what is around it */
     let (before, after) = Token.split_nth(token, idx + 1);
     switch (d) {
     | Left => String.is_suffix(before, ~suffix="\n")
     | Right => String.is_prefix(after, ~prefix="\n")
     };
-  | _ => linebreak_on(d, generalized_neighbors(z))
+  | (Inner(_), None)
+  | (Outer, _) => linebreak_on(d, generalized_neighbors(z))
   };
 
 /* Token-wise Home/End remains cheap on code; within multiline comments
