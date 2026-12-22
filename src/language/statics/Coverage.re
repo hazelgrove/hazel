@@ -187,16 +187,19 @@ module Ctr = {
     };
   };
 
-  let seen_all_ctrs = (seen_ctrs, all_ctrs: all_ctrs) => {
+  let remove = (all_ctrs: all_ctrs, ctr: t): all_ctrs =>
     switch (all_ctrs) {
-    | Unknown => false
-    | Infinite => false
-    | Finite(all_ctrs) =>
-      Map.for_alli(all_ctrs, ~f=(~key, ~data as _)
-        /* `Core.` because `Set` is shadowed by `Ctr.Set` above. */
-        => Core.Set.mem(seen_ctrs, key))
+    | Unknown => Unknown
+    | Infinite => Infinite
+    | Finite(ctrs) => Finite(Map.remove(ctrs, ctr))
     };
-  };
+
+  let is_none = (all_ctrs: all_ctrs): bool =>
+    switch (all_ctrs) {
+    | Unknown
+    | Infinite => false
+    | Finite(ctrs) => Map.is_empty(ctrs)
+    };
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -243,23 +246,34 @@ module Seen = {
     seen_floats: Int64.Set.t, // by `FloatUtil.bits`: -0.0 is not 0.0
     seen_strings: String.Set.t,
     seen_ctrs: Ctr.Set.t,
-    seen_all_ctrs: bool,
+    /* The constructors of the column's type less `seen_ctrs`. Kept as rows
+       are seen: working it out again for each row, or for each constructor,
+       would be quadratic in the size of a sum type. */
+    unseen_ctrs: Ctr.all_ctrs,
     seen_truth: bool,
     seen_hole: bool,
     first_col_redundant_rows: redundant_rows,
   };
 
-  let init: t = {
+  let init = (all_ctrs: Ctr.all_ctrs): t => {
     seen_ints: Bigint.Set.empty,
     seen_sints: Int.Set.empty,
     seen_floats: Int64.Set.empty,
     seen_strings: String.Set.empty,
     seen_ctrs: Ctr.Set.empty,
-    seen_all_ctrs: false,
+    unseen_ctrs: all_ctrs,
     seen_truth: false,
     seen_hole: false,
     first_col_redundant_rows: [],
   };
+
+  let add_ctr = (seen: t, ctr: Ctr.t): t => {
+    ...seen,
+    seen_ctrs: Set.add(seen.seen_ctrs, ctr),
+    unseen_ctrs: Ctr.remove(seen.unseen_ctrs, ctr),
+  };
+
+  let all_ctrs = (seen: t): bool => Ctr.is_none(seen.unseen_ctrs);
 };
 
 module type UnseenPatternList = {
@@ -286,9 +300,9 @@ module type UnseenPatternList = {
 
   /*
    Generate's a type's "default" constructor and adds it to the beginning of thhe
-   unseen pattern list.
+   unseen pattern list. Takes the type's constructors, `Ctr.all_ctrs_of_typ`.
    */
-  let cons_type_default: (Typ.t, Ctr.t, t) => t;
+  let cons_type_default: (Ctr.all_ctrs, Typ.t, Ctr.t, t) => t;
 
   /*The unseen list as a grammatical pattern*/
   let to_pat: t => Grammar.any_t(IdTagged.IdTag.t);
@@ -472,12 +486,11 @@ module UnseenPatternList: UnseenPatternList = {
 
   let cons_wild = cons_ctr(Ctr.default_ctr, Typ.temp(Unknown(Internal)));
 
-  let find_first_unseen_ctr = (seen_in_col: Seen.t, all_ctrs: Ctr.Map.t('a)) => {
-    seen_in_col.seen_all_ctrs
-      ? Ctr.default_ctr
-      : Ctr.Map.keys(all_ctrs)
-        |> List.find_exn(~f=ctr => !Set.mem(seen_in_col.seen_ctrs, ctr));
-  };
+  let first_unseen_ctr = (unseen_ctrs: Ctr.Map.t('a)): Ctr.t =>
+    switch (Ctr.Map.min_elt(unseen_ctrs)) {
+    | Some((ctr, _)) => ctr
+    | None => Ctr.default_ctr
+    };
 
   // add a sum type constructor to the unseen pattern list
   let cons_sum =
@@ -510,36 +523,31 @@ module UnseenPatternList: UnseenPatternList = {
         unseen_pattern: t,
       )
       : t => {
-    let all_ctrs = Ctr.all_ctrs_of_typ(col_type);
     let pat_list = unseen_pattern.pat;
 
     switch (col_type.term) {
     | Sum(_)
     | Rec(_) =>
-      switch (all_ctrs) {
+      switch (seen_in_col.unseen_ctrs) {
       | Unknown
       | Infinite => cons_wild(unseen_pattern)
-      | Finite(all_ctrs) =>
-        let new_ctr = find_first_unseen_ctr(seen_in_col, all_ctrs);
+      | Finite(unseen_ctrs) =>
+        let new_ctr = first_unseen_ctr(unseen_ctrs);
         cons_sum(col_ctr, col_type, new_ctr, unseen_pattern);
       }
     | Atom(Bool) =>
-      switch (all_ctrs) {
+      switch (seen_in_col.unseen_ctrs) {
       | Unknown
       | Infinite => cons_wild(unseen_pattern)
-      | Finite(all_ctrs) =>
-        cons_ctr(
-          find_first_unseen_ctr(seen_in_col, all_ctrs),
-          col_type,
-          unseen_pattern,
-        )
+      | Finite(unseen_ctrs) =>
+        cons_ctr(first_unseen_ctr(unseen_ctrs), col_type, unseen_pattern)
       }
     | List(_) =>
-      switch (all_ctrs) {
+      switch (seen_in_col.unseen_ctrs) {
       | Unknown
       | Infinite => cons_ctr(col_ctr, col_type, unseen_pattern)
-      | Finite(all_ctrs) =>
-        let unseen_ctr = find_first_unseen_ctr(seen_in_col, all_ctrs);
+      | Finite(unseen_ctrs) =>
+        let unseen_ctr = first_unseen_ctr(unseen_ctrs);
         let is_unseen_ctr_nil = Ctr.compare(unseen_ctr, Ctr.nil_ctr) == 0;
         if (Ctr.compare(col_ctr, Ctr.nil_ctr) == 0) {
           cons_ctr(unseen_ctr, col_type, cons_wild(unseen_pattern));
@@ -608,8 +616,13 @@ module UnseenPatternList: UnseenPatternList = {
     };
   };
 
-  let cons_type_default = (col_type: Typ.t, col_ctr: Ctr.t, unseen_pattern: t) => {
-    let all_ctrs = Ctr.all_ctrs_of_typ(col_type);
+  let cons_type_default =
+      (
+        all_ctrs: Ctr.all_ctrs,
+        col_type: Typ.t,
+        col_ctr: Ctr.t,
+        unseen_pattern: t,
+      ) => {
     let pat_list = unseen_pattern.pat;
 
     switch (col_type.term) {
@@ -703,7 +716,7 @@ module Submatrices = {
     ctrs: Ctr.Map.empty,
     first_col_exhaustive: false,
     first_col_redundant_rows: [],
-    seen_data: Seen.init,
+    seen_data: Seen.init(Unknown),
   };
 
   let add_redundant_row_if = (cond: bool, idx: int, redundant_rows) =>
@@ -760,13 +773,8 @@ module Submatrices = {
         }
       | [Tuple(elts), ..._] =>
         let ctr = Ctr.tuple_ctr(List.length(elts));
-        let seen_ctrs = Set.add(seen.seen_ctrs, ctr);
-        let seen_all_ctrs =
-          seen.seen_all_ctrs || Ctr.seen_all_ctrs(seen_ctrs, all_ctrs);
         {
-          ...seen,
-          seen_ctrs,
-          seen_all_ctrs,
+          ...Seen.add_ctr(seen, ctr),
           first_col_redundant_rows:
             add_redundant_row_if(
               Set.mem(seen.seen_ctrs, ctr) || seen.seen_truth,
@@ -783,13 +791,8 @@ module Submatrices = {
             | None => 0
             },
           );
-        let seen_ctrs = Set.add(seen.seen_ctrs, ctr);
-        let seen_all_ctrs =
-          seen.seen_all_ctrs || Ctr.seen_all_ctrs(seen_ctrs, all_ctrs);
         {
-          ...seen,
-          seen_ctrs,
-          seen_all_ctrs,
+          ...Seen.add_ctr(seen, ctr),
           first_col_redundant_rows:
             add_redundant_row_if(
               Set.mem(seen.seen_ctrs, ctr) || seen.seen_truth,
@@ -802,7 +805,7 @@ module Submatrices = {
           seen_truth: true,
           first_col_redundant_rows:
             add_redundant_row_if(
-              seen.seen_truth || seen.seen_all_ctrs,
+              seen.seen_truth || Seen.all_ctrs(seen),
               row.idx,
               seen.first_col_redundant_rows,
             ),
@@ -812,7 +815,7 @@ module Submatrices = {
           seen_hole: true,
           first_col_redundant_rows:
             add_redundant_row_if(
-              seen.seen_truth || seen.seen_all_ctrs,
+              seen.seen_truth || Seen.all_ctrs(seen),
               row.idx,
               seen.first_col_redundant_rows,
             ),
@@ -821,7 +824,7 @@ module Submatrices = {
     };
     List.fold_left(
       ~f=(seen, row: Matrix.row) => {seen'(seen, row)},
-      ~init=Seen.init,
+      ~init=Seen.init(all_ctrs),
       m,
     );
   };
@@ -870,11 +873,12 @@ module Submatrices = {
       seen_floats,
       seen_strings,
       seen_ctrs,
-      seen_all_ctrs,
+      unseen_ctrs: _,
       seen_truth,
       seen_hole,
       first_col_redundant_rows,
     }: Seen.t = seen_data;
+    let seen_all_ctrs = Seen.all_ctrs(seen_data);
 
     let include_default =
       switch (all_ctrs) {
@@ -1045,12 +1049,14 @@ module CheckMatrix: CheckMatrix = {
   let extend_empty_unseen_pat =
       (
         ctr: Ctr.t,
+        all_ctrs: Ctr.all_ctrs,
         first_col_exhaustive: bool,
         first_col_ty: Typ.t,
         seen_data: Seen.t,
       ) =>
     if (first_col_exhaustive) {
       UnseenPatternList.cons_type_default(
+        all_ctrs,
         first_col_ty,
         ctr,
         UnseenPatternList.empty,
@@ -1067,6 +1073,7 @@ module CheckMatrix: CheckMatrix = {
   let extend_unseen_pat =
       (
         ctr: Ctr.t,
+        all_ctrs: Ctr.all_ctrs,
         first_col_ty: Typ.t,
         seen_data: Seen.t,
         is_still_exhaustive: bool,
@@ -1092,6 +1099,7 @@ module CheckMatrix: CheckMatrix = {
       // and this one also doesn't, use the default unseen value
       // for the type
       UnseenPatternList.cons_type_default(
+        all_ctrs,
         first_col_ty,
         ctr,
         submatrix_unseen_pattern,
@@ -1155,6 +1163,7 @@ module CheckMatrix: CheckMatrix = {
                 let unseen_pattern' =
                   extend_empty_unseen_pat(
                     ctr,
+                    all_ctrs,
                     first_col_exhaustive,
                     first_col_ty,
                     seen_data,
@@ -1174,6 +1183,7 @@ module CheckMatrix: CheckMatrix = {
                 let unseen_pattern' =
                   extend_unseen_pat(
                     ctr,
+                    all_ctrs,
                     first_col_ty,
                     seen_data,
                     is_still_exhaustive,

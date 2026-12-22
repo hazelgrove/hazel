@@ -140,8 +140,10 @@ let known: list(exception_) = {
        fits as 2.6 to 2.7, too much for 2. */
     hold(3., Statics, ["type chain"]),
     hold(2., Edit, ["type chain"]),
-    /* Checking a match for exhaustive and redundant rules goes through all of
-       them for each constructor (Coverage.check_matrix). */
+    /* Statics' Constructor case normalizes the whole sum type for each
+       constructor pattern, and each of its lookups of the type or of a
+       constructor walks past the others in the ctx (Ctx.lookup_first). It fits
+       as about 1.4, and as 1.5 in CI's build. */
     hold(2., Statics, ["sum type"]),
     /* The ascription t : T compares the sum type with itself, pairing its
        constructors by search (ConstructorMap.venn_regions). */

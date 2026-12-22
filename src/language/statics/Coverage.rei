@@ -56,7 +56,9 @@ module Ctr: {
     | Finite(Map.t(arity));
   let arity_of: (t, all_ctrs) => arity;
   let all_ctrs_of_typ: (~rec_count: int=?, Typ.t) => all_ctrs;
-  let seen_all_ctrs: (Core.Set.t(M.t, 'a), all_ctrs) => bool;
+  let remove: (all_ctrs, t) => all_ctrs;
+  /* Whether it is known that there are no constructors. */
+  let is_none: all_ctrs => bool;
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type redundant_rows = list(int);
@@ -81,12 +83,15 @@ module Seen: {
     seen_floats: Core.Int64.Set.t, // by `FloatUtil.bits`: -0.0 is not 0.0
     seen_strings: Core.String.Set.t,
     seen_ctrs: Ctr.Set.t,
-    seen_all_ctrs: bool,
+    unseen_ctrs: Ctr.all_ctrs, // those of the column's type less seen_ctrs
     seen_truth: bool,
     seen_hole: bool,
     first_col_redundant_rows: redundant_rows,
   };
-  let init: t;
+  let init: Ctr.all_ctrs => t;
+  let add_ctr: (t, Ctr.t) => t;
+  /* Whether every constructor of the column's type has been seen. */
+  let all_ctrs: t => bool;
 };
 module type UnseenPatternList = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -98,7 +103,7 @@ module type UnseenPatternList = {
   let cons_ctr: (Ctr.t, Typ.t, t) => t;
   let cons_wild: t => t;
   let cons_from_type: (Seen.t, Typ.t, Ctr.t, t) => t;
-  let cons_type_default: (Typ.t, Ctr.t, t) => t;
+  let cons_type_default: (Ctr.all_ctrs, Typ.t, Ctr.t, t) => t;
   let to_pat: t => Grammar.any_t(IdTagged.IdTag.t);
 };
 module UnseenPatternList: UnseenPatternList;
