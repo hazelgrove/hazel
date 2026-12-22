@@ -219,18 +219,13 @@ let type_exports_alias_type = (exports: list(type_export)): option(Typ.t) =>
   | _ => Some(type_exports_type(exports))
   };
 
-/* Whether the module literal [def] of the item `module mp = def` is
-   quantified, by [mp]'s signature. */
-let quantifies_module = (ctx: Ctx.t, mp: MPat.t, def: Exp.t): bool =>
+/* The type the definition of the item `module mp = def` is checked against:
+   [mp]'s signature, quantified as at a let, or unknown without one. */
+let module_ana = (ctx: Ctx.t, mp: MPat.t): Typ.t =>
   switch (
     ImplicitQuantification.quantify_let_pat(~ctx, mpat_to_pat(mp)).term
   ) {
-  | Asc(_, signature) =>
-    ImplicitQuantification.quantifies_module(
-      ~ctx,
-      ~ana=Typ.resolve_vars(ctx, signature),
-      def,
-    )
+  | Asc(_, signature) => Typ.resolve_vars(ctx, signature)
   | Var(_)
   | Invalid(_)
   | EmptyHole
@@ -246,7 +241,7 @@ let quantifies_module = (ctx: Ctx.t, mp: MPat.t, def: Exp.t): bool =>
   | TupLabel(_)
   | Ap(_)
   | Parens(_)
-  | Projector(_) => false
+  | Projector(_) => Typ.temp(Unknown(Internal))
   };
 
 /* Each type item is resolved where it is written, as statics binds it in
@@ -287,24 +282,20 @@ let rec collect_type_exports =
              }
            | ModuleMod(mp, def) =>
              let rhs_exports_ty =
-               switch (Exp.strip_wrappers(def).term) {
-               /* as for a module bound by a let (Statics' Let) */
-               | Module(_) when quantifies_module(ctx, mp, def) => None
-               | Module(inner_items) =>
-                 collect_type_exports(ctx, inner_items)
-                 |> type_exports_alias_type
-               | Var(rhs)
-               | Constructor(rhs, _) =>
-                 switch (Ctx.lookup_tvar(ctx, TyVar.of_written(rhs))) {
-                 | Some(Singleton(exports_ty)) => Some(exports_ty)
-                 | Some(Abstract)
-                 | None => None
-                 }
-               /* Only a module literal or a module's name exports type
-                  aliases. Any other definition, including a form added
-                  later, exports nothing unless it is handled here. */
-               | _ => None
-               };
+               definition_type_exports(ctx, ~ana=module_ana(ctx, mp), def);
+             /* A later item may name the module, as a value too. */
+             let ctx =
+               List.fold(MPat.names(mp), ~init=ctx, ~f=(ctx, name) =>
+                 Ctx.extend(
+                   ctx,
+                   VarEntry({
+                     name,
+                     id: MPat.rep_id(mp),
+                     typ: Typ.temp(Unknown(Internal)),
+                     custom_statics: None,
+                   }),
+                 )
+               );
              switch (MPat.names(mp), rhs_exports_ty) {
              | ([name], Some(exports_ty)) =>
                let local = TyVar.of_written(name);
@@ -333,7 +324,78 @@ let rec collect_type_exports =
            },
        ~init=(ctx, [], []),
      )
-  |> (((_, _, acc)) => List.rev(acc));
+  |> (((_, _, acc)) => List.rev(acc))
+/* The type aliases that a definition [def] checked against [ana] exports to
+   the name it is bound to, as one labeled tuple type: a module literal's
+   own, or those of the module that [def] names. The one rule for a let and
+   for a module's item. */
+and definition_type_exports =
+    (ctx: Ctx.t, ~ana: Typ.t, def: Exp.t): option(Typ.t) => {
+  let exports_of = name =>
+    switch (Ctx.lookup_tvar(ctx, TyVar.of_written(name))) {
+    | Some(Singleton(exports_ty)) => Some(exports_ty)
+    | Some(Abstract)
+    | None => None
+    };
+  switch (Exp.strip_wrappers(def).term) {
+  /* Under an implicit `typfun`, a module literal exports no type aliases,
+     just as under an explicit one. */
+  | Module(_) when ImplicitQuantification.quantifies_module(~ctx, ~ana, def) =>
+    None
+  | Module(items) =>
+    collect_type_exports(ctx, items) |> type_exports_alias_type
+  | Var(name) => exports_of(name)
+  /* A capitalized name is a module only where a variable has it; a
+     constructor may share its name with a type. */
+  | Constructor(name, _) when Option.is_some(Ctx.lookup_var(ctx, name)) =>
+    exports_of(name)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Parens(_)
+  | Projector(_)
+  | ModuleExp(_) => None
+  };
+};
 
 /* Ascribe a module `let` pattern with its expected type from the signature
    (`ana_labels`). For function shorthands (`f(x)`), annotate the function

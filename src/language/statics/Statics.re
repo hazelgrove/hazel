@@ -2426,19 +2426,6 @@ and uexp_to_info_map_core =
       /* `let f = fun (x : a) -> …` quantifies `a` at the function literal */
       let generalize = ImplicitQuantification.generalizes(p);
       let def_written = def;
-      /* Save module items and RHS variable name before def is shadowed */
-      let module_items =
-        switch (Exp.strip_wrappers(def).term) {
-        | Module(items) => Some(items)
-        | _ => None
-        };
-      let def_rhs_var =
-        switch (Exp.strip_wrappers(def).term) {
-        | Var(v) => Some(v)
-        | Constructor(v, _) when Option.is_some(Ctx.lookup_var(ctx, v)) =>
-          Some(v)
-        | _ => None
-        };
       let (p_syn, _, _) =
         go_pat(~is_synswitch=true, ~co_ctx=CoCtx.empty, ~ana=syn, p, m);
       let (def_term, def_rewrap) = Exp.unwrap(def);
@@ -2637,49 +2624,24 @@ and uexp_to_info_map_core =
         };
       /* Inject module type exports into body context */
       let p_ana_ctx =
-        switch (module_items) {
-        /* Under an implicit `typfun`, a module literal exports no type
-           aliases, just as under an explicit one. */
-        | Some(_)
-            when
-              ImplicitQuantification.quantifies_module(
-                ~ctx,
-                ~ana=p_syn.ty,
-                def_written,
-              ) => p_ana_ctx
-        | Some(items) =>
-          switch (ModuleHelpers.single_bound_var(p)) {
-          | Some(name) =>
-            let exports_ty =
-              ModuleHelpers.collect_type_exports(ctx, items)
-              |> ModuleHelpers.type_exports_alias_type;
-            switch (exports_ty) {
-            | Some(exports_ty) =>
-              Typ.extend_alias(
-                p_ana_ctx,
-                TyVar.of_written(name),
-                Pat.rep_id(p),
-                exports_ty,
-              )
-            | None => p_ana_ctx
-            };
+        switch (ModuleHelpers.single_bound_var(p)) {
+        | None => p_ana_ctx
+        | Some(name) =>
+          switch (
+            ModuleHelpers.definition_type_exports(
+              ctx,
+              ~ana=p_syn.ty,
+              def_written,
+            )
+          ) {
           | None => p_ana_ctx
-          }
-        | None =>
-          /* Phase 1b: variable aliasing — propagate TVarEntry from RHS */
-          switch (ModuleHelpers.single_bound_var(p), def_rhs_var) {
-          | (Some(name), Some(rhs)) =>
-            switch (Ctx.lookup_tvar(ctx, TyVar.of_written(rhs))) {
-            | Some(Singleton(exports_ty)) =>
-              Typ.extend_alias(
-                p_ana_ctx,
-                TyVar.of_written(name),
-                Pat.rep_id(p),
-                exports_ty,
-              )
-            | _ => p_ana_ctx
-            }
-          | _ => p_ana_ctx
+          | Some(exports_ty) =>
+            Typ.extend_alias(
+              p_ana_ctx,
+              TyVar.of_written(name),
+              Pat.rep_id(p),
+              exports_ty,
+            )
           }
         };
       let (body, body_elab, m) = go(~ctx=p_ana_ctx, ~ana, body, m);

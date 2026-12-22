@@ -1118,6 +1118,41 @@ let test_sig_type_member_in_scope =
     )
   );
 
+let test_definition_type_exports =
+  Alcotest.test_case(
+    "a let and a module's item export the same types of a definition (2955/F15)",
+    `Quick,
+    () => {
+      let count = src => List.length(errors(statics(parse_exp(src))));
+      /* `(1 : N.T)`, where [N] is bound to [def] by a let and by an item */
+      let check_both = (expected, scope, def) => {
+        let both = [
+          scope ++ " module N = " ++ def ++ " in (1 : N.T)",
+          scope ++ " module P = { module N = " ++ def ++ " } in (1 : P.N.T)",
+        ];
+        Alcotest.(check(list(int)))(
+          def,
+          expected,
+          List.map(both, ~f=count),
+        );
+      };
+      check_both([0, 0], "", "{ type T = Int }");
+      check_both([0, 0], "module M = { type T = Int } in", "M");
+      check_both([0, 0], "module M = { type T = Int } in", "(M)");
+      check_both([1, 1], "", "1");
+      /* A constructor is not a module, though a type has its name. */
+      check_both([1, 1], "type C = (T=Int) in type D = +C in", "C");
+      /* An item names a module of an earlier item, not the constructor. */
+      Alcotest.(check(int))(
+        "an earlier item",
+        0,
+        count(
+          {|type D = +M in module P = { module M = { type T = Int }; module N = M } in (1 : P.N.T)|},
+        ),
+      );
+    },
+  );
+
 /* The errors of a signature's items: a use before the member is declared,
    a definition whose value does not have the member's type, and a type
    function used as a type, marked once, at the use. */
@@ -1325,5 +1360,6 @@ let tests = (
     test_module_param_base_typ_not_bound,
     test_sig_type_member_in_scope,
     test_sig_type_member_errors,
+    test_definition_type_exports,
   ],
 );
