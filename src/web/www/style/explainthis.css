@@ -102,6 +102,14 @@
   font-family: var(--code-font);
 }
 
+/* Inline code keeps to the prose's line, or the lines holding it would be
+   spaced further apart than the rest of the paragraph. Code blocks are not
+   inside a paragraph and keep their own spacing. */
+#explain-this .explanation-contents p span.code,
+#explain-this .explanation-contents li > span.code {
+  line-height: 1;
+}
+
 #explain-this .section .section-title {
   text-transform: uppercase;
   font-weight: bold;
