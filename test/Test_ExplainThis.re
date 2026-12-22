@@ -1312,6 +1312,27 @@ let parenthesized_binders = () =>
     },
   );
 
+/* An implicitly quantified annotation is explained as it is written: what
+   the explanation highlights is in the program (2955/F18). */
+let implicit_poly_annotation = () => {
+  let info_map = info_map_of("let id : a -> a = fun x -> x in id");
+  let colorings =
+    Id.Map.data(info_map)
+    |> List.concat_map(~f=(info: Info.t) =>
+         switch (info) {
+         | InfoPat({ user_term: { term: Asc(_, _), _ }, _ }) =>
+           List.concat_map(swept_docs(info), ~f=(d: ET.doc) => d.colorings)
+         | _ => []
+         }
+       );
+  Alcotest.(check(list(string)))(
+    "highlights",
+    ["a -> a", "id"],
+    List.map(colorings, ~f=((_, id)) => canonical_id(info_map, id))
+    |> List.sort(~compare=String.compare),
+  );
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
@@ -1324,6 +1345,11 @@ let tests = (
     ),
     Alcotest.test_case("negation labels re-kind by class", `Quick, () =>
       negation_labels()
+    ),
+    Alcotest.test_case(
+      "an implicitly quantified annotation is highlighted (2955/F18)",
+      `Quick,
+      implicit_poly_annotation,
     ),
     coverage_case,
     pairing_case,
