@@ -55,8 +55,15 @@ module Update: {
       Model.t
     ) =>
     Updated.t(Model.t);
-  /* Apply or restore the Probes lesson settings after the page changes. */
-  let sync_tutorial_settings: (~schedule_action: t => unit, Model.t) => unit;
+  /* Apply or restore the Probes lesson settings after the page changes.
+     `user_autoprobe` is what leaving the lessons will restore. */
+  let sync_tutorial_settings:
+    (
+      ~user_autoprobe: Haz3lcore.AutoProbe.t,
+      ~schedule_action: t => unit,
+      Model.t
+    ) =>
+    unit;
   let update:
     (
       ~import_log: string => unit,

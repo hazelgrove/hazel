@@ -499,14 +499,22 @@ module Update = {
 
   /* History restores whole pages without going through update_model. Both
      paths must observe lesson changes, including leaving the Probes folder. */
-  let sync_tutorial_settings = (~schedule_action: t => unit, model: Model.t) => {
+  let sync_tutorial_settings =
+      (
+        ~user_autoprobe: Haz3lcore.AutoProbe.t,
+        ~schedule_action: t => unit,
+        model: Model.t,
+      ) => {
     let lesson =
       switch (model.editors) {
       | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
-      | _ => None
+      | Scratch(_)
+      | Documentation(_)
+      | Exercises(_)
+      | Config(_) => None
       };
     TutorialSlideInit.maybe_apply_on_change(
-      ~autoprobe=model.globals.settings.autoprobe_mode,
+      ~autoprobe=user_autoprobe,
       ~set_autoprobe=m => schedule_action(Globals(Set(ApplyAutoprobe(m)))),
       lesson,
     );
@@ -528,7 +536,11 @@ module Update = {
       selection:
         Editors.Selection.clamp(~selection=model.selection, model.editors),
     };
-    sync_tutorial_settings(~schedule_action, model);
+    sync_tutorial_settings(
+      ~user_autoprobe=model.globals.settings.autoprobe_mode,
+      ~schedule_action,
+      model,
+    );
     model;
   };
 

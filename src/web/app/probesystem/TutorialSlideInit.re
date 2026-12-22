@@ -15,6 +15,15 @@ let apply =
 let last_applied: ref(option(string)) = ref(None);
 let previous: ref(option(TutorialProbeConfig.initial)) = ref(None);
 
+/* The user's own auto-probe choice: `autoprobe`, unless a Probes lesson has
+ * replaced it. */
+let user_autoprobe = (~autoprobe: AutoProbe.t): AutoProbe.t =>
+  switch (previous^) {
+  | Some({ autoprobe: Some(saved), _ }) => saved
+  | Some({ autoprobe: None, _ })
+  | None => autoprobe
+  };
+
 let maybe_apply_on_change =
     (
       ~autoprobe: AutoProbe.t,

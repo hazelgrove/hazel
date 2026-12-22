@@ -207,6 +207,36 @@ let scratchpad_of = (m: History.Model.t): ScratchMode.Scratchpad.code =>
   | Config(_) => fail("expected scratch mode")
   };
 
+/* An export with these settings, one blank scratchpad, and no saved work for
+   exercises or tutorials. */
+let import_json = (settings: Settings.t): string => {
+  let data: Export.all = {
+    settings: Settings.Store.serialize(settings),
+    explainThisModel: ExplainThisModel.Store.serialize(ExplainThisModel.init),
+    scratch:
+      ScratchMode.Persist.export_all(
+        "scratch",
+        ~default_current=0,
+        ~default_names=["Scratch"],
+      ),
+    documentation: "",
+    exercise:
+      ExercisesMode.Store.sexp_of_exercise_export({
+        cur_exercise: ExercisesMode.StoreExerciseKey.default(),
+        exercise_data: [],
+      })
+      |> Sexplib.Sexp.to_string,
+    tutorial:
+      TutorialsMode.Store.sexp_of_exercise_export({
+        cur_exercise: TutorialsMode.StoreTutorialKey.default(),
+        exercise_data: [],
+      })
+      |> Sexplib.Sexp.to_string,
+    log: "",
+  };
+  data |> Export.yojson_of_all |> Yojson.Safe.to_string;
+};
+
 let title_case = (label, spec, rename) =>
   test_case(
     label,
@@ -856,34 +886,7 @@ let tests = (
                   ],
                 )
                 |> settings_of;
-              /* Exercise the real import path with one scratchpad and no
-                 saved work for exercises or tutorials. */
-              let data: Export.all = {
-                settings: Settings.Store.serialize(imported),
-                explainThisModel:
-                  ExplainThisModel.Store.serialize(ExplainThisModel.init),
-                scratch:
-                  ScratchMode.Persist.export_all(
-                    "scratch",
-                    ~default_current=0,
-                    ~default_names=["Scratch"],
-                  ),
-                documentation: "",
-                exercise:
-                  ExercisesMode.Store.sexp_of_exercise_export({
-                    cur_exercise: ExercisesMode.StoreExerciseKey.default(),
-                    exercise_data: [],
-                  })
-                  |> Sexplib.Sexp.to_string,
-                tutorial:
-                  TutorialsMode.Store.sexp_of_exercise_export({
-                    cur_exercise: TutorialsMode.StoreTutorialKey.default(),
-                    exercise_data: [],
-                  })
-                  |> Sexplib.Sexp.to_string,
-                log: "",
-              };
-              let json = data |> Export.yojson_of_all |> Yojson.Safe.to_string;
+              let json = import_json(imported);
               let after =
                 apply_with_scheduled(
                   m,
@@ -1421,6 +1424,78 @@ let tests = (
             ("credits", RunSlashCommandFetchCredits(id)),
             ("usage", RunSlashCommandFetchUsage(id)),
           ],
+        );
+      },
+    ),
+    test_case(
+      "undoing an import made in a Probes lesson keeps the user's auto-probe",
+      `Quick,
+      () => {
+        module Probes = Test_TutorialProbeSettings;
+        let saved = HazelDB.cache^;
+        Exn.protect(
+          ~finally=() => HazelDB.cache := saved,
+          ~f=
+            () =>
+              Probes.with_settings((_, _) => {
+                Editors.StoreMode.save(Scratch);
+                let m = mk_model();
+                let user = settings_of(m).autoprobe_mode;
+                let lesson =
+                  TutorialMode.Model.of_spec(
+                    ~settings=settings_of(m).core,
+                    ~instructor_mode=false,
+                    Probes.lesson("Probes / Bonus - Sample Colors"),
+                  );
+                let auto = m => ref(settings_of(m).autoprobe_mode);
+                let in_lesson =
+                  apply_with_scheduled(
+                    with_editors(
+                      m,
+                      Tutorial({
+                        current: 0,
+                        exercises: [lesson],
+                      }),
+                    ),
+                    Start,
+                  );
+                Probes.check_settings(
+                  "lesson",
+                  auto(in_lesson),
+                  All,
+                  Many,
+                  Hybrid,
+                );
+                let imported =
+                  apply_with_scheduled(
+                    in_lesson,
+                    Globals(
+                      FinishImportAll(Some(import_json(settings_of(m)))),
+                    ),
+                  );
+                let undone = apply_with_scheduled(imported, undo);
+                Probes.check_settings(
+                  "undo re-enters the lesson",
+                  auto(undone),
+                  All,
+                  Many,
+                  Hybrid,
+                );
+                let left =
+                  apply_with_scheduled(
+                    undone,
+                    Editors(SwitchMode(Scratch)),
+                  );
+                check(
+                  bool,
+                  "leaving restores the user's auto-probe",
+                  true,
+                  Haz3lcore.AutoProbe.equal(
+                    settings_of(left).autoprobe_mode,
+                    user,
+                  ),
+                );
+              }),
         );
       },
     ),

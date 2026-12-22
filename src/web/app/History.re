@@ -8,12 +8,15 @@ module Model = {
 
   /* `focus` is the DOM focus when the entry was made. `full_import` says the
      entry is an import, which replaces even settings that normally follow the
-     live UI; it stays with the entry as it moves between both stacks. */
+     live UI; it stays with the entry as it moves between both stacks.
+     `user_autoprobe` is the user's own auto-probe choice at that time, which
+     `state` does not have while a Probes lesson replaces it. */
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type entry = {
     state,
     focus: option(Haz3lcore.FocusEffect.snapshot),
     full_import: bool,
+    user_autoprobe: Haz3lcore.AutoProbe.t,
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -94,6 +97,11 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
 
+  let user_autoprobe = (state: Model.state): Haz3lcore.AutoProbe.t =>
+    TutorialSlideInit.user_autoprobe(
+      ~autoprobe=state.globals.settings.autoprobe_mode,
+    );
+
   let navigate = (~schedule_action, ~focus, ~undo, model: Model.t) => {
     let (source, destination) =
       undo
@@ -115,16 +123,24 @@ module Update = {
           ~full_import=entry.full_import,
           entry.state,
         );
-      Page.Update.sync_tutorial_settings(~schedule_action, current);
+      let left =
+        Model.{
+          state: model.current,
+          focus,
+          full_import: entry.full_import,
+          user_autoprobe: user_autoprobe(model.current),
+        };
+      Page.Update.sync_tutorial_settings(
+        ~user_autoprobe=
+          entry.full_import
+            ? entry.user_autoprobe : current.globals.settings.autoprobe_mode,
+        ~schedule_action,
+        current,
+      );
       let destination = [
         {
           ...x,
-          model:
-            Model.{
-              state: model.current,
-              focus,
-              full_import: entry.full_import,
-            },
+          model: left,
         },
         ...destination,
       ];
@@ -151,6 +167,7 @@ module Update = {
       )
       : Updated.t(Model.t) => {
     let focus = Haz3lcore.FocusEffect.capture();
+    let user_autoprobe = user_autoprobe(model.current);
     switch (action) {
     | Globals(Undo) => navigate(~schedule_action, ~focus, ~undo=true, model)
     | Globals(Redo) => navigate(~schedule_action, ~focus, ~undo=false, model)
@@ -174,8 +191,11 @@ module Update = {
                 full_import:
                   switch (action) {
                   | Globals(FinishImportAll(Some(_))) => true
+                  /* The flag asks for this one action by name, so it is false
+                     for any other, including ones added later. */
                   | _ => false
                   },
+                user_autoprobe,
               },
           },
           ...model.undo_stack,
