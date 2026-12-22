@@ -100,6 +100,17 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
           go(0)|},
       )
     ),
+    /* A recursive reference takes the fixpoint's tuple apart without
+       casting it, so the tuple must have its binder's type on its own: here
+       only that type makes `5` the record `(a=5)`. */
+    test_case("A fixpoint's tuple has its binder's type", `Quick, () =>
+      parse_and_evaluate_test(
+        "5",
+        {|let (r, f) =
+            (fix (r, f) : ((a=Int), Int -> Int) -> ((5 : ?), fun n -> r.a)) in
+          f(0)|},
+      )
+    ),
     test_case("Fixpoint that evaluates to the correct form", `Quick, () =>
       parse_and_evaluate_test("(1, 2)", {|let x = (1, 2) in fix f -> x|})
     ),
