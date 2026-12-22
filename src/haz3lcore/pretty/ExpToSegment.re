@@ -1381,8 +1381,8 @@ let text_to_pretty = (id, sort, str): pretty => {
   ]);
 };
 
-/* A module item's or module binder's own token (a hole or invalid token):
-   the editor molds it at Mod or MPat and, with no form there, as an
+/* A module item, signature item or module binder hole:
+   the editor molds it at Mod, Sig or MPat and, with no form there, as an
    expression (remold_mod's Exp fallback; remold_mpat keeps the Exp mold it
    was inserted with), so `{ ? }` and `module ? = 1` keep an Exp `?` rather
    than an Any one. */
@@ -2060,7 +2060,29 @@ let rec drv_formula_to_pretty
   };
 };
 
-/* a member hole (Mod) or signature item hole (Sig): its source spelling,
+let join_with_grout = (~secondary, ids, xs: list(Segment.t)): Segment.t => {
+  let (@) = concat_segment(~secondary);
+  switch (xs) {
+  | [] => []
+  | [first, ...rest] =>
+    /* The separators keep the hole's ids, like commas in a tuple. */
+    let ids = PadIds.pad_ids(List.length(rest), ids);
+    first
+    @ List.concat(
+        List.map2_exn(ids, rest, ~f=(id, x) =>
+          [
+            Grout({
+              id,
+              shape: Concave,
+            }),
+            ...x,
+          ]
+        ),
+      );
+  };
+};
+
+/* A member, signature item or module binder hole keeps its source spelling,
    else a `?` tile (hole_tiles), else grout */
 let item_hole_to_pretty =
     (~settings: Settings.t, sort: Sort.t, item: IdTagged.t('a)): pretty => {
@@ -2268,27 +2290,8 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | MultiHole(es) =>
     // TODO: Add optional newlines
     let+ es = es |> List.map(~f=any_to_pretty(~settings)) |> all;
-    /* Use IDs from the term for grout pieces, like Tuple uses for commas.
-       For N elements, we need N-1 grout pieces (one between each pair). */
-    let num_grouts = max(0, List.length(es) - 1);
-    let ids = IdTagged.ids(exp) |> PadIds.pad_ids(num_grouts);
     let seg =
-      switch (es) {
-      | [] => []
-      | [first, ...rest] =>
-        first
-        @ List.concat(
-            List.map2_exn(ids, rest, ~f=(id, e) =>
-              [
-                Grout({
-                  id,
-                  shape: Concave,
-                }),
-                ...e,
-              ]
-            ),
-          )
-      };
+      join_with_grout(~secondary=settings.secondary, IdTagged.ids(exp), es);
     wrap(exp, seg);
   | Parens({ term: Fun(p, e, _, _), _ } as inner_exp) =>
     // TODO: Add optional newlines
@@ -2817,12 +2820,14 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
 }
 and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
-  let content =
-    switch (mp.term) {
-    | Var(name) => text_to_pretty(mp |> MPat.rep_id, Sort.MPat, name)
-    | Asc(inner, typ) =>
-      let inner_seg = mpat_to_seg(~settings, inner);
-      let typ_seg = typ_to_pretty(~settings, typ);
+  switch (mp.term) {
+  | Var(name) =>
+    wrap(mp, text_to_pretty(mp |> MPat.rep_id, Sort.MPat, name))
+  | Asc(inner, typ) =>
+    let inner_seg = mpat_to_seg(~settings, inner);
+    let typ_seg = typ_to_pretty(~settings, typ);
+    wrap(
+      mp,
       inner_seg
       @ [
         Tile({
@@ -2835,10 +2840,18 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
           children: [],
         }),
       ]
-      @ typ_seg;
-    | _ => module_token_to_pretty(Sort.MPat, mp |> MPat.rep_id, "?")
-    };
-  wrap(mp, content);
+      @ typ_seg,
+    );
+  | EmptyHole => item_hole_to_pretty(~settings, Sort.MPat, mp)
+  | Invalid(tok) =>
+    wrap(mp, invalid_to_pretty(MPat.rep_id(mp), Sort.MPat, tok))
+  | MultiHole(xs) =>
+    let+ xs = xs |> List.map(~f=any_to_pretty(~settings)) |> all;
+    wrap(
+      mp,
+      join_with_grout(~secondary=settings.secondary, IdTagged.ids(mp), xs),
+    );
+  };
 }
 and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
   let go = pat_to_pretty(~settings: Settings.t);

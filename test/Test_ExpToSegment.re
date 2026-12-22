@@ -1039,6 +1039,11 @@ end|}),
       {|{ fun (x, y) -> x; fun x : Int -> x }|},
     ),
     roundtrip_test({|Module: hole binder|}, {|{ module ? = 1 }|}),
+    roundtrip_test({|Module: invalid binder|}, {|{ module 42 = 1 }|}),
+    roundtrip_test(
+      {|Module expression: LLM hole binder|},
+      {|module ?? = 1 in 2|},
+    ),
     roundtrip_test({|Module: explicit hole item|}, {|{ let x = 1; ? }|}),
     roundtrip_test({|Signature: explicit hole item|}, {|1 : { let x; ? }|}),
     roundtrip_test({|Signature: only an explicit hole|}, {|1 : { ? }|}),
@@ -1507,6 +1512,14 @@ let roundtrip_incomplete_tests = (
     ),
     /* Module/Sig items: masks land on Mod/Sig terms, exercised via the
        f_mod/f_sig map_term hooks */
+    roundtrip_incomplete_test(
+      {|Module: compound binder|},
+      {|{ module x y = 1 }|},
+    ),
+    roundtrip_incomplete_test(
+      {|Module: missing binder|},
+      {|{ module  = 1 }|},
+    ),
     roundtrip_incomplete_test({|Module: incomplete ModLet|}, {|{ type T }|}),
     roundtrip_incomplete_test(
       {|Module: incomplete item + brace|},
