@@ -3,10 +3,29 @@ open Alcotest;
 open Language;
 open IdTagged.FreshGrammar;
 
+/* The same comparison with its two sides swapped. */
+let flip = (eq: Equality.equality): Equality.equality => {
+  exp: (a, b) => eq.exp(b, a),
+  pat: (a, b) => eq.pat(b, a),
+  typ: (a, b) => eq.typ(b, a),
+  tpat: (a, b) => eq.tpat(b, a),
+  rul: (a, b) => eq.rul(b, a),
+  mod_: (a, b) => eq.mod_(b, a),
+  sig_: (a, b) => eq.sig_(b, a),
+  mpat: (a, b) => eq.mpat(b, a),
+  any: (a, b) => eq.any(b, a),
+};
+
 /* Two terms that differ only in something printing loses are equal under
-   `printed` and not under `syntactic`. */
+   `printed`, whichever comes first, and not under `syntactic`. */
 let printing_loses = (msg, equal: Equality.equality => bool) => {
   check(bool, msg ++ " under printed", true, equal(Equality.printed));
+  check(
+    bool,
+    msg ++ " under printed, flipped",
+    true,
+    equal(flip(Equality.printed)),
+  );
   check(bool, msg ++ " under syntactic", false, equal(Equality.syntactic));
 };
 
@@ -38,6 +57,18 @@ let tests = (
         printing_loses("SInt - ≈ Int -", eq =>
           eq.exp(
             Exp.un_op(SInt(Minus), Exp.int(1)),
+            Exp.un_op(Int(Minus), Exp.int(1)),
+          )
+        );
+        printing_loses("SInt + ≈ Int +", eq =>
+          eq.exp(
+            Exp.bin_op(SInt(Plus), Exp.int(1), Exp.int(1)),
+            Exp.bin_op(Int(Plus), Exp.int(1), Exp.int(1)),
+          )
+        );
+        printing_loses("Nat - ≈ Int -", eq =>
+          eq.exp(
+            Exp.un_op(Nat(Minus), Exp.int(1)),
             Exp.un_op(Int(Minus), Exp.int(1)),
           )
         );
@@ -115,6 +146,46 @@ let tests = (
       )
     ),
     test_case(
+      "Printed: a sum's bad entry that is not a name stays a bad entry",
+      `Quick,
+      () => {
+        let bad = t => Typ.sum([BadEntry(t)]);
+        let a = () => Typ.var("a");
+        let variant =
+          Typ.sum([Variant("a", ConstructorMap.empty_variant_ann, None)]);
+        List.iter(
+          [
+            ("?", Typ.unknown(Hole(EmptyHole))),
+            ("Int", Typ.int()),
+            ("[a]", Typ.list(a())),
+            ("a -> a", Typ.arrow(a(), a())),
+            ("(a, a)", Typ.prod([a(), a()])),
+            ("+ a", bad(a())),
+            ("a=a", Typ.tup_label(Typ.label("a"), a())),
+            ("rec a -> a", Typ.rec_(TPat.var("a"), a())),
+            ("poly a -> a", Typ.poly(TPat.var("a"), a())),
+          ],
+          ~f=((msg, t)) => {
+            check(
+              bool,
+              msg ++ " is not the variant a",
+              false,
+              Equality.printed.typ(bad(t), variant),
+            );
+            check(
+              bool,
+              msg ++ " is itself",
+              true,
+              Equality.printed.typ(bad(t), bad(t)),
+            );
+          },
+        );
+        printing_loses("+ (a) as a bad entry ≈ + a as a variant", eq =>
+          eq.typ(bad(Typ.parens(a())), variant)
+        );
+      },
+    ),
+    test_case(
       "Printed: an internal unknown type in a module type item is a hole",
       `Quick,
       () => {
@@ -135,6 +206,11 @@ let tests = (
           "Float(+) vs Int(+)",
           Exp.bin_op(Float(Plus), Exp.float(1.), Exp.float(1.)),
           Exp.bin_op(Int(Plus), Exp.int(1), Exp.int(1)),
+        );
+        differ(
+          "Float(-) vs Int(-)",
+          Exp.un_op(Float(Minus), Exp.int(1)),
+          Exp.un_op(Int(Minus), Exp.int(1)),
         );
         differ(
           "Nat(3) vs Float(3.)",
