@@ -23,7 +23,8 @@ let brought_in = (~memo, ~skip=[], env, names, init) =>
       switch (FreeVars.replacement(env, y)) {
       | Some(value) when !List.mem(skip, y, ~equal=String.equal) =>
         FreeVars.Names.union(FreeVars.all(FreeVars.exp(~memo, value)), acc)
-      | _ => acc
+      | Some(_)
+      | None => acc
       },
     names,
     init,
@@ -333,14 +334,62 @@ and start =
       Exp.map_term(
         ~f_exp=
           (cont, e) =>
-            switch (e.term) {
-            | _ when found^ => e
-            | Closure(_)
-            | FixF(_, _, Some(_)) =>
-              found := true;
-              e;
-            | _ => cont(e)
-            },
+            found^
+              ? e
+              : (
+                switch (e.term) {
+                | Closure(_)
+                | FixF(_, _, Some(_)) =>
+                  found := true;
+                  e;
+                | Var(_)
+                | Fun(_)
+                | FixF(_, _, None)
+                | Let(_)
+                | Match(_)
+                | Theorem(_)
+                | Forall(_)
+                | Invalid(_)
+                | EmptyHole
+                | MultiHole(_)
+                | DynamicErrorHole(_)
+                | Deferral(_)
+                | Atom(_)
+                | DrvQuote(_)
+                | ListLit(_)
+                | Constructor(_)
+                | TypFun(_)
+                | Tuple(_)
+                | TupLabel(_)
+                | TupleExtension(_)
+                | Label(_)
+                | ExplicitNonlabel
+                | Dot(_)
+                | TyAlias(_)
+                | Use(_)
+                | Ap(_)
+                | TypAp(_)
+                | DeferredAp(_)
+                | If(_)
+                | Seq(_)
+                | Test(_)
+                | HintedTest(_)
+                | Filter(_)
+                | Parens(_)
+                | Projector(_)
+                | Cons(_)
+                | ListConcat(_)
+                | UnOp(_)
+                | BinOp(_)
+                | BuiltinFun(_)
+                | Asc(_)
+                | LivelitName(_)
+                | ProofObject(_)
+                | Undefined
+                | Module(_)
+                | ModuleExp(_) => cont(e)
+                }
+              ),
         exp,
       );
     found^;

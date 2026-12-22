@@ -71,7 +71,8 @@ let union = (a: t, b: t): t => {
 let all = (names: t): Names.t =>
   Names.union(names.vars, Names.union(names.fixed, names.sealed));
 
-/* The value `env` puts in place of `x`, if it replaces `x`. */
+/* The value `env` puts in place of `x`, if it replaces `x`: any value but `x`
+   itself does, whatever its form. */
 let replacement = (env: Environment.t(Exp.t), x: Var.t): option(Exp.t) =>
   switch (Environment.lookup(env, x)) {
   | Some({term: Var(y), _}) when String.equal(y, x) => None
