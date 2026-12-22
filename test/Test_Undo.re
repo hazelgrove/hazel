@@ -656,6 +656,66 @@ let tests = (
       },
     ),
     test_case(
+      "Resizing a probe drawer by one drag is one undo step",
+      `Quick,
+      () => {
+        let m0 = with_probe();
+        let steps = (m: History.Model.t) => List.length(m.undo_stack);
+        let drag = (m, sizes: list(Haz3lcore.ProbeProj.action)) =>
+          List.fold(sizes, ~init=m, ~f=(m, a) => apply(m, probe_local(m, a)));
+        let model = (m: History.Model.t) => {
+          let z = Page.Update.get_editor(m.current).editor.state.zipper;
+          let (_, entry: Haz3lcore.Refractors.entry) =
+            List.hd_exn(z.refractors.manuals);
+          Haz3lcore.ProbeProj.probe_model_of_sexp(
+            Sexplib.Sexp.of_string(entry.model),
+          );
+        };
+        let a = Some(Haz3lcore.Id.mk());
+        let b = Some(Haz3lcore.Id.mk());
+        let m1 =
+          drag(
+            m0,
+            [
+              SetDrawerRows(14, a),
+              SetDrawerRows(13, a),
+              SetDrawerRows(12, a),
+            ],
+          );
+        check(int, "one step for the edge drag", steps(m0) + 1, steps(m1));
+        let m2 =
+          drag(m1, [SetDrawerWidth(60, b), SetDrawerWidth(50, b)]);
+        check(int, "another for the next drag", steps(m1) + 1, steps(m2));
+        check(
+          pair(option(int), option(int)),
+          "both sizes set",
+          (Some(12), Some(50)),
+          (model(m2).drawer_rows, model(m2).drawer_width),
+        );
+        let u1 = apply(m2, undo);
+        check(
+          pair(option(int), option(int)),
+          "undo takes back the whole width drag",
+          (Some(12), None),
+          (model(u1).drawer_rows, model(u1).drawer_width),
+        );
+        check(
+          option(int),
+          "and the next undo the whole edge drag",
+          None,
+          model(apply(u1, undo)).drawer_rows,
+        );
+        let m3 =
+          drag(m2, [SetDrawerWidth(54, None), SetDrawerWidth(58, None)]);
+        check(
+          int,
+          "each Shift+arrow press is a step",
+          steps(m2) + 2,
+          steps(m3),
+        );
+      },
+    ),
+    test_case(
       "SetModel on a syntax projector is an undo step only if it changes the model",
       `Quick,
       () => {

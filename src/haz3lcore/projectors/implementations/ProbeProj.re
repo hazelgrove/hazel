@@ -40,6 +40,10 @@ type probe_model = {
   /* the drawer's sample width, once the first sample is resized */
   [@default None]
   drawer_width: option(int),
+  /* the drag that last set the height or width, so that undo can treat all
+     the sizes a drag passes through as one step (same_for_history) */
+  [@default None]
+  drag: option(Id.t),
 };
 
 let init_probe_model: probe_model = {
@@ -52,6 +56,7 @@ let init_probe_model: probe_model = {
   shown: [],
   drawer_rows: None,
   drawer_width: None,
+  drag: None,
 };
 
 /* Any deserialization failure resets to defaults (transient UI state). */
@@ -90,24 +95,32 @@ let model_string_for_renderer = (rid: string): option(string) =>
          );
 
 /* Equal up to dropdown_redraw, which only forces a repaint: undo would
-   have nothing to show for a change in it alone. */
+   have nothing to show for a change in it alone. Also equal up to the
+   drawer's size when one drag set both: the first size a drag sets is the
+   undo step, and the rest of the drag belongs to it. */
 let same_for_history = (a: string, b: string): bool => {
-  let key = s =>
+  let read = s =>
     switch (probe_model_of_sexp(Sexplib.Sexp.of_string(s))) {
-    | m =>
-      Some(
-        sexp_of_probe_model({
-          ...m,
-          dropdown_redraw: 0,
-        })
-        |> Sexplib.Sexp.to_string,
-      )
+    | m => Some(m)
     | exception _ => None
     };
+  let key = (~same_drag, m) =>
+    sexp_of_probe_model({
+      ...m,
+      dropdown_redraw: 0,
+      drag: None,
+      drawer_rows: same_drag ? None : m.drawer_rows,
+      drawer_width: same_drag ? None : m.drawer_width,
+    })
+    |> Sexplib.Sexp.to_string;
   String.equal(a, b)
   || (
-    switch (key(a), key(b)) {
-    | (Some(ka), Some(kb)) => String.equal(ka, kb)
+    switch (read(a), read(b)) {
+    | (Some(ma), Some(mb)) =>
+      let same_drag =
+        Option.is_some(ma.drag)
+        && Option.equal(Id.equal, ma.drag, mb.drag);
+      String.equal(key(~same_drag, ma), key(~same_drag, mb));
     | (Some(_), None)
     | (None, Some(_))
     | (None, None) => false
@@ -134,8 +147,9 @@ type action =
   | SetDrawerMode(bool)
   | SetFold(string, bool)
   | ShowItems(string, int)
-  | SetDrawerRows(int)
-  | SetDrawerWidth(int)
+  /* a size, and the drag it is part of, if any */
+  | SetDrawerRows(int, option(Id.t))
+  | SetDrawerWidth(int, option(Id.t))
   | ToggleDropdown(string)
   | SetDropdown(option(string))
   | ResetSettings;
@@ -717,7 +731,8 @@ let find_best_budget = (width_at: int => int, target_width: int): int => {
 };
 
 module ValueState = {
-  let mousedown = ref(None: option(Js.t(Dom_html.element)));
+  /* the shift-drag in progress */
+  let drag = ref(None: option(Id.t));
 };
 
 /* Shift-drag resizes a sample. While Shift is held, `shift-held` on the
@@ -771,7 +786,7 @@ module ResizeCursor = {
         )
         |> ignore;
       let end_drag = () => {
-        ValueState.mousedown := None;
+        ValueState.drag := None;
         dragging(false);
       };
       listen(Dom_html.document, "keydown", on_key(true));
@@ -821,7 +836,7 @@ let value_view =
       let target =
         e##.currentTarget |> Js.Opt.get(_, _ => failwith("no target"));
       JsUtil.setPointerCapture(target, e##.pointerId);
-      ValueState.mousedown := Some(target);
+      ValueState.drag := Some(Id.mk());
       ResizeCursor.dragging(true);
     };
     ctx.parent(
@@ -835,7 +850,7 @@ let value_view =
     if (JsUtil.hasPointerCapture(target, e##.pointerId)) {
       JsUtil.releasePointerCapture(target, e##.pointerId);
     };
-    ValueState.mousedown := None;
+    ValueState.drag := None;
     ResizeCursor.dragging(false);
     Effect.Ignore;
   };
@@ -845,10 +860,10 @@ let value_view =
        pointerup, which would otherwise resize on shift-hover with no button. */
     let buttons: int = Js.Unsafe.get(e, "buttons");
     switch (
-      ValueState.mousedown^,
+      ValueState.drag^,
       Js.to_bool(e##.shiftKey) && buttons > 0 ? pos_rel_to_target(e) : None,
     ) {
-    | (Some(_), Some(goal)) =>
+    | (Some(_) as drag, Some(goal)) =>
       let target_width = max(1, goal.col);
       /* Inline: width isn't linear in budget (Abbreviate is discrete), so
        * bisect. Block: wrap width is target_width directly, floored as the
@@ -862,7 +877,7 @@ let value_view =
         | Block => max(ValueOutline.min_width, target_width)
         };
       display == Block && ctx.first_sample == Some(sample.id)
-        ? local(SetDrawerWidth(budget))
+        ? local(SetDrawerWidth(budget, drag))
         : local(ChangeLength(sample.id, budget));
     | _ => Effect.Ignore
     };
@@ -1906,7 +1921,7 @@ let key_handler =
       );
     let step = dir == "ArrowRight" ? 4 : (-4);
     Many([
-      local(SetDrawerWidth(width + step)),
+      local(SetDrawerWidth(width + step, None)),
       Stop_propagation,
       Prevent_default,
     ]);
@@ -2520,6 +2535,7 @@ module DrawerEdge = {
         let top = Js.to_float(w##getBoundingClientRect##.top);
         let (_, row_height) = JsUtil.font_metrics_from_specimen();
         let last = ref(DrawerHeight.cap(model));
+        let drag = Some(Id.mk());
         let move = (ev: Js.t(Dom_html.pointerEvent)) => {
           let buttons: int = Js.Unsafe.get(ev, "buttons");
           /* no button held: the pointerup was lost outside the window */
@@ -2539,7 +2555,7 @@ module DrawerEdge = {
               last := r;
               Ui_effect.Expert.handle(
                 ~on_exn=raise,
-                local(SetDrawerRows(r)),
+                local(SetDrawerRows(r, drag)),
               );
             };
           };
@@ -2676,15 +2692,17 @@ module M: Projector = {
           ...List.Assoc.remove(model.shown, ~equal=String.equal, key),
         ],
       }
-    | SetDrawerRows(n) => {
+    | SetDrawerRows(n, drag) => {
         ...model,
         drawer_rows: Some(max(DrawerHeight.min_rows, n)),
+        drag,
       }
-    | SetDrawerWidth(w) =>
+    | SetDrawerWidth(w, drag) =>
       Settings.version := Settings.version^ + 1;
       {
         ...model,
         drawer_width: Some(max(ValueOutline.min_width, w)),
+        drag,
       };
     | ToggleDropdown(did) =>
       Settings.set_open_dropdown(
@@ -2709,6 +2727,7 @@ module M: Projector = {
         shown: init_model.shown,
         drawer_rows: init_model.drawer_rows,
         drawer_width: init_model.drawer_width,
+        drag: init_model.drag,
       };
     | ToggleModal(pm) =>
       /* activation: a view that lives in the drawer opens it (chevron /

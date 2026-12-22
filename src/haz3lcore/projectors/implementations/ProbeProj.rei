@@ -14,11 +14,14 @@ type probe_model = {
   drawer_rows: option(int),
   /* the drawer's sample width, once the first sample is resized */
   drawer_width: option(int),
+  /* the drag that last set the height or width */
+  drag: option(Language.Id.t),
 };
 let init_probe_model: probe_model;
 let model_string_for_renderer: string => option(string);
 let renderer_of_model_string: string => option(string);
-/* Equal up to dropdown_redraw, which only forces a repaint. */
+/* Equal up to dropdown_redraw, which only forces a repaint, and up to the
+   drawer's size when one drag set both. */
 let same_for_history: (string, string) => bool;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
@@ -31,8 +34,9 @@ type action =
   | SetDrawerMode(bool)
   | SetFold(string, bool)
   | ShowItems(string, int)
-  | SetDrawerRows(int)
-  | SetDrawerWidth(int)
+  /* a size, and the drag it is part of, if any */
+  | SetDrawerRows(int, option(Language.Id.t))
+  | SetDrawerWidth(int, option(Language.Id.t))
   | ToggleDropdown(string)
   | SetDropdown(option(string))
   | ResetSettings;
@@ -145,10 +149,6 @@ module Debug: {
 /* The pin on the call that produced the sample, if any did. */
 let enclosing_call_pin: Language.Sample.t => option(Action.sample_focus);
 let pin_call: probe_ctx => Virtual_dom.Vdom.Effect.t(unit);
-module ValueState: {
-  let mousedown:
-    ref(option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)));
-};
 /* The horizontal resize cursor over samples while Shift is held. */
 module ResizeCursor: {
   /* Attaches the document listeners. Call once at startup; repeat calls are
