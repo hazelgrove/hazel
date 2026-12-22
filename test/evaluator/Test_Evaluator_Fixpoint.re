@@ -30,6 +30,36 @@ let check_fix_binders = (msg, e) =>
     List.filter(~f=f => !String.equal(f, "f"), fix_binder_names(e)),
   );
 
+/* The type E has when it is checked as a program of its own */
+let rechecked_type = (e: Language.Exp.t): Language.Typ.t => {
+  let (info_map, _) =
+    Language.Statics.mk(
+      Language.CoreSettings.on,
+      Language.Builtins.ctx_init(Some(Int)),
+      e,
+    );
+  elaborated_type(info_map, e);
+};
+
+let check_type = (msg, expected, e) =>
+  check(Test_Statics_Prelude.testable_typ, msg, expected, rechecked_type(e));
+
+/* CODE is an Int before its first step, and after each one */
+let keeps_int_while_stepping = code => {
+  let rec go = (n, e) => {
+    check_type(
+      "the program's type after " ++ string_of_int(n) ++ " steps",
+      Language.IdTagged.FreshGrammar.Typ.int(),
+      e,
+    );
+    switch (single_step(e)) {
+    | Some(e) => go(n + 1, e)
+    | None => check(dhexp_typ, "the result", parse_exp("0"), e)
+    };
+  };
+  go(0, elaborate(parse_exp(code)));
+};
+
 let tests = (
   "Evaluator.Fixpoints",
   [
@@ -130,6 +160,33 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
           List.is_empty(fix_binder_names(value)),
         );
       },
+    ),
+    /* A fixpoint types itself from its binder, so each unrolling must keep
+       the binder's type along with its name. */
+    test_case(
+      "Stepping keeps a recursive function's type",
+      `Quick,
+      () => {
+        keeps_int_while_stepping(
+          "let f = fun n -> if n == 0 then 0 else f(n - 1) in f(3)",
+        );
+        keeps_int_while_stepping(
+          "let f : Int -> Int = fun n -> if n == 0 then 0 else f(n - 1) in f(3)",
+        );
+      },
+    ),
+    /* Only the binder of the fixpoint inside the value says that it returns
+       an Int: no cast does. */
+    test_case("A recursive function's value keeps its type", `Quick, () =>
+      check_type(
+        "the value's type",
+        Language.IdTagged.FreshGrammar.Typ.(arrow(int(), int())),
+        evaluate(
+          elaborate(
+            parse_exp("fix (f : Int -> Int) -> fun n : Int -> f(n)"),
+          ),
+        ),
+      )
     ),
   ],
 );
