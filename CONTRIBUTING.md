@@ -143,7 +143,7 @@ If Hazel is hanging on load or when you perform certain actions, you can load in
 If you want to do a fully clean reset and debug mode isn't working, you need to manually clear local storage by going into your browser development tools. In Chrome devtools, you do so via Application > Storage > Local Storage. You may also want to clear the IndexedDB, which holds saved state and logs edit actions. Each git branch's build has its own IndexedDB database, named `hazel:<branch>` (`dev` and builds outside a git checkout use plain `hazel`), so delete the one for the build you're resetting.
 
 ## Testing
-You can run all of the unit tests located in `test` by running `make test`. Unit tests are written using the [Alcotest framework](https://github.com/mirage/alcotest). See more documentation in the [test README](test/README.md).
+You can run all of the unit tests located in `test` by running `make test`. Unit tests are written using the [Alcotest framework](https://github.com/mirage/alcotest). The performance tests run separately, with `make test-perf`. See more documentation in the [test README](test/README.md).
 
 ### Test Coverage
 Code coverage is provided by [bisect_ppx](https://github.com/aantron/bisect_ppx). To collect coverage statistics from tests run `make coverage`. After coverage statistics are generated, running `make generate-coverage-html` will generate a local webpage at `_coverage/index.html` that can be viewed to see line coverage per module.
@@ -174,7 +174,9 @@ checks that run in parallel:
   `make ci-check`, a `release`-profile build where unused variables and the like
   are errors (under `dev` they are warnings).
 - **Fast checks** — the suite without `Slow`-tagged tests (so without QCheck
-  properties), plus the Codecov upload and the coverage artifact (see the
+  properties), then the performance tests, which count work
+  (`make test-perf`; see [docs/performance.md](docs/performance.md)), plus the
+  Codecov upload and the coverage artifact (see the
   [test README](test/README.md#continuous-integration)).
 - **Full tests** — the whole suite. Only in the merge queue (and on `dev` if the
   queue didn't already pass the commit), to spare the runner limit, or on demand
