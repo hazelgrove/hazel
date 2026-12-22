@@ -948,8 +948,10 @@ let rec parenthesize =
       parenthesize(e) |> paren_at(Precedence.min),
       switch (hint.term) {
       | Parens(_) => hint
-      /* any other form: only a `test` in it matters */
-      | _ when contains_test(hint) => paren_at(Precedence.max, hint)
+      /* any other form: only a `test` in it matters, and only where
+         parens are added at all */
+      | _ when parenthesization == Defensive && contains_test(hint) =>
+        paren_at(Precedence.max, hint)
       | _ => hint
       },
     )
@@ -1083,39 +1085,78 @@ and parenthesize_mod_item =
 
      Parens around a part missing a delimiter would cross it, so those
      stay bare. */
-  let rec ends_in_seq = (e: Exp.t): bool =>
+  let rec needs_parens = (~at_start, e: Exp.t): bool =>
     switch (e.term) {
     | Seq(_) => true
+    | Let(_, _, body)
+    | Theorem(_, _, body)
+    | TyAlias(_, _, body)
+    | ModuleExp(_, _, body) =>
+      at_start || needs_parens(~at_start=false, body)
     | Fun(_, body, _, _)
     | FixF(_, body, _)
     | TypFun(_, body, _)
     | Forall(_, body)
-    | Let(_, _, body)
-    | Theorem(_, _, body)
-    | TyAlias(_, _, body)
-    | ModuleExp(_, _, body)
     | Use(_, body)
     | Filter(_, body)
     | If(_, _, body)
     | Projector(_, body)
-    | DynamicErrorHole(body, _) => ends_in_seq(body)
-    /* closed by a delimiter of its own, or its last operand binds tighter
-       than `;` and so has its parens already */
-    | _ => false
-    };
-  let opens_item = (e: Exp.t): bool =>
-    switch (e.term) {
-    | Let(_)
-    | Theorem(_)
-    | TyAlias(_)
-    | ModuleExp(_) => true
-    /* no other form starts with a word that opens an item */
-    | _ => false
+    | DynamicErrorHole(body, _) => needs_parens(~at_start=false, body)
+    /* After grout a piece takes no parens of its own (paren_juxtaposed). */
+    | MultiHole(pieces) =>
+      switch (List.last(pieces)) {
+      | Some(Exp(e)) => needs_parens(~at_start=false, e)
+      | Some(
+          Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) |
+          MPat(_) |
+          Any(_),
+        )
+      | None => false
+      }
+    /* Atomic or delimited forms and operators whose trailing operand
+       has already been parenthesized at a tighter precedence. */
+    | Invalid(_)
+    | EmptyHole
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Tuple(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | ProofObject(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | Test(_)
+    | HintedTest(_)
+    | Closure(_)
+    | Parens(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_) => false
     };
   let payload = (e: Exp.t): Exp.t => {
     let e = parenthesize(e);
-    (opens_item(e) || ends_in_seq(e)) && !has_incomplete(e)
-      ? paren_at(Precedence.semi, e) : e;
+    switch (parenthesization) {
+    | Structural => e
+    | Defensive =>
+      /* As loose as a hole or looser: what is tighter has none to add. */
+      needs_parens(~at_start=true, e) && !has_incomplete(e)
+        ? paren_at(Precedence.concave_grout, e) : e
+    };
   };
   let term: Mod.term =
     switch (item.term) {
@@ -1813,8 +1854,8 @@ let text_to_pretty = (id, sort, str): pretty => {
   ]);
 };
 
-/* A module item's or module binder's own token (a hole or invalid token):
-   the editor molds it at Mod or MPat and, with no form there, as an
+/* A module item, signature item or module binder hole:
+   the editor molds it at Mod, Sig or MPat and, with no form there, as an
    expression (remold_mod's Exp fallback; remold_mpat keeps the Exp mold it
    was inserted with), so `{ ? }` and `module ? = 1` keep an Exp `?` rather
    than an Any one. */
@@ -2492,7 +2533,7 @@ let rec drv_formula_to_pretty
   };
 };
 
-/* a member hole (Mod) or signature item hole (Sig): its source spelling,
+/* A member, signature item or module binder hole keeps its source spelling,
    else a `?` tile (hole_tiles), else grout */
 let item_hole_to_pretty =
     (~settings: Settings.t, sort: Sort.t, item: IdTagged.t('a)): pretty => {
@@ -3310,12 +3351,14 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
 }
 and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
-  let content =
-    switch (mp.term) {
-    | Var(name) => text_to_pretty(mp |> MPat.rep_id, Sort.MPat, name)
-    | Asc(inner, typ) =>
-      let inner_seg = mpat_to_seg(~settings, inner);
-      let typ_seg = typ_to_pretty(~settings, typ);
+  switch (mp.term) {
+  | Var(name) =>
+    wrap(mp, text_to_pretty(mp |> MPat.rep_id, Sort.MPat, name))
+  | Asc(inner, typ) =>
+    let inner_seg = mpat_to_seg(~settings, inner);
+    let typ_seg = typ_to_pretty(~settings, typ);
+    wrap(
+      mp,
       inner_seg
       @ [
         Tile({
@@ -3328,22 +3371,23 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
           children: [],
         }),
       ]
-      @ typ_seg;
-    | Invalid(s) => invalid_to_pretty(mp |> MPat.rep_id, Sort.MPat, s)
-    | MultiHole(pieces) =>
-      let segs =
-        List.map(pieces, ~f=piece =>
-          PrettySegment.select(any_to_pretty(~settings, piece))
-        );
+      @ typ_seg,
+    );
+  | EmptyHole => item_hole_to_pretty(~settings, Sort.MPat, mp)
+  | Invalid(tok) =>
+    wrap(mp, invalid_to_pretty(MPat.rep_id(mp), Sort.MPat, tok))
+  | MultiHole(pieces) =>
+    let+ segs = pieces |> List.map(~f=any_to_pretty(~settings)) |> all;
+    wrap(
+      mp,
       join_hole_pieces(
         ~secondary=settings.secondary,
         IdTagged.ids(mp),
         pieces,
         segs,
-      );
-    | EmptyHole => module_token_to_pretty(Sort.MPat, mp |> MPat.rep_id, "?")
-    };
-  wrap(mp, content);
+      ),
+    );
+  };
 }
 and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
   let go = pat_to_pretty(~settings: Settings.t);

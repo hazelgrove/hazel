@@ -1486,11 +1486,15 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     switch (tiles) {
     | ([(_id, (F(Compound(ModBody)), [Sig(body)]))], []) =>
       /* SigBody: parse signature body, similar to ModBody in exp_term */
-      switch (body) {
-      | { annotation: { ids, _ }, term: MultiHole(_) } =>
+      switch (body.term) {
+      | MultiHole(_) =>
+        let ids = body.annotation.ids;
         adopted_ids := ids @ adopted_ids^;
         (Sig(flatten_sig(body)), ids);
-      | _ => ret(Sig(flatten_sig(body)))
+      | SigLet(_)
+      | SigType(_)
+      | Invalid(_)
+      | EmptyHole => ret(Sig([body]))
       }
     | ([(_id, tile)], []) =>
       /* Atomic type spellings (base atoms, Void, Drv quote types):
@@ -1723,11 +1727,8 @@ and mod_term: unsorted => TermBase.Mod.term = {
       | Post(_) => holds_item ? hole(tm) : ModExp(e)
       | Op(_) => hole(tm)
       };
-    /* Keep face/invalid tiles: kids_of_unsorted is empty for a leaf
-       invalid, so Mod.hole would erase the token and `{ o^o }` would
-       disagree with Menhir. */
-    | Invalid(s) => Invalid(s)
-    /* every other expression is an item as it stands */
+    /* Any expression can be an item. Keep even an invalid expression
+       intact, as Menhir does: a leaf has no kids to recover from a hole. */
     | _ => ModExp(e)
     };
   };
@@ -1739,6 +1740,9 @@ and mod_term: unsorted => TermBase.Mod.term = {
       | (F(Tok(t)), []) when is_hole_label(t) =>
         set_lexeme(t);
         ret(hole(tm));
+      /* Only a hole needs the item's own lexeme. Every other single
+         tile is an expression candidate, so exp owns its recognition
+         and recovery, including for new forms. */
       | _ => ret(as_mod_exp(tm))
       }
     | _ => ret(hole(tm))
