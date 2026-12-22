@@ -187,6 +187,52 @@ let provenance_of_kind: step_kind => provenance =
   | AscriptionTypAp
   | AscriptionAp => Administrative({ may_delegate: true });
 
+/* Whether what a step goes on with is evaluated in its place: as it stands
+   in the program, in the environment that the binders above it make. The
+   incremental cache works only there (see IncrEval.reuse_check): an entry
+   is kept under a program id and checked against the program, so it must
+   not depend on anything else.
+
+   The body of a function depends on the argument. The body of a type
+   function depends on the type argument, which is substituted into it, and
+   on the environment its closure carries, which is not the one at the
+   application. For the steps that end in a value the answer is not used. */
+let stays_in_place: step_kind => bool =
+  fun
+  | FunAp
+  | DeferredAp
+  | BuiltinAp(_)
+  | TypFunAp => false
+  | InvalidStep
+  | VarLookup
+  | Seq
+  | LetBind(_)
+  | TheoremBind
+  | RecordTheorem
+  | WrapClosure
+  | FixUnwrap
+  | FixClosure
+  | UpdateTest
+  | AscriptionTypAp
+  | AscriptionAp
+  | BuiltinWrap
+  | UnOp(_)
+  | BinOp(_)
+  | MarkIncomparable
+  | Dot
+  | Conditional(_)
+  | Projection
+  | TupleExtension
+  | ListCons
+  | ListConcat
+  | CaseApply
+  | CompleteClosure
+  | CompleteFilter
+  | Ascription
+  | RemoveTypeAlias
+  | RemoveUse
+  | RemoveParens => true;
+
 type rule =
   | Step({
       expr: DHExp.t,

@@ -8,13 +8,7 @@ let reusable_entry =
       d: DHExp.t,
     )
     : option(IncrEval.entry(EvaluatorState.t)) =>
-  IncrEval.reuse_check(
-    ~call_stack=CallStack.empty,
-    ~prev,
-    ~reuse_map,
-    ~eval_info,
-    ~id=DHExp.rep_id(d),
-  );
+  IncrEval.reuse_check(~prev, ~reuse_map, ~eval_info, ~id=DHExp.rep_id(d));
 
 module ReusePassEVMode =
   AccumulatingEVMode.Make({
@@ -77,7 +71,8 @@ let rec reuse_pass_for =
         d,
       );
     switch (rule) {
-    | Step({ expr, side_effects, is_value: false, _ }) =>
+    | Step({ expr, side_effects, kind, is_value: false })
+        when stays_in_place(kind) =>
       let reuse_map =
         update_reuse_map_after_effects(
           ~rhs_reused=source_id => Id.Map.mem(req_stream.entries, source_id),
@@ -88,7 +83,7 @@ let rec reuse_pass_for =
         req_stream,
         reuse_pass_for(~prev, ~eval_info, ~reuse_map, expr),
       );
-    | Step({ is_value: true, _ })
+    | Step(_)
     | Constructor
     | Value
     | Indet => req_stream

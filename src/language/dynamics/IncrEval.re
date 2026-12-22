@@ -3,7 +3,8 @@ open Util;
 /* Cache used by the incremental evaluator to skip re-evaluating sub-expressions
  * whose elaboration and free-variable dependencies haven't changed since the
  * previous run. Function bodies are a "deferred boundary": ids inside a closure
- * body are never cached (so calling a function twice re-runs the body). */
+ * body are never cached (so calling a function twice re-runs the body), and
+ * nor are ids inside the body of a type function. */
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type projection =
@@ -323,18 +324,8 @@ let update_maps_after_binding =
   with_pat_provenance(~source_id, ~flag, pat, reuse_map);
 };
 
-/* The incremental cache works only outside calls: no entry is recorded,
-   reused, or used to update the reuse map inside a function call. Every
-   site that depends on this rule asks this predicate (reuse_check below;
-   Evaluator's eval_1 for body_reuse_map, eval_4_reuse's shortcut and
-   eval_5_state_merge's isolated state for entries to record and replay),
-   so changing the rule here changes it everywhere. */
-let caches_here = (call_stack: CallStack.t): bool =>
-  List.is_empty(call_stack);
-
 let reuse_check =
     (
-      ~call_stack: CallStack.t,
       ~prev: t('state),
       ~reuse_map: reuse_map,
       ~eval_info: EvalInfo.t,
@@ -343,7 +334,7 @@ let reuse_check =
     : option(entry('state)) => {
   open OptUtil.Syntax;
 
-  let* () = Option.some_if(caches_here(call_stack) && !is_empty(prev), ());
+  let* () = Option.some_if(!is_empty(prev), ());
   let* entry = Id.Map.find(prev.entries, id);
   let* info = EvalInfo.find_opt(id, eval_info);
 

@@ -69,16 +69,14 @@ let pat_provenance: (~source_id: Util.Id.t, ~flag: flag, Pat.t) => reuse_map;
 let update_maps_after_binding:
   (~rhs_reused: bool, ~source_id: Util.Id.t, Pat.t, ~reuse_map: reuse_map) =>
   reuse_map;
-/* The incremental cache works only outside calls: no entry is recorded,
-   reused, or used to update the reuse map inside a function call. Every
-   site that depends on this rule asks this predicate (reuse_check below;
-   Evaluator's eval_1 for body_reuse_map, eval_4_reuse's shortcut and
-   eval_5_state_merge's isolated state for entries to record and replay),
-   so changing the rule here changes it everywhere. */
-let caches_here: CallStack.t => bool;
+/* The previous run's entry for an expression, if it still holds. To be asked
+   only of an expression evaluated in its place (Transition.stays_in_place):
+   what is checked is the program there, so an entry must not depend on
+   anything else, such as an argument. Evaluator (`in_place`) and ReusePass
+   keep to that: elsewhere no entry is recorded or reused, and the reuse map
+   is not kept up. */
 let reuse_check:
   (
-    ~call_stack: CallStack.t,
     ~prev: t('state),
     ~reuse_map: reuse_map,
     ~eval_info: EvalInfo.t,
