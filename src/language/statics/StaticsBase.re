@@ -715,7 +715,13 @@ let mark_misfit_ascription =
               Typ.strip_wrappers(part)
               |> Typ.desugar_sig(ctx)
               |> ana_skip_explicit_nonlabel,
-            written_size: None,
+            written_size:
+              switch (Typ.strip_wrappers(part).term) {
+              | Prod(entries) => Some(List.length(entries))
+              /* Only a Prod is written with entries. For any other form, one
+                 added later too, the message counts the type it stands for. */
+              | _ => None
+              },
           }),
         ],
       )

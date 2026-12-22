@@ -1407,6 +1407,42 @@ let tests = (
       ],
     ),
     marks_by_sort(
+      "A tuple type's size counts its repeated labels",
+      "let x : (Int, Int, Int) = (? : (a=Int, a=Int)) in x",
+      [
+        "Typ: Expecting a tuple of 3 elements but got 2 elements",
+        "Typ: Type a is already defined",
+        "Typ: Type a is already defined",
+      ],
+    ),
+    marks_by_sort(
+      "A tuple type of the right size with its repeats is not marked for its size",
+      "let x : (Int, Int) = (? : (a=Int, a=Int)) in x",
+      [
+        "Typ: Expecting type (Int, Int) but got inconsistent type (a=Int, a=Int)",
+        "Typ: Type a is already defined",
+        "Typ: Type a is already defined",
+      ],
+    ),
+    marks_by_sort(
+      "A tuple type in further parentheses is counted with its repeated labels",
+      "let x : (Int, Int) = (? : ((a=Int, a=Int))) in x",
+      [
+        "Typ: Expecting type (Int, Int) but got inconsistent type (a=Int, a=Int)",
+        "Typ: Type a is already defined",
+        "Typ: Type a is already defined",
+      ],
+    ),
+    marks_by_sort(
+      "A name for a tuple type is marked for the size of the type it stands for",
+      "type t = (a=Int, a=Int) in let x : (Int, Int) = (? : t) in x",
+      [
+        "Typ: Expecting a tuple of 2 elements but got 1 element",
+        "Typ: Type a is already defined",
+        "Typ: Type a is already defined",
+      ],
+    ),
+    marks_by_sort(
       "A tuple that is the right size with some of its repeats is marked for its labels only",
       "let x : (a=Int, b=Int) = (a=1, a=2, a=3) in x",
       [
