@@ -2424,6 +2424,54 @@ let type_function_tests = {
           ],
         )
       ),
+      test_case("a written type function is applied for display", `Quick, () =>
+        List.iter(
+          ~f=
+            ((src, shown)) =>
+              check(
+                string,
+                src,
+                shown,
+                Typ.pretty_print(Typ.apply_written_abs(parse(src))),
+              ),
+          [
+            ("(abs a -> a)(Int)", "Int"),
+            ("(abs a -> abs b -> (a, b))(Int)(Bool)", "(Int, Bool)"),
+            ("(abs a, b -> (a, b))(Int, Bool)", "(Int, Bool)"),
+            ("[(abs a -> a)((abs b -> [b])(Int))]", "[[Int]]"),
+            ("(abs a, b -> (a, b))(Int, _)", "abs d -> (Int, d)"),
+            ("(abs a, b -> (a, b))(Int, _)(Bool)", "(Int, Bool)"),
+            ("(abs a -> M.T(a))(Int)", "M.T(Int)"),
+            ("(abs a -> F)(Int)(_)", "abs d -> F(d)"),
+            /* No name is expanded, and no other application changes. */
+            ("F(Int)", "F(Int)"),
+            ("F(Int, _)", "F(Int, _)"),
+            ("M.T", "M.T"),
+            ("?(Int)", "?(Int)"),
+            (
+              "(rec t -> abs a -> [t(a)])(Int)",
+              "(rec t -> abs a -> [t(a)])(Int)",
+            ),
+            /* Ill-kinded: not applied, or applied without end. */
+            ("(abs a, b -> a)(Int)", "(abs a, b -> a)(Int)"),
+            (
+              "(abs x -> x(x))(abs x -> x(x))",
+              "(abs x -> x(x))(abs x -> x(x))",
+            ),
+          ],
+        )
+      ),
+      test_case(
+        "applying a written type function for display captures nothing",
+        `Quick,
+        () =>
+        check(
+          typ,
+          "the argument b is not the poly's",
+          parse("poly c -> (b, c)"),
+          Typ.apply_written_abs(parse("(abs a -> poly b -> (a, b))(b)")),
+        )
+      ),
       test_case("canonicalize keeps an applied alias compact", `Quick, () =>
         check(
           string,

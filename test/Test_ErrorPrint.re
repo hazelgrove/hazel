@@ -316,6 +316,15 @@ let tests = [
   (
     "ErrorPrint type application",
     [
+      test_case(
+        "a value of a module's type shows with its type functions applied",
+        `Quick,
+        () =>
+        check_has(
+          "module M = { type F(a) = + N + C(a); type G = K(F(Int)) + J } in type T = M.G in (K : Bool)",
+          "got inconsistent type (+ N + C(Int)) -> T",
+        )
+      ),
       /* Matches the cursor inspector's message, without the dropped
          `poly` / `e@<T>` hint. */
       test_case(

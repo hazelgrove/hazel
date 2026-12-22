@@ -8,6 +8,7 @@ type t = {
 let prepare = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
   let (typ, _) =
     typ
+    |> Typ.apply_written_abs
     |> Typ.forget_tokens
     |> Typ.desugar_sig(Ctx.empty)
     |> ExpToSegment.parenthesize_typ(
@@ -66,7 +67,9 @@ let typ_to_segment_shown =
       typ: Typ.t,
     )
     : (Base.segment, Id.Map.t(Typ.shown_var)) => {
-  let (typ, shown) = show(typ);
+  /* Reduced before [show] gives out ids, since reducing repeats nodes and
+     each copy is to have its own. */
+  let (typ, shown) = show(Typ.apply_written_abs(typ));
   (to_segment(prepare(~settings, typ)), shown);
 };
 

@@ -1775,6 +1775,84 @@ let rec beta = (fn: t, arg: t): option(t) =>
   | Sig(_) => TypDeferral.expand(~annotation=IdTagged.IdTag.temp(), fn, arg)
   };
 
+/* Whether [ty] is a written `abs`, or one applied to arguments. */
+let rec headed_by_abs = (ty: t): bool =>
+  switch (term_of(ty)) {
+  | TypAbs(_) => true
+  | Parens(ty)
+  | Projector(_, ty)
+  | TypParamAp(ty, _) => headed_by_abs(ty)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | TypTuple(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => false
+  };
+
+/* Callee and arguments are reduced first and the result is not reduced
+   again. That leaves no application of a written `abs` in a well-kinded
+   type, as parameters have kind Type, so substituting for one applies
+   nothing new; and it ends on an ill-kinded one, such as `abs x -> x(x)`
+   applied to itself. */
+let rec apply_written_abs = (ty: t): t =>
+  map_term(
+    ~f_typ=
+      (continue, ty) => {
+        let (term, rewrap) = unwrap(ty);
+        switch (term) {
+        | TypParamAp(fn, arg) when headed_by_abs(fn) =>
+          switch (TypDeferral.expand(~annotation=ty.annotation, fn, arg)) {
+          /* `fn(String, _)` is `abs d -> fn(String, d)`, where nothing
+             is deferred. */
+          | Some(abs) => apply_written_abs(abs)
+          | None =>
+            let fn = apply_written_abs(fn);
+            let arg = apply_written_abs(arg);
+            beta(fn, arg)
+            |> Option.value(~default=TypParamAp(fn, arg) |> rewrap);
+          }
+        /* Terms as the user wrote them */
+        | Unknown(Hole(MultiHole(_)))
+        | ProofOf(_) => ty
+        | Unknown(Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | List(_)
+        | Arrow(_)
+        | Sum(_)
+        | Prod(_)
+        | ExplicitNonlabel
+        | Label(_)
+        | TupLabel(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | Poly(_)
+        | TypAbs(_)
+        | TypParamAp(_)
+        | TypTuple(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | Sig(_) => continue(ty)
+        };
+      },
+    ty,
+  );
+
 /* Keep argument groups intact: R(a, b)(c) has two beta steps. */
 type recursive_spine = {
   head: t,

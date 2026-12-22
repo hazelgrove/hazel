@@ -927,6 +927,31 @@ let tests = (
       )
     ),
     test_case(
+      "a module's type shows with its type function applied",
+      `Quick,
+      () => {
+        let info =
+          find(
+            infos(
+              "module M = { type F(a) = + N + C(a); type I = F(Int) } in let x : M.I = N in x",
+            ),
+            ~f=info =>
+            switch (info) {
+            | InfoTyp({ message: Some(TypOk(WHNormalizedTo(_))), _ }) =>
+              true
+            /* Only the info of the projection `M.I` is sought. */
+            | _ => false
+            }
+          );
+        check(
+          string,
+          "M.I and what it is",
+          "M . I + N + C ( Int )",
+          String.concat(~sep=" ", List.map(inspect(info), ~f=t => t.text)),
+        );
+      },
+    ),
+    test_case(
       "an alias's name and its whole head show one kind",
       `Quick,
       () => {

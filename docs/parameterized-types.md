@@ -372,6 +372,12 @@ the way stops it, wherever it is met, so that neither
 polymorphic `Some`. For that, a module's exports keep their applications
 unreduced (`Typ.normalize(~apply=false)`).
 
+Such an export, `(abs a -> + N + C(a))(Int)`, is shown to the user applied, as
+`+ N + C(Int)`: `TypToSegment` puts every type it prints through
+`Typ.apply_written_abs`, which reduces the applications of a written `abs`.
+That needs no context and expands no name, so `M.T` stays `M.T`, and a
+recursive family's application stays as it is.
+
 When several sum types in scope declare a constructor of the same name,
 `ConstructorStaticsHelpers.lookup_ctr_for_ana` picks the entry declared in
 the sum that the expected type denotes (by declaration id), as for

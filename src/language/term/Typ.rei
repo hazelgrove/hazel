@@ -274,6 +274,13 @@ let unroll: (Ctx.t, t) => option(t);
    function (looking through parens). */
 let beta: (t, t) => option(t);
 
+/* ty as it is displayed: each application of a written type function
+   reduced, so that `(abs a -> [a])(Int)` reads `[Int]`. A module exports its
+   types with such applications (ModuleHelpers.expand_locals). This needs no
+   context and expands no name: `Option(Int)`, `M.T(Int)` and a recursive
+   family's application stay as they are. */
+let apply_written_abs: t => t;
+
 /* The Rec at the head of zero or more type applications. */
 let recursive_head: t => option(t);
 
