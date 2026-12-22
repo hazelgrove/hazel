@@ -917,14 +917,11 @@ let x : M.U = true in
 x|},
   );
 
-/* A signature's items are resolved in the outer ctx, not where its type
-   members are bound (known gap, #2732; modules-ii part 1 fixes it). The
-   [T] in [x]'s type names the member [type T = Bool], but desugaring drops
-   the member and the written [T] finds the first outer [T], so [m.x] is
-   Int: a false error. */
+/* The [T] in [x]'s type names the member [type T = Bool], not the first
+   outer [T], Int, nor the second, String. */
 let test_sig_item_names_its_own_type_member =
-  skip_known_bug(
-    ~fixed_errors=0,
+  reports_errors(
+    0,
     "A signature's item names its own type member, not an outer alias",
     {|type T = Int in
 type T = String in
@@ -1037,6 +1034,135 @@ let test_sig_annotation_not_captured_by_module_item =
     ~fixed_errors=1,
     "A signature annotation's type is not captured by the module's own type item",
     {|type T = Int in let m : { let x : T } = { type T = Bool; let x = 1 } in m.x + 1|},
+  );
+
+/* A signature's type member is in scope in the items after it, wherever the
+   signature is written (2955/F16). Each program's type is read through the
+   signature, so it is the member's definition. */
+let test_sig_type_member_in_scope =
+  Alcotest.test_case(
+    "a signature's type member is in scope in the items after it", `Quick, () =>
+    List.iter(
+      [
+        (
+          "Int",
+          {|module M : { type T = Int; let x : T } = { type T = Int; let x = 3 } in M.x|},
+        ),
+        (
+          "Int",
+          {|module M : { type t = Int; let x : t } = { type t = Int; let x = 3 } in M.x|},
+        ),
+        (
+          "Int",
+          {|let m : { type T = Int; let x : T } = { type T = Int; let x = 3 } in m.x|},
+        ),
+        (
+          "Int",
+          {|let m : { type t = Int; let x : t } = { type t = Int; let x = 3 } in m.x|},
+        ),
+        (
+          "Int",
+          {|(fun (m : { type T = Int; let x : T }) -> m.x)({ type T = Int; let x = 3 })|},
+        ),
+        (
+          "Int",
+          {|let f = fun (m : { type t = Int; let x : t }) -> m.x in f({ let x = 3 })|},
+        ),
+        (
+          "Int",
+          {|type S = { type T = Int; let x : T } in let m : S = { let x = 3 } in m.x|},
+        ),
+        /* the member's type, not the outer alias it shadows */
+        (
+          "Int",
+          {|type T = Bool in module M : { type T = Int; let x : T } = { type T = Int; let x = 3 } in M.x|},
+        ),
+        /* [U] is the outer [T], also where the member [T] shadows it */
+        (
+          "Bool",
+          {|type T = Bool in module M : { type U = T; type T = Int; let x : U; let y : T } = { let x = true; let y = 3 } in M.x && true|},
+        ),
+        (
+          "Bool",
+          {|type T = Bool in type U = T in let m : { type T = Int; let x : U; let y : T } = { let x = true; let y = 2 } in m.x && true|},
+        ),
+        /* a nested signature sees the outer signature's members */
+        (
+          "Int",
+          {|module M : { type T = Int; let n : { type U = T; type T = Bool; let y : U; let z : T } } = { let n = { let y = 3; let z = true } } in M.n.y|},
+        ),
+        (
+          "(Bool, Int)",
+          {|module M : { type F(a) = (a, Int); let x : F(Bool) } = { let x = (true, 3) } in M.x|},
+        ),
+        (
+          "Int",
+          {|module M : { type L = +Nil +Cons(Int, L); let x : L } = { type L = +Nil +Cons(Int, L); let x = Cons(1, Nil) } in case M.x | Nil => 0 | Cons(n, _) => n end|},
+        ),
+      ],
+      ~f=((ty, src)) => {
+        let exp = parse_exp(src);
+        let map = statics(exp);
+        Alcotest.(check(list(testable_issue)))(
+          src,
+          [],
+          List.map(errors(map), ~f=((_, ms)) => Marks(ms)),
+        );
+        Alcotest.(check(option(string)))(
+          src,
+          Some(ty),
+          synthesized_type(~normalize=true, map, exp)
+          |> Option.map(~f=Language.Typ.pretty_print),
+        );
+      },
+    )
+  );
+
+/* The errors of a signature's items: a use before the member is declared,
+   a definition whose value does not have the member's type, and a type
+   function used as a type, marked once, at the use. */
+let test_sig_type_member_errors =
+  Alcotest.test_case(
+    "a signature's type member is checked where it is used",
+    `Quick,
+    () => {
+      let marks = src =>
+        List.concat_map(errors(statics(parse_exp(src))), ~f=snd);
+      let check_marks = (src, expected) =>
+        Alcotest.(check(list(testable_issue)))(
+          src,
+          expected,
+          List.map(marks(src), ~f=m => Marks([m])),
+        );
+      check_marks(
+        {|module M : { let y : T; type T = Int; let x : T } = { let y = 1; let x = 3 } in M.x|},
+        [Marks([TypFreeTypeVariable("T")])],
+      );
+      check_marks(
+        {|let m : { let y : T; type T = Int; let x : T } = { let y = 1; let x = 3 } in m.x|},
+        [Marks([TypFreeTypeVariable("T")])],
+      );
+      check_marks(
+        {|module M : { type F(a) = (a, Int); let x : F } = { let x = 3 } in M.x|},
+        [
+          Marks([
+            TypKindMismatch({
+              expected: Type,
+              actual: Language.TypKind.of_param_count(1),
+            }),
+          ]),
+        ],
+      );
+      Alcotest.(check(int))(
+        "a value of another type",
+        1,
+        List.length(
+          marks(
+            {|module M : { type T = Int; let x : T } = { let x = true } in M.x|},
+          ),
+        ),
+      );
+    },
   );
 
 let test_module_param_base_typ_not_bound =
@@ -1197,5 +1323,7 @@ let tests = (
     test_module_sig_resolved,
     test_sig_annotation_not_captured_by_module_item,
     test_module_param_base_typ_not_bound,
+    test_sig_type_member_in_scope,
+    test_sig_type_member_errors,
   ],
 );

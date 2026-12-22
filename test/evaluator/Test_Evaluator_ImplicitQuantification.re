@@ -22,6 +22,29 @@ let tests = (
       parse_and_evaluate_test("[]", {|module m : [a] = [] in m@<Int>|})
     ),
     test_case(
+      "a signature's type member is not a variable to quantify (2955/F16)",
+      `Quick,
+      () => {
+        parse_and_evaluate_test(
+          "4",
+          {|module M : { type T = Int; let x : T } = { type T = Int; let x = 3 } in M.x + 1|},
+        );
+        parse_and_evaluate_test(
+          "4",
+          {|module M : { type t = Int; let x : t } = { type t = Int; let x = 3 } in M.x + 1|},
+        );
+        parse_and_evaluate_test(
+          "true",
+          {|module M : { type t = Int; let f : t -> a -> a } = { type t = Int; let f = fun x -> fun y -> y } in (M@<Bool>).f(1)(true)|},
+        );
+        /* a variable that only a member's definition mentions */
+        parse_and_evaluate_test(
+          "3",
+          {|module M : { type t = a; let f : t -> a } = { let f = fun x -> x } in (M@<Int>).f(3)|},
+        );
+      },
+    ),
+    test_case(
       "a quantified module literal can be instantiated (2955/F9)",
       `Quick,
       () => {

@@ -248,7 +248,7 @@ let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list(string) => {
         go_sig(bound, rest);
       | SigType(tp, ty) =>
         let (bound, params) =
-          switch (TypeDecl.head_of(tp)) {
+          switch (TPat.head_of(tp)) {
           | Some((name, _, params)) => (
               [TyVar.written(name), ...bound],
               params,

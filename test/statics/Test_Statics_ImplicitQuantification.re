@@ -625,6 +625,28 @@ let tests = (
       },
     ),
     test_case(
+      "a signature's type member is not quantified, a free variable beside it is (2955/F16)",
+      `Quick,
+      () => {
+        let def = "{ type t = Int; let f = fun x -> fun y -> y }";
+        List.iter(
+          [
+            "module M : { type t = Int; let f : t -> a -> a } = "
+            ++ def
+            ++ " in M",
+            "let m : { type t = Int; let f : t -> a -> a } = "
+            ++ def
+            ++ " in m",
+          ],
+          ~f=src => {
+            no_errors(src);
+            check(string, src, "poly a -> (f=Int -> a -> a)", typ_of(src));
+            check(bool, src, true, implicit_poly(src));
+          },
+        );
+      },
+    ),
+    test_case(
       "a let annotation is quantified",
       `Quick,
       () => {

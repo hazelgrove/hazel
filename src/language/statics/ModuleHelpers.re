@@ -21,9 +21,10 @@ type lowered = {
 
 /* Collect module variable references from type annotations.
    For M.T (= ProdProjection(Var("M"), Label("T"))), free_vars returns ["M"].
+   It does not look inside a signature, so that is desugared first.
    We filter to names that are expression variables (not type aliases). */
 let collect_module_refs_in_typ = (ctx: Ctx.t, id: Id.t, typ: Typ.t): CoCtx.t => {
-  Typ.free_vars(typ)
+  Typ.free_vars(Typ.desugar_sig(ctx, typ))
   |> List.filter_map(~f=TyVar.as_written)
   |> List.filter_map(~f=name =>
        Ctx.lookup_var(ctx, name)
@@ -62,7 +63,7 @@ let rec mpat_to_pat = (mp: MPat.t): Pat.t =>
   | Asc(inner, typ) =>
     IdTagged.fast_copy(
       MPat.rep_id(mp),
-      Pat.fresh(Asc(mpat_to_pat(inner), Typ.desugar_sig(Ctx.empty, typ))),
+      Pat.fresh(Asc(mpat_to_pat(inner), typ)),
     )
   | _ => IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(Wild))
   };
@@ -177,8 +178,10 @@ let labeled_tuple_exp = (exports: list(value_export)): Exp.t => {
   Exp.fresh(Tuple(fields));
 };
 
+/* The types become annotations in the expansion, which nobody wrote: an
+   unbound name in them is marked where it was written, and not again. */
 let extract_ana_labels = (ana: Typ.t): list((Var.t, Typ.t)) =>
-  switch (Typ.strip_wrappers(ana).term) {
+  switch (Typ.strip_wrappers(Typ.forget_tokens(ana)).term) {
   | Prod(fields) => fields |> List.filter_map(~f=Typ.match_tup_label)
   | _ => []
   };

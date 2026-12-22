@@ -191,16 +191,16 @@ let M = { let x = 1 } in M.x      -- WRONG: M parsed as Constructor pattern
 
 The statics has a fallback: if a capitalized name isn't a known constructor, it checks variable bindings. So `M.x` works in the body.
 
-### Type declarations in signatures don't work
+### Type declarations in signatures are not checked against the module
 
-Sig-level `type T = Int` entries are parsed but ignored during desugaring to labeled tuples. Only `let` entries in signatures contribute to the desugared type. This means:
+A signature's `type T = Int` is in scope in the items after it, which are checked at its definition (see Sig Desugaring). The module itself is not checked to declare `T`, or to declare it as `Int`:
 
 ```
--- This doesn't check T properly:
-let m : { type T = Int; let x : T } = { type T = Int; let x = 1 }
+-- No error, though the module declares no T:
+let m : { type T = Int; let x : T } = { let x = 1 }
 ```
 
-The `type T = Int` in the signature is simply dropped.
+A type member is always written with a definition: `type T` alone is not a form, and in `type T = ?` the member is the unknown type.
 
 ### Labeled tuple edge cases
 
@@ -286,6 +286,14 @@ Sig types in annotations are desugared to labeled tuples via `Typ.desugar_sig`:
 { let x : Int; let y : Bool }  -->  (x=Int, y=Bool)
 ```
 
+A type member is in scope in its own definition and in the items after it, nested signatures included. The labeled tuple has no place for it, so each use is replaced by the type it stands for: its definition, recursive if it mentions itself, or a type function if it has parameters. The substitution avoids capture, and a later member of the same name shadows an earlier one:
+
+```
+{ type T = Int; let x : T; let f : T -> a }  -->  (x=Int, f=Int -> a)
+```
+
+`Typ.normalize`, statics and the type printer all go through `desugar_sig`. An annotation keeps its signature until statics reads it, so that implicit quantification and the cursor inspector (`TypeDecl.bind_sig_item`) see the same scopes.
+
 This is a targeted transformation that only converts Sig nodes to Prod, preserving Parens and other type structure. It replaces `Typ.normalize` in the Asc cases to avoid stripping Parens wrappers from non-Sig type annotations.
 
 ### ID Preservation
@@ -318,7 +326,7 @@ For this resolution to work, `dot` precedence (10) must be tighter than `type_su
 **Known limitations** (require TypeMember enrichment — see `plans/module-future-work.md`):
 - Module-typed function parameters: `fun (m : { type T; let x : T }) -> m.T`
 - Function return values: `let m = some_fn() in m.T`
-- Signature type preservation: `SigType` entries dropped by `desugar_sig`
+- Signature type preservation: `desugar_sig` replaces a `SigType` entry's uses by its definition and keeps no member
 
 ### Sort Fallback Patterns
 

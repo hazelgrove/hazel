@@ -3076,25 +3076,15 @@ and uexp_to_info_map_core =
          nothing. */
       | Some(decl) when !Ctx.is_base_typ(decl.written) =>
         let m =
-          utpat_to_info_map(
-            ~at_alias_head=true,
-            ~alias_kind=decl.kind,
+          type_decl_to_info_map(
             ~ctx,
             ~ancestors=ancestors_inclusive,
-            ~warnings=Warning.type_binding(ctx, decl.written, decl.meaning),
             typat,
+            decl,
             m,
-          )
-          |> snd;
+          );
         let ty_def = decl.typ;
         let ctx_body = TypeDecl.bind(ctx, decl);
-        /* ctx_def: where the definition's info is read. The alias is in
-           scope there, as it was where its names were resolved. */
-        let ctx_def =
-          switch (decl.meaning) {
-          | Plain => TypeDecl.bind(~kind=Abstract, ctx, decl)
-          | Recursive(_) => ctx_body
-          };
         /* Constructors only for a definition that is itself a sum: an
            alias of an application, `type IntOption = Option(Int)`, must
            not shadow `Some`'s polymorphic schema with a monomorphic one. */
@@ -3157,7 +3147,10 @@ and uexp_to_info_map_core =
           | [] => Typ.get_sum_constructors(ctx, ty_def)
           | [_, ..._] =>
             Typ.get_sum_constructors(
-              TypeDecl.bind_params(ctx_def, List.concat(param_groups)),
+              TypeDecl.bind_params(
+                TypeDecl.bind_in_def(ctx, decl),
+                List.concat(param_groups),
+              ),
               def_body,
             )
           };
@@ -3181,18 +3174,6 @@ and uexp_to_info_map_core =
           go(~ctx=ctx_body, ~ana, body, m);
         /* Make sure types don't escape their scope */
         let ty_escape = Typ.subst(ty_def, decl.binder, ty_body);
-        /* The definition as resolved above, where the alias and any
-           head parameters bind themselves, so the info names each binder
-           as ty_def does. */
-        let m =
-          resolved_utyp_to_info_map(
-            ~ctx=TypeDecl.bind_params(ctx_def, decl.params),
-            ~ancestors=ancestors_inclusive,
-            ~expects=TypExpectation.AnyKindExpected,
-            decl.def,
-            m,
-          )
-          |> snd;
         let typ_refs =
           ModuleHelpers.collect_module_refs_in_typ(
             ctx,
@@ -4395,10 +4376,36 @@ and utyp_to_ty_and_info_map =
     (~ctx, ~ancestors, utyp: Typ.t, m: Map.t): (Info.typ, Typ.t, Map.t) => {
   let (info, m) = utyp_to_info_map(~ctx, ~ancestors, utyp, m);
   let ty =
-    Kinding.erase_kind_errors(ctx, info.user_term)
-    |> Typ.desugar_sig(ctx)
+    Typ.desugar_sig(ctx, info.user_term)
+    |> Kinding.erase_kind_errors(ctx)
     |> Typ.unbound_to_unknown(ctx);
   (info, ty, m);
+}
+/* Info for the head [tpat] and the definition of the type declaration that
+   resolved to [decl] in ctx. The definition is read where the alias and its
+   parameters are in scope, as its names were resolved, so the info names
+   each binder as the declared type does. */
+and type_decl_to_info_map =
+    (~ctx, ~ancestors, tpat: TPat.t, decl: TypeDecl.t, m: Map.t): Map.t => {
+  let (_, m) =
+    utpat_to_info_map(
+      ~at_alias_head=true,
+      ~alias_kind=decl.kind,
+      ~ctx,
+      ~ancestors,
+      ~warnings=Warning.type_binding(ctx, decl.written, decl.meaning),
+      tpat,
+      m,
+    );
+  let (_, m) =
+    resolved_utyp_to_info_map(
+      ~ctx=TypeDecl.bind_in_def(ctx, decl),
+      ~ancestors,
+      ~expects=TypExpectation.AnyKindExpected,
+      decl.def,
+      m,
+    );
+  m;
 }
 /* Info for a type resolve_vars has already resolved: ctx binds each name
    it refers to as resolve_vars resolved it, and its binders, named apart
@@ -5136,21 +5143,15 @@ and resolved_utyp_to_info_map =
       add(~typ_kind=body_info.typ_kind, m);
     }
   | Sig(items) =>
-    let m =
+    let (_, m) =
       List.fold_left(
-        ~f=
-          (m, item: Sig.t) => {
-            let (_, _, m) =
-              any_to_info_map(
-                ~ctx,
-                ~ancestors=ancestors_inclusive,
-                Sig(item),
-                m,
-              );
-            m;
-          },
-        ~init=m,
         items,
+        ~init=(ctx, m),
+        ~f=((ctx, m), item) => {
+          let (_, _, m) =
+            sig_to_info_map(~ctx, ~ancestors=ancestors_inclusive, item, m);
+          (TypeDecl.bind_sig_item(ctx, item), m);
+        },
       );
     add(~typ_kind=TypKind.Type, m);
   };
@@ -5545,8 +5546,8 @@ and sig_to_info_map =
       m: Map.t,
     )
     : (CoCtx.t, Any.t, Map.t) => {
-  /* NOTE: This function is only used for signature items that are not properly positioned in signatures.
-     Properly positioned signature items are handled in the signature cases of typ_to_info_map. */
+  /* ctx is where the item is written: in a signature, the type members
+     before it are in scope. */
   let ids = IdTagged.ids(s_term);
   let cls = Cls.Sig(Sig.cls_of_term(s_term.term));
   let add_sig_info = m =>
@@ -5587,8 +5588,23 @@ and sig_to_info_map =
       );
     (CoCtx.empty, Sig(s_term), add_sig_info(m));
   | SigType(tp, t) =>
-    let (_, _, m) = any_to_info_map(~ctx, ~ancestors, TPat(tp), m);
-    let (_, _, m) = any_to_info_map(~ctx, ~ancestors, Typ(t), m);
+    let m =
+      switch (TypeDecl.resolve(ctx, tp, t)) {
+      | Some(decl) when !Ctx.is_base_typ(decl.written) =>
+        type_decl_to_info_map(~ctx, ~ancestors, tp, decl, m)
+      | Some(_)
+      | None =>
+        let (_, m) =
+          utpat_to_info_map(~at_alias_head=true, ~ctx, ~ancestors, tp, m);
+        utyp_to_info_map(
+          ~ctx,
+          ~ancestors,
+          ~expects=TypExpectation.AnyKindExpected,
+          t,
+          m,
+        )
+        |> snd;
+      };
     (CoCtx.empty, Sig(s_term), add_sig_info(m));
   };
 }

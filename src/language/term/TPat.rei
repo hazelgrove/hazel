@@ -27,6 +27,13 @@ let unwrap_parens: t => t;
    binds: `T` for `T`, `T(a, b)` and `(T)`; None for holes and tuples. */
 let head_name_of: t => option(TyVar.t);
 
+/* The name the head of a type declaration binds, the type pattern that binds
+   it, and the head's parameters. None when it names no alias. */
+let head_of: t => option((TyVar.t, t, list(t)));
+
+/* The head of a type declaration with its name and parameters replaced. */
+let rename_head: (TyVar.t, list(t), t) => t;
+
 /* The binders of a single or multi-binder pattern, after removing any
    enclosing parentheses: `(a, b)` gives [a, b]; any other pattern gives
    itself as a singleton, unwrapped (`(a)` gives the inner `a` node, with

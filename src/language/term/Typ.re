@@ -1011,81 +1011,39 @@ and resolve_vars_in_sig =
     let (ctx, item) =
       switch (item.term) {
       | SigType(tp, ty) =>
-        switch (TPat.unwrap_parens(tp).term) {
-        | Param(head, params) =>
-          let ctx =
-            switch (TPat.head_name_of(head)) {
-            | Some(name) =>
-              Ctx.extend_tvar(
-                ctx,
-                {
-                  name,
-                  id: TPat.rep_id(TPat.unwrap_parens(head)),
-                  kind: Abstract,
-                  typ_kind: TypKind.of_param_count(List.length(params)),
-                },
-              )
-            | None => ctx
+        switch (TPat.head_of(tp)) {
+        | Some((name, head, params)) =>
+          let typ_kind =
+            switch (params) {
+            | [] => TypKind.Type
+            | [_, ..._] => TypKind.of_param_count(List.length(params))
             };
-          let (rhs_ctx, rev_params) =
-            List.fold_left(
+          let (ctx, name, _) =
+            bind_tvar(ctx, ~name, ~typ_kind, head, Abstract);
+          let (ctx_def, params) =
+            List.fold_map(
               params,
-              ~init=(ctx, []),
-              ~f=((ctx, acc), p) => {
-                let (ctx, p) = bind_tpat_abstract(ctx, p);
-                (ctx, [p, ...acc]);
-              },
+              ~init=ctx,
+              ~f=bind_tpat_abstract(~skip_base=true),
             );
-          let rec map_param = (tp: TPat.t): TPat.t =>
-            switch (tp.term) {
-            | Parens(inner) => {
-                ...tp,
-                term: Parens(map_param(inner)),
-              }
-            | Param(head, _) => {
-                ...tp,
-                term: Param(head, List.rev(rev_params)),
-              }
-            | Var(_)
-            | Tuple(_)
-            | Invalid(_)
-            | EmptyHole
-            | MultiHole(_) => tp
-            };
           (
             ctx,
             {
               ...item,
-              term: SigType(map_param(tp), resolve_vars(rhs_ctx, ty)),
+              term:
+                SigType(
+                  TPat.rename_head(name, params, tp),
+                  resolve_vars(ctx_def, ty),
+                ),
             }: TermBase.Sig.t,
           );
-        | Var(_)
-        | Tuple(_)
-        | Parens(_)
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_) =>
-          let ctx =
-            switch (TPat.tyvar_of_utpat(tp)) {
-            | Some(name) =>
-              Ctx.extend_tvar(
-                ctx,
-                {
-                  name,
-                  id: TPat.rep_id(TPat.unwrap_parens(tp)),
-                  kind: Abstract,
-                  typ_kind: TypKind.Type,
-                },
-              )
-            | None => ctx
-            };
-          (
+        | None => (
             ctx,
             {
               ...item,
               term: SigType(tp, resolve_vars(ctx, ty)),
             }: TermBase.Sig.t,
-          );
+          )
         }
       | SigLet(_)
       | Invalid(_)
@@ -2241,6 +2199,115 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
   };
 };
 
+[@deriving show({ with_path: false })]
+type alias_def =
+  | Plain
+  | Recursive(t);
+
+let recursive_def = (tpat: TPat.t, def: t): alias_def =>
+  switch (TPat.tyvar_of_utpat(tpat)) {
+  | Some(name) when List.exists(free_vars(def), ~f=TyVar.equal(name)) =>
+    Recursive(Rec(tpat, def) |> temp)
+  | Some(_)
+  | None => Plain
+  };
+
+let type_function = (params: list(TPat.t), body: t): t =>
+  switch (params) {
+  | [] => body
+  | [param] => TypAbs(param, body) |> temp
+  | [_, ..._] => TypAbs(TPat.fresh(Tuple(params)), body) |> temp
+  };
+
+let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
+  let (term, rewrap) = unwrap(ty);
+  switch (term) {
+  | Sig(items) => Prod(sig_fields(ctx, [], items)) |> rewrap
+  | Parens(t) => Parens(desugar_sig(ctx, t)) |> rewrap
+  | Projector(_, t) => desugar_sig(ctx, t)
+  | Arrow(t1, t2) =>
+    Arrow(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
+  | TypParamAp(t1, t2) =>
+    TypParamAp(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
+  | Prod(ts) => Prod(List.map(~f=desugar_sig(ctx), ts)) |> rewrap
+  | List(t) => List(desugar_sig(ctx, t)) |> rewrap
+  | TypAbs(tp, t) => TypAbs(tp, desugar_sig(ctx, t)) |> rewrap
+  | TupLabel(label, ty) =>
+    TupLabel(desugar_sig(ctx, label), desugar_sig(ctx, ty)) |> rewrap
+  | Sum(sm) =>
+    Sum(ConstructorMap.map(Option.map(~f=desugar_sig(ctx)), sm)) |> rewrap
+  | Rec(tpat, t) => Rec(tpat, desugar_sig(ctx, t)) |> rewrap
+  | Poly(tpat, t) => Poly(tpat, desugar_sig(ctx, t)) |> rewrap
+  | ProdProjection(t, label) =>
+    ProdProjection(desugar_sig(ctx, t), label) |> rewrap
+  | ProdExtension(t1, t2) =>
+    ProdExtension(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | ProofOf(_) => ty
+  | TypTuple(ts) => TypTuple(List.map(~f=desugar_sig(ctx), ts)) |> rewrap
+  };
+}
+/* The fields a signature's items declare. [members] are the type members
+   declared so far, innermost first, each with the type it stands for, which
+   mentions no member. They are substituted all at once: an earlier member's
+   definition may name an outer type that a later member shadows. */
+and sig_fields =
+    (ctx: Ctx.t, members: list((TPat.t, t)), items: list(TermBase.Sig.t))
+    : list(t) =>
+  switch (items) {
+  | [] => []
+  | [item, ...items] =>
+    let expand = ty => {
+      let (binders, defs) = List.unzip(members);
+      subst_many(defs, binders, ty);
+    };
+    switch (item.term) {
+    | SigLet(pat) =>
+      let field =
+        sig_let_field(pat)
+        |> Option.map(~f=((name, typ)) =>
+             TupLabel(
+               Label(name) |> temp,
+               switch (typ) {
+               | Some(typ) => expand(desugar_sig(ctx, typ))
+               | None => Unknown(Internal) |> temp
+               },
+             )
+             |> temp
+           );
+      Option.to_list(field) @ sig_fields(ctx, members, items);
+    | SigType(tp, def) =>
+      switch (TPat.head_of(tp)) {
+      | Some((name, binder, params)) =>
+        let def = type_function(params, desugar_sig(ctx, def));
+        let def =
+          switch (recursive_def(binder, def)) {
+          | Plain => def
+          | Recursive(ty_rec) => ty_rec
+          };
+        let shadowed = ((b, _)) =>
+          Option.exists(TPat.tyvar_of_utpat(b), ~f=TyVar.equal(name));
+        sig_fields(
+          ctx,
+          [
+            (binder, expand(def)),
+            ...List.filter(members, ~f=m => !shadowed(m)),
+          ],
+          items,
+        );
+      | None => sig_fields(ctx, members, items)
+      }
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => sig_fields(ctx, members, items)
+    };
+  };
+
 let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t => {
   let normalize = normalize(~rec_counter=rec_counter + 1, ~expand);
   let (term, rewrap) = unwrap(ty);
@@ -2302,99 +2369,7 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
     let (ctx, tpat, ty) = under_binder(ctx, tpat, ty);
     TypAbs(tpat, normalize(ctx, ty)) |> rewrap;
   | ProofOf(_) => ty // Todo: should we normalize this?
-  | Sig(items) =>
-    /* Desugar signature to labeled tuple type:
-       { let x : Int; let y : Bool } => (x=Int, y=Bool)
-       Type aliases (SigType) don't contribute to the exported type. */
-    let fields =
-      items
-      |> List.filter_map(~f=(item: Sig.t) =>
-           switch (item.term) {
-           | SigLet(pat) =>
-             /* Extract name and type from pattern.
-                let x : T => name="x", typ=T
-                let x     => name="x", typ=Unknown */
-             sig_let_field(pat)
-             |> Option.map(~f=((name, typ)) =>
-                  TupLabel(
-                    Label(name) |> temp,
-                    switch (typ) {
-                    | Some(typ) => normalize(ctx, typ)
-                    | None => Unknown(Internal) |> temp
-                    },
-                  )
-                  |> temp
-                )
-           | SigType(_, _)
-           | Invalid(_)
-           | EmptyHole
-           | MultiHole(_) => None
-           }
-         );
-    switch (fields) {
-    | [] => Prod([]) |> rewrap
-    | _ => normalize(ctx, Prod(fields) |> rewrap)
-    };
-  };
-};
-
-let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
-  let (term, rewrap) = unwrap(ty);
-  switch (term) {
-  | Sig(items) =>
-    let fields =
-      items
-      |> List.filter_map(~f=(item: Sig.t) =>
-           switch (item.term) {
-           | SigLet(pat) =>
-             sig_let_field(pat)
-             |> Option.map(~f=((name, typ)) =>
-                  TupLabel(
-                    Label(name) |> temp,
-                    switch (typ) {
-                    | Some(typ) => desugar_sig(ctx, typ)
-                    | None => Unknown(Internal) |> temp
-                    },
-                  )
-                  |> temp
-                )
-           | SigType(_, _)
-           | Invalid(_)
-           | EmptyHole
-           | MultiHole(_) => None
-           }
-         );
-    switch (fields) {
-    | [] => Prod([]) |> rewrap
-    | _ => Prod(fields) |> rewrap
-    };
-  | Parens(t) => Parens(desugar_sig(ctx, t)) |> rewrap
-  | Projector(_, t) => desugar_sig(ctx, t)
-  | Arrow(t1, t2) =>
-    Arrow(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
-  | TypParamAp(t1, t2) =>
-    TypParamAp(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
-  | Prod(ts) => Prod(List.map(~f=desugar_sig(ctx), ts)) |> rewrap
-  | List(t) => List(desugar_sig(ctx, t)) |> rewrap
-  | TypAbs(tp, t) => TypAbs(tp, desugar_sig(ctx, t)) |> rewrap
-  | TupLabel(label, ty) =>
-    TupLabel(desugar_sig(ctx, label), desugar_sig(ctx, ty)) |> rewrap
-  | Sum(sm) =>
-    Sum(ConstructorMap.map(Option.map(~f=desugar_sig(ctx)), sm)) |> rewrap
-  | Rec(tpat, t) => Rec(tpat, desugar_sig(ctx, t)) |> rewrap
-  | Poly(tpat, t) => Poly(tpat, desugar_sig(ctx, t)) |> rewrap
-  | ProdProjection(t, label) =>
-    ProdProjection(desugar_sig(ctx, t), label) |> rewrap
-  | ProdExtension(t1, t2) =>
-    ProdExtension(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | ExplicitNonlabel
-  | Label(_)
-  | ProofOf(_) => ty
-  | TypTuple(ts) => TypTuple(List.map(~f=desugar_sig(ctx), ts)) |> rewrap
+  | Sig(_) => normalize(ctx, desugar_sig(ctx, ty))
   };
 };
 
@@ -2571,19 +2546,6 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
     };
   go(~depth=0, ctx, a, b);
 };
-
-[@deriving show({ with_path: false })]
-type alias_def =
-  | Plain
-  | Recursive(t);
-
-let recursive_def = (tpat: TPat.t, def: t): alias_def =>
-  switch (TPat.tyvar_of_utpat(tpat)) {
-  | Some(name) when List.exists(free_vars(def), ~f=TyVar.equal(name)) =>
-    Recursive(Rec(tpat, def) |> temp)
-  | Some(_)
-  | None => Plain
-  };
 
 let canonicalize = (ctx: Ctx.t, ty: t): t =>
   normalize(~expand=_ => false, ctx, ty);

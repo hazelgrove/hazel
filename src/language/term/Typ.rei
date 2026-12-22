@@ -331,9 +331,13 @@ let weak_head_normalize: (~rec_counter: int=?, Ctx.t, t) => t;
 let normalize:
   (~rec_counter: int=?, ~expand: TyVar.t => bool=?, Ctx.t, t) => t;
 
-/* Targeted Sig desugaring: Only converts Sig nodes to Prod (labeled tuples),
-   preserving Parens and everything else. Use this instead of normalize when
-   you need to desugar Sig types without stripping Parens wrappers. */
+/* The type with each signature in it as the labeled tuple type it describes:
+   `{ type T = Int; let x : T }` is `(x=Int)`. A signature's type member is in
+   scope in its own definition and in the items after it. The tuple type has
+   no place for the member, so each of those uses is replaced by the type the
+   member stands for, as an alias declared so would (recursive, or a type
+   function when it has parameters). Nothing outside signatures changes, so
+   use this instead of normalize to keep Parens wrappers. */
 let desugar_sig: (Ctx.t, t) => t;
 
 /* [has_fun] with lazy alias resolution: resolves Var heads on demand
@@ -354,6 +358,11 @@ let has_fun_up_to_aliases: (~on_visit: t => unit=?, Ctx.t, t) => bool;
    safe): alpha-differing binders are not renamed, and comparisons deeper
    than the recursion cap report unequal rather than failing. */
 let equal_up_to_aliases: (Ctx.t, t, t) => bool;
+
+/* The type function `abs a, b -> body` that the head parameters of a type
+   declaration `type T(a, b) = body` make of its definition; [body] itself
+   without parameters. */
+let type_function: (list(TPat.t), t) => t;
 
 /* Whether a type alias bound by [tpat] is recursive, given its definition
    [def]: Recursive(`rec tpat -> def`) when [def] mentions the alias's name,

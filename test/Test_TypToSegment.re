@@ -17,6 +17,92 @@ open Language;
 let settings =
   ProjectorInfo.seg_settings(~inline=true, ~show_implicit_quantifiers=true);
 
+/* The three places that turn a signature into a labeled tuple type
+   (desugar_sig, normalize and the type printer) agree on what its type
+   members stand for (2955/F16). The names are as written: no
+   resolution has named them apart. */
+let signature_tests = [
+  test_case(
+    "a signature's type members are replaced by their definitions", `Quick, () =>
+    List.iter(
+      [
+        ("{ type T = Int; let x : T }", "(x=Int)"),
+        (
+          "{ type T = U; type U = Int; let x : T; let y : U }",
+          "(x=U, y=Int)",
+        ),
+        (
+          "{ type T = Int; type T = (T, T); let x : T }",
+          "(x=rec T -> (T, T))",
+        ),
+        ("{ let x : T; type T = Int; let y : T }", "(x=T, y=Int)"),
+        (
+          "{ type T = Int; let n : { type U = T; type T = Bool; let y : U; let z : T }; let w : T }",
+          "(n=(y=Int, z=Bool), w=Int)",
+        ),
+        ("{ type T = ?; let x : T }", "(x=?)"),
+        ("{ type T = Int; let x : poly T -> T }", "(x=poly T -> T)"),
+        ("{ type T = Int; let x }", "(x=?)"),
+        ("{ type T = Int }", "()"),
+      ],
+      ~f=((src, expected)) => {
+        let ty =
+          switch (Test_Statics_Prelude.parse_exp("? : " ++ src).term) {
+          | Asc(_, ty) => ty
+          /* the program is an ascription; any other parse is a failure */
+          | _ => failf("not an ascription: %s", src)
+          };
+        check(
+          string,
+          "desugar_sig " ++ src,
+          expected,
+          Typ.pretty_print(Typ.desugar_sig(Ctx.empty, ty)),
+        );
+        check(
+          string,
+          "canonicalize " ++ src,
+          expected,
+          Typ.pretty_print(Typ.canonicalize(Ctx.empty, ty)),
+        );
+        let printed = ty =>
+          Printer.of_segment(
+            ~holes="?",
+            TypToSegment.typ_to_segment(~settings, ty),
+          );
+        check(
+          string,
+          "printed " ++ src,
+          printed(Typ.desugar_sig(Ctx.empty, ty)),
+          printed(ty),
+        );
+      },
+    )
+  ),
+  test_case(
+    "a member's definition is not captured by a binder at its use",
+    `Quick,
+    () => {
+      let ty =
+        switch (
+          Test_Statics_Prelude.parse_exp(
+            "? : { type T = a; let x : poly a -> (T, a) }",
+          ).
+            term
+        ) {
+        | Asc(_, ty) => Typ.desugar_sig(Ctx.empty, ty)
+        /* the program is an ascription; any other parse is a failure */
+        | _ => fail("not an ascription")
+        };
+      check(
+        list(string),
+        "free",
+        ["a"],
+        List.map(~f=TyVar.written, Typ.free_vars(ty)),
+      );
+    },
+  ),
+];
+
 /* The ids of the tiles alone. Code.re classes tiles and ignores Grout and
    Secondary, so this is the set of ids a decoration can actually colour. */
 let rec tile_ids = (s: Segment.t): list(Id.t) =>
@@ -648,6 +734,7 @@ let shown_var_tests = [
 ];
 
 let tests = [
+  ("TypToSegment.Signatures", signature_tests),
   ("TypToSegment.Regions", region_tests),
   ("TypToSegment.ShownVars", shown_var_tests),
   (

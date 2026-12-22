@@ -20,10 +20,6 @@ type t = {
   typ: Typ.t,
 };
 
-/* The name the head of a declaration binds, the type pattern that binds it,
-   and the head's parameters. None when it names no alias. */
-let head_of: TPat.t => option((TyVar.t, TPat.t, list(TPat.t)));
-
 /* The declaration `type tpat = def` where [ctx] is in scope. None when
    [tpat] names no alias. */
 let resolve: (Ctx.t, TPat.t, Typ.t) => option(t);
@@ -31,6 +27,14 @@ let resolve: (Ctx.t, TPat.t, Typ.t) => option(t);
 /* [ctx] extended with the alias, standing for [typ] or, by default, for its
    own meaning. */
 let bind: (~kind: Ctx.kind=?, Ctx.t, t) => Ctx.t;
+
+/* [ctx] extended with what the declaration's own definition may mention:
+   the alias, abstract unless it is recursive, and the parameters. */
+let bind_in_def: (Ctx.t, t) => Ctx.t;
+
+/* [ctx] extended with the type member a signature's item declares, if any:
+   it is in scope in the items after it. */
+let bind_sig_item: (Ctx.t, Sig.t) => Ctx.t;
 
 /* [ctx] extended with the parameters of a declaration, each abstract. */
 let bind_params: (Ctx.t, list(TPat.t)) => Ctx.t;
