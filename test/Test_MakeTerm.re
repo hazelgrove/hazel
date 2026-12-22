@@ -51,6 +51,38 @@ let tests =
           List.range(80, 101),
         )
       ),
+      test_case(
+        "Long text is split only after a tile expecting a root operand",
+        `Quick,
+        () =>
+        List.iter(
+          ~f=
+            ((text, expected)) =>
+              check(
+                Alcotest.bool,
+                text,
+                expected,
+                Haz3lcore.Parser.(
+                  is_split_point(
+                    ~root=Exp,
+                    " ",
+                    Option.value_exn(to_zipper(~root=Exp, text)),
+                  )
+                ),
+              ),
+          [
+            ("let a = 1 in ", true),
+            ("a; ", true),
+            ("a + ", true),
+            ("let a = 1 in # comment # ", true),
+            ("a ", false),
+            ("let a = 1 ", false),
+            ("a : ", false),
+            ("a : (T) ", false),
+            ("a : (T) ... ", false),
+          ],
+        )
+      ),
       test_case("Float literal", `Quick, () =>
         exp_check(float(2.000000), "2.000000")
       ),
