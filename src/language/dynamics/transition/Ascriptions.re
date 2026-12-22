@@ -77,12 +77,11 @@ let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool => {
    label once. The statics put a program's own tuples in their types' order
    before it runs, so only a value made elsewhere meets its type in another
    order: a JS object from the library (HazelLibCore.of_js), its fields in
-   the order of the object's keys (^ticket(703), Matthew, 2026-11-06). Pushed
+   the order of the object's keys. Pushed
    by position, such a tuple's fields each met another field's type, and a
    field whose type was not its own stayed stuck under it ((y = [1], x = 5)
    against (x = Int, y = [Int]) gave x = 5 : [Int]). None when there is
-   nothing to put in order: the tuple is then pushed by position, as
-   before. The `_`s below are each "not a labeled field", which any form
+   nothing to put in order: the tuple is then pushed by position. The `_`s below are each "not a labeled field", which any form
    but TupLabel on a Label is. */
 let in_type_order =
     (es: list(DHExp.t), tys: list(Typ.t)): option(list(DHExp.t)) => {

@@ -185,7 +185,7 @@ let tests = (
         );
       },
     ),
-    /* (^ticket(703)) a JS object's keys need not be in the labeled
+    /* a JS object's keys need not be in the labeled
        tuple's order: its fields go by label, a list field too */
     test_case(
       "an object's keys in another order than its type's fields",
@@ -233,7 +233,7 @@ let tests = (
         );
       },
     ),
-    /* (^ticket(736)) a JS array is a tuple where the type wants a tuple, a
+    /* a JS array is a tuple where the type wants a tuple, a
        list where it wants a list: by the parameter's declared type, down
        through a constructor's value and a recursive type */
     test_case(
@@ -440,7 +440,7 @@ let tests = (
         );
       },
     ),
-    /* ^ticket(520): the panel's modules as one program, built by Hazel from
+    /* the panel's modules as one program, built by Hazel from
        their texts rather than joined by the page */
     test_case(
       "runProgram: the panel's four rules, as through today's text join",
@@ -553,8 +553,8 @@ let tests = (
       "analyzeProgram and runProgram say how long they took",
       `Quick,
       () => {
-        /* (^ticket(671)) ms read 0, or a little below, in every build:
-           the clock was read twice at the end */
+        /* js_of_ocaml moves a clock read it takes for pure to the end,
+           which would make ms 0 */
         let ms = r => Js.float_of_number(Js.Unsafe.coerce(field(r, "ms")));
         let a = HazelLibCore.analyze_program(spec());
         check(bool, "analyzeProgram's ms is above 0", true, ms(a) > 0.);

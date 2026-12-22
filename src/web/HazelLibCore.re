@@ -110,7 +110,7 @@ let js_elements = (j: Js.Unsafe.any): list(Js.Unsafe.any) =>
 let js_kind = (j: Js.Unsafe.any): string =>
   Js.to_string(Js.typeof(Js.Unsafe.coerce(j)));
 
-/* (^ticket(736)) The type a function declares for its parameter, as its
+/* The type a function declares for its parameter, as its
    value has it after elaboration (a type's name already its definition):
    fun s : S -> ..., fun (m, t) : (Int, Bool) -> ..., or component by
    component, fun (m : Int, t : Bool) -> ..., or none. The `_`s of
@@ -211,7 +211,7 @@ let rec to_js = (v: Exp.t): Js.Unsafe.any =>
 /* A Hazel function as a JS function: its arguments, one or a tuple of
    several, go to Hazel, and its result comes back as a JS value. */
 and function_of = (f: Exp.t): Js.Unsafe.any => {
-  /* (^ticket(736)) its arguments read by the type it declares, if any:
+  /* its arguments read by the type it declares, if any:
      one argument by the whole type, several by the tuple's components */
   let param = param_type(f);
   Js.Unsafe.inject(
@@ -310,7 +310,7 @@ and of_js = (j: Js.Unsafe.any): Exp.t => {
   };
 }
 
-/* (^ticket(736)) A JS value as a Hazel value of type ty. A JS array cannot
+/* A JS value as a Hazel value of type ty. A JS array cannot
    say whether it is a tuple or a list ([3, 4] is either), and a list met
    with a product type is stuck: {tag: "Two", value: [3, true]} never
    matched Two(m, t). So the type decides, all the way down: an array is a
@@ -318,7 +318,7 @@ and of_js = (j: Js.Unsafe.any): Exp.t => {
    labeled tuple in the type's order, by its labels; a constructor's value
    by its own type in the sum; a number as the number type asks (a whole
    number for a Float is a Float). Where the type gives nothing to go by
-   (?, a type variable, a recursive type's own name), of_js as before. */
+   (?, a type variable, a recursive type's own name), of_js. */
 and of_js_at =
     (~recs: list((string, Typ.t)), ty: Typ.t, j: Js.Unsafe.any): Exp.t => {
   /* (a recursive type's own name, Cmd in Flip(Int, Cmd), is read as the
@@ -546,10 +546,9 @@ let analyze_program_spec = (spec: program_spec): program_analysis => {
 };
 
 /* milliseconds, for timing. A method call (Util.JsUtil.precise_timestamp),
-   which js_of_ocaml keeps where it is written. The inlined JS expression
-   this was before was taken for pure and moved to where its value is used,
-   after the call, so the build's `ms` was the difference of two clock
-   readings in a row: 0, or a little below. */
+   which js_of_ocaml keeps where it is written: it takes an inlined JS
+   expression for pure and moves it to where its value is used, after the
+   call it is to time. */
 let now = (): float => Util.JsUtil.precise_timestamp();
 
 let counts_js = (counts: list((string, int))): Js.Unsafe.any =>
