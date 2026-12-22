@@ -431,6 +431,9 @@ let typed_regressions = (
     typed_case("if at typ", "1 : if a then b else c"),
     typed_case("case at typ", "1 : case x | y => z end"),
     typed_case("if at pat", "fun if a then b else c -> 1"),
+    typed_case("if as a type's name", "type if a then b else c = Int in 1"),
+    typed_case("case as a type's name", "typfun case x | y => z end -> 1"),
+    typed_case("if as a rec type's name", "1 : rec if a then b else c -> Int"),
   ],
 );
 

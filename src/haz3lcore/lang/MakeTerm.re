@@ -1605,6 +1605,9 @@ and tpat_term: unsorted => TPat.term = {
   let ret = (term: TPat.term) => term;
   let hole = unsorted => TPat.hole(kids_of_unsorted(unsorted));
   fun
+  | tm when all_exp_only(~host=Sort.TPat, tm) =>
+    /* see typ_term: exp-only forms where a type's name belongs */
+    ret(MultiHole([hosted_exp(exp(tm))]))
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, tile)], []) =>
