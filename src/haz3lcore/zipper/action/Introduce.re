@@ -218,8 +218,11 @@ module Make =
   let already_parenthesized = (z: Zipper.t) => {
     let sibs = Siblings.trim_secondary(ZipperBase.sibs_with_sel(z));
     let parent = Ancestors.parent(z.relatives.ancestors);
-    Option.value_map(parent, ~default=false, ~f=(a: Ancestor.t) =>
-      Form.has_label_of(a.form, Parens)
+    (
+      switch (parent) {
+      | Some(Ancestor.Tile(a)) => Form.has_label_of(a.form, Parens)
+      | _ => false
+      }
     )
     && sibs
     |> (((l, r)) => l @ r)

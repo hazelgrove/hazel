@@ -101,7 +101,7 @@ let on_pointer_prop =
     name,
     Js_of_ocaml.Js.Unsafe.inject(
       Js_of_ocaml.Js.wrap_callback(evt =>
-        Bonsai.Effect.Expert.handle(handler(evt))
+        Bonsai.Effect.Expert.handle(~on_exn=raise, handler(evt))
       ),
     ),
   );
@@ -136,7 +136,7 @@ let schedule_checkpoint =
         Stdlib.Hashtbl.remove(checkpoint_timers, id);
         let checkpoint = AppBridge.checkpoint^(id);
         if (!Option.equal(String.equal, checkpoint, current)) {
-          Bonsai.Effect.Expert.handle(save(checkpoint));
+          Bonsai.Effect.Expert.handle(~on_exn=raise, save(checkpoint));
         };
       }),
       checkpoint_delay_ms,

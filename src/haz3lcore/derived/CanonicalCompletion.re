@@ -2462,7 +2462,8 @@ let derive_insertions =
           | Tile(t) => List.iter(~f=collect, t.children)
           | Grout(_)
           | Secondary(_)
-          | Projector(_) => ()
+          | Projector(_)
+          | Splice(_) => ()
           };
         },
       sg,
@@ -2508,7 +2509,7 @@ let derive_insertions =
                 @ weave(rest, chrest);
               };
             weave(t.shards, t.children);
-          | (Grout(_) | Secondary(_) | Projector(_)) as p => [
+          | (Grout(_) | Secondary(_) | Projector(_) | Splice(_)) as p => [
               (LPiece(p), Hash_set.mem(orig_ids, Piece.id(p))),
             ]
           },
@@ -2523,7 +2524,7 @@ let derive_insertions =
       switch (l) {
       | LPiece(Secondary(_))
       | LPiece(Grout(_)) => None
-      | LPiece((Tile(_) | Projector(_)) as p) => Some(Piece.id(p))
+      | LPiece((Tile(_) | Projector(_) | Splice(_)) as p) => Some(Piece.id(p))
       | LShard(t, i) =>
         let os = originals_of(t);
         let qualifies =
@@ -2542,7 +2543,7 @@ let derive_insertions =
     switch (l) {
     | LPiece(Secondary(_))
     | LPiece(Grout(_)) => true
-    | LPiece(Tile(_) | Projector(_))
+    | LPiece(Tile(_) | Projector(_) | Splice(_))
     | LShard(_) => !orig
     };
   /* a run separated from its left content by a LINEBREAK lives on a
@@ -2566,7 +2567,7 @@ let derive_insertions =
           | None =>
             switch (fst(arr[j])) {
             | LPiece(Secondary(w)) when Secondary.is_linebreak(w) => immediate
-            | LPiece(Secondary(_) | Grout(_) | Tile(_) | Projector(_))
+            | LPiece(Secondary(_) | Grout(_) | Tile(_) | Projector(_) | Splice(_))
             | LShard(_) => walkable(arr[j]) ? go(j - 1) : None
             }
           }
@@ -2604,7 +2605,7 @@ let derive_insertions =
                   j + 1 < b
                     ? switch (fst(arr[j + 1])) {
                       | LPiece(Grout({shape, _})) => Some(shape)
-                      | LPiece(Secondary(_) | Tile(_) | Projector(_))
+                      | LPiece(Secondary(_) | Tile(_) | Projector(_) | Splice(_))
                       | LShard(_) => None
                       }
                     : None;
@@ -2618,7 +2619,7 @@ let derive_insertions =
                            k =>
                              switch (fst(arr[k])) {
                              | LPiece(Grout(_)) => true
-                             | LPiece(Secondary(_) | Tile(_) | Projector(_))
+                             | LPiece(Secondary(_) | Tile(_) | Projector(_) | Splice(_))
                              | LShard(_) => false
                              },
                          List.init(j - a, ~f=k => a + k),
@@ -2631,7 +2632,7 @@ let derive_insertions =
                        ),
                   of_shard: Some((t.id, i)),
                 });
-              | LPiece(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) =>
+              | LPiece(Tile(_) | Grout(_) | Secondary(_) | Projector(_) | Splice(_)) =>
                 None
               }
             );
@@ -2648,7 +2649,7 @@ let derive_insertions =
                   |> Option.map(~f=(sp: Language.IdTagged.IdTag.shard_prefix) =>
                        sp.token_id
                      )
-                | LPiece(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) =>
+                | LPiece(Tile(_) | Grout(_) | Secondary(_) | Projector(_) | Splice(_)) =>
                   None
                 }
               );

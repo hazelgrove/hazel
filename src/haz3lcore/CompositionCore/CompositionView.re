@@ -89,7 +89,7 @@ module Local = {
            switch (z'.selection.content) {
            | [Piece.Projector(pr)] => pr.kind == ProjectorCore.Kind.Fold
            | []
-           | [Tile(_) | Grout(_) | Secondary(_)]
+           | [Tile(_) | Grout(_) | Secondary(_) | Splice(_)]
            | [_, _, ..._] => false
            }
          );

@@ -334,7 +334,7 @@ let inner_locator_of_piece = (p: option(Piece.t)): option(inner_locator) =>
     | _ => None
     }
   | Some(Secondary(s)) => Some(SecondaryId(s.id))
-  | Some(Grout(_) | Projector(_))
+  | Some(Grout(_) | Projector(_) | Splice(_))
   | None => None
   };
 

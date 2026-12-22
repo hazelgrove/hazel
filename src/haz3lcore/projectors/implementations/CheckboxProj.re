@@ -15,7 +15,7 @@ module M: Projector = {
     };
 
   let init = (any: Language.Any.t, _: Base.segment) =>
-    Option.map(bool_of(any), ~f=() => ((), None));
+    Option.map(bool_of(any), ~f=_ => ((), None));
 
   let get = (info: info): bool =>
     switch (

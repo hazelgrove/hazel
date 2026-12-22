@@ -455,7 +455,8 @@ let walk_columns =
       col := Token.columns(List.last_exn(String.split(text, ~on='\n')));
     | Secondary(w) => col := col^ + Secondary.columns(w)
     | Grout(_)
-    | Projector(_) => col := col^ + 1
+    | Projector(_)
+    | Splice(_) => col := col^ + 1
     | Tile(t) =>
       List.iteri(
         t.shards,
@@ -526,7 +527,8 @@ let set_comment_texts = (texts: Id.Map.t(string), seg: Segment.t): Segment.t =>
             }
           | Tile(_)
           | Grout(_)
-          | Projector(_) => p
+          | Projector(_)
+          | Splice(_) => p
           }
         ),
         seg,

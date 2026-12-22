@@ -365,7 +365,7 @@ let parent =
     : option(Piece.t) =>
   ancestors
   |> Ancestors.parent
-  |> Option.map(~f=p => Base.Tile(Ancestor.zip(l_sibs @ sel @ r_sibs, p)));
+  |> Option.map(~f=p => Ancestor.zip(l_sibs @ sel @ r_sibs, p));
 
 /* The sort at the current insertion point, accounting for
  * infix operators with heterogeneous child sorts (e.g. type

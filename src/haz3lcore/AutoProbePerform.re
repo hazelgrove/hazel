@@ -154,7 +154,7 @@ let current_toplevel_def =
 
   let from_ancestor = () =>
     Option.bind(List.hd(z.relatives.ancestors), ~f=((ancestor, _)) =>
-      try_id(ancestor.id)
+      try_id(Ancestor.id(ancestor))
     );
 
   [from_indicated, from_right, from_left, from_ancestor]

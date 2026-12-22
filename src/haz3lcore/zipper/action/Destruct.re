@@ -182,7 +182,7 @@ let is_multiline_comment: option(Piece.t) => bool =
         Secondary.is_comment(w)
         && String.contains(Secondary.get_string(w.content), '\n') =>
     true
-  | Some(Secondary(_) | Tile(_) | Grout(_) | Projector(_))
+  | Some(Secondary(_) | Tile(_) | Grout(_) | Projector(_) | Splice(_))
   | None => false;
 
 let destroy_line_selection = (z: t, ~root): t =>

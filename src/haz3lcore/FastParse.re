@@ -279,14 +279,14 @@ let weave =
     | None => false
     };
   let trigger_is_refractor = (trigger: string): bool =>
-    Option.exists(
-      trigger_kind(trigger),
-      ~f=Language.ProjectorKind.is_refractor,
-    );
+    Option.exists(trigger_kind(trigger), ~f=Language.ProjectorKind.is_refractor)
+    && !trigger_is_docked(trigger);
   let trigger_is_projector = (trigger: string): bool =>
     Option.exists(trigger_kind(trigger), ~f=kind =>
       !Language.ProjectorKind.is_refractor(kind)
-    );
+    )
+    || Option.is_some(trigger_kind(trigger))
+    && trigger_is_docked(trigger);
   let rec weave_seg = (seg: Segment.t): Segment.t => {
     switch (weave_trigger(seg)) {
     | Some((head, rest)) =>

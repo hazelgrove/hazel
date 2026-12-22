@@ -201,7 +201,14 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
     | [_, ..._] as forms => (t, forms)
     | [] when Tile.is_complete(t) => (t, [])
     | [] =>
-      switch (Form.remold_candidates_compound(Tile.effective_label(t), s)) {
+      /* Compound forms only (Form.remold_candidates_compound on the branch). */
+      switch (
+        Form.compound_defs(Tile.effective_label(t))
+        |> List.filter(~f=((_, m): (Form.family, Mold.t)) =>
+             Sort.equal(m.out, s)
+           )
+        |> List.map(~f=((fam, _)) => (Form.Compound(fam), s))
+      ) {
       | [_, ..._] as forms => (
           {
             ...t,

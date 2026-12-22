@@ -227,7 +227,7 @@ let adjust_indent = (d: Direction.t, z: Zipper.t): Zipper.t => {
    action intersects one, transform both kinds of line and restore the two
    endpoints by their rendered row and column. Line counts and IDs stay stable. */
 let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
-  let measured = syntax.measured;
+  let measured = CachedSyntax.measured(syntax);
   let focus = Zipper.Caret.point(measured, z);
   let anchor =
     Zipper.selection_anchor_point(measured, z)
@@ -252,7 +252,7 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
           },
       seg,
     );
-  let has_comment = contains_comment(syntax.segment);
+  let has_comment = contains_comment(CachedSyntax.segment(syntax));
   if (!has_comment) {
     adjust_indent(d, z);
   } else {
@@ -673,11 +673,11 @@ let rec go_unguarded =
             ~f=
               ErrorSites.located(
                 ~info_map=statics.info_map,
-                ~measured=syntax.measured,
+                ~measured=CachedSyntax.measured(syntax),
               ),
           ),
           Sequence.filter_map(
-            Sequence.of_list(Segment.holes(syntax.segment)), ~f=(g: Grout.t) =>
+            Sequence.of_list(Segment.holes(CachedSyntax.segment(syntax))), ~f=(g: Grout.t) =>
             g.shape == Convex ? Some(g.id) : None
           ),
         ),
@@ -742,7 +742,7 @@ let rec go_unguarded =
         override,
         ~default=settings.selection_chunkiness ? ByChar : BySmart,
       );
-    Select.to_point(~chunkiness, ~measured=syntax.measured, ~goal, z)
+    Select.to_point(~chunkiness, ~measured=CachedSyntax.measured(syntax), ~goal, z)
     |> return(Cant_select);
   | Select(Resize(SplicePoint(splice_id, goal))) =>
     switch (CachedSyntax.splice_opt(splice_id, syntax)) {
@@ -783,7 +783,7 @@ let rec go_unguarded =
      * regardless of the smart-selection setting. Smart rounding would
      * overshoot the intended endpoints. */
     z
-    |> Move.to_point(~measured=syntax.measured, ~goal=p1)
+    |> Move.to_point(~measured=CachedSyntax.measured(syntax), ~goal=p1)
     |> Option.bind(~f=z =>
          Select.to_point(
            ~chunkiness=ByChar,
@@ -885,7 +885,7 @@ let rec go_unguarded =
               );
             } else {
               switch (Zipper.generalized_neighbor(Right, z)) {
-              | Some(p) => Measured.find_p(p, syntax.measured).origin.col
+              | Some(p) => Measured.find_p(p, CachedSyntax.measured(syntax)).origin.col
               | None => 0
               };
             };

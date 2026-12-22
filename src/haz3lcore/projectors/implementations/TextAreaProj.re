@@ -168,7 +168,7 @@ let textarea =
       Attr.on_input_js_of_ocaml((_, str) => {
         FocusEffect.after_textarea_input();
         FocusEffect.remember_textarea(info.id);
-        Effect.(Many([parent(SetSyntax(str |> put(info)))]));
+        Effect.(Many([parent(SetTerm(str |> put(info), false))]));
       }),
       /* Note: adding these handlers below because
        * currently these are handled on page level.

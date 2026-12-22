@@ -96,16 +96,20 @@ let remold_maybe_regrout = (~regrout: bool, d: Direction.t, z: t, ~root): t =>
 let rescan_parent_shards = (z: t): t => {
   /* For each ancestor, compute its missing shards as (token, index) pairs */
   let ancestor_missing = (a: Ancestor.t): list((string, int)) => {
-    let all_shards = fst(a.shards) @ snd(a.shards);
-    List.init(List.length(Ancestor.label(a)), ~f=Fn.id)
-    |> List.filter(~f=i => !List.mem(all_shards, i, ~equal=Int.equal))
-    |> List.map(~f=i => (List.nth_exn(Ancestor.label(a), i), i));
+    switch (Ancestor.is_tile(a)) {
+    | None => []
+    | Some(a) =>
+      let all_shards = fst(a.shards) @ snd(a.shards);
+      List.init(List.length(Ancestor.label(a)), ~f=Fn.id)
+      |> List.filter(~f=i => !List.mem(all_shards, i, ~equal=Int.equal))
+      |> List.map(~f=i => (List.nth_exn(Ancestor.label(a), i), i));
+    };
   };
 
   let convert_piece =
       (a: Ancestor.t, missing: list((string, int)), p: Piece.t): Piece.t =>
     switch (p) {
-    | Tile(t) when List.length(t.shards) == 1 && t.id != a.Ancestor.id =>
+    | Tile(t) when List.length(t.shards) == 1 && t.id != Ancestor.id(a) =>
       let tok = List.hd_exn(Tile.effective_label(t));
       switch (List.Assoc.find(missing, tok, ~equal=String.equal)) {
       | Some(idx) =>
@@ -151,8 +155,9 @@ let rescan_parent_shards = (z: t): t => {
           );
         let (l_match, r_match) =
           new_sibs
-          |> Siblings.split_by_matching(target.Ancestor.id)
+          |> Siblings.split_by_matching(Ancestor.id(target))
           |> Tuple2.map(~f=Aba.trim);
+        let target = Ancestor.is_tile(target) |> Option.value_exn;
         let (target, new_l) =
           switch (l_match) {
           | None => (target, fst(new_sibs))

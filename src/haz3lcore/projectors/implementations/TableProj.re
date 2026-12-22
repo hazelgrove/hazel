@@ -64,7 +64,7 @@ let header_input =
             Js_of_ocaml.(
               {
                 Js.Opt.iter(evt##.target, target =>
-                  Js.Opt.iter(Dom_html.CoerceTo.input(target), input =>
+                  Js.Opt.iter(Dom_html.CoerceTo.input(Js.Unsafe.coerce(target)), input =>
                     input##.value := Js.string(h)
                   )
                 );

@@ -1035,7 +1035,7 @@ module M: Projector = {
   let warn_ephemeral = (~id: Id.t, ~ll_name: string) =>
     if (!Stdlib.Hashtbl.mem(warned_ephemeral, id)) {
       Stdlib.Hashtbl.add(warned_ephemeral, id, ());
-      Js_of_ocaml.Firebug.console##warn(
+      Js_of_ocaml.Console.console##warn(
         Js_of_ocaml.Js.string(
           "livelit ^"
           ++ ll_name
