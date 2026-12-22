@@ -127,7 +127,7 @@ let measure_one = (el: Js.t(Dom_html.element)): option(unit => unit) => {
         | Some("bottom") => rect##.bottom
         | _ => rect##.top
         };
-      let raw_top = base_top +. local_top;
+      let raw_top = Js.to_float(base_top) +. local_top;
       /* Raised completion flags stay in the viewport while their pole
          still reaches a visible caret. Other floating elements opt out. */
       let min_top =
@@ -141,10 +141,10 @@ let measure_one = (el: Js.t(Dom_html.element)): option(unit => unit) => {
       let visible =
         switch (min_top, get_data_string(el, "local-bottom")) {
         | (Some(y), Some(bottom)) =>
-          Float.(base_top + float_of_string(bottom) >= y)
+          Float.(Js.to_float(base_top) + float_of_string(bottom) >= y)
         | _ => true
         };
-      let viewport_left = rect##.left +. local_left;
+      let viewport_left = Js.to_float(rect##.left) +. local_left;
       Some(
         () => {
           let _ =
@@ -162,7 +162,7 @@ let measure_one = (el: Js.t(Dom_html.element)): option(unit => unit) => {
   };
 };
 
-let elements = (): Js.t(Dom.nodeList(Dom_html.element)) =>
+let elements = (): Js.t(Dom.collection(Dom_html.element)) =>
   Dom_html.document##getElementsByClassName(Js.string("floating-fixed"));
 
 /* Update all floating elements, after this frame's layout */

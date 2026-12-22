@@ -256,7 +256,7 @@ let items_leave_binders_unflagged = () => {
             List.concat_map(
               ~f=
                 fun
-                | Ctx.VarEntry({id, _}) => [
+                | Ctx.VarEntry({ id, _ }) => [
                     id,
                     ...DefStatics.fun_wrapper_ids(it.d_node, id),
                   ]
@@ -339,7 +339,7 @@ let refresh_reads_fresh_ctx = (src, old_name, new_name, ()) => {
     Id.Map.fold(
       ds.merged, ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
       switch (info) {
-      | InfoExp({user_term: {term: EmptyHole, _}, _}) => Some(id)
+      | InfoExp({ user_term: { term: EmptyHole, _ }, _ }) => Some(id)
       | InfoExp(_)
       | InfoPat(_)
       | InfoTyp(_)
@@ -428,7 +428,7 @@ let spine_elab_is_whole_suffix = () => {
     switch (
       Statics.Map.lookup_exp(Exp.rep_id(DefStatics.strip(t)), ds.merged)
     ) {
-    | Some({elab_term, _}) => elab_term
+    | Some({ elab_term, _ }) => elab_term
     | None => fail("no root info")
     };
   check(
@@ -461,7 +461,7 @@ let probe_targets_as_sets = (): unit => {
   let probe_ids =
     Id.Map.fold(map0, ~init=Id.Map.empty, ~f=(~key as id, ~data as info, acc) =>
       switch (info) {
-      | Info.InfoExp({user_term: {term: Var(_) | Atom(Int(_)), _}, _}) =>
+      | Info.InfoExp({ user_term: { term: Var(_) | Atom(Int(_)), _ }, _ }) =>
         Id.Map.set(acc, ~key=id, ~data=())
       | _ => acc
       }
@@ -491,7 +491,7 @@ let probe_capture_parity = (): unit => {
     switch (
       Id.Map.fold(map0, ~init=None, ~f=(~key as id, ~data as info, acc) =>
         switch (acc, info) {
-        | (None, Info.InfoExp({user_term: {term: Var("q"), _}, _})) =>
+        | (None, Info.InfoExp({ user_term: { term: Var("q"), _ }, _ })) =>
           Some(id)
         | _ => acc
         }
@@ -587,7 +587,7 @@ let modexp_probe_parity = (): unit => {
     switch (
       Id.Map.fold(ds0.merged, ~init=None, ~f=(~key as id, ~data as info, acc) =>
         switch (acc, info) {
-        | (None, Info.InfoExp({user_term: {term: Var("q"), _}, _})) =>
+        | (None, Info.InfoExp({ user_term: { term: Var("q"), _ }, _ })) =>
           Some(id)
         | _ => acc
         }

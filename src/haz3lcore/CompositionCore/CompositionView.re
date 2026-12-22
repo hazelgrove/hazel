@@ -24,17 +24,21 @@ module Local = {
        are not folded. */
     let def_id_of_binding = (term: Info.t): option(Id.t) =>
       switch (term) {
-      | InfoExp({user_term, _}) =>
+      | InfoExp({ user_term, _ }) =>
         switch (Exp.term_of(user_term)) {
         | Let(_, def, _) => Some(Exp.rep_id(def))
         | _ => None
         }
-      | InfoMod({user_term, _}) =>
-        switch (Mod.def(user_term)) {
-        | Some(Exp(def)) => Some(Exp.rep_id(def))
-        | _ => None
-        }
-      | _ => None
+      | InfoMod({ user_term, _ }) =>
+        Option.bind(Mod.def(user_term), ~f=Any.is_exp)
+        |> Option.map(~f=Exp.rep_id)
+      | InfoDrv(_)
+      | InfoPat(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | Secondary(_) => None
       };
   };
 
@@ -73,24 +77,22 @@ module Local = {
       };
     };
 
-    let is_term_folded = (term_data: TermData.t, id: Id.t, z: Zipper.t): bool => {
-      switch (
-        Select.term(
-          ~defs_exclude_bodies=false,
-          ~case_rules=false,
-          term_data,
-          id,
-          z,
-        )
-      ) {
-      | Some(z') =>
-        switch (z'.selection.content) {
-        | [Piece.Projector(pr)] => pr.kind == ProjectorCore.Kind.Fold
-        | _ => false
-        }
-      | None => false
-      };
-    };
+    let is_term_folded = (term_data: TermData.t, id: Id.t, z: Zipper.t): bool =>
+      Select.term(
+        ~defs_exclude_bodies=false,
+        ~case_rules=false,
+        term_data,
+        id,
+        z,
+      )
+      |> Option.exists(~f=(z': Zipper.t) =>
+           switch (z'.selection.content) {
+           | [Piece.Projector(pr)] => pr.kind == ProjectorCore.Kind.Fold
+           | []
+           | [Tile(_) | Grout(_) | Secondary(_)]
+           | [_, _, ..._] => false
+           }
+         );
 
     let collapse_terms = (~z: Zipper.t, ~ids: list(Id.t), ~root) => {
       // Retain only the ids which are not folded
@@ -126,7 +128,18 @@ module Local = {
   let projector_to_segment = (pr: Base.projector): Segment.t =>
     switch (pr.kind) {
     | Fold => [Piece.mk_tile((Form.Tok({|⋱|}), Sort.Any), [])]
-    | _ => Triggers.projector_to_invoke(pr)
+    | Probe
+    | Statics
+    | Checkbox
+    | Slider
+    | SliderF
+    | Card
+    | Livelit
+    | TextArea
+    | Table
+    | Csv
+    | Keybinding
+    | Color => Triggers.projector_to_invoke(pr)
     };
 
   module Printer = {

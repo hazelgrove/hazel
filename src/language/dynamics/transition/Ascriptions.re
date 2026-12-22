@@ -31,10 +31,9 @@ let unchanged = (ds: list(DHExp.t), ds': list(DHExp.t)): bool =>
 /* Whether [ty_rec], unrolled, is consistent with [ty]. A self-loop has no
    unrolling and is consistent with nothing. */
 let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
-  switch (Typ.unroll(ty_rec)) {
-  | Some(ty_rec) => Typ.is_consistent(Ctx.empty, ty_rec, ty)
-  | None => false
-  };
+  Option.exists(Typ.unroll(ty_rec), ~f=ty_rec =>
+    Typ.is_consistent(Ctx.empty, ty_rec, ty)
+  );
 
 /* Whether a constructor's own type [ty_con], unrolled, is consistent with
    [ty], the type it is ascribed, unrolled: the question both constructor
@@ -47,8 +46,8 @@ let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
    hashes. The memo holds answers to this one question, so the question is
    fixed here rather than passed in. Past 4096 pairs the table is dropped
    whole and refilled. */
-let consistent_memo: Stdlib.Hashtbl.t((TypHash.t, TypHash.t), bool) =
-  Stdlib.Hashtbl.create(64);
+let consistent_memo: Hashtbl.t((TypHash.t, TypHash.t), bool) =
+  Hashtbl.Poly.create(~size=64, ());
 let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool => {
   let compute = () =>
     switch (Typ.unroll(ty)) {
@@ -58,14 +57,14 @@ let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool => {
   switch (TypHash.hash(ty_con), TypHash.hash(ty)) {
   | (Some(ha), Some(hb)) =>
     let key = (ha, hb);
-    switch (Stdlib.Hashtbl.find_opt(consistent_memo, key)) {
+    switch (Hashtbl.find(consistent_memo, key)) {
     | Some(r) => r
     | None =>
       let r = compute();
-      if (Stdlib.Hashtbl.length(consistent_memo) > 4096) {
-        Stdlib.Hashtbl.reset(consistent_memo);
+      if (Hashtbl.length(consistent_memo) > 4096) {
+        Hashtbl.clear(consistent_memo);
       };
-      Stdlib.Hashtbl.replace(consistent_memo, key, r);
+      Hashtbl.set(consistent_memo, ~key, ~data=r);
       r;
     };
   | (None, _)
@@ -110,7 +109,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           ),
         ),
       )
-    | (TupLabel({term: ExplicitNonlabel, _}, inner), _) =>
+    | (TupLabel({ term: ExplicitNonlabel, _ }, inner), _) =>
       Some(recur(Asc(inner, t) |> DHExp.fresh))
     | (TupLabel(l, inner), TupLabel(_l2, inner_ty)) =>
       // TODO Figure out what to do if the labels don't match
@@ -124,10 +123,11 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
             ),
           );
     | (Module(items), Sig(s)) =>
-      /* Sealing: keep the signature's value members, in signature order,
-         ascribing each to its declared type, and, when a hole item in the
-         signature could declare them, the module's other members as they
-         are. A module still evaluating leaves the ascription stuck. A
+      /* Sealing: keep the signature's type members, then the module's other
+         type items a hole item in the signature lets it keep, then the
+         signature's value members, in signature order, ascribing each to
+         its declared type, and, when a hole item in the signature could
+         declare them, the module's other value members as they are. A module still evaluating leaves the ascription stuck. A
          member the module lacks is a hole: statics allows that only when a
          hole item stands in for it. */
       let members =
@@ -152,7 +152,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         );
       let type_name = (item: Mod.t) =>
         switch (item.term) {
-        | ModType({term: Var(n), _}, _) => Some(TyVar.written(n))
+        | ModType({ term: Var(n), _ }, _) => Some(TyVar.written(n))
         | ModType(_)
         | Invalid(_)
         | EmptyHole
@@ -169,7 +169,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
             && Option.equal(String.equal, type_name(later), Some(name))
           )
         && (is_type_member(name) || Sig.has_hole_item(Sig.items(s)));
-      let items =
+      let substituted = () =>
         List.foldi(
           items,
           ~init=([], []),
@@ -180,7 +180,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
               );
             let in_exp = d =>
               List.fold(dropped, ~init=d, ~f=(d, (tp, def)) =>
-                DHExp.ty_subst(def, tp, d)
+                DHExp.ty_subst(~into_closures=true, def, tp, d)
               );
             switch (item.term) {
             | ModType(tp, ty) =>
@@ -244,58 +244,70 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         )
         |> fst
         |> List.rev;
+      /* Substitution keeps each item's kind, so whether the module is a
+         value is read before it: a module still evaluating is not walked. */
       let picked =
-        Mod.value_bindings(items)
-        |> Option.map(~f=bindings => {
-             let declared =
-               members
-               |> List.map(~f=((x, ty)) => {
-                    let d =
-                      switch (
-                        Util.ListUtil.assoc_opt_by(String.equal, x, bindings)
-                      ) {
-                      | Some(v) => recur(Asc(v, ty) |> DHExp.fresh)
-                      | None => DHExp.fresh(EmptyHole)
-                      };
-                    Mod.fresh(ModVal(x, d));
-                  });
-             let undeclared =
-               Sig.has_hole_item(Sig.items(s))
-                 ? bindings
-                   |> List.filter(~f=((x, _)) =>
-                        !
-                          List.exists(
-                            ~f=((y, _)) => String.equal(x, y),
-                            members,
+        switch (Mod.value_bindings(items)) {
+        | None => None
+        | Some(_) =>
+          let items = substituted();
+          Mod.value_bindings(items)
+          |> Option.map(~f=bindings => {
+               let declared =
+                 members
+                 |> List.map(~f=((x, ty)) => {
+                      let d =
+                        switch (
+                          Util.ListUtil.assoc_opt_by(
+                            String.equal,
+                            x,
+                            bindings,
                           )
-                      )
-                   |> List.map(~f=((x, v)) => Mod.fresh(ModVal(x, v)))
-                 : [];
-             let type_members =
-               Sig.closed_members(s)
-               |> List.filter_map(~f=(m: Sig.member) =>
-                    switch (m) {
-                    | TypeManifest(name, ty) =>
-                      Some(
-                        Mod.fresh(
-                          ModType(
-                            TPat.fresh(Var(TyVar.of_written(name))),
-                            ty,
+                        ) {
+                        | Some(v) => recur(Asc(v, ty) |> DHExp.fresh)
+                        | None => DHExp.fresh(EmptyHole)
+                        };
+                      Mod.fresh(ModVal(x, d));
+                    });
+               let undeclared =
+                 Sig.has_hole_item(Sig.items(s))
+                   ? bindings
+                     |> List.filter(~f=((x, _)) =>
+                          !
+                            List.exists(
+                              ~f=((y, _)) => String.equal(x, y),
+                              members,
+                            )
+                        )
+                     |> List.map(~f=((x, v)) => Mod.fresh(ModVal(x, v)))
+                   : [];
+               let type_members =
+                 Sig.closed_members(s)
+                 |> List.filter_map(~f=(m: Sig.member) =>
+                      switch (m) {
+                      | TypeManifest(name, ty) =>
+                        Some(
+                          Mod.fresh(
+                            ModType(
+                              TPat.fresh(Var(TyVar.of_written(name))),
+                              ty,
+                            ),
                           ),
-                        ),
-                      )
-                    | Val(_) => None
-                    }
-                  );
-             let extra_types =
-               List.filteri(items, ~f=(i, item) =>
-                 switch (type_name(item)) {
-                 | Some(name) => kept_type(i, name) && !is_type_member(name)
-                 | None => false
-                 }
-               );
-             type_members @ extra_types @ declared @ undeclared;
-           });
+                        )
+                      | Val(_) => None
+                      }
+                    );
+               let extra_types =
+                 List.filteri(items, ~f=(i, item) =>
+                   switch (type_name(item)) {
+                   | Some(name) =>
+                     kept_type(i, name) && !is_type_member(name)
+                   | None => false
+                   }
+                 );
+               type_members @ extra_types @ declared @ undeclared;
+             });
+        };
       switch (picked) {
       | Some(items') =>
         Some(
@@ -399,7 +411,10 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (
         Ap(
           Forward,
-          {term: Constructor(c, Some(Some({term: Arrow(_, sumt), _}))), _} as con,
+          {
+            term: Constructor(c, Some(Some({ term: Arrow(_, sumt), _ }))),
+            _,
+          } as con,
           payload,
         ),
         Sum(m),

@@ -90,9 +90,9 @@ let ctx_names = (i: Info.t): list(string) =>
 /* every name an info's co_ctx holds, "$hole" (a hole's use) included */
 let co_names = (i: Info.t): option(list(string)) =>
   switch (i) {
-  | InfoExp({co_ctx, _})
-  | InfoPat({co_ctx, _})
-  | InfoMod({co_ctx, _}) => Some(sorted(CoCtx.names(co_ctx)))
+  | InfoExp({ co_ctx, _ })
+  | InfoPat({ co_ctx, _ })
+  | InfoMod({ co_ctx, _ }) => Some(sorted(CoCtx.names(co_ctx)))
   | InfoTyp(_)
   | InfoTPat(_)
   | InfoSig(_)
@@ -104,7 +104,7 @@ let co_names = (i: Info.t): option(list(string)) =>
 /* a module item's scope: the members after it */
 let scope_co_names = (i: Info.t): option(list(string)) =>
   switch (i) {
-  | InfoMod({scope_co_ctx, _}) => Some(sorted(CoCtx.names(scope_co_ctx)))
+  | InfoMod({ scope_co_ctx, _ }) => Some(sorted(CoCtx.names(scope_co_ctx)))
   | InfoExp(_)
   | InfoPat(_)
   | InfoTyp(_)
@@ -183,7 +183,7 @@ let place_differs =
     dedup_adjacent(mine(Info.ancestors(~info_map=map, i)));
   let parts_of = (i: Info.t) =>
     switch (i) {
-    | InfoExp({user_term, _}) => mine(parts(user_term))
+    | InfoExp({ user_term, _ }) => mine(parts(user_term))
     | _ => []
     };
   let show = ids =>

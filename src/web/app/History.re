@@ -69,14 +69,20 @@ let compact = (m: Page.Model.t): Page.Model.t => {
 };
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type state = Page.Model.t;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type entry = {
+    state,
+    focus: option(Haz3lcore.FocusEffect.snapshot),
+  };
+
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: state,
-    undo_stack: list(Updated.t(state)),
-    redo_stack: list(Updated.t(state)),
+    undo_stack: list(Updated.t(entry)),
+    redo_stack: list(Updated.t(entry)),
   };
 
   let equal = phys_equal;
@@ -127,10 +133,10 @@ module Update = {
       };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   let update =
       (
         ~import_log,
@@ -139,14 +145,17 @@ module Update = {
         action: t,
         model: Model.t,
       )
-      : Updated.t(Model.t) =>
+      : Updated.t(Model.t) => {
+    let focus = Haz3lcore.FocusEffect.capture();
     switch (action) {
     | Globals(Undo) =>
       switch (model.undo_stack) {
       | [] =>
         print_endline("Cannot undo");
         model |> Updated.raise_invalid_action;
-      | [x, ...rest] => {
+      | [x, ...rest] =>
+        Haz3lcore.FocusEffect.restore(x.model.focus);
+        {
           ...x,
           /* its analysis waits for the debounce (Page.carry_over) */
           is_edit: true,
@@ -154,43 +163,53 @@ module Update = {
             current:
               keep_environment(
                 ~from=model.current,
-                Page.carry_over(~from=model.current, x.model),
+                Page.carry_over(~from=model.current, x.model.state),
               ),
             undo_stack: rest,
             redo_stack: [
               {
                 ...x,
-                model: compact(model.current),
+                model:
+                  Model.{
+                    state: compact(model.current),
+                    focus,
+                  },
               },
               ...model.redo_stack,
             ],
           },
-        }
+        };
       }
     | Globals(Redo) =>
       switch (model.redo_stack) {
       | [] =>
         print_endline("Cannot redo");
         model |> Updated.raise_invalid_action;
-      | [x, ...rest] => {
+      | [x, ...rest] =>
+        Haz3lcore.FocusEffect.restore(x.model.focus);
+        {
           ...x,
           is_edit: true,
           model: {
             current:
               keep_environment(
                 ~from=model.current,
-                Page.carry_over(~from=model.current, x.model),
+                Page.carry_over(~from=model.current, x.model.state),
               ),
             undo_stack: [
               {
                 ...x,
-                model: compact(model.current),
+                model:
+                  Model.{
+                    state: compact(model.current),
+                    focus,
+                  },
               },
               ...model.undo_stack,
             ],
             redo_stack: rest,
           },
-        }
+        };
       }
     | action =>
       let current =
@@ -205,7 +224,11 @@ module Update = {
         let new_stack = [
           {
             ...current,
-            model: compact(model.current),
+            model:
+              Model.{
+                state: compact(model.current),
+                focus,
+              },
           },
           ...model.undo_stack,
         ];
@@ -233,6 +256,7 @@ module Update = {
         };
       };
     };
+  };
 
   let calculate =
       (

@@ -1,4 +1,3 @@
-open Sexplib.Std;
 open Ppx_yojson_conv_lib.Yojson_conv;
 
 /* A set recorded as its unions, the equality witness for subexpression
@@ -18,7 +17,7 @@ open Ppx_yojson_conv_lib.Yojson_conv;
  *
  * Suitable when membership and iteration aren't on the hot path. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type node('a) =
   | Empty
   | Leaf('a)
@@ -35,7 +34,7 @@ let empty: t('a) = {
 
 /* 32 bits: js_of_ocaml's ints are 32-bit */
 let singleton = (x: 'a): t('a) => {
-  hash: 1 lsl (Stdlib.Hashtbl.hash(x) land 31),
+  hash: 1 lsl (Hashtbl.hash(x) land 31),
   node: Leaf(x),
 };
 

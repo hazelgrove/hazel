@@ -151,5 +151,33 @@ let g = fun (y : T) -> y in
       () =>
       steps_to("1", {|let f = fun (y : T) -> y in (typfun T -> f(1))@<Bool>|})
     ),
+    /* A typfun's environment can't mention its binder, so type application
+       must not walk it: when it did, each len@<A> rewrote both 200-element
+       lists, and this took tens of seconds (2493/F26). */
+    test_case(
+      "type application doesn't rewrite the typfun's environment",
+      `Quick,
+      () => {
+        let program = {|
+let mk : Int -> [Int] = fun k -> if k == 0 then [] else k :: mk(k - 1) in
+let xs = mk(200) in
+let ys = mk(200) in
+let len : poly A -> [A] -> Int =
+  typfun A -> fun l -> case l | [] => 0 | hd :: t => 1 + len@<A>(t) end in
+let f = fun (u : Int) -> len@<Int>(xs) + len@<Int>(ys) + u in
+f(1) + f(2) + f(3) + f(4)|};
+        let elaborated = elaborate(parse_exp(program));
+        let t0 = Stdlib.Sys.time();
+        let result = evaluate(elaborated);
+        let ms = (Stdlib.Sys.time() -. t0) *. 1000.;
+        check(dhexp_typ, "result", parse_exp("1610"), result);
+        check(
+          bool,
+          Printf.sprintf("under 3s (took %.0fms)", ms),
+          true,
+          Float.(ms < 3000.),
+        );
+      },
+    ),
   ],
 );

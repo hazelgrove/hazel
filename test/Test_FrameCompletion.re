@@ -162,7 +162,7 @@ let snapshot_case =
         at(
           map(
             fun
-            | Tile({form: Tok("2"), _} as t) => [
+            | Tile({ form: Tok("2"), _ } as t) => [
                 Tile({
                   ...t,
                   id: Util.Id.mk(),
@@ -179,7 +179,7 @@ let snapshot_case =
         at(
           map(
             fun
-            | Tile({form: Tok("2"), _} as t) => [
+            | Tile({ form: Tok("2"), _ } as t) => [
                 Tile({
                   ...t,
                   form: Tok("3"),

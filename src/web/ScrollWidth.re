@@ -78,8 +78,8 @@ let watch = (main: Js.t(Dom_html.element)): unit =>
             for (i in 0 to entries##.length - 1) {
               Js.Optdef.iter(Js.array_get(entries, i), e =>
                 Js.Optdef.iter(Js.array_get(e##.contentBoxSize, 0), s =>
-                  if (Float.(s##.inlineSize != last^)) {
-                    last :=  s##.inlineSize;
+                  if (Float.(Js.to_float(s##.inlineSize) != last^)) {
+                    last := Js.to_float(s##.inlineSize);
                     incr(width_changes);
                   }
                 )

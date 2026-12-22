@@ -69,7 +69,7 @@ let indicator_select =
     )
     : list(t) => {
   SlidePath.breadcrumb(~current=cur_slide, paths)
-  |> List.map(~f=({selected, options}: SlidePath.crumb) => {
+  |> List.map(~f=({ selected, options }: SlidePath.crumb) => {
        let options =
          List.filter(options, ~f=((i, seg)) =>
            String.equal(seg, selected) || shown(i)
@@ -81,7 +81,7 @@ let indicator_select =
            // programmatic (arrow/keyboard) slide change
            Attr.string_property("value", selected),
            // Signal the selected slide index when the dropdown value changes
-           Attr.on_change((_, name) =>
+           Attr.on_change_js_of_ocaml((_, name) =>
              switch (
                List.find(~f=((_, n)) => String.equal(n, name), options)
              ) {
@@ -98,5 +98,5 @@ let indicator_select =
          ),
        );
      })
-  |> Util.ListUtil.join(text("/"));
+  |> List.intersperse(~sep=text("/"));
 };

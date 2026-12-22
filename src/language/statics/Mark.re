@@ -3,13 +3,13 @@ open Util;
 /* MARK.re — error marks from statics (unified Mark.t).
    Statics passes elab_syn_ty + list(t); principal type is elab_syn_ty, not carried on marks. */
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type meet_type =
   | Id
   | List
   | PolyEq;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type error_partial_ap =
   | NoDeferredArgs
   | ArityMismatch({
@@ -17,7 +17,7 @@ type error_partial_ap =
       actual: int,
     });
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type error_builtin =
   | ToLvsMissingLabelsOnTuple(Typ.t)
   | ProjectLabelsMissingLabels(list(string))
@@ -28,19 +28,19 @@ type error_builtin =
   | AtLeast2Arguments
   | Exactly2Arguments;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type tpat_shadow_src =
   | BaseTyp
   | TyAlias
   | TyVar;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type tpat_var_err =
   | Other
   | NotCapitalized;
 
 /* Polymorphic equality at a type with a function in it, which has none. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type compare_fun = {
   ty: Typ.t,
   found: Typ.fun_in,
@@ -48,7 +48,7 @@ type compare_fun = {
 
 /* A member a module path names that the module lacks, and the members of
    that sort it has. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type member_not_found = {
   name: Var.t,
   members: list(Var.t),
@@ -61,7 +61,7 @@ type member_not_found = {
    `Variants.to_rank` (derived by ppx_variants_conv), which returns the
    zero-based declaration index — so reordering this type reorders priority.
    Do not reorder without understanding the impact on error selection. */
-[@deriving (show({with_path: false}), sexp, yojson, variants)]
+[@deriving (show({ with_path: false }), sexp, yojson, variants)]
 type t =
   | BuiltinError(error_builtin)
   | Free(Var.t)
@@ -136,6 +136,8 @@ type t =
     })
   | IsDeferral(Exp.deferral_position)
   | FreeConstructor(Constructor.t)
+  /* A constructor that takes an argument, used as a pattern without one */
+  | CtrPatMissingArg(Constructor.t)
   | CompareFun(compare_fun)
   | NoMeet(meet_type, list(Typ.source))
   | Redundant
@@ -162,6 +164,84 @@ let highest = (marks: list(t)): option(t) =>
     )
   };
 
+/* A module's missing or extra members are its first error, and the Module
+   arm in Statics can mark the module with missing and extra members both
+   and with a member that doesn't fit its signature. The marks reported
+   after the first: the extra members after the missing ones, then the
+   mismatch. */
+let beside_members = (marks: list(t)): list(t) =>
+  Option.value_map(highest(marks), ~default=[], ~f=m =>
+    if (is_modulemissingmembers(m)) {
+      List.filter(marks, ~f=is_moduleextramembers)
+      @ List.filter(marks, ~f=is_expectationmismatch);
+    } else if (is_moduleextramembers(m)) {
+      List.filter(marks, ~f=is_expectationmismatch);
+    } else {
+      [];
+    }
+  );
+
+/* The marks that report malformed syntax rather than a static (type) error.
+   Exhaustive so that a new mark must be classified explicitly. */
+type syntax_mark =
+  | Token
+  | Multi
+  | TypParse;
+
+let syntax_mark: t => option(syntax_mark) =
+  fun
+  | BadToken(_) => Some(Token)
+  | IsMulti => Some(Multi)
+  | TypParseFailure => Some(TypParse)
+  | BuiltinError(_)
+  | Free(_)
+  | IsBadPartialAp(_)
+  | InexhaustiveMatch(_)
+  | InvalidUseMode(_)
+  | BadTrivAp(_)
+  | DotOperatorRequiresTuple
+  | TupleExtensionRequiresTuples
+  | LabelNotFound(_)
+  | ModuleMissingMembers(_)
+  | ModuleExtraMembers(_)
+  | ModuleMemberNotFound(_)
+  | ModuleMemberIsType(_)
+  | SigDuplicateMember(_)
+  | SigLetNotAName
+  | BadOperator(_)
+  | BadLivelitModel(_)
+  | BadTheorem(_)
+  | IsLivelitName(_)
+  | ExpectationMismatch(_)
+  | ModuleTypeMemberMismatch(_)
+  | BadLabel(_)
+  | InvalidLabel(_)
+  | UnexpectedLabelSort(_)
+  | ExplicitNonlabel
+  | TPatShadowsType(_)
+  | TPatNotAVar(_)
+  | TypFreeTypeVariable(_)
+  | TypDuplicateConstructor(_)
+  | TypDuplicateLabels(_)
+  | TypWantTypeFoundAp
+  | TypWantLabel
+  | TypWantProduct(_)
+  | ModuleTypeMemberNotFound(_)
+  | TypWantModule(_)
+  | TypFreePathRoot(_)
+  | TypWantConstructorFoundType(_)
+  | TypWantConstructorFoundAp
+  | TupleLabelError(_)
+  | IsDeferral(_)
+  | FreeConstructor(_)
+  | CtrPatMissingArg(_)
+  | CompareFun(_)
+  | NoMeet(_)
+  | Redundant
+  | ExpectedConstructor
+  | DuplicateLabel(_)
+  | DuplicateVar(_) => None;
+
 /* Determines whether a set of marks represents a syntax error (bad token or
    parse failure) as opposed to a static type error. Dispatches on sort because
    Exp/Pat look at the highest-ranked mark, while Typ looks for any BadToken or
@@ -170,18 +250,28 @@ let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   switch (sort) {
   | Exp
   | Pat =>
-    switch (highest(marks)) {
-    | Some(BadToken(_) | IsMulti) => true
-    | _ => false
+    switch (Option.bind(highest(marks), ~f=syntax_mark)) {
+    | Some(Token | Multi) => true
+    | Some(TypParse)
+    | None => false
     }
   | Typ =>
     List.exists(
       ~f=
-        fun
-        | BadToken(_)
-        | TypParseFailure => true
-        | _ => false,
+        m =>
+          switch (syntax_mark(m)) {
+          | Some(Token | TypParse) => true
+          | Some(Multi)
+          | None => false
+          },
       marks,
     )
-  | _ => false
+  /* No other sort's statics emits BadToken, IsMulti or TypParseFailure. */
+  | Drv(_)
+  | Any
+  | TPat
+  | Rul
+  | Mod
+  | Sig
+  | MPat => false
   };

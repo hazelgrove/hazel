@@ -7,24 +7,20 @@ open Util;
 
 /* These gapless pairs are single atomic tokens, with no child hole. */
 let fuses_empty = (left: Segment.t, text: string): bool =>
-  switch (List.rev(left)) {
-  | [p, ..._] =>
-    switch (SpaceNormalize.last_token(p)) {
-    | Some(token) =>
-      List.mem(
-        [
-          Token.empty_tuple,
-          Token.empty_list,
-          Token.empty_module,
-          Token.empty_string,
-        ],
-        token ++ text,
-        ~equal=String.equal,
-      )
-    | None => false
-    }
-  | [] => false
-  };
+  List.last(left)
+  |> Option.bind(~f=SpaceNormalize.last_token)
+  |> Option.exists(~f=token =>
+       List.mem(
+         [
+           Token.empty_tuple,
+           Token.empty_list,
+           Token.empty_module,
+           Token.empty_string,
+         ],
+         token ++ text,
+         ~equal=String.equal,
+       )
+     );
 
 /* The segment to complete for [z]: the syntax's own when it was zipped
    from [z] (CachedSyntax.semantic_source), so a frame's completions read
@@ -57,10 +53,9 @@ let chips_at_caret =
     /* ~seg: the caller's already-zipped engine segment (the view
        zips once per frame); the memoized completion is shared */
     let seg =
-      switch (seg) {
-      | Some(seg) => seg
-      | None => Zipper.unselect_and_zip(~erase_buffer=true, z)
-      };
+      Option.value_or_thunk(seg, ~default=() =>
+        Zipper.unselect_and_zip(~erase_buffer=true, z)
+      );
     let result = CanonicalCompletion.for_editor(~root, seg);
     let indexed = List.mapi(~f=(i, ins) => (i, ins), result.insertions);
     /* a witness in progress (typed prefix of a delimiter): its Tab
@@ -70,7 +65,7 @@ let chips_at_caret =
        when adjacent. */
     let is_witness = (ins: CanonicalCompletion.insertion) =>
       switch (ins.delimiters) {
-      | [{typed_len: Some(n), text, _}, ..._] => n < String.length(text)
+      | [{ typed_len: Some(n), text, _ }, ..._] => n < String.length(text)
       | _ => false
       };
     let matching = (~adjacent: bool, id: Id.t, sides: list(Direction.t)) =>
@@ -195,7 +190,7 @@ let chips_at_caret =
            Keep holes BETWEEN delimiters: they belong to the completion. */
         let right_hole =
           switch (List.find(~f=p => !Piece.is_secondary(p), r)) {
-          | Some(Grout({shape, _})) => Some(shape)
+          | Some(Grout({ shape, _ })) => Some(shape)
           | Some(Tile(t)) when Tile.is_explicit_hole(t) =>
             Some(Grout.Convex)
           | _ => None
@@ -251,7 +246,7 @@ let accepts_right_hole =
     | None => Zipper.unselect_and_zip(~erase_buffer=true, z)
     };
   switch (chip_at_caret(~root, ~seg, z)) {
-  | Some({delimiters: [{of_shard: Some((id, shard)), _}, ..._], _}) =>
+  | Some({ delimiters: [{ of_shard: Some((id, shard)), _ }, ..._], _ }) =>
     let result = CanonicalCompletion.for_editor(~root, seg);
     switch (Segment.find_ctx(result.completed_seg, id)) {
     | Some((_, _, Tile(t))) =>
@@ -265,16 +260,6 @@ let accepts_right_hole =
   | _ => false
   };
 };
-
-let obligation_at_caret = (~root: Sort.t, z: Zipper.t): option(Id.t) =>
-  chip_at_caret(~root, z)
-  |> Option.map(~f=(ins: CanonicalCompletion.insertion) =>
-       switch (ins.delimiters) {
-       | [{of_shard: Some((tid, _)), _}, ..._] => Some(tid)
-       | _ => None
-       }
-     )
-  |> Option.join;
 
 /* Padding is shared by Tab and the caret's preview. Existing whitespace
    belongs to the buffer; only missing padding belongs to the chip. The
@@ -341,7 +326,7 @@ let tab_text =
 /* An opener: the tile's LEADING shard, not a witness in progress */
 let is_opener = (ins: CanonicalCompletion.insertion): bool =>
   switch (ins.delimiters) {
-  | [{of_shard: Some((_, 0)), typed_len: None, _}, ..._] => true
+  | [{ of_shard: Some((_, 0)), typed_len: None, _ }, ..._] => true
   | _ => false
   };
 
@@ -362,11 +347,11 @@ let tab_action =
   | None => None
   | Some(ins) when is_opener(ins) =>
     switch (ins.delimiters) {
-    | [{of_shard: Some((tid, _)), _}, ..._] =>
+    | [{ of_shard: Some((tid, _)), _ }, ..._] =>
       Some(Action.ApplyCompletion(One(tid)))
     | _ => None
     }
-  | Some({delimiters: [{text, typed_len: None, _}, ..._], _})
+  | Some({ delimiters: [{ text, typed_len: None, _ }, ..._], _ })
       when !fuses_empty(fst(z.relatives.siblings), text) =>
     Some(Action.ApplyCompletion(Next))
   | Some(ins) =>

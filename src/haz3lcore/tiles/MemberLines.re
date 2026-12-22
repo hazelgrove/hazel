@@ -101,7 +101,7 @@ let count_leading_spaces = (seg: Segment.t): int =>
 let continues = (head: Piece.t): bool =>
   switch (head) {
   | Tile(t) =>
-    Sort.equal(Tile.mold(t).out, Sort.Rul)
+    Tile.is_case_rule(t)
     || (
       switch (Tile.shapes(t)) {
       | (Concave(_), _) => true
@@ -213,7 +213,7 @@ let partition_segment =
           Secondary.is_linebreak(w1)
           && Secondary.is_linebreak(w2)
           && incomplete_before
-          && opens_members(ListUtil.last(incomplete_acc)) =>
+          && opens_members(List.last_exn(incomplete_acc)) =>
       go(
         [Secondary(w2), ...rest],
         [Secondary(w1), ...acc],
@@ -351,7 +351,7 @@ let lead = (seg: Segment.t): option(follows) => {
     | [p, ...ps] when Piece.is_linebreak(p) => go(0, false, ps)
     | [p, ...ps] when Piece.is_space(p) =>
       go(past ? indent : indent + 1, past, ps)
-    | [Piece.Secondary(_) | Grout({shape: Concave, _}), ...ps] =>
+    | [Piece.Secondary(_) | Grout({ shape: Concave, _ }), ...ps] =>
       go(indent, true, ps)
     | [head, ..._] =>
       Some({
@@ -375,8 +375,8 @@ let is_body_slot = (p: Piece.t): bool =>
 let is_member_sep = (p: Piece.t): bool =>
   switch (p) {
   | Tile(t) => Tile.is_semi(t)
-  | Grout({shape: Concave, _}) => true
-  | Grout({shape: Convex, _})
+  | Grout({ shape: Concave, _ }) => true
+  | Grout({ shape: Convex, _ })
   | Secondary(_)
   | Projector(_) => false
   };

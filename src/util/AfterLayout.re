@@ -24,7 +24,7 @@ let watchers: ref(array(watcher)) = ref([||]);
 let guard = (name: string, f: unit => 'a, default: 'a): 'a =>
   try(f()) {
   | exn =>
-    Firebug.console##error(
+    Console.console##error(
       Js.string("AfterLayout " ++ name ++ ": " ++ Exn.to_string(exn)),
     );
     default;

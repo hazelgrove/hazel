@@ -96,7 +96,7 @@ open PatternMatch;
     turn f2 from 'c => 'b  into 'b.
    */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type step_kind =
   | InvalidStep
   | VarLookup
@@ -148,7 +148,7 @@ type step_kind =
    semantics. Kind granularity: a kind can cover several rules, so
    may_delegate marks kinds ANY of whose rules can produce same-id
    re-evaluation. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type provenance =
   | Proper
   | Administrative({may_delegate: bool});
@@ -186,10 +186,10 @@ let provenance_of_kind: step_kind => provenance =
   | BuiltinWrap
   | MarkIncomparable
   | RecordTheorem
-  | RemoveParens => Administrative({may_delegate: false})
+  | RemoveParens => Administrative({ may_delegate: false })
   | Ascription
   | AscriptionTypAp
-  | AscriptionAp => Administrative({may_delegate: true});
+  | AscriptionAp => Administrative({ may_delegate: true });
 
 type rule =
   | Step({
@@ -310,7 +310,7 @@ module Transition = (EV: EV_MODE) => {
           switch (Environment.lookup(env, x)) {
           | Some(d) =>
             switch (DHExp.term_of(d)) {
-            | DrvQuote(Exp({term, _}), _) => term
+            | DrvQuote(Exp({ term, _ }), _) => term
             | _ => Hole(AbbrNotDrvTerm)
             }
           | None => Hole(AbbrNotFound)
@@ -381,7 +381,7 @@ module Transition = (EV: EV_MODE) => {
           switch (Environment.lookup(env, x)) {
           | Some(d) =>
             switch (DHExp.term_of(d)) {
-            | DrvQuote(Typ({term, _}), _) => term
+            | DrvQuote(Typ({ term, _ }), _) => term
             | _ => Hole(AbbrNotDrvTerm)
             }
           | None => Hole(AbbrNotFound)
@@ -408,7 +408,7 @@ module Transition = (EV: EV_MODE) => {
           switch (Environment.lookup(env, x)) {
           | Some(d) =>
             switch (DHExp.term_of(d)) {
-            | DrvQuote(Pat({term, _}), _) => term
+            | DrvQuote(Pat({ term, _ }), _) => term
             | _ => Hole(AbbrNotDrvTerm)
             }
           | None => Hole(AbbrNotFound)
@@ -431,7 +431,7 @@ module Transition = (EV: EV_MODE) => {
           switch (Environment.lookup(env, x)) {
           | Some(d) =>
             switch (DHExp.term_of(d)) {
-            | DrvQuote(TPat({term, _}), _) => term
+            | DrvQuote(TPat({ term, _ }), _) => term
             | _ => Hole(AbbrNotDrvTerm)
             }
           | None => Hole(AbbrNotFound)
@@ -503,7 +503,7 @@ module Transition = (EV: EV_MODE) => {
       // | `Environment =>
       let. _ = otherwise(env, Var(x) |> rewrap);
       switch (Environment.lookup(env, x)) {
-      | Some({term: Var(y), _}) when String.equal(x, y) => Indet // Used in proof to refer to a bound variable.
+      | Some({ term: Var(y), _ }) when String.equal(x, y) => Indet // Used in proof to refer to a bound variable.
       | Some(d) =>
         let is_value =
           switch (d |> Exp.term_of) {
@@ -541,16 +541,13 @@ module Transition = (EV: EV_MODE) => {
       and. d1' =
         req_final(req(env), d1 => Let1(dp, d1, d2) |> wrap_ctx, d1);
       let.wrap_closure _ = (env, Let(dp, d1', d2) |> rewrap);
-      let {matches, samples} = matches(targets, dp, d1');
+      let { matches, samples } = matches(targets, dp, d1');
       let matches_str = {
         switch (matches) {
         | IndetMatch
         | DoesNotMatch => ""
         | Matches(env) =>
-          env
-          |> List.rev
-          |> List.map(~f=((s, _)) => s)
-          |> String.concat(~sep=", ")
+          env |> List.rev_map(~f=fst) |> String.concat(~sep=", ")
         };
       };
 
@@ -574,7 +571,7 @@ module Transition = (EV: EV_MODE) => {
         });
       };
 
-    | Theorem({term: Var(n), _} as dp, e, d1) =>
+    | Theorem({ term: Var(n), _ } as dp, e, d1) =>
       let. _ = otherwise(env, d);
       let e' = Substitution.in_exp(env, e);
       let env' = Environment.extend(env, (n, generated(ProofObject(e'))));
@@ -640,7 +637,7 @@ module Transition = (EV: EV_MODE) => {
           // If the pattern is not a single variable, we need to unpack the results of inner evaulations
           List.map(
             ~f=
-              (Binding.{name: v, id: _}) =>
+              (Binding.{ name: v, id: _ }) =>
                 (v, let_(dp, FixF(dp, d1, fix_env) |> rewrap, var(v))),
             Pat.bindings(dp),
           )
@@ -719,7 +716,7 @@ module Transition = (EV: EV_MODE) => {
           expr:
             DHExp.assign_name_if_none(
               /* Inherit name for user clarity */
-              DHExp.ty_subst(tau, utpat, tfbody),
+              DHExp.ty_subst(~into_closures=false, tau, utpat, tfbody),
               Option.map(
                 ~f=x => x ++ "@<" ++ Typ.pretty_print(tau) ++ ">",
                 name,
@@ -748,7 +745,7 @@ module Transition = (EV: EV_MODE) => {
       and. d2' =
         req_final(req(env), d2 => Ap2(dir, d1, d2) |> wrap_ctx, d2);
       switch (d1'.term) {
-      | Asc(d1'', {term: Arrow(t1, t2), _}) =>
+      | Asc(d1'', { term: Arrow(t1, t2), _ }) =>
         Step({
           /* inner Ap reuses this redex's id (rewrap, not fresh) so the call
              keeps identity through the cast — probes/step-into still resolve */
@@ -837,7 +834,7 @@ module Transition = (EV: EV_MODE) => {
           } else {
             let builtin =
               VarMap.lookup(Builtins.forms_init, ident)
-              |> OptUtil.get(() => {
+              |> Option.value_or_thunk(~default=() => {
                    /* This exception should never be raised because there is
                       no way for the user to create a BuiltinFun. They are all
                       inserted into the context before evaluation. */
@@ -864,7 +861,7 @@ module Transition = (EV: EV_MODE) => {
             List.length(
               List.filter(
                 ~f=fun
-                   | {term: Deferral(_), _} => true
+                   | { term: Deferral(_), _ } => true
                    | _ => false: Exp.t => bool,
                 d4s,
               ),
@@ -879,7 +876,7 @@ module Transition = (EV: EV_MODE) => {
             let rec go = (deferred, args) =>
               switch ((deferred: list(Exp.t))) {
               | [] => []
-              | [{term: Deferral(_), _}, ...deferred] =>
+              | [{ term: Deferral(_), _ }, ...deferred] =>
                 /* I can use List.hd_exn and List.tl_exn here because let-unbox ensure that
                    there are the correct number of args */
                 [List.hd_exn(args), ...go(deferred, List.tl_exn(args))]
@@ -893,7 +890,7 @@ module Transition = (EV: EV_MODE) => {
                 Forward,
                 d3,
                 switch (new_args) {
-                | [{term: TupLabel(_, _), _}] => tuple(new_args)
+                | [{ term: TupLabel(_, _), _ }] => tuple(new_args)
                 | [d] => d
                 | _ => tuple(new_args)
                 },
@@ -1073,7 +1070,7 @@ module Transition = (EV: EV_MODE) => {
       /* `m.x`: the module's member x. A module stuck on an item keeps its
          environment for the rest. */
       | (Label(name), Module(items))
-      | (Label(name), Closure(_, {term: Module(items), _})) =>
+      | (Label(name), Closure(_, { term: Module(items), _ })) =>
         switch (Mod.member(items, name)) {
         | Some(v) =>
           Step({
@@ -1421,7 +1418,7 @@ module Transition = (EV: EV_MODE) => {
               d1,
             );
           let.wrap_closure _ = (env, rebuild(Mod.with_def(item, d1')));
-          let {matches, samples} = matches(targets, dp, d1');
+          let { matches, samples } = matches(targets, dp, d1');
           switch (matches) {
           | IndetMatch
           | DoesNotMatch => Indet

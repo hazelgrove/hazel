@@ -54,13 +54,12 @@ let type_equivalent_to_make_term = (type_serialized: string) => {
 module TempGrammar =
   Grammar.Factory({
     type t = IdTagged.IdTag.t;
-    let default_value: unit => IdTagged.IdTag.t =
-      () => {
-        ids: [Id.invalid],
-        secondary: IdTagged.IdTag.empty_secondary,
-        incomplete: [],
-        lexeme: None,
-      };
+    let default_value: unit => IdTagged.IdTag.t = () => {
+      ids: [Id.invalid],
+      secondary: IdTagged.IdTag.empty_secondary,
+      incomplete: [],
+      lexeme: None,
+    };
   });
 let tests = (
   "ExpToSegment",
@@ -85,7 +84,7 @@ let tests = (
       `Quick,
       () =>
       switch (Parser.to_term("1 : (+ R(Float, Float))", ~root=Exp)) {
-      | Some({term: Asc(_, {term: Parens(t), _}), _}) =>
+      | Some({ term: Asc(_, { term: Parens(t), _ }), _ }) =>
         check(
           string,
           "type",
@@ -436,9 +435,20 @@ let tests = (
           "parses as a module item",
           true,
           switch (Parser.to_term(printed, ~root=Exp)) {
-          | Some({term: Module([{term: ModuleMod(_), _}, _]), _}) => true
+          | Some({ term: Module([{ term: ModuleMod(_), _ }, _]), _ }) =>
+            true
           | _ => false
           },
+        );
+        /* and is the same module (2493/F20) */
+        check(
+          bool,
+          "parses back to an equal module",
+          true,
+          Parser.to_term(printed, ~root=Exp)
+          |> Option.value_map(~default=false, ~f=parsed =>
+               Language.Exp.fast_equal(parsed, m)
+             ),
         );
       },
     ),
@@ -570,7 +580,7 @@ let tests = (
         );
         /* Verify round-trip: segment → term → segment preserves float minus */
         switch (MakeTerm.for_projection(seg)) {
-        | Some(Exp({term: BinOp(Float(Minus), _, _), _})) => ()
+        | Some(Exp({ term: BinOp(Float(Minus), _, _), _ })) => ()
         | _ =>
           Alcotest.fail("Expected BinOp(Float(Minus), ...) after round-trip")
         };
@@ -1779,7 +1789,7 @@ let perturb_spaces = (seed: int, text: string): string => {
       },
     text,
   );
-  String.concat(~sep="", List.rev(out^));
+  String.concat(List.rev(out^));
 };
 
 let arb_perturbed_fixpoint =
@@ -1789,7 +1799,7 @@ let arb_perturbed_fixpoint =
     ~count=50,
     QCheck.pair(
       QCheck_Util.arb_exp(~minimal_idents=true, 5),
-      QCheck.small_nat,
+      QCheck.nat_small,
     ),
     ((exp, seed)) => {
       let text =

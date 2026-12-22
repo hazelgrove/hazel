@@ -18,6 +18,7 @@ let is_ref = (token: string, sort: Sort.t) =>
    curried version cached only its partial application on the token. */
 let of_delim' =
   Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly,
     ~cache_size_bound=10000,
     (
       (
@@ -178,9 +179,26 @@ let view_tokens =
     | Whitespace(str) when String.equal(str, Token.space) =>
       Node.text(ws_icon)
     | Whitespace(_) => failwith("Code: Unrecognized Secondary")
-    | Comment(str) when List.mem(buffer_ids, secondary.id, ~equal=Id.equal) =>
-      comment_text(~font_metrics, "in-unparsed-buffer", str)
-    | Comment(str) => comment_text(~font_metrics, "comment", str)
+    | Comment(str) =>
+      let cls =
+        List.mem(buffer_ids, secondary.id, ~equal=Id.equal)
+          ? "in-unparsed-buffer" : "comment";
+      let lines = String.split(str, ~on='\n');
+      let nodes =
+        List.mapi(lines, ~f=(i, line) =>
+          (
+            i == 0
+              ? []
+              : [
+                Node.text(
+                  String.make(DeferredLinebreaks.of_secondary(), '\n'),
+                ),
+              ]
+          )
+          @ [comment_text(~font_metrics, cls, line)]
+        )
+        |> List.concat;
+      span(nodes);
     };
 
   let of_projector = (pr: Base.projector) => {
@@ -226,7 +244,7 @@ let view_tokens =
         switch (classes(t.id), extras(t.id)) {
         | ([], None) => nodes
         | (clss, None) => [span(~attrs=[Attr.classes(clss)], nodes)]
-        | (clss, Some({attrs, after})) => [
+        | (clss, Some({ attrs, after })) => [
             span(~attrs=[Attr.classes(clss), ...attrs], nodes @ after),
           ]
         };
@@ -302,10 +320,10 @@ module ChunkViews = {
     cv_owner: int,
     /* the last render that reached it */
     mutable cv_seen: int,
-    mutable cv_flat: Obj.t, /* Measured.flat identity */
-    mutable cv_final: bool,
-    mutable cv_tiles: list(Tile.t), /* chunk tiles, cached off cv_flat */
-    mutable cv_sorts: array((Sort.t, option(Sort.t))),
+    cv_flat: Obj.t, /* Measured.flat identity */
+    cv_final: bool,
+    cv_tiles: list(Tile.t), /* chunk tiles, cached off cv_flat */
+    cv_sorts: array((Sort.t, option(Sort.t))),
     /* info_map and term_data identities at the last sort probe; a match
        skips the probe. under the same info_map, only the program's
        top-level sorts can move (record_top_frame reads context), so a new
@@ -313,15 +331,15 @@ module ChunkViews = {
        body, whose tiles take their sorts from their own member */
     mutable cv_info: Obj.t,
     mutable cv_td: Obj.t,
-    mutable cv_top: list(Tile.t),
+    cv_top: list(Tile.t),
     mutable cv_top_sorts: array((Sort.t, option(Sort.t))),
     /* whether the chunk held buffer pieces: only then can buffer_ids
        change it (new buffer text is new pieces, so a new c_flat) */
-    mutable cv_buffered: bool,
-    mutable cv_buffer: Obj.t, /* buffer_ids identity */
-    mutable cv_fm: Obj.t,
-    mutable cv_settings: Obj.t,
-    mutable cv_node: Node.t,
+    cv_buffered: bool,
+    cv_buffer: Obj.t, /* buffer_ids identity */
+    cv_fm: Obj.t,
+    cv_settings: Obj.t,
+    cv_node: Node.t,
   };
   /* by anchor, an entry per editor drawing it: editors sharing ids (a
      stack cell and its program) keep their own views. Every 64 renders,
