@@ -2,18 +2,44 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
+let id_testable = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
+
+let offered_steps = (exp: Exp.t): list(EvaluatorStep.step) =>
+  switch (
+    EvaluatorStep.get_status(
+      ~settings=CoreSettings.on,
+      exp,
+      Environment.empty,
+    )
+  ) {
+  | AutoStep(step) => [step]
+  | AvailableSteps(steps) => steps
+  };
+
+/* A step saved with `persist` must be found again in the state that offered
+   it. */
+let check_refreshes_to_itself = (exp: Exp.t, step: EvaluatorStep.step) =>
+  check(
+    option(id_testable),
+    Transition.show_step_kind(EvaluatorStep.get_step_kind(step))
+    ++ " refreshes to itself",
+    Some(EvaluatorStep.get_step_id(step)),
+    EvaluatorStep.refresh_step(
+      ~settings=CoreSettings.on,
+      exp,
+      Environment.empty,
+      EvaluatorStep.persist(step),
+    )
+    |> Option.map(~f=((_, step)) => EvaluatorStep.get_step_id(step)),
+  );
+
 /* Steps `exp` to completion, always taking the first offered step, and calls
    `on_state(exp, steps)` on every state reached (including the final one)
    with the steps offered there. Returns the final state. */
 let step_through =
     (~on_state: (Exp.t, list(EvaluatorStep.step)) => unit, exp: Exp.t): Exp.t => {
-  let settings = CoreSettings.on;
   let rec go = (fuel, exp) => {
-    let steps =
-      switch (EvaluatorStep.get_status(~settings, exp, Environment.empty)) {
-      | AutoStep(step) => [step]
-      | AvailableSteps(steps) => steps
-      };
+    let steps = offered_steps(exp);
     on_state(exp, steps);
     switch (steps) {
     | [] => exp
@@ -111,49 +137,19 @@ let tests = (
        the stepper. Every step offered along the way must persist and
        refresh back to itself. */
     test_case(
-      "Steps under a pause filter persist and refresh (#2331)",
-      `Quick,
-      () => {
-        let refreshes_to_itself = (exp, step) =>
-          switch (
-            EvaluatorStep.refresh_step(
-              ~settings=CoreSettings.on,
-              exp,
-              Environment.empty,
-              EvaluatorStep.persist(step),
-            )
-          ) {
-          | Some((_, step')) =>
-            Id.equal(
-              EvaluatorStep.get_step_id(step'),
-              EvaluatorStep.get_step_id(step),
-            )
-          | None => false
-          };
-        check(
-          dhexp_typ,
-          "fac(3) = 12",
-          parse_exp("12"),
-          step_through(
-            ~on_state=
-              (exp, steps) =>
-                List.iter(steps, ~f=step =>
-                  check(
-                    bool,
-                    "step "
-                    ++ Transition.show_step_kind(
-                         EvaluatorStep.get_step_kind(step),
-                       )
-                    ++ " refreshes to itself",
-                    true,
-                    refreshes_to_itself(exp, step),
-                  )
-                ),
-            pause_fac_program("fac(3)"),
-          ),
-        );
-      },
-    ),
+      "Steps under a pause filter persist and refresh (#2331)", `Quick, () => {
+      check(
+        dhexp_typ,
+        "fac(3) = 12",
+        parse_exp("12"),
+        step_through(
+          ~on_state=
+            (exp, steps) =>
+              List.iter(steps, ~f=check_refreshes_to_itself(exp)),
+          pause_fac_program("fac(3)"),
+        ),
+      )
+    }),
     /* `nth_exp` must invert `exp_idx` for every subexpression, including
        equal-up-to-wrapper occurrences (siblings, and a `pause` filter
        directly around a redex, #2331). Checked on every state along the
@@ -200,17 +196,6 @@ let tests = (
       "Steps inside a substituted ascription persist",
       `Quick,
       () => {
-        let steps = exp =>
-          switch (
-            EvaluatorStep.get_status(
-              ~settings=CoreSettings.on,
-              exp,
-              Environment.empty,
-            )
-          ) {
-          | AutoStep(step) => [step]
-          | AvailableSteps(steps) => steps
-          };
         let exp = elaborate(parse_exp("let x : Bool = 1 + 1 in x"));
         let exp =
           switch (
@@ -223,85 +208,51 @@ let tests = (
                     ),
                     Transition.stepper_justification(LetBind("x")),
                   ),
-              steps(exp),
+              offered_steps(exp),
             )
             |> Option.bind(~f=EvaluatorStep.take_step)
           ) {
           | Some(exp) => exp
           | None => fail("expected a LetBind(x) step")
           };
-        check(bool, "steps are offered", false, List.is_empty(steps(exp)));
-        List.iter(
-          ~f=
-            (step: EvaluatorStep.step) => {
-              let refreshed =
-                EvaluatorStep.refresh_step(
-                  ~settings=CoreSettings.on,
-                  exp,
-                  Environment.empty,
-                  EvaluatorStep.persist(step),
-                );
-              check(
-                option(testable(Fmt.using(Id.show, Fmt.string), Id.equal)),
-                Transition.show_step_kind(EvaluatorStep.get_step_kind(step))
-                ++ " refreshes to itself",
-                Some(EvaluatorStep.get_step_id(step)),
-                refreshed
-                |> Option.map(~f=((_, step)) =>
-                     EvaluatorStep.get_step_id(step)
-                   ),
-              );
-            },
-          steps(exp),
-        );
+        let steps = offered_steps(exp);
+        check(bool, "steps are offered", false, List.is_empty(steps));
+        List.iter(steps, ~f=check_refreshes_to_itself(exp));
       },
     ),
     /* exp_idx and nth_exp must stay inverse on nested occurrences: in
-       `(1 : Int) : Int`, the ascriptions and the literal all equal `1` up to
-       ascriptions, and are indexed 0, 1, ... in pre-order. */
+       `(1 : Int) : Int`, both ascriptions, the parentheses and the literal
+       all equal `1` up to ascriptions, and are indexed in pre-order. */
     test_case(
       "exp_idx and nth_exp round-trip on nested ascriptions",
       `Quick,
       () => {
-        let root = parse_exp("(1 : Int) : Int");
-        let nodes = ref([]);
-        let _ =
-          Exp.map_term(
-            ~f_exp=
-              (cont, exp) => {
-                nodes := [exp, ...nodes^];
-                cont(exp);
-              },
-            root,
-          );
-        let nodes = List.rev(nodes^);
-        let literal = List.last_exn(nodes);
-        let occurrences =
-          List.filter(~f=Equality.ignoring_ascriptions.exp(literal), nodes);
-        check(
-          bool,
-          "asc wrappers and literal all occur",
-          true,
-          List.length(occurrences) >= 3,
-        );
+        open IdTagged.FreshGrammar;
+        let literal = Exp.int(1);
+        let inner = Exp.asc(literal, Typ.int());
+        let parens = Exp.parens(inner);
+        let root = Exp.asc(parens, Typ.int());
+        let pre_order = [root, parens, inner, literal];
+        let nth_id = i =>
+          ProofHacks.nth_exp(literal, i, root)
+          |> Option.map(~f=Language.Exp.rep_id);
         List.iteri(
-          ~f=
-            (i, node) => {
-              check(
-                int,
-                "exp_idx is pre-order index",
-                i,
-                ProofHacks.exp_idx(node, root),
-              );
-              check(
-                option(testable(Fmt.using(Id.show, Fmt.string), Id.equal)),
-                "nth_exp returns the same node",
-                Some(Exp.rep_id(node)),
-                ProofHacks.nth_exp(literal, i, root)
-                |> Option.map(~f=Exp.rep_id),
-              );
-            },
-          occurrences,
+          pre_order,
+          ~f=(i, node) => {
+            check(int, "exp_idx", i, ProofHacks.exp_idx(node, root));
+            check(
+              option(id_testable),
+              "nth_exp returns the same node",
+              Some(Language.Exp.rep_id(node)),
+              nth_id(i),
+            );
+          },
+        );
+        check(
+          option(id_testable),
+          "there are no other occurrences",
+          None,
+          nth_id(List.length(pre_order)),
         );
       },
     ),
