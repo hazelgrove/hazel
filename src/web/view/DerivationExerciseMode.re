@@ -449,7 +449,11 @@ module Update = {
           ~settings,
           ~autoprobe_mode,
           ~is_edited,
-          ~dynamics_progress=EvalResult.Model.dynamics_progress(cell.result),
+          ~dynamics_progress=
+            CellEditor.Update.dynamics_progress(
+              ~statics_mode=Normal,
+              cell.result,
+            ),
           cell.editor.statics,
           cell.editor.dynamics,
         );

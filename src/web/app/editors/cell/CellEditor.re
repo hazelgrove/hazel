@@ -95,6 +95,21 @@ module Update = {
     };
   };
 
+  /* How much of the current program's evaluation the result's dynamics cover.
+     After an edit, statics are deferred (StaticsDebounce) and the re-run with
+     them: until the refresh starts it, a finished result is still the
+     previous program's, so more is to come. */
+  let dynamics_progress =
+      (~statics_mode: StaticsMode.t, result): ProbeFocus.progress => {
+    let statics_waiting =
+      switch (statics_mode) {
+      | Defer => true
+      | Normal
+      | Force => CodeWithStatics.StaticsDebounce.pending()
+      };
+    statics_waiting ? Partial : EvalResult.Model.dynamics_progress(result);
+  };
+
   let calculate =
       (
         ~settings,
@@ -108,8 +123,9 @@ module Update = {
       )
       : Model.t => {
     /* First pass: calculate editor with current dynamics (may be stale).
-       After an edit they are the previous program's, so they settle nothing:
-       the second pass does, once the result is known to be current. */
+       After an edit, or in the statics refresh that follows one, they are the
+       previous program's, so they settle nothing: the second pass does, once
+       the result is known to be current. */
     let editor =
       CodeEditable.Update.calculate(
         ~settings,
@@ -120,8 +136,12 @@ module Update = {
         ~ana?,
         ~dynamics=EvalResult.Model.dynamics(result),
         ~dynamics_progress=
-          is_edited
-            ? ProbeFocus.Partial : EvalResult.Model.dynamics_progress(result),
+          switch (statics_mode) {
+          | Normal when !is_edited => dynamics_progress(~statics_mode, result)
+          | Normal
+          | Defer
+          | Force => Partial
+          },
         ~is_dynamic_term=false,
         editor,
       );
@@ -170,7 +190,7 @@ module Update = {
           ~stitch,
           ~ana?,
           ~dynamics=EvalResult.Model.dynamics(result),
-          ~dynamics_progress=EvalResult.Model.dynamics_progress(result),
+          ~dynamics_progress=dynamics_progress(~statics_mode, result),
           ~is_dynamic_term=false,
           editor,
         );

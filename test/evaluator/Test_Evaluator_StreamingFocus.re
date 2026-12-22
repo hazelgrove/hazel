@@ -156,10 +156,17 @@ let value_of = (sample: option(Sample.t)): string =>
 
 /* A cell evaluated as on the page: calculate queues a worker request,
    which `deliver` answers as the worker would. */
-let cell_calculate = (~is_edited, ~queued, cell: Web.CellEditor.Model.t) =>
+let cell_calculate =
+    (
+      ~is_edited,
+      ~statics_mode=Web.StaticsMode.Normal,
+      ~queued,
+      cell: Web.CellEditor.Model.t,
+    ) =>
   Web.CellEditor.Update.calculate(
     ~settings=CoreSettings.on,
     ~is_edited,
+    ~statics_mode,
     ~queue_worker=Some(request => queued := [request, ...queued^]),
     ~stitch=Fn.id,
     cell,
@@ -477,13 +484,33 @@ let early = run(0, [1, 2]) in
           | None => fail("Failed to edit")
           };
         let cell = {
-          ...
-            Web.CellEditor.Model.mk(
-              Haz3lcore.Editor.Model.mk(~root=Exp, edited),
-            ),
-          result: cell.result,
+          ...cell,
+          editor: {
+            ...cell.editor,
+            editor: Haz3lcore.Editor.Model.mk(~root=Exp, edited),
+          },
         };
-        let cell = cell_calculate(~is_edited=true, ~queued, cell);
+        let cell =
+          cell_calculate(~is_edited=true, ~statics_mode=Defer, ~queued, cell);
+        check(
+          bool,
+          "the re-run waits for statics",
+          true,
+          List.is_empty(queued^),
+        );
+        check(
+          bool,
+          "until statics refresh, the request waits",
+          true,
+          Option.is_some(cell_zipper(cell).refractors.pending_probe_cursor),
+        );
+        let cell =
+          cell_calculate(
+            ~is_edited=false,
+            ~statics_mode=Force,
+            ~queued,
+            cell,
+          );
         check(bool, "the edit is re-run", true, !List.is_empty(queued^));
         check(
           bool,
