@@ -51,6 +51,15 @@ let type_equivalent_to_make_term = (type_serialized: string) => {
   equivalent_to_make_term(expr_serialized);
 };
 
+let same_but_parens =
+  Equality.(
+    equality({
+      ...syntactic_settings,
+      ignore_parens: true,
+    }).
+      exp
+  );
+
 /* Each input's Defensive print is [expected], and so is the print of what
    that reads back as. */
 let prints_stably = (cases: list((string, string))) => {
@@ -611,21 +620,30 @@ let tests = (
       () => {
         let var = x => Typ.fresh(Var(TyVar.of_written(x)));
         let ext = (t1, t2) => Typ.fresh(ProdExtension(t1, t2));
-        let print = t =>
-          print_seg(
-            exp_to_segment(Exp.fresh(Asc(Exp.fresh(Var("x")), t))),
-          );
-        check(
-          string,
+        let keeps_nesting = (name, expected, t) => {
+          let exp = Exp.fresh(Asc(Exp.fresh(Var("x")), t));
+          let printed = print_seg(exp_to_segment(exp));
+          check(string, name, expected, printed);
+          switch (Parser.to_term(printed, ~root=Exp)) {
+          | Some(reread) =>
+            check(
+              bool,
+              name ++ ", read back",
+              true,
+              same_but_parens(exp, reread),
+            )
+          | None => Alcotest.fail("Failed to parse: " ++ printed)
+          };
+        };
+        keeps_nesting(
           "nested to the left",
           "x:(A ... B) ... C",
-          print(ext(ext(var("A"), var("B")), var("C"))),
+          ext(ext(var("A"), var("B")), var("C")),
         );
-        check(
-          string,
+        keeps_nesting(
           "nested to the right",
           "x:A ... B ... C",
-          print(ext(var("A"), ext(var("B"), var("C")))),
+          ext(var("A"), ext(var("B"), var("C"))),
         );
       },
     ),
@@ -1916,15 +1934,7 @@ let arb_typ_print_stable =
           ),
         );
       let reread = reread_stably(exp);
-      let same =
-        Equality.(
-          equality({
-            ...syntactic_settings,
-            ignore_parens: true,
-          }).
-            exp
-        );
-      same(exp, reread)
+      same_but_parens(exp, reread)
       || QCheck.Test.fail_reportf(
            "Reads back as a different term: %s",
            print_seg(exp_to_segment(exp)),
