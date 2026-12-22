@@ -26,14 +26,9 @@ type t =
   | Int(Bigint.t)
   | SInt(int)
   | Nat(Bigint.t)
-  | Float
-      // This equality condition is used to say that two floats are equal if they are equal in the ExpToSegment serialization
-      (
-        [@equal
-          (a, b) =>
-            Printf.(String.equal(sprintf("%f", a), sprintf("%f", b)))
-        ] float,
-      )
+  /* Two floats are equal when they print alike: `to_literal` writes each one
+     so that it reads back as itself. */
+  | Float([@equal FloatUtil.same] float)
   | Bool(bool)
   | String(string);
 
@@ -229,10 +224,12 @@ let to_literal = (e: t): string =>
     /* The fewest significant digits that read back as `f` (17 always
        do), written out in full: the lexer reads no exponent. */
     let shortest =
-      List.find_exn([15, 16, 17], ~f=p =>
-        Float.equal(float_of_string(sprintf("%.*g", p, f)), f)
-      )
-      |> (p => sprintf("%.*g", p, f));
+      List.range(1, 17, ~stop=`inclusive)
+      |> List.map(~f=p => lazy(sprintf("%.*g", p, f)))
+      |> List.find_exn(~f=(lazy(text)) =>
+           Float.equal(float_of_string(text), f)
+         )
+      |> Lazy.force;
     let (sign, unsigned) =
       String.is_prefix(shortest, ~prefix="-")
         ? ("-", String.drop_prefix(shortest, 1)) : ("", shortest);
