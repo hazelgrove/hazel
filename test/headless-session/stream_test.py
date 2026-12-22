@@ -14,6 +14,7 @@ import os
 import select
 import subprocess
 import sys
+import time
 
 TIMEOUT_SECONDS = 30
 
@@ -32,23 +33,47 @@ def main():
 
     def fail(message):
         proc.kill()
+        proc.wait()
         raise SystemExit("stream_test: " + message)
+
+    # Every read honours the deadline: select on the raw descriptor, then
+    # os.read whatever is there, so a partial reply line or a stdout that
+    # never closes fails the test instead of blocking it.
+    fd = proc.stdout.fileno()
+    pending = bytearray()
+
+    def read_until(stop, what):
+        """Read until stop(pending) holds or EOF; returns False on EOF."""
+        deadline = time.monotonic() + TIMEOUT_SECONDS
+        while not stop(pending):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                fail(what)
+            ready, _, _ = select.select([fd], [], [], remaining)
+            if not ready:
+                fail(what)
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                return False
+            pending.extend(chunk)
+        return True
 
     def write(line):
         proc.stdin.write(line.encode("utf-8"))
         proc.stdin.flush()
 
     def read_reply():
-        ready, _, _ = select.select([proc.stdout], [], [], TIMEOUT_SECONDS)
-        if not ready:
-            fail(
-                "no reply within %ds: the session did not answer before "
-                "seeing more input (reads stdin to EOF first?)"
-                % TIMEOUT_SECONDS
-            )
-        line = proc.stdout.readline()
-        if not line:
+        complete = read_until(
+            lambda buf: b"\n" in buf,
+            "no complete reply line within %ds: the session did not answer "
+            "before seeing more input (reads stdin to EOF first?)"
+            % TIMEOUT_SECONDS,
+        )
+        if not complete:
             fail("session exited without a reply row")
+        end = pending.index(b"\n") + 1
+        line = bytes(pending[:end])
+        del pending[:end]
         try:
             return json.loads(line.decode("utf-8"))
         except json.JSONDecodeError:
@@ -75,8 +100,10 @@ def main():
         fail("string-literal ¿ counted as a hole: %r" % row)
 
     proc.stdin.close()
-    if proc.stdout.read() != b"":
-        fail("unexpected extra output after the last reply")
+    # Wait for EOF on stdout (stop never holds, so this reads to EOF).
+    read_until(lambda buf: False, "stdout not closed within %ds of EOF on stdin" % TIMEOUT_SECONDS)
+    if pending:
+        fail("unexpected extra output after the last reply: %r" % bytes(pending))
     if proc.wait(timeout=TIMEOUT_SECONDS) != 0:
         fail("session exited nonzero at EOF")
 
