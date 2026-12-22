@@ -450,6 +450,10 @@ let concave_marker_tests = [
     "exp: ascription then hole",
     "1 : Int " ++ h ++ " 2",
   ),
+  concave_marker_equivalent_test(
+    "exp: ascribed invalid token then hole",
+    "x : ^o^ " ++ h ++ " C",
+  ),
   concave_marker_equivalent_test("exp: in a tuple", "(1 " ++ h ++ " 2, 3)"),
   concave_marker_equivalent_test(
     "exp: rule body absorbs",
@@ -1037,6 +1041,21 @@ let (parse_cases, agreement_cases, read_back_cases) =
             "{ type t = ^o^ -> C }",
             "{ type t = ^o^ + C }",
             "let x : { type t = ^o^ -> C } = 1 in 2",
+          ],
+        ),
+        gives_up_on_each_test(
+          "a hole after an invalid token in a type",
+          [
+            "let x : ^o^ ⧖ C = 1 in 2",
+            "let (x : ^o^ ⧖ C) = 1 in 2",
+            "let x : + ^o^ ⧖ C = 1 in 2",
+            "let x : A + ^o^ ⧖ C = 1 in 2",
+            "let x : rec t -> ^o^ ⧖ C = 1 in 2",
+            "case 1 | x : ^o^ ⧖ C => 2 end",
+            "fun x : ^o^ ⧖ C -> 1",
+            "module M : ^o^ ⧖ C = 1 in 2",
+            "{ type t = ^o^ ⧖ C }",
+            "x : rec t -> ^o^ ⧖ C",
           ],
         ),
         /* Here the editor reads the token as a type, but Menhir's type grammar
