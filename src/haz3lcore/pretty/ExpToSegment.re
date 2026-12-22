@@ -890,23 +890,15 @@ let rec parenthesize =
       switch (l.term) {
       | MultiHole([Exp({ term: Parens(_) | Tuple([]) | Atom(_), _ })])
           when Option.is_none(op_lexeme(l.annotation)) => l
-      /* A name that is not a label (what is left of `t.(x)` once a step
-         has taken the parens off `x`) keeps parens: bare, it would read as
-         the label of that name, and project. */
-      | Var(_)
-      | BuiltinFun(_)
-      | Constructor(_) =>
-        switch (parenthesization) {
-        | Defensive => Parens(l) |> Exp.fresh
-        | Structural => l
-        }
       | Label(_)
       | EmptyHole
       | Parens(_)
       | Tuple([])
       | Atom(_)
       | MultiHole(_) => paren_at(Precedence.dot, l)
-      /* everything else, as said above */
+      /* Only the forms above can print bare after a dot. In particular,
+         if a step removes the parens from `t.(x)`, printing `t.x` would
+         turn the variable into a field label. */
       | _ => paren_at(Precedence.max, l)
       };
     Dot(parenthesize(e) |> paren_at(Precedence.dot), l) |> rewrap;
