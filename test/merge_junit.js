@@ -1,0 +1,157 @@
+// Merges the JUnit reports of haz3ltest's shards into one that reads like an
+// unsharded run's: a single <testsuite> with the summed counts, which is what
+// the report steps in .github/workflows/ expect.
+//
+//   node merge_junit.js OUT DIR EXIT_CODE...
+//   node merge_junit.js OUT DIR --stopped
+//
+// Shard i ended with the i-th exit code and left DIR/i.log and DIR/i.xml. If
+// that report is missing or cut short (the shard crashed), OUT gets a failing
+// entry in its place, even if no other shard left one, and the exit code is 1.
+// Prints the totals. If no shard crashed but no test ran, the exit code is 1
+// too and there is no OUT: one left by an earlier run is removed.
+//
+// --stopped is for a run that was killed before it could merge: the shards are
+// those with a log in DIR, and one failing entry stands for all that had not
+// finished.
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+// Regexes are enough: every report comes from the junit library's printer,
+// which escapes <, >, " and & everywhere, so no tag can occur inside a value.
+const REPORT =
+  /^\s*<testsuites>\s*<testsuite\b([^>]*)>\s*<properties>\s*<\/properties>([\s\S]*)<\/testsuite>\s*<\/testsuites>\s*$/;
+const COUNTS = ['tests', 'failures', 'errors', 'skipped', 'time'];
+
+function countPattern(key) {
+  return new RegExp(`(\\s${key}=")([^"]*)(")`);
+}
+
+// The printer writes the control characters in a failure message, mostly
+// Alcotest's colors, as references that XML 1.0 forbids, such as &#27;.
+function dropControls(xml) {
+  return xml
+    .replace(/&#27;\[[0-9;]*m/g, '')
+    .replace(/&#(?:[0-8]|1[124-9]|2[0-9]|3[01]);/g, '\ufffd');
+}
+
+function parse(xml) {
+  const match = xml.match(REPORT);
+  if (!match) throw new Error('not a complete haz3ltest report');
+  const [, attributes, cases] = match;
+  const counts = {};
+  for (const key of COUNTS) {
+    const value = attributes.match(countPattern(key));
+    counts[key] = value ? Number(value[2]) : NaN;
+    if (!Number.isFinite(counts[key])) throw new Error(`no ${key} count`);
+  }
+  const found = (cases.match(/<testcase\b/g) || []).length;
+  if (found !== counts.tests) {
+    throw new Error(`${counts.tests} tests declared but ${found} present`);
+  }
+  return { attributes, counts, cases: dropControls(cases) };
+}
+
+// The other attributes (name, timestamp...) are the first report's.
+function merge(reports) {
+  const counts = {};
+  let attributes = reports[0].attributes;
+  for (const key of COUNTS) {
+    counts[key] = reports.reduce((sum, report) => sum + report.counts[key], 0);
+    attributes = attributes.replace(
+      countPattern(key), (_, before, __, after) => before + counts[key] + after);
+  }
+  const cases = reports.map((report) => report.cases).join('');
+  const xml =
+    `<testsuites><testsuite${attributes}><properties></properties>` +
+    `${cases}</testsuite></testsuites>\n`;
+  return { counts, xml };
+}
+
+// The path of a log can hold control characters, which XML forbids.
+function escape(text) {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+    .replace(/[\0-\x08\x0b\x0c\x0e-\x1f]/g, '\ufffd');
+}
+
+// A report whose one entry stands for a shard that left none. The weekly run
+// (extended-tests.yml) files its issues by classname and name, so these must
+// not say which shard it was. The issue quotes the element's text, and the
+// checks' reports show its message, so both do.
+function missingReport(shard, code, log) {
+  const message =
+    `shard ${shard} left no complete report (exit code ${code}), ` +
+    'so the results of its tests are missing';
+  // run_node.sh prints the logs of the shards that fail.
+  const printed = code === '0'
+    ? '' : `\nThe output of the run has it too, under "===== shard ${shard} =====".`;
+  return failingEntry(message, `Its log: ${log}${printed}`);
+}
+
+function stoppedReport(shards, count) {
+  return failingEntry(
+    `${shards.length} of ${count} shards had not finished when the run was ` +
+      'stopped, so the results of their tests are missing',
+    `Not finished: ${shards.join(', ')}`);
+}
+
+function failingEntry(message, details) {
+  return {
+    attributes:
+      ' package="HazelTests" id="0" name="HazelTests"' +
+      ` timestamp="${new Date().toISOString().slice(0, 19)}"` +
+      ' hostname="localhost" tests="1" failures="1" errors="0" skipped="0" time="0"',
+    counts: { tests: 1, failures: 1, errors: 0, skipped: 0, time: 0 },
+    cases:
+      '<testcase name="every shard leaves a complete report"' +
+      ' classname="run_node.sh" time="0">' +
+      `<failure message="${escape(message)}" type="missing tests">` +
+      escape(`${message}.\n${details}`) +
+      '</failure></testcase>',
+  };
+}
+
+function main([out, dir, ...codes]) {
+  const stopped = codes[0] === '--stopped';
+  if (stopped) {
+    codes = fs.readdirSync(dir).filter((file) => /^\d+\.log$/.test(file));
+  }
+  fs.rmSync(out, { force: true });
+  const reports = [];
+  const missing = [];
+  codes.forEach((code, i) => {
+    const input = path.join(dir, `${i}.xml`);
+    try {
+      reports.push(parse(fs.readFileSync(input, 'utf8')));
+    } catch (error) {
+      console.error(`merge_junit: leaving out ${input}: ${error.message}`);
+      missing.push(stopped ? i : missingReport(
+        `${i}/${codes.length}`, code, path.join(dir, `${i}.log`)));
+    }
+  });
+  const entries = stopped && missing.length > 0
+    ? [stoppedReport(missing, codes.length)] : missing;
+  const total = (key) =>
+    reports.reduce((sum, report) => sum + report.counts[key], 0);
+  if (missing.length === 0 && total('tests') === total('skipped')) {
+    console.error(`merge_junit: no tests ran, so ${out} is not written`);
+    return 1;
+  }
+  fs.writeFileSync(out, merge([...reports, ...entries]).xml);
+  // The entries for missing reports are not tests, so these leave them out.
+  console.log(
+    `${total('tests')} tests: ${total('failures') + total('errors')} failed, ` +
+      `${total('skipped')} skipped`);
+  if (missing.length === 0) return 0;
+  console.log(
+    `${missing.length} of ${codes.length} shards left no complete report: ` +
+      'their tests are missing from these totals');
+  return 1;
+}
+
+if (require.main === module) process.exitCode = main(process.argv.slice(2));
+
+module.exports = { merge, parse };
