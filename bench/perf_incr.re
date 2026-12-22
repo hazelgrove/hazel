@@ -354,8 +354,7 @@ let visible_ids = (incr: EvaluatorState.incr_eval): list(Id.t) => {
     acc := [Mod.rep_id(item), ...acc^];
     continue(item);
   };
-  Id.Map.iter(
-    incr.entries, ~f=(entry: IncrEval.entry(EvaluatorState.t)) =>
+  Id.Map.iter(incr.entries, ~f=(entry: IncrEval.entry(EvaluatorState.t)) =>
     ignore(TermBase.Exp.map_term(~f_exp, ~f_mod, entry.prev_elab))
   );
   acc^;
