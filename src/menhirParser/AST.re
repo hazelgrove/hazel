@@ -1094,6 +1094,30 @@ let pat_typ_opt = (p: pat): option(typ) =>
   | _ => None
   };
 
+/* The element of a one-element tuple, if it can stand without the tuple. A
+   labeled field can't. */
+let sole_exp = (l: list(exp)): option(exp) =>
+  switch (l) {
+  | []
+  | [TupLabel(_, _)]
+  | [_, _, ..._] => None
+  | [e] => Some(e)
+  };
+let sole_pat = (l: list(pat)): option(pat) =>
+  switch (l) {
+  | []
+  | [TupLabelPat(_, _)]
+  | [_, _, ..._] => None
+  | [p] => Some(p)
+  };
+let sole_typ = (l: list(typ)): option(typ) =>
+  switch (l) {
+  | []
+  | [TupLabelType(_, _)]
+  | [_, _, ..._] => None
+  | [t] => Some(t)
+  };
+
 let rec shrink_exp: QCheck.Shrink.t(exp) =
   QCheck.(
     (exp: exp) =>
@@ -1136,16 +1160,19 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
           | _ => return(ListExp(shrunk))
           };
         | TupleExp(l) =>
-          let* shrunk = Shrink.list(l, ~shrink=shrink_exp);
-          switch (shrunk) {
-          | [] => Iter.return(TupleExp([]))
-          | [x] =>
-            switch (x) {
-            | TupLabel(_, _) => Iter.return(TupleExp(shrunk))
-            | _ => Iter.return(x)
+          {
+            let* shrunk = Shrink.list(l, ~shrink=shrink_exp);
+            return(
+              Option.value(sole_exp(shrunk), ~default=TupleExp(shrunk)),
+            );
+          }
+          <+> (
+            switch (sole_exp(l)) {
+            | None
+            | Some(TupleExp([])) /* already offered, as the empty list */ => Iter.empty
+            | Some(e) => return(e)
             }
-          | _ => return(TupleExp(shrunk))
-          };
+          )
         | BinExp(e1, op, e2) =>
           {
             of_list([e1, e2]);
@@ -1610,12 +1637,19 @@ and shrink_pat: QCheck.Shrink.t(pat) =
             return(ApPat(p1, shrunk));
           }
         | TuplePat(l) =>
-          let* shrunk = Shrink.list(l, ~shrink=shrink_pat);
-          switch (shrunk) {
-          | [] => Iter.return(TuplePat([]))
-          | [x] => Iter.return(x)
-          | _ => return(TuplePat(shrunk))
-          };
+          {
+            let* shrunk = Shrink.list(l, ~shrink=shrink_pat);
+            return(
+              Option.value(sole_pat(shrunk), ~default=TuplePat(shrunk)),
+            );
+          }
+          <+> (
+            switch (sole_pat(l)) {
+            | None
+            | Some(TuplePat([])) /* already offered, as the empty list */ => Iter.empty
+            | Some(p) => return(p)
+            }
+          )
         | ConsPat(p1, p2) =>
           {
             of_list([p1, p2]);
@@ -1698,11 +1732,19 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             };
           };
         | TupleType(l) =>
-          let* shrunk = Shrink.list(l, ~shrink=shrink_typ);
-          switch (shrunk) {
-          | [x] => Iter.return(x)
-          | _ => return(TupleType(shrunk))
-          };
+          {
+            let* shrunk = Shrink.list(l, ~shrink=shrink_typ);
+            return(
+              Option.value(sole_typ(shrunk), ~default=TupleType(shrunk)),
+            );
+          }
+          <+> (
+            switch (sole_typ(l)) {
+            | None
+            | Some(TupleType([])) /* already offered, as the empty list */ => Iter.empty
+            | Some(t) => return(t)
+            }
+          )
         | ArrayType(t) =>
           return(t)
           <+> {
