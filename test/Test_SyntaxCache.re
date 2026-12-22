@@ -41,7 +41,7 @@ let init = (~is_edited=false, code: string): state => {
   };
 };
 
-let act = (a: Action.t, {ed, statics}: state): state => {
+let act = (a: Action.t, { ed, statics }: state): state => {
   let ed =
     switch (
       Editor.Update.update(

@@ -6,6 +6,7 @@ type probe_model = {
   auto_rich: bool,
   rich_off: bool,
 };
+let init_probe_model: probe_model;
 let model_string_for_renderer: string => option(string);
 let renderer_of_model_string: string => option(string);
 /* Equal up to dropdown_redraw, which only forces a repaint. */
