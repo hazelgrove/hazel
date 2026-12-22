@@ -234,6 +234,37 @@ let member_tiles = (typed, expected) =>
     },
   );
 
+/* Forms for the hole of others, around a `;`. */
+let exp_forms = [
+  e => "(a; " ++ e ++ ")",
+  e => "[a, " ++ e ++ "]",
+  e => "if a then " ++ e ++ " else b",
+  e => "case a | b => " ++ e ++ " | c => d end",
+  e => "fun a -> " ++ e,
+  e => "let a = " ++ e ++ " in b",
+  e => "{let a = " ++ e ++ "; let b = c}",
+];
+let exps = List.map(exp_forms, ~f=form => form("(a; let b = c in d)"));
+let nested_exps =
+  List.concat_map(exp_forms, ~f=form => List.map(exps, ~f=form));
+let nested_typs = {
+  let forms = [
+    t => "(" ++ t ++ ", Int)",
+    t => "[" ++ t ++ "]",
+    t => "Int -> " ++ t,
+    t => "{type t = " ++ t ++ "; let b : t}",
+    t => "{let a : " ++ t ++ "}",
+  ];
+  List.concat_map(forms, ~f=outer =>
+    List.map(forms, ~f=inner => outer(inner("Bool")))
+  );
+};
+
+/* Left out: a `let ... in` expression at the start of a member or of a case
+   there (`case let a = b in c | ...`). Typed, its `let` is read as a member's
+   `let =`, before any `in` could tell them apart. */
+let not_a_let = List.filter(~f=e => !String.is_prefix(e, ~prefix="let"));
+
 /* typed key by key at the caret (¦) of a loaded program: each `(`, `[`
    or `{` typed opens its delimited form */
 let delims_typed_in = (name, marked, typed) =>
@@ -483,6 +514,23 @@ let tests = (
     member_tiles(
       "let f = case a | b => c; k | e => g end",
       "let =:Mod<f:Pat>  case end:Exp<a:Exp  | =>:Rul<b:Pat>  c:Exp  ;:Exp  k:Exp  | =>:Rul<e:Pat>  g:Exp>",
+    ),
+    members_as_whole(
+      "definitions of nested forms",
+      List.map(nested_exps, ~f=e => "let f = " ++ e),
+    ),
+    members_as_whole("nested forms as members", not_a_let(nested_exps)),
+    members_as_whole(
+      "forms opening a case and a module",
+      List.concat_map(not_a_let(exps), ~f=e =>
+        ["let f = case " ++ e ++ " | a => b end", "let f = {" ++ e ++ "; b}"]
+      ),
+    ),
+    members_as_whole(
+      "nested types and signatures",
+      List.concat_map(nested_typs, ~f=t =>
+        ["type u = " ++ t, "let b : " ++ t ++ " = c"]
+      ),
     ),
     semantic("case with ctor pats", "case a | Down(x, y) => x | Up => 0 end"),
     rejected("unbalanced brace", "let m = { let a = 1 in m"),
