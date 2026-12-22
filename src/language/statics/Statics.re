@@ -2551,9 +2551,9 @@ and uexp_to_info_map =
              bound at, as `let f : ? -> ? = …` already gets, and cast the
              body as the FixF case does, so re-checking the fixpoint gives it
              back unchanged. */
-          let p_fix =
+          let (p_fix, fix_ty) =
             switch (Pat.term_of(p_elab)) {
-            | Asc(_) => p_elab
+            | Asc(_) => (p_elab, p_ana.elab_syn_ty)
             | Invalid(_)
             | EmptyHole
             | MultiHole(_)
@@ -2569,11 +2569,13 @@ and uexp_to_info_map =
             | TupLabel(_)
             | Parens(_)
             | Projector(_)
-            | Ap(_) =>
-              IdTagged.derived(
-                ~salt="fixf-binder-ascription",
-                Pat.rep_id(p_elab),
-                Asc(p_elab, elab_typ(ctx, ty_p_ana)): Pat.term,
+            | Ap(_) => (
+                IdTagged.derived(
+                  ~salt="fixf-binder-ascription",
+                  Pat.rep_id(p_elab),
+                  Asc(p_elab, elab_typ(ctx, ty_p_ana)): Pat.term,
+                ),
+                ty_p_ana,
               )
             };
           let def_elab =
@@ -2598,18 +2600,13 @@ and uexp_to_info_map =
               add_info(
                 [fun_id],
                 /* The program has the FixF at this id, so record it (and the
-                   type it synthesizes, its binder's: the one the binder is
-                   ascribed, or the one written in for it above) as the
-                   elab_term too: evaluation and the cache see the FixF. */
+                   type it synthesizes, its binder's) as the elab_term too:
+                   evaluation and the cache see the FixF. */
                 Info.InfoExp({
                   ...info,
                   co_ctx: CoCtx.mk(ctx, p_ana.ctx, info.co_ctx),
                   elab_term: fixf,
-                  elab_syn_ty:
-                    switch (Pat.term_of(p_elab)) {
-                    | Asc(_) => p_ana.elab_syn_ty
-                    | _ => ty_p_ana
-                    },
+                  elab_syn_ty: fix_ty,
                 }),
                 m,
               )
