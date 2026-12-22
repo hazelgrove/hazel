@@ -151,7 +151,15 @@ let tests = (
               same(parse(text), parse(printed)),
             );
           },
-        ["fun x : Int  y -> 1", "x:[Bool]  [1, 2]", "x:a b() + 1"],
+        [
+          "fun x : Int  y -> 1",
+          "x:[Bool]  [1, 2]",
+          "x:a b() + 1",
+          "x:a b(c) + 1",
+          "x:a [b] + 1",
+          "x:a b.c + 1",
+          "x:a b(c).d",
+        ],
       )
     ),
     test_case(
@@ -174,6 +182,10 @@ let tests = (
           "{ let f = (fun x -> 1; 2); 3 }",
         );
         check_item(Mod.mod_exp(binding), "{ (let x = 1 in x); 3 }");
+        check_item(
+          Mod.mod_exp(Exp.tup_label(Exp.label("a"), sequence)),
+          "{ (a=1; 2); 3 }",
+        );
         check_item(
           Mod.module_mod(MPat.var("M"), binding),
           "{ module M = (let x = 1 in x); 3 }",
@@ -428,6 +440,33 @@ let tests = (
       },
     ),
     test_case(
+      "Hidden filters do not affect tuple field precedence",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        let settings = {
+          ...exp_to_segment_settings,
+          show_filters: false,
+        };
+        let field =
+          filter(
+            Filter({
+              pat: int(1),
+              act: (Step, One),
+            }),
+            int(2),
+          );
+        check(
+          Alcotest.string,
+          "filter body",
+          "(2, 3)",
+          print_seg(
+            ExpToSegment.exp_to_segment(~settings, tuple([field, int(3)])),
+          ),
+        );
+      },
+    ),
+    test_case(
       "Right associativity",
       `Quick,
       () => {
@@ -512,6 +551,36 @@ let tests = (
     }),
     test_case("Cons followed by negation", `Quick, () =>
       equivalent_to_make_term({|"":: - a|})
+    ),
+    test_case(
+      "Negation binds tighter than ascription",
+      `Quick,
+      () => {
+        let print = e =>
+          print_seg(
+            ExpToSegment.exp_to_segment(~settings=exp_to_segment_settings, e),
+          );
+        IdTagged.FreshGrammar.(
+          {
+            check(
+              string,
+              "asc of neg: no parens",
+              "- x:Int",
+              print(
+                Exp.asc(Exp.un_op(Int(Minus), Exp.var("x")), Typ.int()),
+              ),
+            );
+            check(
+              string,
+              "neg of asc: parens",
+              "- (x:Int)",
+              print(
+                Exp.un_op(Int(Minus), Exp.asc(Exp.var("x"), Typ.int())),
+              ),
+            );
+          }
+        );
+      },
     ),
     test_case("Function call", `Quick, () => {
       equivalent_to_make_term("a(1, 2)")
@@ -996,6 +1065,10 @@ in f(42)|},
     roundtrip_test({|Sum type: single constructor|}, {|type T = +A in T|}),
     roundtrip_test({|Sum type: two constructors|}, {|type T = +A + B in T|}),
     roundtrip_test({|Sum type: with args|}, {|type T = +A(Int) + B in T|}),
+    roundtrip_text_test(
+      {|Sum type: a grouped operand is not a constructor argument|},
+      {|type T = + A !!! (Int) in 1|},
+    ),
     roundtrip_ids_test(
       {|Sum type: ctor-ap ids stable|},
       {|type T = +A(Int) + B in T|},
@@ -1126,6 +1199,12 @@ end|}),
     roundtrip_test({|Type alias: applied name|}, {|type T = A(Int) in 1|}),
     roundtrip_test({|Module: hole binder|}, {|{ module ? = 1 }|}),
     roundtrip_test({|Module: invalid binder|}, {|{ module 42 = 1 }|}),
+    /* Text only: the editor molds the `M` inside the parentheses at MPat,
+       and the term records only the expression. */
+    roundtrip_text_test(
+      {|Module: parenthesized binder|},
+      {|{ module (M) = 1 }|},
+    ),
     roundtrip_test(
       {|Module expression: LLM hole binder|},
       {|module ?? = 1 in 2|},
@@ -1227,6 +1306,67 @@ let roundtrip_defensive_paren_tests = (
        The type-level construct is `poly` (type poly tpat -> typ). */
     /* Nested rec/poly types */
     roundtrip_test({|Nested rec types|}, {|1 : rec t -> rec u -> (t, u)|}),
+    test_case(
+      "An invalid type face needs protection only outside an enclosure",
+      `Quick,
+      () => {
+        module Fresh = IdTagged.FreshGrammar;
+        let face = Fresh.Typ.unknown(Hole(Invalid("^w^")));
+        let check_type = (t, expected) => {
+          let e =
+            Fresh.Exp.ty_alias(Fresh.TPat.var("R"), t, Fresh.Exp.int(1));
+          let text = print_seg(exp_to_segment(e));
+          check(string, "alias", "type R = " ++ expected ++ " in 1", text);
+          let actual = Parser.to_term(text, ~root=Exp) |> Option.value_exn;
+          let eq =
+            Equality.(
+              equality({
+                ...syntactic_settings,
+                ignore_parens: true,
+              })
+            );
+          check(bool, "editor round trip", true, eq.exp(e, actual));
+        };
+        open Fresh.Typ;
+        check_type(arrow(face, int()), "(^w^) -> Int");
+        check_type(arrow(parens(face), int()), "(^w^) -> Int");
+        check_type(prod([face, int()]), "(^w^, Int)");
+      },
+    ),
+    test_case(
+      "A test in a hint has no spelling that reads back (#2755)",
+      `Quick,
+      () => {
+        module Fresh = IdTagged.FreshGrammar;
+        let test_in_hint = hint => Fresh.Exp.(hinted_test(bool(true), hint));
+        let inner = Fresh.Exp.(test(bool(false)));
+        List.iter(
+          [
+            (test_in_hint(inner), "hint test false end test true end"),
+            (
+              test_in_hint(Fresh.Exp.parens(inner)),
+              "hint (test false end) test true end",
+            ),
+          ],
+          ~f=((exp, expected)) => {
+            let printed = print_seg(exp_to_segment(exp));
+            check(string, "printed", expected, printed);
+            let read_back =
+              Parser.to_term(printed, ~root=Exp) |> Option.value_exn;
+            let eq =
+              Equality.(
+                equality({
+                  ...syntactic_settings,
+                  ignore_parens: true,
+                })
+              );
+            /* Once this fails, the syntax for hints has changed: check the
+               read-back instead, and add hints to its generators. */
+            check(bool, "reads back", false, eq.exp(exp, read_back));
+          },
+        );
+      },
+    ),
     /* Menhir reads a labeled type only in parens, after a module binder as
        after a pattern. */
     test_case(
@@ -1636,6 +1776,12 @@ let roundtrip_incomplete_tests = (
     roundtrip_incomplete_test({|If missing else|}, {|if true then 1 |}),
     roundtrip_incomplete_test({|Fun missing arrow|}, {|fun x |}),
     roundtrip_incomplete_test({|Unclosed parens|}, {|(1, 2|}),
+    /* A sum absorbs the postfix parens, so its payload must keep their
+       mask to avoid printing a closing delimiter the user never typed. */
+    roundtrip_incomplete_test(
+      {|Sum constructor missing its closing paren|},
+      {|type T = + A(Int|},
+    ),
     roundtrip_incomplete_test({|Case missing end|}, {|case x | A => 1 |}),
     roundtrip_incomplete_test(
       {|Nested incomplete lets|},

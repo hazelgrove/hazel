@@ -110,17 +110,27 @@ let is_nullary_constructor = (atom: string): bool => {
 };
 
 /* [gen] reaches every constructor of [reached], none of [unreached], none of
-   those switched off with [@weight 0], and none that is in no list; and each
-   draw leaves the shared list budget as it found it. */
+   those switched off with [@weight 0], and none that is in no list; it fills
+   in no constructor's type and no `fun`'s name; and each draw leaves the
+   shared list budget as it found it. */
 let check_generator_coverage =
     (~reached, ~unreached, sexp_of: 'a => Sexplib.Sexp.t, gen) => {
   let applied = Hash_set.create((module String));
   let atoms = Hash_set.create((module String));
+  let filled_in = Hash_set.create((module String));
   let rec walk: Sexplib.Sexp.t => unit =
     fun
     | Atom(a) => Hash_set.add(atoms, a)
     /* The payload is a `Language.Atom.t`, which AST.rei does not define. */
     | List([Atom(("Atom" | "AtomPat") as c), _]) => Hash_set.add(applied, c)
+    /* What no user types. None is the empty list, and Some is not. */
+    | List([
+        Atom(("Constructor" | "ConstructorPat") as c),
+        _,
+        List([_, ..._]),
+      ])
+    | List([Atom("Fun" as c), _, _, List([_, ..._])]) =>
+      Hash_set.add(filled_in, c)
     /* The constructors around operators, filter actions and provenances. One
        around a new type of that kind belongs here too. */
     | List([
@@ -141,7 +151,7 @@ let check_generator_coverage =
         List.iter(~f=walk, args);
       }
     /* A list of one atom is not an application: it is a list or an option
-       around a name or a constructor without a payload. */
+       around a constructor without a payload. */
     | List([Atom(c), arg, ...args]) => {
         Hash_set.add(applied, c);
         /* such as the first of a list of constructors without payloads */
@@ -155,6 +165,12 @@ let check_generator_coverage =
     QCheck.Gen.generate1(~rand, gen) |> sexp_of |> walk;
   };
   check(int, "shared list budget", budget, MenhirParser.AST.ppx_size_budget^);
+  check(
+    list(string),
+    "generated with a type or a name filled in",
+    [],
+    Hash_set.to_list(filled_in),
+  );
   let listed =
     List.concat_map(
       ~f=({ applied, nullary }) => applied @ nullary,
