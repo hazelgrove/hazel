@@ -817,7 +817,7 @@ let run_macro_expand =
     let* body = BuiltinsADT.code_of_exp_value(~apply, code);
     let* refs =
       switch (strip_value(refs).term) {
-      | ListLit(items) => Util.OptUtil.sequence(List.map(items, ~f=ref_id))
+      | ListLit(items) => Option.all(List.map(items, ~f=ref_id))
       | _ => None
       };
     Some((body, refs));
