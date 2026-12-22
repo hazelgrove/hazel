@@ -88,6 +88,9 @@ let of_source: list(source) => list(t);
    shape of a type without normalizing it must look through them. */
 let strip_wrappers: t => t;
 
+/* What a product entry says about its label (TupleEntry.claim) */
+let label_claim: TupleEntry.t(t) => TupleEntry.claim;
+
 let match_tup_optional_label:
   TupleEntry.t(t) => option((option(LabeledTuple.label), t));
 

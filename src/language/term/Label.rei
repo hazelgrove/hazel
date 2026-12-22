@@ -23,8 +23,6 @@ type status =
   | NoLabel
   | UnknownLabel;
 let status: t => status;
-/* Whether two labels are the same; None while either is unknown */
-let statuses_agree: (status, status) => option(bool);
 /* Same kind of label with the same text; a malformed label's pieces are
    not compared */
 let equal: (t, t) => bool;

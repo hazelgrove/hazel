@@ -386,6 +386,14 @@ let rec entry_unknown = (ty: t): option(TermBase.type_provenance) =>
   | Sig(_) => None
   };
 
+/* What a product entry says about its label: without a written one, an
+   unknown entry may have any, and any other has none */
+let label_claim = (entry: TupleEntry.t(t)): TupleEntry.claim =>
+  TupleEntry.claim(
+    ~unwritten=ty => Option.is_some(entry_unknown(ty)) ? Open : Closed,
+    entry,
+  );
+
 /* A product entry that is labeled or may be: its label if known, and its
    type. An unknown entry or one with an unknown label may be labeled. */
 let match_tup_optional_label =
@@ -1950,23 +1958,6 @@ let recursive_def = (tpat: TPat.t, def: t): alias_def =>
 let canonicalize = (ctx: Ctx.t, ty: t): t =>
   normalize(~expand=_ => false, ctx, ty);
 
-/* The meet of two product labels; an unknown label meets any label */
-let meet_label = (l1: Label.t, l2: Label.t): option(Label.t) =>
-  switch (l1.term, l2.term) {
-  | (Label(n1), Label(n2)) =>
-    LabeledTuple.equal_label(n1, n2) ? Some(l1) : None
-  | (
-      EmptyHole | Invalid(_) | MultiHole(_),
-      Label(_) | ExplicitNonlabel | EmptyHole | Invalid(_) | MultiHole(_),
-    ) =>
-    Some(l2)
-  | (Label(_) | ExplicitNonlabel, EmptyHole | Invalid(_) | MultiHole(_)) =>
-    Some(l1)
-  | (ExplicitNonlabel, ExplicitNonlabel) => Some(l1)
-  | (ExplicitNonlabel, Label(_))
-  | (Label(_), ExplicitNonlabel) => None
-  };
-
 let rec meet =
         (~seen: list((t, t))=[], ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
   let meet' = meet(~seen, ctx);
@@ -1989,40 +1980,16 @@ let rec meet =
       let+ ty_meet = meet_unrolled(~seen=[(ty_rec, ty), ...seen], ty_rec');
       equal(ty_rec', ty_meet) ? ty_rec : ty_meet;
     };
-  /* entries meet in place: products are not reordered by label here */
+  /* entries meet in place: products are not reordered by label here. A label
+     not known yet meets any. */
   let meet_entry =
       (e1: TupleEntry.t(t), e2: TupleEntry.t(t)): option(TupleEntry.t(t)) =>
-    switch (e1, e2) {
-    | (Labeled(eq, l1, t1), Labeled(_, l2, t2)) =>
-      let* l = meet_label(l1, l2);
-      let+ t = meet'(t1, t2);
-      Grammar.Labeled(eq, l, t);
-    | (Unlabeled(t1), Unlabeled(t2)) =>
-      let+ t = meet'(t1, t2);
-      Grammar.Unlabeled(t);
-    /* an explicit _ lines up with an unlabeled entry, and is kept: unlike
-       an unknown entry, it takes no label */
-    | (Labeled(eq, { term: ExplicitNonlabel, _ } as l, t1), Unlabeled(t2))
-    | (Unlabeled(t2), Labeled(eq, { term: ExplicitNonlabel, _ } as l, t1)) =>
-      let+ t = meet'(t1, t2);
-      Grammar.Labeled(eq, l, t);
-    | (
-        Unlabeled(t),
-        Labeled(
-          _,
-          { term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _ },
-          _,
-        ) as e,
-      )
-    | (
-        Labeled(
-          _,
-          { term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _ },
-          _,
-        ) as e,
-        Unlabeled(t),
-      ) =>
-      Option.map(entry_unknown(t), ~f=_ => e)
+    switch (TupleEntry.line_up(label_claim(e1), label_claim(e2))) {
+    | Agree(slot)
+    | NotKnownYet(slot) =>
+      let+ t = meet'(TupleEntry.value(e1), TupleEntry.value(e2));
+      TupleEntry.with_slot(slot, t);
+    | Differ => None
     };
   switch (term_of(ty1), term_of(ty2)) {
   | (_, Parens(ty2))
@@ -2098,8 +2065,11 @@ let rec meet =
       None;
     } else {
       let* tys = ListUtil.map2_opt(meet_entry, tys1, tys2);
-      let+ tys = Option.all(tys);
-      Prod(tys) |> temp;
+      let* tys = Option.all(tys);
+      /* No tuple has a label twice, as one of both (?, a=Int) and (a=Int, ?)
+         would */
+      List.is_empty(LabeledTuple.get_duplicate_labels(get_label, tys))
+        ? Some(Prod(tys) |> temp) : None;
     };
   | (Prod(_), _) => None
   | (Sum(sm1), Sum(sm2)) =>

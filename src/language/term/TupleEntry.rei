@@ -7,7 +7,53 @@ type label_status =
 let label_status: t('e) => label_status;
 /* Whether the entry's label is not known yet: a hole or a malformed label */
 let label_unknown: t('e) => bool;
+
+/* A written label with its `=`, as Labeled holds them; None if none is
+   written */
+type slot = option((IdTagged.IdTag.t, Label.t));
+
+/* What an entry says about its label. Without a written one it is Open if
+   it may yet have or take any label, or Closed if it has none. Which of the
+   two depends on what the entry is:
+   - a type's is Open if it is `?`, whose values may have a label, and
+     otherwise Closed (Typ.label_claim);
+   - an expression's or a pattern's is Open, as it takes the label of the
+     place it goes to (term_claim). */
+type claim =
+  | Written(IdTagged.IdTag.t, Label.t)
+  | Open
+  | Closed;
+let claim: (~unwritten: 'e => claim, t('e)) => claim;
+let term_claim: t('e) => claim;
+
+/* Whether two entries fit each other as far as their labels go, and the
+   label an entry that is both would have. Statics (Typ.meet), casts
+   (Ascriptions), matching (PatternMatch) and proofs (ProofHacks) all ask
+   this, so that they agree. The rules:
+   - An Open entry agrees with every entry, and has the other's label.
+   - A Closed entry and an explicit `_` both have no label: they agree with
+     each other, and differ from a name.
+   - Two names agree if they are the same, and differ otherwise.
+   - A label hole (or a malformed label) could be filled to agree or to
+     differ with whatever is not Open, so that is not known yet. What is
+     known of the label if they do agree comes with the answer.
+   Filling a hole never changes an answer other than "not known yet". */
+type lined_up =
+  | Agree(slot)
+  | Differ
+  | NotKnownYet(slot);
+let line_up: (claim, claim) => lined_up;
+
+/* Whether two finished values' labels agree, by line_up; None if it is not
+   known yet */
 let labels_agree: (t('e1), t('e2)) => option(bool);
+
+/* An entry with the label line_up gives */
+let with_slot: (slot, 'e) => t('e);
+
+/* The entry with the label it lined up to have, unless one is written on it.
+   Its ids are fresh, so a label of several broken parts becomes a hole. */
+let take_label: (slot, t('e)) => t('e);
 /* For name lookup only: None does not imply that the entry is unlabeled. */
 let known_label_name: t('e) => option(LabeledTuple.label);
 let get_label: t('e) => option((LabeledTuple.label, t('e)));
