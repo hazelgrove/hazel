@@ -197,9 +197,12 @@ test('a report that is cut short gets an entry', () => {
 // Runs run_node.sh in the background of a script that waits until its three
 // shards hang and then does this to it, $pid, whose output is the pipe "out".
 // Returns the script's output and how many shards outlive it by 5 seconds.
+// Without set -m, bash would have the script ignore INT, as it does for what it
+// starts in the background, and what is ignored from the start can't be trapped.
 function interrupt(action) {
   const { cwd, stdout } = run({ HANG: '1', HAZEL_TEST_SHARDS: '3' }, [], {
     command: ['bash', '-c', `
+      set -m
       mkfifo out
       bash "$0" >out 2>/dev/null &
       pid=$!
@@ -226,8 +229,7 @@ function interrupt(action) {
 }
 
 test('an interrupted run stops its shards', () => {
-  // Not INT: bash ignores it in a background process, and what is ignored when
-  // a script starts can't be trapped.
+  assert.deepEqual(interrupt('kill -INT "$pid"'), { stdout: 'exit 130\n', left: 0 });
   assert.deepEqual(interrupt('kill -TERM "$pid"'), { stdout: 'exit 143\n', left: 0 });
   assert.deepEqual(interrupt('kill -HUP "$pid"'), { stdout: 'exit 129\n', left: 0 });
   // It next writes when a shard ends, so shard 0 waits until the pipe is closed.
