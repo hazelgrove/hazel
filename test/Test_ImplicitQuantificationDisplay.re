@@ -763,19 +763,25 @@ map@<Int, String>(string_of_int, [1, 2, 3])|};
               );
             shows(design, {|(1, (true, 1), 1, "s")|});
             shows(map, {|["1", "2", "3"]|});
-            /* both uses of map: the recursive call and the outer one */
+            /* A bare `map` shows its own type. In the recursive
+               `map@<a, b>` it is compared with `poly ? -> ?`, which has no
+               implicit quantifier, so its own shows either way. */
+            let map_itself = {|let map : (a -> b, [a]) -> [b] = fun (f, xs) ->
+case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
             check(
               list(list(string)),
               "inspector on map",
               show_implicit_quantifiers
-                ? [["poly a, b ->"], ["poly a, b ->"]] : [[], []],
-              exp_infos(map)
+                ? [["poly a, b ->"], ["poly a, b ->"]]
+                : [[], ["poly a, b ->"]],
+              exp_infos(map_itself)
               |> List.filter(~f=is_var("map"))
               |> List.map(~f=info =>
                    implicit_quantifier_texts(
                      inspect_exp(~show_implicit_quantifiers, info),
                    )
-                 ),
+                 )
+              |> List.sort(~compare=List.compare(String.compare)),
             );
           },
         );
