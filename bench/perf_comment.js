@@ -11,6 +11,9 @@
 //                                              collapsed
 //   not significant, comment says resolved  -> nothing (it says so already)
 //   not significant, no comment             -> nothing
+// An "incomplete" report (nothing significant, but something was not compared)
+// never resolves: a comment showing a change keeps its report and gets a note
+// that names what was not compared; otherwise nothing.
 // On conversion to a draft (no report runs for drafts), a comment showing a
 // change is marked out of date until the PR is ready again and a new report
 // replaces or resolves it.
@@ -23,17 +26,19 @@ const path = require('path');
 const MARKER = '<!-- hazel-perf-report -->';
 const RESOLVED = '<!-- hazel-perf-report:resolved -->';
 const STALE = '<!-- hazel-perf-report:stale -->';
+const INCOMPLETE = '<!-- hazel-perf-report:incomplete -->';
 const START = '<!-- report-start -->';
 const END = '<!-- report-end -->';
 const HEADING = '## Performance report';
 
 // What to do after a report, from its finding and the sticky comment's body
 // (null if there is none).
-function decide(significant, existingBody) {
+function decide(significant, existingBody, incomplete = false) {
   if (existingBody == null) return significant ? 'create' : 'nothing';
   const resolved = existingBody.includes(RESOLVED);
   if (significant) return resolved ? 'recreate' : 'update';
-  return resolved ? 'nothing' : 'resolve';
+  if (resolved) return 'nothing';
+  return incomplete ? 'mark-incomplete' : 'resolve';
 }
 
 // What to do when the PR is converted to a draft.
@@ -53,8 +58,9 @@ function reportBody(report, sha, run) {
     END,
     '',
     `<sub>As of ${sha}. Full tables in the [job summary](${run}). ` +
+      'Editor work counts calls independently of wall time. ' +
       'This comment is updated on each push, and marked resolved once ' +
-      'a push no longer shows a significant change.</sub>',
+      'everything was compared and nothing changed significantly.</sub>',
   ].join('\n');
 }
 
@@ -77,17 +83,30 @@ function resolvedBody(prev, sha, run) {
   ].join('\n');
 }
 
-function staleBody(prev) {
-  const note = [
-    STALE,
-    '⏸️ **This pull request is a draft again, so the report below may be ' +
-      'out of date.** A new one runs when it is marked ready for review.',
-    '',
-  ].join('\n');
+// prev with a note (a marker line and one line of text) under its heading.
+function withNote(prev, marker, text) {
+  const note = [marker, text, ''].join('\n');
   const k = prev.indexOf(HEADING + '\n');
   if (k < 0) return [MARKER, note, prev.replace(MARKER, '')].join('\n');
   const at = k + HEADING.length + 1;
   return prev.slice(0, at) + '\n' + note + prev.slice(at);
+}
+
+function staleBody(prev) {
+  return withNote(prev, STALE,
+    '⏸️ **This pull request is a draft again, so the report below may be ' +
+      'out of date.** A new one runs when it is marked ready for review.');
+}
+
+// The old report stays; earlier notes are replaced. missing: what was not
+// compared.
+function incompleteBody(prev, sha, run, missing) {
+  const clean = prev.replace(
+    /\n?<!-- hazel-perf-report:(?:stale|incomplete) -->\n[^\n]*\n/g, '');
+  return withNote(clean, INCOMPLETE,
+    `⚠️ **Not compared as of ${sha}: ${missing}. So this comment is not marked ` +
+      `resolved.** The report below is from an earlier push; the ` +
+      `[job summary](${run}) has the current results.`);
 }
 
 async function stickyComment({ github, context }) {
@@ -99,10 +118,12 @@ async function stickyComment({ github, context }) {
     c => c.user.login === 'github-actions[bot]' && c.body.includes(MARKER)).pop();
 }
 
-// After a report: reportDir holds its `significant` and `comment.md`.
+// After a report: reportDir holds its `significant` (perf_report.py's
+// `verdict`) and `comment.md`.
 async function run({ github, context, core, reportDir }) {
-  const significant =
-    fs.readFileSync(path.join(reportDir, 'significant'), 'utf8').trim() === 'true';
+  const verdict = fs.readFileSync(path.join(reportDir, 'significant'), 'utf8').trim();
+  const significant = verdict === 'true';
+  const missing = verdict.replace(/^incomplete: /, '');
   const { owner, repo } = context.repo;
   const pr = context.payload.pull_request;
   const sha = pr.head.sha.slice(0, 7);
@@ -118,12 +139,20 @@ async function run({ github, context, core, reportDir }) {
   }
 
   const existing = await stickyComment({ github, context });
-  const action = decide(significant, existing ? existing.body : null);
-  core.info(`Significant: ${significant}; comment: ` +
+  const action = decide(significant, existing ? existing.body : null,
+    !significant && verdict !== 'false');
+  core.info(`Significant: ${verdict}; comment: ` +
     `${existing ? existing.html_url : 'none'}; action: ${action}`);
 
   switch (action) {
     case 'nothing':
+      return action;
+    case 'mark-incomplete':
+      await github.rest.issues.updateComment({
+        owner, repo, comment_id: existing.id,
+        body: incompleteBody(existing.body, sha, runUrl, missing),
+      });
+      core.info(`Kept comment ${existing.html_url}: not compared: ${missing}`);
       return action;
     case 'resolve':
       await github.rest.issues.updateComment({
@@ -181,6 +210,7 @@ async function onDraft({ github, context, core }) {
 }
 
 module.exports = {
-  decide, decideDraft, reportBody, resolvedBody, staleBody, run, onDraft,
-  MARKER, RESOLVED, STALE,
+  decide, decideDraft, reportBody, resolvedBody, staleBody, incompleteBody,
+  run, onDraft,
+  MARKER, RESOLVED, STALE, INCOMPLETE,
 };
