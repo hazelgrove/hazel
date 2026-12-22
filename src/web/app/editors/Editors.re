@@ -1,5 +1,3 @@
-open Util;
-
 module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type mode =
@@ -146,8 +144,7 @@ module Store = {
       ~settings,
       ~default_names,
       ~default_current,
-    )
-    |> ScratchMode.integrate_share(~settings);
+    );
   };
 
   let load_documentation = (~settings) => {
@@ -165,13 +162,15 @@ module Store = {
     |> ConfigurationMode.Model.unpersist(~settings);
 
   let load = (~settings, ~instructor_mode) => {
-    let has_share_params =
-      Option.is_some(JsUtil.QueryParams.get_param("name"))
-      && Option.is_some(JsUtil.QueryParams.get_param("share"));
-
-    if (has_share_params) {
-      Model.Scratch(load_scratch(~settings));
-    } else {
+    /* Reads the link but leaves it: Main takes it out of the address once
+       the scratchpad it opened is saved. */
+    switch (ShareLink.current()) {
+    | Some(link) =>
+      Model.Scratch(
+        load_scratch(~settings)
+        |> ScratchMode.open_shared(~settings, "scratch", link),
+      )
+    | None =>
       let mode = StoreMode.load();
       switch (mode) {
       | Scratch => Model.Scratch(load_scratch(~settings))

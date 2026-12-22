@@ -222,9 +222,9 @@ let copy_text = (str: string): unit =>
     [|Js.Unsafe.inject(Js.string(str))|],
   );
 
-let show_copy_toast = (): unit => {
+let show_copy_toast = (~id="copy-toast", ()): unit => {
   Js.Opt.iter(
-    Dom_html.document##getElementById(Js.string("copy-toast")),
+    Dom_html.document##getElementById(Js.string(id)),
     toast => {
       toast##.classList##add(Js.string("show"));
       ignore(
@@ -860,24 +860,46 @@ module QueryParams = {
     };
   };
 
-  let set_param = (name: string, value: string) => {
+  let clear_fragment = (url: Url.url): Url.url =>
+    switch (url) {
+    | Http(u) =>
+      Http({
+        ...u,
+        hu_fragment: "",
+      })
+    | Https(u) =>
+      Https({
+        ...u,
+        hu_fragment: "",
+      })
+    | File(u) =>
+      File({
+        ...u,
+        fu_fragment: "",
+      })
+    };
+
+  let url_with = (args: list((string, string))): string =>
+    switch (Url.Current.get()) {
+    | None => ""
+    | Some(url) =>
+      url |> clear_fragment |> set_arguments(_, args) |> Url.string_of_url
+    };
+
+  let remove_params = (names: list(string)): unit =>
     Url.Current.get()
     |> Option.iter(~f=url => {
          let args =
            get_arguments(url)
-           |> List.filter(~f=((k, _)) => !String.equal(k, name))
-           |> List.cons((name, value));
-
-         let new_url = set_arguments(url, args);
-         let href = Url.string_of_url(new_url);
-
-         Dom_html.window##.history##pushState(
+           |> List.filter(~f=((k, _)) =>
+                !List.mem(names, k, ~equal=String.equal)
+              );
+         Dom_html.window##.history##replaceState(
            Js.null,
            Js.string(""),
-           Js.some(Js.string(href)),
+           Js.some(Js.string(Url.string_of_url(set_arguments(url, args)))),
          );
        });
-  };
 };
 
 /* Navigate between probe elements in document order.

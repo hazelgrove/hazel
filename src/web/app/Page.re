@@ -1085,6 +1085,7 @@ module View = {
       bottom_bar,
       ContextInspector.view(~globals, cursor.info),
       HoverRuleSpec.view(~globals),
+      div(~attrs=[Attr.id("link-toast")], [text("Link copied")]),
     ];
   };
 

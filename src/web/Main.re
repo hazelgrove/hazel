@@ -266,6 +266,16 @@ let start = default_model => {
         ),
       );
     });
+    /* Only here, with the page up, is a share link done with: saved, then
+       out of the address, so that a reload shows the scratchpad as edited
+       since. If its program had crashed the page on the way, nothing would
+       be saved, and Hazel would still open without the link. */
+    if (ShareLink.in_address()) {
+      Page.Store.save(
+        default_model.CrashHandling.Model.model.current.current,
+      );
+      ShareLink.clear_address();
+    };
     // Sync log count from database
     Log.sync_count();
   };
