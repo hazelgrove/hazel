@@ -136,7 +136,7 @@ let mk =
      ends an unfinished member at its member line, as completion does */
   let (terms, term_data, projectors, projector_list) =
     if (Sort.equal(root, Sort.Exp) || Sort.equal(root, Sort.Mod)) {
-      let MakeTerm.{term: _, terms, projectors, projector_list, term_data} =
+      let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } =
         MakeTerm.Incr.go_incr(~ends=Read, ~root, ~cache=t_cache, segment);
       (terms, term_data, projectors, projector_list);
     } else {
@@ -194,11 +194,10 @@ let init = (~root: Sort.t, ~m_cache=?, ~t_cache=?, z: Zipper.t) =>
     ~dyn_map=Id.Map.empty,
   );
 
-let mark_old: t => t =
-  old => {
-    ...old,
-    old: true,
-  };
+let mark_old: t => t = old => {
+  ...old,
+  old: true,
+};
 
 /* [s] with [from]'s incremental caches. Their entries are keyed by anchor
    and checked against the pieces, so they serve any program, and hit for

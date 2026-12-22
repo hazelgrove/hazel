@@ -249,13 +249,34 @@ let member_chain = (item: Mod.t): option(Exp.t) =>
    memo), which costs O(1) */
 let head_compares = ref(0);
 
+/* the bits of an item's float literals, its body excluded */
+let head_float_bits = (item: Exp.t): FloatLitBits.t => {
+  let head =
+    switch (split_body(item)) {
+    | Some((_, rebuild, _)) => {
+        ...item,
+        term: rebuild(Exp.fresh(EmptyHole)),
+      }
+    | None => item
+    };
+  FloatLitBits.of_key(
+    ~ana=Typ.temp(Unknown(Internal)),
+    ~ctx=Ctx.empty,
+    head,
+  );
+};
+
 /* item equality across versions: the head only, ids included (an
-   id-preserving rebuild compares equal) */
+   id-preserving rebuild compares equal). structural compare takes 0.0
+   and -0.0 as equal, so where it was used the literals' bits must agree
+   too, as in Statics.mk */
 let head_equal = (a: Exp.t, b: Exp.t): bool => {
+  let structural = ref(false);
   let same = (x, y) =>
     phys_equal(x, y)
     || {
       incr(head_compares);
+      structural := true;
       compare(x, y) == 0;
     };
   phys_equal(a, b)
@@ -280,16 +301,17 @@ let head_equal = (a: Exp.t, b: Exp.t): bool => {
       }
     | (t1, t2) => same(t1, t2) /* trailing exp: whole term */
     }
-  );
+  )
+  && (! structural^ || head_float_bits(a) == head_float_bits(b));
 };
 
 /* as written: items depend on each other by the names they write */
 let entry_name = (e: Ctx.entry): string =>
   switch (e) {
-  | VarEntry({name, _})
-  | ConstructorEntry({name, _})
-  | TVarEntry({name, _}) => TyVar.written(name)
-  | LivelitEntry({name, _}) => name
+  | VarEntry({ name, _ })
+  | ConstructorEntry({ name, _ })
+  | TVarEntry({ name, _ }) => TyVar.written(name)
+  | LivelitEntry({ name, _ }) => name
   };
 
 /* the names an export binds as values, the namespace co_ctx tracks
@@ -299,7 +321,7 @@ let var_names = (exports: list(Ctx.entry)): list(string) =>
   List.filter_map(
     ~f=
       fun
-      | Ctx.VarEntry({name, _}) => Some(TyVar.written(name))
+      | Ctx.VarEntry({ name, _ }) => Some(TyVar.written(name))
       | ConstructorEntry(_)
       | TVarEntry(_)
       | LivelitEntry(_) => None,
@@ -388,8 +410,8 @@ let tvar_names = (ty: Typ.t): list(string) =>
    its sum name — case scrutinee infos mention the sum, not the ctor) */
 let tnames_of_entry = (e: Ctx.entry): list(string) =>
   switch (e) {
-  | TVarEntry({name, _}) => binding_keys(name)
-  | ConstructorEntry({name, typ, _}) => [
+  | TVarEntry({ name, _ }) => binding_keys(name)
+  | ConstructorEntry({ name, typ, _ }) => [
       ctor_key(TyVar.written(name)),
       ...tvar_names(typ),
     ]
@@ -462,8 +484,8 @@ let tfree_of_item = (node: Exp.t, map: Statics.Map.t): list(string) => {
      expected, and its own type is what goes stale */
   Id.Map.iter(map, ~f=(info: Info.t) =>
     switch (info) {
-    | InfoExp({syn_ty: ty, elab_syn_ty, _})
-    | InfoPat({ty, elab_syn_ty, _}) =>
+    | InfoExp({ syn_ty: ty, elab_syn_ty, _ })
+    | InfoPat({ ty, elab_syn_ty, _ }) =>
       add(tvar_names(ty));
       add(tvar_names(elab_syn_ty));
     | InfoTyp(_)
@@ -486,8 +508,8 @@ let tshadow = (exports: list(Ctx.entry), dirty: list(string)) => {
     List.filter_map(
       ~f=
         fun
-        | Ctx.TVarEntry({name, _}) => Some(TyVar.written(name))
-        | ConstructorEntry({name, _}) =>
+        | Ctx.TVarEntry({ name, _ }) => Some(TyVar.written(name))
+        | ConstructorEntry({ name, _ }) =>
           Some(ctor_key(TyVar.written(name)))
         | VarEntry(_)
         | LivelitEntry(_) => None,
@@ -508,14 +530,14 @@ let ttransit =
         ~f=
           e =>
             switch (e) {
-            | Ctx.TVarEntry({name, kind: Singleton(def), _}) =>
+            | Ctx.TVarEntry({ name, kind: Singleton(def), _ }) =>
               List.exists(
                 ~f=v => List.mem(dirty, v, ~equal=Poly.equal),
                 tvar_names(def)
                 @ List.map(Typ.free_vars(def), ~f=TyVar.written),
               )
                 ? binding_keys(name) : []
-            | TVarEntry({kind: Abstract, _})
+            | TVarEntry({ kind: Abstract, _ })
             | VarEntry(_)
             | ConstructorEntry(_)
             | LivelitEntry(_) => []
@@ -589,7 +611,7 @@ let names_of = (exports: list(Ctx.entry)): list(string) =>
 let seed_delta = (delta: export_delta, dirty_vars, dirty_tnames) =>
   switch (delta) {
   | Unchanged => (dirty_vars, dirty_tnames)
-  | Changed({vars, tnames}) => (
+  | Changed({ vars, tnames }) => (
       List.dedup_and_sort(~compare=Poly.compare, vars @ dirty_vars),
       List.dedup_and_sort(~compare=Poly.compare, tnames @ dirty_tnames),
     )
@@ -801,7 +823,7 @@ let fun_wrapper_ids = (node: Exp.t, name_id: Id.t): list(Id.t) => {
     };
   switch (node.term) {
   | Let(p, _, _)
-  | Module([{term: ModLet(p, _), _}]) => of_binder(p)
+  | Module([{ term: ModLet(p, _), _ }]) => of_binder(p)
   | _ => []
   };
 };
@@ -817,7 +839,7 @@ let own_unused = (it: item, ~used: list(string), ~holes: bool): list(Id.t) =>
     : List.concat_map(
         ~f=
           fun
-          | Ctx.VarEntry({name, id, _}) => {
+          | Ctx.VarEntry({ name, id, _ }) => {
               let name = TyVar.written(name);
               List.exists(~f=String.equal(name), used)
               || List.exists(~f=String.equal(name), it.d_used)
@@ -830,17 +852,6 @@ let own_unused = (it: item, ~used: list(string), ~holes: bool): list(Id.t) =>
           | LivelitEntry(_) => [],
         it.d_exports,
       );
-
-/* a pattern's ids, its subpatterns' included */
-let pat_ids = (p: Pat.t): list(Id.t) => {
-  let acc = ref([]);
-  let grab = (cont, x: Pat.t) => {
-    acc := IdTagged.ids(x) @ acc^;
-    cont(x);
-  };
-  ignore(Pat.map_term(~f_pat=grab, p));
-  acc^;
-};
 
 /* an alias's definition and pattern as Statics' TyAlias binds them:
    its scope's types and elaboration have it substituted out */
@@ -932,13 +943,14 @@ let summarize =
         switch (split_body(it.d_node)) {
         | Some((_, _, Aliases(tp, utyp))) =>
           switch (alias_def(it.d_ctx_in, tp, utyp)) {
-          | Some((ty_def, bound)) => DHExp.ty_subst(ty_def, bound, below)
+          | Some((ty_def, bound)) =>
+            DHExp.ty_subst(~into_closures=false, ty_def, bound, below)
           | None => below
           }
         | Some((_, _, Binds | Plain))
         | None => below
         };
-      MakeTerm.Incr.graft_spine(h, below, it.d_elab);
+      Exp.graft_spine(h, below, it.d_elab);
     | (None, None, _) => Some(it.d_elab)
     | (None, Some(_), None) => None
     };
@@ -952,8 +964,8 @@ let summarize =
   /* without the body hole, which no whole-program info holds */
   let raw_co =
     switch (Id.Map.find(it.d_map, it.d_id)) {
-    | Some(InfoExp({co_ctx, _}))
-    | Some(InfoMod({co_ctx, _})) =>
+    | Some(InfoExp({ co_ctx, _ }))
+    | Some(InfoMod({ co_ctx, _ })) =>
       without_uses(Option.to_list(it.d_hole), co_ctx)
     | _ => CoCtx.empty
     };
@@ -1397,7 +1409,7 @@ let member_inputs =
           let exported = List.filter(~f=x => !SSet.mem(x, rebound), names);
           let (i_expected, later_types) =
             switch (item.term) {
-            | ModType({term: Var(n), _}, _) =>
+            | ModType({ term: Var(n), _ }, _) =>
               let n = TyVar.written(n);
               (
                 SSet.mem(n, later_types) ? [] : find(types, n),
@@ -1523,7 +1535,7 @@ let type_member_unmet = (it: item): bool =>
     ~f=
       id =>
         switch (Id.Map.find(it.d_map, id)) {
-        | Some(InfoTyp({marks, _})) =>
+        | Some(InfoTyp({ marks, _ })) =>
           List.exists(
             ~f=
               fun
@@ -1592,11 +1604,11 @@ let names_meet = (~ana_items: list(Sig.t), items: list(Mod.t)): bool => {
       ~f=
         ((vs, ts), item: Mod.t) =>
           switch (item.term) {
-          | ModType({term: Var(n), _}, _) => (
+          | ModType({ term: Var(n), _ }, _) => (
               vs,
               SSet.add(TyVar.written(n), ts),
             )
-          | ModType({term: Invalid(_) | EmptyHole | MultiHole(_), _}, _)
+          | ModType({ term: Invalid(_) | EmptyHole | MultiHole(_), _ }, _)
           | Invalid(_)
           | EmptyHole
           | MultiHole(_)
@@ -1638,13 +1650,13 @@ let same_binding = (a: Exp.t, b: Exp.t): bool => {
     | (ModuleExp(m1, _, _), ModuleExp(m2, _, _)) => same(m1, m2)
     | (Let(p1, _, _), Let(p2, _, _)) => same(p1, p2)
     | (
-        Module([{term: ModLet(p1, _), _}]),
-        Module([{term: ModLet(p2, _), _}]),
+        Module([{ term: ModLet(p1, _), _ }]),
+        Module([{ term: ModLet(p2, _), _ }]),
       ) =>
       same(p1, p2)
     | (
-        Module([{term: ModuleMod(m1, _), _}]),
-        Module([{term: ModuleMod(m2, _), _}]),
+        Module([{ term: ModuleMod(m1, _), _ }]),
+        Module([{ term: ModuleMod(m2, _), _ }]),
       ) =>
       same(m1, m2)
     | _ => false
@@ -1941,7 +1953,7 @@ and calc_plain_item =
         }
       | ModuleExp(_, d, _) => Some(Exp.rep_id(d))
       | Seq(e, _)
-      | Filter(Filter({pat: e, _}), _) => Some(Exp.rep_id(e))
+      | Filter(Filter({ pat: e, _ }), _) => Some(Exp.rep_id(e))
       | TyAlias(_)
       | Filter(Residue(_), _) => None
       | _ => Some(Exp.rep_id(node))
@@ -2120,8 +2132,8 @@ and calc_member =
   /* a bare expression item's info is its expression's */
   let free =
     switch (Id.Map.find(map, rep)) {
-    | Some(InfoMod({co_ctx, _}))
-    | Some(InfoExp({co_ctx, _})) => CoCtx.names(co_ctx)
+    | Some(InfoMod({ co_ctx, _ }))
+    | Some(InfoExp({ co_ctx, _ })) => CoCtx.names(co_ctx)
     | _ => ["*"]
     };
   {
@@ -2459,7 +2471,7 @@ and calc_module_item =
           ...sur.u_elab,
           term: (Let(p, module_value, body): Exp.term),
         })
-      | Module([{term: ModLet(p, _), _} as b]) =>
+      | Module([{ term: ModLet(p, _), _ } as b]) =>
         Some({
           ...sur.u_elab,
           term:
@@ -2574,7 +2586,7 @@ and calc_member_chain =
     );
   let top = top_sum(sums);
   switch (top) {
-  | Some({s_elab: Some(e_elab), _} as s) =>
+  | Some({ s_elab: Some(e_elab), _ } as s) =>
     incr(last_analyzed);
     let (d_map, touched) =
       nest_map(~prev=prev_nest, ~touched, chain_map, Id.Map.empty);
@@ -3087,9 +3099,9 @@ let calc_auto = (~settings, ~probe_ids=Id.Map.empty, whole: Exp.t): t => {
   slots :=
     [
       (key, t),
-      ...Util.ListUtil.take(
-           slots_cap - 1,
+      ...List.take(
            List.Assoc.remove(slots^, ~equal=Id.equal, key),
+           slots_cap - 1,
          ),
     ];
   Option.iter(after_calc^, ~f=check => check(settings, t));

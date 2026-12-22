@@ -14,7 +14,7 @@ let is_chain = (exp: Exp.t) =>
 
 let is_function = (info: Info.t): bool =>
   switch (info) {
-  | Info.InfoExp({user_term, _}) =>
+  | Info.InfoExp({ user_term, _ }) =>
     switch (Exp.term_of(user_term)) {
     | Fun(_)
     | TypFun(_) => true
@@ -78,12 +78,12 @@ let is_top_level_leaf =
       info: Info.t,
     ) =>
   switch (info) {
-  | Info.InfoExp({user_term, _}) when !Id.Set.mem(inside_function_ids, id) =>
+  | Info.InfoExp({ user_term, _ }) when !Id.Set.mem(inside_function_ids, id) =>
     switch (Info.parent_id_of(info)) {
     | None => !is_chain(user_term)
     | Some(parent_id) =>
       switch (Id.Map.find(info_map, parent_id)) {
-      | Some(Info.InfoExp({user_term: parent, _})) =>
+      | Some(Info.InfoExp({ user_term: parent, _ })) =>
         switch (Exp.term_of(parent)) {
         | Let(_, def, body) =>
           Id.equal(id, Exp.rep_id(def))

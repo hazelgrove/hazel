@@ -13,14 +13,13 @@ let settings = CoreSettings.on;
 let now = Util.JsUtil.precise_timestamp;
 
 /* postMessage's copy of its argument */
-let structured_clone: 'a. 'a => 'a =
-  x =>
-    Js_of_ocaml.Js.Unsafe.fun_call(
-      Js_of_ocaml.Js.Unsafe.pure_js_expr(
-        "(function (x) { return structuredClone(x); })",
-      ),
-      [|Js_of_ocaml.Js.Unsafe.inject(x)|],
-    );
+let structured_clone: 'a. 'a => 'a = x =>
+  Js_of_ocaml.Js.Unsafe.fun_call(
+    Js_of_ocaml.Js.Unsafe.pure_js_expr(
+      "(function (x) { return structuredClone(x); })",
+    ),
+    [|Js_of_ocaml.Js.Unsafe.inject(x)|],
+  );
 
 /* the request as the base posted it: the whole program, every time */
 type whole_value = {

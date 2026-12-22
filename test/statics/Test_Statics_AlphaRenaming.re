@@ -326,7 +326,7 @@ type choice('a) = Stdlib.Random.State.t => option('a);
 
 /* One of [choices], or [leaf] where the one picked does not apply. */
 let pick = (rs, choices: list(choice('a)), ~leaf: Gen.t('a)): 'a =>
-  switch (Gen.oneofl(choices, rs, rs)) {
+  switch (Gen.oneof_list(choices, rs, rs)) {
   | Some(a) => a
   | None => leaf(rs)
   };
@@ -337,7 +337,7 @@ let one_of = (xs: list('a)): choice('a) =>
   rs =>
     switch (xs) {
     | [] => None
-    | xs => Some(Gen.oneofl(xs, rs))
+    | xs => Some(Gen.oneof_list(xs, rs))
     };
 
 /* A binder of [sort], named on each side from [pool] two times in three,
@@ -345,7 +345,7 @@ let one_of = (xs: list('a)): choice('a) =>
 let binder = (~pool as p=?, counter, sort, rs): bound => {
   let pick = () =>
     if (Gen.int_bound(2, rs) < 2) {
-      Gen.oneofl(Option.value(p, ~default=pool(sort)), rs);
+      Gen.oneof_list(Option.value(p, ~default=pool(sort)), rs);
     } else {
       incr(counter);
       "n" ++ string_of_int(counter^);
@@ -396,8 +396,8 @@ let constructor = (scope): choice(string) =>
         )
       ) {
       | None
-      | Some({sort: Ctor, _}) => true
-      | Some({sort: Type(_) | Value(_), _}) => false
+      | Some({ sort: Ctor, _ }) => true
+      | Some({ sort: Type(_) | Value(_), _ }) => false
       }
     ),
   );
@@ -408,7 +408,7 @@ let unbound = (sort, scope): choice(names) =>
   rs => {
     let seen = seen(sort, scope);
     let free = side =>
-      Gen.oneofl(
+      Gen.oneof_list(
         [
           "free",
           ...List.filter(pool(sort), ~f=n =>
@@ -483,14 +483,14 @@ let rec ctrs_of = (scope, t: typ): list(string) => {
     body(t);
   | Var(a) =>
     switch (List.find(seen(Type([]), scope), ~f=named(a))) {
-    | Some({sort: Type(cs), _}) => cs
-    | Some({sort: Value(_) | Ctor, _})
+    | Some({ sort: Type(cs), _ }) => cs
+    | Some({ sort: Value(_) | Ctor, _ })
     | None => []
     }
   | Path(m, path) =>
     switch (List.find(List.filter(scope, ~f=in_typ), ~f=named(m))) {
-    | Some({sort: Value(Some(ms)), _}) => member_ctrs(ms, path)
-    | Some({sort: Type(_) | Value(None) | Ctor, _})
+    | Some({ sort: Value(Some(ms)), _ }) => member_ctrs(ms, path)
+    | Some({ sort: Type(_) | Value(None) | Ctor, _ })
     | None => []
     }
   | Int
@@ -506,7 +506,7 @@ let ctr_binders = (cs: list(string)): list(bound) =>
   List.map(cs, ~f=label(Ctor));
 
 let rec typ = (counter, scope, fuel, rs): typ => {
-  let leaf = Gen.oneofl([Int, Bool]);
+  let leaf = Gen.oneof_list([Int, Bool]);
   let sub = (~scope=scope, rs) => typ(counter, scope, fuel / 2, rs);
   let var = rs =>
     Option.map(reference(Type([]), scope, rs), ~f=(a): typ => Var(a));
@@ -538,7 +538,7 @@ let rec typ = (counter, scope, fuel, rs): typ => {
 }
 /* A sum of distinct constructors, each with an argument or none. */
 and sum = (counter, scope, fuel, rs): typ => {
-  let cs = List.take(Gen.shuffle_l(ctrs, rs), 1 + Gen.int_bound(1, rs));
+  let cs = List.take(Gen.shuffle_list(ctrs, rs), 1 + Gen.int_bound(1, rs));
   Sum(
     List.map(cs, ~f=c =>
       (c, Gen.bool(rs) ? Some(typ(counter, scope, fuel / 2, rs)) : None)
@@ -555,7 +555,7 @@ let definition = (counter, scope, fuel, rs): typ =>
    continues it, so it is not shrunk as a part is: chains of bindings are
    where names are shadowed. */
 let rec exp = (counter, scope, fuel, ~fn=true, rs): exp => {
-  let leaf = Gen.oneofl([One, True]);
+  let leaf = Gen.oneof_list([One, True]);
   let sub = (~scope=scope, ~fn=true, rs) =>
     exp(counter, scope, fuel / 2, ~fn, rs);
   let typ = (~scope=scope, rs) => typ(counter, scope, fuel / 2, rs);
@@ -697,7 +697,7 @@ and items = (counter, scope, fuel, rs): (list(item), members) => {
       let (item, bs, ms) =
         switch (Gen.int_bound(fuel > 2 ? 2 : 1, rs)) {
         | 0 =>
-          let l = Gen.oneofl(types, rs);
+          let l = Gen.oneof_list(types, rs);
           let scope_def = [label(Type([]), l), ...scope];
           let t = definition(counter, scope_def, fuel, rs);
           let cs = ctrs_of(scope_def, t);
@@ -710,7 +710,7 @@ and items = (counter, scope, fuel, rs): (list(item), members) => {
             },
           );
         | 1 =>
-          let l = Gen.oneofl(value_labels, rs);
+          let l = Gen.oneof_list(value_labels, rs);
           let t = typ(scope);
           let d = exp(counter, scope, fuel, ~fn=false, rs);
           (
@@ -722,7 +722,7 @@ and items = (counter, scope, fuel, rs): (list(item), members) => {
             },
           );
         | _ =>
-          let l = Gen.oneofl(module_labels, rs);
+          let l = Gen.oneof_list(module_labels, rs);
           let (inner, inner_ms) = items(counter, scope, fuel / 2, rs);
           (
             ModuleItem(l, inner),
@@ -747,8 +747,8 @@ and items = (counter, scope, fuel, rs): (list(item), members) => {
   );
 };
 
-let program: Gen.t(exp) =
-  rs => exp(ref(0), [], 6 + Gen.int_bound(8, rs), rs);
+let program: Gen.t(exp) = rs =>
+  exp(ref(0), [], 6 + Gen.int_bound(8, rs), rs);
 
 /* Each shrink replaces a part by a leaf, or a part by a part of it that is
    in the same scope, so references keep naming the same binders. A `let`'s
@@ -793,29 +793,28 @@ module Shrink = {
      sum, under its `rec`s, keeps its constructors, a reference or path to
      a type that may be a sum is kept, and anything else shrinks to none of
      those. */
-  let rec definition: QCheck.Shrink.t(typ) =
-    t =>
-      switch (head(t), t) {
-      | (Sum(_), Rec(a, t)) => definition(t) >|= (t => Rec(a, t))
-      | (Sum(_), Sum(vs)) => arguments(vs) >|= (vs => Sum(vs))
-      | (Var(_) | Path(_), _) => empty
-      | _ =>
-        filter(
-          t =>
-            switch (head(t)) {
-            | Sum(_)
-            | Var(_)
-            | Path(_) => false
-            | Int
-            | Bool
-            | Arrow(_)
-            | Poly(_)
-            | Signature(_)
-            | Rec(_) => true
-            },
-          typ(t),
-        )
-      };
+  let rec definition: QCheck.Shrink.t(typ) = t =>
+    switch (head(t), t) {
+    | (Sum(_), Rec(a, t)) => definition(t) >|= (t => Rec(a, t))
+    | (Sum(_), Sum(vs)) => arguments(vs) >|= (vs => Sum(vs))
+    | (Var(_) | Path(_), _) => empty
+    | _ =>
+      filter(
+        t =>
+          switch (head(t)) {
+          | Sum(_)
+          | Var(_)
+          | Path(_) => false
+          | Int
+          | Bool
+          | Arrow(_)
+          | Poly(_)
+          | Signature(_)
+          | Rec(_) => true
+          },
+        typ(t),
+      )
+    };
 
   let not_fun = (shrink, d) => filter(d => !is_fun(d), shrink(d));
 

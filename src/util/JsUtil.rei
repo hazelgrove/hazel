@@ -51,6 +51,12 @@ let by_class:
   Js_of_ocaml.Js.t(Js_of_ocaml.Dom.nodeList(Js_of_ocaml.Dom_html.element));
 let main_scroll_top: unit => float;
 let set_main_scroll_top: float => unit;
+/** `when_browser_ready(boot)` hands `boot` to the browser check in
+    index.html (`window.__hazelWhenReady`), which runs it at once on a
+    supported browser or once its warning was dismissed, and otherwise when
+    the user clicks "Try Hazel anyway". Without that gate (e.g. a page that
+    lacks the check), runs `boot` at once. */
+let when_browser_ready: (unit => unit) => unit;
 module Fragment: {
   let get_current: unit => option(string);
 };
@@ -73,6 +79,8 @@ let prompt: (string, string) => option(string);
 let font_metrics_from_specimen: unit => (float, float);
 let code_viewport_geometry: unit => option((float, float));
 let on_dpr_change: (unit => unit) => unit;
+/** Runs `f` when the page is hidden or unloaded (tab switch, close, reload). */
+let on_page_leave: (unit => unit) => unit;
 module QueryParams: {
   let get_param: string => option(string);
   let set_param: (string, string) => unit;

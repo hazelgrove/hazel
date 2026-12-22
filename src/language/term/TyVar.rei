@@ -9,8 +9,14 @@
    binders would print alike, one is numbered apart (Typ.named). Every
    variable keeps the name it was written as, which is its text. */
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t;
+
+let compare: (t, t) => int;
+
+/* Agrees with [equal] and [compare], so TyVar serves as a Core Hashtbl key:
+   Hashtbl.create((module TyVar)). */
+let hash: t => int;
 
 /* A type variable as written. */
 let of_written: string => t;

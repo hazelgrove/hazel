@@ -9,7 +9,7 @@ open Util;
 open Language;
 
 /* a piece's identity across requests */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type key =
   | Item(Id.t) /* a definition, by its rep id */
   | Roots(Id.t) /* the root entries of the members of the item with this id */
@@ -21,7 +21,7 @@ type key =
 /* a piece's content hash: its bytes under two seeds, and their length
    (about 60 bits). a collision is not detected: the worker would take
    the piece it holds for the colliding one and evaluate that */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type hash = (int, int, int);
 
 let hash_of = (bytes: string): hash => (
@@ -32,7 +32,7 @@ let hash_of = (bytes: string): hash => (
 
 /* an eval-info entry's elab_term: its own, or one of its item's terms
    that the worker rebuilds when it composes the program */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type elab =
   | Inline(Exp.t)
   | Graft /* the item's elaboration, the items below grafted in */
@@ -40,7 +40,7 @@ type elab =
   | Nested /* a split item's nested value */
   | Value; /* the module value a node piece finishes */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
   id: Id.t,
   elab,
@@ -53,7 +53,7 @@ type entry = {
    info it owns. a module's member also has its binding as the module's
    value holds it (its hollow is its module of it); a type member, which
    the value drops, has none */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type item = {
   hollow: Exp.t,
   hole: option(Id.t), /* None: a chain's tail */
@@ -61,7 +61,7 @@ type item = {
   binding: option(Mod.t),
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type content =
   | Item(item)
   /* a chain's root entries, per item: each one's uses are most of the
@@ -76,21 +76,21 @@ type content =
 let encode = (c: content): string => Marshal.to_string(c, []);
 let decode = (bytes: string): content => Marshal.from_string(bytes, 0);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type slot = {
   key,
   hash,
 };
 
 /* how a split item's nested value comes of its members' chain */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type finish =
   | Chain /* the chain itself (a let-chain member) */
   /* a module's value: its members' bindings in the node this piece
      holds (DefStatics.module_elab) */
   | ModuleValue(slot);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type node = {
   slot,
   members: option((finish, chain)),
@@ -101,7 +101,7 @@ and chain = {
 };
 
 /* every piece of a program, in order */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type layout =
   | Pieces({
       chain,
@@ -111,7 +111,7 @@ type layout =
   | Whole(slot);
 
 /* a program as the client holds it: its layout and its pieces' bytes */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type program = {
   layout,
   pieces: list((hash, string)),
@@ -137,7 +137,7 @@ let slots = (layout: layout): list(slot) => {
       c.items,
     );
   switch (layout) {
-  | Pieces({chain: c, finish: f, targets}) =>
+  | Pieces({ chain: c, finish: f, targets }) =>
     chain(c, finish(f, [targets]))
   | Whole(s) => [s]
   };
@@ -363,7 +363,7 @@ let assemble =
     | Targets(_)
     | Node(_) => raise(Malformed("a whole program's piece holds no program"))
     }
-  | ([], Pieces({chain, finish, targets})) =>
+  | ([], Pieces({ chain, finish, targets })) =>
     let (top, bindings, statics) = compose(chain, Id.Map.empty);
     let targets =
       switch (get(targets)) {

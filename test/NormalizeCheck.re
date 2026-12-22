@@ -58,8 +58,8 @@ let relatives_equiv = (a: Relatives.t, b: Relatives.t): bool => {
 let brief = (p: Piece.t): string =>
   switch (p) {
   | Tile(t) => "tile " ++ String.concat(~sep="", Tile.effective_label(t))
-  | Grout({shape: Convex, _}) => "convex grout"
-  | Grout({shape: Concave, _}) => "concave grout"
+  | Grout({ shape: Convex, _ }) => "convex grout"
+  | Grout({ shape: Concave, _ }) => "concave grout"
   | Secondary(w) => Secondary.is_linebreak(w) ? "linebreak" : "space"
   | Projector(_) => "projector"
   };

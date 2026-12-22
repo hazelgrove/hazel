@@ -11,7 +11,6 @@
    item's root entries (its chain's overlay) shadow the item's own map
    and everything inside it, so they ship in the chain's roots piece and
    nowhere below */
-open Util;
 open Haz3lcore;
 open Language;
 module P = EvalPieces;
@@ -114,9 +113,9 @@ let doc_for = (id: Id.t, witnessing: EvalInfo.witnessing): doc => {
   docs :=
     [
       (id, doc),
-      ...ListUtil.take(
-           docs_cap - 1,
+      ...List.take(
            List.Assoc.remove(docs^, ~equal=Id.equal, id),
+           docs_cap - 1,
          ),
     ];
   doc;
@@ -280,7 +279,7 @@ let split_of = (it: DefStatics.item) =>
   switch (it.d_nest, it.d_members) {
   | (Some(n), [_, ..._]) =>
     switch (DefStatics.top_sum(n.n_sums), it.d_elab.term) {
-    | (Some({s_elab: Some(_), _}), Let(p, v, body)) =>
+    | (Some({ s_elab: Some(_), _ }), Let(p, v, body)) =>
       switch (DefStatics.module_literal_members(~ctx=it.d_ctx_in, it.d_node)) {
       | Some((_, _, def, members, _)) =>
         switch (Statics.Map.lookup_exp(Exp.rep_id(def), n.n_wrap)) {
@@ -290,7 +289,10 @@ let split_of = (it: DefStatics.item) =>
         }
       | None => None
       }
-    | (Some({s_elab: Some(top), _}), Module([{term: ModExp(v), _} as b]))
+    | (
+        Some({ s_elab: Some(top), _ }),
+        Module([{ term: ModExp(v), _ } as b]),
+      )
         when
           phys_equal(v, top)
           && Option.is_some(
@@ -300,9 +302,12 @@ let split_of = (it: DefStatics.item) =>
                ),
              ) =>
       Some((Links, n, v, MemberShell(b)))
-    | (Some({s_elab: Some(_), _}), Module([{term: ModLet(_, v), _} as b])) =>
+    | (
+        Some({ s_elab: Some(_), _ }),
+        Module([{ term: ModLet(_, v), _ } as b]),
+      ) =>
       switch (Option.map(DefStatics.member_of(it.d_node), ~f=Mod.def)) {
-      | Some(Some(Exp({term: Module(members), _} as def))) =>
+      | Some(Some(Exp({ term: Module(members), _ } as def))) =>
         switch (Statics.Map.lookup_exp(Exp.rep_id(def), n.n_wrap)) {
         | Some(info) when phys_equal(info.elab_term, v) =>
           Some((Members(members), n, v, MemberShell(b)))
@@ -332,7 +337,7 @@ let roots_piece =
     ) => {
   let before =
     switch (Stdlib.Hashtbl.find_opt(old, key)) {
-    | Some({source: Roots(skip', rows), _} as c)
+    | Some({ source: Roots(skip', rows), _ } as c)
         when ids_equal(skip', skip) =>
       Some((c, rows))
     | _ => None
@@ -468,7 +473,7 @@ let shell_piece =
   let fresh = lazy(project(acc, t, ~skip, Id.Map.to_alist(n.n_wrap)));
   let c =
     switch (Stdlib.Hashtbl.find_opt(old, key)) {
-    | Some({source: Shell(a, shell', w, skip', entries, was), _} as c)
+    | Some({ source: Shell(a, shell', w, skip', entries, was), _ } as c)
         when
           phys_equal(a, it.d_elab.annotation)
           && shell_equal(shell', shell)

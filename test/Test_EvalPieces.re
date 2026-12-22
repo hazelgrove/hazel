@@ -26,7 +26,7 @@ let same_graph = (): same => {
       Js_of_ocaml.Js.Unsafe.pure_js_expr("Map"),
       [||],
     );
-  let paired = (a: Obj.t, b: Obj.t): bool =>
+  let paired = (a: Stdlib.Obj.t, b: Stdlib.Obj.t): bool =>
     phys_equal(
       Js_of_ocaml.Js.Unsafe.meth_call(
         memo,
@@ -35,7 +35,7 @@ let same_graph = (): same => {
       ),
       b,
     );
-  let pair = (a: Obj.t, b: Obj.t): unit =>
+  let pair = (a: Stdlib.Obj.t, b: Stdlib.Obj.t): unit =>
     ignore(
       Js_of_ocaml.Js.Unsafe.meth_call(
         memo,
@@ -46,28 +46,30 @@ let same_graph = (): same => {
         |],
       ),
     );
-  let rec go = (a: Obj.t, b: Obj.t): bool =>
+  let rec go = (a: Stdlib.Obj.t, b: Stdlib.Obj.t): bool =>
     phys_equal(a, b)
     || (
-      if (Obj.is_int(a) || Obj.is_int(b)) {
+      if (Stdlib.Obj.is_int(a) || Stdlib.Obj.is_int(b)) {
         a == b;
-      } else if (Obj.tag(a) != Obj.tag(b)) {
+      } else if (Stdlib.Obj.tag(a) != Stdlib.Obj.tag(b)) {
         false;
-      } else if (Obj.tag(a) >= Obj.no_scan_tag) {
+      } else if (Stdlib.Obj.tag(a) >= Stdlib.Obj.no_scan_tag) {
         Poly.compare(a, b) == 0;
-      } else if (Obj.size(a) != Obj.size(b)) {
+      } else if (Stdlib.Obj.size(a) != Stdlib.Obj.size(b)) {
         false;
       } else if (paired(a, b)) {
         true;
       } else {
         pair(a, b);
-        let n = Obj.size(a);
+        let n = Stdlib.Obj.size(a);
         let rec fields = i =>
-          i >= n || go(Obj.field(a, i), Obj.field(b, i)) && fields(i + 1);
+          i >= n
+          || go(Stdlib.Obj.field(a, i), Stdlib.Obj.field(b, i))
+          && fields(i + 1);
         fields(0);
       }
     );
-  {same: (x, y) => go(Obj.repr(x), Obj.repr(y))};
+  { same: (x, y) => go(Stdlib.Obj.repr(x), Stdlib.Obj.repr(y)) };
 };
 
 /* the program's last expression, which the tests probe for its value */
@@ -147,7 +149,7 @@ let post =
 
 let composed = (r: WorkerServer.received): WorkerServer.Evaluation.value =>
   switch (r) {
-  | Composed({batch: [(_, v)], _}) => v
+  | Composed({ batch: [(_, v)], _ }) => v
   | Composed(_) => fail("a batch of other than one")
   | Missing(keys) =>
     fail(
@@ -162,7 +164,7 @@ let composed = (r: WorkerServer.received): WorkerServer.Evaluation.value =>
 let check_exact =
     (name, st: CachedStatics.t, v: WorkerServer.Evaluation.value) => {
   let (expr, info) = whole(st);
-  let {same} = same_graph();
+  let { same } = same_graph();
   check(option(string), name ++ ": in pieces", None, Split.went_whole^);
   check(bool, name ++ ": the program", true, same(expr, v.expr));
   check(
@@ -672,7 +674,7 @@ let with_holes = (st: CachedStatics.t): (Exp.t, EvalInfo.t) => {
       statics:
         Id.Map.filter_map(st.info_map, ~f=(info: Info.t) =>
           switch (info) {
-          | InfoExp({co_ctx, _}) =>
+          | InfoExp({ co_ctx, _ }) =>
             EvalInfo.entry_of_info(w, info)
             |> Option.map(~f=(e: EvalInfo.entry) =>
                  {

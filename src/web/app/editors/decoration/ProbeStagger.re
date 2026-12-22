@@ -88,10 +88,7 @@ let sizes: ref(list((Js.t(Dom_html.element), (float, float)))) = ref([]);
 
 let read_size = (el: Js.t(Dom_html.element)): (float, float) => {
   let rect = el##getBoundingClientRect;
-  (
-    Js.Optdef.get(rect##.width, () => 0.),
-    Js.Optdef.get(rect##.height, () => 0.),
-  );
+  (Js.to_float(rect##.width), Js.to_float(rect##.height));
 };
 
 /* the container's displays, and those whose size isn't known yet */

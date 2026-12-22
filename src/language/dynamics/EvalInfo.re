@@ -2,7 +2,7 @@ open Util;
 
 /* Witness for incremental-eval cache invalidation when probing changes.
  * `ProbeAll` means every probeable subexpression is targeted (settings.probe_all). */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type probe_targets =
   | ProbeAll
   | ProbeTargets(SubexpProbeTargets.t);
@@ -15,14 +15,14 @@ let equal_probe_targets = (a: probe_targets, b: probe_targets): bool =>
   | (ProbeTargets(_), ProbeAll) => false
   };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
   elab_term: Exp.t,
   co_ctx: CoCtx.t,
   probe_targets,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   statics: Id.Map.t(entry),
   targets: Sample.targets /* IDs of expressions/patterns to sample */
@@ -66,15 +66,15 @@ let runtime_co_ctx = (co_ctx: CoCtx.t): CoCtx.t =>
     ? co_ctx : CoCtx.filter_names(is_runtime_dependency, co_ctx);
 
 /* what an entry's witness reads besides its own probe targets */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type witnessing = {probe_all: bool};
 
-let witnessing = (~probe_all: bool): witnessing => {probe_all: probe_all};
+let witnessing = (~probe_all: bool): witnessing => { probe_all: probe_all };
 
 /* an expression's entry; None for other infos */
 let entry_of_info = (w: witnessing, info: Info.t): option(entry) =>
   switch (info) {
-  | InfoExp({elab_term, co_ctx, probe_targets, _}) =>
+  | InfoExp({ elab_term, co_ctx, probe_targets, _ }) =>
     Some({
       elab_term,
       co_ctx: runtime_co_ctx(co_ctx),

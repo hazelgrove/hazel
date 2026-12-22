@@ -30,7 +30,7 @@ let constructor_value = () => {
     Web.EvalResult.value_truncated(pruned),
   );
   switch (pruned.term) {
-  | Ap(_, {term: Constructor("Some", _), _}, _) => ()
+  | Ap(_, { term: Constructor("Some", _), _ }, _) => ()
   | _ => fail("the outer constructor was lost")
   };
 };

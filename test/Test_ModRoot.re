@@ -44,7 +44,7 @@ let sep_ids = (seg: Segment.t): list(Id.t) =>
       ~f=
         (p: Piece.t) =>
           switch (p) {
-          | Grout({shape: Concave, id}) => Some(id)
+          | Grout({ shape: Concave, id }) => Some(id)
           | _ => None
           },
       seg,
@@ -77,7 +77,7 @@ let check_parity = (seg: Segment.t, incr: MakeTerm.t) => {
         ++ String.concat(
              ~sep=", ",
              Id.Map.to_alist(diff)
-             |> Util.ListUtil.take(5)
+             |> List.take(_, 5)
              |> List.map(~f=((id, why)) => Id.to_string(id) ++ " " ++ why),
            ),
       );
@@ -307,7 +307,7 @@ let grout_between_members = () => {
     );
   let members = (e: Exp.t) =>
     switch (e.term) {
-    | ModuleExp(_, {term: Module(items), _}, _) =>
+    | ModuleExp(_, { term: Module(items), _ }, _) =>
       List.filter(
         ~f=
           (m: Mod.t) =>
@@ -457,7 +457,7 @@ let missing_semi = ((root: Sort.t, src, semi, keys), ()) => {
       ~f=
         (p: Piece.t) =>
           switch (p) {
-          | Grout({shape: Concave, _}) => true
+          | Grout({ shape: Concave, _ }) => true
           | Tile(t) => List.exists(~f=grouted, t.children)
           | _ => false
           },

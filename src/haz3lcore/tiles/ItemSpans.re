@@ -94,7 +94,7 @@ type level = {
 
 let is_ws = (p: Piece.t): bool =>
   switch (p) {
-  | Secondary({content: Whitespace(_), _}) => true
+  | Secondary({ content: Whitespace(_), _ }) => true
   | _ => false
   };
 let is_comment = (p: Piece.t): bool =>
@@ -172,7 +172,7 @@ let is_fun_head = (p: Piece.t): bool =>
 /* a brace whose child is a module's member list */
 let module_body = (p: Piece.t): option(Tile.t) =>
   switch (p) {
-  | Tile({children: [_], _} as t)
+  | Tile({ children: [_], _ } as t)
       when
         Tile.is_complete(t)
         && List.mem(Tile.mold(t).in_, Sort.Mod, ~equal=Sort.equal) =>
@@ -393,7 +393,7 @@ let raw_spans =
             && reach_before(i) <= right_operand(p) =>
         ends_at(i)
       /* a Mod skel reads a concave grout as a member `;` */
-      | Grout({shape: Concave, _})
+      | Grout({ shape: Concave, _ })
           when at_mod && grout && reach_before(i) <= Precedence.mod_seq =>
         ends_at(i)
       | p =>
@@ -480,7 +480,7 @@ let with_members =
 let brace_of = (arr: array(Piece.t), s: site): option((int, Tile.t)) =>
   switch (s) {
   | Kid(_, t) =>
-    Option.bind(only_content_seg(ListUtil.last(t.children)), ~f=((m, p)) =>
+    Option.bind(only_content_seg(List.last_exn(t.children)), ~f=((m, p)) =>
       Option.map(~f=b => (m, b), module_body(p))
     )
   | Run(_, a, b) =>
@@ -616,7 +616,7 @@ let build =
         ? found
         : (
           switch (arr[i]) {
-          | Grout({shape: Convex, _}) when Option.is_none(found) =>
+          | Grout({ shape: Convex, _ }) when Option.is_none(found) =>
             go(i + 1, Some(i))
           | Secondary(_) => go(i + 1, found)
           | _ => None
@@ -901,7 +901,7 @@ let members_line =
     | Kid(h, t) =>
       MemberLines.level_at(
         ~line=Some(MemberLines.level_at(~line, arr, h)),
-        Array.of_list(ListUtil.last(t.children)),
+        Array.of_list(List.last_exn(t.children)),
         m,
       )
     | Run(_) => MemberLines.level_at(~line, arr, m)
@@ -922,7 +922,7 @@ let members = (lv: level, k: int): option(level) =>
           let c = List.length(t.children) - 1;
           indent_at(
             ~outer=Some(kid_indent(~outer=outer(lv), lv.pieces, h, t, c)),
-            Array.of_list(ListUtil.last(t.children)),
+            Array.of_list(List.last_exn(t.children)),
             m,
           );
         | Run(_) => indent_at(~outer=outer(lv), lv.pieces, m)
@@ -1051,7 +1051,7 @@ let module_item =
       item,
     );
   switch (lv.spans) {
-  | [|{body: Some(_), _}|] =>
+  | [|{ body: Some(_), _ }|] =>
     Option.bind(site_of(lv, 0), ~f=s =>
       Option.map(
         ~f=
@@ -1104,7 +1104,7 @@ let chain_item =
       item,
     );
   switch (lv.spans) {
-  | [|{kind: Stmt, core: (c0, c1), anchor, _}|]
+  | [|{ kind: Stmt, core: (c0, c1), anchor, _ }|]
       when opens_chain(lv.pieces, c0, c1) =>
     let sub = (a, b) =>
       Array.to_list(Array.sub(lv.pieces, ~pos=a, ~len=b - a));

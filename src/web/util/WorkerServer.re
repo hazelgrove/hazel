@@ -151,7 +151,7 @@ module ServerMessage = {
 /* Candidate encodings for the worker payloads; `Marshal` is active (see
  * `Active`), the rest are benchmarked against it (WorkerMetrics). Strings and
  * `all_of_encoding` are ppx-derived — no hand-maintained name lists. */
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type encoding =
   | Direct
   | Marshal
@@ -217,11 +217,10 @@ module DirectEncoding: ENCODING = {
            return total;
          })|},
     );
-  let size: 'a. 'a => Core.Byte_units.t =
-    x =>
-      Core.Byte_units.of_bytes_int(
-        Js.Unsafe.fun_call(size_fn, [|Js.Unsafe.inject(x)|]),
-      );
+  let size: 'a. 'a => Core.Byte_units.t = x =>
+    Core.Byte_units.of_bytes_int(
+      Js.Unsafe.fun_call(size_fn, [|Js.Unsafe.inject(x)|]),
+    );
   let size_request = (r: request) => size(r);
   let size_response = (r: response) => size(r);
 };
@@ -360,7 +359,10 @@ let slice_step_budget = 5000;
  *
  * Units are trampoline TRANSITIONS (one per Bind/Next/Done), not evaluator
  * steps — hundreds of transitions per reduction, roughly 1M transitions ≈ 2s
- * of sliced evaluation in-browser. The backstop must sit well beyond the 20s
+ * of sliced evaluation in-browser when this was sized. #2793 roughly halved
+ * the transitions the same work takes (206,834 to 96,438 on PerfBudgets),
+ * so both this limit and slice_step_budget now allow about twice the
+ * work they did. The backstop must sit well beyond the 20s
  * client timer or ordinary heavy programs (e.g. range(1,5000)) get killed at
  * ~2s and surface as spurious "Evaluation timed out". */
 let total_step_limit = 100_000_000;
@@ -409,7 +411,7 @@ let planned_reuse:
   ref([]);
 
 let predict_reuse_for_request = ((key, req_value): (key, Evaluation.value)) => {
-  let Evaluation.{expr, eval_info_map, _} = req_value;
+  let Evaluation.{ expr, eval_info_map, _ } = req_value;
   let prev = gated_prev(~key, req_value);
   let stream =
     if (Language.IncrEval.is_empty(prev)) {
@@ -429,8 +431,7 @@ let predict_reuse_for_request = ((key, req_value): (key, Evaluation.value)) => {
     };
   /* a superseded request's plan is never taken: keep only the newest
      few so abandoned plans (whole reuse streams) don't accumulate */
-  planned_reuse :=
-    [(expr, stream), ...Util.ListUtil.take(3, planned_reuse^)];
+  planned_reuse := [(expr, stream), ...List.take(planned_reuse^, 3)];
   (key, stream);
 };
 
@@ -449,12 +450,11 @@ let take_planned_reuse =
  * against the slice itself. */
 let eval_total = ref(Core.Time_ns.Span.zero);
 
-let timed_eval: 'a. (unit => 'a) => 'a =
-  f => {
-    let (span, x) = TimeUtil.timed(f);
-    eval_total := Core.Time_ns.Span.(eval_total^ + span);
-    x;
-  };
+let timed_eval: 'a. (unit => 'a) => 'a = f => {
+  let (span, x) = TimeUtil.timed(f);
+  eval_total := Core.Time_ns.Span.(eval_total^ + span);
+  x;
+};
 
 let stream_min_interval_ms: ref(float) = ref(100.);
 
@@ -464,7 +464,7 @@ let current_stream_interest: ref(Request.stream_interest) =
 
 let start_evaluation =
     (~key: key, req_value: Evaluation.value): evaluation_start => {
-  let Evaluation.{expr, eval_info_map, stream, _} = req_value;
+  let Evaluation.{ expr, eval_info_map, stream, _ } = req_value;
   current_stream_interest := stream;
   let planned = take_planned_reuse(expr);
   /* stream cadence scales with program size: each posted chunk costs
@@ -493,7 +493,7 @@ let start_evaluation =
 
 let is_latest = (model, request_id) =>
   switch (model.latest_request) {
-  | Some({request_id: latest_request_id, _}) =>
+  | Some({ request_id: latest_request_id, _ }) =>
     request_id == latest_request_id
   | None => false
   };
@@ -619,7 +619,7 @@ let filter_stream_interest =
       },
       current:
         switch (u.current) {
-        | Some({state, _}) as current when state_has_effects(state) => current
+        | Some({ state, _ }) as current when state_has_effects(state) => current
         | Some(_)
         | None => None
         },
@@ -640,7 +640,7 @@ let flush_stream_update = (~force=false, model, request_id, key, evaluation) => 
 /* ACK must be cheap: the client treats missing ACK as a dead worker and will
  * terminate/respawn. ReusePass belongs in `ReusePlan`, not here. */
 let post_ack = (request_id: int) =>
-  post_message(ServerMessage.Ack({request_id: request_id}));
+  post_message(ServerMessage.Ack({ request_id: request_id }));
 
 let post_reuse_plan = (model, request: Evaluation.t) =>
   if (is_latest(model, request.request_id)) {
@@ -665,7 +665,9 @@ let post_reuse_plan = (model, request: Evaluation.t) =>
 /* Dom_html.window is unavailable in a worker, so go through the global
  * object for setTimeout. */
 let schedule_async = callback =>
-  ignore(Js.Unsafe.global##setTimeout(Js.wrap_callback(callback), 0.));
+  ignore(
+    Js.Unsafe.global##setTimeout(Js.wrap_callback(callback), Js.float(0.)),
+  );
 
 /* the main thread only displays a budget-pruned copy, so anything past
    the budget is marshal/decode dead weight. its elisions are marked, so
@@ -736,7 +738,7 @@ and begin_latest_batch = model =>
       ...model,
       runtime: Idle,
     }
-  | Some({request_id, batch}) =>
+  | Some({ request_id, batch }) =>
     evaluate_next_batch_item(model, request_id, [], batch)
   }
 and finish_current_item = (model, running, response) =>
@@ -943,7 +945,7 @@ let install_message_handler = () => {
         runtime: Planning,
       });
     | Missing(_) =>
-      post_message(Resend({request_id: posted.request_id}));
+      post_message(Resend({ request_id: posted.request_id }));
       commit({
         ...model^,
         latest_request: None,

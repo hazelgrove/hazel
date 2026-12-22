@@ -40,7 +40,7 @@ module Print = {
       fun
       | Tile(t) as piece =>
         switch (Id.Map.find(shown, t.id)) {
-        | Some({written, tag: Some(tag), _}) =>
+        | Some({ written, tag: Some(tag), _ }) =>
           let (form, sort) = Form.classify_label(t.sort, [written ++ tag]);
           [
             Tile({
@@ -49,7 +49,7 @@ module Print = {
               sort,
             }),
           ];
-        | Some({tag: None, _})
+        | Some({ tag: None, _ })
         | None => [piece]
         }
       | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece];
@@ -82,20 +82,23 @@ let string_of_parts = (parts: list(part)): string =>
   |> String.concat(~sep="");
 
 let codes = (names: list(Var.t)): list(part) =>
-  Util.ListUtil.join(Text(", "), List.map(~f=name => Code(name), names));
+  List.intersperse(
+    List.map(~f=name => Code(name), names),
+    ~sep=Text(", "),
+  );
 
 /* [what] names the sort of member, e.g. "type member". */
 let member_not_found_parts =
-    (what: string, {name, members}: Mark.member_not_found): list(part) =>
+    (what: string, { name, members }: Mark.member_not_found): list(part) =>
   [Text("Module has no " ++ what ++ " "), Label(name)]
   @ (
     switch (members) {
     | [] => []
-    | _ => [
+    | [_, ..._] => [
         Text("; its " ++ what ++ "s are "),
-        ...Util.ListUtil.join(
-             Text(", "),
+        ...List.intersperse(
              List.map(~f=m => Label(m), members),
+             ~sep=Text(", "),
            ),
       ]
     }
@@ -127,11 +130,11 @@ let label_not_found_parts =
   @ (
     switch (labels) {
     | [] => [Text(" not found; the tuple has no labels")]
-    | _ => [
+    | [_, ..._] => [
         Text(" not found; the tuple's labels are "),
-        ...Util.ListUtil.join(
-             Text(", "),
+        ...List.intersperse(
              List.map(~f=l => Label(l), labels),
+             ~sep=Text(", "),
            ),
       ]
     }
@@ -167,7 +170,7 @@ let module_member_is_type_parts = (name: Var.t): list(part) => [
   ),
 ];
 
-let compare_fun_parts = ({ty, found}: Mark.compare_fun): list(part) =>
+let compare_fun_parts = ({ ty, found }: Mark.compare_fun): list(part) =>
   [Text("Values of type "), Type(ty), Text(" cannot be compared: ")]
   @ (
     switch (found.members) {
@@ -230,7 +233,7 @@ let core_mark_string =
     )
   | DuplicateLabel(_, _) => "Duplicate label"
   | DuplicateVar(_, _) => "Duplicate variable"
-  | TupleLabelError({malformed_labels: [], duplicate_labels: [], typ, _}) =>
+  | TupleLabelError({ malformed_labels: [], duplicate_labels: [], typ, _ }) =>
     LabeledTupleStaticsHelpers.shape_mismatch_message(ctx, ~ana, ~syn=typ)
     |> Option.value(~default="Invalid tuple label")
   | TupleLabelError(_) => "Invalid tuple label"
@@ -239,9 +242,11 @@ let core_mark_string =
   | IsMulti => "Broken expression"
   | CompareFun(c) => string_of_parts(compare_fun_parts(c))
   | FreeConstructor(_name) => prn("Constructor is not defined")
-  | ExpectationMismatch({ana, syn}) => expectation(ana, syn)
+  | CtrPatMissingArg(name) =>
+    prn("Constructor %s needs an argument in a pattern", name)
+  | ExpectationMismatch({ ana, syn }) => expectation(ana, syn)
   | NoMeet(PolyEq, tys)
-  | NoMeet(_, tys) when ana.term == Unknown(SynSwitch) =>
+  | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
     prn(
       "Expecting %s to have consistent types but got types: %s",
       String.lowercase(Cls.elements_noun(cls)),
@@ -261,8 +266,46 @@ let core_mark_string =
       | _ => expectation(ana, syn)
       }
     };
-  | ExplicitNonlabel => "(static error)"
-  | _ => "(static error)"
+  /* Listed explicitly (no wildcard) so a new Mark.t constructor must be
+     given a message here. */
+  | ExplicitNonlabel
+  | BuiltinError(_)
+  | Free(_)
+  | IsBadPartialAp(_)
+  | InexhaustiveMatch(_)
+  | InvalidUseMode(_)
+  | BadTrivAp(_)
+  | DotOperatorRequiresTuple
+  | TupleExtensionRequiresTuples
+  | LabelNotFound(_)
+  | ModuleMissingMembers(_)
+  | ModuleExtraMembers(_)
+  | ModuleMemberNotFound(_)
+  | ModuleMemberIsType(_)
+  | SigDuplicateMember(_)
+  | SigLetNotAName
+  | ModuleTypeMemberMismatch(_)
+  | BadOperator(_)
+  | BadLivelitModel(_)
+  | BadTheorem(_)
+  | IsLivelitName(_)
+  | IsDeferral(_)
+  | TPatShadowsType(_)
+  | TPatNotAVar(_)
+  | TypFreeTypeVariable(_)
+  | TypDuplicateConstructor(_)
+  | TypDuplicateLabels(_)
+  | TypWantTypeFoundAp
+  | TypWantLabel
+  | TypWantProduct(_)
+  | ModuleTypeMemberNotFound(_)
+  | TypWantModule(_)
+  | TypFreePathRoot(_)
+  | TypWantConstructorFoundType(_)
+  | TypWantConstructorFoundAp
+  | TypParseFailure
+  | Redundant
+  | ExpectedConstructor => "(static error)"
   };
 };
 
@@ -315,7 +358,7 @@ let exp_mark_to_string =
   | BuiltinError(ArgumentMustBeListOfTuples) => "Argument must be a list of labeled tuples"
   | BuiltinError(PivotLabelIsNotString(ty)) =>
     prn("Pivot column must be a string, but got: %s", Print.typ(ty))
-  | InvalidUseMode({bad_typ, _}) =>
+  | InvalidUseMode({ bad_typ, _ }) =>
     prn(
       "Cannot use type %s for number operators and literals.",
       Print.typ(bad_typ),
@@ -339,9 +382,9 @@ let exp_mark_to_string =
     member_not_found_string("member", not_found)
   | ModuleMemberIsType(name) =>
     string_of_parts(module_member_is_type_parts(name))
-  | ModuleTypeMemberMismatch({name, expected, actual}) =>
+  | ModuleTypeMemberMismatch({ name, expected, actual }) =>
     type_member_mismatch_string(name, ~expected, ~actual)
-  | IsLivelitName({name, _}) =>
+  | IsLivelitName({ name, _ }) =>
     switch (Ctx.lookup_livelit(ctx, name)) {
     | None => "Livelit unbound and not found"
     | Some(_) => "(internal)"
@@ -363,7 +406,8 @@ let exp_mark_to_string =
   | SigDuplicateMember(_)
   | SigLetNotAName => "(internal)"
   | Redundant
-  | ExpectedConstructor => "(internal)"
+  | ExpectedConstructor
+  | CtrPatMissingArg(_) => "(internal)"
   | FreeConstructor(_)
   | BadToken(_)
   | BadLabel(_)
@@ -424,10 +468,10 @@ let typ_mark_string: Mark.t => string =
       TypExpectation.module_member_to_string(member),
       not_found,
     )
-  | TypWantModule({name, typ}) =>
+  | TypWantModule({ name, typ }) =>
     string_of_parts(want_module_parts(name, typ))
   | TypFreePathRoot(name) => string_of_parts(free_path_root_parts(name))
-  | ModuleTypeMemberMismatch({name, expected, actual}) =>
+  | ModuleTypeMemberMismatch({ name, expected, actual }) =>
     type_member_mismatch_string(name, ~expected, ~actual)
   | _ => "(static error)";
 
@@ -442,7 +486,55 @@ let sig_mark_string: Mark.t => string =
       prn("%s %s is declared more than once in this signature", kind, name);
     }
   | SigLetNotAName => "Not a member name: a signature declares members one at a time"
-  | _ => "(static error)";
+  | BuiltinError(_)
+  | Free(_)
+  | IsBadPartialAp(_)
+  | InexhaustiveMatch(_)
+  | InvalidUseMode(_)
+  | BadTrivAp(_)
+  | DotOperatorRequiresTuple
+  | TupleExtensionRequiresTuples
+  | LabelNotFound(_)
+  | ModuleMissingMembers(_)
+  | ModuleExtraMembers(_)
+  | ModuleMemberNotFound(_)
+  | ModuleMemberIsType(_)
+  | BadOperator(_)
+  | BadLivelitModel(_)
+  | BadTheorem(_)
+  | IsLivelitName(_)
+  | ExpectationMismatch(_)
+  | ModuleTypeMemberMismatch(_)
+  | BadToken(_)
+  | BadLabel(_)
+  | InvalidLabel(_)
+  | UnexpectedLabelSort(_)
+  | ExplicitNonlabel
+  | TPatShadowsType(_)
+  | TPatNotAVar(_)
+  | TypFreeTypeVariable(_)
+  | TypDuplicateConstructor(_)
+  | TypDuplicateLabels(_)
+  | TypWantTypeFoundAp
+  | TypWantLabel
+  | TypWantProduct(_)
+  | ModuleTypeMemberNotFound(_)
+  | TypWantModule(_)
+  | TypFreePathRoot(_)
+  | TypWantConstructorFoundType(_)
+  | TypWantConstructorFoundAp
+  | TypParseFailure
+  | TupleLabelError(_)
+  | IsDeferral(_)
+  | FreeConstructor(_)
+  | CtrPatMissingArg(_)
+  | CompareFun(_)
+  | NoMeet(_)
+  | Redundant
+  | ExpectedConstructor
+  | IsMulti
+  | DuplicateLabel(_)
+  | DuplicateVar(_) => "(static error)";
 
 let tpat_mark_string: Mark.t => string =
   fun
@@ -457,12 +549,20 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
     | Some(err) => drv_error(err)
     | None => "(static error)"
     }
-  | InfoExp({ctx, ana, cls, _}) =>
+  | InfoExp({ ctx, ana, cls, _ }) =>
     switch (Mark.highest(marks)) {
-    | Some(m) => exp_mark_to_string(~cls, ctx, ana, m)
+    | Some(m) =>
+      String.concat(
+        ~sep="; ",
+        List.map(
+          [m, ...Mark.beside_members(marks)],
+          ~f=exp_mark_to_string(~cls, ctx, ana),
+        ),
+      )
     | None => "(static error)"
     }
-  | InfoPat({ctx, ana, cls, _}) => pat_marks_to_string(~cls, ctx, ana, marks)
+  | InfoPat({ ctx, ana, cls, _ }) =>
+    pat_marks_to_string(~cls, ctx, ana, marks)
   | InfoTyp(_) =>
     switch (marks) {
     | [] => "(static error)"
@@ -481,7 +581,7 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
       | None => ""
       }
     }
-  | InfoMod({ctx, cls, _}) =>
+  | InfoMod({ ctx, cls, _ }) =>
     switch (Mark.highest(marks)) {
     | Some(m) =>
       exp_mark_to_string(~cls, ctx, Unknown(Internal) |> Typ.temp, m)
@@ -500,14 +600,14 @@ let format_error = (term, error) =>
 
 let term_string_of: Info.t => string =
   fun
-  | InfoDrv({term, _}) => Print.term(Drv(term))
-  | InfoExp({user_term, _}) => Print.term(Exp(user_term))
-  | InfoPat({user_term, _}) => Print.term(Pat(user_term))
-  | InfoTyp({user_term, _}) => Print.term(Typ(user_term))
-  | InfoTPat({user_term, _}) => Print.term(TPat(user_term))
-  | InfoMod({user_term, _}) => Print.term(Mod(user_term))
-  | InfoSig({user_term, _}) => Print.term(Sig(user_term))
-  | InfoMPat({user_term, _}) => Print.term(MPat(user_term))
+  | InfoDrv({ term, _ }) => Print.term(Drv(term))
+  | InfoExp({ user_term, _ }) => Print.term(Exp(user_term))
+  | InfoPat({ user_term, _ }) => Print.term(Pat(user_term))
+  | InfoTyp({ user_term, _ }) => Print.term(Typ(user_term))
+  | InfoTPat({ user_term, _ }) => Print.term(TPat(user_term))
+  | InfoMod({ user_term, _ }) => Print.term(Mod(user_term))
+  | InfoSig({ user_term, _ }) => Print.term(Sig(user_term))
+  | InfoMPat({ user_term, _ }) => Print.term(MPat(user_term))
   | Secondary(_) => failwith("ChatLSP: term_string_of: Secondary");
 
 let all = (info_map: Statics.Map.t): list(string) => {

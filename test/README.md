@@ -27,8 +27,9 @@ This directory contains the test suite for the Hazel project.
 ### 2. Using the run_tests Script
 
 The `run_tests` script builds with dune and then invokes the test runner,
-forwarding any CLI arguments. Use this when you need to filter tests by
-group or number:
+forwarding any CLI arguments. Skipped test (`[SKIP]`) lines are hidden by
+default; pass `--show-skips` or set `SHOW_SKIPS=1` to include them. Use this
+when you need to filter tests by group or number:
 
 - **Run all tests:**
     ```sh
@@ -43,6 +44,12 @@ group or number:
 - **Run only test 19 from the "Evaluator" group:**
     ```sh
     ./run_tests test 'Evaluator' 19
+    ```
+
+- **Include `[SKIP]` lines in the output:**
+    ```sh
+    ./run_tests --show-skips test 'Evaluator' 19
+    SHOW_SKIPS=1 ./run_tests test 'Evaluator' 19
     ```
 
 - For more CLI options, refer to the [Alcotest documentation](https://github.com/mirage/alcotest).
@@ -111,6 +118,11 @@ build.
 ## Adding New Tests
 
 - To add a new test, create a new file named `Test_<Feature>.re` or add to an existing file.
+- Link a new file's tests into `haz3ltest.re`, or into a suite it already runs
+  (e.g. `statics/Test_Statics.re`). Dune compiles every file here but links
+  only what `haz3ltest.re` reaches. Both `@runtest` and `@test-quick` use
+  `ocamldep -modules` to check for unreachable tests. Run the check and its
+  regression tests alone with `dune build @test/test-linkage`.
 - Use the [Alcotest](https://github.com/mirage/alcotest) API for defining test cases.
 - Tag a test `` `Slow `` if it is heavy next to the rest of the quick set:
   about half a second on CI, where the `` `Quick `` tests (CI's Fast checks)
@@ -122,25 +134,33 @@ build.
 ## Performance Budgets
 
 `evaluator/Test_PerfBudgets.re` (quick suite) fails CI when the evaluator does
-more work than its budget. It counts the steps the evaluator's trampoline
-takes, not time, so a count is the same on every machine and run. It holds:
+more work than its budget. It counts work, not time, so a count is the same on
+every machine and run, in two ways: the steps the evaluator's trampoline takes,
+and the term nodes it builds (`IdTagged.built`: each term made fresh, copied or
+rewrapped, each node built with an `IdTagged.FreshGrammar` constructor, and
+each node a `TermBase` `map_term` rebuilds), since a step that copies a whole
+value is one step but many nodes.
+It holds steps and nodes for:
 
 - a cold run of a small benchmark program (recursion, list traversals, case
-  matches), and
+  matches),
 - a re-run after editing a literal nothing else reads, which must reuse the
-  earlier results: it has its own budget and must also stay under 5% of the
-  cold run.
+  earlier results: it has its own budgets and must also stay under 5% of the
+  cold run's steps, and
+- a list of labeled tuples passed repeatedly through a typed parameter
+  (`typed_rows`), which should cross as itself rather than be copied (#2679):
+  a copy costs no extra steps, so only its node budget would catch it.
 
 Each budget is a ratchet, and the failure message says which way it tripped:
 
 - **Over budget** means a performance regression. Find it, or, if the extra
-  steps are legitimate (e.g. a semantics change), raise the budget in
+  work is legitimate (e.g. a semantics change), raise the budget in
   `Test_PerfBudgets.re` and give the reason in the commit message.
 - **More than a quarter under budget** also fails, as a stale budget. Lower it
   in the same change (the message suggests a value), so the improvement is
   recorded.
 
-The test log prints each count (`PERF …`). Step counts can't see a step that
+The test log prints each count (`PERF …`). The counts can't see a step that
 got slower, such as extra work inside one step, so time evaluator hot-path
 changes separately (e.g. `hazel bench-eval` before and after).
 
@@ -192,9 +212,9 @@ The alpha-renaming generator includes manifest signatures with internal member
 references and nested signatures. Member labels stay fixed during renaming.
 Run `./run_tests test 'Statics.AlphaRenaming'` without `-q` to include the property.
 
-### Retained-type experiment
+### Type members at runtime
 
-Manifest type members now survive elaboration and evaluation as inert module
+Manifest type members survive elaboration and evaluation as inert module
 items. Their definitions are normalized in the lexical context at elaboration;
 sealing retains the signature's manifest types and hides unexported types (unless
 its hole permits extras). Runtime equality still compares only value members.

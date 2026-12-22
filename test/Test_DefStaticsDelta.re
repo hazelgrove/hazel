@@ -277,7 +277,7 @@ let clean_heads = () => {
         ~f=
           (m: Mod.t) =>
             switch (m.term) {
-            | ModuleMod(_, {term: Module(ms), _}) => ms
+            | ModuleMod(_, { term: Module(ms), _ }) => ms
             | _ => []
             },
         items,
@@ -323,6 +323,63 @@ let clean_heads = () => {
   );
 };
 
+/* a zero's sign is an edit though the literals are equal under structural
+   compare: items keeping their ids (as in Statics.mk's memo) re-analyze */
+let signed_zero_edits = () => {
+  let zeros = (in_pat, in_def, in_last) =>
+    IdTagged.FreshGrammar.(
+      Exp.let_(
+        Pat.tuple([Pat.var("x"), Pat.float(in_pat)]),
+        Exp.tuple([Exp.float(in_def), Exp.float(0.0)]),
+        Exp.tuple([Exp.var("x"), Exp.float(in_last)]),
+      )
+    );
+  let flip_nth = (n, e) => {
+    let i = ref(-1);
+    let flip = x => {
+      incr(i);
+      i^ == n ? -. x : x;
+    };
+    Exp.map_term(
+      ~f_exp=
+        (continue, t: Exp.t) =>
+          switch (t.term) {
+          | Atom(Float(x)) => {
+              ...t,
+              term: Atom(Float(flip(x))),
+            }
+          | _ => continue(t)
+          },
+      ~f_pat=
+        (continue, t: Pat.t) =>
+          switch (t.term) {
+          | Atom(Float(x)) => {
+              ...t,
+              term: Atom(Float(flip(x))),
+            }
+          | _ => continue(t)
+          },
+      e,
+    );
+  };
+  let before = zeros(0.0, 0.0, 0.0);
+  let prev = DefStatics.calc(~settings, before);
+  for (n in 0 to 3) {
+    let edited = flip_nth(n, before);
+    let name = what => Printf.sprintf("literal %d: %s", n, what);
+    check(bool, name("compares equal"), true, compare(before, edited) == 0);
+    let elab = ds => Option.value_exn(DefStatics.whole_elab(ds));
+    let warm = DefStatics.calc(~settings, ~prev, edited);
+    check(int, name("items analyzed"), 1, DefStatics.last_analyzed^);
+    check(
+      bool,
+      name("elaboration is a cold calc's"),
+      true,
+      Exp.fast_equal(elab(warm), elab(DefStatics.calc(~settings, edited))),
+    );
+  };
+};
+
 /* co_union is CoCtx.union([a, b]) on the corpus's co_ctxs, order and
    uses included */
 let co_union_is_union = () => {
@@ -337,7 +394,7 @@ let co_union_is_union = () => {
   let cos =
     Id.Map.fold(ds.merged, ~init=[], ~f=(~key as _, ~data as info, acc) =>
       switch (info) {
-      | Info.InfoExp({co_ctx, _}) when co_ctx != [] => [co_ctx, ...acc]
+      | Info.InfoExp({ co_ctx, _ }) when co_ctx != [] => [co_ctx, ...acc]
       | _ => acc
       }
     );
@@ -383,6 +440,7 @@ let tests = (
   "DefStaticsDelta",
   [
     test_case("clean members compare in O(1)", `Quick, clean_heads),
+    test_case("a zero's sign is an edit", `Quick, signed_zero_edits),
     test_case("co_union is CoCtx.union", `Quick, co_union_is_union),
     test_case(
       "a lib-like module's edits",

@@ -1,7 +1,7 @@
 open Util;
 open Poly;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t =
   | Op(root)
   | Pre(root, t)
@@ -19,7 +19,7 @@ let root =
 exception Input_contains_secondary;
 exception Nonconvex_segment;
 
-[@deriving show({with_path: false})]
+[@deriving show({ with_path: false })]
 type ip = (int, Piece.t);
 
 // Determines if two adjacent pieces (p1 left of p2) can be chained
@@ -27,7 +27,7 @@ type ip = (int, Piece.t);
 // should form a single chain node.
 let is_chainable = (p1: Piece.t, p2: Piece.t): bool =>
   switch (p1, p2) {
-  | (Grout({shape: Concave, _}), Grout({shape: Concave, _})) => true
+  | (Grout({ shape: Concave, _ }), Grout({ shape: Concave, _ })) => true
   | (Tile(t1), Tile(t2)) =>
     let both_infix = () =>
       Mold.is_infix_op(Tile.mold(t1)) && Mold.is_infix_op(Tile.mold(t2));
@@ -51,9 +51,9 @@ let is_chainable = (p1: Piece.t, p2: Piece.t): bool =>
   };
 
 module Stacks = {
-  [@deriving show({with_path: false})]
+  [@deriving show({ with_path: false })]
   type skel = t;
-  [@deriving show({with_path: false})]
+  [@deriving show({ with_path: false })]
   type t = {
     output: list(skel),
     shunted: list(ip),
@@ -82,7 +82,7 @@ module Stacks = {
 
   let shapes = (~sort: Sort.t, p: Piece.t): (Nib.Shape.t, Nib.Shape.t) =>
     switch (p) {
-    | Grout({shape: Concave, _}) =>
+    | Grout({ shape: Concave, _ }) =>
       /* In Mod/Sig sort context, grout acts like a module/sig semicolon
          (very loose) so that incomplete syntax between module items
          doesn't absorb surrounding items into one broken body. */
@@ -90,10 +90,20 @@ module Stacks = {
         switch (sort) {
         | Mod
         | Sig => Precedence.mod_seq
-        | _ => Precedence.concave_grout
+        | Drv(_)
+        | Any
+        | Pat
+        | Typ
+        | TPat
+        | Rul
+        | Exp
+        | MPat => Precedence.concave_grout
         };
       (Concave(prec), Concave(prec));
-    | _ => Piece.shapes(p) |> OptUtil.get_or_raise(Input_contains_secondary)
+    | Grout({ shape: Convex, _ } as g) => Grout.shapes(g)
+    | Tile(t) => Tile.shapes(t)
+    | Projector(pr) => ProjectorCore.shapes(pr)
+    | Secondary(_) => raise(Input_contains_secondary)
     };
 
   let shapes_of_chain =
@@ -132,7 +142,7 @@ module Stacks = {
       let chain_len = List.length(chain);
       let split_kids = (n: int): (list(skel), list(skel)) =>
         switch (ListUtil.split_n_opt(n, stacks.output)) {
-        | Some(split) => PairUtil.map_fst(List.rev, split)
+        | Some(split) => Tuple2.map_fst(split, ~f=List.rev)
         /* a chain short of operands: not a convex segment */
         | None => raise(Nonconvex_segment)
         };
@@ -190,7 +200,7 @@ let mk = (~sort=Sort.Exp, seg: list(ip)): t => {
          ~init=Stacks.empty,
        )
     |> Stacks.finish(~sort);
-  ListUtil.hd_opt(stacks.output) |> OptUtil.get_or_raise(Nonconvex_segment);
+  List.hd(stacks.output) |> OptUtil.get_or_raise(Nonconvex_segment);
 };
 
 let rec range = (skel: t): (int, int) =>
