@@ -1370,6 +1370,38 @@ let tests = (
       })
     ),
     test_case(
+      "undo and redo keep explanation choices and the settings search",
+      `Quick,
+      () => {
+        let check_kept = (label, m: History.Model.t) => {
+          check(
+            bool,
+            label ++ " keeps the open explanation menu",
+            true,
+            m.current.explain_this.specificity_open,
+          );
+          check(
+            string,
+            label ++ " keeps the settings search",
+            "abc",
+            m.current.globals.settings_filter,
+          );
+        };
+        let m =
+          List.fold(
+            ~init=apply(mk_model(), insert("1")),
+            ~f=apply,
+            [
+              Page.Update.ExplainThis(SpecificityOpen(true)),
+              Globals(SetSettingsFilter("abc")),
+            ],
+          );
+        let undone = apply(m, undo);
+        check_kept("undo", undone);
+        check_kept("redo", apply(undone, redo));
+      },
+    ),
+    test_case(
       "undo after pasting over part of a word restores the word",
       `Quick,
       () => {

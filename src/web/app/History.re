@@ -42,13 +42,13 @@ module Update = {
   open Updated;
 
   /* Undo/redo keep the live environment (font metrics, held modifiers,
-     viewport) rather than the snapshot's: a snapshot from before the first
+     settings search, viewport) rather than the snapshot's: a snapshot from before the first
      font measurement, or before a zoom, holds stale metrics. The culling
      range belongs to the live editor, so it is kept only when the restored
      state shows the same editor; otherwise it is reset to None for
      Main.seed_visible_rows to re-measure, as Page.update_model does on a
-     slide or mode switch. Ordinary edits also keep live panel choices
-     and generated chat titles, which no undo step of their own restores; an
+     slide or mode switch. Ordinary edits also keep live panel choices,
+     explanation choices and generated chat titles, which no undo step of their own restores; an
      import replaced those, so undoing it puts them back. */
   let keep_environment =
       (~from: Model.state, ~full_import, state: Model.state): Model.state => {
@@ -67,7 +67,10 @@ module Update = {
       full_import
         ? state.editors
         : Editors.Model.keep_chat_titles(~from=from.editors, state.editors);
+    let explain_this = full_import ? state.explain_this : from.explain_this;
     phys_equal(settings, g.settings)
+    && phys_equal(explain_this, state.explain_this)
+    && String.equal(f.settings_filter, g.settings_filter)
     && phys_equal(editors, state.editors)
     && FontMetrics.equal(f.font_metrics, g.font_metrics)
     && Bool.equal(f.meta_down, g.meta_down)
@@ -76,8 +79,10 @@ module Update = {
       : {
         ...state,
         editors,
+        explain_this,
         globals: {
           ...g,
+          settings_filter: f.settings_filter,
           settings,
           font_metrics: f.font_metrics,
           meta_down: f.meta_down,
