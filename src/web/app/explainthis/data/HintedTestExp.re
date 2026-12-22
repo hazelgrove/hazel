@@ -10,7 +10,7 @@ let hinted_test_true_ex = {
 let hinted_test_false_ex = {
   sub_id: HintedTestFalse,
   term: mk_example("hint \"Always false\"\n test 3 < 1 end"),
-  message: "This is reported as a failing test because the body of the test is `3 < 1` which evaluates to `false`.",
+  message: "This is reported as a failing test because the body of the test, `3 < 1`, is `false`.",
 };
 let exp_body = exp("e");
 let hint = exp("h");

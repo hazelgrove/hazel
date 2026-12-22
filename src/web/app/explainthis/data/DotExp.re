@@ -6,13 +6,13 @@ open Example;
 let dot_example_1 = {
   sub_id: Dot1,
   term: mk_example("(x=1, 4, y=2).x"),
-  message: "Retrieves the element in the tuple associated with the label `x`, which in this example is `1`.",
+  message: "Retrieves the element in the tuple associated with the label `x`. This example evaluates to `1`.",
 };
 
 let dot_example_2 = {
   sub_id: Dot2,
   term: mk_example("[(x=1, y=2), (x=3, y=4)].x"),
-  message: "Broadcasts the label `x` across the list of labeled tuples, retrieving `[1, 3]` in this example.",
+  message: "Broadcasts the label `x` across the list of labeled tuples. This example evaluates to `[1, 3]`.",
 };
 
 let tup = Var("e") |> Exp.fresh;

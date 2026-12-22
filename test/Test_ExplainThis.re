@@ -850,6 +850,8 @@ let message_programs = [
   "let [] = [] in 2",
   "let [x] = [1] in x",
   "type T = A in let A = A in 2",
+  "type T = A + B(Int) in let B(x) = B(1) in x",
+  "let add(x)(y) = x + y in add(3)(4)",
   "-1",
   "1 - 2",
   "1 / 2",
@@ -889,10 +891,16 @@ let examples_documenting =
   |> List.concat_map(~f=(d: ET.doc) => d.group.forms)
   |> List.concat_map(~f=(form: Web.ExplainThisForm.form) => form.examples);
 
+let program_text = (ex: Web.ExplainThisForm.example): string =>
+  Printer.of_segment(~holes="?", ~concave_holes="?", Lazy.force(ex.term));
+
 let dedup_examples =
   List.dedup_and_sort(
     ~compare=(a: Web.ExplainThisForm.example, b: Web.ExplainThisForm.example) =>
-    Poly.compare((a.sub_id, a.message), (b.sub_id, b.message))
+    Poly.compare(
+      (a.sub_id, a.message, program_text(a)),
+      (b.sub_id, b.message, program_text(b)),
+    )
   );
 
 /* The captions the programs above lead to, and those that their examples' own
@@ -912,6 +920,170 @@ let captioned_examples =
       );
     dedup_examples(first @ second);
   });
+
+/* What a caption says about its program, in the caption's own words:
+   - "error": the program has a static error, and otherwise it has none;
+   - "evaluates to `v`", "evaluated to `v`" or "which is `v`" (the last one):
+     the program's result, after applying it to `a` if the caption speaks of
+     "given the argument `a`" or "given an argument, such as `a`,";
+   - "passing test" or "failing test": how its tests turn out;
+   - "stops first at `e`": the first expression at which the stepper waits. */
+let captured = (~pattern: string, ~group=1, message: string): option(string) => {
+  let regexp = Str.regexp(pattern);
+  switch (Str.search_backward(regexp, message, String.length(message))) {
+  | _ => Some(Str.matched_group(group, message))
+  | exception Stdlib.Not_found => None
+  };
+};
+
+let named_result =
+  captured(
+    ~pattern={|\(evaluates to\|evaluated to\|which is\) `\([^`]*\)`|},
+    ~group=2,
+  );
+let named_argument =
+  captured(
+    ~pattern={|given \(the argument\|an argument, such as\) `\([^`]*\)`|},
+    ~group=2,
+  );
+let named_stop = captured(~pattern={|stops first at `\([^`]*\)`|});
+
+let same_exp = (a, b) =>
+  Alcotest.equal(
+    Test_Evaluator_Prelude.testable_exp(~ignore_constructor_types=true, ()),
+    a,
+    b,
+  );
+
+let value_of = exp => Test_Evaluator_Prelude.(evaluate(elaborate(exp)));
+
+/* Takes the steps the filters hide, as the stepper does by itself, up to the
+   first expression at which it waits for the user. */
+let rec first_stop = (exp: Exp.t): Exp.t =>
+  switch (
+    EvaluatorStep.get_status(
+      ~settings=CoreSettings.on,
+      exp,
+      Environment.empty,
+    )
+  ) {
+  | AutoStep(step) =>
+    first_stop(Option.value_exn(EvaluatorStep.take_step(step)))
+  | AvailableSteps(_) => exp
+  };
+
+let program_faults = (ex: Web.ExplainThisForm.example): list(string) => {
+  let says = substring => String.is_substring(ex.message, ~substring);
+  let text = program_text(ex);
+  let program = MakeTerm.go(Lazy.force(ex.term)).term;
+  let fault = what =>
+    Web.ExplainThisForm.show_example_id(ex.sub_id)
+    ++ " "
+    ++ what
+    ++ ": "
+    ++ text;
+  let holes =
+    String.is_empty(text) || String.mem(text, '?')
+      ? [fault("has a hole or does not parse")] : [];
+  let has_error = !List.is_empty(Statics.Map.error_ids(statics(program)));
+  let error =
+    Bool.equal(has_error, says("error"))
+      ? []
+      : [
+        fault(
+          has_error
+            ? "has a static error its caption does not mention"
+            : "has no static error, but its caption mentions one",
+        ),
+      ];
+  let result =
+    switch (named_result(ex.message)) {
+    | None => []
+    | Some(expected) =>
+      let applied =
+        switch (named_argument(ex.message)) {
+        | None => program
+        | Some(argument) =>
+          IdTagged.FreshGrammar.Exp.ap(
+            Forward,
+            program,
+            Test_Evaluator_Prelude.parse_exp(argument),
+          )
+        };
+      let actual = value_of(applied);
+      same_exp(value_of(Test_Evaluator_Prelude.parse_exp(expected)), actual)
+        ? []
+        : [
+          fault(
+            "evaluates to " ++ print_any(Exp(actual)) ++ ", not " ++ expected,
+          ),
+        ];
+    };
+  let tests = {
+    let expected =
+      says("passing test")
+        ? Some(TestStatus.Pass)
+        : says("failing test") ? Some(TestStatus.Fail) : None;
+    switch (expected) {
+    | None => []
+    | Some(expected) =>
+      let (_, state) =
+        Evaluator.evaluate(
+          ~env=Builtins.env_init,
+          Test_Evaluator_Prelude.elaborate(program),
+        );
+      let statuses =
+        EvaluatorState.get_tests(state)
+        |> List.map(~f=((_, reports)) => TestMap.joint_status(reports));
+      List.equal(Poly.equal, statuses, [expected])
+        ? [] : [fault("does not have the test result its caption says")];
+    };
+  };
+  let stop =
+    switch (named_stop(ex.message)) {
+    | None => []
+    | Some(expected) =>
+      let actual = first_stop(Test_Evaluator_Prelude.elaborate(program));
+      /* The stepper's expression is still inside its filters. */
+      Equality.semantic.exp(
+        Test_Evaluator_Prelude.parse_exp(expected),
+        actual,
+      )
+        ? []
+        : [
+          fault(
+            "first stops at "
+            ++ print_any(Exp(actual))
+            ++ ", not "
+            ++ expected,
+          ),
+        ];
+    };
+  holes @ error @ result @ tests @ stop;
+};
+
+/* Ids that no checked example has: most have no example at all, and no
+   program leads to the SInt literal's, which is the Int one. Every other id must
+   be checked, so that an example no program here reaches is noticed. */
+let unchecked_ids: list(Web.ExplainThisForm.example_id) = [
+  TypFun(EmptyHole),
+  TypFun(MultiHole),
+  TypFun(Var),
+  Fun(SIntLit),
+  Let(TupLabel),
+  Theorem,
+  ProofOf,
+  Forall,
+  Yes,
+  FilterSelector,
+];
+
+let ids_not_reached = () => {
+  let reached = List.map(Lazy.force(captioned_examples), ~f=ex => ex.sub_id);
+  Web.ExplainThisForm.all_of_example_id
+  |> List.filter(~f=id => !List.mem(reached, id, ~equal=Poly.equal))
+  |> List.map(~f=Web.ExplainThisForm.show_example_id);
+};
 
 /* `example_explanation_view` (the part of `example_view` beside the example
    editor, which needs a DOM) puts the feedback widget after the markdown
@@ -983,6 +1155,22 @@ let example_markdown_cases = [
       "example messages with code outside backticks",
       [],
       List.filter_map(~f=code_outside_spans, Lazy.force(captioned_examples)),
+    )
+  ),
+  Alcotest.test_case("every example is checked", `Quick, () =>
+    Alcotest.check(
+      Alcotest.list(Alcotest.string),
+      "ids of examples that no program leads to",
+      List.map(~f=Web.ExplainThisForm.show_example_id, unchecked_ids),
+      ids_not_reached(),
+    )
+  ),
+  Alcotest.test_case("example programs do what their captions say", `Quick, () =>
+    Alcotest.check(
+      Alcotest.list(Alcotest.string),
+      "example programs at odds with their captions",
+      [],
+      List.concat_map(~f=program_faults, Lazy.force(captioned_examples)),
     )
   ),
   Alcotest.test_case(

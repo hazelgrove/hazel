@@ -14,7 +14,7 @@ let undefined_ex_2 = {
   sub_id: Undefined1,
   term:
     mk_example(
-      "let sum : [Int] -> Int =\nfun xs ->\ncase undefined\n| [] => 0\n| hd::tl => \nend\nin\nsum([1,2,3])",
+      "let sum : [Int] -> Int =\nfun xs ->\ncase undefined\n| [] => 0\n| hd::tl => hd + sum(tl)\nend\nin\nsum([1,2,3])",
     ),
   message: "The `undefined` expression behaves much like a hole during evaluation.",
 };

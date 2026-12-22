@@ -1,16 +1,16 @@
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type list_examples =
   | Int
   | Tuple
   | Cons1
   | Cons2;
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type typfun_examples =
   | Basic
   | EmptyHole
   | MultiHole
   | Var;
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type fun_examples =
   | Basic
   | Wild
@@ -31,7 +31,7 @@ type fun_examples =
   | Tuple3
   | Ctr
   | Ap;
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type let_examples =
   | Basic
   | Wild
@@ -50,7 +50,7 @@ type let_examples =
   | Tuple3
   | Ctr
   | Ap;
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type numeric_bin_op_examples =
   | Plus
   | Minus
@@ -67,7 +67,7 @@ type numeric_bin_op_examples =
   | GreaterThanEqualGreater
   | GreaterThanEqualEqual
   | GreaterThanEqualFalse;
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type example_id =
   | RecTyp
   | Deferral
