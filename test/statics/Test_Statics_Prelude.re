@@ -231,6 +231,19 @@ let collect_errors = (map: Statics.Map.t): errors_map =>
     }
   );
 
+/* Visit every expression in `exp`, at any depth. */
+let iter_exp = (visit: Exp.t => unit, exp: Exp.t): unit =>
+  ignore(
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          visit(e);
+          continue(e);
+        },
+      exp,
+    ),
+  );
+
 /* The Info of an expression in `map` of the form `matches` picks out. */
 let info_where = (map: Statics.Map.t, matches: Exp.term => bool): Info.exp =>
   switch (

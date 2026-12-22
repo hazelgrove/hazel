@@ -2,25 +2,6 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
-/* Visit every expression in `exp`. */
-let iter_exp = (visit: Exp.t => unit, exp: Exp.t): unit =>
-  ignore(
-    Exp.map_term(
-      ~f_exp=
-        (continue, e) => {
-          visit(e);
-          continue(e);
-        },
-      exp,
-    ),
-  );
-
-/* The marks on every term of an info map, whatever its sort. */
-let all_marks = info_map =>
-  Id.Map.fold(info_map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
-    Info.marks_of(info) @ acc
-  );
-
 /* Verify that a parameterized constructor applied at the expected type
    evaluates to a final `Constructor(_, Some(Some(specialized)))` form —
    i.e. the polymorphic constructor's implicit TypAp wrapper is fully
@@ -37,7 +18,7 @@ let evaluated_is_self_typed_ctr = (src: string, name: string): (bool, Exp.t) => 
      must be fully specialized. A stuck `TypAp` leaves its ctr at a `Poly`. */
   let found = ref(false);
   let unspecialized = ref(false);
-  iter_exp(
+  Test_Statics_Prelude.iter_exp(
     e =>
       switch (e.term) {
       | Constructor(c, ty) when String.equal(c, name) =>
@@ -503,7 +484,7 @@ let x : List(Int) = Cons(3, Cons((4, 4), Cons((5, (6, 7)), Nil))) in x|};
         /* No stuck TypAps in the evaluated result: every TypAp wrapping
            a Constructor should have been reduced. */
         let stuck_typ_aps = ref(0);
-        iter_exp(
+        Test_Statics_Prelude.iter_exp(
           e =>
             switch (e.term) {
             | TypAp({ term: Constructor(_), _ }, _) => incr(stuck_typ_aps)
@@ -528,7 +509,7 @@ let x : List(Int) = Cons(3, Cons((4, 4), Cons((5, (6, 7)), Nil))) in x|};
           int,
           "no marks on non-uniform recursive list result",
           0,
-          List.length(all_marks(restatics_map)),
+          List.length(Test_Statics_Prelude.errors(restatics_map)),
         );
       },
     ),
@@ -558,7 +539,7 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
           int,
           "re-statics of the evaluated result produces no marks",
           0,
-          List.length(all_marks(restatics_map)),
+          List.length(Test_Statics_Prelude.errors(restatics_map)),
         );
       },
     ),
