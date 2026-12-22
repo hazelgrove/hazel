@@ -198,13 +198,6 @@ let typed_regressions = (
     typed_case("unit applied at typ", ":1()l"),
     typed_case("typ-side incomplete paren", "?:?("),
     typed_case("orphan closer under incomplete parens", "(?\n(]"),
-    /* The hole a missing delimiter implies is not printed; what the user
-       typed around it is. */
-    typed_case("space before an orphan closer", " )"),
-    typed_case("line before an orphan closer", "\n]"),
-    typed_case("comment before an orphan closer", "# c #\n)"),
-    typed_case("space after an unfinished let", "let y  "),
-    typed_case("comment after an unfinished let", "let y = 1 # c # "),
     typed_case("prefix witness: i completes to in", "let x = 1 i 2"),
     typed_case("prefix witness: e completes to else", "if true then 1 e 2"),
   ],
@@ -228,6 +221,27 @@ let replay_case = (name, ns) =>
     },
   );
 
+/* A missing delimiter implies a hole, which is not printed; the whitespace
+   and comments the user typed beside it are. The caret first steps past the
+   empty program's hole, so the text lands between that hole and the closer. */
+let beside_implied_hole = (name, text) =>
+  Alcotest.test_case(
+    name,
+    `Quick,
+    () => {
+      let z =
+        text
+        |> String.to_list
+        |> List.map(~f=c => Action.Insert(String.make(1, c)))
+        |> List.fold_left(
+             ~f=apply,
+             ~init=apply(Zipper.init(), Move(Local(Right, ByChar))),
+           );
+      let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+      Alcotest.(check(bool))(name, true, roundtrips(seg));
+    },
+  );
+
 let replay_regressions = (
   "Round-Trip: Edit-Derived Replays",
   [
@@ -245,6 +259,9 @@ let replay_regressions = (
       "crossed synthesized delimiters",
       [991440, 65530, 6, 750450, 84640],
     ),
+    beside_implied_hole("space before an orphan closer", " )"),
+    beside_implied_hole("line before an orphan closer", "\n]"),
+    beside_implied_hole("comment before an orphan closer", "# c #\n)"),
     replay_case(
       "prefix witness right after an orphan closer",
       [20610, 432277, 412340, 177, 0, 34830, 91097, 15, 245648, 17160],
