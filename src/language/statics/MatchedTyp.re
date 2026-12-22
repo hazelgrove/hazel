@@ -6,45 +6,12 @@
 
 open Typ;
 
-/* Unroll a type already in weak head normal form. A self-loop has no
-   unrolling and stays a Rec, which has no shape. */
-let head_of_whnf = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
-  switch (term_of(ty)) {
-  | Rec(_) =>
-    switch (unroll(ctx, ty)) {
-    | Some(ty) => weak_head_normalize(ctx, ty)
-    | None => ty
-    }
-  /* likewise a recursive family at an argument, one unfolding at a time */
-  | TypParamAp(_) =>
-    switch (unfold_family(ctx, ty)) {
-    | Some(ty) => weak_head_normalize(ctx, ty)
-    | None => ty
-    }
-  | TypAbs(_)
-  | TypTuple(_)
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | List(_)
-  | Arrow(_)
-  | Sum(_)
-  | Prod(_)
-  | ExplicitNonlabel
-  | Label(_)
-  | TupLabel(_)
-  | Parens(_)
-  | Projector(_)
-  | Poly(_)
-  | ProofOf(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | Sig(_) => ty
-  };
-
 let head = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
-  head_of_whnf(ctx, weak_head_normalize(ctx, ty));
+  switch (unfold(ctx, ty)) {
+  | Unfolded(ty) => weak_head_normalize(ctx, ty)
+  | Loop(ty)
+  | NotRecursive(ty) => ty
+  };
 
 let rec arrow = (ctx, ty) =>
   switch (term_of(head(ctx, ty))) {

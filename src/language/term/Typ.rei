@@ -288,6 +288,23 @@ let recursive_head: t => option(t);
    when it is a loop ([non_contractive]). */
 let unfold_family: (Ctx.t, t) => option(t);
 
+/* [ty], reduced to its head, unfolded once if it is a recursive type or a
+   recursive family at arguments. A loop ([non_contractive]) does not unfold.
+
+   A recursive type is its definition with the type itself for the binder, so
+   any type equal to it may stand there. Where [ty] reaches it by a name, the
+   name does: `Tree(Int)` unfolds to `+ Leaf + Node(Tree(Int), Int, Tree(Int))`
+   and not to its `rec`. The name is ctx's, so it means there what it means in
+   a type written there, and leaves its scope as that would. This is not so of
+   a module's name, which a later module may shadow (extend_alias): `M.Tree`
+   unfolds to its `rec`. */
+type unfolding =
+  | Unfolded(t)
+  | Loop(t)
+  | NotRecursive(t);
+
+let unfold: (Ctx.t, t) => unfolding;
+
 /* Type Equality: This coincides with alpha equivalence for normalized types.
    Other types may be equivalent but this will not detect so if they are not normalized. */
 let fast_equal: (t, t) => bool;
@@ -317,8 +334,12 @@ let remove_duplicate_labels:
   (~duplicate_labels: list(string), list(t)) => list(t);
 
 /* With [apply] false, only names and projections are followed to the head:
-   a type application is left as written, and so is a projection from one. */
-let weak_head_normalize: (~rec_counter: int=?, ~apply: bool=?, Ctx.t, t) => t;
+   a type application is left as written, and so is a projection from one.
+   With [recursive_names] true, a name for a recursive type is itself a head,
+   so `Tree(Int)` is left as it is. */
+let weak_head_normalize:
+  (~rec_counter: int=?, ~apply: bool=?, ~recursive_names: bool=?, Ctx.t, t) =>
+  t;
 
 /* ~expand restricts which alias names get expanded (default: all). Used
    by module lowering to expand only module-LOCAL aliases when a member

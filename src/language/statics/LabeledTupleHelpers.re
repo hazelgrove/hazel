@@ -12,7 +12,7 @@ let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
     }
   and go = (seen, expected_ty, exp: Exp.t): Result.t(Exp.t, Typ.t) => {
     let normalized = Typ.weak_head_normalize(ctx, expected_ty);
-    switch (Typ.term_of(MatchedTyp.head_of_whnf(ctx, normalized))) {
+    switch (Typ.term_of(MatchedTyp.head(ctx, expected_ty))) {
     | Prod(tys) =>
       let align_entry = (expected_entry, exp_entry) =>
         switch (Typ.match_tup_label(expected_entry)) {

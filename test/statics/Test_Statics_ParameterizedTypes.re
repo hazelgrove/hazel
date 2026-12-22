@@ -1935,6 +1935,17 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           ["P((Int, Int))"],
           "type P(a) = + N + C(a, P((a, a))) in let p : P(Int) = C(1, N) in p",
         );
+        gets(
+          "Leaf",
+          ["Tree(Int)"],
+          tree
+          ++ "fun (t : Tree(Int)) -> case t | Node(Node(_, _, Leaf), _, Leaf) => 1 | _ => 0 end",
+        );
+        gets(
+          "Nil",
+          ["L(Rose(Int))"],
+          "type L(a) = + Nil + Cons(a, L(a)) in type Rose(a) = + Rose(a, L(Rose(a))) in let r : Rose(Int) = Rose(1, Cons(Rose(2, Nil), Nil)) in r",
+        );
         /* The type is named otherwise than by the constructors' owner. */
         gets(
           "Leaf",

@@ -1158,20 +1158,9 @@ let tests = (
           [mismatch(var("T"), none)],
           "type T = Int -> (T, T) in let x : T = None in x",
         );
-        /* The body is checked against the unrolled type. */
-        let rec_t =
-          t(
-            Rec(
-              {
-                term: Var(TyVar.of_written("T")),
-                annotation: IdTagged.IdTag.temp(),
-              },
-              t(Arrow(int_t, var("T"))),
-            ),
-          );
         check_marks(
           "a function's body",
-          [mismatch(rec_t, none)],
+          [mismatch(var("T"), none)],
           "type T = Int -> T in let x : T = fun _ -> None in x",
         );
       },

@@ -251,6 +251,66 @@ let tests = [
           "Expecting type Bool but got inconsistent type (\\[\\?\\], \\[T\\])$",
         )
       ),
+      test_case(
+        "a payload of a recursive type has the type's name",
+        `Quick,
+        () => {
+          let tree = "type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in ";
+          let expects = (expected, code) =>
+            reports(code, "Expecting type " ++ expected ++ " but got ");
+          expects(
+            "Tree(Int)",
+            tree ++ "let t : Tree(Int) = Node(Leaf, 1, 5) in t",
+          );
+          expects(
+            "Tree(Int)",
+            tree
+            ++ "type IntTree = Tree(Int) in let t : IntTree = Node(Leaf, 1, 5) in t",
+          );
+          /* The name written, where it is another alias for the family. */
+          expects(
+            "T(Int)",
+            tree ++ "type T = Tree in let t : T(Int) = Node(Leaf, 1, 5) in t",
+          );
+          expects("T", "type T = + A(T) + B in let t : T = A(5) in t");
+          /* Any shape, not only a sum's. */
+          expects(
+            "S(Bool)",
+            "type S(a) = Int -> (a, S(a)) in let s : S(Bool) = fun x -> (true, 2) in s",
+          );
+          expects(
+            "P((Int, Int))",
+            "type P(a) = + N + C(a, P((a, a))) in let p : P(Int) = C(1, 2) in p",
+          );
+        },
+      ),
+      test_case(
+        "a payload's type is not called by a name that means another type",
+        `Quick,
+        () => {
+          let tree = "type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in ";
+          /* Shadowed where the payload is used: tagged, as any such type. */
+          reports(
+            tree
+            ++ "fun (t : Tree(Int)) -> type Tree(a) = + Bud(a) in case t | Node(l, _, _) => (l : Bool) | _ => true end",
+            "Expecting type Bool but got inconsistent type Tree"
+            ++ tag
+            ++ "(Int)$",
+          );
+          /* Out of its scope: the type itself. */
+          reports(
+            "let f = "
+            ++ tree
+            ++ "fun (t : Tree(Int)) -> case t | Node(l, _, _) => l | _ => t end in (f : Int)",
+            "got inconsistent type (rec Tree -> .*)(Int) -> (rec Tree -> .*)(Int)$",
+          );
+          /* A module's name can come to mean another module. */
+          reports(
+            "module M = { type Tree(a) = + Leaf + Node(Tree(a), a) } in let t : M.Tree(Int) = Node(5, 1) in t",
+            "Expecting type (rec Tree -> .*)(Int) but got inconsistent type Int$",
+          );
+        },
+      ),
     ],
   ),
   /* Unknown types read as "?" (issue #2977), never as nothing. */
