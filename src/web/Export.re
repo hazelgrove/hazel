@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type all = {
   settings: string,
   explainThisModel: string,
@@ -12,7 +12,7 @@ type all = {
 };
 
 // fallback for saved state prior to release of lang doc in 490F22
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type all_public = {
   settings: string,
   scratch: string,

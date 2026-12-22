@@ -66,31 +66,27 @@ let of_int = (n: int): t => (
    first time it is seen, a number of its own, from 2^20 up so no tag
    (n * 1009 + 17, n small) meets one; and the number hashed as an int. Two
    names hash alike only if they are the same name. */
-let interned: Stdlib.Hashtbl.t(string, int) = Stdlib.Hashtbl.create(256);
+let interned: Hashtbl.t(string, int) =
+  Hashtbl.create(~size=256, (module String));
 let of_string = (s: string): t =>
   of_int(
-    switch (Stdlib.Hashtbl.find_opt(interned, s)) {
+    switch (Hashtbl.find(interned, s)) {
     | Some(n) => n
     | None =>
-      let n = 0x100000 + Stdlib.Hashtbl.length(interned);
-      Stdlib.Hashtbl.add(interned, s, n);
+      let n = 0x100000 + Hashtbl.length(interned);
+      Hashtbl.set(interned, ~key=s, ~data=n);
       n;
     },
   );
-module TyVarTbl =
-  Stdlib.Hashtbl.Make({
-    type t = TyVar.t;
-    let equal = TyVar.equal;
-    let hash = (x: TyVar.t) => Stdlib.Hashtbl.hash(TyVar.written(x));
-  });
-let interned_tyvars: TyVarTbl.t(int) = TyVarTbl.create(256);
+let interned_tyvars: Hashtbl.t(TyVar.t, int) =
+  Hashtbl.create(~size=256, (module TyVar));
 let of_tyvar = (x: TyVar.t): t =>
   of_int(
-    switch (TyVarTbl.find_opt(interned_tyvars, x)) {
+    switch (Hashtbl.find(interned_tyvars, x)) {
     | Some(n) => n
     | None =>
-      let n = 0x100000 + TyVarTbl.length(interned_tyvars);
-      TyVarTbl.add(interned_tyvars, x, n);
+      let n = 0x100000 + Hashtbl.length(interned_tyvars);
+      Hashtbl.set(interned_tyvars, ~key=x, ~data=n);
       n;
     },
   );
@@ -142,19 +138,19 @@ let rec hash = (ty: TermBase.Typ.t): option(t) =>
 and compute = (ty: TermBase.Typ.t): option(t) => {
   open Util.OptUtil.Syntax;
   let all = (n, tys) => {
-    let+ hs = Util.OptUtil.sequence(List.map(tys, ~f=hash));
+    let+ hs = Option.all(List.map(tys, ~f=hash));
     combine(n, hs);
   };
   switch (ty.term) {
   | Unknown(_) => Some(tag(1))
-  | Atom(c) => Some(combine(2, [of_int(Stdlib.Hashtbl.hash(c))]))
-  | DrvQuoteTy(s) => Some(combine(3, [of_int(Stdlib.Hashtbl.hash(s))]))
+  | Atom(c) => Some(combine(2, [of_int(Hashtbl.hash(c))]))
+  | DrvQuoteTy(s) => Some(combine(3, [of_int(Hashtbl.hash(s))]))
   | Var(x) => Some(combine(4, [of_tyvar(x)]))
   | List(t) => all(5, [t])
   | Arrow(a, b) => all(6, [a, b])
   | Sum(m) =>
     let+ entries =
-      Util.OptUtil.sequence(
+      Option.all(
         List.map(
           ~f=
             (v: ConstructorMap.variant(TermBase.Typ.t)) =>

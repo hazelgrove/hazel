@@ -14,10 +14,11 @@
   virtual_dom.vdom_test_helpers)
  (modes js)
  (preprocess
-  (pps ppx_deriving.show ppx_sexp_conv)))
+  (pps ppx_fuse_fun ppx_deriving.show ppx_sexp_conv)))
 
 (rule
  (alias runtest)
+ (deps ../src/web/www/index.html ../src/web/www/prebundle.js)
  (action
   (setenv
    IDB_STUB
@@ -29,6 +30,7 @@
 
 (rule
  (alias test-quick)
+ (deps ../src/web/www/index.html ../src/web/www/prebundle.js)
  (action
   (setenv
    IDB_STUB
@@ -37,3 +39,35 @@
     TEST_JS
     %{dep:haz3ltest.bc.js}
     (run bash %{dep:run_node.sh} -q)))))
+
+; Every module here compiles, but only those haz3ltest reaches get linked: a
+; test file nobody references would never run (issue #2329).
+; Read the post-PPX trees Dune compiles (foo.re.pp.ml), as expansion can add
+; references, e.g. [%show: Helper.t] becomes a use of Helper.
+
+(rule
+ (alias test-linkage)
+ (deps
+  (glob_files_rec *.pp.ml))
+ (action
+  (pipe-stdout
+   (run ocamldep -modules %{deps})
+   (run %{exe:../scripts/check_test_linkage.exe}))))
+
+(alias
+ (name test-linkage)
+ (deps
+  (alias ../scripts/test_check_test_linkage)))
+
+(alias
+ (name runtest)
+ (deps
+  (alias test-linkage)))
+
+; The script tests that test-quick runs; runtest finds them by itself.
+
+(alias
+ (name test-quick)
+ (deps
+  (alias test-linkage)
+  (alias ../scripts/test_gen_bisect_exclude)))

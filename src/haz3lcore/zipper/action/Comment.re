@@ -1,4 +1,5 @@
 open Zipper;
+open Util;
 open Poly;
 
 /* Classification of a line's content with respect to comments */
@@ -46,19 +47,19 @@ let uncommented_text = (seg: Segment.t): string => {
   let (_, parts) =
     List.fold_map(seg, ~init=false, ~f=(row_start, p: Piece.t) =>
       switch (p) {
-      | Secondary({content: Language.Secondary.Comment(text), _}) => (
+      | Secondary({ content: Language.Secondary.Comment(text), _ }) => (
           false,
           dedent_rows(
             String.sub(text, ~pos=1, ~len=String.length(text) - 2),
           ),
         )
-      | Secondary({content: Whitespace(ws), _})
+      | Secondary({ content: Whitespace(ws), _ })
           when String.equal(ws, Token.linebreak) => (
           true,
           ws,
         )
-      | Secondary({content: Whitespace(_), _}) when row_start => (true, "")
-      | Secondary({content: Whitespace(ws), _}) => (false, ws)
+      | Secondary({ content: Whitespace(_), _ }) when row_start => (true, "")
+      | Secondary({ content: Whitespace(ws), _ }) => (false, ws)
       | Tile(_)
       | Grout(_)
       | Projector(_) => (row_start, "")
@@ -90,15 +91,9 @@ let replace_selected_content =
  * covers any leading indent. */
 let select_line = (z: t): t => {
   let z = Zipper.unselect(z);
-  let z =
-    switch (Move.to_linebreak_raw(Left, z)) {
-    | Some(z) => z
-    | None => z
-    };
-  switch (Select.to_linebreak(Right, z)) {
-  | Some(z) => z
-  | None => z
-  };
+  z
+  |> OptUtil.replace(Move.to_linebreak_raw(Left))
+  |> OptUtil.replace(Select.to_linebreak(Right));
 };
 
 /* Uncomment: extract content from comment pieces, destroy
@@ -125,7 +120,7 @@ let unselect_line = (z: t): t => Move.pre_unselect(Line(Right), z);
 /* Toggle comment for a single line at the caret position */
 let toggle_single = (z: t, ~root): option(t) => {
   let z = select_line(z) |> select_blank_comment_row;
-  if (z.selection.content == []) {
+  if (List.is_empty(z.selection.content)) {
     Some(Zipper.unselect(z));
   } else {
     switch (classify(z.selection.content)) {
@@ -172,11 +167,7 @@ let classify_lines = (seg: Segment.t): line_class => {
  * Move back to start of first line, then select forward to end of
  * last line, so the toggled region remains selected. */
 let reselect_lines = (z: t, num_newlines: int): t => {
-  let or_stay = (f, z) =>
-    switch (f(z)) {
-    | Some(z) => z
-    | None => z
-    };
+  let or_stay = OptUtil.replace;
   /* Move to start of current (last) line. Use raw variant so we land
    * at the literal line edge (not past leading indent), keeping the
    * subsequent Select.to_linebreak symmetric. */
@@ -210,7 +201,7 @@ let reselect_lines = (z: t, num_newlines: int): t => {
 let uncomment_interior_rows = (z: t, ~root): option(t) =>
   switch (z.selection.content, Zipper.char_selection_offsets(z)) {
   | (
-      [Piece.Secondary({content: Language.Secondary.Comment(token), _})],
+      [Piece.Secondary({ content: Language.Secondary.Comment(token), _ })],
       (Some(left), Some(right)),
     ) =>
     let (before, rest) = Token.split_nth(token, left + 1);
@@ -267,17 +258,9 @@ let toggle_multi = (z: t, ~root): option(t) => {
    * Must set focus to match the extension direction,
    * since to_linebreak moves the focus end. */
   let z = Zipper.set_focus(z, Left);
-  let z =
-    switch (Select.to_linebreak(Left, z)) {
-    | Some(z) => z
-    | None => z
-    };
+  let z = OptUtil.replace(Select.to_linebreak(Left), z);
   let z = Zipper.set_focus(z, Right);
-  let z =
-    switch (Select.to_linebreak(Right, z)) {
-    | Some(z) => z
-    | None => z
-    };
+  let z = OptUtil.replace(Select.to_linebreak(Right), z);
   let content = z.selection.content;
   switch (classify_lines(content)) {
   | Empty
@@ -315,7 +298,7 @@ let toggle_multi = (z: t, ~root): option(t) => {
  * No selection → toggle current line.
  * With selection → toggle all lines the selection spans. */
 let go = (z: t, ~root): option(t) =>
-  if (z.selection.content == []) {
+  if (List.is_empty(z.selection.content)) {
     toggle_single(z, ~root);
   } else {
     switch (uncomment_interior_rows(z, ~root)) {
