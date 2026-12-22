@@ -35,9 +35,9 @@ let match_pattern =
       ),
     )
   | Atom(c) =>
-    let V(value, kind) = Atom.unpack(c);
+    let V(_, kind) = Atom.unpack(c);
     let* d' = Unboxing.unbox(Atom(kind), d);
-    Poly.equal(value, d') ? Matches([]) : DoesNotMatch;
+    Atom.same(c, Atom.repack(kind, d')) ? Matches([]) : DoesNotMatch;
   | ListLit(xs) =>
     let* s' = Unboxing.unbox(ListLitn(List.length(xs)), d);
     List.map2_exn(xs, s', ~f=recur)

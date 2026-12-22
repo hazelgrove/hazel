@@ -118,19 +118,18 @@ module Singleton = {
       )
       : Node.t => {
     let on_mousedown = evt =>
-      switch (Js_of_ocaml.Js.Unsafe.coerce(evt)##.detail == 2) {
-      | _ when Js_of_ocaml.Js.to_bool(evt##.shiftKey) =>
+      if (Js_of_ocaml.Js.to_bool(evt##.shiftKey)) {
         switch (mode) {
         | Choose(_)
         | Flipped => local(SetMode(Show))
         | Show => local(SetMode(Choose(0)))
-        }
-      | _ =>
+        };
+      } else {
         switch (mode) {
         | Flipped
         | Choose(_) => local(SetMode(Show))
-        | _ => local(SetMode(Flipped))
-        }
+        | Show => local(SetMode(Flipped))
+        };
       };
 
     Node.div(
@@ -171,18 +170,18 @@ module CardInHand = {
       )
       : Node.t => {
     let on_mousedown = evt =>
-      switch (Js_of_ocaml.Js.Unsafe.coerce(evt)##.detail == 2) {
-      | _ when Js_of_ocaml.Js.to_bool(evt##.shiftKey) =>
+      if (Js_of_ocaml.Js.to_bool(evt##.shiftKey)) {
         switch (mode) {
         | Choose(_)
         | Flipped => local(SetMode(Show))
         | Show => local(SetMode(Choose(index)))
-        }
-      | _ =>
+        };
+      } else {
         switch (mode) {
         | Choose(_) => local(SetMode(Show))
-        | _ => Effect.Ignore
-        }
+        | Show
+        | Flipped => Effect.Ignore
+        };
       };
 
     Node.div(

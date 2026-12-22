@@ -859,5 +859,43 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "Floats compare by bits, with every NaN alike",
+      `Quick,
+      () => {
+        let eq = (x, y) =>
+          Equality.semantic.exp(Exp.float(x), Exp.float(y));
+        let syntactic_eq = (x, y) =>
+          Equality.syntactic.exp(Exp.float(x), Exp.float(y));
+        check(bool, "semantic: 0.0 is not -0.0", false, eq(0.0, -0.0));
+        check(
+          bool,
+          "syntactic: 0.0 is not -0.0",
+          false,
+          syntactic_eq(0.0, -0.0),
+        );
+        check(bool, "semantic: nan is nan", true, eq(Float.nan, Float.nan));
+        check(
+          bool,
+          "syntactic: nan is nan",
+          true,
+          syntactic_eq(Float.nan, Float.nan),
+        );
+        /* Native code keeps a NaN's payload; js_of_ocaml has one NaN. */
+        let other_nan = Int64.float_of_bits(0x7FF0000000000001L);
+        check(
+          bool,
+          "a NaN with another payload is a NaN",
+          true,
+          Float.is_nan(other_nan),
+        );
+        check(
+          bool,
+          "a NaN with another payload is nan",
+          true,
+          Util.FloatUtil.same(other_nan, Float.nan),
+        );
+      },
+    ),
   ],
 );

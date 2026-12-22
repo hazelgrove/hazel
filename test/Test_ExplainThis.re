@@ -764,10 +764,15 @@ let narrow_with = (~highlight, ~sidebar_show) => {
           ...settings.explainThis,
           highlight,
         },
-        sidebar: {
-          ...settings.sidebar,
-          show: sidebar_show,
-        },
+        sidebar:
+          Web.SidebarModel.Settings.set_current(
+            ~mode=Scratch,
+            {
+              panel: LanguageDocumentation,
+              show: sidebar_show,
+            },
+            settings.sidebar,
+          ),
       },
       (),
     );
@@ -777,6 +782,8 @@ let narrow_with = (~highlight, ~sidebar_show) => {
   let result =
     ET.narrow_color_map(
       ~globals,
+      ~mode=Scratch,
+      ~tutorial_reference_available=false,
       () => {
         harvested := true;
         Id.Map.of_alist_exn([(id_a, "red"), (id_b, "blue")]);
