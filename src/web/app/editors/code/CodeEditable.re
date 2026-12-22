@@ -487,8 +487,9 @@ let incr_eval_overlay_for =
   incr_eval_overlay(
     switch (predicted_reuse, show) {
     | (Some(predicted_reuse), true) => Some(content(predicted_reuse))
-    | (None, _)
-    | (Some(_), false) => None
+    | (Some(_), false)
+    | (None, true)
+    | (None, false) => None
     },
   );
 
