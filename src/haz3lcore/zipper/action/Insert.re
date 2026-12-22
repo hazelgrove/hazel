@@ -330,6 +330,25 @@ let move_into_string_or_comment = (char: string, z: t): t =>
       }
     : z;
 
+/* [next] is about to directly follow the left neighbor. If that shows the
+ * neighbor's `-` to be subtraction (see Token.split_subtraction), put down the
+ * tokens it stands for in its place. */
+let split_left_subtraction = (next: Token.t, z: t, ~root): t =>
+  switch (
+    Option.bind(
+      Zipper.neighbor_token(Left, z),
+      ~f=Token.split_subtraction(~next),
+    )
+  ) {
+  | None => z
+  | Some(tokens) =>
+    List.fold_left(
+      tokens, ~init=delete(Left, z) |> Option.value_exn, ~f=(z, t) =>
+      insert_shard(~id=Id.mk(), ~d=Left, t, z, ~root)
+    )
+    |> remold_regrout(Left, ~root)
+  };
+
 /* Split creates three tokens; two from splitting the existing one,
  * and a new single-character token (or grout) in the middle. */
 let split =
@@ -351,6 +370,7 @@ let split =
       : z
         |> insert_shard(~auto_indent, ~id, ~d=Left, l)
         |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Right, r);
+  let z = split_left_subtraction(char, z, ~root);
   let z =
     switch (
       String.equal(Token.space, char)
@@ -682,7 +702,10 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
              )
         : split(~auto_indent, z, char, idx, t, ~root);
     | (Inner(_), (_, None)) => None
-    | (Outer, _) => insert_or_append(~auto_indent, char, z, ~root)
+    | (Outer, _) =>
+      z
+      |> split_left_subtraction(char, ~root)
+      |> insert_or_append(~auto_indent, char, ~root)
     };
   };
 };

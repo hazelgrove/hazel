@@ -280,6 +280,21 @@ let tests =
       test_case("Exponent-like variable minus int is subtraction", `Quick, () =>
         exp_check(bin_op(Int(Minus), var("_1e"), int(1)), "_1e-1")
       ),
+      test_case("Name after unfinished exponent is subtraction", `Quick, () =>
+        exp_check(bin_op(Int(Minus), invalid("1e"), var("x")), "1e-x")
+      ),
+      test_case("Letter after negative exponent is subtraction", `Quick, () =>
+        exp_check(
+          bin_op(Int(Minus), invalid("1e"), invalid("5a")),
+          "1e-5a",
+        )
+      ),
+      test_case("Parens after unfinished exponent are subtracted", `Quick, () =>
+        exp_check(
+          bin_op(Int(Minus), invalid("1e"), parens(var("x"))),
+          "1e-(x)",
+        )
+      ),
       test_case("group_by_label flips variable to label sort", `Quick, () => {
         exp_check(
           ap(

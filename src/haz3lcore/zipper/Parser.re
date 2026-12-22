@@ -24,7 +24,8 @@ let set_segment_cache = (seg: option(Segment.t), str: string): unit =>
   };
 
 /* Would splicing [text] at the caret merge with a neighboring token
-   (e.g. pasting `+2` right after `x1`)? Shared by the segment-cache
+   (e.g. pasting `+2` right after `x1`), or split the one before it (`x`
+   right after `1e-`)? Shared by the segment-cache
    paste, the FastParse paste gate and the splice-paste gate. A whole-piece
    selection is replaced by the paste, so its own edge tokens are not
    neighbors. A char-level selection (an edge inside a token) cannot be
@@ -41,6 +42,7 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
     let left =
       Option.exists(Zipper.neighbor_token(Left, z), ~f=t =>
         Token.is_potential_token(Token.append(t, first_char))
+        || Option.is_some(Token.split_subtraction(t, ~next=first_char))
       );
     let right =
       Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>

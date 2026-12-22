@@ -322,15 +322,18 @@ let excluded_chars = {|"`#¿⧖\s\x00-\x1F\x7F\[\]\(\)\{\}|};
  * as before; the var/ctr regexps below drop all but `_` and `'`. */
 let non_name_chars = operator_chars ++ excluded_chars;
 
+/* A negative exponent (`1e-5`, `2.5E-10`, and the `1e-` on the way there) is
+ * the one operand holding an operator character: its `-` is part of the number
+ * rather than subtraction. It requires a leading digit, so `_1e-1` is still
+ * `_1e - 1`. What follows can still rule the number out: see
+ * [split_subtraction]. Groups: the mantissa with its `e`, the exponent digits. */
+let negative_exponent = {|^([0-9][0-9_]*(?:\.[0-9_]*)?[eE])-([0-9_]*)$|};
+let negative_exponent_regexp = regexp(negative_exponent);
+
 /* UTF-8-aware rather than StringUtil.match: Js_of_ocaml.Regexp is
  * byte-oriented, so `¿` in a class excludes its two bytes independently --
  * rejecting `¢ £ ± ¬` and anything ending 0xBF -- and `\s` rejects anything
- * containing byte 0xA0.
- *
- * The third alternative keeps a negative exponent's `-` inside a number
- * (`1e-5`, `2.5E-10`) rather than lexing it as subtraction. It requires a
- * leading digit, so `_1e-1` is still `_1e - 1`, and only digits and
- * underscores after the `-`, so `1e-x` and `1e-5a` are still subtraction. */
+ * containing byte 0xA0. */
 let is_potential_operand =
   unicode_match(
     unicode_regexp(
@@ -338,7 +341,9 @@ let is_potential_operand =
       ++ non_name_chars
       ++ "]+)$|^([0-9_]+\\.(?:[^"
       ++ non_name_chars
-      ++ {|\^\$]|\.)*)$|^([0-9][0-9_]*(?:\.[0-9_]*)?[eE]-[0-9_]*)$|},
+      ++ {|\^\$]|\.)*)$|}
+      ++ "|"
+      ++ negative_exponent,
     ),
   );
 
@@ -371,6 +376,32 @@ let is_potential_token = t =>
     || is_string(t)
     || is_comment(t)
     || is_quoted_label(t);
+  };
+
+/* A negative exponent is one token only until what directly follows it rules
+ * out the number, as in `1e-x` or `1e-5a`: the `-` was subtraction after all.
+ * Gives the tokens [t] stands for then (`1e`, `-` and any digits), or None if
+ * [next] leaves [t] as it is. */
+let split_subtraction = (t: t, ~next: t): option(list(t)) =>
+  switch (Js_of_ocaml.Regexp.string_match(negative_exponent_regexp, t, 0)) {
+  | Some(groups) when !is_potential_token(append(t, next)) =>
+    let group = i =>
+      Js_of_ocaml.Regexp.matched_group(groups, i) |> Option.value_exn;
+    let (mantissa, digits) = (group(1), group(2));
+    if (String.is_empty(digits)) {
+      Some([mantissa, "-"]);
+    } else if (is_potential_token(append(digits, next))) {
+      /* [next] belongs with the digits: `5a`, `5.` */
+      Some([
+        mantissa,
+        "-",
+        digits,
+      ]);
+    } else {
+      None;
+    };
+  | Some(_)
+  | None => None
   };
 
 let int_regexp = regexp("^-?\\d+[0-9_]*$");
