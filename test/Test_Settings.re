@@ -210,6 +210,53 @@ let warnings_wait_for_types = () => {
   check(bool, "Warnings still off", false, round_trip.core.display_warnings);
 };
 
+/* How many evaluations the editor asks for as [actions] change the settings
+   one by one, counted after each. The program itself never changes. */
+let evaluation_requests = (actions: list(Settings.Update.t)): list(int) => {
+  let requests = ref(0);
+  let calculate = (settings: Settings.Model.t, cell) =>
+    CellEditor.Update.calculate(
+      ~settings=settings.core,
+      ~is_edited=false,
+      ~statics_mode=StaticsMode.Force,
+      ~queue_worker=Some(_ => incr(requests)),
+      ~stitch=x => x,
+      cell,
+    );
+  let zipper =
+    Haz3lcore.Parser.to_zipper("let a = 1 in a + 1", ~root=Exp)
+    |> Option.value_exn;
+  let cell =
+    CellEditor.Model.mk(Haz3lcore.Editor.Model.mk(~root=Exp, zipper))
+    |> calculate(Settings.Model.init);
+  let (_, counts) =
+    List.fold_map(
+      actions,
+      ~init=(Settings.Model.init, cell),
+      ~f=((settings, cell), action) => {
+        let settings = update(action, settings);
+        let cell = calculate(settings, cell);
+        ((settings, cell), requests^);
+      },
+    );
+  counts;
+};
+
+let types_off_stops_evaluation = () => {
+  check(
+    list(int),
+    "none while Types is off, one more when it is back on",
+    [1, 2],
+    evaluation_requests([Statics, Statics]),
+  );
+  check(
+    list(int),
+    "none after Types comes back if Evaluation was turned off",
+    [1, 1, 1],
+    evaluation_requests([Dynamics, Statics, Statics]),
+  );
+};
+
 let turning_evaluation_on_turns_types_on = () => {
   let both_off = update(Statics, evaluation_off());
   let on = update(Dynamics, both_off);
@@ -319,6 +366,11 @@ let tests = (
       "Update.update: Elaboration and Probe all wait for Types",
       `Quick,
       developer_toggles_wait_for_types,
+    ),
+    test_case(
+      "CellEditor.Update.calculate: Types off stops evaluation",
+      `Quick,
+      types_off_stops_evaluation,
     ),
     test_case(
       "Update.update: turning Evaluation on turns Types on",
