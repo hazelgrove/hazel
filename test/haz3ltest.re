@@ -191,6 +191,7 @@ let suites =
     @ [Test_SettingsPanel.tests, Test_SidebarDefaults.tests]
     @ Test_ShortcutAction.tests
     @ Test_FormatShortcuts.tests
+    @ Test_PaletteHotkeys.tests
     @ Test_Color.tests
     @ [Test_ExplainThis.tests, Test_RefractorShift.tests],
   )
