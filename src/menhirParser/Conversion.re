@@ -272,7 +272,8 @@ module rec Exp: {
       livelit_name(String.sub(l, ~pos=1, ~len=String.length(l) - 1))
     | Constructor(x, ty) =>
       constructor(x, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
-    | Deferral => deferral(InAp)
+    /* An application places its own (see ApExp) */
+    | Deferral => deferral(OutsideAp)
     | ListExp(l) => list_lit(List.map(~f=of_menhir_ast, l))
     | ParenExp(TupleExp([TupLabel(_) as tl])) =>
       parens(tuple([of_menhir_ast(tl)]))
@@ -325,16 +326,25 @@ module rec Exp: {
       /* e1 |> e2 reads as applying e2 to e1 (MakeTerm: Ap(Reverse, r, l)) */
       ap(Language.Operators.Reverse, of_menhir_ast(e2), of_menhir_ast(e1))
     | ApExp(e1, args) =>
+      let is_deferral = arg => Poly.equal(arg, AST.Deferral);
       switch (args) {
       | TupleExp(l) =>
-        List.mem(l, AST.Deferral, ~equal=Poly.equal)
-          ? deferred_ap(of_menhir_ast(e1), List.map(~f=of_menhir_ast, l))
+        List.exists(l, ~f=is_deferral)
+          ? deferred_ap(
+              of_menhir_ast(e1),
+              List.map(
+                ~f=
+                  arg =>
+                    is_deferral(arg) ? deferral(InAp) : of_menhir_ast(arg),
+                l,
+              ),
+            )
           : ap(
               Language.Operators.Forward,
               of_menhir_ast(e1),
               of_menhir_ast(args),
             )
-      | Deferral => deferred_ap(of_menhir_ast(e1), [args |> of_menhir_ast])
+      | Deferral => deferred_ap(of_menhir_ast(e1), [deferral(InAp)])
 
       | _ =>
         ap(
@@ -342,7 +352,7 @@ module rec Exp: {
           of_menhir_ast(e1),
           of_menhir_ast(args),
         )
-      }
+      };
     | BinExp(e1, op, e2) =>
       bin_op(
         Operators.of_menhir_ast(op),
