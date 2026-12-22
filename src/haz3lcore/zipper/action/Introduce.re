@@ -132,7 +132,7 @@ module IntroduceExp: Introducable with type t = Exp.t = {
             let hole = empty_hole();
             (
               switch (t) {
-              | {term: TupLabel({term: Label(l), _}, _), _} =>
+              | { term: TupLabel({ term: Label(l), _ }, _), _ } =>
                 tup_label(label(l), hole)
               | _ => hole
               },
@@ -275,7 +275,7 @@ let introduce = (ci: option(Info.t), z: Zipper.t) => {
   | Some(
       InfoExp({
         cls: Exp(EmptyHole),
-        message: Exp(Common(Ana(Consistent({ana, _})))),
+        message: Exp(Common(Ana(Consistent({ ana, _ })))),
         ctx,
         _,
       }),
@@ -286,7 +286,7 @@ let introduce = (ci: option(Info.t), z: Zipper.t) => {
   | Some(
       InfoPat({
         cls: Pat(EmptyHole),
-        message: Pat(Common(Ana(Consistent({ana, _})))),
+        message: Pat(Common(Ana(Consistent({ ana, _ })))),
         ctx,
         _,
       }),
