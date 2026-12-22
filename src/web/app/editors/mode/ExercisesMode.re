@@ -144,7 +144,7 @@ module Model = {
       )
     | Derivation(e) =>
       DerivationExercise.export_transitionary_module(
-        e.spec.module_name,
+        e.editors.module_name,
         { eds: e.editors },
       )
     | Theorem(_) => "(* Theorem exercises do not have an exportable transitionary module *)\n"
@@ -418,7 +418,7 @@ module Update = {
         exercises: new_exercises,
       };
     | (_, Derivation(_)) => model |> raise_invalid_action
-    | (_, ResetExercise) =>
+    | (Code(_) | Derivation(_) | Theorem(_), ResetExercise) =>
       /* Rebuild the current exercise from its registered spec, whatever
          its kind. `exercises` is index-aligned with
          `ExerciseSettings.exercises` (see `Model.unpersist`). */

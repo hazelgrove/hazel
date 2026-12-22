@@ -108,13 +108,18 @@ module Model = {
     );
   };
 
-  let unpersist = (~instructor_mode, persistent: persistent, spec) => {
-    ignore(spec);
-    let spec =
+  /* Saved state only restores the editors. `spec` stays the registered one,
+     which scoring reads. */
+  let unpersist =
+      (~settings, ~instructor_mode, persistent: persistent, spec): t => {
+    let saved =
       DerivationExercise.mapi(persistent, pos =>
         PersistentZipper.unpersist(~root=DerivationExercise.root_of_pos(pos))
       );
-    of_spec(~instructor_mode, spec);
+    {
+      ...of_spec(~settings, ~instructor_mode, saved),
+      spec,
+    };
   };
 
   let get_derivation_info_at = (pos: DerivationExercise.pos, model: t) => {
