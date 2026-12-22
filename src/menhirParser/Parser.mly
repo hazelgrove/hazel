@@ -410,8 +410,14 @@ exp_asc_typ:
     | t1 = exp_asc_typ_inner; TUPLE_EXTENSION; t2 = exp_asc_typ { ProdExtension(t1, t2) }
     | t = exp_asc_typ_inner { t }
 
+(* A binder's body there takes in a following hole, as any binder's does:
+   `x : rec t -> t ⧖ u` is all one type. *)
+exp_asc_body:
+    | t = exp_asc_typ { t }
+    | t1 = exp_asc_body; CONCAVE_HOLE; t2 = exp_asc_typ { BinHoleTyp(t1, t2) }
+
 exp_asc_typ_inner:
-    | t = typ_core(exp_asc_typ_inner, exp_asc_typ) { t }
+    | t = typ_core(exp_asc_typ_inner, exp_asc_body) { t }
 
 tupPatEntry:
     | p = pat {p}

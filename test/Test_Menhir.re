@@ -517,6 +517,14 @@ let concave_marker_tests = [
     "type t = poly a -> a " ++ h ++ " Int in 2",
   ),
   concave_marker_equivalent_test(
+    "typ: poly body absorbs under an expression ascription",
+    "x : A -> poly a -> a " ++ h ++ " Int",
+  ),
+  concave_marker_equivalent_test(
+    "typ: rec body absorbs a chain under an expression ascription",
+    "x : rec a -> a " ++ h ++ " Int " ++ h ++ " Bool",
+  ),
+  concave_marker_equivalent_test(
     "typ: chain is flat",
     "type t = Int " ++ h ++ " Bool " ++ h ++ " String in 2",
   ),
