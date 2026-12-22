@@ -488,28 +488,6 @@ module PlainTests = {
     test_case("Free variable", `Quick, free_var),
     test_case("Let expression", `Quick, let_exp),
     test_case("Consistent if statement", `Quick, consistent_if),
-    /* A `_` outside an application's arguments is a hole, so no rewrite can
-       move a placeholder into an argument slot. */
-    test_case(
-      "A stray deferral elaborates to a hole",
-      `Quick,
-      () => {
-        let found = ref(false);
-        let _ =
-          Language.Exp.map_term(
-            ~f_exp=
-              (continue, e: Language.Exp.t) => {
-                switch (e.term) {
-                | Deferral(_) => found := true
-                | _ => ()
-                };
-                continue(e);
-              },
-            dhexp_of_uexp(Test_Evaluator_Prelude.parse_exp("(_, 1)")),
-          );
-        check(bool, "a deferral in the elaboration", false, found^);
-      },
-    ),
     test_case("An unapplied function", `Quick, unapplied_function),
     test_case("Application of function on free variable", `Quick, ap_fun),
     test_case("Inconsistent case statement", `Quick, inconsistent_case),
@@ -1465,6 +1443,31 @@ module RuntimeSafeElaboration = {
     names_no_alias("a fixpoint", "type T = Int in fix x : T -> (1 : ?)"),
   ];
 
+  /* A `_` outside an application's arguments is a hole, so no rewrite can
+     move a placeholder into an argument slot. */
+  let stray_deferral =
+    test_case(
+      "A stray deferral elaborates to a hole",
+      `Quick,
+      () => {
+        let deferral = IdTagged.FreshGrammar.Exp.deferral(OutsideAp);
+        let pair = e => IdTagged.FreshGrammar.Exp.(tuple([e, int(1)]));
+        let (info_map, elab) = statics_of(pair(deferral));
+        check(
+          dhexp_typ,
+          "elaboration",
+          pair(IdTagged.FreshGrammar.Exp.empty_hole()),
+          elab,
+        );
+        check(
+          list(string),
+          "marks",
+          [Mark.show(IsDeferral(OutsideAp))],
+          List.map(~f=Mark.show, marks_of(deferral, info_map)),
+        );
+      },
+    );
+
   /* A step can leave a constructor pattern under a scrutinee of another type
      than it was elaborated with. The type it was given then still stands. */
   let constructor_pattern_keeps_its_type =
@@ -1501,6 +1504,7 @@ module RuntimeSafeElaboration = {
     );
 
   let tests = [
+    stray_deferral,
     implemented_builtin,
     unimplemented_builtin(~kind="an unknown name", "x"),
     unimplemented_builtin(~kind="a builtin written in Hazel", "length"),
