@@ -242,6 +242,10 @@ let replay_regressions = (
       [991440, 65530, 6, 750450, 84640],
     ),
     replay_case(
+      "prefix witness right after an orphan closer",
+      [20610, 432277, 412340, 177, 0, 34830, 91097, 15, 245648, 17160],
+    ),
+    replay_case(
       "complete non-ctor post-parens at typ",
       [850550, 320, 390390],
     ),

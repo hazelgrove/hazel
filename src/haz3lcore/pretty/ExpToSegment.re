@@ -4222,6 +4222,9 @@ let rec strip_synthesized_shards =
           seg: Segment.t,
         )
         : Segment.t => {
+  /* Plain list append, not the file's, which spaces what it joins: the
+     pieces here were printed already, and `]t` would come out as `] t`. */
+  let (@) = list_append;
   /* A form missing a delimiter still has a hole for each operand that
      delimiter would introduce (`let y` is `let y = ? in ?`). Such a hole
      is printed only where its delimiter is, or it reads back as part of the
@@ -4254,7 +4257,7 @@ let rec strip_synthesized_shards =
     let (before, after) = List.split_while(seg, ~f=Piece.is_secondary);
     switch (after) {
     | [Grout({ shape: Convex, _ }), ...rest] =>
-      list_append(kept_secondary(before), rest)
+      kept_secondary(before) @ rest
     /* an operand someone wrote */
     | _ => seg
     };
@@ -4287,9 +4290,7 @@ let rec strip_synthesized_shards =
            tile's child slots, and children outside the kept span splice
            out on the matching side. A dropped shard recorded as
            partially typed re-emits its original prefix token at its
-           boundary (`i` where the completed `in` sat). Plain list ops
-           throughout — the file-level @ is AutoFormat concat, which
-           would insert heuristic spaces. */
+           boundary (`i` where the completed `in` sat). */
         let tok = (j: int): list(Piece.t) =>
           switch (
             List.find(
