@@ -285,10 +285,12 @@ test('dune reruns the suite when a setting that selects tests changes', () => {
   const rules = fs.readFileSync(path.join(__dirname, 'dune'), 'utf8')
     .split(/^(?=\()/m)
     .filter((stanza) => stanza.includes('%{dep:run_node.sh}'));
-  assert.equal(rules.length, 2);
+  // runtest, test-quick and test-perf, whose one process has no shards.
+  assert.equal(rules.length, 3);
   for (const rule of rules) {
-    for (const name of ['HAZEL_TEST_SHARD', 'HAZEL_TEST_SHARDS',
-      'ALCOTEST_QUICK_TESTS', 'ALCOTEST_TAGS']) {
+    const shards = rule.includes('(alias test-perf)')
+      ? [] : ['HAZEL_TEST_SHARD', 'HAZEL_TEST_SHARDS'];
+    for (const name of [...shards, 'ALCOTEST_QUICK_TESTS', 'ALCOTEST_TAGS']) {
       assert.ok(rule.includes(`(env_var ${name})`),
         `${rule}does not declare ${name}`);
     }

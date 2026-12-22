@@ -91,6 +91,18 @@ let bad : S = v in
 let w : ? = L in
 (bad, f(w))|},
   ),
+  /* Each payload ends in a copy of its own first parts. Both used to hash
+     to (0, 0, 0), so the memo's yes for the first sum answered for the
+     second, and the cast gave D(5). */
+  cast_case(
+    "a failing cast fails, tuples that repeat their own start",
+    ~expect="D(5):(C(Int, Bool, (Int, Bool)) + D(Int))",
+    {|type S = C((Int, Bool, (Int, Bool))) + D(Int) in
+let warm : S = D(0) in
+let v : ? = (type S = C((Bool, Int, (Bool, Int))) + D(Int) in D(5)) in
+let y : S = v in
+y|},
+  ),
 ];
 
 /* (Cyrus, #2982) A cast to a tuple type whose labels differ from the
