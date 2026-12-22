@@ -562,16 +562,21 @@ let broken_modal_still_boots = () => {
    and does ninja-keys' palette open? */
 let prebundle_harness =
   {|
-  var hotkeys = function () {};
+  var bound = {};
+  var hotkeys = function (key, method) { bound[key] = method; };
   hotkeys.unbind = function () {};
   var Algebrite = {};
   var opens = 0;
   function NinjaKeys() {}
-  NinjaKeys.prototype = {
-    open: function () { opens++; this.visible = true; },
-    close: function () { this.visible = false; },
-    update: function () {},
-  };
+  NinjaKeys.prototype = Object.assign(
+    Object.create({ update: function () {} }),
+    {
+      open: function () { opens++; this.visible = true; },
+      close: function () { this.visible = false; },
+      update: function () {},
+      _flattern: function (data) { return data; },
+    }
+  );
   var window = { __hazelBrowserBlocked: true };
   var document = { activeElement: null };
   |}
@@ -590,6 +595,17 @@ let prebundle_harness =
   out.freeFilter = hotkeys.filter(ctrlK);
   palette.open();
   out.freeOpens = opens;
+  var runs = 0;
+  palette.data = [{ hotkey: "shift+tab", handler: function () { runs++; } }];
+  palette.update(new Map([["data", null]]));
+  var press = function () {
+    bound["shift+tab"]({ preventDefault: function () {} });
+  };
+  press();
+  out.runsWhileOpen = runs;
+  palette.close();
+  press();
+  out.runsOnceClosed = runs;
   return out;
 |};
 
@@ -600,7 +616,7 @@ let prebundle_source = (): string =>
     read_file(repo_path("src/web/www/prebundle.js")),
   );
 
-let shortcuts_wait_for_the_modal = () => {
+let run_prebundle = () => {
   let full =
     switch (String.substr_index(prebundle_harness, ~pattern=marker)) {
     | Some(i) =>
@@ -614,7 +630,11 @@ let shortcuts_wait_for_the_modal = () => {
       Js.Unsafe.eval_string("Function"),
       [|Js.Unsafe.inject(Js.string(full))|],
     );
-  let out = Js.Unsafe.fun_call(f, [||]);
+  Js.Unsafe.fun_call(f, [||]);
+};
+
+let shortcuts_wait_for_the_modal = () => {
+  let out = run_prebundle();
   check(
     bool,
     "Ctrl+K filtered out under the modal",
@@ -638,6 +658,24 @@ let shortcuts_wait_for_the_modal = () => {
     "palette opens once dismissed",
     1,
     Js.Unsafe.get(out, "freeOpens"),
+  );
+};
+
+/* Shift+Tab moves up the palette's list; it must not also run the action
+   bound to it, on the program behind the palette. */
+let open_palette_keeps_its_keys = () => {
+  let out = run_prebundle();
+  check(
+    int,
+    "an action's hotkey does nothing in the open palette",
+    0,
+    Js.Unsafe.get(out, "runsWhileOpen"),
+  );
+  check(
+    int,
+    "it runs the action once the palette is closed",
+    1,
+    Js.Unsafe.get(out, "runsOnceClosed"),
   );
 };
 
@@ -765,6 +803,11 @@ let tests = [
         "prebundle.js: shortcuts wait for the modal",
         `Quick,
         shortcuts_wait_for_the_modal,
+      ),
+      test_case(
+        "prebundle.js: the open palette keeps its keys",
+        `Quick,
+        open_palette_keeps_its_keys,
       ),
       test_case(
         "when_browser_ready: waiting gate",

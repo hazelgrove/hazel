@@ -76,6 +76,9 @@ NinjaKeys.prototype.update = function (changedProperties) {
         .filter((action) => !!action.hotkey)
         .map((action) => {
           const method = (event) => {
+            // The palette's own keys go through hotkeys.filter while it is
+            // open, and one of them, Shift+Tab, is also an action's hotkey.
+            if (this.visible) return;
             event.preventDefault();
             if (action.handler) {
               action.handler(action);
