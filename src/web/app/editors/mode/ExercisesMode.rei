@@ -99,6 +99,7 @@ module Update: {
     | Exercise(CodeExerciseMode.Update.t)
     | Derivation(DerivationExerciseMode.Update.t)
     | TheoremExercise(TheoremExerciseMode.Update.t)
+    | ResetExercise
     | ExportModule
     | ExportSubmission
     | ExportTransitionary;

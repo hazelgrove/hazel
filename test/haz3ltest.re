@@ -73,6 +73,7 @@ let suites =
       Test_LazyHydration.tests,
       Test_DerivationSelection.tests,
       Test_Undo.tests,
+      Test_ResetExercise.tests,
       Test_FastParseCorpus.tests,
       Test_FastParse.tests,
       Test_MultilineComments.tests,

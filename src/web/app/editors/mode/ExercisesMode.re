@@ -144,7 +144,7 @@ module Model = {
       )
     | Derivation(e) =>
       DerivationExercise.export_transitionary_module(
-        e.spec.module_name,
+        e.editors.module_name,
         { eds: e.editors },
       )
     | Theorem(_) => "(* Theorem exercises do not have an exportable transitionary module *)\n"
@@ -317,6 +317,7 @@ module Update = {
     | Exercise(CodeExerciseMode.Update.t)
     | Derivation(DerivationExerciseMode.Update.t)
     | TheoremExercise(TheoremExerciseMode.Update.t)
+    | ResetExercise
     | ExportModule
     | ExportSubmission
     | ExportTransitionary;
@@ -417,6 +418,22 @@ module Update = {
         exercises: new_exercises,
       };
     | (_, Derivation(_)) => model |> raise_invalid_action
+    | (Code(_) | Derivation(_) | Theorem(_), ResetExercise) =>
+      /* Rebuild the current exercise from its registered spec, whatever
+         its kind. `exercises` is index-aligned with
+         `ExerciseSettings.exercises` (see `Model.unpersist`). */
+      let spec = List.nth_exn(ExerciseSettings.exercises, model.current);
+      let exercise =
+        Model.exercise_of_spec(
+          ~settings=globals.settings.core,
+          ~instructor_mode=globals.settings.instructor_mode,
+          spec,
+        );
+      Model.{
+        current: model.current,
+        exercises: ListUtil.put_nth(model.current, exercise, model.exercises),
+      }
+      |> return;
     | (_, SwitchExercise(n)) =>
       WorkerClient.cancel();
       Model.{
@@ -672,7 +689,7 @@ module View = {
               "Are you SURE you want to reset this exercise? You will lose any existing code that you have written, and course staff have no way to restore it!",
             );
           if (confirmed) {
-            inject(Exercise(ResetExercise));
+            inject(ResetExercise);
           } else {
             Virtual_dom.Vdom.Effect.Ignore;
           };

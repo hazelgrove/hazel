@@ -108,13 +108,18 @@ module Model = {
     );
   };
 
-  let unpersist = (~instructor_mode, persistent: persistent, spec) => {
-    ignore(spec);
-    let spec =
+  /* Saved state only restores the editors. `spec` stays the registered one,
+     which scoring reads. */
+  let unpersist =
+      (~settings, ~instructor_mode, persistent: persistent, spec): t => {
+    let saved =
       DerivationExercise.mapi(persistent, pos =>
         PersistentZipper.unpersist(~root=DerivationExercise.root_of_pos(pos))
       );
-    of_spec(~instructor_mode, spec);
+    {
+      ...of_spec(~settings, ~instructor_mode, saved),
+      spec,
+    };
   };
 
   let get_derivation_info_at = (pos: DerivationExercise.pos, model: t) => {
@@ -201,8 +206,7 @@ module Update = {
     | Editor(DerivationExercise.pos, CellEditor.Update.t)
     | MapEditor(DerivationExercise.eds => DerivationExercise.eds)
     | Instructor(instructor)
-    | Refresh
-    | ResetExercise;
+    | Refresh;
 
   let instructor_update =
       (action: instructor, model: Model.t): Updated.t(Model.t) => {
@@ -356,16 +360,6 @@ module Update = {
       |> Updated.return;
     | Instructor(action) => instructor_update(~settings, action, model)
     | Refresh => Updated.return(~historic=false, model)
-    | ResetExercise =>
-      let new_editors =
-        DerivationExercise.mapi(model.spec, pos =>
-          Editor.Model.mk(~root=DerivationExercise.root_of_pos(pos))
-        );
-      {
-        ...model,
-        editors: new_editors,
-      }
-      |> Updated.return;
     };
   };
 
