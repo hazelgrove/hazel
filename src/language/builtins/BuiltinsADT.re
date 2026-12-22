@@ -1047,7 +1047,7 @@ module Color = {
    the renderer and the MVU runtime need no change. */
 module HtmlModules = {
   let path = (m: string, t: string): Typ.t =>
-    Typ.fresh(ProdProjection(Typ.fresh(Var(m)), Typ.fresh(Label(t))));
+    Typ.fresh(ProdProjection(Typ.fresh(Var(TyVar.of_written(m))), Typ.fresh(Label(t))));
 
   /* Where the old global aliases now live. */
   let homes = [
@@ -1067,7 +1067,7 @@ module HtmlModules = {
   let qualify = (~self: string, ty: Typ.t): Typ.t =>
     List.fold_left(homes, ~init=ty, ~f=(ty, (alias, (m, t))) => {
         let target =
-          String.equal(alias, self) ? Typ.fresh(Var("T")) : path(m, t);
+          String.equal(alias, self) ? Typ.fresh(Var(TyVar.of_written("T"))) : path(m, t);
         Typ.subst(target, Fresh.TPat.var(alias), ty);
       });
 
@@ -1116,7 +1116,7 @@ module HtmlModules = {
       : BuiltinsUtil.const => {
     let ctors = List.Assoc.find_exn(types, ~equal=String.equal, "T");
     let q = qualify(~self);
-    let self_t = Typ.fresh(Var("T"));
+    let self_t = Typ.fresh(Var(TyVar.of_written("T")));
     let members =
       variants(ctors)
       |> List.map(~f=((ctr, arg)) => {
@@ -1415,9 +1415,13 @@ let monad_of_typ = (ty: Typ.t): option((cmd_monad, Typ.t)) =>
   | Rec(tp, body) =>
     let named =
       switch (TPat.tyvar_of_utpat(tp)) {
-      | Some("$UpdateCmd") => Some(UpdateMonad)
-      | Some("$ViewCmd") => Some(ViewMonad)
-      | _ => None
+      | Some(v) =>
+        switch (TyVar.as_written(v)) {
+        | Some("$UpdateCmd") => Some(UpdateMonad)
+        | Some("$ViewCmd") => Some(ViewMonad)
+        | _ => None
+        }
+      | None => None
       };
     switch (named, Typ.term_of(body)) {
     | (Some(which), Sum(variants)) =>

@@ -192,6 +192,10 @@ let analyze_label_to_info_map =
     | TupleExtension(_)
     | Asc(_)
     | Module(_)
+    | Bind(_)
+    | Quote(_)
+    | Unquote(_)
+    | Splice(_)
     | ModuleExp(_) => (
         None,
         append_mark_exp(m, label, [BadLabel(Exp(label))])

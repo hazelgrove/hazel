@@ -1604,7 +1604,8 @@ let unshadow_tests = {
           | Arrow(_)
           | Sum(_)
           | Prod(_)
-          | Sig(_) => fail("expected a poly type")
+          | Sig(_)
+          | Splice(_) => fail("expected a poly type")
           };
         },
       ),
@@ -1793,7 +1794,8 @@ let references = (ty: Typ.t): list(reference) => {
     | ProdExtension(_)
     | Sum(_)
     | Prod(_)
-    | Sig(_) => fail("not generated: " ++ Typ.show(ty))
+    | Sig(_)
+    | Splice(_) => fail("not generated: " ++ Typ.show(ty))
     };
   };
   go([], ty);

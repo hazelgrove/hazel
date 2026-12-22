@@ -465,6 +465,10 @@ let is_module = (e: t): bool =>
   | Match(_)
   | LivelitName(_)
   | Constructor(_)
+  | Bind(_)
+  | Quote(_)
+  | Unquote(_)
+  | Splice(_)
   | ModuleExp(_) => false
   };
 
@@ -891,6 +895,10 @@ let tpat_binder = (exp: t): option(TPat.t) =>
   | Parens(_)
   | Projector(_)
   | Module(_)
+  | Bind(_)
+  | Quote(_)
+  | Unquote(_)
+  | Splice(_)
   | ModuleExp(_) => None
   };
 
@@ -932,6 +940,10 @@ let free_vars = (e: t): list(Var.t) => {
       go_pat(bound, p);
       under(Pat.bound_vars(p) @ bound, [body]);
     | Let(p, def, body) =>
+      go_pat(bound, p);
+      go(bound, def);
+      under(Pat.bound_vars(p) @ bound, [body]);
+    | Bind(p, def, body) =>
       go_pat(bound, p);
       go(bound, def);
       under(Pat.bound_vars(p) @ bound, [body]);
@@ -992,6 +1004,9 @@ let free_vars = (e: t): list(Var.t) => {
     | TupleExtension(_)
     | Asc(_)
     | Module(_)
+    | Quote(_)
+    | Unquote(_)
+    | Splice(_)
     | ModuleExp(_) => ignore(cont(e))
     };
     e;

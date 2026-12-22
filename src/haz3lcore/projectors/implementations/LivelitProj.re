@@ -321,6 +321,7 @@ let splice_marked_fields = (seg: Base.segment): option(Base.segment) => {
         | _ => p
         });
   wrapped^ > 0 ? Some(seg') : None;
+};
 
 /* The term-shape helpers are in their own unsealed module so tests can
    reach them; M below is sealed by the Projector signature. */

@@ -78,6 +78,11 @@ let mk:
         }),
       metaKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool)}),
       shiftKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool)}),
+      target:
+        Js_of_ocaml.Js.gen_prop({
+          ..
+          get: Js_of_ocaml.Js.Opt.t(Js_of_ocaml.Js.t('a)),
+        }),
     })
   ) =>
   t;

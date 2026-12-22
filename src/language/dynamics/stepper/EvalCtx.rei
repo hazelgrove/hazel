@@ -5,6 +5,8 @@ type term =
   | Seq2(DHExp.t, t)
   | Let1(Pat.t, t, DHExp.t)
   | Let2(Pat.t, DHExp.t, t)
+  | ModuleItem(list(Mod.t), Mod.t, t, list(Mod.t))
+  | ModuleVal(list(Mod.t), t, (list(DHExp.t), list(DHExp.t)))
   | Theorem(Pat.t, DHExp.t, t)
   | Fun(Pat.t, t, option(Typ.t), option(Var.t))
   | FixF(Pat.t, t, option(Environment.t(Exp.t)))

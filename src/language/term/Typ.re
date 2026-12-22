@@ -242,6 +242,7 @@ let is_sig = (typ: t): bool =>
   | Arrow(_)
   | ProdProjection(_)
   | ProdExtension(_) => false
+  | Splice(_) => false
   };
 
 let is_void = (typ: t) =>
@@ -457,11 +458,11 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
   | Some(str) =>
     let (term, rewrap) = Annotated.unwrap(ty);
     switch (term) {
-    | Atom(_)
-    | Label(_)
-    | ExplicitNonlabel
-    | Unknown(_)
-    | ProofOf(_) => ty
+    | Atom(_) => ty
+    | Label(name) => Grammar.Label(name) |> rewrap
+    | ExplicitNonlabel => ExplicitNonlabel |> rewrap
+    | Unknown(prov) => Unknown(prov) |> rewrap
+    | ProofOf(e) => ProofOf(e) |> rewrap
     | Arrow(ty1, ty2) =>
       Arrow(subst(s, x, ty1), subst(s, x, ty2)) |> rewrap
     | Prod(tys) => Prod(List.map(~f=subst(s, x), tys)) |> rewrap

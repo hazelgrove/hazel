@@ -6,7 +6,7 @@ type projection =
   | ConsTail
   | ConstructorArg(string)
   | TupleLabel(option(string))
-  | Ascribed;
+  | Ascribed(Typ.t);
 [@deriving (show({with_path: false}), sexp, yojson)]
 type flag =
   | Clean

@@ -106,7 +106,7 @@ let module_members =
       switch (item.term) {
       | ModLet(p, e) =>
         switch (pat_name(p)) {
-        | Some(name) => [(name, e), ...List.remove_assoc(name, acc)]
+        | Some(name) => [(name, e), ...List.Assoc.remove(acc, ~equal=String.equal, name)]
         | None => acc
         }
       | _ => acc

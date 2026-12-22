@@ -395,7 +395,7 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
           {term: Constructor(c, Some(Some({term: Arrow(_, sumt), _}))), _} as con,
           payload,
         ),
-        Sum(m),
+        Sum(m) as sumt',
       )
         when
           consistent_by_hash(sumt, t, () =>

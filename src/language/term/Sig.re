@@ -112,8 +112,8 @@ let member_of_item = (item: t): option(member) =>
   switch (item.term) {
   | SigLet(p) => val_of_pat(p)
   | SigModule(mp) => val_of_mpat(mp)
-  | SigType({term: Var(name), _}, ty) => Some(TypeManifest(name, ty))
-  | SigTypeAbstract({term: Var(name), _}) => Some(TypeAbstract(name))
+  | SigType({term: Var(name), _}, ty) => Some(TypeManifest(TyVar.written(name), ty))
+  | SigTypeAbstract({term: Var(name), _}) => Some(TypeAbstract(TyVar.written(name)))
   | SigType(_, _)
   | SigTypeAbstract(_)
   | Invalid(_)
@@ -144,13 +144,13 @@ let item_of_member = (m: member): t =>
     temp(SigLet(asc));
   | TypeManifest(name, ty) =>
     let tpat: TermBase.TPat.t = {
-      term: Var(name),
+      term: Var(TyVar.of_written(name)),
       annotation: IdTagged.IdTag.temp(),
     };
     temp(SigType(tpat, ty));
   | TypeAbstract(name) =>
     let tpat: TermBase.TPat.t = {
-      term: Var(name),
+      term: Var(TyVar.of_written(name)),
       annotation: IdTagged.IdTag.temp(),
     };
     temp(SigTypeAbstract(tpat));
