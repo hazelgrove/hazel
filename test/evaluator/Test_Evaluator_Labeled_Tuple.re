@@ -232,6 +232,62 @@ let tests = (
         {|let f = fun (y : ?) -> case y | (a=x) => x | _ => 0 end in f(1)|},
       )
     ),
+    /* Each branch is lifted, or not, by its own type: the whole's is `Int`
+       here though one branch is the record. */
+    test_case("A branch that is the record isn't wrapped again", `Quick, () =>
+      List.iter(
+        [
+          (
+            "2",
+            {|let v : ? = (a=2) in let x : (a=Int) = if true then v else 1 in x.a|},
+          ),
+          (
+            "2",
+            {|let v : ? = (a=2) in let x : (a=Int) = case 0 | 0 => v | _ => 1 end in x.a|},
+          ),
+          (
+            "2",
+            {|let v : ? = (a=2) in let x : (a=Int) = if true then (if true then v else 1) else 3 in x.a|},
+          ),
+          (
+            "2",
+            {|let v : ? = (a=2) in let x : (a=Int) = (let z = 1 in if z == 1 then v else z) in x.a|},
+          ),
+          (
+            "(a=(b=1))",
+            {|let v : ? = (b=1) in let x : (a=(b=Int)) = if true then v else 1 in x|},
+          ),
+          (
+            "2",
+            {|let g : Int -> (a=Int) = fun n -> (let v : ? = (a=2) in if n > 0 then v else 1) in g(1).a|},
+          ),
+        ],
+        ~f=((expected, program)) =>
+        parse_and_evaluate_test(expected, program)
+      )
+    ),
+    test_case("A branch that isn't the record is lifted", `Quick, () =>
+      List.iter(
+        [
+          (
+            "2",
+            {|let v : ? = 2 in let x : (a=Int) = if true then v else 1 in x.a|},
+          ),
+          (
+            "1",
+            {|let v : ? = 2 in let x : (a=Int) = if false then v else 1 in x.a|},
+          ),
+          /* no pattern here casts the argument: the branch does */
+          (
+            "2",
+            {|let f : (a=Int) -> Int = fun r -> r.a in let v : ? = 2 in f(if true then v else 1)|},
+          ),
+          ("2", {|let x : (a=Int) = if true then 2 else (a=1) in x.a|}),
+        ],
+        ~f=((expected, program)) =>
+        parse_and_evaluate_test(expected, program)
+      )
+    ),
     /* A binder's pattern gives the value its type, so it takes a record
        under another label as its field, as statics does when the value's
        type is known. A rule's pattern is checked against the scrutinee:

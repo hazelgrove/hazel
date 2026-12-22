@@ -3226,9 +3226,69 @@ and uexp_to_info_map =
     | ModuleExp(_) => false
     };
 
+  /* The value of an `if` or a `case` is a branch's, and the branches can
+     differ in what they need: one of unknown type may already be the record,
+     or not, beside one that has to be lifted. The whole has one type, their
+     meet, so lifting it by that type would wrap such a record twice. Each
+     branch is analyzed against the labeled type instead, and lifted, or left
+     to its cast, on its own. */
+  let rec ends_in_branches = (e: Exp.t) =>
+    switch (e.term) {
+    | If(_)
+    | Match(_) => true
+    | Let(_, _, body)
+    | Theorem(_, _, body)
+    | TyAlias(_, _, body)
+    | Use(_, body)
+    | Seq(_, body)
+    | Filter(_, body)
+    | ModuleExp(_, _, body)
+    | Closure(_, body)
+    | Parens(body)
+    | Projector(_, body) => ends_in_branches(body)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | Test(_)
+    | HintedTest(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_) => false
+    };
+
   switch (Typ.weak_head_normalize(ctx, ana).term) {
   | Prod([{ term: TupLabel({ term: Label(l1), _ }, ana_ty), _ }])
-      when !tuple_case_owns(uexp, l1) && !is_raw_hole(uexp) =>
+      when
+        !tuple_case_owns(uexp, l1)
+        && !is_raw_hole(uexp)
+        && !ends_in_branches(uexp) =>
     let (e, _, m) = go(~ana=syn, uexp, m);
     /* The value's own type, a recursive one unrolled: `rec t -> ?` is as
        unknown as `?`, and `rec t -> (a=Int)` already has the label. */
