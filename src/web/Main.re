@@ -313,21 +313,9 @@ let start = default_model => {
         Haz3lcore.FocusEffect.keep_focus();
         /* Scroll-compensate when focus bar appears/disappears */
         JsUtil.setup_focus_bar_scroll_compensation();
-        /* Update floating elements (probe menus) to viewport coordinates */
-        FloatingElement.setup_scroll_listener();
-        FloatingElement.update_all();
         let editor =
           Page.Update.get_editor(model.model.current.current).editor;
-        let zipper = editor.state.zipper;
-        let measured = editor.syntax.measured;
         let font_metrics = model.model.current.current.globals.font_metrics;
-        ScrollWidth.update(
-          ~measured,
-          ~refractor_rows=editor.syntax.refractor_rows,
-          ~sample_focus=zipper.refractors.sample_focus,
-          ~font_metrics,
-          ~visible_rows=model.model.current.current.globals.visible_rows,
-        );
         /* Drawers reflow in the cell being worked in, which in multi-cell
            views (tutorials, exercises) need not be get_editor's fixed one;
            the key names the cell so switching cells rebaselines. */
@@ -359,13 +347,12 @@ let start = default_model => {
         /* stagger multi-row offside displays clear of code and of each
            other (top-down priority, first-fit), per code container */
         ProbeStagger.update(~font_metrics);
-        /* flip open probe sample menus that run out of room (once the
-           staggering above has settled where their samples are) */
-        SampleMenuPlacement.update_all(
-          ~open_id=Haz3lcore.ProbeProj.Settings.open_dropdown^,
-          ~sticky=Haz3lcore.ProbeProj.Settings.sticky^,
-        );
+        ScrollWidth.fit_code_boxes();
         SampleAnchor.consume();
+        /* Update floating elements (probe menus) to viewport coordinates,
+           once what they hang from has its place */
+        FloatingElement.setup_scroll_listener();
+        FloatingElement.update_all();
         seed_visible_rows(model, ~dispatch=a =>
           app_inject(a) |> Bonsai.Effect.Expert.handle(~on_exn=raise)
         );

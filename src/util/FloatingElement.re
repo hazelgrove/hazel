@@ -106,36 +106,55 @@ let get_data_string =
   |> Option.map(~f=Js.to_string);
 };
 
-/* The bottom of an anchor's visible part, within its nearest scrolling
-   ancestor and the viewport: a drawer sample taller than the drawer ends
-   out of sight, and so would a menu opened below it */
-let visible_bottom = (anchor: Js.t(Dom_html.element)): float => {
-  let rec scroller = (node: Js.t(Dom.node)) =>
-    switch (Js.Opt.to_option(node##.parentNode)) {
-    | None => None
-    | Some(p) =>
-      switch (Dom_html.CoerceTo.element(p) |> Js.Opt.to_option) {
-      | None => None
-      | Some(el) =>
-        let style = Dom_html.window##getComputedStyle(el);
-        switch (Js.to_string(Js.Unsafe.coerce(style)##.overflowY)) {
-        | "auto"
-        | "scroll" => Some(el)
-        | _ => scroller(p)
-        };
-      }
-    };
-  let bottom =
-    Float.min(
-      Js.to_float(anchor##getBoundingClientRect##.bottom),
-      float_of_int(Dom_html.window##.innerHeight),
+/* The part of a span that shows through a clip, if any does. With 1px of
+ * slack, as a caret may stand on the very edge of its box. */
+let clip_span =
+    (~clip as (lo, hi): (float, float), (start, stop): (float, float))
+    : option((float, float)) =>
+  Float.(stop < lo - 1. || start > hi + 1.)
+    ? None
+    : Some((
+        Float.clamp_exn(start, ~min=lo, ~max=Float.max(lo, hi)),
+        Float.clamp_exn(stop, ~min=lo, ~max=Float.max(lo, hi)),
+      ));
+
+/* The part of a box, given as its spans in the viewport, that shows through
+ * every ancestor of el that clips its contents: an ancestor whose overflow
+ * on an axis isn't `visible` clips that axis to its box, a code scroller
+ * sideways to the code beside its line numbers. A floating element escapes
+ * these clips, so it hangs from the visible part of its anchor, and hides
+ * itself once there is none: a menu whose sample scrolled out of its code
+ * box or under the top bar. With ~vertical=false, only the horizontal clips
+ * count. */
+let rec visible_part =
+        (~vertical: bool, el: Js.t(Dom_html.element), (xs, ys))
+        : option(((float, float), (float, float))) =>
+  switch (
+    Js.Opt.to_option(el##.parentNode)
+    |> Option.bind(~f=p => Dom_html.CoerceTo.element(p) |> Js.Opt.to_option)
+  ) {
+  | None => Some((xs, ys))
+  | Some(parent) =>
+    let rect = parent##getBoundingClientRect;
+    let clips = axis =>
+      !String.equal(JsUtil.computed_overflow(parent, axis), "visible");
+    let x_range = () =>
+      Js.to_bool(
+        parent##.classList##contains(
+          Js.string(JsUtil.CodeScroll.class_name),
+        ),
+      )
+        ? JsUtil.CodeScroll.visible_x(parent)
+        : (Js.to_float(rect##.left), Js.to_float(rect##.right));
+    let y_range = () => (
+      Js.to_float(rect##.top),
+      Js.to_float(rect##.bottom),
     );
-  switch (scroller(JsUtil.element_to_node(anchor))) {
-  | Some(s) =>
-    Float.min(bottom, Js.to_float(s##getBoundingClientRect##.bottom))
-  | None => bottom
+    let xs = clips("X") ? clip_span(~clip=x_range(), xs) : Some(xs);
+    let ys =
+      vertical && clips("Y") ? clip_span(~clip=y_range(), ys) : Some(ys);
+    Option.both(xs, ys) |> Option.bind(~f=visible_part(~vertical, parent));
   };
-};
 
 /* Update position of a single floating element */
 let update_one = (el: Js.t(Dom_html.element)): unit => {
@@ -146,21 +165,50 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
     | None => ()
     | Some(anchor) =>
       let rect = anchor##getBoundingClientRect;
+      let (left, right) = (
+        Js.to_float(rect##.left),
+        Js.to_float(rect##.right),
+      );
+      let (top, bottom) = (
+        Js.to_float(rect##.top),
+        Js.to_float(rect##.bottom),
+      );
       let local_top = get_data_float(el, "local-top");
       let local_left = get_data_float(el, "local-left");
-      /* `anchor-edge: bottom`: open below a variable-height anchor (e.g. a
-       * multi-line drawer sample) without knowing its height at build time;
-       * below its visible part, when it runs out of sight. */
-      let base_top =
-        switch (get_data_string(el, "anchor-edge")) {
-        | Some("bottom") => visible_bottom(anchor)
-        | _ => Js.to_float(rect##.top)
-        };
-      let raw_top = base_top +. local_top;
+      let edge_y = get_data_string(el, "anchor-edge");
       /* Raised completion flags stay in the viewport while their pole
          still reaches a visible caret. Other floating elements opt out. */
       let min_top =
         get_data_string(el, "min-top") |> Option.map(~f=float_of_string);
+      /* What the element hangs from: all of an anchor whose edge it names (a
+       * sample, a table's header cell), or a point in an anchor that only
+       * gives the origin (the caret's, in the code). */
+      let hung_from =
+        Option.is_some(edge_y)
+          ? ((left, right), (top, bottom))
+          : {
+            let (x, y) = (left +. local_left, top +. local_top);
+            ((x, x), (y, y));
+          };
+      /* A min-top element rises past the vertical clips by design, and
+       * shows while its pole reaches below min-top. */
+      let shown =
+        visible_part(~vertical=Option.is_none(min_top), anchor, hung_from);
+      let ((left, right), (top, bottom)) =
+        switch (edge_y, shown) {
+        | (Some(_), Some(part)) => part
+        | (Some(_), None)
+        | (None, _) => ((left, right), (top, bottom))
+        };
+      /* `anchor-edge: bottom`: open below a variable-height anchor (e.g. a
+       * multi-line drawer sample) without knowing its height at build time. */
+      let base_top =
+        switch (edge_y) {
+        | Some("bottom") => bottom
+        | Some(_)
+        | None => top
+        };
+      let raw_top = base_top +. local_top;
       let viewport_top =
         switch (min_top) {
         | Some(y) => Float.max(y, raw_top)
@@ -173,13 +221,14 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
           Js.string(sprintf("%fpx", shift)),
           Js.undefined,
         );
-      let visible =
-        switch (min_top, get_data_string(el, "local-bottom")) {
-        | (Some(y), Some(bottom)) =>
-          Float.(base_top + float_of_string(bottom) >= y)
-        | _ => true
+      /* `anchor-edge-x: right`: line up with the anchor's right edge. */
+      let base_left =
+        switch (get_data_string(el, "anchor-edge-x")) {
+        | Some("right") => right
+        | Some(_)
+        | None => left
         };
-      let viewport_left = Js.to_float(rect##.left) +. local_left;
+      let viewport_left = base_left +. local_left;
       /* `flip`: a menu that opens down-right of its anchor flips above it
        * and/or right-aligns to it when its measured size doesn't fit within
        * #main (Menu.fit_direction); the open-* class names the side taken. */
@@ -194,24 +243,34 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
               ~menu_height=height,
               ~menu_width=width,
               Menu.space_from(
-                ~anchor_top=Js.to_float(rect##.top),
-                ~anchor_bot=base_top,
-                ~anchor_left=Js.to_float(rect##.left),
-                ~anchor_right=Js.to_float(rect##.right),
+                ~anchor_top=top,
+                ~anchor_bot=bottom,
+                ~anchor_left=left,
+                ~anchor_right=right,
               ),
             );
           Menu.set_open_class(el, Some(dir));
           (
             switch (dir.vertical) {
             | `Down => viewport_top
-            | `Up => Js.to_float(rect##.top) -. height
+            | `Up => top -. height
             },
             switch (dir.horizontal) {
             | `Right => viewport_left
-            | `Left => Js.to_float(rect##.right) -. width
+            | `Left => right -. width
             },
           );
         };
+      let visible =
+        Option.is_some(shown)
+        && (
+          switch (min_top, get_data_string(el, "local-bottom")) {
+          | (Some(y), Some(bottom)) =>
+            Float.(base_top + float_of_string(bottom) >= y)
+          | (None, _)
+          | (_, None) => true
+          }
+        );
       el##.style##.top := Js.string(sprintf("%fpx", viewport_top));
       el##.style##.left := Js.string(sprintf("%fpx", viewport_left));
       el##.style##.visibility := Js.string(visible ? "visible" : "hidden");
@@ -233,7 +292,9 @@ let update_all = (): unit => {
 };
 
 /* Setup scroll listener on #main to update floating elements.
-   This ensures floating elements stay positioned correctly during scroll. */
+   This ensures floating elements stay positioned correctly during scroll.
+   Scroll events don't bubble, so the listener captures, to also hear the
+   scrollers inside #main (a cell's code scrolls sideways in its own box). */
 let scroll_listener_attached = ref(false);
 
 let setup_scroll_listener = (): unit =>
@@ -248,7 +309,7 @@ let setup_scroll_listener = (): unit =>
           update_all();
           ();
         });
-      let _ = main_coerced##addEventListener("scroll", handler);
+      let _ = main_coerced##addEventListener("scroll", handler, Js._true);
       ();
     };
   };

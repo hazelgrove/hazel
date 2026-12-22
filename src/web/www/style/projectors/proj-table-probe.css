@@ -32,9 +32,10 @@
 }
 
 /* Column Menu — adopts .context-menu styling from editor.css but anchors
- * inside the <th> cell. The editor menu's .open-* classes carry transforms
- * keyed to a caret point, so we don't reuse them here; .cm-* classes flip
- * the menu against the cell edges instead. */
+ * to the <th> cell. The editor menu's .open-* classes carry transforms
+ * keyed to a caret point, so we don't reuse them here. The menu is a
+ * FloatingElement placed at one corner of the cell (TableRenderer); the
+ * .cm-* classes translate it to open away from that corner. */
 .table th .context-menu.column-menu {
     z-index: calc(var(--projector-z) + 2);
     /* Defeat the editor menu's directional transforms / radius if any
@@ -43,22 +44,22 @@
     animation: column-menu-open 0.12s ease-out;
 }
 .column-menu.cm-down-right {
-    top: 100%; left: 0; right: auto; bottom: auto;
+    translate: 0 0;
     transform-origin: top left;
     border-radius: 0 0.5em 0.5em 0.5em;
 }
 .column-menu.cm-down-left {
-    top: 100%; right: 0; left: auto; bottom: auto;
+    translate: -100% 0;
     transform-origin: top right;
     border-radius: 0.5em 0 0.5em 0.5em;
 }
 .column-menu.cm-up-right {
-    bottom: 100%; left: 0; right: auto; top: auto;
+    translate: 0 -100%;
     transform-origin: bottom left;
     border-radius: 0.5em 0.5em 0.5em 0;
 }
 .column-menu.cm-up-left {
-    bottom: 100%; right: 0; left: auto; top: auto;
+    translate: -100% -100%;
     transform-origin: bottom right;
     border-radius: 0.5em 0.5em 0 0.5em;
 }
@@ -67,12 +68,8 @@
     to   { opacity: 1; transform: scale(1); }
 }
 
-/* The open menu anchors to its header cell (the .cm-* offsets above
- * resolve against the nearest positioned ancestor). Tall drawers make
- * every th sticky, which is a containing block too; this covers the
- * short, non-scrolling case where nothing else positions the cell. */
+/* Indicate which column the open menu belongs to. */
 .table th.menu-open {
-    position: relative;
     background-color: var(--df-hover-bg);
 }
 

@@ -8,3 +8,10 @@
    that probe need not be beside the caret. */
 let capture: (~scope: string=?, ~sample_id: int=?, unit) => unit;
 let consume: unit => unit;
+
+/* How far to scroll sideways to bring a sample spanning [el_left, el_right]
+   into a comfort band of the viewport [vp_left, vp_right], with minimal
+   motion; zero if it is there. */
+let horizontal_delta:
+  (~vp_left: float, ~vp_right: float, ~el_left: float, ~el_right: float) =>
+  float;
