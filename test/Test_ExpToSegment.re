@@ -2438,6 +2438,10 @@ let hole_operator_tests = (
     /* Added parentheses do not cross a delimiter that is missing. */
     reads_back_test("1 : (a > b, c", "1:(a > b, c"),
     reads_back_test("(1 : [a > b, c", "(1:[a > b, c"),
+    /* An operand that is a hole of an operator stays at its own sort. */
+    reads_back_test("1 : (a > b !!! c)", "1:(a > b !!! c)"),
+    reads_back_test("fun x !!! y !!! z -> 1", "fun x !!! y !!! z -> 1"),
+    reads_back_test("fun (x !!! y) !!! z -> 1", "fun (x !!! y) !!! z -> 1"),
     roundtrip_incomplete_test(
       "Stray test in a list type",
       "1 : [test a -> b]",

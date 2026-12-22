@@ -232,21 +232,59 @@ let hole_precedence = (sort: Sort.t, ann: IdTagged.IdTag.t): Precedence.t => {
   };
 };
 
+/* The precedence of the tile an infix operator prints as (op_tile). */
+let operator_precedence = (sort: Sort.t, op: Token.t): Precedence.t => {
+  let (form, sort) = infix_op_form(sort, op);
+  switch (Form.mold_of(form, sort).nibs) {
+  | ({ shape: Concave(p), _ }, _) => p
+  /* never an infix operator's: see infix_op_form */
+  | ({ shape: Convex, _ }, _) => Precedence.max
+  };
+};
+
 /* How tightly a hole's operator holds its operands when it is read back:
    at the precedence of the tile it prints as (op_tile), which is the
    tightest for an operator no form has (`!!!`: see Form.unmolded_mold).
    Beside such an operator only an indivisible operand goes bare
    (`(1 + x) !!! 2`). */
-let operand_precedence = (sort: Sort.t, ann: IdTagged.IdTag.t): Precedence.t =>
-  switch (op_lexeme(ann)) {
-  | None => Precedence.concave_grout
-  | Some(op) =>
-    let (form, sort) = infix_op_form(sort, op);
-    switch (Form.mold_of(form, sort).nibs) {
-    | ({ shape: Concave(p), _ }, _) => Int.max(p, Precedence.max + 1)
-    | ({ shape: Convex, _ }, _) => hole_precedence(sort, ann)
+let operand_precedence = (sort: Sort.t, op: Token.t): Precedence.t =>
+  Int.max(operator_precedence(sort, op), Precedence.max + 1);
+
+/* Whether an operand on this side of a hole's operator reads back bare when it
+   is itself the hole of an infix operator: when that one binds tighter, or as
+   tight on the side both associate to (Skel.mk goes to the right unless told
+   otherwise). Parentheses would do more than group: what is in them reads at
+   the sort around the hole, where the operand did not (`y !!! z` in
+   `fun x !!! y !!! z -> 1` is an expression, `(y !!! z)` a pattern). */
+let hole_operand_goes_bare =
+    (side: Direction.t, sort: Sort.t, op: Token.t, operand: Any.t): bool => {
+  let inner =
+    switch (operand) {
+    | Exp({ term: MultiHole([_, _]), annotation }) =>
+      Option.map(op_lexeme(annotation), ~f=operator_precedence(Sort.Exp))
+    | Pat({ term: MultiHole([_, _]), annotation }) =>
+      Option.map(op_lexeme(annotation), ~f=operator_precedence(Sort.Pat))
+    | Typ({ term: Unknown(Hole(MultiHole([_, _]))), annotation }) =>
+      Option.map(op_lexeme(annotation), ~f=operator_precedence(Sort.Typ))
+    | Exp(_)
+    | Pat(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Drv(_)
+    | Mod(_)
+    | Sig(_)
+    | MPat(_)
+    | Any(_) => None
     };
+  let outer = operator_precedence(sort, op);
+  let associates: Direction.t =
+    Option.value(Precedence.associativity(outer), ~default=Direction.Right);
+  switch (inner) {
+  | None => false
+  | Some(inner) => inner < outer || inner == outer && side == associates
   };
+};
 
 /* A type application stranded in a hole still binds like one. Grouping
    it as grout under `+` would turn `x:a b(c) + 1` into a call on `x:a`. */
@@ -719,6 +757,7 @@ let rec starts_in_type = (piece: Any.t): bool =>
 let paren_juxtaposed =
     (
       ~parenthesization: Settings.parenthesization,
+      ~sort: Sort.t,
       ~enclosed: bool,
       ann: IdTagged.IdTag.t,
       pieces: list(Any.t),
@@ -766,27 +805,16 @@ let paren_juxtaposed =
   /* An infix operator's operands. A prefix operator's application on the
      right is its operand as it stands: nothing before it can take its
      operand from it. */
-  let operand = (~right=false, piece: Any.t): Any.t =>
+  let operand = (side: Direction.t, op: Token.t, piece: Any.t): Any.t =>
     switch (piece) {
-    | Exp({ term: UnOp(_), _ }) when right => piece
+    | _ when hole_operand_goes_bare(side, sort, op, piece) => piece
+    | Exp({ term: UnOp(_), _ }) when side == Right => piece
     | Exp(e) =>
-      Exp(paren_at(~parenthesization, operand_precedence(Sort.Exp, ann), e))
+      Exp(paren_at(~parenthesization, operand_precedence(sort, op), e))
     | Pat(p) =>
-      Pat(
-        paren_pat_at(
-          ~parenthesization,
-          operand_precedence(Sort.Pat, ann),
-          p,
-        ),
-      )
+      Pat(paren_pat_at(~parenthesization, operand_precedence(sort, op), p))
     | Typ(t) =>
-      Typ(
-        paren_typ_at(
-          ~parenthesization,
-          operand_precedence(Sort.Typ, ann),
-          t,
-        ),
-      )
+      Typ(paren_typ_at(~parenthesization, operand_precedence(sort, op), t))
     | TPat(_)
     | Rul(_)
     | Drv(_)
@@ -797,11 +825,12 @@ let paren_juxtaposed =
     };
   let pieces =
     switch (op_lexeme(ann), pieces) {
-    | (Some(_), [l, r]) => [operand(l), operand(~right=true, r)]
-    | (Some(_), _) => List.map(~f=paren, pieces)
+    | (Some(op), [l, r]) => [operand(Left, op, l), operand(Right, op, r)]
+    | (Some(_), [x]) => [paren(x)]
     | (None, [_] as lone) when enclosed => lone
-    | (None, [first, ...rest]) => [paren(first), ...rest]
-    | (None, []) => []
+    /* as hole_pieces prints them */
+    | (None | Some(_), [first, ...rest]) => [paren(first), ...rest]
+    | (None | Some(_), []) => []
     };
   let rec close_types = (pieces: list(Any.t)): list(Any.t) =>
     switch (pieces) {
@@ -1163,6 +1192,7 @@ let rec parenthesize =
       )
       |> paren_juxtaposed(
            ~parenthesization,
+           ~sort=Sort.Exp,
            ~enclosed=already_paren,
            exp.annotation,
          ),
@@ -1455,6 +1485,7 @@ and parenthesize_pat =
       )
       |> paren_juxtaposed(
            ~parenthesization,
+           ~sort=Sort.Pat,
            ~enclosed=already_paren,
            pat.annotation,
          ),
@@ -1690,6 +1721,7 @@ and parenthesize_typ =
           )
           |> paren_juxtaposed(
                ~parenthesization,
+               ~sort=Sort.Typ,
                ~enclosed=already_paren,
                typ.annotation,
              ),
