@@ -183,7 +183,10 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (TypFun(tp, body, name), Poly(tp', t')) =>
       /* Push the ascription into the body, renaming the `poly`'s binders
          to the `typfun`'s (element-wise for `typfun a, b`). Arities that differ
-         are a type error, so the body is left unconstrained. */
+         are a type error, so the body is left unconstrained. The ascription
+         stays there, even in a recursive push, as in a function's body: until
+         the `typfun` is applied its type has variables, which in the empty
+         context fit anything, and judged now it would be dropped. */
       let user_binders = TPat.binders_of(tp);
       let outer_binders = TPat.binders_of(tp');
       let body_ty =
@@ -205,8 +208,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          TypFun(tp, recur(Asc(body, body_ty) |> DHExp.fresh), name)
-          |> DHExp.fresh,
+          TypFun(tp, Asc(body, body_ty) |> DHExp.fresh, name) |> DHExp.fresh,
         ),
       );
     | (If(cond, e1, e2), _) =>
