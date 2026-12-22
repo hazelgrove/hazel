@@ -44,9 +44,11 @@ let printing_keeps = (msg, equal: Equality.equality => bool) => {
 /* The pieces of a hole: the numbers, as expressions. */
 let numbers = List.map(~f=n => Grammar.Exp(Exp.int(n)));
 
-/* A property of `printed_form`: it is a normal form. */
+/* A property of `printed_form`: it is a normal form. Quick, as it is light and
+   the one test that takes every form of term through it. */
 let printed_form_test =
   QCheck_alcotest.to_alcotest(
+    ~speed_level=`Quick,
     QCheck.Test.make(
       ~name="A term equals its own printed form under printed",
       ~count=300,
@@ -425,6 +427,120 @@ let tests = (
         );
         printing_keeps("a typed function vs fun x -> x", eq =>
           eq.exp(typed(), Exp.fn(Pat.var("x"), Exp.var("x"), None, None))
+        );
+      },
+    ),
+    test_case(
+      "Printed: what a print never shows is lost",
+      `Quick,
+      () => {
+        let fold: Grammar.projector_data = {
+          kind: Fold,
+          model: "",
+        };
+        let one = () => Exp.int(1);
+        let wrapped = (msg, term) =>
+          printing_loses(msg, eq => eq.exp(Language.Exp.fresh(term), one()));
+        wrapped("a projector", Projector(fold, one()));
+        wrapped("a dynamic error", DynamicErrorHole(one(), DivideByZero));
+        wrapped("a closure", Closure(Environment.empty, one()));
+        wrapped("a residue", Filter(Residue(0, (Step, One)), one()));
+        printing_loses("a projector on a pattern", eq =>
+          eq.pat(
+            Language.Pat.fresh(Projector(fold, Pat.var("x"))),
+            Pat.var("x"),
+          )
+        );
+        printing_loses("a projector on a type", eq =>
+          eq.typ(Language.Typ.fresh(Projector(fold, Typ.int())), Typ.int())
+        );
+        printing_loses("a constructor's type", eq =>
+          eq.exp(
+            Exp.constructor("A", Some(Some(Typ.int()))),
+            Exp.constructor("A", None),
+          )
+        );
+        printing_loses("a constructor pattern's type", eq =>
+          eq.pat(
+            Pat.constructor("A", Some(Some(Typ.int()))),
+            Pat.constructor("A", None),
+          )
+        );
+        let typfun = (tp, name) =>
+          Language.Exp.fresh(TypFun(TPat.var(tp), one(), name));
+        /* `syntactic` overlooks these two as well. */
+        let lost = (msg, a, b) =>
+          check(bool, msg, true, Equality.printed.exp(a, b));
+        lost(
+          "a type function's name",
+          typfun("a", Some("f")),
+          typfun("a", None),
+        );
+        printing_keeps("a type function's parameter", eq =>
+          eq.exp(typfun("a", None), typfun("b", None))
+        );
+        let fix = (x, env) =>
+          Language.Exp.fresh(FixF(Pat.var(x), one(), env));
+        lost(
+          "a fixpoint's environment",
+          fix("x", Some(Environment.empty)),
+          fix("x", None),
+        );
+        printing_keeps("a fixpoint's pattern", eq =>
+          eq.exp(fix("x", None), fix("y", None))
+        );
+        /* A filter the user wrote is part of the program. */
+        printing_keeps("a written filter vs its body", eq =>
+          eq.exp(
+            Language.Exp.fresh(
+              Filter(
+                Filter({
+                  pat: one(),
+                  act: (Step, One),
+                }),
+                one(),
+              ),
+            ),
+            one(),
+          )
+        );
+      },
+    ),
+    test_case(
+      "Printed: rules, items and module names lose the same things",
+      `Quick,
+      () => {
+        let in_parens = n => Exp.parens(Exp.int(n));
+        let rule = e =>
+          IdTagged.fresh(Grammar.Rules(Exp.var("x"), [(Pat.wild(), e)]));
+        printing_loses("a rule's parentheses", eq =>
+          eq.rul(rule(in_parens(1)), rule(Exp.int(1)))
+        );
+        printing_keeps("a rule's body", eq =>
+          eq.rul(rule(Exp.int(1)), rule(Exp.int(2)))
+        );
+        let item = e => Mod.mod_let(Pat.var("x"), e);
+        printing_loses("a module item's parentheses", eq =>
+          eq.mod_(item(in_parens(1)), item(Exp.int(1)))
+        );
+        printing_keeps("a module item's definition", eq =>
+          eq.mod_(item(Exp.int(1)), item(Exp.int(2)))
+        );
+        let sig_item = t =>
+          Language.Sig.fresh(SigLet(Pat.asc(Pat.var("x"), t)));
+        printing_loses("a signature item's parentheses", eq =>
+          eq.sig_(sig_item(Typ.parens(Typ.int())), sig_item(Typ.int()))
+        );
+        printing_keeps("a signature item's type", eq =>
+          eq.sig_(sig_item(Typ.int()), sig_item(Typ.bool()))
+        );
+        let name = t =>
+          Language.MPat.fresh(Asc(Language.MPat.fresh(Var("M")), t));
+        printing_loses("parentheses in a module name's type", eq =>
+          eq.mpat(name(Typ.parens(Typ.int())), name(Typ.int()))
+        );
+        printing_keeps("a module name's type", eq =>
+          eq.mpat(name(Typ.int()), name(Typ.bool()))
         );
       },
     ),
