@@ -54,7 +54,7 @@ let mk_data =
       (),
     )
     : list(ProjectorView.Model.projector_data) => {
-  let {measured, term_data, selection_ids, shape_map, _}: CachedSyntax.t = syntax;
+  let { measured, term_data, selection_ids, shape_map, _ }: CachedSyntax.t = syntax;
   /* measure + cull BEFORE building per-refractor data: in All mode there are
    * hundreds of refractors but few on screen, so building all then discarding dominated cost */
   Id.Map.to_alist(refractors)
@@ -152,7 +152,7 @@ let all =
          )
        )
     |> List.unzip;
-  let overlay_views = List.filter_map(~f=Fn.id, overlay_views);
+  let overlay_views = List.filter_opt(overlay_views);
   [
     div_c(
       "refractors",
