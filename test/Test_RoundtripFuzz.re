@@ -242,6 +242,33 @@ let beside_implied_hole = (name, text) =>
     },
   );
 
+/* Typing `inserted` before the last character of `before` holds the same
+   segment as reading the text it makes. An operator typed into a type's or
+   pattern's brackets, which has no form there, used to keep a mold of its
+   own; read from left to right it is an expression's. */
+let typing_order_case = (before, inserted) => {
+  let (start, last) = (
+    String.drop_suffix(before, 1),
+    String.suffix(before, 1),
+  );
+  let text = start ++ inserted ++ last;
+  Alcotest.test_case(
+    "typed out of order: " ++ text,
+    `Quick,
+    () => {
+      let z = apply(type_string(before), Move(Local(Left, ByChar)));
+      let z =
+        String.to_list(inserted)
+        |> List.map(~f=c => Action.Insert(String.make(1, c)))
+        |> List.fold_left(~f=apply, ~init=z);
+      let typed = Zipper.unselect_and_zip(~erase_buffer=true, z);
+      let read = Option.value_exn(Parser.to_segment(text, ~root=Exp));
+      Alcotest.(check(string))("text", text, print_g(typed));
+      Alcotest.(check(EditingPrelude.segment))("segment", read, typed);
+    },
+  );
+};
+
 let replay_regressions = (
   "Round-Trip: Edit-Derived Replays",
   [
@@ -266,6 +293,19 @@ let replay_regressions = (
       "prefix witness right after an orphan closer",
       [20610, 432277, 412340, 177, 0, 34830, 91097, 15, 245648, 17160],
     ),
+    /* From fuzz seeds 123 and 208 */
+    replay_case(
+      "> typed into a type's brackets",
+      [655090, 12720, 557837, 107540, 115310],
+    ),
+    replay_case(
+      "* typed into a type's brackets",
+      [128430, 607117, 4040, 0, 0, 0, 14450, 1320],
+    ),
+    typing_order_case("1 : [a]", " > b"),
+    typing_order_case("1 : (a)", " : b"),
+    typing_order_case("fun (a)", " + b"),
+    typing_order_case("fun [a]", " - b"),
     replay_case(
       "complete non-ctor post-parens at typ",
       [850550, 320, 390390],
