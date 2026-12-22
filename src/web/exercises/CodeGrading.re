@@ -172,14 +172,20 @@ module TestValidationReport = {
                                   ),
                                 )##.value;
 
-                              let update_events = [
-                                signal_editing_test_val_rep,
-                                signal_update_test_val(
-                                  int_of_string(new_test_num),
-                                  int_of_string(new_dist),
-                                ),
-                              ];
-                              Virtual_dom.Vdom.Effect.Many(update_events);
+                              /* A number input can be empty or hold a
+                                 fraction: keep the editor open then. */
+                              switch (
+                                int_of_string_opt(new_test_num),
+                                int_of_string_opt(new_dist),
+                              ) {
+                              | (Some(test_num), Some(dist)) =>
+                                Virtual_dom.Vdom.Effect.Many([
+                                  signal_editing_test_val_rep,
+                                  signal_update_test_val(test_num, dist),
+                                ])
+                              | (None, _)
+                              | (_, None) => Virtual_dom.Vdom.Effect.Ignore
+                              };
                             },
                           ),
                         ],
@@ -385,14 +391,14 @@ module MutationTestingReport = {
                           )##.value
                         );
 
-                      let update_events = [
-                        inject_editing_mut_test_rep,
-                        inject_update_mut_test_rep(
-                          int_of_string(new_dist),
-                          new_hints,
-                        ),
-                      ];
-                      Virtual_dom.Vdom.Effect.Many(update_events);
+                      switch (int_of_string_opt(new_dist)) {
+                      | Some(dist) =>
+                        Virtual_dom.Vdom.Effect.Many([
+                          inject_editing_mut_test_rep,
+                          inject_update_mut_test_rep(dist, new_hints),
+                        ])
+                      | None => Virtual_dom.Vdom.Effect.Ignore
+                      };
                     },
                   ),
                 ],
@@ -1131,16 +1137,17 @@ module ImplGradingReport = {
                                         )##.value
                                       );
 
-                                    let update_events = [
-                                      inject_set_editing_impl_grd_rep,
-                                      inject_update_impl_grd_rep(
-                                        int_of_string(new_dist),
-                                        new_hints,
-                                      ),
-                                    ];
-                                    Virtual_dom.Vdom.Effect.Many(
-                                      update_events,
-                                    );
+                                    switch (int_of_string_opt(new_dist)) {
+                                    | Some(dist) =>
+                                      Virtual_dom.Vdom.Effect.Many([
+                                        inject_set_editing_impl_grd_rep,
+                                        inject_update_impl_grd_rep(
+                                          dist,
+                                          new_hints,
+                                        ),
+                                      ])
+                                    | None => Virtual_dom.Vdom.Effect.Ignore
+                                    };
                                   },
                                 ),
                               ],

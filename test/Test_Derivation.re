@@ -596,6 +596,79 @@ let test_stitch_term_memo_bounded = () => {
   );
 };
 
+/* ----------------------- number literals ----------------------- */
+
+let print_drv = (d: Drv.Exp.t): string =>
+  Grammar.DrvQuote(Exp(d), Jdmt)
+  |> IdTagged.fresh
+  |> ExpToSegment.exp_to_segment(
+       ~settings=ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on),
+     )
+  |> Printer.of_segment;
+
+/* The browser's machine integers are 32 bits wide, so the first is already
+   too big for one there, and the second is too big for 64 bits. */
+let test_parse_large_numbers = () =>
+  List.iter(
+    ~f=
+      n =>
+        check(
+          string,
+          n,
+          "of_jdmt " ++ n ++ " end",
+          print_drv(parse_prop(n)),
+        ),
+    ["12345678901", "123456789012345678901234567890"],
+  );
+
+let check_evaluates =
+    (check_rule, ~msg, rule, e1: string, e2: string, value: string) => {
+  let eval = (e, v) => Drv.Exp.fresh(Eval(e, v));
+  let (n1, n2) = (parse_prop(e1), parse_prop(e2));
+  let op =
+    switch ((rule: Rule.t)) {
+    | E_Times => Drv.Exp.fresh(BinOp(Times, n1, n2))
+    | E_Lt_T => Drv.Exp.fresh(BinOp(Lt, n1, n2))
+    | _ => Alcotest.fail("no operator for this rule")
+    };
+  check_rule(
+    ~msg,
+    rule,
+    eval(op, parse_prop(value)),
+    [eval(n1, n1), eval(n2, n2)],
+  );
+};
+
+/* 1410065408 is what 100000 * 100000 wraps to in 32 bits. */
+let test_times_is_exact = () => {
+  check_evaluates(
+    check_correct,
+    ~msg="exact product",
+    E_Times,
+    "100000",
+    "100000",
+    "10000000000",
+  );
+  check_evaluates(
+    check_incorrect,
+    ~msg="wrapped product",
+    E_Times,
+    "100000",
+    "100000",
+    "1410065408",
+  );
+};
+
+let test_compare_large_numbers = () =>
+  check_evaluates(
+    check_correct,
+    ~msg="numbers past 64 bits that differ by one",
+    E_Lt_T,
+    "99999999999999999999",
+    "100000000000000000000",
+    "True",
+  );
+
 /* ----------------------- test registration ----------------------- */
 
 let tests = (
@@ -622,6 +695,7 @@ let tests = (
     test_case("parse |- as Entail", `Quick, test_parse_entail),
     test_case("parse [A, B] as Ctx", `Quick, test_parse_ctx_literal),
     test_case("parse [] as empty Ctx", `Quick, test_parse_empty_ctx),
+    test_case("parse large numbers", `Quick, test_parse_large_numbers),
     /* abbreviations */
     test_case("parse $a as Quote", `Quick, test_parse_dollar_var_is_quote),
     test_case(
@@ -669,6 +743,8 @@ let tests = (
     ),
     test_case("Implies_E (modus ponens)", `Quick, test_implies_e_correct),
     test_case("Falsity_E correct", `Quick, test_falsity_e_correct),
+    test_case("E_Times is exact", `Quick, test_times_is_exact),
+    test_case("E_Lt_T on large numbers", `Quick, test_compare_large_numbers),
     /* rule_set membership */
     test_case(
       "PropositionalLogic rule_set membership",

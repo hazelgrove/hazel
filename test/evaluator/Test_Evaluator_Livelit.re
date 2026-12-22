@@ -40,5 +40,8 @@ let tests = (
         Livelit.livelits,
       )
     }),
+    test_case("emotion of a number past the machine integers", `Quick, () =>
+      parse_and_evaluate_test({|"happy"|}, "^emotion(12345678901)")
+    ),
   ],
 );

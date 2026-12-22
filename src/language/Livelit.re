@@ -126,16 +126,14 @@ module Emotion: BuiltinLivelit = {
      - less than 40: "sad"
      - greater than 70: "happy"
      - otherwise: "neutral" */
-  let expand: model_t => expansion_t = (x: model_t) => {
-    let n = int_of_string(Bigint.to_string(x));
-    if (n < 40) {
+  let expand: model_t => expansion_t = (x: model_t) =>
+    if (Bigint.(x < of_int(40))) {
       "sad";
-    } else if (n > 70) {
+    } else if (Bigint.(x > of_int(70))) {
       "happy";
     } else {
       "neutral";
     };
-  };
 
   let expand_to_hazel: expansion_t => expansion_exp = (x: expansion_t) =>
     DHExp.fresh(Atom(String(x)));
@@ -191,9 +189,8 @@ module Emotion: BuiltinLivelit = {
 
   let view = (model: model_t, send_action) => {
     let n = model;
-    let n_int = int_of_string(Bigint.to_string(n));
     /* Calculate mouth curvature from the model value */
-    let smile = (100.0 -. float_of_int(n_int)) /. 100.0 *. 50.0 -. 25.0;
+    let smile = (100.0 -. Bigint.to_float(n)) /. 100.0 *. 50.0 -. 25.0;
     let pathData =
       "M60 130 Q100 " ++ sprintf("%.1f", 130.0 -. smile) ++ " 140 130";
 
