@@ -199,15 +199,12 @@ let evaluate_alike = (first: Exp.t, second: Exp.t): equivalence => {
     );
   switch (run(first), run(second)) {
   | (LimitedCompleted((first, _)), LimitedCompleted((second, _))) =>
-    switch (ValueChecker.is_value(first), ValueChecker.is_value(second)) {
-    | (true, true) =>
-      Alcotest.equal(pattern_equivalence_testable, first, second)
-        ? Same : Different(first, second)
-    | (false, false) =>
-      Alcotest.equal(pattern_equivalence_testable, first, second)
-        ? Same : Different(first, second)
-    | (true, false)
-    | (false, true) => OneStuck
+    if (ValueChecker.is_value(first) != ValueChecker.is_value(second)) {
+      OneStuck;
+    } else if (Alcotest.equal(pattern_equivalence_testable, first, second)) {
+      Same;
+    } else {
+      Different(first, second);
     }
   | (StepLimitExceeded, StepLimitExceeded) => BothOverLimit
   | (LimitedCompleted(_), StepLimitExceeded)
