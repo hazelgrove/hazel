@@ -1525,7 +1525,13 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
 
     (
       switch (normalized_ty.term, label.term) {
-      | (Prod(tys), Label(l)) => project_type(tys, l)
+      | (Prod(tys), Label(l)) =>
+        /* The field is in the program's own form, such as an alias or a
+           tuple type in parentheses. */
+        project_type(tys, l)
+        |> Option.map(
+             ~f=weak_head_normalize(~rec_counter=rec_counter + 1, ctx),
+           )
       | _ => None // It would be better to do this via a more direct error recovery mechanism in statics
       }
     )
