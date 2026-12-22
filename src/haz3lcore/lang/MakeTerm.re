@@ -429,6 +429,21 @@ let op_lexeme = (f: Form.t): option(Token.t) =>
   | _ => None
   };
 
+/* For an operator the term's sort has no form for: keep the token's
+   spelling as the hole's lexeme, so ExpToSegment can print it back. The
+   kids may be of any sort, e.g. the `:` in `? : ? t ?` parses as
+   Bin(Exp, [:], Typ) in a typ context. */
+let keep_unknown_op = (unsorted: unsorted): unit =>
+  switch (unsorted) {
+  | Bin(_, ([(_id, (F(f), []))], []), _)
+  | Pre(([(_id, (F(f), []))], []), _) =>
+    Option.iter(~f=set_lexeme, op_lexeme(f))
+  | Op(_)
+  | Pre(_)
+  | Post(_)
+  | Bin(_) => ()
+  };
+
 let is_hole_label = (t: string) =>
   String.equal(t, " ")
   || Token.is_explicit_hole(t)
@@ -1168,23 +1183,10 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
       | _ => ret(hole(tm))
       }
     }
-  | Bin(_, ([(_id, (F(f), []))], []), _) as tm
-      when Option.is_some(op_lexeme(f)) => {
-      /* Unknown infix operator between mixed-sort kids (e.g. the : in
-         `? : ? t ?` parses as Bin(Exp, [:], Typ) in a typ context, so
-         the same-sort Bin patterns above cannot match) */
-
-      Option.iter(~f=set_lexeme, op_lexeme(f));
+  | (Pre(_) | Post(_) | Bin(_)) as tm => {
+      keep_unknown_op(tm);
       ret(hole(tm));
-    }
-  | Pre(([(_id, (F(f), []))], []), _) as tm
-      when Option.is_some(op_lexeme(f)) => {
-      /* Stranded prefix op; printed back by the 1-kid MultiHole op
-         branches */
-      Option.iter(~f=set_lexeme, op_lexeme(f));
-      ret(hole(tm));
-    }
-  | tm => ret(hole(tm));
+    };
 }
 and pat = unsorted => {
   let (term, inner_ids) = pat_term(unsorted);
@@ -1404,23 +1406,10 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
       ret(hole(tm));
     | _ => ret(hole(tm))
     }
-  | Bin(_, ([(_id, (F(f), []))], []), _) as tm
-      when Option.is_some(op_lexeme(f)) => {
-      /* Unknown infix operator between mixed-sort kids (e.g. the : in
-         `? : ? t ?` parses as Bin(Exp, [:], Typ) in a typ context, so
-         the same-sort Bin patterns above cannot match) */
-
-      Option.iter(~f=set_lexeme, op_lexeme(f));
+  | (Pre(_) | Post(_) | Bin(_)) as tm => {
+      keep_unknown_op(tm);
       ret(hole(tm));
-    }
-  | Pre(([(_id, (F(f), []))], []), _) as tm
-      when Option.is_some(op_lexeme(f)) => {
-      /* Stranded prefix op; printed back by the 1-kid MultiHole op
-         branches */
-      Option.iter(~f=set_lexeme, op_lexeme(f));
-      ret(hole(tm));
-    }
-  | tm => ret(hole(tm));
+    };
 }
 and typ = unsorted => {
   let (term, inner_ids) = typ_term(unsorted);
@@ -1612,23 +1601,10 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
       | _ => ret(hole(tm))
       }
     }
-  | Bin(_, ([(_id, (F(f), []))], []), _) as tm
-      when Option.is_some(op_lexeme(f)) => {
-      /* Unknown infix operator between mixed-sort kids (e.g. the : in
-         `? : ? t ?` parses as Bin(Exp, [:], Typ) in a typ context, so
-         the same-sort Bin patterns above cannot match) */
-
-      Option.iter(~f=set_lexeme, op_lexeme(f));
+  | (Pre(_) | Bin(_)) as tm => {
+      keep_unknown_op(tm);
       ret(hole(tm));
-    }
-  | Pre(([(_id, (F(f), []))], []), _) as tm
-      when Option.is_some(op_lexeme(f)) => {
-      /* Stranded prefix op; printed back by the 1-kid MultiHole op
-         branches */
-      Option.iter(~f=set_lexeme, op_lexeme(f));
-      ret(hole(tm));
-    }
-  | tm => ret(hole(tm));
+    };
 }
 and tpat = unsorted => {
   let term = tpat_term(unsorted);
@@ -1657,8 +1633,10 @@ and tpat_term: unsorted => TPat.term = {
       )
     | _ => ret(hole(tm))
     }
-  | (Pre(_) | Post(_)) as tm => ret(hole(tm))
-  | tm => ret(hole(tm));
+  | (Pre(_) | Post(_) | Bin(_)) as tm => {
+      keep_unknown_op(tm);
+      ret(hole(tm));
+    };
 }
 /* Phase 1.2: Module parsing - placeholder implementation */
 and mod_ = unsorted => {
