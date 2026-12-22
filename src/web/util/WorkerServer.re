@@ -528,13 +528,25 @@ let post_reuse_plan = (model, request: Request.t) =>
 /* Yield between slices through a MessageChannel, not setTimeout(0): nested
  * timers are clamped to at least 4 ms, a slice runs in about 1 ms, and the
  * clamp made evaluation several times slower (Growth Plotter: 800 ms
- * against 130 ms of slices). Browsers do not promise when a request's
- * onmessage runs among these slices, but only latency depends on it: the
- * request supersedes whatever runs, and the client restarts a worker that
- * has not acknowledged in time. Made on first use: the page and the test
- * binary link this module too. A FIFO of closures is safe because at
- * most one slice is ever in flight (`slice_already_scheduled`), so each
- * message dequeues the slice that was just posted. */
+ * against 130 ms of slices).
+ *
+ * A request that arrives meanwhile waits for at most the slice already
+ * queued ahead of it, by the HTML Standard (sections "Message ports" and
+ * "Event loops"). The worker's implicit port and the two ports made here were
+ * never transferred, so their messages all reach the event loop through one
+ * task source, its "unshipped port message queue", in the order they were
+ * added; and a task source is never processed out of order. (A timer is
+ * another task source: against it no order is promised.)
+ *
+ * Only latency would suffer in a browser that broke this. A slice reads the
+ * model when it runs, so a late request supersedes whatever it finds; the
+ * client drops messages of superseded requests; and it restarts a worker
+ * that does not acknowledge in time (WorkerClient.start_ack_timeout).
+ *
+ * Made on first use: the page and the test binary link this module too. A
+ * FIFO of closures is safe because at most one slice is ever in flight
+ * (`slice_already_scheduled`), so each message dequeues the slice that was
+ * just posted. */
 let slice_queue: Queue.t(unit => unit) = Queue.create();
 let slice_port: ref(option(Js.Unsafe.any)) = ref(None);
 
