@@ -1,6 +1,6 @@
 # Hazel as a JavaScript library (a draft)
 
-`www/hazel-lib.js`, built beside the app's `hazel.js` (and so served by every branch build at `hazel.org/build/<branch>/hazel-lib.js`), defines `window.Hazel`, to analyze and run Hazel programs from any page.
+`www/hazel-lib.js`, built beside the app's `hazel.js` (and so served by every branch build at `build.hazel.org/<branch>/hazel-lib.js`), defines `window.Hazel`, to analyze and run Hazel programs from any page.
 
 ```js
 Hazel.version                    // "0.1 (draft, js-library)"
@@ -67,13 +67,13 @@ Hazel remembers the texts of the last program it read, part by part, so a page t
 
 ## Hazel in a frame (embed mode)
 
-`hazel.org/build/<branch>/index.html#embed` is Hazel's own app in a mode for another page's `<iframe>`: one read-only cell of Hazel's tiles, with statics on and Hazel's own error marks, showing a program the page posts to it. None of the app's startup runs: no saved state (IndexedDB), saved settings or theme, autosave, worker, or focus grabs. The frame's root has no tabindex, so the frame does not take focus from the page by itself (a click in it focuses it, as it does any frame). Hazel does not run the program there, and the theme is Hazel's default.
+`build.hazel.org/<branch>/index.html#embed` is Hazel's own app in a mode for another page's `<iframe>`: one read-only cell of Hazel's tiles, with statics on and Hazel's own error marks, showing a program the page posts to it. None of the app's startup runs: no saved state (IndexedDB), saved settings or theme, autosave, worker, or focus grabs. The frame's root has no tabindex, so the frame does not take focus from the page by itself (a click in it focuses it, as it does any frame). Hazel does not run the program there, and the theme is Hazel's default.
 
 ```js
-const HAZEL = "https://hazel.org";
+const HAZEL = "https://build.hazel.org";   // the origin the frame ends up at, after any redirect
 const frame = document.createElement("iframe");
 frame.style.border = "0";   // the posted height is the frame's content box
-frame.src = HAZEL + "/build/js-library/index.html#embed";
+frame.src = HAZEL + "/js-library-embed/index.html#embed";
 window.addEventListener("message", e => {
   if (e.origin !== HAZEL || e.source !== frame.contentWindow) return;
   switch (e.data.type) {
@@ -95,7 +95,7 @@ A page can send a `set` on every change. The frame shows the latest one sent, se
 
 Frame to page:
 
-- `{type: "ready", protocol: 1, build}`, after the frame's first display. `build` is the commit the frame was built from, as `Hazel.build` gives it in that build's `hazel-lib.js`, so a page can tell whether the two came from one deploy (a branch build is cached for up to 10 minutes).
+- `{type: "ready", protocol: 1, build}`, after the frame's first display. `build` is the commit the frame was built from, as `Hazel.build` gives it in that build's `hazel-lib.js`, so a page can tell whether the two came from one deploy (a branch build is cached for up to 5 minutes).
 - `{type: "size", height}`: the height of the frame's content in CSS pixels, rounded up, for the page to size the frame to. The frame does not scroll itself (long lines scroll sideways inside it), so a frame given less shows less.
 - `{type: "status", ok, errors, holes, programHoles, incomplete, programIncomplete}`: the program's errors, holes and incomplete tiles, the fields as `analyzeProgram` gives them, on the frame's own ids. For a `set` with `text`, `holes` and `incomplete` name the modules the text defines.
 - `{type: "crash", message}`: an exception in the frame, each message once for each `set`. A page can fall back to showing text.
