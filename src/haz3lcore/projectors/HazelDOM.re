@@ -100,13 +100,18 @@ let on_payload =
 let on_input = (mvu: t, ~gesture=Commit, handler, _evt, arg) =>
   on_payload(mvu, ~gesture, "input", handler, Exp.string(arg));
 
+/* An event field read as a float, whichever binding typed it: virtual_dom's
+   Browser_types gives Js.number, jsoo's Dom_html gives int. Both are a JS
+   number at run time. */
+let js_num = (x: 'a): float => Obj.magic(x);
+
 let on_mouse = (mvu: t, ~gesture=Commit, handler, evt) => {
   /* MouseEvent value (labeled tuple, see BuiltinsADT.Event.mouse) */
   let mouse_event =
     Exp.tuple([
-      field("x", Exp.float(float_of_int(evt##.clientX))),
-      field("y", Exp.float(float_of_int(evt##.clientY))),
-      field("button", Exp.int(evt##.button)),
+      field("x", Exp.float(js_num(evt##.clientX))),
+      field("y", Exp.float(js_num(evt##.clientY))),
+      field("button", Exp.int(int_of_float(js_num(evt##.button)))),
       field("ctrl", Exp.bool(Js_of_ocaml.Js.to_bool(evt##.ctrlKey))),
       field("shift", Exp.bool(Js_of_ocaml.Js.to_bool(evt##.shiftKey))),
       field("alt", Exp.bool(Js_of_ocaml.Js.to_bool(evt##.altKey))),
@@ -132,12 +137,14 @@ let on_mouse = (mvu: t, ~gesture=Commit, handler, evt) => {
 let relative_xy = evt =>
   switch (Js_of_ocaml.Js.Opt.to_option(evt##.currentTarget)) {
   | Some(el) =>
+    let el: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) =
+      Js_of_ocaml.Js.Unsafe.coerce(el);
     let rect = el##getBoundingClientRect;
     (
-      float_of_int(evt##.clientX) -. rect##.left,
-      float_of_int(evt##.clientY) -. rect##.top,
+      js_num(evt##.clientX) -. js_num(rect##.left),
+      js_num(evt##.clientY) -. js_num(rect##.top),
     );
-  | None => (float_of_int(evt##.offsetX), float_of_int(evt##.offsetY))
+  | None => (js_num(evt##.offsetX), js_num(evt##.offsetY))
   };
 
 let px = (f: float): DHExp.t => Exp.int(int_of_float(Float.round(f)));
@@ -157,7 +164,7 @@ let on_mouse_at = (mvu: t, ~gesture=Commit, what: string, handler, evt) =>
 let capture_on_pointerdown =
   Attr.on_pointerdown(evt => {
     switch (Js_of_ocaml.Js.Opt.to_option(evt##.currentTarget)) {
-    | Some(el) => JsUtil.setPointerCapture(Js_of_ocaml.Js.Unsafe.coerce(el), int_of_float(Js_of_ocaml.Js.to_float(evt##.pointerId)))
+    | Some(el) => JsUtil.setPointerCapture(Js_of_ocaml.Js.Unsafe.coerce(el), int_of_float(js_num(evt##.pointerId)))
     | None => ()
     };
     Effect.Ignore;
@@ -172,8 +179,8 @@ let on_wheel_at = (mvu: t, handler, evt) => {
     Exp.tuple([
       px(x),
       px(y),
-      Exp.float(evt##.deltaX),
-      Exp.float(evt##.deltaY),
+      Exp.float(js_num(evt##.deltaX)),
+      Exp.float(js_num(evt##.deltaY)),
     ]);
   Effect.Many([
     Effect.Prevent_default,
