@@ -4,7 +4,12 @@ open Web;
 module CoreSettings = Language.CoreSettings;
 
 let update = (action, settings) =>
-  Settings.Update.update(~action, ~settings).model;
+  Settings.Update.update(
+    ~mode=Scratch,
+    ~tutorial_reference_available=false,
+    ~action,
+    ~settings,
+  ).model;
 
 /* Evaluation turned off by the user, Types on */
 let evaluation_off = () => {

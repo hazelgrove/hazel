@@ -38,7 +38,7 @@ module EvaluatorEVMode: {
     switch (xs) {
     | [] => Trampoline.return([])
     | [x, ...xs] =>
-      let.trampoline x' = req_final(f, x => x, x);
+      let.trampoline x' = req_final(f, Fn.id, x);
       let.trampoline xs' = req_all_final(f, i, xs);
       Trampoline.return([x', ...xs']);
     };
@@ -52,9 +52,9 @@ module EvaluatorEVMode: {
   let (let.) = (t1, s) => {
     let.trampoline (x, c) = t1;
     switch (s(x)) {
-    | Step({expr, side_effects, kind, is_value: true}) =>
+    | Step({ expr, side_effects, kind, is_value: true }) =>
       Trampoline.return((Final, side_effects, Some(kind), expr))
-    | Step({expr, side_effects, kind, is_value: false}) =>
+    | Step({ expr, side_effects, kind, is_value: false }) =>
       Trampoline.return((Uneval, side_effects, Some(kind), expr))
     | Constructor
     | Value
@@ -120,6 +120,20 @@ let rec evaluate =
   let evaluate =
     evaluate(~prev, ~track_reuse, ~reused_ids, ~eval_info, ~outbox);
   let expr_id = DHExp.rep_id(exp);
+  /* Directly under a `Closure`, a value that needs an environment (a
+   * function, a hole, ...) is left unwrapped, since the enclosing `Closure`
+   * supplies it. Note when that happens, so the cache entry recorded for
+   * this id can carry the environment itself: an entry is replayed wherever
+   * its id is reached again, where no enclosing `Closure` will supply it. */
+  let omitted_closure = ref(false);
+  let in_closure =
+    Option.map(
+      in_closure,
+      ~f=(f, ()) => {
+        omitted_closure := true;
+        f();
+      },
+    );
   /* Outbox publication keys only on proper program nodes
    * (EvalInfo.is_program_node).
    * Administrative/stepped intermediates never publish: doing so either
@@ -260,7 +274,7 @@ let rec evaluate =
        * as a visible duplicate sample instead of a silent suppression. */
       let delegations =
         switch (Option.map(~f=provenance_of_kind, kind)) {
-        | Some(Administrative({may_delegate: true}))
+        | Some(Administrative({ may_delegate: true }))
             when Id.Map.mem(eval_info.targets, DHExp.rep_id(exp)) => [
             (DHExp.rep_id(exp), call_stack),
             ...delegations,
@@ -444,7 +458,10 @@ let rec evaluate =
                 IncrEval.restrict_to_co_ctx(reuse_map, co_ctx),
               ),
             prev_probe_targets,
-            value: final_value,
+            value:
+              omitted_closure^
+                ? IdTagged.FreshGrammar.Exp.closure(env, final_value)
+                : final_value,
             state: replay_state(state^),
           };
 
@@ -499,7 +516,7 @@ let rec evaluate =
   );
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type limited_result =
   | LimitedCompleted((Exp.t, EvaluatorState.t))
   | StepLimitExceeded;

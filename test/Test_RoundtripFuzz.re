@@ -130,7 +130,7 @@ let fuzz_roundtrip =
   QCheck.Test.make(
     ~name="editor-action fuzz: completion roundtrip on reachable states",
     ~count=40,
-    QCheck.(list_of_size(Gen.int_range(10, 60), int_bound(1000000))),
+    QCheck.(list_size(Gen.int_range(10, 60), int_bound(1000000))),
     ns => {
       let z =
         List.fold_left(
@@ -149,8 +149,7 @@ let fuzz_roundtrip =
    shrunk int list instead. */
 let type_string = (s: string): Zipper.t =>
   s
-  |> Stdlib.String.to_seq
-  |> Stdlib.List.of_seq
+  |> String.to_list
   |> List.map(~f=c => Action.Insert(String.make(1, c)))
   |> List.fold_left(~f=apply, ~init=Zipper.init());
 
