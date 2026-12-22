@@ -556,5 +556,8 @@ let tests = (
     QCheck_alcotest.to_alcotest(rearranged_is_accepted),
     accepted_is_equal("Int", n => Int(Bigint.of_int(n))),
     accepted_is_equal("SInt", n => SInt(n)),
+    /* A Nat is never negative, and Nat has no `-`, so sides with one are
+       refused. */
+    accepted_is_equal("Nat", n => Nat(Bigint.of_int(abs(n)))),
   ],
 );
