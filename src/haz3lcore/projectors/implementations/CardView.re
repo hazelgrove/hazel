@@ -38,8 +38,10 @@ module Card = {
         [],
       );
 
+  /* One tuple argument, so the memo is keyed on both: memoizing the
+     curried version cached only its partial application on the sort. */
   let view =
-    Core.Memo.general((sort: Sort.t, card: card) =>
+    Core.Memo.general(~hashable=Core.Hashtbl.Hashable.poly, ~cache_size_bound=256, ((sort: Sort.t, card: card)) =>
       Node.div(
         ~attrs=[Attr.classes(["card-scene", Sort.show(sort)])],
         [
@@ -98,7 +100,7 @@ module Chooser = {
       ]
       @ maybe_rank;
     List.map(
-      (suit: suit) => List.map((rank: rank) => (suit, rank), ranks),
+      ~f=(suit: suit) => List.map(~f=(rank: rank) => (suit, rank), ranks),
       suits,
     );
   };
@@ -127,12 +129,12 @@ module Chooser = {
     Node.div(
       ~attrs=[
         Attr.classes(
-          ["card-wrapper"] @ (c == indicated ? ["indicated"] : []),
+          ["card-wrapper"] @ (equal_card(c, indicated) ? ["indicated"] : []),
         ),
-        Attr.on_mousedown(_ => on_pick(c)),
+        Attr.on_mousedown_js_of_ocaml(_ => on_pick(c)),
         card_pos(col, row),
       ],
-      [Card.view(sort, c)],
+      [Card.view((sort, c))],
     );
 
   let view =
@@ -146,11 +148,14 @@ module Chooser = {
     Node.div(
       ~attrs=[Attr.classes(["chooser", Sort.show(sort)])],
       List.mapi(
-        (r, row) =>
-          List.mapi(
-            (col, c) => card_wrapper(~on_pick, ~indicated, sort, col, r, c),
-            row,
-          ),
+        ~f=
+          (r, row) =>
+            List.mapi(
+              ~f=
+                (col, c) =>
+                  card_wrapper(~on_pick, ~indicated, sort, col, r, c),
+              row,
+            ),
         grid(card_sort),
       )
       |> List.concat,

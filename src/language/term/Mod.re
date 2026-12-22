@@ -13,6 +13,7 @@ include TermBase.Mod;
 
 let fast_equal = Equality.syntactic.mod_;
 let equal = fast_equal;
+let fast_equal_with_annotations = Equality.syntactic_with_annotations.mod_;
 
 let rep_id: t => Id.t = IdTagged.rep_id;
 

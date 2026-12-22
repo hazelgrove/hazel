@@ -4,10 +4,11 @@ open Util;
 open Util.WebUtil;
 open Haz3lcore;
 open Language;
+open Poly;
 
 /* Check if an ID is in user code (present in info_map) */
 let is_in_user_code = (~info_map: Statics.Map.t, id: Id.t): bool =>
-  Statics.Map.lookup(id, info_map) != None;
+  Option.is_some(Statics.Map.lookup(id, info_map));
 
 /* Extract function info from an application ID by looking up in statics.
  *
@@ -31,21 +32,17 @@ let get_fn_info =
        * Skip for built-in names: their FixF patterns create context entries
        * with fresh IDs that aren't navigable tiles in the user's zipper. */
       let body_id: option(Id.t) =
-        if (Environment.lookup(Builtins.env_init, name) != None) {
+        if (Option.is_some(Environment.lookup(Builtins.env_init, name))) {
           None;
         } else {
-          switch (Statics.Map.lookup(fn_id, info_map)) {
-          | Some(ci) => Info.get_binding_site(ci)
-          | None => None
-          };
+          Statics.Map.lookup(fn_id, info_map)
+          |> Option.bind(~f=Info.get_binding_site);
         };
       (Some(name), body_id);
     | Constructor(name, _) =>
       let body_id =
-        switch (Statics.Map.lookup(fn_id, info_map)) {
-        | Some(ci) => Info.get_binding_site(ci)
-        | None => None
-        };
+        Statics.Map.lookup(fn_id, info_map)
+        |> Option.bind(~f=Info.get_binding_site);
       (Some(name), body_id);
     | Fun(_) =>
       /* Anonymous function - the fn_exp itself is the body */
@@ -82,7 +79,7 @@ let find_nearest_user_app =
     if (i < 0) {
       None;
     } else {
-      let frame: CallStack.frame = List.nth(call_stack, i);
+      let frame: CallStack.frame = List.nth_exn(call_stack, i);
       is_in_user_code(~info_map, frame.id) ? Some(frame.id) : search(i - 1);
     };
   search(from_index);
@@ -95,11 +92,22 @@ let find_nearest_user_app =
 let get_call_site_target =
     (~info_map: Statics.Map.t, ~call_stack: CallStack.t, ~index: int)
     : option(Id.t) => {
-  let frame: CallStack.frame = List.nth(call_stack, index);
+  let frame: CallStack.frame = List.nth_exn(call_stack, index);
   is_in_user_code(~info_map, frame.id)
     ? Some(frame.id)
     : find_nearest_user_app(~info_map, ~call_stack, ~from_index=index - 1);
 };
+
+/* Whether a call-stack name (possibly suffixed with "+") names a builtin. */
+let is_builtin_stack_name = (stack_name: option(string)): bool =>
+  Option.exists(stack_name, ~f=n =>
+    Option.is_some(
+      Environment.lookup(
+        Builtins.env_init,
+        String.chop_suffix_if_exists(n, ~suffix="+"),
+      ),
+    )
+  );
 
 /* Get the definition jump target for a breadcrumb entry.
  * Used for the "body" icon at the end of the bar.
@@ -112,26 +120,13 @@ let get_definition_target =
       ~fn_def_id: option(Id.t),
       ~stack_name: option(string),
     )
-    : option(Id.t) => {
-  let is_builtin_name =
-    switch (stack_name) {
-    | Some(n) =>
-      let base =
-        String.ends_with(~suffix="+", n)
-          ? String.sub(n, 0, String.length(n) - 1) : n;
-      Environment.lookup(Builtins.env_init, base) != None;
-    | None => false
-    };
-  if (is_builtin_name) {
+    : option(Id.t) =>
+  if (is_builtin_stack_name(stack_name)) {
     None;
   } else {
     let (_, body_id_opt) = get_fn_info(~info_map, app_id);
-    switch (body_id_opt) {
-    | Some(_) => body_id_opt
-    | None => fn_def_id
-    };
+    Option.first_some(body_id_opt, fn_def_id);
   };
-};
 
 /* Get the parameter pattern target for a breadcrumb's body icon.
  * Looks up the function literal in info_map and extracts the
@@ -143,17 +138,8 @@ let get_param_target =
       ~fn_def_id: option(Id.t),
       ~stack_name: option(string),
     )
-    : option(Id.t) => {
-  let is_builtin_name =
-    switch (stack_name) {
-    | Some(n) =>
-      let base =
-        String.ends_with(~suffix="+", n)
-          ? String.sub(n, 0, String.length(n) - 1) : n;
-      Environment.lookup(Builtins.env_init, base) != None;
-    | None => false
-    };
-  if (is_builtin_name) {
+    : option(Id.t) =>
+  if (is_builtin_stack_name(stack_name)) {
     None;
   } else {
     /* First, find the function definition ID */
@@ -174,7 +160,6 @@ let get_param_target =
       }
     };
   };
-};
 
 /* Windowed breadcrumb display: when the call stack has more entries than
  * fit in the available space, we show entry 0 (outermost call), a sliding
@@ -192,10 +177,7 @@ let resolve_display_name =
   | Some(name) => name
   | None =>
     let (name_opt, _) = get_fn_info(~info_map, frame.id);
-    switch (name_opt) {
-    | Some(name) => name
-    | None => {js|λ|js}
-    };
+    Option.value(name_opt, ~default={js|λ|js});
   };
 
 /* Character cost of a separator (❯ + surrounding gaps) */
@@ -204,17 +186,11 @@ let separator_chars = 3;
 /* Total character cost of a visible item set */
 let visible_char_cost =
     (items: list(visible_item), names: array(string)): int =>
-  List.fold_left(
-    (acc, item) =>
-      acc
-      + (
-        switch (item) {
-        | Entry(i) => separator_chars + Unicode.length(names[i])
-        | Ellipsis => separator_chars + 1 /* ❯ + ⋯ */
-        }
-      ),
-    0,
-    items,
+  List.sum((module Int), items, ~f=item =>
+    switch (item) {
+    | Entry(i) => separator_chars + Unicode.length(names[i])
+    | Ellipsis => separator_chars + 1 /* ❯ + ⋯ */
+    }
   );
 
 /* Fixed character overhead for non-entry elements in the bar:
@@ -225,7 +201,7 @@ let compute_visible = (~n: int, ~focus: int, ~cap: int): list(visible_item) =>
   if (n == 0) {
     [];
   } else if (n <= cap) {
-    List.init(n, i => Entry(i));
+    List.init(n, ~f=i => Entry(i));
   } else if (cap <= 0) {
     [];
   } else if (cap == 1) {
@@ -237,12 +213,12 @@ let compute_visible = (~n: int, ~focus: int, ~cap: int): list(visible_item) =>
     let effective_focus = max(focus, 0);
     if (effective_focus <= cap - 2) {
       /* Case A: Focus near start — right ellipsis only */
-      List.init(cap - 1, i => Entry(i)) @ [Ellipsis];
+      List.init(cap - 1, ~f=i => Entry(i)) @ [Ellipsis];
     } else if (effective_focus >= n - (cap - 2)) {
       /* Case B: Focus near end — entry 0, left ellipsis, tail */
       let window_start = n - (cap - 2);
       [Entry(0), Ellipsis]
-      @ List.init(cap - 2, i => Entry(window_start + i));
+      @ List.init(cap - 2, ~f=i => Entry(window_start + i));
     } else if (cap == 3) {
       [
         /* Case C special: cap=3 middle — can only show entry 0 + focus */
@@ -266,7 +242,7 @@ let compute_visible = (~n: int, ~focus: int, ~cap: int): list(visible_item) =>
           (window_start, window_end);
         };
       [Entry(0), Ellipsis]
-      @ List.init(window_end - window_start + 1, i =>
+      @ List.init(window_end - window_start + 1, ~f=i =>
           Entry(window_start + i)
         )
       @ [Ellipsis];
@@ -367,10 +343,10 @@ let view =
       switch (pinned_stack) {
       | Some(ps)
           when
-            ListUtil.is_suffix_of(
-              ~eq=CallStack.equal_frame,
-              ps,
+            List.is_suffix(
               sample_focus.call_stack,
+              ~suffix=ps,
+              ~equal=CallStack.equal_frame,
             ) =>
         Some(List.length(ps) - 1)
       | _ => None
@@ -381,7 +357,9 @@ let view =
 
     /* Pre-compute display names for width calculation and rendering */
     let names =
-      Array.of_list(List.map(resolve_display_name(~info_map), call_stack));
+      Array.of_list(
+        List.map(~f=resolve_display_name(~info_map), call_stack),
+      );
 
     /* Compute dynamic capacity based on actual bar width and entry names */
     let bar_width_px =
@@ -398,7 +376,7 @@ let view =
 
     /* Build a single breadcrumb entry (separator + entry node) for stack index i */
     let build_single_entry = (i: int): list(Node.t) => {
-      let frame: CallStack.frame = List.nth(call_stack, i);
+      let frame: CallStack.frame = List.nth_exn(call_stack, i);
       let app_id = frame.id;
       let display_text = names[i];
       let is_unknown =
@@ -422,7 +400,7 @@ let view =
         @ (is_focused ? ["focused"] : [])
         @ (is_ghost ? ["ghost"] : [])
         @ (is_unknown ? ["unknown"] : [])
-        @ (position_class != "" ? [position_class] : []);
+        @ (!String.equal(position_class, "") ? [position_class] : []);
 
       let on_entry_click = evt => {
         /* clicking focuses the bar; restore editor focus so the caret stays visible */
@@ -445,7 +423,7 @@ let view =
               ~attrs=[
                 Attr.class_("pin-icon"),
                 Attr.title("Click to unpin"),
-                Attr.on_pointerdown(evt =>
+                Attr.on_pointerdown_js_of_ocaml(evt =>
                   Effect.Many([
                     Effect.Stop_propagation,
                     unpin(~globals, ps, evt),
@@ -473,7 +451,7 @@ let view =
           ~attrs=[
             Attr.classes(entry_classes),
             Attr.title(entry_tooltip),
-            Attr.on_pointerdown(on_entry_click),
+            Attr.on_pointerdown_js_of_ocaml(on_entry_click),
           ],
           pin_icon @ [text(display_text)],
         );
@@ -482,7 +460,7 @@ let view =
       let sep_classes =
         ["breadcrumb-separator"]
         @ (sep_ghost ? ["ghost"] : [])
-        @ (position_class != "" ? [position_class] : []);
+        @ (!String.equal(position_class, "") ? [position_class] : []);
       let sep =
         span(~attrs=[Attr.classes(sep_classes)], [text({js|❯|js})]);
 
@@ -515,11 +493,12 @@ let view =
         let cap = compute_dynamic_cap(~names, ~focus=index, ~budget);
         let visible = compute_visible(~n, ~focus=index, ~cap);
         List.concat_map(
-          item =>
-            switch (item) {
-            | Entry(i) => build_single_entry(i)
-            | Ellipsis => ellipsis_node
-            },
+          ~f=
+            item =>
+              switch (item) {
+              | Entry(i) => build_single_entry(i)
+              | Ellipsis => ellipsis_node
+              },
           visible,
         );
       };
@@ -531,7 +510,7 @@ let view =
      * (ap_id prepended to call_stack in capture), this naturally covers
      * both the "inside a function" and "on an application" cases. */
     let body_icon =
-      switch (ListUtil.last_opt(call_stack)) {
+      switch (List.last(call_stack)) {
       | Some(last_frame) =>
         let param_target =
           get_param_target(
@@ -569,7 +548,7 @@ let view =
               ~attrs=[
                 Attr.classes(["breadcrumb-body", "ghost"]),
                 Attr.title("Jump to function body"),
-                Attr.on_pointerdown(on_body_click),
+                Attr.on_pointerdown_js_of_ocaml(on_body_click),
               ],
               [text({js|●|js})],
             ),
@@ -584,7 +563,7 @@ let view =
         ~attrs=[
           Attr.classes(["clear-all"]),
           Attr.title("Remove all probes"),
-          Attr.on_pointerdown(_
+          Attr.on_pointerdown_js_of_ocaml(_
             /* also switch auto-probe off, else the auto system repopulates
                the probes we just cleared */
             =>
@@ -601,7 +580,7 @@ let view =
       ~attrs=[
         Attr.id("sample-focus-bar"),
         Attr.tabindex(0),
-        Attr.on_keydown(
+        Attr.on_keydown_js_of_ocaml(
           key_handler(~globals, ~index, ~max_index, ~call_stack, ~info_map),
         ),
       ],

@@ -3,6 +3,7 @@ open Util;
 open Util.OptUtil.Syntax;
 open WebUtil;
 open Node;
+open Poly;
 
 /* Editor right-click context menu.
  *
@@ -54,7 +55,7 @@ let pos_style =
     | `Down => caret_bottom +. caret_menu_gap
     | `Up => caret_top -. caret_menu_gap
     };
-  Printf.sprintf("position: absolute; left: %fpx; top: %fpx;", left, top);
+  sprintf("position: absolute; left: %fpx; top: %fpx;", left, top);
 };
 
 /* ============================================================
@@ -171,7 +172,7 @@ let type_annotation_data =
 
 let jump_to_binding_data =
     (ci: option(Language.Info.t)): list(Menu.item(command)) =>
-  switch (OptUtil.and_then(Language.Info.get_binding_site, ci)) {
+  switch (Option.bind(ci, ~f=Language.Info.get_binding_site)) {
   | Some(_) => [
       action_item(
         ~shortcut=Shortcuts.goto_definition,
@@ -395,7 +396,7 @@ module Projectors = {
       is_applicable(z, info_map, ~elaborated, Fold) |> Option.to_list;
     let livelit_applicable =
       List.filter_map(
-        is_applicable(z, info_map, ~elaborated),
+        ~f=is_applicable(z, info_map, ~elaborated),
         ProjectorCore.Kind.livelit_projectors,
       );
     ListUtil.dedup(fold_applicable @ livelit_applicable);
@@ -412,12 +413,19 @@ module Projectors = {
     let applicable = applicable_kinds(z, info_map, ~elaborated);
     let kinds =
       switch (current_kind) {
-      | Some(k) when !List.mem(k, applicable) => applicable @ [k]
+      | Some(k) when !List.mem(applicable, k, ~equal=Poly.equal) =>
+        applicable @ [k]
       | _ => applicable
       };
     let chosen_livelit =
-      List.find_opt(
-        kind => List.mem(kind, ProjectorCore.Kind.livelit_projectors),
+      List.find(
+        ~f=
+          kind =>
+            List.mem(
+              ProjectorCore.Kind.livelit_projectors,
+              kind,
+              ~equal=Poly.equal,
+            ),
         applicable,
       );
 
@@ -437,7 +445,7 @@ module Projectors = {
       );
     };
 
-    List.map(make_item, kinds) @ placement_data(z);
+    List.map(~f=make_item, kinds) @ placement_data(z);
   };
 };
 
@@ -463,21 +471,18 @@ let refractor_actions_data =
 module SpliceHost = {
   let rec find_host =
           (splice_id: Id.t, seg: Segment.t): option(Base.projector) =>
-    List.find_map(
-      (p: Base.piece) =>
+    List.find_map(seg, ~f=(p: Base.piece) =>
         switch (p) {
         | Projector(pr) =>
-          List.exists(
-            (s: Base.splice) => s.id == splice_id,
-            Segment.direct_splices(pr.syntax),
+          List.exists(Segment.direct_splices(pr.syntax), ~f=(s: Base.splice) =>
+            Id.equal(s.id, splice_id)
           )
             ? Some(pr) : find_host(splice_id, pr.syntax)
         | Splice(s) => find_host(splice_id, s.content)
-        | Tile(t) => List.find_map(find_host(splice_id), t.children)
+        | Tile(t) => List.find_map(t.children, ~f=find_host(splice_id))
         | Grout(_)
         | Secondary(_) => None
-        },
-      seg,
+        }
     );
 
   let data =
@@ -495,7 +500,8 @@ module SpliceHost = {
        * sub-editor, [syntax]'s main_splice is swapped to the splice's
        * own frame, whose segment doesn't contain the host projector. */
       let* pr = find_host(splice_id, Zipper.unselect_and_zip(z));
-      let+ idx = List.find_index(id => id == pr.id, syntax.projector_list);
+      let+ (idx, _) =
+        List.findi(syntax.projector_list, ~f=(_, id) => Id.equal(id, pr.id));
       let (module P) = ProjectorInit.to_module(pr.kind);
       let info =
         ProjectorInfo.mk_info(
@@ -506,7 +512,7 @@ module SpliceHost = {
           ~elaborated=Some(elaborated),
         );
       P.context_actions(pr.model, info, ~splice=splice_id)
-      |> List.map(({label, action}: ProjectorBase.context_action) =>
+      |> List.map(~f=({label, action}: ProjectorBase.context_action) =>
            action_item(label, ProjectorView.handle(idx, pr.kind, action))
          );
     }
@@ -546,22 +552,16 @@ let get_sections =
     /* Section 5: Projectors (fold, livelits) */
     Projectors.actions_data(z, info_map, ~elaborated),
   ]
-  |> List.filter(section => section != []);
+  |> List.filter(~f=section => section != []);
 };
 
 /* Flatten sections by interspersing `Menu.Divider` between non-empty ones. */
 let flatten_sections =
     (sections: list(list(Menu.item(command)))): list(Menu.item(command)) =>
-  List.fold_left(
-    (acc, section) =>
-      switch (acc, section) {
-      | (_, []) => acc
-      | ([], items) => items
-      | (acc, items) => acc @ [Menu.divider] @ items
-      },
-    [],
-    sections,
-  );
+  sections
+  |> List.filter(~f=section => !List.is_empty(section))
+  |> List.intersperse(~sep=[Menu.divider])
+  |> List.concat;
 
 let get_all_items =
     (
@@ -651,9 +651,13 @@ let get_direction =
   | Some(container) =>
     let rect = container##getBoundingClientRect;
     let caret_left =
-      rect##.left +. Float.of_int(point.col) *. font_metrics.col_width;
+      Js_of_ocaml.Js.to_float(rect##.left)
+      +. Float.of_int(point.col)
+      *. font_metrics.col_width;
     let caret_top =
-      rect##.top +. Float.of_int(point.row + 1) *. font_metrics.row_height;
+      Js_of_ocaml.Js.to_float(rect##.top)
+      +. Float.of_int(point.row + 1)
+      *. font_metrics.row_height;
     let space =
       Menu.space_from(
         ~anchor_top=caret_top,
@@ -695,7 +699,7 @@ let view =
       model,
     );
 
-  if (menu_items == []) {
+  if (List.is_empty(menu_items)) {
     div([]);
   } else {
     let direction = get_direction(caret_point, font_metrics);

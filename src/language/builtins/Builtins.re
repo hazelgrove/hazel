@@ -3,20 +3,20 @@ open BuiltinsUtil;
 /* Built-in functions for Hazel. */
 
 let builtins =
-  List.map(fn_builtin, BuiltinsBase.misc_fns)
-  @ List.map(fn_builtin, BuiltinsBase.string_fns)
-  @ List.map(fn_builtin, BuiltinsBase.pair_fns)
-  @ List.map(of_atom_builtin, Atom.converter_builtins)
-  @ List.map(fn_builtin, BuiltinsADT.ord_builtins)
-  @ List.map(of_atom_builtin, Operators.builtins)
-  @ List.map(hazel_fn_builtin, BuiltinsList.builtins)
-  @ List.map(hazel_fn_builtin, BuiltinsADT.builtins)
-  @ List.map(fn_builtin, BuiltinsBase.numeric_fns)
-  @ List.map(const_builtin, BuiltinsBase.numeric_constants)
-  @ List.map(const_builtin, BuiltinsADT.module_builtins)
-  @ List.map(const_builtin, BuiltinsADT.monad_ops)
-  @ List.map(fn_builtin, BuiltinsTupleOperations.builtins)
-  @ List.map(fn_builtin, BuiltinsColor.builtins)
+  List.map(~f=fn_builtin, BuiltinsBase.misc_fns)
+  @ List.map(~f=fn_builtin, BuiltinsBase.string_fns)
+  @ List.map(~f=fn_builtin, BuiltinsBase.pair_fns)
+  @ List.map(~f=of_atom_builtin, Atom.converter_builtins)
+  @ List.map(~f=fn_builtin, BuiltinsADT.ord_builtins)
+  @ List.map(~f=of_atom_builtin, Operators.builtins)
+  @ List.map(~f=hazel_fn_builtin, BuiltinsList.builtins)
+  @ List.map(~f=hazel_fn_builtin, BuiltinsADT.builtins)
+  @ List.map(~f=fn_builtin, BuiltinsBase.numeric_fns)
+  @ List.map(~f=const_builtin, BuiltinsBase.numeric_constants)
+  @ List.map(~f=const_builtin, BuiltinsADT.module_builtins)
+  @ List.map(~f=const_builtin, BuiltinsADT.monad_ops)
+  @ List.map(~f=fn_builtin, BuiltinsTupleOperations.builtins)
+  @ List.map(~f=fn_builtin, BuiltinsColor.builtins)
   @ [
     fn_builtin(BuiltinsADT.splice_value),
     fn_builtin(BuiltinsADT.fill_quote),
@@ -24,8 +24,9 @@ let builtins =
 
 let builtins =
   List.sort(
-    (a: builtin, b: builtin) =>
-      String.compare(name_of_builtin(b), name_of_builtin(a)),
+    ~compare=
+      (a: builtin, b: builtin) =>
+        String.compare(name_of_builtin(b), name_of_builtin(a)),
     builtins,
   );
 
@@ -33,17 +34,18 @@ let builtins =
 let _ = to_map(builtins);
 
 let ctx_entries =
-  List.map(ctx_entry_of_builtin, builtins)
-  @ List.map(entry => Ctx.LivelitEntry(entry), Livelit.livelits)
+  List.map(~f=ctx_entry_of_builtin, builtins)
+  @ List.map(~f=entry => Ctx.LivelitEntry(entry), Livelit.livelits)
   @ BuiltinsADT.constructor_entries
   /* Product types, so they get no constructors -- just names the config
      slide can annotate with. */
   @ List.map(
-      ((name, typ)) => BuiltinsADT.create_type_alias(name, typ),
+      ~f=((name, typ)) => BuiltinsADT.create_type_alias(name, typ),
       BuiltinsColorScheme.type_aliases,
     );
 
-/* Every statics ctx ends in this list; index it once (see Ctx.tail_index). */
+/* Every statics ctx ends in this list; index it once (see Ctx.tail_index).
+   The index relies on this list never changing after this point. */
 let () = Ctx.index_tail(ctx_entries);
 
 let ctx_init: option(Operators.mode) => Ctx.t =
@@ -52,12 +54,12 @@ let ctx_init: option(Operators.mode) => Ctx.t =
     entries: ctx_entries,
   };
 
-let forms_init: forms = List.filter_map(form_of_builtin, builtins);
+let forms_init: forms = List.filter_map(~f=form_of_builtin, builtins);
 
 let env_init: Environment.t(Exp.t) =
   builtins
-  |> List.map(imp_of_builtin)
-  |> List.fold_left(Environment.extend, Environment.empty);
+  |> List.map(~f=imp_of_builtin)
+  |> List.fold_left(~f=Environment.extend, ~init=Environment.empty);
 
 let closure_env: Environment.t(Exp.t) = env_init;
 
@@ -70,7 +72,7 @@ let builtin_names_in = (e: Exp.t): list(Var.t) => {
       ~f_exp=
         (continue, e: Exp.t) => {
           switch (e.term) {
-          | Var(x) when Environment.lookup(env_init, x) != None =>
+          | Var(x) when Option.is_some(Environment.lookup(env_init, x)) =>
             names := [x, ...names^]
           | _ => ()
           };
@@ -78,7 +80,7 @@ let builtin_names_in = (e: Exp.t): list(Var.t) => {
         },
       e,
     );
-  List.sort_uniq(compare, names^);
+  List.dedup_and_sort(~compare=String.compare, names^);
 };
 
 /* env_init cut down to what a closed term needs: the builtins it names,
@@ -86,17 +88,18 @@ let builtin_names_in = (e: Exp.t): list(Var.t) => {
    found in env_init. A Macro use's expansion is closed over the builtin
    environment for hygiene; the whole of it is ~116 KB marshaled to the
    eval worker, and a body names a handful of it. Memoized on the names. */
-let env_for_cache: Hashtbl.t(list(Var.t), Environment.t(Exp.t)) =
-  Hashtbl.create(8);
+let env_for_cache: Stdlib.Hashtbl.t(list(Var.t), Environment.t(Exp.t)) =
+  Stdlib.Hashtbl.create(8);
 let env_for = (e: Exp.t): Environment.t(Exp.t) => {
   let direct = builtin_names_in(e);
-  switch (Hashtbl.find_opt(env_for_cache, direct)) {
+  switch (Stdlib.Hashtbl.find_opt(env_for_cache, direct)) {
   | Some(env) => env
   | None =>
     let rec close = (seen, todo) =>
       switch (todo) {
       | [] => seen
-      | [x, ...todo] when List.mem(x, seen) => close(seen, todo)
+      | [x, ...todo] when List.mem(seen, x, ~equal=String.equal) =>
+        close(seen, todo)
       | [x, ...todo] =>
         let deps =
           switch (Environment.lookup(env_init, x)) {
@@ -108,9 +111,11 @@ let env_for = (e: Exp.t): Environment.t(Exp.t) => {
     let needed = close([], direct);
     let env =
       Environment.to_list(env_init)
-      |> List.filter(((x, _)) => List.mem(x, needed))
+      |> List.filter(~f=((x, _)) =>
+           List.mem(needed, x, ~equal=String.equal)
+         )
       |> Environment.of_list;
-    Hashtbl.replace(env_for_cache, direct, env);
+    Stdlib.Hashtbl.replace(env_for_cache, direct, env);
     env;
   };
 };

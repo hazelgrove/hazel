@@ -81,12 +81,8 @@ module Utils = {
     open Model;
     // =============
 
-    let is_completed = (subtask: subtask): bool => {
-      switch (subtask.completion_info) {
-      | Some(_) => true
-      | None => false
-      };
-    };
+    let is_completed = (subtask: subtask): bool =>
+      Option.is_some(subtask.completion_info);
 
     let is_failed = (subtask: subtask): bool => {
       switch (subtask.completion_info) {
@@ -97,18 +93,14 @@ module Utils = {
 
     let find_subtask = (task: task, subtask_name: string): option(subtask) => {
       // Finds the todo item with the given name
-      Maps.StringMap.find_opt(
-        subtask_name,
+      Maps.StringMap.find(
         task.subtasks,
+        subtask_name,
       );
     };
 
-    let is_active = (task: task, subtask_name: string): bool => {
-      switch (task.active_subtask) {
-      | Some(active_subtask_name) => active_subtask_name == subtask_name
-      | None => false
-      };
-    };
+    let is_active = (task: task, subtask_name: string): bool =>
+      Option.exists(task.active_subtask, ~f=String.equal(subtask_name));
 
     let subtask_to_pretty_string = (task: task, subtask: subtask): string => {
       "=== Subtask ===\n"
@@ -181,33 +173,29 @@ module Utils = {
     let ordered_subtasks_of = (task: task): list(subtask) => {
       // Returns the subtasks in the order specified by subtask_ordering
       task.subtask_ordering
-      |> List.filter_map((title: string) =>
-           Maps.StringMap.find_opt(title, task.subtasks)
+      |> List.filter_map(~f=(title: string) =>
+           Maps.StringMap.find(task.subtasks, title)
          );
     };
 
     let get_incompleted_subtasks = (task: task): list(subtask) => {
       // Returns a list of all incompleted subtasks in the given task
       ordered_subtasks_of(task)
-      |> List.filter((subtask: subtask) => !is_completed(subtask));
+      |> List.filter(~f=(subtask: subtask) => !is_completed(subtask));
     };
 
     let get_next_incomplete_subtask_title = (task: task): option(string) => {
       // Returns the next incompleted subtask in the given task, if any
-      let* subtask = get_incompleted_subtasks(task) |> ListUtil.hd_opt;
+      let* subtask = get_incompleted_subtasks(task) |> List.hd;
       Some(subtask.title);
     };
 
     let find_task = (model: t, task_name: string): option(task) => {
-      Maps.StringMap.find_opt(task_name, model.task_dict);
+      Maps.StringMap.find(model.task_dict, task_name);
     };
 
-    let is_active = (model: t, task_name: string): bool => {
-      switch (model.active_task) {
-      | Some(active_task_name) => active_task_name == task_name
-      | None => false
-      };
-    };
+    let is_active = (model: t, task_name: string): bool =>
+      Option.exists(model.active_task, ~f=String.equal(task_name));
 
     let task_to_pretty_string = (model: t, task: task): string => {
       "=== Task ===\n"
@@ -245,16 +233,15 @@ module Utils = {
         }
       )
       ++ "\nSubtasks:\n"
-      ++ List.fold_left(
-           (acc: string, subtask: subtask) =>
-             acc ++ subtask_to_pretty_string(task, subtask),
-           "",
-           ordered_subtasks_of(task),
+      ++ String.concat(
+           List.map(ordered_subtasks_of(task), ~f=subtask =>
+             subtask_to_pretty_string(task, subtask)
+           ),
          );
     };
 
     let set_first_subtask_as_active = (task: task): task => {
-      switch (ListUtil.hd_opt(task.subtask_ordering)) {
+      switch (List.hd(task.subtask_ordering)) {
       | Some(subtask_title) => {
           ...task,
           active_subtask: Some(subtask_title),
@@ -272,7 +259,8 @@ module Utils = {
 
     let write_subtask = (~task: task, ~subtask: subtask): task => {
       ...task,
-      subtasks: Maps.StringMap.add(subtask.title, subtask, task.subtasks),
+      subtasks:
+        Maps.StringMap.set(task.subtasks, ~key=subtask.title, ~data=subtask),
     };
 
     let mk =
@@ -280,13 +268,14 @@ module Utils = {
         : task => {
       let subtask_map =
         List.fold_left(
-          (acc: Maps.StringMap.t(subtask), subtask: subtask) =>
-            Maps.StringMap.add(subtask.title, subtask, acc),
-          Maps.StringMap.empty,
+          ~f=
+            (acc: Maps.StringMap.t(subtask), subtask: subtask) =>
+              Maps.StringMap.set(acc, ~key=subtask.title, ~data=subtask),
+          ~init=Maps.StringMap.empty,
           subtasks,
         );
       let subtask_ordering =
-        List.map((subtask: subtask) => subtask.title, subtasks);
+        List.map(~f=(subtask: subtask) => subtask.title, subtasks);
       {
         title,
         description,
@@ -310,7 +299,7 @@ module Utils = {
       let subtasks_json = API.Json.Parsers.get_json_list(item, "subtasks");
       let subtasks =
         List.map(
-          (json: API.Json.t) => SubtaskUtils.json_to_subtask(json),
+          ~f=(json: API.Json.t) => SubtaskUtils.json_to_subtask(json),
           subtasks_json,
         );
       mk(~title, ~description, ~subtasks);
@@ -329,9 +318,9 @@ module Utils = {
     let sorted_task_dict = (task_dict: task_dict): list(task) => {
       // Sorts the given todo archive by last updated time, most recent first
       task_dict
-      |> Maps.StringMap.bindings
-      |> List.map(((_, task: task)) => task)
-      |> List.sort((a: task, b: task) =>
+      |> Maps.StringMap.to_alist
+      |> List.map(~f=((_, task: task)) => task)
+      |> List.sort(~compare=(a: task, b: task) =>
            int_of_float(
              b.metadata.last_updated_at -. a.metadata.last_updated_at,
            )
@@ -406,18 +395,16 @@ module Utils = {
     };
 
     module SafeTaskAssertion = {
-      module StringSet = Set.Make(String);
       let assert_no_duplicates_in_ordering = (~task: task): unit => {
         // Assert no duplicates in subtask_ordering
         let unique_subtask_titles =
           task.subtask_ordering
           |> List.fold_left(
-               (acc: StringSet.t, title: string) => {
-                 StringSet.add(title, acc)
-               },
-               StringSet.empty,
+               ~f=
+                 (acc: String.Set.t, title: string) => {Set.add(acc, title)},
+               ~init=String.Set.empty,
              );
-        StringSet.cardinal(unique_subtask_titles)
+        Set.length(unique_subtask_titles)
         == List.length(task.subtask_ordering)
           ? ()
           : raise(
@@ -428,9 +415,10 @@ module Utils = {
       let assert_all_subtasks_from_ordering_exist_in_map = (~task: task): unit =>
         // Assert all subtasks in ordering exist in the subtasks map
         List.for_all(
-          (subtask_title: string) => {
-            Maps.StringMap.mem(subtask_title, task.subtasks)
-          },
+          ~f=
+            (subtask_title: string) => {
+              Maps.StringMap.mem(task.subtasks, subtask_title)
+            },
           task.subtask_ordering,
         )
           ? ()
@@ -441,12 +429,9 @@ module Utils = {
       let assert_all_subtasks_from_map_referenced_in_ordering =
           (~task: task): unit =>
         // Assert all subtasks in the subtasks map are referenced in the ordering
-        Maps.StringMap.for_all(
-          (_, subtask: subtask) => {
-            List.mem(subtask.title, task.subtask_ordering)
-          },
-          task.subtasks,
-        )
+        Maps.StringMap.for_all(task.subtasks, ~f=(subtask: subtask) => {
+          List.mem(task.subtask_ordering, subtask.title, ~equal=Poly.equal)
+        })
           ? ()
           : raise(
               Failure(
@@ -472,7 +457,12 @@ module Utils = {
           );
           Success({
             ...model,
-            task_dict: Maps.StringMap.add(task.title, task, model.task_dict),
+            task_dict:
+              Maps.StringMap.set(
+                model.task_dict,
+                ~key=task.title,
+                ~data=task,
+              ),
           });
         }
       ) {
@@ -634,13 +624,14 @@ module Update = {
           | Some(subtask) =>
             let tools_used =
               List.mapi(
-                (index: int, tool_result: AgentToolResult.tool_result) =>
-                  index == tool_result_index
-                    ? {
-                      ...tool_result,
-                      expanded,
-                    }
-                    : tool_result,
+                ~f=
+                  (index: int, tool_result: AgentToolResult.tool_result) =>
+                    index == tool_result_index
+                      ? {
+                        ...tool_result,
+                        expanded,
+                      }
+                      : tool_result,
                 subtask.tools_used,
               );
             let updated_subtask = {
@@ -733,24 +724,25 @@ module Update = {
           let clock_it = JsUtil.timestamp();
           let task_with_subtasks_done =
             List.fold_left(
-              (task, subtask: subtask) => {
-                let updated_subtask = {
-                  ...subtask,
-                  completion_info:
-                    Some({
-                      summary: "(Auto-completed when the parent task was marked complete.)",
-                      elapsed_time: clock_it -. subtask.metadata.began_at,
-                      status: Completed,
-                    }),
-                  metadata: {
-                    ...subtask.metadata,
-                    completed_at: Some(clock_it),
-                    last_updated_at: clock_it,
-                  },
-                };
-                TaskUtils.write_subtask(~task, ~subtask=updated_subtask);
-              },
-              active_task,
+              ~f=
+                (task, subtask: subtask) => {
+                  let updated_subtask = {
+                    ...subtask,
+                    completion_info:
+                      Some({
+                        summary: "(Auto-completed when the parent task was marked complete.)",
+                        elapsed_time: clock_it -. subtask.metadata.began_at,
+                        status: Completed,
+                      }),
+                    metadata: {
+                      ...subtask.metadata,
+                      completed_at: Some(clock_it),
+                      last_updated_at: clock_it,
+                    },
+                  };
+                  TaskUtils.write_subtask(~task, ~subtask=updated_subtask);
+                },
+              ~init=active_task,
               TaskUtils.get_incompleted_subtasks(active_task),
             );
           let task = {
@@ -969,7 +961,7 @@ module Update = {
             | Some(d) => d
             | None => active_task.description
             };
-          let title_changed = new_title != active_task.title;
+          let title_changed = !String.equal(new_title, active_task.title);
           let updated_task = {
             ...active_task,
             title: new_title,
@@ -980,20 +972,21 @@ module Update = {
             },
           };
           if (title_changed) {
-            if (Maps.StringMap.mem(new_title, model.task_dict)) {
+            if (Maps.StringMap.mem(model.task_dict, new_title)) {
               Failure(
                 "A task with the title \"" ++ new_title ++ "\" already exists",
               );
             } else {
               let model = {
                 task_dict:
-                  Maps.StringMap.remove(active_task.title, model.task_dict),
+                  Maps.StringMap.remove(model.task_dict, active_task.title),
                 active_task: Some(new_title),
                 t_ui: {
                   ...model.t_ui,
                   display_task:
                     switch (model.t_ui.display_task) {
-                    | Some(t) when t == active_task.title => Some(new_title)
+                    | Some(t) when String.equal(t, active_task.title) =>
+                      Some(new_title)
                     | other => other
                     },
                 },
@@ -1026,7 +1019,8 @@ module Update = {
               | Some(d) => d
               | None => active_subtask.description
               };
-            let title_changed = new_title != active_subtask.title;
+            let title_changed =
+              !String.equal(new_title, active_subtask.title);
             let updated_subtask = {
               ...active_subtask,
               title: new_title,
@@ -1037,7 +1031,7 @@ module Update = {
               },
             };
             if (title_changed) {
-              if (Maps.StringMap.mem(new_title, active_task.subtasks)) {
+              if (Maps.StringMap.mem(active_task.subtasks, new_title)) {
                 Failure(
                   "A subtask with the title \""
                   ++ new_title
@@ -1046,11 +1040,13 @@ module Update = {
               } else {
                 let updated_subtasks =
                   active_task.subtasks
-                  |> Maps.StringMap.remove(active_subtask.title)
-                  |> Maps.StringMap.add(new_title, updated_subtask);
+                  |> Maps.StringMap.remove(_, active_subtask.title)
+                  |> Maps.StringMap.set(~key=new_title, ~data=updated_subtask);
                 let updated_ordering =
                   List.map(
-                    (t: string) => t == active_subtask.title ? new_title : t,
+                    ~f=
+                      (t: string) =>
+                        String.equal(t, active_subtask.title) ? new_title : t,
                     active_task.subtask_ordering,
                   );
                 let updated_task = {
@@ -1076,22 +1072,22 @@ module Update = {
          - Hard-deletes the task with the given title
          - Clears active_task and display_task if they pointed to the deleted task
          */
-        switch (Maps.StringMap.find_opt(title, model.task_dict)) {
+        switch (Maps.StringMap.find(model.task_dict, title)) {
         | None =>
           Failure("No task with title \"" ++ title ++ "\" found to delete")
         | Some(_) =>
           Success({
-            task_dict: Maps.StringMap.remove(title, model.task_dict),
+            task_dict: Maps.StringMap.remove(model.task_dict, title),
             active_task:
               switch (model.active_task) {
-              | Some(t) when t == title => None
+              | Some(t) when String.equal(t, title) => None
               | other => other
               },
             t_ui: {
               ...model.t_ui,
               display_task:
                 switch (model.t_ui.display_task) {
-                | Some(t) when t == title => None
+                | Some(t) when String.equal(t, title) => None
                 | other => other
                 },
             },
@@ -1105,7 +1101,7 @@ module Update = {
         switch (MainUtils.active_task(model)) {
         | None => Failure("No active task to delete subtask from")
         | Some(active_task) =>
-          switch (Maps.StringMap.find_opt(title, active_task.subtasks)) {
+          switch (Maps.StringMap.find(active_task.subtasks, title)) {
           | None =>
             Failure(
               "No subtask with title \"" ++ title ++ "\" found in active task",
@@ -1113,15 +1109,15 @@ module Update = {
           | Some(_) =>
             let updated_task = {
               ...active_task,
-              subtasks: Maps.StringMap.remove(title, active_task.subtasks),
+              subtasks: Maps.StringMap.remove(active_task.subtasks, title),
               subtask_ordering:
                 List.filter(
-                  (t: string) => t != title,
+                  ~f=(t: string) => !String.equal(t, title),
                   active_task.subtask_ordering,
                 ),
               active_subtask:
                 switch (active_task.active_subtask) {
-                | Some(t) when t == title => None
+                | Some(t) when String.equal(t, title) => None
                 | other => other
                 },
             };

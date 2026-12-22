@@ -30,10 +30,8 @@ let ctr_ana_typ =
     | Arrow(_, ty_out) =>
       let* ctrs = Typ.get_sum_constructors(ctx, ty_out);
       let* ty_entry = ConstructorMap.get_entry(ctr, ctrs);
-      switch (ty_entry) {
-      | None => None
-      | Some(ty_in) => Some(Arrow(ty_in, ty_out) |> Typ.temp)
-      };
+      let+ ty_in = ty_entry;
+      Arrow(ty_in, ty_out) |> Typ.temp;
     | Splice(_)
     | Unknown(_)
     | Atom(_)
@@ -93,9 +91,15 @@ let syn_marks_ctr =
    without it, statics on full HTML apps takes ~2s instead of ~4ms.
    Ascriptions.re resolves the Var lazily via weak_head_normalize. */
 let rec compact_builtin_recs = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
-  let is_builtin_alias = (name: string): bool =>
-    List.exists(((n, _)) => n == name, BuiltinsADT.type_aliases)
-    && Ctx.lookup_tvar_id(ctx, name) == Some(Id.invalid);
+  let is_builtin_alias = (name: TyVar.t): bool =>
+    List.exists(BuiltinsADT.type_aliases, ~f=((n, _)) =>
+      TyVar.equal(TyVar.of_written(n), name)
+    )
+    && Option.equal(
+         Id.equal,
+         Ctx.lookup_tvar_id(ctx, name),
+         Some(Id.invalid),
+       );
   switch (Typ.term_of(ty)) {
   | Rec(tp, _) =>
     switch (TPat.tyvar_of_utpat(tp)) {
@@ -105,35 +109,35 @@ let rec compact_builtin_recs = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
   | Arrow(t1, t2) =>
     let t1' = compact_builtin_recs(ctx, t1);
     let t2' = compact_builtin_recs(ctx, t2);
-    if (t1' === t1 && t2' === t2) {
+    if (phys_equal(t1', t1) && phys_equal(t2', t2)) {
       ty;
     } else {
       Arrow(t1', t2') |> Typ.temp;
     };
   | List(t) =>
     let t' = compact_builtin_recs(ctx, t);
-    if (t' === t) {
+    if (phys_equal(t', t)) {
       ty;
     } else {
       List(t') |> Typ.temp;
     };
   | Prod(ts) =>
-    let ts' = List.map(compact_builtin_recs(ctx), ts);
-    if (List.for_all2((===), ts, ts')) {
+    let ts' = List.map(~f=compact_builtin_recs(ctx), ts);
+    if (List.for_all2_exn(ts, ts', ~f=phys_equal)) {
       ty;
     } else {
       Prod(ts') |> Typ.temp;
     };
   | TupLabel(l, t) =>
     let t' = compact_builtin_recs(ctx, t);
-    if (t' === t) {
+    if (phys_equal(t', t)) {
       ty;
     } else {
       TupLabel(l, t') |> Typ.temp;
     };
   | Parens(t) =>
     let t' = compact_builtin_recs(ctx, t);
-    if (t' === t) {
+    if (phys_equal(t', t)) {
       ty;
     } else {
       Parens(t') |> Typ.temp;
@@ -159,8 +163,9 @@ let normalize_ctr_type = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
   let is_builtin_path = (t: Typ.t) =>
     switch (Typ.term_of(t)) {
     | ProdProjection({term: Var(m), _}, {term: Label(_), _}) =>
-      Ctx.lookup_var(ctx, m)
-      |> Option.map((v: Ctx.var_entry) => v.id == Id.invalid)
+      TyVar.as_written(m)
+      |> Option.bind(~f=Ctx.lookup_var(ctx))
+      |> Option.map(~f=(v: Ctx.var_entry) => Id.equal(v.id, Id.invalid))
       |> Option.value(~default=false)
     | _ => false
     };
@@ -184,11 +189,17 @@ let normalize_ctr_type = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
   | _ when returns_builtin_path || returns_builtin_cmd => ty
   | Some(name)
       when
-        List.exists(((n, _)) => n == name, BuiltinsADT.type_aliases)
-        && Ctx.lookup_tvar_id(ctx, name) == Some(Id.invalid) => ty
+        List.exists(BuiltinsADT.type_aliases, ~f=((n, _)) =>
+          TyVar.equal(TyVar.of_written(n), name)
+        )
+        && Option.equal(
+             Id.equal,
+             Ctx.lookup_tvar_id(ctx, name),
+             Some(Id.invalid),
+           ) => ty
   | _ =>
     let compacted = compact_builtin_recs(ctx, ty);
-    if (compacted !== ty) {
+    if (!phys_equal(compacted, ty)) {
       compacted;
     } else {
       Typ.normalize(ctx, ty);

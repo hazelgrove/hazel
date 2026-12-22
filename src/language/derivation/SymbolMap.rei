@@ -1,0 +1,63 @@
+[@deriving (show({with_path: false}), sexp, yojson)]
+type key = string;
+module type Wrapper = {
+  type exp;
+  type pat;
+  type typ;
+  type tpat;
+  let exp: key => exp;
+  let pat: key => pat;
+  let typ: key => typ;
+  let tpat: key => tpat;
+};
+module M:
+  (W: Wrapper) =>
+   {
+    let e: W.exp;
+    let e': W.exp;
+    let e_def: W.exp;
+    let e_body: W.exp;
+    let e_body': W.exp;
+    let e1: W.exp;
+    let e1': W.exp;
+    let e2: W.exp;
+    let e2': W.exp;
+    let e3: W.exp;
+    let v: W.exp;
+    let v_def: W.exp;
+    let v': W.exp;
+    let v1: W.exp;
+    let v2: W.exp;
+    let v3: W.exp;
+    let t: W.typ;
+    let t': W.typ;
+    let t_def: W.typ;
+    let t_body: W.typ;
+    let t_body': W.typ;
+    let t_in: W.typ;
+    let t_out: W.typ;
+    let t_in': W.typ;
+    let t_out': W.typ;
+    let t1: W.typ;
+    let t2: W.typ;
+    let t3: W.typ;
+    let t1': W.typ;
+    let t2': W.typ;
+    let n: W.exp;
+    let n': W.exp;
+    let n1: W.exp;
+    let n2: W.exp;
+    let n3: W.exp;
+    let tpat: W.tpat;
+    let a: W.exp;
+    let b: W.exp;
+    let c: W.exp;
+    let x: W.pat;
+    let ex: W.exp;
+    let y: W.pat;
+    let gamma: W.exp;
+    let gamma': W.exp;
+    let gamma'': W.exp;
+    let delta: W.exp;
+    let delta': W.exp;
+  };

@@ -175,6 +175,8 @@ type t =
     })
   | IsDeferral(Exp.deferral_position)
   | FreeConstructor(Constructor.t)
+  /* A constructor that takes an argument, used as a pattern without one */
+  | CtrPatMissingArg(Constructor.t)
   | CompareFun(Typ.t)
   | NoMeet(meet_type, list(Typ.source))
   | Redundant
@@ -194,12 +196,63 @@ let highest = (marks: list(t)): option(t) =>
   | [h, ...tl] =>
     Some(
       List.fold_left(
-        (best, cur) => compare(cur, best) < 0 ? cur : best,
-        h,
+        ~f=(best, cur) => compare(cur, best) < 0 ? cur : best,
+        ~init=h,
         tl,
       ),
     )
   };
+
+/* The marks that report malformed syntax rather than a static (type) error.
+   Exhaustive so that a new mark must be classified explicitly. */
+type syntax_mark =
+  | Token
+  | Multi
+  | TypParse;
+
+let syntax_mark: t => option(syntax_mark) =
+  fun
+  | BadToken(_) => Some(Token)
+  | IsMulti => Some(Multi)
+  | TypParseFailure => Some(TypParse)
+  | BuiltinError(_)
+  | Free(_)
+  | IsBadPartialAp(_)
+  | InexhaustiveMatch(_)
+  | InvalidUseMode(_)
+  | BadTrivAp(_)
+  | DotOperatorRequiresTuple
+  | TupleExtensionRequiresTuples
+  | LabelNotFound(_)
+  | BadOperator(_)
+  | BadLivelitModel(_)
+  | BadTheorem(_)
+  | IsLivelitName(_)
+  | ExpectationMismatch(_)
+  | BadLabel(_)
+  | InvalidLabel(_)
+  | UnexpectedLabelSort(_)
+  | ExplicitNonlabel
+  | TPatShadowsType(_)
+  | TPatNotAVar(_)
+  | TypFreeTypeVariable(_)
+  | TypDuplicateConstructor(_)
+  | TypDuplicateLabels(_)
+  | TypWantTypeFoundAp
+  | TypWantLabel
+  | TypWantProduct(_)
+  | TypWantConstructorFoundType(_)
+  | TypWantConstructorFoundAp
+  | TupleLabelError(_)
+  | IsDeferral(_)
+  | FreeConstructor(_)
+  | CtrPatMissingArg(_)
+  | CompareFun(_)
+  | NoMeet(_)
+  | Redundant
+  | ExpectedConstructor
+  | DuplicateLabel(_)
+  | DuplicateVar(_) => None;
 
 /* Determines whether a set of marks represents a syntax error (bad token or
    parse failure) as opposed to a static type error. Dispatches on sort because
@@ -209,17 +262,27 @@ let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   switch (sort) {
   | Exp
   | Pat =>
-    switch (highest(marks)) {
-    | Some(BadToken(_) | IsMulti) => true
-    | _ => false
+    switch (Option.bind(highest(marks), ~f=syntax_mark)) {
+    | Some(Token | Multi) => true
+    | Some(TypParse)
+    | None => false
     }
   | Typ =>
     List.exists(
-      fun
-      | BadToken(_)
-      | TypParseFailure => true
-      | _ => false,
+      ~f=
+        m =>
+          switch (syntax_mark(m)) {
+          | Some(Token | TypParse) => true
+          | Some(Multi)
+          | None => false
+          },
       marks,
     )
-  | _ => false
+  | Drv(_)
+  | Any
+  | TPat
+  | Rul
+  | Mod
+  | Sig
+  | MPat => false
   };

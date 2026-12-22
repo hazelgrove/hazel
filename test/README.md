@@ -24,8 +24,9 @@ This directory contains the test suite for the Hazel project.
 ### 2. Using the run_tests Script
 
 The `run_tests` script builds with dune and then invokes the test runner,
-forwarding any CLI arguments. Use this when you need to filter tests by
-group or number:
+forwarding any CLI arguments. Skipped test (`[SKIP]`) lines are hidden by
+default; pass `--show-skips` or set `SHOW_SKIPS=1` to include them. Use this
+when you need to filter tests by group or number:
 
 - **Run all tests:**
     ```sh
@@ -40,6 +41,12 @@ group or number:
 - **Run only test 19 from the "Evaluator" group:**
     ```sh
     ./run_tests test 'Evaluator' 19
+    ```
+
+- **Include `[SKIP]` lines in the output:**
+    ```sh
+    ./run_tests --show-skips test 'Evaluator' 19
+    SHOW_SKIPS=1 ./run_tests test 'Evaluator' 19
     ```
 
 - For more CLI options, refer to the [Alcotest documentation](https://github.com/mirage/alcotest).
@@ -108,6 +115,11 @@ build.
 ## Adding New Tests
 
 - To add a new test, create a new file named `Test_<Feature>.re` or add to an existing file.
+- Link a new file's tests into `haz3ltest.re`, or into a suite it already runs
+  (e.g. `statics/Test_Statics.re`). Dune compiles every file here but links
+  only what `haz3ltest.re` reaches. Both `@runtest` and `@test-quick` use
+  `ocamldep -modules` to check for unreachable tests. Run the check and its
+  regression tests alone with `dune build @test/test-linkage`.
 - Use the [Alcotest](https://github.com/mirage/alcotest) API for defining test cases.
 - Tag a test `` `Slow `` if it is heavy next to the rest of the quick set:
   about half a second on CI, where the `` `Quick `` tests (CI's Fast checks)
@@ -140,6 +152,10 @@ Each budget is a ratchet, and the failure message says which way it tripped:
 The test log prints each count (`PERF …`). Step counts can't see a step that
 got slower, such as extra work inside one step, so time evaluator hot-path
 changes separately (e.g. `hazel bench-eval` before and after).
+
+These budgets are the merge gate. Pull requests into `dev` also get the
+advisory **Performance report** check, which covers more programs and times
+the editor and evaluator; see [docs/performance.md](../docs/performance.md).
 
 ## Troubleshooting
 

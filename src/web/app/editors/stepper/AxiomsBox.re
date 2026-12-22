@@ -63,18 +63,18 @@ module Update = {
         let all_assumption_boxes =
           all_rules
           |> (
-            filter == ""
+            String.equal(filter, "")
               ? x => x
-              : List.filter(({name, _}: ProofCtx.entry) =>
+              : List.filter(~f=({name, _}: ProofCtx.entry) =>
                   StringUtil.subseq_search(name, filter)
                 )
           )
-          |> List.map(ctx_entry =>
+          |> List.map(~f=ctx_entry =>
                AssumptionBox.Model.{ctx_entry: ctx_entry}
              )
           |> (
-            filter == ""
-              ? List.filter((ab: AssumptionBox.Model.t) =>
+            String.equal(filter, "")
+              ? List.filter(~f=(ab: AssumptionBox.Model.t) =>
                   switch (selected_exp) {
                   | Some(selected_exp) =>
                     ProofRule.is_active(
@@ -86,7 +86,7 @@ module Update = {
                   | None => false
                   }
                 )
-              : (x => x)
+              : Fn.id
           );
 
         all_assumption_boxes;
@@ -133,47 +133,48 @@ module View = {
         ~attrs=[
           Attr.value(model.filter |> Calc.get_value),
           Attr.placeholder("search assumptions..."),
-          Attr.on_focus(_ => take_focus()),
-          Attr.on_input((_, s) => inject(SetFilter(s))),
+          Attr.on_focus_js_of_ocaml(_ => take_focus()),
+          Attr.on_input_js_of_ocaml((_, s) => inject(SetFilter(s))),
         ],
         (),
       ),
     ]
     @ List.map(
-        (am: AssumptionBox.Model.t) =>
-          AssumptionBox.View.view(
-            ~globals,
-            ~info_map,
-            ~env,
-            ~active_selection=
-              Some((
-                selected_exp,
-                [],
-                fun
-                | AssumptionBox.EqualityLeft(e) => {
+        ~f=
+          (am: AssumptionBox.Model.t) =>
+            AssumptionBox.View.view(
+              ~globals,
+              ~info_map,
+              ~env,
+              ~active_selection=
+                Some((
+                  selected_exp,
+                  [],
+                  fun
+                  | AssumptionBox.EqualityLeft(e) => {
+                      add_axiom_step(
+                        am.ctx_entry.name,
+                        try(ProofHacks.exp_idx(selected_exp, full_exp)) {
+                        | _ => 0
+                        },
+                        selected_exp,
+                        Left,
+                        e,
+                      );
+                    }
+                  | AssumptionBox.EqualityRight(e) =>
                     add_axiom_step(
                       am.ctx_entry.name,
                       try(ProofHacks.exp_idx(selected_exp, full_exp)) {
                       | _ => 0
                       },
                       selected_exp,
-                      Left,
+                      Right,
                       e,
-                    );
-                  }
-                | AssumptionBox.EqualityRight(e) =>
-                  add_axiom_step(
-                    am.ctx_entry.name,
-                    try(ProofHacks.exp_idx(selected_exp, full_exp)) {
-                    | _ => 0
-                    },
-                    selected_exp,
-                    Right,
-                    e,
-                  ),
-              )),
-            am,
-          ),
+                    ),
+                )),
+              am,
+            ),
         unpacked_rewrites,
       );
   };

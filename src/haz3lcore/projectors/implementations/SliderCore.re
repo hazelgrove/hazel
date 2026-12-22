@@ -30,15 +30,12 @@ module Make = (P: PARAMS) : Projector => {
     | _ => None
     };
 
-  let init = (any: Language.Any.t, _) =>
-    switch (value_of(any)) {
-    | Some(_) => Some(((), None))
-    | None => None
-    };
+  let init = (any: Language.Any.t, _: Base.segment) =>
+    Option.map(value_of(any), ~f=_ => ((), None));
 
   let get = (info: info): P.t =>
     switch (
-      info.syntax |> info.utility.seg_to_term |> OptUtil.and_then(value_of)
+      info.syntax |> info.utility.seg_to_term |> Option.bind(~f=value_of)
     ) {
     | Some(v) => v
     | None => failwith(P.name ++ ": Get: not " ++ P.literal ++ " literal")
@@ -74,7 +71,11 @@ module Make = (P: PARAMS) : Projector => {
   let view = ({info, parent, _}: View.args(model, action)) =>
     View.mk(
       Util.WebUtil.range(
-        ~attrs=[Attr.on_input((_, v) => parent(SetSyntax(put(info, v))))],
+        ~attrs=[
+          Attr.on_input_js_of_ocaml((_, v) =>
+            parent(SetSyntax(put(info, v)))
+          ),
+        ],
         info |> get |> P.to_string,
       ),
     );

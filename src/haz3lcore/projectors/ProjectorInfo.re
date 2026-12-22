@@ -47,23 +47,8 @@ let utility: ProjectorBase.utility = {
         Some(result);
       };
     };
-  let lift_term = (fn: Any.t => Any.t, seg: Base.segment): option(Any.t) =>
-    switch (seg |> seg_to_term) {
-    | None => None
-    | Some(s) => Some(s |> fn)
-    };
-  /* NOTE: Setting indent to anything other than "" has serious
-   * perf implications when there are lots of probes on the screen */
-  let seg_to_string = Printer.of_segment(~holes="?", ~indent="");
-  let string_to_exp = (text: string): option(Exp.t) =>
-    switch (FastParse.of_text(~root=Exp, String.trim(text))) {
-    | None => None
-    | Some(seg) =>
-      switch (seg_to_term(seg)) {
-      | Some(Exp(e)) => Some(e)
-      | _ => None
-      }
-    };
+  };
+  let seg_to_string = Printer.of_segment(~holes="?");
   {
     term_to_seg: (~inline, any) => term_to_seg(inline, any),
     typ_to_seg_with_diff_ids: (~inline, ~ctx, ~against, typ) =>
@@ -97,8 +82,8 @@ let mk_info =
         | Some(r) =>
           Dynamics.Map.lookup(r.probe_id, dynamics)
           |> Option.value(~default=[])
-          |> List.find_opt(s => Sample.ref_matches(r, s))
-          |> Option.map((s: Sample.t) => (s.step_start, s.step_end))
+          |> List.find(~f=s => Sample.ref_matches(r, s))
+          |> Option.map(~f=(s: Sample.t) => (s.step_start, s.step_end))
         };
       Some({
         samples,
@@ -116,8 +101,8 @@ let mk_info =
         try(Some(Segment.root_id(Segment.skel(seg), seg))) {
         | _ => None
         };
-      Option.bind(inner_id, id =>
-        Option.bind(elaborated, Exp.find_by_id(id))
+      Option.bind(inner_id, ~f=id =>
+        Option.bind(elaborated, ~f=Exp.find_by_id(id))
       );
     } else {
       None;
@@ -197,10 +182,7 @@ module ShapeMapSemantics = {
     let process_one = (id, p: Base.projector, (shapes, layouts, errors)) => {
       let splice_size = (sid: Id.t): Util.Point.t =>
         switch (
-          List.find_opt(
-            (s: Base.splice) => Id.equal(s.id, sid),
-            Segment.direct_splices(p.syntax),
-          )
+          List.find(Segment.direct_splices(p.syntax), ~f=(s: Base.splice) => Id.equal(s.id, sid))
         ) {
         | Some(s) => Measured.segment_bbox(~shape_map=shapes, s.content)
         | None => Util.Point.zero
@@ -222,11 +204,7 @@ module ShapeMapSemantics = {
            * the projector's own splice_rows offsets layered on top. */
 
           let layouts =
-            List.fold_left(
-              (acc, s: Base.splice) => Id.Map.add(s.id, (id, 0), acc),
-              layouts,
-              Segment.direct_splices(p.syntax),
-            );
+            List.fold_left(Segment.direct_splices(p.syntax), ~init=layouts, ~f=(acc, s: Base.splice) => Id.Map.add(s.id, (id, 0), acc));
           Id.Map.fold(
             (sid, row, acc) => Id.Map.add(sid, (id, row), acc),
             splice_rows,
@@ -238,27 +216,8 @@ module ShapeMapSemantics = {
         | None => errors
         },
       );
-    };
-    let rec process = (remaining, acc) =>
-      if (Id.Map.is_empty(remaining)) {
-        acc;
-      } else {
-        let (ready, blocked) =
-          Id.Map.partition(
-            (id, _) =>
-              List.for_all(
-                cid => !Id.Map.mem(cid, remaining) || Id.equal(cid, id),
-                Id.Map.find(id, contained),
-              ),
-            remaining,
-          );
-        /* Containment is acyclic, so someone is always ready; the
-         * fallback just guarantees termination regardless. */
-        let (ready, blocked) =
-          Id.Map.is_empty(ready)
-            ? (blocked, Id.Map.empty) : (ready, blocked);
-        process(blocked, Id.Map.fold(process_one, ready, acc));
-      };
-    process(proj_map, (Id.Map.empty, Id.Map.empty, Id.Map.empty));
+    let shapes = Id.Map.map(both, ~f=((shape, _)) => shape);
+    let errors = Id.Map.filter_map(both, ~f=((_, err)) => err);
+    (shapes, errors);
   };
 };

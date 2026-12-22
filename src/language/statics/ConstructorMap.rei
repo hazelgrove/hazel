@@ -1,0 +1,32 @@
+[@deriving (show({with_path: false}), sexp, yojson)]
+type secondary_runs = (list(Secondary.t), list(Secondary.t));
+[@deriving (show({with_path: false}), sexp, yojson)]
+type variant_ann = {
+  ids: list(Util.Id.t),
+  secondary: secondary_runs,
+};
+let empty_variant_ann: variant_ann;
+let mk_variant_ann:
+  (~ids: list(Util.Id.t), ~secondary: secondary_runs=?, unit) => variant_ann;
+[@deriving (show({with_path: false}), sexp, yojson)]
+type variant('a) =
+  | Variant(Constructor.t, variant_ann, option('a))
+  | BadEntry('a);
+[@deriving (show({with_path: false}), sexp, yojson)]
+type t('a) = list(variant('a));
+let equal_constructor: (('a, 'a) => bool, variant('a), variant('a)) => bool;
+let is_empty: t('a) => bool;
+let same_constructor: (('a, 'a) => bool, variant('a), variant('a)) => bool;
+let free_variables: ('a => list('b), list(variant('a))) => list('b);
+let venn_regions:
+  (('a, 'a) => bool, list('a), list('a)) =>
+  (list(('a, 'a)), list('a), list('a));
+let meet:
+  (('a, 'a) => bool, ('a, 'a) => option('a), t('a), t('a)) =>
+  option(t('a));
+let match_synswitch:
+  (('a, 'a) => 'a, ('a, 'a) => bool, t('a), t('a)) => t('a);
+let equal: (('a, 'a) => bool, t('a), t('a)) => bool;
+let map: (option('a) => option('a), t('a)) => t('a);
+let map_preserving: ('a => 'b, t('a)) => t('b);
+let get_entry: (string, list(variant('a))) => option(option('a));

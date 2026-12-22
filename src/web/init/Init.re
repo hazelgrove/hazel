@@ -1,5 +1,4 @@
 open Haz3lcore;
-open Util;
 
 let empty_cell_editor_persistent = (~root): CellEditor.Model.persistent => {
   editor:
@@ -28,7 +27,7 @@ let startup: Lazy.t(PersistentData.t) =
     documentation: (
       0,
       documentation_slides
-      |> List.map(((name, content: PersistentZipper.t)) =>
+      |> List.map(~f=((name, content: PersistentZipper.t)) =>
            (
              name,
              {
@@ -43,15 +42,14 @@ let startup: Lazy.t(PersistentData.t) =
 let find_documentation_slide = (name: string) => {
   Lazy.force(startup).documentation
   |> snd
-  |> List.find_opt(((n, _)) => n == name)
-  |> Option.map(snd);
+  |> List.find(~f=((n, _)) => String.equal(n, name))
+  |> Option.map(~f=snd);
 };
 
 let default_documentation_slide_name =
     (name: string): CellEditor.Model.persistent => {
-  OptUtil.get(
-    () => empty_cell_editor_persistent(~root=Exp),
-    find_documentation_slide(name),
+  Option.value_or_thunk(find_documentation_slide(name), ~default=() =>
+    empty_cell_editor_persistent(~root=Exp)
   );
 };
 
@@ -67,7 +65,7 @@ let documentation_drv_slides: list((string, DerivationExercise.spec)) =
     Ex_Shadowing_And_Closures.exercise,
     Ex_Type_Validation_Derivation.exercise,
   ]
-  |> List.map((spec: DerivationExercise.spec) =>
+  |> List.map(~f=(spec: DerivationExercise.spec) =>
        (
          SlidePath.to_string(
            SlidePath.mk(~folders=["Derivations"], spec.title),
@@ -79,8 +77,8 @@ let documentation_drv_slides: list((string, DerivationExercise.spec)) =
 let find_documentation_drv_spec =
     (name: string): option(DerivationExercise.spec) =>
   documentation_drv_slides
-  |> List.find_opt(((n, _)) => n == name)
-  |> Option.map(snd);
+  |> List.find(~f=((n, _)) => String.equal(n, name))
+  |> Option.map(~f=snd);
 
 let documentation_drv_slide_names = (): list(string) =>
-  List.map(fst, documentation_drv_slides);
+  List.map(~f=fst, documentation_drv_slides);

@@ -1,3 +1,6 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Sexplib.Std;
 open Ppx_yojson_conv_lib.Yojson_conv;
 open Js_of_ocaml;
@@ -23,14 +26,14 @@ open WebUtil;
  * State
  * ============================================================ */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
 type state = {
   selected_idx: int,
   path: list(string),
 };
 
 /* None = closed; Some({selected_idx, path}) = open. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
 type t = option(state);
 
 [@deriving (show({with_path: false}), sexp, yojson)]
@@ -49,17 +52,11 @@ let opened: t =
     selected_idx: 0,
     path: [],
   });
-let is_open = (m: t): bool => m != None;
+let is_open = (m: t): bool => Option.is_some(m);
 let path = (m: t): list(string) =>
-  switch (m) {
-  | None => []
-  | Some({path, _}) => path
-  };
+  Option.value_map(m, ~default=[], ~f=m => m.path);
 let selected = (m: t): int =>
-  switch (m) {
-  | None => 0
-  | Some({selected_idx, _}) => selected_idx
-  };
+  Option.value_map(m, ~default=0, ~f=m => m.selected_idx);
 
 let parent_of_path = (path: list(string)): list(string) =>
   switch (List.rev(path)) {
@@ -120,10 +117,11 @@ let rec items_at =
   | [] => items
   | [name, ...rest] =>
     let child =
-      List.find_opt(
-        fun
-        | Submenu({label, _}) => label == name
-        | _ => false,
+      List.find(
+        ~f=
+          fun
+          | Submenu({label, _}) => String.equal(label, name)
+          | _ => false,
         items,
       );
     switch (child) {
@@ -177,8 +175,8 @@ let to_visible = (it: item('a)): visible_item('a) =>
 let visible_items =
     (~items: list(item('a)), model: t): list(visible_item('a)) => {
   let p = path(model);
-  let here = items_at(p, items) |> List.map(to_visible);
-  p == [] ? here : [VBack, ...here];
+  let here = items_at(p, items) |> List.map(~f=to_visible);
+  List.is_empty(p) ? here : [VBack, ...here];
 };
 
 let is_visible_selectable = (v: visible_item('a)): bool =>
@@ -190,7 +188,7 @@ let is_visible_selectable = (v: visible_item('a)): bool =>
   };
 
 let count_selectable_visible = (vs: list(visible_item('a))): int =>
-  List.fold_left((n, v) => is_visible_selectable(v) ? n + 1 : n, 0, vs);
+  List.count(vs, ~f=is_visible_selectable);
 
 let nth_selectable_visible =
     (vs: list(visible_item('a)), idx: int): option(visible_item('a)) => {
@@ -229,23 +227,19 @@ let update = (action: action, model: t): t => {
   | Open => opened
   | Close => None
   | Up =>
-    switch (model) {
-    | None => None
-    | Some({selected_idx, path}) =>
-      Some({
-        selected_idx: max(0, selected_idx - 1),
-        path,
-      })
-    }
+    Option.map(model, ~f=m =>
+      {
+        ...m,
+        selected_idx: max(0, m.selected_idx - 1),
+      }
+    )
   | Down =>
-    switch (model) {
-    | None => None
-    | Some({selected_idx, path}) =>
-      Some({
-        selected_idx: selected_idx + 1,
-        path,
-      })
-    }
+    Option.map(model, ~f=m =>
+      {
+        ...m,
+        selected_idx: m.selected_idx + 1,
+      }
+    )
   | EnterSubmenu(label) =>
     Some({
       selected_idx: 0,
@@ -257,14 +251,12 @@ let update = (action: action, model: t): t => {
       path: parent_of_path(cur_path),
     })
   | SetSelected(i) =>
-    switch (model) {
-    | None => None
-    | Some({path, _}) =>
-      Some({
+    Option.map(model, ~f=m =>
+      {
+        ...m,
         selected_idx: max(0, i),
-        path,
-      })
-    }
+      }
+    )
   };
 };
 
@@ -280,7 +272,7 @@ let divider_view = () => Node.div(~attrs=[clss(["menu-divider"])], []);
 /* `on_fire` is invoked at event-firing time, never at render time —
  * critical for callers whose actions carry side-effecting thunks. */
 let pointerdown_attr = (on_fire: unit => Ui_effect.t(unit)) =>
-  Attr.on_pointerdown(_ =>
+  Attr.on_pointerdown_js_of_ocaml(_ =>
     Effect.Many([Effect.Stop_propagation, Effect.Prevent_default, on_fire()])
   );
 
@@ -307,7 +299,7 @@ let row_view =
     };
   let hover_attrs =
     switch (on_hover) {
-    | Some(eff) => [Attr.on_mouseenter(_ => eff)]
+    | Some(eff) => [Attr.on_mouseenter_js_of_ocaml(_ => eff)]
     | None => []
     };
   let children =
@@ -347,54 +339,56 @@ let render =
   /* Only selectable rows take an index (disabled ones don't), matching
      nth_selectable_visible, which the keyboard path resolves through. */
   let (_, rendered) =
-    List.fold_left_map(
-      (sel_idx, v) =>
-        switch (v) {
-        | VDivider => (sel_idx, divider_view())
-        | VBack => (
-            sel_idx + 1,
-            row_view(
-              ~item_class,
-              ~is_selected=sel_idx == selected_idx,
-              ~enabled=true,
-              ~tooltip=None,
-              ~decoration=None,
-              ~on_pointerdown=() => inject_menu(BackSubmenu),
-              ~on_hover=Some(inject_menu(SetSelected(sel_idx))),
-              "← Back",
-            ),
-          )
-        | VAction({label, decoration, tooltip, on_hover, enabled, action}) => (
-            enabled ? sel_idx + 1 : sel_idx,
-            row_view(
-              ~item_class,
-              ~is_selected=enabled && sel_idx == selected_idx,
-              ~enabled,
-              ~tooltip,
-              ~decoration,
-              ~on_pointerdown=
-                () => enabled ? inject_action(action) : Effect.Ignore,
-              ~on_hover=
-                on_hover && enabled
-                  ? Some(inject_menu(SetSelected(sel_idx))) : None,
-              label,
-            ),
-          )
-        | VSubmenu({label, tooltip, submenu_name}) => (
-            sel_idx + 1,
-            row_view(
-              ~item_class,
-              ~is_selected=sel_idx == selected_idx,
-              ~enabled=true,
-              ~tooltip,
-              ~decoration=Some("→"),
-              ~on_pointerdown=() => inject_menu(EnterSubmenu(submenu_name)),
-              ~on_hover=Some(inject_menu(SetSelected(sel_idx))),
-              label,
-            ),
-          )
-        },
-      0,
+    List.fold_map(
+      ~f=
+        (sel_idx, v) =>
+          switch (v) {
+          | VDivider => (sel_idx, divider_view())
+          | VBack => (
+              sel_idx + 1,
+              row_view(
+                ~item_class,
+                ~is_selected=sel_idx == selected_idx,
+                ~enabled=true,
+                ~tooltip=None,
+                ~decoration=None,
+                ~on_pointerdown=() => inject_menu(BackSubmenu),
+                ~on_hover=Some(inject_menu(SetSelected(sel_idx))),
+                "← Back",
+              ),
+            )
+          | VAction({label, decoration, tooltip, on_hover, enabled, action}) => (
+              enabled ? sel_idx + 1 : sel_idx,
+              row_view(
+                ~item_class,
+                ~is_selected=enabled && sel_idx == selected_idx,
+                ~enabled,
+                ~tooltip,
+                ~decoration,
+                ~on_pointerdown=
+                  () => enabled ? inject_action(action) : Effect.Ignore,
+                ~on_hover=
+                  on_hover && enabled
+                    ? Some(inject_menu(SetSelected(sel_idx))) : None,
+                label,
+              ),
+            )
+          | VSubmenu({label, tooltip, submenu_name}) => (
+              sel_idx + 1,
+              row_view(
+                ~item_class,
+                ~is_selected=sel_idx == selected_idx,
+                ~enabled=true,
+                ~tooltip,
+                ~decoration=Some("→"),
+                ~on_pointerdown=
+                  () => inject_menu(EnterSubmenu(submenu_name)),
+                ~on_hover=Some(inject_menu(SetSelected(sel_idx))),
+                label,
+              ),
+            )
+          },
+      ~init=0,
       vs,
     );
   rendered;
@@ -432,7 +426,8 @@ let handle_key =
         MenuUpdate(EnterSubmenu(submenu_name))
       | _ => Unhandled
       }
-    | Key.D("ArrowLeft") => path == [] ? Unhandled : MenuUpdate(BackSubmenu)
+    | Key.D("ArrowLeft") =>
+      List.is_empty(path) ? Unhandled : MenuUpdate(BackSubmenu)
     | Key.D("Enter") =>
       switch (selected_item) {
       | Some(VAction({enabled: true, action, _})) => RunAction(action)
@@ -510,18 +505,18 @@ let space_from =
     : available_space => {
   let main = main_viewport_rect();
   {
-    above: anchor_top -. main##.top,
-    below: main##.bottom -. anchor_bot,
-    left: anchor_right -. main##.left,
-    right: main##.right -. anchor_left,
+    above: anchor_top -. Js.to_float(main##.top),
+    below: Js.to_float(main##.bottom) -. anchor_bot,
+    left: anchor_right -. Js.to_float(main##.left),
+    right: Js.to_float(main##.right) -. anchor_left,
   };
 };
 
 let direction_of =
     (~menu_height: float, ~menu_width: float, space: available_space)
     : open_direction => {
-  vertical: space.below >= menu_height ? `Down : `Up,
-  horizontal: space.right >= menu_width ? `Right : `Left,
+  vertical: Float.(space.below >= menu_height) ? `Down : `Up,
+  horizontal: Float.(space.right >= menu_width) ? `Right : `Left,
 };
 
 let direction_from_elem =
@@ -530,10 +525,10 @@ let direction_from_elem =
   let rect = elem##getBoundingClientRect;
   let space =
     space_from(
-      ~anchor_top=rect##.top,
-      ~anchor_bot=rect##.bottom,
-      ~anchor_left=rect##.left,
-      ~anchor_right=rect##.right,
+      ~anchor_top=Js.to_float(rect##.top),
+      ~anchor_bot=Js.to_float(rect##.bottom),
+      ~anchor_left=Js.to_float(rect##.left),
+      ~anchor_right=Js.to_float(rect##.right),
     );
   direction_of(~menu_height, ~menu_width, space);
 };

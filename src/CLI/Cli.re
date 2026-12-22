@@ -1,4 +1,5 @@
 open Cmdliner;
+open Poly;
 
 /* Read from stdin or file depending on argument */
 let read_input = path => {
@@ -30,10 +31,13 @@ let run_hazel = path => {
   print_endline(Print.print(evaluated));
 };
 
+/* Code indentation is recomputed by the pretty printer; a multiline
+   comment's continuation rows keep their place relative to its `#`. */
 let strip_leading_whitespace = (s: string): string => {
-  let lines = String.split_on_char('\n', s);
-  let stripped = List.map(String.trim, lines);
-  String.concat("\n", stripped);
+  let lines =
+    String.split(Haz3lcore.Token.trim_leading_code_whitespace(s), ~on='\n');
+  let stripped = List.map(~f=String.rstrip, lines);
+  String.concat(~sep="\n", stripped);
 };
 
 let format_hazel = (implicit_hole: string, width, path) => {
@@ -41,8 +45,9 @@ let format_hazel = (implicit_hole: string, width, path) => {
   /* Parse to a zipper (not just a segment) so we recover manual refractors
      produced by `^^probe(...)` / `^^statics(...)` triggers in the input.
      The refractors are then passed to Printer.of_segment so they round-trip
-     back to their trigger syntax. Both convex and concave Grout are rendered
-     with `implicit_hole` so the marker survives a decode|format|encode pipe. */
+     back to their trigger syntax. Convex Grout renders as `implicit_hole`;
+     concave Grout gets its own marker (an operator hole has no operand
+     spelling), so a decode|format|encode pipe stays fast-parseable. */
   switch (parse_to_zipper(program)) {
   | None => failwith("Failed to parse: " ++ path)
   | Some(zipper) =>
@@ -52,7 +57,7 @@ let format_hazel = (implicit_hole: string, width, path) => {
     let output =
       Haz3lcore.Printer.of_segment(
         ~holes=implicit_hole,
-        ~concave_holes=implicit_hole,
+        ~concave_holes=Haz3lcore.Token.concave_hole_marker,
         ~refractors=zipper.refractors.manuals,
         pretty_seg,
       );
@@ -175,45 +180,46 @@ let analyze_hazel =
     | None => ()
     };
 
-    /* Get errors with their infos for line numbers */
+    /* Get errors with their infos for line numbers. A term with several ids
+       is in the map once per id, so each diagnostic is kept once per term;
+       two terms under one fold print the same text, and both are kept. */
     let formatted_errors =
-      Id.Map.fold(
-        (_id, info, acc) =>
+      Id.Map.fold(static_map, ~init=[], ~f=(~key as _id, ~data as info, acc) =>
+        switch (
+          Diagnostic.format_error_with_location(
+            ~source=program,
+            ~path,
+            ~info_map=static_map,
+            measured,
+            info,
+          )
+        ) {
+        | None => acc
+        | Some(err) => [(err, Info.id_of(info)), ...acc]
+        }
+      )
+      |> List.dedup_and_sort(~compare=Poly.compare)
+      |> List.map(~f=fst);
+
+    let formatted_warnings =
+      if (show_warnings) {
+        Id.Map.fold(
+          static_map, ~init=[], ~f=(~key as _id, ~data as info, acc) =>
           switch (
-            Diagnostic.format_error_with_location(
+            Diagnostic.format_warning_with_location(
               ~source=program,
               ~path,
+              ~info_map=static_map,
               measured,
               info,
             )
           ) {
           | None => acc
-          | Some(err) => [err, ...acc]
-          },
-        static_map,
-        [],
-      )
-      |> List.sort_uniq(compare);
-
-    let formatted_warnings =
-      if (show_warnings) {
-        Id.Map.fold(
-          (_id, info, acc) =>
-            switch (
-              Diagnostic.format_warning_with_location(
-                ~source=program,
-                ~path,
-                measured,
-                info,
-              )
-            ) {
-            | None => acc
-            | Some(w) => [w, ...acc]
-            },
-          static_map,
-          [],
+          | Some(w) => [(w, Info.id_of(info)), ...acc]
+          }
         )
-        |> List.sort_uniq(compare);
+        |> List.dedup_and_sort(~compare=Poly.compare)
+        |> List.map(~f=fst);
       } else {
         [];
       };
@@ -233,10 +239,11 @@ let analyze_hazel =
         );
         prerr_endline("");
         List.iter(
-          item => {
-            prerr_endline(item);
-            prerr_endline("");
-          },
+          ~f=
+            item => {
+              prerr_endline(item);
+              prerr_endline("");
+            },
           items,
         );
       };
@@ -335,10 +342,8 @@ let format_test_result =
 
     /* Get source text */
     let source_text =
-      switch (extract_source_text(~source, ~measured, id)) {
-      | Some(text) => text
-      | None => "<source unavailable>"
-      };
+      extract_source_text(~source, ~measured, id)
+      |> Option.value(~default="<source unavailable>");
 
     Some(status_str ++ " [" ++ location ++ hint_str ++ "]: " ++ source_text);
   };
@@ -384,19 +389,20 @@ let test_hazel =
     /* Format individual test results */
     let formatted_tests =
       List.filter_map(
-        ((id, reports)) =>
-          format_test_result(
-            ~source=program,
-            ~measured,
-            ~verbose,
-            id,
-            reports,
-          ),
+        ~f=
+          ((id, reports)) =>
+            format_test_result(
+              ~source=program,
+              ~measured,
+              ~verbose,
+              id,
+              reports,
+            ),
         test_results.test_map,
       );
 
     /* Print test results */
-    List.iter(line => print_endline(line), formatted_tests);
+    List.iter(~f=line => print_endline(line), formatted_tests);
 
     /* Return appropriate exit code */
     if (test_results.failing > 0) {
@@ -463,12 +469,13 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
         ) {
         | Some(ids) =>
           List.fold_left(
-            (acc, id_opt) =>
-              switch (id_opt) {
-              | Some(id) => Id.Map.add(id, (), acc)
-              | None => acc
-              },
-            Id.Map.empty,
+            ~f=
+              (acc, id_opt) =>
+                switch (id_opt) {
+                | Some(id) => Id.Map.set(acc, ~key=id, ~data=())
+                | None => acc
+                },
+            ~init=Id.Map.empty,
             ids,
           )
         | None => Id.Map.empty
@@ -479,7 +486,10 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
 
     /* Combine base (manual + projector) and auto probes */
     let probe_ids =
-      Id.Map.union((_, _, _) => Some(), base_probe_ids, auto_ids);
+      Id.Map.merge_skewed(
+        base_probe_ids, auto_ids, ~combine=(~key as _, _, _) =>
+        ()
+      );
 
     /* Build probe_map - tells evaluator which expressions to record */
     let sample_map =
@@ -510,11 +520,8 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
       if (auto) {
         /* Build a refractor list that includes auto IDs */
         let auto_entries =
-          Id.Map.fold(
-            (id, (), acc) =>
-              [(id, Haz3lcore.Refractors.mk_entry(Probe)), ...acc],
-            auto_ids,
-            [],
+          Id.Map.fold(auto_ids, ~init=[], ~f=(~key as id, ~data as (), acc) =>
+            [(id, Haz3lcore.Refractors.mk_entry(Probe)), ...acc]
           );
         zipper.refractors.manuals @ auto_entries;
       } else {
@@ -540,41 +547,30 @@ let bench_eval = (iterations: int, paths: list(string)): unit => {
   let now = () =>
     Js_of_ocaml.Js.Unsafe.global##.performance##now()##valueOf
     |> Js_of_ocaml.Js.float_of_number;
-  Printf.printf(
-    "%-40s %8s %12s %12s\n",
-    "File",
-    "Iters",
-    "Plain(ms)",
-    "Incr(ms)",
-  );
-  Printf.printf("%s\n", String.make(76, '-'));
+  printf("%-40s %8s %12s %12s\n", "File", "Iters", "Plain(ms)", "Incr(ms)");
+  printf("%s\n", String.make(76, '-'));
   List.iter(
-    path => {
-      let program = read_input(path);
-      let parsed = parse_program(program);
-      let (elab, eval_info) = Run.elab_and_eval_info(parsed);
-      ignore(Run.evaluate_elab(elab));
-      let t0 = now();
-      for (_ in 1 to iterations) {
+    ~f=
+      path => {
+        let program = read_input(path);
+        let parsed = parse_program(program);
+        let (elab, eval_info) = Run.elab_and_eval_info(parsed);
         ignore(Run.evaluate_elab(elab));
-      };
-      let t1 = now();
-      let plain = (t1 -. t0) /. float_of_int(iterations);
-      ignore(Run.evaluate_elab_incr(~eval_info, elab));
-      let t2 = now();
-      for (_ in 1 to iterations) {
+        let t0 = now();
+        for (_ in 1 to iterations) {
+          ignore(Run.evaluate_elab(elab));
+        };
+        let t1 = now();
+        let plain = (t1 -. t0) /. float_of_int(iterations);
         ignore(Run.evaluate_elab_incr(~eval_info, elab));
-      };
-      let t3 = now();
-      let incr = (t3 -. t2) /. float_of_int(iterations);
-      Printf.printf(
-        "%-40s %8d %12.1f %12.1f\n",
-        path,
-        iterations,
-        plain,
-        incr,
-      );
-    },
+        let t2 = now();
+        for (_ in 1 to iterations) {
+          ignore(Run.evaluate_elab_incr(~eval_info, elab));
+        };
+        let t3 = now();
+        let incr = (t3 -. t2) /. float_of_int(iterations);
+        printf("%-40s %8d %12.1f %12.1f\n", path, iterations, plain, incr);
+      },
     paths,
   );
 };
@@ -595,10 +591,12 @@ let run_cmd = {
 
 let implicit_hole_arg = {
   let doc =
-    "Character used to render implicit holes (Grout) in output. "
-    ++ "Default is `¿` (U+00BF), a single non-identifier, non-operator "
-    ++ "token that round-trips through `format` and is recognised by "
-    ++ "`slide-encode` so Grout positions are recovered on re-parse.";
+    "Character used to render implicit operand holes (convex Grout) in "
+    ++ "output. Default is `¿` (U+00BF), a single non-identifier, "
+    ++ "non-operator token that round-trips through `format` and is "
+    ++ "recognised by `slide-encode` so Grout positions are recovered on "
+    ++ "re-parse. Operator holes (concave Grout, between two operands) "
+    ++ "always print as `⧖` (U+29D6).";
   Arg.(
     value
     & opt(string, Haz3lcore.MarkerParse.default_implicit_hole)

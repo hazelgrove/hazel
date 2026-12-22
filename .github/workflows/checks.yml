@@ -1,26 +1,51 @@
-# The checks themselves, called by ci.yml (in-repo pushes and the merge queue)
-# and by fork-ci.yml (pull requests from forks). Defined once here so the two
-# entry points differ only in what triggers them.
+# The checks themselves, called by ci.yml (in-repo pushes and the merge queue),
+# fork-ci.yml (pull requests from forks), and pre-land-full-tests.yml (manual
+# workflow_dispatch before landing). Defined once here so the entry points
+# differ only in what triggers them.
 #
 # Three jobs, no `needs:` between them: they start together, and any can be
-# re-run alone. `Static checks` (formatting and strict warnings) is split from
-# `Fast checks` (the quick suite) even though each job re-installs the
-# toolchain: the warnings check builds in the release profile and the quick
-# suite in the dev profile, so they share no build output, and running them
-# side by side takes the warnings build off the merge queue's critical path.
-# Actions minutes are free for this public repository; wall-clock time is
-# what contributors wait on. Which checks are required is set in the `dev`
-# ruleset (Settings -> Rules), not here.
+# re-run alone. Callers toggle `Static checks`, `Fast checks`, and `Full tests`
+# via inputs (draft PRs run only `Fast checks`; `Full tests` runs automatically
+# only on `dev` and in the merge queue, or on demand via
+# pre-land-full-tests.yml). `Static checks` (interface files, formatting, and
+# strict warnings) is split from `Fast checks` (the quick suite) even though
+# each job re-installs the toolchain: the warnings check builds in the release
+# profile and the quick suite in the dev profile, so they share no build
+# output, and running them side by side takes the warnings build off the merge
+# queue's critical path.
+# Which checks are required is set in the `dev` ruleset (Settings -> Rules),
+# not here.
 name: Checks
 
 on:
   workflow_call:
     inputs:
+      run-static:
+        description: >
+          Run Static checks (interface files, formatting, and strict
+          warnings). Off for draft PRs; re-run when a PR is marked ready for
+          review.
+        type: boolean
+        default: true
+      run-fast:
+        description: >
+          Run Fast checks (the quick test suite). On by default; turned off by
+          pre-land-full-tests.yml which only needs Full tests.
+        type: boolean
+        default: true
+      run-full:
+        description: >
+          Run Full tests (including Slow-tagged QCheck tests). On for
+          merge_group and pushes to dev; off for PRs and other branch pushes
+          to avoid saturating the runner limit.
+        type: boolean
+        default: true
       upload-coverage:
         description: >
-          Send the coverage report to Codecov. Off for fork pull requests: they
-          get no secrets, so the upload has no token. The test reports
-          themselves are job summaries and need nothing, so they run either way.
+          Send Fast checks' coverage report to Codecov. Off for fork pull
+          requests: they get no secrets, so the upload has no token. The test
+          reports themselves are job summaries and need nothing, so they run
+          either way.
         type: boolean
         default: true
     secrets:
@@ -30,6 +55,7 @@ on:
 jobs:
   Static:
     name: Static checks
+    if: ${{ inputs.run-static }}
     runs-on: ubuntu-latest
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 45
@@ -38,6 +64,13 @@ jobs:
     steps:
       - name: Checkout the hazel repo
         uses: actions/checkout@v4
+
+      # Offline and instant, so it runs before the toolchain setup. The second
+      # script tests the first against fixture trees it should reject.
+      - name: Check interface files
+        run: |
+          bash scripts/check-interfaces.sh
+          bash scripts/test-check-interfaces.sh
 
       - uses: ./.github/actions/setup-hazel-toolchain
 
@@ -48,7 +81,8 @@ jobs:
 
       # Strict warnings over src and test/. dune's release profile promotes them
       # to errors; @check type-checks both trees without linking, so this costs
-      # no js_of_ocaml build (issue #2456).
+      # no js_of_ocaml build (issue #2456). Also checks that every dune stanza
+      # uses ppx_fuse_fun.
       - name: Check warnings
         run: |
           export DUNE_CACHE=enabled
@@ -56,6 +90,7 @@ jobs:
 
   Fast:
     name: Fast checks
+    if: ${{ inputs.run-fast }}
     runs-on: ubuntu-latest
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 45
@@ -64,6 +99,10 @@ jobs:
     steps:
       - name: Checkout the hazel repo
         uses: actions/checkout@v4
+
+      # Offline and about a second, so it runs before the toolchain setup.
+      - name: Test opam repository pinning
+        run: bash scripts/test-opam-repositories.sh
 
       - uses: ./.github/actions/setup-hazel-toolchain
 
@@ -74,6 +113,19 @@ jobs:
       - name: Run quick tests
         run: make ci-quick
         timeout-minutes: 20
+
+      # Here and not in `Full tests`, which runs automatically only in the
+      # merge queue and on dev (or on demand via pre-land-full-tests.yml) (#3024): a PR gets its coverage report while it is being worked
+      # on. The numbers are the quick suite's, on dev as on every PR, so a PR
+      # is compared against a base measured the same way.
+      # Coverage is informational (codecov.yml), and Fast checks is required:
+      # a Codecov outage or rate limit must not fail the job.
+      - name: Send coverage report to Codecov
+        if: ${{ inputs.upload-coverage }}
+        continue-on-error: true
+        run: bisect-ppx-report send-to Codecov --verbose
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
       # Results UI, not the gate: the steps above already fail the job.
       - name: Quick Test Report
@@ -110,6 +162,7 @@ jobs:
 
   Full:
     name: Full tests
+    if: ${{ inputs.run-full }}
     runs-on: ubuntu-latest
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 120
@@ -143,9 +196,3 @@ jobs:
           # its default, and for the summary default.
           fail-on-empty: false
           list-tests: failed
-
-      - name: Send coverage report to Codecov
-        if: ${{ inputs.upload-coverage }}
-        run: bisect-ppx-report send-to Codecov --verbose
-        env:
-          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}

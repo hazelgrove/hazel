@@ -1,0 +1,15 @@
+(executable
+ (name check_test_linkage)
+ (modules check_test_linkage))
+
+; A ppx driver for the cram test, to expand [%show: ...] as test/ does.
+
+(executable
+ (name show_ppx)
+ (modules show_ppx)
+ (libraries ppxlib ppx_deriving.show)
+ (link_flags
+  (:standard -linkall)))
+
+(cram
+ (deps check_test_linkage.exe show_ppx.exe))

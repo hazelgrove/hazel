@@ -14,15 +14,12 @@ module M: Projector = {
     | _ => None
     };
 
-  let init = (any: Language.Any.t, _) =>
-    switch (bool_of(any)) {
-    | Some(_) => Some(((), None))
-    | None => None
-    };
+  let init = (any: Language.Any.t, _: Base.segment) =>
+    Option.map(bool_of(any), ~f=() => ((), None));
 
   let get = (info: info): bool =>
     switch (
-      info.syntax |> info.utility.seg_to_term |> OptUtil.and_then(bool_of)
+      info.syntax |> info.utility.seg_to_term |> Option.bind(~f=bool_of)
     ) {
     | Some(b) => b
     | None => failwith("Checkbox: Get: not boolean literal")
@@ -60,7 +57,9 @@ module M: Projector = {
         ~attrs=
           [
             Attr.create("type", "checkbox"),
-            Attr.on_input((_, _) => parent(SetTerm(toggle(info), false))),
+            Attr.on_input_js_of_ocaml((_, _) =>
+              parent(SetSyntax(toggle(info)))
+            ),
           ]
           @ (info |> get ? [Attr.checked] : []),
         (),

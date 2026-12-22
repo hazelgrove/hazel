@@ -2,6 +2,8 @@ open Haz3lcore;
 open Language;
 type cursor('update) = {
   info: option(Info.t),
+  /* What the bottom inspector describes when there is no implied hole. */
+  inspected: option(Info.t),
   /* Used only by the bottom inspector; ordinary indication still supplies
      context, navigation, explanations, and sidebars. Lazy when quiver is off. */
   implied_hole: Lazy.t(option(Info.t)),
@@ -21,22 +23,23 @@ type cursor('update) = {
 
 let map = (f: 'a => 'b, cursor) => {
   ...cursor,
-  editor_action: x => x |> cursor.editor_action |> Option.map(f),
-  undo_action: cursor.undo_action |> Option.map(f),
-  redo_action: cursor.redo_action |> Option.map(f),
+  editor_action: x => x |> cursor.editor_action |> Option.map(~f),
+  undo_action: cursor.undo_action |> Option.map(~f),
+  redo_action: cursor.redo_action |> Option.map(~f),
   contextual_actions: cursor.contextual_actions,
 };
 
 let map_opt = (f: 'a => option('b), cursor) => {
   ...cursor,
-  editor_action: x => x |> cursor.editor_action |> Option.bind(_, f),
-  undo_action: cursor.undo_action |> Option.bind(_, f),
-  redo_action: cursor.redo_action |> Option.bind(_, f),
+  editor_action: x => x |> cursor.editor_action |> Option.bind(_, ~f),
+  undo_action: cursor.undo_action |> Option.bind(_, ~f),
+  redo_action: cursor.redo_action |> Option.bind(_, ~f),
   contextual_actions: cursor.contextual_actions,
 };
 
 let empty = {
   info: None,
+  inspected: None,
   implied_hole: Lazy.from_val(None),
   selected_text: None,
   selection: None,

@@ -1,4 +1,3 @@
-include Sexplib.Std;
 include Ppx_yojson_conv_lib.Yojson_conv.Primitives;
 
 /* A projector shape determines the space left for
@@ -40,8 +39,5 @@ module Map = {
   let empty: t = Id.Map.empty;
 
   let lookup = (id: Id.t, shape_map: t): shape =>
-    switch (Id.Map.find_opt(id, shape_map)) {
-    | None => inline(0) //TODO: error reporting
-    | Some(shape) => shape
-    };
+    Id.Map.find(shape_map, id) |> Option.value(~default=inline(0)); //TODO: error reporting
 };

@@ -268,18 +268,18 @@ let set_pending_probe = (ids: list(Id.t), z: Zipper.t): Zipper.t => {
  * fallback) are honored only in auto mode; pinning switches to manual and
  * suppresses them. New automatic paths MUST gate on `auto_focus(z)`. */
 let auto_focus = (z: Zipper.t): bool =>
-  z.refractors.sample_focus.pinned_stack == None;
+  Option.is_none(z.refractors.sample_focus.pinned_stack);
 
 let has_probe = (id: Id.t, z: Zipper.t): bool =>
-  List.assoc_opt(id, z.refractors.manuals) != None
-  || Id.Map.mem(id, z.refractors.multis.ephemerals);
+  Option.is_some(List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal))
+  || Id.Map.mem(z.refractors.multis.ephemerals, id);
 
 /* Carry over the ephemeral entry's model; a fresh default would visibly reset
  * the probe once the ephemeral is filtered out on the next rebuild. */
 let promote_to_manual = (id: Id.t, z: Zipper.t): Zipper.t => {
   let model =
-    Id.Map.find_opt(id, z.refractors.multis.ephemerals)
-    |> Option.map((e: Refractors.entry) => e.model);
+    Id.Map.find(z.refractors.multis.ephemerals, id)
+    |> Option.map(~f=(e: Refractors.entry) => e.model);
   Zipper.add_manual(~model?, id, Probe, z);
 };
 
@@ -288,7 +288,7 @@ let maybe_rm_pin = (ids: list(Id.t)): (Zipper.t => Zipper.t) =>
     SampleFocusPerform.update_pinned_call(z, p =>
       switch (p) {
       | Some([{id: hd_id, _}, ..._] as call_stack) =>
-        List.mem(hd_id, ids) && !has_probe(hd_id, z)
+        List.mem(ids, hd_id, ~equal=Id.equal) && !has_probe(hd_id, z)
           ? None : Some(call_stack)
       | x => x
       }
@@ -319,25 +319,25 @@ let rm_multi =
         ...refractors,
         multis: {
           ids:
-            Id.Map.filter(
-              (id, _) => !List.mem(id, target_ids),
-              z.refractors.multis.ids,
+            Id.Map.filteri(
+              z.refractors.multis.ids, ~f=(~key as id, ~data as _) =>
+              !List.mem(target_ids, id, ~equal=Id.equal)
             ),
           suppressed:
-            Id.Map.filter(
-              (id, _) => !List.mem(id, target_ids),
-              z.refractors.multis.suppressed,
+            Id.Map.filteri(
+              z.refractors.multis.suppressed, ~f=(~key as id, ~data as _) =>
+              !List.mem(target_ids, id, ~equal=Id.equal)
             ),
           ephemerals:
-            Id.Map.filter(
-              (id', _) => !List.mem(id', target_ids),
-              z.refractors.multis.ephemerals,
+            Id.Map.filteri(
+              z.refractors.multis.ephemerals, ~f=(~key as id', ~data as _) =>
+              !List.mem(target_ids, id', ~equal=Id.equal)
             ),
         },
       }
     )
     |> maybe_rm_pin(
-         List.concat_map(ids_from_term(~syntax, ~info_map), target_ids),
+         List.concat_map(~f=ids_from_term(~syntax, ~info_map), target_ids),
        );
   /* skip reset when reset=false (clear_autoprobe), to avoid a style flash */
   reset ? maybe_reset_cursor(z) : z;
@@ -345,7 +345,11 @@ let rm_multi =
 
 let rm_manual = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
   Zipper.update_manuals(
-    map => List.filter(((id, _)) => !List.mem(id, ids), map),
+    map =>
+      List.filter(
+        ~f=((id, _)) => !List.mem(ids, id, ~equal=Id.equal),
+        map,
+      ),
     z,
   )
   |> maybe_rm_pin(ids)
@@ -355,23 +359,27 @@ let rm_manual = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
 let remove_colliding_probes = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t => {
   let row_to_probes =
     List.fold_right(
-      ((probe_id, _), acc) =>
-        switch (
-          chip_row(~syntax, probe_id),
-          TermData.extreme_measures(
-            probe_id,
-            syntax.term_data,
-            CachedSyntax.measured(syntax),
-          ),
-        ) {
-        | (Some(row), Some((_, end_pt))) =>
-          let existing =
-            IntMap.find_opt(row, acc) |> Option.value(~default=[]);
-          IntMap.add(row, [(probe_id, end_pt.col), ...existing], acc);
-        | _ => acc
-        },
+      ~f=
+        ((probe_id, _), acc) =>
+          switch (
+            TermData.extreme_measures(
+              probe_id,
+              syntax.term_data,
+              syntax.measured,
+            )
+          ) {
+          | Some((_, end_pt)) =>
+            let existing =
+              IntMap.find_opt(end_pt.row, acc) |> Option.value(~default=[]);
+            IntMap.add(
+              end_pt.row,
+              [(probe_id, end_pt.col), ...existing],
+              acc,
+            );
+          | None => acc
+          },
       z.refractors.manuals,
-      IntMap.empty,
+      ~init=IntMap.empty,
     );
 
   let ids_to_remove =
@@ -382,8 +390,8 @@ let remove_colliding_probes = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =
         | [_] => acc
         | _ =>
           let sorted =
-            List.sort(((_, a), (_, b)) => compare(b, a), probes);
-          let to_remove = List.tl(sorted) |> List.map(fst);
+            List.sort(~compare=((_, a), (_, b)) => compare(b, a), probes);
+          let to_remove = List.tl_exn(sorted) |> List.map(~f=fst);
           to_remove @ acc;
         },
       row_to_probes,
@@ -398,24 +406,39 @@ let add_manual_targets =
     (~syntax: CachedSyntax.t, target_ids: list(Id.t), z: Zipper.t): Zipper.t => {
   /* Get ending rows for all new probe targets */
   let target_end_rows =
-    target_ids |> List.filter_map(id => chip_row(~syntax, id));
+    target_ids
+    |> List.filter_map(~f=id =>
+         TermData.extreme_measures(id, syntax.term_data, syntax.measured)
+         |> Option.map(~f=((_, end_pt: Point.t)) => end_pt.row)
+       );
 
   let conflicting_ids =
     List.fold_right(
-      ((probe_id, _), acc) =>
-        switch (chip_row(~syntax, probe_id)) {
-        | Some(row) when List.mem(row, target_end_rows) => [probe_id, ...acc]
-        | _ => acc
-        },
+      ~f=
+        ((probe_id, _), acc) =>
+          switch (
+            TermData.extreme_measures(
+              probe_id,
+              syntax.term_data,
+              syntax.measured,
+            )
+          ) {
+          | Some((_, end_pt))
+              when List.mem(target_end_rows, end_pt.row, ~equal=Int.equal) => [
+              probe_id,
+              ...acc,
+            ]
+          | _ => acc
+          },
       z.refractors.manuals,
-      [],
+      ~init=[],
     );
 
   let z = rm_manual(conflicting_ids, z);
   let z =
     List.fold_left(
-      (z, id) => Zipper.add_manual(id, Probe, z),
-      z,
+      ~f=(z, id) => Zipper.add_manual(id, Probe, z),
+      ~init=z,
       target_ids,
     );
 
@@ -449,74 +472,76 @@ let toggle_manual =
 let add_suppression = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
   Zipper.update_suppressed(
     suppressed =>
-      List.fold_left((map, id) => Id.Map.add(id, (), map), suppressed, ids),
+      List.fold_left(
+        ~f=(map, id) => Id.Map.set(map, ~key=id, ~data=()),
+        ~init=suppressed,
+        ids,
+      ),
     z,
   );
 
 let rm_suppression = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
   Zipper.update_suppressed(
-    suppressed => Id.Map.filter((id, _) => !List.mem(id, ids), suppressed),
+    suppressed =>
+      Id.Map.filteri(suppressed, ~f=(~key as id, ~data as _) =>
+        !List.mem(ids, id, ~equal=Id.equal)
+      ),
     z,
   );
 
 let add_ids_from_multi_term =
     (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t): Zipper.t => {
-  let auto_ids = Id.Map.bindings(z.refractors.multis.ids) |> List.map(fst);
-  let all_ids = List.concat_map(ids_from_term(~syntax, ~info_map), auto_ids);
+  let auto_ids =
+    Id.Map.to_alist(z.refractors.multis.ids) |> List.map(~f=fst);
+  let all_ids =
+    List.concat_map(~f=ids_from_term(~syntax, ~info_map), auto_ids);
   let z =
     Zipper.update_suppressed(
       suppressed =>
-        Id.Map.filter((id, _) => List.mem(id, all_ids), suppressed),
+        Id.Map.filteri(suppressed, ~f=(~key as id, ~data as _) =>
+          List.mem(all_ids, id, ~equal=Id.equal)
+        ),
       z,
     );
-  let manual_ids = List.map(fst, z.refractors.manuals);
+  let manual_ids = List.map(~f=fst, z.refractors.manuals);
   let ids =
     List.filter(
-      id =>
-        !List.mem(id, manual_ids)
-        && !Id.Map.mem(id, z.refractors.multis.suppressed),
+      ~f=
+        id =>
+          !List.mem(manual_ids, id, ~equal=Id.equal)
+          && !Id.Map.mem(z.refractors.multis.suppressed, id),
       all_ids,
     );
   let manual_end_rows =
     List.filter_map(
-      ((id, _)) =>
-        switch (
-          TermData.extreme_measures(
-            id,
-            syntax.term_data,
-            CachedSyntax.measured(syntax),
-          )
-        ) {
-        | Some((_, end_loc)) => Some(end_loc.row)
-        | None => None
-        },
+      ~f=
+        ((id, _)) =>
+          TermData.extreme_measures(id, syntax.term_data, syntax.measured)
+          |> Option.map(~f=((_, end_loc: Measured.Point.t)) => end_loc.row),
       z.refractors.manuals,
     );
   let ids =
     List.filter(
-      id =>
-        switch (
-          TermData.extreme_measures(
-            id,
-            syntax.term_data,
-            CachedSyntax.measured(syntax),
-          )
-        ) {
-        | Some((_, end_loc)) => !List.mem(end_loc.row, manual_end_rows)
-        | None => true
-        },
+      ~f=
+        id =>
+          TermData.extreme_measures(id, syntax.term_data, syntax.measured)
+          |> Option.for_all(~f=((_, end_loc: Measured.Point.t)) =>
+               !List.mem(manual_end_rows, end_loc.row, ~equal=Int.equal)
+             ),
       ids,
     );
   let old_ephemerals = z.refractors.multis.ephemerals;
   /* Preserve surviving ephemeral entries; a fresh mk_entry per id would wipe per-probe state (e.g. drawer_mode). */
   let new_ephemeral_map =
     List.fold_left(
-      (map, id) =>
-        switch (Id.Map.find_opt(id, old_ephemerals)) {
-        | Some(existing) => Id.Map.add(id, existing, map)
-        | None => Id.Map.add(id, Refractors.mk_entry(Probe), map)
-        },
-      Id.Map.empty,
+      ~f=
+        (map, id) =>
+          switch (Id.Map.find(old_ephemerals, id)) {
+          | Some(existing) => Id.Map.set(map, ~key=id, ~data=existing)
+          | None =>
+            Id.Map.set(map, ~key=id, ~data=Refractors.mk_entry(Probe))
+          },
+      ~init=Id.Map.empty,
       ids,
     );
   /* Keep the previous ephemerals ref when unchanged: a fresh map makes CachedSyntax rebuild Measured (O(program)) every frame (gates on `multis.ephemerals !==`). */
@@ -531,7 +556,7 @@ let add_ids_from_multi_term =
       Zipper.update_ephemerals(_ => new_ephemeral_map, z);
     };
   /* Gated on auto_focus: in manual focus mode, don't auto-capture new ephemerals. */
-  let new_ids = List.filter(id => !Id.Map.mem(id, old_ephemerals), ids);
+  let new_ids = List.filter(~f=id => !Id.Map.mem(old_ephemerals, id), ids);
   switch (new_ids) {
   | [] => z
   | _ when !auto_focus(z) => z
@@ -561,8 +586,8 @@ let add_multi =
           ...refractors.multis,
           ids:
             List.fold_left(
-              (map, id) => Id.Map.add(id, (), map),
-              z.refractors.multis.ids,
+              ~f=(map, id) => Id.Map.set(map, ~key=id, ~data=()),
+              ~init=z.refractors.multis.ids,
               target_ids,
             ),
         },
@@ -573,7 +598,7 @@ let add_multi =
   if (set_pending_cursor) {
     /* same target_ids as multis.ids, so ephemeral ids match for sample lookup */
     let ephemeral_ids =
-      List.concat_map(ids_from_term(~syntax, ~info_map), target_ids);
+      List.concat_map(~f=ids_from_term(~syntax, ~info_map), target_ids);
     let sorted_ids = sort_ids_lexically(~syntax, ephemeral_ids);
     set_pending_probe(sorted_ids, z);
   } else {
@@ -716,10 +741,10 @@ let function_sugar_param_anchors =
         | Some(InfoExp({user_term: {term: Let(pat, def, _), _}, _})) =>
           /* Anchor params only when def_id is THIS let's def (the fn body); if it's the `in` body (a call site) the params are someone else's. Stop at the first let either way. */
           if (Id.equal(def_id, IdTagged.rep_id(def))) {
-            switch (FunctionSugar.detect(pat)) {
-            | Some((_, args, _)) => Some(List.map(Pat.rep_id, args))
-            | None => None
-            };
+            FunctionSugar.detect(pat)
+            |> Option.map(~f=((_, args, _)) =>
+                 List.map(args, ~f=Pat.rep_id)
+               );
           } else {
             None;
           }
@@ -792,18 +817,15 @@ let step_into_call_stack =
   /* Function-sugar params live in the surface binder, not under body_id; anchor the param patterns too. */
   let param_anchors = function_sugar_param_anchors(info_map, body_id);
   let z =
-    List.fold_left(
-      (z: Zipper.t, args_id) =>
-        switch (probe_status(args_id, info_map, z.refractors)) {
-        | Multi
-        | Manual(_)
-        | Statics(_)
-        | Ephemeral(_) => z
-        | Suppressed(_)
-        | Non => add_multi(args_id, ~syntax, ~info_map, z)
-        },
-      z,
-      param_anchors,
+    List.fold_left(param_anchors, ~init=z, ~f=(z: Zipper.t, args_id) =>
+      switch (probe_status(args_id, info_map, z.refractors)) {
+      | Multi
+      | Manual(_)
+      | Statics(_)
+      | Ephemeral(_) => z
+      | Suppressed(_)
+      | Non => add_multi(args_id, ~syntax, ~info_map, z)
+      }
     );
 
   /* Use the real captured frame (name + dynamic fn_def_id), not a synthesized id-only one, so the pin/focus is precise. */
@@ -852,8 +874,8 @@ let toggle_statics =
     let target_ids = target_subterm_ids(id, info_map);
     let add_statics = z =>
       List.fold_left(
-        (z, id) => Zipper.add_manual(id, Statics, z),
-        z,
+        ~f=(z, id) => Zipper.add_manual(id, Statics, z),
+        ~init=z,
         target_ids,
       );
     switch (probe_status(id, info_map, z.refractors)) {
@@ -876,8 +898,8 @@ let place_statics_at =
     let target_ids = target_subterm_ids(id, info_map);
     let add_statics = z =>
       List.fold_left(
-        (z, tid) => Zipper.add_manual(tid, Statics, z),
-        z,
+        ~f=(z, tid) => Zipper.add_manual(tid, Statics, z),
+        ~init=z,
         target_ids,
       );
     switch (probe_status(id, info_map, z.refractors)) {
@@ -897,8 +919,12 @@ let remove_statics_at =
   Zipper.update_manuals(
     manuals =>
       List.filter(
-        ((mid, entry: Refractors.entry)) =>
-          !(List.mem(mid, target_ids) && entry.kind == Statics),
+        ~f=
+          ((mid, entry: Refractors.entry)) =>
+            !(
+              List.mem(target_ids, mid, ~equal=Id.equal)
+              && ProjectorCore.Kind.equal(entry.kind, Statics)
+            ),
         manuals,
       ),
     z,
@@ -946,10 +972,8 @@ let go =
     | None => z
     }
   | StepInto(call_stack, frame) =>
-    switch (step_into_call_stack(~syntax, ~call_stack, ~frame, info_map, z)) {
-    | Some(z) => z
-    | None => z
-    }
+    step_into_call_stack(~syntax, ~call_stack, ~frame, info_map, z)
+    |> Option.value(~default=z)
   | Pin(call_stack, ap_id) =>
     /* Promote any multi probe to manual so the pin persists across cursor movement. */
     let z =
@@ -981,15 +1005,12 @@ let go =
   };
 
 let refractor_kind = (id: Id.t, z: Zipper.t): option(ProjectorCore.Kind.t) => {
-  switch (List.assoc_opt(id, z.refractors.manuals)) {
-  | Some(entry: Refractors.entry) => Some(entry.kind)
-  | None =>
-    switch (Id.Map.find_opt(id, z.refractors.multis.ephemerals)) {
-    | Some(entry: Refractors.entry) => Some(entry.kind)
-    | None => None
-    }
-  };
+  Option.first_some(
+    List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal),
+    Id.Map.find(z.refractors.multis.ephemerals, id),
+  )
+  |> Option.map(~f=(entry: Refractors.entry) => entry.kind);
 };
 
 let can_probe = (id: Id.t, info_map: Statics.Map.t): bool =>
-  target_subterm_ids(id, info_map) != [];
+  !List.is_empty(target_subterm_ids(id, info_map));

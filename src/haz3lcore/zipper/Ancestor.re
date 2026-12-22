@@ -1,4 +1,5 @@
 open Util;
+open Poly;
 
 exception Empty_shard_affix;
 
@@ -82,10 +83,9 @@ let mold = (a: tile_anc): Mold.t => Form.mold_of(a.form, a.sort);
 
 // TODO(d) revisit naming w.r.t. outer vs inner shards
 let l_shard = (a: tile_anc) =>
-  ListUtil.hd_opt(fst(a.shards)) |> OptUtil.get_or_raise(Empty_shard_affix);
+  List.hd(fst(a.shards)) |> OptUtil.get_or_raise(Empty_shard_affix);
 let r_shard = (a: tile_anc) =>
-  ListUtil.last_opt(snd(a.shards))
-  |> OptUtil.get_or_raise(Empty_shard_affix);
+  List.last(snd(a.shards)) |> OptUtil.get_or_raise(Empty_shard_affix);
 
 let tile_nibs = (a: tile_anc) => {
   let (l, _) = Mold.nibs(~index=l_shard(a), mold(a));
@@ -145,8 +145,8 @@ let sort = (a: t): Sort.t =>
   switch (a) {
   | Tile(a) =>
     let (pre, _suf) = a.shards;
-    switch (ListUtil.split_last_opt(pre)) {
-    | Some((_, i)) =>
+    switch (List.last(pre)) {
+    | Some(i) =>
       let (_, l) = Mold.nibs(~index=i, mold(a));
       /* Use the right nib of the last left shard: this is the
        * sort of the child immediately after the caret's left
@@ -171,10 +171,10 @@ let disassemble = (a: t): Siblings.t =>
   | Tile({id, form, sort, shards, children: (kids_l, kids_r)}) =>
     let (shards_l, shards_r) =
       shards
-      |> TupleUtil.map2(Tile.split_shards(id, form, sort))
-      |> TupleUtil.map2(List.map(Tile.to_piece));
+      |> Tuple2.map(~f=Tile.split_shards(id, form, sort))
+      |> Tuple2.map(~f=List.map(~f=Tile.to_piece));
     let flatten = (shards, kids) =>
-      Aba.mk(shards, kids) |> Aba.join(p => [p], Fun.id) |> List.flatten;
+      Aba.mk(shards, kids) |> Aba.join(p => [p], Fn.id) |> List.concat;
     (flatten(shards_l, kids_l), flatten(shards_r, kids_r));
   | Projector(_)
   | Splice(_) => (Segment.empty, Segment.empty)
@@ -185,10 +185,10 @@ let missing_middle_shards = (a: t): list(Tile.t) =>
   | Tile(a) =>
     let (shards_l, shards_r) = a.shards;
     let last_l =
-      ListUtil.last_opt(shards_l) |> OptUtil.get_or_raise(Empty_shard_affix);
+      List.last(shards_l) |> OptUtil.get_or_raise(Empty_shard_affix);
     let first_r =
-      ListUtil.hd_opt(shards_r) |> OptUtil.get_or_raise(Empty_shard_affix);
-    let ls = List.init(first_r - last_l - 1, i => last_l + i + 1);
+      List.hd(shards_r) |> OptUtil.get_or_raise(Empty_shard_affix);
+    let ls = List.init(first_r - last_l - 1, ~f=i => last_l + i + 1);
     Tile.split_shards(a.id, a.form, a.sort, ls);
   | Projector(_)
   | Splice(_) => []

@@ -1,0 +1,25 @@
+[@deriving (show({with_path: false}), sexp, yojson)]
+type t = {
+  test_map: TestMap.t,
+  statuses: list(TestStatus.t),
+  hints: list(string),
+  descriptions: list(string),
+  total: int,
+  passing: int,
+  failing: int,
+  unfinished: int,
+};
+let mk_results: (~descriptions: list(string)=?, TestMap.t) => t;
+let result_summary_str:
+  (
+    ~n: int,
+    ~p: int,
+    ~q: int,
+    ~n_str: string,
+    ~ns_str: string,
+    ~p_str: string,
+    ~q_str: string,
+    ~r_str: string
+  ) =>
+  string;
+let test_summary_str: t => string;

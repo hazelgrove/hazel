@@ -34,39 +34,45 @@ module M: Projector = {
       | CsvUtil.WithHeaders(rows) =>
         ListLit(
           List.map(
-            (row: list((string, string))) =>
-              Language.IdTagged.FreshGrammar.Exp.(
-                tuple(
-                  List.map(
-                    ((header: string, value: string)) =>
-                      tup_label(
-                        label(StringUtil.sanitize_for_label(header)),
-                        string(
-                          StringUtil.sanitize_for_string_expression(value),
-                        ),
-                      ),
-                    row,
-                  ),
-                )
-              ),
+            ~f=
+              (row: list((string, string))) =>
+                Language.IdTagged.FreshGrammar.Exp.(
+                  tuple(
+                    List.map(
+                      ~f=
+                        ((header: string, value: string)) =>
+                          tup_label(
+                            label(StringUtil.sanitize_for_label(header)),
+                            string(
+                              StringUtil.sanitize_for_string_expression(
+                                value,
+                              ),
+                            ),
+                          ),
+                      row,
+                    ),
+                  )
+                ),
             rows,
           ),
         )
       | CsvUtil.WithoutHeaders(rows) =>
         ListLit(
           List.map(
-            (row: list(string)) =>
-              Language.IdTagged.FreshGrammar.Exp.(
-                tuple(
-                  List.map(
-                    (value: string) =>
-                      string(
-                        StringUtil.sanitize_for_string_expression(value),
-                      ),
-                    row,
-                  ),
-                )
-              ),
+            ~f=
+              (row: list(string)) =>
+                Language.IdTagged.FreshGrammar.Exp.(
+                  tuple(
+                    List.map(
+                      ~f=
+                        (value: string) =>
+                          string(
+                            StringUtil.sanitize_for_string_expression(value),
+                          ),
+                      row,
+                    ),
+                  )
+                ),
             rows,
           ),
         )
@@ -194,6 +200,7 @@ module M: Projector = {
                         CsvUtil.parse_csv_with_headers(content),
                       );
                     Bonsai.Effect.Expert.handle(
+                      ~on_exn=raise,
                       Effect.Many([
                         local(
                           SetFile({
@@ -217,7 +224,7 @@ module M: Projector = {
               [
                 Node.span(
                   ~attrs=[
-                    Attr.on_click(_ => {
+                    Attr.on_click_js_of_ocaml(_ => {
                       Effect.Many([
                         local(Reset),
                         parent(SetTerm(reset_syntax(info), false)),
@@ -237,7 +244,7 @@ module M: Projector = {
                     clss(
                       ["toggle-switch"] @ (with_headers ? ["active"] : []),
                     ),
-                    Attr.on_click(_ => {
+                    Attr.on_click_js_of_ocaml(_ => {
                       let csv_data =
                         if (with_headers) {
                           CsvUtil.WithoutHeaders(

@@ -1,3 +1,6 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Util;
 open ProjectorBase;
 open Virtual_dom.Vdom;
@@ -63,20 +66,17 @@ module M: Projector = {
     | _ => None
     };
 
-  let init = (any: Language.Any.t, _) =>
-    switch (binding_of(any)) {
-    /* No init_override: this projector keeps the syntax it was given. */
-    | Some(b) =>
-      Some((
+  let init = (any: Language.Any.t, _: Base.segment) =>
+    Option.map(binding_of(any), ~f=b =>
+      (
         {
           committed: b,
           pending: None,
           isRecording: false,
         },
         None,
-      ))
-    | None => None
-    };
+      )
+    );
 
   /* Total on purpose: the underlying syntax can be edited out from under a
      projector, and a failwith here takes the whole editor down. */
@@ -131,12 +131,15 @@ module M: Projector = {
     | "enter" => {js|↩|js}
     | "escape" => "Esc"
     | "backspace" => {js|⌫|js}
-    | k => String.uppercase_ascii(k)
+    | k => String.uppercase(k)
     };
 
   /* Canonical order, so the same chord always reads the same way. */
   let ordered_mods = (mods: list(S.key_mod)): list(S.key_mod) =>
-    List.filter(m => List.mem(m, mods), [S.Meta, S.Ctrl, S.Alt, S.Shift]);
+    List.filter(
+      ~f=m => List.mem(mods, m, ~equal=S.equal_key_mod),
+      [S.Meta, S.Ctrl, S.Alt, S.Shift],
+    );
 
   /* One description of the caps, so the rendered widget and the width the
      editor reserves for it cannot disagree — they did, and a 3-character cap
@@ -148,7 +151,7 @@ module M: Projector = {
       ]
     | Bound(mods, key) =>
       List.map(
-        m => (mod_symbol(m), "kbd-mod", mod_tooltip(m)),
+        ~f=m => (mod_symbol(m), "kbd-mod", mod_tooltip(m)),
         ordered_mods(mods),
       )
       @ [(key_symbol(key), "", "")]
@@ -157,19 +160,19 @@ module M: Projector = {
   let cap = ((text, cls, tooltip)): Node.t =>
     Node.span(
       ~attrs=
-        [Attr.classes(["kbd", ...cls == "" ? [] : [cls]])]
-        @ (tooltip == "" ? [] : [Attr.title(tooltip)]),
+        [Attr.classes(["kbd", ...String.equal(cls, "") ? [] : [cls]])]
+        @ (String.equal(tooltip, "") ? [] : [Attr.title(tooltip)]),
       [Node.text(text)],
     );
 
   let caps_of_binding = (b: S.binding): list(Node.t) =>
-    List.map(cap, cap_specs(b));
+    List.map(~f=cap, cap_specs(b));
 
   /* Width is in editor columns. A cap costs its own text plus padding; the
      modifier symbols are single glyphs whose byte length would over-count,
      so anything non-ASCII counts as one column. */
   let display_len = (s: string): int =>
-    String.for_all(c => Char.code(c) < 128, s) ? String.length(s) : 1;
+    String.for_all(s, ~f=c => Char.to_int(c) < 128) ? String.length(s) : 1;
 
   let placeholder = (model, info, _) => {
     let cols =
@@ -178,16 +181,16 @@ module M: Projector = {
           | None => 9
           | Some(b) =>
             List.fold_left(
-              (acc, (text, _, _)) => acc + display_len(text) + 1,
+              ~f=(acc, (text, _, _)) => acc + display_len(text) + 1,
               /* the trailing "finish" hint cap */
-              3,
+              ~init=3,
               cap_specs(b),
             )
           }
         : List.fold_left(
-            (acc, (text, _, _)) => acc + display_len(text) + 1,
+            ~f=(acc, (text, _, _)) => acc + display_len(text) + 1,
             /* the clear button, always present on a bound shortcut */
-            get(info) == S.Unbound ? 1 : 3,
+            ~init=S.equal_binding(get(info), S.Unbound) ? 1 : 3,
             cap_specs(get(info)),
           );
     ProjectorCore.Shape.inline(cols);
@@ -258,7 +261,7 @@ module M: Projector = {
     | "ArrowLeft" => Some("left")
     | "ArrowRight" => Some("right")
     | " " => Some("space")
-    | k => Some(String.lowercase_ascii(k))
+    | k => Some(String.lowercase(k))
     };
   };
 
@@ -271,22 +274,21 @@ module M: Projector = {
     let platform =
       switch (key.sys) {
       | Mac =>
-        (key.meta == Down ? [S.Meta] : [])
-        @ (key.ctrl == Down ? [S.Ctrl] : [])
-      | PC => key.ctrl == Down || key.meta == Down ? [S.Meta] : []
+        (Poly.equal(key.meta, Down) ? [S.Meta] : [])
+        @ (Poly.equal(key.ctrl, Down) ? [S.Ctrl] : [])
+      | PC =>
+        Poly.equal(key.ctrl, Down) || Poly.equal(key.meta, Down)
+          ? [S.Meta] : []
       };
     platform
-    @ (key.alt == Down ? [S.Alt] : [])
-    @ (key.shift == Down ? [S.Shift] : []);
+    @ (Poly.equal(key.alt, Down) ? [S.Alt] : [])
+    @ (Poly.equal(key.shift, Down) ? [S.Shift] : []);
   };
 
   /* What the widget currently shows: a capture in progress wins over what
      the syntax holds, since the syntax is not written until capture ends. */
   let shown_binding = (model, info): S.binding =>
-    switch (model.pending) {
-    | Some(b) => b
-    | None => get(info)
-    };
+    Option.value_or_thunk(model.pending, ~default=() => get(info));
 
   /* Write the captured binding to syntax and leave capture. The ONLY place
      syntax is written, which is what keeps focus alive across keystrokes. */
@@ -364,13 +366,13 @@ module M: Projector = {
     /* Always rendered for a bound shortcut rather than revealed on hover, so
        the widget does not change width under the cursor. */
     let clear =
-      !recording && binding != S.Unbound
+      !recording && !S.equal_binding(binding, S.Unbound)
         ? [
           Node.span(
             ~attrs=[
               Attr.classes(["keybinding-clear"]),
               Attr.title("Remove this shortcut"),
-              Attr.on_pointerdown(_ =>
+              Attr.on_pointerdown_js_of_ocaml(_ =>
                 Effect.Many([
                   set_binding(info, ~parent, S.Unbound),
                   Effect.Stop_propagation,
@@ -400,18 +402,20 @@ module M: Projector = {
              handle pointerdown too — moving the caret and pulling focus onto
              the cell. No Prevent_default: that would suppress the native
              focus we are relying on. */
-          Attr.on_pointerdown(_ => Effect.Stop_propagation),
-          Attr.on_focus(_ =>
+          Attr.on_pointerdown_js_of_ocaml(_ => Effect.Stop_propagation),
+          Attr.on_focus_js_of_ocaml(_ =>
             Effect.Many([local(StartRecording), Effect.Stop_propagation])
           ),
           /* Clicking away finishes too, writing whatever was captured. */
-          Attr.on_blur(_ =>
+          Attr.on_blur_js_of_ocaml(_ =>
             Effect.Many([
               finish(model, info, ~local, ~parent),
               Effect.Stop_propagation,
             ])
           ),
-          Attr.on_keydown(key_handler(model, info, ~local, ~parent)),
+          Attr.on_keydown_js_of_ocaml(
+            key_handler(model, info, ~local, ~parent),
+          ),
         ],
         (),
       );

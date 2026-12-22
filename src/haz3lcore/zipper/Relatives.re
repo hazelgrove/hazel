@@ -395,7 +395,7 @@ let parent =
     : option(Piece.t) =>
   ancestors
   |> Ancestors.parent
-  |> Option.map(p => Ancestor.zip(l_sibs @ sel @ r_sibs, p));
+  |> Option.map(~f=p => Base.Tile(Ancestor.zip(l_sibs @ sel @ r_sibs, p)));
 
 /* The sort at the current insertion point, accounting for
  * infix operators with heterogeneous child sorts (e.g. type
@@ -460,7 +460,7 @@ let remold_parent = (~root, ancestors: Ancestors.t): Ancestors.t =>
       let a =
         switch (
           forms
-          |> List.filter(((form, sort)) => {
+          |> List.filter(~f=((form, sort)) => {
                let (l_nib, _) =
                  Mold.nibs(~index=l_idx, Form.mold_of(form, sort));
                Nib.Shape.fits(left_shape, Nib.shape(l_nib));
@@ -515,8 +515,8 @@ let regrout = (d: Direction.t, {siblings, ancestors}: t): t => {
         /* s_l and s_r are same-class here, so a grout fitting one fits
          * both, and at most one shape of grout fits. */
         let fits = g => Grout.fits_shape(g, s_l);
-        let g_l = Option.map(snd, ListUtil.split_last_opt(gs_l));
-        let g_r = ListUtil.hd_opt(gs_r);
+        let g_l = Option.map(ListUtil.split_last_opt(gs_l), ~f=snd);
+        let g_r = List.hd(gs_r);
         switch (g_l, g_r) {
         | (Some(gl), Some(gr)) when fits(gl) && fits(gr) =>
           // note: assumes single grout invariant in un-caret-interrupted trim
@@ -573,7 +573,7 @@ let reassemble_parent = (rs: t): t =>
     let (l, r) =
       rs.siblings
       |> Siblings.split_by_matching(a.id)
-      |> TupleUtil.map2(Aba.trim);
+      |> Tuple2.map(~f=Aba.trim);
     let flatten_match =
       Aba.fold_right(
         (t: Tile.t, kid, (shards, kids)) =>
@@ -587,10 +587,10 @@ let reassemble_parent = (rs: t): t =>
         let (shards_l, kids_l) = flatten_match(match_l);
         let a: Ancestor.tile_anc = {
           ...a,
-          shards: a.shards |> PairUtil.map_fst(ss => ss @ shards_l),
+          shards: a.shards |> Tuple2.map_fst(~f=ss => ss @ shards_l),
           children:
             a.children
-            |> PairUtil.map_fst(kids =>
+            |> Tuple2.map_fst(~f=kids =>
                  Segment.inner_regrout(kids @ [outer_l, ...kids_l])
                ),
         };
@@ -603,10 +603,10 @@ let reassemble_parent = (rs: t): t =>
         let (shards_r, kids_r) = flatten_match(match_r);
         let a: Ancestor.tile_anc = {
           ...a,
-          shards: a.shards |> PairUtil.map_snd(ss => shards_r @ ss),
+          shards: a.shards |> Tuple2.map_snd(~f=ss => shards_r @ ss),
           children:
             a.children
-            |> PairUtil.map_snd(kids =>
+            |> Tuple2.map_snd(~f=kids =>
                  Segment.inner_regrout([outer_r, ...kids_r] @ kids)
                ),
         };
@@ -631,7 +631,7 @@ let reassemble = (rs: t): t => {
       switch (
         rs.siblings
         |> Siblings.split_by_matching(t.id)
-        |> TupleUtil.map2(Aba.trim)
+        |> Tuple2.map(~f=Aba.trim)
       ) {
       | (_, None) => failwith("impossible")
       | (None, Some((inner_r, match_r, outer_r))) =>

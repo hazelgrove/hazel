@@ -44,11 +44,16 @@ let extract_type = (entry: tuple_entry): Typ.t =>
   };
 
 let extract_labels = (entries: tuple_type) =>
-  List.filter_map((entry: tuple_entry) => extract_label(entry), entries);
+  List.filter_map(~f=(entry: tuple_entry) => extract_label(entry), entries);
 
 let get_tuple_label = (tuple: tuple_type, label: string): Typ.t => {
   switch (
-    List.find_opt(entry => extract_label(entry) == Some(label), tuple)
+    List.find(
+      ~f=
+        entry =>
+          Option.equal(String.equal, extract_label(entry), Some(label)),
+      tuple,
+    )
   ) {
   | Some(entry) => extract_type(entry)
   | None => unknown
@@ -73,9 +78,9 @@ let analyze_argument =
   open S;
   let (arg_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
 
-  switch (extract_entries(Typ.normalize(ctx, arg_info.ty))) {
+  switch (extract_entries(Typ.normalize(ctx, arg_info.elab_syn_ty))) {
   | Success(entries) => (
-      Some(List.map(typ_entry_to_tuple_entry, entries)),
+      Some(List.map(~f=typ_entry_to_tuple_entry, entries)),
       arg_info,
       m,
     )
@@ -130,14 +135,8 @@ let analyze_label_to_info_map =
       label: Exp.t,
       m: Map.t,
     ) => {
-  let lab_name =
-    switch (label.term) {
-    | Label(lab) => Some(lab)
-    | EmptyHole
-    | _ => None
-    };
   let (i, i_elab, m) = S.uexp_to_info_map(~ctx, ~ana=labmode, label, m);
-  let m =
+  let (lab_name, m) =
     switch (label.term) {
     | Label(name) =>
       /* `uexp_to_info_map` defaults Label(name) to UnexpectedLabelSort with
@@ -146,12 +145,58 @@ let analyze_label_to_info_map =
          clear the mark AND patch the synthesized type so the cursor inspector
          shows Label(name) rather than Unknown(Internal). */
       let m = set_marks_exp(m, label, []);
-      let m = patch_elab_syn_ty_exp(m, label, Label(name) |> Typ.temp);
-      set_label_sort_exp(m, label, true);
-    | EmptyHole => set_label_sort_exp(m, label, true)
-    | _ =>
-      append_mark_exp(m, label, [BadLabel(Exp(label))])
-      |> set_label_sort_exp(_, label, true)
+      let m = patch_syn_tys_exp(m, label, Label(name) |> Typ.temp);
+      (Some(name), set_label_sort_exp(m, label, true));
+    | EmptyHole => (None, set_label_sort_exp(m, label, true))
+    | Invalid(_)
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => (
+        None,
+        append_mark_exp(m, label, [BadLabel(Exp(label))])
+        |> set_label_sort_exp(_, label, true),
+      )
     };
   (
     lab_name,
@@ -173,15 +218,18 @@ let labels_to_info_map =
       m: Map.t,
     )
     : (list(option(string)), Map.t) => {
-  List.fold_left(
-    ((labels: list(option(string)), m: Map.t), label) => {
+  List.fold_map(
+    labs,
+    ~init=m,
+    ~f=(m: Map.t, label) => {
       let (lab_name, lab_info, _, m) =
         analyze_label_to_info_map((module S), ~ctx, syn, label, m);
       /* If expected_labels provided and this label isn't in the set,
          patch as InvalidLabel and suppress the label name */
       let (lab_name, m) =
-        switch (label.term, expected_labels, lab_name) {
-        | (Label(name), Some(expected), _) when !List.mem(name, expected) =>
+        switch (lab_name, expected_labels) {
+        | (Some(name), Some(expected))
+            when !List.mem(expected, name, ~equal=String.equal) =>
           let m =
             set_marks_exp(
               m,
@@ -189,13 +237,12 @@ let labels_to_info_map =
               lab_info.marks @ [InvalidLabel(name, expected)],
             );
           (None, m);
-        | _ => (lab_name, m)
+        | (Some(_) | None, Some(_) | None) => (lab_name, m)
         };
-      (labels @ [lab_name], m);
+      (m, lab_name);
     },
-    ([], m),
-    labs,
-  );
+  )
+  |> Tuple2.swap;
 };
 
 // Common fallback for invalid arguments
@@ -235,19 +282,21 @@ let handle_tuple_operation =
     ) => {
   S.(
     switch (arg.term) {
-    | Tuple([tup, ...labs]) when List.length(labs) > 0 =>
+    | Tuple([tup, ...labs]) when !List.is_empty(labs) =>
       /* Ensure all source tuple nodes get baseline info entries before
          specialized builtin tuple/label analysis rewrites parts of the arg. */
       let (_, arg_elab, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
       let (labeled_tup_info: option(tuple_type), tup_info, m: Map.t) =
         analyze_tuple_argument((module S), ~ctx, m, tup);
 
-      let expected_labels = Option.map(extract_labels, labeled_tup_info);
+      let expected_labels = Option.map(~f=extract_labels, labeled_tup_info);
       let (labels, m) =
         labels_to_info_map((module S), ~ctx, ~expected_labels?, labs, m);
 
       let args_typ =
-        Typ.to_product([tup_info.ty] @ List.map(__ => unknown, labs));
+        Typ.to_product(
+          [tup_info.elab_syn_ty] @ List.map(~f=__ => unknown, labs),
+        );
 
       let m =
         Map.add_info(
@@ -255,8 +304,8 @@ let handle_tuple_operation =
           InfoExp({
             cls: Cls.Exp(Exp.cls_of_term(arg.term)),
             elab_syn_ty: args_typ,
+            syn_ty: args_typ,
             marks: [],
-            ty: fixed_typ(ctx, syn, args_typ),
             ana: syn,
             message: Message.Exp(Message.Default),
             warnings: [],
@@ -316,14 +365,15 @@ let project_labels_statics =
       (labeled_tup_info, labels) => {
         let val_types =
           List.map(
-            (optional_lab: option(string)) => {
-              Util.OptUtil.map2(
-                get_tuple_label,
-                labeled_tup_info,
-                optional_lab,
-              )
-              |> Option.value(~default=unknown)
-            },
+            ~f=
+              (optional_lab: option(string)) => {
+                Option.map2(
+                  labeled_tup_info,
+                  optional_lab,
+                  ~f=get_tuple_label,
+                )
+                |> Option.value(~default=unknown)
+              },
             labels,
           );
         Typ.to_product(val_types);
@@ -353,16 +403,14 @@ let select_labels_statics =
       (labeled_tup_info, labels) => {
         let val_types =
           List.map(
-            (optional_lab: option(string)) => {
-              Util.OptUtil.map2(
-                (a, b) =>
+            ~f=
+              (optional_lab: option(string)) => {
+                Option.map2(labeled_tup_info, optional_lab, ~f=(a, b) =>
                   TupLabel(Label(b) |> Typ.temp, get_tuple_label(a, b))
-                  |> Typ.temp,
-                labeled_tup_info,
-                optional_lab,
-              )
-              |> Option.value(~default=unknown)
-            },
+                  |> Typ.temp
+                )
+                |> Option.value(~default=unknown)
+              },
             labels,
           );
         Typ.to_product(val_types);
@@ -390,25 +438,28 @@ let omit_labels_statics =
     ~ctx,
     ~compute_result_type=
       (labeled_tup_info, labels) => {
-        let labels_to_drop = List.filter_map(Fun.id, labels);
+        let labels_to_drop = List.filter_opt(labels);
         switch (labeled_tup_info) {
         | None => unknown
         | Some(labeled_tup_info) =>
           let tys =
             List.filter_map(
-              entry => {
-                switch (entry) {
-                | Unlabeled(typ) => Some(typ)
-                | Labeled(None, typ) =>
-                  Some(TupLabel(unknown, typ) |> Typ.temp)
-                | Labeled(Some(lab), typ) =>
-                  if (List.mem(lab, labels_to_drop)) {
-                    None;
-                  } else {
-                    Some(TupLabel(Label(lab) |> Typ.temp, typ) |> Typ.temp);
+              ~f=
+                entry => {
+                  switch (entry) {
+                  | Unlabeled(typ) => Some(typ)
+                  | Labeled(None, typ) =>
+                    Some(TupLabel(unknown, typ) |> Typ.temp)
+                  | Labeled(Some(lab), typ) =>
+                    if (List.mem(labels_to_drop, lab, ~equal=String.equal)) {
+                      None;
+                    } else {
+                      Some(
+                        TupLabel(Label(lab) |> Typ.temp, typ) |> Typ.temp,
+                      );
+                    }
                   }
-                }
-              },
+                },
               labeled_tup_info,
             );
           Typ.to_product(tys);
@@ -436,12 +487,13 @@ let group_by_label_statics =
       let (row_info: option(tuple_type), table_info, m) =
         analyze_table_argument((module S), ~ctx, m, table);
 
-      let expected_labels = Option.map(extract_labels, row_info);
+      let expected_labels = Option.map(~f=extract_labels, row_info);
       let (label, _, _, m) =
         analyze_label_to_info_map((module S), ~ctx, syn, pivot_label, m);
       let m =
         switch (pivot_label.term, expected_labels) {
-        | (Label(name), Some(expected)) when !List.mem(name, expected) =>
+        | (Label(name), Some(expected))
+            when !List.mem(expected, name, ~equal=String.equal) =>
           append_mark_exp(m, pivot_label, [InvalidLabel(name, expected)])
         | _ => m
         };
@@ -451,14 +503,9 @@ let group_by_label_statics =
           arg.annotation.ids,
           InfoExp({
             cls: Cls.Exp(Exp.cls_of_term(arg.term)),
-            elab_syn_ty: Prod([table_info.ty, unknown]) |> Typ.temp,
+            elab_syn_ty: Prod([table_info.elab_syn_ty, unknown]) |> Typ.temp,
+            syn_ty: Prod([table_info.syn_ty, unknown]) |> Typ.temp,
             marks: [],
-            ty:
-              fixed_typ(
-                ctx,
-                syn,
-                Prod([table_info.ty, unknown]) |> Typ.temp,
-              ),
             ana: syn,
             message: Message.Exp(Message.Default),
             warnings: [],
@@ -477,18 +524,20 @@ let group_by_label_statics =
         );
 
       let pivot_type =
-        Util.OptUtil.map2(
-          (entries: list(tuple_entry), label: string) => {
-            List.find_map(
+        Option.map2(
+          row_info, label, ~f=(entries: list(tuple_entry), label: string) => {
+          List.find_map(
+            ~f=
               entry =>
-                extract_label(entry) == Some(label)
+                Option.equal(
+                  String.equal,
+                  extract_label(entry),
+                  Some(label),
+                )
                   ? Some(extract_type(entry)) : None,
-              entries,
-            )
-          },
-          row_info,
-          label,
-        )
+            entries,
+          )
+        })
         |> Option.join;
 
       let m =
@@ -534,16 +583,17 @@ let to_lvs_statics =
       arg: Exp.t,
     ) => {
   open S;
-  let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn_info.ty);
+  let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn_info.elab_syn_ty);
   let (arg, _, m) = uexp_to_info_map(~ctx, ~ana=ty_in, arg, m);
+  let arg_ty = refined_by_ana(arg);
 
-  switch (Typ.normalize(ctx, arg.ty).term) {
+  switch (Typ.normalize(ctx, arg_ty).term) {
   | Prod(entries) =>
     let entries =
       Util.OptUtil.traverse(Typ.match_tup_optional_label, entries);
     switch (entries) {
     | Some(entries) =>
-      let val_typs = List.map(snd, entries);
+      let val_typs = List.map(~f=snd, entries);
       let joined_typ =
         Util.OptUtil.fold_left_opt(
           (acc, t) => Typ.meet(ctx, acc, t),
@@ -606,18 +656,21 @@ let omit_all_labels_statics =
       arg: Exp.t,
     ) => {
   S.(
-    let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn_info.ty);
+    let (ty_in, ty_out) =
+      MatchedTyp.arrow_tolerant(ctx, fn_info.elab_syn_ty);
     let (arg, _, m) = uexp_to_info_map(~ctx, ~ana=ty_in, arg, m);
+    let arg_ty = refined_by_ana(arg);
 
-    switch (Typ.normalize(ctx, arg.ty).term) {
+    switch (Typ.normalize(ctx, arg_ty).term) {
     | Prod(entries) =>
       let entries =
         List.map(
-          (e: Typ.t) =>
-            switch (e.term) {
-            | TupLabel(_, typ) => typ
-            | _ => e
-            },
+          ~f=
+            (e: Typ.t) =>
+              switch (e.term) {
+              | TupLabel(_, typ) => typ
+              | _ => e
+              },
           entries,
         );
 
@@ -683,7 +736,7 @@ let custom_statics_deferred_ap =
   S.(
     switch (kind, args) {
     | (ProjectLabels | SelectLabels | OmitLabels, [tup, ...labels])
-        when List.length(labels) > 0 =>
+        when !List.is_empty(labels) =>
       let (tup_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, tup, m);
       let (_, m) = validate_label_arguments((module S), ~ctx, labels, m);
 
@@ -722,8 +775,8 @@ let custom_statics_deferred_ap =
       let (args_info, m) = analyze_args_syn((module S), ~ctx, args, m);
       let combined_co_ctx =
         List.fold_left(
-          (acc, info) => CoCtx.union([acc, Info.exp_co_ctx(info)]),
-          fn_info.co_ctx,
+          ~f=(acc, info) => CoCtx.union([acc, Info.exp_co_ctx(info)]),
+          ~init=fn_info.co_ctx,
           args_info,
         );
 
@@ -740,8 +793,8 @@ let custom_statics_deferred_ap =
       let (args_info, m) = analyze_args_syn((module S), ~ctx, args, m);
       let combined_co_ctx =
         List.fold_left(
-          (acc, info) => CoCtx.union([acc, Info.exp_co_ctx(info)]),
-          fn_info.co_ctx,
+          ~f=(acc, info) => CoCtx.union([acc, Info.exp_co_ctx(info)]),
+          ~init=fn_info.co_ctx,
           args_info,
         );
 
@@ -757,14 +810,14 @@ let custom_statics_deferred_ap =
       let (args_info, m) = analyze_args_syn((module S), ~ctx, args, m);
       let combined_co_ctx =
         List.fold_left(
-          (acc, info) => CoCtx.union([acc, Info.exp_co_ctx(info)]),
-          fn_info.co_ctx,
+          ~f=(acc, info) => CoCtx.union([acc, Info.exp_co_ctx(info)]),
+          ~init=fn_info.co_ctx,
           args_info,
         );
 
       let ty_in' =
-        List.filter(e => Exp.is_deferral(e), args)
-        |> List.map(_ => unknown)
+        List.filter(~f=e => Exp.is_deferral(e), args)
+        |> List.map(~f=_ => unknown)
         |> Typ.to_product;
 
       add(

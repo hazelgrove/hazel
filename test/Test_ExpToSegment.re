@@ -66,6 +66,50 @@ let tests = (
   "ExpToSegment",
   [
     test_case(
+      "A constructor pattern's tuple argument is in its parentheses",
+      `Quick,
+      () =>
+      switch (Parser.to_term("fun R(w, h) -> w", ~root=Exp)) {
+      | Some(e) =>
+        check(
+          string,
+          "pattern",
+          "fun R(w, h) -> w",
+          print_seg(exp_to_segment(e)),
+        )
+      | None => Alcotest.fail("Failed to parse")
+      }
+    ),
+    test_case(
+      "A variant's tuple payload is in its application's parentheses",
+      `Quick,
+      () =>
+      switch (Parser.to_term("1 : (+ R(Float, Float))", ~root=Exp)) {
+      | Some({term: Asc(_, {term: Parens(t), _}), _}) =>
+        check(
+          string,
+          "type",
+          "+ R(Float, Float)",
+          print_seg(
+            TypToSegment.typ_to_segment(~settings=exp_to_segment_settings, t),
+          ),
+        )
+      | _ => Alcotest.fail("Failed to parse the ascription")
+      }
+    ),
+    test_case("A module is not wrapped in parentheses", `Quick, () =>
+      switch (Parser.to_term("let m = {let x = 1} in m", ~root=Exp)) {
+      | Some(e) =>
+        check(
+          string,
+          "module",
+          "let m = { let x = 1 } in m",
+          print_seg(exp_to_segment(e)),
+        )
+      | None => Alcotest.fail("Failed to parse")
+      }
+    ),
+    test_case(
       "Literals",
       `Quick,
       () => {
@@ -406,8 +450,8 @@ let tests = (
            the let tile with originally-present shards [0, 1] */
         let found =
           term.annotation.incomplete
-          |> List.exists(((_, mask: IdTagged.IdTag.incomplete_mask)) =>
-               mask.present == [0, 1]
+          |> List.exists(~f=((_, mask: IdTagged.IdTag.incomplete_mask)) =>
+               List.equal(Int.equal, mask.present, [0, 1])
              );
         check(bool, "let tile provenance recorded", true, found);
       }
@@ -431,7 +475,7 @@ let tests = (
       () => {
         let segment =
           Parser.to_term("1 |> 2 |> 3", ~root=Exp)
-          |> Option.get
+          |> Option.value_exn
           |> exp_to_segment;
         let serialized = print_seg(segment);
 
@@ -629,11 +673,11 @@ let roundtrip_test = (~known_equiv_gap=false, name: string, input: string) =>
    ephemeral by design. */
 let rec tile_ids = (seg: Segment.t): list(string) =>
   seg
-  |> List.concat_map((p: Piece.t) =>
+  |> List.concat_map(~f=(p: Piece.t) =>
        switch (p) {
        | Tile(t) =>
          [Tile.token(t, 0) ++ ":" ++ Id.to_string(t.id)]
-         @ List.concat_map(tile_ids, t.children)
+         @ List.concat_map(~f=tile_ids, t.children)
        | Secondary(_)
        | Grout(_) => []
        | Projector(pr) => ["PROJ:" ++ Id.to_string(pr.id)]
@@ -1664,11 +1708,14 @@ let arb_segment_fixpoint =
       | Some(seg) =>
         let term = MakeTerm.go(seg).term;
         let seg2 = exp_to_segment_roundtrip(term);
-        print_seg(seg) == print_seg(seg2)
-        && tile_ids(seg) == tile_ids(seg2)
+        String.equal(print_seg(seg), print_seg(seg2))
+        && List.equal(String.equal, tile_ids(seg), tile_ids(seg2))
         && Segment.equiv_mod_grout(seg, seg2)
         /* P3 closure: reparsing the print gives the same term */
-        && Language.Exp.fast_equal_with_lexemes(term, MakeTerm.go(seg2).term);
+        && Language.Exp.fast_equal_with_annotations(
+             term,
+             MakeTerm.go(seg2).term,
+           );
       };
     },
   );
@@ -1686,25 +1733,26 @@ let perturb_spaces = (seed: int, text: string): string => {
     k^ mod 6;
   };
   String.iter(
-    c => {
-      if (c == '"') {
-        in_string := ! in_string^;
-      };
-      if (c == ' ' && ! in_string^) {
-        switch (next()) {
-        | 0 => emit("  ")
-        | 1 => emit("\n")
-        | 2 => emit(" \n ")
-        | 3 => emit(" #c# ")
-        | _ => emit(" ")
+    ~f=
+      c => {
+        if (Char.equal(c, '"')) {
+          in_string := ! in_string^;
         };
-      } else {
-        emit(String.make(1, c));
-      };
-    },
+        if (Char.equal(c, ' ') && ! in_string^) {
+          switch (next()) {
+          | 0 => emit("  ")
+          | 1 => emit("\n")
+          | 2 => emit(" \n ")
+          | 3 => emit(" #c# ")
+          | _ => emit(" ")
+          };
+        } else {
+          emit(String.make(1, c));
+        };
+      },
     text,
   );
-  String.concat("", List.rev(out^));
+  String.concat(List.rev(out^));
 };
 
 let arb_perturbed_fixpoint =
@@ -1714,7 +1762,7 @@ let arb_perturbed_fixpoint =
     ~count=50,
     QCheck.pair(
       QCheck_Util.arb_exp(~minimal_idents=true, 5),
-      QCheck.small_nat,
+      QCheck.nat_small,
     ),
     ((exp, seed)) => {
       let text =
@@ -1730,11 +1778,14 @@ let arb_perturbed_fixpoint =
       | Some(seg) =>
         let term = MakeTerm.go(seg).term;
         let seg2 = exp_to_segment_roundtrip(term);
-        print_seg(seg) == print_seg(seg2)
-        && tile_ids(seg) == tile_ids(seg2)
+        String.equal(print_seg(seg), print_seg(seg2))
+        && List.equal(String.equal, tile_ids(seg), tile_ids(seg2))
         && Segment.equiv_mod_grout(seg, seg2)
         /* P3 closure: reparsing the print gives the same term */
-        && Language.Exp.fast_equal_with_lexemes(term, MakeTerm.go(seg2).term);
+        && Language.Exp.fast_equal_with_annotations(
+             term,
+             MakeTerm.go(seg2).term,
+           );
       };
     },
   );
@@ -1760,7 +1811,11 @@ let pad_ids_tests = (
         Alcotest.(check(bool))(
           "two pads agree",
           true,
-          PadIds.pad_ids(3, [base]) == PadIds.pad_ids(3, [base]),
+          List.equal(
+            Id.equal,
+            PadIds.pad_ids(3, [base]),
+            PadIds.pad_ids(3, [base]),
+          ),
         );
       },
     ),
@@ -1771,11 +1826,11 @@ let pad_ids_tests = (
         let base = Id.mk();
         let a = PadIds.pad_ids(2, [base, base]);
         let b = PadIds.pad_ids(2, [base, base]);
-        Alcotest.(check(bool))("stable", true, a == b);
+        Alcotest.(check(bool))("stable", true, List.equal(Id.equal, a, b));
         Alcotest.(check(bool))(
           "no dups",
           true,
-          List.length(List.sort_uniq(Id.compare, a)) == 2,
+          List.length(List.dedup_and_sort(~compare=Id.compare, a)) == 2,
         );
       },
     ),
@@ -1784,7 +1839,7 @@ let pad_ids_tests = (
       `Quick,
       () => {
         let base = Id.mk();
-        let padded = PadIds.pad_ids(4, [base]) |> List.tl;
+        let padded = PadIds.pad_ids(4, [base]) |> List.tl_exn;
         let nexts = [
           Id.next(base),
           Id.next(Id.next(base)),
@@ -1793,7 +1848,10 @@ let pad_ids_tests = (
         Alcotest.(check(bool))(
           "disjoint from next chain",
           true,
-          List.for_all(id => !List.mem(id, nexts), padded),
+          List.for_all(
+            ~f=id => !List.mem(nexts, id, ~equal=Id.equal),
+            padded,
+          ),
         );
       },
     ),
@@ -1822,7 +1880,216 @@ let pad_ids_tests = (
         Alcotest.(check(int))(
           "no duplicate tile ids",
           List.length(ids),
-          List.length(List.sort_uniq(compare, ids)),
+          List.length(List.dedup_and_sort(~compare=String.compare, ids)),
+        );
+      },
+    ),
+  ],
+);
+
+/* A type binder statics renamed (Typ.unshadow) prints as the user wrote it,
+   so results and the stepper show the program's own names. */
+/* [text], parsed, with each type variable written as a key of
+   [renamings] renamed to its value. */
+let parse_renaming = (renamings, text) => {
+  let rename = x =>
+    List.Assoc.find(renamings, TyVar.written(x), ~equal=String.equal)
+    |> Option.value(~default=x);
+  switch (Parser.to_term(text, ~root=Exp)) {
+  | Some(exp) =>
+    Exp.map_term(
+      ~f_typ=
+        (continue, ty) =>
+          continue(
+            switch (Typ.var_of(ty)) {
+            | Some(x) => {
+                ...ty,
+                term: (Var(rename(x)): Typ.term),
+              }
+            | None => ty
+            },
+          ),
+      ~f_tpat=
+        (continue, tp) =>
+          continue(
+            Option.value_map(TPat.tyvar_of_utpat(tp), ~default=tp, ~f=x =>
+              TPat.rename(rename(x), tp)
+            ),
+          ),
+      exp,
+    )
+  | None => fail("parse failure: " ++ text)
+  };
+};
+
+let prints_as = (expected, exp) =>
+  check(
+    string,
+    expected,
+    print_seg(exp_to_segment(parse_renaming([], expected))),
+    print_seg(exp_to_segment(exp)),
+  );
+
+let renamed_binder_tests = (
+  "ExpToSegment.RenamedBinder",
+  [
+    test_case(
+      "renamed binders print as written where nothing in scope prints so",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T -> (? : T -> poly T -> T)",
+        parse_renaming(
+          [
+            ("Ta", TyVar_Util.renamed("T", 1)),
+            ("Tb", TyVar_Util.renamed("T", 2)),
+          ],
+          "typfun Ta -> (? : Ta -> poly Tb -> Tb)",
+        ),
+      )
+    ),
+    test_case(
+      "a renamed binder whose scope uses its written name prints apart",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T1 -> ((? : T), (? : T1))",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "typfun Ta -> ((? : T), (? : Ta))",
+        ),
+      )
+    ),
+    /* The printer does not know what is in scope where the term is read,
+       so a number could make the name one bound there. */
+    test_case(
+      "a renaming bound outside the term prints as written", `Quick, () =>
+      prints_as(
+        "((? : T), (? : T))",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "((? : T), (? : Ta))",
+        ),
+      )
+    ),
+    test_case(
+      "a renamed binder whose scope uses another renaming of its name prints apart",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T2 -> ((? : T), (? : T2))",
+        parse_renaming(
+          [
+            ("Ta", TyVar_Util.renamed("T", 1)),
+            ("Tb", TyVar_Util.renamed("T", 2)),
+          ],
+          "typfun Tb -> ((? : Ta), (? : Tb))",
+        ),
+      )
+    ),
+    /* A binder written where its name was free can end up, by substitution,
+       around a renaming of that name. Its whole scope is in the term, so
+       it is the one printed apart; the renaming keeps `T1` for where it
+       prints apart itself. */
+    test_case(
+      "a written binder under a renaming of its name that its scope uses prints apart",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T -> typfun T2 -> (? : T)",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "typfun Ta -> typfun T -> (? : Ta)",
+        ),
+      )
+    ),
+    test_case(
+      "a written binder whose scope uses a renaming bound outside the term prints apart",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T2 -> (? : T)",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "typfun T -> (? : Ta)",
+        ),
+      )
+    ),
+    /* A sum's constructor is not a type variable: it neither makes a binder
+       of its name print apart nor prints as one. */
+    test_case(
+      "a renamed binder whose scope holds a constructor of its name prints as written",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T -> fun (x : T(Int) + C(T)) -> x",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "typfun Ta -> fun (x : T(Int) + C(Ta)) -> x",
+        ),
+      )
+    ),
+    test_case(
+      "a constructor named as a binder printed apart keeps its name",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T2 -> fun (x : T -> (T(Int) + C(T2))) -> x",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "typfun T -> fun (x : Ta -> (T(Int) + C(T))) -> x",
+        ),
+      )
+    ),
+    test_case("a renaming apart takes no name the term writes", `Quick, () =>
+      prints_as(
+        "typfun T2 -> ((? : T), (? : T1), (? : T2))",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "typfun Ta -> ((? : T), (? : T1), (? : Ta))",
+        ),
+      )
+    ),
+    test_case(
+      "a renamed type binder prints as written",
+      `Quick,
+      () => {
+        let written =
+          switch (Parser.to_term("typfun y -> (? : y)", ~root=Exp)) {
+          | Some(e) => e
+          | None => fail("parse failure")
+          };
+        let renamed =
+          switch (Exp.unwrap(written)) {
+          | (TypFun(tp, body, name), rewrap) =>
+            TypFun(
+              TPat.rename(TyVar_Util.renamed("y", 1), tp),
+              Exp.map_term(
+                ~f_typ=
+                  (_, ty) =>
+                    Typ.resolve_vars(
+                      Ctx.extend_tvar(
+                        Ctx.empty,
+                        {
+                          name: TyVar_Util.renamed("y", 1),
+                          id: TPat.rep_id(tp),
+                          kind: Abstract,
+                        },
+                      ),
+                      ty,
+                    ),
+                body,
+              ),
+              name,
+            )
+            |> rewrap
+          | _ => fail("expected a type function")
+          };
+        check(
+          string,
+          "printed",
+          print_seg(exp_to_segment(written)),
+          print_seg(exp_to_segment(renamed)),
         );
       },
     ),
@@ -1830,7 +2097,7 @@ let pad_ids_tests = (
 );
 
 let all = [
-  spacing_tests,
+  renamed_binder_tests,
   tests,
   pad_ids_tests,
   roundtrip_tests,

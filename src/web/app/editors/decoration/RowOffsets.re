@@ -9,21 +9,12 @@
    (precedent: Code.MkDeferredLinebreaks). Assumes offside consumers
    render within the same editor pass as the reset. */
 
-let table: Hashtbl.t(int, int) = Hashtbl.create(16);
+let table: Hashtbl.t(int, int) = Hashtbl.create(~size=16, (module Int));
 
-let reset = (): unit => Hashtbl.reset(table);
-
-let claim = (~row: int, ~until_col: int): unit => {
-  let prev =
-    switch (Hashtbl.find_opt(table, row)) {
-    | Some(c) => c
-    | None => 0
-    };
-  Hashtbl.replace(table, row, max(prev, until_col));
-};
+let reset = (): unit => Hashtbl.clear(table);
 
 let claimed = (~row: int): int =>
-  switch (Hashtbl.find_opt(table, row)) {
-  | Some(c) => c
-  | None => 0
-  };
+  Hashtbl.find(table, row) |> Option.value(~default=0);
+
+let claim = (~row: int, ~until_col: int): unit =>
+  Hashtbl.set(table, ~key=row, ~data=max(claimed(~row), until_col));

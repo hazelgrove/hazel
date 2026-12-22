@@ -94,13 +94,19 @@ module Model = {
   type state = Page.Model.t;
 
   [@deriving (show({with_path: false}), sexp, yojson)]
-  type t = {
-    current: state,
-    undo_stack: list(Updated.t(state)),
-    redo_stack: list(Updated.t(state)),
+  type entry = {
+    state,
+    focus: option(Haz3lcore.FocusEffect.snapshot),
   };
 
-  let equal = (===);
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type t = {
+    current: state,
+    undo_stack: list(Updated.t(entry)),
+    redo_stack: list(Updated.t(entry)),
+  };
+
+  let equal = phys_equal;
 
   let load = () => {
     current: Page.Store.load(),
@@ -128,12 +134,14 @@ module Update = {
   let keep_environment = (~from: Model.state, state: Model.state): Model.state => {
     let (f, g) = (from.globals, state.globals);
     let visible_rows =
-      Editors.Model.editor_key(from.editors)
-      == Editors.Model.editor_key(state.editors)
+      String.equal(
+        Editors.Model.editor_key(from.editors),
+        Editors.Model.editor_key(state.editors),
+      )
         ? f.visible_rows : None;
-    f.font_metrics == g.font_metrics
-    && f.meta_down == g.meta_down
-    && visible_rows == g.visible_rows
+    FontMetrics.equal(f.font_metrics, g.font_metrics)
+    && Bool.equal(f.meta_down, g.meta_down)
+    && Option.equal(Globals.VisibleRows.equal, visible_rows, g.visible_rows)
       ? state
       : {
         ...state,
@@ -158,47 +166,60 @@ module Update = {
         action: t,
         model: Model.t,
       )
-      : Updated.t(Model.t) =>
+      : Updated.t(Model.t) => {
+    let focus = Haz3lcore.FocusEffect.capture();
     switch (action) {
     | Globals(Undo) =>
       switch (model.undo_stack) {
       | [] =>
         print_endline("Cannot undo");
         model |> Updated.raise_invalid_action;
-      | [x, ...rest] => {
+      | [x, ...rest] =>
+        Haz3lcore.FocusEffect.restore(x.model.focus);
+        {
           ...x,
           model: {
-            current: keep_environment(~from=model.current, x.model),
+            current: keep_environment(~from=model.current, x.model.state),
             undo_stack: rest,
             redo_stack: [
               {
                 ...x,
-                model: model.current,
+                model:
+                  Model.{
+                    state: model.current,
+                    focus,
+                  },
               },
               ...compact_head(model.redo_stack),
             ],
           },
-        }
+        };
       }
     | Globals(Redo) =>
       switch (model.redo_stack) {
       | [] =>
         print_endline("Cannot redo");
         model |> Updated.raise_invalid_action;
-      | [x, ...rest] => {
+      | [x, ...rest] =>
+        Haz3lcore.FocusEffect.restore(x.model.focus);
+        {
           ...x,
           model: {
-            current: keep_environment(~from=model.current, x.model),
+            current: keep_environment(~from=model.current, x.model.state),
             undo_stack: [
               {
                 ...x,
-                model: model.current,
+                model:
+                  Model.{
+                    state: model.current,
+                    focus,
+                  },
               },
               ...compact_head(model.undo_stack),
             ],
             redo_stack: rest,
           },
-        }
+        };
       }
     | action =>
       let current =
@@ -213,13 +234,21 @@ module Update = {
         let new_stack = [
           {
             ...current,
-            model: model.current,
+            model:
+              Model.{
+                state: model.current,
+                focus,
+              },
           },
           ...compact_head(model.undo_stack),
         ];
         /* capped even when cap_undo_stack is off */
         let undo_stack =
-          List.filteri((i, _) => i < capped_undo_stack_size, new_stack);
+          if (model.current.globals.settings.cap_undo_stack) {
+            List.filteri(~f=(i, _) => i < capped_undo_stack_size, new_stack);
+          } else {
+            new_stack;
+          };
         {
           ...current,
           model: {
@@ -239,6 +268,7 @@ module Update = {
         };
       };
     };
+  };
 
   let calculate =
       (

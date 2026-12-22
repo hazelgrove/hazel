@@ -42,7 +42,8 @@ let ctx_ref: ref(Ctx.t) = ref(Ctx.empty);
    (the constructor annotations of the Html/Attr/Cmd/Sub modules). Resolving
    one walks the module's signature, so the result is memoized per path;
    the builtin context is constant after set_ctx, which clears the memo. */
-let path_memo: Hashtbl.t((string, string), Typ.t) = Hashtbl.create(16);
+let path_memo: Stdlib.Hashtbl.t((TyVar.t, string), Typ.t) =
+  Stdlib.Hashtbl.create(16);
 
 /* Whether a constructor's own type is consistent with the type it is
    ascribed, remembered by the two types' Merkle hashes (TypHash). A
@@ -53,20 +54,20 @@ let path_memo: Hashtbl.t((string, string), Typ.t) = Hashtbl.create(16);
    identity misses; their hashes do not. The builtin context is constant
    (set_ctx clears this), and is_consistent ignores an Unknown's provenance,
    as the hash does, so the answer depends only on the two hashes. */
-let consistent_memo: Hashtbl.t((int, int, int, int), bool) =
-  Hashtbl.create(64);
+let consistent_memo: Stdlib.Hashtbl.t((TypHash.t, TypHash.t), bool) =
+  Stdlib.Hashtbl.create(64);
 let consistent_by_hash = (a: Typ.t, b: Typ.t, compute: unit => bool): bool =>
   switch (TypHash.hash(a), TypHash.hash(b)) {
-  | (Some((a1, a2)), Some((b1, b2))) =>
-    let key = (a1, a2, b1, b2);
-    switch (Hashtbl.find_opt(consistent_memo, key)) {
+  | (Some(ha), Some(hb)) =>
+    let key = (ha, hb);
+    switch (Stdlib.Hashtbl.find_opt(consistent_memo, key)) {
     | Some(r) => r
     | None =>
       let r = compute();
-      if (Hashtbl.length(consistent_memo) > 4096) {
-        Hashtbl.reset(consistent_memo);
+      if (Stdlib.Hashtbl.length(consistent_memo) > 4096) {
+        Stdlib.Hashtbl.reset(consistent_memo);
       };
-      Hashtbl.replace(consistent_memo, key, r);
+      Stdlib.Hashtbl.replace(consistent_memo, key, r);
       r;
     };
   | _ => compute()
@@ -105,7 +106,7 @@ let unrolled = (t: Typ.t): option(Typ.t) =>
    cells, and when a list has the type, so has every tail of it. The
    builtin context is constant (set_ctx clears this), as for
    consistent_memo. */
-let has_type: ref(Util.IdentityTable.t(Obj.t, list((int, int)))) =
+let has_type: ref(Util.IdentityTable.t(Obj.t, list(TypHash.t))) =
   ref(Util.IdentityTable.create());
 /* Only values with parts are remembered: an atom or a bare constructor
    is checked in one match, cheaper than a lookup, and remembering every
@@ -122,22 +123,22 @@ let known_to_have = (d: DHExp.t, t: Typ.t): bool =>
   switch (type_key(d), TypHash.hash(t)) {
   | (Some(k), Some(h)) =>
     switch (Util.IdentityTable.find_opt(has_type^, k)) {
-    | Some(hs) => List.mem(h, hs)
+    | Some(hs) => List.mem(hs, h, ~equal=Poly.equal)
     | None => false
     }
   | _ => false
   };
-let remember_has = (key: Obj.t, h: (int, int)): unit => {
+let remember_has = (key: Obj.t, h: TypHash.t): unit => {
   let hs =
     Util.IdentityTable.find_opt(has_type^, key) |> Option.value(~default=[]);
-  if (!List.mem(h, hs)) {
+  if (!List.mem(hs, h, ~equal=Poly.equal)) {
     Util.IdentityTable.replace(has_type^, key, [h, ...hs]);
   };
 };
 /* After a recursive push of Asc(e, t): if it gave e back, e has t. */
 let noted = (e: DHExp.t, t: Typ.t, r: option(DHExp.t)): option(DHExp.t) => {
   switch (r, TypHash.hash(t)) {
-  | (Some(r'), Some(h)) when r' === e =>
+  | (Some(r'), Some(h)) when phys_equal(r', e) =>
     switch (DHExp.term_of(e)) {
     | ListLit([_, ..._] as ds) =>
       let rec tails = (l: list(DHExp.t)) =>
@@ -160,18 +161,18 @@ let noted = (e: DHExp.t, t: Typ.t, r: option(DHExp.t)): option(DHExp.t) => {
 };
 let set_ctx = (ctx: Ctx.t) => {
   ctx_ref := ctx;
-  Hashtbl.reset(path_memo);
-  Hashtbl.reset(consistent_memo);
+  Stdlib.Hashtbl.reset(path_memo);
+  Stdlib.Hashtbl.reset(consistent_memo);
   has_type := Util.IdentityTable.create();
 };
 let resolve = (ctx: Ctx.t, t: Typ.t): Typ.t =>
   switch (Typ.term_of(t)) {
   | ProdProjection({term: Var(m), _}, {term: Label(l), _}) =>
-    switch (Hashtbl.find_opt(path_memo, (m, l))) {
+    switch (Stdlib.Hashtbl.find_opt(path_memo, (m, l))) {
     | Some(r) => r
     | None =>
       let r = Typ.weak_head_normalize(ctx, t);
-      Hashtbl.replace(path_memo, (m, l), r);
+      Stdlib.Hashtbl.replace(path_memo, (m, l), r);
       r;
     }
   | _ => Typ.weak_head_normalize(ctx, t)
@@ -185,7 +186,7 @@ let resolve = (ctx: Ctx.t, t: Typ.t): Typ.t =>
    recursive push can give a part back unchanged; a stepwise one wraps
    each part in a new ascription. */
 let unchanged = (ds: list(DHExp.t), ds': list(DHExp.t)): bool =>
-  List.for_all2((d, d') => d === d', ds, ds');
+  List.for_all2_exn(ds, ds', ~f=(d, d') => phys_equal(d, d'));
 
 /* Whether [ty_rec], resolved and unrolled, is consistent with [ty]. A
    self-loop has no unrolling and is consistent with nothing. */
@@ -236,7 +237,7 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
       transition(~recursive, Asc(e, t) |> DHExp.fresh)
     | (Closure(ce, d), t) =>
       transition(~recursive, Asc(d, t |> Typ.fresh) |> DHExp.fresh)
-      |> Option.map(d => Closure(ce, d) |> DHExp.fresh)
+      |> Option.map(~f=d => Closure(ce, d) |> DHExp.fresh)
     | (Fun(p, body, closure_ty, name), Arrow(t1, t2)) =>
       Some(
         IdTagged.fast_copy(
@@ -251,7 +252,7 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
     | (TupLabel(l, inner), TupLabel(_l2, inner_ty)) =>
       // TODO Figure out what to do if the labels don't match
       let inner' = recur(Asc(inner, inner_ty) |> DHExp.fresh);
-      inner' === inner
+      phys_equal(inner', inner)
         ? Some(e)
         : Some(
             IdTagged.fast_copy(
@@ -268,7 +269,7 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
          stuck; statics has already marked it. */
       let members =
         Typ.sig_members_closed(sig_items)
-        |> List.filter_map(((m: Sig.member, ty)) =>
+        |> List.filter_map(~f=((m: Sig.member, ty)) =>
              switch (m) {
              | Val(x, _) => Some((x, ty))
              | TypeManifest(_)
@@ -277,17 +278,17 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
            )
         /* Last declaration of a name wins. */
         |> List.rev
-        |> Util.ListUtil.dedup_f(((x, _), (y, _)) => x == y)
+        |> Util.ListUtil.dedup_f(((x, _), (y, _)) => String.equal(x, y))
         |> List.rev;
       let picked =
         members
-        |> List.map(((x, ty)) =>
+        |> List.map(~f=((x, ty)) =>
              Mod.modval_lookup(items, x)
-             |> Option.map(v =>
+             |> Option.map(~f=v =>
                   Mod.fresh(ModVal(x, recur(Asc(v, ty) |> DHExp.fresh)))
                 )
            )
-        |> Util.OptUtil.sequence;
+        |> Option.all;
       switch (picked) {
       | Some(items') =>
         Some(
@@ -300,7 +301,9 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
       };
     | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
       let es' =
-        List.map2((e, ty) => recur(Asc(e, ty) |> DHExp.fresh), es, tys);
+        List.map2_exn(es, tys, ~f=(e, ty) =>
+          recur(Asc(e, ty) |> DHExp.fresh)
+        );
       unchanged(es, es')
         ? Some(e)
         : Some(
@@ -323,7 +326,7 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
       | (Bool(_), _) => None
       }
     | (ListLit(ds), List(ty)) =>
-      let ds' = List.map(d => recur(Asc(d, ty) |> DHExp.fresh), ds);
+      let ds' = List.map(~f=d => recur(Asc(d, ty) |> DHExp.fresh), ds);
       unchanged(ds, ds')
         ? Some(e)
         : Some(
@@ -335,7 +338,7 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
     | (Cons(d1, d2), List(ty)) =>
       let d1' = recur(Asc(d1, ty) |> DHExp.fresh);
       let d2' = recur(Asc(d2, t) |> DHExp.fresh);
-      d1' === d1 && d2' === d2
+      phys_equal(d1', d1) && phys_equal(d2', d2)
         ? Some(e)
         : Some(
             IdTagged.fast_copy(
@@ -379,7 +382,7 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
           Match(
             scrut,
             List.map(
-              ((p, body)) => (p, Asc(body, t) |> DHExp.fresh),
+              ~f=((p, body)) => (p, Asc(body, t) |> DHExp.fresh),
               rules,
             ),
           )
@@ -392,7 +395,7 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
           {term: Constructor(c, Some(Some({term: Arrow(_, sumt), _}))), _} as con,
           payload,
         ),
-        Sum(m) as sumt',
+        Sum(m),
       )
         when
           consistent_by_hash(sumt, t, () =>
@@ -402,7 +405,7 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
       switch (entry) {
       | Some(Some(t')) =>
         let payload' = recur(Asc(payload, t') |> DHExp.fresh);
-        payload' === payload
+        phys_equal(payload', payload)
           ? Some(e)
           : Some(
               IdTagged.fast_copy(
@@ -433,7 +436,12 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
     | (Test(_), Prod([])) => Some(e)
     /* A quotation is a value of type Exp. */
     | (Quote(_), _)
-        when Typ.is_consistent(ctx, t, Typ.temp(Var("Exp"): Typ.term)) =>
+        when
+          Typ.is_consistent(
+            ctx,
+            t,
+            Typ.temp(Var(TyVar.of_written("Exp")): Typ.term),
+          ) =>
       Some(e)
     // These are non-value cases we're handling to process ascriptions as early as possible
     | (BinOp(bin_op, _, _), _) =>

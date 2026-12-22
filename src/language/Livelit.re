@@ -158,8 +158,10 @@ module Js: BuiltinLivelit = {
           ~attrs=[
             Attr.type_("text"),
             Attr.value(code),
-            Attr.on_keydown(_ => Virtual_dom.Vdom.Effect.Stop_propagation),
-            Attr.on_input((_, v: string) => {
+            Attr.on_keydown_js_of_ocaml(_ =>
+              Virtual_dom.Vdom.Effect.Stop_propagation
+            ),
+            Attr.on_input_js_of_ocaml((_, v: string) => {
               /* Update the code, keep the same result */
               send_action(
                 SetModel({
@@ -174,7 +176,7 @@ module Js: BuiltinLivelit = {
         /* Compute button */
         Node.button(
           ~attrs=[
-            Attr.on_click(_ => {
+            Attr.on_click_js_of_ocaml(_ => {
               /* Evaluate the code and set the result */
               let evaluated =
                 Js_of_ocaml.Js.Unsafe.eval_string("String(" ++ code ++ ")");
@@ -202,4 +204,5 @@ module Js: BuiltinLivelit = {
   };
 };
 
-let livelits: list(raw_livelit) = [(module Js)] |> List.map(raw_of_builtin);
+let livelits: list(raw_livelit) =
+  [(module Js)] |> List.map(~f=raw_of_builtin);

@@ -4,7 +4,7 @@ open ProjectorBase;
 open Language;
 open CardTypes;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
 type mode =
   | Show
   | Choose(int)
@@ -71,13 +71,13 @@ module SyntaxTerm = {
     switch (
       info.syntax
       |> info.utility.seg_to_term
-      |> OptUtil.and_then(CardSyntax.any_to_state)
+      |> Option.bind(~f=CardSyntax.any_to_state)
     ) {
     | None => 0
     | Some((_, Card(_)))
     | Some((_, Hand([_]))) => 5
     | Some((_, Hand(hand))) =>
-      Float.ceil(
+      Float.round_up(
         4.6 +. 817. /. 1000. *. (Float.of_int(List.length(hand)) -. 1.),
       )
       |> Float.to_int
@@ -147,13 +147,13 @@ module Singleton = {
             }
           ),
         ),
-        Attr.on_mousedown(on_mousedown),
+        Attr.on_mousedown_js_of_ocaml(on_mousedown),
       ],
       [
         switch (mode) {
-        | Show => CardView.Card.view(sort, card)
+        | Show => CardView.Card.view((sort, card))
         | Choose(_) => Chooser.view(info, parent, sort, card, None)
-        | Flipped => CardView.Card.view(sort, card)
+        | Flipped => CardView.Card.view((sort, card))
         },
       ],
     );
@@ -199,16 +199,16 @@ module CardInHand = {
             }
           ),
         ),
-        Attr.on_mousedown(on_mousedown),
+        Attr.on_mousedown_js_of_ocaml(on_mousedown),
       ],
       [
         switch (mode) {
-        | Show => CardView.Card.view(sort, card)
+        | Show => CardView.Card.view((sort, card))
         | Choose(cidx) =>
           cidx == index
             ? Chooser.view(info, parent, sort, card, Some(index))
-            : CardView.Card.view(sort, card)
-        | Flipped => CardView.Card.view(sort, card)
+            : CardView.Card.view((sort, card))
+        | Flipped => CardView.Card.view((sort, card))
         },
       ],
     );
@@ -236,7 +236,7 @@ module Hand = {
           "style",
           Printf.sprintf(
             "position: absolute; left: %fpx; z-index: %d;",
-            mode == Flipped ? 0. : float_of_int(index) *. 8.5,
+            equal_mode(mode, Flipped) ? 0. : float_of_int(index) *. 8.5,
             100 + index,
           ),
         ),
@@ -253,15 +253,15 @@ module Hand = {
           "style",
           Printf.sprintf(
             "width: %fpx;",
-            hand == []
+            List.is_empty(hand)
               ? 37. : 8.5 *. float_of_int(List.length(hand) - 1) +. 37.,
           ),
         ),
       ],
-      hand == []
+      List.is_empty(hand)
         ? [CardView.Empty.view]
         : List.mapi(
-            card_wrapper(info, info.id, mode, parent, local, sort),
+            ~f=card_wrapper(info, info.id, mode, parent, local, sort),
             hand,
           ),
     );
@@ -282,7 +282,8 @@ module M: Projector = {
   let elaborate_syntax = false;
 
   let init = (info: TermBase.Any.t, _) =>
-    SyntaxTerm.get_opt(info) != None ? Some(({mode: Show}, None)) : None;
+    Option.is_some(SyntaxTerm.get_opt(info))
+      ? Some(({mode: Show}, None)) : None;
 
   let placeholder = (_, info, _splice_size): ProjectorCore.Shape.t => {
     horizontal: SyntaxTerm.width_of_any(info),

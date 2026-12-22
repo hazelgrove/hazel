@@ -3,26 +3,27 @@ open Node;
 open Util.WebUtil;
 open Haz3lcore;
 open Language;
+open Poly;
 
 /* If you are adding docs here for new syntax, see PipelineExp.re
  * which documents the simplest way to add a new form. */
 
 let feedback_view = (message, up_active, up_action, down_active, down_action) => {
-  div(
-    ~attrs=[clss(["feedback"])],
+  div_c(
+    "feedback",
     [
-      div(~attrs=[clss(["message"])], [text(message)]),
+      div_c("message", [text(message)]),
       div(
         ~attrs=[
           clss(["option"] @ (up_active ? ["active"] : [])),
-          Attr.on_click(up_action),
+          Attr.on_click_js_of_ocaml(up_action),
         ],
         [text("👍")],
       ),
       div(
         ~attrs=[
           clss(["option"] @ (down_active ? ["active"] : [])),
-          Attr.on_click(down_action),
+          Attr.on_click_js_of_ocaml(down_action),
         ],
         [text("👎")],
       ),
@@ -99,20 +100,21 @@ let highlight =
   let classes = clss(["highlight-" ++ c, "clickable"]);
   let attrs = [
     classes,
-    Attr.on_mouseenter(_ =>
+    Attr.on_mouseenter_js_of_ocaml(_ =>
       globals.inject_global(Set(ExplainThis(SetHighlight(Hover(id)))))
     ),
-    Attr.on_mouseleave(_ =>
+    Attr.on_mouseleave_js_of_ocaml(_ =>
       globals.inject_global(Set(ExplainThis(SetHighlight(UnsetHover))))
     ),
-    Attr.on_click(_ => globals.inject_global(JumpToTile(id))),
+    Attr.on_click_js_of_ocaml(_ => globals.inject_global(JumpToTile(id))),
   ];
   (Node.span(~attrs, msg), mapping);
 };
 
 let memo_parse =
-  Core.Memo.general(~cache_size_bound=1000, code =>
-    Parser.to_zipper(~root=Exp, String.trim(code))
+  Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly, ~cache_size_bound=1000, code =>
+    Parser.to_zipper(~root=Exp, String.strip(code))
   );
 
 /*
@@ -133,12 +135,13 @@ let mk_translation_doc =
     | Omd.Concat(_, items) =>
       let (nodes, mapping) =
         List.fold_left(
-          ((msg, mapping), item) => {
-            let (translated_item, mapping) =
-              translate_inline(item, [], mapping, ~inject);
-            (List.concat([msg, translated_item]), mapping);
-          },
-          ([], mapping),
+          ~f=
+            ((msg, mapping), item) => {
+              let (translated_item, mapping) =
+                translate_inline(item, [], mapping, ~inject);
+              (List.concat([msg, translated_item]), mapping);
+            },
+          ~init=([], mapping),
           items,
         );
       (List.append(msg, nodes), mapping);
@@ -146,11 +149,7 @@ let mk_translation_doc =
     | Omd.Code(_, d) => (List.append(msg, [code_node(d)]), mapping)
     | Omd.Link(_, {label, destination, _}) =>
       let (d, mapping) = translate_inline(label, [], mapping, ~inject);
-      let id =
-        switch (Id.of_string(destination)) {
-        | Some(id) => id
-        | None => Id.invalid
-        };
+      let id = Option.value(Id.of_string(destination), ~default=Id.invalid);
       let (inner_msg, mapping) =
         highlight(~globals, ~inject, d, id, mapping);
       (List.append(msg, [inner_msg]), mapping);
@@ -184,108 +183,114 @@ let mk_translation_doc =
           (doc: Omd.doc, mapping: ColorSteps.t)
           : (list(Node.t), ColorSteps.t) => {
     List.fold_left(
-      ((msg, mapping), elem) => {
-        switch (elem) {
-        | Omd.Paragraph(_, d) =>
-          /* Each markdown paragraph renders as its own <p> so that blank
-             lines in the source produce visible paragraph breaks.
-             (Soft line breaks inside a paragraph are already handled by
-             [translate_inline] as <br>.) */
-          let (p_nodes, mapping) = translate_inline(d, [], mapping, ~inject);
-          (List.append(msg, [Node.p(p_nodes)]), mapping);
-        | Omd.Heading(_, level, d) =>
-          let (inline_nodes, mapping) =
-            translate_inline(d, [], mapping, ~inject);
-          let heading_node =
-            switch (level) {
-            | 1 => Node.h1(inline_nodes)
-            | 2 => Node.h2(inline_nodes)
-            | 3 => Node.h3(inline_nodes)
-            | 4 => Node.h4(inline_nodes)
-            | 5 => Node.h5(inline_nodes)
-            | _ => Node.h6(inline_nodes)
-            };
-          (List.append(msg, [heading_node]), mapping);
-        | Omd.Thematic_break(_) => (List.append(msg, [Node.hr()]), mapping)
-        | Omd.Code_block(_, lang, code) =>
-          let core = globals.settings.core;
-          let plain = () => Node.pre([Node.code([Node.text(code)])]);
-          let hazel_settings =
-            switch (String.trim(lang)) {
-            | "hazel" => Some(core)
-            | "hazelnoeval" =>
-              Some({
-                ...core,
-                dynamics: false,
-              })
-            | "hazelnostatics" =>
-              Some({
-                ...core,
-                statics: false,
-                dynamics: false,
-              })
-            | _ => None
-            };
-          let code_node =
-            switch (hazel_settings) {
-            | None => plain()
-            | Some(settings) =>
-              switch (memo_parse(code)) {
+      ~f=
+        ((msg, mapping), elem) => {
+          switch (elem) {
+          | Omd.Paragraph(_, d) =>
+            /* Each markdown paragraph renders as its own <p> so that blank
+               lines in the source produce visible paragraph breaks.
+               (Soft line breaks inside a paragraph are already handled by
+               [translate_inline] as <br>.) */
+            let (p_nodes, mapping) =
+              translate_inline(d, [], mapping, ~inject);
+            (List.append(msg, [Node.p(p_nodes)]), mapping);
+          | Omd.Heading(_, level, d) =>
+            let (inline_nodes, mapping) =
+              translate_inline(d, [], mapping, ~inject);
+            let heading_node =
+              switch (level) {
+              | 1 => Node.h1(inline_nodes)
+              | 2 => Node.h2(inline_nodes)
+              | 3 => Node.h3(inline_nodes)
+              | 4 => Node.h4(inline_nodes)
+              | 5 => Node.h5(inline_nodes)
+              | _ => Node.h6(inline_nodes)
+              };
+            (List.append(msg, [heading_node]), mapping);
+          | Omd.Thematic_break(_) => (
+              List.append(msg, [Node.hr()]),
+              mapping,
+            )
+          | Omd.Code_block(_, lang, code) =>
+            let core = globals.settings.core;
+            let plain = () => Node.pre([Node.code([Node.text(code)])]);
+            let hazel_settings =
+              switch (String.strip(lang)) {
+              | "hazel" => Some(core)
+              | "hazelnoeval" =>
+                Some({
+                  ...core,
+                  dynamics: false,
+                })
+              | "hazelnostatics" =>
+                Some({
+                  ...core,
+                  statics: false,
+                  dynamics: false,
+                })
+              | _ => None
+              };
+            let code_node =
+              switch (hazel_settings) {
               | None => plain()
-              | Some(zipper) =>
-                let globals = {
-                  ...globals,
-                  settings: {
-                    ...globals.settings,
-                    core: settings,
+              | Some(settings) =>
+                switch (memo_parse(code)) {
+                | None => plain()
+                | Some(zipper) =>
+                  let globals = {
+                    ...globals,
+                    settings: {
+                      ...globals.settings,
+                      core: settings,
+                    },
+                  };
+                  CellEditor.View.view(
+                    ~globals,
+                    ~signal=_ => Ui_effect.Ignore,
+                    ~inject=_ => Ui_effect.Ignore,
+                    ~selected=None,
+                    ~caption=None,
+                    ~locked=true,
+                    zipper
+                    |> Editor.Model.mk(~root=Exp)
+                    |> CellEditor.Model.mk
+                    |> CellEditor.Update.calculate(
+                         ~settings,
+                         ~is_edited=true,
+                         ~stitch=Fn.id,
+                         ~queue_worker=None,
+                       ),
+                  );
+                }
+              };
+            (List.append(msg, [code_node]), mapping);
+          | Omd.List(_, list_type, list_spacing, items) =>
+            let translate_item = (d, mapping) =>
+              switch (list_spacing, d) {
+              | (Omd.Tight, [Omd.Paragraph(_, inline)]) =>
+                translate_inline(inline, [], mapping, ~inject)
+              | _ => translate_block(d, mapping)
+              };
+            let (bullets, mapping) =
+              List.fold_left(
+                ~f=
+                  ((nodes, mapping), d) => {
+                    let (n, mapping) = translate_item(d, mapping);
+                    (List.append(nodes, [Node.li(n)]), mapping);
                   },
-                };
-                CellEditor.View.view(
-                  ~globals,
-                  ~signal=_ => Ui_effect.Ignore,
-                  ~inject=_ => Ui_effect.Ignore,
-                  ~selected=None,
-                  ~caption=None,
-                  ~locked=true,
-                  zipper
-                  |> Editor.Model.mk(~root=Exp)
-                  |> CellEditor.Model.mk
-                  |> CellEditor.Update.calculate(
-                       ~settings,
-                       ~is_edited=true,
-                       ~stitch=x => x,
-                       ~queue_worker=None,
-                     ),
-                );
-              }
-            };
-          (List.append(msg, [code_node]), mapping);
-        | Omd.List(_, list_type, list_spacing, items) =>
-          let translate_item = (d, mapping) =>
-            switch (list_spacing, d) {
-            | (Omd.Tight, [Omd.Paragraph(_, inline)]) =>
-              translate_inline(inline, [], mapping, ~inject)
-            | _ => translate_block(d, mapping)
-            };
-          let (bullets, mapping) =
-            List.fold_left(
-              ((nodes, mapping), d) => {
-                let (n, mapping) = translate_item(d, mapping);
-                (List.append(nodes, [Node.li(n)]), mapping);
-              },
-              ([], mapping),
-              items,
-            );
-          let list_node =
-            switch (list_type) {
-            | Omd.Ordered(_, _) => Node.ol(bullets)
-            | Omd.Bullet(_) => Node.ul(bullets)
-            };
-          (List.append(msg, [list_node]), mapping);
-        | _ => (msg, mapping)
-        }
-      },
-      ([], mapping),
+                ~init=([], mapping),
+                items,
+              );
+            let list_node =
+              switch (list_type) {
+              | Omd.Ordered(_, _) => Node.ol(bullets)
+              | Omd.Bullet(_) => Node.ul(bullets)
+              };
+            (List.append(msg, [list_node]), mapping);
+          | _ => (msg, mapping)
+          }
+        },
+      ~init=([], mapping),
       doc,
     );
   };
@@ -311,10 +316,7 @@ let mk_explanation =
   let feedback =
     globals.settings.explainThis.show_feedback
       ? [explanation_feedback_view(~inject, group_id, form_id, model)] : [];
-  (
-    div([div(~attrs=[clss(["explanation-contents"])], msg)] @ feedback),
-    color_map,
-  );
+  (div([div_c("explanation-contents", msg)] @ feedback), color_map);
 };
 
 let expander_deco =
@@ -346,10 +348,7 @@ let expander_deco =
         }
       };
     let specificity_pos =
-      Printf.sprintf(
-        "position: absolute; top: %fpx;",
-        font_metrics.row_height,
-      );
+      sprintf("position: absolute; top: %fpx;", font_metrics.row_height);
 
     let specificity_style =
       Attr.create(
@@ -359,9 +358,11 @@ let expander_deco =
       );
 
     let get_clss = segment =>
-      switch (List.nth(segment, 0)) {
+      switch (List.hd_exn(segment)) {
       | Base.Tile(t) => ["ci-header-" ++ Sort.to_string(Tile.mold(t).out)]
-      | _ => []
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => []
       };
 
     let specificity_menu =
@@ -371,18 +372,22 @@ let expander_deco =
           specificity_style,
         ],
         List.map(
-          ((id: ExplainThisForm.form_id, segment: Segment.t)): Node.t => {
-            let code_view = CodeViewable.view_segment(~globals, segment);
-            let classes =
-              id == doc.id
-                ? ["selected"] @ get_clss(segment) : get_clss(segment);
-            let update_group_selection = _ =>
-              inject(ExplainThisUpdate.UpdateGroupSelection(group.id, id));
-            Node.div(
-              ~attrs=[clss(classes), Attr.on_click(update_group_selection)],
-              [code_view],
-            );
-          },
+          ~f=
+            ((id: ExplainThisForm.form_id, segment: Segment.t)): Node.t => {
+              let code_view = CodeViewable.view_segment(~globals, segment);
+              let classes =
+                id == doc.id
+                  ? ["selected"] @ get_clss(segment) : get_clss(segment);
+              let update_group_selection = _ =>
+                inject(ExplainThisUpdate.UpdateGroupSelection(group.id, id));
+              Node.div(
+                ~attrs=[
+                  clss(classes),
+                  Attr.on_click_js_of_ocaml(update_group_selection),
+                ],
+                [code_view],
+              );
+            },
           options,
         ),
       );
@@ -414,7 +419,7 @@ let expander_deco =
     Node.div(
       ~attrs=[
         clss(["expandable-target"]),
-        Attr.on_click(_ =>
+        Attr.on_click_js_of_ocaml(_ =>
           inject(ExplainThisUpdate.SpecificityOpen(!docs.specificity_open))
         ),
       ],
@@ -438,49 +443,47 @@ let example_view =
       div(
         ~attrs=[Attr.id("examples")],
         List.mapi(
-          (_, {term, message, sub_id, _}: ExplainThisForm.example) => {
-            let feedback =
-              globals.settings.explainThis.show_feedback
-                ? [
-                  example_feedback_view(
-                    ~inject,
-                    group_id,
-                    form_id,
-                    sub_id,
-                    model,
+          ~f=
+            (_, {term, message, sub_id, _}: ExplainThisForm.example) => {
+              let feedback =
+                globals.settings.explainThis.show_feedback
+                  ? [
+                    example_feedback_view(
+                      ~inject,
+                      group_id,
+                      form_id,
+                      sub_id,
+                      model,
+                    ),
+                  ]
+                  : [];
+              div_c(
+                "example",
+                [
+                  CellEditor.View.view(
+                    ~globals,
+                    ~signal=_ => Ui_effect.Ignore,
+                    ~inject=_ => Ui_effect.Ignore,
+                    ~selected=None,
+                    ~caption=None,
+                    ~locked=true,
+                    {
+                      Lazy.force(term)
+                      |> Zipper.unzip
+                      |> Editor.Model.mk(~root=Exp)
+                      |> CellEditor.Model.mk
+                      |> CellEditor.Update.calculate(
+                           ~settings=globals.settings.core,
+                           ~is_edited=true,
+                           ~stitch=Fn.id,
+                           ~queue_worker=None,
+                         );
+                    },
                   ),
-                ]
-                : [];
-            div(
-              ~attrs=[clss(["example"])],
-              [
-                CellEditor.View.view(
-                  ~globals,
-                  ~signal=_ => Ui_effect.Ignore,
-                  ~inject=_ => Ui_effect.Ignore,
-                  ~selected=None,
-                  ~caption=None,
-                  ~locked=true,
-                  {
-                    Lazy.force(term)
-                    |> Zipper.unzip
-                    |> Editor.Model.mk(~root=Exp)
-                    |> CellEditor.Model.mk
-                    |> CellEditor.Update.calculate(
-                         ~settings=globals.settings.core,
-                         ~is_edited=true,
-                         ~stitch=x => x,
-                         ~queue_worker=None,
-                       );
-                  },
-                ),
-                div(
-                  ~attrs=[clss(["explanation"])],
-                  [text(message)] @ feedback,
-                ),
-              ],
-            );
-          },
+                  div_c("explanation", [text(message)] @ feedback),
+                ],
+              );
+            },
           examples,
         ),
       ),
@@ -527,7 +530,8 @@ let rec bypass_parens_exp = (exp: Exp.t) => {
 };
 
 /* Representative id of the nth element of a tuple/list child sequence. */
-let nth_rep_id = (elements, n) => IdTagged.rep_id(List.nth(elements, n));
+let nth_rep_id = (elements, n) =>
+  IdTagged.rep_id(List.nth_exn(elements, n));
 
 let rec bypass_parens_typ = (typ: Typ.t) => {
   switch (typ.term) {
@@ -604,7 +608,7 @@ let decide_deduction =
     | Some({res: Pending(p), _}) => DrvGrading.ExternalError.show(p)
     | Some({res: PartialCorrect(specced), _}) =>
       if (globals.settings.explainThis.highlight == All) {
-        Printf.sprintf(
+        sprintf(
           "❓ Correct until stop at a hole %s)",
           RuleVerify.show_linked(specced),
         );
@@ -644,32 +648,38 @@ let decide_deduction =
             test
             |> ExpToSegment.drv_formula_to_pretty(_, DrvSort.Jdmt)
             |> List.map(
-                 Base.map_piece(~f_piece=(cont, piece) => {
-                   switch (piece) {
-                   | Tile({children: [], _} as t)
-                       when
-                         switch (Tile.mold(t).nibs) {
-                         | ({shape: Convex, _}, {shape: Convex, _}) => true
-                         | _ => false
-                         } =>
-                     let label = Tile.label(t) |> List.hd;
-                     let (_, syntax) = RuleVerify.Map.find(label, map);
-                     /* display-only markdown-link label swap; only
-                      * to_string reads this tile downstream */
-                     Tile({
-                       ...t,
-                       form:
-                         Form.Tok(
-                           Printf.sprintf(
-                             "[*%s*](%s)",
-                             label,
-                             syntax |> Drv.Any.rep_id |> Id.to_string,
+                 ~f=
+                   Base.map_piece(~f_piece=(cont, piece) => {
+                     switch (piece) {
+                     | Tile({children: [], _} as t)
+                         when
+                           switch (Tile.mold(t).nibs) {
+                           | ({shape: Convex, _}, {shape: Convex, _}) =>
+                             true
+                           | ({shape: Concave(_), _}, _)
+                           | (_, {shape: Concave(_), _}) => false
+                           } =>
+                       let label = Tile.label(t) |> List.hd_exn;
+                       let (_, syntax) = Map.find_exn(map, label);
+                       /* display-only markdown-link label swap; only
+                        * to_string reads this tile downstream */
+                       Tile({
+                         ...t,
+                         form:
+                           Form.Tok(
+                             Printf.sprintf(
+                               "[*%s*](%s)",
+                               label,
+                               syntax |> Drv.Any.rep_id |> Id.to_string,
+                             ),
                            ),
-                         ),
-                     });
-                   | _ => cont(piece)
-                   }
-                 }),
+                       });
+                     | Tile(_)
+                     | Grout(_)
+                     | Secondary(_)
+                     | Projector(_) => cont(piece)
+                     }
+                   }),
                )
             |> Segment.to_string(
                  ~projector_to_segment=Triggers.projector_to_invoke,
@@ -678,7 +688,7 @@ let decide_deduction =
           )
         }
       )
-      |> Printf.sprintf("❌ %s")
+      |> sprintf("❌ %s")
     };
   {
     group,
@@ -729,7 +739,10 @@ let narrow_color_map =
   switch (globals.settings.explainThis.highlight) {
   | All when globals.settings.sidebar.show => Some(harvest())
   | One(id) when globals.settings.sidebar.show =>
-    Some(Id.Map.filter((id', _) => id == id', harvest()))
+    Some(
+      Id.Map.find(harvest(), id)
+      |> Option.value_map(~default=Id.Map.empty, ~f=Id.Map.singleton(id)),
+    )
   | _ => None
   };
 
@@ -756,7 +769,7 @@ let decide =
     (~docs: ExplainThisModel.t, info: option(Statics.Info.t)): decision => {
   let get_specificity_level = group_id =>
     Option.map(
-      (form: ExplainThisForm.form) => form.id,
+      ~f=(form: ExplainThisForm.form) => form.id,
       fst(ExplainThisModel.get_form_and_options(group_id, docs)),
     );
   let get_message =
@@ -776,10 +789,7 @@ let decide =
          the format literal and its arguments sit together. `~explanation`
          overrides it for the few callers that describe a different term. */
       let explanation_msg =
-        switch (explanation) {
-        | Some(msg) => msg
-        | None => doc.explanation
-        };
+        Option.value(explanation, ~default=doc.explanation);
       /* A form carries its own colorings; `~colorings` overrides them for the
          least specific form of a group, which is shared across a family of
          groups and so is not built for this particular call site. */
@@ -965,7 +975,7 @@ let decide =
             FunctionExp.functions_triv(~pat_id, ~body_id),
           )
         | ListLit(elements) =>
-          List.length(elements) == 0
+          List.is_empty(elements)
             ? leveled(
                 ~fallback=basic,
                 FunctionExp.functions_listnil(~pat_id, ~body_id),
@@ -1146,7 +1156,7 @@ let decide =
             LetExp.lets_triv(~def_id, ~pat_id, ~body_id),
           )
         | ListLit(elements) =>
-          List.length(elements) == 0
+          List.is_empty(elements)
             ? leveled(
                 ~fallback=basic,
                 LetExp.lets_listnil(~def_id, ~pat_id, ~body_id),
@@ -1222,7 +1232,7 @@ let decide =
               LetExp.lets_curried_funap(
                 ~def_id,
                 ~x_id=IdTagged.rep_id(head),
-                ~arg_ids=List.map(IdTagged.rep_id, args),
+                ~arg_ids=List.map(args, ~f=IdTagged.rep_id),
                 ~pat_id,
               )
             | (None, None) =>
@@ -1287,7 +1297,7 @@ let decide =
         let x_id = IdTagged.rep_id(x);
         let supplied_id = Id.mk();
         let deferred_id = {
-          let deferral = List.find(Exp.is_deferral, args);
+          let deferral = List.find_exn(args, ~f=Exp.is_deferral);
           IdTagged.rep_id(deferral);
         };
         /* Unlike every other branch, this one hand-builds its color map rather
@@ -1295,19 +1305,19 @@ let decide =
            the decision. Only the code highlighter reads it; the sidebar renders
            this doc exactly like any other. */
         let color_map = {
-          let color_fn = List.nth(ColorSteps.child_colors, 0);
-          let color_supplied = List.nth(ColorSteps.child_colors, 1);
-          let color_deferred = List.nth(ColorSteps.child_colors, 2);
+          let color_fn = List.nth_exn(ColorSteps.child_colors, 0);
+          let color_supplied = List.nth_exn(ColorSteps.child_colors, 1);
+          let color_deferred = List.nth_exn(ColorSteps.child_colors, 2);
           let add = (mapping, arg: Exp.t) => {
             let arg_id = IdTagged.rep_id(arg);
-            Haz3lcore.Id.Map.add(
-              arg_id,
-              Exp.is_deferral(arg) ? color_deferred : color_supplied,
+            Haz3lcore.Id.Map.set(
               mapping,
+              ~key=arg_id,
+              ~data=Exp.is_deferral(arg) ? color_deferred : color_supplied,
             );
           };
           let mapping = Haz3lcore.Id.Map.singleton(x_id, color_fn);
-          let mapping = List.fold_left(add, mapping, args);
+          let mapping = List.fold_left(~f=add, ~init=mapping, args);
           (mapping, List.length(args) + 1);
         };
         switch (
@@ -1467,7 +1477,7 @@ let decide =
     | Atom(String(s)) => get_message(TerminalPat.strlit(s))
     | Tuple([]) => get_message(TerminalPat.triv)
     | ListLit(elements) =>
-      if (List.length(elements) == 0) {
+      if (List.is_empty(elements)) {
         get_message(ListPat.listnil);
       } else {
         get_message(ListPat.listlit(~n=List.length(elements)));
@@ -1529,7 +1539,7 @@ let decide =
         get_message(
           AppPat.curried_funaps(
             ~x_id=IdTagged.rep_id(head),
-            ~arg_ids=List.map(IdTagged.rep_id, args),
+            ~arg_ids=List.map(args, ~f=IdTagged.rep_id),
           ),
         )
       | (None, None) => get_message(AppPat.funaps(~x_id, ~arg_id))
@@ -1629,8 +1639,8 @@ let decide =
       | _ => basic(TupleTyp.tuple(~n))
       };
     | Var(c) when Info.typ_is_constructor_expected(typ_info) =>
-      get_message(SumTyp.sum_typ_nullary_constructor_defs(c))
-    | Var(v) => get_message(TerminalTyp.var(v))
+      get_message(SumTyp.sum_typ_nullary_constructor_defs(TyVar.written(c)))
+    | Var(v) => get_message(TerminalTyp.var(TyVar.written(v)))
     | Sum(_) => get_message(SumTyp.labelled_sum_typs)
     | Unknown(Hole(Invalid(_))) => Prose("Not a type or type operator")
     | ProdProjection(_) => get_message(DotTyp.dot)
@@ -1674,7 +1684,7 @@ let decide =
     | Invalid(_) => Prose("Type names must begin with a capital letter")
     | EmptyHole => get_message(HoleTPat.empty_hole_tpats)
     | MultiHole(_) => get_message(HoleTPat.multi_hole_tpats)
-    | Var(v) => get_message(VarTPat.var_typ_pats(v))
+    | Var(v) => get_message(VarTPat.var_typ_pats(TyVar.written(v)))
     }
   | Some(InfoDrv({term, _})) =>
     let (syntax, msg) =
@@ -1713,8 +1723,8 @@ let view_doc =
       [syntax |> CodeViewable.view_segment(~globals)],
       (
         [
-          div(
-            ~attrs=[clss(["explanation-contents"])],
+          div_c(
+            "explanation-contents",
             msg |> mk_translation(~globals, ~inject=_ => ()) |> fst,
           ),
         ],
@@ -1732,12 +1742,11 @@ let view_doc =
       };
     let highlights =
       colorings
-      |> List.map(((syntactic_form_id: Id.t, code_id: Id.t)) => {
+      |> List.map(~f=((syntactic_form_id: Id.t, code_id: Id.t)) => {
            let (color, _) = ColorSteps.get_color(code_id, color_map);
            (syntactic_form_id, color);
          })
-      |> List.to_seq
-      |> Id.Map.of_seq
+      |> Id.Map.of_list
       |> Option.some;
     let editor = Editor.Model.mk(form.syntactic_form |> Zipper.unzip, ~root);
     let expander_deco =
@@ -1797,7 +1806,7 @@ let color_map_of = (~globals: Globals.t, decision: decision): ColorSteps.t =>
 let section = (~section_clss: string, ~title: string, contents: list(Node.t)) =>
   div(
     ~attrs=[clss(["section", section_clss])],
-    [div(~attrs=[clss(["section-title"])], [text(title)])] @ contents,
+    [div_c("section-title", [text(title)])] @ contents,
   );
 
 let get_color_map =
@@ -1851,7 +1860,8 @@ let livelit_use_syntax = (~globals: Globals.t, info: option(Info.t)) => {
             ~attrs=[clss(["livelit-use-lines"])],
             [line([punct("^" ++ name ++ "(")])]
             @ List.mapi(
-                (i, f: Exp.t) =>
+                fields,
+                ~f=(i, f: Exp.t) =>
                   line(
                     ~indent=true,
                     /* A labeled field printed on its own loses the
@@ -1873,7 +1883,6 @@ let livelit_use_syntax = (~globals: Globals.t, info: option(Info.t)) => {
                     )
                     @ (i < n - 1 ? [punct(",")] : []),
                   ),
-                fields,
               )
             @ [line([punct(")")])],
           ),
@@ -1894,7 +1903,7 @@ let view =
       info: info,
     ) => {
   // This gets the info from the infomap before singleton autolabelling
-  let info_cursor = Option.map(Info.pre_labeled_info, info.cursor);
+  let info_cursor = Option.map(~f=Info.pre_labeled_info, info.cursor);
   let this_use = livelit_use_syntax(~globals, info_cursor);
   let (syn_form, (explanation, _), example) =
     view_doc(
@@ -1915,8 +1924,8 @@ let view =
   div(
     ~attrs=[Attr.id("explain-this")],
     [
-      div(
-        ~attrs=[clss(["header"])],
+      div_c(
+        "header",
         [
           Widgets.toggle(
             ~tooltip="Toggle highlighting",
@@ -1940,7 +1949,7 @@ let view =
               },
             syn_form_Drv @ explanation_Drv,
           ),
-          div(~attrs=[clss(["hline"])], []),
+          div_c("hline", []),
         ]
       | None => []
       }

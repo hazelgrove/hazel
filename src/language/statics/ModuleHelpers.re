@@ -12,12 +12,12 @@
    We filter to names that are expression variables (not type aliases). */
 let collect_module_refs_in_typ = (ctx: Ctx.t, id: Id.t, typ: Typ.t): CoCtx.t => {
   Typ.free_vars(typ)
-  |> List.filter_map(name =>
-       switch (Ctx.lookup_var(ctx, name)) {
-       | Some(_) =>
-         Some(CoCtx.singleton(name, id, Unknown(Internal) |> Typ.temp))
-       | None => None
-       }
+  |> List.filter_map(~f=TyVar.as_written)
+  |> List.filter_map(~f=name =>
+       Ctx.lookup_var(ctx, name)
+       |> Option.map(~f=_ =>
+            CoCtx.singleton(name, id, Unknown(Internal) |> Typ.temp)
+          )
      )
   |> CoCtx.union;
 };
@@ -31,7 +31,7 @@ let rec collect_pat_type_refs = (ctx: Ctx.t, pat: Pat.t): CoCtx.t =>
       collect_pat_type_refs(ctx, p),
     ])
   | Tuple(ps)
-  | ListLit(ps) => CoCtx.union(List.map(collect_pat_type_refs(ctx), ps))
+  | ListLit(ps) => CoCtx.union(List.map(~f=collect_pat_type_refs(ctx), ps))
   | Cons(p1, p2)
   | TupLabel(p1, p2)
   | Ap(p1, p2) =>
@@ -64,20 +64,21 @@ let rec mpat_names = (mp: MPat.t): list(Var.t) =>
 
 let rec pat_for_bound_name = (name: Var.t, pat: Pat.t): Pat.t =>
   switch (pat.term) {
-  | Var(n) when n == name => pat
+  | Var(n) when String.equal(n, name) => pat
   | Asc(inner, _) => pat_for_bound_name(name, inner)
   | Tuple(ps)
   | ListLit(ps) =>
     ps
-    |> List.find_opt(p => List.mem(name, Pat.bound_vars(p)))
-    |> Option.map(pat_for_bound_name(name))
-    |> Option.value(~default=pat)
+    |> List.find(~f=p =>
+         List.mem(Pat.bound_vars(p), name, ~equal=String.equal)
+       )
+    |> Option.value_map(~default=pat, ~f=pat_for_bound_name(name))
   | Cons(p1, p2)
   | TupLabel(p1, p2)
   | Ap(p1, p2) =>
-    if (List.mem(name, Pat.bound_vars(p1))) {
+    if (List.mem(Pat.bound_vars(p1), name, ~equal=String.equal)) {
       pat_for_bound_name(name, p1);
-    } else if (List.mem(name, Pat.bound_vars(p2))) {
+    } else if (List.mem(Pat.bound_vars(p2), name, ~equal=String.equal)) {
       pat_for_bound_name(name, p2);
     } else {
       pat;
@@ -102,7 +103,7 @@ let item_bound_names = (item: Mod.t): list(Var.t) =>
   };
 
 let collect_later_names = (items: list(Mod.t)): list(Var.t) =>
-  items |> List.map(item_bound_names) |> List.flatten;
+  List.concat_map(items, ~f=item_bound_names);
 
 /* Names bound by [item] that no later item rebinds (last binding wins),
    each paired with the sub-pattern that binds it. */
@@ -110,8 +111,10 @@ let item_exports = (item: Mod.t, ~later: list(Mod.t)): list((Var.t, Pat.t)) => {
   let later_names = collect_later_names(later);
   let of_pat = pat =>
     Pat.bound_vars(pat)
-    |> List.filter(name => !List.mem(name, later_names))
-    |> List.map(name => (name, pat_for_bound_name(name, pat)));
+    |> List.filter(~f=name =>
+         !List.mem(later_names, name, ~equal=String.equal)
+       )
+    |> List.map(~f=name => (name, pat_for_bound_name(name, pat)));
   switch (item.term) {
   | ModLet(pat, _) => of_pat(FunctionSugar.binder(pat))
   | ModuleMod(mp, _) => of_pat(mpat_to_pat(mp))
@@ -126,13 +129,11 @@ let item_exports = (item: Mod.t, ~later: list(Mod.t)): list((Var.t, Pat.t)) => {
 
 /* Whether a later item declares type member [name] again. */
 let type_declared_later = (name: Var.t, later: list(Mod.t)): bool =>
-  List.exists(
-    (item: Mod.t) =>
-      switch (item.term) {
-      | ModType({term: Var(n), _}, _) => n == name
-      | _ => false
-      },
-    later,
+  List.exists(later, ~f=(item: Mod.t) =>
+    switch (item.term) {
+    | ModType({term: Var(n), _}, _) => String.equal(TyVar.written(n), name)
+    | _ => false
+    }
   );
 
 /* Expected types for the module's value members when it is analyzed
@@ -157,39 +158,36 @@ let ana_value_types =
        definitions: abstract type members and value members (paths). A
        manifest type member has a definition to substitute instead. */
     let opaque_locals =
-      List.filter_map(
-        (m: Sig.member) =>
+      List.filter_map(members, ~f=(m: Sig.member) =>
           switch (m) {
           | TypeAbstract(x)
           | Val(x, _) => Some(x)
           | TypeManifest(_) => None
-          },
-        members,
-      );
+          });
     let mentions_undefined = (ty: Typ.t) =>
       Typ.free_vars(ty)
-      |> List.exists(v =>
-           List.mem(v, opaque_locals) && !List.mem(v, defined)
+      |> List.filter_map(~f=TyVar.as_written)
+      |> List.exists(~f=v =>
+           List.mem(opaque_locals, v, ~equal=String.equal)
+           && !List.mem(defined, v, ~equal=String.equal)
          );
     Sig.value_names(members)
-    |> List.filter_map(name =>
+    |> List.filter_map(~f=name =>
          switch (Typ.sig_project_value(~keep_local=_ => true, items, name)) {
          | Some(bare) when mentions_undefined(bare) => None
          | Some(_) =>
            Typ.sig_project_value(
-             ~keep_local=n => List.mem(n, defined),
+             ~keep_local=n => List.mem(defined, n, ~equal=String.equal),
              items,
              name,
            )
-           |> Option.map(ty =>
+           |> Option.map(~f=ty =>
                 (
                   name,
                   Grammar.map_typ_annotation(_ => IdTagged.IdTag.fresh(), ty),
-                )
-              )
+                ))
          | None => None
-         }
-       );
+         });
   };
 
 /* The module path an expression denotes, if any: a module variable
@@ -197,11 +195,11 @@ let ana_value_types =
 let rec path_of_exp = (ctx: Ctx.t, e: Exp.t): option(Typ.t) =>
   switch (e.term) {
   | Var(x)
-  | Constructor(x, _) when Ctx.lookup_var(ctx, x) != None =>
-    Some(Var(x) |> Typ.temp)
+  | Constructor(x, _) when Option.is_some(Ctx.lookup_var(ctx, x)) =>
+    Some(Var(TyVar.of_written(x)) |> Typ.temp)
   | Dot(e, {term: Label(l), _}) =>
     path_of_exp(ctx, e)
-    |> Option.map(p => ProdProjection(p, Label(l) |> Typ.temp) |> Typ.temp)
+    |> Option.map(~f=p => ProdProjection(p, Label(l) |> Typ.temp) |> Typ.temp)
   | Parens(e) => path_of_exp(ctx, e)
   | _ => None
   };
@@ -224,12 +222,12 @@ let rec modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t => {
   | None =>
     switch (pat.term) {
     | Var(name) =>
-      switch (List.assoc_opt(name, ana_labels)) {
+      switch (List.Assoc.find(ana_labels, ~equal=String.equal, name)) {
       | Some(expected_type) => Pat.fresh(Asc(pat, expected_type))
       | None => pat
       }
-    | Tuple(ps) => rewrap(Tuple(List.map(go, ps)))
-    | ListLit(ps) => rewrap(ListLit(List.map(go, ps)))
+    | Tuple(ps) => rewrap(Tuple(List.map(ps, ~f=go)))
+    | ListLit(ps) => rewrap(ListLit(List.map(ps, ~f=go)))
     | Cons(p1, p2) => rewrap(Cons(go(p1), go(p2)))
     | TupLabel(l, p) => rewrap(TupLabel(l, go(p)))
     | Parens(p) => rewrap(Parens(go(p)))
@@ -296,40 +294,36 @@ let wrap_item =
    refolded by `refold_module_elab`. */
 let lower = (~ana_items: option(list(Sig.t)), items: list(Mod.t)): Exp.t => {
   let defined =
-    List.concat_map(
-      (item: Mod.t) =>
+    List.concat_map(items, ~f=(item: Mod.t) =>
         switch (item.term) {
-        | ModType({term: Var(n), _}, _) => [n]
-        | _ => List.map(fst, item_exports(item, ~later=[]))
-        },
-      items,
-    );
+        | ModType({term: Var(n), _}, _) => [TyVar.written(n)]
+        | _ => List.map(item_exports(item, ~later=[]), ~f=fst)
+        });
   let ana_labels = ana_value_types(~defined, ana_items);
   let rec exported = (items: list(Mod.t)) =>
     switch (items) {
     | [] => []
     | [item, ...rest] =>
-      List.map(fst, item_exports(item, ~later=rest)) @ exported(rest)
+      List.map(item_exports(item, ~later=rest), ~f=fst) @ exported(rest)
     };
   let tail =
     Exp.fresh(
-      Tuple(List.map(name => Exp.fresh(Var(name)), exported(items))),
+      Tuple(List.map(exported(items), ~f=name => Exp.fresh(Var(name)))),
     );
-  List.fold_right(wrap_item(~ana_labels), items, tail);
+  List.fold_right(items, ~f=wrap_item(~ana_labels), ~init=tail);
 };
 
 /* Rewrite InfoExp cls for expanded module items to keep cursor inspector labels. */
 let reclassify_expanded_module_items =
     (items: list(Mod.t), m: StaticsBase.Map.t) =>
-  List.fold_left(
-    (m, item: Mod.t) => {
+  List.fold_left(items, ~init=m, ~f=(m, item: Mod.t) => {
       let ids = IdTagged.ids(item);
       let mod_cls = Cls.Mod(Mod.cls_of_term(item.term));
       /* The wrapper's own type is the type of the rest of the chain, which
          is meaningless for the item; show the member it declares instead. */
       let pat_ty = id =>
         StaticsBase.Map.lookup_pat(id, m)
-        |> Option.map((info: Info.pat) => info.ty);
+        |> Option.map(~f=(info: Info.pat) => info.ty);
       let member_ty =
         switch (item.term) {
         | ModLet(p, _) => pat_ty(Pat.rep_id(p))
@@ -349,7 +343,7 @@ let reclassify_expanded_module_items =
               ...info,
               cls: mod_cls,
               elab_syn_ty: ty,
-              ty,
+              syn_ty: ty,
               message: Message.Exp(Common(Syn(ty))),
             }
           | None => {
@@ -360,10 +354,7 @@ let reclassify_expanded_module_items =
         StaticsBase.Map.add_info(ids, Info.InfoExp(info), m);
       | None => m
       };
-    },
-    m,
-    items,
-  );
+    });
 
 /* Type member names declared more than once in a body. Only these are
    inlined into the types of members defined between the declarations; the
@@ -371,14 +362,13 @@ let reclassify_expanded_module_items =
 let shadowed_type_names = (items: list(Mod.t)): list(Var.t) => {
   let names =
     items
-    |> List.filter_map((item: Mod.t) =>
+    |> List.filter_map(~f=(item: Mod.t) =>
          switch (item.term) {
-         | ModType({term: Var(n), _}, _) => Some(n)
+         | ModType({term: Var(n), _}, _) => Some(TyVar.written(n))
          | _ => None
-         }
-       );
+         });
   names
-  |> List.filter(n => List.length(List.filter((==)(n), names)) > 1)
+  |> List.filter(~f=n => List.count(names, ~f=String.equal(n)) > 1)
   |> Sig.dedup_names;
 };
 
@@ -388,7 +378,8 @@ let shadowed_type_names = (items: list(Mod.t)): list(Var.t) => {
 let module_sig_type =
     (~ctx: Ctx.t, items: list(Mod.t), m: StaticsBase.Map.t): Typ.t => {
   let shadowed = shadowed_type_names(items);
-  let expand = n => List.mem(n, shadowed);
+  let expand = n =>
+    List.mem(shadowed, TyVar.written(n), ~equal=String.equal);
   let rec go = (ctx: Ctx.t, items: list(Mod.t), acc: list(Sig.t)) =>
     switch (items) {
     | [] => List.rev(acc)
@@ -396,15 +387,18 @@ let module_sig_type =
       switch (item.term) {
       | ModType({term: Var(name), _} as tpat, def) =>
         let def_ty =
-          List.mem(name, Typ.free_vars(def))
+          List.mem(Typ.free_vars(def), name, ~equal=TyVar.equal)
             ? Rec(Var(name) |> TPat.fresh, def) |> Typ.temp : def;
         let ctx' = Ctx.extend_alias(ctx, name, TPat.rep_id(tpat), def_ty);
         let acc =
-          type_declared_later(name, rest)
+          type_declared_later(TyVar.written(name), rest)
             ? acc
             : [
               Sig.item_of_member(
-                TypeManifest(name, Typ.normalize(~expand, ctx, def_ty)),
+                TypeManifest(
+                  TyVar.written(name),
+                  Typ.normalize(~expand, ctx, def_ty),
+                ),
               ),
               ...acc,
             ];
@@ -414,7 +408,7 @@ let module_sig_type =
       | ModVal(_, _) =>
         let members =
           item_exports(item, ~later=rest)
-          |> List.map(((name, pat)) => {
+          |> List.map(~f=((name, pat)) => {
                let ty =
                  switch (StaticsBase.Map.lookup_pat(Pat.rep_id(pat), m)) {
                  | Some({ty, ctx: pat_ctx, _}) =>
@@ -446,14 +440,13 @@ let missing_items =
   | (Some(ana_items), Sig(items)) =>
     let have = Sig.members(items);
     ana_items
-    |> List.filter(item =>
+    |> List.filter(~f=item =>
          switch (Sig.member_of_item(item)) {
          | Some(Val(x, _)) => Option.is_none(Sig.find_value(have, x))
          | Some(TypeManifest(t, _) | TypeAbstract(t)) =>
            Option.is_none(Sig.find_type(have, t))
          | None => false
-         }
-       );
+         });
   | _ => []
   };
 
@@ -475,8 +468,7 @@ let rec mpat_has_hole = (mp: MPat.t): bool =>
    hole in a binding position of a `let` pattern, or a hole module or type
    name. Holes in definitions and annotations do not count. */
 let has_hole_binder = (items: list(Mod.t)): bool =>
-  List.exists(
-    (item: Mod.t) =>
+  List.exists(items, ~f=(item: Mod.t) =>
       switch (item.term) {
       | EmptyHole
       | MultiHole(_) => true
@@ -487,9 +479,7 @@ let has_hole_binder = (items: list(Mod.t)): bool =>
       | ModExp(_)
       | ModVal(_)
       | Invalid(_) => false
-      },
-    items,
-  );
+      });
 
 /* The module's signature with [items] appended: what the module provides
    once a hole among its items binds them. */
@@ -523,8 +513,9 @@ let check_ana_type_members =
       | [item, ...rest] =>
         let (m, marked) =
           switch (item.term) {
-          | ModType({term: Var(name), _}, def)
-              when !type_declared_later(name, rest) =>
+          | ModType({term: Var(tv), _}, def)
+              when !type_declared_later(TyVar.written(tv), rest) =>
+            let name = TyVar.written(tv);
             switch (
               Typ.sig_project_type(ana_items, name),
               StaticsBase.Map.lookup_exp(IdTagged.rep_id(item), m),
@@ -566,7 +557,7 @@ let check_ana_type_members =
                 };
               (m, [name, ...marked]);
             | _ => (m, marked)
-            }
+            };
           | _ => (m, marked)
           };
         go(rest, m, marked);
@@ -590,7 +581,7 @@ let rec refold_module_elab = (items: list(Mod.t), elab: Exp.t): list(Mod.t) => {
     };
     let map2 = (us, es) =>
       List.length(us) == List.length(es)
-        ? List.map2(strip_synthetic_asc, us, es) : es;
+        ? List.map2_exn(us, es, ~f=strip_synthetic_asc) : es;
     switch (user_pat.term, p_elab.term) {
     | (Var(_), Asc(inner, _)) => inner
     | (Tuple(us), Tuple(es)) => rewrap(Tuple(map2(us, es)))

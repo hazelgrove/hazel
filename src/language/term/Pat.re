@@ -23,10 +23,10 @@ include TermBase.Pat;
 
 let fast_equal = Equality.syntactic.pat;
 let equal = fast_equal;
+let fast_equal_with_annotations = Equality.syntactic_with_annotations.pat;
 
 let rep_id = ({annotation: {ids, _}, _}: t) => {
-  assert(ids != []);
-  List.hd(ids);
+  List.hd_exn(ids);
 };
 
 let term_of: t => TermBase.Pat.term = IdTagged.term_of;
@@ -192,7 +192,8 @@ let rec is_tuple_of_vars = (pat: t) =>
     | Splice(pat)
     | Asc(pat, _)
     | TupLabel(_, pat) => is_tuple_of_vars(pat)
-    | Tuple(pats) => pats |> List.for_all(x => x |> is_var |> Option.is_some)
+    | Tuple(pats) =>
+      pats |> List.for_all(~f=x => x |> is_var |> Option.is_some)
     | Label(_)
     | ExplicitNonlabel
     | Invalid(_)
@@ -317,7 +318,7 @@ let rec match_tup_label: t => option((LabeledTuple.label, t)) =
     };
 
 let get_label: t => option(LabeledTuple.label) =
-  p => match_tup_label(p) |> Option.map(fst);
+  p => match_tup_label(p) |> Option.map(~f=fst);
 
 let rec bindings = (dp: t): Binding.s =>
   switch (dp |> term_of) {
@@ -340,19 +341,19 @@ let rec bindings = (dp: t): Binding.s =>
         id: rep_id(dp),
       },
     ]
-  | Tuple(dps) => List.flatten(List.map(bindings, dps))
+  | Tuple(dps) => List.concat_map(~f=bindings, dps)
   | Cons(dp1, dp2) => bindings(dp1) @ bindings(dp2)
-  | ListLit(dps) => List.flatten(List.map(bindings, dps))
+  | ListLit(dps) => List.concat_map(~f=bindings, dps)
   | Ap(_, dp1) => bindings(dp1)
   };
 
 let bound_vars = (dp: t): list(Var.t) =>
-  dp |> bindings |> List.map((b: Binding.t) => b.name);
+  dp |> bindings |> List.map(~f=(b: Binding.t) => b.name);
 
 let get_duplicate_bindings = (pat: t) => {
   let bindings = bound_vars(pat);
   List.filter(
-    binding => {List.length(List.filter(x => x == binding, bindings)) > 1},
+    ~f=binding => List.count(bindings, ~f=String.equal(binding)) > 1,
     bindings,
   );
 };

@@ -1,7 +1,9 @@
 open Alcotest;
 open Language;
+open Poly;
 
 let testable_typ = testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal);
+let testable_exp = testable(Fmt.using(Exp.show, Fmt.string), Exp.fast_equal);
 
 [@deriving show({with_path: false})]
 type issue =
@@ -44,15 +46,16 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
     | (NoMeet(j1, s1), NoMeet(j2, s2)) =>
       j1 == j2 && List.equal(source_equal, s1, s2)
     | (DuplicateLabel(l1, t1), DuplicateLabel(l2, t2)) =>
-      l1 == l2 && Typ.fast_equal(t1, t2)
+      String.equal(l1, l2) && Typ.fast_equal(t1, t2)
     | (CompareFun(t1), CompareFun(t2)) => Typ.fast_equal(t1, t2)
     | (DuplicateVar(n1, t1), DuplicateVar(n2, t2)) =>
-      n1 == n2 && Typ.fast_equal(t1, t2)
-    | (BadToken(s1), BadToken(s2)) => s1 == s2
+      String.equal(n1, n2) && Typ.fast_equal(t1, t2)
+    | (BadToken(s1), BadToken(s2)) => String.equal(s1, s2)
     | (BadLabel(a1), BadLabel(a2)) => Any.fast_equal(a1, a2)
     | (InvalidLabel(l1, ls1), InvalidLabel(l2, ls2)) =>
-      l1 == l2 && ls1 == ls2
-    | (UnexpectedLabelSort(l1), UnexpectedLabelSort(l2)) => l1 == l2
+      String.equal(l1, l2) && ls1 == ls2
+    | (UnexpectedLabelSort(l1), UnexpectedLabelSort(l2)) =>
+      String.equal(l1, l2)
     | (
         TupleLabelError({
           malformed_labels: m1,
@@ -96,12 +99,12 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
         IsLivelitName({name: n1, exp_t: e1}),
         IsLivelitName({name: n2, exp_t: e2}),
       ) =>
-      n1 == n2 && Typ.fast_equal(e1, e2)
+      String.equal(n1, n2) && Typ.fast_equal(e1, e2)
     | (BadTrivAp(t1), BadTrivAp(t2)) => Typ.fast_equal(t1, t2)
     | (DotOperatorRequiresTuple, DotOperatorRequiresTuple) => true
     | (TupleExtensionRequiresTuples, TupleExtensionRequiresTuples) => true
     | (LabelNotFound(l1, ls1), LabelNotFound(l2, ls2)) =>
-      l1 == l2 && ls1 == ls2
+      String.equal(l1, l2) && ls1 == ls2
     | (ModuleMissingMembers(ns1), ModuleMissingMembers(ns2)) => ns1 == ns2
     | (
         ModuleMemberNotFound({name: n1, members: m1, type_member: t1}),
@@ -125,7 +128,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
         ModuleTypeMemberMismatch({name: n2, expected: e2, actual: a2}),
       ) =>
       n1 == n2 && Typ.fast_equal(e1, e2) && Typ.fast_equal(a1, a2)
-    | (BadOperator(s1), BadOperator(s2)) => s1 == s2
+    | (BadOperator(s1), BadOperator(s2)) => String.equal(s1, s2)
     | (BadLivelitModel(t1), BadLivelitModel(t2)) => Typ.fast_equal(t1, t2)
     | (
         BadLivelitExpansion({declared: d1, actual: a1}),
@@ -134,8 +137,9 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
       Typ.fast_equal(d1, d2) && Typ.fast_equal(a1, a2)
     | (BadTheorem(t1), BadTheorem(t2)) => Typ.fast_equal(t1, t2)
     | (Redundant, Redundant) => true
+    | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
     | (ExpectedConstructor, ExpectedConstructor) => true
-    | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => a == b
+    | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
     | (TypDuplicateConstructor(c1), TypDuplicateConstructor(c2)) =>
       Constructor.equal(c1, c2)
     | (TypDuplicateLabels(ls1, t1), TypDuplicateLabels(ls2, t2)) =>
@@ -148,9 +152,68 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
     | (TypWantConstructorFoundAp, TypWantConstructorFoundAp) => true
     | (TypParseFailure, TypParseFailure) => true
     | (TPatShadowsType(s1, src1), TPatShadowsType(s2, src2)) =>
-      s1 == s2 && src1 == src2
+      String.equal(s1, s2) && src1 == src2
     | (TPatNotAVar(e1), TPatNotAVar(e2)) => e1 == e2
-    | _ => false
+    | (BadMacroExpansion(_), BadMacroExpansion(_)) => a == b
+    | (InvalidLivelitDef(e1), InvalidLivelitDef(e2)) => e1 == e2
+    | (LivelitNeedsTypeArgument(n1), LivelitNeedsTypeArgument(n2))
+    | (LivelitNeedsArguments(n1), LivelitNeedsArguments(n2)) =>
+      String.equal(n1, n2)
+    /* Mismatched constructors. Every constructor is listed on the left (no
+       wildcard) so a new Mark.t constructor must be compared above. */
+    | (
+        BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
+        InvalidUseMode(_) |
+        BadTrivAp(_) |
+        DotOperatorRequiresTuple |
+        TupleExtensionRequiresTuples |
+        LabelNotFound(_) |
+        BadOperator(_) |
+        BadLivelitModel(_) |
+        BadTheorem(_) |
+        IsLivelitName(_) |
+        ExpectationMismatch(_) |
+        BadToken(_) |
+        BadLabel(_) |
+        InvalidLabel(_) |
+        UnexpectedLabelSort(_) |
+        ExplicitNonlabel |
+        TPatShadowsType(_) |
+        TPatNotAVar(_) |
+        TypFreeTypeVariable(_) |
+        TypDuplicateConstructor(_) |
+        TypDuplicateLabels(_) |
+        TypWantTypeFoundAp |
+        TypWantLabel |
+        TypWantProduct(_) |
+        TypWantConstructorFoundType(_) |
+        TypWantConstructorFoundAp |
+        TypParseFailure |
+        TupleLabelError(_) |
+        IsDeferral(_) |
+        FreeConstructor(_) |
+        CtrPatMissingArg(_) |
+        CompareFun(_) |
+        NoMeet(_) |
+        Redundant |
+        ExpectedConstructor |
+        IsMulti |
+        DuplicateLabel(_) |
+        DuplicateVar(_) |
+        BadLivelitExpansion(_) |
+        BadMacroExpansion(_) |
+        InvalidLivelitDef(_) |
+        LivelitNeedsTypeArgument(_) |
+        LivelitNeedsArguments(_) |
+        ModuleMemberNotFound(_) |
+        ModuleMissingMembers(_) |
+        ModuleTypeMemberMismatch(_) |
+        ModuleTypeMemberNotFound(_) |
+        TypAbstractMemberOfSignature(_) |
+        TypWantModule(_),
+        _,
+      ) =>
+      false
     };
 
 let equal_issue = (a: issue, b: issue): bool =>
@@ -173,25 +236,34 @@ let statics = term =>
 type errors_map = Id.Map.t(list(Mark.t));
 
 let errors = (map: Statics.Map.t): list((Id.t, list(Mark.t))) =>
-  Id.Map.fold(
-    (id, info: Info.t, acc) =>
-      switch (Info.marks_of(info)) {
-      | [] => acc
-      | ms => [(id, ms), ...acc]
-      },
-    map,
-    [],
+  Id.Map.fold(map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
+    switch (Info.marks_of(info)) {
+    | [] => acc
+    | ms => [(id, ms), ...acc]
+    }
   );
 
 let collect_errors = (map: Statics.Map.t): errors_map =>
-  Id.Map.filter_map(
-    (_: Uuidm.t, info: Info.t) =>
-      switch (Info.marks_of(info)) {
-      | [] => None
-      | ms => Some(ms)
-      },
-    map,
+  Id.Map.filter_map(map, ~f=(info: Info.t) =>
+    switch (Info.marks_of(info)) {
+    | [] => None
+    | ms => Some(ms)
+    }
   );
+
+/* The Info of an expression in `map` of the form `matches` picks out. */
+let info_where = (map: Statics.Map.t, matches: Exp.term => bool): Info.exp =>
+  switch (
+    Id.Map.fold(map, ~init=None, ~f=(~key as _, ~data as info: Info.t, found) =>
+      switch (info) {
+      | InfoExp(info) when matches(info.user_term.term) => Some(info)
+      | _ => found
+      }
+    )
+  ) {
+  | Some(info) => info
+  | None => fail("no expression of the expected form")
+  };
 
 let parse_exp = (s: string) => {
   switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
@@ -203,7 +275,7 @@ let parse_exp = (s: string) => {
 let annotate_static_errors = (exp: TermBase.exp_t, info_map: Statics.Map.t) => {
   Grammar.map_exp_annotation(
     ({ids, _}: IdTagged.IdTag.t) => {
-      switch (Statics.Map.lookup(List.hd(ids), info_map)) {
+      switch (Statics.Map.lookup(List.hd_exn(ids), info_map)) {
       | Some(info) =>
         switch (Info.marks_of(info), Info.warnings_of(info)) {
         | ([], []) => None
@@ -211,11 +283,14 @@ let annotate_static_errors = (exp: TermBase.exp_t, info_map: Statics.Map.t) => {
         | ([], ws) => Some(Warnings(ws))
         | ([_, ..._], [_, ..._]) =>
           Alcotest.fail(
-            "Both marks and warnings on the id: " ++ Id.show(List.hd(ids)),
+            "Both marks and warnings on the id: "
+            ++ Id.show(List.hd_exn(ids)),
           )
         }
       | None =>
-        Alcotest.fail("No info found for the id: " ++ Id.show(List.hd(ids)))
+        Alcotest.fail(
+          "No info found for the id: " ++ Id.show(List.hd_exn(ids)),
+        )
       }
     },
     exp,
@@ -237,11 +312,7 @@ let fresh = (exp: Grammar.exp_t(unit)): TermBase.exp_t => {
 
 // Get the type from the statics
 let type_of = (~static_map=?, f) => {
-  let m =
-    switch (static_map) {
-    | Some(s) => s
-    | None => statics(f)
-    };
+  let m = Option.value_or_thunk(static_map, ~default=() => statics(f));
   Statics.Map.ty_of(IdTagged.rep_id(f), m);
 };
 
@@ -282,7 +353,7 @@ let annotated_tree_test =
     testable_typ,
     "Expected Type",
     expected_type,
-    Option.get(type_of(~static_map=s, term)),
+    Option.value_exn(type_of(~static_map=s, term)),
   );
 };
 
@@ -293,7 +364,7 @@ let inconsistent_typecheck = (name, exp) => {
     () => {
       let s = statics(exp);
 
-      let errors = List.map(ms => Marks(ms), List.map(snd, errors(s)));
+      let errors = List.map(errors(s), ~f=((_, ms)) => Marks(ms));
 
       Alcotest.check(
         neg(list(testable_issue)),
@@ -308,7 +379,7 @@ let inconsistent_typecheck = (name, exp) => {
 let synthesized_type = (~normalize=false, static_map, exp) =>
   type_of(~static_map, exp)
   |> Option.map(
-       normalize ? Typ.normalize(Builtins.ctx_init(Some(Int))) : Fun.id,
+       ~f=normalize ? Typ.normalize(Builtins.ctx_init(Some(Int))) : Fn.id,
      );
 
 let fully_consistent_typecheck =
@@ -319,7 +390,7 @@ let fully_consistent_typecheck =
     () => {
       let exp = parse_exp(serialized);
       let s = statics(exp);
-      let errors = List.map(ms => Marks(ms), List.map(snd, errors(s)));
+      let errors = List.map(errors(s), ~f=((_, ms)) => Marks(ms));
       Alcotest.check(list(testable_issue), "Static Errors", [], errors);
       Alcotest.check(
         Alcotest.option(testable_typ),
@@ -330,6 +401,17 @@ let fully_consistent_typecheck =
     },
   );
 };
+
+/* Pins how many nodes report errors, for programs expected to report some. */
+let reports_errors = (count: int, name, serialized) =>
+  test_case(name, `Quick, () =>
+    Alcotest.check(
+      Alcotest.int,
+      "errors",
+      count,
+      List.length(errors(statics(parse_exp(serialized)))),
+    )
+  );
 
 /* Pins the synthesized type while leaving marks unconstrained, for programs
    that are expected to report errors. */
@@ -348,16 +430,26 @@ let synthesizes = (~normalize=false, name, serialized, expected) =>
     },
   );
 
-let skip_known_bug = (message: string, expression: string) =>
-  test_case("Known Bug: " ++ message, `Quick, () => {
-    [@warning "-21"]
-    {
+/* A known bug: skipped. With [~fixed_errors], the number of nodes the
+   program reports errors on once the bug is fixed, it fails instead when
+   the program reports that many, so the branch that fixes the bug makes it
+   an ordinary test. Without it, statics is not run, so a bug that crashes
+   statics stays skipped. */
+let skip_known_bug =
+    (~fixed_errors: option(int)=?, message: string, expression: string) =>
+  test_case(
+    "Known Bug: " ++ message,
+    `Quick,
+    () => {
       let uexp = parse_exp(expression);
-      Alcotest.skip();
-      let _ = statics(uexp);
-      ();
-    }
-  });
+      switch (fixed_errors) {
+      | Some(count) when List.length(errors(statics(uexp))) == count =>
+        Alcotest.fail(message ++ " is fixed: make it an ordinary test")
+      | Some(_)
+      | None => Alcotest.skip()
+      };
+    },
+  );
 
 // FactoryInfoError
 module FIError =

@@ -17,7 +17,6 @@ open Test_Evaluator_Prelude;
    quarter) means the budget is stale: lower it in the same change, which
    records the improvement. */
 
-let statics_and_elab = Test_Evaluator_Incremental.statics_and_elab;
 let replace_int_lit = Test_Evaluator_Incremental.replace_int_lit;
 
 /* Evaluate as the eval worker does, with the incremental cache of a
@@ -25,13 +24,7 @@ let replace_int_lit = Test_Evaluator_Incremental.replace_int_lit;
 let work =
     (~prev: EvaluatorState.incr_eval=IncrEval.empty, exp: Exp.t)
     : (Exp.t, EvaluatorState.incr_eval, int) => {
-  let (info_map, elab) = statics_and_elab(exp);
-  let eval_info =
-    EvalInfo.of_info_map(
-      ~probe_all=CoreSettings.on.probe_all,
-      ~targets=Id.Map.empty,
-      info_map,
-    );
+  let (elab, eval_info) = StandaloneProgram.prepare(exp);
   let ((result, state), steps) =
     Evaluator.evaluate_counting_work(
       ~prev,
@@ -106,8 +99,11 @@ total + k|},
 let cold_test = () => {
   let (result, _, steps) = work(parse_exp(program(~rounds=3, ~fib=10)));
   check(dhexp_typ, "the program's value", parse_exp("6085"), result);
-  /* 206,834 steps on 2026-10-12 */
-  within_budget("cold run", ~budget=227_000, steps);
+  /* 206,834 steps on 2026-10-12; 96,438 on 2026-11-03, once a value
+     already done no longer bounces through the trampoline and a bind
+     that only passes a value through is skipped; 96,444 on 2026-12-12,
+     after merging dev */
+  within_budget("cold run", ~budget=106_000, steps);
 };
 
 /* An edit after all the work, to a literal nothing else reads: the
@@ -121,8 +117,9 @@ let edit_test = () => {
   let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
   let (result, _, steps) = work(~prev, edited);
   check(dhexp_typ, "the edited program's value", parse_exp("7085"), result);
-  /* 378 steps on 2026-10-12: `total` reused */
-  within_budget("re-run after an edit", ~budget=420, steps);
+  /* 378 steps on 2026-10-12: `total` reused; 270 on 2026-11-03, with
+     fewer trampoline bounces */
+  within_budget("re-run after an edit", ~budget=300, steps);
   /* whatever the budgets, an edit like this costs a small part of a run */
   check(
     bool,
@@ -136,10 +133,39 @@ let edit_test = () => {
   );
 };
 
+/* The performance report's work counter (bench/perf_work.re) counts under
+   a step limit, in one evaluation: the count must be the one the budgets
+   see, and a program over the limit must stop rather than hang. */
+let limited_test = () => {
+  let exp = parse_exp(program(~rounds=1, ~fib=5));
+  let (_, _, steps) = work(exp);
+  let (elab, eval_info) = StandaloneProgram.prepare(exp);
+  let limited = step_limit =>
+    Evaluator.evaluate_counting_work_limited(
+      ~step_limit,
+      ~eval_info,
+      ~env=Builtins.env_init,
+      elab,
+    )
+    |> Option.map(~f=snd);
+  check(
+    option(int),
+    "under a generous limit: the same count",
+    Some(steps),
+    limited(steps * 2),
+  );
+  check(option(int), "over the limit: none", None, limited(steps / 2));
+};
+
 let tests = (
   "PerfBudgets",
   [
     test_case("Cold run: steps within budget", `Quick, cold_test),
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),
+    test_case(
+      "Counting under a step limit: same count, or none",
+      `Quick,
+      limited_test,
+    ),
   ],
 );

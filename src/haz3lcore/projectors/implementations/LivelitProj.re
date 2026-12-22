@@ -61,7 +61,7 @@ let split_at_label_sep =
   let rec go = (prefix, ps: Base.segment) =>
     switch (ps) {
     | [] => None
-    | [Base.Tile(t) as eq, ...rest] when Tile.label(t) == ["="] =>
+    | [Base.Tile(t) as eq, ...rest] when Poly.equal(Tile.label(t), ["="]) =>
       Some((List.rev([eq, ...prefix]), rest))
     | [p, ...rest] => go([p, ...prefix], rest)
     };
@@ -72,7 +72,7 @@ let map_comma_groups =
     (f: Base.segment => Base.segment, seg: Base.segment): Base.segment =>
   Segment.split_at_commas(seg)
   |> Aba.map_a(f)
-  |> Aba.join(Fun.id, p => [p])
+  |> Aba.join(Fn.id, p => [p])
   |> List.concat;
 
 /* A parenthesized expression: Convex on both sides. The application's
@@ -110,20 +110,17 @@ let wrap_parens = (seg: Base.segment): option(Base.segment) => {
     switch (p) {
     | Tile(t) =>
       let (l, r) = Tile.mold(t).nibs;
-      List.exists(
-        (n: Nib.t) =>
+      List.exists([l, r], ~f=(n: Nib.t) =>
           switch (n.shape) {
           | Concave(prec) => prec > Precedence.asc
           | Convex => false
-          },
-        [l, r],
-      );
+          });
     | _ => false
     };
   let rec last_colon = (i, found, ps: Base.segment) =>
     switch (ps) {
     | [] => found
-    | [Base.Tile(t), ...rest] when Tile.label(t) == [":"] =>
+    | [Base.Tile(t), ...rest] when Poly.equal(Tile.label(t), [":"]) =>
       last_colon(i + 1, Some(i), rest)
     | [_, ...rest] => last_colon(i + 1, found, rest)
     };
@@ -132,7 +129,11 @@ let wrap_parens = (seg: Base.segment): option(Base.segment) => {
     | Some(k)
         when
           k > 0
-          && !List.exists(looser_than_asc, fst(ListUtil.split_n(k, icore))) =>
+          && !
+               List.exists(
+                 fst(ListUtil.split_n(k, icore)),
+                 ~f=looser_than_asc,
+               ) =>
       let (code, typed) = ListUtil.split_n(k, icore);
       let (clead, ccore, ctrail) = split_outer_secondary(code);
       (clead @ ccore, ctrail @ typed);
@@ -158,7 +159,8 @@ let wrap_parens = (seg: Base.segment): option(Base.segment) => {
 
 let as_list_lit = (p: Base.piece): option((Base.tile, Base.segment)) =>
   switch (p) {
-  | Tile({children: [inner], _} as t) when Tile.label(t) == ["[", "]"] =>
+  | Tile({children: [inner], _} as t)
+      when Poly.equal(Tile.label(t), ["[", "]"]) =>
     Some((t, inner))
   | _ => None
   };
@@ -213,14 +215,14 @@ let wrap_ctor_args = (arg: Base.segment): option(Base.segment) => {
   let (lead, core, trail) = split_outer_secondary(arg);
   let is_ctor = (c: string) =>
     String.length(c) > 0
-    && Char.uppercase_ascii(c.[0]) == c.[0]
-    && Char.lowercase_ascii(c.[0]) != c.[0];
+    && Char.equal(Char.uppercase(c.[0]), c.[0])
+    && !Char.equal(Char.lowercase(c.[0]), c.[0]);
   switch (core) {
   | [Base.Tile(c_t) as ctor, Base.Tile({children: [inner], _} as ap)]
       when
         Tile.arity(c_t) == 1
         && is_ctor(Tile.token(c_t, 0))
-        && Tile.label(ap) == ["(", ")"] =>
+        && Poly.equal(Tile.label(ap), ["(", ")"]) =>
     let wrapped = ref(false);
     let inner' =
       map_comma_groups(
@@ -306,21 +308,95 @@ let splice_marked_fields = (seg: Base.segment): option(Base.segment) => {
       }
     };
   let seg' =
-    List.map(
-      (p: Base.piece) =>
+    List.map(seg, ~f=(p: Base.piece) =>
         switch (p) {
         | Tile({children: [arg], _} as t)
             when
-              Tile.label(t) == ["(", ")"] && Option.is_none(as_parens(p)) =>
+              Poly.equal(Tile.label(t), ["(", ")"])
+              && Option.is_none(as_parens(p)) =>
           Base.Tile({
             ...t,
             children: [rewrite_arg(arg)],
           })
         | _ => p
-        },
-      seg,
-    );
+        });
   wrapped^ > 0 ? Some(seg') : None;
+
+/* The term-shape helpers are in their own unsealed module so tests can
+   reach them; M below is sealed by the Projector signature. */
+module Shape = {
+  /* The statics at the projector's id describe the Projector node itself,
+     and a slide's ^^livelit(...) invoke adds a Parens layer, so look
+     through both to find the application. This is the single definition of
+     what a livelit application looks like: get_model and init go through
+     it, and replace_in_exp below matches the same shape. */
+  let rec livelit_app =
+          (term: TermBase.Exp.term): option((string, TermBase.Exp.t)) =>
+    switch (term) {
+    | Ap(_dir, {term: LivelitName(llname), _}, model) =>
+      Some((llname, model))
+    | Parens({term, _})
+    | Projector(_, {term, _}) => livelit_app(term)
+    | _ => None
+    };
+
+  /* Rebuild the term with the model replaced, keeping any Parens and
+     Projector layers that livelit_app looked through. */
+  let rec replace_in_exp =
+          (updated_model_term: TermBase.Exp.t, exp: TermBase.Exp.t)
+          : option(TermBase.Exp.t) =>
+    switch (exp.term) {
+    | Ap(dir, {term: LivelitName(_), _} as name, _model) =>
+      Some({
+        ...exp,
+        term: Ap(dir, name, updated_model_term),
+      })
+    | Parens(inner) =>
+      switch (replace_in_exp(updated_model_term, inner)) {
+      | Some(inner) =>
+        Some({
+          ...exp,
+          term: (Parens(inner): TermBase.Exp.term),
+        })
+      | None => None
+      }
+    | Projector(data, inner) =>
+      switch (replace_in_exp(updated_model_term, inner)) {
+      | Some(inner) =>
+        Some({
+          ...exp,
+          term: (Projector(data, inner): TermBase.Exp.term),
+        })
+      | None => None
+      }
+    | _ => None
+    };
+
+  let replace_model_term =
+      (updated_model_term: TermBase.Exp.t, start_term: TermBase.Any.t)
+      : TermBase.Any.t =>
+    switch (start_term) {
+    | Exp(exp) =>
+      switch (replace_in_exp(updated_model_term, exp)) {
+      | Some(exp) => Exp(exp)
+      | None =>
+        print_endline(
+          "Warning - LivelitProj.replace_model_term: not a livelit application",
+        );
+        start_term;
+      }
+    | Pat(_)
+    | Typ(_)
+    | Rul(_)
+    | TPat(_)
+    | Mod(_)
+    | Sig(_)
+    | MPat(_)
+    | Drv(_)
+    | Any () =>
+      print_endline("Warning - LivelitProj.replace_model_term: not an Exp");
+      start_term;
+    };
 };
 
 module M: Projector = {
@@ -350,8 +426,8 @@ module M: Projector = {
       /* The name is the head's key: `^f` is "f", a module member
          `Lib.^f` is "Lib.f" (UserLivelit.head_key). */
       switch (strip_wrappers(user_term.term)) {
-      | Ap(_dir, head, model) when UserLivelit.head_key(head) != None =>
-        Some((Option.get(UserLivelit.head_key(head)), None, None, model))
+      | Ap(_dir, head, model) when Option.is_some(UserLivelit.head_key(head)) =>
+        Some((Option.value_exn(UserLivelit.head_key(head)), None, None, model))
       | Ap(_dir, fn, model) =>
         let fn = {
           ...fn,
@@ -368,7 +444,7 @@ module M: Projector = {
               ~default=args,
               Option.bind(
                 Exp.find_by_id(Exp.rep_id(fn), elab_term),
-                UserLivelit.ap_arg,
+                ~f=UserLivelit.ap_arg,
               ),
             );
           Some((key, ty, Some(args), model));
@@ -397,14 +473,12 @@ module M: Projector = {
           |> Exp.fresh
         | None => UserLivelit.runtime_ref(ll)
         };
-      Option.bind(
-        UserLivelit.at_type(
+      Option.bind(UserLivelit.at_type(
           ~name=llname,
           ~id=ll.id,
-          ~ty=Option.map(Typ.normalize(ctx), ty),
+          ~ty=Option.map(ty, ~f=Typ.normalize(ctx)),
           ll,
-        ),
-        ll =>
+        ), ~f=ll =>
         UserLivelit.apply_args(
           ~name=llname,
           ~id=ll.id,
@@ -412,8 +486,7 @@ module M: Projector = {
           ~runtime=
             IdTagged.FreshGrammar.Exp.ap(Operators.Forward, head, args),
           ll,
-        )
-      );
+        ));
     | (None, _) => None
     };
 
@@ -424,13 +497,13 @@ module M: Projector = {
       switch (e.term) {
       | Parens(e) => is_use(e)
       | Ap(_, head, _) =>
-        UserLivelit.head_key(head) != None
-        || UserLivelit.ap_head_key(head) != None
+        Option.is_some(UserLivelit.head_key(head))
+        || Option.is_some(UserLivelit.ap_head_key(head))
       | _ => false
       };
     switch (any) {
     | Exp(e) when is_use(e) =>
-      Some(((), splice_marked_fields(seg) |> Option.map(s => Syntax(s))))
+      Some(((), splice_marked_fields(seg) |> Option.map(~f=s => Syntax(s))))
     | _ => None
     };
   };
@@ -439,8 +512,8 @@ module M: Projector = {
      entry is transiently unavailable (mid-commit), falling back to the
      default inline shape would collapse a Block-sized placeholder and
      jump the layout. Reuse the last known shape instead. */
-  let last_good_shape: Hashtbl.t(Id.t, ProjectorCore.Shape.t) =
-    Hashtbl.create(16);
+  let last_good_shape: Stdlib.Hashtbl.t(Id.t, ProjectorCore.Shape.t) =
+    Stdlib.Hashtbl.create(16);
 
   /* Widen the author's declared shape by what its splices actually hold.
      The author sizes the widget for its controls; the client decides how
@@ -501,16 +574,16 @@ module M: Projector = {
         shape: ProjectorCore.Shape.t,
       ) => {
     let (extra_cols, extra_rows) =
-      List.fold_left(
-        ((cols, rows), s: Base.splice) => {
+      List.fold(
+        Segment.direct_splices(syntax),
+        ~init=(0, 0),
+        ~f=((cols, rows), s: Base.splice) => {
           let size: Util.Point.t = splice_size(s.id);
           /* segment_bbox reports `row` as the greatest row INDEX, not a
              count: single-line content is 0, two lines is 1. So the
              value already IS the number of rows beyond the first. */
           (cols + size.col, max(rows, size.row));
         },
-        (0, 0),
-        Segment.direct_splices(syntax),
       );
     let vertical: ProjectorCore.Shape.vertical =
       extra_rows <= 0
@@ -536,8 +609,8 @@ module M: Projector = {
      model sample, and cached per projector on that sample. None for a
      constant shape (read statically: UserLivelit.shape_of), and before any
      sample exists; the static shape stands in then. */
-  let shape_samples: Hashtbl.t(Id.t, (int, option(ProjectorShape.t))) =
-    Hashtbl.create(16);
+  let shape_samples: Stdlib.Hashtbl.t(Id.t, (int, option(ProjectorShape.t))) =
+    Stdlib.Hashtbl.create(16);
   let model_shape =
       (info: info, def_elab: TermBase.Exp.t, model: TermBase.Exp.t)
       : option(ProjectorShape.t) => {
@@ -545,20 +618,16 @@ module M: Projector = {
       switch (info.dynamics_at(Exp.rep_id(model))) {
       | None => None
       | Some(samples) =>
-        List.fold_left(
-          (acc, s: Sample.t) =>
+        List.fold_left(samples, ~init=None, ~f=(acc, s: Sample.t) =>
             switch (acc) {
             | Some(best: Sample.t) when best.seq >= s.seq => acc
             | _ => Some(s)
-            },
-          None,
-          samples,
-        )
+            })
       };
     switch (latest) {
     | None => None
     | Some(s) =>
-      switch (Hashtbl.find_opt(shape_samples, info.id)) {
+      switch (Stdlib.Hashtbl.find_opt(shape_samples, info.id)) {
       | Some((seq, shape)) when seq == s.seq => shape
       | _ =>
         let shape =
@@ -587,7 +656,7 @@ module M: Projector = {
             | None => None
             }
           };
-        Hashtbl.replace(shape_samples, info.id, (s.seq, shape));
+        Stdlib.Hashtbl.replace(shape_samples, info.id, (s.seq, shape));
         shape;
       }
     };
@@ -623,15 +692,15 @@ module M: Projector = {
      tried when the static reading gave the default, so a literal shape
      costs nothing. */
   let computed_shapes:
-    Hashtbl.t(Id.t, (TermBase.Exp.t, option(ProjectorShape.t))) =
-    Hashtbl.create(16);
+    Stdlib.Hashtbl.t(Id.t, (TermBase.Exp.t, option(ProjectorShape.t))) =
+    Stdlib.Hashtbl.create(16);
   let computed_shape =
       (info: info, def_elab: TermBase.Exp.t): option(ProjectorShape.t) =>
-    switch (Hashtbl.find_opt(computed_shapes, info.id)) {
+    switch (Stdlib.Hashtbl.find_opt(computed_shapes, info.id)) {
     | Some((d, shape)) when Exp.fast_equal(d, def_elab) => shape
     | _ =>
       let shape = evaluated_shape(def_elab);
-      Hashtbl.replace(computed_shapes, info.id, (def_elab, shape));
+      Stdlib.Hashtbl.replace(computed_shapes, info.id, (def_elab, shape));
       shape;
     };
 
@@ -648,7 +717,7 @@ module M: Projector = {
             | Some(def_elab) =>
               switch (model_shape(info, def_elab, model)) {
               | Some(shape) => Some(shape)
-              | None when ll.shape == UserLivelit.default_shape =>
+              | None when Poly.equal(ll.shape, UserLivelit.default_shape) =>
                 computed_shape(info, def_elab)
               | None => None
               }
@@ -662,10 +731,10 @@ module M: Projector = {
     let shape =
       switch (looked_up) {
       | Some(shape) =>
-        Hashtbl.replace(last_good_shape, info.id, shape);
+        Stdlib.Hashtbl.replace(last_good_shape, info.id, shape);
         shape;
       | None =>
-        switch (Hashtbl.find_opt(last_good_shape, info.id)) {
+        switch (Stdlib.Hashtbl.find_opt(last_good_shape, info.id)) {
         | Some(shape) => shape
         | None => ProjectorCore.Shape.inline(32)
         }
@@ -736,23 +805,17 @@ module M: Projector = {
           term: Ap(dir, name, updated_model_term),
         })
       | Parens(inner) =>
-        Option.map(
-          inner =>
+        Option.map(replace(inner), ~f=inner =>
             {
               ...e,
               term: (Parens(inner): TermBase.Exp.term),
-            },
-          replace(inner),
-        )
+            })
       | Splice(inner) =>
-        Option.map(
-          inner =>
+        Option.map(replace(inner), ~f=inner =>
             {
               ...e,
               term: (Splice(inner): TermBase.Exp.term),
-            },
-          replace(inner),
-        )
+            })
       | _ => None
       };
     switch (start_term) {
@@ -862,8 +925,7 @@ module M: Projector = {
     switch (info.dynamics) {
     | None => None
     | Some({samples, _}) =>
-      List.fold_left(
-        (acc, s: Sample.t) => {
+      List.fold_left(samples, ~init=None, ~f=(acc, s: Sample.t) => {
           let v = MvuShape.close_value(s.value);
           /* The fold-in samples `view(model)`, which is a ViewCmd now, so
              a sample has to be RUN before it can be recognised as Html.
@@ -883,11 +945,8 @@ module M: Projector = {
           } else {
             acc;
           };
-        },
-        None,
-        samples,
-      )
-      |> Option.map(snd)
+        })
+      |> Option.map(~f=snd)
     };
 
   let record_field = MvuShape.record_field_open;
@@ -912,16 +971,12 @@ module M: Projector = {
 
   /* The latest sampled value at some id (e.g. the model argument) */
   let latest_value = (samples: list(Sample.t)): option(TermBase.Exp.t) =>
-    List.fold_left(
-      (acc, s: Sample.t) =>
+    List.fold_left(samples, ~init=None, ~f=(acc, s: Sample.t) =>
         switch (acc) {
         | Some((best, _)) when best >= s.seq => acc
         | _ => Some((s.seq, s.value))
-        },
-      None,
-      samples,
-    )
-    |> Option.map(((_, v)) => MvuShape.close_value(v));
+        })
+    |> Option.map(~f=((_, v)) => MvuShape.close_value(v));
 
   /* An action from a handler. With the model's live value in hand, commit
      the TRANSITION — ^name.update(model, action) — as the new argument:
@@ -970,14 +1025,15 @@ module M: Projector = {
        external edits still drop it — inherent, nothing to restore from. */
     opt_ephemeral: bool,
   };
-  let optimistic: Hashtbl.t(Id.t, optimistic_entry) = Hashtbl.create(16);
+  let optimistic: Stdlib.Hashtbl.t(Id.t, optimistic_entry) =
+    Stdlib.Hashtbl.create(16);
 
   /* One console warning per projector id: an unserializable model is a
      standing property of the definition, not per-event news. */
-  let warned_ephemeral: Hashtbl.t(Id.t, unit) = Hashtbl.create(4);
+  let warned_ephemeral: Stdlib.Hashtbl.t(Id.t, unit) = Stdlib.Hashtbl.create(4);
   let warn_ephemeral = (~id: Id.t, ~ll_name: string) =>
-    if (!Hashtbl.mem(warned_ephemeral, id)) {
-      Hashtbl.add(warned_ephemeral, id, ());
+    if (!Stdlib.Hashtbl.mem(warned_ephemeral, id)) {
+      Stdlib.Hashtbl.add(warned_ephemeral, id, ());
       Js_of_ocaml.Firebug.console##warn(
         Js_of_ocaml.Js.string(
           "livelit ^"
@@ -988,9 +1044,9 @@ module M: Projector = {
     };
 
   let squish = str =>
-    String.to_seq(str)
-    |> Seq.filter(c => c != ' ' && c != '\n' && c != '\t')
-    |> String.of_seq;
+    String.filter(str, ~f=c =>
+      !Char.equal(c, ' ') && !Char.equal(c, '\n') && !Char.equal(c, '\t')
+    );
 
   let event_inject =
       (
@@ -1019,7 +1075,7 @@ module M: Projector = {
        pre-commit model — composing from there would silently stomp the
        in-flight action. The optimistic table is the newest local truth. */
     let base_value =
-      switch (Hashtbl.find_opt(optimistic, id)) {
+      switch (Stdlib.Hashtbl.find_opt(optimistic, id)) {
       | Some(e) => Some(e.opt_model)
       | None => model_value
       };
@@ -1032,7 +1088,7 @@ module M: Projector = {
       | Some(view_fn) =>
         switch (eval_view(ap(Forward, view_fn, new_model))) {
         | Ok(html) when MvuShape.is_html(html) =>
-          let prior = Hashtbl.find_opt(optimistic, id);
+          let prior = Stdlib.Hashtbl.find_opt(optimistic, id);
           /* Transient and ephemeral events change nothing in the syntax,
              so the set of syntax states that count as "ours" is
              unchanged; only committing events append their commit. */
@@ -1056,11 +1112,11 @@ module M: Projector = {
           let outstanding = {
             let n = List.length(outstanding);
             n > 64
-              ? List.filteri((i, _) => i >= n - 64, outstanding)
+              ? List.filteri(outstanding, ~f=(i, _) => i >= n - 64)
               : outstanding;
           };
           incr(optimistic_version);
-          Hashtbl.replace(
+          Stdlib.Hashtbl.replace(
             optimistic,
             id,
             {
@@ -1073,14 +1129,14 @@ module M: Projector = {
                 | None => 0
                 },
               opt_dirty:
-                Option.is_none(committed) || gesture == HazelDOM.Transient,
+                Option.is_none(committed) || Poly.equal(gesture, HazelDOM.Transient),
               opt_ephemeral: Option.is_none(committed),
             },
           );
         | _ =>
-          if (Hashtbl.mem(optimistic, id)) {
+          if (Stdlib.Hashtbl.mem(optimistic, id)) {
             incr(optimistic_version);
-            Hashtbl.remove(optimistic, id);
+            Stdlib.Hashtbl.remove(optimistic, id);
           }
         }
       | None => ()
@@ -1109,7 +1165,7 @@ module M: Projector = {
             }
           ) {
           | Error(e) => `Error("update error: " ++ e)
-          | Ok((new_model, _)) when commit_decision(new_model) == `Ephemeral =>
+          | Ok((new_model, _)) when Poly.equal(commit_decision(new_model), `Ephemeral) =>
             /* The model carries a closure, so it cannot live in the
                syntax tree. Degrade gracefully instead of wedging: keep
                the widget running off the optimistic entry and skip the
@@ -1122,14 +1178,17 @@ module M: Projector = {
             /* A splice effect is a change even when the model is not:
                set_splice rewrites the client's code, not the refs. */
             let unchanged =
-              effects == []
-              && squish(print_term(new_model)) == squish(print_term(base));
+              List.is_empty(effects)
+              && String.equal(
+                   squish(print_term(new_model)),
+                   squish(print_term(base)),
+                 );
             let dirty_prior =
-              switch (Hashtbl.find_opt(optimistic, id)) {
+              switch (Stdlib.Hashtbl.find_opt(optimistic, id)) {
               | Some(e) => e.opt_dirty
               | None => false
               };
-            if (unchanged && (gesture == HazelDOM.Transient || !dirty_prior)) {
+            if (unchanged && (Poly.equal(gesture, HazelDOM.Transient) || !dirty_prior)) {
               `Skip;
             } else {
               /* What goes in the syntax is the performed update's VALUE.
@@ -1179,7 +1238,8 @@ module M: Projector = {
      model, so letting clicks through could silently drop the in-flight
      edit). Display-only cache; entries overwrite on every successful
      render. */
-  let last_good_view: Hashtbl.t(Id.t, Node.t) = Hashtbl.create(16);
+  let last_good_view: Stdlib.Hashtbl.t(Id.t, Node.t) =
+    Stdlib.Hashtbl.create(16);
 
   /* Each use's last evaluated view: its definition, the model value it was
      drawn from, and the Html. A view is a function of those two -- a
@@ -1191,8 +1251,8 @@ module M: Projector = {
      its item's statics are reused), then structurally; the model
      structurally. */
   let view_memo:
-    Hashtbl.t(Id.t, (TermBase.Exp.t, TermBase.Exp.t, TermBase.Exp.t)) =
-    Hashtbl.create(16);
+    Stdlib.Hashtbl.t(Id.t, (TermBase.Exp.t, TermBase.Exp.t, TermBase.Exp.t)) =
+    Stdlib.Hashtbl.create(16);
   let memo_view =
       (
         ~id: Id.t,
@@ -1201,18 +1261,18 @@ module M: Projector = {
         compute: unit => result(TermBase.Exp.t, string),
       )
       : result(TermBase.Exp.t, string) =>
-    switch (Hashtbl.find_opt(view_memo, id)) {
+    switch (Stdlib.Hashtbl.find_opt(view_memo, id)) {
     | Some((d, m, html))
         when
-          (d === def_elab || Exp.fast_equal(d, def_elab))
-          && (m === view_model || Exp.fast_equal(m, view_model)) =>
+          (phys_equal(d, def_elab) || Exp.fast_equal(d, def_elab))
+          && (phys_equal(m, view_model) || Exp.fast_equal(m, view_model)) =>
       Ok(html)
     | _ =>
       let r = compute();
       switch (r) {
       | Ok(html) =>
-        Hashtbl.replace(view_memo, id, (def_elab, view_model, html))
-      | Error(_) => Hashtbl.remove(view_memo, id)
+        Stdlib.Hashtbl.replace(view_memo, id, (def_elab, view_model, html))
+      | Error(_) => Stdlib.Hashtbl.remove(view_memo, id)
       };
       r;
     };
@@ -1235,7 +1295,7 @@ module M: Projector = {
       )
       : Node.t => {
     let err = msg =>
-      switch (Hashtbl.find_opt(last_good_view, id)) {
+      switch (Stdlib.Hashtbl.find_opt(last_good_view, id)) {
       | Some(node) =>
         Node.div(~attrs=[Attr.classes(["livelit-pending"])], [node])
       | None =>
@@ -1248,10 +1308,10 @@ module M: Projector = {
     let err_or_pending = () =>
       Node.div(
         ~attrs=[Attr.classes(["livelit-pending"])],
-        Option.to_list(Hashtbl.find_opt(last_good_view, id)),
+        Option.to_list(Stdlib.Hashtbl.find_opt(last_good_view, id)),
       );
     let ok = (node: Node.t): Node.t => {
-      Hashtbl.replace(last_good_view, id, node);
+      Stdlib.Hashtbl.replace(last_good_view, id, node);
       node;
     };
     /* From the model in the SYNTAX -- `seed` shadows `model` below, and
@@ -1276,7 +1336,7 @@ module M: Projector = {
        the authoritative sample content-converges with it or the syntax
        model stops matching what we committed (external edit / undo). */
     let opt =
-      switch (Hashtbl.find_opt(optimistic, id)) {
+      switch (Stdlib.Hashtbl.find_opt(optimistic, id)) {
       | None => None
       | Some(entry) =>
         /* An ephemeral entry never converges: no commit is in flight, so
@@ -1299,7 +1359,10 @@ module M: Projector = {
           && (
             switch (model_value) {
             | Some(mv) =>
-              squish(print_term(mv)) == squish(print_term(entry.opt_model))
+              String.equal(
+                squish(print_term(mv)),
+                squish(print_term(entry.opt_model)),
+              )
             | None => false
             }
           )
@@ -1314,14 +1377,14 @@ module M: Projector = {
           let rec find = (i, xs) =>
             switch (xs) {
             | [] => None
-            | [x, ..._] when x == model_print => Some(i)
+            | [x, ..._] when String.equal(x, model_print) => Some(i)
             | [_, ...rest] => find(i + 1, rest)
             };
           find(0, entry.opt_outstanding);
         };
         let drop = () => {
           incr(optimistic_version);
-          Hashtbl.remove(optimistic, id);
+          Stdlib.Hashtbl.remove(optimistic, id);
           None;
         };
         switch (idx) {
@@ -1384,7 +1447,7 @@ module M: Projector = {
          into the ref the view reads, so a view that reads one fails here
          until then. On a big slide that is the first many seconds. That
          is waiting, not an error. */
-      | Error(_) when model_value == None && has_splice(model) =>
+      | Error(_) when Option.is_none(model_value) && has_splice(model) =>
         err_or_pending()
       | Error(e) => err(e)
       | Ok(html) when MvuShape.is_html(html) =>
@@ -1482,7 +1545,7 @@ module M: Projector = {
               let typed = value_of(ev);
               Effect.Many([
                 Effect.Stop_propagation,
-                key == "Enter" && typed != text
+                String.equal(key, "Enter") && !String.equal(typed, text)
                   ? enter(typed) : Ui_effect.Ignore,
               ]);
             }),
@@ -1505,13 +1568,15 @@ module M: Projector = {
             /* fired by the pause timer, and by the browser on blur:
                either way only a swap, never back to code */
             Attr.on_change((ev, typed) =>
-              if (typed == text) {
+              if (String.equal(typed, text)) {
                 Ui_effect.Ignore;
               } else {
                 /* a swap re-renders the line: keep typing in it */
                 let target = Js_of_ocaml.Js.Unsafe.get(ev, "target");
-                if (Js_of_ocaml.Js.Unsafe.js_expr("document.activeElement")
-                    == target) {
+                if (phys_equal(
+                      Js_of_ocaml.Js.Unsafe.js_expr("document.activeElement"),
+                      target,
+                    )) {
                   refocus_params(
                     input_id,
                     Js_of_ocaml.Js.Unsafe.get(target, "selectionStart"),
@@ -1547,7 +1612,8 @@ module M: Projector = {
        the whole use. */
   /* A livelit's name as a CSS class: a module member's key, "Lib.f",
      would be two classes' worth of selector, so its dots become dashes. */
-  let css_name = (name: string) => String.map(c => c == '.' ? '-' : c, name);
+  let css_name = (name: string) =>
+    String.map(name, ~f=c => Char.equal(c, '.') ? '-' : c);
 
   let use_head_panel =
       (
@@ -1565,15 +1631,13 @@ module M: Projector = {
     /* A name is a key (UserLivelit.head_key): "f" is `^f`, and a module
        member's "Lib.Inner.f" is `Lib.Inner.^f`, its path kept on a swap. */
     let head_of = (name: string) =>
-      switch (String.split_on_char('.', name) |> List.rev) {
-      | [base, ...rev_path] when rev_path != [] =>
+      switch (String.split(name, ~on='.') |> List.rev) {
+      | [base, ...rev_path] when !List.is_empty(rev_path) =>
         switch (List.rev(rev_path)) {
         | [first, ...rest] =>
           F.Exp.dot(
-            List.fold_left(
-              (acc, m) => F.Exp.dot(acc, F.Exp.label(m)),
-              F.Exp.var(first),
-              rest,
+            List.fold(rest, ~init=F.Exp.var(first), ~f=(acc, m) =>
+              F.Exp.dot(acc, F.Exp.label(m))
             ),
             F.Exp.livelit_name(base),
           )
@@ -1582,11 +1646,11 @@ module M: Projector = {
       | _ => F.Exp.livelit_name(name)
       };
     let head_text = (name: string) =>
-      switch (String.rindex_opt(name, '.')) {
+      switch (String.rindex(name, '.')) {
       | Some(i) =>
-        String.sub(name, 0, i + 1)
+        String.sub(name, ~pos=0, ~len=i + 1)
         ++ "^"
-        ++ String.sub(name, i + 1, String.length(name) - i - 1)
+        ++ String.sub(name, ~pos=i + 1, ~len=String.length(name) - i - 1)
       | None => "^" ++ name
       };
     /* `^a@<T>`, when the use gives a type argument */
@@ -1614,14 +1678,14 @@ module M: Projector = {
         | None => ""
         | Some(a) =>
           let p = print_term(a);
-          String.length(p) > 0 && p.[0] == '(' ? p : "(" ++ p ++ ")";
+          String.length(p) > 0 && Char.equal(p.[0], '(') ? p : "(" ++ p ++ ")";
         }
       );
     /* a typed head: `^f`, `^f(args)`, or `^f@<T>(args)` */
     let parse = (typed: string) =>
-      switch (info.utility.string_to_exp(String.trim(typed))) {
-      | Some(e) when UserLivelit.head_key(e) != None =>
-        Some((Option.get(UserLivelit.head_key(e)), None, None))
+      switch (info.utility.string_to_exp(String.strip(typed))) {
+      | Some(e) when Option.is_some(UserLivelit.head_key(e)) =>
+        Some((Option.value_exn(UserLivelit.head_key(e)), None, None))
       | Some(e) =>
         switch (UserLivelit.ap_head(e), UserLivelit.strip_parens(e).term) {
         | (Some((key, ty)), Ap(_, _, a)) => Some((key, ty, Some(a)))
@@ -1634,7 +1698,7 @@ module M: Projector = {
       open OptUtil.Syntax;
       let* (name, ty', args') = parse(typed);
       let* ll = lookup_use(ctx, name, ty', args');
-      if (name == ll_name) {
+      if (String.equal(name, ll_name)) {
         Some(
           parent(
             SetTerm(
@@ -1807,15 +1871,15 @@ module M: Projector = {
                     Ui_effect.Ignore;
                   }),
                   Attr.on_change((ev, typed) =>
-                    if (typed == text) {
+                    if (String.equal(typed, text)) {
                       Ui_effect.Ignore;
                     } else {
                       let target = Js_of_ocaml.Js.Unsafe.get(ev, "target");
                       let focused: bool =
-                        Js_of_ocaml.Js.Unsafe.js_expr(
-                          "document.activeElement",
-                        )
-                        == target;
+                        phys_equal(
+                          Js_of_ocaml.Js.Unsafe.js_expr("document.activeElement"),
+                          target,
+                        );
                       if (focused && params_ok(typed)) {
                         refocus_params(
                           input_id,
@@ -1902,16 +1966,17 @@ module M: Projector = {
              held no refs (the syntax model, splices as code), and
              committing it would write each splice back as plain code.
              Drop that one event instead. */
-          if (existing != []
-              && effects == []
-              && SpliceStore.splice_ids(written) == []) {
+          if (!List.is_empty(existing)
+              && List.is_empty(effects)
+              && List.is_empty(SpliceStore.splice_ids(written))) {
             print_endline(
               "Warning - LivelitProj: dropped a commit that would flatten "
               ++ string_of_int(List.length(existing))
               ++ " splices into code",
             );
             Ui_effect.Ignore;
-          } else if (existing == [] && SpliceStore.splice_ids(written) == []) {
+          } else if (List.is_empty(existing)
+                     && List.is_empty(SpliceStore.splice_ids(written))) {
             switch (
               info.utility.lift_syntax(
                 ~inline=true,
@@ -1942,7 +2007,7 @@ module M: Projector = {
             |> info.utility.term_to_seg(~inline=true)
             |> view_seg(~background=false, Exp);
           let model_value =
-            Option.bind(info.dynamics_at(Exp.rep_id(model)), latest_value);
+            Option.bind(info.dynamics_at(Exp.rep_id(model)), ~f=latest_value);
           /* Model terms contain no projectors or refractors, so trivial
              handlers suffice (the real ones live above this module in the
              dependency order). */
@@ -2000,11 +2065,10 @@ module M: Projector = {
                    renders as an error rather than another widget's hole. */
                 ~splice_view_at=
                   id =>
-                    List.find_opt(
-                      (s: Base.splice) => Id.to_string(s.id) == id,
-                      splices,
+                    List.find(splices, ~f=(s: Base.splice) =>
+                      String.equal(Id.to_string(s.id), id)
                     )
-                    |> Option.map((s: Base.splice) => splice_view(s.id)),
+                    |> Option.map(~f=(s: Base.splice) => splice_view(s.id)),
                 ~live=live_html(info),
               ),
             ],
@@ -2018,6 +2082,8 @@ module M: Projector = {
             ~attrs=[
               Attr.class_(css_name(ll_name)),
               Attr.id(Id.cls(info.id)),
+              /* keep keys typed into the livelit's own controls out of the editor */
+              Attr.on_keydown(_ => Effect.Stop_propagation),
             ],
             [list_contents],
           );

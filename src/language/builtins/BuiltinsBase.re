@@ -26,7 +26,7 @@ let numeric_constants =
     {
       name: "epsilon_float",
       typ: Atom(Float),
-      imp: float(epsilon_float),
+      imp: float(Float.epsilon_float),
     },
     {
       name: "pi",
@@ -36,12 +36,12 @@ let numeric_constants =
     {
       name: "max_sint",
       typ: Atom(SInt),
-      imp: sint(Int.max_int),
+      imp: sint(Int.max_value),
     },
     {
       name: "min_sint",
       typ: Atom(SInt),
-      imp: sint(Int.min_int),
+      imp: sint(Int.min_value),
     },
   ];
 
@@ -74,7 +74,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(Bool),
     imp: d => {
       let-unbox f = (Atom(Float), d);
-      Some(Exp.bool(Float.is_infinite(f)));
+      Some(Exp.bool(Float.is_inf(f)));
     },
     custom_statics: None,
   },
@@ -102,91 +102,91 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     name: "abs_float",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(abs_float),
+    imp: float_op(Float.abs),
     custom_statics: None,
   },
   {
     name: "ceil",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(ceil),
+    imp: float_op(Float.round_up),
     custom_statics: None,
   },
   {
     name: "floor",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(floor),
+    imp: float_op(Float.round_down),
     custom_statics: None,
   },
   {
     name: "exp",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(exp),
+    imp: float_op(Float.exp),
     custom_statics: None,
   },
   {
     name: "log",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(log),
+    imp: float_op(Float.log),
     custom_statics: None,
   },
   {
     name: "log10",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(log10),
+    imp: float_op(Float.log10),
     custom_statics: None,
   },
   {
     name: "sqrt",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(sqrt),
+    imp: float_op(Float.sqrt),
     custom_statics: None,
   },
   {
     name: "sin",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(sin),
+    imp: float_op(Float.sin),
     custom_statics: None,
   },
   {
     name: "cos",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(cos),
+    imp: float_op(Float.cos),
     custom_statics: None,
   },
   {
     name: "tan",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(tan),
+    imp: float_op(Float.tan),
     custom_statics: None,
   },
   {
     name: "asin",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(asin),
+    imp: float_op(Float.asin),
     custom_statics: None,
   },
   {
     name: "acos",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(acos),
+    imp: float_op(Float.acos),
     custom_statics: None,
   },
   {
     name: "atan",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(atan),
+    imp: float_op(Float.atan),
     custom_statics: None,
   },
   {
@@ -243,10 +243,10 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         open Exp;
         let-unbox m = (Atom(Int), d1);
         let-unbox n = (Atom(Int), d2);
-        if (n == Bigint.zero) {
+        if (Bigint.equal(n, Bigint.zero)) {
           Some(
             dynamic_error_hole(
-              ap(Forward, builtin_fun("mod"), d1),
+              ap(Forward, builtin_fun("int_mod"), tuple([d1, d2])),
               DivideByZero,
             ),
           );
@@ -268,7 +268,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         if (n == 0) {
           Some(
             dynamic_error_hole(
-              ap(Forward, builtin_fun("mod"), d1),
+              ap(Forward, builtin_fun("sint_mod"), tuple([d1, d2])),
               DivideByZero,
             ),
           );
@@ -287,10 +287,10 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         open Exp;
         let-unbox m = (Atom(Nat), d1);
         let-unbox n = (Atom(Nat), d2);
-        if (n == Bigint.zero) {
+        if (Bigint.equal(n, Bigint.zero)) {
           Some(
             dynamic_error_hole(
-              ap(Forward, builtin_fun("mod"), d1),
+              ap(Forward, builtin_fun("nat_mod"), tuple([d1, d2])),
               DivideByZero,
             ),
           );
@@ -309,25 +309,29 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         open Exp;
         let-unbox m = (Atom(Float), d1);
         let-unbox n = (Atom(Float), d2);
-        if (n == 0.0) {
+        if (Float.equal(n, 0.0)) {
           Some(
             dynamic_error_hole(
-              ap(Forward, builtin_fun("mod"), d1),
+              ap(Forward, builtin_fun("float_mod"), tuple([d1, d2])),
               DivideByZero,
             ),
           );
         } else {
-          Some(float((Float.modf(m /. n) |> fst) *. n));
+          Some(float(Float.mod_float(m, n)));
         };
       }),
     custom_statics: None,
   },
   {
-    /* Rounds half away from zero, matching OCaml's Float.round. */
+    /* round, float_min, float_max, and float_clamp use Hazel's own
+       semantics from HazelFloat (see #2727) rather than any library's:
+       round rounds ties away from zero and keeps nan, the infinities and
+       signed zeros; min/max are IEEE 754-2019 minimum/maximum (nan
+       propagates, and -0. < 0. whatever the argument order). */
     name: "round",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(Float.round),
+    imp: float_op(HazelFloat.round),
     custom_statics: None,
   },
   {
@@ -338,7 +342,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
       binary((d1, d2) => {
         let-unbox m = (Atom(Float), d1);
         let-unbox n = (Atom(Float), d2);
-        Some(Exp.float(Float.min(m, n)));
+        Some(Exp.float(HazelFloat.min(m, n)));
       }),
     custom_statics: None,
   },
@@ -350,7 +354,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
       binary((d1, d2) => {
         let-unbox m = (Atom(Float), d1);
         let-unbox n = (Atom(Float), d2);
-        Some(Exp.float(Float.max(m, n)));
+        Some(Exp.float(HazelFloat.max(m, n)));
       }),
     custom_statics: None,
   },
@@ -365,8 +369,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         let-unbox x = (Atom(Float), d1);
         let-unbox a = (Atom(Float), d2);
         let-unbox b = (Atom(Float), d3);
-        let (lo, hi) = (Float.min(a, b), Float.max(a, b));
-        Some(Exp.float(Float.min(hi, Float.max(lo, x))));
+        Some(Exp.float(HazelFloat.clamp(x, ~lo=a, ~hi=b)));
       }),
     custom_statics: None,
   },
@@ -466,8 +469,8 @@ let string_fns: list(BuiltinsUtil.fn) = [
           };
         let-unbox s1 = (Atom(String), d1);
         let-unbox xs = (ListLit, d2);
-        let* xs' = List.map(string_of, xs) |> Util.OptUtil.sequence;
-        Some(Exp.string(String.concat(s1, xs')));
+        let* xs' = List.map(~f=string_of, xs) |> Option.all;
+        Some(Exp.string(String.concat(~sep=s1, xs')));
       }),
     custom_statics: None,
   },
@@ -491,10 +494,12 @@ let string_fns: list(BuiltinsUtil.fn) = [
         switch (sliced) {
         | Some(sliced) => Some(string(sliced))
         | None =>
-          let d' = BuiltinFun("string_sub") |> DHExp.fresh;
-          let d' = Ap(Forward, d', d1) |> DHExp.fresh;
-          let d' = DynamicErrorHole(d', IndexOutOfBounds) |> DHExp.fresh;
-          Some(d');
+          Some(
+            dynamic_error_hole(
+              ap(Forward, builtin_fun("string_sub"), tuple([d1, d2, d3])),
+              IndexOutOfBounds,
+            ),
+          )
         };
       }),
     custom_statics: None,
@@ -509,7 +514,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
         open Exp;
         let-unbox sep = (Atom(String), d1);
         let-unbox s = (Atom(String), d2);
-        let parts = HazelString.split(sep, s) |> List.map(s => string(s));
+        let parts = HazelString.split(sep, s) |> List.map(~f=s => string(s));
         Some(list_lit(parts));
       }),
     custom_statics: None,

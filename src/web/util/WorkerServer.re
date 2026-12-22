@@ -145,10 +145,10 @@ module DirectEncoding: ENCODING = {
   open Js_of_ocaml;
   type request = ClientMessage.t;
   type response = ServerMessage.t;
-  let encode_request = Fun.id;
-  let decode_request = Fun.id;
-  let encode_response = Fun.id;
-  let decode_response = Fun.id;
+  let encode_request = Fn.id;
+  let decode_request = Fn.id;
+  let encode_response = Fn.id;
+  let decode_response = Fn.id;
   /* No serialized form, so estimate the in-memory footprint by an iterative
    * walk with a visited set (a relative measure, not exact bytes). */
   let size_fn =
@@ -246,8 +246,8 @@ let error_response = exn =>
     print_endline("EvaluatorError:" ++ Language.EvaluatorError.show(reason));
     Error(Language.ProgramResult.EvaulatorError(reason));
   | exn =>
-    print_endline("EXN:" ++ Printexc.to_string(exn));
-    Error(Language.ProgramResult.UnknownException(Printexc.to_string(exn)));
+    print_endline("EXN:" ++ Exn.to_string(exn));
+    Error(Language.ProgramResult.UnknownException(Exn.to_string(exn)));
   };
 
 let evaluate_sync = (req_value: Request.value): Response.value => {
@@ -345,7 +345,10 @@ let slice_step_budget = 5000;
  *
  * Units are trampoline TRANSITIONS (one per Bind/Next/Done), not evaluator
  * steps — hundreds of transitions per reduction, roughly 1M transitions ≈ 2s
- * of sliced evaluation in-browser. The backstop must sit well beyond the 20s
+ * of sliced evaluation in-browser when this was sized. #2793 roughly halved
+ * the transitions the same work takes (206,834 to 96,438 on PerfBudgets),
+ * so both this limit and slice_step_budget now allow about twice the
+ * work they did. The backstop must sit well beyond the 20s
  * client timer or ordinary heavy programs (e.g. range(1,5000)) get killed at
  * ~2s and surface as spurious "Evaluation timed out". */
 let total_step_limit = 100_000_000;
@@ -372,7 +375,7 @@ let incremental_min_statics = 2500;
 let incremental_min_prev_steps = 100_000;
 
 let wants_incremental = (req_value: Request.value): bool =>
-  Util.Id.Map.cardinal(req_value.eval_info_map.statics)
+  Util.Id.Map.length(req_value.eval_info_map.statics)
   >= incremental_min_statics
   || req_value.prev.steps >= incremental_min_prev_steps;
 
@@ -405,17 +408,17 @@ let predict_reuse_for_request = ((key, req_value): (key, Request.value)) => {
     };
   /* a superseded request's plan is never taken: keep only the newest
      few so abandoned plans (whole reuse streams) don't accumulate */
-  planned_reuse :=
-    [(expr, stream), ...Util.ListUtil.take(3, planned_reuse^)];
+  planned_reuse := [(expr, stream), ...List.take(planned_reuse^, 3)];
   (key, stream);
 };
 
 let take_planned_reuse =
     (expr: Language.Exp.t)
     : option(Language.IncrEval.t(Language.EvaluatorState.t)) => {
-  let found = List.find_opt(((e, _)) => e === expr, planned_reuse^);
-  planned_reuse := List.filter(((e, _)) => e !== expr, planned_reuse^);
-  Option.map(snd, found);
+  let found = List.find(planned_reuse^, ~f=((e, _)) => phys_equal(e, expr));
+  planned_reuse :=
+    List.filter(planned_reuse^, ~f=((e, _)) => !phys_equal(e, expr));
+  Option.map(found, ~f=snd);
 };
 
 /* Evaluator time accumulated for the request in flight, reported back in the
@@ -509,7 +512,7 @@ let post_batch_result = (model, request_id, completed) => {
         final_streams,
       }),
     );
-    switch (Option.bind(CoverageHook.snapshot, snapshot => snapshot())) {
+    switch (Option.bind(CoverageHook.snapshot, ~f=snapshot => snapshot())) {
     | Some(coverage) => post_message(ServerMessage.Coverage(coverage))
     | None => ()
     };
@@ -580,7 +583,7 @@ let post_reuse_plan = (model, request: Request.t) =>
     post_message(
       ServerMessage.ReusePlan({
         request_id: request.request_id,
-        initial: List.map(predict_reuse_for_request, request.batch),
+        initial: List.map(~f=predict_reuse_for_request, request.batch),
       }),
     );
   };
@@ -588,7 +591,9 @@ let post_reuse_plan = (model, request: Request.t) =>
 /* Dom_html.window is unavailable in a worker, so go through the global
  * object for setTimeout. */
 let schedule_async = callback =>
-  ignore(Js.Unsafe.global##setTimeout(Js.wrap_callback(callback), 0.));
+  ignore(
+    Js.Unsafe.global##setTimeout(Js.wrap_callback(callback), Js.float(0.)),
+  );
 
 let rec evaluate_next_batch_item = (model, request_id, completed, remaining) =>
   switch (remaining) {

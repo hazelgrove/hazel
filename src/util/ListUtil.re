@@ -1,13 +1,13 @@
-let rev_if = (b: bool) => b ? List.rev : Fun.id;
-
 let dedup_f = (f, xs) =>
   List.fold_left(
-    (deduped, x) => List.exists(f(x), deduped) ? deduped : deduped @ [x],
-    [],
+    ~f=
+      (deduped, x) =>
+        List.exists(~f=f(x), deduped) ? deduped : deduped @ [x],
+    ~init=[],
     xs,
   );
 
-let dedup = xs => dedup_f((==), xs);
+let dedup = xs => dedup_f(Poly.equal, xs);
 
 /**
   Groups elements of a list by a specified key.
@@ -25,16 +25,18 @@ let dedup = xs => dedup_f((==), xs);
 */
 let group_by = (key: 'x => 'k, xs: list('x)): list(('k, list('x))) =>
   List.fold_left(
-    (grouped, x) => {
-      let k = key(x);
-      let k_group =
-        switch (List.assoc_opt(k, grouped)) {
-        | None => []
-        | Some(xs) => xs
-        };
-      [(k, [x, ...k_group]), ...List.remove_assoc(k, grouped)];
-    },
-    [],
+    ~f=
+      (grouped, x) => {
+        let k = key(x);
+        let k_group =
+          List.Assoc.find(~equal=Poly.equal, grouped, k)
+          |> Option.value(~default=[]);
+        [
+          (k, [x, ...k_group]),
+          ...List.Assoc.remove(~equal=Poly.equal, grouped, k),
+        ];
+      },
+    ~init=[],
     xs,
   );
 
@@ -58,27 +60,19 @@ let group_by = (key: 'x => 'k, xs: list('x)): list(('k, list('x))) =>
 let group_consecutive =
     (should_group: ('a, 'a) => bool, xs: list('a)): list(list('a)) =>
   List.fold_left(
-    (acc: list(list('a)), item: 'a) =>
-      switch (acc) {
-      | [] => [[item]]
-      | [[rep, ..._] as first, ...rest] when should_group(rep, item) => [
-          first @ [item],
-          ...rest,
-        ]
-      | _ => [[item], ...acc]
-      },
-    [],
+    ~f=
+      (acc: list(list('a)), item: 'a) =>
+        switch (acc) {
+        | [] => [[item]]
+        | [[rep, ..._] as first, ...rest] when should_group(rep, item) => [
+            first @ [item],
+            ...rest,
+          ]
+        | _ => [[item], ...acc]
+        },
+    ~init=[],
     xs,
   );
-
-let rec range = (~lo: int=0, hi: int) =>
-  if (lo > hi) {
-    raise(Invalid_argument("ListUtil.range"));
-  } else if (lo == hi) {
-    [];
-  } else {
-    [lo, ...range(~lo=lo + 1, hi)];
-  };
 
 let rec split =
         (l: list('x), cond: 'x => bool): (list('x), option('x), list('x)) => {
@@ -95,22 +89,10 @@ let rec split =
 };
 
 let combine_opt = (xs, ys) =>
-  switch (List.combine(xs, ys)) {
-  | exception (Invalid_argument(_)) => None
-  | xys => Some(xys)
+  switch (List.zip(xs, ys)) {
+  | Ok(xys) => Some(xys)
+  | Unequal_lengths => None
   };
-
-let rec join = (sep: 'x, xs: list('x)): list('x) =>
-  switch (xs) {
-  | [] => []
-  | [x] => [x]
-  | [x, ...xs] => [x, sep, ...join(sep, xs)]
-  };
-
-let hd_opt =
-  fun
-  | [] => None
-  | [hd, ..._] => Some(hd);
 
 /**
  * `split_n_opt(n, xs)` splits the first `n` elements from `xs`
@@ -127,7 +109,7 @@ let split_n_opt = (n: int, xs: list('x)): option((list('x), list('x))) => {
       | [] => None
       | [x, ...xs] =>
         go(n - 1, xs)
-        |> Option.map(((prefix, suffix)) => ([x, ...prefix], suffix))
+        |> Option.map(~f=((prefix, suffix)) => ([x, ...prefix], suffix))
       };
     };
   go(n, xs);
@@ -149,14 +131,13 @@ let split_n = (n: int, xs: list('x)): (list('x), list('x)) =>
 let split_sublist_opt =
     (i: int, j: int, xs: list('x))
     : option((list('x), list('x), list('x))) => {
-  switch (split_n_opt(j, xs)) {
-  | None => None
-  | Some((left, right)) =>
-    switch (split_n_opt(i, left)) {
-    | None => None
-    | Some((left, mid)) => Some((left, mid, right))
+  OptUtil.Syntax.(
+    {
+      let* (left, right) = split_n_opt(j, xs);
+      let+ (left, mid) = split_n_opt(i, left);
+      (left, mid, right);
     }
-  };
+  );
 };
 let split_sublist =
     (i: int, j: int, xs: list('x)): (list('x), list('x), list('x)) =>
@@ -185,7 +166,7 @@ let rec split_nth_opt = (n, xs) =>
   | (0, [x, ...suffix]) => Some(([], x, suffix))
   | (_, [x, ...xs]) =>
     split_nth_opt(n - 1, xs)
-    |> Option.map(((prefix, subject, suffix)) =>
+    |> Option.map(~f=((prefix, subject, suffix)) =>
          ([x, ...prefix], subject, suffix)
        )
   };
@@ -216,23 +197,8 @@ let split_last_opt = (xs: list('x)): option((list('x), 'x)) => {
 };
 
 let split_last = (xs: list('x)): (list('x), 'x) =>
-  switch (split_last_opt(xs)) {
-  | None => raise(Invalid_argument("ListUtil.split_last"))
-  | Some(r) => r
-  };
-
-let rec last_opt = (xs: list('x)): option('x) =>
-  switch (xs) {
-  | [] => None
-  | [x] => Some(x)
-  | [_, ...xs] => last_opt(xs)
-  };
-
-let last = (xs: list('x)): 'x =>
-  switch (last_opt(xs)) {
-  | None => raise(Invalid_argument("ListUtil.last"))
-  | Some(x) => x
-  };
+  split_last_opt(xs)
+  |> OptUtil.get_or_raise(Invalid_argument("ListUtil.split_last"));
 
 let split_first_opt = (xs: list('x)): option(('x, list('x))) =>
   switch (xs) {
@@ -256,24 +222,21 @@ let map_alt: ('a => 'c, 'b => 'c, list('a), list('b)) => list('c) =
     if (List.length(xs) != List.length(ys) + 1) {
       raise(Invalid_argument("ListUtil.map_alt"));
     };
-    List.fold_left2(
-      (acc, x, y) => acc @ [fy(y), fx(x)],
-      [fx(List.hd(xs))],
-      List.tl(xs),
+    List.fold2_exn(
+      ~f=(acc, x, y) => acc @ [fy(y), fx(x)],
+      ~init=[fx(List.hd_exn(xs))],
+      List.tl_exn(xs),
       ys,
     );
   };
 
-let interleave = (xs, ys) => map_alt(x => x, y => y, xs, ys);
-
-let count_pred = (f: 'a => bool, xs: list('a)): int =>
-  List.fold_left((n, x) => f(x) ? n + 1 : n, 0, xs);
+let interleave = (xs, ys) => map_alt(Fn.id, Fn.id, xs, ys);
 
 let map2_opt =
     (f: ('a, 'b) => 'c, xs: list('a), ys: list('b)): option(list('c)) =>
-  switch (List.map2(f, xs, ys)) {
-  | b => Some(b)
-  | exception (Invalid_argument(_)) => None
+  switch (List.map2(~f, xs, ys)) {
+  | Ok(b) => Some(b)
+  | Unequal_lengths => None
   };
 
 let rec zip_defaults =
@@ -295,25 +258,11 @@ let rec zip_defaults =
     ]
   };
 
-let opt_zip = combine_opt;
-
 let rec update_nth = (n, xs, f) =>
   switch (n, xs) {
   | (_, []) => []
   | (0, [x, ...xs]) => [f(x), ...xs]
   | (n, [x, ...xs]) => [x, ...update_nth(n - 1, xs, f)]
-  };
-
-let findi_opt: ('x => bool, list('x)) => option((int, 'x)) =
-  (f, xs) => {
-    List.mapi((i, x) => (i, x), xs)
-    |> List.find_map(((_, x) as pair) =>
-         if (f(x)) {
-           Some(pair);
-         } else {
-           None;
-         }
-       );
   };
 
 let find_with_rest:
@@ -332,10 +281,7 @@ let find_with_rest:
   };
 
 let assoc_err = (x, xs, err: string) =>
-  switch (List.assoc_opt(x, xs)) {
-  | None => failwith(err)
-  | Some(y) => y
-  };
+  List.Assoc.find(~equal=Poly.equal, xs, x) |> OptUtil.get_or_fail(err);
 
 /* Give a list of optional 'a, split the
  * list up using the Nones as dividers */
@@ -350,7 +296,7 @@ let split_at_nones = (xs: list(option('a))): list(list('a)) => {
       | [] => go(xs, [[x]])
       }
     };
-  go(xs, []) |> List.map(List.rev) |> List.rev;
+  go(xs, []) |> List.map(~f=List.rev) |> List.rev;
 };
 
 /* Give a list of lists, return a list of pairs of
@@ -358,68 +304,18 @@ let split_at_nones = (xs: list(option('a))): list(list('a)) => {
 let first_and_last = (xss: list(list('a))): list(('a, 'a)) =>
   xss
   |> List.filter_map(
-       fun
-       | [] => None
-       | [x] => Some((x, x))
-       | [x, ...xs] => Some((x, last(xs))),
+       ~f=
+         fun
+         | [] => None
+         | [x] => Some((x, x))
+         | [x, ...xs] => Some((x, List.last_exn(xs))),
      );
-
-let rec rev_concat: (list('a), list('a)) => list('a) =
-  (ls, rs) => {
-    switch (ls) {
-    | [] => rs
-    | [hd, ...tl] => rev_concat(tl, [hd, ...rs])
-    };
-  };
-
-let rec unzip3 =
-        (lst: list(('a, 'b, 'c))): (list('a), list('b), list('c)) => {
-  switch (lst) {
-  | [] => ([], [], [])
-  | [(a, b, c), ...tail] =>
-    let (as_, bs, cs) = unzip3(tail);
-    ([a, ...as_], [b, ...bs], [c, ...cs]);
-  };
-};
-
-let rec intersperse = (sep, xs) =>
-  switch (xs) {
-  | [] => []
-  | [x] => [x]
-  | [x, ...xs] => [x, sep, ...intersperse(sep, xs)]
-  };
-
-let rec flat_intersperse = (sep, xss) =>
-  switch (xss) {
-  | [] => []
-  | [xs] => xs
-  | [xs, ...xss] => xs @ [sep, ...flat_intersperse(sep, xss)]
-  };
-
-/* Given two lists, return their maximum common suffix */
-let max_common_suffix =
-    (~eq: ('a, 'a) => bool=(==), a: list('a), b: list('a)): list('a) => {
-  let rec loop = (a, b, acc) =>
-    switch (a, b) {
-    | ([], _)
-    | (_, []) => acc
-    | ([ha, ...ta], [hb, ...tb]) when eq(ha, hb) =>
-      loop(ta, tb, [ha, ...acc])
-    | _ => acc
-    };
-  loop(List.rev(a), List.rev(b), []);
-};
-
-let common_suffix_length = (~eq: ('a, 'a) => bool=(==), s1, s2) =>
-  List.length(max_common_suffix(~eq, s1, s2));
-
-let is_suffix_of = (~eq: ('a, 'a) => bool=(==), s1, s2) =>
-  common_suffix_length(~eq, s1, s2) == List.length(s1);
 
 /* Returns Some(depth) if xs is a suffix of ys at depth, None otherwise */
 
 let suffix_at_depth =
-    (~eq: ('a, 'a) => bool=(==), xs: list('a), ys: list('a)): option(int) => {
+    (~eq: ('a, 'a) => bool=Poly.equal, xs: list('a), ys: list('a))
+    : option(int) => {
   let rec go = (depth: int, xs, ys): option(int) =>
     if (List.equal(eq, xs, ys)) {
       Some(depth);
@@ -432,33 +328,8 @@ let suffix_at_depth =
   go(0, xs, ys);
 };
 
-/* list truncated after at most n elements */
-let truncate = (n: int, xs: list('a)): list('a) => {
-  let rec loop = (n: int, xs: list('a), acc: list('a)): list('a) =>
-    switch (n, xs) {
-    | (0, _) => acc
-    | (_, []) => acc
-    | (n, [x, ...xs]) => loop(n - 1, xs, [x, ...acc])
-    };
-  List.rev(loop(n, xs, []));
-};
-
-/* list without the first n elements, recurse into list until 0 then return rest */
-let rec remove_first_n = (n: int, xs: list('a)): list('a) => {
-  switch (n, xs) {
-  | (0, _) => xs
-  | (_, []) => []
-  | (n, [_x, ...xs]) => remove_first_n(n - 1, xs)
-  };
-};
-
-/* Return at most k elements starting from index i */
 let slice = (i: int, k: int, xs: list('x)): list('x) =>
-  xs |> remove_first_n(i) |> truncate(k);
-
-// TODO Remove once List.take is available in ocaml 5.3
-let take = (n, xs: list('a)) =>
-  List.to_seq(xs) |> Seq.take(n) |> List.of_seq;
+  List.take(List.drop(xs, i), k);
 
 // for performance, doesn't check the whole list if already above length
 let rec is_length = (n: int, xs: list('a)): bool =>
@@ -488,23 +359,8 @@ let rec remove_nth = (n: int, xs: list('a)): option(list('a)) =>
   | (_, []) => None
   | (0, [_hd, ...tl]) => Some(tl)
   | (n, [hd, ...tl]) =>
-    remove_nth(n - 1, tl) |> Option.map(tl' => [hd, ...tl'])
+    remove_nth(n - 1, tl) |> Option.map(~f=tl' => [hd, ...tl'])
   };
-
-let rec fold_left_opt =
-        (f: ('a, 'b) => option('a), acc: 'a, xs: list('b)): option('a) => {
-  switch (xs) {
-  | [] => Some(acc)
-  | [x, ...xs] =>
-    switch (f(acc, x)) {
-    | None => None
-    | Some(acc') => fold_left_opt(f, acc', xs)
-    }
-  };
-};
-
-let intersection_f = (f: 'a => 'b, xs, ys) =>
-  List.filter((x: 'a) => List.exists((y: 'a) => f(x) == f(y), ys), xs);
 
 let map_with_history = (f: (list('y), 'x) => 'y, xs: list('x)): list('y) => {
   let rec aux = (acc: list('y), remaining: list('x)) => {
@@ -558,7 +414,7 @@ let assoc_update = (key, f, assoc) => {
       | None => []
       }
     | [(k, v), ...rest] =>
-      if (k == key) {
+      if (Poly.equal(k, key)) {
         switch (f(Some(v))) {
         | Some(v') => [(k, v'), ...rest]
         | None => rest
@@ -570,21 +426,19 @@ let assoc_update = (key, f, assoc) => {
   go(assoc);
 };
 
-let remove_assoc = (key, assoc) =>
-  List.filter(((k, _)) => k != key, assoc);
-
 let max = (cmp: ('a, 'a) => Direction.t, xs: list('a)): option('a) => {
   switch (xs) {
   | [] => None
   | [x, ...xs] =>
     Some(
       List.fold_left(
-        (current_max, candidate) =>
-          switch (cmp(current_max, candidate)) {
-          | Left => current_max
-          | Right => candidate
-          },
-        x,
+        ~f=
+          (current_max, candidate) =>
+            switch (cmp(current_max, candidate)) {
+            | Left => current_max
+            | Right => candidate
+            },
+        ~init=x,
         xs,
       ),
     )

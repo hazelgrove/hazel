@@ -11,8 +11,8 @@ let table_of =
   switch (any) {
   | Exp(exp) =>
     parse_table(exp)
-    |> Option.bind(_, ((headers, rows)) =>
-         OptUtil.traverse(Fun.id, headers) |> Option.map(hs => (hs, rows))
+    |> Option.bind(_, ~f=((headers, rows)) =>
+         OptUtil.traverse(Fn.id, headers) |> Option.map(~f=hs => (hs, rows))
        )
   | _ => None
   };
@@ -21,11 +21,7 @@ let get =
     (info: info): option((list(LabeledTuple.label), list(list(Exp.t)))) =>
   switch (info.elaborated) {
   | Some(elab_exp) => table_of(Exp(elab_exp))
-  | None =>
-    switch (info.syntax |> info.utility.seg_to_term) {
-    | Some(s) => table_of(s)
-    | None => None
-    }
+  | None => Option.bind(info.syntax |> info.utility.seg_to_term, ~f=table_of)
   };
 
 /* Map a cell expression to the splice hosting it in the projector's
@@ -34,7 +30,8 @@ let get =
  * against splices belonging to a projector nested inside a cell. */
 let cell_splice_id = (splices: list(Base.splice), e: Exp.t): option(Id.t) =>
   switch (first_splice_id(e)) {
-  | Some(id) when List.exists((s: Base.splice) => s.id == id, splices) =>
+  | Some(id)
+      when List.exists(splices, ~f=(s: Base.splice) => Id.equal(s.id, id)) =>
     Some(id)
   | _ => None
   };
@@ -55,7 +52,7 @@ let header_input =
       Attr.on_keyup(_ => Effect.Stop_propagation),
       Attr.on_pointerdown(_ => Effect.Stop_propagation),
       Attr.on_change((evt, new_label) =>
-        if (new_label == h) {
+        if (String.equal(new_label, h)) {
           Effect.Ignore;
         } else {
           switch (rename_label(info.syntax, ~from=h, ~to_=new_label)) {
@@ -92,7 +89,7 @@ let table =
     ) => {
   let splice_cell = (e: Exp.t) =>
     cell_splice_id(splices, e)
-    |> Option.map(id =>
+    |> Option.map(~f=id =>
          Node.div(
            ~attrs=[Attr.classes(["cell-splice"])],
            [splice_view(id)],
@@ -106,7 +103,7 @@ let table =
      own fill. header_input applies the class itself (plus
      `.column-label-input`), so only the static side adds it here. */
   let header_cell = (h: string): Node.t =>
-    List.mem(h, renameable)
+    List.mem(renameable, h, ~equal=String.equal)
       ? Node.th([header_input(info, ~parent, h)])
       : Node.th([
           Node.span(
@@ -115,8 +112,9 @@ let table =
           ),
         ]);
   table_view(
-    ~header_cells=List.map(header_cell, headers),
-    ~rows=List.map(row_cells(info.utility, view_seg, ~splice_cell), rows),
+    ~header_cells=List.map(~f=header_cell, headers),
+    ~rows=
+      List.map(~f=row_cells(info.utility, view_seg, ~splice_cell), rows),
   );
 };
 
@@ -136,7 +134,7 @@ module M: Projector = {
        * syntax isn't literally a list of tuples, keep it unchanged and
        * render read-only as before. */
       let override =
-        splice_table_cells(seg) |> Option.map(seg => Syntax(seg));
+        splice_table_cells(seg) |> Option.map(~f=seg => Syntax(seg));
       Some(((), override));
     };
 
@@ -168,10 +166,8 @@ module M: Projector = {
       }
     };
   let row_heights_of = (sizes: list(list(Point.t))): list(int) =>
-    List.map(
-      row =>
-        row |> List.map((p: Point.t) => p.row) |> List.fold_left(max, 1),
-      sizes,
+    List.map(sizes, ~f=row =>
+      row |> List.map(~f=(p: Point.t) => p.row) |> List.fold(~init=1, ~f=max)
     );
   /* Beyond this row count the table switches to scrolled mode with
    * sticky headers — see proj-table.css's `:has(tbody tr:nth-child(10))`
@@ -181,7 +177,7 @@ module M: Projector = {
    * rows scroll past the threshold (matching the CSS); multi-line
    * splice content just makes the table taller. */
   let block_height = (row_heights: list(int)): int => {
-    let total_rows = List.fold_left((+), 0, row_heights);
+    let total_rows = List.sum((module Int), row_heights, ~f=Fn.id);
     let num_rows = List.length(row_heights);
     total_rows == num_rows
       ? min(num_rows, scroll_threshold_rows) : total_rows;
@@ -190,7 +186,7 @@ module M: Projector = {
     switch (get(info)) {
     | None =>
       let s = info.utility.seg_to_string(info.syntax);
-      let lines = String.split_on_char('\n', s);
+      let lines = String.split(s, ~on='\n');
       let n_lines = List.length(lines);
       let max_width = Unicode.Width.max_columns(lines);
       /* +1 vertical line reserved for the inline error banner
@@ -207,18 +203,17 @@ module M: Projector = {
       /* Approximate per-column cell padding, in characters. */
       let per_column_padding_chars = 2;
       let splices = Segment.direct_splices(info.syntax);
-      let sizes = List.map(List.map(cell_size(splices, splice_size)), rows);
+      let sizes =
+        List.map(rows, ~f=List.map(~f=cell_size(splices, splice_size)));
 
       let header_row_chars =
-        header
-        |> List.map(Unicode.Width.columns_of_string)
-        |> List.fold_left((+), 0);
+        List.sum((module Int), header, ~f=Unicode.Width.columns_of_string);
       let widest_row_chars =
         sizes
-        |> List.map(row =>
-             row |> List.map((p: Point.t) => p.col) |> List.fold_left((+), 0)
+        |> List.map(~f=row =>
+             List.sum((module Int), row, ~f=(p: Point.t) => p.col)
            )
-        |> List.fold_left(max, 0, _);
+        |> List.fold_left(~f=max, ~init=0, _);
       let content_chars = max(header_row_chars, widest_row_chars);
 
       let row_heights = row_heights_of(sizes);
@@ -244,29 +239,28 @@ module M: Projector = {
     | None => Id.Map.empty
     | Some((_header, rows)) =>
       let splices = Segment.direct_splices(info.syntax);
-      let sizes = List.map(List.map(cell_size(splices, splice_size)), rows);
+      let sizes =
+        List.map(rows, ~f=List.map(~f=cell_size(splices, splice_size)));
       let heights = row_heights_of(sizes);
-      let scrolled = block_height(heights) < List.fold_left((+), 0, heights);
+      let scrolled =
+        block_height(heights) < List.sum((module Int), heights, ~f=Fn.id);
       let clamp = offset =>
         scrolled ? min(offset, max(0, block_height(heights) - 1)) : offset;
       let (_, map) =
-        List.fold_left2(
-          ((offset, map), row, height) => {
+        List.fold2_exn(
+          rows,
+          heights,
+          ~init=(1, Id.Map.empty),
+          ~f=((offset, map), row, height) => {
             let map =
-              List.fold_left(
-                (map, e: Exp.t) =>
-                  switch (cell_splice_id(splices, e)) {
-                  | Some(id) => Id.Map.add(id, clamp(offset), map)
-                  | None => map
-                  },
-                map,
-                row,
+              List.fold(row, ~init=map, ~f=(map, e: Exp.t) =>
+                switch (cell_splice_id(splices, e)) {
+                | Some(id) => Id.Map.set(map, ~key=id, ~data=clamp(offset))
+                | None => map
+                }
               );
             (offset + height, map);
           },
-          (1, Id.Map.empty),
-          rows,
-          heights,
         );
       map;
     };
@@ -281,7 +275,7 @@ module M: Projector = {
    * nor the (possibly type-derived) rendered headers. */
   let fresh_column_label = (info: info): string => {
     let taken =
-      List.filter_map(Fun.id, TableCore.row_labels(info.syntax, 0))
+      List.filter_map(~f=Fn.id, TableCore.row_labels(info.syntax, 0))
       @ (
         switch (get(info)) {
         | Some((headers, _)) => headers
@@ -290,7 +284,7 @@ module M: Projector = {
       );
     let rec go = n => {
       let candidate = "col" ++ string_of_int(n);
-      List.mem(candidate, taken) ? go(n + 1) : candidate;
+      List.mem(taken, candidate, ~equal=String.equal) ? go(n + 1) : candidate;
     };
     go(1);
   };
@@ -317,7 +311,7 @@ module M: Projector = {
        * mixed labeled/unlabeled row would change the elaborated order. */
       let labeled =
         TableCore.row_labels(info.syntax, row)
-        |> List.for_all(Option.is_some);
+        |> List.for_all(~f=Option.is_some);
       let col_label = () => labeled ? Some(fresh_column_label(info)) : None;
       let syntax = info.syntax;
       mk(

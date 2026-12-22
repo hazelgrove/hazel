@@ -1,5 +1,6 @@
 open Util;
 open Js_of_ocaml;
+open Poly;
 
 /* This provides various utility data structures and
  * functions for dealing with Mouse and Pointer Events */
@@ -54,8 +55,8 @@ module Event = {
   let mk = (evt): t => {
     sys: Os.is_mac^ ? Mac : PC,
     loc: {
-      row: evt##.clientY,
-      col: evt##.clientX,
+      row: int_of_float(Js.to_float(evt##.clientY)),
+      col: int_of_float(Js.to_float(evt##.clientX)),
     },
     current_target: evt##.currentTarget,
     button: button(evt),

@@ -2,7 +2,6 @@
  * mode — Caret: the enclosing top-level def (+ function-sugar params), All:
  * the program root — and reconciles them onto the zipper as multi-probes.
  * Driven by Editor.calculate. */
-open Util;
 open Language;
 
 /* Walk ancestors outermost-to-innermost, picking the def of the
@@ -41,12 +40,12 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
       if (idx < 0) {
         None;
       } else {
-        let anc_id = List.nth(ancestors, idx);
+        let anc_id = List.nth_exn(ancestors, idx);
         let child_id =
           if (idx == 0) {
             starting_id;
           } else {
-            List.nth(ancestors, idx - 1);
+            List.nth_exn(ancestors, idx - 1);
           };
         switch (Statics.Map.lookup(anc_id, statics)) {
         | Some(InfoExp({user_term: {term: Let(_, def, body), _}, _})) =>
@@ -96,7 +95,7 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
       | Some(_) as result => result
       | None => probe_for_piece(id)
       };
-    Option.map(unwrap_test, target);
+    Option.map(~f=unwrap_test, target);
   | None => None
   };
 };
@@ -110,16 +109,17 @@ let clear_autoprobe =
      * more frame; resetting now would flash them a reset color. editor_effects
      * resets once they're gone from the syntax cache. */
     List.fold_left(
-      (z, old_id) =>
-        ProbePerform.rm_multi(
-          ~drill=false,
-          ~reset=false,
-          ~syntax,
-          ~info_map,
-          old_id,
-          z,
-        ),
-      z,
+      ~f=
+        (z, old_id) =>
+          ProbePerform.rm_multi(
+            ~drill=false,
+            ~reset=false,
+            ~syntax,
+            ~info_map,
+            old_id,
+            z,
+          ),
+      ~init=z,
       old_ids,
     )
     |> Zipper.update_refractors(_, r =>
@@ -137,39 +137,28 @@ let current_toplevel_def =
     (info_map: Statics.Map.t, z: Zipper.t): option(Id.t) => {
   let try_id = id => toplevel_def_body_id(~statics=info_map, ~id);
 
-  let from_indicated = () =>
-    switch (Indicated.index(z)) {
-    | None => None
-    | Some(cursor_id) => try_id(cursor_id)
-    };
+  let from_indicated = () => Option.bind(Indicated.index(z), ~f=try_id);
 
   let from_left = () => {
     let (l_sibs, _) = ZipperBase.sibs_with_sel(z);
     /* trim right-end secondaries, then take the last piece (nearest non-secondary on the left). */
     let trimmed = Segment.trim_secondary(Right, l_sibs);
-    switch (ListUtil.split_last_opt(trimmed)) {
-    | Some((_, last)) => try_id(Piece.id(last))
-    | None => None
-    };
+    Option.bind(List.last(trimmed), ~f=last => try_id(Piece.id(last)));
   };
 
   let from_right = () => {
     let (_, r_sibs) = ZipperBase.sibs_with_sel(z);
     let trimmed = Segment.trim_secondary(Left, r_sibs);
-    switch (trimmed) {
-    | [first, ..._] => try_id(Piece.id(first))
-    | [] => None
-    };
+    Option.bind(List.hd(trimmed), ~f=first => try_id(Piece.id(first)));
   };
 
   let from_ancestor = () =>
-    switch (z.relatives.ancestors) {
-    | [] => None
-    | [(ancestor, _), ..._] => try_id(Ancestor.id(ancestor))
-    };
+    Option.bind(List.hd(z.relatives.ancestors), ~f=((ancestor, _)) =>
+      try_id(ancestor.id)
+    );
 
   [from_indicated, from_right, from_left, from_ancestor]
-  |> List.fold_left((acc, f) => acc == None ? f() : acc, None);
+  |> List.find_map(~f=f => f());
 };
 
 /* Program root id: the single `All`-mode anchor (expands to one probe per row).
@@ -180,10 +169,9 @@ let root_id_result: ref(option(Id.t)) = ref(None);
 
 let program_root_id = (syntax: CachedSyntax.t): option(Id.t) => {
   let stable =
-    switch (root_id_segment^) {
-    | Some(seg) => seg === CachedSyntax.segment(syntax)
-    | None => false
-    };
+    Option.exists(root_id_segment^, ~f=seg =>
+      phys_equal(seg, syntax.segment)
+    );
   if (stable) {
     root_id_result^;
   } else {
@@ -239,11 +227,9 @@ let update_autoprobe =
       let current_def = current_toplevel_def(info_map, z);
       /* Function-sugar: also anchor the param patterns so params are probed on the header line(s). */
       let current_params =
-        switch (current_def) {
-        | Some(def_id) =>
+        Option.value_map(current_def, ~default=[], ~f=def_id =>
           ProbePerform.function_sugar_param_anchors(info_map, def_id)
-        | None => []
-        };
+        );
       let anchors = Option.to_list(current_def) @ current_params;
       /* def body carries cursor following (gated on auto_focus); the param anchor is added without it, keeping focus on the body's first sample. */
       let add = z =>
@@ -259,18 +245,15 @@ let update_autoprobe =
               ~info_map,
               z,
             );
-          List.fold_left(
-            (z, param_id) =>
-              ProbePerform.add_multi(
-                param_id,
-                ~drill=false,
-                ~set_pending_cursor=false,
-                ~syntax,
-                ~info_map,
-                z,
-              ),
-            z,
-            current_params,
+          List.fold_left(current_params, ~init=z, ~f=(z, param_id) =>
+            ProbePerform.add_multi(
+              param_id,
+              ~drill=false,
+              ~set_pending_cursor=false,
+              ~syntax,
+              ~info_map,
+              z,
+            )
           );
         };
       (anchors, add);
@@ -281,7 +264,7 @@ let update_autoprobe =
      the same-anchors short-circuit would be a permanent no-op. Self-heal. */
   let anchors_intact =
     List.for_all(
-      id => Id.Map.mem(id, z.refractors.multis.ids),
+      ~f=id => Id.Map.mem(z.refractors.multis.ids, id),
       current_anchors,
     );
   if (List.equal(Id.equal, current_anchors, prev_anchors) && anchors_intact) {
@@ -290,9 +273,16 @@ let update_autoprobe =
     /* drill=false to match how they were added. */
     let z =
       List.fold_left(
-        (z, old_id) =>
-          ProbePerform.rm_multi(~drill=false, ~syntax, ~info_map, old_id, z),
-        z,
+        ~f=
+          (z, old_id) =>
+            ProbePerform.rm_multi(
+              ~drill=false,
+              ~syntax,
+              ~info_map,
+              old_id,
+              z,
+            ),
+        ~init=z,
         prev_anchors,
       );
 

@@ -43,7 +43,6 @@ type term =
   | ListConcat1(t, DHExp.t)
   | ListConcat2(DHExp.t, t)
   | Asc(t, Typ.t)
-  | DynamicErrorHole(t, InvalidOperationError.t)
   | MatchScrut(t, list((Pat.t, DHExp.t)))
   | MatchRule(
       DHExp.t,
@@ -87,7 +86,7 @@ let rec compose = (ctx: t, d: DHExp.t): DHExp.t => {
       DeferredAp(d1, d2s) |> wrap;
     | DeferredAp2(d1, ctx, (ld, rd)) =>
       let d2 = compose(ctx, d);
-      DeferredAp(d1, ListUtil.rev_concat(ld, [d2, ...rd])) |> wrap;
+      DeferredAp(d1, List.rev_append(ld, [d2, ...rd])) |> wrap;
     | If1(ctx, d2, d3) =>
       let d' = compose(ctx, d);
       If(d', d2, d3) |> wrap;
@@ -144,13 +143,13 @@ let rec compose = (ctx: t, d: DHExp.t): DHExp.t => {
       Dot(d1, d2) |> wrap;
     | Tuple(ctx, (ld, rd)) =>
       let d = compose(ctx, d);
-      Tuple(ListUtil.rev_concat(ld, [d, ...rd])) |> wrap;
+      Tuple(List.rev_append(ld, [d, ...rd])) |> wrap;
     | ListLit(ctx, (ld, rd)) =>
       let d = compose(ctx, d);
-      ListLit(ListUtil.rev_concat(ld, [d, ...rd])) |> wrap;
+      ListLit(List.rev_append(ld, [d, ...rd])) |> wrap;
     | MultiHole(ctx, (ld, rd)) =>
       let d = compose(ctx, d);
-      MultiHole(ListUtil.rev_concat(ld, [Exp(d), ...rd])) |> wrap;
+      MultiHole(List.rev_append(ld, [Exp(d), ...rd])) |> wrap;
     | Let1(dp, ctx, d2) =>
       let d = compose(ctx, d);
       Let(dp, d, d2) |> wrap;
@@ -178,15 +177,12 @@ let rec compose = (ctx: t, d: DHExp.t): DHExp.t => {
     | Asc(ctx, ty1) =>
       let d = compose(ctx, d);
       Asc(d, ty1) |> wrap;
-    | DynamicErrorHole(ctx, err) =>
-      let d = compose(ctx, d);
-      DynamicErrorHole(d, err) |> wrap;
     | MatchScrut(ctx, rules) =>
       let d = compose(ctx, d);
       Match(d, rules) |> wrap;
     | MatchRule(scr, p, ctx, (lr, rr)) =>
       let d = compose(ctx, d);
-      Match(scr, ListUtil.rev_concat(lr, [(p, d), ...rr])) |> wrap;
+      Match(scr, List.rev_append(lr, [(p, d), ...rr])) |> wrap;
     | TypAp(ctx, ty) =>
       let d = compose(ctx, d);
       TypAp(d, ty) |> wrap;

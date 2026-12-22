@@ -82,12 +82,9 @@ let init = {
   pending_probe_cursor: None,
 };
 
-let persist = (refractors: t): string =>
-  refractors.manuals |> RefractorList.sexp_of_t |> Sexplib.Sexp.to_string;
-
 /* Prepares refractors for serialization by resetting non-persistable state.
  * Only `manuals` is persisted - see state location docs at top of file.
- * Used by both sexp serialization (persist) and show serialization (Exercise export). */
+ * Used by show serialization (Exercise export). */
 let for_serialization = (refractors: t): t => {
   ...init,
   manuals: refractors.manuals,
@@ -100,14 +97,13 @@ let mk_entry = (~model=?, kind: ProjectorCore.Kind.t): entry => {
   let (module P) = ProjectorInit.to_module(kind);
   let model =
     model
-    |> OptUtil.get(
-         () => {
-           /* Create dummy syntax just to get the initial model string */
-           let (model, _) =
-             P.init(Exp(Language.IdTagged.FreshGrammar.Exp.tuple([])), [])
-             |> OptUtil.get_or_fail("Refractor.mk_entry");
-           model;
-         },
+    |> Option.value_or_thunk(
+         ~default=
+           () => {
+             /* Create dummy syntax just to get the initial model string */
+             P.init(Exp(Language.IdTagged.FreshGrammar.Exp.tuple([])))
+             |> OptUtil.get_or_fail("Refractor.mk_entry")
+           },
          _,
        );
   {
