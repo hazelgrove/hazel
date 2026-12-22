@@ -355,17 +355,22 @@ module Update = {
             };
           | None => Updated.return_quiet(model)
           }
-        | ResultAction(result_action) as action
-            when
-              editable
-              || EvalResult.Update.applies_to_read_only(result_action) =>
-          let* new_cell = CellEditor.Update.update(~settings, action, cell);
-          {
-            ...model,
-            cells:
-              DerivationExercise.put_stitched(pos, model.cells, new_cell),
-          };
-        | ResultAction(_) => Updated.return_quiet(model)
+        | ResultAction(result_action) as action =>
+          /* `EvalResult.Update.applies_to_read_only` classifies every
+             constructor exhaustively, so any future result action must be
+             decided there; everything it rejects is invalid on a read-only
+             cell, matching CodeExerciseMode and TutorialMode. */
+          if (editable
+              || EvalResult.Update.applies_to_read_only(result_action)) {
+            let* new_cell = CellEditor.Update.update(~settings, action, cell);
+            {
+              ...model,
+              cells:
+                DerivationExercise.put_stitched(pos, model.cells, new_cell),
+            };
+          } else {
+            Updated.raise_invalid_action(model);
+          }
         };
       }
     | RefreshStatics =>
