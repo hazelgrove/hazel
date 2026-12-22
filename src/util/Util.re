@@ -4,20 +4,18 @@ module Bigint = BigInt;
 module Direction = Direction;
 module IntMap = IntMap;
 module IntUtil = IntUtil;
+module FloatUtil = FloatUtil;
 module ListUtil = ListUtil;
 module MapUtil = MapUtil;
 module Monads = Monads;
 module OptUtil = OptUtil;
-module PairUtil = PairUtil;
 module CsvUtil = CsvUtil;
 module Result = Result;
 module StateMonad = StateMonad;
 module StringUtil = StringUtil;
-module PerfTimer = PerfTimer;
 module AgentPulse = AgentPulse;
 module Tree = Tree;
 module TimeUtil = TimeUtil;
-module TupleUtil = TupleUtil;
 module WebUtil = WebUtil;
 module JsUtil = JsUtil;
 module FloatingElement = FloatingElement;
@@ -44,6 +42,5 @@ module OpenRouter = OpenRouter;
 module SafeTriangle = SafeTriangle;
 module SvgUtil = SvgUtil;
 
-// Used by [@deriving sexp, yojson)]
-include Sexplib.Std;
+// Used by [@deriving yojson]
 include Ppx_yojson_conv_lib.Yojson_conv.Primitives;

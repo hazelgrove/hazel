@@ -5,7 +5,7 @@
   `Prop` sorts because of a remolding issue; we use `Exp` for all three.
  */
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type t =
   | Jdmt
   | Ctx
