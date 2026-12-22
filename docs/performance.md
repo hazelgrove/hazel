@@ -1,18 +1,33 @@
 # Performance
 
-Three things watch Hazel's performance in CI:
+Two kinds of test watch Hazel's performance in CI. The **performance tests**
+count work: the same build gives the same answer on every run, so they can block
+a merge without false alarms. Timings do not have that property, so they stay in
+the **performance report**, which only advises.
 
-- **The budgets** in `test/evaluator/Test_PerfBudgets.re`, part of the quick
-  suite and so of the required `Fast checks`. They hold the evaluator's work on
-  small benchmark programs (the steps it takes and the term nodes it builds) to
-  a ratchet. A count is the same on every run, so it can fail a build without
-  false alarms. See
-  the [test README](../test/README.md#performance-budgets).
-- **The scaling check** in `bench/scaling/`, also part of the quick suite, and
-  so a merge gate too. It fails when the work a stage does grows faster with
-  the size of the program than it should. See
-  [Scaling benchmarks](#scaling-benchmarks), below.
-- **The performance report**, below: wider and noisier, and advisory only.
+| | Budgets | Scaling check | Performance report |
+|---|---|---|---|
+| Where | `test/evaluator/Test_PerfBudgets.re` | `bench/scaling/` | `bench/`, `.github/workflows/perf-report.yml` |
+| Catches | the evaluator doing more work on a small fixed program | a stage's work growing too fast with the size of the program | changes against the merge base in work and time, over more programs |
+| Measures | steps taken and term nodes built | how often each block of code ran | counts and wall time |
+| Blocks a merge | yes | yes | no |
+| Takes, once built | about 4 s | about 10 s | several minutes, mostly its two builds |
+| Run it | `make test-perf` | `make test-perf`, or alone with `dune build @scaling` | `bench/perf-compare.sh origin/dev` |
+| To accept a deliberate change | raise the budget | add the stage to `known` in `scaling.re`, or raise its exponent there | nothing to do; explain it in the pull request |
+| Details | [test README](../test/README.md#performance-budgets) | [Scaling benchmarks](#scaling-benchmarks) | [below](#the-performance-report) |
+
+`make test-perf` (`dune build @test-perf`) runs the performance tests and nothing
+else, and `make test-quick` and `make test` leave them out. In CI they are the
+step **Performance tests** of the required `Fast checks`, which runs even when
+the quick tests failed. `make ci-quick` runs all of `Fast checks`' tests, and
+`make ci` the full suite and the performance tests.
+
+Both are ratchets, so they also fail when something improves by enough: lower
+the budget, or the entry in `known`, to record it. Give the reason for a raised
+budget or a new entry in the commit (and, in `known`, in a comment).
+
+A new test belongs with them if it counts work and gives the same answer on
+every run: attach it to the `test-perf` alias. A timing never does.
 
 This page is the one full description of the report. The files that make it
 up say what each is and point here; the thresholds are constants in the code,
@@ -328,9 +343,10 @@ benchmark as JSON the same way.
 
 ## Scaling benchmarks
 
-A budget catches a slower constant on one program. The scaling check catches a
-wrong growth rate, such as nested `let`s taking 4^depth passes (#2603), which a
-small program can hide. It is the first slice of
+Part of the performance tests, and so a merge gate. A budget catches a slower
+constant on one program. The scaling check catches a wrong growth rate, such as
+nested `let`s taking 4^depth passes (#2603), which a small program can hide. It
+is the first slice of
 [#2771](https://github.com/hazelgrove/hazel/issues/2771).
 
 `bench/scaling/families.re` holds the program **families**, each a generator of
