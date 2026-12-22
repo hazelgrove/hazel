@@ -501,9 +501,12 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
    * characters go inside the new tile, the rest stay outside it. */
   let (left_rem, content, right_rem) = Zipper.split_char_selection(z);
   let (left_sibs, right_sibs) = z.relatives.siblings;
-  let (left_sibs, right_sibs) = (
-    left_sibs @ left_rem,
-    right_rem @ right_sibs,
+  /* The cuts can complete a number on either side: `1e-5` of `1e-5a` */
+  let join = Zipper.join_exponents_of_segment;
+  let (left_sibs, content, right_sibs) = (
+    join(left_sibs @ left_rem),
+    join(content),
+    join(right_rem @ right_sibs),
   );
   let label = delimiter_label(char);
   let (form, sort) = Form.classify_label(sort, label);

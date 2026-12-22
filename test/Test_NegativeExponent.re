@@ -108,6 +108,19 @@ let examples = [
   case("¦5", "paste x + 1e-", [Paste("x + 1e-")], ["x", "+", "1e-5"]),
   case("1¦2.5", "e", type_("e"), ["1e", "2.5"]),
   case("1e-¦", "step over the hole, 5", [right, Insert("5")], ["1e-5"]),
+  /* Wrapping cuts a number off from what ruled it out */
+  case(
+    "1e-5a¦",
+    "wrap the a",
+    [select_left, Insert("[")],
+    ["1e-5", "[", "a", "]"],
+  ),
+  case(
+    "1e-5¦a",
+    "wrap the 1e-5",
+    [select_left, select_left, select_left, select_left, Insert("(")],
+    ["(", "1e-5", ")", "a"],
+  ),
   /* In a case, whose rules and expressions are molded together */
   case("case 1e-5¦", "as typed", [], ["case", "1e-5"]),
   case(

@@ -19,6 +19,7 @@ let normalize_char_selection: t => t;
 /* Split the neighbor on this side into its Token.parts, for an edit to it.
  * Callers remold. */
 let split_parts: (Util.Direction.t, t) => t;
+let join_exponents_of_segment: Segment.t => Segment.t;
 /* The inverse: one token for each `1e`, `-`, `5` side by side. [across]:
  * also if the caret is inside it (default true). */
 let join_exponents: (~across: bool=?, t) => t;

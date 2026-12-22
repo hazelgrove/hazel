@@ -521,7 +521,8 @@ let join_exponents = (~across=true, z: t): t => {
 
 /* (unselected head, selected pieces, unselected tail). Nothing is deleted or
  * placed — callers decide where the remainders go, unlike
- * normalize_char_selection, which drops the selection and rejoins them.
+ * normalize_char_selection, which drops the selection and rejoins them. A
+ * piece of a negative exponent comes as its parts: callers join them.
  * Returns `([], content, [])` when nothing is partially selected. */
 let split_char_selection = (z: t): (Segment.t, Segment.t, Segment.t) =>
   if (!has_char_selection(z)) {
@@ -530,9 +531,7 @@ let split_char_selection = (z: t): (Segment.t, Segment.t, Segment.t) =>
     let content = z.selection.content;
     let (left_offset, right_offset) = char_selection_offsets(z);
     let seg = (p: Piece.t, tok: Token.t): Segment.t =>
-      tok == ""
-        ? []
-        : split_piece(p, tok) |> parts_of_piece |> join_exponents_of_segment;
+      tok == "" ? [] : parts_of_piece(split_piece(p, tok));
     /* Offsets are token positions of the caret, one past the char they name */
     let cut = (tok: Token.t, n: int) =>
       Token.split_nth(tok, max(0, min(n, Token.length(tok))));
