@@ -23,9 +23,9 @@ on:
         default: true
       upload-coverage:
         description: >
-          Send coverage to Codecov: Fast checks' and Full tests' (which adds the
-          Slow-tagged QCheck paths). Off for forks and pre-land runs, which get
-          no token.
+          Send coverage to Codecov and keep it as a run artifact: Fast checks'
+          and Full tests' (which adds the Slow-tagged QCheck paths). Off for
+          forks and pre-land runs, which get no token.
         type: boolean
         default: true
       runs-on:
@@ -67,6 +67,10 @@ jobs:
       # passes. Here because the toolchain setup provides node.
       - name: Test the CI check planner
         run: node --test .github/scripts/plan-checks.test.js
+
+      # Offline and about a second; stubs bisect-ppx-report and needs node.
+      - name: Test the coverage report script
+        run: bash .github/scripts/test-write-coverage-report.sh
 
       # No --auto-promote: a misformatted commit should fail, not be rewritten
       # into a checkout that is then thrown away.
@@ -114,6 +118,24 @@ jobs:
         run: bisect-ppx-report send-to Codecov --verbose
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+      # Informational too: the same counts with the commit, kept with the run for
+      # tools that ask which lines no test ran (test/README.md).
+      - name: Write coverage report
+        if: ${{ inputs.upload-coverage }}
+        continue-on-error: true
+        run: bash .github/scripts/write-coverage-report.sh coverage-quick.json
+
+      - name: Keep coverage report
+        if: ${{ inputs.upload-coverage }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-quick
+          path: coverage-quick.json
+          retention-days: 30
+          # A re-run of the job replaces its artifact instead of failing.
+          overwrite: true
 
       # Results UI, not the gate: the steps above already fail the job.
       - name: Quick Test Report
@@ -185,6 +207,24 @@ jobs:
         run: bisect-ppx-report send-to Codecov --verbose
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+      # Informational too: the same counts with the commit, kept with the run for
+      # tools that ask which lines no test ran (test/README.md).
+      - name: Write coverage report
+        if: ${{ inputs.upload-coverage }}
+        continue-on-error: true
+        run: bash .github/scripts/write-coverage-report.sh coverage-full.json
+
+      - name: Keep coverage report
+        if: ${{ inputs.upload-coverage }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-full
+          path: coverage-full.json
+          retention-days: 30
+          # A re-run of the job replaces its artifact instead of failing.
+          overwrite: true
 
       # Results UI, not the gate: the Run tests step above already fails on a red suite.
       - name: Test Report

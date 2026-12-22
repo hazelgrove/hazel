@@ -51,7 +51,7 @@ function mockGitHub({ head = 'a'.repeat(40), liveHead = head, comments = [] } = 
 
 function reportDir(significant, comment = 'the report') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perf-comment-'));
-  fs.writeFileSync(path.join(dir, 'significant'), significant ? 'true\n' : 'false\n');
+  fs.writeFileSync(path.join(dir, 'significant'), `${significant}\n`);
   fs.writeFileSync(path.join(dir, 'comment.md'), comment);
   return dir;
 }
@@ -128,4 +128,47 @@ test('draft with no comment, or a resolved one: nothing', async () => {
   const resolved = pc.resolvedBody(pc.reportBody('old', 'abc', 'u'), 'abc', 'u');
   const gh = mockGitHub({ comments: [{ id: 1, user: BOT, body: resolved, html_url: 'u' }] });
   assert.strictEqual(await pc.onDraft(gh), 'nothing');
+});
+
+test('editor work alone creates a sticky report', async () => {
+  const gh = mockGitHub();
+  const report = '### Editor work (V8 function calls)\nlet500/move +50%';
+  const dir = reportDir(true, report);
+  try {
+    await pc.run({ ...gh, reportDir: dir });
+    assert.deepStrictEqual(gh.calls, ['create']);
+    assert.ok(gh.comments[0].body.includes(report));
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});
+
+test('an incomplete report keeps the alert, and never resolves it', async () => {
+  const gh = mockGitHub();
+  await pc.run({ ...gh, reportDir: reportDir(true, 'slower') });
+  await pc.onDraft(gh);
+  for (let push = 0; push < 2; push++) {
+    const action = await pc.run({ ...gh, reportDir: reportDir('incomplete', 'partial') });
+    assert.strictEqual(action, 'mark-incomplete');
+  }
+  const body = gh.comments[0].body;
+  assert.match(body, /slower/);
+  assert.doesNotMatch(body, /partial|draft again/);
+  assert.ok(!body.includes(pc.RESOLVED));
+  assert.strictEqual(body.split(pc.INCOMPLETE).length, 2);
+  assert.strictEqual(await pc.run({ ...gh, reportDir: reportDir(false) }), 'resolve');
+});
+
+test('an incomplete report with no alert does nothing', async () => {
+  const resolved = pc.resolvedBody(pc.reportBody('old', 'abc', 'u'), 'abc', 'u');
+  for (const comments of [[], [{ id: 1, user: BOT, body: resolved, html_url: 'u' }]]) {
+    const gh = mockGitHub({ comments });
+    assert.strictEqual(await pc.run({ ...gh, reportDir: reportDir('incomplete') }), 'nothing');
+    assert.deepStrictEqual(gh.calls, []);
+  }
+});
+
+test('editor work is described only when the report has it', () => {
+  assert.doesNotMatch(pc.reportBody('corpus only', 'abc', 'u'), /Editor work counts/);
+  assert.match(pc.reportBody('### Editor work (V8)', 'abc', 'u'), /Editor work counts/);
 });
