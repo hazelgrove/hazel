@@ -320,13 +320,6 @@ let regrouted_at_every_level = {
       ]);
     };
   };
-  let is_grout = (p: Piece.t) =>
-    switch (p) {
-    | Grout(_) => true
-    | Tile(_)
-    | Secondary(_)
-    | Projector(_) => false
-    };
   QCheck_alcotest.to_alcotest(
     QCheck.Test.make(
       ~name="completion leaves every level regrouted",
@@ -338,7 +331,7 @@ let regrouted_at_every_level = {
       text => {
         let input =
           must_parse(text)
-          |> Segment.map_deep(List.filter(~f=p => !is_grout(p)));
+          |> Segment.map_deep(List.filter(~f=p => !Piece.is_grout(p)));
         let completed =
           CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, input).
             completed_seg;
