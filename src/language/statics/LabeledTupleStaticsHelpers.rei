@@ -10,6 +10,7 @@ let validate_label_name:
   (Typ.t, list(Mark.t), bool);
 let tup_label_type:
   (~lab_name: option(string), ~label_is_empty_hole: bool, Typ.t) => Typ.t;
+let singleton_type: (LabeledTuple.label, Typ.t) => Typ.t;
 let tup_label_syn_type:
   (
     ~lab_name: option(string),

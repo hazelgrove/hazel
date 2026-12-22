@@ -327,53 +327,45 @@ and uexp_to_info_map =
   };
   let go_pat =
     upat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, ~probe_ids);
-  /* Analyze an expression in label position. Adds info for the label
-     directly (like TupLabel does for its children) and returns
-     the label name if valid. Used by CustomStatics for builtin label args. */
-  // This lifts an expression into a singleton labeled tuple by rewriting the syntax in the Statics Map.
-  let autolabel_singleton_tuple = (uexp: Exp.t, inner_ty, l, m) => {
-    let (term, rewrap) = Exp.unwrap(uexp);
-    let original_expression = Exp.fresh(term);
-    let (inner_info, _, m) =
-      uexp_to_info_map(
-        ~ctx,
-        ~ana=inner_ty,
-        ~is_in_filter,
-        ~ancestors=ancestors_inclusive,
-        original_expression,
-        m,
-      );
-    /* SynSwitch pre-pass on uexp misses expectation errors; inner_ty analysis
-       is on a fresh copy — mirror it onto source ids for cursor/tests. */
-    let inner_for_source = {
-      ...inner_info,
+  /* A value where a tuple of one label is expected is lifted into it:
+
+       e <= ty  ~>  d
+       ---------------------
+       e <= (l=ty)  ~>  (l=d)
+
+     The premise is the only analysis of [e] at [ty], and all that is known of
+     the lifted value comes from it. To analyze [e] a second time inside the
+     tuple would double the work at each level of a nested value. */
+  let lift_into_singleton = (l, entry_ty, m) => {
+    /* The tuple takes the ids of [e], so [e] in it needs ids of its own. */
+    let (entry, entry_elab, m) =
+      go(~ana=entry_ty, Exp.fresh(Exp.term_of(uexp)), m);
+    let entry = {
+      ...entry,
       user_term: uexp,
     };
-
-    let lifted =
-      rewrap(
-        Tuple([
-          TupLabel(Label(l) |> Exp.fresh, original_expression) |> Exp.fresh,
-        ]),
-      );
-
     let (info, elab, m) =
-      uexp_to_info_map(~ctx, ~ana, ~ancestors=ancestors_inclusive, lifted, m);
-    let info = {
-      ...info,
-      message: inner_info.message,
-      label_inference:
-        Some(
-          SingletonLabelInference({
-            label: l,
-            pre_labeled_info: inner_for_source,
-          }),
-        ),
-    };
-
-    let m = add_info(IdTagged.ids(lifted), InfoExp(info), m);
-    let m = add_info(IdTagged.ids(uexp), InfoExp(inner_for_source), m);
-    (info, elab, m);
+      add(
+        ~elab_term=
+          Tuple([TupLabel(Label(l) |> Exp.fresh, entry_elab) |> Exp.fresh])
+          |> rewrap,
+        ~elab_syn_ty=
+          LabeledTupleStaticsHelpers.singleton_type(l, entry.elab_syn_ty),
+        ~syn_ty=LabeledTupleStaticsHelpers.singleton_type(l, entry.syn_ty),
+        ~message=entry.message,
+        ~co_ctx=entry.co_ctx,
+        ~probe_targets=entry.probe_targets,
+        ~label_inference=
+          Some(
+            SingletonLabelInference({
+              label: l,
+              pre_labeled_info: entry,
+            }),
+          ),
+        m,
+      );
+    /* The cursor is on [e] as written, whose marks are those of the entry. */
+    (info, elab, add_info(ids, InfoExp(entry), m));
   };
 
   // HACK: we use the co-context to check for unused variables in surrounding
@@ -3271,7 +3263,7 @@ and uexp_to_info_map =
         when String.equal(l1, l2) =>
       default_case()
     | Unknown(_) => default_case() // TODO I don't know if this is correct
-    | _ => autolabel_singleton_tuple(uexp, ana_ty, l1, m)
+    | _ => lift_into_singleton(l1, ana_ty, m)
     };
   | None => default_case()
   };
@@ -3311,6 +3303,7 @@ and upat_to_info_map =
         ~marks: list(Mark.t)=[],
         ~warnings: list(Warning.list_item)=[],
         ~probe_targets: SubexpProbeTargets.t=SubexpProbeTargets.empty,
+        ~message: option(Message.t)=?,
         ~constraint_: Coverage.Constraint.t,
         ~label_inference: option(Info.label_inference(Info.pat))=None,
         ~inferred_label: option(LabeledTuple.label)=None,
@@ -3328,13 +3321,15 @@ and upat_to_info_map =
         };
       };
     let message =
-      !List.is_empty(marks)
-        ? Message.Pat(Message.Default)
-        : Message.Pat(
-            Typ.is_syn_switch(ana)
-              ? Message.Default
-              : Message.Common(syn_ana_ok_common(ctx, ana, syn_ty)),
-          );
+      Option.value_or_thunk(message, ~default=() =>
+        !List.is_empty(marks)
+          ? Message.Pat(Message.Default)
+          : Message.Pat(
+              Typ.is_syn_switch(ana)
+                ? Message.Default
+                : Message.Common(syn_ana_ok_common(ctx, ana, syn_ty)),
+            )
+      );
     let cls = Cls.Pat(Pat.cls_of_term(user_term.term));
     let ty = fixed_typ(ctx, ana, elab_syn_ty);
     let warning_acc =
@@ -3411,39 +3406,37 @@ and upat_to_info_map =
   };
   let unknown = Unknown(is_synswitch ? SynSwitch : Internal) |> Typ.temp;
 
-  let elaborate_singleton_tuple = (upat: Pat.t, l, m) =>
-    LabeledTupleHelpers.autolabel_singleton_pat(
-      ~analyze=
-        (pat, m) =>
-          upat_to_info_map(
-            ~ctx,
-            ~co_ctx,
-            ~is_synswitch,
-            ~ancestors=ancestors_inclusive,
-            ~ana,
-            ~probe_ids,
-            ~warn_unused,
-            pat,
-            m,
-          ),
-      ~recorded_info=
-        (pat, m) =>
-          switch (Id.Map.find(m, Pat.rep_id(pat))) {
-          | Some(Info.InfoPat(info)) =>
-            Some({
-              ...info,
-              ancestors: ancestors_inclusive,
-            })
-          /* No pattern was analyzed under this id. */
-          | _ => None
-          },
-      ~store_info=
-        (elaborated_pat, info, m) =>
-          add_info(IdTagged.ids(elaborated_pat), InfoPat(info), m),
-      upat,
-      ~label=l,
+  /* A pattern where a tuple of one label is expected is lifted into it, by
+     the rule for a value ([lift_into_singleton] in [uexp_to_info_map]). */
+  let lift_into_singleton = (l, entry_ty, m) => {
+    let original = Pat.fresh(term);
+    let singleton = p =>
+      Tuple([TupLabel(Label(l) |> Pat.fresh, p) |> Pat.fresh]) |> rewrap;
+    let (entry, entry_elab, m) =
+      go(~ana=entry_ty, ~duplicate_bindings, original, m);
+    add(
+      ~user_term=singleton(original),
+      ~elab_term=singleton(entry_elab),
+      ~ctx=entry.ctx,
+      ~elab_syn_ty=
+        LabeledTupleStaticsHelpers.singleton_type(l, entry.elab_syn_ty),
+      ~syn_ty=LabeledTupleStaticsHelpers.singleton_type(l, entry.syn_ty),
+      ~message=entry.message,
+      ~probe_targets=entry.probe_targets,
+      ~constraint_=
+        Coverage.Constraint.Tuple([
+          Coverage.Constraint.Tuple([entry.constraint_]),
+        ]),
+      ~label_inference=
+        Some(
+          SingletonLabelInference({
+            label: l,
+            pre_labeled_info: entry,
+          }),
+        ),
       m,
     );
+  };
 
   let default_case = () =>
     switch (term) {
@@ -3552,40 +3545,32 @@ and upat_to_info_map =
         );
       let ids = List.map(~f=Pat.rep_id, ps);
       let mode = MatchedTyp.list_tolerant(ctx, ana);
-      let modes = List.init(List.length(ps), ~f=_ => mode);
-      /* First pass: analyze each element with the initial mode, so sibling
-         elements can contribute to the refined element type via meet. We
-         discard the intermediate info map and only use the synthesized types
-         to compute the refined mode. */
-      let (_, tys_first, _, _, _, _) =
+      let analyze_at = mode =>
         fold_patterns_with_modes(
           ~analyze=
             (~ctx, ~ana, ~duplicate_bindings, p, m) =>
               go(~ctx, ~ana, ~duplicate_bindings, p, m),
           ~ctx,
           ps,
-          modes,
+          List.map(ps, ~f=_ => mode),
           m,
         );
+      /* First pass: analyze each element with the initial mode, so sibling
+         elements can contribute to the refined element type via meet. */
+      let (_, tys_first, _, _, _, _) as first = analyze_at(mode);
       /* Second pass: re-analyze each element against the refined element
          type so that pattern-variable bindings in sibling positions (e.g.
          `x` in `[false, x]`) pick up the refined type in their context.
          See also: the `Let` case above, which performs a similar re-analysis
-         after the def's type is known. */
+         after the def's type is known.
+         An element is analyzed once at each type. Where the elements refine
+         nothing the first pass is the answer: a second one would double the
+         work at each level of a nested list. */
       let refined_mode =
         Typ.meet_all(~empty=unknown, ctx, tys_first)
         |> Option.value(~default=mode);
-      let refined_modes = List.init(List.length(ps), ~f=_ => refined_mode);
       let (ctx, tys, cons, m, infos, ps_elabs) =
-        fold_patterns_with_modes(
-          ~analyze=
-            (~ctx, ~ana, ~duplicate_bindings, p, m) =>
-              go(~ctx, ~ana, ~duplicate_bindings, p, m),
-          ~ctx,
-          ps,
-          refined_modes,
-          m,
-        );
+        Typ.equal(refined_mode, mode) ? first : analyze_at(refined_mode);
       let syn_tys = List.map(~f=(info: Info.pat) => info.elab_syn_ty, infos);
       let probe_targets =
         SubexpProbeTargets.union_all(
@@ -3620,15 +3605,18 @@ and upat_to_info_map =
       let inner_ty = MatchedTyp.list_tolerant(ctx, ana);
       /* First pass: determine the head's synthesized type so we can refine
          the element type used to analyze both the head and tail in pass two. */
-      let (hd_first, _, _) = go(~ctx, ~ana=inner_ty, hd, m);
+      let (hd_first, _, _) as first = go(~ctx, ~ana=inner_ty, hd, m);
       let refined_inner =
         Typ.meet(ctx, inner_ty, hd_first.ty)
         |> Option.value(~default=inner_ty);
       /* Second pass: re-analyze with the refined element type so that
          pattern-variable bindings (e.g. `x` in `0 :: x` giving `x : [Int]`)
          pick up the refined type in their context. Mirrors the re-analysis
-         performed for `Let` patterns once the def's type is known. */
-      let (hd, hd_elab, m) = go(~ctx, ~ana=refined_inner, hd, m);
+         performed for `Let` patterns once the def's type is known. As in a
+         list literal, the first pass is the answer where it refines nothing. */
+      let (hd, hd_elab, m) =
+        Typ.equal(refined_inner, inner_ty)
+          ? first : go(~ctx, ~ana=refined_inner, hd, m);
       let (tl, tl_elab, m) =
         go(~ctx=hd.ctx, ~ana=List(refined_inner) |> Typ.fresh, tl, m);
       add(
@@ -4198,7 +4186,7 @@ and upat_to_info_map =
     default_case();
   } else {
     switch (LabeledTupleStaticsHelpers.lifting_entry(ctx, ana)) {
-    | Some((l1, _)) =>
+    | Some((l1, entry_ty)) =>
       // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
       // So for performance reasons we'll just do it here.
       let (e, _, m) = go(~ana=syn, ~ctx, upat, m);
@@ -4214,12 +4202,12 @@ and upat_to_info_map =
         switch (Pat.strip_wrappers(upat).term) {
         | Var(name) when String.equal(name, l1) =>
           /* Pattern name matches label - this is destructuring */
-          elaborate_singleton_tuple(upat, l1, m)
+          lift_into_singleton(l1, entry_ty, m)
         | _ =>
           /* Pattern name doesn't match label - use full tuple type */
           default_case()
         }
-      | _ => elaborate_singleton_tuple(upat, l1, m)
+      | _ => lift_into_singleton(l1, entry_ty, m)
       };
     | None => default_case()
     };

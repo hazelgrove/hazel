@@ -7,17 +7,33 @@ let evaluates_to = Test_Statics_EmbeddedTypes.evaluates_to;
 let rose = "type R(a) = (hd = a, tl = [R(a)]) in let r : R(Int) = (hd = 1, tl = [(hd = 2, tl = [])]) in ";
 let nest = "type B(a) = (v = [B(a)]) in ";
 
-let one_error = (name, program) =>
+let with_errors = (count, name, program) =>
   Alcotest.(
     test_case(name, `Quick, () =>
       check(
         int,
         "static errors",
-        1,
+        count,
         List.length(Test_Statics_FamilyMeet.errors(program)),
       )
     )
   );
+
+let one_error = with_errors(1);
+
+let without_errors = (name, program) =>
+  Alcotest.(
+    test_case(name, `Quick, () =>
+      check(
+        list(string),
+        "no static errors",
+        [],
+        Test_Statics_FamilyMeet.errors(program),
+      )
+    )
+  );
+
+let kids = "type R = (kids = [R]) in ";
 
 /* [inner] inside [depth] pairs of [left] and [right]. */
 let nested = (~depth, left, inner, right) =>
@@ -78,21 +94,49 @@ let tests = (
       nest
       ++ "let b : B(Int) = [] in let f : B(Int) -> Int = fun x -> case x.v | [] => 0 | _ => 1 end in f(b)",
     ),
-    /* A lift at every level. Were each to analyze what it lifts twice, this
-       would not finish. */
-    Alcotest.(
-      test_case("patterns lifted at many levels", `Quick, () =>
-        check(
-          list(string),
-          "no static errors",
-          [],
-          Test_Statics_FamilyMeet.errors(
-            "type L = (next = Option(L)) in fun (l : L) -> case l | "
-            ++ nested(~depth=40, "Some(", "None", ")")
-            ++ " => 1 | _ => 2 end",
-          ),
-        )
-      )
+    /* A lift at every level, or a list. Were any to analyze what is in it
+       twice at one type, these would not finish. */
+    without_errors(
+      "patterns lifted at many levels",
+      "type L = (next = Option(L)) in fun (l : L) -> case l | "
+      ++ nested(~depth=40, "Some(", "None", ")")
+      ++ " => 1 | _ => 2 end",
+    ),
+    without_errors(
+      "values lifted at many levels",
+      kids ++ "let r : R = " ++ nested(~depth=30, "[", "", "]") ++ " in 1",
+    ),
+    without_errors(
+      "values lifted at many levels, by a constructor",
+      "type L = (next = Option(L)) in let l : L = "
+      ++ nested(~depth=30, "Some(", "None", ")")
+      ++ " in 1",
+    ),
+    without_errors(
+      "list patterns lifted at many levels",
+      kids
+      ++ "fun (r : R) -> case r | "
+      ++ nested(~depth=30, "[", "", "]")
+      ++ " => 1 | _ => 2 end",
+    ),
+    without_errors(
+      "list patterns at many levels, their type unknown",
+      "fun r -> case r | "
+      ++ nested(~depth=30, "[", "1", "]")
+      ++ " => 1 | _ => 2 end",
+    ),
+    without_errors(
+      "cons patterns at many levels",
+      kids
+      ++ "fun (r : R) -> case r | "
+      ++ nested(~depth=30, "(", "[]", " :: _)")
+      ++ " => 1 | _ => 2 end",
+    ),
+    /* Marked at both, as where neither is lifted. */
+    with_errors(
+      2,
+      "a variable bound twice, once lifted",
+      "let f : (Int, (x = Int)) -> Int = fun (x, x) -> x in f",
     ),
     /* No number of labels lifts a value into these. */
     one_error("nothing but labels", "type R = (x = R) in let r : R = 1 in r"),

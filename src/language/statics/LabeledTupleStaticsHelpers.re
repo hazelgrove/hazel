@@ -48,6 +48,13 @@ let tup_label_type =
   TupLabel(label, value_ty) |> Typ.temp;
 };
 
+/* The type of a tuple of the one entry [l], of type [value_ty]. */
+let singleton_type = (l: LabeledTuple.label, value_ty: Typ.t): Typ.t =>
+  Prod([
+    tup_label_type(~lab_name=Some(l), ~label_is_empty_hole=false, value_ty),
+  ])
+  |> Typ.temp;
+
 /* The syn type of a TupLabel node, given its value's syn type, and the marks
    its label earns. */
 let tup_label_syn_type =
