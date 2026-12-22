@@ -56,10 +56,10 @@ let counter = (): counter => {
   };
   /* map_term stops at a constructor's type and at a quoted derivation, and
      shows a variant's secondary only as that of a type variable, so these
-     look at all three themselves. The catch-alls miss nothing: whatever a
-     form carries, all counts its annotations too. Grammar's maps take
-     'a-annotated terms to 'b-annotated ones, so they typecheck only if they
-     visit every annotation they keep. */
+     look at all three themselves. The catch-alls on expressions and patterns
+     miss nothing: whatever a form carries, all counts its annotations
+     too. Grammar's maps take 'a-annotated terms to 'b-annotated ones, so
+     they typecheck only if they visit every annotation they keep. */
   let rec f_exp = (continue: Exp.t => Exp.t, e: Exp.t): Exp.t => {
     switch (e.term) {
     | Constructor(_, Some(Some(t))) => ignore(in_typ(t))
@@ -87,7 +87,25 @@ let counter = (): counter => {
           | BadEntry(_) => ()
           | Variant(_) => incr(ctr),
       )
-    | _ => ()
+    /* Listed, as all does not count a variant's secondary. */
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => ()
     };
     count(typ, continue, t);
   }
