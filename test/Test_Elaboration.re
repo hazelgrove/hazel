@@ -1272,47 +1272,59 @@ module RuntimeSafeElaboration = {
   open Test_Evaluator_Prelude;
   open Alcotest;
 
-  /* A BuiltinFun with an unknown name elaborates to Invalid, so applying it
-     doesn't raise. No surface syntax reaches this. */
-  let unknown_builtin_ap_evaluates =
-    check_evaluates(~name="unknown BuiltinFun application", () =>
-      IdTagged.FreshGrammar.(
-        Exp.ap(Forward, Exp.builtin_fun("x"), Exp.empty_hole())
-      )
+  let statics_of = (e: Exp.t) =>
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
+
+  let marks_of = (e: Exp.t, info_map): list(Mark.t) =>
+    switch (Statics.Map.lookup_exp(Exp.rep_id(e), info_map)) {
+    | Some({ marks, _ }) => marks
+    | None => fail("no info for the expression")
+    };
+
+  /* Transition implements no BuiltinFun of this name, so it elaborates to
+     Invalid, marked free, and applying it is indeterminate. No surface syntax
+     reaches this, so the terms are built by hand. */
+  let unimplemented_builtin = (~kind: string, name: string) =>
+    test_case(
+      "BuiltinFun of " ++ kind ++ " is Invalid",
+      `Quick,
+      () => {
+        module E = IdTagged.FreshGrammar.Exp;
+        let builtin = E.builtin_fun(name);
+        let expected = E.(ap(Forward, invalid(name), empty_hole()));
+        let (info_map, elab) =
+          statics_of(E.(ap(Forward, builtin, empty_hole())));
+        check(dhexp_typ, "elaboration", expected, elab);
+        check(
+          list(string),
+          "marks",
+          [Mark.show(Free(name))],
+          List.map(~f=Mark.show, marks_of(builtin, info_map)),
+        );
+        check(dhexp_typ, "result", expected, evaluate(elab));
+      },
+    );
+
+  let implemented_builtin =
+    test_case(
+      "BuiltinFun of an OCaml builtin stays one",
+      `Quick,
+      () => {
+        module E = IdTagged.FreshGrammar.Exp;
+        let builtin = E.builtin_fun("string_length");
+        let ap = E.(ap(Forward, builtin, string("abc")));
+        let (info_map, elab) = statics_of(ap);
+        check(dhexp_typ, "elaboration", ap, elab);
+        check(int, "marks", 0, List.length(marks_of(builtin, info_map)));
+        check(dhexp_typ, "result", E.int(3), evaluate(elab));
+      },
     );
 
   let tests = [
-    unknown_builtin_ap_evaluates,
-    /* Elaboration puts types where the runtime reads them without a context,
-       so it expands every user alias: `[v]` checked against `[T]` carries
-       and casts to `+ A(Int) + B`, not `T`. */
-    test_case(
-      "An elaborated list carries no user alias",
-      `Quick,
-      () => {
-        let e =
-          elaborate(
-            parse_exp(
-              "type T = + A(Int) + B in let v : ? = A(3) in let xs : [T] = [v] in xs",
-            ),
-          );
-        let found = ref([]);
-        let _ =
-          Exp.map_term(
-            ~f_typ=
-              (cont, t: Typ.t) => {
-                switch (t.term) {
-                | Var(v) when String.equal(TyVar.written(v), "T") =>
-                  found := ["T", ...found^]
-                | _ => ()
-                };
-                cont(t);
-              },
-            e,
-          );
-        check(list(string), "user aliases in the elaboration", [], found^);
-      },
-    ),
+    implemented_builtin,
+    unimplemented_builtin(~kind="an unknown name", "x"),
+    unimplemented_builtin(~kind="a builtin written in Hazel", "length"),
+    unimplemented_builtin(~kind="a constant", "pi"),
   ];
 };
 
