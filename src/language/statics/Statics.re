@@ -2750,6 +2750,7 @@ and uexp_to_info_map =
             let (info, _, m) =
               go_pat(
                 ~is_synswitch=false,
+                ~arm=true,
                 ~co_ctx=CoCtx.empty,
                 ~ana=scrut.elab_syn_ty,
                 p,
@@ -2785,6 +2786,7 @@ and uexp_to_info_map =
             let (info, p_elab, m) =
               go_pat(
                 ~is_synswitch=false,
+                ~arm=true,
                 ~co_ctx,
                 ~ana=scrut.elab_syn_ty,
                 p,
@@ -3257,6 +3259,8 @@ and upat_to_info_map =
       /* Whether this pattern is the head of a constructor application
          pattern, i.e. the `C` of `C(p)`, possibly in parens. */
       ~is_ap_head: bool=false,
+      /* Whether this pattern is a `case` rule's, or inside one. */
+      ~arm: bool=false,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~warn_unused: bool=true,
       upat: Pat.t,
@@ -3371,6 +3375,7 @@ and upat_to_info_map =
       ~ana,
       ~under_ascription,
       ~is_ap_head,
+      ~arm,
       ~probe_ids,
       ~warn_unused,
       upat,
@@ -4204,6 +4209,53 @@ and upat_to_info_map =
     | Ap(_)
     | Asc(_) => false
     };
+  /* The label of a pattern written as a one-field record. */
+  let record_label = (p: Pat.t): option(LabeledTuple.label) => {
+    let p = Pat.strip_wrappers(p);
+    let entry =
+      switch (p.term) {
+      | Tuple([entry]) => entry
+      | Tuple([] | [_, _, ..._])
+      | TupLabel(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Wild
+      | ExplicitNonlabel
+      | Atom(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Cons(_)
+      | Var(_)
+      | Label(_)
+      | Parens(_)
+      | Projector(_)
+      | Ap(_)
+      | Asc(_) => p
+      };
+    Pat.get_label(entry);
+  };
+  /* Whether a pattern of type `ty` can match what a field of type `field_ty`
+     holds, as it is or lifted into a further label. */
+  let rec fits_field = (ty: Typ.t, field_ty: Typ.t): bool =>
+    Typ.is_consistent(ctx, ty, field_ty)
+    || (
+      switch (Typ.weak_head_normalize(ctx, field_ty).term) {
+      | Prod([{ term: TupLabel({ term: Label(_), _ }, inner_ty), _ }]) =>
+        fits_field(ty, inner_ty)
+      /* Lifting is into this one form of type, so into no other, whatever
+         other types there are. */
+      | _ => false
+      }
+    );
+  /* A rule's pattern is checked against the scrutinee, where a binder's gives
+     the value its type (PatternMatch.match_pattern): a record under another
+     label is another record, which the rule passes over. It is lifted only as
+     a pattern for what the field holds, `(a=x)` at `(b=(a=Int))`. */
+  let is_other_record = (label, ty: Typ.t, field_ty: Typ.t): bool =>
+    arm
+    && Option.exists(record_label(upat), ~f=l => !String.equal(l, label))
+    && !fits_field(ty, field_ty);
   if (under_ascription) {
     default_case();
   } else {
@@ -4217,6 +4269,7 @@ and upat_to_info_map =
       | Prod([{ term: TupLabel({ term: Label(l2), _ }, _), _ }])
           when String.equal(l1, l2) =>
         default_case()
+      | _ when is_other_record(l1, e.elab_syn_ty, ana_ty) => default_case()
       | Unknown(_) =>
         /* Unknown type could be a singleton labeled tuple. Only elaborate
            (destructure) if the pattern is a Var whose name matches the label.

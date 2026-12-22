@@ -265,6 +265,47 @@ let tests = (
         parse_and_evaluate_test(expected, program)
       )
     ),
+    test_case(
+      "A record of known type passes a rule for another label", `Quick, () =>
+      List.iter(
+        [
+          ({|"b"|}, {|case (b=1) | (a=x) => "a" | (b=y) => "b" end|}),
+          ({|"b"|}, {|case (b=1) | a=x => "a" | b=y => "b" end|}),
+          ({|"b"|}, {|case (b="s") | (a=1) => "a" | (b=y) => "b" end|}),
+          (
+            "2",
+            {|case (c=(b=1), d=2) | (c=(a=x), d=y) => 0 | (c=(b=x), d=y) => x + 1 end|},
+          ),
+          (
+            "2",
+            {|case [(b=1)] | [(a=x)] => 0 | [(b=x)] => x + 1 | _ => 9 end|},
+          ),
+          (
+            "2",
+            {|type T = L((b=Int)) + M in case L((b=1)) | L((a=x)) => 0 | L((b=x)) => x + 1 | _ => 9 end|},
+          ),
+          (
+            "1",
+            {|let f = fun (y : (b=Int)) -> case y | (a=x) => 0 | (b=y) => y end in f(1)|},
+          ),
+        ],
+        ~f=((expected, program)) =>
+        parse_and_evaluate_test(expected, program)
+      )
+    ),
+    /* The field may itself be the record the rule names. */
+    test_case(
+      "A rule for a record inside a field is lifted to the field", `Quick, () =>
+      List.iter(
+        [
+          ("1", {|case (b=(a=1)) | (a=x) => x end|}),
+          ("1", {|case (b=(c=(a=1))) | (a=x) => x end|}),
+          ("1", {|let v : ? = (a=1) in case (b=v) | (a=x) => x end|}),
+        ],
+        ~f=((expected, program)) =>
+        parse_and_evaluate_test(expected, program)
+      )
+    ),
     test_case("Ascribing a record of other labels of unknown type", `Quick, () =>
       parse_and_evaluate_test(
         "(a=(b=1))",
