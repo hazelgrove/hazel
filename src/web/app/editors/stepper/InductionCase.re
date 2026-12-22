@@ -3,7 +3,7 @@ open Language;
 open Haz3lcore;
 open StepInterface;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type model'('stepper) = {
   // Updated
   pattern: CodeEditable.Model.t,
@@ -17,18 +17,18 @@ type model'('stepper) = {
   constraint_: Calc.saved(option(Coverage.Constraint.t)),
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent'('stepper) = {
   pattern: CodeEditable.Model.persistent,
   stepper: 'stepper,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action'('stepper) =
   | PatternUpdate(CodeEditable.Update.t)
   | StepUpdate('stepper);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type focus'('stepper) =
   | Pattern(CodeSelectable.Selection.t)
   | Stepper('stepper);
@@ -180,7 +180,7 @@ module F = (Stepper: STEPPER) => {
           switch (case_eq) {
           | Some(case_eq) =>
             SemanticCtx.add_hypothesis(sem_ctx, "case_eq", case_eq)
-            |> PairUtil.map_snd(Option.some)
+            |> Tuple2.map_snd(~f=Option.some)
           | None => (sem_ctx, None)
           };
 
@@ -208,7 +208,7 @@ module F = (Stepper: STEPPER) => {
             ~f=
               ((acc, ihs), h) =>
                 SemanticCtx.add_hypothesis(acc, "ih", h)
-                |> PairUtil.map_snd(x => [(x, h), ...ihs]),
+                |> Tuple2.map_snd(~f=x => [(x, h), ...ihs]),
             ~init=(sem_ctx, []),
             inductive_hypotheses,
           );
@@ -361,7 +361,7 @@ module F = (Stepper: STEPPER) => {
           List.filter_map(
             ~f=
               fun
-              | (Binding.{name: _, id: _}, exp) => {
+              | (Binding.{ name: _, id: _ }, exp) => {
                   let rule = ProofRule.exp_to_rule(exp);
                   let conclusion = ProofRule.conclusion_exp(rule);
                   let code =

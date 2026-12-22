@@ -1,11 +1,11 @@
 open Sexplib.Std;
 open Ppx_yojson_conv_lib.Yojson_conv;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type p('a) =
   | Node('a, list(p('a)));
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type pos =
   | Value
   | Children(int, pos);
@@ -45,8 +45,7 @@ let nth = (t, pos) => nth_node(t, pos) |> value;
 
 let empty = v => Node(v, []);
 
-let rec flatten = (Node(v, c)) =>
-  [v] @ (c |> List.map(~f=flatten) |> List.concat);
+let rec flatten = (Node(v, c)) => [v, ...List.concat_map(c, ~f=flatten)];
 
 /* Two Tree */
 
