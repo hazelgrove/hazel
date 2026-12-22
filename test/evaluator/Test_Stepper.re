@@ -700,6 +700,16 @@ let tests = (
             "(fun (m : { ? }) -> fun (x : m.P.a) -> x)({ type P = (a=Int, b=Bool) })",
             "(a=Int, b=Bool).a",
           ),
+          /* A label the member's type does not have: unknown, as statics
+             reads the projection */
+          (
+            "(fun (m : { ? }) -> fun (x : m.P.b) -> x)({ type P = Int })",
+            "?",
+          ),
+          (
+            "(fun (m : { ? }) -> fun (x : m.P.c) -> x)({ type P = (a=Int, b=Bool) })",
+            "?",
+          ),
           (
             "(fun (m : { ? }) -> fun (x : m.N.S) -> x)({ module N = { type S = Int } })",
             "Int",

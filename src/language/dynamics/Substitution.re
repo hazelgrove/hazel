@@ -338,6 +338,43 @@ and label_name = (label: Typ.t): option(string) =>
   | Sig(_) => None
   }
 
+/* Whether a member's type [ty] has the label [l] a longer path projects,
+   as Typ.weak_head_normalize reads the projection: a signature's type
+   member or a labeled tuple's entry; any other type has none, and the
+   projection is unknown. A type whose head a context decides (a type
+   variable, a projection, a recursive type, an extension) [`Depends]: the
+   projection is left for statics to read. */
+and projects =
+    (ty: Typ.t, l: string)
+    : [
+        | `Has
+        | `Lacks
+        | `Depends
+      ] =>
+  switch (ty.term) {
+  | Parens(ty) => projects(ty, l)
+  | Prod(tys) => Option.is_some(Typ.project_type(tys, l)) ? `Has : `Lacks
+  | Sig(s) =>
+    Option.is_some(Sig.find_type_def(Sig.closed_members(s), l))
+      ? `Has : `Lacks
+  | Var(_)
+  | ProdProjection(_)
+  | Rec(_)
+  | ProdExtension(_)
+  | Projector(_) => `Depends
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Poly(_)
+  | ProofOf(_) => `Lacks
+  }
+
 /* What a path whose root names a binder [env] puts a value in for stands
    for, once that binder is gone: a module, whose items a longer path reads
    on through (a sub-module is a value item, as evaluation leaves it); a
@@ -374,7 +411,13 @@ and inserted =
     switch (inserted(~last=false, env, prefix)) {
     | None => None
     | Some(`Gone) => Some(`Gone)
-    | Some(`Type(ty)) => Some(`Type(ProdProjection(ty, label) |> Typ.temp))
+    | Some(`Type(ty)) =>
+      switch (Option.map(label_name(label), ~f=projects(ty))) {
+      | Some(`Lacks)
+      | None => Some(`Gone)
+      | Some(`Has | `Depends) =>
+        Some(`Type(ProdProjection(ty, label) |> Typ.temp))
+      }
     | Some(`Module(items)) =>
       switch (label_name(label)) {
       | None => Some(`Gone)
