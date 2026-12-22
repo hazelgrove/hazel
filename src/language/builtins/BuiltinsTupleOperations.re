@@ -32,7 +32,21 @@ let builtins: list(BuiltinsUtil.fn) = [
       binary((d: DHExp.t, lab: DHExp.t) => {
         switch (lab.term) {
         | Label(name) =>
-          let-unbox (l, _) = (ListLit, d);
+          let-unbox (l, ty) = (ListLit, d);
+          /* A group's entries are the list's without the label. */
+          let group_ty =
+            ty
+            |> Option.bind(~f=MatchedTyp.entries(Ctx.empty))
+            |> Option.map(~f=tys =>
+                 Typ.to_product(
+                   List.filter(tys, ~f=ty =>
+                     switch (Typ.match_tup_label(ty)) {
+                     | Some((l, _)) => !String.equal(l, name)
+                     | None => true
+                     }
+                   ),
+                 )
+               );
           let unboxed:
             option(list((LabeledTuple.label, list(TermBase.exp_t)))) =
             List.map(
@@ -52,7 +66,9 @@ let builtins: list(BuiltinsUtil.fn) = [
           Option.map(
             ~f=
               List.map(~f=((name: string, es)) =>
-                Fresh.Exp.(tup_label(label(name), list_lit(es)))
+                Fresh.Exp.(
+                  tup_label(label(name), list_lit(~ty=?group_ty, es))
+                )
               ),
             unboxed,
           )

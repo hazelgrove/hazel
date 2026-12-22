@@ -61,9 +61,11 @@ and exp_term('a) =
   | Undefined
   | Atom(Atom.t)
   | DrvQuote(DrvGrammar.any_t('a), DrvSort.t)
-  /* The element type of a list built at runtime, so `[]` has one too. A
-     list the user wrote has `None`; elaboration, and every step or builtin
-     that builds a list, sets it. Statics starts the elements' meet from it.
+  /* The elements of a list, and the element type of one built at runtime,
+     so that `[]` has one too: elaboration, and each step or builtin that
+     builds a list, sets it where it knows it. `None` says no more than that
+     the type is unknown, as it is for a list the user wrote. Statics starts
+     the elements' meet from it.
      Only change detection (Exp.fast_equal) compares it: equal lists reached
      along different paths carry different types. */
   | ListLit(ListLitArgs.t(exp_t('a), typ_t('a)))
