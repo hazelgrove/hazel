@@ -488,27 +488,6 @@ let paren_typ_assoc_at =
       ? Typ.fresh(Parens(typ)) : typ
   };
 
-/* Whether a `test` is written somewhere in e. */
-let contains_test = (e: Exp.t): bool => {
-  exception Found;
-  switch (
-    Exp.map_term(
-      ~f_exp=
-        (continue, e) =>
-          switch (e.term) {
-          | Test(_)
-          | HintedTest(_) => raise(Found)
-          /* not a test itself: look inside */
-          | _ => continue(e)
-          },
-      e,
-    )
-  ) {
-  | _ => false
-  | exception Found => true
-  };
-};
-
 /* Whether some part of e is missing a delimiter. Parens around it can't
    nest with the delimiter it has: `(module M = { … ) }`. */
 let has_incomplete = (e: Exp.t): bool => {
@@ -966,12 +945,23 @@ let rec parenthesize =
     )
     |> rewrap
   | Ap(Forward, e1, e2) =>
+    /* Menhir accepts f(x=1) directly but needs f((_=1)) for a lone
+       unlabeled field. Tuples of one value also print with an underscore. */
+    let argument_enclosed =
+      switch (e2.term) {
+      | Tuple([{ term: TupLabel({ term: Label(_), _ }, _), _ }]) => true
+      | Tuple([_])
+      | TupLabel({ term: ExplicitNonlabel, _ }, _) => false
+      /* Only the singleton spelling with an underscore needs its own pair. */
+      | _ => true
+      };
     Ap(
       Forward,
       parenthesize(e1) |> paren_assoc_at(Precedence.ap),
-      parenthesize(~already_paren=true, e2) |> paren_at(Precedence.min),
+      parenthesize(~already_paren=argument_enclosed, e2)
+      |> paren_at(Precedence.min),
     )
-    |> rewrap
+    |> rewrap;
   | Ap(Reverse, e1, e2) =>
     Ap(
       Reverse,
@@ -1019,23 +1009,15 @@ let rec parenthesize =
   | Asc(e, _) => parenthesize(~already_paren, e) // skip ascription if not showing
   | Test(e) => Test(parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
   | HintedTest(e, hint) =>
-    /* A hint with a `test` of its own in it is parenthesized: otherwise
-       that `test` completes HintedTest's own `test` shard during LTR insert
-       instead of expanding a nested Test. Any other hint prints as
-       written. */
-    let hint = parenthesize(hint);
+    /* TODO(#2755): a hint with a `test` in it has no spelling that reads
+       back. The editor gives the first `test` after `hint` to the unfinished
+       hint, also from inside parentheses, and Menhir reads only a string as
+       a hint. So a hint prints as it is, whatever is in it. */
     HintedTest(
       parenthesize(e) |> paren_at(Precedence.min),
-      switch (hint.term) {
-      | Parens(_) => hint
-      /* any other form: only a `test` in it matters, and only where
-         parens are added at all */
-      | _ when parenthesization == Defensive && contains_test(hint) =>
-        paren_at(Precedence.max, hint)
-      | _ => hint
-      },
+      parenthesize(hint),
     )
-    |> rewrap;
+    |> rewrap
   | Parens(e) => Parens(parenthesize(~already_paren=true, e)) |> rewrap
   | Projector(data, e) =>
     Projector(data, parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
@@ -1156,7 +1138,6 @@ and parenthesize_mod_item =
     : Mod.t => {
   let parenthesize =
     parenthesize(~parenthesization, ~show_filters, ~show_ascriptions);
-  let paren_at = paren_at(~parenthesization);
   /* An item ends at a `;`, and among items `let`, `type` and `module`
      open an item, not an expression's `… in` form. So a
      definition takes parens when it opens with one of those, or when its
@@ -1180,8 +1161,10 @@ and parenthesize_mod_item =
     | Use(_, body)
     | Filter(_, body)
     | If(_, _, body)
-    | Projector(_, body)
-    | DynamicErrorHole(body, _) => needs_parens(~at_start=false, body)
+    | DynamicErrorHole(body, _)
+    /* its value is only parenthesized against `,`, which binds looser than
+       `;` */
+    | TupLabel(_, body) => needs_parens(~at_start=false, body)
     /* After grout a piece takes no parens of its own (paren_juxtaposed). */
     | MultiHole(pieces) =>
       switch (List.last(pieces)) {
@@ -1195,6 +1178,7 @@ and parenthesize_mod_item =
       }
     /* Atomic or delimited forms and operators whose trailing operand
        has already been parenthesized at a tighter precedence. */
+    | Projector(_)
     | Invalid(_)
     | EmptyHole
     | Deferral(_)
@@ -1206,7 +1190,6 @@ and parenthesize_mod_item =
     | Tuple(_)
     | Label(_)
     | ExplicitNonlabel
-    | TupLabel(_)
     | Dot(_)
     | LivelitName(_)
     | Var(_)
@@ -1233,9 +1216,9 @@ and parenthesize_mod_item =
     switch (parenthesization) {
     | Structural => e
     | Defensive =>
-      /* As loose as a hole or looser: what is tighter has none to add. */
+      /* not `paren_at`, which never wraps a labeled value */
       needs_parens(~at_start=true, e) && !has_incomplete(e)
-        ? paren_at(Precedence.concave_grout, e) : e
+        ? Exp.fresh(Parens(e)) : e
     };
   };
   let term: Mod.term =
@@ -1377,12 +1360,21 @@ and parenthesize_pat =
     )
     |> rewrap
   | Ap(p1, p2) =>
+    /* Menhir allows fields directly in a constructor pattern only when a
+       comma separates them. A single field is a parenthesized pattern. */
+    let argument_enclosed =
+      switch (p2.term) {
+      | Tuple([_])
+      | TupLabel(_) => false
+      /* Only a lone field lacks the comma that introduces a tuple. */
+      | _ => true
+      };
     Ap(
       parenthesize_pat(p1) |> paren_pat_assoc_at(Precedence.ap),
-      parenthesize_pat(~already_paren=true, p2)
+      parenthesize_pat(~already_paren=argument_enclosed, p2)
       |> paren_pat_at(Precedence.min),
     )
-    |> rewrap
+    |> rewrap;
   | MultiHole(xs) =>
     MultiHole(
       List.map(
@@ -1402,16 +1394,34 @@ and parenthesize_pat =
     )
     |> rewrap
   | Asc(p, t) when show_ascriptions =>
-    /* Menhir accepts bare parameter types such as Int, but Void and
-       arrows need grouping (`fun x : (Void) ->`). Use one pair for every
-       type, keeping existing parens when fun_pat revisits the pattern. */
+    /* A parameter annotation must leave the function's arrow free.
+       Menhir's ascTyp admits names, base types and delimited types
+       directly. Other types can capture the arrow or need grouping. */
     let t = parenthesize_typ(t);
     Asc(
       parenthesize_pat(p) |> paren_pat_assoc_at(Precedence.asc),
       switch (t.term) {
-      | Parens(_) => t
-      /* any other type gets parens */
-      | _ => paren_typ_at(Precedence.max, t)
+      | Parens(_)
+      | Atom(_)
+      | Var(_)
+      | List(_)
+      | Prod([])
+      | Unknown(Hole(EmptyHole)) => t
+      | Unknown(_)
+      | DrvQuoteTy(_)
+      | ExplicitNonlabel
+      | Label(_)
+      | Projector(_)
+      | ProofOf(_)
+      | Prod(_)
+      | TupLabel(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Arrow(_)
+      | Sum(_)
+      | Rec(_)
+      | Poly(_)
+      | Sig(_) => paren_typ_at(Precedence.max, t)
       },
     )
     |> rewrap;
@@ -1438,6 +1448,15 @@ and parenthesize_typ =
   let enclosed = inner =>
     already_paren || !should_auto_wrap_tuple
       ? inner : Parens(inner) |> Typ.fresh;
+  let projection_or_atom = t => {
+    let t = parenthesize_typ(t);
+    switch (t.term) {
+    | ProdProjection(_) => t
+    /* Only projection has a shared binding rule in these positions.
+       Every other operand must satisfy the tighter arrow threshold. */
+    | _ => paren_typ_at(Precedence.type_arrow, t)
+    };
+  };
   let (term, rewrap) = Typ.unwrap(typ);
   switch (term) {
   /* An invalid face is an Exp-sorted tile: bare in a type it drags the
@@ -1519,21 +1538,18 @@ and parenthesize_typ =
       |> rewrap;
     enclosed(inner);
   | ProdProjection(t1, t2) =>
-    /* The two parsers order `.` and `->` oppositely, so parenthesize both
-       sides at type_arrow and an arrow gets parens either way. */
+    /* Both parsers associate projections to the left, but disagree
+       about arrows. A projection on the right needs its own parens. */
     ProdProjection(
-      parenthesize_typ(t1) |> paren_typ_at(Precedence.type_arrow),
+      projection_or_atom(t1),
       parenthesize_typ(t2) |> paren_typ_at(Precedence.type_arrow),
     )
     |> rewrap
   | ProdExtension(t1, t2) =>
-    /* `...` is right-associative in both parsers, so parenthesize like Arrow:
-       same-prec parens on the left keep `(A ... B) ... C` round-tripping. */
-    ProdExtension(
-      parenthesize_typ(t1) |> paren_typ_at(Precedence.ap),
-      parenthesize_typ(t2) |> paren_typ_assoc_at(Precedence.ap),
-    )
-    |> rewrap
+    /* MakeTerm groups extensions to the right and binds arrows tighter.
+       Menhir does the opposite. Projections bind tighter than extensions
+       in both parsers. */
+    ProdExtension(projection_or_atom(t1), projection_or_atom(t2)) |> rewrap
   | Rec(tp, t) =>
     Rec(
       tp,
@@ -1559,23 +1575,30 @@ and parenthesize_typ =
     )
     |> rewrap
   | Sum(ts) =>
-    /* A payload is printed as its constructor's argument, in the
-       application's parentheses, so a labeled or tuple argument isn't
-       wrapped again. Bad entries take parens, so `+ (_=T)` keeps its parens
-       and, on them, the Prod's ids. */
+    /* As in constructor patterns, a comma lets the argument delimiters
+       enclose the fields. A single field needs its own pair. Bad entries
+       have no argument delimiters, so keep their parens and ids. */
     Sum(
       List.map(
         ~f=
           fun
-          | ConstructorMap.Variant(c, ann, Some(t)) =>
-            ConstructorMap.Variant(
-              c,
-              ann,
-              Some(
-                parenthesize_typ(~already_paren=true, t)
-                |> paren_typ_at(Precedence.min),
-              ),
-            )
+          | ConstructorMap.Variant(c, ann, Some(t)) => {
+              let argument_enclosed =
+                switch (t.term) {
+                | Prod([_])
+                | TupLabel(_) => false
+                /* Only a lone field lacks the comma that introduces a product. */
+                | _ => true
+                };
+              ConstructorMap.Variant(
+                c,
+                ann,
+                Some(
+                  parenthesize_typ(~already_paren=argument_enclosed, t)
+                  |> paren_typ_at(Precedence.min),
+                ),
+              );
+            }
           | Variant(_, _, None) as v => v
           | BadEntry(t) =>
             BadEntry(
@@ -1669,7 +1692,7 @@ and parenthesize_mpat =
       ),
     )
     |> rewrap
-  /* Always paren the type, as for a pattern's: Menhir reads a labeled type
+  /* Always paren the type: Menhir reads a labeled type
      (`a=T`) only in parens. One that has them already keeps them. */
   | Asc(inner, t) =>
     let t =
@@ -3461,6 +3484,23 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
   | EmptyHole => item_hole_to_pretty(~settings, Sort.MPat, mp)
   | Invalid(tok) =>
     wrap(mp, invalid_to_pretty(MPat.rep_id(mp), Sort.MPat, tok))
+  /* A lone expression kid was inside tiles the term does not keep (`(M)`,
+     `-M`). Bare, `M` would read back as a binder; in parentheses it reads
+     back as the same term. */
+  | MultiHole([Exp(_) as x]) =>
+    let+ x = any_to_pretty(~settings, x);
+    wrap(
+      mp,
+      [
+        mk_form(
+          ~secondary=settings.secondary,
+          ~sort=Sort.Exp,
+          Parens,
+          MPat.rep_id(mp),
+          [x],
+        ),
+      ],
+    );
   | MultiHole(pieces) =>
     let+ segs = pieces |> List.map(~f=any_to_pretty(~settings)) |> all;
     wrap(
@@ -4447,9 +4487,8 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
 
 let any_to_segment =
     (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
-  /* Forms evaluation adds that print as their child (a closure, a dynamic
-     error hole, a filter's residue, and an ascription when ascriptions are
-     hidden) go first, so no paren rule has to look through them. */
+  /* Remove transparent wrappers before deciding precedence, so the
+     parent sees the child that will actually be printed. */
   let hidden_asc = !settings.show_ascriptions;
   let f_exp = (continue: Exp.t => Exp.t, e: Exp.t) => {
     let e = continue(e);
@@ -4457,9 +4496,53 @@ let any_to_segment =
     | Closure(_, x)
     | DynamicErrorHole(x, _)
     | Filter(Residue(_), x) => x
+    | Filter(Filter(_), x) when !settings.show_filters => x
     | Asc(x, _) when hidden_asc => x
-    /* every other form prints as itself */
-    | _ => e
+    | Asc(_)
+    | Filter(Filter(_), _)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Tuple(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Fun(_)
+    | TypFun(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Module(_)
+    | ModuleExp(_) => e
     };
   };
   let f_pat = (continue: Pat.t => Pat.t, p: Pat.t) => {
