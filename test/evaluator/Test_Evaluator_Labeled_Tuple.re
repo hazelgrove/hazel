@@ -351,6 +351,26 @@ in fn("hello")|},
         elaborate(parse_exp({|(a=3, b="") : (c=Bool, d=Float)|})),
       )
     }),
+    /* The cast that stays on a field doesn't let a pattern under the type's
+       label match it. */
+    test_case(
+      "A rule doesn't match a field cast to the rule's label",
+      `Quick,
+      () => {
+        parse_and_evaluate_test(
+          "0",
+          {|let r : ? = (a=3, b=4) in
+let s : (c=Int, d=Int) = r in
+case s | (c=x, d=y) => x + y | _ => 0 end|},
+        );
+        parse_and_evaluate_test(
+          "100",
+          {|let r : ? = (x=1, y=2) in
+let s : (y=Int, x=Int) = r in
+case s | (y=q, x=p) => p - q | _ => 100 end|},
+        );
+      },
+    ),
     test_case("Dot operation for missing label", `Quick, () =>
       parse_and_evaluate_test("(a=1,b=2).c", "(a=1,b=2).c")
     ),

@@ -89,6 +89,17 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
       } else {
         DoesNotMatch;
       }
+    /* A field cast to another label keeps the cast (Ascriptions.transition),
+       and is still the field its own label says: a pattern under any other
+       label doesn't match it, as it doesn't without the cast. */
+    | (TupLabel(tuplabel), Asc(_))
+        when
+          switch (Pat.get_label(tuplabel), Exp.get_label(expr)) {
+          | (Some(l), Some(l')) => !LabeledTuple.equal_label(l, l')
+          | (Some(_), None)
+          | (None, _) => false
+          } =>
+      DoesNotMatch
     | (TupLabel(_), _) => Matches(expr)
     /* Remove Tuplabels from casts otherwise */
     | (Label, Label(l)) => Matches(l)
