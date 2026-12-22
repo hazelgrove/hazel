@@ -83,6 +83,13 @@ let in_browser = (f: unit => unit): unit => {
   Exn.protect(
     ~f,
     ~finally=() => {
+      /* Importing a log ends on a Probes lesson; leave it, or later suites
+         start in it */
+      TutorialSlideInit.maybe_apply_on_change(
+        ~autoprobe=Haz3lcore.AutoProbe.Off,
+        ~set_autoprobe=_ => (),
+        None,
+      );
       ignore(Js_of_ocaml.Js.Unsafe.eval_string("__fake_browser.restore()"));
       forget_memory();
       Haz3lcore.ProbeProj.Settings.s := probe_settings;
