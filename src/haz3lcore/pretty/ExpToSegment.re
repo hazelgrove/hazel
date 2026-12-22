@@ -688,7 +688,11 @@ let rec parenthesize =
   | Asc(e, _) => parenthesize(e) // skip ascription if not showing
   | Test(e) => Test(parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
   | HintedTest(e, hint) =>
-    HintedTest(parenthesize(e) |> paren_at(Precedence.min), hint) |> rewrap
+    HintedTest(
+      parenthesize(e) |> paren_at(Precedence.min),
+      parenthesize(hint) |> paren_at(Precedence.min),
+    )
+    |> rewrap
   | Parens(e) =>
     Parens(parenthesize(~already_paren=true, e) |> paren_at(Precedence.min))
     |> rewrap

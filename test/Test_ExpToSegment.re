@@ -134,6 +134,37 @@ let tests = (
         )
       ),
     test_case(
+      "A function in a test's hint prints its parameter type, unless ascriptions are hidden",
+      `Quick,
+      () => {
+        let hinted = () =>
+          IdTagged.FreshGrammar.Exp.hinted_test(
+            IdTagged.FreshGrammar.Exp.bool(true),
+            fun_(ascribed(pat_x(), typ_int()), var_x(), Some(typ_int())),
+          );
+        check(
+          string,
+          "shown",
+          "hint fun (x:(Int)):(Int) -> x test true end",
+          print_seg(exp_to_segment(hinted())),
+        );
+        check(
+          string,
+          "hidden",
+          "hint fun (x) -> x test true end",
+          print_seg(
+            ExpToSegment.exp_to_segment(
+              ~settings={
+                ...exp_to_segment_settings,
+                show_ascriptions: false,
+              },
+              hinted(),
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
       "A function's ascriptions are omitted when show_ascriptions is false",
       `Quick,
       () =>
