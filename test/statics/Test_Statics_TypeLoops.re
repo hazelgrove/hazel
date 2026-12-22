@@ -93,6 +93,8 @@ let injective = (ctx: Ctx.t, probes: list(Typ.t)): bool =>
       | (Some(_) | None, _) => true
       }
     )
+  /* Without probes, or if the alias is not a recursive family, no arguments
+     are compared, so there is nothing to disagree on. */
   | _ => true
   };
 
