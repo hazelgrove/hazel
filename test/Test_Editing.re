@@ -6524,7 +6524,9 @@ let tests = [
   ("Editing.CharSelection", char_selection_tests),
   (
     "Editing.ExtendSelection",
-    [QCheck_alcotest.to_alcotest(extending_keeps_start)],
+    [
+      QCheck_alcotest.to_alcotest(~speed_level=`Quick, extending_keeps_start),
+    ],
   ),
   ("Editing.PasteOverSelection", paste_over_selection_tests),
   ("Editing.MultiDelimSelectionBugs", multi_delim_selection_bug_tests),
