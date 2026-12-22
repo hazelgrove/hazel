@@ -396,7 +396,9 @@ let rec refined_where_consistent =
 /* What a fix's body is checked against and ascribed with: `ana`, refined by
    the types written on the binder, which win where they conflict with it.
    Nothing else marked on the binder -- a label that is unexpected, repeated,
-   malformed or empty, or a tuple's size -- changes it.
+   malformed or empty, or a tuple's size -- changes it. One exception: a type
+   written under a malformed or empty label does not win over `ana`. Its value
+   is checked against `?`, so no conflict shows; the label is marked already.
 
    It is defined by recursion on the binder. Where ana is open, the type has
    the binder's own form, with its parts open in turn. The syn type of a tuple
