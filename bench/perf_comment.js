@@ -11,9 +11,9 @@
 //                                              collapsed
 //   not significant, comment says resolved  -> nothing (it says so already)
 //   not significant, no comment             -> nothing
-// An "incomplete" report (editor work could not be compared, and nothing else
-// is significant) never resolves: a comment showing a change keeps its report
-// and gets a note; otherwise nothing.
+// An "incomplete" report (nothing significant, but something was not compared)
+// never resolves: a comment showing a change keeps its report and gets a note
+// that names what was not compared; otherwise nothing.
 // On conversion to a draft (no report runs for drafts), a comment showing a
 // change is marked out of date until the PR is ready again and a new report
 // replaces or resolves it.
@@ -49,9 +49,6 @@ function decideDraft(existingBody) {
 }
 
 function reportBody(report, sha, run) {
-  // Older harnesses have no editor counters to describe.
-  const editor = report.includes('### Editor work')
-    ? 'Editor work counts calls independently of wall time. ' : '';
   return [
     MARKER,
     HEADING,
@@ -61,9 +58,9 @@ function reportBody(report, sha, run) {
     END,
     '',
     `<sub>As of ${sha}. Full tables in the [job summary](${run}). ` +
-      editor +
+      'Editor work counts calls independently of wall time. ' +
       'This comment is updated on each push, and marked resolved once ' +
-      'a push no longer shows a significant change.</sub>',
+      'everything was compared and nothing changed significantly.</sub>',
   ].join('\n');
 }
 
@@ -101,13 +98,14 @@ function staleBody(prev) {
       'out of date.** A new one runs when it is marked ready for review.');
 }
 
-// The old report stays; earlier notes are replaced.
-function incompleteBody(prev, sha, run) {
+// The old report stays; earlier notes are replaced. missing: what was not
+// compared.
+function incompleteBody(prev, sha, run, missing) {
   const clean = prev.replace(
     /\n?<!-- hazel-perf-report:(?:stale|incomplete) -->\n[^\n]*\n/g, '');
   return withNote(clean, INCOMPLETE,
-    `⚠️ **Editor work could not be compared as of ${sha}, so this comment is ` +
-      `not marked resolved.** The report below is from an earlier push; the ` +
+    `⚠️ **Not compared as of ${sha}: ${missing}. So this comment is not marked ` +
+      `resolved.** The report below is from an earlier push; the ` +
       `[job summary](${run}) has the current results.`);
 }
 
@@ -120,10 +118,12 @@ async function stickyComment({ github, context }) {
     c => c.user.login === 'github-actions[bot]' && c.body.includes(MARKER)).pop();
 }
 
-// After a report: reportDir holds its `significant` and `comment.md`.
+// After a report: reportDir holds its `significant` (perf_report.py's
+// `verdict`) and `comment.md`.
 async function run({ github, context, core, reportDir }) {
   const verdict = fs.readFileSync(path.join(reportDir, 'significant'), 'utf8').trim();
   const significant = verdict === 'true';
+  const missing = verdict.replace(/^incomplete: /, '');
   const { owner, repo } = context.repo;
   const pr = context.payload.pull_request;
   const sha = pr.head.sha.slice(0, 7);
@@ -140,7 +140,7 @@ async function run({ github, context, core, reportDir }) {
 
   const existing = await stickyComment({ github, context });
   const action = decide(significant, existing ? existing.body : null,
-    verdict === 'incomplete');
+    !significant && verdict !== 'false');
   core.info(`Significant: ${verdict}; comment: ` +
     `${existing ? existing.html_url : 'none'}; action: ${action}`);
 
@@ -150,9 +150,9 @@ async function run({ github, context, core, reportDir }) {
     case 'mark-incomplete':
       await github.rest.issues.updateComment({
         owner, repo, comment_id: existing.id,
-        body: incompleteBody(existing.body, sha, runUrl),
+        body: incompleteBody(existing.body, sha, runUrl, missing),
       });
-      core.info(`Kept comment ${existing.html_url}: editor work not compared`);
+      core.info(`Kept comment ${existing.html_url}: not compared: ${missing}`);
       return action;
     case 'resolve':
       await github.rest.issues.updateComment({
