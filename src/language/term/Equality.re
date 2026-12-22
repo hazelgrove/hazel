@@ -260,15 +260,27 @@ let equality =
         * 3. Free variable handler:  if the variable on the left is free, we give it to the free variable handler
         *    which is used by match_exp to handle matching variables.
      */
-    /* A bound variable is not the builtin of the same name, so only a free
-       one matches. */
+    /* A builtin is no binder's variable, so with alpha equivalence on it
+       matches the variable of its name only where that is free on its own
+       side. With it off, variables compare by name, bound or not. */
     | (BuiltinFun(f), Var(x))
+        when
+          builtins_as_vars
+          && String.equal(f, x)
+          && !(
+               exp_alpha
+               && List.exists(alphas_exp, ~f=((_, y)) => String.equal(x, y))
+             ) =>
+      true
     | (Var(x), BuiltinFun(f))
         when
           builtins_as_vars
-          && Alphas.are_alpha_equiv(~equal=String.equal, x, x, alphas_exp)
-          == Free =>
-      String.equal(f, x)
+          && String.equal(f, x)
+          && !(
+               exp_alpha
+               && List.exists(alphas_exp, ~f=((y, _)) => String.equal(x, y))
+             ) =>
+      true
     | (Var(x), Var(y)) =>
       OptUtil.Syntax.(
         switch (Alphas.are_alpha_equiv(~equal=String.equal, x, y, alphas_exp)) {

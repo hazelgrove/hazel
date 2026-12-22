@@ -182,6 +182,37 @@ let tests = (
           true,
           eq.exp(Exp.var("sin"), Exp.builtin_fun("sin")),
         );
+        /* fun sin -> <builtin sin>  vs  fun x -> sin: the binder on the
+           builtin's side cannot capture it. */
+        let builtin_under_sin =
+          Exp.fn(Pat.var("sin"), Exp.builtin_fun("sin"), None, None);
+        let free_sin = Exp.fn(Pat.var("x"), Exp.var("sin"), None, None);
+        check(
+          bool,
+          "a binder over the builtin does not matter",
+          true,
+          eq.exp(builtin_under_sin, free_sin),
+        );
+        check(
+          bool,
+          "nor on the other side",
+          true,
+          eq.exp(free_sin, builtin_under_sin),
+        );
+      },
+    ),
+    test_case(
+      "Printed: a builtin under a binder of its name equals the variable",
+      `Quick,
+      () => {
+        /* Both print as `fun x -> x`. */
+        let fun_x = body => Exp.fn(Pat.var("x"), body, None, None);
+        printing_loses("fun x -> <builtin x> ≈ fun x -> x", eq =>
+          eq.exp(fun_x(Exp.builtin_fun("x")), fun_x(Exp.var("x")))
+        );
+        printing_loses("fun x -> x ≈ fun x -> <builtin x>", eq =>
+          eq.exp(fun_x(Exp.var("x")), fun_x(Exp.builtin_fun("x")))
+        );
       },
     ),
     test_case(
@@ -210,10 +241,7 @@ let tests = (
           bool,
           "{ let (_=x, y) = 1 } === { let (x, y) = 1 }",
           true,
-          Equality.semantic.exp(
-            Exp.module_([Mod.mod_let(labeled, Exp.int(1))]),
-            Exp.module_([Mod.mod_let(bare, Exp.int(1))]),
-          ),
+          Equality.semantic.exp(mod_with(labeled), mod_with(bare)),
         );
         check(
           bool,
@@ -230,10 +258,9 @@ let tests = (
       "Printed: a module's let binder loses the same things as a pattern",
       `Quick,
       () => {
-        let module_let = p => Exp.module_([Mod.mod_let(p, Exp.int(1))]);
         printing_loses("{ let (_=x, y) } ≈ { let (x, y) }", eq =>
           eq.exp(
-            module_let(
+            mod_with(
               Pat.tuple([
                 Pat.tup_label(
                   Language.Pat.fresh(ExplicitNonlabel),
@@ -242,17 +269,17 @@ let tests = (
                 Pat.var("y"),
               ]),
             ),
-            module_let(Pat.tuple([Pat.var("x"), Pat.var("y")])),
+            mod_with(Pat.tuple([Pat.var("x"), Pat.var("y")])),
           )
         );
         printing_loses("{ let a=x } ≈ { let (a=x) }", eq => {
           let field = Pat.tup_label(Pat.label("a"), Pat.var("x"));
-          eq.exp(module_let(field), module_let(Pat.tuple([field])));
+          eq.exp(mod_with(field), mod_with(Pat.tuple([field])));
         });
         printing_loses("{ let _ } ≈ { let <ExplicitNonlabel> }", eq =>
           eq.exp(
-            module_let(Pat.wild()),
-            module_let(Language.Pat.fresh(ExplicitNonlabel)),
+            mod_with(Pat.wild()),
+            mod_with(Language.Pat.fresh(ExplicitNonlabel)),
           )
         );
       },
