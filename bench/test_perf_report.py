@@ -485,6 +485,15 @@ class CompareIncr(unittest.TestCase):
         i = pr.compare_incr(base, head)
         self.assertTrue(i["significant"])
 
+    def test_unmeasured_head_shows_no_head_work(self):
+        base = incr_side([incr_program("a.hz", [10.0], [5.0])])
+        head = incr_side([{"program": "a.hz", "status": "error: Failure"}])
+        lines = []
+        pr.render_incr(pr.compare_incr(base, head), lines, True,
+                       {"key": "incr", "used": "head"})
+        self.assertIn("| `a.hz` | `1 -> 2` | 5.00 / 10.0 | 0.50× "
+                      "| error: Failure | error: Failure | – | – | – |", lines)
+
     def test_skipped_on_both(self):
         side = incr_side([incr_program("a.hz", [10.0], [5.0]),
                           {"program": "b.hz", "status": "no-literal"}])

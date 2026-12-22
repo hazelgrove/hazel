@@ -896,11 +896,13 @@ def render_incr(incr, lines, full, harness):
     for r in sorted(rows, key=lambda r: -((r["head"] or r["base"])["ratio"] or 0)):
         st = r["head"] or r["base"]
         cells = program_cells(r, "base") + program_cells(r, "head")
+        head = r["head"]
+        work = "– | – | –" if head is None else (
+            f"{fmt_int(head['scratch_steps'])} → {fmt_int(head['incr_steps'])}"
+            f" | {fmt_int(head['reused_nodes'])} | {fmt_ms(head['pass_ms'])}")
         lines.append(
             f"| {code(r['program'])} | {code(st['literal'])} | "
-            + " | ".join(cells)
-            + f" | {fmt_int(st['scratch_steps'])} → {fmt_int(st['incr_steps'])}"
-            f" | {fmt_int(st['reused_nodes'])} | {fmt_ms(st['pass_ms'])} |")
+            + " | ".join(cells) + f" | {work} |")
     lines.append("")
     lines.append("</details>")
     lines.append("")
