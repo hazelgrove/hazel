@@ -3364,16 +3364,22 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
   | MultiHole([x]) when Option.is_some(op_lexeme(tpat.annotation)) =>
     /* Stranded prefix op (see MakeTerm's Pre captures) */
     let op = Option.value_exn(op_lexeme(tpat.annotation));
-    let+ x = any_to_pretty(~settings, x);
-    wrap(tpat, [pre_op_tile(tpat |> TPat.rep_id, Sort.TPat, op), ...x]);
+    let+ x' = any_to_pretty(~settings, x);
+    wrap(
+      tpat,
+      [
+        pre_op_tile(~operands=[x], tpat |> TPat.rep_id, Sort.TPat, op),
+        ...x',
+      ],
+    );
   | MultiHole([l, r]) when Option.is_some(op_lexeme(tpat.annotation)) =>
     /* Unknown infix operator in type-pattern position (see MakeTerm's
        tpat Bin fallthrough) */
     let op = Option.value_exn(op_lexeme(tpat.annotation));
     let id = tpat |> TPat.rep_id;
-    let+ l = any_to_pretty(~settings, l)
-    and+ r = any_to_pretty(~settings, r);
-    wrap(tpat, l @ [op_tile(id, Sort.TPat, op)] @ r);
+    let+ l' = any_to_pretty(~settings, l)
+    and+ r' = any_to_pretty(~settings, r);
+    wrap(tpat, l' @ [op_tile(~operands=[l, r], id, Sort.TPat, op)] @ r');
   | MultiHole(xs) =>
     let+ xs = xs |> List.map(~f=any_to_pretty(~settings: Settings.t)) |> all;
     /* Use IDs from the term for grout pieces, like Tuple uses for commas.

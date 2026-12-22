@@ -223,57 +223,59 @@ let rescan_parent_shards = (z: t): t => {
  * reassemble + remold + regrout. This handles the case where
  * a standalone monotile should retroactively become a shard
  * of an incomplete tile (e.g. standalone `->` matching `fun`).
- * Should be called after edits, not during cursor movement. Like regrout and
- * remold, only without a selection, whose two sides are not next to each
- * other: an edit that leaves one, wrapping it in parens, has done this. */
-let rescan_reassemble = (~with_parent=false, d: Direction.t, z: t, ~root): t =>
-  if (!Selection.is_empty(z.selection)) {
-    z;
-  } else {
-    let siblings = Siblings.rescan(z.relatives.siblings);
-    let z =
-      if (siblings == z.relatives.siblings) {
-        z;
-      } else {
-        let relatives =
-          {
-            ...z.relatives,
-            siblings,
-          }
-          |> Relatives.reassemble
-          |> (r => Relatives.remold(r, root))
-          |> Relatives.regrout(d);
+ * Should be called after edits, not during cursor movement. */
+let rescan_siblings = (~with_parent, d: Direction.t, z: t, ~root): t => {
+  let siblings = Siblings.rescan(z.relatives.siblings);
+  let z =
+    if (siblings == z.relatives.siblings) {
+      z;
+    } else {
+      let relatives =
         {
-          ...z,
-          relatives,
-        };
+          ...z.relatives,
+          siblings,
+        }
+        |> Relatives.reassemble
+        |> (r => Relatives.remold(r, root))
+        |> Relatives.regrout(d);
+      {
+        ...z,
+        relatives,
       };
-    /* After normal rescan+reassemble, try matching shard tiles in
-     * ancestor-level siblings against their ancestor's missing shards.
-     * This handles delimiters (e.g. =) re-inserted via paste with fresh
-     * IDs that don't match the ancestor tile. After converting IDs,
-     * we flatten through the first ancestor so reassemble can rebuild
-     * the tile at the correct scope. */
-    if (with_parent) {
-      let z' = rescan_parent_shards(z);
-      if (z'.relatives.ancestors != z.relatives.ancestors
-          || z'.relatives.siblings != z.relatives.siblings) {
-        /* Parent rescan converted+absorbed shards. Remold and regrout
-         * the updated relatives (no need to flatten/delete_parent since
-         * try_absorb already restructured the ancestors in place). */
-        let relatives =
-          Relatives.remold(z'.relatives, root) |> Relatives.regrout(d);
-        {
-          ...z',
-          relatives,
-        };
-      } else {
-        z;
+    };
+  /* After normal rescan+reassemble, try matching shard tiles in
+   * ancestor-level siblings against their ancestor's missing shards.
+   * This handles delimiters (e.g. =) re-inserted via paste with fresh
+   * IDs that don't match the ancestor tile. After converting IDs,
+   * we flatten through the first ancestor so reassemble can rebuild
+   * the tile at the correct scope. */
+  if (with_parent) {
+    let z' = rescan_parent_shards(z);
+    if (z'.relatives.ancestors != z.relatives.ancestors
+        || z'.relatives.siblings != z.relatives.siblings) {
+      /* Parent rescan converted+absorbed shards. Remold and regrout
+       * the updated relatives (no need to flatten/delete_parent since
+       * try_absorb already restructured the ancestors in place). */
+      let relatives =
+        Relatives.remold(z'.relatives, root) |> Relatives.regrout(d);
+      {
+        ...z',
+        relatives,
       };
     } else {
       z;
     };
+  } else {
+    z;
   };
+};
+
+/* Like regrout and remold, for a zipper without a selection: the pieces on
+ * its two sides are not next to each other. An edit that leaves one, wrapping
+ * it in parens, has mended the program before it selects. */
+let rescan_reassemble = (~with_parent=false, d: Direction.t, z: t, ~root): t =>
+  Selection.is_empty(z.selection)
+    ? rescan_siblings(~with_parent, d, z, ~root) : z;
 
 let clear_unparsed_buffer = (z: t) =>
   switch (z.selection.mode) {
