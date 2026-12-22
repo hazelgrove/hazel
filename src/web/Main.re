@@ -295,7 +295,11 @@ let start = default_model => {
       () => {
         if (scroll_to_caret.contents) {
           scroll_to_caret := false;
-          JsUtil.scroll_cursor_into_view_if_needed();
+          /* before FloatingElement.update_all below: a cold reveal scrolls
+             in its AfterLayout read, and a pass runs reads in the order
+             they were scheduled, so floating menus read their rects after
+             the scroll, not one frame stale */
+          CaretReveal.reveal();
         } else {
           ();
         };
@@ -312,7 +316,8 @@ let start = default_model => {
         Haz3lcore.FocusEffect.keep_focus();
         /* Scroll-compensate when focus bar appears/disappears */
         JsUtil.setup_focus_bar_scroll_compensation();
-        /* Update floating elements (probe menus) to viewport coordinates */
+        /* Update floating elements (probe menus) to viewport coordinates;
+           after CaretReveal.reveal above, so they read after its scroll */
         FloatingElement.setup_scroll_listener();
         FloatingElement.update_all();
         let editor =

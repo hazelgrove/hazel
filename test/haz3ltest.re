@@ -111,6 +111,7 @@ let (suite, exit_with_test_status) =
     @ [Test_ExhaustiveLanguage.tests]
     @ Test_ProblemCollection.tests
     @ [Test_TermData.tests]
+    @ [Test_CaretReveal.tests]
     @ [Test_CtorShadowing.tests]
     @ [Test_LivelitProj.tests]
     @ Test_Introduce.tests
