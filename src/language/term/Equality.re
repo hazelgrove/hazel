@@ -642,7 +642,10 @@ let equality =
         exp'(def1, def2)
         && exp(
              Alphas.combine(alphas_exp', alphas_exp),
-             alphas_typ,
+             Alphas.combine(
+               module_types(alphas_typ, alphas_exp, alphas_exp', def1),
+               alphas_typ,
+             ),
              body1,
              body2,
            )

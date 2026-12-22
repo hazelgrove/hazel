@@ -1182,6 +1182,44 @@ let tests = (
       },
     ),
     test_case(
+      "renaming a module renames its types' paths",
+      `Quick,
+      () => {
+        /* module <m> = {<item>} in (1 : <use>.T) */
+        let program = (~item=Mod.mod_type(TPat.var("T"), Typ.int()), m, use) =>
+          Exp.module_exp(
+            MPat.var(m),
+            Exp.module_([item]),
+            Exp.asc(
+              Exp.int(1),
+              Typ.prod_projection(Typ.var(use), Typ.label("T")),
+            ),
+          );
+        check(
+          bool,
+          "module M in M.T === module K in K.T",
+          true,
+          Equality.semantic.exp(program("M", "M"), program("K", "K")),
+        );
+        check(
+          bool,
+          "module M in M.T !== module K in M.T",
+          false,
+          Equality.semantic.exp(program("M", "M"), program("K", "M")),
+        );
+        let item = Mod.mod_let(Pat.var("a"), Exp.int(1));
+        check(
+          bool,
+          "a module with no types does not bind M in M.T",
+          false,
+          Equality.semantic.exp(
+            program(~item, "M", "M"),
+            program(~item, "K", "K"),
+          ),
+        );
+      },
+    ),
+    test_case(
       "signature type names are literal and do not shadow outer types",
       `Quick,
       () => {
