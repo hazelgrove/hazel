@@ -547,30 +547,36 @@ let wide_tuple =
 let test_other_shapes = () => {
   check_lines("a root number is one row", ["42"], show(value(root_leaf)));
   let nested = show(value(nested_long));
+  check_lines(
+    "a long list in a record opens on the free rows",
+    ["(", "  xs = ["],
+    List.take(nested, 2),
+  );
+  check(int, "and fills the drawer", 15, List.length(nested));
   check(
     bool,
-    "a nested long list stays within the drawer",
+    "up to a count",
     true,
-    List.length(nested) <= 15,
+    matches(".*…\\+[0-9]+$", List.nth_exn(nested, 11)),
+  );
+  check_lines(
+    "before the record's other field",
+    ["  ],", "  y = 1", ")"],
+    List.drop(nested, 12),
   );
   check(
-    bool,
-    "and still shows its first items",
-    true,
-    List.exists(nested, ~f=contains("xs = [1, 4, ")),
+    string,
+    "with two free rows it stays folded",
+    "  xs = [1, 4, ",
+    String.prefix(List.nth_exn(show(~rows=6, value(nested_long)), 1), 14),
   );
   let wide = show(value(wide_tuple));
-  check(
-    bool,
-    "a wide root tuple stays within the drawer",
-    true,
-    List.length(wide) <= 15,
-  );
-  check(
-    bool,
-    "and shows its first item",
-    true,
-    List.exists(wide, ~f=contains("string number 0")),
+  check_lines(
+    "a wide root tuple opens, up to a count",
+    ["("]
+    @ List.init(12, ~f=i => Printf.sprintf({|  "string number %d",|}, i))
+    @ ["  …+6", ")"],
+    wide,
   );
 };
 

@@ -485,8 +485,8 @@ type cfg = {
   limit: (string, node) => int,
   /* items `…+N` adds when clicked */
   step: (string, node) => int,
-  /* folded groups, in document order (reversed), with their depth */
-  folded: ref(list((string, int))),
+  /* folded groups, in document order (reversed) */
+  folded: ref(list((string, node))),
 };
 
 /* Row count via Measured (a naive top-level linebreak scan undercounts
@@ -589,7 +589,7 @@ let rec emit =
           )
     | Group(kind, items) =>
       if (!cfg.is_open(key, n)) {
-        cfg.folded := [(key, key_depth(key)), ...cfg.folded^];
+        cfg.folded := [(key, n), ...cfg.folded^];
         Row(
           label,
           Summary(key, lazy(summary(u, n, max(3, avail)))),
@@ -660,9 +660,19 @@ let run = (u, root, ~width, ~is_open, ~limit, ~step) => {
   (o, List.rev(folded^));
 };
 
+/* Opens groups breadth-first, each if the whole of it fits. A group longer
+   than the drawer can only open cut short, down to a count:
+   - the root, when it doesn't fit whole: its first items say more than its
+     one-line summary;
+   - after that, long lists further in, on the rows still free. A record's
+     fields differ, so one that doesn't fit stays folded: its summary names
+     more of them than a cut would. */
 let fit = (u, root: node, ~width: int, ~rows as h: int): base => {
-  let opened = ref(SSet.singleton(""));
+  let opened = ref(SSet.empty);
   let limits = ref(SMap.empty);
+  /* A packed row holds at most width / 3 items ("1, "), and any other row one,
+     so this many never fit: no layout below looks at more. */
+  let most = h * max(1, width / 3);
   let go = () =>
     run(
       u,
@@ -670,56 +680,69 @@ let fit = (u, root: node, ~width: int, ~rows as h: int): base => {
       ~width,
       ~is_open=(k, _) => SSet.mem(k, opened^),
       ~limit=
-        (k, _) =>
-          SMap.find_opt(k, limits^) |> Option.value(~default=Int.max_value),
+        (k, _) => SMap.find_opt(k, limits^) |> Option.value(~default=most),
       ~step=(_, _) => 0,
     );
-  /* a packed row holds at most width / 3 items ("1, "), so a list longer
-     than that many rows' worth is cut before the first layout */
-  let most = h * max(1, width / 3);
-  switch (root.shape) {
-  | Group(List, items) when Array.length(items) > most =>
-    limits := SMap.add("", most, limits^)
-  | _ => ()
+  let height = () => rows(fst(go()));
+  let folded = ref([("", root)]);
+  let open_whole = (key: string): bool => {
+    opened := SSet.add(key, opened^);
+    let (o, f) = go();
+    let whole = rows(o) <= h;
+    if (whole) {
+      folded := f;
+    } else {
+      opened := SSet.remove(key, opened^);
+    };
+    whole;
   };
-  let (o, folded) = go();
-  let folded = ref(folded);
-  switch (root.shape) {
-  | Group(List, items) when rows(o) > h =>
+  let open_cut = (key: string, items: array(item)): unit => {
+    opened := SSet.add(key, opened^);
+    let fits_at = n => {
+      limits := SMap.add(key, n, limits^);
+      height() <= h;
+    };
     let rec bisect = (lo, hi) =>
       if (lo >= hi) {
         lo;
       } else {
         let mid = (lo + hi + 1) / 2;
-        limits := SMap.add("", mid, limits^);
-        rows(fst(go())) <= h ? bisect(mid, hi) : bisect(lo, mid - 1);
+        fits_at(mid) ? bisect(mid, hi) : bisect(lo, mid - 1);
       };
-    let lim = bisect(1, min(most, Array.length(items)));
-    limits := SMap.add("", lim, limits^);
-    folded := snd(go());
-  | _ => ()
+    if (fits_at(bisect(1, min(most, Array.length(items))))) {
+      folded := snd(go());
+    } else {
+      opened := SSet.remove(key, opened^);
+      limits := SMap.remove(key, limits^);
+    };
   };
-  /* a group that can't open within the drawer even cut short stays folded */
+  let rec open_from = (depth: int): unit =>
+    if (List.exists(folded^, ~f=((k, _)) => key_depth(k) >= depth)) {
+      List.filter(folded^, ~f=((k, _)) => key_depth(k) == depth)
+      |> List.iter(~f=((k, _)) => ignore(open_whole(k): bool));
+      open_from(depth + 1);
+    };
   switch (root.shape) {
-  | Group(_) when rows(fst(go())) > h =>
-    opened := SSet.empty;
-    folded := [];
-  | _ => ()
-  };
-  let depth = ref(1);
-  while (List.exists(folded^, ~f=((_, d)) => d >= depth^)) {
-    let d = depth^;
-    List.filter(folded^, ~f=((_, d')) => d' == d)
-    |> List.iter(~f=((k, _)) => {
-         opened := SSet.add(k, opened^);
-         let (o, f) = go();
-         if (rows(o) <= h) {
-           folded := f;
-         } else {
-           opened := SSet.remove(k, opened^);
-         };
-       });
-    incr(depth);
+  | Leaf => opened := SSet.singleton("")
+  | Group(_, items) =>
+    if (!open_whole("")) {
+      open_cut("", items);
+    };
+    if (SSet.mem("", opened^)) {
+      open_from(1);
+      List.stable_sort(folded^, ~compare=((k, _), (k', _)) =>
+        Int.compare(key_depth(k), key_depth(k'))
+      )
+      |> List.iter(~f=((k, n: node)) =>
+           switch (n.shape) {
+           /* its delimiters and two rows of items: with fewer, it shows
+              little more than its summary */
+           | Group(List, items) when h - height() >= 3 => open_cut(k, items)
+           | Group(List | Tuple | Ctor(_), _)
+           | Leaf => ()
+           }
+         );
+    };
   };
   {
     opened: opened^,
