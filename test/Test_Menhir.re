@@ -2091,6 +2091,10 @@ let found_agreement = [
     "Fun parameter ascribed to a quoted label",
     {|fun x : `a` -> x|},
   ),
+  menhir_maketerm_equivalent_test(
+    "No-lead sum headed by a tuple type",
+    {|type T = (Int, Bool) + A in 1|},
+  ),
 ];
 
 let found_read_back = [

@@ -355,6 +355,7 @@ typAtom:
     | UNIT { TupleType([]) }
     | OPEN_PAREN; t = typ; CLOSE_PAREN { ParenTyp(t) }
     | t = labeledSingletonTyp { ParenTyp(t) }
+    | t = tupleType { t }
     | t = listTyp { t }
 
 // A sum with its leading plus. One without is read from its first variant
@@ -385,7 +386,6 @@ typ_no_hole:
     | PROJECTOR_INVOKE; OPEN_PAREN; t = typ; CLOSE_PAREN; { t }
     | PROOF_OF; e = exp; END { ProofOfType(e) }
     | POLY; a = tpat; DASH_ARROW; t = outer { PolyType(a, t) } %prec BINDER_BODY
-    | t = tupleType { t }
     | t1 = self; DASH_ARROW; t2 = self { ArrowType(t1, t2) }
     | s = sumTyp; { SumTyp(s) }
     | REC; c=tpat; DASH_ARROW; t = outer { RecType(c, t) } %prec BINDER_BODY
@@ -565,7 +565,6 @@ ascTyp:
     | t = typAtom { t }
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
     | c = IDENT { TypVar(c) }
-    | t = tupleType { t }
     | t1 = ascTyp; CONCAVE_HOLE; t2 = ascTyp { BinHoleTyp(t1, t2) }
 
 (* A fun body takes in a following `;`, as in Hazel: `fun x -> 1; 2` is
