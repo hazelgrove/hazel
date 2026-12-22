@@ -1473,6 +1473,16 @@ let ex5 = list_of_mylist(x) in
           {|module ^o^ = 1 in 2|},
         ),
         full_parser_test(
+          "An invalid token as a module item keeps its text",
+          Fresh.Exp.(
+            module_([
+              Fresh.Mod.invalid("^o^"),
+              Fresh.Mod.mod_let(Fresh.Pat.var("x"), int(1)),
+            ])
+          ),
+          {|{ ^o^; let x = 1 }|},
+        ),
+        full_parser_test(
           "Module item binder hole",
           Fresh.Exp.(
             module_([Fresh.Mod.module_mod(Fresh.MPat.empty_hole(), int(1))])
@@ -1825,7 +1835,90 @@ let found_parse = [
   ),
 ];
 
+let probe_ =
+  test_case("probe", `Quick, () =>
+    switch (Stdlib.Sys.getenv_opt("PROBES")) {
+    | None => ()
+    | Some(file) =>
+      let menhir = s =>
+        Grammar.map_exp_annotation(
+          _: IdTagged.IdTag.t => IdTagged.IdTag.temp(),
+          Conversion.Exp.of_menhir_ast(Interface.parse_program(s)),
+        );
+      let ty = s =>
+        switch (menhir("1 : " ++ s).term) {
+        | Asc(_, t) => t
+        | _ => failwith("no ascription")
+        };
+      List.iter(
+        ~f=
+          ((a, b)) =>
+            print_endline(
+              "TYEQ   "
+              ++ a
+              ++ "  vs  "
+              ++ b
+              ++ "  fast_equal="
+              ++ Bool.to_string(Typ.fast_equal(ty(a), ty(b))),
+            ),
+        [
+          ("{type A = Int}", "{type B = Int}"),
+          ("{type A = Int; let x : A}", "{type B = Int; let x : B}"),
+          ("{type A = Int; let x : A}", "{type B = Int; let x : A}"),
+          ("{let a : Int}", "{let b : Int}"),
+          ("{type A = Int}", "{type A = Int}"),
+        ],
+      );
+      List.iter(
+        ~f=x => print_endline("FLOAT  " ++ Atom.to_literal(Float(x))),
+        [Float.infinity, Float.neg_infinity, Float.nan, 1e-10],
+      );
+      let ic = Stdlib.open_in_bin(file);
+      let text =
+        Stdlib.really_input_string(ic, Stdlib.in_channel_length(ic));
+      List.iter(
+        ~f=
+          line => {
+            let m =
+              try(
+                Ok(
+                  Grammar.map_exp_annotation(
+                    _: IdTagged.IdTag.t => IdTagged.IdTag.temp(),
+                    Conversion.Exp.of_menhir_ast(
+                      Interface.parse_program(line),
+                    ),
+                  ),
+                )
+              ) {
+              | e => Error(Exn.to_string(e))
+              };
+            let t =
+              try(Ok(make_term_parse(line))) {
+              | e => Error(Exn.to_string(e))
+              };
+            switch (m, t) {
+            | (Ok(m), Ok(t)) when same_term(m, t) =>
+              print_endline("SAME   " ++ line)
+            | (Error(_), Ok(_)) => print_endline("MFAIL  " ++ line)
+            | (Ok(m), Ok(t)) =>
+              print_endline(
+                "DIFF   "
+                ++ line
+                ++ "\n   M "
+                ++ Exp.show(m)
+                ++ "\n   T "
+                ++ Exp.show(t),
+              )
+            | (_, Error(e)) => print_endline("TFAIL  " ++ line ++ " " ++ e)
+            };
+          },
+        String.split_lines(text),
+      );
+    }
+  );
+
 let tests = [
+  ("ZProbe", [probe_]),
   /* Menhir reads the text as the term given (for full_parser_test, MakeTerm
      too), and its lexer and Conversion on their own. */
   ("MenhirParser", parse_cases @ found_parse),
