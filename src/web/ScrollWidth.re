@@ -35,7 +35,7 @@ let set_box_var =
  * content extends the stripe (width: max-content) and scrolls in the box.
  * All of a box's stripes start at column 0 (ProjectorView.below_wrapper), so
  * they share one width, which a stripe drawn afresh inherits. */
-let fit_code_box = (box: Js.t(Dom_html.element)): unit =>
+let fit_stripes = (box: Js.t(Dom_html.element)): unit =>
   switch (
     code_editor(box),
     box##querySelector(Js.string(".below-wrapper")) |> Js.Opt.to_option,
@@ -51,13 +51,43 @@ let fit_code_box = (box: Js.t(Dom_html.element)): unit =>
   | (_, None) => ()
   };
 
+/* Probe displays are absolutely positioned, so the code editor doesn't grow
+ * with them. Where one ends below the code (a tall view near the last line),
+ * have the editor reserve the height (cell.css), or the box would cut it
+ * off. */
+let reserve_displays = (box: Js.t(Dom_html.element)): unit =>
+  Option.iter(
+    code_editor(box),
+    ~f=editor => {
+      let displays = box##querySelectorAll(Js.string(".offside-wrapper"));
+      let top = Js.to_float(editor##getBoundingClientRect##.top);
+      let height = ref(0.);
+      for (i in 0 to displays##.length - 1) {
+        Js.Opt.iter(displays##item(i), display =>
+          height :=
+            Float.max(
+              height^,
+              Js.to_float(display##getBoundingClientRect##.bottom) -. top,
+            )
+        );
+      };
+      set_box_var(box, "--code-box-displays-height", height^);
+    },
+  );
+
 let fit_code_boxes = (): unit => {
   let boxes =
     Dom_html.document##querySelectorAll(
       Js.string("." ++ Util.JsUtil.CodeScroll.class_name),
     );
   for (i in 0 to boxes##.length - 1) {
-    Js.Opt.iter(boxes##item(i), fit_code_box);
+    Js.Opt.iter(
+      boxes##item(i),
+      box => {
+        reserve_displays(box);
+        fit_stripes(box);
+      },
+    );
   };
 };
 

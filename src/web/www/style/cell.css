@@ -119,6 +119,8 @@
 .cell > .code-scroll > .code-editor {
   width: max-content;
   min-width: 100%;
+  /* down to the end of the probe displays (ScrollWidth) */
+  min-height: var(--code-box-displays-height, 0);
   /* Clipped here, vertical overflow adds no scrollable height to the box,
    * which overflow-y: hidden would otherwise let scrollIntoView scroll. */
   overflow-y: clip;
