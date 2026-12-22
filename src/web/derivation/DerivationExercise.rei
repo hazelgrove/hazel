@@ -94,7 +94,8 @@ type stitched('a) = {
   trees: list(Util.Tree.p(option('a))),
 };
 let map_stitched: ((pos, 'a) => 'b, stitched('a)) => stitched('b);
-let get_stitched: (pos, stitched('a)) => 'a;
+/** `None` when `pos` names no cell. */
+let get_stitched_opt: (pos, stitched('a)) => option('a);
 let put_stitched: (pos, stitched('a), 'a) => stitched('a);
 let term_of: Haz3lcore.Editor.t => Language.Exp.t;
 let stitch_term: Core.Memo.fn(p(Haz3lcore.Editor.t), stitched(TermItem.t));
