@@ -2,9 +2,9 @@ open Util;
 
 /* Cache used by the incremental evaluator to skip re-evaluating sub-expressions
  * whose elaboration and free-variable dependencies haven't changed since the
- * previous run. Function bodies are a "deferred boundary": ids inside a closure
- * body are never cached (so calling a function twice re-runs the body), and
- * nor are ids inside the body of a type function. */
+ * previous run. Only what is evaluated in its place in the program is cached
+ * (Transition.stays_in_place). So the body of a function or a type function
+ * never is, and calling it twice runs it twice. */
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type projection =
