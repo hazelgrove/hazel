@@ -1,6 +1,5 @@
 open Alcotest;
 open Language;
-open Test_Statics_Prelude;
 
 /* Which recursive types statics takes for the same (Typ.meet), against plain
    unrolling.
@@ -193,17 +192,28 @@ let reference = (~limit=2000, { defs, left, right }): verdict => {
 };
 
 /* Whether [m] is the meet of [l] and [r]: each where the other is unknown, and
-   both everywhere else, as far down as [limit] triples go. */
+   both everywhere else, as far down as [limit] triples of small types go. */
 let is_meet = (~limit=300, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
   let expose = ty =>
     Typ.unfold_recursive(ctx, ty) |> Option.value(~default=ty) |> Typ.term_of;
-  let print3 = (l, r, m) => Typ.(show(l) ++ show(r) ++ show(m));
-  let seen = Hashtbl.create((module String));
+  let small = (ty: Typ.t) => {
+    let count = ref(0);
+    let f_typ = (continue, ty) => {
+      count := count^ + 1;
+      count^ > 100 ? ty : continue(ty);
+    };
+    ignore(Typ.map_term(~f_typ, ty): Typ.t);
+    count^ <= 100;
+  };
+  let seen = Hashtbl.Poly.create();
   let triples = Queue.create();
   let add = (l, r, m) =>
-    switch (Hashtbl.add(seen, ~key=print3(l, r, m), ~data=())) {
-    | `Ok => Queue.enqueue(triples, (l, r, m))
-    | `Duplicate => ()
+    if (List.for_all([l, r, m], ~f=small)) {
+      let key = List.map([l, r, m], ~f=TypHash.hash);
+      switch (Hashtbl.add(seen, ~key, ~data=())) {
+      | `Ok => Queue.enqueue(triples, (l, r, m))
+      | `Duplicate => ()
+      };
     };
   let all = (ls, rs, ms) =>
     List.length(ls) == List.length(ms)
@@ -327,6 +337,76 @@ let one_family = (rs): case => {
   };
 };
 
+/* A type in place of a part of [ty], at some places: the same one written in
+   another way, `?`, or another. Uses of definitions are renumbered by [name].
+   [fuel]: how many steps of recursion are written out inside each other. */
+let rec respell = (~fuel=2, ~defs, ~params, ~name, ~changes, ty, rs): typ => {
+  let go = ty => respell(~fuel, ~defs, ~params, ~name, ~changes, ty, rs);
+  let inside = ty =>
+    switch (ty) {
+    | Int
+    | Bool
+    | Hole
+    | Param(_) => ty
+    | List(ty) => List(go(ty))
+    | Arrow(t1, t2) => Arrow(go(t1), go(t2))
+    | Tuple(tys) => Tuple(List.map(tys, ~f=go))
+    | Sum(entries) =>
+      let entries =
+        List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f=go)));
+      Sum(below(2, rs) == 0 ? entries : List.rev(entries));
+    | Use(i, args) => Use(name(i), List.map(args, ~f=go))
+    };
+  switch (ty, below(14, rs)) {
+  /* One step written out. */
+  | (Use(i, args), 0 | 1 | 2 | 3) when fuel > 0 =>
+    respell(
+      ~fuel=fuel - 1,
+      ~defs,
+      ~params,
+      ~name,
+      ~changes,
+      subst(args, List.nth_exn(defs, i).body),
+      rs,
+    )
+  | (_, 4) when changes => Hole
+  | (_, 5) when changes => typ(~params, ~arities=[], 1, rs)
+  | _ => inside(ty)
+  };
+};
+
+/* A type, and the same with other definitions: each of the first written in
+   another way, and perhaps changed. The two may share definitions. */
+let two_definitions = (~changes, rs): case => {
+  let defs = definitions(rs);
+  let n = List.length(defs);
+  let shared = below(n + 1, rs) / 2;
+  let name = i => i < shared ? i : i + n;
+  let changes = changes && below(2, rs) == 0;
+  let copy =
+    List.mapi(defs, ~f=(i, d) =>
+      i < shared
+        ? {
+          arity: 0,
+          body: Tuple([]),
+        }
+        : {
+          ...d,
+          body: respell(~defs, ~params=d.arity, ~name, ~changes, d.body, rs),
+        }
+    );
+  let left = use(defs, n - 1, rs);
+  {
+    defs: defs @ copy,
+    left,
+    right:
+      switch (left) {
+      | Use(i, args) => Use(name(i), args)
+      | _ => left
+      },
+  };
+};
+
 let show_case = c =>
   Printf.sprintf(
     "%s\nreference: %s",
@@ -349,9 +429,9 @@ let pair_of = (src: string): (Ctx.t, Typ.t, Typ.t) => {
 
 /* [always]: the types are of one family, where statics needs no limit, so that
    it finds what the reference does even where that gave up. */
-let agrees = (~count, ~always=false, name, gen) =>
+let agrees = (~speed_level=`Quick, ~count=100, ~always=false, name, gen) =>
   QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
+    ~speed_level,
     QCheck.Test.make(
       ~name,
       ~count,
@@ -370,7 +450,16 @@ let agrees = (~count, ~always=false, name, gen) =>
           QCheck.Test.fail_report("the same type is taken for two")
         | (Not_found, None, _) when always =>
           QCheck.Test.fail_report("one family is taken for two types")
-        | _ => true
+        | (_, Some(there), Some(back)) =>
+          is_meet(ctx, left, right, there)
+          && is_meet(ctx, left, right, back)
+          || QCheck.Test.fail_reportf(
+               "the meet is not that of the two: %s, and in the other order %s",
+               Typ.pretty_print(there),
+               Typ.pretty_print(back),
+             )
+        | (_, None, _)
+        | (_, _, None) => true
         };
       },
     ),
@@ -450,11 +539,102 @@ let tests = (
       "F(Int)(Bool)",
       true,
     ),
+    agrees(~always=true, "one type function, two arguments", one_family),
+    /* 2254/F225. */
+    compared(
+      "a step written out, without parameters",
+      "type A = + N + C(A) in type B = + N + C(+ N + C(B)) in",
+      "A",
+      "B",
+      true,
+    ),
+    compared(
+      "a step written out, with a parameter",
+      "type A(a) = + N + C(a, A(a)) in type B(a) = + N + C(a, (+ N + C(a, B(a)))) in",
+      "A(Int)",
+      "B(Int)",
+      true,
+    ),
+    compared(
+      "a step written out, wrongly",
+      "type A = + N + C(Int, A) in type B = + N + C(Int, (+ N + C(Bool, B))) in",
+      "A",
+      "B",
+      false,
+    ),
+    compared(
+      "two steps against three",
+      "type A = + N + C(+ N + C(A)) in type B = + N + C(+ N + C(+ N + C(B))) in",
+      "A",
+      "B",
+      true,
+    ),
+    compared(
+      "an argument that grows and does not matter",
+      "type A(a) = + N + C(A((a, a))) in type B(a) = + N + C(+ N + C(B([a]))) in",
+      "A(Int)",
+      "B(Bool)",
+      true,
+    ),
+    compared(
+      "arguments that change places",
+      "type A(a, b) = + N + C(a, A(b, a)) in type B(a, b) = + N + C(a, (+ N + C(b, B(a, b)))) in",
+      "A(Int, Bool)",
+      "B(Int, Bool)",
+      true,
+    ),
+    compared(
+      "definitions that grow alike, one with a hole",
+      "type A(a) = + N + C(a, A([a])) in type B(a) = + N + C(?, B([a])) in",
+      "A(Int)",
+      "B(Int)",
+      true,
+    ),
+    test_case(
+      "the meet keeps an argument that matters to one of the two only",
+      `Quick,
+      () => {
+        let (ctx, left, right) =
+          pair_of(
+            "type A(a) = + N + C(a, A(a)) in type B(a) = + N + C(?, B(a)) in let x : (A(Int), B(Bool)) = ? in 0",
+          );
+        let is_left = met =>
+          Option.exists(met, ~f=is_meet(ctx, left, right));
+        check(bool, "A(Int)", true, is_left(Typ.meet(ctx, left, right)));
+        check(bool, "swapped", true, is_left(Typ.meet(ctx, right, left)));
+      },
+    ),
+    /* Undecided, so it counts as different: issue 3384. */
+    compared(
+      "a step written out, the argument growing",
+      "type P(a) = + Leaf(a) + Node(P((a, a))) in type Q(a) = + Leaf(a) + Node(+ Leaf((a, a)) + Node(Q(((a, a), (a, a))))) in",
+      "P(Int)",
+      "Q(Int)",
+      false,
+    ),
+    agrees("one type written twice", two_definitions(~changes=false)),
     agrees(
-      ~count=600,
+      "one type written twice, and changed",
+      two_definitions(~changes=true),
+    ),
+    agrees(
+      ~speed_level=`Slow,
+      ~count=1000,
       ~always=true,
-      "one type function, two arguments",
+      "one type function, two arguments, more",
       one_family,
+    ),
+    agrees(
+      ~speed_level=`Slow,
+      ~count=1000,
+      "one type written twice, more",
+      two_definitions(~changes=false),
+    ),
+    agrees(
+      ~speed_level=`Slow,
+      ~count=1000,
+      "one type written twice, and changed, more",
+      two_definitions(~changes=true),
     ),
   ],
 );

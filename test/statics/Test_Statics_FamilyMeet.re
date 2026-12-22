@@ -93,7 +93,8 @@ let tests = (
     ),
     /* 2254/F202: two families that differ, whose comparison no repeated
        pair ends. Without a bound on the work these do not finish. */
-    rejected(
+    /* No argument matters, so there is nothing to tell the two apart. */
+    accepted(
       "arguments that double, with nothing else to tell the two apart",
       "type P(a) = + L + N(P((a, a))) in type Q(a) = + L + N(Q((a, Int))) in let f = fun (x : Q(Int)) -> 1 in let x : P(Int) = L in f(x)",
     ),

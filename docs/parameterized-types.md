@@ -465,7 +465,7 @@ would expose the body's self-references to a binder that no longer wraps a
 
 To peer inside a higher-kinded recursive type (for constructor matching,
 sum extraction, type meet across `Sum`/`Rec` shapes, etc.), use
-`Typ.unfold_family`. It performs one step of the standard μ-unrolling rule:
+`Typ.unfold_once`. It performs one step of the standard μ-unrolling rule:
 
 \[
   \mu X{:}\kappa.\; F \;\equiv\; F[\mu X / X]
@@ -484,7 +484,7 @@ transformation of `arg`.
 #### The name in an unfolding
 
 Any type equal to \(\mu X.\,F\) may stand for \(X\) in its unfolding. Where a
-type reaches its family by an alias, `Typ.unfold` puts the alias there:
+type reaches its family by an alias, `Typ.unfold_once` puts the alias there:
 `Tree(Int)` unfolds to `+ Leaf + Node(Tree(Int), Int, Tree(Int))`, so expected
 types, messages and the cursor inspector show a payload as the user would
 write it, and not as `(rec Tree -> (abs a -> …))(Int)`.
@@ -499,12 +499,11 @@ is then misread. So `M.Tree(Int)` unfolds to the `rec` form.
 ### Where this matters
 
 - `get_sum_constructors` unfolds `TypParamAp(Rec, _)` (`unfold_recursive`,
-  which repeats `unfold`) to extract the constructor map for a parameterized
-  recursive type. `MatchedTyp.head` unfolds once, for any other shape.
-- `meet` compares two `TypParamAp(Rec, _)` structurally (same `Rec`, meet
-  arguments), once any other application facing one has been reduced, and
-  falls back to one-step unfolding when one side is a `Sum`/`Rec` form that
-  needs to be rolled into the other's shape.
+  which repeats `unfold_once` until the head is not recursive) to extract the
+  constructor map for a parameterized recursive type. `MatchedTyp.head` does
+  the same for any other shape.
+- `meet` compares two uses of one family by their arguments, and unfolds any
+  other pair with a recursive type in it (see below).
 - `normalize` treats `TypParamAp(Rec(_, TypAbs(_, _)), _)` as a normal form,
   so recursive types do not infinitely expand.
 - Constructor elaboration carries the canonical
@@ -524,10 +523,32 @@ expansion, projection, β, and the unfolding of recursive families. So
 decides this. A loop gets a warning where it is defined, does not unroll or
 unfold, and so has no constructors and no values.
 
-`meet` relies on it. It compares recursive types through their unrollings and
-takes a pair of types it comes back to as consistent (Amadio and Cardelli's
-rule for equality of recursive types), which is sound only if a type former
-was matched in between. As only contractive types unroll, one always was.
+### Comparing recursive types
+
+`Typ.meet` never needs to unroll two uses of *one* family. A parameter
+*matters* if the definition uses it outside the family's own recursive calls,
+or passes it to a parameter of one that matters: the least such set
+(`Typ.usage`). Two uses are the same type exactly when their arguments agree
+on the parameters that matter. A difference in one that matters shows at a
+finite depth: follow the calls that pass it on to the place that uses it. A
+difference in another never shows. So `Ph(Int)` and `Ph(Bool)` are one type
+for `type Ph(a) = + A + B(Ph(a))`, and so are `T(Int)` and `T(Bool)` for
+`type T(a) = + E + C(T((a, a)))`, whose unrolling never repeats. A parameter
+used only in part, as in `a.x`, counts as a whole: two types can then be told
+apart that are the same, never the other way round. The meet of two arguments
+that do not matter is their meet if they have one, and `?` if not.
+
+Any other pair with a recursive type in it is unrolled on both sides, with or
+without parameters, and assumed to meet while that goes on (Amadio and
+Cardelli). A pair that comes up again is not unrolled again. This is sound
+only if a type former was matched in between, and as only contractive types
+unroll, one always was. Arguments that do not matter are left out when a pair
+is looked for, so that types that differ only there are found again.
+
+If no recursive call changes an argument that matters, there are finitely many
+pairs, and this ends. Otherwise it may not, and is limited. Past the limit two
+types count as different, though they may be the same. Issue #3384 says why
+there is no simple way to decide this.
 
 ### Non-uniform recursion
 
