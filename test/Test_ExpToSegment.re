@@ -146,6 +146,10 @@ let tests = (
       },
     ),
     test_case(
+      "No space between a negative exponent and its argument", `Quick, () =>
+      equivalent_to_make_term("1e-5(x)")
+    ),
+    test_case(
       "Negative ints",
       `Quick,
       () => {
