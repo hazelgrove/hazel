@@ -661,9 +661,52 @@ let evaluate = ((expr, eval_info): (Exp.t, EvalInfo.t)) =>
   | exception exn => Error(Exn.to_string(exn))
   };
 
+/* type names by the order their binding sites first occur: each evaluation
+   gives its result's binders ids of its own (Exp.replace_all_ids), which the
+   names that mention them carry */
+let sites_in_order = (e: Exp.t): Exp.t => {
+  let sites = ref(Id.Map.empty);
+  let name = (x: TyVar.t): TyVar.t =>
+    switch (TyVar.site(x)) {
+    | Some(Binder(id)) =>
+      let n =
+        switch (Id.Map.find(sites^, id)) {
+        | Some(n) => n
+        | None =>
+          let n = Id.Map.length(sites^);
+          sites := Id.Map.set(sites^, ~key=id, ~data=n);
+          n;
+        };
+      TyVar.at(TyVar.written(x), Opened(n));
+    | Some(Builtin | Opened(_))
+    | None => x
+    };
+  Exp.map_term(
+    ~f_typ=
+      (continue, ty: Typ.t) =>
+        switch (ty.term) {
+        | Var(x) => {
+            ...ty,
+            term: Var(name(x)),
+          }
+        | _ => continue(ty)
+        },
+    ~f_tpat=
+      (continue, tp: TPat.t) =>
+        switch (tp.term) {
+        | Var(x) => {
+            ...tp,
+            term: Var(name(x)),
+          }
+        | _ => continue(tp)
+        },
+    e,
+  );
+};
+
 /* values as the worker ships them: closures without their environments
    (which hold ids minted per evaluation) */
-let shipped = TermPrune.prune_closure_envs;
+let shipped = e => sites_in_order(TermPrune.prune_closure_envs(e));
 
 /* the projection as the base made it: every use, "$hole" ones too */
 let with_holes = (st: CachedStatics.t): (Exp.t, EvalInfo.t) => {
