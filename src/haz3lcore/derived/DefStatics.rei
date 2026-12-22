@@ -124,6 +124,27 @@ type t = {
 /* The term inside parens and projectors. */
 let strip: Exp.t => Exp.t;
 
+/* The member a chain node stands for, if it stands for one. */
+let member_of: Exp.t => option(Mod.t);
+/* A ModExp member's expression, where it is a chain of its own. */
+let member_chain: Mod.t => option(Exp.t);
+/* An item binding a module literal: the item rebuilt around a definition and a
+   body, its binder, the literal, its members, and the signature they are
+   checked against. */
+let module_literal_members:
+  (~ctx: Ctx.t, Exp.t) =>
+  option(
+    (
+      (Exp.t, Exp.t) => Exp.term,
+      Pat.t,
+      Exp.t,
+      list(Mod.t),
+      option(list(Sig.t)),
+    ),
+  );
+/* A chain's sum from its first item down. */
+let top_sum: list(sum) => option(sum);
+
 /* As written: items depend on each other by the names they write. */
 let entry_name: Ctx.entry => string;
 

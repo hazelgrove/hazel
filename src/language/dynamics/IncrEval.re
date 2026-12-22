@@ -44,6 +44,9 @@ type entry('state) = {
   prev_probe_targets: EvalInfo.probe_targets,
   value: DHExp.t,
   state: 'state,
+  /* step count when recorded, monotone in evaluation order; the stream
+     collector orders same-chunk regions by it */
+  seq: int,
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -148,32 +151,6 @@ let copy_descendant_entries =
   acc^;
 };
 
-/* Surface ids covered by cache entries: each entry short-circuits a subtree,
- * so expand via prev_elab rather than using only the map keys. Used by the
- * pending-eval worklist (to drop settled ids) and by the frozen debug tint
- * (to paint a reuse prediction). */
-let visible_ids = (incr: t('state)): list(Id.t) => {
-  let acc = ref([]);
-  let collect_subtree = (root: Exp.t): unit => {
-    let f_exp = (continue, e: Exp.t): Exp.t => {
-      acc := [Exp.rep_id(e), ...acc^];
-      continue(e);
-    };
-    /* Module items carry surface ids of their own. */
-    let f_mod = (continue, item: Mod.t): Mod.t => {
-      acc := [Mod.rep_id(item), ...acc^];
-      continue(item);
-    };
-    let _ = TermBase.Exp.map_term(~f_exp, ~f_mod, root);
-    ();
-  };
-  Id.Map.iter(incr.entries, ~f=entry => collect_subtree(entry.prev_elab));
-  acc^;
-};
-
-/* Ids the UI should paint as "frozen" for a reuse plan / prediction. */
-let frozen_ids = (~incr: t('state)): list(Id.t) => visible_ids(incr);
-
 let equal_projection = (a: projection, b: projection): bool =>
   switch (a, b) {
   | (TupleIndex(i1, n1), TupleIndex(i2, n2))
@@ -209,10 +186,7 @@ let make_clean = (reuse_map: reuse_map): reuse_map =>
 let equal_reuse_map = (a: reuse_map, b: reuse_map): bool =>
   Maps.StringMap.equal(equal_provenance, a, b);
 
-/* `$hole` is a statics-only sentinel for unused-variable warnings. It is not
- * a runtime dependency, so it should not participate in reuse provenance. */
-let is_runtime_dependency = (name: string): bool =>
-  !String.equal(name, "$hole");
+let is_runtime_dependency = EvalInfo.is_runtime_dependency;
 
 let restrict_to_co_ctx = (reuse_map: reuse_map, co_ctx: CoCtx.t): reuse_map =>
   List.fold_left(

@@ -86,7 +86,6 @@ let incr_eval:
     ~syntax: Haz3lcore.CachedSyntax.t,
     ~pending_eval_ids: list(Haz3lcore.Id.t)=?,
     ~show_active_eval: bool=?,
-    ~show_frozen: bool=?,
-    Language.EvaluatorState.incr_eval
+    unit
   ) =>
   Util.WebUtil.Node.t;

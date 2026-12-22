@@ -52,14 +52,24 @@ let status_of_response = (response: WorkerServer.Response.t): status =>
     ? Success : Failure;
 
 /* Record a posted request. The latency clock starts here, which is why the caller
- * calls this immediately before postMessage. An ack retry reposts the same
- * request id, so this is insert-if-absent: the original row (and its clock)
- * survives, and no id can appear twice for `update` to hit. */
+ * calls this immediately before postMessage. An ack retry or a resend of every
+ * piece reposts the same request id: the original row (and its clock) survives,
+ * no id appears twice for `update` to hit, and the repost's bytes are added. */
 let record_sent =
     (~request: WorkerServer.Request.t, ~encoded: WorkerServer.Active.request)
     : unit =>
-  when_enabled(() =>
-    if (!List.exists(~f=(r: record) => r.id == request.request_id, history^)) {
+  when_enabled(() => {
+    let posted = WorkerServer.Active.size_request(encoded);
+    if (List.exists(~f=(r: record) => r.id == request.request_id, history^)) {
+      update(
+        (r: record) => r.id == request.request_id,
+        r =>
+          {
+            ...r,
+            req_bytes: Core.Byte_units.Infix.(r.req_bytes + posted),
+          },
+      );
+    } else {
       push({
         id: request.request_id,
         entries: List.length(request.batch),
@@ -67,11 +77,11 @@ let record_sent =
         latency: None,
         eval: None,
         status: Pending,
-        req_bytes: WorkerServer.Active.size_request(encoded),
+        req_bytes: posted,
         resp_bytes: None,
       });
-    }
-  );
+    };
+  });
 
 /* Complete a request from the result the worker sent and the still-encoded
  * payload it arrived in. `now` is a parameter rather than read here because the

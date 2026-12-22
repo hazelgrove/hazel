@@ -29,6 +29,8 @@ type entry('state) = {
   prev_probe_targets: EvalInfo.probe_targets,
   value: DHExp.t,
   state: 'state,
+  /* Step count when recorded, monotone in evaluation order. */
+  seq: int,
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('state) = {
@@ -60,8 +62,6 @@ let merge_outbox: (outbox('state), outbox('state)) => outbox('state);
 let copy_descendant_entries:
   (~root_id: Util.Id.t, ~root: Exp.t, ~prev: t('state), t('state)) =>
   t('state);
-let visible_ids: t('state) => list(Util.Id.t);
-let frozen_ids: (~incr: t('state)) => list(Util.Id.t);
 let equal_provenance: (provenance, provenance) => bool;
 let make_clean: reuse_map => reuse_map;
 let equal_reuse_map: (reuse_map, reuse_map) => bool;

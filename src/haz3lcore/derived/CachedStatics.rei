@@ -61,6 +61,18 @@ let init_compositional_term:
   ) =>
   t;
 
+/* Statics of a term from its DefStatics run; [elaborated] stands in for the
+   grafted elaboration. */
+let of_def_statics:
+  (
+    ~settings: Language.CoreSettings.t,
+    ~probe_ids: Language.Id.Map.t(unit),
+    ~elaborated: Language.Exp.t=?,
+    Language.Exp.t,
+    DefStatics.t
+  ) =>
+  t;
+
 /* [init_compositional_term] of a zipper. [shared] is the editor's parse
    cache and [source] the zipper's semantic source as the pieces it parsed. */
 let init_compositional:

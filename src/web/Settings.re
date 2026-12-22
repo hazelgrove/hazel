@@ -9,7 +9,11 @@ module CompletionDisplay = {
 };
 
 module Model = {
+  /* Extra fields are tolerated so settings stored by an older build still
+     load: dev's `show_incremental_deco` (the reuse-tint toggle) is no
+     longer a field */
   [@deriving (show({ with_path: false }), sexp, yojson)]
+  [@sexp.allow_extra_fields]
   type t = {
     captions: bool,
     secondary_icons: bool,
@@ -31,7 +35,10 @@ module Model = {
     relative_line_numbers: bool,
     cap_undo_stack: bool,
     show_row_lines: bool,
-    show_incremental_deco: bool,
+    /* grey re-evaluation-progress backings after edits ("Eval progress"),
+       and the Full stream that feeds them */
+    [@sexp.default true]
+    show_eval_progress: bool,
     /* Shortcut overrides derived from the Shortcuts config slide: a
        ContextualAction label to its resolved hotkey, or None for an action
        the config leaves Unbound. Applied when the command palette is built
@@ -108,7 +115,7 @@ module Model = {
     relative_line_numbers: false,
     cap_undo_stack: false,
     show_row_lines: false,
-    show_incremental_deco: false,
+    show_eval_progress: true,
     shortcut_overrides: [],
     simple_indication: false,
   };
@@ -211,7 +218,7 @@ module Update = {
     | ToggleRelativeLineNumbers
     | CapUndoStack
     | ShowRowLines
-    | ShowIncrementalDeco
+    | ShowPendingEval
     | SetShortcutOverrides(list((string, option(string))))
     | SimpleIndication;
 
@@ -604,10 +611,12 @@ module Update = {
           ...settings,
           show_row_lines: !settings.show_row_lines,
         }
-      | ShowIncrementalDeco => {
+      | ShowPendingEval =>
+        Language.EvalWorklist.compute_enabled := !settings.show_eval_progress;
+        {
           ...settings,
-          show_incremental_deco: !settings.show_incremental_deco,
-        }
+          show_eval_progress: !settings.show_eval_progress,
+        };
       | SetShortcutOverrides(overrides) => {
           ...settings,
           shortcut_overrides: overrides,

@@ -1073,10 +1073,12 @@ module Update = {
     switch (scratchpad.kind) {
     | Code({ editor, agent }) =>
       let worker_request = ref([]);
+      /* the worker keeps an incremental cache per key: one per scratchpad */
+      let key = "scratch:" ++ scratchpad.name;
       let queue_worker =
         Some(
           (req_value: WorkerServer.Request.value) => {
-            worker_request := worker_request^ @ [("", req_value)]
+            worker_request := worker_request^ @ [(key, req_value)]
           },
         );
       let new_ed =

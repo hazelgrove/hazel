@@ -753,20 +753,16 @@ let colors =
     ),
   );
 
-/* `predicted_reuse` is the ReusePass plan (not the accumulating cache). */
 let incr_eval =
     (
       ~font_metrics: FontMetrics.t,
       ~syntax: CachedSyntax.t,
       ~pending_eval_ids: list(Id.t)=[],
       ~show_active_eval: bool=false,
-      ~show_frozen: bool=true,
-      predicted_reuse: Language.EvaluatorState.incr_eval,
+      (),
     ) => {
   let range_eq = ((o1, l1), (o2, l2)) =>
     Point.equals(o1, o2) && Point.equals(l1, l2);
-  let range_contains = ((o1, l1), (o2, l2)) =>
-    Point.compare(o1, o2) <= 0 && Point.compare(l2, l1) <= 0;
   let ranged_ids_of = ids =>
     ids
     |> List.dedup_and_sort(~compare=Id.compare)
@@ -779,24 +775,6 @@ let incr_eval =
     | 0 => Point.compare(l1, l2)
     | cmp => cmp
     };
-  let outermost = ranged_ids =>
-    List.fold_left(
-      ~f=
-        (acc, (id, r)) =>
-          if (List.exists(
-                ~f=((_, r2)) => range_contains(r2, r) && !range_eq(r2, r),
-                ranged_ids,
-              )
-              || List.exists(~f=((_, r2)) => range_eq(r2, r), acc)) {
-            acc;
-          } else {
-            [(id, r), ...acc];
-          },
-      ~init=[],
-      ranged_ids,
-    );
-  let frozen_ids =
-    show_frozen ? Language.IncrEval.frozen_ids(~incr=predicted_reuse) : [];
   let pending_eval_ranges =
     pending_eval_ids |> ranged_ids_of |> List.sort(~compare=range_compare);
   let active_ids =
@@ -814,21 +792,14 @@ let incr_eval =
              active_ids,
            )
        );
-  let frozen_outermost = frozen_ids |> ranged_ids_of |> outermost;
   div_c(
     "incremental-highlights",
     List.concat_map(
       ~f=
         ((id, _)) =>
-          color(~syntax, ~font_metrics, ["incremental-frozen"], id),
-      frozen_outermost,
+          color(~syntax, ~font_metrics, ["incremental-pending"], id),
+      pending_inactive_ranges,
     )
-    @ List.concat_map(
-        ~f=
-          ((id, _)) =>
-            color(~syntax, ~font_metrics, ["incremental-pending"], id),
-        pending_inactive_ranges,
-      )
     @ List.concat_map(
         ~f=
           ((id, _)) =>

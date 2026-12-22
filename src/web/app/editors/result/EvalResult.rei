@@ -13,14 +13,17 @@ module Model: {
     result:
       Util.Calc.t(Language.ProgramResult.t(Language.ProgramResult.inner)),
     dynamics: Util.Calc.saved(option(Language.Dynamics.t)),
-    incr_eval: Util.Calc.saved(Language.EvaluatorState.incr_eval),
-    predicted_reuse: Language.EvaluatorState.incr_eval,
     streaming_outbox:
       Util.Calc.saved(
         option(Language.IncrEval.outbox(Language.EvaluatorState.t)),
       ),
     streaming_state: Util.Calc.saved(option(Language.EvaluatorState.t)),
     pending_eval_ids: list(Language.Id.t),
+    /* The program was edited after its first result, so an evaluation is a
+       re-evaluation (the pending-eval highlight shows only then). */
+    edited_since_load: bool,
+    /* A run has finished, ok or failed. */
+    settled: bool,
     display,
     theorems: Theorems.Model.t,
   };
@@ -30,17 +33,23 @@ module Model: {
     theorems: Theorems.Model.persistent,
   };
   let init: t;
+  /* Whether a run has finished, after one more result. */
+  let settle: (bool, Language.ProgramResult.t('a)) => bool;
   let persist: t => persistent;
   let unpersist: persistent => t;
   let probe_results: t => option(Language.Sample.Map.t);
   let test_results: t => option(Language.TestResults.t);
   let dynamics: t => Language.Dynamics.Map.t;
-  let predicted_reuse: t => Language.EvaluatorState.incr_eval;
   let eval_is_pending: t => bool;
   let pending_eval_ids: t => list(Language.Id.t);
   let get_elaboration: t => option(Language.Exp.t);
   let get_value: t => option(Language.Exp.t);
 };
+/* Whether a value is over the display's budget, in nodes. */
+let exceeds_display_budget: Language.Exp.t => bool;
+/* Whether the display shows only part of a value: it is over the display's
+   budget, or the worker already pruned it. */
+let value_truncated: Language.Exp.t => bool;
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
@@ -90,7 +99,7 @@ module View: {
       ~selected: bool,
       ~locked: bool,
       Language.ProgramResult.t(Language.ProgramResult.inner),
-      option(('a, CodeSelectable.Model.t))
+      option((Language.Exp.t, CodeSelectable.Model.t))
     ) =>
     Virtual_dom.Vdom.Node.t;
   let footer:

@@ -136,6 +136,12 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
 
+  /* a snapshot restored: a flag copied out of the settings follows it
+     back */
+  let restore = (m: Page.Model.t) =>
+    Language.EvalWorklist.compute_enabled :=
+      m.globals.settings.show_eval_progress;
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   let update =
       (
@@ -154,6 +160,7 @@ module Update = {
         print_endline("Cannot undo");
         model |> Updated.raise_invalid_action;
       | [x, ...rest] =>
+        restore(x.model.state);
         Haz3lcore.FocusEffect.restore(x.model.focus);
         {
           ...x,
@@ -186,6 +193,7 @@ module Update = {
         print_endline("Cannot redo");
         model |> Updated.raise_invalid_action;
       | [x, ...rest] =>
+        restore(x.model.state);
         Haz3lcore.FocusEffect.restore(x.model.focus);
         {
           ...x,

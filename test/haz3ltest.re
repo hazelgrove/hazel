@@ -63,6 +63,7 @@ let (suite, exit_with_test_status) =
       Test_MakeTerm.tests,
       Test_Memo.tests,
       Test_Menhir.tests,
+      Test_StreamCollector.tests,
       Test_Menhir.concave_marker_group,
       Test_MegaCorpus.tests,
       Test_MeasuredChunks.tests,
@@ -75,6 +76,8 @@ let (suite, exit_with_test_status) =
       Test_StaticsAncestry.tests,
       Test_ModRoot.tests,
       Test_LevelSkels.tests,
+      Test_TermPrune.tests,
+      Test_ResultLine.tests,
       Test_Menhir.shrink_and_convert_group,
       Test_StringUtil.tests,
       Test_TaskReferenceSplit.tests,
@@ -88,6 +91,7 @@ let (suite, exit_with_test_status) =
     ]
     @ Test_Unicode.tests
     @ Test_WorkerServer.tests
+    @ [Test_EvalPieces.tests, Test_EvalMsgBench.tests]
     @ [Test_AgentPersist.tests, Test_AgentHardening.tests]
     @ Test_AgentTools.tests
     @ Test_AgentMultiTool.tests
@@ -126,6 +130,7 @@ let (suite, exit_with_test_status) =
     @ [Test_LivelitProj.tests]
     @ Test_Introduce.tests
     @ Test_ReparseDocSlides.tests
+    @ Test_StreamInterests.tests
     @ Test_TextRoundtrip.tests
     @ Test_RoundtripFuzz.tests
     @ Test_LocalReformat.tests

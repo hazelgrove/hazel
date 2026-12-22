@@ -50,6 +50,7 @@ module Update: {
       ~statics_mode: StaticsMode.t=?,
       ~compositional: bool=?,
       ~ctx: Language.Ctx.t=?,
+      ~projected: Haz3lcore.CachedStatics.t=?,
       ~stitch: Language.Exp.t => Language.Exp.t,
       ~dynamics: Language.Dynamics.Map.t,
       ~is_dynamic_term: bool,

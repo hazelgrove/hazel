@@ -9,6 +9,8 @@ type latest = {
   request: WorkerServer.Request.t,
   callbacks,
   ack_retries: int,
+  /* Posted with every piece, after the worker asked. */
+  resent: bool,
 };
 let worker_coverage: unit => list(string);
 let latest_request: ref(option(latest));
@@ -18,6 +20,14 @@ type deadline_check =
   | Expire
   | Postpone;
 let check_deadline: (~late_ms: float, ~postponed: int) => deadline_check;
+
+/* The pieces the worker holds: those of the last request posted to it. */
+let held: Stdlib.Hashtbl.t(EvalPieces.hash, unit);
+/* What the worker holds once it receives the request. */
+let hold: WorkerServer.Request.t => unit;
+/* The request as posted: its programs' layouts, and the pieces the worker
+   doesn't hold ([full]: all of them). */
+let posted_of: (~full: bool, WorkerServer.Request.t) => WorkerServer.Posted.t;
 let cancel: unit => unit;
 let get_worker:
   unit =>

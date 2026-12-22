@@ -27,7 +27,7 @@ module Model: {
     relative_line_numbers: bool,
     cap_undo_stack: bool,
     show_row_lines: bool,
-    show_incremental_deco: bool,
+    show_eval_progress: bool,
     shortcut_overrides: list((string, option(string))),
     simple_indication: bool,
   };
@@ -115,7 +115,7 @@ module Update: {
     | ToggleRelativeLineNumbers
     | CapUndoStack
     | ShowRowLines
-    | ShowIncrementalDeco
+    | ShowPendingEval
     | SetShortcutOverrides(list((string, option(string))))
     | SimpleIndication;
   /* `mode` is the current editor mode, whose sidebar ToggleShow and

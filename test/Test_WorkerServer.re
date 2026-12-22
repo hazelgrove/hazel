@@ -148,6 +148,62 @@ let test_span_yojson = (): test_case(_) =>
     },
   );
 
+/* streams and the reuse plan ship only what the main thread reads: entry
+   keys, [seq] and states; the reuse payload stays in the worker */
+let test_slim_entries = (): test_case(_) =>
+  test_case(
+    "slimmed entries keep keys and order, drop the payload",
+    `Quick,
+    () => {
+      let id = Util.Id.mk();
+      let entry: IncrEval.entry(EvaluatorState.t) = {
+        prev_elab: parse("1 + 2"),
+        prev_reuse_map: IncrEval.empty_reuse_map,
+        prev_probe_targets: EvalInfo.ProbeTargets(SubexpProbeTargets.empty),
+        value: parse("3"),
+        state: EvaluatorState.empty,
+        seq: 7,
+      };
+      let slim =
+        WorkerServer.slim_entries(
+          IncrEval.add_entry(id, entry, IncrEval.empty),
+        );
+      switch (Util.Id.Map.find(slim.entries, id)) {
+      | None => fail("entry dropped")
+      | Some(e) =>
+        check(int, "seq kept", 7, e.seq);
+        check(
+          bool,
+          "value dropped",
+          true,
+          Poly.equal(e.value.term, EmptyHole),
+        );
+        check(
+          bool,
+          "elab dropped",
+          true,
+          Poly.equal(e.prev_elab.term, EmptyHole),
+        );
+      };
+    },
+  );
+
+/* a request value for the supersede tests, which never evaluate it */
+let supersede_value = (): WorkerServer.Request.value => {
+  let slot: EvalPieces.slot = {
+    key: Whole(Util.Id.invalid),
+    hash: (0, 0, 0),
+  };
+  {
+    program: {
+      layout: Whole(slot),
+      pieces: [],
+    },
+    prev: UseResident,
+    stream: Full,
+  };
+};
+
 /* A request that covers only some keys must not drop the rest of the one in
  * flight: Next onto a task slide re-requested YourImpl alone, and HiddenTests
  * never got its result. */
@@ -156,11 +212,7 @@ let test_supersede_keeps_other_keys = () =>
     "supersede keeps the other keys of the request in flight",
     `Quick,
     () => {
-      let value: WorkerServer.Request.value = {
-        expr: parse("1"),
-        eval_info_map: EvalInfo.empty,
-        prev: IncrEval.empty,
-      };
+      let value = supersede_value();
       let replies = ref([]);
       let callbacks = (caller): Web.WorkerClient.callbacks => {
         on_result: r =>
@@ -176,6 +228,7 @@ let test_supersede_keeps_other_keys = () =>
         },
         callbacks: callbacks("old"),
         ack_retries: 0,
+        resent: false,
       };
       let (batch, merged) =
         Web.WorkerClient.supersede(
@@ -202,11 +255,6 @@ let test_supersede_keeps_other_keys = () =>
 
 /* Shared fixtures for the supersede tests: callbacks that log which caller
  * each key's reply, timeout, ack and stream was routed to. */
-let supersede_value = (): WorkerServer.Request.value => {
-  expr: parse("1"),
-  eval_info_map: EvalInfo.empty,
-  prev: IncrEval.empty,
-};
 
 let logging_callbacks =
     (log: ref(list((string, string, string))), caller)
@@ -228,6 +276,7 @@ let latest_of = (id, keys, callbacks): Web.WorkerClient.latest => {
   },
   callbacks,
   ack_retries: 0,
+  resent: false,
 };
 
 /* Fire every callback for [keys], in a fixed order. */
@@ -320,6 +369,7 @@ let test_supersede_twice = () =>
         },
         callbacks: cb_b,
         ack_retries: 0,
+        resent: false,
       };
       let (batch_c, cb_c) =
         Web.WorkerClient.supersede(
@@ -392,13 +442,47 @@ let test_cancel_drops_in_flight = () =>
     },
   );
 
+/* a request reposted under its id (a resend of every piece) keeps its row
+   and adds the repost's bytes */
+let test_resend_bytes = () =>
+  test_case(
+    "a reposted request's bytes are added to its row",
+    `Quick,
+    () => {
+      let request: WorkerServer.Request.t = {
+        request_id: 99,
+        batch: [("k", supersede_value())],
+      };
+      let encoded =
+        WorkerServer.Active.encode_request(
+          Evaluate(Web.WorkerClient.posted_of(~full=true, request)),
+        );
+      let size = WorkerServer.Active.size_request(encoded);
+      Web.EvalMetrics.sync(~enabled=true);
+      Web.EvalMetrics.history := [];
+      Web.EvalMetrics.record_sent(~request, ~encoded);
+      Web.EvalMetrics.record_sent(~request, ~encoded);
+      let rows = Web.EvalMetrics.history^;
+      Web.EvalMetrics.history := [];
+      Web.EvalMetrics.sync(~enabled=false);
+      check(int, "one row", 1, List.length(rows));
+      check(
+        bool,
+        "both posts' bytes",
+        true,
+        Core.Byte_units.equal(
+          List.hd_exn(rows).req_bytes,
+          Core.Byte_units.Infix.(size + size),
+        ),
+      );
+    },
+  );
+
 /* The cost gate: a request takes the incremental path when its program is
  * large or its previous evaluation was expensive. Uses id-preserving edits —
  * re-parsing would mint fresh ids and nothing could be reused regardless of
  * the gate. */
-let request =
-    (~prev=IncrEval.empty, exp: Exp.t)
-    : (WorkerServer.key, WorkerServer.Request.value) => {
+let request = (exp: Exp.t): (WorkerServer.key, WorkerServer.Evaluation.value) => {
   let (info_map, elab) = Test_Evaluator_Incremental.statics_and_elab(exp);
   (
     "cell",
@@ -406,18 +490,28 @@ let request =
       expr: elab,
       eval_info_map:
         Test_Evaluator_Incremental.eval_info_of_statics(info_map),
-      prev,
+      prev: UseResident,
+      stream: Full,
     },
   );
 };
 
-/* The worker's reuse plan for a request, and the cache its evaluation leaves. */
-let run = (~prev=?, exp: Exp.t) => {
-  let item = request(~prev?, exp);
+/* The worker's reuse plan for a request, and the cache its evaluation
+ * leaves, with [prev] as the worker's resident cache. */
+let run = (~prev=IncrEval.empty, exp: Exp.t) => {
+  let (key, value) as item = request(exp);
+  Stdlib.Hashtbl.replace(WorkerServer.resident, key, prev);
   let (_, plan) = WorkerServer.predict_reuse_for_request(item);
-  switch (WorkerServer.evaluate_sync(snd(item))) {
-  | Ok((_, state)) => (plan, state.incr_eval)
-  | Error(_) => fail("evaluation failed")
+  switch (
+    Evaluator.evaluate(
+      ~prev=WorkerServer.gated_prev(~key, value),
+      ~eval_info=value.eval_info_map,
+      ~env=Builtins.env_init,
+      value.expr,
+    )
+  ) {
+  | (_, state) => (plan, state.incr_eval)
+  | exception _ => fail("evaluation failed")
   };
 };
 
@@ -503,16 +597,13 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
       let cold_steps = incr1.steps;
       check(
         bool,
-        Printf.sprintf(
-          "cold run is over the cost threshold (%d steps)",
-          cold_steps,
-        ),
+        sprintf("cold run is over the cost threshold (%d steps)", cold_steps),
         true,
         cold_steps >= WorkerServer.incremental_min_prev_steps,
       );
 
       let exp2 = set_addend(2, exp1);
-      let (_, req2) = request(~prev=incr1, exp2);
+      let (_, req2) = request(exp2);
       let fib_id = fib_19_id(req2.expr);
       let (plan2, incr2) = run(~prev=incr1, exp2);
       check(
@@ -594,6 +685,8 @@ let tests = [
       test_marshal_depth_proof(),
       test_eval_time_round_trips(),
       test_span_yojson(),
+      test_slim_entries(),
+      test_resend_bytes(),
       test_isomorphic(~name="Marshal", (module WorkerServer.MarshalEncoding)),
       test_isomorphic(~name="Direct", (module WorkerServer.DirectEncoding)),
       test_isomorphic(~name="Sexp", (module WorkerServer.SexpEncoding)),

@@ -53,27 +53,49 @@ let of_targets = (targets: Sample.targets): t => {
   targets,
 };
 
+/* `$hole` is a statics-only sentinel for unused-variable warnings. It is not
+ * a runtime dependency, so it should not participate in reuse provenance. */
+let is_runtime_dependency = (name: string): bool =>
+  !String.equal(name, "$hole");
+
+/* what evaluation reads of a co_ctx (its names, IncrEval) but "$hole":
+   DefStatics' per-item body holes mint a "$hole" use each analysis,
+   which would change every enclosing root's entry */
+let runtime_co_ctx = (co_ctx: CoCtx.t): CoCtx.t =>
+  List.for_all(~f=((name, _)) => is_runtime_dependency(name), co_ctx)
+    ? co_ctx : CoCtx.filter_names(is_runtime_dependency, co_ctx);
+
+/* what an entry's witness reads besides its own probe targets */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type witnessing = {probe_all: bool};
+
+let witnessing = (~probe_all: bool): witnessing => { probe_all: probe_all };
+
+/* an expression's entry; None for other infos */
+let entry_of_info = (w: witnessing, info: Info.t): option(entry) =>
+  switch (info) {
+  | InfoExp({ elab_term, co_ctx, probe_targets, _ }) =>
+    Some({
+      elab_term,
+      co_ctx: runtime_co_ctx(co_ctx),
+      probe_targets: w.probe_all ? ProbeAll : ProbeTargets(probe_targets),
+    })
+  | InfoDrv(_)
+  | InfoPat(_)
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | Secondary(_) => None
+  };
+
 let of_info_map =
     (~probe_all: bool, ~targets: Sample.targets, info_map: StaticsBase.Map.t)
     : t => {
-  statics:
-    Id.Map.filter_map(info_map, ~f=info =>
-      switch (info) {
-      | Info.InfoExp({ elab_term, co_ctx, probe_targets, _ }) =>
-        Some({
-          elab_term,
-          co_ctx,
-          probe_targets: probe_all ? ProbeAll : ProbeTargets(probe_targets),
-        })
-      | InfoDrv(_)
-      | InfoPat(_)
-      | InfoTyp(_)
-      | InfoTPat(_)
-      | InfoMod(_)
-      | InfoSig(_)
-      | InfoMPat(_)
-      | Secondary(_) => None
-      }
-    ),
-  targets,
+  let w = witnessing(~probe_all);
+  {
+    statics: Id.Map.filter_map(info_map, ~f=info => entry_of_info(w, info)),
+    targets,
+  };
 };

@@ -341,6 +341,25 @@ let check_results =
   };
 };
 
+/* Surface ids covered by cache entries: each entry short-circuits a subtree,
+ * so expand via prev_elab rather than using only the map keys. */
+let visible_ids = (incr: EvaluatorState.incr_eval): list(Id.t) => {
+  let acc = ref([]);
+  let f_exp = (continue, e: Exp.t): Exp.t => {
+    acc := [Exp.rep_id(e), ...acc^];
+    continue(e);
+  };
+  /* Module items carry surface ids of their own. */
+  let f_mod = (continue, item: Mod.t): Mod.t => {
+    acc := [Mod.rep_id(item), ...acc^];
+    continue(item);
+  };
+  Id.Map.iter(incr.entries, ~f=(entry: IncrEval.entry(EvaluatorState.t)) =>
+    ignore(TermBase.Exp.map_term(~f_exp, ~f_mod, entry.prev_elab))
+  );
+  acc^;
+};
+
 let rep = (~step_limit, ~fresh): rep => {
   let (original, edited, incr_ids) = fresh();
   let (prev, _) =
@@ -369,7 +388,7 @@ let rep = (~step_limit, ~fresh): rep => {
       scratch_steps,
       incr_steps,
       reused_entries: Id.Map.length(stream.entries),
-      reused_nodes: List.length(IncrEval.visible_ids(stream)),
+      reused_nodes: List.length(visible_ids(stream)),
       statics: Id.Map.length(eval_info.statics),
       prev_steps: prev.steps,
     },
