@@ -49,7 +49,7 @@ let rec go =
         | Var(x) =>
           switch (FreeVars.replacement(env, x)) {
           | Some(value) =>
-            value |> Exp.replace_all_ids |> in_exp(Environment.empty)
+            value |> Exp.replace_all_ids |> start(memo, Environment.empty)
           | None => e
           }
 
@@ -317,7 +317,16 @@ and in_typ =
     typ,
   )
 
-and in_exp = (env: Environment.t(Exp.t), exp: Exp.t): Exp.t => {
+/* Substitute into a whole term or an inserted value. The values share one
+   memo: a closure's values can hold closures over the same values, whose
+   names would otherwise be collected again at every level. */
+and start =
+    (
+      memo: FreeVars.Memo.t(FreeVars.t),
+      env: Environment.t(Exp.t),
+      exp: Exp.t,
+    )
+    : Exp.t => {
   let has_closure = exp => {
     let found = ref(false);
     let _ =
@@ -347,9 +356,11 @@ and in_exp = (env: Environment.t(Exp.t), exp: Exp.t): Exp.t => {
   if (is_empty && !has_closure(exp)) {
     exp;
   } else {
-    let memo = FreeVars.Memo.create(16);
     let names = FreeVars.exp(~memo, exp);
     let danger = brought_in(~memo, env, names.vars, names.sealed);
     go(memo, ~danger, env, exp);
   };
 };
+
+let in_exp = (env: Environment.t(Exp.t), exp: Exp.t): Exp.t =>
+  start(FreeVars.Memo.create(16), env, exp);
