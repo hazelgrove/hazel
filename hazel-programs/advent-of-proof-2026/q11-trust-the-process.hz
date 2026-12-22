@@ -1,0 +1,316 @@
+# ADVENT OF PROOF 2026, Q11: TRUST THE PROCESS #
+# Problem by Ari Iustus, University of Edinburgh, for TypeSig's #
+# Advent of Proof 2026: https://typesig.tardis.ac/aop-2026/ #
+
+# A trace lists the messages sent and received over a network. A #
+# process is the set of its traces, given as a proposition on traces. #
+type Act = + Inp(Int) + Out(Int) in
+
+let stop = fun (t : [Act]) -> t == [] in
+
+# Any process may get stuck instead of using the network, so [] is #
+# always a trace of inp and out. #
+let inp = fun p -> fun (t : [Act]) ->
+  t == [] || (exists m: Int -> exists s: [Act] -> p(m)(s) && t == Inp(m) :: s)
+in
+let out = fun (m, p) -> fun (t : [Act]) ->
+  t == [] || (exists s: [Act] -> p(s) && t == Out(m) :: s)
+in
+
+# n interleaves l and m: each action of n is the next one of l or of m. #
+let interleaves = fun (l, m, n) ->
+  case n
+  | [] => l == [] && m == []
+  | a :: r =>
+    case l | [] => false | b :: s => a == b && interleaves(s, m, r) end
+    || case m | [] => false | b :: s => a == b && interleaves(l, s, r) end
+  end
+in
+let par = fun (p, q) -> fun (t : [Act]) ->
+  exists l: [Act] -> exists m: [Act] -> p(l) && q(m) && interleaves(l, m, t)
+in
+
+# A trace is closed when every output is received at once. #
+let closed = fun t ->
+  case t
+  | [] => true
+  | Out(m) :: Inp(k) :: r => m == k && closed(r)
+  | _ => false
+  end
+in
+let close = fun p -> fun (t : [Act]) -> p(t) && closed(t) in
+
+# Lemmas #
+
+# The traces of the process that takes one input and stops #
+theorem inp_stop = forall t: [Act] ->
+  inp(fun m -> stop)(t) ==> (t == [] || (exists m: Int -> t == [Inp(m)])) proof
+  at inp(fun m -> stop) do step end;
+  at (fun t -> t == [] || (exists m: Int -> exists s: [Act] -> (fun m -> stop)(m)(s) && t == Inp(m) :: s))(t) do step end;
+  have received = (exists m: Int -> exists s: [Act] -> (fun m -> stop)(m)(s) && t == Inp(m) :: s)
+    ==> (exists m: Int -> t == [Inp(m)]) proof
+    assume h = exists m: Int -> exists s: [Act] -> (fun m -> stop)(m)(s) && t == Inp(m) :: s =>
+    obtain m with hm = h =>
+    obtain s with hs = hm =>
+    witness m =>
+    revert hs =>
+    at (fun m -> stop)(m)(s) do evaluate end;
+    algebra s == [] ==> t == Inp(m) :: s ==> t == [Inp(m)] end;
+    assume s_nil = s == [] =>
+    assume t_is = t == Inp(m) :: s =>
+    at t do rewrite t_is end end;
+    at s do rewrite s_nil end end;
+    evaluate;
+    rewrite refl end =>
+  revert received =>
+  algebra true end
+in
+
+# The traces of the process that outputs msg and stops #
+theorem out_stop = forall msg: Int -> forall t: [Act] ->
+  out(msg, stop)(t) ==> (t == [] || t == [Out(msg)]) proof
+  at out(msg, stop) do step end;
+  at (fun t -> t == [] || (exists s: [Act] -> stop(s) && t == Out(msg) :: s))(t) do step end;
+  have sent = (exists s: [Act] -> stop(s) && t == Out(msg) :: s) ==> t == [Out(msg)] proof
+    assume h = exists s: [Act] -> stop(s) && t == Out(msg) :: s =>
+    obtain s with hs = h =>
+    revert hs =>
+    at stop(s) do step end;
+    algebra s == [] ==> t == Out(msg) :: s ==> t == [Out(msg)] end;
+    assume s_nil = s == [] =>
+    assume t_is = t == Out(msg) :: s =>
+    at t do rewrite t_is end end;
+    at s do rewrite s_nil end end;
+    evaluate;
+    rewrite refl end =>
+  revert sent =>
+  algebra true end
+in
+
+theorem interleaves_nil_left = forall t: [Act] -> forall m: [Act] ->
+  interleaves([], m, t) ==> t == m proof
+  generalize m =>
+  induction t
+  | [] => forall m =>
+    at interleaves([], m, []) do step end;
+    algebra [] == [] ==> m == [] ==> [] == m end;
+    assume nil = [] == [] =>
+    assume m_nil = m == [] =>
+    at m do rewrite m_nil end end;
+    rewrite refl end
+  | a :: r => forall m =>
+    cases m
+    | [] =>
+      at interleaves([], [], a :: r) do evaluate end;
+      rewrite false_impl end
+    | b :: s =>
+      at interleaves([], b :: s, a :: r) do step end;
+      at case b :: s | [] => false | b :: s => a == b && interleaves([], s, r) end do step end;
+      algebra a == b ==> interleaves([], s, r) ==> a :: r == b :: s end;
+      assume first = a == b =>
+      assume rest = interleaves([], s, r) =>
+      have tail = r == s proof rewrite ih_r end =>
+      at a do rewrite first end end;
+      at r do rewrite tail end end;
+      rewrite refl end
+    end
+  end
+in
+
+theorem interleaves_nil_right = forall t: [Act] -> forall l: [Act] ->
+  interleaves(l, [], t) ==> t == l proof
+  generalize l =>
+  induction t
+  | [] => forall l =>
+    at interleaves(l, [], []) do step end;
+    algebra [] == [] ==> l == [] ==> [] == l end;
+    assume nil = [] == [] =>
+    assume l_nil = l == [] =>
+    at l do rewrite l_nil end end;
+    rewrite refl end
+  | a :: r => forall l =>
+    cases l
+    | [] =>
+      at interleaves([], [], a :: r) do evaluate end;
+      rewrite false_impl end
+    | b :: s =>
+      at interleaves(b :: s, [], a :: r) do step end;
+      at case [] | [] => false | c :: u => a == c && interleaves(b :: s, u, r) end do step end;
+      algebra a == b ==> interleaves(s, [], r) ==> a :: r == b :: s end;
+      assume first = a == b =>
+      assume rest = interleaves(s, [], r) =>
+      have tail = r == s proof rewrite ih_r end =>
+      at a do rewrite first end end;
+      at r do rewrite tail end end;
+      rewrite refl end
+    end
+  end
+in
+
+# The one closed interleaving of a received and a sent message #
+theorem both_closed = forall k: Int -> forall msg: Int -> forall t: [Act] ->
+  interleaves([Inp(k)], [Out(msg)], t) ==> closed(t) ==> t == [Out(msg), Inp(msg)] proof
+  cases t
+  | [] =>
+    at interleaves([Inp(k)], [Out(msg)], []) do evaluate end;
+    rewrite false_impl end
+  | a :: r =>
+    have inp_first = a == Inp(k) ==> closed(a :: r) ==> false proof
+      assume a_is = a == Inp(k) =>
+      at a do rewrite a_is end end;
+      at closed(Inp(k) :: r) do step end;
+      rewrite false_impl end =>
+    have out_first = a == Out(msg) ==> interleaves([Inp(k)], [], r) ==>
+      closed(a :: r) ==> a :: r == [Out(msg), Inp(msg)] proof
+      assume a_is = a == Out(msg) =>
+      assume rest = interleaves([Inp(k)], [], r) =>
+      have r_is = r == [Inp(k)] proof rewrite interleaves_nil_right end =>
+      at a do rewrite a_is end end;
+      at r do rewrite r_is end end;
+      at closed(Out(msg) :: [Inp(k)]) do evaluate end;
+      at closed([]) do step end;
+      algebra msg == k ==> a :: r == [Out(msg), Inp(msg)] end;
+      assume same = msg == k =>
+      at a do rewrite a_is end end;
+      at r do rewrite r_is end end;
+      at k do rewriteleft same end end;
+      evaluate;
+      rewrite refl end =>
+    at interleaves([Inp(k)], [Out(msg)], a :: r) do step end;
+    at case [Out(msg)] | [] => false | b :: s => a == b && interleaves([Inp(k)], s, r) end do step end;
+    revert out_first => revert inp_first =>
+    algebra true end
+  end
+in
+
+# The traces of the two processes in parallel, on a closed network #
+theorem unfold_process = forall msg: Int -> forall t: [Act] ->
+  close(par(inp(fun m -> stop), out(msg, stop)))(t)
+  == ((exists l: [Act] -> exists m: [Act] ->
+    inp(fun m -> stop)(l) && out(msg, stop)(m) && interleaves(l, m, t)) && closed(t)) proof
+  at close(par(inp(fun m -> stop), out(msg, stop))) do step end;
+  at (fun t -> par(inp(fun m -> stop), out(msg, stop))(t) && closed(t))(t) do step end;
+  at par(inp(fun m -> stop), out(msg, stop)) do step end;
+  at (fun t -> exists l: [Act] -> exists m: [Act] ->
+    inp(fun m -> stop)(l) && out(msg, stop)(m) && interleaves(l, m, t))(t) do step end;
+  rewrite refl end
+in
+
+theorem only_traces = forall msg: Int -> forall t: [Act] ->
+  (exists l: [Act] -> exists m: [Act] ->
+    inp(fun m -> stop)(l) && out(msg, stop)(m) && interleaves(l, m, t))
+  ==> closed(t) ==> (t == [] || t == [Out(msg), Inp(msg)]) proof
+  assume trace = (exists l: [Act] -> exists m: [Act] ->
+    inp(fun m -> stop)(l) && out(msg, stop)(m) && interleaves(l, m, t)) =>
+  assume t_closed = closed(t) =>
+  obtain l with trace_l = trace =>
+  obtain m with trace_m = trace_l =>
+  have neither = l == [] ==> m == [] ==> interleaves(l, m, t) ==> t == [] proof
+    assume l_is = l == [] => assume m_is = m == [] =>
+    at l do rewrite l_is end end;
+    at m do rewrite m_is end end;
+    rewrite interleaves_nil_left end =>
+  have only_out = l == [] ==> m == [Out(msg)] ==> interleaves(l, m, t) ==> false proof
+    assume l_is = l == [] => assume m_is = m == [Out(msg)] =>
+    at l do rewrite l_is end end;
+    at m do rewrite m_is end end;
+    assume merged = interleaves([], [Out(msg)], t) =>
+    have t_is = t == [Out(msg)] proof rewrite interleaves_nil_left end =>
+    revert t_closed =>
+    at t do rewrite t_is end end;
+    evaluate =>
+  have only_inp = (exists k: Int -> l == [Inp(k)]) ==> m == [] ==> interleaves(l, m, t) ==> false proof
+    assume some_k = exists k: Int -> l == [Inp(k)] =>
+    obtain k with l_is = some_k =>
+    assume m_is = m == [] =>
+    at l do rewrite l_is end end;
+    at m do rewrite m_is end end;
+    assume merged = interleaves([Inp(k)], [], t) =>
+    have t_is = t == [Inp(k)] proof rewrite interleaves_nil_right end =>
+    revert t_closed =>
+    at t do rewrite t_is end end;
+    evaluate =>
+  have both = (exists k: Int -> l == [Inp(k)]) ==> m == [Out(msg)] ==>
+    interleaves(l, m, t) ==> t == [Out(msg), Inp(msg)] proof
+    assume some_k = exists k: Int -> l == [Inp(k)] =>
+    obtain k with l_is = some_k =>
+    assume m_is = m == [Out(msg)] =>
+    at l do rewrite l_is end end;
+    at m do rewrite m_is end end;
+    assume merged = interleaves([Inp(k)], [Out(msg)], t) =>
+    rewrite both_closed with k = k end =>
+  have l_trace = inp(fun m -> stop)(l) ==> (l == [] || (exists k: Int -> l == [Inp(k)])) proof
+    rewrite inp_stop end =>
+  have m_trace = out(msg, stop)(m) ==> (m == [] || m == [Out(msg)]) proof
+    rewrite out_stop end =>
+  revert neither => revert only_out => revert only_inp => revert both =>
+  revert l_trace => revert m_trace => revert trace_m =>
+  algebra true end
+in
+
+theorem nil_trace = forall msg: Int -> (exists l: [Act] -> exists m: [Act] ->
+    inp(fun m -> stop)(l) && out(msg, stop)(m) && interleaves(l, m, [])) && closed([]) proof
+  have pair = (exists l: [Act] -> exists m: [Act] ->
+    inp(fun m -> stop)(l) && out(msg, stop)(m) && interleaves(l, m, [])) proof
+    witness [] => witness [] =>
+    evaluate =>
+  revert pair =>
+  at closed([]) do step end;
+  algebra true end
+in
+
+theorem message_trace = forall msg: Int ->
+  (exists l: [Act] -> exists m: [Act] ->
+    inp(fun m -> stop)(l) && out(msg, stop)(m) && interleaves(l, m, [Out(msg), Inp(msg)])) && closed([Out(msg), Inp(msg)]) proof
+  have received = inp(fun m -> stop)([Inp(msg)]) proof
+    evaluate;
+    witness msg => witness [] => evaluate; rewrite refl end =>
+  have sent = out(msg, stop)([Out(msg)]) proof
+    evaluate;
+    witness [] => evaluate; rewrite refl end =>
+  have merged = interleaves([Inp(msg)], [Out(msg)], [Out(msg), Inp(msg)]) proof
+    evaluate;
+    at Out(msg) == Inp(msg) do step end;
+    evaluate;
+    at Out(msg) == Out(msg) do rewrite refl end end;
+    evaluate;
+    at Inp(msg) == Inp(msg) do rewrite refl end end;
+    evaluate =>
+  have pair = (exists l: [Act] -> exists m: [Act] ->
+    inp(fun m -> stop)(l) && out(msg, stop)(m) && interleaves(l, m, [Out(msg), Inp(msg)])) proof
+    witness [Inp(msg)] => witness [Out(msg)] =>
+    revert received => revert sent => revert merged =>
+    algebra true end =>
+  have t_closed = closed([Out(msg), Inp(msg)]) proof
+    evaluate;
+    at msg == msg do rewrite refl end end;
+    evaluate =>
+  revert pair => revert t_closed =>
+  algebra true end
+in
+
+# Challenge: the only closed traces are [] and [Out(msg), Inp(msg)]. #
+theorem trust_the_process = forall msg: Int -> forall t: [Act] ->
+  close(par(inp(fun m -> stop), out(msg, stop)))(t)
+  == (t == [] || t == [Out(msg), Inp(msg)]) proof
+  at close(par(inp(fun m -> stop), out(msg, stop)))(t) do rewrite unfold_process end end;
+  have only = (exists l: [Act] -> exists m: [Act] ->
+    inp(fun m -> stop)(l) && out(msg, stop)(m) && interleaves(l, m, t))
+    ==> closed(t) ==> (t == [] || t == [Out(msg), Inp(msg)]) proof
+    rewrite only_traces end =>
+  have nil = t == [] ==> (exists l: [Act] -> exists m: [Act] ->
+    inp(fun m -> stop)(l) && out(msg, stop)(m) && interleaves(l, m, t)) && closed(t) proof
+    assume t_is = t == [] =>
+    at t do rewrite t_is end end;
+    at t do rewrite t_is end end;
+    rewrite nil_trace end =>
+  have message = t == [Out(msg), Inp(msg)] ==> (exists l: [Act] -> exists m: [Act] ->
+    inp(fun m -> stop)(l) && out(msg, stop)(m) && interleaves(l, m, t)) && closed(t) proof
+    assume t_is = t == [Out(msg), Inp(msg)] =>
+    at t do rewrite t_is end end;
+    at t do rewrite t_is end end;
+    rewrite message_trace end =>
+  revert only => revert nil => revert message =>
+  algebra true end
+in
+interleaves([Inp(1)], [Out(1)], [Out(1), Inp(1)])
