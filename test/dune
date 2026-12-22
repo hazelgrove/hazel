@@ -16,9 +16,22 @@
  (preprocess
   (pps ppx_fuse_fun ppx_deriving.show ppx_sexp_conv)))
 
+; Every file the tests open by path. One left out can change without the suite
+; running again.
+
+(alias
+ (name files-tests-read)
+ (deps
+  goldens/colors.tsv
+  ../src/web/www/index.html
+  ../src/web/www/prebundle.js
+  ../src/web/www/style/theme-generated.css
+  (source_tree ../hazel-programs)))
+
 (rule
  (alias runtest)
- (deps ../src/web/www/index.html ../src/web/www/prebundle.js)
+ (deps
+  (alias files-tests-read))
  (action
   (setenv
    IDB_STUB
@@ -30,7 +43,8 @@
 
 (rule
  (alias test-quick)
- (deps ../src/web/www/index.html ../src/web/www/prebundle.js)
+ (deps
+  (alias files-tests-read))
  (action
   (setenv
    IDB_STUB

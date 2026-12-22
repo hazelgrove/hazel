@@ -115,6 +115,8 @@ build.
 ## Adding New Tests
 
 - To add a new test, create a new file named `Test_<Feature>.re` or add to an existing file.
+- List a file that a test opens by path in the `files-tests-read` alias of
+  `test/dune`; otherwise a change to that file alone does not rerun the suite.
 - Link a new file's tests into `haz3ltest.re`, or into a suite it already runs
   (e.g. `statics/Test_Statics.re`). Dune compiles every file here but links
   only what `haz3ltest.re` reaches. Both `@runtest` and `@test-quick` use
