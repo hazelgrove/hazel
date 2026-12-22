@@ -162,8 +162,9 @@ ci-check:
 # and instrumenting only makes a multi-hour run slower.
 #
 # --force because the runtest alias is otherwise cached, and dune does not track
-# QCHECK_* as a dependency of the rule (there is no (env_var) in test/dune), so
-# an env-only change would be a no-op against a cached result.
+# QCHECK_* as a dependency of the rule (test/dune's (env_var)s name only the
+# settings that select tests), so an env-only change would be a no-op against a
+# cached result.
 ci-extended:
 	QCHECK_LONG=1 dune runtest --force
 
