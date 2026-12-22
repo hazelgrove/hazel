@@ -99,7 +99,8 @@ let to_zipper =
    and we just inserted a whitespace char (ensuring we're at a real
    token boundary, not mid-identifier like 't' before 'type'). The left
    side must also end in a tile expecting an operand of the root sort
-   (after `in` or `;`): what follows is then parsed alone at that sort.
+   (`in`, or an infix such as `;` or `+`): what follows is then parsed
+   alone at that sort.
    At a Mod root that is a member's `;` alone: a definition follows its
    member's `let … =` at the top level, but at sort Exp.
    After an operand, an infix's mold depends on it (the `...` in

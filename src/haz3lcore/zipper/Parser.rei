@@ -7,12 +7,10 @@ let boundary_merges: (string, Zipper.t) => bool;
 let try_segment_paste: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
 let to_zipper:
   (~root: Sort.t, ~zipper_init: Zipper.t=?, string) => option(Zipper.t);
-/* Check if the zipper is at a "safe split point": top level with
-   no incomplete tiles (empty backpack), caret between tokens,
-   and we just inserted a whitespace char (ensuring we're at a real
-   token boundary, not mid-identifier like 't' before 'type'). At a Mod
-   root a member's definition follows its `let … =` at the top level, so
-   only a member's `;` ends one there. */
+/* Whether [to_segment] may cut its text at the caret, given the character
+   just inserted: it is whitespace at the top level, and the last tile is
+   complete and expects an operand of the root sort (`in`, or an infix such
+   as `;` or `+`). What follows then parses alone as it would in place. */
 let is_split_point: (~root: Sort.t, string, ZipperBase.t) => bool;
 let to_segment: (string, ~root: Sort.t) => option(Segment.t);
 let fast_paste:
