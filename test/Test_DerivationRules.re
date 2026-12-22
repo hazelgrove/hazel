@@ -137,6 +137,43 @@ let test_s_if_gt = () => {
   wrong(S_If_GT, concl, prems(":"));
 };
 
+let test_e_let_pair = () => {
+  let step = (result, verdict) =>
+    verdict(
+      Rule.E_LetPair,
+      "(let (x, y) = p in y) \\=/ " ++ result,
+      ["p \\=/ (1, fun u -> x)", result ++ " \\=/ " ++ result],
+    );
+  step("(fun u -> x)", correct);
+  step("(fun u -> 1)", wrong);
+  /* Neither value changes the other, in either order. */
+  correct(
+    E_LetPair,
+    "(let (x, y) = p in x + y) \\=/ 3",
+    ["p \\=/ (y, x)", "y + x \\=/ 3"],
+  );
+  /* The second binder shadows the first when they have the same name. */
+  correct(
+    E_LetPair,
+    "(let (x, x) = p in x) \\=/ 2",
+    ["p \\=/ (1, 2)", "2 \\=/ 2"],
+  );
+  /* What the student sees. */
+  let shown =
+    RuleSpec.of_spec(E_LetPair).tests
+    |> List.map(~f=test =>
+         ExpToSegment.drv_formula_to_pretty(test, Jdmt)
+         |> Printer.of_segment(~holes="?", _)
+         |> String.filter(~f=c => !Char.equal(c, ' '))
+       );
+  check(
+    list(string),
+    "side condition",
+    ["e_body'=[v1,v2/x,y]e_body"],
+    shown,
+  );
+};
+
 let tests = (
   "DerivationRules",
   [
@@ -150,5 +187,6 @@ let tests = (
     test_case("T_FixAnn checks the context", `Quick, test_fix_ann),
     test_case("A_Case_GT checks the branches", `Quick, test_a_case_gt),
     test_case("S_If_GT synthesizes the branches", `Quick, test_s_if_gt),
+    test_case("E_LetPair substitutes at once", `Quick, test_e_let_pair),
   ],
 );

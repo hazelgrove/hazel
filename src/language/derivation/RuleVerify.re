@@ -382,6 +382,8 @@ let go_test = (map: map, test: test): option(failure) => {
     | Type(t) => Type(go(t)) |> Drv.Exp.fresh
     | Fix(p, e) => Fix(go(p), go(e)) |> Drv.Exp.fresh
     | Subst(e, p, e') => Drv.Exp.subst(go(e), go(p), go(e'))
+    | SubstPair((v1, v2), (x, y), e) =>
+      Drv.Exp.subst_pair((go(v1), go(v2)), (go(x), go(y)), go(e))
     | Ctx(e) => Ctx(go(e)) |> Drv.Exp.fresh
     | Cons(e, ctx) => Drv.Exp.cons_ctx(go(ctx), go(e))
     | Neg(e) => - go(e)

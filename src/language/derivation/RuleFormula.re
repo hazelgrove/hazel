@@ -45,6 +45,14 @@ module M =
     | Type(t(typ_t, 'b)): term(exp_t, 'b)
     | Fix(t(pat_t, 'b), t(exp_t, 'b)): term(exp_t, 'b)
     | Subst(t(exp_t, 'b), t(Var.t, 'b), t(exp_t, 'b)): term(exp_t, 'b)
+    /* [SubstPair((v1, v2), (x, y), e)] substitutes for [x] and [y] at once:
+       neither value is changed by the other's substitution. */
+    | SubstPair(
+        (t(exp_t, 'b), t(exp_t, 'b)),
+        (t(Var.t, 'b), t(Var.t, 'b)),
+        t(exp_t, 'b),
+      )
+      : term(exp_t, 'b)
     | Ctx(t(ctx_t, 'b)): term(exp_t, 'b)
     | Cons(t(exp_t, 'b), t(ctx_t, 'b)): term(ctx_t, 'b)
     | Neg(t(int, 'b)): term(int, 'b)
@@ -114,6 +122,12 @@ and get_symbols_term: type a. term(a) => list(string) =
   | Type(a) => get_symbols(a)
   | Fix(a, b) => get_symbols(a) @ get_symbols(b)
   | Subst(a, b, c) => get_symbols(a) @ get_symbols(b) @ get_symbols(c)
+  | SubstPair((a1, a2), (b1, b2), c) =>
+    get_symbols(a1)
+    @ get_symbols(a2)
+    @ get_symbols(b1)
+    @ get_symbols(b2)
+    @ get_symbols(c)
   | Ctx(a) => get_symbols(a)
   | Cons(a, b) => get_symbols(a) @ get_symbols(b)
   | Neg(a) => get_symbols(a)
@@ -164,6 +178,8 @@ module M_Id = {
     | Type(a) => Type(a |> tag)
     | Fix(a, b) => Fix(a |> tag, b |> tag)
     | Subst(a, b, c) => Subst(a |> tag, b |> tag, c |> tag)
+    | SubstPair((a1, a2), (b1, b2), c) =>
+      SubstPair((a1 |> tag, a2 |> tag), (b1 |> tag, b2 |> tag), c |> tag)
     | Ctx(a) => Ctx(a |> tag)
     | Cons(a, b) => Cons(a |> tag, b |> tag)
     | Neg(a) => Neg(a |> tag)

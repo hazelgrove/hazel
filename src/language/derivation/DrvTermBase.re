@@ -117,6 +117,8 @@ and Exp: {
 
   let subst: (t, string, t) => t;
 
+  let subst_pair: ((t, t), (string, string), t) => t;
+
   let eq: (t, t, ~skip_hole: bool) => bool;
 
   let eq_with_annotations: (t, t, ~skip_hole: bool) => bool;
@@ -330,51 +332,72 @@ and Exp: {
       p,
     );
 
-  /* [subst(v, x, e)] replaces free occurrences of [x] in [e] with [v].
-     Rename a conflicting binder only if substitution reaches its body.
-     Derivation checking compares expression binder names literally. */
-  let subst = (v: t, x: string, e: t) => {
-    let rec replace = (x, by: t => t, free, e) => {
-      let go = replace(x, by, free);
-      let var = (y, e) => String.equal(x, y) ? by(e) : e;
-      let under = (p, body) => {
-        let bound = bound_vars(p);
-        let conflicts = Set.inter(bound, free);
-        if (Set.mem(bound, x)) {
-          (p, body);
-        } else if (Set.is_empty(conflicts)) {
-          (p, go(body));
-        } else if (!Set.mem(vars(body), x)) {
-          (p, body);
-        } else {
-          let taken =
-            Set.union(
-              bound,
-              Set.union(free, vars(~include_bound=true, body)),
-            );
-          let rename = ((p, body, taken), y) => {
-            let name = Var.free_name(y, taken);
-            /* A fresh name cannot be captured. Keep the original ids. */
-            let by = (e: t): t => {
-              ...e,
-              term: Var(name),
-            };
-            let body = replace(y, by, String.Set.empty, body);
-            (rename_pat(p, y, name), body, [name, ...taken]);
-          };
-          let (p, body, _) =
-            Set.fold(
-              conflicts,
-              ~init=(p, body, Set.to_list(taken)),
-              ~f=rename,
-            );
-          (p, go(body));
-        };
-      };
-      map_vars(~var, ~under, e);
-    };
-    replace(x, _ => v, vars(v), e);
+  /* What a variable becomes, and the free variables of that. */
+  type replacement = {
+    by: t => t,
+    free: String.Set.t,
   };
+
+  /* Replaces the free occurrences of the variables in [map], all at once.
+     Rename a conflicting binder only if a replacement reaches its body.
+     Derivation checking compares expression binder names literally. */
+  let rec replace = (map: String.Map.t(replacement), e: t): t => {
+    let var = (y, e) =>
+      switch (Map.find(map, y)) {
+      | Some({ by, _ }) => by(e)
+      | None => e
+      };
+    let under = (p, body) => {
+      let bound = bound_vars(p);
+      let reaching = Set.diff(vars(body), bound);
+      let map = Map.filter_keys(map, ~f=Set.mem(reaching));
+      let free =
+        Map.data(map)
+        |> List.map(~f=({ free, _ }) => free)
+        |> Set.union_list((module String));
+      let taken =
+        Set.union_list(
+          (module String),
+          [bound, free, vars(~include_bound=true, body)],
+        );
+      let rename = ((p, body, taken), y) => {
+        let name = Var.free_name(y, taken);
+        /* A fresh name cannot be captured. Keep the original ids. */
+        let fresh_name = {
+          by: e => {
+            ...e,
+            term: Var(name),
+          },
+          free: String.Set.empty,
+        };
+        let body = replace(String.Map.singleton(y, fresh_name), body);
+        (rename_pat(p, y, name), body, [name, ...taken]);
+      };
+      let (p, body, _) =
+        Set.fold(
+          Set.inter(bound, free),
+          ~init=(p, body, Set.to_list(taken)),
+          ~f=rename,
+        );
+      (p, Map.is_empty(map) ? body : replace(map, body));
+    };
+    map_vars(~var, ~under, e);
+  };
+
+  let replace_with = (v: t): replacement => {
+    by: _ => v,
+    free: vars(v),
+  };
+
+  let subst = (v: t, x: string, e: t): t =>
+    replace(String.Map.singleton(x, replace_with(v)), e);
+
+  let subst_pair = ((v1, v2), (x, y), e: t): t =>
+    replace(
+      String.Map.singleton(x, replace_with(v1))
+      |> Map.set(~key=y, ~data=replace_with(v2)),
+      e,
+    );
 
   let rec eq = (x: t, y: t, ~skip_hole: bool) => {
     let eq = eq(~skip_hole);

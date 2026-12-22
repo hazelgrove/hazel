@@ -51,6 +51,10 @@ and Exp: {
     ) =>
     t;
   let subst: (t, string, t) => t;
+  /* [subst_pair((v1, v2), (x, y), e)] replaces the free occurrences of [x]
+     and [y] in [e] with [v1] and [v2] at once: an [x] in [v2] or a [y] in
+     [v1] stays as it is. [y] shadows an equal [x], as in [(x, y)]. */
+  let subst_pair: ((t, t), (string, string), t) => t;
   let eq: (t, t, ~skip_hole: bool) => bool;
   let eq_with_annotations: (t, t, ~skip_hole: bool) => bool;
   let mem_ctx: (t, list(t)) => bool;

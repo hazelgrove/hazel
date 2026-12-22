@@ -695,7 +695,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
         T.[
           EqExp(
             e_body',
-            Subst(v1, UnboxPatVar(x), Subst(v2, UnboxPatVar(y), e_body)),
+            SubstPair((v1, v2), (UnboxPatVar(x), UnboxPatVar(y)), e_body),
           ),
         ],
     }

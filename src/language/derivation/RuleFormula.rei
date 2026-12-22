@@ -59,6 +59,12 @@ module M:
           t(DrvTermBase.exp_t, 'b),
         )
         : term(DrvTermBase.exp_t, 'b)
+      | SubstPair(
+          (t(DrvTermBase.exp_t, 'b), t(DrvTermBase.exp_t, 'b)),
+          (t(Var.t, 'b), t(Var.t, 'b)),
+          t(DrvTermBase.exp_t, 'b),
+        )
+        : term(DrvTermBase.exp_t, 'b)
       | Ctx(t(ctx_t, 'b)): term(DrvTermBase.exp_t, 'b)
       | Cons(t(DrvTermBase.exp_t, 'b), t(ctx_t, 'b)): term(ctx_t, 'b)
       | Neg(t(int, 'b)): term(int, 'b)
@@ -126,6 +132,12 @@ module M_Annotated: {
       | Subst(
           t(DrvTermBase.exp_t, 'b),
           t(Var.t, 'b),
+          t(DrvTermBase.exp_t, 'b),
+        )
+        : term(DrvTermBase.exp_t, 'b)
+      | SubstPair(
+          (t(DrvTermBase.exp_t, 'b), t(DrvTermBase.exp_t, 'b)),
+          (t(Var.t, 'b), t(Var.t, 'b)),
           t(DrvTermBase.exp_t, 'b),
         )
         : term(DrvTermBase.exp_t, 'b)
@@ -201,6 +213,12 @@ module M_Id: {
       | Subst(
           t(DrvTermBase.exp_t, 'b),
           t(Var.t, 'b),
+          t(DrvTermBase.exp_t, 'b),
+        )
+        : term(DrvTermBase.exp_t, 'b)
+      | SubstPair(
+          (t(DrvTermBase.exp_t, 'b), t(DrvTermBase.exp_t, 'b)),
+          (t(Var.t, 'b), t(Var.t, 'b)),
           t(DrvTermBase.exp_t, 'b),
         )
         : term(DrvTermBase.exp_t, 'b)
