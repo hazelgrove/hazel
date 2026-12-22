@@ -123,7 +123,7 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
         | Some("bottom") => rect##.bottom
         | _ => rect##.top
         };
-      let raw_top = base_top +. local_top;
+      let raw_top = Js.to_float(base_top) +. local_top;
       /* Raised completion flags stay in the viewport while their pole
          still reaches a visible caret. Other floating elements opt out. */
       let min_top =
@@ -143,10 +143,10 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
       let visible =
         switch (min_top, get_data_string(el, "local-bottom")) {
         | (Some(y), Some(bottom)) =>
-          Float.(base_top + float_of_string(bottom) >= y)
+          Float.(Js.to_float(base_top) + float_of_string(bottom) >= y)
         | _ => true
         };
-      let viewport_left = rect##.left +. local_left;
+      let viewport_left = Js.to_float(rect##.left) +. local_left;
       /* `flip`: open above the anchor when there's no room below in #main
          and room above, and shift left rather than run off its right */
       let (viewport_top, viewport_left) =
@@ -158,10 +158,14 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
           let m = main##getBoundingClientRect;
           let h = Float.of_int(el##.offsetHeight);
           let w = Float.of_int(el##.offsetWidth);
-          let up =
-            Float.(
-              viewport_top +. h > m##.bottom && rect##.top -. h >= m##.top
-            );
+          let (m_top, m_bottom, m_left, m_right) = (
+            Js.to_float(m##.top),
+            Js.to_float(m##.bottom),
+            Js.to_float(m##.left),
+            Js.to_float(m##.right),
+          );
+          let r_top = Js.to_float(rect##.top);
+          let up = Float.(viewport_top +. h > m_bottom && r_top -. h >= m_top);
           let _ =
             Js.Unsafe.meth_call(
               el##.classList,
@@ -172,9 +176,9 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
               |],
             );
           (
-            up ? rect##.top -. h : viewport_top,
-            Float.(viewport_left +. w > m##.right)
-              ? Float.max(m##.left, m##.right -. w) : viewport_left,
+            up ? r_top -. h : viewport_top,
+            Float.(viewport_left +. w > m_right)
+              ? Float.max(m_left, m_right -. w) : viewport_left,
           );
         | _ => (viewport_top, viewport_left)
         };

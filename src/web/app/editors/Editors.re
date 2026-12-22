@@ -1,21 +1,25 @@
 open Util;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type mode =
-    | Scratch
-    | Documentation
-    | Exercises
-    | Config
-    | Tutorial;
+    EditorMode.t = | Scratch | Documentation | Exercises | Config | Tutorial;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Scratch(ScratchMode.Model.t)
     | Documentation(ScratchMode.Model.t)
     | Exercises(ExercisesMode.Model.t)
     | Config(ConfigurationMode.Model.t)
     | Tutorial(TutorialsMode.Model.t);
+
+  let mode_of: t => mode =
+    fun
+    | Scratch(_) => Scratch
+    | Documentation(_) => Documentation
+    | Exercises(_) => Exercises
+    | Config(_) => Config
+    | Tutorial(_) => Tutorial;
 
   let mode_string: t => string =
     fun
@@ -35,14 +39,12 @@ module Model = {
     fun
     | Scratch(m)
     | Documentation(m) =>
-      switch (List.nth(m.scratchpads, m.current)) {
-      | Some(sp) =>
+      Option.exists(List.nth(m.scratchpads, m.current), ~f=sp =>
         switch (sp.kind) {
         | Code(_) => true
         | Drv(_) => false
         }
-      | None => false
-      }
+      )
     | Tutorial(_) => true
     | Config(_)
     | Exercises(_) => false;
@@ -83,7 +85,7 @@ module Model = {
    may read as "Derivations"; we accept that during deserialization and
    coerce to Scratch. */
 module StoreMode = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Model.mode;
   let key_string = Store.key_to_string(Store.Mode);
   let default = (): Model.mode => Tutorial;
@@ -221,7 +223,7 @@ module Store = {
 module Update = {
   open Updated;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | SwitchMode(Model.mode)
     /* Switch to Config mode showing a particular config slide. */
@@ -433,7 +435,7 @@ module Update = {
 
 module Selection = {
   open Cursor;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Scratch(ScratchMode.Selection.t)
     | Exercises(ExercisesMode.Selection.t)
@@ -693,19 +695,11 @@ module View = {
         [
           select(
             ~attrs=[
-              Attr.on_change(_ =>
+              Attr.on_change_js_of_ocaml(_ =>
                 fun
                 | "Scratch" => inject(Update.SwitchMode(Scratch))
                 | "Documentation" => inject(Update.SwitchMode(Documentation))
-                | "Tutorial" =>
-                  // Default the sidebar to the task reference panel so
-                  // tutorial users see the reference material on entry.
-                  Ui_effect.Many([
-                    inject(Update.SwitchMode(Tutorial)),
-                    globals.inject_global(
-                      Set(Sidebar(SwitchPanel(TaskReference))),
-                    ),
-                  ])
+                | "Tutorial" => inject(Update.SwitchMode(Tutorial))
                 | "Exercises" => inject(Update.SwitchMode(Exercises))
                 | "Configuration" => inject(Update.SwitchMode(Config))
                 | _ => failwith("Invalid mode")

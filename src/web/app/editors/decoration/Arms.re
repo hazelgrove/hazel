@@ -45,10 +45,7 @@ let rep_tips = (tiles: tile_data) => {
 let min_col = (~first: Point.t, ~last: Point.t, ~rows: Rows.t): int =>
   min(
     first.col,
-    Rows.min_content_start(
-      ListUtil.range(~lo=first.row, last.row + 1),
-      rows,
-    ),
+    Rows.min_content_start(List.range(first.row, last.row + 1), rows),
   );
 
 /* Truncate a term extent's right edge at a completion clip point
@@ -216,12 +213,12 @@ let paths =
     : list(Node.t) =>
   switch (tiles) {
   | [] => []
-  | [(id, {out: mold_out, _}, _), ..._] =>
+  | [(id, { out: mold_out, _ }, _), ..._] =>
     let sort = refine_sort(id, mold_out);
     let shards = shards_of_tiles(tiles);
     assert(shards != []);
     let path_cls = ["child-line", Sort.class_of(sort)] @ line_clss;
-    let hx = Stdlib.abs_float(ShardDec.offset_of(fst(rep_tips(tiles))));
+    let hx = Float.abs(ShardDec.offset_of(fst(rep_tips(tiles))));
     let min_col = min_col(~first, ~last, ~rows);
     let shard_rows = Shards.split_by_row(shards);
     List.concat([
@@ -233,7 +230,7 @@ let paths =
         ~last=snd(List.hd_exn(shards)).origin,
       )
       |> Option.to_list,
-      r_path(~hx, ~min_col, ~first=snd(ListUtil.last(shards)).last, ~last)
+      r_path(~hx, ~min_col, ~first=snd(List.last_exn(shards)).last, ~last)
       |> Option.to_list,
       inner_lines(~hx, ~min_col, ~shard_rows),
     ])
@@ -331,10 +328,9 @@ let term =
   let is_module_or_sig = Language.Any.is_module_or_sig(any_term);
   let is_semi = Tile.is_semi(tile);
   let is_not_semi_tile = ((tid, _, _)) =>
-    switch (TermData.root_tile(tid, term_data)) {
-    | Some(t) => !Tile.is_semi(t)
-    | None => true
-    };
+    Option.for_all(TermData.root_tile(tid, term_data), ~f=t =>
+      !Tile.is_semi(t)
+    );
 
   if (is_module_or_sig && is_semi) {
     let measured_root = {
@@ -420,7 +416,7 @@ let completion_clip =
   if (Tile.is_complete(t)) {
     None;
   } else {
-    switch (ListUtil.last_opt(Tile.right_missing_shards(t))) {
+    switch (List.last(Tile.right_missing_shards(t))) {
     | None => None
     | Some(sh) =>
       let i = Tile.r_shard(sh);
@@ -489,7 +485,7 @@ let simple_arm =
       (first, last): (Point.t, Point.t),
     )
     : list(Node.t) => {
-  let hx = Stdlib.abs_float(ShardDec.offset_of(Some(Left))); // always left-convex
+  let hx = Float.abs(ShardDec.offset_of(Some(Left))); // always left-convex
   let min_col = min_col(~first, ~last, ~rows);
   switch (l_path(~flip=true, ~hx, ~min_col, ~first, ~last)) {
   | Some((orig, path)) => [
@@ -662,10 +658,10 @@ module Indicated = {
       [];
     } else {
       switch (Indicated.for_decoration(z)) {
-      | Some({piece: Tile(t) as p, _}) =>
+      | Some({ piece: Tile(t) as p, _ }) =>
         let clip_right = completion_clip(~syntax, ~completion, t);
         of_piece(~refine_sort, ~font_metrics, ~syntax, ~clip_right, p);
-      | Some({piece: p, _}) =>
+      | Some({ piece: p, _ }) =>
         of_piece(~refine_sort, ~font_metrics, ~syntax, p)
       | None => []
       };
@@ -685,7 +681,7 @@ module Indicated = {
       [];
     } else {
       switch (Indicated.for_decoration(z)) {
-      | Some({piece: p, _}) when !Piece.is_infix_delimiter_op_prefix(p) =>
+      | Some({ piece: p, _ }) when !Piece.is_infix_delimiter_op_prefix(p) =>
         let rep_id =
           Language.Any.rep_id(Id.Map.find_exn(syntax.terms, Piece.id(p)));
         switch (
@@ -725,8 +721,7 @@ module Indicated = {
         ? "indication-refractored" : "indication";
     let kind_cls =
       refractor_kind
-      |> Option.map(~f=ProjectorCore.Kind.name)
-      |> Option.value(~default="");
+      |> Option.value_map(~default="", ~f=ProjectorCore.Kind.name);
     let cls =
       String.equal(kind_cls, "") ? base_cls : base_cls ++ " " ++ kind_cls;
     /* Simplified style suppresses the shard hexagons: regular terms get just

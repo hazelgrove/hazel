@@ -97,9 +97,8 @@ let watch_width = (~report: int => unit): unit =>
             | Some(code) =>
               let (col_width, _) = JsUtil.font_metrics_from_specimen();
               let px =
-                main##getBoundingClientRect##.right
-                -.
-                code##getBoundingClientRect##.left;
+                Js.to_float(main##getBoundingClientRect##.right)
+                -. Js.to_float(code##getBoundingClientRect##.left);
               Float.(col_width > 0.)
                 ? Some(max(20, Float.to_int(px /. col_width) - 2)) : None;
             };

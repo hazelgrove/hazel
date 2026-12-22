@@ -30,7 +30,8 @@ module ViewCache = {
     model: string,
     view: View.t,
   };
-  let cache: Stdlib.Hashtbl.t(Id.t, entry) = Stdlib.Hashtbl.create(64);
+  let cache: Hashtbl.t(Id.t, entry) =
+    Hashtbl.create(~size=64, (module Id.Key));
 
   let lookup =
       (
@@ -46,7 +47,7 @@ module ViewCache = {
         ~model,
       )
       : option(View.t) =>
-    switch (Stdlib.Hashtbl.find_opt(cache, id)) {
+    switch (Hashtbl.find(cache, id)) {
     | Some(e)
         when
           phys_equal(e.statics_map, statics_map)
@@ -81,10 +82,10 @@ module ViewCache = {
         ~model,
         ~view,
       ) =>
-    Stdlib.Hashtbl.replace(
+    Hashtbl.set(
       cache,
-      id,
-      {
+      ~key=id,
+      ~data={
         statics_map,
         dynamics_map,
         sample_focus,
@@ -119,7 +120,7 @@ let filter_by_visibility =
     : list('a) =>
   switch (visible) {
   | None => data
-  | Some({first, last}) =>
+  | Some({ first, last }) =>
     List.filter(
       ~f=
         item => {
@@ -157,7 +158,7 @@ module Model = {
   /* Is projector indicated and if so what side is the caret on? */
   let indication = (p: option(Indicated.piece), id) =>
     switch (p) {
-    | Some({piece: p, side: d, _}) when Id.equal(Piece.id(p), id) =>
+    | Some({ piece: p, side: d, _ }) when Id.equal(Piece.id(p), id) =>
       Some(Direction.toggle(d))
     | _ => None
     };
@@ -211,7 +212,7 @@ module Model = {
         ~error_ids: list(Id.t),
         ~warning_ids: list(Id.t),
       ) => {
-    let {projectors, measured, term_data, selection_ids, _}: CachedSyntax.t = syntax;
+    let { projectors, measured, term_data, selection_ids, _ }: CachedSyntax.t = syntax;
     /* Where the editor shows each error and warning. A projector hides its
        syntax, so a problem anywhere in it, projectors it folds included, is
        shown at the projector, as next/previous problem finds it. */
@@ -279,7 +280,7 @@ let backing_deco =
 let projector_clss =
     (
       ~view_error: bool=false,
-      {kind, sort, indication, selected, error, warning}: Model.status,
+      { kind, sort, indication, selected, error, warning }: Model.status,
     ) =>
   ["projector", ProjectorCore.Kind.name(kind), Sort.show(sort)]
   @ (selected ? ["selected"] : [])
@@ -316,9 +317,9 @@ let view_wrapper =
        * drag-select interaction from being triggered.
        * However, we let right-clicks bubble through so the
        * context menu can be shown. */
-      Attr.on_pointerdown(evt =>
+      Attr.on_pointerdown_js_of_ocaml(evt =>
         switch (Pointer.Event.mk(evt)) {
-        | {button: Right, _} => Effect.Ignore /* Let right-clicks bubble for context menu */
+        | { button: Right, _ } => Effect.Ignore /* Let right-clicks bubble for context menu */
         | _ =>
           Effect.Many([
             Effect.Stop_propagation,
@@ -379,7 +380,7 @@ let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
     ~attrs=[
       Attr.classes(["below-wrapper"]),
       /* Gates the scroll-affordance fade (proj-probe.css .at-bottom). */
-      Attr.on_scroll(evt => {
+      Attr.on_scroll_js_of_ocaml(evt => {
         JsUtil.sync_at_bottom_class(evt);
         Effect.Ignore;
       }),
@@ -570,7 +571,7 @@ let split_views =
       ~core_settings: Language.CoreSettings.t,
       ~drawers=View.no_drawers,
       ~skip_inline: bool,
-      {p, offside_base, measurement, status, _} as projector_data: Model.projector_data,
+      { p, offside_base, measurement, status, _ } as projector_data: Model.projector_data,
       projector_list: list(Id.t),
     )
     : (Node.t, option(Node.t)) => {
@@ -669,7 +670,7 @@ let all =
            ),
        )
     |> List.unzip;
-  let overlay_views = List.filter_map(~f=Fn.id, overlay_views);
+  let overlay_views = List.filter_opt(overlay_views);
   [
     div_c(
       "projectors",
@@ -680,9 +681,25 @@ let all =
 
 let move_dir = (key: Key.t): option(Direction.t) =>
   switch (key) {
-  | {key: D("ArrowLeft"), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Up, _} =>
+  | {
+      key: D("ArrowLeft"),
+      sys: _,
+      shift: Up,
+      meta: Up,
+      ctrl: Up,
+      alt: Up,
+      _,
+    } =>
     Some(Left)
-  | {key: D("ArrowRight"), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Up, _} =>
+  | {
+      key: D("ArrowRight"),
+      sys: _,
+      shift: Up,
+      meta: Up,
+      ctrl: Up,
+      alt: Up,
+      _,
+    } =>
     Some(Right)
   | _ => None
   };
@@ -704,7 +721,7 @@ let key_handoff =
     Siblings.neighbors(editor.state.zipper.relatives.siblings),
   ) {
   | _ when z.caret != Outer => None
-  | (Some(Left), (Some(Projector({id, kind, _})), _)) =>
+  | (Some(Left), (Some(Projector({ id, kind, _ })), _)) =>
     let (module P) = ProjectorInit.to_module(kind);
     let idx =
       List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))
@@ -712,7 +729,7 @@ let key_handoff =
       |> Option.value_exn;
     Option.is_some(P.focusable.keyboard)
       ? Some(Focus(idx, kind, Some(Right))) : None;
-  | (Some(Right), (_, Some(Projector({id, kind, _})))) =>
+  | (Some(Right), (_, Some(Projector({ id, kind, _ })))) =>
     let (module P) = ProjectorInit.to_module(kind);
     let idx =
       List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))

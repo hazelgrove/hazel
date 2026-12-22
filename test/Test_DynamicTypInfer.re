@@ -9,7 +9,7 @@ let evaluate_probes = (code: string): (Sample.Map.t, Statics.Map.t) => {
   switch (Parser.to_zipper(~root=Exp, code)) {
   | None => failf("did not parse: %s", code)
   | Some(z) =>
-    let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+    let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
     let probe_ids =
       Id.Map.merge_skewed(
         Id.Map.map(Id.Map.of_list(z.refractors.manuals), ~f=_ => ()),
@@ -229,7 +229,7 @@ let uncoloured_tiles_test = (name: string, code: string) =>
         [],
         Test_TypToSegment.tile_ids(seg)
         |> List.filter(~f=id => !Id.Set.mem(dynamic_ids, id))
-        |> List.map(~f=id => Id.str8(id)),
+        |> List.map(~f=Id.str8),
       );
     },
   );

@@ -4,7 +4,7 @@ open Language;
 /* The stepper a probe drawer shows for one sample: the probed expression,
    closed over the sample's values, stepped from there. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   span: Sample.span_ref,
   /* None until the sample is there with its function values, which a
@@ -55,7 +55,7 @@ let closed_exp =
          | Opaque => None
          }
        )
-    |> OptUtil.sequence;
+    |> Option.all;
   info.elab_term |> Substitution.in_exp(Environment.of_list(bindings));
 };
 
@@ -276,7 +276,7 @@ let view =
             ~attrs=[
               Attr.classes(["steps-bar-history"]),
               Attr.title("Keep every step (off: show only the current one)"),
-              Attr.on_mousedown(_ => set(ShowRecord)),
+              Attr.on_mousedown_js_of_ocaml(_ => set(ShowRecord)),
             ],
             [
               Widgets.toggle("", evaluation.stepper_history, _ =>
@@ -290,7 +290,7 @@ let view =
             ~attrs=[
               Attr.classes(["steps-bar-close"]),
               Attr.title("Close the stepper"),
-              Attr.on_click(_ => close),
+              Attr.on_click_js_of_ocaml(_ => close),
             ],
             [text("×")],
           ),
