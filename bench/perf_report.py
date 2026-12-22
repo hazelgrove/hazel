@@ -673,6 +673,9 @@ def render_editor(editor, lines, harness):
     if not editor["available"]:
         lines.extend([unavailable(editor, harness), ""])
         return  # the base has no pass to show
+    note = harness_note(harness)
+    if note:
+        lines.extend([note, ""])
     lines.extend([f"Primed statics and syntax passes. Changes of at least "
                   f"{EDITOR_CALL_PCT:g}% are significant independently of timing.", "",
                   "| Pass | Base | Head | Δ% | |", "|:--|--:|--:|--:|:-:|"])

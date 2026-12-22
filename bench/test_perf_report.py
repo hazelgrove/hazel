@@ -626,6 +626,15 @@ class EditorSmokeCheck(unittest.TestCase):
 
 
 class Rendering(unittest.TestCase):
+    def test_every_section_says_the_base_used_its_own_harness(self):
+        for key in pr.NAME:
+            with self.subTest(key=key):
+                rep = report()
+                self.assertNotIn("measured with its own", pr.render(rep))
+                rep["harness"][key]["used"] = "base"
+                self.assertIn("The base was measured with its own "
+                              f"`{pr.HARNESS_FILE[key]}`", pr.render(rep))
+
     def test_code_span(self):
         self.assertEqual(pr.code("a.hz"), "`a.hz`")
         self.assertEqual(pr.code("a`b"), "``a`b``")
