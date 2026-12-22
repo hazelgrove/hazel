@@ -95,50 +95,100 @@ let claimed_name = (c: claim): option(LabeledTuple.label) =>
   | Closed => None
   };
 
+/* Some of a tuple's labels: its known names, and whether there is a label
+   hole among them */
+type some_labels = {
+  names: list(LabeledTuple.label),
+  a_hole: bool,
+};
+
+/* Whether some valid fill of the label holes makes one of the first tuple's
+   labels the same as one of the second's. A fill may not repeat a label of
+   its own tuple (has_name). So a hole may be the same only as another hole,
+   or as a name that its own tuple does not have. */
+let may_share_label =
+    (
+      ~has_name1: LabeledTuple.label => bool,
+      labels1: some_labels,
+      ~has_name2: LabeledTuple.label => bool,
+      labels2: some_labels,
+    )
+    : bool => {
+  let may_fill = (has_name, labels, across) =>
+    labels.a_hole
+    && (
+      across.a_hole || List.exists(across.names, ~f=name => !has_name(name))
+    );
+  may_fill(has_name1, labels1, labels2)
+  || may_fill(has_name2, labels2, labels1);
+};
+
 type all_lined_up =
   | Fit(list(slot))
   | MayFit(list(slot))
   | Misfit;
 
 let line_up_all = (cs1: list(claim), cs2: list(claim)): all_lined_up => {
+  let has_name = (claims, name) =>
+    List.exists(claims, ~f=c =>
+      Option.exists(claimed_name(c), ~f=LabeledTuple.equal_label(name))
+    );
   /* A label hole cannot be a name another entry of its own tuple has. */
   let ruled_out = (own: list(claim), hole: claim, across: claim): bool =>
     switch (hole, across) {
     | (Written(_, l), Written(_, l')) =>
       switch (Label.status(l), Label.status(l')) {
-      | (UnknownLabel, Named(name)) =>
-        List.exists(own, ~f=c =>
-          Option.exists(claimed_name(c), ~f=LabeledTuple.equal_label(name))
-        )
+      | (UnknownLabel, Named(name)) => has_name(own, name)
       | (UnknownLabel, NoLabel | UnknownLabel)
       | (Named(_) | NoLabel, _) => false
       }
     | (Written(_), Open | Closed)
     | (Open | Closed, _) => false
     };
-  /* The names the open entries of the other side take from this one */
-  let given = (c: claim, across: claim, names) =>
-    switch (across) {
-    | Open => Option.to_list(claimed_name(c)) @ names
-    | Written(_)
-    | Closed => names
+  /* The labels the open entries of the other side take from this one */
+  let given = (c: claim, across: claim, labels) =>
+    switch (c, across) {
+    | (Written(_, l), Open) =>
+      switch (Label.status(l)) {
+      | Named(name) => {
+          ...labels,
+          names: [name, ...labels.names],
+        }
+      | UnknownLabel => {
+          ...labels,
+          a_hole: true,
+        }
+      | NoLabel => labels
+      }
+    | (Written(_), Written(_) | Closed)
+    | (Open | Closed, _) => labels
     };
   let rec go = (rest1, rest2, ~slots, ~all_known, ~given1, ~given2) =>
     switch (rest1, rest2) {
     | ([], []) =>
-      /* A name each side gives the other would label two entries. */
+      /* A name each side gives the other would label two entries, and holes
+         may be filled to make one. */
       let repeats =
-        !List.is_empty(given1)
-        && !List.is_empty(given2)
+        !List.is_empty(given1.names)
+        && !List.is_empty(given2.names)
         && !
              Set.are_disjoint(
-               String.Set.of_list(given1),
-               String.Set.of_list(given2),
+               String.Set.of_list(given1.names),
+               String.Set.of_list(given2.names),
              );
       if (repeats) {
         Misfit;
+      } else if (all_known
+                 && !
+                      may_share_label(
+                        ~has_name1=has_name(cs1),
+                        given1,
+                        ~has_name2=has_name(cs2),
+                        given2,
+                      )) {
+        Fit(List.rev(slots));
       } else {
-        all_known ? Fit(List.rev(slots)) : MayFit(List.rev(slots));
+        MayFit(List.rev(slots));
       };
     | ([], [_, ..._])
     | ([_, ..._], []) => Misfit
@@ -158,7 +208,11 @@ let line_up_all = (cs1: list(claim), cs2: list(claim)): all_lined_up => {
           ? Misfit : go(~slots=[slot, ...slots], ~all_known=false)
       };
     };
-  go(cs1, cs2, ~slots=[], ~all_known=true, ~given1=[], ~given2=[]);
+  let none = {
+    names: [],
+    a_hole: false,
+  };
+  go(cs1, cs2, ~slots=[], ~all_known=true, ~given1=none, ~given2=none);
 };
 
 /* How freely an entry can be placed, once no name is on both sides any more.
@@ -406,20 +460,19 @@ let extension = (left: list(t('e)), right: list(t('e))): list(t('e)) => {
   |> List.map(~f=snd);
 };
 
-/* Whether some valid fill of an unknown label makes extending left with
-   right join two entries under one label. A fill may not duplicate a label
-   on its own side, so an unknown label joins only an unknown label across,
-   or a label named across that its own side does not name. */
 let extension_may_collide =
     (~label_unknown, left: list(t('e)), right: list(t('e))): bool => {
-  let names = entries => List.filter_map(entries, ~f=known_label_name);
-  let may_join = (side, across) =>
-    List.exists(side, ~f=label_unknown)
-    && (
-      List.exists(across, ~f=label_unknown)
-      || List.exists(names(across), ~f=name =>
-           !List.mem(names(side), name, ~equal=String.equal)
-         )
-    );
-  may_join(left, right) || may_join(right, left);
+  let labels = entries => {
+    names: List.filter_map(entries, ~f=known_label_name),
+    a_hole: List.exists(entries, ~f=label_unknown),
+  };
+  let has_name = (labels, name) =>
+    List.mem(labels.names, name, ~equal=LabeledTuple.equal_label);
+  let (left, right) = (labels(left), labels(right));
+  may_share_label(
+    ~has_name1=has_name(left),
+    left,
+    ~has_name2=has_name(right),
+    right,
+  );
 };

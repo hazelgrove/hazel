@@ -105,7 +105,8 @@ let entry_may_fit:
 
 /* A tuple's entries in the order of the product's they go with
    (TupleEntry.arrange), an entry without a label with the name of its
-   place. A tuple of another size is left as it is. */
+   place, unless a label hole in the tuple could still be filled with it. A
+   tuple of another size is left as it is. */
 let align_entries:
   (list(TupleEntry.t(t)), list(TupleEntry.t('e))) =>
   list(TupleEntry.t('e));

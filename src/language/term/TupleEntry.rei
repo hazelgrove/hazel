@@ -51,7 +51,8 @@ let may_line_up: (claim, claim) => bool;
    the labels a tuple that is both would have. Besides line_up of each pair
    of entries, no tuple has a label twice: (?, a=Int) and (a=Int, ?) do not
    fit, as both entries would be labeled a, nor can a label hole be a name
-   that its own tuple has already. A label one tuple repeats by itself is an
+   that its own tuple has already. (a=Int, ?) and (1, ?=2) may not fit: the
+   hole could be filled with a. A label one tuple repeats by itself is an
    error of its own, and is not counted. */
 type all_lined_up =
   | Fit(list(slot))

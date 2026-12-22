@@ -1027,6 +1027,9 @@ and uexp_to_info_map =
       let expected_labels =
         LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ana, es);
       let original_labels = List.map(~f=TupleEntry.known_label_name, es);
+      /* A label hole could still be filled with a label inferred for another
+         entry, which then has it only in its type. */
+      let labels_known = !List.exists(es, ~f=TupleEntry.label_unknown);
       let repeated = LabeledTupleStaticsHelpers.repeated_labels(es);
       let (inferred_es, ana_tys, fits_without_unexpected) =
         LabeledTupleStaticsHelpers.match_entries(
@@ -1080,7 +1083,9 @@ and uexp_to_info_map =
                 switch (inferred_label) {
                 | Some(name) => (
                     with_label(Some(Label.temp(Label(name)))),
-                    TupleEntry.labeled(name, value_elab),
+                    labels_known
+                      ? TupleEntry.labeled(name, value_elab)
+                      : Unlabeled(value_elab),
                     CoCtx.empty,
                     m,
                   )
@@ -3297,6 +3302,8 @@ and upat_to_info_map =
       let expected_labels =
         LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ana, ps);
       let original_labels = List.map(~f=TupleEntry.known_label_name, ps);
+      /* As for expressions */
+      let labels_known = !List.exists(ps, ~f=TupleEntry.label_unknown);
       let repeated = LabeledTupleStaticsHelpers.repeated_labels(ps);
       let (inferred_ps, modes, fits_without_unexpected) =
         LabeledTupleStaticsHelpers.match_entries(
@@ -3351,7 +3358,9 @@ and upat_to_info_map =
                 switch (inferred_label) {
                 | Some(name) => (
                     Some(Label.temp(Label(name))),
-                    TupleEntry.labeled(name, value_elab),
+                    labels_known
+                      ? TupleEntry.labeled(name, value_elab)
+                      : Unlabeled(value_elab),
                     m,
                   )
                 | None => (None, Unlabeled(value_elab), m)

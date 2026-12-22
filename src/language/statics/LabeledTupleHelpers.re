@@ -15,13 +15,7 @@ let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
     switch (Typ.term_of(MatchedTyp.head_of_whnf(ctx, normalized))) {
     | Prod(tys) =>
       let align_entry = (expected_entry, entry: TupleEntry.t(Exp.t)) =>
-        switch (Typ.match_tup_label(expected_entry)) {
-        | Some((label, inner_ty)) =>
-          TupleEntry.with_inferred_label(label, entry)
-          |> TupleEntry.map(align(inner_ty))
-        | None =>
-          TupleEntry.map(align(TupleEntry.value(expected_entry)), entry)
-        };
+        TupleEntry.map(align(TupleEntry.value(expected_entry)), entry);
       switch (exp.term) {
       | Parens(inner) => Ok(align(expected_ty, inner))
       | Tuple(ds) =>

@@ -44,16 +44,35 @@ let test_arrange = (name, places, entries, expected) =>
     )
   );
 
-/* What line_up_all says, checked on all tuples of up to three entries against
-   what the arrangements of them are */
-let arrange_finds_what_fits = () => {
-  let labels = ["", any, "a", "b", "_", "?"];
+/* All tuples of n labels, none with a label twice */
+let tuples = (n: int): list(list(string)) => {
   let rec lists = n =>
     n == 0
       ? [[]]
       : List.concat_map(lists(n - 1), ~f=rest =>
-          List.map(labels, ~f=l => [l, ...rest])
+          List.map(["", any, "a", "b", "_", "?"], ~f=l => [l, ...rest])
         );
+  List.filter(lists(n), ~f=labels =>
+    List.filter(labels, ~f=l => List.mem(["a", "b"], l, ~equal=String.equal))
+    |> List.contains_dup(~compare=String.compare)
+    |> (!)
+  );
+};
+let written = String.concat(~sep=", ");
+
+let line_up_all = (places: list(string), entries: list(string)) =>
+  TupleEntry.line_up_all(
+    List.map(places, ~f=place),
+    List.map(entries, ~f=entry),
+  );
+let may_fit = (places, entries) =>
+  switch (line_up_all(places, entries)) {
+  | Fit(_)
+  | MayFit(_) => true
+  | Misfit => false
+  };
+
+let arrange_finds_what_fits = () => {
   let rec insert = (x, xs) =>
     switch (xs) {
     | [] => [[x]]
@@ -66,55 +85,92 @@ let arrange_finds_what_fits = () => {
     List.fold(~init=[[]], ~f=(acc, x) =>
       List.concat_map(acc, ~f=insert(x))
     );
-  let distinct = xs =>
-    List.filter(xs, ~f=l => List.mem(["a", "b"], l, ~equal=String.equal))
-    |> List.contains_dup(~compare=String.compare)
-    |> (!);
-  let may_fit = (places, entries) =>
-    switch (
-      TupleEntry.line_up_all(
-        List.map(places, ~f=place),
-        List.map(entries, ~f=entry),
-      )
-    ) {
-    | Fit(_)
-    | MayFit(_) => true
-    | Misfit => false
-    };
   let sorted = List.sort(~compare=String.compare);
-  List.iter(
-    [1, 2, 3],
-    ~f=n => {
-      let tuples = List.filter(lists(n), ~f=distinct);
-      List.iter(tuples, ~f=places =>
-        List.iter(
-          tuples,
-          ~f=entries => {
-            let arranged =
-              arrange(places, List.map(entries, ~f=l => (l, l)));
-            let written = String.concat(~sep=", ");
-            let shown = () =>
-              Printf.sprintf(
-                "(%s) at (%s) goes to (%s)",
-                written(entries),
-                written(places),
-                written(arranged),
-              );
-            if (!List.equal(String.equal, sorted(entries), sorted(arranged))) {
-              failf("%s, which has other entries", shown());
-            };
-            if (may_fit(places, entries)
-                && !List.equal(String.equal, entries, arranged)) {
-              failf("%s, though it may fit as it is", shown());
-            };
-            if (!may_fit(places, arranged)
-                && List.exists(orders(entries), ~f=may_fit(places))) {
-              failf("%s, though it may fit in another order", shown());
-            };
-          },
-        )
+  let check = (places, entries) => {
+    let arranged = arrange(places, List.map(entries, ~f=l => (l, l)));
+    let fails = why =>
+      failf(
+        "(%s) at (%s) goes to (%s), %s",
+        written(entries),
+        written(places),
+        written(arranged),
+        why,
       );
-    },
+    if (!List.equal(String.equal, sorted(entries), sorted(arranged))) {
+      fails("which has other entries");
+    };
+    if (may_fit(places, entries)
+        && !List.equal(String.equal, entries, arranged)) {
+      fails("though it may fit as it is");
+    };
+    if (!may_fit(places, arranged)
+        && List.exists(orders(entries), ~f=may_fit(places))) {
+      fails("though it may fit in another order");
+    };
+  };
+  List.iter([1, 2, 3], ~f=n =>
+    List.iter(tuples(n), ~f=places =>
+      List.iter(tuples(n), ~f=check(places))
+    )
+  );
+};
+
+/* Filling the label holes changes no answer but "not known yet", and that one
+   is given only where some fill fits. */
+let fills_keep_the_answer = () => {
+  let rec fills = (used, labels) =>
+    switch (labels) {
+    | [] => [[]]
+    | ["?", ...rest] =>
+      List.filter(["a", "b", "c", "_"], ~f=l =>
+        !List.mem(used, l, ~equal=String.equal)
+      )
+      |> List.concat_map(~f=l =>
+           fills(String.equal(l, "_") ? used : [l, ...used], rest)
+           |> List.map(~f=rest => [l, ...rest])
+         )
+    | [l, ...rest] => fills(used, rest) |> List.map(~f=rest => [l, ...rest])
+    };
+  let fills = labels =>
+    fills(labels |> List.filter(~f=l => !String.equal(l, "_")), labels);
+  let check = (places, entries) => {
+    let filled = List.cartesian_product(fills(places), fills(entries));
+    let fails = (places', entries') =>
+      failf(
+        "(%s) at (%s) lines up otherwise as (%s) at (%s)",
+        written(entries),
+        written(places),
+        written(entries'),
+        written(places'),
+      );
+    let all_known = ((places, entries)) =>
+      switch (line_up_all(places, entries)) {
+      | Fit(_) => true
+      | Misfit => false
+      | MayFit(_) => failf("a hole is left")
+      };
+    switch (line_up_all(places, entries)) {
+    | Fit(_) =>
+      List.find(filled, ~f=fill => !all_known(fill))
+      |> Option.iter(~f=((ps, es)) => fails(ps, es))
+    | Misfit =>
+      List.find(filled, ~f=all_known)
+      |> Option.iter(~f=((ps, es)) => fails(ps, es))
+    | MayFit(_) =>
+      if (List.for_all(filled, ~f=all_known)
+          || !List.exists(filled, ~f=all_known)) {
+        failf(
+          "(%s) at (%s) is known, whatever the holes are",
+          written(entries),
+          written(places),
+        );
+      }
+    };
+  };
+  List.iter([1, 2, 3], ~f=n =>
+    List.iter(tuples(n), ~f=places =>
+      List.iter(tuples(n), ~f=check(places))
+    )
   );
 };
 
@@ -219,6 +275,12 @@ let tests = (
       "Entries fit as arranged if they do in any order",
       `Quick,
       arrange_finds_what_fits,
+    ),
+    /* 2782/F88 */
+    test_case(
+      "Whether entries fit does not change as their label holes are filled",
+      `Quick,
+      fills_keep_the_answer,
     ),
     test_case(
       "extension: repeated label in e2, last binding wins",
