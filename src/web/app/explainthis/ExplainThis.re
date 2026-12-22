@@ -1749,7 +1749,7 @@ let decide =
       )
     };
   | Some(InfoTPat(info)) =>
-    switch (info.user_term.term) {
+    switch (TPat.unwrap_parens(info.user_term).term) {
     | Invalid(_) => Prose("Type names must begin with a capital letter")
     | EmptyHole => get_message(HoleTPat.empty_hole_tpats)
     | MultiHole(_) => get_message(HoleTPat.multi_hole_tpats)

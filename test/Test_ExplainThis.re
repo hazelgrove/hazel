@@ -1259,11 +1259,69 @@ let narrow_color_map_tests = [
   ),
 ];
 
+/* 2254/F156: the parentheses of a binder explain what they hold. */
+let parenthesized_binders = () =>
+  List.iter(
+    [
+      "typfun (a, b) -> 0",
+      "typfun ((a, b)) -> 0",
+      "typfun (a) -> 0",
+      "type T = abs (a, b) -> a in 0",
+    ],
+    ~f=src => {
+      let term =
+        switch (Haz3lcore.Parser.to_term(src, ~root=Exp)) {
+        | Some(e) => e
+        | None => Alcotest.fail("Failed to parse: " ++ src)
+        };
+      let info_map = statics(term);
+      let form = info =>
+        doc_of(~docs, info)
+        |> Option.map(~f=(d: ET.doc) =>
+             Web.ExplainThisForm.show_form_id(d.form.id)
+           );
+      let parens =
+        Id.Map.data(info_map)
+        |> List.filter_map(~f=(info: Info.t) =>
+             switch (info) {
+             | InfoTPat({ user_term: { term: Parens(inner), _ }, _ }) =>
+               Some((info, inner))
+             | _ => None
+             }
+           );
+      Alcotest.(check(bool))(
+        src ++ ": has a parenthesized binder",
+        false,
+        List.is_empty(parens),
+      );
+      List.iter(
+        parens,
+        ~f=((info, inner)) => {
+          Alcotest.(check(bool))(
+            src ++ ": documented",
+            true,
+            Option.is_some(form(info)),
+          );
+          Alcotest.(check(option(string)))(
+            src ++ ": as what it holds",
+            Option.bind(Id.Map.find(info_map, TPat.rep_id(inner)), ~f=form),
+            form(info),
+          );
+        },
+      );
+    },
+  );
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
     QCheck_alcotest.to_alcotest(qcheck_explainthis_does_not_crash),
+    Alcotest.test_case(
+      "a parenthesized binder is explained as what it holds",
+      `Quick,
+      parenthesized_binders,
+    ),
     Alcotest.test_case("negation labels re-kind by class", `Quick, () =>
       negation_labels()
     ),
