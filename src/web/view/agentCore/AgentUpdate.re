@@ -116,6 +116,7 @@ let update =
     let msg =
       Message.Utils.mk_slash_command_output_message(~payload, ~content);
     (Utils.append_message(~chat_id, msg, model), editor |> Updated.return);
+  /* These only schedule AppendSlashCommandOutput; the model does not change. */
   | RunSlashCommandHelp(chat_id) =>
     schedule_action(
       Action.AppendSlashCommandOutput(
@@ -123,7 +124,7 @@ let update =
         HelpOutput(ChatSlashCommands.help_payload()),
       ),
     );
-    (model, editor |> Updated.return);
+    (model, editor |> Updated.return_quiet(~logged=true));
   | RunSlashCommandCost(chat_id) =>
     let chat = ChatSystem.Utils.find_chat(chat_id, model.chat_system);
     let payload =
@@ -134,13 +135,13 @@ let update =
     schedule_action(
       Action.AppendSlashCommandOutput(chat_id, CostOutput(payload)),
     );
-    (model, editor |> Updated.return);
+    (model, editor |> Updated.return_quiet(~logged=true));
   | RunSlashCommandShowKey(chat_id) =>
     let key = Option.value(settings.agent_globals.api_key, ~default="");
     schedule_action(
       Action.AppendSlashCommandOutput(chat_id, KeyOutput(key)),
     );
-    (model, editor |> Updated.return);
+    (model, editor |> Updated.return_quiet(~logged=true));
   | RunSlashCommandFetchCredits(chat_id) =>
     switch (settings.agent_globals.api_key) {
     | None =>
@@ -150,14 +151,14 @@ let update =
           SlashError("Set an OpenRouter API key first."),
         ),
       );
-      (model, editor |> Updated.return);
+      (model, editor |> Updated.return_quiet(~logged=true));
     | Some(api_key) =>
       AgentSlashFormat.fetch_credits_for_slash(
         ~api_key,
         ~chat_id,
         ~schedule_action,
       );
-      (model, editor |> Updated.return);
+      (model, editor |> Updated.return_quiet(~logged=true));
     }
   | RunSlashCommandFetchUsage(chat_id) =>
     switch (settings.agent_globals.api_key) {
@@ -168,14 +169,14 @@ let update =
           SlashError("Set an OpenRouter API key first."),
         ),
       );
-      (model, editor |> Updated.return);
+      (model, editor |> Updated.return_quiet(~logged=true));
     | Some(api_key) =>
       AgentSlashFormat.fetch_key_for_slash(
         ~api_key,
         ~chat_id,
         ~schedule_action,
       );
-      (model, editor |> Updated.return);
+      (model, editor |> Updated.return_quiet(~logged=true));
     }
   | HandleChatNamingResponse(title, chat_id) =>
     let chat_system =

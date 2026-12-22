@@ -1402,6 +1402,29 @@ let tests = (
       },
     ),
     test_case(
+      "running a slash command that only fetches its output is not undoable",
+      `Quick,
+      () => {
+        let m = apply(apply(mk_model(), insert("1")), undo);
+        let id = scratchpad_of(m).agent.chat_system.current;
+        List.iter(
+          ~f=
+            ((label, a)) => {
+              let after = apply(m, Editors(Scratch(AgentAction(a))));
+              check(int, label ++ ": no undo entry", 0, undo_len(after));
+              check(int, label ++ ": redo kept", 1, redo_len(after));
+            },
+          [
+            ("help", Agent.Update.Action.RunSlashCommandHelp(id)),
+            ("cost", RunSlashCommandCost(id)),
+            ("key", RunSlashCommandShowKey(id)),
+            ("credits", RunSlashCommandFetchCredits(id)),
+            ("usage", RunSlashCommandFetchUsage(id)),
+          ],
+        );
+      },
+    ),
+    test_case(
       "undo after pasting over part of a word restores the word",
       `Quick,
       () => {
