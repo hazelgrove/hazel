@@ -344,6 +344,18 @@ type tpat =
   | [@weight 0] BinHoleTPat(tpat, tpat) /* concave grout (the `⧖` marker) */
   | VarTPat([@gen Var.gen] string);
 
+/* The ppx builds a generator for every payload before it looks at the
+ * weights, and for a recursive type that is a whole tree. For a constructor
+ * at [@weight 0] nothing ever draws from it, so don't build it.
+ *
+ * Here, that is fuel 0: only `BinHoleTPat` recurses, so the leaves are all a
+ * type pattern can be. The derived gen_tpat would build a new tree on every
+ * draw, to a depth taken from QCheck's size. */
+let gen_tpat = gen_tpat_sized(0);
+/* And below, this for each payload. */
+let not_generated: 'a. QCheck.Gen.t('a) = _ =>
+  failwith("AST.not_generated: drew a constructor at [@weight 0]");
+
 [@deriving (show({ with_path: false }), sexp, qcheck, eq)]
 type typ =
   | ParenTyp(typ)
@@ -369,7 +381,7 @@ type typ =
   | ArrayType(typ)
   | ArrowType(typ, typ)
   /* Not generated, like `BinHoleTPat`. */
-  | [@weight 0] BinHoleTyp(typ, typ) /* concave grout (the `⧖` marker) */
+  | [@weight 0] BinHoleTyp([@gen not_generated] typ, [@gen not_generated] typ) /* concave grout (the `⧖` marker) */
   | TypVar([@gen Var.gen] string)
   | InvalidTyp([@gen gen_invalid_token] string)
   | PolyType(tpat, typ)
@@ -378,7 +390,7 @@ type typ =
      differences no other type can (an inserted cast re-read as an
      ascription turns `0` into `0.0` inside it).
      TODO: generate once proofs are separate from expressions (#2753). */
-  | [@weight 0] ProofOfType(exp)
+  | [@weight 0] ProofOfType([@gen not_generated] exp)
   /* Also injected as tuple fields via TupleType above. */
   | LabelType([@gen Label.gen] string)
   | ExplicitNonlabelType
@@ -407,7 +419,7 @@ and pat =
   | AscPat(pat, typ)
   | EmptyHolePat
   /* Not generated, like `BinHoleTPat`. */
-  | [@weight 0] BinHolePat(pat, pat) /* concave grout (the `⧖` marker) */
+  | [@weight 0] BinHolePat([@gen not_generated] pat, [@gen not_generated] pat) /* concave grout (the `⧖` marker) */
   | WildPat
   | AtomPat([@gen gen_ppx_atom] Language.Atom.t)
   | VarPat([@gen Var.gen] string)
@@ -464,7 +476,7 @@ and exp =
   | Let(pat, exp, exp)
   | Theorem(pat, exp, exp)
   /* Not generated, for the same reason as `ProofOfType`. */
-  | [@weight 0] ProofObject(exp)
+  | [@weight 0] ProofObject([@gen not_generated] exp)
   /* Named funs print as plain `fun`. */
   | Fun(pat, exp, [@gen QCheck.Gen.option(Var.gen)] option(string))
   | ForallExp(pat, exp)
@@ -495,7 +507,7 @@ and exp =
   | Asc(exp, typ)
   | EmptyHole
   /* Not generated, like `BinHoleTPat`. */
-  | [@weight 0] BinHole(exp, exp) /* concave grout: an operator hole (the `⧖` marker) */
+  | [@weight 0] BinHole([@gen not_generated] exp, [@gen not_generated] exp) /* concave grout: an operator hole (the `⧖` marker) */
   | Filter(filter_action, exp, exp)
   /* Prints as a bare name. */
   | BuiltinFun([@gen Var.gen] string)
@@ -548,7 +560,7 @@ and sig_item =
 
 /* The derived generators build their whole frequency tree before the first
  * draw, about positions^levels closures. Fuel halves at each level, so fuel
- * 5 is three levels (5, 2, 1) and takes about 0.5 GB; 8 adds a fourth and
+ * 5 is three levels (5, 2, 1) and takes about 0.7 GB; 8 adds a fourth and
  * runs out of memory. So the fuel is fixed, and each tree is built once, on
  * first use. Bound here, before the curated generators below shadow the
  * derived names. */
