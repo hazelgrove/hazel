@@ -163,6 +163,7 @@ test('memory limits the default number of processes', () => {
   assert.equal(count(14.5, { DUNE_JOBS: '16' }), 4);
   assert.equal(count(60, { DUNE_JOBS: '16' }), 16);
   assert.equal(count(2, { DUNE_JOBS: '16' }), 1);
+  assert.equal(count(0, { DUNE_JOBS: '16' }), 1);
   assert.equal(count(2, {}), 1);
   assert.equal(count(2, { HAZEL_TEST_SHARDS: '3' }), 3);
 });

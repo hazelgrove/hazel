@@ -59,7 +59,7 @@ memory_shards() {
   else
     kib="$(macos_available_kib)"
   fi
-  if ! is_count "$kib"; then
+  if ! [[ "$kib" =~ ^[0-9]+$ ]]; then
     echo 4
     return
   fi
