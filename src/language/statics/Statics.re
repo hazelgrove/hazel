@@ -4105,7 +4105,7 @@ and upat_to_info_map =
           | (Some(ana_ty), _) => Some(elab_typ(ctx, ana_ty))
           | (_, Some({typ: elab_syn_ty, _})) =>
             Some(elab_typ(ctx, elab_syn_ty))
-          | _ => None
+          | (None, None) => None
           }
         };
       add(
