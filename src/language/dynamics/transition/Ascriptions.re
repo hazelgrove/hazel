@@ -14,7 +14,8 @@ open Util.OptUtil.Syntax;
  by ID in probe_map.
 
  The general principle: any case that returns Some(...) should preserve the ID of
- the expression being ascribed (`e` from the outer `Asc(e, t)` pattern). We do this
+ the expression being ascribed (`e` from the outer `Asc(e, t)` pattern), unless `e`
+ itself goes on as a part of the result, as when it is lifted into a record. We do this
  either by returning `Some(e)` directly, or by using `IdTagged.fast_copy(DHExp.rep_id(e), ...)`
  when constructing a new expression structure.
  */
@@ -162,7 +163,9 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     /* Only at a written one-field labeled type, as statics: a recursive
        type that unrolls to one would lift again at each unrolling. Before
        the closure arm, so a function's whole closure becomes the field
-       rather than the record being stuck inside the closure. */
+       rather than the record being stuck inside the closure. The record is
+       new and has a fresh id: the value is still there, under its own id,
+       as the field, which is where a probe on it finds it. */
     | (_, Prod([{ term: TupLabel({ term: Label(l), _ }, field_ty), _ }]))
         when
           lifts_into(l, e)
