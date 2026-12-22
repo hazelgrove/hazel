@@ -634,14 +634,16 @@ module Expansion = {
      shard insertion, so the answers are tabulated once (see
      is_infix_delimiter_op_prefix). */
   let is_leading: Token.t => bool = {
-    let tbl: Stdlib.Hashtbl.t(Token.t, unit) = Stdlib.Hashtbl.create(64);
-    List.iter(expansions, ~f=((t, (_, d): (Label.t, Direction.t))) =>
-      switch (d) {
-      | Left => Stdlib.Hashtbl.replace(tbl, t, ())
-      | Right => ()
-      }
-    );
-    t => Stdlib.Hashtbl.mem(tbl, t);
+    let tbl =
+      expansions
+      |> List.filter_map(~f=((t, (_, d): (Label.t, Direction.t))) =>
+           switch (d) {
+           | Left => Some(t)
+           | Right => None
+           }
+         )
+      |> Hash_set.of_list((module String));
+    t => Hash_set.mem(tbl, t);
   };
 };
 
