@@ -338,7 +338,7 @@ let with_pat_provenance =
     : reuse_map =>
   /* Domains are disjoint: remove_pat_bindings removes exactly the names
    * pat_provenance produces. Prefer the pattern's entry regardless. */
-  Maps.StringMap.add_all(
+  Maps.StringMap.merge_skewed(
     remove_pat_bindings(pat, reuse_map),
     pat_provenance(~source_id, ~flag, pat),
     ~combine=(~key as _, _outer, from_pat) =>
