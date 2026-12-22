@@ -21,6 +21,11 @@ This directory contains the test suite for the Hazel project.
     make test-quick
     ```
 
+- **Run the performance tests, which neither of the above includes:**
+    ```sh
+    make test-perf
+    ```
+
 ### 2. Using the run_tests Script
 
 The `run_tests` script builds with dune and then invokes the test runner,
@@ -142,7 +147,7 @@ build.
 
 ## Architecture
 
-- **`test/dune`** defines the test executable and two dune aliases (`@runtest` for all tests, `@test-quick` for quick tests). The `Makefile` targets invoke these aliases.
+- **`test/dune`** defines the test executable and two dune aliases (`@runtest` for all tests, `@test-quick` for quick tests), and a second, small executable, `perf_budgets.re`, for the budgets, which the `@test-perf` alias runs together with the scaling check. The `Makefile` targets invoke these aliases.
 - **`test/run_node.sh`** is a shared wrapper that runs the compiled JS with the correct Node.js flags (`--stack-size=8192` for deeply recursive tests, `--require idb_stub.js` for IndexedDB globals). Both dune rules and `run_tests` use this script so the flags are defined in one place. It also splits the suite between processes: `SuiteShard.re` picks each one's cases and `merge_junit.js` combines their JUnit reports. `dune build @test/test-run-node` tests the two scripts.
 - **`run_tests`** builds with dune, then calls `run_node.sh` directly, which allows it to forward arbitrary CLI arguments to the test runner.
 
@@ -159,8 +164,8 @@ build.
   `test/dune`; otherwise a change to that file alone does not rerun the suite.
 - Link a new file's tests into `haz3ltest.re`, or into a suite it already runs
   (e.g. `statics/Test_Statics.re`). Dune compiles every file here but links
-  only what `haz3ltest.re` reaches. Both `@runtest` and `@test-quick` use
-  `ocamldep -modules` to check for unreachable tests. Run the check and its
+  only what `haz3ltest.re` or `perf_budgets.re` reaches. Both `@runtest` and
+  `@test-quick` use `ocamldep -modules` to check for unreachable tests. Run the check and its
   regression tests alone with `dune build @test/test-linkage`.
 - Use the [Alcotest](https://github.com/mirage/alcotest) API for defining test cases.
 - Tag a test `` `Slow `` if it is heavy next to the rest of the quick set:
@@ -172,8 +177,8 @@ build.
 
 ## Performance Budgets
 
-`evaluator/Test_PerfBudgets.re` (quick suite) fails CI when the evaluator does
-more work than its budget. It counts work, not time, so a count is the same on
+`evaluator/Test_PerfBudgets.re` (run by `make test-perf`) fails CI when the
+evaluator does more work than its budget. It counts work, not time, so a count is the same on
 every machine and run, in two ways: the steps the evaluator's trampoline takes,
 and the term nodes it builds (`IdTagged.built`: each term made fresh, copied or
 rewrapped, each node built with an `IdTagged.FreshGrammar` constructor, and
@@ -199,13 +204,15 @@ Each budget is a ratchet, and the failure message says which way it tripped:
   in the same change (the message suggests a value), so the improvement is
   recorded.
 
-The test log prints each count (`PERF …`). The counts can't see a step that
+`make test-perf` prints each count (`PERF …`). The counts can't see a step that
 got slower, such as extra work inside one step, so time evaluator hot-path
 changes separately (e.g. `hazel bench-eval` before and after).
 
-These budgets are the merge gate. Pull requests into `dev` also get the
-advisory **Performance report** check, which covers more programs and times
-the editor and evaluator; see [docs/performance.md](../docs/performance.md).
+The budgets and the scaling check (`bench/scaling/`) are the performance tests:
+they count work, block merges, and run with `make test-perf`, not with the quick
+or the full suite. [docs/performance.md](../docs/performance.md) has the table of
+what each kind of performance test is for, how long it takes, how to run it and
+how to accept a deliberate change, including the advisory **Performance report**.
 
 ## Troubleshooting
 
@@ -236,4 +243,4 @@ the editor and evaluator; see [docs/performance.md](../docs/performance.md).
 - The test suite uses [junit_alcotest](https://github.com/Khady/ocaml-junit) to generate a `junit.xml` report, which is picked up by CI for test result reporting.
 - Coverage information is uploaded to [Codecov](https://about.codecov.io/) to provide coverage metrics on pull requests.
 - The line-by-line report is also kept for 30 days as a run artifact, `coverage-quick` (Fast checks) or `coverage-full` (Full tests: merge queue and `dev` only), except on fork PRs and pre-land runs. It is one Coveralls JSON file, `<artifact>.json`: `git.head.id` is the commit measured (a PR's head commit on a branch push, but the queue's merge commit in the merge queue), and each of `source_files` has a repo path `name` and a `coverage` entry per line (`null`: nothing instrumented; `0`: some code on the line never ran), though the lexer and parser are listed as their generated `Lexer.ml` and `Parser.ml`, whose lines don't match `Lexer.mll` and `Parser.mly`, and the build-generated `src/web/BuildInfo.ml` and `src/web/util/CoverageHook.re` aren't in the repo.
-  Fetch it with `gh run download <run-id> -n coverage-quick`, finding the run with `gh run list --workflow ci.yml --commit <full-sha>`. If that lists several runs, only one that ran the check, with its tests passing, has the artifact; a run that reused an earlier pass skipped the check. For a commit on `dev`, look for the merge queue's run first.
+  Fetch it with `gh run download <run-id> -n coverage-quick`, finding the run with `gh run list --workflow ci.yml --commit <full-sha>`. If that lists several runs, only one that ran the check, with its quick (or full) tests passing, has the artifact; a run that reused an earlier pass skipped the check. For a commit on `dev`, look for the merge queue's run first.
