@@ -1548,6 +1548,55 @@ let shrink_and_convert_group = {
           )
         )
       ),
+      test_case("Module terms convert back to the AST", `Quick, () =>
+        MenhirParser.AST.(
+          List.iter(
+            ~f=
+              e =>
+                check(
+                  testable(pp_exp, equal_exp),
+                  "of_core undoes of_menhir_ast",
+                  e,
+                  MenhirParser.Conversion.Exp.(of_core(of_menhir_ast(e))),
+                ),
+            [
+              ModuleExp(
+                AscMPat(VarMPat("M"), TypVar("T")),
+                Undefined,
+                Var("x"),
+              ),
+              Module([
+                ModItemModule(EmptyHoleMPat, Var("x")),
+                ModItemModule(InvalidMPat("_"), Undefined),
+              ]),
+            ],
+          )
+        )
+      ),
+      test_case(
+        "Shrinking a module expression shrinks its binder",
+        `Quick,
+        () => {
+          let with_binder = (mp): MenhirParser.AST.exp =>
+            ModuleExp(mp, EmptyHole, Undefined);
+          MenhirParser.AST.(
+            check(
+              list(testable(pp_exp, equal_exp)),
+              "shrinks",
+              [
+                EmptyHole,
+                Undefined,
+                with_binder(VarMPat("M")),
+                with_binder(AscMPat(VarMPat("x"), TypVar("x"))),
+              ],
+              shrinks(
+                shrink_exp,
+                with_binder(AscMPat(VarMPat("M"), TypVar("x"))),
+              ),
+            )
+          );
+        },
+      ),
       /* Menhir has no `⧖` in module binders. */
       test_case("A module binder's multi-hole does not convert", `Quick, () =>
         check_raises("raises", Failure("MultiHole not supported"), () =>
