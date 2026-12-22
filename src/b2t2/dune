@@ -9,9 +9,11 @@
  (libraries core haz3lcore)
  (js_of_ocaml)
  (instrumentation
-  (backend bisect_ppx))
+  (backend bisect_ppx --exclusions scripts/bisect.exclude)
+  (deps %{project_root}/scripts/bisect.exclude))
  (preprocess
   (pps
+   ppx_fuse_fun
    ppx_yojson_conv
    js_of_ocaml-ppx
    ppx_let
