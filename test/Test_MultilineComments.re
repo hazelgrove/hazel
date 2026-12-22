@@ -132,11 +132,7 @@ let tests = (
         bool,
         "comment rows retained",
         true,
-        StringUtil.plain_search(
-          "# first\n  中🙂\n\nlast #",
-          printed(z),
-          0,
-        )
+        StringUtil.plain_search("# first\n  中🙂\n\nlast #", printed(z), 0)
         >= 0,
       );
     }),
@@ -828,7 +824,7 @@ let tests = (
         Zipper.unselect_and_zip(z)
         |> List.map(~f=(p: Piece.t) =>
              switch (p) {
-             | Grout({shape: Concave, _}) => "_"
+             | Grout({ shape: Concave, _ }) => "_"
              | _ => Option.value(Piece.token_of(p), ~default="?")
              }
            )

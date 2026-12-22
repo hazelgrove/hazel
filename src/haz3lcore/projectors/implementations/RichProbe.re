@@ -12,11 +12,11 @@ module Sexp = Sexplib.Sexp;
      editor-level effects (syntax edits, focus) through its `~parent`
      callback (external_action). */
 module type RichProbe = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type value;
 
   let update: (model, action) => model;
@@ -157,10 +157,7 @@ let pack_renderer =
     id,
     can_handle: (sort, exp) => Option.is_some(R.parse(sort, exp)),
     auto_applies: (sort, exp) =>
-      switch (R.parse(sort, exp)) {
-      | Some(v) => R.auto_applies(v)
-      | None => false
-      },
+      Option.exists(R.parse(sort, exp), ~f=R.auto_applies),
     init_model: (sort, exp) =>
       R.parse(sort, exp)
       |> Option.map(~f=v => PModel(id, model_id, R.init(v))),

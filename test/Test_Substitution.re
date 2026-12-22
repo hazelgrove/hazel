@@ -3,7 +3,38 @@ open Language;
 
 let exp = testable(Fmt.using(Exp.show, Fmt.string), Equality.semantic.exp);
 
+/* Binder names compared exactly, everything else as in `exp`. */
+let named =
+  testable(
+    Fmt.using(Test_Menhir.print_exp, Fmt.string),
+    Equality.equality({
+      ...Equality.semantic_settings,
+      exp_alpha: false,
+    }).
+      exp,
+  );
+
 open IdTagged.FreshGrammar;
+
+let named_case = (name, bindings, into, expected) => {
+  let parse = Test_Evaluator_Prelude.parse_exp;
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let env =
+        Environment.of_bindings(
+          List.map(~f=((x, v)) => (x, parse(v)), bindings),
+        );
+      check(
+        named,
+        into,
+        parse(expected),
+        Substitution.in_exp(env, parse(into)),
+      );
+    },
+  );
+};
 
 let tests = (
   "Substitution",
@@ -97,6 +128,216 @@ let tests = (
             Exp.var("x"),
           );
         check(exp, "x -> 1 in let x = (x, 2) in x", expected, result);
+      },
+    ),
+    named_case(
+      "an argument's free variable is not captured",
+      [("x", "y")],
+      "fun y -> x",
+      "fun y' -> y",
+    ),
+    named_case(
+      "a closed argument renames nothing",
+      [("l", "[1, 2]")],
+      "case l | [] => 0 | x :: xs => x + sum(xs) end",
+      "case [1, 2] | [] => 0 | x :: xs => x + sum(xs) end",
+    ),
+    named_case(
+      "a renamed binder avoids the body's own free variables",
+      [("y", "x")],
+      "fun x -> (x, x', y)",
+      "fun x'' -> (x'', x', x)",
+    ),
+    named_case(
+      "a binder under a renamed one doesn't take the renamed one's new name",
+      [("a", "y"), ("b", "y'")],
+      "fun y -> fun y' -> (a, b, y)",
+      "fun y'' -> fun y''' -> (y, y', y'')",
+    ),
+    /* A renamed binder avoids the expression's free names whatever made
+       it rename: an inserted name the environment already lists, a
+       binding it shadows, or an enclosing binder of the same name. */
+    named_case(
+      "a binder renamed for an already-listed name avoids free names",
+      [("a", "x"), ("x", "1")],
+      "fun x -> (x, x', a)",
+      "fun x'' -> (x'', x', x)",
+    ),
+    named_case(
+      "a binder shadowing a binding avoids free names",
+      [("x", "1")],
+      "fun x -> (x, x')",
+      "fun x'' -> (x'', x')",
+    ),
+    named_case(
+      "a binder shadowing an enclosing binder avoids free names",
+      [],
+      "fun x -> fun x -> x'",
+      "fun x -> fun x'' -> x'",
+    ),
+    named_case(
+      "a free name of the expression renames no binder",
+      [("y", "x")],
+      "(z, fun z -> (z, y))",
+      "(z, fun z -> (z, x))",
+    ),
+    named_case(
+      "every capturing binder of a pattern is renamed",
+      [("z", "(x, y)")],
+      "fun (x, y, w) -> (z, w)",
+      "fun (x', y', w) -> ((x, y), w)",
+    ),
+    /* Through nested tuple and list patterns, a later binder avoids both
+       the names earlier binders were renamed to and the body's free names. */
+    named_case(
+      "a nested pattern's binders avoid earlier renamings and free names",
+      [("z", "x")],
+      "fun (x, [x', y]) -> (x, x', y, x'', z)",
+      "fun (x', [x''', y]) -> (x', x''', y, x'', x)",
+    ),
+    named_case(
+      "a let's definition is outside its binder",
+      [("y", "x")],
+      "let x = y in (x, y)",
+      "let x' = x in (x', x)",
+    ),
+    named_case(
+      "a forall's binder is renamed like a function's",
+      [("y", "x")],
+      "forall x -> (x, y)",
+      "forall x' -> (x', x)",
+    ),
+    named_case(
+      "a case's scrutinee is outside its binders",
+      [("y", "x")],
+      "case y | x => (x, y) end",
+      "case x | x' => (x', x) end",
+    ),
+    /* A theorem's name scopes over its body, not its statement. */
+    test_case(
+      "a theorem's binder is renamed, its statement is outside it",
+      `Quick,
+      () => {
+        let env = Environment.of_list([("y", Exp.var("x"))]);
+        let expr =
+          Exp.theorem(
+            Pat.var("x"),
+            Exp.var("y"),
+            Exp.tuple([Exp.var("x"), Exp.var("y")]),
+          );
+        let expected =
+          Exp.theorem(
+            Pat.var("x'"),
+            Exp.var("x"),
+            Exp.tuple([Exp.var("x'"), Exp.var("x")]),
+          );
+        check(
+          named,
+          "y -> x in theorem x = y in (x, y)",
+          expected,
+          Substitution.in_exp(env, expr),
+        );
+      },
+    ),
+    /* A FixF's own environment is substituted in, and its binder is
+       renamed away from a name free in a value from that environment. */
+    test_case(
+      "a fixpoint's binder avoids a name from its own environment",
+      `Quick,
+      () => {
+        let fix_env = Environment.of_list([("a", Exp.var("f"))]);
+        let expr =
+          Exp.fix_f(
+            Pat.var("f"),
+            Exp.tuple([Exp.var("f"), Exp.var("a")]),
+            Some(fix_env),
+          );
+        let expected =
+          Exp.fix_f(
+            Pat.var("f'"),
+            Exp.tuple([Exp.var("f'"), Exp.var("f")]),
+            None,
+          );
+        check(
+          named,
+          "fix f [a -> f]. (f, a)",
+          expected,
+          Substitution.in_exp(Environment.empty, expr),
+        );
+      },
+    ),
+    /* f0 = fun _ -> 0, and f(k+1) = fun _ -> fk as a closure over the
+       environment that binds fk. Each inserted value is normalised once,
+       so this takes time polynomial in the chain's length. Normalising
+       each value twice, once to list its free names and again to insert
+       it, took time exponential in the length (a regression hangs this
+       test rather than failing it). */
+    test_case(
+      "a chain of closures is normalised without blowing up",
+      `Quick,
+      () => {
+        let depth = 40;
+        let name = k => "f" ++ Int.to_string(k);
+        let fun_ = body => Exp.fn(Pat.wild(), body, None, None);
+        let rec chain = k =>
+          k == 0
+            ? Environment.of_list([(name(0), fun_(Exp.int(0)))])
+            : {
+              let env = chain(k - 1);
+              Environment.extend(
+                env,
+                (name(k), Exp.closure(env, fun_(Exp.var(name(k - 1))))),
+              );
+            };
+        let rec expected = k =>
+          k == 0 ? fun_(Exp.int(0)) : fun_(expected(k - 1));
+        check(
+          named,
+          "f" ++ Int.to_string(depth),
+          expected(depth),
+          Substitution.in_exp(chain(depth), Exp.var(name(depth))),
+        );
+      },
+    ),
+    /* As above, but f1 = fun f0 -> f0 and f(k+2) = fun (f(k+1), fk) ->
+       (f(k+1), fk): each body shadows the names its environment binds, so
+       no value from the environment is inserted. Normalising the values of
+       shadowed names anyway took time exponential in the chain's length. */
+    test_case(
+      "values of names a binder shadows are not normalised",
+      `Quick,
+      () => {
+        let depth = 40;
+        let name = k => "f" ++ Int.to_string(k);
+        let names = k => k == 1 ? [name(0)] : [name(k - 1), name(k - 2)];
+        let pat = (~prime, k) => {
+          let p = x => Pat.var(prime ? x ++ "'" : x);
+          k == 1 ? p(name(0)) : Pat.tuple(List.map(~f=p, names(k)));
+        };
+        let body = (~prime, k) => {
+          let v = x => Exp.var(prime ? x ++ "'" : x);
+          k == 1 ? v(name(0)) : Exp.tuple(List.map(~f=v, names(k)));
+        };
+        let fun_ = (~prime, k) =>
+          Exp.fn(pat(~prime, k), body(~prime, k), None, None);
+        let rec chain = k =>
+          k == 0
+            ? Environment.of_list([
+                (name(0), Exp.fn(Pat.wild(), Exp.int(0), None, None)),
+              ])
+            : {
+              let env = chain(k - 1);
+              Environment.extend(
+                env,
+                (name(k), Exp.closure(env, fun_(~prime=false, k))),
+              );
+            };
+        check(
+          named,
+          "f" ++ Int.to_string(depth),
+          fun_(~prime=true, depth),
+          Substitution.in_exp(chain(depth), Exp.var(name(depth))),
+        );
       },
     ),
   ],
