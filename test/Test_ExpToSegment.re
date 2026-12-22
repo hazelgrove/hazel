@@ -974,6 +974,12 @@ end|}),
     /* TypFun with typed body has defensive parens issue (type after :) - same as rec/poly */
     roundtrip_test({|TypFun: spaced|}, {|typfun a  ->  1|}),
     roundtrip_test({|TypFun: compact|}, {|typfun a->1|}),
+    roundtrip_test({|TypFun: compact binder list|}, {|typfun a,b->1|}),
+    roundtrip_test({|TypFun: spaced binder list|}, {|typfun a , b -> 1|}),
+    roundtrip_test(
+      {|TyAlias: compact parameter list|},
+      {|type T(a,b) = a in 1|},
+    ),
     /* TypAp expressions (f @<Int>) */
     roundtrip_test({|TypAp: simple|}, {|f@<Int>|}),
     roundtrip_test({|TypAp: with spaces|}, {|f  @<  Int  >|}),
