@@ -1497,9 +1497,10 @@ and uexp_to_info_map =
          and correct self (Label produces UnexpectedLabelSort by default,
          but in dot position it should be Just(Label(name))) */
 
+      let label_form = LabeledTupleStaticsHelpers.label_form(e2);
       let (info_e2, elab_e2, m) =
-        switch (e2.term) {
-        | Label(name) =>
+        switch (label_form) {
+        | Name(name) =>
           add(
             ~user_term=e2,
             ~elab_term=e2,
@@ -1516,12 +1517,24 @@ and uexp_to_info_map =
             ~warnings=[],
             m,
           )
-        | _ =>
-          /* Malformed label — analyze via go to cover sub-expression IDs */
+        | Missing =>
           let (info_e2, elab_e2, m) = go(~ana=syn, e2, m);
           (
             info_e2,
             elab_e2,
+            m
+            |> set_label_sort_exp(_, e2, true)
+            |> set_dot_labels_exp(_, e2, available_labels),
+          );
+        | Malformed =>
+          /* Analyzed via go to cover sub-expression IDs */
+          let (info_e2, elab_e2, m) = go(~ana=syn, e2, m);
+          (
+            info_e2,
+            LabeledTupleStaticsHelpers.malformed_label_elab(
+              ~label=e2,
+              elab_e2,
+            ),
             m
             |> set_label_sort_exp(_, e2, true)
             |> set_dot_labels_exp(_, e2, available_labels),
@@ -1559,8 +1572,8 @@ and uexp_to_info_map =
         let labels =
           List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst);
 
-        switch (e2.term) {
-        | Label(name) =>
+        switch (label_form) {
+        | Name(name) =>
           let element: option(Typ.t) =
             LabeledTuple.find_label(Typ.match_tup_label, ts, name);
           switch (element) {
@@ -1586,7 +1599,7 @@ and uexp_to_info_map =
               m,
             )
           };
-        | EmptyHole =>
+        | Missing =>
           add(
             ~elab_term=dot_elab,
             ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
@@ -1596,7 +1609,7 @@ and uexp_to_info_map =
             ~probe_targets=dot_probe_targets,
             m,
           )
-        | _ =>
+        | Malformed =>
           add(
             ~elab_term=dot_elab,
             ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
@@ -1611,8 +1624,8 @@ and uexp_to_info_map =
         let labels =
           List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst);
 
-        switch (e2.term) {
-        | Label(name) =>
+        switch (label_form) {
+        | Name(name) =>
           let element: option(Typ.t) =
             LabeledTuple.find_label(Typ.match_tup_label, ts, name);
           switch (element) {
@@ -1638,7 +1651,7 @@ and uexp_to_info_map =
               m,
             )
           };
-        | EmptyHole =>
+        | Missing =>
           add(
             ~elab_term=dot_elab,
             ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
@@ -1648,7 +1661,7 @@ and uexp_to_info_map =
             ~probe_targets=dot_probe_targets,
             m,
           )
-        | _ =>
+        | Malformed =>
           add(
             ~elab_term=dot_elab,
             ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
