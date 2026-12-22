@@ -122,13 +122,14 @@ let is_multihole = (e: Language.Exp.t): bool =>
   | _ => false
   };
 
-/* A module literal checked against a type that names fields. Its items
-   are checked against
-   the type's fields through ascriptions the lowering adds and the
-   elaboration leaves out (ModuleHelpers.is_signature_ascription), so the
-   type recorded for it is the signature's, where its elaboration
-   synthesizes its own: `{ let x = 48 } : (x=Bool)` records `(x=Bool)` for
-   a term that re-checks as `(x=Int)`. The error is reported at the item.
+/* A module literal checked against a type that names one of its `let`s. Its
+   items are checked against the type's fields through ascriptions the
+   lowering adds and the elaboration leaves out
+   (ModuleHelpers.is_signature_ascription). The two agree where the item
+   fits its field, and where it clashes with it, since the item is then cast
+   to the field's type. They differ where the field is less precise:
+   `{ let x = 48 } : (x=?)` records `(x=?)` for a term that re-checks as
+   `(x=Int)`.
    TODO(#2493): drop this skip once module literals are no longer lowered
    to `let`s. */
 let is_checked_module = (info_map: Statics.Map.t, e: Language.Exp.t): bool =>
@@ -378,23 +379,26 @@ let found_cause_tests = [
       )
     )
   ),
-  /* The disagreement differing_subs skips (see is_checked_module).
+  /* The disagreement differing_subs skips (see is_checked_module): each
+     program with whether its module is skipped, and whether the module's two
+     types differ.
      TODO(#2493): once a checked module's recorded type and its elaboration
      agree, this goes red: delete it and the skip. */
   Alcotest.test_case(
     "A checked module records its signature's types", `Quick, () =>
     List.iter(
       [
-        ("{ let x = 48 } : (x=Bool)", true),
-        ("{ let x = 48 } : (x=?)", true),
+        ("{ let x = 48 } : (x=?)", true, true),
+        /* cast to the field's type, so the two agree */
+        ("{ let x = 48 } : (x=Bool)", true, false),
         /* a type that names none of its fields ascribes nothing, and the
            module is compared like any other term */
-        ("{ let y = 48 } : ?", false),
-        ("{ let y = 1 } + 1", false),
-        ("{ let y = 48 } : (x=Bool, z=Int)", false),
-        ("{ let (x, y) = (1, 2) } : (x=Bool, y=Bool)", false),
+        ("{ let y = 48 } : ?", false, false),
+        ("{ let y = 1 } + 1", false, false),
+        ("{ let y = 48 } : (x=Bool, z=Int)", false, false),
+        ("{ let (x, y) = (1, 2) } : (x=Bool, y=Bool)", false, false),
       ],
-      ~f=((src, skipped)) => {
+      ~f=((src, skipped, differ)) => {
         let exp = parse_exp(src);
         let is_module = (e: Language.Exp.t) =>
           switch (Exp.term_of(e)) {
@@ -423,7 +427,7 @@ let found_cause_tests = [
             check(
               bool,
               "the module's recorded and re-synthesized types differ: " ++ src,
-              skipped,
+              differ,
               List.exists(
                 differing_subs(~checked_modules=true, info_map, exp),
                 ~f=({sub, _}) =>
