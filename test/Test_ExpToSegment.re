@@ -2669,6 +2669,38 @@ let incomplete_layout_tests = (
         );
       },
     ),
+    test_case(
+      "A long program after an incomplete form",
+      `Quick,
+      () => {
+        let seg =
+          Option.value_exn(Parser.to_segment("let y = 1", ~root=Exp));
+        let term =
+          MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term;
+        let (before, after) = term.annotation.secondary;
+        let spaces =
+          List.init(50_000, ~f=_ =>
+            Language.Secondary.{
+              id: Id.mk(),
+              content: Whitespace(" "),
+            }
+          );
+        let term = {
+          ...term,
+          annotation: {
+            ...term.annotation,
+            secondary: (before, after @ spaces),
+          },
+        };
+        let printed = exp_to_segment_roundtrip(term);
+        check(
+          int,
+          "every space is printed, after the one tile",
+          List.length(seg) + 50_000,
+          List.length(printed),
+        );
+      },
+    ),
   ],
 );
 
