@@ -863,7 +863,6 @@ and parenthesize_mod_item =
     : Mod.t => {
   let parenthesize =
     parenthesize(~parenthesization, ~show_filters, ~show_ascriptions);
-  let paren_at = paren_at(~parenthesization);
   /* An item ends at a `;`, and among items `let`, `type` and `module`
      open an item, not an expression's `… in` form. So a
      definition takes parens when it opens with one of those, or when its
@@ -887,10 +886,13 @@ and parenthesize_mod_item =
     | Use(_, body)
     | Filter(_, body)
     | If(_, _, body)
-    | Projector(_, body)
-    | DynamicErrorHole(body, _) => needs_parens(~at_start=false, body)
+    | DynamicErrorHole(body, _)
+    /* its value is only parenthesized against `,`, which binds looser than
+       `;` */
+    | TupLabel(_, body) => needs_parens(~at_start=false, body)
     /* Atomic or delimited forms and operators whose trailing operand
        has already been parenthesized at a tighter precedence. */
+    | Projector(_)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -903,7 +905,6 @@ and parenthesize_mod_item =
     | Tuple(_)
     | Label(_)
     | ExplicitNonlabel
-    | TupLabel(_)
     | Dot(_)
     | LivelitName(_)
     | Var(_)
@@ -930,8 +931,9 @@ and parenthesize_mod_item =
     switch (parenthesization) {
     | Structural => e
     | Defensive =>
+      /* not `paren_at`, which never wraps a labeled value */
       needs_parens(~at_start=true, e) && !has_incomplete(e)
-        ? paren_at(Precedence.semi, e) : e
+        ? Exp.fresh(Parens(e)) : e
     };
   };
   let term: Mod.term =
@@ -3122,6 +3124,23 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
   | EmptyHole => item_hole_to_pretty(~settings, Sort.MPat, mp)
   | Invalid(tok) =>
     wrap(mp, invalid_to_pretty(MPat.rep_id(mp), Sort.MPat, tok))
+  /* A lone expression kid was inside tiles the term does not keep (`(M)`,
+     `-M`). Bare, `M` would read back as a binder; in parentheses it reads
+     back as the same term. */
+  | MultiHole([Exp(_) as x]) =>
+    let+ x = any_to_pretty(~settings, x);
+    wrap(
+      mp,
+      [
+        mk_form(
+          ~secondary=settings.secondary,
+          ~sort=Sort.Exp,
+          Parens,
+          MPat.rep_id(mp),
+          [x],
+        ),
+      ],
+    );
   | MultiHole(xs) =>
     let+ xs = xs |> List.map(~f=any_to_pretty(~settings)) |> all;
     wrap(

@@ -149,6 +149,10 @@ let tests = (
         );
         check_item(Mod.mod_exp(binding), "{ (let x = 1 in x); 3 }");
         check_item(
+          Mod.mod_exp(Exp.tup_label(Exp.label("a"), sequence)),
+          "{ (a=1; 2); 3 }",
+        );
+        check_item(
           Mod.module_mod(MPat.var("M"), binding),
           "{ module M = (let x = 1 in x); 3 }",
         );
@@ -482,6 +486,36 @@ let tests = (
     }),
     test_case("Cons followed by negation", `Quick, () =>
       equivalent_to_make_term({|"":: - a|})
+    ),
+    test_case(
+      "Negation binds tighter than ascription",
+      `Quick,
+      () => {
+        let print = e =>
+          print_seg(
+            ExpToSegment.exp_to_segment(~settings=exp_to_segment_settings, e),
+          );
+        IdTagged.FreshGrammar.(
+          {
+            check(
+              string,
+              "asc of neg: no parens",
+              "- x:Int",
+              print(
+                Exp.asc(Exp.un_op(Int(Minus), Exp.var("x")), Typ.int()),
+              ),
+            );
+            check(
+              string,
+              "neg of asc: parens",
+              "- (x:Int)",
+              print(
+                Exp.un_op(Int(Minus), Exp.asc(Exp.var("x"), Typ.int())),
+              ),
+            );
+          }
+        );
+      },
     ),
     test_case("Function call", `Quick, () => {
       equivalent_to_make_term("a(1, 2)")
@@ -1093,6 +1127,12 @@ end|}),
     ),
     roundtrip_test({|Module: hole binder|}, {|{ module ? = 1 }|}),
     roundtrip_test({|Module: invalid binder|}, {|{ module 42 = 1 }|}),
+    /* Text only: the editor molds the `M` inside the parentheses at MPat,
+       and the term records only the expression. */
+    roundtrip_text_test(
+      {|Module: parenthesized binder|},
+      {|{ module (M) = 1 }|},
+    ),
     roundtrip_test(
       {|Module expression: LLM hole binder|},
       {|module ?? = 1 in 2|},
