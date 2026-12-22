@@ -1331,14 +1331,12 @@ let nested_case_tests = [
     ~name="Nested case: re-indent only",
     ~z=
       lazy(
-        parse_with_caret(
-          {|case 1
+        parse_with_caret({|case 1
 | A =>
   case 2
   | X => 1
   end
-end¦|},
-        )
+end¦|})
       ),
     ~goal={|case 1
 | A =>

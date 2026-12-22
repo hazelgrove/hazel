@@ -1232,9 +1232,7 @@ let deleted_opener_tests = [
       let z0 =
         [Action.Paste("let a = (1)\nin\na")] |> perform(Zipper.init());
       let z =
-        [move_point(~row=0, ~col=9, ()), bsp]
-        |> perform(z0)
-        |> reindent;
+        [move_point(~row=0, ~col=9, ()), bsp] |> perform(z0) |> reindent;
       check(
         string,
         "no extra indent",
@@ -1251,12 +1249,7 @@ let deleted_opener_tests = [
         [Action.Paste("let go =\nfun x ->\nx\nin\ngo(1)")]
         |> perform(Zipper.init());
       let z =
-        [
-          move_point(~row=1, ~col=3, ()),
-          bsp,
-          bsp,
-          bsp,
-        ]
+        [move_point(~row=1, ~col=3, ()), bsp, bsp, bsp]
         |> perform(z0)
         |> reindent;
       check(

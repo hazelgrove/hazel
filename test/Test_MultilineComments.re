@@ -567,8 +567,7 @@ let tests = (
       let indented = "let f = fun x ->\n  # note one\n  note two #\n  x + 1 in f(1)";
       let format = (f, text) =>
         perform(parse(text), [Format(f)]) |> printed;
-      let reindent = text =>
-        parse(text) |> Test_Editing.reindent |> printed;
+      let reindent = text => parse(text) |> Test_Editing.reindent |> printed;
       check(string, "re-indenting", indented, reindent(text));
       check(string, "Spacing", indented, format(Spacing, text));
       check(
