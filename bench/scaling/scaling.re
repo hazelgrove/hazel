@@ -78,7 +78,12 @@ let tolerance = 0.45;
 /* Stages that already grew faster than they should when this check was added
    (2026-12-21), with what a CPU profile put it down to. Each is held to the
    exponent given here instead, and has to go once the stage is fixed: an
-   entry that is no longer needed fails the check. */
+   entry that is no longer needed fails the check.
+
+   Hold a stage to the lowest whole power that passes, both in a plain build
+   and in CI's, whose coverage counters shift the fits by up to 0.3. An edit
+   redoes the term, statics and the syntax cache, so it is held wherever one of
+   those makes it grow too fast, under the same reason. */
 type exception_ = {
   family: string,
   stage,
@@ -116,17 +121,9 @@ let known: list(exception_) = {
     hold(2., Syntax, ["list", "tuple", "sum type"]),
     hold(2., Edit, ["list", "tuple", "sum type"]),
     /* CanonicalCompletion.complete_segment_deep regrouts at every level,
-       and Segment.regrout goes through everything inside the level again. */
-    hold(
-      2.,
-      MakeTerm,
-      [
-        "nested parens",
-        "nested lets",
-        "nested functions",
-        "nested recursive",
-      ],
-    ),
+       and Segment.regrout goes through everything inside the level again. It
+       happens in "nested recursive" too, but does not show by depth 4. */
+    hold(2., MakeTerm, ["nested parens", "nested lets", "nested functions"]),
     hold(2., Edit, ["nested parens", "nested lets", "nested functions"]),
     /* Statics' reuse_probe repairs the ctx of every info inside a
        definition, at each level of nesting. What is left of #2603. */
@@ -135,9 +132,12 @@ let known: list(exception_) = {
        times, so 3^depth. That is no power of n: 3.6 is about what it fits as
        over depths 1, 2 and 4, where 4^depth would fit as over 4.3. */
     hold(3.6, Statics, ["nested recursive"]),
-    hold(3., Edit, ["nested recursive"]),
+    /* The same 3^depth, but still small next to the rest of an edit at these
+       depths: it fits as about 2.3, and 4^depth would as about 3.1. */
+    hold(2., Edit, ["nested recursive"]),
     /* Each T_i is looked up through the whole chain of aliases before it,
-       and each of those lookups walks the ctx (Ctx.lookup_alias). */
+       and each of those lookups walks the ctx (Ctx.lookup_alias). Statics
+       fits as 2.6 to 2.7, too much for 2. */
     hold(3., Statics, ["type chain"]),
     hold(2., Edit, ["type chain"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
