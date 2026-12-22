@@ -66,19 +66,7 @@ let mk_data =
        row_range(~refractor_rows, id, measurement)
      )
   |> List.map(~f=((id, entry, measurement)) => {
-       let syntax_piece =
-         Option.value(
-           TermData.segment(id, term_data)
-           |> Option.map(~f=Segment.unparenthesize)
-           |> Option.map(~f=Segment.trim_secondary(Left))
-           |> Option.map(~f=Segment.trim_secondary(Right))
-           |> Option.map(~f=Segment.parenthesize),
-           ~default=
-             Base.Secondary({
-               id: Id.invalid,
-               content: Whitespace(""),
-             }),
-         );
+       let syntax_piece = CachedSyntax.refractor_syntax_piece(id, term_data);
        let p = Refractors.to_projector(syntax_piece, id, entry);
        let info =
          ProjectorInfo.mk_info(
