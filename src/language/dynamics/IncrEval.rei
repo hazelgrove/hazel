@@ -23,6 +23,10 @@ let empty_reuse_map: reuse_map;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry('state) = {
   prev_elab: Exp.t,
+  /* The type of the ascription that was pushed into the expression, if one
+     was. That rebuilds it under its own id (Ascriptions), so the result
+     depends on the type, which prev_elab does not show. */
+  prev_ascribed: option(Typ.t),
   prev_reuse_map: reuse_map,
   prev_probe_targets: EvalInfo.probe_targets,
   value: DHExp.t,
@@ -69,7 +73,8 @@ let pat_provenance: (~source_id: Util.Id.t, ~flag: flag, Pat.t) => reuse_map;
 let update_maps_after_binding:
   (~rhs_reused: bool, ~source_id: Util.Id.t, Pat.t, ~reuse_map: reuse_map) =>
   reuse_map;
-/* The previous run's entry for an expression, if it still holds. To be asked
+/* The previous run's entry for an expression, if it still holds. `ascribed` is
+   the type of the ascription pushed into it, if one was. To be asked
    only of an expression evaluated in its place (Transition.stays_in_place):
    what is checked is the program there, so an entry must not depend on
    anything else, such as an argument. Evaluator (`in_place`) and ReusePass
@@ -80,6 +85,7 @@ let reuse_check:
     ~prev: t('state),
     ~reuse_map: reuse_map,
     ~eval_info: EvalInfo.t,
+    ~ascribed: option(Typ.t),
     ~id: Util.Id.t
   ) =>
   option(entry('state));

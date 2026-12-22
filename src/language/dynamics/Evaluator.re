@@ -106,6 +106,9 @@ let rec evaluate =
              (Transition.stays_in_place): the incremental cache works only
              there. */
           ~in_place: bool,
+          /* The type of the ascription pushed into `exp`, if one was
+             (Transition.pushed_ascription) */
+          ~ascribed: option(Typ.t)=None,
           ~delegations: list(delegation),
           // Inputs
           ~reuse_map: IncrEval.reuse_map,
@@ -308,6 +311,8 @@ let rec evaluate =
             ~in_closure?,
             ~call_stack,
             ~in_place,
+            ~ascribed=
+              Option.bind(kind, ~f=kind => pushed_ascription(kind, exp)),
             ~delegations,
             ~parent_state=state,
             ~current_top_id,
@@ -424,7 +429,13 @@ let rec evaluate =
       );
     } else {
       switch (
-        IncrEval.reuse_check(~prev, ~reuse_map, ~eval_info, ~id=expr_id)
+        IncrEval.reuse_check(
+          ~prev,
+          ~reuse_map,
+          ~eval_info,
+          ~ascribed,
+          ~id=expr_id,
+        )
       ) {
       | Some(entry) =>
         // Evaluation cache hit: reuse previous result
@@ -468,6 +479,7 @@ let rec evaluate =
           }) =>
           let entry: IncrEval.entry(EvaluatorState.t) = {
             prev_elab,
+            prev_ascribed: ascribed,
             prev_reuse_map:
               IncrEval.make_clean(
                 IncrEval.restrict_to_co_ctx(reuse_map, co_ctx),

@@ -238,6 +238,17 @@ let stays_in_place: step_kind => bool =
   | RemoveUse
   | RemoveParens => true;
 
+/* The type of the ascription that a step of `d` pushes into the expression
+   under it. What the step goes on with has that expression's id, but not
+   only its content (see Ascriptions). */
+let pushed_ascription = (kind: step_kind, d: DHExp.t): option(Typ.t) =>
+  switch (kind, DHExp.term_of(d)) {
+  | (Ascription, Asc(_, t)) => Some(t)
+  /* This is about one rule of the transitions, the one for an ascription.
+     Any other pair, of a new kind or form too, is not that rule. */
+  | _ => None
+  };
+
 type rule =
   | Step({
       expr: DHExp.t,

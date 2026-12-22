@@ -2049,6 +2049,61 @@ let n = 7 in case g(3).a | [f] => f(100) + n | _ => 0 end|},
   check_edit(~expected="111", exp, replace_int_lit(~from=3, ~to_=4, exp));
 };
 
+/* Replaces the annotation written `from` by `to_`, keeping its id. */
+let replace_annotation = (~from: string, ~to_: string, exp: Exp.t): Exp.t => {
+  let typ = (s: string): Typ.t =>
+    switch (parse_exp("? : " ++ s).term) {
+    | Asc(_, t) => t
+    | _ => failwith("replace_annotation: not a type: " ++ s)
+    };
+  let (from, to_) = (typ(from), typ(to_));
+  TermBase.Exp.map_term(
+    ~f_typ=
+      (continue, t: Typ.t) =>
+        Typ.fast_equal(t, from)
+          ? {
+            ...t,
+            term: to_.term,
+          }
+          : continue(t),
+    exp,
+  );
+};
+
+/* An ascription is pushed into the expression it is on: `y::[y]` is
+ * evaluated as `(y : Int)::([y] : [Int])` under its own id, and its
+ * elaboration says nothing of `Int`. */
+let test_ascription_edit = () => {
+  let exp =
+    parse_exp(
+      {|let y : ? = "s" in case (y::[y] : [Int]) | [a, b] => a ++ b | _ => "" end|},
+    );
+  check_edit(
+    ~expected={|"ss"|},
+    exp,
+    replace_annotation(~from="[Int]", ~to_="[String]", exp),
+  );
+};
+
+/* Under an annotation that stays, what is inside is reused as before. */
+let test_annotated_reuses_after_unrelated_edit = () => {
+  let exp =
+    parse_exp(
+      "let y : ? = 1 in let l : [Int] = (y + 2)::[y] in let knob = 7 in (l, knob)",
+    );
+  let edited = replace_int_lit(~from=7, ~to_=8, exp);
+  let (_, _, prev) = eval_incr(exp);
+  let (result, _, _, plan) = eval_incr_with_plan(~prev, edited);
+  check(dhexp_typ, "result", parse_exp("([3, 1], 8)"), result);
+  let (_, elab) = statics_and_elab(edited);
+  check(
+    bool,
+    "l's definition is reused",
+    true,
+    directly_reused(Exp.rep_id(nth_top_level_rhs(1, elab)), plan),
+  );
+};
+
 /* The application of a type function is itself still reused. */
 let test_type_application_reuses_after_unrelated_edit = () => {
   let exp =
@@ -2287,6 +2342,16 @@ let tests = (
       "A function projected from a list keeps its own environment",
       `Quick,
       test_projected_function_value_edit,
+    ),
+    test_case(
+      "Editing an ascription re-evaluates what it is pushed into",
+      `Quick,
+      test_ascription_edit,
+    ),
+    test_case(
+      "An annotated definition is reused after an unrelated edit",
+      `Quick,
+      test_annotated_reuses_after_unrelated_edit,
     ),
     test_case(
       "A type application is reused after an unrelated edit",

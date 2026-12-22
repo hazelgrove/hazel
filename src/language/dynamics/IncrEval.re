@@ -39,6 +39,10 @@ let empty_reuse_map: reuse_map = Maps.StringMap.empty;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry('state) = {
   prev_elab: Exp.t,
+  /* The type of the ascription that was pushed into the expression, if one
+     was. That rebuilds it under its own id (Ascriptions), so the result
+     depends on the type, which prev_elab does not show. */
+  prev_ascribed: option(Typ.t),
   prev_reuse_map: reuse_map,
   prev_probe_targets: EvalInfo.probe_targets,
   value: DHExp.t,
@@ -329,6 +333,7 @@ let reuse_check =
       ~prev: t('state),
       ~reuse_map: reuse_map,
       ~eval_info: EvalInfo.t,
+      ~ascribed: option(Typ.t),
       ~id: Id.t,
     )
     : option(entry('state)) => {
@@ -348,6 +353,16 @@ let reuse_check =
   let elab_same =
     Exp.fast_equal_with_annotations(entry.prev_elab, info.elab_term);
   let* () = Option.some_if(elab_same, ());
+
+  let* () =
+    Option.some_if(
+      Option.equal(
+        Typ.fast_equal_with_annotations,
+        entry.prev_ascribed,
+        ascribed,
+      ),
+      (),
+    );
 
   let* () =
     Option.some_if(
