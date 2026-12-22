@@ -985,5 +985,27 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
         )
       )
     ),
+    test_case(
+      "parentheses around a binder list change nothing, however many",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "type F = abs ((a, b)) -> (a, b) in let x : F(Int, Bool) = (1, true) in x",
+          "type F = abs (((a, b))) -> (a, b) in let x : F(Int, Bool) = (1, true) in x",
+          "let f : poly ((a, b)) -> a -> b -> a = typfun ((a, b)) -> fun x -> fun y -> x in f@<Int, Bool>(1)(true)",
+          "let f : poly ((a)) -> a -> a = typfun ((a)) -> fun x -> x in f@<Int>(1)",
+        ],
+        ~f=src =>
+        check(
+          list(testable_issue),
+          src,
+          [],
+          List.map(errors(statics(parse_exp(src))), ~f=((_, ms)) =>
+            Marks(ms)
+          ),
+        )
+      )
+    ),
   ],
 );

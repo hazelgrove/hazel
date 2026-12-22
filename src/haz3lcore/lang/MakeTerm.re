@@ -445,8 +445,8 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
 /* Normalize the tpat kid of a `poly` / `abs` / `typfun` binder: a
    comma-separated binder list `a, b, …` arrives as a
    `MultiHole([TPat(a), TPat(b), …])` (see the `Bin` case of
-   `tpat_term`) and is lifted to `Tuple([a, b, …])`, keeping an outer
-   `Parens` wrapper if present. Any other tpat is returned unchanged. */
+   `tpat_term`) and is lifted to `Tuple([a, b, …])`, inside any
+   parentheses, which are kept. Any other tpat is returned unchanged. */
 /* A tpat `MultiHole` is a comma list only if its root tile is a comma:
    a concave grout (`a ⧖ b`, or juxtaposed `a b` in the editor) gives a
    `MultiHole` of the same shape, which must stay a hole. */
@@ -456,54 +456,29 @@ let is_comma_tpat_list = (tp: TPat.t): bool =>
   | None => false
   };
 
-let binder_of_tpat = (tpat: TPat.t): TPat.t => {
-  let extract_multihole = (tp: TPat.t): option(list(TPat.t)) =>
-    switch (IdTagged.term_of(tp)) {
-    | MultiHole(els) when is_comma_tpat_list(tp) =>
-      let extracted =
-        List.filter_map(
-          ~f=
-            fun
-            | Grammar.TPat(tp) => Some(tp)
-            /* A list of binders holds only type patterns; anything else is
-               dropped, and the length check below then rejects the list. */
-            | _ => None,
-          els,
-        );
-      if (List.length(extracted) == List.length(els)
-          && !List.is_empty(extracted)) {
-        Some(extracted);
-      } else {
-        None;
-      };
-    /* Only a comma-list `MultiHole` holds several binders to extract. */
-    | _ => None
-    };
+let rec binder_of_tpat = (tpat: TPat.t): TPat.t =>
   switch (IdTagged.term_of(tpat)) {
-  | MultiHole(_) =>
-    switch (extract_multihole(tpat)) {
-    | Some(tps) => {
+  | MultiHole(els) when is_comma_tpat_list(tpat) =>
+    /* A list of binders holds only type patterns, or it stays a hole. */
+    switch (List.map(els, ~f=Any.is_tpat) |> Option.all) {
+    | Some([_, ..._] as tps) => {
         ...tpat,
         term: Tuple(tps),
       }
+    | Some([])
     | None => tpat
     }
-  | Parens(inner) =>
-    switch (extract_multihole(inner)) {
-    | Some(tps) => {
-        ...tpat,
-        term:
-          Parens({
-            ...inner,
-            term: Tuple(tps),
-          }),
-      }
-    | None => tpat
+  | Parens(inner) => {
+      ...tpat,
+      term: Parens(binder_of_tpat(inner)),
     }
-  /* Only a comma list, parenthesized or not, regroups into a `Tuple`. */
-  | _ => tpat
+  | MultiHole(_)
+  | Var(_)
+  | Param(_)
+  | Tuple(_)
+  | Invalid(_)
+  | EmptyHole => tpat
   };
-};
 
 /* `T(a, b, …)` is one multi-argument application against `T`'s
    tuple-arrow kind, `TypParamAp(T, TypTuple([a, b, …]))`; `T((a, b))`
