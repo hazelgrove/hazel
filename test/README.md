@@ -51,7 +51,43 @@ when you need to filter tests by group or number:
 
 - For more CLI options, refer to the [Alcotest documentation](https://github.com/mirage/alcotest).
 
-### 3. Scaling QCheck Counts at Runtime
+### 3. Running in Parallel
+
+The full and quick suites are split between Node.js processes, each running
+every Nth test case. Only a summary and the logs of failing shards are printed;
+each run keeps all its logs in a directory under `_build/haz3ltest-shards/`.
+Alcotest numbers the cases of each shard separately, so to rerun a failure use
+the `./run_tests` command printed after it, which includes any `QCHECK_SEED`,
+`QCHECK_LONG`, `QCHECK_LONG_FACTOR` and `QCHECK_COUNT` in effect. With
+`--show-skips`, the `[SKIP]` lines of passing shards are printed too, with each
+shard's own numbering.
+
+A shard that crashes before its JUnit report is complete fails the run. The
+merged report then has a failing entry for it, `every shard leaves a complete
+report`, with its exit code and where its log is. The printed totals count only
+the tests that were reported, and are followed by the number of such shards.
+
+- `HAZEL_TEST_SHARDS=<n>` sets the number of processes. The default is
+  `DUNE_JOBS` if that is set, otherwise the number of cores, up to 16. Either is
+  lowered to one process per 3 GiB of memory available when the run starts, as
+  each peaks at about 2.8 GB. That is `MemAvailable` on Linux, and the free,
+  inactive and speculative pages of `vm_stat` on macOS. If neither can be read,
+  the limit is 4 processes.
+- `HAZEL_TEST_SHARDS=1` runs everything in one process with Alcotest's full
+  output. So does passing `run_tests` any argument other than `--show-skips`,
+  `-q` or `--quick-tests` (Alcotest has no `--quick`).
+  Arguments or `ALCOTEST_*` variables that Alcotest rejects fail with its own
+  exit status, 124, or with 1 if the run was split. A run that starts no test
+  fails too, unless it asked for `--help` or a list. One shard of a split run
+  may start none; the run then fails only if no shard ran a test.
+
+State that outlives a test, such as a global cache, is only shared with the
+other tests in the same shard, so a test must neither rely on an earlier one
+having run nor break if one has. Coverage can differ by a few points between
+shard counts for this reason: some lines only run when an unrelated test has
+already filled a cache.
+
+### 4. Scaling QCheck Counts at Runtime
 
 Every QCheck property test declares a `~count` in source, but those counts can
 be multiplied at runtime via environment variables — no source edits needed:
@@ -70,11 +106,15 @@ defaults (which would slow down regular CI/dev runs).
 
 Other useful QCheck env vars:
 
-- `QCHECK_SEED=<int>` — reproduce a previous run by reusing its random seed
-  (the seed is printed at the start of each run).
+- `QCHECK_SEED=<int>` — reproduce a previous run by reusing its random seed.
+  `run_node.sh` sets it to 42 if it is unset. Each process prints the seed when
+  it starts.
 - `QCHECK_VERBOSE=1` — print each generated case.
 
-### 4. The Weekly Extended Run
+When the suite is split, both are printed to the shards' logs (see above), of
+which only failing ones are shown.
+
+### 5. The Weekly Extended Run
 
 `make ci-extended` is the whole suite in long mode: it sets `QCHECK_LONG=1` and
 leaves `QCHECK_LONG_FACTOR` to the caller, so
@@ -103,7 +143,7 @@ build.
 ## Architecture
 
 - **`test/dune`** defines the test executable and two dune aliases (`@runtest` for all tests, `@test-quick` for quick tests). The `Makefile` targets invoke these aliases.
-- **`test/run_node.sh`** is a shared wrapper that runs the compiled JS with the correct Node.js flags (`--stack-size=8192` for deeply recursive tests, `--require idb_stub.js` for IndexedDB globals). Both dune rules and `run_tests` use this script so the flags are defined in one place.
+- **`test/run_node.sh`** is a shared wrapper that runs the compiled JS with the correct Node.js flags (`--stack-size=8192` for deeply recursive tests, `--require idb_stub.js` for IndexedDB globals). Both dune rules and `run_tests` use this script so the flags are defined in one place. It also splits the suite between processes: `SuiteShard.re` picks each one's cases and `merge_junit.js` combines their JUnit reports. `dune build @test/test-run-node` tests the two scripts.
 - **`run_tests`** builds with dune, then calls `run_node.sh` directly, which allows it to forward arbitrary CLI arguments to the test runner.
 
 ## Test File Structure
@@ -115,6 +155,8 @@ build.
 ## Adding New Tests
 
 - To add a new test, create a new file named `Test_<Feature>.re` or add to an existing file.
+- List a file that a test opens by path in the `files-tests-read` alias of
+  `test/dune`; otherwise a change to that file alone does not rerun the suite.
 - Link a new file's tests into `haz3ltest.re`, or into a suite it already runs
   (e.g. `statics/Test_Statics.re`). Dune compiles every file here but links
   only what `haz3ltest.re` reaches. Both `@runtest` and `@test-quick` use
@@ -196,3 +238,5 @@ programs and times the editor and evaluator; see
 - CI status can be viewed on the repository main page.
 - The test suite uses [junit_alcotest](https://github.com/Khady/ocaml-junit) to generate a `junit.xml` report, which is picked up by CI for test result reporting.
 - Coverage information is uploaded to [Codecov](https://about.codecov.io/) to provide coverage metrics on pull requests.
+- The line-by-line report is also kept for 30 days as a run artifact, `coverage-quick` (Fast checks) or `coverage-full` (Full tests: merge queue and `dev` only), except on fork PRs and pre-land runs. It is one Coveralls JSON file, `<artifact>.json`: `git.head.id` is the commit measured (a PR's head commit on a branch push, but the queue's merge commit in the merge queue), and each of `source_files` has a repo path `name` and a `coverage` entry per line (`null`: nothing instrumented; `0`: some code on the line never ran), though the lexer and parser are listed as their generated `Lexer.ml` and `Parser.ml`, whose lines don't match `Lexer.mll` and `Parser.mly`, and the build-generated `src/web/BuildInfo.ml` and `src/web/util/CoverageHook.re` aren't in the repo.
+  Fetch it with `gh run download <run-id> -n coverage-quick`, finding the run with `gh run list --workflow ci.yml --commit <full-sha>`. If that lists several runs, only one that ran the check, with its tests passing, has the artifact; a run that reused an earlier pass skipped the check. For a commit on `dev`, look for the merge queue's run first.
