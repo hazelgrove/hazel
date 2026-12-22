@@ -433,29 +433,13 @@ and remold_typ_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
         remold_typ_uni(snd(ProjectorCore.shapes(p)), tl, parent_sorts);
       ([hd, ...remolded], shape, rest);
     | Tile(t) =>
-      /* If we encounter ; and Mod or Sig is a parent sort, return to let the parent
-         handle it as ModSeq/SigSeq. This handles cases like `type T = Int;` where ;
-         follows a Typ child of ModType or SigType. */
       switch (remold_tile(Typ, shape, t)) {
-      | None
-          when
-            Tile.is_semi(t)
-            && List.exists(
-                 ~f=
-                   fun
-                   | Sort.Mod
-                   | Sort.Sig => true
-                   | _ => false,
-                 parent_sorts,
-               ) => (
-          [],
-          shape,
-          seg,
-        )
       | None when is_unmolded(t) =>
         let (remolded, shape, rest) =
           remold_typ_uni(snd(Tile.shapes(t)), tl, parent_sorts);
         ([Tile(t), ...remolded], shape, rest);
+      /* Such as the `;` after `type T = Int` in a module, which the parent
+         reads. */
       | None => ([], shape, seg)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
@@ -763,70 +747,7 @@ and remold_exp = (shape, seg: t): t =>
         | (_, { shape, sort: Drv(_) as sort }) =>
           let (remolded, shape, rest) = remold_template_uni(sort, shape, tl);
           [Piece.Tile(t), ...remolded] @ remold_exp(shape, rest);
-        | (_, { shape, sort: Mod }) =>
-          let (remolded, shape, rest) =
-            remold_mod_uni(shape, tl, [Sort.Exp]);
-          [Piece.Tile(t), ...remolded] @ remold_exp(shape, rest);
         | _ => [Tile(t), ...remold_exp(snd(Tile.shapes(t)), tl)]
-        }
-      }
-    }
-  }
-and remold_mod_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
-  switch (seg) {
-  | [] => ([], shape, [])
-  | [hd, ...tl] =>
-    switch (hd) {
-    | Secondary(_)
-    | Grout(_) =>
-      let (remolded, shape, rest) = remold_mod_uni(shape, tl, parent_sorts);
-      ([hd, ...remolded], shape, rest);
-    | Projector(p) =>
-      let (remolded, shape, rest) =
-        remold_mod_uni(snd(ProjectorCore.shapes(p)), tl, parent_sorts);
-      ([hd, ...remolded], shape, rest);
-    | Tile(t) =>
-      switch (remold_tile(Mod, shape, t)) {
-      | None when is_unmolded(t) =>
-        let (remolded, shape, rest) =
-          remold_mod_uni(snd(Tile.shapes(t)), tl, parent_sorts);
-        ([Tile(t), ...remolded], shape, rest);
-      | None => ([], shape, seg)
-      | Some(t) when !Tile.has_end(Right, t) =>
-        let (_, r) = Tile.nibs(t);
-        let remolded = remold(~shape=r.shape, tl, r.sort);
-        let (_, shape, _) = shape_affix(Left, remolded, r.shape);
-        ([Tile(t), ...remolded], shape, []);
-      | Some(t) =>
-        switch (Tile.nibs(t)) {
-        | (_, { shape, sort: Pat }) =>
-          let (remolded_pat, shape, rest) =
-            remold_pat_uni(shape, tl, [Sort.Mod, ...parent_sorts]);
-          let (remolded_mod, shape, rest) =
-            remold_mod_uni(shape, rest, parent_sorts);
-          ([Piece.Tile(t), ...remolded_pat] @ remolded_mod, shape, rest);
-        | (_, { shape, sort: TPat }) =>
-          let (remolded_tpat, shape, rest) =
-            remold_tpat_uni(shape, tl, [Sort.Mod, ...parent_sorts]);
-          let (remolded_mod, shape, rest) =
-            remold_mod_uni(shape, rest, parent_sorts);
-          ([Piece.Tile(t), ...remolded_tpat] @ remolded_mod, shape, rest);
-        | (_, { shape, sort: Typ }) =>
-          let (remolded_typ, shape, rest) =
-            remold_typ_uni(shape, tl, [Sort.Mod, ...parent_sorts]);
-          let (remolded_mod, shape, rest) =
-            remold_mod_uni(shape, rest, parent_sorts);
-          ([Piece.Tile(t), ...remolded_typ] @ remolded_mod, shape, rest);
-        | (_, { shape, sort: Exp }) =>
-          let (remolded_exp, shape, rest) =
-            remold_exp_uni(shape, tl, [Sort.Mod, ...parent_sorts]);
-          let (remolded_mod, shape, rest) =
-            remold_mod_uni(shape, rest, parent_sorts);
-          ([Piece.Tile(t), ...remolded_exp] @ remolded_mod, shape, rest);
-        | _ =>
-          let (remolded, shape, rest) =
-            remold_mod_uni(snd(Tile.shapes(t)), tl, parent_sorts);
-          ([Tile(t), ...remolded], shape, rest);
         }
       }
     }
