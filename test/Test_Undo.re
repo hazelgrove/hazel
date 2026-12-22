@@ -512,7 +512,11 @@ let tests = (
           m.current.globals.settings.sidebar;
         let m1 = apply(mk_model(), insert("1"));
         let panel: SidebarModel.Settings.panel =
-          Poly.equal(sidebar(m1).panel, Probes) ? Problems : Probes;
+          Poly.equal(
+            SidebarModel.Settings.current(~mode=Scratch, sidebar(m1)).panel,
+            Probes,
+          )
+            ? Problems : Probes;
         let m2 = apply(m1, Globals(Set(Sidebar(SwitchPanel(panel)))));
         let m2 = apply(m2, Globals(SetSettingsFilter("line")));
         check(int, "no entry for the sidebar", 1, undo_len(m2));
