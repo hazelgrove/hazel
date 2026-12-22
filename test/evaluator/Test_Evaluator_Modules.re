@@ -200,26 +200,15 @@ let tests = (
       "A module binder's signature casts the module",
       `Quick,
       () => {
-        let fails_its_cast = src =>
-          switch (parse_and_evaluate(src).term) {
-          | Asc({term: Atom(String("s")), _}, {term: Atom(Int), _}) => true
-          | _ => false
-          };
-        check(
-          bool,
-          "module item",
-          true,
-          fails_its_cast(
-            {|let m : ? = { let f = fun x -> "s" } in module N = { module M : { let f : Int -> Int } = m } in N.M.f(1)|},
-          ),
+        parse_and_evaluate_test(
+          ~msg="module item",
+          {|"s" : Int|},
+          {|let m : ? = { let f = fun x -> "s" } in module N = { module M : { let f : Int -> Int } = m } in N.M.f(1)|},
         );
-        check(
-          bool,
-          "module ... in",
-          true,
-          fails_its_cast(
-            {|let m : ? = { let f = fun x -> "s" } in module M : { let f : Int -> Int } = m in M.f(1)|},
-          ),
+        parse_and_evaluate_test(
+          ~msg="module ... in",
+          {|"s" : Int|},
+          {|let m : ? = { let f = fun x -> "s" } in module M : { let f : Int -> Int } = m in M.f(1)|},
         );
       },
     ),
