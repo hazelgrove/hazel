@@ -1660,6 +1660,9 @@ and mod_term: unsorted => TermBase.Mod.term = {
       | (F(Tok(t)), []) when is_hole_label(t) =>
         set_lexeme(t);
         ret(hole(tm));
+      /* Only a hole needs the item's own lexeme. Every other single
+         tile is an expression candidate, so exp owns its recognition
+         and recovery, including for new forms. */
       | _ => ret(as_mod_exp(tm))
       }
     | _ => ret(hole(tm))
