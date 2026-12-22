@@ -1102,16 +1102,34 @@ and parenthesize_pat =
     )
     |> rewrap
   | Asc(p, t) when show_ascriptions =>
-    /* Always paren the type, to get the arrows right. `paren_typ_at(max)`
-       wraps anything, even a `Parens`, so one that already has them is left
-       alone: a module item's pattern comes through here twice. */
+    /* A parameter annotation must leave the function's arrow free.
+       Menhir's ascTyp admits names, base types and delimited types
+       directly. Other types can capture the arrow or need grouping. */
     let t = parenthesize_typ(t);
     Asc(
       parenthesize_pat(p) |> paren_pat_assoc_at(Precedence.asc),
       switch (t.term) {
-      | Parens(_) => t
-      /* any other type gets parens */
-      | _ => paren_typ_at(Precedence.max, t)
+      | Parens(_)
+      | Atom(_)
+      | Var(_)
+      | List(_)
+      | Prod([])
+      | Unknown(Hole(EmptyHole)) => t
+      | Unknown(_)
+      | DrvQuoteTy(_)
+      | ExplicitNonlabel
+      | Label(_)
+      | Projector(_)
+      | ProofOf(_)
+      | Prod(_)
+      | TupLabel(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Arrow(_)
+      | Sum(_)
+      | Rec(_)
+      | Poly(_)
+      | Sig(_) => paren_typ_at(Precedence.max, t)
       },
     )
     |> rewrap;
@@ -1376,7 +1394,7 @@ and parenthesize_mpat =
       ),
     )
     |> rewrap
-  /* Always paren the type, as for a pattern's: Menhir reads a labeled type
+  /* Always paren the type: Menhir reads a labeled type
      (`a=T`) only in parens. One that has them already keeps them. */
   | Asc(inner, t) =>
     let t =
