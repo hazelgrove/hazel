@@ -716,27 +716,34 @@ let rec bind_tpat_abstract =
   };
 };
 
+let equal = (t1: t, t2: t): bool => Equality.syntactic.typ(t1, t2);
+
 /* Whether ctx binds the name of [tp], a binder inside a type read where
    ctx is in scope, as something else. A binder is named apart only from
    the context it was written in, so ctx may since have bound its name,
    and an alias expanded under the binder may mention that binding, which
    the binder must not capture. The alias a recursive type is bound as
-   (recursive_def) is not something else: the alias and the binder stand
-   for the same type. */
-let shadows = (ctx: Ctx.t, tp: TPat.t): bool =>
+   (recursive_def) is not something else, as long as [body], what [tp] binds
+   in, is still the alias's definition: the alias and the binder then stand
+   for the same type. Under a `typfun a`, a step or a type application makes
+   `rec T -> + N + C(Int, T)` of it, where T is another type. */
+let shadows = (ctx: Ctx.t, tp: TPat.t, body: t): bool =>
   switch (TPat.tyvar_of_utpat(tp)) {
   | None => false
   | Some(name) =>
     switch (Ctx.lookup_tvar(ctx, name)) {
     | None => false
     | Some(Abstract) => true
-    | Some(Singleton(_)) =>
+    | Some(Singleton({ term: Rec(_, definition), _ })) =>
       !
         Option.equal(
           Id.equal,
           Ctx.lookup_tvar_id(ctx, name),
           Some(TPat.rep_id(tp)),
         )
+      || !(phys_equal(definition, body) || equal(definition, body))
+    /* The alias of a type of any other form is not recursive. */
+    | Some(Singleton(_)) => true
     }
   };
 
@@ -787,7 +794,7 @@ let under_binder = (ctx: Ctx.t, tp: TPat.t, body: t): (Ctx.t, TPat.t, t) => {
     | MultiHole(_) =>
       let (tp, body) =
         switch (TPat.tyvar_of_utpat(tp)) {
-        | Some(name) when shadows(ctx, tp) =>
+        | Some(name) when shadows(ctx, tp, body) =>
           let free = free_vars(body);
           let fresh =
             TyVar.fresh(
@@ -839,17 +846,18 @@ let shared_binder =
     );
   };
   switch (TPat.tyvar_of_utpat(tp1), TPat.tyvar_of_utpat(tp2)) {
-  | (Some(x1), Some(x2)) when TyVar.equal(x1, x2) && !shadows(ctx, tp1) => (
+  | (Some(x1), Some(x2))
+      when TyVar.equal(x1, x2) && !shadows(ctx, tp1, body1) => (
       tp1,
       body1,
       body2,
     ) /* no renaming needed */
-  | (_, Some(x2)) when !free_in(x2, free1) && !shadows(ctx, tp2) => (
+  | (_, Some(x2)) when !free_in(x2, free1) && !shadows(ctx, tp2, body2) => (
       tp2,
       rename(x2, tp1, body1),
       body2,
     )
-  | (Some(x1), _) when !free_in(x1, free2) && !shadows(ctx, tp1) => (
+  | (Some(x1), _) when !free_in(x1, free2) && !shadows(ctx, tp1, body1) => (
       tp1,
       body1,
       rename(x1, tp2, body2),
@@ -902,14 +910,14 @@ let shared_binders =
             switch (TPat.tyvar_of_utpat(b2), TPat.tyvar_of_utpat(b1)) {
             | (Some(x), _)
                 when
-                  !shadows(ctx, b2)
+                  !shadows(ctx, b2, body2)
                   && !mem(x, Lazy.force(free1))
                   && !mem(x, Lazy.force(free2))
                   && !mem(x, used) =>
               Some((x, b2))
             | (_, Some(x))
                 when
-                  !shadows(ctx, b1)
+                  !shadows(ctx, b1, body1)
                   && !mem(x, Lazy.force(free1))
                   && !mem(x, Lazy.force(free2))
                   && !mem(x, used) =>
@@ -1940,7 +1948,6 @@ let recursive_head = ty => Option.map(recursive_spine(ty), ~f=s => s.head);
 
 let fast_equal = Equality.semantic.typ;
 let fast_equal_with_annotations = Equality.semantic_with_annotations.typ;
-let equal = (t1: t, t2: t): bool => Equality.syntactic.typ(t1, t2);
 let equal_with_annotations = Equality.syntactic_with_annotations.typ;
 
 let project_type = (tys: list(t), label: string): option(t) =>
