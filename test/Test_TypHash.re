@@ -11,6 +11,8 @@ let ty_bool = () => t(Atom(Bool));
 let arrow = (a, b) => t(Arrow(a, b));
 let labeled = (l, ty) => Typ.labeled_entry(l, ty);
 let prod = entries => t(Prod(entries));
+let unlabeled = (tys: list(Typ.t)): Typ.t =>
+  prod(List.map(tys, ~f=ty => Grammar.Unlabeled(ty)));
 let sum = (cs: list((string, option(Typ.t)))): Typ.t =>
   t(
     Sum(
@@ -29,7 +31,7 @@ let hash = (ty: Typ.t): TypHash.t =>
 /* [n] fields, then [last], then a tuple of [n] such fields again */
 let ends_in_own_start = (n, field: unit => Typ.t, last: Typ.t): Typ.t => {
   let fields = () => List.init(n, ~f=_ => field());
-  t(Prod(fields() @ [last, t(Prod(fields()))]));
+  unlabeled(fields() @ [last, unlabeled(fields())]);
 };
 
 let same = (name, a, b) =>
@@ -286,33 +288,29 @@ let tests = (
        part, the same pair, and cancelled to zero */
     differ(
       "two tuples that end in a copy of their own first two parts",
-      t(Prod([ty_int(), ty_bool(), t(Prod([ty_int(), ty_bool()]))])),
-      t(Prod([ty_bool(), ty_int(), t(Prod([ty_bool(), ty_int()]))])),
+      unlabeled([ty_int(), ty_bool(), unlabeled([ty_int(), ty_bool()])]),
+      unlabeled([ty_bool(), ty_int(), unlabeled([ty_bool(), ty_int()])]),
     ),
     /* other shapes that cancelled to zero */
     differ(
       "an empty tuple in a tuple, and a field with a tuple of it",
-      t(Prod([t(Prod([]))])),
-      t(Prod([ty_int(), t(Prod([ty_int()]))])),
+      unlabeled([unlabeled([])]),
+      unlabeled([ty_int(), unlabeled([ty_int()])]),
     ),
     differ(
       "a tuple's own start before its last field",
-      t(
-        Prod([
-          ty_int(),
-          ty_bool(),
-          t(Prod([ty_int(), ty_bool()])),
-          ty_int(),
-        ]),
-      ),
-      t(
-        Prod([
-          ty_bool(),
-          ty_int(),
-          t(Prod([ty_bool(), ty_int()])),
-          ty_int(),
-        ]),
-      ),
+      unlabeled([
+        ty_int(),
+        ty_bool(),
+        unlabeled([ty_int(), ty_bool()]),
+        ty_int(),
+      ]),
+      unlabeled([
+        ty_bool(),
+        ty_int(),
+        unlabeled([ty_bool(), ty_int()]),
+        ty_int(),
+      ]),
     ),
     /* a type with no parts is hashed from its tag alone, an int: 1026 for
        Unknown and 9098 for ExplicitNonlabel. A tuple of that many fields
