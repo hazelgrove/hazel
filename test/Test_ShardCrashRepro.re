@@ -142,12 +142,24 @@ let tests = (
                  | Secondary(_) => None,
              )
           |> Option.value_exn;
-        switch (ExpToSegment.uniquify_repeated_tiles([tile, tile])) {
-        | [Tile(first), Tile(second)] =>
-          check(bool, "original id", true, Id.equal(first.id, id));
-          check(bool, "fresh copy", false, Id.equal(second.id, id));
-          check(bool, "implicit copy", true, Id.is_implicit(second.id));
-        | _ => fail("expected two tiles")
+        let ids =
+          ExpToSegment.uniquify_repeated_tiles([tile, tile])
+          |> List.map(
+               ~f=
+                 fun
+                 | Piece.Tile(t) => t.id
+                 | Projector(_)
+                 | Grout(_)
+                 | Secondary(_) => fail("expected only tiles"),
+             );
+        switch (ids) {
+        | [first, second] =>
+          check(bool, "original id", true, Id.equal(first, id));
+          check(bool, "fresh copy", false, Id.equal(second, id));
+          check(bool, "implicit copy", true, Id.is_implicit(second));
+        | []
+        | [_]
+        | [_, _, _, ..._] => fail("expected two tiles")
         };
       },
     ),
