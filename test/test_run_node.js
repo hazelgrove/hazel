@@ -14,8 +14,8 @@ const { merge, parse } = require('./merge_junit.js');
 // Cases 0..22: 3 fails, 4 errors and 5 is skipped if FAIL is set. CRASH=i (or
 // "all") exits shard i before it reports, SKIP_ALL skips every case, and
 // GITHUB_ACTIONS ends the output as Alcotest does there. HANG makes every shard
-// but the first write its process id to pid<i> and wait. Written the way the
-// junit library prints.
+// write its process id to pid<i> and wait, the first only until there is a file
+// "go". Written the way the junit library prints.
 const CASES = 23;
 const STAND_IN = `
   const fs = require('fs');
@@ -23,9 +23,11 @@ const STAND_IN = `
   const [i, n] = (env.HAZEL_TEST_SHARD || '0/1').split('/').map(Number);
   console.log('args', JSON.stringify(process.argv.slice(2)), 'shard', i, n);
   if (env.CRASH === String(i) || env.CRASH === 'all') process.exit(7);
-  if (env.HANG && i > 0) {
+  if (env.HANG) {
     fs.writeFileSync('pid' + i, String(process.pid));
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000);
+    for (let t = 0; t < 6000 && !(i === 0 && fs.existsSync('go')); t++) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
   }
   const skipAll = env.SKIP_ALL
     ? Object.fromEntries([...Array(23).keys()].map((c) => [c, '<skipped></skipped>']))
@@ -192,9 +194,9 @@ test('a report that is cut short gets an entry', () => {
   assert.doesNotMatch(entry, /=====/);
 });
 
-// Runs run_node.sh in the background of a script that waits until shards 1 and 2
-// hang and then does this to it, $pid, whose output is the pipe "out". Returns
-// the script's output and how many of the two shards outlive it by 5 seconds.
+// Runs run_node.sh in the background of a script that waits until its three
+// shards hang and then does this to it, $pid, whose output is the pipe "out".
+// Returns the script's output and how many shards outlive it by 5 seconds.
 function interrupt(action) {
   const { cwd, stdout } = run({ HANG: '1', HAZEL_TEST_SHARDS: '3' }, [], {
     command: ['bash', '-c', `
@@ -202,16 +204,17 @@ function interrupt(action) {
       bash "$0" >out 2>/dev/null &
       pid=$!
       exec 3<out
-      until [ -s pid1 ] && [ -s pid2 ]; do sleep 0.05; done
+      until [ -s pid0 ] && [ -s pid1 ] && [ -s pid2 ]; do sleep 0.05; done
       ${action}
       wait "$pid"
       echo "exit $?"
       for _ in {1..100}; do
-        kill -0 "$(<pid1)" 2>/dev/null || kill -0 "$(<pid2)" 2>/dev/null || break
+        kill -0 "$(<pid0)" 2>/dev/null || kill -0 "$(<pid1)" 2>/dev/null ||
+          kill -0 "$(<pid2)" 2>/dev/null || break
         sleep 0.05
       done`, RUN_NODE],
   });
-  const left = [1, 2].filter((i) => {
+  const left = [0, 1, 2].filter((i) => {
     try {
       return process.kill(Number(fs.readFileSync(path.join(cwd, `pid${i}`), 'utf8')), 'SIGKILL');
     } catch (error) {
@@ -227,8 +230,8 @@ test('an interrupted run stops its shards', () => {
   // a script starts can't be trapped.
   assert.deepEqual(interrupt('kill -TERM "$pid"'), { stdout: 'exit 143\n', left: 0 });
   assert.deepEqual(interrupt('kill -HUP "$pid"'), { stdout: 'exit 129\n', left: 0 });
-  // It next writes when shard 0, which does not hang, has ended.
-  assert.deepEqual(interrupt('exec 3<&-'), { stdout: 'exit 141\n', left: 0 });
+  // It next writes when a shard ends, so shard 0 waits until the pipe is closed.
+  assert.deepEqual(interrupt('exec 3<&-; : >go'), { stdout: 'exit 141\n', left: 0 });
 });
 
 test('under dune, logs are kept outside the build context', () => {
