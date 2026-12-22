@@ -148,10 +148,15 @@ test('an incomplete report keeps the alert, and never resolves it', async () => 
   await pc.run({ ...gh, reportDir: reportDir(true, 'slower') });
   await pc.onDraft(gh);
   for (let push = 0; push < 2; push++) {
-    const action = await pc.run({ ...gh, reportDir: reportDir('incomplete', 'partial') });
+    const missing = push === 0 ? 'editor work' : 'evaluator work, timings';
+    const action = await pc.run({
+      ...gh, reportDir: reportDir(`incomplete: ${missing}`, 'partial'),
+    });
     assert.strictEqual(action, 'mark-incomplete');
   }
   const body = gh.comments[0].body;
+  assert.match(body, /Not compared as of aaaaaaa: evaluator work, timings\./);
+  assert.doesNotMatch(body, /editor work/);
   assert.match(body, /slower/);
   assert.doesNotMatch(body, /partial|draft again/);
   assert.ok(!body.includes(pc.RESOLVED));
@@ -163,12 +168,16 @@ test('an incomplete report with no alert does nothing', async () => {
   const resolved = pc.resolvedBody(pc.reportBody('old', 'abc', 'u'), 'abc', 'u');
   for (const comments of [[], [{ id: 1, user: BOT, body: resolved, html_url: 'u' }]]) {
     const gh = mockGitHub({ comments });
-    assert.strictEqual(await pc.run({ ...gh, reportDir: reportDir('incomplete') }), 'nothing');
+    assert.strictEqual(await pc.run({ ...gh, reportDir: reportDir('incomplete: timings') }), 'nothing');
     assert.deepStrictEqual(gh.calls, []);
   }
 });
 
-test('editor work is described only when the report has it', () => {
-  assert.doesNotMatch(pc.reportBody('corpus only', 'abc', 'u'), /Editor work counts/);
-  assert.match(pc.reportBody('### Editor work (V8)', 'abc', 'u'), /Editor work counts/);
+test('only a report that says it found nothing resolves an alert', async () => {
+  const gh = mockGitHub();
+  await pc.run({ ...gh, reportDir: reportDir(true, 'slower') });
+  for (const verdict of ['incomplete', '', 'nonsense']) {
+    const action = await pc.run({ ...gh, reportDir: reportDir(verdict) });
+    assert.strictEqual(action, 'mark-incomplete');
+  }
 });
