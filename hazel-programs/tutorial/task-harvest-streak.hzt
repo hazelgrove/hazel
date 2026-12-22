@@ -153,7 +153,7 @@ let processHarvest(ledger: Model, h: Harvest): Model =
   # Return updated ledger #
   (
     harvests = h :: ledger.harvests,
-    totalValue = ledger.totalValue + value + newStreak,
+    totalValue = ledger.totalValue + value,
     streakBonus = newStreak,
     lastQuality = newLast
   )
@@ -278,7 +278,7 @@ test
     RecordHarvest(h2),
     ClaimBonus
   ]) in
-  ledger.streakBonus == 0
+  ledger.streakBonus == 0 && ledger.totalValue == 110
 end;
 
 # Close day tests #
@@ -460,7 +460,7 @@ let processHarvest(ledger: Model, h: Harvest): Model =
   # Return updated ledger #
   (
     harvests = h :: ledger.harvests,
-    totalValue = ledger.totalValue + value + newStreak,
+    totalValue = ledger.totalValue + value,
     streakBonus = newStreak,
     lastQuality = newLast
   )
@@ -585,7 +585,7 @@ test
     RecordHarvest(h2),
     ClaimBonus
   ]) in
-  ledger.streakBonus == 0
+  ledger.streakBonus == 0 && ledger.totalValue == 110
 end;
 
 # Close day tests #

@@ -5,7 +5,7 @@ Basics / Partial Application
 show_report version=9 id=a0000008-0008-0008-0008-000000000008
 
 @prompt
-Hazel does NOT support currying, but it does support partial application via explicit deferred function arguments using `_`. So writing:
+To fix some arguments of a function and leave others open, write `_` for the open ones. So writing:
 ```hazelnostatics
 f(1, _, 2, _)
 ```

@@ -24,7 +24,7 @@ Try `string_split(path, "/")` in a probe and look at what comes back. Mind the e
 1. Read the comment block: what should the function do?
 2. Read the tests: they are the spec, with exact expected values.
 3. Build in small steps; intermediate values appear as you type.
-4. Unsure what a library function does? Probe a call and look. Probing `f(?)` with a hole argument x-rays what `f` does.
+4. Unsure what a library function does? Probe a call with small sample arguments and look.
 
 ### Functions
 - `string_split : (String, String) -> [String]`
