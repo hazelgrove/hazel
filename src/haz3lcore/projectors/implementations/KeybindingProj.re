@@ -101,6 +101,8 @@ module M: Projector = {
     switch (m, is_mac()) {
     | (Meta, true) => {js|⌘|js}
     | (Meta, false) => "Ctrl"
+    | (Meta2, true) => {js|⌃|js}
+    | (Meta2, false) => "Alt"
     | (Ctrl, true) => {js|⌃|js}
     | (Ctrl, false) => "Ctrl"
     | (Alt, true) => {js|⌥|js}
@@ -112,6 +114,7 @@ module M: Projector = {
   let mod_tooltip = (m: S.key_mod): string =>
     switch (m) {
     | Meta => "Platform key: Command on macOS, Ctrl elsewhere. Portable."
+    | Meta2 => "Second platform key: Control on macOS, Alt elsewhere. Portable."
     | Ctrl => "Literal Control. Does not follow the platform."
     | Alt => is_mac() ? "Option" : "Alt"
     | Shift => "Shift"
@@ -135,7 +138,7 @@ module M: Projector = {
   let ordered_mods = (mods: list(S.key_mod)): list(S.key_mod) =>
     List.filter(
       ~f=m => List.mem(mods, m, ~equal=S.equal_key_mod),
-      [S.Meta, S.Ctrl, S.Alt, S.Shift],
+      [S.Meta, S.Meta2, S.Ctrl, S.Alt, S.Shift],
     );
 
   /* One description of the caps, so the rendered widget and the width the
@@ -254,24 +257,25 @@ module M: Projector = {
     };
   };
 
-  /* The platform modifier records as the abstract `Meta`, never as a literal
-     cmd/ctrl — that is what makes a shortcut recorded here mean the same
-     thing on another machine. On a Mac ctrl stays available as literal
-     `Ctrl`; on PC ctrl IS the platform modifier, so it records as Meta and
-     there is no literal-ctrl to ask for, the two being the same key. */
+  /* The platform modifiers record as the abstract `Meta` and `Meta2`, never
+     as a literal cmd/ctrl/alt — that is what makes a shortcut recorded here
+     mean the same thing on another machine. In particular, Alt recorded on
+     PC must not become Option on a Mac, which types characters. */
   let mods_of = (key: Key.t): list(S.key_mod) => {
     let platform =
       switch (key.sys) {
       | Mac =>
         (Poly.equal(key.meta, Down) ? [S.Meta] : [])
-        @ (Poly.equal(key.ctrl, Down) ? [S.Ctrl] : [])
+        @ (Poly.equal(key.ctrl, Down) ? [S.Meta2] : [])
+        @ (Poly.equal(key.alt, Down) ? [S.Alt] : [])
       | PC =>
-        Poly.equal(key.ctrl, Down) || Poly.equal(key.meta, Down)
-          ? [S.Meta] : []
+        (
+          Poly.equal(key.ctrl, Down) || Poly.equal(key.meta, Down)
+            ? [S.Meta] : []
+        )
+        @ (Poly.equal(key.alt, Down) ? [S.Meta2] : [])
       };
-    platform
-    @ (Poly.equal(key.alt, Down) ? [S.Alt] : [])
-    @ (Poly.equal(key.shift, Down) ? [S.Shift] : []);
+    platform @ (Poly.equal(key.shift, Down) ? [S.Shift] : []);
   };
 
   /* What the widget currently shows: a capture in progress wins over what

@@ -21,7 +21,7 @@
    because this module's default bindings are written in terms of them. */
 module S = Language.BuiltinsADT.Shortcut;
 
-type key_mod = S.key_mod = | Meta | Ctrl | Shift | Alt;
+type key_mod = S.key_mod = | Meta | Meta2 | Ctrl | Shift | Alt;
 
 type binding = S.binding = | Unbound | Bound(list(key_mod), string);
 
@@ -219,31 +219,31 @@ let meta = (a: t): action_meta =>
       label: "Fold",
       section: Projection,
       mdIcon: "camera",
-      default_binding: Bound([Alt], "f"),
+      default_binding: Bound([Meta2], "f"),
     }
   | Probe => {
       label: "Probe",
       section: Projection,
       mdIcon: "camera",
-      default_binding: Bound([Meta], "e"),
+      default_binding: Bound([Meta], "p"),
     }
   | AutoProbe => {
       label: "Auto Probe",
       section: Projection,
       mdIcon: "camera",
-      default_binding: Bound([Meta], "p"),
+      default_binding: Bound([Meta2], "p"),
     }
   | Statics => {
       label: "Statics",
       section: Projection,
       mdIcon: "camera",
-      default_binding: Bound([Alt], "t"),
+      default_binding: Bound([Meta2], "t"),
     }
   | Livelit => {
       label: "Livelit",
       section: Projection,
       mdIcon: "camera",
-      default_binding: Bound([Alt], "l"),
+      default_binding: Bound([Meta2], "l"),
     }
   | Introduce => {
       label: "Introduce",
@@ -255,7 +255,7 @@ let meta = (a: t): action_meta =>
       label: "Apply Completion",
       section: Refactoring,
       mdIcon: "done_all",
-      default_binding: Bound([Alt], "m"),
+      default_binding: Bound([Meta2], "m"),
     }
   | ReIndent => {
       label: "Re-indent",

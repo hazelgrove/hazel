@@ -32,6 +32,7 @@ module Shortcut: {
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type key_mod =
     | Meta
+    | Meta2
     | Ctrl
     | Shift
     | Alt;

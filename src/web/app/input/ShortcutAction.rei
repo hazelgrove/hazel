@@ -1,5 +1,5 @@
 module S = Language.BuiltinsADT.Shortcut;
-type key_mod = S.key_mod = | Meta | Ctrl | Shift | Alt;
+type key_mod = S.key_mod = | Meta | Meta2 | Ctrl | Shift | Alt;
 type binding = S.binding = | Unbound | Bound(list(key_mod), string);
 type section =
   | General

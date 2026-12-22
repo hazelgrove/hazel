@@ -1667,7 +1667,6 @@ let key_handler =
     FocusEffect.schedule_editor();
   };
   switch (key.key) {
-  | D("E" | "e") when key.meta == Down || key.ctrl == Down => parent(Remove)
   | D("Escape") when Option.is_some(Settings.open_dropdown^) =>
     Many([local(SetDropdown(None)), Stop_propagation, Prevent_default])
   | D("Escape") when key.shift == Down =>
@@ -1742,7 +1741,13 @@ let key_handler =
     Many([effect, Stop_propagation, Prevent_default]);
   | D(" ") =>
     Many([local(ToggleWindowMode), Stop_propagation, Prevent_default])
-  | D("p" | "P") when key.meta == Down || key.ctrl == Down => Ignore /* Defer to page-level handler for auto-probe toggle */
+  /* Left to the page's shortcuts: ShortcutAction's Probe, on the platform
+     modifier, and AutoProbe. The first removes this probe, so the focus goes
+     back to the editor. */
+  | D("p" | "P") when (key.sys == Mac ? key.meta : key.ctrl) == Down =>
+    blur_to_editor();
+    Ignore;
+  | D("p" | "P") when key.ctrl == Down || key.alt == Down => Ignore
   | D("k" | "K") when key.meta == Down || key.ctrl == Down => Ignore /* Command palette (document-level hotkey) */
   | D("p") =>
     /* Pin/Unpin the indicated sample, or Focus/Unfocus for non-ap probes */
