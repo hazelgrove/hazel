@@ -216,6 +216,18 @@ let type_exports_alias_type = (exports: list(type_export)): option(Typ.t) =>
   | _ => Some(type_exports_type(exports))
   };
 
+/* [ty] with [locals], a module's own types, expanded, as their names are
+   unbound outside it. Applications stay: an alias of an exported type
+   brings no constructors into scope through one
+   (TypeDecl.bind_constructors). */
+let expand_locals = (ctx: Ctx.t, locals: list(TyVar.t), ty: Typ.t): Typ.t =>
+  Typ.normalize(
+    ~expand=n => List.mem(locals, n, ~equal=TyVar.equal),
+    ~apply=false,
+    ctx,
+    ty,
+  );
+
 /* Each type item is resolved where it is written, as statics binds it in
    the lowered body: a name shadowing one in scope is renamed, its
    definition's names refer to the latest bindings, and an unbound name is
@@ -232,16 +244,7 @@ let rec collect_type_exports =
            | ModType(tpat, typ) =>
              switch (TypeDecl.resolve(ctx, tpat, typ)) {
              | Some(decl) =>
-               let typ =
-                 /* Applications stay: an alias of the exported type brings no
-                    constructors into scope through one
-                    (TypeDecl.bind_constructors). */
-                 Typ.normalize(
-                   ~expand=n => List.mem(locals, n, ~equal=TyVar.equal),
-                   ~apply=false,
-                   ctx,
-                   decl.typ,
-                 );
+               let typ = expand_locals(ctx, locals, decl.typ);
                (
                  TypeDecl.bind(ctx, decl),
                  [decl.name, ...locals],
@@ -272,6 +275,7 @@ let rec collect_type_exports =
                };
              switch (MPat.names(mp), rhs_exports_ty) {
              | ([name], Some(exports_ty)) =>
+               let exports_ty = expand_locals(ctx, locals, exports_ty);
                let local = TyVar.of_written(name);
                let binding_id = MPat.rep_id(mp);
                let ctx = Typ.extend_alias(ctx, local, binding_id, exports_ty);
