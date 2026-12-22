@@ -714,12 +714,12 @@ let tests =
           parse_exp({|let s : { let x : Int let y : Int } = ? in s|}).term
         ) {
         | Let({ term: Asc(_, { term: Sig(Open(items)), _ }), _ }, _, _) =>
-          /* the stray `let y : Int` stays out of the first item, though
-             the Sig-sorted skel splits it into two multiholes */
+          /* the second `let` heads a member of its own (remold stops the
+             first member's type before it), as after a `;` */
           check(
             Alcotest.(list(string)),
             "item forms",
-            ["SigLet", "MultiHole", "MultiHole"],
+            ["SigLet", "SigLet"],
             List.map(~f=sig_form, items),
           )
         | _ => Alcotest.fail("expected a let ascribed a signature")
