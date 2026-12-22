@@ -112,7 +112,7 @@ let rec ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
   switch (TPat.tyvar_of_utpat(tpat)) {
   | None => exp
   | Some(x) =>
-    let free_in_s = Typ.free_vars(s);
+    let free_in_s = lazy(Typ.free_vars(s));
     Exp.map_term(
       ~f_typ=(_, typ) => Typ.subst(s, tpat, typ),
       ~f_pat=
@@ -127,51 +127,18 @@ let rec ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
             let bound = TPat.tyvars_of(utpat);
             if (List.mem(bound, x, ~equal=TyVar.equal)) {
               exp;
-            } else if (List.exists(
-                         bound,
-                         ~f=List.mem(free_in_s, ~equal=TyVar.equal),
-                       )) {
-              let taken = [x, ...free_in_s] @ bound;
-              let rec rename_captured = (tp: TPat.t, body: t): (TPat.t, t) => {
-                let (term, rewrap) = IdTagged.unwrap(tp);
-                switch (term) {
-                | Tuple(tps) =>
-                  let (body, tps) =
-                    List.fold_map(
-                      tps,
-                      ~init=body,
-                      ~f=(body, tp) => {
-                        let (tp, body) = rename_captured(tp, body);
-                        (body, tp);
-                      },
-                    );
-                  ((Tuple(tps): TPat.term) |> rewrap, body);
-                | Parens(inner) =>
-                  let (inner, body) = rename_captured(inner, body);
-                  ((Parens(inner): TPat.term) |> rewrap, body);
-                | Var(x') when List.mem(free_in_s, x', ~equal=TyVar.equal) =>
-                  let taken = taken @ embedded_ty_vars(body);
-                  let fresh =
-                    TyVar.fresh(
-                      ~taken=List.mem(taken, ~equal=TyVar.equal),
-                      x',
-                    );
-                  (
-                    TPat.rename(fresh, tp),
-                    ty_subst(Var(fresh) |> Typ.temp, tp, body),
-                  );
-                | Var(_)
-                | Param(_)
-                | Invalid(_)
-                | EmptyHole
-                | MultiHole(_) => (tp, body)
-                };
-              };
-              let (utpat, body) = rename_captured(utpat, body);
+            } else {
+              let (utpat, body) =
+                Typ.avoid_capture(
+                  ~x=tpat,
+                  ~free_in_s,
+                  ~subst=ty_subst,
+                  ~free_vars=embedded_ty_vars,
+                  utpat,
+                  body,
+                );
               let (_, rewrap) = IdTagged.unwrap(exp);
               continue((TypFun(utpat, body, name): term) |> rewrap);
-            } else {
-              continue(exp);
             };
           | Constructor(_) =>
             continue(map_constructor_typ(Typ.subst(s, tpat), exp))

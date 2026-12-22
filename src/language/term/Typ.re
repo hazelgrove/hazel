@@ -418,70 +418,69 @@ let rec count_unknowns = (ty: t): int =>
 
 let contains_unknown = (ty: t): bool => count_unknowns(ty) > 0;
 
+/* The binder [tp], which may be a group `a, b`, and its scope [body], with each
+   variable that would capture one free in what is substituted for [x] in the
+   scope renamed. A scope is a type here, and an expression in DHExp.ty_subst:
+   [subst] substitutes in it, and [free_vars] are those of it. [beside] are
+   the names bound with [tp], which a fresh name must not repeat. */
+let rec avoid_capture
+        : type scope.
+            (
+              ~beside: list(TyVar.t)=?,
+              ~x: TPat.t,
+              ~free_in_s: Lazy.t(list(TyVar.t)),
+              ~subst: (t, TPat.t, scope) => scope,
+              ~free_vars: scope => list(TyVar.t),
+              TPat.t,
+              scope
+            ) =>
+            (TPat.t, scope) =
+        (~beside=[], ~x, ~free_in_s, ~subst, ~free_vars, tp, body) => {
+  let avoid_capture = avoid_capture(~x, ~free_in_s, ~subst, ~free_vars);
+  let captures = List.mem(Lazy.force(free_in_s), ~equal=TyVar.equal);
+  let (term, rewrap) = IdTagged.unwrap(tp);
+  switch (term) {
+  | Var(name) when captures(name) =>
+    let taken =
+      Option.to_list(TPat.tyvar_of_utpat(x))
+      @ Lazy.force(free_in_s)
+      @ beside
+      @ free_vars(body);
+    let fresh =
+      TyVar.fresh(~taken=List.mem(taken, ~equal=TyVar.equal), name);
+    /* The binder keeps its id: renamed, it is still the one written there. */
+    (TPat.rename(fresh, tp), subst(Var(fresh) |> temp, tp, body));
+  | Parens(inner) =>
+    let (inner, body) = avoid_capture(~beside, inner, body);
+    ((Parens(inner): TPat.term) |> rewrap, body);
+  | Tuple(tps) =>
+    /* Each beside the others as they now are: renamed before it, still to
+       come after it. */
+    let rec each = (~before, tps, body) =>
+      switch (tps) {
+      | [] => (List.rev(before), body)
+      | [tp, ...after] =>
+        let beside =
+          beside @ List.concat_map(before @ after, ~f=TPat.tyvars_of);
+        let (tp, body) = avoid_capture(~beside, tp, body);
+        each(~before=[tp, ...before], after, body);
+      };
+    let (tps, body) = each(~before=[], tps, body);
+    ((Tuple(tps): TPat.term) |> rewrap, body);
+  | Var(_)
+  | Param(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => (tp, body)
+  };
+};
+
 let rec subst = (s: t, x: TPat.t, ty: t): t => {
   /* Found once for all the binders of `ty`: `s` can be large, and `ty` can
      bind many names, as an expanded recursive type does. */
   let free_in_s = lazy(free_vars(s));
-  /* Rename a single binder to a fresh name in `body` if its name
-     would capture a free variable of `s`. [beside] are the names of the
-     binders bound with it, which the fresh name must not repeat. */
-  let avoid_capture_one = (~beside, tp2: TPat.t, body: t): (TPat.t, t) =>
-    switch (TPat.tyvar_of_utpat(tp2)) {
-    | Some(name)
-        when List.mem(Lazy.force(free_in_s), name, ~equal=TyVar.equal) =>
-      let taken =
-        Option.to_list(TPat.tyvar_of_utpat(x))
-        @ Lazy.force(free_in_s)
-        @ beside
-        @ free_vars(body);
-      let fresh =
-        TyVar.fresh(~taken=List.mem(taken, ~equal=TyVar.equal), name);
-      /* The binder keeps its id: renamed, it is still the one written there. */
-      let tp2' = TPat.rename(fresh, tp2);
-      let body' = subst(Var(fresh) |> temp, tp2, body);
-      (tp2', body');
-    | _ => (tp2, body)
-    };
-  /* For a binder that may be a `TPat.Tuple([…])`, alpha-rename each
-     element binder in turn so none captures free variables of `s`. A
-     non-tuple binder is treated as a singleton list. */
-  let rec avoid_capture = (~beside=[], tp2: TPat.t, body: t): (TPat.t, t) =>
-    switch (tp2.term) {
-    | Parens(inner) =>
-      let (inner', body') = avoid_capture(~beside, inner, body);
-      (
-        {
-          ...tp2,
-          term: Parens(inner'),
-        },
-        body',
-      );
-    | Tuple(tps) =>
-      /* Each beside the others as they now are: renamed before it, still to
-         come after it. */
-      let rec each = (~before, tps, body) =>
-        switch (tps) {
-        | [] => (List.rev(before), body)
-        | [tp, ...after] =>
-          let beside =
-            beside @ List.concat_map(before @ after, ~f=TPat.tyvars_of);
-          let (tp', body') = avoid_capture(~beside, tp, body);
-          each(~before=[tp', ...before], after, body');
-        };
-      let (tps', body') = each(~before=[], tps, body);
-      (
-        {
-          ...tp2,
-          term: Tuple(tps'),
-        },
-        body',
-      );
-    | Var(_)
-    | Param(_)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_) => avoid_capture_one(~beside, tp2, body)
-    };
+  let avoid_capture =
+    avoid_capture(~x, ~free_in_s, ~subst, ~free_vars=body => free_vars(body));
   /* `x` shadows the binder if it appears anywhere in the binder's
      flattened tyvars list. */
   let binder_shadows_x = (tp2: TPat.t): bool =>

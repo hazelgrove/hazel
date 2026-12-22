@@ -103,6 +103,22 @@ let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
 
 let contains_unknown: t => bool;
 
+/* A binder, or a group of them, and its scope, with each variable that would
+   capture one free in what is substituted for [x] in the scope renamed. The
+   scope is a type in [subst], and an expression in DHExp.ty_subst: [subst]
+   and [free_vars] are the scope's. [beside]: the names bound beside it. */
+let avoid_capture:
+  (
+    ~beside: list(TyVar.t)=?,
+    ~x: TPat.t,
+    ~free_in_s: Lazy.t(list(TyVar.t)),
+    ~subst: (t, TPat.t, 'scope) => 'scope,
+    ~free_vars: 'scope => list(TyVar.t),
+    TPat.t,
+    'scope
+  ) =>
+  (TPat.t, 'scope);
+
 /* Capture-avoiding substitution of `s` for `x` in `ty`.
 
    When recursing under a type binder `Poly(tp2, body)` or `Rec(tp2, body)`
