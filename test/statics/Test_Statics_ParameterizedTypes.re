@@ -924,6 +924,30 @@ type T(B(a)) = a in ?
       },
     ),
     test_case(
+      "A curried type-alias head is rejected, parenthesized or not", `Quick, ()
+      /* Only `b` is bound, so `a` must not be dropped without an error. */
+      =>
+        List.iter(
+          ~f=
+            src =>
+              check(
+                bool,
+                src,
+                true,
+                parse_exp(src)
+                |> statics
+                |> errors
+                |> List.concat_map(~f=snd)
+                |> has_mark(TPatParamNotAtAliasHead("T")),
+              ),
+          [
+            "type T(a)(b) = b in 1",
+            "type (T(a))(b) = b in 1",
+            "module M = { type T(a)(b) = b } in 1",
+          ],
+        )
+      ),
+    test_case(
       "Parenthesized binder list `poly (a, b) -> ...` is accepted",
       `Quick,
       () => {

@@ -5371,8 +5371,20 @@ and utpat_to_info_map =
        Sub-tpats are always visited with `at_alias_head=false`. */
     let m =
       utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, head, m) |> snd;
+    /* In `T(a)(b)` the head `T(a)` is not a name, so it keeps the error the
+       recursion gave it: only `abs` writes a curried type function. */
+    let is_curried =
+      switch (head.term) {
+      | Param(_, _) => true
+      | Var(_)
+      | Parens(_)
+      | Tuple(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => false
+      };
     let m =
-      if (at_alias_head) {
+      if (at_alias_head && !is_curried) {
         let head_kind = TypKind.of_param_count(List.length(params));
         let head_message =
           switch (TPat.head_name_of(head)) {
