@@ -463,9 +463,9 @@ module Transition = (EV: EV_MODE) => {
       };
 
     /* Environment mode evaluates `expr` under `env` on the next step
-       (`SetEnv`). Substitution mode writes `delta` into the term: the part
-       of `env` not already substituted there, which is the bindings this
-       step added plus any closure's environment. */
+       (`SetEnv`). Substitution mode writes `delta` into the term: the
+       bindings this step added plus any closure's environment. The rest of
+       `env` still applies to the term, which the next step looks up in. */
     let under_env = (env, delta, expr, side_effects) =>
       switch (mode) {
       | `Environment => (
