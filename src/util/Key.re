@@ -77,10 +77,17 @@ let handler = (~f: t => Virtual_dom.Vdom.Effect.t(unit)) =>
 /* Keyboard event listener without tabindex.
  * For elements that catch bubbled key events (e.g. a page-level
  * container) but shouldn't themselves become focusable. */
-let listener = (~f: t => Virtual_dom.Vdom.Effect.t(unit)) =>
-  Virtual_dom.Vdom.(
-    Attr.many([
-      Attr.on_keydown_js_of_ocaml(evt => f(mk(KeyDown, evt))),
-      Attr.on_keyup_js_of_ocaml(evt => f(mk(KeyUp, evt))),
-    ])
-  );
+let listener_except =
+    (
+      ~ignore: Js.t(Dom_html.keyboardEvent) => bool,
+      ~f: t => Virtual_dom.Vdom.Effect.t(unit),
+    ) => {
+  open Virtual_dom.Vdom;
+  let on = (dir, evt) => ignore(evt) ? Effect.Ignore : f(mk(dir, evt));
+  Attr.many([
+    Attr.on_keydown_js_of_ocaml(on(KeyDown)),
+    Attr.on_keyup_js_of_ocaml(on(KeyUp)),
+  ]);
+};
+
+let listener = listener_except(~ignore=_ => false);

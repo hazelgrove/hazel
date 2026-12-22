@@ -86,3 +86,10 @@ let handler:
    key events but should not itself take focus. */
 let listener:
   (~f: t => Virtual_dom.Vdom.Effect.t(unit)) => Virtual_dom.Vdom.Attr.t;
+/* The same, but events that `ignore` holds of pass it by. */
+let listener_except:
+  (
+    ~ignore: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.keyboardEvent) => bool,
+    ~f: t => Virtual_dom.Vdom.Effect.t(unit)
+  ) =>
+  Virtual_dom.Vdom.Attr.t;

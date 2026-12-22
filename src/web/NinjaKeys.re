@@ -15,10 +15,15 @@ let open_command_palette = (): unit => {
   );
 };
 
+let accepts =
+    (action: ShortcutAction.t, evt: Js.t(Dom_html.keyboardEvent)): bool =>
+  !JsUtil.from_probe(evt) || ShortcutAction.works_in_probe(action);
+
 let of_contextual_action =
     (action: ContextualAction.t)
     : {
         .
+        "accepts": Js.readonly_prop(Js.t(Dom_html.keyboardEvent) => bool),
         "handler": Js.readonly_prop(unit => unit),
         "id": Js.readonly_prop(string),
         "mdIcon": Js.readonly_prop(Js.optdef(string)),
@@ -37,6 +42,7 @@ let of_contextual_action =
      val mdIcon = Js.Optdef.option(action.mdIcon);
      val hotkey = Js.Optdef.option(action.hotkey);
      val section = Js.Optdef.option(action.section);
+     val accepts = accepts(action.id);
      val handler =
        () => {
          switch (action.update_action) {

@@ -35,34 +35,58 @@ let harness =
       palette.update(new Map([["data", undefined]]));
     },
     records: function () { return records.length; },
-    press: function (key) {
+    press: function (key, target) {
       var kept = false;
-      var event = { preventDefault: function () { kept = true; } };
+      var event = {
+        target: target,
+        preventDefault: function () { kept = true; },
+      };
       records.forEach(function (r) { if (r.key === key) r.method(event); });
       return kept;
     },
   };
 |};
 
+type event = Js.t(Js_of_ocaml.Dom_html.keyboardEvent);
+
+/* An element with the focus, as JsUtil.from_probe sees it */
+let target = (~in_probe: bool): Js.Unsafe.any => {
+  let closest = selector =>
+    in_probe
+    && String.equal(Js.to_string(selector), ".live-offside[tabindex]")
+      ? Js.some(Js.Unsafe.obj([||])) : Js.null;
+  Js.Unsafe.obj([|
+    ("closest", Js.Unsafe.inject(Js.wrap_callback(closest))),
+  |]);
+};
+
 type palette = {
   /* Gives it actions, each a name and a key */
-  refresh: list((string, option(string))) => unit,
+  refresh:
+    (~accepts: (string, event) => bool=?, list((string, option(string)))) =>
+    unit,
   /* How many records hotkeys-js holds */
   records: unit => int,
   /* The actions a key runs, and whether the browser was kept from it */
-  press: string => (list(string), bool),
+  press: (~in_probe: bool=?, string) => (list(string), bool),
 };
 
 let mk_palette = (): palette => {
   let js = Test_BrowserCheck.run_prebundle(harness);
   let ran = ref([]);
   let call = (name, args) => Js.Unsafe.meth_call(js, name, args);
-  let item = (~refresh, (name, hotkey)) =>
+  let item = (~refresh, ~accepts, (name, hotkey)) =>
     Js.Unsafe.obj([|
       (
         "hotkey",
         Js.Unsafe.inject(
           Js.Optdef.option(Option.map(~f=Js.string, hotkey)),
+        ),
+      ),
+      (
+        "accepts",
+        Js.Unsafe.inject(
+          Js.wrap_callback(evt => Js.bool(accepts(name, evt))),
         ),
       ),
       (
@@ -76,19 +100,24 @@ let mk_palette = (): palette => {
     |]);
   let refreshes = ref(0);
   {
-    refresh: actions => {
+    refresh: (~accepts=(_, _) => true, actions) => {
       incr(refreshes);
-      let items = List.map(~f=item(~refresh=refreshes^), actions);
+      let items = List.map(~f=item(~refresh=refreshes^, ~accepts), actions);
       call(
         "refresh",
         [|Js.Unsafe.inject(Js.array(Array.of_list(items)))|],
       );
     },
     records: () => call("records", [||]),
-    press: key => {
+    press: (~in_probe=false, key) => {
       ran := [];
       let kept =
-        Js.to_bool(call("press", [|Js.Unsafe.inject(Js.string(key))|]));
+        Js.to_bool(
+          call(
+            "press",
+            [|Js.Unsafe.inject(Js.string(key)), target(~in_probe)|],
+          ),
+        );
       (ran^, kept);
     },
   };

@@ -1660,6 +1660,9 @@ let key_handler =
   let { ap_id, parent, _ } = ctx;
   open Effect;
   let key = Key.mk(KeyDown, evt);
+  /* The user may bind any character with one of these held to an action, so
+     the probe's own characters are the bare ones. */
+  let chord = key.meta == Down || key.ctrl == Down || key.alt == Down;
   /* expect_blur stops the focus keeper re-grabbing the probe; blur drops focus; schedule_editor restores it to .code-editor after render. */
   let blur_to_editor = () => {
     FocusEffect.expect_blur();
@@ -1667,7 +1670,6 @@ let key_handler =
     FocusEffect.schedule_editor();
   };
   switch (key.key) {
-  | D("E" | "e") when key.meta == Down || key.ctrl == Down => parent(Remove)
   | D("Escape") when Option.is_some(Settings.open_dropdown^) =>
     Many([local(SetDropdown(None)), Stop_propagation, Prevent_default])
   | D("Escape") when key.shift == Down =>
@@ -1740,11 +1742,9 @@ let key_handler =
       | None => Ignore
       };
     Many([effect, Stop_propagation, Prevent_default]);
-  | D(" ") =>
+  | D(" ") when !chord =>
     Many([local(ToggleWindowMode), Stop_propagation, Prevent_default])
-  | D("p" | "P") when key.meta == Down || key.ctrl == Down => Ignore /* Defer to page-level handler for auto-probe toggle */
-  | D("k" | "K") when key.meta == Down || key.ctrl == Down => Ignore /* Command palette (document-level hotkey) */
-  | D("p") =>
+  | D("p") when !chord =>
     /* Pin/Unpin the indicated sample, or Focus/Unfocus for non-ap probes */
     switch (indicated_sample(ctx), ap_id) {
     | (Some(_), Some(_)) =>
@@ -1764,7 +1764,7 @@ let key_handler =
       ])
     | _ => Many([Stop_propagation, Prevent_default])
     }
-  | D("/") =>
+  | D("/") when !chord =>
     /* Toggle sticky mode (web/Settings owns it). */
     Many([Settings.on_sticky_toggle^(), Stop_propagation, Prevent_default])
   | D("c" | "C") when Key.meta_held(evt) || Key.ctrl_held(evt) =>
@@ -1777,8 +1777,11 @@ let key_handler =
       Many([Stop_propagation, Prevent_default]);
     | None => Many([Stop_propagation, Prevent_default])
     }
-  | D("z" | "Z") when Key.ctrl_held(evt) || Key.meta_held(evt) => Ignore // Defer to parent editor undo for now
-  | _ => Many([Stop_propagation])
+  /* Every key the probe has no use for, whatever it is, is left to the page:
+     which ones do something there is the user's choice. The editor around the
+     probe ignores keys pressed in it (JsUtil.from_probe). */
+  | D(_)
+  | U(_) => Ignore
   };
 };
 

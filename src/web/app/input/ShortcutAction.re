@@ -545,3 +545,63 @@ let hotkey =
     (~overrides: list((string, option(string))), a: t): option(string) =>
   List.Assoc.find(overrides, label(a), ~equal=String.equal)
   |> Option.value(~default=default_hotkey(a));
+
+/* Whether the action's key also works while a probe has the focus: it does if
+   the action is on the probe, the whole program or the page. An action at the
+   editor's caret or selection would change something the user is not at. */
+let works_in_probe = (a: t): bool =>
+  switch (a) {
+  | Probe
+  | Undo
+  | Redo
+  | TidySpacing
+  | Reformat
+  | AddNewCodeScratchpad
+  | AddNewDerivationScratchpad
+  | RenameCurrentScratchpad
+  | DeleteCurrentScratchpad
+  | ExportCurrentScratchpad
+  | EncodeCurrentScratchpadInUrl
+  | ExportForInit
+  | ExportSubmission
+  | ExportExerciseModule
+  | ExportTransitionaryExerciseModule
+  | RunBenchmark
+  | ReparseCurrentEditor
+  | ToggleStatics
+  | ToggleCompletion
+  | ToggleWarnings
+  | CompletionDisplayQuiver
+  | CompletionDisplayFlag
+  | CompletionDisplayNone
+  | ToggleShowWhitespace
+  | ToggleCharacterLevelMouse
+  | TogglePrintBenchmarks
+  | ToggleDebugSidebar
+  | ToggleDynamics
+  | ToggleShowElaboration
+  | ToggleShowFunctionBodies
+  | ToggleShowCaseClauses
+  | ToggleShowFixpoints
+  | ToggleShowAscriptionSteps
+  | ToggleShowLookupSteps
+  | ToggleShowStepperFilters
+  | ToggleShowHiddenSteps
+  | ToggleShowSidebar
+  | ToggleShowDocsFeedback => true
+  | TydiAssistant
+  | GoToDefinition
+  | GoToPreviousProblem
+  | GoToNextProblem
+  | SelectCurrentTerm
+  | SelectAll
+  | ToggleSelectionFocus
+  | SetSelectionFocusLeft
+  | SetSelectionFocusRight
+  | ExtendSelectionLeftByToken
+  | ExtendSelectionRightByToken
+  | Fold
+  | Statics
+  | Livelit
+  | Introduce => false
+  };

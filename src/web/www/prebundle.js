@@ -76,7 +76,7 @@ NinjaKeys.prototype.update = function (changedProperties) {
         this._boundKeys.add(hotkey);
         hotkeys(hotkey, (event) => {
           for (const action of this._flatData) {
-            if (action.hotkey !== hotkey) continue;
+            if (action.hotkey !== hotkey || !action.accepts(event)) continue;
             event.preventDefault();
             if (action.handler) action.handler(action);
           }

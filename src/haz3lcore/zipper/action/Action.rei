@@ -50,7 +50,6 @@ type chooser =
 type project =
   | SampleFocus(sample_focus)
   | SetIndicated(chooser) /* Project syntax at caret */
-  | RemoveIndicated /* Remove projector at caret */
   | NewlineInString /* Convert a string to an editable text projector */
   | JoinTextLines(int, int, int, Util.Direction.t) /* Projector index, UTF-16 selection, deletion direction */
   | SetSyntax(int, ProjectorCore.Kind.t, Base.segment) /* Set underlying syntax */

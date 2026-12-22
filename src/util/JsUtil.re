@@ -798,6 +798,19 @@ module QueryParams = {
   };
 };
 
+/* What has the focus when a probe does. */
+let probe_selector = ".live-offside[tabindex]";
+
+let from_probe = (evt: Js.t(#Dom_html.event)): bool =>
+  Js.Opt.case(
+    evt##.target,
+    () => false,
+    target =>
+      Js.Opt.test(
+        Js.Unsafe.coerce(target)##closest(Js.string(probe_selector)),
+      ),
+  );
+
 /* Navigate between probe elements in document order.
    Finds all .live-offside[tabindex] elements, sorts by visual position,
    and focuses the next/previous one relative to current_id.
@@ -817,9 +830,7 @@ let navigate_probes =
     )
     : option(Id.t) => {
   let elements =
-    Dom_html.document##querySelectorAll(
-      Js.string(".live-offside[tabindex]"),
-    );
+    Dom_html.document##querySelectorAll(Js.string(probe_selector));
   let len = elements##.length;
   /* Collect elements with their bounding rects */
   let items = ref([]);

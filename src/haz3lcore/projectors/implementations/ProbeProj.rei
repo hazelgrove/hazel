@@ -127,6 +127,17 @@ module ValueState: {
 let show_pin: (probe_ctx, Language.Sample.t) => bool;
 let show_focus: (probe_ctx, Language.Sample.t) => bool;
 let move_cursor: (probe_ctx, int) => Virtual_dom.Vdom.Effect.t(unit);
+/* What a key pressed in a focused probe does. Those the probe has no use for
+   are left to the page. */
+let key_handler:
+  (
+    probe_ctx,
+    ~id: Language.Id.t,
+    ~drawer_mode_active: bool,
+    action => Virtual_dom.Vdom.Effect.t(unit),
+    Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.keyboardEvent)
+  ) =>
+  Virtual_dom.Vdom.Effect.t(unit);
 type offside_data = {
   ctx: probe_ctx,
   id: Language.Id.t,

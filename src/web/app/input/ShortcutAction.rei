@@ -85,3 +85,5 @@ let section_string: t => option(string);
 let default_hotkey: t => option(string);
 let hotkey:
   (~overrides: list((string, option(string))), t) => option(string);
+/* Whether the action's key also works while a probe has the focus */
+let works_in_probe: t => bool;
