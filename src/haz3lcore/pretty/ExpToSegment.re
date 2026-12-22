@@ -800,22 +800,23 @@ and parenthesize_mod_item =
 
      Parens around a part missing a delimiter would cross it, so those
      stay bare. */
-  let rec ends_in_seq = (e: Exp.t): bool =>
+  let rec needs_parens = (~at_start, e: Exp.t): bool =>
     switch (e.term) {
     | Seq(_) => true
+    | Let(_, _, body)
+    | Theorem(_, _, body)
+    | TyAlias(_, _, body)
+    | ModuleExp(_, _, body) =>
+      at_start || needs_parens(~at_start=false, body)
     | Fun(_, body, _, _)
     | FixF(_, body, _)
     | TypFun(_, body, _)
     | Forall(_, body)
-    | Let(_, _, body)
-    | Theorem(_, _, body)
-    | TyAlias(_, _, body)
-    | ModuleExp(_, _, body)
     | Use(_, body)
     | Filter(_, body)
     | If(_, _, body)
     | Projector(_, body)
-    | DynamicErrorHole(body, _) => ends_in_seq(body)
+    | DynamicErrorHole(body, _) => needs_parens(~at_start=false, body)
     /* Atomic or delimited forms and operators whose trailing operand
        has already been parenthesized at a tighter precedence. */
     | Invalid(_)
@@ -852,18 +853,9 @@ and parenthesize_mod_item =
     | Asc(_)
     | Module(_) => false
     };
-  let opens_item = (e: Exp.t): bool =>
-    switch (e.term) {
-    | Let(_)
-    | Theorem(_)
-    | TyAlias(_)
-    | ModuleExp(_) => true
-    /* no other form starts with a word that opens an item */
-    | _ => false
-    };
   let payload = (e: Exp.t): Exp.t => {
     let e = parenthesize(e);
-    (opens_item(e) || ends_in_seq(e)) && !has_incomplete(e)
+    needs_parens(~at_start=true, e) && !has_incomplete(e)
       ? paren_at(Precedence.semi, e) : e;
   };
   let term: Mod.term =
