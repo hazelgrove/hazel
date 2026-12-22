@@ -517,9 +517,6 @@ and exp =
   | IndicationExp(exp)
   | TupleExtension(exp, exp)
   | Module([@gen gen_ppx_list(gen_mod_item_sized(n / 2))] list(mod_item))
-  /* NB: the parser reads only `_` as an InvalidMPat, so a module binder
-     drawn from gen_invalid_token (e.g. `^o^`) is a Menhir grammar gap until
-     A1 adds the INVALID token. */
   | ModuleExp(mpat, exp, exp)
 
 and mod_item =
@@ -530,6 +527,9 @@ and mod_item =
 
 /* A module binder, MakeTerm's MPat sort. */
 and mpat =
+  /* NB: the parser reads only `_` as an InvalidMPat, so one drawn from
+     gen_invalid_token (e.g. `^o^`) is a Menhir grammar gap until A1 adds the
+     INVALID token. */
   | InvalidMPat([@gen gen_invalid_token] string)
   | EmptyHoleMPat
   | VarMPat([@gen QCheck.Gen.oneof([Var.gen, Constructor.gen])] string)

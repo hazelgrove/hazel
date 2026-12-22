@@ -1372,6 +1372,11 @@ let shrink_and_convert_group = {
     t
     |> Grammar.map_typ_annotation(_ => false)
     |> MenhirParser.Conversion.Typ.of_core;
+  let mpat = testable(MenhirParser.AST.pp_mpat, MenhirParser.AST.equal_mpat);
+  let mpat_of_core = (mp: MPat.t) =>
+    mp
+    |> Grammar.map_mpat_annotation(_ => false)
+    |> MenhirParser.Conversion.MPat.of_core;
   let shrinks = (shrink, x) => {
     let shrunk = ref([]);
     shrink(x, y => shrunk := [y, ...shrunk^]);
@@ -1490,6 +1495,52 @@ let shrink_and_convert_group = {
           "converts",
           InvalidTyp("@"),
           of_core(Typ.fresh(Unknown(Hole(Invalid("@"))))),
+        )
+      ),
+      test_case("Shrinking a module binder", `Quick, () =>
+        MenhirParser.AST.(
+          check(
+            list(mpat),
+            "shrinks",
+            [VarMPat("M"), AscMPat(VarMPat("x"), TypVar("x"))],
+            shrinks(shrink_mpat, AscMPat(VarMPat("M"), TypVar("x"))),
+          )
+        )
+      ),
+      test_case("Shrinking a module binder with no parts ends", `Quick, () =>
+        MenhirParser.AST.(
+          List.iter(
+            ~f=
+              mp =>
+                check(list(mpat), "shrinks", [], shrinks(shrink_mpat, mp)),
+            [VarMPat("x"), EmptyHoleMPat, InvalidMPat("_")],
+          )
+        )
+      ),
+      test_case("A module binder converts form by form", `Quick, () =>
+        MenhirParser.AST.(
+          List.iter(
+            ~f=
+              ((mp, expected)) =>
+                check(mpat, "converts", expected, mpat_of_core(mp)),
+            [
+              (Fresh.MPat.var("M"), VarMPat("M")),
+              (Fresh.MPat.empty_hole(), EmptyHoleMPat),
+              (Fresh.MPat.invalid("^o^"), InvalidMPat("^o^")),
+              (
+                Fresh.MPat.(asc(var("M"), Fresh.Typ.var("T"))),
+                AscMPat(VarMPat("M"), TypVar("T")),
+              ),
+            ],
+          )
+        )
+      ),
+      /* Menhir has no `⧖` in module binders. */
+      test_case("A module binder's multi-hole does not convert", `Quick, () =>
+        check_raises("raises", Failure("MultiHole not supported"), () =>
+          ignore(
+            mpat_of_core(MPat.fresh(MultiHole([]))): MenhirParser.AST.mpat,
+          )
         )
       ),
     ],
