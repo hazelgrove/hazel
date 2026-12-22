@@ -12,7 +12,7 @@ let x = expr in
 body
 ```
 
-Hazel's editor helps scaffold incomplete syntax. When you start a multi-token form like `let … = … in`, the tokens you still owe show in the *backpack*, shown as a yellow box above the caret. It brightens when the caret is somewhere the next owed token can go.
+Hazel's editor helps scaffold incomplete syntax. When you start a multi-token form like `let … = … in`, the tokens you still owe are held in the *backpack*: each appears in a small yellow bubble where it can go. The bubble turns pale when the caret is somewhere you can add the token.
 
 # Tasks
 
