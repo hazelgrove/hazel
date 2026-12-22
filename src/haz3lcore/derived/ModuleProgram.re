@@ -236,6 +236,39 @@ let is_module_name = (name: string): bool =>
 let module_pat = (name: string): MPat.t =>
   MPat.fresh(is_module_name(name) ? Var(name) : Invalid(name));
 
+/* What is wrong with the modules' names, each given with the id to say it
+   at. Statics reads a name that is not one as a module pattern with no
+   error, and a second module of one name hides the first. */
+let name_problems = (names: list((string, Id.t))): list(error) => {
+  let (_, problems) =
+    List.fold(
+      names,
+      ~init=([], []),
+      ~f=((seen, problems), (name, id)) => {
+        let problem = message => [
+          {
+            module_: Some(name),
+            id,
+            message,
+          },
+        ];
+        (
+          [name, ...seen],
+          problems
+          @ (
+            is_module_name(name)
+              ? [] : problem("\"" ++ name ++ "\" is not a module's name")
+          )
+          @ (
+            List.mem(seen, name, ~equal=String.equal)
+              ? problem("another module is also named " ++ name) : []
+          ),
+        );
+      },
+    );
+  problems;
+};
+
 /* The program from its parts: the preamble's trailing hole filled by
    `module Name = body in` for each module in order, then the tail */
 let stitch =
@@ -254,33 +287,11 @@ let stitch =
         Id.Map.set(owners, ~key=id, ~data=name)
       )
     );
-  /* statics reads a name that is not one as a module pattern with no
-     error, and a second module of one name hides the first */
-  let (_, problems) =
-    List.fold(
-      modules,
-      ~init=([], []),
-      ~f=((seen, problems), (name, pat: MPat.t, _)) => {
-        let problem = message => [
-          {
-            module_: Some(name),
-            id: IdTagged.rep_id(pat),
-            message,
-          },
-        ];
-        (
-          [name, ...seen],
-          problems
-          @ (
-            is_module_name(name)
-              ? [] : problem("\"" ++ name ++ "\" is not a module's name")
-          )
-          @ (
-            List.mem(seen, name, ~equal=String.equal)
-              ? problem("another module is also named " ++ name) : []
-          ),
-        );
-      },
+  let problems =
+    name_problems(
+      List.map(modules, ~f=((name, pat: MPat.t, _)) =>
+        (name, IdTagged.rep_id(pat))
+      ),
     );
   {
     term: fill_tail(preamble, chain),
@@ -548,8 +559,8 @@ let rec name_of_module_pat = (mp: MPat.t): option(string) =>
    text): each `module Name = def in` along the chain of definitions that
    fill_tail follows owns the ids in def and in its name, and errors and
    holes are told per module by them, as for a stitched program. names:
-   the modules whose holes to count, in order; by default, the modules
-   found. */
+   the names the program's modules were given, in order, whose holes to
+   count and whose problems to tell; by default, the modules found. */
 let of_term = (~names: option(list(string))=?, term: Exp.t): t => {
   let rec chain = (e: Exp.t, found) =>
     switch (e.term) {
@@ -579,11 +590,22 @@ let of_term = (~names: option(list(string))=?, term: Exp.t): t => {
     List.fold(modules, ~init=[], ~f=(names, (name, _, _)) =>
       List.mem(names, name, ~equal=String.equal) ? names : names @ [name]
     );
+  /* the last module of a name, since a name given twice is the second's
+     problem; none is found for a name that does not read as one */
+  let id_of = (name: string): Id.t =>
+    List.rev(modules)
+    |> List.find(~f=((n, _, _)) => String.equal(n, name))
+    |> Option.value_map(~default=Id.invalid, ~f=((_, mp: MPat.t, _)) =>
+         IdTagged.rep_id(mp)
+       );
   {
     term,
     names: Option.value(names, ~default=found),
     owners,
-    problems: [],
+    problems:
+      Option.value(names, ~default=[])
+      |> List.map(~f=name => (name, id_of(name)))
+      |> name_problems,
   };
 };
 

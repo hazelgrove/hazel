@@ -171,6 +171,56 @@ let tests = (
       )
     ),
     test_case(
+      "the frame and analyzeProgram agree on names that are not modules'",
+      `Quick,
+      () =>
+      List.iter(
+        ((what, modules, expected)) => {
+          let messages = (es: list(ModuleProgram.error)) =>
+            List.map(
+              (e: ModuleProgram.error) =>
+                (Option.value(e.module_, ~default="(program)"), e.message),
+              es,
+            );
+          let p = ModuleProgram.of_texts(~preamble="", ~modules, ~tail="()");
+          let s =
+            status(
+              set(
+                Parts({
+                  preamble: "",
+                  modules,
+                  tail: "()",
+                }),
+              ),
+            );
+          check(
+            list(pair(string, string)),
+            what ++ ": analyzeProgram's errors",
+            expected,
+            messages(Panel.errors(p)),
+          );
+          check(
+            list(pair(string, string)),
+            what ++ ": the frame's",
+            expected,
+            messages(s.errors),
+          );
+        },
+        [
+          (
+            "a name given twice",
+            [("Common", "let a = 1"), ("Common", "let b = 2")],
+            [("Common", "another module is also named Common")],
+          ),
+          (
+            "a name with a space",
+            [("Trap Room", "let a = 1")],
+            [("Trap Room", "\"Trap Room\" is not a module's name")],
+          ),
+        ],
+      )
+    ),
+    test_case(
       "an error is TrapRoom's, on an id the cell's tiles are marked by",
       `Quick,
       () => {
