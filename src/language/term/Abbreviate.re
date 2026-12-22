@@ -2330,11 +2330,7 @@ and abbreviate_typ_ctx = (~in_parens: bool, typ: Typ.t): Typ.t => {
         } else {
           available := available^ - 2; /* "(" ")" */
           /* A lone tuple argument keeps its own parentheses: `T((a, b))`. */
-          let tuple_arg =
-            switch (Typ.term_of(t2)) {
-            | Prod([_, _, ..._]) => true
-            | _ => false
-            };
+          let tuple_arg = Option.is_some(Typ.tuple_elements(t2));
           let (t1', _) =
             AbbrevBudget.with_budget(~budget=available^ - 1, ~run=() =>
               operand(~at=typ_prec_sum_ap, ~assoc=true, t1)

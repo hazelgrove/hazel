@@ -292,16 +292,12 @@ let ty_subst_many = (args: list(Typ.t), binders: list(TPat.t), exp: t): t => {
    binders are then taken as unknown so evaluation can go on. */
 let type_args = (tpat: TPat.t, tau: Typ.t): (list(TPat.t), list(Typ.t)) => {
   let binders = TPat.binders_of(tpat);
-  let unknown = () => Typ.temp(Unknown(Internal));
-  switch (binders, Typ.term_of(tau)) {
-  | ([_], TypTuple(_)) => (binders, [unknown()])
-  | ([_], _) => (binders, [tau])
-  | (_, TypTuple(ts)) when List.length(ts) == List.length(binders) => (
-      binders,
-      ts,
-    )
-  | _ => (binders, List.map(~f=_ => unknown(), binders))
-  };
+  let args = TypDeferral.slots(tau);
+  (
+    binders,
+    List.length(args) == List.length(binders)
+      ? args : List.map(~f=_ => Typ.temp(Unknown(Internal)), binders),
+  );
 };
 
 /* Atoms are comparable only within the same class. */

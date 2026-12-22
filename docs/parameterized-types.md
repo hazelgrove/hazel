@@ -272,7 +272,7 @@ of the argument:
   list sits directly under `T(...)` without extra wrapping.)
 - `T(a)` → `TypParamAp(T, a)` — single argument, not in a `TypTuple`.
 
-`MakeTerm.apply_typ_param_args` and the Menhir parser implement this lift;
+`MakeTerm.typ_args` and the Menhir parser implement this lift;
 the sum-variant extractor reverses it locally when a `Cons(a, b)` shape
 sits in a sum-type position (so a constructor variant with a tuple payload
 remains a `Prod`, not a `TypTuple`).

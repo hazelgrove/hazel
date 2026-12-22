@@ -1867,9 +1867,7 @@ and uexp_to_info_map =
               | (_, None) => ctor_ty_for_ann
               };
             Constructor(ctr, Some(Some(annotation))) |> rewrap;
-          /* Any type argument means the constructor is instantiated, so it is
-             wrapped in a type application. */
-          | _ =>
+          | [_, ..._] =>
             let schema =
               switch (poly_schema) {
               | Some(schema) => schema

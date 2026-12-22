@@ -394,12 +394,12 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
          unwrap the TypTuple back to a `Prod` so the payload is a regular
          tuple type. */
       let payload: Typ.t =
-        switch (Typ.term_of(u)) {
-        | TypTuple(ts) => {
+        switch (TypDeferral.group(u)) {
+        | Some(ts) => {
             term: Prod(ts),
             annotation: u.annotation,
           }
-        | _ => u
+        | None => u
         };
       Variant(
         TyVar.written(ctr),
@@ -480,21 +480,18 @@ let rec binder_of_tpat = (tpat: TPat.t): TPat.t =>
   | EmptyHole => tpat
   };
 
-/* `T(a, b, …)` is one multi-argument application against `T`'s
-   tuple-arrow kind, `TypParamAp(T, TypTuple([a, b, …]))`; `T((a, b))`
-   (extra parens) stays a single tuple argument. The `TypTuple` reuses
-   the comma-list's annotation so tile ids stay aligned. */
-let apply_typ_param_args = (fn: Typ.t, arg: Typ.t): Typ.term =>
-  switch (Typ.term_of(arg)) {
-  | Prod([_, _, ..._] as ts) =>
-    TypParamAp(
-      fn,
-      {
-        term: TypTuple(ts),
-        annotation: arg.annotation,
-      },
-    )
-  | _ => TypParamAp(fn, arg)
+/* The argument of `T(…)` or `e@<…>` as parsed: a bare comma list supplies
+   several arguments at once, one `TypTuple`, matching `T`'s tuple-arrow kind
+   or `e`'s binder list, while `(a, b)` in its own parentheses is a single
+   tuple argument. The `TypTuple` reuses the comma list's annotation so tile
+   ids stay aligned. */
+let typ_args = (arg: Typ.t): Typ.t =>
+  switch (Typ.tuple_elements(arg)) {
+  | Some(ts) => {
+      term: TypTuple(ts),
+      annotation: arg.annotation,
+    }
+  | None => arg
   };
 
 /* The token of a single-token form (grout's pseudo-token " " excluded):
@@ -1114,21 +1111,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | _ => ret(Ap(Forward, l, arg))
         };
       | (F(Compound(ApExpTyp)), [Typ(ty)]) =>
-        /* `f@<a, b>` supplies both arguments at once as a `TypTuple`;
-           `f@<(a, b)>` stays a single tuple argument. */
-        switch (Typ.term_of(ty)) {
-        | Prod([_, _, ..._] as ts) =>
-          ret(
-            TypAp(
-              l,
-              {
-                term: TypTuple(ts),
-                annotation: ty.annotation,
-              },
-            ),
-          )
-        | _ => ret(TypAp(l, ty))
-        }
+        ret(TypAp(l, typ_args(ty)))
       | _ => ret(hole(tm))
       }
     | _ => ret(hole(tm))
@@ -1566,7 +1549,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
           List.is_empty(get_incomplete([id]))
           && Option.is_some(Any.is_typ(l)) =>
       switch (l) {
-      | Typ(t) => ret(apply_typ_param_args(t, arg))
+      | Typ(t) => ret(TypParamAp(t, typ_args(arg)))
       /* The guard admits only a type as the callee, so anything else is not a
          type application. */
       | _ => ret(hole(tm))

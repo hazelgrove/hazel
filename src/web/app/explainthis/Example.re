@@ -146,7 +146,8 @@ let rec zip_colorings =
       (Piece.id(p), id),
       ...zip_colorings(ps, ids),
     ]
-  | _ => []
+  | ([], _)
+  | (_, []) => []
   };
 
 /* Links labelled with the names they stand for, `a` and `b` */

@@ -535,14 +535,6 @@ let binder_names = (tpat: TPat.t): list((string, Id.t)) =>
        )
      );
 
-/* The type arguments of a type application: a `TypTuple` supplies
-   several at once. */
-let type_args = (ty: Typ.t): list(Typ.t) =>
-  switch (ty.term) {
-  | TypTuple(args) => args
-  | _ => [ty]
-  };
-
 let rec bypass_parens_typ = (typ: Typ.t) => {
   switch (typ.term) {
   | Parens(t) => bypass_parens_typ(t)
@@ -1310,7 +1302,7 @@ let decide =
         get_message(
           TypAppExp.typfunaps(
             ~f_id=IdTagged.rep_id(f),
-            ~typ_ids=List.map(~f=IdTagged.rep_id, type_args(typ)),
+            ~typ_ids=List.map(~f=IdTagged.rep_id, TypDeferral.slots(typ)),
           ),
         )
 
@@ -1627,7 +1619,7 @@ let decide =
       get_message(
         TypParamApTyp.typ_param_aps(
           ~callee_id=IdTagged.rep_id(callee),
-          ~arg_ids=List.map(~f=IdTagged.rep_id, type_args(arg)),
+          ~arg_ids=List.map(~f=IdTagged.rep_id, TypDeferral.slots(arg)),
         ),
       )
     | TypTuple(args) =>

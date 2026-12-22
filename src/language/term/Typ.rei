@@ -407,6 +407,11 @@ let pretty_print_tvar: TPat.t => string;
    Type variables print apart (see written_apart_by). */
 let pretty_print: t => string;
 
+/* The elements of a tuple of two or more. Written bare as an argument, in
+   `T(a, b)` or `e@<a, b>`, they are that many arguments, so a single tuple
+   argument is written in its own parentheses: `T((a, b))`. */
+let tuple_elements: t => option(list(t));
+
 /**
  * Converts a list of types (`tys`) into a product type.
  *

@@ -456,7 +456,11 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
         },
         body',
       );
-    | _ => avoid_capture_one(tp2, body)
+    | Var(_)
+    | Param(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => avoid_capture_one(tp2, body)
     };
   /* `x` shadows the binder if it appears anywhere in the binder's
      flattened tyvars list. */
@@ -843,7 +847,8 @@ let shared_binders =
   | (_, [b]) when is_hole(b) =>
     let (_, tp1, body1) = under_binder(ctx, tp1, body1);
     Some((tp1, body1, body2));
-  | (bs1, bs2) when List.length(bs1) == List.length(bs2) =>
+  | (bs1, bs2) when List.length(bs1) != List.length(bs2) => None
+  | (bs1, bs2) =>
     /* All binders are renamed at once ([subst_many]): one at a time, a
        permuted list (`poly a, b` against `poly b, a`) would capture. Each
        position takes the second side's name, else the first's, as long
@@ -916,7 +921,6 @@ let shared_binders =
       subst_many(args, bs1, body1),
       subst_many(args, bs2, body2),
     ));
-  | _ => None
   };
 };
 
@@ -1728,7 +1732,27 @@ let rec typabs_binders = (ty: t): (list(list(TPat.t)), t) =>
   | TypAbs(p, body) =>
     let (groups, body) = typabs_binders(body);
     ([TPat.binders_of(p), ...groups], body);
-  | _ => ([], ty)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => ([], ty)
   };
 
 /* Beta-reduce the type-level application `fn(arg)` when `fn` is a type
@@ -1750,13 +1774,11 @@ let rec beta = (fn: t, arg: t): option(t) =>
   | Projector(_, fn) => beta(fn, arg)
   | Unknown(_) => Some(fn)
   | TypAbs(p, body) when !TypDeferral.has_deferral(arg) =>
-    switch (TPat.binders_of(p), term_of(arg)) {
-    | ([_], TypTuple(_)) => None
-    | ([_], _) => Some(subst(arg, p, body))
-    | (binders, TypTuple(args))
-        when List.length(binders) == List.length(args) =>
-      Some(subst_many(args, binders, body))
-    | _ => None
+    switch (TPat.binders_of(p), TypDeferral.slots(arg)) {
+    | ([_], [arg]) => Some(subst(arg, p, body))
+    | (binders, args) =>
+      List.length(binders) == List.length(args)
+        ? Some(subst_many(args, binders, body)) : None
     }
   | TypParamAp(f, a) when !TypDeferral.has_deferral(arg) =>
     Option.bind(
@@ -2333,34 +2355,6 @@ let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
   };
 };
 
-/* An argument group contributes one flag per parameter, including when
-   the parameters are split over several applications of a curried family. */
-let family_parameters = (arg: t) =>
-  switch (term_of(arg)) {
-  | TypTuple(ts) => ts
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | List(_)
-  | Arrow(_)
-  | Sum(_)
-  | Prod(_)
-  | ExplicitNonlabel
-  | Label(_)
-  | TupLabel(_)
-  | Parens(_)
-  | Projector(_)
-  | Rec(_)
-  | Poly(_)
-  | ProofOf(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | TypAbs(_)
-  | TypParamAp(_)
-  | Sig(_) => [arg]
-  };
-
 let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
   /* Substitution shares the argument. Later beta steps may rebuild it,
      preserving its annotation even if its contents changed. */
@@ -2403,7 +2397,8 @@ let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
         | Some({ head, args, _ } as spine) =>
           /* R([a]) can grow forever without changing these flags,
              while R(a -> a) can expose a function on the next unfolding. */
-          let params = List.concat_map(args, ~f=family_parameters);
+          /* One flag per parameter, however the parameters are grouped. */
+          let params = List.concat_map(args, ~f=TypDeferral.slots);
           let flags = List.map(params, ~f=visit);
           if (List.exists(seen, ~f=((r, previous)) =>
                 fast_equal(head, r)
@@ -2678,15 +2673,17 @@ let rec meet =
   | (_, TypParamAp(_)) =>
     let ty1' = weak_head_normalize(ctx, ty1);
     let ty2' = weak_head_normalize(ctx, ty2);
+    let stuck = equal(ty1', ty1) && equal(ty2', ty2);
     switch (term_of(ty1'), term_of(ty2')) {
-    | (TypParamAp(f1, a1), TypParamAp(f2, a2))
-        when equal(ty1', ty1) && equal(ty2', ty2) =>
+    | (TypParamAp(f1, a1), TypParamAp(f2, a2)) when stuck =>
       let* f = meet'(f1, f2);
       let+ a = meet'(a1, a2);
       TypParamAp(f, a) |> temp;
-    | _ when equal(ty1', ty1) && equal(ty2', ty2) => None
-    /* Otherwise a side reduced, so it is the reducts that must meet. */
-    | _ => meet'(ty1', ty2')
+    /* If neither side reduced, one is a stuck application and the other is
+       not an application. Whatever its form, the two are different heads that
+       will never reduce, so nothing equals both. If a side reduced, it is the
+       reducts that must meet, whatever they are. */
+    | _ => stuck ? None : meet'(ty1', ty2')
     };
   | (TypTuple(ts1), TypTuple(ts2)) when List.length(ts1) == List.length(ts2) =>
     let* tys = ListUtil.map2_opt(meet', ts1, ts2);
@@ -3077,6 +3074,36 @@ let rec is_arrow_like = (ty: t): bool =>
   | _ => false
   };
 
+/* The elements of a tuple of two or more. Written bare as an argument, in
+   `T(a, b)` or `e@<a, b>`, they are that many arguments, so a single tuple
+   argument is written in its own parentheses: `T((a, b))`. */
+let tuple_elements = (ty: t): option(list(t)) =>
+  switch (term_of(ty)) {
+  | Prod([_, _, ..._] as ts) => Some(ts)
+  | Prod([] | [_])
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Sum(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => None
+  };
+
 /* Does the type require parentheses when on the left of an arrow for printing? */
 let rec needs_parens = (ty: t): bool =>
   switch (term_of(ty)) {
@@ -3141,10 +3168,8 @@ let rec print_written = (ty: t): string =>
   | TypParamAp(t1, t2) =>
     /* a single tuple argument keeps its own parens: `T((a, b))` */
     let arg =
-      switch (term_of(t2)) {
-      | Prod([_, _, ..._]) => "(" ++ print_written(t2) ++ ")"
-      | _ => print_written(t2)
-      };
+      Option.is_some(tuple_elements(t2))
+        ? "(" ++ print_written(t2) ++ ")" : print_written(t2);
     print_head(t1) ++ "(" ++ arg ++ ")";
   | TypTuple(ts) => String.concat(~sep=", ", List.map(~f=print_written, ts))
   | List(t) => "[" ++ print_written(t) ++ "]"

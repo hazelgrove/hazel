@@ -164,7 +164,7 @@ let wrap_typ_param_aps =
   switch (args) {
   | [] => ctor
   | [arg] => TypAp(ctor, arg) |> rewrap
-  | _ => TypAp(ctor, TypTuple(args) |> Typ.temp) |> rewrap
+  | [_, _, ..._] => TypAp(ctor, TypTuple(args) |> Typ.temp) |> rewrap
   };
 
 /* Weak-head reduce [ty] until its head is [Var(owner)] (or a
