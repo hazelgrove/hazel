@@ -880,8 +880,11 @@ let find_missing_shard = (tok: Token.t, z: t): option(Tile.t) => {
   if (Form.is_ambiguous_polymorph(tok) || Form.Expansion.is_leading(tok)) {
     /* These tokens can also be a missing shard deeper in the stack (`test`
        in `hint … test … end`, the `->` of several forms), so they complete
-       an incomplete tile only at the top of the stack and otherwise open
-       their own. */
+       an incomplete tile only at the top of the stack and otherwise start
+       their own. A retyped opener (`(`, `let`) that starts its own is then
+       reunited with its old closer by Reassociate, whose rescan can also
+       rejoin the forms around it, unless a form between the two is still
+       incomplete. */
     missing_shards_hd(z) |> Option.filter(~f=matches);
   } else {
     List.find(local_missing_shards(z), ~f=matches);
