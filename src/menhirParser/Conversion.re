@@ -720,18 +720,27 @@ and TPat: {
     };
   };
 
+  /* The name of a parameterized head, looking through parens and inner
+     parameters as `TPat.head_name_of` does. */
+  let rec head_name = (head: IndicatedG.tpat): string =>
+    switch (head.term) {
+    | Var(x) => Language.TyVar.written(x)
+    | Invalid(s) => s
+    | Parens(inner)
+    /* The Menhir AST has no curried heads, so a `Param` head's own
+       parameters are dropped. */
+    | Param(inner, _) => head_name(inner)
+    | EmptyHole
+    | MultiHole(_)
+    | Tuple(_) => "?"
+    };
+
   let rec of_core = (tpat: IndicatedG.tpat): AST.tpat => {
     switch (tpat.term) {
     | EmptyHole => EmptyHoleTPat
     | Var(x) => VarTPat(Language.TyVar.written(x))
     | Param(head, params) =>
-      let name =
-        switch (head.term) {
-        | Var(x) => Language.TyVar.written(x)
-        | Invalid(s) => s
-        | _ => "?"
-        };
-      ParamTPat(name, List.map(~f=of_core, params));
+      ParamTPat(head_name(head), List.map(~f=of_core, params))
     | Tuple(tps) => TupleTPat(List.map(~f=of_core, tps))
     /* Parens are dropped on conversion to the Menhir AST (the
        round-trip tests compare syntactic shape without surface

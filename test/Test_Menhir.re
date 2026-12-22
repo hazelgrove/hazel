@@ -1756,6 +1756,28 @@ let shrink_and_convert_group = {
           of_core(Typ.fresh(Unknown(Hole(Invalid("@"))))),
         )
       ),
+      test_case(
+        "A converted alias head keeps its name through parentheses", `Quick, () =>
+        List.iter(
+          ~f=
+            head => {
+              let converted =
+                Test_Statics_Prelude.parse_exp(
+                  "type " ++ head ++ " = Int in 1",
+                )
+                |> Grammar.map_exp_annotation(_ => false)
+                |> Conversion.Exp.of_core;
+              switch (converted) {
+              | TyAlias(ParamTPat(name, _), _, _) =>
+                check(string, head, "T", name)
+              /* Every head here takes parameters, so any other shape is a
+                 failure. */
+              | _ => fail("not a parameterized alias: " ++ head)
+              };
+            },
+          ["T(a)", "(T)(a)", "((T))(a)", "T(a)(b)", "(T(a))(b)"],
+        )
+      ),
     ],
   );
 };
