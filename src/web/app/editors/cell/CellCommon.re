@@ -19,8 +19,11 @@ let caption = (~rest: option(string)=?, bolded: string) =>
 let simple_cell_view = (items: list(t)) =>
   div(~attrs=[Attr.class_("cell")], items);
 
-let report_footer_view = content => {
-  div(~attrs=[Attr.classes(["cell-item", "cell-report"])], content);
+let report_footer_view = (~evaluation_failed=false, content) => {
+  let classes = ["cell-item", "cell-report"];
+  let classes =
+    evaluation_failed ? ["evaluation-failed", ...classes] : classes;
+  div(~attrs=[Attr.classes(classes)], content);
 };
 
 let panel = (~classes=[], content, ~footer: option(t)) => {
