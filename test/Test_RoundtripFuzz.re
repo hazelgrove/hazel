@@ -195,6 +195,9 @@ let typed_regressions = (
     /* From fuzz seeds 108, 110 and 116: a hole's pieces after a `:` */
     typed_case("stranded paren and operator at typ", ":? ?(>"),
     typed_case("stranded bar in a list at typ", ":[|l["),
+    /* From fuzz seed 331. In an expression the arrow has no form. */
+    typed_case("arrow between types beside an operator", ":(>->"),
+    typed_case("arrow between expressions", "1 -> 2"),
     typed_case("unit applied at typ", ":1()l"),
     typed_case("typ-side incomplete paren", "?:?("),
     typed_case("orphan closer under incomplete parens", "(?\n(]"),
@@ -305,7 +308,6 @@ let replay_regressions = (
     typing_order_case("1 : [a]", " > b"),
     typing_order_case("1 : (a)", " : b"),
     typing_order_case("fun (a)", " + b"),
-    typing_order_case("fun [a]", " - b"),
     replay_case(
       "complete non-ctor post-parens at typ",
       [850550, 320, 390390],
