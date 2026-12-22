@@ -1104,7 +1104,8 @@ type var_occurrence = {
   shadowed: bool,
 };
 
-let show_vars_in =
+/* show_vars_in, for types with their written type functions applied. */
+let show_vars_in_applied =
     (~ctx: Ctx.t=Ctx.empty, tys: list(t)): (t => (t, Id.Map.t(shown_var))) => {
   let same_written = (x, y) =>
     String.equal(TyVar.written(x), TyVar.written(y));
@@ -1852,6 +1853,15 @@ let rec apply_written_abs = (ty: t): t =>
       },
     ty,
   );
+
+/* Applied first, as applying can put a variable under a binder that shadows
+   it, and repeats nodes, each copy of which is to have ids of its own. */
+let show_vars_in =
+    (~ctx: option(Ctx.t)=?, tys: list(t)): (t => (t, Id.Map.t(shown_var))) => {
+  let show =
+    show_vars_in_applied(~ctx?, List.map(tys, ~f=apply_written_abs));
+  ty => show(apply_written_abs(ty));
+};
 
 /* Keep argument groups intact: R(a, b)(c) has two beta steps. */
 type recursive_spine = {
