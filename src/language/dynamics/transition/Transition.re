@@ -196,15 +196,22 @@ let provenance_of_kind: step_kind => provenance =
    The body of a function depends on the argument. The body of a type
    function depends on the type argument, which is substituted into it, and
    on the environment its closure carries, which is not the one at the
-   application. For the steps that end in a value the answer is not used. */
+   application. The same goes for a value already computed, when a step
+   builds an expression around it that evaluates it once more: its closures
+   are the program's functions, but their environments come from wherever
+   it was computed. An application through an ascribed function, a
+   projection from a list of labeled tuples and the lookup of a fixpoint do
+   that. For the steps that end in a value the answer is not used. */
 let stays_in_place: step_kind => bool =
   fun
   | FunAp
   | DeferredAp
   | BuiltinAp(_)
-  | TypFunAp => false
+  | TypFunAp
+  | AscriptionAp
+  | Dot
+  | VarLookup => false
   | InvalidStep
-  | VarLookup
   | Seq
   | LetBind(_)
   | TheoremBind
@@ -214,12 +221,10 @@ let stays_in_place: step_kind => bool =
   | FixClosure
   | UpdateTest
   | AscriptionTypAp
-  | AscriptionAp
   | BuiltinWrap
   | UnOp(_)
   | BinOp(_)
   | MarkIncomparable
-  | Dot
   | Conditional(_)
   | Projection
   | TupleExtension
@@ -784,7 +789,7 @@ module Transition = (EV: EV_MODE) => {
               ),
             ),
           side_effects: [],
-          kind: Ascription,
+          kind: AscriptionAp,
           is_value: false,
         })
       | _ =>

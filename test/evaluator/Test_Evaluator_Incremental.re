@@ -2026,6 +2026,29 @@ let test_type_function_env_edit = () => {
   check_edit(~expected="17", exp, replace_int_lit(~from=1, ~to_=5, exp));
 };
 
+/* Applying a function through an ascription evaluates the function's value
+ * once more, at the application. It is `h`'s inner function, whose `n` is
+ * the argument of `h`, not the outer `n` in scope at the application. */
+let test_ascribed_function_value_edit = () => {
+  let exp =
+    parse_exp(
+      {|let n = 1 in
+let h : Int -> ? = fun n -> (fun (x, y) -> x + y + n)(_, 10) in
+let g : Int -> Int = h(3) in g(100) + n|},
+    );
+  check_edit(~expected="115", exp, replace_int_lit(~from=3, ~to_=4, exp));
+};
+
+/* The same for a projection from each of a list of labeled tuples. */
+let test_projected_function_value_edit = () => {
+  let exp =
+    parse_exp(
+      {|let g = fun n -> [(a=fun x -> x + n)] in
+let n = 7 in case g(3).a | [f] => f(100) + n | _ => 0 end|},
+    );
+  check_edit(~expected="111", exp, replace_int_lit(~from=3, ~to_=4, exp));
+};
+
 /* The application of a type function is itself still reused. */
 let test_type_application_reuses_after_unrelated_edit = () => {
   let exp =
@@ -2254,6 +2277,16 @@ let tests = (
       "A type function's body depends on its own environment",
       `Quick,
       test_type_function_env_edit,
+    ),
+    test_case(
+      "A function applied through an ascription keeps its own environment",
+      `Quick,
+      test_ascribed_function_value_edit,
+    ),
+    test_case(
+      "A function projected from a list keeps its own environment",
+      `Quick,
+      test_projected_function_value_edit,
     ),
     test_case(
       "A type application is reused after an unrelated edit",
