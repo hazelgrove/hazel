@@ -340,6 +340,7 @@ let uses_of = (map: Statics.Map.t, var: string): list(Info.exp) => {
     | InfoMod(_)
     | InfoSig(_)
     | InfoMPat(_)
+    | InfoLabel(_)
     | Secondary(_) => acc
     }
   );
