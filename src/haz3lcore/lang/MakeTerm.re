@@ -1642,8 +1642,10 @@ and mod_term: unsorted => TermBase.Mod.term = {
         let e = exp(Op(tiles));
         switch (e.term) {
         | EmptyHole
-        | MultiHole(_)
-        | Invalid(_) => ret(hole(tm))
+        | MultiHole(_) => ret(hole(tm))
+        /* As in every other sort. A token has no children, so `hole` would
+           make it an empty hole and lose its text. */
+        | Invalid(s) => ret(Invalid(s))
         | _ => ret(ModExp(e))
         };
       }

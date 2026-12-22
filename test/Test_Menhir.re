@@ -1473,6 +1473,16 @@ let ex5 = list_of_mylist(x) in
           {|module ^o^ = 1 in 2|},
         ),
         full_parser_test(
+          "An invalid token as a module item keeps its text",
+          Fresh.Exp.(
+            module_([
+              Fresh.Mod.invalid("^o^"),
+              Fresh.Mod.mod_let(Fresh.Pat.var("x"), int(1)),
+            ])
+          ),
+          {|{ ^o^; let x = 1 }|},
+        ),
+        full_parser_test(
           "Module item binder hole",
           Fresh.Exp.(
             module_([Fresh.Mod.module_mod(Fresh.MPat.empty_hole(), int(1))])
