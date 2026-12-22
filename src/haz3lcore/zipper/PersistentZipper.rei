@@ -7,6 +7,7 @@ let to_string: Zipper.t => string;
 let persist: Zipper.t => t;
 let of_text: string => t;
 let of_slide_text: string => t;
+let slow_parse_note: (~source: string, ~why: string, string) => string;
 let parse_text: (~source: string, ~root: Sort.t, string) => option(Zipper.t);
 let from_backup_text: (string, ~root: Sort.t) => Zipper.t;
 let unpersist: (t, ~root: Sort.t) => Zipper.t;
