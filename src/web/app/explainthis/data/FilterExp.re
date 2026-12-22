@@ -91,7 +91,7 @@ let filter_debug = (~p_id: Id.t, ~body_id: Id.t): Simple.t => {
         mk_example(
           "eval (5 - 1) + (1 + 2 + 3) in\ndebug 1 + 2 + 3 in\n(5 - 1) + (1 + 2 + 3)",
         ),
-      message: "The `eval` filter lets the stepper take steps by itself, but the `debug` filter makes it wait for each step inside `1 + 2 + 3`. The stepper takes `5 - 1` by itself and stops first at `4 + (1 + 2 + 3)`. From there, you take `1 + 2` and then `3 + 3` yourself.",
+      message: "The `eval` filter lets the stepper take steps by itself, but the `debug` filter makes it wait for each step inside `1 + 2 + 3`. The stepper takes `5 - 1` by itself and stops first at `4 + (1 + 2 + 3)`. From there, you take `1 + 2` and then `3 + 3` yourself, and the stepper also waits for you at the last step, `4 + 6`.",
     },
   ],
 };
