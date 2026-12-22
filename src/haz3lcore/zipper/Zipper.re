@@ -875,21 +875,18 @@ let local_missing_shards = (z: t): list(Tile.t) =>
 let missing_shards_hd = (z: t): option(Tile.t) =>
   z |> local_missing_shards |> List.hd;
 
-let find_missing_shard = (tok: Token.t, z: t): option(Tile.t) =>
+let find_missing_shard = (tok: Token.t, z: t): option(Tile.t) => {
+  let matches = t => Tile.effective_label(t) == [tok];
   if (Form.is_ambiguous_polymorph(tok) || Form.Expansion.is_leading(tok)) {
     /* These tokens can also be a missing shard deeper in the stack (`test`
        in `hint … test … end`, the `->` of several forms), so they complete
        an incomplete tile only at the top of the stack and otherwise open
        their own. */
-    missing_shards_hd(z)
-    |> Option.map(~f=Tile.effective_label) == Some([tok])
-      ? missing_shards_hd(z) : None;
+    missing_shards_hd(z) |> Option.filter(~f=matches);
   } else {
-    List.find_map(
-      ~f=t => Tile.effective_label(t) == [tok] ? Some(t) : None,
-      local_missing_shards(z),
-    );
+    List.find(local_missing_shards(z), ~f=matches);
   };
+};
 
 let insert_segment = (z: t, seg: Segment.t, ~root): t =>
   z
