@@ -10,7 +10,7 @@ let strings = list(string);
 let folder_position =
   testable(
     Fmt.of_to_string(
-      ({index_in_folder, folder_size}: SlidePath.folder_position) =>
+      ({ index_in_folder, folder_size }: SlidePath.folder_position) =>
       Printf.sprintf("%d of %d", index_in_folder, folder_size)
     ),
     SlidePath.equal_folder_position,
@@ -154,7 +154,7 @@ let paths_of = (space: list(string)) =>
   List.map(~f=SlidePath.of_string, space);
 
 let index_of = (space: list(string), name: string): int =>
-  switch (Util.ListUtil.findi_opt(String.equal(name), space)) {
+  switch (List.findi(space, ~f=(_, s) => String.equal(name, s))) {
   | Some((i, _)) => i
   | None => failwith("not in this space: " ++ name)
   };
@@ -370,11 +370,7 @@ let traversal_tests = [
                   strings,
                   "backward from the end of " ++ name ++ "'s folder",
                   List.rev(folder),
-                  walk(
-                    ~space,
-                    ~by=-1,
-                    List.nth_exn(folder, List.length(folder) - 1),
-                  ),
+                  walk(~space, ~by=-1, List.last_exn(folder)),
                 );
               },
             space,
@@ -392,7 +388,7 @@ let traversal_tests = [
             List.iter(
               ~f=
                 name => {
-                  let {index_in_folder, folder_size}: SlidePath.folder_position =
+                  let { index_in_folder, folder_size }: SlidePath.folder_position =
                     position_of(~space, name);
                   check(
                     bool,
