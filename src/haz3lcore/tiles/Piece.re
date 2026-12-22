@@ -1,6 +1,6 @@
 include Base;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = piece;
 
 let secondary = w => Secondary(w);
@@ -172,14 +172,14 @@ let mk_grout = (~id=Id.mk(), shape: Grout.shape): t =>
   });
 
 let mk_tile: ((Form.t, Sort.t), list(list(t))) => t =
-  ((form, sort), children) =>
-    Tile({
-      id: Id.mk(),
-      form,
-      sort,
-      shards: List.mapi(~f=(i, _) => i, Form.label_of(form)),
-      children,
-    });
+    ((form, sort), children) =>
+  Tile({
+    id: Id.mk(),
+    form,
+    sort,
+    shards: List.mapi(~f=(i, _) => i, Form.label_of(form)),
+    children,
+  });
 
 let is_term = (p: t) =>
   switch (p) {
@@ -190,7 +190,7 @@ let is_term = (p: t) =>
         Tile.arity(t) == 1
         && (
           switch (Tile.mold(t).nibs) {
-          | ({shape: Convex, _}, {shape: Convex, _}) => true
+          | ({ shape: Convex, _ }, { shape: Convex, _ }) => true
           | _ => false
           }
         ) =>
