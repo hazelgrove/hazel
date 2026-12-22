@@ -20,7 +20,7 @@ jobs:
           eval $(opam env)
           dune build @check --profile dev 2>&1 | tail -50 || true
           for f in $(bash scripts/check-interfaces.sh 2>&1 | grep '^  src/.*\.re$'); do
-            scripts/gen_rei.sh "$f" || echo "FAILED $f"
+            bash .github/gen_rei_any.sh "$f" || echo "FAILED $f"
           done
           git add -N . ; git diff > $RUNNER_TEMP/rei.patch || true
       - name: Reason 3.18 format patch

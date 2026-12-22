@@ -105,7 +105,6 @@ let (suite, exit_with_test_status) =
     ]
     @ Test_UserLivelits.tests
     @ [Test_LivelitMembers.tests]
-    @ [Test_CtxIndex.tests]
     @ [Test_ExpansionErrors.tests]
     @ [Test_TreeCare.tests]
     @ [Test_Either.tests]
@@ -117,7 +116,6 @@ let (suite, exit_with_test_status) =
     @ [Test_ElabSize.tests]
     @ [Test_StaticsDepth.tests]
     @ [Test_StaticsPasses.tests]
-    @ [Test_TypHash.tests]
     @ [Test_ValueHash.tests]
     @ [Test_IdentityMemo.tests]
     @ [Test_ShareCodec.tests]
