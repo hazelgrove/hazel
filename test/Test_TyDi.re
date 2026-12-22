@@ -212,6 +212,12 @@ let implicit_typfun_tests = (
       ~expect=Some("d::"),
     ),
     tydi_test(
+      ~name="the first entry of a tuple",
+      ~code=
+        "type Color = + Red + Blue in let c : poly a -> (Color, Int) = Re¦",
+      ~expect=Some("d,"),
+    ),
+    tydi_test(
       ~name="not a variable, which gets no typfun",
       ~code="let number = 1 in let n : poly a -> Int = numb¦",
       ~expect=None,

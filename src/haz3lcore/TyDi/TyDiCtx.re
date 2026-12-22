@@ -331,7 +331,8 @@ let suggest_lookahead_variable =
       bound_aps(ty, ctx)
       @ bound_qualified_aps(~prefix?, ty, ctx)
       @ bound_constructor_aps(exp_position, ty, ctx);
-    switch (ana_intro |> Typ.term_of) {
+    /* Under a `poly`, a tuple type keeps its written parentheses. */
+    switch (Typ.strip_wrappers(ana_intro) |> Typ.term_of) {
     | List(ty) =>
       List.map(~f=restrategize(" )::"), exp_aps(~ctx=ctx_intro, ty))
       @ List.map(~f=restrategize("::"), exp_refs(~ctx=ctx_intro, ty))

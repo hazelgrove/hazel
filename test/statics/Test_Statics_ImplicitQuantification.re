@@ -647,6 +647,66 @@ let tests = (
       },
     ),
     test_case(
+      "a function's variables are found in every pattern that holds an annotation (2955/F13)",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ({|fun (x : a) -> x|}, "poly a -> a -> a"),
+          ({|fun [(x : a), (y : a)] -> x|}, "poly a -> [a] -> a"),
+          ({|fun (x : a)::(y : [b]) -> x|}, "poly a, b -> [a] -> a"),
+          ({|fun Some(x : a) -> x|}, "poly a -> (Option(?)) -> a"),
+          (
+            {|fun (x : a) -> ^^fold(fun (y : b) -> x)|},
+            "poly a, b -> a -> b -> a",
+          ),
+        ],
+        ~f=((def, ty)) =>
+        check(string, def, ty, typ_of("let f = " ++ def ++ " in f"))
+      )
+    ),
+    test_case(
+      "a folded pattern is quantified as the pattern in it (2955/F13)",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          {|let ^^fold(f) : a -> a = fun x -> x in f|},
+          {|let ^^fold(f : a -> a) = fun x -> x in f|},
+          {|let ^^fold(f) = fun (x : a) -> x in f|},
+        ],
+        ~f=src => {
+          no_errors(src);
+          check(string, src, "poly a -> a -> a", typ_of(src));
+          check(bool, src, true, implicit_poly(src));
+        },
+      )
+    ),
+    test_case(
+      "an implicit poly is hidden under a projector too (2955/F13)",
+      `Quick,
+      () => {
+        let id = parse_exp({|let id : a -> a = fun x -> x in id|});
+        let poly = Option.value_exn(type_of(~static_map=statics(id), id));
+        switch (parse_exp({|? : ^^fold(Int)|}).term) {
+        | Asc(_, { term: Projector(data, _), _ } as folded) =>
+          let folded: Typ.t = {
+            ...folded,
+            term: Projector(data, poly),
+          };
+          check(
+            string,
+            "hidden",
+            "a -> a",
+            Typ.pretty_print(ImplicitQuantification.strip_typ(folded)),
+          );
+        /* the program is an ascription of a folded type; any other parse is
+           a failure */
+        | _ => fail("not a folded type")
+        };
+      },
+    ),
+    test_case(
       "a let annotation is quantified",
       `Quick,
       () => {

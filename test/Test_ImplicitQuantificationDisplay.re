@@ -301,6 +301,63 @@ let tests = (
       },
     ),
     test_case(
+      "a type equal to the expected one shows an implicit poly unless both are implicit (2955/F13)",
+      `Quick,
+      () => {
+        let shown = src => {
+          let node =
+            inspect_exp(
+              ~show_implicit_quantifiers=false,
+              find_exp_info(src, ~f=is_var("id")),
+            );
+          check(
+            bool,
+            src,
+            true,
+            String.is_substring(
+              H.inner_text(node),
+              ~substring="equals expected type",
+            ),
+          );
+          implicit_quantifier_texts(node);
+        };
+        check(
+          list(string),
+          "both implicit",
+          [],
+          shown({|let id : a -> a = fun x -> x in let k : a -> a = id in k|}),
+        );
+        check(
+          list(string),
+          "one written",
+          ["poly a ->"],
+          shown(
+            {|let id : a -> a = fun x -> x in let k : poly a -> a -> a = id in k|},
+          ),
+        );
+      },
+    ),
+    test_case(
+      "each copy of an implicit poly in a type is dimmed (2955/F13)",
+      `Quick,
+      () => {
+        let node =
+          inspect_exp(
+            ~show_implicit_quantifiers=true,
+            find_exp_info(
+              {|let id : a -> a = fun x -> x in let p = (id, id) in p|},
+              ~f=is_var("p"),
+            ),
+          );
+        check(
+          list(string),
+          "both dimmed",
+          ["poly a ->", "poly a ->"],
+          implicit_quantifier_texts(node),
+        );
+      },
+    ),
+    test_case(
       "ProbeText strips implicit typfuns and keeps explicit ones",
       `Quick,
       () => {
@@ -1216,51 +1273,59 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
           | AxiomStep(_)
           | AlgebriteStep(_) => fail("expected MissingStep")
           };
-        let events = ref([]);
-        let model =
-          Web.StepperEditor.Model.{
-            editor,
-            taken_steps: [],
-            next_steps: [Id.mk(), real_step_id],
-            refls: [],
-          };
-        let deco_nodes =
-          Web.StepperEditor.View.deco(
-            ~syntax=editor.editor.syntax,
-            ~font_metrics=Web.FontMetrics.init,
-            ~inject=_ => Ui_effect.Ignore,
-            ~selected_id=Some(real_step_id),
-            ev => {
-              events := [ev, ...events^];
-              Ui_effect.Ignore;
-            },
-            model,
-          );
-        let deco_root =
-          Virtual_dom.Vdom.Node.div(deco_nodes) |> H.unsafe_convert_exn;
-        let step_next_nodes = H.select(deco_root, ~selector=".step-next");
+        /* The event sent by clicking the one decoration of class [cls],
+           where the first of two ids is absent. */
+        let clicked = (~next_steps, ~refls, cls) => {
+          let events = ref([]);
+          let deco_nodes =
+            Web.StepperEditor.View.deco(
+              ~syntax=editor.editor.syntax,
+              ~font_metrics=Web.FontMetrics.init,
+              ~inject=_ => Ui_effect.Ignore,
+              ~selected_id=Some(real_step_id),
+              ev => {
+                events := [ev, ...events^];
+                Ui_effect.Ignore;
+              },
+              Web.StepperEditor.Model.{
+                editor,
+                taken_steps: [],
+                next_steps,
+                refls,
+              },
+            );
+          let deco_root =
+            Virtual_dom.Vdom.Node.div(deco_nodes) |> H.unsafe_convert_exn;
+          let nodes = H.select(deco_root, ~selector="." ++ cls);
+          check(int, "one ." ++ cls ++ " rendered", 1, List.length(nodes));
+          let clickable =
+            find_with_handler("onmousedown", List.hd_exn(nodes))
+            |> Option.value_exn(~message="expected onmousedown handler");
+          H.trigger(clickable, ~event_name="onmousedown");
+          events^;
+        };
+        let ids = [Id.mk(), real_step_id];
         check(
-          int,
-          "one .step-next rendered",
-          1,
-          List.length(step_next_nodes),
-        );
-        let clickable =
-          find_with_handler("onmousedown", List.hd_exn(step_next_nodes))
-          |> Option.value_exn(~message="expected onmousedown handler");
-        H.trigger(clickable, ~event_name="onmousedown");
-        let took_index =
-          switch (events^) {
-          | [Web.StepperEditor.View.TakeStep(i)] => Some(i)
+          bool,
+          "clicking surviving .step-next dispatches original index 1",
+          true,
+          switch (clicked(~next_steps=ids, ~refls=[], "step-next")) {
+          | [Web.StepperEditor.View.TakeStep(i)] => i == 1
           | [MakeActive | Refl(_)]
           | []
-          | [_, _, ..._] => None
-          };
+          | [_, _, ..._] => false
+          },
+        );
         check(
-          option(int),
-          "clicking surviving .step-next dispatches original index 1",
-          Some(1),
-          took_index,
+          bool,
+          "clicking surviving .step-refl dispatches original index 1 (2955/F13)",
+          true,
+          switch (clicked(~next_steps=[], ~refls=ids, "step-refl")) {
+          | [Web.StepperEditor.View.Refl(i)] => i == 1
+          | [MakeActive | TakeStep(_)]
+          | []
+          | [_, _, ..._] => false
+          },
         );
       },
     ),
