@@ -370,10 +370,11 @@ itself walks the whole program: a list lookup by index, a map rebuilt at each
 level of nesting, a definition analyzed more than once.
 
 If the growth cannot be avoided for now, add the stage to `known` in
-`scaling.re` with the exponent to hold it to and a comment saying why. `known`
-also lists what was already growing too fast when the check was added. When one
-of those is fixed the check fails until its entry is deleted, which records the
-improvement.
+`scaling.re` with the exponent to hold it to (the lowest whole power that
+passes) and a comment saying why. `known` also lists what was already growing
+too fast when the check was added. When one of those improves by a whole power,
+the check fails until its entry is lowered, or deleted if the stage no longer
+needs one. That records the improvement and keeps it.
 
 ### Adding a family
 

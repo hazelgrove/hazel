@@ -77,8 +77,8 @@ let tolerance = 0.45;
 
 /* Stages that already grew faster than they should when this check was added
    (2026-12-21), with what a CPU profile put it down to. Each is held to the
-   exponent given here instead, and has to go once the stage is fixed: an
-   entry that is no longer needed fails the check.
+   exponent given here instead, and comes down as the stage improves: an entry
+   a whole power higher than its stage needs fails the check (see `needed`).
 
    Hold a stage to the lowest whole power that passes, both in a plain build
    and in CI's, whose coverage counters shift the fits by up to 0.3. An edit
@@ -167,6 +167,18 @@ let exponent = (works: list(int)): option(float) =>
   | [_]
   | [] => None
   };
+
+/* The exponent an entry of `known` needs to hold a stage to, when it holds it
+   to HELD and the stage fits as K: HELD, less every whole power the stage has
+   improved by, but no less than EXPECTED, which needs no entry. An entry above
+   this is stale. Left alone, it would let the stage slip back unnoticed.
+   Half the tolerance on top, so that a stage near the lower limit does not
+   flip between needing its entry and having to lower it. */
+let rec needed = (~expected: float, ~held: float, k: float): float => {
+  let lower = Float.max(expected, held -. 1.);
+  lower < held && k <= lower +. tolerance /. 2.
+    ? needed(~expected, ~held=lower, k) : held;
+};
 
 /* --- Measuring --- */
 
@@ -403,15 +415,15 @@ let problem = (row: row): option(string) => {
   /* A row with no fit belongs to a family another stage stopped early. */
   let over =
     runaway(row) || Option.fold(~none=false, ~some=k => k > limit, k);
-  let stale =
-    Option.is_some(known_exponent(row.family, row.stage))
-    && Option.fold(
-         ~none=false,
-         /* half, so that a stage near its limit does not flip between needing
-            an entry and having to drop it */
-         ~some=k => k <= expected(row.stage) +. tolerance /. 2.,
-         k,
-       );
+  /* What the row's entry in `known` holds it to and what it needs, if that
+     makes it stale. */
+  let stale = {
+    open Util.OptUtil.Syntax;
+    let* held = known_exponent(row.family, row.stage);
+    let* k = k;
+    let needed = needed(~expected=expected(row.stage), ~held, k);
+    needed < held ? Some((held, needed)) : None;
+  };
   let report = (what: string, advice: string) =>
     Some(
       Printf.sprintf(
@@ -438,21 +450,31 @@ let problem = (row: row): option(string) => {
           ),
       "Doubling the program should not multiply the work by this much.",
     );
-  } else if (stale) {
-    report(
-      Printf.sprintf(
-        "work now grows like %s, as it should",
-        show_exponent(k),
-      ),
-      "An improvement: delete its entry from `known` in bench/scaling/scaling.re.",
-    );
   } else {
-    None;
+    switch (stale) {
+    | None => None
+    | Some((held, needed)) =>
+      report(
+        Printf.sprintf(
+          "work now grows like %s, about a whole power or more below the n^%g it is held to",
+          show_exponent(k),
+          held,
+        ),
+        "An improvement: "
+        ++ (
+          needed <= expected(row.stage)
+            ? "delete its entry from"
+            : Printf.sprintf("hold it to %g instead in", needed)
+        )
+        ++ " `known` in bench/scaling/scaling.re.",
+      )
+    };
   };
 };
 
 /* Checks the check: if V8 stopped counting loops, say, every stage would
-   look cheap and nothing would ever fail. */
+   look cheap and nothing would ever fail; and a stale entry would go unseen if
+   its rule were wrong. */
 let self_test = () => {
   let fit = (work: int => unit) =>
     exponent(
@@ -483,6 +505,34 @@ let self_test = () => {
     );
     exit(2);
   };
+  /* The rule for stale entries: held to, fitted, needed. */
+  List.iter(
+    ((held, k, want)) => {
+      let got = needed(~expected=1., ~held, k);
+      if (Float.abs(got -. want) > 0.01) {
+        Printf.eprintf(
+          "scaling: an entry held to %g whose stage fits as %g should need %g, not %g\n",
+          held,
+          k,
+          want,
+          got,
+        );
+        exit(2);
+      };
+    },
+    [
+      /* as slow as ever, or not a whole power better */
+      (2., 1.5, 2.),
+      (3., 2.6, 3.),
+      (3.6, 3.56, 3.6),
+      /* one power better, but still growing too fast */
+      (3., 2.2, 2.),
+      (3.6, 2.7, 2.6),
+      /* fixed, from one power up and from two */
+      (2., 1.2, 1.),
+      (3., 1., 1.),
+    ],
+  );
 };
 
 let check = (~verbose: bool, name: string) => {
