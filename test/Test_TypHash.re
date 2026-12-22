@@ -79,7 +79,7 @@ let corpus_types =
            ) {
            | None => []
            | Some(z) =>
-             let Haz3lcore.MakeTerm.{term, _} =
+             let Haz3lcore.MakeTerm.{ term, _ } =
                Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
              let (info_map, _) =
                Statics.mk(
@@ -103,7 +103,7 @@ let corpus_types =
 
 /* Same hash, the same type up to ids and provenance (Typ.fast_equal). */
 let census = () => {
-  let groups = Stdlib.Hashtbl.create(4096);
+  let groups = Hashtbl.Poly.create(~size=4096, ());
   let collisions = ref([]);
   let tys = Lazy.force(corpus_types);
   tys
@@ -111,8 +111,8 @@ let census = () => {
        switch (TypHash.hash(ty)) {
        | None => ()
        | Some(h) =>
-         switch (Stdlib.Hashtbl.find_opt(groups, h)) {
-         | None => Stdlib.Hashtbl.add(groups, h, ty)
+         switch (Hashtbl.find(groups, h)) {
+         | None => Hashtbl.set(groups, ~key=h, ~data=ty)
          | Some(first) =>
            if (!Typ.fast_equal(first, ty)) {
              collisions := [Typ.show(ty), ...collisions^];
@@ -125,7 +125,7 @@ let census = () => {
     Printf.sprintf(
       "the corpus's types hashed: %d, %d distinct",
       List.length(tys),
-      Stdlib.Hashtbl.length(groups),
+      Hashtbl.length(groups),
     ),
     true,
     List.length(tys) > 1000,
