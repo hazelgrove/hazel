@@ -702,9 +702,151 @@ let module_abbreviation_tests = [
   ),
 ];
 
+/* ===== Floats, through the functions that probe samples and table cells use ===== */
+
+let utility = ProjectorInfo.utility;
+
+let shown_at = (budget: int, f: float): string => {
+  let (seg, _) =
+    ProbeUtil.abbreviated_seg_of(
+      utility,
+      budget,
+      IdTagged.FreshGrammar.Exp.float(f),
+    );
+  utility.seg_to_string(seg);
+};
+
+/* As EvalResult prints a result. */
+let result_text = (f: float): string =>
+  IdTagged.FreshGrammar.Exp.float(f)
+  |> ExpToSegment.exp_to_segment(
+       ~settings=
+         ExpToSegment.Settings.of_core(~inline=false, CoreSettings.on),
+     )
+  |> seg_to_str;
+
+let float_law = (name, law: float => bool) =>
+  QCheck_alcotest.to_alcotest(
+    QCheck.Test.make(
+      ~name,
+      ~count=200,
+      QCheck.(oneof([float, map(Float.of_int, int_range(-1000, 1000))])),
+      law,
+    ),
+  );
+
+let float_tests = [
+  test_case("a float is cut to its width with an ellipsis", `Quick, () =>
+    List.iter(
+      [
+        (4.0, 12, "4.0"),
+        (4.0, 3, "4.0"),
+        (4.0, 2, "4…"),
+        (4.0, 1, "…"),
+        (0.0000172, 12, "0.0000172"),
+        (0.0000172, 8, "0.00001…"),
+        (0.1 +. 0.2, 19, "0.30000000000000004"),
+        (0.1 +. 0.2, 18, "0.300000000000000…"),
+        (0.1 +. 0.2, 12, "0.300000000…"),
+        (0.1 +. 0.2, 8, "0.30000…"),
+        ((-1.0) /. 3.0, 6, "-0.33…"),
+        (1e20, 23, "100000000000000000000.0"),
+        (1e20, 8, "1000000…"),
+        (Float.infinity, 12, result_text(Float.infinity)),
+        (Float.neg_infinity, 12, result_text(Float.neg_infinity)),
+        (Float.nan, 12, result_text(Float.nan)),
+      ],
+      ~f=((f, budget, expected)) =>
+      check(
+        string,
+        expected ++ " at " ++ string_of_int(budget),
+        expected,
+        shown_at(budget, f),
+      )
+    )
+  ),
+  test_case("a float in a pattern is written the same way", `Quick, () =>
+    List.iter(
+      [(4.0, 12, "4.0"), (0.1 +. 0.2, 8, "0.30000…")],
+      ~f=((f, available, expected)) => {
+        let (pat, _) =
+          Abbreviate.abbreviate_pat(
+            ~available,
+            IdTagged.FreshGrammar.Pat.float(f),
+          );
+        check(
+          string,
+          expected,
+          expected,
+          utility.seg_to_string(
+            utility.term_to_seg(~inline=true, Pat(pat)),
+          ),
+        );
+      },
+    )
+  ),
+  float_law("with room, a float shows as in the result", f =>
+    String.equal(shown_at(400, f), result_text(f))
+  ),
+  float_law("dragging a float to a width shows that many columns of it", f => {
+    let exp = IdTagged.FreshGrammar.Exp.float(f);
+    let whole = result_text(f);
+    let full = String.length(whole);
+    List.for_all([1, 2, 5, 12, full - 1, full, full + 9], ~f=width =>
+      width < 1
+      || {
+        let budget = ProbeUtil.budget_for_width(utility, ~width, exp);
+        String.equal(
+          shown_at(budget, f),
+          width >= full ? whole : String.prefix(whole, width - 1) ++ ellipsis,
+        );
+      }
+    );
+  }),
+  test_case(
+    "stepping wider reaches the whole float, narrower one …",
+    `Quick,
+    () => {
+      let f = 0.1 +. 0.2;
+      let exp = IdTagged.FreshGrammar.Exp.float(f);
+      let rec steps = (step, budget, n) =>
+        n == 0 ? budget : steps(step, step(utility, ~budget, exp), n - 1);
+      let wider = (utility, ~budget, exp) =>
+        ProbeUtil.wider_budget(utility, ~budget, exp);
+      let narrower = (utility, ~budget, exp) =>
+        ProbeUtil.narrower_budget(utility, ~budget, exp);
+      check(
+        string,
+        "one wider",
+        "0.3000000000…",
+        shown_at(steps(wider, 12, 1), f),
+      );
+      check(
+        string,
+        "whole",
+        result_text(f),
+        shown_at(steps(wider, 12, 7), f),
+      );
+      check(
+        string,
+        "one narrower",
+        "0.30000000…",
+        shown_at(steps(narrower, 12, 1), f),
+      );
+      check(
+        string,
+        "narrowest",
+        ellipsis,
+        shown_at(steps(narrower, 12, 11), f),
+      );
+    },
+  ),
+];
+
 let tests = (
   "Abbreviate",
-  structural_tests
+  float_tests
+  @ structural_tests
   @ monotonicity_tests
   @ budget_tests
   @ hard_cap_tests

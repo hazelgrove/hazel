@@ -563,8 +563,7 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
         //TODO: smarter number summarization?
         wrap_or(Atom(Int(n)), Bigint.to_string(n))
       | Atom(SInt(n)) => wrap_or(Atom(SInt(n)), string_of_int(n))
-      | Atom(Float(f)) =>
-        Invalid(abbreviate_str(available^, string_of_float(f)))
+      | Atom(Float(_) as a) => wrap_or(Atom(a), Atom.to_literal(a))
 
       // composite literal cases
       | ListLit(xs) =>
@@ -1350,8 +1349,7 @@ and abbreviate_pat = (pat: Pat.t): Pat.t => {
       | Atom(Int(n)) => wrap_or(Atom(Int(n)), Bigint.to_string(n))
       | Atom(Nat(n)) => wrap_or(Atom(Nat(n)), Bigint.to_string(n))
       | Atom(SInt(n)) => wrap_or(Atom(SInt(n)), string_of_int(n))
-      | Atom(Float(f)) =>
-        Invalid(abbreviate_str(available^, string_of_float(f)))
+      | Atom(Float(_) as a) => wrap_or(Atom(a), Atom.to_literal(a))
       | Atom(String(s)) =>
         available := available^ - 2; // deduct quotes first for honest budget accounting
         if (available^ <= 0) {
