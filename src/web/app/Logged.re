@@ -1,10 +1,10 @@
 open Util;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type state = History.Model.t;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: state,
     future_log: list((float, History.Update.t)),
@@ -27,12 +27,12 @@ module Model = {
 module Update = {
   open Updated;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = History.Update.t;
 
   // let sexp = History.Update.sexp_of_t(action);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   let update =
       (
         ~import_log,
@@ -58,7 +58,7 @@ module Update = {
           Export.import_just_log(data)
           |> Sexplib.Sexp.of_string
           |> Log.Entry.s_of_sexp_opt
-          |> List.filter_map(~f=x => x);
+          |> List.filter_opt;
         let actions = data |> of_data |> Log.flatten_imports(~of_data);
         let current =
           History.Model.reset(
@@ -66,6 +66,24 @@ module Update = {
             (),
           );
         // Retain log panel after import
+        let previous = model.current.current;
+        let settings = previous.globals.settings;
+        let log_control =
+          SidebarModel.Settings.current(
+            ~mode=Editors.Model.mode_of(previous.editors),
+            settings.sidebar,
+          );
+        /* Sidebars are per mode and the reset may change mode, so an open
+           Log Control (and its replay controls) has to move with it. */
+        let sidebar =
+          log_control.show
+          && SidebarModel.Settings.equal_panel(log_control.panel, LogControl)
+            ? SidebarModel.Settings.set_current(
+                ~mode=Editors.Model.mode_of(current.current.editors),
+                log_control,
+                settings.sidebar,
+              )
+            : settings.sidebar;
         let current = {
           ...current,
           current: {
@@ -75,7 +93,7 @@ module Update = {
               settings: {
                 ...current.current.globals.settings,
                 show_log_panel: true,
-                sidebar: model.current.current.globals.settings.sidebar,
+                sidebar,
               },
             },
           },
