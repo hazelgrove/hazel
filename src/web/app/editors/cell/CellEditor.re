@@ -56,6 +56,11 @@ module Update = {
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t);
 
+  let has_pending_cursor = (editor: CodeEditable.Model.t): bool =>
+    Option.is_some(
+      editor.editor.state.zipper.refractors.pending_probe_cursor,
+    );
+
   let update = (~settings, action, model: Model.t) => {
     switch (action) {
     | MainEditor(action) =>
@@ -80,10 +85,7 @@ module Update = {
         );
       /* If the editor has pending_probe_cursor, force recalculation so
          resolve_pending_probe_cursor can run with the new dynamics */
-      let needs_recalc =
-        Option.is_some(
-          model.editor.editor.state.zipper.refractors.pending_probe_cursor,
-        );
+      let needs_recalc = has_pending_cursor(model.editor);
       {
         ...updated,
         recalculate: updated.recalculate || needs_recalc,
@@ -96,23 +98,21 @@ module Update = {
   };
 
   /* How much of the current program's evaluation the result's dynamics cover.
-     After an edit, statics are deferred (StaticsDebounce) and the re-run with
-     them: until the refresh starts it, a finished result is still the
-     previous program's, so more is to come. So it is when a result has just
-     arrived: EvalResult.Update.calculate is what brings the dynamics up to it,
-     and until then they are the last streamed ones. */
+     While an edit's statics are deferred, so is the re-run with them: until
+     the refresh starts it, a finished result is still the previous program's,
+     so more is to come. So it is when a result has just arrived:
+     EvalResult.Update.calculate is what brings the dynamics up to it, and
+     until then they are the last streamed ones. */
   let dynamics_progress =
       (~statics_mode: StaticsMode.t, result: EvalResult.Model.t)
-      : ProbeFocus.progress => {
-    let statics_waiting =
-      switch (statics_mode) {
-      | Defer => true
-      | Normal
-      | Force => CodeWithStatics.StaticsDebounce.pending()
-      };
-    statics_waiting || Util.Calc.is_new(result.result)
-      ? Partial : EvalResult.Model.dynamics_progress(result);
-  };
+      : ProbeFocus.progress =>
+    switch (statics_mode) {
+    | Defer => Partial
+    | Normal
+    | Force =>
+      Util.Calc.is_new(result.result)
+        ? Partial : EvalResult.Model.dynamics_progress(result)
+    };
 
   let calculate =
       (
@@ -129,7 +129,8 @@ module Update = {
     /* First pass: calculate editor with current dynamics (may be stale).
        After an edit, or in the statics refresh that follows one, they are the
        previous program's, so they settle nothing: the second pass does, once
-       the result is known to be current. */
+       the result is known to be current. So it is with a pending cursor: it
+       may be for a probe just added, which the last run knew nothing of. */
     let editor =
       CodeEditable.Update.calculate(
         ~settings,
@@ -141,7 +142,8 @@ module Update = {
         ~dynamics=EvalResult.Model.dynamics(result),
         ~dynamics_progress=
           switch (statics_mode) {
-          | Normal when !is_edited => dynamics_progress(~statics_mode, result)
+          | Normal when !is_edited && !has_pending_cursor(editor) =>
+            dynamics_progress(~statics_mode, result)
           | Normal
           | Defer
           | Force => Partial
@@ -189,13 +191,9 @@ module Update = {
       Option.is_some(
         editor.editor.state.zipper.refractors.sample_focus.pending_focus,
       );
-    let has_pending_cursor =
-      Option.is_some(
-        editor.editor.state.zipper.refractors.pending_probe_cursor,
-      );
     let needs_second_pass =
       has_pending_focus
-      || has_pending_cursor
+      || has_pending_cursor(editor)
       || dynamics_changed
       || result_arrived
       || is_refresh;

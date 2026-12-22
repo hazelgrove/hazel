@@ -14,7 +14,7 @@
 type statics_outcome =
   | Recomputed /* an edit landed and statics ran this frame */
   | Forced /* the debounce timer fired and forced a run */
-  | Deferred /* an edit landed but the debounce postponed the run */
+  | Deferred /* the debounce is holding back an edit's run */
   | Cached; /* nothing to redo — the cached statics were reused */
 
 /* One keystroke's timeline plus a snapshot of the editor's counts at that
