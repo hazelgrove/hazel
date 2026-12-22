@@ -33,9 +33,6 @@ open Test_Evaluator_Prelude;
  * grab both at once. */
 let statics_and_elab = StandaloneProgram.statics_and_elab;
 
-/* Run the incremental evaluator end-to-end, returning the evaluated Exp.t,
- * final EvaluatorState, and resulting incr_eval map (for test-readability we
- * surface the incr map separately even though it also lives in state). */
 /* Collect every (id, value) pair for Atom(Int _) leaves in the tree.
  * We key on the Atom's own rep_id so the later substitute pass can
  * find and mutate exactly one leaf without touching any sibling ids. */
@@ -82,7 +79,9 @@ let eval_limited =
 
 /* Check that incremental eval and fresh eval agree on `exp` with one of its int
    literals bumped by one — `literal_index`, taken modulo how many there are.
-   Skips and `require_comparison` as above. */
+   A program that leaves nothing to compare (no int literal, a statics alias
+   loop, no result within the step limit) is skipped, or, with
+   `require_comparison`, fails the test. */
 let check_incremental_against_fresh_after_edit =
     (
       ~step_limit: int=10000,
@@ -174,6 +173,9 @@ let incremental_agrees = (~testable=testable_core_exp, ~literal_index, src) =>
     parse_exp(src),
   );
 
+/* Run the incremental evaluator end-to-end, returning the evaluated Exp.t,
+ * final EvaluatorState, and resulting incr_eval map (for test-readability we
+ * surface the incr map separately even though it also lives in state). */
 let eval_incr =
     (~prev: EvaluatorState.incr_eval=IncrEval.empty, exp: Exp.t)
     : (Exp.t, EvaluatorState.t, EvaluatorState.incr_eval) => {

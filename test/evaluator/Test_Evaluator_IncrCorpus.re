@@ -5,8 +5,9 @@ open Haz3lcore;
    program in the slide corpus: each program's first few int literals are
    edited in place, one at a time, ids kept (as a text edit keeps them), and
    the edited program evaluated both ways must agree. Programs that do not
-   evaluate to a value within the step limit, or have no int literal, are
-   skipped; enough must be compared for the test to mean something. */
+   finish within the step limit, or have no int literal, are skipped (a stuck
+   result is compared like any other); enough must be compared for the test
+   to mean something. */
 
 let rec find_hz = (dir: string): list(string) =>
   switch (Stdlib.Sys.readdir(dir)) {

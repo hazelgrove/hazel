@@ -628,11 +628,10 @@ in ^^probe(b + 1)|},
 ];
 
 /* Whether a sample is a value decides the probe's indet styling. Environment
-   mode wraps every finished subform, so a stuck result inside a container
-   arrives as a closure nested in the container, not as a bare container:
-   `[if ? then 1 else 2]` samples
-   `Closure(env, ListLit([Closure(env, If ? then 1 else 2)]))`. Asking only
-   about the sample's own closure mistakes that for a finished list. */
+   mode wraps a stuck result in a closure where it got stuck, and not the
+   container around it: `[if ? then 1 else 2]` samples
+   `ListLit([Closure(env, If ? then 1 else 2)])`. Asking only about the
+   sample's outermost form mistakes that for a finished list. */
 let value_styling_tests = [
   probe_value_styling_test(
     "a finished value is a value",
