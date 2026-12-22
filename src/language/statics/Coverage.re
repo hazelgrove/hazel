@@ -1133,12 +1133,23 @@ module CheckMatrix: CheckMatrix = {
     );
   };
 
-  // We assume col_tys is already normalized.
-  let rec check_matrix = (m: Matrix.t, col_tys: list(Typ.t)): result => {
+  /* A column's type, normalized, with its table of constructors. Every
+     submatrix has the columns after the first, so the table is made at most
+     once for all of them. */
+  type col_ty = {
+    ty: Typ.t,
+    all_ctrs: Lazy.t(Ctr.all_ctrs),
+  };
+  let col_ty = (ty: Typ.t): col_ty => {
+    ty,
+    all_ctrs: lazy(Ctr.all_ctrs_of_typ(ty)),
+  };
+
+  let rec check_matrix = (m: Matrix.t, col_tys: list(col_ty)): result => {
     switch (col_tys) {
     | [] => failwith("Empty column types.")
-    | [first_col_ty, ...rem_col_tys] =>
-      switch (Ctr.all_ctrs_of_typ(first_col_ty)) {
+    | [{ ty: first_col_ty, all_ctrs }, ...rem_col_tys] =>
+      switch (Lazy.force(all_ctrs)) {
       | Finite(map) when Ctr.Map.is_empty(map) =>
         /* No constructors (e.g. Void): no value of this type can exist, so
            every row is unreachable and the match is vacuously exhaustive. */
@@ -1172,7 +1183,7 @@ module CheckMatrix: CheckMatrix = {
               // for each submatrix, recursively check_matrix, computing the col_tys based
               // on the first_col_ty and the constructor name.
               let arity = Ctr.arity_of(ctr, all_ctrs);
-              let col_tys = arity @ rem_col_tys;
+              let col_tys = List.map(arity, ~f=col_ty) @ rem_col_tys;
               switch (col_tys) {
               | [] =>
                 let unseen_pattern' =
@@ -1235,7 +1246,7 @@ module CheckMatrix: CheckMatrix = {
   // IMPORTANT: ty should already be fully normalized.
   let check = (xis: list(Constraint.t), ty: Typ.t): t => {
     let { is_exhaustive, unseen_pattern, redundant_rows } =
-      check_matrix(Matrix.of_constraints(xis), [ty]);
+      check_matrix(Matrix.of_constraints(xis), [col_ty(ty)]);
     {
       exhaustiveness:
         is_exhaustive
