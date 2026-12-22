@@ -70,13 +70,32 @@ module Store = {
     };
   };
 
-  let save = (m: Model.t): unit => {
+  let save = (~autosave=false, m: Model.t): unit => {
     Editors.Store.save(
+      ~autosave,
       ~instructor_mode=m.globals.settings.instructor_mode,
       m.editors,
     );
     Globals.Model.save(m.globals);
     ExplainThisModel.Store.save(m.explain_this);
+  };
+
+  /* An export reads the store, so the page is saved first. */
+  let export_submission =
+      (~get_log_and: (string => unit) => unit, m: Model.t, ~filename: string)
+      : unit => {
+    save(m);
+    let settings = m.globals.settings;
+    get_log_and(log =>
+      JsUtil.download_json(
+        filename,
+        Export.export_all(
+          ~settings=settings.core,
+          ~instructor_mode=settings.instructor_mode,
+          ~log,
+        ),
+      )
+    );
   };
 };
 
@@ -320,6 +339,8 @@ module Update = {
       |> return_quiet
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
+      /* A file need not replace everything that is open. */
+      Store.save(model);
       Export.import_all(
         ~import_log,
         data,
@@ -436,8 +457,7 @@ module Update = {
       ) => {
     let globals = {
       ...model.globals,
-      export_all: Export.export_all,
-      get_log_and,
+      export_submission: Store.export_submission(~get_log_and, model),
     };
     switch (action) {
     | Globals(action) =>
@@ -492,7 +512,7 @@ module Update = {
     | Start => model |> return(~historic=false) // Triggers recalculation at the start
     | Save =>
       print_endline("Saving...");
-      Store.save(model);
+      Store.save(~autosave=true, model);
       model |> return_quiet;
     };
   };
@@ -984,10 +1004,9 @@ module View = {
     let globals = {
       ...globals,
       inject_global: x => inject(Globals(x)),
-      get_log_and,
+      export_submission: Store.export_submission(~get_log_and, model),
       get_log_count: _ =>
         failwith("get_log_count is deprecated, use Log.get_count_sync"),
-      export_all: Export.export_all,
     };
     let bottom_bar = CursorInspector.view(~globals, cursor);
     let tutorial_reference = Model.tutorial_reference_of(editors);

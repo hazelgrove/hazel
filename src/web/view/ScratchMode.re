@@ -222,12 +222,22 @@ module Persist = {
       };
     };
 
+  /* Change-gate for agent saves: serializing a long conversation on
+     every editor autosave is the expensive part, so skip when the agent
+     model is physically unchanged (edits rebuild the scratchpad record
+     but reuse the agent field). */
+  let last_saved_agent: Hashtbl.t(string, Agent.Model.t) =
+    Hashtbl.create(~size=8, (module String));
+
   let save_agent =
       (prefix: string, name: string, agent: Agent.Persistent.t): unit => {
     let key = agent_key(prefix, name);
     let serialized =
       agent |> Agent.Persistent.sexp_of_t |> Sexplib.Sexp.to_string;
     HazelDB.kv_save(key, serialized);
+    /* `save_slide` sets this again; an import must not leave the
+       conversation it replaced looking saved */
+    Hashtbl.remove(last_saved_agent, slide_key(prefix, name));
   };
 
   let load_agent = (prefix: string, name: string): option(Agent.Persistent.t) =>
@@ -239,25 +249,10 @@ module Persist = {
     | None => None
     };
 
-  /* Change-gate for agent saves: serializing a long conversation on
-     every editor autosave is the expensive part, so skip when the agent
-     model is physically unchanged (edits rebuild the scratchpad record
-     but reuse the agent field). */
-  let last_saved_agent: Hashtbl.t(string, Agent.Model.t) =
-    Hashtbl.create(~size=8, (module String));
   let last_agent_save_ts: Hashtbl.t(string, float) =
     Hashtbl.create(~size=8, (module String));
 
-  let save_current = (prefix: string, model: Model.t): unit => {
-    let names = Model.scratchpad_names(model);
-    save_meta(
-      prefix,
-      {
-        current: model.current,
-        names,
-      },
-    );
-    let sp = List.nth_exn(model.scratchpads, model.current);
+  let save_slide = (~autosave: bool, prefix: string, sp: Scratchpad.t): unit =>
     switch (sp.dormant, sp.kind) {
     | (true, _) => () /* never write a placeholder over the stored slide */
     | (false, Code({ editor, agent })) =>
@@ -275,7 +270,7 @@ module Persist = {
           }),
         )
       };
-      let agent_key_str = prefix ++ ":" ++ sp.name;
+      let agent_key_str = slide_key(prefix, sp.name);
       /* the agent model changes on every streamed chunk, so a physical
          equality gate saved (and serialized, several MB) many times a
          second while the model spoke; gate on the fields that persist */
@@ -308,7 +303,7 @@ module Persist = {
         Option.exists(Hashtbl.find(last_agent_save_ts, agent_key_str), ~f=t =>
           Float.(now -. t < 10000.)
         );
-      if (!unchanged && !(busy && recently)) {
+      if (!unchanged && !(autosave && busy && recently)) {
         save_agent(prefix, sp.name, Agent.Persistent.persist(agent));
         Hashtbl.set(last_saved_agent, ~key=agent_key_str, ~data=agent);
         Hashtbl.set(last_agent_save_ts, ~key=agent_key_str, ~data=now);
@@ -318,6 +313,37 @@ module Persist = {
       | DrvPersist(_) as k => save_slide_kind(prefix, sp.name, k)
       | CodePersist(_) => ()
       }
+    };
+
+  let save_current = (~autosave: bool, prefix: string, model: Model.t): unit => {
+    let names = Model.scratchpad_names(model);
+    save_meta(
+      prefix,
+      {
+        current: model.current,
+        names,
+      },
+    );
+    save_slide(
+      ~autosave,
+      prefix,
+      List.nth_exn(model.scratchpads, model.current),
+    );
+  };
+
+  let save_left = (prefix: string, ~from: Model.t, to_: Model.t): unit => {
+    Store.off_screen_unsaved(
+      ~from=(from.current, from.scratchpads),
+      (to_.current, to_.scratchpads),
+    )
+    |> List.iter(~f=save_slide(~autosave=false, prefix));
+    /* Undo can go back to before the slide was first opened: its placeholder
+       will be hydrated from the store. */
+    let left = List.nth_exn(from.scratchpads, from.current);
+    if (List.exists(to_.scratchpads, ~f=sp =>
+          sp.dormant && String.equal(sp.name, left.name)
+        )) {
+      save_slide(~autosave=false, prefix, left);
     };
   };
 

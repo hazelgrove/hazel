@@ -230,10 +230,21 @@ let kv_save = (key: string, value: string): unit =>
     });
   };
 
-/* Runs `save` (which calls kv_save) with its writes going to the journal */
+/* Runs `save` (which calls kv_save) with its writes going to the journal.
+   Writes still on their way to the database go there first: the unload may
+   drop them, and `save` need not cover their keys (it saves what is on
+   screen, not a slide left just before). */
 let kv_journal = (save: unit => unit): unit => {
   journaling := true;
-  Fun.protect(save, ~finally=() => journaling := false);
+  Fun.protect(
+    () => {
+      Util.Maps.StringMap.iter_keys(pending^, ~f=key =>
+        Option.iter(Util.Maps.StringMap.find(cache^, key), ~f=kv_save(key))
+      );
+      save();
+    },
+    ~finally=() => journaling := false,
+  );
 };
 
 /* This build's journal entries, as localStorage keys. A snapshot: removing

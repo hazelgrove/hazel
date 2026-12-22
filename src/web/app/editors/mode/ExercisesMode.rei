@@ -78,6 +78,9 @@ module Store: {
     ) =>
     Model.persistent_exercise;
   let save: (Model.t, ~instructor_mode: bool) => unit;
+  /* Saves what went off screen or changed there when `from` became the
+     given model. */
+  let save_left: (~from: Model.t, Model.t, ~instructor_mode: bool) => unit;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type exercise_export = Model.persistent;
   let load: (~settings: 'a, ~instructor_mode: bool) => Model.persistent;
@@ -104,7 +107,6 @@ module Update: {
     | ExportSubmission
     | ExportTransitionary;
   let export_exercise_module: Model.t => unit;
-  let export_submission: (~globals: Globals.t) => unit;
   let export_transitionary: Model.t => unit;
   let update:
     (~globals: Globals.t, ~schedule_action: 'a, t, Model.t) =>

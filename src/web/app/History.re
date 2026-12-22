@@ -67,6 +67,16 @@ module Update = {
       };
   };
 
+  /* Undo and redo replace the page without Editors.Update.update. */
+  let restore = (~from: Model.state, state: Model.state): Model.state => {
+    Editors.Store.save_left(
+      ~instructor_mode=from.globals.settings.instructor_mode,
+      ~from=from.editors,
+      state.editors,
+    );
+    keep_environment(~from, state);
+  };
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
 
@@ -92,7 +102,7 @@ module Update = {
         {
           ...x,
           model: {
-            current: keep_environment(~from=model.current, x.model.state),
+            current: restore(~from=model.current, x.model.state),
             undo_stack: rest,
             redo_stack: [
               {
@@ -118,7 +128,7 @@ module Update = {
         {
           ...x,
           model: {
-            current: keep_environment(~from=model.current, x.model.state),
+            current: restore(~from=model.current, x.model.state),
             undo_stack: [
               {
                 ...x,

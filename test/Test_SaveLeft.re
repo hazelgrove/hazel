@@ -1,0 +1,305 @@
+open Alcotest;
+open Web;
+module H = Virtual_dom_test_helpers.Node_helpers;
+
+/* What leaves the screen is saved. Autosave saves only what is on screen, a
+   second after the last edit, so nothing here waits for it (or runs it, but
+   where a test says so): each test makes an edit and leaves at once. */
+
+let with_clean_store = (f, ()) => {
+  HazelDB.kv_clear();
+  Exn.protect(~f, ~finally=HazelDB.kv_clear);
+};
+
+let run = (m: History.Model.t, action: Page.Update.t): History.Model.t =>
+  History.Update.update(
+    ~import_log=_ => (),
+    ~get_log_and=_ => (),
+    ~schedule_action=_ => (),
+    action,
+    m,
+  ).
+    model;
+let run_all = (m, actions) => List.fold(actions, ~init=m, ~f=run);
+
+/* As on a page load: the slide each mode opens at first, unless stored. */
+let open_in = (mode: Editors.Model.mode): History.Model.t => {
+  Editors.StoreMode.save(mode);
+  History.Model.load();
+};
+
+let mark = "zq";
+let marked = String.is_substring(~substring=mark);
+
+let paste: Page.Update.t = Globals(ActiveEditor(Paste(mark)));
+let undo: Page.Update.t = Globals(Undo);
+let redo: Page.Update.t = Globals(Redo);
+let switch_mode = (mode): Page.Update.t => Editors(SwitchMode(mode));
+let exercise = (i): Page.Update.t => Editors(Exercises(SwitchExercise(i)));
+let lesson = (i): Page.Update.t => Editors(Tutorial(SwitchExercise(i)));
+let slide = (i): Page.Update.t => Editors(Scratch(SwitchSlide(i)));
+
+/* Everything the store holds, by the part of an export it goes in. */
+let exported = (part: Export.all => string): string =>
+  Export.mk_all(
+    ~core_settings=Language.CoreSettings.on,
+    ~instructor_mode=true,
+    ~log="",
+  )
+  |> part;
+
+let kind_of = (e: ExercisesMode.Model.exercise) =>
+  switch (e) {
+  | Code(_) => `Code
+  | Derivation(_) => `Derivation
+  | Theorem(_) => `Theorem
+  };
+
+let index_of_kind = kind =>
+  List.findi_exn(ExerciseSettings.exercises, ~f=(_, spec) =>
+    Poly.equal(
+      kind,
+      kind_of(
+        ExercisesMode.Model.exercise_of_spec(
+          ~settings=Language.CoreSettings.on,
+          ~instructor_mode=true,
+          spec,
+        ),
+      ),
+    )
+  )
+  |> fst;
+
+let answer = (kind): Page.Update.t =>
+  MakeActive(
+    Exercises(
+      switch (kind) {
+      | `Code => Code(Cell(YourImpl, MainEditor))
+      | `Derivation => Derivation(InCell(Setup, MainEditor))
+      | `Theorem => TheoremExercise(Lemmas(MainEditor))
+      },
+    ),
+  );
+
+let config_cell: Page.Update.t =
+  MakeActive(Configuration(Cell(MainEditor)));
+let lesson_cell: Page.Update.t =
+  MakeActive(Tutorial(Cell(YourImpl, MainEditor)));
+
+/* Edit after `enter`, then leave by `leave`: the edit is stored. */
+let leaving_saves =
+    (~mode, ~enter: list(Page.Update.t)=[], ~leave: Page.Update.t, part) =>
+  with_clean_store(() => {
+    let m = run_all(open_in(mode), enter);
+    check(bool, "not there before", false, marked(exported(part)));
+    let _: History.Model.t = run_all(m, [paste, leave]);
+    check(bool, "the edit is stored", true, marked(exported(part)));
+  });
+
+let leaving_an_exercise = kind => {
+  let i = index_of_kind(kind);
+  let next = (i + 1) % List.length(ExerciseSettings.exercises);
+  leaving_saves(
+    ~mode=Exercises,
+    ~enter=[exercise(i), answer(kind)],
+    ~leave=exercise(next),
+    all =>
+    all.exercise
+  );
+};
+
+/* The redo goes from a third exercise to the second, where the undo was made,
+   and brings back the edit to the first: off screen before and after. */
+let redo_elsewhere =
+  with_clean_store(() => {
+    let i = index_of_kind(`Code);
+    let m =
+      run_all(
+        open_in(Exercises),
+        [
+          exercise(i),
+          answer(`Code),
+          paste,
+          exercise(i + 1),
+          undo,
+          exercise(i + 2),
+        ],
+      );
+    check(bool, "undone", false, marked(exported(all => all.exercise)));
+    let _: History.Model.t = run(m, redo);
+    check(bool, "redone", true, marked(exported(all => all.exercise)));
+  });
+
+/* Undo to before a slide was first opened leaves a placeholder for it, to be
+   filled from the store: from the slide as undone, not as autosaved. */
+let undo_past_opening =
+  with_clean_store(() => {
+    let name = List.nth_exn(snd(Editors.Store.doc_defaults()), 1);
+    let stored = () =>
+      ScratchMode.Persist.slide_key("doc", name)
+      |> HazelDB.kv_get
+      |> Option.exists(~f=marked);
+    let m =
+      run_all(open_in(Documentation), [paste, slide(1), paste, Save]);
+    check(bool, "saved", true, stored());
+    let _: History.Model.t = run_all(m, [undo, undo]);
+    check(bool, "the undone edit is gone from the store", false, stored());
+  });
+
+/* Undoing the switch takes the second mode off the screen. */
+let undo_of_a_mode_switch =
+  with_clean_store(() => {
+    let m =
+      run_all(
+        open_in(Documentation),
+        [switch_mode(Tutorial), lesson_cell, paste, Save],
+      );
+    check(bool, "saved", true, marked(exported(all => all.tutorial)));
+    let _: History.Model.t = run_all(m, [undo, undo]);
+    check(
+      bool,
+      "the undone edit is gone from the store",
+      false,
+      marked(exported(all => all.tutorial)),
+    );
+  });
+
+let editing_does_not_save =
+  with_clean_store(() => {
+    let _: History.Model.t = run(open_in(Tutorial), paste);
+    check(
+      bool,
+      "left to autosave",
+      false,
+      marked(exported(all => all.tutorial)),
+    );
+  });
+
+/* The export takes everything from the store, so a setting changed a moment
+   ago has to be there too. */
+let export_saves_the_page =
+  with_clean_store(() => {
+    let m = open_in(Exercises);
+    let before = m.current.globals.settings.core.statics;
+    let _: History.Model.t =
+      run_all(
+        m,
+        [Globals(Set(Statics)), Editors(Exercises(ExportSubmission))],
+      );
+    check(bool, "statics", !before, Settings.Store.load().core.statics);
+  });
+
+let mode_menu_value = (m: History.Model.t): option(string) => {
+  let menu =
+    Editors.View.top_bar(
+      ~globals=m.current.globals,
+      ~inject=_ => Ui_effect.Ignore,
+      ~editors=m.current.editors,
+    )
+    |> H.unsafe_convert_exn
+    |> H.select_first_exn(~selector=".mode-name select");
+  switch (menu) {
+  | Element({ string_properties, _ }) =>
+    List.Assoc.find(string_properties, "value", ~equal=String.equal)
+  | Text(_)
+  | Widget => None
+  };
+};
+
+let mode_menu_follows_undo =
+  with_clean_store(() => {
+    let m = run(open_in(Scratch), switch_mode(Documentation));
+    check(
+      option(string),
+      "after the switch",
+      Some("Documentation"),
+      mode_menu_value(m),
+    );
+    check(
+      option(string),
+      "after undo",
+      Some("Scratch"),
+      mode_menu_value(run(m, undo)),
+    );
+  });
+
+let quick = (name, f) => test_case(name, `Quick, f);
+
+let tests = (
+  "SaveLeft",
+  [
+    quick("leaving a code exercise", leaving_an_exercise(`Code)),
+    quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),
+    quick("leaving a theorem exercise", leaving_an_exercise(`Theorem)),
+    quick(
+      "leaving a lesson by the menu",
+      leaving_saves(~mode=Tutorial, ~leave=lesson(3), all => all.tutorial),
+    ),
+    quick(
+      "leaving a lesson by its arrow",
+      leaving_saves(
+        ~mode=Tutorial,
+        ~leave=Editors(Tutorial(Tutorial(MoveToNextExercise))),
+        all =>
+        all.tutorial
+      ),
+    ),
+    quick(
+      "leaving a documentation slide",
+      leaving_saves(~mode=Documentation, ~leave=slide(1), all =>
+        all.documentation
+      ),
+    ),
+    quick(
+      "leaving a scratchpad by adding one",
+      leaving_saves(~mode=Scratch, ~leave=Editors(Scratch(AddSlide)), all =>
+        all.scratch
+      ),
+    ),
+    quick(
+      "leaving Scratch",
+      leaving_saves(~mode=Scratch, ~leave=switch_mode(Documentation), all =>
+        all.scratch
+      ),
+    ),
+    quick(
+      "leaving Documentation for a config slide",
+      leaving_saves(
+        ~mode=Documentation, ~leave=Editors(ShowConfig(Shortcuts)), all =>
+        all.documentation
+      ),
+    ),
+    quick(
+      "leaving Tutorial",
+      leaving_saves(~mode=Tutorial, ~leave=switch_mode(Scratch), all =>
+        all.tutorial
+      ),
+    ),
+    quick(
+      "leaving Exercises",
+      leaving_saves(
+        ~mode=Exercises,
+        ~enter=[exercise(index_of_kind(`Code)), answer(`Code)],
+        ~leave=switch_mode(Scratch),
+        all =>
+        all.exercise
+      ),
+    ),
+    quick(
+      "leaving Configuration",
+      leaving_saves(
+        ~mode=Config,
+        ~enter=[Editors(ShowConfig(Shortcuts)), config_cell],
+        ~leave=switch_mode(Scratch),
+        all =>
+        all.configuration
+      ),
+    ),
+    quick("redo elsewhere saves what it redoes", redo_elsewhere),
+    quick("undo past a slide's first opening", undo_past_opening),
+    quick("undo of a mode switch", undo_of_a_mode_switch),
+    quick("an edit alone does not save", editing_does_not_save),
+    quick("an export saves the page first", export_saves_the_page),
+    quick("the mode menu shows the mode after undo", mode_menu_follows_undo),
+  ],
+);

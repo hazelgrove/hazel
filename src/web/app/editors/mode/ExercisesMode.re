@@ -235,6 +235,13 @@ module Store = {
     StoreExerciseKey.save(key);
   };
 
+  let save_left = (~from: Model.t, to_: Model.t, ~instructor_mode) =>
+    Store.off_screen_unsaved(
+      ~from=(from.current, from.exercises),
+      (to_.current, to_.exercises),
+    )
+    |> List.iter(~f=save_exercise(~instructor_mode));
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type exercise_export = Model.persistent;
 
@@ -333,17 +340,6 @@ module Update = {
     let contents = Model.export_exercise_module(exercise);
     JsUtil.download_string_file(~filename, ~content_type, ~contents);
   };
-
-  let export_submission = (~globals: Globals.t) =>
-    globals.get_log_and(log => {
-      let data =
-        globals.export_all(
-          ~settings=globals.settings.core,
-          ~instructor_mode=globals.settings.instructor_mode,
-          ~log,
-        );
-      JsUtil.download_json(ExerciseSettings.filename, data);
-    });
 
   let export_transitionary = (exercises: Model.t) => {
     let exercise = Model.get_current(exercises);
@@ -446,8 +442,7 @@ module Update = {
       export_exercise_module(model);
       model |> return_quiet;
     | (_, ExportSubmission) =>
-      Store.save(~instructor_mode=globals.settings.instructor_mode, model);
-      export_submission(~globals);
+      globals.export_submission(~filename=ExerciseSettings.filename);
       model |> return_quiet;
     | (_, ExportTransitionary) =>
       Store.save(~instructor_mode=globals.settings.instructor_mode, model);
