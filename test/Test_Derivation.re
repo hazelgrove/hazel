@@ -697,6 +697,44 @@ let test_equal_numbers = () => {
   );
 };
 
+/* Every other rule that reads a number, on a step that holds and on one that
+   does not. */
+let test_number_rules = () => {
+  List.iter(
+    ~f=
+      ((rule, op, e1, e2, value, holds)) =>
+        check_evaluates(
+          holds ? check_correct : check_incorrect,
+          ~msg=Rule.show(rule) ++ " on " ++ e1 ++ ", " ++ e2 ++ ": " ++ value,
+          rule,
+          op,
+          e1,
+          e2,
+          value,
+        ),
+    [
+      (Rule.E_Plus, DrvGrammar.Plus, "2", "3", "5", true),
+      (E_Plus, Plus, "2", "3", "6", false),
+      (E_Minus, Minus, "2", "3", "-1", true),
+      (E_Minus, Minus, "2", "3", "1", false),
+      (E_Lt_F, Lt, "2", "2", "False", true),
+      (E_Lt_F, Lt, "2", "3", "False", false),
+      (E_Gt_T, Gt, "3", "2", "True", true),
+      (E_Gt_T, Gt, "2", "2", "True", false),
+      (E_Gt_F, Gt, "2", "2", "False", true),
+      (E_Gt_F, Gt, "3", "2", "False", false),
+      (E_Eq_F, Eq, "2", "3", "False", true),
+      (E_Eq_F, Eq, "2", "2", "False", false),
+    ],
+  );
+  let five = parse_prop("5");
+  let negated = value =>
+    Drv.Exp.fresh(Eval(Drv.Exp.fresh(Neg(five)), parse_prop(value)));
+  let prems = [Drv.Exp.fresh(Eval(five, five))];
+  check_correct(~msg="E_Neg", E_Neg, negated("-5"), prems);
+  check_incorrect(~msg="E_Neg, wrong sign", E_Neg, negated("5"), prems);
+};
+
 /* ----------------------- test registration ----------------------- */
 
 let tests = (
@@ -774,6 +812,7 @@ let tests = (
     test_case("E_Times is exact", `Quick, test_times_is_exact),
     test_case("E_Lt_T on large numbers", `Quick, test_compare_large_numbers),
     test_case("E_Eq_T checks its numbers", `Quick, test_equal_numbers),
+    test_case("the other number rules", `Quick, test_number_rules),
     /* rule_set membership */
     test_case(
       "PropositionalLogic rule_set membership",
