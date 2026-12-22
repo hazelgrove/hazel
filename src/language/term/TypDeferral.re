@@ -73,10 +73,6 @@ let group = (arg: Typ.t): option(list(Typ.t)) =>
 let slots = (arg: Typ.t): list(Typ.t) =>
   Option.value(group(arg), ~default=[arg]);
 
-/* How many slots of the application argument [arg] are deferred. */
-let deferred_count = (arg: Typ.t): int =>
-  List.count(slots(arg), ~f=is_deferral);
-
 let has_deferral = (arg: Typ.t): bool =>
   List.exists(slots(arg), ~f=is_deferral);
 

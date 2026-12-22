@@ -30,10 +30,8 @@ let ctr_ana_typ =
     | Arrow(_, ty_out) =>
       let* ctrs = Typ.get_sum_constructors(ctx, ty_out);
       let* ty_entry = ConstructorMap.get_entry(ctr, ctrs);
-      switch (ty_entry) {
-      | None => None
-      | Some(ty_in) => Some(Arrow(ty_in, ty_out) |> Typ.temp)
-      };
+      let+ ty_in = ty_entry;
+      Arrow(ty_in, ty_out) |> Typ.temp;
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -98,7 +96,7 @@ let syn_marks_ctr =
     | Some(ty) => (ty, [])
     | None =>
       switch (lookup_ctr_for_ana(ctx, name, ana)) {
-      | Some({typ, _}) => (typ, [])
+      | Some({ typ, _ }) => (typ, [])
       | None => (
           free_constructor_syn_ty(name),
           [Mark.FreeConstructor(name)],
@@ -116,7 +114,7 @@ let typ_param_ap_head_and_spine = (ty: Typ.t): (Typ.t, list(Typ.t)) => {
     switch (ty.term) {
     | Parens(inner)
     | Projector(_, inner) => go(inner, acc)
-    | TypParamAp(fn, {term: TypTuple(args), _}) => go(fn, args @ acc)
+    | TypParamAp(fn, { term: TypTuple(args), _ }) => go(fn, args @ acc)
     | TypParamAp(fn, arg) => go(fn, [arg, ...acc])
     | Atom(_)
     | Unknown(_)
@@ -189,7 +187,7 @@ let rec unfold_to_owner =
     switch (ty.term) {
     | Parens(inner)
     | Projector(_, inner) => step(inner)
-    | TupLabel({term: ExplicitNonlabel, _}, inner) => step(inner)
+    | TupLabel({ term: ExplicitNonlabel, _ }, inner) => step(inner)
     | Var(name) =>
       if (TyVar.equal(name, owner)) {
         ty;
@@ -395,7 +393,7 @@ let instantiation_args_for =
     (~allow_poly=true, ctx: Ctx.t, name: Constructor.t, ana: Typ.t)
     : list(Typ.t) =>
   switch (lookup_ctr_for_ana(ctx, name, ana)) {
-  | Some({typ, _}) when schema_arity(typ) > 0 =>
+  | Some({ typ, _ }) when schema_arity(typ) > 0 =>
     let arity = schema_arity(typ);
     let fallback = () =>
       List.init(arity, ~f=_ => Unknown(Internal) |> Typ.temp);

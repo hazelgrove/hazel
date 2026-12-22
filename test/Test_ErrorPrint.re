@@ -82,7 +82,7 @@ let tests = [
               ~init=[],
               ~f=(~key as _, ~data as info: Info.t, renamed) =>
               switch (info) {
-              | InfoTPat({user_term, _}) =>
+              | InfoTPat({ user_term, _ }) =>
                 switch (TPat.tyvar_of_utpat(user_term)) {
                 | Some(x) when Option.is_none(TyVar.as_written(x)) => [
                     TyVar.show(x),
@@ -326,6 +326,26 @@ let tests = [
             "Expecting elements to have consistent types but got types: poly a -> a -> a, ? -> ?",
           );
         },
+      ),
+    ],
+  ),
+  (
+    "ErrorPrint type application",
+    [
+      /* Matches the cursor inspector's message, without the dropped
+         `poly` / `e@<T>` hint. */
+      test_case(
+        "applying a non-function type prints only the short diagnostic",
+        `Quick,
+        () =>
+        check(
+          list(string),
+          "errors of let x : Int(Bool) = 1 in x",
+          [
+            "Error in term:\n  Int(Bool)\nNature of error: Only type functions take type arguments",
+          ],
+          errors_of("let x : Int(Bool) = 1 in x"),
+        )
       ),
     ],
   ),

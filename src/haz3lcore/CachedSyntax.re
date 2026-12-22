@@ -115,7 +115,7 @@ let mk_refractor_rows =
 let mk =
     (~show_implicit_quantifiers, ~info_map, ~dyn_map, ~elaborated=None, z): t => {
   let segment = Zipper.unselect_and_zip(z);
-  let MakeTerm.{term: _, terms, projectors, projector_list, term_data} =
+  let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } =
     MakeTerm.go(segment);
   let (projector_shapes, projector_errors) =
     ProjectorInfo.ShapeMapSemantics.mk(
@@ -168,11 +168,10 @@ let init = (z: Zipper.t) =>
     ~dyn_map=Id.Map.empty,
   );
 
-let mark_old: t => t =
-  old => {
-    ...old,
-    old: true,
-  };
+let mark_old: t => t = old => {
+  ...old,
+  old: true,
+};
 
 /* statics or refractor model changed but the segment didn't: reuse
  * segment/term_data, recompute only the shape-derived fields. */

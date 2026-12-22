@@ -73,37 +73,41 @@ let poly_pair_tolerant = (ctx, ty) =>
   poly_pair(ctx, ty)
   |> Option.value(~default=(None, Unknown(Internal) |> temp));
 
-let rec prod_strict:
-  type a.
-    (Ctx.t, list(a), a => option((string, a)), Typ.t, (string, a) => a) =>
-    (list(a), option(list(Typ.t))) =
-  (ctx: Ctx.t, es, get_label_es, ty: Typ.t, constructor) => {
-    switch (term_of(head(ctx, ty))) {
-    | Parens(ty) => prod_strict(ctx, es, get_label_es, ty, constructor)
-    | Prod(tys: list(Typ.t)) =>
-      if (List.length(es) != List.length(tys)) {
-        (es, None);
-      } else {
-        (
-          LabeledTuple.rearrange(
-            match_tup_label,
-            get_label_es,
-            tys,
-            es,
-            constructor,
-          ),
-          Some(tys),
-        );
-      }
-    | Unknown(SynSwitch) => (
-        es,
-        Some(
-          List.init(List.length(es), ~f=_ => Unknown(SynSwitch) |> temp),
+let rec prod_strict
+        : type a.
+            (
+              Ctx.t,
+              list(a),
+              a => option((string, a)),
+              Typ.t,
+              (string, a) => a
+            ) =>
+            (list(a), option(list(Typ.t))) =
+        (ctx: Ctx.t, es, get_label_es, ty: Typ.t, constructor) => {
+  switch (term_of(head(ctx, ty))) {
+  | Parens(ty) => prod_strict(ctx, es, get_label_es, ty, constructor)
+  | Prod(tys: list(Typ.t)) =>
+    if (List.length(es) != List.length(tys)) {
+      (es, None);
+    } else {
+      (
+        LabeledTuple.rearrange(
+          match_tup_label,
+          get_label_es,
+          tys,
+          es,
+          constructor,
         ),
-      )
-    | _ => (es, None)
-    };
+        Some(tys),
+      );
+    }
+  | Unknown(SynSwitch) => (
+      es,
+      Some(List.init(List.length(es), ~f=_ => Unknown(SynSwitch) |> temp)),
+    )
+  | _ => (es, None)
   };
+};
 
 let prod = (ctx, es, get_label_es, ty, constructor) => {
   let (es, tys_opt) = prod_strict(ctx, es, get_label_es, ty, constructor);
@@ -143,7 +147,7 @@ let rec args = (ctx, ty, arity): result(list(Typ.t), int) => {
 
 let label = (ctx, ty): option((Typ.t, Typ.t)) =>
   switch (term_of(head(ctx, ty))) {
-  | TupLabel({term: Label(ml), _}, ty) => Some((Label(ml) |> temp, ty))
+  | TupLabel({ term: Label(ml), _ }, ty) => Some((Label(ml) |> temp, ty))
   | Unknown(SynSwitch) =>
     Some((Unknown(SynSwitch) |> temp, Unknown(SynSwitch) |> temp))
   | _ => None
@@ -190,7 +194,7 @@ let ana_ctr_decl = (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): ana_ctr_decl =
     switch (
       List.find_map(ctrs, ~f=(v: ConstructorMap.variant(Typ.t)) =>
         switch (v) {
-        | Variant(ctr, {ids, _}, _) when String.equal(ctr, name) =>
+        | Variant(ctr, { ids, _ }, _) when String.equal(ctr, name) =>
           switch (ids) {
           | [id, ..._] when !Id.equal(id, Id.invalid) => Some(Some(id))
           | []

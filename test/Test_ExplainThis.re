@@ -106,10 +106,8 @@ let print_any = (any: Any.t): string =>
 let canonical_id = (info_map, id: Id.t): string =>
   switch (Id.Map.find(info_map, id)) {
   | Some(info) =>
-    switch (Info.any_of(info)) {
-    | Some(any) => print_any(any)
-    | None => "<secondary>"
-    }
+    Info.any_of(info)
+    |> Option.value_map(~default="<secondary>", ~f=print_any)
   | None => "<unmapped>"
   };
 
@@ -883,10 +881,8 @@ let golden_case = ((name, src)) =>
     `Quick,
     () => {
       let expected =
-        switch (List.Assoc.find(golden, name, ~equal=Poly.equal)) {
-        | Some(g) => g
-        | None => "<no golden recorded for " ++ name ++ ">"
-        };
+        List.Assoc.find(golden, name, ~equal=Poly.equal)
+        |> Option.value(~default="<no golden recorded for " ++ name ++ ">");
       Alcotest.check(Alcotest.string, name, expected, doc_fingerprint(src));
     },
   );
@@ -899,7 +895,7 @@ let parameterized_types_vdom_case =
       module H = Virtual_dom_test_helpers.Node_helpers;
       let render_info = (info: Info.t): string =>
         switch (ET.decide(~docs, Some(info))) {
-        | ET.Doc({group, form, explanation, _}) =>
+        | ET.Doc({ group, form, explanation, _ }) =>
           let (node, _color_map) =
             ET.mk_explanation(
               ~globals,
@@ -934,7 +930,7 @@ let parameterized_types_vdom_case =
           find_info(
             "let swap : poly a, b -> (a, b) -> (b, a) = typfun a, b -> fun (x, y) -> (y, x) in swap@<Int, Bool>",
             fun
-            | InfoExp({user_term: {term: TypFun(_), _}, _}) => true
+            | InfoExp({ user_term: { term: TypFun(_), _ }, _ }) => true
             | _ => false,
           ),
         );
@@ -950,7 +946,7 @@ let parameterized_types_vdom_case =
           find_info(
             "type F = abs a -> [a] in let x : F(Int) = [1] in x",
             fun
-            | InfoTyp({user_term: {term: TypAbs(_), _}, _}) => true
+            | InfoTyp({ user_term: { term: TypAbs(_), _ }, _ }) => true
             | _ => false,
           ),
         );
@@ -969,7 +965,7 @@ let parameterized_types_vdom_case =
           find_info(
             "type F = abs a, b -> (a, b) in let x : F(Int, Bool) = (1, true) in x",
             fun
-            | InfoTyp({user_term: {term: TypAbs(_), _}, _}) => true
+            | InfoTyp({ user_term: { term: TypAbs(_), _ }, _ }) => true
             | _ => false,
           ),
         );
@@ -1006,7 +1002,7 @@ let parameterized_types_vdom_case =
           find_info(
             "type T(a, b) = (a, b) in let x : T(Int, Bool) = (1, true) in x",
             fun
-            | InfoTyp({user_term: {term: TypParamAp(_), _}, _}) => true
+            | InfoTyp({ user_term: { term: TypParamAp(_), _ }, _ }) => true
             | _ => false,
           ),
         );
@@ -1017,7 +1013,7 @@ let parameterized_types_vdom_case =
           find_info(
             "let f : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, _) -> x in f@<Int, Bool>",
             fun
-            | InfoExp({user_term: {term: TypAp(_), _}, _}) => true
+            | InfoExp({ user_term: { term: TypAp(_), _ }, _ }) => true
             | _ => false,
           ),
         );
@@ -1030,7 +1026,7 @@ let parameterized_types_vdom_case =
           find_info(
             deferred_src,
             fun
-            | InfoTyp({user_term: {term: TypParamAp(_, arg), _}, _}) =>
+            | InfoTyp({ user_term: { term: TypParamAp(_, arg), _ }, _ }) =>
               TypDeferral.has_deferral(arg)
             | _ => false,
           ),
@@ -1058,7 +1054,8 @@ let parameterized_types_vdom_case =
           find_info(
             deferred_src,
             fun
-            | InfoTyp({user_term: {term: ExplicitNonlabel, _}, _}) => true
+            | InfoTyp({ user_term: { term: ExplicitNonlabel, _ }, _ }) =>
+              true
             | _ => false,
           ),
         );
@@ -1075,7 +1072,7 @@ let parameterized_types_vdom_case =
           find_info(
             "type F(a) = [a] in type B = F(_) in 1",
             fun
-            | InfoTyp({user_term: {term: TypParamAp(_, arg), _}, _}) =>
+            | InfoTyp({ user_term: { term: TypParamAp(_, arg), _ }, _ }) =>
               TypDeferral.has_deferral(arg)
             | _ => false,
           ),
@@ -1093,7 +1090,7 @@ let parameterized_types_vdom_case =
           find_info(
             "let f : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, _) -> x in f@<Int, Bool>",
             fun
-            | InfoTyp({user_term: {term: Poly(_), _}, _}) => true
+            | InfoTyp({ user_term: { term: Poly(_), _ }, _ }) => true
             | _ => false,
           ),
         );
@@ -1131,19 +1128,19 @@ let parameterized_types_vdom_case =
       check_examples(
         "typfun a -> fun x : a -> x",
         fun
-        | InfoExp({user_term: {term: TypFun(_), _}, _}) => true
+        | InfoExp({ user_term: { term: TypFun(_), _ }, _ }) => true
         | _ => false,
       );
       check_examples(
         "type F = abs a -> [a] in 1",
         fun
-        | InfoTyp({user_term: {term: TypAbs(_), _}, _}) => true
+        | InfoTyp({ user_term: { term: TypAbs(_), _ }, _ }) => true
         | _ => false,
       );
       check_examples(
         "type T(a, b) = (a, b) in let x : T(Int, Bool) = (1, true) in x",
         fun
-        | InfoExp({user_term: {term: TyAlias(_), _}, _}) => true
+        | InfoExp({ user_term: { term: TyAlias(_), _ }, _ }) => true
         | _ => false,
       );
     },
@@ -1162,10 +1159,15 @@ let narrow_with = (~highlight, ~sidebar_show) => {
           ...settings.explainThis,
           highlight,
         },
-        sidebar: {
-          ...settings.sidebar,
-          show: sidebar_show,
-        },
+        sidebar:
+          Web.SidebarModel.Settings.set_current(
+            ~mode=Scratch,
+            {
+              panel: LanguageDocumentation,
+              show: sidebar_show,
+            },
+            settings.sidebar,
+          ),
       },
       (),
     );
@@ -1175,6 +1177,8 @@ let narrow_with = (~highlight, ~sidebar_show) => {
   let result =
     ET.narrow_color_map(
       ~globals,
+      ~mode=Scratch,
+      ~tutorial_reference_available=false,
       () => {
         harvested := true;
         Id.Map.of_alist_exn([(id_a, "red"), (id_b, "blue")]);

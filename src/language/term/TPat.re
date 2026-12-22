@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Invalid
   | EmptyHole
@@ -12,7 +12,6 @@ include TermBase.TPat;
 
 let fast_equal = Equality.syntactic.tpat;
 let equal = fast_equal;
-let fast_equal_with_annotations = Equality.syntactic_with_annotations.tpat;
 
 let rep_id: t => Id.t = IdTagged.rep_id;
 
@@ -78,11 +77,10 @@ let show_cls: cls => string =
   | Tuple => "Type binder tuple"
   | Parens => "Parenthesized type pattern";
 
-let temp: term => t =
-  term => {
-    term,
-    annotation: IdTagged.IdTag.temp(),
-  };
+let temp: term => t = term => {
+  term,
+  annotation: IdTagged.IdTag.temp(),
+};
 
 let rec unwrap_parens = (tp: t): t =>
   switch (tp.term) {
@@ -106,14 +104,13 @@ let rec head_name_of = (tpat: t): option(TyVar.t) =>
   | Tuple(_) => None
   };
 
+/* The name and parameters of an alias head: `(T, [])` for `T`,
+   `(T, [a, b])` for `T(a, b)`; `Parens` is transparent. */
 let rec alias_head = (tpat: t): option((TyVar.t, list(t))) =>
   switch (tpat.term) {
   | Var(name) => Some((name, []))
   | Param(head, params) =>
-    switch (head_name_of(head)) {
-    | Some(name) => Some((name, params))
-    | None => None
-    }
+    Option.map(head_name_of(head), ~f=name => (name, params))
   | Parens(inner) => alias_head(inner)
   | Invalid(_)
   | EmptyHole

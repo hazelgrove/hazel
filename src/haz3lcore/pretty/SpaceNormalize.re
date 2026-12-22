@@ -25,7 +25,7 @@ let is_symbolic = (t: Token.t): bool =>
 
 let sort_of_piece = (p: Piece.t): Sort.t =>
   switch (p) {
-  | Tile({sort, _}) => sort
+  | Tile({ sort, _ }) => sort
   | Grout(_)
   | Secondary(_)
   | Projector(_) => Sort.Exp
@@ -139,11 +139,7 @@ let last_token = (p: Piece.t): option(Token.t) =>
   };
 let first_token = (p: Piece.t): option(Token.t) =>
   switch (p) {
-  | Tile(t) =>
-    switch (Tile.effective_label(t)) {
-    | [tok, ..._] => Some(tok)
-    | [] => None
-    }
+  | Tile(t) => List.hd(Tile.effective_label(t))
   | _ => None
   };
 

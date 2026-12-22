@@ -218,7 +218,7 @@ let g : IdA(Int) = fun x -> x + 1 in
 ordinary monomorphic function whose type is computed by applying `IdA` to
 `Int`. Using a type function where a type is needed (`let y : IdA = …`) is a
 kind error, and applying a `poly` type to arguments (`IdP(Int)`) is an
-error that suggests `e@<T>` instead.
+error: only type functions take type arguments.
 
 Constructors of parameterized types bridge the two levels: `Some` has the
 schema `poly a -> a -> Option(a)`. Hazel instantiates it from the expected

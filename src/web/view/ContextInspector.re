@@ -8,7 +8,7 @@ open Util.WebUtil;
    shrinks to its single-line content; only the wrapper line as a
    whole is wrapped/expanded on hover. */
 let alias_view = (s: string): Node.t =>
-  span(~attrs=[clss(["typ-alias-view"])], [text(s)]);
+  span_c("typ-alias-view", [text(s)]);
 
 let jump_to = entry => Globals.Update.JumpToTile(Language.Ctx.get_id(entry));
 
@@ -38,23 +38,37 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
        `type Name(a, b) = body` for parameterized aliases,
        `type Name = body` for non-parameterized,
        `Name :: Type` for abstract type variables.
-     Strip the outer `Rec(_, _)` (for self-referential aliases) —
-     the displayed name binds the recursive reference implicitly.
+     Strip the outer `Rec(_, _)` of a self-referential alias, whose
+     displayed name binds the recursive reference implicitly — but only
+     when the `Rec` binds this very entry (same type variable, same
+     binding id). Any other `Rec` (one copied from another alias, say)
+     is shown as written, as stripping it would leave its binder's
+     references unbound.
      Emit the `type` keyword and the alias name in a single
      `div_name` flex child so the parent's `gap: 0.5em` doesn't
      widen the gap between them. */
-  let typ_keyword = span(~attrs=[clss(["typ-keyword"])], [text("type ")]);
-  let view_tvar_entry = (name: string, kind: Language.Ctx.kind): list(Node.t) =>
+  let typ_keyword = span_c("typ-keyword", [text("type ")]);
+  let view_tvar_entry =
+      ({ name: tvar, id, kind, _ }: Language.Ctx.tvar_entry): list(Node.t) => {
+    let name = Language.TyVar.written(tvar);
     switch (kind) {
     | Abstract => [
         div_name([alias_view(name)]),
-        div(~attrs=[clss(["seperator"])], [text("::")]),
+        div_c("seperator", [text("::")]),
         Kind.view(~globals, kind),
       ]
     | Singleton(ty) =>
       let unwrapped =
         switch (Language.Typ.term_of(ty)) {
-        | Rec(_, body) => body
+        | Rec(binder, body)
+            when
+              Option.equal(
+                Language.TyVar.equal,
+                Language.TPat.tyvar_of_utpat(binder),
+                Some(tvar),
+              )
+              && Language.Id.equal(Language.TPat.rep_id(binder), id) => body
+        /* Not this alias's own `rec` wrapper: show the type as it is. */
         | _ => ty
         };
       switch (Language.Typ.term_of(unwrapped)) {
@@ -65,42 +79,44 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
               name ++ "(" ++ Language.Typ.pretty_print_tvar(binder) ++ ")",
             ),
           ]),
-          div(~attrs=[clss(["seperator"])], [text("=")]),
+          div_c("seperator", [text("=")]),
           view_type(body),
         ]
       | _ => [
           div_name([typ_keyword, alias_view(name)]),
-          div(~attrs=[clss(["seperator"])], [text("=")]),
+          div_c("seperator", [text("=")]),
           view_type(unwrapped),
         ]
       };
     };
+  };
   let attrs = [
-    Attr.on_click(_ => globals.inject_global(jump_to(entry))),
+    Attr.on_click_js_of_ocaml(_ => globals.inject_global(jump_to(entry))),
     clss(["context-entry", "code"]),
   ];
   switch (entry) {
-  | VarEntry({name, typ, _})
-  | ConstructorEntry({name, typ, _}) =>
+  | VarEntry({ name, typ, _ })
+  | ConstructorEntry({ name, typ, _ }) =>
     div(
       ~attrs,
       [
         div_name([text(name)]),
-        div(~attrs=[clss(["seperator"])], [text(":")]),
+        div_c("seperator", [text(":")]),
         view_type(typ),
       ],
     )
-  | TVarEntry({name, kind, _}) =>
-    div(~attrs, view_tvar_entry(Language.TyVar.written(name), kind))
-  | LivelitEntry({name, expansion_t, _}) =>
+  | TVarEntry(tvar_entry) => div(~attrs, view_tvar_entry(tvar_entry))
+  | LivelitEntry({ name, expansion_t, _ }) =>
     div(
       ~attrs=[
-        Attr.on_click(_ => globals.inject_global(jump_to(entry))),
+        Attr.on_click_js_of_ocaml(_ =>
+          globals.inject_global(jump_to(entry))
+        ),
         clss(["context-entry", "code", "livelit-entry"]),
       ],
       [
         div_name([text("^" ++ name)]),
-        div(~attrs=[clss(["seperator"])], [text(":")]),
+        div_c("seperator", [text(":")]),
         view_type(expansion_t),
       ],
     )
@@ -108,8 +124,8 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
 };
 
 let ctx_view = (~globals, ctx: Language.Ctx.t): Node.t =>
-  div(
-    ~attrs=[clss(["context-inspector"])],
+  div_c(
+    "context-inspector",
     List.map(
       ~f=context_entry_view(~globals),
       ctx

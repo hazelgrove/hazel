@@ -1,10 +1,10 @@
 open Util;
 
 // make an enum
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = string;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type bad_token_cls =
   | Other
   | BadInt;
@@ -531,12 +531,11 @@ let const_mono_delims =
   @ bools
   @ [undefined, wild, empty_list, empty_tuple, empty_module, empty_string];
 
-let bad_token_cls: string => bad_token_cls =
-  t =>
-    switch () {
-    | _ when is_bad_int(t) => BadInt
-    | _ => Other
-    };
+let bad_token_cls: string => bad_token_cls = t =>
+  switch () {
+  | _ when is_bad_int(t) => BadInt
+  | _ => Other
+  };
 
 /* Explicit hole syntax */
 
@@ -596,19 +595,10 @@ let of_projector_invoke = (input: t): option(t) =>
      "probe_table" ==> ("probe", Some("table"))
      "probe_a_b"   ==> ("probe", Some("a_b")) */
 let split_invoke_opt = (body: t): (t, option(t)) =>
-  switch (StringUtil.split_first(~on='_', body)) {
+  switch (String.lsplit2(body, ~on='_')) {
   | Some((base, opt)) => (base, Some(opt))
   | None => (body, None)
   };
-
-/* The option a trigger token selects, if it carries one.
-   "^^probe_table" ==> Some("table")
-   "^^probe"       ==> None
-   "let"           ==> None   (not a trigger at all) */
-let of_projector_invoke_opt = (input: t): option(t) =>
-  Option.bind(of_projector_invoke(input), ~f=body =>
-    snd(split_invoke_opt(body))
-  );
 
 /* The kind name a trigger token names, with any option stripped.
    "^^probe_table" ==> Some("probe")
@@ -628,10 +618,7 @@ let of_projector_invoke_base = (input: t): option(t) =>
      "^^probe_table"        ==> false  (no kind is named "probe_table")
      "^^p" / "let" / "^^"   ==> false */
 let is_projector_invoke = (str: t): bool =>
-  switch (of_projector_invoke(str)) {
-  | Some(name) => ProjectorKind.is_name(name)
-  | None => false
-  };
+  Option.exists(of_projector_invoke(str), ~f=ProjectorKind.is_name);
 
 /* The trigger token naming a kind. Never carries an option suffix; callers
    that want one (Triggers.refractor_to_invoke) append `_opt` themselves.
@@ -642,3 +629,60 @@ let mk_projector_invoke = (kind: ProjectorKind.t): string =>
 /* Unicode probe brackets for CLI text output */
 let probe_start = "⟦";
 let probe_end = "⟧";
+
+/* Whether ExpToSegment's auto-formatting puts a space between adjacent
+   tokens `s1` and `s2`; `left_sort` is the sort of the form `s1` opens.
+   Shared with Abbreviate, which charges exactly these spaces. */
+let should_add_space =
+    (~left_sort: Sort.t=Sort.Exp, s1: string, s2: string): bool =>
+  switch () {
+  | _ when String.is_suffix(s1, ~suffix="(") => false
+  | _ when String.is_suffix(s1, ~suffix="[") => false
+  | _ when String.is_prefix(s2, ~prefix=")") => false
+  | _ when String.is_prefix(s2, ~prefix="]") => false
+  | _ when String.is_prefix(s2, ~prefix=",") => false
+  | _ when String.is_prefix(s2, ~prefix=";") => false
+  | _ when String.is_prefix(s2, ~prefix=":") => false
+  | _ when String.is_suffix(s1, ~suffix="::") => true
+  | _ when String.is_suffix(s1, ~suffix=":") =>
+    String.is_prefix(s2, ~prefix="$") || String.is_prefix(s2, ~prefix="!")
+  | _ when String.is_suffix(s1, ~suffix=" ") => false
+  | _ when String.is_prefix(s2, ~prefix=" ") => false
+  | _ when String.is_suffix(s1, ~suffix="\n") => false
+  | _ when String.is_prefix(s2, ~prefix="\n") => false
+  | _
+      when
+        String.is_suffix(s1, ~suffix="PROJECTOR")
+        && String.is_prefix(s2, ~prefix="(") =>
+    false
+  | _
+      when
+        String.is_suffix(s1, ~suffix=")")
+        && String.is_prefix(s2, ~prefix="(") =>
+    false
+  | _
+      when
+        is_potential_operand(s1)
+        && !is_keyword_for_sort(left_sort, s1)
+        && String.is_prefix(s2, ~prefix="(") =>
+    false
+  | _ when String.is_suffix(s1, ~suffix="…") =>
+    /* Hack case for probe projector abbreviations */
+    false
+  | _
+      when
+        String.equal(s1, ".")
+        && (is_quoted_label(s2) || is_var(s2) || is_ctr(s2)) =>
+    false
+  | _
+      when
+        String.equal(s2, ".")
+        && (
+          is_quoted_label(s1)
+          || is_var(s1)
+          || is_ctr(s1)
+          || String.is_suffix(s1, ~suffix=")")
+        ) =>
+    false
+  | _ => true
+  };
