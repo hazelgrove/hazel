@@ -389,7 +389,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
     }
   | E_Eq_T => {
       concl: eval(BinOp(Eq, e1, e2), True),
-      prems: [eval(e1, n), eval(e2, n)],
+      prems: [eval(e1, n1), eval(e2, n2)],
       tests: T.[Eq(UnboxNumLit(n1), UnboxNumLit(n2))],
     }
   | E_Eq_F => {

@@ -674,6 +674,29 @@ let test_compare_large_numbers = () =>
     "True",
   );
 
+/* Its premises once bound one name for both numbers while its side condition
+   read two others, so checking a correct step raised. */
+let test_equal_numbers = () => {
+  check_evaluates(
+    check_correct,
+    ~msg="equal numbers",
+    E_Eq_T,
+    Eq,
+    "2",
+    "2",
+    "True",
+  );
+  check_evaluates(
+    check_incorrect,
+    ~msg="unequal numbers",
+    E_Eq_T,
+    Eq,
+    "2",
+    "3",
+    "True",
+  );
+};
+
 /* ----------------------- test registration ----------------------- */
 
 let tests = (
@@ -750,6 +773,7 @@ let tests = (
     test_case("Falsity_E correct", `Quick, test_falsity_e_correct),
     test_case("E_Times is exact", `Quick, test_times_is_exact),
     test_case("E_Lt_T on large numbers", `Quick, test_compare_large_numbers),
+    test_case("E_Eq_T checks its numbers", `Quick, test_equal_numbers),
     /* rule_set membership */
     test_case(
       "PropositionalLogic rule_set membership",
