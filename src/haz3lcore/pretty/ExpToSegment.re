@@ -791,7 +791,6 @@ and parenthesize_mod_item =
     : Mod.t => {
   let parenthesize =
     parenthesize(~parenthesization, ~show_filters, ~show_ascriptions);
-  let paren_at = paren_at(~parenthesization);
   /* An item ends at a `;`, and among items `let`, `type` and `module`
      open an item, not an expression's `… in` form. So a
      definition takes parens when it opens with one of those, or when its
