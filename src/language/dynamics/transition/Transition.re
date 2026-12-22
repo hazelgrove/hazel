@@ -50,10 +50,12 @@ open PatternMatch;
 
     A rule that brings bindings into scope (Let, Match, an application, a
     fixpoint) doesn't write them into the term itself. It hands its body to
-    `under_env(env, delta, body, effects)`: in Environment mode the body is
-    evaluated under `env` on the next step (a `SetEnv` effect), and in
-    Substitution mode (the stepper) `delta` is substituted into it. Both
-    are thunks, since a mode uses only one.
+    `under_env(~closure, bindings, body, effects)`. In Environment mode the
+    body is evaluated on the next step (a `SetEnv` effect) under `bindings`
+    added to its closure's environment, or to the current one if it has no
+    closure. In Substitution mode (the stepper) the current environment is
+    already written into the term, so only the closure's and `bindings` are
+    substituted.
 
 
     ############################
@@ -469,24 +471,35 @@ module Transition = (EV: EV_MODE) => {
         })
       };
 
-    /* Environment mode evaluates `expr` under `env` on the next step
-       (`SetEnv`). Substitution mode writes `delta` into the term: the part
-       of `env` not already substituted there, which is the bindings this
-       step added plus any closure's environment. Each mode uses one of the
-       two, so both are thunks. */
+    /* Runs `expr` with `bindings` in scope, on top of the environment of the
+       `closure` it comes from, or of the current one. Environment mode
+       evaluates it under that scope on the next step (`SetEnv`).
+       Substitution mode writes into the term the part of the scope not
+       already substituted there: all but the current environment. */
     let under_env =
         (
-          env: unit => Environment.t(DHExp.t),
-          delta: unit => Environment.t(DHExp.t),
+          ~closure: option(Environment.t(DHExp.t))=?,
+          bindings: list(Environment.binding(DHExp.t)),
           expr,
           side_effects,
         ) =>
       switch (mode) {
-      | `Environment => (
+      | `Environment =>
+        let scope = Option.value(closure, ~default=env);
+        (
           expr,
-          [EvaluatorState.SetEnv(env()), ...side_effects],
-        )
-      | `Substitution => (expr |> Substitution.in_exp(delta()), side_effects)
+          [
+            EvaluatorState.SetEnv(Environment.add_bindings(scope, bindings)),
+            ...side_effects,
+          ],
+        );
+      | `Substitution =>
+        let scope = Option.value(closure, ~default=Environment.empty);
+        (
+          expr
+          |> Substitution.in_exp(Environment.add_bindings(scope, bindings)),
+          side_effects,
+        );
       };
 
     // Transition rules
@@ -551,8 +564,7 @@ module Transition = (EV: EV_MODE) => {
       | Matches(new_bindings) =>
         let (expr, side_effects) =
           under_env(
-            () => Environment.add_bindings(env, new_bindings),
-            () => Environment.of_bindings(new_bindings),
+            new_bindings,
             d2,
             [
               RecordPatMatch({
@@ -576,8 +588,7 @@ module Transition = (EV: EV_MODE) => {
       let proof = generated(ProofObject(e'));
       let (expr, side_effects) =
         under_env(
-          () => Environment.extend(env, (n, proof)),
-          () => Environment.of_bindings([(n, proof)]),
+          [(n, proof)],
           d1,
           [
             RecordTheorem(DHExp.rep_id(d), n, env, e'),
@@ -662,26 +673,19 @@ module Transition = (EV: EV_MODE) => {
         };
       /* The body runs where the fixpoint was defined, not where it is
          called. */
-      let effects = [
-        EvaluatorState.RecordPatMatch({
-          pat: dp,
-          rhs: d1,
-          samples: [],
-        }),
-      ];
       let (expr, side_effects) =
-        switch (fix_env) {
-        | Some(fix_env) =>
-          let scope = () => Environment.add_bindings(fix_env, env');
-          under_env(scope, scope, d1, effects);
-        | None =>
-          under_env(
-            () => Environment.add_bindings(env, env'),
-            () => Environment.of_bindings(env'),
-            d1,
-            effects,
-          )
-        };
+        under_env(
+          ~closure=?fix_env,
+          env',
+          d1,
+          [
+            RecordPatMatch({
+              pat: dp,
+              rhs: d1,
+              samples: [],
+            }),
+          ],
+        );
       Step({
         expr,
         side_effects,
@@ -753,7 +757,7 @@ module Transition = (EV: EV_MODE) => {
           );
         let (expr, side_effects) =
           switch (closure_env) {
-          | Some(env) => under_env(() => env, () => env, substituted, [])
+          | Some(closure) => under_env(~closure, [], substituted, [])
           | None => (substituted, [])
           };
         Step({
@@ -811,15 +815,10 @@ module Transition = (EV: EV_MODE) => {
           | IndetMatch
           | DoesNotMatch => Indet
           | Matches(added_env) =>
-            let env'' =
-              Environment.add_bindings(
-                Option.value(closure_env, ~default=Environment.empty),
-                added_env,
-              );
             let (expr, side_effects) =
               under_env(
-                () => env'',
-                () => env'',
+                ~closure=?closure_env,
+                added_env,
                 d3,
                 [
                   RecordStackFrame(fn_name, Some(d2'), fn_def_id),
@@ -1249,8 +1248,7 @@ module Transition = (EV: EV_MODE) => {
       | Some((dp, env', d2, samples)) =>
         let (expr, side_effects) =
           under_env(
-            () => Environment.add_bindings(env, env'),
-            () => Environment.of_bindings(env'),
+            env',
             d2,
             /* Use the pre-req_final scrutinee `d1` (not `d1'`) so dirty
              * propagation walks its stable source ids, which carry cache
