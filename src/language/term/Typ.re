@@ -394,6 +394,21 @@ let label_claim = (entry: TupleEntry.t(t)): TupleEntry.claim =>
     entry,
   );
 
+let explicit_nonlabel: TupleEntry.slot =
+  Some((IdTagged.IdTag.temp(), Label.temp(ExplicitNonlabel)));
+
+/* The entry with f applied to its type. One that takes no label still takes
+   none if f leaves `?`, as normalizing does with (?) and an alias of `?`, and
+   as substituting `?` for a type variable does: a `_` says so. */
+let map_entry = (f: t => t, entry: TupleEntry.t(t)): TupleEntry.t(t) => {
+  let mapped = TupleEntry.map(f, entry);
+  switch (label_claim(entry), label_claim(mapped)) {
+  | (Closed, Open) => TupleEntry.take_label(explicit_nonlabel, mapped)
+  | (Closed, Closed | Written(_))
+  | (Open | Written(_), _) => mapped
+  };
+};
+
 let may_line_up = (e1: TupleEntry.t(t), e2: TupleEntry.t(t)): bool =>
   TupleEntry.may_line_up(label_claim(e1), label_claim(e2));
 
@@ -548,8 +563,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
     | Unknown(prov) => Unknown(prov) |> rewrap
     | Arrow(ty1, ty2) =>
       Arrow(subst(s, x, ty1), subst(s, x, ty2)) |> rewrap
-    | Prod(tys) =>
-      Prod(List.map(~f=TupleEntry.map(subst(s, x)), tys)) |> rewrap
+    | Prod(tys) => Prod(List.map(~f=map_entry(subst(s, x)), tys)) |> rewrap
     | Sum(sm) =>
       Sum(ConstructorMap.map(Option.map(~f=subst(s, x)), sm)) |> rewrap
     | Poly(tp2, ty)
@@ -1696,9 +1710,6 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
   };
 };
 
-let explicit_nonlabel: TupleEntry.slot =
-  Some((IdTagged.IdTag.temp(), Label.temp(ExplicitNonlabel)));
-
 let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t => {
   let normalize = normalize(~rec_counter=rec_counter + 1, ~expand);
   let (term, rewrap) = unwrap(ty);
@@ -1721,17 +1732,7 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
   | Arrow(t1, t2) =>
     Arrow(normalize(ctx, t1), normalize(ctx, t2)) |> rewrap
   | Prod(ts) =>
-    /* An entry that takes no label still takes none if normalizing it leaves
-       `?`, as it does (?) and an alias of `?`: a `_` says so */
-    let normalize_entry = entry => {
-      let normal = TupleEntry.map(normalize(ctx), entry);
-      switch (label_claim(entry), label_claim(normal)) {
-      | (Closed, Open) => TupleEntry.take_label(explicit_nonlabel, normal)
-      | (Closed, Closed | Written(_))
-      | (Open | Written(_), _) => normal
-      };
-    };
-    let ts = List.map(~f=normalize_entry, ts);
+    let ts = List.map(~f=map_entry(normalize(ctx)), ts);
     let duplicate_labels = LabeledTuple.get_duplicate_labels(get_label, ts);
     let ts =
       List.is_empty(duplicate_labels)

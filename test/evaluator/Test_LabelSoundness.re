@@ -372,6 +372,11 @@ let tests = (
         "type T = ? in let x : (T, Int) = ((a=1, 2) : ?) in ((a=true) ... x).a",
       )
     ),
+    holds("An entry whose type is a variable takes no label at ?", () =>
+      soundness(
+        "let f = typfun A -> fun (x : (A, Int)) -> if ((a=true) ... x).a then 1 else 0 in f@<?>((a=1, 2) : ?)",
+      )
+    ),
     holds("An arm for one label leaves the values with another", () =>
       coverage(["(a=p)", "(b=q)"], "(b=3)", "?")
     ),

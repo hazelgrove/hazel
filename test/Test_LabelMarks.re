@@ -219,6 +219,12 @@ let tests = [
   (
     "Label Marks: Expressions",
     [
+      /* 2782/F86: an entry of type A has no label, whatever A stands for */
+      marked(
+        "A label on an entry whose type was a variable",
+        "let f = typfun A -> fun (x : (A, Int)) -> x in f@<?>((⟦a⟧=1, 2))",
+        none_expected,
+      ),
       marked(
         "a label where none is expected",
         "let p : (Int, Int) = (⟦a⟧=1, 2) in p",
