@@ -401,9 +401,11 @@ let join_exponent = (mantissa: t, exponent: t): option(t) => {
 
 /* The tokens [t] grows into one character at a time: the three parts of a
  * negative exponent, or whatever an edit has left of one (`1-5`, `e-5`). Any
- * other token is its own only part. */
+ * other token is its own only part, also one that typing cannot make, like a
+ * loaded string with a `-` and escaped quotes. */
+let cut_exponent_regexp = regexp("^[0-9.eE]*-[0-9.eE-]*$");
 let parts = (t: t): list(t) =>
-  !String.mem(t, '-') || is_potential_token(t)
+  !match(cut_exponent_regexp, t) || is_potential_token(t)
     ? [t]
     : List.fold_left(to_list(t), ~init=[], ~f=(parts, c) =>
         switch (parts) {

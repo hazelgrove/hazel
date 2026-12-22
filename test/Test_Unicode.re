@@ -336,6 +336,8 @@ let operator_tests = [
       check(list(string), "broken", ["1", "-", "5"], Token.parts("1-5"));
       check(list(string), "arrow", ["->"], Token.parts("->"));
       check(list(string), "string", ["\"1-5\""], Token.parts("\"1-5\""));
+      let escaped = {|"a-\"b\"-c"|};
+      check(list(string), "quotes", [escaped], Token.parts(escaped));
     },
   ),
   test_case(
