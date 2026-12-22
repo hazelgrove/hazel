@@ -65,9 +65,11 @@ function merge(reports) {
   return { counts, xml };
 }
 
+// The path of a log can hold control characters, which XML forbids.
 function escape(text) {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+    .replace(/[\0-\x08\x0b\x0c\x0e-\x1f]/g, '\ufffd');
 }
 
 // A report whose one entry stands for a shard that left none. The weekly run

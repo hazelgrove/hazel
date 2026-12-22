@@ -177,8 +177,9 @@ test('a crashed shard has its entry even if the others ran no test', () => {
 });
 
 test('a report that is cut short gets an entry', () => {
-  // The & must be escaped where the entry names the log.
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-&'));
+  // Where the entry names the log, the & must be escaped and the control
+  // characters replaced.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-&\x01\x1b'));
   const { xml } = run({ HAZEL_TEST_SHARDS: '1' });
   fs.writeFileSync(path.join(dir, '0.xml'), xml);
   fs.writeFileSync(path.join(dir, '1.xml'), xml.slice(0, -30));
@@ -189,7 +190,7 @@ test('a report that is cut short gets an entry', () => {
   const merged = fs.readFileSync(out, 'utf8');
   assert.equal(parse(merged).counts.tests, CASES + 1);
   const [entry] = missingEntries(merged);
-  assert.match(entry, /run-node-test-&amp;/);
+  assert.match(entry, /run-node-test-&amp;\ufffd\ufffd\w/);
   // A shard that exits with 0 has its log kept, but not printed.
   assert.doesNotMatch(entry, /=====/);
 });
