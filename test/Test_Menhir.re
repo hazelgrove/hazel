@@ -546,6 +546,40 @@ let tests =
           );
         },
       ),
+      test_case(
+        "Singleton fields in applications and constructor arguments",
+        `Quick,
+        () => {
+          let payload = Typ.(prod([tup_label(label("a"), int())]));
+          let ann = ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ());
+          let t =
+            Typ.sum([ConstructorMap.Variant("C", ann, Some(payload))]);
+          check_printed_term(ty_alias(TPat.var("R"), t, int(1)));
+          let arg = Pat.(tuple([tup_label(label("a"), var("x"))]));
+          let p = Pat.(ap(constructor("C", None), arg));
+          check_printed_term(fn(p, var("x"), None, None));
+          let field = tup_label(explicit_non_label(), int(1));
+          check_printed_term(ap(Forward, var("f"), tuple([field])));
+          check(
+            Alcotest.string,
+            "synthesized unlabeled field",
+            "f((_=1))",
+            print_exp(ap(Forward, var("f"), tuple([int(1)]))),
+          );
+          check(
+            Alcotest.string,
+            "ordinary named argument",
+            "f(x=1)",
+            print_exp(
+              ap(
+                Forward,
+                var("f"),
+                tuple([tup_label(label("x"), int(1))]),
+              ),
+            ),
+          );
+        },
+      ),
       full_parser_test("Integer Literal", int(8), "8"),
       full_parser_test(
         "Fun",

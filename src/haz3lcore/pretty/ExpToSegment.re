@@ -672,12 +672,23 @@ let rec parenthesize =
     )
     |> rewrap
   | Ap(Forward, e1, e2) =>
+    /* Menhir accepts f(x=1) directly but needs f((_=1)) for a lone
+       unlabeled field. Tuples of one value also print with an underscore. */
+    let argument_enclosed =
+      switch (e2.term) {
+      | Tuple([{ term: TupLabel({ term: Label(_), _ }, _), _ }]) => true
+      | Tuple([_])
+      | TupLabel({ term: ExplicitNonlabel, _ }, _) => false
+      /* Only the singleton spelling with an underscore needs its own pair. */
+      | _ => true
+      };
     Ap(
       Forward,
       parenthesize(e1) |> paren_assoc_at(Precedence.ap),
-      parenthesize(~already_paren=true, e2) |> paren_at(Precedence.min),
+      parenthesize(~already_paren=argument_enclosed, e2)
+      |> paren_at(Precedence.min),
     )
-    |> rewrap
+    |> rewrap;
   | Ap(Reverse, e1, e2) =>
     Ap(
       Reverse,
@@ -1062,12 +1073,21 @@ and parenthesize_pat =
     )
     |> rewrap
   | Ap(p1, p2) =>
+    /* Menhir allows fields directly in a constructor pattern only when a
+       comma separates them. A single field is a parenthesized pattern. */
+    let argument_enclosed =
+      switch (p2.term) {
+      | Tuple([_])
+      | TupLabel(_) => false
+      /* Only a lone field lacks the comma that introduces a tuple. */
+      | _ => true
+      };
     Ap(
       parenthesize_pat(p1) |> paren_pat_assoc_at(Precedence.ap),
-      parenthesize_pat(~already_paren=true, p2)
+      parenthesize_pat(~already_paren=argument_enclosed, p2)
       |> paren_pat_at(Precedence.min),
     )
-    |> rewrap
+    |> rewrap;
   | MultiHole(xs) =>
     MultiHole(
       List.map(
@@ -1244,23 +1264,30 @@ and parenthesize_typ =
     )
     |> rewrap
   | Sum(ts) =>
-    /* A payload is printed as its constructor's argument, in the
-       application's parentheses, so a labeled or tuple argument isn't
-       wrapped again. Bad entries take parens, so `+ (_=T)` keeps its parens
-       and, on them, the Prod's ids. */
+    /* As in constructor patterns, a comma lets the argument delimiters
+       enclose the fields. A single field needs its own pair. Bad entries
+       have no argument delimiters, so keep their parens and ids. */
     Sum(
       List.map(
         ~f=
           fun
-          | ConstructorMap.Variant(c, ann, Some(t)) =>
-            ConstructorMap.Variant(
-              c,
-              ann,
-              Some(
-                parenthesize_typ(~already_paren=true, t)
-                |> paren_typ_at(Precedence.min),
-              ),
-            )
+          | ConstructorMap.Variant(c, ann, Some(t)) => {
+              let argument_enclosed =
+                switch (t.term) {
+                | Prod([_])
+                | TupLabel(_) => false
+                /* Only a lone field lacks the comma that introduces a product. */
+                | _ => true
+                };
+              ConstructorMap.Variant(
+                c,
+                ann,
+                Some(
+                  parenthesize_typ(~already_paren=argument_enclosed, t)
+                  |> paren_typ_at(Precedence.min),
+                ),
+              );
+            }
           | Variant(_, _, None) as v => v
           | BadEntry(t) =>
             BadEntry(
