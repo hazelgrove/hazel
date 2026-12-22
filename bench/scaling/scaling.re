@@ -81,9 +81,11 @@ let tolerance = 0.45;
    a whole power higher than its stage needs fails the check (see `needed`).
 
    Hold a stage to the lowest whole power that passes, both in a plain build
-   and in CI's, whose coverage counters shift the fits by up to 0.3. An edit
-   redoes the term, statics and the syntax cache, so it is held wherever one of
-   those makes it grow too fast, under the same reason. */
+   and in CI's, whose coverage counters shift the fits by up to 0.3; but hold
+   exponential growth, which is no power, to about what it fits as, or a worse
+   base could pass. An edit redoes the term, statics and the syntax cache, so
+   it is held wherever one of those makes it grow too fast, under the same
+   reason. */
 type exception_ = {
   family: string,
   stage,
