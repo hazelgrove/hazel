@@ -35,6 +35,7 @@ let map_m2:
   (list('c), Map.t);
 let syn: Typ.t;
 let fixed_typ: (Ctx.t, Typ.t, Typ.t) => Typ.t;
+let singleton_labeled_typ: (LabeledTuple.label, Typ.t) => Typ.t;
 let refined_by_ana: Info.exp => Typ.t;
 let meet_syn_types: (Ctx.t, ~settled: Typ.t, list(Typ.t)) => Typ.t;
 let patch_syn_tys_exp: (Map.t, Exp.t, Typ.t) => Map.t;

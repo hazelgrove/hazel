@@ -273,9 +273,20 @@ let fixed_typ = (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): Typ.t =>
     }
   };
 
-/* An expression's elab syn type refined by what its parent expects. */
-let refined_by_ana = (info: Info.exp): Typ.t =>
-  fixed_typ(info.ctx, info.ana, info.elab_syn_ty);
+/* The one-field labeled type `(label=ty)`. */
+let singleton_labeled_typ = (label: LabeledTuple.label, ty: Typ.t): Typ.t =>
+  Prod([TupLabel(Label(label) |> Typ.temp, ty) |> Typ.temp]) |> Typ.temp;
+
+/* An expression's elab syn type refined by what its parent expects. A value
+   lifted into a one-field labeled tuple keeps the field's expectation as its
+   ana, so what refines the tuple's type is the refined type of the value. */
+let rec refined_by_ana = (info: Info.exp): Typ.t =>
+  switch (info.label_inference) {
+  | Some(SingletonLabelInference({ label, pre_labeled_info })) =>
+    singleton_labeled_typ(label, refined_by_ana(pre_labeled_info))
+  | Some(MultiLabelInference(_))
+  | None => fixed_typ(info.ctx, info.ana, info.elab_syn_ty)
+  };
 
 /* The syn type of several things written together (list elements, branches):
    their meet. If they have none, the type they were settled to, `settled`:

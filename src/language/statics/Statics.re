@@ -335,8 +335,7 @@ and uexp_to_info_map =
      elaboration, with ids derived from the value's. */
   let autolabel_singleton_tuple = (uexp: Exp.t, inner_ty, l, m) => {
     let (value, value_elab, m) = go(~ana=inner_ty, uexp, m);
-    let labeled = (ty: Typ.t): Typ.t =>
-      Prod([TupLabel(Label(l) |> Typ.temp, ty) |> Typ.temp]) |> Typ.temp;
+    let labeled = singleton_labeled_typ(l);
     let (_, rewrap) = Exp.unwrap(uexp);
     /* A value lifted at each level of a nested one-field type (`5` at
        `(a=(b=Int))`) is the same node at every level, so an outer level
@@ -3387,8 +3386,7 @@ and upat_to_info_map =
      from it. */
   let elaborate_singleton_tuple = (upat: Pat.t, inner_ty, l, m) => {
     let (value, value_elab, m) = go(~ana=inner_ty, upat, m);
-    let labeled = (ty: Typ.t): Typ.t =>
-      Prod([TupLabel(Label(l) |> Typ.temp, ty) |> Typ.temp]) |> Typ.temp;
+    let labeled = singleton_labeled_typ(l);
     let (_, rewrap) = Pat.unwrap(upat);
     let source =
       switch (value.label_inference, value_elab.term) {

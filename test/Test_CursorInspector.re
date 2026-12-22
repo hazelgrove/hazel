@@ -89,13 +89,16 @@ let inspect = (info: Info.t): list(token) => {
       )
     | InfoExp({ cls, message, _ } as info) =>
       Web.CursorInspector.exp_view(~globals, cls, message, info)
-    | InfoPat(_)
+    | InfoPat({ cls, message, _ } as info) =>
+      Web.CursorInspector.pat_view(~globals, cls, message, info)
     | InfoDrv(_)
     | InfoMod(_)
     | InfoSig(_)
     | InfoMPat(_)
     | Secondary(_) =>
-      fail("only the inspector's expression and type views are tested")
+      fail(
+        "only the inspector's expression, pattern and type views are tested",
+      )
     };
   let jumps_to = (link: H.t): Id.t => {
     injected := [];
@@ -388,6 +391,68 @@ let tests = (
           |> List.map(~f=t => t.text),
         )
       )
+    ),
+    /* The value's own type comes first (and the field's, where it says more
+       or disagrees), then the type the value is lifted to. */
+    test_case(
+      "a value lifted into a one-field labeled tuple shows the tuple's type",
+      `Quick,
+      () => {
+        let lifted = (info: Info.t): bool =>
+          switch (info) {
+          | InfoExp({ label_inference: Some(SingletonLabelInference(_)), _ })
+          | InfoPat({ label_inference: Some(SingletonLabelInference(_)), _ }) =>
+            true
+          | _ => false /* filter predicate: only the target case; all else is false */
+          };
+        List.iter(
+          [
+            (
+              "let r : (a=Int) = 1 in r.a",
+              ["Int", "(", "a", "=", "Int", ")"],
+            ),
+            /* the field's expectation refines the value's type */
+            (
+              "let r : (a=[Int]) = [] in r.a",
+              [
+                "[",
+                "]",
+                "[",
+                "Int",
+                "]",
+                "(",
+                "a",
+                "=",
+                "[",
+                "Int",
+                "]",
+                ")",
+              ],
+            ),
+            (
+              "let r : (a=(b=Int)) = 1 in r.a",
+              ["Int", "(", "a", "=", "(", "b", "=", "Int", ")", ")"],
+            ),
+            (
+              "let r : (a=Int) = true in r.a",
+              ["Bool", "Int", "(", "a", "=", "Int", ")"],
+            ),
+            (
+              "let f : (a=Int) -> Int = fun (a : Int) -> a in f((a=1))",
+              ["Int", "(", "a", "=", "Int", ")"],
+            ),
+          ],
+          ~f=((code, expected)) =>
+          check(
+            list(string),
+            code,
+            expected,
+            find(infos(code), ~f=lifted)
+            |> inspect
+            |> List.map(~f=t => t.text),
+          )
+        );
+      },
     ),
   ],
 );

@@ -56,8 +56,10 @@ let strip_parens =
     }
   );
 
+/* The table is what is written: where it is lifted into a one-field labeled
+   tuple, its own type, not the tuple's. */
 let get_type_from_info = (info: info): option(Typ.t) =>
-  switch (info.statics) {
+  switch (Option.map(~f=Info.pre_labeled_info, info.statics)) {
   | Some(InfoExp({ ctx, _ } as info)) =>
     let ty = Typ.normalize(ctx, Statics.refined_by_ana(info));
     Typ.contains_unknown(ty) ? None : Some(ty);
