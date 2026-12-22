@@ -326,6 +326,7 @@ let regrouted_at_every_level = {
     };
   };
   QCheck_alcotest.to_alcotest(
+    ~speed_level=`Quick,
     QCheck.Test.make(
       ~name="completion leaves every level regrouted",
       ~count=100,
