@@ -4115,9 +4115,8 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
 
 let any_to_segment =
     (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
-  /* Forms evaluation adds that print as their child (a closure, a dynamic
-     error hole, a filter's residue, and an ascription when ascriptions are
-     hidden) go first, so no paren rule has to look through them. */
+  /* Remove transparent wrappers before deciding precedence, so the
+     parent sees the child that will actually be printed. */
   let hidden_asc = !settings.show_ascriptions;
   let f_exp = (continue: Exp.t => Exp.t, e: Exp.t) => {
     let e = continue(e);
@@ -4125,9 +4124,53 @@ let any_to_segment =
     | Closure(_, x)
     | DynamicErrorHole(x, _)
     | Filter(Residue(_), x) => x
+    | Filter(Filter(_), x) when !settings.show_filters => x
     | Asc(x, _) when hidden_asc => x
-    /* every other form prints as itself */
-    | _ => e
+    | Asc(_)
+    | Filter(Filter(_), _)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Tuple(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Fun(_)
+    | TypFun(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Module(_)
+    | ModuleExp(_) => e
     };
   };
   let f_pat = (continue: Pat.t => Pat.t, p: Pat.t) => {
