@@ -298,7 +298,9 @@ let regrout_debug_tests = [
    to put back every hole. Regrouting mints an id for each piece of grout it
    adds, so comparing ids too shows that it had nothing left to do. */
 let regrouted_at_every_level = {
-  /* Nested to depth n, with some operands missing. */
+  /* Nested to depth n, with some operands and closing delimiters missing: a
+     level with nothing to complete relies on its children also when they had
+     to be completed. */
   let rec program = (n: int): QCheck.Gen.t(string) => {
     open QCheck.Gen;
     let leaf = oneof_list(["", "1"]);
@@ -317,6 +319,9 @@ let regrouted_at_every_level = {
           leaf,
           inner,
         ),
+        map(e => "(" ++ e, inner),
+        map(e => "let x = " ++ e, inner),
+        map2((s, e) => "case " ++ s ++ " | x => " ++ e, leaf, inner),
       ]);
     };
   };
