@@ -114,6 +114,18 @@ let test_fix_ann = () => {
   correct(T_FixAnn, concl, ["[x : Num] |- y : Num"]);
 };
 
+let test_a_case_gt = () => {
+  let prems = branch => [
+    "|- s => Num + Bool",
+    "matched_sum Num + Bool with Num + Bool",
+    "[x : Num] |- p <= " ++ branch,
+    "[y : Bool] |- q <= " ++ branch,
+  ];
+  let concl = "|- case s | L(x) => p | R(y) => q end <= Num";
+  wrong(A_Case_GT, concl, prems("Bool"));
+  correct(A_Case_GT, concl, prems("Num"));
+};
+
 let tests = (
   "DerivationRules",
   [
@@ -125,5 +137,6 @@ let tests = (
     ),
     test_case("LetAnn rules check the context", `Quick, test_let_ann),
     test_case("T_FixAnn checks the context", `Quick, test_fix_ann),
+    test_case("A_Case_GT checks the branches", `Quick, test_a_case_gt),
   ],
 );

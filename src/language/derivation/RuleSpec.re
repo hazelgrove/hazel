@@ -848,8 +848,8 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
       prems: [
         syn(gamma, e, t'),
         MatchedSum(t', Sum(t1, t2)),
-        ana(gamma', e1, t1'),
-        ana(gamma'', e2, t2'),
+        ana(gamma', e1, t),
+        ana(gamma'', e2, t),
       ],
       tests:
         T.[
