@@ -1009,9 +1009,10 @@ in 1|},
       },
     ),
     /* A binder typed by an alias of the function's whole type is the
-       function's type, so the fixpoint's body needs no cast. */
+       function's type, so the fixpoint's body needs no cast. The fixpoint is
+       written: one that a recursive let elaborates to is never cast. */
     test_case(
-      "A recursive function typed by an alias gets no body cast",
+      "A fixpoint typed by an alias of its body's type gets no body cast",
       `Quick,
       () => {
         let casts = ref(0);
@@ -1032,7 +1033,7 @@ in 1|},
               },
             dhexp_of_uexp(
               parse_exp(
-                "type F = Int -> Int in let f : F = fun n -> if n == 0 then 0 else f(n - 1) in f(10)",
+                "type F = Int -> Int in fix f : F -> fun n -> if n == 0 then 0 else f(n - 1)",
               ),
             ),
           );
