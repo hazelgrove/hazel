@@ -960,6 +960,27 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
         );
       },
     ),
+    test_case(
+      "option_bind's callback returns an option",
+      `Quick,
+      () => {
+        let errors = (expected, src) =>
+          check(
+            int,
+            src,
+            expected,
+            List.length(errors(statics(parse_exp(src)))),
+          );
+        errors(
+          1,
+          {|case option_bind(Some(1), fun x -> 42) | None => 0 | Some(y) => 1 end|},
+        );
+        errors(
+          0,
+          {|case option_bind(Some(1), fun x -> Some(x)) | None => 0 | Some(y) => 1 end|},
+        );
+      },
+    ),
     /* `type T(a)(b) = …` would bind only `b`, so `a` must not be dropped
        silently. A parenthesized pattern repeats the marks of what it holds. */
     test_case(

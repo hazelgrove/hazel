@@ -145,7 +145,7 @@ module Option = {
                | Some x => f(x)
              end|},
       name: "option_bind",
-      arg: Prod([applied, arrow(unknown_internal, unknown_internal)]),
+      arg: Prod([applied, arrow(unknown_internal, applied)]),
       ret: applied.term,
       imp: {
         Fresh.(
