@@ -467,6 +467,7 @@ let contains_test = (e: Exp.t): bool => {
           switch (e.term) {
           | Test(_)
           | HintedTest(_) => raise(Found)
+          /* not a test itself: look inside */
           | _ => continue(e)
           },
       e,
@@ -525,6 +526,7 @@ let rec parenthesize =
   let prints_as_tup_label = (e: Exp.t) =>
     switch (e.term) {
     | TupLabel(_) => true
+    /* only a labeled field prints as `lab=…` */
     | _ => false
     };
   let (term, rewrap) = Exp.unwrap(exp);
@@ -732,6 +734,7 @@ let rec parenthesize =
       parenthesize(e) |> paren_at(Precedence.min),
       switch (hint.term) {
       | Parens(_) => hint
+      /* any other form: only a `test` in it matters */
       | _ when contains_test(hint) => paren_at(Precedence.max, hint)
       | _ => hint
       },
@@ -974,6 +977,7 @@ and parenthesize_pat =
   let prints_as_tup_label = (p: Pat.t) =>
     switch (p.term) {
     | TupLabel(_) => true
+    /* only a labeled field prints as `lab=…` */
     | _ => false
     };
   let (term, rewrap) = Pat.unwrap(pat);
@@ -1061,6 +1065,7 @@ and parenthesize_pat =
       parenthesize_pat(p) |> paren_pat_assoc_at(Precedence.asc),
       switch (t.term) {
       | Parens(_) => t
+      /* any other type gets parens */
       | _ => paren_typ_at(Precedence.max, t)
       },
     )
@@ -1153,6 +1158,7 @@ and parenthesize_typ =
              | TupLabel(_)
              | Unknown(Hole(Invalid(_))) =>
                parenthesize_typ(~already_paren=true, t)
+             /* any other type is wrapped or not on its own account */
              | _ => parenthesize_typ(t)
              }
            )
@@ -1332,6 +1338,7 @@ and parenthesize_mpat =
       ),
       switch (t.term) {
       | Parens(_) => t
+      /* any other type gets parens */
       | _ => paren_typ_at(~parenthesization, Precedence.max, t)
       },
     )
@@ -4049,6 +4056,7 @@ let any_to_segment =
     | DynamicErrorHole(x, _)
     | Filter(Residue(_), x) => x
     | Asc(x, _) when hidden_asc => x
+    /* every other form prints as itself */
     | _ => e
     };
   };
@@ -4056,6 +4064,7 @@ let any_to_segment =
     let p = continue(p);
     switch (p.term) {
     | Asc(x, _) when hidden_asc => x
+    /* every other form prints as itself */
     | _ => p
     };
   };
