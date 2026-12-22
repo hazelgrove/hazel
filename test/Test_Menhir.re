@@ -94,6 +94,14 @@ let print_exp = exp =>
     ),
   );
 
+/* Start from a tree without explicit parens so the printer must supply
+   the grouping that each parser needs. */
+let check_printed_term = e => {
+  let text = print_exp(e);
+  alco_check(text, e, make_term_parse(text));
+  menhir_matches(e, text);
+};
+
 let menhir_roundtrip_test = (name: string, source: string) =>
   test_case(
     name,
@@ -519,6 +527,80 @@ let tests =
         "multi-param fun with ascription",
         "fun a, b : (Int, Int) -> a",
       ),
+      test_case(
+        "Type extension next to an arrow or another extension",
+        `Quick,
+        () => {
+          let a = Typ.var("A");
+          let b = Typ.var("B");
+          let c = Typ.var("C");
+          List.iter(
+            Typ.[
+              prod_extension(prod_extension(a, b), c),
+              prod_extension(a, prod_extension(b, c)),
+              prod_extension(arrow(a, b), c),
+              prod_extension(a, arrow(b, c)),
+            ],
+            ~f=t =>
+            check_printed_term(ty_alias(TPat.var("R"), t, int(1)))
+          );
+        },
+      ),
+      test_case(
+        "Singleton fields in applications and constructor arguments",
+        `Quick,
+        () => {
+          let payload = Typ.(prod([tup_label(label("a"), int())]));
+          let ann = ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ());
+          let t =
+            Typ.sum([ConstructorMap.Variant("C", ann, Some(payload))]);
+          check_printed_term(ty_alias(TPat.var("R"), t, int(1)));
+          let arg = Pat.(tuple([tup_label(label("a"), var("x"))]));
+          let p = Pat.(ap(constructor("C", None), arg));
+          check_printed_term(fn(p, var("x"), None, None));
+          let field = tup_label(explicit_non_label(), int(1));
+          check_printed_term(ap(Forward, var("f"), tuple([field])));
+          check(
+            Alcotest.string,
+            "synthesized unlabeled field",
+            "f((_=1))",
+            print_exp(ap(Forward, var("f"), tuple([int(1)]))),
+          );
+          check(
+            Alcotest.string,
+            "ordinary named argument",
+            "f(x=1)",
+            print_exp(
+              ap(
+                Forward,
+                var("f"),
+                tuple([tup_label(label("x"), int(1))]),
+              ),
+            ),
+          );
+        },
+      ),
+      test_case(
+        "Chained type projections bind to the left",
+        `Quick,
+        () => {
+          let t =
+            Typ.(
+              prod_projection(
+                prod_projection(var("A"), label("b")),
+                label("c"),
+              )
+            );
+          let e = ty_alias(TPat.var("R"), t, int(1));
+          check(
+            Alcotest.string,
+            "projection",
+            "type R = A.b.c in 1",
+            print_exp(e),
+          );
+          check_printed_term(e);
+        },
+      ),
       full_parser_test("Integer Literal", int(8), "8"),
       full_parser_test(
         "Fun",
@@ -657,6 +739,11 @@ let tests =
         "x(_)",
       ),
       full_parser_test("Cons", cons(int(1), list_lit([])), "1 :: []"),
+      full_parser_test(
+        "Unary minus binds tighter than ascription",
+        asc(un_op(Int(Minus), var("x")), Typ.int()),
+        "-x : Int",
+      ),
       full_parser_test(
         "ListLit",
         list_lit([int(1), int(2), int(3)]),

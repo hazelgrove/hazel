@@ -12,6 +12,7 @@ open Poly;
    */
 
 open Util;
+let secondary_text = Secondary.get_string;
 open Language;
 
 /* The dispatch payload of a root piece is its stored form id, with
@@ -407,6 +408,19 @@ let return = (wrap, ~lexeme=None, ids, term) => {
   tm;
 };
 
+/* An expression kept whole inside a hole of another sort. Both are built from
+ * the same root tiles, so both carry the same ids, and `return` would record
+ * the whitespace around those tiles on each: printing the term then doubles
+ * it. The outer term owns it, so the kid gives it up. */
+let hosted_exp = (e: Exp.t): Any.t =>
+  Exp({
+    ...e,
+    annotation: {
+      ...e.annotation,
+      secondary: IdTagged.IdTag.empty_secondary,
+    },
+  });
+
 /* Track IDs that are "adopted" from inner terms into outer multi-tile forms.
  *
  * PROBLEM: List literals and case expressions are multi-tile forms where the
@@ -481,14 +495,18 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
                 annotation:
                   { ids: ids_ctr, secondary: (inner_before, _), _ },
               }),
-              Typ({ term: Parens(u), annotation: { incomplete, _ } }),
+              Typ({
+                term: Parens(u),
+                annotation: { ids: [paren_id], incomplete, _ },
+              }),
             ]),
           ),
         ),
-      /* joined by nothing: `A !!! (Int)` is no application (see lone_op) */
-      annotation:
-        { ids: ids_ap, secondary: (_, outer_after), lexeme: None, _ },
-    } =>
+      annotation: { ids: [ap_id], secondary: (_, outer_after), _ },
+    }
+      /* Only a postfix has the derived id. In `A !!! (Int)` the parens
+         belong to the right operand and the operator must survive. */
+      when Id.equal(paren_id, hole_parens_id(ap_id)) =>
     /* For constructor applications, use the inner before (constructor's leading space)
        and outer after (trailing space on the whole application) for round-tripping.
        An argument whose `)` is still to be typed carries the parens' mask, so
@@ -496,7 +514,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
     Variant(
       TyVar.written(ctr),
       {
-        ids: ids_ctr @ ids_ap,
+        ids: ids_ctr @ [ap_id],
         secondary: (inner_before, outer_after),
       },
       Some({
@@ -507,6 +525,8 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
         },
       }),
     )
+  /* Only a name or its application declares a constructor. Keep any
+     other entry intact for the diagnostic and for printing. */
   | t => BadEntry(t);
 
 /* The token of a single-token form (grout's pseudo-token " " excluded):
@@ -517,6 +537,34 @@ let op_lexeme = (f: Form.t): option(Token.t) =>
   | [t] when t != " " => Some(t)
   | _ => None
   };
+
+/* What the atom that a pattern's minus and literal fold into takes over from
+   the literal: its ids; its whitespace, which the minus's tile, the atom's
+   own, does not have; and as the lexeme everything written from the minus to
+   the last digit. Its whitespace goes after the atom's own, and the lexeme
+   tells how much of it stood before the digits (ExpToSegment.negative_pat). */
+let adopt_literal = (~minus_id: Id.t, literal: Pat.t): list(Id.t) => {
+  let { ids, secondary: (inside, after), lexeme, _ }: IdTagged.IdTag.t =
+    literal.annotation;
+  let (before, _) = get_secondary([minus_id]);
+  secondary_map :=
+    Id.Map.set(secondary_map^, ~key=minus_id, ~data=(before, inside @ after));
+  Option.iter(lexeme, ~f=digits =>
+    set_lexeme(
+      String.concat(
+        [
+          "-",
+          ...List.map(inside, ~f=(w: Secondary.t) =>
+               secondary_text(w.content)
+             ),
+        ]
+        @ [digits],
+      ),
+    )
+  );
+  adopted_ids := ids @ adopted_ids^;
+  ids;
+};
 
 /* The operator a form is, when it is one single-token tile around its
    operands. A hole made of such a form records the operator as its lexeme,
@@ -1306,7 +1354,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
   fun
   | tm when all_exp_only(~host=Sort.Pat, tm) =>
     /* see typ_term: exp-only forms stranded in pattern context */
-    ret(MultiHole([Exp(exp(tm))]))
+    ret(MultiHole([hosted_exp(exp(tm))]))
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, tile)], []) =>
@@ -1450,23 +1498,44 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
     }
   | Pre(tiles, Pat(r)) as tm =>
     switch (tiles) {
-    | ([(_id, (F(Compound(UnaryMinus)), []))], []) =>
+    | ([(id, (F(Compound(UnaryMinus)), []))], []) =>
       /* Negative literal patterns: the pattern grammar has no unary ops,
          and a matched value is a plain negative atom, so fold the minus
          into the literal. The float fold is exact: IEEE negation only
          flips the sign bit and correctly-rounded decimal conversion
          commutes with sign, so -. parse(s) == parse("-" ++ s). The
-         literal's ids are adopted, as in ListLit absorption. Non-literal
-         operands (`-x`) stay holes carrying the minus as their lexeme,
-         as any stranded prefix operator does (see lone_op). */
-      switch (r) {
-      | { term: Atom(Int(n)), annotation: { ids, _ } } =>
-        adopted_ids := ids @ adopted_ids^;
-        (Atom(Int(Bigint.neg(n))), ids);
-      | { term: Atom(Float(f)), annotation: { ids, _ } } =>
-        adopted_ids := ids @ adopted_ids^;
-        (Atom(Float(-. f)), ids);
-      | _ => ret(hole(tm))
+         literal's ids are adopted, as in ListLit absorption, and so are
+         its whitespace and spelling (adopt_literal). Any other operand
+         (`-x`) stays in a hole carrying the minus as its lexeme, as any
+         stranded prefix operator does (see lone_op): the pattern grammar
+         has no form for the minus to be, and the other literals have no
+         negation. */
+      switch (r.term) {
+      | Atom(Int(n)) => (
+          Atom(Int(Bigint.neg(n))),
+          adopt_literal(~minus_id=id, r),
+        )
+      | Atom(Float(f)) => (
+          Atom(Float(-. f)),
+          adopt_literal(~minus_id=id, r),
+        )
+      | Atom(Bool(_) | String(_) | SInt(_) | Nat(_))
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Wild
+      | ExplicitNonlabel
+      | ListLit(_)
+      | Constructor(_)
+      | Cons(_)
+      | Var(_)
+      | Tuple(_)
+      | Label(_)
+      | TupLabel(_)
+      | Parens(_)
+      | Projector(_)
+      | Ap(_)
+      | Asc(_) => ret(hole(tm))
       }
     | _ => ret(hole(tm))
     }
@@ -1490,7 +1559,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     /* exp-only forms stranded in type context (`? : if ? then ? else
        ?` mid-edit) parse as exp inside a hole wrapper, keeping their
        tiles, ids, and shard masks printable */
-    ret(Unknown(Hole(MultiHole([Exp(exp(tm))]))))
+    ret(Unknown(Hole(MultiHole([hosted_exp(exp(tm))]))))
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, (F(Compound(ModBody)), [Sig(body)]))], []) =>
@@ -1605,56 +1674,60 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     | _ => ret(hole(tm))
     }
   | Bin(Typ(l), tiles, Typ(r)) as tm =>
-    switch (is_typ_bsum(tiles), is_tuple_typ(tiles)) {
-    | (Some(between_kids), _) =>
+    switch (is_typ_bsum(tiles)) {
+    | Some(between_kids) =>
       ret(Sum(List.map(~f=parse_sum_term, [l] @ between_kids @ [r])))
-    | (None, Some(between_kids)) =>
-      let tuple_children: list(Typ.t) =
-        [l]
-        @ between_kids
-        @ [r]
-        |> List.map(~f=(child: Typ.t) => {
-             switch (child) {
-             | { term: Prod([{ term: TupLabel(_), _ } as tl]), _ } => tl
-             | _ => child
-             }
-           });
+    | None =>
+      switch (is_tuple_typ(tiles)) {
+      | Some(between_kids) =>
+        let tuple_children: list(Typ.t) =
+          [l]
+          @ between_kids
+          @ [r]
+          |> List.map(~f=(child: Typ.t) => {
+               switch (child) {
+               | { term: Prod([{ term: TupLabel(_), _ } as tl]), _ } => tl
+               | _ => child
+               }
+             });
 
-      ret(Prod(tuple_children));
-    | (None, None) =>
-      switch (tiles) {
-      | ([(_id, (F(Compound(TypeArrow)), []))], []) => ret(Arrow(l, r))
-      | ([(_id, (F(Compound(TupleLabeled)), []))], []) =>
-        switch (l.term) {
-        | Var(name) =>
-          ret(
-            TupLabel(
-              {
-                annotation: l.annotation,
-                term: Label(TyVar.written(name)),
-              },
-              r,
-            ),
-          )
-        | _ => ret(TupLabel(l, r))
+        ret(Prod(tuple_children));
+      | None =>
+        switch (tiles) {
+        | ([(_id, (F(Compound(TypeArrow)), []))], []) =>
+          ret(Arrow(l, r))
+        | ([(_id, (F(Compound(TupleLabeled)), []))], []) =>
+          switch (l.term) {
+          | Var(name) =>
+            ret(
+              TupLabel(
+                {
+                  annotation: l.annotation,
+                  term: Label(TyVar.written(name)),
+                },
+                r,
+              ),
+            )
+          | _ => ret(TupLabel(l, r))
+          }
+        | ([(_id, (F(Compound(Dot)), []))], []) =>
+          switch (r.term) {
+          | Var(name) =>
+            ret(
+              ProdProjection(
+                l,
+                {
+                  annotation: r.annotation,
+                  term: Label(TyVar.written(name)),
+                },
+              ),
+            )
+          | _ => ret(ProdProjection(l, r))
+          }
+        | ([(_id, (F(Compound(TupleExtension)), []))], []) =>
+          ret(ProdExtension(l, r))
+        | _ => ret(hole(tm))
         }
-      | ([(_id, (F(Compound(Dot)), []))], []) =>
-        switch (r.term) {
-        | Var(name) =>
-          ret(
-            ProdProjection(
-              l,
-              {
-                annotation: r.annotation,
-                term: Label(TyVar.written(name)),
-              },
-            ),
-          )
-        | _ => ret(ProdProjection(l, r))
-        }
-      | ([(_id, (F(Compound(TupleExtension)), []))], []) =>
-        ret(ProdExtension(l, r))
-      | _ => ret(hole(tm))
       }
     }
   | tm => ret(hole(tm));
@@ -1895,39 +1968,42 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
         kind,
         model,
       };
-      let wrapped =
+      /* No whitespace here. The projector piece is the root of the term this
+       * kid ends up in, and `return` records the whitespace around it there:
+       * either that term replaces this one (same sort), or it is a hole
+       * holding this one (say, a string in type position), and recording it
+       * on both would print it twice. */
+      let annotation =
+        IdTagged.IdTag.mk(
+          ~incomplete=get_incomplete([id]),
+          [id],
+          IdTagged.IdTag.empty_secondary,
+        );
+      let wrapped: Any.t =
         switch (inner) {
-        | Grammar.Exp(e) =>
-          Grammar.Exp({
+        | Exp(e) =>
+          Exp({
             term: Projector(projector_data, e),
-            annotation:
-              IdTagged.IdTag.mk(
-                ~incomplete=get_incomplete([id]),
-                [id],
-                get_secondary([id]),
-              ),
+            annotation,
           })
-        | Grammar.Pat(p) =>
-          Grammar.Pat({
+        | Pat(p) =>
+          Pat({
             term: Projector(projector_data, p),
-            annotation:
-              IdTagged.IdTag.mk(
-                ~incomplete=get_incomplete([id]),
-                [id],
-                get_secondary([id]),
-              ),
+            annotation,
           })
-        | Grammar.Typ(t) =>
-          Grammar.Typ({
+        | Typ(t) =>
+          Typ({
             term: Projector(projector_data, t),
-            annotation:
-              IdTagged.IdTag.mk(
-                ~incomplete=get_incomplete([id]),
-                [id],
-                get_secondary([id]),
-              ),
+            annotation,
           })
-        | _ => inner
+        /* These sorts have no Projector term */
+        | TPat(_)
+        | Rul(_)
+        | Drv(_)
+        | Mod(_)
+        | Sig(_)
+        | MPat(_)
+        | Any(_) => inner
         };
       [wrapped];
     | Tile({ shards, children, _ } as t) =>
