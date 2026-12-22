@@ -834,7 +834,7 @@ let tests =
         () => {
           let one_item = (e: Language.Exp.t) =>
             switch (e.term) {
-            | Module([{term: ModExp(_), _}]) => ()
+            | Module([{ term: ModExp(_), _ }]) => ()
             | _ =>
               Alcotest.fail(
                 "expected one expression item: " ++ Language.Exp.show(e),

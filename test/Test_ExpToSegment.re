@@ -128,6 +128,32 @@ let tests = (
         ],
       )
     ),
+    /* Text → term → text (parenthesized as for display) → the same term. */
+    test_case("A type in a hole follows the type before it", `Quick, () =>
+      List.iter(
+        ~f=
+          text => {
+            let parse = (s): Language.Exp.t =>
+              Option.value_exn(Parser.to_term(s, ~root=Exp));
+            let printed = print_seg(exp_to_segment(parse(text)));
+            let same =
+              Language.Equality.(
+                equality({
+                  ...syntactic_settings,
+                  ignore_parens: true,
+                }).
+                  exp
+              );
+            check(
+              bool,
+              text ++ " as " ++ printed,
+              true,
+              same(parse(text), parse(printed)),
+            );
+          },
+        ["fun x : Int  y -> 1", "x:[Bool]  [1, 2]", "x:a b() + 1"],
+      )
+    ),
     test_case(
       "Literals",
       `Quick,
@@ -1038,6 +1064,9 @@ end|}),
       {|Module: function item|},
       {|{ fun (x, y) -> x; fun x : Int -> x }|},
     ),
+    /* The kept parens are the postfix ones the source has. */
+    roundtrip_test({|Type hole: applied name|}, {|1 : A(Int)|}),
+    roundtrip_test({|Type alias: applied name|}, {|type T = A(Int) in 1|}),
     roundtrip_test({|Module: hole binder|}, {|{ module ? = 1 }|}),
     roundtrip_test({|Module: explicit hole item|}, {|{ let x = 1; ? }|}),
     roundtrip_test({|Signature: explicit hole item|}, {|1 : { let x; ? }|}),
