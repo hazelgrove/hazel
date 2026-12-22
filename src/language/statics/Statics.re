@@ -4024,7 +4024,13 @@ and upat_to_info_map =
             Some(_),
             Truth | BigInt(_) | SInt(_) | Float(_) | String(_) | Tuple(_),
           )
-        | (None, _) => Hole(None)
+        | (
+            None,
+            Truth | Hole(_) | BigInt(_) | SInt(_) | Float(_) | String(_) |
+            Ap(_) |
+            Tuple(_),
+          ) =>
+          Hole(None)
         };
       add(
         ~elab_term=Ap(fn_elab, arg_elab) |> rewrap,
