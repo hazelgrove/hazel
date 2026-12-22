@@ -1235,20 +1235,31 @@ let rec find_ctx = (seg: t, id: Id.t): option((t, int, Piece.t)) => {
   go(0, seg);
 };
 
+/* Sharing check: the same list, or the same objects element for element. */
+let ptr_eq = (a: t, b: t): bool =>
+  phys_equal(a, b)
+  || List.length(a) == List.length(b)
+  && List.for_all2_exn(a, b, ~f=phys_equal);
+
 /* Apply a segment-level transform top-down, recursing into the tile
-   children of the transformed result */
-let rec map_deep = (f: t => t, seg: t): t =>
-  f(seg)
-  |> List.map(~f=(p: Piece.t) =>
-       switch (p) {
-       | Tile(t) =>
-         Piece.Tile({
-           ...t,
-           children: List.map(~f=map_deep(f), t.children),
-         })
-       | p => p
-       }
-     );
+   children of the transformed result. Identity-preserving: a tile whose
+   children all come back as the same objects is kept, and so is a segment
+   whose pieces all do (see ZipperBase.MapPiece). */
+let rec map_deep = (f: t => t, seg: t): t => {
+  let out =
+    f(seg)
+    |> List.map(~f=(p: Piece.t) =>
+         switch (p) {
+         | Tile(t) =>
+           let t' = Tile.map_children(map_deep(f), t);
+           phys_equal(t', t) ? p : Piece.Tile(t');
+         | Grout(_)
+         | Projector(_)
+         | Secondary(_) => p
+         }
+       );
+  ptr_eq(out, seg) ? seg : out;
+};
 
 /* what a positional scan may step over — the choice is load-bearing */
 let skip_space = (p: Piece.t): bool => Piece.is_space(p);
@@ -1558,9 +1569,3 @@ module SecondaryCollection = {
     | Skel.Input_contains_secondary => Id.Map.empty
     };
 };
-
-/* Sharing check used by scoped structural cleanup. */
-let ptr_eq = (a: t, b: t): bool =>
-  phys_equal(a, b)
-  || List.length(a) == List.length(b)
-  && List.for_all2_exn(a, b, ~f=phys_equal);
