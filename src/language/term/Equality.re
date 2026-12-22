@@ -1201,12 +1201,17 @@ let printed_form = (any: Any.t): Any.t => {
 };
 
 /* Equal up to what printing a term and reading it back loses: the same
-   `printed_form`, compared exactly but for annotations. Of those, the
-   operator between a hole's pieces (`1 !!! 2`) counts, as part of what the
-   hole holds. */
+   `printed_form`, compared exactly but for annotations. Of those, what joins
+   a hole's pieces counts, as part of what the hole holds: an operator
+   (`1 !!! 2`), or a keyword or the start of one (`1 then 2`, `1 th 2`). The
+   other lexemes spell a literal, a label or a `?`. */
 let printed: equality = {
   let operator = (ann: IdTagged.IdTag.t) =>
-    Option.filter(ann.lexeme, ~f=Token.is_potential_operator);
+    Option.filter(ann.lexeme, ~f=lexeme =>
+      Token.is_potential_operator(lexeme)
+      || Token.is_keyword(lexeme)
+      || Token.is_var(lexeme)
+    );
   let same_annotation = (a, b) =>
     Option.equal(String.equal, operator(a), operator(b));
   let any = (a, b) =>

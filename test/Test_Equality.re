@@ -308,6 +308,36 @@ let tests = (
           true,
           Equality.printed.exp(read("1 !!! 2"), read("1 !!! 2")),
         );
+        /* A keyword, or the start of one, joins pieces as an operator does. */
+        let joined = [
+          "1 2",
+          "1 !!! 2",
+          "1 e 2",
+          "1 th 2",
+          "1 el 2",
+          "1 in 2",
+          "1 then 2",
+          "1 end 2",
+        ];
+        List.iteri(joined, ~f=(i, a) =>
+          List.iteri(joined, ~f=(j, b) =>
+            check(
+              bool,
+              a ++ " vs " ++ b,
+              Int.equal(i, j),
+              Equality.printed.exp(read(a), read(b)),
+            )
+          )
+        );
+        printing_keeps("pattern x th y vs x el y", eq =>
+          eq.exp(read("let x th y = 1 in 2"), read("let x el y = 1 in 2"))
+        );
+        printing_keeps("type Int th Int vs Int el Int", eq =>
+          eq.exp(
+            read("let x : Int th Int = 1 in 2"),
+            read("let x : Int el Int = 1 in 2"),
+          )
+        );
       },
     ),
     test_case(
