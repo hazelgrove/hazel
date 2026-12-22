@@ -214,7 +214,11 @@ module Arith = {
   /* Laws of the real or complex numbers, or that forget an operand. Some of
      what they give is right all the same. */
   let tempting = (e: arith): list(arith) =>
-    [Add(e, Sub(F(e), F(e))), Div(e, Lit(1))]
+    [
+      Add(e, Sub(F(e), F(e))),
+      Add(e, Mul(Lit(0), Div(Lit(1), e))),
+      Div(e, Lit(1)),
+    ]
     @ (
       switch (e) {
       | Mul(Div(x, y), z) => [Div(Mul(x, z), y), x]
