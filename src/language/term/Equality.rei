@@ -52,8 +52,6 @@ let syntactic: equality;
 let semantic_settings: settings;
 let semantic: equality;
 let ignoring_ascriptions: equality;
-let printed_form: Any.t => Any.t;
-let printed: equality;
 let annotation_trace: Any.t => list(IdTagged.annotation_entry);
 let with_annotations: equality => equality;
 let syntactic_with_annotations: equality;
