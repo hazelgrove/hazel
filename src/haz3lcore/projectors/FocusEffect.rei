@@ -8,13 +8,17 @@ type target =
   | Cell
   | Probe(Util.Id.t)
   | TextArea(string, int, int, string)
-  | EditorIfMissing(Util.Id.t);
+  | EditorIfMissing(Util.Id.t)
+  | Found(unit => option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)));
 let schedule: Util.Id.t => unit;
 let schedule_editor: unit => unit;
 let schedule_cell: unit => unit;
 let schedule_textarea: (Util.Id.t, int) => unit;
 /* Undo can remove a focused projector; return keyboard control to its editor. */
 let schedule_editor_if_missing: Uuidm.t => unit;
+/* For an element without an id of its own: the function runs on the new DOM. */
+let schedule_found:
+  (unit => option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element))) => unit;
 let capture: unit => option(snapshot);
 let scheduled: ref(option(target));
 let restore: option(snapshot) => unit;

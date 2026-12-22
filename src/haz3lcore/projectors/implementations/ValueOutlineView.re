@@ -9,7 +9,10 @@ open ValueOutline;
 /* Draws a ValueOutline layout. A head is the part of a row a click acts
    on: a summary opens its group, an opening or closing delimiter (with its
    label) folds it, a count shows more items. The caret beside a head shows
-   only while that head is hovered (proj-probe.css). */
+   only while that head is hovered (proj-probe.css).
+
+   Tab goes from the probe through its heads, and Enter or Space does what a
+   click does. A closing delimiter repeats its opening one, so it is no stop. */
 
 let closest = (el: Js.t(Dom_html.element), sel: string) =>
   Js.Opt.to_option(
@@ -59,32 +62,104 @@ let reveal_later = (head: Js.t(Dom_html.element), key: string): unit =>
 let tok = (s: string): Node.t =>
   span(~attrs=[Attr.classes(["token", "Exp"])], [text(s)]);
 
+/* A re-render replaces the head acted on. Hands focus to its successor: for
+   a group, the head that undoes the change; for a count, the next count, or
+   the head of its group once every item shows. */
+let refocus = (head: Js.t(Dom_html.element), ~kind: string, key: string) =>
+  Option.iter(closest(head, ".value"), ~f=chip =>
+    FocusEffect.schedule_found(() => {
+      let find = sel =>
+        Js.Opt.to_option(
+          chip##querySelector(
+            Js.string(sprintf("%s[data-fold-head=\"%s\"]", sel, key)),
+          ),
+        );
+      let group = () => find(".fold-head:not(.more)");
+      String.equal(kind, "more")
+        ? Option.first_some(find(".fold-head.more"), group()) : group();
+    })
+  );
+
+/* Once clicked, a head hands focus to its probe, whose keys (Space for
+   One/Many, Enter to step in) then mean what they do after any click. */
+let focus_probe = (head: Js.t(Dom_html.element)): unit =>
+  Option.iter(
+    closest(head, ".live-offside"),
+    ~f=FocusEffect.focus_no_scroll,
+  );
+
+/* What the keyboard needs of a head: the path it acts on, whether it is a
+   Tab stop, and whether its group is open (a count has no such state). */
+type stop = {
+  key: string,
+  tabbable: bool,
+  expanded: option(bool),
+};
+
+let stop_attrs = ({ key, tabbable, expanded }: stop): list(Attr.t) =>
+  [
+    Attr.create("data-fold-head", key),
+    Attr.create("role", "button"),
+    Attr.tabindex(tabbable ? 0 : (-1)),
+  ]
+  @ (
+    switch (expanded) {
+    | Some(b) => [Attr.create("aria-expanded", Bool.to_string(b))]
+    | None => []
+    }
+  );
+
+/* [act] gets the head's element, which is unset once dispatch ends. */
 let head =
     (
       ~kind: string,
       ~bare=false,
       ~caret: option(string),
-      ~on_click,
+      ~stop: option(stop),
+      ~act: option(Js.t(Dom_html.element)) => Effect.t(unit),
       parts: list(Node.t),
-    ) =>
+    ) => {
+  let on_keydown = ({ key, _ }: stop) =>
+    Attr.on_keydown_js_of_ocaml(evt =>
+      switch (Util.Key.mk(KeyDown, evt)) {
+      | { key: D("Enter" | " "), shift: Up, meta: Up, ctrl: Up, alt: Up, _ } =>
+        let head = Js.Opt.to_option(evt##.currentTarget);
+        Option.iter(head, ~f=h => refocus(h, ~kind, key));
+        Effect.Many([
+          act(head),
+          Effect.Stop_propagation,
+          Effect.Prevent_default,
+        ]);
+      | _ => Effect.Ignore /* the probe's */
+      }
+    );
   span(
-    ~attrs=[
-      Attr.classes(["fold-head", kind] @ (bare ? ["bare"] : [])),
-      /* Alt, Cmd and Ctrl clicks are the sample's (menu, pin) */
-      Attr.on_click_js_of_ocaml(e =>
-        Js.to_bool(e##.altKey)
-        || Util.Key.meta_held(e)
-        || Util.Key.ctrl_held(e)
-          ? Effect.Ignore : on_click(e)
+    ~attrs=
+      [
+        Attr.classes(["fold-head", kind] @ (bare ? ["bare"] : [])),
+        /* Alt, Cmd and Ctrl clicks are the sample's (menu, pin) */
+        Attr.on_click_js_of_ocaml(e => {
+          let head = Js.Opt.to_option(e##.currentTarget);
+          Option.iter(head, ~f=focus_probe);
+          Js.to_bool(e##.altKey)
+          || Util.Key.meta_held(e)
+          || Util.Key.ctrl_held(e)
+            ? Effect.Ignore : act(head);
+        }),
+        /* a quick second click must not reach the sample's dbl-click
+           (which toggles One/Many), nor select a word */
+        Attr.on_double_click_js_of_ocaml(_ => Effect.Stop_propagation),
+        Attr.on_mousedown_js_of_ocaml(evt => {
+          let detail: int = Js.Unsafe.get(evt, "detail");
+          detail > 1 ? Effect.Prevent_default : Effect.Ignore;
+        }),
+      ]
+      @ (
+        switch (stop) {
+        | Some(s) => stop_attrs(s) @ [on_keydown(s)]
+        | None => []
+        }
       ),
-      /* a quick second click must not reach the sample's dbl-click
-         (which toggles One/Many), nor select a word */
-      Attr.on_double_click_js_of_ocaml(_ => Effect.Stop_propagation),
-      Attr.on_mousedown_js_of_ocaml(evt => {
-        let detail: int = Js.Unsafe.get(evt, "detail");
-        detail > 1 ? Effect.Prevent_default : Effect.Ignore;
-      }),
-    ],
     (
       switch (caret) {
       | Some(c) => [
@@ -95,32 +170,39 @@ let head =
     )
     @ parts,
   );
+};
 
 let row = (nodes: list(Node.t)) =>
   div(~attrs=[Attr.classes(["fold-row"])], nodes);
 
 let rec view =
         (
+          ~tabbable: bool,
           ~on_fold: (string, bool) => Effect.t(unit),
           ~on_show: (string, int) => Effect.t(unit),
           ~view_seg: Segment.t => Node.t,
           o: out,
         )
         : Node.t => {
-  let recur = view(~on_fold, ~on_show, ~view_seg);
+  let recur = view(~tabbable, ~on_fold, ~on_show, ~view_seg);
   let label_tok = l =>
     Option.to_list(Option.map(l, ~f=l => tok(prefix(Some(l)))));
   let suffix_tok = s => String.is_empty(s) ? [] : [tok(s)];
+  let stop = (~expanded=?, key) =>
+    Some({
+      key,
+      tabbable,
+      expanded,
+    });
   let more = (key, hidden, next) =>
     head(
       ~kind="more",
       ~caret=None,
-      ~on_click=_ => on_show(key, next),
+      ~stop=stop(key),
+      ~act=_ => on_show(key, next),
       [tok(count_note(hidden))],
     );
-  let open_ = (key, e: Js.t(Dom_html.mouseEvent)) => {
-    /* read now: currentTarget is unset once dispatch ends */
-    let head = Js.Opt.to_option(e##.currentTarget);
+  let open_ = (key, head) =>
     Effect.Many([
       on_fold(key, true),
       Effect.of_sync_fun(
@@ -128,7 +210,6 @@ let rec view =
         (),
       ),
     ]);
-  };
   switch (o) {
   | Row(label, Text(t), suffix) =>
     row(label_tok(label) @ [tok(Lazy.force(t))] @ suffix_tok(suffix))
@@ -138,7 +219,8 @@ let rec view =
         head(
           ~kind="summary",
           ~caret=Some({js|▸|js}),
-          ~on_click=open_(key),
+          ~stop=stop(~expanded=false, key),
+          ~act=open_(key),
           label_tok(label) @ [tok(Lazy.force(t))],
         ),
       ]
@@ -153,7 +235,8 @@ let rec view =
             ~kind="opener",
             ~bare=Option.is_none(label),
             ~caret=Some({js|▾|js}),
-            ~on_click=_ => on_fold(key, false),
+            ~stop=stop(~expanded=true, key),
+            ~act=_ => on_fold(key, false),
             label_tok(label),
           ),
         ]
@@ -177,7 +260,8 @@ let rec view =
           head(
             ~kind="opener",
             ~caret=Some({js|▾|js}),
-            ~on_click=fold,
+            ~stop=stop(~expanded=true, b.key),
+            ~act=fold,
             label_tok(b.label) @ [tok(b.opener)],
           ),
         ]),
@@ -190,7 +274,8 @@ let rec view =
             head(
               ~kind="closer",
               ~caret=None,
-              ~on_click=fold,
+              ~stop=None,
+              ~act=fold,
               [tok(b.closer)],
             ),
           ]
@@ -221,13 +306,13 @@ let rec view =
 
 /* The root has class `code` so ProbeProj.pos_rel_to_target measures
    shift-drags from it, as it does for printed samples. */
-let mk = (~on_fold, ~on_show, ~view_seg, o: out): Node.t =>
+let mk = (~tabbable, ~on_fold, ~on_show, ~view_seg, o: out): Node.t =>
   div(
     ~attrs=[Attr.classes(["code", "fold-outline"])],
     [
       div(
         ~attrs=[Attr.classes(["code-text"])],
-        [view(~on_fold, ~on_show, ~view_seg, o)],
+        [view(~tabbable, ~on_fold, ~on_show, ~view_seg, o)],
       ),
     ],
   );

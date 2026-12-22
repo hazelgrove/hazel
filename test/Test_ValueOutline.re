@@ -724,6 +724,118 @@ let test_fit_within_cap = () =>
     },
   );
 
+module H = Virtual_dom_test_helpers.Node_helpers;
+
+/* The heads of [code]'s drawer that Tab can stop at, each with its path and
+   aria-expanded, and what Enter, Space and other keys on each one do. */
+let test_heads_by_keyboard = () => {
+  let calls = ref([]);
+  let call = s => Ui_effect.of_sync_fun(() => calls := [s, ...calls^], ());
+  let drawer = (~tabbable, code, ~rows) =>
+    ValueOutlineView.mk(
+      ~tabbable,
+      ~on_fold=(key, b) => call(sprintf("fold %s %b", key, b)),
+      ~on_show=(key, n) => call(sprintf("show %s %d", key, n)),
+      ~view_seg=_ => Virtual_dom.Vdom.Node.none,
+      layout(u, value(code), ~width=40, ~rows, ~folds=no_folds),
+    )
+    |> H.unsafe_convert_exn;
+  let attr = (node: H.t, name): option(string) =>
+    switch (node) {
+    | Element({ attributes, _ }) =>
+      List.Assoc.find(attributes, name, ~equal=String.equal)
+    | Text(_)
+    | Widget => None
+    };
+  let press = (node, key): list(string) => {
+    calls := [];
+    let js = Js_of_ocaml.Js.Unsafe.inject;
+    let no = js(Js_of_ocaml.Js._false);
+    let ignore = js(Js_of_ocaml.Js.wrap_callback(() => ()));
+    /* an element with nothing around it to take the focus */
+    let detached =
+      Js_of_ocaml.Js.Unsafe.obj([|
+        (
+          "closest",
+          js(Js_of_ocaml.Js.wrap_callback(_ => Js_of_ocaml.Js.null)),
+        ),
+      |]);
+    /* User_actions.keydown leaves `key` empty, which Key.mk reads */
+    H.trigger(
+      node,
+      ~event_name="onkeydown",
+      ~extra_fields=[
+        ("key", js(Js_of_ocaml.Js.string(key))),
+        ("code", js(Js_of_ocaml.Js.string(""))),
+        ("currentTarget", detached),
+        ("shiftKey", no),
+        ("ctrlKey", no),
+        ("altKey", no),
+        ("metaKey", no),
+        ("preventDefault", ignore),
+        ("stopPropagation", ignore),
+      ],
+    );
+    calls^;
+  };
+  let stops = H.select(_, ~selector="[tabindex=\"0\"]");
+  let describe = node => (
+    attr(node, "aria-expanded"),
+    press(node, "Enter"),
+    press(node, " "),
+    press(node, "ArrowRight"),
+  );
+  let row = list(string);
+  let stop = pair(option(string), triple(row, row, row));
+  let check_stops = (msg, expected, node) =>
+    check(
+      list(stop),
+      msg,
+      expected,
+      List.map(
+        stops(node),
+        ~f=n => {
+          let (expanded, enter, space, arrow) = describe(n);
+          (expanded, (enter, space, arrow));
+        },
+      ),
+    );
+  let acts = (s): (list(string), list(string), list(string)) => (
+    [s],
+    [s],
+    [],
+  );
+  let folded = {|^^probe([(a=1, b="long enough to need its own row"), (a=2, b="long enough to need its own row")])|};
+  check_stops(
+    "the open list, then its two folded records",
+    [
+      (Some("true"), acts("fold  false")),
+      (Some("false"), acts("fold 0 true")),
+      (Some("false"), acts("fold 1 true")),
+    ],
+    drawer(~tabbable=true, folded, ~rows=5),
+  );
+  check(
+    int,
+    "no stops in the drawer of a probe that isn't indicated",
+    0,
+    List.length(stops(drawer(~tabbable=false, folded, ~rows=5))),
+  );
+  let counts =
+    H.select(
+      drawer(~tabbable=true, squares(600), ~rows=8),
+      ~selector=".more",
+    );
+  check(
+    bool,
+    "a count shows more by Enter",
+    true,
+    List.exists(counts, ~f=n =>
+      List.exists(press(n, "Enter"), ~f=String.is_prefix(~prefix="show"))
+    ),
+  );
+};
+
 let tests = (
   "ValueOutline",
   [
@@ -747,6 +859,7 @@ let tests = (
     test_case("code leaf summaries", `Quick, test_code_leaf_summaries),
     test_case("labeled scraps", `Quick, test_labeled_scraps),
     test_case("memo", `Quick, test_memo),
+    test_case("heads by keyboard", `Quick, test_heads_by_keyboard),
     test_case("fill packs short items", `Quick, test_fill_packs_short_items),
     test_case(
       "long list stops at a count",

@@ -927,6 +927,7 @@ let value_view =
     | Some(seg) => view_seg(~text_only=false, seg)
     | None =>
       ValueOutlineView.mk(
+        ~tabbable=ctx.indicated,
         ~on_fold=(key, b) => local(SetFold(key, b)),
         ~on_show=(key, n) => local(ShowItems(key, n)),
         ~view_seg=view_seg(~text_only=false),

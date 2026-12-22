@@ -11,6 +11,8 @@
 #   what a click does. #
 # - Click a summary to open it. Click its label or #
 #   opening bracket, or its closing one, to fold it. #
+# - With the probe focused, press Tab to go from fold to #
+#   fold, and Enter or Space to open or fold one. #
 # - Drag the drawer's bottom edge. A taller drawer opens #
 #   more; a shorter one folds more. Your clicks stay put. #
 # - Shift-drag inside the sample, or shift-left/right with #

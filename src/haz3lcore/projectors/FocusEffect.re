@@ -63,7 +63,8 @@ type target =
   | Cell
   | Probe(Id.t)
   | TextArea(string, int, int, string)
-  | EditorIfMissing(Id.t);
+  | EditorIfMissing(Id.t)
+  | Found(unit => option(Js.t(Dom_html.element)));
 
 let scheduled: ref(option(target)) = ref(None);
 
@@ -97,6 +98,11 @@ let schedule_editor_if_missing = (id: Id.t): unit => {
   scheduled := Some(EditorIfMissing(id));
 };
 
+/* For an element without an id of its own: [find] runs on the new DOM. */
+let schedule_found = (find: unit => option(Js.t(Dom_html.element))): unit => {
+  scheduled := Some(Found(find));
+};
+
 let execute = (): bool =>
   switch (scheduled^) {
   | Some(Editor) =>
@@ -125,6 +131,14 @@ let execute = (): bool =>
     } else {
       false;
     };
+  | Some(Found(find)) =>
+    scheduled := None;
+    switch (find()) {
+    | Some(elem) =>
+      elem##focus;
+      true;
+    | None => false
+    };
   | Some(TextArea(id, start, finish, direction)) =>
     scheduled := None;
     switch (JsUtil.get_elem_by_id_opt(id)) {
@@ -147,7 +161,8 @@ let execute = (): bool =>
  * under culling churn, so a focused probe goes dark on scroll. Each frame,
  * if focus has fallen to nothing but the remembered .live-offside still
  * exists, re-focus it. Deliberate blurs call `expect_blur` so this doesn't
- * fight them. */
+ * fight them. A drawer fold holding focus counts as its probe: when it goes
+ * (its sample was stepped past, say), the probe takes the keys back. */
 
 let kept: ref(option(string)) = ref(None);
 let blur_expected: ref(bool) = ref(false);
@@ -269,14 +284,24 @@ let keep_textarea_focus = (): unit => {
 let keep_focus = (): unit => {
   keep_textarea_focus();
   let active = Js.Opt.to_option(Dom_html.document##.activeElement);
-  let is_live_offside = (el: Js.t(Dom_html.element)): bool =>
-    Js.to_bool(el##.classList##contains(Js.string("live-offside")));
-  switch (active) {
-  | Some(el) when is_live_offside(el) =>
+  let has_class = (el: Js.t(Dom_html.element), c: string): bool =>
+    Js.to_bool(el##.classList##contains(Js.string(c)));
+  let focused_probe =
+    Option.bind(active, ~f=el =>
+      if (has_class(el, "live-offside")) {
+        Some(el);
+      } else if (has_class(el, "fold-head")) {
+        Js.Opt.to_option(el##closest(Js.string(".live-offside")));
+      } else {
+        None;
+      }
+    );
+  switch (focused_probe) {
+  | Some(el) =>
     let id = Js.to_string(el##.id);
     kept := String.equal(id, "") ? None : Some(id);
     blur_expected := false;
-  | _ =>
+  | None =>
     if (blur_expected^) {
       kept := None;
       blur_expected := false;

@@ -782,7 +782,7 @@ body.sample-resizing * {
 /* DRAWER FOLDS (ValueOutlineView). A head is what a click acts on: a
  * summary opens, an opening or closing delimiter folds, a count shows more.
  * Hover tints what the click would change; the caret beside a head shows
- * only while that head is hovered. */
+ * only while that head is hovered or has keyboard focus. */
 .live-offside .fold-outline .fold-row {
   position: relative;
 }
@@ -797,6 +797,12 @@ body.sample-resizing * {
   cursor: pointer;
   border-radius: 2px;
 }
+.live-offside .fold-outline .fold-head:focus {
+  outline: none;
+}
+.live-offside .fold-outline .fold-head:focus-visible {
+  outline: 1.5px solid var(--border-error);
+}
 .live-offside .fold-outline .fold-caret {
   position: absolute;
   left: -1.5ch;
@@ -806,7 +812,8 @@ body.sample-resizing * {
   color: var(--sample-focus-text);
   visibility: hidden;
 }
-.live-offside .fold-outline .fold-head:hover > .fold-caret {
+.live-offside .fold-outline .fold-head:hover > .fold-caret,
+.live-offside .fold-outline .fold-head:focus-visible > .fold-caret {
   visibility: visible;
 }
 /* an opened leaf with no label has only its caret to click */
