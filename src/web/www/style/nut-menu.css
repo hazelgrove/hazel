@@ -15,9 +15,6 @@
 #top-bar .wrap:has(.nut-icon) {
   background-color: var(--primary-accent);
 }
-#top-bar .wrap:has(.nut-icon):hover {
-  outline: 0.6px solid var(--border-info);
-}
 #top-bar .wrap:has(#editor-mode) {
   height: 100%;
 }
