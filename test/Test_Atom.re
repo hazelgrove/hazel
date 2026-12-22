@@ -5,6 +5,73 @@ open Poly;
 let tests = (
   "Atom",
   [
+    test_case("A float prints as a decimal that reads back as it", `Quick, () =>
+      List.iter(
+        [
+          0.0000172,
+          1.72128496811e-05,
+          1e20,
+          1.0 /. 3.0,
+          0.1,
+          100.0,
+          (-2.5),
+          0.0,
+          (-0.0),
+          /* the least and the greatest float */
+          5e-324,
+          1.7976931348623157e308,
+        ],
+        ~f=f => {
+          let text = Atom.to_literal(Float(f));
+          /* the shortest such decimal: one digit fewer reads back as
+             another float */
+          let shorter = String.drop_suffix(text, 1);
+          check(
+            bool,
+            text ++ " has no digit to spare",
+            false,
+            String.is_suffix(shorter, ~suffix=".")
+              ? false : Float.equal(float_of_string(shorter), f),
+          );
+          check(bool, text, true, Float.equal(float_of_string(text), f));
+          check(
+            bool,
+            text ++ " is a decimal",
+            true,
+            String.contains(text, '.') && !String.contains(text, 'e'),
+          );
+        },
+      )
+    ),
+    test_case("The least float prints one significant digit", `Quick, () =>
+      check(
+        string,
+        "5e-324",
+        "0." ++ String.make(323, '0') ++ "5",
+        Atom.to_literal(Float(5e-324)),
+      )
+    ),
+    test_case(
+      "Floats are equal exactly when they print alike",
+      `Quick,
+      () => {
+        let floats = [0.0, (-0.0), 0.000017, 0.0000172, 0.1 +. 0.2, 0.3];
+        List.iter(floats, ~f=a =>
+          List.iter(
+            floats,
+            ~f=b => {
+              let (a, b) = Atom.(Float(a), Float(b));
+              check(
+                bool,
+                Atom.to_literal(a) ++ " and " ++ Atom.to_literal(b),
+                String.equal(Atom.to_literal(a), Atom.to_literal(b)),
+                Atom.equal(a, b),
+              );
+            },
+          )
+        );
+      },
+    ),
     test_case(
       "conversions_from: Int has one entry per other class",
       `Quick,

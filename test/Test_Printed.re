@@ -689,6 +689,11 @@ let tests = (
           Exp.float(3.),
         );
         differ(
+          "Float(1e-9) vs Float(2e-9)",
+          Exp.float(1e-9),
+          Exp.float(2e-9),
+        );
+        differ(
           "BuiltinFun(sin) vs Var(cos)",
           Exp.builtin_fun("sin"),
           Exp.var("cos"),
@@ -703,6 +708,18 @@ let tests = (
           ),
         );
       },
+    ),
+    test_case("a float equals its print read back", `Quick, () =>
+      List.iter(
+        ~f=
+          x => {
+            let e = Exp.float(x);
+            let text = QCheck_Util.show_core_exp(e);
+            check(bool, text, true, Printed.equal.exp(e, read(text)));
+          },
+        /* the least and the greatest float, and some that need many digits */
+        [5e-324, 1.72128496811e-05, 1. /. 3., 1e20, 1.7976931348623157e308],
+      )
     ),
     test_case(
       "a builtin under a binder of its name equals the variable",
