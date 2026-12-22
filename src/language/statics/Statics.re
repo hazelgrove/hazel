@@ -202,12 +202,9 @@ and uexp_to_info_map =
       ~is_in_filter=false,
       /* Whether the caller reads nothing but the type this gives UEXP. The
          co_ctx, elaboration and infos may then come from an earlier pass over
-         a definition than the final one (see Let). Leaving this or ~nested out
-         is always right, and only costs time. */
+         a definition than the final one (see Let). Leaving this out is always
+         right, and only costs time. */
       ~only_type=false,
-      /* Whether UEXP is in the definition of a function-shaped let, whose
-         passes multiply those of the lets in UEXP. */
-      ~nested=false,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       uexp: Exp.t,
@@ -308,7 +305,6 @@ and uexp_to_info_map =
         ~ana=syn,
         ~is_in_filter=is_in_filter,
         ~only_type=only_type,
-        ~nested=nested,
         ~ancestors=ancestors_inclusive,
         uexp: Exp.t,
         m: Map.t,
@@ -319,7 +315,6 @@ and uexp_to_info_map =
       ~ana,
       ~is_in_filter,
       ~only_type,
-      ~nested,
       ~ancestors,
       ~probe_ids,
       uexp,
@@ -2341,10 +2336,7 @@ and uexp_to_info_map =
 
          So the probe must run in full when it may be the final pass, and for
          its type alone when it may not. may_be_final guesses which. A wrong
-         guess costs time only: reuse_probe is what decides. Looking for the
-         binders in the definition costs time as well, so the guess does not
-         do it for a let that no other multiplies: that one's probe is always
-         in full.
+         guess costs time only: reuse_probe is what decides.
 
          The probe starts from an empty info map, so that its map holds
          exactly the infos it added. */
@@ -2357,8 +2349,7 @@ and uexp_to_info_map =
         });
       let may_be_final =
         lazy(
-          !nested
-          || !Typ.contains_unknown(p_syn.ty)
+          !Typ.contains_unknown(p_syn.ty)
           && is_recursive(ctx, p_syn.ty)
           || !Lazy.force(names_binders)
         );
@@ -2368,7 +2359,6 @@ and uexp_to_info_map =
             ~ctx=p_syn.ctx,
             ~ana=p_syn.ty,
             ~only_type=only_type || !Lazy.force(may_be_final),
-            ~nested=true,
             def,
             Map.empty,
           )
@@ -2445,7 +2435,7 @@ and uexp_to_info_map =
           let (def, def_elab, m) =
             switch (reuse_probe(ctx)) {
             | Some(reused) => reused
-            | None => go(~ana=p_syn.ty, ~nested=nested || fn_shaped, def, m)
+            | None => go(~ana=p_syn.ty, def, m)
             };
           let ty_p_ana = def.elab_syn_ty;
           let (p_ana', _, _) =
@@ -2480,14 +2470,7 @@ and uexp_to_info_map =
             (def, def_elab, def_ctx, m, ty_p_ana)
           | None =>
             let (def_base2, _, _) =
-              go(
-                ~ctx=def_ctx,
-                ~ana=p_syn.ty,
-                ~only_type=true,
-                ~nested=true,
-                def,
-                m,
-              );
+              go(~ctx=def_ctx, ~ana=p_syn.ty, ~only_type=true, def, m);
             let ana_ty_fn = ((ty_fn1, ty_fn2), ty_p) => {
               Typ.is_syn_switch(ty_p) && !Typ.equal(ty_fn1, ty_fn2)
                 ? ty_fn1 : ty_p;
@@ -2514,8 +2497,7 @@ and uexp_to_info_map =
                   p_syn.ty,
                 )
               };
-            let (def, def_elab, m) =
-              go(~ctx=def_ctx, ~ana, ~nested=true, def, m);
+            let (def, def_elab, m) = go(~ctx=def_ctx, ~ana, def, m);
             (def, def_elab, def_ctx, m, ty_p_ana);
           };
         };
