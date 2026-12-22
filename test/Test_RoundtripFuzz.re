@@ -163,7 +163,14 @@ let type_string = (s: string): Zipper.t =>
      (`ce:(?+:u ...)` -> `ce:(? u ...)`): two ops in one Bin middle
      share a single lexeme slot.
    - an EQUIV-only case with identical display (`s  s  ld: [l ...`) —
-     piece-level diff needed to attribute. */
+     piece-level diff needed to attribute.
+   And from a sweep of 50 seeds on 2026-12-22, by QCHECK_SEED (the arrows
+   are caret moves):
+   - 7: `t` <- `]` <- `l` `i` <- space -> `f` gains a space and a `?`.
+   - 108: `:? ?(>` loses `(`.
+   - 110: `:[|l[` loses `|`.
+   - 116: `:1()l` loses `()`.
+   - 123: `:]` <- `[>` prints the same text with a different structure. */
 
 /* Edit-derived regression cases (typed via the action harness, so they
    exercise editor molding/glomming, not parser-canonical states). These
@@ -196,26 +203,33 @@ let typed_regressions = (
     typed_case("orphan closer under incomplete parens", "(?\n(]"),
     typed_case("prefix witness: i completes to in", "let x = 1 i 2"),
     typed_case("prefix witness: e completes to else", "if true then 1 e 2"),
+    /* An expression where a type or pattern belongs is kept whole inside a
+       hole; the spaces around it must be recorded once, not on both (#3354) */
+    typed_case("projected string at typ", "1 : ^^text(\"a\")"),
+    typed_case("projected number at typ, spaced", "1 : [ ^^fold(2) ]"),
+    typed_case("projected sum at pat", "fun ^^fold(1 + 2) -> 3"),
+    typed_case("if at typ", "1 : if a then b else c"),
+    typed_case("case at typ", "1 : case x | y => z end"),
+    typed_case("if at pat", "fun if a then b else c -> 1"),
   ],
 );
 
-/* Replayed action sequences for shrunk counterexamples that pure
-   typing cannot reproduce. */
-let replay_case = (name, ns) =>
+/* Action sequences for shrunk counterexamples that pure typing cannot
+   reproduce. */
+let actions_case = (name, actions: list(Action.t)) =>
   Alcotest.test_case(
     name,
     `Quick,
     () => {
-      let z =
-        List.fold_left(
-          ~f=(z, n) => apply(z, action_of(n)),
-          ~init=Zipper.init(),
-          ns,
-        );
+      let z = List.fold_left(~f=apply, ~init=Zipper.init(), actions);
       let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
       Alcotest.(check(bool))(name, true, roundtrips(seg));
     },
   );
+
+/* The same, from the int list the fuzzer reports. */
+let replay_case = (name, ns) =>
+  actions_case(name, List.map(~f=action_of, ns));
 
 /* Typing `inserted` in the middle, between `before` and `after`, holds the
    same segment as reading the text it makes. What follows a delimiter the
@@ -351,6 +365,38 @@ let replay_regressions = (
     replay_case(
       "complete non-ctor post-parens at typ",
       [850550, 320, 390390],
+    ),
+    /* #3354, shrunk to [520530, 55585, 710760, 0, 0, 1896, 0, 618769]. The
+       newline turns the string into a text projector, leaving
+       `?: ^^text("ll\n")`: a string where the type belongs. */
+    actions_case(
+      "newline in a string at typ",
+      [
+        Insert(":"),
+        Insert(" "),
+        Insert("\""),
+        Insert("l"),
+        Insert("l"),
+        Insert("\n"),
+        Insert("l"),
+        Destruct(Local(Left, ByChar)),
+      ],
+    ),
+    /* The other way around: deleting the `:` leaves a projected type, with
+       spaces around it, where an expression belongs. */
+    actions_case(
+      "projected type at exp",
+      List.map(
+        ~f=c => Action.Insert(String.make(1, c)),
+        String.to_list(": ^^fold(Int -> Int) "),
+      )
+      @ [
+        /* past the space, the projector and the other space */
+        Move(Local(Left, ByChar)),
+        Move(Local(Left, ByChar)),
+        Move(Local(Left, ByChar)),
+        Destruct(Local(Left, ByChar)),
+      ],
     ),
   ],
 );
