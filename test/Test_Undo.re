@@ -367,6 +367,78 @@ let tests = (
       },
     ),
     test_case(
+      "a finished lesson keeps its check mark in an old entry",
+      `Quick,
+      () => {
+        let m = mk_model();
+        let lesson =
+          TutorialMode.Model.of_spec(
+            ~settings=m.current.globals.settings.core,
+            ~instructor_mode=false,
+            List.hd_exn(TutorialSettings.lessons),
+          );
+        let test_map: Language.TestMap.t = [
+          (
+            marker_id,
+            [
+              {
+                exp: Language.Exp.fresh(EmptyHole),
+                status: Pass,
+                hint: "",
+              },
+            ],
+          ),
+        ];
+        let hidden_tests: CellEditor.Model.t = {
+          ...lesson.cells.hidden_tests,
+          result: {
+            ...EvalResult.Model.init,
+            dynamics:
+              Util.Calc.Calculated(
+                Some({
+                  probe_map: Language.Sample.Map.empty,
+                  test_results: Language.TestResults.mk_results(test_map),
+                  theorems: [],
+                }),
+              ),
+          },
+        };
+        let finished: TutorialMode.Model.t = {
+          ...lesson,
+          cells: {
+            ...lesson.cells,
+            hidden_tests,
+          },
+        };
+        /* the lesson on screen is another one, so undo won't evaluate
+           the finished one again */
+        let editors: Editors.Model.t =
+          Tutorial({
+            current: 0,
+            exercises: [lesson, finished],
+          });
+        let old =
+          History.slim(
+            ~drop_results=true,
+            {
+              ...m.current,
+              editors,
+              selection: Editors.Selection.default_selection(editors),
+            },
+          );
+        let marks =
+          switch (old.editors) {
+          | Tutorial({ exercises, _ }) =>
+            List.map(exercises, ~f=TutorialMode.Model.all_tests_passed)
+          | Scratch(_)
+          | Documentation(_)
+          | Exercises(_)
+          | Config(_) => fail("expected Tutorial")
+          };
+        check(list(bool), "check marks", [false, true], marks);
+      },
+    ),
+    test_case(
       "slimming Config entries replaces the syntax and honors drop_results",
       `Quick,
       () => {
