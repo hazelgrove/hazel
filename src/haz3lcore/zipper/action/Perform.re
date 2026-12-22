@@ -454,35 +454,6 @@ let rec go =
       Printer.of_zipper(~holes="", z),
     )
     |> return(CantReparse)
-  | Format(Preferred) =>
-    switch (settings.format_shortcut) {
-    | Language.CoreSettings.FormatShortcut.Nothing => Ok(z)
-    | Language.CoreSettings.FormatShortcut.Indent => Ok(reindent_zipper(z))
-    | Language.CoreSettings.FormatShortcut.Spaces =>
-      go(
-        ~settings,
-        ~statics,
-        ~syntax,
-        ~root,
-        Action.Format(Spacing),
-        {
-          zipper: z,
-          col_target,
-        },
-      )
-    | Language.CoreSettings.FormatShortcut.Breaks =>
-      go(
-        ~settings,
-        ~statics,
-        ~syntax,
-        ~root,
-        Action.Format(Pretty),
-        {
-          zipper: z,
-          col_target,
-        },
-      )
-    }
   | Format(Spacing) =>
     /* Re-indent, then canonicalize within-line spacing. Linebreaks
        and comments untouched; caret restored as in Format(Pretty). */

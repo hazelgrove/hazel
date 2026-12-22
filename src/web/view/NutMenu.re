@@ -249,40 +249,9 @@ let code_display = (~globals: Globals.t): section => {
 };
 
 let editing = (~globals: Globals.t): section => {
-  module FS = Language.CoreSettings.FormatShortcut;
-  let current = globals.settings.core.format_shortcut;
-  let format = (c_label, c_tooltip, mode) => {
-    c_label,
-    c_tooltip,
-    c_active: Poly.equal(current, mode),
-    c_set: globals.inject_global(Set(Settings.Update.FormatShortcut(mode))),
-  };
-  let key = Util.Os.is_mac^ ? "Cmd" : "Ctrl";
   {
     s_name: "Editing",
     s_rows: [
-      Choice(
-        "Format",
-        "What the format shortcut ("
-        ++ key
-        ++ "+S) does. "
-        ++ key
-        ++ "+Shift+S always pretty-prints.",
-        [
-          format("None", "Do not format", FS.Nothing),
-          format("Indent", "Re-indent only", FS.Indent),
-          format(
-            "Spaces",
-            "Re-indent and normalize within-line spacing (linebreaks and comments untouched)",
-            FS.Spaces,
-          ),
-          format(
-            "Breaks",
-            "Full pretty print (may change linebreaks)",
-            FS.Breaks,
-          ),
-        ],
-      ),
       toggle(
         "Auto re-indent",
         globals.settings.core.auto_reindent,

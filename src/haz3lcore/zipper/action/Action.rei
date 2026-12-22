@@ -109,8 +109,7 @@ type indent_gate =
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type format =
   | Spacing
-  | Pretty
-  | Preferred;
+  | Pretty;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type apply_target =
   | All

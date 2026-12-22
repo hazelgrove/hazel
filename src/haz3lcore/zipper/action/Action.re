@@ -154,9 +154,7 @@ type indent_gate =
 type format =
   /* re-indent + canonicalize within-line spacing */
   | Spacing
-  | Pretty
-  /* the cmd+S binding: resolved by CoreSettings.format_shortcut */
-  | Preferred;
+  | Pretty;
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type apply_target =
