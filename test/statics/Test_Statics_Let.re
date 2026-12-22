@@ -3,17 +3,11 @@ open Test_Statics_Prelude;
 open FTemp;
 open Typ;
 
-/* Twelve let-bound functions, each holding the next
-   (EditorWork.nested_functions, which the scaling check in bench/scaling
-   counts at several depths). Every let used to analyze its definition up to
-   four times, so this took 4^n passes. NAME names the i-th function: helpers
-   that all shadow one another (`go`) or a builtin (`length`) are as fast. */
-let nested_lets_are_fast = (~name=Printf.sprintf("f%d"), what) =>
+let checks_in_seconds = (name, code) =>
   Alcotest.test_case(
-    Printf.sprintf("twelve nested %s check in a few seconds", what),
+    name,
     `Quick,
     () => {
-      let code = EditorWork.nested_functions(~name, 12);
       let exp = parse_exp(code);
       let t0 = Stdlib.Sys.time();
       let s = statics(exp);
@@ -30,14 +24,143 @@ let nested_lets_are_fast = (~name=Printf.sprintf("f%d"), what) =>
         Some(int()),
         synthesized_type(s, exp),
       );
-      /* It took over 300 s when each let analyzed its definition up to
-         four times. */
       Alcotest.check(
         Alcotest.bool,
         Printf.sprintf("took %.1f s", dt),
         true,
         Float.(dt < 10.),
       );
+    },
+  );
+
+/* Twelve let-bound functions, each holding the next
+   (EditorWork.nested_functions, which the scaling check in bench/scaling
+   counts at several depths). Every let used to analyze its definition up to
+   four times, so this took 4^n passes, over 300 s. NAME names the i-th
+   function: helpers that all shadow one another (`go`) or a builtin
+   (`length`) are as fast. */
+let nested_lets_are_fast = (~name=Printf.sprintf("f%d"), what) =>
+  checks_in_seconds(
+    Printf.sprintf("twelve nested %s check in a few seconds", what),
+    EditorWork.nested_functions(~name, 12),
+  );
+
+/* The same for functions that call themselves, which took 3^n passes: over
+   a minute. LEVEL(i, inner) is the i-th let, holding INNER. */
+let nested_recursive_lets_are_fast = (what, level) =>
+  checks_in_seconds(
+    Printf.sprintf("twelve nested %s check in a few seconds", what),
+    "let x = 1 in "
+    ++ List.fold_right(List.init(12, ~f=Fn.id), ~init="x", ~f=level),
+  );
+
+/* Programs of let-bound functions that call themselves, each other and the
+   ones around them: annotated, unannotated and mutually recursive, some of
+   them ill typed. FNS and VARS are the names in scope. */
+let rec gen_recursive_lets = (~fns, ~vars, size): QCheck.Gen.t(string) => {
+  open QCheck.Gen;
+  let sp = Printf.sprintf;
+  let call = map2(sp("%s(%s - 1)"), oneof_list(fns), oneof_list(vars));
+  let leaf =
+    oneof_weighted([
+      (3, call),
+      (3, oneof_list(vars)),
+      (1, oneof_list(["1", "true", "?"])),
+    ]);
+  let smaller = (~fns=fns, ~vars=vars, ()) =>
+    gen_recursive_lets(~fns, ~vars, size - 1);
+  let one = {
+    let* f = oneof_list(["f", "g", "h"]);
+    let fns = [f, ...fns];
+    let* def = smaller(~fns, ~vars=["x", ...vars], ());
+    let* body = smaller(~fns, ());
+    oneof_list([
+      sp("let %s = fun x -> (%s) in %s", f, def, body),
+      sp("let %s = fun x : Int -> (%s) + %s(x - 1) in %s", f, def, f, body),
+      sp("let %s : Int -> Int = fun x -> (%s) in %s", f, def, body),
+      sp("let %s : Int -> Bool = fun x -> (%s) in %s", f, def, body),
+      sp("let %s : Int = fun x -> (%s) in %s", f, def, body),
+      sp("let %s(x: Int): Int = (%s) in %s", f, def, body),
+    ]);
+  };
+  let two = {
+    let fns = ["even", "odd", ...fns];
+    let* pat =
+      oneof_list([
+        "even, odd",
+        "even : Int -> Int, odd : Int -> Int",
+        "even, odd : Int -> Int",
+      ]);
+    let* def1 = smaller(~fns, ~vars=["x", ...vars], ());
+    let* def2 = smaller(~fns, ~vars=["y", ...vars], ());
+    let+ body = smaller(~fns, ());
+    sp("let (%s) = (fun x -> %s, fun y -> %s) in %s", pat, def1, def2, body);
+  };
+  size <= 0
+    ? leaf
+    : oneof_weighted([
+        (1, leaf),
+        (1, map2(sp("%s + (%s)"), leaf, smaller())),
+        (
+          1,
+          map3(
+            sp("if %s < 1 then %s else %s"),
+            oneof_list(vars),
+            leaf,
+            smaller(),
+          ),
+        ),
+        (4, one),
+        (1, two),
+      ]);
+};
+
+/* A let's early passes see its binders at other types than its final one (?
+   when unannotated), and may skip what is inside a definition, so an info
+   kept from one of them, or missing, shows here. */
+let qcheck_uses_see_binder_types =
+  QCheck.Test.make(
+    ~name="every use of a variable has the type its binder records",
+    ~count=100,
+    QCheck.make(
+      ~print=Fn.id,
+      QCheck.Gen.(
+        int_range(1, 4)
+        >>= gen_recursive_lets(~fns=["string_of_int"], ~vars=["z"])
+        >|= Printf.sprintf("let z = 1 in %s")
+      ),
+    ),
+    code => {
+      let exp = parse_exp(code);
+      let s = statics(exp);
+      let agrees = (use: Info.exp, x) =>
+        switch (Ctx.lookup_var(use.ctx, x)) {
+        | None => true
+        | Some({ id, typ, _ }) =>
+          Language.Typ.fast_equal(use.syn_ty, typ)
+          && (
+            switch (Statics.Map.lookup_pat(id, s)) {
+            | Some(binder) => Language.Typ.fast_equal(typ, binder.ty)
+            /* a builtin */
+            | None => true
+            }
+          )
+        };
+      let all_agree = ref(true);
+      let check_use = (continue, e: Exp.t) => {
+        switch (e.term) {
+        | Var(x) =>
+          all_agree :=
+            all_agree^
+            && Statics.Map.lookup_exp(Language.Exp.rep_id(e), s)
+            |> Option.exists(~f=use => agrees(use, x))
+        /* Only a variable is a use of one, whatever forms there are. */
+        | _ => ()
+        };
+        continue(e);
+      };
+      ignore(Language.Exp.map_term(~f_exp=check_use, exp));
+      all_agree^;
     },
   );
 
@@ -248,6 +371,20 @@ let tests = (
       ~name=_ => "length",
       "helpers all named length, a builtin",
     ),
+    nested_recursive_lets_are_fast(
+      "annotated recursive functions", (i, inner) =>
+      Printf.sprintf(
+        "let f%d : Int -> Int = fun x -> (%s) + f%d(x - 1) in f%d(1)",
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Quick,
+      qcheck_uses_see_binder_types,
+    ),
     binder_inside(
       "inside its definition, a function has its synthesized type",
       "let foo = fun (x : Int) -> x + ? in foo(1)",
@@ -282,6 +419,17 @@ let tests = (
     builtin_length_inside(
       "a non-recursive let shadowing a builtin sees the builtin inside",
       "let length : Int = fun x -> ? in 1",
+    ),
+    binder_inside(
+      "inside a nested recursive function, the outer one has its synthesized type",
+      "let foo = fun (x : Int) -> let go = fun (y : Int) -> go(y) + foo(?) in go(x) + 1 in foo(1)",
+      Some("Int -> Int"),
+    ),
+    binder_inside(
+      ~var="go",
+      "inside a nested recursive function, it has its synthesized type",
+      "let foo = fun (x : Int) -> let go = fun (y : Int) -> go(y) + foo(?) in go(x) + 1 in foo(1)",
+      Some("Int -> Int"),
     ),
     binder_repaired_everywhere_inside(
       "inside its definition, every kind of info sees the function's type",
