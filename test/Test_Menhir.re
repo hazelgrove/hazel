@@ -27,7 +27,7 @@ let strip_wrap =
 
 /* Two terms, up to what printing one and reading it back loses. */
 let same_term = (e1: Exp.t, e2: Exp.t): bool =>
-  Equality.printed.exp(strip_wrap(e1), strip_wrap(e2));
+  Printed.equal.exp(strip_wrap(e1), strip_wrap(e2));
 
 /* Two readings of one text, up to parentheses and projectors. Nothing was
    printed in between, so this is stricter than `same_term`, which takes any
@@ -583,7 +583,7 @@ let menhir_ast_roundtrip_test = (name: string, exp: AST.exp) =>
           ),
         );
       let parsed_core = to_core(Interface.parse_program(serialized));
-      if (!Equality.printed.exp(core, parsed_core)) {
+      if (!Printed.equal.exp(core, parsed_core)) {
         Alcotest.fail(
           "round-trip mismatch on `"
           ++ serialized
@@ -1601,6 +1601,8 @@ let concave_marker_group = (
 
 /* Menhir AST shrinkers, and converting core types to Menhir's AST. */
 let shrink_and_convert_group = {
+  let exp = testable(MenhirParser.AST.pp_exp, MenhirParser.AST.equal_exp);
+  let pat = testable(MenhirParser.AST.pp_pat, MenhirParser.AST.equal_pat);
   let typ = testable(MenhirParser.AST.pp_typ, MenhirParser.AST.equal_typ);
   let of_core = (t: Typ.t) =>
     t
@@ -1653,6 +1655,147 @@ let shrink_and_convert_group = {
               ~equal=Poly.equal,
               shrinks(shrink_typ, ExplicitNonlabelType: typ),
               ExplicitNonlabelType,
+            ),
+          );
+        },
+      ),
+      /* So a counterexample inside one of these can still get smaller. */
+      test_case(
+        "Shrinking goes inside parentheses, tuples and modules",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          let check_inside = (name, shrink, wraps, before, after) =>
+            List.iteri(wraps, ~f=(i, wrap) =>
+              check(
+                bool,
+                name ++ " " ++ Int.to_string(i),
+                true,
+                List.mem(
+                  ~equal=Poly.equal,
+                  shrinks(shrink, wrap(before)),
+                  wrap(after),
+                ),
+              )
+            );
+          check_inside(
+            "expression",
+            shrink_exp,
+            [
+              e => ParenExp(e),
+              e => IndicationExp(e),
+              e => TupleExp([TupLabel(Label("x"), e)]),
+              e => Module([ModItemLet(WildPat, e)]),
+              e => Module([ModItemExp(e)]),
+              e => Module([ModItemModule(VarMPat("M"), e)]),
+            ],
+            Test(Undefined),
+            Undefined,
+          );
+          check_inside(
+            "module binder",
+            shrink_exp,
+            [mp => Module([ModItemModule(mp, Undefined)])],
+            AscMPat(VarMPat("M"), VoidType),
+            VarMPat("M"),
+          );
+          check_inside(
+            "pattern",
+            shrink_pat,
+            [p => ParenPat(p), p => IndicationPat(p)],
+            ConsPat(WildPat, EmptyHolePat),
+            WildPat,
+          );
+          check_inside(
+            "type",
+            shrink_typ,
+            [
+              t => ParenTyp(t),
+              t => IndicationTyp(t),
+              t => SumTyp([Variant("A", Some(t))]),
+              t => Sig([SigItemLet(AscPat(WildPat, t))]),
+              t => Sig([SigItemType(EmptyHoleTPat, t)]),
+            ],
+            ArrayType(VoidType),
+            VoidType,
+          );
+          /* Each candidate once, and a labeled field never without its tuple. */
+          check(
+            list(exp),
+            "a tuple of one expression",
+            [TupleExp([]), Undefined, Test(Undefined)],
+            shrinks(shrink_exp, TupleExp([Test(Undefined)])),
+          );
+          check(
+            list(exp),
+            "a tuple of one empty tuple expression",
+            [TupleExp([])],
+            shrinks(shrink_exp, TupleExp([TupleExp([])])),
+          );
+          check(
+            list(exp),
+            "a tuple of one labeled expression",
+            [
+              TupleExp([]),
+              Test(Undefined),
+              TupleExp([TupLabel(Label("x"), Undefined)]),
+            ],
+            shrinks(
+              shrink_exp,
+              TupleExp([TupLabel(Label("x"), Test(Undefined))]),
+            ),
+          );
+          check(
+            list(pat),
+            "a tuple of one pattern",
+            [TuplePat([]), WildPat, VarPat("x"), VarPat("y")],
+            shrinks(shrink_pat, TuplePat([VarPat("y")])),
+          );
+          check(
+            list(pat),
+            "a tuple of one empty tuple pattern",
+            [TuplePat([])],
+            shrinks(shrink_pat, TuplePat([TuplePat([])])),
+          );
+          check(
+            list(pat),
+            "a tuple of one labeled pattern",
+            [
+              TuplePat([]),
+              VarPat("y"),
+              TuplePat([TupLabelPat(LabelPat("x"), WildPat)]),
+              TuplePat([TupLabelPat(LabelPat("x"), VarPat("x"))]),
+            ],
+            shrinks(
+              shrink_pat,
+              TuplePat([TupLabelPat(LabelPat("x"), VarPat("y"))]),
+            ),
+          );
+          check(
+            list(typ),
+            "a tuple of one type",
+            [TupleType([]), VoidType, ArrayType(VoidType)],
+            shrinks(shrink_typ, TupleType([ArrayType(VoidType)])),
+          );
+          check(
+            list(typ),
+            "a tuple of one empty tuple type",
+            [TupleType([])],
+            shrinks(shrink_typ, TupleType([TupleType([])])),
+          );
+          check(
+            list(typ),
+            "a tuple of one labeled type",
+            [
+              TupleType([]),
+              ArrayType(VoidType),
+              TupleType([TupLabelType(LabelType("x"), VoidType)]),
+            ],
+            shrinks(
+              shrink_typ,
+              TupleType([
+                TupLabelType(LabelType("x"), ArrayType(VoidType)),
+              ]),
             ),
           );
         },
@@ -1781,6 +1924,55 @@ let shrink_and_convert_group = {
             ],
           )
         )
+      ),
+      test_case("Module terms convert back to the AST", `Quick, () =>
+        MenhirParser.AST.(
+          List.iter(
+            ~f=
+              e =>
+                check(
+                  testable(pp_exp, equal_exp),
+                  "of_core undoes of_menhir_ast",
+                  e,
+                  MenhirParser.Conversion.Exp.(of_core(of_menhir_ast(e))),
+                ),
+            [
+              ModuleExp(
+                AscMPat(VarMPat("M"), TypVar("T")),
+                Undefined,
+                Var("x"),
+              ),
+              Module([
+                ModItemModule(EmptyHoleMPat, Var("x")),
+                ModItemModule(InvalidMPat("_"), Undefined),
+              ]),
+            ],
+          )
+        )
+      ),
+      test_case(
+        "Shrinking a module expression shrinks its binder",
+        `Quick,
+        () => {
+          let with_binder = (mp): MenhirParser.AST.exp =>
+            ModuleExp(mp, EmptyHole, Undefined);
+          MenhirParser.AST.(
+            check(
+              list(testable(pp_exp, equal_exp)),
+              "shrinks",
+              [
+                EmptyHole,
+                Undefined,
+                with_binder(VarMPat("M")),
+                with_binder(AscMPat(VarMPat("x"), TypVar("x"))),
+              ],
+              shrinks(
+                shrink_exp,
+                with_binder(AscMPat(VarMPat("M"), TypVar("x"))),
+              ),
+            )
+          );
+        },
       ),
       /* Menhir has no `⧖` in module binders. */
       test_case("A module binder's multi-hole does not convert", `Quick, () =>

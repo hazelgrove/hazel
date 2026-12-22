@@ -26,14 +26,7 @@ type t =
   | Int(Bigint.t)
   | SInt(int)
   | Nat(Bigint.t)
-  | Float
-      // This equality condition is used to say that two floats are equal if they are equal in the ExpToSegment serialization
-      (
-        [@equal
-          (a, b) =>
-            Printf.(String.equal(sprintf("%f", a), sprintf("%f", b)))
-        ] float,
-      )
+  | Float([@equal FloatUtil.same] float)
   | Bool(bool)
   | String(string);
 
