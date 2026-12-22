@@ -321,11 +321,10 @@ let meet_all: (~empty: t, Ctx.t, list(t)) => option(t);
 
 let is_consistent: (Ctx.t, t, t) => bool;
 
-/**
-   * Determines if one type (`ty1`) is more precise than another type (`ty2`) within a given context (`ctx`).
-   *
-   * @return - `true` if `ty1` is more precise than `ty2`, otherwise `false`.
-   */
+/* Whether `ty1` is at least as precise as `ty2` in `ctx`: whether their meet
+   is `ty1`. Every type is at least as precise as itself and as `?`. An
+   alias, a projection and a `rec` whose body never uses its binder compare
+   as the types they mean. */
 let is_more_precise: (Ctx.t, t, t) => bool;
 
 let get_sum_constructors: (Ctx.t, t) => option(sum_map);
