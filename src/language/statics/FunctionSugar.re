@@ -152,7 +152,7 @@ let add_binder_infos =
         Info.InfoPat({
           ...binder_info,
           user_term: pat,
-          elab_term: StaticsBase.pat_without_secondary(pat),
+          elab_term: pat,
         }),
         m,
       );
