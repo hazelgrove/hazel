@@ -4087,6 +4087,20 @@ let char_selection_tests = [
       mk({|l¦et x = 1 in x|}) @ sel_r(1) @ sel_r_token(8) @ sel_l_token(1),
     ~goal={|l§et x = 1 ¦in x|},
   ),
+  test(
+    ~name="Select by token left from inside the last delimiter of a let",
+    ~acts=mk({|let x = 1 i¦n x|}) @ sel_l(1) @ sel_l_token(8),
+    ~goal={|¦let x = 1 i§n x|},
+  ),
+  test(
+    ~name="Toggle focus with the start inside the last delimiter of a let",
+    ~acts=
+      mk({|let x = 1 i¦n x|})
+      @ sel_l(1)
+      @ sel_l_token(8)
+      @ [Select(ToggleFocus)],
+    ~goal={|§let x = 1 i¦n x|},
+  ),
   /* C. Grow then shrink (round-trip) */
   test(
     ~name="Grow right 2 then shrink left 2 returns to start",

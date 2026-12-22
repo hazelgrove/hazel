@@ -1095,11 +1095,15 @@ module Caret = {
         | Some(p) => p
         | None => failwith("Caret.point: Inner caret with empty selection")
         };
-      let seg = Piece.disassemble(focus_piece);
-      /* Always use the first shard to get origin */
-      let p = List.hd_exn(seg);
+      let shards = Piece.disassemble(focus_piece);
+      /* The caret is in the outermost token of the piece */
+      let p =
+        switch (z.selection.focus) {
+        | Right => List.last_exn(shards)
+        | Left => List.hd_exn(shards)
+        };
       let m = Measured.find_p(~msg="caret_point_charsel", p, measured);
-      switch (Piece.token_of(focus_piece)) {
+      switch (Piece.token_of(p)) {
       | Some(tok) => Measured.point_in_token(m, tok, idx + 1)
       | None => Point.add(m.origin, Point.mk(~row=0, ~col=idx + 1))
       };
@@ -1368,54 +1372,31 @@ let do_towards_point =
 };
 
 let selection_anchor_point = (measured, z: t): option(Point.t) => {
-  switch (Selection.anchor_piece(z.selection)) {
-  | None => None
-  | Some(anchor_piece) =>
-    /* In smart-rounded mode, render the anchor at the outer boundary
-     * of the anchor piece regardless of anchor_caret's inner position.
-     * This lets the partial-token anchor be preserved internally (so
-     * dragging back in restores it) while the current visible
-     * selection rounds up to the whole token. */
-    let anchor_caret: CaretBase.t =
-      z.selection.smart_rounded ? Outer : z.selection.anchor_caret;
-    let seg = Piece.disassemble(anchor_piece);
+  let+ anchor_piece = Selection.anchor_piece(z.selection);
+  /* The anchor is in the piece's outermost token: a piece can be a tile of
+   * several, when a selection takes in all of a form. */
+  let shards = Piece.disassemble(anchor_piece);
+  let p =
     switch (z.selection.focus) {
-    | Right =>
-      /* Anchor is at the LEFT end */
-      let p = List.hd_exn(seg);
-      let m = Measured.find_p(~msg="selection_anchor_point", p, measured);
-      switch (anchor_caret) {
-      | CaretBase.Outer => Some(m.origin)
-      | CaretBase.Inner(idx) =>
-        Some(
-          switch (Piece.token_of(p)) {
-          | Some(tok) => Measured.point_in_token(m, tok, idx + 1)
-          | None => Point.add(m.origin, Point.mk(~row=0, ~col=idx + 1))
-          },
-        )
-      };
-    | Left =>
-      /* Anchor is at the RIGHT end */
-      let p = List.last_exn(seg);
-      let m = Measured.find_p(~msg="selection_anchor_point", p, measured);
-      switch (anchor_caret) {
-      | CaretBase.Outer => Some(m.last)
-      | CaretBase.Inner(idx) =>
-        let p_first = List.hd_exn(seg);
-        let m_first =
-          Measured.find_p(
-            ~msg="selection_anchor_point_origin",
-            p_first,
-            measured,
-          );
-        Some(
-          switch (Piece.token_of(p_first)) {
-          | Some(tok) => Measured.point_in_token(m_first, tok, idx + 1)
-          | None => Point.add(m_first.origin, Point.mk(~row=0, ~col=idx + 1))
-          },
-        );
-      };
+    | Right => List.hd_exn(shards)
+    | Left => List.last_exn(shards)
     };
+  let m = Measured.find_p(~msg="selection_anchor_point", p, measured);
+  /* In smart-rounded mode, render the anchor at the outer boundary
+   * of the anchor piece regardless of anchor_caret's inner position.
+   * This lets the partial-token anchor be preserved internally (so
+   * dragging back in restores it) while the current visible
+   * selection rounds up to the whole token. */
+  let anchor_caret: CaretBase.t =
+    z.selection.smart_rounded ? Outer : z.selection.anchor_caret;
+  switch (anchor_caret, z.selection.focus) {
+  | (Outer, Right) => m.origin
+  | (Outer, Left) => m.last
+  | (Inner(idx), Left | Right) =>
+    switch (Piece.token_of(p)) {
+    | Some(tok) => Measured.point_in_token(m, tok, idx + 1)
+    | None => Point.add(m.origin, Point.mk(~row=0, ~col=idx + 1))
+    }
   };
 };
 
