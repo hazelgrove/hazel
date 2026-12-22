@@ -344,25 +344,10 @@ and remold_typ_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
         remold_typ_uni(snd(ProjectorCore.shapes(p)), tl, parent_sorts);
       ([hd, ...remolded], shape, rest);
     | Tile(t) =>
-      /* If we encounter ; and Mod or Sig is a parent sort, return to let the parent
-         handle it as ModSeq/SigSeq. This handles cases like `type T = Int;` where ;
-         follows a Typ child of ModType or SigType. */
       switch (remold_tile(Typ, shape, t)) {
-      | None
-          when
-            Tile.is_semi(t)
-            && List.exists(
-                 ~f=
-                   fun
-                   | Sort.Mod
-                   | Sort.Sig => true
-                   | _ => false,
-                 parent_sorts,
-               ) => (
-          [],
-          shape,
-          seg,
-        )
+      /* No type form: the parent goes on from here. Among the members of a
+         module or signature this includes the `;` after a type, as in
+         `type T = Int;`, which the parent reads as ModSeq or SigSeq. */
       | None => ([], shape, seg)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
