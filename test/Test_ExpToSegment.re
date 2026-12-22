@@ -435,6 +435,32 @@ let tests = (
         ],
       )
     ),
+    /* The evaluator keeps lexemes, so the stepper must keep the same ones:
+       an unknown operator, and an explicit `?` (other holes print as `_`
+       here, to tell them apart). */
+    test_case("The stepper's result prints as the evaluator's", `Quick, () =>
+      List.iter(
+        ~f=
+          src => {
+            open Test_Evaluator_Prelude;
+            let e = elaborate(parse_exp(src));
+            let print = e =>
+              Printer.of_segment(~holes="_", exp_to_segment(e));
+            switch (full_small_step_reduction(e)) {
+            | StepLimitExceeded => fail(src ++ ": did not finish")
+            | LimitedCompleted((stepped, _)) =>
+              check(string, src, print(evaluate(e)), print(stepped))
+            };
+          },
+        [
+          "let x = ? in x",
+          "(?)",
+          "let x = 1 + 1 in 0 w x",
+          "(fun x -> x w 2)(1 + 1)",
+          "1; (2 w 3)",
+        ],
+      )
+    ),
     test_case("Void type round-trips through MakeTerm", `Quick, () => {
       type_equivalent_to_make_term("Void")
     }),
