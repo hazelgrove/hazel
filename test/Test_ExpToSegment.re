@@ -2445,6 +2445,8 @@ let hole_operator_tests = (
     reads_back_test("1 : (a > b !!! c)", "1:(a > b !!! c)"),
     reads_back_test("fun x !!! y !!! z -> 1", "fun x !!! y !!! z -> 1"),
     reads_back_test("fun (x !!! y) !!! z -> 1", "fun (x !!! y) !!! z -> 1"),
+    reads_back_test("type (a !!! b) = Int in 1", "type (a !!! b) = Int in 1"),
+    reads_back_test("type a !!! b = Int in 1", "type a !!! b = Int in 1"),
     roundtrip_incomplete_test(
       "Stray test in a list type",
       "1 : [test a -> b]",
@@ -2455,6 +2457,11 @@ let hole_operator_tests = (
     ),
     roundtrip_test("Arrow after an operator in a type", "1 : (a > b -> c)"),
     roundtrip_test("Arrow in a list type", "1 : [a > b -> c]"),
+    roundtrip_test("Grouped type binder", "type (a !!! b) = Int in 1"),
+    roundtrip_test(
+      "Grouped type binder, spaced",
+      "type ( a !!! b ) = Int in 1",
+    ),
     roundtrip_incomplete_test("Arrow in an open type", "1 : (a > b -> c"),
     test_case(
       "Stripping delimiters from a long program",

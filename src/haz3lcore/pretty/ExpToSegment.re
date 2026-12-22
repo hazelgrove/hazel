@@ -2852,6 +2852,12 @@ let hole_pieces =
   switch (op_lexeme(ann), segs) {
   | (Some(op), [x]) => [pre_op_tile(rep_id, sort, op), ...x]
   | (Some(op), [l, r]) => l @ [op_tile(rep_id, sort, op)] @ r
+  /* A type binder's lone piece with no operator before it was inside a tile
+     the term does not keep, `(a !!! b)`: bare, the hole would read back as
+     the piece. */
+  | (None, [x]) when sort == TPat => [
+      mk_form(~secondary, ~sort, Parens, rep_id, [x]),
+    ]
   /* no operator (one has one operand or two: see MakeTerm.lone_op) */
   | (None, _)
   | (Some(_), [])
