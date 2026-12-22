@@ -457,27 +457,6 @@ let paren_typ_assoc_at =
       ? Typ.fresh(Parens(typ)) : typ
   };
 
-/* Whether a `test` is written somewhere in e. */
-let contains_test = (e: Exp.t): bool => {
-  exception Found;
-  switch (
-    Exp.map_term(
-      ~f_exp=
-        (continue, e) =>
-          switch (e.term) {
-          | Test(_)
-          | HintedTest(_) => raise(Found)
-          /* not a test itself: look inside */
-          | _ => continue(e)
-          },
-      e,
-    )
-  ) {
-  | _ => false
-  | exception Found => true
-  };
-};
-
 /* Whether some part of e is missing a delimiter. Parens around it can't
    nest with the delimiter it has: `(module M = { … ) }`. */
 let has_incomplete = (e: Exp.t): bool => {
@@ -736,23 +715,15 @@ let rec parenthesize =
   | Asc(e, _) => parenthesize(~already_paren, e) // skip ascription if not showing
   | Test(e) => Test(parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
   | HintedTest(e, hint) =>
-    /* A hint with a `test` of its own in it is parenthesized: otherwise
-       that `test` completes HintedTest's own `test` shard during LTR insert
-       instead of expanding a nested Test. Any other hint prints as
-       written. */
-    let hint = parenthesize(hint);
+    /* TODO(#2755): a hint with a `test` in it has no spelling that reads
+       back. The editor gives the first `test` after `hint` to the unfinished
+       hint, also from inside parentheses, and Menhir reads only a string as
+       a hint. So a hint prints as it is, whatever is in it. */
     HintedTest(
       parenthesize(e) |> paren_at(Precedence.min),
-      switch (hint.term) {
-      | Parens(_) => hint
-      /* any other form: only a `test` in it matters, and only where
-         parens are added at all */
-      | _ when parenthesization == Defensive && contains_test(hint) =>
-        paren_at(Precedence.max, hint)
-      | _ => hint
-      },
+      parenthesize(hint),
     )
-    |> rewrap;
+    |> rewrap
   | Parens(e) => Parens(parenthesize(~already_paren=true, e)) |> rewrap
   | Projector(data, e) =>
     Projector(data, parenthesize(e) |> paren_at(Precedence.min)) |> rewrap

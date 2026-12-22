@@ -1261,6 +1261,40 @@ let roundtrip_defensive_paren_tests = (
         check_type(prod([face, int()]), "(^w^, Int)");
       },
     ),
+    test_case(
+      "A test in a hint has no spelling that reads back (#2755)",
+      `Quick,
+      () => {
+        module Fresh = IdTagged.FreshGrammar;
+        let test_in_hint = hint => Fresh.Exp.(hinted_test(bool(true), hint));
+        let inner = Fresh.Exp.(test(bool(false)));
+        List.iter(
+          [
+            (test_in_hint(inner), "hint test false end test true end"),
+            (
+              test_in_hint(Fresh.Exp.parens(inner)),
+              "hint (test false end) test true end",
+            ),
+          ],
+          ~f=((exp, expected)) => {
+            let printed = print_seg(exp_to_segment(exp));
+            check(string, "printed", expected, printed);
+            let read_back =
+              Parser.to_term(printed, ~root=Exp) |> Option.value_exn;
+            let eq =
+              Equality.(
+                equality({
+                  ...syntactic_settings,
+                  ignore_parens: true,
+                })
+              );
+            /* Once this fails, the syntax for hints has changed: check the
+               read-back instead, and add hints to its generators. */
+            check(bool, "reads back", false, eq.exp(exp, read_back));
+          },
+        );
+      },
+    ),
     /* Menhir reads a labeled type only in parens, after a module binder as
        after a pattern. */
     test_case(
