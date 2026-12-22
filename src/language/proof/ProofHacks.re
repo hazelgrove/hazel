@@ -80,11 +80,10 @@ let replace_exp_id = (id: Id.t, exp: Exp.t, new_exp: Exp.t) =>
 
 let rec exp_to_pat = (exp: Exp.t): Pat.t => {
   let term = exp |> Exp.term_of;
-  let rewrap: Pat.term => Pat.t =
-    term => {
-      term,
-      annotation: exp.annotation,
-    };
+  let rewrap: Pat.term => Pat.t = term => {
+    term,
+    annotation: exp.annotation,
+  };
   switch (term) {
   | Invalid(x) => rewrap(Invalid(x))
   | EmptyHole => rewrap(EmptyHole)
@@ -139,11 +138,10 @@ let rec exp_to_pat = (exp: Exp.t): Pat.t => {
 
 let rec pat_to_exp = (pat: Pat.t): Exp.t => {
   let term = pat |> Pat.term_of;
-  let rewrap: Exp.term => Exp.t =
-    term => {
-      term,
-      annotation: pat.annotation,
-    };
+  let rewrap: Exp.term => Exp.t = term => {
+    term,
+    annotation: pat.annotation,
+  };
   switch (term) {
   | Invalid(x) => rewrap(Invalid(x))
   | EmptyHole => rewrap(EmptyHole)
@@ -204,7 +202,7 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
           "dhpat_extend_ctx ExplicitNonlabel shouldn't show up since they should only show up in in tuplabels below",
         ),
       )
-    | TupLabel({term: ExplicitNonlabel, _}, dhpat) =>
+    | TupLabel({ term: ExplicitNonlabel, _ }, dhpat) =>
       dhpat_var_entry(dhpat, ty)
     | TupLabel(_, dp1) =>
       switch (ty'.term) {
@@ -225,7 +223,7 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
         );
       let* l =
         List.map2_exn(l1, ts, ~f=(dhp, typ) => {dhpat_var_entry(dhp, typ)})
-        |> OptUtil.sequence;
+        |> Option.all;
       Some(List.concat(l));
     | Cons(dhp1, dhp2) =>
       let* t = MatchedTyp.list_strict(ctx, ty);
@@ -235,7 +233,7 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
     | ListLit(l) =>
       let* t = MatchedTyp.list_strict(ctx, ty);
       let* l =
-        List.map(~f=dhp => {dhpat_var_entry(dhp, t)}, l) |> OptUtil.sequence;
+        List.map(~f=dhp => {dhpat_var_entry(dhp, t)}, l) |> Option.all;
       Some(List.concat(l));
     | Ap(f, dhp) =>
       let* name = Pat.ctr_name(f);
@@ -297,8 +295,7 @@ let rec get_inductive_hypotheses = (m, t, pat) => {
 and get_inductive_hypotheses_inner' = (m, t, pat) => {
   let is_correct_type =
     Statics.Map.ty_of(Pat.rep_id(pat), m)
-    |> Option.map(~f=Typ.fast_equal(t))
-    |> Option.value(~default=false);
+    |> Option.exists(~f=Typ.fast_equal(t));
   (is_correct_type ? [pat] : []) @ get_inductive_hypotheses(m, t, pat);
 }
 and get_inductive_hypotheses_inner = (m, t, pat) =>
@@ -356,7 +353,7 @@ let rec replace_exp =
   let uses_blacklist_var = (exp: Exp.t, blacklist_vars) => {
     let coctx =
       switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
-      | Some({co_ctx, _}) => co_ctx
+      | Some({ co_ctx, _ }) => co_ctx
       | None => CoCtx.empty
       };
     CoCtx.has_any(coctx, blacklist_vars);

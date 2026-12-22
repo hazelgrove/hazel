@@ -10,7 +10,7 @@ module Model = CodeWithStatics.Model;
 
 module View = {
   let view = (model: Model.t, show_relative_numbers: bool, selected: bool) => {
-    let {editor: {syntax: {measured, _}, state: {zipper, _}, _}, _}: Model.t = model;
+    let { editor: { syntax: { measured, _ }, state: { zipper, _ }, _ }, _ }: Model.t = model;
     let num_rows = List.length(measured.piece_rows);
     let empty_row = row => {
       let result = List.nth(List.rev(measured.piece_rows), row);
@@ -23,7 +23,7 @@ module View = {
       | None => true // The row doesn't actually exist, hence it's empty
       };
     };
-    let Point.{row, _} = Zipper.Caret.point(measured, zipper);
+    let Point.{ row, _ } = Zipper.Caret.point(measured, zipper);
     let cursor_row_index = row;
     /*
      Recursively builds a list of line numbers for display, skipping empty rows.

@@ -3,6 +3,27 @@ open FTemp;
 open Typ;
 open Util;
 
+/* Issue 1547: checks that the program reports exactly one
+   CtrPatMissingArg("B") and exactly `extra` other marks, across all sorts. */
+let ctr_pat_missing_arg = (~extra=0, name, code) =>
+  Alcotest.test_case(
+    name,
+    `Quick,
+    () => {
+      let marks =
+        errors(statics(parse_exp(code))) |> List.concat_map(~f=snd);
+      let (missing, others) =
+        List.partition_tf(
+          marks,
+          ~f=equal_mark(Language.Mark.CtrPatMissingArg("B")),
+        );
+      Alcotest.(
+        check(int, "CtrPatMissingArg(B) reports", 1, List.length(missing))
+      );
+      Alcotest.(check(int, "other marks", extra, List.length(others)));
+    },
+  );
+
 let tests = (
   "Statics.Sums",
   [
@@ -270,6 +291,52 @@ end
       {|
     type YoDawg = Yo(Int) + Dawg(Bool) in
     case Yo(1) | ^^fold(Yo)(x) => x | _ => 0 end
+    |},
+      Some(int()),
+    ),
+    /* Issue 1547: a constructor that takes an argument cannot be used
+       as a pattern without one, whatever the scrutinee's type. */
+    ctr_pat_missing_arg(
+      ~extra=1, // the pattern's type T is not the scrutinee's Int -> T
+      "constructor pattern missing argument: arrow scrutinee",
+      {|
+    type T = +A + B(Int) in
+    let x : Int -> T = ? in
+    case x | B => 1 | A => 2 end
+    |},
+    ),
+    ctr_pat_missing_arg(
+      "constructor pattern missing argument: unknown scrutinee",
+      {|
+    type T = +A + B(Int) in
+    case ? | B => 1 | A => 2 end
+    |},
+    ),
+    ctr_pat_missing_arg(
+      "constructor pattern missing argument: sum scrutinee",
+      {|
+    type T = +A + B(Int) in
+    case (A : T) | B => 1 | A => 2 end
+    |},
+    ),
+    /* An ascription is not an application head, so `(B : Int -> T)` as a
+       bare pattern is still missing its argument. */
+    ctr_pat_missing_arg(
+      ~extra=1, // the head's Int -> T is not the scrutinee's T
+      "constructor pattern missing argument: ascribed head",
+      {|
+    type T = +A + B(Int) in
+    case (A : T) | (B : Int -> T) => 1 | A => 2 end
+    |},
+    ),
+    fully_consistent_typecheck(
+      "applied and nullary constructor patterns on sum and arrow scrutinees",
+      {|
+    type T = +A + B(Int) in
+    let f : Int -> T = ? in
+    case f | g => 0 end +
+    case (A : T) | A => 1 | (B)(n) => n end +
+    case (A : T) | ^^fold(B)(n) => n | _ => 0 end
     |},
       Some(int()),
     ),
