@@ -189,7 +189,7 @@ let rec pair_value_ty = (t: Typ.t): option(Typ.t) =>
    definition. */
 let realized_livelit_sig =
     (~ctx: Ctx.t, ~types: list((string, Typ.t))): option(Typ.t) =>
-  switch (Ctx.lookup_alias(ctx, "Livelit")) {
+  switch (Ctx.lookup_alias(ctx, TyVar.of_written("Livelit"))) {
   | Some(ty) =>
     switch (Typ.term_of(ty)) {
     | Sig(items) =>
@@ -249,7 +249,7 @@ let rec detect =
       | Ok(d) =>
         Ok({
           ...d,
-          tparam: Some(a),
+          tparam: Some(TyVar.written(a)),
         })
       | Error(_) as e => e
       };

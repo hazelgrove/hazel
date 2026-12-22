@@ -2804,7 +2804,8 @@ let is_syn_switch = (ty: t): bool =>
   | ProdProjection(_)
   | ProdExtension(_)
   | ExplicitNonlabel
-  | Sig(_) => false
+  | Sig(_)
+  | Splice(_) => false
   };
 
 let rec is_ana_atom = (ty: t) =>
@@ -2853,8 +2854,7 @@ let rec is_syn_plus = (ty: t): bool =>
   | Sum(_)
   | ProdProjection(_)
   | ProdExtension(_)
-  | Sig(_)
-  | Splice(_) => false
+  | Sig(_) => false
   };
 
 let rec is_arrow_like = (ty: t): bool =>
