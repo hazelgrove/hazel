@@ -89,7 +89,7 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
           meets the types of module expressions. */
        let body =
          Typ.desugar_sig(ctx_def, def)
-         |> Kinding.erase_kind_errors(~any_kind=true, ctx_def);
+         |> Kinding.erase_kind_errors(~any_kind=true, ~hold=true, ctx_def);
        let typ_fun =
          switch (params) {
          | [] => body

@@ -268,10 +268,17 @@ let meet_type_provenance =
   | (Internal, SynSwitch) => SynSwitch
   /* An unknown the user wrote as a token (an unbound type name, made
      unknown by unbound_to_unknown, or an invalid one) keeps the token,
-     which says what the unknown was written as. A displayed type does
-     not show it (forget_tokens). */
-  | (Hole(Invalid(_)) as written, SynSwitch | Internal)
-  | (SynSwitch | Internal, Hole(Invalid(_)) as written) => written
+     which says what the unknown was written as, as does one that stands
+     for an ill-kinded type (ill_kinded). A displayed type does not show
+     it (forget_tokens). */
+  | (
+      Hole(Invalid(_) | MultiHole([Typ(_)])) as written,
+      SynSwitch | Internal,
+    )
+  | (
+      SynSwitch | Internal,
+      Hole(Invalid(_) | MultiHole([Typ(_)])) as written,
+    ) => written
   | (Internal | Hole(_), _)
   | (_, Hole(_)) => Internal
   | (SynSwitch, SynSwitch) => SynSwitch
@@ -340,8 +347,13 @@ let match_tup_label = ty => {
   };
 };
 
+let ill_kinded = (at_unknown_args: t): t =>
+  Unknown(Hole(MultiHole([Typ(at_unknown_args)]))) |> temp;
+
 let rec free_vars = (~bound=[], ty: t): list(TyVar.t) =>
   switch (term_of(ty)) {
+  /* The type an ill-kinded one is held as is used where the `?` is */
+  | Unknown(Hole(MultiHole([Typ(ty)]))) => free_vars(~bound, ty)
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -476,6 +488,8 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
     | Atom(_) => ty
     | Label(name) => Grammar.Label(name) |> rewrap
     | ExplicitNonlabel => ExplicitNonlabel |> rewrap
+    | Unknown(Hole(MultiHole([Typ(ty)]))) =>
+      Unknown(Hole(MultiHole([Typ(subst(s, x, ty))]))) |> rewrap
     | Unknown(prov) => Unknown(prov) |> rewrap
     | Arrow(ty1, ty2) =>
       Arrow(subst(s, x, ty1), subst(s, x, ty2)) |> rewrap
@@ -585,7 +599,7 @@ let forget_tokens = (ty: t): t =>
     ~f_typ=
       (continue, ty: t) =>
         switch (ty.term) {
-        | Unknown(Hole(Invalid(_))) => {
+        | Unknown(Hole(Invalid(_) | MultiHole([Typ(_)]))) => {
             ...ty,
             term: Unknown(Internal),
           }
@@ -2382,6 +2396,9 @@ let rec normalize =
     | None => ty
     }
   | Var(_) => ty
+  /* Held (ill_kinded), so its names leave their scope as others do */
+  | Unknown(Hole(MultiHole([Typ(ty)]))) =>
+    Unknown(Hole(MultiHole([Typ(normalize(ctx, ty))]))) |> rewrap
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -3071,9 +3088,23 @@ let unfold_recursive = (ctx: Ctx.t, ty: t): option(t) => {
    non-uniform recursion) arguments. The unrolling need not be a sum
    itself: `type T = Either(T(Int), _)` unfolds at `Bool` to
    `Either(T(Int), Bool)`, a sum once reduced. A loop
-   (`type T(a) = Id(T(a))`) has no constructors. */
-let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) =>
-  Option.bind(unfold_recursive(ctx, ty), ~f=ty =>
+   (`type T(a) = Id(T(a))`) has no constructors. The `?` in place of an
+   ill-kinded type has those of the type function it holds, so that
+   `Done(3)` at `M.Res(Int)`, which lacks an argument, is no unknown name:
+   `M`'s constructors are found by the expected type alone. Only once, as
+   `type T(a) = T(a, a)` holds itself. */
+let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
+  let held = (ty: t): t =>
+    switch (term_of(ty)) {
+    | Unknown(Hole(MultiHole([Typ(ty)]))) => ty
+    /* Every other form is the type itself. */
+    | _ => ty
+    };
+  let unfolded =
+    Option.bind(unfold_recursive(ctx, ty), ~f=ty =>
+      unfold_recursive(ctx, held(ty))
+    );
+  Option.bind(unfolded, ~f=ty =>
     switch (term_of(ty)) {
     | Sum(sm) => Some(sm)
     | Unknown(_)
@@ -3099,6 +3130,7 @@ let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) =>
     | Sig(_) => None
     }
   );
+};
 
 let rec is_syn = (ty: t): bool =>
   switch (ty |> term_of) {

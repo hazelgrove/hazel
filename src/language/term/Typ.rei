@@ -120,6 +120,12 @@ let subst: (t, TPat.t, t) => t;
    callers check the arity first. */
 let subst_many: (list(t), list(TPat.t), t) => t;
 
+/* The `?` that statics checks against in place of an ill-kinded type
+   (Kinding.erase_kind_errors). It holds the type function that was written,
+   at unknown arguments: any type is consistent with it, but the function
+   still says which constructors its values have. */
+let ill_kinded: t => t;
+
 /* ty with each type name ctx does not bind replaced by the unknown type,
    so a binding added to ctx later cannot capture it. */
 let unbound_to_unknown: (Ctx.t, t) => t;
@@ -127,8 +133,9 @@ let unbound_to_unknown: (Ctx.t, t) => t;
 /* ty as it is displayed: each unknown that keeps the token it was written
    as (an unbound type name, or an invalid one) made an unknown that keeps
    none. Displayed, the token would read as a type of that name, which a
-   bound type shown beside it may be. Terms held as the user wrote them (a
-   multihole's, a proof type's) keep theirs. */
+   bound type shown beside it may be. One that stands for an ill-kinded
+   type (ill_kinded) no longer says for which. Terms held as the user wrote
+   them (a multihole's, a proof type's) keep theirs. */
 let forget_tokens: t => t;
 
 /* When `name` is bound in ctx, the renaming of it to bind it under

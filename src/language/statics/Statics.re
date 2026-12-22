@@ -4231,7 +4231,7 @@ and utyp_to_ty_and_info_map =
     (~ctx, ~ancestors, utyp: Typ.t, m: Map.t): (Info.typ, Typ.t, Map.t) => {
   let (info, m) = utyp_to_info_map(~ctx, ~ancestors, utyp, m);
   let ty =
-    Kinding.erase_kind_errors(ctx, info.user_term)
+    Kinding.erase_kind_errors(~hold=true, ctx, info.user_term)
     |> Typ.desugar_sig(ctx)
     |> Typ.unbound_to_unknown(ctx);
   (info, ty, m);

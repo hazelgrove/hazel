@@ -568,6 +568,48 @@ let x : Either(Int) = A(3) in x
       },
     ),
     test_case(
+      "a module's ill-kinded type still has its constructors",
+      `Quick,
+      () => {
+        let m = "module M = { type Res(a, b) = + Fail(a) + Done(b) } in ";
+        /* The names marked as no constructor, and how many other errors. */
+        let errors = src =>
+          List.partition_map(static_errors(m ++ src), ~f=mark =>
+            switch (mark) {
+            | Mark.FreeConstructor(name) => Either.First(name)
+            /* Any other error is counted. */
+            | _ => Either.Second()
+            }
+          )
+          |> (((free, others)) => (free, List.length(others)));
+        let shows = (expected, src) =>
+          check(pair(list(string), int), src, expected, errors(src));
+        let once = shows(([], 1));
+        once("let x : M.Res(Int) = Done(3) in x");
+        once("let x : M.Res = Done(3) in x");
+        once("let x : (M.Res(Int), Int) = (Done(3), 4) in x");
+        once("let f : Int -> M.Res(Int) = fun n -> Done(n) in f");
+        once("type T = M.Res(Int) in let x : T = Done(3) in x");
+        once(
+          "let f : poly t -> t -> M.Res(t) = typfun t -> fun z -> Done(z) in f",
+        );
+        once("(Done(3) : M.Res(Int))");
+        once(
+          "fun r : M.Res(Int) -> case r | Done(x) => x | Fail(_) => 0 end",
+        );
+        /* It is still consistent with any type. */
+        once("let x : M.Res(Int) = 3 in x");
+        /* A name the type does not declare is unknown all the same. */
+        shows((["Dnoe"], 1), "let x : M.Res(Int) = Dnoe(3) in x");
+        shows((["Done"], 0), "let x : ? = Done(3) in x");
+        /* `R(a, a)` holds `R(?)`, which is `R(a, a)` once more. */
+        shows(
+          (["Foo"], 1),
+          "type R(a) = R(a, a) in let x : R(Int) = Foo(1) in x",
+        );
+      },
+    ),
+    test_case(
       "Either((Int, Bool)) reports arity mismatch, not partial application",
       `Quick,
       () => {

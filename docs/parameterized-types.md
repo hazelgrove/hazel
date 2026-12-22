@@ -47,7 +47,10 @@ partial application defers its missing arguments explicitly with `_` (see
 
 An annotation with a kind error is marked once, at the ill-kinded part;
 that part then stands for `?`, so `let x : Either(Int) = A(3)` does not
-also report a mismatch on `A(3)`. A type hole applied to arguments,
+also report a mismatch on `A(3)`. The `?` still has the constructors of the
+type function written there: `let x : M.Res(Int) = Done(3)`, one argument
+short, does not report `Done`, a constructor of module `M`'s type that only
+the annotation can find, as an unknown name. A type hole applied to arguments,
 `?(Int)`, is a hole, just as an applied expression hole `?(1)` is.
 
 Recursive aliases remain implicit, matching existing Hazel type aliases:
@@ -342,7 +345,9 @@ matching kind).
 or kinds of arguments, or whose callee is not a type function. Statics
 analyzes annotations, type arguments and alias definitions against the
 erased type, so each kind error is marked once, at its own site, instead
-of cascading into a mismatch on the annotated term.
+of cascading into a mismatch on the annotated term. Each such `?` holds the
+type function it replaces, at unknown arguments (`Typ.ill_kinded`), and
+`Typ.get_sum_constructors` looks for constructors there.
 
 ## Schemas of parameterized constructors
 
