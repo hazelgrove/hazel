@@ -2547,7 +2547,13 @@ and uexp_to_info_map =
            * effective co_ctx at fun_id is the Fun's co_ctx with pat-bound
            * vars removed; otherwise reuse_check at fun_id permanently fails
            * because the recursive name has no provenance in any reuse_map,
-           * and every transitive cache hit downstream dies with it. */
+           * and every transitive cache hit downstream dies with it.
+           *
+           * With a pattern of several names, its elaboration is the FixF
+           * too, not the Fun: every recursive read of a name matches that
+           * pattern again, annotations and all, so the closures depend on
+           * it, which reuse_check must see. A single variable is bound
+           * without its annotation (Transition). */
           let m =
             switch (Id.Map.find(m, fun_id)) {
             | Some(Info.InfoExp(info)) =>
@@ -2555,6 +2561,9 @@ and uexp_to_info_map =
                 [fun_id],
                 Info.InfoExp({
                   ...info,
+                  elab_term:
+                    Option.is_some(Pat.is_var(p_elab))
+                      ? info.elab_term : fixf,
                   co_ctx: CoCtx.mk(ctx, p_ana.ctx, info.co_ctx),
                 }),
                 m,

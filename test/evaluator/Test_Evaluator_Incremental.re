@@ -2100,6 +2100,22 @@ let test_pattern_annotation_edit = () => {
   );
 };
 
+/* In a recursive definition of several names, each read of a name inside it
+ * matches the definition against the pattern again, so `h`'s closure holds
+ * the annotation of `g`, though the definition says nothing of it. */
+let test_recursive_pattern_annotation_edit = () => {
+  let exp =
+    parse_exp(
+      {|let y : ? = "s" in
+let (g : Int -> Int, h) = (fun n -> y, fun n -> g(n)) in h(1)|},
+    );
+  check_edit(
+    ~expected={|"s"|},
+    exp,
+    replace_annotation(~from="Int -> Int", ~to_="Int -> String", exp),
+  );
+};
+
 /* Under an annotation that stays, what is inside is reused as before. */
 let test_annotated_reuses_after_unrelated_edit = () => {
   let exp =
@@ -2367,6 +2383,11 @@ let tests = (
       "Editing a pattern's annotation re-evaluates what reads its variables",
       `Quick,
       test_pattern_annotation_edit,
+    ),
+    test_case(
+      "Editing a recursive pattern's annotation re-evaluates the definition",
+      `Quick,
+      test_recursive_pattern_annotation_edit,
     ),
     test_case(
       "An annotated definition is reused after an unrelated edit",
