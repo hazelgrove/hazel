@@ -12,7 +12,7 @@ type t =
   | Erased(Util.Direction.t)
   | Other;
 
-/* An edit that can share a step. */
+/* An edit that can share a step, or a caret move, which ends one. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type edit;
 
@@ -20,8 +20,9 @@ type edit;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type tail;
 
-/* None for an action that is always a step of its own. `before` must be
-   calculated: a projector is found through its cached syntax. */
+/* None for an action that is always a step of its own, or that is no edit and
+   leaves the caret alone. `before` must be calculated: a projector is found
+   through its cached syntax. */
 let of_action:
   (
     Haz3lcore.Action.t,

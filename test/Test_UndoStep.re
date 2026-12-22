@@ -188,6 +188,34 @@ let tests = (
       ["ab|", "|"],
     ),
     undos(
+      "a caret move inside a word ends a step too",
+      typed("abcd")
+      @ times(2, left)
+      @ typed("x")
+      @ [left, right]
+      @ typed("y"),
+      ["abx|cd", "ab|cd", "|"],
+    ),
+    undos(
+      "so does a click where the caret is",
+      typed("ab")
+      @ [
+        act(
+          Move(
+            Point(
+              {
+                row: 0,
+                col: 2,
+              },
+              None,
+            ),
+          ),
+        ),
+      ]
+      @ typed("c"),
+      ["ab|", "|"],
+    ),
+    undos(
       "typing over a selection is a step",
       typed("ab")
       @ [act(Select(Resize(Local(Left, ByChar))))]

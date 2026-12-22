@@ -36,8 +36,9 @@ type t =
   | Other;
 
 /* Where an edit starts or ends. The code around the caret is compared as an
-   object: every edit and every caret move makes a new one, and nothing else
-   does. A text field does not report its caret, so there the place is the
+   object: every edit makes a new one, and nothing else but a caret move does.
+   A caret move within a token keeps it, so a caret move also ends the step by
+   itself (History). A text field does not report its caret, so there the place is the
    offset, in graphemes, at which the text changed. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type place =
@@ -47,7 +48,8 @@ type place =
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type edit = {
   did: t,
-  /* None: it replaces a selection, so it continues nothing */
+  /* None: it replaces a selection or only moves the caret, so it continues
+     nothing */
   from: option(place),
   upto: place,
 };
@@ -160,6 +162,14 @@ let of_action =
   | Destruct(Local(d, ByChar)) => caret_edit(Erased(d))
   /* Shift+Backspace: a plain backspace, or at the start of a line a dedent */
   | AdjustIndent(d, AtBoundary) => caret_edit(Erased(d))
+  | Move(_)
+  | Select(_)
+  | Unselect(_) =>
+    Some({
+      did: Other,
+      from: None,
+      upto: Caret(after.state.zipper.relatives, after.state.zipper.caret),
+    })
   /* The text area is the one projector that commits at each key press. */
   | Project(SetSyntax(idx, TextArea, seg)) =>
     open OptUtil.Syntax;
@@ -195,9 +205,6 @@ let of_action =
   | Paste(_)
   | Copy
   | Cut
-  | Move(_)
-  | Select(_)
-  | Unselect(_)
   | Put_down
   | ApplyCompletion(_)
   | Introduce

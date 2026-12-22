@@ -264,6 +264,8 @@ module Update = {
           model: {
             ...model,
             current: current.model,
+            /* a caret move */
+            tail: Option.is_some(current.edit) ? None : model.tail,
           },
         };
       };
