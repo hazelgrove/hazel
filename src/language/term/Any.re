@@ -46,6 +46,23 @@ let is_sig: t => option(TermBase.Sig.t) =
   | Sig(s) => Some(s)
   | _ => None;
 
+/* Whether the term is a module expression (Exp Module) or a signature type
+   (Typ Sig), not looking through parens. Unlike is_mod and is_sig, which
+   select the module-item and signature-item sorts, this asks about the
+   braced forms whose items those sorts are. */
+let is_module_or_sig: t => bool =
+  fun
+  | Exp(e) => Exp.is_module(e)
+  | Typ(t) => Typ.is_sig(t)
+  | Pat(_)
+  | TPat(_)
+  | Rul(_)
+  | Drv(_)
+  | Mod(_)
+  | Sig(_)
+  | MPat(_)
+  | Any () => false;
+
 let rec ids: TermBase.any_t => list(Id.t) =
   fun
   | Exp(tm) => IdTagged.ids(tm)

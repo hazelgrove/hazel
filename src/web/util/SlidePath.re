@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), eq)]
+[@deriving (show({ with_path: false }), eq)]
 type t = {
   folders: list(string),
   leaf: string,
@@ -60,9 +60,8 @@ type folder_position = {
 let folder_position = (~current: int, paths: list(t)): folder_position => {
   let idxs = folder_indices(~current, paths);
   let index_in_folder =
-    ListUtil.findi_opt(i => i == current, idxs)
-    |> Option.map(~f=fst)
-    |> Option.value(~default=0);
+    List.findi(idxs, ~f=(_, i) => i == current)
+    |> Option.value_map(~default=0, ~f=fst);
   {
     index_in_folder,
     folder_size: List.length(idxs),
@@ -71,7 +70,7 @@ let folder_position = (~current: int, paths: list(t)): folder_position => {
 
 let step_in_folder = (~current: int, ~by: int, paths: list(t)): int => {
   let idxs = folder_indices(~current, paths);
-  let {index_in_folder, folder_size} = folder_position(~current, paths);
+  let { index_in_folder, folder_size } = folder_position(~current, paths);
   let stepped = index_in_folder + by;
   stepped < 0 || stepped >= folder_size
     ? current : List.nth_exn(idxs, stepped);
@@ -90,11 +89,11 @@ let breadcrumb = (~current: int, paths: list(t)): list(crumb) => {
   | Some((_, parts)) =>
     parts
     |> List.mapi(~f=(depth, selected) => {
-         let prefix = ListUtil.take(depth, parts);
+         let prefix = List.take(parts, depth);
          let options =
            all
            |> List.filter_map(~f=((i, segs)) =>
-                List.equal(String.equal, ListUtil.take(depth, segs), prefix)
+                List.equal(String.equal, List.take(segs, depth), prefix)
                   /* None: no segment at this depth, so nothing to offer. */
                   ? List.nth(segs, depth) |> Option.map(~f=seg => (i, seg))
                   : None
