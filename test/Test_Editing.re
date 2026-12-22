@@ -5624,6 +5624,12 @@ let smart_selection_tests = [
       @ [Select(ToggleFocus), Select(ToggleFocus)],
     ~goal={|let §hello ¦= 1 in hello|},
   ),
+  /* Moving off a selection goes to an end of the range shown */
+  test(
+    ~name="smart: moving left off a rounded selection goes to its shown start",
+    ~acts=mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(4) @ mv_l(1),
+    ~goal={|let ¦hello = 1 in hello|},
+  ),
   /* E. Left direction: symmetric. */
   test(
     ~name="smart: 1 char left from inner caret",

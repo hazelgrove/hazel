@@ -696,7 +696,7 @@ let directional_unselect = (d: Direction.t, z: t): t => {
    * Both caret and anchor_caret are CaretBase.t so no conversion needed. */
   let target_caret =
     if (landing_at_anchor) {
-      z.selection.anchor_caret;
+      Selection.shown_anchor(z.selection);
     } else {
       z.caret;
     };
