@@ -285,6 +285,25 @@ let tests = (
           "1",
           json(call(half, [num(2.)])),
         );
+        let labeled = value("fun p : (x = Float, y = Int) -> p.x /. 2.");
+        check(
+          string,
+          "arguments for a labeled tuple, by their places",
+          "1",
+          json(call(labeled, [num(2.), num(3.)])),
+        );
+        check(
+          string,
+          "an array for a labeled tuple, the same",
+          "1",
+          json(call(labeled, [as_js("[2,3]")])),
+        );
+        check(
+          string,
+          "an object for it, by its labels",
+          "1",
+          json(call(labeled, [as_js("{\"y\":3,\"x\":2}")])),
+        );
         let small = value("fun x : SInt -> x");
         check(string, "an SInt", "-7", json(call(small, [num(-7.)])));
         check(

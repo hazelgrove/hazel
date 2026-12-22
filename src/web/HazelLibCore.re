@@ -146,6 +146,14 @@ and arrow_domain = (t: Typ.t): option(Typ.t) =>
   | _ => None
   };
 
+/* A labeled component of a tuple type: its label and the type under it */
+let labeled_field = (t: Typ.t): option((string, Typ.t)) =>
+  switch (Typ.term_of(t)) {
+  | TupLabel({ term: Label(name), _ }, t) => Some((name, t))
+  /* anything else is not a labeled component */
+  | _ => None
+  };
+
 /* A Hazel value as a JS value. */
 let rec to_js = (v: Exp.t): Js.Unsafe.any =>
   switch (v.term) {
@@ -200,7 +208,11 @@ and function_of = (f: Exp.t): Js.Unsafe.any => {
           | Some(ts) when List.length(ts) == List.length(many) =>
             Exp.fresh(
               Tuple(
-                List.map2((t, x) => of_js_at(~recs=[], t, x), ts, many),
+                List.map2(
+                  (t, x) => of_js_component(~recs=[], t, x),
+                  ts,
+                  many,
+                ),
               ),
             )
           | _ => Exp.fresh(Tuple(List.map(of_js, many)))
@@ -323,28 +335,20 @@ and of_js_at =
     Exp.fresh(ListLit(List.map(x => at(t, x), js_elements(j))))
   | Prod(ts)
       when js_is_array(j) && List.length(js_elements(j)) == List.length(ts) =>
-    Exp.fresh(Tuple(List.map2(at, ts, js_elements(j))))
+    Exp.fresh(
+      Tuple(List.map2(of_js_component(~recs), ts, js_elements(j))),
+    )
   | Prod(ts) when kind == "object" && !Js.Unsafe.equals(j, Js.null) =>
     /* a labeled tuple, every field there: in the type's order */
     let fields =
       List.map(
         (t: Typ.t) =>
-          switch (Typ.term_of(t)) {
-          | TupLabel(l, t) =>
-            switch (Typ.term_of(l)) {
-            | Label(name)
-                when js_kind(Js.Unsafe.get(j, name)) != "undefined" =>
-              Some(
-                Exp.fresh(
-                  TupLabel(
-                    Exp.fresh(Label(name)),
-                    at(t, Js.Unsafe.get(j, name)),
-                  ),
-                ),
-              )
-            | _ => None
-            }
-          | _ => None
+          switch (labeled_field(t)) {
+          | Some((name, _))
+              when js_kind(Js.Unsafe.get(j, name)) != "undefined" =>
+            Some(of_js_component(~recs, t, Js.Unsafe.get(j, name)))
+          | Some(_)
+          | None => None
           },
         ts,
       );
@@ -374,6 +378,16 @@ and of_js_at =
   | _ => of_js(j)
   };
 }
+/* A JS value as the component of a tuple type that has its place: a labeled
+   field takes its label from the type, as Hazel labels the arguments of
+   f(2., 3) for a parameter (x = Float, y = Int) */
+and of_js_component =
+    (~recs: list((string, Typ.t)), ty: Typ.t, j: Js.Unsafe.any): Exp.t =>
+  switch (labeled_field(ty)) {
+  | Some((name, t)) =>
+    Exp.fresh(TupLabel(Exp.fresh(Label(name)), of_js_at(~recs, t, j)))
+  | None => of_js_at(~recs, ty, j)
+  }
 /* A constructor from JS, applied to its value or not. A constructor carries
    its type once elaborated, and a JS one has none to give, so it gets the
    unknown type: ?, or ? -> ? when applied (see of_js). */
