@@ -65,8 +65,8 @@ map@<T>@<Int>(fun e -> string_length(e), ["hello","bar"])|},
         elaborate(parse_exp({|type y = Int in typfun y -> (? : y)|})),
       )
     ),
-    /* The closure's `T` is the alias; the binder, renamed apart from it by
-       statics, must not print as `T` too. */
+    /* The alias stands for the outer `T`; the inner binder, renamed apart
+       from it by statics, must not print as `T` too. */
     test_case(
       "a result prints a renamed binder apart from the name it shadows",
       `Quick,
@@ -78,7 +78,7 @@ map@<T>@<Int>(fun e -> string_length(e), ["hello","bar"])|},
           exp_to_segment(
             ~settings=
               Settings.of_core(~inline=true, Language.CoreSettings.off),
-            parse_exp({|typfun T1 -> (fun (x : Int) : T -> x, (? : T1))|}),
+            parse_exp({|typfun T -> typfun T1 -> ((? : T), (? : T1))|}),
           )
         )
         |> EditingPrelude.print_seg,
@@ -87,19 +87,18 @@ map@<T>@<Int>(fun e -> string_length(e), ["hello","bar"])|},
             ~settings=
               Settings.of_core(~inline=true, Language.CoreSettings.off),
             parse_and_evaluate(
-              {|type T = Int in let f = fun (x : T) -> x in typfun T -> (f, (? : T))|},
+              {|typfun T -> type U = T in typfun T -> ((? : U), (? : T))|},
             ),
           )
         )
         |> EditingPrelude.print_seg,
       )
     ),
-    /* Both aliases are bound outside the result, so each prints as written.
-       Printed apart by number, the second `T`, Bool, was `T1`: the name of
-       the String alias. That the two print alike is
-       https://github.com/hazelgrove/hazel/issues/2971 */
+    /* Elaboration erases the aliases, so a result that named them could not
+       tell the two `T`s apart, nor `T1` from a renamed `T`
+       (https://github.com/hazelgrove/hazel/issues/2971). */
     test_case(
-      "a result prints a type bound outside it as written, not as another name the program binds",
+      "a result's functions name types, not the program's aliases for them",
       `Quick,
       () => {
         let printed =
@@ -113,12 +112,10 @@ let g = fun (y : T) -> y in
 (f, g)|},
             ),
           );
-        check(
-          bool,
-          printed,
-          false,
-          String.is_substring(printed, ~substring="T1"),
-        );
+        let names = substring => String.is_substring(printed, ~substring);
+        check(bool, printed ++ " names T", false, names("T"));
+        check(bool, printed ++ " names Int", true, names("Int"));
+        check(bool, printed ++ " names Bool", true, names("Bool"));
       },
     ),
     /* Elaboration makes a type name nothing binds the unknown type
