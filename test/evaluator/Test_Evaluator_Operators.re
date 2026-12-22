@@ -10,18 +10,13 @@ module NegationKinds = {
 
   let tests = [
     test_case("Negating a float literal is float negation", `Quick, () =>
-      check(
-        dhexp_typ,
-        "-1.5",
-        parse_and_evaluate("-1.5"),
-        parse_and_evaluate("- 1.5"),
-      )
+      check(dhexp_typ, "-1.5", Exp.float(-1.5), parse_and_evaluate("-1.5"))
     ),
     test_case("A float-annotated negation is float negation", `Quick, () =>
       check(
         dhexp_typ,
         "-5.",
-        parse_and_evaluate("-5."),
+        Exp.float(-5.),
         parse_and_evaluate("let x : Float = -5 in x"),
       )
     ),
