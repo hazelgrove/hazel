@@ -27,7 +27,9 @@ depending on how the user is interacting:
 Two containers scroll. `#main` scrolls the page up and down. A cell's code
 scrolls sideways in a box of its own (`.code-scroll`, `JsUtil.CodeScroll`),
 so that a long line doesn't widen the cell; any line numbers stick to the
-box's left edge. A derivation's conclusion has no such box.
+box's left edge. A derivation's conclusion has no such box. It never holds a
+probe sample either, so moving between samples (`SampleAnchor`) only ever
+scrolls a code box sideways.
 
 Conflating these cases causes scroll jumps: you scroll away from the
 caret, click somewhere visible, and the viewport snaps back. Or you start

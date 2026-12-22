@@ -656,24 +656,6 @@ let delay = (delay: float, callback: unit => unit) => {
   ();
 };
 
-/* Publish #main's content width as `--main-scroll-width` (read by a probe
- * drawer's stripe outside a cell's code box, proj-probe.css). Two passes:
- * reset the var first so the stripe's own prior width doesn't inflate the
- * measurement, force layout, then read scrollWidth. */
-let update_main_scroll_width = () =>
-  Js.Opt.iter(
-    Dom_html.document##getElementById(Js.string("main")),
-    main => {
-      set_css_custom_property("--main-scroll-width", "max-content");
-      let _: int = Js.Unsafe.get(main, "offsetWidth");
-      let sw: int = Js.Unsafe.get(main, "scrollWidth");
-      set_css_custom_property(
-        "--main-scroll-width",
-        string_of_int(sw) ++ "px",
-      );
-    },
-  );
-
 /* Scroll compensation for sample focus bar:
  * When the bar's height changes (appearing/disappearing), adjust #main's
  * scrollTop so visible code doesn't shift. Only compensates when scrolled

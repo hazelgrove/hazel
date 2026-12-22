@@ -716,9 +716,10 @@
 .below-wrapper {
   pointer-events: auto;
   background-color: var(--surface-raised);
-  /* border-box is global, so min-width is the outer width (padding
-   * included) */
-  min-width: var(--main-scroll-width, 100ch);
+  /* A plain width for a drawer outside a code box (a derivation's
+   * conclusion), where it has no samples to show. border-box is global, so
+   * min-width is the outer width (padding included) */
+  min-width: 100ch;
   width: max-content;
   margin-left: -1em;
   padding-left: 1em;
@@ -728,6 +729,11 @@
   /* cap at 15 lines (matches DrawerHeight.max_rows) */
   max-height: calc(15 * var(--line-height) * 1em);
   overflow: hidden auto;
+}
+
+/* In a cell's code box the stripe spans the code (ScrollWidth). */
+.code-scroll .below-wrapper {
+  min-width: var(--code-box-stripe-width, 100%);
 }
 
 /* Persistent-when-overflowing scrollbar (Chromium/Safari). NB: setting
@@ -750,8 +756,8 @@
   }
 }
 
-/* Scroll affordance. The stripe spans the pane's full scroll width, so
- * the native scrollbar at its right edge is usually off-screen. Instead,
+/* Scroll affordance. The stripe is as wide as the code, so beside a long
+ * line the native scrollbar at its right edge is off-screen. Instead,
  * pin a fade to the scrollport bottom (sticky against the wrapper's own
  * vertical scroll) while more content is below. It spans the stripe but
  * adds nothing to the stripe's max-content width, which would have a code
@@ -830,16 +836,6 @@
   padding-left: 0;
 }
 
-/* Tutorial/Exercises slide cells are narrower than the pane (#main has
- * 1.5em side paddings), so the stripe's pane-width minimum would spill
- * past the cell edge; subtract the paddings. Do NOT cap with overflow-x
- * on the cell instead: that clips wide drawer content with no way to
- * scroll. Wide drawers extend rightward via `width: max-content`. */
-#main.Tutorial .below-wrapper,
-#main.Exercises .below-wrapper {
-  min-width: calc(var(--main-scroll-width, 100ch) - 3em);
-}
-
 /* Drawer-mode overrides for .live-offside: cells can be many rows tall, so
  * top-align everything (vs the inline baseline/center) and bump gaps ~2x. */
 .below-wrapper .live-offside,
@@ -857,11 +853,6 @@
 
 .below-wrapper .live-offside .sample-group {
   gap: 4px;
-}
-
-/* In a cell's code box the stripe spans the code instead (ScrollWidth). */
-:is(#main, .cell) .code-scroll .below-wrapper {
-  min-width: var(--code-box-stripe-width, 100%);
 }
 
 /* In drawer mode the nav-bar lives in the INLINE (offside) slot — NOT

@@ -82,29 +82,15 @@ let horizontal_delta =
   };
 };
 
-/* What scrolls a sample sideways, and the x-range it shows the sample in: the
- * sample's code scroller, or #main for a cell without one (a derivation's
- * conclusion). */
-let horizontal_scroller =
-    (el: Js.t(Dom_html.element))
-    : option((Js.t(Dom_html.element), (float, float))) =>
-  switch (JsUtil.CodeScroll.containing(el)) {
-  | Some(scroller) =>
-    Some((scroller, JsUtil.CodeScroll.visible_x(scroller)))
-  | None =>
-    JsUtil.get_elem_by_id_opt("main")
-    |> Option.map(~f=main => {
-         let rect = main##getBoundingClientRect;
-         (main, (Js.to_float(rect##.left), Js.to_float(rect##.right)));
-       })
-  };
-
-/* Bring the indicated sample into its comfort band (horizontal_delta).
- * Scrolls directly: smooth scrolling queues badly. */
+/* Scroll the sample's code box to bring it into its comfort band
+ * (horizontal_delta). Every sample is in one: the only cells without, a
+ * derivation's conclusions, have nothing to probe. Scrolls directly: smooth
+ * scrolling queues badly. */
 let scroll_horizontally = (el: Js.t(Dom_html.element)): unit =>
-  switch (horizontal_scroller(el)) {
+  switch (JsUtil.CodeScroll.containing(el)) {
   | None => ()
-  | Some((scroller, (vp_left, vp_right))) =>
+  | Some(scroller) =>
+    let (vp_left, vp_right) = JsUtil.CodeScroll.visible_x(scroller);
     let el_rect = el##getBoundingClientRect;
     JsUtil.CodeScroll.scroll_by(
       scroller,

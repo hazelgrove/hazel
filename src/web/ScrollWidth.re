@@ -1,18 +1,10 @@
-/* Sizes probe drawer stripes (proj-probe.css .below-wrapper), which,
- * absolutely positioned inside the code, can't size themselves to it. A
- * stripe in a cell's code box (JsUtil.CodeScroll) spans that box's code
- * editor; any other spans #main, whose effective scrollWidth is published
- * as the `--main-scroll-width` CSS var (JsUtil.update_main_scroll_width).
- * Measuring #main forces whole-document layouts (cost scales with probe
- * count), so we do it only while such a stripe is drawn, gated on `key` to
- * re-measure only when an input changes.
- * The code boxes are only read, so they are fitted after every render: what
- * a probe draws also changes with its samples, which `key` doesn't cover.
- * Width changes that come without a re-render (a sidebar drag, a window
- * resize) reach us through a ResizeObserver on #main instead. */
+/* Sizes a cell's code box (JsUtil.CodeScroll) and the probe displays in it,
+ * which, absolutely positioned inside the code, can neither size themselves
+ * to it nor make room for themselves. This runs on every animation frame
+ * (Main's after_display), so it also follows what comes without a re-render:
+ * a sidebar drag, a window resize. */
 
 open Js_of_ocaml;
-open Haz3lcore;
 
 /* The code editor in a cell's code box. */
 let code_editor =
@@ -122,115 +114,5 @@ let fit_code_boxes = (): unit => {
         fit_stripes(box);
       },
     );
-  };
-};
-
-type key = (
-  Measured.t,
-  Id.Map.t(int),
-  int, /* ProbeProj.Settings.version */
-  Language.Sample.Focus.t,
-  FontMetrics.t,
-  option(Globals.VisibleRows.t) /* culling range: changes what renders */,
-);
-
-let last_key: ref(option(key)) = ref(None);
-
-/* Whether a stripe outside every code box is drawn: only such a stripe reads
- * --main-scroll-width. */
-let main_stripe_drawn = (): bool =>
-  Dom_html.document##querySelector(
-    Js.string(
-      ".below-wrapper:not(."
-      ++ Util.JsUtil.CodeScroll.class_name
-      ++ " .below-wrapper)",
-    ),
-  )
-  |> Js.Opt.test;
-
-let measure = () => {
-  if (main_stripe_drawn()) {
-    Util.JsUtil.update_main_scroll_width();
-  };
-  fit_code_boxes();
-};
-
-/* #main's width follows the window and the sidebar, which
- * Sidebar.resize_handle drags by setting styles, with no re-render. Only
- * width matters, so height-only resizes are skipped. A replaced #main gets
- * a fresh observer and the old one is disconnected. */
-let observed_main:
-  ref(
-    option((Js.t(Dom_html.element), Js.t(ResizeObserver.resizeObserver))),
-  ) =
-  ref(None);
-
-let observe = main => {
-  let last_width: ref(option(float)) = ref(None);
-  let on_resize = (entries, _) =>
-    for (i in 0 to entries##.length - 1) {
-      Js.Optdef.iter(
-        Js.array_get(entries, i),
-        entry => {
-          let rect = entry##.contentRect;
-          let width = Js.to_float(rect##.right) -. Js.to_float(rect##.left);
-          if (!Option.equal(Float.equal, last_width^, Some(width))) {
-            last_width := Some(width);
-            measure();
-          };
-        },
-      );
-    };
-  let observer = ResizeObserver.observe(~node=main, ~f=on_resize, ());
-  observed_main := Some((main, observer));
-};
-
-let observe_main = () =>
-  Js.Opt.iter(Dom_html.document##getElementById(Js.string("main")), main =>
-    switch (observed_main^) {
-    | Some((observed, _)) when phys_equal(observed, main) => ()
-    | Some((_, stale)) =>
-      stale##disconnect;
-      observe(main);
-    | None => observe(main)
-    }
-  );
-
-let update =
-    (
-      ~measured: Measured.t,
-      ~refractor_rows: Id.Map.t(int),
-      ~sample_focus: Language.Sample.Focus.t,
-      ~font_metrics: FontMetrics.t,
-      ~visible_rows: option(Globals.VisibleRows.t),
-    )
-    : unit => {
-  observe_main();
-  let version = ProbeProj.Settings.version^;
-  let stale =
-    switch (last_key^) {
-    | Some((m, rsm, v, sf, fm, vr)) =>
-      !phys_equal(m, measured)
-      || !phys_equal(rsm, refractor_rows)
-      || v != version
-      || !Language.Sample.Focus.equal(sf, sample_focus)
-      || !FontMetrics.equal(fm, font_metrics)
-      || !Option.equal(Globals.VisibleRows.equal, vr, visible_rows)
-    | None => true
-    };
-  if (!main_stripe_drawn()) {
-    /* Measure afresh once there is one. */
-    last_key := None;
-  } else if (stale) {
-    Util.JsUtil.update_main_scroll_width();
-    last_key :=
-      Some((
-        measured,
-        refractor_rows,
-        version,
-        sample_focus,
-        font_metrics,
-        visible_rows,
-      ));
   };
 };
