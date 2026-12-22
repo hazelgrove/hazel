@@ -46,6 +46,21 @@ module ElementTypes = {
   open Test_Evaluator_Prelude;
   open Alcotest;
 
+  /* As `testable_core_exp`, but two lists of different element types
+     differ. */
+  let typed_lists =
+    testable(
+      Fmt.using(Exp.show, Fmt.string),
+      Equality.(
+        equality({
+          ...semantic_settings,
+          ignore_list_types: false,
+        })
+      ).
+        exp,
+    );
+  let stepper_agrees = stepper_agrees(~testable=typed_lists);
+
   let tests = (
     "Evaluator.List: element types",
     [
@@ -168,6 +183,12 @@ module ElementTypes = {
       test_case(
         "Stepper agrees: a projection from a typed empty list", `Quick, () =>
         stepper_agrees("([] : [(a=Int, b=Bool)]).a")
+      ),
+      test_case("Stepper agrees: a step inside a typed list", `Quick, () =>
+        stepper_agrees("[1 + 1] : [Int]")
+      ),
+      test_case("Stepper agrees: a step beside a typed empty list", `Quick, () =>
+        stepper_agrees("[[1 + 1], []] : [[Int]]")
       ),
       /* The name of an alias means nothing where the value ends up. */
       test_case("A list typed by a module's alias keeps its type", `Quick, () =>
