@@ -2030,14 +2030,16 @@ let max_family_unfoldings = 64;
 /* A recursive family at arguments, `(rec L -> abs a -> body)(arg)`, with
    the head unrolled just once, even when the body is non-uniformly
    recursive. Only consumes the arguments already present on the spine. The
-   head must be contractive. */
+   head must be contractive. What a curried family gives at its first
+   arguments may have to be reduced to be a type function of the next:
+   `type R = abs a -> Pair([R(a)(a)])` where `type Pair(x) = abs b -> (x, b)`. */
 let unfold_contractive_spine =
-    ({ head, binder, body, args }: recursive_spine): option(t) =>
+    (ctx: Ctx.t, { head, binder, body, args }: recursive_spine): option(t) =>
   switch (args) {
   | [] => None
   | [_, ..._] =>
     List.fold(args, ~init=Some(subst(head, binder, body)), ~f=(acc, arg) =>
-      Option.bind(acc, ~f=fn => beta(fn, arg))
+      Option.bind(acc, ~f=fn => beta(weak_head_normalize(ctx, fn), arg))
     )
   };
 
@@ -2169,7 +2171,7 @@ let unroll = (ctx: Ctx.t, ty: t): option(t) =>
 
 let unfold_spine = (ctx: Ctx.t, spine: recursive_spine): option(t) =>
   Option.is_some(non_contractive(ctx, spine.head))
-    ? None : unfold_contractive_spine(spine);
+    ? None : unfold_contractive_spine(ctx, spine);
 
 let unfold_family = (ctx: Ctx.t, ty: t): option(t) =>
   Option.bind(recursive_spine(ty), ~f=unfold_spine(ctx));
