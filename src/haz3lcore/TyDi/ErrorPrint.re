@@ -21,9 +21,15 @@ module Print = {
   let settings =
     ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
 
-  /* User-written terms: an empty hole is shown as nothing. */
-  let term = (term: Any.t): string =>
+  /* A diagnostic quotes the user's annotations even when evaluation
+     hides them. Empty holes are shown as nothing. */
+  let term = (term: Any.t): string => {
+    let settings = {
+      ...settings,
+      show_ascriptions: true,
+    };
     term |> ExpToSegment.any_to_segment(~settings) |> seg(~holes="");
+  };
 
   /* [ty], shown among other types as [show] says (see Typ.show_vars_in): a
      type variable's tag follows its name, as `T~3f2` or `T'`. Types in
