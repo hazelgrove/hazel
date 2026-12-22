@@ -759,7 +759,7 @@ let chunk = (u, n: node, ~line_w: int): int =>
   | Leaf => Int.max_value
   };
 
-/* ===== Entry point, with memos keyed on the sample value itself ===== */
+/* ===== Entry point, with memos ===== */
 
 type folds = {
   opened: list((string, bool)),
@@ -771,40 +771,56 @@ let no_folds = {
   shown: [],
 };
 
-let memo_size = 64;
-let trees: ref(list((Exp.t, node))) = ref([]);
-let fits_memo: ref(list(((Exp.t, int, int), base))) = ref([]);
-let layouts: ref(list(((Exp.t, int, int, folds), out))) = ref([]);
-
-let remember = (memo, k, v) => {
-  memo := [(k, v), ...List.take(memo^, memo_size - 1)];
-  v;
+/* What is known about one value. The printer is no part of the key: it is
+   the one constant ProjectorInfo.utility, with fixed settings. */
+type seen = {
+  root: node,
+  mutable fits: list(((int, int), base)),
+  mutable layouts: list(((int, int, folds), out)),
 };
 
-let tree = (exp: Exp.t): node =>
-  switch (List.find(trees^, ~f=((e, _)) => phys_equal(e, exp))) {
-  | Some((_, n)) => n
+/* Every render asks for the layout of each sample in an open drawer, up to
+   30 a probe, in the same order each time. So there must be room for them
+   all: past the limit, each would push out the next one asked for. */
+let max_values = 512;
+/* A value has one size and set of folds at a time, but for a drag. */
+let max_layouts = 8;
+
+let values: ref(list((Exp.t, seen))) = ref([]);
+
+/* An edit re-runs the program and makes every value afresh, most of them
+   the same as before: those keep what is known about them. */
+let seen = (exp: Exp.t): seen =>
+  switch (List.find(values^, ~f=((e, _)) => phys_equal(e, exp))) {
+  | Some((_, s)) => s
   | None =>
-    remember(
-      trees,
-      exp,
-      build(exp |> DHExp.strip_ascriptions |> Exp.strip_projectors),
-    )
+    let s =
+      switch (
+        List.find(values^, ~f=((e, _)) =>
+          Equality.syntactic_with_annotations.exp(e, exp)
+        )
+      ) {
+      | Some((_, s)) => s
+      | None => {
+          root:
+            build(exp |> DHExp.strip_ascriptions |> Exp.strip_projectors),
+          fits: [],
+          layouts: [],
+        }
+      };
+    values := [(exp, s), ...List.take(values^, max_values - 1)];
+    s;
   };
 
-let base_for = (u, exp, ~width, ~rows): base =>
-  switch (
-    List.find(fits_memo^, ~f=(((e, w, r), _)) =>
-      phys_equal(e, exp) && w == width && r == rows
-    )
-  ) {
+let tree = (exp: Exp.t): node => seen(exp).root;
+
+let base_for = (u, s: seen, ~width, ~rows): base =>
+  switch (List.find(s.fits, ~f=((k, _)) => k == (width, rows))) {
   | Some((_, b)) => b
   | None =>
-    remember(
-      fits_memo,
-      (exp, width, rows),
-      fit(u, tree(exp), ~width, ~rows),
-    )
+    let b = fit(u, s.root, ~width, ~rows);
+    s.fits = [((width, rows), b), ...List.take(s.fits, max_layouts - 1)];
+    b;
   };
 
 let layout =
@@ -815,16 +831,12 @@ let layout =
       ~rows: int,
       ~folds: folds,
     )
-    : out =>
-  switch (
-    List.find(layouts^, ~f=(((e, w, r, f), _)) =>
-      phys_equal(e, exp) && w == width && r == rows && f == folds
-    )
-  ) {
+    : out => {
+  let s = seen(exp);
+  switch (List.find(s.layouts, ~f=((k, _)) => k == (width, rows, folds))) {
   | Some((_, o)) => o
   | None =>
-    let root = tree(exp);
-    let base = base_for(u, exp, ~width, ~rows);
+    let base = base_for(u, s, ~width, ~rows);
     let opened = SMap.of_seq(Stdlib.List.to_seq(folds.opened));
     let shown = SMap.of_seq(Stdlib.List.to_seq(folds.shown));
     let line_w = key => width - 2 * (key_depth(key) + 1);
@@ -855,6 +867,11 @@ let layout =
         let c = chunk(u, n, ~line_w=line_w(k));
         c == Int.max_value ? 10 : c;
       };
-    let (o, _) = run(u, root, ~width, ~is_open, ~limit, ~step);
-    remember(layouts, (exp, width, rows, folds), o);
+    let (o, _) = run(u, s.root, ~width, ~is_open, ~limit, ~step);
+    s.layouts = [
+      ((width, rows, folds), o),
+      ...List.take(s.layouts, max_layouts - 1),
+    ];
+    o;
   };
+};

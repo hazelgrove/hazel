@@ -639,6 +639,37 @@ let test_labeled_scraps = () => {
   );
 };
 
+/* A layout is kept for the same value made afresh by another run, and for as
+   many values as a page of Many-mode drawers shows. */
+let test_memo = () => {
+  let same_layout = (a, b) =>
+    phys_equal(
+      layout(u, a, ~width=80, ~rows=15, ~folds=no_folds),
+      layout(u, b, ~width=80, ~rows=15, ~folds=no_folds),
+    );
+  let (v1, v2) = (value(beds), value(beds));
+  check(bool, "two runs, two values", false, phys_equal(v1, v2));
+  check(bool, "one layout", true, same_layout(v1, v2));
+  check(
+    bool,
+    "another value, another layout",
+    false,
+    same_layout(v1, value(squares(3))),
+  );
+  let many =
+    List.init(90, ~f=i => Language.IdTagged.FreshGrammar.Exp.int(i));
+  let render = () =>
+    List.map(many, ~f=v =>
+      layout(u, v, ~width=80, ~rows=15, ~folds=no_folds)
+    );
+  check(
+    bool,
+    "ninety samples are laid out once",
+    true,
+    List.equal(phys_equal, render(), render()),
+  );
+};
+
 /* Every row fits the width, at any width, for every value. */
 let test_rows_fit_width = () =>
   List.iter(
@@ -716,6 +747,7 @@ let tests = (
     test_case("chunk", `Quick, test_chunk),
     test_case("code leaf summaries", `Quick, test_code_leaf_summaries),
     test_case("labeled scraps", `Quick, test_labeled_scraps),
+    test_case("memo", `Quick, test_memo),
     test_case("fill packs short items", `Quick, test_fill_packs_short_items),
     test_case(
       "long list stops at a count",
