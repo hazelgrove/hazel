@@ -608,6 +608,12 @@ let replace_selection = (focus, segment, z: t): t => {
   selection: Selection.mk(~focus, segment),
 };
 
+/* Rejoin the program around the selection after p moved into or out of it.
+ * Only a delimiter can take a form apart or complete one; skipping the rest
+ * matters in long programs, where rejoining looks at every piece. */
+let rejoin_after = (p: Piece.t, relatives: Relatives.t): Relatives.t =>
+  Piece.is_complete(p) ? relatives : Relatives.reassemble(relatives);
+
 let grow_selection = (z: t): option(t) => {
   let+ (p, relatives) = Relatives.pop(z.selection.focus, z.relatives);
   {
@@ -615,7 +621,7 @@ let grow_selection = (z: t): option(t) => {
     selection: Selection.push(p, z.selection),
     /* As when shrinking, so that the zipper depends only on what is
      * selected and not on how it came to be */
-    relatives: Relatives.reassemble(relatives),
+    relatives: rejoin_after(p, relatives),
   };
 };
 
@@ -640,9 +646,7 @@ let shrink_selection = (z: t): option(t) => {
     })
   | (Some((p, selection)), Outer | Inner(_)) =>
     let relatives =
-      z.relatives
-      |> Relatives.push(selection.focus, p)
-      |> Relatives.reassemble;
+      z.relatives |> Relatives.push(selection.focus, p) |> rejoin_after(p);
     Some({
       ...z,
       selection,

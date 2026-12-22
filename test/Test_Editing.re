@@ -6676,8 +6676,16 @@ let selection_laws = {
         | (Inner(_), None)
         | (Outer, _) => false,
     );
+  /* Steps rejoin only where they take a form apart, so check it all */
+  let joined = (z: Zipper.t) =>
+    Segment.equal(
+      z.selection.content,
+      Segment.reassemble(z.selection.content),
+    )
+    && Poly.equal(z.relatives, Relatives.reassemble(z.relatives));
   [
     extending_keeps_start,
+    Selecting.law_of_selections("Selecting keeps every form joined", joined),
     Selecting.law_of_selections("Switching ends keeps the selected text", z =>
       List.for_all(
         Selecting.switching_ends,

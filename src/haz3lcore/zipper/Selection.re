@@ -108,10 +108,16 @@ let is_one_token = (sel: t): bool =>
   | [_, _, ..._] => false
   };
 
+/* Restore the invariant after p moved into or out of content: only a
+ * delimiter can take a form apart or complete one. */
+let rejoin_after = (p: Piece.t, content: Segment.t): Segment.t =>
+  Piece.is_complete(p) ? content : Segment.reassemble(content);
+
 let push = (p: Piece.t, sel: t): t => {
   ...sel,
   content:
-    Segment.reassemble(
+    rejoin_after(
+      p,
       switch (sel.focus) {
       | Left => Segment.cons(p, sel.content)
       | Right => Segment.snoc(sel.content, p)
@@ -122,10 +128,10 @@ let push = (p: Piece.t, sel: t): t => {
 let pop = (sel: t): option((Piece.t, t)) => {
   /* What is recorded about the starting token ends when the selection no
    * longer has it (anchor_caret) or no longer goes past it (smart_rounded). */
-  let with_content = (content: Segment.t): t => {
+  let without = (p: Piece.t, content: Segment.t): t => {
     let sel = {
       ...sel,
-      content: Segment.reassemble(content),
+      content: rejoin_after(p, content),
     };
     {
       ...sel,
@@ -139,9 +145,9 @@ let pop = (sel: t): option((Piece.t, t)) => {
   | (_, _, None) => None
   | (Left, [p, ...content], _) =>
     let (p, rest) = Piece.pop_l(p);
-    Some((p, with_content(rest @ content)));
+    Some((p, without(p, rest @ content)));
   | (Right, _, Some((content, p))) =>
     let (rest, p) = Piece.pop_r(p);
-    Some((p, with_content(content @ rest)));
+    Some((p, without(p, content @ rest)));
   };
 };
