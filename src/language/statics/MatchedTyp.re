@@ -11,13 +11,13 @@ open Typ;
 let head_of_whnf = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
   switch (term_of(ty)) {
   | Rec(_) =>
-    switch (unroll(ty)) {
+    switch (unroll(ctx, ty)) {
     | Some(ty) => weak_head_normalize(ctx, ty)
     | None => ty
     }
   /* likewise a recursive family at an argument, one unfolding at a time */
   | TypParamAp(_) =>
-    switch (unfold_family(ty)) {
+    switch (unfold_family(ctx, ty)) {
     | Some(ty) => weak_head_normalize(ctx, ty)
     | None => ty
     }

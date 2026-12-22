@@ -36,7 +36,8 @@ let unchanged = (ds: list(DHExp.t), ds': list(DHExp.t)): bool =>
    `Typ.unfold_recursive`): `type T = F(T(Int), _)` with `F` recursive
    unfolds at `Bool` to `F(T(Int), Bool)`, which unfolds again, so a match
    statics accepts on a `T(Bool)` is not stuck. */
-let unroll = (ty: Typ.t): option(Typ.t) => Typ.unfold_recursive(ty);
+let unroll = (ty: Typ.t): option(Typ.t) =>
+  Typ.unfold_recursive(Ctx.empty, ty);
 
 /* Whether [ty_rec], unrolled, is consistent with [ty]. A self-loop has no
    unrolling and is consistent with nothing. */

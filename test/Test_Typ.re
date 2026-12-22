@@ -1952,7 +1952,7 @@ let recursive_def_tests = {
           let alias = F.TPat.var("T");
           let loop =
             switch (Typ.recursive_def(alias, F.Typ.var("T"))) {
-            | Recursive(ty) => Typ.non_contractive(ty)
+            | Recursive(ty) => Typ.non_contractive(Ctx.empty, ty)
             | Plain => None
             };
           check(
@@ -1974,7 +1974,7 @@ let unroll_tests = {
   let int_list = F.Typ.rec_(x, F.Typ.prod([F.Typ.int(), F.Typ.var("x")]));
   let case = (name, expected, ty) =>
     test_case(name, `Quick, () =>
-      check(option(typ), name, expected, Typ.unroll(ty))
+      check(option(typ), name, expected, Typ.unroll(Ctx.empty, ty))
     );
   (
     "Typ.unroll",
@@ -2446,7 +2446,7 @@ let type_function_tests = {
           bool,
           "consistent",
           true,
-          switch (Typ.unfold_family(nu_at("Bool"))) {
+          switch (Typ.unfold_family(ctx, nu_at("Bool"))) {
           | Some(unfolded) =>
             Typ.is_consistent(ctx, nu_at("Bool"), unfolded)
           | None => false
@@ -2460,6 +2460,7 @@ let type_function_tests = {
           true,
           Option.is_none(
             Typ.unfold_family(
+              ctx,
               Typ.fresh(
                 TypParamAp(
                   Typ.fresh(

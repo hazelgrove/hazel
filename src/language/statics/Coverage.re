@@ -147,14 +147,14 @@ module Ctr = {
         |> Map.of_list,
       )
     | Rec(_) =>
-      switch (Typ.unroll(ty)) {
+      switch (Typ.unroll(Ctx.empty, ty)) {
       | None => Unknown
       | Some(ty') => all_ctrs_of_typ(ty')
       }
     /* A recursive family at an argument, `(rec L -> abs a -> …)(T)`:
        its constructors are one unfolding away. */
     | TypParamAp(_) when Option.is_some(Typ.recursive_head(ty)) =>
-      switch (Typ.unfold_family(ty)) {
+      switch (Typ.unfold_family(Ctx.empty, ty)) {
       | None => Unknown
       | Some(ty') => all_ctrs_of_typ(ty')
       }

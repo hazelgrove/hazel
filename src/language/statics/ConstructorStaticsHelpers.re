@@ -264,7 +264,7 @@ let rec unfold_to_owner =
        `T(Bool)` reduces to `Either(T(Int), Bool)`. A self-loop has no
        unrolling. */
     | Rec(_) =>
-      switch (Typ.unroll(ty)) {
+      switch (Typ.unroll(ctx, ty)) {
       | Some(unrolled) => step(unrolled)
       | None => ty
       }

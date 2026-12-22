@@ -878,6 +878,59 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
       },
     ),
     test_case(
+      "a type that only reduces to itself has no values",
+      `Quick,
+      () => {
+        /* Each defines `F` by a loop that shows no type former, directly or
+           through other aliases, so neither `"s"` nor its use as an Int can
+           be right; and each is warned of where it is defined. */
+        let loops = (alias, f) => {
+          let src =
+            alias
+            ++ " in let x : "
+            ++ f
+            ++ {| = "s" in let y : Int = x in y + 1|};
+          let infos = statics(parse_exp(src));
+          check(int, src, 2, List.length(errors(infos)));
+          check(
+            int,
+            src ++ ": warned",
+            1,
+            Id.Map.count(infos, ~f=info =>
+              List.exists(
+                Info.warnings_of(info),
+                ~f=Warning.equal_list_item(TPat(NonContractive("F"))),
+              )
+            ),
+          );
+        };
+        loops("type F(a) = F(a)", "F(Int)");
+        loops("type Id(t) = t in type F(a) = Id(F(a))", "F(Int)");
+        loops("type Id(t) = t in type F = Id(F)", "F");
+        loops("type Id(t) = t in type F(a) = Id(Id(F([a])))", "F(Int)");
+        loops("type Snd(t, u) = u in type F(a) = Snd(a, F(a))", "F(Int)");
+        loops("type F = (l=F, m=Int).l", "F");
+        /* Through a recursive family that returns its argument. */
+        loops(
+          "type Fst(t, u) = t in type G(t) = Fst(t, G(t)) in type F = G(F)",
+          "F",
+        );
+      },
+    ),
+    test_case(
+      "a recursive type that reaches a type former through an alias is one",
+      `Quick,
+      () => {
+        let no_errors = src => no_errors(src, src);
+        no_errors(
+          {|type Id(t) = t in type F(a) = Id([F(a)]) in let x : F(Int) = [[], [[]]] in x|},
+        );
+        no_errors(
+          {|type Fst(t, u) = t in type F(a) = Fst(a, F(a)) in let x : F(Int) = 1 in x + 1|},
+        );
+      },
+    ),
+    test_case(
       "== asks only about the field a projection names",
       `Quick,
       () => {

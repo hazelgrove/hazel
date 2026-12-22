@@ -120,14 +120,6 @@ let subst: (t, TPat.t, t) => t;
    callers check the arity first. */
 let subst_many: (list(t), list(TPat.t), t) => t;
 
-/* A recursive type whose body, under any binders, parentheses, projectors
-   and non-labels, is one of its own bound variables: `rec x -> x`,
-   `rec x -> (x)`, `rec x -> rec y -> x`. It has no unrolling and stands for
-   no type. Some(binder) when [ty] is one, with [binder] the binder its body
-   refers to: the innermost of that name, so the inner one in
-   `rec x -> rec x -> x`. */
-let non_contractive: t => option(TPat.t);
-
 /* ty with each type name ctx does not bind replaced by the unknown type,
    so a binding added to ctx later cannot capture it. */
 let unbound_to_unknown: (Ctx.t, t) => t;
@@ -247,9 +239,31 @@ let written_apart: t => t;
    meaning. Every other binder binds through bind_tvar. */
 let extend_alias: (Ctx.t, TyVar.t, Id.t, ~typ_kind: TypKind.t=?, t) => Ctx.t;
 
+/* Whether [ty] is a loop: a recursive type that reduces only to itself, so
+   that it stands for no type and no value has it.
+
+   A recursive type is contractive when the head of its definition, with its
+   own binder abstract, reduces to a type former or to another variable. The
+   reductions are those of [weak_head_normalize] (aliases, projections, beta)
+   and the unfolding of recursive families, so writing a loop through an alias
+   hides nothing: `type F = F`, `type F(a) = F([a])`, `type F(a) = Id(F(a))`
+   and `type G(a) = Fst(a, G(a)) in type F = G(F)` all define loops, while
+   that G is contractive, as its head is its parameter.
+
+   Only a contractive type unrolls or unfolds. So [meet], which compares
+   recursive types through their unrollings and takes a pair it returns to as
+   consistent, has always matched a type former in between, and a loop is
+   consistent only with holes and loops.
+
+   Some(binder) when [ty] is a loop, with [binder] the binder its head
+   reduces to: the innermost of that name, so the inner one in
+   `rec x -> rec x -> x`. A family still unfolding after a fixed number of
+   steps counts as a loop. */
+let non_contractive: (Ctx.t, t) => option(TPat.t);
+
 /* Unroll a recursive type until its head is not a Rec; None when it is
-   non-contractive. */
-let unroll: t => option(t);
+   a loop ([non_contractive]). */
+let unroll: (Ctx.t, t) => option(t);
 
 /* The binders of a type function's leading `abs`s and the body under
    them: `abs a, b -> body` gives ([[a, b]], body) and the curried
@@ -263,8 +277,9 @@ let beta: (t, t) => option(t);
 /* The Rec at the head of zero or more type applications. */
 let recursive_head: t => option(t);
 
-/* One unfolding of a higher-kinded recursive family at an argument. */
-let unfold_family: t => option(t);
+/* One unfolding of a higher-kinded recursive family at an argument; None
+   when it is a loop ([non_contractive]). */
+let unfold_family: (Ctx.t, t) => option(t);
 
 /* Type Equality: This coincides with alpha equivalence for normalized types.
    Other types may be equivalent but this will not detect so if they are not normalized. */
@@ -369,10 +384,10 @@ let is_more_precise: (Ctx.t, t, t) => bool;
 
 /* [ty] with its head unrolled and recursive families unfolded, repeatedly,
    until it is neither a recursive type nor a recursive family at
-   arguments, within a bound shared by statics and dynamics. [normalize]
-   reduces the head before each step. None for a self-loop or past the
+   arguments, within a bound shared by statics and dynamics. The head is
+   weak-head normalized before each step. None for a loop or past the
    bound. */
-let unfold_recursive: (~normalize: t => t=?, t) => option(t);
+let unfold_recursive: (Ctx.t, t) => option(t);
 
 let get_sum_constructors: (Ctx.t, t) => option(sum_map);
 

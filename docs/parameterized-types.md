@@ -451,8 +451,8 @@ transformation of `arg`.
 
 ### Where this matters
 
-- `get_sum_constructors` calls `unfold_family` on `TypParamAp(Rec, _)` to
-  extract the constructor map for a parameterized recursive type.
+- `get_sum_constructors` unfolds `TypParamAp(Rec, _)` (`unfold_recursive`)
+  to extract the constructor map for a parameterized recursive type.
 - `meet` compares two `TypParamAp(Rec, _)` structurally (same `Rec`, meet
   arguments), once any other application facing one has been reduced, and
   falls back to one-step unfolding when one side is a `Sum`/`Rec` form that
@@ -464,6 +464,22 @@ transformation of `arg`.
   `Constructor(_, Some(Some(_)))` annotations, so re-statics on evaluated
   results meets and unfolds them correctly even after the original
   `type List(a) = …` alias has been stripped from the elaboration.
+
+### Loops
+
+A recursive type stands for a type only when it is *contractive*: the head of
+its definition, with its own binder abstract, reduces to a type former or to
+another variable. The reductions are the ones types are compared by: alias
+expansion, projection, β, and the unfolding of recursive families. So
+`type F(a) = F(a)` is a loop, and so is `type F(a) = Id(F(a))` where
+`type Id(t) = t`; `type F(a) = Id([F(a)])` is not. `Typ.non_contractive`
+decides this. A loop gets a warning where it is defined, does not unroll or
+unfold, and so has no constructors and no values.
+
+`meet` relies on it. It compares recursive types through their unrollings and
+takes a pair of types it comes back to as consistent (Amadio and Cardelli's
+rule for equality of recursive types), which is sound only if a type former
+was matched in between. As only contractive types unroll, one always was.
 
 ### Non-uniform recursion
 

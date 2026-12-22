@@ -558,50 +558,6 @@ let subst_many = (args: list(t), binders: list(TPat.t), body: t): t => {
     subst_all(binders, body);
   };
 };
-let non_contractive = (ty: t): option(TPat.t) => {
-  let rec go = (bound: list((TyVar.t, TPat.t)), ty: t): option(TPat.t) =>
-    switch (term_of(ty)) {
-    | Parens(ty)
-    | Projector(_, ty)
-    | TupLabel({ term: ExplicitNonlabel, _ }, ty) => go(bound, ty)
-    | Rec(tp, body) =>
-      let named =
-        TPat.tyvar_of_utpat(tp)
-        |> Option.map(~f=x => (x, tp))
-        |> Option.to_list;
-      go(named @ bound, body);
-    | Var(x) => List.Assoc.find(bound, x, ~equal=TyVar.equal)
-    /* a recursive family `rec L -> abs a -> L(…)` reaches its own
-       binder through the type function and the application head */
-    | TypAbs(tp, body) =>
-      let shadowed = TPat.tyvars_of(tp);
-      go(
-        List.filter(
-          ~f=((x, _)) => !List.mem(shadowed, x, ~equal=TyVar.equal),
-          bound,
-        ),
-        body,
-      );
-    | TypParamAp(fn, _) => go(bound, fn)
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | List(_)
-    | Arrow(_)
-    | Sum(_)
-    | Prod(_)
-    | ExplicitNonlabel
-    | Label(_)
-    | TupLabel(_)
-    | Poly(_)
-    | TypTuple(_)
-    | ProofOf(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | Sig(_) => None
-    };
-  go([], ty);
-};
 
 /* Whether `name` is bound in ctx. Written types enter statics through
    `unbound_to_unknown`, so every type name in ctx is bound there, and
@@ -1764,39 +1720,6 @@ let extend_alias =
     },
   );
 
-let rec unroll = (ty: t): option(t) =>
-  switch (term_of(ty)) {
-  | Rec(_) when Option.is_some(non_contractive(ty)) => None
-  | Rec(tp, body) =>
-    let* body = unroll(body);
-    let (_, rewrap) = unwrap(ty);
-    switch (TPat.tyvar_of_utpat(tp)) {
-    | None => Some(body)
-    | Some(_) => Some(subst(Rec(tp, body) |> rewrap, tp, body))
-    };
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | List(_)
-  | Arrow(_)
-  | Sum(_)
-  | Prod(_)
-  | ExplicitNonlabel
-  | Label(_)
-  | TupLabel(_)
-  | Parens(_)
-  | Projector(_)
-  | Poly(_)
-  | ProofOf(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | TypAbs(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | Sig(_) => Some(ty)
-  };
-
 /* The binders of a type function's leading `abs`s and the body under
    them: `abs a, b -> body` gives ([[a, b]], body) and the curried
    `abs a -> abs b -> body` gives ([[a], [b]], body). */
@@ -1907,22 +1830,6 @@ let recursive_spine = (ty: t) => {
 };
 
 let recursive_head = ty => Option.map(recursive_spine(ty), ~f=s => s.head);
-
-/* Unroll the head just once, even when the body is non-uniformly
-   recursive. Only consume the arguments already present on the spine. */
-let unfold_spine =
-    ({ head, binder, body, args }: recursive_spine): option(t) =>
-  switch (args) {
-  | [] => None
-  | [_, ..._] when Option.is_some(non_contractive(head)) => None
-  | [_, ..._] =>
-    List.fold(args, ~init=Some(subst(head, binder, body)), ~f=(acc, arg) =>
-      Option.bind(acc, ~f=fn => beta(fn, arg))
-    )
-  };
-
-let unfold_family = (ty: t): option(t) =>
-  Option.bind(recursive_spine(ty), ~f=unfold_spine);
 
 let fast_equal = Equality.semantic.typ;
 let fast_equal_with_annotations = Equality.semantic_with_annotations.typ;
@@ -2093,6 +2000,135 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
   | _ => ty
   };
 };
+
+/* Bound on nested unfoldings of recursive families, whose arguments may
+   grow without end, so that no two unfoldings need be equal. */
+let max_family_unfoldings = 64;
+
+/* A recursive family at arguments, `(rec L -> abs a -> body)(arg)`, with
+   the head unrolled just once, even when the body is non-uniformly
+   recursive. Only consumes the arguments already present on the spine. The
+   head must be contractive. */
+let unfold_contractive_spine =
+    ({ head, binder, body, args }: recursive_spine): option(t) =>
+  switch (args) {
+  | [] => None
+  | [_, ..._] =>
+    List.fold(args, ~init=Some(subst(head, binder, body)), ~f=(acc, arg) =>
+      Option.bind(acc, ~f=fn => beta(fn, arg))
+    )
+  };
+
+let non_contractive = (ctx: Ctx.t, ty: t): option(TPat.t) => {
+  /* [bound]: the binders [ty] is under, each abstract in ctx, so the head of
+     [ty] reduces to one of them just when the loop closes. */
+  let rec go =
+          (~unfoldings, ~bound: list((TyVar.t, TPat.t)), ctx: Ctx.t, ty: t)
+          : option(TPat.t) => {
+    let ty = weak_head_normalize(ctx, ty);
+    switch (term_of(ty)) {
+    | Rec(tp, body) =>
+      let (ctx, tp, body) = under_binder(ctx, tp, body);
+      let named =
+        TPat.tyvar_of_utpat(tp)
+        |> Option.map(~f=x => (x, tp))
+        |> Option.to_list;
+      go(~unfoldings, ~bound=named @ bound, ctx, body);
+    | Var(x) => List.Assoc.find(bound, x, ~equal=TyVar.equal)
+    /* a recursive family `rec L -> abs a -> L(…)` reaches its own
+       binder through the type function and the application head */
+    | TypAbs(tp, body) =>
+      let (ctx, _, body) = under_binder(ctx, tp, body);
+      go(~unfoldings, ~bound, ctx, body);
+    | TypParamAp(fn, _) =>
+      switch (go(~unfoldings, ~bound, ctx, fn)) {
+      | Some(tp) => Some(tp)
+      /* The callee has a head, which may be its argument:
+         `type G(a) = Fst(a, G(a)) in type F = G(F)`. */
+      | None =>
+        switch (recursive_spine(ty)) {
+        | Some({ binder, _ }) when unfoldings >= max_family_unfoldings =>
+          Some(binder)
+        | Some(spine) =>
+          Option.bind(
+            unfold_contractive_spine(spine),
+            ~f=go(~unfoldings=unfoldings + 1, ~bound, ctx),
+          )
+        | None => None
+        }
+      }
+    | Parens(_)
+    | Projector(_)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Poly(_)
+    | TypTuple(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => None
+    };
+  };
+  go(~unfoldings=0, ~bound=[], ctx, ty);
+};
+
+/* [ty] with its leading Recs unrolled. [ty] must be contractive, and so
+   then are the Recs under its binder. */
+let rec unroll_contractive = (ty: t): t =>
+  switch (term_of(ty)) {
+  | Rec(tp, body) =>
+    let body = unroll_contractive(body);
+    let (_, rewrap) = unwrap(ty);
+    switch (TPat.tyvar_of_utpat(tp)) {
+    | None => body
+    | Some(_) => subst(Rec(tp, body) |> rewrap, tp, body)
+    };
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Sig(_) => ty
+  };
+
+let unroll = (ctx: Ctx.t, ty: t): option(t) =>
+  switch (recursive_spine(ty)) {
+  | Some({ head, args: [], _ })
+      when Option.is_some(non_contractive(ctx, head)) =>
+    None
+  | Some(_)
+  | None => Some(unroll_contractive(ty))
+  };
+
+let unfold_spine = (ctx: Ctx.t, spine: recursive_spine): option(t) =>
+  Option.is_some(non_contractive(ctx, spine.head))
+    ? None : unfold_contractive_spine(spine);
+
+let unfold_family = (ctx: Ctx.t, ty: t): option(t) =>
+  Option.bind(recursive_spine(ty), ~f=unfold_spine(ctx));
 
 /* The field a signature's `let` item declares: `let x : T` gives
    ("x", Some(T)) and `let x` gives ("x", None), looking through Parens and
@@ -2379,7 +2415,7 @@ let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
               )) {
             false;
           } else {
-            switch (unfold_spine(spine)) {
+            switch (unfold_spine(ctx, spine)) {
             | Some(body) =>
               /* Reuse the flags wherever substitution puts the arguments,
                  both in payloads and in recursive calls. Only an occurrence
@@ -2518,9 +2554,6 @@ let recursive_def = (tpat: TPat.t, def: t): alias_def =>
 let canonicalize = (ctx: Ctx.t, ty: t): t =>
   normalize(~expand=_ => false, ctx, ty);
 
-/* Bound on nested unfoldings of recursive families within one meet (see
-   the family cases of [meet]). */
-let max_family_unfoldings = 64;
 let rec meet =
         (~seen: list((t, t))=[], ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
   let meet' = meet(~seen, ctx);
@@ -2529,13 +2562,14 @@ let rec meet =
   let is_reducible = ty =>
     !is_family(ty) && !equal(ty, weak_head_normalize(ctx, ty));
   /* [ty_rec] against [ty] through [ty_rec]'s unrolling, which [meet_unrolled]
-     meets in [ty_rec]'s position. A pair already in [seen] is consistent: the
-     only way back to it is through heads that matched (Amadio and Cardelli),
-     and the recursive type is its meet. The result is [ty_rec] itself when
-     the meet is exactly its unrolling. */
+     meets in [ty_rec]'s position. A pair already in [seen] is consistent: only
+     a contractive type unrolls ([non_contractive]), so it was a type former
+     that led back to the pair, by matching the other side's (Amadio and
+     Cardelli), and the recursive type is its meet. The result is [ty_rec]
+     itself when the meet is exactly its unrolling. */
   let through_unrolling =
       (
-        ~unroll: t => option(t)=unroll,
+        ~unroll: t => option(t)=unroll(ctx),
         ty_rec: t,
         ty: t,
         meet_unrolled: (~seen: list((t, t)), t) => option(t),
@@ -2558,7 +2592,12 @@ let rec meet =
   let through_family = (family, other, continue) =>
     List.length(seen) > max_family_unfoldings
       ? None
-      : through_unrolling(~unroll=unfold_family, family, other, continue);
+      : through_unrolling(
+          ~unroll=unfold_family(ctx),
+          family,
+          other,
+          continue,
+        );
   switch (term_of(ty1), term_of(ty2)) {
   | (_, Parens(ty2))
   | (_, Projector(_, ty2)) => meet'(ty1, ty2)
@@ -2805,16 +2844,41 @@ let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool => {
    repeatedly, until the head is neither, at most [max_family_unfoldings]
    times. One unfolding need not expose the structure:
    `type T = F(T(Int), _)` with `F` itself recursive unfolds at `Bool` to
-   `F(T(Int), Bool)`, a family once more. [normalize] reduces the head
-   before each step (statics weak-head normalizes in its context; at run
-   time types are already normalized). None for a self-loop, which has no
+   `F(T(Int), Bool)`, a family once more. The head is weak-head normalized
+   before each step. None for a loop ([non_contractive]), which has no
    unrolling, or when out of unfoldings. Statics
    ([get_sum_constructors]) and dynamics (ascriptions) both use it, so a
    value's type exposes at run time exactly the sum statics checked it
    against. */
-let unfold_recursive = (~normalize: t => t=ty => ty, ty: t): option(t) => {
+let unfold_recursive = (ctx: Ctx.t, ty: t): option(t) => {
   let rec go = (~unfoldings, ty: t) => {
-    let ty = normalize(ty);
+    let ty =
+      switch (term_of(ty)) {
+      /* A type variable of the evaluated program, which no context binds. */
+      | Var(x) when !is_bound(ctx, x) => ty
+      | Var(_)
+      | Parens(_)
+      | Projector(_)
+      | TypParamAp(_)
+      | Rec(_)
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | List(_)
+      | Arrow(_)
+      | Sum(_)
+      | Prod(_)
+      | ExplicitNonlabel
+      | Label(_)
+      | TupLabel(_)
+      | Poly(_)
+      | TypAbs(_)
+      | TypTuple(_)
+      | ProofOf(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Sig(_) => weak_head_normalize(ctx, ty)
+      };
     let unfolded = (ty: option(t)) =>
       unfoldings < max_family_unfoldings
         ? Option.bind(ty, ~f=go(~unfoldings=unfoldings + 1)) : None;
@@ -2823,10 +2887,10 @@ let unfold_recursive = (~normalize: t => t=ty => ty, ty: t): option(t) => {
     | Projector(_, ty) => go(~unfoldings, ty)
     | TypParamAp(_) =>
       switch (recursive_spine(ty)) {
-      | Some(spine) => unfolded(unfold_spine(spine))
+      | Some(spine) => unfolded(unfold_spine(ctx, spine))
       | None => Some(ty)
       }
-    | Rec(_) => unfolded(unroll(ty))
+    | Rec(_) => unfolded(unroll(ctx, ty))
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -2856,12 +2920,10 @@ let unfold_recursive = (~normalize: t => t=ty => ty, ty: t): option(t) => {
    refer back to the family at their own (possibly different, for
    non-uniform recursion) arguments. The unrolling need not be a sum
    itself: `type T = Either(T(Int), _)` unfolds at `Bool` to
-   `Either(T(Int), Bool)`, a sum once reduced. A definition that only
-   ever reduces back to a recursive type (`type T(a) = Id(T(a))`) has no
-   constructors. */
+   `Either(T(Int), Bool)`, a sum once reduced. A loop
+   (`type T(a) = Id(T(a))`) has no constructors. */
 let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) =>
-  Option.bind(
-    unfold_recursive(~normalize=weak_head_normalize(ctx), ty), ~f=ty =>
+  Option.bind(unfold_recursive(ctx, ty), ~f=ty =>
     switch (term_of(ty)) {
     | Sum(sm) => Some(sm)
     | Unknown(_)

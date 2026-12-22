@@ -3100,7 +3100,7 @@ and uexp_to_info_map =
             ~alias_kind=kind,
             ~ctx,
             ~ancestors=ancestors_inclusive,
-            ~warnings=Warning.type_binding(written, def),
+            ~warnings=Warning.type_binding(ctx, written, def),
             typat,
             m,
           )
@@ -5174,7 +5174,7 @@ and resolved_utyp_to_info_map =
         );
       add(
         ~typ_kind=body_info.typ_kind,
-        ~warnings=Warning.rec_type(utpat, utyp),
+        ~warnings=Warning.rec_type(ctx, utpat, utyp),
         m,
       );
     | None =>
