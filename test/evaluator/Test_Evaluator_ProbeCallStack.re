@@ -65,7 +65,7 @@ in ^^probe(f(1)); ^^probe(f(2))|},
       | _ =>
         fail(
           "Expected exactly 2 samples, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -86,7 +86,7 @@ in ^^probe(f(1)); ^^probe(f(2))|},
       | _ =>
         fail(
           "Expected exactly 1 sample, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -119,7 +119,7 @@ in ^^probe(celsius(72.)); ^^probe(celsius(100.))|},
       | _ =>
         fail(
           "Expected exactly 2 samples, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -146,7 +146,7 @@ in f(5)|});
       | _ =>
         fail(
           "Expected exactly 1 sample, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -176,7 +176,7 @@ in f(1); f(2)|});
       | _ =>
         fail(
           "Expected exactly 2 samples, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -212,15 +212,15 @@ in ^^probe(f(5))|});
           app_sample.call_stack,
         );
         check(
-          bool,
+          int,
           "Inner probe should have one app_id in call_stack",
-          true,
-          List.length(inner_sample.call_stack) == 1,
+          1,
+          List.length(inner_sample.call_stack),
         );
       | _ =>
         fail(
           "Expected exactly 2 samples, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -249,7 +249,7 @@ in m.f(5)|},
       | _ =>
         fail(
           "Expected exactly 1 sample, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -274,7 +274,7 @@ in m.f(3)|},
       | _ =>
         fail(
           "Expected exactly 1 sample, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -305,7 +305,7 @@ in m.f(1); m.f(2)|},
       | _ =>
         fail(
           "Expected exactly 2 samples, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -340,7 +340,7 @@ let step_into_frame_tests = [
       let term_kind = (info_map, id): string =>
         switch (Statics.Map.lookup(id, info_map)) {
         | None => "NOT_IN_MAP"
-        | Some(Info.InfoExp({user_term: {term, _}, _})) =>
+        | Some(Info.InfoExp({ user_term: { term, _ }, _ })) =>
           switch (term) {
           | Fun(_) => "Fun"
           | TypFun(_) => "TypFun"
@@ -380,12 +380,13 @@ let step_into_frame_tests = [
           | None => false
           | Some(id) =>
             switch (Statics.Map.lookup(id, info_map)) {
-            | Some(Info.InfoExp({user_term: {term: Fun(_), _}, _})) => true
+            | Some(Info.InfoExp({ user_term: { term: Fun(_), _ }, _ })) =>
+              true
             | _ => false
             }
           };
         let total = List.length(samples);
-        let ok = List.length(List.filter(~f=resolves, samples));
+        let ok = List.count(samples, ~f=resolves);
         check(int, label ++ ": resolved [" ++ dump ++ "]", total, ok);
       };
       /* annotated let-bound fn (like crop-plotter's setCell) via deferred */
