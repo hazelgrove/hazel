@@ -34,7 +34,7 @@ runs:
     - name: Compute the switch cache key
       id: opam-key
       shell: bash
-      run: echo "key=${{ runner.os }}-opam-${{ hashFiles('hazel.opam.locked', '.github/actions/setup-hazel-toolchain/action.yml') }}" >> "$GITHUB_OUTPUT"
+      run: echo "key=${{ runner.os }}-opam-5.2.0-${{ hashFiles('hazel.opam.locked', '.github/actions/setup-hazel-toolchain/action.yml') }}" >> "$GITHUB_OUTPUT"
 
     # Exact key, no restore-keys: on a miss nothing is restored, and the path is
     # chosen by whether this restore actually succeeded, not by a lookup. A
@@ -73,7 +73,7 @@ runs:
         path: "_opam"
         key: ${{ steps.opam-key.outputs.key }}
         # Warm start from the newest entry: opam install is incremental.
-        restore-keys: ${{ runner.os }}-opam-
+        restore-keys: ${{ runner.os }}-opam-5.2.0-
 
     - name: Add opam repository archive
       if: steps.opam-cache-exact.outputs.cache-hit != 'true'
