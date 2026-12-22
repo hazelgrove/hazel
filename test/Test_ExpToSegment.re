@@ -1804,10 +1804,74 @@ let arb_perturbed_fixpoint =
     },
   );
 
+/* A print holds every pair of parentheses it needs, so printing what it
+   reads back as adds none. Read with to_zipper because Parser.to_term
+   parses long text in pieces, which can part a function from its argument. */
+let reread_stably = (exp: Exp.t): Exp.t => {
+  let once = print_seg(exp_to_segment(exp));
+  switch (Parser.to_zipper(once, ~root=Exp)) {
+  | None => QCheck.Test.fail_reportf("Does not parse: %s", once)
+  | Some(z) =>
+    let reread = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+    let twice = print_seg(exp_to_segment(reread));
+    String.equal(once, twice)
+      ? reread
+      : QCheck.Test.fail_reportf("Prints: %s\nthen:   %s", once, twice);
+  };
+};
+
+let arb_exp_print_stable =
+  QCheck.Test.make(
+    ~name="ExpToSegment: Defensive print is stable on generated exps",
+    ~count=200,
+    QCheck_Util.arb_exp(~minimal_idents=true, 7),
+    exp => {
+      let _: Exp.t = reread_stably(exp);
+      true;
+    },
+  );
+
+/* arb_exp never ascribes an expression, so ascribe both here: a pattern,
+   before a `->`, and an expression. */
+let arb_typ_print_stable =
+  QCheck.Test.make(
+    ~name="ExpToSegment: Defensive print is stable on ascribed types",
+    ~count=200,
+    QCheck_Util.arb_typ(~minimal_idents=true, 7),
+    typ => {
+      let x = Pat.fresh(Var("x"));
+      let exp =
+        Exp.fresh(
+          Fun(
+            Pat.fresh(Asc(x, typ)),
+            Exp.fresh(Asc(Exp.fresh(Var("x")), typ)),
+            None,
+            None,
+          ),
+        );
+      let reread = reread_stably(exp);
+      let same =
+        Equality.(
+          equality({
+            ...syntactic_settings,
+            ignore_parens: true,
+          }).
+            exp
+        );
+      same(exp, reread)
+      || QCheck.Test.fail_reportf(
+           "Reads back as a different term: %s",
+           print_seg(exp_to_segment(exp)),
+         );
+    },
+  );
+
 let property_tests = (
   "Round-Trip: Property",
   [
     QCheck_alcotest.to_alcotest(~speed_level=`Slow, arb_segment_fixpoint),
+    QCheck_alcotest.to_alcotest(~speed_level=`Slow, arb_exp_print_stable),
+    QCheck_alcotest.to_alcotest(~speed_level=`Slow, arb_typ_print_stable),
     QCheck_alcotest.to_alcotest(~speed_level=`Slow, arb_perturbed_fixpoint),
   ],
 );
