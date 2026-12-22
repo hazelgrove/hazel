@@ -190,6 +190,7 @@ let suites =
     @ Test_BrowserCheck.tests
     @ [Test_SettingsPanel.tests, Test_SidebarDefaults.tests]
     @ Test_ShortcutAction.tests
+    @ Test_Keyboard.tests
     @ Test_Color.tests
     @ [Test_ExplainThis.tests, Test_RefractorShift.tests],
   )

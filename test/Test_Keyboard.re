@@ -1,0 +1,564 @@
+open Alcotest;
+open Util;
+module A = Web.ShortcutAction;
+
+/* Keys, as the browser reports them: which action a chord runs on each
+   platform, and which characters a key types. */
+
+let on = (sys: Key.sys, f: unit => 'a): 'a => {
+  let was = Os.is_mac^;
+  Os.is_mac :=
+    (
+      switch (sys) {
+      | Mac => true
+      | PC => false
+      }
+    );
+  Exn.protect(~f, ~finally=() => Os.is_mac := was);
+};
+
+let sys_name = (sys: Key.sys): string =>
+  switch (sys) {
+  | Mac => "Mac"
+  | PC => "PC"
+  };
+
+/* A keydown with the fields of a DOM KeyboardEvent that Hazel reads. */
+let press =
+    (
+      ~shift=false,
+      ~cmd=false,
+      ~ctrl=false,
+      ~alt=false,
+      ~alt_gr=false,
+      key: string,
+    )
+    : Key.t => {
+  open Js_of_ocaml;
+  let bool = b => Js.Unsafe.inject(Js.bool(b));
+  let string = s => Js.Unsafe.inject(Js.Optdef.return(Js.string(s)));
+  let modifier_state = name =>
+    Js.bool(alt_gr && String.equal(Js.to_string(name), "AltGraph"));
+  let event: Js.t(Dom_html.keyboardEvent) =
+    Js.Unsafe.obj([|
+      ("key", string(key)),
+      ("code", string("")),
+      ("shiftKey", bool(shift)),
+      ("metaKey", bool(cmd)),
+      ("ctrlKey", bool(ctrl)),
+      ("altKey", bool(alt)),
+      (
+        "getModifierState",
+        Js.Unsafe.inject(Js.wrap_callback(modifier_state)),
+      ),
+    |]);
+  Key.mk(KeyDown, event);
+};
+
+/* A hotkey such as "ctrl+shift+left", pressed */
+let press_hotkey = (hotkey: string): Key.t => {
+  let parts = String.split(hotkey, ~on='+');
+  let held = List.mem(parts, ~equal=String.equal);
+  let shift = held("shift");
+  let key =
+    switch (List.last_exn(parts)) {
+    | "left" => "ArrowLeft"
+    | "right" => "ArrowRight"
+    | "tab" => "Tab"
+    | key when shift => String.uppercase(key)
+    | key => key
+    };
+  press(
+    ~shift,
+    ~cmd=held("cmd"),
+    ~ctrl=held("ctrl"),
+    ~alt=held("alt"),
+    key,
+  );
+};
+
+/* ---- The keys of the actions ---- */
+
+let key_table: list((A.t, string, string)) = [
+  (Probe, "cmd+p", "ctrl+p"),
+  (AutoProbe, "ctrl+p", "alt+p"),
+  (Fold, "ctrl+f", "alt+f"),
+  (Statics, "ctrl+t", "alt+t"),
+  (Livelit, "ctrl+l", "alt+l"),
+  (ApplyCompletion, "ctrl+m", "alt+m"),
+];
+
+let keys_of_actions = () =>
+  List.iter(
+    ~f=
+      ((action, mac, pc)) => {
+        let name = A.label(action);
+        let key = () => A.hotkey(~overrides=[], action);
+        check(option(string), name ++ ", Mac", Some(mac), on(Mac, key));
+        check(option(string), name ++ ", PC", Some(pc), on(PC, key));
+      },
+    key_table,
+  );
+
+let on_both = (f: Key.sys => unit) =>
+  List.iter(~f=(sys: Key.sys) => on(sys, () => f(sys)), [Key.Mac, PC]);
+
+let one_action_per_key = () =>
+  on_both(sys =>
+    check(
+      option(string),
+      "no key runs two actions, " ++ sys_name(sys),
+      None,
+      List.filter_map(~f=A.default_hotkey, A.all)
+      |> List.map(~f=String.lowercase)
+      |> List.find_a_dup(~compare=String.compare),
+    )
+  );
+
+let option_is_for_typing = () =>
+  on(Mac, () =>
+    check(
+      list(string),
+      "actions on Option and a character",
+      [],
+      List.filter_map(~f=A.default_hotkey, A.all)
+      |> List.filter(~f=hotkey => {
+           let parts = String.split(hotkey, ~on='+');
+           List.mem(parts, "alt", ~equal=String.equal)
+           && String.length(List.last_exn(parts)) == 1;
+         }),
+    )
+  );
+
+/* The editor sees a key before the palette does, so a key it handled would
+   run whatever Keyboard.re says, not what the user bound it to. */
+let editor_leaves_action_keys_alone = () =>
+  on_both(sys =>
+    List.iter(
+      ~f=
+        (action: A.t) =>
+          switch (action) {
+          /* The arrow keys, with any modifier, are the editor's */
+          | ExtendSelectionLeftByToken
+          | ExtendSelectionRightByToken => ()
+          | _ =>
+            /* The claim is about every other action there is or will be */
+            A.default_hotkey(action)
+            |> Option.iter(~f=hotkey =>
+                 check(
+                   bool,
+                   A.label(action) ++ ", " ++ sys_name(sys),
+                   true,
+                   Option.is_none(
+                     Web.Keyboard.handle_key_event(press_hotkey(hotkey)),
+                   ),
+                 )
+               )
+          },
+      A.all,
+    )
+  );
+
+let old_keys = () => {
+  let free = (name, key) => {
+    check(
+      bool,
+      name ++ " in the editor",
+      true,
+      Option.is_none(Web.Keyboard.handle_key_event(key)),
+    );
+    check(
+      bool,
+      name ++ " on the page",
+      true,
+      Option.is_none(Web.Page.View.page_action(key)),
+    );
+  };
+  let unbound = hotkey =>
+    check(
+      list(string),
+      "actions on " ++ hotkey,
+      [],
+      A.all
+      |> List.filter(~f=a =>
+           Option.equal(String.equal, A.default_hotkey(a), Some(hotkey))
+         )
+      |> List.map(~f=A.label),
+    );
+  on(
+    Mac,
+    () => {
+      free("Cmd+E", press(~cmd=true, "e"));
+      unbound("cmd+e");
+    },
+  );
+  on(
+    PC,
+    () => {
+      free("Ctrl+E", press(~ctrl=true, "e"));
+      free("Ctrl+Shift+E", press(~ctrl=true, ~shift=true, "E"));
+      unbound("ctrl+e");
+      unbound("ctrl+shift+e");
+    },
+  );
+};
+
+let labels = () => {
+  let label = (~overrides=[], a) => A.key_label(~overrides, a);
+  on(
+    Mac,
+    () => {
+      check(option(string), "Probe, Mac", Some({js|⌘P|js}), label(Probe));
+      check(
+        option(string),
+        "Auto Probe, Mac",
+        Some({js|⌃P|js}),
+        label(AutoProbe),
+      );
+    },
+  );
+  on(
+    PC,
+    () => {
+      check(option(string), "Probe, PC", Some("Ctrl+P"), label(Probe));
+      check(
+        option(string),
+        "Auto Probe, PC",
+        Some("Alt+P"),
+        label(AutoProbe),
+      );
+      check(
+        option(string),
+        "Definition",
+        Some("F12"),
+        label(GoToDefinition),
+      );
+      check(
+        option(string),
+        "the user's own key",
+        Some("Ctrl+Shift+U"),
+        label(~overrides=[("Probe", Some("ctrl+shift+u"))], Probe),
+      );
+      check(
+        option(string),
+        "a key the user removed",
+        None,
+        label(~overrides=[("Probe", None)], Probe),
+      );
+    },
+  );
+};
+
+/* ---- The page ---- */
+
+let page_keys = () => {
+  let is = (name, expected: option(Web.Page.Update.t), key) =>
+    check(
+      option(string),
+      name,
+      Option.map(~f=Web.Page.Update.show, expected),
+      Option.map(~f=Web.Page.Update.show, Web.Page.View.page_action(key)),
+    );
+  on(
+    PC,
+    () => {
+      is("Ctrl+Z", Some(Globals(Undo)), press(~ctrl=true, "z"));
+      is(
+        "Ctrl+Shift+Z",
+        Some(Globals(Redo)),
+        press(~ctrl=true, ~shift=true, "Z"),
+      );
+      is("Ctrl+P", None, press(~ctrl=true, "p"));
+    },
+  );
+  on(
+    Mac,
+    () => {
+      is("Cmd+Z", Some(Globals(Undo)), press(~cmd=true, "z"));
+      is("Cmd+P", None, press(~cmd=true, "p"));
+    },
+  );
+};
+
+/* What the palette runs for its key, with the caret in the editor */
+let run_from_page = (action: A.t): list(Web.Page.Update.t) => {
+  open Virtual_dom.Vdom;
+  let model = Test_Undo.mk_model().current;
+  let ran = ref([]);
+  let cursor =
+    Web.Page.Selection.get_cursor_info(
+      ~inject=a => Effect.of_sync_fun(() => ran := [a, ...ran^], ()),
+      ~selection=model.selection,
+      model,
+    );
+  List.filter(cursor.contextual_actions, ~f=c => Poly.equal(c.id, action))
+  |> List.filter_map(~f=(c: Web.ContextualAction.t) => c.update_action)
+  |> List.iter(~f=Effect.Expert.handle_non_dom_event_exn);
+  ran^;
+};
+
+let page_offers_actions = () => {
+  check(
+    list(string),
+    "Auto Probe toggles the mode",
+    [Web.Page.Update.show(Globals(Set(AutoprobeMode)))],
+    List.map(~f=Web.Page.Update.show, run_from_page(AutoProbe)),
+  );
+  List.iter(
+    ~f=
+      ((action, _, _)) =>
+        check(
+          int,
+          A.label(action) ++ " runs one update",
+          1,
+          List.length(run_from_page(action)),
+        ),
+    key_table,
+  );
+};
+
+/* ---- Characters ---- */
+
+let types = (name: string, key: Key.t): option(string) =>
+  switch (Web.Keyboard.handle_key_event(key)) {
+  | Some(Insert(s)) => Some(s)
+  | Some(_) => fail(name ++ " runs an action")
+  | None => None
+  };
+
+let typed = (sys, layout, press, keys) =>
+  on(sys, () =>
+    List.iter(
+      ~f=
+        ((shift, char)) => {
+          let name = layout ++ (shift ? ", Shift: " : ": ") ++ char;
+          check(
+            option(string),
+            name,
+            Some(char),
+            types(name, press(~shift, char)),
+          );
+        },
+      keys,
+    )
+  );
+
+let option_types = () => {
+  let option = (~shift, char) => press(~shift, ~alt=true, char);
+  /* The last five are Option+P, F, T, L and M, four of them once shortcuts */
+  typed(
+    Mac,
+    "US Mac",
+    option,
+    [
+      (false, {js|≤|js}),
+      (true, {js|∏|js}),
+      (true, {js|±|js}),
+      (false, {js|π|js}),
+      (false, {js|ƒ|js}),
+      (false, {js|†|js}),
+      (false, {js|¬|js}),
+      (false, {js|µ|js}),
+    ],
+  );
+  typed(Mac, "UK Mac", option, [(false, "#"), (false, {js|€|js})]);
+  typed(
+    Mac,
+    "German Mac",
+    option,
+    [
+      (false, "["),
+      (false, "]"),
+      (false, "{"),
+      (false, "}"),
+      (false, "|"),
+      (true, "\\"),
+      (false, "@"),
+    ],
+  );
+};
+
+let alt_gr_types = () => {
+  let windows = (~shift, char) =>
+    press(~shift, ~ctrl=true, ~alt=true, ~alt_gr=true, char);
+  let linux = (~shift, char) => press(~shift, ~alt_gr=true, char);
+  let german = [
+    (false, "["),
+    (false, "]"),
+    (false, "{"),
+    (false, "}"),
+    (false, "|"),
+    (false, "\\"),
+    (false, "@"),
+    (false, {js|µ|js}),
+  ];
+  typed(PC, "German Windows", windows, german);
+  typed(PC, "German Linux", linux, german @ [(true, {js|Ω|js})]);
+  typed(
+    PC,
+    "UK Windows",
+    windows,
+    [(false, {js|€|js}), (true, {js|É|js})],
+  );
+  typed(PC, "UK Linux", linux, [(false, {js|€|js}), (true, {js|É|js})]);
+};
+
+let not_typed = () => {
+  let nothing = (name, key) =>
+    check(option(string), name, None, types(name, key));
+  on(
+    PC,
+    () => {
+      /* A US layout has no AltGr: both Alt keys are Alt */
+      nothing("Alt+X", press(~alt=true, "x"));
+      nothing("Alt+Shift+X", press(~alt=true, ~shift=true, "X"));
+      nothing("Ctrl+Alt+X", press(~ctrl=true, ~alt=true, "x"));
+      nothing("Ctrl+X", press(~ctrl=true, "x"));
+    },
+  );
+  on(
+    Mac,
+    () => {
+      nothing("Control+Option+P", press(~ctrl=true, ~alt=true, "p"));
+      nothing("Cmd+Option+P", press(~cmd=true, ~alt=true, {js|π|js}));
+      nothing("Option+E, a dead key", press(~alt=true, "Dead"));
+      nothing("Option", press(~alt=true, "Alt"));
+    },
+  );
+};
+
+/* The moves and deletions on Option/Alt are not characters */
+let option_still_moves = () =>
+  on_both(sys => {
+    let does = (name, expected: Haz3lcore.Action.t, key) =>
+      check(
+        option(string),
+        name ++ ", " ++ sys_name(sys),
+        Some(Haz3lcore.Action.show(expected)),
+        Web.Keyboard.handle_key_event(key)
+        |> Option.map(~f=Haz3lcore.Action.show),
+      );
+    does(
+      "Left",
+      Move(Local(Left, ByToken)),
+      press(~alt=true, "ArrowLeft"),
+    );
+    does(
+      "Backspace",
+      Destruct(Local(Left, ByToken)),
+      press(~alt=true, "Backspace"),
+    );
+    does(
+      "Delete",
+      Destruct(Local(Right, ByToken)),
+      press(~alt=true, "Delete"),
+    );
+    does(
+      "Shift+Right",
+      Select(Resize(Local(Right, BySmart))),
+      press(~alt=true, ~shift=true, "ArrowRight"),
+    );
+  });
+
+/* ---- What Hazel makes of the characters ---- */
+
+let type_in = (chars: string): Haz3lcore.Zipper.t =>
+  Test_Editing.perform(
+    Haz3lcore.Zipper.init(),
+    Unicode.to_list(chars) |> List.map(~f=c => Haz3lcore.Action.Insert(c)),
+  );
+
+let print = (z: Haz3lcore.Zipper.t): string =>
+  Haz3lcore.Printer.of_segment(
+    ~holes="?",
+    ~refractors=[],
+    Haz3lcore.Zipper.zip(z),
+  );
+
+/* Typed character by character, a program prints as it was typed, also after
+   it is saved and loaded. */
+let survives = (program: string) => {
+  let z = type_in(program);
+  check(string, "printed", program, print(z));
+  check(
+    string,
+    "saved and loaded",
+    program,
+    Haz3lcore.PersistentZipper.(persist(z) |> unpersist(~root=Exp)) |> print,
+  );
+};
+
+/* The characters of a US Mac's Option layer that are names in Hazel, alone
+   or in a name: letters, and also most of the symbols */
+let names = () =>
+  List.iter(
+    ~f=
+      name => {
+        check(bool, name ++ " is a name", true, Language.Token.is_var(name));
+        survives("let " ++ name ++ " = 1 in " ++ name);
+      },
+    [
+      {js|π|js},
+      {js|µ|js},
+      {js|ß|js},
+      {js|å|js},
+      {js|ƒ|js},
+      {js|∂|js},
+      {js|∑|js},
+      {js|√|js},
+      {js|¬|js},
+      {js|†|js},
+      {js|≤|js},
+      {js|÷|js},
+      {js|€|js},
+      {js|π_2|js},
+    ],
+  );
+
+let not_names = () => {
+  let is_name = c => Language.Token.is_var(c) || Language.Token.is_ctr(c);
+  List.iter(
+    ~f=c => check(bool, c ++ " is not a name", false, is_name(c)),
+    /* An operator, though no form uses it yet; the mark of a hole; and what
+       Option+Space types, a no-break space */
+    [{js|≠|js}, {js|¿|js}, "\xc2\xa0"],
+  );
+  survives({js|1 ≠ 2|js});
+  check(
+    bool,
+    {js|Ω is a constructor|js},
+    true,
+    Language.Token.is_ctr({js|Ω|js}),
+  );
+};
+
+let tests = [
+  (
+    "Keyboard.Keys",
+    [
+      test_case("the keys of the actions", `Quick, keys_of_actions),
+      test_case("one action per key", `Quick, one_action_per_key),
+      test_case("Option is for typing", `Quick, option_is_for_typing),
+      test_case(
+        "the editor leaves the actions' keys alone",
+        `Quick,
+        editor_leaves_action_keys_alone,
+      ),
+      test_case("the old keys do nothing", `Quick, old_keys),
+      test_case("labels", `Quick, labels),
+      test_case("the page's own keys", `Quick, page_keys),
+      test_case("the page offers the actions", `Quick, page_offers_actions),
+    ],
+  ),
+  (
+    "Keyboard.Characters",
+    [
+      test_case("Option types", `Quick, option_types),
+      test_case("AltGr types", `Quick, alt_gr_types),
+      test_case("what does not type", `Quick, not_typed),
+      test_case("Option still moves", `Quick, option_still_moves),
+      test_case("characters that are names", `Quick, names),
+      test_case("characters that are not names", `Quick, not_names),
+    ],
+  ),
+];
