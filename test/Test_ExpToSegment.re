@@ -604,6 +604,31 @@ let tests = (
         ("x.[1]", "x. [1]"),
       ])
     ),
+    /* Built rather than parsed, since the text would hold the parentheses. */
+    test_case(
+      "Nested type extensions keep their nesting",
+      `Quick,
+      () => {
+        let var = x => Typ.fresh(Var(TyVar.of_written(x)));
+        let ext = (t1, t2) => Typ.fresh(ProdExtension(t1, t2));
+        let print = t =>
+          print_seg(
+            exp_to_segment(Exp.fresh(Asc(Exp.fresh(Var("x")), t))),
+          );
+        check(
+          string,
+          "nested to the left",
+          "x:(A ... B) ... C",
+          print(ext(ext(var("A"), var("B")), var("C"))),
+        );
+        check(
+          string,
+          "nested to the right",
+          "x:A ... B ... C",
+          print(ext(var("A"), ext(var("B"), var("C")))),
+        );
+      },
+    ),
     /* A pattern's annotation is parenthesized only where its type would
        otherwise run into what follows: a fun's `->` is an arrow's token. */
     test_case("Pattern annotations print stably", `Quick, () =>

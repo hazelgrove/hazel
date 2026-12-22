@@ -948,9 +948,11 @@ and parenthesize_typ =
     )
     |> rewrap
   | ProdExtension(t1, t2) =>
+    /* In types `...` has ap's precedence, which has no associativity, so
+       a chain reads as nested to the right. */
     ProdExtension(
-      parenthesize_typ(t1) |> paren_typ_assoc_at(Precedence.plus),
-      parenthesize_typ(t2) |> paren_typ_at(Precedence.plus),
+      parenthesize_typ(t1) |> paren_typ_at(Precedence.ap),
+      parenthesize_typ(t2) |> paren_typ_assoc_at(Precedence.ap),
     )
     |> rewrap
   | Rec(tp, t) =>
