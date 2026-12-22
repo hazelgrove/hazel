@@ -2,26 +2,29 @@ open Util;
 open Zipper;
 open Language;
 
-/* Selection restoration data: the token at each end by piece id (+ shard
-   for tiles), and which EDGE of the selection reposition will park the
-   cursor at — the side whose neighbor id_init tracks. Restoration
-   grows from that edge toward the far endpoint. The anchor's place in
-   its token is kept as is; the focus's is the caret, which reposition
-   restores. */
-type endpoint = {
+/* Selection restoration data: which EDGE of the selection reposition will
+   park the cursor at — the side whose neighbor id_init tracks — and the
+   tokens that restoration, growing from that edge toward the far one, has to
+   find. The anchor's place in its token is kept as is; the focus's is the
+   caret, which reposition restores. */
+type token = {
   id: Id.t,
   shards: option(list(int)) /* Some for Tile, None for others */,
 };
 type selection_anchor_info = {
   focus: Direction.t,
-  first: endpoint,
-  last: endpoint,
   cursor_edge: Direction.t,
+  /* The first selected token from the cursor's edge that is not space, as the
+     transform may replace space; None if all that is selected is space */
+  near: option(token),
+  /* Whether space is selected before it */
+  space_before_near: bool,
+  far: token,
   anchor_caret: CaretBase.t,
   smart_rounded: bool,
 };
 
-let endpoint_of = (p: Piece.t): endpoint => {
+let token_of = (p: Piece.t): token => {
   id: Piece.id(p),
   shards:
     switch (p) {
@@ -34,69 +37,87 @@ let endpoint_of = (p: Piece.t): endpoint => {
 
 /* None for empty or Buffer selections. */
 let get_selection_anchor_info =
-    (~cursor_edge: Direction.t, z: Zipper.t): option(selection_anchor_info) =>
-  switch (
-    z.selection,
-    Selection.end_piece(Left, z.selection),
-    Selection.end_piece(Right, z.selection),
-  ) {
-  | (_, None, _)
-  | (_, _, None) => None
-  | ({ mode: Buffer(_), _ }, _, _) => None
-  | (
-      { focus, content: _, mode: Normal, anchor_caret, smart_rounded },
-      Some(first),
-      Some(last),
-    ) =>
+    (~cursor_edge: Direction.t, z: Zipper.t): option(selection_anchor_info) => {
+  let { focus, content, mode, anchor_caret, smart_rounded }: Selection.t =
+    z.selection;
+  let tokens = Segment.disassemble(content);
+  let from_cursor =
+    switch (cursor_edge) {
+    | Left => tokens
+    | Right => List.rev(tokens)
+    };
+  switch (mode, from_cursor) {
+  | (Buffer(_), _)
+  | (Normal, []) => None
+  | (Normal, [first, ..._]) =>
     Some({
       focus,
-      first: endpoint_of(first),
-      last: endpoint_of(last),
       cursor_edge,
+      near:
+        List.find(from_cursor, ~f=p => !Piece.is_whitespace(p))
+        |> Option.map(~f=token_of),
+      space_before_near: Piece.is_whitespace(first),
+      far: token_of(List.last_exn(from_cursor)),
       anchor_caret,
       smart_rounded,
     })
   };
+};
 
-/* The delimiters of one form share its ID, so tiles must match shards too. */
-let piece_matches = (p: Piece.t, e: endpoint): bool =>
-  Id.equal(Piece.id(p), e.id)
-  && (
-    switch (p, e.shards) {
-    | (Tile(t), Some(shards)) => List.equal(Int.equal, t.shards, shards)
-    | (_, None) => true
-    | (_, Some(_)) => false
-    }
-  );
+/* The delimiters of one form share its ID, so their shards must match too. */
+let is_token = (p: Piece.t, tok: token): bool => {
+  let { id, shards } = token_of(p);
+  Id.equal(id, tok.id)
+  && Option.equal(List.equal(Int.equal), shards, tok.shards);
+};
 
 /* Grow from the cursor's edge toward the far endpoint: cursor at the
-   RIGHT edge grows leftward to the first piece; at the LEFT edge (a
+   RIGHT edge grows leftward to the first token; at the LEFT edge (a
    selection abutting buffer end has no right neighbor to track)
-   grows rightward to the last piece. */
+   grows rightward to the last token. An offset inside a token is only good
+   for that token, so unless both ends' tokens are where they should be,
+   nothing is selected. */
 let restore_selection =
     (z: Zipper.t, anchor_info: selection_anchor_info): Zipper.t => {
   let {
     focus: focus_init,
-    first,
-    last,
     cursor_edge,
+    near,
+    space_before_near,
+    far,
     anchor_caret,
     smart_rounded,
   } = anchor_info;
-  let (grow_direction, target) =
-    switch (cursor_edge) {
-    | Right => (Direction.Left, first)
-    | Left => (Direction.Right, last)
+  let grow_direction = Direction.toggle(cursor_edge);
+  /* Only space can be between the cursor and the near token */
+  let rec move_to_near = (near: token, z: Zipper.t): option(Zipper.t) =>
+    switch (Zipper.generalized_neighbor(grow_direction, z)) {
+    | Some(p) when is_token(p, near) => Some(z)
+    | Some(p) when Piece.is_whitespace(p) =>
+      Option.bind(Zipper.move(grow_direction, z), ~f=move_to_near(near))
+    | Some(_)
+    | None => None
     };
-  let z = Zipper.set_focus(z, grow_direction);
-  let rec grow_to_target = (step: Zipper.step, z: Zipper.t): option(Zipper.t) => {
+  let rec grow_to_far = (step: Zipper.step, z: Zipper.t): option(Zipper.t) => {
     open OptUtil.Syntax;
     let* z = step(grow_direction, z);
     let* p = Selection.focus_piece(z.selection);
-    piece_matches(p, target) ? Some(z) : grow_to_target(step, z);
+    is_token(p, far) ? Some(z) : grow_to_far(step, z);
   };
-  switch (Zipper.extend(grow_to_target, z)) {
-  | None => z
+  let restored = {
+    open OptUtil.Syntax;
+    let* start =
+      switch (near) {
+      | None => Some(z)
+      | Some(near) =>
+        let+ at_near = move_to_near(near, z);
+        /* Space that the transform put there was not selected */
+        space_before_near ? z : at_near;
+      };
+    Zipper.set_focus(start, grow_direction) |> Zipper.extend(grow_to_far);
+  };
+  switch (restored) {
+  | None => Zipper.Caret.set(Outer, z)
   | Some(z) => {
       ...z,
       selection: {

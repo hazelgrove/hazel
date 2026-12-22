@@ -6548,6 +6548,7 @@ module Selecting = {
         "f(fun ab -> ab)",
         "let ab = (12, 34) in\nab + cd",
         "if ab then # cd # ef\nelse [gh]",
+        "(let ab = \"c d\" in ab",
       ],
     );
 
@@ -6735,6 +6736,12 @@ let selection_laws = {
         },
       )
     ),
+    Selecting.law_of_selections(
+      "Formatting keeps the text selected or selects nothing", z => {
+      let z' = perform(z, [Format(Pretty)]);
+      Selection.is_empty(z'.selection)
+      || String.equal(without_space(copied(z)), without_space(copied(z')));
+    }),
     Selecting.law_of_selections("Copying gives the text shown selected", z => {
       let (_, selected, _) = shown(z);
       String.equal(selected, copied(z));

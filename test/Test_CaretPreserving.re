@@ -17,7 +17,48 @@ let roundtrip = (~name, init) =>
     },
   );
 
+/* Formatting breaks the line after an unclosed bracket, which can put the
+   line break between the cursor and the selection's token */
+let formats = (~name, init, goal) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z =
+        Test_Editing.perform(
+          Test_Editing.mk_zipper(init),
+          [Format(Pretty)],
+        );
+      check(string, name, goal, Test_Editing.printer(z));
+    },
+  );
+
 let tests = [
+  (
+    "CaretPreserving: formatting an unfinished program",
+    [
+      formats(
+        ~name="caret inside the first selected token",
+        {|(le¦t xx = "st r" in xx§|},
+        "(\nle¦t xx = \"st r\" in\nxx§",
+      ),
+      formats(
+        ~name="start inside the first selected token",
+        {|1 + (le§t xx = "st r" in xx¦|},
+        "1\n+ (\nle§t xx = \"st r\" in\nxx¦",
+      ),
+      formats(
+        ~name="whole tokens selected",
+        {|1 + (¦let xx = "st r" in xx§|},
+        "1\n+ (\n¦let xx = \"st r\" in\nxx§",
+      ),
+      formats(
+        ~name="space selected at the near end is replaced",
+        {|(§let xx = 1 in ¦xx|},
+        "(\n§let xx = 1 in\n¦xx",
+      ),
+    ],
+  ),
   (
     "CaretPreserving: identity round-trips",
     [
