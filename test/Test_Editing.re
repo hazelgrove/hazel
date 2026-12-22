@@ -4739,6 +4739,13 @@ let paste_over_selection_tests =
       ~text="x",
       ~goal={|fox¦ar|},
     )
+  /* The unfinished let rules out the faster ways to paste */
+  @ paste_both(
+      ~name="Paste text starting with a bracket over a word",
+      ~acts=mk({|let x = ¦12|}) @ sel_r(2),
+      ~text="(1 + zz)",
+      ~goal={|let x = (1 + zz)¦|},
+    )
   @ paste_both(
       ~name="Paste over part of a string literal's text",
       ~acts=mk({|"he¦llo"|}) @ sel_r(2),
