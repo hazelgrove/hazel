@@ -85,11 +85,7 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
            Typ.bind_named(ctx, ~name, ~typ_kind=kind, binder, Abstract),
            params,
          );
-       /* A signature becomes the labeled tuple type it describes, so that it
-          meets the types of module expressions. */
-       let body =
-         Typ.desugar_sig(ctx_def, def)
-         |> Kinding.erase_kind_errors(~any_kind=true, ~hold=true, ctx_def);
+       let body = Kinding.erase_kind_errors(~any_kind=true, ctx_def, def);
        let typ_fun =
          switch (params) {
          | [] => body

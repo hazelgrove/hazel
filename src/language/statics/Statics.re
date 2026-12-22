@@ -455,12 +455,7 @@ and uexp_to_info_map =
       let typ_refs =
         ModuleHelpers.collect_module_refs_in_typ(ctx, Typ.rep_id(t2), t2);
       add(
-        ~elab_term=
-          Asc(
-            e_elab,
-            embedded_typ(ctx, Kinding.erase_kind_errors(ctx, t.user_term)),
-          )
-          |> rewrap,
+        ~elab_term=Asc(e_elab, embedded_typ(ctx, t_ty)) |> rewrap,
         ~elab_syn_ty=t_ty,
         ~marks=[],
         ~co_ctx=CoCtx.union([e.co_ctx, typ_refs]),
@@ -2042,16 +2037,14 @@ and uexp_to_info_map =
     | TypAp(fn, utyp) =>
       let typfn_ana = Poly(EmptyHole |> TPat.fresh, syn) |> Typ.temp;
       let (fn, fn_elab, m) = go(~ana=typfn_ana, fn, m);
-      let (utyp_info, arg_ty, m) =
+      let (_, arg_ty, m) =
         utyp_to_ty_and_info_map(
           ~ctx,
           ~ancestors=ancestors_inclusive,
           utyp,
           m,
         );
-      let utyp_clean = Kinding.erase_kind_errors(ctx, utyp_info.user_term);
-      let elab_term =
-        TypAp(fn_elab, embedded_typ(ctx, utyp_clean)) |> rewrap;
+      let elab_term = TypAp(fn_elab, embedded_typ(ctx, arg_ty)) |> rewrap;
       let (option_name, ty_body) =
         MatchedTyp.poly_pair_tolerant(ctx, fn.elab_syn_ty);
       /* `e@<T1, T2>` (a `TypTuple`) instantiates every binder of a
@@ -4139,17 +4132,12 @@ and upat_to_info_map =
         m,
       );
     | Asc(p, ann) =>
-      let (ann, ann_ty, m) =
+      let (_, ann_ty, m) =
         utyp_to_ty_and_info_map(~ctx, ~ancestors=ancestors_inclusive, ann, m);
       let (p, p_elab, m) =
         go(~ctx, ~under_ascription=true, ~ana=ann_ty, p, m);
       add(
-        ~elab_term=
-          Asc(
-            p_elab,
-            embedded_typ(ctx, Kinding.erase_kind_errors(ctx, ann.user_term)),
-          )
-          |> rewrap,
+        ~elab_term=Asc(p_elab, embedded_typ(ctx, ann_ty)) |> rewrap,
         ~elab_syn_ty=ann_ty,
         ~marks=[],
         ~ctx=p.ctx,
@@ -4211,16 +4199,16 @@ and utyp_to_info_map =
     m,
   )
 /* utyp_to_info_map, and the type the written type stands for, as a type
-   statics checks against: its signatures desugared to labeled tuples,
-   which meet and join unify with module types, without the rest of
+   statics checks against: well kinded, its signatures desugared to labeled
+   tuples, which meet and join unify with module types, without the rest of
    normalization, and each name ctx does not bind unknown, so a binding
-   in scope where the type is used cannot capture it. */
+   in scope where the type is used cannot capture it. The type that
+   elaboration puts in the term is this one too (embedded_typ). */
 and utyp_to_ty_and_info_map =
     (~ctx, ~ancestors, utyp: Typ.t, m: Map.t): (Info.typ, Typ.t, Map.t) => {
   let (info, m) = utyp_to_info_map(~ctx, ~ancestors, utyp, m);
   let ty =
-    Kinding.erase_kind_errors(~hold=true, ctx, info.user_term)
-    |> Typ.desugar_sig(ctx)
+    Kinding.erase_kind_errors(ctx, info.user_term)
     |> Typ.unbound_to_unknown(ctx);
   (info, ty, m);
 }
@@ -4262,6 +4250,8 @@ and resolved_utyp_to_info_map =
         ]
     };
   };
+  /* What a part of the type as written is, for a message about it. */
+  let shape = ty => MatchedTyp.head(ctx, Kinding.erase_kind_errors(ctx, ty));
   let ids = IdTagged.ids(utyp);
   let term = IdTagged.term_of(utyp);
   let status_for_node =
@@ -4288,7 +4278,7 @@ and resolved_utyp_to_info_map =
         TypeExpected | AnyKindExpected | ProductExpected,
         ProdProjection(pty, l),
       ) =>
-      switch (MatchedTyp.head(ctx, pty), l.term) {
+      switch (shape(pty), l.term) {
       | ({ term: Prod(tys), _ }, Label(l)) =>
         switch (Typ.project_type(tys, l)) {
         | Some(ty') =>
@@ -4322,7 +4312,7 @@ and resolved_utyp_to_info_map =
               product:
                 switch (t1.term) {
                 | Prod(_) => None
-                | _ => Some(Typ.weak_head_normalize(ctx, utyp))
+                | _ => Some(shape(utyp))
                 },
               label:
                 switch (l.term) {
@@ -4337,10 +4327,7 @@ and resolved_utyp_to_info_map =
         TypeExpected | AnyKindExpected | ProductExpected,
         ProdExtension(t1, t2),
       ) =>
-      switch (
-        MatchedTyp.head(ctx, t1).term,
-        MatchedTyp.head(ctx, t2).term,
-      ) {
+      switch (shape(t1).term, shape(t2).term) {
       | (Prod(t1s), Prod(t2s)) =>
         ok(
           Message.WHNormalizedTo({
@@ -4368,7 +4355,7 @@ and resolved_utyp_to_info_map =
         )
       }
     | (ProductExpected, _) =>
-      switch (MatchedTyp.head(ctx, utyp)) {
+      switch (shape(utyp)) {
       | { term: Prod(_), _ } as ty_prod => ok(Message.Type(ty_prod))
       | ty_n => err(TypWantProduct(ty_n))
       }
@@ -4711,7 +4698,7 @@ and resolved_utyp_to_info_map =
     add(~typ_kind=TypKind.Type, m);
   | ProdProjection(t, label) =>
     let labels =
-      switch (MatchedTyp.head(ctx, t).term) {
+      switch (shape(t).term) {
       | Prod(ts) =>
         Some(
           List.filter_map(
@@ -4723,35 +4710,7 @@ and resolved_utyp_to_info_map =
       };
     let m = go(~expects=LabelProjectionExpected(labels), label, m) |> snd;
     let m = go(~expects=ProductExpected, t, m) |> snd;
-    /* `M.T`: resolve through the module's labeled-tuple exports so a
-       parameterized export records its full `(Type, …) -> Type` kind. */
-    let typ_kind = {
-      let resolved = Typ.weak_head_normalize(ctx, utyp);
-      switch (resolved.term) {
-      | ProdProjection(_) => TypKind.Type
-      | Unknown(_)
-      | Atom(_)
-      | DrvQuoteTy(_)
-      | Label(_)
-      | ExplicitNonlabel
-      | Var(_)
-      | Parens(_)
-      | Projector(_)
-      | List(_)
-      | Arrow(_)
-      | TupLabel(_)
-      | ProdExtension(_)
-      | Prod(_)
-      | Sum(_)
-      | Poly(_)
-      | ProofOf(_)
-      | Sig(_)
-      | TypTuple(_)
-      | TypAbs(_)
-      | TypParamAp(_)
-      | Rec(_) => Kinding.kind_of_typ(ctx, resolved)
-      };
-    };
+    let typ_kind = Kinding.kind_of_typ(ctx, utyp);
     add(~typ_kind, m);
   | ProdExtension(t1, t2) =>
     let m = go(~expects=ProductExpected, t1, m) |> snd;

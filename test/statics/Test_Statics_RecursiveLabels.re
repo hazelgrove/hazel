@@ -33,6 +33,7 @@ let without_errors = (name, program) =>
     )
   );
 
+let omega = "(abs a -> (a(a), a(a)))(abs a -> (a(a), a(a)))";
 let tree = "type T = (a = Int, b = [T]) in ";
 let kids = "type R = (kids = [R]) in ";
 
@@ -179,6 +180,38 @@ let tests = (
     without_errors(
       "an entry's type inside itself",
       "type T = (a = (T.a, T.a)) in type S = (a = (S.a, S.a)) in let x : T.a = ? in let y : S.a = x in 1",
+    ),
+    /* 2254/F215. A type function applied to itself has no normal form. Where it
+       is written it is marked, and nothing normalizes it. */
+    with_errors(
+      5,
+      "an ill-kinded type in a projection",
+      "let x : (l = " ++ omega ++ ").l = ? in x",
+    ),
+    with_errors(
+      5,
+      "an ill-kinded type in an extension",
+      "let x : (l = " ++ omega ++ ") ... (m = Int) = ? in x",
+    ),
+    with_errors(
+      5,
+      "an ill-kinded type in a signature",
+      "let x : { let l : " ++ omega ++ " } = ? in x",
+    ),
+    with_errors(
+      5,
+      "an ill-kinded type in a recursive type",
+      "let x : Option((rec T -> (l = (" ++ omega ++ ", T))).l) = ? in x",
+    ),
+    with_errors(
+      6,
+      "an ill-kinded type held by another",
+      "let x : (abs z -> " ++ omega ++ ")(Int, Int) = ? in x",
+    ),
+    with_errors(
+      1,
+      "one wrong number of arguments, in a projection",
+      "let x : (l = Option(Int, Int), m = Int).l = Some(1) in case x | Some(n) => n | None => 0 end",
     ),
     /* No number of labels lifts a value into these. */
     one_error("nothing but labels", "type R = (x = R) in let r : R = 1 in r"),
