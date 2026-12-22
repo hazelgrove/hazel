@@ -164,6 +164,9 @@ test('an interrupted run stops its shards', () => {
   // Not INT: bash ignores it in a background process, and what is ignored when
   // a script starts can't be trapped.
   assert.deepEqual(interrupt('kill -TERM "$pid"'), { stdout: 'exit 143\n', left: 0 });
+  assert.deepEqual(interrupt('kill -HUP "$pid"'), { stdout: 'exit 129\n', left: 0 });
+  // It next writes when shard 0, which does not hang, has ended.
+  assert.deepEqual(interrupt('exec 3<&-'), { stdout: 'exit 141\n', left: 0 });
 });
 
 test('under dune, logs are kept outside the build context', () => {

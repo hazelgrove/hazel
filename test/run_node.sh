@@ -148,8 +148,11 @@ skip_lines() {
 }
 
 pids=()
-trap 'kill "${pids[@]}" 2>/dev/null; exit 130' INT
-trap 'kill "${pids[@]}" 2>/dev/null; exit 143' TERM
+# However this script ends, a hangup or a closed output included, no shard is to
+# outlive it.
+trap 'kill "${pids[@]}" 2>/dev/null' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 echo "Running the tests in $SHARDS processes (HAZEL_TEST_SHARDS=1 for one)"
 echo "Logs: $SHARD_DIR"
@@ -173,6 +176,9 @@ for ((i = 0; i < SHARDS; i++)); do
     echo "shard $i/$SHARDS: FAILED (exit $code), log below"
   fi
 done
+
+# They have all ended, and the system may reuse their ids.
+pids=()
 
 for i in "${failed[@]}"; do
   echo
