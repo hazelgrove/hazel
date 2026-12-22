@@ -951,6 +951,65 @@ let tests = (
       },
     ),
     test_case(
+      "a funlet's return type and later parameters see its parameters",
+      `Quick,
+      () => {
+        /* {let f(<params>) : proof_of x end = p} */
+        let returning = params =>
+          Exp.module_([
+            Mod.mod_let(
+              Pat.asc(
+                List.fold_left(params, ~init=Pat.var("f"), ~f=(f, x) =>
+                  Pat.ap(f, Pat.var(x))
+                ),
+                Typ.proof_of(Exp.var("x")),
+              ),
+              Exp.var("p"),
+            ),
+          ]);
+        check(
+          bool,
+          "f(x) : proof_of x !== f(y) : proof_of x",
+          false,
+          Equality.semantic.exp(returning(["x"]), returning(["y"])),
+        );
+        check(
+          bool,
+          "f(x)(y) : proof_of x !== f(y)(x) : proof_of x",
+          false,
+          Equality.semantic.exp(
+            returning(["x", "y"]),
+            returning(["y", "x"]),
+          ),
+        );
+        let member = (x, use) =>
+          Exp.module_([
+            Mod.mod_let(
+              Pat.asc(
+                Pat.ap(
+                  Pat.ap(Pat.var("f"), Pat.var(x)),
+                  Pat.asc(Pat.var("q"), Typ.proof_of(Exp.var(use))),
+                ),
+                Typ.proof_of(Exp.var(use)),
+              ),
+              Exp.var("p"),
+            ),
+          ]);
+        check(
+          bool,
+          "f(x)(q : proof_of x) : proof_of x === f(y)(q : proof_of y) : proof_of y",
+          true,
+          Equality.semantic.exp(member("x", "x"), member("y", "y")),
+        );
+        check(
+          bool,
+          "a parameter's type tells a parameter from a free variable",
+          false,
+          Equality.semantic.exp(member("x", "x"), member("y", "x")),
+        );
+      },
+    ),
+    test_case(
       "signature type names are literal and do not shadow outer types",
       `Quick,
       () => {
