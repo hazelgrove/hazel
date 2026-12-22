@@ -316,13 +316,17 @@ let structure_tests = [
     `Quick,
     () => {
       let is = infos("let x = 1 in x");
-      switch (Info.any_of(exp_where(is, is_var("x")))) {
-      | Some(Exp(_)) => ()
+      let exp = exp_where(is, is_var("x"));
+      switch (exp, Info.any_of(exp)) {
+      | (InfoExp({ user_term, _ }), Some(Exp(wrapped))) =>
+        check(bool, "same expression", true, phys_equal(wrapped, user_term))
       /* Fails the test: an expression must wrap as Exp. */
       | _ => fail("expected Some(Exp(_))")
       };
-      switch (Info.any_of(pat_where(is, is_pat_any_var))) {
-      | Some(Pat(_)) => ()
+      let pat = pat_where(is, is_pat_any_var);
+      switch (pat, Info.any_of(pat)) {
+      | (InfoPat({ user_term, _ }), Some(Pat(wrapped))) =>
+        check(bool, "same pattern", true, phys_equal(wrapped, user_term))
       /* Fails the test: a pattern must wrap as Pat. */
       | _ => fail("expected Some(Pat(_))")
       };
