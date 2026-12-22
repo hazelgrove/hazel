@@ -215,6 +215,45 @@ let registry_tests = [
       );
     },
   ),
+  /* The table applies to no value here (none was evaluated). Kept active
+     with its drawer closed, it would draw nowhere once the value became a
+     table, and the sample menu would offer `Hide table` */
+  test_case(
+    "closing the drawer drops the table even with no table to show",
+    `Quick,
+    () => {
+      let info: ProjectorBase.info = {
+        id: Id.mk(),
+        syntax: [],
+        statics: None,
+        dynamics: None,
+        elaborated: None,
+        utility: ProjectorInfo.utility,
+      };
+      let after_closing = (rid: string): option(string) => {
+        let model =
+          ProbeProj.model_string_for_renderer(rid)
+          |> Option.value_exn
+          |> Sexplib.Sexp.of_string
+          |> ProbeProj.M.model_of_sexp;
+        let close =
+          ProbeProj.M.action_of_sexp(
+            ProbeProj.sexp_of_action(SetDrawerMode(false)),
+          );
+        ProbeProj.M.update(model, info, close)
+        |> ProbeProj.M.sexp_of_model
+        |> Sexplib.Sexp.to_string
+        |> ProbeProj.renderer_of_model_string;
+      };
+      check(option(string), "table dropped", None, after_closing("table"));
+      check(
+        option(string),
+        "a view that fits inline stays",
+        Some("card"),
+        after_closing("card"),
+      );
+    },
+  ),
 ];
 
 let tests = ("RichProbeRegistry", registry_tests);

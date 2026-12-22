@@ -313,11 +313,11 @@ let segment_rows =
   rows
   |> List.filter_mapi(~f=(i, (row, items)) => {
        let blank = List.for_all(~f=((_, item)) => is_space(item), items);
-       let rec trim =
-         fun
-         | [(_, Space), ...rest] when i > 0 && !blank => trim(rest)
-         | items => items;
-       switch (row, trim(items)) {
+       let trimmed =
+         i > 0 && !blank
+           ? List.drop_while(~f=((_, item)) => is_space(item), items)
+           : items;
+       switch (row, trimmed) {
        | ([((m: Measured.measurement, _), _), ..._], _)
            when blank && i > first_row && i < last_row =>
          Some(Blank(m.origin.row))
