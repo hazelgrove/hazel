@@ -359,6 +359,20 @@ let found_cause_tests = [
       parse_exp("() <= - 0.000002"),
     )
   ),
+  /* A recursive alias that shadows another is bound by a renaming. Reading
+     its type again renames the binder again, and the body with it. */
+  Alcotest.test_case(
+    "Sub-expression synthesis: type x = Int in type x = [x] in 5 : x",
+    `Quick,
+    () =>
+    check_no_violations_never_skipped(
+      ~violations=differing_subs,
+      ~show=show_syn_disagreement,
+      ~msg=
+        "every sub-expression's recorded elab_syn_ty agrees with a fresh synthesis",
+      parse_exp("type x = Int in type x = [x] in 5 : x"),
+    )
+  ),
   /* A recursive function's elaboration is a fixpoint, which synthesizes
      the type its binder is ascribed. */
   Alcotest.test_case(

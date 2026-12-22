@@ -696,12 +696,19 @@ let rec resolve_vars = (ctx: Ctx.t, ty: t): t =>
     ~f_typ=
       (continue, ty) => {
         let (term, rewrap) = unwrap(ty);
-        let bind = (tp: TPat.t) =>
+        let bind = (tp: TPat.t, body: t) =>
           switch (TPat.tyvar_of_utpat(tp)) {
-          | None => (ctx, tp)
+          | None => (ctx, tp, body)
           | Some(name) =>
-            let (ctx, _, tp) = bind_tvar(ctx, ~name, tp, Abstract);
-            (ctx, tp);
+            let (ctx, bound, tp') = bind_tvar(ctx, ~name, tp, Abstract);
+            /* A written name in the body finds the binder's new name by
+               lookup_written. A renaming refers only to itself, so where the
+               binder already was one, the body is renamed along with it. */
+            let body =
+              Option.is_some(TyVar.as_written(name))
+              || TyVar.equal(name, bound)
+                ? body : subst(Var(bound) |> temp, tp, body);
+            (ctx, tp', body);
           };
         switch (term) {
         | Var(x) =>
@@ -710,10 +717,10 @@ let rec resolve_vars = (ctx: Ctx.t, ty: t): t =>
           | None => ty
           }
         | Poly(tp, body) =>
-          let (ctx, tp) = bind(tp);
+          let (ctx, tp, body) = bind(tp, body);
           Poly(tp, resolve_vars(ctx, body)) |> rewrap;
         | Rec(tp, body) =>
-          let (ctx, tp) = bind(tp);
+          let (ctx, tp, body) = bind(tp, body);
           Rec(tp, resolve_vars(ctx, body)) |> rewrap;
         | Sig(items) => Sig(resolve_vars_in_sig(ctx, items)) |> rewrap
         | ProofOf(_) => ty
