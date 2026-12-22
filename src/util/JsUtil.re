@@ -860,13 +860,17 @@ module QueryParams = {
     };
   };
 
-  let set_param = (name: string, value: string) => {
+  let set_param = (name: string, value: option(string)) => {
     Url.Current.get()
     |> Option.iter(~f=url => {
-         let args =
+         let others =
            get_arguments(url)
-           |> List.filter(~f=((k, _)) => !String.equal(k, name))
-           |> List.cons((name, value));
+           |> List.filter(~f=((k, _)) => !String.equal(k, name));
+         let args =
+           switch (value) {
+           | Some(value) => [(name, value), ...others]
+           | None => others
+           };
 
          let new_url = set_arguments(url, args);
          let href = Url.string_of_url(new_url);
