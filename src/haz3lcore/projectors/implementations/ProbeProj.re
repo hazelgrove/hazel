@@ -611,13 +611,13 @@ let pin_call = (ctx: probe_ctx) =>
   };
 
 /* Pin enclosing call: pin the call that produced the sample, the head of
- * its stack. toggle_pin_call takes the pin's span from that call; giving
- * it the sample's own span would pin just the sample's evaluation and hide
- * (⍟) the rest of the call. */
+ * its stack. toggle_pin_call takes the pin's span from that call; the
+ * sample's own span would pin just the sample's evaluation and hide (⍟)
+ * the rest of the call. */
 let enclosing_call_pin = (sample: Sample.t): option(Action.sample_focus) =>
   switch (sample.call_stack) {
   | [] => None
-  | call_stack => Some(TogglePin(call_stack, None))
+  | call_stack => Some(TogglePin(call_stack))
   };
 
 let focus_call = (ctx: probe_ctx) =>
@@ -2242,9 +2242,12 @@ let many_values = (~settings, info: info): option(list(Exp.t)) =>
     switch (select_samples(~settings, ~id=info.id, ~ap_id, di)) {
     | [_, _, ..._] as samples =>
       Some(List.map(~f=(s: Sample.t) => s.value, samples))
-    | _ => None
+    | []
+    | [_] => None
     };
-  | _ => None
+  | (Single, _, _)
+  | (Many, None, _)
+  | (Many, Some(_), None) => None
   };
 
 /* The active rich renderer's rendering of `exp` (by default the indicated
@@ -2345,7 +2348,8 @@ let rich_renderer_rows =
       | rows => Some((r, List.fold(~f=max, ~init=0, rows)))
       }
     | (Some(r), None, Some(exp)) => rows_of(r, r.drawer_rows(sort, exp))
-    | _ => None
+    | (None, _, _)
+    | (Some(_), None, None) => None
     }
   | None when model.auto_rich =>
     switch (get_current(~settings=Settings.s^, info)) {
@@ -2374,12 +2378,20 @@ let rich_in_drawer = (model: probe_model, info: info): bool =>
 
 /* Leaving the drawer hides a rich view that only fits there, so drop the
    renderer with it: the menu then offers `View as` again and choosing it
-   reopens the drawer (#2519). Views that fit inline stay active and keep
+   reopens the drawer (#2519). A drawer-only renderer goes even when it
+   doesn't apply to the current value, or it would stay picked with nowhere
+   to draw once it does. Views that fit inline stay active and keep
    embedding in the chip. */
 let set_drawer_mode =
     (model: probe_model, info: info, drawer_mode: bool): probe_model => {
   let needs_drawer =
-    Option.is_some(model.active_renderer) && rich_in_drawer(model, info);
+    switch (model.active_renderer) {
+    | None => false
+    | Some(pm) =>
+      find(RichProbe.renderer_id_of_model(pm))
+      |> Option.exists(~f=(r: packed_renderer) => r.drawer_only)
+      || rich_in_drawer(model, info)
+    };
   {
     ...model,
     drawer_mode,
@@ -2601,7 +2613,8 @@ module M: Projector = {
         switch (indicated_sample(data.ctx)) {
         | Some(s) when List.exists(~f=(x: Sample.t) => x.id == s.id, samples) =>
           Some(s.id)
-        | _ => List.hd(samples) |> Option.map(~f=(s: Sample.t) => s.id)
+        | Some(_)
+        | None => List.hd(samples) |> Option.map(~f=(s: Sample.t) => s.id)
         };
       let view = (sample: Sample.t) => {
         let live = Some(sample.id) == live_id;
@@ -2650,7 +2663,8 @@ module M: Projector = {
                   settings.window == Many
                   && List.length(List.concat(data.groups)) > 1 =>
               rich_samples(data)
-            | _ => rich_of()
+            | Some(_)
+            | None => rich_of()
             }
           )
           |> Option.map(~f=content =>

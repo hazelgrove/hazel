@@ -50,9 +50,9 @@ let transition =
     (~active: option(string), ~owner: string, ~menu_open: bool): transition =>
   switch (menu_open, active) {
   | (true, Some(a)) when String.equal(a, owner) => Refresh
-  | (true, _) => Activate
+  | (true, Some(_) | None) => Activate
   | (false, Some(a)) when String.equal(a, owner) => Deactivate
-  | (false, _) => Ignore
+  | (false, Some(_) | None) => Ignore
   };
 
 /* The listener's state, apart from the DOM, so its life cycle can be tested.

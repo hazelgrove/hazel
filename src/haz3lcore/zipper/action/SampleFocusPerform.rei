@@ -5,12 +5,10 @@ let update_pinned_call:
   Zipper.t;
 let capture:
   (Zipper.t, Language.Sample.Capture.t, option(Util.Id.t)) => Zipper.t;
-let toggle_pin_call:
-  (Zipper.t, Language.CallStack.t, option(Language.Sample.Capture.t)) =>
-  Zipper.t;
 /* Move the focus along the sightline; -1 is the top level, outside all
    calls. */
 let set_index: (Zipper.t, int) => Zipper.t;
+let toggle_pin_call: (Zipper.t, Language.CallStack.t) => Zipper.t;
 let reset: Zipper.t => Zipper.t;
 let resolve_pending_focus:
   (Zipper.t, list(Language.Sample.t), Language.CallStack.t) => Zipper.t;
