@@ -2333,10 +2333,6 @@ let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
   };
 };
 
-/* Lattice meet on types. This was called 'join' in the 2019 Hazelnut live paper,
-   but we're now calling it 'meet' to clarify that Unknown represents the top
-   (least precise) element in the precision ordering: specific types dominate Unknown. */
-
 /* An argument group contributes one flag per parameter, including when
    the parameters are split over several applications of a curried family. */
 let family_parameters = (arg: t) =>
@@ -2554,6 +2550,19 @@ let recursive_def = (tpat: TPat.t, def: t): alias_def =>
 let canonicalize = (ctx: Ctx.t, ty: t): t =>
   normalize(~expand=_ => false, ctx, ty);
 
+/* Lattice meet on types. This was called 'join' in the 2019 Hazelnut live paper,
+   but we're now calling it 'meet' to clarify that Unknown represents the top
+   (least precise) element in the precision ordering: specific types dominate Unknown.
+
+   [seen] holds the (recursive type, other type) pairs being met through an
+   unrolling on the way here.
+
+   Binding forms (`rec`, `poly`, `abs`) meet when their bodies do under a
+   shared binder ([shared_binders]); a `poly ? -> …` whose binder is a single
+   hole, the expected type of a type application's callee, matches a
+   quantifier over any number of variables and takes its binders. A type
+   application meets through beta reduction, and a recursive family at an
+   argument through one unfolding at a time (see the family cases). */
 let rec meet =
         (~seen: list((t, t))=[], ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
   let meet' = meet(~seen, ctx);
