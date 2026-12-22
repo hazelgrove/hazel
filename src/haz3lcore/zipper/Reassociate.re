@@ -701,19 +701,27 @@ let flatten_and_repair = (z: t): t => {
    `~thorough` (Paste, a rare deliberate bulk edit) admits a broader scan,
    since a pasted leading keyword presents as an ordinary right-missing tile
    indistinguishable from a normal unclosed opener; should_accept_repair still
-   rejects any flatten that would not strictly improve completeness. */
-let go_with = (~thorough: bool, z: t): t => {
-  let repaired = go_request(z);
-  if (!phys_equal(repaired, z)) {
-    repaired;
+   rejects any flatten that would not strictly improve completeness.
+
+   With a selection there is nothing to do: the pieces on its two sides are
+   not next to each other, and matching and regrouting them as if they were
+   puts a hole beside the selection where it is itself the operand. An edit
+   that leaves one, wrapping it in parens, calls this before it selects. */
+let go_with = (~thorough: bool, z: t): t =>
+  if (!Selection.is_empty(z.selection)) {
+    z;
   } else {
-    let needs_repair =
-      thorough
-        ? has_incomplete_multi_deep(Relatives.zip(z.relatives))
-        : siblings_have_orphaned_trailing_shard(z.relatives.siblings);
-    needs_repair ? flatten_and_repair(z) : z;
+    let repaired = go_request(z);
+    if (!phys_equal(repaired, z)) {
+      repaired;
+    } else {
+      let needs_repair =
+        thorough
+          ? has_incomplete_multi_deep(Relatives.zip(z.relatives))
+          : siblings_have_orphaned_trailing_shard(z.relatives.siblings);
+      needs_repair ? flatten_and_repair(z) : z;
+    };
   };
-};
 
 let go = (z: t): t => go_with(~thorough=false, z);
 

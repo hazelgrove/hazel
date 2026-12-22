@@ -4,6 +4,9 @@ type secondary_runs = (list(Secondary.t), list(Secondary.t));
 type variant_ann = {
   ids: list(Util.Id.t),
   secondary: secondary_runs,
+  /* What stands between the constructor and the parentheses of its argument,
+     as in `A (Int)`. No term has it: the parentheses are the variant's own. */
+  before_argument: list(Secondary.t),
 };
 let empty_variant_ann: variant_ann;
 let mk_variant_ann:

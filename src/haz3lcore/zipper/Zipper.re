@@ -224,7 +224,7 @@ let rescan_parent_shards = (z: t): t => {
  * a standalone monotile should retroactively become a shard
  * of an incomplete tile (e.g. standalone `->` matching `fun`).
  * Should be called after edits, not during cursor movement. */
-let rescan_reassemble = (~with_parent=false, d: Direction.t, z: t, ~root): t => {
+let rescan_siblings = (~with_parent, d: Direction.t, z: t, ~root): t => {
   let siblings = Siblings.rescan(z.relatives.siblings);
   let z =
     if (siblings == z.relatives.siblings) {
@@ -269,6 +269,13 @@ let rescan_reassemble = (~with_parent=false, d: Direction.t, z: t, ~root): t => 
     z;
   };
 };
+
+/* Like regrout and remold, for a zipper without a selection: the pieces on
+ * its two sides are not next to each other. An edit that leaves one, wrapping
+ * it in parens, has mended the program before it selects. */
+let rescan_reassemble = (~with_parent=false, d: Direction.t, z: t, ~root): t =>
+  Selection.is_empty(z.selection)
+    ? rescan_siblings(~with_parent, d, z, ~root) : z;
 
 let clear_unparsed_buffer = (z: t) =>
   switch (z.selection.mode) {

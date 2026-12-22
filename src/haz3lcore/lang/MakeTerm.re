@@ -298,6 +298,13 @@ let take_lexeme = (): option(string) => {
   l;
 };
 
+/* The annotation of a label written without quotes. A keyword can be one
+ * (`x.in`), though its canonical print is quoted. */
+let bare_label = (ann: IdTagged.IdTag.t, name: Token.t): IdTagged.IdTag.t => {
+  ...ann,
+  lexeme: Some(name),
+};
+
 /* Register the wrapped term under every id and build its annotation
  * from those same ids (present-shard masks, outer secondary, optional
  * surface lexeme). Callers take_lexeme() BEFORE calling, never inside:
@@ -385,6 +392,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
       {
         ids,
         secondary: to_variant_secondary(secondary),
+        before_argument: [],
       },
       None,
     )
@@ -400,7 +408,11 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
               Typ({
                 term: Var(ctr),
                 annotation:
-                  { ids: ids_ctr, secondary: (inner_before, _), _ },
+                  {
+                    ids: ids_ctr,
+                    secondary: (inner_before, inner_after),
+                    _,
+                  },
               }),
               Typ(u),
             ]),
@@ -408,13 +420,15 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
         ),
       annotation: { ids: ids_ap, secondary: (_, outer_after), _ },
     } =>
-    /* For constructor applications, use the inner before (constructor's leading space)
-       and outer after (trailing space on the whole application) for round-tripping */
+    /* For constructor applications, use the inner before (constructor's leading space),
+       the inner after (what stands before the argument's parentheses) and the outer
+       after (trailing space on the whole application) for round-tripping */
     Variant(
       TyVar.written(ctr),
       {
         ids: ids_ctr @ ids_ap,
         secondary: (inner_before, outer_after),
+        before_argument: inner_after,
       },
       Some(u),
     )
@@ -427,6 +441,21 @@ let op_lexeme = (f: Form.t): option(Token.t) =>
   switch (Form.label_of(f)) {
   | [t] when t != " " => Some(t)
   | _ => None
+  };
+
+/* For an operator the term's sort has no form for: keep the token's
+   spelling as the hole's lexeme, so ExpToSegment can print it back. The
+   kids may be of any sort, e.g. the `:` in `? : ? t ?` parses as
+   Bin(Exp, [:], Typ) in a typ context. */
+let keep_unknown_op = (unsorted: unsorted): unit =>
+  switch (unsorted) {
+  | Bin(_, ([(_id, (F(f), []))], []), _)
+  | Pre(([(_id, (F(f), []))], []), _) =>
+    Option.iter(~f=set_lexeme, op_lexeme(f))
+  | Op(_)
+  | Pre(_)
+  | Post(_)
+  | Bin(_) => ()
   };
 
 let is_hole_label = (t: string) =>
@@ -1108,7 +1137,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
             | Constructor(name, None) =>
               TupLabel(
                 {
-                  annotation: l.annotation,
+                  annotation: bare_label(l.annotation, name),
                   term: Label(name),
                 },
                 r,
@@ -1134,7 +1163,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
               Dot(
                 l,
                 {
-                  annotation: r.annotation,
+                  annotation: bare_label(r.annotation, name),
                   term: Label(name),
                 },
               )
@@ -1168,23 +1197,10 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
       | _ => ret(hole(tm))
       }
     }
-  | Bin(_, ([(_id, (F(f), []))], []), _) as tm
-      when Option.is_some(op_lexeme(f)) => {
-      /* Unknown infix operator between mixed-sort kids (e.g. the : in
-         `? : ? t ?` parses as Bin(Exp, [:], Typ) in a typ context, so
-         the same-sort Bin patterns above cannot match) */
-
-      Option.iter(~f=set_lexeme, op_lexeme(f));
+  | (Pre(_) | Post(_) | Bin(_)) as tm => {
+      keep_unknown_op(tm);
       ret(hole(tm));
-    }
-  | Pre(([(_id, (F(f), []))], []), _) as tm
-      when Option.is_some(op_lexeme(f)) => {
-      /* Stranded prefix op; printed back by the 1-kid MultiHole op
-         branches */
-      Option.iter(~f=set_lexeme, op_lexeme(f));
-      ret(hole(tm));
-    }
-  | tm => ret(hole(tm));
+    };
 }
 and pat = unsorted => {
   let (term, inner_ids) = pat_term(unsorted);
@@ -1323,7 +1339,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
           ret(
             TupLabel(
               {
-                annotation: l.annotation,
+                annotation: bare_label(l.annotation, name),
                 term: Label(name),
               },
               r,
@@ -1376,23 +1392,10 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
       ret(hole(tm));
     | _ => ret(hole(tm))
     }
-  | Bin(_, ([(_id, (F(f), []))], []), _) as tm
-      when Option.is_some(op_lexeme(f)) => {
-      /* Unknown infix operator between mixed-sort kids (e.g. the : in
-         `? : ? t ?` parses as Bin(Exp, [:], Typ) in a typ context, so
-         the same-sort Bin patterns above cannot match) */
-
-      Option.iter(~f=set_lexeme, op_lexeme(f));
+  | (Pre(_) | Post(_) | Bin(_)) as tm => {
+      keep_unknown_op(tm);
       ret(hole(tm));
-    }
-  | Pre(([(_id, (F(f), []))], []), _) as tm
-      when Option.is_some(op_lexeme(f)) => {
-      /* Stranded prefix op; printed back by the 1-kid MultiHole op
-         branches */
-      Option.iter(~f=set_lexeme, op_lexeme(f));
-      ret(hole(tm));
-    }
-  | tm => ret(hole(tm));
+    };
 }
 and typ = unsorted => {
   let (term, inner_ids) = typ_term(unsorted);
@@ -1508,8 +1511,11 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     ret(Poly(tpat, t))
   | Pre(([(_id, (F(Compound(Rec)), [TPat(tpat)]))], []), Typ(t)) =>
     ret(Rec(tpat, t))
-  | Pre(tiles, Typ({ term: Sum(t0), annotation: { ids, _ } })) as tm =>
-    /* Case for leading prefix + preceeding a sum */
+  | Pre(tiles, Typ({ term: Sum(t0), annotation: { ids, _ } })) as tm
+      when List.length(ids) < List.length(t0) =>
+    /* Case for leading prefix + preceeding a sum, which has an id for each +
+       between its variants. One with an id more has a leading + already
+       (`+ + A`), and is a bad entry of the outer sum. */
     switch (tiles) {
     | ([(_, (F(Compound(SumSingle)), []))], []) =>
       adopted_ids := ids @ adopted_ids^;
@@ -1553,7 +1559,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
           ret(
             TupLabel(
               {
-                annotation: l.annotation,
+                annotation: bare_label(l.annotation, TyVar.written(name)),
                 term: Label(TyVar.written(name)),
               },
               r,
@@ -1568,7 +1574,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
             ProdProjection(
               l,
               {
-                annotation: r.annotation,
+                annotation: bare_label(r.annotation, TyVar.written(name)),
                 term: Label(TyVar.written(name)),
               },
             ),
@@ -1584,23 +1590,10 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
       | _ => ret(hole(tm))
       }
     }
-  | Bin(_, ([(_id, (F(f), []))], []), _) as tm
-      when Option.is_some(op_lexeme(f)) => {
-      /* Unknown infix operator between mixed-sort kids (e.g. the : in
-         `? : ? t ?` parses as Bin(Exp, [:], Typ) in a typ context, so
-         the same-sort Bin patterns above cannot match) */
-
-      Option.iter(~f=set_lexeme, op_lexeme(f));
+  | (Pre(_) | Bin(_)) as tm => {
+      keep_unknown_op(tm);
       ret(hole(tm));
-    }
-  | Pre(([(_id, (F(f), []))], []), _) as tm
-      when Option.is_some(op_lexeme(f)) => {
-      /* Stranded prefix op; printed back by the 1-kid MultiHole op
-         branches */
-      Option.iter(~f=set_lexeme, op_lexeme(f));
-      ret(hole(tm));
-    }
-  | tm => ret(hole(tm));
+    };
 }
 and tpat = unsorted => {
   let term = tpat_term(unsorted);
@@ -1612,6 +1605,9 @@ and tpat_term: unsorted => TPat.term = {
   let ret = (term: TPat.term) => term;
   let hole = unsorted => TPat.hole(kids_of_unsorted(unsorted));
   fun
+  | tm when all_exp_only(~host=Sort.TPat, tm) =>
+    /* see typ_term: exp-only forms where a type's name belongs */
+    ret(MultiHole([hosted_exp(exp(tm))]))
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, tile)], []) =>
@@ -1629,8 +1625,10 @@ and tpat_term: unsorted => TPat.term = {
       )
     | _ => ret(hole(tm))
     }
-  | (Pre(_) | Post(_)) as tm => ret(hole(tm))
-  | tm => ret(hole(tm));
+  | (Pre(_) | Post(_) | Bin(_)) as tm => {
+      keep_unknown_op(tm);
+      ret(hole(tm));
+    };
 }
 /* Phase 1.2: Module parsing - placeholder implementation */
 and mod_ = unsorted => {

@@ -386,6 +386,9 @@ let rec go =
       when String.contains(char, '\n') && Zipper.within_string_or_label(z) =>
     text_in_string(~elaborated=statics.elaborated, z, char)
     |> return(Cant_insert)
+  /* A clipboard without text, such as an image, reads as "". There is nothing
+     to paste, so a selection stays, also one that starts inside a token. */
+  | Paste("") => Error(CantPaste)
   | Paste(clipboard) =>
     let clipboard = Unicode.nfc_outside_strings(clipboard);
     /* A char-level selection (one starting or ending inside a token) holds
