@@ -73,12 +73,11 @@ let semantic = (name, txt) =>
     },
   );
 
-/* Type `typed` at the ¦ among a module's members and check that no tile is
-   misplaced (sort Any) and that a tile labelled `label` was molded with the
-   sort its enclosing open form asks for (a rule, for `case`). */
-let open_form_typed_in = (name, typed, label) =>
+/* Type `typed` key by key at the ¦ among a module's members, and check the
+   label and sort of every tile at the members' level, in order. */
+let members_typed_in = (name, typed, expected) =>
   test_case(
-    name,
+    name ++ " (typed among members)",
     `Quick,
     () => {
       let z =
@@ -88,29 +87,21 @@ let open_form_typed_in = (name, typed, label) =>
           ),
           List.map(Token.to_list(typed), ~f=c => Action.Insert(c)),
         );
-      let rec tiles = seg =>
-        List.concat_map(seg, ~f=(p: Piece.t) =>
-          switch (p) {
-          | Tile(t) => [t] @ List.concat_map(t.children, ~f=tiles)
-          | Grout(_)
-          | Secondary(_)
-          | Projector(_) => []
-          }
+      let tiles = List.filter_map(~f=Piece.is_tile);
+      let rec bodies = seg =>
+        List.concat_map(tiles(seg), ~f=(t: Tile.t) =>
+          Tile.label(t) == ["{", "}"]
+            ? t.children : List.concat_map(t.children, ~f=bodies)
         );
-      let all = tiles(Zipper.unselect_and_zip(z));
       check(
-        list(list(string)),
-        "misplaced tiles",
-        [],
-        List.filter_map(all, ~f=t =>
-          t.sort == Any ? Some(Tile.label(t)) : None
-        ),
-      );
-      check(
-        bool,
-        "tile " ++ String.concat(~sep=" ", label) ++ " is a rule",
-        true,
-        List.exists(all, ~f=t => Tile.label(t) == label && t.sort == Rul),
+        list(pair(string, testable(Sort.pp, Sort.equal))),
+        "the members' tiles",
+        [("let =", Sort.Mod), ("1", Exp), (";", Mod), ...expected],
+        bodies(Zipper.unselect_and_zip(z))
+        |> List.concat_map(~f=tiles)
+        |> List.map(~f=(t: Tile.t) =>
+             (String.concat(~sep=" ", Tile.label(t)), t.sort)
+           ),
       );
     },
   );
@@ -313,15 +304,21 @@ let tests = (
       "let m = {\n  let a = 1;\n  ¦\n} in m",
       "case {let b = a}",
     ),
-    open_form_typed_in(
-      "a case's first rule typed among members",
+    members_typed_in(
+      "a case's first rule",
       "case a |",
-      ["|", "=>"],
+      [("case end", Exp), ("a", Exp), ("| =>", Rul)],
     ),
-    open_form_typed_in(
-      "a case's second rule typed among members",
+    members_typed_in(
+      "a case's second rule",
       "case a | b => c |",
-      ["|", "=>"],
+      [
+        ("case end", Exp),
+        ("a", Exp),
+        ("| =>", Rul),
+        ("c", Exp),
+        ("| =>", Rul),
+      ],
     ),
     semantic("case with ctor pats", "case a | Down(x, y) => x | Up => 0 end"),
     rejected("unbalanced brace", "let m = { let a = 1 in m"),
