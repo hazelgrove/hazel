@@ -606,6 +606,33 @@ let tests = (
       ),
     ),
     retyped_as_whole("members after a form", edited_members),
+    test_case(
+      "a `=` typed before a definition's `=` and deleted",
+      `Quick,
+      () => {
+        /* The label's `=` must not become the definition's meanwhile. */
+        let member = "let p = 1, b=2; let d = 2";
+        let z = to_member_char(type_keys(at_member_line(), member), 6);
+        let z = act(type_keys(z, "="), Destruct(Local(Left, ByChar)));
+        check_as_whole(z, program_with(member));
+      },
+    ),
+    test_case(
+      "a second `=` typed before a definition's `=`",
+      `Quick,
+      () => {
+        /* This failed when the `let` took the label's `=` as well. */
+        let press = (z, actions) =>
+          List.fold_left(actions, ~init=z, ~f=(z, a) => act(z, a));
+        let right: Action.t = Move(Local(Right, ByChar));
+        let left: Action.t = Move(Local(Left, ByChar));
+        let delete: Action.t = Destruct(Local(Left, ByChar));
+        let z = Test_TabDispatch.padding_zipper("let p¦ = 1, b=2 in p");
+        let z = press(z, [Insert("="), right, right, Insert("=")]);
+        let z = press(z, [delete, left, left, delete]);
+        check_as_whole(z, "let p = 1, b=2 in p");
+      },
+    ),
     semantic("case with ctor pats", "case a | Down(x, y) => x | Up => 0 end"),
     rejected("unbalanced brace", "let m = { let a = 1 in m"),
     test_case("projector trigger materializes", `Quick, () => {

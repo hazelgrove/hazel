@@ -692,6 +692,18 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
   };
 };
 
+/* Whether the token on the `d`-side of the caret opens a multi-delimiter form
+ * or is a delimiter that a form around the caret is missing. */
+let at_form_delimiter = (d: Direction.t, z: t): bool =>
+  switch (Zipper.neighbor_token(d, z)) {
+  | None => false
+  | Some(t) =>
+    Form.Expansion.is_leading(t)
+    || List.exists(Zipper.local_missing_shards(z), ~f=shard =>
+         Tile.effective_label(shard) == [t]
+       )
+  };
+
 /* This is a wrapper intended to effectuate after-insertion conditional
  * operations. See Triggers.re for more details */
 let go =
@@ -709,9 +721,14 @@ let go =
   let z = Triggers.insert(~ci, z);
   switch (z.caret) {
   /* insert_shard_inplace does not look for a form missing the token, as
-     insert_shard does, so look around the caret too. New grout goes left of
-     the caret: the token it is inside has to stay on its right. */
-  | Inner(_) => Zipper.rescan_reassemble(~with_parent=true, Right, z, ~root)
+     insert_shard does, so look around the caret too. Only for a delimiter,
+     though: any other token may have just broken one (`=` typed into `==`),
+     and its form would then take a later token instead, which deleting the
+     character again does not undo. New grout goes left of the caret: the
+     token it is inside has to stay on its right. */
+  | Inner(_) =>
+    at_form_delimiter(Right, z)
+      ? Zipper.rescan_reassemble(~with_parent=true, Right, z, ~root) : z
   | Outer => Zipper.rescan_reassemble(Left, z, ~root)
   };
 };
