@@ -4834,11 +4834,12 @@ let bits_equal = (a: FloatLitBits.t, b: FloatLitBits.t) =>
    consumes the flag. */
 let missed = ref(false);
 
-/* each entry keeps a whole program's info map alive */
+/* Each entry keeps a whole program's info map alive; the bound is as in
+   MakeTerm.go, and for the same reasons. */
 let by_key =
   Core.Memo.general(
     ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=8,
+    ~cache_size_bound=32,
     ((ana, ctx, e, probe_ids)) => {
       let bits = FloatLitBits.of_key(~ana, ~ctx, e);
       let (m, elab) = mk_uncached((ana, ctx, e, probe_ids));

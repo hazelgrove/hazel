@@ -1942,11 +1942,15 @@ let go_impl =
 };
 
 /* Small bounds on memos keyed by whole-program values: jsoo has no weak
-   refs, so each entry keeps a superseded program version alive. */
+   refs, so each entry keeps a superseded program version alive. But a page
+   recomputes all its editors in turn, so with a bound below their number each
+   is evicted before its next use: at 8, a Code exercise re-ran statics for
+   programs the edit had not touched (2628/F6). 32 covers them, and the undos
+   that follow recent edits. */
 let go =
   Core.Memo.general(
     ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=8,
+    ~cache_size_bound=32,
     go_impl(~masks=Id.Map.empty),
   );
 
