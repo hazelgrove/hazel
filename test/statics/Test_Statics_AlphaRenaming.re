@@ -103,6 +103,7 @@ module Print = {
   let tpat_of = (side, bs: list(names)): AST.tpat =>
     switch (bs) {
     | [b] => VarTPat(on(side, b))
+    /* Any other number of binders is written as a tuple. */
     | bs => TupleTPat(List.map(bs, ~f=b => AST.VarTPat(on(side, b))))
     };
 
@@ -122,6 +123,7 @@ module Print = {
   and typ_arg = (side, ts: list(typ)): AST.typ =>
     switch (ts) {
     | [t] => typ(side, t)
+    /* Any other number of arguments is written as a tuple. */
     | ts => TypTuple(List.map(ts, ~f=typ(side)))
     };
 
@@ -284,6 +286,7 @@ let reference = (sort, scope): choice(names) =>
       )
     ) {
     | [] => None
+    /* Every other list is non-empty, which is all `oneof_list` needs. */
     | bs => Some(Gen.oneof_list(bs, rs))
     };
   };

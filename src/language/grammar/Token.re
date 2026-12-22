@@ -684,5 +684,7 @@ let should_add_space =
           || String.is_suffix(s1, ~suffix=")")
         ) =>
     false
+  /* A space is the default for any other pair, since gluing two tokens can
+     change how they lex. */
   | _ => true
   };

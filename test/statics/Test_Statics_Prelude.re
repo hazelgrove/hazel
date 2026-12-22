@@ -144,7 +144,9 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
     ) =>
     e1 == e2 && a1 == a2
   /* Mismatched constructors. Every constructor is listed on the left (no
-     wildcard) so a new Mark.t constructor must be compared above. */
+     wildcard) so a new Mark.t constructor must be compared above. The right
+     side is ignored because each like pair is matched above, and marks of
+     different constructors are never equal. */
   | (
       BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
       InvalidUseMode(_) |

@@ -89,6 +89,8 @@ let rec to_string = (kind: t): string =>
     let arg_str =
       switch (arg) {
       | Arrow(_, _) => "(" ++ arg_str ++ ")"
+      /* `->` is the only infix form of a kind, so no other argument can
+         reassociate without parentheses. */
       | _ => arg_str
       };
     arg_str ++ " -> " ++ to_string(result);

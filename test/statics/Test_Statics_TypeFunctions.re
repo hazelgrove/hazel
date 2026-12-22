@@ -104,8 +104,11 @@ let y : PResult(String)(Bool) = E("no") in
               switch (Ctx.lookup_ctr(ctx, "D")) {
               | Some({ typ, _ }) when String.equal(found^, "not found") =>
                 found := Typ.pretty_print(typ)
+              /* Only the first `D` found is recorded. */
               | _ => ()
               }
+            /* An expression's context holds the constructor, so no other info
+               is needed. */
             | _ => ()
             }
           );
@@ -184,6 +187,8 @@ let g : poly b, a -> a -> b -> b = f in g|},
         |> List.map(~f=(m: Mark.t) =>
              switch (m) {
              | ExpectationMismatch(_) => "ExpectationMismatch"
+             /* Any other mark is shown in full, so it fails the comparison
+                legibly. */
              | m => Mark.show(m)
              }
            ),
@@ -555,6 +560,7 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
                 Kinding.kind_of_typ(ti.ctx, ti.user_term),
                 ti.typ_kind,
               )
+            /* Only a type info records a kind to check. */
             | _ => ()
             }
           );
@@ -632,6 +638,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
             switch (info) {
             | Info.InfoTyp(ti) when Option.is_none(found^) && pred(ti) =>
               found := Some(ti.typ_kind)
+            /* Only the first type info satisfying the predicate is recorded. */
             | _ => ()
             }
           );
@@ -648,6 +655,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
             (ti: Info.typ) =>
               switch (ti.user_term.term) {
               | TypAbs(_, { term: TypAbs(_, _), _ }) => true
+              /* Only the curried `abs` is sought. */
               | _ => false
               },
             "curried abs",
@@ -662,6 +670,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
               switch (ti.user_term.term) {
               | TypParamAp({ term: Var(v), _ }, _) =>
                 String.equal(TyVar.written(v), "C")
+              /* Only an application of `C` is sought. */
               | _ => false
               },
             "C(Int)",
@@ -676,6 +685,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
               switch (ti.user_term.term) {
               | TypParamAp({ term: Var(v), _ }, _) =>
                 String.equal(TyVar.written(v), "C1")
+              /* Only an application of `C1` is sought. */
               | _ => false
               },
             "C1(Bool)",
@@ -693,6 +703,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
                   _,
                 }) =>
                 true
+              /* Only the projection of `Box` is sought. */
               | _ => false
               },
             "(M.Box)",
@@ -706,6 +717,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
             (ti: Info.typ) =>
               switch (ti.user_term.term) {
               | TypParamAp({ term: Unknown(_), _ }, _) => true
+              /* Only an applied hole is sought. */
               | _ => false
               },
             "?(Int)",
@@ -719,6 +731,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
             (ti: Info.typ) =>
               switch (ti.user_term.term) {
               | Var(v) => String.equal(TyVar.written(v), "Foo")
+              /* Only the reference to `Foo` is sought. */
               | _ => false
               },
             "Foo",
@@ -765,6 +778,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
               fun
               | Mark.TypKindMismatch({ expected: Type, actual }) =>
                 TypKind.equal(actual, type_to_type)
+              /* Only a type function found where a type was expected counts. */
               | _ => false,
           ),
         );
@@ -778,6 +792,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
               fun
               | Mark.TypKindMismatch({ expected: Type, actual }) =>
                 TypKind.equal(actual, two_arg_kind)
+              /* Only a type function found where a type was expected counts. */
               | _ => false,
           ),
         );

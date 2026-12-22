@@ -242,6 +242,8 @@ let cls_label = (info: t): string =>
     switch (message) {
     | Some(TPatOk(TypeParameter(_))) => "Type parameter"
     | Some(TPatOk(TypeAlias(_))) => "Type alias"
+    /* Only a type parameter or alias is named by its role; any other status
+       keeps the class name. */
     | _ => Cls.show(cls)
     }
   | (cls, _) => Cls.show(cls)

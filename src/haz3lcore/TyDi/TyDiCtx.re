@@ -68,6 +68,8 @@ let peel_poly_for_consistency = (ty: Typ.t): Typ.t =>
         Unknown(Internal) |> Typ.fresh
       );
     Typ.subst_many(args, binders, body);
+  /* Only a `Poly` has binders to instantiate, so any other type is already the
+     one to check. */
   | _ => ty
   };
 
@@ -125,6 +127,9 @@ let bound_constructor_aps =
             content: name ++ "(",
             strategy: wrap(FromCtxAp(ty_out)),
           })
+        /* `C(` is suggested only when applying `C` is what yields the expected
+           type: a non-function cannot be applied, and a function the guard
+           rejects misses that type or already fits it unapplied. */
         | _ => None
         }
       | _ => None,

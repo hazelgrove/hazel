@@ -663,6 +663,7 @@ let test_qualified_type_label_highlight_parameterized =
                 _,
               }) =>
               Some((id, info))
+            /* Only the projected label `PList` is sought. */
             | _ => None
             }
           }
@@ -693,6 +694,7 @@ let test_qualified_type_label_highlight_parameterized =
               | Some(InfoTPat({ user_term: { term: Var(v), _ }, _ }))
                   when String.equal(TyVar.written(v), "PList") =>
                 true
+              /* Only the other binder named `PList` is wanted. */
               | _ => false
               },
           other_ids,
@@ -735,6 +737,7 @@ let test_qualified_type_label_highlight =
                 _,
               }) =>
               Some((id, info))
+            /* Only the projected label `T` is sought. */
             | _ => None
             }
           }
@@ -777,6 +780,8 @@ let test_ctr_type_directed_disambiguation =
           let ctx =
             switch (info) {
             | InfoExp({ ctx, _ }) => ctx
+            /* Every use of `B` is an expression, so any other info means the
+               wrong reference was collected. */
             | _ => fail("missing expression")
             };
           let ids = highlight_ids(info_map, info);
@@ -789,6 +794,8 @@ let test_ctr_type_directed_disambiguation =
               has_id(ids, owner.id),
             );
             check(bool, "skips Either.B", false, has_id(ids, other.id));
+          /* The check compares the two declarations of `B`, so finding fewer is
+             a failure. */
           | _ => fail("missing constructor declarations")
           };
         },

@@ -2,6 +2,25 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
+/* Visit every expression in `exp`. */
+let iter_exp = (visit: Exp.t => unit, exp: Exp.t): unit =>
+  ignore(
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          visit(e);
+          continue(e);
+        },
+      exp,
+    ),
+  );
+
+/* The marks on every term of an info map, whatever its sort. */
+let all_marks = info_map =>
+  Id.Map.fold(info_map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+    Info.marks_of(info) @ acc
+  );
+
 /* Verify that a parameterized constructor applied at the expected type
    evaluates to a final `Constructor(_, Some(Some(specialized)))` form —
    i.e. the polymorphic constructor's implicit TypAp wrapper is fully
@@ -14,33 +33,28 @@ let evaluated_is_self_typed_ctr = (src: string, name: string): (bool, Exp.t) => 
     Statics.mk(CoreSettings.on, Language.Builtins.ctx_init(Some(Int)), exp);
   let evaluated =
     Evaluator.evaluate(~env=Language.Builtins.env_init, elab) |> fst;
-  /* Walk the evaluated result looking for a fully-specialized ctr of the
-     expected name. */
+  /* The result must hold a ctr of the expected name, and every one it holds
+     must be fully specialized. A stuck `TypAp` leaves its ctr at a `Poly`. */
   let found = ref(false);
-  let rec walk = (e: Exp.t): unit => {
-    switch (e.term) {
-    | Constructor(c, Some(Some(t))) when String.equal(c, name) =>
-      switch (t.term) {
-      | Poly(_) => ()
-      | _ => found := true
-      }
-    | TypAp(_) => () /* stuck TypAp: not self-typed */
-    | _ => ()
-    };
-    switch (e.term) {
-    | Ap(_, f, a) =>
-      walk(f);
-      walk(a);
-    | Tuple(xs) => List.iter(~f=walk, xs)
-    | Parens(inner)
-    | Asc(inner, _)
-    | Closure(_, inner)
-    | Filter(_, inner) => walk(inner)
-    | _ => ()
-    };
-  };
-  walk(evaluated);
-  (found^, evaluated);
+  let unspecialized = ref(false);
+  iter_exp(
+    e =>
+      switch (e.term) {
+      | Constructor(c, ty) when String.equal(c, name) =>
+        switch (ty) {
+        | None
+        | Some(None)
+        | Some(Some({ term: Poly(_), _ })) => unspecialized := true
+        /* A type that is not a `Poly` is no longer quantified, so the
+           constructor is specialized. */
+        | Some(Some(_)) => found := true
+        }
+      /* Only a constructor of that name can count. */
+      | _ => ()
+      },
+    evaluated,
+  );
+  (found^ && ! unspecialized^, evaluated);
 };
 
 /* The program stepped to a value by substitution, as the stepper runs it. */
@@ -116,6 +130,8 @@ let tests = (
       | (Atom(Bool(actual)), Some(value)) =>
         check(bool, src, value, actual)
       | (BinOp(_), None) => ()
+      /* A case expects its boolean or, for incomparable values, a stuck
+         `BinOp`, so any other result is wrong. */
       | _ => fail("Unexpected equality result for " ++ src)
       }
     )
@@ -487,21 +503,15 @@ let x : List(Int) = Cons(3, Cons((4, 4), Cons((5, (6, 7)), Nil))) in x|};
         /* No stuck TypAps in the evaluated result: every TypAp wrapping
            a Constructor should have been reduced. */
         let stuck_typ_aps = ref(0);
-        let rec walk = (e: Exp.t): unit => {
-          switch (e.term) {
-          | TypAp({ term: Constructor(_), _ }, _) => incr(stuck_typ_aps)
-          | Ap(_, f, a) =>
-            walk(f);
-            walk(a);
-          | Tuple(xs) => List.iter(~f=walk, xs)
-          | Parens(inner)
-          | Asc(inner, _)
-          | Closure(_, inner)
-          | Filter(_, inner) => walk(inner)
-          | _ => ()
-          };
-        };
-        walk(evaluated);
+        iter_exp(
+          e =>
+            switch (e.term) {
+            | TypAp({ term: Constructor(_), _ }, _) => incr(stuck_typ_aps)
+            /* Only an application left on a constructor is stuck. */
+            | _ => ()
+            },
+          evaluated,
+        );
         check(
           int,
           "no stuck TypAp(Constructor, _) in evaluated result",
@@ -514,19 +524,11 @@ let x : List(Int) = Cons(3, Cons((4, 4), Cons((5, (6, 7)), Nil))) in x|};
             Language.Builtins.ctx_init(Some(Int)),
             evaluated,
           );
-        let all_marks =
-          Id.Map.fold(
-            restatics_map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
-            switch (info) {
-            | Info.InfoExp({ marks, _ }) => marks @ acc
-            | _ => acc
-            }
-          );
         check(
           int,
           "no marks on non-uniform recursive list result",
           0,
-          List.length(all_marks),
+          List.length(all_marks(restatics_map)),
         );
       },
     ),
@@ -552,19 +554,11 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
             Language.Builtins.ctx_init(Some(Int)),
             evaluated,
           );
-        let all_marks =
-          Id.Map.fold(
-            restatics_map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
-            switch (info) {
-            | Info.InfoExp({ marks, _ }) => marks @ acc
-            | _ => acc
-            }
-          );
         check(
           int,
           "re-statics of the evaluated result produces no marks",
           0,
-          List.length(all_marks),
+          List.length(all_marks(restatics_map)),
         );
       },
     ),
@@ -693,6 +687,8 @@ let g = fun (y : T) -> y in
               name
               ++ ": unexpectedly reduced to a Bool instead of staying indeterminate",
             )
+          /* Only reducing to a boolean is this failure; the comparison above
+             covers every other result. */
           | _ => ()
           };
         };

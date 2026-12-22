@@ -465,6 +465,8 @@ let binder_of_tpat = (tpat: TPat.t): TPat.t => {
           ~f=
             fun
             | Grammar.TPat(tp) => Some(tp)
+            /* A list of binders holds only type patterns; anything else is
+               dropped, and the length check below then rejects the list. */
             | _ => None,
           els,
         );
@@ -474,6 +476,7 @@ let binder_of_tpat = (tpat: TPat.t): TPat.t => {
       } else {
         None;
       };
+    /* Only a comma-list `MultiHole` holds several binders to extract. */
     | _ => None
     };
   switch (IdTagged.term_of(tpat)) {
@@ -497,6 +500,7 @@ let binder_of_tpat = (tpat: TPat.t): TPat.t => {
       }
     | None => tpat
     }
+  /* Only a comma list, parenthesized or not, regroups into a `Tuple`. */
   | _ => tpat
   };
 };
@@ -1588,6 +1592,8 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
           && Option.is_some(Any.is_typ(l)) =>
       switch (l) {
       | Typ(t) => ret(apply_typ_param_args(t, arg))
+      /* The guard admits only a type as the callee, so anything else is not a
+         type application. */
       | _ => ret(hole(tm))
       }
     | ([(id, (F(Compound(Parens | Ap)), [kid]))], [])
@@ -1746,8 +1752,10 @@ and tpat = unsorted => {
       ) =>
       switch (params.term) {
       | MultiHole(_) => IdTagged.ids(params)
+      /* Only a comma list has `,` ids to carry over to the `Param`. */
       | _ => []
       }
+    /* Without a parameter list there are no `,` ids to carry over. */
     | _ => []
     };
   let ids = ids(unsorted) @ extra_ids;
@@ -1760,6 +1768,7 @@ and tpat_term: unsorted => TPat.term = {
     switch (tp.term) {
     | MultiHole(things) when is_comma_tpat_list(tp) =>
       things |> List.map(~f=Any.is_tpat) |> Option.all
+    /* Anything but a comma list is exactly one parameter. */
     | _ => Some([tp])
     };
   fun
@@ -1790,6 +1799,8 @@ and tpat_term: unsorted => TPat.term = {
       | Some(params) => ret(Param(head, params))
       | None => ret(hole(tm))
       }
+    /* A parameter list is the only postfix a pattern head takes, so anything
+       else is malformed. */
     | _ => ret(hole(tm))
     }
   | Bin(TPat(t1), tiles, TPat(t2)) as tm =>

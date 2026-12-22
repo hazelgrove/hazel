@@ -306,6 +306,8 @@ let rec collect_type_exports =
                  switch (bound_params) {
                  | [] => def
                  | [param] => TypAbs(param, def) |> Typ.temp
+                 /* Two or more parameters bind as one tuple binder, matching
+                    how `T(a, b)` applies them. */
                  | _ =>
                    TypAbs(TPat.fresh(Tuple(bound_params)), def) |> Typ.temp
                  };

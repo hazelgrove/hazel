@@ -185,6 +185,7 @@ let lookup_tvar_typ_kind = (ctx: t, name: TyVar.t): option(TypKind.t) =>
     ~f=
       fun
       | TVarEntry(v) when TyVar.equal(v.name, name) => Some(v.typ_kind)
+      /* Only a type variable entry records a kind. */
       | _ => None,
     ctx.entries,
   );
@@ -281,6 +282,7 @@ let lookup_ctrs = (ctx: t, name: string): list(var_entry) =>
     ~f=
       fun
       | ConstructorEntry(t) when String.equal(t.name, name) => Some(t)
+      /* Only a constructor entry declares a constructor. */
       | _ => None,
     ctx.entries,
   );
