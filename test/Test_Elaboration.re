@@ -1422,7 +1422,7 @@ module RuntimeSafeElaboration = {
     ),
     names_no_alias(
       "a function checked against a parenthesized alias",
-      "type F = ((Int) -> Int) in let f : (F) = fun x -> x in f",
+      "type T = Int in type F = ((T) -> T) in let f : (F) = fun x -> x in f",
     ),
     names_no_alias(
       "a function checked against a signature's alias",
@@ -1449,7 +1449,7 @@ module RuntimeSafeElaboration = {
     ),
     names_no_alias(
       "a list checked against an alias",
-      "type T = + A(Int) + B in let v : ? = A(3) in let xs : [T] = [v] in xs",
+      "type T = + A(Int) + B in let v : ? = A(3) in let xs : [T] = [B, v] in xs",
     ),
     names_no_alias(
       "an if with a branch of unknown type",
