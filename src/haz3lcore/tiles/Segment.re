@@ -3,7 +3,7 @@ open Poly;
 
 exception Empty_segment;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = Base.segment;
 
 /* Structural equivalence for roundtrip properties: the canonical
@@ -124,7 +124,7 @@ and incomplete_tiles_deep_acc = (acc, seg: t) =>
   );
 
 let incomplete_tiles_to_missing_shards = seg =>
-  seg |> List.map(~f=Tile.missing_shards) |> List.concat;
+  seg |> List.concat_map(~f=Tile.missing_shards);
 
 let global_missing_shards = (seg: t) =>
   seg |> incomplete_tiles_deep |> incomplete_tiles_to_missing_shards;
@@ -158,8 +158,7 @@ let shape_affix =
       let (wgw, s, tl) = go(tl, r);
       let shape =
         switch (Piece.shapes(p)) {
-        | Some(shapes) =>
-          shapes |> (d == Left ? TupleUtil.swap : Fn.id) |> fst
+        | Some(shapes) => shapes |> (d == Left ? Tuple2.swap : Fn.id) |> fst
         | None => s
         };
       switch (p) {
@@ -209,7 +208,7 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
           ts
           |> List.filter(~f=t => Nib.Shape.fits(shape, fst(Tile.shapes(t))))
       )
-      |> ListUtil.hd_opt
+      |> List.hd
     };
   let remolded_mold = Tile.mold(remolded);
   let orig_mold = Tile.mold(t);
@@ -266,7 +265,8 @@ and remold_template = (sort: Sort.t, shape, seg: t): t => {
       | None => [Tile(t), ...remold(snd(Tile.shapes(t)), tl)]
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, {shape, sort}) when List.mem(subsort, sort, ~equal=Poly.equal) =>
+        | (_, { shape, sort })
+            when List.mem(subsort, sort, ~equal=Poly.equal) =>
           let (remolded, shape, rest) = remold_template_uni(sort, shape, tl);
           [Piece.Tile(t), ...remolded] @ remold(shape, rest);
         | _ => [Tile(t), ...remold(snd(Tile.shapes(t)), tl)]
@@ -297,7 +297,8 @@ and remold_template_uni = (sort: Sort.t, shape, seg: t): (t, Nib.Shape.t, t) => 
         ([Tile(t), ...remolded], shape, []);
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, {shape, sort}) when List.mem(subsort, sort, ~equal=Poly.equal) =>
+        | (_, { shape, sort })
+            when List.mem(subsort, sort, ~equal=Poly.equal) =>
           let (remolded, shape, rest) = remold_template_uni(sort, shape, tl);
           let (remolded_rest, shape, rest) = remold_uni(shape, rest);
           ([Piece.Tile(t), ...remolded] @ remolded_rest, shape, rest);
@@ -407,7 +408,7 @@ and remold_pat_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
         ([Tile(t), ...remolded], shape, []);
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, {shape, sort: Typ}) =>
+        | (_, { shape, sort: Typ }) =>
           let (remolded_typ, shape, rest) =
             remold_typ_uni(shape, tl, [Sort.Pat, ...parent_sorts]);
           let (remolded_pat, shape, rest) =
@@ -438,7 +439,7 @@ and remold_pat = (shape, seg: t): t =>
         [Tile(t), ...remolded];
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, {shape, sort: Typ}) =>
+        | (_, { shape, sort: Typ }) =>
           let (remolded, shape, rest) =
             remold_typ_uni(shape, tl, [Sort.Pat]);
           [Piece.Tile(t), ...remolded] @ remold_pat(shape, rest);
@@ -498,7 +499,7 @@ and remold_tpat = (shape, seg: t): t =>
         [Tile(t), ...remolded];
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, {shape, sort: Typ}) =>
+        | (_, { shape, sort: Typ }) =>
           let (remolded, shape, rest) =
             remold_typ_uni(shape, tl, [Sort.TPat]);
           [Piece.Tile(t), ...remolded] @ remold_tpat(shape, rest);
@@ -543,28 +544,28 @@ and remold_exp_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
         )
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, {shape, sort: TPat}) =>
+        | (_, { shape, sort: TPat }) =>
           let (remolded_tpat, shape, rest) =
             remold_tpat_uni(shape, tl, [Sort.Exp, ...parent_sorts]);
           let (remolded_exp, shape, rest) =
             remold_exp_uni(shape, rest, parent_sorts);
           ([Piece.Tile(t), ...remolded_tpat] @ remolded_exp, shape, rest);
-        | (_, {shape, sort: Pat}) =>
+        | (_, { shape, sort: Pat }) =>
           let (remolded_pat, shape, rest) =
             remold_pat_uni(shape, tl, [Sort.Exp, ...parent_sorts]);
           let (remolded_exp, shape, rest) =
             remold_exp_uni(shape, rest, parent_sorts);
           ([Piece.Tile(t), ...remolded_pat] @ remolded_exp, shape, rest);
-        | (_, {shape, sort: Typ}) =>
+        | (_, { shape, sort: Typ }) =>
           let (remolded_typ, shape, rest) =
             remold_typ_uni(shape, tl, [Sort.Exp, ...parent_sorts]);
           let (remolded_exp, shape, rest) =
             remold_exp_uni(shape, rest, parent_sorts);
           ([Piece.Tile(t), ...remolded_typ] @ remolded_exp, shape, rest);
-        | (_, {shape, sort: Rul}) =>
+        | (_, { shape, sort: Rul }) =>
           // TODO review short circuit
           ([Tile(t)], shape, tl)
-        | (_, {shape, sort: Drv(_) as sort}) =>
+        | (_, { shape, sort: Drv(_) as sort }) =>
           let (remolded_drv, shape, rest) =
             remold_template_uni(sort, shape, tl);
           let (remolded_exp, shape, rest) = remold_exp_uni(shape, rest, []);
@@ -593,11 +594,11 @@ and remold_rul = (shape, seg: t): t =>
         [Tile(t), ...remolded];
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, {shape, sort: Exp}) =>
+        | (_, { shape, sort: Exp }) =>
           let (remolded, shape, rest) =
             remold_exp_uni(shape, tl, [Sort.Rul]);
           [Piece.Tile(t), ...remolded] @ remold_rul(shape, rest);
-        | (_, {shape, sort: Pat}) =>
+        | (_, { shape, sort: Pat }) =>
           let (remolded, shape, rest) =
             remold_pat_uni(shape, tl, [Sort.Rul]);
           // TODO(d) continuing onto rule might not be right right...
@@ -632,20 +633,20 @@ and remold_exp = (shape, seg: t): t =>
         [Tile(t), ...remolded];
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, {shape, sort: Pat}) =>
+        | (_, { shape, sort: Pat }) =>
           let (remolded, shape, rest) = remold_pat_uni(shape, tl, [Exp]);
           [Piece.Tile(t), ...remolded] @ remold_exp(shape, rest);
-        | (_, {shape, sort: TPat}) =>
+        | (_, { shape, sort: TPat }) =>
           let (remolded, shape, rest) = remold_tpat_uni(shape, tl, [Exp]);
           [Piece.Tile(t), ...remolded] @ remold_exp(shape, rest);
-        | (_, {shape, sort: Typ}) =>
+        | (_, { shape, sort: Typ }) =>
           let (remolded, shape, rest) = remold_typ_uni(shape, tl, [Exp]);
           [Piece.Tile(t), ...remolded] @ remold_exp(shape, rest);
-        | (_, {shape, sort: Rul}) => [Tile(t), ...remold_rul(shape, tl)]
-        | (_, {shape, sort: Drv(_) as sort}) =>
+        | (_, { shape, sort: Rul }) => [Tile(t), ...remold_rul(shape, tl)]
+        | (_, { shape, sort: Drv(_) as sort }) =>
           let (remolded, shape, rest) = remold_template_uni(sort, shape, tl);
           [Piece.Tile(t), ...remolded] @ remold_exp(shape, rest);
-        | (_, {shape, sort: Mod}) =>
+        | (_, { shape, sort: Mod }) =>
           let (remolded, shape, rest) =
             remold_mod_uni(shape, tl, [Sort.Exp]);
           [Piece.Tile(t), ...remolded] @ remold_exp(shape, rest);
@@ -677,25 +678,25 @@ and remold_mod_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
         ([Tile(t), ...remolded], shape, []);
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, {shape, sort: Pat}) =>
+        | (_, { shape, sort: Pat }) =>
           let (remolded_pat, shape, rest) =
             remold_pat_uni(shape, tl, [Sort.Mod, ...parent_sorts]);
           let (remolded_mod, shape, rest) =
             remold_mod_uni(shape, rest, parent_sorts);
           ([Piece.Tile(t), ...remolded_pat] @ remolded_mod, shape, rest);
-        | (_, {shape, sort: TPat}) =>
+        | (_, { shape, sort: TPat }) =>
           let (remolded_tpat, shape, rest) =
             remold_tpat_uni(shape, tl, [Sort.Mod, ...parent_sorts]);
           let (remolded_mod, shape, rest) =
             remold_mod_uni(shape, rest, parent_sorts);
           ([Piece.Tile(t), ...remolded_tpat] @ remolded_mod, shape, rest);
-        | (_, {shape, sort: Typ}) =>
+        | (_, { shape, sort: Typ }) =>
           let (remolded_typ, shape, rest) =
             remold_typ_uni(shape, tl, [Sort.Mod, ...parent_sorts]);
           let (remolded_mod, shape, rest) =
             remold_mod_uni(shape, rest, parent_sorts);
           ([Piece.Tile(t), ...remolded_typ] @ remolded_mod, shape, rest);
-        | (_, {shape, sort: Exp}) =>
+        | (_, { shape, sort: Exp }) =>
           let (remolded_exp, shape, rest) =
             remold_exp_uni(shape, tl, [Sort.Mod, ...parent_sorts]);
           let (remolded_mod, shape, rest) =
@@ -734,16 +735,16 @@ and remold_mod = (shape, seg: t): t =>
         [Tile(t), ...remolded];
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, {shape, sort: Pat}) =>
+        | (_, { shape, sort: Pat }) =>
           let (remolded, shape, rest) = remold_pat_uni(shape, tl, [Mod]);
           [Piece.Tile(t), ...remolded] @ remold_mod(shape, rest);
-        | (_, {shape, sort: TPat}) =>
+        | (_, { shape, sort: TPat }) =>
           let (remolded, shape, rest) = remold_tpat_uni(shape, tl, [Mod]);
           [Piece.Tile(t), ...remolded] @ remold_mod(shape, rest);
-        | (_, {shape, sort: Typ}) =>
+        | (_, { shape, sort: Typ }) =>
           let (remolded, shape, rest) = remold_typ_uni(shape, tl, [Mod]);
           [Piece.Tile(t), ...remolded] @ remold_mod(shape, rest);
-        | (_, {shape, sort: Exp}) =>
+        | (_, { shape, sort: Exp }) =>
           let (remolded, shape, rest) = remold_exp_uni(shape, tl, [Mod]);
           [Piece.Tile(t), ...remolded] @ remold_mod(shape, rest);
         | _ => [Tile(t), ...remold_mod(snd(Tile.shapes(t)), tl)]
@@ -768,13 +769,13 @@ and remold_sig = (shape, seg: t): t =>
         [Tile(t), ...remolded];
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, {shape, sort: Pat}) =>
+        | (_, { shape, sort: Pat }) =>
           let (remolded, shape, rest) = remold_pat_uni(shape, tl, [Sig]);
           [Piece.Tile(t), ...remolded] @ remold_sig(shape, rest);
-        | (_, {shape, sort: TPat}) =>
+        | (_, { shape, sort: TPat }) =>
           let (remolded, shape, rest) = remold_tpat_uni(shape, tl, [Sig]);
           [Piece.Tile(t), ...remolded] @ remold_sig(shape, rest);
-        | (_, {shape, sort: Typ}) =>
+        | (_, { shape, sort: Typ }) =>
           let (remolded, shape, rest) = remold_typ_uni(shape, tl, [Sig]);
           [Piece.Tile(t), ...remolded] @ remold_sig(shape, rest);
         | _ => [Tile(t), ...remold_sig(snd(Tile.shapes(t)), tl)]
@@ -802,7 +803,7 @@ and remold_mpat = (shape, seg: t): t =>
         [Tile(t), ...remolded];
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, {shape, sort: Typ}) =>
+        | (_, { shape, sort: Typ }) =>
           let (remolded, shape, rest) =
             remold_typ_uni(shape, tl, [Sort.MPat]);
           [Piece.Tile(t), ...remolded] @ remold_mpat(shape, rest);
@@ -841,21 +842,13 @@ module Trim = {
     Aba.mk([[], ...wss], [g, ...gs]);
 
   let ws = ((wss, gs): t): seg => {
-    let extra =
-      switch (Grout.redeem_space_from(gs)) {
-      | Some(w) => [w]
-      | None => []
-      };
+    let extra = Option.to_list(Grout.redeem_space_from(gs));
     List.(map(concat(wss) @ extra, ~f=Piece.secondary));
   };
 
   /* Like ws, but keeps the result a trim (for re-adding grout). */
   let strip_grout = ((wss, gs): t): t => {
-    let extra =
-      switch (Grout.redeem_space_from(gs)) {
-      | Some(w) => [w]
-      | None => []
-      };
+    let extra = Option.to_list(Grout.redeem_space_from(gs));
     Aba.mk([List.concat(wss) @ extra], []);
   };
 
@@ -876,11 +869,7 @@ module Trim = {
   let regrout = ((l, r): Nibs.shapes, trim: t): t =>
     if (Nib.Shape.fits(l, r)) {
       let (_, gs) = trim;
-      let extra =
-        switch (Grout.redeem_space_from(gs)) {
-        | Some(w) => [w]
-        | None => []
-        };
+      let extra = Option.to_list(Grout.redeem_space_from(gs));
       Aba.mk([List.concat(trim |> fst) @ extra], []);
     } else {
       let (_, gs) as merged = merge(trim);
@@ -911,28 +900,20 @@ and regrout_affix =
         | Grout(g) => (Trim.(merge(cons_g(g, trim))), r, tl)
         | Projector(pr) =>
           let (l', r') =
-            ProjectorCore.shapes(pr) |> (d == Left ? TupleUtil.swap : Fn.id);
+            ProjectorCore.shapes(pr) |> (d == Left ? Tuple2.swap : Fn.id);
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
         | Tile(t) =>
           let children =
-            List.fold_right(
-              ~f=
-                (hd, tl) => {
-                  let tl = tl;
-                  let hd = regrout(Nib.Shape.(concave(), concave()), hd);
-                  [hd, ...tl];
-                },
-              ~init=[],
-              t.children,
+            List.fold_right(t.children, ~init=[], ~f=(hd, tl) =>
+              [regrout(Nib.Shape.(concave(), concave()), hd), ...tl]
             );
           let p =
             Piece.Tile({
               ...t,
               children,
             });
-          let (l', r') =
-            Tile.shapes(t) |> (d == Left ? TupleUtil.swap : Fn.id);
+          let (l', r') = Tile.shapes(t) |> (d == Left ? Tuple2.swap : Fn.id);
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
         }
@@ -1206,28 +1187,27 @@ and reforge = (sort: Sort.t, seg: t): t =>
   |> remold(_, sort);
 
 let trim_f: (list(Base.piece) => list(Base.piece), Direction.t, t) => t =
-  (trim_l, d, ps) => {
-    switch (d) {
-    | Left => ps |> trim_l
-    | Right => ps |> List.rev |> trim_l |> List.rev
-    };
+    (trim_l, d, ps) => {
+  switch (d) {
+  | Left => ps |> trim_l
+  | Right => ps |> List.rev |> trim_l |> List.rev
   };
+};
 
-let trim_secondary: (Direction.t, t) => t =
-  (d, ps) => {
-    /* Trims leading/trailing secondary */
-    let rec trim_l = xs =>
-      switch (xs) {
-      | [] => []
-      | [Piece.Secondary(_), ...xs] => trim_l(xs)
-      | [_, ..._] => xs
-      };
-    trim_f(trim_l, d, ps);
-  };
+let trim_secondary: (Direction.t, t) => t = (d, ps) => {
+  /* Trims leading/trailing secondary */
+  let rec trim_l = xs =>
+    switch (xs) {
+    | [] => []
+    | [Piece.Secondary(_), ...xs] => trim_l(xs)
+    | [_, ..._] => xs
+    };
+  trim_f(trim_l, d, ps);
+};
 
 let edge_shape_of = (d: Direction.t, ps: t): option(Nib.Shape.t) => {
   let trimmed = trim_secondary(d, ps);
-  switch (d, ListUtil.hd_opt(trimmed), ListUtil.last_opt(trimmed)) {
+  switch (d, List.hd(trimmed), List.last(trimmed)) {
   | (Right, _, Some(p)) => p |> Piece.shapes |> Option.map(~f=snd)
   | (Left, Some(p), _) => p |> Piece.shapes |> Option.map(~f=fst)
   | _ => None
@@ -1269,11 +1249,11 @@ let last_string =
   fun
   | [] => "EMPTY"
   | xs =>
-    switch (ListUtil.last(xs)) {
+    switch (List.last_exn(xs)) {
     | Piece.Secondary(w) => Secondary.get_string(w.content)
     | Piece.Grout(_) => "?"
     | Piece.Projector(_) => "PROJECTOR"
-    | Piece.Tile(t) => Tile.label(t) |> ListUtil.last
+    | Piece.Tile(t) => Tile.label(t) |> List.last_exn
     };
 
 let sort_of = (skel: Skel.t, seg: t): Sort.t =>
@@ -1329,17 +1309,7 @@ let rec find_ctx = (seg: t, id: Id.t): option((t, int, Piece.t)) => {
       } else {
         let deeper =
           switch ((p: Piece.t)) {
-          | Tile(t) =>
-            List.fold_left(
-              ~f=
-                (acc, ch) =>
-                  switch (acc) {
-                  | Some(_) => acc
-                  | None => find_ctx(ch, id)
-                  },
-              ~init=None,
-              t.children,
-            )
+          | Tile(t) => List.find_map(t.children, ~f=ch => find_ctx(ch, id))
           | _ => None
           };
         switch (deeper) {
@@ -1545,7 +1515,7 @@ module SecondaryCollection = {
           let before = collect_before(seg, idx);
           let after = collect_after(seg, idx);
           switch (piece) {
-          | Piece.Tile({id, children, _}) =>
+          | Piece.Tile({ id, children, _ }) =>
             /* Add secondary for this tile and recurse into children */
             let acc = Id.Map.set(acc, ~key=id, ~data=(before, after));
             List.fold_left(
@@ -1553,12 +1523,12 @@ module SecondaryCollection = {
               ~init=acc,
               children,
             );
-          | Piece.Projector({id, syntax, _}) =>
+          | Piece.Projector({ id, syntax, _ }) =>
             /* Add secondary for projector and recurse into its content */
             let acc = Id.Map.set(acc, ~key=id, ~data=(before, after));
             let inner_seg = Piece.unparenthesize(syntax);
             collect_from_seg(inner_seg, acc);
-          | Piece.Grout({id, _}) =>
+          | Piece.Grout({ id, _ }) =>
             Id.Map.set(acc, ~key=id, ~data=(before, after))
           | _ => acc
           };
@@ -1612,7 +1582,7 @@ module SecondaryCollection = {
     let root = Skel.root(skel);
     let root_indices = Aba.get_as(root);
     let acc =
-      switch (List.nth(root_indices, 0)) {
+      switch (List.hd(root_indices)) {
       | Some(first_idx) =>
         switch (piece_id(seg, first_idx)) {
         | Some(id) => Id.Map.set(acc, ~key=id, ~data=(before, after))
@@ -1630,13 +1600,13 @@ module SecondaryCollection = {
         ~f=
           (acc, idx) =>
             switch (List.nth(seg, idx)) {
-            | Some(Piece.Tile({children, _})) =>
+            | Some(Piece.Tile({ children, _ })) =>
               List.fold_left(
                 ~f=(acc, child_seg) => collect_from_seg(child_seg, acc),
                 ~init=acc,
                 children,
               )
-            | Some(Piece.Projector({syntax, _})) =>
+            | Some(Piece.Projector({ syntax, _ })) =>
               /* Projectors wrap their content in parentheses. Extract the inner
                  segment and recursively collect secondary from it. */
               let inner_seg = Piece.unparenthesize(syntax);

@@ -1,10 +1,10 @@
 open Util;
 
 // make an enum
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = string;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type bad_token_cls =
   | Other
   | BadInt;
@@ -499,12 +499,11 @@ let const_mono_delims =
   @ bools
   @ [undefined, wild, empty_list, empty_tuple, empty_module, empty_string];
 
-let bad_token_cls: string => bad_token_cls =
-  t =>
-    switch () {
-    | _ when is_bad_int(t) => BadInt
-    | _ => Other
-    };
+let bad_token_cls: string => bad_token_cls = t =>
+  switch () {
+  | _ when is_bad_int(t) => BadInt
+  | _ => Other
+  };
 
 /* Explicit hole syntax */
 
@@ -564,19 +563,10 @@ let of_projector_invoke = (input: t): option(t) =>
      "probe_table" ==> ("probe", Some("table"))
      "probe_a_b"   ==> ("probe", Some("a_b")) */
 let split_invoke_opt = (body: t): (t, option(t)) =>
-  switch (StringUtil.split_first(~on='_', body)) {
+  switch (String.lsplit2(body, ~on='_')) {
   | Some((base, opt)) => (base, Some(opt))
   | None => (body, None)
   };
-
-/* The option a trigger token selects, if it carries one.
-   "^^probe_table" ==> Some("table")
-   "^^probe"       ==> None
-   "let"           ==> None   (not a trigger at all) */
-let of_projector_invoke_opt = (input: t): option(t) =>
-  Option.bind(of_projector_invoke(input), ~f=body =>
-    snd(split_invoke_opt(body))
-  );
 
 /* The kind name a trigger token names, with any option stripped.
    "^^probe_table" ==> Some("probe")
@@ -596,10 +586,7 @@ let of_projector_invoke_base = (input: t): option(t) =>
      "^^probe_table"        ==> false  (no kind is named "probe_table")
      "^^p" / "let" / "^^"   ==> false */
 let is_projector_invoke = (str: t): bool =>
-  switch (of_projector_invoke(str)) {
-  | Some(name) => ProjectorKind.is_name(name)
-  | None => false
-  };
+  Option.exists(of_projector_invoke(str), ~f=ProjectorKind.is_name);
 
 /* The trigger token naming a kind. Never carries an option suffix; callers
    that want one (Triggers.refractor_to_invoke) append `_opt` themselves.

@@ -2,7 +2,7 @@ open Util;
 open Transition;
 
 module EvalObj = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     env: Environment.t(Exp.t), // technically can be calculated from ctx
     d_loc: DHExp.t,
@@ -22,7 +22,7 @@ module EvalObj = {
     ctx: obj.ctx |> f,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     exp_idx: int, // The index of the expression being stepped
     at_exp: Exp.t // The expression being stepped
@@ -52,7 +52,7 @@ let rec matches =
   let (mact, midx) = FilterMatcher.matches(~env, ~exp=composed, ~act, flt);
   let (act, idx) =
     switch (ctx) {
-    | Term({term: Filter(_, _), _}) => (pact, pidx)
+    | Term({ term: Filter(_, _), _ }) => (pact, pidx)
     | _ => midx > pidx ? (mact, midx) : (pact, pidx)
     };
   let map = ((a, i, c), f) => {
@@ -62,7 +62,7 @@ let rec matches =
   let (ract, ridx, rctx) =
     switch (ctx) {
     | Mark => (act, idx, EvalCtx.Mark)
-    | Term({term, ids}) =>
+    | Term({ term, ids }) =>
       let rewrap = term =>
         EvalCtx.Term({
           term,
@@ -196,7 +196,7 @@ let rec matches =
       };
     };
   switch (ctx) {
-  | Term({term: Filter(_), _}) => (ract, ridx, rctx)
+  | Term({ term: Filter(_), _ }) => (ract, ridx, rctx)
   | _
       when
         midx == ridx
@@ -263,17 +263,16 @@ module Decompose = {
     type result = Result.t;
     type inner_result = result;
 
-    let (&&&): (Result.t, Result.t) => Result.t =
-      (u, v) =>
-        switch (u, v) {
-        | (Step(ss1), Step(ss2)) => Step(ss1 @ ss2)
-        | (Step(ss), _)
-        | (_, Step(ss)) => Step(ss)
-        | (Indet, BoxedValue)
-        | (BoxedValue, Indet)
-        | (Indet, Indet) => Indet
-        | (BoxedValue, BoxedValue) => BoxedValue
-        };
+    let (&&&): (Result.t, Result.t) => Result.t = (u, v) =>
+      switch (u, v) {
+      | (Step(ss1), Step(ss2)) => Step(ss1 @ ss2)
+      | (Step(ss), _)
+      | (_, Step(ss)) => Step(ss)
+      | (Indet, BoxedValue)
+      | (BoxedValue, Indet)
+      | (Indet, Indet) => Indet
+      | (BoxedValue, BoxedValue) => BoxedValue
+      };
 
     let req_final = (cont, wr, d) => {
       (
@@ -300,34 +299,37 @@ module Decompose = {
       req_all_final'(cont, wr, [], ds);
     };
 
-    let (let.): (requirements('a, DHExp.t), 'a => rule) => result =
-      (rq, rl) => {
-        let (undo, r, env, v) = rq;
-        let rq_steps =
-          switch (r) {
-          | Result.Step(ss) => ss
-          | Result.BoxedValue
-          | Result.Indet => []
-          };
-        switch (rl(v)) {
-        | Constructor => r
-        | Value => List.is_empty(rq_steps) ? Result.BoxedValue : r
-        | Indet => List.is_empty(rq_steps) ? Result.Indet : r
-        | Step(s)
-            when
-              Poly.equal(s.kind, CompleteFilter) && !List.is_empty(rq_steps) =>
-          Result.Step(rq_steps)
-        | Step(s) =>
-          Result.Step([EvalObj.mk(Mark, env, undo, s.kind), ...rq_steps])
-        // TODO: Actually show these exceptions to the user!
-        | exception (EvaluatorError.Exception(_)) => Result.Indet
+    let (let.): (requirements('a, DHExp.t), 'a => rule) => result = (rq, rl) => {
+      let (undo, r, env, v) = rq;
+      let rq_steps =
+        switch (r) {
+        | Result.Step(ss) => ss
+        | Result.BoxedValue
+        | Result.Indet => []
         };
+      switch (rl(v)) {
+      | Constructor => r
+      | Value => List.is_empty(rq_steps) ? Result.BoxedValue : r
+      | Indet => List.is_empty(rq_steps) ? Result.Indet : r
+      | Step(s)
+          when Poly.equal(s.kind, CompleteFilter) && !List.is_empty(rq_steps) =>
+        Result.Step(rq_steps)
+      | Step(s) =>
+        Result.Step([EvalObj.mk(Mark, env, undo, s.kind), ...rq_steps])
+      // TODO: Actually show these exceptions to the user!
+      | exception (EvaluatorError.Exception(_)) => Result.Indet
       };
+    };
 
-    let (and.):
-      (requirements('a, 'c => 'b), requirement('c)) =>
-      requirements(('a, 'c), 'b) =
-      ((u, r1, env, v1), (r2, v2)) => (u(v2), r1 &&& r2, env, (v1, v2));
+    let (and.)
+        : (requirements('a, 'c => 'b), requirement('c)) =>
+          requirements(('a, 'c), 'b) =
+        ((u, r1, env, v1), (r2, v2)) => (
+      u(v2),
+      r1 &&& r2,
+      env,
+      (v1, v2),
+    );
 
     let otherwise = (env, o) => (o, Result.BoxedValue, env, ());
   };
@@ -354,7 +356,7 @@ module TakeStep = {
 
     let (let.) = (rq: requirements('a, DHExp.t), rl: 'a => rule) =>
       switch (rl(rq)) {
-      | Step({expr, _}) => Some(expr)
+      | Step({ expr, _ }) => Some(expr)
       | Constructor
       | Value
       | Indet => None
@@ -388,15 +390,15 @@ let decompose = (d: DHExp.t, env: Environment.t(Exp.t)) => {
 /* ========== PUBLIC METHODS ========== */
 open OptUtil.Syntax;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type step = EvalObj.t;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent = EvalObj.persistent;
 
 let persist = EvalObj.persist;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type status =
   | AutoStep(step)
   | AvailableSteps(list(step));
