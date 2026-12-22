@@ -8,25 +8,17 @@ let update = (z: Zipper.t, f: Sample.Focus.t => Sample.Focus.t) =>
     }
   );
 
-/* pinned_span is the pinned sample's identity, so it goes with the pin:
- * when f drops the pin, the span is cleared too. f must either keep the stack
- * unchanged or drop it (return None); a different stack would leave the span
- * stale. */
-let update_pinned_call =
-    (z: Zipper.t, f: option(CallStack.t) => option(CallStack.t)) =>
-  update(z, sample_focus =>
-    switch (f(sample_focus.pinned_stack)) {
-    | None => {
-        ...sample_focus,
-        pinned_stack: None,
-        pinned_span: None,
-      }
-    | Some(_) as pinned_stack => {
-        ...sample_focus,
-        pinned_stack,
-      }
-    }
-  );
+/* Every transition to unpinned goes through Sample.Focus.unpin, which
+ * clears the pinned stack and its span together. */
+let unpin = (z: Zipper.t): Zipper.t => update(z, Sample.Focus.unpin);
+
+/* Unpin when the current pin is [dead]; no pin, or a live one, is kept. */
+let drop_pin_when = (z: Zipper.t, dead: CallStack.t => bool): Zipper.t =>
+  switch (z.refractors.sample_focus.pinned_stack) {
+  | Some(stack) when dead(stack) => unpin(z)
+  | Some(_)
+  | None => z
+  };
 
 /* Sightline write side: updates the sightline on click/navigation.
  *
@@ -104,11 +96,8 @@ let toggle_pin_call =
     (z: Zipper.t, call_stack, capture: option(Sample.Capture.t)): Zipper.t =>
   update(z, sample_focus => {
     switch (sample_focus.pinned_stack) {
-    | Some(existing) when CallStack.equal(call_stack, existing) => {
-        ...sample_focus,
-        pinned_stack: None,
-        pinned_span: None,
-      }
+    | Some(existing) when CallStack.equal(call_stack, existing) =>
+      Sample.Focus.unpin(sample_focus)
     | _ =>
       /* Prefer the pinned sample's own identity (carried on the action
        * by sites that have it in hand); fall back to decomposing the

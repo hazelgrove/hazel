@@ -1,8 +1,6 @@
 let update:
   (Zipper.t, Language.Sample.Focus.t => Language.Sample.Focus.t) => Zipper.t;
-let update_pinned_call:
-  (Zipper.t, option(Language.CallStack.t) => option(Language.CallStack.t)) =>
-  Zipper.t;
+let drop_pin_when: (Zipper.t, Language.CallStack.t => bool) => Zipper.t;
 let capture:
   (Zipper.t, Language.Sample.Capture.t, option(Util.Id.t)) => Zipper.t;
 let toggle_pin_call:

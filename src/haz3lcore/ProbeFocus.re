@@ -234,9 +234,10 @@ let align_to_indicated_probe =
  * builtin/worker-minted ids absent from UI statics, and samples+pins both come
  * from the worker (process-consistent). Skipped on empty dynamics. */
 let drop_dead_pin = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
-  SampleFocusPerform.update_pinned_call(z, p =>
-    switch (p) {
-    | Some(stack) when !Id.Map.is_empty(dynamics) =>
+  SampleFocusPerform.drop_pin_when(z, stack =>
+    if (Id.Map.is_empty(dynamics)) {
+      false;
+    } else {
       let pinned_ids = CallStack.ids_of_stack(stack);
       let (head_id, tail_ids) =
         switch (pinned_ids) {
@@ -249,9 +250,7 @@ let drop_dead_pin = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
         || Option.equal(Id.equal, Some(s.syntax_id), head_id)
         && List.equal(Id.equal, s_ids, tail_ids);
       };
-      Id.Map.exists(dynamics, ~f=samples => List.exists(~f=alive, samples))
-        ? Some(stack) : None;
-    | x => x
+      !Id.Map.exists(dynamics, ~f=samples => List.exists(~f=alive, samples));
     }
   );
 

@@ -109,6 +109,7 @@ module Focus: {
     pinned_span: option(span_ref),
   };
   let init: t;
+  let unpin: t => t;
   let effective_stack: t => CallStack.t;
   type relative_level =
     | Above(int)

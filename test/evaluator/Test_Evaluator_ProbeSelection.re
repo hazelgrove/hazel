@@ -989,9 +989,36 @@ run(0, [1, 2, 3])|};
         "drop_dead_pin",
         Haz3lcore.ProbeFocus.drop_dead_pin(~dynamics, pinned),
       );
+      /* Keep a second manual probe alive so rm_manual goes through
+       * maybe_rm_pin instead of hitting maybe_reset_cursor. */
+      let other_id = Haz3lcore.Id.mk();
+      let pinned_with_probes =
+        pinned
+        |> Haz3lcore.Zipper.add_manual(
+             probed_id,
+             Haz3lcore.ProjectorCore.Kind.Probe,
+           )
+        |> Haz3lcore.Zipper.add_manual(
+             other_id,
+             Haz3lcore.ProjectorCore.Kind.Probe,
+           );
+      let still_pinned =
+        Haz3lcore.ProbePerform.rm_manual([other_id], pinned_with_probes);
+      check(
+        bool,
+        "removing an unrelated probe keeps pinned_stack",
+        true,
+        still_pinned.refractors.sample_focus.pinned_stack != None,
+      );
+      check(
+        bool,
+        "removing an unrelated probe keeps pinned_span",
+        true,
+        still_pinned.refractors.sample_focus.pinned_span != None,
+      );
       check_dropped(
-        "maybe_rm_pin",
-        Haz3lcore.ProbePerform.maybe_rm_pin([probed_id], pinned),
+        "rm_manual",
+        Haz3lcore.ProbePerform.rm_manual([probed_id], pinned_with_probes),
       );
     },
   ),

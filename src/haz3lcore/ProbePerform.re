@@ -33,13 +33,11 @@ let promote_to_manual = (id: Id.t, z: Zipper.t): Zipper.t => {
 
 let maybe_rm_pin = (ids: list(Id.t)): (Zipper.t => Zipper.t) =>
   z =>
-    SampleFocusPerform.update_pinned_call(z, p =>
-      switch (p) {
-      | Some([{ id: hd_id, _ }, ..._] as call_stack) =>
+    SampleFocusPerform.drop_pin_when(z, stack =>
+      switch (stack) {
+      | [{ id: hd_id, _ }, ..._] =>
         List.mem(ids, hd_id, ~equal=Id.equal) && !has_probe(hd_id, z)
-          ? None : Some(call_stack)
-      | None => None
-      | Some([]) as empty => empty
+      | [] => false
       }
     );
 

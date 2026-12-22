@@ -355,6 +355,17 @@ module Focus = {
     pinned_span: None,
   };
 
+  /* The one way to leave a pin. pinned_stack and pinned_span are a single
+   * pin: clearing only the stack leaves a span that Selection's by_ref and
+   * ProjectorInfo.pinned_interval still read, and that matches the call
+   * again if it comes back, while everything gated on pinned_stack reports
+   * unpinned. */
+  let unpin = (cursor: t): t => {
+    ...cursor,
+    pinned_stack: None,
+    pinned_span: None,
+  };
+
   /* The above-focus portion of the sightline: call_stack sliced to
    * index + 1 elements from the outer end. This is where you ARE —
    * the active position used for tier 1 alignment. The full call_stack
