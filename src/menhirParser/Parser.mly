@@ -404,11 +404,11 @@ noLeadSumTerm:
 %inline typ_core(self, outer):
     | t = typ_operand(outer) { t }
     | t1 = self; DASH_ARROW; t2 = self { ArrowType(t1, t2) }
-    | s = sumTyp; { SumTyp(s) }
     | t1 = self; DOT; t2 = self { ProdProjection(t1, t2) }
 
 typ_inner:
     | t = typ_core(typ_inner, typ) { t }
+    | s = sumTyp; { SumTyp(s) }
     (* Sums without the leading plus: `Nil + Cons(Int, T)`. The head is its own
        nonterminal, restricted to constructor forms and atoms, so LR tells it
        from a plain typ on the PLUS lookahead. A general `sumTerm PLUS …` head
@@ -416,10 +416,11 @@ typ_inner:
        which the sumTyp rules would then swallow whole. *)
     | h = noLeadSumHead; PLUS; rest = separated_nonempty_list(PLUS, noLeadSumTerm) { SumTyp(h :: rest) }
 
-(* An expression ascription's type: typ without a top-level no-lead sum.
+(* An expression ascription's type: typ without a top-level sum.
    MakeTerm ends an expression ascription before `+` (`x : SInt + 1` is
    `(x : SInt) + 1`, and `x : A ... B + C` is `(x : A ... B) + C`), so the
-   sum reading must not be on offer here, after `...` either. *)
+   sum reading must not be on offer here, after `...` either. Nor with a
+   leading plus: `x : + A` is `(x : ?) + A`. *)
 exp_asc_typ:
     | t1 = exp_asc_typ_inner; TUPLE_EXTENSION; t2 = exp_asc_typ { ProdExtension(t1, t2) }
     | t = exp_asc_typ_inner { t }

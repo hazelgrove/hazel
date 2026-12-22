@@ -905,6 +905,14 @@ let (parse_cases, agreement_cases, read_back_cases) =
           "fun f(y=z) -> z",
         ),
         menhir_maketerm_equivalent_test("projection from `_`", "_.a"),
+        menhir_gives_up_test(
+          "a leading plus after an expression ascription",
+          "x : + A + B",
+        ),
+        menhir_gives_up_test(
+          "a leading plus after an expression ascription's arrow",
+          "x : A -> + B",
+        ),
         menhir_maketerm_equivalent_test(
           "sum tighter than an arrow",
           "type t = A + B -> C + D in 1",
