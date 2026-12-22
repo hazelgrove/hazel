@@ -4,10 +4,11 @@ open Alcotest;
 open Language;
 open Test_Statics_Prelude;
 
-/* The nodes of each sort in a term that have secondary, the variants of
-   its sum types that do (ctr), and the nodes of its quoted derivations
-   that do (drv). */
+/* The nodes in a term that have secondary: of every sort (all), of each
+   sort, and of its quoted derivations (drv). And the variants of its sum
+   types that do (ctr), which are not nodes. */
 type counts = {
+  all: int,
   exp: int,
   pat: int,
   typ: int,
@@ -28,7 +29,8 @@ type counter = {
 };
 
 let counter = (): counter => {
-  let (exp, pat, typ, tpat, rul, mod_, sig_, mpat, ctr, drv) = (
+  let (all, exp, pat, typ, tpat, rul, mod_, sig_, mpat, ctr, drv) = (
+    ref(0),
     ref(0),
     ref(0),
     ref(0),
@@ -46,20 +48,23 @@ let counter = (): counter => {
     };
     continue(x);
   };
-  let count_drv = (a: IdTagged.IdTag.t): IdTagged.IdTag.t => {
-    switch (a.secondary) {
-    | ([], []) => ()
-    | _ => incr(drv)
+  let count_ann = (n, a: IdTagged.IdTag.t): unit => {
+    let (before, after) = a.secondary;
+    if (!(List.is_empty(before) && List.is_empty(after))) {
+      incr(n);
     };
-    a;
   };
   /* map_term stops at a constructor's type and at a quoted derivation, and
      shows a variant's secondary only as that of a type variable, so these
-     look at all three themselves. */
+     look at all three themselves. The catch-alls miss nothing: whatever a
+     form carries, all counts its annotations too. Grammar's maps take
+     'a-annotated terms to 'b-annotated ones, so they typecheck only if they
+     visit every annotation they keep. */
   let rec f_exp = (continue: Exp.t => Exp.t, e: Exp.t): Exp.t => {
     switch (e.term) {
     | Constructor(_, Some(Some(t))) => ignore(in_typ(t))
-    | DrvQuote(d, _) => ignore(DrvGrammar.map_any_annotation(count_drv, d))
+    | DrvQuote(d, _) =>
+      ignore(DrvGrammar.map_any_annotation(count_ann(drv), d))
     | _ => ()
     };
     count(exp, continue, e);
@@ -99,7 +104,8 @@ let counter = (): counter => {
       t,
     );
   {
-    see_exp: e =>
+    see_exp: e => {
+      ignore(Grammar.map_exp_annotation(count_ann(all), e));
       ignore(
         Exp.map_term(
           ~f_exp,
@@ -112,8 +118,10 @@ let counter = (): counter => {
           ~f_mpat=count(mpat),
           e,
         ),
-      ),
-    see_pat: p =>
+      );
+    },
+    see_pat: p => {
+      ignore(Grammar.map_pat_annotation(count_ann(all), p));
       ignore(
         Pat.map_term(
           ~f_exp,
@@ -126,8 +134,10 @@ let counter = (): counter => {
           ~f_mpat=count(mpat),
           p,
         ),
-      ),
+      );
+    },
     counts: () => {
+      all: all^,
       exp: exp^,
       pat: pat^,
       typ: typ^,
@@ -163,26 +173,23 @@ let map_with_secondary = (m: Statics.Map.t): counts => {
     switch (info) {
     | InfoExp({ elab_term, _ }) => c.see_exp(elab_term)
     | InfoPat({ elab_term, _ }) => c.see_pat(elab_term)
-    | _ => ()
+    | InfoDrv(_)
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | Secondary(_) => ()
     }
   );
   c.counts();
 };
 
-let total = (c: counts): int =>
-  c.exp
-  + c.pat
-  + c.typ
-  + c.tpat
-  + c.rul
-  + c.mod_
-  + c.sig_
-  + c.mpat
-  + c.ctr
-  + c.drv;
+let total = (c: counts): int => c.all + c.ctr;
 
 let show_counts = (c: counts): string =>
   [
+    ("all", c.all),
     ("exp", c.exp),
     ("pat", c.pat),
     ("typ", c.typ),
@@ -324,6 +331,7 @@ let forms_test = () => {
     Some(10),
     switch (DHExp.strip_ascriptions(result).term) {
     | Atom(Int(n)) => Some(Bigint.to_int_exn(n))
+    /* Only an integer can be 10, so any other form fails the check. */
     | _ => None
     },
   );
@@ -339,10 +347,10 @@ let rec find_hz = (dir: string): list(string) =>
          switch (Stdlib.Sys.is_directory(path)) {
          | true => find_hz(path)
          | false => Filename.check_suffix(entry, ".hz") ? [path] : []
-         | exception _ => []
+         | exception (Sys_error(_)) => []
          };
        })
-  | exception _ => []
+  | exception (Sys_error(_)) => []
   };
 
 let read_file = (path: string): string => {
