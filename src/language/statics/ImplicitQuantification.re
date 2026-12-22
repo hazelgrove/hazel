@@ -124,13 +124,14 @@ let is_implicit_typap = (e: Exp.t): bool =>
   | ModuleExp(_) => false
   };
 
-/* Whether a type application's head names a type function (`f` in
-   `f(Int)`, possibly parenthesized or projected) rather than a type. */
-let rec names_type_function = (f: Typ.t): bool =>
+/* Whether a type is just a name, possibly parenthesized or projected. As
+   the head of a type application (`f` in `f(Int)`) it names a type
+   function, and before a dot (`m` in `m.t`) a module, not a type. */
+let rec is_name = (f: Typ.t): bool =>
   switch (f.term) {
   | Var(_) => true
   | Parens(t)
-  | Projector(_, t) => names_type_function(t)
+  | Projector(_, t) => is_name(t)
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -176,8 +177,8 @@ let rec pat_annotations = (p: Pat.t): list(Typ.t) =>
 
 /* The free quantifiable type variables of [tys], in order of first
    occurrence, that neither [ctx] nor a binder inside the types binds. The
-   head of a type application (`f` in `f(Int)`) names a type function, not
-   a type, and is left alone, as are expressions inside types. */
+   type function in `f(Int)` and the module in `m.t` are not types, and are
+   left alone, as are expressions inside types. */
 let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list(string) => {
   let found = ref([]);
   let mem = (x, xs) => List.mem(xs, x, ~equal=String.equal);
@@ -205,14 +206,17 @@ let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list(string) => {
     | List(t)
     | Parens(t)
     | Projector(_, t)
-    | TupLabel(_, t)
-    | ProdProjection(t, _) => go(bound, t)
+    | TupLabel(_, t) => go(bound, t)
+    | ProdProjection(t, _) =>
+      if (!is_name(t)) {
+        go(bound, t);
+      }
     | Arrow(t1, t2)
     | ProdExtension(t1, t2) =>
       go(bound, t1);
       go(bound, t2);
     | TypParamAp(f, arg) =>
-      if (!names_type_function(f)) {
+      if (!is_name(f)) {
         go(bound, f);
       };
       go(bound, arg);

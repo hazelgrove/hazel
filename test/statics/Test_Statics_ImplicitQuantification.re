@@ -1134,6 +1134,29 @@ y@<Int>|},
       },
     ),
     test_case(
+      "the module a type is projected from is not quantified (2955/F17)",
+      `Quick,
+      () => {
+        let m = "module m = { let x = 1 } in ";
+        List.iter(
+          [
+            {|let y : m.t = 2 in y + 1|},
+            {|let y : (m).t = 2 in y + 1|},
+            {|let f = fun (y : m.t) -> y in f(1) + 1|},
+          ],
+          ~f=body => {
+            let src = m ++ body;
+            /* `m` exports no types: that is the only error. */
+            check(int, src, 1, List.length(marks(src)));
+            check(binders, src, [], fst(elab_binders(src)));
+          },
+        );
+        no_errors(
+          {|module m = { type t = Int; let x = 1 } in let f : m.t -> a -> a = fun _ -> fun x -> x in f@<Int>(1)(2)|},
+        );
+      },
+    ),
+    test_case(
       "free variables are quantified around deferred type arguments",
       `Quick,
       () => {
