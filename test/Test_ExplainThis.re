@@ -810,7 +810,7 @@ let explanations = [
     "unlabeled entry in a type",
     "let x : (_, Int) = 1 in x",
     "_",
-    "Explicitly unlabeled entry",
+    "As a label, `_` says that the entry has no label. On its own it is not a type.",
   ),
   (
     "type extension",
@@ -871,7 +871,7 @@ let explanations = [
     "folded type",
     "let x : (^^fold(_), Int) = 1 in x",
     "^^fold(_)",
-    "Explicitly unlabeled entry",
+    "As a label, `_` says that the entry has no label. On its own it is not a type.",
   ),
 ];
 

@@ -1636,7 +1636,10 @@ let decide =
     | Sum(_) => get_message(SumTyp.labelled_sum_typs)
     | Unknown(Hole(Invalid(_))) => Prose("Not a type or type operator")
     | ProdProjection(_) => get_message(DotTyp.dot)
-    | ExplicitNonlabel => Prose("Explicitly unlabeled entry")
+    | ExplicitNonlabel =>
+      Prose(
+        "As a label, `_` says that the entry has no label. On its own it is not a type.",
+      )
     | ProdExtension(_) =>
       Prose(
         "Combines two tuple types. Entries of the second replace entries of the first with the same label.",
