@@ -69,10 +69,11 @@ let uncommented_text = (seg: Segment.t): string => {
 
 /* The old caret may point inside a piece that the replacement removes. */
 let replace_selected_content =
-    (~before="", ~after="", z: t, text: string, ~root): t => {
+    (~before="", ~after="", ~auto_indent_text=true, z: t, text: string, ~root)
+    : t => {
   let z = Zipper.destroy_selection(z) |> Caret.set(Outer);
   /* Retained comment fragments already contain their original indentation. */
-  [(before, false), (text, true), (after, false)]
+  [(before, false), (text, auto_indent_text), (after, false)]
   |> List.fold_left(~init=Some(z), ~f=(state, (chunk, auto_indent)) =>
        Token.to_list(chunk)
        |> List.fold_left(~init=state, ~f=(state, c) =>
@@ -224,6 +225,7 @@ let uncomment_interior_rows = (z: t, ~root): option(t) =>
         replace_selected_content(
           ~before=head ++ "#",
           ~after="#" ++ tail,
+          ~auto_indent_text=false,
           z,
           "\n" ++ rows ++ "\n",
           ~root,

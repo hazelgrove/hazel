@@ -410,6 +410,31 @@ let tests = (
       );
     }),
     run(
+      "toggling an interior row in a nested comment preserves indentation", () => {
+      let z = at("let f = fun x ->\n  #a\n  b\nc# x in f", 2, 2);
+      let z =
+        Select.to_point(
+          ~measured=measure(z),
+          ~goal=
+            Point.{
+              row: 2,
+              col: 3,
+            },
+          z,
+        )
+        |> Option.value_exn;
+      let z = perform(z, [ToggleLineComment]);
+      check(
+        bool,
+        "original row indentation",
+        true,
+        String.is_prefix(
+          printed(z),
+          ~prefix="let f = fun x ->\n  #a#\n  b\n#c#",
+        ),
+      );
+    }),
+    run(
       "toggle just before a multiline comment unwraps the entire comment", () => {
       let z = at("#1 +\n2# + 3", 0, 0) |> perform(_, [ToggleLineComment]);
       check(string, "at row start", "1 +\n2 + 3", printed(z));
