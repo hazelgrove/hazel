@@ -1207,13 +1207,18 @@ and parenthesize_typ =
     )
     |> rewrap
   | ProdExtension(t1, t2) =>
-    /* `...` is right-associative in both parsers, so parenthesize like Arrow:
-       same-prec parens on the left keep `(A ... B) ... C` round-tripping. */
-    ProdExtension(
-      parenthesize_typ(t1) |> paren_typ_at(Precedence.ap),
-      parenthesize_typ(t2) |> paren_typ_assoc_at(Precedence.ap),
-    )
-    |> rewrap
+    /* MakeTerm groups extensions to the right and binds arrows tighter.
+       Menhir does the opposite. A projection can stay bare in an
+       extension in either parser. */
+    let operand = t => {
+      let t = parenthesize_typ(t);
+      switch (t.term) {
+      | ProdProjection(_) => t
+      /* All other operands follow the tighter arrow threshold. */
+      | _ => paren_typ_at(Precedence.type_arrow, t)
+      };
+    };
+    ProdExtension(operand(t1), operand(t2)) |> rewrap;
   | Rec(tp, t) =>
     Rec(
       tp,
