@@ -108,6 +108,14 @@ let examples = [
   case("¦5", "paste x + 1e-", [Paste("x + 1e-")], ["x", "+", "1e-5"]),
   case("1¦2.5", "e", type_("e"), ["1e", "2.5"]),
   case("1e-¦", "step over the hole, 5", [right, Insert("5")], ["1e-5"]),
+  /* In a case, whose rules and expressions are molded together */
+  case("case 1e-5¦", "as typed", [], ["case", "1e-5"]),
+  case(
+    "case 0 | 0 => 1¦",
+    "e-5",
+    type_("e-5"),
+    ["case", "0", "|", "0", "=>", "1e-5"],
+  ),
   case("1e-5¦", "paste a", [Paste("a")], ["1e", "-", "5a"]),
   case("¦1e-5", "paste a", [Paste("a")], ["a1e", "-", "5"]),
 ];
