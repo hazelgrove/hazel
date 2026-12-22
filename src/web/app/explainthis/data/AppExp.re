@@ -19,7 +19,7 @@ let deferred_funapp_exp_ex = {
     mk_example(
       "let plus = fun (x, y) -> x + y in\nlet incr = plus(_, 1) in\nincr(5)",
     ),
-  message: "The `plus` function is partially applied. The argument `y` is bound to `1` in the function body. The deferred argument `x` is not applied until the full function application, `incr(5)`, where it's bound to `5`. The partial application evaluates to a new function, `(fun x -> x + 1)`.",
+  message: "The `plus` function is partially applied: `y` is given `1`, and `_` defers `x`. The body of `plus` does not run yet, so `incr` is a function still waiting for that argument. The full application `incr(5)` supplies `5` for `x`, and the expression evaluates to `6`.",
 };
 let exp_fun = exp("e_fun");
 let exp_arg = exp("e_arg");
