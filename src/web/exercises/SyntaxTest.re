@@ -36,6 +36,15 @@ let rec find_in_let =
     if (List.length(pl) != List.length(ul)) {
       l;
     } else {
+      /* Pair the entries as statics does: by label, the rest in order. */
+      let ul =
+        LabeledTuple.rearrange(
+          TupleEntry.get_label,
+          TupleEntry.get_label,
+          pl,
+          ul,
+          TupleEntry.with_inferred_label,
+        );
       List.fold2_exn(pl, ul, ~init=l, ~f=(acc, up, ue) =>
         find_in_let(name, TupleEntry.value(up), TupleEntry.value(ue), acc)
       );

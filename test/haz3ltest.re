@@ -97,6 +97,7 @@ let suites =
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,
       Test_CardSyntax.tests,
+      Test_SyntaxTest.tests,
       Test_ProbeProj.tests,
       Test_Memo.tests,
       Test_Menhir.tests,
