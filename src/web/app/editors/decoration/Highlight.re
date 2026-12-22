@@ -527,26 +527,27 @@ let svg_of_group =
 let clip_char_selection =
     (~measured: Measured.t, z: Zipper.t, rows: list(row_data))
     : list(row_data) => {
-  let content = z.selection.content;
-  switch (content, rows) {
-  | ([], _)
-  | (_, []) => rows
-  | _ =>
+  let end_piece = side => Selection.end_piece(side, z.selection);
+  switch (end_piece(Left), end_piece(Right), rows) {
+  | (None, _, _)
+  | (_, None, _)
+  | (_, _, []) => rows
+  | (Some(first), Some(last), [_, ..._]) =>
     let (left_inner, right_inner) = Zipper.char_selection_offsets(z);
 
-    let boundary = (inner, piece, d) => {
-      let shards = Piece.disassemble(piece);
-      let shard =
-        Direction.equal(d, Left)
-          ? List.hd_exn(shards) : List.last_exn(shards);
-      let m = Measured.find_p(shard, measured);
-      switch (inner, Piece.token_of(shard)) {
-      | (Some(n), Some(tok)) => Measured.point_in_token(m, tok, n + 1)
-      | _ => Direction.equal(d, Left) ? m.origin : m.last
+    let boundary = (inner, piece, d: Direction.t) => {
+      let m = Measured.find_p(piece, measured);
+      switch (inner, Piece.token_of(piece), d) {
+      | (Some(n), Some(tok), Left | Right) =>
+        Measured.point_in_token(m, tok, n + 1)
+      | (None, _, Left)
+      | (_, None, Left) => m.origin
+      | (None, _, Right)
+      | (_, None, Right) => m.last
       };
     };
-    let left = boundary(left_inner, List.hd_exn(content), Left);
-    let right = boundary(right_inner, List.last_exn(content), Right);
+    let left = boundary(left_inner, first, Left);
+    let right = boundary(right_inner, last, Right);
     let rows =
       rows
       |> List.filter(~f=r => r.row_num >= left.row && r.row_num <= right.row)
