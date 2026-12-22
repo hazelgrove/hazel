@@ -335,7 +335,7 @@ of the argument:
   list sits directly under `T(...)` without extra wrapping.)
 - `T(a)` → `TypParamAp(T, a)` — single argument, not in a `TypTuple`.
 
-`MakeTerm.apply_typ_param_args` and the Menhir parser implement this lift;
+`MakeTerm.typ_args` and the Menhir parser implement this lift;
 the sum-variant extractor reverses it locally when a `Cons(a, b)` shape
 sits in a sum-type position (so a constructor variant with a tuple payload
 remains a `Prod`, not a `TypTuple`).
@@ -514,11 +514,12 @@ transformation of `arg`.
 
 ### Where this matters
 
-- `get_sum_constructors` calls `unfold_family` on `TypParamAp(Rec, _)` to
-  extract the constructor map for a parameterized recursive type.
+- `get_sum_constructors` unfolds `TypParamAp(Rec, _)` (`unfold_recursive`)
+  to extract the constructor map for a parameterized recursive type.
 - `meet` compares two `TypParamAp(Rec, _)` structurally (same `Rec`, meet
-  arguments) and falls back to one-step unfolding when one side is a
-  `Sum`/`Rec` form that needs to be rolled into the other's shape.
+  arguments), once any other application facing one has been reduced, and
+  falls back to one-step unfolding when one side is a `Sum`/`Rec` form that
+  needs to be rolled into the other's shape.
 - `normalize` treats `TypParamAp(Rec(_, TypAbs(_, _)), _)` as a normal form,
   so recursive types do not infinitely expand.
 - Constructor elaboration carries the canonical
@@ -526,6 +527,22 @@ transformation of `arg`.
   `Constructor(_, Some(Some(_)))` annotations, so re-statics on evaluated
   results meets and unfolds them correctly even after the original
   `type List(a) = …` alias has been stripped from the elaboration.
+
+### Loops
+
+A recursive type stands for a type only when it is *contractive*: the head of
+its definition, with its own binder abstract, reduces to a type former or to
+another variable. The reductions are the ones types are compared by: alias
+expansion, projection, β, and the unfolding of recursive families. So
+`type F(a) = F(a)` is a loop, and so is `type F(a) = Id(F(a))` where
+`type Id(t) = t`; `type F(a) = Id([F(a)])` is not. `Typ.non_contractive`
+decides this. A loop gets a warning where it is defined, does not unroll or
+unfold, and so has no constructors and no values.
+
+`meet` relies on it. It compares recursive types through their unrollings and
+takes a pair of types it comes back to as consistent (Amadio and Cardelli's
+rule for equality of recursive types), which is sound only if a type former
+was matched in between. As only contractive types unroll, one always was.
 
 ### Non-uniform recursion
 
@@ -548,10 +565,12 @@ Parameterized type aliases inside modules export their full representation
 through the module's labeled-tuple type. See `docs/modules.md` for the full
 mechanics; the parameterized-types specifics:
 
-- `ModuleHelpers.collect_type_exports` handles `Param(head, params)` tpats
-  by building a `TypAbs`-chain over the params (wrapped in `Rec` for
-  self-referential definitions) and `Ctx.extend_alias`-ing it with the
-  matching `(Type, …) -> Type` kind.
+- A declaration means the same inside a module as in an expression:
+  `TypeDecl.resolve` gives both `TyAlias` and
+  `ModuleHelpers.collect_type_exports` the alias's type function (a
+  `TypAbs`-chain over the parameters of a `Param(head, params)` tpat, wrapped
+  in `Rec` for self-referential definitions) and its `(Type, …) -> Type`
+  kind.
 - `M.T(Int)` requires `dot` to bind tighter than the type-level postfix
   `T(args)` (`type_sum_ap`). `Precedence.dot` is set to a smaller (=
   tighter) value than `type_sum_ap` so qualified type access binds first.

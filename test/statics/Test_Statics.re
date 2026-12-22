@@ -17,6 +17,7 @@ let tests =
     Test_Statics_Modules.tests,
     Test_Statics_TypeBinders.tests,
     Test_Ctx.tests,
+    Test_Info.tests,
     Test_Mark.tests,
     Test_Statics_MemoKey.tests,
   ]
@@ -25,6 +26,7 @@ let tests =
     Test_Statics_Fixpoint.tests,
     Test_Statics_Properties.tests,
     Test_Statics_AlphaRenaming.tests,
+    Test_Statics_TypeLoops.tests,
     Test_Statics_Parens.tests,
     Test_Statics_Settling.tests,
   ];

@@ -717,6 +717,7 @@ and TPat: {
     | ParamTPat(name, params) =>
       param(var(name), List.map(~f=of_menhir_ast, params))
     | TupleTPat(tps) => tuple(List.map(~f=of_menhir_ast, tps))
+    | ParenTPat(tp) => parens(of_menhir_ast(tp))
     };
   };
 
@@ -742,10 +743,7 @@ and TPat: {
     | Param(head, params) =>
       ParamTPat(head_name(head), List.map(~f=of_core, params))
     | Tuple(tps) => TupleTPat(List.map(~f=of_core, tps))
-    /* Parens are dropped on conversion to the Menhir AST (the
-       round-trip tests compare syntactic shape without surface
-       parens). */
-    | Parens(inner) => of_core(inner)
+    | Parens(inner) => ParenTPat(of_core(inner))
     | Invalid(i) => InvalidTPat(i)
     | MultiHole(ts) =>
       BinHoleChain.of_items(

@@ -260,94 +260,28 @@ let rec collect_type_exports =
          ((ctx, locals, acc), item: Mod.t) =>
            switch (item.term) {
            | ModType(tpat, typ) =>
-             /* As for `type` in an expression (Statics' TyAlias), a
-                parameterized alias `type T(a, b) = body` stands for the
-                type function `abs a, b -> body`. */
-             let tpat' = TPat.unwrap_parens(tpat);
-             let alias =
-               switch (tpat'.term) {
-               | Var(written) => Some((written, tpat', []))
-               | Param(head, params) =>
-                 let head = TPat.unwrap_parens(head);
-                 switch (TPat.head_name_of(head)) {
-                 | Some(written) => Some((written, head, params))
-                 | None => None
-                 };
-               | Tuple(_)
-               | Parens(_)
-               | Invalid(_)
-               | EmptyHole
-               | MultiHole(_) => None
-               };
-             switch (alias) {
-             | Some((written, head_tpat, params)) =>
-               let binding_id = TPat.rep_id(head_tpat);
-               let (ctx_self, name, bound) =
-                 Typ.bind_tvar(
-                   ctx,
-                   ~name=written,
-                   ~typ_kind=TypKind.of_param_count(List.length(params)),
-                   head_tpat,
-                   Abstract,
-                 );
-               let (ctx_for_typ, rev_bound_params) =
-                 List.fold_left(
-                   params,
-                   ~init=(ctx_self, []),
-                   ~f=((ctx, acc), p) => {
-                     let (ctx, p) =
-                       Typ.bind_tpat_abstract(~skip_base=true, ctx, p);
-                     (ctx, [p, ...acc]);
-                   },
-                 );
-               let bound_params = List.rev(rev_bound_params);
-               let def = Typ.resolve_vars(ctx_for_typ, typ);
-               let ty_fun =
-                 switch (bound_params) {
-                 | [] => def
-                 | [param] => TypAbs(param, def) |> Typ.temp
-                 /* Two or more parameters bind as one tuple binder, matching
-                    how `T(a, b)` applies them. */
-                 | _ =>
-                   TypAbs(TPat.fresh(Tuple(bound_params)), def) |> Typ.temp
-                 };
-               let kind = Kinding.kind_of_typ(ctx_self, ty_fun);
-               let expand_locals =
+             switch (TypeDecl.resolve(ctx, tpat, typ)) {
+             | Some(decl) =>
+               let typ =
                  Typ.normalize(
                    ~expand=n => List.mem(locals, n, ~equal=TyVar.equal),
                    ctx,
-                 );
-               let (resolved, alias_ty) =
-                 switch (Typ.recursive_def(bound, ty_fun)) {
-                 | Typ.Recursive(ty_rec) =>
-                   let ty_rec = Typ.unbound_to_unknown(ctx, ty_rec);
-                   (expand_locals(ty_rec), ty_rec);
-                 | Typ.Plain =>
-                   let ty_fun = Typ.unbound_to_unknown(ctx, ty_fun);
-                   (expand_locals(ty_fun), ty_fun);
-                 };
-               let ctx =
-                 Typ.bind_named(
-                   ctx,
-                   ~name,
-                   ~typ_kind=kind,
-                   bound,
-                   Singleton(alias_ty),
+                   decl.typ,
                  );
                (
-                 ctx,
-                 [name, ...locals],
+                 TypeDecl.bind(ctx, decl),
+                 [decl.name, ...locals],
                  [
                    {
-                     name: TyVar.written(written),
-                     typ: resolved,
-                     binding_id,
+                     name: TyVar.written(decl.written),
+                     typ,
+                     binding_id: TPat.rep_id(decl.binder),
                    },
                    ...acc,
                  ],
                );
              | None => (ctx, locals, acc)
-             };
+             }
            | ModuleMod(mp, def) =>
              let rhs_exports_ty =
                switch (Exp.strip_wrappers(def).term) {

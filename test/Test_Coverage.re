@@ -136,6 +136,76 @@ in ?|},
     ],
   );
 
+/* The example of a missing case that the inexhaustive match in [src] gives. */
+let missing_case = (src: string): Any.t => {
+  let marks =
+    parse_menhir(src)
+    |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
+    |> statics
+    |> errors
+    |> List.concat_map(~f=snd);
+  switch (marks) {
+  | [InexhaustiveMatch(_, _, example)] => example
+  | _ => fail("expected one inexhaustive match in " ++ src)
+  };
+};
+
+/* The example is a pattern of the structure the scrutinee's type unrolls
+   to, whether or not the type is recursive or has a parameter. */
+let missing_case_of_recursive_types =
+  test_case(
+    "The missing case of a recursive type, with and without a parameter",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar.Pat;
+      let ctr = c => constructor(c, None);
+      let gives = (example: Pat.t, srcs) =>
+        List.iter(srcs, ~f=src =>
+          check(
+            testable(Fmt.using(Any.show, Fmt.string), Any.fast_equal),
+            src,
+            Pat(example),
+            missing_case(src),
+          )
+        );
+      gives(
+        tuple([bool(false), wild()]),
+        [
+          "type R(a) = (a, [R(a)]) in fun (r : R(Bool)) -> case r | (true, _) => 0 end",
+          "type R = (Bool, [R]) in fun (r : R) -> case r | (true, _) => 0 end",
+        ],
+      );
+      gives(
+        ctr("Nil"),
+        [
+          "type List(a) = + Nil + Cons(a, List(a)) in fun (xs : List(Int)) -> case xs | Cons(_, _) => 0 end",
+          "type List = + Nil + Cons(Int, List) in fun (xs : List) -> case xs | Cons(_, _) => 0 end",
+        ],
+      );
+      gives(
+        ctr("Leaf"),
+        [
+          "type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in fun (t : Tree(Int)) -> case t | Node(_, _, _) => 0 end",
+          "type Tree(a, b) = + Leaf + Node(Tree(b, a), a) in fun (t : Tree(Int, Bool)) -> case t | Node(_, _) => 0 end",
+        ],
+      );
+      gives(
+        ap(ctr("Cons"), wild()),
+        [
+          "type List(a) = + Nil + Cons(a, List(a)) in fun (xs : List(Int)) -> case xs | Nil => 0 end",
+          "type List = + Nil + Cons(Int, List) in fun (xs : List) -> case xs | Nil => 0 end",
+        ],
+      );
+      gives(
+        list_lit([]),
+        [
+          "type T(a) = [T(a)] in fun (t : T(Int)) -> case t | _::_ => 0 end",
+          "type T = [T] in fun (t : T) -> case t | _::_ => 0 end",
+        ],
+      );
+    },
+  );
+
 /* The user-reported bug: a parameterized *recursive* sum type. After
    normalization the scrutinee type is `TypParamAp(Rec(PList,
    TypAbs(a, Sum[…])), Int)`, which the pre-fix coverage checker
@@ -1601,6 +1671,7 @@ let tests = (
     parameterized_sum_inexhaustive,
     parameterized_recursive_list_exhaustive,
     parameterized_recursive_self_ref_exhaustive,
+    missing_case_of_recursive_types,
     regression_2074_tuplabel_emptyhole_label,
   ]
   @ float_ctr_decoding_tests,

@@ -1,0 +1,32 @@
+/* What a type declaration `type T(a, b) = def` means, in an expression
+   (Statics' TyAlias) and among the items of a module that exports it
+   (ModuleHelpers.collect_type_exports) alike. */
+type t = {
+  /* The alias as written, and as bound: renamed apart from the names in
+     scope where it is declared (Typ.bind_tvar). */
+  written: TyVar.t,
+  name: TyVar.t,
+  binder: TPat.t,
+  params: list(TPat.t),
+  /* The definition with its names resolved: the alias, its parameters and
+     what is in scope at the declaration. */
+  def: Typ.t,
+  kind: TypKind.t,
+  /* The type function `abs a, b -> def`, recursive when [def] mentions the
+     alias. Ill-kinded parts of [def], which are marked where they are
+     written, are the unknown type. */
+  meaning: Typ.alias_def,
+  /* [meaning] as a type, with every unbound name in it unknown. */
+  typ: Typ.t,
+};
+
+/* The declaration `type tpat = def` where [ctx] is in scope. None when
+   [tpat] names no alias. */
+let resolve: (Ctx.t, TPat.t, Typ.t) => option(t);
+
+/* [ctx] extended with the alias, standing for [typ] or, by default, for its
+   own meaning. */
+let bind: (~kind: Ctx.kind=?, Ctx.t, t) => Ctx.t;
+
+/* [ctx] extended with the parameters of a declaration, each abstract. */
+let bind_params: (Ctx.t, list(TPat.t)) => Ctx.t;

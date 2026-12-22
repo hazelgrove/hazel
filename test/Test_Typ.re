@@ -1952,7 +1952,7 @@ let recursive_def_tests = {
           let alias = F.TPat.var("T");
           let loop =
             switch (Typ.recursive_def(alias, F.Typ.var("T"))) {
-            | Recursive(ty) => Typ.non_contractive(ty)
+            | Recursive(ty) => Typ.non_contractive(Ctx.empty, ty)
             | Plain => None
             };
           check(
@@ -1974,7 +1974,7 @@ let unroll_tests = {
   let int_list = F.Typ.rec_(x, F.Typ.prod([F.Typ.int(), F.Typ.var("x")]));
   let case = (name, expected, ty) =>
     test_case(name, `Quick, () =>
-      check(option(typ), name, expected, Typ.unroll(ty))
+      check(option(typ), name, expected, Typ.unroll(Ctx.empty, ty))
     );
   (
     "Typ.unroll",
@@ -2384,6 +2384,29 @@ let type_function_tests = {
           ),
         )
       ),
+      /* `parse` keeps the parentheses as nodes, which `pretty_print` drops:
+         it prints the ones the type needs. */
+      test_case("a printed type reads back as itself", `Quick, () =>
+        List.iter(
+          ~f=src => check(string, src, src, Typ.pretty_print(parse(src))),
+          [
+            "(abs a -> a)(Int)",
+            "(abs a -> abs b -> a)(Int)(Bool)",
+            "(poly a -> a)(Int)",
+            "(rec t -> t)(Int)",
+            "(Int -> Int)(Int)",
+            "(abs a -> a).l",
+            "F(Int)",
+            "F(Int)(Bool)",
+            "F(Int, Bool)",
+            "F((Int, Bool))",
+            "M.T(Int)",
+            "M.N.T",
+            "F(Int).l",
+            "(l=Int, m=Bool).l",
+          ],
+        )
+      ),
       test_case("canonicalize keeps an applied alias compact", `Quick, () =>
         check(
           string,
@@ -2446,7 +2469,7 @@ let type_function_tests = {
           bool,
           "consistent",
           true,
-          switch (Typ.unfold_family(nu_at("Bool"))) {
+          switch (Typ.unfold_family(ctx, nu_at("Bool"))) {
           | Some(unfolded) =>
             Typ.is_consistent(ctx, nu_at("Bool"), unfolded)
           | None => false
@@ -2460,6 +2483,7 @@ let type_function_tests = {
           true,
           Option.is_none(
             Typ.unfold_family(
+              ctx,
               Typ.fresh(
                 TypParamAp(
                   Typ.fresh(

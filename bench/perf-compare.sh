@@ -66,7 +66,7 @@ label() {
 BASE_LABEL="$(label "$BASE")"
 HEAD_LABEL="$(label "$HEAD")"
 
-HARNESS="dune perf_work.re perf_incr.re hazel_bench.re"
+HARNESS="dune editorWork.re editorWork.rei perf_work.re perf_incr.re hazel_bench.re"
 
 # The base's own harness, if it has one (none before this report existed):
 # kept to fall back on, and to put back on exit.

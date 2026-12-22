@@ -803,5 +803,311 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
         );
       },
     ),
+    test_case(
+      "an alias application that reduces to a type variable is that variable",
+      `Quick,
+      () => {
+        let no_errors = src => no_errors(src, src);
+        no_errors(
+          {|type Id(t) = t in typfun a -> fun (x : a) -> let y : Id(a) = x in y|},
+        );
+        no_errors(
+          {|type Id(t) = t in typfun a -> fun (x : Id(a)) -> let y : a = x in y|},
+        );
+        no_errors(
+          {|type Const(t, u) = t in typfun a -> fun (x : a) -> let y : Const(a, Int) = x in y|},
+        );
+        /* The other forms that reduce: a projection and a recursive family. */
+        no_errors(
+          {|typfun a -> type P = (l=a, m=Int) in fun (x : a) -> let y : P.l = x in y|},
+        );
+        no_errors(
+          {|type Const(t, u) = t in type G(t) = Const(t, G(t)) in typfun a -> fun (x : a) -> let y : G(a) = x in y|},
+        );
+        /* Another variable is still another type. */
+        check(
+          int,
+          "Id(b) is not a",
+          1,
+          List.length(
+            static_errors(
+              {|type Id(t) = t in typfun a, b -> fun (x : a) -> let y : Id(b) = x in y|},
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a recursive family compares the same before and after it is reduced",
+      `Quick,
+      () => {
+        /* `A` keeps no recursion once reduced, so `A(Bool)` unfolds to Int;
+           one family is compared by its arguments all the same. */
+        let { ctx, ana, _ }: Info.exp =
+          info_where(
+            statics(
+              parse_exp(
+                {|type Fst(t, u) = t in type A(t) = Fst(Int, A(t)) in let x : (A(Bool), A(Int)) = ? in x|},
+              ),
+            ),
+            fun
+            | EmptyHole => true
+            | _ => false,
+          );
+        let forms = ty => [ty, Typ.weak_head_normalize(ctx, ty)];
+        switch (Typ.weak_head_normalize(ctx, ana).term) {
+        | Prod([a, b]) =>
+          List.iter(forms(a), ~f=a =>
+            List.iter(
+              forms(b),
+              ~f=b => {
+                let check = (a, b) =>
+                  check(
+                    bool,
+                    Typ.pretty_print(a) ++ " ~ " ++ Typ.pretty_print(b),
+                    false,
+                    Typ.is_consistent(ctx, a, b),
+                  );
+                check(a, b);
+                check(b, a);
+              },
+            )
+          )
+        | _ => fail("the annotation is a pair")
+        };
+      },
+    ),
+    test_case(
+      "a type that only reduces to itself has no values",
+      `Quick,
+      () => {
+        /* Each defines `F` by a loop that shows no type former, directly or
+           through other aliases, so neither `"s"` nor its use as an Int can
+           be right; and each is warned of where it is defined. */
+        let loops = (alias, f) => {
+          let src =
+            alias
+            ++ " in let x : "
+            ++ f
+            ++ {| = "s" in let y : Int = x in y + 1|};
+          let infos = statics(parse_exp(src));
+          check(int, src, 2, List.length(errors(infos)));
+          check(
+            int,
+            src ++ ": warned",
+            1,
+            Id.Map.count(infos, ~f=info =>
+              List.exists(
+                Info.warnings_of(info),
+                ~f=Warning.equal_list_item(TPat(NonContractive("F"))),
+              )
+            ),
+          );
+        };
+        loops("type F(a) = F(a)", "F(Int)");
+        loops("type Id(t) = t in type F(a) = Id(F(a))", "F(Int)");
+        loops("type Id(t) = t in type F = Id(F)", "F");
+        loops("type Id(t) = t in type F(a) = Id(Id(F([a])))", "F(Int)");
+        loops("type Snd(t, u) = u in type F(a) = Snd(a, F(a))", "F(Int)");
+        loops("type F = (l=F, m=Int).l", "F");
+        /* Through a recursive family that returns its argument. */
+        loops(
+          "type Fst(t, u) = t in type G(t) = Fst(t, G(t)) in type F = G(F)",
+          "F",
+        );
+      },
+    ),
+    test_case(
+      "a recursive type that reaches a type former through an alias is one",
+      `Quick,
+      () => {
+        let no_errors = src => no_errors(src, src);
+        no_errors(
+          {|type Id(t) = t in type F(a) = Id([F(a)]) in let x : F(Int) = [[], [[]]] in x|},
+        );
+        no_errors(
+          {|type Fst(t, u) = t in type F(a) = Fst(a, F(a)) in let x : F(Int) = 1 in x + 1|},
+        );
+      },
+    ),
+    test_case(
+      "== asks only about the field a projection names",
+      `Quick,
+      () => {
+        let errors = (expected, src) =>
+          check(
+            int,
+            src,
+            expected,
+            List.length(errors(statics(parse_exp(src)))),
+          );
+        errors(
+          0,
+          {|type P = (a=Int, f=Int -> Int) in let x : P.a = 1 in x == x|},
+        );
+        errors(
+          1,
+          {|type P = (a=Int, f=Int -> Int) in let g : P.f = fun x -> x in g == g|},
+        );
+        /* An extension replaces the fields it names. */
+        errors(
+          0,
+          {|type P = (a=Int, f=Int -> Int) ... (f=Int) in let p : P = (a=1, f=2) in p == p|},
+        );
+        errors(
+          1,
+          {|type P = (a=Int, f=Int) ... (f=Int -> Int) in let p : P = (a=1, f=fun x -> x) in p == p|},
+        );
+      },
+    ),
+    test_case(
+      "a kind error in an alias is marked once, also when a module exports it",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          {|type T(a) = a(Int) in let outside : T(Bool) = true in outside|},
+          {|module M = { type T(a) = a(Int); let z = 1 } in let outside : M.T(Bool) = true in outside|},
+          {|module M = { type T(a) = + A + B(a(Int), T(a)); let z = 1 } in let outside : M.T(Bool) -> Int = fun x -> 1 in outside|},
+          {|module M = { type O = (Int, Option); let z = 1 } in let outside : M.O = (1, true) in outside|},
+        ],
+        ~f=src =>
+        check(int, src, 1, List.length(errors(statics(parse_exp(src)))))
+      )
+    ),
+    test_case(
+      "option_bind's callback returns an option",
+      `Quick,
+      () => {
+        let errors = (expected, src) =>
+          check(
+            int,
+            src,
+            expected,
+            List.length(errors(statics(parse_exp(src)))),
+          );
+        errors(
+          1,
+          {|case option_bind(Some(1), fun x -> 42) | None => 0 | Some(y) => 1 end|},
+        );
+        errors(
+          0,
+          {|case option_bind(Some(1), fun x -> Some(x)) | None => 0 | Some(y) => 1 end|},
+        );
+      },
+    ),
+    /* `type T(a)(b) = …` would bind only `b`, so `a` must not be dropped
+       silently. A parenthesized pattern repeats the marks of what it holds. */
+    test_case(
+      "an alias head with two parameter lists is rejected, however it is written",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "type T(a)(b) = b in 1",
+          "type (T(a))(b) = b in 1",
+          "type ((T(a)))(b) = b in 1",
+          "module M = { type T(a)(b) = b } in 1",
+        ],
+        ~f=src =>
+        check(
+          list(testable_issue),
+          src,
+          [Marks([TPatParamNotAtAliasHead("T")])],
+          List.map(errors(statics(parse_exp(src))), ~f=((_, ms)) =>
+            Marks(ms)
+          )
+          |> List.dedup_and_sort(~compare=Poly.compare),
+        )
+      )
+    ),
+    test_case(
+      "parentheses around a binder list change nothing, however many",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "type F = abs ((a, b)) -> (a, b) in let x : F(Int, Bool) = (1, true) in x",
+          "type F = abs (((a, b))) -> (a, b) in let x : F(Int, Bool) = (1, true) in x",
+          "let f : poly ((a, b)) -> a -> b -> a = typfun ((a, b)) -> fun x -> fun y -> x in f@<Int, Bool>(1)(true)",
+          "let f : poly ((a)) -> a -> a = typfun ((a)) -> fun x -> x in f@<Int>(1)",
+        ],
+        ~f=src =>
+        check(
+          list(testable_issue),
+          src,
+          [],
+          List.map(errors(statics(parse_exp(src))), ~f=((_, ms)) =>
+            Marks(ms)
+          ),
+        )
+      )
+    ),
+    /* 2254/F148: completion and statics give a constructor one type. */
+    test_case(
+      "a constructor is suggested exactly where statics accepts it", `Quick, () =>
+      List.iter(
+        [
+          "Option(Int)",
+          "Int -> Option(Int)",
+          "Bool -> Option(Int)",
+          "poly a -> Option(a)",
+          "poly a -> a -> Option(a)",
+          "poly a -> Int -> Option(a)",
+          "Either(Int, Bool)",
+          "Int -> Either(Int, Bool)",
+          "Bool -> Either(Int, Bool)",
+          "poly a, b -> a -> Either(a, b)",
+          "Int",
+          "[Option(Int)]",
+        ],
+        ~f=ty => {
+          let hole =
+            info_where(
+              statics(parse_exp("let x : " ++ ty ++ " = ? in 1")),
+              fun
+              | EmptyHole => true
+              | _ => false,
+            );
+          let offered =
+            Haz3lcore.TyDiCtx.suggest_variable(InfoExp(hole))
+            |> List.map(~f=(s: Haz3lcore.TyDiSuggestion.t) => s.content);
+          List.iter(["None", "Some", "L", "R"], ~f=ctr =>
+            check(
+              bool,
+              ctr ++ " : " ++ ty,
+              List.is_empty(
+                errors(
+                  statics(
+                    parse_exp("let x : " ++ ty ++ " = " ++ ctr ++ " in 1"),
+                  ),
+                ),
+              ),
+              List.mem(offered, ctr, ~equal=String.equal),
+            )
+          );
+          /* `C(` is offered where applying `C` fits and `C` alone does not. */
+          List.iter(
+            ["Some", "L", "R"],
+            ~f=ctr => {
+              let fits = def =>
+                List.is_empty(
+                  errors(
+                    statics(
+                      parse_exp("let x : " ++ ty ++ " = " ++ def ++ " in 1"),
+                    ),
+                  ),
+                );
+              check(
+                bool,
+                ctr ++ "(?) : " ++ ty,
+                fits(ctr ++ "(?)") && !fits(ctr),
+                List.mem(offered, ctr ++ "(", ~equal=String.equal),
+              );
+            },
+          );
+        },
+      )
+    ),
   ],
 );

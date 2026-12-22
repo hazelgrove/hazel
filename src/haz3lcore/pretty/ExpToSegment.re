@@ -990,11 +990,7 @@ and parenthesize_typ =
     /* `T(_)` provides the argument's parens, except that a single tuple
        argument keeps its own: `T((a, b))`, as `T(a, b)` is a two-argument
        application. */
-    let tuple_arg =
-      switch (t2.term) {
-      | Prod([_, _, ..._]) => true
-      | _ => false
-      };
+    let tuple_arg = Option.is_some(Typ.tuple_elements(t2));
     let t2 =
       parenthesize_typ(~already_paren=true, t2)
       |> paren_typ_at(Precedence.min);

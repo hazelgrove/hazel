@@ -291,17 +291,17 @@ let law_tests = [
       ignore(Typ.canonicalize(ctx(), ty): Typ.t);
       ignore(Typ.desugar_sig(ctx(), ty): Typ.t);
       ignore(Typ.has_fun_up_to_aliases(ctx(), ty): bool);
-      ignore(Typ.unfold_recursive(ty): option(Typ.t));
+      ignore(Typ.unfold_recursive(ctx(), ty): option(Typ.t));
       ignore(Typ.get_sum_constructors(ctx(), ty): option(Typ.sum_map));
       ignore(Typ.beta(ty, int_()): option(Typ.t));
       ignore(
         Typ.beta(t(TypParamAp(var("F"), hole())), ty): option(Typ.t),
       );
-      ignore(Typ.unroll(ty): option(Typ.t));
-      ignore(Typ.unfold_family(ty): option(Typ.t));
+      ignore(Typ.unroll(ctx(), ty): option(Typ.t));
+      ignore(Typ.unfold_family(ctx(), ty): option(Typ.t));
       ignore(Typ.recursive_head(ty): option(Typ.t));
       ignore(Typ.typabs_binders(ty): (list(list(TPat.t)), Typ.t));
-      ignore(Typ.non_contractive(ty): option(TPat.t));
+      ignore(Typ.non_contractive(ctx(), ty): option(TPat.t));
     })
   ),
   test_case("every form inside every type former", `Quick, () =>

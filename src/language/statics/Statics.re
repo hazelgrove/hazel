@@ -1889,11 +1889,12 @@ and uexp_to_info_map_core =
            term. Preserving parameterized alias form (`TypParamAp(Var("List"), Int)`)
            lets the surrounding `Ap` propagate it into nested constructor
            analyses for implicit instantiation. */
-        let ctor_ty =
-          switch (expectation_mismatch_mark(ctx, ana, syn_res)) {
-          | None => fixed_typ(ctx, ana, syn_res)
-          | Some(_) => syn_res
+        let refined = ty =>
+          switch (expectation_mismatch_mark(ctx, ana, ty)) {
+          | None => fixed_typ(ctx, ana, ty)
+          | Some(_) => ty
           };
+        let ctor_ty = refined(syn_res);
         let ctor_ty_for_ann = Typ.normalize(ctx, ctor_ty) |> Typ.all_ids_temp;
         /* The annotation the elaborated `Constructor` carries:
            - Polymorphic ctx-schema constructors carry the schema
@@ -1908,13 +1909,14 @@ and uexp_to_info_map_core =
              inside variants) for `DHExp.ty_comparable`.
            - Prior explicit ascriptions (`ty = Some(Some(_))`) are
              preserved as-is. */
-        let (raw_poly_schema, poly_schema) =
+        let poly_schema =
           switch (ConstructorStaticsHelpers.lookup_ctr_for_ana(ctx, ctr, ana)) {
-          | Some({ typ: { term: Poly(_), _ } as schema, _ }) => (
-              Some(schema),
-              Some(Typ.normalize(ctx, schema) |> Typ.all_ids_temp),
-            )
-          | _ => (None, None)
+          | Some({ typ: { term: Poly(_), _ } as schema, _ }) =>
+            Some(Typ.normalize(ctx, schema) |> Typ.all_ids_temp)
+          /* An alias without parameters: its constructors' types are not
+             quantified (Ctx.quantify_params). */
+          | Some(_)
+          | None => None
           };
         let type_args =
           Option.is_none(ty)
@@ -1930,9 +1932,7 @@ and uexp_to_info_map_core =
               | (_, None) => ctor_ty_for_ann
               };
             Constructor(ctr, Some(Some(annotation))) |> rewrap;
-          /* Any type argument means the constructor is instantiated, so it is
-             wrapped in a type application. */
-          | _ =>
+          | [_, ..._] =>
             let schema =
               switch (poly_schema) {
               | Some(schema) => schema
@@ -1960,30 +1960,13 @@ and uexp_to_info_map_core =
            by `ana` so parameterized alias forms propagate; where it
            does not, keep its own type so `add` marks the mismatch
            and settles on `ana` with an ascription. */
-        let (elab_syn_ty, syn_ty) =
-          switch (type_args, raw_poly_schema) {
-          | ([_, ..._], Some({ term: Poly(binder, body), _ })) =>
-            let binders = TPat.binders_of(binder);
-            if (List.length(binders) == List.length(type_args)) {
-              let inst_ty = Typ.subst_many(type_args, binders, body);
-              let elab_syn_ty =
-                switch (expectation_mismatch_mark(ctx, ana, inst_ty)) {
-                | None => fixed_typ(ctx, ana, inst_ty)
-                | Some(_) => inst_ty
-                };
-              (elab_syn_ty, inst_ty);
-            } else {
-              (ctor_ty, syn_res);
-            };
-          /* Without both type arguments and a `Poly` schema there is nothing to
-             substitute, so the constructor keeps its own type. */
-          | _ => (ctor_ty, syn_res)
-          };
+        let (syn_ty, _) =
+          ConstructorStaticsHelpers.exp_typ(ctx, ctr, ana, ty);
         /* The elaboration carries the type normalized; the recorded type
            keeps the aliases written, so messages name them. */
         add(
           ~elab_term,
-          ~elab_syn_ty,
+          ~elab_syn_ty=refined(syn_ty),
           ~syn_ty,
           ~marks=marks_res,
           ~co_ctx=CoCtx.empty,
@@ -3094,127 +3077,29 @@ and uexp_to_info_map_core =
         m,
       );
     | TyAlias(typat, utyp, body) =>
-      let typat' = TPat.unwrap_parens(typat);
-      let alias =
-        switch (typat'.term) {
-        | Var(written) when !Ctx.is_base_typ(written) =>
-          Some((written, typat', None))
-        | Param(head, head_params) =>
-          let head = TPat.unwrap_parens(head);
-          switch (TPat.head_name_of(head)) {
-          | Some(written) when !Ctx.is_base_typ(written) =>
-            Some((written, head, Some(head_params)))
-          | Some(_)
-          | None => None
-          };
-        | Var(_)
-        | Tuple(_)
-        | Parens(_)
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_) => None
-        };
-      switch (alias) {
-      | Some((written, head_tpat, head_params_opt)) =>
-        /* The definition may refer to the alias itself, and for
-           `type T(a, b) = …` also to its head parameters. Bind both
-           through Typ.bind_tvar so names shadowing outer bindings are
-           renamed apart before resolving utyp. */
-        let (ctx_self_init, name, bound_head) =
-          Typ.bind_tvar(
-            ctx,
-            ~name=written,
-            ~typ_kind=TypKind.Unknown,
-            head_tpat,
-            Abstract,
-          );
-        let (ctx_for_utyp_init, bound_head_params) =
-          switch (head_params_opt) {
-          | Some(head_params) =>
-            let (ctx', rev_params) =
-              List.fold_left(
-                head_params,
-                ~init=(ctx_self_init, []),
-                ~f=((ctx, acc), p) => {
-                  let (ctx, p) =
-                    Typ.bind_tpat_abstract(~skip_base=true, ctx, p);
-                  (ctx, [p, ...acc]);
-                },
-              );
-            (ctx', List.rev(rev_params));
-          | None => (ctx_self_init, [])
-          };
-        let def_written = Typ.resolve_vars(ctx_for_utyp_init, utyp);
-        let kind =
-          switch (head_params_opt) {
-          | Some(_) =>
-            TypKind.arrows(
-              List.map(~f=_ => TypKind.Type, bound_head_params),
-              Kinding.kind_of_typ(ctx_for_utyp_init, def_written),
-            )
-          | None => Kinding.kind_of_typ(ctx_self_init, def_written)
-          };
-        let ctx_self =
-          Typ.bind_named(ctx, ~name, ~typ_kind=kind, bound_head, Abstract);
-        let extend_bound_params = (ctx, params) =>
-          List.fold_left(params, ~init=ctx, ~f=(ctx, param) =>
-            switch (TPat.tyvar_of_utpat(param)) {
-            | Some(param_name) when !Ctx.is_base_typ(param_name) =>
-              Typ.bind_named(ctx, ~name=param_name, param, Abstract)
-            | Some(_)
-            | None => ctx
-            }
-          );
-        let ctx_for_utyp = extend_bound_params(ctx_self, bound_head_params);
-        /* Desugar Sig types so that type aliases like `type T = {let x : Int}`
-           store Prod([TupLabel(...)]) rather than Sig([...]) in the context.
-           This ensures meet/join can unify them with module expression types.
-           Ill-kinded parts of the definition, already marked, act as `?`. */
-        let utyp_desugared =
-          Typ.desugar_sig(ctx_for_utyp, def_written)
-          |> Kinding.erase_kind_errors(~any_kind=true, ctx_for_utyp);
-        /* What the alias stands for: its type function (built from the
-           head's parameters for `type T(a, b) = …`), recursive when the
-           definition mentions the alias. */
-        let ty_fun =
-          switch (bound_head_params) {
-          | [] => utyp_desugared
-          | [param] => TypAbs(param, utyp_desugared) |> Typ.temp
-          | [_, ..._] =>
-            TypAbs(TPat.fresh(Tuple(bound_head_params)), utyp_desugared)
-            |> Typ.temp
-          };
-        let def = Typ.recursive_def(bound_head, ty_fun);
+      switch (TypeDecl.resolve(ctx, typat, utyp)) {
+      /* A base type's name is not an alias's: it is marked, and binds
+         nothing. */
+      | Some(decl) when !Ctx.is_base_typ(decl.written) =>
         let m =
           utpat_to_info_map(
             ~at_alias_head=true,
-            ~alias_kind=kind,
+            ~alias_kind=decl.kind,
             ~ctx,
             ~ancestors=ancestors_inclusive,
-            ~warnings=Warning.type_binding(written, def),
+            ~warnings=Warning.type_binding(ctx, decl.written, decl.meaning),
             typat,
             m,
           )
           |> snd;
-        let bind = ty =>
-          Typ.bind_named(
-            ctx,
-            ~name,
-            ~typ_kind=kind,
-            bound_head,
-            Singleton(ty),
-          );
+        let ty_def = decl.typ;
+        let ctx_body = TypeDecl.bind(ctx, decl);
         /* ctx_def: where the definition's info is read. The alias is in
            scope there, as it was where its names were resolved. */
-        let (ty_def, ctx_def, ctx_body) =
-          switch (def) {
-          | Plain =>
-            let ty = Typ.unbound_to_unknown(ctx, ty_fun);
-            (ty, ctx_self, bind(ty));
-          | Recursive(ty_rec) =>
-            let ty_rec = Typ.unbound_to_unknown(ctx, ty_rec);
-            let ctx_def = bind(ty_rec);
-            (ty_rec, ctx_def, ctx_def);
+        let ctx_def =
+          switch (decl.meaning) {
+          | Plain => TypeDecl.bind(~kind=Abstract, ctx, decl)
+          | Recursive(_) => ctx_body
           };
         /* Constructors only for a definition that is itself a sum: an
            alias of an application, `type IntOption = Option(Int)`, must
@@ -3278,14 +3163,14 @@ and uexp_to_info_map_core =
           | [] => Typ.get_sum_constructors(ctx, ty_def)
           | [_, ..._] =>
             Typ.get_sum_constructors(
-              extend_bound_params(ctx_def, List.concat(param_groups)),
+              TypeDecl.bind_params(ctx_def, List.concat(param_groups)),
               def_body,
             )
           };
         let ctx_body =
           switch (ctrs) {
           | Some(sm) =>
-            Ctx.add_ctrs_with_params(ctx_body, name, param_groups, sm)
+            Ctx.add_ctrs_with_params(ctx_body, decl.name, param_groups, sm)
           | None => ctx_body
           };
         let (
@@ -3301,16 +3186,16 @@ and uexp_to_info_map_core =
         ) =
           go(~ctx=ctx_body, ~ana, body, m);
         /* Make sure types don't escape their scope */
-        let ty_escape = Typ.subst(ty_def, bound_head, ty_body);
+        let ty_escape = Typ.subst(ty_def, decl.binder, ty_body);
         /* The definition as resolved above, where the alias and any
            head parameters bind themselves, so the info names each binder
            as ty_def does. */
         let m =
           resolved_utyp_to_info_map(
-            ~ctx=extend_bound_params(ctx_def, bound_head_params),
+            ~ctx=TypeDecl.bind_params(ctx_def, decl.params),
             ~ancestors=ancestors_inclusive,
             ~expects=TypExpectation.AnyKindExpected,
-            def_written,
+            decl.def,
             m,
           )
           |> snd;
@@ -3323,12 +3208,13 @@ and uexp_to_info_map_core =
         add(
           ~elab_term=body_elab,
           ~elab_syn_ty=ty_escape,
-          ~syn_ty=Typ.subst(ty_def, bound_head, syn_ty_body),
+          ~syn_ty=Typ.subst(ty_def, decl.binder, syn_ty_body),
           ~marks=[],
           ~co_ctx=CoCtx.union([co_ctx, typ_refs]),
           ~probe_targets,
           m,
         );
+      | Some(_)
       | None =>
         let m =
           utpat_to_info_map(
@@ -3375,7 +3261,7 @@ and uexp_to_info_map_core =
           ~probe_targets,
           m,
         );
-      };
+      }
     | Use(typ, body) =>
       let (typ, m) =
         utyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive, typ, m);
@@ -4377,36 +4263,7 @@ and upat_to_info_map =
       );
     | Constructor(ctr, ty) =>
       let (syn_ctr, cms_ctr) =
-        ConstructorStaticsHelpers.syn_marks_ctr(ctx, ctr, ana, ty);
-      /* When the expected type says nothing about a polymorphic
-         constructor's type arguments (`case o | Some(n) => …` with `o`
-         unannotated), it is used at unknown ones, as in expressions,
-         rather than as its `poly` schema. */
-      let syn_ctr =
-        switch (ty, syn_ctr.term) {
-        | (None, Poly(binder, body)) =>
-          let binders = TPat.binders_of(binder);
-          let args =
-            ConstructorStaticsHelpers.instantiation_args_for(
-              ~allow_poly=false,
-              ctx,
-              ctr,
-              ana,
-            );
-          List.length(args) == List.length(binders)
-            ? Typ.subst_many(args, binders, body) : syn_ctr;
-        /* Only an unascribed `poly` schema needs type arguments filled in. */
-        | _ => syn_ctr
-        };
-      /* Only the head of a constructor application pattern may have an
-         arrow type: a bare constructor pattern matches a value of the sum
-         type, so a constructor that takes an argument needs one here, even
-         when the scrutinee is itself a function (issue 1547). */
-      let cms_ctr =
-        !is_ap_head
-        && List.is_empty(cms_ctr)
-        && Typ.is_arrow(Typ.weak_head_normalize(ctx, syn_ctr))
-          ? [Mark.CtrPatMissingArg(ctr)] : cms_ctr;
+        ConstructorStaticsHelpers.pat_typ(~is_ap_head, ctx, ctr, ana, ty);
       let elab_ty =
         switch (
           ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, ctr),
@@ -5267,7 +5124,7 @@ and resolved_utyp_to_info_map =
         );
       add(
         ~typ_kind=body_info.typ_kind,
-        ~warnings=Warning.rec_type(utpat, utyp),
+        ~warnings=Warning.rec_type(ctx, utpat, utyp),
         m,
       );
     | None =>
@@ -5345,59 +5202,24 @@ and utpat_to_info_map =
         ],
         None,
       )
+    /* What this pattern binds, whatever the name means outside: the alias
+       being defined, or a type parameter. */
     | Var(name) =>
-      let written = TyVar.written(name);
-      /* At the alias's head, the alias being defined isn't yet in
-         ctx, so prefer the caller-supplied `alias_kind` over the
-         lookup. */
-      switch (alias_kind, Ctx.lookup_tvar_typ_kind(ctx, name)) {
-      | (Some(kind), _) when at_alias_head => (
-          [],
-          Some(
-            Message.TypeAlias({
-              name: written,
-              kind,
-            }),
-          ),
-        )
-      | (_, Some(kind)) when Ctx.is_abstract(ctx, name) => (
-          [],
-          Some(
-            Message.TypeParameter({
-              name: written,
-              kind,
-            }),
-          ),
-        )
-      | (_, Some(kind)) => (
-          [],
-          Some(
-            Message.TypeAlias({
-              name: written,
-              kind,
-            }),
-          ),
-        )
-      /* not yet in scope: the alias being defined, or a binder */
-      | (_, None) when at_alias_head => (
-          [],
-          Some(
-            Message.TypeAlias({
-              name: written,
-              kind: TypKind.Type,
-            }),
-          ),
-        )
-      | (_, None) => (
-          [],
-          Some(
-            Message.TypeParameter({
-              name: written,
-              kind: TypKind.Type,
-            }),
-          ),
-        )
-      };
+      let name = TyVar.written(name);
+      (
+        [],
+        Some(
+          at_alias_head
+            ? Message.TypeAlias({
+                name,
+                kind: Option.value(alias_kind, ~default=TypKind.Type),
+              })
+            : Message.TypeParameter({
+                name,
+                kind: TypKind.Type,
+              }),
+        ),
+      );
     | Param(head, _params) when !at_alias_head =>
       let name =
         TPat.head_name_of(head)
@@ -5428,7 +5250,17 @@ and utpat_to_info_map =
             }),
           ),
         );
-      | None => ([TPatNotAVar(Other)], None)
+      | None =>
+        switch (TPat.unwrap_parens(head).term) {
+        /* marked itself */
+        | Invalid(_)
+        | MultiHole(_) => ([], Some(Message.Default))
+        | Var(_)
+        | Param(_)
+        | Tuple(_)
+        | Parens(_)
+        | EmptyHole => ([TPatNotAVar(Other)], None)
+        }
       }
     | Tuple(_) => ([], Some(Message.Default))
     | Invalid(_) => ([TPatNotAVar(NotCapitalized)], None)
@@ -5458,49 +5290,35 @@ and utpat_to_info_map =
   | EmptyHole
   | Var(_) => add(m)
   | Param(head, params) =>
-    /* The head is a sibling AST node with its own tile id. Recurse
-       so it gets an info entry at its own id; in valid alias-head
-       position, override it with one carrying the alias's kind.
-       Sub-tpats are always visited with `at_alias_head=false`. */
-    let m =
-      utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, head, m) |> snd;
-    let m =
-      if (at_alias_head) {
-        let head_kind = TypKind.of_param_count(List.length(params));
-        let head_message =
-          switch (TPat.head_name_of(head)) {
-          | Some(name) when Ctx.is_base_typ(name) => None
-          | Some(name) =>
-            Some(
-              Message.TPatOk(
-                Message.TypeAlias({
-                  name: TyVar.written(name),
-                  kind: head_kind,
-                }),
-              ),
-            )
-          | None => None
-          };
-        let head_info: Info.tpat = {
-          cls: Cls.TPat(TPat.cls_of_term(head.term)),
-          ancestors: ancestors_inclusive,
-          marks:
-            switch (TPat.head_name_of(head)) {
-            | Some(name) when Ctx.is_base_typ(name) => [
-                TPatShadowsType(TyVar.written(name), BaseTyp),
-              ]
-            | Some(_)
-            | None => []
-            },
-          message: head_message,
-          warnings: [],
-          ctx,
-          user_term: head,
-        };
-        add_info(IdTagged.ids(head), InfoTPat(head_info), m);
-      } else {
-        m;
+    /* The head is a sibling AST node with its own tile id, and names the
+       alias, so it is an alias head too, of the alias's kind. Not a head that
+       has parameters itself: `type T(a)(b) = …` binds only `b`, so the inner
+       list is marked. Only `abs` writes a curried type function. */
+    let head_is_name =
+      switch (TPat.unwrap_parens(head).term) {
+      | Param(_) => false
+      | Var(_)
+      | Tuple(_)
+      | Parens(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => true
       };
+    let head_kind =
+      switch (alias_kind) {
+      | Some(kind) => kind
+      | None => TypKind.of_param_count(List.length(params))
+      };
+    let m =
+      utpat_to_info_map(
+        ~at_alias_head=at_alias_head && head_is_name,
+        ~alias_kind=head_kind,
+        ~ctx,
+        ~ancestors=ancestors_inclusive,
+        head,
+        m,
+      )
+      |> snd;
     let param_ctx =
       List.fold_left(
         ~f=

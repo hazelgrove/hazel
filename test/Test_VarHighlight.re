@@ -896,6 +896,44 @@ let test_bare_ctr_def_named_like_its_type =
     },
   );
 
+/* 2254/F152: a constructor and a module of one name, bound in either order.
+   The name refers to the later one, as in statics. */
+let test_ctr_and_module_of_one_name =
+  test_case(
+    "Module: a later module named like a constructor is what the name refers to",
+    `Quick,
+    () => {
+      let site_is_module = src => {
+        let info_map = statics(parse_exp(src));
+        let use =
+          Id.Map.fold(
+            info_map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+            switch (info) {
+            | InfoExp({ user_term: { term: Constructor("M", _), _ }, _ }) => [
+                info,
+                ...acc,
+              ]
+            | _ => acc
+            }
+          )
+          |> first("use of M");
+        switch (
+          Info.get_binding_site(use)
+          |> Option.bind(~f=id => Statics.Map.lookup(id, info_map))
+        ) {
+        | Some(InfoPat(_) | InfoMPat(_)) => true
+        | Some(InfoTyp(_)) => false
+        | _ =>
+          fail("M is bound at neither a module nor a constructor: " ++ src)
+        };
+      };
+      let site = (expected, src) =>
+        check(bool, src, expected, site_is_module(src));
+      site(true, "type T = + M in module M = { let x = 1 } in M.x");
+      site(false, "module M = { let x = 1 } in type T = + M in M");
+    },
+  );
+
 let tests = (
   "VarHighlight",
   [
@@ -921,5 +959,6 @@ let tests = (
     test_qualified_type_label_highlight_parameterized,
     test_ctr_def_named_like_its_type,
     test_bare_ctr_def_named_like_its_type,
+    test_ctr_and_module_of_one_name,
   ],
 );

@@ -421,7 +421,7 @@ let result_type_for_params =
         switch (group) {
         | [] => head
         | [param] => typ(TypParamAp(head, arg(param)))
-        | _ =>
+        | [_, _, ..._] =>
           typ(TypParamAp(head, typ(TypTuple(List.map(~f=arg, group)))))
         },
     ~init=typ(Var(name)),
@@ -436,7 +436,7 @@ let quantify_params = (params: list(TermBase.TPat.t), ty: TermBase.Typ.t) =>
   switch (params) {
   | [] => ty
   | [param] => (Poly(param, ty): TermBase.Typ.term) |> IdTagged.fresh
-  | _ =>
+  | [_, _, ..._] =>
     let tuple_binder: TermBase.TPat.t =
       (Tuple(params): TermBase.TPat.term) |> IdTagged.fresh;
     (Poly(tuple_binder, ty): TermBase.Typ.term) |> IdTagged.fresh;

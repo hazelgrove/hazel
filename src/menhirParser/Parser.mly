@@ -481,7 +481,7 @@ ascTyp:
     | PROJECTOR_INVOKE; OPEN_PAREN; t = ascTyp; CLOSE_PAREN; { t }
     (* Binder types in ascription position: fun f : poly c -> (c -> c) -> …
        — the poly body is an ascTyp so the NEXT arrow stays the fun's. *)
-    | POLY; a = tpat; DASH_ARROW; t = ascTyp { PolyType(a, t) } %prec BINDER_BODY
+    | POLY; a = polyTpat; DASH_ARROW; t = ascTyp { PolyType(a, t) } %prec BINDER_BODY
     | REC; c = tpat; DASH_ARROW; t = ascTyp { RecType(c, t) } %prec BINDER_BODY
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
     | c = IDENT { TypVar(c) }
@@ -496,6 +496,13 @@ ascTyp:
     | t = tupleType { t }
     | OPEN_SQUARE_BRACKET; t = typ; CLOSE_SQUARE_BRACKET { ArrayType(t) }
     | OPEN_PAREN; t = typ; CLOSE_PAREN { ParenTyp(t) }
+    (* Type application, as in `typ`: fun x : Option(Int) -> … *)
+    | t1 = ascTyp; OPEN_PAREN; t2 = typ; CLOSE_PAREN { TypParamAp(t1, t2) }
+    | t1 = ascTyp; OPEN_PAREN; WILD; CLOSE_PAREN { TypParamAp(t1, ExplicitNonlabel) }
+    | t1 = ascTyp; OPEN_PAREN; t2 = tupTypeEntry; COMMA; ts = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN {
+        TypParamAp(t1, TypTuple(t2 :: ts))
+      }
+    | t1 = ascTyp; DOT; t2 = ascTyp { ProdProjection(t1, t2) }
     | t1 = ascTyp; CONCAVE_HOLE; t2 = ascTyp { BinHoleTyp(t1, t2) }
 
 (* NB fun bodies DO swallow `;` (Hazel: fun x -> 1; 2 is
@@ -525,6 +532,7 @@ tpat:
     | v = IDENT {VarTPat v}
     | v = CONSTRUCTOR_IDENT {VarTPat v}
     | t1 = tpat; CONCAVE_HOLE; t2 = tpat {BinHoleTPat(t1, t2)}
+    | OPEN_PAREN; t = tpat; CLOSE_PAREN {ParenTPat(t)}
 
 (* `poly a, b -> t`, `abs a, b -> t` and `typfun a, b -> e` allow a comma-separated list of
    binders directly, with optional parens around the list (`poly (a, b) -> t`).
@@ -532,8 +540,12 @@ tpat:
 polyTpat:
     | t = tpat { t }
     | t = tpat; COMMA; ts = separated_nonempty_list(COMMA, tpat) { TupleTPat(t :: ts) }
-    | OPEN_PAREN; t = tpat; CLOSE_PAREN { t }
-    | OPEN_PAREN; t = tpat; COMMA; ts = separated_nonempty_list(COMMA, tpat); CLOSE_PAREN { TupleTPat(t :: ts) }
+    | t = parenTpats { t }
+
+(* A binder list in parentheses, `(a, b)`, or in several, `((a, b))`. *)
+parenTpats:
+    | OPEN_PAREN; t = tpat; COMMA; ts = separated_nonempty_list(COMMA, tpat); CLOSE_PAREN { ParenTPat(TupleTPat(t :: ts)) }
+    | OPEN_PAREN; t = parenTpats; CLOSE_PAREN { ParenTPat(t) }
 
 unExp:
     | MINUS; e = exp {UnOp(Int(Minus), e)} %prec UMINUS
