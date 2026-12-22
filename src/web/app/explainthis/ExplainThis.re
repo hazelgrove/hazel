@@ -1629,7 +1629,7 @@ let decide =
     | Rec(tpat, typ) =>
       let tpat_id = IdTagged.rep_id(tpat);
       let tbody_id = IdTagged.rep_id(typ);
-      get_message(RecTyp.rec_(~tpat_id, ~tbody_id));
+      get_message(RecTyp.rec_(~tpat_id, ~tbody_id, ~kind=typ_info.typ_kind));
     | ProofOf(exp) =>
       let body_id = IdTagged.rep_id(exp);
       get_message(ProofOfTyp.proof_of(~body_id));

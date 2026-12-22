@@ -962,6 +962,23 @@ let parameterized_types_vdom_case =
         String.is_substring(abs_text, ~substring="type function")
         && String.is_substring(abs_text, ~substring="Type -> Type"),
       );
+      let rec_text =
+        render_info(
+          find_info(
+            "type T = rec R -> abs a -> + Leaf + Branch(R(a)) in 1",
+            fun
+            | InfoTyp({ user_term: { term: Rec(_), _ }, _ }) => true
+            /* Only the `rec` type is sought. */
+            | _ => false,
+          ),
+        );
+      Alcotest.(check(bool))(
+        "rec explanation mentions type function and kind Type -> Type: "
+        ++ rec_text,
+        true,
+        String.is_substring(rec_text, ~substring="recursive type function")
+        && String.is_substring(rec_text, ~substring="Type -> Type"),
+      );
       /* Multi-binder `abs`: one "and" between the binders, and the
          arguments counted rather than spelled as an unexplained `T(…)`
          (2254/F61, F62). */

@@ -166,9 +166,9 @@ let bind_named:
 let bind_tpat_abstract:
   (~skip_base: bool=?, Ctx.t, TPat.t) => (Ctx.t, TPat.t);
 
-/* ctx extended with [tp]'s variables as abstract type parameters of kind
-   Type, for a binder already named apart from ctx. */
-let bind_apart: (Ctx.t, TPat.t) => Ctx.t;
+/* ctx extended with [tp]'s variables as abstract types, of kind Type by
+   default, for a binder already named apart from ctx. */
+let bind_apart: (~typ_kind: TypKind.t=?, Ctx.t, TPat.t) => Ctx.t;
 
 /* ty, written where ctx is in scope, with each type variable named as the
    binding it refers to. A binder inside ty whose name is bound is renamed

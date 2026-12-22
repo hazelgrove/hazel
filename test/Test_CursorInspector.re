@@ -931,6 +931,42 @@ let tests = (
         },
       )
     ),
+    test_case("the variable of a `rec` shows the kind of the type", `Quick, () =>
+      List.iter(
+        [
+          ("type T = rec R -> + Z + S(R) in ?", TypKind.Type),
+          (
+            "type T = rec R -> abs a, b -> + Z + S(R(b, a)) in ?",
+            TypKind.of_param_count(2),
+          ),
+        ],
+        ~f=((src, expected)) => {
+          let kinds =
+            List.filter_map(infos(src), ~f=info =>
+              switch (info) {
+              | InfoTPat({
+                  message: Some(TPatOk(TypeParameter({ name: "R", kind }))),
+                  _,
+                }) =>
+                Some(kind)
+              | InfoTyp({ user_term: { term: Var(x), _ }, typ_kind, _ })
+                  when String.equal(TyVar.written(x), "R") =>
+                Some(typ_kind)
+              /* Only the binder `R` and its use are sought. */
+              | _ => None
+              }
+            );
+          check(
+            list(
+              testable(Fmt.using(TypKind.show, Fmt.string), TypKind.equal),
+            ),
+            src,
+            [expected, expected],
+            kinds,
+          );
+        },
+      )
+    ),
     test_case(
       "a module's type shows with its type function applied",
       `Quick,

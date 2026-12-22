@@ -15,19 +15,31 @@ let peano_ex = {
   message: "The type of the Peano numbers and the representation of the number 3.",
 };
 let rec_typ_form = [mk_rec([[space(), tpat, space()]]), typ_arg];
-let rec_typ = (~tpat_id: Id.t, ~tbody_id: Id.t): form => {
+let rec_typ =
+    (~tpat_id: Id.t, ~tbody_id: Id.t, ~kind: Language.TypKind.t): form => {
   id: RecTyp,
   syntactic_form: rec_typ_form,
   colorings: rec_typ_coloring_ids(~tpat_id, ~tbody_id),
   expandable_id: Some((Piece.id(tpat), [typ_arg])),
   explanation:
-    sprintf(
-      "This recursive type classifies the least fixed point of the polymorphic type over the [*type variable*](%s) of body [*instantiated type*](%s).",
-      Id.to_string(tpat_id),
-      Id.to_string(tbody_id),
-    ),
+    switch (kind) {
+    | Type
+    | Unknown =>
+      sprintf(
+        "This recursive type classifies the least fixed point of the polymorphic type over the [*type variable*](%s) of body [*instantiated type*](%s).",
+        Id.to_string(tpat_id),
+        Id.to_string(tbody_id),
+      )
+    | Arrow(_) =>
+      sprintf(
+        "A recursive type function (kind `%s`). The [*type variable*](%s) stands for this type function, of the same kind, in the [*body*](%s). Apply it to type arguments to get a type.",
+        Language.TypKind.to_string(kind),
+        Id.to_string(tpat_id),
+        Id.to_string(tbody_id),
+      )
+    },
   examples: [peano_ex],
 };
 
-let rec_ = (~tpat_id: Id.t, ~tbody_id: Id.t): group =>
-  singleton(rec_typ(~tpat_id, ~tbody_id));
+let rec_ = (~tpat_id: Id.t, ~tbody_id: Id.t, ~kind: Language.TypKind.t): group =>
+  singleton(rec_typ(~tpat_id, ~tbody_id, ~kind));

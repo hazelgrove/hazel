@@ -332,13 +332,25 @@ type node's kind is computed bottom-up from its children and stored directly on
 `Info.typ.typ_kind`. Per-node kind checks, inspector payloads (`Message.Kind` /
 `Message.TypeFunction`), and `ExplainThis` read `typ_kind` directly from
 `Info.typ` without re-walking the type AST. `Kinding.kind_of_typ` remains for
-raw `Typ.t` queries outside the info traversal (`TyAlias`'s pre-pass before
+a `rec`, whose kind its variable needs before the body is visited (below), and
+for raw `Typ.t` queries outside the info traversal (`TyAlias`'s pre-pass before
 constructing `ctx_def`, `ModuleHelpers.collect_type_exports`, resolved
 `ProdProjection` exports, and `Kinding.erase_kind_errors`), and `TyAlias`
 threads the alias's kind through `Ctx` (so downstream `Var(name)` references
 read it in O(1) via `Ctx.lookup_tvar_typ_kind`) and `utpat_to_info_map`'s
 `~alias_kind` parameter (so the cursor inspector at the alias's name shows the
 matching kind).
+
+`rec R -> body` has the kind of its body, and so has `R`, as the name of a
+declaration has the declaration's. `type T = rec R -> abs a -> + Leaf +
+Branch(R(a))` is thus the same type function as `type T(a) = + Leaf +
+Branch(T(a))`, and needs applying wherever a type is expected. No annotation
+says so: `Kinding.kind_of_typ` reads the kind off the body with `R` at the
+unknown kind, which is enough as every parameter has kind `Type`. The body is
+then checked with `R` at the kind found, so `R(a)` and a bare `R` in one body
+are not both well kinded. Where the body's kind is that of `R` itself (`rec R
+-> R`), or is not finite (`rec R -> abs a -> R`), what stays unknown is
+consistent with any kind, and the type is a loop (see *Loops*).
 
 `Kinding.erase_kind_errors` replaces the ill-kinded parts of a type with
 `?`: an unapplied type function, or an application with the wrong number
@@ -575,6 +587,8 @@ Focused coverage lives in:
   (`module M = { type L(a) = +Nil + Cons(a, L(a)) }`).
 - `test/evaluator/Test_Evaluator_TypAp.re` for the runtime reduction of
   parameterized constructor applications, including non-uniform recursion.
+- `test/evaluator/Test_Stepper.re` for programs with parameterized types
+  stepped to a value, without a mark on any step the stepper shows.
 - `test/Test_Typ.re` for β-normalization and recursive family lookup.
 - `test/statics/Test_Statics_DeferredTypAp.re` for deferred type
   arguments: kinds, arity and kind errors, constructor instantiation,

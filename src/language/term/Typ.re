@@ -731,13 +731,14 @@ let shadows = (ctx: Ctx.t, tp: TPat.t): bool =>
    binder already named apart from ctx (by under_binder or shared_binder):
    bound as it is, a binder that shadows would capture types in ctx that
    mention the name it shadows. */
-let bind_apart = (ctx: Ctx.t, tp: TPat.t): Ctx.t =>
+let bind_apart =
+    (~typ_kind: TypKind.t=TypKind.Type, ctx: Ctx.t, tp: TPat.t): Ctx.t =>
   List.fold_left(TPat.tyvars_of(tp), ~init=ctx, ~f=(ctx, name) =>
     Ctx.extend_tvar(
       ctx,
       {
         kind: Abstract,
-        typ_kind: TypKind.Type,
+        typ_kind,
         name,
         id: Id.invalid,
       },
@@ -2129,22 +2130,6 @@ let rec weak_head_normalize =
    grow without end, so that no two unfoldings need be equal. */
 let max_family_unfoldings = 64;
 
-/* A recursive family at arguments, `(rec L -> abs a -> body)(arg)`, with
-   the head unrolled just once, even when the body is non-uniformly
-   recursive. Only consumes the arguments already present on the spine. The
-   head must be contractive. What a curried family gives at its first
-   arguments may have to be reduced to be a type function of the next:
-   `type R = abs a -> Pair([R(a)(a)])` where `type Pair(x) = abs b -> (x, b)`. */
-let unfold_contractive_spine =
-    (ctx: Ctx.t, { head, binder, body, args }: recursive_spine): option(t) =>
-  switch (args) {
-  | [] => None
-  | [_, ..._] =>
-    List.fold(args, ~init=Some(subst(head, binder, body)), ~f=(acc, arg) =>
-      Option.bind(acc, ~f=fn => beta(weak_head_normalize(ctx, fn), arg))
-    )
-  };
-
 let non_contractive = (ctx: Ctx.t, ty: t): option(TPat.t) => {
   /* [bound]: the binders [ty] is under, each abstract in ctx, so the head of
      [ty] reduces to one of them just when the loop closes. */
@@ -2262,6 +2247,25 @@ let rec unroll_contractive = (~name: option(t)=?, ty: t): t =>
   | TypParamAp(_)
   | TypTuple(_)
   | Sig(_) => ty
+  };
+
+/* A recursive family at arguments, `(rec L -> abs a -> body)(arg)`, with
+   the head unrolled just once, even when the body is non-uniformly
+   recursive. Only consumes the arguments already present on the spine. The
+   head must be contractive. What a curried family gives at its first
+   arguments may have to be reduced to be a type function of the next:
+   `type R = abs a -> Pair([R(a)(a)])` where `type Pair(x) = abs b -> (x, b)`,
+   and unrolled if it is a `rec` itself: `rec R -> rec S -> abs a -> …`. */
+let unfold_contractive_spine =
+    (ctx: Ctx.t, { head, binder, body, args }: recursive_spine): option(t) =>
+  switch (args) {
+  | [] => None
+  | [_, ..._] =>
+    List.fold(args, ~init=Some(subst(head, binder, body)), ~f=(acc, arg) =>
+      Option.bind(acc, ~f=fn =>
+        beta(unroll_contractive(weak_head_normalize(ctx, fn)), arg)
+      )
+    )
   };
 
 let unroll = (ctx: Ctx.t, ty: t): option(t) =>

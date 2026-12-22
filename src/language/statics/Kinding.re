@@ -70,7 +70,10 @@ let rec kind_of_typ = (ctx: Ctx.t, ty: Typ.t): TypKind.t => {
   | TypParamAp(fn, arg) =>
     TypKind.apply_slots_kind(kind_of_typ(ctx, fn), slot_kinds(ctx, arg))
   | Rec(param, body) =>
-    let body_ctx = Typ.bind_apart(ctx, param);
+    /* `rec R -> body` has the kind of its body, and so has R. The parameters
+       of a type function all have kind Type, so the body shows its kind with
+       R's left unknown. Where it is R's own (`rec R -> R`) it stays unknown. */
+    let body_ctx = Typ.bind_apart(~typ_kind=TypKind.Unknown, ctx, param);
     kind_of_typ(body_ctx, body);
   };
 }
@@ -171,7 +174,8 @@ let rec erase_kind_errors =
     ...ty,
     term,
   };
-  switch (kind_of_typ(ctx, ty)) {
+  let kind = kind_of_typ(ctx, ty);
+  switch (kind) {
   | TypKind.Arrow(_) when !any_kind => unknown()
   | TypKind.Arrow(_)
   | TypKind.Type
@@ -212,11 +216,18 @@ let rec erase_kind_errors =
           erase_kind_errors(~any_kind=false, Typ.bind_apart(ctx, tp), body),
         ),
       )
+    /* A recursive type's name has the kind of the type. A signature's type
+       member `type L(a) = ... L(a) ...` is a `rec` of a type function by the
+       time it is judged (Typ.desugar_sig). */
     | Rec(tp, body) =>
       rewrap(
         Rec(
           tp,
-          erase_kind_errors(~any_kind, Typ.bind_apart(ctx, tp), body),
+          erase_kind_errors(
+            ~any_kind,
+            Typ.bind_apart(~typ_kind=kind, ctx, tp),
+            body,
+          ),
         ),
       )
     | TypTuple(ts) => rewrap(TypTuple(List.map(~f=go, ts)))

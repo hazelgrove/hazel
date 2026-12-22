@@ -4,8 +4,10 @@ open Test_Evaluator_Prelude;
 
 /* Step to a value as the stepper panel does: every step on offer is saved as
    its term and that term's index among the program's equal terms, and has to
-   be found again from those, before the first one is taken. */
-let step_to_value = (~step_limit=1000, src: string): Exp.t => {
+   be found again from those, before the first one is taken. [on_step] sees
+   every term on the way, from the elaborated program to the value. */
+let step_to_value =
+    (~step_limit=1000, ~on_step: Exp.t => unit=ignore, src: string): Exp.t => {
   let settings = CoreSettings.on;
   let env = Builtins.env_init;
   let reload = (exp, step: EvaluatorStep.step): EvaluatorStep.step => {
@@ -17,6 +19,7 @@ let step_to_value = (~step_limit=1000, src: string): Exp.t => {
     };
   };
   let rec go = (n, exp) => {
+    on_step(exp);
     let steps =
       switch (EvaluatorStep.get_status(~settings, exp, env)) {
       | AutoStep(step) => [step]
@@ -96,6 +99,40 @@ let s : Stack.T(String) = Push("top", Push("bottom", Empty)) in
 test Stack.top@<String>(s) == Some@<String>("top") end;
 test checked == Ok((4, 5)) end;
 map_tree@<Int, String>(string_of_int, t)|};
+
+/* The marks the stepper panel puts on a step: it checks the step's own term,
+   where the builtins are in scope. Those in a type show with ascriptions. */
+let marks_in_panel = (exp: Exp.t) => {
+  let (info_map, _) =
+    Statics.mk(
+      ~ana=Unknown(SynSwitch) |> Typ.fresh,
+      CoreSettings.on,
+      Builtins.ctx_init(None),
+      exp,
+    );
+  Test_Statics_Prelude.errors(info_map)
+  |> List.map(~f=((_, marks)) => Test_Statics_Prelude.Marks(marks));
+};
+
+let no_marks_when_stepped = (name, src) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let shown = ref(0);
+      let on_step = exp => {
+        shown := shown^ + 1;
+        check(
+          list(Test_Statics_Prelude.testable_issue),
+          Printf.sprintf("step %d: %s", shown^, src),
+          [],
+          marks_in_panel(exp),
+        );
+      };
+      ignore(step_to_value(~on_step, src): Exp.t);
+      check(bool, "takes steps", true, shown^ > 1);
+    },
+  );
 
 let tests = (
   "Evaluator.Stepper",
@@ -248,5 +285,13 @@ let twice : poly b -> b -> b = typfun b -> fun y -> id@<b>(id@<b>(y)) in
 twice@<Int>(3)|},
     ),
     steps_to_value("Stepper: a program with each parameterized form", demo),
+    no_marks_when_stepped(
+      "Stepper: a parameterized recursive type is well kinded as printed",
+      "type L(a) = + Nil + Cons(a, L(a)) in let l : L(Int) = Cons(5, Nil) in (l, 1 + 2)",
+    ),
+    no_marks_when_stepped(
+      "Stepper: a written recursive type function",
+      "type T = rec R -> rec S -> abs a -> + Leaf + One(a, R(a)) + Two(a, S(a)) in let x : T(Int) = One(1, Two(2, Leaf)) in case x | One(m, Two(n, Leaf)) => m + n | _ => 0 end",
+    ),
   ],
 );

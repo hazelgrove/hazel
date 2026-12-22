@@ -544,6 +544,120 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
         );
       },
     ),
+    /* 2254/F169: a `rec` and its variable have the kind of its body. */
+    test_case(
+      "a recursive type function is applied, as one from a declaration is",
+      `Quick,
+      () => {
+        no_errors(
+          "a tree",
+          {|type T = rec R -> abs a -> + Leaf + Branch(R(a)) in let x : T(Int) = ? in x|},
+        );
+        no_errors(
+          "its constructors",
+          {|type T = rec R -> abs a -> + Leaf + Branch(a, R(a)) in let x : T(Int) = Branch(1, Leaf) in case x | Leaf => 0 | Branch(n, _) => n end|},
+        );
+        no_errors(
+          "applied where it is written",
+          {|let x : (rec R -> abs a -> + Leaf + Branch(a, R(a)))(Int) = Branch(1, Leaf) in x|},
+        );
+        no_errors(
+          "two parameters and a deferred argument",
+          {|type T = rec R -> abs a, b -> + End(b) + More(a, R(a, b)) in type U = T(Int, _) in let x : U(Bool) = More(1, End(true)) in x|},
+        );
+        no_errors(
+          "curried",
+          {|type T = rec R -> abs a -> abs b -> + End(b) + More(a, R(a)(b)) in let x : T(Int)(Bool) = More(1, End(true)) in x|},
+        );
+        no_errors(
+          "under a poly",
+          {|type T = rec R -> abs a -> + Leaf + Branch(poly b -> R((a, b))) in let x : T(Int) = Leaf in x|},
+        );
+        no_errors(
+          "nested recs, each used as a type function",
+          {|type T = rec R -> rec S -> abs a -> + Leaf + One(R(a)) + Two(S(a)) in let x : T(Int) = One(Two(Leaf)) in case x | One(Two(Leaf)) => 1 | _ => 0 end|},
+        );
+        no_errors(
+          "a rec of a type in a rec of a type function",
+          {|type T = rec R -> abs a -> rec S -> + Leaf + One(R(a)) + Two(S) in let x : T(Int) = One(Two(Leaf)) in x|},
+        );
+      },
+    ),
+    test_case(
+      "a recursive type function is no type of a value",
+      `Quick,
+      () => {
+        check_marks(
+          "annotation",
+          [kind_mismatch(type_to_type)],
+          {|let x : rec R -> abs a -> + Leaf + Branch(R(a)) = Leaf in x|},
+        );
+        check_marks(
+          "list of them",
+          [kind_mismatch(type_to_type)],
+          {|type T = [rec R -> abs a -> + Leaf + Branch(R(a))] in ?|},
+        );
+        check_marks(
+          "poly body",
+          [kind_mismatch(type_to_type)],
+          {|let x : poly b -> rec R -> abs a -> (a, R(a)) = ? in x|},
+        );
+      },
+    ),
+    test_case(
+      "a rec's variable is used at the kind of the body",
+      `Quick,
+      () => {
+        check_marks(
+          "unapplied in one place, applied in another",
+          [kind_mismatch(type_to_type)],
+          {|type T = rec R -> abs a -> + A(R) + B(R(a)) in ?|},
+        );
+        check_marks(
+          "applied in a type of kind Type",
+          [TypParamApplyNonArrowKind(TypKind.Type)],
+          {|type T = rec R -> + A(R(Int)) + B(R) in ?|},
+        );
+        check_marks(
+          "applied across a poly, which has kind Type",
+          [TypParamApplyNonArrowKind(TypKind.Type)],
+          {|type T = rec R -> poly a -> (a, R(a)) in ?|},
+        );
+        check_marks(
+          "the wrong number of arguments",
+          [
+            TypParamApplyArityMismatch({
+              callee: Var(TyVar.of_written("R")) |> Typ.temp,
+              callee_kind: type_to_type,
+              expected: 1,
+              actual: 2,
+            }),
+          ],
+          {|type T = rec R -> abs a -> + A(R(a, a)) in ?|},
+        );
+        check_marks(
+          "a type function given itself",
+          [kind_mismatch(type_to_type)],
+          {|type F(x) = abs b -> (x, b) in type T = rec R -> F(R) in ?|},
+        );
+      },
+    ),
+    /* No kind, or no finite one, solves these; each is a loop, with a warning
+       of its own, or needs no more than the callee's kind. */
+    test_case("a rec whose body's kind depends on its variable", `Quick, () =>
+      List.iter(
+        [
+          "type T = rec R -> R in ?",
+          "type T = rec R -> abs a -> R in ?",
+          "type T = rec R -> abs a -> R(a) in ?",
+          "type T = rec R -> rec S -> R in ?",
+          "type F(x) = [x] in type T = rec R -> F(R) in let x : T = [[]] in x",
+          "type F(x) = x in type T = rec R -> F(R) in ?",
+        ],
+        ~f=src =>
+        no_errors(src, src)
+      )
+    ),
     test_case(
       "Info.typ stores typ_kind matching Kinding.kind_of_typ across type forms",
       `Quick,
@@ -597,6 +711,13 @@ let y : M.L(Bool) = Nil in
             {|type R = rec x -> + Z + S(x) in
 type F = abs a, b -> (a, b) in
 let x : F(R, Int) = (Z, 1) in x|},
+          ),
+          (
+            "recursive type functions",
+            {|type T = rec R -> abs a -> + Leaf + Branch(R(a)) in
+type U = rec R -> rec S -> abs a, b -> (R(a, b), S(b, a)) in
+type V = rec R -> abs a -> R in
+let x : rec R -> abs a -> R(a) = ? in x|},
           ),
         ];
         List.iter(

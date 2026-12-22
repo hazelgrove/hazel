@@ -4927,10 +4927,14 @@ and resolved_utyp_to_info_map =
       );
     add(~typ_kind=TypKind.Type, m);
   | Rec(utpat, tbody) =>
+    /* The kind of the body, whatever is expected here: the `rec` is marked
+       if it is not the kind it should have, and its body is not again. */
+    let typ_kind = Kinding.kind_of_typ(ctx, utyp);
     switch (TPat.tyvar_of_utpat(utpat)) {
     | Some(name) =>
       let m =
         utpat_to_info_map(
+          ~alias_kind=typ_kind,
           ~ctx,
           ~ancestors=ancestors_inclusive,
           TPat.rename(TyVar.of_written(TyVar.written(name)), utpat),
@@ -4941,36 +4945,35 @@ and resolved_utyp_to_info_map =
         Typ.bind_named(
           ctx,
           ~name,
+          ~typ_kind,
           TPat.unwrap_parens(utpat),
           Singleton(utyp),
         );
-      let (body_info, m) =
+      let m =
         resolved_utyp_to_info_map(
           tbody,
           ~ctx=body_ctx,
           ~ancestors=ancestors_inclusive,
-          ~expects=TypeExpected,
+          ~expects=AnyKindExpected,
           m,
-        );
-      add(
-        ~typ_kind=body_info.typ_kind,
-        ~warnings=Warning.rec_type(ctx, utpat, utyp),
-        m,
-      );
+        )
+        |> snd;
+      add(~typ_kind, ~warnings=Warning.rec_type(ctx, utpat, utyp), m);
     | None =>
-      let (body_info, m) =
+      let m =
         resolved_utyp_to_info_map(
           tbody,
           ~ctx,
           ~ancestors=ancestors_inclusive,
-          ~expects=TypeExpected,
+          ~expects=AnyKindExpected,
           m,
-        );
+        )
+        |> snd;
       let m =
         utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m)
         |> snd;
-      add(~typ_kind=body_info.typ_kind, m);
-    }
+      add(~typ_kind, m);
+    };
   | Sig(items) =>
     let m =
       List.fold_left(
@@ -5005,7 +5008,8 @@ and utpat_to_info_map =
     : (Info.tpat, Map.t) => {
   /* `at_alias_head`: this is the tpat of a `type … = …` declaration,
      the only place the `T(a, b)` form (`TPat.Param`) is allowed.
-     `alias_kind`: the alias's kind, as computed by `TyAlias`.
+     `alias_kind`: the alias's kind, as computed by `TyAlias`, or that of a
+     `rec`, whose variable names it as an alias does.
      `duplicate_binders`: names bound more than once by the enclosing
      binder list (`poly a, a`) or alias head (`type E(a, a)`); a `Var`
      among them is marked, as duplicate pattern variables are. */
@@ -5046,7 +5050,7 @@ and utpat_to_info_map =
               })
             : Message.TypeParameter({
                 name,
-                kind: TypKind.Type,
+                kind: Option.value(alias_kind, ~default=TypKind.Type),
               }),
         ),
       );
