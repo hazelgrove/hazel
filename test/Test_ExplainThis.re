@@ -985,7 +985,9 @@ let program_faults = (ex: Web.ExplainThisForm.example): list(string) => {
   let holes =
     String.is_empty(text) || String.mem(text, '?')
       ? [fault("has a hole or does not parse")] : [];
-  let has_error = !List.is_empty(Statics.Map.error_ids(statics(program)));
+  let info_map = statics(program);
+  let error_ids = Statics.Map.error_ids(info_map);
+  let has_error = !List.is_empty(error_ids);
   let error =
     Bool.equal(has_error, says("error"))
       ? []
@@ -994,6 +996,32 @@ let program_faults = (ex: Web.ExplainThisForm.example): list(string) => {
           has_error
             ? "has a static error its caption does not mention"
             : "has no static error, but its caption mentions one",
+        ),
+      ];
+  /* The one kind of error that captions name: another error would otherwise
+     stand in for it. */
+  let marks =
+    List.concat_map(error_ids, ~f=id =>
+      Id.Map.find(info_map, id)
+      |> Option.value_map(~default=[], ~f=Info.marks_of)
+    );
+  let inexhaustive =
+    !List.is_empty(marks)
+    && List.for_all(
+         marks,
+         ~f=
+           fun
+           | Language.Mark.InexhaustiveMatch(_) => true
+           /* This asks for one constructor: no other one, present or future,
+              is it. */
+           | _ => false,
+       );
+  let kind =
+    Bool.equal(inexhaustive, says("inexhaustive match error"))
+      ? []
+      : [
+        fault(
+          "does not have an inexhaustive match as its only error, or does not say so",
         ),
       ];
   let result =
@@ -1059,7 +1087,7 @@ let program_faults = (ex: Web.ExplainThisForm.example): list(string) => {
           ),
         ];
     };
-  holes @ error @ result @ tests @ stop;
+  holes @ error @ kind @ result @ tests @ stop;
 };
 
 /* Ids that no checked example has: most have no example at all, and no
