@@ -441,11 +441,55 @@ let rec module_body_with_id = (~id, exp: Exp.t): Exp.t => {
   switch (term) {
   | Let(p, def, body) =>
     Let(p, def, module_body_with_id(~id, body)) |> rewrap
-  | TyAlias(tpat, typ, body) =>
-    TyAlias(tpat, typ, module_body_with_id(~id, body)) |> rewrap
-  | Parens(inner) => Parens(module_body_with_id(~id, inner)) |> rewrap
   | Tuple(_) => IdTagged.fast_copy(id, exp)
-  | _ => exp
+  /* Lowering ends a module in its export record, under one `let` for each
+     item (a type item elaborates to its body), so nothing else is on the
+     way to it. */
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Parens(_)
+  | Projector(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_)
+  | ModuleExp(_) => exp
   };
 };
 
@@ -523,6 +567,8 @@ let moduleexp_elab = (~def_elab_direct: Exp.t, expanded_elab: Exp.t): Exp.t => {
   switch (expanded_term) {
   | Let(p_elab, _, body_elab) =>
     Let(p_elab, def_elab_direct, body_elab) |> expanded_rewrap
+  /* A ModuleExp expands to a `let`, and the elaboration of a `let` is one,
+     so no other term, now or later, gets here. */
   | _ => expanded_elab
   };
 };
