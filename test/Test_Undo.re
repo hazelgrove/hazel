@@ -206,7 +206,9 @@ let stepper_exp =
     Haz3lcore.Parser.to_term("(1 + 2) + (3 + 4)", ~root=Language.Sort.Exp)
     |> Option.value_exn
   );
-let calculate_stepper = (m: StepperView.Model.t): StepperView.Model.t =>
+let calculate_stepper =
+    (~exp=Lazy.force(stepper_exp), m: StepperView.Model.t)
+    : StepperView.Model.t =>
   StepperView.Update.calculate(
     ~settings=Util.Calc.OldValue(Language.CoreSettings.on),
     ~ctx=
@@ -216,7 +218,7 @@ let calculate_stepper = (m: StepperView.Model.t): StepperView.Model.t =>
           Language.Builtins.closure_env,
         ),
       ),
-    Util.Calc.OldValue(Lazy.force(stepper_exp)),
+    Util.Calc.OldValue(exp),
     m,
   );
 let rec last_step = (s: StepperBase.step_model): StepperBase.step_model =>
@@ -250,6 +252,45 @@ let has_caches = (m: StepperView.Model.t): bool =>
     Sexp.to_string(StepperView.Model.sexp_of_t(m)),
     ~substring="Calculated",
   );
+/* has_caches for a proof: the editors of an induction have no sexp. */
+let caches_dropped = (m: StepperView.Model.t): bool => {
+  let pending = (c: Util.Calc.saved(_)) =>
+    switch (c) {
+    | Pending => true
+    | Calculated(_) => false
+    };
+  let stale = (e: CodeEditable.Model.t) =>
+    phys_equal(
+      e.editor.syntax,
+      Lazy.force(CodeWithStatics.Model.stale_syntax),
+    )
+    && phys_equal(e.statics, Haz3lcore.CachedStatics.empty);
+  let rec step = (s: StepperBase.step_model) =>
+    pending(s.expr)
+    && pending(s.editor)
+    && pending(s.editor_info_map)
+    && step_kind(s.step_kind)
+    && Option.for_all(s.next_step, ~f=step)
+  and step_kind = (k: StepperBase.step_kind_model) =>
+    switch (k) {
+    | SingleStep(s) => pending(s.evalobj) && pending(s.next_exp)
+    | InductionStep(s) =>
+      stale(s.scrut)
+      && pending(s.result)
+      && List.for_all(s.cases, ~f=case =>
+           stale(case.pattern) && pending(case.inner_ctx) && step(case.step)
+         )
+    | ForallStep(s) =>
+      pending(s.inner_exp)
+      && pending(s.inner_ctx)
+      && pending(s.result_function)
+      && step(s.inner_stepper)
+    | MissingStep(s) => pending(s.next_steps) && pending(s.full_exp)
+    | AxiomStep(s) => pending(s.next_exp)
+    | AlgebriteStep(s) => pending(s.next_exp)
+    };
+  pending(m.cached_elab_subst) && step(m.root);
+};
 let rewrite_editor = (m: StepperView.Model.t): CodeEditable.Model.t =>
   switch (last_step(m.root).step_kind) {
   | MissingStep({ open_box: RewritesOpen({ editor, _ }), _ }) => editor
@@ -377,6 +418,78 @@ let tests = (
           );
         | _ => fail("expected one Tutorial exercise")
         };
+      },
+    ),
+    test_case(
+      "a finished lesson keeps its check mark in an old entry",
+      `Quick,
+      () => {
+        let m = mk_model();
+        let lesson =
+          TutorialMode.Model.of_spec(
+            ~settings=m.current.globals.settings.core,
+            ~instructor_mode=false,
+            List.hd_exn(TutorialSettings.lessons),
+          );
+        let test_map: Language.TestMap.t = [
+          (
+            marker_id,
+            [
+              {
+                exp: Language.Exp.fresh(EmptyHole),
+                status: Pass,
+                hint: "",
+              },
+            ],
+          ),
+        ];
+        let hidden_tests: CellEditor.Model.t = {
+          ...lesson.cells.hidden_tests,
+          result: {
+            ...EvalResult.Model.init,
+            dynamics:
+              Util.Calc.Calculated(
+                Some({
+                  probe_map: Language.Sample.Map.empty,
+                  test_results: Language.TestResults.mk_results(test_map),
+                  theorems: [],
+                }),
+              ),
+          },
+        };
+        let finished: TutorialMode.Model.t = {
+          ...lesson,
+          cells: {
+            ...lesson.cells,
+            hidden_tests,
+          },
+        };
+        /* the lesson on screen is another one, so undo won't evaluate
+           the finished one again */
+        let editors: Editors.Model.t =
+          Tutorial({
+            current: 0,
+            exercises: [lesson, finished],
+          });
+        let old =
+          History.slim(
+            ~drop_results=true,
+            {
+              ...m.current,
+              editors,
+              selection: Editors.Selection.default_selection(editors),
+            },
+          );
+        let marks =
+          switch (old.editors) {
+          | Tutorial({ exercises, _ }) =>
+            List.map(exercises, ~f=TutorialMode.Model.all_tests_passed)
+          | Scratch(_)
+          | Documentation(_)
+          | Exercises(_)
+          | Config(_) => fail("expected Tutorial")
+          };
+        check(list(bool), "check marks", [false, true], marks);
       },
     ),
     test_case(
@@ -968,6 +1081,67 @@ let tests = (
       },
     ),
     test_case(
+      "dropping a proof's caches reaches inside forall and induction steps",
+      `Quick,
+      () => {
+        let goal =
+          Haz3lcore.Parser.to_term(
+            "fun x -> x + 1 == 1 + x",
+            ~root=Language.Sort.Exp,
+          )
+          |> Option.value_exn;
+        let calculate = calculate_stepper(~exp=goal);
+        /* An action on the proof under the first forall step. A step of any
+           other kind has its next step beside it, so the walk goes on there. */
+        let rec under_forall =
+                (s: StepperBase.step_model, a): StepperBase.step_action =>
+          switch (s.step_kind, s.next_step) {
+          | (ForallStep(_), _) => StepKindAction(ForallStep(InnerExp(a)))
+          | (_, Some(next)) => NextStep(under_forall(next, a))
+          | (_, None) => fail("expected a forall step")
+          };
+        let update = (a, m: StepperView.Model.t) =>
+          StepperView.Update.update(~settings=Settings.Model.init, a, m).model
+          |> calculate;
+        let in_proof = (a, m: StepperView.Model.t) =>
+          update(under_forall(m.root, a), m);
+        let proof =
+          calculate(StepperView.Model.init)
+          |> update(AddForall)
+          |> in_proof(AddInduction(None))
+          |> in_proof(
+               StepKindAction(
+                 InductionStep(ScrutUpdate(Perform(Insert("x")))),
+               ),
+             )
+          |> in_proof(StepKindAction(InductionStep(AddCase)))
+          |> in_proof(
+               StepKindAction(
+                 InductionStep(
+                   CaseUpdate(0, PatternUpdate(Perform(Insert("7")))),
+                 ),
+               ),
+             );
+        let dropped = StepperView.Model.drop_caches(proof);
+        check(string, "proof kept", steps_of(proof), steps_of(dropped));
+        check(bool, "caches before", false, caches_dropped(proof));
+        check(bool, "no step keeps a cache", true, caches_dropped(dropped));
+        let restored = calculate(dropped);
+        check(
+          string,
+          "calculate rebuilds the same proof",
+          steps_of(proof),
+          steps_of(restored),
+        );
+        check(
+          option(bool),
+          "with the same verdict",
+          StepperView.Model.get_validity(proof),
+          StepperView.Model.get_validity(restored),
+        );
+      },
+    ),
+    test_case(
       "restoring a derivation exercise rebuilds its statics",
       `Quick,
       () => {
@@ -1060,7 +1234,7 @@ let tests = (
       },
     ),
     test_case(
-      "undo and redo leave no statics refresh pending",
+      "undo and redo do not force a statics refresh",
       `Quick,
       () => {
         CodeWithStatics.StaticsDebounce.force_on_next := false;
