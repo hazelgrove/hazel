@@ -47,9 +47,11 @@ let tests = (
               ~f_exp=
                 (continue, e: Language.Exp.t) => {
                   switch (e.term) {
-                  | FixF({term: Var(_), _}, _, _) => bare := bare^ + 1
                   | FixF({term: Asc(_), _}, _, _) =>
                     ascribed := ascribed^ + 1
+                  | FixF(_) => bare := bare^ + 1
+                  /* Only fixpoints are counted: whatever the other forms
+                     are, map_term goes on to the ones inside them. */
                   | _ => ()
                   };
                   continue(e);
