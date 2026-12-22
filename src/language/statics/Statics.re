@@ -2614,9 +2614,16 @@ and uexp_to_info_map =
       /* The elaborated binder keeps the type it is written with, so the
          body is ascribed with what it was checked against, and the fix has
          the binder's syn type. Where that does not fit ana, the binder is
-         marked for it, and the fix only settles on ana. */
+         marked for it, and the fix only settles on ana. The type is
+         normalized, as in any ascription: evaluation has no context to look
+         an alias up in. */
       let elab_term =
-        FixF(p_elab, Asc(e_elab, body_ana) |> Exp.fresh, env) |> rewrap;
+        FixF(
+          p_elab,
+          Asc(e_elab, Typ.normalize(ctx, body_ana)) |> Exp.fresh,
+          env,
+        )
+        |> rewrap;
       add(
         ~elab_term,
         ~elab_syn_ty=p'.syn_ty,

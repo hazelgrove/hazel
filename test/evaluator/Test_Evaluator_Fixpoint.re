@@ -62,6 +62,21 @@ let tests = (
       {|let p : [?] = fix [x : String, y : Bool] -> ["s", true] in case p | [a, b] => b | _ => false end|},
     ),
     runs(
+      "a recursive function, where an alias is expected",
+      "5",
+      "type T = (Int, Int -> Int) in let p : T = fix (x, f) -> (1, fun n -> if n < 1 then 5 else f(n - 1)) in let (_, g) = p in g(2)",
+    ),
+    runs(
+      "a recursive function, where an alias is expected of it",
+      "5",
+      "type T = Int -> Int in let p : (Int, T) = fix (x, f) -> (1, fun n -> if n < 1 then 5 else f(n - 1)) in let (_, g) = p in g(2)",
+    ),
+    runs(
+      "only a variable, where an alias is expected",
+      "5",
+      "type T = Int -> Int in let g : T = fix f -> fun n -> if n < 1 then 5 else f(n - 1) in g(2)",
+    ),
+    runs(
       "labels on mutually recursive functions",
       "true",
       {|let (even, odd) : (Int -> Bool, Int -> Bool) =
