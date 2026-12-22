@@ -240,19 +240,45 @@ let bound_qualified_aps =
     ctx.entries,
   );
 
-/* Suggest bound type aliases in type annotations or definitions */
-let typ_context_entries = (ctx: Ctx.t): list(TyDiSuggestion.t) =>
+/* Suggest the type variables and aliases in ctx, each by the kind it has and
+   the one its place expects. Where a type is expected, a type function is
+   suggested as a function in an expression is, with the parenthesis of its
+   arguments: however many lists of them it takes, applied to them all it is
+   a type. Where any kind fits, as in an alias's definition, everything
+   stands alone. */
+let bound_types =
+    (expects: TypExpectation.t, ctx: Ctx.t): list(TyDiSuggestion.t) => {
+  let suggest = content =>
+    Some({
+      content,
+      strategy: Typ(FromCtx),
+    });
   List.filter_map(
     ~f=
       fun
-      | Ctx.TVarEntry({ kind: Singleton(_), name, _ }) =>
-        Some({
-          content: TyVar.written(name),
-          strategy: Typ(FromCtx),
-        })
-      | _ => None,
+      | Ctx.TVarEntry({ typ_kind, name, _ }) => {
+          let name = TyVar.written(name);
+          switch (expects, typ_kind) {
+          | (AnyKindExpected, Unknown | Type | Arrow(_))
+          | (TypeExpected | ProductExpected, Unknown | Type) => suggest(name)
+          | (TypeExpected | ProductExpected, Arrow(_)) =>
+            suggest(name ++ "(")
+          /* A label or a constructor goes here, and not a type. */
+          | (
+              LabelExpected(_) | LabelProjectionExpected(_) |
+              ConstructorExpected(_) |
+              VariantExpected(_),
+              Unknown | Type | Arrow(_),
+            ) =>
+            None
+          };
+        }
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | LivelitEntry(_) => None,
     ctx.entries,
   );
+};
 
 /* NOTE(perf): suggest_variable and suggest_lookahead_variable each iterate
  * over ctx.entries multiple times (currently ~7 passes in suggest_variable,
@@ -277,7 +303,7 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
     free_variables(ana, ctx, co_ctx)
     @ bound_constructors(pat_position, ana, ctx)
     @ bound_constructor_aps(pat_position, ana, ctx)
-  | InfoTyp(_) => typ_context_entries(ctx)
+  | InfoTyp({ expects, _ }) => bound_types(expects, ctx)
   | _ => []
   };
 };
