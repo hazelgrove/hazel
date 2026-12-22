@@ -65,7 +65,11 @@ let self_typed = (name, program) =>
         list(string),
         "sub-expressions whose elaboration synthesizes another type",
         [],
-        Test_Statics_Properties.differing_subs(statics(exp), exp)
+        Test_Statics_Properties.differing_subs(
+          ~checked_modules=true,
+          statics(exp),
+          exp,
+        )
         |> List.map(~f=Test_Statics_Properties.show_syn_disagreement),
       );
     },
