@@ -46,10 +46,10 @@ let dot = 22 |> left_associative;
 let ap = 23;
 // _____(x)
 // 5 : _____
-let asc = 24 |> left_associative;
-// _____ : T
 // - _____
-let neg = 25;
+let neg = 24;
+let asc = 25 |> left_associative;
+// _____ : T
 // _____ ** 2
 let power = 26 |> right_associative;
 // 2 ** _____
