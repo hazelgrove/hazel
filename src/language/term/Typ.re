@@ -1091,8 +1091,8 @@ type var_occurrence = {
   shadowed: bool,
 };
 
-/* show_vars_in, for types with their written type functions applied. */
-let show_vars_in_applied =
+/* show_vars_in, for types in the form they are displayed in. */
+let show_vars_in_displayed =
     (~ctx: Ctx.t=Ctx.empty, tys: list(t)): (t => (t, Id.Map.t(shown_var))) => {
   let same_written = (x, y) =>
     String.equal(TyVar.written(x), TyVar.written(y));
@@ -1163,38 +1163,8 @@ let show_vars_in_applied =
     | Sum(sm) => ConstructorMap.free_variables(occurrences(ctx), sm)
     | Prod(tys)
     | TypTuple(tys) => List.concat_map(tys, ~f=occurrences(ctx))
-    | Sig(items) =>
-      let members =
-        List.filter_map(items, ~f=(item: TermBase.Sig.t) =>
-          switch (item.term) {
-          | SigType(tp, ty) =>
-            let (head, params) =
-              switch (TPat.unwrap_parens(tp).term) {
-              | Param(head, params) => (head, params)
-              | Var(_)
-              | Tuple(_)
-              | Parens(_)
-              | Invalid(_)
-              | EmptyHole
-              | MultiHole(_) => (tp, [])
-              };
-            Some((head, params, ty));
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_)
-          | SigLet(_) => None
-          }
-        );
-      let ctx =
-        List.fold(members, ~init=ctx, ~f=(ctx, (head, _, _)) =>
-          bind(ctx, head)
-        );
-      List.concat_map(members, ~f=((head, params, _)) =>
-        binders(head) @ List.concat_map(params, ~f=binders)
-      )
-      @ List.concat_map(members, ~f=((_, params, ty)) =>
-          occurrences(List.fold(params, ~init=ctx, ~f=bind), ty)
-        );
+    /* Displayed as the labeled tuple it describes (as_displayed) */
+    | Sig(_) => []
     };
   /* A tag shows the start of its site's id: three characters, or as many
      more as tell apart the sites tagged under one written name. */
@@ -1843,15 +1813,6 @@ let rec apply_written_abs = (ty: t): t =>
     ty,
   );
 
-/* Applied first, as applying can put a variable under a binder that shadows
-   it, and repeats nodes, each copy of which is to have ids of its own. */
-let show_vars_in =
-    (~ctx: option(Ctx.t)=?, tys: list(t)): (t => (t, Id.Map.t(shown_var))) => {
-  let show =
-    show_vars_in_applied(~ctx?, List.map(tys, ~f=apply_written_abs));
-  ty => show(apply_written_abs(ty));
-};
-
 /* Keep argument groups intact: R(a, b)(c) has two beta steps. */
 type recursive_spine = {
   head: t,
@@ -2468,6 +2429,18 @@ and sig_fields =
     | MultiHole(_) => sig_fields(ctx, members, items)
     };
   };
+
+let as_displayed = (ty: t): t =>
+  ty |> desugar_sig(Ctx.empty) |> apply_written_abs;
+
+/* Put in the form they are displayed in first, as applying can put a variable
+   under a binder that shadows it, and as both steps repeat nodes, each copy of
+   which is to have ids of its own. */
+let show_vars_in =
+    (~ctx: option(Ctx.t)=?, tys: list(t)): (t => (t, Id.Map.t(shown_var))) => {
+  let show = show_vars_in_displayed(~ctx?, List.map(tys, ~f=as_displayed));
+  ty => show(as_displayed(ty));
+};
 
 let rec normalize =
         (~rec_counter=0, ~expand=_ => true, ~apply=true, ctx: Ctx.t, ty: t): t => {

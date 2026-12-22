@@ -211,11 +211,10 @@ type shown_var = {
    use is read as written where it occurs, under ctx and the binders of the
    type around it, and is tagged when its written name means another
    binding there: one a later binding in ctx or a binder around it
-   shadows. A binder is not tagged. A signature's type member is taken to
-   scope over the whole signature. Of the names nothing binds that share a
+   shadows. A binder is not tagged. Of the names nothing binds that share a
    written name, all but the one written as is are tagged. The types are
-   taken as displayed (apply_written_abs), and each node then gets ids of
-   its own, in place of the temporary id, Id.invalid, as
+   taken as displayed (as_displayed), and each node then gets ids of its
+   own, in place of the temporary id, Id.invalid, as
    replace_temp gives them, and of ids an earlier node holds, as
    uniquify_ids does: the function returns the type with them, which the
    map names. */
@@ -287,12 +286,14 @@ let unroll: (Ctx.t, t) => option(t);
    function (looking through parens). */
 let beta: (t, t) => option(t);
 
-/* ty as it is displayed: each application of a written type function
-   reduced, so that `(abs a -> [a])(Int)` reads `[Int]`. A module exports its
-   types with such applications (ModuleHelpers.expand_locals). This needs no
-   context and expands no name: `Option(Int)`, `M.T(Int)` and a recursive
-   family's application stay as they are. */
-let apply_written_abs: t => t;
+/* ty in the form it is displayed in: each signature as the labeled tuple type
+   it describes (desugar_sig), and then each application of a written type
+   function reduced, so that `(abs a -> [a])(Int)` reads `[Int]`. A signature's
+   member with parameters is so applied at each of its uses, and a module
+   exports its types with such applications (ModuleHelpers.expand_locals).
+   This needs no context and expands no name: `Option(Int)`, `M.T(Int)` and a
+   recursive family's application stay as they are. */
+let as_displayed: t => t;
 
 /* The Rec at the head of zero or more type applications. */
 let recursive_head: t => option(t);

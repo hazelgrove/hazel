@@ -7,11 +7,10 @@ type t = {
 
 let prepare = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
   let (typ, _) =
-    /* Desugaring puts a signature's type function at its uses, applied, and
-       applying one can leave an implicit `poly` outermost. */
+    /* Applying a type function can leave an implicit `poly` outermost, so
+       that is asked of the type as displayed. */
     typ
-    |> Typ.desugar_sig(Ctx.empty)
-    |> Typ.apply_written_abs
+    |> Typ.as_displayed
     |> (
       settings.show_implicit_quantifiers
         ? Fun.id : ImplicitQuantification.strip_typ

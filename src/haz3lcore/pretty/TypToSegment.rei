@@ -1,12 +1,12 @@
 /* Printing a type as a segment, and naming the tokens it printed as.
 
-   A type is first put into the form it prints in -- applications of written
-   type functions reduced (Typ.apply_written_abs), an unknown written as a
-   token made a plain unknown (Typ.forget_tokens), Sig desugared to labeled
-   tuples, parens inserted as real nodes, every node carrying the ids PadIds
-   says printing it consumes, each naming one node. Preparing adds nodes that
-   carry tokens of their own, so the ids here name that form, not the type
-   passed in. */
+   A type is first put into the form it prints in -- signatures desugared to
+   labeled tuples and written type functions applied (Typ.as_displayed), then
+   an outermost implicit `poly` removed if the settings hide it, an unknown
+   written as a token made a plain unknown (Typ.forget_tokens), parens
+   inserted as real nodes, every node carrying the ids PadIds says printing it
+   consumes, each naming one node. Preparing adds nodes that carry tokens of
+   their own, so the ids here name that form, not the type passed in. */
 
 open Language;
 

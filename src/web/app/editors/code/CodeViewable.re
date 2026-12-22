@@ -67,7 +67,9 @@ let view_typ_with =
          (~implicit_tp: option(Language.TPat.t), Language.Typ.t) => Node.t,
       typ: Language.Typ.t,
     )
-    : Node.t =>
+    : Node.t => {
+  /* What a type is displayed as decides what is outermost in it. */
+  let typ = Language.Typ.as_displayed(typ);
   if (!show_implicit && !globals.settings.core.show_implicit_quantifiers) {
     switch (Language.ImplicitQuantification.split_implicit_poly(typ)) {
     | Some((tp, body)) => plain(~implicit_tp=Some(tp), body)
@@ -99,6 +101,7 @@ let view_typ_with =
     | None => plain(~implicit_tp=None, typ)
     };
   };
+};
 
 let view_typ =
     (

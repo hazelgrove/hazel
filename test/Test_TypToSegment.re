@@ -17,6 +17,15 @@ open Language;
 let settings =
   ProjectorInfo.seg_settings(~inline=true, ~show_implicit_quantifiers=true);
 
+let typ = (src: string): Typ.t =>
+  switch (
+    Parser.to_segment(src, ~root=Typ)
+    |> Option.map(~f=MakeTerm.for_projection)
+  ) {
+  | Some(Some(Typ(t))) => t
+  | _ => Alcotest.failf("could not parse the type `%s`", src)
+  };
+
 /* The three places that turn a signature into a labeled tuple type
    (desugar_sig, normalize and the type printer) agree on what its type
    members stand for (2955/F16). The names are as written: no
@@ -77,6 +86,31 @@ let signature_tests = [
         );
       },
     )
+  ),
+  test_case(
+    "a member with parameters is applied, or kept applied, as any type is",
+    `Quick,
+    () => {
+      let sig_ =
+        typ(
+          "{ type F(a) = [a]; let x : F(Int); let y : F(F(Int)); let f : F }",
+        );
+      let normalized = (~apply) =>
+        Typ.pretty_print(Typ.normalize(~apply, Ctx.empty, sig_));
+      check(
+        string,
+        "applied",
+        "(x=[Int], y=[[Int]], f=abs a -> [a])",
+        normalized(~apply=true),
+      );
+      /* Only the outermost application is kept. */
+      check(
+        string,
+        "kept",
+        "(x=(abs a -> [a])(Int), y=(abs a -> [a])([Int]), f=abs a -> [a])",
+        normalized(~apply=false),
+      );
+    },
   ),
   test_case(
     "a member's definition is not captured by a binder at its use",
@@ -174,15 +208,6 @@ let group_regions =
 /* A type written as source, so a test reads as the type it is about. Not for
    types whose construction carries something the parser cannot express --
    constructor annotations, ids shared with a context. */
-let typ = (src: string): Typ.t =>
-  switch (
-    Parser.to_segment(src, ~root=Typ)
-    |> Option.map(~f=MakeTerm.for_projection)
-  ) {
-  | Some(Some(Typ(t))) => t
-  | _ => Alcotest.failf("could not parse the type `%s`", src)
-  };
-
 /* The regions of the printed type, each tagged with the classes Code.re
    would give it. */
 let classify_regions =
@@ -638,7 +663,137 @@ let printed_vars = (~ctx=?, typ: Typ.t): list((string, string)) => {
   );
 };
 
+/* An implicit `poly a -> body`. */
+let implicit_poly = (body: Typ.t): Typ.t =>
+  IdTagged.mk_internal(
+    [Id.mk_implicit()],
+    Poly(
+      IdTagged.mk_internal(
+        [Id.mk_implicit()],
+        Var(TyVar.of_written("a")): TPat.term,
+      ),
+      body,
+    ): Typ.term,
+  );
+
+let applied_tests = [
+  test_case(
+    "written type functions are applied around and under an implicit poly",
+    `Quick,
+    () => {
+      let print = (~show_implicit_quantifiers, ty) => {
+        let segment =
+          TypToSegment.typ_to_segment(
+            ~settings=
+              ProjectorInfo.seg_settings(
+                ~inline=true,
+                ~show_implicit_quantifiers,
+              ),
+            ty,
+          );
+        check(
+          bool,
+          "an id names two tiles",
+          false,
+          List.contains_dup(tile_ids(segment), ~compare=Id.compare),
+        );
+        Printer.of_segment(~holes="?", segment);
+      };
+      List.iter(
+        [
+          (
+            implicit_poly(typ("(abs b -> (b, b))([a])")),
+            "([a], [a])",
+            "poly a -> ([a], [a])",
+          ),
+          (
+            implicit_poly(
+              typ("{ type F(b) = (b, b); let x : F(a); let y : F(a) }"),
+            ),
+            "(x=(a, a), y=(a, a))",
+            "poly a -> (x=(a, a), y=(a, a))",
+          ),
+          /* What a type prints as decides what is outermost in it. */
+          (
+            Typ.temp(
+              TypParamAp(typ("abs b -> b"), implicit_poly(typ("a -> a"))),
+            ),
+            "a -> a",
+            "poly a -> a -> a",
+          ),
+          (
+            Typ.temp(
+              TypParamAp(
+                typ("abs b -> (b, b)"),
+                implicit_poly(typ("a -> a")),
+              ),
+            ),
+            "((poly a -> a -> a), (poly a -> a -> a))",
+            "((poly a -> a -> a), (poly a -> a -> a))",
+          ),
+        ],
+        ~f=((ty, hidden, shown)) => {
+          check(
+            string,
+            "hidden",
+            hidden,
+            print(~show_implicit_quantifiers=false, ty),
+          );
+          check(
+            string,
+            "shown",
+            shown,
+            print(~show_implicit_quantifiers=true, ty),
+          );
+        },
+      );
+    },
+  ),
+];
+
 let shown_var_tests = [
+  test_case(
+    "a signature's member is tagged at each of its uses",
+    `Quick,
+    () => {
+      /* `X` bound twice; the signature's items mean the first. */
+      let x = TyVar.of_written("X");
+      let ctx =
+        List.fold(
+          [
+            (x, "5b7a0000-0000-4000-8000-000000000000"),
+            (
+              TyVar_Util.renamed("X", 1),
+              "077c0000-0000-4000-8000-000000000000",
+            ),
+          ],
+          ~init=Ctx.empty,
+          ~f=(ctx, (name, id)) =>
+          Ctx.extend_tvar(
+            ctx,
+            {
+              name,
+              id: Id.v(id),
+              kind: Abstract,
+              typ_kind: TypKind.Type,
+            },
+          )
+        );
+      let shown = src => printed_vars(~ctx, typ(src));
+      check(
+        list(pair(string, string)),
+        "a member",
+        [("X", "X~5b7"), ("X", "X~5b7")],
+        shown("{ type T = X; let p : T; let q : T }"),
+      );
+      check(
+        list(pair(string, string)),
+        "a member with a parameter",
+        [("X", "X~5b7"), ("X", "X~5b7"), ("X", "X~5b7")],
+        shown("{ type F(a) = (a, X); let p : F(X); let q : F(Int) }"),
+      );
+    },
+  ),
   test_case(
     "each binder shown is the tile printing it, even when the type repeats it",
     `Quick,
@@ -785,6 +940,7 @@ let shown_var_tests = [
 let tests = [
   ("TypToSegment.Signatures", signature_tests),
   ("TypToSegment.Regions", region_tests),
+  ("TypToSegment.Applied", applied_tests),
   ("TypToSegment.ShownVars", shown_var_tests),
   (
     "TypToSegment.Ids",

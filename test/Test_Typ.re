@@ -2432,7 +2432,7 @@ let type_function_tests = {
                 string,
                 src,
                 shown,
-                Typ.pretty_print(Typ.apply_written_abs(parse(src))),
+                Typ.pretty_print(Typ.as_displayed(parse(src))),
               ),
           [
             ("(abs a -> a)(Int)", "Int"),
@@ -2469,7 +2469,7 @@ let type_function_tests = {
           typ,
           "the argument b is not the poly's",
           parse("poly c -> (b, c)"),
-          Typ.apply_written_abs(parse("(abs a -> poly b -> (a, b))(b)")),
+          Typ.as_displayed(parse("(abs a -> poly b -> (a, b))(b)")),
         )
       ),
       test_case("canonicalize keeps an applied alias compact", `Quick, () =>
