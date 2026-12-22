@@ -134,5 +134,6 @@ let same_for_history = (kind: ProjectorCore.Kind.t, a: string, b: string) =>
   | Keybinding
   | Color
   | Table
-  | Csv => String.equal(a, b)
+  | Csv
+  | HTML => String.equal(a, b)
   };
