@@ -803,5 +803,75 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
         );
       },
     ),
+    test_case(
+      "a recursive family compares the same before and after it is reduced",
+      `Quick,
+      () => {
+        /* `A` keeps no recursion once reduced, so `A(Bool)` unfolds to Int;
+           one family is compared by its arguments all the same. */
+        let { ctx, ana, _ }: Info.exp =
+          info_where(
+            statics(
+              parse_exp(
+                {|type Fst(t, u) = t in type A(t) = Fst(Int, A(t)) in let x : (A(Bool), A(Int)) = ? in x|},
+              ),
+            ),
+            fun
+            | EmptyHole => true
+            | _ => false,
+          );
+        let forms = ty => [ty, Typ.weak_head_normalize(ctx, ty)];
+        switch (Typ.weak_head_normalize(ctx, ana).term) {
+        | Prod([a, b]) =>
+          List.iter(forms(a), ~f=a =>
+            List.iter(
+              forms(b),
+              ~f=b => {
+                let check = (a, b) =>
+                  check(
+                    bool,
+                    Typ.pretty_print(a) ++ " ~ " ++ Typ.pretty_print(b),
+                    false,
+                    Typ.is_consistent(ctx, a, b),
+                  );
+                check(a, b);
+                check(b, a);
+              },
+            )
+          )
+        | _ => fail("the annotation is a pair")
+        };
+      },
+    ),
+    test_case(
+      "== asks only about the field a projection names",
+      `Quick,
+      () => {
+        let errors = (expected, src) =>
+          check(
+            int,
+            src,
+            expected,
+            List.length(errors(statics(parse_exp(src)))),
+          );
+        errors(
+          0,
+          {|type P = (a=Int, f=Int -> Int) in let x : P.a = 1 in x == x|},
+        );
+        errors(
+          1,
+          {|type P = (a=Int, f=Int -> Int) in let g : P.f = fun x -> x in g == g|},
+        );
+        /* An extension replaces the fields it names. */
+        errors(
+          0,
+          {|type P = (a=Int, f=Int -> Int) ... (f=Int) in let p : P = (a=1, f=2) in p == p|},
+        );
+        errors(
+          1,
+          {|type P = (a=Int, f=Int) ... (f=Int -> Int) in let p : P = (a=1, f=fun x -> x) in p == p|},
+        );
+      },
+    ),
   ],
 );

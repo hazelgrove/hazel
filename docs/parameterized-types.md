@@ -454,8 +454,9 @@ transformation of `arg`.
 - `get_sum_constructors` calls `unfold_family` on `TypParamAp(Rec, _)` to
   extract the constructor map for a parameterized recursive type.
 - `meet` compares two `TypParamAp(Rec, _)` structurally (same `Rec`, meet
-  arguments) and falls back to one-step unfolding when one side is a
-  `Sum`/`Rec` form that needs to be rolled into the other's shape.
+  arguments), once any other application facing one has been reduced, and
+  falls back to one-step unfolding when one side is a `Sum`/`Rec` form that
+  needs to be rolled into the other's shape.
 - `normalize` treats `TypParamAp(Rec(_, TypAbs(_, _)), _)` as a normal form,
   so recursive types do not infinitely expand.
 - Constructor elaboration carries the canonical

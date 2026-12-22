@@ -2060,7 +2060,11 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
 
     (
       switch (normalized_ty.term, label.term) {
-      | (Prod(tys), Label(l)) => project_type(tys, l)
+      | (Prod(tys), Label(l)) =>
+        project_type(tys, l)
+        |> Option.map(
+             ~f=weak_head_normalize(~rec_counter=rec_counter + 1, ctx),
+           )
       | _ => None // It would be better to do this via a more direct error recovery mechanism in statics
       }
     )
@@ -2348,7 +2352,6 @@ let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
     | Parens(t)
     | Projector(_, t)
     | TupLabel(_, t)
-    | ProdProjection(t, _)
     | List(t) => visit(t)
     | Arrow(_)
     | Poly(_)
@@ -2426,7 +2429,10 @@ let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
           | Variant(_, _, None)
           | BadEntry(_) => false,
       )
-    | ProdExtension(t1, t2) => visit(t1) || visit(t2)
+    /* What the projection names and the extension leaves, not the fields
+       either drops. */
+    | ProdProjection(_)
+    | ProdExtension(_) => visit(weak_head_normalize(ctx, ty))
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -2518,6 +2524,9 @@ let max_family_unfoldings = 64;
 let rec meet =
         (~seen: list((t, t))=[], ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
   let meet' = meet(~seen, ctx);
+  let is_family = ty => Option.is_some(recursive_head(ty));
+  let is_reducible = ty =>
+    !is_family(ty) && !equal(ty, weak_head_normalize(ctx, ty));
   /* [ty_rec] against [ty] through [ty_rec]'s unrolling, which [meet_unrolled]
      meets in [ty_rec]'s position. A pair already in [seen] is consistent: the
      only way back to it is through heads that matched (Amadio and Cardelli),
@@ -2602,9 +2611,15 @@ let rec meet =
     let* f = meet'(f1, f2);
     let+ a = meet'(a1, a2);
     TypParamAp(f, a) |> temp;
-  | (TypParamAp(_), _) when Option.is_some(recursive_head(ty1)) =>
+  /* The other application is reduced before the family is unfolded: it may
+     come to the same family, which is compared by arguments. */
+  | (TypParamAp(_), TypParamAp(_)) when is_family(ty1) && is_reducible(ty2) =>
+    meet'(ty1, weak_head_normalize(ctx, ty2))
+  | (TypParamAp(_), TypParamAp(_)) when is_family(ty2) && is_reducible(ty1) =>
+    meet'(weak_head_normalize(ctx, ty1), ty2)
+  | (TypParamAp(_), _) when is_family(ty1) =>
     through_family(ty1, ty2, (~seen, ty1') => meet(~seen, ctx, ty1', ty2))
-  | (_, TypParamAp(_)) when Option.is_some(recursive_head(ty2)) =>
+  | (_, TypParamAp(_)) when is_family(ty2) =>
     through_family(ty2, ty1, (~seen, ty2') => meet(~seen, ctx, ty1, ty2'))
   /* Any other application reduces by beta (`weak_head_normalize`), a
      hole applied to arguments to a hole, and one with deferred slots to
