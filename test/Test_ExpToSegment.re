@@ -65,6 +65,45 @@ module TempGrammar =
 let tests = (
   "ExpToSegment",
   [
+    /* Elaboration wraps a recursive definition in a fixpoint and ascribes
+       its binder. Hiding fixpoints must print the definition as written,
+       whether or not the `let` has a type of its own. */
+    test_case(
+      "Hidden fixpoints: a recursive let prints without `fix`", `Quick, () =>
+      List.iter(
+        ~f=
+          src => {
+            let elab = Test_Evaluator_Prelude.(elaborate(parse_exp(src)));
+            let print = (~hide_fixpoints) =>
+              print_seg(
+                ExpToSegment.exp_to_segment(
+                  ~settings={
+                    ...exp_to_segment_settings,
+                    hide_fixpoints,
+                  },
+                  elab,
+                ),
+              );
+            let has_fix = String.is_substring(~substring="fix ");
+            check(
+              bool,
+              src ++ ": elaborates to a fixpoint",
+              true,
+              has_fix(print(~hide_fixpoints=false)),
+            );
+            check(
+              bool,
+              src ++ ": the fixpoint is hidden",
+              false,
+              has_fix(print(~hide_fixpoints=true)),
+            );
+          },
+        [
+          "let f = fun x -> f(x) in f",
+          "let f : Int -> Int = fun x -> f(x) in f",
+        ],
+      )
+    ),
     test_case(
       "A constructor pattern's tuple argument is in its parentheses",
       `Quick,
