@@ -116,7 +116,7 @@ let from_backup_text = (backup_text: string, ~root): Zipper.t =>
   switch (parse_text(~source="persistence load", ~root, backup_text)) {
   | Some(z) => z
   | None =>
-    print_endline("PARSE FAILED (persistence load): loading empty buffer");
+    prerr_endline("PARSE FAILED (persistence load): loading empty buffer");
     Zipper.init();
   };
 
@@ -125,8 +125,10 @@ let unpersist = (persisted: t, ~root) =>
     from_backup_text(persisted.backup_text, ~root);
   } else {
     try(Sexplib.Sexp.of_string(persisted.zipper) |> Zipper.t_of_sexp) {
+    /* Exceptions are an open type, and whichever one decoding raises, the
+       backup text is what there is left to load. */
     | _ =>
-      print_endline(
+      prerr_endline(
         "Warning: using backup text! Serialization may be for an older version of Hazel.",
       );
       from_backup_text(persisted.backup_text, ~root);
