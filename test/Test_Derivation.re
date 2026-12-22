@@ -772,6 +772,29 @@ let test_glb_rec_avoids_capture = () => {
   );
 };
 
+/* [?] is the identity of glb, on either side. */
+let test_glb_hole = () => {
+  let types =
+    Drv.Typ.[
+      ("Num", t_num),
+      ("Bool", fresh(Bool)),
+      ("Unit", fresh(Unit)),
+      ("a", t_var("a")),
+      ("?", t_hole),
+      ("Num -> Bool", fresh(Arrow(t_num, fresh(Bool)))),
+      ("Num * ?", fresh(Prod(t_num, t_hole))),
+      ("Num + Bool", t_sum(t_num, fresh(Bool))),
+      ("rec a. a + ?", t_rec("a", t_sum(t_var("a"), t_hole))),
+    ];
+  List.iter(
+    types,
+    ~f=((name, t)) => {
+      check_glb(~msg="glb(?, " ++ name ++ ")", t_hole, t, t);
+      check_glb(~msg="glb(" ++ name ++ ", ?)", t, t_hole, t);
+    },
+  );
+};
+
 let test_glb_parens = () => {
   let parens = t => t_fresh(Parens(t));
   check_glb(~msg="glb((Num), Num) = Num", parens(t_num), t_num, t_num);
@@ -1117,6 +1140,7 @@ let tests = (
       test_glb_rec_keeps_readable_binder,
     ),
     test_case("glb rec avoids capture", `Quick, test_glb_rec_avoids_capture),
+    test_case("glb with ? is the other type", `Quick, test_glb_hole),
     test_case("glb looks through parens", `Quick, test_glb_parens),
     test_case(
       "E_Let with a parenthesized binder",

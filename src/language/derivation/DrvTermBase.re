@@ -832,6 +832,8 @@ and Typ: {
     | _ when eq(t1, t2, ~skip_hole=false) => t1
     | (Parens(t1), _) => glb(t1, t2)
     | (_, Parens(t2)) => glb(t1, t2)
+    /* [?] says nothing about a type, so the bound of [?] with any type, of
+       whatever constructor, is that type: [?] is the identity of [glb]. */
     | (TypHole, _) => t2
     | (_, TypHole) => t1
     | (Arrow(t11, t12), Arrow(t21, t22)) =>
