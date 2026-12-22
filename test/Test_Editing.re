@@ -5594,6 +5594,11 @@ let smart_selection_tests = [
       @ sel_l_token(1),
     ~goal={|§let x = 1 in¦ x|},
   ),
+  test(
+    ~name="smart: shrinking a form selected whole removes its last delimiter",
+    ~acts=mk({|¦let x = 1 in x|}) @ sel_r_token(9) @ sel_smart_l(1),
+    ~goal={|§let x = 1 ¦in x|},
+  ),
   /* Switching ends keeps the range shown, which rounding has widened */
   test(
     ~name="smart: toggling focus keeps a rounded selection's range",
