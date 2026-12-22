@@ -553,13 +553,64 @@ let module_elab = (~module_exp_id: Id.t, expanded_elab: Exp.t): Exp.t =>
   |> restore_module_body_id(~id=module_exp_id);
 
 /* Strip the module pattern's signature, keeping the definition checked
-   by Let. Its expected type may include an implicit quantifier. */
-let moduleexp_elab = (expanded_elab: Exp.t): Exp.t => {
+   by Let. Its expected type may include an implicit quantifier.
+   Statics expands a module binding to a `Let` whose pattern is a name, `_`
+   or either annotated (mpat_to_pat), so it elaborates to a `Let`, or to one
+   that Statics' `add` ascribed because its body's type is not the expected
+   one: in `module B = … in true` against an outer `B.T`, the body was
+   checked where `B` is the inner module. */
+let rec moduleexp_elab = (expanded_elab: Exp.t): Exp.t => {
   let (expanded_term, expanded_rewrap) = Exp.unwrap(expanded_elab);
   switch (expanded_term) {
   | Let(p_elab, def_elab, body_elab) =>
     Let(strip_module_sig_pats_in_pat(p_elab), def_elab, body_elab)
     |> expanded_rewrap
-  | _ => strip_module_sig_pats(expanded_elab)
+  | Asc(elab, typ) => Asc(moduleexp_elab(elab), typ) |> expanded_rewrap
+  /* No module binding elaborates to these. */
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Parens(_)
+  | Projector(_)
+  | Module(_)
+  | ModuleExp(_) => expanded_elab
   };
 };
