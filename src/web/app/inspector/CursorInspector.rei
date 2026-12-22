@@ -59,3 +59,10 @@ let code_view_settings: Haz3lcore.ExpToSegment.Settings.t;
     the cursor's. Exported for Test_ImpliedHole. */
 let info_for_view:
   (~quiver: bool, Cursor.cursor('action)) => option(Language.Info.t);
+
+/** What a type name that is not found may have meant: a module of that
+    name, or an old global alias that moved into a builtin module. */
+type free_type_hint =
+  | ModuleTypes(list(string))
+  | MovedTo(string);
+let free_type_hint: (Language.Ctx.t, string) => option(free_type_hint);

@@ -23,6 +23,7 @@ let outbox = (entries: list(int)): IncrEval.outbox(EvaluatorState.t) =>
         Id.Map.empty,
         entries,
       ),
+    steps: 0,
   });
 
 let result: ProgramResult.t(ProgramResult.inner) =
