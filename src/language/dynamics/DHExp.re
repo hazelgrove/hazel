@@ -72,6 +72,16 @@ let map_constructor_typ = (f: Typ.t => Typ.t, exp: t): t =>
   | _ => exp
   };
 
+/* The same for the type stored on a constructor in a pattern. */
+let map_constructor_pat_typ = (f: Typ.t => Typ.t, pat: Pat.t): Pat.t =>
+  switch (Pat.term_of(pat)) {
+  | Constructor(c, Some(Some(ty))) =>
+    let (_, rewrap) = IdTagged.unwrap(pat);
+    (Constructor(c, Some(Some(f(ty)))): Pat.term) |> rewrap;
+  /* As in [map_constructor_typ]. */
+  | _ => pat
+  };
+
 /* The type variables free in some type embedded in [exp], including the
    types stored on constructors. Those bound by a `TypFun` in [exp] are
    included, which is harmless when picking a name apart from all of them. */
@@ -85,6 +95,8 @@ let embedded_ty_vars = (exp: t): list(TyVar.t) => {
     Exp.map_term(
       ~f_typ=(_, typ) => collect(typ),
       ~f_exp=(continue, exp) => continue(map_constructor_typ(collect, exp)),
+      ~f_pat=
+        (continue, pat) => continue(map_constructor_pat_typ(collect, pat)),
       exp,
     );
   vars^;
@@ -94,7 +106,8 @@ let embedded_ty_vars = (exp: t): list(TyVar.t) => {
    is renamed, here for `TypFun` and by `Typ.subst` inside embedded types.
    The types stored on constructors are substituted too: the comparability
    guard of `==` reads them, so a generic sum instantiated with a function
-   type must show that function type there. */
+   type must show that function type there, and statics takes the type of a
+   pattern's variables from them when it checks a step. */
 let rec ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
   switch (TPat.tyvar_of_utpat(tpat)) {
   | None => exp
@@ -102,6 +115,9 @@ let rec ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
     let free_in_s = Typ.free_vars(s);
     Exp.map_term(
       ~f_typ=(_, typ) => Typ.subst(s, tpat, typ),
+      ~f_pat=
+        (continue, pat) =>
+          continue(map_constructor_pat_typ(Typ.subst(s, tpat), pat)),
       ~f_exp=
         (continue, exp) =>
           switch (term_of(exp)) {
@@ -257,6 +273,9 @@ let ty_subst_many = (args: list(Typ.t), binders: list(TPat.t), exp: t): t => {
           },
         ~f_exp=
           (continue, exp) => continue(map_constructor_typ(collect, exp)),
+        ~f_pat=
+          (continue, pat) =>
+            continue(map_constructor_pat_typ(collect, pat)),
         exp,
       );
     let taken_base =

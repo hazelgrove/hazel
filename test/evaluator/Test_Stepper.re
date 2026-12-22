@@ -317,6 +317,15 @@ twice@<Int>(3)|},
       "Stepper: a renamed binder of a function that calls itself",
       "type a = Int in let id_all : poly a -> [a] -> [a] = typfun a -> fun l -> case l | [] => [] | h :: t => h :: id_all@<a>(t) end in id_all@<Bool>([true, false])",
     ),
+    /* The type stored on a constructor in a pattern is renamed too. */
+    no_marks_when_stepped(
+      "Stepper: a constructor pattern under a binder renamed as its own was",
+      "type a = Int in let or_else : poly a -> (Option(a), a) -> a = typfun a -> fun (o, d) -> case o | Some(x) => x | None => d end in let same : poly a -> a -> a = typfun a -> fun x -> or_else@<a>((Some(x), x)) in same@<Bool>(true)",
+    ),
+    no_marks_when_stepped(
+      "Stepper: a constructor pattern of a renamed function that calls itself",
+      "type a = Int in type L(x) = + Nil + Cons(x, L(x)) in let copy : poly a -> L(a) -> L(a) = typfun a -> fun l -> case l | Nil => Nil | Cons(h, t) => Cons(h, copy@<a>(t)) end in copy@<Bool>(Cons(true, Nil))",
+    ),
     no_marks_when_stepped(
       "Stepper: a written recursive type function",
       "type T = rec R -> rec S -> abs a -> + Leaf + One(a, R(a)) + Two(a, S(a)) in let x : T(Int) = One(1, Two(2, Leaf)) in case x | One(m, Two(n, Leaf)) => m + n | _ => 0 end",
