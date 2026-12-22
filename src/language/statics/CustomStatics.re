@@ -721,8 +721,10 @@ let custom_statics_deferred_ap =
   let elab_of = (info: Info.exp) => info.elab_term;
   S.(
     switch (kind, args) {
-    | (ProjectLabels | SelectLabels | OmitLabels, [tup, ...labels])
-        when !List.is_empty(labels) =>
+    | (
+        ProjectLabels | SelectLabels | OmitLabels,
+        [tup, ...[_, ..._] as labels],
+      ) =>
       let (tup_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, tup, m);
       let (labels, m) =
         validate_label_arguments((module S), ~ctx, labels, m);
@@ -799,8 +801,7 @@ let custom_statics_deferred_ap =
         m,
       );
 
-    // Fallback for other cases (including to_lvs/omit_all_labels with wrong arity)
-    | _ =>
+    | (ToLvs | OmitAllLabels, [] | [_, _, ..._]) =>
       let (args_info, m) = analyze_args_syn((module S), ~ctx, args, m);
       let combined_co_ctx =
         List.fold_left(
