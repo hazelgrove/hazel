@@ -359,6 +359,10 @@ and remold_template = (sort: Sort.t, shape, seg: t): t => {
     | Tile(t) =>
       switch (remold_tile(sort, shape, t)) {
       | None => [Tile(t), ...remold(snd(Tile.shapes(t)), tl)]
+      | Some(t) when !Tile.has_end(Right, t) => [
+          Tile(t),
+          ...remold_after_stray(t, tl, remold),
+        ]
       | Some(t) =>
         switch (Tile.nibs(t)) {
         | (_, { shape, sort })
