@@ -15,7 +15,7 @@ const { merge, parse } = require('./merge_junit.js');
 // "all") exits shard i before it reports, SKIP_ALL skips every case, and
 // GITHUB_ACTIONS ends the output as Alcotest does there. HANG makes every shard
 // write its process id to pid<i> and wait, the first only until there is a file
-// "go". Written the way the junit library prints.
+// "go"; one that is never stopped writes "gave-up" and goes on. Written the way the junit library prints.
 const CASES = 23;
 const STAND_IN = `
   const fs = require('fs');
@@ -25,7 +25,11 @@ const STAND_IN = `
   if (env.CRASH === String(i) || env.CRASH === 'all') process.exit(7);
   if (env.HANG) {
     fs.writeFileSync('pid' + i, String(process.pid));
-    for (let t = 0; t < 6000 && !(i === 0 && fs.existsSync('go')); t++) {
+    for (let t = 0; !(i === 0 && fs.existsSync('go')); t++) {
+      if (t === 6000) {
+        fs.writeFileSync('gave-up', '');
+        break;
+      }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     }
   }
@@ -240,6 +244,8 @@ function interrupt(action) {
         sleep 0.05
       done`, RUN_NODE],
   });
+  // Then the shards ended by themselves, which says nothing about run_node.sh.
+  assert.ok(!fs.existsSync(path.join(cwd, 'gave-up')), 'the shards were not stopped');
   const read = (file) => fs.readFileSync(path.join(cwd, file), 'utf8');
   const pids = [0, 1, 2].map((i) => read(`pid${i}`));
   const [kill] = read('trace').match(/^\++ kill .*$/m) || [''];
