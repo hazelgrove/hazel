@@ -55,7 +55,24 @@ LIBDIR="$DIR"
 LIB=""
 while :; do
   if [[ -f "$LIBDIR/dune" ]]; then
-    LIB="$(python3 -c 'import re,sys; m=re.search(r"\(library\s*\(name\s+([A-Za-z0-9_]+)\)", open(sys.argv[1]).read()); print(m.group(1) if m else "")' "$LIBDIR/dune")"
+    LIB="$(python3 - "$LIBDIR/dune" "$BASE" <<'PY'
+import re, sys
+text, base = open(sys.argv[1]).read(), sys.argv[2]
+libs = [m.start() for m in re.finditer(r"\(library\b", text)] + [len(text)]
+pick = ""
+for a, b in zip(libs, libs[1:]):
+    st = text[a:b]
+    n = re.search(r"\(name\s+([A-Za-z0-9_]+)\)", st)
+    if not n:
+        continue
+    mods = re.search(r"\(modules\b([^)]*)\)", st)
+    if mods is None or re.search(r"\b" + re.escape(base) + r"\b", mods.group(1)) or ":standard" in mods.group(1):
+        pick = n.group(1)
+        if mods is None or base in mods.group(1):
+            break
+print(pick)
+PY
+)"
     [[ -n "$LIB" ]] && break
   fi
   [[ "$LIBDIR" == "." || "$LIBDIR" == "/" || "$LIBDIR" == "src" ]] && break
