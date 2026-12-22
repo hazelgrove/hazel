@@ -245,3 +245,32 @@ let get_entry = (ctr, m) =>
       | BadEntry(_) => None,
     m,
   );
+
+let refine = (refine: ('a, 'a) => 'a, ~ana: t('a), ~syn: t('a)): t('a) => {
+  let refined =
+    List.filter_map(
+      ~f=
+        fun
+        | Variant(ctr, ann, Some(syn_arg)) as entry =>
+          switch (get_entry(ctr, ana)) {
+          | Some(Some(ana_arg)) =>
+            Some(Variant(ctr, ann, Some(refine(ana_arg, syn_arg))))
+          /* Without an argument on both sides, there is nothing to refine:
+             the constructor itself is what conflicts. */
+          | Some(None)
+          | None => Some(entry)
+          }
+        | Variant(_, _, None) as entry => Some(entry)
+        | BadEntry(_) => None,
+      syn,
+    );
+  let only_ana =
+    List.filter(
+      ~f=
+        fun
+        | Variant(ctr, _, _) => Option.is_none(get_entry(ctr, syn))
+        | BadEntry(_) => true,
+      ana,
+    );
+  has_bad_entry(syn) ? refined @ only_ana : refined;
+};
