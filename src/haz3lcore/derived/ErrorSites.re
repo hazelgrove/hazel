@@ -10,13 +10,13 @@ open Language;
    that folds it away. None if neither it nor any ancestor has one, as for a
    term in another editor's part of a spliced statics map. */
 let located =
-    (~info_map: Statics.Map.t, ~measured: Measured.t, id: Id.t): option(Id.t) =>
-  Stdlib.Seq.cons(id, () =>
-    Stdlib.List.to_seq(Statics.Map.ancestors_of(id, info_map), ())
-  )
-  |> Stdlib.Seq.find(id =>
-       Option.is_some(Measured.find_opt_by_id(id, measured))
-     );
+    (~info_map: Statics.Map.t, ~measured: Measured.t, id: Id.t): option(Id.t) => {
+  let is_measured = id =>
+    Option.is_some(Measured.find_opt_by_id(id, measured));
+  is_measured(id)
+    ? Some(id)
+    : List.find(Statics.Map.ancestors_of(id, info_map), ~f=is_measured);
+};
 
 /* The parentheses directly around the tuple `id`, which are part of its
    syntax as the user sees it, so are drawn as part of its mark. */
@@ -26,7 +26,7 @@ let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
     switch (Statics.Map.lookup(parent, info_map)) {
     | Some(
         InfoExp({
-          user_term: {term: Parens({term: Tuple(_), _} as tuple), _},
+          user_term: { term: Parens({ term: Tuple(_), _ } as tuple), _ },
           _,
         }),
       )
@@ -34,7 +34,7 @@ let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
       Some(parent)
     | Some(
         InfoPat({
-          user_term: {term: Parens({term: Tuple(_), _} as tuple), _},
+          user_term: { term: Parens({ term: Tuple(_), _ } as tuple), _ },
           _,
         }),
       )

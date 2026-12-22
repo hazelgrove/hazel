@@ -713,7 +713,7 @@ let tests =
         switch (
           parse_exp({|let s : { let x : Int let y : Int } = ? in s|}).term
         ) {
-        | Let({term: Asc(_, {term: Sig(Open(items)), _}), _}, _, _) =>
+        | Let({ term: Asc(_, { term: Sig(Open(items)), _ }), _ }, _, _) =>
           /* the second `let` heads a member of its own (remold stops the
              first member's type before it), as after a `;` */
           check(
@@ -762,26 +762,30 @@ let tests =
          its shard mask */
       test_case("Cross-sort kid: expression parens", `Quick, () =>
         switch (parse_seg([bracket_at(Pat, ["(", ")"])]).term) {
-        | Parens({term: MultiHole([Pat(_)]), _}) => ()
+        | Parens({ term: MultiHole([Pat(_)]), _ }) => ()
         | _ => Alcotest.fail("expected parens around a cross-sort hole")
         }
       ),
       test_case("Cross-sort kid: expression list", `Quick, () =>
         switch (parse_seg([bracket_at(Pat, ["[", "]"])]).term) {
-        | ListLit([{term: MultiHole([Pat(_)]), _}]) => ()
+        | ListLit([{ term: MultiHole([Pat(_)]), _ }]) => ()
         | _ => Alcotest.fail("expected a list of a cross-sort hole")
         }
       ),
       test_case("Cross-sort kid: pattern parens", `Quick, () =>
         switch (in_let_pat(bracket_at(Exp, ["(", ")"])).term) {
-        | Let({term: Parens({term: MultiHole([Exp(_)]), _}), _}, _, _) =>
+        | Let({ term: Parens({ term: MultiHole([Exp(_)]), _ }), _ }, _, _) =>
           ()
         | _ => Alcotest.fail("expected parens around a cross-sort hole")
         }
       ),
       test_case("Cross-sort kid: pattern list", `Quick, () =>
         switch (in_let_pat(bracket_at(Exp, ["[", "]"])).term) {
-        | Let({term: ListLit([{term: MultiHole([Exp(_)]), _}]), _}, _, _) =>
+        | Let(
+            { term: ListLit([{ term: MultiHole([Exp(_)]), _ }]), _ },
+            _,
+            _,
+          ) =>
           ()
         | _ => Alcotest.fail("expected a list of a cross-sort hole")
         }
@@ -791,7 +795,8 @@ let tests =
         | TyAlias(
             _,
             {
-              term: Parens({term: Unknown(Hole(MultiHole([Exp(_)]))), _}),
+              term:
+                Parens({ term: Unknown(Hole(MultiHole([Exp(_)]))), _ }),
               _,
             },
             _,
@@ -805,7 +810,7 @@ let tests =
         | TyAlias(
             _,
             {
-              term: List({term: Unknown(Hole(MultiHole([Exp(_)]))), _}),
+              term: List({ term: Unknown(Hole(MultiHole([Exp(_)]))), _ }),
               _,
             },
             _,

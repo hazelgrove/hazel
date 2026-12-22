@@ -12,7 +12,7 @@ module IdTbl =
     type t = Id.t;
     let equal = (a, b) => Id.compare(a, b) == 0;
     let hash = (id: Id.t): int => {
-      let s = Uuidm.unsafe_to_bytes(id);
+      let s = Uuidm.unsafe_to_binary_string(id);
       let byte = i => Char.to_int(String.unsafe_get(s, i));
       let word = i =>
         byte(i)
@@ -22,7 +22,7 @@ module IdTbl =
     };
   });
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type measurement = {
   origin: Point.t,
   last: Point.t,
@@ -32,6 +32,26 @@ let mk_measurement = (origin: Point.t, last: Point.t): measurement => {
   origin,
   last,
 };
+
+/* Internal comment newlines reset the column, unlike Point.add. Deferred
+   projector rows belong at the first newline and are included in m.last. */
+let point_in_token = (m: measurement, token: string, count: int): Point.t =>
+  if (!String.contains(token, '\n')) {
+    Point.add(
+      m.origin,
+      Point.mk(~row=0, ~col=Token.prefix_columns(token, count)),
+    );
+  } else {
+    let (prefix, _) = Token.split_nth(token, count);
+    let lines = String.split(prefix, ~on='\n');
+    let row = List.length(lines) - 1;
+    let extra = m.last.row - m.origin.row - StringUtil.num_linebreaks(token);
+    {
+      row: m.origin.row + row + (row == 0 ? 0 : max(0, extra)),
+      col:
+        (row == 0 ? m.origin.col : 0) + Token.columns(List.last_exn(lines)),
+    };
+  };
 
 module Rows = {
   include IntMap;
@@ -53,9 +73,9 @@ module Rows = {
 };
 
 module Shards = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type shard = (int, measurement);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = list(shard);
 
   // elements of returned list are nonempty
@@ -224,7 +244,7 @@ let find_by_id_flat = (id: Id.t, map: flat): option(measurement) => {
           );
         let last =
           ListUtil.assoc_err(
-            ListUtil.last(shards) |> fst,
+            List.last_exn(shards) |> fst,
             shards,
             "find_by_id",
           );
@@ -273,10 +293,7 @@ let update_row_content_ =
 
 let shape_of_row_content_ = (rc: row_content_, max_col: int): Rows.shape => {
   content_start:
-    switch (rc.start_opt) {
-    | Some(c) => c
-    | None => max_col /* all whitespace row */
-    },
+    Option.value(rc.start_opt, ~default=max_col /* all whitespace row */),
   content_end: rc.end_col,
   max_col,
 };
@@ -432,14 +449,48 @@ let of_tokens_inner =
         row_content: acc.row_content,
       };
     } else {
-      /* Comment or other secondary: counts as content */
-      let size = Point.mk(~row=0, ~col=Secondary.columns(w));
-      let (measure, map) = calc_inline(acc.pos, acc.map, size);
+      /* A comment contributes real content on every line it spans. Keep
+         the same piece in each row so row consumers can see the comment. */
+      let lines = String.split(Secondary.get_string(w.content), ~on='\n');
+      let rec add_lines = (acc: measure_acc, lines) =>
+        switch (lines) {
+        | [] => acc
+        | [line, ...rest] =>
+          let size = Point.mk(~row=0, ~col=Token.columns(line));
+          let pos = Point.add(acc.pos, size);
+          let row_content =
+            update_row_content_(acc.row_content, acc.pos, size);
+          let seg = [Piece.Secondary(w), ...acc.seg];
+          switch (rest) {
+          | [] => {
+              ...acc,
+              pos,
+              row_content,
+              seg,
+            }
+          | _ =>
+            let num_rows = DeferredLinebreaks.of_secondary();
+            let shape = shape_of_row_content_(row_content, pos.col);
+            let map =
+              acc.map
+              |> add_n_rows(pos, shape, num_rows)
+              |> add_piece_row(pos.row, seg)
+              |> add_n_empty_piece_rows(num_rows - 1);
+            add_lines(
+              {
+                seg: [],
+                pos: Point.mk(~row=pos.row + num_rows, ~col=0),
+                map,
+                row_content: empty_row_content_,
+              },
+              rest,
+            );
+          };
+        };
+      let result = add_lines(acc, lines);
       {
-        seg: [Piece.Secondary(w), ...acc.seg],
-        pos: measure.last,
-        map: add_w(w, measure, map),
-        row_content: update_row_content_(acc.row_content, acc.pos, size),
+        ...result,
+        map: add_w(w, mk_measurement(acc.pos, result.pos), result.map),
       };
     };
 
@@ -717,7 +768,7 @@ let find_opt_by_id = (id: Id.t, m: t): option(measurement) =>
     |> Option.map(~f=shards =>
          {
            origin: snd(List.hd_exn(shards)).origin,
-           last: snd(ListUtil.last(shards)).last,
+           last: snd(List.last_exn(shards)).last,
          }
        )
   | (false, Some(ch)) =>
@@ -808,7 +859,9 @@ let small_cache_bound = 256;
 
 let of_segment_memo =
   Core.Memo.general(
-    ~cache_size_bound=small_cache_bound, ((seg, shape_map, refractor_rows)) =>
+    ~hashable=Core.Hashtbl.Hashable.poly,
+    ~cache_size_bound=small_cache_bound,
+    ((seg, shape_map, refractor_rows)) =>
     of_segment_inner(seg, shape_map, refractor_rows)
   );
 
@@ -993,11 +1046,9 @@ module Partition = {
       i >= 0 && !Piece.is_linebreak(arr[i]) ? back(i - 1) : i;
     let cs = cuts(ml, 0, len + 1);
     let (lb0, lbn) = (fwd(0), back(len - 1));
-    let first =
-      lb0 < len && trivia(0, lb0) ? Some(lb0 + 1) : ListUtil.hd_opt(cs);
+    let first = lb0 < len && trivia(0, lb0) ? Some(lb0 + 1) : List.hd(cs);
     let last =
-      lbn >= 0 && trivia(lbn + 1, len)
-        ? Some(lbn + 1) : ListUtil.last_opt(cs);
+      lbn >= 0 && trivia(lbn + 1, len) ? Some(lbn + 1) : List.last(cs);
     switch (first, last) {
     | (Some(f), Some(l)) when f < l => Some((f, l))
     | _ => None
@@ -1154,7 +1205,7 @@ module Partition = {
     switch (lit.site) {
     | Run(_) => push_range(b, lv.pieces, lit.at + 1, r1)
     | Kid(h, t) =>
-      let kid = Array.of_list(ListUtil.last(t.children));
+      let kid = Array.of_list(List.last_exn(t.children));
       push_range(b, kid, lit.at + 1, Array.length(kid));
       push(b, Shard(t, List.length(t.children)));
       push_range(b, lv.pieces, h + 1, r1);

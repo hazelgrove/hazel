@@ -18,10 +18,7 @@ let check_variant = (name: string): unit => {
     fail(
       name
       ++ " has static errors: "
-      ++ String.concat(
-           ~sep="; ",
-           Util.ListUtil.take(6, ErrorPrint.all(info_map)),
-         ),
+      ++ String.concat(~sep="; ", List.take(ErrorPrint.all(info_map), 6)),
     );
   };
   let (result, state) = Evaluator.evaluate(~env=Builtins.env_init, elab);

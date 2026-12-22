@@ -11,10 +11,7 @@ let buffer_clear = (z: Zipper.t): Zipper.t =>
 let set_tydi_buffer =
     (~root: Sort.t, ~seg=?, ci: option(Language.Info.t), z: Zipper.t)
     : Zipper.t =>
-  switch (TyDi.set_buffer(~root, ~seg?, ~ci, z)) {
-  | None => z
-  | Some(z) => z
-  };
+  OptUtil.replace(TyDi.set_buffer(~root, ~seg?, ~ci), z);
 
 let set_llm_buffer = (z: Zipper.t, response: string): Zipper.t =>
   switch (

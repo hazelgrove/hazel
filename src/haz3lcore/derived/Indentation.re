@@ -11,9 +11,9 @@ open Poly;
 /* spaces and concave grout: the walk reads past them */
 let is_non_content = (p: Piece.t): bool =>
   switch (p) {
-  | Grout({shape: Concave, _}) => true
+  | Grout({ shape: Concave, _ }) => true
   | Secondary(s) => Secondary.is_space(s)
-  | Grout({shape: Convex, _})
+  | Grout({ shape: Convex, _ })
   | Tile(_)
   | Projector(_) => false
   };
@@ -46,11 +46,7 @@ let compute_context =
     | [] => List.rev(acc)
     | [x, ...rest] =>
       let effective_prev = last_contentful;
-      let next =
-        switch (rest) {
-        | [] => None
-        | [n, ..._] => Some(n)
-        };
+      let next = List.hd(rest);
       let effective_next = find_effective_next(rest);
       let new_last_contentful =
         switch (x) {
@@ -84,7 +80,7 @@ let rec shallow_complete_segment = (seg: Segment.t): Segment.t => {
       List.rev([
         Piece.Tile({
           ...t,
-          shards: List.init(Tile.arity(t), ~f=i => i),
+          shards: List.range(0, Tile.arity(t)),
           children: t.children @ [shallow_complete_segment(rest)],
           /* Note: Potentially wrong number of children */
         }),
@@ -201,7 +197,7 @@ let has_content = (seg: Segment.t): bool =>
  * we expect the next rule at the same level, not more body content. */
 let is_complete_case_rule_with_body = (p: Piece.t): bool =>
   switch (p) {
-  | Tile({shards, children, _} as t) when Tile.is_case_rule(t) =>
+  | Tile({ shards, children, _ } as t) when Tile.is_case_rule(t) =>
     /* Complete = has both shards [0, 1] */
     shards == [0, 1]
     /* Body is children[1], check if it has content */
@@ -224,13 +220,6 @@ let is_module_semi = (p: Piece.t): bool =>
 /* a `{`'s member list: a module's members, or a signature's */
 let is_member_body = (t: Tile.t): bool =>
   List.exists(~f=MemberLines.at_members, Tile.mold(t).in_);
-
-/* Check if piece is convex grout (hole for missing expression/pattern) */
-let is_convex_grout = (p: Piece.t): bool =>
-  switch (p) {
-  | Grout({shape: Convex, _}) => true
-  | _ => false
-  };
 
 /* Linebreaks following these tiles should increment the indent. Basically
  * any non-infix-operator tiles which are concave on the right, except
@@ -567,6 +556,124 @@ let fix_leading_indentation =
   Segment.map_deep(level, seg);
 };
 
+/* === Multiline comments follow their first row ===
+   A multiline comment stores its continuation rows at absolute columns,
+   so whatever moves the row its opening `#` sits on must move the rest
+   of the comment by the same amount. Comments are matched by id. */
+
+let is_multiline_comment = (w: Secondary.t): bool =>
+  Secondary.is_comment(w)
+  && String.contains(Secondary.get_string(w.content), '\n');
+
+/* Walk pieces in textual order tracking the column; at each multiline
+   comment, on_comment(w, col) gives the text to continue from. `restart`
+   resets the column (once) at the first piece it accepts. Grout and
+   projectors count as one column: callers only compare walks. */
+let walk_columns =
+    (
+      ~restart: Piece.t => bool=_ => false,
+      ~on_comment: (Secondary.t, int) => string,
+      seg: Segment.t,
+    )
+    : unit => {
+  let col = ref(0);
+  let restarted = ref(false);
+  let rec go_seg = (seg: Segment.t) => List.iter(seg, ~f=go_piece)
+  and go_piece = (p: Piece.t) => {
+    if (! restarted^ && restart(p)) {
+      restarted := true;
+      col := 0;
+    };
+    switch (p) {
+    | Secondary(w) when Secondary.is_linebreak(w) => col := 0
+    | Secondary(w) when is_multiline_comment(w) =>
+      let text = on_comment(w, col^);
+      col := Token.columns(List.last_exn(String.split(text, ~on='\n')));
+    | Secondary(w) => col := col^ + Secondary.columns(w)
+    | Grout(_)
+    | Projector(_) => col := col^ + 1
+    | Tile(t) =>
+      List.iteri(
+        t.shards,
+        ~f=(i, shard) => {
+          col := col^ + Token.columns(Tile.token(t, shard));
+          switch (List.nth(t.children, i)) {
+          | Some(child) => go_seg(child)
+          | None => ()
+          };
+        },
+      )
+    };
+  };
+  go_seg(seg);
+};
+
+/* Column of each multiline comment's opening `#` */
+let comment_columns =
+    (~restart: option(Piece.t => bool)=?, seg: Segment.t): Id.Map.t(int) => {
+  let cols = ref(Id.Map.empty);
+  walk_columns(
+    ~restart?,
+    seg,
+    ~on_comment=(w, col) => {
+      cols := Id.Map.set(cols^, ~key=w.id, ~data=col);
+      Secondary.get_string(w.content);
+    },
+  );
+  cols^;
+};
+
+/* New text for each multiline comment whose `#` sits at a different
+   column than in `before`. Later rows see earlier comments already moved,
+   so a comment opening on another's continuation row moves with it. */
+let realigned_comments =
+    (~before: Id.Map.t(int), seg: Segment.t): Id.Map.t(string) => {
+  let texts = ref(Id.Map.empty);
+  walk_columns(
+    seg,
+    ~on_comment=(w, col) => {
+      let text = Secondary.get_string(w.content);
+      switch (Id.Map.find(before, w.id)) {
+      | Some(old) when old != col =>
+        let text = Token.shift_continuation_rows(col - old, text);
+        texts := Id.Map.set(texts^, ~key=w.id, ~data=text);
+        text;
+      | _ => text
+      };
+    },
+  );
+  texts^;
+};
+
+let set_comment_texts = (texts: Id.Map.t(string), seg: Segment.t): Segment.t =>
+  Id.Map.is_empty(texts)
+    ? seg
+    : Segment.map_deep(
+        List.map(~f=(p: Piece.t) =>
+          switch (p) {
+          | Secondary(w) =>
+            switch (Id.Map.find(texts, w.id)) {
+            | Some(text) =>
+              Piece.Secondary({
+                ...w,
+                content: Comment(text),
+              })
+            | None => p
+            }
+          | Tile(_)
+          | Grout(_)
+          | Projector(_) => p
+          }
+        ),
+        seg,
+      );
+
+/* Move each multiline comment's continuation rows by how far its `#`
+   moved since `before` (columns from comment_columns) */
+let follow_comments = (~before: Id.Map.t(int), seg: Segment.t): Segment.t =>
+  Id.Map.is_empty(before)
+    ? seg : set_comment_texts(realigned_comments(~before, seg), seg);
+
 /* Fix indentation in a segment using the provided indent map.
    Also strips trailing spaces before linebreaks. */
 let fix_indentation_in_segment =
@@ -588,4 +695,5 @@ let make_indent_spaces = (indent_level: int): Segment.t =>
  * reformat action; related cleanup: the Format/PrettyPrint menu +
  * keybinding split. */
 let reindent_segment = (seg: Segment.t): Segment.t =>
-  fix_indentation_in_segment(level_map(seg), seg);
+  fix_indentation_in_segment(level_map(seg), seg)
+  |> follow_comments(~before=comment_columns(seg));

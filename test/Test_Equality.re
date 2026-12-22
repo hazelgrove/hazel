@@ -176,6 +176,16 @@ let tests = (
             proj("n", Pat.var("x")),
           ),
         );
+        /* fast_equal ignores projectors, here as at `let … in` */
+        check(
+          bool,
+          "projector vs bare pattern, fast_equal",
+          true,
+          Language.Exp.fast_equal(
+            mod_with(proj("m", Pat.var("x"))),
+            mod_with(Pat.var("x")),
+          ),
+        );
       },
     ),
     test_case(
@@ -608,82 +618,81 @@ let tests = (
               Haz3lcore.ExpToSegment.collect_shard_masks(any),
             );
 
-        let check_completion_gate:
-          'a.
-          (
-            ~label: string,
-            ~blind_eq: ('a, 'a) => bool,
-            ~aware_eq: ('a, 'a) => bool,
-            ~to_any: 'a => Language.Any.t,
-            ~incomplete_1: 'a,
-            ~incomplete_2: 'a,
-            ~completed: 'a
-          ) =>
-          unit
-         =
-          (
-            ~label,
-            ~blind_eq,
-            ~aware_eq,
-            ~to_any,
-            ~incomplete_1,
-            ~incomplete_2,
-            ~completed,
-          ) => {
-            check(
-              bool,
-              label ++ ": incomplete carries a mask",
-              true,
-              has_masks(to_any(incomplete_1)),
-            );
-            check(
-              bool,
-              label ++ ": completed has no mask",
-              false,
-              has_masks(to_any(completed)),
-            );
-            check(
-              bool,
-              label ++ ": annotation-blind fast_equal misses completion",
-              true,
-              blind_eq(incomplete_1, completed),
-            );
-            check(
-              bool,
-              label ++ ": annotation-aware equality detects completion",
-              false,
-              aware_eq(incomplete_1, completed),
-            );
-            check(
-              bool,
-              label ++ ": unchanged incomplete term still compares equal",
-              true,
-              aware_eq(incomplete_1, incomplete_2),
-            );
-            check(
-              bool,
-              label ++ ": unchanged completed term still compares equal",
-              true,
-              aware_eq(completed, completed),
-            );
-            let saved = Util.Calc.Calculated(incomplete_1);
-            check(
-              bool,
-              label ++ ": Calc.set reuses unchanged term",
-              false,
-              Util.Calc.is_new(
-                Util.Calc.set(~eq=aware_eq, incomplete_2, saved),
-              ),
-            );
-            check(
-              bool,
-              label ++ ": Calc.set invalidates on tile completion",
-              true,
-              Util.Calc.is_new(
-                Util.Calc.set(~eq=aware_eq, completed, saved),
-              ),
-            );
-          };
+        let check_completion_gate
+            :
+                'a.
+                (
+                  ~label: string,
+                  ~blind_eq: ('a, 'a) => bool,
+                  ~aware_eq: ('a, 'a) => bool,
+                  ~to_any: 'a => Language.Any.t,
+                  ~incomplete_1: 'a,
+                  ~incomplete_2: 'a,
+                  ~completed: 'a
+                ) =>
+                unit
+               =
+            (
+              ~label,
+              ~blind_eq,
+              ~aware_eq,
+              ~to_any,
+              ~incomplete_1,
+              ~incomplete_2,
+              ~completed,
+            ) => {
+          check(
+            bool,
+            label ++ ": incomplete carries a mask",
+            true,
+            has_masks(to_any(incomplete_1)),
+          );
+          check(
+            bool,
+            label ++ ": completed has no mask",
+            false,
+            has_masks(to_any(completed)),
+          );
+          check(
+            bool,
+            label ++ ": annotation-blind fast_equal misses completion",
+            true,
+            blind_eq(incomplete_1, completed),
+          );
+          check(
+            bool,
+            label ++ ": annotation-aware equality detects completion",
+            false,
+            aware_eq(incomplete_1, completed),
+          );
+          check(
+            bool,
+            label ++ ": unchanged incomplete term still compares equal",
+            true,
+            aware_eq(incomplete_1, incomplete_2),
+          );
+          check(
+            bool,
+            label ++ ": unchanged completed term still compares equal",
+            true,
+            aware_eq(completed, completed),
+          );
+          let saved = Util.Calc.Calculated(incomplete_1);
+          check(
+            bool,
+            label ++ ": Calc.set reuses unchanged term",
+            false,
+            Util.Calc.is_new(
+              Util.Calc.set(~eq=aware_eq, incomplete_2, saved),
+            ),
+          );
+          check(
+            bool,
+            label ++ ": Calc.set invalidates on tile completion",
+            true,
+            Util.Calc.is_new(Util.Calc.set(~eq=aware_eq, completed, saved)),
+          );
+        };
 
         let first_typ = (e: Language.Exp.t): Language.Typ.t => {
           let found = ref(None);
@@ -903,6 +912,44 @@ let tests = (
           "Drv.Exp: unchanged incomplete term still compares equal",
           true,
           Drv.Exp.eq_with_annotations(~skip_hole=false, drv_inc1, drv_inc2),
+        );
+      },
+    ),
+    test_case(
+      "Floats compare by bits, with every NaN alike",
+      `Quick,
+      () => {
+        let eq = (x, y) =>
+          Equality.semantic.exp(Exp.float(x), Exp.float(y));
+        let syntactic_eq = (x, y) =>
+          Equality.syntactic.exp(Exp.float(x), Exp.float(y));
+        check(bool, "semantic: 0.0 is not -0.0", false, eq(0.0, -0.0));
+        check(
+          bool,
+          "syntactic: 0.0 is not -0.0",
+          false,
+          syntactic_eq(0.0, -0.0),
+        );
+        check(bool, "semantic: nan is nan", true, eq(Float.nan, Float.nan));
+        check(
+          bool,
+          "syntactic: nan is nan",
+          true,
+          syntactic_eq(Float.nan, Float.nan),
+        );
+        /* Native code keeps a NaN's payload; js_of_ocaml has one NaN. */
+        let other_nan = Int64.float_of_bits(0x7FF0000000000001L);
+        check(
+          bool,
+          "a NaN with another payload is a NaN",
+          true,
+          Float.is_nan(other_nan),
+        );
+        check(
+          bool,
+          "a NaN with another payload is nan",
+          true,
+          Util.FloatUtil.same(other_nan, Float.nan),
         );
       },
     ),

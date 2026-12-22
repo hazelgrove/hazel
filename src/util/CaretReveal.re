@@ -37,7 +37,7 @@ let last_reveal_ms: ref(float) = ref(0.);
 let last_verify_ms: ref(float) = ref(0.);
 let verify_scheduled = ref(false);
 
-let now_ms = PerfTimer.now;
+let now_ms = JsUtil.precise_timestamp;
 
 /* is the caret mid-glide? the glide (a WAAPI animation) displaces its
    rect, which would poison the anchor. the permanent CSS blink is
@@ -63,9 +63,9 @@ let animating = (el: Js.t(Dom_html.element)): bool =>
   };
 
 let set_scroll_top = (g: geom, v: float): unit => {
-  g.container##.scrollTop := int_of_float(v);
+  g.container##.scrollTop := Js.float(v);
   /* browser clamps; keep the mirror exact */
-  g.scroll_top = float_of_int(g.container##.scrollTop);
+  g.scroll_top = Js.to_float(g.container##.scrollTop);
 };
 
 /* one handler reading the current geom, on at most one container: a
@@ -85,7 +85,7 @@ let ensure_scroll_listener = (container: Js.t(Dom_html.element)): unit =>
         Dom_html.Event.scroll,
         Dom_html.handler(_ => {
           switch (geom^) {
-          | Some(g) => g.scroll_top = float_of_int(g.container##.scrollTop)
+          | Some(g) => g.scroll_top = Js.to_float(g.container##.scrollTop)
           | None => ()
           };
           Js._true;
@@ -148,12 +148,12 @@ let schedule_verify = (): unit =>
            scroll happens here too, before the pass's writes */
         let caret_r = caret##getBoundingClientRect;
         let cont_r = g.container##getBoundingClientRect;
-        g.height = Js.Optdef.get(cont_r##.height, _ => g.height);
-        g.scroll_top = float_of_int(g.container##.scrollTop);
+        g.height = Js.to_float(cont_r##.height);
+        g.scroll_top = Js.to_float(g.container##.scrollTop);
         let fresh =
           anchor_of(
-            ~caret_top=caret_r##.top,
-            ~cont_top=cont_r##.top,
+            ~caret_top=Js.to_float(caret_r##.top),
+            ~cont_top=Js.to_float(cont_r##.top),
             ~scroll_top=g.scroll_top,
             row,
             rh,
@@ -195,11 +195,15 @@ let schedule_cold = (): unit =>
         | Some(container) =>
           let caret_r = caret##getBoundingClientRect;
           let cont_r = container##getBoundingClientRect;
-          let height = Js.Optdef.get(cont_r##.height, _ => 0.);
+          let height = Js.to_float(cont_r##.height);
           let margin = height *. margin_ratio;
-          let scroll_pre = float_of_int(container##.scrollTop);
-          let top_gap = caret_r##.top -. (cont_r##.top +. margin);
-          let bottom_gap = caret_r##.bottom -. (cont_r##.bottom -. margin);
+          let scroll_pre = Js.to_float(container##.scrollTop);
+          let top_gap =
+            Js.to_float(caret_r##.top)
+            -. (Js.to_float(cont_r##.top) +. margin);
+          let bottom_gap =
+            Js.to_float(caret_r##.bottom)
+            -. (Js.to_float(cont_r##.bottom) -. margin);
           let delta =
             if (Float.(top_gap < 0.)) {
               top_gap;
@@ -219,14 +223,14 @@ let schedule_cold = (): unit =>
               caret_el: caret,
               editor_top:
                 anchor_of(
-                  ~caret_top=caret_r##.top,
-                  ~cont_top=cont_r##.top,
+                  ~caret_top=Js.to_float(caret_r##.top),
+                  ~cont_top=Js.to_float(cont_r##.top),
                   ~scroll_top=scroll_pre,
                   row,
                   rh,
                 ),
               height,
-              scroll_top: float_of_int(container##.scrollTop),
+              scroll_top: Js.to_float(container##.scrollTop),
             };
             ensure_scroll_listener(container);
             geom := Some(g);

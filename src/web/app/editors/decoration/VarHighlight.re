@@ -67,7 +67,7 @@ let compute_caret_ids_cached =
     (~info_map: Language.Statics.Map.t, z: Zipper.t): list(Id.t) => {
   let indicated =
     switch (Indicated.for_decoration(z)) {
-    | Some({piece, _}) => Some(Piece.id(piece))
+    | Some({ piece, _ }) => Some(Piece.id(piece))
     | None => None
     };
   Util.Slot.get(
