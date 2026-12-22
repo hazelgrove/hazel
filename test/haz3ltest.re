@@ -176,7 +176,7 @@ let suites =
     @ Test_Tutorial.tests
     @ Test_TutorialText.tests
     @ [Test_TutorialProbeSettings.tests]
-    @ [Test_Derivation.tests]
+    @ [Test_Derivation.tests, Test_DerivationRules.tests]
     @ Test_DerivationCase.tests
     @ [Test_DerivationExercise.tests]
     @ [Test_ShardCrashRepro.tests]
