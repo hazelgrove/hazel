@@ -342,6 +342,53 @@ let tests = (
         }
       )
     ),
+    test_case(
+      "A parenthesized sum type prints in one pair of parentheses",
+      `Quick,
+      () => {
+        List.iter(
+          [
+            ("fun (x : (+ A + B)) -> x", "fun (x:(+ A + B)) -> x"),
+            ("A : (+ A + B)", "A:(+ A + B)"),
+          ],
+          ~f=((source, expected)) =>
+          switch (Parser.to_term(source, ~root=Exp)) {
+          | Some(e) =>
+            check(string, source, expected, print_seg(exp_to_segment(e)))
+          | None => Alcotest.fail("Failed to parse " ++ source)
+          }
+        );
+        /* parenthesize puts a sum parameter type in parentheses, so a
+           second pass meets them as written ones. */
+        let e =
+          fun_(
+            pat_x(),
+            var_x(),
+            Some(
+              IdTagged.FreshGrammar.Typ.sum([
+                Variant("R", ConstructorMap.empty_variant_ann, None),
+              ]),
+            ),
+          );
+        let one_pass = print_seg(exp_to_segment(e));
+        check(string, "one pass", "fun x:(+ R) -> x", one_pass);
+        check(
+          string,
+          "two passes",
+          one_pass,
+          print_seg(
+            exp_to_segment(
+              ExpToSegment.parenthesize(
+                ~parenthesization=Defensive,
+                ~show_filters=true,
+                ~show_ascriptions=true,
+                e,
+              ),
+            ),
+          ),
+        );
+      },
+    ),
     test_case("A module is not wrapped in parentheses", `Quick, () =>
       switch (Parser.to_term("let m = {let x = 1} in m", ~root=Exp)) {
       | Some(e) =>
