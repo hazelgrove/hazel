@@ -412,6 +412,16 @@ let map_entry = (f: t => t, entry: TupleEntry.t(t)): TupleEntry.t(t) => {
 let may_line_up = (e1: TupleEntry.t(t), e2: TupleEntry.t(t)): bool =>
   TupleEntry.may_line_up(label_claim(e1), label_claim(e2));
 
+let may_line_up_all =
+    (tys1: list(TupleEntry.t(t)), tys2: list(TupleEntry.t(t))): bool => {
+  let claims = List.map(~f=label_claim);
+  switch (TupleEntry.line_up_all(claims(tys1), claims(tys2))) {
+  | Fit(_)
+  | MayFit(_) => true
+  | Misfit => false
+  };
+};
+
 /* A product entry that is labeled or may be: its label if known, and its
    type. An unknown entry or one with an unknown label may be labeled. */
 let match_tup_optional_label =
@@ -2036,17 +2046,6 @@ let rec meet =
       let+ ty_meet = meet_unrolled(~seen=[(ty_rec, ty), ...seen], ty_rec');
       equal(ty_rec', ty_meet) ? ty_rec : ty_meet;
     };
-  /* entries meet in place: products are not reordered by label here. A label
-     not known yet meets any. */
-  let meet_entry =
-      (e1: TupleEntry.t(t), e2: TupleEntry.t(t)): option(TupleEntry.t(t)) =>
-    switch (TupleEntry.line_up(label_claim(e1), label_claim(e2))) {
-    | Agree(slot)
-    | NotKnownYet(slot) =>
-      let+ t = meet'(TupleEntry.value(e1), TupleEntry.value(e2));
-      TupleEntry.with_slot(slot, t);
-    | Differ => None
-    };
   switch (term_of(ty1), term_of(ty2)) {
   | (_, Parens(ty2))
   | (_, Projector(_, ty2)) => meet'(ty1, ty2)
@@ -2117,15 +2116,19 @@ let rec meet =
         tys,
       );
     let (tys1, tys2) = (dedup(tys1), dedup(tys2));
-    if (List.length(tys1) != List.length(tys2)) {
-      None;
-    } else {
-      let* tys = ListUtil.map2_opt(meet_entry, tys1, tys2);
-      let* tys = Option.all(tys);
-      /* No tuple has a label twice, as one of both (?, a=Int) and (a=Int, ?)
-         would */
-      List.is_empty(LabeledTuple.get_duplicate_labels(get_label, tys))
-        ? Some(Prod(tys) |> temp) : None;
+    /* Entries meet in place: products are not reordered by label here. A
+       label not known yet meets any. */
+    let claims = List.map(~f=label_claim);
+    switch (TupleEntry.line_up_all(claims(tys1), claims(tys2))) {
+    | Misfit => None
+    | Fit(slots)
+    | MayFit(slots) =>
+      let+ tys =
+        List.map2_exn(tys1, tys2, ~f=(e1, e2) =>
+          meet'(TupleEntry.value(e1), TupleEntry.value(e2))
+        )
+        |> Option.all;
+      Prod(List.map2_exn(slots, tys, ~f=TupleEntry.with_slot)) |> temp;
     };
   | (Prod(_), _) => None
   | (Sum(sm1), Sum(sm2)) =>

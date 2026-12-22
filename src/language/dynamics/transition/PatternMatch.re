@@ -57,20 +57,39 @@ let match_pattern =
     LabeledTuple.equal_label(name, name') ? Matches([]) : DoesNotMatch;
   | Tuple(ps) =>
     let* entries = Unboxing.unbox(TupleEntriesN(List.length(ps)), d);
-    /* While it is not known whether the labels agree, neither is the match. */
-    let match_entry = (p: TupleEntry.t(Pat.t), entry: TupleEntry.t(DHExp.t)) =>
+    let line_up = entries =>
+      TupleEntry.line_up_all(
+        List.map(ps, ~f=TupleEntry.term_claim),
+        List.map(entries, ~f=TupleEntry.term_claim),
+      );
+    switch (line_up(entries)) {
+    | Fit(_) =>
+      List.map2_exn(ps, entries, ~f=(p, entry) =>
+        recur(TupleEntry.value(p), TupleEntry.value(entry))
+      )
+      |> List.fold(~init=Matches([]), ~f=combine_result)
+    /* While it is not known whether the labels fit, neither is the match. */
+    | MayFit(_) => IndetMatch
+    | Misfit =>
+      /* Statics arranges the entries of a pattern as those of the value's type,
+         where it knows it. Where it did not, entries that fit only in another
+         order are left waiting, as by a cast: to match or not would give
+         another result than with the type known. */
       switch (
-        TupleEntry.line_up(
-          TupleEntry.term_claim(p),
-          TupleEntry.term_claim(entry),
+        line_up(
+          TupleEntry.arrange(
+            ~place=TupleEntry.term_claim,
+            ~entry=TupleEntry.term_claim,
+            ps,
+            entries,
+          ),
         )
       ) {
-      | Agree(_) => recur(TupleEntry.value(p), TupleEntry.value(entry))
-      | Differ => DoesNotMatch
-      | NotKnownYet(_) => IndetMatch
-      };
-    List.map2_exn(ps, entries, ~f=match_entry)
-    |> List.fold(~init=Matches([]), ~f=combine_result);
+      | Fit(_)
+      | MayFit(_) => IndetMatch
+      | Misfit => DoesNotMatch
+      }
+    };
   | Parens(p)
   | Projector(_, p) => recur(p, d)
   | Asc(p, t1) =>

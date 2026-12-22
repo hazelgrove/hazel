@@ -110,38 +110,23 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         ),
       )
     | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
-      /* Labels that differ leave the ascription stuck, as a size mismatch
+      /* Labels that do not fit leave the ascription stuck, as a size mismatch
          does. So does a label not known yet: filling it in could make them
          differ, and a cast that goes through must still go through once its
          holes are filled. An entry without a label takes the type's, and
-         has it from here on, unless the tuple has it already, as (1, a=2)
-         does at (a=Int, ?). */
+         has it from here on. */
       let* slots =
-        List.map2_exn(es, tys, ~f=(entry, ty) =>
-          switch (
-            TupleEntry.line_up(
-              TupleEntry.term_claim(entry),
-              Typ.label_claim(ty),
-            )
-          ) {
-          | Agree(slot) => Some(slot)
-          | Differ
-          | NotKnownYet(_) => None
-          }
-        )
-        |> Option.all;
+        switch (
+          TupleEntry.line_up_all(
+            List.map(es, ~f=TupleEntry.term_claim),
+            List.map(tys, ~f=Typ.label_claim),
+          )
+        ) {
+        | Fit(slots) => Some(slots)
+        | MayFit(_)
+        | Misfit => None
+        };
       let labeled = List.map2_exn(slots, es, ~f=TupleEntry.take_label);
-      let+ () =
-        Option.some_if(
-          unchanged(labeled, es)
-          || List.is_empty(
-               LabeledTuple.get_duplicate_labels(
-                 TupleEntry.get_label,
-                 labeled,
-               ),
-             ),
-          (),
-        );
       let es' =
         List.map2_exn(labeled, tys, ~f=(entry, ty) =>
           TupleEntry.map(
@@ -149,12 +134,15 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
             entry,
           )
         );
-      unchanged(labeled, es)
-      && unchanged(
-           List.map(~f=TupleEntry.value, es),
-           List.map(~f=TupleEntry.value, es'),
-         )
-        ? e : IdTagged.fast_copy(DHExp.rep_id(e), Tuple(es') |> DHExp.fresh);
+      Some(
+        unchanged(labeled, es)
+        && unchanged(
+             List.map(~f=TupleEntry.value, es),
+             List.map(~f=TupleEntry.value, es'),
+           )
+          ? e
+          : IdTagged.fast_copy(DHExp.rep_id(e), Tuple(es') |> DHExp.fresh),
+      );
     | (_, Unknown(_)) => Some(e)
     | (Atom(value), Atom(typ)) =>
       switch (value, typ) {

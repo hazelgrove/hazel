@@ -220,10 +220,7 @@ let rec misfits = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t): option(misfits) =>
       | (List(ann), List(ana)) => go(ann, ana)
       | (Arrow(ann_in, ann_out), Arrow(ana_in, ana_out)) =>
         within_parts([go(ann_in, ana_in), go(ann_out, ana_out)])
-      | (Prod(anns), Prod(anas))
-          when
-            List.length(anns) == List.length(anas)
-            && List.for_all2_exn(anns, anas, ~f=Typ.may_line_up) =>
+      | (Prod(anns), Prod(anas)) when Typ.may_line_up_all(anns, anas) =>
         within_parts(
           List.map2_exn(anns, anas, ~f=(ann, ana) =>
             go(TupleEntry.value(ann), TupleEntry.value(ana))

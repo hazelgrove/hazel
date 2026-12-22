@@ -94,6 +94,10 @@ let label_claim: TupleEntry.t(t) => TupleEntry.claim;
 /* Whether two product entries' labels agree, or may once their label holes
    are filled (TupleEntry.line_up) */
 let may_line_up: (TupleEntry.t(t), TupleEntry.t(t)) => bool;
+/* Whether two products' entries fit each other in place, or may once their
+   label holes are filled (TupleEntry.line_up_all) */
+let may_line_up_all:
+  (list(TupleEntry.t(t)), list(TupleEntry.t(t))) => bool;
 /* Whether a tuple's entry may stand where the first entry is expected, as far
    as labels go; one whose label is marked, only where no label is expected */
 let entry_may_fit:

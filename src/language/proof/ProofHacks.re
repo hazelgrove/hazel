@@ -182,22 +182,26 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
       Typ.equal(ty, Label(name) |> Typ.temp) ? Some([]) : None
     | Tuple(l1) =>
       let (l1, ts) = MatchedTyp.prod(ctx, l1, TupleEntry.term_claim, ty);
+      switch (
+        TupleEntry.line_up_all(
+          List.map(l1, ~f=TupleEntry.term_claim),
+          List.map(ts, ~f=Typ.label_claim),
+        )
+      ) {
+      | Misfit => None
       /* A label not known yet may still be filled to fit */
-      let entry_var_entry =
-          (entry: TupleEntry.t(DHPat.t), field: TupleEntry.t(Typ.t)) =>
-        switch (
-          TupleEntry.line_up(
-            TupleEntry.term_claim(entry),
-            Typ.label_claim(field),
+      | Fit(_)
+      | MayFit(_) =>
+        let* l =
+          List.map2_exn(l1, ts, ~f=(entry, field) =>
+            dhpat_var_entry(
+              TupleEntry.value(entry),
+              TupleEntry.value(field),
+            )
           )
-        ) {
-        | Agree(_)
-        | NotKnownYet(_) =>
-          dhpat_var_entry(TupleEntry.value(entry), TupleEntry.value(field))
-        | Differ => None
-        };
-      let* l = List.map2_exn(l1, ts, ~f=entry_var_entry) |> Option.all;
-      Some(List.concat(l));
+          |> Option.all;
+        Some(List.concat(l));
+      };
     | Cons(dhp1, dhp2) =>
       let* t = MatchedTyp.list_strict(ctx, ty);
       let* l1 = dhpat_var_entry(dhp1, t);

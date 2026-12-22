@@ -101,6 +101,72 @@ let tests = (
         );
       },
     ),
+    /* Statics arranges a pattern's entries as those of the value's type, so
+       where it does not know the type, a match in another order waits
+       (2782/F87) */
+    test_case(
+      "A match waits if the labels fit only in another order",
+      `Quick,
+      () => {
+        let result = (ps, vs) => {
+          let entries = (labeled, unlabeled, labels) =>
+            List.mapi(labels, ~f=(i, label) =>
+              switch (label) {
+              | "" => unlabeled(i)
+              | "?" => labeled(Label.empty_hole(), i)
+              | name => labeled(Label.label(name), i)
+              }
+            );
+          let var = i => Pat.var("x" ++ Int.to_string(i));
+          switch (
+            PatternMatch.matches(
+              Util.Id.Map.empty,
+              Pat.tuple_entries(
+                entries(
+                  (l, i) => Pat.labeled'(l, var(i)),
+                  i => Unlabeled(var(i)),
+                  ps,
+                ),
+              ),
+              Exp.tuple_entries(
+                entries(
+                  (l, i) => Exp.labeled'(l, Exp.int(i)),
+                  i => Unlabeled(Exp.int(i)),
+                  vs,
+                ),
+              ),
+            ).
+              matches
+          ) {
+          | Matches(_) => "yes"
+          | DoesNotMatch => "no"
+          | IndetMatch => "unknown"
+          };
+        };
+        List.iter(
+          [
+            (["a", ""], ["", "a"], "unknown"),
+            (["", "a"], ["a", ""], "unknown"),
+            (["a", "b"], ["b", "a"], "unknown"),
+            (["a", ""], ["b", ""], "unknown"),
+            (["a", "b"], ["", "c"], "no"),
+            (["a", "b"], ["c", "d"], "no"),
+            (["a", "b"], ["a", "c"], "no"),
+            (["a", ""], ["a", "b"], "yes"),
+            (["", ""], ["b", "a"], "yes"),
+          ],
+          ~f=((ps, vs, expected)) => {
+            let shown = labels => String.concat(~sep=", ", labels);
+            check(
+              string,
+              Printf.sprintf("(%s) against (%s)", shown(ps), shown(vs)),
+              expected,
+              result(ps, vs),
+            );
+          },
+        );
+      },
+    ),
     test_case(
       "Labeled Tuple with casts",
       `Quick,
