@@ -356,6 +356,12 @@ let split =
     : option(t) => {
   let insert_shard = insert_shard(~root);
   let (l, r) = Token.split_nth(t, idx);
+  /* [char] can still belong with the left piece alone: an `e` typed after the
+   * 1 of `12.5` makes `1e`. Not a `)` typed into `()`, which closes it. */
+  let joins_left =
+    Token.is_potential_token(Token.append(l, char))
+    && !Token.is_opening_bracket(l);
+  let l = joins_left ? Token.append(l, char) : l;
   let id = Zipper.adjacent_monotile_or_new_id(Right, z);
   let+ z = z |> Caret.set(Outer) |> Zipper.delete(Right);
   let z =
@@ -379,6 +385,7 @@ let split =
     | Some(g) =>
       Grout.mark_space_owed(g.id);
       Zipper.put_down_seg(Left, [Grout(g)], z);
+    | None when joins_left => z
     | None =>
       z
       |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Left, char)

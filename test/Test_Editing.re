@@ -615,6 +615,11 @@ let insertion_tests = [
     ~goal={|(1e-5¦, 2)|},
   ),
   test(
+    ~name="Type e before the decimal point of a number",
+    ~acts=mk({|1¦2.5|}) @ [Insert("e")],
+    ~goal={|1e~¦2.5|},
+  ),
+  test(
     ~name="Insert char at end of token",
     ~acts=mk({|fo¦|}) @ [Insert("o")],
     ~goal={|foo¦|},
