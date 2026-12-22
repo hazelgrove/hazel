@@ -5,7 +5,7 @@ open Poly;
 /* This file follows conventions in [docs/ui-architecture.md] */
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     // Updated
     editor: CodeSelectable.Model.t,
@@ -17,12 +17,12 @@ module Model = {
 };
 
 module Update = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = CodeSelectable.Update.t;
 };
 
 module Selection = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = CodeSelectable.Selection.t;
 
   let get_cursor_info = CodeSelectable.Selection.get_cursor_info;
@@ -53,7 +53,7 @@ module View = {
            div_c(
              "step-next",
              Arms.term(
-               ~attr=[Attr.on_mousedown(_ => inject(i))],
+               ~attr=[Attr.on_mousedown_js_of_ocaml(_ => inject(i))],
                ~font_metrics,
                ~syntax,
                t,
@@ -76,7 +76,7 @@ module View = {
            div_c(
              "step-refl",
              Arms.term(
-               ~attr=[Attr.on_mousedown(_ => inject(i))],
+               ~attr=[Attr.on_mousedown_js_of_ocaml(_ => inject(i))],
                ~font_metrics,
                ~syntax,
                t,

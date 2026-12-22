@@ -17,7 +17,7 @@ let is_proper = (k: step_kind): bool =>
 
 let may_delegate = (k: step_kind): bool =>
   switch (provenance_of_kind(k)) {
-  | Administrative({may_delegate}) => may_delegate
+  | Administrative({ may_delegate }) => may_delegate
   | Proper => false
   };
 
