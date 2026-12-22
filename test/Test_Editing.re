@@ -4139,6 +4139,11 @@ let char_selection_tests = [
     ~acts=mk({|foo hel¦lo|}) @ [Select(ToggleFocus)] @ sel_r(1),
     ~goal={|foo ~hel§l¦o|},
   ),
+  test(
+    ~name="Setting the focus side keeps both ends of a char selection",
+    ~acts=mk({|foo hel¦lo|}) @ sel_r(1) @ [Select(SetFocus(Left))],
+    ~goal={|foo ~hel¦l§o|},
+  ),
   /* C. Grow then shrink (round-trip) */
   test(
     ~name="Grow right 2 then shrink left 2 returns to start",

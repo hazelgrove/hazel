@@ -669,7 +669,8 @@ let rec go =
     | None => Error(Cant_select)
     }
   | Select(ToggleFocus) => Ok(Zipper.toggle_focus(z))
-  | Select(SetFocus(d)) => Ok(Zipper.set_focus(z, d))
+  | Select(SetFocus(d)) =>
+    Ok(Direction.equal(d, z.selection.focus) ? z : Zipper.toggle_focus(z))
   | Destruct(d) =>
     /* see Cut: fires only on completion-by-deletion */
     let join =
