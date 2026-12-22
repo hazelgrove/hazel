@@ -25,6 +25,48 @@ let raises_on_key = (key: string, expected: exn) =>
     )
   );
 
+/* The saved state restores the user's editors, while the score still counts
+   out of the registered spec's points. */
+let restore_keeps_registered_spec = () => {
+  let settings = Language.CoreSettings.on;
+  let registered =
+    DerivationExercise.blank_spec(~title="t", ~module_name="M");
+  let older =
+    DerivationExerciseMode.Model.of_spec(
+      ~settings,
+      ~instructor_mode=false,
+      {
+        ...registered,
+        module_name: "Saved",
+        max_points: registered.max_points + 1,
+      },
+    );
+  let restored =
+    DerivationExerciseMode.Model.unpersist(
+      ~settings,
+      ~instructor_mode=false,
+      DerivationExerciseMode.Model.persist(~instructor_mode=false, older),
+      registered,
+    );
+  let (_, max) =
+    GradeExercise.score_of_verified_tree(
+      restored.spec,
+      restored.verified_tree,
+    );
+  check(
+    float(0.),
+    "scored out of the registered points",
+    float_of_int(registered.max_points),
+    max,
+  );
+  check(
+    string,
+    "editors come from the saved state",
+    "Saved",
+    restored.editors.module_name,
+  );
+};
+
 let tests = (
   "DerivationExercise",
   [
@@ -37,5 +79,10 @@ let tests = (
     raises_on_key("derivation_", Failure("int_of_string")),
     raises_on_key("derivation_3_x", Failure("int_of_string")),
     raises_on_key("other", Failure("invalid key")),
+    test_case(
+      "a restored exercise keeps the registered spec",
+      `Quick,
+      restore_keeps_registered_spec,
+    ),
   ],
 );
