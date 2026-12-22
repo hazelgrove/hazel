@@ -393,6 +393,15 @@ module OpenEntries = {
       "A one-entry pattern with a label hole may have the label asked for",
       "case (a=1) | (?=y) => y end",
     ),
+    /* 2782/F79 */
+    LetPatternLabels.no_marks(
+      "An unlabeled entry takes a label from behind a labeled one",
+      "(b=1, 2) : (a=Int, ?)",
+    ),
+    LetPatternLabels.no_marks(
+      "An unknown entry leaves the unlabeled one to the label",
+      "(2, b=1) : (?, a=Int)",
+    ),
     /* 2782/F76: ? without a label may have one, and `_` may not */
     LetPatternLabels.marks(
       "An unknown value written with _ takes no label",
