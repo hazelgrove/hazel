@@ -2182,10 +2182,10 @@ module UnusedRecBinder = {
 };
 
 /* `is_more_precise` asks whether the meet of two types is the first of them.
-   `meet` resolves aliases, projections and wrapper noise as it recurses, so
-   its answer comes back normalized; the comparison has to be made in that
-   same form. These pin the cases where a raw comparison says a type is not
-   more precise than itself. */
+   `meet` may answer with the second type's spelling, or with an alias or
+   projection resolved, so both types are normalized before they are
+   compared. The alias and projection cases pin that; the others hold with
+   or without it. */
 let is_more_precise_tests = (
   "Typ.is_more_precise",
   IdTagged.FreshGrammar.Typ.[
@@ -2250,6 +2250,43 @@ let is_more_precise_tests = (
           "expansion vs its alias",
           true,
           Typ.is_more_precise(ctx, int(), var("T")),
+        );
+      },
+    ),
+    test_case(
+      "an alias of a parenthesized type is as precise as the type",
+      `Quick,
+      () => {
+        let ctx =
+          Ctx.extend_alias(
+            Builtins.ctx_init(None),
+            TyVar.of_written("T"),
+            Id.mk(),
+            parens(int()),
+          );
+        check(
+          Alcotest.bool,
+          "alias of (Int) vs Int",
+          true,
+          Typ.is_more_precise(ctx, var("T"), int()),
+        );
+      },
+    ),
+    test_case(
+      "a projection is as precise as the field it projects",
+      `Quick,
+      () => {
+        let ctx = Builtins.ctx_init(None);
+        let projection =
+          prod_projection(
+            prod([tup_label(label("a"), int())]),
+            label("a"),
+          );
+        check(
+          Alcotest.bool,
+          "(a=Int).a vs Int",
+          true,
+          Typ.is_more_precise(ctx, projection, int()),
         );
       },
     ),
