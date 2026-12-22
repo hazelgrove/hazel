@@ -476,8 +476,8 @@ module PlainTests = {
     });
   let tests = [
     test_case("Single integer", `Quick, single_integer),
-    /* A quoted label binds as a variable does: coverage treats its `Label`
-       type as no sum. */
+    /* The fix takes its pattern's type, `Label`, which coverage treats as no
+       sum. The label binds nothing. */
     test_case(
       "A quoted-label fix as a case scrutinee elaborates",
       `Quick,

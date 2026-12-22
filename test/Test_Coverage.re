@@ -594,7 +594,7 @@ let label_typed_tests =
       [wild()],
     ),
     inexhaustive_witnesses(
-      "Label types: a quoted-label binder's function type, no arms",
+      "Label types: the type of a fix with a quoted-label pattern, no arms",
       "case fix `a` -> () end",
       [wild()],
     ),

@@ -176,7 +176,7 @@ module Ctr = {
     | ProdProjection(_)
     | ProdExtension(_)
     | Var(_)
-    /* Quoted-label binders synthesize type Label(name); treat like other
+    /* Quoted-label patterns synthesize type Label(name); treat like other
        non-sum forms — not a constructor-exhaustion problem. Likewise a bare
        ExplicitNonlabel (e.g. from a pattern ascribed `(_)`) survives
        normalization. */
