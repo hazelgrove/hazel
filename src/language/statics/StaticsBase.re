@@ -962,8 +962,9 @@ let prepend_pat_mark =
 };
 
 /* Elaborations without the source's whitespace and comments (secondary).
-   Nothing reads an elaboration's secondary: only FastParse prints with it,
-   from parsed source. */
+   Nothing reads an elaboration's secondary: a term's secondary is read only
+   to print it, by ExpToSegment in its PreserveExact mode, and no elaboration
+   is printed in that mode. */
 
 /* The hooks of a walk that takes every node's annotation through one
    function. */
