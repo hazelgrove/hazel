@@ -763,6 +763,10 @@ module View = {
                   [],
                 ),
                 ContextMenu.view(
+                  ~key_label=
+                    ShortcutAction.key_label(
+                      ~overrides=globals.settings.shortcut_overrides,
+                    ),
                   ~inject=perform_from_menu,
                   ~inject_menu=a => inject(ContextMenu(a)),
                   ~syntax=model.editor.syntax,

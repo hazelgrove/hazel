@@ -265,9 +265,18 @@ let editing = (~globals: Globals.t): section => {
         "Format",
         "What the format shortcut ("
         ++ key
-        ++ "+S) does. "
-        ++ key
-        ++ "+Shift+S always pretty-prints.",
+        ++ "+S) does."
+        ++ (
+          switch (
+            ShortcutAction.key_label(
+              ~overrides=globals.settings.shortcut_overrides,
+              PrettyPrint,
+            )
+          ) {
+          | Some(pretty) => " " ++ pretty ++ " always pretty-prints."
+          | None => ""
+          }
+        ),
         [
           format("None", "Do not format", FS.Nothing),
           format("Indent", "Re-indent only", FS.Indent),

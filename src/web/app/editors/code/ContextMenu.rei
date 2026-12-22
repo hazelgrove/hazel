@@ -34,6 +34,7 @@ module WithContext: {
 
 let view:
   (
+    ~key_label: ShortcutAction.t => option(string),
     ~inject: command => Ui_effect.t(unit),
     ~inject_menu: Model.action => Ui_effect.t(unit),
     ~syntax: Haz3lcore.CachedSyntax.t,
