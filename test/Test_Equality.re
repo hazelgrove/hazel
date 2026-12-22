@@ -29,6 +29,33 @@ let printing_loses = (msg, equal: Equality.equality => bool) => {
   check(bool, msg ++ " under syntactic", false, equal(Equality.syntactic));
 };
 
+/* Two terms that differ in something printing keeps are different under
+   `printed`, whichever comes first. */
+let printing_keeps = (msg, equal: Equality.equality => bool) => {
+  check(bool, msg ++ " under printed", false, equal(Equality.printed));
+  check(
+    bool,
+    msg ++ " under printed, flipped",
+    false,
+    equal(flip(Equality.printed)),
+  );
+};
+
+/* The pieces of a hole: the numbers, as expressions. */
+let numbers = List.map(~f=n => Grammar.Exp(Exp.int(n)));
+
+/* A property of `printed_form`: it is a normal form. */
+let printed_form_test =
+  QCheck_alcotest.to_alcotest(
+    QCheck.Test.make(
+      ~name="A term equals its own printed form under printed",
+      ~count=300,
+      QCheck_Util.arb_exp_full(),
+      e =>
+      Equality.printed.any(Exp(e), Equality.printed_form(Exp(e)))
+    ),
+  );
+
 /* A module whose single item is `let <p> = 1`. */
 let mod_with = p => Exp.module_([Mod.mod_let(p, Exp.int(1))]);
 /* The pattern `(l=x)`. */
@@ -122,20 +149,256 @@ let tests = (
       },
     ),
     test_case(
-      "Printed: a pattern's unlabeled field equals its `_=` form", `Quick, () =>
-      printing_loses("pattern (_=x, y) ≈ (x, y)", eq =>
-        eq.pat(
-          Pat.tuple([
-            Pat.tup_label(
-              Language.Pat.fresh(ExplicitNonlabel),
-              Pat.var("x"),
-            ),
-            Pat.var("y"),
-          ]),
-          Pat.tuple([Pat.var("x"), Pat.var("y")]),
-        )
-      )
+      "Printed: a `_=` mark is lost alone in a tuple and nowhere else",
+      `Quick,
+      () => {
+        let exp = Exp.tup_label(Exp.explicit_non_label());
+        let pat = Pat.tup_label(Pat.explicit_non_label());
+        let typ = Typ.tup_label(Typ.explicit_non_label());
+        let one = () => Exp.int(1);
+        let two = () => Exp.int(2);
+        let x = () => Pat.var("x");
+        let y = () => Pat.var("y");
+        printing_loses("(_=1) ≈ the one-tuple of 1", eq =>
+          eq.exp(Exp.tuple([exp(one())]), Exp.tuple([one()]))
+        );
+        printing_loses("pattern (_=x) ≈ the one-tuple of x", eq =>
+          eq.pat(Pat.tuple([pat(x())]), Pat.tuple([x()]))
+        );
+        printing_loses("type (_=Int) ≈ the one-tuple of Int", eq =>
+          eq.typ(Typ.prod([typ(Typ.int())]), Typ.prod([Typ.int()]))
+        );
+        printing_keeps("(_=1, 2) vs (1, 2)", eq =>
+          eq.exp(Exp.tuple([exp(one()), two()]), Exp.tuple([one(), two()]))
+        );
+        printing_keeps("f(_=1, 2) vs f(1, 2)", eq => {
+          let f = args => Exp.ap(Forward, Exp.var("f"), Exp.tuple(args));
+          eq.exp(f([exp(one()), two()]), f([one(), two()]));
+        });
+        printing_keeps("(_=1) vs 1", eq =>
+          eq.exp(Exp.tuple([exp(one())]), one())
+        );
+        printing_keeps("pattern (_=x, y) vs (x, y)", eq =>
+          eq.pat(Pat.tuple([pat(x()), y()]), Pat.tuple([x(), y()]))
+        );
+        printing_keeps("type (_=Int, Bool) vs (Int, Bool)", eq =>
+          eq.typ(
+            Typ.prod([typ(Typ.int()), Typ.bool()]),
+            Typ.prod([Typ.int(), Typ.bool()]),
+          )
+        );
+      },
     ),
+    test_case(
+      "Printed: a labeled field of a larger tuple is not a one-tuple in it",
+      `Quick,
+      () => {
+        let field = () => Exp.tup_label(Exp.label("a"), Exp.int(1));
+        let pat_field = () => Pat.tup_label(Pat.label("a"), Pat.var("x"));
+        let typ_field = () => Typ.tup_label(Typ.label("a"), Typ.int());
+        printing_keeps("((a=1), 2) vs (a=1, 2)", eq =>
+          eq.exp(
+            Exp.tuple([Exp.tuple([field()]), Exp.int(2)]),
+            Exp.tuple([field(), Exp.int(2)]),
+          )
+        );
+        printing_keeps("((a=1), 2), parenthesized field, vs (a=1, 2)", eq =>
+          eq.exp(
+            Exp.tuple([Exp.parens(field()), Exp.int(2)]),
+            Exp.tuple([field(), Exp.int(2)]),
+          )
+        );
+        printing_keeps("f((a=1), _) vs f(a=1, _)", eq => {
+          let f = arg =>
+            Exp.deferred_ap(Exp.var("f"), [arg, Exp.deferral(InAp)]);
+          eq.exp(f(Exp.tuple([field()])), f(field()));
+        });
+        printing_keeps("pattern ((a=x), y) vs (a=x, y)", eq =>
+          eq.pat(
+            Pat.tuple([Pat.tuple([pat_field()]), Pat.var("y")]),
+            Pat.tuple([pat_field(), Pat.var("y")]),
+          )
+        );
+        printing_keeps("type ((a=Int), Bool) vs (a=Int, Bool)", eq =>
+          eq.typ(
+            Typ.prod([Typ.prod([typ_field()]), Typ.bool()]),
+            Typ.prod([typ_field(), Typ.bool()]),
+          )
+        );
+        /* A list's elements are no tuple's, nor is a field of a field. */
+        printing_loses("[a=1, 2] ≈ [(a=1), 2]", eq =>
+          eq.exp(
+            Exp.list_lit([field(), Exp.int(2)]),
+            Exp.list_lit([Exp.tuple([field()]), Exp.int(2)]),
+          )
+        );
+        printing_loses("(b=a=1, 2) ≈ (b=(a=1), 2)", eq => {
+          let t = e =>
+            Exp.tuple([Exp.tup_label(Exp.label("b"), e), Exp.int(2)]);
+          eq.exp(t(field()), t(Exp.tuple([field()])));
+        });
+      },
+    ),
+    test_case(
+      "Printed: a hole keeps its contents",
+      `Quick,
+      () => {
+        let holes = (msg, differ) => {
+          differ(msg ++ " 1x vs 2y", `Invalid("1x"), `Invalid("2y"));
+          differ(msg ++ " 1x vs a hole", `Invalid("1x"), `Empty);
+          differ(msg ++ " 1 2 vs 3 4", `Multi([1, 2]), `Multi([3, 4]));
+          differ(msg ++ " 1 2 vs 1 2 3", `Multi([1, 2]), `Multi([1, 2, 3]));
+          differ(msg ++ " 1 2 vs a hole", `Multi([1, 2]), `Empty);
+        };
+        let exp =
+          fun
+          | `Invalid(s) => Exp.invalid(s)
+          | `Empty => Exp.empty_hole()
+          | `Multi(ns) => Exp.multi_hole(numbers(ns));
+        let pat =
+          fun
+          | `Invalid(s) => Pat.invalid(s)
+          | `Empty => Pat.empty_hole()
+          | `Multi(ns) => Pat.multi_hole(numbers(ns));
+        let typ =
+          fun
+          | `Invalid(s) => Typ.unknown(Hole(Invalid(s)))
+          | `Empty => Typ.unknown(Hole(EmptyHole))
+          | `Multi(ns) => Typ.unknown(Hole(MultiHole(numbers(ns))));
+        let tpat =
+          fun
+          | `Invalid(s) => TPat.invalid(s)
+          | `Empty => TPat.empty_hole()
+          | `Multi(ns) => TPat.multi_hole(numbers(ns));
+        holes("expression", (msg, a, b) =>
+          printing_keeps(msg, eq => eq.exp(exp(a), exp(b)))
+        );
+        holes("pattern", (msg, a, b) =>
+          printing_keeps(msg, eq => eq.pat(pat(a), pat(b)))
+        );
+        holes("type", (msg, a, b) =>
+          printing_keeps(msg, eq => eq.typ(typ(a), typ(b)))
+        );
+        holes("type pattern", (msg, a, b) =>
+          printing_keeps(msg, eq => eq.tpat(tpat(a), tpat(b)))
+        );
+        printing_loses("what printing loses inside a hole", eq =>
+          eq.exp(
+            Exp.multi_hole([Exp(Exp.parens(Exp.int(1)))]),
+            Exp.multi_hole([Exp(Exp.int(1))]),
+          )
+        );
+      },
+    ),
+    test_case(
+      "Printed: a hole keeps the operator between its pieces",
+      `Quick,
+      () => {
+        let read = text =>
+          switch (Haz3lcore.Parser.to_term(text, ~root=Exp)) {
+          | Some(e) => e
+          | None => Alcotest.fail("parse failed: " ++ text)
+          };
+        printing_keeps("1 !!! 2 vs 1 %% 2", eq =>
+          eq.exp(read("1 !!! 2"), read("1 %% 2"))
+        );
+        check(
+          bool,
+          "1 !!! 2 is itself",
+          true,
+          Equality.printed.exp(read("1 !!! 2"), read("1 !!! 2")),
+        );
+      },
+    ),
+    test_case(
+      "Printed: the kinds of unknown type that print as ? are equal",
+      `Quick,
+      () => {
+        let equal = (msg, a, b) =>
+          printing_loses(msg, eq => eq.typ(Typ.unknown(a), Typ.unknown(b)));
+        equal("internal ≈ ?", Internal, Hole(EmptyHole));
+        equal("switch ≈ ?", SynSwitch, Hole(EmptyHole));
+        equal("internal ≈ switch", Internal, SynSwitch);
+      },
+    ),
+    test_case(
+      "Printed: a sum type keeps its constructors' order and repeats",
+      `Quick,
+      () => {
+        let variant = (~of_=?, c) =>
+          ConstructorMap.Variant(c, ConstructorMap.empty_variant_ann, of_);
+        let differ = (msg, a, b) =>
+          printing_keeps(msg, eq => eq.typ(Typ.sum(a), Typ.sum(b)));
+        let a_int = () => variant("A", ~of_=Typ.int());
+        let a_bool = () => variant("A", ~of_=Typ.bool());
+        differ(
+          "A + B vs B + A",
+          [variant("A"), variant("B")],
+          [variant("B"), variant("A")],
+        );
+        differ(
+          "A + A vs + A",
+          [variant("A"), variant("A")],
+          [variant("A")],
+        );
+        differ(
+          "A(Int) + A(Bool) vs + A(Int)",
+          [a_int(), a_bool()],
+          [a_int()],
+        );
+        differ(
+          "A(Int) + A(Bool) vs A(Int) + A(Int)",
+          [a_int(), a_bool()],
+          [a_int(), a_int()],
+        );
+        differ(
+          "bad entries Int + Bool vs Bool + Int",
+          [BadEntry(Typ.int()), BadEntry(Typ.bool())],
+          [BadEntry(Typ.bool()), BadEntry(Typ.int())],
+        );
+        printing_keeps("the same inside an expression and a pattern", eq => {
+          let e = (a, b) =>
+            Exp.let_(
+              Pat.asc(Pat.var("x"), Typ.sum([variant(a), variant(b)])),
+              Exp.int(1),
+              Exp.var("x"),
+            );
+          eq.exp(e("A", "B"), e("B", "A"));
+        });
+        check(
+          bool,
+          "A(Int) + A(Bool) is itself",
+          true,
+          Equality.printed.typ(
+            Typ.sum([a_int(), a_bool()]),
+            Typ.sum([a_int(), a_bool()]),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "Printed: a function's argument type is its pattern's ascription",
+      `Quick,
+      () => {
+        let typed = () =>
+          Exp.fn(Pat.var("x"), Exp.var("x"), Some(Typ.int()), Some("f"));
+        printing_loses("a typed function ≈ fun x : Int -> x", eq =>
+          eq.exp(
+            typed(),
+            Exp.fn(
+              Pat.asc(Pat.var("x"), Typ.int()),
+              Exp.var("x"),
+              None,
+              None,
+            ),
+          )
+        );
+        printing_keeps("a typed function vs fun x -> x", eq =>
+          eq.exp(typed(), Exp.fn(Pat.var("x"), Exp.var("x"), None, None))
+        );
+      },
+    ),
+    printed_form_test,
     test_case(
       "Printed: a sum's bad entry of a name equals the variant", `Quick, () =>
       printing_loses("+ a as a bad entry ≈ + a as a variant", eq =>
@@ -234,50 +497,6 @@ let tests = (
       },
     ),
     test_case(
-      "Printed: a bound variable is not the builtin of its name",
-      `Quick,
-      () => {
-        /* fun sin -> sin  vs  fun x -> <builtin sin>, with alpha equivalence on */
-        let eq =
-          Equality.equality({
-            ...Equality.semantic_settings,
-            builtins_as_vars: true,
-          });
-        check(
-          bool,
-          "bound sin is not the builtin",
-          false,
-          eq.exp(
-            Exp.fn(Pat.var("sin"), Exp.var("sin"), None, None),
-            Exp.fn(Pat.var("x"), Exp.builtin_fun("sin"), None, None),
-          ),
-        );
-        check(
-          bool,
-          "free sin is the builtin",
-          true,
-          eq.exp(Exp.var("sin"), Exp.builtin_fun("sin")),
-        );
-        /* fun sin -> <builtin sin>  vs  fun x -> sin: the binder on the
-           builtin's side cannot capture it. */
-        let builtin_under_sin =
-          Exp.fn(Pat.var("sin"), Exp.builtin_fun("sin"), None, None);
-        let free_sin = Exp.fn(Pat.var("x"), Exp.var("sin"), None, None);
-        check(
-          bool,
-          "a binder over the builtin does not matter",
-          true,
-          eq.exp(builtin_under_sin, free_sin),
-        );
-        check(
-          bool,
-          "nor on the other side",
-          true,
-          eq.exp(free_sin, builtin_under_sin),
-        );
-      },
-    ),
-    test_case(
       "Printed: a builtin under a binder of its name equals the variable",
       `Quick,
       () => {
@@ -334,7 +553,7 @@ let tests = (
       "Printed: a module's let binder loses the same things as a pattern",
       `Quick,
       () => {
-        printing_loses("{ let (_=x, y) } ≈ { let (x, y) }", eq =>
+        printing_loses("{ let (_=x) } ≈ { let <the one-tuple of x> }", eq =>
           eq.exp(
             mod_with(
               Pat.tuple([
@@ -342,10 +561,9 @@ let tests = (
                   Language.Pat.fresh(ExplicitNonlabel),
                   Pat.var("x"),
                 ),
-                Pat.var("y"),
               ]),
             ),
-            mod_with(Pat.tuple([Pat.var("x"), Pat.var("y")])),
+            mod_with(Pat.tuple([Pat.var("x")])),
           )
         );
         printing_loses("{ let a=x } ≈ { let (a=x) }", eq => {

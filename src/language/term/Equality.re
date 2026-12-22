@@ -83,11 +83,6 @@ type settings = {
   ignore_constructor_types: bool,
   ignore_function_names: bool,
   ignore_explicit_unlabelling: bool, // TupLabel(ExplicitNonlabel, e) ≈ e
-  ignore_int_kinds: bool, // Nat, SInt and Int literals by value, their operators by operator
-  builtins_as_vars: bool, // BuiltinFun(f) ≈ Var(f)
-  nonlabel_as_underscore: bool, // ExplicitNonlabel ≈ Deferral(_) in an expression, ≈ Wild in a pattern
-  labeled_field_as_tuple: bool, // a bare `a=e` ≈ its one-tuple `(a=e)`
-  sum_var_as_variant: bool, // `+ a` as BadEntry(Var(a)) ≈ Variant(a)
   closures_by_id: bool, /* Currently "false" option is not implemented.
                            compares closures by their IDs to save time
                            traversing through massive closures */
@@ -116,11 +111,6 @@ let equality =
         ignore_constructor_types,
         ignore_function_names,
         ignore_explicit_unlabelling,
-        ignore_int_kinds,
-        builtins_as_vars,
-        nonlabel_as_underscore,
-        labeled_field_as_tuple,
-        sum_var_as_variant,
         closures_by_id,
         ignore_filters,
         ignore_unknown_provenance,
@@ -136,77 +126,6 @@ let equality =
     failwith("full closure equality has not been implemented yet");
   } else {
     ();
-  };
-
-  let atom = (a: Atom.t): Atom.t =>
-    switch (a) {
-    | Nat(n) when ignore_int_kinds => Int(n)
-    | SInt(n) when ignore_int_kinds => Int(Bigint.of_int(n))
-    | Int(_)
-    | SInt(_)
-    | Nat(_)
-    | Float(_)
-    | Bool(_)
-    | String(_) => a
-    };
-  let un_op = (op: Operators.op_un): Operators.op_un =>
-    switch (op) {
-    | Nat(o)
-    | SInt(o) when ignore_int_kinds => Int(o)
-    | Int(_)
-    | Nat(_)
-    | SInt(_)
-    | Float(_)
-    | Bool(_) => op
-    };
-  let bin_op = (op: Operators.op_bin): Operators.op_bin =>
-    switch (op) {
-    | Nat(o)
-    | SInt(o) when ignore_int_kinds => Int(o)
-    | Int(_)
-    | SInt(_)
-    | Nat(_)
-    | Float(_)
-    | Bool(_)
-    | String(_)
-    | Poly(_) => op
-    };
-  let sum_variants = (variants: ConstructorMap.t(Typ.t)) => {
-    let rec bare_var = (t: Typ.t) =>
-      switch (t.term) {
-      | Var(name) => Some(TyVar.written(name))
-      | Parens(t) when ignore_parens => bare_var(t)
-      | Projector(_, t) when ignore_projectors => bare_var(t)
-      | Parens(_)
-      | Projector(_)
-      | Unknown(_)
-      | Atom(_)
-      | DrvQuoteTy(_)
-      | List(_)
-      | Arrow(_)
-      | Sum(_)
-      | Prod(_)
-      | ExplicitNonlabel
-      | Label(_)
-      | TupLabel(_)
-      | Rec(_)
-      | Poly(_)
-      | ProdProjection(_)
-      | ProdExtension(_)
-      | ProofOf(_)
-      | Sig(_) => None
-      };
-    let variant = (v: ConstructorMap.variant(Typ.t)) =>
-      switch (v) {
-      | BadEntry(t) =>
-        switch (bare_var(t)) {
-        | Some(name) =>
-          ConstructorMap.Variant(name, ConstructorMap.empty_variant_ann, None)
-        | None => v
-        }
-      | Variant(_) => v
-      };
-    sum_var_as_variant ? List.map(~f=variant, variants) : variants;
   };
 
   let rec exp =
@@ -234,12 +153,6 @@ let equality =
     | (_, Asc(x, _)) when ignore_ascriptions => exp'(e1, x)
     | (Filter(_, x), _) when ignore_filters => exp'(x, e2)
     | (_, Filter(_, x)) when ignore_filters => exp'(e1, x)
-    | (Tuple([{ term: TupLabel(_), _ } as field]), TupLabel(_))
-        when labeled_field_as_tuple =>
-      exp'(field, e2)
-    | (TupLabel(_), Tuple([{ term: TupLabel(_), _ } as field]))
-        when labeled_field_as_tuple =>
-      exp'(e1, field)
     | (TupLabel({ term: ExplicitNonlabel, _ }, e1), _)
         when ignore_explicit_unlabelling =>
       exp'(e1, e2)
@@ -261,27 +174,6 @@ let equality =
         * 3. Free variable handler:  if the variable on the left is free, we give it to the free variable handler
         *    which is used by match_exp to handle matching variables.
      */
-    /* A builtin is no binder's variable, so with alpha equivalence on it
-       matches the variable of its name only where that is free on its own
-       side. With it off, variables compare by name, bound or not. */
-    | (BuiltinFun(f), Var(x))
-        when
-          builtins_as_vars
-          && String.equal(f, x)
-          && !(
-               exp_alpha
-               && List.exists(alphas_exp, ~f=((_, y)) => String.equal(x, y))
-             ) =>
-      true
-    | (Var(x), BuiltinFun(f))
-        when
-          builtins_as_vars
-          && String.equal(f, x)
-          && !(
-               exp_alpha
-               && List.exists(alphas_exp, ~f=((y, _)) => String.equal(x, y))
-             ) =>
-      true
     | (Var(x), Var(y)) =>
       OptUtil.Syntax.(
         switch (Alphas.are_alpha_equiv(~equal=String.equal, x, y, alphas_exp)) {
@@ -460,11 +352,9 @@ let equality =
     // Other forms: compare.
     | (Undefined, Undefined) => true
     | (Undefined, _) => false
-    | (ExplicitNonlabel, Deferral(_))
-    | (Deferral(_), ExplicitNonlabel) when nonlabel_as_underscore => true
     | (Deferral(pos1), Deferral(pos2)) => pos1 == pos2
     | (Deferral(_), _) => false
-    | (Atom(c1), Atom(c2)) => Atom.same(atom(c1), atom(c2))
+    | (Atom(c1), Atom(c2)) => Atom.same(c1, c2)
     | (Atom(_), _) => false
     | (Label(l1), Label(l2)) => String.equal(l1, l2)
     | (Label(_), _) => false
@@ -507,11 +397,10 @@ let equality =
     | (TupleExtension(e1, e2), TupleExtension(e1', e2')) =>
       exp'(e1, e1') && exp'(e2, e2')
     | (TupleExtension(_), _) => false
-    | (UnOp(op1, e1), UnOp(op2, e2)) =>
-      un_op(op1) == un_op(op2) && exp'(e1, e2)
+    | (UnOp(op1, e1), UnOp(op2, e2)) => op1 == op2 && exp'(e1, e2)
     | (UnOp(_, _), _) => false
     | (BinOp(op1, e11, e12), BinOp(op2, e21, e22)) =>
-      bin_op(op1) == bin_op(op2) && exp'(e11, e21) && exp'(e12, e22)
+      op1 == op2 && exp'(e11, e21) && exp'(e12, e22)
     | (BinOp(_, _, _), _) => false
     | (BuiltinFun(f1), BuiltinFun(f2)) => String.equal(f1, f2)
     | (BuiltinFun(_), _) => false
@@ -640,12 +529,6 @@ let equality =
     | (_, Projector(_, x)) when ignore_projectors => pat'(p1, x)
     | (Asc(x, _), _) when ignore_ascriptions => pat'(x, p2)
     | (_, Asc(x, _)) when ignore_ascriptions => pat'(p1, x)
-    | (Tuple([{ term: TupLabel(_), _ } as field]), TupLabel(_))
-        when labeled_field_as_tuple =>
-      pat'(field, p2)
-    | (TupLabel(_), Tuple([{ term: TupLabel(_), _ } as field]))
-        when labeled_field_as_tuple =>
-      pat'(p1, field)
     | (TupLabel({ term: ExplicitNonlabel, _ }, x), _)
         when ignore_explicit_unlabelling =>
       pat'(x, p2)
@@ -706,13 +589,9 @@ let equality =
     | (MultiHole(_), _) => None
 
     // Other forms
-    | (ExplicitNonlabel, Wild)
-    | (Wild, ExplicitNonlabel) when nonlabel_as_underscore =>
-      Some(Alphas.empty)
     | (Wild, Wild) => Some(Alphas.empty)
     | (Wild, _) => None
-    | (Atom(c1), Atom(c2)) when Atom.same(atom(c1), atom(c2)) =>
-      Some(Alphas.empty)
+    | (Atom(c1), Atom(c2)) when Atom.same(c1, c2) => Some(Alphas.empty)
     | (Atom(_), _) => None
     | (Label(l1), Label(l2)) when String.equal(l1, l2) => Some(Alphas.empty)
     | (Label(_), _) => None
@@ -774,12 +653,6 @@ let equality =
     | (_, Parens(x)) when ignore_parens => typ'(t1, x)
     | (Projector(_, x), _) when ignore_projectors => typ'(x, t2)
     | (_, Projector(_, x)) when ignore_projectors => typ'(t1, x)
-    | (Prod([{ term: TupLabel(_), _ } as field]), TupLabel(_))
-        when labeled_field_as_tuple =>
-      typ'(field, t2)
-    | (TupLabel(_), Prod([{ term: TupLabel(_), _ } as field]))
-        when labeled_field_as_tuple =>
-      typ'(t1, field)
     | (TupLabel({ term: ExplicitNonlabel, _ }, t1), _)
         when ignore_explicit_unlabelling =>
       typ'(t1, t2)
@@ -849,11 +722,7 @@ let equality =
     | (Arrow(_, _), _) => false
     | (Sum(variants1), Sum(variants2)) =>
       /* Does not normalize the types. */
-      ConstructorMap.equal(
-        typ',
-        sum_variants(variants1),
-        sum_variants(variants2),
-      )
+      ConstructorMap.equal(typ', variants1, variants2)
     | (Sum(_), _) => false
     | (TupLabel(label1, t1'), TupLabel(label2, t2')) =>
       typ'(label1, label2) && typ'(t1', t2')
@@ -1083,11 +952,6 @@ let syntactic_settings = {
   ignore_constructor_types: false,
   ignore_function_names: false,
   ignore_explicit_unlabelling: false,
-  ignore_int_kinds: false,
-  builtins_as_vars: false,
-  nonlabel_as_underscore: false,
-  labeled_field_as_tuple: false,
-  sum_var_as_variant: false,
   closures_by_id: true,
   ignore_filters: false,
   ignore_unknown_provenance: false,
@@ -1111,11 +975,6 @@ let semantic_settings = {
   ignore_constructor_types: false,
   ignore_function_names: true,
   ignore_explicit_unlabelling: true,
-  ignore_int_kinds: false,
-  builtins_as_vars: false,
-  nonlabel_as_underscore: false,
-  labeled_field_as_tuple: false,
-  sum_var_as_variant: false,
   closures_by_id: true, // Ideally substitute all closures before using semantic equality
   ignore_filters: true,
   ignore_unknown_provenance: true,
@@ -1134,24 +993,236 @@ let ignoring_ascriptions =
     ignore_ascriptions: true,
   });
 
-/* Equal up to what printing a term and reading it back loses. */
-let printed =
-  equality({
-    ...syntactic_settings,
-    ignore_parens: true,
-    ignore_projectors: true,
-    ignore_dynamic_errors: true,
-    ignore_function_types: true,
-    ignore_function_names: true,
-    ignore_constructor_types: true,
-    ignore_explicit_unlabelling: true,
-    ignore_unknown_provenance: true,
-    ignore_int_kinds: true,
-    builtins_as_vars: true,
-    nonlabel_as_underscore: true,
-    labeled_field_as_tuple: true,
-    sum_var_as_variant: true,
-  });
+/* What printing keeps of a term: two terms print and read back alike when
+   these are the same. Dropped is what a print doesn't show (parentheses,
+   projectors, dynamic errors, closures, a function's name, a constructor's
+   type), and what prints alike is written one way. Parentheses that group
+   need no trace of their own, as the term's shape has the grouping. */
+let printed_form = (any: Any.t): Any.t => {
+  let atom = (a: Atom.t): Atom.t =>
+    switch (a) {
+    | Nat(n) => Int(n)
+    | SInt(n) => Int(Bigint.of_int(n))
+    | Int(_)
+    | Float(_)
+    | Bool(_)
+    | String(_) => a
+    };
+  let un_op = (op: Operators.op_un): Operators.op_un =>
+    switch (op) {
+    | Nat(o)
+    | SInt(o) => Int(o)
+    | Int(_)
+    | Float(_)
+    | Bool(_) => op
+    };
+  let bin_op = (op: Operators.op_bin): Operators.op_bin =>
+    switch (op) {
+    | Nat(o)
+    | SInt(o) => Int(o)
+    | Int(_)
+    | Float(_)
+    | Bool(_)
+    | String(_)
+    | Poly(_) => op
+    };
+
+  /* A labeled field `a=e` is a field of the tuple, or an argument of the
+     partial application, that it stands directly in (`~field`). Anywhere
+     else, in parentheses too, it is a tuple of that one field:
+     `((a=1), 2)` holds a tuple and `(a=1, 2)` doesn't. */
+  let rec exp = (~field=false, continue, e: Exp.t): Exp.t => {
+    let rewrap = (term: Exp.term): Exp.t => {
+      ...e,
+      term,
+    };
+    let fields = List.map(~f=exp(~field=true, continue));
+    switch (e.term) {
+    | Parens(x)
+    | Projector(_, x) => exp(continue, x)
+    | DynamicErrorHole(x, _)
+    | Closure(_, x)
+    | Filter(Residue(_), x) => exp(~field, continue, x)
+    | TupLabel(_) => field ? continue(e) : rewrap(Tuple([continue(e)]))
+    | Tuple([x]) =>
+      switch (exp(~field=true, continue, x)) {
+      | { term: TupLabel(_), _ } as x => rewrap(Tuple([x]))
+      /* Printing marks whatever else is alone in a tuple with `_=`, or its
+         parentheses would only group. */
+      | x =>
+        let nonlabel = rewrap(Deferral(OutsideAp));
+        rewrap(Tuple([rewrap(TupLabel(nonlabel, x))]));
+      }
+    | Tuple(xs) => rewrap(Tuple(fields(xs)))
+    | DeferredAp(f, args) =>
+      rewrap(DeferredAp(exp(continue, f), fields(args)))
+    /* The argument's type prints as an ascription. */
+    | Fun(p, body, Some(t), _) =>
+      let p: Pat.t = {
+        term: Asc(p, t),
+        annotation: p.annotation,
+      };
+      continue(rewrap(Fun(p, body, None, None)));
+    | Fun(p, body, None, _) => continue(rewrap(Fun(p, body, None, None)))
+    | TypFun(tp, body, _) => continue(rewrap(TypFun(tp, body, None)))
+    | FixF(p, body, _) => continue(rewrap(FixF(p, body, None)))
+    | Constructor(c, _) => rewrap(Constructor(c, None))
+    | BuiltinFun(f) => rewrap(Var(f))
+    | ExplicitNonlabel
+    | Deferral(_) => rewrap(Deferral(OutsideAp))
+    | Atom(a) => rewrap(Atom(atom(a)))
+    | UnOp(op, x) => continue(rewrap(UnOp(un_op(op), x)))
+    | BinOp(op, l, r) => continue(rewrap(BinOp(bin_op(op), l, r)))
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Undefined
+    | DrvQuote(_)
+    | ListLit(_)
+    | Label(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(Filter(_), _)
+    | Cons(_)
+    | ListConcat(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => continue(e)
+    };
+  };
+
+  let rec pat = (~field=false, continue, p: Pat.t): Pat.t => {
+    let rewrap = (term: Pat.term): Pat.t => {
+      ...p,
+      term,
+    };
+    switch (p.term) {
+    | Parens(x)
+    | Projector(_, x) => pat(continue, x)
+    | TupLabel(_) => field ? continue(p) : rewrap(Tuple([continue(p)]))
+    | Tuple([x]) =>
+      switch (pat(~field=true, continue, x)) {
+      | { term: TupLabel(_), _ } as x => rewrap(Tuple([x]))
+      /* Whatever else is alone in a tuple is marked, as in an expression. */
+      | x => rewrap(Tuple([rewrap(TupLabel(rewrap(Wild), x))]))
+      }
+    | Tuple(xs) =>
+      rewrap(Tuple(List.map(~f=pat(~field=true, continue), xs)))
+    | Constructor(c, _) => rewrap(Constructor(c, None))
+    | ExplicitNonlabel => rewrap(Wild)
+    | Atom(a) => rewrap(Atom(atom(a)))
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | ListLit(_)
+    | Cons(_)
+    | Var(_)
+    | Label(_)
+    | Ap(_)
+    | Asc(_) => continue(p)
+    };
+  };
+
+  let rec typ = (~field=false, continue, t: Typ.t): Typ.t => {
+    let rewrap = (term: Typ.term): Typ.t => {
+      ...t,
+      term,
+    };
+    let variant = (v: ConstructorMap.variant(Typ.t)) =>
+      switch (v) {
+      | Variant(c, ann, t) =>
+        ConstructorMap.Variant(c, ann, Option.map(~f=typ(continue), t))
+      | BadEntry(t) =>
+        switch (typ(continue, t)) {
+        | { term: Var(name), _ } =>
+          Variant(
+            TyVar.written(name),
+            ConstructorMap.empty_variant_ann,
+            None,
+          )
+        /* A sum's entry reads as a constructor if it is a name, alone or
+           applied, and as a bad entry whatever else it is. */
+        | t => BadEntry(t)
+        }
+      };
+    switch (t.term) {
+    | Parens(x)
+    | Projector(_, x) => typ(continue, x)
+    | TupLabel(_) => field ? continue(t) : rewrap(Prod([continue(t)]))
+    | Prod([x]) =>
+      switch (typ(~field=true, continue, x)) {
+      | { term: TupLabel(_), _ } as x => rewrap(Prod([x]))
+      /* Whatever else is alone in a tuple is marked, as in an expression. */
+      | x => rewrap(Prod([rewrap(TupLabel(rewrap(ExplicitNonlabel), x))]))
+      }
+    | Prod(xs) => rewrap(Prod(List.map(~f=typ(~field=true, continue), xs)))
+    | Sum(variants) => rewrap(Sum(List.map(~f=variant, variants)))
+    | Unknown(Internal | SynSwitch | Hole(EmptyHole)) =>
+      rewrap(Unknown(Hole(EmptyHole)))
+    | Unknown(Hole(Invalid(_) | MultiHole(_)))
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => continue(t)
+    };
+  };
+
+  Any.map_term(
+    ~f_exp=(continue, e) => exp(continue, e),
+    ~f_pat=(continue, p) => pat(continue, p),
+    ~f_typ=(continue, t) => typ(continue, t),
+    any,
+  );
+};
+
+/* Equal up to what printing a term and reading it back loses: the same
+   `printed_form`, compared exactly but for annotations. Of those, the
+   operator between a hole's pieces (`1 !!! 2`) counts, as part of what the
+   hole holds. */
+let printed: equality = {
+  let operator = (ann: IdTagged.IdTag.t) =>
+    Option.filter(ann.lexeme, ~f=Token.is_potential_operator);
+  let same_annotation = (a, b) =>
+    Option.equal(String.equal, operator(a), operator(b));
+  let any = (a, b) =>
+    Grammar.equal_any_t(same_annotation, printed_form(a), printed_form(b));
+  {
+    exp: (a, b) => any(Exp(a), Exp(b)),
+    pat: (a, b) => any(Pat(a), Pat(b)),
+    typ: (a, b) => any(Typ(a), Typ(b)),
+    tpat: (a, b) => any(TPat(a), TPat(b)),
+    rul: (a, b) => any(Rul(a), Rul(b)),
+    mod_: (a, b) => any(Mod(a), Mod(b)),
+    sig_: (a, b) => any(Sig(a), Sig(b)),
+    mpat: (a, b) => any(MPat(a), MPat(b)),
+    any,
+  };
+};
 
 /* In-order trace of the display-significant annotation fields (lexemes and
    shard-provenance masks) across every IdTagged node of any term sort.
