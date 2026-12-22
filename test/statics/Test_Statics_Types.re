@@ -1370,7 +1370,8 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
           true,
           switch (ctx.use_mode) {
           | Some(Float) => true
-          | _ => false
+          | Some(Int | Nat | SInt)
+          | None => false
           },
         );
       },
