@@ -315,6 +315,33 @@ let retyped_as_whole = (name, members) =>
     )
   );
 
+/* At every caret position of each program, type each key and delete it again.
+   The program has to read as before. The positions in `except` are given by
+   the text before the caret. */
+let typed_and_deleted = (~except, name, programs) =>
+  test_case(
+    name ++ " (each key typed and deleted, as parsed whole)", `Quick, () =>
+    List.iter(
+      programs,
+      ~f=text => {
+        let start = Test_TabDispatch.padding_zipper("¦" ++ text);
+        let check = as_whole(text);
+        for (i in 0 to String.length(text)) {
+          let before = String.prefix(text, i);
+          if (!List.mem(except, before, ~equal=String.equal)) {
+            let z = act(start, Test_Editing.move_point(~col=i, ()));
+            List.iter(["=", "<", ">", "-", "|", ":", "+", ".", "x"], ~f=key =>
+              check(
+                key ++ " at " ++ before ++ "¦" ++ String.drop_prefix(text, i),
+                act(type_keys(z, key), Destruct(Local(Left, ByChar))),
+              )
+            );
+          };
+        };
+      },
+    )
+  );
+
 /* Members with a form for each keyword, and members after it. */
 let edited_members = [
   "(a); let d = 2; let e = 3",
@@ -632,6 +659,30 @@ let tests = (
         let z = press(z, [delete, left, left, delete]);
         check_as_whole(z, "let p = 1, b=2 in p");
       },
+    ),
+    test_case(
+      "a `<` typed before a definition's `=` and deleted",
+      `Quick,
+      () => {
+        /* `<=` is a delimiter, but not one that the `let` is missing. */
+        let z = Test_TabDispatch.padding_zipper("let p ¦= 1, b=2 in p");
+        let z = act(type_keys(z, "<"), Destruct(Local(Left, ByChar)));
+        check_as_whole(z, "let p = 1, b=2 in p");
+      },
+    ),
+    typed_and_deleted(
+      "programs with labels, rules and members",
+      [
+        "let p = 1, b=2 in p",
+        "let m = {let a = 1; let p = 1, b=2; let d = 2} in m",
+        "case a | b => c | d => e end",
+        "if a then b else c",
+        "let m = {let a = 1; type t = Int; let b = [a, 2]; let c = (x=1, y=2)} in m",
+      ],
+      /* An operator typed after a member's `=` makes one token with it, and
+         the `let` takes the label's `=` instead. Deleting the operator does
+         not undo that yet (3216/F13). */
+      ~except=["let m = {let a =", "let m = {let a = 1; let p ="],
     ),
     semantic("case with ctor pats", "case a | Down(x, y) => x | Up => 0 end"),
     rejected("unbalanced brace", "let m = { let a = 1 in m"),

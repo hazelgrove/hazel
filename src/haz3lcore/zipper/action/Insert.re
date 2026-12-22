@@ -692,16 +692,20 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
   };
 };
 
-/* Whether the token on the `d`-side of the caret opens a multi-delimiter form
- * or is a delimiter that a form around the caret is missing. */
-let at_form_delimiter = (d: Direction.t, z: t): bool =>
-  switch (Zipper.neighbor_token(d, z)) {
-  | None => false
-  | Some(t) =>
-    Form.Expansion.is_leading(t)
-    || List.exists(Zipper.local_missing_shards(z), ~f=shard =>
-         Tile.effective_label(shard) == [t]
-       )
+/* Whether the token to the right of the caret opens a form of several
+ * delimiters, or is a delimiter that a form around the caret is missing. Asks
+ * the tile, not the token: `<=` is a leading delimiter to Form.Expansion,
+ * but of a form with no other delimiter. */
+let at_form_delimiter = (z: t): bool =>
+  switch (Siblings.neighbor(Right, z.relatives.siblings)) {
+  | None
+  | Some(Grout(_) | Secondary(_) | Projector(_)) => false
+  | Some(Tile(t)) =>
+    switch (Tile.label(t)) {
+    | [] => false
+    | [token] => Option.is_some(Zipper.find_missing_shard(token, z))
+    | [_, _, ..._] => Tile.l_shard(t) == 0
+    }
   };
 
 /* This is a wrapper intended to effectuate after-insertion conditional
@@ -727,7 +731,7 @@ let go =
      character again does not undo. New grout goes left of the caret: the
      token it is inside has to stay on its right. */
   | Inner(_) =>
-    at_form_delimiter(Right, z)
+    at_form_delimiter(z)
       ? Zipper.rescan_reassemble(~with_parent=true, Right, z, ~root) : z
   | Outer => Zipper.rescan_reassemble(Left, z, ~root)
   };
