@@ -12,6 +12,7 @@ module Model: {
   type t = {
     active_screen: screen,
     api_key: Util.ApiKey.slot,
+    key_refusal: option(Util.ApiKey.refusal),
     active_llm: option(Util.OpenRouter.AvailableLLMs.Model.llm_info),
     available_llms: Util.OpenRouter.AvailableLLMs.Model.t,
     model_filter: string,
@@ -33,6 +34,9 @@ module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | SetApiKey(Util.ApiKey.slot)
+    | RemoveApiKey
+    | SetKeyRefusal(option(Util.ApiKey.refusal))
+    | ReloadModels
     | SetActiveLlm(Util.OpenRouter.AvailableLLMs.Model.llm_info)
     | SetAvailableLLMs(Util.OpenRouter.AvailableLLMs.Model.t)
     | SetModelFilter(string)

@@ -4,4 +4,5 @@
    entry. Importing a log to replay it does remove the key, with everything
    else saved (Editors.Store.reset). */
 let save: Util.ApiKey.t => unit;
+let remove: unit => unit;
 let load: unit => Util.ApiKey.slot;

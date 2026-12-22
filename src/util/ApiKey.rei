@@ -7,13 +7,27 @@
 
 type t;
 
-/* None if the text can't be a key: it is blank, or has characters that don't
-   belong in an HTTP header. The browser's error for those can quote the
-   header, key and all, and the crash screen would show it. */
+/* Why text can't be a key: it has characters that don't belong in an HTTP
+   header. The browser's error for those can quote the header, key and all,
+   and the crash screen would show it. A refusal keeps none of the text. */
+[@deriving (show, sexp, yojson)]
+type refusal =
+  | HasSpace
+  | HasUnusableCharacter;
+
+/* What was typed as a key, ignoring the spaces around it */
+type input =
+  | Blank
+  | Key(t)
+  | Refused(refusal);
+
+let read_input: string => input;
+
+/* The key, if the text is one */
 let of_input: string => option(t);
 
 /* The key itself, for the request header, the store that remembers it for
-   this browser (ApiKeyStore), and the password field it is edited in. */
+   this browser (ApiKeyStore). */
 let reveal: t => string;
 
 /* Where a model or an action holds the key. Every key is written as the same

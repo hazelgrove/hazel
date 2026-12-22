@@ -24,48 +24,72 @@ let view =
     };
   };
 
-  // API Key submit button action
-  let submit_api_key = _ => {
-    let api_key_input =
-      Js.Opt.case(
-        Dom_html.document##getElementById(Js.string("agent-api-key-input")),
-        () => "",
-        el =>
-          switch (Js.Unsafe.coerce(el)) {
-          | input => Js.to_string(input##.value)
-          },
-      );
-    switch (ApiKey.of_input(api_key_input)) {
-    | Some(_) as api_key =>
-      let set_api_key_action =
-        Globals.Action.SetAgentGlobals(
-          AgentGlobals.Update.SetApiKey(api_key),
-        );
-      Effect.Many([
-        globals.inject_global(set_api_key_action),
-        Effect.Stop_propagation,
-      ]);
-    | None => Effect.Ignore
-    };
-  };
+  let inject_agent = (action: AgentGlobals.Update.action) =>
+    globals.inject_global(Globals.Action.SetAgentGlobals(action));
+
+  /* The key field is left to the browser: nothing renders into it, so what is
+     being typed survives renders and is never written into the page. */
+  let with_key_field = (~default, f) =>
+    Js.Opt.case(
+      Dom_html.document##getElementById(Js.string("agent-api-key-input")),
+      () => default,
+      el =>
+        switch (Js.Opt.to_option(Dom_html.CoerceTo.input(el))) {
+        | Some(field) => f(field)
+        | None => default
+        },
+    );
+
+  // API Key submit: the Enter button, or the Enter key in the field
+  let submit_api_key = _ =>
+    with_key_field(
+      ~default=Effect.Ignore,
+      field => {
+        let action =
+          switch (ApiKey.read_input(Js.to_string(field##.value))) {
+          /* Nothing new to save */
+          | Blank => AgentGlobals.Update.ReloadModels
+          | Key(key) => SetApiKey(Some(key))
+          | Refused(refusal) => SetKeyRefusal(Some(refusal))
+          };
+        switch (action) {
+        | SetKeyRefusal(_) =>
+          /* Whatever is typed or pasted next replaces the refused text */
+          field##select
+        | _ =>
+          field##.value := Js.string("");
+          field##blur;
+        };
+        Effect.Many([inject_agent(action), Effect.Stop_propagation]);
+      },
+    );
 
   // API Key keydown handler (submit on Enter)
   let handle_api_key_keydown = event => {
     let key = Js.Optdef.to_option(Js.Unsafe.get(event, "key"));
     switch (key) {
-    | Some("Enter") =>
-      // Blur the input after submission
-      Js.Opt.iter(
-        Dom_html.document##getElementById(Js.string("agent-api-key-input")),
-        el => {
-          let _ = Js.Unsafe.coerce(el)##blur();
-          ();
-        },
-      );
-      submit_api_key();
+    | Some("Enter") => submit_api_key()
     | _ => Effect.Ignore
     };
   };
+
+  let key_button = (~testid, label, action) =>
+    Node.button(
+      ~attrs=[
+        clss(["named-menu-item"]),
+        Attr.create("data-testid", testid),
+        Attr.on_click_js_of_ocaml(_ =>
+          Effect.Many([inject_agent(action), Effect.Stop_propagation])
+        ),
+      ],
+      [text(label)],
+    );
+
+  let refusal_message = (refusal: ApiKey.refusal): string =>
+    switch (refusal) {
+    | HasSpace => "Key not saved: it has a space or a line break inside it."
+    | HasUnusableCharacter => "Key not saved: it has a character that keys can't have, such as é or a curly quote."
+    };
 
   // LLM selection handler — also routes back to the chat so the picker
   // doubles as the "change model" target from the in-chat shortcut.
@@ -159,7 +183,18 @@ let view =
                 ~attrs=[
                   Attr.id("agent-api-key-input"),
                   clss(["agent-api-key-input"]),
-                  Attr.placeholder("Enter your OpenRouter API key"),
+                  Attr.placeholder(
+                    switch (agent_globals.api_key) {
+                    | Some(_) =>
+                      "Key "
+                      ++ ApiKey.(
+                           hint_of_slot(agent_globals.api_key)
+                           |> hint_to_string
+                         )
+                      ++ " is set"
+                    | None => "Enter your OpenRouter API key"
+                    },
+                  ),
                   Attr.type_("password"),
                   Attr.property("autocomplete", Js.Unsafe.inject("off")),
                   Attr.on_focus_js_of_ocaml(_ => {
@@ -171,17 +206,13 @@ let view =
                     ])
                   }),
                   Attr.on_keydown_js_of_ocaml(handle_api_key_keydown),
+                  Attr.on_input_js_of_ocaml((_, _) =>
+                    Option.is_some(agent_globals.key_refusal)
+                      ? inject_agent(SetKeyRefusal(None)) : Effect.Ignore
+                  ),
                   Attr.on_copy_js_of_ocaml(_ => Effect.Stop_propagation),
                   Attr.on_paste_js_of_ocaml(_ => Effect.Stop_propagation),
                   Attr.on_cut_js_of_ocaml(_ => Effect.Stop_propagation),
-                  Attr.create(
-                    "value",
-                    Option.value_map(
-                      agent_globals.api_key,
-                      ~default="",
-                      ~f=ApiKey.reveal,
-                    ),
-                  ),
                 ],
                 (),
               ),
@@ -193,9 +224,31 @@ let view =
                 ],
                 [button(None, _ => Effect.Ignore), div([text("Enter")])],
               ),
-            ],
+            ]
+            @ (
+              Option.is_some(agent_globals.api_key)
+                ? [
+                  key_button(
+                    ~testid="remove-api-key-btn",
+                    "Remove key",
+                    RemoveApiKey,
+                  ),
+                ]
+                : []
+            ),
           ),
-        ],
+        ]
+        @ Option.to_list(
+            Option.map(agent_globals.key_refusal, ~f=refusal =>
+              div(
+                ~attrs=[
+                  clss(["agent-api-key-refused"]),
+                  Attr.create("role", "alert"),
+                ],
+                [text(refusal_message(refusal))],
+              )
+            ),
+          ),
       ),
       // LLM Model Selection Section
       div_c(
@@ -216,6 +269,21 @@ let view =
               text("."),
             ],
           ),
+        ]
+        @ (
+          Option.is_some(agent_globals.api_key)
+            ? [
+              div([
+                key_button(
+                  ~testid="reload-models-btn",
+                  "Reload models",
+                  ReloadModels,
+                ),
+              ]),
+            ]
+            : []
+        )
+        @ [
           {
             let render_llm_item =
                 (

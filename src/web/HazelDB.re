@@ -186,6 +186,17 @@ let kv_committed = (key: string, value: string): unit => {
   };
 };
 
+/* A removal of `key` committed: rebase its journal entry, if any, onto
+   there being no value. */
+let kv_removed = (key: string): unit => {
+  pend(key, -1);
+  committed := Util.Maps.StringMap.remove(committed^, key);
+  Option.iter(
+    ~f=journal_set(key),
+    Util.Maps.StringMap.find(journaled^, key),
+  );
+};
+
 /* A clear committed: entries journaled since it began were based on the
    values it removed, so rebase them onto the empty store. */
 let kv_cleared = (): unit => {
@@ -227,6 +238,18 @@ let kv_save = (key: string, value: string): unit =>
         () => kv_committed(key, value),
       );
       IDBStore.put(~key, ~callback=_ => (), st, value);
+    });
+  };
+
+let kv_remove = (key: string): unit =>
+  if (! saves_suspended^) {
+    cache := Util.Maps.StringMap.remove(cache^, key);
+    journal_drop(key);
+    pend(key, 1);
+    with_db(db => {
+      let st = kv_store(db);
+      on_settle(st, ~aborted=() => pend(key, -1), () => kv_removed(key));
+      IDBStore.delete(st, IDBStore.K(key));
     });
   };
 

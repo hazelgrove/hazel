@@ -69,6 +69,18 @@
   color: var(--text-strong);
 }
 
+.agent-main-menu button.named-menu-item {
+  border: none;
+  font-family: inherit;
+  white-space: nowrap;
+}
+
+.agent-api-key-refused {
+  font-size: 0.75em;
+  color: var(--text-error);
+  line-height: 1.4;
+}
+
 /* API Key Input */
 .agent-api-key-input {
   width: 100%;

@@ -37,6 +37,7 @@ let fake_browser = {|
       transaction: { set oncomplete(f) { if (f) f({}); }, set onabort(f) {} },
       add: function (v, k) { log.push(v); return request(k); },
       put: function (v, k) { kv[k] = v; return request(k); },
+      delete: function (k) { delete kv[k]; return request(undefined); },
       clear: function () { if (is_log) log = []; else kv = {}; return request(null); },
       getAll: function () { reads++; return request(log.slice()); },
       count: function () { return request(log.length); },
@@ -188,6 +189,38 @@ let ask_for_key = (model: Logged.Model.t): Logged.Model.t => {
 };
 
 let hint = ApiKey.(key |> hint_of_text |> hint_to_string);
+
+/* === The settings menu === */
+
+module H = Virtual_dom_test_helpers.Node_helpers;
+
+/* The menu as rendered, with `key` set if there is one */
+let menu = (~key_refusal=?, api_key: ApiKey.slot): H.t => {
+  let settings = Settings.Model.init;
+  let globals =
+    Globals.Model.init(
+      ~settings={
+        ...settings,
+        agent_globals: {
+          ...settings.agent_globals,
+          api_key,
+          key_refusal,
+        },
+      },
+      (),
+    );
+  AgentMainMenuView.view(~globals, ~signal=_ => Ui_effect.Ignore)
+  |> H.unsafe_convert_exn;
+};
+
+/* How many elements match each of the selectors */
+let count = (view: H.t, selectors: list(string)): list(int) =>
+  List.map(selectors, ~f=selector => List.length(H.select(view, ~selector)));
+let menu_parts = [
+  "[data-testid=\"remove-api-key-btn\"]",
+  "[data-testid=\"reload-models-btn\"]",
+  ".agent-api-key-refused",
+];
 
 /* === Text from earlier versions === */
 
@@ -407,6 +440,113 @@ let tests = (
         check_key("SetApiKey without a key", Some(key), key_of(model));
       })
     ),
+    test_case(
+      "the menu shows which key is set, not the key",
+      `Quick,
+      () => {
+        let view = menu(ApiKey.of_input(key));
+        let html = H.to_string_html(view);
+        check_absent("menu", html);
+        check(
+          bool,
+          "says which key is set",
+          true,
+          String.is_substring(html, ~substring="Key " ++ hint ++ " is set"),
+        );
+        /* Nothing renders into the field, so no render wipes what is typed */
+        check(
+          list(int),
+          "the field has no value",
+          [1, 0],
+          count(
+            view,
+            ["#agent-api-key-input", "input[value]#agent-api-key-input"],
+          ),
+        );
+        check(list(int), "buttons", [1, 1, 0], count(view, menu_parts));
+        check(
+          list(int),
+          "without a key",
+          [0, 0, 0],
+          count(menu(None), menu_parts),
+        );
+        check(
+          list(int),
+          "with a refusal",
+          [0, 0, 1],
+          count(menu(~key_refusal=HasSpace, None), menu_parts),
+        );
+      },
+    ),
+    test_case("a removed key is gone, also after a reload", `Quick, () =>
+      in_browser(() => {
+        let model = reload() |> apply(_, set_key(key));
+        check(
+          bool,
+          "stored",
+          true,
+          String.is_substring(ask_browser("kv"), ~substring=key),
+        );
+        let model = apply(model, Globals(SetAgentGlobals(RemoveApiKey)));
+        check_key("removed", None, key_of(model));
+        let _ = apply(model, Save);
+        check_absent("stored state", ask_browser("kv"));
+        check(
+          option(string),
+          "no entry left",
+          None,
+          HazelDB.kv_get("AGENT_API_KEY"),
+        );
+        check_key("nor after a reload", None, key_of(reload()));
+      })
+    ),
+    test_case("reloading the models saves nothing", `Quick, () =>
+      in_browser(() => {
+        let model = reload() |> apply(_, set_key(key));
+        /* As another tab of this build would */
+        ApiKeyStore.save(Option.value_exn(ApiKey.of_input(other_key)));
+        let requests = () =>
+          List.length(
+            String.substr_index_all(
+              ask_browser("headers"),
+              ~may_overlap=false,
+              ~pattern="Authorization: Bearer " ++ key,
+            ),
+          );
+        let before = requests();
+        let _ = apply(model, Globals(SetAgentGlobals(ReloadModels)));
+        check(int, "one more request", before + 1, requests());
+        check_key("the newer key stays", Some(other_key), key_of(reload()));
+      })
+    ),
+    test_case("a refusal is told, and not kept", `Quick, () =>
+      in_browser(() => {
+        let refusal = (model: Logged.Model.t) =>
+          model.current.current.globals.settings.agent_globals.key_refusal;
+        let refused = model =>
+          Option.map(refusal(model), ~f=ApiKey.show_refusal);
+        let refuse: Page.Update.t =
+          Globals(
+            SetAgentGlobals(SetKeyRefusal(Some(HasUnusableCharacter))),
+          );
+        let model = reload() |> apply(_, set_key(key)) |> apply(_, refuse);
+        check(
+          option(string),
+          "told",
+          Some("HasUnusableCharacter"),
+          refused(model),
+        );
+        check_key("the key that was set stays", Some(key), key_of(model));
+        check(
+          option(string),
+          "gone once a key is saved",
+          None,
+          refused(apply(model, set_key(other_key))),
+        );
+        let _ = apply(model, Save);
+        check(option(string), "nor kept", None, refused(reload()));
+      })
+    ),
     test_case("what earlier versions saved exports clean", `Quick, () =>
       in_browser(() => {
         let imported = old_submission();
@@ -572,11 +712,18 @@ let tests = (
       `Quick,
       () => {
         let read = text =>
-          Option.map(ApiKey.of_input(text), ~f=ApiKey.reveal);
-        check_key("trimmed", Some(key), read(" " ++ key ++ "\n"));
-        check_key("blank", None, read("  "));
-        check_key("a line break inside", None, read("sk-or\nv1"));
-        check_key("not ASCII", None, read("sk-or-v1-…"));
+          switch (ApiKey.read_input(text)) {
+          | Blank => "blank"
+          | Key(key) => "key " ++ ApiKey.reveal(key)
+          | Refused(refusal) => ApiKey.show_refusal(refusal)
+          };
+        let check_read = (what, expected, text) =>
+          check(string, what, expected, read(text));
+        check_read("trimmed", "key " ++ key, " " ++ key ++ "\n");
+        check_read("blank", "blank", "  ");
+        check_read("a line break inside", "HasSpace", "sk-or\nv1");
+        check_read("an accent", "HasUnusableCharacter", "sk-or-v1-café");
+        check_read("a control", "HasUnusableCharacter", "sk-or\001v1");
       },
     ),
   ],

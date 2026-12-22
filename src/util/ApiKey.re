@@ -1,11 +1,34 @@
 type t = string;
 
-let of_input = (text: string): option(t) => {
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type refusal =
+  | HasSpace
+  | HasUnusableCharacter;
+
+type input =
+  | Blank
+  | Key(t)
+  | Refused(refusal);
+
+let read_input = (text: string): input => {
   let key = String.strip(text);
-  let sendable = c => Char.is_print(c) && !Char.is_whitespace(c);
-  !String.is_empty(key) && String.for_all(key, ~f=sendable)
-    ? Some(key) : None;
+  if (String.is_empty(key)) {
+    Blank;
+  } else if (String.exists(key, ~f=Char.is_whitespace)) {
+    Refused(HasSpace);
+  } else if (!String.for_all(key, ~f=Char.is_print)) {
+    Refused(HasUnusableCharacter);
+  } else {
+    Key(key);
+  };
 };
+
+let of_input = (text: string): option(t) =>
+  switch (read_input(text)) {
+  | Key(key) => Some(key)
+  | Blank
+  | Refused(_) => None
+  };
 
 let reveal = (key: t): string => key;
 
