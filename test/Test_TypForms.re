@@ -1321,9 +1321,33 @@ let coverage_tests = [
           | Any(_) => sig_item(MultiHole([thing]))
           };
         let ty = t(Sig([item, sig_item(SigLet(pat(Var("z"))))]));
+        /* Some expression forms are still charged a column too little
+           (issue 3343). */
+        let exact =
+          switch (thing) {
+          | Exp(_)
+          | Mod(_) => false
+          | Sig(_)
+          | Pat(_)
+          | TPat(_)
+          | Typ(_)
+          | MPat(_)
+          | Rul(_)
+          | Drv(_)
+          | Any(_) => true
+          };
         for (budget in 0 to 60) {
           let (kept, _) = Abbreviate.abbreviate_typ(~available=budget, ty);
-          check(bool, n, true, !String.is_empty(show_any(Typ(kept))));
+          let shown = show_any(Typ(kept));
+          check(bool, n, true, !String.is_empty(shown));
+          if (exact) {
+            check(
+              bool,
+              Printf.sprintf("%s within %d columns: %s", n, budget, shown),
+              true,
+              Test_Abbreviate.display_width(shown) <= max(1, budget),
+            );
+          };
         };
       },
     )
