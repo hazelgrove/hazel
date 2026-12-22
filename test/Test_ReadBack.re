@@ -556,41 +556,64 @@ let invalid_input_tests = (
        a hole made of an operator is one item, where one of juxtaposed
        pieces is split into items (`{ let w x }` in a signature), which
        read back as the pieces. */
-    test_case("An unknown operator among items keeps its token", `Quick, () => {
-      List.iter(
-        [
-          ("1 : { a !!! b; let x }", "a !!! b; let x"),
-          ("1 : { let a; !!! b }", "!!! b"),
-          ("1 : { a; b !!! c; d }", "a; b !!! c; d"),
-          ("1 : { truetype\n? =\nFloat; let x }", "? = Float"),
-          ("{ module M !!! N = 1 }", "M !!! N"),
-          ("{ module !!! N = 1 }", "!!! N"),
-          ("{ type t = Int !!! let b = 2 }", "Int !!! "),
-          ("1 : { let w x }", "let w; x"),
-          ("{ module B = w ? }", "module B = w; ?"),
-          ("{ let x = 1 ^w^ }", "let x = 1; ^w^"),
-          ("{ type !!! ^_^ = SInt\n? }", "!!! ^_^ = SInt; ?"),
-        ],
-        ~f=((text, kept)) => {
-          check(
-            bool,
-            kept ++ " survives in " ++ text,
-            true,
-            Option.value_map(
-              reprint(text),
-              ~default=false,
-              ~f=String.is_substring(~substring=kept),
+    test_case(
+      "An unknown operator among items keeps its token",
+      `Quick,
+      () => {
+        List.iter(
+          [
+            ("1 : { a !!! b; let x }", "a !!! b; let x"),
+            ("1 : { let a; !!! b }", "!!! b"),
+            ("1 : { a; b !!! c; d }", "a; b !!! c; d"),
+            ("1 : { truetype\n? =\nFloat; let x }", "? = Float"),
+            ("{ module M !!! N = 1 }", "M !!! N"),
+            ("{ module !!! N = 1 }", "!!! N"),
+            ("1 : { let w x }", "let w; x"),
+            ("{ module B = w ? }", "module B = w; ?"),
+            ("{ let x = 1 ^w^ }", "let x = 1; ^w^"),
+          ],
+          ~f=((text, kept)) => {
+            check(
+              bool,
+              kept ++ " survives in " ++ text,
+              true,
+              Option.value_map(
+                reprint(text),
+                ~default=false,
+                ~f=String.is_substring(~substring=kept),
+              ),
+            );
+            check(
+              bool,
+              text,
+              true,
+              print_reads_back(Option.value_exn(Typed.read(text))),
+            );
+          },
+        );
+        /* print_reads_back compares nothing for these two, a `let` with no
+           `in` and a split-out piece (has_split_piece), so their prints are
+           checked whole. */
+        List.iter(
+          [
+            (
+              "{ type t = Int !!! let b = 2 }",
+              "{ type t = Int !!! (let b = 2 ) }",
             ),
-          );
-          check(
-            bool,
-            text,
-            true,
-            print_reads_back(Option.value_exn(Typed.read(text))),
-          );
-        },
-      )
-    }),
+            ("{ type !!! ^_^ = SInt\n? }", "{ type ? !!! ^_^ = SInt; ? }"),
+          ],
+          ~f=((text, printed)) => {
+            check(option(string), text, Some(printed), reprint(text));
+            check(
+              option(string),
+              "a reprint holds still",
+              Some(printed),
+              reprint(printed),
+            );
+          },
+        );
+      },
+    ),
     /* An expression's form among a signature's items stays whole, with its
        keyword, instead of leaving its operands behind as items. */
     test_case(
