@@ -1,7 +1,7 @@
 HTML_DIR="$(shell pwd)/_build/default/src/web/www"
 SERVER="http://localhost:8000/"
 
-.PHONY: all deps change-deps setup-instructor setup-student dev dev-helper dev-student fmt rei watch watch-release release release-student echo-html-dir serve serve2 hot repl test test-quick watch-test coverage generate-coverage-html coverage-web coverage-web-report coverage-web-diff ci ci-quick ci-check ci-extended lint-css update-css-defaults dead-code dead-code-json dead-code-summary clean install-hooks
+.PHONY: all deps change-deps setup-instructor setup-student dev dev-helper dev-student fmt rei watch watch-release release release-student echo-html-dir serve serve2 hot repl test test-quick test-perf watch-test coverage generate-coverage-html coverage-web coverage-web-report coverage-web-diff ci ci-quick ci-test-quick ci-test-perf ci-check ci-extended lint-css update-css-defaults dead-code dead-code-json dead-code-summary clean install-hooks
 
 all: dev
 
@@ -97,6 +97,12 @@ test:
 test-quick:
 	dune build @ocaml-index @src/fmt @test/fmt @test-quick --auto-promote --profile dev
 
+# The performance tests that count work, and so block merges: the evaluator's
+# budgets and the scaling check (docs/performance.md). No other test target runs
+# them.
+test-perf:
+	dune build @test-perf --profile dev
+
 watch-test:
 	dune build @ocaml-index @fmt @runtest @default --profile dev --auto-promote --watch
 
@@ -139,12 +145,22 @@ dead-code-summary:
 # see the (env) stanzas in src/*/dune), so it caught nothing the release build
 # misses, and runtest builds its own dependencies.
 ci:
-	dune runtest --force
+	dune build @runtest @test-perf --force
 
-# alcotest's -q filter, which skips the Slow-tagged QCheck tests that dominate
-# the suite's runtime. Instrumented: Fast checks uploads this run's coverage.
+# All of Fast checks. In one dune run, so that a failure of either half does not
+# hide the other.
 ci-quick:
+	dune build @test-quick @test-perf --profile dev --instrument-with bisect_ppx --force
+
+# The two halves, which Fast checks runs as a step each. test-quick is alcotest's
+# -q filter, which skips the Slow-tagged QCheck tests that dominate the suite's
+# runtime; it is instrumented because Fast checks uploads this run's coverage.
+# test-perf gains nothing from that, but with the same flags it reuses the build.
+ci-test-quick:
 	dune build @test-quick --profile dev --instrument-with bisect_ppx --force
+
+ci-test-perf:
+	dune build @test-perf --profile dev --instrument-with bisect_ppx --force
 
 # The strict-warning gate (issue #2456): release promotes warnings to errors,
 # and @check reaches test/ -- which no release build covers -- by type-checking
@@ -158,8 +174,9 @@ ci-check:
 # The weekly extended run (.github/workflows/extended-tests.yml). QCHECK_LONG
 # puts qcheck-core in long mode, where it multiplies every ~count, max_gen and
 # max_fail by QCHECK_LONG_FACTOR -- which the caller sets, so with it unset this
-# is just `ci`. No bisect_ppx: coverage is the per-push `ci-quick` run's job,
-# and instrumenting only makes a multi-hour run slower.
+# is just `ci` without the performance tests. No bisect_ppx: coverage is the
+# per-push `ci-test-quick` run's job, and instrumenting only makes a multi-hour
+# run slower.
 #
 # --force because the runtest alias is otherwise cached, and dune does not track
 # QCHECK_* as a dependency of the rule (test/dune's (env_var)s name only the
