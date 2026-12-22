@@ -149,6 +149,10 @@ let tests = (
         );
         check_item(Mod.mod_exp(binding), "{ (let x = 1 in x); 3 }");
         check_item(
+          Mod.mod_exp(Exp.tup_label(Exp.label("a"), sequence)),
+          "{ (a=1; 2); 3 }",
+        );
+        check_item(
           Mod.module_mod(MPat.var("M"), binding),
           "{ module M = (let x = 1 in x); 3 }",
         );

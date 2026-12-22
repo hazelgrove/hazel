@@ -815,10 +815,13 @@ and parenthesize_mod_item =
     | Use(_, body)
     | Filter(_, body)
     | If(_, _, body)
-    | Projector(_, body)
-    | DynamicErrorHole(body, _) => needs_parens(~at_start=false, body)
+    | DynamicErrorHole(body, _)
+    /* its value is only parenthesized against `,`, which binds looser than
+       `;` */
+    | TupLabel(_, body) => needs_parens(~at_start=false, body)
     /* Atomic or delimited forms and operators whose trailing operand
        has already been parenthesized at a tighter precedence. */
+    | Projector(_)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -831,7 +834,6 @@ and parenthesize_mod_item =
     | Tuple(_)
     | Label(_)
     | ExplicitNonlabel
-    | TupLabel(_)
     | Dot(_)
     | LivelitName(_)
     | Var(_)
@@ -858,8 +860,9 @@ and parenthesize_mod_item =
     switch (parenthesization) {
     | Structural => e
     | Defensive =>
+      /* not `paren_at`, which never wraps a labeled value */
       needs_parens(~at_start=true, e) && !has_incomplete(e)
-        ? paren_at(Precedence.semi, e) : e
+        ? Exp.fresh(Parens(e)) : e
     };
   };
   let term: Mod.term =
