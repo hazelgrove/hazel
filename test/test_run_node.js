@@ -195,6 +195,27 @@ test('a report that is cut short gets an entry', () => {
   assert.doesNotMatch(entry, /=====/);
 });
 
+test('the finished shards of a run that was stopped are merged', () => {
+  const { cwd } = run({ FAIL: '1', HAZEL_TEST_SHARDS: '4' });
+  const logs = path.join(cwd, '_build/haz3ltest-shards');
+  const dir = path.join(logs, fs.readdirSync(logs)[0]);
+  const out = path.join(cwd, 'stopped.xml');
+  const merged = () => {
+    spawnSync(process.execPath, [path.join(__dirname, 'merge_junit.js'), out, dir, '--stopped']);
+    return fs.readFileSync(out, 'utf8');
+  };
+  assert.deepEqual(testcases(merged()).length, CASES);
+  // Shard 3 has the failure of case 3, and shard 0 the error of case 4.
+  for (const i of [1, 2]) fs.rmSync(path.join(dir, `${i}.xml`));
+  const xml = merged();
+  assert.match(xml, /name="c3"[^>]*><failure/);
+  assert.match(xml, /name="c4"[^>]*><error/);
+  const entries = missingEntries(xml);
+  assert.equal(entries.length, 1);
+  assert.match(entries[0], /2 of 4 shards had not finished[\s\S]*Not finished: 1, 2</);
+  assert.equal(parse(xml).counts.tests, CASES - 6 - 6 + 1);
+});
+
 // Runs run_node.sh in the background of a script that waits until its three
 // shards hang and then does this to it, $pid, whose output is the pipe "out".
 // Returns the script's output, the shards that run_node.sh signals and how many
