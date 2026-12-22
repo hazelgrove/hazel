@@ -12,17 +12,18 @@ open Language;
 
 /* --- Counting --- */
 
-/* The result of RUN, and the work it did (count_work.js). */
+/* The work done since the last call (count_work.js). */
+let take_work = (): int =>
+  Js_of_ocaml.Js.Unsafe.(fun_call(js_expr("takeWork"), [||]));
+
+/* The result of RUN, and the work it did, along with any done since the last
+   count: call skip_uncounted first unless one count follows another. Taking
+   the counts is slow enough not to do it twice for each. */
 let count = (run: unit => 'a): ('a, int) => {
-  open Js_of_ocaml;
-  let result = ref(None);
-  let work: int =
-    Js.Unsafe.fun_call(
-      Js.Unsafe.js_expr("countWork"),
-      [|Js.Unsafe.inject(Js.wrap_callback(() => result := Some(run())))|],
-    );
-  (Option.get(result^), work);
+  let result = run();
+  (result, take_work());
 };
+let skip_uncounted = (): unit => ignore(take_work());
 
 /* --- Stages --- */
 
@@ -206,30 +207,70 @@ let point_after = (~sub: string, text: string): Util.Point.t => {
   Util.Point.mk(~row, ~col=String.length(List.nth(lines, row)));
 };
 
+/* The zipper with its caret at POINT, where a name or number ends. Straight
+   there, as Move(Point(_)) walks: that took 2 s of the slowest family's 7. */
+let with_caret_at =
+    (point: Util.Point.t, measured: Measured.t, zipper: Zipper.t): Zipper.t => {
+  let ends_there = (shards: Measured.Shards.t) =>
+    switch (shards) {
+    | [(_, { last, _ })] => Util.Point.equals(last, point)
+    | []
+    | [_, _, ..._] => false
+    };
+  let jumped = {
+    open Util.OptUtil.Syntax;
+    let* (id, _) =
+      List.find_opt(
+        ((_, shards)) => ends_there(shards),
+        Id.Map.to_alist(measured.tiles),
+      );
+    Move.jump_to_side_of_id(Right, zipper, id);
+  };
+  switch (jumped) {
+  | Some(zipper) => zipper
+  | None => failwith("scaling: nothing ends at the point to edit")
+  };
+};
+
 /* The work of each stage on the family's program of size n. */
 let measure = (family: Families.t, n: int): list((stage, int)) => {
   let text = family.text(n);
+  skip_uncounted();
   let (zipper, parse) =
     count(() =>
       PersistentZipper.parse_text(~source="scaling", ~root=Exp, text)
     );
   let zipper = Option.get(zipper);
-  let (made, make_term) =
+  let (_, make_term) =
     count(() => MakeTerm.from_zip_for_sem(zipper, ~root=Exp));
-  let ((elab, eval_info), statics) =
-    count(() => StandaloneProgram.prepare(made.term));
+  /* EditorWork.statics makes the term again, which the memo table answers. */
+  let ((cached, eval_info), statics) =
+    count(() => {
+      let cached = EditorWork.statics(zipper);
+      (cached, StandaloneProgram.eval_info(cached.info_map));
+    });
   let (_, eval) =
-    count(() => Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab));
-  let cached = EditorWork.statics(zipper);
-  let (_, syntax) = count(() => EditorWork.syntax(zipper, cached));
+    count(() =>
+      Evaluator.evaluate(
+        ~eval_info,
+        ~env=Builtins.env_init,
+        cached.elaborated,
+      )
+    );
+  let (syntax_cache, syntax) =
+    count(() => EditorWork.syntax(zipper, cached));
 
-  let caret =
-    Action.Point(point_after(~sub=family.edit_after(n), text), None);
-  let model =
-    Editor.Model.mk(zipper, ~root=Exp)
-    |> calculate(~is_edited=false, cached)
-    |> update(Move(caret), cached)
-    |> calculate(~is_edited=false, cached);
+  let caret = point_after(~sub=family.edit_after(n), text);
+  let model: Editor.Model.t = {
+    root: Exp,
+    state: {
+      zipper: with_caret_at(caret, syntax_cache.measured, zipper),
+      col_target: None,
+    },
+    syntax: syntax_cache,
+  };
+  let model = calculate(~is_edited=false, cached, model);
+  skip_uncounted();
   let (_, edit) =
     count(() => {
       let model = update(Insert("1"), cached, model);
@@ -414,7 +455,15 @@ let problem = (row: row): option(string) => {
    look cheap and nothing would ever fail. */
 let self_test = () => {
   let fit = (work: int => unit) =>
-    exponent(List.map(n => snd(count(() => work(n))), [64, 128, 256]));
+    exponent(
+      List.map(
+        n => {
+          skip_uncounted();
+          snd(count(() => work(n)));
+        },
+        [64, 128, 256],
+      ),
+    );
   let linear = n =>
     for (_ in 1 to n) {
       ignore(Sys.opaque_identity(n));

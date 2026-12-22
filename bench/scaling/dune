@@ -16,7 +16,11 @@
 (executable
  (name scaling)
  (libraries editorWork haz3lcore js_of_ocaml)
- (modes js))
+ (modes js)
+ ; The source map is half the bundle, and every family's process reads it.
+ (js_of_ocaml
+  (link_flags
+   (:standard --no-source-map))))
 
 (rule
  (alias scaling)

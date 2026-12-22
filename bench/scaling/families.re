@@ -95,11 +95,13 @@ let nested_recursive = (n: int): string => {
   go(0);
 };
 
+/* The slowest first: run.js starts them in this order, and a slow one started
+   last would finish alone. */
 let all: list(t) = [
   {
-    name: "let chain",
-    text: EditorWork.let_chain,
-    edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
+    name: "sum type",
+    text: sum_type,
+    edit_after: middle_lit,
     largest: 64,
   },
   {
@@ -109,34 +111,16 @@ let all: list(t) = [
     largest: 32,
   },
   {
+    name: "let chain",
+    text: EditorWork.let_chain,
+    edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
+    largest: 64,
+  },
+  {
     name: "type chain",
     text: type_chain,
     edit_after: middle_lit,
     largest: 32,
-  },
-  {
-    name: "list",
-    text: EditorWork.items("[", "]"),
-    edit_after: n => Printf.sprintf(", %d", n / 2),
-    largest: 64,
-  },
-  {
-    name: "tuple",
-    text: EditorWork.items("(", ")"),
-    edit_after: n => Printf.sprintf(", %d", n / 2),
-    largest: 64,
-  },
-  {
-    name: "sum type",
-    text: sum_type,
-    edit_after: middle_lit,
-    largest: 64,
-  },
-  {
-    name: "nested parens",
-    text: nested_parens,
-    edit_after: middle_lit,
-    largest: 64,
   },
   {
     name: "nested lets",
@@ -149,6 +133,24 @@ let all: list(t) = [
     text: EditorWork.nested_functions(~name=Printf.sprintf("f%d")),
     edit_after: n => Printf.sprintf("in f%d(x", n / 2),
     largest: 32,
+  },
+  {
+    name: "nested parens",
+    text: nested_parens,
+    edit_after: middle_lit,
+    largest: 64,
+  },
+  {
+    name: "list",
+    text: EditorWork.items("[", "]"),
+    edit_after: n => Printf.sprintf(", %d", n / 2),
+    largest: 64,
+  },
+  {
+    name: "tuple",
+    text: EditorWork.items("(", ")"),
+    edit_after: n => Printf.sprintf(", %d", n / 2),
+    largest: 64,
   },
   {
     name: "nested recursive",

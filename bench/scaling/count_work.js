@@ -1,5 +1,5 @@
-// Preloaded by node (-r) ahead of scaling.bc.js: defines countWork(run), the
-// work `run` does. See docs/performance.md, "Scaling benchmarks".
+// Preloaded by node (-r) ahead of scaling.bc.js: defines takeWork(), the work
+// done since it was last called. See docs/performance.md, "Scaling benchmarks".
 //
 // Work is V8's precise block coverage, summed over the bundle: how many times
 // each function was entered and each loop body, branch and continuation ran.
@@ -43,10 +43,8 @@ post("enable");
 post("startPreciseCoverage", { callCount: true, detailed: true });
 
 const bundle = pathToFileURL(resolve(process.argv[1])).href;
-globalThis.countWork = (run) => {
-  post("takePreciseCoverage"); // resets the counts
-  run();
-  const { result } = post("takePreciseCoverage");
+globalThis.takeWork = () => {
+  const { result } = post("takePreciseCoverage"); // resets the counts
   const script = result.find((s) => s.url === bundle);
   if (!script) throw new Error(`No coverage for ${bundle}`);
   let work = 0;
