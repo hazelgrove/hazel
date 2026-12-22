@@ -11,12 +11,12 @@ open Poly;
 /* This file follows conventions in [docs/ui-architecture.md] */
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type display =
     | Evaluation(Calc.saved(option((Exp.t, CodeSelectable.Model.t))))
     | Stepper(StepperView.Model.t);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     cached_settings: Calc.saved(CoreSettings.t),
     elab: Calc.saved(Exp.t),
@@ -34,7 +34,7 @@ module Model = {
     theorems: Theorems.Model.t,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     stepper: option(StepperView.Model.persistent),
     theorems: Theorems.Model.persistent,
@@ -136,7 +136,7 @@ module Model = {
      carries a result no `UpdateResult` will ever be sent for. */
   let get_value = (model: t): option(Exp.t) =>
     switch (Calc.get_value(model.result)) {
-    | ProgramResult.ResultOk({result, _}) => Some(result)
+    | ProgramResult.ResultOk({ result, _ }) => Some(result)
     | ProgramResult.ResultFail(_)
     | ProgramResult.ResultPending(_) => None
     };
@@ -145,7 +145,7 @@ module Model = {
 module Update = {
   open Updated;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | ToggleStepper
     | StepperAction(StepperView.Update.t)
@@ -172,19 +172,19 @@ module Update = {
   // Update is meant to make minimal changes to the model, and calculate will do the rest.
   let update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
     switch (action, model) {
-    | (ToggleStepper, {display: Stepper(_), _}) =>
+    | (ToggleStepper, { display: Stepper(_), _ }) =>
       {
         ...model,
         display: Evaluation(Calc.Pending),
       }
       |> Updated.return
-    | (ToggleStepper, {display: Evaluation(_), _}) =>
+    | (ToggleStepper, { display: Evaluation(_), _ }) =>
       {
         ...model,
         display: Stepper(StepperView.Model.init),
       }
       |> Updated.return
-    | (StepperAction(a), {display: Stepper(stepper), _}) =>
+    | (StepperAction(a), { display: Stepper(stepper), _ }) =>
       let* stepper = StepperView.Update.update(~settings, a, stepper);
       {
         ...model,
@@ -193,7 +193,7 @@ module Update = {
     | (StepperAction(_), _) => model |> Updated.raise_invalid_action
     | (
         EvalEditorAction(a),
-        {display: Evaluation(Calculated(Some((exp, editor)))), _},
+        { display: Evaluation(Calculated(Some((exp, editor)))), _ },
       ) =>
       let* editor = CodeSelectable.Update.update(~settings, a, editor);
       {
@@ -389,11 +389,9 @@ module Update = {
       |> {
         let.calc elab = elab
         and.calc streaming_outbox = streaming_outbox;
-        switch (streaming_outbox) {
-        | Some(streaming_outbox) =>
-          Some(StreamCollector.collect_stream_state(streaming_outbox, elab))
-        | None => None
-        };
+        Option.map(streaming_outbox, ~f=streaming_outbox =>
+          StreamCollector.collect_stream_state(streaming_outbox, elab)
+        );
       };
 
     // Turn state into dynamics map
@@ -415,7 +413,7 @@ module Update = {
         | (ProgramResult.ResultPending(_), None)
         | (ProgramResult.ResultFail(_), _) =>
           dynamics |> Calc.get_saved(None)
-        | (ProgramResult.ResultOk({state, _}), _) =>
+        | (ProgramResult.ResultOk({ state, _ }), _) =>
           Some(dynamics_of_state(state))
         };
       };
@@ -433,7 +431,7 @@ module Update = {
         | (ProgramResult.ResultPending(_), None) =>
           incr_eval |> Calc.get_saved(IncrEval.empty)
         | (ProgramResult.ResultFail(_), _) => IncrEval.empty
-        | (ProgramResult.ResultOk({state, _}), _) => state.incr_eval
+        | (ProgramResult.ResultOk({ state, _ }), _) => state.incr_eval
         };
       };
 
@@ -447,7 +445,7 @@ module Update = {
             let.calc settings = settings
             and.calc result = result;
             switch (result) {
-            | ResultOk({result: exp, _}) =>
+            | ResultOk({ result: exp, _ }) =>
               /* Evaluation always produces an Exp-sorted value (Drv-sorted
                  subterms only appear wrapped in DrvQuote, which is itself Exp),
                  so the result editor is rooted at Exp. */
@@ -532,7 +530,7 @@ module Update = {
 
 module Selection = {
   open Cursor;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Evaluation(CodeSelectable.Selection.t)
     | Stepper(StepperView.Focus.t)
@@ -712,7 +710,7 @@ module View = {
   let test_status_icon_view =
       (~font_metrics, insts, ms: Haz3lcore.Measured.Shards.t): option(Node.t) =>
     switch (ms) {
-    | [(_, {origin: _, last}), ..._] =>
+    | [(_, { origin: _, last }), ..._] =>
       let status = insts |> TestMap.joint_status |> TestStatus.to_string;
       let pos = DecUtil.abs_position(~font_metrics, last);
       Some(
@@ -733,10 +731,10 @@ module View = {
       List.filter_map(
         ~f=
           ((id, insts)) =>
-            switch (Id.Map.find(measured.tiles, id)) {
-            | Some(ms) => test_status_icon_view(~font_metrics, insts, ms)
-            | None => None
-            },
+            Id.Map.find(measured.tiles, id)
+            |> Option.bind(~f=ms =>
+                 test_status_icon_view(~font_metrics, insts, ms)
+               ),
         test_results.test_map,
       ),
     );

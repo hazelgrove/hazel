@@ -12,8 +12,37 @@ coverage:
       default:
         informational: true
 
+# Core (language engine) vs Web (UI and content) coverage, shown in PR comments
+# and the Codecov UI. All coverage comes from a single bisect_ppx upload
+# (checks.yml), so components are path-based rather than flag-based.
+component_management:
+  default_rules:
+    statuses:
+      - type: project
+        target: auto
+        threshold: 2%
+        informational: true
+      - type: patch
+        informational: true
+  individual_components:
+    - component_id: core
+      name: Core
+      paths:
+        - src/language/**
+        - src/haz3lcore/**
+        - src/util/**
+        - src/menhirParser/**
+        - src/CLI/**
+    - component_id: web
+      name: Web
+      paths:
+        - src/web/**
+        - src/tutorialslides/**
+        - src/docslides/**
+        - src/b2t2/**
+
 comment:
-  layout: " diff, files"
+  layout: "diff, components, files"
   behavior: default # update comment, if exists. Otherwise post new
   require_changes: true
   require_base: false
