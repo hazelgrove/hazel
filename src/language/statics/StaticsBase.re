@@ -393,6 +393,88 @@ let rec refined_where_consistent =
     };
   };
 
+/* What a fix's body is checked against and ascribed with: `ana`, refined by
+   the types written on the binder, which win where they conflict with it.
+   Nothing else marked on the binder -- a label that is unexpected, repeated,
+   malformed or empty, or a tuple's size -- changes it.
+
+   `p` is the binder's elaboration, whose entries are in the order `ana` has
+   them in, and `m` has its infos. */
+let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
+  let go = fix_body_ana(ctx, m);
+  let info = p => Map.lookup_pat(Pat.rep_id(p), m);
+  let fits = (ana, syn) => Option.is_some(Typ.meet(ctx, ana, syn));
+  let is_marked = p =>
+    Option.exists(info(p), ~f=(info: Info.pat) =>
+      !List.is_empty(info.marks)
+    );
+  /* An entry whose label has no place in ana expects nothing. */
+  let has_place = p =>
+    Option.exists(info(p), ~f=(info: Info.pat) =>
+      switch (info.ana.term) {
+      | Unknown(_) => false
+      | _ => true
+      }
+    );
+  let whole = () =>
+    switch (info(p)) {
+    | Some({ syn_ty, _ }) => fixed_typ(ctx, ana, syn_ty)
+    | None => ana
+    };
+  let ana_head = Typ.weak_head_normalize(ctx, ana);
+  /* ana as it is written, where nothing refines it. */
+  let rebuilt = (term: Typ.term) => {
+    let ty = Typ.temp(term);
+    Typ.fast_equal(ty, ana_head) ? ana : ty;
+  };
+  switch (ana_head.term, p.term) {
+  | (_, Parens(p) | Projector(_, p)) => go(ana, p)
+  | (_, Asc(_)) =>
+    switch (info(p)) {
+    /* Where the written type fits what its place expects, it is not what
+       conflicts with ana. */
+    | Some({ ana: place, syn_ty: written, _ }) when !fits(place, written) =>
+      refined_where_consistent(ctx, ana, written)
+    | Some(_)
+    | None => whole()
+    }
+  | (TupLabel(label, ty), TupLabel(_, p)) =>
+    rebuilt(TupLabel(label, go(ty, p)))
+  | (_, TupLabel(_, value)) when is_marked(p) => go(ana, value)
+  | (Prod(tys), Tuple(ps)) =>
+    let ps =
+      List.length(ps) == List.length(tys)
+        ? ps : List.filter(ps, ~f=has_place);
+    switch (List.map2(tys, ps, ~f=go)) {
+    | Ok(tys) => rebuilt(Prod(tys))
+    | Unequal_lengths => whole()
+    };
+  | (List(ty), ListLit(ps)) =>
+    rebuilt(List(List.fold(ps, ~init=ty, ~f=go)))
+  | (List(ty), Cons(hd, tl)) => go(rebuilt(List(go(ty, hd))), tl)
+  /* No other pattern has a part of its own to be compared with ana's: a
+     constructor's argument is expected to have the constructor's type. */
+  | (
+      Prod(_) | List(_) | TupLabel(_) | Arrow(_) | Unknown(_) | Atom(_) |
+      DrvQuoteTy(_) |
+      Var(_) |
+      Sum(_) |
+      ExplicitNonlabel |
+      Label(_) |
+      Parens(_) |
+      Projector(_) |
+      Rec(_) |
+      Poly(_) |
+      ProofOf(_) |
+      ProdProjection(_) |
+      ProdExtension(_) |
+      Sig(_),
+      _,
+    ) =>
+    whole()
+  };
+};
+
 /* An expression's elab syn type refined by what its parent expects. */
 let refined_by_ana = (info: Info.exp): Typ.t =>
   fixed_typ(info.ctx, info.ana, info.elab_syn_ty);

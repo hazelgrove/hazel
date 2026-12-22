@@ -513,6 +513,11 @@ let fixes = [
   "let x : Int = fix (f : Bool) -> true in x",
   {|let f : (Int, Bool) = fix (x : String, y) -> (x, true) in f|},
   {|let f : (a=Int, b=Bool) = fix (x : (b=?, a=String)) -> (b=true, a="s") in f|},
+  "let p : (Int, Int) = fix (a=x, y) -> (1, 2) in p",
+  "let p : (Int, Int) = fix (1=x, y) -> (1, 2) in p",
+  "let p : (Int, Int) = fix (?=x, y) -> (1, 2) in p",
+  "let p : (a=Int, b=Int) = fix (a=x, a=y) -> (a=1, b=2) in p",
+  {|let p : (Int, Bool) = fix (a=x : String, y) -> ("s", true) in p|},
 ];
 
 let tests = (
@@ -1604,6 +1609,75 @@ let tests = (
       [
         "Exp: Expecting type Bool but got inconsistent type String",
         "Typ: Missing label a; expecting labels a, b",
+      ],
+    ),
+    one_mark_anywhere(
+      "A fix binder's unexpected label is all that is marked",
+      "let p : (Int, Int) = fix (a=x, y) -> (1, 2) in p",
+      "Unexpected label a; no labels were expected",
+    ),
+    marks_anywhere(
+      "A fix binder's unexpected labels are all that is marked, on recursive functions",
+      {|let (even, odd) : (Int -> Bool, Int -> Bool) =
+          fix (even=e, odd=o) ->
+            (fun n -> if n == 0 then true else o(n - 1),
+             fun n -> if n == 0 then false else e(n - 1)) in
+        even(4)|},
+      [
+        "Unexpected label even; no labels were expected",
+        "Unexpected label odd; no labels were expected",
+      ],
+    ),
+    marks_by_sort(
+      "A fix's body may write the expected labels where its binder does not",
+      "let p : (a=Int, b=Int) = fix (a=x, c=y) -> (a=1, b=2) in p",
+      [
+        "Pat: Missing label b; expecting labels a, b",
+        "Pat: Unexpected label c; expecting labels a, b",
+      ],
+    ),
+    marks_by_sort(
+      "A fix's body may write the expected labels where its binder repeats one",
+      "let p : (a=Int, b=Int) = fix (a=x, a=y) -> (a=1, b=2) in p",
+      [
+        "Pat: Duplicate label",
+        "Pat: Duplicate label",
+        "Pat: Invalid tuple label",
+        "Pat: Invalid tuple label",
+        "Pat: Invalid tuple label",
+      ],
+    ),
+    marks_by_sort(
+      "A fix's body may write the expected labels where its binder has a malformed one",
+      "let p : (a=Int, b=Int) = fix (1=x, b=y) -> (a=1, b=2) in p",
+      [
+        "Pat: Broken expression",
+        "Pat: Invalid label",
+        "Pat: Invalid tuple label",
+      ],
+    ),
+    marks_by_sort(
+      "A fix's body may write the expected labels where its binder has an empty one",
+      "let p : (a=Int, b=Int) = fix (?=x, b=y) -> (a=1, b=2) in p",
+      ["Pat: Expecting type Int but got inconsistent type ?=?"],
+    ),
+    marks_by_sort(
+      "A type on a fix binder's entry is kept beside its unexpected label",
+      {|let p : (Int, Bool) = fix (a=x : String, y) -> ("s", "no") in p|},
+      [
+        "Exp: Expecting type Bool but got inconsistent type String",
+        "Pat: Unexpected label a; no labels were expected",
+        "Typ: Expecting type Int but got inconsistent type String",
+      ],
+    ),
+    marks_by_sort(
+      "A type on a fix binder's entry is kept beside an extra entry",
+      {|let p : (a=Int, b=Bool) = fix (a=x : String, b=y, c=z) -> (a="s", b="no") in p|},
+      [
+        "Exp: Expecting type Bool but got inconsistent type String",
+        "Pat: Expecting a tuple of 2 elements but got 3 elements",
+        "Pat: Unexpected label c; expecting labels a, b",
+        "Typ: Expecting type Int but got inconsistent type String",
       ],
     ),
     types_of(

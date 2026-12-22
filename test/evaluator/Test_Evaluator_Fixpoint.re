@@ -1,9 +1,70 @@
 open Alcotest;
 open Test_Evaluator_Prelude;
 
+/* A label marked on a fix's binder does not change what its body is checked
+   against and ascribed with, so the fix runs as it does without the label. */
+let runs = (name, expected, program) =>
+  test_case("A fix runs whose binder has " ++ name, `Quick, () =>
+    parse_and_evaluate_test(expected, program)
+  );
+
+let runs_in_pair = (name, binder) =>
+  runs(
+    name,
+    "3",
+    "let p : (Int, Int) = fix "
+    ++ binder
+    ++ " -> (1, 2) in let (u, v) = p in u + v",
+  );
+
+let runs_in_labeled_pair = (name, binder) =>
+  runs(
+    name,
+    "3",
+    "let p : (a=Int, b=Int) = fix " ++ binder ++ " -> (a=1, b=2) in p.a + p.b",
+  );
+
 let tests = (
   "Evaluator.Fixpoints",
   [
+    runs_in_pair("an unexpected label", "(a=x, y)"),
+    runs_in_pair("a repeated unexpected label", "(a=x, a=y)"),
+    runs_in_pair("a malformed label", "(1=x, y)"),
+    runs_in_pair("an empty label", "(?=x, y)"),
+    runs_in_pair("too many entries", "(x, y, z)"),
+    runs_in_labeled_pair("another label", "(a=x, c=y)"),
+    runs_in_labeled_pair("a repeated label", "(a=x, a=y)"),
+    runs_in_labeled_pair(
+      "a type on a repeated label's entry",
+      "(a=x, a=y : String)",
+    ),
+    runs_in_labeled_pair("an extra label", "(a=x, b=y, c=z)"),
+    runs_in_labeled_pair("a malformed label beside another", "(1=x, b=y)"),
+    runs_in_labeled_pair("an empty label beside another", "(?=x, b=y)"),
+    runs(
+      "a label where the expected type is open",
+      "3",
+      "let p : (?, Int) = fix (a=x, y) -> (1, 2) in let (u, v) = p in u + v",
+    ),
+    runs(
+      "a label within a list",
+      "3",
+      "let p : [(Int, Int)] = fix [(a=x, y)] -> [(1, 2)] in case p | [(u, v)] => u + v | _ => 0 end",
+    ),
+    runs(
+      "a label within a cons",
+      "3",
+      "let p : [(Int, Int)] = fix (a=x, y)::t -> [(1, 2)] in case p | [(u, v)] => u + v | _ => 0 end",
+    ),
+    runs(
+      "labels on mutually recursive functions",
+      "true",
+      {|let (even, odd) : (Int -> Bool, Int -> Bool) =
+          fix (even=e, odd=o) ->
+            (fun n -> if n == 0 then true else o(n - 1),
+             fun n -> if n == 0 then false else e(n - 1)) in
+        even(4)|},
+    ),
     test_case("Inconsistent type in fixpoint pattern", `Quick, () =>
       parse_and_evaluate_test("[] : ()", {|fix () -> []|})
     ),

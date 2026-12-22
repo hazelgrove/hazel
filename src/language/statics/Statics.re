@@ -2600,17 +2600,13 @@ and uexp_to_info_map =
         m,
       ); // TODO[Matt]: do types need coctxs now?
     | FixF(p, e, env) =>
-      let (p', _, _) =
+      let (p', p_elab, m_pat) =
         go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana, p, m);
-      /* The body is checked against what the binder says it is. Where a
-         part of that conflicts with ana, the binder is marked there, and
-         the body need not be marked again for it; the other parts keep
-         what ana expects of them. */
-      let body_ana =
-        switch (Typ.meet(ctx, ana, p'.syn_ty)) {
-        | Some(_) => p'.ty
-        | None => refined_where_consistent(ctx, ana, p'.syn_ty)
-        };
+      /* The body is checked against ana refined by the types written on the
+         binder: a label marked on the binder does not change it. Where a
+         written type conflicts with ana, it is marked there, and the body
+         need not be marked again for it. */
+      let body_ana = fix_body_ana(ctx, m_pat, ana, p_elab);
       let (e', e_elab, m) = go(~ctx=p'.ctx, ~ana=body_ana, e, m);
       let (p'', p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=e'.co_ctx, ~ana, p, m);
