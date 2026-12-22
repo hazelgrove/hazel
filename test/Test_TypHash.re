@@ -25,6 +25,12 @@ let hash = (ty: Typ.t): TypHash.t =>
   | None => fail("no hash")
   };
 
+/* [n] fields, then [last], then a tuple of [n] such fields again */
+let ends_in_own_start = (n, field: unit => Typ.t, last: Typ.t): Typ.t => {
+  let fields = () => List.init(n, ~f=_ => field());
+  t(Prod(fields() @ [last, t(Prod(fields()))]));
+};
+
 let same = (name, a, b) =>
   test_case(
     name,
@@ -276,6 +282,19 @@ let tests = (
       "two tuples that end in a copy of their own first two parts",
       t(Prod([ty_int(), ty_bool(), t(Prod([ty_int(), ty_bool()]))])),
       t(Prod([ty_bool(), ty_int(), t(Prod([ty_bool(), ty_int()]))])),
+    ),
+    /* a type with no parts is hashed from its tag alone, an int: 1026 for
+       Unknown and 9098 for ExplicitNonlabel. A tuple of that many fields
+       must not be confused with that part following them. */
+    differ(
+      "Unknown after 1026 fields, then a copy of them",
+      ends_in_own_start(1026, ty_int, t(Unknown(Internal))),
+      ends_in_own_start(1026, ty_bool, t(Unknown(Internal))),
+    ),
+    differ(
+      "ExplicitNonlabel after 9098 fields, then a copy of them",
+      ends_in_own_start(9098, ty_int, t(ExplicitNonlabel)),
+      ends_in_own_start(9098, ty_bool, t(ExplicitNonlabel)),
     ),
     differ(
       "one more field",

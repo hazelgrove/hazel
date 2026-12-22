@@ -91,12 +91,18 @@ let of_tyvar = (x: TyVar.t): t =>
     },
   );
 let tag = (n: int): t => of_int(n * 1009 + 17);
-/* The closing mix keeps a type's hash apart from the running hash of a
-   parent with the same tag and first parts. Without it, (A, B, (A, B))
-   mixed (A, B)'s hash into a running hash equal to it, and the xor
-   cancelled: every such tuple hashed to (0, 0, 0). */
+/* The fold starts from the tag and the number of parts, so two arities are
+   apart before the first part. Otherwise a parent's running hash can equal
+   the hash of a child made of its first parts, and mixing the child in xors
+   a value with itself: (A, B, (A, B)) hashed to (0, 0, 0). The number is
+   offset by 2^29 to keep it from any tag or interned name: an arity equal
+   to the tag would start the fold at zero. */
 let combine = (n: int, parts: list(t)): t =>
-  mix(List.fold(parts, ~init=tag(n), ~f=mix), of_int(List.length(parts)));
+  List.fold(
+    parts,
+    ~init=mix(tag(n), of_int(0x20000000 lor List.length(parts))),
+    ~f=mix,
+  );
 
 /* The WeakMap, made on first use. Only under js_of_ocaml: elsewhere
    [hash] gives None and callers compute as if there were no cache. */
