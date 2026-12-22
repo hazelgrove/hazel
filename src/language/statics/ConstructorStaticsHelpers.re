@@ -86,7 +86,9 @@ let syn_marks_ctr =
     (ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ty: option(option(Typ.t)))
     : (Typ.t, list(Mark.t)) =>
   switch (ty) {
-  | Some(Some(ty)) => (ty, [])
+  /* The type elaboration recorded, its names read where the constructor now
+     stands, as an ascription's are. */
+  | Some(Some(ty)) => (Typ.resolve_vars(ctx, ty), [])
   | Some(None) => (
       free_constructor_syn_ty(name),
       [Mark.FreeConstructor(name)],

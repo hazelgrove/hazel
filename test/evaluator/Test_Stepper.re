@@ -289,6 +289,16 @@ twice@<Int>(3)|},
       "Stepper: a parameterized recursive type is well kinded as printed",
       "type L(a) = + Nil + Cons(a, L(a)) in let l : L(Int) = Cons(5, Nil) in (l, 1 + 2)",
     ),
+    /* A recursive function stands inside itself once unrolled, its type
+       variable then under a binder of the same name. */
+    no_marks_when_stepped(
+      "Stepper: a parameter's type in an unrolled polymorphic function",
+      "let id_all : poly a -> [a] -> [a] = typfun a -> fun l -> case l | [] => [] | h :: t => h :: id_all@<a>(t) end in id_all@<Int>([3])",
+    ),
+    no_marks_when_stepped(
+      "Stepper: a constructor's type in an unrolled polymorphic function",
+      "type L(a) = + Nil + Cons(a, L(a)) in let copy : poly a -> L(a) -> L(a) = typfun a -> fun l -> case l | Nil => Nil | Cons(h, t) => Cons(h, copy@<a>(t)) end in copy@<Int>(Cons(5, Nil))",
+    ),
     no_marks_when_stepped(
       "Stepper: a written recursive type function",
       "type T = rec R -> rec S -> abs a -> + Leaf + One(a, R(a)) + Two(a, S(a)) in let x : T(Int) = One(1, Two(2, Leaf)) in case x | One(m, Two(n, Leaf)) => m + n | _ => 0 end",

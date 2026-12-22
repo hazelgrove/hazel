@@ -2208,7 +2208,10 @@ and uexp_to_info_map =
     | Fun(p, e, typ, n) =>
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let (mode_pat, mode_body) = MatchedTyp.arrow_tolerant(ctx, ana);
-      let mode_pat = Option.value(~default=mode_pat, typ);
+      /* The type elaboration recorded, whose names are read where the function
+         now stands: a step can put it under a binder of the same name. */
+      let mode_pat =
+        Option.value_map(typ, ~default=mode_pat, ~f=Typ.resolve_vars(ctx));
       let (p', _, _) =
         go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana=mode_pat, p, m);
       let (e, e_elab, m) = go(~ctx=p'.ctx, ~ana=mode_body, e, m);
