@@ -1,11 +1,3 @@
-type key = (
-  Haz3lcore.Measured.t,
-  Haz3lcore.Id.Map.t(int),
-  int,
-  Language.Sample.Focus.t,
-  FontMetrics.t,
-  option(Globals.VisibleRows.t),
-);
 let update:
   (
     ~measured: Haz3lcore.Measured.t,
