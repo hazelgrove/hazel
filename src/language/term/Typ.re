@@ -967,8 +967,8 @@ let lookup_written = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) => {
    type as written, that is the latest binding of the name in ctx; but a type
    that elaboration put in a term may have binders renamed already, whose names,
    and those they were renamed apart from, ctx may bind as well. */
-let rec resolve_vars_under =
-        (~inner: list((TyVar.t, TyVar.t)), ctx: Ctx.t, ty: t): t => {
+let rec resolve_vars =
+        (~inner: list((TyVar.t, TyVar.t))=[], ctx: Ctx.t, ty: t): t => {
   let under = (tp, body) => {
     let (ctx, tp') = bind_tpat_abstract(ctx, tp);
     let inner =
@@ -982,7 +982,7 @@ let rec resolve_vars_under =
         | (Some(_) | None, Some(_) | None) => inner
         }
       );
-    (tp', resolve_vars_under(~inner, ctx, body));
+    (tp', resolve_vars(~inner, ctx, body));
   };
   map_term(
     ~f_typ=
@@ -1086,11 +1086,7 @@ and resolve_vars_in_sig =
             ctx,
             {
               ...item,
-              term:
-                SigType(
-                  map_param(tp),
-                  resolve_vars_under(~inner=[], rhs_ctx, ty),
-                ),
+              term: SigType(map_param(tp), resolve_vars(rhs_ctx, ty)),
             }: TermBase.Sig.t,
           );
         | Var(_)
@@ -1117,7 +1113,7 @@ and resolve_vars_in_sig =
             ctx,
             {
               ...item,
-              term: SigType(tp, resolve_vars_under(~inner=[], ctx, ty)),
+              term: SigType(tp, resolve_vars(ctx, ty)),
             }: TermBase.Sig.t,
           );
         }
@@ -1127,7 +1123,7 @@ and resolve_vars_in_sig =
       | MultiHole(_) => (
           ctx,
           TermBase.Sig.map_term(
-            ~f_typ=(_, ty) => resolve_vars_under(~inner=[], ctx, ty),
+            ~f_typ=(_, ty) => resolve_vars(ctx, ty),
             item,
           ),
         )
@@ -1135,13 +1131,13 @@ and resolve_vars_in_sig =
     [item, ...resolve_vars_in_sig(ctx, items)];
   };
 
+let resolve_vars = (ctx: Ctx.t, ty: t): t => resolve_vars(ctx, ty);
+
 type shown_var = {
   written: string,
   tag: option(string),
   site: option(Id.t),
 };
-
-let resolve_vars = resolve_vars_under(~inner=[]);
 
 /* A type variable where it occurs in a type being shown. */
 type var_occurrence = {
