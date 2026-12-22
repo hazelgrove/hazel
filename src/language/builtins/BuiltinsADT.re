@@ -1802,17 +1802,17 @@ let constructors: Ctx.t = {
   List.fold_left(
     ~f=
       (ctx, (name, typ)) => {
-        let cons_map =
-          switch (Typ.term_of(typ)) {
-          | Sum(cons_map) => cons_map
-          | Rec(_, tbody) =>
-            switch (Typ.term_of(tbody)) {
-            | Sum(cons_map) => cons_map
-            | _ => failwith("Type alias must be a sum type")
-            }
-          | _ => failwith("Type alias must be a sum type")
-          };
-        Ctx.add_ctrs(ctx, TyVar.of_written(name), cons_map);
+        /* Product aliases (Dim, LivelitShape, ...) have no constructors. */
+        switch (Typ.term_of(typ)) {
+        | Sum(cons_map) => Ctx.add_ctrs(ctx, TyVar.of_written(name), cons_map)
+        | Rec(_, tbody) =>
+          switch (Typ.term_of(tbody)) {
+          | Sum(cons_map) =>
+            Ctx.add_ctrs(ctx, TyVar.of_written(name), cons_map)
+          | _ => ctx
+          }
+        | _ => ctx
+        };
       },
     ~init=Ctx.empty,
     type_aliases,
