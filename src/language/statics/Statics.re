@@ -2645,7 +2645,7 @@ and uexp_to_info_map_core =
       let p_ana_ctx =
         switch (module_items) {
         /* Under an implicit `typfun`, a module literal exports no type
-           aliases, just as under an explicit one (2955/F12). */
+           aliases, just as under an explicit one. */
         | Some(_)
             when
               ImplicitQuantification.quantifies_module(

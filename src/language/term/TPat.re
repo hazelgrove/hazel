@@ -104,20 +104,6 @@ let rec head_name_of = (tpat: t): option(TyVar.t) =>
   | Tuple(_) => None
   };
 
-/* The name and parameters of an alias head: `(T, [])` for `T`,
-   `(T, [a, b])` for `T(a, b)`; `Parens` is transparent. */
-let rec alias_head = (tpat: t): option((TyVar.t, list(t))) =>
-  switch (tpat.term) {
-  | Var(name) => Some((name, []))
-  | Param(head, params) =>
-    Option.map(head_name_of(head), ~f=name => (name, params))
-  | Parens(inner) => alias_head(inner)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Tuple(_) => None
-  };
-
 /* When the binder of a `Poly`/`TypFun`/`TypAbs`/`Rec` is a `Tuple`, it
    stands for a comma-separated list of single binders. `binders_of`
    flattens that list into a list of single-binder tpats; non-tuple

@@ -27,10 +27,6 @@ let unwrap_parens: t => t;
    binds: `T` for `T`, `T(a, b)` and `(T)`; None for holes and tuples. */
 let head_name_of: t => option(TyVar.t);
 
-/* The name an alias head binds with its parameters: (T, [a, b]) for
-   `T(a, b)`, (T, []) for `T`; None where [head_name_of] is None. */
-let alias_head: t => option((TyVar.t, list(t)));
-
 /* The binders of a single or multi-binder pattern, after removing any
    enclosing parentheses: `(a, b)` gives [a, b]; any other pattern gives
    itself as a singleton, unwrapped (`(a)` gives the inner `a` node, with

@@ -28,8 +28,6 @@ let bind_params = (ctx: Ctx.t, params: list(TPat.t)): Ctx.t =>
     }
   );
 
-/* The name a declaration's head binds, the type pattern that binds it, and
-   the head's parameters. */
 let head_of = (tpat: TPat.t): option((TyVar.t, TPat.t, list(TPat.t))) => {
   let tpat = TPat.unwrap_parens(tpat);
   switch (tpat.term) {

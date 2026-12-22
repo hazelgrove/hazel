@@ -1,39 +1,3 @@
-/* Implicit quantification (#1270).
-
-   1. A lowercase type variable that nothing in scope binds, written in an
-      annotation, is quantified at the nearest annotated binding:
-      - `let x : t = e`, `x` a variable: over the free lowercase variables
-        of `t`, so `let id : a -> a = …` means
-        `let id : poly a -> a -> a = …`;
-      - `let x = e`, `x` a variable and `e` a function literal: over those
-        of its parameter annotations, and of the parameters and return
-        annotation of the function literals it directly returns (the
-        `let f(x : a)(y : b) : c` sugar), so `let swap = fun (p : (a, b))
-        -> …` means `let swap = typfun a, b -> fun (p : (a, b)) -> …`.
-        A function literal anywhere else quantifies nothing.
-      One multi-binder `poly`/`typfun`, binders in order of first
-      occurrence. Scoping is lexical: a name bound by an enclosing `poly`,
-      `typfun`, alias or implicit quantifier is not quantified again.
-   2. A term checked against `poly a -> t` that is not itself a `typfun` is
-      checked as `typfun a -> e` (for the introduction forms below; a
-      variable or application synthesizes its own `poly` type). An
-      unknown expected type inserts nothing.
-
-   Display, with the "Implicit quantifiers" setting off, hides an implicit
-   `poly` only where it is outermost in a type shown as something's type,
-   and inserted `typfun`s and `@<...>` type instantiations in terms. Nested
-   `poly`s, and any type shown in an error message, keep it (see
-   `strip_typ`). With the setting on, inserted `poly`s, `typfun`s, and
-   `@<...>` instantiations are shown dimmed.
-
-   The inserted `poly` binders, `typfun`s, and `TypAp` instantiations carry
-   implicit ids (`Id.derive_implicit`), which is how the display tells them
-   apart from written ones (`strip_typ`, `strip_exp`, `Code.view`, and the
-   "Implicit quantifiers" setting). Which names count as type variables agrees
-   with implicit polymorphism's written type variables (#2688): lowercase, and
-   not a built-in type's name in the wrong case (`int` stays unbound, as
-   the likely typo). */
-
 open Util;
 
 let name_regexp = StringUtil.regexp("^[a-z][A-Za-z0-9_']*$");
@@ -51,15 +15,12 @@ let has_implicit_id = (ids: list(Id.t)): bool =>
   | [] => false
   };
 
-/* Whether a binder was inserted by implicit quantification. */
 let is_implicit_tpat = (tp: TPat.t): bool =>
   has_implicit_id(tp.annotation.ids);
 
-/* Whether a type application (`e@<T>`) was inserted by elaboration
-   (e.g. polymorphic constructor instantiation) rather than written by the
-   user. For polymorphic constructor instantiation, the outer `TypAp` keeps
-   the source constructor's id (so probes observe the post-specialization
-   value) while the inner `Constructor` carries an implicit id. */
+/* An inserted instantiation of a polymorphic constructor keeps the source
+   constructor's id on the `TypAp`, so that probes observe the specialized
+   value, and has an implicit id on the `Constructor` inside it. */
 let is_implicit_typap = (e: Exp.t): bool =>
   switch (e.term) {
   | TypAp(fn, _) =>
@@ -283,8 +244,8 @@ let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list(string) => {
         go_sig(bound, rest);
       | SigType(tp, ty) =>
         let (bound, params) =
-          switch (TPat.alias_head(tp)) {
-          | Some((name, params)) => (
+          switch (TypeDecl.head_of(tp)) {
+          | Some((name, _, params)) => (
               [TyVar.written(name), ...bound],
               params,
             )
@@ -393,10 +354,8 @@ let rec quantify_let_pat = (~ctx: Ctx.t, p: Pat.t): Pat.t =>
   | Ap(_) => p
   };
 
-/* Rule 1, at a function literal: whether the definition of a let with
-   pattern [p] may be quantified (`let f = fun (x : a) -> …`): [p] binds
-   the whole value and is unannotated (an annotated one is quantified by
-   [quantify_let_pat] instead). */
+/* An annotated pattern does not: [quantify_let_pat] quantifies it
+   instead. */
 let generalizes = (p: Pat.t): bool => binds_whole(p);
 
 /* The function literal [e] is, looking through parentheses and
@@ -647,8 +606,40 @@ let recursive_binder = (ctx, ana) =>
     ~f=TPat.rep_id,
   );
 
+/* Rule 2: the implicit `typfun` that an introduction form checked against
+   [ana] gets, as its binders, the type the form is then checked against and
+   the chain with it added. The binders are all names, and distinct: a
+   `poly a, a` is marked where it is written, and its `typfun` would be marked
+   again. None too for an unknown [ana], which poly_pair may read as
+   `poly ? -> ?`. */
+let expected_typfun =
+    (~ctx: Ctx.t, ~ana: Typ.t, ~chain: chain)
+    : option((TPat.t, Typ.t, chain)) =>
+  switch (MatchedTyp.poly_pair(ctx, ana)) {
+  | Some((Some(tp), body)) =>
+    let names = TPat.tyvars_of(tp);
+    let named =
+      List.length(names) == List.length(TPat.binders_of(tp))
+      && !List.contains_dup(names, ~compare=TyVar.compare);
+    let binder = recursive_binder(ctx, ana);
+    let unfolds_again =
+      Option.exists(binder, ~f=List.mem(chain.unfolded, ~equal=Id.equal));
+    named && !Typ.is_syn(body) && !unfolds_again
+      ? Some((
+          tp,
+          body,
+          {
+            depth: chain.depth + 1,
+            unfolded: Option.to_list(binder) @ chain.unfolded,
+          },
+        ))
+      : None;
+  | Some((None, _))
+  | None => None
+  };
+
 /* The implicit `typfun` to wrap [e] in, checked against [ana] in [ctx]:
-   - rule 2, when [ana] is a `poly` over named binders;
+   - rule 2, when [e] is an introduction form;
    - rule 1, when [generalize] ([e] is the definition of a let whose
      pattern [generalizes]), [ana] is unknown, and [e] is a function
      literal whose signature has free lowercase variables.
@@ -659,58 +650,33 @@ let recursive_binder = (ctx, ana) =>
    can't instantiate it: no static error, and a stuck program. */
 let wrap_exp =
     (~ctx: Ctx.t, ~ana: Typ.t, ~generalize: bool, ~chain: chain, e: Exp.t)
-    : option((Exp.t, chain)) => {
-  let wrap = (unfolded, names) =>
-    Some((
-      mk_typfun(~depth=chain.depth, names, e),
-      {
-        depth: chain.depth + 1,
-        unfolded,
-      },
-    ));
-  /* Binders that are all names, and distinct: a `poly a, a` is marked
-     where it is written, and its implicit `typfun` would be marked again. */
-  let named = (tp: TPat.t) => {
-    let names = List.filter_map(~f=TPat.tyvar_of_utpat, TPat.binders_of(tp));
-    List.length(names) == List.length(TPat.binders_of(tp))
-    && !List.contains_dup(names, ~compare=TyVar.compare);
-  };
-  let rule1 = () =>
+    : option((Exp.t, chain)) =>
+  switch (introduces(~ctx, e) ? expected_typfun(~ctx, ~ana, ~chain) : None) {
+  | Some((tp, _, extended)) =>
+    Some((mk_typfun(~depth=chain.depth, TPat.tyvars_of(tp), e), extended))
+  | None when generalize && is_unknown(ctx, ana) =>
     switch (fun_of(e)) {
-    | Some((p, body)) when generalize && is_unknown(ctx, ana) =>
+    | Some((p, body)) =>
       switch (free_tvars(~ctx, fun_signature(p, body))) {
       | [] => None
       | [_, ..._] as names =>
-        wrap(chain.unfolded, List.map(~f=TyVar.of_written, names))
+        Some((
+          mk_typfun(
+            ~depth=chain.depth,
+            List.map(~f=TyVar.of_written, names),
+            e,
+          ),
+          {
+            ...chain,
+            depth: chain.depth + 1,
+          },
+        ))
       }
-    | Some(_)
     | None => None
-    };
-  /* Checked first: this runs at every expression, and only these can be
-     wrapped. */
-  !introduces(~ctx, e) && !generalize
-    ? None
-    : (
-      switch (MatchedTyp.poly_pair(ctx, ana)) {
-      | Some((Some(tp), body))
-          when introduces(~ctx, e) && named(tp) && !Typ.is_syn(body) =>
-        switch (recursive_binder(ctx, ana)) {
-        | Some(id) when List.mem(chain.unfolded, id, ~equal=Id.equal) => None
-        | Some(id) => wrap([id, ...chain.unfolded], TPat.tyvars_of(tp))
-        | None => wrap(chain.unfolded, TPat.tyvars_of(tp))
-        }
-      | Some((Some(_), _)) => None
-      /* a synthetic expected type, which poly_pair reads as `poly ? -> ?` */
-      | Some((None, _))
-      | None => rule1()
-      }
-    );
-};
+    }
+  | None => None
+  };
 
-/* Whether the module literal [def], checked against [ana], gets an implicit
-   `typfun`. One that does exports no type aliases, as under an explicit
-   `typfun`: they may mention its binders, which are out of scope outside
-   it. Every place that exports a module literal's aliases asks this. */
 let quantifies_module = (~ctx: Ctx.t, ~ana: Typ.t, def: Exp.t): bool =>
   Option.is_some(
     wrap_exp(
@@ -722,8 +688,7 @@ let quantifies_module = (~ctx: Ctx.t, ~ana: Typ.t, def: Exp.t): bool =>
     ),
   );
 
-/* Display. An implicit `poly` that is outermost in a type (looking
-   through parentheses and projectors): its binder pattern, and its body. */
+/* Looks through parentheses and projectors. */
 let rec split_implicit_poly = (ty: Typ.t): option((TPat.t, Typ.t)) =>
   switch (ty.term) {
   | Parens(t)
@@ -751,19 +716,15 @@ let rec split_implicit_poly = (ty: Typ.t): option((TPat.t, Typ.t)) =>
   | Sig(_) => None
   };
 
-/* A type as written, for the setting off: without its outermost implicit
-   `poly` (the one a definition's own type carries). An implicit `poly`
-   nested inside a type is kept, since hiding it would show a different
-   type: `(a -> a, Int)` would read as `poly a -> (a -> a, Int)`. */
+/* An implicit `poly` nested inside a type is kept, since hiding it would
+   show a different type: `(a -> a, Int)` would read as
+   `poly a -> (a -> a, Int)`. */
 let strip_typ = (ty: Typ.t): Typ.t =>
   switch (split_implicit_poly(ty)) {
   | Some((_, body)) => body
   | None => ty
   };
 
-/* A term as written: without the `typfun`s and `@<...>` instantiations
-   elaboration inserted (at any depth), and each type in it as [strip_typ]
-   shows it. */
 let rec strip_exp_f = (continue, e: Exp.t): Exp.t =>
   switch (e.term) {
   | TypFun(tp, body, _) when is_implicit_tpat(tp) =>

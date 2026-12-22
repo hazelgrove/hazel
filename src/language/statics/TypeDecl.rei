@@ -20,6 +20,10 @@ type t = {
   typ: Typ.t,
 };
 
+/* The name the head of a declaration binds, the type pattern that binds it,
+   and the head's parameters. None when it names no alias. */
+let head_of: TPat.t => option((TyVar.t, TPat.t, list(TPat.t)));
+
 /* The declaration `type tpat = def` where [ctx] is in scope. None when
    [tpat] names no alias. */
 let resolve: (Ctx.t, TPat.t, Typ.t) => option(t);

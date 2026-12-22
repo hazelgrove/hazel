@@ -625,10 +625,11 @@ let (replace_all_ids, replace_all_ids_typ) = {
     {
       ...exp,
       annotation: {
-        /* fresh ids, implicit nodes staying implicit (Id.derive_implicit); keep the lexeme (hole flavor, unknown-op tokens)
-           so re-idded results still display faithfully. Secondary and
-           shard provenance stay dropped: display of results is
-           AutoFormat and the tile-id references are invalidated. */
+        /* fresh ids, implicit nodes staying implicit (Id.derive_implicit);
+           keep the lexeme (hole flavor, unknown-op tokens) so re-idded
+           results still display faithfully. Secondary and shard provenance
+           stay dropped: display of results is AutoFormat and the tile-id
+           references are invalidated. */
         ...IdTagged.IdTag.mk_internal([id]),
         lexeme: exp.annotation.lexeme,
       },
