@@ -31,11 +31,10 @@ let init =
     )
     : option(syntax) => {
   let (module P) = to_module(kind);
-  switch (P.init(any)) {
-  | None => None
-  | Some(model) =>
-    Some(Projector(ProjectorCore.mk(~placement, kind, syntax, model)))
-  };
+  P.init(any)
+  |> Option.map(~f=(model): syntax =>
+       Projector(ProjectorCore.mk(~placement, kind, syntax, model))
+     );
 };
 
 let init_or_noop =

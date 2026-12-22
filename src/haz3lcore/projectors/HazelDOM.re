@@ -1,3 +1,6 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Virtual_dom.Vdom;
 open Util;
 open Language;
@@ -10,7 +13,7 @@ open MvuShape;
  * - Syntax: the inline projector (HTMLProj) evaluates msg(model) and
  *   splices the result back into the document. A msg is an Html -> Html
  *   transform: self-modifying = Elm with update = apply. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type commit =
   | State
   | Syntax;
@@ -20,12 +23,12 @@ type commit =
    optimistically) without committing, so a drag is one commit — issued by
    the gesture-ending event (mouse up, click, ...), which is Commit like
    every other event. State-commit targets (apps) treat both alike. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type gesture =
   | Transient
   | Commit;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   inject: (gesture, DHExp.t) => Ui_effect.t(unit),
   view_term: DHExp.t => Node.t,
@@ -94,8 +97,8 @@ let on_mouse = (mvu: t, ~gesture=Commit, handler, evt) => {
   /* MouseEvent value (labeled tuple, see BuiltinsADT.Event.mouse) */
   let mouse_event =
     Exp.tuple([
-      field("x", Exp.float(float_of_int(evt##.clientX))),
-      field("y", Exp.float(float_of_int(evt##.clientY))),
+      field("x", Exp.float(Js_of_ocaml.Js.to_float(evt##.clientX))),
+      field("y", Exp.float(Js_of_ocaml.Js.to_float(evt##.clientY))),
       field("button", Exp.int(evt##.button)),
       field("ctrl", Exp.bool(Js_of_ocaml.Js.to_bool(evt##.ctrlKey))),
       field("shift", Exp.bool(Js_of_ocaml.Js.to_bool(evt##.shiftKey))),
@@ -111,16 +114,18 @@ let on_mouse = (mvu: t, ~gesture=Commit, handler, evt) => {
    learn the element's origin). Measured against currentTarget's rect, not
    offsetX/offsetY: offset coords are target-relative, so they jump when the
    pointer passes over a child element mid-gesture. */
-let relative_xy = evt =>
+let relative_xy = evt => {
+  let to_float = Js_of_ocaml.Js.to_float;
   switch (Js_of_ocaml.Js.Opt.to_option(evt##.currentTarget)) {
   | Some(el) =>
     let rect = el##getBoundingClientRect;
     (
-      float_of_int(evt##.clientX) -. rect##.left,
-      float_of_int(evt##.clientY) -. rect##.top,
+      to_float(evt##.clientX) -. to_float(rect##.left),
+      to_float(evt##.clientY) -. to_float(rect##.top),
     );
-  | None => (float_of_int(evt##.offsetX), float_of_int(evt##.offsetY))
+  | None => (to_float(evt##.offsetX), to_float(evt##.offsetY))
   };
+};
 
 let px = (f: float): DHExp.t => Exp.int(int_of_float(Float.round(f)));
 
@@ -137,7 +142,7 @@ let on_mouse_at = (mvu: t, ~gesture=Commit, what: string, handler, evt) =>
    mouse events with the captured pointer; same pattern as ProbeProj).
    Effect.Ignore — a re-render here would lose the capture. */
 let capture_on_pointerdown =
-  Attr.on_pointerdown(evt => {
+  Attr.on_pointerdown_js_of_ocaml(evt => {
     switch (Js_of_ocaml.Js.Opt.to_option(evt##.currentTarget)) {
     | Some(el) => JsUtil.setPointerCapture(el, evt##.pointerId)
     | None => ()
@@ -154,8 +159,8 @@ let on_wheel_at = (mvu: t, handler, evt) => {
     Exp.tuple([
       px(x),
       px(y),
-      Exp.float(evt##.deltaX),
-      Exp.float(evt##.deltaY),
+      Exp.float(Js_of_ocaml.Js.to_float(evt##.deltaX)),
+      Exp.float(Js_of_ocaml.Js.to_float(evt##.deltaY)),
     ]);
   Effect.Many([
     Effect.Prevent_default,
@@ -217,7 +222,7 @@ let render_attr = (mvu: t, d: DHExp.t): Attr.t => {
          input, the browser stops mirroring the attribute into the displayed
          value, so an attribute-only update cannot clear or reset the field.
          An MVU app that empties `Value` after a submit needs the property. */
-      | Some(s) => Attr.many([Attr.value(s), Attr.value_prop(s)])
+      | Some(s) => Attr.many([Attr.value_attr(s), Attr.value(s)])
       | None => attr_err(d)
       }
     | ("Checked", body) =>
@@ -338,7 +343,7 @@ let render_attr = (mvu: t, d: DHExp.t): Attr.t => {
       }
 
     // === Styling ===
-    | ("Style", {term: ListLit(styles), _}) => render_styles(styles)
+    | ("Style", { term: ListLit(styles), _ }) => render_styles(styles)
 
     // === Data attributes ===
     | ("Data", p) =>
@@ -348,15 +353,20 @@ let render_attr = (mvu: t, d: DHExp.t): Attr.t => {
       }
 
     // === Simple event handlers: the handler IS the msg ===
-    | ("OnClick", handler) => Attr.on_click(on_(mvu, handler))
-    | ("OnDoubleClick", handler) => Attr.on_double_click(on_(mvu, handler))
-    | ("OnMouseEnter", handler) => Attr.on_mouseenter(on_(mvu, handler))
-    | ("OnMouseLeave", handler) => Attr.on_mouseleave(on_(mvu, handler))
-    | ("OnFocus", handler) => Attr.on_focus(_ => on_(mvu, handler, ()))
-    | ("OnBlur", handler) => Attr.on_blur(_ => on_(mvu, handler, ()))
+    | ("OnClick", handler) => Attr.on_click_js_of_ocaml(on_(mvu, handler))
+    | ("OnDoubleClick", handler) =>
+      Attr.on_double_click_js_of_ocaml(on_(mvu, handler))
+    | ("OnMouseEnter", handler) =>
+      Attr.on_mouseenter_js_of_ocaml(on_(mvu, handler))
+    | ("OnMouseLeave", handler) =>
+      Attr.on_mouseleave_js_of_ocaml(on_(mvu, handler))
+    | ("OnFocus", handler) =>
+      Attr.on_focus_js_of_ocaml(_ => on_(mvu, handler, ()))
+    | ("OnBlur", handler) =>
+      Attr.on_blur_js_of_ocaml(_ => on_(mvu, handler, ()))
     // Prevent the browser's default form submission (page reload)
     | ("OnSubmit", handler) =>
-      Attr.on_submit(evt =>
+      Attr.on_submit_js_of_ocaml(evt =>
         Effect.Many([Effect.Prevent_default, on_(mvu, handler, evt)])
       )
 
@@ -365,34 +375,43 @@ let render_attr = (mvu: t, d: DHExp.t): Attr.t => {
     | ("OnMouseDown", handler) =>
       Attr.many([
         capture_on_pointerdown,
-        Attr.on_mousedown(on_mouse(mvu, ~gesture=Transient, handler)),
+        Attr.on_mousedown_js_of_ocaml(
+          on_mouse(mvu, ~gesture=Transient, handler),
+        ),
       ])
-    | ("OnMouseUp", handler) => Attr.on_mouseup(on_mouse(mvu, handler))
+    | ("OnMouseUp", handler) =>
+      Attr.on_mouseup_js_of_ocaml(on_mouse(mvu, handler))
     | ("OnMouseMove", handler) =>
-      Attr.on_mousemove(on_mouse(mvu, ~gesture=Transient, handler))
+      Attr.on_mousemove_js_of_ocaml(
+        on_mouse(mvu, ~gesture=Transient, handler),
+      )
 
     // === Element-relative mouse handlers (payload: (x, y) px int pair) ===
     | ("OnClickAt", handler) =>
-      Attr.on_click(on_mouse_at(mvu, "click-at", handler))
+      Attr.on_click_js_of_ocaml(on_mouse_at(mvu, "click-at", handler))
     | ("OnMouseDownAt", handler) =>
       Attr.many([
         capture_on_pointerdown,
-        Attr.on_mousedown(
+        Attr.on_mousedown_js_of_ocaml(
           on_mouse_at(mvu, ~gesture=Transient, "mousedown-at", handler),
         ),
       ])
     | ("OnMouseMoveAt", handler) =>
-      Attr.on_mousemove(
+      Attr.on_mousemove_js_of_ocaml(
         on_mouse_at(mvu, ~gesture=Transient, "mousemove-at", handler),
       )
     | ("OnMouseUpAt", handler) =>
-      Attr.on_mouseup(on_mouse_at(mvu, "mouseup-at", handler))
-    | ("OnWheelAt", handler) => Attr.on_wheel(on_wheel_at(mvu, handler))
+      Attr.on_mouseup_js_of_ocaml(on_mouse_at(mvu, "mouseup-at", handler))
+    | ("OnWheelAt", handler) =>
+      Attr.on_wheel_js_of_ocaml(on_wheel_at(mvu, handler))
 
     // === Keyboard event handlers (payload: KeyEvent) ===
-    | ("OnKeyDown", handler) => Attr.on_keydown(on_key(mvu, handler))
-    | ("OnKeyUp", handler) => Attr.on_keyup(on_key(mvu, handler))
-    | ("OnKeyPress", handler) => Attr.on_keypress(on_key(mvu, handler))
+    | ("OnKeyDown", handler) =>
+      Attr.on_keydown_js_of_ocaml(on_key(mvu, handler))
+    | ("OnKeyUp", handler) =>
+      Attr.on_keyup_js_of_ocaml(on_key(mvu, handler))
+    | ("OnKeyPress", handler) =>
+      Attr.on_keypress_js_of_ocaml(on_key(mvu, handler))
 
     // === Input event handlers (payload: String) ===
     /* For livelits (State commit), input streams are gestures: each
@@ -405,12 +424,15 @@ let render_attr = (mvu: t, d: DHExp.t): Attr.t => {
       switch (mvu.commit) {
       | State =>
         Attr.many([
-          Attr.on_input(on_input(mvu, ~gesture=Transient, handler)),
-          Attr.on_change(on_input(mvu, handler)),
+          Attr.on_input_js_of_ocaml(
+            on_input(mvu, ~gesture=Transient, handler),
+          ),
+          Attr.on_change_js_of_ocaml(on_input(mvu, handler)),
         ])
-      | Syntax => Attr.on_input(on_input(mvu, handler))
+      | Syntax => Attr.on_input_js_of_ocaml(on_input(mvu, handler))
       }
-    | ("OnChange", handler) => Attr.on_change(on_input(mvu, handler))
+    | ("OnChange", handler) =>
+      Attr.on_change_js_of_ocaml(on_input(mvu, handler))
 
     // === Generic attributes (escape hatches) ===
     | ("Create", p) =>
@@ -500,16 +522,16 @@ let rec render_elem = (~elide_errors=false, mvu: t, d: DHExp.t): Node.t =>
           };
         } =>
       of_error(elide_errors, mvu, d)
-    | ("Text", {term: Atom(String(str)), _}) => Node.text(str)
+    | ("Text", { term: Atom(String(str)), _ }) => Node.text(str)
 
     // === Primitive value display ===
-    | ("Bool", {term: Atom(Bool(b)), _}) => Node.text(string_of_bool(b))
-    | ("Int", {term: Atom(Int(n)), _}) =>
+    | ("Bool", { term: Atom(Bool(b)), _ }) => Node.text(string_of_bool(b))
+    | ("Int", { term: Atom(Int(n)), _ }) =>
       switch (Bigint.to_int(n)) {
       | Some(n) => Node.text(string_of_int(n))
       | None => of_error(elide_errors, mvu, d)
       }
-    | ("Float", {term: Atom(Float(f)), _}) =>
+    | ("Float", { term: Atom(Float(f)), _ }) =>
       Node.text(string_of_float(f))
 
     // === Utility elements ===
@@ -529,7 +551,7 @@ let rec render_elem = (~elide_errors=false, mvu: t, d: DHExp.t): Node.t =>
       | Some((attrs, content)) =>
         /* Property as well as attribute, for the same reason as `Value` */
         Node.textarea(
-          ~attrs=attrs @ [Attr.value(content), Attr.value_prop(content)],
+          ~attrs=attrs @ [Attr.value_attr(content), Attr.value(content)],
           [],
         )
       | None => of_error(elide_errors, mvu, d)

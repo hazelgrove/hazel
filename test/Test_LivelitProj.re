@@ -78,7 +78,7 @@ let parens = (e: Exp.t): Exp.t => Exp.fresh(Parens(e));
 /* The model of the livelit application in an Any, or None if it is not one. */
 let model_of = (any: Any.t): option(Exp.t) =>
   switch (any) {
-  | Exp({term, _}) =>
+  | Exp({ term, _ }) =>
     switch (LivelitProj.Shape.livelit_app(term)) {
     | Some((_, model)) => Some(model)
     | None => None
@@ -145,7 +145,7 @@ let tests = (
       () => {
         let (_, info) = info_of_first_projector("^^livelit(^slider(50))");
         switch (info.statics) {
-        | Some(InfoExp({user_term, _})) =>
+        | Some(InfoExp({ user_term, _ })) =>
           check(
             bool,
             "livelit_app finds it",
@@ -217,7 +217,7 @@ let tests = (
         let start: Any.t = Exp(ap(Reverse, "slider", int_lit(1)));
         let replaced = LivelitProj.Shape.replace_model_term(updated, start);
         switch (replaced) {
-        | Exp({term: Ap(Reverse, _, _), _}) => ()
+        | Exp({ term: Ap(Reverse, _, _), _ }) => ()
         | _ => fail("direction changed")
         };
         check_model("updated", updated, replaced);
@@ -232,7 +232,8 @@ let tests = (
           Exp(parens(parens(ap(Forward, "slider", int_lit(1)))));
         let replaced = LivelitProj.Shape.replace_model_term(updated, start);
         switch (replaced) {
-        | Exp({term: Parens({term: Parens({term: Ap(_), _}), _}), _}) => ()
+        | Exp({ term: Parens({ term: Parens({ term: Ap(_), _ }), _ }), _ }) =>
+          ()
         | _ => fail("Parens layers not kept")
         };
         check_model("updated", updated, replaced);
@@ -245,11 +246,11 @@ let tests = (
         let (_, info) = info_of_first_projector("^^livelit(^slider(50))");
         let updated = int_lit(9);
         switch (info.statics) {
-        | Some(InfoExp({user_term, _})) =>
+        | Some(InfoExp({ user_term, _ })) =>
           let replaced =
             LivelitProj.Shape.replace_model_term(updated, Exp(user_term));
           switch (user_term.term, replaced) {
-          | (Projector(_), Exp({term: Projector(_), _})) => ()
+          | (Projector(_), Exp({ term: Projector(_), _ })) => ()
           | (Projector(_), _) => fail("Projector layer not kept")
           | _ => fail("statics term is not a Projector")
           };

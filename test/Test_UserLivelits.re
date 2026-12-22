@@ -21,7 +21,7 @@ let run_test = (msg, expected_text, program) =>
 let has_mark = (pred: Mark.t => bool, m: Statics.Map.t): bool =>
   Id.Map.exists(m, ~f=info =>
     switch ((info: Info.t)) {
-    | InfoExp({marks, _}) => List.exists(~f=pred, marks)
+    | InfoExp({ marks, _ }) => List.exists(~f=pred, marks)
     | _ => false
     }
   );
@@ -643,7 +643,7 @@ let untyped_ctor_ascription = () => {
       ),
     );
   switch (Exp.term_of(Ascriptions.transition_multiple(applied))) {
-  | Ap(_, {term: Constructor("Nand", Some(Some(_))), _}, _) => ()
+  | Ap(_, { term: Constructor("Nand", Some(Some(_))), _ }, _) => ()
   | _ => fail("applied untyped constructor did not take the sum's type")
   };
 };

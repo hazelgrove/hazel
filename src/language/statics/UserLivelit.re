@@ -57,7 +57,7 @@ let rec pat_name = (p: TermBase.Pat.t): option(string) =>
   | _ => None
   };
 
-[@deriving show({with_path: false})]
+[@deriving show({ with_path: false })]
 type shape =
   | ModuleDef(list((string, TermBase.Exp.t))) /* member -> bound syntax */
   | TupleDef(list(TermBase.Exp.t)); /* 4/5 positional or labeled fields */
@@ -107,7 +107,7 @@ let rec detect = (def: TermBase.Exp.t): result(shape, Mark.livelit_def_error) =>
 
 let field_label = (e: TermBase.Exp.t): option(string) =>
   switch (strip_parens(e).term) {
-  | TupLabel({term: Label(l), _}, _) => Some(l)
+  | TupLabel({ term: Label(l), _ }, _) => Some(l)
   | _ => None
   };
 
@@ -179,7 +179,7 @@ let ty_member =
         ~f=
           ty =>
             switch (Typ.term_of(ty)) {
-            | TupLabel({term: Label(l), _}, t) when String.equal(l, label) =>
+            | TupLabel({ term: Label(l), _ }, t) when String.equal(l, label) =>
               Some(t)
             | _ => None
             },
@@ -285,7 +285,7 @@ let mk_expand_positional =
 
 let is_user_livelit = (ctx: Ctx.t, name: string): bool =>
   switch (Ctx.lookup_livelit(ctx, name)) {
-  | Some({user_def: Some(_), _}) => true
+  | Some({ user_def: Some(_), _ }) => true
   | _ => false
   };
 
@@ -293,7 +293,7 @@ let is_user_livelit = (ctx: Ctx.t, name: string): bool =>
    shapes the record convention implies */
 let member_ty = (ctx: Ctx.t, name: string, member: string): TermBase.Typ.t =>
   switch (Ctx.lookup_livelit(ctx, name)) {
-  | Some({model_t, action_t, expansion_t, _}) =>
+  | Some({ model_t, action_t, expansion_t, _ }) =>
     IdTagged.FreshGrammar.(
       switch (member) {
       | "update" => Typ.arrow(Typ.prod([model_t, action_t]), model_t)
@@ -327,9 +327,9 @@ let mk_update_redex =
 let use_parts =
     (ctx: Ctx.t, use: TermBase.Exp.t): option((string, TermBase.Exp.t)) =>
   switch (strip_parens(use).term) {
-  | Ap(_, {term: LivelitName(name), _}, model) =>
+  | Ap(_, { term: LivelitName(name), _ }, model) =>
     switch (Ctx.lookup_livelit(ctx, name)) {
-    | Some({user_def: Some(_), _}) => Some((name, model))
+    | Some({ user_def: Some(_), _ }) => Some((name, model))
     | _ => None
     }
   | _ => None

@@ -33,10 +33,10 @@ module Shape = {
   let rec livelit_app =
           (term: TermBase.Exp.term): option((string, TermBase.Exp.t)) =>
     switch (term) {
-    | Ap(_dir, {term: LivelitName(llname), _}, model) =>
+    | Ap(_dir, { term: LivelitName(llname), _ }, model) =>
       Some((llname, model))
-    | Parens({term, _})
-    | Projector(_, {term, _}) => livelit_app(term)
+    | Parens({ term, _ })
+    | Projector(_, { term, _ }) => livelit_app(term)
     | _ => None
     };
 
@@ -46,7 +46,7 @@ module Shape = {
           (updated_model_term: TermBase.Exp.t, exp: TermBase.Exp.t)
           : option(TermBase.Exp.t) =>
     switch (exp.term) {
-    | Ap(dir, {term: LivelitName(_), _} as name, _model) =>
+    | Ap(dir, { term: LivelitName(_), _ } as name, _model) =>
       Some({
         ...exp,
         term: Ap(dir, name, updated_model_term),
@@ -101,14 +101,14 @@ module Shape = {
 
 module M: Projector = {
   open Shape;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = unit;
 
   let get_model = (info: info) =>
     switch (info.statics) {
-    | Some(InfoExp({user_term, _})) => livelit_app(user_term.term)
+    | Some(InfoExp({ user_term, _ })) => livelit_app(user_term.term)
     | Some(InfoDrv(_))
     | Some(InfoPat(_))
     | Some(InfoTyp(_))
@@ -122,7 +122,7 @@ module M: Projector = {
 
   let init = (any: Language.Any.t) =>
     switch (any) {
-    | Exp({term, _}) =>
+    | Exp({ term, _ }) =>
       switch (livelit_app(term)) {
       | Some(_) => Some()
       | None => None
@@ -220,7 +220,7 @@ module M: Projector = {
   let live_html = (info: ProjectorBase.info): option(TermBase.Exp.t) =>
     switch (info.dynamics) {
     | None => None
-    | Some({samples, _}) =>
+    | Some({ samples, _ }) =>
       List.fold(
         samples,
         ~init=None,
@@ -337,7 +337,7 @@ module M: Projector = {
   let warn_ephemeral = (~id: Id.t, ~ll_name: string) =>
     if (!Stdlib.Hashtbl.mem(warned_ephemeral, id)) {
       Stdlib.Hashtbl.add(warned_ephemeral, id, ());
-      Js_of_ocaml.Firebug.console##warn(
+      Js_of_ocaml.Console.console##warn(
         Js_of_ocaml.Js.string(
           "livelit ^"
           ++ ll_name
@@ -675,7 +675,7 @@ module M: Projector = {
   };
 
   let view =
-      ({info, parent, local_quiet, view_seg, _}: View.args(model, action)) => {
+      ({ info, parent, local_quiet, view_seg, _ }: View.args(model, action)) => {
     let ctx =
       switch (info.statics) {
       | Some(InfoExp(exp)) => exp.ctx
@@ -704,7 +704,7 @@ module M: Projector = {
         };
 
         switch (ll) {
-        | Some({user_def: Some(def_elab), _}) =>
+        | Some({ user_def: Some(def_elab), _ }) =>
           let view_term = term =>
             Exp(term)
             |> info.utility.term_to_seg(~inline=true)
@@ -755,7 +755,7 @@ module M: Projector = {
               Attr.class_(ll_name),
               Attr.id(Id.cls(info.id)),
               /* keep keys typed into the livelit's own controls out of the editor */
-              Attr.on_keydown(_ => Effect.Stop_propagation),
+              Attr.on_keydown_js_of_ocaml(_ => Effect.Stop_propagation),
             ],
             [list_contents],
           );

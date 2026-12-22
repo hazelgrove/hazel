@@ -4,7 +4,7 @@ module IdTag = {
   /* Secondary runs stored as (before, after) pairs.
      - before: secondary immediately before this term (after preceding delimiter or sibling)
      - after: secondary immediately after this term (before following delimiter or sibling) */
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type secondary_runs = (list(Secondary.t), list(Secondary.t));
 
   let empty_secondary: secondary_runs = ([], []);
@@ -13,7 +13,7 @@ module IdTag = {
      `len` chars of the shard's text (`i` for `in`); token_id is the
      original token piece's id so printing reconstructs that exact
      piece (roundtrip). */
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type shard_prefix = {
     shard: int,
     len: int,
@@ -29,13 +29,13 @@ module IdTag = {
      that was completed, the shard indices physically present in the visible
      segment (missing shards were synthesized). Empty for fully-typed terms.
      Printing emits only the listed shards; see ExpToSegment. */
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type incomplete_mask = {
     present: list(int),
     prefixes: list(shard_prefix),
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type incomplete_tiles = list((Id.t, incomplete_mask));
 
   /* Copy semantics: every field must declare what happens under the
@@ -51,7 +51,7 @@ module IdTag = {
      Cache/recompute gates comparing terms must not use annotation-blind
      equality — see Equality.with_annotations and each sort's
      fast_equal_with_annotations. */
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = {
     [@show.opaque]
     ids: list(Id.t),
@@ -108,7 +108,7 @@ module IdTag = {
     lexeme,
   };
 
-  let rep_id = ({ids, _}: t) => List.hd(ids);
+  let rep_id = ({ ids, _ }: t) => List.hd(ids);
 
   /* Display-significant, id-free projection of an annotation: lexemes
      (editing an unknown operator @@ -> @@@ changes display and
@@ -134,12 +134,9 @@ module IdTag = {
         )
       ),
   };
-
-  let equal_display_annotations = (a: t, b: t): bool =>
-    equal_annotation_entry(annotation_entry_of(a), annotation_entry_of(b));
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = Annotated.t('a, IdTag.t);
 
 // To be used if you want to remove the id from the debug output
@@ -149,16 +146,42 @@ type t('a) = Annotated.t('a, IdTag.t);
 //   };
 /* Constructors for t('a) - wrapped terms */
 
+/* Nodes built: each term made fresh, copied or rewrapped here counts one,
+   as does each node built with a `FreshGrammar` constructor (below) and
+   each node a TermBase `map_term` rebuilds. That includes the
+   re-id pass `Exp.replace_all_ids` (the final result in `Evaluator.finish`,
+   and each variable `Substitution.in_exp` substitutes), which walks with
+   `map_term`. Read around an evaluation (Test_PerfBudgets) it is the nodes
+   that evaluation built: deterministic, as its steps are, and it sees what
+   a step count does not, a step that copies a whole value (an ascription
+   pushed through a list, before #2679).
+
+   Not counted: `mk`, `replace_temp` and `derived` (statics builds its
+   elaboration casts with `derived`, in StaticsBase.cast_unless_equal:
+   before an evaluation, so outside what the budgets read around it).
+   Nor is a node built by hand,
+   as a record literal `{term, annotation}` or `{...x, term}` outside this
+   file: a copy written that way is invisible to the budgets, so build terms
+   with the constructors here. The count is global: read it around one
+   evaluation at a time, not across interleaved ones. */
+let built = ref(0);
+
 /* Create term with fresh id and empty secondary */
 let fresh = (term: 'a): t('a) => {
-  term,
-  annotation: IdTag.fresh(),
+  incr(built);
+  {
+    term,
+    annotation: IdTag.fresh(),
+  };
 };
 
 /* Create term with deterministic next id and empty secondary */
 let fresh_deterministic = (prev_id, term): t('a) => {
-  term,
-  annotation: IdTag.mk_internal([Id.next(prev_id)]),
+  incr(built);
+  {
+    term,
+    annotation: IdTag.mk_internal([Id.next(prev_id)]),
+  };
 };
 
 /* Create a term whose id is derived from `base` under `salt`, for syntax
@@ -172,8 +195,11 @@ let derived = (~salt: string, base: Id.t, term: 'a): t('a) => {
 /* Create term with specific ids and empty secondary.
    Use for internally-generated terms that don't touch surface syntax. */
 let mk_internal = (ids: list(Id.t), term: 'a): t('a) => {
-  term,
-  annotation: IdTag.mk_internal(ids),
+  incr(built);
+  {
+    term,
+    annotation: IdTag.mk_internal(ids),
+  };
 };
 
 /* Create term with specific ids and secondary.
@@ -195,11 +221,14 @@ let term_of = (x: Annotated.t('a, 'b)) => x.term;
 let unwrap = (x: t('a)) => (
   x.term,
   term' => {
-    ...x,
-    term: term',
+    incr(built);
+    {
+      ...x,
+      term: term',
+    };
   },
 );
-let rep_id = ({annotation: {ids, _}, _}: Annotated.t('a, IdTag.t)) =>
+let rep_id = ({ annotation: { ids, _ }, _ }: Annotated.t('a, IdTag.t)) =>
   List.hd_exn(ids);
 
 /* Copy term with a new id, discarding secondary.
@@ -209,21 +238,24 @@ let rep_id = ({annotation: {ids, _}, _}: Annotated.t('a, IdTag.t)) =>
    like fast_copy_with_secondary(id, source, term).
    Also discards shard provenance: the new ids no longer reference the
    original tiles. */
-let fast_copy = (id, {term, annotation}: t('a)): t('a) => {
-  term,
-  annotation: {
-    ids: [id],
-    secondary: IdTag.empty_secondary,
-    incomplete: [],
-    lexeme: annotation.lexeme,
-  },
+let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
+  incr(built);
+  {
+    term,
+    annotation: {
+      ids: [id],
+      secondary: IdTag.empty_secondary,
+      incomplete: [],
+      lexeme: annotation.lexeme,
+    },
+  };
 };
 
-let ids = ({annotation: {ids, _}, _}: t('a)) => ids;
+let ids = ({ annotation: { ids, _ }, _ }: t('a)) => ids;
 
 /* Replace invalid temp ids with fresh ids, preserving secondary */
 let replace_temp =
-    ({term, annotation: {ids, secondary, incomplete, lexeme}}: t('a))
+    ({ term, annotation: { ids, secondary, incomplete, lexeme } }: t('a))
     : t('a) => {
   term,
   annotation: {
@@ -235,16 +267,9 @@ let replace_temp =
 };
 
 type annotation_entry = IdTag.annotation_entry;
-let equal_annotation_entry = IdTag.equal_annotation_entry;
 
 let annotation_entry_of = (t: t(_)): annotation_entry =>
   IdTag.annotation_entry_of(t.annotation);
-
-/* Per-node comparison of display-significant annotations (lexemes and
-   shard-provenance masks), polymorphic over any IdTagged sort. Usable
-   directly inside single-walk equalities (e.g. hashed/memoized walkers). */
-let equal_display_annotations = (a: t(_), b: t(_)): bool =>
-  IdTag.equal_display_annotations(a.annotation, b.annotation);
 
 /* Pair a structural equality with an in-order annotation trace check so
    lexeme-only and tile-completion-only edits invalidate caches/reuse. */
@@ -256,10 +281,17 @@ let with_annotation_trace =
       b: 'a,
     )
     : bool =>
-  eq(a, b) && List.equal(equal_annotation_entry, trace(a), trace(b));
+  eq(a, b) && List.equal(IdTag.equal_annotation_entry, trace(a), trace(b));
 
 module FreshGrammar =
   Grammar.Factory({
     type t = IdTag.t;
-    let default_value = (): IdTag.t => IdTag.fresh();
+    /* Each Grammar.Factory constructor asks for this once (whether or not
+       it was handed an annotation), so this counts one for each node built
+       through FreshGrammar: the evaluator's steps (Transition), Ascriptions
+       and the builtins build their terms this way. */
+    let default_value = (): IdTag.t => {
+      incr(built);
+      IdTag.fresh();
+    };
   });
