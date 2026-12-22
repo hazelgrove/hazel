@@ -4134,6 +4134,11 @@ let char_selection_tests = [
     ~acts=mk({|¦let x = 1 in x|}) @ sel_r_token(9) @ sel_l(1),
     ~goal={|§let x = 1 i¦n x|},
   ),
+  test(
+    ~name="Toggle focus with nothing selected leaves the caret in its token",
+    ~acts=mk({|foo hel¦lo|}) @ [Select(ToggleFocus)] @ sel_r(1),
+    ~goal={|foo ~hel§l¦o|},
+  ),
   /* C. Grow then shrink (round-trip) */
   test(
     ~name="Grow right 2 then shrink left 2 returns to start",

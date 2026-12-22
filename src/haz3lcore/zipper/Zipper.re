@@ -676,20 +676,24 @@ let shrink_selection = (z: t): option(t) => {
   };
 };
 
-let toggle_focus = (z: t): t => {
-  /* Swap caret and anchor_caret so each end retains its position.
-   * Both are CaretBase.t so no conversion needed. */
-  let new_anchor_caret = z.caret;
-  let new_caret = z.selection.anchor_caret;
-  {
-    ...z,
-    caret: new_caret,
-    selection: {
-      ...Selection.toggle_focus(z.selection),
-      anchor_caret: new_anchor_caret,
-    },
+let toggle_focus = (z: t): t =>
+  if (Selection.is_empty(z.selection)) {
+    /* Both ends are the caret */
+    z;
+  } else {
+    /* Swap caret and anchor_caret so each end retains its position.
+     * Both are CaretBase.t so no conversion needed. */
+    let new_anchor_caret = z.caret;
+    let new_caret = z.selection.anchor_caret;
+    {
+      ...z,
+      caret: new_caret,
+      selection: {
+        ...Selection.toggle_focus(z.selection),
+        anchor_caret: new_anchor_caret,
+      },
+    };
   };
-};
 
 let set_focus = (z: t, d: Direction.t): t => {
   let selection = {
