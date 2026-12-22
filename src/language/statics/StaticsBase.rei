@@ -49,6 +49,7 @@ let elab_typ: (Ctx.t, Typ.t) => Typ.t;
 let ascribe: (Ctx.t, Exp.t, Typ.t, option(Typ.t)) => Exp.t;
 let ascribe_branch:
   (Ctx.t, ~marks: list(Mark.t), ~met: Typ.t, Exp.t, Typ.t) => Exp.t;
+let with_derived_id: (~salt: string, ~source: Id.t, Exp.t) => Exp.t;
 let without_inserted_ascription: Exp.t => Exp.t;
 let fold_patterns_with_modes:
   (

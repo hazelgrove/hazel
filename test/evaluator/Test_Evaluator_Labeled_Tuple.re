@@ -280,6 +280,23 @@ let tests = (
         parse_and_evaluate_test("5", program)
       )
     ),
+    /* Every branch is an Int, so the whole is lifted, not its branches. */
+    test_case("Branches of known type are not lifted apart", `Quick, () =>
+      List.iter(
+        [
+          (
+            "(a=if ? then 1 else 2)",
+            {|let x : (a=Int) = if ? then 1 else 2 in x|},
+          ),
+          (
+            "(a=(b=if ? then 1 else 2))",
+            {|let x : (a=(b=Int)) = if ? then 1 else 2 in x|},
+          ),
+        ],
+        ~f=((expected, program)) =>
+        parse_and_evaluate_test(expected, program)
+      )
+    ),
     test_case("A branch that isn't the record is lifted", `Quick, () =>
       List.iter(
         [

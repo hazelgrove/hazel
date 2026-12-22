@@ -471,6 +471,25 @@ let inserted_ascription = (d: Exp.t): option(Exp.t) =>
   | _ => None
   };
 
+/* `d` under an id derived from `source`, for a node that takes `d`'s own. If
+   `ascribe` inserted an ascription on `d`, the node it wraps has that id and
+   the ascription one derived from it, so both change. */
+let with_derived_id = (~salt: string, ~source: Id.t, d: Exp.t): Exp.t => {
+  let derived = (d: Exp.t) => IdTagged.derived(~salt, source, d.term);
+  switch (d.term) {
+  | Asc(inner, ty) when Option.is_some(inserted_ascription(d)) =>
+    let inner = derived(inner);
+    IdTagged.derived(
+      ~salt=elab_ascription_salt,
+      Exp.rep_id(inner),
+      Asc(inner, ty): Exp.term,
+    );
+  /* Only an ascription can be one that `ascribe` inserted; a node of any
+     other form carries its own id. */
+  | _ => derived(d)
+  };
+};
+
 /* `d` without the ascription `ascribe` inserted on it, looking through
    parentheses and projectors for it. */
 let rec without_inserted_ascription = (d: Exp.t): Exp.t =>
