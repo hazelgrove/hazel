@@ -321,7 +321,7 @@ let rec quantify_let_pat = (~ctx: Ctx.t, p: Pat.t): Pat.t =>
   | Asc(inner, t) when binds_whole(inner) =>
     switch (free_tvars(~ctx, [t])) {
     | [] => p
-    | names =>
+    | [_, ..._] as names =>
       let seed = Typ.rep_id(t);
       let poly: Typ.t =
         IdTagged.mk_internal(
