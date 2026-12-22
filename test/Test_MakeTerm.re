@@ -900,6 +900,8 @@ let tests =
           let one_item = (e: Language.Exp.t) =>
             switch (e.term) {
             | Module([{ term: ModExp(_), _ }]) => ()
+            /* This assertion requires exactly one expression item. Any
+               other shape, including a future item kind, fails it. */
             | _ =>
               Alcotest.fail(
                 "expected one expression item: " ++ Language.Exp.show(e),
