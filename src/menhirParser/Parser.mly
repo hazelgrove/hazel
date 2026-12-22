@@ -505,14 +505,20 @@ funAscAtom:
    1. Fun parameters. After `FUN nonAscriptingPat`, CONS, COLON and
       CONCAVE_HOLE could continue at the parameter level or inside a
       generic `pat`; menhir keeps them parameter-level (MakeTerm parity).
+      OPEN_PAREN and UNIT go the same way: the r/r between funApElem and
+      `pat` takes funApElem, which never reduces back to `pat`. So an
+      application form that funApElem lacks is a parse error in a parameter,
+      even though `pat` has it.
    2. UNIT (and COMMA) after a complete exp or pat: `()` could be a
       nullary application of what came before. Shift continues the inner
       exp, which is MakeTerm parity. The `exp ⧖ exp` and `pat ⧖ pat`
       productions add one each.
    3. PLUS (and OPEN_PAREN) after `C~T`, where T could head a sum without
       a leading plus. Shift continues the sum.
-   4. A few r/r around no-leading-plus sums and ap-patterns as fun
-      parameters: the competing productions have identical actions.
+   4. r/r on PLUS (and OPEN_PAREN) after an atom or a constructor inside a
+      leading-plus sum, which could head a sum without one. Menhir takes the
+      head (noLeadSumHead comes first in the grammar), and splice_sumterm
+      puts its entries in the sum around it.
    Adding grammar rules? Rerun the three suites; do not trust silence. *)
 (* A parameter an argument can follow: `fun (_:(`z`))([]) -> e`. The forms are
    spelled out here because a parameter never reduces back to `pat`. Only a
