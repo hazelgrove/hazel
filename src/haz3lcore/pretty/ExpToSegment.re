@@ -4186,7 +4186,11 @@ let collect_shard_masks =
 /* Walks a run of pieces with an accumulator: a program is one long run, and
    a stack frame per piece would overflow on a long one. */
 let rec strip_synthesized_shards =
-        (masks: Id.Map.t(IdTagged.IdTag.incomplete_mask), seg: Segment.t)
+        (
+          ~secondary: Settings.secondary_handling,
+          masks: Id.Map.t(IdTagged.IdTag.incomplete_mask),
+          seg: Segment.t,
+        )
         : Segment.t => {
   /* A form missing a delimiter still has a hole for each operand that
      delimiter would introduce (`let y` is `let y = ? in ?`). Such a hole
@@ -4208,17 +4212,20 @@ let rec strip_synthesized_shards =
     /* an operand someone wrote, or nothing */
     | _ => false
     };
-  /* Drops a leading implicit hole and the whitespace before it. */
+  /* The whitespace and comments around a dropped hole: the user's own under
+     PreserveExact (the space of ` )`), made up for the hole otherwise. */
+  let kept_secondary = (seg: Segment.t): Segment.t =>
+    switch (secondary) {
+    | PreserveExact => List.filter(seg, ~f=Piece.is_secondary)
+    | AutoFormat => []
+    };
+  /* Drops a leading implicit hole. */
   let drop_implicit_hole = (seg: Segment.t): Segment.t => {
-    let rec past_whitespace = (seg: Segment.t) =>
-      switch (seg) {
-      | [Secondary(_), ...rest] => past_whitespace(rest)
-      | []
-      | [Tile(_) | Grout(_) | Projector(_), ..._] => seg
-      };
-    switch (past_whitespace(seg)) {
-    | [Grout({ shape: Convex, _ }), ...rest] => rest
-    /* an operand someone wrote: keep the whitespace too */
+    let (before, after) = List.split_while(seg, ~f=Piece.is_secondary);
+    switch (after) {
+    | [Grout({ shape: Convex, _ }), ...rest] =>
+      list_append(kept_secondary(before), rest)
+    /* an operand someone wrote */
     | _ => seg
     };
   };
@@ -4227,7 +4234,7 @@ let rec strip_synthesized_shards =
     | [] => List.rev(acc)
     | [Tile(t), ...rest] =>
       let children =
-        List.map(~f=strip_synthesized_shards(masks), t.children);
+        List.map(~f=strip_synthesized_shards(~secondary, masks), t.children);
       let rec is_subsequence = (xs: list(int), ys: list(int)) =>
         switch (xs, ys) {
         | ([], _) => true
@@ -4289,7 +4296,7 @@ let rec strip_synthesized_shards =
         let present = j => List.mem(orig, j, ~equal=Int.equal);
         let child = i => {
           let c = List.nth_exn(children, i);
-          !present(i) && is_implicit_hole(c) ? [] : c;
+          !present(i) && is_implicit_hole(c) ? kept_secondary(c) : c;
         };
         /* children a..b-1 with prefix tokens at interior dropped-
            shard boundaries; ~end_tok also emits the token for
@@ -4302,8 +4309,7 @@ let rec strip_synthesized_shards =
         let first = List.hd_exn(orig);
         let last = List.last_exn(orig);
         let before =
-          List.range(0, first)
-          |> List.concat_map(~f=i => tok(i) @ child(i));
+          List.range(0, first) |> List.concat_map(~f=i => tok(i) @ child(i));
         let after = span(~end_tok=true, last, List.length(children));
         let rec kept_slots = m =>
           switch (m) {
@@ -4350,9 +4356,12 @@ let rec strip_synthesized_shards =
   go([], seg);
 };
 
-let strip_if_incomplete = (any: Any.t, seg: Segment.t): Segment.t => {
+let strip_if_incomplete =
+    (~settings: Settings.t, any: Any.t, seg: Segment.t): Segment.t => {
   let masks = collect_shard_masks(any);
-  Id.Map.is_empty(masks) ? seg : seg |> strip_synthesized_shards(masks);
+  Id.Map.is_empty(masks)
+    ? seg
+    : strip_synthesized_shards(~secondary=settings.secondary, masks, seg);
 };
 
 /* Display segments must never contain two tile pieces claiming the same
@@ -4439,7 +4448,7 @@ let any_to_segment =
   let p = any_to_pretty(~settings, any);
   p
   |> PrettySegment.select
-  |> strip_if_incomplete(any)
+  |> strip_if_incomplete(~settings, any)
   |> uniquify_repeated_tiles;
 };
 
