@@ -248,7 +248,7 @@ let zipper_of =
   ) {
   | Some(z) => z
   | None =>
-    print_endline("PARSE FAILED (" ++ label ++ " of " ++ rel ++ ")");
+    prerr_endline("PARSE FAILED (" ++ label ++ " of " ++ rel ++ ")");
     Haz3lcore.Zipper.init();
   };
 
