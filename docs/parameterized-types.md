@@ -263,10 +263,10 @@ let k : poly a -> a -> a = fun x -> x in     # typfun inserted #
   elaborates to `typfun a -> …`. This applies to introduction forms
   (function literals, list, tuple and cons literals, literals, constructors
   and constructor applications, partial ones like `Some(_)` too) and the
-  empty hole, so `let x : a = ?` elaborates as `typfun a -> ?` would; `let`, `if`, `case` and parentheses
-  pass the expected type to their parts, and a variable or application
-  synthesizes its own type, which may be a `poly`. An expected `?` inserts
-  nothing. Completion offers what statics accepts there: where
+  empty hole, so `let x : a = ?` elaborates as `typfun a -> ?` would;
+  `let`, `if`, `case` and parentheses pass the expected type to their
+  parts, and a variable or application synthesizes its own type, which may
+  be a `poly`. An expected `?` inserts nothing. Completion offers what statics accepts there: where
   `poly a -> Option(a)` is expected, `Some` and `None`.
   A module literal under an implicit `typfun` exports no type aliases, as
   under a written one, since they may mention its binders: after
