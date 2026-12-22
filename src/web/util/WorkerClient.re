@@ -140,9 +140,10 @@ let fail_latest = latest => {
 
 /* Drop the in-flight request without invoking timeout/result callbacks.
  * Used when navigating away (slide/exercise switch, undo/redo) so stale
- * stream chunks and results cannot land on the newly shown editor. The worker may still finish the
- * abandoned request; client-side with_latest ignores its messages. A
- * subsequent request() posts Evaluate and the server abandons stale slices. */
+ * stream chunks and results cannot land on the newly shown editor. The
+ * worker may still finish the abandoned request; client-side with_latest
+ * ignores its messages. A subsequent request() posts Evaluate and the server
+ * abandons stale slices. */
 let cancel = (): unit => {
   clear_timeouts();
   latest_request := None;

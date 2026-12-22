@@ -45,14 +45,17 @@ module Update = {
   open Updated;
 
   /* Undo/redo keep the live environment (font metrics, held modifiers,
-     settings search, viewport) rather than the snapshot's: a snapshot from before the first
-     font measurement, or before a zoom, holds stale metrics. The culling
-     range belongs to the live editor, so it is kept only when the restored
-     state shows the same editor; otherwise it is reset to None for
-     Main.seed_visible_rows to re-measure, as Page.update_model does on a
-     slide or mode switch. Ordinary edits also keep live panel choices,
-     explanation choices and generated chat titles, which no undo step of their own restores; an
-     import replaced those, so undoing it puts them back. */
+     settings search, viewport) rather than the snapshot's: a snapshot from
+     before the first font measurement, or before a zoom, holds stale
+     metrics. The culling range belongs to the live editor, so it is kept only
+     when the restored state shows the same editor; otherwise it is reset to
+     None for Main.seed_visible_rows to re-measure, as Page.update_model does
+     on a slide or mode switch.
+
+     Undoing an ordinary edit also keeps the live panel choices, explanation
+     choices and generated chat titles: changing them takes no undo step, so
+     the snapshot's are only out of date. An import did replace them, so
+     undoing one puts them back. */
   let keep_environment =
       (~from: Model.state, ~full_import, state: Model.state): Model.state => {
     let (f, g) = (from.globals, state.globals);
