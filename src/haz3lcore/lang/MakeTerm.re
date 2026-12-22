@@ -1674,56 +1674,60 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     | _ => ret(hole(tm))
     }
   | Bin(Typ(l), tiles, Typ(r)) as tm =>
-    switch (is_typ_bsum(tiles), is_tuple_typ(tiles)) {
-    | (Some(between_kids), _) =>
+    switch (is_typ_bsum(tiles)) {
+    | Some(between_kids) =>
       ret(Sum(List.map(~f=parse_sum_term, [l] @ between_kids @ [r])))
-    | (None, Some(between_kids)) =>
-      let tuple_children: list(Typ.t) =
-        [l]
-        @ between_kids
-        @ [r]
-        |> List.map(~f=(child: Typ.t) => {
-             switch (child) {
-             | { term: Prod([{ term: TupLabel(_), _ } as tl]), _ } => tl
-             | _ => child
-             }
-           });
+    | None =>
+      switch (is_tuple_typ(tiles)) {
+      | Some(between_kids) =>
+        let tuple_children: list(Typ.t) =
+          [l]
+          @ between_kids
+          @ [r]
+          |> List.map(~f=(child: Typ.t) => {
+               switch (child) {
+               | { term: Prod([{ term: TupLabel(_), _ } as tl]), _ } => tl
+               | _ => child
+               }
+             });
 
-      ret(Prod(tuple_children));
-    | (None, None) =>
-      switch (tiles) {
-      | ([(_id, (F(Compound(TypeArrow)), []))], []) => ret(Arrow(l, r))
-      | ([(_id, (F(Compound(TupleLabeled)), []))], []) =>
-        switch (l.term) {
-        | Var(name) =>
-          ret(
-            TupLabel(
-              {
-                annotation: l.annotation,
-                term: Label(TyVar.written(name)),
-              },
-              r,
-            ),
-          )
-        | _ => ret(TupLabel(l, r))
+        ret(Prod(tuple_children));
+      | None =>
+        switch (tiles) {
+        | ([(_id, (F(Compound(TypeArrow)), []))], []) =>
+          ret(Arrow(l, r))
+        | ([(_id, (F(Compound(TupleLabeled)), []))], []) =>
+          switch (l.term) {
+          | Var(name) =>
+            ret(
+              TupLabel(
+                {
+                  annotation: l.annotation,
+                  term: Label(TyVar.written(name)),
+                },
+                r,
+              ),
+            )
+          | _ => ret(TupLabel(l, r))
+          }
+        | ([(_id, (F(Compound(Dot)), []))], []) =>
+          switch (r.term) {
+          | Var(name) =>
+            ret(
+              ProdProjection(
+                l,
+                {
+                  annotation: r.annotation,
+                  term: Label(TyVar.written(name)),
+                },
+              ),
+            )
+          | _ => ret(ProdProjection(l, r))
+          }
+        | ([(_id, (F(Compound(TupleExtension)), []))], []) =>
+          ret(ProdExtension(l, r))
+        | _ => ret(hole(tm))
         }
-      | ([(_id, (F(Compound(Dot)), []))], []) =>
-        switch (r.term) {
-        | Var(name) =>
-          ret(
-            ProdProjection(
-              l,
-              {
-                annotation: r.annotation,
-                term: Label(TyVar.written(name)),
-              },
-            ),
-          )
-        | _ => ret(ProdProjection(l, r))
-        }
-      | ([(_id, (F(Compound(TupleExtension)), []))], []) =>
-        ret(ProdExtension(l, r))
-      | _ => ret(hole(tm))
       }
     }
   | tm => ret(hole(tm));
