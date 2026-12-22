@@ -534,6 +534,203 @@ let early = run(0, [1, 2]) in
         );
       },
     ),
+    /* A result arrives before the dynamics are brought up to it, which leaves
+       the last streamed ones to be judged. */
+    test_case(
+      "A pin survives the arrival of a streamed re-run's result",
+      `Quick,
+      () => {
+        let queued = ref([]);
+        let z =
+          switch (
+            Haz3lcore.Parser.to_zipper(
+              ~root=Exp,
+              {|let f = fun x -> ^^probe(x * 10) in
+let loop: Int -> Int = fun n -> if n < 1 then 0 else loop(n - 1) in
+let early = f(1) in
+let wait = loop(200) in
+let late = f(2) in
+late|},
+            )
+          ) {
+          | Some(z) => z
+          | None => fail("Failed to parse")
+          };
+        let cell =
+          Web.CellEditor.Model.mk(Haz3lcore.Editor.Model.mk(~root=Exp, z))
+          |> cell_calculate(~is_edited=true, ~queued)
+          |> deliver(~queued)
+          |> cell_calculate(~is_edited=false, ~queued);
+        let probe_id =
+          switch (cell_zipper(cell).refractors.manuals) {
+          | [(id, _)] => id
+          | _ => fail("expected one probe")
+          };
+        let late = List.nth_exn(cell_samples(cell, probe_id), 1);
+        let z =
+          Haz3lcore.SampleFocusPerform.toggle_pin_call(
+            cell_zipper(cell),
+            late.call_stack,
+            None,
+          );
+        let z =
+          switch (
+            Haz3lcore.Parser.to_zipper(~root=Exp, ~zipper_init=z, " + 0")
+          ) {
+          | Some(z) => z
+          | None => fail("Failed to edit")
+          };
+        let cell = {
+          ...cell,
+          editor: {
+            ...cell.editor,
+            editor: Haz3lcore.Editor.Model.mk(~root=Exp, z),
+          },
+        };
+        let cell = cell_calculate(~is_edited=true, ~queued, cell);
+        /* What the worker streams before it reaches the pinned call. */
+        let request =
+          switch (queued^) {
+          | [request, ..._] => request
+          | [] => fail("no evaluation was requested")
+          };
+        let rec first_samples = (evaluation, outbox) =>
+          switch (Evaluator.run_yielding_slice(~step_budget=200, evaluation)) {
+          | EvaluationCompleted(_) => fail("finished before streaming")
+          | EvaluationYielded(evaluation) =>
+            let outbox =
+              IncrEval.merge_outbox(
+                Evaluator.drain_streaming_outbox(evaluation),
+                outbox,
+              );
+            let state =
+              StreamCollector.collect_stream_state(outbox, request.expr);
+            Id.Map.is_empty(dynamics_of(state))
+              ? first_samples(evaluation, outbox) : outbox;
+          };
+        let streamed =
+          first_samples(
+            Evaluator.start_yielding_evaluation(
+              ~eval_info=request.eval_info_map,
+              ~env=Builtins.env_init,
+              request.expr,
+            ),
+            IncrEval.empty_outbox,
+          );
+        let receive = (action, cell) =>
+          Web.CellEditor.Update.update(
+            ~settings=Web.Settings.Model.init,
+            ResultAction(action),
+            cell,
+          ).
+            model
+          |> cell_calculate(~is_edited=false, ~queued);
+        let cell =
+          cell
+          |> receive(UpdateStreamingEval(IncrEval.empty_outbox))
+          |> receive(MergeStreamingEval(streamed));
+        check(
+          int,
+          "the pinned call has not streamed",
+          1,
+          List.length(cell_samples(cell, probe_id)),
+        );
+        let cell =
+          cell
+          |> deliver(~queued)
+          |> cell_calculate(~is_edited=false, ~queued);
+        check(
+          bool,
+          "on the result the pin stays",
+          true,
+          Option.is_some(pinned(cell_zipper(cell))),
+        );
+      },
+    ),
+    /* A failed run leaves the streamed dynamics as they were, so nothing but
+       the arrival of the result calls for the upkeep it allows. */
+    test_case(
+      "A failed re-run's result still realigns a stale focus",
+      `Quick,
+      () => {
+        let queued = ref([]);
+        let z =
+          switch (
+            Haz3lcore.Parser.to_zipper(
+              ~root=Exp,
+              "let f = fun x -> ^^probe(x * 10) in f(1)",
+            )
+          ) {
+          | Some(z) => z
+          | None => fail("Failed to parse")
+          };
+        let cell =
+          Web.CellEditor.Model.mk(Haz3lcore.Editor.Model.mk(~root=Exp, z))
+          |> cell_calculate(~is_edited=true, ~queued)
+          |> deliver(~queued)
+          |> cell_calculate(~is_edited=false, ~queued);
+        let z =
+          switch (
+            Haz3lcore.Parser.to_zipper(
+              ~root=Exp,
+              ~zipper_init=cell_zipper(cell),
+              " + 0",
+            )
+          ) {
+          | Some(z) => z
+          | None => fail("Failed to edit")
+          };
+        /* a focus on a call that no sample is in */
+        let stale: Language.CallStack.t = [
+          {
+            id: Id.mk(),
+            name: None,
+            fn_def_id: None,
+          },
+        ];
+        let z =
+          Haz3lcore.Zipper.update_refractors(z, r =>
+            {
+              ...r,
+              sample_focus: {
+                ...r.sample_focus,
+                call_stack: stale,
+                index: 0,
+              },
+            }
+          );
+        let cell = {
+          ...cell,
+          editor: {
+            ...cell.editor,
+            editor: Haz3lcore.Editor.Model.mk(~root=Exp, z),
+          },
+        };
+        let cell = cell_calculate(~is_edited=true, ~queued, cell);
+        let focus = cell =>
+          cell_zipper(cell).refractors.sample_focus.call_stack;
+        check(
+          bool,
+          "while the re-run is pending the focus stays",
+          true,
+          Poly.equal(focus(cell), stale),
+        );
+        let cell =
+          Web.CellEditor.Update.update(
+            ~settings=Web.Settings.Model.init,
+            ResultAction(UpdateResult(ResultFail(Timeout))),
+            cell,
+          ).
+            model
+          |> cell_calculate(~is_edited=false, ~queued);
+        check(
+          bool,
+          "on the failure it realigns",
+          false,
+          Poly.equal(focus(cell), stale),
+        );
+      },
+    ),
     request_after_edit("", Off),
     request_after_edit(", with Auto Probe", All),
   ],
