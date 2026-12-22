@@ -108,5 +108,47 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "a focused probe is brought back by however far it moved",
+      `Quick,
+      () => {
+        let check_probe = (msg, expected, moved) =>
+          check(
+            float(0.001),
+            msg,
+            expected,
+            Web.RefractorShift.shift(
+              ~anchor=Probe,
+              ~moved,
+              ~delta_rows=() => 4,
+              ~row_height=25.,
+            ),
+          );
+        check_probe("no scroll anchoring", 100., 100.);
+        check_probe("the browser scrolled by all of it", 0., 0.);
+        check_probe("the browser scrolled by whole pixels", 0.69, 0.69);
+        check_probe("the browser scrolled too far", -20., -20.);
+      },
+    ),
+    test_case(
+      "a caret goes down its code by what the drawers grew",
+      `Quick,
+      () => {
+        let check_code = (msg, expected, moved) =>
+          check(
+            float(0.001),
+            msg,
+            expected,
+            Web.RefractorShift.shift(
+              ~anchor=Code,
+              ~moved,
+              ~delta_rows=() => 4,
+              ~row_height=25.,
+            ),
+          );
+        check_code("no scroll anchoring", 100., 0.);
+        check_code("the browser scrolled by all of it", 0., -100.);
+      },
+    ),
   ],
 );
