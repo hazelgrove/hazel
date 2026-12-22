@@ -428,8 +428,7 @@ let let_listlit_exp = (~def_id: Id.t, ~pat_id: Id.t, ~n: int): form => {
   id: let_listlit_exp_id,
   syntactic_form: let_listlit_exp_form,
   colorings: let_listlit_exp_coloring_ids(~pat_id, ~def_id),
-  expandable_id:
-    Some((Piece.id(p), [pat("p1"), comma_pat(), pat("…")])),
+  expandable_id: Some((Piece.id(p), [pat("p1"), comma_pat(), pat("…")])),
   explanation:
     sprintf(
       "The only values for the [*definition*](%s) that match the [*pattern*](%s) are lists with %d-elements, where each element matches the corresponding element pattern.",
