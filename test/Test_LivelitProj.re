@@ -244,6 +244,7 @@ let tests = (
         let replaced = LivelitProj.Shape.replace_model_term(updated, start);
         switch (replaced) {
         | Exp({ term: Ap(Reverse, _, _), _ }) => ()
+        /* Every other shape, of any sort, fails the assertion. */
         | _ => fail("direction changed")
         };
         check_model("updated", updated, replaced);
@@ -260,6 +261,7 @@ let tests = (
         switch (replaced) {
         | Exp({ term: Parens({ term: Parens({ term: Ap(_), _ }), _ }), _ }) =>
           ()
+        /* Every other shape, of any sort, fails the assertion. */
         | _ => fail("Parens layers not kept")
         };
         check_model("updated", updated, replaced);
@@ -276,6 +278,8 @@ let tests = (
           LivelitProj.Shape.replace_model_term(updated, Exp(user_term));
         switch (user_term.term, replaced) {
         | (Projector(_), Exp({ term: Projector(_), _ })) => ()
+        /* Only the pair above passes, so any other form on either side,
+           including ones added later, fails the assertion. */
         | (Projector(_), _) => fail("Projector layer not kept")
         | _ => fail("statics term is not a Projector")
         };
