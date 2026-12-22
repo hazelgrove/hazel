@@ -1087,6 +1087,25 @@ let insertion_tests = [
     ~goal="let a = (1 + test¦ 2 end) in a",
     ~missing=[],
   ),
+  /* Matched deeper than the top, the inner `(` would take back its `)`
+     without a rescan, leaving `in` cut off from the retyped `let`. */
+  test_reconnection(
+    ~name="Retype a deleted let a = ( in one go",
+    ~acts=
+      mk("let a = (¦1, 2) in a")
+      @ List.init(9, ~f=_ => Destruct(Local(Left, ByChar)))
+      @ string_to_ltr_actions("let a = ("),
+    ~goal="let a = (¦1, 2) in a",
+    ~missing=[],
+  ),
+  /* The inner `test` must not fill the hint's own `test`, which would then
+     be filled twice. */
+  test_reconnection(
+    ~name="Type a hint whose hint expression holds a test",
+    ~acts=string_to_ltr_actions("hint (test 1 end) test 2 end"),
+    ~goal="hint (test 1 end) test 2 end¦",
+    ~missing=[],
+  ),
   /* TODO(#2755): tell a hint's `test` from a test's own. */
   test(
     ~name="Test typed past an unclosed paren in a hint starts its own test",
