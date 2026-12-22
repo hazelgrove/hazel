@@ -1,0 +1,20 @@
+/* The names free in a term. The rules are at the top of FreeVars.re. */
+
+module Names: Stdlib.Set.S with type elt = string;
+
+type t = {
+  vars: Names.t,
+  fixed: Names.t,
+  sealed: Names.t,
+};
+
+/* Every name free in the term, of either kind. */
+let all: t => Names.t;
+
+/* The value the environment puts in place of a name, if it replaces it. */
+let replacement: (Environment.t(Exp.t), Var.t) => option(Exp.t);
+
+/* Terms' names keyed by physical identity. */
+module Memo: Stdlib.Hashtbl.S with type key = Exp.t;
+
+let exp: (~memo: Memo.t(t)=?, Exp.t) => t;
