@@ -132,28 +132,34 @@ let push_raw =
 };
 
 let pop = (sel: t): option((Piece.t, t)) => {
-  let reset_anchor = (content: Segment.t, sel: t): t =>
-    List.is_empty(content)
-      ? {
+  /* What is recorded about the starting token ends when the selection no
+   * longer has it (anchor_caret) or no longer goes past it (smart_rounded). */
+  let with_content = (content: Segment.t): t =>
+    switch (content) {
+    | [] => {
         ...sel,
         content,
         anchor_caret: CaretBase.Outer,
         smart_rounded: false,
       }
-      : {
+    | [_] => {
         ...sel,
         content,
-      };
+        smart_rounded: false,
+      }
+    | [_, _, ..._] => {
+        ...sel,
+        content,
+      }
+    };
   switch (sel.focus, sel.content, ListUtil.split_last_opt(sel.content)) {
   | (_, [], _)
   | (_, _, None) => None
   | (Left, [p, ...content], _) =>
     let (p, rest) = Piece.pop_l(p);
-    let content = rest @ content;
-    Some((p, reset_anchor(content, sel)));
+    Some((p, with_content(rest @ content)));
   | (Right, _, Some((content, p))) =>
     let (rest, p) = Piece.pop_r(p);
-    let content = content @ rest;
-    Some((p, reset_anchor(content, sel)));
+    Some((p, with_content(content @ rest)));
   };
 };

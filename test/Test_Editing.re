@@ -5518,6 +5518,16 @@ let smart_selection_tests = [
     ~acts=mk({|he¦llo|}) @ sel_smart_r(2) @ sel_smart_l(2),
     ~goal={|he¦llo|},
   ),
+  test(
+    ~name="smart: shrinking by token to a single piece restores the anchor",
+    ~acts=mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_l_token(2),
+    ~goal={|let he§llo¦ = 1 in hello|},
+  ),
+  test(
+    ~name="smart: shrinking by token past the starting point keeps it",
+    ~acts=mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_l_token(3),
+    ~goal={|let ¦he§llo = 1 in hello|},
+  ),
   /* E. Left direction: symmetric. */
   test(
     ~name="smart: 1 char left from inner caret",

@@ -334,8 +334,8 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
  * - content=[p], Outer: char shrink — re-enter starting token at
  *   Inner(max_idx), or pop if single-char piece.
  * - content has >1 pieces: pop focus-side whole piece. If content
- *   becomes single-piece as a result, clear smart_rounded so the
- *   original anchor re-displays. */
+ *   becomes single-piece as a result, Selection.pop clears
+ *   smart_rounded so the original anchor re-displays. */
 let local_smart = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
   /* If we arrived here with an Inner caret in multi-piece state
    * (reachable from a ByChar phase before a chunkiness switch),
@@ -381,19 +381,8 @@ let local_smart = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
     let z = decompose_multi_shard_neighbor(d, z);
     Zipper.grow_selection_raw(z);
   | (_, _, false) =>
-    /* Multi-piece shrinking: pop focus-side whole piece. If this pop
-     * brings us back to single-piece content, clear smart_rounded so
-     * the original (partial-token) anchor re-displays. */
-    let+ z' = Zipper.shrink_selection(z);
-    List.length(z'.selection.content) == 1
-      ? {
-        ...z',
-        selection: {
-          ...z'.selection,
-          smart_rounded: false,
-        },
-      }
-      : z';
+    /* Multi-piece shrinking: pop focus-side whole piece. */
+    Zipper.shrink_selection(z)
   };
 };
 
