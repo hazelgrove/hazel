@@ -464,6 +464,19 @@ module PlainTests = {
     );
   };
 
+  let does_not_crash = (~name: string, exps: QCheck.arbitrary(Exp.t)) =>
+    QCheck_alcotest.to_alcotest(
+      QCheck.Test.make(
+        ~name,
+        ~count=1000,
+        exps,
+        exp => {
+          let _ = dhexp_of_uexp(exp);
+          true;
+        },
+      ),
+    );
+
   /* Elaborates without raising. */
   let elaborates = (message: string, expression: string) =>
     test_case(message, `Quick, () =>
@@ -947,16 +960,15 @@ in 1|},
       "A type application in a sum's argument (#1625)",
       "type x = + B((poly x -> ?)(?)) in case a | B => 0| B => 0 end",
     ),
-    QCheck_alcotest.to_alcotest(
-      QCheck.Test.make(
-        ~name="Elaboration does not crash",
-        ~count=1000,
-        QCheck_Util.arb_exp_full(),
-        exp => {
-          let _ = dhexp_of_uexp(exp);
-          true;
-        },
-      ),
+    /* Both generators, as each has caught crashes the other missed: the full
+       one has every form, and arb_exp makes much larger terms. */
+    does_not_crash(
+      ~name="Elaboration does not crash",
+      QCheck_Util.arb_exp_full(),
+    ),
+    does_not_crash(
+      ~name="Elaboration does not crash on larger terms",
+      QCheck_Util.arb_exp(~minimal_idents=true, 50),
     ),
     /* No parser produces a bare ExplicitNonlabel pattern, so this builds one. */
     test_case(
