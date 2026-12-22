@@ -1468,6 +1468,36 @@ module RuntimeSafeElaboration = {
       },
     );
 
+  /* The builtins that take labels have their own statics, for a partial
+     application too; its arguments elaborate as they do anywhere else. */
+  let partial_label_builtin =
+    test_case(
+      "The arguments of a partially applied label builtin are elaborated",
+      `Quick,
+      () => {
+        let elab = src => elaborate(parse_exp(src));
+        List.iter(
+          ~f=
+            ((stray, hole)) =>
+              check(dhexp_typ, stray, elab(hole), elab(stray)),
+          [
+            ("omit_labels((a=_, b=2), _)", "omit_labels((a=?, b=2), _)"),
+            ("group_by_label([(a=_)], _)", "group_by_label([(a=?)], _)"),
+            ("to_lvs(_, (_, 1))", "to_lvs(_, (?, 1))"),
+          ],
+        );
+        /* The ascription labels the pair, which the projection relies on. */
+        let result = args =>
+          evaluate(
+            elab(
+              "type T = (x=Int, y=Int) in omit_labels((a=((1, 2) : T).x, b=2), "
+              ++ args,
+            ),
+          );
+        check(dhexp_typ, "result", result("`b`)"), result("_)(`b`)"));
+      },
+    );
+
   /* A step can leave a constructor pattern under a scrutinee of another type
      than it was elaborated with. The type it was given then still stands. */
   let constructor_pattern_keeps_its_type =
@@ -1505,6 +1535,7 @@ module RuntimeSafeElaboration = {
 
   let tests = [
     stray_deferral,
+    partial_label_builtin,
     implemented_builtin,
     unimplemented_builtin(~kind="an unknown name", "x"),
     unimplemented_builtin(~kind="a builtin written in Hazel", "length"),

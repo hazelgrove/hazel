@@ -21,6 +21,18 @@ let mk_builtin_ap_elab =
   annotation,
 };
 
+/* The same for a partial application. */
+let mk_builtin_deferred_ap_elab =
+    (
+      ~annotation: IdTagged.IdTag.t,
+      fn_info: Info.exp,
+      args_elab: list(Exp.t),
+    )
+    : Exp.t => {
+  term: DeferredAp(fn_info.elab_term, args_elab),
+  annotation,
+};
+
 let append_marks_for_term = append_mark_exp;
 
 let typ_entry_to_tuple_entry = (entry: Typ.t) => {
@@ -217,12 +229,12 @@ let labels_to_info_map =
       labs: list(Exp.t),
       m: Map.t,
     )
-    : (list(option(string)), Map.t) => {
+    : (list((option(string), Exp.t)), Map.t) => {
   List.fold_map(
     labs,
     ~init=m,
     ~f=(m: Map.t, label) => {
-      let (lab_name, lab_info, _, m) =
+      let (lab_name, lab_info, lab_elab, m) =
         analyze_label_to_info_map((module S), ~ctx, syn, label, m);
       /* If expected_labels provided and this label isn't in the set,
          patch as InvalidLabel and suppress the label name */
@@ -239,7 +251,7 @@ let labels_to_info_map =
           (None, m);
         | (Some(_) | None, Some(_) | None) => (lab_name, m)
         };
-      (m, lab_name);
+      (m, (lab_name, lab_elab));
     },
   )
   |> Tuple2.swap;
@@ -292,6 +304,7 @@ let handle_tuple_operation =
       let expected_labels = Option.map(~f=extract_labels, labeled_tup_info);
       let (labels, m) =
         labels_to_info_map((module S), ~ctx, ~expected_labels?, labs, m);
+      let labels = List.map(~f=fst, labels);
 
       let args_typ =
         Typ.to_product(
@@ -709,7 +722,7 @@ let validate_label_arguments =
       args: list(Exp.t),
       m: Map.t,
     )
-    : (list(option(string)), Map.t) => {
+    : (list((option(string), Exp.t)), Map.t) => {
   labels_to_info_map((module S), ~ctx, ~expected_labels?, args, m);
 };
 
@@ -725,6 +738,7 @@ let analyze_args_syn =
 
 let custom_statics_deferred_ap =
     (
+      ~annotation: IdTagged.IdTag.t,
       ~ctx: Ctx.t,
       ~ancestors as _: list(Id.t),
       ~fn_info: Info.exp,
@@ -733,14 +747,19 @@ let custom_statics_deferred_ap =
       m: Map.t,
       args: list(Exp.t),
     ) => {
+  let elab_ap = mk_builtin_deferred_ap_elab(~annotation, fn_info);
+  let elab_of = (info: Info.exp) => info.elab_term;
   S.(
     switch (kind, args) {
     | (ProjectLabels | SelectLabels | OmitLabels, [tup, ...labels])
         when !List.is_empty(labels) =>
       let (tup_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, tup, m);
-      let (_, m) = validate_label_arguments((module S), ~ctx, labels, m);
+      let (labels, m) =
+        validate_label_arguments((module S), ~ctx, labels, m);
 
       add(
+        ~elab_term=
+          elab_ap([tup_info.elab_term, ...List.map(~f=snd, labels)]),
         ~elab_syn_ty=Arrow(unknown, unknown) |> Typ.temp,
         ~marks=[],
         ~co_ctx=CoCtx.union([fn_info.co_ctx, tup_info.co_ctx]),
@@ -749,10 +768,12 @@ let custom_statics_deferred_ap =
 
     | (GroupByLabel, [table, pivot_label]) =>
       let (table_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, table, m);
-      let (_, m) =
+      let (labels, m) =
         validate_label_arguments((module S), ~ctx, [pivot_label], m);
 
       add(
+        ~elab_term=
+          elab_ap([table_info.elab_term, ...List.map(~f=snd, labels)]),
         ~elab_syn_ty=unknown,
         ~marks=[],
         ~co_ctx=CoCtx.union([fn_info.co_ctx, table_info.co_ctx]),
@@ -763,6 +784,7 @@ let custom_statics_deferred_ap =
       let (arg_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
 
       add(
+        ~elab_term=elab_ap([arg_info.elab_term]),
         ~elab_syn_ty=unknown,
         ~marks=[],
         ~co_ctx=CoCtx.union([fn_info.co_ctx, arg_info.co_ctx]),
@@ -781,6 +803,7 @@ let custom_statics_deferred_ap =
         );
 
       add(
+        ~elab_term=elab_ap(List.map(~f=elab_of, args_info)),
         ~elab_syn_ty=unknown,
         ~marks=[BuiltinError(AtLeast2Arguments)],
         ~co_ctx=combined_co_ctx,
@@ -799,6 +822,7 @@ let custom_statics_deferred_ap =
         );
 
       add(
+        ~elab_term=elab_ap(List.map(~f=elab_of, args_info)),
         ~elab_syn_ty=unknown,
         ~marks=[BuiltinError(Exactly2Arguments)],
         ~co_ctx=combined_co_ctx,
@@ -821,6 +845,7 @@ let custom_statics_deferred_ap =
         |> Typ.to_product;
 
       add(
+        ~elab_term=elab_ap(List.map(~f=elab_of, args_info)),
         ~elab_syn_ty=Arrow(ty_in', unknown) |> Typ.temp,
         ~marks=[],
         ~co_ctx=combined_co_ctx,
