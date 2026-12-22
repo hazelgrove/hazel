@@ -318,6 +318,13 @@ and subsort_of = (sort: Sort.t): list(Sort.t) =>
   | _ => []
   }
 
+/* A tile where its sort has no form for it, in brackets that keep it there
+   (the `>` of `1 : [a > b]`), is the expression it would be on its own,
+   whatever it was molded as when typed. So its mold depends on the text and
+   not on the order of the keystrokes. */
+and remold_stray = (shape, t: Tile.t): Tile.t =>
+  /* a delimiter that is no expression's either (`|`, `=>`) */
+  remold_tile(Exp, shape, t) |> Option.value(~default=t)
 and remold_template = (sort: Sort.t, shape, seg: t): t => {
   let remold = remold_template(sort);
   let subsort = subsort_of(sort);
@@ -392,7 +399,9 @@ and remold_typ = (shape, seg: t): t =>
     | Projector(p) => [hd, ...remold_typ(snd(ProjectorCore.shapes(p)), tl)]
     | Tile(t) =>
       switch (remold_tile(Typ, shape, t)) {
-      | None => [Tile(t), ...remold_typ(snd(Tile.shapes(t)), tl)]
+      | None =>
+        let t = remold_stray(shape, t);
+        [Tile(t), ...remold_typ(snd(Tile.shapes(t)), tl)];
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
@@ -511,7 +520,9 @@ and remold_pat = (shape, seg: t): t =>
     | Projector(p) => [hd, ...remold_pat(snd(ProjectorCore.shapes(p)), tl)]
     | Tile(t) =>
       switch (remold_tile(Pat, shape, t)) {
-      | None => [Tile(t), ...remold_pat(snd(Tile.shapes(t)), tl)]
+      | None =>
+        let t = remold_stray(shape, t);
+        [Tile(t), ...remold_pat(snd(Tile.shapes(t)), tl)];
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
@@ -575,7 +586,9 @@ and remold_tpat = (shape, seg: t): t =>
       ]
     | Tile(t) =>
       switch (remold_tile(TPat, shape, t)) {
-      | None => [Tile(t), ...remold_tpat(snd(Tile.shapes(t)), tl)]
+      | None =>
+        let t = remold_stray(shape, t);
+        [Tile(t), ...remold_tpat(snd(Tile.shapes(t)), tl)];
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
@@ -863,7 +876,9 @@ and remold_sig = (shape, seg: t): t =>
     | Projector(p) => [hd, ...remold_sig(snd(ProjectorCore.shapes(p)), tl)]
     | Tile(t) =>
       switch (remold_tile(Sig, shape, t)) {
-      | None => [Tile(t), ...remold_sig(snd(Tile.shapes(t)), tl)]
+      | None =>
+        let t = remold_stray(shape, t);
+        [Tile(t), ...remold_sig(snd(Tile.shapes(t)), tl)];
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
@@ -897,7 +912,9 @@ and remold_mpat = (shape, seg: t): t =>
       ]
     | Tile(t) =>
       switch (remold_tile(MPat, shape, t)) {
-      | None => [Tile(t), ...remold_mpat(snd(Tile.shapes(t)), tl)]
+      | None =>
+        let t = remold_stray(shape, t);
+        [Tile(t), ...remold_mpat(snd(Tile.shapes(t)), tl)];
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
