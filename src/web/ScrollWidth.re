@@ -38,9 +38,8 @@ let fit_code_box_stripes = (): unit => {
         | None => ()
         | Some(editor) =>
           let width =
-            editor##getBoundingClientRect##.right
-            -.
-            stripe##getBoundingClientRect##.left;
+            Js.to_float(editor##getBoundingClientRect##.right)
+            -. Js.to_float(stripe##getBoundingClientRect##.left);
           stripe##.style##setProperty(
             Js.string("min-width"),
             Js.string(Printf.sprintf("%fpx", width)),
@@ -87,7 +86,7 @@ let observe = main => {
         Js.array_get(entries, i),
         entry => {
           let rect = entry##.contentRect;
-          let width = rect##.right -. rect##.left;
+          let width = Js.to_float(rect##.right) -. Js.to_float(rect##.left);
           if (!Option.equal(Float.equal, last_width^, Some(width))) {
             last_width := Some(width);
             measure();

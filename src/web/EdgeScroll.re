@@ -60,11 +60,17 @@ let compute_delta_y = (client_y: float): float =>
   | None => 0.0
   | Some(container) =>
     let rect = container##getBoundingClientRect;
-    let delta = speed(~lo=rect##.top, ~hi=rect##.bottom, client_y);
-    let scroll_top = container##.scrollTop;
-    /* less a pixel: scrollTop is truncated from a sub-pixel position */
-    let scroll_max = container##.scrollHeight - container##.clientHeight - 1;
-    let can_scroll = delta < 0.0 ? scroll_top > 0 : scroll_top < scroll_max;
+    let delta =
+      speed(
+        ~lo=Js.to_float(rect##.top),
+        ~hi=Js.to_float(rect##.bottom),
+        client_y,
+      );
+    let scroll_top = Js.to_float(container##.scrollTop);
+    /* less a pixel: scrollHeight and clientHeight are rounded */
+    let scroll_max =
+      float_of_int(container##.scrollHeight - container##.clientHeight - 1);
+    let can_scroll = delta < 0.0 ? scroll_top > 0.0 : scroll_top < scroll_max;
     can_scroll ? delta : 0.0;
   };
 
@@ -76,10 +82,12 @@ let compute_delta_x = (client_x: float): float =>
   | Some(scroller) =>
     let (left, right) = JsUtil.CodeScroll.visible_x(scroller);
     let delta = speed(~lo=left, ~hi=right, client_x);
-    let scroll_left = scroller##.scrollLeft;
-    /* less a pixel: scrollLeft is truncated from a sub-pixel position */
-    let scroll_max = scroller##.scrollWidth - scroller##.clientWidth - 1;
-    let can_scroll = delta < 0.0 ? scroll_left > 0 : scroll_left < scroll_max;
+    let scroll_left = Js.to_float(scroller##.scrollLeft);
+    /* less a pixel: scrollWidth and clientWidth are rounded */
+    let scroll_max =
+      float_of_int(scroller##.scrollWidth - scroller##.clientWidth - 1);
+    let can_scroll =
+      delta < 0.0 ? scroll_left > 0.0 : scroll_left < scroll_max;
     can_scroll ? delta : 0.0;
   };
 
@@ -110,7 +118,7 @@ let ensure_timer = () =>
     let id =
       Dom_html.window##setInterval(
         Js.wrap_callback(() => tick()),
-        interval_ms,
+        Js.float(interval_ms),
       );
     timer_id := Some(id);
   };

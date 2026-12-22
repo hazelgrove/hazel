@@ -4,7 +4,7 @@ open Ppx_yojson_conv_lib.Yojson_conv;
 
 module Reply = {
   module Model = {
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type usage = {
       prompt_tokens: int,
       completion_tokens: int,
@@ -34,14 +34,14 @@ module Reply = {
       model_id: option(string),
     };
 
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type tool_call = {
       id: string,
       name: string,
       args: Json.t,
     };
 
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = {
       content: string,
       tool_calls: list(tool_call),
@@ -54,7 +54,7 @@ module Reply = {
 
 module Message = {
   module Model = {
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type role =
       | System
       | Developer
@@ -62,7 +62,7 @@ module Message = {
       | Assistant
       | Tool(Reply.Model.tool_call);
 
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = {
       role,
       content: string,
@@ -228,8 +228,8 @@ module CacheDiag = {
          List.map(~f=(tc: Reply.Model.tool_call) => tc.id, m.tool_calls),
        );
 
-  let total_chars =
-    List.fold_left(~f=(a, s) => a + String.length(s), ~init=0);
+  let total_chars = (xs: list(string)): int =>
+    List.sum((module Int), xs, ~f=String.length);
 
   let common_prefix_chars = (a: list(string), b: list(string)): int => {
     let rec go = (a, b, acc) =>
@@ -285,19 +285,19 @@ module CacheDiag = {
 
 module Payload = {
   module Model = {
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type effort_level =
       | Low
       | Medium
       | High;
 
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type reasoning =
       | Effort(effort_level)
       | MaxTokens(int)
       | Exclude(bool);
 
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = {
       model_id: string,
       reasoning: option(reasoning),
@@ -434,7 +434,7 @@ module Payload = {
 };
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type error = {
     message: string,
     code: int,
@@ -503,17 +503,16 @@ module Utils = {
     let cache_creation_input_tokens =
       API.Json.Parsers.int_field(choices, "cache_creation_input_tokens");
     let cache_write_tokens =
-      switch (Json.dot("prompt_tokens_details", choices)) {
-      | Some(details) =>
-        API.Json.Parsers.int_field(details, "cache_write_tokens")
-      | None => None
-      };
+      Json.dot("prompt_tokens_details", choices)
+      |> Option.bind(~f=details =>
+           API.Json.Parsers.int_field(details, "cache_write_tokens")
+         );
     let cost = num_field(choices, "cost");
     let upstream_inference_cost =
-      switch (Json.dot("cost_details", choices)) {
-      | Some(details) => num_field(details, "upstream_inference_cost")
-      | None => None
-      };
+      Json.dot("cost_details", choices)
+      |> Option.bind(~f=details =>
+           num_field(details, "upstream_inference_cost")
+         );
     CacheDiag.note_response(
       ~cache_read=cache_read_input_tokens,
       ~cache_creation=cache_creation_input_tokens,
@@ -547,37 +546,32 @@ module Utils = {
             (part: Json.t) =>
               switch (part) {
               | `String(s) => Some(s)
-              | _ =>
-                switch (Json.dot("text", part)) {
-                | Some(t) =>
-                  switch (Json.str(t)) {
-                  | Some(s) => Some(s)
-                  | None => message_content_string(t)
-                  }
-                | None =>
-                  switch (Json.dot("content", part)) {
-                  | Some(c) => message_content_string(c)
-                  | None => None
-                  }
-                }
+              | _ => object_content_string(part)
               },
           parts,
         );
       Some(String.concat(~sep="", texts));
-    | `Assoc(_) as assoc =>
-      switch (Json.dot("text", assoc)) {
-      | Some(t) =>
-        switch (Json.str(t)) {
-        | Some(s) => Some(s)
-        | None => message_content_string(t)
-        }
-      | None =>
-        switch (Json.dot("content", assoc)) {
-        | Some(c) => message_content_string(c)
-        | None => None
-        }
-      }
+    | `Assoc(_) as assoc => object_content_string(assoc)
     | _ => None
+    };
+  }
+  and object_content_string = (obj: Json.t): option(string) =>
+    switch (Json.dot("text", obj)) {
+    | Some(t) =>
+      switch (Json.str(t)) {
+      | Some(s) => Some(s)
+      | None => message_content_string(t)
+      }
+    | None =>
+      Json.dot("content", obj) |> Option.bind(~f=message_content_string)
+    };
+
+  let first_choice_delta = (choices: Json.t): option(Json.t) => {
+    let* choices = Json.list(choices);
+    let* hd = List.hd(choices);
+    switch (Json.dot("message", hd)) {
+    | Some(message) => Some(message)
+    | None => Json.dot("delta", hd)
     };
   };
 
@@ -588,18 +582,9 @@ module Utils = {
   let first_message_content_and_reasoning =
       (choices: Json.t): (option(string), option(string)) => {
     let extracted = {
-      let* choices = Json.list(choices);
-      let* hd = ListUtil.hd_opt(choices);
-      let* delta =
-        switch (Json.dot("message", hd)) {
-        | Some(message) => Some(message)
-        | None => Json.dot("delta", hd)
-        };
+      let* delta = first_choice_delta(choices);
       let from_content =
-        switch (Json.dot("content", delta)) {
-        | None => None
-        | Some(c) => message_content_string(c)
-        };
+        Json.dot("content", delta) |> Option.bind(~f=message_content_string);
       let from_reasoning =
         Option.bind(Json.dot("reasoning", delta), ~f=Json.str);
       let from_reasoning_content =
@@ -619,13 +604,13 @@ module Utils = {
       Some((nonempty(from_content), reasoning));
     };
     switch (extracted) {
-    | None => (None, None)
+    | None
+    | Some((None, None)) => (None, None)
     | Some((Some(_) as c, r)) => (c, r)
     | Some((None, Some(_) as r)) =>
       // Reasoning-only response: surface as content for back-compat; don't
       // double-render by also returning it under reasoning.
       (r, None)
-    | Some((None, None)) => (None, None)
     };
   };
 
@@ -661,22 +646,15 @@ module Utils = {
 
   let parse_tool_calls = (choices: Json.t): list(Reply.Model.tool_call) => {
     let tool_calls = {
-      let* choices = Json.list(choices);
-      let* hd = ListUtil.hd_opt(choices);
-      let* delta =
-        switch (Json.dot("message", hd)) {
-        | Some(message) => Some(message)
-        | None => Json.dot("delta", hd)
-        };
-
+      let* delta = first_choice_delta(choices);
       let* tool_calls = Json.dot("tool_calls", delta);
       Json.list(tool_calls);
     };
-
-    switch (tool_calls) {
-    | Some(tool_calls) => List.filter_map(~f=parse_tool_call, tool_calls)
-    | None => []
-    };
+    Option.value_map(
+      tool_calls,
+      ~default=[],
+      ~f=List.filter_map(~f=parse_tool_call),
+    );
   };
 
   let parse_errs = (json: Json.t): option(Model.error) => {
@@ -718,16 +696,12 @@ module Utils = {
       | None => sprintf("HTTP error %d", status)
       };
     let code =
-      switch (
-        {
-          let* e = body_error;
-          let* c = Json.dot("code", e);
-          Json.int(c);
-        }
-      ) {
-      | Some(c) => c
-      | None => status
-      };
+      {
+        let* e = body_error;
+        let* c = Json.dot("code", e);
+        Json.int(c);
+      }
+      |> Option.value(~default=status);
     {
       message,
       code,
@@ -889,18 +863,10 @@ module Utils = {
     let raw_first_choice_content_reasoning =
         (choices: Json.t): (option(string), option(string)) => {
       let result = {
-        let* choices_list = Json.list(choices);
-        let* hd = ListUtil.hd_opt(choices_list);
-        let* delta =
-          switch (Json.dot("message", hd)) {
-          | Some(m) => Some(m)
-          | None => Json.dot("delta", hd)
-          };
+        let* delta = first_choice_delta(choices);
         let from_content =
-          switch (Json.dot("content", delta)) {
-          | None => None
-          | Some(c) => message_content_string(c)
-          };
+          Json.dot("content", delta)
+          |> Option.bind(~f=message_content_string);
         let from_reasoning =
           Option.bind(Json.dot("reasoning", delta), ~f=Json.str);
         let from_reasoning_content =
@@ -919,10 +885,7 @@ module Utils = {
           );
         Some((nonempty(from_content), reasoning));
       };
-      switch (result) {
-      | None => (None, None)
-      | Some(pair) => pair
-      };
+      Option.value(result, ~default=(None, None));
     };
 
     let feed = (t: t, chunk: Json.t): delta => {
@@ -1058,13 +1021,13 @@ module Utils = {
 
 module AvailableLLMs = {
   module Model = {
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type pricing = {
       prompt: string,
       completion: string,
     };
 
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type llm_info = {
       id: string,
       name: string,
@@ -1075,7 +1038,7 @@ module AvailableLLMs = {
       supports_reasoning: bool,
     };
 
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = list(llm_info);
   };
 
@@ -1259,7 +1222,7 @@ module AvailableLLMs = {
 /** GET /api/v1/credits — `{ data: { total_credits, total_usage } }`. */
 module Credits = {
   module Model = {
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = {
       total_credits: float,
       total_usage: float,
@@ -1306,7 +1269,7 @@ module Credits = {
 /** GET /api/v1/key — label, limits, and per-period usage for the active key. */
 module KeyInfo = {
   module Model = {
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = {
       label: option(string),
       limit: option(float),
@@ -1355,10 +1318,7 @@ module KeyInfo = {
     let parse_key_response = (json: Json.t): option(Model.t) => {
       let* data = Json.dot("data", json);
       let usage =
-        switch (num_opt(Json.dot("usage", data))) {
-        | Some(f) => f
-        | None => 0.0
-        };
+        num_opt(Json.dot("usage", data)) |> Option.value(~default=0.0);
       Some(
         {
           label: str_opt(Json.dot("label", data)),

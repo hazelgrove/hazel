@@ -31,10 +31,9 @@ let unchanged = (ds: list(DHExp.t), ds': list(DHExp.t)): bool =>
 /* Whether [ty_rec], unrolled, is consistent with [ty]. A self-loop has no
    unrolling and is consistent with nothing. */
 let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
-  switch (Typ.unroll(ty_rec)) {
-  | Some(ty_rec) => Typ.is_consistent(Ctx.empty, ty_rec, ty)
-  | None => false
-  };
+  Option.exists(Typ.unroll(ty_rec), ~f=ty_rec =>
+    Typ.is_consistent(Ctx.empty, ty_rec, ty)
+  );
 
 /* Whether a constructor's own type [ty_con], unrolled, is consistent with
    [ty], the type it is ascribed, unrolled: the question both constructor
@@ -110,7 +109,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           ),
         ),
       )
-    | (TupLabel({term: ExplicitNonlabel, _}, inner), _) =>
+    | (TupLabel({ term: ExplicitNonlabel, _ }, inner), _) =>
       Some(recur(Asc(inner, t) |> DHExp.fresh))
     | (TupLabel(l, inner), TupLabel(_l2, inner_ty)) =>
       // TODO Figure out what to do if the labels don't match
@@ -216,7 +215,10 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (
         Ap(
           Forward,
-          {term: Constructor(c, Some(Some({term: Arrow(_, sumt), _}))), _} as con,
+          {
+            term: Constructor(c, Some(Some({ term: Arrow(_, sumt), _ }))),
+            _,
+          } as con,
           payload,
         ),
         Sum(m),

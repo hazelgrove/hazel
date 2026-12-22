@@ -587,8 +587,6 @@ let floats_twelve_digits_tuple =
     false,
   );
 
-/* Under `?`, int and float arms key different submatrices, so 0 and 0.0
-   don't merge: (0.0, true) reaches arm 3. */
 let floats_ints_unknown =
   has_redundant_arm(
     "Floats: 0.0 is a different arm from 0 under ? in one column",
@@ -596,6 +594,8 @@ let floats_ints_unknown =
     false,
   );
 
+/* Under `?`, int and float arms key different submatrices, so 0 and 0.0
+   don't merge: (0.0, true) reaches arm 3. */
 let floats_ints_unknown_tuple =
   has_redundant_arm(
     "Floats: 0.0 is a different arm from 0 under ?",
@@ -1372,6 +1372,89 @@ let regression_2074_tuplabel_emptyhole_label =
     }
   );
 
+/* `Ctr.float_of_ctr` decodes the ctrs `Ctr.of_float` makes, compared by
+   bits so -0.0 survives, and gives `None` (shown as a wildcard) for any
+   other ctr: one without the "f" prefix, one whose payload after it is not
+   an int64, or one `of_float` wouldn't write even though the payload
+   parses as an int64. */
+let float_ctr_decoding = (name, ctr, expected: option(float)) =>
+  test_case(name, `Quick, () =>
+    check(
+      option(int64),
+      name,
+      Option.map(~f=Util.FloatUtil.bits, expected),
+      Option.map(~f=Util.FloatUtil.bits, Coverage.Ctr.float_of_ctr(ctr)),
+    )
+  );
+
+let float_ctr_decoding_tests = [
+  float_ctr_decoding(
+    "Float ctr: round-trips 1.5",
+    Coverage.Ctr.of_float(1.5),
+    Some(1.5),
+  ),
+  float_ctr_decoding(
+    "Float ctr: round-trips -0.0",
+    Coverage.Ctr.of_float(-0.0),
+    Some(-0.0),
+  ),
+  float_ctr_decoding(
+    "Float ctr: missing prefix (int ctr)",
+    Coverage.Ctr.of_sint(5),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: missing prefix (string ctr)",
+    Coverage.Ctr.of_string("f1"),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: missing prefix (empty)",
+    Coverage.Ctr.mk("", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: malformed payload (false ctr)",
+    Coverage.Ctr.false_ctr,
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: malformed payload (empty)",
+    Coverage.Ctr.mk("f", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: malformed payload (int64 overflow)",
+    Coverage.Ctr.mk("f99999999999999999999", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: non-canonical payload (leading zeros)",
+    Coverage.Ctr.mk("f007", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: non-canonical payload (plus sign)",
+    Coverage.Ctr.mk("f+5", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: non-canonical payload (hex)",
+    Coverage.Ctr.mk("f0x10", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: non-canonical payload (underscore)",
+    Coverage.Ctr.mk("f1_0", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: canonical payload with arguments",
+    Coverage.Ctr.mk("f0", 1),
+    None,
+  ),
+];
+
 let tests = (
   "Pattern Coverage Checker",
   [
@@ -1446,5 +1529,6 @@ let tests = (
     exhaustive_strings_with_wilds,
     exhaustive_bools_with_wilds,
     regression_2074_tuplabel_emptyhole_label,
-  ],
+  ]
+  @ float_ctr_decoding_tests,
 );

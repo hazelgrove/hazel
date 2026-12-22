@@ -649,6 +649,11 @@ let tests =
       ),
       full_parser_test("Cons", cons(int(1), list_lit([])), "1 :: []"),
       full_parser_test(
+        "Unary minus binds tighter than ascription",
+        asc(un_op(Int(Minus), var("x")), Typ.int()),
+        "-x : Int",
+      ),
+      full_parser_test(
         "ListLit",
         list_lit([int(1), int(2), int(3)]),
         "[1, 2, 3]",
@@ -1379,9 +1384,7 @@ let shrink_and_convert_group = {
         `Quick,
         () => {
           let shrunk = ref([]);
-          MenhirParser.AST.shrink_ident("日", s =>
-            shrunk := [s, ...shrunk^]
-          );
+          MenhirParser.AST.shrink_ident("日", s => shrunk := [s, ...shrunk^]);
           check(list(string), "shrinks", ["x"], shrunk^);
         },
       ),
@@ -1391,6 +1394,19 @@ let shrink_and_convert_group = {
           "shrinks",
           [],
           shrinks(MenhirParser.AST.shrink_ident, "x"),
+        )
+      ),
+      test_case("Every generated float has a literal", `Quick, () =>
+        check(
+          list(float(0.)),
+          "nan or infinite",
+          [],
+          QCheck.Gen.generate(
+            ~rand=Stdlib.Random.State.make([|42|]),
+            ~n=20000,
+            MenhirParser.AST.gen_float_literal,
+          )
+          |> List.filter(~f=x => !Float.is_finite(x)),
         )
       ),
       /* Statics leaves SynSwitch types behind; Menhir's AST takes them as holes. */

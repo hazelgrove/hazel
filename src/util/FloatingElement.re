@@ -132,9 +132,14 @@ let rec shows_through_clips =
           Js.string(JsUtil.CodeScroll.class_name),
         ),
       )
-        ? JsUtil.CodeScroll.visible_x(parent) : (rect##.left, rect##.right);
+        ? JsUtil.CodeScroll.visible_x(parent)
+        : (Js.to_float(rect##.left), Js.to_float(rect##.right));
     (!clips("X") || within(x_range, x))
-    && (!vertical || !clips("Y") || within((rect##.top, rect##.bottom), y))
+    && (
+      !vertical
+      || !clips("Y")
+      || within((Js.to_float(rect##.top), Js.to_float(rect##.bottom)), y)
+    )
     && shows_through_clips(~vertical, parent, x, y);
   };
 
@@ -156,7 +161,7 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
         | Some("bottom") => rect##.bottom
         | _ => rect##.top
         };
-      let raw_top = base_top +. local_top;
+      let raw_top = Js.to_float(base_top) +. local_top;
       /* Raised completion flags stay in the viewport while their pole
          still reaches a visible caret. Other floating elements opt out. */
       let min_top =
@@ -179,14 +184,14 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
         | Some("right") => rect##.right
         | _ => rect##.left
         };
-      let viewport_left = base_left +. local_left;
+      let viewport_left = Js.to_float(base_left) +. local_left;
       /* A min-top element rises past the vertical clips by design, and
        * shows while its pole reaches below min-top. */
       let visible =
         (
           switch (min_top, get_data_string(el, "local-bottom")) {
           | (Some(y), Some(bottom)) =>
-            Float.(base_top + float_of_string(bottom) >= y)
+            Float.(Js.to_float(base_top) + float_of_string(bottom) >= y)
           | _ => true
           }
         )

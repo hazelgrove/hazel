@@ -8,29 +8,29 @@ open Poly;
 
 /* TableRenderer - A reusable module for rendering interactive tables with column operations */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type v = (list(option(string)), list(list(Exp.t))); /* (headers, rows) */
 
 /* Open column menu: column index + Menu state (path + selected_idx).
  * The Menu module owns the inner state — projector code never reads it. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type menu_state = option((int, Menu.t));
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type m = {menu_state};
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type a =
   | CloseMenu
   | ShowMenu(int)
   | MenuAction(Menu.action);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type model = m;
 
 /* Table actions that can be performed on columns */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action = a;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type value = v;
 
 /* Column menu items use the shared `Util.Menu` framework. */
@@ -40,7 +40,7 @@ type menu_data = list(Menu.item(unit => Ui_effect.t(unit)));
 let parse = (_sort: Sort.t, exp: Exp.t) => parse_table(exp);
 
 /* Initialize table model from parsed value */
-let empty = {menu_state: None};
+let empty = { menu_state: None };
 let init = (_: v) => empty;
 
 /* Never auto-selected: any list of tuples parses as a table, and the
@@ -107,9 +107,7 @@ let build_column_menu =
       ),
     ];
     let numeric_items =
-      switch (column_cls) {
-      | None => []
-      | Some(cls) =>
+      Option.value_map(column_cls, ~default=[], ~f=cls =>
         numeric_comparators
         |> List.filter_map(~f=((text, tooltip, op_num)) =>
              Operators.numeric_bin_op(cls, op_num)
@@ -119,7 +117,7 @@ let build_column_menu =
                   )
                 )
            )
-      };
+      );
     let poly_items = [
       leaf(~tooltip="Keep rows where this column equals a value", "Equals", () =>
         apply([filter_by_column(Poly(Equals), h)])
@@ -152,8 +150,7 @@ let build_column_menu =
 
   let transform_children = {
     let conversion_items =
-      switch (column_cls) {
-      | Some(cls) =>
+      Option.value_map(column_cls, ~default=[], ~f=cls =>
         Atom.conversions_from(cls)
         |> List.map(~f=((func, to_)) => {
              let display = Atom.show_cls(to_);
@@ -161,8 +158,7 @@ let build_column_menu =
                apply([convert_column(h, func)])
              );
            })
-      | None => []
-      };
+      );
     conversion_items
     @ (!List.is_empty(conversion_items) ? [Menu.divider] : [])
     @ [
@@ -286,24 +282,20 @@ let build_column_menu =
     sort_submenu @ filter_submenu @ transform_submenu @ move_submenu;
 
   let option_items =
-    switch (column_type) {
-    | Some(ty) =>
-      is_option_type(ty)
-        ? [
-          leaf(
-            ~tooltip="Remove rows where this column is None", "Drop Nones", () =>
-            apply([drop_nones_column(h)])
-          ),
-          leaf(
-            ~tooltip="Replace None values with a default you specify",
-            "Provide Default",
-            () =>
-            apply([provide_default_column(h)])
-          ),
-        ]
-        : []
-    | None => []
-    };
+    Option.exists(column_type, ~f=is_option_type)
+      ? [
+        leaf(
+          ~tooltip="Remove rows where this column is None", "Drop Nones", () =>
+          apply([drop_nones_column(h)])
+        ),
+        leaf(
+          ~tooltip="Replace None values with a default you specify",
+          "Provide Default",
+          () =>
+          apply([provide_default_column(h)])
+        ),
+      ]
+      : [];
 
   structural_items
   @ (!List.is_empty(data_items) ? [Menu.divider] @ data_items : [])
@@ -321,7 +313,7 @@ let items_for_column =
       col: int,
     )
     : menu_data =>
-  switch (List.nth(headers, col) |> Option.value(~default=None)) {
+  switch (Option.join(List.nth(headers, col))) {
   | None => []
   | Some(name) =>
     let dyn_type =
@@ -357,7 +349,7 @@ let render =
          * click-outside detection so opening + closing both flow
          * through ShowMenu, letting it toggle the same column. */
         Attr.classes(["icon", "closure-nav-button", "menu-trigger"]),
-        Attr.on_click(_ => local(ShowMenu(i))),
+        Attr.on_click_js_of_ocaml(_ => local(ShowMenu(i))),
         Attr.title("Column options"),
       ],
       [Node.text("⋮")],
@@ -405,10 +397,10 @@ let render =
                 );
               let dir_class =
                 switch (dir) {
-                | {vertical: `Down, horizontal: `Right} => "cm-down-right"
-                | {vertical: `Down, horizontal: `Left} => "cm-down-left"
-                | {vertical: `Up, horizontal: `Right} => "cm-up-right"
-                | {vertical: `Up, horizontal: `Left} => "cm-up-left"
+                | { vertical: `Down, horizontal: `Right } => "cm-down-right"
+                | { vertical: `Down, horizontal: `Left } => "cm-down-left"
+                | { vertical: `Up, horizontal: `Right } => "cm-up-right"
+                | { vertical: `Up, horizontal: `Left } => "cm-up-left"
                 };
               /* A FloatingElement (position: fixed) at the corner of the
                * header cell it opens from, as the boxes around a table
@@ -463,10 +455,7 @@ let render =
             | _ => content
             };
           let is_menu_open =
-            switch (model.menu_state) {
-            | Some((j, _)) => i == j
-            | None => false
-            };
+            Option.exists(model.menu_state, ~f=((j, _)) => i == j);
           Node.th(
             ~attrs=is_menu_open ? [Attr.classes(["menu-open"])] : [],
             full_content,
@@ -482,7 +471,7 @@ let render =
         Node.th(
           ~attrs=[
             Attr.classes(["add-column-header"]),
-            Attr.on_click(_ =>
+            Attr.on_click_js_of_ocaml(_ =>
               switch (to_segment(info, [add_column()])) {
               | Some(seg) => parent(SetSyntax(seg))
               | None => Effect.Ignore
@@ -534,26 +523,25 @@ let render =
 let menu_col = (st: menu_state): option(int) =>
   Option.map(~f=((c, _)) => c, st);
 
-let update: (model, action) => model =
-  (model, action) => {
-    switch (action) {
-    | CloseMenu => {menu_state: None}
-    | ShowMenu(i) when Some(i) == menu_col(model.menu_state) => {
-        menu_state: None,
-      }
-    | ShowMenu(i) => {menu_state: Some((i, Menu.opened))}
-    | MenuAction(a) =>
-      switch (model.menu_state) {
-      | Some((col, menu_t)) =>
-        let new_menu = Menu.update(a, menu_t);
-        switch (new_menu) {
-        | None => {menu_state: None}
-        | Some(_) => {menu_state: Some((col, new_menu))}
-        };
-      | None => model
-      }
-    };
+let update: (model, action) => model = (model, action) => {
+  switch (action) {
+  | CloseMenu => { menu_state: None }
+  | ShowMenu(i) when Some(i) == menu_col(model.menu_state) => {
+      menu_state: None,
+    }
+  | ShowMenu(i) => { menu_state: Some((i, Menu.opened)) }
+  | MenuAction(a) =>
+    switch (model.menu_state) {
+    | Some((col, menu_t)) =>
+      let new_menu = Menu.update(a, menu_t);
+      switch (new_menu) {
+      | None => { menu_state: None }
+      | Some(_) => { menu_state: Some((col, new_menu)) }
+      };
+    | None => model
+    }
   };
+};
 
 let table_icon =
   SvgUtil.simple_icon(

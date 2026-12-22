@@ -23,8 +23,6 @@ type anchor = {
   primary: string,
   fallback: string,
   top: float,
-  left: float,
-  right: float,
 };
 
 let pending: ref(option(anchor)) = ref(None);
@@ -38,10 +36,8 @@ let find_anchor = (a: anchor): option(Js.t(Dom_html.element)) =>
   | None => find(a.fallback)
   };
 
-let rect_of = (el: Js.t(Dom_html.element)): (float, float, float) => {
-  let r = el##getBoundingClientRect;
-  (r##.top, r##.left, r##.right);
-};
+let top_of = (el: Js.t(Dom_html.element)): float =>
+  Js.to_float(el##getBoundingClientRect##.top);
 
 let capture =
     (~scope: option(string)=?, ~sample_id: option(int)=?, ()): unit => {
@@ -51,20 +47,15 @@ let capture =
     primary,
     fallback,
     top: 0.,
-    left: 0.,
-    right: 0.,
   };
   switch (find_anchor(a)) {
   | None => pending := None
   | Some(el) =>
-    let (top, left, right) = rect_of(el);
     pending :=
       Some({
         ...a,
-        top,
-        left,
-        right,
-      });
+        top: top_of(el),
+      })
   };
 };
 
@@ -105,8 +96,8 @@ let scroll_horizontally = (el: Js.t(Dom_html.element)): unit =>
       horizontal_delta(
         ~vp_left,
         ~vp_right,
-        ~el_left=el_rect##.left,
-        ~el_right=el_rect##.right,
+        ~el_left=Js.to_float(el_rect##.left),
+        ~el_right=Js.to_float(el_rect##.right),
       ),
     );
   };
@@ -119,8 +110,7 @@ let consume = (): unit =>
     switch (find_anchor(a)) {
     | None => ()
     | Some(el) =>
-      let (new_top, _, _) = rect_of(el);
-      let delta = new_top -. a.top;
+      let delta = top_of(el) -. a.top;
       if (Float.(delta != 0.0)) {
         let doc = Dom_html.document;
         Js.Opt.iter(
