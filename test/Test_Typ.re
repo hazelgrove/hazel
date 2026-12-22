@@ -740,6 +740,43 @@ let unshadow_tests = {
           ),
         )
       ),
+      /* A type that elaboration put in a term, read again where a step has
+         moved it. */
+      test_case(
+        "Typ.resolve_vars keeps each use of a renamed binder with it",
+        `Quick,
+        () => {
+          let (t1, t2, t3) = (
+            renamed("T", 1),
+            renamed("T", 2),
+            renamed("T", 3),
+          );
+          check(
+            typ,
+            "under T and T/1: poly T/2 -> T/2",
+            poly(t2, u => u),
+            Typ.resolve_vars(in_scope([t, t1]), poly(t1, u => u)),
+          );
+          check(
+            typ,
+            "under T: poly T/1 -> poly T/2 -> T/1 -> T/2",
+            poly(t1, u => poly(t2, v => arrow(u, v))),
+            Typ.resolve_vars(
+              in_scope([t]),
+              poly(t, u => poly(t1, v => arrow(u, v))),
+            ),
+          );
+          check(
+            typ,
+            "under T and T/1: poly T/2 -> poly T/3 -> T/2 -> T/3",
+            poly(t2, u => poly(t3, v => arrow(u, v))),
+            Typ.resolve_vars(
+              in_scope([t, t1]),
+              poly(t1, u => poly(t2, v => arrow(u, v))),
+            ),
+          );
+        },
+      ),
       test_case(
         "a renamed name is shown as written",
         `Quick,

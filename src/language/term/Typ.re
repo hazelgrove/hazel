@@ -960,26 +960,52 @@ let lookup_written = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) => {
   );
 };
 
-let rec resolve_vars = (ctx: Ctx.t, ty: t): t =>
+/* [inner]: the binders of the type that [ty] is under, innermost first, each
+   with the name it is bound as here. A use of one is by the name it had. In a
+   type as written, that is the latest binding of the name in ctx; but a type
+   that elaboration put in a term may have binders renamed already, whose names,
+   and those they were renamed apart from, ctx may bind as well. */
+let rec resolve_vars_under =
+        (~inner: list((TyVar.t, TyVar.t)), ctx: Ctx.t, ty: t): t => {
+  let under = (tp, body) => {
+    let (ctx, tp') = bind_tpat_abstract(ctx, tp);
+    let inner =
+      List.fold2_exn(
+        TPat.binders_of(tp),
+        TPat.binders_of(tp'),
+        ~init=inner,
+        ~f=(inner, b, b') =>
+        switch (TPat.tyvar_of_utpat(b), TPat.tyvar_of_utpat(b')) {
+        | (Some(x), Some(x')) => [(x, x'), ...inner]
+        | (Some(_) | None, Some(_) | None) => inner
+        }
+      );
+    (tp', resolve_vars_under(~inner, ctx, body));
+  };
   map_term(
     ~f_typ=
       (continue, ty) => {
         let (term, rewrap) = unwrap(ty);
         switch (term) {
         | Var(x) =>
-          switch (lookup_written(ctx, x)) {
+          switch (
+            Option.first_some(
+              List.Assoc.find(inner, x, ~equal=TyVar.equal),
+              lookup_written(ctx, x),
+            )
+          ) {
           | Some(name) => Var(name) |> rewrap
           | None => ty
           }
         | Poly(tp, body) =>
-          let (ctx, tp) = bind_tpat_abstract(ctx, tp);
-          Poly(tp, resolve_vars(ctx, body)) |> rewrap;
+          let (tp, body) = under(tp, body);
+          Poly(tp, body) |> rewrap;
         | TypAbs(tp, body) =>
-          let (ctx, tp) = bind_tpat_abstract(ctx, tp);
-          TypAbs(tp, resolve_vars(ctx, body)) |> rewrap;
+          let (tp, body) = under(tp, body);
+          TypAbs(tp, body) |> rewrap;
         | Rec(tp, body) =>
-          let (ctx, tp) = bind_tpat_abstract(ctx, tp);
-          Rec(tp, resolve_vars(ctx, body)) |> rewrap;
+          let (tp, body) = under(tp, body);
+          Rec(tp, body) |> rewrap;
         | Sig(items) => Sig(resolve_vars_in_sig(ctx, items)) |> rewrap
         | ProofOf(_) => ty
         /* Leaves: no type variables in them. */
@@ -1003,7 +1029,8 @@ let rec resolve_vars = (ctx: Ctx.t, ty: t): t =>
         };
       },
     ty,
-  )
+  );
+}
 and resolve_vars_in_sig =
     (ctx: Ctx.t, items: list(TermBase.Sig.t)): list(TermBase.Sig.t) =>
   switch (items) {
@@ -1057,7 +1084,11 @@ and resolve_vars_in_sig =
             ctx,
             {
               ...item,
-              term: SigType(map_param(tp), resolve_vars(rhs_ctx, ty)),
+              term:
+                SigType(
+                  map_param(tp),
+                  resolve_vars_under(~inner=[], rhs_ctx, ty),
+                ),
             }: TermBase.Sig.t,
           );
         | Var(_)
@@ -1084,7 +1115,7 @@ and resolve_vars_in_sig =
             ctx,
             {
               ...item,
-              term: SigType(tp, resolve_vars(ctx, ty)),
+              term: SigType(tp, resolve_vars_under(~inner=[], ctx, ty)),
             }: TermBase.Sig.t,
           );
         }
@@ -1094,7 +1125,7 @@ and resolve_vars_in_sig =
       | MultiHole(_) => (
           ctx,
           TermBase.Sig.map_term(
-            ~f_typ=(_, ty) => resolve_vars(ctx, ty),
+            ~f_typ=(_, ty) => resolve_vars_under(~inner=[], ctx, ty),
             item,
           ),
         )
@@ -1107,6 +1138,8 @@ type shown_var = {
   tag: option(string),
   site: option(Id.t),
 };
+
+let resolve_vars = resolve_vars_under(~inner=[]);
 
 /* A type variable where it occurs in a type being shown. */
 type var_occurrence = {
