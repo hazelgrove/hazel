@@ -1105,12 +1105,11 @@ module Caret = {
         | Some(p) => p
         | None => failwith("Caret.point: Inner caret with empty selection")
         };
-      let shards = Piece.disassemble(focus_piece);
       /* The caret is in the outermost token of the piece */
       let p =
         switch (z.selection.focus) {
-        | Right => List.last_exn(shards)
-        | Left => List.hd_exn(shards)
+        | Right => Piece.r_shard_of(focus_piece)
+        | Left => Piece.l_shard_of(focus_piece)
         };
       let m = Measured.find_p(~msg="caret_point_charsel", p, measured);
       switch (Piece.token_of(p)) {
@@ -1385,11 +1384,10 @@ let selection_anchor_point = (measured, z: t): option(Point.t) => {
   let+ anchor_piece = Selection.anchor_piece(z.selection);
   /* The anchor is in the piece's outermost token: a piece can be a tile of
    * several, when a selection takes in all of a form. */
-  let shards = Piece.disassemble(anchor_piece);
   let p =
     switch (z.selection.focus) {
-    | Right => List.hd_exn(shards)
-    | Left => List.last_exn(shards)
+    | Right => Piece.l_shard_of(anchor_piece)
+    | Left => Piece.r_shard_of(anchor_piece)
     };
   let m = Measured.find_p(~msg="selection_anchor_point", p, measured);
   /* In smart-rounded mode, render the anchor at the outer boundary
