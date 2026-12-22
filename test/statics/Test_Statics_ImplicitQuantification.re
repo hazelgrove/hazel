@@ -132,9 +132,381 @@ let free_a = (src: string) =>
     List.map(~f=m => Marks([m]), marks(src)),
   );
 
+let typ_var = (name: string): Typ.t =>
+  Typ.fresh(Var(TyVar.of_written(name)));
+
+let tpat_var = (name: string): TPat.t =>
+  TPat.fresh(Var(TyVar.of_written(name)));
+
+/* Whether each form of expression gets an implicit `typfun` where a `poly`
+   is expected. */
+let exp_forms: list((string, bool, Exp.term)) = {
+  let e = Exp.fresh(EmptyHole);
+  let one = Exp.fresh(Atom(Int(Bigint.of_int(1))));
+  let p = Pat.fresh(Var("x"));
+  let t = Typ.fresh(Atom(Int));
+  let items = [Mod.fresh(ModLet(p, one))];
+  [
+    ("a hole", true, EmptyHole),
+    ("a literal", true, Atom(Bool(true))),
+    ("a list", true, ListLit([one])),
+    ("a cons", true, Cons(one, e)),
+    ("a tuple", true, Tuple([one, e])),
+    ("a function", true, Fun(p, e, None, None)),
+    ("a module", true, Module(items)),
+    ("a constructor", true, Constructor("None", None)),
+    (
+      "an applied constructor",
+      true,
+      Ap(Forward, Exp.fresh(Constructor("Some", None)), one),
+    ),
+    ("an application", false, Ap(Forward, Exp.fresh(Var("f")), one)),
+    ("a variable", false, Var("x")),
+    ("a typfun", false, TypFun(tpat_var("a"), e, None)),
+    ("a let", false, Let(p, one, e)),
+    ("a module binding", false, ModuleExp(MPat.fresh(Var("M")), e, e)),
+    ("a type alias", false, TyAlias(tpat_var("T"), t, e)),
+    ("a use", false, Use(t, e)),
+    ("an if", false, If(e, e, e)),
+    ("a case", false, Match(e, [(p, e)])),
+    ("a sequence", false, Seq(e, e)),
+    ("a test", false, Test(e)),
+    ("a hinted test", false, HintedTest(e, e)),
+    ("a theorem", false, Theorem(p, e, e)),
+    ("a proof", false, ProofObject(e)),
+    ("a forall", false, Forall(p, e)),
+    ("a fixpoint", false, FixF(p, e, None)),
+    ("parentheses", false, Parens(one)),
+    ("an ascription", false, Asc(one, t)),
+    ("a type application", false, TypAp(e, t)),
+    (
+      "a partial application",
+      false,
+      DeferredAp(e, [Exp.fresh(Deferral(InAp))]),
+    ),
+    ("a deferral", false, Deferral(InAp)),
+    ("a projection", false, Dot(e, Exp.fresh(Label("l")))),
+    ("a label", false, Label("l")),
+    ("a labeled field", false, TupLabel(Exp.fresh(Label("l")), e)),
+    ("no label", false, ExplicitNonlabel),
+    ("a tuple extension", false, TupleExtension(e, e)),
+    ("a concatenation", false, ListConcat(e, e)),
+    ("a unary operation", false, UnOp(Int(Minus), one)),
+    ("a binary operation", false, BinOp(Int(Plus), one, one)),
+    ("a builtin", false, BuiltinFun("string_of_int")),
+    ("a livelit", false, LivelitName("slider")),
+    ("a closure", false, Closure(Environment.empty, e)),
+    ("undefined", false, Undefined),
+    ("invalid text", false, Invalid("$")),
+    ("a multihole", false, MultiHole([])),
+  ];
+};
+
+let wrapped = (~ctx=Builtins.ctx_init(Some(Int)), ~ana, e): option(Exp.t) =>
+  ImplicitQuantification.(
+    wrap_exp(~ctx, ~ana, ~generalize=false, ~chain=empty_chain, e)
+  )
+  |> Option.map(~f=fst);
+
+let poly_of = (names: list(string), body: Typ.t): Typ.t => {
+  let binder =
+    switch (names) {
+    | [name] => tpat_var(name)
+    | []
+    | [_, _, ..._] => TPat.fresh(Tuple(List.map(names, ~f=tpat_var)))
+    };
+  Typ.fresh(Poly(binder, body));
+};
+
+/* The variables quantified in each form of type, all over `a`, `b` and the
+   unquantifiable `T`. */
+let typ_forms: list((string, list(string), Typ.t)) = {
+  let (a, b, t) = (typ_var("a"), typ_var("b"), typ_var("T"));
+  let l = Typ.fresh(Label("l"));
+  let sum = args => Typ.fresh(Sum(args));
+  let field = ty => Typ.fresh(TupLabel(l, ty));
+  [
+    ("a variable", ["a"], a),
+    ("an uppercase name", [], t),
+    ("a hole", [], Typ.fresh(Unknown(Internal))),
+    ("a base type", [], Typ.fresh(Atom(Int))),
+    ("a list", ["a"], Typ.fresh(List(a))),
+    ("an arrow", ["b", "a"], Typ.fresh(Arrow(b, a))),
+    ("a tuple", ["b", "a"], Typ.fresh(Prod([b, a, b]))),
+    ("parentheses", ["a"], Typ.fresh(Parens(a))),
+    ("a labeled tuple", ["a"], Typ.fresh(Prod([field(a)]))),
+    ("a label", [], l),
+    ("no label", [], Typ.fresh(ExplicitNonlabel)),
+    ("a projection", ["a"], Typ.fresh(ProdProjection(field(a), l))),
+    ("an extension", ["a", "b"], Typ.fresh(ProdExtension(a, b))),
+    (
+      "a sum",
+      ["a", "b"],
+      sum([
+        Variant("None", ConstructorMap.empty_variant_ann, None),
+        Variant("Some", ConstructorMap.empty_variant_ann, Some(a)),
+        BadEntry(b),
+      ]),
+    ),
+    ("a type application", ["a"], Typ.fresh(TypParamAp(t, a))),
+    (
+      /* `f` in `f(a)` is a type function, not a type */
+      "a variable applied",
+      ["a"],
+      Typ.fresh(TypParamAp(Typ.fresh(Parens(b)), a)),
+    ),
+    (
+      "an applied type function",
+      ["b", "a"],
+      Typ.fresh(TypParamAp(Typ.fresh(TypAbs(tpat_var("c"), b)), a)),
+    ),
+    (
+      "several type arguments",
+      ["b", "a"],
+      Typ.fresh(TypParamAp(t, Typ.fresh(TypTuple([b, a])))),
+    ),
+    (
+      "a poly",
+      ["b"],
+      Typ.fresh(Poly(tpat_var("a"), Typ.fresh(Arrow(a, b)))),
+    ),
+    (
+      "a recursive type",
+      ["b"],
+      Typ.fresh(Rec(tpat_var("a"), Typ.fresh(Arrow(a, b)))),
+    ),
+    (
+      /* a binder scopes over its own body only */
+      "a variable free beside a binder of its name",
+      ["a"],
+      Typ.fresh(Prod([Typ.fresh(Poly(tpat_var("a"), a)), a])),
+    ),
+    (
+      "a proof",
+      [],
+      Typ.fresh(ProofOf(Exp.fresh(Asc(Exp.fresh(EmptyHole), a)))),
+    ),
+  ];
+};
+
 let tests = (
   "Statics.ImplicitQuantification",
   [
+    test_case(
+      "the forms that get an implicit typfun where a poly is expected",
+      `Quick,
+      () => {
+        let ana = poly_of(["a"], typ_var("a"));
+        List.iter(
+          exp_forms,
+          ~f=((name, expected, term)) => {
+            let e = Exp.fresh(term);
+            switch (wrapped(~ana, e)) {
+            | Some({ term: TypFun(tp, body, _), _ }) =>
+              check(bool, name, expected, true);
+              check(bool, name ++ ": the form", true, Poly.equal(body, e));
+              check(
+                bool,
+                name ++ ": the binder is an implicit a",
+                true,
+                ImplicitQuantification.is_implicit_tpat(tp)
+                && String.equal(Typ.pretty_print_tvar(tp), "a"),
+              );
+            | Some(_) => fail(name ++ " is wrapped in something else")
+            | None => check(bool, name, expected, false)
+            };
+          },
+        );
+      },
+    ),
+    test_case(
+      "no form gets a typfun where another type is expected",
+      `Quick,
+      () => {
+        let not_poly =
+          List.filter(typ_forms, ~f=((_, _, t)) =>
+            switch (t.term) {
+            | Poly(_) => false
+            /* every form but the one this test leaves out */
+            | _ => true
+            }
+          );
+        List.iter(not_poly, ~f=((name, _, ana)) =>
+          List.iter(exp_forms, ~f=((form, _, term)) =>
+            check(
+              bool,
+              form ++ " against " ++ name,
+              true,
+              Option.is_none(wrapped(~ana, Exp.fresh(term))),
+            )
+          )
+        );
+      },
+    ),
+    test_case(
+      "a term with nothing inserted is shown as it is",
+      `Quick,
+      () => {
+        List.iter(
+          exp_forms,
+          ~f=((name, _, term)) => {
+            let e = Exp.fresh(term);
+            check(
+              bool,
+              name,
+              true,
+              Poly.equal(ImplicitQuantification.strip_exp(e), e),
+            );
+            check(
+              bool,
+              name ++ " is not an inserted type application",
+              false,
+              ImplicitQuantification.is_implicit_typap(e),
+            );
+            /* nor is one written on it */
+            check(
+              bool,
+              name ++ ", applied to a type",
+              false,
+              ImplicitQuantification.is_implicit_typap(
+                Exp.fresh(TypAp(e, typ_var("a"))),
+              ),
+            );
+          },
+        );
+        List.iter(typ_forms, ~f=((name, _, t)) =>
+          check(
+            bool,
+            name,
+            true,
+            Poly.equal(ImplicitQuantification.strip_typ(t), t),
+          )
+        );
+      },
+    ),
+    test_case("the variables quantified in each form of type", `Quick, () =>
+      List.iter(
+        typ_forms,
+        ~f=((name, expected, t)) => {
+          check(
+            list(string),
+            name,
+            expected,
+            ImplicitQuantification.free_tvars(~ctx=Ctx.empty, [t]),
+          );
+          /* The annotation of a `let` is quantified over just those. */
+          let p = Pat.fresh(Asc(Pat.fresh(Var("x")), t));
+          switch (
+            ImplicitQuantification.quantify_let_pat(~ctx=Ctx.empty, p).term
+          ) {
+          | Asc(_, { term: Poly(tp, body), _ })
+              when ImplicitQuantification.is_implicit_tpat(tp) =>
+            check(
+              list(string),
+              name ++ ": poly",
+              expected,
+              List.map(TPat.tyvars_of(tp), ~f=TyVar.written),
+            );
+            check(bool, name ++ ": body", true, phys_equal(body, t));
+          /* whatever else comes back has no implicit `poly` around the
+             annotation, so no variable was quantified */
+          | _ => check(list(string), name ++ ": no poly", expected, [])
+          };
+        },
+      )
+    ),
+    test_case(
+      "only a pattern that names the whole value is quantified", `Quick, () =>
+      List.iter(
+        [
+          ("let x : a = ? in ?", true),
+          ("let _ : a = ? in ?", true),
+          ("let ((x) : a) = ? in ?", true),
+          ("let (x, y) : (a, a) = ? in ?", false),
+          ("let (x : a, y) = ? in ?", false),
+          ("let [x] : [a] = ? in ?", false),
+          ("let [x : a] = ? in ?", false),
+          ("let h :: t : [a] = ? in ?", false),
+          ("let Some(x) : Option(a) = ? in ?", false),
+          ("let Some(x : a) = ? in ?", false),
+          ("let None : Option(a) = ? in ?", false),
+          ("let 1 : a = ? in ?", false),
+          ("let ? : a = ? in ?", false),
+        ],
+        ~f=((src, expected)) => {
+          let (typfuns, _) = elab_binders(src);
+          check(bool, src, expected, !List.is_empty(typfuns));
+          check(
+            bool,
+            src ++ ": a is unbound",
+            !expected,
+            List.mem(marks(src), free_tvar("a"), ~equal=Poly.equal),
+          );
+        },
+      )
+    ),
+    test_case(
+      "a poly whose binders are not distinct names gets no typfun",
+      `Quick,
+      () => {
+        let hole = Exp.fresh(EmptyHole);
+        let gets = binder =>
+          Option.is_some(
+            wrapped(~ana=Typ.fresh(Poly(binder, typ_var("a"))), hole),
+          );
+        let tuple = binders => TPat.fresh(Tuple(binders));
+        check(
+          bool,
+          "a, b",
+          true,
+          gets(tuple([tpat_var("a"), tpat_var("b")])),
+        );
+        check(
+          bool,
+          "a, a",
+          false,
+          gets(tuple([tpat_var("a"), tpat_var("a")])),
+        );
+        check(
+          bool,
+          "a, ?",
+          false,
+          gets(tuple([tpat_var("a"), TPat.fresh(EmptyHole)])),
+        );
+        check(bool, "?", false, gets(TPat.fresh(EmptyHole)));
+      },
+    ),
+    test_case(
+      "a quantified module exports no type functions, however it is reached (2955/F12)",
+      `Quick,
+      () => {
+        let quantified = {|{ let x : [a] } = { type F(t) = (t, a); type T = a; let x = [] }|};
+        List.iter(
+          [
+            "module M : "
+            ++ quantified
+            ++ {| in case (1, true) : M.F(Int) | (_, y) => y + 1 end|},
+            "module N = { module K = { module M : "
+            ++ quantified
+            ++ {| } } in (true : N.K.M.T) + 1|},
+            "module M : "
+            ++ quantified
+            ++ {| in module K = M in (true : K.T) + 1|},
+            "module N = { module M : "
+            ++ quantified
+            ++ {|; module K = M } in (true : N.K.T) + 1|},
+            {|module M : { type T = a; let x : [T] } = { type T = a; let x = [] } in (true : M.T) + 1|},
+            {|module N : { let y : [a]; let z : Int } = { module M = { type T = a; let w = 1 }; let y = []; let z = M.w } in (true : N.M.T) + 1|},
+            {|let f : a -> Int = fun x -> module M : { let l : [b] } = { type T = b; let l = [] } in (true : M.T) + 1 in f@<Int>(1)|},
+          ],
+          ~f=has_error,
+        );
+        /* A module inside a quantified definition may use its variable. */
+        no_errors(
+          {|let f : a -> a = fun x -> module M = { type T = a; let y = x } in (M.y : M.T) in f@<Int>(1) + 1|},
+        );
+      },
+    ),
     test_case(
       "a recursive poly stops after one unfolding",
       `Quick,

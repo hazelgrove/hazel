@@ -247,11 +247,12 @@ let k : poly a -> a -> a = fun x -> x in     # typfun inserted #
   `let f(x : a)(y : b) : c = …` has one quantifier, `poly a, b, c -> …`.
   A function literal anywhere else quantifies nothing, even against `?`:
   as the argument of an unannotated parameter, a `poly` could never be
-  instantiated, so `a` stays unbound there, as before. Binders come in order of first occurrence, in one
-  multi-binder `poly`. "Lowercase" is as in implicit polymorphism's
-  written type variables (#2688): `^[a-z][A-Za-z0-9_']*$`, except a
-  built-in type's name in the wrong case (`int`), which stays unbound as
-  the likely typo. Uppercase names stay unbound.
+  instantiated, so `a` stays unbound there, as before. Binders come in
+  order of first occurrence, in one multi-binder `poly`. "Lowercase" is as
+  in implicit polymorphism's written type variables (#2688):
+  `^[a-z][A-Za-z0-9_']*$`, except a built-in type's name in the wrong case
+  (`int`), which stays unbound as the likely typo. Uppercase names stay
+  unbound.
 - **Lexical scoping.** A variable already bound by an enclosing `typfun`,
   `poly`, alias or implicit quantifier is not quantified again, so in
   `let f : a -> a = fun (x : a) -> let g : a -> a = … in …` every `a` is
@@ -265,7 +266,8 @@ let k : poly a -> a -> a = fun x -> x in     # typfun inserted #
   elaborates as `typfun a -> ?` would; `let`, `if`, `case` and parentheses
   pass the expected type to their parts, and a variable or application
   synthesizes its own type, which may be a `poly`. An expected `?` inserts
-  nothing.
+  nothing. Completion offers what statics accepts there: where
+  `poly a -> Option(a)` is expected, `Some` and `None`.
   A module literal under an implicit `typfun` exports no type aliases, as
   under a written one, since they may mention its binders: after
   `module M : { let x : [a] } = { type T = a; let x = [] }`, there is no
@@ -607,6 +609,9 @@ Focused coverage lives in:
   `test/evaluator/Test_Evaluator_ImplicitQuantification.re`, and
   `test/Test_ImplicitQuantificationDisplay.re` for implicit quantification
   and its display across inspector, results, stepper, and probes.
+- `test/Test_ImplicitQuantificationLaws.re` for its laws on random
+  programs: a program means what it does with its quantifiers written out,
+  and hiding them gives the program back.
 - `test/statics/Test_Statics_DeferredTypAp.re` for deferred type
   arguments: kinds, arity and kind errors, constructor instantiation,
   exhaustiveness, chained partial application, capture avoidance and

@@ -142,6 +142,7 @@ let (suite, exit_with_test_status) =
     @ [
       Test_ExplainThis.tests,
       Test_ImplicitQuantificationDisplay.tests,
+      Test_ImplicitQuantificationLaws.tests,
       Test_RefractorShift.tests,
     ],
   );
