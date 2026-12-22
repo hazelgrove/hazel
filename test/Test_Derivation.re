@@ -693,8 +693,8 @@ let test_glb_rec_different_binders = () =>
 /* The binder name of a [rec] type, if it is one with a variable binder. */
 let rec_binder = (t: Drv.Typ.t): option(string) =>
   switch (Drv.Typ.term_of(t)) {
-  | Rec({term: Var(a), _}, _) => Some(a)
-  | Rec({term: Hole(_) | Quote(_), _}, _)
+  | Rec({ term: Var(a), _ }, _) => Some(a)
+  | Rec({ term: Hole(_) | Quote(_), _ }, _)
   | Hole(_)
   | Quote(_)
   | Var(_)
@@ -969,7 +969,7 @@ let test_add_abbr_shifts_references = () => {
       "expected Abbr(Some(1)) after shift, got Abbr(%s)",
       switch (other) {
       | None => "None"
-      | Some(n) => "Some(" ++ Stdlib.string_of_int(n) ++ ")"
+      | Some(n) => "Some(" ++ Int.to_string(n) ++ ")"
       },
     )
   | Just(_) => Alcotest.fail("expected an Abbr node, got Just")
