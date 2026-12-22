@@ -814,6 +814,17 @@ let tests = (
       "Expecting type Int but got inconsistent type String",
     ),
     one_mark_on_typ(
+      "A projected tuple type that is expected is stepped into to find the part that does not fit",
+      "type P = (a=(Int, Int), b=Int) in let x : P.a = (? : (Int, String)) in x",
+      ~on="String",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    marks_by_sort(
+      "A tuple is matched with a projected type whose field is an alias",
+      {|type I = (Int, Bool) in type P = (a=I, b=Int) in let x : P.a = (1, "no") in x|},
+      ["Exp: Expecting type Bool but got inconsistent type String"],
+    ),
+    one_mark_on_typ(
       "A pattern's ascription with a tuple type is marked on the entry that does not fit",
       "case (1, 2) | ((a, b) : (Int, String)) => a end",
       ~on="String",
@@ -1525,6 +1536,14 @@ let tests = (
       [
         "Exp: Expecting type Bool but got inconsistent type String",
         "Typ: Expecting type (Int, Bool) but got inconsistent type (a=Int, b=?)",
+      ],
+    ),
+    marks_by_sort(
+      "A fix binder where a projected tuple type is expected keeps ana for the rest",
+      {|type P = (a=(Int, Bool), b=Int) in let x : P.a = fix (x : (String, ?)) -> ("s", "no") in x|},
+      [
+        "Exp: Expecting type Bool but got inconsistent type String",
+        "Typ: Expecting type Int but got inconsistent type String",
       ],
     ),
     marks_by_sort(

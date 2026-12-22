@@ -370,9 +370,7 @@ let rec refined_where_consistent =
          either is the one expected or is not.
        - Unknown meets every type, so it does not get here.
        - Parens, Projector, ProdProjection and ProdExtension are normalized
-         away. (Typ.weak_head_normalize does not go on into the field a
-         projection picks out, so one that is an alias or in parentheses is
-         still taken alone.)
+         away.
        - Sig is desugared to a product where a written type enters statics.
        - Rec gets here only where it repeats a pair in `seen`. */
     | (
