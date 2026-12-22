@@ -223,15 +223,11 @@ module Model = {
       };
   };
 
-  [@deriving show({ with_path: false })]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = t;
 
-  /* Also discard hover ids in saves from older versions. */
+  /* An autosave can run while the mouse is over a span. */
   let sexp_of_persistent = settings => sexp_of_t(without_hover(settings));
-  let persistent_of_sexp = sexp => without_hover(t_of_sexp(sexp));
-  let yojson_of_persistent = settings =>
-    yojson_of_t(without_hover(settings));
-  let persistent_of_yojson = json => without_hover(t_of_yojson(json));
 };
 
 module Store =

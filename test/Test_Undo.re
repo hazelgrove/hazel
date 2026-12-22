@@ -1092,11 +1092,9 @@ let tests = (
           Settings.Store.serialize(Settings.Model.init),
           saved,
         );
-        let old = Settings.Model.sexp_of_t(hovered) |> Sexplib.Sexp.to_string;
         let read = blob =>
           Settings.Store.deserialize(blob, Settings.Model.init).explainThis.
             highlight;
-        check_highlight("old hover ids cleared", NoHighlight, read(old));
         let all =
           apply(mk_model(), set(ExplainThis(SetHighlight(Toggle))));
         check_highlight(
