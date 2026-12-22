@@ -339,6 +339,7 @@ let replay_regressions = (
     typed_between_case("case 1 ", "| ", "x => f(x) end"),
     typed_between_case("", "let ", "x = f(1) in x"),
     typed_between_case("(1 : a", ")", " -> (b)"),
+    typed_between_case("case (1 : a", ")", " -> (b) end"),
     /* The run of a derivation's type goes on past an unknown token. */
     typed_between_case("", "of_alfa_exp", " x : ^w^ -> b end"),
     /* A form typed where another's delimiter is still missing. */
