@@ -149,7 +149,7 @@ A misused command line is cmdliner's own status:
 
 The help lists the statuses.
 
-  $ hazel test --help=plain | sed -n '/^EXIT STATUS/,/^SEE ALSO/p'
+  $ hazel test --help=plain 2> notes | sed -n '/^EXIT STATUS/,/^SEE ALSO/p'
   EXIT STATUS
          hazel test exits with:
   
