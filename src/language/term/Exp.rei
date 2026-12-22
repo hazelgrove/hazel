@@ -18,6 +18,11 @@ type cls =
   | TupleExtension
   | Tuple
   | Dot
+  /* A Dot whose left side is a module or a labeled tuple, and the label of
+     a module's: classes statics gives, not term forms. */
+  | ModuleProjection
+  | TupleProjection
+  | ModuleMember
   | Var
   | Let
   | Theorem
@@ -67,39 +72,16 @@ let match_tup_label:
   Grammar.exp_t(IdTagged.IdTag.t) => option((LabeledTuple.label, t));
 let get_label: t => option(LabeledTuple.label);
 let is_fun: t => bool;
+/* The items of a module literal, the form a module value takes (not
+   looking through parens). */
+let module_items: t => option(list(Mod.t));
 /* Whether the term is itself a module (not looking through parens). */
 let is_module: t => bool;
 let ctr_name: t => option(Constructor.t);
 let is_deferral: t => bool;
 let get_num_of_functions: t => option(int);
-let replace_all_ids:
-  (
-    ~f_mod:
-      (TermBase.Mod.t => TermBase.Mod.t, TermBase.Mod.t) => TermBase.Mod.t=?,
-    ~f_sig:
-      (TermBase.Sig.t => TermBase.Sig.t, TermBase.Sig.t) => TermBase.Sig.t=?,
-    ~f_mpat:
-      (TermBase.MPat.t => TermBase.MPat.t, TermBase.MPat.t) => TermBase.MPat.t
-        =?,
-    ~f_any:
-      (TermBase.Any.t => TermBase.Any.t, TermBase.Any.t) => TermBase.Any.t=?,
-    t
-  ) =>
-  t;
-let replace_all_ids_typ:
-  (
-    ~f_mod:
-      (TermBase.Mod.t => TermBase.Mod.t, TermBase.Mod.t) => TermBase.Mod.t=?,
-    ~f_sig:
-      (TermBase.Sig.t => TermBase.Sig.t, TermBase.Sig.t) => TermBase.Sig.t=?,
-    ~f_mpat:
-      (TermBase.MPat.t => TermBase.MPat.t, TermBase.MPat.t) => TermBase.MPat.t
-        =?,
-    ~f_any:
-      (TermBase.Any.t => TermBase.Any.t, TermBase.Any.t) => TermBase.Any.t=?,
-    Typ.t
-  ) =>
-  Typ.t;
+let replace_all_ids: t => t;
+let replace_all_ids_typ: Typ.t => Typ.t;
 let unfix: (t, Pat.t) => Grammar.exp_t(IdTagged.IdTag.t);
 let get_fn_name: t => option(Var.t);
 let map_fn_name: (option(Var.t) => option(Var.t), t) => t;

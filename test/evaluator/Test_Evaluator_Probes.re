@@ -1087,13 +1087,11 @@ let module_tests = [
     {|let m = { let x = ^^probe(1 + 2) } in m.x|},
     [(0, ["3"])],
   ),
-  /* ^^probe({ let x = 1 }) captures the module's value (x=1). The elaborator
-     places the Module's ID on the labeled tuple so the evaluator records
-     samples under the correct ID. */
+  /* ^^probe(m) captures the module's value, a module literal. */
   probe_line_test(
     "Probe on module value via variable",
     {|let m = { let x = 5 } in ^^probe(m)|},
-    [(0, ["(x=5)"])],
+    [(0, ["{ let x = 5 }"])],
   ),
   probe_line_test(
     "Probe on module dot access",
@@ -1122,7 +1120,32 @@ in m.f(5)|},
   probe_line_test(
     "Probe on module expression collects sample",
     {|let m = ^^probe({ let x = 5 }) in m.x|},
-    [(0, ["(x=5)"])],
+    [(0, ["{ let x = 5 }"])],
+  ),
+  probe_line_test(
+    "Probe on module expression samples once after an expression item",
+    {|let m = ^^probe({ 1; let x = 2 }) in m.x|},
+    [(0, ["{ let x = 2 }"])],
+  ),
+  probe_line_test(
+    "Probe on module expression samples once after a hole item",
+    {|let m = ^^probe({ ?; let x = 2 }) in m.x|},
+    [(0, ["{ let x = 2 }"])],
+  ),
+  probe_line_test(
+    "Probed literal member samples once",
+    {|let m = { let y = ^^probe(2); type T = Int } in m.y|},
+    [(0, ["2"])],
+  ),
+  probe_line_test(
+    "Probed literal member samples once after an expression item",
+    {|let m = { let y = ^^probe(2); 3; type T = Int } in m.y|},
+    [(0, ["2"])],
+  ),
+  probe_line_test(
+    "Probed literal member samples once after a hole item",
+    {|let m = { let y = ^^probe(2); ?; type T = Int } in m.y|},
+    [(0, ["2"])],
   ),
 ];
 

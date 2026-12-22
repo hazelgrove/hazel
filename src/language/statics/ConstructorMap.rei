@@ -32,6 +32,11 @@ let refine: (('a, 'a) => 'a, ~ana: t('a), ~syn: t('a)) => t('a);
 let match_synswitch:
   (('a, 'a) => 'a, ('a, 'a) => bool, t('a), t('a)) => t('a);
 let equal: (('a, 'a) => bool, t('a), t('a)) => bool;
+/* As [equal], but bad entries are compared by [written]: a bad entry is a
+   sort error, so a caller that reads arguments as types compares it as
+   written instead. */
+let equal_with_written:
+  (~written: ('a, 'a) => bool, ('a, 'a) => bool, t('a), t('a)) => bool;
 let map: (option('a) => option('a), t('a)) => t('a);
 let map_preserving: ('a => 'b, t('a)) => t('b);
 let get_entry: (string, list(variant('a))) => option(option('a));

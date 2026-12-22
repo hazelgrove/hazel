@@ -46,7 +46,7 @@ let typ_constructors = {
       ++ "UnknownType(EmptyHole) TupleType ArrayType ArrowType TypVar "
       ++ "InvalidTyp PolyType RecType LabelType TupLabelType IndicationTyp "
       ++ "ProdProjection ProdExtension Sig Variant BadEntry InvalidTPat "
-      ++ "VarTPat SigItemLet SigItemType ParenPat AscPat AtomPat VarPat "
+      ++ "VarTPat SigItemLet SigItemType SigItemModule ParenPat AscPat AtomPat VarPat "
       ++ "ConstructorPat TuplePat ConsPat ListPat ApPat InvalidPat "
       ++ "TupLabelPat LabelPat IndicationPat",
     ),
@@ -287,7 +287,10 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | TupLabel => tup_label(label("label"), empty_hole())
       | Tuple => tuple([])
       | TupleExtension => tuple_extension(empty_hole(), empty_hole())
-      | Dot => dot(empty_hole(), empty_hole())
+      | Dot
+      | ModuleProjection
+      | TupleProjection => dot(empty_hole(), empty_hole())
+      | ModuleMember => label("label")
       | LivelitName => livelit_name("^slider")
       | LivelitAp => livelit_ap(Forward, livelit_name("^slider"), int(1))
       | Var => var("x")
@@ -412,6 +415,9 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
       | ProdExtension =>
         prod_extension(unknown(Hole(EmptyHole)), unknown(Hole(EmptyHole)))
       | Constructor => assert(false) // Excluded because there is no Typ constructor
+      | ModuleRef => var("M")
+      | ModuleProjection => prod_projection(var("M"), label("T"))
+      | ModuleMember => label("T")
       | Projector =>
         projector(
           {
@@ -470,6 +476,9 @@ let tests = (
               switch (cls) {
               | Projector // Excluding projectors from cls
               | Parens => () // Parens and projectors are transparent (return inner cls)
+              | ModuleProjection
+              | TupleProjection
+              | ModuleMember => () // Given by statics from the left side's type, not by the term
               | _ =>
                 check(
                   cls_testable,
@@ -514,6 +523,9 @@ let tests = (
             (cls: Typ.cls) => {
               switch (cls) {
               | Constructor
+              | ModuleRef
+              | ModuleProjection
+              | ModuleMember // Given by statics from where the term sits in a path
               | Sig => ()
               | _ =>
                 check(

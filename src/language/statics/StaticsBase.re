@@ -122,33 +122,18 @@ module Map = {
       | [ancestor_id, ...rest] =>
         let* ci = lookup(ancestor_id, statics);
         switch (ci) {
-        | InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ }) =>
-          let binds = Pat.bindings(pat);
-          /* function-def sugar: Pat.bindings drops the function name f, so
-             also match f's own binding here, else the enclosing let is never
-             found. Curried sugar `f(x)(y)` nests the Aps, so walk the spine to
-             the head. (Can't reuse FunctionSugar.detect: it depends on
-             StaticsBase.) */
-          let rec spine_head_binds = (fn: Pat.t) =>
-            switch (IdTagged.term_of(fn)) {
-            | Ap(fn, _) => spine_head_binds(fn)
-            | _ => Pat.bindings(fn)
-            };
-          let fn_name_binds =
-            switch (IdTagged.term_of(pat)) {
-            | Asc(inner, _) =>
-              switch (IdTagged.term_of(inner)) {
-              | Ap(fn, _) => spine_head_binds(fn)
-              | _ => []
-              }
-            | Ap(fn, _) => spine_head_binds(fn)
-            | _ => []
-            };
-          List.exists(
-            ~f=(b: Binding.t) => Id.equal(b.id, binding_id),
-            binds @ fn_name_binds,
-          )
+        | InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ })
+        | InfoMod({ user_term: { term: ModLet(pat, def), _ }, _ }) =>
+          /* Pat.bindings drops the function-definition sugar's name: match
+             that binding too, else the enclosing let is never found. */
+          let binds = Pat.bindings(pat) @ Pat.bindings(Pat.binder(pat));
+          List.exists(binds, ~f=(b: Binding.t) => Id.equal(b.id, binding_id))
             ? Some(IdTagged.rep_id(def)) : climb(rest);
+        | InfoMod({ user_term: { term: ModuleMod(mp, def), _ }, _ }) =>
+          List.exists(Pat.bindings(MPat.to_pat(mp)), ~f=(b: Binding.t) =>
+            Id.equal(b.id, binding_id)
+          )
+            ? Some(IdTagged.rep_id(def)) : climb(rest)
         | InfoExp(_) => None
         | _ => climb(rest)
         };
@@ -178,6 +163,7 @@ module Map = {
     switch (lookup(id, m)) {
     | Some(InfoExp({ elab_syn_ty, _ })) => Some(elab_syn_ty)
     | Some(InfoPat({ ty, _ })) => Some(ty)
+    | Some(InfoMod({ ty, _ })) => ty
     | _ => None
     };
 
@@ -293,15 +279,17 @@ let rec refined_where_consistent =
   | None =>
     let refine = refined_where_consistent(~seen, ctx);
     let under_binder = (ana_tp, ana_body, syn_tp, syn_body) => {
-      let (tp, ana_body, syn_body) =
-        Typ.shared_binder(ctx, ana_tp, ana_body, syn_tp, syn_body);
+      let tp = Typ.shared_binder(ana_tp, syn_tp);
+      let o = Typ.open_binder(ctx, tp);
       (
         tp,
-        refined_where_consistent(
-          ~seen,
-          Typ.bind_apart(ctx, tp),
-          ana_body,
-          syn_body,
+        o.leave(
+          refined_where_consistent(
+            ~seen,
+            o.ctx,
+            o.enter(ana_body),
+            o.enter(syn_body),
+          ),
         ),
       );
     };
@@ -698,12 +686,17 @@ let expectation_mismatch_mark =
    only one of the parts within does not fit. Written-side type variables and
    aliases, projections, projectors, signatures, proof types, and forms that
    differ are marked whole (type application should be added with #2254).
-   None if ann fits ana. Signatures in ann are read as the types they stand
-   for, and `_=` entries as their types. */
+   None if ann fits ana. `_=` entries in ann are read as their types. */
 let rec misfit_part =
         (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t): option((Typ.t, Typ.t)) => {
   let ana = ana_skip_explicit_nonlabel(ana);
-  switch (Typ.meet(ctx, Typ.desugar_sig(ctx, ann), ana)) {
+  /* ann is as written, its names resolved; meet compares the type it
+     stands for, as statics reads it (utyp_to_ty_and_info_map). */
+  let read =
+    Typ.close(ctx, ann)
+    |> Typ.forget_projectors
+    |> Typ.unbound_to_unknown(ctx);
+  switch (Typ.meet(ctx, read, ana)) {
   | Some(_) => None
   | None =>
     let go = (ann, ana) => misfit_part(ctx, ~ann, ~ana);
@@ -769,53 +762,32 @@ let rec misfit_part =
         )
       | _ => None
       };
-    /* Step into the bodies of matching `Rec` or `Poly` binders: alpha-rename
-       ana's binder to ann's (keeping ann's ids intact), bind it abstractly
-       in ctx (as Typ.meet does, so Var(t) meets only itself), and recurse.
-       Returns None (mark whole) if renaming would shadow or capture. */
-    let shadows = name =>
-      Option.is_some(Ctx.lookup_tvar(ctx, name))
-      || Ctx.is_base_typ(TyVar.of_written(TyVar.written(name)));
-    let under_binder = (ann_tp, ann_body, ana_tp, ana_body) =>
-      switch (TPat.tyvar_of_utpat(ann_tp), TPat.tyvar_of_utpat(ana_tp)) {
-      | (Some(ann_name), Some(ana_name)) =>
-        if (shadows(ann_name)) {
-          None;
-        } else if (TyVar.equal(ann_name, ana_name)) {
-          let ctx = Typ.bind_named(ctx, ~name=ann_name, ann_tp, Abstract);
-          misfit_part(ctx, ~ann=ann_body, ~ana=ana_body);
-        } else if (List.mem(
-                     Typ.free_vars(~bound=[ana_name], ana_body),
-                     ann_name,
-                     ~equal=TyVar.equal,
-                   )) {
-          None;
-        } else {
-          let ana_body =
-            Typ.subst(Typ.temp(Var(ann_name)), ana_tp, ana_body);
-          let ctx = Typ.bind_named(ctx, ~name=ann_name, ann_tp, Abstract);
-          misfit_part(ctx, ~ann=ann_body, ~ana=ana_body);
-        }
-      | (Some(ann_name), None) =>
-        if (shadows(ann_name)
-            || List.mem(
-                 Typ.free_vars(ana_body),
-                 ann_name,
-                 ~equal=TyVar.equal,
-               )) {
-          None;
-        } else {
-          let ctx = Typ.bind_named(ctx, ~name=ann_name, ann_tp, Abstract);
-          misfit_part(ctx, ~ann=ann_body, ~ana=ana_body);
-        }
-      | (None, Some(ana_name)) =>
-        if (List.mem(Typ.free_vars(ana_body), ana_name, ~equal=TyVar.equal)) {
-          None;
-        } else {
-          misfit_part(ctx, ~ann=ann_body, ~ana=ana_body);
-        }
-      | (None, None) => misfit_part(ctx, ~ann=ann_body, ~ana=ana_body)
+    /* Step into the bodies of matching `Rec` or `Poly` binders under ann's
+       binder, opened (as Typ.meet opens binders, so it meets only itself).
+       Both bodies refer to their binder by number, so entering both under
+       ann's binder reads ana's references to its own binder as ann's
+       written name. None (mark whole) where the misfit could not be said
+       in ann's terms: ann's binder is `?` and ana's body uses its binder,
+       or ann's binder names a base type, which it cannot bind. */
+    let under_binder = (ann_tp, ann_body, ana_tp, ana_body) => {
+      let uses_binder = (tp, body) => {
+        let o = Typ.open_binder(ctx, tp);
+        List.exists(Typ.free_vars(o.enter(body)), ~f=x =>
+          Option.is_none(Ctx.lookup_tvar(ctx, x))
+          && Option.is_some(Ctx.lookup_tvar(o.ctx, x))
+        );
       };
+      switch (TPat.tyvar_of_utpat(ann_tp)) {
+      | Some(name)
+          when Ctx.is_base_typ(TyVar.of_written(TyVar.written(name))) =>
+        None
+      | None when uses_binder(ana_tp, ana_body) => None
+      | Some(_)
+      | None =>
+        let o = Typ.open_binder(ctx, ann_tp);
+        misfit_part(o.ctx, ~ann=o.enter(ann_body), ~ana=o.enter(ana_body));
+      };
+    };
     let within =
       switch (ann.term, Typ.weak_head_normalize(ctx, ana).term) {
       | (Parens(inner), _)
@@ -908,10 +880,7 @@ let mark_misfit_ascription =
         [
           ExpectationMismatch({
             ana,
-            syn:
-              Typ.strip_wrappers(part)
-              |> Typ.desugar_sig(ctx)
-              |> ana_skip_explicit_nonlabel,
+            syn: Typ.strip_wrappers(part) |> ana_skip_explicit_nonlabel,
             written_size:
               switch (Typ.strip_wrappers(part).term) {
               | Prod(entries) => Some(List.length(entries))
@@ -1139,6 +1108,7 @@ module type ExpressionStatics = {
       ~inferred_label: option(string)=?,
       ~label_sort: bool=?,
       ~dot_labels: list(string)=?,
+      ~cls: Cls.t=?,
       ~mark_mismatch: bool=?,
       ~written_size: int=?,
       Map.t

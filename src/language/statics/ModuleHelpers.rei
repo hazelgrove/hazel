@@ -1,22 +1,36 @@
-type value_export = {
-  name: Var.t,
-  pat: Pat.t,
-};
-type lowered = {
-  expanded: Exp.t,
-  value_exports: list(value_export),
-};
+/* Module exports and the expectations supplied by a closed signature. */
+
 let collect_module_refs_in_typ: (Ctx.t, Id.t, Typ.t) => CoCtx.t;
-let collect_pat_type_refs:
-  (Ctx.t, Grammar.pat_t(IdTagged.IdTag.t)) => CoCtx.t;
-let mpat_to_pat: MPat.t => Pat.t;
-let single_bound_var: Pat.t => option(Var.t);
-let type_exports_alias_type: list((Var.t, Typ.t)) => option(Typ.t);
-let collect_type_exports: (Ctx.t, list(Mod.t)) => list((Var.t, Typ.t));
-let lower: (~ana: Typ.t=?, list(Mod.t)) => lowered;
-let reclassify_expanded_module_items:
-  (list(Mod.t), StaticsBase.Map.t) => StaticsBase.Map.t;
-let module_actual_type:
-  (~ctx: Ctx.t, list(value_export), StaticsBase.Map.t) => Typ.t;
-let module_elab: (~module_exp_id: Id.t, Exp.t) => Exp.t;
-let moduleexp_elab: (~def_elab_direct: Exp.t, Exp.t) => Exp.t;
+let collect_pat_type_refs: (Ctx.t, Pat.t) => CoCtx.t;
+let declared_type_names: list(Mod.t) => list(Var.t);
+let type_declared_later: (Var.t, list(Mod.t)) => bool;
+let expected_members:
+  (~ctx: Ctx.t, ~declared: list(Var.t), list(Sig.t)) => list(Sig.member);
+
+/* The pattern type and the signature members it checks. */
+type pat_expectation =
+  pri {
+    ty: Typ.t,
+    names: list(Var.t),
+  };
+let expected_pat_type:
+  (~ctx: Ctx.t, list(Sig.member), Pat.t) => option(pat_expectation);
+
+/* Keep the last binding of each member name and kind. */
+let exports: list(Sig.t) => list(Sig.t);
+let missing_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
+/* The items of the list the analyzed signature declares. */
+let declared_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
+let extra_members: (~ana_items: list(Sig.t), list(Sig.t)) => list(Var.t);
+let has_hole_binder: list(Mod.t) => bool;
+
+/* Use the expected type for disagreements already reported on an item. */
+let sealed:
+  (
+    ~ctx: Ctx.t,
+    ~expected: list(Sig.member),
+    ~checked: list(Var.t),
+    ~mismatched_types: list(Var.t),
+    list(Sig.t)
+  ) =>
+  list(Sig.t);

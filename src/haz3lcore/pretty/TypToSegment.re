@@ -9,7 +9,9 @@ let prepare = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
   let (typ, _) =
     typ
     |> Typ.forget_tokens
-    |> Typ.desugar_sig(Ctx.empty)
+    /* A fold is how the editor shows a written type: a type shown in the
+       inspector or a message is the one it hides (#2177) */
+    |> Typ.forget_projectors
     |> ExpToSegment.parenthesize_typ(
          ~parenthesization=settings.parenthesization,
          ~show_filters=settings.show_filters,

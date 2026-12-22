@@ -1,4 +1,6 @@
-[@deriving (show({ with_path: false }), sexp, yojson)]
+/* Lexical bindings used by statics, in scope order. */
+
+[@deriving sexp]
 type custom_statics =
   | ToLvs
   | ProjectLabels
@@ -6,76 +8,112 @@ type custom_statics =
   | OmitAllLabels
   | GroupByLabel
   | SelectLabels;
-[@deriving (show({ with_path: false }), sexp, yojson)]
+
 type kind =
   | Singleton(TermBase.typ_t)
   | Abstract;
-[@deriving (show({ with_path: false }), sexp, yojson)]
+
 type var_entry = {
-  name: Var.t,
-  id: Util.Id.t,
+  /* A value is named by its binding site (see Typ.bind_var), as a type
+     variable is: a type's path root names its binder exactly (`m` in
+     `m.T`), so a later `m` cannot capture it. An expression looks a value
+     up by its written name. */
+  name: TyVar.t,
+  id: Id.t,
   typ: TermBase.typ_t,
   custom_statics: option(custom_statics),
 };
-[@deriving (show({ with_path: false }), sexp, yojson)]
+
 type tvar_entry = {
   name: TyVar.t,
-  id: Util.Id.t,
+  id: Id.t,
   kind,
 };
-type node_or_list =
-  | Node(Virtual_dom.Vdom.Node.t)
-  | List(list(Virtual_dom.Vdom.Node.t));
-[@deriving (show({ with_path: false }), sexp, yojson)]
+
+[@deriving (sexp, yojson)]
 type entry =
   | VarEntry(var_entry)
   | ConstructorEntry(var_entry)
   | TVarEntry(tvar_entry)
   | LivelitEntry(LivelitCtx.raw_livelit);
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type t = {
-  use_mode: option(Operators.mode),
-  entries: list(entry),
-};
+type t =
+  pri {
+    use_mode: option(Operators.mode), // None if elaboration has already occurred
+    entries: list(entry),
+  };
+
+/* Entries are newest first. The use mode is absent after elaboration. */
+let of_entries: (~use_mode: option(Operators.mode)=?, list(entry)) => t;
 let empty: t;
+let empty_pre_elaboration: t;
+let empty_post_elaboration: t;
+
+/* Bind names already resolved to their sites by Typ.bind_tvar/bind_var. */
 let extend: (t, entry) => t;
 let extend_tvar: (t, tvar_entry) => t;
-let extend_alias: (t, TyVar.t, Util.Id.t, TermBase.Typ.t) => t;
+let extend_alias: (t, TyVar.t, Id.t, TermBase.Typ.t) => t;
+let add_ctrs: (t, TyVar.t, TermBase.Typ.sum_map) => t;
+let set_use_mode: (t, option(Operators.mode)) => t;
+
+/* Index the builtin entries, the tail every statics ctx ends in, so a
+   lookup that reaches them answers in constant time. Builtins calls this
+   once, on the list it never changes afterwards; a lookup recognizes the
+   tail by physical equality. */
 let index_tail: list(entry) => unit;
-/* Whether lookups in CTX reach the indexed tail (for tests). */
+
+/* Whether lookups in a ctx reach the indexed tail (for tests). */
 let ends_in_indexed_tail: t => bool;
+
+/* [retail(~from, ~onto)] maps a ctx whose entries end in the list [from]
+   (physically: a ctx some analysis consed onto it) to the same ctx with
+   that tail swapped for [onto], and anything else to None. Rebuilt
+   prefixes are shared, so mapping every ctx of a subtree costs the number
+   of distinct prefix cells. */
+let retail: (~from: list(entry), ~onto: list(entry), t) => option(t);
+
 let lookup_tvar: (t, TyVar.t) => option(kind);
-let lookup_tvar_id: (t, TyVar.t) => option(Util.Id.t);
+let lookup_tvar_id: (t, TyVar.t) => option(Id.t);
+let lookup_alias: (t, TyVar.t) => option(TermBase.Typ.t);
+let is_alias: (t, TyVar.t) => bool;
+let is_abstract: (t, TyVar.t) => bool;
 let lookup_livelit: (t, string) => option(LivelitCtx.raw_livelit);
-let get_id: entry => Util.Id.t;
+let lookup_ctr: (t, string) => option(var_entry);
+
+/* Expressions look up written names; resolved type paths use exact names. */
 let lookup_var: (t, string) => option(var_entry);
+let lookup_var_named: (t, TyVar.t) => option(var_entry);
 let newest_var_or_ctr:
   (t, string) =>
   option(
     [
+      | `Var(var_entry)
       | `Ctr(var_entry)
+    ],
+  );
+let newest_tvar_or_var:
+  (t, TyVar.t) =>
+  option(
+    [
+      | `TVar(tvar_entry)
       | `Var(var_entry)
     ],
   );
-let lookup_ctr: (t, string) => option(var_entry);
-/* [retail(~from, ~onto)] maps a ctx whose entries end in the list FROM
-   (physically: a ctx some analysis consed onto it) to the same ctx with
-   that tail swapped for ONTO, and anything else to None. It is for
-   repairing every ctx of an analyzed subtree at once, so the rebuilt
-   prefixes are memoized and shared: mapping them all costs the number of
-   distinct prefix cells, not the sum of their lengths. */
-let retail: (~from: list(entry), ~onto: list(entry), t) => option(t);
-let is_alias: (t, TyVar.t) => bool;
-let is_abstract: (t, TyVar.t) => bool;
-let lookup_alias: (t, TyVar.t) => option(TermBase.Typ.t);
-let add_ctrs: (t, TyVar.t, TermBase.Typ.sum_map) => t;
-let set_use_mode: (t, option(Operators.mode)) => t;
+
+/* The next level for opening a type binder in this context. */
+let open_level: t => int;
+let get_id: entry => Id.t;
+let get_var_entries: t => list(var_entry);
+let binding_of: (t, Var.t) => Binding.t;
+let is_base_typ: TyVar.t => bool;
+
+/* Remove as many oldest entries as prefix_ctx contains; no prefix check. */
 let subtract_prefix: (t, t) => option(t);
+/* ctx_after must extend ctx_before. */
 let added_bindings: (t, t) => t;
 let filter_shadowed: t => t;
 let filter_stepper_filter_variables: t => t;
-let is_base_typ: TyVar.t => bool;
-let empty_pre_elaboration: t;
-let empty_post_elaboration: t;
-let binding_of: (t, Var.t) => Binding.t;
-let get_var_entries: t => list(var_entry);
+
+let pp_custom_statics: (Format.formatter, custom_statics) => unit;
+let pp_entry: (Format.formatter, entry) => unit;
