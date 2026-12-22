@@ -183,6 +183,33 @@ let test_roll_open_type = () => {
   wrong(T_Unroll, "|- unroll(z) : " ++ unrolled("c"), ["|- z : " ++ t]);
 };
 
+let test_contexts = () => {
+  /* A hypothesis that is there already, and spacing. */
+  correct(Implies_I, "[A] |- A ==> B", ["[A] |- B"]);
+  correct(Implies_I, "[ A ] |- ( A ) ==> B", ["[A] |- B"]);
+  /* Any order. */
+  correct(Implies_I, "[A] |- B ==> A", ["[A, B] |- A"]);
+  correct(Implies_I, "[A] |- B ==> A", ["[B, A] |- A"]);
+  correct(And_I, "[A, B] |- A /\\ B", ["[B, A] |- A", "[A, B] |- B"]);
+  let id = "(fun x -> x) : (Num -> Num)";
+  correct(
+    T_Fun,
+    "[y : Bool] |- " ++ id,
+    ["[(y : Bool), (x : Num)] |- x : Num"],
+  );
+  /* A new x replaces the old one wherever that is. */
+  let outer = "[(y : Bool), (x : Bool)] |- ";
+  correct(T_Fun, outer ++ id, ["[(y : Bool), (x : Num)] |- x : Num"]);
+  wrong(T_Fun, outer ++ id, ["[(y : Bool), (x : Bool)] |- x : Num"]);
+  wrong(
+    T_Fun,
+    outer ++ id,
+    ["[(x : Num), (y : Bool), (x : Bool)] |- x : Num"],
+  );
+  wrong(Implies_I, "[A] |- B ==> A", ["[B] |- A"]);
+  wrong(Implies_I, "[A] |- B ==> A", ["[A, B, C] |- A"]);
+};
+
 let tests = (
   "DerivationRules",
   [
@@ -198,5 +225,6 @@ let tests = (
     test_case("S_If_GT synthesizes the branches", `Quick, test_s_if_gt),
     test_case("E_LetPair substitutes at once", `Quick, test_e_let_pair),
     test_case("unrolling an open type", `Quick, test_roll_open_type),
+    test_case("contexts are sets of hypotheses", `Quick, test_contexts),
   ],
 );

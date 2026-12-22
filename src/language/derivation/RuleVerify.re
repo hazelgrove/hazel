@@ -45,6 +45,15 @@ type failure =
 
 exception Unreachable;
 
+/* Whether two occurrences of a spec-side variable matched the same thing. */
+let agree = (syntax: Drv.Any.t, syntax': Drv.Any.t): bool =>
+  switch (syntax, syntax') {
+  | (Exp({ term: Ctx(ctx), _ }), Exp({ term: Ctx(ctx'), _ })) =>
+    Drv.Exp.eq_ctx(ctx, ctx')
+  | (Exp(_) | Pat(_) | Typ(_) | TPat(_), _) =>
+    Drv.Any.eq(syntax, syntax', ~skip_hole=false)
+  };
+
 /* Walk a spec term and the concrete syntax in lockstep:
    - atomic specs (e.g. [Truth]) must match the syntax exactly;
    - spec-side [Var(name)]s are looked up in [map] and either bound, or
@@ -66,7 +75,7 @@ let rec go_spec: ((map, list(failure)), specced) => (map, list(failure)) =
     switch (Map.find(map, s)) {
     | Some((_, syntax') as specced') => (
         map,
-        Drv.Any.eq(syntax, syntax', ~skip_hole=false)
+        agree(syntax, syntax')
           ? res : [NotEqual(specced, specced'), ...res],
       )
     | None => (Map.set(map, ~key=s, ~data=specced), res)
@@ -402,8 +411,7 @@ let go_test = (map: map, test: test): option(failure) => {
     | NotLt(a, b) => go(a) >= go(b)
     | NotEq(a, b) => go(a) != go(b)
     | EqExp(a, b) => Drv.Exp.eq(go(a), go(b), ~skip_hole=false)
-    | EqCtx(a, b) =>
-      List.equal(Drv.Exp.eq(~skip_hole=false), go(a), go(b))
+    | EqCtx(a, b) => Drv.Exp.eq_ctx(go(a), go(b))
     | EqTyp(a, b) => Drv.Typ.eq(go(a), go(b), ~skip_hole=false)
     | Mem(a, b) => Drv.Exp.mem_ctx(go(a), go(b))
     | Subset(a, b) => Drv.Exp.subset_ctx(go(a), go(b))

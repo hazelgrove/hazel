@@ -127,6 +127,8 @@ and Exp: {
 
   let subset_ctx: (list(t), list(t)) => bool;
 
+  let eq_ctx: (list(t), list(t)) => bool;
+
   let cons_ctx: (list(t), t) => list(t);
 } = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -525,28 +527,15 @@ and Exp: {
       y,
     );
 
-  let rec splice_on_exist = (p, l) =>
-    switch (l) {
-    | [] => []
-    | [hd, ...tl] =>
-      eq(p, hd, ~skip_hole=false) ? l : splice_on_exist(p, tl)
-    };
+  let mem_ctx = (p, ctx) => List.exists(ctx, ~f=eq(p, ~skip_hole=false));
 
-  let mem_ctx = (p, l) => !List.is_empty(splice_on_exist(p, l));
+  let subset_ctx = (ctx1, ctx2) => List.for_all(ctx1, ~f=mem_ctx(_, ctx2));
 
-  let rec subset_ctx = (s, l) =>
-    switch (s, l) {
-    | ([], _) => true
-    | (_, []) => false
-    | ([hd, ...tl], l) =>
-      switch (splice_on_exist(hd, l)) {
-      | [] => false
-      | [_, ...tl'] => subset_ctx(tl, tl')
-      }
-    };
+  let eq_ctx = (ctx1, ctx2) =>
+    subset_ctx(ctx1, ctx2) && subset_ctx(ctx2, ctx1);
 
-  /* Insert [p] into the sorted context [ctx]. Quadratic in the size of
-     [ctx] — fine for the small contexts seen in student derivations. */
+  /* Add [p] to the context [ctx], in place of what [ctx] says about the same
+     expression. The place it gets is only for display: a context is a set. */
   let cons_ctx = (ctx, p) => {
     let cmp = p' => show(p) < show(p');
     let eq = eq(~skip_hole=false);
@@ -555,15 +544,14 @@ and Exp: {
       | (HasType(a, _), HasType(b, _)) => eq(a, b)
       | (Syn(a, _), Syn(b, _)) => eq(a, b)
       | (Ana(a, _), Ana(b, _)) => eq(a, b)
-      | _ => String.equal(show(p), show(p'))
+      | _ => eq(p, p')
       };
     let rec insert =
       fun
       | [] => [p]
-      | [hd, ...tl] when eq_key(hd) => [p, ...tl]
       | [hd, ...tl] when cmp(hd) => [p, hd, ...tl]
       | [hd, ...tl] => [hd, ...insert(tl)];
-    insert(ctx);
+    ctx |> List.filter(~f=p' => !eq_key(p')) |> insert;
   };
 }
 and Pat: {
