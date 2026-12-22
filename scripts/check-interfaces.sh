@@ -18,6 +18,7 @@ CDPATH= cd -- "$ROOT"
 ALLOWLIST='
 # Executables and entrypoints: nothing links against them.
 src/CLI/Cli.re
+src/web/HazelLib.re
 src/web/Main.re
 src/web/Migrate_exercises.re
 src/web/Worker.re
