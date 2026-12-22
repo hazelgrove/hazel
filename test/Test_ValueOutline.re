@@ -471,6 +471,68 @@ let test_drawer_width_floor = () => {
   };
 };
 
+/* Shift+Left/Right resizes what is indicated: a later sample that was
+   dragged to a width of its own, otherwise the whole probe. */
+let test_resize_indicated = () =>
+  switch (Test_DynamicTypInfer.first_probe_samples_and_ctx(root_leaf)) {
+  | ([sample, ..._], _) =>
+    let show_action = a =>
+      Sexplib.Sexp.to_string(ProbeProj.sexp_of_action(a));
+    let model = {
+      ...ProbeProj.init_probe_model,
+      drawer_width: Some(60),
+    };
+    let resize = (~first, step) =>
+      show_action(
+        ProbeProj.DrawerHeight.resize(
+          model,
+          ~first,
+          ~indicated=Some(sample),
+          step,
+        ),
+      );
+    let probe = w => show_action(SetDrawerWidth(w, None));
+    let own = w => show_action(ChangeLength(sample.id, w));
+    let first = Some(sample.id);
+    let another = Some(sample.id + 1);
+    check(
+      string,
+      "a later sample without its own width",
+      probe(64),
+      resize(~first=another, 4),
+    );
+    Hashtbl.set(
+      ProbeProj.SampleLength.lengths,
+      ~key=sample.id,
+      ~data=min_width + 10,
+    );
+    Fun.protect(
+      ~finally=
+        () => Hashtbl.remove(ProbeProj.SampleLength.lengths, sample.id),
+      () => {
+        check(
+          string,
+          "a later sample's own width",
+          own(min_width + 14),
+          resize(~first=another, 4),
+        );
+        check(
+          string,
+          "stops at the floor",
+          own(min_width),
+          resize(~first=another, -40),
+        );
+        check(
+          string,
+          "the first sample's width is the probe's",
+          probe(56),
+          resize(~first, -4),
+        );
+      },
+    );
+  | ([], _) => fail("no sample")
+  };
+
 /* A long list inside a record; a root tuple too wide to open; a root
    leaf that isn't a group. */
 let nested_long = {|let squares: Int -> [Int] = fun n -> if n == 0 then [] else squares(n - 1) @ [n * n] in ^^probe((xs = squares(300), y = 1))|};
@@ -653,6 +715,11 @@ let tests = (
       test_reset_restores_drawer,
     ),
     test_case("drawer width floor", `Quick, test_drawer_width_floor),
+    test_case(
+      "Shift+arrows resize the indicated sample",
+      `Quick,
+      test_resize_indicated,
+    ),
     test_case("other shapes", `Quick, test_other_shapes),
     test_case("rows fit the width", `Quick, test_rows_fit_width),
     test_case("fit stays within the cap", `Quick, test_fit_within_cap),

@@ -462,6 +462,32 @@ module DrawerHeight = {
     );
   };
 
+  /* Widens the drawer's samples by `step` columns: the probe's width,
+     unless the indicated sample has one of its own, which is then what
+     changes. */
+  let resize =
+      (
+        model: probe_model,
+        ~first: option(int),
+        ~indicated: option(Sample.t),
+        step: int,
+      )
+      : action =>
+    switch (indicated) {
+    | Some(s)
+        when !Option.equal(Int.equal, first, Some(s.id))
+             && SampleLength.is_explicit(s) =>
+      ChangeLength(
+        s.id,
+        max(ValueOutline.min_width, sample_width(model, ~first, s) + step),
+      )
+    | Some(_)
+    | None =>
+      let width =
+        Option.value(model.drawer_width, ~default=Settings.s^.drawer.width);
+      SetDrawerWidth(width + step, None);
+    };
+
   let folds = (model: probe_model): ValueOutline.folds => {
     opened: model.folds,
     shown: model.shown,
@@ -1913,15 +1939,17 @@ let key_handler =
     Many([Stop_propagation, Prevent_default]);
   | D(("ArrowRight" | "ArrowLeft") as dir)
       when key.shift == Down && drawer_mode_active =>
-    /* in the drawer, the probe's sample width, 4 columns a step */
-    let width =
-      Option.value(
-        ctx.model.drawer_width,
-        ~default=ctx.settings.drawer.width,
-      );
+    /* in the drawer, 4 columns a step */
     let step = dir == "ArrowRight" ? 4 : (-4);
     Many([
-      local(SetDrawerWidth(width + step, None)),
+      local(
+        DrawerHeight.resize(
+          ctx.model,
+          ~first=ctx.first_sample,
+          ~indicated=indicated_sample(ctx),
+          step,
+        ),
+      ),
       Stop_propagation,
       Prevent_default,
     ]);

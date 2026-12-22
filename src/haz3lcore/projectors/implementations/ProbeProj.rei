@@ -133,6 +133,16 @@ module DrawerHeight: {
      first, its own if it was resized. */
   let sample_width:
     (probe_model, ~first: option(int), Language.Sample.t) => int;
+  /* What Shift+Left/Right does, by columns: resizes the indicated sample if
+     it has a width of its own, otherwise the probe. */
+  let resize:
+    (
+      probe_model,
+      ~first: option(int),
+      ~indicated: option(Language.Sample.t),
+      int
+    ) =>
+    action;
 };
 let cursor_clss:
   (
