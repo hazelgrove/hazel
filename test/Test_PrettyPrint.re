@@ -1478,6 +1478,16 @@ let incomplete_tile_tests = [
     ~expected="let x =\nlet y = 2 in\ny",
     (),
   ),
+  /* Too long for the line, and still not broken: a linebreak inside the
+     header could be read as the place of a missing delimiter */
+  test_format_seg(
+    ~name="if/then without else, long header not broken apart",
+    ~input=
+      "if the_condition_has_a_name_long_enough_to_push_the_closing_then_past_the_width then 1",
+    ~expected=
+      "if the_condition_has_a_name_long_enough_to_push_the_closing_then_past_the_width then 1",
+    (),
+  ),
   /* A lone trailing hole is deliberately put on its own line by
      body_doc (as for complete forms), so the space is not kept here. */
   test_format_seg(
