@@ -502,10 +502,12 @@ Parameterized type aliases inside modules export their full representation
 through the module's labeled-tuple type. See `docs/modules.md` for the full
 mechanics; the parameterized-types specifics:
 
-- `ModuleHelpers.collect_type_exports` handles `Param(head, params)` tpats
-  by building a `TypAbs`-chain over the params (wrapped in `Rec` for
-  self-referential definitions) and `Ctx.extend_alias`-ing it with the
-  matching `(Type, …) -> Type` kind.
+- A declaration means the same inside a module as in an expression:
+  `TypeDecl.resolve` gives both `TyAlias` and
+  `ModuleHelpers.collect_type_exports` the alias's type function (a
+  `TypAbs`-chain over the parameters of a `Param(head, params)` tpat, wrapped
+  in `Rec` for self-referential definitions) and its `(Type, …) -> Type`
+  kind.
 - `M.T(Int)` requires `dot` to bind tighter than the type-level postfix
   `T(args)` (`type_sum_ap`). `Precedence.dot` is set to a smaller (=
   tighter) value than `type_sum_ap` so qualified type access binds first.

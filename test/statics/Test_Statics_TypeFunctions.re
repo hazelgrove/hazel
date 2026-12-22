@@ -961,6 +961,21 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
       },
     ),
     test_case(
+      "a kind error in an alias is marked once, also when a module exports it",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          {|type T(a) = a(Int) in let outside : T(Bool) = true in outside|},
+          {|module M = { type T(a) = a(Int); let z = 1 } in let outside : M.T(Bool) = true in outside|},
+          {|module M = { type T(a) = + A + B(a(Int), T(a)); let z = 1 } in let outside : M.T(Bool) -> Int = fun x -> 1 in outside|},
+          {|module M = { type O = (Int, Option); let z = 1 } in let outside : M.O = (1, true) in outside|},
+        ],
+        ~f=src =>
+        check(int, src, 1, List.length(errors(statics(parse_exp(src)))))
+      )
+    ),
+    test_case(
       "option_bind's callback returns an option",
       `Quick,
       () => {
