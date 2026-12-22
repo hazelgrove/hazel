@@ -1124,13 +1124,10 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
           );
         },
       ),
-    test_case(
-      "Statics checks a type applied to a sum in a pattern's ascription",
-      `Quick,
-      () => {
-        let _ = statics(parse_exp({|fun (?: (Float((+ A(Bool))))) -> ""|}));
-        ();
-      },
+    synthesizes(
+      "a type applied to a sum in a pattern's ascription (#1626)",
+      {|fun (?: (Float((+ A(Bool))))) -> ""|},
+      Some(FTemp.Typ.(arrow(unknown(Internal), string()))),
     ),
     // These overflowed Typ.normalize and raised Not_found respectively, so
     // reaching a type at all is the regression being pinned.
