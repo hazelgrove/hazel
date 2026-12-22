@@ -110,23 +110,23 @@ let is_split_point = (~root: Sort.t, c: string, z: Zipper.t): bool =>
   && List.is_empty(z.relatives.ancestors)
   && List.is_empty(Zipper.local_missing_shards(z))
   && (
-    /* The last tile, in one pass with no copy of the prefix. */
+    /* The last tile, unless a projector follows it, in one pass with no
+       copy of the prefix. */
     switch (
       List.fold(fst(z.relatives.siblings), ~init=None, ~f=(last, p) =>
         switch (p) {
-        | Tile(_)
-        | Projector(_) => Some(p)
+        | Tile(t) => Some(t)
+        | Projector(_) => None
         | Secondary(_)
         | Grout(_) => last
         }
       )
     ) {
-    | Some(Tile(t)) =>
+    | Some(t) =>
       switch (snd(Tile.nibs(t))) {
       | { shape: Concave(_), sort } => Sort.equal(sort, root)
       | { shape: Convex, _ } => false
       }
-    | Some(Projector(_) | Secondary(_) | Grout(_))
     | None => false
     }
   );
