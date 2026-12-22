@@ -295,6 +295,8 @@ module rec Exp: {
       | Label(s)
       | Constructor(s, None) => dot(of_menhir_ast(e1), label(s))
       | EmptyHole => dot(of_menhir_ast(e1), empty_hole())
+      /* A tip that names no field is ill-sorted whatever its form, so it stays
+         whole in a MultiHole, as MakeTerm keeps it. */
       | e2' =>
         dot(of_menhir_ast(e1), multi_hole([Exp(of_menhir_ast(e2'))]))
       };
@@ -344,6 +346,8 @@ module rec Exp: {
         )
       | TupleExp(l) when List.mem(l, AST.Deferral, ~equal=Poly.equal) =>
         deferred_ap(of_menhir_ast(e1), List.map(~f=of_ap_arg, l))
+      /* Only a `_` makes a partial application, so an argument of any other
+         form makes an ordinary one. */
       | _ =>
         ap(
           Language.Operators.Forward,
@@ -847,6 +851,8 @@ and ModItem: {
     /* An invalid token in module position stays Mod.Invalid (not ModExp), as
        in MakeTerm. */
     | ModItemExp(InvalidExp(s)) => invalid(s)
+    /* Any expression can be a member; only the two above have a form of their
+       own in this sort. */
     | ModItemExp(e) => mod_exp(Exp.of_menhir_ast(e))
     | ModItemModule(mp, e) =>
       module_mod(MPat.of_menhir_ast(mp), Exp.of_menhir_ast(e))

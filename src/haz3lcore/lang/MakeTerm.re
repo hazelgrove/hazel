@@ -1646,6 +1646,8 @@ and mod_term: unsorted => TermBase.Mod.term = {
         /* As in every other sort. A token has no children, so `hole` would
            make it an empty hole and lose its text. */
         | Invalid(s) => ret(Invalid(s))
+        /* Any expression can be a member; only the holes above have a form of
+           their own in this sort. */
         | _ => ret(ModExp(e))
         };
       }

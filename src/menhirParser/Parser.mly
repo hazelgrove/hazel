@@ -15,6 +15,7 @@ let sumterm_of_typ (t : typ) : sumterm =
 let splice_sumterm (s : sumterm) : sumtype =
   match s with
   | BadEntry (SumTyp inner) -> inner
+  (* Only a bare inner sum has entries to give; anything else is one entry. *)
   | s -> [s]
 
 (* Entries anywhere in a sum list can carry a nested SumTyp, not just the
