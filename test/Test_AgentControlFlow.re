@@ -759,6 +759,10 @@ let test_eval_gate_gives_up_after_budget = () => {
 
 /* Settled evaluation: no wait, flag consumed on the first dispatch. */
 let test_eval_gate_settled_dispatches = () => {
+  /* The gate also waits for debounced statics, which an earlier test may have
+     left pending: its timer can't fire while the suite runs. */
+  CodeWithStatics.StaticsDebounce.timer_id := None;
+  CodeWithStatics.StaticsDebounce.force_on_next := false;
   Agent.Update.max_eval_wait_attempts := 3;
   let agent = with_pending_dispatch(Agent.Utils.init());
   let chat_id = agent.chat_system.current;
