@@ -254,6 +254,7 @@ let nested_typs = {
     t => "Int -> " ++ t,
     t => "{type t = " ++ t ++ "; let b : t}",
     t => "{let a : " ++ t ++ "}",
+    t => "{let (a, b) : " ++ t ++ "}",
   ];
   List.concat_map(forms, ~f=outer =>
     List.map(forms, ~f=inner => outer(inner("Bool")))
