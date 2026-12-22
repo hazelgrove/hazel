@@ -1,13 +1,17 @@
 # Performance
 
-Two things watch Hazel's performance in CI:
+Three things watch Hazel's performance in CI:
 
 - **The budgets** in `test/evaluator/Test_PerfBudgets.re`, part of the quick
   suite and so of the required `Fast checks`. They hold the evaluator's work on
   small benchmark programs (the steps it takes and the term nodes it builds) to
   a ratchet. A count is the same on every run, so it can fail a build without
-  false alarms. **They are the merge gate.** See
+  false alarms. See
   the [test README](../test/README.md#performance-budgets).
+- **The scaling check** in `bench/scaling/`, also part of the quick suite, and
+  so a merge gate too. It fails when the work a stage does grows faster with
+  the size of the program than it should. See
+  [Scaling benchmarks](#scaling-benchmarks), below.
 - **The performance report**, below: wider and noisier, and advisory only.
 
 This page is the one full description of the report. The files that make it
@@ -317,3 +321,70 @@ benchmark as JSON the same way.
   program's reuse plan before and after (`ReusePass.reuse_pass`).
 - **Something got faster:** good. If it is a budget program, lower the budget
   (`Test_PerfBudgets` will insist).
+
+## Scaling benchmarks
+
+A budget catches a slower constant on one program. The scaling check catches a
+wrong growth rate, such as nested `let`s taking 4^depth passes (#2603), which a
+small program can hide. It is the first slice of
+[#2771](https://github.com/hazelgrove/hazel/issues/2771).
+
+`bench/scaling/families.re` holds the program **families**, each a generator of
+programs of size `n`. For each, `bench/scaling/scaling.re` doubles `n` up to the
+family's largest size and counts the work of six stages: `parse` (text to
+zipper), `make term`, `statics` (with elaboration), `syntax` (`CachedSyntax`),
+`eval` (cold), and `edit`, a digit typed into the middle of a program that is
+already open, through `Editor.Update` with the previous state.
+
+**Work** is a count, not a time: V8's block coverage of the bundle, which is how
+often each function, loop body and branch ran (`bench/scaling/count_work.js`).
+It sees what the evaluator's step count cannot, such as a step that merges a
+whole map. To make the counts exact, V8's optimizing compilers are off, the
+random seed is pinned, and `bench/scaling/run.js` gives each family a process of
+its own, so that memo tables do not carry over. The numbers can still differ a
+little between versions of Node and between builds with different flags; the
+growth rates hardly do.
+
+**The growth rate** is the `k` for which `a + b * n^k` passes through the last
+three sizes. Including the fixed cost `a` lets small programs show their growth.
+A stage fails when `k` is more than `tolerance` above what is expected of it: 1,
+linear, for every stage. (An edit should be near 0, but the editor still redoes
+statics and the syntax cache for the whole program, so it is held to 1 for now.)
+A stage that is far past its limit stops its family early, so that an
+exponential bug fails in seconds rather than hanging.
+
+Run it with `dune build @scaling`. To see every count for some families, build
+the bundle and name them:
+
+```sh
+dune build ./bench/scaling/scaling.bc.js
+node bench/scaling/run.js _build/default/bench/scaling/scaling.bc.js \
+  "let chain" "nested lets"
+```
+
+### When it fails
+
+The message gives the family, the stage, the work at each size and the factor
+for each doubling. Look for something done once per part of the program that
+itself walks the whole program: a list lookup by index, a map rebuilt at each
+level of nesting, a definition analyzed more than once.
+
+If the growth cannot be avoided for now, add the stage to `known` in
+`scaling.re` with the exponent to hold it to and a comment saying why. `known`
+also lists what was already growing too fast when the check was added. When one
+of those is fixed the check fails until its entry is deleted, which records the
+improvement.
+
+### Adding a family
+
+1. Add an entry to `Families.all` in `bench/scaling/families.re`: a name; `text`,
+   the program of size `n`; `edit_after`, a piece of that text about halfway
+   through, after which the edit types a digit; and `largest`, a power of two.
+   If `bench/` or a test already has a generator for it, use that one.
+2. Vary one thing. A program that gets both longer and deeper does not say which
+   of the two costs too much.
+3. Run the family by name and read its counts. Each doubling should settle
+   towards x2. Choose `largest` (64 for most) so that the fit has settled but
+   the family takes no more than two or three seconds.
+4. If a stage already grows too fast, that is a finding: report it, and add it
+   to `known`.
