@@ -1405,7 +1405,6 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     | ([(_id, (F(Compound(ModBody)), [Sig(body)]))], []) =>
       /* SigBody: parse signature body, similar to ModBody in exp_term */
       switch (body) {
-      | { term: EmptyHole, _ } => ret(Sig([]))
       | { annotation: { ids, _ }, term: MultiHole(_) } =>
         adopted_ids := ids @ adopted_ids^;
         (Sig(flatten_sig(body)), ids);
@@ -1645,13 +1644,14 @@ and mod_term: unsorted => TermBase.Mod.term = {
       switch (tm) {
       | Bin(_)
       | Pre(_)
-      | Post(_) when !holds_item => ModExp(e)
-      | _ => hole(tm)
+      | Post(_) => holds_item ? hole(tm) : ModExp(e)
+      | Op(_) => hole(tm)
       };
     /* Keep face/invalid tiles: kids_of_unsorted is empty for a leaf
        invalid, so Mod.hole would erase the token and `{ o^o }` would
        disagree with Menhir. */
     | Invalid(s) => Invalid(s)
+    /* every other expression is an item as it stands */
     | _ => ModExp(e)
     };
   };

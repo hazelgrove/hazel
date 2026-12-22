@@ -821,6 +821,8 @@ and parenthesize_mod_item =
     | If(_, _, body)
     | Projector(_, body)
     | DynamicErrorHole(body, _) => ends_in_seq(body)
+    /* closed by a delimiter of its own, or its last operand binds tighter
+       than `;` and so has its parens already */
     | _ => false
     };
   let opens_item = (e: Exp.t): bool =>
@@ -829,6 +831,7 @@ and parenthesize_mod_item =
     | Theorem(_)
     | TyAlias(_)
     | ModuleExp(_) => true
+    /* no other form starts with a word that opens an item */
     | _ => false
     };
   let payload = (~bare=false, e: Exp.t): Exp.t => {
