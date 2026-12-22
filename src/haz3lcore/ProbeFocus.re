@@ -105,6 +105,14 @@ let caret_nearest_ephemeral =
   };
 };
 
+let clear_pending_probe_cursor = (z: Zipper.t): Zipper.t =>
+  Zipper.update_refractors(z, r =>
+    {
+      ...r,
+      pending_probe_cursor: None,
+    }
+  );
+
 /* Case 1: a pending cursor → first pending id with samples. Case 2: no pending
  * but the cursor went stale (structural edit) → caret-nearest probe. A pin skips
  * case 2 (preserve pinned context) but still resolves case 1. */
@@ -121,27 +129,22 @@ let resolve_pending_probe_cursor =
     switch (z.refractors.pending_probe_cursor) {
     | Some(ids)
         when !List.exists(~f=id => ProbePerform.has_probe(id, z), ids) =>
-      Zipper.update_refractors(z, r =>
-        {
-          ...r,
-          pending_probe_cursor: None,
-        }
-      )
+      clear_pending_probe_cursor(z)
     | _ => z
     };
-  let (target_ids, is_pending) =
+  let target_ids =
     switch (z.refractors.pending_probe_cursor) {
-    | Some(ids) => (Some(ids), true)
+    | Some(ids) => Some(ids)
     | None =>
       if (cursor_is_aligned(~dynamics, z) || !ProbePerform.auto_focus(z)) {
-        (None, false);
+        None;
       } else {
         let all_ids =
           List.map(~f=fst, Id.Map.to_alist(z.refractors.multis.ephemerals))
           @ List.map(~f=fst, z.refractors.manuals);
         switch (all_ids) {
-        | [] => (None, false)
-        | _ => (Some(all_ids), false)
+        | [] => None
+        | _ => Some(all_ids)
         };
       }
     };
@@ -192,22 +195,31 @@ let resolve_pending_probe_cursor =
             Sample.capture_of_sample(sample),
             ap_id,
           );
-        Zipper.update_refractors(z, r =>
-          {
-            ...r,
-            pending_probe_cursor: None,
-          }
-        );
-      | None =>
-        Zipper.update_refractors(z, r =>
-          {
-            ...r,
-            pending_probe_cursor: None,
-          }
-        )
+        clear_pending_probe_cursor(z);
+      | None => clear_pending_probe_cursor(z)
       };
-    | None => if (is_pending) {z} else {z}
+    | None => z
     };
+  };
+};
+
+/* Give up a request none of whose probes has samples once a run is over: their
+ * code never ran, and while the request stands the focus aligns to nothing else.
+ * Only for a request that stood before this upkeep: one made during it can be
+ * for new probes, which the next run is the first to sample. */
+let drop_unsampled_request =
+    (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t => {
+  let has_samples = id =>
+    switch (Dynamics.Map.lookup(id, dynamics)) {
+    | Some([_, ..._]) => true
+    | Some([])
+    | None => false
+    };
+  switch (z.refractors.pending_probe_cursor) {
+  | Some(ids) when !List.exists(~f=has_samples, ids) =>
+    clear_pending_probe_cursor(z)
+  | Some(_)
+  | None => z
   };
 };
 
@@ -268,7 +280,7 @@ type progress =
 
 /* A pin is dropped only on a finished run's samples. A focus request waits
  * until no more samples are coming, so Step into or a new probe still lands
- * after a timeout. */
+ * after a timeout; if by then its probes have none, it is over. */
 let editor_effects =
     (
       ~is_edited: bool,
@@ -289,6 +301,7 @@ let editor_effects =
     };
   let only_if = (ok, f) => ok ? f : Fn.id;
   z
+  |> only_if(settle_focus, drop_unsampled_request(~dynamics))
   |> ProbePerform.remove_colliding_probes(~syntax)
   |> only_if(judge_pin, drop_dead_pin(~dynamics))
   |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)

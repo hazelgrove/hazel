@@ -274,9 +274,8 @@ let request_after_edit = (name, autoprobe_mode) =>
       );
       /* Anything else that recalculates meanwhile, such as an earlier run's
          result arriving, must see that statics are still waiting. */
-      Web.CodeWithStatics.StaticsDebounce.force_on_next := true;
-      let cell = cell_calculate(~is_edited=false, ~queued, cell);
-      Web.CodeWithStatics.StaticsDebounce.force_on_next := false;
+      let cell =
+        cell_calculate(~is_edited=false, ~statics_mode=Defer, ~queued, cell);
       check(
         bool,
         "other recalculations leave the request waiting",
@@ -308,6 +307,40 @@ let request_after_edit = (name, autoprobe_mode) =>
       );
     },
   );
+
+let zipper_of = (~zipper_init=?, code: string): Haz3lcore.Zipper.t =>
+  switch (Haz3lcore.Parser.to_zipper(~root=Exp, ~zipper_init?, code)) {
+  | Some(z) => z
+  | None => fail("Failed to parse: " ++ code)
+  };
+
+let set_zipper = (cell: Web.CellEditor.Model.t, z): Web.CellEditor.Model.t => {
+  ...cell,
+  editor: {
+    ...cell.editor,
+    editor: Haz3lcore.Editor.Model.mk(~root=Exp, z),
+  },
+};
+
+let has_request = (cell: Web.CellEditor.Model.t): bool =>
+  Option.is_some(cell_zipper(cell).refractors.pending_probe_cursor);
+
+/* One cycle of a mode that defers statics. The timer it starts never fires
+   here: the tests run without returning to the event loop. */
+let consume = (~is_edited) =>
+  Web.CodeWithStatics.StaticsDebounce.consume(~is_edited, ~schedule_refresh=() =>
+    ()
+  );
+/* The debounce is the whole page's, so its own tests take it and leave it at
+   rest, as a consumed refresh does. */
+let with_debounce = (f: unit => unit) => {
+  let settle = () => {
+    Web.CodeWithStatics.StaticsDebounce.force_on_next := true;
+    ignore(consume(~is_edited=false));
+  };
+  settle();
+  Exn.protect(~f, ~finally=settle);
+};
 
 let tests = (
   "Evaluator.StreamingFocus",
@@ -749,7 +782,6 @@ late|},
       `Quick,
       () => {
         let queued = ref([]);
-        let waiting = Web.CodeWithStatics.StaticsDebounce.force_on_next;
         let z =
           switch (
             Haz3lcore.Parser.to_zipper(
@@ -785,12 +817,10 @@ late|},
         };
         let cell =
           cell_calculate(~is_edited=true, ~statics_mode=Defer, ~queued, cell);
-        waiting := true;
         let cell =
           cell
           |> deliver(~queued)
-          |> cell_calculate(~is_edited=false, ~queued);
-        waiting := false;
+          |> cell_calculate(~is_edited=false, ~statics_mode=Defer, ~queued);
         check(
           bool,
           "while statics wait the pin is not judged",
@@ -812,6 +842,186 @@ late|},
           Option.is_none(pinned(cell_zipper(cell))),
         );
       },
+    ),
+    test_case(
+      "A focus request on code that never ran is given up on the result",
+      `Quick,
+      () => {
+        let queued = ref([]);
+        let z =
+          zipper_of(
+            {|let f = fun x -> ^^probe(x * 10) in
+let g = fun x -> ^^probe(x + 1) in g(1)|},
+          );
+        let cell =
+          Web.CellEditor.Model.mk(Haz3lcore.Editor.Model.mk(~root=Exp, z))
+          |> cell_calculate(~is_edited=true, ~queued)
+          |> deliver(~queued)
+          |> cell_calculate(~is_edited=false, ~queued);
+        let never_run =
+          switch (
+            List.filter(z.refractors.manuals, ~f=((id, _)) =>
+              List.is_empty(cell_samples(cell, id))
+            )
+          ) {
+          | [(id, _)] => id
+          | _ => fail("expected one probe without samples")
+          };
+        /* a focus on a call that no sample is in */
+        let stale: CallStack.t = [
+          {
+            id: Id.mk(),
+            name: None,
+            fn_def_id: None,
+          },
+        ];
+        let focus_is_stale = cell =>
+          Poly.equal(
+            cell_zipper(cell).refractors.sample_focus.call_stack,
+            stale,
+          );
+        let request = z =>
+          Haz3lcore.Zipper.update_refractors(z, r =>
+            {
+              ...r,
+              pending_probe_cursor: Some([never_run]),
+              sample_focus: {
+                ...r.sample_focus,
+                call_stack: stale,
+                index: 0,
+              },
+            }
+          );
+        let cell =
+          zipper_of(~zipper_init=cell_zipper(cell), " + g(2)")
+          |> request
+          |> set_zipper(cell)
+          |> cell_calculate(~is_edited=true, ~statics_mode=Defer, ~queued);
+        check(bool, "it waits for the statics", true, has_request(cell));
+        let cell =
+          cell_calculate(
+            ~is_edited=false,
+            ~statics_mode=Force,
+            ~queued,
+            cell,
+          );
+        check(bool, "it waits for the re-run", true, has_request(cell));
+        let cell =
+          Web.CellEditor.Update.update(
+            ~settings=Web.Settings.Model.init,
+            ResultAction(UpdateStreamingEval(IncrEval.empty_outbox)),
+            cell,
+          ).
+            model
+          |> cell_calculate(~is_edited=false, ~queued);
+        check(bool, "it waits while that streams", true, has_request(cell));
+        check(bool, "and the focus with it", true, focus_is_stale(cell));
+        let cell =
+          cell
+          |> deliver(~queued)
+          |> cell_calculate(~is_edited=false, ~queued);
+        check(bool, "on the result it is over", false, has_request(cell));
+        check(
+          bool,
+          "and the focus aligns to a call that ran",
+          false,
+          focus_is_stale(cell),
+        );
+        /* clicking the probe once everything has run */
+        let cell =
+          cell_zipper(cell)
+          |> request
+          |> set_zipper(cell)
+          |> cell_calculate(~is_edited=false, ~queued);
+        check(bool, "no re-run", true, List.is_empty(queued^));
+        check(bool, "a later one is over at once", false, has_request(cell));
+      },
+    ),
+    /* Adding a probe is no edit of the program, and the finished run it starts
+       from has no samples for it: it must not count as code that never ran. */
+    test_case(
+      "A focus request on a new probe waits for its first run",
+      `Quick,
+      () => {
+        let queued = ref([]);
+        let z = zipper_of("let f = fun x -> ^^probe(x * 10) in f(1)");
+        let manuals = z.refractors.manuals;
+        let probe_id =
+          switch (manuals) {
+          | [(id, _)] => id
+          | _ => fail("expected one probe")
+          };
+        let with_manuals = (manuals, z) =>
+          Haz3lcore.Zipper.update_refractors(z, r =>
+            {
+              ...r,
+              manuals,
+            }
+          );
+        let cell =
+          Web.CellEditor.Model.mk(
+            Haz3lcore.Editor.Model.mk(~root=Exp, with_manuals([], z)),
+          )
+          |> cell_calculate(~is_edited=true, ~queued)
+          |> deliver(~queued)
+          |> cell_calculate(~is_edited=false, ~queued);
+        let cell =
+          cell_zipper(cell)
+          |> with_manuals(manuals)
+          |> Haz3lcore.ProbePerform.set_pending_probe([probe_id])
+          |> set_zipper(cell)
+          |> cell_calculate(~is_edited=false, ~queued);
+        check(bool, "a run for it", true, !List.is_empty(queued^));
+        check(bool, "the request waits for it", true, has_request(cell));
+        let cell =
+          cell
+          |> deliver(~queued)
+          |> cell_calculate(~is_edited=false, ~queued);
+        check(bool, "on the result it resolves", false, has_request(cell));
+        check(
+          bool,
+          "to the new probe's sample",
+          true,
+          Poly.equal(
+            cell_zipper(cell).refractors.sample_focus.call_stack,
+            List.hd_exn(cell_samples(cell, probe_id)).call_stack,
+          ),
+        );
+      },
+    ),
+    /* A recalculation during the wait must learn that statics are still to
+       come, and the mode is all that tells a cell. */
+    test_case("Statics stay deferred until the debounce fires", `Quick, () =>
+      with_debounce(() => {
+        let mode = testable(Fmt.nop, Web.StaticsMode.equal);
+        check(mode, "at rest", Normal, consume(~is_edited=false));
+        check(mode, "an edit", Defer, consume(~is_edited=true));
+        check(mode, "a recalculation", Defer, consume(~is_edited=false));
+        Web.CodeWithStatics.StaticsDebounce.force_on_next := true;
+        check(mode, "the refresh", Force, consume(~is_edited=false));
+        check(mode, "after it", Normal, consume(~is_edited=false));
+      })
+    ),
+    /* Derivation exercises never defer statics: their mode is always Normal. */
+    test_case("Another mode's waiting statics hold no request", `Quick, () =>
+      with_debounce(() => {
+        let queued = ref([]);
+        let z = zipper_of("let f = fun x -> ^^probe(x * 10) in f(1)");
+        let probe_ids = List.map(z.refractors.manuals, ~f=fst);
+        /* a code exercise's edit, just before the switch */
+        ignore(consume(~is_edited=true));
+        let cell =
+          Web.CellEditor.Model.mk(
+            Haz3lcore.Editor.Model.mk(
+              ~root=Exp,
+              Haz3lcore.ProbePerform.set_pending_probe(probe_ids, z),
+            ),
+          )
+          |> cell_calculate(~is_edited=true, ~queued)
+          |> deliver(~queued)
+          |> cell_calculate(~is_edited=false, ~queued);
+        check(bool, "it resolves on the result", false, has_request(cell));
+      })
     ),
     request_after_edit("", Off),
     request_after_edit(", with Auto Probe", All),
