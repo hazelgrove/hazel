@@ -281,14 +281,57 @@ module rec Exp: {
     | TupLabel(e1, e2) => tup_label(of_menhir_ast(e1), of_menhir_ast(e2))
     | Dot(e1, e2) =>
       /* Peel singleton tuples before classifying the field tip, as MakeTerm
-         does. Parens stay: a parenthesized tip is not a field name in either
-         parser, so `x.(y)` is a MultiHole. */
+         does, and the marks a term can carry: `x.<<y ? `DivideByZero`>>` still
+         names `y`. Parens stay: a parenthesized tip is not a field name in
+         either parser, so `x.(y)` is a MultiHole. */
       let rec peel_dot_rhs = (e: AST.exp): AST.exp =>
         switch (e) {
         | TupleExp([inner])
-        | IndicationExp(inner) => peel_dot_rhs(inner)
-        /* Only those two wrap a field name; any other form is the tip. */
-        | _ => e
+        | IndicationExp(inner)
+        | DynamicErrorHole(inner, _) => peel_dot_rhs(inner)
+        | TupleExp([] | [_, _, ..._])
+        | ParenExp(_)
+        | Atom(_)
+        | Var(_)
+        | LivelitName(_)
+        | Constructor(_)
+        | ListExp(_)
+        | BinExp(_)
+        | UnOp(_)
+        | Let(_)
+        | Theorem(_)
+        | ProofObject(_)
+        | Fun(_)
+        | ForallExp(_)
+        | CaseExp(_)
+        | Label(_)
+        | ExplicitNonlabel
+        | TupLabel(_)
+        | Dot(_)
+        | ApExp(_)
+        | PipelineExp(_)
+        | FixF(_)
+        | Asc(_)
+        | EmptyHole
+        | BinHole(_)
+        | Filter(_)
+        | BuiltinFun(_)
+        | Undefined
+        | Seq(_)
+        | Test(_)
+        | HintedTest(_)
+        | Deferral
+        | TypFun(_)
+        | Cons(_)
+        | ListConcat(_)
+        | If(_)
+        | InvalidExp(_)
+        | TypAp(_)
+        | TyAlias(_)
+        | Use(_)
+        | TupleExtension(_)
+        | Module(_)
+        | ModuleExp(_) => e
         };
       switch (peel_dot_rhs(e2)) {
       | Var(s)

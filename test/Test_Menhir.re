@@ -2153,6 +2153,20 @@ let found_parse = [
       };
     },
   ),
+  /* A field name marked with an error is still the field's name. */
+  test_case("Dot with a marked field name converts as field", `Quick, () =>
+    check(
+      testable(Fmt.using(Exp.show, Fmt.string), same_reading),
+      "the field",
+      Fresh.Exp.(dot(var("x"), label("y"))),
+      Grammar.map_exp_annotation(
+        _ => IdTagged.IdTag.fresh(),
+        Conversion.Exp.of_menhir_ast(
+          Interface.parse_program("x.<<y ? `DivideByZero`>>"),
+        ),
+      ),
+    )
+  ),
   /* Shrink/`~rev` must map every core typ provenance into a Menhir AST form. */
   test_case(
     "Conversion.Typ.of_core Unknown provenances",
