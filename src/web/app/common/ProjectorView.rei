@@ -61,7 +61,6 @@ module Model: {
   let indication:
     (option(Haz3lcore.Indicated.piece), Util.Id.t) =>
     option(Util.Direction.t);
-  let stack_gap: int;
   let offside_base:
     (~offset: int, Haz3lcore.Measured.measurement, Haz3lcore.Measured.t) => int;
   let mk_status:
