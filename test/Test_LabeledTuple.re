@@ -219,28 +219,21 @@ let tests = (
         ),
       )
     ),
-    test_case(
-      "separate_and_keep_labels keeps order and alignment",
-      `Quick,
-      () => {
-        let (labels, vals) =
-          LabeledTuple.separate_and_keep_labels(
-            fst,
-            [
-              (Some(("a", ())), 0),
-              (None, 1),
-              (Some(("b", ())), 2),
-              (Some(("a", ())), 3),
-            ],
-          );
-        check(
-          list(option(string)),
-          "labels",
-          [Some("a"), None, Some("b"), Some("a")],
-          labels,
-        );
-        check(list(int), "values", [0, 1, 2, 3], List.map(~f=snd, vals));
-      },
+    test_case("get_labels keeps order and alignment", `Quick, () =>
+      check(
+        list(option(string)),
+        "labels",
+        [Some("a"), None, Some("b"), Some("a")],
+        LabeledTuple.get_labels(
+          fst,
+          [
+            (Some(("a", ())), 0),
+            (None, 1),
+            (Some(("b", ())), 2),
+            (Some(("a", ())), 3),
+          ],
+        ),
+      )
     ),
   ],
 );

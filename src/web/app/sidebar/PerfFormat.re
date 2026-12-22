@@ -127,16 +127,16 @@ let scale =
     (~columns: list(column('data)), rows: list(row('data)))
     : Core.Time_ns.Span.t =>
   rows
-  |> Stdlib.List.to_seq
-  |> Stdlib.Seq.concat_map((r: row('data)) =>
+  |> Sequence.of_list
+  |> Sequence.concat_map(~f=(r: row('data)) =>
        switch (r) {
-       | Group(_) => Stdlib.Seq.empty
+       | Group(_) => Sequence.empty
        | Row(data) =>
-         columns |> Stdlib.List.to_seq |> Stdlib.Seq.map(c => c.cell(data))
+         columns |> Sequence.of_list |> Sequence.map(~f=c => c.cell(data))
        }
      )
-  |> Stdlib.Seq.filter_map(heat_span)
-  |> Stdlib.Seq.fold_left(Core.Time_ns.Span.max, Core.Time_ns.Span.zero);
+  |> Sequence.filter_map(~f=heat_span)
+  |> Sequence.fold(~init=Core.Time_ns.Span.zero, ~f=Core.Time_ns.Span.max);
 
 /* --- rendering: the only part that knows about markup --- */
 
@@ -237,7 +237,7 @@ let table_node =
       Node.tr(
         List.map(~f=c => node_of_cell(~scale, c.cell(data)), columns),
       )
-    | Group({kind, label}) =>
+    | Group({ kind, label }) =>
       Node.tr([
         Node.td(
           ~attrs=[
@@ -248,8 +248,8 @@ let table_node =
         ),
       ])
     };
-  div(
-    ~attrs=[clss(["perf-scroll"])],
+  div_c(
+    "perf-scroll",
     [
       Node.table(
         ~attrs=[clss(["perf-table"])],
@@ -262,11 +262,9 @@ let table_node =
   );
 };
 
-let empty = (msg: string): Node.t =>
-  div(~attrs=[clss(["perf-empty"])], [text(msg)]);
+let empty = (msg: string): Node.t => div_c("perf-empty", [text(msg)]);
 
-let note = (msg: string): Node.t =>
-  div(~attrs=[clss(["perf-note"])], [text(msg)]);
+let note = (msg: string): Node.t => div_c("perf-note", [text(msg)]);
 
 /* The legend the heat tables carry: what the reddest cell stands for. */
 let scale_note =

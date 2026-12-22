@@ -940,6 +940,24 @@ let insertion_tests = [
     ~acts=mk({|string_capitalize¦1)|}) @ [Insert("(")],
     ~goal={|string_capitalize(¦1)|},
   ),
+  /* Regression for #2373: the () glommed from ( and an orphan ) replaces
+     the ) and its grout, rather than sitting beside stale convex grout
+     (?¦()). Fixed by #2392 (put_down_core keeps the caret Outer). */
+  test(
+    ~name="Glom ( onto orphan ) leaves no stale grout (#2373)",
+    ~acts=[Insert(")")] @ mv_l(1) @ [Insert("(")],
+    ~goal={|(¦)|},
+  ),
+  test(
+    ~name="Move out of ( glommed onto orphan ) (#2373)",
+    ~acts=[Insert(")")] @ mv_l(1) @ [Insert("(")] @ mv_l(1),
+    ~goal={|¦()|},
+  ),
+  test(
+    ~name="Glom ( onto orphan ) operand in a binop (#2373)",
+    ~acts=mk({|1 + )¦|}) @ mv_l(1) @ [Insert("(")] @ mv_r(1),
+    ~goal={|1 + ()¦|},
+  ),
   /* Regression for #2074. */
   test(
     ~name="Tuple label keyword-expanding to `let` doesn't crash",
@@ -1704,8 +1722,7 @@ else f|});
   ),
   test(
     ~name="Move to right from selection",
-    ~acts=
-      mk({|¦(1,2,3,4,5)|}) @ [Action.Select(Term(Current))] @ mv_r(1),
+    ~acts=mk({|¦(1,2,3,4,5)|}) @ [Action.Select(Term(Current))] @ mv_r(1),
     ~goal={|(1,2,3,4,5)¦|},
   ),
   test(
@@ -1730,32 +1747,27 @@ else f|});
   ),
   test(
     ~name="Select term when on comma in tuple selects whole tuple",
-    ~acts=
-      mk({|let x = 1 in (x, 1,¦ ?)|}) @ [Action.Select(Term(Current))],
+    ~acts=mk({|let x = 1 in (x, 1,¦ ?)|}) @ [Action.Select(Term(Current))],
     ~goal={|let x = 1 in §(x, 1, ?)¦|},
   ),
   test(
     ~name="Move to left from selection starting at left",
-    ~acts=
-      mk({|¦(1,2,3,4,5)|}) @ [Action.Select(Term(Current))] @ mv_l(1),
+    ~acts=mk({|¦(1,2,3,4,5)|}) @ [Action.Select(Term(Current))] @ mv_l(1),
     ~goal={|¦(1,2,3,4,5)|},
   ),
   test(
     ~name="Move to left from selection starting at right",
-    ~acts=
-      mk({|(1,2,3,4,5)¦|}) @ [Action.Select(Term(Current))] @ mv_l(1),
+    ~acts=mk({|(1,2,3,4,5)¦|}) @ [Action.Select(Term(Current))] @ mv_l(1),
     ~goal={|¦(1,2,3,4,5)|},
   ),
   test(
     ~name="Move to right from selection starting at right",
-    ~acts=
-      mk({|(1,2,3,4,5)¦|}) @ [Action.Select(Term(Current))] @ mv_r(1),
+    ~acts=mk({|(1,2,3,4,5)¦|}) @ [Action.Select(Term(Current))] @ mv_r(1),
     ~goal={|(1,2,3,4,5)¦|},
   ),
   test(
     ~name="Move to right from selection starting at right",
-    ~acts=
-      mk({|¦(1,2,3,4,5)|}) @ [Action.Select(Term(Current))] @ mv_r(1),
+    ~acts=mk({|¦(1,2,3,4,5)|}) @ [Action.Select(Term(Current))] @ mv_r(1),
     ~goal={|(1,2,3,4,5)¦|},
   ),
   test(
@@ -1902,8 +1914,7 @@ else f|});
   test(
     ~name="Triple-click on single-char infix: select full expression",
     ~acts=
-      mk({|1 ¦+ 2|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|1 ¦+ 2|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
     ~goal={|§1 + 2¦|},
   ),
   /* --- Tile edge Smart(2): select indicated child, not delimiter --- */
@@ -1936,8 +1947,7 @@ else f|});
   test(
     ~name="Triple-click outside nested parens: select outer term",
     ~acts=
-      mk({|((c))¦|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|((c))¦|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
     ~goal={|§((c))¦|},
   ),
   test(
@@ -2058,15 +2068,13 @@ else f|});
   test(
     ~name="Triple-click on operand in binary op: select expression",
     ~acts=
-      mk({|1 + ¦2|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|1 + ¦2|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
     ~goal={|§1 + 2¦|},
   ),
   test(
     ~name="Triple-click on left operand: select expression",
     ~acts=
-      mk({|¦1 + 2|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|¦1 + 2|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
     ~goal={|§1 + 2¦|},
   ),
   test(
@@ -2079,8 +2087,7 @@ else f|});
   test(
     ~name="Triple-click on identifier in binary op: select expression",
     ~acts=
-      mk({|¦x + y|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|¦x + y|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
     ~goal={|§x + y¦|},
   ),
   /* --- Smart(3) for let expressions --- */
@@ -2109,8 +2116,7 @@ else f|});
   test(
     ~name="Triple-click on inner term in nested parens: select inner paren",
     ~acts=
-      mk({|((¦c))|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|((¦c))|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
     ~goal={|(§(c)¦)|},
   ),
   /* --- Smart(2) and Smart(3) for function application --- */
@@ -2237,14 +2243,12 @@ else f|});
   ),
   test(
     ~name="Cmd+D on function name: select fn, then escalate to app",
-    ~acts=
-      mk({|¦f(x)|}) @ [Select(Term(Current)), Select(Term(Current))],
+    ~acts=mk({|¦f(x)|}) @ [Select(Term(Current)), Select(Term(Current))],
     ~goal={|§f(x)¦|},
   ),
   test(
     ~name="Cmd+D on arg inside app: select arg, then app",
-    ~acts=
-      mk({|f(¦x)|}) @ [Select(Term(Current)), Select(Term(Current))],
+    ~acts=mk({|f(¦x)|}) @ [Select(Term(Current)), Select(Term(Current))],
     ~goal={|§f(x)¦|},
   ),
   test(
@@ -2303,8 +2307,7 @@ else f|});
   test(
     ~name="Cmd+D inside tuple element: select element, then parens",
     ~acts=
-      mk({|(1, ¦2, 3)|})
-      @ [Select(Term(Current)), Select(Term(Current))],
+      mk({|(1, ¦2, 3)|}) @ [Select(Term(Current)), Select(Term(Current))],
     ~goal={|§(1, 2, 3)¦|},
   ),
   test(
@@ -2575,8 +2578,7 @@ else f|});
   test(
     ~name="Cmd+D in chained binop: x to x+y (left assoc)",
     ~acts=
-      mk({|¦x + y + z|})
-      @ [Select(Term(Current)), Select(Term(Current))],
+      mk({|¦x + y + z|}) @ [Select(Term(Current)), Select(Term(Current))],
     ~goal={|§x + y¦ + z|},
   ),
   test(
@@ -3147,8 +3149,7 @@ let shard_theft_tests = [
   test_complete(
     ~name="Prepend type before existing type",
     ~acts=
-      mk({|¦type T = Int in T|})
-      @ string_to_ltr_actions("type S = Bool in "),
+      mk({|¦type T = Int in T|}) @ string_to_ltr_actions("type S = Bool in "),
     ~goal={|type S = Bool in ¦type T = Int in T|},
   ),
   /* Delete leading char of keyword, retype it.
@@ -3499,9 +3500,7 @@ let wrap_selection_tests = [
   test(
     ~name="Wrap single number in brackets",
     ~acts=
-      mk({|¦42|})
-      @ [Action.Select(Term(Current))]
-      @ [Action.Insert("[")],
+      mk({|¦42|}) @ [Action.Select(Term(Current))] @ [Action.Insert("[")],
     ~goal={|[§42¦]|},
   ),
   test(
@@ -3617,9 +3616,7 @@ let unwrap_quote_tests = [
   test(
     ~name="Delete at closing delimiter boundary unwraps",
     ~acts=
-      mk({|"hello"¦|})
-      @ mv_l(1)
-      @ [Action.Destruct(Local(Right, ByChar))],
+      mk({|"hello"¦|}) @ mv_l(1) @ [Action.Destruct(Local(Right, ByChar))],
     ~goal={|hello¦|},
   ),
   /* --- Roundtrip with wrapping --- */
@@ -3761,7 +3758,7 @@ and tile_sorts_of_piece = (p: Piece.t): list((string, Sort.t)) =>
       List.map(~f=tok => (tok, Tile.mold(t).out), Tile.label(t));
     let child_sorts = List.concat_map(~f=tile_sorts_of_seg, t.children);
     label_sorts @ child_sorts;
-  | Projector({syntax, _}) => tile_sorts_of_piece(syntax)
+  | Projector({ syntax, _ }) => tile_sorts_of_piece(syntax)
   | Grout(_)
   | Secondary(_) => []
   };
@@ -4400,9 +4397,7 @@ let char_selection_tests = [
         testable(Fmt.string, String.equal),
         "clipboard",
         selected,
-        copied_text(
-          parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after),
-        ),
+        copied_text(parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after)),
       );
     },
   ),
@@ -4417,9 +4412,7 @@ let char_selection_tests = [
         testable(Fmt.string, String.equal),
         "clipboard",
         selected,
-        copied_text(
-          parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after),
-        ),
+        copied_text(parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after)),
       );
     },
   ),
@@ -4434,9 +4427,7 @@ let char_selection_tests = [
         testable(Fmt.string, String.equal),
         "clipboard",
         selected,
-        copied_text(
-          parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after),
-        ),
+        copied_text(parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after)),
       );
     },
   ),
@@ -4451,9 +4442,7 @@ let char_selection_tests = [
         testable(Fmt.string, String.equal),
         "clipboard",
         selected,
-        copied_text(
-          parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after),
-        ),
+        copied_text(parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after)),
       );
     },
   ),
@@ -4834,8 +4823,7 @@ let multi_delim_selection_bug_tests = [
   test(
     ~name=
       "Bug B5: Move(Right) after multi-char grow from Inner(2) lands at Inner(5)",
-    ~acts=
-      mk({|var¦iable + 1|}) @ sel_r(3) @ [Move(Local(Right, ByChar))],
+    ~acts=mk({|var¦iable + 1|}) @ sel_r(3) @ [Move(Local(Right, ByChar))],
     ~goal={|variab¦le + 1|},
   ),
   test(
@@ -4899,7 +4887,7 @@ let test_caret_and_backpack = (~name, ~acts, ~goal): test_case(_) =>
         "backpack empty (labels: "
         ++ String.concat(
              ~sep=",",
-             List.map(~f=t => String.concat(~sep="", Tile.label(t)), bp),
+             List.map(~f=t => String.concat(Tile.label(t)), bp),
            )
         ++ ")",
         0,
@@ -4936,9 +4924,7 @@ let multi_delim_backpack_tests = [
   test_caret_and_backpack(
     ~name="Backpack ByChar: Inner(2) of 'then' + sel_r(1) + Move(Left)",
     ~acts=
-      mk({|if x the¦n y else z|})
-      @ sel_r(1)
-      @ [Move(Local(Left, ByChar))],
+      mk({|if x the¦n y else z|}) @ sel_r(1) @ [Move(Local(Left, ByChar))],
     ~goal={|if x the¦n y else z|},
   ),
   test_caret_and_backpack(
@@ -5456,26 +5442,22 @@ let smart_selection_tests = [
   /* D. Shrinking */
   test(
     ~name="smart: shrink from token-phase pops whole piece",
-    ~acts=
-      mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_smart_l(1),
+    ~acts=mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_smart_l(1),
     ~goal={|let §hello ¦= 1 in hello|},
   ),
   test(
     ~name="smart: shrink back to single-piece restores original anchor",
-    ~acts=
-      mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_smart_l(2),
+    ~acts=mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_smart_l(2),
     ~goal={|let he§llo¦ = 1 in hello|},
   ),
   test(
     ~name="smart: char-shrink continues with restored anchor",
-    ~acts=
-      mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_smart_l(3),
+    ~acts=mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_smart_l(3),
     ~goal={|let he§ll¦o = 1 in hello|},
   ),
   test(
     ~name="smart: full grow+shrink round-trips through round-up",
-    ~acts=
-      mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_smart_l(5),
+    ~acts=mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_smart_l(5),
     ~goal={|let he¦llo = 1 in hello|},
   ),
   test(
@@ -6038,8 +6020,7 @@ let grapheme_tests = [
   ),
   test(
     ~name="Backspace the emoji itself, string with left sibling",
-    ~acts=
-      mk({|1 + "a😀"¦|}) @ mv_l(1) @ [Destruct(Local(Left, ByChar))],
+    ~acts=mk({|1 + "a😀"¦|}) @ mv_l(1) @ [Destruct(Local(Left, ByChar))],
     ~goal={|1 + "a¦"|},
   ),
   test(
@@ -6109,7 +6090,7 @@ let grapheme_tests = [
         Zipper.unselect_and_zip(~erase_buffer=true, z)
         |> List.filter_map(~f=(p: Piece.t) =>
              switch (p) {
-             | Tile(t) => Some(String.concat(~sep="", Tile.label(t)))
+             | Tile(t) => Some(String.concat(Tile.label(t)))
              | _ => None
              }
            );
@@ -6126,12 +6107,7 @@ let grapheme_tests = [
         [{|café|}],
         tiles(mk({|café¦|})),
       );
-      check(
-        list(string),
-        "CJK name",
-        [{|日本語|}],
-        tiles(mk({|日本語¦|})),
-      );
+      check(list(string), "CJK name", [{|日本語|}], tiles(mk({|日本語¦|})));
       check(
         list(string),
         "name led by an emoji",
@@ -6173,18 +6149,8 @@ let grapheme_tests = [
       };
       /* `#a😀b#` is five clusters but six columns */
       check(pair(int, int), "comment", (6, 7), cols({|#a😀b#¦|}));
-      check(
-        pair(int, int),
-        "cjk comment",
-        (8, 9),
-        cols({|#日本語#¦|}),
-      );
-      check(
-        pair(int, int),
-        "string literal",
-        (6, 6),
-        cols({|"a😀b"¦|}),
-      );
+      check(pair(int, int), "cjk comment", (8, 9), cols({|#日本語#¦|}));
+      check(pair(int, int), "string literal", (6, 6), cols({|"a😀b"¦|}));
     },
   ),
 ];
@@ -6252,23 +6218,14 @@ let pending_delim_tests = [
  * delimiter by its backup mold, so a `-` or `=` carrying a real infix mold
  * must not read as one. */
 let rec find_tile = (tok: string, seg: Segment.t): option(Tile.t) =>
-  List.fold_left(
-    ~f=
-      (acc, p: Piece.t) =>
-        switch (acc, p) {
-        | (Some(_), _) => acc
-        | (None, Tile(t)) when Tile.has_label(t, [tok]) => Some(t)
-        | (None, Tile(t)) =>
-          List.fold_left(
-            ~f=
-              (acc, kid) => Option.is_none(acc) ? find_tile(tok, kid) : acc,
-            ~init=None,
-            t.children,
-          )
-        | (None, _) => None
-        },
-    ~init=None,
-    seg,
+  List.find_map(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Tile(t) when Tile.has_label(t, [tok]) => Some(t)
+    | Tile(t) => List.find_map(t.children, ~f=find_tile(tok))
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => None
+    }
   );
 
 let test_delim_prefix = (~name, ~acts, ~tok, ~expect): test_case(_) =>
@@ -6315,6 +6272,77 @@ let delim_prefix_class_tests = [
     ~acts=mk({|fun (a=x) -> x¦|}),
     ~tok="=",
     ~expect=false,
+  ),
+];
+
+/* Probe the term ending at the caret, edit it, and check what the probe is
+ * on afterwards: ProbeText brackets that code as ⟦code⟧. */
+let probe_survives = (name, ~start, ~edit, ~expected) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z = mk(start) |> perform(Zipper.init());
+      let z = perform(z, [Action.Probe(ToggleManual), ...edit]);
+      check(
+        testable(Fmt.string, String.equal),
+        "probe text",
+        expected ++ "     ≡ ∅",
+        ProbeText.of_zipper(~probe_map=Language.Sample.Map.empty, z),
+      );
+    },
+  );
+
+let backspace = Action.Destruct(Local(Left, ByChar));
+
+let shard_merge_tests = [
+  probe_survives(
+    "Probe survives backspacing the argument of f(x) (#2410)",
+    ~start="f(x)¦",
+    ~edit=mv_l(1) @ [backspace],
+    ~expected="⟦f()⟧",
+  ),
+  probe_survives(
+    "Probe survives forward-deleting the argument",
+    ~start="f(x)¦",
+    ~edit=mv_l(2) @ [Action.Destruct(Local(Right, ByChar))],
+    ~expected="⟦f()⟧",
+  ),
+  probe_survives(
+    "Probe survives in a call written with a space",
+    ~start="f (x)¦",
+    ~edit=mv_l(1) @ [backspace],
+    ~expected="⟦f ()⟧",
+  ),
+  probe_survives(
+    "Probe survives deleting a selected tuple argument",
+    ~start="f(x, y)¦",
+    ~edit=mv_l(1) @ sel_l(4) @ [backspace],
+    ~expected="⟦f()⟧",
+  ),
+  probe_survives(
+    "Probe survives emptying a list literal",
+    ~start="[x]¦",
+    ~edit=mv_l(1) @ [backspace],
+    ~expected="⟦[]⟧",
+  ),
+  probe_survives(
+    "Probe survives emptying a constructor pattern",
+    ~start="fun Some(x)¦ -> 1",
+    ~edit=mv_l(1) @ [backspace],
+    ~expected="fun ⟦Some()⟧ -> 1",
+  ),
+  /* The merged `ifthen` or `thenelse` must not take the id of the if-tile,
+   * whose third delimiter is still there: reassembly would crash. */
+  test(
+    ~name="Deleting all between `if` and `then` merges without crashing",
+    ~acts=mk("if x ¦then y else z") @ sel_l(3) @ [backspace],
+    ~goal="if¦then~ y else z",
+  ),
+  test(
+    ~name="Deleting all between `then` and `else` merges without crashing",
+    ~acts=mk("if x then y ¦else z") @ sel_l(3) @ [backspace],
+    ~goal="if x~ then¦else~ z",
   ),
 ];
 
@@ -6390,7 +6418,7 @@ let long_segment_tests = {
     check(bool, msg, true, Segment.equal(expected, actual));
   let fast_parse = text =>
     switch (FastParse.parsed_of_text(~root=Exp, text)) {
-    | Ok({segment, _}) => segment
+    | Ok({ segment, _ }) => segment
     | Error(why) => Alcotest.fail("FastParse bailed: " ++ why)
     };
   let numbers = count => List.init(count, ~f=string_of_int);
@@ -6436,7 +6464,7 @@ let long_segment_tests = {
            the editor can splice the cached segment directly. */
         let items =
           switch (fast_parse("[" ++ text ++ "]")) {
-          | [Tile({children: [items], _})] => items
+          | [Tile({ children: [items], _ })] => items
           | _ => Alcotest.fail("expected a list tile")
           };
         let z = perform(Zipper.init(), [Insert("[")]);
@@ -6478,7 +6506,7 @@ let long_segment_tests = {
       () => {
         let src = "[[" ++ String.concat(~sep="], [", numbers(n)) ++ "]]";
         switch (fast_parse(src)) {
-        | [Tile({children: [items], _})] =>
+        | [Tile({ children: [items], _ })] =>
           let shards =
             List.concat_map(items, ~f=(p: Piece.t) =>
               switch (p) {
@@ -6734,4 +6762,5 @@ let tests = [
   ("Editing.CrossBoundary", cross_boundary_tests),
   ("Editing.InnerDestruct", inner_destruct_tests),
   ("Editing.Grapheme", grapheme_tests),
+  ("Editing.ShardMerge", shard_merge_tests),
 ];
