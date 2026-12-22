@@ -402,9 +402,10 @@ type alias_def =
 
 let recursive_def: (TPat.t, t) => alias_def;
 
-/* [seen] holds the (recursive type, other type) pairs being met through an
-   unrolling on the way here. */
-let meet: (~seen: list((t, t))=?, Ctx.t, t, t) => option(t);
+/* The most precise type both denote, if they are consistent. Bounded work:
+   two recursive families whose comparison does not end within it do not
+   meet. */
+let meet: (Ctx.t, t, t) => option(t);
 
 /* REQUIRES NORMALIZED TYPES
    Remove synswitches from t1 by matching against t2 */

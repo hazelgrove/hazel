@@ -2777,6 +2777,24 @@ let recursive_def = (tpat: TPat.t, def: t): alias_def =>
   | None => Plain
   };
 
+/* The nodes of [ty], counted no further than [limit]. */
+let size_up_to = (limit: int, ty: t): int => {
+  let count = ref(0);
+  let f_typ = (continue, ty) =>
+    if (count^ >= limit) {
+      ty;
+    } else {
+      count := count^ + 1;
+      continue(ty);
+    };
+  ignore(map_term(~f_typ, ty): t);
+  count^;
+};
+
+/* The most work [meet] does inside unfoldings, in types met plus nodes of
+   the arguments unfolded. */
+let max_meet_work = 20_000;
+
 /* Lattice meet on types. This was called 'join' in the 2019 Hazelnut live paper,
    but we're now calling it 'meet' to clarify that Unknown represents the top
    (least precise) element in the precision ordering: specific types dominate Unknown.
@@ -2784,15 +2802,30 @@ let recursive_def = (tpat: TPat.t, def: t): alias_def =>
    [seen] holds the (recursive type, other type) pairs being met through an
    unrolling on the way here.
 
+   [work] is what is left of [max_meet_work]. Two families that differ may
+   never come back to a pair in [seen], and their arguments can double at
+   each unfolding, `P((a, a))`, or their recursive calls branch, so a bound
+   on the depth ([max_family_unfoldings]) does not bound the time. When
+   either bound is met the answer is None: the types are taken not to meet,
+   though the comparison was never finished and they might. That is the
+   safe side. Some(_) lets a value of one type be used as the other, so it
+   is only given for a pair compared to its end; None at worst marks a
+   program that is well typed, or leaves a cast in place at run time. Work
+   outside unfoldings is not counted: it is bounded by the types as
+   written.
+
    Binding forms (`rec`, `poly`, `abs`) meet when their bodies do under a
    shared binder ([shared_binders]); a `poly ? -> …` whose binder is a single
    hole, the expected type of a type application's callee, matches a
    quantifier over any number of variables and takes its binders. A type
    application meets through beta reduction, and a recursive family at an
    argument through one unfolding at a time (see the family cases). */
-let rec meet =
-        (~seen: list((t, t))=[], ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
+let rec meet_within =
+        (~work: ref(int), ~seen: list((t, t)), ctx: Ctx.t, ty1: t, ty2: t)
+        : option(t) => {
+  let meet = meet_within(~work);
   let meet' = meet(~seen, ctx);
+  let spend = (cost: int) => work := work^ - cost;
   let is_alias = name => Option.is_some(Ctx.lookup_alias(ctx, name));
   let is_family = ty => Option.is_some(recursive_head(ty));
   let is_reducible = ty =>
@@ -2840,8 +2873,13 @@ let rec meet =
     | (Some(_), None)
     | (None, Some(_)) => false
     };
-  let through_family = (family, other, continue) =>
-    List.length(seen) > max_family_unfoldings
+  let through_family = (family, other, continue) => {
+    /* The arguments are all that grows from one unfolding to the next. */
+    recursive_spine(family)
+    |> Option.iter(~f=({ args, _ }) =>
+         List.iter(args, ~f=arg => spend(size_up_to(work^, arg)))
+       );
+    work^ <= 0 || List.length(seen) > max_family_unfoldings
       ? None
       : through_unrolling(
           ~unroll=unfold_family(ctx),
@@ -2849,7 +2887,12 @@ let rec meet =
           other,
           continue,
         );
+  };
+  if (!List.is_empty(seen)) {
+    spend(1);
+  };
   switch (term_of(ty1), term_of(ty2)) {
+  | _ when work^ <= 0 => None
   | (_, Parens(ty2))
   | (_, Projector(_, ty2)) => meet'(ty1, ty2)
   | (Parens(ty1), _)
@@ -3020,6 +3063,9 @@ let rec meet =
   | (Sig(_), _) => None
   };
 };
+
+let meet = (ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
+  meet_within(~work=ref(max_meet_work), ~seen=[], ctx, ty1, ty2);
 
 let rec match_synswitch = (t1: t, t2: t) => {
   let (term1, rewrap1) = unwrap(t1);
