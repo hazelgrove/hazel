@@ -1428,33 +1428,58 @@ module RuntimeSafeElaboration = {
   let tests = [
     unknown_builtin_ap_evaluates,
     /* Elaboration puts types where the runtime reads them without a context,
-       so it expands every user alias: `[v]` checked against `[T]` carries
-       and casts to `+ A(Int) + B`, not `T`. */
+       so it expands every alias, the builtin ones too. Each program puts
+       one of them in a type at another place that inserts types. */
     test_case(
-      "An elaborated list carries no user alias",
+      "An elaborated term carries no alias",
       `Quick,
       () => {
-        let e =
-          elaborate(
-            parse_exp(
-              "type T = + A(Int) + B in let v : ? = A(3) in let xs : [T] = [v] in xs",
-            ),
-          );
-        let found = ref([]);
-        let _ =
-          Exp.map_term(
-            ~f_typ=
-              (cont, t: Typ.t) => {
-                switch (t.term) {
-                | Var(v) when String.equal(TyVar.written(v), "T") =>
-                  found := ["T", ...found^]
-                | _ => ()
-                };
-                cont(t);
-              },
-            e,
-          );
-        check(list(string), "user aliases in the elaboration", [], found^);
+        let user = "type T = + A(Int) + B in let v : ? = A(3) in ";
+        let builtin = "let v : ? = Some(3) in ";
+        let recursive = "type R = + N + C(Int, R) in let v : ? = N in ";
+        /* The names free in each type of the elaboration, but for `X`, which
+           the programs below bind with `typfun`. */
+        let aliases = (program: string): list(string) => {
+          let found = ref([]);
+          let _ =
+            Exp.map_term(
+              ~f_typ=
+                (_, t: Typ.t) => {
+                  found :=
+                    List.map(~f=TyVar.written, Typ.free_vars(t)) @ found^;
+                  t;
+                },
+              elaborate(parse_exp(program)),
+            );
+          List.filter(~f=name => !String.equal(name, "X"), found^);
+        };
+        List.iter(
+          ~f=program => check(list(string), program, [], aliases(program)),
+          [
+            /* a list's element type, and casts of its elements */
+            user ++ "let xs : [T] = [v] in xs",
+            user ++ "[v, B]",
+            builtin ++ "[v, None]",
+            recursive ++ "[v, C(1, N)]",
+            /* branches */
+            user ++ "if true then v else B",
+            builtin ++ "if true then v else None",
+            builtin ++ "case 1 | 1 => v | _ => None end",
+            /* a cons's tail */
+            builtin ++ "None :: [v]",
+            /* an argument, a parameter and a type argument */
+            builtin ++ "(fun (o : Option) -> o)(v)",
+            builtin ++ "(typfun X -> fun (x : X) -> x)@<Option>(v)",
+            /* a fixpoint's binder and body */
+            user ++ "let f = fun (x : T) -> if true then x else f(x) in f(v)",
+            "let f = fun n -> if n == 0 then None else f(n - 1) in f(2)",
+            /* written ascriptions, on a term and on a pattern */
+            builtin ++ "(v : (Option, [Ord]))",
+            recursive ++ "let (r : R) = v in r",
+            /* constructors, in a term and in a pattern */
+            recursive ++ "case C(1, N) | C(_, N) => 1 | _ => 2 end",
+          ],
+        );
       },
     ),
   ];
