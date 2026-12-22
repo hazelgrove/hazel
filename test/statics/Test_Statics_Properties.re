@@ -324,6 +324,27 @@ let tests = (
         parse_exp("let f = fun x -> f(x) in f"),
       )
     ),
+    /* The type recorded for the definition is its fixpoint's: the type
+       written on the binder, though the definition's says more. */
+    Alcotest.test_case(
+      "The type recorded for a recursive definition is its fixpoint's",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "let f : ? = fun n -> if n == 0 then 0 else f(n - 1) in f",
+          "let f : Int -> ? = fun n -> if n == 0 then 0 else f(n - 1) in f",
+          "let f = fun n -> if n == 0 then 0 else f(n - 1) in f",
+        ],
+        ~f=program =>
+        check_no_violations(
+          ~violations=differing_subs,
+          ~show=show_syn_disagreement,
+          ~msg=program,
+          parse_exp(program),
+        )
+      )
+    ),
     Alcotest.test_case(
       "Mutually recursive functions' fixpoint re-checks at their types",
       `Quick,
