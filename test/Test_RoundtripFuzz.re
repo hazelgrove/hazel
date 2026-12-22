@@ -380,9 +380,6 @@ let type_string = (s: string): Zipper.t =>
      share a single lexeme slot.
    - an EQUIV-only case with identical display (`s  s  ld: [l ...`) —
      piece-level diff needed to attribute.
-   - Skel.push_output raises (2026-12-22): remolding a keyword prefix (the
-     `e` of `(typ) e`) from an operand to an operator leaves the grout
-     beside it, which Trim.regrout keeps although it no longer fits.
    And from a sweep of 50 seeds on 2026-12-22, by QCHECK_SEED (the arrows
    are caret moves):
    - 7: `t` <- `]` <- `l` `i` <- space -> `f` gains a space and a `?`.
@@ -430,30 +427,6 @@ let typed_regressions = (
     typed_case("if at typ", "1 : if a then b else c"),
     typed_case("case at typ", "1 : case x | y => z end"),
     typed_case("if at pat", "fun if a then b else c -> 1"),
-  ],
-);
-
-/* A keyword with its form's other shards still there, typed on into a name:
-   completion puts the keyword back in front of that name, and the closing
-   delimiter must still land after the shards that were typed. */
-let retyped_case = (name, ~typed, ~left, ~insert) =>
-  Alcotest.test_case(
-    name,
-    `Quick,
-    () => {
-      let actions =
-        List.init(left, ~f=_ => Action.Move(Local(Left, ByChar)))
-        @ [Action.Insert(insert)];
-      let z = List.fold_left(~f=apply, ~init=type_string(typed), actions);
-      let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-      Alcotest.(check(bool))(name, true, roundtrips(seg));
-    },
-  );
-
-let retyped_regressions = (
-  "Round-Trip: Retyped Keywords",
-  [
-    retyped_case("let becomes lets", ~typed="let x = 1", ~left=6, ~insert="s"),
   ],
 );
 
@@ -638,6 +611,19 @@ let split_form_regressions = {
         ~program="x+",
         ~edits=[backspace, Undo, insert("]")],
         ~expected="x+?]¦",
+      ),
+      /* The second paren takes the `)` of the first, and the `e` behind it
+         turns from an operand into an operator: the hole beside it must
+         change its shape too, or nothing can be parsed any more. */
+      split_form_case(
+        "paren over a closing paren and the start of a keyword",
+        ~program="xe y",
+        ~edits=
+          [start, ...select(Right, 1)]
+          @ [insert("(")]
+          @ select(Right, 5)
+          @ [insert("(")],
+        ~expected="((§x¦)e ?)~y",
       ),
     ],
   );

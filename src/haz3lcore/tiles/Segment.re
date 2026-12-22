@@ -865,17 +865,34 @@ module Trim = {
   let add_grout = (shape: Nib.Shape.t, (wss, gs): t): t =>
     cons_g(Grout.mk_fits_shape(shape), (wss, gs));
 
-  // assumes grout in trim fit r but may not fit l
+  // grout in trim usually fits r but may not fit l; when one edit turned the
+  // shapes on both its sides it fits neither (see below)
   let regrout = ((l, r): Nibs.shapes, trim: t): t =>
     if (Nib.Shape.fits(l, r)) {
       let (_, gs) = trim;
       let extra = Option.to_list(Grout.redeem_space_from(gs));
       Aba.mk([List.concat(trim |> fst) @ extra], []);
     } else {
-      let (_, gs) as merged = merge(trim);
+      let (wss, gs) as merged = merge(trim);
       switch (gs) {
       | [] => add_grout(l, merged)
-      | [_, ..._] => merged
+      /* Two shapes that don't fit are alike, and one shape of grout fits
+         between them. One edit can turn both: in a derivation, where `in` is
+         only an operand, deleting the parens of
+         `let x = let y = (1 in in 2)` makes both `in`s delimiters, and the
+         operator hole between them must become an operand's. The grout takes
+         that shape and keeps its id. Skel.mk fails on shapes that don't
+         fit. */
+      | [g, ...rest] => (
+          wss,
+          [
+            {
+              ...g,
+              shape: Grout.shape_fitting(l),
+            },
+            ...rest,
+          ],
+        )
       };
     };
 
