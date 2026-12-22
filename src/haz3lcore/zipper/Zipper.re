@@ -950,11 +950,25 @@ let can_put_down = z =>
   | _ => z.caret == Outer
   };
 
-let put_down_target = (d: Direction.t, target: Tile.t, z: t, ~root): t =>
-  z
-  |> put_down_core([Tile(target)])
-  |> remold_regrout(Left, ~root)
-  |> adj_pos(d);
+/* The delimiter can complete a tile around the caret, which then has another
+ * mold for what is beside it, and children of its own: typed last, the `[` of
+ * `let x : [Int, a] = 1 in x` makes `Int, a` a type's and not a pattern's.
+ * Typing in order only ever completes a tile beside the caret, so that the
+ * text around the ancestors is read again only where it can have changed. */
+let put_down_target = (d: Direction.t, target: Tile.t, z: t, ~root): t => {
+  let around = (z: t) =>
+    Ancestors.parent(z.relatives.ancestors)
+    |> Option.map(~f=(a: Ancestor.t) => (a.id, a.shards));
+  let put = put_down_core([Tile(target)], z);
+  let put =
+    around(put) == around(z)
+      ? put
+      : {
+        ...put,
+        relatives: Relatives.remold_ancestors(put.relatives, root),
+      };
+  put |> remold_regrout(Left, ~root) |> adj_pos(d);
+};
 
 let put_down = (z: t, ~root): option(t) =>
   z.caret == Outer

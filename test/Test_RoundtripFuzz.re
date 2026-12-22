@@ -361,6 +361,10 @@ let replay_regressions = (
     typed_between_case("typfun a ", "-> ", "fun x : a -> x"),
     typed_between_case("let x ", "= 5 in ", "let y = - 2 in y"),
     typed_between_case("type T ", "= Int in ", "let y : T = 2 in y"),
+    /* The insertion itself completes the tile around the caret. */
+    typed_between_case("let x : ", "[", "Int, a] = 1 in x"),
+    typed_between_case("case 1 | x => ", "f(", "x) end"),
+    typed_between_case("f @< Int >", " (", "1)"),
     hole_between_delimiters,
     replay_case(
       "complete non-ctor post-parens at typ",
