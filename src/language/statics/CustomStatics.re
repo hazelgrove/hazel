@@ -317,6 +317,8 @@ let handle_tuple_operation =
       ~ancestors: list(Id.t),
       ~ctx: Ctx.t,
       ~compute_result_type,
+      /* Marks on the label arguments beyond each one's own */
+      ~mark_labels=(_, _, m) => m,
       m: Map.t,
       arg: Exp.t,
     ) => {
@@ -334,6 +336,7 @@ let handle_tuple_operation =
       let expected_labels = Option.bind(labeled_tup_info, ~f=extract_labels);
       let (labels, m) =
         labels_to_info_map((module S), ~ctx, ~expected_labels?, labs, m);
+      let m = mark_labels(labs, labels, m);
 
       let args_typ =
         Typ.to_product(
@@ -425,6 +428,26 @@ let project_labels_statics =
   );
 };
 
+/* A repeated label gives select_labels a tuple with that label twice, which is
+   marked and typed as a written one is (Typ.remove_duplicate_labels) */
+let mark_duplicate_labels =
+    (labs: list(Exp.t), labels: list(option(string)), m: Map.t): Map.t => {
+  let duplicates =
+    LabeledTuple.get_duplicate_labels_base(List.filter_opt(labels));
+  List.fold2_exn(labs, labels, ~init=m, ~f=(m, lab, label) =>
+    switch (label) {
+    | Some(name) when List.mem(duplicates, name, ~equal=String.equal) =>
+      append_mark_exp(
+        m,
+        lab,
+        [DuplicateLabel(name, Label(name) |> Typ.temp)],
+      )
+    | Some(_)
+    | None => m
+    }
+  );
+};
+
 let select_labels_statics =
     (
       module S: ExpressionStatics,
@@ -450,8 +473,12 @@ let select_labels_statics =
             )
             |> Option.value(~default=Grammar.Unlabeled(unknown))
           });
-        Prod(val_types) |> Typ.temp;
+        let duplicate_labels =
+          LabeledTuple.get_duplicate_labels(Typ.get_label, val_types);
+        Prod(Typ.remove_duplicate_labels(~duplicate_labels, val_types))
+        |> Typ.temp;
       },
+    ~mark_labels=mark_duplicate_labels,
     m,
     arg,
   );
