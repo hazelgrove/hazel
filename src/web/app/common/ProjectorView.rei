@@ -73,7 +73,8 @@ module Model: {
       ~error: bool,
       ~warning: bool,
       ~id: Util.Id.t,
-      ~sort: Haz3lcore.Sort.t
+      ~sort: Haz3lcore.Sort.t,
+      ~shape_map: Haz3lcore.ProjectorCore.Shape.Map.t
     ) =>
     status;
   let mk:

@@ -134,6 +134,13 @@ module Local = {
     | TextArea
     | Table
     | Csv
+    | Player
+    | Knob
+    | NotePicker
+    | RhythmGrid
+    | XYPad
+    | SamplePicker
+    | ScalePicker
     | Keybinding
     | Color => Triggers.projector_to_invoke(pr)
     };

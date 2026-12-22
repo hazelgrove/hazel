@@ -47,6 +47,13 @@ let refractor_model_of_opt =
   | TextArea
   | Table
   | Csv
+  | Player
+  | Knob
+  | NotePicker
+  | RhythmGrid
+  | XYPad
+  | SamplePicker
+  | ScalePicker
   | Keybinding
   | Color => None
   };
@@ -65,6 +72,13 @@ let refractor_opt_of_model =
   | TextArea
   | Table
   | Csv
+  | Player
+  | Knob
+  | NotePicker
+  | RhythmGrid
+  | XYPad
+  | SamplePicker
+  | ScalePicker
   | Keybinding
   | Color => None
   };
@@ -208,6 +222,13 @@ let refractor_to_invoke_text =
   | TextArea
   | Table
   | Csv
+  | Player
+  | Knob
+  | NotePicker
+  | RhythmGrid
+  | XYPad
+  | SamplePicker
+  | ScalePicker
   | Keybinding
   | Color => refractor_to_invoke(kind, seg)
   };
@@ -289,6 +310,13 @@ let destruct = (z: t): option(t) =>
       | (TextArea, _)
       | (Table, _)
       | (Csv, _)
+      | (Player, _)
+      | (Knob, _)
+      | (NotePicker, _)
+      | (RhythmGrid, _)
+      | (XYPad, _)
+      | (SamplePicker, _)
+      | (ScalePicker, _)
       | (Keybinding, _)
       | (Color, _) => Piece.unparenthesize(syntax)
       };

@@ -19,10 +19,10 @@ let get_sound_value = (dynamics: option(Dynamics.Info.t)): option(Exp.t) =>
   };
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = unit;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | Play
     | Stop;
@@ -41,7 +41,7 @@ module M: Projector = {
 
   let update = (model, _info, _action: action) => model; /* State is global, not in model */
 
-  let view = ({info, local, _}: View.args(model, action)) => {
+  let view = ({ info, local, _ }: View.args(model, action)) => {
     /* Trigger Strudel loading when Player is first rendered */
     let () = Util.Strudel.ensureLoading();
 
@@ -117,7 +117,7 @@ module M: Projector = {
                     @ (can_interact ? [] : ["disabled"]),
                   ),
                   Attr.title(button_title),
-                  Attr.on_click(_ =>
+                  Attr.on_click_js_of_ocaml(_ =>
                     if (!can_interact) {
                       Effect.Ignore;
                     } else if (is_playing) {

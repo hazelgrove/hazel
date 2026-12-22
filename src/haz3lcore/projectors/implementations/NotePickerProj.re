@@ -19,9 +19,9 @@ open ProjectorBase;
  * - Any other mini-notation syntax */
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = {octave: int};
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = unit;
 
   /* Notes in a single octave */
@@ -124,7 +124,7 @@ module M: Projector = {
   let string_of = (any: Language.Any.t): option(string) =>
     switch (any) {
     | Exp({
-        term: Ap(_, {term: Constructor("Note" | "Sample", _), _}, arg),
+        term: Ap(_, { term: Constructor("Note" | "Sample", _), _ }, arg),
         _,
       }) =>
       switch (arg.term) {
@@ -138,7 +138,7 @@ module M: Projector = {
     switch (string_of(any)) {
     | Some(s) =>
       switch (validate_pattern(s)) {
-      | Some(octave) => Some({octave: octave})
+      | Some(octave) => Some({ octave: octave })
       | None => None
       }
     | None => None
@@ -146,7 +146,7 @@ module M: Projector = {
 
   let get = (info: info): string =>
     switch (
-      info.syntax |> info.utility.seg_to_term |> OptUtil.and_then(string_of)
+      info.syntax |> info.utility.seg_to_term |> Option.bind(~f=string_of)
     ) {
     | Some(s) => s
     | None => ""
@@ -157,7 +157,7 @@ module M: Projector = {
       info.utility.lift_syntax(
         ~inline=true,
         fun
-        | Exp({term: Ap(dir, ctor, arg), _} as t) =>
+        | Exp({ term: Ap(dir, ctor, arg), _ } as t) =>
           Exp({
             ...t,
             term:
@@ -241,7 +241,7 @@ module M: Projector = {
     Node.div(
       ~attrs=[
         Attr.classes(["note-key", "white", active ? "active" : "inactive"]),
-        Attr.on_click(_ => {
+        Attr.on_click_js_of_ocaml(_ => {
           let new_pattern = toggle_note(pattern, full_note);
           parent(SetSyntax(put(info, new_pattern)));
         }),
@@ -264,7 +264,7 @@ module M: Projector = {
             ~value=Printf.sprintf("%.1f%%", left_offset),
           ),
         ),
-        Attr.on_click(_ => {
+        Attr.on_click_js_of_ocaml(_ => {
           let new_pattern = toggle_note(pattern, full_note);
           parent(SetSyntax(put(info, new_pattern)));
         }),
@@ -273,7 +273,8 @@ module M: Projector = {
     );
   };
 
-  let view = ({model: {octave}, info, parent, _}: View.args(model, action)) => {
+  let view =
+      ({ model: { octave }, info, parent, _ }: View.args(model, action)) => {
     let pattern = get(info);
     let white_keys =
       List.map(white_notes, ~f=note =>

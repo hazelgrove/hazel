@@ -13,9 +13,9 @@ open ProjectorBase;
  * OTHER: bass, metal */
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = unit;
 
   /* All samples in a flat list for a compact grid layout */
@@ -50,7 +50,7 @@ module M: Projector = {
   /* Extract string from Sample constructor application */
   let string_of = (any: Language.Any.t): option(string) =>
     switch (any) {
-    | Exp({term: Ap(_, {term: Constructor("Sample", _), _}, arg), _}) =>
+    | Exp({ term: Ap(_, { term: Constructor("Sample", _), _ }, arg), _ }) =>
       switch (arg.term) {
       | Atom(String(s)) when is_simple_sample(s) => Some(s)
       | _ => None
@@ -66,7 +66,7 @@ module M: Projector = {
 
   let get = (info: info): string =>
     switch (
-      info.syntax |> info.utility.seg_to_term |> OptUtil.and_then(string_of)
+      info.syntax |> info.utility.seg_to_term |> Option.bind(~f=string_of)
     ) {
     | Some(s) => s
     | None => ""
@@ -77,7 +77,7 @@ module M: Projector = {
       info.utility.lift_syntax(
         ~inline=true,
         fun
-        | Exp({term: Ap(dir, ctor, arg), _} as t) =>
+        | Exp({ term: Ap(dir, ctor, arg), _ } as t) =>
           Exp({
             ...t,
             term:
@@ -114,13 +114,15 @@ module M: Projector = {
     Node.button(
       ~attrs=[
         Attr.classes(["sample-option"] @ (is_selected ? ["selected"] : [])),
-        Attr.on_click(_ => {parent(SetSyntax(put(info, sample)))}),
+        Attr.on_click_js_of_ocaml(_ => {
+          parent(SetSyntax(put(info, sample)))
+        }),
       ],
       [Node.text(sample)],
     );
   };
 
-  let view = ({info, parent, _}: View.args(model, action)) => {
+  let view = ({ info, parent, _ }: View.args(model, action)) => {
     let current = get(info);
 
     View.mk(

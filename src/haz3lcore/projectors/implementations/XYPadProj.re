@@ -10,7 +10,7 @@ open Js_of_ocaml;
 let capture_target: ref(option(Js.t(Dom_html.element))) = ref(None);
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = {
     dragging: bool,
     x_min: float,
@@ -18,7 +18,7 @@ module M: Projector = {
     y_min: float,
     y_max: float,
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | StartDrag
     | StopDrag;
@@ -31,7 +31,10 @@ module M: Projector = {
     switch (any) {
     | Exp({
         term:
-          Tuple([{term: Atom(Float(x)), _}, {term: Atom(Float(y)), _}]),
+          Tuple([
+            { term: Atom(Float(x)), _ },
+            { term: Atom(Float(y)), _ },
+          ]),
         _,
       }) =>
       Some((x, y))
@@ -40,8 +43,8 @@ module M: Projector = {
           Parens({
             term:
               Tuple([
-                {term: Atom(Float(x)), _},
-                {term: Atom(Float(y)), _},
+                { term: Atom(Float(x)), _ },
+                { term: Atom(Float(y)), _ },
               ]),
             _,
           }),
@@ -66,7 +69,7 @@ module M: Projector = {
 
   let get = (info: info): (float, float) =>
     switch (
-      info.syntax |> info.utility.seg_to_term |> OptUtil.and_then(tuple_of)
+      info.syntax |> info.utility.seg_to_term |> Option.bind(~f=tuple_of)
     ) {
     | Some(xy) => xy
     | None => (0.5, 0.5)
@@ -77,7 +80,7 @@ module M: Projector = {
       info.utility.lift_syntax(
         ~inline=true,
         fun
-        | Exp({term: Tuple([tx, ty]), _} as t) =>
+        | Exp({ term: Tuple([tx, ty]), _ } as t) =>
           Exp({
             ...t,
             term:
@@ -92,7 +95,9 @@ module M: Projector = {
                 },
               ]),
           })
-        | Exp({term: Parens({term: Tuple([tx, ty]), _} as inner), _} as t) =>
+        | Exp(
+            { term: Parens({ term: Tuple([tx, ty]), _ } as inner), _ } as t,
+          ) =>
           Exp({
             ...t,
             term:
@@ -152,8 +157,8 @@ module M: Projector = {
     Float.max(0.0, Float.min(1.0, normalized));
   };
 
-  let view = ({model, info, parent, local, _}: View.args(model, action)) => {
-    let {x_min, x_max, y_min, y_max, dragging} = model;
+  let view = ({ model, info, parent, local, _ }: View.args(model, action)) => {
+    let { x_min, x_max, y_min, y_max, dragging } = model;
     let (x_val, y_val) = get(info);
     let x_pos = value_to_pos(x_val, x_min, x_max) *. 100.0;
     let y_pos = (1.0 -. value_to_pos(y_val, y_min, y_max)) *. 100.0;
@@ -163,10 +168,12 @@ module M: Projector = {
       let target =
         evt##.currentTarget |> Js.Opt.get(_, _ => failwith("no target"));
       let rect = target##getBoundingClientRect;
-      let width = rect##.right -. rect##.left;
-      let height = rect##.bottom -. rect##.top;
-      let rel_x = (Float.of_int(evt##.clientX) -. rect##.left) /. width;
-      let rel_y = (Float.of_int(evt##.clientY) -. rect##.top) /. height;
+      let width = Js.to_float(rect##.right) -. Js.to_float(rect##.left);
+      let height = Js.to_float(rect##.bottom) -. Js.to_float(rect##.top);
+      let rel_x =
+        (Js.to_float(evt##.clientX) -. Js.to_float(rect##.left)) /. width;
+      let rel_y =
+        (Js.to_float(evt##.clientY) -. Js.to_float(rect##.top)) /. height;
       let new_x = pos_to_value(rel_x, x_min, x_max);
       let new_y = pos_to_value(1.0 -. rel_y, y_min, y_max);
       parent(SetSyntax(put(info, new_x, new_y)));
@@ -178,14 +185,14 @@ module M: Projector = {
           Attr.classes(
             ["xypad-projector"] @ (dragging ? ["dragging"] : []),
           ),
-          Attr.on_pointerdown(evt => {
+          Attr.on_pointerdown_js_of_ocaml(evt => {
             let target =
               evt##.currentTarget |> Js.Opt.get(_, _ => failwith("no target"));
             JsUtil.setPointerCapture(target, evt##.pointerId);
             capture_target := Some(target);
             Effect.Many([handle_mouse(evt), local(StartDrag)]);
           }),
-          Attr.on_pointerup(evt => {
+          Attr.on_pointerup_js_of_ocaml(evt => {
             switch (capture_target^) {
             | Some(target) =>
               if (JsUtil.hasPointerCapture(target, evt##.pointerId)) {
@@ -201,7 +208,7 @@ module M: Projector = {
            * mouse is over this element. If drag tracking issues occur outside the
            * element bounds, consider switching to pointermove or adding a global
            * mousemove listener during drag. */
-          Attr.on_mousemove(evt =>
+          Attr.on_mousemove_js_of_ocaml(evt =>
             if (dragging) {
               handle_mouse(evt);
             } else {

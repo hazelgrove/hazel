@@ -31,6 +31,7 @@ type t =
   | Fold
   | Probe
   | Statics
+  | Player
   | Livelit
   | Introduce
   | ReIndent

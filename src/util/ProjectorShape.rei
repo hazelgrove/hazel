@@ -16,6 +16,8 @@ type t = {
   vertical,
 };
 
+/* The name of the vertical flow, used as a CSS class. */
+let s: t => string;
 let inline: int => t;
 let default: t;
 

@@ -11,13 +11,13 @@ open Js_of_ocaml;
 let capture_target: ref(option(Js.t(Dom_html.element))) = ref(None);
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = {
     min_val: float,
     max_val: float,
     dragging: bool,
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | StartDrag
     | StopDrag;
@@ -27,7 +27,7 @@ module M: Projector = {
 
   let float_of = (any: Language.Any.t): option(float) =>
     switch (any) {
-    | Exp({term: Atom(Float(f)), _}) => Some(f)
+    | Exp({ term: Atom(Float(f)), _ }) => Some(f)
     | _ => None
     };
 
@@ -44,7 +44,7 @@ module M: Projector = {
 
   let get = (info: info): float =>
     switch (
-      info.syntax |> info.utility.seg_to_term |> OptUtil.and_then(float_of)
+      info.syntax |> info.utility.seg_to_term |> Option.bind(~f=float_of)
     ) {
     | Some(f) => f
     | None => 0.0
@@ -106,8 +106,8 @@ module M: Projector = {
     min_val +. normalized *. (max_val -. min_val);
   };
 
-  let view = ({model, info, parent, local, _}: View.args(model, action)) => {
-    let {min_val, max_val, dragging} = model;
+  let view = ({ model, info, parent, local, _ }: View.args(model, action)) => {
+    let { min_val, max_val, dragging } = model;
     let value = get(info);
     let angle = value_to_angle(value, min_val, max_val);
 
@@ -125,13 +125,17 @@ module M: Projector = {
       let target =
         evt##.currentTarget |> Js.Opt.get(_, _ => failwith("no target"));
       let rect = target##getBoundingClientRect;
-      let width = rect##.right -. rect##.left;
-      let height = rect##.bottom -. rect##.top;
+      let width = Js.to_float(rect##.right) -. Js.to_float(rect##.left);
+      let height = Js.to_float(rect##.bottom) -. Js.to_float(rect##.top);
       /* Map to SVG coordinates (0-100) */
       let svg_x =
-        (Float.of_int(evt##.clientX) -. rect##.left) /. width *. 100.0;
+        (Js.to_float(evt##.clientX) -. Js.to_float(rect##.left))
+        /. width
+        *. 100.0;
       let svg_y =
-        (Float.of_int(evt##.clientY) -. rect##.top) /. height *. 100.0;
+        (Js.to_float(evt##.clientY) -. Js.to_float(rect##.top))
+        /. height
+        *. 100.0;
       /* Center is at (50, 50) */
       let dx = svg_x -. 50.0;
       let dy = svg_y -. 50.0;
@@ -146,14 +150,14 @@ module M: Projector = {
       Node.div(
         ~attrs=[
           Attr.classes(["knob-projector"] @ (dragging ? ["dragging"] : [])),
-          Attr.on_pointerdown(evt => {
+          Attr.on_pointerdown_js_of_ocaml(evt => {
             let target =
               evt##.currentTarget |> Js.Opt.get(_, _ => failwith("no target"));
             JsUtil.setPointerCapture(target, evt##.pointerId);
             capture_target := Some(target);
             Effect.Many([handle_mouse(evt), local(StartDrag)]);
           }),
-          Attr.on_pointerup(evt => {
+          Attr.on_pointerup_js_of_ocaml(evt => {
             switch (capture_target^) {
             | Some(target) =>
               if (JsUtil.hasPointerCapture(target, evt##.pointerId)) {
@@ -169,7 +173,7 @@ module M: Projector = {
            * mouse is over this element. If drag tracking issues occur outside the
            * element bounds, consider switching to pointermove or adding a global
            * mousemove listener during drag. */
-          Attr.on_mousemove(evt =>
+          Attr.on_mousemove_js_of_ocaml(evt =>
             if (dragging) {
               handle_mouse(evt);
             } else {

@@ -20,9 +20,9 @@ open ProjectorBase;
  * - Any other mini-notation syntax */
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = {steps: int};
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | SetSteps(int);
 
@@ -61,7 +61,7 @@ module M: Projector = {
   let string_of = (any: Language.Any.t): option(string) =>
     switch (any) {
     | Exp({
-        term: Ap(_, {term: Constructor("Note" | "Sample", _), _}, arg),
+        term: Ap(_, { term: Constructor("Note" | "Sample", _), _ }, arg),
         _,
       }) =>
       switch (arg.term) {
@@ -73,13 +73,13 @@ module M: Projector = {
 
   let init = (any: Language.Any.t) =>
     switch (string_of(any)) {
-    | Some(s) when validate_pattern(s) => Some({steps: default_steps})
+    | Some(s) when validate_pattern(s) => Some({ steps: default_steps })
     | _ => None
     };
 
   let get = (info: info): string =>
     switch (
-      info.syntax |> info.utility.seg_to_term |> OptUtil.and_then(string_of)
+      info.syntax |> info.utility.seg_to_term |> Option.bind(~f=string_of)
     ) {
     | Some(s) => s
     | None => ""
@@ -90,7 +90,7 @@ module M: Projector = {
       info.utility.lift_syntax(
         ~inline=true,
         fun
-        | Exp({term: Ap(dir, ctor, arg), _} as t) =>
+        | Exp({ term: Ap(dir, ctor, arg), _ } as t) =>
           Exp({
             ...t,
             term:
@@ -115,13 +115,13 @@ module M: Projector = {
   let elaborate_syntax = false;
   let error = (_, _): option(ProjectorBase.error) => None;
   /* Rhythm grid needs ~6 rows: controls + 4 drum rows + padding */
-  let placeholder = ({steps, _}, _) => {
+  let placeholder = ({ steps, _ }, _) => {
     ProjectorShape.horizontal: steps * 2 + 8,
     vertical: Tab(6),
   };
   let update = (_model, _, action) =>
     switch (action) {
-    | SetSteps(n) => {steps: max(4, min(16, n))}
+    | SetSteps(n) => { steps: max(4, min(16, n)) }
     };
 
   /* Parse pattern into a map of (drum -> list of step indices) */
@@ -201,7 +201,7 @@ module M: Projector = {
           active ? "active" : "inactive",
           step mod 4 == 0 ? "beat-start" : "",
         ]),
-        Attr.on_click(_ => {
+        Attr.on_click_js_of_ocaml(_ => {
           let new_pattern = toggle_step(pattern, drum, step, steps);
           parent(SetSyntax(put(info, new_pattern)));
         }),
@@ -229,7 +229,10 @@ module M: Projector = {
     );
 
   let view =
-      ({model: {steps}, info, parent, local, _}: View.args(model, action)) => {
+      (
+        { model: { steps }, info, parent, local, _ }:
+          View.args(model, action),
+      ) => {
     let pattern = get(info);
     let grid = parse_pattern(pattern, steps);
     let rows =
@@ -246,7 +249,7 @@ module M: Projector = {
               Node.button(
                 ~attrs=[
                   Attr.classes(["step-btn"]),
-                  Attr.on_click(_ => local(SetSteps(steps - 1))),
+                  Attr.on_click_js_of_ocaml(_ => local(SetSteps(steps - 1))),
                 ],
                 [Node.text("-")],
               ),
@@ -257,7 +260,7 @@ module M: Projector = {
               Node.button(
                 ~attrs=[
                   Attr.classes(["step-btn"]),
-                  Attr.on_click(_ => local(SetSteps(steps + 1))),
+                  Attr.on_click_js_of_ocaml(_ => local(SetSteps(steps + 1))),
                 ],
                 [Node.text("+")],
               ),
