@@ -1186,9 +1186,8 @@ and uexp_to_info_map =
           ~get_marks=(e: Info.exp) => e.marks,
           es',
         );
-      let elab_syn_tuple =
-        Prod(Typ.remove_duplicate_labels(~duplicate_labels, ty_list))
-        |> Typ.temp;
+      let ty_list = Typ.remove_duplicate_labels(~duplicate_labels, ty_list);
+      let elab_syn_tuple = Prod(ty_list) |> Typ.temp;
       let (syn_tuple, cms_tuple) =
         LabeledTupleStaticsHelpers.tuple_syn_type(
           ~duplicate_labels,
@@ -1217,10 +1216,20 @@ and uexp_to_info_map =
         ~syn_ty=syn_tuple,
         ~marks=cms_tuple,
         /* Against a tuple type, its unexpected entries or a label error on
-           it already say why it does not fit. */
+           it may already say why it does not fit. */
         ~mark_mismatch=
           !fits_without_unexpected
-          && (List.is_empty(cms_tuple) || Option.is_none(expected_labels)),
+          && (
+            List.is_empty(cms_tuple)
+            || !
+                 LabeledTupleStaticsHelpers.label_error_explains_misfit(
+                   ctx,
+                   ~ana,
+                   ~expected_labels,
+                   ~entries=es,
+                   ~syn_tys=ty_list,
+                 )
+          ),
         ~co_ctx=CoCtx.union(List.map(~f=Info.exp_co_ctx, es')),
         ~probe_targets=
           SubexpProbeTargets.union_all(
@@ -3870,17 +3879,26 @@ and upat_to_info_map =
           ~malformed_labels,
           List.map(~f=(p: Info.pat) => p.syn_ty, info_pats),
         );
+      let tys = Typ.remove_duplicate_labels(~duplicate_labels, tys);
       add(
-        ~rule_ty=
-          Prod(Typ.remove_duplicate_labels(~duplicate_labels, tys))
-          |> Typ.temp,
+        ~rule_ty=Prod(tys) |> Typ.temp,
         ~syn_ty=syn_tp,
         ~marks=cms_tp,
         /* Against a tuple type, its unexpected entries or a label error on
-           it already say why it does not fit. */
+           it may already say why it does not fit. */
         ~mark_mismatch=
           !fits_without_unexpected
-          && (List.is_empty(cms_tp) || Option.is_none(expected_labels)),
+          && (
+            List.is_empty(cms_tp)
+            || !
+                 LabeledTupleStaticsHelpers.label_error_explains_misfit(
+                   ctx,
+                   ~ana,
+                   ~expected_labels,
+                   ~entries=ps,
+                   ~syn_tys=tys,
+                 )
+          ),
         ~ctx,
         ~constraint_,
         ~probe_targets=

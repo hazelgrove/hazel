@@ -38,6 +38,15 @@ let standalone_tup_label_syn_type:
 let expected_labels_of_ana: (Ctx.t, Typ.t) => option(list(string));
 let shape_mismatch_message:
   (Ctx.t, ~ana: Typ.t, ~syn: Typ.t) => option(string);
+let label_error_explains_misfit:
+  (
+    Ctx.t,
+    ~ana: Typ.t,
+    ~expected_labels: option(list(string)),
+    ~entries: list('a),
+    ~syn_tys: list(Typ.t)
+  ) =>
+  bool;
 let match_entries:
   (
     Ctx.t,

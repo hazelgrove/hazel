@@ -1238,6 +1238,48 @@ let tests = (
       "let x : (a=Int, b=Int) = (1=1, b=2) in x",
       ["Exp: Invalid label", "Exp: Invalid tuple label"],
     ),
+    marks_by_sort(
+      "A tuple with an invalid label is still marked for its size",
+      "let x : (Int, Int) = (1=1, 2, 3) in x",
+      [
+        "Exp: Expecting a tuple of 2 elements but got 3 elements",
+        "Exp: Invalid label",
+        "Exp: Invalid tuple label",
+      ],
+    ),
+    marks_by_sort(
+      "A tuple pattern with an invalid label is still marked for its size",
+      "let (1=x, y, z) : (Int, Int) = (1, 2) in y",
+      [
+        "Pat: Expecting a tuple of 2 elements but got 3 elements",
+        "Pat: Invalid label",
+        "Pat: Invalid tuple label",
+      ],
+    ),
+    marks_by_sort(
+      "A tuple too long even without its repeated label is still marked for its size",
+      "let x : (a=Int, b=Int) = (a=1, a=2, b=3, 4) in x",
+      [
+        "Exp: Duplicate label",
+        "Exp: Duplicate label",
+        "Exp: Expecting a tuple of 2 elements but got 3 elements",
+        "Exp: Invalid tuple label",
+        "Exp: Invalid tuple label",
+      ],
+    ),
+    marks_by_sort(
+      "A tuple that is the right size with some of its repeats is marked for its labels only",
+      "let x : (a=Int, b=Int) = (a=1, a=2, a=3) in x",
+      [
+        "Exp: Duplicate label",
+        "Exp: Duplicate label",
+        "Exp: Duplicate label",
+        "Exp: Invalid tuple label",
+        "Exp: Invalid tuple label",
+        "Exp: Invalid tuple label",
+        "Exp: Invalid tuple label",
+      ],
+    ),
     marks_anywhere(
       "A cons pattern with a wrong head is still checked for coverage",
       {|case [1] | "s" :: xs => 1 end|},

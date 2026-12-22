@@ -272,6 +272,29 @@ let shape_mismatch_message =
   };
 };
 
+/* Whether a label error on a tuple says all there is to say about why it
+   does not fit `ana`: ana is a tuple type of a size the tuple has, counting
+   all its `entries`, or some or none of those that only repeat a label,
+   which its type `syn_tys` leaves out. A tuple of any other size is the
+   wrong size whatever its labels are. */
+let label_error_explains_misfit =
+    (
+      ctx: Ctx.t,
+      ~ana: Typ.t,
+      ~expected_labels: option(list(string)),
+      ~entries: list('a),
+      ~syn_tys: list(Typ.t),
+    )
+    : bool =>
+  Option.is_some(expected_labels)
+  && (
+    switch (MatchedTyp.args(ctx, ana, List.length(entries))) {
+    | Ok(_) => true
+    | Error(expected) =>
+      List.length(syn_tys) <= expected && expected <= List.length(entries)
+    }
+  );
+
 /* Match a tuple's entries with the tuple type `ana` it is expected to be,
    as MatchedTyp.prod does: their expected types, and the entries with any
    labels the match inferred. An entry whose label ana does not have, or
