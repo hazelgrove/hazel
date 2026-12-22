@@ -909,7 +909,9 @@ let layout =
         switch (SMap.find_opt(k, base.limits)) {
         | Some(l) => l
         | None =>
+          /* what the fit opened whole reopens whole */
           SMap.find_opt(k, opened) == Some(true)
+          && !SSet.mem(k, base.opened)
             ? chunk(u, n, ~line_w=line_w(k)) : Int.max_value
         };
       /* samples share `shown`, so a count clicked in one only ever raises
