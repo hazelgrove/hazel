@@ -224,6 +224,58 @@ let tests = (
     ),
     test_case("Negative ints", `Quick, () => {equivalent_to_make_term("-1")}),
     test_case(
+      "Negative values group like unary minus",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        /* Starting from source would give us explicit parens. Evaluation
+           can put a negative atom in these positions without any. */
+        let printed = e => print_seg(exp_to_segment(e));
+        let check_exp = (e, expected) => {
+          let text = printed(e);
+          check(string, "grouping", expected, text);
+          let parsed = Test_Evaluator_Prelude.parse_exp(text);
+          Test_Menhir.menhir_matches(parsed, text);
+          check(string, "stable after parsing", text, printed(parsed));
+        };
+        check_exp(Exp.(ap(Forward, int(-5), var("x"))), "(-5)(x)");
+        check_exp(Exp.asc(Exp.int(-5), Typ.int()), "(-5):Int");
+        check_exp(Exp.(un_op(Int(Minus), int(-5))), "- (-5)");
+        check_exp(Exp.(ap(Forward, sint(-5), var("x"))), "(-5)(x)");
+        check_exp(
+          Exp.asc(Exp.float(-0.0), Typ.float()),
+          "(-0.000000):Float",
+        );
+        check_exp(Exp.(bin_op(Int(Minus), int(1), int(-5))), "1 - -5");
+        check_exp(Exp.(un_op(SInt(Minus), sint(5))), "-5");
+        check_exp(Exp.(un_op(Nat(Minus), nat(Util.Bigint.one))), "-1");
+        equivalent_to_make_term("(a= -5)");
+      },
+    ),
+    test_case(
+      "A negative pattern groups before its ascription",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let check_pat = (p, t, expected) => {
+          let e = Exp.fn(Pat.asc(p, t), Exp.int(1), None, None);
+          let text = print_seg(exp_to_segment(e));
+          check(string, "pattern", expected, text);
+          Test_Menhir.alco_check(
+            "editor parse",
+            e,
+            Test_Evaluator_Prelude.parse_exp(text),
+          );
+        };
+        check_pat(Pat.int(-5), Typ.int(), "fun (-5):(Int) -> 1");
+        check_pat(
+          Pat.float(-0.0),
+          Typ.float(),
+          "fun (-0.000000):(Float) -> 1",
+        );
+      },
+    ),
+    test_case(
       "Empty Ids on ExpToSegment constructor",
       `Quick,
       () => {
