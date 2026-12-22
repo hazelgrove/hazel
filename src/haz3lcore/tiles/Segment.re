@@ -257,11 +257,12 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
   let remolded_mold = Tile.mold(remolded);
   let orig_mold = Tile.mold(t);
   /* A kid is revisited when its expected sort changes, and also when it
-     carries a mold left over from another context: the Any fallback (a
-     `| =>` rule inside `{ case … end }`), or a module/signature separator
-     where neither belongs (the `;` of `{ (9; 8) }`, molded while typing
-     inside the braces). Remolding every kid instead costs ~4x in the
-     editor parser; these two are what goes stale. */
+     carries a mold left over from another context: the Any fallback (the
+     `| y =>` of a `case` typed after an unfinished `fun `, whose own kids
+     would else stay patterns), or a module/signature separator where neither
+     belongs (the `;` of `1 : { (9; 8) }`, molded while typing inside the
+     braces; only signatures need this one). Remolding every kid instead
+     costs ~4x in the editor parser; these two are what goes stale. */
   let has_stale_mold = (expected: Sort.t, child: t) =>
     List.exists(
       ~f=
@@ -320,11 +321,20 @@ and subsort_of = (sort: Sort.t): list(Sort.t) =>
 
 /* A tile where its sort has no form for it, in brackets that keep it there
    (the `>` of `1 : [a > b]`), is the expression it would be on its own,
-   whatever it was molded as when typed. So its mold depends on the text and
-   not on the order of the keystrokes. */
+   whatever it was molded as when typed. One that is no expression's either
+   (`|`, or the `->` of `(1 : a) -> b`) gets the mold of a tile read there.
+   So its mold depends on the text and not on the order of the keystrokes. */
 and remold_stray = (shape, t: Tile.t): Tile.t =>
-  /* a delimiter that is no expression's either (`|`, `=>`) */
-  remold_tile(Exp, shape, t) |> Option.value(~default=t)
+  switch (remold_tile(Exp, shape, t)) {
+  | Some(t) => t
+  | None =>
+    let (form, sort) = Form.classify_label(Exp, Tile.label(t));
+    {
+      ...t,
+      form,
+      sort,
+    };
+  }
 and remold_template = (sort: Sort.t, shape, seg: t): t => {
   let remold = remold_template(sort);
   let subsort = subsort_of(sort);
@@ -424,42 +434,28 @@ and remold_typ_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
         remold_typ_uni(snd(ProjectorCore.shapes(p)), tl, parent_sorts);
       ([hd, ...remolded], shape, rest);
     | Tile(t) =>
-      /* If we encounter ; and Mod or Sig is a parent sort, return to let the parent
-         handle it as ModSeq/SigSeq. This handles cases like `type T = Int;` where ;
-         follows a Typ child of ModType or SigType. */
       switch (remold_tile(Typ, shape, t)) {
-      | None
-          when
-            Tile.is_semi(t)
-            && List.exists(
-                 ~f=
-                   fun
-                   | Sort.Mod
-                   | Sort.Sig => true
-                   | _ => false,
-                 parent_sorts,
-               ) => (
-          [],
-          shape,
-          seg,
-        )
       | None when is_unmolded(t) =>
         let (remolded, shape, rest) =
           remold_typ_uni(snd(Tile.shapes(t)), tl, parent_sorts);
         ([Tile(t), ...remolded], shape, rest);
+      /* Such as the `;` after `type T = Int` in a module, which the parent
+         reads. */
       | None => ([], shape, seg)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
         let (_, shape, _) = shape_affix(Left, remolded, r.shape);
         ([Tile(t), ...remolded], shape, []);
+      /* An infix operator, so what comes before it is convex: a type, or
+         the hole a missing one gets. */
       | Some(t)
           when
             Tile.has_label_of(t, Comma)
             || (Tile.has_label_of(t, Plus) || is_exp_op_backup(t))
             && List.exists(~f=y => Sort.equal(Sort.Exp, y), parent_sorts) => (
           [],
-          shape,
+          Nib.Shape.Convex,
           seg,
         )
       | Some(t) =>
@@ -538,41 +534,6 @@ and remold_pat = (shape, seg: t): t =>
       }
     }
   }
-and remold_tpat_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
-  switch (seg) {
-  | [] => ([], shape, [])
-  | [hd, ...tl] =>
-    switch (hd) {
-    | Secondary(_)
-    | Grout(_) =>
-      let (remolded, shape, rest) = remold_tpat_uni(shape, tl, parent_sorts);
-      ([hd, ...remolded], shape, rest);
-    | Projector(p) =>
-      let (remolded, shape, rest) =
-        remold_tpat_uni(snd(ProjectorCore.shapes(p)), tl, parent_sorts);
-      ([hd, ...remolded], shape, rest);
-    | Tile(t) =>
-      switch (remold_tile(TPat, shape, t)) {
-      | None when is_unmolded(t) =>
-        let (remolded, shape, rest) =
-          remold_tpat_uni(snd(Tile.shapes(t)), tl, parent_sorts);
-        ([Tile(t), ...remolded], shape, rest);
-      | None => ([], shape, seg)
-      | Some(t) when !Tile.has_end(Right, t) =>
-        let (_, r) = Tile.nibs(t);
-        let remolded = remold(~shape=r.shape, tl, r.sort);
-        let (_, shape, _) = shape_affix(Left, remolded, r.shape);
-        ([Tile(t), ...remolded], shape, []);
-      | Some(t) =>
-        switch (Tile.nibs(t)) {
-        | _ =>
-          let (remolded, shape, rest) =
-            remold_tpat_uni(snd(Tile.shapes(t)), tl, parent_sorts);
-          ([Tile(t), ...remolded], shape, rest);
-        }
-      }
-    }
-  }
 and remold_tpat = (shape, seg: t): t =>
   switch (seg) {
   | [] => []
@@ -644,12 +605,6 @@ and remold_exp_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
         )
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, { shape, sort: TPat }) =>
-          let (remolded_tpat, shape, rest) =
-            remold_tpat_uni(shape, tl, [Sort.Exp, ...parent_sorts]);
-          let (remolded_exp, shape, rest) =
-            remold_exp_uni(shape, rest, parent_sorts);
-          ([Piece.Tile(t), ...remolded_tpat] @ remolded_exp, shape, rest);
         | (_, { shape, sort: Pat }) =>
           let (remolded_pat, shape, rest) =
             remold_pat_uni(shape, tl, [Sort.Exp, ...parent_sorts]);
@@ -711,9 +666,10 @@ and remold_rul = (shape, seg: t): t =>
           remold_exp_uni(shape, [hd, ...tl], []);
         switch (remolded) {
         | [] =>
-          /* Keep the unremoldable tile and continue from its own right nib,
-             so a `()` after it molds as Ap, not Parens. */
-          [Piece.Tile(t), ...remold_rul(snd(Tile.shapes(t)), tl)]
+          /* Continue from the stray tile's own right nib, so that a `()`
+             after it molds as what fits there. */
+          let t = remold_stray(shape, t);
+          [Piece.Tile(t), ...remold_rul(snd(Tile.shapes(t)), tl)];
         | [_, ..._] => remolded @ remold_rul(shape, rest)
         };
       }
@@ -729,7 +685,9 @@ and remold_exp = (shape, seg: t): t =>
     | Projector(p) => [hd, ...remold_exp(snd(ProjectorCore.shapes(p)), tl)]
     | Tile(t) =>
       switch (remold_tile(Exp, shape, t)) {
-      | None => [Tile(t), ...remold_exp(snd(Tile.shapes(t)), tl)]
+      | None =>
+        let t = remold_stray(shape, t);
+        [Tile(t), ...remold_exp(snd(Tile.shapes(t)), tl)];
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
@@ -739,9 +697,6 @@ and remold_exp = (shape, seg: t): t =>
         | (_, { shape, sort: Pat }) =>
           let (remolded, shape, rest) = remold_pat_uni(shape, tl, [Exp]);
           [Piece.Tile(t), ...remolded] @ remold_exp(shape, rest);
-        | (_, { shape, sort: TPat }) =>
-          let (remolded, shape, rest) = remold_tpat_uni(shape, tl, [Exp]);
-          [Piece.Tile(t), ...remolded] @ remold_exp(shape, rest);
         | (_, { shape, sort: Typ }) =>
           let (remolded, shape, rest) = remold_typ_uni(shape, tl, [Exp]);
           [Piece.Tile(t), ...remolded] @ remold_exp(shape, rest);
@@ -749,70 +704,7 @@ and remold_exp = (shape, seg: t): t =>
         | (_, { shape, sort: Drv(_) as sort }) =>
           let (remolded, shape, rest) = remold_template_uni(sort, shape, tl);
           [Piece.Tile(t), ...remolded] @ remold_exp(shape, rest);
-        | (_, { shape, sort: Mod }) =>
-          let (remolded, shape, rest) =
-            remold_mod_uni(shape, tl, [Sort.Exp]);
-          [Piece.Tile(t), ...remolded] @ remold_exp(shape, rest);
         | _ => [Tile(t), ...remold_exp(snd(Tile.shapes(t)), tl)]
-        }
-      }
-    }
-  }
-and remold_mod_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
-  switch (seg) {
-  | [] => ([], shape, [])
-  | [hd, ...tl] =>
-    switch (hd) {
-    | Secondary(_)
-    | Grout(_) =>
-      let (remolded, shape, rest) = remold_mod_uni(shape, tl, parent_sorts);
-      ([hd, ...remolded], shape, rest);
-    | Projector(p) =>
-      let (remolded, shape, rest) =
-        remold_mod_uni(snd(ProjectorCore.shapes(p)), tl, parent_sorts);
-      ([hd, ...remolded], shape, rest);
-    | Tile(t) =>
-      switch (remold_tile(Mod, shape, t)) {
-      | None when is_unmolded(t) =>
-        let (remolded, shape, rest) =
-          remold_mod_uni(snd(Tile.shapes(t)), tl, parent_sorts);
-        ([Tile(t), ...remolded], shape, rest);
-      | None => ([], shape, seg)
-      | Some(t) when !Tile.has_end(Right, t) =>
-        let (_, r) = Tile.nibs(t);
-        let remolded = remold(~shape=r.shape, tl, r.sort);
-        let (_, shape, _) = shape_affix(Left, remolded, r.shape);
-        ([Tile(t), ...remolded], shape, []);
-      | Some(t) =>
-        switch (Tile.nibs(t)) {
-        | (_, { shape, sort: Pat }) =>
-          let (remolded_pat, shape, rest) =
-            remold_pat_uni(shape, tl, [Sort.Mod, ...parent_sorts]);
-          let (remolded_mod, shape, rest) =
-            remold_mod_uni(shape, rest, parent_sorts);
-          ([Piece.Tile(t), ...remolded_pat] @ remolded_mod, shape, rest);
-        | (_, { shape, sort: TPat }) =>
-          let (remolded_tpat, shape, rest) =
-            remold_tpat_uni(shape, tl, [Sort.Mod, ...parent_sorts]);
-          let (remolded_mod, shape, rest) =
-            remold_mod_uni(shape, rest, parent_sorts);
-          ([Piece.Tile(t), ...remolded_tpat] @ remolded_mod, shape, rest);
-        | (_, { shape, sort: Typ }) =>
-          let (remolded_typ, shape, rest) =
-            remold_typ_uni(shape, tl, [Sort.Mod, ...parent_sorts]);
-          let (remolded_mod, shape, rest) =
-            remold_mod_uni(shape, rest, parent_sorts);
-          ([Piece.Tile(t), ...remolded_typ] @ remolded_mod, shape, rest);
-        | (_, { shape, sort: Exp }) =>
-          let (remolded_exp, shape, rest) =
-            remold_exp_uni(shape, tl, [Sort.Mod, ...parent_sorts]);
-          let (remolded_mod, shape, rest) =
-            remold_mod_uni(shape, rest, parent_sorts);
-          ([Piece.Tile(t), ...remolded_exp] @ remolded_mod, shape, rest);
-        | _ =>
-          let (remolded, shape, rest) =
-            remold_mod_uni(snd(Tile.shapes(t)), tl, parent_sorts);
-          ([Tile(t), ...remolded], shape, rest);
         }
       }
     }
@@ -834,10 +726,9 @@ and remold_mod = (shape, seg: t): t =>
            between items has a Mod form, so it never comes here, and
            `remold_exp_uni` always takes this tile. */
         switch (remold_tile(Exp, shape, t)) {
-        | None when !is_unmolded(t) => [
-            Tile(t),
-            ...remold_mod(snd(Tile.shapes(t)), tl),
-          ]
+        | None when !is_unmolded(t) =>
+          let t = remold_stray(shape, t);
+          [Tile(t), ...remold_mod(snd(Tile.shapes(t)), tl)];
         | None
         | Some(_) =>
           let (remolded, shape, rest) = remold_exp_uni(shape, seg, [Mod]);
@@ -851,9 +742,6 @@ and remold_mod = (shape, seg: t): t =>
         switch (Tile.nibs(t)) {
         | (_, { shape, sort: Pat }) =>
           let (remolded, shape, rest) = remold_pat_uni(shape, tl, [Mod]);
-          [Piece.Tile(t), ...remolded] @ remold_mod(shape, rest);
-        | (_, { shape, sort: TPat }) =>
-          let (remolded, shape, rest) = remold_tpat_uni(shape, tl, [Mod]);
           [Piece.Tile(t), ...remolded] @ remold_mod(shape, rest);
         | (_, { shape, sort: Typ }) =>
           let (remolded, shape, rest) = remold_typ_uni(shape, tl, [Mod]);
@@ -877,6 +765,8 @@ and remold_sig = (shape, seg: t): t =>
     | Tile(t) =>
       switch (remold_tile(Sig, shape, t)) {
       | None =>
+        /* Only a signature needs this: an expression in one (`{ f(x) }`),
+           which has no place there but should not gain a hole. */
         let t = remold_stray(shape, t);
         [Tile(t), ...remold_sig(snd(Tile.shapes(t)), tl)];
       | Some(t) when !Tile.has_end(Right, t) =>
@@ -887,9 +777,6 @@ and remold_sig = (shape, seg: t): t =>
         switch (Tile.nibs(t)) {
         | (_, { shape, sort: Pat }) =>
           let (remolded, shape, rest) = remold_pat_uni(shape, tl, [Sig]);
-          [Piece.Tile(t), ...remolded] @ remold_sig(shape, rest);
-        | (_, { shape, sort: TPat }) =>
-          let (remolded, shape, rest) = remold_tpat_uni(shape, tl, [Sig]);
           [Piece.Tile(t), ...remolded] @ remold_sig(shape, rest);
         | (_, { shape, sort: Typ }) =>
           let (remolded, shape, rest) = remold_typ_uni(shape, tl, [Sig]);
@@ -913,6 +800,7 @@ and remold_mpat = (shape, seg: t): t =>
     | Tile(t) =>
       switch (remold_tile(MPat, shape, t)) {
       | None =>
+        /* Only a module's binder needs this: `module f(x) = 1 in 2`. */
         let t = remold_stray(shape, t);
         [Tile(t), ...remold_mpat(snd(Tile.shapes(t)), tl)];
       | Some(t) when !Tile.has_end(Right, t) =>
@@ -983,35 +871,17 @@ module Trim = {
   let add_grout = (shape: Nib.Shape.t, (wss, gs): t): t =>
     cons_g(Grout.mk_fits_shape(shape), (wss, gs));
 
-  // grout in trim usually fits r but may not fit l; grout left over from
-  // before a neighbor changed shape may fit neither (see below)
+  // assumes grout in trim fit r but may not fit l
   let regrout = ((l, r): Nibs.shapes, trim: t): t =>
     if (Nib.Shape.fits(l, r)) {
       let (_, gs) = trim;
       let extra = Option.to_list(Grout.redeem_space_from(gs));
       Aba.mk([List.concat(trim |> fst) @ extra], []);
     } else {
-      let (wss, gs) as merged = merge(trim);
+      let (_, gs) as merged = merge(trim);
       switch (gs) {
       | [] => add_grout(l, merged)
-      /* Two shapes that don't fit are alike, and one shape of grout fits
-         between them. Grout left from before a neighbor changed shape (a
-         delimiter completed, a tile remolded: the hole after `| _` once
-         the rule gets its `=>`) takes that shape and keeps its id.
-         Skel.mk reads a segment whose shapes all fit. */
-      | [g, ...rest] =>
-        Grout.fits_shape(g, l)
-          ? merged
-          : (
-            wss,
-            [
-              {
-                ...g,
-                shape: Grout.shape_fitting(l),
-              },
-              ...rest,
-            ],
-          )
+      | [_, ..._] => merged
       };
     };
 

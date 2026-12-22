@@ -152,6 +152,62 @@ let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
   };
 };
 
+/* Remold what lies around the caret's ancestors: the text beside each, and the
+ * children after the one the caret is in. A delimiter that completes a tile
+ * around the caret puts them there, still molded as that tile's unfinished
+ * child: typing `let ` before `x = 1; x` in `{ x = 1; x }` reads `1; x` as a
+ * pattern until the `=` is found to be the `let`'s. Outermost first, as an
+ * ancestor's mold gives its children their sorts. */
+let remold_ancestors = ({ siblings, ancestors }: t, root: Sort.t): t => {
+  let remold_children = (a: Ancestor.t): Ancestor.t => {
+    let in_ = Form.mold_of(a.form, a.sort).in_;
+    let (_, shards) = a.shards;
+    let children =
+      a.children
+      |> Tuple2.map_snd(
+           ~f=
+             List.mapi(~f=(i, child) => {
+               let shard = List.nth_exn(shards, i);
+               shard + 1 == List.nth_exn(shards, i + 1)
+                 ? Segment.remold(child, List.nth_exn(in_, shard)) : child;
+             }),
+         )
+      |> Tuple2.map_snd(~f=Segment.inner_regrout);
+    {
+      ...a,
+      children,
+    };
+  };
+  let remold_generation =
+      ((a, (pre, suf)): Ancestors.generation, outer: Ancestors.t)
+      : Ancestors.generation => {
+    let around = pre @ [Piece.Tile(Ancestor.zip(Segment.empty, a)), ...suf];
+    let (pre, rest) =
+      Segment.remold(around, Ancestors.sort(root, outer))
+      |> ListUtil.split_n(List.length(pre));
+    switch (rest) {
+    | [Tile({ form, sort, _ }), ...suf] => (
+        remold_children({
+          ...a,
+          form,
+          sort,
+        }),
+        (pre, suf),
+      )
+    | []
+    | [Grout(_) | Secondary(_) | Projector(_), ..._] =>
+      failwith("remold_ancestors: remolding keeps every piece")
+    };
+  };
+  {
+    siblings,
+    ancestors:
+      List.fold_right(ancestors, ~init=[], ~f=(gen, outer) =>
+        [remold_generation(gen, outer), ...outer]
+      ),
+  };
+};
+
 let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
   /* Direction is side of grout caret will end up on */
 

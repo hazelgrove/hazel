@@ -227,6 +227,7 @@ let rescan_reassemble = (~with_parent=false, d: Direction.t, z: t, ~root): t => 
           siblings,
         }
         |> Relatives.reassemble
+        |> (r => Relatives.remold_ancestors(r, root))
         |> (r => Relatives.remold(r, root))
         |> Relatives.regrout(d);
       {
@@ -248,7 +249,9 @@ let rescan_reassemble = (~with_parent=false, d: Direction.t, z: t, ~root): t => 
        * the updated relatives (no need to flatten/delete_parent since
        * try_absorb already restructured the ancestors in place). */
       let relatives =
-        Relatives.remold(z'.relatives, root) |> Relatives.regrout(d);
+        Relatives.remold_ancestors(z'.relatives, root)
+        |> (r => Relatives.remold(r, root))
+        |> Relatives.regrout(d);
       {
         ...z',
         relatives,

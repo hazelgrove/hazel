@@ -83,6 +83,71 @@ let tests =
           {|{ fun x : Int -> x; 3 }|},
         )
       ),
+      /* A missing type is a hole, and `-` after it subtracts, as `+` adds. */
+      test_case("Subtraction after a missing type", `Quick, () =>
+        exp_check(parse_exp("1 : ? - 2"), "1 : - 2")
+      ),
+      /* An operator none of whose molds fits, for want of an operand before
+       * it, is still the one it is after a written hole. */
+      test_case("Operator after a missing type or pattern", `Quick, () =>
+        List.iter(
+          ~f=((bare, written)) => exp_check(parse_exp(written), bare),
+          [("1 : .a", "1 : ?.a"), ("fun (=a) -> 1", "fun (?=a) -> 1")],
+        )
+      ),
+      /* A form keeps the sorts it has on its own where it was molded as
+       * something else while being typed: in the pattern of an unfinished
+       * `fun`, or as an item of a signature. */
+      test_case(
+        "A form in an odd place reads as on its own",
+        `Quick,
+        () => {
+          open Haz3lcore;
+          let read = text =>
+            Option.value_exn(Parser.to_segment(text, ~root=Exp));
+          let rec holds = (form: Piece.t, seg: Segment.t): bool =>
+            List.exists(seg, ~f=(p: Piece.t) =>
+              EditingPrelude.equal_piece(form, p)
+              || (
+                switch (p) {
+                | Tile(t) => List.exists(t.children, ~f=holds(form))
+                | Grout(_)
+                | Secondary(_)
+                | Projector(_) => false
+                }
+              )
+            );
+          List.iter(
+            ~f=
+              ((form, text)) =>
+                Alcotest.(check(bool))(
+                  form ++ " in " ++ text,
+                  true,
+                  holds(List.hd_exn(read(form)), read(text)),
+                ),
+            [
+              ("case x | y => z end", "fun case x | y => z end"),
+              ("(9; 8)", "1 : { (9; 8) }"),
+            ],
+          );
+        },
+      ),
+      /* What follows a delimiter no rule reads fits its right side: `(x)`
+       * after `->` is an operand, with no hole before it. */
+      test_case(
+        "Parens after a stray arrow in a case",
+        `Quick,
+        () => {
+          let text = "case 1 -> (x) end";
+          let seg =
+            Option.value_exn(Haz3lcore.Parser.to_segment(text, ~root=Exp));
+          Alcotest.(check(string))(
+            "no hole",
+            text,
+            Haz3lcore.Printer.of_segment(~holes="?", ~refractors=[], seg),
+          );
+        },
+      ),
       test_case("Free Variable", `Quick, () => exp_check(var("x"), "x")),
       test_case("Parenthesized Expression", `Quick, () =>
         exp_check(parens(int(0)), "(0)")
@@ -805,6 +870,10 @@ let tests =
                  `Quick,
                  () => {
                    exp_check(invalid(tok), tok);
+                   exp_check(
+                     module_([Mod.mod_exp(invalid(tok))]),
+                     "{ " ++ tok ++ " }",
+                   );
                    /* Term → text → term keeps the same invalid payload. */
                    let printed =
                      Haz3lcore.(

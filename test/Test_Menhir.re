@@ -468,6 +468,15 @@ let tests =
   Fresh.(
     "MenhirParser",
     Exp.[
+      /* An ascription binds tighter than `-`. */
+      menhir_maketerm_equivalent_test(
+        "Subtract from ascription",
+        "1 : Int - 2",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Subtract from ascription, in a module",
+        "{ let x = 1 : Int - 2; x }",
+      ),
       /* Grammar gap fills 2026-08-06: multi-param fun, fun-level type
          ascription (arrow types need parens), single-caret livelits.
          Equivalence against MakeTerm is the contract that matters. */

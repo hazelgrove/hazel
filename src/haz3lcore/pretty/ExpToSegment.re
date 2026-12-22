@@ -734,8 +734,10 @@ let rec parenthesize =
       parenthesize(e) |> paren_at(Precedence.min),
       switch (hint.term) {
       | Parens(_) => hint
-      /* any other form: only a `test` in it matters */
-      | _ when contains_test(hint) => paren_at(Precedence.max, hint)
+      /* any other form: only a `test` in it matters, and only where
+         parens are added at all */
+      | _ when parenthesization == Defensive && contains_test(hint) =>
+        paren_at(Precedence.max, hint)
       | _ => hint
       },
     )
@@ -859,39 +861,67 @@ and parenthesize_mod_item =
 
      Parens around a part missing a delimiter would cross it, so those
      stay bare. */
-  let rec ends_in_seq = (e: Exp.t): bool =>
+  let rec needs_parens = (~at_start, e: Exp.t): bool =>
     switch (e.term) {
     | Seq(_) => true
+    | Let(_, _, body)
+    | Theorem(_, _, body)
+    | TyAlias(_, _, body)
+    | ModuleExp(_, _, body) =>
+      at_start || needs_parens(~at_start=false, body)
     | Fun(_, body, _, _)
     | FixF(_, body, _)
     | TypFun(_, body, _)
     | Forall(_, body)
-    | Let(_, _, body)
-    | Theorem(_, _, body)
-    | TyAlias(_, _, body)
-    | ModuleExp(_, _, body)
     | Use(_, body)
     | Filter(_, body)
     | If(_, _, body)
     | Projector(_, body)
-    | DynamicErrorHole(body, _) => ends_in_seq(body)
-    /* closed by a delimiter of its own, or its last operand binds tighter
-       than `;` and so has its parens already */
-    | _ => false
-    };
-  let opens_item = (e: Exp.t): bool =>
-    switch (e.term) {
-    | Let(_)
-    | Theorem(_)
-    | TyAlias(_)
-    | ModuleExp(_) => true
-    /* no other form starts with a word that opens an item */
-    | _ => false
+    | DynamicErrorHole(body, _) => needs_parens(~at_start=false, body)
+    /* Atomic or delimited forms and operators whose trailing operand
+       has already been parenthesized at a tighter precedence. */
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Tuple(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | ProofObject(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | Test(_)
+    | HintedTest(_)
+    | Closure(_)
+    | Parens(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_) => false
     };
   let payload = (e: Exp.t): Exp.t => {
     let e = parenthesize(e);
-    (opens_item(e) || ends_in_seq(e)) && !has_incomplete(e)
-      ? paren_at(Precedence.semi, e) : e;
+    switch (parenthesization) {
+    | Structural => e
+    | Defensive =>
+      needs_parens(~at_start=true, e) && !has_incomplete(e)
+        ? paren_at(Precedence.semi, e) : e
+    };
   };
   let term: Mod.term =
     switch (item.term) {
@@ -1578,8 +1608,8 @@ let text_to_pretty = (id, sort, str): pretty => {
   ]);
 };
 
-/* A module item's or module binder's own token (a hole or invalid token):
-   the editor molds it at Mod or MPat and, with no form there, as an
+/* A module item, signature item or module binder hole:
+   the editor molds it at Mod, Sig or MPat and, with no form there, as an
    expression (remold_mod's Exp fallback; remold_mpat keeps the Exp mold it
    was inserted with), so `{ ? }` and `module ? = 1` keep an Exp `?` rather
    than an Any one. */
@@ -2257,7 +2287,29 @@ let rec drv_formula_to_pretty
   };
 };
 
-/* a member hole (Mod) or signature item hole (Sig): its source spelling,
+let join_with_grout = (~secondary, ids, xs: list(Segment.t)): Segment.t => {
+  let (@) = concat_segment(~secondary);
+  switch (xs) {
+  | [] => []
+  | [first, ...rest] =>
+    /* The separators keep the hole's ids, like commas in a tuple. */
+    let ids = PadIds.pad_ids(List.length(rest), ids);
+    first
+    @ List.concat(
+        List.map2_exn(ids, rest, ~f=(id, x) =>
+          [
+            Grout({
+              id,
+              shape: Concave,
+            }),
+            ...x,
+          ]
+        ),
+      );
+  };
+};
+
+/* A member, signature item or module binder hole keeps its source spelling,
    else a `?` tile (hole_tiles), else grout */
 let item_hole_to_pretty =
     (~settings: Settings.t, sort: Sort.t, item: IdTagged.t('a)): pretty => {
@@ -2464,27 +2516,8 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | MultiHole(es) =>
     // TODO: Add optional newlines
     let+ es = es |> List.map(~f=any_to_pretty(~settings)) |> all;
-    /* Use IDs from the term for grout pieces, like Tuple uses for commas.
-       For N elements, we need N-1 grout pieces (one between each pair). */
-    let num_grouts = max(0, List.length(es) - 1);
-    let ids = IdTagged.ids(exp) |> PadIds.pad_ids(num_grouts);
     let seg =
-      switch (es) {
-      | [] => []
-      | [first, ...rest] =>
-        first
-        @ List.concat(
-            List.map2_exn(ids, rest, ~f=(id, e) =>
-              [
-                Grout({
-                  id,
-                  shape: Concave,
-                }),
-                ...e,
-              ]
-            ),
-          )
-      };
+      join_with_grout(~secondary=settings.secondary, IdTagged.ids(exp), es);
     wrap(exp, seg);
   | Parens({ term: Fun(p, e, _, _), _ } as inner_exp) =>
     // TODO: Add optional newlines
@@ -3013,12 +3046,14 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
 }
 and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
-  let content =
-    switch (mp.term) {
-    | Var(name) => text_to_pretty(mp |> MPat.rep_id, Sort.MPat, name)
-    | Asc(inner, typ) =>
-      let inner_seg = mpat_to_seg(~settings, inner);
-      let typ_seg = typ_to_pretty(~settings, typ);
+  switch (mp.term) {
+  | Var(name) =>
+    wrap(mp, text_to_pretty(mp |> MPat.rep_id, Sort.MPat, name))
+  | Asc(inner, typ) =>
+    let inner_seg = mpat_to_seg(~settings, inner);
+    let typ_seg = typ_to_pretty(~settings, typ);
+    wrap(
+      mp,
       inner_seg
       @ [
         Tile({
@@ -3031,10 +3066,18 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
           children: [],
         }),
       ]
-      @ typ_seg;
-    | _ => module_token_to_pretty(Sort.MPat, mp |> MPat.rep_id, "?")
-    };
-  wrap(mp, content);
+      @ typ_seg,
+    );
+  | EmptyHole => item_hole_to_pretty(~settings, Sort.MPat, mp)
+  | Invalid(tok) =>
+    wrap(mp, invalid_to_pretty(MPat.rep_id(mp), Sort.MPat, tok))
+  | MultiHole(xs) =>
+    let+ xs = xs |> List.map(~f=any_to_pretty(~settings)) |> all;
+    wrap(
+      mp,
+      join_with_grout(~secondary=settings.secondary, IdTagged.ids(mp), xs),
+    );
+  };
 }
 and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
   let go = pat_to_pretty(~settings: Settings.t);
