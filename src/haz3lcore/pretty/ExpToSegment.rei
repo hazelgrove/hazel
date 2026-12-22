@@ -71,7 +71,8 @@ let typ_to_pretty:
   (~settings: Settings.t, Language.Typ.t) => PrettySegment.pretty;
 let any_to_pretty:
   (~settings: Settings.t, Language.Any.t) => PrettySegment.pretty;
-let strip_if_incomplete: (Language.Any.t, Segment.t) => Segment.t;
+let strip_if_incomplete:
+  (~settings: Settings.t, Language.Any.t, Segment.t) => Segment.t;
 let uniquify_repeated_tiles: Segment.t => Segment.t;
 let exp_to_segment:
   (~already_paren: bool=?, ~settings: Settings.t, Language.Exp.t) => Segment.t;
