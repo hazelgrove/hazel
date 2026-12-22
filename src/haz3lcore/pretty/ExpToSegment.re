@@ -287,17 +287,22 @@ let hole_operand_goes_bare =
   };
 };
 
+/* Whether a hole is a type application stranded in it. The derived id is the
+   only evidence that the join itself is a postfix. Every other join is the
+   recorded operator or grout. */
+let is_hole_application = (ann: IdTagged.IdTag.t, pieces: list(Any.t)): bool =>
+  switch (ann.ids, pieces) {
+  | ([id], [_, Typ(t)]) =>
+    Id.equal(Typ.rep_id(t), MakeTerm.hole_parens_id(id))
+  | _ => false
+  };
+
 /* A type application stranded in a hole still binds like one. Grouping
    it as grout under `+` would turn `x:a b(c) + 1` into a call on `x:a`. */
 let external_hole_precedence =
     (sort, ann: IdTagged.IdTag.t, pieces: list(Any.t)) =>
-  switch (ann.ids, pieces) {
-  | ([id], [_, Typ(t)])
-      when Id.equal(Typ.rep_id(t), MakeTerm.hole_parens_id(id)) => Precedence.type_sum_ap
-  /* The derived id is the only evidence that the join itself is a
-     postfix. Every other join is the recorded operator or grout. */
-  | _ => hole_precedence(sort, ann)
-  };
+  is_hole_application(ann, pieces)
+    ? Precedence.type_sum_ap : hole_precedence(sort, ann);
 
 let quoted_label_lexeme =
     (~settings: Settings.t, ann: IdTagged.IdTag.t, label: string): string =>
@@ -805,11 +810,17 @@ let paren_juxtaposed =
     };
   /* An infix operator's operands. A prefix operator's application on the
      right is its operand as it stands: nothing before it can take its
-     operand from it. */
+     operand from it. Nor can anything after a postfix one's on the left, and
+     its parentheses would make it an argument of a piece before the hole
+     (`b(c)` in `x:a b(c) !!! 1`). */
   let operand = (side: Direction.t, op: Token.t, piece: Any.t): Any.t =>
     switch (piece) {
     | _ when hole_operand_goes_bare(side, sort, op, piece) => piece
     | Exp({ term: UnOp(_), _ }) when side == Right => piece
+    | Exp({ term: Ap(Forward, _, _) | TypAp(_) | DeferredAp(_), _ })
+    | Pat({ term: Ap(_), _ }) when side == Left => piece
+    | Typ({ term: Unknown(Hole(MultiHole(pieces))), annotation })
+        when side == Left && is_hole_application(annotation, pieces) => piece
     | Exp(e) =>
       Exp(paren_at(~parenthesization, operand_precedence(sort, op), e))
     | Pat(p) =>

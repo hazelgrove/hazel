@@ -2445,6 +2445,10 @@ let hole_operator_tests = (
     reads_back_test("1 : (a > b !!! c)", "1:(a > b !!! c)"),
     reads_back_test("fun x !!! y !!! z -> 1", "fun x !!! y !!! z -> 1"),
     reads_back_test("fun (x !!! y) !!! z -> 1", "fun (x !!! y) !!! z -> 1"),
+    /* An application before an operator, too. The hole prints as a space. */
+    reads_back_test("x:a b(c) !!! 1", "x:a  b(c) !!! 1"),
+    reads_back_test("f(x) !!! 1", "f(x) !!! 1"),
+    reads_back_test("fun A(x) !!! y -> 1", "fun A(x) !!! y -> 1"),
     reads_back_test("type (a !!! b) = Int in 1", "type (a !!! b) = Int in 1"),
     reads_back_test("type a !!! b = Int in 1", "type a !!! b = Int in 1"),
     reads_back_test("fun a !!! -2 -> 1", "fun a !!! -2 -> 1"),
