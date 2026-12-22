@@ -1,13 +1,13 @@
 What `hazel test` and `hazel analyze` exit with, which scripts and graders
-trust. Only standard output's test listing is kept: loading the tool prints
-parser notes there too.
+trust. Of standard output only the test listing is kept, and parser notes, which
+loading the tool logs, are left out of standard error.
 
   $ hazel () { node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js "$@"; }
   $ run () {
   >   cmd=$1; printf '%b' "$2" > p.hz
   >   hazel $cmd p.hz > out 2> err; code=$?
   >   grep -E '^(Test Results|PASS|FAIL|INDET|NOT RUN|No static)' out
-  >   cat err
+  >   grep -v '^SLOW PARSE' err
   >   return $code
   > }
 
