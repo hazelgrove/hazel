@@ -2165,6 +2165,9 @@ let retype_int_to_string = (exp: Exp.t): Exp.t =>
             ...t,
             term: Atom(String),
           }
+        /* Intentionally a wildcard: only `Int` changes, and every other
+           type, leaf or not, goes to `continue`, the standard traversal,
+           which looks for `Int`s in its children. */
         | _ => continue(t)
         },
     exp,

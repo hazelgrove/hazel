@@ -153,6 +153,8 @@ module ElementTypes = {
               term
           ) {
           | ProofObject(_) => true
+          /* Intentionally a wildcard: only a bare proof will do, so any
+             other form fails, a cast around the proof first of all. */
           | _ => false
           },
         )

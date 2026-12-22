@@ -457,6 +457,8 @@ module SavedLists = {
           true,
           switch ((value |> Exp.sexp_of_t |> Exp.t_of_sexp).term) {
           | ListLit(([], Some({ term: Atom(Int), _ }))) => true
+          /* Intentionally a wildcard: only an empty list of Int will do, so
+             any other term, of whatever form, fails. */
           | _ => false
           },
         );
