@@ -498,6 +498,12 @@ in x|},
   let x = 1 } in true end = 1 in p|},
     ),
     no_secondary_case(
+      "nor a quoted derivation in the proof type a mismatch casts to",
+      ~at=c => c.drv,
+      {|let p : proof_of of_alfa_exp 1   # kept #
+  + 2 end end = 1 in p|},
+    ),
+    no_secondary_case(
       "nor the binder of a function definition, in the statics map",
       ~at=c => c.pat,
       {|let f(x   # an argument #
