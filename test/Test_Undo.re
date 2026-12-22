@@ -1242,7 +1242,7 @@ let tests = (
       },
     ),
     test_case(
-      "restoring a derivation exercise rebuilds its statics",
+      "an old entry of a derivation holds no graded tree; calculate rebuilds it and the statics",
       `Quick,
       () => {
         let globals = Globals.Model.init();
@@ -1286,6 +1286,20 @@ let tests = (
           in_exercise(~derivation=Fn.id, List.hd_exn(m.exercises));
         let info_map =
           derivation(calculated).cells.setup.editor.statics.info_map;
+        let graded = m => List.length(derivation(m).verified_tree);
+        check(
+          int,
+          "the slimmed one holds no graded tree",
+          0,
+          graded(in_mode(~exercises=Fn.id, slimmed)),
+        );
+        check(
+          int,
+          "and calculate grades it again",
+          graded(model),
+          graded(calculated),
+        );
+        check(bool, "there is something to grade", true, graded(model) > 0);
         check(
           bool,
           "an unedited calculate fills the empty statics",

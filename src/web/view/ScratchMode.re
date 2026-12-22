@@ -153,16 +153,17 @@ module Model = {
         model: t,
       )
       : t => {
-    ...model,
+    current: model.current,
     scratchpads:
-      List.map(model.scratchpads, ~f=(sp: Scratchpad.t) =>
+      List.map(model.scratchpads, ~f=(sp: Scratchpad.t): Scratchpad.t =>
         {
-          ...sp,
+          name: sp.name,
+          dormant: sp.dormant,
           kind:
             switch (sp.kind) {
             | Code(code) =>
               Code({
-                ...code,
+                agent: code.agent,
                 editor: cell(code.editor),
               })
             | Drv(dm) =>

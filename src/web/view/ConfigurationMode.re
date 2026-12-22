@@ -35,7 +35,7 @@ module Model = {
 
   let map_editors =
       (~cell: CellEditor.Model.t => CellEditor.Model.t, model: t): t => {
-    ...model,
+    current: model.current,
     configs: List.map(model.configs, ~f=((ty, c)) => (ty, cell(c))),
   };
 

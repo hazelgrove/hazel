@@ -188,7 +188,7 @@ module Model = {
         model: t,
       )
       : t => {
-    ...model,
+    current: model.current,
     exercises:
       List.map(
         model.exercises,
