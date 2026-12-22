@@ -31,6 +31,37 @@ let mk_model = (): History.Model.t => {
   };
 };
 
+/* What a test wants of the mode or exercise it set up; any other fails. */
+let unexpected = (found, _) => fail("unexpected " ++ found);
+let in_mode =
+    (
+      ~scratch=unexpected("Scratch"),
+      ~documentation=unexpected("Documentation"),
+      ~tutorial=unexpected("Tutorial"),
+      ~exercises=unexpected("Exercises"),
+      ~config=unexpected("Config"),
+      editors: Editors.Model.t,
+    ) =>
+  switch (editors) {
+  | Scratch(m) => scratch(m)
+  | Documentation(m) => documentation(m)
+  | Tutorial(m) => tutorial(m)
+  | Exercises(m) => exercises(m)
+  | Config(m) => config(m)
+  };
+let in_exercise =
+    (
+      ~code=unexpected("code exercise"),
+      ~derivation=unexpected("derivation exercise"),
+      ~theorem=unexpected("theorem exercise"),
+      exercise: ExercisesMode.Model.exercise,
+    ) =>
+  switch (exercise) {
+  | Code(e) => code(e)
+  | Derivation(e) => derivation(e)
+  | Theorem(e) => theorem(e)
+  };
+
 let apply = (model: History.Model.t, action: Page.Update.t): History.Model.t =>
   History.Update.update(
     ~import_log=_ => (),
@@ -289,7 +320,12 @@ let caches_dropped = (m: StepperView.Model.t): bool => {
 let rewrite_editor = (m: StepperView.Model.t): CodeEditable.Model.t =>
   switch (last_step(m.root).step_kind) {
   | MissingStep({ open_box: RewritesOpen({ editor, _ }), _ }) => editor
-  | _ => fail("expected an open rewrite box")
+  | MissingStep({ open_box: AxiomsOpen(_) | NoneOpen, _ })
+  | SingleStep(_)
+  | InductionStep(_)
+  | ForallStep(_)
+  | AxiomStep(_)
+  | AlgebriteStep(_) => fail("expected an open rewrite box")
   };
 let rewrite_text = m => CodeEditable.Model.to_string(rewrite_editor(m));
 
@@ -387,32 +423,33 @@ let tests = (
           selection: Editors.Selection.default_selection(editors),
         };
         let stale = Lazy.force(CodeWithStatics.Model.stale_syntax);
-        switch (History.slim(page).editors) {
-        | Tutorial({ exercises: [ex], _ }) =>
-          check(
-            bool,
-            "part editors hold the placeholder",
-            true,
-            phys_equal(ex.editors.your_impl.syntax, stale),
+        let ex =
+          in_mode(
+            ~tutorial=m => List.hd_exn(m.exercises),
+            History.slim(page).editors,
           );
-          check(
-            bool,
-            "stitched cells hold the placeholder",
-            true,
-            phys_equal(ex.cells.user_impl.editor.editor.syntax, stale)
-            && phys_equal(ex.cells.hidden_tests.editor.editor.syntax, stale),
-          );
-          check(
-            bool,
-            "stitched cells have no statics",
-            true,
-            phys_equal(
-              ex.cells.user_impl.editor.statics,
-              Haz3lcore.CachedStatics.empty,
-            ),
-          );
-        | _ => fail("expected one Tutorial exercise")
-        };
+        check(
+          bool,
+          "part editors hold the placeholder",
+          true,
+          phys_equal(ex.editors.your_impl.syntax, stale),
+        );
+        check(
+          bool,
+          "stitched cells hold the placeholder",
+          true,
+          phys_equal(ex.cells.user_impl.editor.editor.syntax, stale)
+          && phys_equal(ex.cells.hidden_tests.editor.editor.syntax, stale),
+        );
+        check(
+          bool,
+          "stitched cells have no statics",
+          true,
+          phys_equal(
+            ex.cells.user_impl.editor.statics,
+            Haz3lcore.CachedStatics.empty,
+          ),
+        );
       },
     ),
     test_case(
@@ -476,14 +513,12 @@ let tests = (
             },
           );
         let marks =
-          switch (old.editors) {
-          | Tutorial({ exercises, _ }) =>
-            List.map(exercises, ~f=TutorialMode.Model.all_tests_passed)
-          | Scratch(_)
-          | Documentation(_)
-          | Exercises(_)
-          | Config(_) => fail("expected Tutorial")
-          };
+          in_mode(
+            ~tutorial=
+              m =>
+                List.map(m.exercises, ~f=TutorialMode.Model.all_tests_passed),
+            old.editors,
+          );
         check(list(bool), "check marks", [false, true], marks);
       },
     ),
@@ -493,14 +528,15 @@ let tests = (
       () => {
         let m = mark_results(mk_model());
         let cell =
-          switch (m.current.editors) {
-          | Scratch({ scratchpads, current }) =>
-            switch (List.nth_exn(scratchpads, current).kind) {
-            | Code({ editor, _ }) => editor
-            | Drv(_) => failwith("expected Code scratchpad")
-            }
-          | _ => failwith("expected Scratch mode")
-          };
+          in_mode(
+            ~scratch=
+              m =>
+                switch (List.nth_exn(m.scratchpads, m.current).kind) {
+                | Code({ editor, _ }) => editor
+                | Drv(_) => fail("expected Code scratchpad")
+                },
+            m.current.editors,
+          );
         let editors: Editors.Model.t =
           Config({
             current: 0,
@@ -512,10 +548,7 @@ let tests = (
           selection: Editors.Selection.default_selection(editors),
         };
         let config_cell = (p: Page.Model.t) =>
-          switch (p.editors) {
-          | Config({ configs: [(_, c)], _ }) => c
-          | _ => failwith("expected one Config slide")
-          };
+          in_mode(~config=m => snd(List.hd_exn(m.configs)), p.editors);
         let kept = config_cell(History.slim(page));
         check(
           bool,
@@ -588,7 +621,8 @@ let tests = (
                   },
                 },
               })
-            | other => other
+            | Code(_) as e
+            | Derivation(_) as e => e
             }
           );
         let editors: Editors.Model.t =
@@ -607,126 +641,121 @@ let tests = (
           let saw_code = ref(false);
           let saw_drv = ref(false);
           let saw_thm = ref(false);
-          switch (slimmed.editors) {
-          | Exercises({ exercises, _ }) =>
-            List.iter(
-              exercises,
-              ~f=
-                fun
-                | Code(ex) => {
-                    saw_code := true;
+          List.iter(
+            in_mode(~exercises=m => m.exercises, slimmed.editors),
+            ~f=
+              fun
+              | Code(ex) => {
+                  saw_code := true;
+                  check(
+                    bool,
+                    "Code part editors hold stale placeholder",
+                    true,
+                    List.for_all(
+                      CodeExercise.editors(ex.editors),
+                      ~f=is_stale_editor,
+                    ),
+                  );
+                  let cells = [
+                    ex.cells.test_validation,
+                    ex.cells.user_impl,
+                    ex.cells.user_tests,
+                    ex.cells.prelude,
+                    ex.cells.instructor,
+                    ex.cells.hidden_tests,
+                    ...ex.cells.hidden_bugs,
+                  ];
+                  check(
+                    bool,
+                    "Code stitched cells are slimmed",
+                    true,
+                    List.for_all(
+                      cells,
+                      ~f=is_slim_cell(~dropped=drop_results),
+                    ),
+                  );
+                }
+              | Derivation(ex) => {
+                  saw_drv := true;
+                  check(
+                    bool,
+                    "Derivation part editors hold stale placeholder",
+                    true,
+                    List.for_all(
+                      DerivationExercise.editors(ex.editors),
+                      ~f=is_stale_editor,
+                    ),
+                  );
+                  let tree_cells =
+                    ex.cells.trees
+                    |> List.concat_map(~f=Util.Tree.flatten)
+                    |> List.filter_map(~f=Fn.id);
+                  check(
+                    bool,
+                    "Derivation has non-empty tree cells",
+                    true,
+                    !List.is_empty(tree_cells),
+                  );
+                  let cells = [
+                    ex.cells.prelude,
+                    ex.cells.setup,
+                    ...tree_cells,
+                  ];
+                  check(
+                    bool,
+                    "Derivation stitched cells are slimmed",
+                    true,
+                    List.for_all(
+                      cells,
+                      ~f=is_slim_cell(~dropped=drop_results),
+                    ),
+                  );
+                }
+              | Theorem(ex) => {
+                  saw_thm := true;
+                  let cells = [
+                    ex.cells.prelude,
+                    ex.cells.lemmas,
+                    ex.cells.theorem,
+                  ];
+                  check(
+                    bool,
+                    "Theorem cells are slimmed",
+                    true,
+                    List.for_all(
+                      cells,
+                      ~f=is_slim_cell(~dropped=drop_results),
+                    ),
+                  );
+                  let thms = ex.cells.theorem.result.theorems;
+                  let preserved = Language.Id.Map.find(thms.thm_map, thm_id);
+                  check(
+                    bool,
+                    "Theorem proof map entry is preserved",
+                    true,
+                    Option.is_some(preserved),
+                  );
+                  if (drop_results) {
                     check(
                       bool,
-                      "Code part editors hold stale placeholder",
+                      "Theorem eval caches (thms/ctx) are cleared on drop_results",
                       true,
-                      List.for_all(
-                        CodeExercise.editors(ex.editors),
-                        ~f=is_stale_editor,
-                      ),
-                    );
-                    let cells = [
-                      ex.cells.test_validation,
-                      ex.cells.user_impl,
-                      ex.cells.user_tests,
-                      ex.cells.prelude,
-                      ex.cells.instructor,
-                      ex.cells.hidden_tests,
-                      ...ex.cells.hidden_bugs,
-                    ];
-                    check(
-                      bool,
-                      "Code stitched cells are slimmed",
-                      true,
-                      List.for_all(
-                        cells,
-                        ~f=is_slim_cell(~dropped=drop_results),
-                      ),
-                    );
-                  }
-                | Derivation(ex) => {
-                    saw_drv := true;
-                    check(
-                      bool,
-                      "Derivation part editors hold stale placeholder",
-                      true,
-                      List.for_all(
-                        DerivationExercise.editors(ex.editors),
-                        ~f=is_stale_editor,
-                      ),
-                    );
-                    let tree_cells =
-                      ex.cells.trees
-                      |> List.concat_map(~f=Util.Tree.flatten)
-                      |> List.filter_map(~f=Fn.id);
-                    check(
-                      bool,
-                      "Derivation has non-empty tree cells",
-                      true,
-                      !List.is_empty(tree_cells),
-                    );
-                    let cells = [
-                      ex.cells.prelude,
-                      ex.cells.setup,
-                      ...tree_cells,
-                    ];
-                    check(
-                      bool,
-                      "Derivation stitched cells are slimmed",
-                      true,
-                      List.for_all(
-                        cells,
-                        ~f=is_slim_cell(~dropped=drop_results),
-                      ),
-                    );
-                  }
-                | Theorem(ex) => {
-                    saw_thm := true;
-                    let cells = [
-                      ex.cells.prelude,
-                      ex.cells.lemmas,
-                      ex.cells.theorem,
-                    ];
-                    check(
-                      bool,
-                      "Theorem cells are slimmed",
-                      true,
-                      List.for_all(
-                        cells,
-                        ~f=is_slim_cell(~dropped=drop_results),
-                      ),
-                    );
-                    let thms = ex.cells.theorem.result.theorems;
-                    let preserved =
-                      Language.Id.Map.find(thms.thm_map, thm_id);
-                    check(
-                      bool,
-                      "Theorem proof map entry is preserved",
-                      true,
-                      Option.is_some(preserved),
-                    );
-                    if (drop_results) {
-                      check(
-                        bool,
-                        "Theorem eval caches (thms/ctx) are cleared on drop_results",
-                        true,
-                        Option.is_none(Util.Calc.get_saved_opt(thms.thms))
-                        && Option.is_none(
-                             Util.Calc.get_saved_opt(
-                               Option.value_exn(preserved).ctx,
-                             ),
+                      Option.is_none(Util.Calc.get_saved_opt(thms.thms))
+                      && Option.is_none(
+                           Util.Calc.get_saved_opt(
+                             Option.value_exn(preserved).ctx,
                            ),
-                      );
-                    };
-                  },
-            );
-            check(
-              bool,
-              "covered Code, Derivation, and Theorem exercises",
-              true,
-              saw_code^ && saw_drv^ && saw_thm^,
-            );
-          | _ => fail("expected Exercises mode")
-          };
+                         ),
+                    );
+                  };
+                },
+          );
+          check(
+            bool,
+            "covered Code, Derivation, and Theorem exercises",
+            true,
+            saw_code^ && saw_drv^ && saw_thm^,
+          );
         };
         check_exercises(~drop_results=false);
         check_exercises(~drop_results=true);
@@ -744,7 +773,8 @@ let tests = (
             ~f=
               fun
               | Exercise.Code(_) => true
-              | _ => false,
+              | Derivation(_)
+              | Theorem(_) => false,
           );
         let editors: Editors.Model.t =
           Exercises({
@@ -840,12 +870,14 @@ let tests = (
               selection:
                 Scratch(Drv(InCell(DerivationExercise.Setup, MainEditor))),
             });
-          let extract_drv = (p: Page.Model.t) =>
-            switch (p.editors) {
-            | Scratch({ scratchpads: [{ kind: Drv(dm), _ }], _ })
-            | Documentation({ scratchpads: [{ kind: Drv(dm), _ }], _ }) => dm
-            | _ => failwith("expected one Drv slide")
-            };
+          let extract_drv = (p: Page.Model.t) => {
+            let drv = (m: ScratchMode.Model.t) =>
+              switch (List.hd_exn(m.scratchpads).kind) {
+              | Drv(dm) => dm
+              | Code(_) => fail("expected a Drv slide")
+              };
+            in_mode(~scratch=drv, ~documentation=drv, p.editors);
+          };
           let check_one = (~drop_results: bool) => {
             let dm = extract_drv(History.slim(~drop_results, page));
             check(
@@ -1118,6 +1150,7 @@ let tests = (
         let rec scrut_of = (s: StepperBase.step_model) =>
           switch (s.step_kind, s.next_step) {
           | (InductionStep({ scrut, _ }), _) => scrut
+          /* a step of any other kind has its next step beside it */
           | (_, Some(next)) => scrut_of(next)
           | (_, None) => fail("expected an induction step")
           };
@@ -1219,7 +1252,8 @@ let tests = (
             ~f=
               fun
               | Exercise.Derivation(_) => true
-              | _ => false,
+              | Code(_)
+              | Theorem(_) => false,
           );
         let model: ExercisesMode.Model.t = {
           current: 0,
@@ -1238,25 +1272,20 @@ let tests = (
             Exercises(model),
           );
         let calculated =
-          switch (slimmed) {
-          | Exercises(m) =>
-            ExercisesMode.Update.calculate(
-              ~settings={
-                ...globals.settings.core,
-                dynamics: false,
-              },
-              ~autoprobe_mode=globals.settings.autoprobe_mode,
-              ~is_edited=false,
-              ~schedule_action=_ => (),
-              m,
-            )
-          | _ => fail("expected Exercises")
-          };
+          ExercisesMode.Update.calculate(
+            ~settings={
+              ...globals.settings.core,
+              dynamics: false,
+            },
+            ~autoprobe_mode=globals.settings.autoprobe_mode,
+            ~is_edited=false,
+            ~schedule_action=_ => (),
+            in_mode(~exercises=Fn.id, slimmed),
+          );
+        let derivation = (m: ExercisesMode.Model.t) =>
+          in_exercise(~derivation=Fn.id, List.hd_exn(m.exercises));
         let info_map =
-          switch (calculated.exercises) {
-          | [Derivation(e)] => e.cells.setup.editor.statics.info_map
-          | _ => fail("expected one derivation exercise")
-          };
+          derivation(calculated).cells.setup.editor.statics.info_map;
         check(
           bool,
           "an unedited calculate fills the empty statics",
