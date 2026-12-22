@@ -53,10 +53,11 @@ module M: Projector = {
       Node.input(
         ~attrs=[
           Attr.create("type", "checkbox"),
-          /* Always set, even when false: the vdom may reuse this
-           * <input> for another checkbox (e.g. on an adjacent slide),
-           * and an absent attribute would keep the old DOM state. */
-          Attr.bool_property("checked", get(info)),
+          /* Always set the DOM `checked` property, even when false: clicking
+           * the checkbox sets the browser's dirty checkedness flag, so a
+           * vdom patch that only omits the `checked` attribute (e.g. on undo)
+           * leaves the old DOM state visible. */
+          Attr.checked_prop(get(info)),
           Attr.on_input_js_of_ocaml((_, _) =>
             parent(SetSyntax(toggle(info)))
           ),

@@ -3,9 +3,9 @@ open Haz3lcore;
 open Language;
 module H = Virtual_dom_test_helpers.Node_helpers;
 
-/* Checkboxes on adjacent slides are patched into one another by the vdom, so
-   the DOM `checked` property survives from one slide's projector to the next
-   unless every view sets it explicitly -- including to false. */
+/* Clicking a checkbox sets the browser's dirty checkedness flag, so a
+   subsequent vdom patch (e.g. on undo) leaves the DOM `checked` property
+   stale unless every view sets it explicitly -- including to false. */
 
 let checkbox_view = (b: bool): H.t => {
   let syntax =
@@ -49,7 +49,7 @@ let checkbox_view = (b: bool): H.t => {
 
 let checked = (node: H.t): option(bool) =>
   switch (node) {
-  | Element({bool_properties, _}) =>
+  | Element({ bool_properties, _ }) =>
     List.Assoc.find(bool_properties, ~equal=String.equal, "checked")
   | Text(_)
   | Widget => None
