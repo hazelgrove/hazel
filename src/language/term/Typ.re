@@ -405,6 +405,12 @@ let match_tup_optional_label =
   | Labeled(_, { term: ExplicitNonlabel, _ }, _) => None
   | Unlabeled(t) => Option.map(entry_unknown(t), ~f=_ => (None, t))
   };
+let is_open_entry = (entry: TupleEntry.t(t)): bool =>
+  switch (match_tup_optional_label(entry)) {
+  | Some((None, _)) => true
+  | Some((Some(_), _))
+  | None => false
+  };
 /* A product entry's label and type, if it is labeled */
 let match_tup_label =
     (entry: TupleEntry.t(t)): option((LabeledTuple.label, t)) =>

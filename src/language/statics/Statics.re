@@ -1847,15 +1847,8 @@ and uexp_to_info_map =
               );
             /* An argument whose label cannot be its field's, such as an
                explicit _ at a labeled field, misfits the input type as it
-               would in a tuple. An open field (an unlabeled unknown) may
-               take any label, and a label already marked unexpected is not
+               would in a tuple. A label already marked unexpected is not
                reported again. */
-            let open_field = field =>
-              switch (Typ.match_tup_optional_label(field)) {
-              | Some((None, _)) => true
-              | Some((Some(_), _))
-              | None => false
-              };
             let marked_unexpected = arg =>
               switch (TupleEntry.known_label_name(arg), expected_labels) {
               | (Some(name), Some(expected)) =>
@@ -1865,11 +1858,15 @@ and uexp_to_info_map =
               };
             let misplaced =
               List.exists2_exn(fields, args, ~f=(field, arg) =>
-                switch (TupleEntry.labels_agree(field, arg)) {
-                | Some(false) =>
-                  !open_field(field) && !marked_unexpected(arg)
-                | Some(true)
-                | None => false
+                switch (
+                  TupleEntry.line_up(
+                    Typ.label_claim(field),
+                    TupleEntry.term_claim(arg),
+                  )
+                ) {
+                | Differ => !marked_unexpected(arg)
+                | Agree(_)
+                | NotKnownYet(_) => false
                 }
               );
             let marks =
@@ -3478,12 +3475,19 @@ and upat_to_info_map =
                 )
               };
             /* While either label is unknown the entry may not match its
-               field at all, as a hole may not */
-            let constraint_ =
-              switch (TupleEntry.labels_agree(entry, ana)) {
-              | None => Coverage.Constraint.Hole(Some(info.constraint_))
-              | Some(true | false) => info.constraint_
+               field at all, as a hole may not. Nor may an entry with a label
+               written on it if the field is `?`: its value may have another
+               label. An entry without one matches whatever the value's. */
+            let may_miss =
+              switch (entry) {
+              | Labeled(_) =>
+                TupleEntry.label_unknown(entry) || Typ.is_open_entry(ana)
+              | Unlabeled(_) => TupleEntry.label_unknown(ana)
               };
+            let constraint_ =
+              may_miss
+                ? Coverage.Constraint.Hole(Some(info.constraint_))
+                : info.constraint_;
             (
               info.ctx,
               tys @ [entry_tys],
@@ -3500,7 +3504,12 @@ and upat_to_info_map =
         ~elab_syn_ty=prod_of(List.map(~f=fst, tys)),
         ~syn_ty=prod_of(List.map(~f=snd, tys)),
         ~ctx,
-        ~constraint_=Coverage.Constraint.Tuple(cons),
+        /* With a label twice, marked there, the pattern has more entries
+           than its type, so what it matches is not known */
+        ~constraint_=
+          List.is_empty(duplicate_labels)
+            ? Coverage.Constraint.Tuple(cons)
+            : Hole(Some(Coverage.Constraint.Tuple(cons))),
         ~probe_targets=
           SubexpProbeTargets.union_all(
             List.map(~f=Info.pat_probe_targets, info_pats),

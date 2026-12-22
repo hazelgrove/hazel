@@ -35,25 +35,8 @@ let check_label =
   | MultiHole(_) => ([], Label.temp(EmptyHole))
   };
 
-/* Whether the product entry [t] is open: an unknown one, or one with an
-   unknown label (not an explicitly unlabeled one), which may take any label */
-let is_open_entry = (t: TupleEntry.t(Typ.t)): bool =>
-  switch (Typ.match_tup_optional_label(t)) {
-  | Some((None, _)) => true
-  | Some((Some(_), _))
-  | None => false
-  };
-
-/* Whether the product entry [t] has a label hole: it is open (see
-   is_open_entry) for its label, not just for being unknown */
-let has_label_hole = (t: TupleEntry.t(Typ.t)): bool =>
-  switch (t) {
-  | Labeled(_) => is_open_entry(t)
-  | Unlabeled(_) => false
-  };
-
 /* The known labels of the product [ana], if it is one, and how many of
-   its entries are open (see is_open_entry) */
+   its entries are open (Typ.is_open_entry) */
 let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
   switch (MatchedTyp.head(ctx, ana).term) {
   | Prod(ts) =>
@@ -62,7 +45,7 @@ let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
         ~f=t => Typ.match_tup_label(t) |> Option.map(~f=fst),
         ts,
       );
-    let open_entries = List.count(ts, ~f=is_open_entry);
+    let open_entries = List.count(ts, ~f=Typ.is_open_entry);
     Some((names, open_entries));
   | Unknown(_)
   | Atom(_)
@@ -106,8 +89,7 @@ let expected_labels_of_ana =
    missing. A label it should not have is not said here: it is marked on its
    own entry. None when either is not a tuple, or is the empty one, or their
    sizes agree and no label is missing: the types say more. No label is
-   missing when either has a label hole (see has_label_hole), as it could
-   be any of them. */
+   missing when either has a label hole, as it could be any of them. */
 let shape_mismatch_message =
     (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): option(string) => {
   let labels = (ty: Typ.t) =>
@@ -115,7 +97,7 @@ let shape_mismatch_message =
     | Prod([_, ..._] as tys) =>
       Some((
         List.map(tys, ~f=t => Typ.match_tup_label(t) |> Option.map(~f=fst)),
-        List.exists(tys, ~f=has_label_hole),
+        List.exists(tys, ~f=TupleEntry.label_unknown),
       ))
     | Prod([])
     | Unknown(_)

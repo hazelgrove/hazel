@@ -94,6 +94,11 @@ let label_claim: TupleEntry.t(t) => TupleEntry.claim;
 let match_tup_optional_label:
   TupleEntry.t(t) => option((option(LabeledTuple.label), t));
 
+/* Whether the label of the entry's values is not known yet: the entry has a
+   label hole, or is `?` without a written label. One written with `_` is
+   not open. */
+let is_open_entry: TupleEntry.t(t) => bool;
+
 /* A product entry's label and type, if it is labeled */
 let match_tup_label: TupleEntry.t(t) => option((LabeledTuple.label, t));
 

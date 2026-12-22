@@ -1344,6 +1344,19 @@ let unknown_label_pattern_irredundant =
     "case (a=1, b=2) | (?=x, b=y) => x | _ => 0 end",
   );
 
+/* 2782/F75: a label does not match a value with another one */
+let labeled_pattern_irredundant =
+  no_errors_editor_parse(
+    "A label against an unknown value: another label is not redundant",
+    "fun (x : ?) -> case x | (a=p) => 1 | (b=q) => 2 end",
+  );
+
+let labeled_entry_irredundant =
+  no_errors_editor_parse(
+    "Labels against unknown entries: a later wildcard is not redundant",
+    "fun (x : (?, ?)) -> case x | (a=p, b=q) => p | _ => 0 end",
+  );
+
 let exhaustive_strings_with_wilds =
   no_errors(
     "Exhaustive Strings Tuples with Wilds",
@@ -1539,6 +1552,8 @@ let tests = (
     fun_labeled_tuple,
     unknown_label_scrutinee_irredundant,
     unknown_label_pattern_irredundant,
+    labeled_pattern_irredundant,
+    labeled_entry_irredundant,
     exhaustive_ints_with_wilds,
     exhaustive_strings_with_wilds,
     exhaustive_bools_with_wilds,
