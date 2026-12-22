@@ -87,6 +87,22 @@ let tests =
       test_case("Subtraction after a missing type", `Quick, () =>
         exp_check(parse_exp("1 : ? - 2"), "1 : - 2")
       ),
+      /* What follows a delimiter no rule reads fits its right side: `(x)`
+       * after `->` is an operand, with no hole before it. */
+      test_case(
+        "Parens after a stray arrow in a case",
+        `Quick,
+        () => {
+          let text = "case 1 -> (x) end";
+          let seg =
+            Option.value_exn(Haz3lcore.Parser.to_segment(text, ~root=Exp));
+          Alcotest.(check(string))(
+            "no hole",
+            text,
+            Haz3lcore.Printer.of_segment(~holes="?", ~refractors=[], seg),
+          );
+        },
+      ),
       test_case("Free Variable", `Quick, () => exp_check(var("x"), "x")),
       test_case("Parenthesized Expression", `Quick, () =>
         exp_check(parens(int(0)), "(0)")
