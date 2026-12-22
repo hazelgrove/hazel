@@ -57,9 +57,6 @@ let annotation_trace: t => list(annotation_entry);
 let fast_equal_with_annotations: (t, t) => bool;
 let temp: term => t;
 let fresh: term => t;
-/* A labeled field `label=value` that elaboration makes up, with ids derived
-   from `source`. */
-let labeled_field: (~salt: string, ~source: Id.t, string, t) => t;
 let hole: list(TermBase.Any.t) => term;
 let rep_id: t => Id.t;
 let term_of: t => term;

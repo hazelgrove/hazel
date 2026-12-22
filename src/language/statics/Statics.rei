@@ -31,7 +31,6 @@ let upat_to_info_map:
     /* Whether this pattern is the head of a constructor application
        pattern, i.e. the `C` of `C(p)`, possibly in parens. */
     ~is_ap_head: bool=?,
-    ~arm: bool=?,
     ~probe_ids: Util.Id.Map.t(unit)=?,
     ~warn_unused: bool=?,
     Pat.t,

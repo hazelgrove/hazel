@@ -273,21 +273,6 @@ let fixed_typ = (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): Typ.t =>
     }
   };
 
-/* The one-field labeled type `(label=ty)`. */
-let singleton_labeled_typ = (label: LabeledTuple.label, ty: Typ.t): Typ.t =>
-  Prod([TupLabel(Label(label) |> Typ.temp, ty) |> Typ.temp]) |> Typ.temp;
-
-/* An expression's elab syn type refined by what its parent expects. A value
-   lifted into a one-field labeled tuple keeps the field's expectation as its
-   ana, so what refines the tuple's type is the refined type of the value. */
-let rec refined_by_ana = (info: Info.exp): Typ.t =>
-  switch (info.label_inference) {
-  | Some(SingletonLabelInference({ label, pre_labeled_info })) =>
-    singleton_labeled_typ(label, refined_by_ana(pre_labeled_info))
-  | Some(MultiLabelInference(_))
-  | None => fixed_typ(info.ctx, info.ana, info.elab_syn_ty)
-  };
-
 /* `syn` refined by `ana` where the two agree: their meet if they have one;
    otherwise, for products of one size, arrows, lists, entries whose labels
    agree or of which only one has a label, the arguments of the constructors
@@ -422,9 +407,7 @@ let rec refined_where_consistent =
    written, errors and all.
 
    `p` is the binder's elaboration, whose entries are in the order `ana` has
-   them in, and `m` has its infos. Lifting a part of the binder into a one-field
-   labeled tuple (`x : Int` at `(a=?)`) gives the tuple the part's own ids, so
-   the part's infos are read from the tuple's. */
+   them in, and `m` has its infos. */
 let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
   let go = fix_body_ana(ctx, m);
   let unknown = Unknown(Internal) |> Typ.temp;
@@ -514,146 +497,102 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
     let ty = Typ.temp(term);
     Typ.fast_equal(ty, ana_head) ? ana : ty;
   };
-  /* The label of a lifted part, and the info the part itself has. */
-  let lifted =
+  switch (p.term, ana_head.term) {
+  | (Parens(p) | Projector(_, p), _) => go(ana, p)
+  | (Asc(_), _) =>
     switch (info(p)) {
-    | Some({
-        label_inference:
-          Some(SingletonLabelInference({ label, pre_labeled_info })),
-        _,
-      }) =>
-      Some((label, pre_labeled_info))
-    | Some({ label_inference: Some(MultiLabelInference(_)) | None, _ })
-    | None => None
-    };
-  switch (lifted) {
-  | Some((label, value)) =>
-    /* The part, with its own info in place of the tuple's */
-    let field = ana =>
-      fix_body_ana(
-        ctx,
-        Map.add_info(IdTagged.ids(value.elab_term), InfoPat(value), m),
-        ana,
-        value.elab_term,
+    /* Where the written type fits what its place expects, it is not what
+       conflicts with ana. */
+    | Some({ ana: place, syn_ty: written, _ }) =>
+      Typ.is_consistent(ctx, place, written)
+        ? fixed_typ(ctx, ana, written)
+        : refined_where_consistent(ctx, ana, written)
+    | None => ana
+    }
+  | (TupLabel(_, value), TupLabel(label, ty)) =>
+    rebuilt(TupLabel(label, go(ty, value)))
+  | (TupLabel(_, value), Unknown(_)) =>
+    /* An empty label is yet to be written: it has no name, and no mark. */
+    switch (Pat.match_tup_label(p)) {
+    | Some((name, _)) when !is_marked(p) =>
+      TupLabel(Label(name) |> Typ.temp, go(unknown, value)) |> Typ.temp
+    | Some(_)
+    | None => go(ana, value)
+    }
+  /* The label is left out, whatever else ana is: only TupLabel has a place
+     for one, and only Unknown is open to it. */
+  | (TupLabel(_, value), _) => go(ana, value)
+  | (Tuple(ps), Unknown(_)) =>
+    Prod(List.map(ps, ~f=go(unknown))) |> Typ.temp
+  | (Tuple(ps), Prod(tys)) =>
+    /* Which entry of a tuple of the wrong size stands where is a guess, and
+       so is the place of one whose label is repeated or has none. */
+    let same_size = List.length(ps) == List.length(tys);
+    let repeated = LabeledTuple.get_duplicate_labels(Pat.match_tup_label, ps);
+    let is_repeated = p =>
+      Option.exists(
+        Pat.get_label(p),
+        ~f=List.mem(repeated, ~equal=String.equal),
       );
-    switch (ana_head.term) {
-    | Prod([
-        { term: TupLabel({ term: Label(name), _ } as l, ty), _ } as entry,
-      ])
-        when String.equal(name, label) =>
-      rebuilt(
-        Prod([
-          {
-            ...entry,
-            term: TupLabel(l, field(ty)),
-          },
-        ]),
+    let ps = same_size ? ps : List.filter(ps, ~f=p => !is_extra(p));
+    switch (
+      List.map2(tys, ps, ~f=(ty, p) =>
+        entry(~is_guess=!same_size || is_extra(p) || is_repeated(p), ty, p)
       )
-    | Unknown(_) => singleton_labeled_typ(label, field(unknown))
-    /* A lift is into the one form of type above, so any other type is not the
-       one expected of this part, and says nothing of its field. */
-    | _ => ana
+    ) {
+    | Ok(tys) => rebuilt(Prod(tys))
+    | Unequal_lengths => ana
     };
-  | None =>
-    switch (p.term, ana_head.term) {
-    | (Parens(p) | Projector(_, p), _) => go(ana, p)
-    | (Asc(_), _) =>
-      switch (info(p)) {
-      /* Where the written type fits what its place expects, it is not what
-         conflicts with ana. */
-      | Some({ ana: place, syn_ty: written, _ }) =>
-        Typ.is_consistent(ctx, place, written)
-          ? fixed_typ(ctx, ana, written)
-          : refined_where_consistent(ctx, ana, written)
-      | None => ana
-      }
-    | (TupLabel(_, value), TupLabel(label, ty)) =>
-      rebuilt(TupLabel(label, go(ty, value)))
-    | (TupLabel(_, value), Unknown(_)) =>
-      /* An empty label is yet to be written: it has no name, and no mark. */
-      switch (Pat.match_tup_label(p)) {
-      | Some((name, _)) when !is_marked(p) =>
-        TupLabel(Label(name) |> Typ.temp, go(unknown, value)) |> Typ.temp
-      | Some(_)
-      | None => go(ana, value)
-      }
-    /* The label is left out, whatever else ana is: only TupLabel has a place
-       for one, and only Unknown is open to it. */
-    | (TupLabel(_, value), _) => go(ana, value)
-    | (Tuple(ps), Unknown(_)) =>
-      Prod(List.map(ps, ~f=go(unknown))) |> Typ.temp
-    | (Tuple(ps), Prod(tys)) =>
-      /* Which entry of a tuple of the wrong size stands where is a guess, and
-         so is the place of one whose label is repeated or has none. */
-      let same_size = List.length(ps) == List.length(tys);
-      let repeated =
-        LabeledTuple.get_duplicate_labels(Pat.match_tup_label, ps);
-      let is_repeated = p =>
-        Option.exists(
-          Pat.get_label(p),
-          ~f=List.mem(repeated, ~equal=String.equal),
-        );
-      let ps = same_size ? ps : List.filter(ps, ~f=p => !is_extra(p));
-      switch (
-        List.map2(tys, ps, ~f=(ty, p) =>
-          entry(
-            ~is_guess=!same_size || is_extra(p) || is_repeated(p),
-            ty,
-            p,
-          )
-        )
-      ) {
-      | Ok(tys) => rebuilt(Prod(tys))
-      | Unequal_lengths => ana
-      };
-    | (ListLit(_) | Cons(_), Unknown(_)) =>
-      let (ps, rest) = list_parts(p);
-      own_list_ty(ps, rest)
-      |> Option.value(~default=List(unknown) |> Typ.temp);
-    | (ListLit(_) | Cons(_), List(ty)) =>
-      let (ps, rest) = list_parts(p);
-      switch (own_list_ty(ps, rest)) {
-      | Some(_) =>
-        let ana = rebuilt(List(List.fold(ps, ~init=ty, ~f=go)));
-        Option.fold(rest, ~init=ana, ~f=go);
-      | None => ana
-      };
-    /* Two forms that differ conflict as a whole. */
-    | (
-        Tuple(_) | ListLit(_) | Cons(_),
-        Prod(_) | List(_) | TupLabel(_) | Arrow(_) | Atom(_) | DrvQuoteTy(_) |
-        Var(_) |
-        Sum(_) |
-        ExplicitNonlabel |
-        Label(_) |
-        Parens(_) |
-        Projector(_) |
-        Rec(_) |
-        Poly(_) |
-        ProofOf(_) |
-        ProdProjection(_) |
-        ProdExtension(_) |
-        Sig(_),
-      ) => ana
-    /* No other pattern has a part of its own to be compared with ana's,
-       whatever ana is: a constructor's argument is expected to have the
-       constructor's type. */
-    | (
-        Invalid(_) | EmptyHole | MultiHole(_) | Wild | ExplicitNonlabel |
-        Atom(_) |
-        Constructor(_) |
-        Var(_) |
-        Label(_) |
-        Ap(_),
-        _,
-      ) =>
-      switch (info(p)) {
-      | Some({ syn_ty, _ }) => fixed_typ(ctx, ana, syn_ty)
-      | None => ana
-      }
+  | (ListLit(_) | Cons(_), Unknown(_)) =>
+    let (ps, rest) = list_parts(p);
+    own_list_ty(ps, rest)
+    |> Option.value(~default=List(unknown) |> Typ.temp);
+  | (ListLit(_) | Cons(_), List(ty)) =>
+    let (ps, rest) = list_parts(p);
+    switch (own_list_ty(ps, rest)) {
+    | Some(_) =>
+      let ana = rebuilt(List(List.fold(ps, ~init=ty, ~f=go)));
+      Option.fold(rest, ~init=ana, ~f=go);
+    | None => ana
+    };
+  /* Two forms that differ conflict as a whole. */
+  | (
+      Tuple(_) | ListLit(_) | Cons(_),
+      Prod(_) | List(_) | TupLabel(_) | Arrow(_) | Atom(_) | DrvQuoteTy(_) |
+      Var(_) |
+      Sum(_) |
+      ExplicitNonlabel |
+      Label(_) |
+      Parens(_) |
+      Projector(_) |
+      Rec(_) |
+      Poly(_) |
+      ProofOf(_) |
+      ProdProjection(_) |
+      ProdExtension(_) |
+      Sig(_),
+    ) => ana
+  /* No other pattern has a part of its own to be compared with ana's,
+     whatever ana is: a constructor's argument is expected to have the
+     constructor's type. */
+  | (
+      Invalid(_) | EmptyHole | MultiHole(_) | Wild | ExplicitNonlabel | Atom(_) |
+      Constructor(_) |
+      Var(_) |
+      Label(_) |
+      Ap(_),
+      _,
+    ) =>
+    switch (info(p)) {
+    | Some({ syn_ty, _ }) => fixed_typ(ctx, ana, syn_ty)
+    | None => ana
     }
   };
 };
+
+/* An expression's elab syn type refined by what its parent expects. */
+let refined_by_ana = (info: Info.exp): Typ.t =>
+  fixed_typ(info.ctx, info.ana, info.elab_syn_ty);
 
 /* The syn type of several things written together (list elements, branches):
    their meet. If they have none, the type they were settled to, `settled`:
@@ -1093,25 +1032,6 @@ let inserted_ascription = (d: Exp.t): option(Exp.t) =>
     Some(inner)
   | _ => None
   };
-
-/* `d` under an id derived from `source`, for a node that takes `d`'s own. If
-   `ascribe` inserted an ascription on `d`, the node it wraps has that id and
-   the ascription one derived from it, so both change. */
-let with_derived_id = (~salt: string, ~source: Id.t, d: Exp.t): Exp.t => {
-  let derived = (d: Exp.t) => IdTagged.derived(~salt, source, d.term);
-  switch (d.term) {
-  | Asc(inner, ty) when Option.is_some(inserted_ascription(d)) =>
-    let inner = derived(inner);
-    IdTagged.derived(
-      ~salt=elab_ascription_salt,
-      Exp.rep_id(inner),
-      Asc(inner, ty): Exp.term,
-    );
-  /* Only an ascription can be one that `ascribe` inserted; a node of any
-     other form carries its own id. */
-  | _ => derived(d)
-  };
-};
 
 /* `d` without the ascription `ascribe` inserted on it, looking through
    parentheses and projectors for it. */

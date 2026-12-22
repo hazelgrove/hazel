@@ -24,7 +24,6 @@ let rearrange:
     (label, 'b) => 'b
   ) =>
   list('b);
-let is_singleton_of: ('a => option((label, 'a)), list('a), label) => bool;
 let find_label: ('a => option((label, 'a)), list('a), label) => option('a);
 let extension:
   (list((option(label), 'a)), list((option(label), 'a))) =>

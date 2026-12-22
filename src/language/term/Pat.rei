@@ -26,9 +26,6 @@ let rep_id: t => Util.Id.t;
 let term_of: t => TermBase.Pat.term;
 let unwrap: t => (term, term => t);
 let fresh: term => t;
-/* A labeled field `label=value` that elaboration makes up, with ids derived
-   from `source`. */
-let labeled_field: (~salt: string, ~source: Util.Id.t, string, t) => t;
 let hole: list(TermBase.Any.t) => TermBase.Pat.term;
 let strip_wrappers: t => t;
 let ctr_name: Grammar.pat_t('a) => option(Constructor.t);
