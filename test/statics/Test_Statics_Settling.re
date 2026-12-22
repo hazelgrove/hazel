@@ -1520,6 +1520,14 @@ let tests = (
       ],
     ),
     marks_by_sort(
+      "A fix binder with labels where none are expected keeps ana for its entries",
+      {|let x : (Int, Bool) = fix (x : (a=Int, b=?)) -> (a=1, b="no") in x|},
+      [
+        "Exp: Expecting type Bool but got inconsistent type String",
+        "Typ: Expecting type (Int, Bool) but got inconsistent type (a=Int, b=?)",
+      ],
+    ),
+    marks_by_sort(
       "A fix binder with a hole for a label keeps ana for the rest",
       {|let x : (a=(Int, Bool), b=Int) = fix (x : (?=(String, ?), b=Int)) -> (a=("s", "no"), b=1) in x|},
       [
@@ -1831,6 +1839,18 @@ let tests = (
       ~ana="(a=(Int, Int), b=Int)",
       ~syn="(?=(Bool, ?), b=Int)",
       "(a=(Bool, Int), b=Int)",
+    ),
+    refines_written(
+      "Refinement keeps the labels of entries where none are expected",
+      ~ana="(Int, (Int, Bool))",
+      ~syn="(a=?, b=(String, ?))",
+      "(a=Int, b=(String, Bool))",
+    ),
+    refines_written(
+      "Refinement leaves an entry without the label that is expected unlabeled",
+      ~ana="(a=(Int, Bool), b=Int)",
+      ~syn="((String, ?), b=?)",
+      "((String, Bool), b=Int)",
     ),
     refines_written(
       "Refinement leaves entries with different labels as they are",

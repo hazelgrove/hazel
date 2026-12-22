@@ -275,7 +275,7 @@ let fixed_typ = (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): Typ.t =>
 
 /* `syn` refined by `ana` where the two agree: their meet if they have one;
    otherwise, for products of one size, arrows, lists, entries whose labels
-   agree, the arguments of the constructors two sums share, or the bodies of
+   agree or of which only one has a label, the arguments of the constructors two sums share, or the bodies of
    two `poly` or two `rec` types read under one binder, each part refined on
    its own; otherwise `syn`. A `rec` type is read as its unrolling beside a
    type of another form. So a binder that conflicts with `ana` in one part
@@ -312,6 +312,11 @@ let rec refined_where_consistent =
       | Some(label) => TupLabel(label, refine(ana_ty, syn_ty)) |> Typ.temp
       | None => syn
       }
+    /* A label on one side only is all that conflicts there: it is set
+       aside, as match_entries does, and the types are refined. */
+    | (_, TupLabel(syn_label, syn_ty)) =>
+      TupLabel(syn_label, refine(ana, syn_ty)) |> Typ.temp
+    | (TupLabel(_, ana_ty), _) => refine(ana_ty, syn)
     | (Prod(anas), Prod(syns)) when List.length(anas) == List.length(syns) =>
       /* Paired by label where they share one, as a tuple's entries are,
          and otherwise in order. The result keeps syn's order. */
@@ -376,7 +381,6 @@ let rec refined_where_consistent =
         Sum(_) |
         ExplicitNonlabel |
         Label(_) |
-        TupLabel(_) |
         Parens(_) |
         Projector(_) |
         Rec(_) |
