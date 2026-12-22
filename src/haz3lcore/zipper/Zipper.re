@@ -210,30 +210,35 @@ let rescan_parent_shards = (z: t): t => {
   };
 };
 
+/* Rescan, reassemble, remold and regrout until rescanning finds no more
+ * delimiters: remolding can give a definition a label with more of them.
+ * This ends, as each one found leaves fewer loose shards, and remolding
+ * leaves as many. */
+let rec rescan_all = (d: Direction.t, z: t, ~root): t =>
+  if (List.is_empty(Segment.incomplete_tiles_deep(zip(z)))) {
+    z;
+  } else {
+    let relatives = Relatives.rescan(z.relatives) |> Relatives.reassemble;
+    Relatives.loose_shards(relatives) < Relatives.loose_shards(z.relatives)
+      ? rescan_all(
+          d,
+          {
+            ...z,
+            relatives:
+              Relatives.remold(relatives, root) |> Relatives.regrout(d),
+          },
+          ~root,
+        )
+      : z;
+  };
+
 /* Rescan siblings for label-based shard conversion, then
  * reassemble + remold + regrout. This handles the case where
  * a standalone monotile should retroactively become a shard
  * of an incomplete tile (e.g. standalone `->` matching `fun`).
  * Should be called after edits, not during cursor movement. */
 let rescan_reassemble = (~with_parent=false, d: Direction.t, z: t, ~root): t => {
-  let siblings = Siblings.rescan(z.relatives.siblings);
-  let z =
-    if (siblings == z.relatives.siblings) {
-      z;
-    } else {
-      let relatives =
-        {
-          ...z.relatives,
-          siblings,
-        }
-        |> Relatives.reassemble
-        |> (r => Relatives.remold(r, root))
-        |> Relatives.regrout(d);
-      {
-        ...z,
-        relatives,
-      };
-    };
+  let z = rescan_all(d, z, ~root);
   /* After normal rescan+reassemble, try matching shard tiles in
    * ancestor-level siblings against their ancestor's missing shards.
    * This handles delimiters (e.g. =) re-inserted via paste with fresh

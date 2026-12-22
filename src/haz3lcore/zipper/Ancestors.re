@@ -47,6 +47,12 @@ let remold = (root: Sort.t, ancs: t): t =>
     ancs,
   );
 
+/* Rescan what follows each ancestor. */
+let rescan: t => t =
+  List.map(~f=((a, (pre, suf)): generation) =>
+    (a, (pre, Segment.rescan_deep(suf)))
+  );
+
 let regrout = (ancs: t) =>
   List.fold_right(
     ~f=

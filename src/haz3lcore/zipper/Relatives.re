@@ -93,6 +93,19 @@ let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
   };
 };
 
+/* Rescan the siblings, and all that follows the caret at any level: an edit
+ * can change how that is read, and give a definition there a label with
+ * delimiters it did not have. */
+let rescan = ({ siblings, ancestors }: t): t => {
+  let (pre, suf) = Siblings.rescan(siblings);
+  {
+    siblings: (pre, Segment.rescan_children(suf)),
+    ancestors: Ancestors.rescan(ancestors),
+  };
+};
+
+let loose_shards = (rs: t): int => Segment.loose_shards(zip(rs));
+
 let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
   /* Direction is side of grout caret will end up on */
 
@@ -210,28 +223,27 @@ let reassemble_siblings = (rs: t) => {
 };
 
 let reassemble = (rs: t): t => {
-  let rec go = (rs: t): t =>
-    switch (Segment.incomplete_tiles(snd(rs.siblings))) {
-    | [] => rs
-    | [t, ..._] =>
+  /* Each side is reassembled, so what is left are the tiles with shards on
+     both sides of the caret, which are its ancestors. */
+  let rec go = (rs: t): t => {
+    let ids = (seg: Segment.t) =>
+      List.map(~f=(t: Tile.t) => t.id, Segment.incomplete_tiles(seg));
+    let (pre, suf) = rs.siblings;
+    let shared =
+      switch (ids(suf)) {
+      | [] => None
+      | suf => List.find(suf, ~f=Id.Set.mem(Id.Set.of_list(ids(pre))))
+      };
+    switch (shared) {
+    | None => rs
+    | Some(id) =>
       switch (
         rs.siblings
-        |> Siblings.split_by_matching(t.id)
+        |> Siblings.split_by_matching(id)
         |> Tuple2.map(~f=Aba.trim)
       ) {
+      | (None, _)
       | (_, None) => failwith("impossible")
-      | (None, Some((inner_r, match_r, outer_r))) =>
-        let { siblings: (pre, suf), ancestors } =
-          go({
-            ...rs,
-            siblings: (fst(rs.siblings), outer_r),
-          });
-        let t = Tile.reassemble(match_r);
-        let suf = Segment.concat([inner_r, [Tile.to_piece(t), ...suf]]);
-        {
-          siblings: (pre, suf),
-          ancestors,
-        };
       | (
           Some((outer_l, match_l, inner_l)),
           Some((inner_r, match_r, outer_r)),
@@ -252,5 +264,6 @@ let reassemble = (rs: t): t => {
         };
       }
     };
+  };
   rs |> reassemble_siblings |> reassemble_parent |> go;
 };

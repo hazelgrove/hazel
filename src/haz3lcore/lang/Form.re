@@ -936,3 +936,26 @@ let remold_candidates = (label: Label.t, sort: Sort.t): list((t, Sort.t)) =>
   base_candidates(label)
   |> List.filter(~f=((_, m): (t, Mold.t)) => m.out == sort)
   |> List.map(~f=((id, _)) => (id, sort));
+
+/* The candidates for a tile that holds `shards` of `label`. The same keyword
+ * can start a different form at each sort: `let` starts `let = in` in an
+ * expression, `let =` among a module's members and `let` in a signature. So
+ * where the label has no form, the candidates are those of the form its
+ * keyword starts there (the one typing it there would insert), unless the
+ * tile has a shard that form does not, such as the `in` of a `let`. */
+let remold_shard_candidates =
+    (~shards: list(int), label: Label.t, sort: Sort.t): list((t, Sort.t)) =>
+  switch (remold_candidates(label, sort), label, shards) {
+  | ([], [keyword, ..._], [0, ..._]) =>
+    switch (Expansion.try_get(sort, keyword)) {
+    | Some((there, Left))
+        when
+          List.for_all(shards, ~f=i =>
+            List.nth(there, i) == List.nth(label, i)
+          ) =>
+      remold_candidates(there, sort)
+    | Some((_, Left | Right))
+    | None => []
+    }
+  | (candidates, _, _) => candidates
+  };

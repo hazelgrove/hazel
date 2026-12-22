@@ -190,7 +190,7 @@ let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t) =>
 and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
   open OptUtil.Syntax;
   let+ remolded =
-    switch (Form.remold_candidates(Tile.label(t), s)) {
+    switch (Form.remold_shard_candidates(~shards=t.shards, Tile.label(t), s)) {
     | [] => None
     | forms =>
       forms
@@ -235,6 +235,26 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
     children,
   };
 }
+/* A tile with no form at the sort `remold_rest` remolds at. While it is open,
+   what follows is still its own, at the sort its right nib asks for. */
+and remold_misplaced = (remold_rest, t: Tile.t, tl: t): t => {
+  let (_, r) = Tile.nibs(t);
+  [
+    Tile(t),
+    ...Tile.has_end(Right, t)
+         ? remold_rest(r.shape, tl) : remold(~shape=r.shape, tl, r.sort),
+  ];
+}
+/* Whether an `in` that no form has taken comes before the end of a member.
+   It makes the member an expression, `let x = 1 in x`, not a definition. */
+and has_unmatched_in = (seg: t): bool =>
+  switch (seg) {
+  | [] => false
+  | [Tile(t), ...tl] =>
+    !Tile.is_semi(t)
+    && (Tile.effective_label(t) == ["in"] || has_unmatched_in(tl))
+  | [Secondary(_) | Grout(_) | Projector(_), ...tl] => has_unmatched_in(tl)
+  }
 and subsort_of = (sort: Sort.t): list(Sort.t) =>
   switch (sort) {
   | Drv(drv) =>
@@ -321,7 +341,7 @@ and remold_typ = (shape, seg: t): t =>
     | Projector(p) => [hd, ...remold_typ(snd(ProjectorCore.shapes(p)), tl)]
     | Tile(t) =>
       switch (remold_tile(Typ, shape, t)) {
-      | None => [Tile(t), ...remold_typ(snd(Tile.shapes(t)), tl)]
+      | None => remold_misplaced(remold_typ, t, tl)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
@@ -417,7 +437,7 @@ and remold_pat = (shape, seg: t): t =>
     | Projector(p) => [hd, ...remold_pat(snd(ProjectorCore.shapes(p)), tl)]
     | Tile(t) =>
       switch (remold_tile(Pat, shape, t)) {
-      | None => [Tile(t), ...remold_pat(snd(Tile.shapes(t)), tl)]
+      | None => remold_misplaced(remold_pat, t, tl)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
@@ -477,7 +497,7 @@ and remold_tpat = (shape, seg: t): t =>
       ]
     | Tile(t) =>
       switch (remold_tile(TPat, shape, t)) {
-      | None => [Tile(t), ...remold_tpat(snd(Tile.shapes(t)), tl)]
+      | None => remold_misplaced(remold_tpat, t, tl)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
@@ -619,7 +639,7 @@ and remold_exp = (shape, seg: t): t =>
     | Projector(p) => [hd, ...remold_exp(snd(ProjectorCore.shapes(p)), tl)]
     | Tile(t) =>
       switch (remold_tile(Exp, shape, t)) {
-      | None => [Tile(t), ...remold_exp(snd(Tile.shapes(t)), tl)]
+      | None => remold_misplaced(remold_exp, t, tl)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
@@ -712,14 +732,17 @@ and remold_mod = (shape, seg: t): t =>
     | Grout(_) => [hd, ...remold_mod(shape, tl)]
     | Projector(p) => [hd, ...remold_mod(snd(ProjectorCore.shapes(p)), tl)]
     | Tile(t) =>
-      switch (remold_tile(Mod, shape, t)) {
+      switch (
+        !Tile.is_semi(t) && has_unmatched_in(tl)
+          ? None : remold_tile(Mod, shape, t)
+      ) {
       | None =>
         /* No Mod form - try Exp since bare expressions are valid module
            items. remold_exp_uni remolds the tile too, so what follows it
            takes the sort its right nib asks for (e.g. the rules of a
            `case` still missing its `end`). */
         switch (remold_exp_uni(shape, seg, [Mod])) {
-        | ([], _, _) => [Tile(t), ...remold_mod(snd(Tile.shapes(t)), tl)]
+        | ([], _, _) => remold_misplaced(remold_mod, t, tl)
         | ([_, ..._] as remolded, shape, rest) =>
           remolded @ remold_mod(shape, rest)
         }
@@ -756,7 +779,7 @@ and remold_sig = (shape, seg: t): t =>
     | Projector(p) => [hd, ...remold_sig(snd(ProjectorCore.shapes(p)), tl)]
     | Tile(t) =>
       switch (remold_tile(Sig, shape, t)) {
-      | None => [Tile(t), ...remold_sig(snd(Tile.shapes(t)), tl)]
+      | None => remold_misplaced(remold_sig, t, tl)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
@@ -790,7 +813,7 @@ and remold_mpat = (shape, seg: t): t =>
       ]
     | Tile(t) =>
       switch (remold_tile(MPat, shape, t)) {
-      | None => [Tile(t), ...remold_mpat(snd(Tile.shapes(t)), tl)]
+      | None => remold_misplaced(remold_mpat, t, tl)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
@@ -928,23 +951,33 @@ let split_by_matching = (id: Id.t): (t => Aba.t(t, Tile.t)) =>
 let inner_regrout = (children: list(t)): list(t) =>
   List.map(~f=regrout((Nib.Shape.concave(), Nib.Shape.concave())), children);
 
+/* Join the shards of each tile that is in more than one piece. Any other
+   incomplete tile is left as it is: there can be many, such as the members
+   after an open form. */
 let rec reassemble = (seg: t): t =>
   switch (incomplete_tiles(seg)) {
-  | [] => seg
-  | [t, ..._] =>
-    switch (Aba.trim(split_by_matching(t.id, seg))) {
+  | []
+  | [_] => seg
+  | tiles =>
+    let ids = List.map(~f=(t: Tile.t) => t.id, tiles);
+    let split = List.find_all_dups(~compare=Id.compare, ids);
+    switch (List.find(ids, ~f=List.mem(split, ~equal=Id.equal))) {
     | None => seg
-    | Some((seg_l, match, seg_r)) =>
-      let t = Tile.reassemble(match);
-      let children = List.map(~f=reassemble, t.children);
-      let children = inner_regrout(children);
-      let p =
-        Tile.to_piece({
-          ...t,
-          children,
-        });
-      seg_l @ [p, ...reassemble(seg_r)];
-    }
+    | Some(id) =>
+      switch (Aba.trim(split_by_matching(id, seg))) {
+      | None => seg
+      | Some((seg_l, match, seg_r)) =>
+        let t = Tile.reassemble(match);
+        let children = List.map(~f=reassemble, t.children);
+        let children = inner_regrout(children);
+        let p =
+          Tile.to_piece({
+            ...t,
+            children,
+          });
+        seg_l @ [p, ...reassemble(seg_r)];
+      }
+    };
   };
 
 /* Label-based rescan: walk a segment left-to-right, and for each
@@ -1093,6 +1126,45 @@ let rescan = (seg: t): t => {
     go(seg);
   };
 };
+
+/* How many tiles and, in those without their leading shard, shards a segment
+   has at every level. Each shard that rescan and reassemble give to another
+   tile makes this smaller. */
+let rec loose_shards = (seg: t): int =>
+  List.sum((module Int), tiles(seg), ~f=t =>
+    1
+    + (Tile.has_end(Left, t) ? 0 : List.length(t.shards))
+    + List.sum((module Int), t.children, ~f=loose_shards)
+  );
+
+/* Rescan and reassemble at every level of a segment, and remold a child in
+   which that found something: what follows a delimiter depends on it. */
+let rec rescan_deep = (seg: t): t =>
+  switch (incomplete_tiles_deep(seg)) {
+  | [] => seg
+  | [_, ..._] =>
+    presplit_orphans(seg) |> rescan |> reassemble |> rescan_children
+  }
+and rescan_children = (seg: t): t =>
+  List.map(
+    ~f=
+      fun
+      | Piece.Tile(t) =>
+        Piece.Tile({
+          ...t,
+          children:
+            List.map(
+              Tile.sorted_children(t),
+              ~f=((sort, child)) => {
+                let rescanned = rescan_deep(child);
+                phys_equal(rescanned, child)
+                  ? child : remold(rescanned, sort);
+              },
+            ),
+        })
+      | (Grout(_) | Secondary(_) | Projector(_)) as p => p,
+    seg,
+  );
 
 let trim_f: (list(Base.piece) => list(Base.piece), Direction.t, t) => t =
     (trim_l, d, ps) => {

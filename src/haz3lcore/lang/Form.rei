@@ -48,3 +48,5 @@ let mold_of: (t, Sort.t) => Mold.t;
 let classify_label: (Sort.t, Label.t) => (t, Sort.t);
 let parens_form: Sort.t => (t, Sort.t);
 let remold_candidates: (Label.t, Sort.t) => list((t, Sort.t));
+let remold_shard_candidates:
+  (~shards: list(int), Label.t, Sort.t) => list((t, Sort.t));

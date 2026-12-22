@@ -272,11 +272,6 @@ let nested_typs = {
   );
 };
 
-/* Left out: a `let ... in` expression at the start of a member. Typed, its
-   `let` is read as a member's `let =`, before any `in` could tell them
-   apart. */
-let not_a_let = List.filter(~f=e => !String.is_prefix(e, ~prefix="let"));
-
 /* Delete and retype each character of each member. The program has to read
    the same, both with the caret still at the character, which can be inside
    a token, and after moving on to the member's end. */
@@ -315,6 +310,55 @@ let retyped_as_whole = (name, members) =>
     )
   );
 
+/* Type each member without one of its brackets, then go back and type it.
+   Not `{` in a type, nor `=`: a member before the one missing it can have
+   taken a delimiter after it, as the first `=` of `let x let y = 1 in y`. */
+let bracket_last_as_whole = (name, members) =>
+  test_case(name ++ " (a bracket typed last, as parsed whole)", `Quick, () =>
+    List.iter(
+      members,
+      ~f=member => {
+        let check = as_whole(program_with(member));
+        List.iteri(Token.to_list(member), ~f=(i, c) =>
+          if (List.mem(["(", ")", "[", "]", "}"], c, ~equal=String.equal)) {
+            let (l, r) = (
+              String.prefix(member, i),
+              String.drop_prefix(member, i + 1),
+            );
+            let z = type_keys(at_member_line(), l ++ r);
+            check(l ++ "¦" ++ c ++ r, type_keys(to_member_char(z, i), c));
+          }
+        );
+      },
+    )
+  );
+
+/* Type `before` and `after`, then go back and type `middle` between them. */
+let middle_last_as_whole = (name, members) =>
+  test_case(name ++ " (typed last, as parsed whole)", `Quick, () =>
+    List.iter(
+      members,
+      ~f=((before, middle, after)) => {
+        let z = type_keys(at_member_line(), before ++ after);
+        let z = to_member_char(z, String.length(before));
+        check_as_whole(
+          type_keys(z, middle),
+          program_with(before ++ middle ++ after),
+        );
+      },
+    )
+  );
+
+/* The id of `let d = ...`, whichever label its `let` has. */
+let rec id_of_let_d = (seg: Segment.t): option(Id.t) =>
+  List.filter_map(seg, ~f=Piece.is_tile)
+  |> List.find_map(~f=(t: Tile.t) =>
+       switch (Tile.token(t, 0), t.children) {
+       | ("let", [pat, ..._]) when show_tiles(pat) == "d:Pat" => Some(t.id)
+       | _ => List.find_map(t.children, ~f=id_of_let_d)
+       }
+     );
+
 /* Members with a form for each keyword, and members after it. */
 let edited_members = [
   "(a); let d = 2; let e = 3",
@@ -332,6 +376,8 @@ let edited_members = [
   "let b : {let (a, c) : t; type t = Int -> t} = c; let d = 2",
   "let f = (a; type t = Int in let y = (b) in y); let d = 2",
   "let f = fun x -> case x | (a, b) => {let y = a; b} | c => d end; let d = 2",
+  "let x = 1 in let y = 2 in x; let d = 2",
+  "type t = Int in a; let d = 2",
 ];
 
 /* typed key by key at the caret (¦) of a loaded program: each `(`, `[`
@@ -588,7 +634,7 @@ let tests = (
       "definitions of nested forms",
       List.map(nested_exps, ~f=e => "let f = " ++ e),
     ),
-    members_as_whole("nested forms as members", not_a_let(nested_exps)),
+    members_as_whole("nested forms as members", nested_exps),
     members_as_whole(
       "forms opening a case and a module",
       List.concat_map(exps, ~f=e =>
@@ -597,7 +643,7 @@ let tests = (
           "let f = case " ++ e ++ " | a => b end",
         ]
       )
-      @ List.map(not_a_let(exps), ~f=e => "let f = {" ++ e ++ "; b}"),
+      @ List.map(exps, ~f=e => "let f = {" ++ e ++ "; b}"),
     ),
     members_as_whole(
       "nested types and signatures",
@@ -606,6 +652,57 @@ let tests = (
       ),
     ),
     retyped_as_whole("members after a form", edited_members),
+    bracket_last_as_whole("members after a form", edited_members),
+    middle_last_as_whole(
+      "the end of a form",
+      [
+        ("case a | b => c", " end", "; let d = 2; type t = Int"),
+        ("let f = case a | b => c", " end", "; let d = 2; type t = Int"),
+        ("test a", " end", "; let d = 2; type t = Int"),
+        ("if a then b", " else c", "; let d = 2; type t = Int"),
+        ("(a; let x = 1", " in x)", "; let d = 2; type t = Int"),
+        ("let f = (a; let x = 1", " in x)", "; let d = 2; type t = Int"),
+      ],
+    ),
+    test_case(
+      "a definition in a form opened again takes its `in`",
+      `Quick,
+      () => {
+        let z = type_keys(at_member_line(), "let f = (a; let x = 1");
+        let z = act(to_member_char(z, 9), Destruct(Local(Left, ByChar)));
+        let z = type_keys(z, "(");
+        let z = type_keys(to_member_char(z, 21), " in x)");
+        check_as_whole(z, program_with("let f = (a; let x = 1 in x)"));
+      },
+    ),
+    test_case(
+      "a relabelled member keeps its id",
+      `Quick,
+      () => {
+        let id = z =>
+          id_of_let_d(Zipper.unselect_and_zip(z))
+          |> Option.value_exn
+          |> Id.to_string;
+        let missing = z =>
+          List.concat_map(
+            ~f=Tile.effective_label,
+            Zipper.local_missing_shards(z),
+          );
+        /* Right before the `let`, which must not become part of `alet`. */
+        let z = to_member_char(type_keys(at_member_line(), "let d = 2"), 0);
+        let opened = type_keys(z, "(a");
+        check(list(string), "backpack while open", [")"], missing(opened));
+        check(string, "id while open", id(z), id(opened));
+        let closed = type_keys(opened, "); ");
+        check(list(string), "backpack when closed", [], missing(closed));
+        check(string, "id when closed", id(z), id(closed));
+        /* The caret is where typing left it. */
+        check_as_whole(
+          type_keys(closed, "b; "),
+          program_with("(a); b; let d = 2"),
+        );
+      },
+    ),
     semantic("case with ctor pats", "case a | Down(x, y) => x | Up => 0 end"),
     rejected("unbalanced brace", "let m = { let a = 1 in m"),
     test_case("projector trigger materializes", `Quick, () => {
