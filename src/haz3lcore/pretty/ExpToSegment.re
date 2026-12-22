@@ -212,6 +212,7 @@ let hole_precedence = (sort: Sort.t, ann: IdTagged.IdTag.t): Precedence.t => {
   let at_sort = List.filter(infix, ~f=(m: Mold.t) => m.out == sort);
   switch (at_sort @ infix) {
   | [{ nibs: ({ shape: Concave(p), _ }, _), _ }, ..._] => p
+  /* no known operator (an infix mold's left nib is never convex) */
   | _ => Precedence.concave_grout
   };
 };
@@ -817,6 +818,7 @@ let rec parenthesize =
       | Tuple([])
       | Atom(_)
       | MultiHole(_) => paren_at(Precedence.dot, l)
+      /* everything else, as said above */
       | _ => paren_at(Precedence.max, l)
       };
     Dot(parenthesize(e) |> paren_at(Precedence.dot), l) |> rewrap;
@@ -2534,6 +2536,7 @@ let join_hole_pieces =
                     ...t,
                     id,
                   })
+                /* any other piece is not those parens */
                 | _ => p
                 }
               ),
@@ -2548,6 +2551,7 @@ let join_hole_pieces =
             ];
       },
     )
+  /* no pieces: there is a segment for each */
   | _ => []
   };
 };

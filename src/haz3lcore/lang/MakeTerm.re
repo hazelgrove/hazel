@@ -309,7 +309,15 @@ let kids_of_unsorted =
             annotation,
             term: Prod([]),
           })
-        | _ =>
+        /* the other sorts have no unit of their own */
+        | Exp(_)
+        | TPat(_)
+        | Rul(_)
+        | Drv(_)
+        | Mod(_)
+        | Sig(_)
+        | MPat(_)
+        | Any(_) =>
           Exp({
             annotation,
             term: Tuple([]),
