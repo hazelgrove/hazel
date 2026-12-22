@@ -1734,8 +1734,8 @@ let found_agreement = [
     "Type projection of labeled field",
     {|type t = ? .(a=Int) in 1|},
   ),
-  /* Parentheses around a label field must not become MultiHole (Menhir
-     erases `(e)`; MakeTerm peels Parens before classifying `.`). */
+  /* A parenthesized label after `.` is no field name: both parsers keep the
+     parens and read a MultiHole. */
   menhir_maketerm_equivalent_test(
     "Parenthesized label in dot",
     {|undefined . ((`l`))|},
@@ -1847,8 +1847,8 @@ let found_agreement = [
     "Quoted label as let binder",
     {|let `a` = 1 in ?|},
   ),
-  /* A face-invalid `o^o` as a bare module item: MakeTerm turns Mod Invalid
-     into Mod MultiHole; Menhir keeps ModExp(Invalid). */
+  /* A face-invalid `o^o` as a bare module item is Mod-sorted in both
+     parsers. */
   menhir_maketerm_equivalent_test(
     "Face invalid mod item o^o under Dot",
     {|typfun z -> ({ o^o }).B|},
@@ -2018,8 +2018,7 @@ let found_agreement = [
   ),
   /* MakeTerm does not peel parens when deciding deferral, so a parenthesized
      tuple argument that happens to contain `_` is an ordinary ap, not a
-     deferred one. Menhir's AST has no parens, so it can't tell these two
-     apart. */
+     deferred one. */
   menhir_maketerm_equivalent_test(
     "Parenthesized tuple ap arg containing a deferral",
     {|f((_, 1))|},
