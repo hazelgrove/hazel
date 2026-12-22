@@ -119,6 +119,16 @@ let match_tup_optional_label:
    not open. */
 let is_open_entry: TupleEntry.t(t) => bool;
 
+/* What a type in weak head normal form says about its values being tuples:
+   their entries, or that they may yet be tuples, or that none is one as the
+   type stands. A recursive type has to be unrolled first
+   (MatchedTyp.head). */
+type tuple_type =
+  | Entries(list(TupleEntry.t(t)))
+  | MayBeTuple
+  | NoTuple;
+let tuple_type: t => tuple_type;
+
 /* What the entry says about the label its values already have. The value of
    an open entry may have any label or none, so that is as unknown as a label
    hole, where label_claim says that the entry can take any. */

@@ -137,6 +137,19 @@ let sole_value_type = (ctx: Ctx.t, ana: Typ.t): option(Typ.t) =>
   | Sig(_) => is_no_tuple(ctx, ana) ? Some(ana) : None
   };
 
+/* The field of a tuple type with one labeled field, and its label and type */
+let sole_labeled_field =
+    (ctx: Ctx.t, ana: Typ.t)
+    : option((TupleEntry.t(Typ.t), LabeledTuple.label, Typ.t)) =>
+  switch (Typ.tuple_type(Typ.weak_head_normalize(ctx, ana))) {
+  | Entries([entry]) =>
+    Typ.match_tup_label(entry)
+    |> Option.map(~f=((label, ty)) => (entry, label, ty))
+  | Entries([] | [_, _, ..._])
+  | MayBeTuple
+  | NoTuple => None
+  };
+
 /* Whether a tuple whose only entry is of type `entry` has the wrong label for
    a tuple type whose only field is of type `field`, as (a=1) has for (b=Int).
    It is not the value of that field with its label left out, as (a=1) is for

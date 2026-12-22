@@ -443,6 +443,31 @@ let value_label_claim = (entry: TupleEntry.t(t)): TupleEntry.claim =>
   is_open_entry(entry)
     ? Written(IdTagged.IdTag.temp(), Label.temp(EmptyHole))
     : label_claim(entry);
+type tuple_type =
+  | Entries(list(TupleEntry.t(t)))
+  | MayBeTuple
+  | NoTuple;
+let tuple_type = (ty: t): tuple_type =>
+  switch (term_of(ty)) {
+  | Prod(entries) => Entries(entries)
+  | Unknown(_) => MayBeTuple
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Label(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => NoTuple
+  };
+
 /* A product entry's label and type, if it is labeled */
 let match_tup_label =
     (entry: TupleEntry.t(t)): option((LabeledTuple.label, t)) =>
@@ -1693,13 +1718,14 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
 
     let t1 = weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t1);
     let t2 = weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t2);
-    switch (t1.term, t2.term) {
-    | (Prod(tys1), Prod(tys2)) =>
+    switch (tuple_type(t1), tuple_type(t2)) {
+    | (Entries(tys1), Entries(tys2)) =>
       switch (product_extension(tys1, tys2)) {
       | Some({ term, _ }) => term |> rewrap
       | None => Unknown(Internal) |> rewrap
       }
-    | _ =>
+    | (MayBeTuple | NoTuple, _)
+    | (Entries(_), MayBeTuple | NoTuple) =>
       // It would be better to do this via a more direct error recovery mechanism in statics
       Unknown(Internal) |> rewrap
     };

@@ -20,6 +20,10 @@ let labels_of_ana: (Ctx.t, Typ.t) => option(list(string));
    not a product. A single entry may have none where no tuple is expected. */
 let expected_labels_of_ana:
   (Ctx.t, Typ.t, list(TupleEntry.t('e))) => option(list(string));
+/* The field of a tuple type with one labeled field, and its label and type;
+   None for any other type */
+let sole_labeled_field:
+  (Ctx.t, Typ.t) => option((TupleEntry.t(Typ.t), LabeledTuple.label, Typ.t));
 /* Whether a tuple whose only entry is of type `entry` has the wrong label for
    a tuple type whose only field is of type `field`, rather than being that
    field's value with its label left out */

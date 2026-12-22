@@ -978,17 +978,17 @@ and uexp_to_info_map =
     | TupleExtension(e1, e2) =>
       let (t1, e1_elab, m) = go(e1, m);
       let m =
-        switch (Typ.weak_head_normalize(ctx, t1.elab_syn_ty).term) {
-        | Prod(_)
-        | Unknown(_) => m
-        | _ => append_mark_exp(m, e1, [TupleExtensionRequiresTuples])
+        switch (Typ.tuple_type(Typ.weak_head_normalize(ctx, t1.elab_syn_ty))) {
+        | Entries(_)
+        | MayBeTuple => m
+        | NoTuple => append_mark_exp(m, e1, [TupleExtensionRequiresTuples])
         };
       let (t2, e2_elab, m) = go(e2, m);
       let m =
-        switch (Typ.weak_head_normalize(ctx, t2.elab_syn_ty).term) {
-        | Prod(_)
-        | Unknown(_) => m
-        | _ => append_mark_exp(m, e2, [TupleExtensionRequiresTuples])
+        switch (Typ.tuple_type(Typ.weak_head_normalize(ctx, t2.elab_syn_ty))) {
+        | Entries(_)
+        | MayBeTuple => m
+        | NoTuple => append_mark_exp(m, e2, [TupleExtensionRequiresTuples])
         };
 
       let co_ctx = CoCtx.union([t1.co_ctx, t2.co_ctx]);
@@ -997,10 +997,10 @@ and uexp_to_info_map =
       let elab_term = TupleExtension(e1_elab, e2_elab) |> rewrap;
 
       switch (
-        Typ.weak_head_normalize(ctx, t1.elab_syn_ty).term,
-        Typ.weak_head_normalize(ctx, t2.elab_syn_ty).term,
+        Typ.tuple_type(Typ.weak_head_normalize(ctx, t1.elab_syn_ty)),
+        Typ.tuple_type(Typ.weak_head_normalize(ctx, t2.elab_syn_ty)),
       ) {
-      | (Prod(ts1), Prod(ts2)) =>
+      | (Entries(ts1), Entries(ts2)) =>
         let ty =
           Typ.product_extension(ts1, ts2)
           |> Option.value(~default=Unknown(Internal) |> Typ.temp);
@@ -1012,7 +1012,8 @@ and uexp_to_info_map =
           ~probe_targets,
           m,
         );
-      | _ =>
+      | (MayBeTuple | NoTuple, _)
+      | (Entries(_), MayBeTuple | NoTuple) =>
         add(
           ~elab_term,
           ~elab_syn_ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
@@ -2840,14 +2841,14 @@ and uexp_to_info_map =
 
   // This is for lifting single values into a singleton labeled tuple when the label is not present
 
-  switch (Typ.weak_head_normalize(ctx, ana).term) {
-  | Prod([Labeled(_, { term: Label(l1), _ }, ana_ty) as ana_entry]) =>
+  switch (LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ana)) {
+  | Some((ana_entry, l1, ana_ty)) =>
     // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
     // So for performance reasons we'll just do it here.
     let (e, _, m) = go(~ana=syn, uexp, m);
 
-    switch (Typ.weak_head_normalize(ctx, e.elab_syn_ty).term) {
-    | Prod([entry])
+    switch (Typ.tuple_type(Typ.weak_head_normalize(ctx, e.elab_syn_ty))) {
+    | Entries([entry])
         when
           Typ.may_line_up(ana_entry, entry)
           || LabeledTupleStaticsHelpers.mislabels_sole_field(
@@ -2856,10 +2857,11 @@ and uexp_to_info_map =
                entry,
              ) =>
       default_case()
-    | Unknown(_) => default_case() // TODO I don't know if this is correct
-    | _ => autolabel_singleton_tuple(uexp, ana_ty, l1, m)
+    | MayBeTuple => default_case() // TODO I don't know if this is correct
+    | Entries(_)
+    | NoTuple => autolabel_singleton_tuple(uexp, ana_ty, l1, m)
     };
-  | _ => default_case()
+  | None => default_case()
   };
 }
 and upat_to_info_map =
@@ -3617,14 +3619,14 @@ and upat_to_info_map =
   if (under_ascription) {
     default_case();
   } else {
-    switch (Typ.weak_head_normalize(ctx, ana).term) {
-    | Prod([Labeled(_, { term: Label(l1), _ }, ana_ty) as ana_entry]) =>
+    switch (LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ana)) {
+    | Some((ana_entry, l1, ana_ty)) =>
       // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
       // So for performance reasons we'll just do it here.
       let (e, _, m) = go(~ana=syn, ~ctx, upat, m);
 
-      switch (Typ.weak_head_normalize(ctx, e.ty).term) {
-      | Prod([entry])
+      switch (Typ.tuple_type(Typ.weak_head_normalize(ctx, e.ty))) {
+      | Entries([entry])
           when
             Typ.may_line_up(ana_entry, entry)
             || LabeledTupleStaticsHelpers.mislabels_sole_field(
@@ -3633,7 +3635,7 @@ and upat_to_info_map =
                  entry,
                ) =>
         default_case()
-      | Unknown(_) =>
+      | MayBeTuple =>
         /* Unknown type could be a singleton labeled tuple. Only elaborate
            (destructure) if the pattern is a Var whose name matches the label.
            Otherwise, the pattern should have the full tuple type. */
@@ -3645,9 +3647,10 @@ and upat_to_info_map =
           /* Pattern name doesn't match label - use full tuple type */
           default_case()
         }
-      | _ => elaborate_singleton_tuple(upat, ana_ty, l1, m)
+      | Entries(_)
+      | NoTuple => elaborate_singleton_tuple(upat, ana_ty, l1, m)
       };
-    | _ => default_case()
+    | None => default_case()
     };
   };
 }
@@ -3755,10 +3758,10 @@ and resolved_utyp_to_info_map =
       }
     | (TypeExpected | ProductExpected, ProdExtension(t1, t2)) =>
       switch (
-        Typ.weak_head_normalize(ctx, t1).term,
-        Typ.weak_head_normalize(ctx, t2).term,
+        Typ.tuple_type(Typ.weak_head_normalize(ctx, t1)),
+        Typ.tuple_type(Typ.weak_head_normalize(ctx, t2)),
       ) {
-      | (Prod(t1s), Prod(t2s)) =>
+      | (Entries(t1s), Entries(t2s)) =>
         switch (Typ.product_extension(t1s, t2s)) {
         | Some(whnormalized) =>
           ok(
@@ -3774,19 +3777,19 @@ and resolved_utyp_to_info_map =
             ),
           )
         }
-      | (Prod(_), _) =>
+      | (Entries(_), MayBeTuple | NoTuple) =>
         ok(
           Message.TypeUnderdetermined(
             Message.ProdExtensionUnderdetermined([t2]),
           ),
         )
-      | (_, Prod(_)) =>
+      | (MayBeTuple | NoTuple, Entries(_)) =>
         ok(
           Message.TypeUnderdetermined(
             Message.ProdExtensionUnderdetermined([t1]),
           ),
         )
-      | _ =>
+      | (MayBeTuple | NoTuple, MayBeTuple | NoTuple) =>
         ok(
           Message.TypeUnderdetermined(
             Message.ProdExtensionUnderdetermined([t1, t2]),
@@ -3908,9 +3911,10 @@ and resolved_utyp_to_info_map =
     add(m);
   | ProdProjection(t, label) =>
     let entries =
-      switch (Typ.weak_head_normalize(ctx, t).term) {
-      | Prod(ts) => Some(ts)
-      | _ => None
+      switch (Typ.tuple_type(Typ.weak_head_normalize(ctx, t))) {
+      | Entries(ts) => Some(ts)
+      | MayBeTuple
+      | NoTuple => None
       };
     let labels =
       Option.map(entries, ~f=ts =>
