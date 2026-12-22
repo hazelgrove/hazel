@@ -54,6 +54,17 @@ type checked_items = {
   probe_targets: SubexpProbeTargets.t,
 };
 
+/* One item of a module checked alone, as the whole module checks it
+   (DefStatics' per-member analysis): the module's declared type names and
+   the signature's expectations, the names the item exports, and a hole
+   standing for the items after it. */
+type mod_segment = {
+  seg_declared: list(Var.t),
+  seg_expected: list(Sig.member),
+  seg_exported: list(Var.t),
+  seg_tail: Exp.t,
+};
+
 /* The type the function of an application is analyzed at. A constructor
    is analyzed at its entry in the expected sum, so its application
    localizes errors as a constructor's does. A capitalized name that a
@@ -274,6 +285,7 @@ and uexp_to_info_map =
       ~is_in_filter=false,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
+      ~segment: option(mod_segment)=None,
       uexp: Exp.t,
       m: Map.t,
     )
@@ -3101,14 +3113,26 @@ and uexp_to_info_map =
         )
       };
     | Module(items) =>
-      let ana_items = Typ.as_sig(ctx, ana) |> Option.map(~f=ClosedSig.items);
-      let declared = ModuleHelpers.declared_type_names(items);
+      let ana_items =
+        switch (segment) {
+        | None => Typ.as_sig(ctx, ana) |> Option.map(~f=ClosedSig.items)
+        | Some(_) => None
+        };
+      let declared =
+        switch (segment) {
+        | None => ModuleHelpers.declared_type_names(items)
+        | Some(s) => s.seg_declared
+        };
       let expected =
-        Option.value_map(
-          ana_items,
-          ~default=[],
-          ~f=ModuleHelpers.expected_members(~ctx, ~declared),
-        );
+        switch (segment) {
+        | None =>
+          Option.value_map(
+            ana_items,
+            ~default=[],
+            ~f=ModuleHelpers.expected_members(~ctx, ~declared),
+          )
+        | Some(s) => s.seg_expected
+        };
       /* The exported signature is closed: the body's own type names are
          expanded in it. */
       let export = (ctx, ty) =>
@@ -3139,7 +3163,12 @@ and uexp_to_info_map =
         )
         |> fst;
       let exported_by = (item: Mod.t): list(Var.t) =>
-        Id.Map.find(exports, Mod.rep_id(item)) |> Option.value(~default=[]);
+        switch (segment) {
+        | None =>
+          Id.Map.find(exports, Mod.rep_id(item))
+          |> Option.value(~default=[])
+        | Some(s) => s.seg_exported
+        };
       let add_item =
           (~ctx, ~marks=[], ~ty, ~co_ctx, ~scope_co_ctx, item: Mod.t, m) =>
         add_info(
@@ -3262,17 +3291,25 @@ and uexp_to_info_map =
       let rec go_items =
               (~ctx, items: list(Mod.t), m): (checked_items, Map.t) =>
         switch (items) {
-        | [] => (
+        | [] =>
+          let (co_ctx, m) =
+            switch (segment) {
+            | None => (CoCtx.empty, m)
+            | Some(s) =>
+              let (tail, _, m) = go(~ctx, ~ana=syn, s.seg_tail, m);
+              (tail.co_ctx, m);
+            };
+          (
             {
               items: [],
               members: [],
               checked: [],
               mismatched_types: [],
-              co_ctx: CoCtx.empty,
+              co_ctx,
               probe_targets: SubexpProbeTargets.empty,
             },
             m,
-          )
+          );
         | [item, ...rest] =>
           let go_rest = (~ctx, m) => go_items(~ctx, rest, m);
           let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
@@ -3688,13 +3725,7 @@ and upat_to_info_map =
     let cls = Cls.Pat(Pat.cls_of_term(user_term.term));
     let ty = fixed_typ(ctx, ana, elab_syn_ty);
     let warning_acc =
-      warnings
-      @ (
-        switch (user_term.term) {
-        | Var(name) when warn_unused => Warning.var_is_unused(co_ctx, name)
-        | _ => []
-        }
-      );
+      warnings @ (warn_unused ? Warning.pat_is_unused(co_ctx, user_term) : []);
     let constraint_': Coverage.Constraint.t =
       switch (constraint_, !List.is_empty(marks)) {
       | (Coverage.Constraint.Hole(_), _) => constraint_
@@ -5558,9 +5589,17 @@ and mpat_to_info_map =
   };
 };
 
-let mk_uncached = ((ana, ctx, e, probe_ids)) => {
+let mk_impl = (~segment=None, (ana, ctx, e, probe_ids)) => {
   let (_, elab, m) =
-    uexp_to_info_map(~ana, ~ctx, ~ancestors=[], ~probe_ids, e, Id.Map.empty);
+    uexp_to_info_map(
+      ~ana,
+      ~ctx,
+      ~ancestors=[],
+      ~probe_ids,
+      ~segment,
+      e,
+      Id.Map.empty,
+    );
   /* Some syntax nodes carry multiple equivalent ids (e.g. shard ids).
      Ensure they all resolve to the same info entry for cursor features. */
   let m_ref = ref(m);
@@ -5613,7 +5652,7 @@ let bits_equal = (a: FloatLitBits.t, b: FloatLitBits.t) =>
 
 /* Set by `by_key` on a miss, only when the key holds a zero literal, so `mk`
    knows its cell is fresh (comparing it with the bits it was just computed
-   under would be vacuous). Set after `mk_uncached` returns (which may
+   under would be vacuous). Set after `mk_impl` returns (which may
    re-enter `mk`), and reset to `false` by `mk` before `by_key` and when it
    consumes the flag. */
 let missed = ref(false);
@@ -5624,7 +5663,7 @@ let by_key =
     ~cache_size_bound=1000,
     ((ana, ctx, e, probe_ids)) => {
       let bits = FloatLitBits.of_key(~ana, ~ctx, e);
-      let (m, elab) = mk_uncached((ana, ctx, e, probe_ids));
+      let (m, elab) = mk_impl((ana, ctx, e, probe_ids));
       FloatLitBits.has_signed_zero(bits)
         ? {
           missed := true;
@@ -5634,8 +5673,39 @@ let by_key =
     },
   );
 
-let mk =
+/* [mk_impl], cached by [by_key] */
+let mk_memo = ((ana, ctx, exp, _) as key) =>
+  switch (
+    {
+      missed := false;
+      by_key(key);
+    }
+  ) {
+  | NoSignedZero(m, elab) => (m, elab)
+  | SignedZero(cell) =>
+    let (cached_bits, m, elab) = cell^;
+    missed^
+      /* Just computed under this key's own bits. */
+      ? {
+        missed := false;
+        (m, elab);
+      }
+      : {
+        let bits = FloatLitBits.of_key(~ana, ~ctx, exp);
+        if (bits_equal(bits, cached_bits)) {
+          (m, elab);
+        } else {
+          let (m, elab) = mk_impl(key);
+          cell := (bits, m, elab);
+          (m, elab);
+        };
+      };
+  };
+
+/* [f], or nothing with statics off */
+let statics_gated =
     (
+      f,
       ~ana=Typ.temp(Unknown(SynSwitch)),
       ~probe_ids=Id.Map.empty,
       core: CoreSettings.t,
@@ -5643,30 +5713,23 @@ let mk =
       exp,
     ) =>
   core.statics
-    ? switch (
-        {
-          missed := false;
-          by_key((ana, ctx, exp, probe_ids));
-        }
-      ) {
-      | NoSignedZero(m, elab) => (m, elab)
-      | SignedZero(cell) =>
-        let (cached_bits, m, elab) = cell^;
-        missed^
-          /* Just computed under this key's own bits. */
-          ? {
-            missed := false;
-            (m, elab);
-          }
-          : {
-            let bits = FloatLitBits.of_key(~ana, ~ctx, exp);
-            if (bits_equal(bits, cached_bits)) {
-              (m, elab);
-            } else {
-              let (m, elab) = mk_uncached((ana, ctx, exp, probe_ids));
-              cell := (bits, m, elab);
-              (m, elab);
-            };
-          };
-      }
+    ? f((ana, ctx, exp, probe_ids)) : (Id.Map.empty, Exp.fresh(Tuple([])));
+
+/* bypasses the memo, for callers that cache for themselves: per-item
+   calls would churn its small LRU */
+let mk_unmemoized = statics_gated(mk_impl(~segment=None));
+
+/* [module_], a module literal of one item, checked as [segment] says its
+   item is checked in its whole module (mod_segment), unmemoized */
+let mk_segment =
+    (
+      ~probe_ids=Id.Map.empty,
+      core: CoreSettings.t,
+      ctx,
+      ~segment: mod_segment,
+      module_: Exp.t,
+    ) =>
+  core.statics
+    ? mk_impl(~segment=Some(segment), (syn, ctx, module_, probe_ids))
     : (Id.Map.empty, Exp.fresh(Tuple([])));
+let mk = statics_gated(mk_memo);

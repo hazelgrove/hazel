@@ -42,10 +42,15 @@ type t =
   pri {
     use_mode: option(Operators.mode), // None if elaboration has already occurred
     entries: list(entry),
+    /* the entries' length, so added_bindings/subtract_prefix are
+       O(diff) */
+    size: int,
   };
 
 /* Entries are newest first. The use mode is absent after elaboration. */
 let of_entries: (~use_mode: option(Operators.mode)=?, list(entry)) => t;
+/* prepend a newest-first run of entries */
+let prepend_entries: (t, list(entry)) => t;
 let empty: t;
 let empty_pre_elaboration: t;
 let empty_post_elaboration: t;

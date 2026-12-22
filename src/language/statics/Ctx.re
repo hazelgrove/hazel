@@ -44,18 +44,28 @@ type entry =
 type t = {
   use_mode: option(Operators.mode), // None if elaboration has already occurred
   entries: list(entry),
+  size: int,
 };
 
 let of_entries = (~use_mode=None, entries: list(entry)): t => {
   use_mode,
   entries,
+  size: List.length(entries),
 };
 
 let empty: t = of_entries([]);
 
 let extend = (ctx: t, entry): t => {
   ...ctx,
-  entries: List.cons(entry, ctx.entries),
+  entries: [entry, ...ctx.entries],
+  size: ctx.size + 1,
+};
+
+/* prepend a newest-first run of entries */
+let prepend_entries = (ctx: t, new_entries: list(entry)): t => {
+  ...ctx,
+  entries: new_entries @ ctx.entries,
+  size: ctx.size + List.length(new_entries),
 };
 
 let extend_tvar = (ctx: t, tvar_entry: tvar_entry): t =>
@@ -351,6 +361,7 @@ module PhysEntries =
    prefixes are memoized and shared: mapping them all costs the number of
    distinct prefix cells, not the sum of their lengths. */
 let retail = (~from: list(entry), ~onto: list(entry)): (t => option(t)) => {
+  let grown = List.length(onto) - List.length(from);
   let memo = PhysEntries.create(64);
   let rec go = (entries: list(entry)): option(list(entry)) =>
     if (phys_equal(entries, from)) {
@@ -373,6 +384,7 @@ let retail = (~from: list(entry), ~onto: list(entry)): (t => option(t)) => {
       {
         ...ctx,
         entries,
+        size: ctx.size + grown,
       }
     );
 };
@@ -402,9 +414,9 @@ let lookup_alias = (ctx: t, name: TyVar.t): option(TermBase.Typ.t) =>
     )
   };
 
-let add_ctrs = (ctx: t, name: TyVar.t, ctrs: TermBase.Typ.sum_map): t => {
-  ...ctx,
-  entries:
+let add_ctrs = (ctx: t, name: TyVar.t, ctrs: TermBase.Typ.sum_map): t =>
+  prepend_entries(
+    ctx,
     List.filter_map(
       ~f=
         fun
@@ -432,9 +444,8 @@ let add_ctrs = (ctx: t, name: TyVar.t, ctrs: TermBase.Typ.sum_map): t => {
           }
         | ConstructorMap.BadEntry(_) => None,
       ctrs,
-    )
-    @ ctx.entries,
-};
+    ),
+  );
 
 let set_use_mode = (ctx: t, use_mode: option(Operators.mode)): t => {
   ...ctx,
@@ -443,45 +454,31 @@ let set_use_mode = (ctx: t, use_mode: option(Operators.mode)): t => {
 
 let subtract_prefix = (ctx: t, prefix_ctx: t): option(t) => {
   // NOTE: does not check that the prefix is an actual prefix
-  let prefix_length = List.length(prefix_ctx.entries);
-  let ctx_length = List.length(ctx.entries);
-  if (prefix_length > ctx_length) {
+  let n = ctx.size - prefix_ctx.size;
+  if (n < 0) {
     None;
   } else {
-    Some({
-      ...ctx,
-      entries:
-        List.rev(
-          ListUtil.sublist(
-            (prefix_length, ctx_length),
-            List.rev(ctx.entries),
-          ),
-        ),
-    });
+    switch (ListUtil.split_n_opt(n, ctx.entries)) {
+    | Some((added, _)) => Some(of_entries(~use_mode=ctx.use_mode, added))
+    | None => None
+    };
   };
 };
 
 let added_bindings = (ctx_after: t, ctx_before: t): t => {
   /* Precondition: new_ctx is old_ctx plus some new bindings */
-  let new_count =
-    List.length(ctx_after.entries) - List.length(ctx_before.entries);
+  let new_count = ctx_after.size - ctx_before.size;
   switch (ListUtil.split_n_opt(new_count, ctx_after.entries)) {
-  | Some((ctx, _)) => {
-      ...ctx_after,
-      entries: ctx,
-    }
-  | None => {
-      ...ctx_after,
-      entries: [],
-    }
+  | Some((added, _)) => of_entries(~use_mode=ctx_after.use_mode, added)
+  | None => of_entries(~use_mode=ctx_after.use_mode, [])
   };
 };
 
 /* Removes shadowed variables from the context. A type variable is shadowed
    by a later one with the same written name, whatever site binds it. */
-let filter_shadowed = (ctx: t): t => {
-  ...ctx,
-  entries:
+let filter_shadowed = (ctx: t): t =>
+  of_entries(
+    ~use_mode=ctx.use_mode,
     ctx.entries
     |> List.fold_left(
          ~f=
@@ -507,11 +504,11 @@ let filter_shadowed = (ctx: t): t => {
          ~init=([], String.Set.empty, String.Set.empty),
        )
     |> (((ctx, _, _)) => List.rev(ctx)),
-};
+  );
 
-let filter_stepper_filter_variables = (ctx: t): t => {
-  ...ctx,
-  entries:
+let filter_stepper_filter_variables = (ctx: t): t =>
+  of_entries(
+    ~use_mode=ctx.use_mode,
     ctx.entries
     |> List.fold_left(
          ~f=
@@ -528,7 +525,7 @@ let filter_stepper_filter_variables = (ctx: t): t => {
          ~init=[],
        )
     |> List.rev,
-};
+  );
 
 /* Whether a type variable is written as a base type's name. */
 let is_base_typ = (x: TyVar.t): bool =>
@@ -536,14 +533,9 @@ let is_base_typ = (x: TyVar.t): bool =>
     List.mem(Token.base_typs, name, ~equal=String.equal)
   );
 
-let empty_pre_elaboration = {
-  use_mode: Some(Operators.default_mode),
-  entries: [],
-};
-let empty_post_elaboration = {
-  use_mode: None,
-  entries: [],
-};
+let empty_pre_elaboration =
+  of_entries(~use_mode=Some(Operators.default_mode), []);
+let empty_post_elaboration = of_entries(~use_mode=None, []);
 
 /* The binding (binding site id and name) of `name` in `ctx` */
 let binding_of = (ctx: t, name: Var.t): Binding.t =>

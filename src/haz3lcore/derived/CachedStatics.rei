@@ -50,3 +50,32 @@ let init:
     Zipper.t
   ) =>
   t;
+
+/* Per-item statics of a whole program (DefStatics): an edit re-analyzes only
+   what it affects. */
+let init_compositional_term:
+  (
+    ~settings: Language.CoreSettings.t,
+    ~probe_ids: Language.Id.Map.t(unit),
+    Language.Exp.t
+  ) =>
+  t;
+
+/* [init_compositional_term] of a zipper. [shared] is the editor's parse
+   cache and [source] the zipper's semantic source as the pieces it parsed. */
+let init_compositional:
+  (
+    ~settings: Language.CoreSettings.t,
+    ~stitch: Language.Exp.t => Language.Exp.t,
+    ~root: Language.Sort.t,
+    ~probe_ids: Language.Id.Map.t(unit)=?,
+    ~shared: MakeTerm.Incr.cache=?,
+    ~source: Segment.t=?,
+    Zipper.t
+  ) =>
+  t;
+
+/* Per-item statics read afresh at [at] where the item holding it was reused
+   in a stale ctx, so the names in scope there are seen. */
+let refresh_compositional:
+  (~settings: Language.CoreSettings.t, ~at: Language.Id.t, t) => t;

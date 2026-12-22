@@ -2607,6 +2607,51 @@ let sequential_operations_tests = (
         };
       },
     ),
+    /* Scratch's per-item statics stand in for the tool's initial pass */
+    test_case(
+      "an edit on a compositional editor's statics",
+      `Quick,
+      () => {
+        let z = mk_zipper("let a = 1 in let b = 2 in a + b");
+        let statics =
+          CachedStatics.init_compositional(
+            ~settings=CoreSettings.on,
+            ~stitch=Fn.id,
+            ~root=Exp,
+            z,
+          );
+        check(
+          bool,
+          "the tool path finds them",
+          true,
+          Option.is_some(
+            CachedStatics.for_zipper(~settings=CoreSettings.on, z, statics),
+          ),
+        );
+        switch (
+          Perform.go(
+            ~settings=CoreSettings.on,
+            ~statics,
+            ~syntax=CachedSyntax.init(~root=Exp, z),
+            ~root=Exp,
+            Structural(Update(Definition, "b", "a + 1")),
+            {
+              zipper: z,
+              col_target: None,
+            },
+          )
+        ) {
+        | Ok(z) =>
+          check_rendered(
+            "after update",
+            "let a = 1 in let b = a + 1 in a + b",
+            render_zipper(z),
+          )
+        | Error(err) =>
+          Alcotest.fail("Update failed: " ++ Action.Failure.show(err))
+        };
+      },
+    ),
     test_case(
       "update_definition then update_body",
       `Quick,

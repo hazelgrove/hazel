@@ -1,12 +1,10 @@
 /* A Merkle-hashed set: an equality witness for data accumulated bottom-up,
    such as cache-invalidation keys.
 
-   `union` is O(1): it records a branch instead of merging, so the
-   construction shape is part of the value and of its hash. `equal` rejects
-   on differing hashes and confirms matching ones structurally, so it has no
-   false positives; sets with equal members built by different unions may
-   compare unequal, which costs only a cache miss. Unions are expected to be
-   disjoint. */
+   `union` is O(1): it records a branch instead of merging. `equal` is set
+   equality, whatever the order, repeats or shape of the unions: differing
+   hashes reject at once, and matching ones compare by shape first, then by
+   elements. */
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a);

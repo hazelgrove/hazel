@@ -18,6 +18,7 @@ module Update: {
       ~autoprobe_mode: Haz3lcore.AutoProbe.t=?,
       ~is_edited: bool,
       ~statics_mode: StaticsMode.t=?,
+      ~compositional: bool=?,
       ~ctx: Language.Ctx.t=?,
       ~stitch: Language.Exp.t => Language.Exp.t,
       ~dynamics: Language.Dynamics.Map.t,

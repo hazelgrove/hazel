@@ -47,9 +47,7 @@ module Map = {
   let refs_in = (m: t, id: Id.t): Binding.s =>
     switch (lookup(id, m)) {
     | Some(InfoExp({ co_ctx, ctx, _ })) =>
-      co_ctx
-      |> Util.VarMap.to_list
-      |> List.map(~f=((n, _)) => Ctx.binding_of(ctx, n))
+      co_ctx |> CoCtx.names |> List.map(~f=n => Ctx.binding_of(ctx, n))
     | _ => []
     };
 
@@ -170,8 +168,13 @@ module Map = {
   let ctx_of = (id: Id.t, m: t): option(Ctx.t) =>
     Option.map(lookup(id, m), ~f=Info.ctx_of);
 
+  /* all of [id]'s ancestors (Info.ancestors) */
   let ancestors_of = (id: Id.t, m: t): list(Id.t) =>
-    Option.value_map(lookup(id, m), ~default=[], ~f=Info.ancestors_of);
+    Option.value_map(
+      lookup(id, m),
+      ~default=[],
+      ~f=Info.ancestors(~info_map=m),
+    );
 };
 
 let set_marks_exp = (m: Map.t, e: Exp.t, marks: list(Mark.t)): Map.t =>
@@ -367,13 +370,7 @@ let prepend_pat_mark =
     : Info.pat => {
   let marks = [mark, ...info.marks];
   let warning_acc =
-    warnings
-    @ (
-      switch (info.user_term.term) {
-      | Var(name) => Warning.var_is_unused(info.co_ctx, name)
-      | _ => []
-      }
-    );
+    warnings @ Warning.pat_is_unused(info.co_ctx, info.user_term);
   let constraint_ =
     switch (info.constraint_) {
     | Coverage.Constraint.Hole(_) => info.constraint_

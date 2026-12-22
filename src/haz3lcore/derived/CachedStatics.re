@@ -238,3 +238,136 @@ let init =
   settings.statics
     ? init(~settings, ~stitch, ~ctx?, ~is_dynamic_term, ~root, ~ana?, z)
     : empty;
+
+/* statics of [term] from its DefStatics run; [elaborated] stands in for
+   the grafted elaboration */
+let of_def_statics =
+    (
+      ~settings: CoreSettings.t,
+      ~probe_ids,
+      ~elaborated=?,
+      term: Exp.t,
+      ds: DefStatics.t,
+    )
+    : t => {
+  term,
+  elaborated:
+    switch (elaborated) {
+    | Some(e) => e
+    | None =>
+      switch (DefStatics.whole_elab(ds)) {
+      | Some(elab) => elab
+      | None => dh_err("Compositional elaboration gap")
+      }
+    },
+  info_map: ds.merged,
+  error_ids: DefStatics.all_error_ids(ds),
+  warning_ids: DefStatics.all_warning_ids(ds),
+  targets: compute_targets(~settings, ~info_map=ds.merged, ~probe_ids),
+  completion: None,
+};
+
+/* per-item statics via DefStatics: an edit re-analyzes only the dirty
+   set, and no whole-program recursion runs (it can overflow the browser
+   stack). takes a term so callers holding a segment skip the zipper */
+let init_compositional_term =
+    (~settings: CoreSettings.t, ~probe_ids, term: Exp.t): t => {
+  let ds = DefStatics.calc_auto(~settings, ~probe_ids, term);
+  of_def_statics(
+    ~settings,
+    ~probe_ids,
+    ~elaborated=?
+      !settings.dynamics && !settings.elaborate
+        ? Some(dh_err("Dynamics & Elaboration disabled")) : None,
+    term,
+    ds,
+  );
+};
+
+/* [shared]: the editor's parse cache, whose item parses stand in for
+   parsing the same pieces again; [source]: [z]'s semantic source as the
+   pieces it parsed (CachedSyntax.semantic_source).
+   whole programs only: unlike [init], there is no outer [~ctx], [~ana]
+   or [is_dynamic_term] (the analysis starts from DefStatics.ctx0), so an
+   editor analyzed in a context (exercises, results) must use [init] */
+let init_compositional =
+    (
+      ~settings: CoreSettings.t,
+      ~stitch,
+      ~root,
+      ~probe_ids=?,
+      ~shared=?,
+      ~source=?,
+      z: Zipper.t,
+    )
+    : t =>
+  if (!settings.statics) {
+    empty;
+  } else if (!Sort.equal(root, Exp) && !Sort.equal(root, Mod)) {
+    init(~settings, ~is_dynamic_term=false, ~stitch, ~root, z);
+  } else {
+    /* semantics reads the caret-independent canonical completion */
+    let source =
+      switch (source) {
+      | Some(seg) => seg
+      | None => MakeTerm.semantic_source(z)
+      };
+    let (seg, parsed) = MakeTerm.semantic_parse(~root, ~shared?, source);
+    let term = stitch(parsed);
+    /* stacked cells pass the union of their zippers' probes */
+    let own_probes = Option.is_none(probe_ids);
+    let probe_ids =
+      switch (probe_ids) {
+      | Some(p) => p
+      | None => probe_ids_of_zipper(z)
+      };
+    let st = {
+      ...init_compositional_term(~settings, ~probe_ids, term),
+      /* what was typechecked, for the inspector's implied hole */
+      completion:
+        Some({
+          source,
+          completed: seg,
+        }),
+    };
+    /* the agent tool path takes these for [z] (for_zipper), as [init]'s */
+    if (Sort.equal(root, Exp) && own_probes && phys_equal(term, parsed)) {
+      remember(entry(~settings, z, st));
+    };
+    st;
+  };
+
+/* [st], per-item statics, read afresh at [at] where the item holding it
+   was reused in a stale ctx (DefStatics.refresh): the inspector and the
+   suggestions there see the names in scope. [st] when nothing is stale */
+let refresh_compositional = (~settings: CoreSettings.t, ~at: Id.t, st: t): t =>
+  switch (DefStatics.refresh_auto(~settings, ~at, st.term)) {
+  | None => st
+  | Some(ds) =>
+    let fresh = {
+      ...st,
+      info_map: ds.merged,
+      error_ids: DefStatics.all_error_ids(ds),
+      warning_ids: DefStatics.all_warning_ids(ds),
+      targets:
+        compute_targets(
+          ~settings,
+          ~info_map=ds.merged,
+          ~probe_ids=ds.probe_ids,
+        ),
+    };
+    /* the tool path's entry for [st] (for_zipper) is now [fresh]'s */
+    last_inits :=
+      List.map(
+        ~f=
+          e =>
+            phys_equal(e.statics.info_map, st.info_map)
+              ? {
+                ...e,
+                statics: fresh,
+              }
+              : e,
+        last_inits^,
+      );
+    fresh;
+  };
