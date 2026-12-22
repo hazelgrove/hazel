@@ -4,6 +4,7 @@ open Base;
 open Poly;
 let mk_space = Secondary.mk_space;
 let mk_newline = Secondary.mk_newline;
+let secondary_text = Secondary.get_string;
 open Language;
 
 /* Convert a list of Secondary.t to a Segment.t */
@@ -2835,6 +2836,78 @@ let join_hole_pieces =
   };
 };
 
+/* A negative literal in a pattern, as the minus and the literal it was read
+   from (MakeTerm.adopt_literal), each with its own id. None for any other
+   atom. */
+let negative_pat =
+    (~settings: Settings.t, ann: IdTagged.IdTag.t, c: Atom.t)
+    : option(Segment.t) => {
+  let digits_of = String.chop_prefix(~prefix="-");
+  /* The pieces before the digits are the first of those after the atom, up
+     to where the rest of the lexeme is a number. */
+  let rec split_inside = (inside, after: list(Secondary.t), spelled) =>
+    Token.is_int(spelled) || Token.is_float(spelled)
+      ? Some((List.rev(inside), after, spelled))
+      : (
+        switch (after) {
+        | [] => None
+        | [w, ...after] =>
+          String.chop_prefix(~prefix=secondary_text(w.content), spelled)
+          |> Option.bind(~f=split_inside([w, ...inside], after))
+        }
+      );
+  let (before, after) = ann.secondary;
+  let (inside, after, spelled) =
+    Option.bind(ann.lexeme, ~f=digits_of)
+    |> Option.bind(~f=split_inside([], after))
+    |> Option.value_map(
+         ~default=([], after, ann.lexeme), ~f=((inside, after, digits)) =>
+         (inside, after, Some("-" ++ digits))
+       );
+  let text =
+    atom_lexeme(
+      ~settings,
+      {
+        ...ann,
+        lexeme: spelled,
+      },
+      c,
+    );
+  switch (c, digits_of(text)) {
+  | (Int(_) | Float(_), Some(digits)) =>
+    let (minus_id, digits_id) =
+      switch (PadIds.pad_ids(2, ann.ids)) {
+      | [minus_id, digits_id, ..._] => (minus_id, digits_id)
+      | [_]
+      | [] => (Id.mk(), Id.mk())
+      };
+    let minus =
+      mk_form(
+        ~secondary=settings.secondary,
+        ~sort=Sort.Pat,
+        UnaryMinus,
+        minus_id,
+        [],
+      );
+    let digits = text_to_pretty(digits_id, Sort.Pat, digits);
+    Some(
+      switch (settings.secondary) {
+      | AutoFormat => [minus, ...digits]
+      | PreserveExact =>
+        List.concat([
+          secondary_to_segment(before),
+          [minus],
+          secondary_to_segment(inside),
+          digits,
+          secondary_to_segment(after),
+        ])
+      },
+    );
+  | (Int(_) | Float(_), None)
+  | (Bool(_) | String(_) | SInt(_) | Nat(_), _) => None
+  };
+};
+
 /* A hole's printed pieces, whatever its sort: around the operator the hole
    is made of when it has one (MakeTerm.lone_op: a stranded prefix
    operator, or an infix one no form reads there), else side by side. */
@@ -3617,14 +3690,18 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
     wrap(pat, text_to_pretty(pat |> Pat.rep_id, Sort.Pat, Token.wild))
   | Var(v) => wrap(pat, text_to_pretty(pat |> Pat.rep_id, Sort.Pat, v))
   | Atom(c) =>
-    wrap(
-      pat,
-      text_to_pretty(
-        pat |> Pat.rep_id,
-        Sort.Pat,
-        atom_lexeme(~settings, pat.annotation, c),
-      ),
-    )
+    switch (negative_pat(~settings, pat.annotation, c)) {
+    | Some(seg) => seg
+    | None =>
+      wrap(
+        pat,
+        text_to_pretty(
+          pat |> Pat.rep_id,
+          Sort.Pat,
+          atom_lexeme(~settings, pat.annotation, c),
+        ),
+      )
+    }
   | Constructor(c, _) =>
     wrap(pat, text_to_pretty(pat |> Pat.rep_id, Sort.Pat, c))
   | ListLit([]) =>

@@ -2447,6 +2447,8 @@ let hole_operator_tests = (
     reads_back_test("fun (x !!! y) !!! z -> 1", "fun (x !!! y) !!! z -> 1"),
     reads_back_test("type (a !!! b) = Int in 1", "type (a !!! b) = Int in 1"),
     reads_back_test("type a !!! b = Int in 1", "type a !!! b = Int in 1"),
+    reads_back_test("fun a !!! -2 -> 1", "fun a !!! -2 -> 1"),
+    reads_back_test("fun - 007 -> 1", "fun -007 -> 1"),
     roundtrip_incomplete_test(
       "Stray test in a list type",
       "1 : [test a -> b]",
@@ -2461,6 +2463,13 @@ let hole_operator_tests = (
     roundtrip_test(
       "Grouped type binder, spaced",
       "type ( a !!! b ) = Int in 1",
+    ),
+    roundtrip_test("Negative pattern in a hole", "fun a !!! -2 -> 1"),
+    roundtrip_test("Negative pattern, spaced", "fun  - # sign # 2  -> 1"),
+    roundtrip_test("Negative pattern's spelling", "fun -007 -> 1"),
+    roundtrip_test(
+      "Negative float pattern",
+      "case 1. | - 2.50 => 1 | -0. => 2 end",
     ),
     roundtrip_incomplete_test("Arrow in an open type", "1 : (a > b -> c"),
     test_case(

@@ -12,6 +12,7 @@ open Poly;
    */
 
 open Util;
+let secondary_text = Secondary.get_string;
 open Language;
 
 /* The dispatch payload of a root piece is its stored form id, with
@@ -536,6 +537,34 @@ let op_lexeme = (f: Form.t): option(Token.t) =>
   | [t] when t != " " => Some(t)
   | _ => None
   };
+
+/* What the atom that a pattern's minus and literal fold into takes over from
+   the literal: its ids; its whitespace, which the minus's tile, the atom's
+   own, does not have; and as the lexeme everything written from the minus to
+   the last digit. Its whitespace goes after the atom's own, and the lexeme
+   tells how much of it stood before the digits (ExpToSegment.negative_pat). */
+let adopt_literal = (~minus_id: Id.t, literal: Pat.t): list(Id.t) => {
+  let { ids, secondary: (inside, after), lexeme, _ }: IdTagged.IdTag.t =
+    literal.annotation;
+  let (before, _) = get_secondary([minus_id]);
+  secondary_map :=
+    Id.Map.set(secondary_map^, ~key=minus_id, ~data=(before, inside @ after));
+  Option.iter(lexeme, ~f=digits =>
+    set_lexeme(
+      String.concat(
+        [
+          "-",
+          ...List.map(inside, ~f=(w: Secondary.t) =>
+               secondary_text(w.content)
+             ),
+        ]
+        @ [digits],
+      ),
+    )
+  );
+  adopted_ids := ids @ adopted_ids^;
+  ids;
+};
 
 /* The operator a form is, when it is one single-token tile around its
    operands. A hole made of such a form records the operator as its lexeme,
@@ -1469,23 +1498,44 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
     }
   | Pre(tiles, Pat(r)) as tm =>
     switch (tiles) {
-    | ([(_id, (F(Compound(UnaryMinus)), []))], []) =>
+    | ([(id, (F(Compound(UnaryMinus)), []))], []) =>
       /* Negative literal patterns: the pattern grammar has no unary ops,
          and a matched value is a plain negative atom, so fold the minus
          into the literal. The float fold is exact: IEEE negation only
          flips the sign bit and correctly-rounded decimal conversion
          commutes with sign, so -. parse(s) == parse("-" ++ s). The
-         literal's ids are adopted, as in ListLit absorption. Non-literal
-         operands (`-x`) stay holes carrying the minus as their lexeme,
-         as any stranded prefix operator does (see lone_op). */
-      switch (r) {
-      | { term: Atom(Int(n)), annotation: { ids, _ } } =>
-        adopted_ids := ids @ adopted_ids^;
-        (Atom(Int(Bigint.neg(n))), ids);
-      | { term: Atom(Float(f)), annotation: { ids, _ } } =>
-        adopted_ids := ids @ adopted_ids^;
-        (Atom(Float(-. f)), ids);
-      | _ => ret(hole(tm))
+         literal's ids are adopted, as in ListLit absorption, and so are
+         its whitespace and spelling (adopt_literal). Any other operand
+         (`-x`) stays in a hole carrying the minus as its lexeme, as any
+         stranded prefix operator does (see lone_op): the pattern grammar
+         has no form for the minus to be, and the other literals have no
+         negation. */
+      switch (r.term) {
+      | Atom(Int(n)) => (
+          Atom(Int(Bigint.neg(n))),
+          adopt_literal(~minus_id=id, r),
+        )
+      | Atom(Float(f)) => (
+          Atom(Float(-. f)),
+          adopt_literal(~minus_id=id, r),
+        )
+      | Atom(Bool(_) | String(_) | SInt(_) | Nat(_))
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Wild
+      | ExplicitNonlabel
+      | ListLit(_)
+      | Constructor(_)
+      | Cons(_)
+      | Var(_)
+      | Tuple(_)
+      | Label(_)
+      | TupLabel(_)
+      | Parens(_)
+      | Projector(_)
+      | Ap(_)
+      | Asc(_) => ret(hole(tm))
       }
     | _ => ret(hole(tm))
     }
