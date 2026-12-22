@@ -217,6 +217,18 @@ let hole_precedence = (sort: Sort.t, ann: IdTagged.IdTag.t): Precedence.t => {
   };
 };
 
+/* A type application stranded in a hole still binds like one. Grouping
+   it as grout under `+` would turn `x:a b(c) + 1` into a call on `x:a`. */
+let external_hole_precedence =
+    (sort, ann: IdTagged.IdTag.t, pieces: list(Any.t)) =>
+  switch (ann.ids, pieces) {
+  | ([id], [_, Typ(t)])
+      when Id.equal(Typ.rep_id(t), MakeTerm.hole_parens_id(id)) => Precedence.type_sum_ap
+  /* The derived id is the only evidence that the join itself is a
+     postfix. Every other join is the recorded operator or grout. */
+  | _ => hole_precedence(sort, ann)
+  };
+
 let quoted_label_lexeme =
     (~settings: Settings.t, ann: IdTagged.IdTag.t, label: string): string =>
   switch (settings.use_literal_lexemes ? ann.lexeme : None) {
@@ -313,7 +325,7 @@ let rec external_precedence = (exp: Exp.t): Precedence.t => {
   | Let(_)
   | Theorem(_) => Precedence.let_
 
-  | MultiHole(_) => hole_precedence(Sort.Exp, exp.annotation)
+  | MultiHole(xs) => external_hole_precedence(Sort.Exp, exp.annotation, xs)
   | ModuleExp(_) => Precedence.let_
   };
 };
@@ -344,7 +356,7 @@ let external_precedence_pat = (dp: Pat.t) =>
   | Tuple([]) => Precedence.max // the atomic () token (#2296)
   | Tuple(_) => Precedence.comma
 
-  | MultiHole(_) => hole_precedence(Sort.Pat, dp.annotation)
+  | MultiHole(xs) => external_hole_precedence(Sort.Pat, dp.annotation, xs)
   };
 
 let external_precedence_typ = (tp: Typ.t) =>
@@ -384,7 +396,8 @@ let external_precedence_typ = (tp: Typ.t) =>
   | Rec(_, _) => Precedence.let_
   | Poly(_, _) => Precedence.let_
 
-  | Unknown(Hole(MultiHole(_))) => hole_precedence(Sort.Typ, tp.annotation)
+  | Unknown(Hole(MultiHole(xs))) =>
+    external_hole_precedence(Sort.Typ, tp.annotation, xs)
   | Sig(_) => Precedence.min
   };
 
@@ -611,6 +624,77 @@ and pat_ends_in_type = (p: Pat.t): bool =>
   | Ap(_) => false
   };
 
+/* A following expression can start with syntax molded as a type.
+   In `x:a b(c) + 1` the left operand of `+` still holds the type pieces
+   of `b(c)`. Closing the ascription would make them expressions. */
+let rec starts_in_type = (piece: Any.t): bool =>
+  switch (piece) {
+  | Typ(_) => true
+  | Exp(e) =>
+    switch (e.term) {
+    | BinOp(_, l, _)
+    | Cons(l, _)
+    | ListConcat(l, _)
+    | TupleExtension(l, _)
+    | Dot(l, _)
+    | Asc(l, _)
+    | Ap(Forward, l, _)
+    | Ap(Reverse, _, l)
+    | TypAp(l, _)
+    | DeferredAp(l, _)
+    | Seq(l, _) => starts_in_type(Exp(l))
+    | MultiHole([first, ..._]) => starts_in_type(first)
+    /* A list molded at type sort keeps its body as a single type
+       inside an expression hole (MakeTerm.exp_term). */
+    | ListLit([{ term: MultiHole([Typ(_)]), _ }]) => true
+    | MultiHole([])
+    | ListLit(_)
+    | Invalid(_)
+    | EmptyHole
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | Constructor(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | LivelitName(_)
+    | Var(_)
+    | ProofObject(_)
+    | Test(_)
+    | HintedTest(_)
+    | Parens(_)
+    | Projector(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | Module(_)
+    | Fun(_)
+    | TypFun(_)
+    | FixF(_)
+    | Forall(_)
+    | Let(_)
+    | Theorem(_)
+    | TyAlias(_)
+    | Use(_)
+    | Filter(_)
+    | ModuleExp(_)
+    | If(_)
+    | UnOp(_)
+    | Tuple(_)
+    | TupLabel(_)
+    | DynamicErrorHole(_)
+    | Closure(_) => false
+    }
+  | Pat(_)
+  | TPat(_)
+  | Rul(_)
+  | Drv(_)
+  | Mod(_)
+  | Sig(_)
+  | MPat(_)
+  | Any(_) => false
+  };
+
 /* A multihole's pieces are operands of the grout or operator between
    them, so the first takes parens as a left operand of it would
    (`(fix _ -> x)  y`). After an operator so do the others; after grout
@@ -677,12 +761,8 @@ let paren_juxtaposed =
     switch (pieces) {
     /* A type is a piece of a term's hole only where it follows a type (the
        `y` of `fun x : Int  y -> 1`): parens would give it a term to follow. */
-    | [piece, Typ(_) as next, ...rest] => [
-        piece,
-        ...close_types([next, ...rest]),
-      ]
     | [piece, next, ...rest] => [
-        close_type(piece),
+        starts_in_type(next) ? piece : close_type(piece),
         ...close_types([next, ...rest]),
       ]
     | [_]

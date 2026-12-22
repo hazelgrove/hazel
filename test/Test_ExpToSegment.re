@@ -151,7 +151,15 @@ let tests = (
               same(parse(text), parse(printed)),
             );
           },
-        ["fun x : Int  y -> 1", "x:[Bool]  [1, 2]", "x:a b() + 1"],
+        [
+          "fun x : Int  y -> 1",
+          "x:[Bool]  [1, 2]",
+          "x:a b() + 1",
+          "x:a b(c) + 1",
+          "x:a [b] + 1",
+          "x:a b.c + 1",
+          "x:a b(c).d",
+        ],
       )
     ),
     test_case(
