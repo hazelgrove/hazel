@@ -265,9 +265,6 @@ let handle_tuple_operation =
   S.(
     switch (arg.term) {
     | Tuple([tup, ...labs]) when !List.is_empty(labs) =>
-      /* Ensure all source tuple nodes get baseline info entries before
-         specialized builtin tuple/label analysis rewrites parts of the arg. */
-      let (_, _, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
       let (labeled_tup_info: option(tuple_type), tup_info, m: Map.t) =
         analyze_tuple_argument((module S), ~ctx, m, tup);
 
@@ -468,7 +465,6 @@ let group_by_label_statics =
   S.(
     switch (arg.term) {
     | Tuple([table, pivot_label]) =>
-      let (_, _, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
       let (row_info: option(tuple_type), table_info, m) =
         analyze_table_argument((module S), ~ctx, m, table);
 
