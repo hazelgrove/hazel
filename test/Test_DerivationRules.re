@@ -22,6 +22,23 @@ let jdmt = (code: string): Drv.Exp.t =>
     };
   };
 
+/* A part of a judgement on its own, read out of a judgement around it. */
+let exp_part = (code: string): Drv.Any.t =>
+  switch (Drv.Exp.term_of(jdmt("val " ++ code ++ " end"))) {
+  | Val(e) => Exp(e)
+  | _ => failf("%S is not an expression", code)
+  };
+let typ_part = (code: string): Drv.Any.t =>
+  switch (Drv.Exp.term_of(jdmt("[] |- valid " ++ code ++ " end"))) {
+  | Entail(_, { term: Type(t), _ }) => Typ(t)
+  | _ => failf("%S is not a type", code)
+  };
+let pat_part = (code: string): Drv.Any.t =>
+  switch (Drv.Exp.term_of(jdmt("val fun " ++ code ++ " -> 0 end"))) {
+  | Val({ term: Fun(p, _), _ }) => Pat(p)
+  | _ => failf("%S is not a pattern", code)
+  };
+
 /* ----------------------- one step at a time ----------------------- */
 
 let accepts = (rule: Rule.t, (concl, prems)): bool =>
@@ -210,6 +227,693 @@ let test_contexts = () => {
   wrong(Implies_I, "[A] |- B ==> A", ["[A, B, C] |- A"]);
 };
 
+/* ----------------------- every rule ----------------------- */
+
+/* A correct step by a rule. Its metavariables stand for different things, so
+   an agreement the rule asks for fails when one side changes. [free] lists
+   the parts that a rule does not constrain, by what the rule says and not by
+   what the checker does: a part the rule mentions once. [free_numbers] lists
+   the same for a part that must be a number, or that in a comparison can be
+   any number on the same side of the other one. */
+type step = {
+  concl: string,
+  prems: list(string),
+  free: list(Drv.Any.t),
+  free_numbers: list(Drv.Any.t),
+};
+
+let step = (rule: Rule.t): step => {
+  let mk = (~free=[], ~free_numbers=[], concl, prems) => {
+    concl,
+    prems,
+    free,
+    free_numbers: List.map(~f=exp_part, free_numbers),
+  };
+  /* A context, and the same with x or y in it. */
+  let g = "[z : c] |- ";
+  let gx = "[(x : Num), (z : c)] |- ";
+  let gy = "[(y : Bool), (z : c)] |- ";
+  let gxy = "[(x : Num), (y : Bool), (z : c)] |- ";
+  let any_ctx = exp_part("[z : c]");
+  /* A context of type variables, one of propositions. */
+  let d = "[valid a end] |- ";
+  let any_delta = exp_part("[valid a end]");
+  let h = "[D] |- ";
+
+  let case = (e1, e2) =>
+    "(case p | L(x) => " ++ e1 ++ " | R(y) => " ++ e2 ++ " end)";
+  let arith = (op, judge, t) =>
+    mk(
+      g ++ "(p " ++ op ++ " q) " ++ t,
+      [g ++ "p " ++ judge ++ " Num", g ++ "q " ++ judge ++ " Num"],
+    );
+  let eval_op = (~free_numbers=[], op, n1, n2, result) =>
+    mk(
+      ~free_numbers,
+      "(p " ++ op ++ " q) \\=/ " ++ result,
+      ["p \\=/ " ++ n1, "q \\=/ " ++ n2],
+    );
+
+  switch (rule) {
+  | C_Refl => mk("consistent Num ~ Num", [])
+  | C_UnkL => mk("consistent ? ~ Num", [], ~free=[typ_part("Num")])
+  | C_UnkR => mk("consistent Num ~ ?", [], ~free=[typ_part("Num")])
+  | C_Sum =>
+    mk(
+      "consistent Num + Bool ~ a + b",
+      ["consistent Num ~ a", "consistent Bool ~ b"],
+    )
+  | C_Prod =>
+    mk(
+      "consistent Num * Bool ~ a * b",
+      ["consistent Num ~ a", "consistent Bool ~ b"],
+    )
+  | C_Arrow =>
+    mk(
+      "consistent Num -> Bool ~ a -> b",
+      ["consistent Num ~ a", "consistent Bool ~ b"],
+    )
+  | MS_Hole => mk("matched_sum ? with ? + ?", [])
+  | MS_Sum => mk("matched_sum Num + Bool with Num + Bool", [])
+  | MP_Hole => mk("matched_prod ? with ? * ?", [])
+  | MP_Prod => mk("matched_prod Num * Bool with Num * Bool", [])
+  | MA_Hole => mk("matched_arrow ? with ? -> ?", [])
+  | MA_Arrow => mk("matched_arrow Num -> Bool with Num -> Bool", [])
+
+  | TV_Num => mk(d ++ "valid Num end", [], ~free=[any_delta])
+  | TV_Bool => mk(d ++ "valid Bool end", [], ~free=[any_delta])
+  | TV_Unit => mk(d ++ "valid Unit end", [], ~free=[any_delta])
+  | TV_Arrow =>
+    mk(
+      d ++ "valid Num -> Bool end",
+      [d ++ "valid Num end", d ++ "valid Bool end"],
+    )
+  | TV_Prod =>
+    mk(
+      d ++ "valid Num * Bool end",
+      [d ++ "valid Num end", d ++ "valid Bool end"],
+    )
+  | TV_Sum =>
+    mk(
+      d ++ "valid Num + Bool end",
+      [d ++ "valid Num end", d ++ "valid Bool end"],
+    )
+  | TV_Rec =>
+    mk(
+      d ++ "valid rec b -> Num end",
+      ["[valid a end, valid b end] |- valid Num end"],
+    )
+  | TV_TVar => mk(d ++ "valid a end", [])
+
+  | A_Subsumption => mk(g ++ "p <= Num", [g ++ "p => Num"])
+  | A_Subsumption_GT =>
+    mk(g ++ "p <= Num", [g ++ "p => Bool", "consistent Bool ~ Num"])
+  | S_Hole => mk(g ++ "_ => ?", [], ~free=[any_ctx])
+
+  | T_True => mk(g ++ "True : Bool", [], ~free=[any_ctx])
+  | S_True => mk(g ++ "True => Bool", [], ~free=[any_ctx])
+  | T_False => mk(g ++ "False : Bool", [], ~free=[any_ctx])
+  | S_False => mk(g ++ "False => Bool", [], ~free=[any_ctx])
+  | T_If =>
+    mk(
+      g ++ "(if b then p else q) : Num",
+      [g ++ "b : Bool", g ++ "p : Num", g ++ "q : Num"],
+    )
+  | S_If =>
+    mk(
+      g ++ "(if b then p else q) => Num",
+      [g ++ "b <= Bool", g ++ "p => Num", g ++ "q => Num"],
+    )
+  | S_If_GT =>
+    mk(
+      g ++ "(if b then p else q) => Num",
+      [g ++ "b <= Bool", g ++ "p => Num", g ++ "q => ?"],
+    )
+  | A_If =>
+    mk(
+      g ++ "(if b then p else q) <= Num",
+      [g ++ "b <= Bool", g ++ "p <= Num", g ++ "q <= Num"],
+    )
+
+  | T_Num => mk(g ++ "3 : Num", [], ~free=[any_ctx], ~free_numbers=["3"])
+  | S_Num => mk(g ++ "3 => Num", [], ~free=[any_ctx], ~free_numbers=["3"])
+  | T_Neg => mk(g ++ "(-p) : Num", [g ++ "p : Num"])
+  | S_Neg => mk(g ++ "(-p) => Num", [g ++ "p <= Num"])
+  | T_Plus => arith("+", ":", ": Num")
+  | S_Plus => arith("+", "<=", "=> Num")
+  | T_Minus => arith("-", ":", ": Num")
+  | S_Minus => arith("-", "<=", "=> Num")
+  | T_Times => arith("*", ":", ": Num")
+  | S_Times => arith("*", "<=", "=> Num")
+  | T_Lt => arith("<", ":", ": Bool")
+  | S_Lt => arith("<", "<=", "=> Bool")
+  | T_Gt => arith(">", ":", ": Bool")
+  | S_Gt => arith(">", "<=", "=> Bool")
+  | T_Eq => arith("==", ":", ": Bool")
+  | S_Eq => arith("==", "<=", "=> Bool")
+
+  | T_Var => mk("[x : Num] |- x : Num", [])
+  | S_Var => mk("[x : Num] |- x => Num", [])
+  | T_LetAnn =>
+    mk(
+      g ++ "(let x : Num = p in q) : Unit",
+      [g ++ "p : Num", gx ++ "q : Unit"],
+    )
+  | T_LetAnn_TV =>
+    mk(
+      g ++ "(let x : Num = p in q) : Unit",
+      ["[] |- valid Num end", g ++ "p : Num", gx ++ "q : Unit"],
+    )
+  | S_LetAnn =>
+    mk(
+      g ++ "(let x : Num = p in q) => Unit",
+      [g ++ "p <= Num", gx ++ "q => Unit"],
+    )
+  | A_LetAnn =>
+    mk(
+      g ++ "(let x : Num = p in q) <= Unit",
+      [g ++ "p <= Num", gx ++ "q <= Unit"],
+    )
+  | T_Let =>
+    mk(g ++ "(let x = p in q) : Unit", [g ++ "p : Num", gx ++ "q : Unit"])
+  | S_Let =>
+    mk(g ++ "(let x = p in q) => Unit", [g ++ "p => Num", gx ++ "q => Unit"])
+  | A_Let =>
+    mk(g ++ "(let x = p in q) <= Unit", [g ++ "p => Num", gx ++ "q <= Unit"])
+
+  | T_FunAnn =>
+    mk(g ++ "(fun (x : Num) -> p) : (Num -> Bool)", [gx ++ "p : Bool"])
+  | T_FunAnn_TV =>
+    mk(
+      g ++ "(fun (x : Num) -> p) : (Num -> Bool)",
+      ["[] |- valid Num end", gx ++ "p : Bool"],
+    )
+  | S_FunAnn =>
+    mk(g ++ "(fun (x : Num) -> p) => (Num -> Bool)", [gx ++ "p => Bool"])
+  | A_FunAnn =>
+    mk(g ++ "(fun (x : Num) -> p) <= (Num -> Bool)", [gx ++ "p <= Bool"])
+  | A_FunAnn_GT =>
+    mk(
+      g ++ "(fun (x : Num) -> p) <= a",
+      [
+        "matched_arrow a with b -> Bool",
+        "consistent Num ~ b",
+        gx ++ "p <= Bool",
+      ],
+    )
+  | T_Fun => mk(g ++ "(fun x -> p) : (Num -> Bool)", [gx ++ "p : Bool"])
+  | A_Fun => mk(g ++ "(fun x -> p) <= (Num -> Bool)", [gx ++ "p <= Bool"])
+  | A_Fun_GT =>
+    mk(
+      g ++ "(fun x -> p) <= a",
+      ["matched_arrow a with Num -> Bool", gx ++ "p <= Bool"],
+    )
+  | T_Ap =>
+    mk(g ++ "p(q) : Bool", [g ++ "p : (Num -> Bool)", g ++ "q : Num"])
+  | S_Ap =>
+    mk(g ++ "p(q) => Bool", [g ++ "p => (Num -> Bool)", g ++ "q <= Num"])
+  | S_Ap_GT =>
+    mk(
+      g ++ "p(q) => Bool",
+      [g ++ "p => a", "matched_arrow a with Num -> Bool", g ++ "q <= Num"],
+    )
+
+  | T_Triv => mk(g ++ "() : Unit", [], ~free=[any_ctx])
+  | S_Triv => mk(g ++ "() => Unit", [], ~free=[any_ctx])
+  | T_Pair =>
+    mk(g ++ "(p, q) : (Num * Bool)", [g ++ "p : Num", g ++ "q : Bool"])
+  | S_Pair =>
+    mk(g ++ "(p, q) => (Num * Bool)", [g ++ "p => Num", g ++ "q => Bool"])
+  | A_Pair =>
+    mk(g ++ "(p, q) <= (Num * Bool)", [g ++ "p <= Num", g ++ "q <= Bool"])
+  | A_Pair_GT =>
+    mk(
+      g ++ "(p, q) <= a",
+      ["matched_prod a with Num * Bool", g ++ "p <= Num", g ++ "q <= Bool"],
+    )
+  | T_LetPair =>
+    mk(
+      g ++ "(let (x, y) = p in q) : Unit",
+      [g ++ "p : (Num * Bool)", gxy ++ "q : Unit"],
+    )
+  | S_LetPair =>
+    mk(
+      g ++ "(let (x, y) = p in q) => Unit",
+      [g ++ "p => (Num * Bool)", gxy ++ "q => Unit"],
+    )
+  | S_LetPair_GT =>
+    mk(
+      g ++ "(let (x, y) = p in q) => Unit",
+      [g ++ "p => a", "matched_prod a with Num * Bool", gxy ++ "q => Unit"],
+    )
+  | A_LetPair =>
+    mk(
+      g ++ "(let (x, y) = p in q) <= Unit",
+      [g ++ "p => (Num * Bool)", gxy ++ "q <= Unit"],
+    )
+  | A_LetPair_GT =>
+    mk(
+      g ++ "(let (x, y) = p in q) <= Unit",
+      [g ++ "p => a", "matched_prod a with Num * Bool", gxy ++ "q <= Unit"],
+    )
+  | T_PrjL =>
+    mk(
+      g ++ "p.fst : Num",
+      [g ++ "p : (Num * Bool)"],
+      ~free=[typ_part("Bool")],
+    )
+  | S_PrjL =>
+    mk(
+      g ++ "p.fst => Num",
+      [g ++ "p => (Num * Bool)"],
+      ~free=[typ_part("Bool")],
+    )
+  | S_PrjL_GT =>
+    mk(
+      g ++ "p.fst => Num",
+      [g ++ "p => a", "matched_prod a with Num * Bool"],
+      ~free=[typ_part("Bool")],
+    )
+  | T_PrjR =>
+    mk(
+      g ++ "p.snd : Bool",
+      [g ++ "p : (Num * Bool)"],
+      ~free=[typ_part("Num")],
+    )
+  | S_PrjR =>
+    mk(
+      g ++ "p.snd => Bool",
+      [g ++ "p => (Num * Bool)"],
+      ~free=[typ_part("Num")],
+    )
+  | S_PrjR_GT =>
+    mk(
+      g ++ "p.snd => Bool",
+      [g ++ "p => a", "matched_prod a with Num * Bool"],
+      ~free=[typ_part("Num")],
+    )
+
+  | T_InjL =>
+    mk(
+      g ++ "L(p) : (Num + Bool)",
+      [g ++ "p : Num"],
+      ~free=[typ_part("Bool")],
+    )
+  | A_InjL =>
+    mk(
+      g ++ "L(p) <= (Num + Bool)",
+      [g ++ "p <= Num"],
+      ~free=[typ_part("Bool")],
+    )
+  | A_InjL_GT =>
+    mk(
+      g ++ "L(p) <= a",
+      ["matched_sum a with Num + Bool", g ++ "p <= Num"],
+      ~free=[typ_part("Bool")],
+    )
+  | T_InjR =>
+    mk(
+      g ++ "R(p) : (Num + Bool)",
+      [g ++ "p : Bool"],
+      ~free=[typ_part("Num")],
+    )
+  | A_InjR =>
+    mk(
+      g ++ "R(p) <= (Num + Bool)",
+      [g ++ "p <= Bool"],
+      ~free=[typ_part("Num")],
+    )
+  | A_InjR_GT =>
+    mk(
+      g ++ "R(p) <= a",
+      ["matched_sum a with Num + Bool", g ++ "p <= Bool"],
+      ~free=[typ_part("Num")],
+    )
+  | T_Case =>
+    mk(
+      g ++ case("q", "r") ++ " : Unit",
+      [g ++ "p : (Num + Bool)", gx ++ "q : Unit", gy ++ "r : Unit"],
+    )
+  | S_Case =>
+    mk(
+      g ++ case("q", "r") ++ " => Unit",
+      [g ++ "p => (Num + Bool)", gx ++ "q => Unit", gy ++ "r => Unit"],
+    )
+  | S_Case_GT =>
+    mk(
+      g ++ case("q", "r") ++ " => Num",
+      [
+        g ++ "p => a",
+        "matched_sum a with Num + Bool",
+        gx ++ "q => Num",
+        gy ++ "r => ?",
+      ],
+    )
+  | A_Case =>
+    mk(
+      g ++ case("q", "r") ++ " <= Unit",
+      [g ++ "p => (Num + Bool)", gx ++ "q <= Unit", gy ++ "r <= Unit"],
+    )
+  | A_Case_GT =>
+    mk(
+      g ++ case("q", "r") ++ " <= Unit",
+      [
+        g ++ "p => a",
+        "matched_sum a with Num + Bool",
+        gx ++ "q <= Unit",
+        gy ++ "r <= Unit",
+      ],
+    )
+
+  | T_Fix => mk(g ++ "(fix x -> p) : Num", [gx ++ "p : Num"])
+  | T_FixAnn => mk(g ++ "(fix (x : Num) -> p) : Num", [gx ++ "p : Num"])
+  | T_FixAnn_TV =>
+    mk(
+      g ++ "(fix (x : Num) -> p) : Num",
+      ["[] |- valid Num end", gx ++ "p : Num"],
+    )
+  | T_Roll =>
+    mk(
+      g ++ "roll(p) : (rec a -> (Num + a))",
+      [g ++ "p : (Num + rec a -> (Num + a))"],
+    )
+  | T_Unroll =>
+    mk(
+      g ++ "unroll(p) : (Num + rec a -> (Num + a))",
+      [g ++ "p : (rec a -> (Num + a))"],
+    )
+
+  | V_Num => mk("val 3 end", [], ~free_numbers=["3"])
+  | V_True => mk("val True end", [])
+  | V_False => mk("val False end", [])
+  | V_Fun =>
+    mk("val fun x -> p end", [], ~free=[pat_part("x"), exp_part("p")])
+  | V_Pair => mk("val (p, q) end", ["val p end", "val q end"])
+  | V_Triv => mk("val () end", [])
+  | V_InjL => mk("val L(p) end", ["val p end"])
+  | V_InjR => mk("val R(p) end", ["val p end"])
+  | V_Roll => mk("val roll(p) end", ["val p end"])
+
+  | E_Val => mk("p \\=/ p", ["val p end"])
+  | E_If_T =>
+    mk(
+      "(if b then p else q) \\=/ 1",
+      ["b \\=/ True", "p \\=/ 1"],
+      ~free=[exp_part("q")],
+    )
+  | E_If_F =>
+    mk(
+      "(if b then p else q) \\=/ 1",
+      ["b \\=/ False", "q \\=/ 1"],
+      ~free=[exp_part("p")],
+    )
+  | E_Num => mk("3 \\=/ 3", [])
+  | E_Neg => mk("(-p) \\=/ (-3)", ["p \\=/ 3"])
+  | E_Plus => eval_op("+", "1", "2", "3")
+  | E_Minus => eval_op("-", "3", "2", "1")
+  | E_Times => eval_op("*", "3", "2", "6")
+  | E_Lt_T => eval_op("<", "1", "2", "True", ~free_numbers=["2"])
+  | E_Lt_F => eval_op("<", "2", "1", "False", ~free_numbers=["2"])
+  | E_Gt_T => eval_op(">", "2", "1", "True", ~free_numbers=["2"])
+  | E_Gt_F => eval_op(">", "1", "2", "False", ~free_numbers=["2"])
+  | E_Eq_T => eval_op("==", "1", "1", "True")
+  | E_Eq_F => eval_op("==", "1", "2", "False", ~free_numbers=["1", "2"])
+  | E_Let => mk("(let x = p in x + 2) \\=/ 3", ["p \\=/ 1", "1 + 2 \\=/ 3"])
+  | E_Ap =>
+    mk("p(q) \\=/ 3", ["p \\=/ fun x -> x + 2", "q \\=/ 1", "1 + 2 \\=/ 3"])
+  | E_Pair => mk("(p, q) \\=/ (1, 2)", ["p \\=/ 1", "q \\=/ 2"])
+  | E_PrjL => mk("p.fst \\=/ 1", ["p \\=/ (1, 2)"], ~free=[exp_part("2")])
+  | E_PrjR => mk("p.snd \\=/ 2", ["p \\=/ (1, 2)"], ~free=[exp_part("1")])
+  | E_LetPair =>
+    mk("(let (x, y) = p in x + y) \\=/ 3", ["p \\=/ (1, 2)", "1 + 2 \\=/ 3"])
+  | E_InjL => mk("L(p) \\=/ L(1)", ["p \\=/ 1"])
+  | E_InjR => mk("R(p) \\=/ R(1)", ["p \\=/ 1"])
+  | E_Case_L =>
+    mk(
+      case("x + 2", "r") ++ " \\=/ 3",
+      ["p \\=/ L(1)", "1 + 2 \\=/ 3"],
+      ~free=[pat_part("y"), exp_part("r")],
+    )
+  | E_Case_R =>
+    mk(
+      case("q", "y + 2") ++ " \\=/ 3",
+      ["p \\=/ R(1)", "1 + 2 \\=/ 3"],
+      ~free=[pat_part("x"), exp_part("q")],
+    )
+  | E_Fix => mk("(fix x -> x + 2) \\=/ 3", ["(fix x -> x + 2) + 2 \\=/ 3"])
+  | E_Roll => mk("roll(p) \\=/ roll(1)", ["p \\=/ 1"])
+  | E_Unroll => mk("unroll(p) \\=/ 1", ["p \\=/ roll(1)"])
+
+  | Assumption => mk("[A] |- A", [])
+  | And_I => mk(h ++ "A /\\ B", [h ++ "A", h ++ "B"])
+  | And_E_L => mk(h ++ "A", [h ++ "A /\\ B"], ~free=[exp_part("B")])
+  | And_E_R => mk(h ++ "B", [h ++ "A /\\ B"], ~free=[exp_part("A")])
+  | Or_I_L => mk(h ++ "A \\/ B", [h ++ "A"], ~free=[exp_part("B")])
+  | Or_I_R => mk(h ++ "A \\/ B", [h ++ "B"], ~free=[exp_part("A")])
+  | Or_E => mk(h ++ "C", [h ++ "A \\/ B", "[A, D] |- C", "[B, D] |- C"])
+  | Implies_I => mk(h ++ "A ==> B", ["[A, D] |- B"])
+  | Implies_E => mk(h ++ "B", [h ++ "A ==> B", h ++ "A"])
+  | Truth_I => mk(h ++ "Truth", [], ~free=[exp_part("[D]")])
+  | Falsity_E => mk(h ++ "A", [h ++ "Falsity"], ~free=[exp_part("A")])
+  };
+};
+
+/* ----------------------- changing one part ----------------------- */
+
+/* What to put in place of a part: something of the same sort that differs
+   from it, with the same children where that makes sense. No step above
+   mentions w. */
+let other_exps = (e: Drv.Exp.t): list(Drv.Exp.t) => {
+  let w: Drv.Exp.term = Var("w");
+  let terms: list(Drv.Exp.term) =
+    switch (Drv.Exp.term_of(e)) {
+    | NumLit(_) => [NumLit(99), w]
+    | Ctx([]) => [Ctx([Drv.Exp.fresh(w)])]
+    | Ctx([_, ..._]) => [Ctx([])]
+    | HasType(e, t) => [Syn(e, t), Ana(e, t)]
+    | Syn(e, t) => [HasType(e, t), Ana(e, t)]
+    | Ana(e, t) => [HasType(e, t), Syn(e, t)]
+    | And(a, b) => [w, Or(a, b), And(b, a)]
+    | Or(a, b) => [w, And(a, b), Or(b, a)]
+    | Impl(a, b) => [w, And(a, b), Impl(b, a)]
+    | BinOp(op, a, b) =>
+      DrvGrammar.[Plus, Minus, Times, Lt, Gt, Eq]
+      |> List.filter(~f=op' => !DrvGrammar.equal_op_bin(op, op'))
+      |> List.map(~f=(op'): Drv.Exp.term => BinOp(op', a, b))
+    | PrjL(e) => [w, PrjR(e)]
+    | PrjR(e) => [w, PrjL(e)]
+    | InjL(e) => [w, InjR(e)]
+    | InjR(e) => [w, InjL(e)]
+    /* Every other expression, of any form, differs from a variable that
+       occurs nowhere. */
+    | _ => [w]
+    };
+  List.map(~f=Drv.Exp.fresh, terms);
+};
+
+let other_typs = (t: Drv.Typ.t): list(Drv.Typ.t) =>
+  [Drv.Typ.fresh(Var("w")), Drv.Typ.fresh(TypHole)]
+  |> List.filter(~f=t' => !Drv.Typ.eq(t, t', ~skip_hole=false));
+
+/* An annotation is a change only to a typing rule: evaluation ignores it. */
+let other_pats = (~annotate: bool, p: Drv.Pat.t): list(Drv.Pat.t) => {
+  let w: Drv.Pat.term = Var("w");
+  let terms: list(Drv.Pat.term) =
+    switch (Drv.Pat.term_of(p)) {
+    | Var(_) =>
+      let pair: Drv.Pat.term = Pair(p, Drv.Pat.fresh(w));
+      annotate ? [w, pair, Cast(p, Drv.Typ.fresh(Var("w")))] : [w, pair];
+    | Cast(p, _) => [w, Drv.Pat.term_of(p)]
+    | InjL(p) => [w, InjR(p)]
+    | InjR(p) => [w, InjL(p)]
+    | Pair(p, q) => [w, Pair(q, p)]
+    | Hole(_)
+    | Quote(_)
+    | Parens(_) => [w]
+    };
+  List.map(~f=Drv.Pat.fresh, terms);
+};
+
+let other_tpats = (_: Drv.TPat.t): list(Drv.TPat.t) => [
+  Drv.TPat.fresh(Var("w")),
+];
+
+/* Every way to change one part of [d], with whether the step is still
+   correct: whether the part is in a free one, and what replaces it can stand
+   there. No rule has a pair where it shows a variable. */
+let changes =
+    (~annotate, ~free, ~free_numbers, d: Drv.Exp.t): list((Drv.Exp.t, bool)) => {
+  let found = ref([]);
+  let in_free = ref(false);
+  /* Visits the parts in order. [put(x)] is [d] with [x] at this part. */
+  let rec visit = (put: Drv.Any.t => Drv.Exp.t, part: Drv.Any.t) => {
+    let outer = in_free^;
+    in_free :=
+      outer || List.exists(free, ~f=Drv.Any.eq(part, ~skip_hole=false));
+    let others: list(Drv.Any.t) =
+      switch (part) {
+      | Exp(e) => other_exps(e) |> List.map(~f=(e): Drv.Any.t => Exp(e))
+      | Pat(p) =>
+        other_pats(~annotate, p) |> List.map(~f=(p): Drv.Any.t => Pat(p))
+      | Typ(t) => other_typs(t) |> List.map(~f=(t): Drv.Any.t => Typ(t))
+      | TPat(tp) =>
+        other_tpats(tp) |> List.map(~f=(tp): Drv.Any.t => TPat(tp))
+      };
+    let is_free = in_free^;
+    let is_free_number =
+      List.exists(free_numbers, ~f=Drv.Any.eq(part, ~skip_hole=false));
+    let still_correct = (x: Drv.Any.t) =>
+      switch (x) {
+      | Exp({ term: NumLit(_), _ }) => is_free || is_free_number
+      | Pat({ term: Pair(_), _ }) => false
+      | Exp(_)
+      | Pat(_)
+      | Typ(_)
+      | TPat(_) => is_free
+      };
+    found := List.map(others, ~f=x => (put(x), still_correct(x))) @ found^;
+    List.iteri(children(part), ~f=(i, child) =>
+      visit(x => put(replace_child(part, i, x)), child)
+    );
+    in_free := outer;
+  }
+  /* [f] applied to each child of [part], numbered in order. */
+  and map_children = (f: (int, Drv.Any.t) => Drv.Any.t, part) => {
+    let n = ref(-1);
+    let at_root = ref(true);
+    let visit = (wrap, unwrap, continue, x) =>
+      if (at_root^) {
+        at_root := false;
+        continue(x);
+      } else {
+        incr(n);
+        unwrap(f(n^, wrap(x)));
+      };
+    let bad = () => failwith("a change must keep the sort");
+    Drv.Any.map_term(
+      ~f_exp=
+        visit(
+          (e): Drv.Any.t => Exp(e),
+          fun
+          | Exp(e) => e
+          | Pat(_)
+          | Typ(_)
+          | TPat(_) => bad(),
+        ),
+      ~f_pat=
+        visit(
+          (p): Drv.Any.t => Pat(p),
+          fun
+          | Pat(p) => p
+          | Exp(_)
+          | Typ(_)
+          | TPat(_) => bad(),
+        ),
+      ~f_typ=
+        visit(
+          (t): Drv.Any.t => Typ(t),
+          fun
+          | Typ(t) => t
+          | Exp(_)
+          | Pat(_)
+          | TPat(_) => bad(),
+        ),
+      ~f_tpat=
+        visit(
+          (tp): Drv.Any.t => TPat(tp),
+          fun
+          | TPat(tp) => tp
+          | Exp(_)
+          | Pat(_)
+          | Typ(_) => bad(),
+        ),
+      part,
+    );
+  }
+  and children = part => {
+    let acc = ref([]);
+    let _ =
+      map_children(
+        (_, child) => {
+          acc := [child, ...acc^];
+          child;
+        },
+        part,
+      );
+    List.rev(acc^);
+  }
+  and replace_child = (part, i, x) =>
+    map_children((j, child) => i == j ? x : child, part);
+  visit(
+    fun
+    | Exp(e) => e
+    | Pat(_)
+    | Typ(_)
+    | TPat(_) => failwith("a change must keep the sort"),
+    Exp(d),
+  );
+  found^;
+};
+
+let show_jdmt = (d: Drv.Exp.t): string =>
+  ExpToSegment.drv_exp_to_pretty(
+    ~settings=ExpToSegment.Settings.editable(~inline=true),
+    ~sort=Jdmt,
+    d,
+  )
+  |> Printer.of_segment(~holes="?", _);
+
+let test_every_rule = () => {
+  let failures =
+    List.concat_map(
+      Rule.all,
+      ~f=rule => {
+        let { concl, prems, free, free_numbers } = step(rule);
+        let (concl, prems) = (jdmt(concl), List.map(~f=jdmt, prems));
+        let annotate =
+          switch (RuleImage.of_kind(RuleImage.to_image(rule))) {
+          | Typing
+          | Synthesis
+          | Analysis => true
+          | TypeConsistency
+          | TypeMatched
+          | TypeValidity
+          | Values
+          | Evaluation
+          | PropositionalLogic => false
+          };
+        let changes = changes(~annotate, ~free, ~free_numbers);
+        let changed_steps =
+          List.map(changes(concl), ~f=((d, free)) => ((d, prems), free))
+          @ List.concat_mapi(prems, ~f=(i, prem) =>
+              List.map(changes(prem), ~f=((d, free)) =>
+                (
+                  (concl, List.mapi(prems, ~f=(j, p) => i == j ? d : p)),
+                  free,
+                )
+              )
+            );
+        [((concl, prems), true), ...changed_steps]
+        |> List.filter_map(~f=(((concl, prems) as s, expected)) =>
+             Bool.equal(accepts(rule, s), expected)
+               ? None
+               : Some(
+                   Rule.show(rule)
+                   ++ (expected ? " rejects " : " accepts ")
+                   ++ show_jdmt(concl)
+                   ++ " from "
+                   ++ (
+                     prems
+                     |> List.map(~f=show_jdmt)
+                     |> String.concat(~sep="; ")
+                   ),
+                 )
+           );
+      },
+    );
+  check(list(string), "wrong verdicts", [], failures);
+};
+
 let tests = (
   "DerivationRules",
   [
@@ -226,5 +930,6 @@ let tests = (
     test_case("E_LetPair substitutes at once", `Quick, test_e_let_pair),
     test_case("unrolling an open type", `Quick, test_roll_open_type),
     test_case("contexts are sets of hypotheses", `Quick, test_contexts),
+    test_case("every rule, changing one part", `Quick, test_every_rule),
   ],
 );
