@@ -98,16 +98,20 @@ module Update = {
   /* How much of the current program's evaluation the result's dynamics cover.
      After an edit, statics are deferred (StaticsDebounce) and the re-run with
      them: until the refresh starts it, a finished result is still the
-     previous program's, so more is to come. */
+     previous program's, so more is to come. So it is when a result has just
+     arrived: EvalResult.Update.calculate is what brings the dynamics up to it,
+     and until then they are the last streamed ones. */
   let dynamics_progress =
-      (~statics_mode: StaticsMode.t, result): ProbeFocus.progress => {
+      (~statics_mode: StaticsMode.t, result: EvalResult.Model.t)
+      : ProbeFocus.progress => {
     let statics_waiting =
       switch (statics_mode) {
       | Defer => true
       | Normal
       | Force => CodeWithStatics.StaticsDebounce.pending()
       };
-    statics_waiting ? Partial : EvalResult.Model.dynamics_progress(result);
+    statics_waiting || Util.Calc.is_new(result.result)
+      ? Partial : EvalResult.Model.dynamics_progress(result);
   };
 
   let calculate =
@@ -147,6 +151,16 @@ module Update = {
       );
     /* Save probe results reference before result calculation */
     let probes_before = EvalResult.Model.probe_results(result);
+    /* The first pass judged nothing on a result that has just arrived, nor in
+       a statics refresh. A failed result brings no new dynamics to ask for a
+       second pass, and a refresh may start no re-run. */
+    let result_arrived = Util.Calc.is_new(result.result);
+    let is_refresh =
+      switch (statics_mode) {
+      | Force => true
+      | Normal
+      | Defer => false
+      };
     /* Calculate result (may produce new dynamics from worker) */
     let result =
       EvalResult.Update.calculate(
@@ -169,7 +183,8 @@ module Update = {
       | _ => true
       };
     /* Second pass: if there's a pending focus, pending_probe_cursor waiting
-       for dynamics, or dynamics changed since the first pass */
+       for dynamics, dynamics changed since the first pass, a result has just
+       arrived, or this is a statics refresh */
     let has_pending_focus =
       Option.is_some(
         editor.editor.state.zipper.refractors.sample_focus.pending_focus,
@@ -179,7 +194,11 @@ module Update = {
         editor.editor.state.zipper.refractors.pending_probe_cursor,
       );
     let needs_second_pass =
-      has_pending_focus || has_pending_cursor || dynamics_changed;
+      has_pending_focus
+      || has_pending_cursor
+      || dynamics_changed
+      || result_arrived
+      || is_refresh;
     let editor =
       if (needs_second_pass) {
         /* Pass autoprobe_mode to second pass to avoid clear_autoprobe removing the probe */
