@@ -345,7 +345,8 @@ textarea {
 
 /* While the nut menu is open, the nut covers the line so as to join the menu. */
 #top-bar .wrap:has(.nut-icon:hover),
-#top-bar .wrap:has(+ .nut-menu:hover) {
+#top-bar .wrap:has(+ .nut-menu:hover),
+#top-bar .wrap:has(+ .nut-menu :focus-visible) {
   z-index: 1;
 }
 
