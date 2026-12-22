@@ -99,6 +99,10 @@ let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
 
 let contains_unknown: t => bool;
 
+/* False only if no expression is anywhere in the type, so that a traversal
+   after expressions can skip it. */
+let may_hold_exp: t => bool;
+
 /* Capture-avoiding substitution of `s` for `x` in `ty`.
 
    When recursing under a type binder `Poly(tp2, body)` or `Rec(tp2, body)`

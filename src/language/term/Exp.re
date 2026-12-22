@@ -634,28 +634,43 @@ let rec get_num_of_functions = (e: t) =>
   };
 
 let (replace_all_ids, replace_all_ids_typ) = {
+  let reid: 'a. IdTagged.t('a) => IdTagged.t('a) = exp => {
+    ...exp,
+    annotation: {
+      /* fresh ids; keep the lexeme (hole flavor, unknown-op tokens)
+         so re-idded results still display faithfully. Secondary and
+         shard provenance stay dropped: display of results is
+         AutoFormat and the tile-id references are invalidated. */
+      ...IdTagged.IdTag.mk_internal([Id.mk()]),
+      lexeme: exp.annotation.lexeme,
+    },
+  };
   let f
       :
           'a.
           (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
           IdTagged.t('a)
          =
-      (continue, exp) =>
-    {
-      ...exp,
-      annotation: {
-        /* fresh ids; keep the lexeme (hole flavor, unknown-op tokens)
-           so re-idded results still display faithfully. Secondary and
-           shard provenance stay dropped: display of results is
-           AutoFormat and the tile-id references are invalidated. */
-        ...IdTagged.IdTag.mk_internal([Id.mk()]),
-        lexeme: exp.annotation.lexeme,
-      },
+      (continue, x) =>
+    reid(x) |> continue;
+  let rec f_exp = (continue, e: t): t =>
+    switch (e.term) {
+    /* A list keeps its element type as it is: nothing looks up the ids in
+       it, and it can be far larger than the list, a large sum say, which
+       every list in a value would copy. */
+    | ListLit((es, ty)) => {
+        ...reid(e),
+        term: ListLit((List.map(~f=replace_all_ids, es), ty)),
+      }
+    /* Intentionally a wildcard: every form gets fresh ids, and the shared
+       traversal gives them to its children, whichever form it is. */
+    | _ => f(continue, e)
     }
-    |> continue;
+  and replace_all_ids = e =>
+    map_term(~f_exp, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, e);
   (
-    map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
-    Typ.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
+    replace_all_ids,
+    Typ.map_term(~f_exp, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
   );
 };
 
@@ -907,6 +922,11 @@ let free_vars = (e: t): list(Var.t) => {
       Option.iter(~f=go_typ(bound), t);
       go_pat(bound, p);
       under(Pat.bound_vars(p) @ bound, [body]);
+    | ListLit((es, ty)) =>
+      under(bound, es);
+      ty
+      |> Option.filter(~f=Typ.may_hold_exp)
+      |> Option.iter(~f=go_typ(bound));
     | FixF(p, body, _) =>
       go_pat(bound, p);
       under(Pat.bound_vars(p) @ bound, [body]);
@@ -941,7 +961,6 @@ let free_vars = (e: t): list(Var.t) => {
     | Undefined
     | Atom(_)
     | DrvQuote(_)
-    | ListLit(_)
     | Constructor(_)
     | TypFun(_)
     | Tuple(_)

@@ -76,20 +76,7 @@ let is_module: t => bool;
 let ctr_name: t => option(Constructor.t);
 let is_deferral: t => bool;
 let get_num_of_functions: t => option(int);
-let replace_all_ids:
-  (
-    ~f_mod:
-      (TermBase.Mod.t => TermBase.Mod.t, TermBase.Mod.t) => TermBase.Mod.t=?,
-    ~f_sig:
-      (TermBase.Sig.t => TermBase.Sig.t, TermBase.Sig.t) => TermBase.Sig.t=?,
-    ~f_mpat:
-      (TermBase.MPat.t => TermBase.MPat.t, TermBase.MPat.t) => TermBase.MPat.t
-        =?,
-    ~f_any:
-      (TermBase.Any.t => TermBase.Any.t, TermBase.Any.t) => TermBase.Any.t=?,
-    t
-  ) =>
-  t;
+let replace_all_ids: t => t;
 let replace_all_ids_typ:
   (
     ~f_mod:

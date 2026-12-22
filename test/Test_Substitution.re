@@ -340,5 +340,68 @@ let tests = (
         );
       },
     ),
+    /* Evaluation ends by substituting in the value and giving it fresh ids.
+       An element type can be far larger than its list, so neither may
+       rebuild it for every list. */
+    test_case(
+      "a list's element type is not rebuilt",
+      `Quick,
+      () => {
+        let ty = Typ.prod([Typ.int(), Typ.string()]);
+        let kept = (what, e: Language.Exp.t) =>
+          check(
+            bool,
+            what,
+            true,
+            switch (e.term) {
+            | ListLit(([_], Some(ty'))) => phys_equal(ty, ty')
+            /* Intentionally a wildcard: both must give back the list, so any
+               other form fails. */
+            | _ => false
+            },
+          );
+        let list = Exp.list_lit(~ty, [Exp.var("x")]);
+        let env = Environment.of_list([("x", Exp.int(1))]);
+        kept("substitution", Substitution.in_exp(env, list));
+        kept("fresh ids", Language.Exp.replace_all_ids(list));
+      },
+    ),
+    test_case(
+      "an element type that holds an expression is substituted in",
+      `Quick,
+      () => {
+        let list = x =>
+          Exp.list_lit(~ty=Typ.list(Typ.proof_of(x)), [Exp.var("y")]);
+        let env =
+          Environment.of_list([("x", Exp.int(1)), ("y", Exp.int(2))]);
+        check(
+          testable(
+            Fmt.using(Language.Exp.show, Fmt.string),
+            Language.Exp.fast_equal,
+          ),
+          "[y] : [[proof_of x]]",
+          Exp.list_lit(
+            ~ty=Typ.list(Typ.proof_of(Exp.int(1))),
+            [Exp.int(2)],
+          ),
+          Substitution.in_exp(env, list(Exp.var("x"))),
+        );
+        /* A value put under the binder must not have its y captured. */
+        let env = Environment.of_list([("x", Exp.var("y"))]);
+        let under = (y, x) =>
+          Exp.fn(
+            Pat.var(y),
+            Exp.list_lit(~ty=Typ.proof_of(x), []),
+            None,
+            None,
+          );
+        check(
+          named,
+          "fun y -> [] : [proof_of x]",
+          under("y'", Exp.var("y")),
+          Substitution.in_exp(env, under("y", Exp.var("x"))),
+        );
+      },
+    ),
   ],
 );

@@ -117,6 +117,17 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
           let (env', pat') = in_pat(avoid, env, env, pat);
           Forall(pat', go(avoid, env', e)) |> rewrap;
 
+        /* Most element types hold no expression, and can be far larger than
+           the list. */
+        | ListLit((es, ty)) =>
+          let in_elem = ty =>
+            Typ.may_hold_exp(ty) ? in_typ(avoid, env, ty) : ty;
+          ListLit((
+            List.map(~f=go(avoid, env), es),
+            Option.map(~f=in_elem, ty),
+          ))
+          |> rewrap;
+
         // Other cases: recurse
         | Invalid(_)
         | EmptyHole
@@ -125,7 +136,6 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Deferral(_)
         | Atom(_)
         | DrvQuote(_)
-        | ListLit(_)
         | Constructor(_)
         | TypFun(_)
         | Tuple(_)

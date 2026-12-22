@@ -280,12 +280,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       }
     | (ListLit((ds, ty0)), List(ty)) =>
       let ds' = List.map(~f=d => recur(Asc(d, ty) |> DHExp.fresh), ds);
-      let same_ty =
-        switch (ty0) {
-        | Some(ty0) => Typ.fast_equal(ty0, ty)
-        | None => false
-        };
-      unchanged(ds, ds') && same_ty
+      unchanged(ds, ds') && Option.exists(ty0, ~f=Typ.fast_equal(ty))
         ? Some(e)
         : Some(
             IdTagged.fast_copy(
