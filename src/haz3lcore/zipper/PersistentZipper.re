@@ -43,18 +43,17 @@ let of_slide_text = (text: string): t =>
 
 /* The note a slow parse logs. It goes to stderr, on one line: the CLI
    prints programs to stdout, where a note quoting a multi-line program's
-   head would read as part of the output. */
+   head would read as part of the output. Non-ASCII text stays as it is,
+   so the hole markers that often lead here remain readable. */
 let slow_parse_note = (~source: string, ~why: string, text: string): string =>
   "SLOW PARSE ("
-  ++ String.escaped(source)
+  ++ HazelString.escaped(source)
   ++ ", "
   ++ string_of_int(String.length(text))
   ++ " bytes): "
-  ++ String.escaped(why)
+  ++ HazelString.escaped(why)
   ++ " | head: "
-  ++ String.escaped(
-       String.sub(text, ~pos=0, ~len=min(60, String.length(text))),
-     );
+  ++ HazelString.escaped(StringUtil.abbreviate(60, text));
 
 /* Fast-first text→zipper, shared by persistence load and the CLI:
    FastParse (linear, complete terms) with pin collection, then the

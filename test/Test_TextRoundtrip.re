@@ -679,6 +679,25 @@ let slow_parse_note_cases = [
     },
   ),
   test_case(
+    "The note keeps non-ASCII text readable",
+    `Quick,
+    () => {
+      let note =
+        PersistentZipper.slow_parse_note(
+          ~source="cli",
+          ~why="found ⧖",
+          String.make(59, 'a') ++ "¿¿",
+        );
+      check(
+        bool,
+        "markers as typed, cut between characters: " ++ note,
+        true,
+        String.is_substring(note, ~substring="found ⧖")
+        && String.is_suffix(note, ~suffix="a¿..."),
+      );
+    },
+  ),
+  test_case(
     "A slow parse's note is one line",
     `Quick,
     () => {
