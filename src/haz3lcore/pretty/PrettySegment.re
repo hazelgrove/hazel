@@ -601,11 +601,11 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
 
   /* Generic multi-keyword layout: interleave shards and children with
      Break, then the body. Children get Nest so multi-line children indent
-     relative to keywords. Shards come from the triples (not indices
-     0..arity-1) so incomplete tiles print only the shards they have. Also
-     the fallback for tiles whose children don't match a specialized
-     layout below, e.g. the incomplete `if true then` (#3052). Must be a
-     thunk to avoid eagerly processing the entire rest segment. */
+     relative to keywords. It suits a tile of any form and shape: shards and
+     children come from the triples (not indices 0..arity-1), so it prints
+     exactly those the tile has, each once, in order and apart (#3052); a
+     tile without children is printed whole. Must be a thunk to avoid eagerly
+     processing the entire rest segment. */
   let generic = () => {
     let tile_doc =
       switch (triples) {
@@ -689,11 +689,27 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
     | _ => cats([tile_doc, Break, Group(segment_to_doc(s, rest))])
     };
 
+  /* The specialized layouts below index their form's shards, so each asks
+     for as many children as a complete tile of that form has. Any other
+     number goes to [generic], which is right for every shape: fewer children
+     means an unfinished tile, with shards still missing (e.g. `if true
+     then`), and more would mean a longer form than the layout was written
+     for. */
+  let with_child = (layout: Segment.t => doc): doc =>
+    switch (triples) {
+    | [(_, child, _)] => layout(child)
+    | _ => generic()
+    };
+  let with_two_children = (layout: (Segment.t, Segment.t) => doc): doc =>
+    switch (triples) {
+    | [(_, first, _), (_, second, _)] => layout(first, second)
+    | _ => generic()
+    };
+
   switch (t.form) {
   /* Definition forms: let/=/in, type/=/in, theorem/=/in, module/=/in */
   | _ when Tile.is_definition_form(t) =>
-    switch (triples) {
-    | [(_, pat_child, _), (_, binding_child, _)] =>
+    with_two_children((pat_child, binding_child) => {
       let prefix =
         cats([
           shard(0),
@@ -770,13 +786,11 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
         };
       let let_in_doc = Group(cats([prefix, binding_doc]));
       Group(cats([let_in_doc, body_doc(true)]));
-    | _ => generic()
-    }
+    })
 
   /* if/then/else */
   | Form.Compound(If) =>
-    switch (triples) {
-    | [(_, cond_child, _), (_, conseq_child, _)] =>
+    with_two_children((cond_child, conseq_child) => {
       /* If conseq is a block-like expression (let/case/fun/if/...), force
          a HardBreak after `then` so the block lands on its own line, and
          indent the body. Otherwise keep `then <conseq>` on one line. */
@@ -813,13 +827,11 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
           ]),
         );
       tile_doc;
-    | _ => generic()
-    }
+    })
 
   /* Prefix arrow forms: fun/->, fix/->, typfun/->, poly/->, forall/->, rec/-> */
   | _ when Tile.is_prefix_arrow_form(t) =>
-    switch (triples) {
-    | [(_, param_child, _)] =>
+    with_child(param_child => {
       let param_doc = child_doc(s, param_child);
       let header =
         cats([shard(0), Space, param_doc, Space, shard(last_shard_idx)]);
@@ -853,13 +865,11 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
           }
         };
       };
-    | _ => generic()
-    }
+    })
 
   /* Delimiter pairs: (...), [...], {...} */
   | Form.Compound(Parens | Ap | ListLit | ModBody) =>
-    switch (triples) {
-    | [(_, content_child, _)] =>
+    with_child(content_child => {
       let { edge, soft_semis } = delimited_breaks(t, content_child);
       let inner =
         child_doc(
@@ -889,13 +899,11 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
         cats([delim_doc, segment_to_doc(s, rest)])
       | _ => cats([delim_doc, Break, Group(segment_to_doc(s, rest))])
       };
-    | _ => generic()
-    }
+    })
 
   /* Type application: @<...> — tight delimiters, no internal spacing */
   | Form.Compound(ApExpTyp) =>
-    switch (triples) {
-    | [(_, content_child, _)] =>
+    with_child(content_child => {
       let inner = child_doc(s, content_child);
       let delim_doc = cats([shard(0), inner, shard(last_shard_idx)]);
       switch (rest) {
@@ -905,27 +913,23 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
         cats([delim_doc, segment_to_doc(s, rest)])
       | _ => cats([delim_doc, Break, Group(segment_to_doc(s, rest))])
       };
-    | _ => generic()
-    }
+    })
 
   /* case/end */
   | Form.Compound(Case) =>
-    switch (triples) {
-    | [(_, body_child, _)] =>
+    with_child(body_child => {
       let inner = child_doc(s, body_child);
       let tile_doc =
         Group(
           cats([shard(0), Space, inner, Break, shard(last_shard_idx)]),
         );
       tile_with_rest(tile_doc);
-    | _ => generic()
-    }
+    })
 
   /* test/end: flat when it fits; otherwise break after "test" with
      "end" trailing the last body line */
   | Form.Compound(Test) =>
-    switch (triples) {
-    | [(_, body_child, _)] =>
+    with_child(body_child => {
       let inner = child_doc(s, body_child);
       let tile_doc =
         Group(
@@ -941,13 +945,11 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
           ]),
         );
       tile_with_rest(tile_doc);
-    | _ => generic()
-    }
+    })
 
   /* hint/test/end: hint message on first line, test on own line, end trails body */
   | Form.Compound(HintedTest) =>
-    switch (triples) {
-    | [(_, msg_child, _), (_, body_child, _)] =>
+    with_two_children((msg_child, body_child) => {
       let msg = child_doc(s, msg_child);
       let inner = child_doc(s, body_child);
       let tile_doc =
@@ -966,27 +968,23 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
           ),
         ]);
       tile_with_rest(tile_doc);
-    | _ => generic()
-    }
+    })
 
   /* Other operand forms ending in "end": proof_of/end, proof_object/end.
      Same treatment as case/end (Space after keyword, Break before end). */
   | _ when Tile.ends_with_end(t) =>
-    switch (triples) {
-    | [(_, body_child, _)] =>
+    with_child(body_child => {
       let inner = child_doc(s, body_child);
       let tile_doc =
         Group(
           cats([shard(0), Space, inner, Break, shard(last_shard_idx)]),
         );
       tile_with_rest(tile_doc);
-    | _ => generic()
-    }
+    })
 
   /* Rule |/=> (case rule tiles with children) */
   | Form.Compound(Rule) =>
-    switch (triples) {
-    | [(_, pat_child, _)] =>
+    with_child(pat_child => {
       cats([
         shard(0),
         Space,
@@ -994,14 +992,12 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
         Space,
         shard(last_shard_idx),
       ])
-    | _ => piece_doc(Tile.to_piece(t))
-    }
+    })
 
   /* Filter/use forms: hide/eval/pause/debug/use expr in body.
      Simple binding-like prefix: chains with HardBreak like let-chains. */
   | _ when Tile.ends_with_in(t) =>
-    switch (triples) {
-    | [(_, expr_child, _)] =>
+    with_child(expr_child => {
       let tile_doc =
         Group(
           cats([
@@ -1013,14 +1009,12 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
           ]),
         );
       Group(cats([tile_doc, body_doc(true)]));
-    | _ => generic()
-    }
+    })
 
   /* Prefix binding forms with no trailing delimiter (module items
      let/= and type/=): header stays together, body nests after = */
   | Form.Compound(ModLet | ModType | ModuleMod) =>
-    switch (triples) {
-    | [(_, pat_child, _)] =>
+    with_child(pat_child => {
       let prefix =
         cats([
           shard(0),
@@ -1046,10 +1040,12 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
           )
         }
       };
-    | _ => generic()
-    }
+    })
 
-  /* Generic multi-keyword tile */
+  /* The arms above only choose how a form looks; none is needed to print it
+     correctly. [generic] asks nothing about the form, so it is right for
+     every form without an arm, including any added later: such a form is
+     printed in full, and needs an arm only if it should look different. */
   | _ => generic()
   };
 }
