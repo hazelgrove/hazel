@@ -32,6 +32,7 @@ flowchart LR
 | `src/haz3lcore` | `haz3lcore` | The structure editor: tiles and segments, the zipper and its edit actions, turning segments into terms (`MakeTerm`), derived caches, projectors and probes, and type-directed completion (TyDi). |
 | `src/docslides`, `src/tutorialslides`, `src/b2t2` | same names | The Documentation, Tutorial and B2T2 slides, compiled in from the plain-text sources in [`hazel-programs/`](../hazel-programs/README.md). |
 | `src/web` | `web`, `workerServer`, plus the `main`, `worker` and `migrate_exercises` executables | The browser app: a Bonsai model–view–update application, the evaluation web worker, editor modes (Scratch, Documentation, Exercises, Tutorial, Configuration), exercise grading, and all views. `migrate_exercises` is a dev tool that regenerates the example exercise modules. |
+| `src/ppx_fuse_fun` | `ppx_fuse_fun` | A preprocessor every stanza in `src/` and `test/` lists. It fuses the nested one-argument closures Reason generates back into multi-argument functions; the comment in its `dune` file says why. |
 | `src/CLI` | `cli` executable | The `hazel` command-line tool (run, format, analyze, grade, slide tooling). See its [README](../src/CLI/README.md). |
 
 Tests live in `test/` (Alcotest; see the [test README](../test/README.md)).
@@ -40,10 +41,11 @@ Tests live in `test/` (Alcotest; see the [test README](../test/README.md)).
 
 Everything here is plain OCaml data and functions with no I/O, DOM or UI
 effects, so it runs the same in the browser, the worker, the CLI and the
-tests. It is not pure in the strict sense: `Id.mk` draws fresh ids from a
-self-seeded random state, the evaluator threads a mutable `EvaluatorState`,
-and some modules keep memoization caches. It also links `util`, which in turn
-links `bonsai.web` for its JS helpers, so it is not free of JS dependencies.
+tests. It is not pure in the strict sense: `Id.mk` makes fresh ids by bumping
+a global counter (with a session-random tail), the evaluator threads a
+mutable `EvaluatorState`, and some modules keep memoization caches. It also
+links `util`, which in turn links `bonsai_web` for its JS helpers, so it is
+not free of JS dependencies.
 
 - **`term/`**: the abstract syntax. `term/Grammar.re` defines the mutually
   recursive term types, parameterized over the annotation each node carries;
@@ -220,8 +222,9 @@ elaborates it with `Statics`, and calls `Evaluator.evaluate` directly.
 - [deployment.md](deployment.md): how builds are hosted.
 - [filter-semantics.tex](filter-semantics.tex): the formal semantics of
   evaluation filters, the companion to stepper-and-filter.md.
-- [bigint-webworker-fix.md](bigint-webworker-fix.md): the vendored zarith
-  runtime that lets big integers cross the web-worker boundary.
+- [bigint-webworker-fix.md](bigint-webworker-fix.md): background on why
+  big integers once needed a vendored zarith runtime to cross the web-worker
+  boundary (no longer needed).
 - [hazel-syntax-data-types.png](hazel-syntax-data-types.png): a diagram of the
   syntax data types.
 - [hazel-palette-august-2024.png](hazel-palette-august-2024.png): the UI colour
