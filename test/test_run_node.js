@@ -335,8 +335,14 @@ test('the number of processes', () => {
   assert.equal(
     processes(run({ HAZEL_TEST_MEMINFO, DUNE_JOBS: 'auto' })),
     processes(run({ HAZEL_TEST_MEMINFO })));
-  assert.equal(run({ HAZEL_TEST_SHARDS: 'x' }).status, 2);
-  assert.equal(run({ HAZEL_TEST_SHARDS: '0' }).status, 2);
+});
+
+test('an invalid HAZEL_TEST_SHARDS is refused and leaves no earlier report', () => {
+  for (const HAZEL_TEST_SHARDS of ['x', '0']) {
+    const { status, xml } = run({ HAZEL_TEST_SHARDS }, [], { stale: 'stale' });
+    assert.equal(status, 2);
+    assert.equal(xml, null);
+  }
 });
 
 test('quick runs are split, runs of named tests are not', () => {

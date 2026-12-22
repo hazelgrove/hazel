@@ -102,11 +102,17 @@ for arg in "$@"; do
 done
 
 SHARDS="$(shard_count)"
+[ "$SHARDS" != 1 ] || run_in_one_process "$@"
+
+# A run that is refused or interrupted must not leave an earlier run's report to
+# be read as its own.
+JUNIT_OUT="${HAZEL_JUNIT_PATH:-junit_tests.xml}"
+rm -f -- "$JUNIT_OUT" || exit 1
+
 if ! is_count "$SHARDS"; then
   echo "HAZEL_TEST_SHARDS must be a positive integer, not '$SHARDS'" >&2
   exit 2
 fi
-[ "$SHARDS" -ne 1 ] || run_in_one_process "$@"
 
 # Each run keeps its shards' logs and JUnit reports in a directory of its own,
 # as Alcotest does. Dune deletes unknown files from its build context
@@ -121,11 +127,6 @@ SHARD_DIR="$(mktemp -d "$LOG_ROOT/XXXXXX")" || exit 1
 # Coverage needs no path per shard: under js_of_ocaml bisect_ppx ignores
 # BISECT_FILE and writes bisect<random>.coverage to the current directory,
 # retrying if the file exists, and bisect-ppx-report adds up all it finds.
-
-# A run that is interrupted must not leave an earlier run's report to be read as
-# its own.
-JUNIT_OUT="${HAZEL_JUNIT_PATH:-junit_tests.xml}"
-rm -f -- "$JUNIT_OUT" || exit 1
 
 # run_tests --show-skips sets this; the same values as there turn it off.
 case "${SHOW_SKIPS:-0}" in
