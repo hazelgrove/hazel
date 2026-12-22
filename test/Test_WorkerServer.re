@@ -12,14 +12,13 @@ open Alcotest;
 open Language;
 
 /* The same serializer postMessage applies to its argument. */
-let structured_clone: 'a. 'a => 'a =
-  x =>
-    Js_of_ocaml.Js.Unsafe.fun_call(
-      Js_of_ocaml.Js.Unsafe.pure_js_expr(
-        "(function (x) { return structuredClone(x); })",
-      ),
-      [|Js_of_ocaml.Js.Unsafe.inject(x)|],
-    );
+let structured_clone: 'a. 'a => 'a = x =>
+  Js_of_ocaml.Js.Unsafe.fun_call(
+    Js_of_ocaml.Js.Unsafe.pure_js_expr(
+      "(function (x) { return structuredClone(x); })",
+    ),
+    [|Js_of_ocaml.Js.Unsafe.inject(x)|],
+  );
 
 /* Encode -> (clone?) -> decode through one encoding; the abstract encoded type
  * stays inside the closure so this composes over all encodings uniformly. */
@@ -109,7 +108,7 @@ let test_eval_time_round_trips = (): test_case(_) =>
     () => {
       let rt = rt_of_encoding((module WorkerServer.MarshalEncoding));
       switch (rt(~clone=true, response_of_exp(parse("1 + 1")))) {
-      | WorkerServer.ServerMessage.Result({eval_time: span, _}) =>
+      | WorkerServer.ServerMessage.Result({ eval_time: span, _ }) =>
         check(
           bool,
           "same span",
@@ -432,7 +431,7 @@ let set_addend = (n: int, exp: Exp.t): Exp.t => {
         ...e,
         term: Let(p, def, go(body)),
       }
-    | BinOp(op, lhs, {term: Atom(Int(_)), _} as rhs) => {
+    | BinOp(op, lhs, { term: Atom(Int(_)), _ } as rhs) => {
         ...e,
         term:
           BinOp(
