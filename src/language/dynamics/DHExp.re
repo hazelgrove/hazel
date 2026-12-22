@@ -247,39 +247,8 @@ let ty_subst_many = (args: list(Typ.t), binders: list(TPat.t), exp: t): t => {
             ),
         args,
       )) {
-    /* One walk over [exp] for the names a fresh binder must avoid: those of
-       the types and type patterns visited, binders included, and the free
-       type variables of stored constructor annotations. */
-    let exp_vars = ref([]);
-    let collect = typ => {
-      exp_vars := Typ.free_vars(typ) @ exp_vars^;
-      typ;
-    };
-    let _: t =
-      Exp.map_term(
-        ~f_typ=
-          (continue, ty) => {
-            Option.iter(Typ.var_of(ty), ~f=x =>
-              exp_vars := [x, ...exp_vars^]
-            );
-            continue(ty);
-          },
-        ~f_tpat=
-          (continue, tp) => {
-            Option.iter(TPat.tyvar_of_utpat(tp), ~f=x =>
-              exp_vars := [x, ...exp_vars^]
-            );
-            continue(tp);
-          },
-        ~f_exp=
-          (continue, exp) => continue(map_constructor_typ(collect, exp)),
-        ~f_pat=
-          (continue, pat) =>
-            continue(map_constructor_pat_typ(collect, pat)),
-        exp,
-      );
     let taken_base =
-      names @ List.concat_map(args, ~f=Typ.free_vars) @ exp_vars^;
+      names @ List.concat_map(args, ~f=Typ.free_vars) @ embedded_ty_vars(exp);
     let (_, rev_renamed) =
       List.fold_left(
         binders, ~init=(taken_base, []), ~f=((taken, acc), b: TPat.t) =>

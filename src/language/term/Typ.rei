@@ -157,7 +157,9 @@ let bind_tvar:
 /* ctx extended with [tp] bound as [name], a binder that is already named
    apart from ctx: by bind_tvar in this ctx, or by resolve_vars, which
    renamed it, and the types in its scope, as bind_tvar would. It is not
-   renamed again, since its scope already names it [name]. */
+   renamed again, since its scope already names it [name]. What still calls it
+   as the term does is the expression of a ProofOf type, which resolve_vars
+   leaves: there it has its written name. */
 let bind_named:
   (Ctx.t, ~name: TyVar.t, ~typ_kind: TypKind.t=?, TPat.t, Ctx.kind) => Ctx.t;
 
@@ -170,8 +172,10 @@ let bind_tpat_abstract:
    default, for a binder already named apart from ctx. */
 let bind_apart: (~typ_kind: TypKind.t=?, Ctx.t, TPat.t) => Ctx.t;
 
-/* ty, written where ctx is in scope, with each type variable named as the
-   binding it refers to. A binder inside ty whose name is bound is renamed
+/* ty, part of a term where ctx is in scope, with each type variable named as
+   the binding it refers to: the innermost whose binder the term calls by that
+   very name (Ctx.lookup_in_term), be it one the user wrote or one elaboration
+   renamed. A binder inside ty whose name is bound is renamed
    by `unshadow`, as statics binds it; a signature's type members keep
    their names, which are its labels. A name ctx does not bind is left as
    written. The expression of a ProofOf type is resolved when statics

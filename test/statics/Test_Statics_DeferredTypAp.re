@@ -663,6 +663,7 @@ let tests = (
             Ctx.empty,
             {
               name: TyVar.of_written("F"),
+              in_term: TyVar.of_written("F"),
               id: Id.mk(),
               kind: Ctx.Abstract,
               typ_kind: pair_to_type,

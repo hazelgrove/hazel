@@ -143,6 +143,7 @@ let through_alias = (ty: Typ.t): (Ctx.t, Typ.t) => {
         ctx,
         {
           name: name(x),
+          in_term: name(x),
           id: Id.mk(),
           kind: Abstract,
           typ_kind,
@@ -1077,7 +1078,8 @@ let elaboration_tests = [
         bool,
         "swapped",
         true,
-        Exp.fast_equal(body(var("b"), var("a")), swapped),
+        /* Up to the name of the `typfun`'s binder, which may be renamed. */
+        Equality.semantic.exp(body(var("b"), var("a")), swapped),
       );
       let closed =
         DHExp.ty_subst_many(

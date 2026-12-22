@@ -641,10 +641,11 @@ let unshadow = (ctx: Ctx.t, name: TyVar.t): option(TyVar.t) =>
   is_bound(ctx, name)
     ? Some(TyVar.fresh(~taken=is_bound(ctx), name)) : None;
 
-let bind_named =
+let bind =
     (
       ctx: Ctx.t,
       ~name: TyVar.t,
+      ~in_term: TyVar.t,
       ~typ_kind: TypKind.t=TypKind.Type,
       tp: TPat.t,
       kind: Ctx.kind,
@@ -654,27 +655,33 @@ let bind_named =
     ctx,
     {
       name,
+      in_term,
       id: TPat.rep_id(tp),
       kind,
       typ_kind,
     },
   );
 
+let bind_named = (ctx: Ctx.t, ~name: TyVar.t, ~typ_kind=?, tp, kind): Ctx.t => {
+  let in_term = TyVar.of_written(TyVar.written(name));
+  bind(ctx, ~name, ~in_term, ~typ_kind?, tp, kind);
+};
+
 let bind_tvar =
     (
       ctx: Ctx.t,
-      ~name: TyVar.t,
+      ~name as in_term: TyVar.t,
       ~typ_kind: TypKind.t=TypKind.Type,
       tp: TPat.t,
       kind: Ctx.kind,
     )
     : (Ctx.t, TyVar.t, TPat.t) => {
   let (name, tp) =
-    switch (unshadow(ctx, name)) {
-    | None => (name, tp)
+    switch (unshadow(ctx, in_term)) {
+    | None => (in_term, tp)
     | Some(renamed) => (renamed, TPat.rename(renamed, tp))
     };
-  (bind_named(ctx, ~name, ~typ_kind, tp, kind), name, tp);
+  (bind(ctx, ~name, ~in_term, ~typ_kind, tp, kind), name, tp);
 };
 
 /* Bind each variable in [tp] (a single binder, parenthesized binder, or
@@ -746,6 +753,7 @@ let bind_apart =
         kind: Abstract,
         typ_kind,
         name,
+        in_term: name,
         id: Id.invalid,
       },
     )
@@ -945,48 +953,10 @@ let shared_binders =
   };
 };
 
-/* The type variable that `x`, written where ctx is in scope, refers to:
-   the latest one bound under that written name. A renaming refers to
-   itself. None when nothing in ctx is bound under `x`. */
-let lookup_written = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) => {
-  let refers_to = (name: TyVar.t) =>
-    switch (TyVar.as_written(x)) {
-    | Some(written) => String.equal(TyVar.written(name), written)
-    | None => TyVar.equal(name, x)
-    };
-  List.find_map(
-    ctx.entries,
-    ~f=
-      fun
-      | Ctx.TVarEntry({ name, _ }) when refers_to(name) => Some(name)
-      | TVarEntry(_)
-      | VarEntry(_)
-      | ConstructorEntry(_)
-      | LivelitEntry(_) => None,
-  );
-};
-
-/* [inner]: the binders of the type that [ty] is under, innermost first, each
-   with the name it is bound as here. A use of one is by the name it had. In a
-   type as written, that is the latest binding of the name in ctx; but a type
-   that elaboration put in a term may have binders renamed already, whose names,
-   and those they were renamed apart from, ctx may bind as well. */
-let rec resolve_vars =
-        (~inner: list((TyVar.t, TyVar.t))=[], ctx: Ctx.t, ty: t): t => {
+let rec resolve_vars = (ctx: Ctx.t, ty: t): t => {
   let under = (tp, body) => {
-    let (ctx, tp') = bind_tpat_abstract(ctx, tp);
-    let inner =
-      List.fold2_exn(
-        TPat.binders_of(tp),
-        TPat.binders_of(tp'),
-        ~init=inner,
-        ~f=(inner, b, b') =>
-        switch (TPat.tyvar_of_utpat(b), TPat.tyvar_of_utpat(b')) {
-        | (Some(x), Some(x')) => [(x, x'), ...inner]
-        | (Some(_) | None, Some(_) | None) => inner
-        }
-      );
-    (tp', resolve_vars(~inner, ctx, body));
+    let (ctx, tp) = bind_tpat_abstract(ctx, tp);
+    (tp, resolve_vars(ctx, body));
   };
   map_term(
     ~f_typ=
@@ -994,12 +964,7 @@ let rec resolve_vars =
         let (term, rewrap) = unwrap(ty);
         switch (term) {
         | Var(x) =>
-          switch (
-            Option.first_some(
-              List.Assoc.find(inner, x, ~equal=TyVar.equal),
-              lookup_written(ctx, x),
-            )
-          ) {
+          switch (Ctx.lookup_in_term(ctx, x)) {
           | Some(name) => Var(name) |> rewrap
           | None => ty
           }
@@ -1054,6 +1019,7 @@ and resolve_vars_in_sig =
                 ctx,
                 {
                   name,
+                  in_term: name,
                   id: TPat.rep_id(TPat.unwrap_parens(head)),
                   kind: Abstract,
                   typ_kind: TypKind.of_param_count(List.length(params)),
@@ -1106,6 +1072,7 @@ and resolve_vars_in_sig =
                 ctx,
                 {
                   name,
+                  in_term: name,
                   id: TPat.rep_id(TPat.unwrap_parens(tp)),
                   kind: Abstract,
                   typ_kind: TypKind.Type,
@@ -1134,8 +1101,6 @@ and resolve_vars_in_sig =
       };
     [item, ...resolve_vars_in_sig(ctx, items)];
   };
-
-let resolve_vars = (ctx: Ctx.t, ty: t): t => resolve_vars(ctx, ty);
 
 type shown_var = {
   written: string,
@@ -1166,8 +1131,20 @@ let show_vars_in_applied =
   /* Whether x's written name, read where ctx is in scope, means x. Of the
      names nothing binds that share a written name, the one written as is
      means itself. */
-  let reads_as_itself = (ctx, x) =>
-    switch (lookup_written(ctx, TyVar.of_written(TyVar.written(x)))) {
+  let reads_as_itself = (ctx: Ctx.t, x) =>
+    switch (
+      List.find_map(
+        ctx.entries,
+        ~f=
+          fun
+          | Ctx.TVarEntry({ name, _ }) when same_written(name, x) =>
+            Some(name)
+          | TVarEntry(_)
+          | VarEntry(_)
+          | ConstructorEntry(_)
+          | LivelitEntry(_) => None,
+      )
+    ) {
     | Some(y) => TyVar.equal(x, y)
     | None =>
       Option.is_some(TyVar.as_written(x))
@@ -1769,6 +1746,7 @@ let extend_alias =
     ctx,
     {
       name,
+      in_term: name,
       id,
       kind: Singleton(ty),
       typ_kind,

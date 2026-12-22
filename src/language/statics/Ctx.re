@@ -24,7 +24,13 @@ type var_entry = {
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type tvar_entry = {
+  /* What statics calls the variable: no other in scope has this name. */
   name: TyVar.t,
+  /* What the term being read calls it: its binder's name there. A use in the
+     term is resolved by this name ([lookup_in_term]). The two differ where
+     statics renamed the binder apart from one in scope; and the name in a term
+     may itself be a renaming, where elaboration made the term. */
+  in_term: TyVar.t,
   id: Id.t,
   kind,
   typ_kind: TypKind.t,
@@ -77,6 +83,7 @@ let extend_alias =
     ctx,
     {
       name,
+      in_term: name,
       id,
       kind: Singleton(ty),
       typ_kind,
@@ -195,6 +202,19 @@ let lookup_tvar_id = (ctx: t, name: TyVar.t): option(Id.t) =>
     ~f=
       fun
       | TVarEntry(v) when TyVar.equal(v.name, name) => Some(v.id)
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
+    ctx.entries,
+  );
+
+let lookup_in_term = (ctx: t, x: TyVar.t): option(TyVar.t) =>
+  List.find_map(
+    ~f=
+      fun
+      | TVarEntry({ name, in_term, _ }) when TyVar.equal(in_term, x) =>
+        Some(name)
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)

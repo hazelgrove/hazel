@@ -177,6 +177,7 @@ let derive_typ_tests = [
           ctx0,
           {
             name: TyVar.of_written("T"),
+            in_term: TyVar.of_written("T"),
             id: Id.invalid,
             kind: Abstract,
             typ_kind: TypKind.Type,

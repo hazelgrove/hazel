@@ -326,6 +326,20 @@ twice@<Int>(3)|},
       "Stepper: a constructor pattern of a renamed function that calls itself",
       "type a = Int in type L(x) = + Nil + Cons(x, L(x)) in let copy : poly a -> L(a) -> L(a) = typfun a -> fun l -> case l | Nil => Nil | Cons(h, t) => Cons(h, copy@<a>(t)) end in copy@<Bool>(Cons(true, Nil))",
     ),
+    /* 2254/F207: only the inner binder is renamed. A type of the outer one,
+       still called `a`, is not a use of the inner one. */
+    no_marks_when_stepped(
+      "Stepper: a constructor and its pattern at the outer of two types of one name",
+      "let f = typfun a -> fun (x : a) -> typfun a -> fun (y : a) -> case Some(x) | Some(z) => (z, y) | None => (x, y) end in f@<Int>(1)@<Bool>(true)",
+    ),
+    no_marks_when_stepped(
+      "Stepper: a constructor at the outer of two types of one name, annotated",
+      "let f : poly a -> a -> (poly b -> b -> Option(a)) = typfun a -> fun x -> typfun a -> fun y -> Some(x) in f@<Int>(1)@<Bool>(true)",
+    ),
+    no_marks_when_stepped(
+      "Stepper: a function of the outer of two types of one name",
+      "let f : poly a -> a -> (poly b -> b -> (a -> a)) = typfun a -> fun x -> typfun a -> fun y -> fun z -> z in f@<Int>(1)@<Bool>(true)(2)",
+    ),
     no_marks_when_stepped(
       "Stepper: a written recursive type function",
       "type T = rec R -> rec S -> abs a -> + Leaf + One(a, R(a)) + Two(a, S(a)) in let x : T(Int) = One(1, Two(2, Leaf)) in case x | One(m, Two(n, Leaf)) => m + n | _ => 0 end",

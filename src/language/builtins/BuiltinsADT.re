@@ -819,6 +819,7 @@ let create_type_alias =
     (~params: list(TPat.t)=[], name: string, typ: Typ.t): Ctx.entry =>
   Ctx.TVarEntry({
     name: TyVar.of_written(name),
+    in_term: TyVar.of_written(name),
     id: Id.invalid,
     kind: Ctx.Singleton(typ),
     typ_kind: TypKind.of_param_count(List.length(params)),

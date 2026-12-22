@@ -574,8 +574,12 @@ let testable_id = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
 
 let unshadow_tests = {
   let written = TyVar.of_written;
-  let abstract = (~id=Id.mk(), name): Ctx.tvar_entry => {
+  /* [in_term]: the binder's name in the term, by default as written. */
+  let abstract =
+      (~id=Id.mk(), ~in_term: option(TyVar.t)=?, name): Ctx.tvar_entry => {
     name,
+    in_term:
+      Option.value(in_term, ~default=TyVar.of_written(TyVar.written(name))),
     id,
     kind: Abstract,
     typ_kind: TypKind.Type,
@@ -787,6 +791,30 @@ let unshadow_tests = {
             arrow(var(t), poly(t, t => t)),
           ),
         )
+      ),
+      test_case(
+        "Typ.resolve_vars finds a name by what its binder is called in the term",
+        `Quick,
+        () => {
+          let (t1, t2) = (renamed("T", 1), renamed("T", 2));
+          let ctx = entries =>
+            List.fold(entries, ~init=Ctx.empty, ~f=(ctx, (in_term, name)) =>
+              Ctx.extend_tvar(ctx, abstract(~in_term, name))
+            );
+          let both = arrow(var(t), var(t1));
+          check(
+            typ,
+            "under T, then T/1, as in an elaborated term: T is the outer one",
+            both,
+            Typ.resolve_vars(ctx([(t, t), (t1, t1)]), both),
+          );
+          check(
+            typ,
+            "under T, then T/1 twice: T/1 is the innermost",
+            arrow(var(t), var(t2)),
+            Typ.resolve_vars(ctx([(t, t), (t1, t1), (t1, t2)]), both),
+          );
+        },
       ),
       /* A type that elaboration put in a term, read again where a step has
          moved it. */
@@ -1333,6 +1361,7 @@ let show_vars_in_tests = {
         ctx,
         {
           name,
+          in_term: name,
           id: Id.mk(),
           kind: Abstract,
           typ_kind: TypKind.Type,
@@ -1600,6 +1629,7 @@ let diff_tests = (
             Ctx.empty,
             {
               name: TyVar.of_written("MyList"),
+              in_term: TyVar.of_written("MyList"),
               id: Id.mk(),
               kind: Singleton(Typ.fresh(List(Typ.fresh(Atom(Atom.Int))))),
               typ_kind: TypKind.Type,
@@ -1624,6 +1654,7 @@ let diff_tests = (
             Ctx.empty,
             {
               name: TyVar.of_written("Pair"),
+              in_term: TyVar.of_written("Pair"),
               id: Id.mk(),
               typ_kind: TypKind.Type,
               kind:
@@ -1685,6 +1716,7 @@ let diff_tests = (
             ctx,
             {
               name: TyVar.of_written(name),
+              in_term: TyVar.of_written(name),
               id: Id.mk(),
               typ_kind: TypKind.Type,
               kind,
@@ -1721,6 +1753,7 @@ let diff_tests = (
             ctx,
             {
               name: TyVar.of_written(name),
+              in_term: TyVar.of_written(name),
               id: Id.mk(),
               typ_kind: TypKind.Type,
               kind,
