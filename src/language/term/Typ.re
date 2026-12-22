@@ -2004,7 +2004,24 @@ let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool => {
             | Some(_)
             | None => body
             }
-          | _ => ty
+          | Unknown(_)
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | Var(_)
+          | List(_)
+          | Arrow(_)
+          | Sum(_)
+          | Prod(_)
+          | ExplicitNonlabel
+          | Label(_)
+          | TupLabel(_)
+          | Parens(_)
+          | Projector(_)
+          | Poly(_)
+          | ProofOf(_)
+          | ProdProjection(_)
+          | ProdExtension(_)
+          | Sig(_) => ty
           };
         },
       ty,
