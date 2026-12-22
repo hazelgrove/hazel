@@ -287,6 +287,7 @@ let replay_regressions = (
     typed_between_case("1 : { ", "type ", "T = Int; type U = Int }"),
     typed_between_case("case 1 ", "| ", "x => f(x) end"),
     typed_between_case("", "let ", "x = f(1) in x"),
+    typed_between_case("(1 : a", ")", " -> (b)"),
     replay_case(
       "complete non-ctor post-parens at typ",
       [850550, 320, 390390],

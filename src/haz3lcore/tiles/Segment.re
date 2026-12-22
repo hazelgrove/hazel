@@ -320,11 +320,20 @@ and subsort_of = (sort: Sort.t): list(Sort.t) =>
 
 /* A tile where its sort has no form for it, in brackets that keep it there
    (the `>` of `1 : [a > b]`), is the expression it would be on its own,
-   whatever it was molded as when typed. So its mold depends on the text and
-   not on the order of the keystrokes. */
+   whatever it was molded as when typed. One that is no expression's either
+   (`|`, or the `->` of `(1 : a) -> b`) gets the mold of a tile read there.
+   So its mold depends on the text and not on the order of the keystrokes. */
 and remold_stray = (shape, t: Tile.t): Tile.t =>
-  /* a delimiter that is no expression's either (`|`, `=>`) */
-  remold_tile(Exp, shape, t) |> Option.value(~default=t)
+  switch (remold_tile(Exp, shape, t)) {
+  | Some(t) => t
+  | None =>
+    let (form, sort) = Form.classify_label(Exp, Tile.label(t));
+    {
+      ...t,
+      form,
+      sort,
+    };
+  }
 and remold_template = (sort: Sort.t, shape, seg: t): t => {
   let remold = remold_template(sort);
   let subsort = subsort_of(sort);
@@ -713,9 +722,10 @@ and remold_rul = (shape, seg: t): t =>
           remold_exp_uni(shape, [hd, ...tl], []);
         switch (remolded) {
         | [] =>
-          /* Keep the unremoldable tile and continue from its own right nib,
-             so a `()` after it molds as Ap, not Parens. */
-          [Piece.Tile(t), ...remold_rul(snd(Tile.shapes(t)), tl)]
+          /* Continue from the stray tile's own right nib, so that a `()`
+             after it molds as what fits there. */
+          let t = remold_stray(shape, t);
+          [Piece.Tile(t), ...remold_rul(snd(Tile.shapes(t)), tl)];
         | [_, ..._] => remolded @ remold_rul(shape, rest)
         };
       }
@@ -731,7 +741,9 @@ and remold_exp = (shape, seg: t): t =>
     | Projector(p) => [hd, ...remold_exp(snd(ProjectorCore.shapes(p)), tl)]
     | Tile(t) =>
       switch (remold_tile(Exp, shape, t)) {
-      | None => [Tile(t), ...remold_exp(snd(Tile.shapes(t)), tl)]
+      | None =>
+        let t = remold_stray(shape, t);
+        [Tile(t), ...remold_exp(snd(Tile.shapes(t)), tl)];
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
@@ -836,10 +848,9 @@ and remold_mod = (shape, seg: t): t =>
            between items has a Mod form, so it never comes here, and
            `remold_exp_uni` always takes this tile. */
         switch (remold_tile(Exp, shape, t)) {
-        | None when !is_unmolded(t) => [
-            Tile(t),
-            ...remold_mod(snd(Tile.shapes(t)), tl),
-          ]
+        | None when !is_unmolded(t) =>
+          let t = remold_stray(shape, t);
+          [Tile(t), ...remold_mod(snd(Tile.shapes(t)), tl)];
         | None
         | Some(_) =>
           let (remolded, shape, rest) = remold_exp_uni(shape, seg, [Mod]);
