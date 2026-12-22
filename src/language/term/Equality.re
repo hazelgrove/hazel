@@ -239,6 +239,14 @@ let equality =
     | (TupLabel(_), Tuple([{term: TupLabel(_), _} as field]))
         when labeled_field_as_tuple =>
       exp'(e1, field)
+    /* Labeled on both sides: peel both at once. Peeled one side at a time,
+       a nested `_=(_=e)` loses the inner label on one side only. */
+    | (
+        TupLabel({term: ExplicitNonlabel, _}, e1),
+        TupLabel({term: ExplicitNonlabel, _}, e2),
+      )
+        when ignore_explicit_unlabelling =>
+      exp'(e1, e2)
     | (TupLabel({term: ExplicitNonlabel, _}, e1), _)
         when ignore_explicit_unlabelling =>
       exp'(e1, e2)
@@ -636,6 +644,14 @@ let equality =
     | (TupLabel(_), Tuple([{term: TupLabel(_), _} as field]))
         when labeled_field_as_tuple =>
       pat'(p1, field)
+    /* Labeled on both sides: peel both at once. Peeled one side at a time,
+       a nested `_=(_=e)` loses the inner label on one side only. */
+    | (
+        TupLabel({term: ExplicitNonlabel, _}, x1),
+        TupLabel({term: ExplicitNonlabel, _}, x2),
+      )
+        when ignore_explicit_unlabelling =>
+      pat'(x1, x2)
     | (TupLabel({term: ExplicitNonlabel, _}, x), _)
         when ignore_explicit_unlabelling =>
       pat'(x, p2)
@@ -769,6 +785,14 @@ let equality =
     | (TupLabel(_), Prod([{term: TupLabel(_), _} as field]))
         when labeled_field_as_tuple =>
       typ'(t1, field)
+    /* Labeled on both sides: peel both at once. Peeled one side at a time,
+       a nested `_=(_=e)` loses the inner label on one side only. */
+    | (
+        TupLabel({term: ExplicitNonlabel, _}, t1),
+        TupLabel({term: ExplicitNonlabel, _}, t2),
+      )
+        when ignore_explicit_unlabelling =>
+      typ'(t1, t2)
     | (TupLabel({term: ExplicitNonlabel, _}, t1), _)
         when ignore_explicit_unlabelling =>
       typ'(t1, t2)
