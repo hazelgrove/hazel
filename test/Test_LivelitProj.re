@@ -123,6 +123,25 @@ let tests = (
       )
     ),
     test_case(
+      "placeholder without expression statics takes the default width",
+      `Quick,
+      () => {
+        let (p, info) = info_of_first_projector("^^livelit(^slider(50))");
+        check(
+          int,
+          "default width",
+          ProjectorCore.Shape.inline(32).horizontal,
+          width_of((
+            p,
+            {
+              ...info,
+              statics: None,
+            },
+          )),
+        );
+      },
+    ),
+    test_case(
       "two livelits in one program both resolve",
       `Quick,
       () => {

@@ -162,9 +162,10 @@ module M: Projector = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = unit;
 
-  let get_model = (info: info) =>
+  /* The statics at the projector, if they are an expression's. */
+  let exp_info = (info: info): option(Info.exp) =>
     switch (info.statics) {
-    | Some(InfoExp({ user_term, _ })) => livelit_app(user_term)
+    | Some(InfoExp(exp)) => Some(exp)
     | Some(InfoDrv(_))
     | Some(InfoPat(_))
     | Some(InfoTyp(_))
@@ -173,6 +174,12 @@ module M: Projector = {
     | Some(InfoSig(_))
     | Some(InfoMPat(_))
     | Some(Secondary(_))
+    | None => None
+    };
+
+  let get_model = (info: info) =>
+    switch (exp_info(info)) {
+    | Some({ user_term, _ }) => livelit_app(user_term)
     | None => None
     };
 
@@ -195,16 +202,18 @@ module M: Projector = {
     };
 
   let placeholder = (_model, info) => {
-    switch (get_model(info), info.statics) {
-    | (Some((llname, _)), Some(InfoExp(exp))) =>
-      /* Get the livelit size */
-      switch (Ctx.lookup_livelit(exp.ctx, llname)) {
-      | Some(ll) => ll.size
-      | None =>
-        /* Default size */
-        ProjectorCore.Shape.inline(32)
-      }
-    | _ =>
+    let livelit =
+      switch (exp_info(info)) {
+      | Some({ ctx, user_term, _ }) =>
+        switch (livelit_app(user_term)) {
+        | Some((llname, _)) => Ctx.lookup_livelit(ctx, llname)
+        | None => None
+        }
+      | None => None
+      };
+    switch (livelit) {
+    | Some(ll) => ll.size
+    | None =>
       /* Default size */
       ProjectorCore.Shape.inline(32)
     };
@@ -230,9 +239,9 @@ module M: Projector = {
 
   let view = ({ info, parent, _ }: View.args(model, action)) => {
     let ctx =
-      switch (info.statics) {
-      | Some(InfoExp(exp)) => exp.ctx
-      | _ => Ctx.empty
+      switch (exp_info(info)) {
+      | Some(exp) => exp.ctx
+      | None => Ctx.empty
       };
 
     let node =
