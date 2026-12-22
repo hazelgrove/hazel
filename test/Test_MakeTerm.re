@@ -83,6 +83,10 @@ let tests =
           {|{ fun x : Int -> x; 3 }|},
         )
       ),
+      /* A missing type is a hole, and `-` after it subtracts, as `+` adds. */
+      test_case("Subtraction after a missing type", `Quick, () =>
+        exp_check(parse_exp("1 : ? - 2"), "1 : - 2")
+      ),
       test_case("Free Variable", `Quick, () => exp_check(var("x"), "x")),
       test_case("Parenthesized Expression", `Quick, () =>
         exp_check(parens(int(0)), "(0)")

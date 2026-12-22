@@ -453,13 +453,15 @@ and remold_typ_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
         let remolded = remold(~shape=r.shape, tl, r.sort);
         let (_, shape, _) = shape_affix(Left, remolded, r.shape);
         ([Tile(t), ...remolded], shape, []);
+      /* An infix operator, so what comes before it is convex: a type, or
+         the hole a missing one gets. */
       | Some(t)
           when
             Tile.has_label_of(t, Comma)
             || (Tile.has_label_of(t, Plus) || is_exp_op_backup(t))
             && List.exists(~f=y => Sort.equal(Sort.Exp, y), parent_sorts) => (
           [],
-          shape,
+          Nib.Shape.Convex,
           seg,
         )
       | Some(t) =>
