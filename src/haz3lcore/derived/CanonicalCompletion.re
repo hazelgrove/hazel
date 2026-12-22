@@ -284,13 +284,13 @@ let scan_frontier = (~start: Sort.t, pieces: list(Piece.t)): option(int) => {
  * molding under test (a prefix mold beside an operand is exactly what
  * makes regrout insert a concave junction there), so consulting it
  * would beg the question. The nearest real piece decides. */
-let rec operand_to_left = (seg: Segment.t, j: int): bool =>
+let rec operand_to_left = (pieces: array(Piece.t), j: int): bool =>
   j <= 0
     ? false
     : (
-      switch ((List.nth_exn(seg, j - 1): Piece.t)) {
+      switch (pieces[j - 1]) {
       | Secondary(_)
-      | Grout(_) => operand_to_left(seg, j - 1)
+      | Grout(_) => operand_to_left(pieces, j - 1)
       | Projector(_) => true
       | Tile(t) =>
         switch (snd(Mold.nibs(~index=Tile.r_shard(t), Tile.mold(t))).shape) {
@@ -420,13 +420,14 @@ let middle_split_plan =
         && span_fits_sort(right, r_nib.sort)
           ? Some((left, right)) : None;
       };
+      let pieces = Array.of_list(child);
       let indexed = child |> List.mapi(~f=(j, pc) => (j, pc));
       let token_sites =
         indexed
         |> List.filter_map(~f=((j, pc): (int, Piece.t)) =>
              is_prefix_witness(
                ~slot=l_nib.sort,
-               ~operand_left=operand_to_left(child, j),
+               ~operand_left=operand_to_left(pieces, j),
                pc,
                Tile.token(t, m),
              )
@@ -1384,7 +1385,10 @@ type trailing_site =
 let find_trailing_site =
     (seg: Segment.t, ~cursor: int, t: Tile.t, i: int): option(trailing_site) => {
   let (l_nib, r_nib) = Mold.nibs(~index=i, Tile.mold(t));
-  let n = List.length(seg);
+  /* Every index after the cursor is looked at, so List.nth would be
+     quadratic. */
+  let pieces = Array.of_list(seg);
+  let n = Array.length(pieces);
   let strong_end =
     if (clippable_sort(l_nib.sort) && cursor < n) {
       let (_, tail) = ListUtil.split_n(cursor, seg);
@@ -1413,8 +1417,8 @@ let find_trailing_site =
     |> List.filter(~f=j =>
          is_prefix_witness(
            ~slot=l_nib.sort,
-           ~operand_left=operand_to_left(seg, j),
-           List.nth_exn(seg, j),
+           ~operand_left=operand_to_left(pieces, j),
+           pieces[j],
            shard_text,
          )
        );
@@ -1433,9 +1437,12 @@ let find_trailing_site =
       let legal =
         List.init(max(strong_end - cursor, 0), ~f=k => cursor + k)
         |> List.filter(~f=j =>
-             switch (List.nth_exn(seg, j)) {
-             | Piece.Grout({ shape: Concave, _ }) => true
-             | _ => false
+             switch (pieces[j]) {
+             | Grout({ shape: Concave, _ }) => true
+             | Grout({ shape: Convex, _ })
+             | Tile(_)
+             | Secondary(_)
+             | Projector(_) => false
              }
            )
         |> List.filter(~f=j => {
@@ -1504,18 +1511,9 @@ let place_trailing_shards =
     | Tile(t) => Tile.is_case_rule(t)
     | _ => false
     };
-  let wall_position = (seg: Segment.t, ~from: int): option(int) => {
-    let n = List.length(seg);
-    let rec go = j =>
-      if (j >= n) {
-        None;
-      } else if (is_rule_piece(List.nth_exn(seg, j))) {
-        Some(j);
-      } else {
-        go(j + 1);
-      };
-    go(from);
-  };
+  let wall_position = (seg: Segment.t, ~from: int): option(int) =>
+    List.findi(seg, ~f=(j, p) => j >= from && is_rule_piece(p))
+    |> Option.map(~f=fst);
   /* the viz anchor must be a piece of the ORIGINAL program: shards
      synthesized earlier in this same fold carry the tile's id, and
      anchoring on one makes the chip render at the tile's visible
