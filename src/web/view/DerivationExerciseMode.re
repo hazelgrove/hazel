@@ -30,7 +30,7 @@ let verified_tree =
   );
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type editing_flags = {
     editing_title: bool,
     editing_module_name: bool,
@@ -43,7 +43,7 @@ module Model = {
     editing_prompt: false,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     spec: DerivationExercise.spec,
     editors: DerivationExercise.p(Editor.t),
@@ -99,7 +99,7 @@ module Model = {
       };
     };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = DerivationExercise.persistent_state;
 
   let persist = (exercise: t, ~instructor_mode as _: bool): persistent => {
@@ -127,7 +127,7 @@ module Model = {
       Option.bind(nth_of(trees, i), ~f=res =>
         Option.map(nth_of(eds.trees, i), ~f=ed =>
           switch (ed, res) {
-          | (Just({rule: Some(rule), _}), {rule: None, _}) =>
+          | (Just({ rule: Some(rule), _ }), { rule: None, _ }) =>
             Language.(
               switch (RuleImage.to_rule(eds.rule_set, rule)) {
               | Some(rule) => {
@@ -187,7 +187,7 @@ module Model = {
 
 module Update = {
   open Updated;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type instructor =
     | EditingTitle
     | EditingModuleName
@@ -196,7 +196,7 @@ module Update = {
     | UpdateModuleName(string)
     | UpdatePrompt(string);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Editor(DerivationExercise.pos, CellEditor.Update.t)
     | MapEditor(DerivationExercise.eds => DerivationExercise.eds)
@@ -386,7 +386,7 @@ module Update = {
     };
     let cells: DerivationExercise.stitched(CellEditor.Model.t) =
       DerivationExercise.map_stitched(
-        (pos, {term, editor}: DerivationExercise.TermItem.t) => {
+        (pos, { term, editor }: DerivationExercise.TermItem.t) => {
           (
             switch (DerivationExercise.get_stitched_opt(pos, model.cells)) {
             | Some(cell) => {
@@ -473,7 +473,7 @@ module Update = {
                    | (
                        Some(di: CellEditor.Model.t),
                        DerivationExercise.Abbr.Just(
-                         DerivationExercise.{jdmt, rule},
+                         DerivationExercise.{ jdmt, rule },
                        ),
                      ) => {
                        DerivationExercise.Abbr.Just(
@@ -522,7 +522,7 @@ module Selection = {
      only updated on edit actions (not on click/focus), which causes
      cursor-info and derivation-info to reflect the previously edited cell
      rather than the currently focused one. */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | TextBox
     | InCell(DerivationExercise.pos, CellEditor.Selection.t);
@@ -575,10 +575,9 @@ module Selection = {
   /* Use the selection's live pos to check whether the cursor is in a
      derivation tree cell. */
   let get_derivation_info = (~selection: t, model: Model.t) =>
-    switch (pos_of(selection)) {
-    | Some(pos) => Model.get_derivation_info_at(pos, model)
-    | None => None
-    };
+    Option.bind(pos_of(selection), ~f=pos =>
+      Model.get_derivation_info_at(pos, model)
+    );
 };
 
 // ====== Exercise ======
@@ -595,7 +594,7 @@ module NinjaKeys = {
   // Wrap a function (to be called by Js setInterval) in a loop call.
   // Clear the interval if the function returns true, or after max_tries calls.
   let loop = (~max_tries=50, f: unit => bool, interval: float) => {
-    let id_ref = ref(Stdlib.Option.None);
+    let id_ref = ref(None: option(_));
     let tries = ref(0);
     id_ref :=
       Some(
@@ -651,15 +650,17 @@ module NinjaKeys = {
       let rule = Option.value_exn(RuleImage.to_rule(M.rule_set, rule_image));
       if (current_hover_rule^ != rule) {
         current_hover_rule := rule;
-        Ui_effect.Expert.handle(M.schedule_action(Refresh));
+        Ui_effect.Expert.handle(~on_exn=raise, M.schedule_action(Refresh));
       };
       let* origin = opt_get_origin();
       let _ = try_remove_copied(ev);
       let _ =
         Dom_html.document##.body##appendChild(origin##cloneNode(Js._true));
       let* copied = opt_get_copied();
-      let left = ev##.clientX;
-      let bottom = Dom_html.window##.innerHeight - ev##.clientY;
+      let left = int_of_float(Js.to_float(ev##.clientX));
+      let bottom =
+        Dom_html.window##.innerHeight
+        - int_of_float(Js.to_float(ev##.clientY));
       copied##.style##.left := Js.string(sprintf("%dpx", left));
       copied##.style##.bottom := Js.string(sprintf("%dpx", bottom));
       Js._true;
@@ -724,6 +725,7 @@ module NinjaKeys = {
          val handler =
            () =>
              Ui_effect.Expert.handle(
+               ~on_exn=raise,
                M.schedule_action(
                  MapEditor(
                    DerivationExercise.switch_rule(
@@ -806,7 +808,7 @@ module View = {
       div(
         ~attrs=[
           Attr.class_("add-premise-btn"),
-          Attr.on_click(_ =>
+          Attr.on_click_js_of_ocaml(_ =>
             inject(MapEditor(DerivationExercise.add_premise(~pos, ~index)))
           ),
         ],
@@ -892,7 +894,7 @@ module View = {
         ~tooltip="Cancel Abbr",
       );
 
-    let class_of_result = ({res, _}: DrvGrading.VerifiedTree.info) =>
+    let class_of_result = ({ res, _ }: DrvGrading.VerifiedTree.info) =>
       switch (res) {
       | Incorrect(_) => "incorrect"
       | Correct => "correct"
@@ -1104,7 +1106,7 @@ module View = {
       div(
         ~attrs=[
           Attr.class_("add-abbr-btn"),
-          Attr.on_click(_ =>
+          Attr.on_click_js_of_ocaml(_ =>
             inject(MapEditor(DerivationExercise.add_abbr(~index)))
           ),
         ],
@@ -1133,7 +1135,9 @@ module View = {
              Tree.map(
                fun
                | (
-                   DerivationExercise.Abbr.Just(DerivationExercise.{rule, _}),
+                   DerivationExercise.Abbr.Just(
+                     DerivationExercise.{ rule, _ },
+                   ),
                    Some(di),
                  ) => (
                    Just(rule, di): ed
@@ -1234,7 +1238,7 @@ module View = {
             ~attrs=[
               Attr.class_("rule-set-select"),
               Attr.title("Toggle Rule Set"),
-              Attr.on_change((_, name) => {
+              Attr.on_change_js_of_ocaml((_, name) => {
                 let rule_set = RuleImage.rule_set_of_string(name);
                 inject(
                   MapEditor(
