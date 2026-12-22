@@ -324,6 +324,50 @@ let tests = (
         parse_exp("let f = fun x -> f(x) in f"),
       )
     ),
+    Alcotest.test_case(
+      "Mutually recursive functions' fixpoint re-checks at their types",
+      `Quick,
+      () =>
+      check_elaboration_preserves_type(
+        parse_exp(
+          {|let (even, odd) = (
+  fun n -> if n == 0 then true else odd(n - 1),
+  fun n -> if n == 0 then false else even(n - 1)) in
+(even, odd)|},
+        ),
+      )
+    ),
+    Alcotest.test_case(
+      "A partly annotated recursive let's fixpoint re-checks at its type",
+      `Quick,
+      () => {
+        check_elaboration_preserves_type(
+          parse_exp("let f : Int -> ? = fun n -> f(n) + 1 in f"),
+        );
+        check_elaboration_preserves_type(
+          parse_exp(
+            {|let (f : Int -> Int, g) = (fun n -> g(n), fun n -> f(n)) in
+(f, g)|},
+          ),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "A polymorphic recursive function's fixpoint re-checks at its type",
+      `Quick,
+      () => {
+        check_elaboration_preserves_type(
+          parse_exp("let f = typfun A -> fun x : A -> f@<A>(x) in f"),
+        );
+        check_elaboration_preserves_type(
+          parse_exp(
+            {|let f : forall A -> A -> Int =
+  typfun A -> fun x -> f@<[A]>([x]) in
+f|},
+          ),
+        );
+      },
+    ),
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
     qcheck_elaboration_preserves_type_disabled,
     qcheck_subexp_synthesis_agrees_disabled,

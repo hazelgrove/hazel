@@ -502,6 +502,25 @@ module PlainTests = {
         dhexp_of_uexp(parse_exp({|4 : String|})),
       )
     ),
+    test_case(
+      "A fixpoint's body of its binder's type gets no cast", `Quick, () =>
+      alco_check(
+        "fix (f : Int -> Int) -> fun n -> f(n)",
+        Exp.(
+          fix_f(
+            Pat.(asc(var("f"), Typ.(arrow(int(), int())))),
+            fn(
+              Pat.var("n"),
+              ap(Forward, var("f"), var("n")),
+              Some(Typ.int()),
+              None,
+            ),
+            None,
+          )
+        ),
+        dhexp_of_uexp(parse_exp("fix (f : Int -> Int) -> fun n -> f(n)")),
+      )
+    ),
     test_case("Inconsistent let ascription", `Quick, () =>
       alco_check(
         {|let x : String = 4  in x|},
