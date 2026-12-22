@@ -46,6 +46,7 @@ let performs = (action: Action.t, ~name, init, goal) =>
 let indents = performs(AdjustIndent(Right, Always));
 let dedents = performs(AdjustIndent(Left, Always));
 let prettifies = performs(Format(Pretty));
+let spaces = performs(Format(Spacing));
 
 let tests = [
   (
@@ -135,6 +136,21 @@ let tests = [
         ~name="focus inside a delimiter, on the right of a lost start",
         "if ab then\n § 1\n  el¦se 2",
         "if ab then\n1\nel¦se 2",
+      ),
+    ],
+  ),
+  (
+    "CaretPreserving: all the space around the caret is replaced",
+    [
+      spaces(
+        ~name="after a delimiter",
+        "let a = 1 in\nlet b = ¦ 2 in\nb",
+        "let a = 1 in\nlet b =¦ 2 in\nb",
+      ),
+      spaces(
+        ~name="a lost selection of that space",
+        "let a = 1 in\nlet b = ¦ §2 in\nb",
+        "let a = 1 in\nlet b =¦ 2 in\nb",
       ),
     ],
   ),
