@@ -1,9 +1,177 @@
 open Alcotest;
 open Test_Evaluator_Prelude;
 
+/* A label marked on a fix's binder does not change what its body is checked
+   against and ascribed with, so the fix runs as it does without the label. */
+let runs = (name, expected, program) =>
+  test_case("A fix runs whose binder has " ++ name, `Quick, () =>
+    parse_and_evaluate_test(expected, program)
+  );
+
+let runs_in_pair = (name, binder) =>
+  runs(
+    name,
+    "3",
+    "let p : (Int, Int) = fix "
+    ++ binder
+    ++ " -> (1, 2) in let (u, v) = p in u + v",
+  );
+
+let runs_in_labeled_pair = (name, binder) =>
+  runs(
+    name,
+    "3",
+    "let p : (a=Int, b=Int) = fix " ++ binder ++ " -> (a=1, b=2) in p.a + p.b",
+  );
+
+/* Labels that are marked or empty are left out wherever `?` is expected of the
+   tuple they are in, so the fix has the value of its body as it is written. */
+let runs_where_open =
+  List.cartesian_product(
+    [
+      ("a repeated label", "(a=x, a=y)"),
+      ("a malformed label", "(1=x, y)"),
+      ("an empty label", "(?=x, y)"),
+      ("only malformed labels", "(1=x, 1=y)"),
+      ("only empty labels", "(?=x, ?=y)"),
+      ("a repeated label and a type", "(a=x : Int, a=y)"),
+    ],
+    [
+      ("where nothing is expected", (b => b, e => "fix " ++ e)),
+      (
+        "where ? is expected",
+        (b => b, e => "let p : ? = fix " ++ e ++ " in p"),
+      ),
+      (
+        "within a tuple",
+        (
+          b => "(" ++ b ++ ", 3)",
+          e => "let p : (?, Int) = fix " ++ e ++ " in p",
+        ),
+      ),
+      (
+        "within a labeled entry",
+        (
+          b => "(a=" ++ b ++ ", b=3)",
+          e => "let p : (a=?, b=Int) = fix " ++ e ++ " in p",
+        ),
+      ),
+      (
+        "within a list",
+        (b => "[" ++ b ++ "]", e => "let p : [?] = fix " ++ e ++ " in p"),
+      ),
+    ],
+  )
+  |> List.map(~f=(((label, entries), (place, (within, program)))) =>
+       runs(
+         label ++ " " ++ place,
+         within("(1, 2)"),
+         program(within(entries) ++ " -> " ++ within("(1, 2)")),
+       )
+     );
+
 let tests = (
   "Evaluator.Fixpoints",
-  [
+  runs_where_open
+  @ [
+    runs_in_pair("an unexpected label", "(a=x, y)"),
+    runs_in_pair("a repeated unexpected label", "(a=x, a=y)"),
+    runs_in_pair("a malformed label", "(1=x, y)"),
+    runs_in_pair("an empty label", "(?=x, y)"),
+    runs_in_pair("too many entries", "(x, y, z)"),
+    runs_in_labeled_pair("another label", "(a=x, c=y)"),
+    runs_in_labeled_pair("a repeated label", "(a=x, a=y)"),
+    runs_in_labeled_pair(
+      "a type on a repeated label's entry",
+      "(a=x, a=y : String)",
+    ),
+    runs_in_labeled_pair("an extra label", "(a=x, b=y, c=z)"),
+    runs_in_labeled_pair("a malformed label beside another", "(1=x, b=y)"),
+    runs_in_labeled_pair("an empty label beside another", "(?=x, b=y)"),
+    runs(
+      "a label where the expected type is open",
+      "3",
+      "let p : (?, Int) = fix (a=x, y) -> (1, 2) in let (u, v) = p in u + v",
+    ),
+    runs(
+      "an empty label where the expected type is open",
+      "3",
+      "let p : (?, Int) = fix (?=x, y) -> (1, 2) in let (u, v) = p in u + v",
+    ),
+    runs(
+      "a good label beside repeated ones, where nothing is expected",
+      "(a=1, 2, 3)",
+      "fix (a=x, b=y, b=z) -> (1, 2, 3)",
+    ),
+    runs(
+      "a repeated label within a cons, where the expected type is open",
+      "[(1, 2)]",
+      "let p : ? = fix (a=x, a=y)::t -> [(1, 2)] in p",
+    ),
+    runs(
+      "a label in a list whose elements are open",
+      "[(a=1, 2)]",
+      "let p : [(?, ?)] = fix [(a=x, y)] -> [(1, 2)] in p",
+    ),
+    runs(
+      "a tuple in an entry of a tuple of the wrong size",
+      "(1, (a=2, b=3))",
+      "let p : (?, (a=Int, b=Int)) = fix (c=x, (a=y, b=z), w) -> (1, (a=2, b=3)) in p",
+    ),
+    runs(
+      "a tuple in the entry of a repeated label",
+      "(a=1, b=2)",
+      "let p : (a=?, b=Int) = fix (a=(x, y), a=z) -> (a=1, b=2) in p",
+    ),
+    runs(
+      "a tuple in the entry of an unexpected label",
+      "(b=1, c=2)",
+      "let p : (b=?, c=Int) = fix (a=(x, y), z) -> (1, 2) in p",
+    ),
+    runs(
+      "a label within an entry with an empty label",
+      "(1, (2, 3))",
+      "let p : (Int, (?, ?)) = fix (x, ?=(a=y, z)) -> (1, (2, 3)) in p",
+    ),
+    runs(
+      "a label within a list",
+      "3",
+      "let p : [(Int, Int)] = fix [(a=x, y)] -> [(1, 2)] in case p | [(u, v)] => u + v | _ => 0 end",
+    ),
+    runs(
+      "a label within a cons",
+      "3",
+      "let p : [(Int, Int)] = fix (a=x, y)::t -> [(1, 2)] in case p | [(u, v)] => u + v | _ => 0 end",
+    ),
+    runs(
+      "elements written with different types, in a list",
+      "true",
+      {|let p : [?] = fix [x : String, y : Bool] -> ["s", true] in case p | [a, b] => b | _ => false end|},
+    ),
+    runs(
+      "a recursive function, where an alias is expected",
+      "5",
+      "type T = (Int, Int -> Int) in let p : T = fix (x, f) -> (1, fun n -> if n < 1 then 5 else f(n - 1)) in let (_, g) = p in g(2)",
+    ),
+    runs(
+      "a recursive function, where an alias is expected of it",
+      "5",
+      "type T = Int -> Int in let p : (Int, T) = fix (x, f) -> (1, fun n -> if n < 1 then 5 else f(n - 1)) in let (_, g) = p in g(2)",
+    ),
+    runs(
+      "only a variable, where an alias is expected",
+      "5",
+      "type T = Int -> Int in let g : T = fix f -> fun n -> if n < 1 then 5 else f(n - 1) in g(2)",
+    ),
+    runs(
+      "labels on mutually recursive functions",
+      "true",
+      {|let (even, odd) : (Int -> Bool, Int -> Bool) =
+          fix (even=e, odd=o) ->
+            (fun n -> if n == 0 then true else o(n - 1),
+             fun n -> if n == 0 then false else e(n - 1)) in
+        even(4)|},
+    ),
     test_case("Inconsistent type in fixpoint pattern", `Quick, () =>
       parse_and_evaluate_test("[] : ()", {|fix () -> []|})
     ),
