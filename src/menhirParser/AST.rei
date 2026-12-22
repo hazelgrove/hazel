@@ -203,6 +203,7 @@ let gen_non_singleton_array: int => QCheck.Gen.t(array(int));
 let gen_non_empty_array: int => QCheck.Gen.t(array(int));
 let gen_tpat: (~minimal_idents: bool) => QCheck.Gen.t(tpat);
 let gen_string_literal: QCheck.Gen.t(string);
+let gen_float_literal: QCheck.Gen.t(float);
 let gen_label: QCheck.Gen.t(string);
 let gen_exp_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(exp);
 let gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ);
@@ -216,10 +217,11 @@ let shrink_typ: QCheck.Shrink.t(typ);
 let arb_typ: (~minimal_idents: bool=?, int) => QCheck.arbitrary(typ);
 let arb_exp: (~minimal_idents: bool=?, int) => QCheck.arbitrary(exp);
 
-/* The most list-like elements the term being generated may still have. */
+/* How many more list-like elements the term being generated may have. */
 let ppx_size_budget: ref(int);
-/* Generators over every constructor, to a fixed depth. `size` is the most
-   list-like elements the term may have. */
+/* Generators over every constructor, to a fixed depth. `size` is how many
+   list-like elements the term may have. Once they are used up, a sum type or
+   a `case` still gets the one element it needs. */
 let gen_typ_full: (~size: int=?, unit) => QCheck.Gen.t(typ);
 let gen_exp_full: (~size: int=?, unit) => QCheck.Gen.t(exp);
 let arb_typ_full: (~size: int=?, unit) => QCheck.arbitrary(typ);
