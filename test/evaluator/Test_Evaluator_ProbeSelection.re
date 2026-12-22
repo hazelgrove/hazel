@@ -896,7 +896,6 @@ run(0, [1, 2, 3])|};
         Haz3lcore.SampleFocusPerform.toggle_pin_call(
           Haz3lcore.Zipper.init(),
           pin_stack,
-          None,
         );
       let z' = Haz3lcore.ProbeFocus.drop_dead_pin(~dynamics, z);
       check(
@@ -923,7 +922,6 @@ run(0, [1, 2, 3])|};
         Haz3lcore.SampleFocusPerform.toggle_pin_call(
           Haz3lcore.Zipper.init(),
           dead_stack,
-          None,
         );
       let z' = Haz3lcore.ProbeFocus.drop_dead_pin(~dynamics, z);
       check(
@@ -937,7 +935,6 @@ run(0, [1, 2, 3])|};
         Haz3lcore.SampleFocusPerform.toggle_pin_call(
           Haz3lcore.Zipper.init(),
           dead_stack,
-          None,
         );
       let z' = Haz3lcore.ProbeFocus.drop_dead_pin(~dynamics=Id.Map.empty, z);
       check(

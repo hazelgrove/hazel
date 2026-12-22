@@ -323,6 +323,10 @@ let request_waits = (msg, cell) =>
 /* `f(1)` run once, then edited to `f(1) + f(2)` with a focus request on
    its probe, as adding or focusing one leaves it. */
 let run_then_edit = (~queued) => {
+  /* Requests also wait for debounced statics, which an earlier test may have
+     left pending: its timer can't fire while the suite runs. */
+  Web.CodeWithStatics.StaticsDebounce.timer_id := None;
+  Web.CodeWithStatics.StaticsDebounce.force_on_next := false;
   let z =
     switch (
       Haz3lcore.Parser.to_zipper(

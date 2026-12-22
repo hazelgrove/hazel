@@ -642,18 +642,18 @@ module Selection = {
     switch (lines_memo^) {
     | Some((a, has)) when phys_equal(a, all) => has
     | _ =>
-      let fns: Stdlib.Hashtbl.t(Id.t, unit) = Stdlib.Hashtbl.create(16);
+      let fns = Hash_set.create((module Id.Key));
       Id.Map.iter(all, ~f=samples =>
         List.iter(samples, ~f=(s: t) =>
           switch (s.call_stack) {
           | [{ fn_def_id: Some(fn), _ }, ..._]
               when is_probe_origin(s.origin) =>
-            Stdlib.Hashtbl.replace(fns, fn, ())
+            Hash_set.add(fns, fn)
           | _ => ()
           }
         )
       );
-      let has = fn => Stdlib.Hashtbl.mem(fns, fn);
+      let has = fn => Hash_set.mem(fns, fn);
       lines_memo := Some((all, has));
       has;
     };
@@ -749,6 +749,14 @@ module Selection = {
     mutable inside: option(bool),
   };
 
+  /* A callee's key: its caller's uid and its frame's id. */
+  module CalleeKey = {
+    type t = (int, Id.t);
+    let compare = Tuple2.compare(~cmp1=Int.compare, ~cmp2=Id.compare);
+    let sexp_of_t = Tuple2.sexp_of_t(Int.sexp_of_t, Id.sexp_of_t);
+    let hash: t => int = Hashtbl.hash;
+  };
+
   /* Lines that run below the end of the sightline have no sample on it,
    * so something has to choose which of their calls to show, and the
    * choice must be made for all of them together: chosen line by line,
@@ -783,23 +791,23 @@ module Selection = {
       };
     };
     let top = mk(None, 0);
-    let callees: Stdlib.Hashtbl.t((int, Id.t), call) =
-      Stdlib.Hashtbl.create(256);
+    let callees: Hashtbl.t((int, Id.t), call) =
+      Hashtbl.create(~size=256, (module CalleeKey));
     let callee = (caller: call, f: CallStack.frame): call =>
-      switch (Stdlib.Hashtbl.find_opt(callees, (caller.uid, f.id))) {
+      switch (Hashtbl.find(callees, (caller.uid, f.id))) {
       | Some(c) => c
       | None =>
         let c = mk(Some(caller), caller.depth + 1);
-        Stdlib.Hashtbl.replace(callees, (caller.uid, f.id), c);
+        Hashtbl.set(callees, ~key=(caller.uid, f.id), ~data=c);
         c;
       };
     /* The evaluator's stacks share their tails, and consecutive samples
        mostly come from neighbouring calls. So the last stack's calls are
        kept by depth, and a stack looks up only the frames above the
        deepest tail it shares (physically) with the last one. */
-    let spine: Stdlib.Hashtbl.t(int, (CallStack.t, call)) =
-      Stdlib.Hashtbl.create(64);
-    Stdlib.Hashtbl.replace(spine, 0, ([], top));
+    let spine: Hashtbl.t(int, (CallStack.t, call)) =
+      Hashtbl.create(~size=64, (module Int));
+    Hashtbl.set(spine, ~key=0, ~data=([], top));
     let spine_depth = ref(0);
     let call_of = (stack: CallStack.t): call => {
       /* (frame, the stack from that frame out), outermost first */
@@ -808,7 +816,7 @@ module Selection = {
         | [f, ...callers]
             when
               depth > spine_depth^
-              || !phys_equal(fst(Stdlib.Hashtbl.find(spine, depth)), stack) =>
+              || !phys_equal(fst(Hashtbl.find_exn(spine, depth)), stack) =>
           above_shared(depth - 1, callers, [(f, stack), ...above])
         | _ => (depth, above)
         };
@@ -816,10 +824,10 @@ module Selection = {
       let c =
         List.foldi(
           above,
-          ~init=snd(Stdlib.Hashtbl.find(spine, shared)),
+          ~init=snd(Hashtbl.find_exn(spine, shared)),
           ~f=(i, caller, (f, stack)) => {
             let c = callee(caller, f);
-            Stdlib.Hashtbl.replace(spine, shared + i + 1, (stack, c));
+            Hashtbl.set(spine, ~key=shared + i + 1, ~data=(stack, c));
             c;
           },
         );
@@ -832,10 +840,8 @@ module Selection = {
       | Some(caller) => [c, ...callers(caller)]
       };
     /* a call is on the path when its stack is a suffix of the path's */
-    let on_path: Stdlib.Hashtbl.t(int, unit) = Stdlib.Hashtbl.create(64);
-    List.iter(callers(call_of(path)), ~f=c =>
-      Stdlib.Hashtbl.replace(on_path, c.uid, ())
-    );
+    let on_path = Hash_set.create((module Int));
+    List.iter(callers(call_of(path)), ~f=c => Hash_set.add(on_path, c.uid));
     let root_call = call_of(root);
     /* strictly beneath the root: the ancestor at the root's depth is it */
     let rec beneath_root = (c: call): bool =>
@@ -847,15 +853,13 @@ module Selection = {
         | None => false
         }
       );
-    let shown: Stdlib.Hashtbl.t(Id.t, unit) = Stdlib.Hashtbl.create(64);
+    let shown = Hash_set.create((module Id.Key));
     /* The functions shown: those on the path, then each shown call's. A
        later call of one shows nothing, even when its lines are disjoint
        from the shown call's (the two arms of an if, probed alone). */
-    let shown_fns: Stdlib.Hashtbl.t(Id.t, unit) = Stdlib.Hashtbl.create(16);
+    let shown_fns = Hash_set.create((module Id.Key));
     List.iter(path, ~f=(f: CallStack.frame) =>
-      Option.iter(f.fn_def_id, ~f=fn =>
-        Stdlib.Hashtbl.replace(shown_fns, fn, ())
-      )
+      Option.iter(f.fn_def_id, ~f=fn => Hash_set.add(shown_fns, fn))
     );
     /* a call's function: its innermost frame's, shared by its samples */
     let fn_of = (c: call): option(Id.t) =>
@@ -869,8 +873,8 @@ module Selection = {
       List.iter(samples, ~f=(s: t) =>
         if (is_probe_origin(s.origin)) {
           let c = call_of(s.call_stack);
-          if (Stdlib.Hashtbl.mem(on_path, c.uid)) {
-            Stdlib.Hashtbl.replace(shown, s.syntax_id, ());
+          if (Hash_set.mem(on_path, c.uid)) {
+            Hash_set.add(shown, s.syntax_id);
           };
           if (!List.is_empty(c.samples)) {
             c.samples = [s, ...c.samples];
@@ -913,7 +917,7 @@ module Selection = {
       );
     /* Calls on the remembered part of the path are shown already. */
     List.iter(ordered, ~f=c =>
-      if (Stdlib.Hashtbl.mem(on_path, c.uid)) {
+      if (Hash_set.mem(on_path, c.uid)) {
         c.status = Some(true);
       }
     );
@@ -937,13 +941,13 @@ module Selection = {
         let samples = List.rev(c.samples);
         let fn = fn_of(c);
         if (inside_shown(c)
-            && !Option.exists(fn, ~f=fn => Stdlib.Hashtbl.mem(shown_fns, fn))
+            && !Option.exists(fn, ~f=fn => Hash_set.mem(shown_fns, fn))
             && !
                  List.exists(samples, ~f=(s: t) =>
-                   Stdlib.Hashtbl.mem(shown, s.syntax_id)
+                   Hash_set.mem(shown, s.syntax_id)
                  )) {
           c.status = Some(true);
-          Option.iter(fn, ~f=fn => Stdlib.Hashtbl.replace(shown_fns, fn, ()));
+          Option.iter(fn, ~f=Hash_set.add(shown_fns));
           let chosen =
             List.fold(samples, ~init=chosen, ~f=(chosen, s: t) =>
               Id.Map.mem(chosen, s.syntax_id)
@@ -954,9 +958,7 @@ module Selection = {
                     ~data=ref_of_sample(s),
                   )
             );
-          List.iter(samples, ~f=(s: t) =>
-            Stdlib.Hashtbl.replace(shown, s.syntax_id, ())
-          );
+          List.iter(samples, ~f=(s: t) => Hash_set.add(shown, s.syntax_id));
           chosen;
         } else {
           c.status = Some(false);
