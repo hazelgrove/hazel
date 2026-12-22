@@ -46,7 +46,11 @@ type action =
 
 type edge = { source : node_id; target : node_id; action : action; meta_times : int * int; signaled : bool }
 
+type comparison = { before : node_id option; after : node_id option; kind : string; relation : string }
+type checkpoint = { event_count : int; previous : int option; root : node_id; comparisons : comparison list }
+
 type t = {
+  checkpoints : checkpoint list;
   events : (int * event) list;  (** (meta-time, event), in order *)
   nodes : (int * node_id * node) list;  (** (meta-time, version, node as it stood), in order *)
   edges : (int * int * edge) list;  (** (meta-time, edge id, edge as it stood), in order *)
@@ -158,13 +162,22 @@ let edge_json e =
     (if a = z then string_of_int a else Printf.sprintf "[%d, %d]" a z)
     (if e.signaled then "\"signaled\"" else "\"aligned\"")
 
+let checkpoint_json c =
+  let optional f = function None -> "null" | Some x -> f x in
+  let row r =
+    Printf.sprintf {|{"before":%s,"after":%s,"kind":%s,"relation":%s}|}
+      (optional node_id_json r.before) (optional node_id_json r.after) (js r.kind) (js r.relation) in
+  Printf.sprintf {|{"eventCount":%d,"previousEventCount":%s,"root":%s,"comparisons":%s}|}
+    c.event_count (optional string_of_int c.previous) (node_id_json c.root) (array row c.comparisons)
+
 (** The whole history in Fumola's JSON: [{ "events": [...], "nodes": [...], "edges": [...] }], as IntoJSON's
     fromEvents, fromNodeHistoryItems and fromEdgeHistoryItems write each part. *)
 let to_json (h : t) =
-  Printf.sprintf "{ \"events\": \n%s\n,\n\"nodes\": \n%s\n,\n\"edges\": \n%s\n\n}" (array event_json h.events)
+  Printf.sprintf "{ \"events\": \n%s\n,\n\"nodes\": \n%s\n,\n\"edges\": \n%s%s\n\n}" (array event_json h.events)
     (array
        (fun (m, id, n) -> Printf.sprintf "{ \"metaTime\":%d, \"nodeId\": %s, \"node\": %s}" m (node_id_json id) (node_json n))
        h.nodes)
     (array
        (fun (m, id, e) -> Printf.sprintf "{ \"metaTime\":%d, \"edgeId\": %s, \"edge\": %s}" m (edge_id_json id) (edge_json e))
        h.edges)
+    (match h.checkpoints with [] -> "" | cs -> {|,"checkpoints":|} ^ array checkpoint_json cs)
