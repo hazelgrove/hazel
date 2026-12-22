@@ -156,11 +156,17 @@ let insert_shard =
     );
   };
 
-/* Replace `d`-neighbor shard with a new one based on token `t` */
+/* Replace `d`-neighbor shard with a new one based on token `t`.
+ * `~id` overrides the default id choice (adjacent monotile or fresh);
+ * used by merge_or_noop to keep a tile's id through a shard merge. */
 let replace_shard =
-    (~auto_indent: bool=true, d: Direction.t, t: Token.t, z: t, ~root)
+    (~auto_indent: bool=true, ~id=?, d: Direction.t, t: Token.t, z: t, ~root)
     : option(t) => {
-  let id = Zipper.adjacent_monotile_or_new_id(d, z);
+  let id =
+    switch (id) {
+    | Some(id) => id
+    | None => Zipper.adjacent_monotile_or_new_id(d, z)
+    };
   let+ z = delete(d, z);
   insert_shard(~auto_indent, ~id, ~d, t, z, ~root);
 };
@@ -387,10 +393,31 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
 let merge_or_noop = (z: t, ~root): t =>
   switch (will_merge(z)) {
   | Some((l, r)) =>
+    /* The merged token takes the place of both neighbors. When they are the
+     * two shards of one tile (e.g. the `(` and `)` of an ap collapsing into
+     * the nullary-ap token `()` when its argument is deleted), it keeps that
+     * tile's id, so state keyed on the term's id (e.g. probes) survives. A
+     * longer tile has another shard still holding the id (`if` and `then`
+     * merging into `ifthen` leave `else`), and reassembly would take two
+     * pieces sharing an id for one tile, so there replace_shard picks. */
+    let id =
+      switch (Zipper.generalized_neighbors(z)) {
+      | (Some(Tile(lt)), Some(Tile(rt)))
+          when lt.id == rt.id && Tile.arity(lt) == 2 =>
+        Some(lt.id)
+      | (Some(Tile(_)), Some(Tile(_))) => None
+      | (
+          None | Some(Grout(_) | Secondary(_) | Projector(_)),
+          None | Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_)),
+        )
+      | (Some(Tile(_)), None | Some(Grout(_) | Secondary(_) | Projector(_))) =>
+        None
+      };
     /* We remove the left manually, and then replace the right */
     let z = Zipper.delete(Left, z) |> Option.value_exn;
     let z =
-      replace_shard(Right, Token.append(l, r), z, ~root) |> Option.value_exn;
+      replace_shard(~id?, Right, Token.append(l, r), z, ~root)
+      |> Option.value_exn;
     let z = Caret.set(Inner(Token.length(l) - 1), z);
     /* Regrouting direction needed to merge prefixs into infix eg ! */
     remold_regrout(Right, z, ~root);
@@ -687,6 +714,22 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
   };
 };
 
+/* Whether the token to the right of the caret opens a form of several
+ * delimiters, or is a delimiter that a form around the caret is missing. Asks
+ * the tile, not the token: `<=` is a leading delimiter to Form.Expansion,
+ * but of a form with no other delimiter. */
+let at_form_delimiter = (z: t): bool =>
+  switch (Siblings.neighbor(Right, z.relatives.siblings)) {
+  | None
+  | Some(Grout(_) | Secondary(_) | Projector(_)) => false
+  | Some(Tile(t)) =>
+    switch (Tile.label(t)) {
+    | [] => false
+    | [token] => Option.is_some(Zipper.find_missing_shard(token, z))
+    | [_, _, ..._] => Tile.has_end(Left, t)
+    }
+  };
+
 /* This is a wrapper intended to effectuate after-insertion conditional
  * operations. See Triggers.re for more details */
 let go =
@@ -702,10 +745,16 @@ let go =
   let char = char == "\r\n" ? "\n" : char;
   let+ z = go(~auto_indent, char, z, ~root);
   let z = Triggers.insert(~ci, z);
-  let z =
-    switch (z.caret) {
-    | Inner(_) => z
-    | Outer => Zipper.rescan_reassemble(Left, z, ~root)
-    };
-  z;
+  switch (z.caret) {
+  /* insert_shard_inplace does not look for a form missing the token, as
+     insert_shard does, so look around the caret too. Only for a delimiter,
+     though: any other token may have just broken one (`=` typed into `==`),
+     and its form would then take a later token instead, which deleting the
+     character again does not undo. New grout goes left of the caret: the
+     token it is inside has to stay on its right. */
+  | Inner(_) =>
+    at_form_delimiter(z)
+      ? Zipper.rescan_reassemble(~with_parent=true, Right, z, ~root) : z
+  | Outer => Zipper.rescan_reassemble(Left, z, ~root)
+  };
 };
