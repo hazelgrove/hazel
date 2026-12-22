@@ -91,7 +91,9 @@ let bad : S = v in
 let w : ? = L in
 (bad, f(w))|},
   ),
-  /* (3270/F2) both payloads hashed to (0, 0, 0) */
+  /* Each payload ends in a copy of its own first parts. Both used to hash
+     to (0, 0, 0), so the memo's yes for the first sum answered for the
+     second, and the cast gave D(5). */
   cast_case(
     "a failing cast fails, tuples that repeat their own start",
     ~expect="D(5):(C(Int, Bool, (Int, Bool)) + D(Int))",
