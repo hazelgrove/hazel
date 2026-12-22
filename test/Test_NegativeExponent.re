@@ -121,6 +121,12 @@ let examples = [
     [select_left, select_left, select_left, select_left, Insert("(")],
     ["(", "1e-5", ")", "a"],
   ),
+  case(
+    "a¦1e-5",
+    "wrap the a",
+    [select_left, Insert("(")],
+    ["(", "a", ")", "1e-5"],
+  ),
   /* In a case, whose rules and expressions are molded together */
   case("case 1e-5¦", "as typed", [], ["case", "1e-5"]),
   case(
