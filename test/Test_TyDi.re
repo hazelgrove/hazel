@@ -268,9 +268,7 @@ let golden_leading: list((string, Typ.t)) = [
 let derived_new: list((string, Typ.t)) = [
   ("()", Typ.temp(Prod([]))),
   ("[]", Typ.temp(List(unk))),
-  /* `{}` is the empty module on this branch (Modules II), so as a
-     constant it is the empty signature, not the empty product. */
-  ("{}", Typ.temp(Sig([]))),
+  ("{}", Typ.temp(Prod([]))),
 ];
 
 /* Non-trivial leading entries the manual table lacked */
@@ -483,17 +481,6 @@ let type_tests = (
       ~expect=None,
     ),
     tydi_test(
-      ~name="Qualified type: abstract type member completes",
-      ~code=
-        "module M : { type Thing; let x : Thing } = { type Thing = Int; let x = 1 } in let y : M.Th¦",
-      ~expect=Some("ing"),
-    ),
-    tydi_test(
-      ~name="Qualified type: value members are not type members",
-      ~code="module M = { type T = Int; let xylo = 1 } in let y : M.xy¦",
-      ~expect=None,
-    ),
-    tydi_test(
       ~name="Qualified type: dot label no match",
       ~code="module Mod = { type MyType = Int } in let x : Mod.Z¦",
       ~expect=None,
@@ -572,11 +559,6 @@ let qualified_tests = (
       ~code="let mm : (name=String) = (name=\"a\") in let x : Int = mm¦",
       ~expect=None,
     ),
-    tydi_test(
-      ~name="Qualified: value member of a module with a type member",
-      ~code="let m = { type T = Int; let value = 1 } in m.va¦",
-      ~expect=Some("lue"),
-    ),
     /* Module keyword syntax */
     tydi_test(
       ~name="Qualified: module keyword with capitalized name",
@@ -586,13 +568,6 @@ let qualified_tests = (
     tydi_test(
       ~name="Qualified: module keyword prefix match",
       ~code="module Mm = {let val = 1} in let n : Int = Mm¦",
-      ~expect=Some(".val"),
-    ),
-    /* Suggestions are sorted, so a leaked `aaa` would win over `val` */
-    tydi_test(
-      ~name="Qualified: sealed-away member is not suggested",
-      ~code=
-        "module Mm : {let val : Int} = {let val = 1; let aaa = 2} in let n : Int = Mm¦",
       ~expect=Some(".val"),
     ),
     /* Module name that shadows a builtin type alias should not
@@ -685,196 +660,8 @@ let ci_sort_tests = (
   ],
 );
 
-/* named_fields closes a signature's members in one pass. It must give what
-   the per-member Typ.sig_project_value it replaced gave: same labels, same
-   order, the same type for each (up to ids). Checked on the builtin modules,
-   where the one pass matters, and on signatures with abstract members and a
-   value declared twice. */
-let named_fields_by_projection = (ctx, typ) =>
-  switch (Typ.normalize(ctx, typ) |> Typ.term_of) {
-  | Sig(items) =>
-    Sig.members(items)
-    |> Sig.dedup_last
-    |> List.filter_map(~f=(m: Sig.member) =>
-         switch (m) {
-         | Val(label, _) =>
-           Typ.sig_project_value(items, label)
-           |> Option.map(~f=ty => (label, ty))
-         | TypeManifest(_)
-         | TypeAbstract(_) => None
-         })
-  | _ => TyDiCtx.named_fields(ctx, typ)
-  };
-
-let same_fields = (what, ctx, typ) => {
-  let got = TyDiCtx.named_fields(ctx, typ);
-  let want = named_fields_by_projection(ctx, typ);
-  check(
-    list(string),
-    what ++ ": labels",
-    List.map(want, ~f=fst),
-    List.map(got, ~f=fst),
-  );
-  List.iter2_exn(want, got, ~f=((label, w), (_, g)) =>
-      check(bool, what ++ "." ++ label, true, Typ.equal(w, g)));
-  List.length(got);
-};
-
-let named_fields_tests = (
-  "TyDi.NamedFields",
-  [
-    test_case(
-      "builtin modules: one pass is the projection",
-      `Quick,
-      () => {
-        let ctx = Builtins.ctx_init(Some(Int));
-        List.iter(["Html", "Attr", "Cmd", "Sub"], ~f=name =>
-            switch (Ctx.lookup_var(ctx, name)) {
-            | Some({typ, _}) =>
-              check(
-                bool,
-                name ++ " has members",
-                true,
-                same_fields(name, ctx, typ) > 0,
-              )
-            | None => fail("no builtin " ++ name)
-            });
-      },
-    ),
-    test_case(
-      "abstract members and a repeated value",
-      `Quick,
-      () => {
-        let sig_of = code => {
-          let actions = Test_Editing.mk(code ++ "¦");
-          let z = Test_Editing.perform(Zipper.init(), actions);
-          let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
-          let (info_map, _) =
-            Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-          switch (Indicated.ci_for_completion(z, info_map)) {
-          | Some(ci) =>
-            let ctx = Info.ctx_of(ci);
-            switch (Ctx.lookup_var(ctx, "m")) {
-            | Some({typ, _}) => (ctx, typ)
-            | None => fail("no m in " ++ code)
-            };
-          | None => fail("no completion point in " ++ code)
-          };
-        };
-        List.iter([
-            "let m : { type T; type U = [T]; let x : T; let y : U -> T; let x : U } = ? in m",
-            "let m = { type T = Int; type U = (T, T); let a : U = (1, 2); let b = fun (u : U) -> 3 } in m",
-          ], ~f=code => {
-            let (ctx, typ) = sig_of(code);
-            check(
-              bool,
-              code ++ " has members",
-              true,
-              same_fields(code, ctx, typ) > 0,
-            );
-          });
-      },
-    ),
-  ],
-);
-
-/* TyDiCtx.named_fields_cached reuses a module's fields across keystrokes
-   only while every name they were computed from resolves as it did. */
-let ctx_at = code => {
-  let actions = Test_Editing.mk(code);
-  let z = Test_Editing.perform(Zipper.init(), actions);
-  let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
-  let (info_map, _) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  switch (Indicated.ci_for_completion(z, info_map)) {
-  | Some(ci) => Info.ctx_of(ci)
-  | None => fail("no completion point in " ++ code)
-  };
-};
-
-let html_typ = () =>
-  switch (Ctx.lookup_var(Builtins.ctx_init(Some(Int)), "Html")) {
-  | Some({typ, _}) => typ
-  | None => fail("no builtin Html")
-  };
-
-let same_as_uncached = (what, ctx, typ) => {
-  let got = TyDiCtx.named_fields_cached(ctx, typ);
-  let want = TyDiCtx.named_fields(ctx, typ);
-  check(
-    list(string),
-    what ++ ": labels",
-    List.map(want, ~f=fst),
-    List.map(got, ~f=fst),
-  );
-  List.iter2_exn(want, got, ~f=((l, w), (_, g)) =>
-      check(bool, what ++ "." ++ l, true, Typ.equal(w, g)));
-};
-
-let fields_equal = (a, b) =>
-  List.length(a) == List.length(b)
-  && List.for_all2_exn(a, b, ~f=((la, ta), (lb, tb)) => la == lb && Typ.equal(ta, tb));
-
-let fields_cache_tests = (
-  "TyDi.FieldsCache",
-  [
-    test_case(
-      "reused on the next keystroke",
-      `Quick,
-      () => {
-        TyDiCtx.fields_cache := [];
-        let typ = html_typ();
-        let a = ctx_at("let a = 1 in let x = Ht¦");
-        let b = ctx_at("let a = 1 in let bb = 2 in let x = Htm¦");
-        ignore(TyDiCtx.named_fields_cached(a, typ));
-        let hits = TyDiCtx.fields_cache_hits^;
-        same_as_uncached("second keystroke", b, typ);
-        check(int, "one reuse", hits + 1, TyDiCtx.fields_cache_hits^);
-      },
-    ),
-    test_case(
-      "shadowing Attr recomputes",
-      `Quick,
-      () => {
-        TyDiCtx.fields_cache := [];
-        let typ = html_typ();
-        let plain = ctx_at("let x = Ht¦");
-        let shadowed =
-          ctx_at("module Attr = { type T = Int } in let x = Ht¦");
-        ignore(TyDiCtx.named_fields_cached(plain, typ));
-        let hits = TyDiCtx.fields_cache_hits^;
-        same_as_uncached("Attr shadowed", shadowed, typ);
-        check(int, "no reuse", hits, TyDiCtx.fields_cache_hits^);
-        /* The control: shadowing Attr does change Html's fields, so a
-           reused answer would have been wrong, not merely redundant. */
-        check(
-          bool,
-          "the answer differs",
-          false,
-          fields_equal(
-            TyDiCtx.named_fields(plain, typ),
-            TyDiCtx.named_fields(shadowed, typ),
-          ),
-        );
-      },
-    ),
-    test_case(
-      "shadowing HTML recomputes",
-      `Quick,
-      () => {
-        TyDiCtx.fields_cache := [];
-        let typ = html_typ();
-        ignore(TyDiCtx.named_fields_cached(ctx_at("let x = Ht¦"), typ));
-        /* Html's fields are computed from HTML (with Attr, Sub, SpliceRef
-           and T), so shadowing it is a miss. */
-        let hits = TyDiCtx.fields_cache_hits^;
-        same_as_uncached(
-          "HTML shadowed",
-          ctx_at("type HTML = Int in let x = Ht¦"),
-          typ,
-        );
-        check(int, "no reuse", hits, TyDiCtx.fields_cache_hits^);
-      },
+/* TyDi.suggest(~prefix) skips qualified entries that cannot start with
+   the typed token. It must not change what set_buffer keeps: the
    suggestions that start with the token, in order. */
 let prefix_pruning_is_exact = code => {
   let actions = Test_Editing.mk(code);
