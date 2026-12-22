@@ -208,16 +208,18 @@ let rec has_types =
   | Other => false
   };
 
-/* The type names that a module bound to [bound] adds. Compare the
-   definitions first: [def] is the left one. */
+/* The type name that a module bound to [bound] adds. Compare the definitions
+   first: [def] is the left one. Statics gives types only to a single name
+   (see [ModuleHelpers.single_bound_var]). */
 let module_types =
     (alphas_typ, alphas_exp, bound: Alphas.t(string), def: Exp.t)
     : Alphas.t(TyVar.t) =>
-  has_types(alphas_typ, alphas_exp, def)
-    ? List.map(bound, ~f=((x, y)) =>
-        (TyVar.of_written(x), TyVar.of_written(y))
-      )
-    : Alphas.empty;
+  switch (bound) {
+  | [(x, y)] when has_types(alphas_typ, alphas_exp, def) =>
+    Alphas.singleton(TyVar.of_written(x), TyVar.of_written(y))
+  | []
+  | [_, ..._] => Alphas.empty
+  };
 
 /* The parts of a function's shorthand definition `fn(arg)... : ret_ty`, where
    [fn] is [name], perhaps with a type. */
@@ -496,7 +498,15 @@ let equality =
         switch (pat'(p1, p2)) {
         | Some(alphas_exp') =>
           exp(alphas_exp, alphas_typ, e1, e3)
-          && exp(Alphas.combine(alphas_exp', alphas_exp), alphas_typ, e2, e4)
+          && exp(
+               Alphas.combine(alphas_exp', alphas_exp),
+               Alphas.combine(
+                 module_types(alphas_typ, alphas_exp, alphas_exp', e1),
+                 alphas_typ,
+               ),
+               e2,
+               e4,
+             )
         | None => false
         }
       | (Some(_), None)
@@ -783,7 +793,9 @@ let equality =
                  ? Alphas.combine(bound, alphas_exp) : alphas_exp;
              exp(alphas_def, alphas_typ, e1, e2);
            })
-        |> Option.map(~f=bound => (bound, Alphas.empty))
+        |> Option.map(~f=bound =>
+             (bound, module_types(alphas_typ, alphas_exp, bound, e1))
+           )
       | (Some(_), None)
       | (None, Some(_)) => None
       }

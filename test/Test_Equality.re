@@ -1067,6 +1067,63 @@ let tests = (
       },
     ),
     test_case(
+      "a module bound by let names its types too",
+      `Quick,
+      () => {
+        /* let <m> = {<item>} in (1 : <use>.T) */
+        let t = Mod.mod_type(TPat.var("T"), Typ.int());
+        let path = use =>
+          Exp.asc(
+            Exp.int(1),
+            Typ.prod_projection(Typ.var(use), Typ.label("T")),
+          );
+        let program = (~item=t, m, use) =>
+          Exp.let_(Pat.var(m), Exp.module_([item]), path(use));
+        let eq = Equality.semantic.exp;
+        check(
+          bool,
+          "let m in m.T === let k in k.T",
+          true,
+          eq(program("m", "m"), program("k", "k")),
+        );
+        check(
+          bool,
+          "let m in m.T !== let k in m.T",
+          false,
+          eq(program("m", "m"), program("k", "m")),
+        );
+        let item = Mod.mod_let(Pat.var("a"), Exp.int(1));
+        check(
+          bool,
+          "a module with no types does not bind m in m.T",
+          false,
+          eq(program(~item, "m", "m"), program(~item, "k", "k")),
+        );
+        /* type <outer> = Bool in {let n = {type T = Int}; (1 : <use>.T)} */
+        let member = (outer, use) =>
+          Exp.ty_alias(
+            TPat.var(outer),
+            Typ.bool(),
+            Exp.module_([
+              Mod.mod_let(Pat.var("n"), Exp.module_([t])),
+              Mod.mod_exp(path(use)),
+            ]),
+          );
+        check(
+          bool,
+          "in a module, n.T is the member's under an outer n and an outer s",
+          true,
+          eq(member("n", "n"), member("s", "n")),
+        );
+        check(
+          bool,
+          "in a module, the member's n.T !== the outer s.T",
+          false,
+          eq(member("n", "n"), member("s", "s")),
+        );
+      },
+    ),
+    test_case(
       "a submodule's name is also a type name",
       `Quick,
       () => {
