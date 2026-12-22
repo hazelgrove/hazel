@@ -618,7 +618,13 @@ let replace_selection = (focus, segment, z: t): t => {
 
 let grow_selection = (z: t): option(t) => {
   let+ (p, relatives) = Relatives.pop(z.selection.focus, z.relatives);
-  let selection = Selection.push(p, z.selection);
+  let selection =
+    switch (z.selection.anchor_caret) {
+    | Outer => Selection.push(p, z.selection)
+    /* Inner indexes into a single token, so the starting token must not
+     * merge with the rest of its form. */
+    | Inner(_) => Selection.push_raw(p, z.selection)
+    };
   {
     ...z,
     selection,

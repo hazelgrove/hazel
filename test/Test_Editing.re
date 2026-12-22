@@ -4080,7 +4080,7 @@ let char_selection_tests = [
       @ sel_r_token(3),
     ~goal={|let hel§lo¦ = 1 in hello|},
   ),
-  /* The let is selected whole, as one piece of several tokens */
+  /* The selection takes in every delimiter of the let */
   test(
     ~name="Select by token left from the end of a let that holds the start",
     ~acts=
@@ -4100,6 +4100,34 @@ let char_selection_tests = [
       @ sel_l_token(8)
       @ [Select(ToggleFocus)],
     ~goal={|§let x = 1 i¦n x|},
+  ),
+  test(
+    ~name="Shrink by char after toggling focus on all of a let",
+    ~acts=
+      mk({|l¦et x = 1 in x|})
+      @ sel_r(1)
+      @ sel_r_token(8)
+      @ [Select(ToggleFocus)]
+      @ sel_r(1),
+    ~goal={|le¦t x = 1 in§ x|},
+  ),
+  test(
+    ~name="Deleting from inside a let to its end keeps the unselected letter",
+    ~acts=
+      mk({|l¦et x = 1 in x|})
+      @ sel_r(1)
+      @ sel_r_token(8)
+      @ [Destruct(Local(Left, ByChar))],
+    ~goal={|l¦~ x|},
+  ),
+  test(
+    ~name="Deleting back from inside a let's end keeps the unselected letter",
+    ~acts=
+      mk({|let x = 1 i¦n x|})
+      @ sel_l(1)
+      @ sel_l_token(8)
+      @ [Destruct(Local(Left, ByChar))],
+    ~goal={|¦n~ x|},
   ),
   /* C. Grow then shrink (round-trip) */
   test(
@@ -5541,6 +5569,15 @@ let smart_selection_tests = [
     ~name="smart: shrinking by token past the starting point keeps it",
     ~acts=mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_l_token(3),
     ~goal={|let ¦he§llo = 1 in hello|},
+  ),
+  test(
+    ~name="smart: shrinking by token within a let keeps its start rounded",
+    ~acts=
+      mk({|l¦et x = 1 in x|})
+      @ sel_smart_r(3)
+      @ sel_r_token(8)
+      @ sel_l_token(1),
+    ~goal={|§let x = 1 in¦ x|},
   ),
   /* E. Left direction: symmetric. */
   test(
