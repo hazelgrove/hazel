@@ -230,8 +230,23 @@ type t = {
   problems: list(error),
 };
 
+/* Whether `module name = ... in` defines a module of that name, which
+   `name.member` can then use. A capitalized name always does. A lowercase
+   one passes Token.is_var as a keyword (`let`, `test`) and as a member of a
+   module (`A.b`) too, so it is read, to see that it comes back as the
+   name. */
 let is_module_name = (name: string): bool =>
-  Token.is_var(name) || Token.is_ctr(name);
+  Token.is_ctr(name)
+  || Token.is_var(name)
+  && !String.mem(name, '.')
+  && (
+    switch (exp_of_text("module " ++ name ++ " = {} in ()")) {
+    | Some({ term: ModuleExp({ term: Var(read), _ }, _, _), _ }) =>
+      String.equal(read, name)
+    /* whatever else the text reads as, it is not that definition */
+    | _ => false
+    }
+  );
 
 let module_pat = (name: string): MPat.t =>
   MPat.fresh(is_module_name(name) ? Var(name) : Invalid(name));

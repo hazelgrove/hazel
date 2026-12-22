@@ -497,6 +497,28 @@ let tests = (
       },
     ),
     test_case(
+      "a name is a module's when the program can use it",
+      `Quick,
+      () => {
+        let named = name =>
+          ModuleProgram.of_texts(
+            ~preamble="",
+            ~modules=[(name, "let x = 1")],
+            ~tail="()",
+          ).
+            problems
+          == [];
+        List.iter(
+          name => check(bool, name ++ " is one", true, named(name)),
+          ["TrapRoom", "common", "end"],
+        );
+        List.iter(
+          name => check(bool, name ++ " is not one", false, named(name)),
+          ["let", "in", "module", "test", "use", "eval", "A.b"],
+        );
+      },
+    ),
+    test_case(
       "a Mod-rooted editor's statics see the whole program, on its own ids",
       `Quick,
       () => {
