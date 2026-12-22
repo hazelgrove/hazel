@@ -1,12 +1,15 @@
 open Util;
 
-/* What printing keeps of a term: two terms print and read back alike when
-   these are the same. Dropped is what a print doesn't show (parentheses,
-   projectors, dynamic errors, closures, a function's name, a constructor's
-   type), and what prints alike is written one way. Parentheses that group
-   need no trace of their own, as the term's shape has the grouping. The type
-   variables are named apart first, as the printer does it, so every name
-   below is the one that prints. */
+/* What a correct print keeps of a term: two terms print and read back alike
+   when these are the same. What it loses is dropped (parentheses, projectors,
+   dynamic errors, closures, a function's name, a constructor's type), and what
+   prints alike is written one way. Parentheses that group need no trace of
+   their own, as the term's shape has the grouping. The type variables are
+   named apart first, as the printer does it, so every name below is the one
+   that prints.
+
+   This says what a print has to lose, not what the printer does lose: if it
+   drops more, a term differs from its print read back, as it should. */
 let form = (any: Any.t): Any.t => {
   let atom = (a: Atom.t): Atom.t =>
     switch (a) {
@@ -56,8 +59,8 @@ let form = (any: Any.t): Any.t => {
     | Tuple([x]) =>
       switch (exp(~field=true, continue, x)) {
       | { term: TupLabel(_), _ } as x => rewrap(Tuple([x]))
-      /* Printing marks whatever else is alone in a tuple with `_=`, or its
-         parentheses would only group. */
+      /* Whatever else is alone in a tuple needs the mark `_=` in print, or
+         its parentheses would only group. */
       | x =>
         let nonlabel = rewrap(Deferral(OutsideAp));
         rewrap(Tuple([rewrap(TupLabel(nonlabel, x))]));
@@ -65,7 +68,7 @@ let form = (any: Any.t): Any.t => {
     | Tuple(xs) => rewrap(Tuple(fields(xs)))
     | DeferredAp(f, args) =>
       rewrap(DeferredAp(exp(continue, f), fields(args)))
-    /* The argument's type prints as an ascription. */
+    /* An ascription is the only way to write the argument's type. */
     | Fun(p, body, Some(t), _) =>
       let p: Pat.t = {
         term: Asc(p, t),
@@ -210,11 +213,12 @@ let form = (any: Any.t): Any.t => {
      );
 };
 
-/* Equal up to what printing a term and reading it back loses: the same
-   `form`, compared exactly but for annotations. Of those, what joins
-   a hole's pieces counts, as part of what the hole holds: an operator
-   (`1 !!! 2`), or a keyword or the start of one (`1 then 2`, `1 th 2`). The
-   other lexemes spell a literal, a label or a `?`. */
+/* The same `form`, compared exactly but for annotations: floats too, as a
+   correct print has all the digits it takes to read the same one back. Of the
+   annotations, what joins a hole's pieces counts, as part of what the hole
+   holds: an operator (`1 !!! 2`), or a keyword or the start of one
+   (`1 then 2`, `1 th 2`). The other lexemes spell a literal, a label or a
+   `?`. */
 let equal: Equality.equality = {
   let operator = (ann: IdTagged.IdTag.t) =>
     Option.filter(ann.lexeme, ~f=lexeme =>
