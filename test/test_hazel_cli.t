@@ -123,7 +123,7 @@ A file that cannot be read:
 
   $ hazel test absent.hz > out 2> err; echo $?
   1
-  $ sed 's/, open .*//' err
+  $ sed '/^SLOW PARSE/d; s/, open .*//' err
   hazel: Error: ENOENT: no such file or directory
 
 A misused command line is cmdliner's own status:
