@@ -357,11 +357,7 @@ and uexp_to_info_map =
             ~salt="autolabel:field",
             ~source,
             l,
-            IdTagged.derived(
-              ~salt="autolabel:value",
-              source,
-              value_elab.term,
-            ),
+            with_derived_id(~salt="autolabel:value", ~source, value_elab),
           ),
         ]),
       );
@@ -3318,7 +3314,7 @@ and uexp_to_info_map =
       };
     /* The record takes the expression's own id, as a lifted value's does. */
     let source = Exp.rep_id(uexp);
-    let value = IdTagged.derived(~salt="autolabel:value", source, elab.term);
+    let value = with_derived_id(~salt="autolabel:value", ~source, elab);
     let elab_term = rewrap(expand(ana, source, value).term);
     let info: Info.exp = {
       ...info,
