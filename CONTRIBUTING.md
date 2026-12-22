@@ -235,7 +235,7 @@ the PLDI '21 livelits build behind `hazel.org/livelits`, so no push can
 overwrite them.
 
 ## Developer Documentation
-There is some developer documentation available in the `docs` directory, though it is far from complete and comprehensive. 
+Start with [docs/overview.md](docs/overview.md), which maps the `src/` directories and follows a keystroke through the editor, statics and evaluator to the screen. More developer documentation on specific topics is in the `docs` directory, though it is far from complete and comprehensive.
 
 If you are planning to work extensively on Hazel, we recommend getting in touch with Cyrus Omar (comar@umich.edu) and joining the Slack channel, where you can ask questions.
 
