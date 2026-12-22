@@ -1375,6 +1375,26 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
         );
       },
     ),
+    /* The expected class can't be a number's, so the operand decides: the
+       one error is the condition's, not also one under the negation. */
+    test_case(
+      "A negated float where a Bool is expected is float negation",
+      `Quick,
+      () => {
+        let (m, _) =
+          Statics.mk(
+            CoreSettings.on,
+            Builtins.ctx_init(Some(Int)),
+            parse_exp("if - 1.5 then 1 else 2"),
+          );
+        check(
+          int,
+          "static errors",
+          1,
+          List.length(Statics.Map.error_ids(m)),
+        );
+      },
+    ),
     /* Boolean negation is never re-kinded, so checking it mustn't peek at
        its operand: each `!` would double the work. */
     test_case(
