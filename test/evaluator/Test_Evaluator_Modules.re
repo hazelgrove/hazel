@@ -175,6 +175,24 @@ let tests = (
         {|let m = { let y = (let z : Int = ? in z) } in m.y|},
       )
     }),
+    /* The signature's ascription is dropped from both spellings, so each
+       function is cast once, by `m`'s annotation. */
+    test_case(
+      "A signature casts `let f(x) = …` as it does `let f = fun x -> …`",
+      `Quick,
+      () => {
+        let value = def =>
+          parse_and_evaluate(
+            "let m : { let f : Int -> Int } = { " ++ def ++ " } in m",
+          );
+        check(
+          dhexp_typ,
+          "the same value",
+          value("let f = fun x -> x + 1"),
+          value("let f(x) = x + 1"),
+        );
+      },
+    ),
     /* `M : S` casts the module to `S`, as a `let`'s annotation casts its
        definition: `f` returns an Int or fails its cast, here leaving
        `"s" : Int`. Without the cast, the call would return the string. */

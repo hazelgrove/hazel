@@ -295,6 +295,20 @@ let rec collect_type_exports =
    is_signature_ascription recognizes them. */
 let signature_ascription_salt = "module-item-signature";
 
+/* `pat`, a pattern binding `name`, ascribed with the type the signature
+   gives that name, if it gives one. */
+let ascribe_from_signature =
+    (ana_labels: list((Var.t, Typ.t)), name: Var.t, pat: Pat.t)
+    : option(Pat.t) =>
+  List.Assoc.find(ana_labels, name, ~equal=String.equal)
+  |> Option.map(~f=expected_type =>
+       IdTagged.derived(
+         ~salt=signature_ascription_salt,
+         Pat.rep_id(pat),
+         Asc(pat, expected_type): Pat.term,
+       )
+     );
+
 /* Ascribe a module `let` pattern with its expected type from the signature
    (`ana_labels`). For function shorthands (`f(x)`), annotate the function
    name (`(f : T)(x)`) rather than the whole pattern, because `Asc(f(x), T)`
@@ -302,24 +316,15 @@ let signature_ascription_salt = "module-item-signature";
 let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
   switch (Pat.strip_wrappers(pat).term) {
   | Var(name) =>
-    switch (List.Assoc.find(ana_labels, name, ~equal=String.equal)) {
-    | Some(expected_type) =>
-      IdTagged.derived(
-        ~salt=signature_ascription_salt,
-        Pat.rep_id(pat),
-        Asc(pat, expected_type): Pat.term,
-      )
-    | None => pat
-    }
+    ascribe_from_signature(ana_labels, name, pat)
+    |> Option.value(~default=pat)
   | Ap(_) =>
     let rec annotate_name = (p: Pat.t): option(Pat.t) => {
       let (term, rewrap) = Pat.unwrap(p);
       switch (term) {
       | Ap(fn, arg) =>
         annotate_name(fn) |> Option.map(~f=fn => Ap(fn, arg) |> rewrap)
-      | Var(name) =>
-        List.Assoc.find(ana_labels, name, ~equal=String.equal)
-        |> Option.map(~f=expected_type => Pat.fresh(Asc(p, expected_type)))
+      | Var(name) => ascribe_from_signature(ana_labels, name, p)
       | Invalid(_)
       | EmptyHole
       | MultiHole(_)

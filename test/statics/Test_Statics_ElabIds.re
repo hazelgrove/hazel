@@ -369,6 +369,18 @@ let tests = (
     Alcotest.test_case("Elaboration ids persist: [[(a=1)].a]", `Quick, () =>
       no_nested_id_drift("[[(a=1)].a]")
     ),
+    Alcotest.test_case(
+      "Elaboration ids persist: a shorthand function member with a signature",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "let m : { let f : Int -> Int } = { let f(x) = x } in m",
+          "let m : { let f : Int -> Int } = { let f(x) = f(x) } in m",
+        ],
+        ~f=no_nested_id_drift,
+      )
+    ),
     /* Each level of a nested one-field type a value or a pattern is lifted
        into makes up nodes of its own, with ids of their own. */
     Alcotest.test_case(
