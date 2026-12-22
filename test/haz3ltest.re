@@ -71,6 +71,7 @@ let suites =
   keep_shard(
     [
       Test_LazyHydration.tests,
+      Test_DerivationSelection.tests,
       Test_Undo.tests,
       Test_FastParseCorpus.tests,
       Test_FastParse.tests,
