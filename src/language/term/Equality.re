@@ -482,11 +482,25 @@ let equality =
       }
     | (Fun(_), _) => false
     | (Let(p1, e1, e2), Let(p2, e3, e4)) =>
-      switch (pat'(p1, p2)) {
-      | Some(alphas_exp') =>
-        exp(alphas_exp, alphas_typ, e1, e3)
-        && exp(Alphas.combine(alphas_exp', alphas_exp), alphas_typ, e2, e4)
-      | None => false
+      switch (detect_funlet(p1), detect_funlet(p2)) {
+      | (Some(f1), Some(f2)) =>
+        /* Only the function's name is bound in the body. */
+        funlet_defs(alphas_exp, alphas_typ, (f1, e1), (f2, e3))
+        && exp(
+             Alphas.combine(Alphas.singleton(f1.name, f2.name), alphas_exp),
+             alphas_typ,
+             e2,
+             e4,
+           )
+      | (None, None) =>
+        switch (pat'(p1, p2)) {
+        | Some(alphas_exp') =>
+          exp(alphas_exp, alphas_typ, e1, e3)
+          && exp(Alphas.combine(alphas_exp', alphas_exp), alphas_typ, e2, e4)
+        | None => false
+        }
+      | (Some(_), None)
+      | (None, Some(_)) => false
       }
     | (Let(_, _, _), _) => false
     | (Theorem(p1, e1, e2), Theorem(p2, e3, e4)) =>

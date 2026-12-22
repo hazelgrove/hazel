@@ -1023,6 +1023,50 @@ let tests = (
       },
     ),
     test_case(
+      "a let's function shorthand binds its parameters in the definition only",
+      `Quick,
+      () => {
+        /* let <f>(<x>) = <def> in <body> */
+        let program = (f, x, def, body) =>
+          Exp.let_(Pat.ap(Pat.var(f), Pat.var(x)), def, body);
+        let under = (outer, e) => Exp.fn(Pat.var(outer), e, None, None);
+        let eq = Equality.semantic.exp;
+        check(
+          bool,
+          "let f(x) = x in f === let g(y) = y in g",
+          true,
+          eq(
+            program("f", "x", Exp.var("x"), Exp.var("f")),
+            program("g", "y", Exp.var("y"), Exp.var("g")),
+          ),
+        );
+        check(
+          bool,
+          "let f(x) = x in f !== let f(y) = x in f",
+          false,
+          eq(
+            program("f", "x", Exp.var("x"), Exp.var("f")),
+            program("f", "y", Exp.var("x"), Exp.var("f")),
+          ),
+        );
+        /* fun <outer> -> let f(a) = 1 in <body> */
+        let constant = (outer, body) =>
+          under(outer, program("f", "a", Exp.int(1), Exp.var(body)));
+        check(
+          bool,
+          "past the let, a is the argument",
+          true,
+          eq(constant("a", "a"), constant("b", "b")),
+        );
+        check(
+          bool,
+          "past the let, the argument !== a free variable",
+          false,
+          eq(constant("a", "a"), constant("b", "a")),
+        );
+      },
+    ),
+    test_case(
       "a submodule's name is also a type name",
       `Quick,
       () => {
