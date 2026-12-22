@@ -27,6 +27,7 @@ let tests =
     Test_Statics_AlphaRenaming.tests,
     Test_Statics_TypeLoops.tests,
     Test_Statics_EmbeddedTypes.tests,
+    Test_Statics_FamilyMeet.tests,
     Test_Statics_AliasConstructors.tests,
     Test_Statics_Parens.tests,
     Test_Statics_Settling.tests,

@@ -2825,9 +2825,17 @@ let rec meet =
     let+ ty_meet = meet_reduct(reduct);
     equal(reduct, ty_meet) ? ty : ty_meet;
   };
+  /* Whether two applications are of one family, however their heads are
+     written: a name inside a head may be an alias, `N(I(a), P([a]))` for
+     `N(a, P([a]))`, and an argument given in a deferred slot,
+     `T(b, _)([a])` for `T(b, [a])`. The normal forms decide. Unfolding the
+     two instead would never come back to a pair already met when the family
+     calls itself at a changing argument. */
   let same_family = (fn1, fn2) =>
     switch (recursive_head(fn1), recursive_head(fn2)) {
-    | (Some(r1), Some(r2)) => fast_equal(r1, r2)
+    | (Some(r1), Some(r2)) =>
+      fast_equal(r1, r2)
+      || fast_equal(normalize(ctx, r1), normalize(ctx, r2))
     | (None, None)
     | (Some(_), None)
     | (None, Some(_)) => false
