@@ -95,10 +95,12 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (FreeConstructor(c1), FreeConstructor(c2)) => Constructor.equal(c1, c2)
   | (ExplicitNonlabel, ExplicitNonlabel) => true
   | (
-      ExpectationMismatch({ ana: a1, syn: s1 }),
-      ExpectationMismatch({ ana: a2, syn: s2 }),
+      ExpectationMismatch({ ana: a1, syn: s1, written_size: w1 }),
+      ExpectationMismatch({ ana: a2, syn: s2, written_size: w2 }),
     ) =>
-    typ_equal(a1, a2) && typ_equal(s1, s2)
+    typ_equal(a1, a2)
+    && typ_equal(s1, s2)
+    && Option.equal(Int.equal, w1, w2)
   | (Free(v1), Free(v2)) => Var.equal(v1, v2)
   | (InexhaustiveMatch(ms1, ex1), InexhaustiveMatch(ms2, ex2)) =>
     List.equal(equal_mark, ms1, ms2) && Any.fast_equal(ex1, ex2)
@@ -275,6 +277,19 @@ let parse_exp = (s: string) => {
   | None => Alcotest.fail("Failed to parse expression: " ++ s)
   };
 };
+
+let parse_typ = (s: string): Typ.t =>
+  switch (
+    Haz3lcore.Parser.to_segment(s, ~root=Typ)
+    |> Option.bind(~f=Haz3lcore.MakeTerm.for_projection)
+  ) {
+  | Some(Typ(ty)) => ty
+  | Some(
+      Exp(_) | Pat(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) |
+      Any(_),
+    )
+  | None => Alcotest.fail("Failed to parse type: " ++ s)
+  };
 
 let annotate_static_errors = (exp: TermBase.exp_t, info_map: Statics.Map.t) => {
   Grammar.map_exp_annotation(
@@ -543,8 +558,8 @@ let open_signatures_of = (term: Exp.t): list(string) => {
     | InfoExp({ ana, elab_syn_ty, syn_ty, ctx, _ }) =>
       List.iter(~f=check("expression"), [ana, elab_syn_ty, syn_ty]);
       check_ctx("expression", ctx);
-    | InfoPat({ ana, elab_syn_ty, syn_ty, ty, ctx, _ }) =>
-      List.iter(~f=check("pattern"), [ana, elab_syn_ty, syn_ty, ty]);
+    | InfoPat({ ana, syn_ty, ty, ctx, _ }) =>
+      List.iter(~f=check("pattern"), [ana, syn_ty, ty]);
       check_ctx("pattern", ctx);
     | InfoTyp({ ty, ctx, _ }) =>
       check("type", ty);

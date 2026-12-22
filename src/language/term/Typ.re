@@ -1853,8 +1853,14 @@ let rec weak_head_normalize = (~rec_counter, ctx: Ctx.t, ty: t): t =>
           | None => default
           }
         | Some(Prod(tys)) =>
-          /* `P.x`: label of a labeled tuple type. */
-          project_type(tys, l) |> Option.value(~default)
+          /* `P.x`: label of a labeled tuple type. The field is in the
+             program's own form, such as an alias or a tuple type in
+             parentheses. */
+          project_type(tys, l)
+          |> Option.map(
+               ~f=weak_head_normalize(~rec_counter=rec_counter + 1, ctx),
+             )
+          |> Option.value(~default)
         | Some(
             Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Arrow(_) |
             Sum(_) |

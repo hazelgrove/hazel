@@ -24,6 +24,10 @@ let find = (infos: list(Info.t), ~f: Info.t => bool): Info.t =>
     failf("expected one matching info, found %d", List.length(found))
   };
 
+/* Whether [info] is of a type that has an error. */
+let marked_type = (info: Info.t): bool =>
+  Sort.equal(Info.sort_of(info), Typ) && Info.is_error(info);
+
 /* A token as the inspector shows it: its text, the binding a click on it
    jumps to, and the tag shown after it. */
 type token = {
@@ -54,20 +58,15 @@ let plain = (text: string): token => {
   tag: None,
 };
 
-/* The tokens of the inspector's view of [info], in order. A link's target
-   is read by clicking it, and the click must go no further than the link:
-   the view is also shown inside things that are themselves clicked. */
-let inspect = (~sidebar=false, ~text_out=ref(""), info: Info.t): list(token) => {
-  let injected = ref([]);
+/* The inspector's view of [info], or with [sidebar] the problem sidebar's,
+   which reports what is clicked in it to [inject_global]. */
+let view_of = (~sidebar=false, ~inject_global, info: Info.t): H.t => {
   let globals =
     Web.Globals.Model.{
       ...init(~settings=Web.Settings.Model.init, ()),
-      inject_global: action => {
-        injected := [action, ...injected^];
-        Ui_effect.Ignore;
-      },
+      inject_global,
     };
-  let view =
+  H.unsafe_convert_exn(
     sidebar
       ? Web.ProblemSidebar.problem_status_view(~globals, info)
       : (
@@ -115,7 +114,25 @@ let inspect = (~sidebar=false, ~text_out=ref(""), info: Info.t): list(token) => 
         | Secondary(_) =>
           fail("the inspector's type views show types and binders")
         }
-      );
+      ),
+  );
+};
+
+/* The tokens of the inspector's view of [info], in order. A link's target
+   is read by clicking it, and the click must go no further than the link:
+   the view is also shown inside things that are themselves clicked. */
+let inspect = (~sidebar=false, ~text_out=ref(""), info: Info.t): list(token) => {
+  let injected = ref([]);
+  let view =
+    view_of(
+      ~sidebar,
+      ~inject_global=
+        action => {
+          injected := [action, ...injected^];
+          Ui_effect.Ignore;
+        },
+      info,
+    );
   let jumps_to = (link: H.t): Id.t => {
     injected := [];
     let stopped = ref(false);
@@ -165,9 +182,8 @@ let inspect = (~sidebar=false, ~text_out=ref(""), info: Info.t): list(token) => 
           : go(~jumps_to=link, child)
       );
     };
-  let node = H.unsafe_convert_exn(view);
-  text_out := H.inner_text(node);
-  go(~jumps_to=None, node);
+  text_out := H.inner_text(view);
+  go(~jumps_to=None, view);
 };
 
 /* The id of the binder of type [name] that is bound where [name] already
@@ -465,6 +481,76 @@ let tests = (
                  ),
             );
           },
+        );
+      },
+    ),
+    test_case(
+      "a part of an ascribed type that does not fit shows both types",
+      `Quick,
+      () => {
+        let marked =
+          find(
+            infos("let x : (Int, Int) = (? : (String, Int)) in x"),
+            ~f=marked_type,
+          );
+        check(
+          list(string),
+          "the types shown",
+          ["String", "Int"],
+          inspect(marked)
+          |> List.map(~f=t => t.text)
+          |> List.filter(~f=t =>
+               String.equal(t, "String") || String.equal(t, "Int")
+             ),
+        );
+      },
+    ),
+    test_case(
+      "an ascribed tuple type of the wrong size says so in words",
+      `Quick,
+      () => {
+        let marked =
+          find(
+            infos("let x : (Int, Int) = (? : (Int, Int, Int)) in x"),
+            ~f=marked_type,
+          );
+        let shown =
+          H.inner_text(
+            view_of(~inject_global=_ => Ui_effect.Ignore, marked),
+          );
+        check(
+          bool,
+          "shows the size mismatch in: " ++ shown,
+          true,
+          String.is_substring(
+            shown,
+            ~substring="Expecting a tuple of 2 elements but got 3 elements",
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a tuple of the wrong size is counted with its repeated labels",
+      `Quick,
+      () => {
+        let message = "Expecting a tuple of 3 elements but got 2 elements";
+        let tuple =
+          find(infos("let x : (Int, Int, Int) = (a=1, a=2) in x"), ~f=info =>
+            String.equal(
+              message,
+              Haz3lcore.ErrorPrint.string_of_marks(
+                info,
+                Info.marks_of(info),
+              ),
+            )
+          );
+        let shown =
+          H.inner_text(view_of(~inject_global=_ => Ui_effect.Ignore, tuple));
+        check(
+          bool,
+          "shows the size mismatch in: " ++ shown,
+          true,
+          String.is_substring(shown, ~substring=message),
         );
       },
     ),

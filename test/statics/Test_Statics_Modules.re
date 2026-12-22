@@ -558,7 +558,7 @@ let test_error_shorthand_parameter_hole_does_not_assume =
    destructuring patterns, so a problem is reported where it is. */
 let is_atom_vs = (ana_cls, syn_cls, m: Language.Mark.t) =>
   switch (m) {
-  | ExpectationMismatch({ ana, syn }) =>
+  | ExpectationMismatch({ ana, syn, _ }) =>
     switch (Language.Typ.term_of(ana), Language.Typ.term_of(syn)) {
     | (Atom(a), Atom(s)) =>
       Language.Atom.equal_cls(a, ana_cls)
@@ -2039,6 +2039,7 @@ m.v(1)|},
     | ExpectationMismatch({
         ana: { term: Var(t), _ },
         syn: { term: Atom(Int), _ },
+        _,
       }) =>
       String.equal(Language.TyVar.written(t), "T")
     | _ => false,
@@ -2274,7 +2275,7 @@ let test_member_before_type_member_mismatch =
     "A member declared before the signature's type member is checked against the outer one",
     {|type T = Bool in module M : { let x : T; type T = Int } = { type T = Int; let x = 1 } in M.x|},
     fun
-    | ExpectationMismatch({ ana, syn }) =>
+    | ExpectationMismatch({ ana, syn, _ }) =>
       switch (Language.Typ.term_of(ana), Language.Typ.term_of(syn)) {
       | (Atom(Bool), Atom(Int)) => true
       | _ => false
@@ -2291,6 +2292,7 @@ let test_nested_member_keeps_outer_meaning =
     | ExpectationMismatch({
         ana: { term: Atom(Int), _ },
         syn: { term: Var(u), _ },
+        _,
       }) =>
       String.equal(Language.TyVar.written(u), "U")
     | _ => false,
@@ -2656,9 +2658,12 @@ let test_rec_signature_binder_is_closed =
 
 /* ===== ANNOTATED MEMBERS ===== */
 
+/* The annotation `Bool` in `let x : Bool`: an ascription that does not fit
+   what is expected is marked on the part of its written type that does
+   not fit, here all of it. */
 let is_annotation: Language.Info.t => bool =
   fun
-  | InfoPat({ user_term: { term: Asc(_), _ }, _ }) => true
+  | InfoTyp({ user_term: { term: Atom(Bool), _ }, _ }) => true
   | _ => false;
 
 let test_annotated_member_checked_against_signature =

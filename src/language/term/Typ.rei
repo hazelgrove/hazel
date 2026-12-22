@@ -44,6 +44,10 @@ let term_of: t => term;
 
 let unwrap: t => (term, term => t);
 
+/* Parens and Projector are transparent: code that inspects the head or
+   shape of a type without normalizing it must look through them. */
+let strip_wrappers: t => t;
+
 let rep_id: t => Id.t;
 
 let fresh: term => t;
@@ -220,6 +224,12 @@ let bind_tvar:
 /* ctx extended with [tp] bound as [name]: a binder bind_tvar has already
    named. */
 let bind_named: (Ctx.t, ~name: TyVar.t, TPat.t, Ctx.kind) => Ctx.t;
+
+/* The binder two binding forms compared under one are both shown with:
+   the second's, unless only the first names a variable. Their bodies refer
+   to it by number, so neither is renamed: open it with open_binder to read
+   both bodies under it. */
+let shared_binder: (TPat.t, TPat.t) => TPat.t;
 
 /* Bind a value written as [name], named by its site, [id], as a type
    variable is, so a type's path root (`m` in `m.T`) names one binding

@@ -190,11 +190,17 @@ let core_mark_err_view =
   let view_type = view_type(~globals, ~ctx);
   let view_any = view_any(~globals);
   let ana = Statics.ana_skip_explicit_nonlabel(ana);
-  let shape_mismatch = (~ana, ~syn) =>
-    LabeledTupleStaticsHelpers.shape_mismatch_message(ctx, ~ana, ~syn)
+  let shape_mismatch = (~written_size, ~ana, ~syn) =>
+    LabeledTupleStaticsHelpers.shape_mismatch_message(
+      ~written_size?,
+      ctx,
+      ~ana,
+      ~syn,
+    )
     |> Option.map(~f=message => [text(message)]);
-  let expectation_view = (~ana: Typ.t, ~syn: Typ.t) =>
-    switch (shape_mismatch(~ana, ~syn), syn.term, ana.term) {
+  let expectation_view =
+      (~written_size: option(int), ~ana: Typ.t, ~syn: Typ.t) =>
+    switch (shape_mismatch(~written_size, ~ana, ~syn), syn.term, ana.term) {
     | (Some(message), _, _) => message
     | (None, Label(syn_l), Label(an_label)) => [
         code(syn_l),
@@ -276,7 +282,7 @@ let core_mark_err_view =
       switch (
         malformed_labels,
         duplicate_labels,
-        shape_mismatch(~ana, ~syn=typ),
+        shape_mismatch(~written_size=None, ~ana, ~syn=typ),
       ) {
       | ([], [], Some(message)) => message
       | _ =>
@@ -312,7 +318,8 @@ let core_mark_err_view =
       ]
     | CompareFun(c) =>
       parts_view(~view_type, Haz3lcore.ErrorPrint.compare_fun_parts(c))
-    | ExpectationMismatch({ ana, syn }) => expectation_view(~ana, ~syn)
+    | ExpectationMismatch({ ana, syn, written_size }) =>
+      expectation_view(~written_size, ~ana, ~syn)
     | NoMeet(PolyEq, tys)
     | NoMeet(_, tys) when Typ.is_syn_switch(ana) => [
         text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
@@ -331,7 +338,9 @@ let core_mark_err_view =
       | None =>
         switch (ana.term, syn.term) {
         | (Label(_), _) => [text("Malformed Label: "), view_any(Typ(syn))]
-        | _ => expectation_view(~ana, ~syn)
+        /* Only a label has a message of its own. The general one shows the
+           two types, whatever their forms. */
+        | _ => expectation_view(~written_size=None, ~ana, ~syn)
         }
       };
     | ExplicitNonlabel => [text("Type error")]
@@ -707,7 +716,57 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
     parts_view(~view_type, Haz3lcore.ErrorPrint.want_module_parts(name, typ))
   | TypFreePathRoot(name) =>
     parts_view(~view_type, Haz3lcore.ErrorPrint.free_path_root_parts(name))
-  | _ => [text("Type error")]
+  | ExpectationMismatch({ ana, syn, written_size }) =>
+    switch (
+      LabeledTupleStaticsHelpers.shape_mismatch_message(
+        ~written_size?,
+        ctx,
+        ~ana,
+        ~syn,
+      )
+    ) {
+    | Some(message) => [text(message)]
+    | None => [
+        view_type(~together=[syn, ana], syn),
+        text("inconsistent with expected type"),
+        view_type(~together=[syn, ana], ana),
+      ]
+    }
+  /* Not marks statics puts on a type. */
+  | BuiltinError(_)
+  | Free(_)
+  | IsBadPartialAp(_)
+  | InexhaustiveMatch(_)
+  | InvalidUseMode(_)
+  | BadTrivAp(_)
+  | DotOperatorRequiresTuple
+  | TupleExtensionRequiresTuples
+  | LabelNotFound(_)
+  | BadOperator(_)
+  | BadLivelitModel(_)
+  | BadTheorem(_)
+  | IsLivelitName(_)
+  | BadLabel(_)
+  | UnexpectedLabelSort(_)
+  | ExplicitNonlabel
+  | TPatShadowsType(_)
+  | TPatNotAVar(_)
+  | TupleLabelError(_)
+  | IsDeferral(_)
+  | FreeConstructor(_)
+  | CtrPatMissingArg(_)
+  | CompareFun(_)
+  | NoMeet(_)
+  | Redundant
+  | ExpectedConstructor
+  | IsMulti
+  | SigLetNotAName
+  | ModuleMissingMembers(_)
+  | ModuleExtraMembers(_)
+  | ModuleMemberNotFound(_)
+  | ModuleMemberIsType(_)
+  | SigDuplicateMember(_)
+  | DuplicateVar(_) => [text("Type error")]
   };
 };
 
