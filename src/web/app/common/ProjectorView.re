@@ -14,10 +14,13 @@ let offside_offset = 4; /* Num characters offset to the right of the end of the 
 
 /* Cache projector view results to avoid expensive P.view() calls
  * when statics/dynamics haven't changed (e.g. during debounced typing).
- * Per-projector cache keyed on map identity + status + model. Handles
- * multiple editors calling into the same cache without thrashing. */
+ * Per-projector cache keyed on map identity + syntax + status + model.
+ * The syntax is needed because an edit to whitespace or comments alone can
+ * leave the statics map as it was, yet a view may draw them (Fold does).
+ * Handles multiple editors calling into the same cache without thrashing. */
 module ViewCache = {
   type entry = {
+    syntax: Segment.t,
     statics_map: Language.Statics.Map.t,
     dynamics_map: Language.Dynamics.Map.t,
     sample_focus: Language.Sample.Focus.t,
@@ -34,6 +37,7 @@ module ViewCache = {
   let lookup =
       (
         id,
+        ~syntax,
         ~statics_map,
         ~dynamics_map,
         ~sample_focus,
@@ -47,6 +51,8 @@ module ViewCache = {
     | Some(e)
         when
           phys_equal(e.statics_map, statics_map)
+          /* compare, unlike equal, stops where the two are shared. */
+          && compare(e.syntax, syntax) == 0
           && phys_equal(e.dynamics_map, dynamics_map)
           && Language.Sample.Focus.equal(e.sample_focus, sample_focus)
           && CachedSyntax.elaborated_phys_eq(e.elaborated, elaborated)
@@ -61,6 +67,7 @@ module ViewCache = {
   let store =
       (
         id,
+        ~syntax,
         ~statics_map,
         ~dynamics_map,
         ~sample_focus,
@@ -74,6 +81,7 @@ module ViewCache = {
       cache,
       ~key=id,
       ~data={
+        syntax,
         statics_map,
         dynamics_map,
         sample_focus,
@@ -475,6 +483,7 @@ let mk_view =
   switch (
     ViewCache.lookup(
       p.id,
+      ~syntax=info.syntax,
       ~statics_map,
       ~dynamics_map,
       ~sample_focus,
@@ -529,6 +538,7 @@ let mk_view =
       });
     ViewCache.store(
       p.id,
+      ~syntax=info.syntax,
       ~statics_map,
       ~dynamics_map,
       ~sample_focus,
