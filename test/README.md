@@ -72,9 +72,9 @@ shard's own numbering.
   output. So does passing `run_tests` any argument other than `--show-skips`,
   `-q` or `--quick-tests` (Alcotest has no `--quick`).
   Arguments or `ALCOTEST_*` variables that Alcotest rejects fail with its own
-  exit status, 124. A run that starts no test fails too, unless it asked for
-  `--help` or a list. One shard of a split run may start none; the run then
-  fails only if no shard ran a test.
+  exit status, 124, or with 1 if the run was split. A run that starts no test
+  fails too, unless it asked for `--help` or a list. One shard of a split run
+  may start none; the run then fails only if no shard ran a test.
 
 State that outlives a test, such as a global cache, is only shared with the
 other tests in the same shard, so a test must neither rely on an earlier one
