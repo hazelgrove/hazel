@@ -297,19 +297,27 @@ test('the summary line is shown under GitHub Actions', () => {
   assert.match(stdout, /^shard 1\/2: 11 tests run\.$/m);
 });
 
-// The real haz3ltest.bc.js, which dune names. No test here runs a case of it.
+// The real haz3ltest.bc.js, which dune names.
 const { REAL_TEST_JS, REAL_IDB_STUB } = process.env;
 const real = {
   skip: !(REAL_TEST_JS && REAL_IDB_STUB) && 'run through dune for this',
 };
 
 function runReal(args, env = {}) {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-'));
+  // Four directories down, so no test finds the repository's files from here.
+  const cwd = path.join(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-')), 'a/b/c/d');
+  fs.mkdirSync(cwd, { recursive: true });
   const inherited = { ...process.env };
+  // These would change which tests run.
   delete inherited.HAZEL_TEST_SHARD;
+  delete inherited.ALCOTEST_QUICK_TESTS;
+  delete inherited.ALCOTEST_TAGS;
   const report = path.join(cwd, 'junit_tests.xml');
-  // A file, as in run_node.sh.
+  // Files, as in run_node.sh.
+  const stdout = path.join(cwd, 'stdout');
   const stderr = path.join(cwd, 'stderr');
+  const out = fs.openSync(stdout, 'w');
   const fd = fs.openSync(stderr, 'w');
   const { status, signal } = spawnSync(
     process.execPath,
@@ -317,13 +325,15 @@ function runReal(args, env = {}) {
       path.resolve(REAL_TEST_JS), ...args],
     {
       cwd,
-      stdio: ['ignore', 'ignore', fd],
+      stdio: ['ignore', out, fd],
       env: { ...inherited, HAZEL_JUNIT_PATH: report, ...env },
     });
+  fs.closeSync(out);
   fs.closeSync(fd);
   return {
     status,
     signal,
+    stdout: fs.readFileSync(stdout, 'utf8'),
     stderr: fs.readFileSync(stderr, 'utf8').slice(-2000),
     xml: fs.existsSync(report) ? fs.readFileSync(report, 'utf8') : null,
   };
@@ -375,6 +385,20 @@ test('an empty shard fails if Alcotest rejects how it was run', real, () => {
 test('a whole run in which no test ran fails', real, () => {
   const { stderr } = expectReal(2, [], { ALCOTEST_TAGS: '-quick,-slow' });
   assert.match(stderr, /no tests ran/);
+});
+
+// merge_junit.js passes reports that count failures, so CI depends on this.
+test('a failing test fails the runner', real, () => {
+  // BrowserCheck reads index.html, which is not to be found from here.
+  for (const env of [{}, { HAZEL_TEST_SHARD: '0/2' }]) {
+    const { stdout, xml } = expectReal(1, ['test', '^BrowserCheck$'], env);
+    // If the runner does not exit after its report, Alcotest runs the suite
+    // again and the status is that run's, which no report shows.
+    assert.equal(stdout.match(/\btests? run\./g).length, 1, stdout);
+    const { failures, errors } = parse(xml).counts;
+    // A filter that matched no test would exit with 1 too.
+    assert.ok(failures + errors > 0, 'no BrowserCheck test failed');
+  }
 });
 
 test('only well-formed requests for information pass', real, () => {

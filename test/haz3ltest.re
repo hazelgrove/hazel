@@ -225,8 +225,8 @@ let run_suites = () => {
     Stdlib.exit(2);
   };
 
-  /* Must be last, and is the only thing that turns a failing test into a non-zero
-     exit status. */
+  /* Must be last: it exits with the status of the run reported above. If this
+     function returned instead, Alcotest would run the suite a second time. */
   exit_with_test_status();
 };
 
