@@ -31,9 +31,12 @@ let run_hazel = path => {
   print_endline(Print.print(evaluated));
 };
 
+/* Code indentation is recomputed by the pretty printer; a multiline
+   comment's continuation rows keep their place relative to its `#`. */
 let strip_leading_whitespace = (s: string): string => {
-  let lines = String.split(s, ~on='\n');
-  let stripped = List.map(~f=String.strip, lines);
+  let lines =
+    String.split(Haz3lcore.Token.trim_leading_code_whitespace(s), ~on='\n');
+  let stripped = List.map(~f=String.rstrip, lines);
   String.concat(~sep="\n", stripped);
 };
 
@@ -193,7 +196,7 @@ let extract_source_text =
     (~source: string, ~measured: Haz3lcore.Measured.t, id: Util.Id.t)
     : option(string) => {
   switch (Haz3lcore.Measured.find_by_id(id, measured)) {
-  | Some({origin, last}) =>
+  | Some({ origin, last }) =>
     let lines = Diagnostic.lines_of_string(source);
     if (origin.row >= 0 && origin.row < Array.length(lines)) {
       if (origin.row == last.row) {
@@ -229,7 +232,7 @@ let format_test_result =
   let status = TestMap.joint_status(reports);
   let hint =
     switch (reports) {
-    | [{hint, _}, ..._] when hint != "No hint available." => Some(hint)
+    | [{ hint, _ }, ..._] when hint != "No hint available." => Some(hint)
     | _ => None
     };
 
@@ -247,7 +250,7 @@ let format_test_result =
     /* Get line number */
     let location =
       switch (Haz3lcore.Measured.find_by_id(id, measured)) {
-      | Some({origin, _}) => "line " ++ string_of_int(origin.row + 1)
+      | Some({ origin, _ }) => "line " ++ string_of_int(origin.row + 1)
       | None => "unknown location"
       };
 
@@ -260,10 +263,8 @@ let format_test_result =
 
     /* Get source text */
     let source_text =
-      switch (extract_source_text(~source, ~measured, id)) {
-      | Some(text) => text
-      | None => "<source unavailable>"
-      };
+      extract_source_text(~source, ~measured, id)
+      |> Option.value(~default="<source unavailable>");
 
     Some(status_str ++ " [" ++ location ++ hint_str ++ "]: " ++ source_text);
   };

@@ -6,7 +6,9 @@ open Test_Evaluator_Prelude;
    budget, so that CI fails on a performance regression.
 
    The work is the steps the evaluator's trampoline actually takes
-   (Evaluator.evaluate_counting_work). A count, not a time: it is the same
+   (Evaluator.evaluate_counting_work), and the nodes it builds (each term
+   made fresh, copied or rewrapped, IdTagged.built): a step that copies a
+   whole value is one step but many nodes. Counts, not times: it is the same
    on every machine and every run, so a budget can fail CI without false
    alarms. Wall time on GitHub's shared runners varies by 10-40% from run
    to run, too much to fail a build on. What a count cannot see is a step
@@ -20,11 +22,13 @@ open Test_Evaluator_Prelude;
 let replace_int_lit = Test_Evaluator_Incremental.replace_int_lit;
 
 /* Evaluate as the eval worker does, with the incremental cache of a
-   previous run if there is one: the result, the cache, and the work. */
-let work =
+   previous run if there is one: the result, the cache, and the work (its
+   steps, and the nodes it built). */
+let work_and_nodes =
     (~prev: EvaluatorState.incr_eval=IncrEval.empty, exp: Exp.t)
-    : (Exp.t, EvaluatorState.incr_eval, int) => {
+    : (Exp.t, EvaluatorState.incr_eval, int, int) => {
   let (elab, eval_info) = StandaloneProgram.prepare(exp);
+  let before = IdTagged.built^;
   let ((result, state), steps) =
     Evaluator.evaluate_counting_work(
       ~prev,
@@ -32,26 +36,42 @@ let work =
       ~env=Builtins.env_init,
       elab,
     );
-  (result, state.incr_eval, steps);
+  (result, state.incr_eval, steps, IdTagged.built^ - before);
+};
+let work = (~prev=?, exp: Exp.t): (Exp.t, EvaluatorState.incr_eval, int) => {
+  let (result, cache, steps, _) = work_and_nodes(~prev?, exp);
+  (result, cache, steps);
 };
 
-let within_budget = (name: string, ~budget: int, steps: int): unit => {
+type work_kind =
+  | Steps
+  | Nodes;
+
+let within_budget =
+    (name: string, ~what=Steps, ~budget: int, count: int): unit => {
+  let what =
+    switch (what) {
+    | Steps => "steps"
+    | Nodes => "nodes"
+    };
   /* in the test's log, so a run shows where each count stands */
-  Printf.printf("PERF %s: %d steps (budget %d)\n", name, steps, budget);
-  if (steps > budget) {
+  Printf.printf("PERF %s: %d %s (budget %d)\n", name, count, what, budget);
+  if (count > budget) {
     failf(
-      "%s: %d steps, over its budget of %d. A performance regression: find it, or raise the budget, with the reason in the commit.",
+      "%s: %d %s, over its budget of %d. A performance regression: find it, or raise the budget, with the reason in the commit.",
       name,
-      steps,
+      count,
+      what,
       budget,
     );
-  } else if (steps * 4 < budget * 3) {
+  } else if (count * 4 < budget * 3) {
     failf(
-      "%s: %d steps, more than a quarter under its budget of %d. An improvement: lower the budget to about %d.",
+      "%s: %d %s, more than a quarter under its budget of %d. An improvement: lower the budget to about %d.",
       name,
-      steps,
+      count,
+      what,
       budget,
-      steps * 11 / 10,
+      count * 11 / 10,
     );
   };
 };
@@ -96,11 +116,17 @@ total + k|},
     rounds,
   );
 
+/* Parsed once, shared by the tests that budget it */
+let benchmark = lazy(parse_exp(program(~rounds=3, ~fib=10)));
+
 let cold_test = () => {
-  let (result, _, steps) = work(parse_exp(program(~rounds=3, ~fib=10)));
+  let (result, _, steps) = work(Lazy.force(benchmark));
   check(dhexp_typ, "the program's value", parse_exp("6085"), result);
-  /* 206,834 steps on 2026-10-12 */
-  within_budget("cold run", ~budget=227_000, steps);
+  /* 206,834 steps on 2026-10-12; 96,438 on 2026-11-03, once a value
+     already done no longer bounces through the trampoline and a bind
+     that only passes a value through is skipped; 96,444 on 2026-12-12,
+     after merging dev */
+  within_budget("cold run", ~budget=106_000, steps);
 };
 
 /* An edit after all the work, to a literal nothing else reads: the
@@ -109,13 +135,14 @@ let cold_test = () => {
    everything (the woods' 610,670 steps on every change), invisible to
    tests that check only the answer. */
 let edit_test = () => {
-  let exp = parse_exp(program(~rounds=3, ~fib=10));
+  let exp = Lazy.force(benchmark);
   let (_, prev, cold) = work(exp);
   let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
   let (result, _, steps) = work(~prev, edited);
   check(dhexp_typ, "the edited program's value", parse_exp("7085"), result);
-  /* 378 steps on 2026-10-12: `total` reused */
-  within_budget("re-run after an edit", ~budget=420, steps);
+  /* 378 steps on 2026-10-12: `total` reused; 270 on 2026-11-03, with
+     fewer trampoline bounces */
+  within_budget("re-run after an edit", ~budget=300, steps);
   /* whatever the budgets, an edit like this costs a small part of a run */
   check(
     bool,
@@ -127,6 +154,78 @@ let edit_test = () => {
     true,
     steps * 20 < cold,
   );
+};
+
+/* The nodes a cold run and a re-run build: what the step budgets above
+   count, counted as nodes */
+let nodes_test = () => {
+  let exp = Lazy.force(benchmark);
+  let (_, prev, _, cold) = work_and_nodes(exp);
+  /* 17,738 nodes on 2026-12-20, after merging dev (#3011: the one
+     Substitution.in_exp an evaluation makes, Evaluator.finish's, first
+     walks its value for Exp.free_vars, with map_term, one node more).
+     17,737 on 2026-12-18, with the nodes built through
+     IdTagged.FreshGrammar counted (301 of them; 17,436 without). 17,466 on 2026-12-14, map_term's rebuilds counted (17,464
+     without, 2026-10-16) */
+  within_budget("nodes: cold run", ~what=Nodes, ~budget=19_500, cold);
+  let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
+  let (_, _, _, rerun) = work_and_nodes(~prev, edited);
+  /* 800 nodes on 2026-12-20, after merging dev (#3011, as above). 799
+     on 2026-12-18, with the nodes built through IdTagged.FreshGrammar
+     counted (52 of them). 747 on 2026-12-14,
+     map_term's rebuilds counted: the re-run copies subtrees with
+     map_term, which the count missed (90 without, 2026-10-16) */
+  within_budget(
+    "nodes: re-run after an edit",
+    ~what=Nodes,
+    ~budget=880,
+    rerun,
+  );
+};
+
+/* A list of labeled tuples passed again and again through a typed
+   parameter, the tail at each call too: data that already has the type
+   should cross as itself (#2679). Before #2679 each crossing copied the
+   list, cell by cell and field by field: one step, so the step budgets
+   cannot see it. Measured 2026-10-16, before #2679 this program took
+   the same 195,319 steps but built 27,777 nodes, not 21,155, and would
+   fail its budget. */
+let typed_rows = (~n: int, ~passes: int) =>
+  Printf.sprintf(
+    {|let rows : [(a=Int, b=Int)] = [%s] in
+let count : [(a=Int, b=Int)] -> Int =
+  fun xs ->
+    case xs
+    | [] => 0
+    | _::tl => 1 + count(tl)
+    end
+in
+let go : Int -> Int =
+  fun i -> if i == 0 then 0 else count(rows) + go(i - 1)
+in
+go(%d)|},
+    String.concat(
+      ~sep=", ",
+      List.init(n, ~f=i => Printf.sprintf("(a=%d, b=%d)", i, i * 2)),
+    ),
+    passes,
+  );
+
+let typed_test = () => {
+  let (result, _, steps, nodes) =
+    work_and_nodes(parse_exp(typed_rows(~n=100, ~passes=10)));
+  check(dhexp_typ, "the program's value", parse_exp("1000"), result);
+  /* 195,319 steps on 2026-10-16: the same with or without #2679, which is
+     the point of the nodes budget above, but a step regression here
+     should still fail. 92,469 on 2026-12-18, after merging dev: a value
+     already done no longer bounces through the trampoline (#2793), as
+     in the cold run */
+  within_budget("typed rows", ~budget=102_000, steps);
+  /* 21,164 nodes on 2026-12-20, after merging dev (#3011, as in the
+     cold run). 21,163 on 2026-12-18, with the nodes built through
+     IdTagged.FreshGrammar counted (21 of them; 21,142 without). 21,157 on 2026-12-14, with #2679 and map_term's rebuilds
+     counted (21,155 without, 2026-10-16) */
+  within_budget("nodes: typed rows", ~what=Nodes, ~budget=23_300, nodes);
 };
 
 /* The performance report's work counter (bench/perf_work.re) counts under
@@ -153,15 +252,75 @@ let limited_test = () => {
   check(option(int), "over the limit: none", None, limited(steps / 2));
 };
 
+/* The node budgets above count what FreshGrammar builds (a few hundred of
+   their nodes), too few to fail them if that count went missing: check it
+   exactly. One node per constructor, whether the annotation is the default
+   (a fresh id) or given, as Grammar.Factory asks for the default either
+   way. */
+let fresh_grammar_test = () => {
+  let delta = (build: unit => _): int => {
+    let before = IdTagged.built^;
+    ignore(build());
+    IdTagged.built^ - before;
+  };
+  let ann = IdTagged.IdTag.fresh();
+  check(
+    int,
+    "an expression, default annotation",
+    1,
+    delta(() => IdTagged.FreshGrammar.Exp.int(1)),
+  );
+  check(
+    int,
+    "an expression, given annotation",
+    1,
+    delta(() => IdTagged.FreshGrammar.Exp.int(~ann, 1)),
+  );
+  check(
+    int,
+    "a type, default annotation",
+    1,
+    delta(() => IdTagged.FreshGrammar.Typ.bool()),
+  );
+  check(
+    int,
+    "a type, given annotation",
+    1,
+    delta(() => IdTagged.FreshGrammar.Typ.bool(~ann, ())),
+  );
+  check(
+    int,
+    "an ascription and its type, defaults",
+    3,
+    delta(() =>
+      IdTagged.FreshGrammar.Exp.asc(
+        IdTagged.FreshGrammar.Exp.bool(true),
+        IdTagged.FreshGrammar.Typ.bool(),
+      )
+    ),
+  );
+};
+
 let tests = (
   "PerfBudgets",
   [
     test_case("Cold run: steps within budget", `Quick, cold_test),
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),
+    test_case("Cold run and re-run: nodes within budget", `Quick, nodes_test),
+    test_case(
+      "Typed rows crossing a typed parameter: steps and nodes within budget",
+      `Quick,
+      typed_test,
+    ),
     test_case(
       "Counting under a step limit: same count, or none",
       `Quick,
       limited_test,
+    ),
+    test_case(
+      "FreshGrammar: one node per constructor, any annotation",
+      `Quick,
+      fresh_grammar_test,
     ),
   ],
 );
