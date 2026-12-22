@@ -419,7 +419,8 @@ let map_stitched = (f: (pos, 'a) => 'b, s: stitched('a)): stitched('b) => {
 };
 
 /* `None` when `pos` names no cell: an abbreviation node, or a position the
-   trees no longer reach (e.g. a selection that outlived a tree-shape edit). */
+   trees no longer reach (e.g. a worker result that outlived a tree-shape
+   edit). */
 let get_stitched_opt = (pos, s: stitched('a)): option('a) =>
   switch (pos) {
   | Prelude => Some(s.prelude)

@@ -89,6 +89,8 @@ module Selection: {
     | TextBox
     | InCell(DerivationExercise.pos, CellEditor.Selection.t);
   let pos_of: t => option(DerivationExercise.pos);
+  /** `selection`, moved to a cell of `Model.t` if it names none. */
+  let clamp: (~selection: t, Model.t) => t;
   let get_cursor_info:
     (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
     Cursor.cursor(Update.t);

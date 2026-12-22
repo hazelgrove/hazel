@@ -532,14 +532,21 @@ module Selection = {
     | TextBox => None
     | InCell(pos, _) => Some(pos);
 
+  /* A tree-shape edit, or a switch to another derivation, can leave a selection
+     naming no cell. Move it to one that exists, as MapEditor does `model.pos`. */
+  let clamp = (~selection: t, model: Model.t): t =>
+    switch (selection) {
+    | TextBox => TextBox
+    | InCell(pos, s) =>
+      InCell(DerivationExercise.farthest_pos(pos, model.editors), s)
+    };
+
   let get_cursor_info =
       (~inject: Update.t => Ui_effect.t(unit), ~selection: t, model: Model.t)
       : cursor(Update.t) => {
     switch (selection) {
     | TextBox => empty
     | InCell(pos, s) =>
-      /* The selection outlives tree-shape edits (deleting or popping out an
-         abbreviation), so its pos may no longer name a cell. */
       switch (DerivationExercise.get_stitched_opt(pos, model.cells)) {
       | None => empty
       | Some(cell_editor) =>
