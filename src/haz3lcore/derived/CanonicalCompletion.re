@@ -580,6 +580,9 @@ let opener_schedule =
   if (List.is_empty(leading_incomplete)) {
     [];
   } else {
+    /* The opener's span can be the whole segment, so List.nth would be
+       quadratic. */
+    let pieces = Array.of_list(subseg);
     let index_of = (t: Tile.t) => {
       let rec go = (i, ps) =>
         switch (ps) {
@@ -659,10 +662,12 @@ let opener_schedule =
       let rec go = j =>
         j < b
         && (
-          switch (List.nth(subseg, j)) {
-          | Some(Piece.Secondary(sec)) when Secondary.is_linebreak(sec) =>
-            true
-          | _ => go(j + 1)
+          switch (pieces[j]) {
+          | Secondary(sec) when Secondary.is_linebreak(sec) => true
+          | Secondary(_)
+          | Grout(_)
+          | Tile(_)
+          | Projector(_) => go(j + 1)
           }
         );
       go(a + 1);
@@ -678,9 +683,11 @@ let opener_schedule =
         let w = List.fold_left(~f=max, ~init=at, walls) + 1;
         let rec skip = j =>
           j < idx
-            ? switch (List.nth(subseg, j)) {
-              | Some(Piece.Secondary(_)) => skip(j + 1)
-              | _ => j
+            ? switch (pieces[j]) {
+              | Secondary(_) => skip(j + 1)
+              | Grout(_)
+              | Tile(_)
+              | Projector(_) => j
               }
             : j;
         skip(w);
@@ -705,9 +712,11 @@ let opener_schedule =
               ? j : fit(j + 1);
           let rec skip = j =>
             j < idx
-              ? switch (List.nth(subseg, j)) {
-                | Some(Piece.Secondary(_)) => skip(j + 1)
-                | _ => j
+              ? switch (pieces[j]) {
+                | Secondary(_) => skip(j + 1)
+                | Grout(_)
+                | Tile(_)
+                | Projector(_) => j
                 }
               : j;
           let j = fit(at);
@@ -743,9 +752,12 @@ let opener_schedule =
           let candidates =
             List.init(max(idx - at, 0), ~f=k => at + k)
             |> List.filter(~f=j =>
-                 switch (List.nth_exn(subseg, j)) {
-                 | Piece.Grout({ shape: Concave, _ }) => true
-                 | _ => false
+                 switch (pieces[j]) {
+                 | Grout({ shape: Concave, _ }) => true
+                 | Grout({ shape: Convex, _ })
+                 | Tile(_)
+                 | Secondary(_)
+                 | Projector(_) => false
                  }
                )
             |> List.filter(~f=j => {
@@ -786,11 +798,14 @@ let opener_schedule =
         let candidates =
           List.init(max(idx - at, 0), ~f=k => at + k)
           |> List.filter_map(~f=j =>
-               switch (List.nth_exn(subseg, j)) {
-               | Piece.Tile({ children: [], _ } as t) as pc
+               switch (pieces[j]) {
+               | Tile({ children: [], _ } as t) as pc
                    when Tile.arity(t) == 1 =>
                  Some((j, pc))
-               | _ => None
+               | Tile(_)
+               | Grout(_)
+               | Secondary(_)
+               | Projector(_) => None
                }
              );
         /* single-char candidates need CORROBORATION: a broken keyword
@@ -803,13 +818,18 @@ let opener_schedule =
            Accepted trade (pinned in tests): whole-form deletion where
            the slot held a multihole CONTAINING a var named like the
            prefix eats the var. */
-        let corroborated = (j: int) =>
-          switch (
-            Segment.next_content(~skip=Segment.skip_secondary, subseg, j + 1)
-          ) {
-          | Some((k, Piece.Grout(_))) when k < idx => true
-          | _ => false
-          };
+        let rec corroborated = (j: int) => {
+          let next = j + 1;
+          next < idx
+          && (
+            switch (pieces[next]) {
+            | Secondary(_) => corroborated(next)
+            | Grout(_) => true
+            | Tile(_)
+            | Projector(_) => false
+            }
+          );
+        };
         let matches =
           candidates
           |> List.filter_map(~f=((j, pc)) =>
@@ -1668,19 +1688,19 @@ let place_trailing_shards =
                      Severance avoidance (below) overrides. */
                   let glue =
                     back_over_boundary(seg, List.length(seg), cursor);
-                  let multiline = {
-                    let rec has_lb = j =>
-                      j < glue
+                  let multiline =
+                    List.existsi(seg, ~f=(j, p: Piece.t) =>
+                      j >= cursor
+                      && j < glue
                       && (
-                        switch (List.nth(seg, j)) {
-                        | Some(Piece.Secondary(s))
-                            when Secondary.is_linebreak(s) =>
-                          true
-                        | _ => has_lb(j + 1)
+                        switch (p) {
+                        | Secondary(s) => Secondary.is_linebreak(s)
+                        | Grout(_)
+                        | Tile(_)
+                        | Projector(_) => false
                         }
-                      );
-                    has_lb(cursor);
-                  };
+                      )
+                    );
                   /* hole-minimizing append: a convex-right closer
                      after a span-final trailing operator severs its
                      operand into a hole; when content follows the
