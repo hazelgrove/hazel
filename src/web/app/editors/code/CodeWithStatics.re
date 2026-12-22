@@ -163,7 +163,10 @@ module Update = {
       : Model.t => {
     /* Throttle gate for full statics recompute. Bypass the debounce when probe
      * ids change, else stale info_map probe_targets let IncrEval.reuse_check
-     * reuse old probes and a new probe shows ∅ until the next refresh. */
+     * reuse old probes and a new probe shows ∅ until the next refresh. Bypass
+     * it too when there are no statics yet, as in a restored undo entry
+     * (History.slim): there is nothing to show meanwhile, so types and errors
+     * would blink off. */
     let probes_differ = (z, statics: CachedStatics.t) =>
       !
         Language.Id.Map.equal(
@@ -201,6 +204,7 @@ module Update = {
       };
     let needs_refresh =
       statics_mode == StaticsMode.Force
+      || phys_equal(statics, CachedStatics.empty)
       || probes_differ(editor.state.zipper, statics)
       || is_edited
       && statics_mode != StaticsMode.Defer;

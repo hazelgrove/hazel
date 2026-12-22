@@ -79,7 +79,6 @@ module Update: {
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t,
       ~is_edited: bool,
-      ~statics_mode: StaticsMode.t=?,
       ~schedule_action: t => unit,
       Model.t
     ) =>

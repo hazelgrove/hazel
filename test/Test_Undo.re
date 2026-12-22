@@ -800,7 +800,7 @@ let tests = (
       },
     ),
     test_case(
-      "a restored derivation exercise takes the forced statics refresh",
+      "restoring a derivation exercise rebuilds its statics",
       `Quick,
       () => {
         let globals = Globals.Model.init();
@@ -828,45 +828,88 @@ let tests = (
             ~cell=History.slim_cell(~drop_results=true),
             Exercises(model),
           );
-        let setup_info_map = (force: bool) => {
-          CodeWithStatics.StaticsDebounce.force_on_next := force;
-          let calculated =
-            switch (slimmed) {
-            | Exercises(m) =>
-              ExercisesMode.Update.calculate(
-                ~settings={
-                  ...globals.settings.core,
-                  dynamics: false,
-                },
-                ~autoprobe_mode=globals.settings.autoprobe_mode,
-                ~is_edited=false,
-                ~schedule_action=_ => (),
-                m,
-              )
-            | _ => fail("expected Exercises")
-            };
-          check(
-            bool,
-            "the flag is consumed",
-            false,
-            CodeWithStatics.StaticsDebounce.force_on_next^,
-          );
+        let calculated =
+          switch (slimmed) {
+          | Exercises(m) =>
+            ExercisesMode.Update.calculate(
+              ~settings={
+                ...globals.settings.core,
+                dynamics: false,
+              },
+              ~autoprobe_mode=globals.settings.autoprobe_mode,
+              ~is_edited=false,
+              ~schedule_action=_ => (),
+              m,
+            )
+          | _ => fail("expected Exercises")
+          };
+        let info_map =
           switch (calculated.exercises) {
           | [Derivation(e)] => e.cells.setup.editor.statics.info_map
           | _ => fail("expected one derivation exercise")
           };
-        };
         check(
           bool,
-          "without the flag, an unedited calculate keeps the empty statics",
-          true,
-          Language.Id.Map.is_empty(setup_info_map(false)),
+          "an unedited calculate fills the empty statics",
+          false,
+          Language.Id.Map.is_empty(info_map),
+        );
+      },
+    ),
+    test_case(
+      "a restored editor gets statics while the typing debounce defers them",
+      `Quick,
+      () => {
+        let calculate = (~settings, m: CodeWithStatics.Model.t) =>
+          CodeWithStatics.Update.calculate(
+            ~settings,
+            ~is_edited=true,
+            ~statics_mode=Defer,
+            ~stitch=Fn.id,
+            ~dynamics=Language.Dynamics.Map.empty,
+            ~is_dynamic_term=false,
+            m,
+          );
+        let m = apply(mk_model(), insert("1"));
+        let settings = m.current.globals.settings.core;
+        let slimmed = Page.Update.get_editor(History.slim(m.current));
+        let restored = calculate(~settings, slimmed);
+        check(
+          bool,
+          "statics are computed at once",
+          false,
+          Language.Id.Map.is_empty(restored.statics.info_map),
         );
         check(
           bool,
-          "with the flag, statics are rebuilt",
+          "and deferred again once there are some",
+          true,
+          phys_equal(
+            restored.statics.info_map,
+            calculate(~settings, restored).statics.info_map,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "undo and redo leave no statics refresh pending",
+      `Quick,
+      () => {
+        CodeWithStatics.StaticsDebounce.force_on_next := false;
+        let m = apply(mk_model(), insert("1"));
+        let m = apply(m, undo);
+        check(
+          bool,
+          "after undo",
           false,
-          Language.Id.Map.is_empty(setup_info_map(true)),
+          CodeWithStatics.StaticsDebounce.force_on_next^,
+        );
+        let _ = apply(m, redo);
+        check(
+          bool,
+          "after redo",
+          false,
+          CodeWithStatics.StaticsDebounce.force_on_next^,
         );
       },
     ),

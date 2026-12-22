@@ -1080,7 +1080,6 @@ module Update = {
           ~settings,
           ~autoprobe_mode,
           ~is_edited,
-          ~statics_mode,
           ~schedule_action=a => schedule_action(DrvAction(a)),
           m,
         );

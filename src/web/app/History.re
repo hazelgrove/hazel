@@ -4,7 +4,7 @@ let capped_undo_stack_size = 250;
 
 /* An undo entry is a whole page model (its state) plus the focus to
    restore. Restoring one rebuilds the state's syntax (marked stale) and
-   statics (forced on undo/redo), so entries drop them. The newest few
+   statics (missing), so entries drop them. The newest few
    keep their evaluation results, so undoing recent edits doesn't
    re-evaluate; older entries drop those too. */
 let entries_with_results = 8;
@@ -42,9 +42,8 @@ let slim_cell =
 };
 
 /* Slim every editor and cell in the page through one mode-agnostic pass.
-   Restoring an entry runs calculate on the active slide/exercise (with
-   forced statics), which rebuilds stale syntax and empty statics from the
-   zippers; non-current slides/exercises keep the placeholder until switched
+   Restoring an entry runs calculate on the active slide/exercise, which
+   rebuilds stale syntax and empty statics from the zippers; non-current slides/exercises keep the placeholder until switched
    to, when their switch action triggers calculate (and, for dormant
    scratchpads, Persist.hydrate_current). */
 let slim = (~drop_results=false, m: Page.Model.t): Page.Model.t => {
@@ -55,13 +54,6 @@ let slim = (~drop_results=false, m: Page.Model.t): Page.Model.t => {
       ~cell=slim_cell(~drop_results),
       m.editors,
     ),
-};
-
-/* Restored entries have no statics: compute them now, not after the typing
-   debounce, so types and errors don't blink off. */
-let restore = (m: Page.Model.t): Page.Model.t => {
-  CodeWithStatics.StaticsDebounce.force_on_next := true;
-  m;
 };
 
 module Model = {
@@ -174,8 +166,7 @@ module Update = {
         {
           ...x,
           model: {
-            current:
-              restore(keep_environment(~from=model.current, x.model.state)),
+            current: keep_environment(~from=model.current, x.model.state),
             undo_stack: rest,
             redo_stack:
               push_entry(
@@ -202,8 +193,7 @@ module Update = {
         {
           ...x,
           model: {
-            current:
-              restore(keep_environment(~from=model.current, x.model.state)),
+            current: keep_environment(~from=model.current, x.model.state),
             undo_stack:
               push_entry(
                 {
