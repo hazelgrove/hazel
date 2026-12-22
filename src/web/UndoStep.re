@@ -38,12 +38,16 @@ type t =
 /* Where an edit starts or ends. The code around the caret is compared as an
    object: every edit makes a new one, and nothing else but a caret move does.
    A caret move within a token keeps it, so a caret move also ends the step by
-   itself (History). A text field does not report its caret, so there the place is the
-   offset, in graphemes, at which the text changed. */
+   itself (History).
+
+   A text field does not report its caret, so there the place is the offset, in
+   graphemes, at which the text changed. Next to an equal character that can be
+   any of several (`a` typed before `ab`, or after its `a`), so the first and
+   the last are kept. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type place =
   | Caret(Relatives.t, CaretBase.t)
-  | Field(Id.t, int);
+  | Field(Id.t, int, int);
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type edit = {
@@ -71,8 +75,8 @@ let same_place = (a: place, b: place): bool =>
   switch (a, b) {
   | (Caret(r, c), Caret(r', c')) =>
     phys_equal(r, r') && CaretBase.equal(c, c')
-  | (Field(id, n), Field(id', n')) =>
-    Id.equal(id, id') && Int.equal(n, n')
+  | (Field(id, first, last), Field(id', first', last')) =>
+    Id.equal(id, id') && first <= last' && first' <= last
   | (Caret(_) | Field(_), _) => false
   };
 
@@ -131,14 +135,14 @@ let field_edit = (id: Id.t, old_text: string, text: string): option(edit) => {
   if (m == n + 1 && start + rest >= n) {
     Some({
       did: Typed(b[start]),
-      from: Some(Field(id, start)),
-      upto: Field(id, start + 1),
+      from: Some(Field(id, n - rest, start)),
+      upto: Field(id, n - rest + 1, start + 1),
     });
   } else if (n == m + 1 && start + rest >= m) {
     Some({
       did: Erased(Left),
-      from: Some(Field(id, start + 1)),
-      upto: Field(id, start),
+      from: Some(Field(id, m - rest + 1, start + 1)),
+      upto: Field(id, m - rest, start),
     });
   } else {
     None;

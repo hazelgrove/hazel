@@ -423,6 +423,26 @@ let tests = (
       },
     ),
     test_case(
+      "typing and erasing in a text area before the same letters is one step",
+      `Quick,
+      () => {
+        let m =
+          run(
+            ~start=with_text_area(),
+            List.map(
+              ["aab\n", "acab\n", "acaab\n", "acab\n", "aab\n", "ab\n"],
+              ~f=commit,
+            ),
+          );
+        check(
+          list(string),
+          "steps, newest first",
+          ["(Erased Left)", "(Typed aca)"],
+          List.map(steps(m), ~f=s => Sexp.to_string(UndoStep.sexp_of_t(s))),
+        );
+      },
+    ),
+    test_case(
       "the cap counts steps",
       `Quick,
       () => {
