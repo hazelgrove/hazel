@@ -34,6 +34,8 @@ module Evaluated = {
           (continue, e) =>
             switch (e.term) {
             | EmptyHole => value()
+            /* Only an empty hole stands for a value not written yet;
+               any other form keeps its shape and has its parts filled. */
             | _ => continue(e)
             },
         /* Evaluation doesn't reach the holes in patterns, types and type

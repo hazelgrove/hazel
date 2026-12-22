@@ -169,6 +169,7 @@ let has_unlabeled_one_tuple = (ty: Typ.t): bool => {
           switch (t.term) {
           | Prod([{term: TupLabel({term: ExplicitNonlabel, _}, _), _}]) =>
             found := true
+          /* Looks for one shape: no other type is a one-tuple. */
           | _ => ()
           };
           continue(t);
@@ -564,7 +565,51 @@ let with_unknown_annotations = (seed: int, e: Exp.t): Exp.t => {
             ...e,
             term: Fun(loosen(p), body, ty, name),
           }
-        | _ => e
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | DynamicErrorHole(_)
+        | Deferral(_)
+        | Undefined
+        | Atom(_)
+        | DrvQuote(_)
+        | ListLit(_)
+        | Constructor(_)
+        | TypFun(_)
+        | Tuple(_)
+        | Label(_)
+        | ExplicitNonlabel
+        | TupLabel(_)
+        | Dot(_)
+        | LivelitName(_)
+        | Var(_)
+        | Theorem(_)
+        | ProofObject(_)
+        | Forall(_)
+        | FixF(_)
+        | TyAlias(_)
+        | Use(_)
+        | Ap(_)
+        | TypAp(_)
+        | DeferredAp(_)
+        | If(_)
+        | Seq(_)
+        | Test(_)
+        | HintedTest(_)
+        | Filter(_)
+        | Closure(_)
+        | Parens(_)
+        | Projector(_)
+        | Cons(_)
+        | ListConcat(_)
+        | UnOp(_)
+        | BinOp(_)
+        | BuiltinFun(_)
+        | Match(_)
+        | TupleExtension(_)
+        | Asc(_)
+        | Module(_)
+        | ModuleExp(_) => e
         };
       },
     e,
