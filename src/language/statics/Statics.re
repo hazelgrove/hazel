@@ -2602,12 +2602,16 @@ and uexp_to_info_map =
       let (p'', p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=e'.co_ctx, ~ana, p, m);
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
+      /* The elaborated binder keeps the type it is written with, so the
+         body is ascribed with what it was checked against, and the fix has
+         the binder's syn type. Where that does not fit ana, the binder is
+         marked for it, and the fix only settles on ana. */
       let elab_term =
-        FixF(p_elab, Asc(e_elab, p'.ty) |> Exp.fresh, env) |> rewrap;
+        FixF(p_elab, Asc(e_elab, body_ana) |> Exp.fresh, env) |> rewrap;
       add(
         ~elab_term,
-        ~elab_syn_ty=p'.ty,
-        ~syn_ty=p'.syn_ty,
+        ~elab_syn_ty=p'.syn_ty,
+        ~mark_mismatch=false,
         ~marks=[],
         ~co_ctx=
           CoCtx.union([CoCtx.mk(ctx, p''.ctx, e'.co_ctx), pat_typ_refs]),

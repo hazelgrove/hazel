@@ -466,6 +466,16 @@ let programs = [
   "let tm : (x=Int) = {let x = true} in tm",
 ];
 
+/* Fixes whose binder fits what is expected, leaves it open, or conflicts
+   with it, in whole or in part. */
+let fixes = [
+  "let x : Int = fix (f : Int) -> 1 in x",
+  "let x : Int = fix f -> 1 in x",
+  "let x : Int = fix (f : Bool) -> true in x",
+  {|let f : (Int, Bool) = fix (x : String, y) -> (x, true) in f|},
+  {|let f : (a=Int, b=Bool) = fix (x : (b=?, a=String)) -> (b=true, a="s") in f|},
+];
+
 let tests = (
   "Statics.Settling",
   [
@@ -1687,6 +1697,10 @@ let tests = (
   @ List.map(
       ~f=p => self_typed("Elaboration synthesizes: " ++ p, p),
       programs,
+    )
+  @ List.map(
+      ~f=p => self_typed("A fix's elaboration synthesizes: " ++ p, p),
+      fixes,
     )
   @ List.map(
       ~f=p => ids_stable("Elaboration ids persist: " ++ p, p),
