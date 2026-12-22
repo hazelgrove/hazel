@@ -56,7 +56,8 @@ let marked_uses = (m: Statics.Map.t): int =>
       | _ => acc
       },
   )
-  |> Id.Set.length;
+  |> Id.Set.to_list
+  |> List.length;
 
 let slide = file => fst(Test_Quote.slide("expansion-errors/" ++ file));
 

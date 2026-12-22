@@ -1,4 +1,5 @@
 open Virtual_dom.Vdom;
+[@alert "-deprecated"];
 open Node;
 open Util.WebUtil;
 
