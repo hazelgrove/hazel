@@ -602,19 +602,20 @@ module Update = {
     };
   };
 
-  /* The query params Share writes for a slide, in order. A derivation slide
-     has no shareable text, so it writes none: a `name` with no `share` is
-     not a share link. */
-  let share_params = (scratchpad: Scratchpad.t): list((string, string)) =>
+  /* What Share does to the URL's query params for a slide, in order; `None`
+     removes one. A derivation slide has no shareable text, so it removes
+     both, lest an earlier slide's link be copied as this one's. */
+  let share_params =
+      (scratchpad: Scratchpad.t): list((string, option(string))) =>
     switch (scratchpad.kind) {
     | Code({ editor, _ }) => [
-        ("name", scratchpad.name),
+        ("name", Some(scratchpad.name)),
         (
           "share",
-          editor |> CellEditor.Model.to_string |> StringUtil.compress,
+          Some(editor |> CellEditor.Model.to_string |> StringUtil.compress),
         ),
       ]
-    | Drv(_) => []
+    | Drv(_) => [("name", None), ("share", None)]
     };
 
   let encode_scratch_slide = (model: Model.t): unit =>

@@ -207,8 +207,9 @@ let pre_configuration_import_keeps_configuration = () => {
   );
 };
 
-/* Share writes `name` only together with `share`: a derivation slide has
-   no text to share, so it writes neither. */
+/* Share sets `name` only together with `share`. A derivation slide has no
+   text to share, so it removes both: a previously shared slide's link must
+   not survive Share on this one. */
 let share_params_need_text = () => {
   HazelDB.kv_clear();
   let slides =
@@ -225,15 +226,20 @@ let share_params_need_text = () => {
     };
   let drv =
     List.find_exn(slides, ~f=is_drv) |> ScratchMode.Update.share_params;
-  check(list(pair(string, string)), "derivation slide", [], drv);
+  check(
+    list(pair(string, option(string))),
+    "derivation slide removes both",
+    [("name", None), ("share", None)],
+    drv,
+  );
   let code =
     List.find_exn(slides, ~f=sp => !is_drv(sp))
     |> ScratchMode.Update.share_params;
   check(
-    list(string),
-    "code slide",
-    ["name", "share"],
-    List.map(~f=fst, code),
+    list(pair(string, bool)),
+    "code slide sets both",
+    [("name", true), ("share", true)],
+    List.map(~f=((k, v)) => (k, Option.is_some(v)), code),
   );
 };
 
@@ -271,7 +277,7 @@ let tests = (
       pre_configuration_import_keeps_configuration,
     ),
     test_case(
-      "Share on a derivation slide writes no query params",
+      "Share on a derivation slide removes the share params",
       `Quick,
       share_params_need_text,
     ),

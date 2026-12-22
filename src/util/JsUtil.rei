@@ -78,7 +78,8 @@ let on_dpr_change: (unit => unit) => unit;
 let on_page_leave: (unit => unit) => unit;
 module QueryParams: {
   let get_param: string => option(string);
-  let set_param: (string, string) => unit;
+  /* `None` removes the param */
+  let set_param: (string, option(string)) => unit;
 };
 let navigate_probes:
   (
