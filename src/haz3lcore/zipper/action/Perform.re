@@ -353,6 +353,10 @@ let rec go =
           { zipper: z, col_target }: state,
         )
         : Action.Result.t(Zipper.t) => {
+  /* An id that Destruct.capture kept for a grout is good for the edit that
+     deleted its piece. Left over for a later one, it could name two pieces:
+     undo may have brought that piece back. */
+  Grout.cache_id(None);
   let maybe_reassoc = Reassociate.go;
   /* Paste is a rare bulk edit that can leave incomplete delimiter forms
      anywhere in the pasted region, so it gets the thorough (full-relatives)

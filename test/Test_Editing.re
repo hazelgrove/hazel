@@ -3335,6 +3335,15 @@ let unfinished_form_tests =
         mk("let a = 1 in\n¦let b = 2") @ [Destruct(Local(Left, ByChar))],
       ~goal="let a = 1 in¦let b = 2",
     ),
+    test(
+      ~name="An operator joins the = left by deleting a let",
+      ~acts=
+        mk("¦let a = 3 in a")
+        @ List.init(4, ~f=_ => Destruct(Local(Right, ByChar)))
+        @ mv_r(2)
+        @ [Insert("!")],
+      ~goal="a !¦= 3 in a",
+    ),
   ]
   @ List.map(unfinished_forms, ~f=type_before_and_finish)
   @ List.map(unfinished_forms, ~f=break_and_restore_first_delimiter)
