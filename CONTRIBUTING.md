@@ -174,7 +174,8 @@ checks that run in parallel:
   `make ci-check`, a `release`-profile build where unused variables and the like
   are errors (under `dev` they are warnings).
 - **Fast checks** — the suite without `Slow`-tagged tests (so without QCheck
-  properties), plus the Codecov upload.
+  properties), plus the Codecov upload and the coverage artifact (see the
+  [test README](test/README.md#continuous-integration)).
 - **Full tests** — the whole suite. Only in the merge queue (and on `dev` if the
   queue didn't already pass the commit), to spare the runner limit, or on demand
   via `.github/workflows/pre-land-full-tests.yml`; it takes about 20 minutes, so
@@ -202,7 +203,8 @@ pre-land runs always use `ubuntu-24.04-arm`. The choice is tested by
 also runs.
 
 `.github/workflows/fork-ci.yml` runs the same checks for **pull requests from
-forks**, without the Codecov upload (forks get no secrets).
+forks**, without the Codecov upload (forks get no secrets) or the coverage
+artifact.
 
 `.github/workflows/deploy.yml` runs on **every branch push** and builds in
 `release` mode, deploying to `https://build.hazel.org/<branch name>/` (see
