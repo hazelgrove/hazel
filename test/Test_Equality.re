@@ -1099,6 +1099,89 @@ let tests = (
       },
     ),
     test_case(
+      "a function in a module sees its own name",
+      `Quick,
+      () => {
+        /* fun <outer> -> {let f = <def>} */
+        let program = (outer, def) =>
+          Exp.fn(
+            Pat.var(outer),
+            Exp.module_([Mod.mod_let(Pat.var("f"), def)]),
+            None,
+            None,
+          );
+        let calls = f =>
+          Exp.fn(
+            Pat.var("x"),
+            Exp.ap(Operators.Forward, Exp.var(f), Exp.var("x")),
+            None,
+            None,
+          );
+        check(
+          bool,
+          "a recursive call !== a call to the argument",
+          false,
+          Equality.semantic.exp(
+            program("f", calls("f")),
+            program("g", calls("g")),
+          ),
+        );
+        check(
+          bool,
+          "a recursive call does not depend on the argument's name",
+          true,
+          Equality.semantic.exp(
+            program("f", calls("f")),
+            program("g", calls("f")),
+          ),
+        );
+        /* A definition that is no function is not recursive. */
+        check(
+          bool,
+          "{let f = f} takes f from outside",
+          true,
+          Equality.semantic.exp(
+            program("f", Exp.var("f")),
+            program("g", Exp.var("g")),
+          ),
+        );
+        check(
+          bool,
+          "{let f = f} !== {let f = f} with another f outside",
+          false,
+          Equality.semantic.exp(
+            program("f", Exp.var("f")),
+            program("g", Exp.var("f")),
+          ),
+        );
+        /* Several functions bound at once see each other. */
+        let pair = (outer, use) =>
+          Exp.fn(
+            Pat.var(outer),
+            Exp.module_([
+              Mod.mod_let(
+                Pat.tuple([Pat.var("f"), Pat.var("h")]),
+                Exp.tuple([calls("h"), Exp.parens(calls(use))]),
+              ),
+            ]),
+            None,
+            None,
+          );
+        check(
+          bool,
+          "mutual recursion",
+          true,
+          Equality.semantic.exp(pair("f", "f"), pair("g", "f")),
+        );
+        check(
+          bool,
+          "mutual recursion !== a call to the argument",
+          false,
+          Equality.semantic.exp(pair("f", "f"), pair("g", "g")),
+        );
+      },
+    ),
+    test_case(
       "signature type names are literal and do not shadow outer types",
       `Quick,
       () => {

@@ -170,6 +170,16 @@ and is_function = (e: Exp.t): bool =>
   | Other => false
   };
 
+/* Whether a definition that binds [bound] is recursive: whether it is one
+   function for each name (see [is_recursive] in Statics). */
+let binds_functions = (bound: Alphas.t(string), def: Exp.t): bool =>
+  switch (def_shape(def)) {
+  | Functions(n) => n > 0 && n == List.length(bound)
+  | Module(_)
+  | Name(_)
+  | Other => false
+  };
+
 /* Whether a module defined as [def] has types, so that its name is also the
    name of a type (see [ModuleHelpers.collect_type_exports]). [alphas_typ]
    has the types bound around it, on the left. A name bound outside the terms
@@ -749,7 +759,13 @@ let equality =
           ? Some((Alphas.singleton(f1.name, f2.name), Alphas.empty)) : None
       | (None, None) =>
         pat_names_equal(alphas_exp, alphas_typ, p1, p2)
-        |> Option.filter(~f=_ => exp'(e1, e2))
+        |> Option.filter(~f=bound => {
+             let recursive = binds_functions(bound);
+             let alphas_def =
+               recursive(e1) && recursive(e2)
+                 ? Alphas.combine(bound, alphas_exp) : alphas_exp;
+             exp(alphas_def, alphas_typ, e1, e2);
+           })
         |> Option.map(~f=bound => (bound, Alphas.empty))
       | (Some(_), None)
       | (None, Some(_)) => None
