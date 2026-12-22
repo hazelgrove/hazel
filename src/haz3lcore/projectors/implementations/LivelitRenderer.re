@@ -37,7 +37,7 @@ type drawn = {
   line_rows: int,
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type value = {
+type v = {
   first: drawn,
   raw: Exp.t, /* the raw sample term: the render memo's key */
   /* a LIST of the livelit's type: each element renders through the
@@ -49,6 +49,8 @@ type value = {
   [@default []]
   alts: list(drawn),
 };
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type value = v;
 
 let update = (m: model, _: action) => m;
 let empty = None;

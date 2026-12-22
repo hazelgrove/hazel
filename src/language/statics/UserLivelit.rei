@@ -1,6 +1,19 @@
 /* User-defined livelits: `let ^name = { ... }`. The definition's form is
    described in UserLivelit.re. */
 
+/* How much room a view has: Free, where it sizes itself, or
+   Lines(lines, columns), a probe sample on the line. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type room =
+  | Free
+  | Lines(int, int);
+/* What a view is applied to: the model, or (model, context) for a view that
+   takes a ViewContext. */
+let view_arg:
+  (~takes_ctx: bool, ~editable: bool, ~room: room, TermBase.Exp.t) =>
+  TermBase.Exp.t;
+/* Whether the view of the livelit of this name takes a ViewContext. */
+let view_takes_ctx: (Ctx.t, string) => bool;
 /* The livelit bound by this let pattern, if any (bare name, no caret). */
 let binder_name: TermBase.Pat.t => option(string);
 let is_user_livelit: (Ctx.t, string) => bool;
@@ -17,6 +30,7 @@ let instrument_view:
   (
     ~projector_id: Id.t,
     ~name: string,
+    ~takes_ctx: bool,
     ~model: TermBase.Exp.t,
     TermBase.Exp.t
   ) =>
