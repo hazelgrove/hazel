@@ -75,6 +75,8 @@ let begins_with_potential_operator: string => bool;
 let is_potential_token: string => bool;
 let is_int: string => bool;
 let is_float: string => bool;
+/* A `1e-` still waiting for its first exponent digit. */
+let is_unfinished_exponent: t => bool;
 /* The tokens a negative exponent stands for once [next], directly after it,
  * shows its `-` to be subtraction; None while it can stay one token. */
 let split_subtraction: (t, ~next: t) => option(list(t));

@@ -378,6 +378,10 @@ let is_potential_token = t =>
     || is_quoted_label(t);
   };
 
+/* A `1e-` still waiting for its first exponent digit. */
+let is_unfinished_exponent = t =>
+  String.is_suffix(~suffix="-", t) && match(negative_exponent_regexp, t);
+
 /* A negative exponent is one token only until what directly follows it rules
  * out the number, as in `1e-x` or `1e-5a`: the `-` was subtraction after all.
  * Gives the tokens [t] stands for then (`1e`, `-` and any digits), or None if

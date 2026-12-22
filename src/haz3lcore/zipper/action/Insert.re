@@ -387,6 +387,19 @@ let split =
   remold_regrout(Right, z, ~root);
 };
 
+/* Would merging make a `1e-` with something already after it? Typing could no
+ * longer finish that number, so its `-` stays a subtraction. */
+let merge_strands_exponent = (merged: Token.t, z: t): bool =>
+  Token.is_unfinished_exponent(merged)
+  && (
+    switch (snd(z.relatives.siblings)) {
+    | [_, Tile(_) | Secondary(_) | Projector(_), ..._] => true
+    | [_, Grout(_), ..._]
+    | [_]
+    | [] => false
+    }
+  );
+
 /* If the caret is precisely between two tokens, which
  * can become a valid token if merged, merge those tokens.
  * Guarded against merging with a complete multi-shard right
@@ -397,7 +410,8 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
       when
         Token.is_potential_token(Token.append(l, r))
         && z.caret == Outer
-        && !has_complete_multishard_right_sibling(z) =>
+        && !has_complete_multishard_right_sibling(z)
+        && !merge_strands_exponent(Token.append(l, r), z) =>
     Some((l, r))
   | _ => None
   };

@@ -588,6 +588,28 @@ let insertion_tests = [
     ~goal={|1e-x¦|},
   ),
   test(
+    ~name="Delete space joining minus to e with a name following",
+    ~acts=
+      mk({|1e -x¦|}) @ mv_l(2) @ [Action.Destruct(Local(Left, ByChar))],
+    ~goal={|1e¦-x|},
+  ),
+  test(
+    ~name="Delete space joining minus to e with digits following",
+    ~acts=
+      mk({|1e -5¦|}) @ mv_l(2) @ [Action.Destruct(Local(Left, ByChar))],
+    ~goal={|1e¦-5|},
+  ),
+  test(
+    ~name="Delete space joining trailing minus to e, then finish the number",
+    ~acts=
+      mk({|1e -¦|})
+      @ mv_l(1)
+      @ [Action.Destruct(Local(Left, ByChar))]
+      @ mv_r(1)
+      @ [Insert("5")],
+    ~goal={|1e-5¦|},
+  ),
+  test(
     ~name="Finish negative exponent in front of a delimiter",
     ~acts=mk({|(1¦, 2)|}) @ string_to_ltr_actions("e-5"),
     ~goal={|(1e-5¦, 2)|},
