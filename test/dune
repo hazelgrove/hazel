@@ -83,7 +83,7 @@
  (action
   (pipe-stdout
    (run ocamldep -modules %{deps})
-   (run %{exe:../scripts/check_test_linkage.exe}))))
+   (run %{exe:../scripts/check_test_linkage.exe} haz3ltest))))
 
 (alias
  (name test-linkage)
