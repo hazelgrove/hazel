@@ -1460,6 +1460,75 @@ let incomplete_tile_tests = [
   ),
 ];
 
+/* Deleting the `if` of a conditional in the editor leaves its `then` and
+   `else` shards around `1`, with `2` after them. Returns the text before and
+   after Pretty Print. */
+let pretty_print_deleted_if = (): (string, string) => {
+  let z =
+    Test_Editing.perform(
+      Zipper.init(),
+      [Action.Paste("let a =\nif true\nthen 1\nelse 2\nin\na")],
+    );
+  let z =
+    Test_Editing.perform(
+      z,
+      [
+        Test_Editing.move_point(~row=1, ~col=2, ()),
+        Action.Destruct(Local(Left, ByChar)),
+        Action.Destruct(Local(Left, ByChar)),
+        Action.Format(Indent),
+      ],
+    );
+  let print = z => Printer.of_zipper(~holes="?", z);
+  let before = print(z);
+  check(
+    string,
+    "text after deleting `if`",
+    "let a =\n   true\n  then 1\n  else 2\nin\na",
+    before,
+  );
+  (before, print(Test_Editing.perform(z, [Action.Format(Pretty)])));
+};
+
+let deleted_if_tests = [
+  test_case("if/then/else with the if deleted", `Quick, () => {
+    check(
+      string,
+      "`else 2` stays apart",
+      "let a = true then 1 else 2 in\na",
+      snd(pretty_print_deleted_if()),
+    )
+  }),
+  test_case(
+    "if/then/else with the if deleted, reads back as the same program",
+    `Quick,
+    () => {
+      let (before, after) = pretty_print_deleted_if();
+      let read = text =>
+        MakeTerm.from_zip_for_sem(
+          Option.value_exn(Parser.to_zipper(~root=Exp, text)),
+          ~root=Exp,
+        ).
+          term;
+      check(
+        bool,
+        "same program from: " ++ after,
+        true,
+        Language.Equality.(
+          equality({
+            ...syntactic_settings,
+            ignore_parens: false,
+          }).
+            exp
+        )(
+          read(before),
+          read(after),
+        ),
+      );
+    },
+  ),
+];
+
 /* Incomplete 2-shard tiles (`fun x`, `case x`, `(1`, ...) have one shard
    and no children, so segment_to_doc prints them as plain pieces and never
    reaches build_tile_doc. These pin that their layout is unaffected. */
@@ -1590,7 +1659,7 @@ let tests = [
   ("PrettyPrint.LabeledTuple", labeled_tuple_tests),
   ("PrettyPrint.Respace", respace_tests),
   ("PrettyPrint.NestedParenBreak", nested_paren_break_tests),
-  ("PrettyPrint.IncompleteTiles", incomplete_tile_tests),
+  ("PrettyPrint.IncompleteTiles", incomplete_tile_tests @ deleted_if_tests),
   ("PrettyPrint.IncompleteChildlessTiles", incomplete_childless_tile_tests),
   ("PrettyPrint.IncompleteDrvTiles", incomplete_drv_tile_tests),
 ];
