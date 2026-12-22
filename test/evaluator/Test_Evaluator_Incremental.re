@@ -161,6 +161,60 @@ let test_add_stream_keeps_the_streams_entry = () => {
   );
 };
 
+/* The same for append and the probes: newest sample first, and shifted onto
+   the base's timeline, whichever state holds more of them. A sample is told
+   by its first step. */
+let test_append_keeps_the_order_of_samples = () => {
+  let ids = List.init(5, ~f=_ => Id.mk());
+  let state = (~step_count: int, step: int, ids): EvaluatorState.t => {
+    ...EvaluatorState.empty,
+    step_count,
+    probes:
+      List.fold_left(ids, ~init=Sample.Map.empty, ~f=(probes, id) =>
+        Sample.Map.extend(
+          id,
+          Sample.mk(
+            ~step_start=step,
+            ~step_end=step,
+            id,
+            parse_exp("1"),
+            Environment.empty,
+            CallStack.empty,
+            Sample.empty_capture_spec,
+          ),
+          probes,
+        )
+      ),
+  };
+  let steps = (base, ext) => {
+    let probes = EvaluatorState.append(base, ext).probes;
+    List.map(ids, ~f=id =>
+      Id.Map.find(probes, id)
+      |> Option.value(~default=[])
+      |> List.map(~f=(s: Sample.t) => s.step_start)
+    );
+  };
+  let shared = List.take(ids, 1);
+  check(
+    list(list(int)),
+    "to a larger state",
+    [[12, 1], [1], [1], [1], [1]],
+    steps(state(~step_count=10, 1, ids), state(~step_count=5, 2, shared)),
+  );
+  check(
+    list(list(int)),
+    "to a smaller state",
+    [[12, 1], [12], [12], [12], [12]],
+    steps(state(~step_count=10, 1, shared), state(~step_count=5, 2, ids)),
+  );
+  check(
+    list(list(int)),
+    "to a smaller state, on the same timeline",
+    [[2, 1], [2], [2], [2], [2]],
+    steps(state(~step_count=0, 1, shared), state(~step_count=5, 2, ids)),
+  );
+};
+
 let has_reuse = (ack_incr: EvaluatorState.incr_eval): bool =>
   !Id.Map.is_empty(ack_incr.entries);
 
@@ -2458,6 +2512,11 @@ let tests = (
       "add_stream keeps the stream's entry, whichever cache is larger",
       `Quick,
       test_add_stream_keeps_the_streams_entry,
+    ),
+    test_case(
+      "append keeps the order of samples, whichever state is larger",
+      `Quick,
+      test_append_keeps_the_order_of_samples,
     ),
     test_case(
       "Populates entries on fresh run",
