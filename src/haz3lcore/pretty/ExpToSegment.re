@@ -2686,7 +2686,17 @@ let hole_pieces =
   let (@) = concat_segment(~secondary);
   switch (op_lexeme(ann), segs) {
   | (Some(op), [x]) => [pre_op_tile(rep_id, sort, op), ...x]
-  | (Some(op), [l, r]) => l @ [op_tile(rep_id, sort, op)] @ r
+  | (Some(op), [l, r]) =>
+    let op =
+      switch (op_tile(rep_id, sort, op), pieces) {
+      /* No form here or in an expression, but after a type it is still in
+         that type's run (the `->` of `1 : (a > b -> c`). */
+      | (Tile({ sort: Any, _ }), [Typ(_), _]) =>
+        op_tile(rep_id, Sort.Typ, op)
+      /* it has a form, or stays the token no form reads */
+      | (tile, _) => tile
+      };
+    l @ [op] @ r;
   /* no operator (one has one operand or two: see MakeTerm.lone_op) */
   | (None, _)
   | (Some(_), [])
