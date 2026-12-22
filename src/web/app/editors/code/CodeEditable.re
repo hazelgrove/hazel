@@ -82,7 +82,12 @@ module Update = {
         Escape(_) |
         EscapeToLineEnd(_) |
         NewlineInString |
-        JoinTextLines(_),
+        JoinTextLines(_) |
+        TogglePlacement |
+        SetTerm(_) |
+        Unproject(_) |
+        SetModelQuiet(_) |
+        ToggleSyntax(_),
       )
     | Reparse
     | Buffer(_)
@@ -164,8 +169,11 @@ module Update = {
                  SetModel(_) |
                  Focus(_) |
                  Escape(_) |
-                 EscapeToLineEnd(_),
+                 EscapeToLineEnd(_) |
+                 SetModelQuiet(_) |
+                 ToggleSyntax(_),
                )
+             | Project(TogglePlacement | SetTerm(_) | Unproject(_)) => Always
              | Unselect(_)
              | Structural(_)
              | Probe(_) => Never

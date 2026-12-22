@@ -160,7 +160,7 @@ module Update = {
     let schedule_app_msg = (id, m) =>
       schedule_action(Globals(AppViewMsg(id, m)));
     let run_app_cmd = (ctx: Haz3lcore.CmdRunner.context, cmd) =>
-      Bonsai.Effect.Expert.handle(Haz3lcore.CmdRunner.run(ctx, cmd));
+      Bonsai.Effect.Expert.handle(~on_exn=raise, Haz3lcore.CmdRunner.run(ctx, cmd));
     /* The store is an input to projector views that their memo cache can't
        see (ProjectorView.ViewCache); the counter is how it participates. */
     let with_apps = (model: Model.t, apps): Model.t => {

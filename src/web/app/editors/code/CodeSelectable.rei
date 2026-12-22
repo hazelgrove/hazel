@@ -51,6 +51,7 @@ module View: {
       ~pending_eval_ids: list(Util.Id.t)=?,
       ~show_active_eval: bool=?,
       ~expand_selection: bool=?,
+      ~sub_editor: option(SubEditor.t)=?,
       CodeEditable.Model.t
     ) =>
     Virtual_dom.Vdom.Node.t;

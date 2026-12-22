@@ -789,6 +789,7 @@ module Refractors = {
             apply_clip(completion_clip(~syntax, ~completion, rt), last)
           | Grout(_)
           | Projector(_)
+          | Splice(_)
           | Secondary(_) => last
           };
         let range = (first, last);

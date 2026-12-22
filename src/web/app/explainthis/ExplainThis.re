@@ -362,6 +362,7 @@ let expander_deco =
       | Base.Tile(t) => ["ci-header-" ++ Sort.to_string(Tile.mold(t).out)]
       | Grout(_)
       | Secondary(_)
+      | Splice(_)
       | Projector(_) => []
       };
 
@@ -677,6 +678,7 @@ let decide_deduction =
                      | Tile(_)
                      | Grout(_)
                      | Secondary(_)
+                     | Splice(_)
                      | Projector(_) => cont(piece)
                      }
                    }),
