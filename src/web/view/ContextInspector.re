@@ -75,7 +75,16 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
           div_name([
             typ_keyword,
             alias_view(
-              name ++ "(" ++ Language.Typ.pretty_print_tvar(binder) ++ ")",
+              name
+              ++ "("
+              /* The binders and not [binder], which may have parentheses of
+                 its own: `abs (a, b) -> …`. */
+              ++ (
+                Language.TPat.binders_of(binder)
+                |> List.map(~f=Language.Typ.pretty_print_tvar)
+                |> String.concat(~sep=", ")
+              )
+              ++ ")",
             ),
           ]),
           div_c("seperator", [text("=")]),
