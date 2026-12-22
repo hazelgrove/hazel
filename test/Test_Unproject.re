@@ -21,9 +21,7 @@ let root = () =>
   |> Option.value(~default=dir);
 
 let read = path => {
-  let ic = open_in_bin(path);
-  let text = really_input_string(ic, in_channel_length(ic));
-  close_in(ic);
+  let text = In_channel.read_all(path);
   text;
 };
 

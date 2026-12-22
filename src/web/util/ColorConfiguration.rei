@@ -8,6 +8,7 @@ let contrast_target: string;
 let gamma_unfold_target: string;
 let gamma_unfold: ref(string);
 let all_targets: list(string);
+let reveal_targets: list(string);
 let expected_type: Language.Typ.t;
 let css_vars_of_value: Language.Exp.t => list((string, string));
 let vars_of_source: Haz3lcore.PersistentZipper.t => list((string, string));

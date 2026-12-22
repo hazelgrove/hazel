@@ -19,7 +19,7 @@ let entry = (_n: int): IncrEval.entry(EvaluatorState.t) => {
 let outbox = (entries: list(int)): IncrEval.outbox(EvaluatorState.t) =>
   IncrEval.outbox_of_completed({
     entries:
-      List.fold_left(entries, ~init=Id.Map.empty, ~f=(m, seq) => Id.Map.add(Id.mk(), entry(seq), m)),
+      List.fold_left(entries, ~init=Id.Map.empty, ~f=(m, seq) => Id.Map.set(m, ~key=Id.mk(), ~data=entry(seq))),
     steps: 0,
   });
 

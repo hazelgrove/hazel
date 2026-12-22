@@ -21,13 +21,13 @@ open Language;
 /* Every error message statics reports, as the editor prints them. */
 let messages = (m: Statics.Map.t): list(string) =>
   Id.Map.fold(
-    (_, info, acc) =>
+    m,
+    ~init=[],
+    ~f=(~key as _, ~data as info, acc) =>
       switch (Info.marks_of(info)) {
       | [] => acc
       | marks => [Haz3lcore.ErrorPrint.string_of_marks(info, marks), ...acc]
       },
-    m,
-    [],
   )
   |> List.dedup_and_sort(~compare=String.compare);
 
@@ -36,7 +36,9 @@ let messages = (m: Statics.Map.t): list(string) =>
    mark too, so count the livelit applications, ^name(...), themselves. */
 let marked_uses = (m: Statics.Map.t): int =>
   Id.Map.fold(
-    (_, info, acc) =>
+    m,
+    ~init=Id.Set.empty,
+    ~f=(~key as _, ~data as info, acc) =>
       switch ((info: Info.t)) {
       | InfoExp({marks, user_term, _})
           when
@@ -50,13 +52,11 @@ let marked_uses = (m: Statics.Map.t): int =>
                  | Mark.BadMacroExpansion(_)
                  | Mark.BadLivelitExpansion(_) => true
                  | _ => false) =>
-        Id.Set.add(Exp.rep_id(user_term), acc)
+        Id.Set.add(acc, Exp.rep_id(user_term))
       | _ => acc
       },
-    m,
-    Id.Set.empty,
   )
-  |> Id.Set.cardinal;
+  |> Id.Set.length;
 
 let slide = file => fst(Test_Quote.slide("expansion-errors/" ++ file));
 

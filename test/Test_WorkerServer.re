@@ -404,7 +404,7 @@ let test_supersede_keeps_other_keys = () =>
       };
       let replies = ref([]);
       let callbacks = (caller): Web.WorkerClient.callbacks => {
-        on_result: r =>
+        on_result: (~final_streams as _, r) =>
           replies := replies^ @ List.map(r, ~f=((key, _)) => (caller, key)),
         on_timeout: _ => (),
         on_ack: _ => (),
@@ -431,7 +431,7 @@ let test_supersede_keeps_other_keys = () =>
         List.map(batch, ~f=fst),
       );
       let ok = Ok((parse("1"), EvaluatorState.empty));
-      merged.on_result([("impl", ok), ("hidden", ok)]);
+      merged.on_result(~final_streams=[], [("impl", ok), ("hidden", ok)]);
       check(
         list(pair(string, string)),
         "each reply goes to the caller that asked",
@@ -456,7 +456,7 @@ let logging_callbacks =
   let keys = items => List.map(items, ~f=fst);
   let note = (kind, key) => log := log^ @ [(caller, kind, key)];
   {
-    on_result: r => List.iter(keys(r), ~f=note("result")),
+    on_result: (~final_streams as _, r) => List.iter(keys(r), ~f=note("result")),
     on_timeout: b => List.iter(keys(b), ~f=note("timeout")),
     on_ack: a => List.iter(keys(a), ~f=note("ack")),
     on_stream: (key, _) => note("stream", key),
@@ -475,7 +475,7 @@ let latest_of = (id, keys, callbacks): Web.WorkerClient.latest => {
 /* Fire every callback for [keys], in a fixed order. */
 let fire_all = (callbacks: Web.WorkerClient.callbacks, keys) => {
   let ok = Ok((parse("1"), EvaluatorState.empty));
-  callbacks.on_result(List.map(keys, ~f=key => (key, ok)));
+  callbacks.on_result(~final_streams=[], List.map(keys, ~f=key => (key, ok)));
   callbacks.on_timeout(List.map(keys, ~f=key => (key, supersede_value())));
   callbacks.on_ack(List.map(keys, ~f=key => (key, IncrEval.empty)));
   List.iter(keys, ~f=key => callbacks.on_stream(key, IncrEval.empty_outbox));
@@ -576,7 +576,7 @@ let test_supersede_twice = () =>
         List.map(batch_c, ~f=fst),
       );
       let ok = Ok((parse("1"), EvaluatorState.empty));
-      cb_c.on_result([("x", ok), ("y", ok), ("z", ok)]);
+      cb_c.on_result(~final_streams=[], [("x", ok), ("y", ok), ("z", ok)]);
       check(
         list(triple(string, string, string)),
         "x to A, y to B, z to C",

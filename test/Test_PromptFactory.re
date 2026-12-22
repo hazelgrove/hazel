@@ -270,8 +270,8 @@ let creative_idioms_evaluate = () => {
    creative pack. */
 let float_negation_supported = () =>
   List.iter(
-    assert_clean,
     ["-1.5 ==. 0. -. 1.5", "let x: Float = -5 in x", "let x = 2.5 in -x"],
+    ~f=assert_clean,
   );
 
 /* Parse + statics only (big samples may deliberately end in a hole). */

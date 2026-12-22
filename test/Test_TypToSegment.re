@@ -582,6 +582,7 @@ let rec token_tiles = (s: Segment.t): list((Id.t, string)) =>
         @ token_tiles(List.concat(t.children))
       | Grout(_)
       | Secondary(_)
+      | Splice(_)
       | Projector(_) => [],
   );
 

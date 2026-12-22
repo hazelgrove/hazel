@@ -46,7 +46,7 @@ let root_piece_finds_tile = () => {
           | Tile(t) => Some(t.id)
           | _ => None
           },
-      syntax.segment,
+      Haz3lcore.CachedSyntax.segment(syntax),
     );
   check(bool, "found tiles", true, tile_ids != []);
   List.iter(

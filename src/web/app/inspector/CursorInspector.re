@@ -1673,7 +1673,7 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
 /* The panel's height once its top edge has been dragged, in pixels. Until
    then it is as tall as what it shows, up to a limit (the CSS). Kept here,
    not in the settings: a drag sets it many times a second. */
-let panel_height: ref(option(int)) = ref(None);
+let panel_height: ref(option(int)) = ref(Stdlib.Option.None);
 
 /* The panel's top edge: drag it to make the panel any height, up to the
    top of the window. The drag sets the panel's style directly, as the

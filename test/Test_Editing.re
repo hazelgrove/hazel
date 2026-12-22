@@ -6343,6 +6343,7 @@ let rec find_tile = (tok: string, seg: Segment.t): option(Tile.t) =>
     | Tile(t) => List.find_map(t.children, ~f=find_tile(tok))
     | Grout(_)
     | Secondary(_)
+    | Splice(_)
     | Projector(_) => None
     }
   );

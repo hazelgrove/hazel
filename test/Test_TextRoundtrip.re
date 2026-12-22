@@ -367,6 +367,7 @@ let molds = (~keyword_sorts=true, seg: Segment.t): string => {
         | Grout({shape: Concave, _}) => Some("{op hole}")
         | Grout({shape: Convex, _}) => Some("{hole}")
         | Projector(_) => Some("{projector}")
+        | Splice(_) => Some("{splice}")
         | Secondary(_) => None,
     )
     |> String.concat(~sep=" ");

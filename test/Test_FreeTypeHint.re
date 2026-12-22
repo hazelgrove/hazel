@@ -28,13 +28,13 @@ let typ_infos = (src: string): list(Info.typ) =>
         MakeTerm.go(seg).term,
       );
     Id.Map.fold(
-      (_, info: Info.t, acc) =>
+      map,
+      ~init=[],
+      ~f=(~key as _, ~data as (info: Info.t), acc) =>
         switch (info) {
         | InfoTyp(t) => [t, ...acc]
         | _ => acc
         },
-      map,
-      [],
     );
   };
 

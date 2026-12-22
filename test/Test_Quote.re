@@ -11,7 +11,9 @@ let run = Test_UserLivelits.run;
 
 let free_marks = (m: Statics.Map.t): list(string) =>
   Id.Map.fold(
-    (_, info, acc) =>
+    m,
+    ~init=[],
+    ~f=(~key as _, ~data as info, acc) =>
       switch ((info: Info.t)) {
       | InfoExp({marks, _}) =>
         List.filter_map(marks, ~f=fun
@@ -20,20 +22,18 @@ let free_marks = (m: Statics.Map.t): list(string) =>
         @ acc
       | _ => acc
       },
-    m,
-    [],
   )
   |> List.dedup_and_sort(~compare=compare);
 
 let error_count = (m: Statics.Map.t): int =>
   Id.Map.fold(
-    (_, info, acc) =>
+    m,
+    ~init=0,
+    ~f=(~key as _, ~data as info, acc) =>
       switch ((info: Info.t)) {
       | InfoExp({marks, _}) => acc + List.length(marks)
       | _ => acc
       },
-    m,
-    0,
   );
 
 /* The type the whole program synthesizes. */
@@ -41,7 +41,7 @@ let program_ty = (text: string): Typ.t => {
   let term = Test_Evaluator_Prelude.parse_exp(text);
   let (m, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  switch (Id.Map.find_opt(Exp.rep_id(term), m)) {
+  switch (Id.Map.find(m, Exp.rep_id(term))) {
   | Some(InfoExp({ty, _})) => ty
   | _ => fail("no info for the program")
   };
@@ -229,9 +229,7 @@ let slide = (file: string) => {
         "../../../hazel-programs/docs/livelits/" ++ file,
       ], ~f=Stdlib.Sys.file_exists)
     |> Option.value(~default="hazel-programs/docs/livelits/" ++ file);
-  let ic = open_in_bin(path);
-  let text = really_input_string(ic, in_channel_length(ic));
-  close_in(ic);
+  let text = In_channel.read_all(path);
   switch (PersistentZipper.parse_text(~source=file, ~root=Exp, text)) {
   | None => fail(file ++ " did not parse")
   | Some(z) =>
@@ -366,7 +364,9 @@ let macro_tests = (
           "no errors",
           [],
           Id.Map.fold(
-            (_, info, acc) =>
+            m,
+            ~init=[],
+            ~f=(~key as _, ~data as info, acc) =>
               switch (Info.marks_of(info)) {
               | [] => acc
               | marks => [
@@ -374,8 +374,6 @@ let macro_tests = (
                   ...acc,
                 ]
               },
-            m,
-            [],
           )
           |> List.dedup_and_sort(~compare=String.compare),
         );

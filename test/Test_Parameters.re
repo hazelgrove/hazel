@@ -16,9 +16,7 @@ let read = () => {
         "../../../hazel-programs/docs/livelits/" ++ file,
       ], ~f=Stdlib.Sys.file_exists)
     |> Option.value(~default="hazel-programs/docs/livelits/" ++ file);
-  let ic = open_in_bin(path);
-  let text = really_input_string(ic, in_channel_length(ic));
-  close_in(ic);
+  let text = In_channel.read_all(path);
   text;
 };
 
@@ -53,13 +51,13 @@ let messages = Test_ExpansionErrors.messages;
 /* The livelit entry for ^name, from any expression that has it in scope. */
 let entry = (m: Statics.Map.t, name) =>
   Id.Map.fold(
-    (_, info, acc) =>
+    m,
+    ~init=None,
+    ~f=(~key as _, ~data as info, acc) =>
       switch (acc) {
       | Some(_) => acc
       | None => Ctx.lookup_livelit(Info.ctx_of(info), name)
       },
-    m,
-    None,
   );
 
 /* What a new use of ^name starts with: its init, performed as the editor

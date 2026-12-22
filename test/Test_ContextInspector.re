@@ -9,9 +9,7 @@ module CI = Web.ContextInspector;
 
 let slide_ctx = (file: string): Ctx.t => {
   let path = "../../../hazel-programs/docs/livelits/playground/" ++ file;
-  let ic = open_in_bin(path);
-  let src = really_input_string(ic, in_channel_length(ic));
-  close_in(ic);
+  let src = In_channel.read_all(path);
   switch (
     FastParse.of_text(
       ~materialize=Triggers.invoked_projector,
@@ -30,12 +28,12 @@ let slide_ctx = (file: string): Ctx.t => {
       );
     /* the program's innermost context: the one with the most entries */
     Id.Map.fold(
-      (_, info, best: Ctx.t) => {
+      map,
+      ~init=Ctx.empty,
+      ~f=(~key as _, ~data as info, best: Ctx.t) => {
         let c = Info.ctx_of(info);
         List.length(c.entries) > List.length(best.entries) ? c : best;
       },
-      map,
-      Ctx.empty,
     );
   };
 };

@@ -359,7 +359,7 @@ let tuple_mark_drawn_over_parens = () => {
   let drawn =
     Haz3lcore.ErrorSites.drawn(
       ~info_map=statics.info_map,
-      ~measured=editor.syntax.measured,
+      ~measured=Haz3lcore.CachedSyntax.measured(editor.syntax),
       statics.error_ids,
     );
   check(
@@ -382,7 +382,7 @@ let error_inside_fold_located_at_projector = (src: string, ()) => {
     let shown =
       Haz3lcore.ErrorSites.located(
         ~info_map=statics.info_map,
-        ~measured=editor.syntax.measured,
+        ~measured=Haz3lcore.CachedSyntax.measured(editor.syntax),
         error,
       );
     check(
@@ -392,7 +392,7 @@ let error_inside_fold_located_at_projector = (src: string, ()) => {
       switch (shown) {
       | Some(id) =>
         Haz3lcore.Id.Map.mem(editor.syntax.projectors, id)
-        && Haz3lcore.Measured.find_opt_by_id(id, editor.syntax.measured)
+        && Haz3lcore.Measured.find_opt_by_id(id, Haz3lcore.CachedSyntax.measured(editor.syntax))
         != None
       | None => false
       },
@@ -409,7 +409,7 @@ let error_arms = (src: string) => {
   let statics = statics_of_editor(editor);
   let (measured_ids, unmeasured_ids) =
     List.partition_tf(statics.error_ids, ~f=id =>
-      Haz3lcore.Measured.find_by_id(id, editor.syntax.measured) != None
+      Haz3lcore.Measured.find_by_id(id, Haz3lcore.CachedSyntax.measured(editor.syntax)) != None
     );
   let nodes = (~is_warning, ~simple_indication, id) =>
     Web.Arms.Errors.nodes_of_id(

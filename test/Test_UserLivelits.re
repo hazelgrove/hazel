@@ -22,14 +22,12 @@ let run_test = (msg, expected_text, program) =>
   check(dhexp_typ, msg, run(expected_text), run(program));
 
 let has_mark = (pred: Mark.t => bool, m: Statics.Map.t): bool =>
-  Id.Map.exists(
-    (_, info) =>
+  Id.Map.exists(m, ~f=info =>
       switch ((info: Info.t)) {
       | InfoExp({marks, _}) => List.exists(marks, ~f=pred)
       | _ => false
-      },
-    m,
-  );
+      }
+    );
 
 /* Eager definition-site checking is the requirement (Cyrus, 2026-09-23),
    and it is what these assert. What changed with `expand` becoming a sum is
@@ -356,14 +354,14 @@ let init_makes_splices_typechecks = () => {
   let (m, _) = statics("let ^c = " ++ spliced_def ++ " in 1");
   let marks =
     Id.Map.fold(
-      (_, info, acc) =>
+      m,
+      ~init=[],
+      ~f=(~key as _, ~data as info, acc) =>
         switch ((info: Info.t)) {
         | InfoExp({marks, _}) when marks != [] =>
           acc @ List.map(marks, ~f=Mark.show)
         | _ => acc
         },
-      m,
-      [],
     );
   check(list(string), "Figure 3's shape typechecks", [], marks);
 };
@@ -534,14 +532,14 @@ let expand = Macro(fun m : Model -> (quote fun x -> x end, [m.r]))
   let (m_, elab) = statics(program);
   let marks =
     Id.Map.fold(
-      (_, info, acc) =>
+      m_,
+      ~init=[],
+      ~f=(~key as _, ~data as info, acc) =>
         switch ((info: Info.t)) {
         | InfoExp({marks, _}) when marks != [] =>
           acc @ List.map(marks, ~f=Mark.show)
         | _ => acc
         },
-      m_,
-      [],
     );
   check(
     list(string),
@@ -583,13 +581,13 @@ let expand = Macro(fun m : Model -> (quote fun x -> x end, [m.r]))
    (Test_ExpansionErrors has the same helper, but depends on this file.) */
 let error_messages = (m: Statics.Map.t): list(string) =>
   Id.Map.fold(
-    (_, info, acc) =>
+    m,
+    ~init=[],
+    ~f=(~key as _, ~data as info, acc) =>
       switch (Info.marks_of(info)) {
       | [] => acc
       | marks => [Haz3lcore.ErrorPrint.string_of_marks(info, marks), ...acc]
       },
-    m,
-    [],
   )
   |> List.dedup_and_sort(~compare=String.compare);
 
@@ -880,9 +878,7 @@ let read_file = path => {
   let path =
     List.find([path, Filename.concat("../../..", path)], ~f=Stdlib.Sys.file_exists)
     |> Option.value(~default=path);
-  let ic = open_in_bin(path);
-  let s = really_input_string(ic, in_channel_length(ic));
-  close_in(ic);
+  let s = In_channel.read_all(path);
   s;
 };
 
@@ -907,14 +903,14 @@ let row_view_of = (path, ()) => {
   let (m, _) = statics(program);
   let marks =
     Id.Map.fold(
-      (_, info, acc) =>
+      m,
+      ~init=[],
+      ~f=(~key as _, ~data as info, acc) =>
         switch ((info: Info.t)) {
         | InfoExp({marks, _}) when marks != [] =>
           acc @ List.map(marks, ~f=Mark.show)
         | _ => acc
         },
-      m,
-      [],
     );
   check(list(string), path ++ ": typechecks", [], marks);
   let v = run(program);
@@ -1039,11 +1035,9 @@ let bind_stays_in_its_monad = () => {
 
 /* Named, because the fixture has other unused binders (update's `a`). */
 let warns_unused = (name: string, m: Statics.Map.t): bool =>
-  Id.Map.exists(
-    (_, info) =>
-      List.mem(Info.warnings_of(info), Warning.Pat(UnusedVar(name)), ~equal=Poly.equal),
-    m,
-  );
+  Id.Map.exists(m, ~f=info =>
+      List.mem(Info.warnings_of(info), Warning.Pat(UnusedVar(name)), ~equal=Poly.equal)
+    );
 
 /* A variable a do binds, and the body uses, is not unused. */
 let bind_vars_counted_used = () => {
@@ -1712,7 +1706,9 @@ let projector_gets_html_sample = () => {
     probe_run(view_probe_def ++ "^^livelit(^dbl(21)) + 1");
   let html_samples =
     Id.Map.fold(
-      (id, _, acc) =>
+      mtr.projectors,
+      ~init=0,
+      ~f=(~key as id, ~data as _, acc) =>
         acc
         + (
           switch (Sample.Map.lookup(id, probes)) {
@@ -1728,8 +1724,6 @@ let projector_gets_html_sample = () => {
           | None => 0
           }
         ),
-      mtr.projectors,
-      0,
     );
   check(int, "projector stream carries the live Html.T", 1, html_samples);
 };
@@ -1829,7 +1823,9 @@ let expand = Functional(fun m -> m)
     );
   let html =
     Id.Map.fold(
-      (id, _, acc) =>
+      mtr.projectors,
+      ~init=None,
+      ~f=(~key as id, ~data as _, acc) =>
         switch (acc) {
         | Some(_) => acc
         | None =>
@@ -1840,8 +1836,6 @@ let expand = Functional(fun m -> m)
                 Haz3lcore.MvuShape.is_html(v) ? Some(v) : None;
               }))
         },
-      mtr.projectors,
-      None,
     );
   switch (html) {
   | None => fail("no Html.T sample recorded")
@@ -1878,7 +1872,9 @@ let expand = Functional(fun m -> m)
 
 let expansion_mark = (m: Statics.Map.t): option(Mark.t) =>
   Id.Map.fold(
-    (_, info, acc) =>
+    m,
+    ~init=None,
+    ~f=(~key as _, ~data as info, acc) =>
       switch (acc, info: Info.t) {
       | (Some(_), _) => acc
       | (None, InfoExp({marks, _})) =>
@@ -1887,8 +1883,6 @@ let expansion_mark = (m: Statics.Map.t): option(Mark.t) =>
           | _ => false)
       | (None, _) => None
       },
-    m,
-    None,
   );
 
 /* THE USE-SITE CHECK IS NOW VACUOUS FOR FUNCTIONAL LIVELITS, and these two
@@ -1945,7 +1939,9 @@ let expansion_mismatch_at_each_use = () => {
         ++ uses,
       );
     Id.Map.fold(
-      (_, info, acc) =>
+      m,
+      ~init=0,
+      ~f=(~key as _, ~data as info, acc) =>
         switch ((info: Info.t)) {
         | InfoExp({marks, _}) =>
           acc
@@ -1956,8 +1952,6 @@ let expansion_mismatch_at_each_use = () => {
             )
         | _ => acc
         },
-      m,
-      0,
     );
   };
   /* Was: one use marked, two uses marked twice over -- the per-use

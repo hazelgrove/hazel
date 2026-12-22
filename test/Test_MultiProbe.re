@@ -125,7 +125,7 @@ let test_probe_placement = (~name: string, ~code: string): test_case(_) => {
                   target_id,
                   syntax.term_data,
                   syntax.terms,
-                  syntax.measured,
+                  CachedSyntax.measured(syntax),
                   info_map,
                 )
               ) {
@@ -157,12 +157,12 @@ let test_probe_placement = (~name: string, ~code: string): test_case(_) => {
                 TermData.extreme_measures(
                   a,
                   syntax.term_data,
-                  syntax.measured,
+                  CachedSyntax.measured(syntax),
                 ),
                 TermData.extreme_measures(
                   b,
                   syntax.term_data,
-                  syntax.measured,
+                  CachedSyntax.measured(syntax),
                 ),
               ) {
               | (Some((_, ea)), Some((_, eb))) =>

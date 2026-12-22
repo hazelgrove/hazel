@@ -10,9 +10,7 @@ open Language;
 
 let read = (file: string): string => {
   let path = "../../../hazel-programs/docs/livelits/playground/" ++ file;
-  let ic = open_in_bin(path);
-  let src = really_input_string(ic, in_channel_length(ic));
-  close_in(ic);
+  let src = In_channel.read_all(path);
   src;
 };
 

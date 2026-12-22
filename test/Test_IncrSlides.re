@@ -89,7 +89,7 @@ let summary = (e: Exp.t): string =>
 let case = (~slide, ~from, ~to_, ~nth=0, ()) => {
   let path = playground ++ slide ++ ".hz";
   let path = Stdlib.Sys.file_exists(path) ? path : "../" ++ path;
-  let src = In_channel.with_open_bin(path, In_channel.input_all);
+  let src = In_channel.read_all(path);
   let (term, map, elab) = elab_of(src);
   let (_, state) = eval(map, elab);
   switch (List.nth(int_lits(from, term), nth)) {
@@ -125,10 +125,12 @@ let no_errors = (slide, ()) => {
   let path = playground ++ slide ++ ".hz";
   let path = Stdlib.Sys.file_exists(path) ? path : "../" ++ path;
   let (_, map, _) =
-    elab_of(In_channel.with_open_bin(path, In_channel.input_all));
+    elab_of(In_channel.read_all(path));
   let marks =
     Id.Map.fold(
-      (_, info, acc) =>
+      map,
+      ~init=[],
+      ~f=(~key as _, ~data as info, acc) =>
         switch (Info.marks_of(info)) {
         | [] => acc
         | marks => [
@@ -136,8 +138,6 @@ let no_errors = (slide, ()) => {
             ...acc,
           ]
         },
-      map,
-      [],
     )
     |> List.dedup_and_sort(~compare=String.compare);
   check(list(string), slide ++ ": no static errors", [], marks);

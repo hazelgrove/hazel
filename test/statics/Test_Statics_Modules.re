@@ -15,8 +15,8 @@ let has_mark_test = (name, source, pred: Language.Mark.t => bool) =>
     `Quick,
     () => {
       let marks =
-        statics(parse_exp(source)) |> errors |> List.concat_map(snd);
-      Alcotest.(check(bool))(name, true, List.exists(pred, marks));
+        statics(parse_exp(source)) |> errors |> List.concat_map(~f=snd);
+      Alcotest.(check(bool))(name, true, List.exists(marks, ~f=pred));
     },
   );
 
@@ -24,14 +24,14 @@ let has_mark_test = (name, source, pred: Language.Mark.t => bool) =>
 let subexp_marks =
     (source, pred: Language.Exp.term => bool): list(Language.Mark.t) =>
   Language.Id.Map.fold(
-    (_, info: Language.Info.t, acc) =>
+    statics(parse_exp(source)),
+    ~init=None,
+    ~f=(~key as _, ~data as (info: Language.Info.t), acc) =>
       switch (acc, info) {
       | (None, InfoExp({user_term, marks, _})) when pred(user_term.term) =>
         Some(marks)
       | _ => acc
       },
-    statics(parse_exp(source)),
-    None,
   )
   |> Option.value(~default=[]);
 
@@ -42,7 +42,7 @@ let single_mark_test = (name, source, pred: Language.Mark.t => bool) =>
     `Quick,
     () => {
       let marks =
-        statics(parse_exp(source)) |> errors |> List.concat_map(snd);
+        statics(parse_exp(source)) |> errors |> List.concat_map(~f=snd);
       Alcotest.(check(bool))(
         name,
         true,
@@ -64,7 +64,7 @@ let is_dot: Language.Exp.term => bool =
   | _ => false;
 let is_label = (l: string, t: Language.Exp.term): bool =>
   switch (t) {
-  | Label(name) => name == l
+  | Label(name) => String.equal(name, l)
   | _ => false
   };
 
@@ -77,22 +77,19 @@ let test_member_not_found_on_label =
       Alcotest.(check(bool))(
         "label marked",
         true,
-        List.exists(
-          fun
+        List.exists(subexp_marks(src, is_label("y")), ~f=fun
           | Language.Mark.ModuleMemberNotFound({
               name: "y",
               members: ["x"],
               type_member: false,
             }) =>
             true
-          | _ => false,
-          subexp_marks(src, is_label("y")),
-        ),
+          | _ => false),
       );
       Alcotest.(check(bool))(
         "dot unmarked",
         true,
-        subexp_marks(src, is_dot) == [],
+        List.is_empty(subexp_marks(src, is_dot)),
       );
     },
   );
@@ -172,7 +169,7 @@ let test_unknown_typed_root_is_not_an_error =
       let marks =
         statics(parse_exp({|let n : ? = 1 in let y : n.T = 2 in y|}))
         |> errors
-        |> List.concat_map(snd);
+        |> List.concat_map(~f=snd);
       Alcotest.(check(bool))("no marks", true, List.is_empty(marks));
     },
   );
@@ -193,14 +190,14 @@ let test_type_member_mismatch_single_error =
 let subtyp_marks =
     (source, pred: Language.Typ.term => bool): list(Language.Mark.t) =>
   Language.Id.Map.fold(
-    (_, info: Language.Info.t, acc) =>
+    statics(parse_exp(source)),
+    ~init=None,
+    ~f=(~key as _, ~data as (info: Language.Info.t), acc) =>
       switch (acc, info) {
       | (None, InfoTyp({user_term, marks, _})) when pred(user_term.term) =>
         Some(marks)
       | _ => acc
       },
-    statics(parse_exp(source)),
-    None,
   )
   |> Option.value(~default=[]);
 
@@ -219,12 +216,9 @@ let test_type_member_mismatch_on_the_definition =
       Alcotest.(check(bool))(
         "Bool marked",
         true,
-        List.exists(
-          fun
+        List.exists(marks, ~f=fun
           | Language.Mark.ModuleTypeMemberMismatch({name: "T", _}) => true
-          | _ => false,
-          marks,
-        ),
+          | _ => false),
       );
     },
   );
@@ -241,23 +235,17 @@ let test_type_member_mismatch_with_wrong_definition =
           ),
         )
         |> errors
-        |> List.concat_map(snd);
+        |> List.concat_map(~f=snd);
       Alcotest.(check(int))("two errors", 2, List.length(marks));
       Alcotest.(check(bool))(
         "type member and definition",
         true,
-        List.exists(
-          fun
+        List.exists(marks, ~f=fun
           | Language.Mark.ModuleTypeMemberMismatch(_) => true
-          | _ => false,
-          marks,
-        )
-        && List.exists(
-             fun
+          | _ => false)
+        && List.exists(marks, ~f=fun
              | Language.Mark.ExpectationMismatch(_) => true
-             | _ => false,
-             marks,
-           ),
+             | _ => false),
       );
     },
   );
@@ -312,12 +300,9 @@ let test_error_non_binder_holes_do_not_assume =
     `Quick,
     () => {
       let missing_y = src =>
-        List.exists(
-          fun
+        List.exists(statics(parse_exp(src)) |> errors |> List.concat_map(~f=snd), ~f=fun
           | Language.Mark.ModuleMissingMembers(["y"]) => true
-          | _ => false,
-          statics(parse_exp(src)) |> errors |> List.concat_map(snd),
-        );
+          | _ => false);
       Alcotest.(check(bool))(
         "definition hole",
         true,
@@ -343,7 +328,7 @@ let is_int_vs = (syn_cls, m: Language.Mark.t) =>
   switch (m) {
   | ExpectationMismatch({ana, syn}) =>
     switch (Language.Typ.term_of(ana), Language.Typ.term_of(syn)) {
-    | (Atom(Int), Atom(c)) => c == syn_cls
+    | (Atom(Int), Atom(c)) => Poly.equal(c, syn_cls)
     | _ => false
     }
   | _ => false
@@ -388,7 +373,7 @@ let test_nested_user_annotation_kept =
           ),
         )
         |> errors
-        |> List.concat_map(snd);
+        |> List.concat_map(~f=snd);
       Alcotest.(check(bool))(
         "the disagreement is marked",
         false,
@@ -397,7 +382,7 @@ let test_nested_user_annotation_kept =
       Alcotest.(check(bool))(
         "the definition is not marked against Int",
         false,
-        List.exists(is_int_vs(Bool), marks),
+        List.exists(marks, ~f=is_int_vs(Bool)),
       );
     },
   );
@@ -418,22 +403,23 @@ let component_mismatch_test = (name, source, syn_cls) =>
     `Quick,
     () => {
       let marks =
-        statics(parse_exp(source)) |> errors |> List.concat_map(snd);
+        statics(parse_exp(source)) |> errors |> List.concat_map(~f=snd);
       Alcotest.(check(bool))(
         "component marked",
         true,
-        List.exists(is_int_vs(syn_cls), marks),
+        List.exists(marks, ~f=is_int_vs(syn_cls)),
       );
       Alcotest.(check(bool))(
         "module unmarked",
         true,
-        subexp_marks(
-          source,
-          fun
-          | Module(_) => true
-          | _ => false,
-        )
-        == [],
+        List.is_empty(
+          subexp_marks(
+            source,
+            fun
+            | Module(_) => true
+            | _ => false,
+          ),
+        ),
       );
     },
   );
@@ -713,11 +699,8 @@ let test_item_types =
       let item_types =
         switch (exp.term) {
         | Module(items) =>
-          List.map(
-            (item: Language.Mod.t) =>
-              Language.Statics.Map.ty_of(Language.Mod.rep_id(item), s),
-            items,
-          )
+          List.map(items, ~f=(item: Language.Mod.t) =>
+              Language.Statics.Map.ty_of(Language.Mod.rep_id(item), s))
         | _ => []
         };
       Alcotest.check(
@@ -1123,12 +1106,9 @@ let test_error_width_not_in_if_annotated =
       Alcotest.(check(bool))(
         "wider branch marked",
         true,
-        List.exists(
-          fun
+        List.exists(marks, ~f=fun
           | Language.Mark.ExpectationMismatch(_) => true
-          | _ => false,
-          marks,
-        ),
+          | _ => false),
       );
     },
   );
@@ -1473,11 +1453,11 @@ let only_marks_test = (name, source, pred: Language.Mark.t => bool) =>
     `Quick,
     () => {
       let marks =
-        statics(parse_exp(source)) |> errors |> List.concat_map(snd);
+        statics(parse_exp(source)) |> errors |> List.concat_map(~f=snd);
       Alcotest.(check(bool))(
         name,
         true,
-        marks != [] && List.for_all(pred, marks),
+        !List.is_empty(marks) && List.for_all(marks, ~f=pred),
       );
     },
   );
@@ -1902,26 +1882,24 @@ let test_shorthand_member_mismatch_on_definition =
       Alcotest.(check(bool))(
         "definition marked",
         true,
-        List.exists(
-          is_mismatch,
-          subexp_marks(
+        List.exists(subexp_marks(
             src,
             fun
             | BinOp(_) => true
             | _ => false,
-          ),
-        ),
+          ), ~f=is_mismatch),
       );
       Alcotest.(check(bool))(
         "module unmarked",
         true,
-        subexp_marks(
-          src,
-          fun
-          | Module(_) => true
-          | _ => false,
-        )
-        == [],
+        List.is_empty(
+          subexp_marks(
+            src,
+            fun
+            | Module(_) => true
+            | _ => false,
+          ),
+        ),
       );
     },
   );

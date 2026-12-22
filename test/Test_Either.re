@@ -14,9 +14,7 @@ let read = file => {
         "../../../hazel-programs/docs/livelits/either/" ++ file,
       ], ~f=Stdlib.Sys.file_exists)
     |> Option.value(~default="hazel-programs/docs/livelits/either/" ++ file);
-  let ic = open_in_bin(path);
-  let text = really_input_string(ic, in_channel_length(ic));
-  close_in(ic);
+  let text = In_channel.read_all(path);
   text;
 };
 

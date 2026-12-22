@@ -8,6 +8,7 @@ let transition_multiple: DHExp.t => DHExp.t;
 
 /* Whether [ty_rec], resolved and unrolled, is consistent with [ty]. A
    self-loop has no unrolling and is consistent with nothing. */
+let known_to_have: (DHExp.t, Typ.t) => bool;
 let unrolled_consistent: (Ctx.t, Typ.t, Typ.t) => bool;
 /* [compute ()], remembered by the two types' Merkle hashes. */
 let consistent_by_hash: (Typ.t, Typ.t, unit => bool) => bool;

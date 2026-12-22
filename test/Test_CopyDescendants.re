@@ -62,7 +62,7 @@ let tests = (
               ~f_exp=
                 (continue, e: Exp.t) => {
                   let id = Exp.rep_id(e);
-                  if (!Id.equal(id, root_id) && Id.Map.mem(id, prev.entries)) {
+                  if (!Id.equal(id, root_id) && Id.Map.mem(prev.entries, id)) {
                     acc := [id, ...acc^];
                   };
                   continue(e);
@@ -71,7 +71,7 @@ let tests = (
             );
           List.dedup_and_sort(acc^, ~compare=Id.compare);
         };
-        let roots = Id.Map.bindings(prev.entries);
+        let roots = Id.Map.to_alist(prev.entries);
         let with_descendants = ref(0);
         let mismatches = ref(0);
         List.iter(roots, ~f=((root_id, entry: IncrEval.entry(EvaluatorState.t))) => {
@@ -84,7 +84,7 @@ let tests = (
                 IncrEval.empty,
               ).
                 entries
-              |> Id.Map.bindings
+              |> Id.Map.to_alist
               |> List.map(~f=fst)
               |> List.dedup_and_sort(~compare=Id.compare);
             if (want != []) {

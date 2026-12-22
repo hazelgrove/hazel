@@ -44,7 +44,7 @@ let info_of_first_projector = (source: string) =>
 
 let width_of = ((p: Piece.projector, info)): int => {
   let (module P) = ProjectorInit.to_module(p.kind);
-  P.placeholder(p.model, info).horizontal;
+  P.placeholder(p.model, info, _ => Util.Point.zero).horizontal;
 };
 
 let placeholder_width = (source: string): int =>

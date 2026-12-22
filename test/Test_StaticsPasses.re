@@ -77,11 +77,8 @@ let term_of_text = (src: string): option(Exp.t) =>
    Paths resolve from the repo root (run_node.sh) or one level down. */
 let corpus = (): list((string, string)) => {
   let read = path =>
-    switch (open_in_bin(path)) {
-    | ic =>
-      let s = really_input_string(ic, in_channel_length(ic));
-      close_in(ic);
-      Some(s);
+    switch (In_channel.read_all(path)) {
+    | s => Some(s)
     | exception _ => None
     };
   let rec find = dir =>
