@@ -30,6 +30,23 @@ let elaboration_contains = (src, predicate) => {
   found^;
 };
 
+/* The type of each use of the constructor [name] in [src], an expression's
+   or a pattern's, as shown to the user, once each. */
+let types_of_constructor = (src, name): list(string) =>
+  Id.Map.fold(statics(parse_exp(src)), ~init=[], ~f=(~key as _, ~data, acc) =>
+    switch ((data: Info.t)) {
+    | InfoExp({ user_term: { term: Constructor(c, _), _ }, syn_ty, _ })
+    | InfoPat({ user_term: { term: Constructor(c, _), _ }, syn_ty, _ })
+        when String.equal(c, name) => [
+        QCheck_Util.show_core_typ(syn_ty),
+        ...acc,
+      ]
+    /* Only the uses of the one constructor are sought. */
+    | _ => acc
+    }
+  )
+  |> List.dedup_and_sort(~compare=String.compare);
+
 /* A "fallback" constructor is a `Constructor` node that appears in the
    elaboration *without* a surrounding `TypAp` wrapper. The TypAp spine
    is what records the constructor's implicit type instantiation, so a
@@ -1874,6 +1891,61 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         check_pat_elab(
           "unannotated user multi-param constructor match",
           {|type Pair(a, b) = + Mk(a, b) in let f = fun p -> case p | Mk(x, y) => x end in f(Mk(1, true))|},
+        );
+      },
+    ),
+    test_case(
+      "a recursive type's nested constructors get its arguments",
+      `Quick,
+      () => {
+        let tree = "type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in ";
+        let gets = (name, expected, src) => {
+          check(
+            list(string),
+            src,
+            expected,
+            types_of_constructor(src, name),
+          );
+          check(
+            bool,
+            src ++ " elaborates with no unknown type argument",
+            false,
+            elaboration_contains(src, e =>
+              switch (e.term) {
+              | TypAp({ term: Constructor(_), _ }, arg) =>
+                String.is_substring(
+                  QCheck_Util.show_core_typ(arg),
+                  ~substring="?",
+                )
+              /* Only instantiated constructors have type arguments. */
+              | _ => false
+              }
+            ),
+          );
+        };
+        gets(
+          "Leaf",
+          ["Tree(Int)"],
+          tree
+          ++ "let t : Tree(Int) = Node(Node(Leaf, 1, Node(Leaf, 2, Leaf)), 3, Leaf) in t",
+        );
+        /* The argument of a non-uniform family differs at each depth. */
+        gets(
+          "N",
+          ["P((Int, Int))"],
+          "type P(a) = + N + C(a, P((a, a))) in let p : P(Int) = C(1, N) in p",
+        );
+        /* The type is named otherwise than by the constructors' owner. */
+        gets(
+          "Leaf",
+          ["T(Int)"],
+          tree
+          ++ "type T = Tree in let t : Tree(Int) = Node(Leaf, 1, Leaf) in t",
+        );
+        gets(
+          "Leaf",
+          ["T(Int)"],
+          "module M = { type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) } in type T = M.Tree in let t : M.Tree(Int) = Node(Leaf, 1, Leaf) in t",
         );
       },
     ),
