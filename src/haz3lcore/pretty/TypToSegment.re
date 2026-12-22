@@ -67,9 +67,7 @@ let typ_to_segment_shown =
       typ: Typ.t,
     )
     : (Base.segment, Id.Map.t(Typ.shown_var)) => {
-  /* Reduced before [show] gives out ids, since reducing repeats nodes and
-     each copy is to have its own. */
-  let (typ, shown) = show(Typ.apply_written_abs(typ));
+  let (typ, shown) = show(typ);
   (to_segment(prepare(~settings, typ)), shown);
 };
 
