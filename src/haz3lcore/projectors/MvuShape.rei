@@ -4,9 +4,14 @@
 let field: (string, Language.DHExp.t) => Language.DHExp.t;
 /* Strips evaluator wrappers (Asc, Closure, Parens) from the outermost level. */
 let strip_wrappers: Language.DHExp.t => Language.DHExp.t;
+/* Substitutes the environments of Closures around a value sampled mid-run. */
+let close_value: Language.DHExp.t => Language.DHExp.t;
 /* A constructor's name and body; the body is an empty tuple if nullary. */
 let of_constructor: Language.DHExp.t => option((string, Language.DHExp.t));
-/* Same, with the body left as it is, Closure wrappers included. */
+/* `of_constructor`, substituting environments instead of stripping them. */
+let of_constructor_closed:
+  Language.DHExp.t => option((string, Language.DHExp.t));
+/* `of_constructor`, with the body left as it is, Closure wrappers included. */
 let of_constructor_raw:
   Language.DHExp.t => option((string, Language.DHExp.t));
 let of_string: Language.DHExp.t => option(string);
@@ -31,6 +36,8 @@ type app_kind =
       Language.DHExp.t,
       Language.DHExp.t,
     );
+/* A labeled tuple element, name=value. */
+let of_field: Language.DHExp.t => option((string, Language.DHExp.t));
 let detect_app_kind: Language.DHExp.t => option(app_kind);
 let looks_like_mvu_app: Language.DHExp.t => bool;
 let is_html_constructor: string => bool;

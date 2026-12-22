@@ -5,9 +5,15 @@
 type commit =
   | State
   | Syntax;
+/* Transient events (mouse down/move) preview the next model without
+   committing it. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type gesture =
+  | Transient
+  | Commit;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
-  inject: Language.DHExp.t => Ui_effect.t(unit),
+  inject: (gesture, Language.DHExp.t) => Ui_effect.t(unit),
   view_term: Language.DHExp.t => Virtual_dom.Vdom.Node.t,
   commit,
 };
