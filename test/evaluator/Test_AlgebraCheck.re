@@ -52,6 +52,7 @@ let typed_in = (ctx: SemanticCtx.t, source: string): Exp.t =>
 let sides = (goal: Exp.t): (Exp.t, Exp.t) =>
   switch (Exp.term_of(Exp.strip_wrappers(goal))) {
   | BinOp(Poly(Equals) | Float(Equals), l, r) => (l, r)
+  /* Whatever the form, it is not an equation, and the test fails. */
   | _ => failf("not an equation: %s", QCheck_Util.show_core_exp(goal))
   };
 
