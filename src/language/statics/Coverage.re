@@ -176,7 +176,7 @@ module Ctr = {
     | ProdProjection(_)
     | ProdExtension(_)
     | Var(_)
-    /* Quoted-label binders synthesize type Label(name); treat like other
+    /* Quoted-label patterns synthesize type Label(name); treat like other
        non-sum forms — not a constructor-exhaustion problem. Likewise a bare
        ExplicitNonlabel (e.g. from a pattern ascribed `(_)`) survives
        normalization. */
@@ -410,7 +410,6 @@ module UnseenPatternList: UnseenPatternList = {
         | _ => wild()
         };
       cons_pat_t(boolTyp, unseen_pattern);
-    | Unknown(_) => cons_pat_t(wild(), unseen_pattern)
     | Atom(Int) =>
       cons_pat_t(
         // while the user is perfroming actions, parse errors can occur.
@@ -455,13 +454,21 @@ module UnseenPatternList: UnseenPatternList = {
         },
         unseen_pattern,
       )
+    | Unknown(_)
     | Arrow(_)
     | Poly(_)
     | ProofOf(_)
     | DrvQuoteTy(_)
     | Var(_)
     | Label(_)
-    | ExplicitNonlabel => unseen_pattern
+    | ExplicitNonlabel =>
+      // The type lists no constructors, but a pattern can still put one here:
+      // any pattern at type `?`, or one ascribed `?` at the others. This
+      // column shows `_` in place of the constructor and its arguments.
+      cons_pat_t(
+        wild(),
+        { pat: List.drop(pat_list, Ctr.num_args_of(ctr)) },
+      )
     | Parens(_)
     | Projector(_)
     | ProdProjection(_)
