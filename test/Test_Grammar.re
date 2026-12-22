@@ -27,7 +27,11 @@ let qcheck_map_annotation_test =
    atom on its own. A generated name is also an atom on its own, and can spell
    `If` or `Let`, so only the head of a list counts as a constructor with a
    payload. (Names have at most five ASCII letters, fewer than any constructor
-   without a payload.) */
+   without a payload.)
+
+   Operators, filter actions and type provenances share names with each other
+   and with expressions, so they are listed with the constructor they are in,
+   as `IntOp(Plus)`. */
 type constructors = {
   applied: list(string),
   nullary: list(string),
@@ -38,7 +42,8 @@ let words = String.split(~on=' ');
 let typ_constructors = {
   applied:
     words(
-      "ParenTyp SumTyp UnknownType TupleType ArrayType ArrowType TypVar "
+      "ParenTyp SumTyp UnknownType UnknownType(Internal) "
+      ++ "UnknownType(EmptyHole) TupleType ArrayType ArrowType TypVar "
       ++ "InvalidTyp PolyType RecType LabelType TupLabelType IndicationTyp "
       ++ "ProdProjection ProdExtension Sig Variant BadEntry InvalidTPat "
       ++ "VarTPat SigItemLet SigItemType ParenPat AscPat AtomPat VarPat "
@@ -61,7 +66,17 @@ let exp_constructors = {
       ++ "PipelineExp FixF Asc Filter BuiltinFun Seq Test HintedTest TypFun "
       ++ "Cons ListConcat If InvalidExp TypAp DynamicErrorHole TyAlias Use "
       ++ "IndicationExp TupleExtension Module ModuleExp ModItemLet "
-      ++ "ModItemType ModItemExp ModItemModule InvalidMPat VarMPat AscMPat",
+      ++ "ModItemType ModItemExp ModItemModule InvalidMPat VarMPat AscMPat "
+      ++ "Filter(Pause) Filter(Debug) "
+      ++ "Filter(Hide) Filter(Eval) IntOp IntOp(Plus) IntOp(Minus) "
+      ++ "IntOp(Times) IntOp(Power) IntOp(Divide) IntOp(LessThan) "
+      ++ "IntOp(LessThanOrEqual) IntOp(GreaterThan) "
+      ++ "IntOp(GreaterThanOrEqual) FloatOp FloatOp(Plus) FloatOp(Minus) "
+      ++ "FloatOp(Times) FloatOp(Power) FloatOp(Divide) FloatOp(LessThan) "
+      ++ "FloatOp(LessThanOrEqual) FloatOp(GreaterThan) "
+      ++ "FloatOp(GreaterThanOrEqual) FloatOp(Equals) FloatOp(NotEquals) "
+      ++ "StringOp StringOp(Concat) BoolOp BoolOp(And) BoolOp(Or) PolyOp "
+      ++ "PolyOp(Equals) PolyOp(NotEquals) Int Int(Minus) Bool Bool(Not)",
     ),
   nullary:
     words("ExplicitNonlabel EmptyHole Undefined Deferral EmptyHoleMPat"),
@@ -75,9 +90,31 @@ let switched_off = {
   nullary: [],
 };
 
-/* [gen] reaches every constructor of [reached], none of [unreached], and
-   none of those switched off with [@weight 0]; and each draw leaves the
-   shared list budget as it found it. */
+/* Whether an atom is a constructor without a payload, of any sort, rather
+   than a generated name. The types' own readers know, also for a constructor
+   that is not listed above. They ignore the case of the first letter. */
+let is_nullary_constructor = (atom: string): bool => {
+  let reads = of_sexp =>
+    Option.is_some(Option.try_with(() => of_sexp(Sexplib.Sexp.Atom(atom))));
+  MenhirParser.AST.(
+    String.length(atom) > 0
+    && Char.is_uppercase(atom.[0])
+    && (
+      reads(typ_of_sexp)
+      || reads(sumterm_of_sexp)
+      || reads(pat_of_sexp)
+      || reads(exp_of_sexp)
+      || reads(mod_item_of_sexp)
+      || reads(sig_item_of_sexp)
+      || reads(tpat_of_sexp)
+      || reads(mpat_of_sexp)
+    )
+  );
+};
+
+/* [gen] reaches every constructor of [reached], none of [unreached], none of
+   those switched off with [@weight 0], and none that is in no list; and each
+   draw leaves the shared list budget as it found it. */
 let check_generator_coverage =
     (~reached, ~unreached, sexp_of: 'a => Sexplib.Sexp.t, gen) => {
   let applied = Hash_set.create((module String));
@@ -85,14 +122,34 @@ let check_generator_coverage =
   let rec walk: Sexplib.Sexp.t => unit =
     fun
     | Atom(a) => Hash_set.add(atoms, a)
-    /* Its payload is a `typ_provenance`, one of which is spelled like the
-       expression `EmptyHole`. */
-    | List([Atom("UnknownType" as c), _]) => Hash_set.add(applied, c)
-    | List([Atom(c), ...args]) => {
+    /* The payload is a `Language.Atom.t`, which AST.rei does not define. */
+    | List([Atom(("Atom" | "AtomPat") as c), _]) => Hash_set.add(applied, c)
+    /* The constructors around operators, filter actions and provenances. One
+       around a new type of that kind belongs here too. */
+    | List([
+        Atom(
+          (
+            "UnknownType" | "Filter" | "IntOp" | "FloatOp" | "StringOp" |
+            "BoolOp" |
+            "PolyOp" |
+            "Int" |
+            "Bool"
+          ) as c,
+        ),
+        Atom(payload),
+        ...args,
+      ]) => {
+        Hash_set.add(applied, c);
+        Hash_set.add(applied, c ++ "(" ++ payload ++ ")");
+        List.iter(~f=walk, args);
+      }
+    /* A list of one atom is not an application: it is a list or an option
+       around a name or a constructor without a payload. */
+    | List([Atom(c), arg, ...args]) => {
         Hash_set.add(applied, c);
         /* such as the first of a list of constructors without payloads */
         Hash_set.add(atoms, c);
-        List.iter(~f=walk, args);
+        List.iter(~f=walk, [arg, ...args]);
       }
     | List(l) => List.iter(~f=walk, l);
   let rand = Stdlib.Random.State.make([|42|]);
@@ -101,6 +158,24 @@ let check_generator_coverage =
     QCheck.Gen.generate1(~rand, gen) |> sexp_of |> walk;
   };
   check(int, "shared list budget", budget, MenhirParser.AST.ppx_size_budget^);
+  let listed =
+    List.concat_map(
+      ~f=({ applied, nullary }) => applied @ nullary,
+      [switched_off, ...reached @ unreached],
+    )
+    |> Hash_set.of_list((module String));
+  check(
+    list(string),
+    "generated, but in no list: add it to typ_constructors or "
+    ++ "exp_constructors in Test_Grammar.re",
+    [],
+    Hash_set.to_list(Hash_set.diff(applied, listed))
+    @ List.filter(
+        ~f=is_nullary_constructor,
+        Hash_set.to_list(Hash_set.diff(atoms, listed)),
+      )
+    |> List.dedup_and_sort(~compare=String.compare),
+  );
   let split = ({ applied: a, nullary: n }) => {
     let (seen_a, unseen_a) = List.partition_tf(~f=Hash_set.mem(applied), a);
     let (seen_n, unseen_n) = List.partition_tf(~f=Hash_set.mem(atoms), n);

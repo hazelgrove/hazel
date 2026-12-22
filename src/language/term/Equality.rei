@@ -37,11 +37,6 @@ type settings = {
   ignore_constructor_types: bool,
   ignore_function_names: bool,
   ignore_explicit_unlabelling: bool,
-  ignore_int_kinds: bool,
-  builtins_as_vars: bool,
-  nonlabel_as_underscore: bool,
-  labeled_field_as_tuple: bool,
-  sum_var_as_variant: bool,
   closures_by_id: bool,
   ignore_filters: bool,
   ignore_unknown_provenance: bool,
@@ -57,7 +52,6 @@ let syntactic: equality;
 let semantic_settings: settings;
 let semantic: equality;
 let ignoring_ascriptions: equality;
-let printed: equality;
 let annotation_trace: Any.t => list(IdTagged.annotation_entry);
 let with_annotations: equality => equality;
 let syntactic_with_annotations: equality;
