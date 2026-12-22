@@ -245,21 +245,21 @@ let beside_implied_hole = (name, text) =>
     },
   );
 
-/* Typing `inserted` before the last character of `before` holds the same
-   segment as reading the text it makes. An operator typed into a type's or
-   pattern's brackets, which has no form there, used to keep a mold of its
-   own; read from left to right it is an expression's. */
-let typing_order_case = (before, inserted) => {
-  let (start, last) = (
-    String.drop_suffix(before, 1),
-    String.suffix(before, 1),
-  );
-  let text = start ++ inserted ++ last;
+/* Typing `inserted` in the middle, between `before` and `after`, holds the
+   same segment as reading the text it makes. What follows a delimiter the
+   insertion completes is remolded, also outside the tile the caret is in. */
+let typed_between_case = (before, inserted, after) => {
+  let text = before ++ inserted ++ after;
   Alcotest.test_case(
     "typed out of order: " ++ text,
     `Quick,
     () => {
-      let z = apply(type_string(before), Move(Local(Left, ByChar)));
+      let z =
+        List.range(0, String.length(after))
+        |> List.fold_left(
+             ~f=(z, _) => apply(z, Move(Local(Left, ByChar))),
+             ~init=type_string(before ++ after),
+           );
       let z =
         String.to_list(inserted)
         |> List.map(~f=c => Action.Insert(String.make(1, c)))
@@ -271,6 +271,16 @@ let typing_order_case = (before, inserted) => {
     },
   );
 };
+
+/* Typing `inserted` before the last character of `before`. An operator typed
+   into a type's or pattern's brackets, which has no form there, used to keep a
+   mold of its own; read from left to right it is an expression's. */
+let typing_order_case = (before, inserted) =>
+  typed_between_case(
+    String.drop_suffix(before, 1),
+    inserted,
+    String.suffix(before, 1),
+  );
 
 let replay_regressions = (
   "Round-Trip: Edit-Derived Replays",
@@ -308,6 +318,17 @@ let replay_regressions = (
     typing_order_case("1 : [a]", " > b"),
     typing_order_case("1 : (a)", " : b"),
     typing_order_case("fun (a)", " + b"),
+    typed_between_case("", "typfun (a > b) ", "-> 1"),
+    /* Only modules have these two sorts: a binder and a signature. */
+    typed_between_case("", "module M > ", "N = 1 in 2"),
+    typed_between_case("", "1 : { x >", " y }"),
+    typed_between_case("{ ", "let ", "x = 1; x }"),
+    typed_between_case("1 : { ", "type ", "T = Int; type U = Int }"),
+    typed_between_case("case 1 ", "| ", "x => f(x) end"),
+    typed_between_case("", "let ", "x = f(1) in x"),
+    typed_between_case("(1 : a", ")", " -> (b)"),
+    /* The run of a derivation's type goes on past an unknown token. */
+    typed_between_case("", "of_alfa_exp", " x : ^w^ -> b end"),
     replay_case(
       "complete non-ctor post-parens at typ",
       [850550, 320, 390390],
