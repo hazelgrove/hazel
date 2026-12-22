@@ -129,6 +129,32 @@ let tests = (
       )
     ),
     test_case(
+      "Insert parentheses at module item boundaries",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let sequence = Exp.seq(Exp.int(1), Exp.int(2));
+        let binding = Exp.let_(Pat.var("x"), Exp.int(1), Exp.var("x"));
+        let check_item = (item, expected) => {
+          let e = Exp.module_([item, Mod.mod_exp(Exp.int(3))]);
+          check(string, expected, expected, print_seg(exp_to_segment(e)));
+        };
+        check_item(Mod.mod_exp(sequence), "{ (1; 2); 3 }");
+        check_item(
+          Mod.mod_let(
+            Pat.var("f"),
+            Exp.fn(Pat.var("x"), sequence, None, None),
+          ),
+          "{ let f = (fun x -> 1; 2); 3 }",
+        );
+        check_item(Mod.mod_exp(binding), "{ (let x = 1 in x); 3 }");
+        check_item(
+          Mod.module_mod(MPat.var("M"), binding),
+          "{ module M = (let x = 1 in x); 3 }",
+        );
+      },
+    ),
+    test_case(
       "Literals",
       `Quick,
       () => {
