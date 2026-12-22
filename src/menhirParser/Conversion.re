@@ -835,7 +835,7 @@ and Typ: {
     | TupleType(ts) => prod_entries(List.map(~f=entry_of_menhir_ast, ts))
     | LabelType(s) => label(s)
     /* a lone `_` is an invalid type, as MakeTerm reads it */
-    | ExplicitNonlabel => unknown(Hole(Invalid("_")))
+    | ExplicitNonlabelType => unknown(Hole(Invalid("_")))
     | TupLabelType(_) => prod_entries([entry_of_menhir_ast(typ)])
     | ArrayType(t) => list(of_menhir_ast(t))
     | ArrowType(t1, t2) => arrow(of_menhir_ast(t1), of_menhir_ast(t2))
@@ -910,7 +910,7 @@ and Typ: {
     | RecType(_)
     | ProofOfType(_)
     | LabelType(_)
-    | ExplicitNonlabel
+    | ExplicitNonlabelType
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_) => Unlabeled(of_menhir_ast(typ))
@@ -938,7 +938,7 @@ and Typ: {
     | BoolType => IndicatedG.Label.label("Bool")
     | NatType => IndicatedG.Label.label("Nat")
     | VoidType => IndicatedG.Label.label("Void")
-    | ExplicitNonlabel => IndicatedG.Label.explicit_non_label()
+    | ExplicitNonlabelType => IndicatedG.Label.explicit_non_label()
     | UnknownType(EmptyHole) => IndicatedG.Label.empty_hole()
     | InvalidTyp(s) => IndicatedG.Label.invalid(s)
     | IndicationTyp(l) => {
@@ -1025,7 +1025,7 @@ and Typ: {
   and label_of_core = (l: Language.Grammar.label_t(bool)): AST.typ =>
     switch (l.term) {
     | Label(s) => LabelType(s)
-    | ExplicitNonlabel => ExplicitNonlabel
+    | ExplicitNonlabel => ExplicitNonlabelType
     | EmptyHole => UnknownType(EmptyHole)
     | Invalid(s) => InvalidTyp(s)
     | MultiHole([Typ(t)]) => of_core(t)
@@ -1108,7 +1108,7 @@ and Pat: {
         term: of_menhir_ast(p).term,
       }
     /* a lone `_` is a wildcard, as MakeTerm reads it */
-    | ExplicitNonlabel => wild()
+    | ExplicitNonlabelPat => wild()
     };
   }
   and entry_of_menhir_ast =
@@ -1140,7 +1140,7 @@ and Pat: {
     | ApPat(_)
     | InvalidPat(_)
     | LabelPat(_)
-    | ExplicitNonlabel => Unlabeled(of_menhir_ast(pat))
+    | ExplicitNonlabelPat => Unlabeled(of_menhir_ast(pat))
     }
   /* The operands of a hole chain `a ⧖ b ⧖ c`, in order */
   and bin_hole_items = (pat: AST.pat): list(Language.Grammar.any_t(bool)) =>
@@ -1158,7 +1158,7 @@ and Pat: {
     | VarPat(s)
     | LabelPat(s)
     | ConstructorPat(s, None) => IndicatedG.Label.label(s)
-    | ExplicitNonlabel
+    | ExplicitNonlabelPat
     | WildPat => IndicatedG.Label.explicit_non_label()
     | EmptyHolePat => IndicatedG.Label.empty_hole()
     | InvalidPat(s) => IndicatedG.Label.invalid(s)
@@ -1216,7 +1216,7 @@ and Pat: {
   and label_of_core = (l: Language.Grammar.label_t(bool)): AST.pat =>
     switch (l.term) {
     | Label(s) => LabelPat(s)
-    | ExplicitNonlabel => ExplicitNonlabel
+    | ExplicitNonlabel => ExplicitNonlabelPat
     | EmptyHole => EmptyHolePat
     | Invalid(s) => InvalidPat(s)
     | MultiHole([Pat(p)]) => of_core(p)
