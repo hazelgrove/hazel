@@ -194,6 +194,7 @@ module Ctr = {
     | Finite(ctrs) => Finite(Map.remove(ctrs, ctr))
     };
 
+  /* Whether it is known that there are no constructors. */
   let is_none = (all_ctrs: all_ctrs): bool =>
     switch (all_ctrs) {
     | Unknown
@@ -270,6 +271,7 @@ module Seen = {
     unseen_ctrs: Ctr.remove(seen.unseen_ctrs, ctr),
   };
 
+  /* Whether every constructor of the column's type has been seen. */
   let all_ctrs = (seen: t): bool => Ctr.is_none(seen.unseen_ctrs);
 };
 

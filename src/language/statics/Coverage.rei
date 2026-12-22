@@ -56,9 +56,6 @@ module Ctr: {
     | Finite(Map.t(arity));
   let arity_of: (t, all_ctrs) => arity;
   let all_ctrs_of_typ: (~rec_count: int=?, Typ.t) => all_ctrs;
-  let remove: (all_ctrs, t) => all_ctrs;
-  /* Whether it is known that there are no constructors. */
-  let is_none: all_ctrs => bool;
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type redundant_rows = list(int);
@@ -88,9 +85,6 @@ module Seen: {
     first_col_redundant_rows: redundant_rows,
   };
   let init: Ctr.all_ctrs => t;
-  let add_ctr: (t, Ctr.t) => t;
-  /* Whether every constructor of the column's type has been seen. */
-  let all_ctrs: t => bool;
 };
 module type UnseenPatternList = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
