@@ -372,6 +372,25 @@ let tests = (
         }
       ),
     test_case(
+      "a number of parts is not confused with another form's tag",
+      `Quick,
+      () => {
+        /* The tags 7 and 8 are the ints 7080 and 8089. If a number of parts
+           were hashed as its own int, form 7 with 8089 parts and form 8 with
+           7080 would start alike, and the second, placed in the first after
+           the parts they share, would cancel them. */
+        let parts = (n, x) => List.init(n, ~f=_ => TypHash.of_int(x));
+        let h = x => {
+          let shared = parts(7080, x);
+          TypHash.combine(
+            7,
+            shared @ [TypHash.combine(8, shared)] @ parts(1008, 3),
+          );
+        };
+        check(bool, "hash apart", false, Poly.equal(h(1), h(2)));
+      },
+    ),
+    test_case(
       "a sum with a projector in it gets no hash, and is still answered",
       `Quick,
       () => {
