@@ -14,6 +14,14 @@ let peano_ex = {
   term: mk_example("type Peano = \n rec P -> Z + S(P) \n in S(S(S(Z)))"),
   message: "The type of the Peano numbers and the representation of the number 3.",
 };
+let both_ways_ex = {
+  sub_id: RecTypFunction,
+  term:
+    mk_example(
+      "type T(a) =\n + Leaf + Branch(T(a)) in \n type T' = rec R -> abs a ->\n + Leaf + Branch(R(a)) in \n let x : T(Int) = Branch(Leaf) in \n let y : T'(Int) = x in y",
+    ),
+  message: "The same recursive type function written both ways. In T', R stands for the type function itself, so its recursive use is R(a).",
+};
 let rec_typ_form = [mk_rec([[space(), tpat, space()]]), typ_arg];
 let rec_typ =
     (~tpat_id: Id.t, ~tbody_id: Id.t, ~kind: Language.TypKind.t): form => {
@@ -38,7 +46,12 @@ let rec_typ =
         Id.to_string(tbody_id),
       )
     },
-  examples: [peano_ex],
+  examples:
+    switch (kind) {
+    | Type
+    | Unknown => [peano_ex]
+    | Arrow(_) => [both_ways_ex]
+    },
 };
 
 let rec_ = (~tpat_id: Id.t, ~tbody_id: Id.t, ~kind: Language.TypKind.t): group =>

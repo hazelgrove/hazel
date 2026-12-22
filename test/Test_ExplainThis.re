@@ -1204,6 +1204,33 @@ let parameterized_types_vdom_case =
           | _ => false,
         )
       );
+      let is_rec: Info.t => bool =
+        fun
+        | InfoTyp({ user_term: { term: Rec(_), _ }, _ }) => true
+        /* Only the `rec` type is sought. */
+        | _ => false;
+      let rec_type = "type P = rec P -> + Z + S(P) in 1";
+      let rec_function = "type T = rec R -> abs a -> + Leaf + Branch(R(a)) in 1";
+      check_examples(rec_type, is_rec);
+      check_examples(rec_function, is_rec);
+      let example_ids = src =>
+        switch (doc_of(~docs, find_info(src, is_rec))) {
+        | None => Alcotest.fail("expected ExplainThis doc for " ++ src)
+        | Some(d) =>
+          List.map(d.form.examples, ~f=(ex: Web.ExplainThisForm.example) =>
+            Web.ExplainThisForm.show_example_id(ex.sub_id)
+          )
+        };
+      Alcotest.(check(list(string)))(
+        "a recursive type has the Peano example",
+        ["RecTyp"],
+        example_ids(rec_type),
+      );
+      Alcotest.(check(list(string)))(
+        "a recursive type function is shown written both ways",
+        ["RecTypFunction"],
+        example_ids(rec_function),
+      );
       check_examples(
         "type T(a, b) = (a, b) in type U = T(Int, _) in 1",
         fun
