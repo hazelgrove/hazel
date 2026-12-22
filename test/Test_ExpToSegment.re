@@ -108,6 +108,26 @@ let tests = (
       | None => Alcotest.fail("Failed to parse")
       }
     ),
+    /* An item needs parens only where it would read as another item, or take
+       in the next one. */
+    test_case("Parentheses around a module's expression items", `Quick, () =>
+      List.iter(
+        ~f=
+          text =>
+            switch (Parser.to_term(text, ~root=Exp)) {
+            | Some(e) =>
+              check(string, text, text, print_seg(exp_to_segment(e)))
+            | None => Alcotest.fail("Failed to parse " ++ text)
+            },
+        [
+          "{ fun (x, y) -> x; 3 }",
+          "{ typfun A -> 1; 2 }",
+          "{ (1; 2); 3 }",
+          "{ (fun x -> 1; 2); 3 }",
+          "{ (let x = 1 in x); 3 }",
+        ],
+      )
+    ),
     test_case(
       "Literals",
       `Quick,
@@ -1014,6 +1034,10 @@ end|}),
       {|{ let x = ^w^:Void }|},
     ),
     roundtrip_test({|Module: ascribed bare exp item|}, {|{ 1; x:Int; 2 }|}),
+    roundtrip_test(
+      {|Module: function item|},
+      {|{ fun (x, y) -> x; fun x : Int -> x }|},
+    ),
     roundtrip_test({|Module: hole binder|}, {|{ module ? = 1 }|}),
     roundtrip_test({|Module: explicit hole item|}, {|{ let x = 1; ? }|}),
     roundtrip_test({|Signature: explicit hole item|}, {|1 : { let x; ? }|}),

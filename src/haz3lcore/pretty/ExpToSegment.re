@@ -798,11 +798,6 @@ and parenthesize_mod_item =
      last part is a sequence that nothing closes (`fun x -> a; b`). Any
      other reads the same without them (`let f = fun x -> x`).
 
-     An expression that is an item by itself keeps the parens of anything
-     as loose as a `;`: where an item starts, the editor molds a form's
-     binder by the module's sort (the `y` of a bare `forall y -> …` as an
-     expression), and in parens it is molded as it is anywhere else.
-
      Parens around a part missing a delimiter would cross it, so those
      stay bare. */
   let rec ends_in_seq = (e: Exp.t): bool =>
@@ -834,9 +829,9 @@ and parenthesize_mod_item =
     /* no other form starts with a word that opens an item */
     | _ => false
     };
-  let payload = (~bare=false, e: Exp.t): Exp.t => {
+  let payload = (e: Exp.t): Exp.t => {
     let e = parenthesize(e);
-    (bare || opens_item(e) || ends_in_seq(e)) && !has_incomplete(e)
+    (opens_item(e) || ends_in_seq(e)) && !has_incomplete(e)
       ? paren_at(Precedence.semi, e) : e;
   };
   let term: Mod.term =
@@ -853,7 +848,7 @@ and parenthesize_mod_item =
         payload(e),
       )
     | ModuleMod(mp, e) => ModuleMod(mp, payload(e))
-    | ModExp(e) => ModExp(payload(~bare=true, e))
+    | ModExp(e) => ModExp(payload(e))
     | ModType(tp, t) =>
       ModType(
         tp,
