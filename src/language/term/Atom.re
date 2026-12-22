@@ -221,8 +221,10 @@ let to_literal = (e: t): string =>
   | Nat(i) => i |> Bigint.to_string
   | SInt(i) => i |> string_of_int
   | Float(f) when Float.is_finite(f) =>
-    /* The fewest significant digits that read back as `f` (17 always
-       do), written out in full: the lexer reads no exponent. */
+    /* `f` rounded to the fewest significant digits that read back as it (17
+       always do). A few powers of two, such as 2^-44, have a decimal one
+       digit shorter that is not `f` rounded. Written out in full, since
+       menhirParser's lexer reads no exponent. */
     let shortest =
       List.range(1, 17, ~stop=`inclusive)
       |> List.map(~f=p => lazy(sprintf("%.*g", p, f)))
