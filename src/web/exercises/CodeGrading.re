@@ -124,7 +124,9 @@ module TestValidationReport = {
                               Attr.id("point-max-input"),
                               Attr.create("min", "0"),
                               Attr.value(string_of_int(max_points)),
-                              Attr.on_focus(_ => signal_textbox_active),
+                              Attr.on_focus_js_of_ocaml(_ =>
+                                signal_textbox_active
+                              ),
                             ],
                             (),
                           ),
@@ -141,7 +143,9 @@ module TestValidationReport = {
                               Attr.id("test-required-input"),
                               Attr.create("min", "0"),
                               Attr.value(string_of_int(max_tests)),
-                              Attr.on_focus(_ => signal_textbox_active),
+                              Attr.on_focus_js_of_ocaml(_ =>
+                                signal_textbox_active
+                              ),
                             ],
                             (),
                           ),
@@ -289,18 +293,16 @@ module MutationTestingReport = {
         hidden_bugs_state,
       );
     let results = List.zip_exn(results, hints);
-    {results: results};
+    { results: results };
   };
 
   let percentage = (report: t): percentage => {
     let results = report.results;
     let num_wrong_impls = List.length(results);
     let num_passed =
-      results
-      |> List.filter(~f=((status, _)) =>
-           Poly.equal(status, TestStatus.Pass)
-         )
-      |> List.length;
+      List.count(results, ~f=((status, _)) =>
+        Poly.equal(status, TestStatus.Pass)
+      );
     switch (num_wrong_impls) {
     | 0 => 1.0
     | _ => float_of_int(num_passed) /. float_of_int(num_wrong_impls)
@@ -353,7 +355,7 @@ module MutationTestingReport = {
                       Attr.id("point-max-input"),
                       Attr.value(string_of_int(max_points)),
                       Attr.create("min", "0"),
-                      Attr.on_focus(_ => select_textbox),
+                      Attr.on_focus_js_of_ocaml(_ => select_textbox),
                     ],
                     (),
                   ),
@@ -517,7 +519,7 @@ module MutationTestingReport = {
               Attr.id("hint-input-" ++ string_of_int(i)),
               Attr.value(hint),
               Attr.create("min", "0"),
-              Attr.on_focus(_ => select_textbox),
+              Attr.on_focus_js_of_ocaml(_ => select_textbox),
             ],
             (),
           ),
@@ -676,7 +678,7 @@ module SyntaxReport = {
               Attr.id("syntax-hint-input-" ++ string_of_int(i)),
               Attr.value(hint),
               Attr.create("min", "0"),
-              Attr.on_focus(_ => select_textbox),
+              Attr.on_focus_js_of_ocaml(_ => select_textbox),
             ],
             (),
           ),
@@ -864,11 +866,10 @@ module ImplGradingReport = {
   };
 
   let total = (report: t) => List.length(report.hinted_results);
-  let num_passed = (report: t) => {
-    report.hinted_results
-    |> List.filter(~f=((status, _)) => Poly.equal(status, TestStatus.Pass))
-    |> List.length;
-  };
+  let num_passed = (report: t) =>
+    List.count(report.hinted_results, ~f=((status, _)) =>
+      Poly.equal(status, TestStatus.Pass)
+    );
 
   let percentage = (report: t, syntax_report: SyntaxReport.t): percentage => {
     syntax_report.percentage
@@ -940,7 +941,7 @@ module ImplGradingReport = {
       div(
         ~attrs=[
           Attr.classes(["test-report"]),
-          Attr.on_click(_ => signal_jump(id)),
+          Attr.on_click_js_of_ocaml(_ => signal_jump(id)),
         ],
         [
           div(
@@ -962,7 +963,7 @@ module ImplGradingReport = {
               Attr.id("impl-hint-input-" ++ string_of_int(i)),
               Attr.value(hint),
               Attr.create("min", "0"),
-              Attr.on_focus(_ => select_textbox),
+              Attr.on_focus_js_of_ocaml(_ => select_textbox),
             ],
             (),
           ),
@@ -972,7 +973,7 @@ module ImplGradingReport = {
       div(
         ~attrs=[
           Attr.classes(["test-report"]),
-          Attr.on_click(_ => signal_jump(id)),
+          Attr.on_click_js_of_ocaml(_ => signal_jump(id)),
         ],
         [
           div(
@@ -1093,7 +1094,9 @@ module ImplGradingReport = {
                                     Attr.id("point-max-input"),
                                     Attr.value(string_of_int(max_points)),
                                     Attr.create("min", "0"),
-                                    Attr.on_focus(_ => select_textbox),
+                                    Attr.on_focus_js_of_ocaml(_ =>
+                                      select_textbox
+                                    ),
                                   ],
                                   (),
                                 ),
