@@ -113,3 +113,4 @@ let written_apart: t => t;
    closure's environment is not looked into, and a binder the walk does not
    track can make a bound name show up as free. */
 let free_vars: t => list(Var.t);
+let let_or_alias_body: t => option(t);
