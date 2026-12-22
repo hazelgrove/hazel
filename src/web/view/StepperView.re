@@ -4,7 +4,7 @@ open Language;
 /* This file follows conventions in [docs/ui-architecture.md] */
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     cached_elab_subst: Calc.saved(Exp.t),
     root: StepperBase.step_model,
@@ -15,7 +15,7 @@ module Model = {
     root: StepperBase.init_step,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {root: StepperBase.persistent_step};
 
   let persist = (model: t): persistent => {
@@ -33,7 +33,7 @@ module Model = {
 };
 
 module Update = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = StepperBase.step_action;
 
   let update = (~settings, action, model: Model.t) => {
@@ -51,7 +51,7 @@ module Update = {
         ~ctx: Calc.t(SemanticCtx.t),
         elab: Calc.t(Exp.t),
         ~ana=Calc.OldValue(Typ.fresh(Unknown(SynSwitch))),
-        {cached_elab_subst, root}: Model.t,
+        { cached_elab_subst, root }: Model.t,
       )
       : Model.t => {
     let elab_subst =
@@ -77,7 +77,7 @@ module Update = {
 };
 
 module Focus = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = StepperBase.step_focus;
 
   open Cursor;
@@ -91,7 +91,7 @@ module Focus = {
 };
 
 module View = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type event =
     | MakeActive(Focus.t)
     | HideStepper;

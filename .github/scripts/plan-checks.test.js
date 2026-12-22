@@ -1,0 +1,268 @@
+// Offline tests for plan-checks.js; run by Static checks with
+//   node --test .github/scripts/plan-checks.test.js
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { latestVerdicts, planChecks, run } = require('./plan-checks.js');
+// Required here so that the one file Static checks names runs these too.
+require('./choose-runner.test.js');
+
+const STATIC = 'checks / Static checks';
+const FAST = 'checks / Fast checks';
+const FULL = 'checks / Full tests';
+
+let nextId = 1;
+// A check run as listForRef returns it. `at` is minutes past a fixed epoch.
+const cr = (name, conclusion, at, extra = {}) => ({
+  id: extra.id ?? nextId++,
+  name,
+  status: conclusion === null ? 'in_progress' : 'completed',
+  conclusion,
+  completed_at: conclusion === null ? null : new Date(Date.UTC(2026, 0, 1, 0, at)).toISOString(),
+  app: { slug: 'github-actions' },
+  ...extra,
+});
+
+const ALL = { 'run-static': 'true', 'run-fast': 'true', 'run-full': 'true' };
+const BRANCH_ALL = { 'run-static': 'true', 'run-fast': 'true', 'run-full': 'false' };
+const NONE = { 'run-static': 'false', 'run-fast': 'false', 'run-full': 'false' };
+
+const cases = [
+  {
+    name: 'no prior runs: branch push runs Static and Fast',
+    input: { wantFull: false, attempt: 1, checkRuns: [] },
+    want: BRANCH_ALL,
+  },
+  {
+    name: 'no prior runs: merge queue / dev also runs Full',
+    input: { wantFull: true, attempt: 1, checkRuns: [] },
+    want: ALL,
+  },
+  {
+    name: 'prior passes are reused',
+    input: {
+      wantFull: true,
+      attempt: 1,
+      checkRuns: [cr(STATIC, 'success', 1), cr(FAST, 'success', 2), cr(FULL, 'success', 3)],
+    },
+    want: NONE,
+  },
+  {
+    name: 'partial success: only the passed check is reused',
+    input: {
+      wantFull: true,
+      attempt: 1,
+      checkRuns: [cr(STATIC, 'success', 1), cr(FAST, 'failure', 2)],
+    },
+    want: { 'run-static': 'false', 'run-fast': 'true', 'run-full': 'true' },
+  },
+  {
+    name: 'older pass + newer failure re-runs',
+    input: {
+      wantFull: false,
+      attempt: 1,
+      checkRuns: [cr(FAST, 'success', 1), cr(FAST, 'failure', 5), cr(STATIC, 'success', 1)],
+    },
+    want: { 'run-static': 'false', 'run-fast': 'true', 'run-full': 'false' },
+  },
+  {
+    name: 'older pass + newer failure re-runs regardless of list order',
+    input: {
+      wantFull: false,
+      attempt: 1,
+      checkRuns: [cr(FAST, 'failure', 5), cr(FAST, 'success', 1)],
+    },
+    want: BRANCH_ALL,
+  },
+  {
+    name: 'older failure + newer pass is reused',
+    input: {
+      wantFull: false,
+      attempt: 1,
+      checkRuns: [cr(FAST, 'success', 9), cr(FAST, 'failure', 1)],
+    },
+    want: { 'run-static': 'true', 'run-fast': 'false', 'run-full': 'false' },
+  },
+  {
+    name: 'same completed_at: the larger id is the later run',
+    input: {
+      wantFull: false,
+      attempt: 1,
+      checkRuns: [
+        cr(STATIC, 'failure', 3, { id: 200 }),
+        cr(STATIC, 'success', 3, { id: 100 }),
+        cr(FAST, 'success', 3, { id: 400 }),
+        cr(FAST, 'failure', 3, { id: 300 }),
+      ],
+    },
+    want: { 'run-static': 'true', 'run-fast': 'false', 'run-full': 'false' },
+  },
+  {
+    name: 'newer cancelled / timed-out run masks an older pass',
+    input: {
+      wantFull: true,
+      attempt: 1,
+      checkRuns: [
+        cr(STATIC, 'success', 1),
+        cr(STATIC, 'cancelled', 2),
+        cr(FULL, 'success', 1),
+        cr(FULL, 'timed_out', 2),
+      ],
+    },
+    want: ALL,
+  },
+  {
+    name: 'in-progress run is ignored, not waited on (no prior pass: run)',
+    input: {
+      wantFull: true,
+      attempt: 1,
+      checkRuns: [cr(FULL, null, 0), cr(STATIC, null, 0), cr(FAST, null, 0)],
+    },
+    want: ALL,
+  },
+  {
+    name: 'in-progress run is ignored: an earlier completed pass still counts',
+    input: {
+      wantFull: false,
+      attempt: 1,
+      checkRuns: [cr(STATIC, 'success', 1), cr(STATIC, null, 0), cr(FAST, 'success', 1)],
+    },
+    want: NONE,
+  },
+  {
+    name: 'queued run is ignored',
+    input: {
+      wantFull: false,
+      attempt: 1,
+      checkRuns: [{ ...cr(FAST, null, 0), status: 'queued' }],
+    },
+    want: BRANCH_ALL,
+  },
+  {
+    name: 'skipped run neither passes nor hides an earlier pass',
+    input: {
+      wantFull: true,
+      attempt: 1,
+      checkRuns: [
+        cr(STATIC, 'success', 1),
+        cr(STATIC, 'skipped', 5),
+        cr(FULL, 'skipped', 5),
+      ],
+    },
+    want: { 'run-static': 'false', 'run-fast': 'true', 'run-full': 'true' },
+  },
+  {
+    name: 'neutral is not a pass',
+    input: { wantFull: false, attempt: 1, checkRuns: [cr(FAST, 'neutral', 1)] },
+    want: BRANCH_ALL,
+  },
+  {
+    name: 'passes from other apps or other check names do not count',
+    input: {
+      wantFull: false,
+      attempt: 1,
+      checkRuns: [
+        cr(STATIC, 'success', 1, { app: { slug: 'some-other-app' } }),
+        cr('Static checks', 'success', 1),
+        cr('fork / Fast checks', 'success', 1),
+      ],
+    },
+    want: BRANCH_ALL,
+  },
+  {
+    name: 'Full is not wanted on a branch even with no pass',
+    input: { wantFull: false, attempt: 1, checkRuns: [cr(FULL, 'failure', 1)] },
+    want: BRANCH_ALL,
+  },
+  {
+    name: 'API error (checkRuns null) runs every wanted check',
+    input: { wantFull: true, attempt: 1, checkRuns: null },
+    want: ALL,
+  },
+  {
+    name: 'explicit re-run (attempt 2) runs everything despite passes',
+    input: {
+      wantFull: true,
+      attempt: 2,
+      checkRuns: [cr(STATIC, 'success', 1), cr(FAST, 'success', 1), cr(FULL, 'success', 1)],
+    },
+    want: ALL,
+  },
+  {
+    name: 'explicit re-run (attempt 3) on a branch still leaves Full off',
+    input: { wantFull: false, attempt: 3, checkRuns: [cr(STATIC, 'success', 1)] },
+    want: BRANCH_ALL,
+  },
+];
+
+for (const { name, input, want } of cases) {
+  test(name, () => {
+    assert.deepEqual(planChecks(input).outputs, want);
+  });
+}
+
+test('latestVerdicts: in-progress and queued runs never become the verdict', () => {
+  const pass = cr(STATIC, 'success', 1);
+  // Even with a completed_at stamped later (a re-requested run can carry one).
+  const rerunning = { ...cr(STATIC, 'failure', 9), status: 'in_progress', conclusion: null };
+  const queued = { ...cr(FAST, null, 0), status: 'queued' };
+  const latest = latestVerdicts([pass, rerunning, queued]);
+  assert.equal(latest.get(STATIC), pass);
+  assert.equal(latest.has(FAST), false);
+});
+
+// run(): the github-script wrapper, with fake github/core objects.
+function fakes({ runs, error }) {
+  const calls = [];
+  const outputs = {};
+  const warnings = [];
+  const github = {
+    rest: { checks: { listForRef: Symbol('listForRef') } },
+    paginate: async (fn, params) => {
+      calls.push({ fn, params });
+      if (error) throw error;
+      return runs;
+    },
+  };
+  const core = {
+    info: () => {},
+    warning: (m) => warnings.push(m),
+    setOutput: (k, v) => {
+      outputs[k] = v;
+    },
+  };
+  const context = { repo: { owner: 'o', repo: 'r' }, sha: 'abc123' };
+  return { github, core, context, calls, outputs, warnings };
+}
+
+test('run(): lists all check runs for the commit and sets outputs', async () => {
+  const f = fakes({ runs: [cr(STATIC, 'success', 1)] });
+  await run({ ...f, env: { WANT_FULL: 'true', GITHUB_RUN_ATTEMPT: '1' } });
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].fn, f.github.rest.checks.listForRef);
+  assert.deepEqual(f.calls[0].params, {
+    owner: 'o',
+    repo: 'r',
+    ref: 'abc123',
+    filter: 'all',
+    per_page: 100,
+  });
+  assert.deepEqual(f.outputs, { 'run-static': 'false', 'run-fast': 'true', 'run-full': 'true' });
+});
+
+test('run(): API error warns and runs every wanted check', async () => {
+  const err = Object.assign(new Error('rate limited'), { status: 403 });
+  const f = fakes({ error: err });
+  await run({ ...f, env: { WANT_FULL: 'false', GITHUB_RUN_ATTEMPT: '1' } });
+  assert.equal(f.warnings.length, 1);
+  assert.match(f.warnings[0], /403 rate limited/);
+  assert.deepEqual(f.outputs, BRANCH_ALL);
+});
+
+test('run(): re-run attempt does not query the API', async () => {
+  const f = fakes({ runs: [cr(STATIC, 'success', 1), cr(FAST, 'success', 1)] });
+  await run({ ...f, env: { WANT_FULL: 'false', GITHUB_RUN_ATTEMPT: '2' } });
+  assert.equal(f.calls.length, 0);
+  assert.deepEqual(f.outputs, BRANCH_ALL);
+});
