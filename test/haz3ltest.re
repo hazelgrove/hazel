@@ -73,6 +73,7 @@ let suites =
       Test_LazyHydration.tests,
       Test_DerivationSelection.tests,
       Test_Undo.tests,
+      Test_ResetExercise.tests,
       Test_FastParseCorpus.tests,
       Test_FastParse.tests,
       Test_MultilineComments.tests,
@@ -185,7 +186,7 @@ let suites =
     @ [Test_ShardCrashRepro.tests]
     @ Test_PromptFactory.tests
     @ Test_ErrorPrint.tests
-    @ [Test_CursorInspector.tests]
+    @ [Test_CursorInspector.tests, Test_IncrEvalOverlay.tests]
     @ Test_ShortcutConfiguration.tests
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests
