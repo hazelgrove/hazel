@@ -793,8 +793,8 @@ let reached_groups = () =>
    Note what is absent. `FunctionExp(Base)` and `LetExp(Base)` never appear as a
    *group*: they name the shared least-specific form, and `decide` always
    dispatches to a more specific group that contains it. `FunctionExp(Tuple)` is
-   only dispatched for tuples of size other than 2 or 3, which only `let-tuple4`
-   exercises, and only for `let`. */
+   only dispatched for tuples of size other than 2 or 3, and no function in the
+   corpus takes one. */
 let expected_groups = [
   "(BinOpExp (Int Plus))",
   "(BinOpExp (Int Power))",
@@ -985,6 +985,8 @@ let unlinked_let_bodies = (info_map, info: Info.t): list(string) =>
          ++ " does not link the body "
          ++ canonical_id(info_map, body_id)
        );
+  /* Only a `Let` has a let body: no other term or info, whatever constructors
+     are added, has one to link. */
   | _ => []
   };
 
