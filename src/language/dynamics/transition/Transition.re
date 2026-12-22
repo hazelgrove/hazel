@@ -1081,10 +1081,9 @@ module Transition = (EV: EV_MODE) => {
             let mapped =
               List.map(~f=d => generated(Dot(d, generated(lab))), ds);
             let ty =
-              switch (Option.bind(ty, ~f=Typ.unroll)) {
-              | Some({ term: Prod(tys), _ }) => Typ.project_type(tys, name)
-              | _ => None
-              };
+              ty
+              |> Option.bind(~f=MatchedTyp.entries(Ctx.empty))
+              |> Option.bind(~f=Typ.project_type(_, name));
             let ls = generated(ListLit((mapped, ty)));
             Step({
               expr: ls,

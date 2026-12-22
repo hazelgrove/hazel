@@ -137,6 +137,35 @@ let rec args = (ctx, ty, arity): result(list(Typ.t), int) => {
   };
 };
 
+/* The entries of a product type. */
+let entries = (ctx, ty): option(list(Typ.t)) =>
+  switch (term_of(head(ctx, ty))) {
+  | Prod(tys) => Some(tys)
+  /* Heads of other types. */
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Poly(_)
+  | ProofOf(_) => None
+  /* `head` leaves these only where they have no shape: a type variable, or a
+     type that unrolls to itself. */
+  | Var(_)
+  | Rec(_) => None
+  /* `head` resolves the first four. A signature's entries are found by
+     normalizing it, as elaboration does with every type it embeds. */
+  | Parens(_)
+  | Projector(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => None
+  };
+
 let label = (ctx, ty): option((Typ.t, Typ.t)) =>
   switch (term_of(head(ctx, ty))) {
   | TupLabel({ term: Label(ml), _ }, ty) => Some((Label(ml) |> temp, ty))

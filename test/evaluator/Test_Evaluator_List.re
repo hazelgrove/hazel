@@ -185,6 +185,15 @@ module ElementTypes = {
           List(Atom(Int) |> Typ.fresh),
         )
       ),
+      test_case(
+        "A projection from a list of a recursive record keeps its type",
+        `Quick,
+        () =>
+        evaluates_to_type(
+          "type T = (a=Int, next=[T]) in ([] : [T]).a",
+          List(Atom(Int) |> Typ.fresh),
+        )
+      ),
     ],
   );
 };

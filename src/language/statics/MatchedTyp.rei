@@ -28,6 +28,7 @@ let prod:
 let list_strict: (Ctx.t, Typ.t) => option(Grammar.typ_t(IdTagged.IdTag.t));
 let list_tolerant: (Ctx.t, Typ.t) => Typ.t;
 let args: (Ctx.t, Typ.t, int) => Core.result(list(Typ.t), int);
+let entries: (Ctx.t, Typ.t) => option(list(Typ.t));
 let label: (Ctx.t, Typ.t) => option((Typ.t, Typ.t));
 
 /* Unroll a type already in weak head normal form. A self-loop has no
