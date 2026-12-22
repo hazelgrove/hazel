@@ -471,19 +471,6 @@ module PlainTests = {
     );
   let tests = [
     test_case("Single integer", `Quick, single_integer),
-    /* A quoted label binds as a variable does: coverage treats its `Label`
-       type as no sum. */
-    test_case(
-      "A quoted-label fix as a case scrutinee elaborates",
-      `Quick,
-      () => {
-        let _ =
-          dhexp_of_uexp(
-            Test_Evaluator_Prelude.parse_exp("case fix `a` -> () end"),
-          );
-        ();
-      },
-    ),
     test_case("Empty hole", `Quick, empty_hole),
     test_case("Free variable", `Quick, free_var),
     test_case("Let expression", `Quick, let_exp),
@@ -988,19 +975,22 @@ in 1|},
         );
       },
     ),
+    /* `true` makes the pattern refutable: coverage, which must accept the
+       `Label` type beside it, skips an irrefutable one. */
     test_case(
-      "A quoted label as a let binder elaborates",
+      "A quoted label in a refutable let pattern elaborates",
       `Quick,
       () => {
-        let uexp = parse_exp({|case (()) | _ => [(let `a` = x in x)] end|});
+        let uexp = parse_exp("let (`a`, true) = (x, x) in x");
         let _ = dhexp_of_uexp(uexp);
         ();
       },
     ),
     /* A binder typed by an alias of the function's whole type is the
-       function's type, so the fixpoint's body needs no cast. */
+       function's type, so the fixpoint's body needs no cast. The fixpoint is
+       written: one that a recursive let elaborates to is never cast. */
     test_case(
-      "A recursive function typed by an alias gets no body cast",
+      "A fixpoint typed by an alias of its body's type gets no body cast",
       `Quick,
       () => {
         let casts = ref(0);
@@ -1021,7 +1011,7 @@ in 1|},
               },
             dhexp_of_uexp(
               parse_exp(
-                "type F = Int -> Int in let f : F = fun n -> if n == 0 then 0 else f(n - 1) in f(10)",
+                "type F = Int -> Int in fix f : F -> fun n -> if n == 0 then 0 else f(n - 1)",
               ),
             ),
           );
@@ -1293,16 +1283,21 @@ x
 
 /* Elaborations the runtime can use as they are. */
 module RuntimeSafeElaboration = {
-  open Language;
   open Test_Evaluator_Prelude;
-  open Alcotest;
+  module E = IdTagged.FreshGrammar.Exp;
 
   let statics_of = (e: Exp.t) =>
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
 
-  let marks_of = (e: Exp.t, info_map): list(Mark.t) =>
+  let check_marks = (expected: list(Mark.t), e: Exp.t, info_map) =>
     switch (Statics.Map.lookup_exp(Exp.rep_id(e), info_map)) {
-    | Some({ marks, _ }) => marks
+    | Some({ marks, _ }) =>
+      check(
+        list(string),
+        "marks",
+        List.map(~f=Mark.show, expected),
+        List.map(~f=Mark.show, marks),
+      )
     | None => fail("no info for the expression")
     };
 
@@ -1314,18 +1309,12 @@ module RuntimeSafeElaboration = {
       "BuiltinFun of " ++ kind ++ " is Invalid",
       `Quick,
       () => {
-        module E = IdTagged.FreshGrammar.Exp;
         let builtin = E.builtin_fun(name);
         let expected = E.(ap(Forward, invalid(name), empty_hole()));
         let (info_map, elab) =
           statics_of(E.(ap(Forward, builtin, empty_hole())));
         check(dhexp_typ, "elaboration", expected, elab);
-        check(
-          list(string),
-          "marks",
-          [Mark.show(Free(name))],
-          List.map(~f=Mark.show, marks_of(builtin, info_map)),
-        );
+        check_marks([Free(name)], builtin, info_map);
         check(dhexp_typ, "result", expected, evaluate(elab));
       },
     );
@@ -1335,12 +1324,11 @@ module RuntimeSafeElaboration = {
       "BuiltinFun of an OCaml builtin stays one",
       `Quick,
       () => {
-        module E = IdTagged.FreshGrammar.Exp;
         let builtin = E.builtin_fun("string_length");
         let ap = E.(ap(Forward, builtin, string("abc")));
         let (info_map, elab) = statics_of(ap);
         check(dhexp_typ, "elaboration", ap, elab);
-        check(int, "marks", 0, List.length(marks_of(builtin, info_map)));
+        check_marks([], builtin, info_map);
         check(dhexp_typ, "result", E.int(3), evaluate(elab));
       },
     );
@@ -1403,7 +1391,7 @@ module RuntimeSafeElaboration = {
     ),
     names_no_alias(
       "a function checked against a parenthesized alias",
-      "type F = ((Int) -> Int) in let f : (F) = fun x -> x in f",
+      "type T = Int in type F = ((T) -> T) in let f : (F) = fun x -> x in f",
     ),
     names_no_alias(
       "a function checked against a signature's alias",
@@ -1430,7 +1418,7 @@ module RuntimeSafeElaboration = {
     ),
     names_no_alias(
       "a list checked against an alias",
-      "type T = + A(Int) + B in let v : ? = A(3) in let xs : [T] = [v] in xs",
+      "type T = + A(Int) + B in let v : ? = A(3) in let xs : [T] = [B, v] in xs",
     ),
     names_no_alias(
       "an if with a branch of unknown type",

@@ -615,11 +615,11 @@ and uexp_to_info_map =
         Typ.match_synswitch(ana, List(hd.elab_syn_ty) |> Typ.temp);
       let (tl, tl_elab, m) = go(~ana=tail_ana_ty, tl, m);
       /* The head's elab syn type is the element type: it is already settled
-         against the element-level ana. normalize_ctr_type, not full
-         normalize: a compact builtin alias (Var("HTML")) must stay compact
-         here — full normalization expanded the whole recursive sum PER CONS
-         CELL, making every list of HTML/Attr elements quadratically
-         expensive downstream (the large-sum-types contract: consumers
+         against the element-level ana. canonicalize, not normalize: an alias
+         of a large recursive sum (the builtin JSON, say) must stay compact
+         here — full normalization expanded the whole sum PER CONS CELL,
+         making every list of such elements quadratically expensive
+         downstream (the large-sum-types contract: consumers
          weak_head_normalize on demand). Only a cast that is needed expands
          it, in cast_unless_equal. */
       let inner_elab_syn_ty =
