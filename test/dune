@@ -123,6 +123,17 @@
   (alias test-linkage)
   (alias ../scripts/test_gen_bisect_exclude)))
 
+; The exit statuses of the built command line tool.
+
+(cram
+ (applies_to test_hazel_cli)
+ (deps ../src/CLI/cli.bc.js ../src/CLI/polyfill.js))
+
+(alias
+ (name test-quick)
+ (deps
+  (alias test_hazel_cli)))
+
 ; run_node.sh and merge_junit.js, on a stand-in for haz3ltest.bc.js.
 
 (rule

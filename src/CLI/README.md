@@ -60,7 +60,7 @@ To perform static analysis on a Hazel program, use the `analyze` command followe
 ```sh
 $ ./hazel analyze path/to/hazel_file.hz
 ```
-This command will analyze the Hazel program and report any errors found, with Rust-style source locations and a caret pointing at the offending span. Pass `-W` / `--warnings` to also report warnings (e.g. unused variables):
+This command will analyze the Hazel program and report any syntax and type errors found, with Rust-style source locations and a caret pointing at the offending span. Pass `-W` / `--warnings` to also report warnings (e.g. unused variables):
 
 ```sh
 $ echo "let unused = 5 in 42" | ./hazel analyze -W -
@@ -79,3 +79,25 @@ You can also use `-` instead of a file path to read from standard input. For exa
 $ echo "let x = 5 in x + 3" | ./hazel analyze -
 No static errors found.
 ```
+
+### Running a program's tests
+To run the tests in a Hazel program, use the `test` command. Failing and indeterminate tests are listed; `-v` / `--verbose` lists passing ones too.
+
+```sh
+$ echo "test 1 == 2 end" | ./hazel test -
+Test Results: All tests failing 
+
+FAIL [line 1]: test 1 == 2 end
+hazel: -:1:1: test failed
+```
+
+It succeeds only if the program has no syntax or type errors, has at least one test, and every test ran and passed. A test in a function that is never applied, or in a branch not taken, has not run. An empty hole is not an error.
+
+### Exit status
+
+- `0`: success.
+- `1`: `test` or `analyze` found that the program fails, or could not read it. One line on standard error says why (`analyze` prints its errors above that line).
+- `124`: the command line was misused.
+- `125`: an uncaught exception.
+
+`./hazel test --help` lists these too.

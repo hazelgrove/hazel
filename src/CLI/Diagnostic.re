@@ -51,23 +51,25 @@ let warning_string = (item: Language.Warning.list_item): string =>
     "recursive type rec " ++ name ++ " is defined as itself"
   };
 
+let location = (~path: string, { row, col }: Util.Point.t): string =>
+  path ++ ":" ++ string_of_int(row + 1) ++ ":" ++ string_of_int(col + 1);
+
 /* Format a single diagnostic (error or warning) in Rust-style with source
    context. `severity` is the header prefix ("error" / "warning"). `fallback`
    is appended after the header when no source position can be resolved
    (used by errors to print the offending term). */
-let format_diagnostic_with_location =
+let format_diagnostic =
     (
       ~severity: string,
       ~message: string,
       ~fallback: option(string)=?,
       ~source: string,
       ~path: string,
-      measured: Haz3lcore.Measured.t,
-      id: Util.Id.t,
+      span: option(Haz3lcore.Measured.measurement),
     )
     : string => {
   let header = severity ++ ": " ++ message;
-  switch (Haz3lcore.Measured.find_by_id(id, measured)) {
+  switch (span) {
   | Some({ origin, last }) =>
     let lines = lines_of_string(source);
     let row = origin.row;
@@ -87,20 +89,13 @@ let format_diagnostic_with_location =
       } else {
         "<source unavailable>";
       };
-    let location =
-      padding
-      ++ " --> "
-      ++ path
-      ++ ":"
-      ++ line_num_str
-      ++ ":"
-      ++ string_of_int(col + 1);
+    let arrow = padding ++ " --> " ++ location(~path, origin);
     let separator = padding ++ " |";
     let code_line = line_num_str ++ " | " ++ source_line;
     let caret_line = padding ++ " | " ++ make_caret_line(col, len);
     String.concat(
       ~sep="\n",
-      [header, location, separator, code_line, caret_line],
+      [header, arrow, separator, code_line, caret_line],
     );
   | None =>
     switch (fallback) {
@@ -123,34 +118,133 @@ let located_id =
   |> Option.value(~default=id);
 };
 
-let format_error_with_location =
+type error = {
+  message: string,
+  origin: option(Util.Point.t),
+  report: string,
+};
+
+let error =
+    (
+      ~source: string,
+      ~path: string,
+      ~message: string,
+      ~fallback: option(string)=?,
+      span: option(Haz3lcore.Measured.measurement),
+    )
+    : error => {
+  message,
+  origin:
+    Option.map(~f=(s: Haz3lcore.Measured.measurement) => s.origin, span),
+  report:
+    format_diagnostic(
+      ~severity="error",
+      ~message,
+      ~fallback?,
+      ~source,
+      ~path,
+      span,
+    ),
+};
+
+let in_source_order = (errors: list(error)): list(error) =>
+  List.stable_sort(
+    ~compare=(a, b) => Poly.compare(a.origin, b.origin),
+    errors,
+  );
+
+/* Delimiters the text leaves out. The parser completes the program for
+   statics, so statics does not mark these. */
+let syntax_errors =
+    (
+      ~source: string,
+      ~path: string,
+      measured: Haz3lcore.Measured.t,
+      segment: Haz3lcore.Segment.t,
+    )
+    : list(error) => {
+  let incomplete_tiles =
+    Haz3lcore.Segment.incomplete_tiles_deep(segment)
+    |> List.map(~f=(t: Haz3lcore.Tile.t) =>
+         error(
+           ~source,
+           ~path,
+           ~message=Haz3lcore.ProblemCollection.incomplete_description(t),
+           Haz3lcore.Measured.find_by_id(t.id, measured),
+         )
+       );
+  let unclosed_comment =
+    Haz3lcore.Token.before_unclosed_comment(source)
+    |> Option.map(~f=before => {
+         let lines = lines_of_string(before);
+         let row = Array.length(lines) - 1;
+         let col = Util.Unicode.Width.columns_of_string(lines[row]);
+         let origin: Util.Point.t = {
+           row,
+           col,
+         };
+         error(
+           ~source,
+           ~path,
+           ~message="Incomplete: missing #",
+           Some({
+             origin,
+             last: {
+               row,
+               col: col + 1,
+             },
+           }),
+         );
+       });
+  incomplete_tiles @ Option.to_list(unclosed_comment);
+};
+
+/* A term with several ids is in the map once per id, so each diagnostic is
+   kept once per term; two terms under one fold print the same text, and both
+   are kept. */
+let static_errors =
     (
       ~source: string,
       ~path: string,
       ~info_map: Language.Statics.Map.t,
       measured: Haz3lcore.Measured.t,
-      info: Language.Info.t,
     )
-    : option(string) =>
+    : list(error) =>
   Language.(
-    switch (Info.marks_of(info)) {
-    | [] => None
-    | marks =>
-      let message = Haz3lcore.ErrorPrint.string_of_marks(info, marks);
-      let fallback = "in term: " ++ Haz3lcore.ErrorPrint.term_string_of(info);
-      Some(
-        format_diagnostic_with_location(
-          ~severity="error",
-          ~message,
-          ~fallback,
-          ~source,
-          ~path,
-          measured,
-          located_id(~info_map, measured, info),
-        ),
-      );
-    }
+    Id.Map.fold(info_map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+      switch (Info.marks_of(info)) {
+      | [] => acc
+      | marks =>
+        let diagnostic =
+          error(
+            ~source,
+            ~path,
+            ~message=Haz3lcore.ErrorPrint.string_of_marks(info, marks),
+            ~fallback=
+              "in term: " ++ Haz3lcore.ErrorPrint.term_string_of(info),
+            Haz3lcore.Measured.find_by_id(
+              located_id(~info_map, measured, info),
+              measured,
+            ),
+          );
+        [(diagnostic, Info.id_of(info)), ...acc];
+      }
+    )
+    |> List.dedup_and_sort(~compare=Poly.compare)
+    |> List.map(~f=fst)
   );
+
+let errors =
+    (
+      ~source: string,
+      ~path: string,
+      ~info_map: Language.Statics.Map.t,
+      measured: Haz3lcore.Measured.t,
+      segment: Haz3lcore.Segment.t,
+    )
+    : list(error) =>
+  in_source_order(syntax_errors(~source, ~path, measured, segment))
+  @ in_source_order(static_errors(~source, ~path, ~info_map, measured));
 
 let format_warning_with_location =
     (
@@ -168,13 +262,15 @@ let format_warning_with_location =
       let message =
         warnings |> List.map(~f=warning_string) |> String.concat(~sep="; ");
       Some(
-        format_diagnostic_with_location(
+        format_diagnostic(
           ~severity="warning",
           ~message,
           ~source,
           ~path,
-          measured,
-          located_id(~info_map, measured, info),
+          Haz3lcore.Measured.find_by_id(
+            located_id(~info_map, measured, info),
+            measured,
+          ),
         ),
       );
     }

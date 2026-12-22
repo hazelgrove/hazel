@@ -52,6 +52,9 @@ let shift_continuation_rows: (int, t) => t;
 /* Where grapheme offset k of `before` lands in `after`, when the two
    differ only in the leading spaces of their lines. */
 let realign_offset: (~before: t, ~after: t, int) => int;
+/* The source before the `#` of a comment that is never closed. The parser
+   closes such a comment at the end, so it takes in all that follows. */
+let before_unclosed_comment: t => option(t);
 /* Source indentation is recomputed for code, but leading whitespace inside
    a comment is content: a continuation row loses only as much as the row
    its comment opened on, so it keeps its place relative to the `#`. Scan

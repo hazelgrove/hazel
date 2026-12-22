@@ -1,0 +1,166 @@
+What `hazel test` and `hazel analyze` exit with, which scripts and graders
+trust. Only standard output's test listing is kept: loading the tool prints
+parser notes there too.
+
+  $ hazel () { node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js "$@"; }
+  $ run () {
+  >   cmd=$1; printf '%b' "$2" > p.hz
+  >   hazel $cmd p.hz > out 2> err; code=$?
+  >   grep -E '^(Test Results|PASS|FAIL|INDET|NOT RUN|No static)' out
+  >   cat err
+  >   return $code
+  > }
+
+It succeeds if there is a test and every test passes.
+
+  $ run test 'test 1 == 1 end'
+  Test Results: All tests passing! 
+
+A hole that no test needs is not an error.
+
+  $ run test 'let later = ? in test 1 == 1 end'
+  Test Results: All tests passing! 
+
+A `#` in a string opens no comment.
+
+  $ run test 'let s = "#" in test s == "#" end'
+  Test Results: All tests passing! 
+
+A filter's pattern is not a test of the program.
+
+  $ run test 'hide test $e end in test true end'
+  Test Results: All tests passing! 
+
+No tests, or an empty file:
+
+  $ run test 'let x = 1 in x'
+  Test Results: No tests available.
+  hazel: p.hz: no tests
+  [1]
+  $ run test ''
+  Test Results: No tests available.
+  hazel: p.hz: no tests
+  [1]
+
+A test that fails, or is indeterminate:
+
+  $ run test 'test 1 == 1 end;\ntest 1 == 2 end'
+  Test Results: Out of 2 tests, one is failing 
+  FAIL [line 2]: test 1 == 2 end
+  hazel: p.hz:2:1: test failed
+  [1]
+  $ run test 'test ? == 2 end'
+  Test Results: All tests indeterminate 
+  INDET [line 1]: test ? == 2 end
+  hazel: p.hz:1:1: test is indeterminate
+  [1]
+
+A test fails if any run of it does.
+
+  $ run test 'let f = fun x -> test x > 0 end in f(1); f(0)'
+  Test Results: All tests failing 
+  FAIL [line 1]: test x > 0 end
+  hazel: p.hz:1:18: test failed
+  [1]
+
+A test that never runs, in a function that is not applied or a branch not taken:
+
+  $ run test 'let f = fun x -> test false end in\ntest true end'
+  Test Results: Tests that never ran: 1 of 2
+  NOT RUN [line 1]: test false end
+  hazel: p.hz:1:18: test never ran
+  [1]
+  $ run test 'if false then test true end else ()'
+  Test Results: Tests that never ran: 1 of 1
+  NOT RUN [line 1]: test true end
+  hazel: p.hz:1:15: test never ran
+  [1]
+
+The reason counts the other tests that did not pass.
+
+  $ run test 'test false end;\ntest ? end;\ntest false end'
+  Test Results: Out of 3 tests, 2 are failing and one is indeterminate 
+  FAIL [line 1]: test false end
+  INDET [line 2]: test ? end
+  FAIL [line 3]: test false end
+  hazel: p.hz:1:1: test failed (and 2 more tests did not pass)
+  [1]
+
+Syntax errors, with no tests run:
+
+  $ run test 'let x = in in ) test 1 == 1 end'
+  hazel: p.hz:1:16: error: Incomplete: missing ( (and 2 more errors)
+  [1]
+  $ run test 'let x = (1 in test 1 == 1 end'
+  hazel: p.hz:1:9: error: Incomplete: missing )
+  [1]
+  $ run test 'test 1 == 1'
+  hazel: p.hz:1:1: error: Incomplete: missing end
+  [1]
+  $ run test 'let x = 1 2 in test 1 == 1 end'
+  hazel: p.hz:1:11: error: Broken expression
+  [1]
+
+An unterminated comment would hide the tests after it.
+
+  $ run test 'test 1 == 1 end;\n  # note\ntest 1 == 2 end'
+  hazel: p.hz:2:3: error: Incomplete: missing #
+  [1]
+
+A type error:
+
+  $ run test 'let x : Int = true in test 1 == 1 end'
+  hazel: p.hz:1:15: error: Expecting type Int but got inconsistent type Bool
+  [1]
+
+The reason is one line even when its message quotes the program over two.
+
+  $ run test '"a\nb"'
+  hazel: p.hz:1:1: error: ""a b"" isn't a valid token
+  [1]
+
+A file that cannot be read:
+
+  $ hazel test absent.hz > out 2> err; echo $?
+  1
+  $ sed 's/, open .*//' err
+  hazel: Error: ENOENT: no such file or directory
+
+A misused command line is cmdliner's own status:
+
+  $ hazel test > out 2> err
+  [124]
+
+`hazel analyze` finds the same errors, and exits the same way.
+
+  $ run analyze 'let x = 1 in x'
+  No static errors found.
+  $ run analyze 'let x = (1 in x'
+  Found 1 static error:
+  
+  error: Incomplete: missing )
+    --> p.hz:1:9
+    |
+  1 | let x = (1 in x
+    |         ^
+  
+  hazel: Static errors found
+  [1]
+
+The help lists the statuses.
+
+  $ hazel test --help=plain | sed -n '/^EXIT STATUS/,/^SEE ALSO/p'
+  EXIT STATUS
+         hazel test exits with:
+  
+         0   on success.
+  
+         1   if the program is unreadable, has a syntax or type error, has no
+             tests, or has a test that failed, is indeterminate or never ran.
+             One line on standard error says which.
+  
+         124 on a misused command line.
+  
+         125 on an uncaught exception.
+  
+  SEE ALSO

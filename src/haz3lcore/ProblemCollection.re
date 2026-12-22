@@ -164,6 +164,15 @@ let make_problem_context =
 
 /* ---------- Per-category collection (lazy) ---------- */
 
+/* What to say of a tile with delimiters missing. */
+let incomplete_description = (t: Tile.t): string => {
+  let missing_labels =
+    List.init(Tile.arity(t), ~f=Fn.id)
+    |> List.filter(~f=i => !List.mem(t.shards, i, ~equal=Int.equal))
+    |> List.map(~f=i => Tile.token(t, i));
+  "Incomplete: missing " ++ String.concat(~sep=", ", missing_labels);
+};
+
 let collect_category =
     (ctx: problem_context, cat: problem_category): Sequence.t(problem) =>
   switch (cat) {
@@ -181,23 +190,13 @@ let collect_category =
     let incomplete_seq =
       Segment.incomplete_tiles_deep(ctx.segment)
       |> Sequence.of_list
-      |> Sequence.map(~f=(t: Tile.t) => {
-           let all_indices = List.init(Tile.arity(t), ~f=Fn.id);
-           let missing_labels =
-             List.filter(
-               ~f=i => !List.mem(t.shards, i, ~equal=Int.equal),
-               all_indices,
-             )
-             |> List.map(~f=i => Tile.token(t, i));
-           let description =
-             "Incomplete: missing "
-             ++ String.concat(~sep=", ", missing_labels);
+      |> Sequence.map(~f=(t: Tile.t) =>
            {
              id: t.id,
              category: Syntax,
-             source: Structural(description),
-           };
-         });
+             source: Structural(incomplete_description(t)),
+           }
+         );
     let syntax_info_seq =
       ctx.syntax_error_ids
       |> Sequence.of_list

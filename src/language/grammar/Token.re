@@ -181,6 +181,70 @@ let realign_offset = (~before: string, ~after: string, k: int): int => {
   go(0, k, String.split(before, ~on='\n'), String.split(after, ~on='\n'));
 };
 
+/* Which string, quoted label or comment a left-to-right scan of source is in,
+   named by the delimiter that opened it. Hashes in strings and quoted labels
+   do not open comments, and only comments continue past the end of a line. */
+type delimited = {
+  opener: option(char),
+  escaped: bool,
+};
+
+let undelimited = {
+  opener: None,
+  escaped: false,
+};
+
+/* The state after scanning `c`. Delimiters are ASCII, so bytes will do. */
+let scan_delimiters = ({ opener, escaped } as state: delimited, c: char) =>
+  if (Char.equal(c, '\n')) {
+    Option.equal(Char.equal, opener, Some('#')) ? state : undelimited;
+  } else {
+    switch (opener) {
+    | Some('#') => Char.equal(c, '#') ? undelimited : state
+    | Some(quote) =>
+      if (escaped) {
+        {
+          opener,
+          escaped: false,
+        };
+      } else if (Char.equal(c, '\\')) {
+        {
+          opener,
+          escaped: true,
+        };
+      } else if (Char.equal(c, quote)) {
+        undelimited;
+      } else {
+        state;
+      }
+    | None =>
+      Char.equal(c, '#') || Char.equal(c, '"') || Char.equal(c, '`')
+        ? {
+          opener: Some(c),
+          escaped: false,
+        }
+        : state
+    };
+  };
+
+/* The source before the `#` of a comment that is never closed. */
+let before_unclosed_comment = (s: string): option(string) => {
+  let state = ref(undelimited);
+  let opened_at = ref(0);
+  String.iteri(
+    ~f=
+      (i, c) => {
+        if (Option.is_none(state^.opener)) {
+          opened_at := i;
+        };
+        state := scan_delimiters(state^, c);
+      },
+    s,
+  );
+  Option.equal(Char.equal, state^.opener, Some('#'))
+    ? Some(String.sub(s, ~pos=0, ~len=opened_at^)) : None;
+};
+
 /* Source indentation is recomputed for code, but leading whitespace inside
    a comment is content: a continuation row loses only as much as the row
    its comment opened on, so it keeps its place relative to the `#`. Scan
@@ -192,8 +256,7 @@ let trim_leading_code_whitespace = (s: string): string => {
     |> StringUtil.replace(regexp("\r\n"), _, "\n")
     |> StringUtil.replace(regexp("\r"), _, "\n");
   let result = Buffer.create(String.length(s));
-  let quote = ref(None);
-  let escaped = ref(false);
+  let state = ref(undelimited);
   let line_start = ref(true);
   /* columns dropped from the current line, and from the line the open
      comment started on */
@@ -206,14 +269,11 @@ let trim_leading_code_whitespace = (s: string): string => {
           Buffer.add_char(result, c);
           line_start := true;
           line_cut := 0;
-          if (!Option.equal(Char.equal, quote^, Some('#'))) {
-            quote := None;
-          };
-          escaped := false;
+          state := scan_delimiters(state^, c);
         } else if (line_start^
                    && (Char.equal(c, ' ') || Char.equal(c, '\t'))
                    && (
-                     switch (quote^) {
+                     switch (state^.opener) {
                      | None => true
                      | Some('#') => line_cut^ < comment_cut^
                      | Some(_) => false
@@ -223,27 +283,10 @@ let trim_leading_code_whitespace = (s: string): string => {
         } else {
           Buffer.add_char(result, c);
           line_start := false;
-          switch (quote^) {
-          | Some('#') =>
-            if (Char.equal(c, '#')) {
-              quote := None;
-            }
-          | Some(q) =>
-            if (escaped^) {
-              escaped := false;
-            } else if (Char.equal(c, '\\')) {
-              escaped := true;
-            } else if (Char.equal(c, q)) {
-              quote := None;
-            }
-          | None =>
-            if (Char.equal(c, '#')
-                || Char.equal(c, '"')
-                || Char.equal(c, '`')) {
-              quote := Some(c);
-              comment_cut := line_cut^;
-            }
+          if (Option.is_none(state^.opener)) {
+            comment_cut := line_cut^;
           };
+          state := scan_delimiters(state^, c);
         },
     s,
   );

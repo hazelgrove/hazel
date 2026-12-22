@@ -65,128 +65,127 @@ let format_hazel = (implicit_hole: string, width, path) => {
   };
 };
 
-let analyze_hazel =
-    (show_warnings: bool, path: string)
-    : [>
-        | `Error(bool, string)
-        | `Ok(unit)
-      ] => {
-  let program = read_input(path);
+/* The exit status of a command that ran and found that the program fails.
+   Cmdliner's own statuses cover misuse of the command line and crashes. */
+let failed = 1;
+
+/* Ends a failed command with its reason on one line of stderr. A message that
+   quotes the program can span lines, and cmdliner would wrap a long one. */
+let fail = (reason: string) => {
+  prerr_endline(
+    "hazel: " ++ String.concat(~sep=" ", String.split_lines(reason)),
+  );
+  Stdlib.exit(failed);
+};
+
+/* A program as `analyze` and `test` check it. */
+type checked = {
+  source: string,
+  term: Language.Exp.t,
+  elaborated: Language.Exp.t,
+  info_map: Language.Statics.Map.t,
+  measured: Haz3lcore.Measured.t,
+  errors: list(Diagnostic.error),
+};
+
+let check_program = (path: string): checked => {
+  let source =
+    try(read_input(path)) {
+    | Sys_error(message) => fail(message)
+    };
   /* Parse to zipper to preserve structure for measurement */
-  switch (parse_to_zipper(program)) {
-  | None =>
-    prerr_endline("Failed to parse program");
-    `Error((false, "Parse error"));
+  switch (parse_to_zipper(source)) {
+  | None => fail(path ++ ": failed to parse")
   | Some(zipper) =>
-    open Language;
-    open Util;
-    /* Get segment and term */
     let segment =
       Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, zipper);
     let term = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
-
-    /* Compute measured positions */
     let measured =
       Haz3lcore.Measured.of_segment(
         segment,
         Haz3lcore.ProjectorCore.Shape.Map.empty,
-        Id.Map.empty,
+        Util.Id.Map.empty,
       );
+    let (info_map, elaborated) = Run.statics_and_elab(term);
+    let errors =
+      Diagnostic.errors(~source, ~path, ~info_map, measured, segment);
+    {
+      source,
+      term,
+      elaborated,
+      info_map,
+      measured,
+      errors,
+    };
+  };
+};
 
-    /* Run static analysis */
-    let (static_map, _) =
-      Statics.mk(
-        CoreSettings.on,
-        Builtins.ctx_init(Some(Operators.default_mode)),
-        term,
-      );
+let analyze_hazel = (show_warnings: bool, path: string): unit => {
+  let { source, info_map, measured, errors, _ } = check_program(path);
+  let formatted_errors =
+    List.map(~f=(e: Diagnostic.error) => e.report, errors);
 
-    /* Get errors with their infos for line numbers. A term with several ids
-       is in the map once per id, so each diagnostic is kept once per term;
-       two terms under one fold print the same text, and both are kept. */
-    let formatted_errors =
-      Id.Map.fold(static_map, ~init=[], ~f=(~key as _id, ~data as info, acc) =>
+  let formatted_warnings =
+    if (show_warnings) {
+      Util.Id.Map.fold(
+        info_map, ~init=[], ~f=(~key as _id, ~data as info, acc) =>
         switch (
-          Diagnostic.format_error_with_location(
-            ~source=program,
+          Diagnostic.format_warning_with_location(
+            ~source,
             ~path,
-            ~info_map=static_map,
+            ~info_map,
             measured,
             info,
           )
         ) {
         | None => acc
-        | Some(err) => [(err, Info.id_of(info)), ...acc]
+        | Some(w) => [(w, Language.Info.id_of(info)), ...acc]
         }
       )
       |> List.dedup_and_sort(~compare=Poly.compare)
       |> List.map(~f=fst);
+    } else {
+      [];
+    };
 
-    let formatted_warnings =
-      if (show_warnings) {
-        Id.Map.fold(
-          static_map, ~init=[], ~f=(~key as _id, ~data as info, acc) =>
-          switch (
-            Diagnostic.format_warning_with_location(
-              ~source=program,
-              ~path,
-              ~info_map=static_map,
-              measured,
-              info,
-            )
-          ) {
-          | None => acc
-          | Some(w) => [(w, Info.id_of(info)), ...acc]
-          }
-        )
-        |> List.dedup_and_sort(~compare=Poly.compare)
-        |> List.map(~f=fst);
-      } else {
-        [];
-      };
+  let print_diagnostics = (label, items) =>
+    switch (items) {
+    | [] => ()
+    | _ =>
+      let count = List.length(items);
+      prerr_endline(
+        "Found "
+        ++ string_of_int(count)
+        ++ " "
+        ++ label
+        ++ (count > 1 ? "s" : "")
+        ++ ":",
+      );
+      prerr_endline("");
+      List.iter(
+        ~f=
+          item => {
+            prerr_endline(item);
+            prerr_endline("");
+          },
+        items,
+      );
+    };
 
-    let print_diagnostics = (label, items) =>
-      switch (items) {
-      | [] => ()
-      | _ =>
-        let count = List.length(items);
-        prerr_endline(
-          "Found "
-          ++ string_of_int(count)
-          ++ " "
-          ++ label
-          ++ (count > 1 ? "s" : "")
-          ++ ":",
-        );
-        prerr_endline("");
-        List.iter(
-          ~f=
-            item => {
-              prerr_endline(item);
-              prerr_endline("");
-            },
-          items,
-        );
-      };
-
-    switch (formatted_errors, formatted_warnings) {
-    | ([], []) =>
-      let msg =
-        show_warnings
-          ? "No static errors or warnings found." : "No static errors found.";
-      print_endline(msg);
-      `Ok();
-    | (errors, warnings) =>
-      print_diagnostics("static error", errors);
-      print_diagnostics("warning", warnings);
-      /* Warnings alone do not fail the run; only errors set a non-zero exit
-         code. This matches `cargo check` / `gcc -Wall` semantics and keeps
-         `analyze -W` usable in CI without forcing every warning to be fatal. */
-      if (errors == []) {
-        `Ok();
-      } else {
-        `Error((false, "Static errors found"));
-      };
+  switch (formatted_errors, formatted_warnings) {
+  | ([], []) =>
+    let msg =
+      show_warnings
+        ? "No static errors or warnings found." : "No static errors found.";
+    print_endline(msg);
+  | (errors, warnings) =>
+    print_diagnostics("static error", errors);
+    print_diagnostics("warning", warnings);
+    /* Warnings alone do not fail the run; only errors set a non-zero exit
+       code. This matches `cargo check` / `gcc -Wall` semantics and keeps
+       `analyze -W` usable in CI without forcing every warning to be fatal. */
+    if (errors != []) {
+      fail("Static errors found");
     };
   };
 };
@@ -218,6 +217,38 @@ let extract_source_text =
   };
 };
 
+/* One line of the test listing. */
+let format_test_line =
+    (
+      ~source: string,
+      ~measured: Haz3lcore.Measured.t,
+      ~status: string,
+      ~hint: option(string)=?,
+      id: Util.Id.t,
+    )
+    : string => {
+  /* Get line number */
+  let location =
+    switch (Haz3lcore.Measured.find_by_id(id, measured)) {
+    | Some({ origin, _ }) => "line " ++ string_of_int(origin.row + 1)
+    | None => "unknown location"
+    };
+
+  /* Format hint if present */
+  let hint_str =
+    switch (hint) {
+    | Some(h) => ", \"" ++ h ++ "\""
+    | None => ""
+    };
+
+  /* Get source text */
+  let source_text =
+    extract_source_text(~source, ~measured, id)
+    |> Option.value(~default="<source unavailable>");
+
+  status ++ " [" ++ location ++ hint_str ++ "]: " ++ source_text;
+};
+
 /* Format a single test result for display */
 let format_test_result =
     (
@@ -246,91 +277,141 @@ let format_test_result =
       | Fail => "FAIL"
       | Indet => "INDET"
       };
-
-    /* Get line number */
-    let location =
-      switch (Haz3lcore.Measured.find_by_id(id, measured)) {
-      | Some({ origin, _ }) => "line " ++ string_of_int(origin.row + 1)
-      | None => "unknown location"
-      };
-
-    /* Format hint if present */
-    let hint_str =
-      switch (hint) {
-      | Some(h) => ", \"" ++ h ++ "\""
-      | None => ""
-      };
-
-    /* Get source text */
-    let source_text =
-      extract_source_text(~source, ~measured, id)
-      |> Option.value(~default="<source unavailable>");
-
-    Some(status_str ++ " [" ++ location ++ hint_str ++ "]: " ++ source_text);
+    Some(
+      format_test_line(~source, ~measured, ~status=status_str, ~hint?, id),
+    );
   };
 };
 
-/* Run tests in a Hazel program and report results */
-let test_hazel =
-    (verbose: bool, path: string)
-    : [>
-        | `Error(bool, string)
-        | `Ok(unit)
-      ] => {
-  let program = read_input(path);
-  switch (parse_to_zipper(program)) {
-  | None =>
-    prerr_endline("Failed to parse program");
-    `Error((false, "Parse error"));
-  | Some(zipper) =>
-    open Language;
-    open Util;
-    /* Get segment and term */
-    let segment =
-      Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, zipper);
-    let term = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
-
-    /* Compute measured positions for source text extraction */
-    let measured =
-      Haz3lcore.Measured.of_segment(
-        segment,
-        Haz3lcore.ProjectorCore.Shape.Map.empty,
-        Id.Map.empty,
-      );
-
-    /* Evaluate and get test results */
-    let (_, test_results) = Run.evaluate_with_tests(term);
-
-    /* Print summary */
-    print_endline(
-      "Test Results: " ++ TestResults.test_summary_str(test_results),
+/* The tests written in a program, in no particular order. */
+let rec written_tests = (term: Language.Exp.t): list(Util.Id.t) => {
+  open Language;
+  let ids = ref([]);
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          /* A filter's pattern is matched against the running program, not
+             run, so a `test` in it is not a test of the program. */
+          | Filter(_, body) =>
+            ids := written_tests(body) @ ids^;
+            e;
+          | Test(_)
+          | HintedTest(_) =>
+            ids := [Exp.rep_id(e), ...ids^];
+            continue(e);
+          /* Any other term's subterms are all program. Were a new term to
+             hold a pattern too, a test in it would be reported as never run:
+             a loud mistake, not a false pass. */
+          | _ => continue(e)
+          },
+      term,
     );
-    print_endline("");
+  ids^;
+};
 
-    /* Format individual test results */
-    let formatted_tests =
-      List.filter_map(
-        ~f=
-          ((id, reports)) =>
-            format_test_result(
-              ~source=program,
-              ~measured,
-              ~verbose,
-              id,
-              reports,
-            ),
-        test_results.test_map,
-      );
+let and_more = (~one: string, ~many: string, rest: list('a)): string =>
+  switch (List.length(rest)) {
+  | 0 => ""
+  | 1 => " (and 1 more " ++ one ++ ")"
+  | n => " (and " ++ string_of_int(n) ++ " more " ++ many ++ ")"
+  };
 
-    /* Print test results */
-    List.iter(~f=line => print_endline(line), formatted_tests);
-
-    /* Return appropriate exit code */
-    if (test_results.failing > 0) {
-      `Error((false, "Tests failed"));
-    } else {
-      `Ok();
+/* Run tests in a Hazel program and report results. It succeeds only if the
+   program has no errors, has a test, and every test ran and passed. */
+let test_hazel = (verbose: bool, path: string): unit => {
+  open Language;
+  let { source, term, elaborated, info_map, measured, errors } =
+    check_program(path);
+  let place = (origin: option(Util.Point.t)) =>
+    switch (origin) {
+    | Some(point) => Diagnostic.location(~path, point)
+    | None => path
     };
+
+  /* As a compiler does, run nothing of a program with errors: what it would
+     report is not about the program as written. */
+  switch (errors) {
+  | [first, ...rest] =>
+    fail(
+      place(first.origin)
+      ++ ": error: "
+      ++ first.message
+      ++ and_more(~one="error", ~many="errors", rest),
+    )
+  | [] => ()
+  };
+
+  let origin_of = id =>
+    Haz3lcore.ErrorSites.located(~info_map, ~measured, id)
+    |> Option.bind(~f=id => Haz3lcore.Measured.find_by_id(id, measured))
+    |> Option.map(~f=(m: Haz3lcore.Measured.measurement) => m.origin);
+
+  let results = Run.test_results(elaborated);
+  let written =
+    List.stable_sort(written_tests(term), ~compare=(a, b) =>
+      compare(origin_of(a), origin_of(b))
+    );
+  let reports_of = id => TestMap.lookup(id, results.test_map);
+  let never_ran =
+    List.filter(~f=id => Option.is_none(reports_of(id)), written);
+
+  /* Print summary */
+  print_endline(
+    "Test Results: "
+    ++ (
+      switch (never_ran) {
+      | [] => TestResults.test_summary_str(results)
+      | _ =>
+        "Tests that never ran: "
+        ++ string_of_int(List.length(never_ran))
+        ++ " of "
+        ++ string_of_int(List.length(written))
+      }
+    ),
+  );
+  print_endline("");
+
+  /* Print test results */
+  List.filter_map(
+    ~f=
+      ((id, reports)) =>
+        format_test_result(~source, ~measured, ~verbose, id, reports),
+    results.test_map,
+  )
+  @ List.map(
+      ~f=format_test_line(~source, ~measured, ~status="NOT RUN"),
+      never_ran,
+    )
+  |> List.iter(~f=line => print_endline(line));
+
+  /* The tests written, and any that ran without being written here. */
+  let tests =
+    written
+    @ List.filter(
+        ~f=id => !List.mem(written, id, ~equal=Util.Id.equal),
+        List.map(~f=fst, results.test_map),
+      );
+  let not_passed =
+    List.filter_map(tests, ~f=id =>
+      switch (Option.map(~f=TestMap.joint_status, reports_of(id))) {
+      | None => Some((id, "test never ran"))
+      | Some(Fail) => Some((id, "test failed"))
+      | Some(Indet) => Some((id, "test is indeterminate"))
+      | Some(Pass) => None
+      }
+    );
+  switch (tests, not_passed) {
+  | ([], _) => fail(path ++ ": no tests")
+  | (_, []) => ()
+  | (_, [(id, why), ...rest]) =>
+    fail(
+      place(origin_of(id))
+      ++ ": "
+      ++ why
+      ++ and_more(~one="test did not pass", ~many="tests did not pass", rest),
+    )
   };
 };
 
@@ -492,6 +573,20 @@ let bench_eval = (iterations: int, paths: list(string)): unit => {
   );
 };
 
+/* The exit statuses a command's help lists. `failure` says when it exits with
+   `failed`, for the commands that can. */
+let exits = (~failure: option(string)=?, ()): list(Cmd.Exit.info) =>
+  [Cmd.Exit.info(Cmd.Exit.ok, ~doc="on success.")]
+  @ (
+    failure
+    |> Option.map(~f=doc => Cmd.Exit.info(failed, ~doc))
+    |> Option.to_list
+  )
+  @ [
+    Cmd.Exit.info(Cmd.Exit.cli_error, ~doc="on a misused command line."),
+    Cmd.Exit.info(Cmd.Exit.internal_error, ~doc="on an uncaught exception."),
+  ];
+
 /* Common arg: path or "-" for stdin */
 let input_arg = {
   let doc = "Path to Hazel source file, or '-' to read from stdin.";
@@ -502,7 +597,7 @@ let input_arg = {
 
 let run_cmd = {
   let doc = "Run a Hazel program.";
-  let info = Cmd.info("run", ~doc);
+  let info = Cmd.info("run", ~doc, ~exits=exits());
   Cmd.v(info, Term.(const(run_hazel) $ input_arg));
 };
 
@@ -531,7 +626,7 @@ let format_cmd = {
     let doc = "Target line width in columns (default: 80).";
     Arg.(value & opt(int, 80) & info(["w", "width"], ~doc));
   };
-  let info = Cmd.info("format", ~doc);
+  let info = Cmd.info("format", ~doc, ~exits=exits());
   Cmd.v(
     info,
     Term.(const(format_hazel) $ implicit_hole_arg $ width_arg $ input_arg),
@@ -544,11 +639,18 @@ let analyze_cmd = {
     let doc = "Also report warnings (e.g. unused variables).";
     Arg.(value & flag & info(["W", "warnings"], ~doc));
   };
-  let info = Cmd.info("analyze", ~doc);
-  Cmd.v(
-    info,
-    Term.ret(Term.(const(analyze_hazel) $ warnings_arg $ input_arg)),
-  );
+  let info =
+    Cmd.info(
+      "analyze",
+      ~doc,
+      ~exits=
+        exits(
+          ~failure=
+            "if the program has a syntax or type error, or is unreadable.",
+          (),
+        ),
+    );
+  Cmd.v(info, Term.(const(analyze_hazel) $ warnings_arg $ input_arg));
 };
 
 let probe_cmd = {
@@ -561,7 +663,7 @@ let probe_cmd = {
     let doc = "Show multiple sample values per probe (many mode).";
     Arg.(value & flag & info(["many", "m"], ~doc));
   };
-  let info = Cmd.info("probe", ~doc);
+  let info = Cmd.info("probe", ~doc, ~exits=exits());
   Cmd.v(info, Term.(const(probe_hazel) $ auto_arg $ many_arg $ input_arg));
 };
 
@@ -571,8 +673,12 @@ let test_cmd = {
     let doc = "Show all tests, not just failures.";
     Arg.(value & flag & info(["verbose", "v"], ~doc));
   };
-  let info = Cmd.info("test", ~doc);
-  Cmd.v(info, Term.ret(Term.(const(test_hazel) $ verbose_arg $ input_arg)));
+  let failure =
+    "if the program is unreadable, has a syntax or type error, has no tests, "
+    ++ "or has a test that failed, is indeterminate or never ran. One line "
+    ++ "on standard error says which.";
+  let info = Cmd.info("test", ~doc, ~exits=exits(~failure, ()));
+  Cmd.v(info, Term.(const(test_hazel) $ verbose_arg $ input_arg));
 };
 
 let tutorial_verify_cmd = {
@@ -581,7 +687,7 @@ let tutorial_verify_cmd = {
     let doc = "Print the before/after text for any mismatching slide.";
     Arg.(value & flag & info(["verbose", "v"], ~doc));
   };
-  let info = Cmd.info("tutorial-verify", ~doc);
+  let info = Cmd.info("tutorial-verify", ~doc, ~exits=exits());
   Cmd.v(info, Term.(const(TutorialDecode.verify) $ verbose_arg));
 };
 
@@ -589,7 +695,7 @@ let tutorial_decode_cmd = {
   let doc = "Decode Tutorial-mode slides to text. With no arg, writes all lessons to hazel-programs/tutorial-imported/. With a title substring, prints matching slides to stdout.";
   let filter_arg =
     Arg.(value & pos(0, some(string), None) & info([], ~docv="SUBSTR"));
-  let info = Cmd.info("tutorial-decode", ~doc);
+  let info = Cmd.info("tutorial-decode", ~doc, ~exits=exits());
   Cmd.v(info, Term.(const(TutorialDecode.decode) $ filter_arg));
 };
 
@@ -612,7 +718,7 @@ let grade_json_cmd = {
     "Grade a submission and emit the raw grading output as JSON. "
     ++ "The submission file is the JSON export produced by Hazel's export "
     ++ "feature (matching the schema of the in-app exercise store).";
-  let info = Cmd.info("grade-json", ~doc);
+  let info = Cmd.info("grade-json", ~doc, ~exits=exits());
   Cmd.v(info, Term.(const(Grade.grade_json) $ submission_arg $ output_arg));
 };
 
@@ -621,7 +727,7 @@ let grade_report_cmd = {
     "Grade a submission and emit a human-readable text report. "
     ++ "For each exercise, prints the title, score, and summary. "
     ++ "Ends with a total across all exercises.";
-  let info = Cmd.info("grade-report", ~doc);
+  let info = Cmd.info("grade-report", ~doc, ~exits=exits());
   Cmd.v(
     info,
     Term.(const(Grade.grade_report) $ submission_arg $ output_arg),
@@ -638,14 +744,15 @@ let bench_eval_cmd = {
     let doc = "Hazel source files to benchmark.";
     Arg.(non_empty & pos_all(string, []) & info([], ~docv="FILES", ~doc));
   };
-  let info = Cmd.info("bench-eval", ~doc);
+  let info = Cmd.info("bench-eval", ~doc, ~exits=exits());
   Cmd.v(info, Term.(const(bench_eval) $ iterations_arg $ files_arg));
 };
 
 /* Default to help if no subcommand is given */
 let default_cmd = {
   let doc = "CLI tool for running and analyzing Hazel programs.";
-  let info = Cmd.info("hazel", ~doc);
+  let failure = "if a command finds that the program fails: see its help.";
+  let info = Cmd.info("hazel", ~doc, ~exits=exits(~failure, ()));
   Cmd.group(
     info,
     [
