@@ -103,6 +103,44 @@ let check_model = (msg: string, expected: Exp.t, any: Any.t) =>
   | None => fail(msg ++ ": no livelit application")
   };
 
+/* The projector's view at the first projector in [source], reporting each
+   segment it sends the editor to [on_syntax]. */
+let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) => {
+  let model =
+    LivelitProj.M.init(Exp(exp_info(info).user_term)) |> Option.value_exn;
+  LivelitProj.M.view({
+    model,
+    info,
+    local: _ => Ui_effect.Ignore,
+    parent: action => {
+      switch (action) {
+      | SetSyntax(segment) => on_syntax(segment)
+      | SampleFocus(_)
+      | Probe(_)
+      | Remove
+      | Escape(_)
+      | EscapeToLineEnd(_)
+      | JoinTextLines(_)
+      | FocusById(_) => fail("unexpected action from the livelit")
+      };
+      Ui_effect.Ignore;
+    },
+    view_seg:
+      (~background as _=?, ~classes as _=?, ~text_only as _=?, _, _) => Virtual_dom.Vdom.Node.none,
+    status: {
+      kind: p.kind,
+      sort: Exp,
+      indication: None,
+      selected: false,
+      error: false,
+      warning: false,
+    },
+    core_settings: CoreSettings.on,
+  }).
+    inline
+  |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn;
+};
+
 let tests = (
   "LivelitProj",
   [
@@ -346,6 +384,28 @@ let tests = (
             LivelitProj.Shape.replace_model_term(int_lit(9), start),
             start,
           ),
+        );
+      },
+    ),
+    test_case(
+      "moving a slider under several layers keeps them",
+      `Quick,
+      () => {
+        let (p, info) =
+          info_of_first_projector("^^livelit((( ^slider(50) )))");
+        let sent = ref(None);
+        let view = view_of(~on_syntax=s => sent := Some(s), info, p);
+        Virtual_dom_test_helpers.Node_helpers.(
+          User_actions.input_text(
+            select_first_exn(view, ~selector="input"),
+            ~text="9",
+          )
+        );
+        check(
+          option(string),
+          "syntax sent to the editor",
+          Some("((^slider(9)))"),
+          Option.map(sent^, ~f=s => Printer.of_segment(s)),
         );
       },
     ),
