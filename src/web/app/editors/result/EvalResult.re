@@ -669,7 +669,8 @@ module View = {
         model: Model.t,
       ) =>
     switch (model.display) {
-    | _ when !CoreSettings.evaluating(globals.settings.core) => []
+    | Evaluation(_)
+    | Stepper(_) when !CoreSettings.evaluating(globals.settings.core) => []
     | Evaluation(editor) => [
         live_eval(
           ~globals,
