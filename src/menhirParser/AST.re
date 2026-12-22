@@ -497,8 +497,9 @@ and exp =
   /* Not generated, like `BinHoleTPat`. */
   | [@weight 0] BinHole(exp, exp) /* concave grout: an operator hole (the `⧖` marker) */
   | Filter(filter_action, exp, exp)
-  /* Prints as a bare name. */
-  | BuiltinFun([@gen Var.gen] string)
+  /* Prints as a bare name, which a binder of that name would capture, so the
+     name is one no binder is given. */
+  | BuiltinFun([@gen QCheck.Gen.pure("int_of_float")] string)
   | Undefined
   | Seq(exp, exp)
   | Test(exp)
