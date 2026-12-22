@@ -161,6 +161,32 @@ let tests = (
         print_seg(exp_to_segment(fun_(pat_x(), var_x(), Some(typ_int())))),
       )
     ),
+    test_case(
+      "A function in a module or after a module binding prints its parameter type",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let f = () => fun_(pat_x(), var_x(), Some(typ_int()));
+        check(
+          string,
+          "in a module",
+          "{ let g = fun x:(Int) -> x }",
+          print_seg(
+            exp_to_segment(Exp.module_([Mod.mod_let(Pat.var("g"), f())])),
+          ),
+        );
+        check(
+          string,
+          "after a module binding",
+          "module M = {} in fun x:(Int) -> x",
+          print_seg(
+            exp_to_segment(
+              Exp.module_exp(MPat.var("M"), Exp.module_([]), f()),
+            ),
+          ),
+        );
+      },
+    ),
     test_case("A function without a parameter type is unchanged", `Quick, () =>
       switch (Parser.to_term("fun x -> x", ~root=Exp)) {
       | Some(e) =>

@@ -764,8 +764,53 @@ let rec parenthesize =
       ),
     )
     |> rewrap
-  | Module(_) => exp /* Phase 1.2: proper module parenthesization */
-  | ModuleExp(_) => exp
+  /* A module's items, and a module binding's definition and body, are
+     parenthesized like any other subterm, so a function among them prints
+     its parameter type, which the Fun arm folds into its pattern. */
+  | Module(items) =>
+    Module(
+      List.map(items, ~f=(item: Mod.t) =>
+        {
+          ...item,
+          term: (
+            switch (item.term) {
+            | ModLet(p, e) =>
+              ModLet(
+                parenthesize_pat(p) |> paren_pat_at(Precedence.min),
+                parenthesize(e) |> paren_at(Precedence.min),
+              )
+            | ModType(tp, t) => ModType(tp, parenthesize_typ(t))
+            | ModExp(e) =>
+              ModExp(parenthesize(e) |> paren_at(Precedence.min))
+            | ModuleMod(mp, e) =>
+              ModuleMod(mp, parenthesize(e) |> paren_at(Precedence.min))
+            | MultiHole(xs) =>
+              MultiHole(
+                List.map(
+                  ~f=
+                    parenthesize_any(
+                      ~parenthesization,
+                      ~show_ascriptions,
+                      ~show_filters,
+                    ),
+                  xs,
+                ),
+              )
+            | Invalid(_)
+            | EmptyHole => item.term
+            }: Mod.term
+          ),
+        }
+      ),
+    )
+    |> rewrap
+  | ModuleExp(mp, def, body) =>
+    ModuleExp(
+      mp,
+      parenthesize(def) |> paren_at(Precedence.min),
+      parenthesize(body) |> paren_assoc_at(Precedence.let_),
+    )
+    |> rewrap
   };
 }
 and parenthesize_pat =
