@@ -31,8 +31,16 @@ let rec is_number = (e: Exp.t): bool =>
     | String => false
     }
   /* `-5` parses as a negation applied to the literal 5 */
-  | UnOp(Int(Minus) | SInt(Minus) | Nat(Minus) | Float(Minus), arg) =>
-    is_number(arg)
+  | UnOp(op, arg) =>
+    switch (op) {
+    | Int(Minus)
+    | SInt(Minus)
+    | Nat(Minus)
+    | Float(Minus) => is_number(arg)
+    | Bool(Not) => false
+    }
+  /* Every literal is an Atom and every prefix operator a UnOp, both listed
+     in full above, so no other form, now or later, is a number literal */
   | _ => false
   };
 

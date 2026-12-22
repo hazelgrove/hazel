@@ -167,6 +167,7 @@ module ProductProjection = {
                           ExpectationMismatch({
                             ana: prod_projection(var("T"), label("a")),
                             syn: string(),
+                            written_size: None,
                           }),
                         ]),
                       )
@@ -256,6 +257,7 @@ module ExplicitlyUnlabeledTuples = {
                             ExpectationMismatch({
                               ana: string(),
                               syn: int(),
+                              written_size: None,
                             }),
                           ])
                         ),
@@ -326,6 +328,7 @@ let tests = (
                                 ]),
                               ),
                             syn: prod([int(), int()]),
+                            written_size: None,
                           }),
                         ])
                       ),
@@ -373,6 +376,7 @@ let tests = (
                         ExpectationMismatch({
                           ana: string(),
                           syn: int(),
+                          written_size: None,
                         }),
                       ])
                     ),
@@ -794,6 +798,7 @@ let tests = (
                                 tup_label(label("b"), int()),
                               ])
                             ),
+                          written_size: Some(2),
                         }),
                       ]),
                     ),
@@ -944,7 +949,6 @@ let tests = (
               fn(
                 Pat.(
                   parens(
-                    ~ann=duplicate_a_tuple_pat_ann,
                     tuple(
                       ~ann=duplicate_a_tuple_pat_ann,
                       [
