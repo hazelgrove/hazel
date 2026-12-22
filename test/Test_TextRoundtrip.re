@@ -666,10 +666,16 @@ let slow_parse_note_cases = [
     () => {
       let note =
         PersistentZipper.slow_parse_note(
-          ~source="cli",
+          ~source="lesson\nname",
           ~why="menhir: (Failure\n  \"at line 1\")",
           "let x = f y in\nx",
         );
+      check(
+        bool,
+        "preserves the escaped source label",
+        true,
+        String.is_substring(note, ~substring="lesson\\nname"),
+      );
       check(
         bool,
         "no line break in " ++ note,

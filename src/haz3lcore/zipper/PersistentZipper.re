@@ -46,7 +46,7 @@ let of_slide_text = (text: string): t =>
    head would read as part of the output. */
 let slow_parse_note = (~source: string, ~why: string, text: string): string =>
   "SLOW PARSE ("
-  ++ source
+  ++ String.escaped(source)
   ++ ", "
   ++ string_of_int(String.length(text))
   ++ " chars): "
