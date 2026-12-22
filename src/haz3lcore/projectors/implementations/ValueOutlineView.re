@@ -9,7 +9,7 @@ open ValueOutline;
 /* Draws a ValueOutline layout. A head is the part of a row a click acts
    on: a summary opens its group, an opening or closing delimiter (with its
    label) folds it, a count shows more items. The caret beside a head shows
-   only while that head is hovered (proj-probe.css).
+   only while that head is hovered or has keyboard focus (proj-probe.css).
 
    Tab goes from the probe through its heads, and Enter or Space does what a
    click does. A closing delimiter repeats its opening one, so it is no stop. */

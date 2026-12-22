@@ -774,6 +774,7 @@ let no_folds = {
 /* What is known about one value. The printer is no part of the key: it is
    the one constant ProjectorInfo.utility, with fixed settings. */
 type seen = {
+  fingerprint: int,
   root: node,
   mutable fits: list(((int, int), base)),
   mutable layouts: list(((int, int, folds), out)),
@@ -788,20 +789,43 @@ let max_layouts = 8;
 
 let values: ref(list((Exp.t, seen))) = ref([]);
 
+/* A number that equal values share. A probe's samples are often alike for
+   most of their length (a loop's state, step after step), so comparing a new
+   value in full with each one kept would cost more than laying it out. */
+let fingerprint = (exp: Exp.t): int => {
+  let acc = ref(0);
+  let add = (s: string) => acc := Hashtbl.hash((acc^, s));
+  let f_exp = (continue, e: Exp.t) => {
+    switch (Exp.term_of(e)) {
+    | Atom(a) => add(Atom.to_literal(a))
+    | Constructor(name, _) => add(name)
+    /* Any form may be left out, now or later: values that share a
+       fingerprint are still compared in full. */
+    | _ => ()
+    };
+    continue(e);
+  };
+  let _: Exp.t = Exp.map_term(~f_exp, exp);
+  acc^;
+};
+
 /* An edit re-runs the program and makes every value afresh, most of them
    the same as before: those keep what is known about them. */
 let seen = (exp: Exp.t): seen =>
   switch (List.find(values^, ~f=((e, _)) => phys_equal(e, exp))) {
   | Some((_, s)) => s
   | None =>
+    let fingerprint = fingerprint(exp);
     let s =
       switch (
-        List.find(values^, ~f=((e, _)) =>
-          Equality.syntactic_with_annotations.exp(e, exp)
+        List.find(values^, ~f=((e, s)) =>
+          s.fingerprint == fingerprint
+          && Equality.syntactic_with_annotations.exp(e, exp)
         )
       ) {
       | Some((_, s)) => s
       | None => {
+          fingerprint,
           root: build(exp |> DHExp.strip_ascriptions |> Exp.strip_projectors),
           fits: [],
           layouts: [],
