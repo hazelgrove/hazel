@@ -260,9 +260,9 @@ let nested_typs = {
   );
 };
 
-/* Left out: a `let ... in` expression at the start of a member or of a case
-   there (`case let a = b in c | ...`). Typed, its `let` is read as a member's
-   `let =`, before any `in` could tell them apart. */
+/* Left out: a `let ... in` expression at the start of a member. Typed, its
+   `let` is read as a member's `let =`, before any `in` could tell them
+   apart. */
 let not_a_let = List.filter(~f=e => !String.is_prefix(e, ~prefix="let"));
 
 /* typed key by key at the caret (¦) of a loaded program: each `(`, `[`
@@ -522,9 +522,13 @@ let tests = (
     members_as_whole("nested forms as members", not_a_let(nested_exps)),
     members_as_whole(
       "forms opening a case and a module",
-      List.concat_map(not_a_let(exps), ~f=e =>
-        ["let f = case " ++ e ++ " | a => b end", "let f = {" ++ e ++ "; b}"]
-      ),
+      List.concat_map(exps, ~f=e =>
+        [
+          "case " ++ e ++ " | a => b end",
+          "let f = case " ++ e ++ " | a => b end",
+        ]
+      )
+      @ List.map(not_a_let(exps), ~f=e => "let f = {" ++ e ++ "; b}"),
     ),
     members_as_whole(
       "nested types and signatures",

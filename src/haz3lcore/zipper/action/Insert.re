@@ -53,7 +53,8 @@ let expansion = (sort: Sort.t, t: Token.t, z: t): (Label.t, Direction.t) => {
    Special cases:
    - Semicolon with Mod parent prefers Mod (for ModSeq over CellJoin)
    - Mod context (local, or the parent's when Mod can't expand the token)
-     falls back to Exp since bare expressions are valid module items */
+     falls back to Exp since bare expressions are valid module items
+   - After `case` (local sort Rul), likewise, for its scrutinee */
 let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
   let local_sort = Relatives.sort(~root, z.relatives);
   let parent_sort = Ancestors.sort(root, z.relatives.ancestors);
@@ -70,13 +71,17 @@ let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
       /* In Mod context, here or the parent's, try Exp since bare
          expressions are valid module items. This mirrors remold_mod
          which also falls back to Exp. With a Mod parent, Mod's own
-         expansions (`let`, `type`, `module`) still win over Exp's. */
+         expansions (`let`, `type`, `module`) still win over Exp's.
+         Not after `case`, though: what is typed there is its scrutinee,
+         an expression and never a member. Its nib asks for Rul, which
+         has no expansion for an expression's forms. */
       let local_mod = local_sort == Sort.Mod;
+      let local_rul = local_sort == Sort.Rul;
       let parent_mod_no_expansion =
         parent_sort == Sort.Mod
         && Option.is_none(Form.Expansion.try_get(Sort.Mod, t));
       switch (
-        local_mod || parent_mod_no_expansion
+        local_mod || local_rul || parent_mod_no_expansion
           ? Form.Expansion.try_get(Exp, t) : None
       ) {
       | Some(_) => Exp
