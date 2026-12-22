@@ -3145,7 +3145,7 @@ let rec print_written = (ty: t): string =>
       | Prod([_, _, ..._]) => "(" ++ print_written(t2) ++ ")"
       | _ => print_written(t2)
       };
-    print_written(t1) ++ "(" ++ arg ++ ")";
+    print_head(t1) ++ "(" ++ arg ++ ")";
   | TypTuple(ts) => String.concat(~sep=", ", List.map(~f=print_written, ts))
   | List(t) => "[" ++ print_written(t) ++ "]"
   | Arrow(t1, t2) => paren_pretty_print(t1) ++ " -> " ++ print_written(t2)
@@ -3169,8 +3169,7 @@ let rec print_written = (ty: t): string =>
          ts,
        )
     ++ ")"
-  | ProdProjection(t, label) =>
-    print_written(t) ++ "." ++ print_written(label)
+  | ProdProjection(t, label) => print_head(t) ++ "." ++ print_written(label)
   | ProdExtension(t, label) =>
     print_written(t) ++ " + " ++ print_written(label)
   | Label(name) => name
@@ -3222,6 +3221,34 @@ and paren_pretty_print = typ =>
     "(" ++ print_written(typ) ++ ")";
   } else {
     print_written(typ);
+  }
+/* The head [ty] of a postfix form, `T(a)` or `T.l`: another postfix form or
+   a type in its own brackets as is, any other compound type in parentheses,
+   as `(abs a -> a)(Int)` is not `abs a -> a(Int)`. */
+and print_head = (ty: t): string =>
+  switch (term_of(ty)) {
+  | Parens(ty)
+  | Projector(_, ty) => print_head(ty)
+  | TypParamAp(_)
+  | ProdProjection(_)
+  | Prod(_) => print_written(ty)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdExtension(_)
+  | TypAbs(_)
+  | TypTuple(_)
+  | Sig(_) => paren_pretty_print(ty)
   };
 
 let pretty_print = (ty: t): string => print_written(written_apart(ty));

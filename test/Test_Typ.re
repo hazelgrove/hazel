@@ -2384,6 +2384,29 @@ let type_function_tests = {
           ),
         )
       ),
+      /* `parse` keeps the parentheses as nodes, which `pretty_print` drops:
+         it prints the ones the type needs. */
+      test_case("a printed type reads back as itself", `Quick, () =>
+        List.iter(
+          ~f=src => check(string, src, src, Typ.pretty_print(parse(src))),
+          [
+            "(abs a -> a)(Int)",
+            "(abs a -> abs b -> a)(Int)(Bool)",
+            "(poly a -> a)(Int)",
+            "(rec t -> t)(Int)",
+            "(Int -> Int)(Int)",
+            "(abs a -> a).l",
+            "F(Int)",
+            "F(Int)(Bool)",
+            "F(Int, Bool)",
+            "F((Int, Bool))",
+            "M.T(Int)",
+            "M.N.T",
+            "F(Int).l",
+            "(l=Int, m=Bool).l",
+          ],
+        )
+      ),
       test_case("canonicalize keeps an applied alias compact", `Quick, () =>
         check(
           string,
