@@ -562,12 +562,14 @@ let tests = (
       );
       check(int, "rendered rows", 4, Measured.total_rows(measured));
     }),
-    run("Format moves continuation rows with their first row", () => {
+    run("formatting moves continuation rows with their first row", () => {
       let text = "let f = fun x ->\n# note one\nnote two #\nx + 1 in f(1)";
       let indented = "let f = fun x ->\n  # note one\n  note two #\n  x + 1 in f(1)";
       let format = (f, text) =>
         perform(parse(text), [Format(f)]) |> printed;
-      check(string, "Indent", indented, format(Indent, text));
+      let reindent = text =>
+        parse(text) |> Test_Editing.reindent |> printed;
+      check(string, "re-indenting", indented, reindent(text));
       check(string, "Spacing", indented, format(Spacing, text));
       check(
         string,
@@ -579,15 +581,15 @@ let tests = (
         string,
         "a comment opening on another's last row moves too",
         "let f = fun x ->\n  # a\n  b # # c\n  d #\n  x in f",
-        format(Indent, "let f = fun x ->\n# a\nb # # c\nd #\nx in f"),
+        reindent("let f = fun x ->\n# a\nb # # c\nd #\nx in f"),
       );
       check(
         string,
         "rows left of the new column stop at column 0",
         "let f = fun x ->\n  # a\nb\nc #\n  x in f",
-        format(Indent, "let f = fun x ->\n      # a\n  b\n c #\nx in f"),
+        reindent("let f = fun x ->\n      # a\n  b\n c #\nx in f"),
       );
-      let z = at(text, 2, 5) |> perform(_, [Format(Indent)]);
+      let z = at(text, 2, 5) |> Test_Editing.reindent;
       check_point(2, 7, z);
     }),
     run("auto-reindent moves continuation rows with their first row", () => {
