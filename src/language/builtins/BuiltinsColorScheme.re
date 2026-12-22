@@ -92,7 +92,7 @@ let seeds: list(string) = [
 ];
 
 /* What the slide derives from the seeds: the ramps step off frame-1 and
-   surface-1, pattern and type-pattern are rotations of type, doc-2..6 of
+   surface-1, pattern and type-pattern are rotations of type, doc-2..7 of
    doc-1. Listed in the order `palette_of` appends them. */
 let derived: list(string) = [
   "frame-2",
@@ -108,6 +108,7 @@ let derived: list(string) = [
   "doc-4",
   "doc-5",
   "doc-6",
+  "doc-7",
 ];
 
 /* ── What the app reads back ───────────────────────────────────────────── */
