@@ -391,7 +391,8 @@ let warn_or_ok_view =
   | [_, ..._]
       when Language.CoreSettings.showing_warnings(globals.settings.core) =>
     div_warn(List.concat_map(warnings, ~f=common_warn_view(~globals)))
-  | _ => ok_div(ok)
+  | []
+  | [_, ..._] => ok_div(ok)
   };
 let common_ok_view =
     (
