@@ -417,17 +417,18 @@ let prepend_pat_mark =
 };
 
 /* An elaborated term carries no alias, a builtin one included: the
-   runtime reads its types with no context to look one up in, and a cast
-   to a name it can't resolve acts as `?`, so `Some(1) : Option` would
-   match no `Some(y)`. Types elaboration inserts go through here. */
+   runtime reads its types with no context to look one up in. A cast to a
+   bare `Option` would leave `Some(1)` stuck, and a `case` on it with it,
+   and would let `Lt`, which is no `Option`, through as a cast to `?`
+   does. Types elaboration inserts go through here. */
 let elab_typ = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
   Typ.normalize(ctx, ty) |> Typ.all_ids_temp;
 
 let elab_ascription_salt = "elab-ascription";
 
 /* `d`, of type `t`, cast to `ty` unless the two are equal up to aliases. The
-   cast's id derives from `d`'s, and its type is canonical, like every type
-   embedded in an elaboration (see Typ.canonicalize). */
+   cast's id derives from `d`'s, and its type is expanded, like every type
+   elaboration inserts (see elab_typ). */
 let cast_unless_equal = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty: Typ.t): Exp.t =>
   /* Settle the common case before resolving anything: equal types need no
      ascription, and comparing normalized forms expands every alias on both
