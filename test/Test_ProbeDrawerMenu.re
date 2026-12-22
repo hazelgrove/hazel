@@ -124,7 +124,9 @@ let right_click = (~ctrl=false, node) => pointerdown(~button=2, ~ctrl, node);
 
 let toggles_dropdown = (ctx: ProbeProj.probe_ctx, locals) => {
   let did = ProbeProj.dropdown_id(List.hd_exn(ctx.dynamics.samples));
-  List.exists(locals^, ~f=a => Poly.equal(a, ProbeProj.ToggleDropdown(did)));
+  List.exists(locals^, ~f=a =>
+    Poly.equal(a, ProbeProj.ToggleDropdown(did, AtPointer(30., 20.)))
+  );
 };
 
 let tests = (
@@ -215,48 +217,61 @@ let tests = (
         let locals = ref([]);
         let parents = ref([]);
         let ctx = mk_ctx(~locals, ~parents);
-        let did = ProbeProj.dropdown_id(List.hd_exn(ctx.dynamics.samples));
+        let init_model =
+          ProbeProj.M.init(Exp(List.hd_exn(ctx.dynamics.samples).value))
+          |> Option.value_exn;
         with_open_dropdown(
           None,
           () => {
             right_click(rich_view(ctx));
-            with_open_dropdown(
-              Some(did),
-              () => {
-                let menu =
-                  H.select_first_exn(
-                    rich_view(ctx),
-                    ~selector=".sample-context-menu.dropdown-active",
-                  );
-                let html = H.to_string_html(menu);
-                let has = s => String.is_substring(html, ~substring=s);
-                check(bool, "floats", true, has("floating-fixed"));
-                check(
-                  bool,
-                  "anchored to the rich view",
-                  true,
-                  has("data-float-anchor-class=\"rich-sample\""),
-                );
-                check(
-                  bool,
-                  "anchored at a point, not a clipped edge",
-                  false,
-                  has("data-float-anchor-edge="),
-                );
-                check(
-                  bool,
-                  "at the pointer (x)",
-                  true,
-                  has("data-float-local-left=\"30\""),
-                );
-                check(
-                  bool,
-                  "at the pointer (y)",
-                  true,
-                  has("data-float-local-top=\"20\""),
-                );
-                check(bool, "offers Hide table", true, has("Hide table"));
-              },
+            let m =
+              List.fold_left(List.rev(locals^), ~init=init_model, ~f=(m, a) =>
+                ProbeProj.M.update(m, ctx.p_info, a)
+              );
+            let menu =
+              H.select_first_exn(
+                rich_view(ctx),
+                ~selector=".sample-context-menu.dropdown-active",
+              );
+            let html = H.to_string_html(menu);
+            let has = s => String.is_substring(html, ~substring=s);
+            check(bool, "floats", true, has("floating-fixed"));
+            check(
+              bool,
+              "anchored to the rich view",
+              true,
+              has("data-float-anchor-class=\"rich-sample\""),
+            );
+            check(
+              bool,
+              "anchored at a point, not a clipped edge",
+              false,
+              has("data-float-anchor-edge="),
+            );
+            check(
+              bool,
+              "at the pointer (x)",
+              true,
+              has("data-float-local-left=\"30\""),
+            );
+            check(
+              bool,
+              "at the pointer (y)",
+              true,
+              has("data-float-local-top=\"20\""),
+            );
+            check(bool, "offers Hide table", true, has("Hide table"));
+            locals := [];
+            right_click(rich_view(ctx));
+            let _ =
+              List.fold_left(List.rev(locals^), ~init=m, ~f=(m, a) =>
+                ProbeProj.M.update(m, ctx.p_info, a)
+              );
+            check(
+              bool,
+              "second right-click closes the menu",
+              true,
+              Option.is_none(ProbeProj.Settings.open_dropdown^),
             );
           },
         );
@@ -270,7 +285,7 @@ let tests = (
         let parents = ref([]);
         let ctx = mk_ctx(~locals, ~parents);
         let did = ProbeProj.dropdown_id(List.hd_exn(ctx.dynamics.samples));
-        with_open_dropdown(Some(did), () =>
+        with_open_dropdown(Some((did, ProbeProj.AtPointer(30., 20.))), () =>
           pointerdown(
             ~button=0,
             H.select_first_exn(

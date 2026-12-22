@@ -95,6 +95,14 @@ let renderer_of_model_string = (model: string): option(string) =>
   | exception _ => None
   };
 
+/* Where an open sample menu floats: below the sample chip, or at the
+ * right-click point on a rich view standing in for the chips (offset from
+ * its top-left, see rich_sample_view). */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type menu_float =
+  | BelowChip
+  | AtPointer(float, float);
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
   | ChangeLength(int, int)
@@ -104,8 +112,8 @@ type action =
   | ToggleAutoRich
   | ToggleDrawerMode
   | SetDrawerMode(bool)
-  | ToggleDropdown(string)
-  | SetDropdown(option(string))
+  | ToggleDropdown(string, menu_float)
+  | SetDropdown(option((string, menu_float)))
   | ResetSettings;
 
 type sample_display =
@@ -225,9 +233,9 @@ module Settings = {
     version := version^ + 1;
   };
 
-  /* DOM id of the open right-click dropdown (None = closed). */
-  let open_dropdown: ref(option(string)) = ref(None);
-  let set_open_dropdown = (o: option(string)) => {
+  /* DOM id and anchor of the open right-click dropdown (None = closed). */
+  let open_dropdown: ref(option((string, menu_float))) = ref(None);
+  let set_open_dropdown = (o: option((string, menu_float))) => {
     open_dropdown := o;
     version := version^ + 1;
   };
@@ -1285,13 +1293,7 @@ let sample_context_sections =
 
 /* A FloatingElement (position: fixed, tracked to its anchor), as the boxes
  * around a sample clip vertically: the box a cell's code scrolls in
- * (cell.css) and, in drawer mode, `.below-wrapper`. Below the sample chip,
- * or at the right-click point on a rich view standing in for the chips
- * (offset from its top-left, see rich_sample_view). */
-type menu_float =
-  | BelowChip
-  | AtPointer(float, float);
-
+ * (cell.css) and, in drawer mode, `.below-wrapper`. */
 let sample_context_menu =
     (
       ~show_env,
@@ -1362,7 +1364,11 @@ let sample_view =
     ) => {
   let is_indicated = indicated_sample_id == Some(sample.id);
   let did = dropdown_id(sample);
-  let show_env = Settings.open_dropdown^ == Some(did);
+  let show_env =
+    switch (Settings.open_dropdown^) {
+    | Some((cur, _)) => String.equal(cur, did)
+    | None => false
+    };
   /* Only build the dropdown when something can reveal it (open or sticky):
    * building it for every sample dominated render cost in auto-probe All
    * mode. open_dropdown/sticky bump Settings.version to invalidate the cache. */
@@ -1400,7 +1406,7 @@ let sample_view =
     [
       value_view(
         ~display,
-        ~alt_toggle=() => local(ToggleDropdown(did)),
+        ~alt_toggle=() => local(ToggleDropdown(did, BelowChip)),
         ctx,
         ~num_total,
         view_seg,
@@ -1423,12 +1429,6 @@ let sample_view =
   );
 };
 
-/* Where the last right/alt-click landed on a rich drawer view, relative to
-   its top-left; read back when its menu renders. */
-module RichMenuState = {
-  let pointer: ref((float, float)) = ref((0., 0.));
-};
-
 /* A rich view replacing the drawer's sample chips renders one sample (see
    rich_content), so it stands in for that sample's chip: right/alt-click
    opens the sample's context menu at the pointer — including `Hide …` —
@@ -1437,8 +1437,15 @@ let rich_sample_view =
     (ctx: probe_ctx, view_seg, local, sample: Sample.t, content: Node.t)
     : Node.t => {
   let did = dropdown_id(sample);
-  let show_env = Settings.open_dropdown^ == Some(did);
-  let (x, y) = RichMenuState.pointer^;
+  let open_float =
+    switch (Settings.open_dropdown^) {
+    | Some((cur, AtPointer(x, y))) when String.equal(cur, did) =>
+      Some(AtPointer(x, y))
+    | Some((cur, BelowChip)) when String.equal(cur, did) =>
+      Some(AtPointer(0., 0.))
+    | Some(_)
+    | None => None
+    };
   div(
     ~attrs=[
       Attr.classes(["rich-sample"]),
@@ -1446,19 +1453,19 @@ let rich_sample_view =
       Attr.on_pointerdown_js_of_ocaml(evt =>
         switch (menu_gesture(evt)) {
         | SampleMenu =>
-          switch (Js.Opt.to_option(evt##.currentTarget)) {
-          | Some(target) =>
-            let rect = target##getBoundingClientRect;
-            RichMenuState.pointer :=
+          let (x, y) =
+            switch (Js.Opt.to_option(evt##.currentTarget)) {
+            | Some(target) =>
+              let rect = target##getBoundingClientRect;
               (
                 Js.to_float(evt##.clientX) -. Js.to_float(rect##.left),
                 Js.to_float(evt##.clientY) -. Js.to_float(rect##.top),
               );
-          | None => ()
-          };
+            | None => (0., 0.)
+            };
           Effect.Many([
             ctx.parent(FocusById(ctx.id)),
-            local(ToggleDropdown(did)),
+            local(ToggleDropdown(did, AtPointer(x, y))),
             Effect.Stop_propagation,
             Effect.Prevent_default,
           ]);
@@ -1469,15 +1476,11 @@ let rich_sample_view =
     ],
     [content]
     @ (
-      show_env
-        ? sample_context_menu(
-            ~show_env,
-            ~float=AtPointer(x, y),
-            ctx,
-            view_seg,
-            sample,
-          )
-        : []
+      switch (open_float) {
+      | Some(float) =>
+        sample_context_menu(~show_env=true, ~float, ctx, view_seg, sample)
+      | None => []
+      }
     ),
   );
 };
@@ -2322,7 +2325,7 @@ let set_drawer_mode =
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type a = action;
 
-module M: Projector = {
+module M: Projector with type model = probe_model and type action = action = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = probe_model;
   let init_model: model = init_probe_model;
@@ -2398,9 +2401,13 @@ module M: Projector = {
       Settings.version := Settings.version^ + 1;
       FocusEffect.schedule(info.id);
       set_drawer_mode(model, info, b);
-    | ToggleDropdown(did) =>
+    | ToggleDropdown(did, float) =>
       Settings.set_open_dropdown(
-        Settings.open_dropdown^ == Some(did) ? None : Some(did),
+        switch (Settings.open_dropdown^) {
+        | Some((cur, _)) when String.equal(cur, did) => None
+        | Some(_)
+        | None => Some((did, float))
+        },
       );
       {
         ...model,
