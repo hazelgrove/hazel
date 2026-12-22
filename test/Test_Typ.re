@@ -2350,6 +2350,23 @@ let type_function_tests = {
           Typ.normalize(ctx, parse("(abs a, b -> (a, b))(Int, Bool)")),
         )
       ),
+      test_case(
+        "an application that is kept reduces within its callee and arguments",
+        `Quick,
+        () =>
+        check(
+          typ,
+          "only the outermost is left",
+          parse("[(abs a, b -> a)(Int, Bool)]"),
+          Typ.normalize(
+            ~apply=false,
+            ctx,
+            parse(
+              "[(abs a, b -> (abs c -> c)(a))((abs c -> c)(Int), (abs c, d -> d)(Int, Bool))]",
+            ),
+          ),
+        )
+      ),
       test_case("a single tuple argument is not two arguments", `Quick, () =>
         check(
           bool,

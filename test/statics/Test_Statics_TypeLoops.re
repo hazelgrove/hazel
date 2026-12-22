@@ -148,13 +148,25 @@ let curried_nest =
        "type Fst(a, b) = a in type C = abs a -> abs b -> Fst(a, C(a)(b)) in type A0(z) = C(z)(Int) in %stype D(z) = A5([D(z)]) in let x : D(Int) = [] in x",
      );
 
+/* The same in a module, each type using the one before it twice. What a
+   module exports keeps its applications (TypeDecl.bind_constructors), but
+   not those in their arguments, which would double at every type. */
+let module_chain =
+  List.init(12, ~f=i =>
+    Printf.sprintf("; type F%d(a) = Fst(F%d(a), F%d(a))", i + 1, i, i)
+  )
+  |> String.concat
+  |> Printf.sprintf(
+       "module M = { type Fst(a, b) = a; type F0(a) = [a]%s } in let x : M.F12(Int) = [1] in x",
+     );
+
 let tests = (
   "Statics.TypeLoops",
   [
     /* Deciding each family twice would double the work at every one. */
     Alcotest.test_case(
       "a chain of families is decided in one pass", `Quick, () =>
-      List.iter([family_chain, curried_nest], ~f=src =>
+      List.iter([family_chain, curried_nest, module_chain], ~f=src =>
         Alcotest.check(
           Alcotest.int,
           src,

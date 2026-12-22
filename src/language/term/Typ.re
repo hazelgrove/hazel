@@ -2206,7 +2206,8 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
 
 let rec normalize =
         (~rec_counter=0, ~expand=_ => true, ~apply=true, ctx: Ctx.t, ty: t): t => {
-  let normalize = normalize(~rec_counter=rec_counter + 1, ~expand, ~apply);
+  let normalize_with = normalize(~rec_counter=rec_counter + 1, ~expand);
+  let normalize = normalize_with(~apply);
   let (term, rewrap) = unwrap(ty);
   switch (term) {
   /* as in weak_head_normalize */
@@ -2228,9 +2229,11 @@ let rec normalize =
   | TypParamAp(t1, t2) =>
     /* With `expand` off for the callee's alias, `Option(Int)` stays
        compact; a recursive family's application is left as is.
-       `T(String, _)` normalizes as `abs d -> T(String, d)` (`beta`). */
-    let t1 = normalize(ctx, t1);
-    let t2 = normalize(ctx, t2);
+       `T(String, _)` normalizes as `abs d -> T(String, d)` (`beta`).
+       Reduced within even when it is itself kept: what the arguments
+       discard or repeat would otherwise pile up in each type built on it. */
+    let t1 = normalize_with(~apply=true, ctx, t1);
+    let t2 = normalize_with(~apply=true, ctx, t2);
     switch (apply ? beta(t1, t2) : None) {
     | Some(ty) => normalize(ctx, ty)
     | None => TypParamAp(t1, t2) |> rewrap

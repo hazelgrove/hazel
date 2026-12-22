@@ -316,7 +316,8 @@ let weak_head_normalize: (~rec_counter: int=?, ~apply: bool=?, Ctx.t, t) => t;
 /* ~expand restricts which alias names get expanded (default: all). Used
    by module lowering to expand only module-LOCAL aliases when a member
    type escapes its scope, keeping global/builtin aliases compact.
-   ~apply is as for weak_head_normalize, throughout the type. */
+   With ~apply false a type application is kept, though not those inside it:
+   its callee and arguments are normalized in full. */
 let normalize:
   (
     ~rec_counter: int=?,
