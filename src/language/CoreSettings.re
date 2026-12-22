@@ -58,7 +58,6 @@ type t = {
      from scratch. When on, the main-thread path always reuses; the worker
      additionally reuses only for large or expensive programs (see
      WorkerServer.wants_incremental). */
-  [@sexp.default true]
   incremental_eval: bool,
   /* Completion-triggered local re-indentation (experimental) */
   auto_reindent: bool,
