@@ -227,11 +227,10 @@ let to_literal = (e: t): string =>
        menhirParser's lexer reads no exponent. */
     let shortest =
       List.range(1, 17, ~stop=`inclusive)
-      |> List.map(~f=p => lazy(sprintf("%.*g", p, f)))
-      |> List.find_exn(~f=(lazy(text)) =>
-           Float.equal(float_of_string(text), f)
-         )
-      |> Lazy.force;
+      |> List.find_map_exn(~f=p => {
+           let text = sprintf("%.*g", p, f);
+           Option.some_if(Float.equal(float_of_string(text), f), text);
+         });
     let (sign, unsigned) =
       String.is_prefix(shortest, ~prefix="-")
         ? ("-", String.drop_prefix(shortest, 1)) : ("", shortest);
