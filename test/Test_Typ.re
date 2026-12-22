@@ -678,6 +678,54 @@ let unshadow_tests = {
           ),
         )
       ),
+      /* 2254/F205 */
+      test_case(
+        "Typ.subst renames a binder apart from those beside it",
+        `Quick,
+        () => {
+          let two = (b1, b2, body) =>
+            Poly(
+              (
+                Tuple([Var(b1) |> TPat.temp, Var(b2) |> TPat.temp]): TPat.term
+              )
+              |> TPat.temp,
+              body,
+            )
+            |> Typ.temp;
+          let (u, v, w) = (written("U"), written("V"), written("W"));
+          let (t1, t2) = (renamed("T", 1), renamed("T", 2));
+          check(
+            typ,
+            "the other binder is not in the body",
+            two(u, v, arrow(var(t), var(v))),
+            Typ.subst(
+              var(t),
+              Var(w) |> TPat.temp,
+              two(t1, t, arrow(var(w), var(t))),
+            ),
+          );
+          check(
+            typ,
+            "both are renamed, and the first is not in the body",
+            two(u, v, arrow(arrow(var(t), var(t1)), var(v))),
+            Typ.subst(
+              arrow(var(t), var(t1)),
+              Var(w) |> TPat.temp,
+              two(t, t1, arrow(var(w), var(t1))),
+            ),
+          );
+          check(
+            typ,
+            "the one still to come is not in the body",
+            two(u, v, arrow(var(t), var(u))),
+            Typ.subst(
+              var(t),
+              Var(w) |> TPat.temp,
+              two(t, t2, arrow(var(w), var(t))),
+            ),
+          );
+        },
+      ),
       test_case(
         "Typ.unbound_to_unknown makes only the names ctx does not bind unknown",
         `Quick,

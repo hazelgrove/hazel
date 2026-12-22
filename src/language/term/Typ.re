@@ -423,14 +423,16 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
      bind many names, as an expanded recursive type does. */
   let free_in_s = lazy(free_vars(s));
   /* Rename a single binder to a fresh name in `body` if its name
-     would capture a free variable of `s`. */
-  let avoid_capture_one = (tp2: TPat.t, body: t): (TPat.t, t) =>
+     would capture a free variable of `s`. [beside] are the names of the
+     binders bound with it, which the fresh name must not repeat. */
+  let avoid_capture_one = (~beside, tp2: TPat.t, body: t): (TPat.t, t) =>
     switch (TPat.tyvar_of_utpat(tp2)) {
     | Some(name)
         when List.mem(Lazy.force(free_in_s), name, ~equal=TyVar.equal) =>
       let taken =
         Option.to_list(TPat.tyvar_of_utpat(x))
         @ Lazy.force(free_in_s)
+        @ beside
         @ free_vars(body);
       let fresh =
         TyVar.fresh(~taken=List.mem(taken, ~equal=TyVar.equal), name);
@@ -443,10 +445,10 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
   /* For a binder that may be a `TPat.Tuple([…])`, alpha-rename each
      element binder in turn so none captures free variables of `s`. A
      non-tuple binder is treated as a singleton list. */
-  let rec avoid_capture = (tp2: TPat.t, body: t): (TPat.t, t) =>
+  let rec avoid_capture = (~beside=[], tp2: TPat.t, body: t): (TPat.t, t) =>
     switch (tp2.term) {
     | Parens(inner) =>
-      let (inner', body') = avoid_capture(inner, body);
+      let (inner', body') = avoid_capture(~beside, inner, body);
       (
         {
           ...tp2,
@@ -455,16 +457,18 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
         body',
       );
     | Tuple(tps) =>
-      let (tps', body') =
-        List.fold_left(
-          ~f=
-            ((acc, b), tp) => {
-              let (tp', b') = avoid_capture(tp, b);
-              (acc @ [tp'], b');
-            },
-          ~init=([], body),
-          tps,
-        );
+      /* Each beside the others as they now are: renamed before it, still to
+         come after it. */
+      let rec each = (~before, tps, body) =>
+        switch (tps) {
+        | [] => (List.rev(before), body)
+        | [tp, ...after] =>
+          let beside =
+            beside @ List.concat_map(before @ after, ~f=TPat.tyvars_of);
+          let (tp', body') = avoid_capture(~beside, tp, body);
+          each(~before=[tp', ...before], after, body');
+        };
+      let (tps', body') = each(~before=[], tps, body);
       (
         {
           ...tp2,
@@ -476,7 +480,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
     | Param(_)
     | Invalid(_)
     | EmptyHole
-    | MultiHole(_) => avoid_capture_one(tp2, body)
+    | MultiHole(_) => avoid_capture_one(~beside, tp2, body)
     };
   /* `x` shadows the binder if it appears anywhere in the binder's
      flattened tyvars list. */
