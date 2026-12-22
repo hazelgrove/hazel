@@ -188,6 +188,22 @@ let sole_hole_cases = [
   sole_hole_case(~name="concave hole in a let body", "let x = 1 in x ⧖ 2"),
 ];
 
+/* Every piece in [seg], including tile children and projector syntax.
+   Walked here rather than with [Base.map_piece], which is what these
+   tests are checking: a search that shares it cannot see what it skips. */
+let rec all_pieces = (seg: Segment.t): list(Piece.t) =>
+  List.concat_map(seg, ~f=(p: Piece.t) =>
+    [
+      p,
+      ...switch (p) {
+         | Tile(t) => List.concat_map(t.children, ~f=all_pieces)
+         | Projector(pr) => all_pieces([pr.syntax])
+         | Grout(_)
+         | Secondary(_) => []
+         },
+    ]
+  );
+
 /* Markers inside projector syntax used to survive the recovering parser
    as literal marker tiles (#2455): the marker swap did not descend into
    a projector, so `^^fold(¿)` loaded with a `¿` TILE where the program
@@ -205,19 +221,7 @@ let projector_hole_case =
         | Some(z) => z
         | None => Alcotest.fail("of_text returned None on: " ++ text)
         };
-      /* Base.map_piece is the only piece traversal that descends into
-         projector syntax; collect every piece visited. */
-      let seen = ref([]);
-      let _ =
-        Zipper.zip(z)
-        |> List.map(
-             ~f=
-               Base.map_piece(~f_piece=(rec_call, p) => {
-                 seen := [p, ...seen^];
-                 rec_call(p);
-               }),
-           );
-      let all = seen^;
+      let all = all_pieces(Zipper.zip(z));
       let is_projector: Piece.t => bool =
         fun
         | Projector(_) => true
@@ -249,10 +253,7 @@ let projector_hole_case =
 
 let projector_hole_cases = [
   projector_hole_case(~name="hole as projector syntax", "^^fold(¿)"),
-  projector_hole_case(
-    ~name="hole inside projector syntax",
-    "^^fold([1, ¿])",
-  ),
+  projector_hole_case(~name="hole inside projector syntax", "^^fold([1, ¿])"),
   projector_hole_case(
     ~name="concave hole inside projector syntax",
     "^^fold((1 ⧖ 2))",
