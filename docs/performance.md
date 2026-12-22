@@ -29,16 +29,27 @@ tooling itself breaks.
 Click into the check (its job summary) for the tables. A **PR comment** appears
 only when something changed significantly. It is one comment, edited on later
 pushes: updated while the change persists, and marked resolved, with the old
-report collapsed, once a push no longer shows it. If a later push makes a
-change significant again, the resolved comment is replaced by a new one, so
-that it notifies. Converting the PR back to a draft marks a comment that shows
-a change as out of date until the PR is ready again. A run for a commit that is
-no longer the PR's head (a re-run of an old run) leaves the comment alone.
+report collapsed, once a push that compared everything no longer shows it. If a
+later push makes a change significant again, the resolved comment is replaced
+by a new one, so that it notifies. Converting the PR back to a draft marks a
+comment that shows a change as out of date until the PR is ready again. A run
+for a commit that is no longer the PR's head (a re-run of an old run) leaves
+the comment alone.
 
-Once the check has finished green, no comment means no significant change: a
-head whose harness crashes or hangs where the base's ran counts as
-significant. A red check means the tooling broke, and then nothing is
-commented. Forks get the check but not the comment.
+The report makes four comparisons: editor work, evaluator work, incremental
+re-evaluation and timings. One is not made when its harness fails on the base,
+cannot be built for one of the sides, or has nothing on the base to compare
+with. The report says so at the top, and why in that comparison's section. If
+nothing else is significant, the report is incomplete: a comment that shows a
+change keeps its earlier report and gets a note naming what was not compared,
+rather than being marked resolved. A head whose harness crashes or hangs where
+the base's ran counts as significant instead.
+
+An incomplete report posts no comment of its own. So once the check has
+finished green, no comment means nothing significant was found in what was
+compared; the job summary says whether that was everything. A red check means
+the tooling broke, and then nothing is commented. Forks get the check but not
+the comment.
 
 ### What it measures
 
@@ -57,14 +68,9 @@ Changes of at least `EDITOR_CALL_PCT` percent (as shown, to one decimal) in
 either direction, or a missing head counter, trigger the advisory comment even if timing ranges
 overlap. Small variations in runtime bookkeeping are ignored. Compare
 like builds on the same Node version, since compiler inlining can change
-call counts. The raw field is separate from evaluator steps and their totals.
-When the fallback base harness predates counters, there is no comparison.
-
-A profiling failure leaves the other measurements as they are. On the head,
-where the base's ran, it is significant. On the base, editor work is not
-compared. If another measurement is significant, the new report replaces the
-comment as usual. Otherwise the report is marked incomplete: a comment showing
-a change keeps its previous report, gets a note and is not marked resolved.
+call counts. Editor work is not compared when the harness the base was measured
+with has no call counters, or when the evaluator's counts below did not finish
+on both sides. A profiling failure leaves the other measurements as they are.
 
 **Evaluator work** (deterministic, `bench/perf_work.re`). The steps the
 evaluator's trampoline takes (`Evaluator.evaluate_counting_work_limited`, the
@@ -80,8 +86,7 @@ least `WORK_MIN_STEPS` steps; or a program that finished on the base no longer
 does (over the limit, or an exception); or the head's work counter as a whole
 crashes or runs longer than `RUN_TIMEOUT_S` where the base's finished. Its last
 line of output, in the report, names the program it was on. If the base's work
-counter fails, the head's is not run: the work counts are unavailable for that
-base.
+counter fails, the head's is not run, as there is nothing to compare it with.
 
 **Incremental re-evaluation** (`bench/perf_incr.re`). Whether evaluating
 with the incremental cache after an edit beats evaluating from scratch, on
@@ -226,9 +231,8 @@ the PR changes an API the harness calls and updates the harness to match, the
 base is built with its own harness instead, and the report says so (the two
 harnesses may then differ in what they measure). If that does not build
 either, or the base has no harness (it predates this report, or `bench/`), that
-measurement is reported as unavailable for this base, and the rest of the
-report still runs. Not being able to measure the base never turns the check
-red.
+measurement is reported as not compared, and the rest of the report still runs.
+Not being able to measure the base never turns the check red.
 
 Both sides are built with the head's toolchain and lock file, so **a PR that
 bumps a dependency** (OCaml, js_of_ocaml, a library) measures the new version
