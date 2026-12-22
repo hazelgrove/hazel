@@ -501,7 +501,8 @@ let introduces = (~ctx: Ctx.t, e: Exp.t): bool =>
   | Module(_)
   | EmptyHole => true
   | Constructor(ctr, ty) => !is_bound_var(ctx, ctr, ty)
-  | Ap(_, fn, _) =>
+  | Ap(_, fn, _)
+  | DeferredAp(fn, _) =>
     switch (Exp.ctr_name(fn)) {
     | Some(ctr) => !is_bound_var(ctx, ctr, None)
     | None => false
@@ -527,7 +528,6 @@ let introduces = (~ctx: Ctx.t, e: Exp.t): bool =>
   | TyAlias(_)
   | Use(_)
   | TypAp(_)
-  | DeferredAp(_)
   | If(_)
   | Seq(_)
   | Test(_)

@@ -1157,6 +1157,18 @@ y@<Int>|},
       },
     ),
     test_case(
+      "a partially applied constructor gets an implicit typfun (2955/F20)",
+      `Quick,
+      () => {
+        let src = {|let f : a -> Option(a) = Some(_) in f@<Int>(1)|};
+        no_errors(src);
+        check(binders, "typfun", [("a", true)], fst(elab_binders(src)));
+        no_errors(
+          {|type E(a, b) = + L(a, b) + R in let f : a -> E(a, Int) = L(_, 1) in f@<Bool>(true)|},
+        );
+      },
+    ),
+    test_case(
       "free variables are quantified around deferred type arguments",
       `Quick,
       () => {
