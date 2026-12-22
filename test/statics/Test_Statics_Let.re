@@ -187,6 +187,23 @@ let recursive_use_is_checked = (what, use) =>
     },
   );
 
+/* A derivation quotes the function around it, `$f`, which has a function's
+   type and not an ALFA expression's: an error, and one the co_ctx knows
+   nothing of. The early passes over an unannotated `$f` have it at `?`, where
+   it is none. */
+let quote_is_checked = (what, code) =>
+  Alcotest.test_case(
+    "a derivation's quote of the function around it is checked: " ++ what,
+    `Quick,
+    () =>
+    Alcotest.check(
+      Alcotest.int,
+      "errors",
+      1,
+      List.length(Statics.Map.error_ids(statics(parse_exp(code)))),
+    )
+  );
+
 /* The entry for NAME in the ctx at the one empty hole in CODE. */
 let entry_at_hole = (code, name): option(Ctx.var_entry) => {
   let s = statics(parse_exp(code));
@@ -462,6 +479,14 @@ let tests = (
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Quick,
       qcheck_uses_see_binder_types,
+    ),
+    quote_is_checked(
+      "unannotated",
+      "let $f = fun x : Int -> (let d = of_alfa_exp $f end in 1) in $f(1)",
+    ),
+    quote_is_checked(
+      "annotated and recursive",
+      "let $f : Int -> Int = fun x -> (let d = of_alfa_exp $f end in $f(x)) in $f(1)",
     ),
     recursive_use_is_checked(
       "in a proof type",
