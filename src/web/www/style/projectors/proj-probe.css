@@ -377,9 +377,9 @@
 }
 /* Structural layer: depth effects from call stack (colors from --depth-shadow).
  * Layout offsets (top/height) stay on .sample so the whole sample moves
- * together. They are not transforms (`translate`): the sample would become
- * the containing block of its context menu, which is position: fixed; visual box-shadow
- * and border edges live on .value so they don't wrap the menu. */
+ * together; visual box-shadow and border edges live on .value so they don't
+ * wrap the menu. Not `translate`: the sample would become the containing
+ * block of its context menu, which is position: fixed. */
 .live-offside.Many .sample:has(.value.depth-above) {
   position: relative;
   top: -3.5px;
