@@ -55,13 +55,14 @@ jobs:
           script: |
             await require('./.github/scripts/plan-checks.js').run({ github, context, core });
 
-  # Prefer online, idle self-hosted `batcat` Linux ARM64 runners for Static and
-  # Fast checks when enough idle runners exist to run the planned ones in
-  # parallel, falling back to GitHub's `ubuntu-24.04-arm` whenever `batcat` is
-  # offline, busy, under-capacity, or RUNNER_CHECK_TOKEN is unset or fails. If
-  # the plan leaves neither to run, no runner is queried. Full tests always
-  # stays on `ubuntu-24.04-arm` (keeping the hosted fallback cache warm on
-  # `dev`), while Static/Fast on `dev` keep `batcat`'s local switch caches warm.
+  # Pick one self-hosted pool for both Static and Fast checks: `batcat` (Linux
+  # ARM64) first, else `fplab` (Linux X64), where a pool qualifies only if it
+  # has enough online, idle runners to run the planned checks in parallel. Fall
+  # back to GitHub's `ubuntu-24.04-arm` when neither does, or when
+  # RUNNER_CHECK_TOKEN is unset or the query fails. If the plan leaves neither
+  # check to run, no runner is queried. Full tests always stays on
+  # `ubuntu-24.04-arm` (keeping the hosted fallback cache warm on `dev`), while
+  # Static/Fast on `dev` keep the chosen pool's local switch caches warm.
   # Fork PRs run via fork-ci.yml and never call this job.
   choose-runner:
     name: Choose runner
@@ -72,7 +73,7 @@ jobs:
     outputs:
       runs-on: ${{ steps.pick.outputs.runs-on }}
     steps:
-      - name: Check self-hosted batcat runner availability
+      - name: Check self-hosted runner availability
         id: pick
         uses: actions/github-script@v7
         env:
@@ -83,8 +84,11 @@ jobs:
         with:
           script: |
             const fallback = JSON.stringify(['ubuntu-24.04-arm']);
-            const requiredLabels = ['self-hosted', 'linux', 'arm64', 'batcat'];
-            const selfHosted = JSON.stringify(['self-hosted', 'Linux', 'ARM64', 'batcat']);
+            // In order of preference. Labels are matched case-insensitively.
+            const pools = [
+              { name: 'batcat', labels: ['self-hosted', 'Linux', 'ARM64', 'batcat'] },
+              { name: 'fplab', labels: ['self-hosted', 'Linux', 'X64', 'fplab'] },
+            ];
             const needed =
               (process.env.RUN_STATIC === 'true' ? 1 : 0) + (process.env.RUN_FAST === 'true' ? 1 : 0);
             if (needed === 0) {
@@ -129,28 +133,29 @@ jobs:
                 }
                 page += 1;
               }
-              const matchesLabels = (r) => {
+              const matchesLabels = (r, labels) => {
                 if (!Array.isArray(r.labels)) return false;
                 const present = new Set(r.labels.map((l) => String(l.name || '').toLowerCase()));
-                return requiredLabels.every((req) => present.has(req));
+                return labels.every((req) => present.has(req.toLowerCase()));
               };
-              const idleBatcat = runners.filter(
-                (r) => r.status === 'online' && !r.busy && matchesLabels(r)
-              );
-              if (idleBatcat.length >= needed) {
-                core.info(
-                  `Found ${idleBatcat.length} online idle batcat runner(s) (need ${needed}): ${idleBatcat.map((r) => r.name).join(', ')}.`
+              for (const pool of pools) {
+                const online = runners.filter(
+                  (r) => r.status === 'online' && matchesLabels(r, pool.labels)
                 );
-                core.setOutput('runs-on', selfHosted);
-              } else {
-                const onlineCount = runners.filter(
-                  (r) => r.status === 'online' && matchesLabels(r)
-                ).length;
+                const idle = online.filter((r) => !r.busy);
+                if (idle.length >= needed) {
+                  core.info(
+                    `Found ${idle.length} online idle ${pool.name} runner(s) (need ${needed}): ${idle.map((r) => r.name).join(', ')}.`
+                  );
+                  core.setOutput('runs-on', JSON.stringify(pool.labels));
+                  return;
+                }
                 core.info(
-                  `Not enough idle batcat runners (idle=${idleBatcat.length}, online=${onlineCount}, need=${needed}); falling back to ubuntu-24.04-arm.`
+                  `Not enough idle ${pool.name} runners (idle=${idle.length}, online=${online.length}, need=${needed}).`
                 );
-                core.setOutput('runs-on', fallback);
               }
+              core.info('No self-hosted pool qualifies; falling back to ubuntu-24.04-arm.');
+              core.setOutput('runs-on', fallback);
             } catch (err) {
               core.warning(
                 `Failed to query self-hosted runners (${err.message}); falling back to ubuntu-24.04-arm.`
