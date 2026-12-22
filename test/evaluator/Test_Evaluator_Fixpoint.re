@@ -60,7 +60,10 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
     test_case(
       "Applying a fixpoint with hole pattern and body (#1962)", `Quick, () =>
       switch (parse_and_evaluate({|(fix  -> )()|})) {
-      | {term: Ap(Forward, {term: EmptyHole, _}, {term: Tuple([]), _}), _} =>
+      | {
+          term: Ap(Forward, { term: EmptyHole, _ }, { term: Tuple([]), _ }),
+          _,
+        } =>
         ()
       | result =>
         fail(
