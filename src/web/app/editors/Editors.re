@@ -83,6 +83,9 @@ module Model = {
   /* Map over every editor a mode holds: [cell] runs on every
      [CellEditor.Model.t], and [editor] runs on every [Haz3lcore.Editor.t]
      (both inside cells and in stitched modes' part-editor records).
+     What a mode computed from its editors is out of date afterwards, so its
+     map_editors empties that for [calculate] to fill, and names every field of
+     its record so that a new one has to be considered.
      Exhaustive over all modes, slide kinds, and exercise kinds so
      mode-agnostic passes (such as undo history slimming) cover new modes
      automatically. */

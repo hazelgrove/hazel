@@ -140,9 +140,10 @@ module Model = {
         model: t,
       )
       : t => {
-    ...model,
+    spec: model.spec,
     editors: CodeExercise.map(model.editors, editor, editor),
     cells: CodeExercise.map_stitched((_, c) => cell(c), model.cells),
+    editing_flags: model.editing_flags,
   };
 };
 

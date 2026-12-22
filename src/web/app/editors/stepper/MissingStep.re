@@ -48,6 +48,13 @@ module Model = {
 
   let unpersist = (_: persistent): t => init;
 
+  let has_open_box = (model: t): bool =>
+    switch (model.open_box) {
+    | AxiomsOpen(_)
+    | RewritesOpen(_) => true
+    | NoneOpen => false
+    };
+
   let drop_caches = (model: t): t => {
     ...init,
     open_box:

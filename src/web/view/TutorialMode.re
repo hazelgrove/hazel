@@ -82,7 +82,7 @@ module Model = {
         model: t,
       )
       : t => {
-    ...model,
+    spec: model.spec,
     editors: Tutorial.map(model.editors, editor, editor),
     cells: Tutorial.map_stitched((_, c) => cell(c), model.cells),
   };
