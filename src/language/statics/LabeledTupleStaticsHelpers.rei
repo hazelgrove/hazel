@@ -1,6 +1,7 @@
 module Map = StaticsBase.Map;
 module Info = StaticsBase.Info;
 let decompose_label_mode: (Ctx.t, Typ.t) => (Typ.t, Typ.t);
+let malformed_label_elab: (~label: Exp.t, Exp.t) => Exp.t;
 let validate_label_name:
   (
     ~name: string,

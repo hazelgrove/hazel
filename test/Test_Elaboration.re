@@ -1503,6 +1503,34 @@ module RuntimeSafeElaboration = {
       },
     );
 
+  /* Elaborating a malformed label must not turn it into a label: dropping
+     these parentheses would, while statics still reports no label `a`. */
+  let malformed_label_stays_malformed =
+    test_case(
+      "A malformed label does not elaborate to a label",
+      `Quick,
+      () => {
+        module E = IdTagged.FreshGrammar.Exp;
+        let entry = E.(tup_label(parens(label("a")), int(1)));
+        check(
+          bool,
+          "alone",
+          false,
+          Option.is_some(Exp.match_tup_label(elaborate(entry))),
+        );
+        let projection =
+          evaluate(
+            elaborate(E.(dot(tuple([entry, int(2)]), label("a")))),
+          );
+        check(
+          bool,
+          "projected from a tuple",
+          false,
+          Equality.syntactic.exp(projection, E.int(1)),
+        );
+      },
+    );
+
   /* The builtins that take labels have their own statics, for a partial
      application too; its arguments elaborate as they do anywhere else. */
   let partial_label_builtin =
@@ -1571,6 +1599,7 @@ module RuntimeSafeElaboration = {
   let tests = [
     stray_deferral,
     stray_deferral_in_label,
+    malformed_label_stays_malformed,
     partial_label_builtin,
     implemented_builtin,
     unimplemented_builtin(~kind="an unknown name", "x"),

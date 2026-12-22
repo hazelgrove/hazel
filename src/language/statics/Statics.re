@@ -1222,7 +1222,10 @@ and uexp_to_info_map =
                     let (_, label_elab, m) = go(~ana=labmode, label, m);
                     (
                       None,
-                      label_elab,
+                      LabeledTupleStaticsHelpers.malformed_label_elab(
+                        ~label,
+                        label_elab,
+                      ),
                       false,
                       [],
                       m
@@ -1430,7 +1433,10 @@ and uexp_to_info_map =
           let (_, label_elab, m) = go(~ana=labmode, label, m);
           (
             None,
-            label_elab,
+            LabeledTupleStaticsHelpers.malformed_label_elab(
+              ~label,
+              label_elab,
+            ),
             m
             |> set_label_sort_exp(_, label, true)
             |> append_mark_exp(_, label, [BadLabel(Exp(label))]),

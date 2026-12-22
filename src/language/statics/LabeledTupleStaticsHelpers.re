@@ -10,6 +10,14 @@ let decompose_label_mode = (ctx: Ctx.t, ana: Typ.t): (Typ.t, Typ.t) =>
   | _ => (Unknown(SynSwitch) |> Typ.temp, Unknown(Internal) |> Typ.temp)
   };
 
+/* A malformed label stays malformed in the elaboration. Elaborating it drops
+   the MultiHole and parentheses around it, and without them the `a` of
+   (`a`)=1 would be a label that statics never saw. */
+let malformed_label_elab = (~label: Exp.t, label_elab: Exp.t): Exp.t => {
+  term: MultiHole([Exp(label_elab)]),
+  annotation: label.annotation,
+};
+
 /* Validate a label name against expected/duplicate label lists.
    Returns (elab_syn_ty, marks, is_invalid) for the label itself. */
 let validate_label_name =
