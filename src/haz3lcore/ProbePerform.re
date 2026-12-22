@@ -3,6 +3,28 @@ open OptUtil.Syntax;
 open Language;
 open ProbeTargets;
 
+/* The document row a manual probe's offside sample view renders on:
+ * the end row of its term, remapped through the owning splice's
+ * document row for in-splice terms — splice interiors are measured in
+ * splice-local coordinates, so their raw rows are meaningless in (and
+ * collide spuriously with) the outer frame. Mirrors RefractorView's
+ * chip placement; the one-probe-per-line policy below is about chips
+ * sharing a line, so rows must be compared in document coordinates. */
+let chip_row = (~syntax: CachedSyntax.t, id: Id.t): option(int) => {
+  let* (_, end_pt) =
+    TermData.extreme_measures(
+      id,
+      syntax.term_data,
+      CachedSyntax.measured(syntax),
+    );
+  switch (CachedSyntax.splice_containing_id(id, syntax)) {
+  | None => Some(end_pt.row)
+  | Some((sid, _)) =>
+    let+ base = CachedSyntax.doc_row_of_splice(sid, syntax);
+    base + end_pt.row;
+  };
+};
+
 /* Set pending_probe_cursor so sample focus aligns when dynamics arrive. */
 let set_pending_probe = (ids: list(Id.t), z: Zipper.t): Zipper.t => {
   Zipper.update_refractors(z, r =>
@@ -111,21 +133,18 @@ let remove_colliding_probes = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =
       ~f=
         ((probe_id, _), acc) =>
           switch (
+            chip_row(~syntax, probe_id),
             TermData.extreme_measures(
               probe_id,
               syntax.term_data,
               CachedSyntax.measured(syntax),
-            )
+            ),
           ) {
-          | Some((_, end_pt)) =>
+          | (Some(row), Some((_, end_pt))) =>
             let existing =
-              IntMap.find_opt(end_pt.row, acc) |> Option.value(~default=[]);
-            IntMap.add(
-              end_pt.row,
-              [(probe_id, end_pt.col), ...existing],
-              acc,
-            );
-          | None => acc
+              IntMap.find_opt(row, acc) |> Option.value(~default=[]);
+            IntMap.add(row, [(probe_id, end_pt.col), ...existing], acc);
+          | _ => acc
           },
       z.refractors.manuals,
       ~init=IntMap.empty,
@@ -155,29 +174,14 @@ let add_manual_targets =
     (~syntax: CachedSyntax.t, target_ids: list(Id.t), z: Zipper.t): Zipper.t => {
   /* Get ending rows for all new probe targets */
   let target_end_rows =
-    target_ids
-    |> List.filter_map(~f=id =>
-         TermData.extreme_measures(
-           id,
-           syntax.term_data,
-           CachedSyntax.measured(syntax),
-         )
-         |> Option.map(~f=((_, end_pt: Point.t)) => end_pt.row)
-       );
+    target_ids |> List.filter_map(~f=id => chip_row(~syntax, id));
 
   let conflicting_ids =
     List.fold_right(
       ~f=
         ((probe_id, _), acc) =>
-          switch (
-            TermData.extreme_measures(
-              probe_id,
-              syntax.term_data,
-              CachedSyntax.measured(syntax),
-            )
-          ) {
-          | Some((_, end_pt))
-              when List.mem(target_end_rows, end_pt.row, ~equal=Int.equal) => [
+          switch (chip_row(~syntax, probe_id)) {
+          | Some(row) when List.mem(target_end_rows, row, ~equal=Int.equal) => [
               probe_id,
               ...acc,
             ]

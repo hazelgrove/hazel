@@ -9,7 +9,8 @@ let prepare = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
   let (typ, _) =
     typ
     |> Typ.forget_tokens
-    |> Typ.desugar_sig(Ctx.empty)
+    /* No desugar_sig step: Modules II makes signature types first class,
+       so a Sig prints as the Sig it is, not as a labeled tuple. */
     |> ExpToSegment.parenthesize_typ(
          ~parenthesization=settings.parenthesization,
          ~show_filters=settings.show_filters,

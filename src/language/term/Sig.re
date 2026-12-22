@@ -74,13 +74,16 @@ let unknown_typ = () => typ_temp(Unknown(Internal));
 let rec var_of_pat = (p: TermBase.Pat.t): option(Var.t) =>
   switch (p.term) {
   | Var(x) => Some(x)
-  | Parens(p) => var_of_pat(p)
+  | Parens(p)
+  /* A projector on the name, `let ^^fold(x) : Int`, is only a view of it */
+  | Projector(_, p) => var_of_pat(p)
   | _ => None
   };
 
 let rec val_of_pat = (p: TermBase.Pat.t): option(member) =>
   switch (p.term) {
-  | Parens(p) => val_of_pat(p)
+  | Parens(p)
+  | Projector(_, p) => val_of_pat(p)
   | Var(x) => Some(Val(x, unknown_typ()))
   | Asc(p', ty) =>
     switch (var_of_pat(p')) {

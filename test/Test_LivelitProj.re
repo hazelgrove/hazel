@@ -91,40 +91,37 @@ let check_model = (msg: string, expected: Exp.t, any: Any.t) =>
 let tests = (
   "LivelitProj",
   [
+    /* The placeholder is the livelit's declared width plus the columns
+       for its syntax toggle at its left (LivelitProj.toggle_cols). The
+       builtin `slider` these tests also used is gone on this branch,
+       where a slider is a user livelit, so both uses here are `js`. */
     test_case("js livelit finds its definition", `Quick, () =>
       check(
         int,
         "placeholder width",
-        declared_width({|^^livelit(^js("1 + 1", ""))|}, "js"),
+        declared_width({|^^livelit(^js("1 + 1", ""))|}, "js")
+        + LivelitProj.toggle_cols,
         placeholder_width({|^^livelit(^js("1 + 1", ""))|}),
-      )
-    ),
-    test_case("slider livelit finds its definition", `Quick, () =>
-      check(
-        int,
-        "placeholder width",
-        declared_width("^^livelit(^slider(50))", "slider"),
-        placeholder_width("^^livelit(^slider(50))"),
       )
     ),
     test_case(
       "two livelits in one program both resolve",
       `Quick,
       () => {
-        let src = {|(^^livelit(^slider(50)), ^^livelit(^js("1 + 1", "")))|};
+        let src = {|(^^livelit(^js("2 + 2", "")), ^^livelit(^js("1 + 1", "")))|};
         switch (infos_of_projectors(src)) {
-        | [slider, js] =>
+        | [first, second] =>
           check(
             int,
-            "slider width",
-            declared_width_at(snd(slider), "slider"),
-            width_of(slider),
+            "first width",
+            declared_width_at(snd(first), "js") + LivelitProj.toggle_cols,
+            width_of(first),
           );
           check(
             int,
-            "js width",
-            declared_width_at(snd(js), "js"),
-            width_of(js),
+            "second width",
+            declared_width_at(snd(second), "js") + LivelitProj.toggle_cols,
+            width_of(second),
           );
         | ps =>
           fail(

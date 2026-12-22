@@ -22,4 +22,6 @@ module Shape: {
     (Language.TermBase.Exp.t, Language.TermBase.Any.t) =>
     Language.TermBase.Any.t;
 };
+/* Columns a livelit's placeholder adds at its left for its syntax toggle. */
+let toggle_cols: int;
 module M: ProjectorBase.Projector;

@@ -3333,11 +3333,11 @@ and uexp_to_info_map =
                pass in ctx and no probe at all. Exact.
              - A function-shaped one gets the recursion probe, in the pattern's
                context. When the definition does not mention its own binders,
-               and they shadow nothing in ctx, having them in scope changed
-               nothing the definition can see, so the probe IS the analysis the
-               later passes would repeat, and it is kept. One difference is
-               left, in what editor features see inside the body: the binder is
-               in scope there at its synthesized type (? when unannotated).
+               what the ctx says about them changed nothing the probe computed
+               but the ctxs it recorded, so the probe IS the analysis the later
+               passes would repeat once those ctxs are given the later pass's
+               tail (reuse_probe): the binders at the probe's synthesized type
+               when the let is recursive, and out of scope when it is not.
              - Otherwise the old passes run, reusing the probe only where a pass
                had exactly its inputs.
 
@@ -3361,8 +3361,18 @@ and uexp_to_info_map =
               | _ => false
               }
             );
+          /* The probe starts from an empty info map, so that its map holds
+             exactly the infos it added (reuse_probe moves them). */
           let probe =
-            lazy(go(~ctx=p_syn.ctx, ~ana=p_syn.ty, ~coercible=true, def, m));
+            lazy(
+              go(
+                ~ctx=p_syn.ctx,
+                ~ana=p_syn.ty,
+                ~coercible=true,
+                def,
+                Map.empty,
+              )
+            );
           let is_rec =
             fn_shaped
             && {
@@ -3372,17 +3382,48 @@ and uexp_to_info_map =
                   ? def_rec_probe.elab_syn_ty : p_syn.ty;
               is_recursive(ctx, p, def, rec_check_ty);
             };
-          let shadows =
-            List.exists(Pat.bound_vars(p), ~f=x =>
-              Option.is_some(Ctx.lookup_var(ctx, x))
-            );
-          let reuse_probe =
+          let may_reuse_probe =
             fn_shaped
-            && !shadows
             && {
               let (def_rec_probe, _, _) = Lazy.force(probe);
               !CoCtx.has_any(def_rec_probe.co_ctx, Pat.bound_vars(p));
             };
+          /* The probe's analysis as if run in ONTO, the ctx of the pass it
+             stands for: every ctx it recorded has its tail p_syn.ctx swapped
+             for ONTO's entries, in time proportional to the definition's
+             size. None if an info cannot be repaired that way, or holds a
+             derivation. */
+          let reuse_probe = (onto: Ctx.t): option((Info.exp, Exp.t, Map.t)) => {
+            open OptUtil.Syntax;
+            let (def_info, def_elab, m_def) = Lazy.force(probe);
+            let retail =
+              Ctx.retail(~from=p_syn.ctx.entries, ~onto=onto.entries);
+            let* m =
+              Id.Map.fold(
+                m_def,
+                ~init=Some(m),
+                ~f=(~key as id, ~data as info, m) => {
+                  let* m = m;
+                  let+ info =
+                    switch (info) {
+                    /* A derivation's quotes look variables up without
+                       recording them in co_ctx, so the probe can't stand in */
+                    | Info.InfoDrv(_) => None
+                    | InfoExp(_)
+                    | InfoPat(_)
+                    | InfoTyp(_)
+                    | InfoTPat(_)
+                    | InfoMod(_)
+                    | InfoSig(_)
+                    | InfoMPat(_)
+                    | Secondary(_) => Info.map_ctx(retail, info)
+                    };
+                  Id.Map.set(m, ~key=id, ~data=info);
+                },
+              );
+            let+ def_info = Info.map_exp_ctx(retail, def_info);
+            (def_info, def_elab, m);
+          };
           let (def, def_elab, p_ana_ctx, m, ty_p_ana) =
             if (!is_rec) {
               /* A livelit definition is analyzed ONCE, against the `Livelit`
@@ -3421,9 +3462,10 @@ and uexp_to_info_map =
                 switch (livelit_sig) {
                 | Some(ana_sig) => go(~ana=ana_sig, ~coercible=true, def, m)
                 | None =>
-                  reuse_probe
-                    ? Lazy.force(probe)
-                    : go(~ana=p_syn.ty, ~coercible=true, def, m)
+                  switch (may_reuse_probe ? reuse_probe(ctx) : None) {
+                  | Some(reused) => reused
+                  | None => go(~ana=p_syn.ty, ~coercible=true, def, m)
+                  }
                 };
               let ty_p_ana = def.elab_syn_ty;
               let (p_ana', _, _) =
@@ -3438,9 +3480,7 @@ and uexp_to_info_map =
             } else {
               /* The recursive path's first pass had exactly the probe's inputs,
                  so it IS the probe. */
-              let (def_rec_probe, def_rec_probe_elab, m_probe) =
-                Lazy.force(probe);
-              let def_base = def_rec_probe;
+              let (def_base, _, _) = Lazy.force(probe);
               let ty_p_ana = def_base.elab_syn_ty;
               /* Analyze pattern to incorporate def type into ctx */
               let (p_ana', _, _) =
@@ -3452,19 +3492,15 @@ and uexp_to_info_map =
                   m,
                 );
               let def_ctx = p_ana'.ctx;
-              if (reuse_probe) {
-                (
-                  /* A function that never calls itself: the two passes below
-                     would re-derive the probe's type and then re-run it (with
-                     equal synthesized types, ana_ty_fn picks p_syn.ty), so
-                     the probe is the final analysis. */
-                  def_rec_probe,
-                  def_rec_probe_elab,
-                  def_ctx,
-                  m_probe,
-                  ty_p_ana,
-                );
-              } else {
+              switch (may_reuse_probe ? reuse_probe(def_ctx) : None) {
+              | Some((def, def_elab, m)) =>
+                /* A function that never calls itself: the two passes below
+                   would re-derive the probe's type and then re-run it in
+                   def_ctx (with equal synthesized types, ana_ty_fn picks
+                   p_syn.ty), so the probe, moved into def_ctx, is the final
+                   analysis. */
+                (def, def_elab, def_ctx, m, ty_p_ana)
+              | None =>
                 let (def_base2, _, _) =
                   go(~ctx=def_ctx, ~ana=p_syn.ty, ~coercible=true, def, m);
                 let ana_ty_fn = ((ty_fn1, ty_fn2), ty_p) => {

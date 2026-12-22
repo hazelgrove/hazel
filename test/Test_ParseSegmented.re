@@ -56,6 +56,11 @@ reference to the right provides functions we think may be helpful.";
 let fresh_prose = () => {
   let strip = s =>
     Str.global_replace(Str.regexp_string(hole), "", s)
+    /* Dev prints an operator hole as its own marker, too. */
+    |> Str.global_replace(
+         Str.regexp_string(Language.Token.concave_hole_marker),
+         "",
+       )
     |> Str.global_replace(Str.regexp("[ \n]+"), " ");
   let by_char = printed(Haz3lcore.Parser.to_zipper(~root=Exp, prose_text));
   let segmented =
