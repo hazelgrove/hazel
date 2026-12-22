@@ -778,6 +778,8 @@ let tests = (
                  String.equal(Info.cls_label(info), Cls.show(Typ(Parens)))
                ),
           );
+        /* The one mark must be on a written tuple type. No other list of
+           marked nodes will do, whatever sorts and types are added. */
         | _ => fail("expected one marked tuple type")
         };
       },
@@ -1046,6 +1048,9 @@ let tests = (
             }),
           ] =>
           check(string, "expected alias", "t", TyVar.written(ana_var))
+        /* The mark must name t, not the Int it stands for, and be the only
+           one. No other list of marked nodes will do, whatever sorts, types
+           and marks are added. */
         | _ => fail("expected only String marked against t")
         };
       },
