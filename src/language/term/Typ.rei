@@ -196,8 +196,9 @@ type shown_var = {
    binding there: one a later binding in ctx or a binder around it
    shadows. A binder is not tagged. A signature's type member is taken to
    scope over the whole signature. Of the names nothing binds that share a
-   written name, all but the one written as is are tagged. Each node gets
-   ids of its own first, in place of the temporary id, Id.invalid, as
+   written name, all but the one written as is are tagged. The types are
+   taken as displayed (apply_written_abs), and each node then gets ids of
+   its own, in place of the temporary id, Id.invalid, as
    replace_temp gives them, and of ids an earlier node holds, as
    uniquify_ids does: the function returns the type with them, which the
    map names. */
