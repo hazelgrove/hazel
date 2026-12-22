@@ -922,13 +922,22 @@ in 1|},
         );
       },
     ),
-    elaborates(
-      "A type alias of itself, used in a type application",
-      {|type x = x in (([] @ false) @ [] @< Float >) @< x([(())]) > @ case test 0.000006 end:: "f":: ? | B => (())| x => (())| (()) => ?| [] => ?| ? => 12 end|},
+    /* Normalization stops at its cap without raising, so a loop between
+       aliases shows only in the type it leaves. */
+    test_case(
+      "A type alias of itself elaborates to a recursive type", `Quick, () =>
+      alco_check(
+        "(()) @< (rec x -> x) >",
+        parse_exp("(()) @< (rec x -> x) >"),
+        dhexp_of_uexp(parse_exp("type x = x in (()) @< x >")),
+      )
     ),
-    elaborates(
-      "Mutually recursive type aliases",
-      "type x = y in type y = x in (()) @< x >",
+    test_case("Mutually recursive type aliases", `Quick, () =>
+      alco_check(
+        "the first alias's y is unbound, so both are unknown",
+        Exp.(typ_ap(parens(tuple([])), Typ.unknown(Hole(Invalid("y"))))),
+        dhexp_of_uexp(parse_exp("type x = y in type y = x in (()) @< x >")),
+      )
     ),
     elaborates(
       "A type applied in a pattern's ascription",
