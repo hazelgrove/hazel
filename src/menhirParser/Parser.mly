@@ -1,5 +1,17 @@
 %{
 open AST
+
+(* The editor reads `-5(x)` in a pattern as a minus before `5(x)`, which is a
+   hole that the AST cannot say, so the parser gives up. `(-5)(x)` has its
+   literal in a ParenPat, and no pattern but a literal starts with a minus. *)
+let applied (head : pat) : pat =
+  let negated =
+    match head with
+    | AtomPat (Int n) -> Bigint.(n < zero)
+    | AtomPat (Float f) -> Float.ieee_negative f
+    | _ -> false
+  in
+  if negated then failwith "a minus before an applied pattern" else head
 %}
 
 
@@ -344,14 +356,18 @@ nonAscriptingPat:
     | p = IDENT { VarPat(p) }
     | i = INT { AtomPat (Int i) }
     | f = FLOAT { AtomPat (Float f) }
+    (* Patterns have no operators: a minus is part of the literal, as in the
+       editor (MakeTerm.pat_term). *)
+    | MINUS; i = INT { AtomPat (Int (Bigint.neg i)) }
+    | MINUS; f = FLOAT { AtomPat (Float (Float.neg f)) }
     | s = STRING { AtomPat (String s)}
     | TRUE {AtomPat (Bool true)}
     | FALSE {AtomPat (Bool false)}
-    | f = pat; OPEN_PAREN; a = pat; CLOSE_PAREN { ApPat(f, a) }
-    | f = pat; UNIT { ApPat(f, TuplePat([])) }
+    | f = pat; OPEN_PAREN; a = pat; CLOSE_PAREN { ApPat(applied f, a) }
+    | f = pat; UNIT { ApPat(applied f, TuplePat([])) }
     (* Multi-argument constructor patterns, labels allowed:
        Down(x, y), Some(value=v, count=c) — mirror of the exp side. *)
-    | f = pat; OPEN_PAREN; a = tupPatEntry; COMMA; tl = separated_nonempty_list(COMMA, tupPatEntry); CLOSE_PAREN { ApPat(f, TuplePat(a :: tl)) }
+    | f = pat; OPEN_PAREN; a = tupPatEntry; COMMA; tl = separated_nonempty_list(COMMA, tupPatEntry); CLOSE_PAREN { ApPat(applied f, TuplePat(a :: tl)) }
 
 (* One fun parameter, optionally ascribed. The ascription binds to the
    ELEMENT (MakeTerm parity: fun a, b : T -> e ascribes only b). Bare
