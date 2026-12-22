@@ -860,12 +860,20 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
   | E_Case_L => {
       concl: eval(case(e, x, e1, y, e2), v1),
       prems: [eval(e, InjL(v)), eval(e1', v1)],
-      tests: T.[EqExp(e1', Subst(v, UnboxPatVar(x), e1))],
+      tests:
+        T.[
+          EqExp(e1', Subst(v, UnboxPatVar(x), e1)),
+          Ignore(UnboxPatVar(y)),
+        ],
     }
   | E_Case_R => {
       concl: eval(case(e, x, e1, y, e2), v2),
       prems: [eval(e, InjR(v)), eval(e2', v2)],
-      tests: T.[EqExp(e2', Subst(v, UnboxPatVar(y), e2))],
+      tests:
+        T.[
+          EqExp(e2', Subst(v, UnboxPatVar(y), e2)),
+          Ignore(UnboxPatVar(x)),
+        ],
     }
   | T_FixAnn => {
       concl: has(gamma, Fix(Cast(x, t), e), t),
