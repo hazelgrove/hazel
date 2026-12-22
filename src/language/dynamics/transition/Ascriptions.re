@@ -25,7 +25,7 @@ open Util.OptUtil.Syntax;
    anything downstream that keeps values by identity. Only a recursive
    push (transition_multiple) can give a part back unchanged; a stepwise
    one wraps each part in a new ascription. */
-let unchanged = (ds: list(DHExp.t), ds': list(DHExp.t)): bool =>
+let unchanged = (ds: list('a), ds': list('a)): bool =>
   List.for_all2_exn(ds, ds', ~f=(d, d') => phys_equal(d, d'));
 
 /* Whether [ty_rec], unrolled, is consistent with [ty]. A self-loop has no
@@ -109,43 +109,52 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           ),
         ),
       )
-    | (Tuple(es), Prod(tys))
-        when
-          List.length(es) == List.length(tys)
-          && !
-               List.exists2_exn(es, tys, ~f=(entry, ty) =>
-                 switch (
-                   TupleEntry.label_status(entry),
-                   TupleEntry.label_status(ty),
-                 ) {
-                 | (Named(l), Named(l')) => !LabeledTuple.equal_label(l, l')
-                 | (UnknownLabel, Named(_) | UnknownLabel)
-                 | (Named(_), UnknownLabel) => true
-                 | (NoLabel, Named(_) | NoLabel | UnknownLabel) => false
-                 | (Named(_) | UnknownLabel, NoLabel) =>
-                   Option.is_none(Typ.match_tup_optional_label(ty))
-                 }
-               ) =>
+    | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
       /* Labels that differ leave the ascription stuck, as a size mismatch
-         does. So does a label not known yet against a label: filling it in
-         could make them differ, and a cast that goes through must still go
-         through once its holes are filled. A value's position without a
-         label takes any label; a type's takes one only if its type is
-         unknown, as in statics. */
-      let es' =
+         does. So does a label not known yet: filling it in could make them
+         differ, and a cast that goes through must still go through once its
+         holes are filled. An entry without a label takes the type's, and
+         has it from here on, unless the tuple has it already, as (1, a=2)
+         does at (a=Int, ?). */
+      let* slots =
         List.map2_exn(es, tys, ~f=(entry, ty) =>
+          switch (
+            TupleEntry.line_up(
+              TupleEntry.term_claim(entry),
+              Typ.label_claim(ty),
+            )
+          ) {
+          | Agree(slot) => Some(slot)
+          | Differ
+          | NotKnownYet(_) => None
+          }
+        )
+        |> Option.all;
+      let labeled = List.map2_exn(slots, es, ~f=TupleEntry.take_label);
+      let+ () =
+        Option.some_if(
+          unchanged(labeled, es)
+          || List.is_empty(
+               LabeledTuple.get_duplicate_labels(
+                 TupleEntry.get_label,
+                 labeled,
+               ),
+             ),
+          (),
+        );
+      let es' =
+        List.map2_exn(labeled, tys, ~f=(entry, ty) =>
           TupleEntry.map(
             v => recur(Asc(v, TupleEntry.value(ty)) |> DHExp.fresh),
             entry,
           )
         );
-      List.for_all2_exn(es, es', ~f=(entry, entry') =>
-        phys_equal(TupleEntry.value(entry), TupleEntry.value(entry'))
-      )
-        ? Some(e)
-        : Some(
-            IdTagged.fast_copy(DHExp.rep_id(e), Tuple(es') |> DHExp.fresh),
-          );
+      unchanged(labeled, es)
+      && unchanged(
+           List.map(~f=TupleEntry.value, es),
+           List.map(~f=TupleEntry.value, es'),
+         )
+        ? e : IdTagged.fast_copy(DHExp.rep_id(e), Tuple(es') |> DHExp.fresh);
     | (_, Unknown(_)) => Some(e)
     | (Atom(value), Atom(typ)) =>
       switch (value, typ) {

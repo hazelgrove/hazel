@@ -429,15 +429,17 @@ module SelectLabels = {
         ),
       )
     ),
-    test_case("select_labels with more appropriate labels", `Quick, () =>
+    /* As in a written tuple (2782/F83) */
+    test_case("select_labels marks a repeated label", `Quick, () =>
       annotated_tree_test(
         {|select_labels((a=1,b=2,c=3), `c`, `a`, `c`)|},
         prod_entries([
-          labeled("c", int()),
+          labeled("c", unknown(Internal)),
           labeled("a", int()),
-          labeled("c", int()),
         ]),
         FIError.Exp.(
+          let repeated =
+            Some(Marks([DuplicateLabel("c", FTemp.Typ.label("c"))]));
           ap(
             Forward,
             var("select_labels"),
@@ -447,9 +449,9 @@ module SelectLabels = {
                 labeled("b", int(2)),
                 labeled("c", int(3)),
               ]),
-              label_lit("c"),
+              label_lit(~ann=repeated, "c"),
               label_lit("a"),
-              label_lit("c"),
+              label_lit(~ann=repeated, "c"),
             ]),
           )
         ),

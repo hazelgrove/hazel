@@ -94,8 +94,8 @@ let w : ? = L in
 ];
 
 /* (Cyrus, #2982) A cast to a tuple type whose labels differ from the
-   value's fails, as one of another size does. A position without a label
-   takes any label. */
+   value's fails, as one of another size does. An entry without a label
+   takes the type's, and has it from then on (2782/F81). */
 let label_tests = [
   cast_case(
     "a cast to a tuple type with a different label fails",
@@ -151,14 +151,35 @@ let label_tests = [
     "let f = fun (x : (?, Int)) -> x in f((?=1, 2) : ?)",
   ),
   cast_case(
-    "an unlabeled value against an unknown label passes",
-    ~expect="(1, 2)",
+    "an unlabeled value against an unknown label takes it",
+    ~expect="(1, ?=2)",
     "let f = fun (x : (Int, ?=Int)) -> x in f((1, 2) : ?)",
   ),
   cast_case(
-    "an unlabeled value to a labeled tuple type passes",
-    ~expect="(1, 2)",
+    "an unlabeled value to a labeled tuple type takes its labels",
+    ~expect="(a=1, b=2)",
     "let f = fun (x : (a=Int, b=Int)) -> x in f((1, 2) : ?)",
+  ),
+  cast_case(
+    "a field of an unlabeled value cast to a labeled tuple type is read",
+    ~expect="1",
+    "let f = fun (x : (a=Int, b=Int)) -> x.a in f((1, 2) : ?)",
+  ),
+  cast_case(
+    "a cast that would give a label twice stays stuck",
+    ~expect="(1, a=2):(a=Int, ?)",
+    "let f = fun (x : (a=Int, ?)) -> x in f((1, a=2) : ?)",
+  ),
+  /* An explicit _ is no missing label (2782/F76) */
+  cast_case(
+    "a value's explicit _ against a label stays stuck",
+    ~expect="(_=1, b=2):(a=Int, b=Int)",
+    "let f = fun (x : (a=Int, b=Int)) -> x in f((_=1, b=2) : ?)",
+  ),
+  cast_case(
+    "a value's label against an explicit _ stays stuck",
+    ~expect="(a=1, 2):(_=?, Int)",
+    "let f = fun (x : (_=?, Int)) -> x in f((a=1, 2) : ?)",
   ),
 ];
 

@@ -185,33 +185,20 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
         MatchedTyp.prod(ctx, l1, TupleEntry.get_label, ty, (_, entry) =>
           entry
         );
-      /* Two different known labels clash, and so does an explicit `_`
-         against a known label. An unlabeled entry fits by position, and an
-         unknown label may yet be filled to fit. */
+      /* A label not known yet may still be filled to fit */
       let entry_var_entry =
-          (entry: TupleEntry.t(DHPat.t), field: TupleEntry.t(Typ.t)) => {
-        let fits = () =>
-          dhpat_var_entry(TupleEntry.value(entry), TupleEntry.value(field));
-        switch (entry, TupleEntry.label_status(field)) {
-        | (Labeled(_, { term: Label(l), _ }, _), Named(l')) =>
-          LabeledTuple.equal_label(l, l') ? fits() : None
-        | (Labeled(_, { term: ExplicitNonlabel, _ }, _), Named(_)) => None
-        | (
-            Labeled(_, { term: Label(_) | ExplicitNonlabel, _ }, _),
-            NoLabel | UnknownLabel,
+          (entry: TupleEntry.t(DHPat.t), field: TupleEntry.t(Typ.t)) =>
+        switch (
+          TupleEntry.line_up(
+            TupleEntry.term_claim(entry),
+            Typ.label_claim(field),
           )
-        | (
-            Labeled(
-              _,
-              { term: Invalid(_) | EmptyHole | MultiHole(_), _ },
-              _,
-            ) |
-            Unlabeled(_),
-            Named(_) | NoLabel | UnknownLabel,
-          ) =>
-          fits()
+        ) {
+        | Agree(_)
+        | NotKnownYet(_) =>
+          dhpat_var_entry(TupleEntry.value(entry), TupleEntry.value(field))
+        | Differ => None
         };
-      };
       let* l = List.map2_exn(l1, ts, ~f=entry_var_entry) |> Option.all;
       Some(List.concat(l));
     | Cons(dhp1, dhp2) =>

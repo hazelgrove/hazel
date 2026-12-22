@@ -327,6 +327,95 @@ module DotOnHoles = {
   ];
 };
 
+/* While an entry's label is not known yet, it may be the one asked for */
+module OpenEntries = {
+  let typed = (name, src, expected) =>
+    fully_consistent_typecheck(~normalize=true, name, src, Some(expected));
+  let tests = [
+    /* 2782/F74 */
+    typed(
+      "An extension that may replace a field has no known type",
+      "let x : (?, Int) = (a=1, 2) in (a=true) ... x",
+      unknown(Internal),
+    ),
+    typed(
+      "An extension with a label hole that may collide has no known type",
+      "(a=true) ... (?=1)",
+      unknown(Internal),
+    ),
+    typed(
+      "An unknown entry collides with no unlabeled one",
+      "let x : (?, Int) = (a=1, 2) in (true, 3) ... x",
+      prod([bool(), int(), unknown(Internal), int()]),
+    ),
+    typed(
+      "An extension type that may replace a field is unknown",
+      "? : ((a=Bool) ... (?, Int))",
+      unknown(Internal),
+    ),
+    /* 2782/F82 */
+    typed(
+      "A field may be behind a label hole",
+      "(?=1).a",
+      unknown(Internal),
+    ),
+    typed(
+      "A field may be behind an unknown entry",
+      "let x : (?, Int) = (a=1, 2) in x.a",
+      unknown(Internal),
+    ),
+    typed(
+      "A field type may be behind a label hole",
+      "? : (?=Int).a",
+      unknown(Internal),
+    ),
+    typed(
+      "A label to project may be behind a label hole",
+      "project_labels((?=1, b=2), `a`, `b`)",
+      prod([unknown(Internal), int()]),
+    ),
+    typed(
+      "Omitting a label that may be behind a label hole gives no known type",
+      "omit_labels((?=1, b=2), `a`)",
+      unknown(Internal),
+    ),
+    LetPatternLabels.marks(
+      "A field is missing where every label is known",
+      "(_=1, b=2).a",
+      ["Label not found"],
+    ),
+    /* 2782/F77 */
+    LetPatternLabels.no_marks(
+      "A one-entry tuple with a label hole may have the label asked for",
+      "(?=1) : (a=Int)",
+    ),
+    LetPatternLabels.no_marks(
+      "A one-entry pattern with a label hole may have the label asked for",
+      "case (a=1) | (?=y) => y end",
+    ),
+    /* 2782/F79 */
+    LetPatternLabels.no_marks(
+      "An unlabeled entry takes a label from behind a labeled one",
+      "(b=1, 2) : (a=Int, ?)",
+    ),
+    LetPatternLabels.no_marks(
+      "An unknown entry leaves the unlabeled one to the label",
+      "(2, b=1) : (?, a=Int)",
+    ),
+    /* 2782/F76: ? without a label may have one, and `_` may not */
+    LetPatternLabels.marks(
+      "An unknown value written with _ takes no label",
+      "let g = fun (y : ?) -> let t = (_=y, 2) in (t : (a=Int, Int)) in g(1)",
+      ["Expecting type (a=Int, Int) but got inconsistent type (_=?, Int)"],
+    ),
+    /* 2782/F78: exponential before, over 100 s for 16 */
+    LetPatternLabels.no_marks(
+      "A long chain of projections from an unknown value is checked at once",
+      "fun (x : ?) -> x" ++ String.concat(List.init(40, ~f=_ => ".a")),
+    ),
+  ];
+};
+
 /* Only an unlabeled entry takes the label of the field it lines up with;
    one written with _ or ? keeps what it wrote (2782/F3) */
 module InferredLabels = {
@@ -1319,6 +1408,7 @@ let tests = (
   @ ShapeMessages.tests
   @ LetPatternLabels.tests
   @ ExplicitNonlabelSlots.tests
+  @ OpenEntries.tests
   @ ProbesInLabels.tests
   @ LetDefinitionLabels.tests
   @ DeferredApLabels.tests

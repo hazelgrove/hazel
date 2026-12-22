@@ -488,8 +488,7 @@ let comparable = (msg, expected, d1, d2) => {
   check(bool, msg ++ " (swapped)", expected, DHExp.ty_comparable(d2, d1));
 };
 
-/* An entry written `_=d`: elaboration drops the `_`, but the evaluator
-   compares an entry that keeps it the same way */
+/* An entry written `_=d`, which compares as a plain one does */
 let unlabelled = d =>
   Grammar.Labeled(IdTagged.IdTag.fresh(), Label.explicit_non_label(), d);
 

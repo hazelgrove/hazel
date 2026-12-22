@@ -4,55 +4,39 @@ module Map = StaticsBase.Map;
 module Info = StaticsBase.Info;
 
 /* A tuple entry's label: the errors on it, and the label its entry has
-   in the tuple's type, as written. None leaves the entry unlabeled there:
-   only an explicitly unlabeled entry. A label the analyzed type lacks is
-   marked here; the tuple's own marks say what that does to its shape. A
-   malformed label is an unknown label in the type. */
+   in the tuple's type, as written. That keeps an explicit `_`: an entry
+   without a label may take one from what it meets (TupleEntry.line_up), and
+   one written with `_` may not. A label the analyzed type lacks is marked
+   here; the tuple's own marks say what that does to its shape. A malformed
+   label is an unknown label in the type. */
 let check_label =
     (
       ~expected_labels: option(list(string)),
       ~duplicate_labels: list(string),
       l: Label.t,
     )
-    : (list(Mark.t), option(Label.t)) =>
+    : (list(Mark.t), Label.t) =>
   switch (l.term) {
   | Label(name) =>
     switch (expected_labels) {
     | Some(expected) when !List.mem(expected, name, ~equal=String.equal) => (
         [Mark.InvalidLabel(name, expected)],
-        Some(Label.temp(Label(name))),
+        Label.temp(Label(name)),
       )
     | _ =>
       let marks =
         List.mem(duplicate_labels, name, ~equal=String.equal)
           ? [Mark.DuplicateLabel(name, Label(name) |> Typ.temp)] : [];
-      (marks, Some(Label.temp(Label(name))));
+      (marks, Label.temp(Label(name)));
     }
-  | ExplicitNonlabel => ([], None)
+  | ExplicitNonlabel => ([], Label.temp(ExplicitNonlabel))
   | EmptyHole
   | Invalid(_)
-  | MultiHole(_) => ([], Some(Label.temp(EmptyHole)))
-  };
-
-/* Whether the product entry [t] is open: an unknown one, or one with an
-   unknown label (not an explicitly unlabeled one), which may take any label */
-let is_open_entry = (t: TupleEntry.t(Typ.t)): bool =>
-  switch (Typ.match_tup_optional_label(t)) {
-  | Some((None, _)) => true
-  | Some((Some(_), _))
-  | None => false
-  };
-
-/* Whether the product entry [t] has a label hole: it is open (see
-   is_open_entry) for its label, not just for being unknown */
-let has_label_hole = (t: TupleEntry.t(Typ.t)): bool =>
-  switch (t) {
-  | Labeled(_) => is_open_entry(t)
-  | Unlabeled(_) => false
+  | MultiHole(_) => ([], Label.temp(EmptyHole))
   };
 
 /* The known labels of the product [ana], if it is one, and how many of
-   its entries are open (see is_open_entry) */
+   its entries are open (Typ.is_open_entry) */
 let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
   switch (MatchedTyp.head(ctx, ana).term) {
   | Prod(ts) =>
@@ -61,7 +45,7 @@ let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
         ~f=t => Typ.match_tup_label(t) |> Option.map(~f=fst),
         ts,
       );
-    let open_entries = List.count(ts, ~f=is_open_entry);
+    let open_entries = List.count(ts, ~f=Typ.is_open_entry);
     Some((names, open_entries));
   | Unknown(_)
   | Atom(_)
@@ -105,8 +89,7 @@ let expected_labels_of_ana =
    missing. A label it should not have is not said here: it is marked on its
    own entry. None when either is not a tuple, or is the empty one, or their
    sizes agree and no label is missing: the types say more. No label is
-   missing when either has a label hole (see has_label_hole), as it could
-   be any of them. */
+   missing when either has a label hole, as it could be any of them. */
 let shape_mismatch_message =
     (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): option(string) => {
   let labels = (ty: Typ.t) =>
@@ -114,7 +97,7 @@ let shape_mismatch_message =
     | Prod([_, ..._] as tys) =>
       Some((
         List.map(tys, ~f=t => Typ.match_tup_label(t) |> Option.map(~f=fst)),
-        List.exists(tys, ~f=has_label_hole),
+        List.exists(tys, ~f=TupleEntry.label_unknown),
       ))
     | Prod([])
     | Unknown(_)

@@ -386,6 +386,21 @@ let rec entry_unknown = (ty: t): option(TermBase.type_provenance) =>
   | Sig(_) => None
   };
 
+/* What a product entry says about its label: without a written one, an
+   unknown entry may have any, and any other has none */
+let label_claim = (entry: TupleEntry.t(t)): TupleEntry.claim =>
+  TupleEntry.claim(
+    ~unwritten=ty => Option.is_some(entry_unknown(ty)) ? Open : Closed,
+    entry,
+  );
+
+let may_line_up = (e1: TupleEntry.t(t), e2: TupleEntry.t(t)): bool =>
+  switch (TupleEntry.line_up(label_claim(e1), label_claim(e2))) {
+  | Agree(_)
+  | NotKnownYet(_) => true
+  | Differ => false
+  };
+
 /* A product entry that is labeled or may be: its label if known, and its
    type. An unknown entry or one with an unknown label may be labeled. */
 let match_tup_optional_label =
@@ -396,6 +411,12 @@ let match_tup_optional_label =
     Some((None, t))
   | Labeled(_, { term: ExplicitNonlabel, _ }, _) => None
   | Unlabeled(t) => Option.map(entry_unknown(t), ~f=_ => (None, t))
+  };
+let is_open_entry = (entry: TupleEntry.t(t)): bool =>
+  switch (match_tup_optional_label(entry)) {
+  | Some((None, _)) => true
+  | Some((Some(_), _))
+  | None => false
   };
 /* A product entry's label and type, if it is labeled */
 let match_tup_label =
@@ -1498,13 +1519,17 @@ let equal = (t1: t, t2: t): bool => Equality.syntactic.typ(t1, t2);
 let equal_with_annotations = Equality.syntactic_with_annotations.typ;
 
 let project_type = (tys: list(TupleEntry.t(t)), label: string): option(t) =>
-  LabeledTuple.find_label(get_label, tys, label)
-  |> Option.map(~f=TupleEntry.value);
+  switch (LabeledTuple.find_label(get_label, tys, label)) {
+  | Some(entry) => Some(TupleEntry.value(entry))
+  | None =>
+    List.exists(tys, ~f=is_open_entry)
+      ? Some(Unknown(Internal) |> temp) : None
+  };
 
 let product_extension =
-    (tys1: list(TupleEntry.t(t)), tys2: list(TupleEntry.t(t))): term => {
-  Prod(TupleEntry.extension(tys1, tys2));
-};
+    (tys1: list(TupleEntry.t(t)), tys2: list(TupleEntry.t(t))): option(t) =>
+  TupleEntry.extension_may_collide(~label_unknown=is_open_entry, tys1, tys2)
+    ? None : Some(Prod(TupleEntry.extension(tys1, tys2)) |> temp);
 
 let remove_duplicate_labels =
     (
@@ -1604,7 +1629,11 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
     let t1 = weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t1);
     let t2 = weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t2);
     switch (t1.term, t2.term) {
-    | (Prod(tys1), Prod(tys2)) => product_extension(tys1, tys2) |> rewrap
+    | (Prod(tys1), Prod(tys2)) =>
+      switch (product_extension(tys1, tys2)) {
+      | Some({ term, _ }) => term |> rewrap
+      | None => Unknown(Internal) |> rewrap
+      }
     | _ =>
       // It would be better to do this via a more direct error recovery mechanism in statics
       Unknown(Internal) |> rewrap
@@ -1655,6 +1684,9 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
   };
 };
 
+let explicit_nonlabel: TupleEntry.slot =
+  Some((IdTagged.IdTag.temp(), Label.temp(ExplicitNonlabel)));
+
 let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t => {
   let normalize = normalize(~rec_counter=rec_counter + 1, ~expand);
   let (term, rewrap) = unwrap(ty);
@@ -1677,21 +1709,17 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
   | Arrow(t1, t2) =>
     Arrow(normalize(ctx, t1), normalize(ctx, t2)) |> rewrap
   | Prod(ts) =>
-    /* an explicitly unlabeled entry is an unlabeled one */
-    let ts =
-      List.map(
-        ~f=
-          fun
-          | Grammar.Labeled(_, { term: ExplicitNonlabel, _ }, t) =>
-            Grammar.Unlabeled(normalize(ctx, t))
-          | Labeled(
-              _,
-              { term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _ },
-              _,
-            ) as entry
-          | Unlabeled(_) as entry => TupleEntry.map(normalize(ctx), entry),
-        ts,
-      );
+    /* An entry that takes no label still takes none if normalizing it leaves
+       `?`, as it does (?) and an alias of `?`: a `_` says so */
+    let normalize_entry = entry => {
+      let normal = TupleEntry.map(normalize(ctx), entry);
+      switch (label_claim(entry), label_claim(normal)) {
+      | (Closed, Open) => TupleEntry.take_label(explicit_nonlabel, normal)
+      | (Closed, Closed | Written(_))
+      | (Open | Written(_), _) => normal
+      };
+    };
+    let ts = List.map(~f=normalize_entry, ts);
     let duplicate_labels = LabeledTuple.get_duplicate_labels(get_label, ts);
     let ts =
       List.is_empty(duplicate_labels)
@@ -1950,23 +1978,6 @@ let recursive_def = (tpat: TPat.t, def: t): alias_def =>
 let canonicalize = (ctx: Ctx.t, ty: t): t =>
   normalize(~expand=_ => false, ctx, ty);
 
-/* The meet of two product labels; an unknown label meets any label */
-let meet_label = (l1: Label.t, l2: Label.t): option(Label.t) =>
-  switch (l1.term, l2.term) {
-  | (Label(n1), Label(n2)) =>
-    LabeledTuple.equal_label(n1, n2) ? Some(l1) : None
-  | (
-      EmptyHole | Invalid(_) | MultiHole(_),
-      Label(_) | ExplicitNonlabel | EmptyHole | Invalid(_) | MultiHole(_),
-    ) =>
-    Some(l2)
-  | (Label(_) | ExplicitNonlabel, EmptyHole | Invalid(_) | MultiHole(_)) =>
-    Some(l1)
-  | (ExplicitNonlabel, ExplicitNonlabel) => Some(l1)
-  | (ExplicitNonlabel, Label(_))
-  | (Label(_), ExplicitNonlabel) => None
-  };
-
 let rec meet =
         (~seen: list((t, t))=[], ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
   let meet' = meet(~seen, ctx);
@@ -1989,40 +2000,16 @@ let rec meet =
       let+ ty_meet = meet_unrolled(~seen=[(ty_rec, ty), ...seen], ty_rec');
       equal(ty_rec', ty_meet) ? ty_rec : ty_meet;
     };
-  /* entries meet in place: products are not reordered by label here */
+  /* entries meet in place: products are not reordered by label here. A label
+     not known yet meets any. */
   let meet_entry =
       (e1: TupleEntry.t(t), e2: TupleEntry.t(t)): option(TupleEntry.t(t)) =>
-    switch (e1, e2) {
-    | (Labeled(eq, l1, t1), Labeled(_, l2, t2)) =>
-      let* l = meet_label(l1, l2);
-      let+ t = meet'(t1, t2);
-      Grammar.Labeled(eq, l, t);
-    | (Unlabeled(t1), Unlabeled(t2)) =>
-      let+ t = meet'(t1, t2);
-      Grammar.Unlabeled(t);
-    /* an explicit _ lines up with an unlabeled entry, and is kept: unlike
-       an unknown entry, it takes no label */
-    | (Labeled(eq, { term: ExplicitNonlabel, _ } as l, t1), Unlabeled(t2))
-    | (Unlabeled(t2), Labeled(eq, { term: ExplicitNonlabel, _ } as l, t1)) =>
-      let+ t = meet'(t1, t2);
-      Grammar.Labeled(eq, l, t);
-    | (
-        Unlabeled(t),
-        Labeled(
-          _,
-          { term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _ },
-          _,
-        ) as e,
-      )
-    | (
-        Labeled(
-          _,
-          { term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _ },
-          _,
-        ) as e,
-        Unlabeled(t),
-      ) =>
-      Option.map(entry_unknown(t), ~f=_ => e)
+    switch (TupleEntry.line_up(label_claim(e1), label_claim(e2))) {
+    | Agree(slot)
+    | NotKnownYet(slot) =>
+      let+ t = meet'(TupleEntry.value(e1), TupleEntry.value(e2));
+      TupleEntry.with_slot(slot, t);
+    | Differ => None
     };
   switch (term_of(ty1), term_of(ty2)) {
   | (_, Parens(ty2))
@@ -2098,8 +2085,11 @@ let rec meet =
       None;
     } else {
       let* tys = ListUtil.map2_opt(meet_entry, tys1, tys2);
-      let+ tys = Option.all(tys);
-      Prod(tys) |> temp;
+      let* tys = Option.all(tys);
+      /* No tuple has a label twice, as one of both (?, a=Int) and (a=Int, ?)
+         would */
+      List.is_empty(LabeledTuple.get_duplicate_labels(get_label, tys))
+        ? Some(Prod(tys) |> temp) : None;
     };
   | (Prod(_), _) => None
   | (Sum(sm1), Sum(sm2)) =>

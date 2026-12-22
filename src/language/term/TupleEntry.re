@@ -30,10 +30,93 @@ let label_unknown = (entry: t('e)): bool =>
   | NoLabel => false
   };
 
-/* Whether two entries carry the same label; None while either label is
-   unknown */
-let labels_agree = (e1: t('e1), e2: t('e2)): option(bool) =>
-  Label.statuses_agree(label_status(e1), label_status(e2));
+/* A written label with its `=`, as Labeled holds them; None if the entry has
+   none */
+type slot = option((IdTagged.IdTag.t, Label.t));
+
+/* What an entry says about its label */
+type claim =
+  | Written(IdTagged.IdTag.t, Label.t)
+  | Open
+  | Closed;
+
+let claim = (~unwritten: 'e => claim, entry: t('e)): claim =>
+  switch (entry) {
+  | Labeled(eq, l, _) => Written(eq, l)
+  | Unlabeled(v) => unwritten(v)
+  };
+
+let term_claim = (entry: t('e)): claim =>
+  claim(~unwritten=_ => Open, entry);
+
+type lined_up =
+  | Agree(slot)
+  | Differ
+  | NotKnownYet(slot);
+
+let line_up = (c1: claim, c2: claim): lined_up =>
+  switch (c1, c2) {
+  | (Open, Written(eq, l))
+  | (Written(eq, l), Open) => Agree(Some((eq, l)))
+  | (Open, Open | Closed)
+  | (Closed, Open | Closed) => Agree(None)
+  | (Written(eq, l), Closed)
+  | (Closed, Written(eq, l)) =>
+    switch (Label.status(l)) {
+    | NoLabel => Agree(Some((eq, l)))
+    | Named(_) => Differ
+    | UnknownLabel => NotKnownYet(None)
+    }
+  | (Written(eq1, l1), Written(eq2, l2)) =>
+    switch (Label.status(l1), Label.status(l2)) {
+    | (Named(n1), Named(n2)) =>
+      LabeledTuple.equal_label(n1, n2) ? Agree(Some((eq1, l1))) : Differ
+    | (NoLabel, NoLabel) => Agree(Some((eq1, l1)))
+    | (Named(_), NoLabel)
+    | (NoLabel, Named(_)) => Differ
+    | (UnknownLabel, Named(_) | NoLabel | UnknownLabel) =>
+      NotKnownYet(Some((eq2, l2)))
+    | (Named(_) | NoLabel, UnknownLabel) => NotKnownYet(Some((eq1, l1)))
+    }
+  };
+
+/* Two finished values: an entry without a written label has none */
+let labels_agree = (e1: t('e1), e2: t('e2)): option(bool) => {
+  let closed = entry => claim(~unwritten=_ => Closed, entry);
+  switch (line_up(closed(e1), closed(e2))) {
+  | Agree(_) => Some(true)
+  | Differ => Some(false)
+  | NotKnownYet(_) => None
+  };
+};
+
+let with_slot = (slot: slot, v: 'e): t('e) =>
+  switch (slot) {
+  | Some((eq, l)) => Labeled(eq, l, v)
+  | None => Unlabeled(v)
+  };
+
+let take_label = (slot: slot, entry: t('e)): t('e) =>
+  switch (entry, slot) {
+  | (Unlabeled(v), Some((_, l))) =>
+    let fresh: Label.t =
+      switch (l.term) {
+      | Label(_)
+      | ExplicitNonlabel
+      | EmptyHole
+      | Invalid(_) => {
+          term: l.term,
+          annotation: {
+            ...IdTagged.IdTag.fresh(),
+            lexeme: l.annotation.lexeme,
+          },
+        }
+      | MultiHole(_) => IdTagged.fresh(EmptyHole: TermBase.label_term)
+      };
+    Labeled(IdTagged.IdTag.fresh(), fresh, v);
+  | (Unlabeled(_), None)
+  | (Labeled(_), _) => entry
+  };
 
 let inferred_label = (name, entry: t('e)): option(LabeledTuple.label) =>
   switch (entry) {
@@ -77,25 +160,6 @@ let eq_ids = (entries: list(t('e))): list(Id.t) =>
 let with_values = (entries: list(t('e1)), vs: list('e2)): list(t('e2)) =>
   List.map2_exn(entries, vs, ~f=(entry, v) => map(_ => v, entry));
 
-/* An entry around its value's elaboration v. An explicit `_` only says
-   the entry has no label, so its elaboration drops it. */
-let with_elaborated_value = (entry: t('e1), v: 'e2): t('e2) =>
-  switch (entry) {
-  | Labeled(_, { term: ExplicitNonlabel, _ }, _)
-  | Unlabeled(_) => Unlabeled(v)
-  | Labeled(
-      eq,
-      { term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _ } as l,
-      _,
-    ) =>
-    Labeled(eq, l, v)
-  };
-
-/* with_elaborated_value over entries in order */
-let with_elaborated_values =
-    (entries: list(t('e1)), vs: list('e2)): list(t('e2)) =>
-  List.map2_exn(entries, vs, ~f=with_elaborated_value);
-
 /* Only entries known to have no label can be positional arguments. */
 let unlabeled_value = (entry: t('e)): option('e) =>
   switch (label_status(entry)) {
@@ -126,7 +190,8 @@ let extension = (left: list(t('e)), right: list(t('e))): list(t('e)) => {
    right join two entries under one label. A fill may not duplicate a label
    on its own side, so an unknown label joins only an unknown label across,
    or a label named across that its own side does not name. */
-let extension_may_collide = (left: list(t('e)), right: list(t('e))): bool => {
+let extension_may_collide =
+    (~label_unknown, left: list(t('e)), right: list(t('e))): bool => {
   let names = entries => List.filter_map(entries, ~f=known_label_name);
   let may_join = (side, across) =>
     List.exists(side, ~f=label_unknown)

@@ -100,12 +100,30 @@ let tests = (
         (None, 2),
       ],
       [
-        (Some("a"), 4),
+        (Some("a"), 2),
         (Some("b"), 3),
-        (None, 5),
+        (None, 4),
         (Some("c"), 1),
-        (None, 2),
+        (None, 5),
       ],
+    ),
+    test_rearrange(
+      "A label's place goes to an entry without a label, not another one's",
+      [Some("a"), None],
+      [(Some("b"), 1), (None, 2)],
+      [(Some("a"), 2), (None, 1)],
+    ),
+    test_rearrange(
+      "A place without a label leaves the entries the labels need",
+      [None, Some("a")],
+      [(None, 2), (Some("b"), 1)],
+      [(None, 1), (Some("a"), 2)],
+    ),
+    test_rearrange(
+      "Entries without labels keep their order around labels",
+      [None, Some("a"), None],
+      [(None, 1), (None, 2), (Some("b"), 3)],
+      [(None, 1), (Some("a"), 2), (None, 3)],
     ),
     test_rearrange(
       "Repeated label keeps every entry",

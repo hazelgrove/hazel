@@ -90,16 +90,21 @@ let rec rearrange_base
       [(Some(expected_label), found)]
       @ rearrange_base(~show_b?, remaining_expectations, rest)
     | None =>
+      /* An entry with another label can never fit here, so one without a label
+         comes first; the other only fills the place, to be marked there. */
+      let unlabeled = ((label, _)) => Option.is_none(label);
+      let left_over = ((label, _)) =>
+        Option.for_all(label, ~f=label =>
+          !List.mem(common_labels, label, ~equal=String.equal)
+        );
+      let candidate =
+        List.exists(remaining, ~f=unlabeled) ? unlabeled : left_over;
       let (
         pre: list((option(label), 'b)),
         current: option((option(label), 'b)),
         post: list((option(label), 'b)),
       ) =
-        ListUtil.split(remaining, ((label: option(label), _)) => {
-          Option.for_all(label, ~f=label =>
-            !List.mem(common_labels, label, ~equal=String.equal)
-          )
-        });
+        ListUtil.split(remaining, candidate);
 
       switch (current) {
       | Some((_existing_label, b)) =>
@@ -109,17 +114,29 @@ let rec rearrange_base
       };
     };
   | ([None, ...remaining_expectations], remaining) =>
-    // Pick the first one that's not in common labels and then keep the rest in remaining
+    /* Pick the first one that's not in common labels and then keep the rest in
+       remaining. If the places with a label need every entry without one,
+       this place gets one of the others. */
+    let labeled = ((label, _)) => Option.is_some(label);
+    let left_over = ((label, _)) =>
+      Option.for_all(label, ~f=label =>
+        !List.mem(common_labels, label, ~equal=String.equal)
+      );
+    let missing_labels =
+      List.count(List.filter_opt(remaining_expectations), ~f=label =>
+        !List.mem(common_labels, label, ~equal=String.equal)
+      );
+    let unlabeled = List.count(remaining, ~f=entry => !labeled(entry));
+    let other = entry => labeled(entry) && left_over(entry);
+    let candidate =
+      unlabeled <= missing_labels && List.exists(remaining, ~f=other)
+        ? other : left_over;
     let (
       pre: list((option(label), 'b)),
       current: option((option(label), 'b)),
       post: list((option(label), 'b)),
     ) =
-      ListUtil.split(remaining, ((label: option(label), _)) => {
-        Option.for_all(label, ~f=label =>
-          !List.mem(common_labels, label, ~equal=String.equal)
-        )
-      });
+      ListUtil.split(remaining, candidate);
     switch (current) {
     | Some((_existing_label, b)) =>
       [(None, b)]

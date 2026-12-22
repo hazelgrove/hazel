@@ -47,17 +47,6 @@ let status = (l: t): status =>
   | MultiHole(_) => UnknownLabel
   };
 
-/* Whether two labels are the same; None while either is unknown */
-let statuses_agree = (s1: status, s2: status): option(bool) =>
-  switch (s1, s2) {
-  | (UnknownLabel, _)
-  | (_, UnknownLabel) => None
-  | (Named(n1), Named(n2)) => Some(String.equal(n1, n2))
-  | (NoLabel, NoLabel) => Some(true)
-  | (Named(_), NoLabel)
-  | (NoLabel, Named(_)) => Some(false)
-  };
-
 /* Same kind of label with the same text; a malformed label's pieces are
    not compared */
 let equal = (l1: t, l2: t): bool =>

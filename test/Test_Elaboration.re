@@ -485,32 +485,34 @@ module PlainTests = {
       },
     ),
     test_case(
-      "A partial application's explicit _ is dropped from its elaboration",
+      "Elaboration keeps an explicit _",
       `Quick,
       () => {
-        let elab =
-          dhexp_of_uexp(
-            parse_exp("let f = fun (x : Int, y : Int) -> x in f(_=1, _)"),
-          );
-        let args =
-          switch (DHExp.term_of(elab)) {
-          | Let(_, _, body) =>
-            switch (DHExp.term_of(body)) {
-            | DeferredAp(_, args) => args
-            | _ => fail("expected a partial application")
-            }
-          | _ => fail("expected a let")
-          };
-        check(
-          list(bool),
-          "every argument unlabeled",
-          [true, true],
-          List.map(args, ~f=(arg: TupleEntry.t(Exp.t)) =>
-            switch (arg) {
-            | Unlabeled(_) => true
-            | Labeled(_) => false
-            }
-          ),
+        let explicit_nonlabels = src => {
+          let count = ref(0);
+          let _: Language.Exp.t =
+            Language.Exp.map_term(
+              ~f_label=
+                (continue, l) => {
+                  switch (Language.Label.status(l)) {
+                  | NoLabel => count := count^ + 1
+                  | Named(_)
+                  | UnknownLabel => ()
+                  };
+                  continue(l);
+                },
+              dhexp_of_uexp(parse_exp(src)),
+            );
+          count^;
+        };
+        List.iter(
+          [
+            ("(_=1, 2)", 1),
+            ("let (_=x, y) = (1, 2) in x", 1),
+            ("let f = fun (x : Int, y : Int) -> x in f(_=1, _)", 1),
+          ],
+          ~f=((src, expected)) =>
+          check(int, src, expected, explicit_nonlabels(src))
         );
       },
     ),

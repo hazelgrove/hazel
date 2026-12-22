@@ -88,8 +88,20 @@ let of_source: list(source) => list(t);
    shape of a type without normalizing it must look through them. */
 let strip_wrappers: t => t;
 
+/* What a product entry says about its label (TupleEntry.claim) */
+let label_claim: TupleEntry.t(t) => TupleEntry.claim;
+
+/* Whether two product entries' labels agree, or may once their label holes
+   are filled (TupleEntry.line_up) */
+let may_line_up: (TupleEntry.t(t), TupleEntry.t(t)) => bool;
+
 let match_tup_optional_label:
   TupleEntry.t(t) => option((option(LabeledTuple.label), t));
+
+/* Whether the label of the entry's values is not known yet: the entry has a
+   label hole, or is `?` without a written label. One written with `_` is
+   not open. */
+let is_open_entry: TupleEntry.t(t) => bool;
 
 /* A product entry's label and type, if it is labeled */
 let match_tup_label: TupleEntry.t(t) => option((LabeledTuple.label, t));
@@ -251,10 +263,15 @@ let equal: (t, t) => bool;
 
 let equal_with_annotations: (t, t) => bool;
 
+/* The type of a product's field, or None if it has no such field. It is
+   unknown while an open entry (is_open_entry) may be that field. */
 let project_type: (list(TupleEntry.t(t)), string) => option(t);
 
+/* The type of a tuple of the first product extended with one of the second.
+   None if it is not known: an open entry (is_open_entry) may have a label of
+   the other side, and then the two are one entry. */
 let product_extension:
-  (list(TupleEntry.t(t)), list(TupleEntry.t(t))) => term;
+  (list(TupleEntry.t(t)), list(TupleEntry.t(t))) => option(t);
 
 /**
  * Removes duplicate labels from a given list of types inside a tuple.

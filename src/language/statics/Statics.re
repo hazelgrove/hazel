@@ -988,7 +988,9 @@ and uexp_to_info_map =
         Typ.weak_head_normalize(ctx, t2.elab_syn_ty).term,
       ) {
       | (Prod(ts1), Prod(ts2)) =>
-        let ty = Typ.product_extension(ts1, ts2) |> Typ.temp;
+        let ty =
+          Typ.product_extension(ts1, ts2)
+          |> Option.value(~default=Unknown(Internal) |> Typ.temp);
         add(
           ~elab_term,
           ~elab_syn_ty=ty,
@@ -1074,28 +1076,12 @@ and uexp_to_info_map =
                it. */
             (inferred_es, Some(ana_tys), false);
           | (_, None) =>
-            /* Matched by position with the unexpected labels set aside, as
-               in (a=1, 2) against (Int, Int). If that fits and each
-               unexpected entry lands where no label is expected, its label
-               is all that is wrong with it: it expects its own label on its
-               place's type, so its value is checked against that type. */
-            let positional =
-              MatchedTyp.prod_strict(
-                ctx,
-                List.map(~f=e => (None: option(string), e), es),
-                ((inferred, e)) =>
-                  unexpected(e)
-                    ? None
-                    : TupleEntry.get_label(e)
-                      |> Option.map(~f=((label, _)) =>
-                           (label, (inferred, e))
-                         ),
-                ana,
-                (name, (inferred, e)) =>
-                  unexpected(e)
-                    ? (inferred, e)
-                    : (TupleEntry.inferred_label(name, e), e),
-              );
+            /* Matched as written, as in (a=1, 2) against (Int, Int). If that
+               fits and each unexpected entry lands where no label is
+               expected, its label is all that is wrong with it: it expects
+               its own label on its place's type, so its value is checked
+               against that type. */
+            let (inferred_es, ana_tys) = match_with_ana(es);
             let own_label_on =
                 (e: TupleEntry.t(Exp.t), ty: TupleEntry.t(Typ.t))
                 : option(TupleEntry.t(Typ.t)) =>
@@ -1114,25 +1100,17 @@ and uexp_to_info_map =
               | _ => None
               };
             let fitted =
-              switch (positional) {
-              | (matched, Some(tys)) =>
-                List.map2_exn(matched, tys, ~f=((_, e), ty) =>
+              Option.bind(ana_tys, ~f=tys =>
+                List.map2_exn(inferred_es, tys, ~f=((_, e), ty) =>
                   unexpected(e) ? own_label_on(e, ty) : Some(ty)
                 )
                 |> Option.all
-                |> Option.map(~f=tys => (matched, tys))
-              | (_, None) => None
-              };
+              );
             switch (fitted) {
-            | Some((inferred_es, ana_tys)) => (
-                inferred_es,
-                Some(ana_tys),
-                true,
-              )
+            | Some(tys) => (inferred_es, Some(tys), true)
             | None =>
-              /* Matched as written, but an unexpected entry still expects
-                 nothing: it must not settle into another label's place. */
-              let (inferred_es, ana_tys) = match_with_ana(es);
+              /* An unexpected entry still expects nothing: it must not
+                 settle into another label's place. */
               let ana_tys =
                 Option.map(ana_tys, ~f=tys =>
                   List.map2_exn(inferred_es, tys, ~f=((_, e), ty) =>
@@ -1225,8 +1203,8 @@ and uexp_to_info_map =
                     m,
                   );
                 let elab: TupleEntry.t(Exp.t) =
-                  TupleEntry.with_elaborated_value(entry, value_elab);
-                (with_label(label_ty), elab, label_co_ctx, m);
+                  TupleEntry.map(_ => value_elab, entry);
+                (with_label(Some(label_ty)), elab, label_co_ctx, m);
               };
             (
               infos @ [(value_info, entry_tys, label_co_ctx)],
@@ -1319,17 +1297,7 @@ and uexp_to_info_map =
         | List({ term: Prod(ts), _ }) => labels_of(ts)
         | _ => []
         };
-      let (ty, m) =
-        switch (info_e1.elab_syn_ty.term, l.term) {
-        | (Unknown(_), Label(name)) =>
-          // This is so that the statics will result in Unknown(Internal)
-          let ty =
-            Prod([Typ.labeled_entry(name, Unknown(Internal) |> Typ.temp)])
-            |> Typ.temp;
-          let (_, _, m) = go(~ana=ty, e1, m);
-          (ty, m);
-        | _ => (whnf_dot(info_e1.elab_syn_ty), m)
-        };
+      let ty = whnf_dot(info_e1.elab_syn_ty);
       /* The field's type, or why the label names no field */
       let field = (ts): (option(Typ.t), list(Mark.t)) =>
         switch (l.term) {
@@ -1847,15 +1815,8 @@ and uexp_to_info_map =
               );
             /* An argument whose label cannot be its field's, such as an
                explicit _ at a labeled field, misfits the input type as it
-               would in a tuple. An open field (an unlabeled unknown) may
-               take any label, and a label already marked unexpected is not
+               would in a tuple. A label already marked unexpected is not
                reported again. */
-            let open_field = field =>
-              switch (Typ.match_tup_optional_label(field)) {
-              | Some((None, _)) => true
-              | Some((Some(_), _))
-              | None => false
-              };
             let marked_unexpected = arg =>
               switch (TupleEntry.known_label_name(arg), expected_labels) {
               | (Some(name), Some(expected)) =>
@@ -1865,11 +1826,15 @@ and uexp_to_info_map =
               };
             let misplaced =
               List.exists2_exn(fields, args, ~f=(field, arg) =>
-                switch (TupleEntry.labels_agree(field, arg)) {
-                | Some(false) =>
-                  !open_field(field) && !marked_unexpected(arg)
-                | Some(true)
-                | None => false
+                switch (
+                  TupleEntry.line_up(
+                    Typ.label_claim(field),
+                    TupleEntry.term_claim(arg),
+                  )
+                ) {
+                | Differ => !marked_unexpected(arg)
+                | Agree(_)
+                | NotKnownYet(_) => false
                 }
               );
             let marks =
@@ -1892,10 +1857,7 @@ and uexp_to_info_map =
                 : [];
             add(
               ~elab_term=
-                DeferredAp(
-                  fn_elab,
-                  TupleEntry.with_elaborated_values(args, args_elabs),
-                )
+                DeferredAp(fn_elab, TupleEntry.with_values(args, args_elabs))
                 |> rewrap,
               ~elab_syn_ty=Arrow(ty_in', ty_out) |> Typ.temp,
               ~marks,
@@ -1920,10 +1882,7 @@ and uexp_to_info_map =
               );
             add(
               ~elab_term=
-                DeferredAp(
-                  fn_elab,
-                  TupleEntry.with_elaborated_values(args, args_elabs),
-                )
+                DeferredAp(fn_elab, TupleEntry.with_values(args, args_elabs))
                 |> rewrap,
               ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
               ~marks=[
@@ -2961,15 +2920,13 @@ and uexp_to_info_map =
   // This is for lifting single values into a singleton labeled tuple when the label is not present
 
   switch (Typ.weak_head_normalize(ctx, ana).term) {
-  | Prod([Labeled(_, { term: Label(l1), _ }, ana_ty)]) =>
+  | Prod([Labeled(_, { term: Label(l1), _ }, ana_ty) as ana_entry]) =>
     // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
     // So for performance reasons we'll just do it here.
     let (e, _, m) = go(~ana=syn, uexp, m);
 
     switch (Typ.weak_head_normalize(ctx, e.elab_syn_ty).term) {
-    | Prod([Labeled(_, { term: Label(l2), _ }, _)])
-        when String.equal(l1, l2) =>
-      default_case()
+    | Prod([entry]) when Typ.may_line_up(ana_entry, entry) => default_case()
     | Unknown(_) => default_case() // TODO I don't know if this is correct
     | _ => autolabel_singleton_tuple(uexp, ana_ty, l1, m)
     };
@@ -3459,17 +3416,6 @@ and upat_to_info_map =
                     ~duplicate_labels,
                     l,
                   );
-                /* The pattern's type keeps an explicit non-label: unlike a
-                   plain entry, it takes no label from what it matches
-                   (LabeledTupleStaticsHelpers.expected_labels_of_ana) */
-                let label_ty =
-                  switch (l.term) {
-                  | ExplicitNonlabel => Some(Label.temp(ExplicitNonlabel))
-                  | Label(_)
-                  | Invalid(_)
-                  | EmptyHole
-                  | MultiHole(_) => label_ty
-                  };
                 let (_, m) =
                   label_to_info_map(
                     ~ctx,
@@ -3480,8 +3426,8 @@ and upat_to_info_map =
                     m,
                   );
                 let elab: TupleEntry.t(Pat.t) =
-                  TupleEntry.with_elaborated_value(entry, value_elab);
-                (label_ty, elab, m);
+                  TupleEntry.map(_ => value_elab, entry);
+                (Some(label_ty), elab, m);
               };
             let entry_tys: (TupleEntry.t(Typ.t), TupleEntry.t(Typ.t)) =
               switch (label_ty) {
@@ -3495,12 +3441,19 @@ and upat_to_info_map =
                 )
               };
             /* While either label is unknown the entry may not match its
-               field at all, as a hole may not */
-            let constraint_ =
-              switch (TupleEntry.labels_agree(entry, ana)) {
-              | None => Coverage.Constraint.Hole(Some(info.constraint_))
-              | Some(true | false) => info.constraint_
+               field at all, as a hole may not. Nor may an entry with a label
+               written on it if the field is `?`: its value may have another
+               label. An entry without one matches whatever the value's. */
+            let may_miss =
+              switch (entry) {
+              | Labeled(_) =>
+                TupleEntry.label_unknown(entry) || Typ.is_open_entry(ana)
+              | Unlabeled(_) => TupleEntry.label_unknown(ana)
               };
+            let constraint_ =
+              may_miss
+                ? Coverage.Constraint.Hole(Some(info.constraint_))
+                : info.constraint_;
             (
               info.ctx,
               tys @ [entry_tys],
@@ -3517,7 +3470,12 @@ and upat_to_info_map =
         ~elab_syn_ty=prod_of(List.map(~f=fst, tys)),
         ~syn_ty=prod_of(List.map(~f=snd, tys)),
         ~ctx,
-        ~constraint_=Coverage.Constraint.Tuple(cons),
+        /* With a label twice, marked there, the pattern has more entries
+           than its type, so what it matches is not known */
+        ~constraint_=
+          List.is_empty(duplicate_labels)
+            ? Coverage.Constraint.Tuple(cons)
+            : Hole(Some(Coverage.Constraint.Tuple(cons))),
         ~probe_targets=
           SubexpProbeTargets.union_all(
             List.map(~f=Info.pat_probe_targets, info_pats),
@@ -3649,14 +3607,13 @@ and upat_to_info_map =
     default_case();
   } else {
     switch (Typ.weak_head_normalize(ctx, ana).term) {
-    | Prod([Labeled(_, { term: Label(l1), _ }, ana_ty)]) =>
+    | Prod([Labeled(_, { term: Label(l1), _ }, ana_ty) as ana_entry]) =>
       // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
       // So for performance reasons we'll just do it here.
       let (e, _, m) = go(~ana=syn, ~ctx, upat, m);
 
       switch (Typ.weak_head_normalize(ctx, e.ty).term) {
-      | Prod([Labeled(_, { term: Label(l2), _ }, _)])
-          when String.equal(l1, l2) =>
+      | Prod([entry]) when Typ.may_line_up(ana_entry, entry) =>
         default_case()
       | Unknown(_) =>
         /* Unknown type could be a singleton labeled tuple. Only elaborate
@@ -3784,12 +3741,21 @@ and resolved_utyp_to_info_map =
         Typ.weak_head_normalize(ctx, t2).term,
       ) {
       | (Prod(t1s), Prod(t2s)) =>
-        ok(
-          Message.WHNormalizedTo({
-            unnormalized: utyp,
-            whnormalized: Typ.product_extension(t1s, t2s) |> Typ.fresh,
-          }),
-        )
+        switch (Typ.product_extension(t1s, t2s)) {
+        | Some(whnormalized) =>
+          ok(
+            Message.WHNormalizedTo({
+              unnormalized: utyp,
+              whnormalized,
+            }),
+          )
+        | None =>
+          ok(
+            Message.TypeUnderdetermined(
+              Message.ProdExtensionUnderdetermined([t1, t2]),
+            ),
+          )
+        }
       | (Prod(_), _) =>
         ok(
           Message.TypeUnderdetermined(
@@ -3926,22 +3892,24 @@ and resolved_utyp_to_info_map =
       );
     add(m);
   | ProdProjection(t, label) =>
-    let labels =
+    let entries =
       switch (Typ.weak_head_normalize(ctx, t).term) {
-      | Prod(ts) =>
-        Some(
-          List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst),
-        )
+      | Prod(ts) => Some(ts)
       | _ => None
       };
+    let labels =
+      Option.map(entries, ~f=ts =>
+        List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst)
+      );
     let marks =
       switch (label.term) {
       | Label(name) =>
-        switch (labels) {
-        | Some(labels) when !List.mem(labels, name, ~equal=String.equal) => [
-            Mark.InvalidLabel(name, labels),
+        switch (entries) {
+        | Some(ts) when Option.is_none(Typ.project_type(ts, name)) => [
+            Mark.InvalidLabel(name, Option.value(labels, ~default=[])),
           ]
-        | _ => []
+        | Some(_)
+        | None => []
         }
       /* `_` leaves an entry unlabeled; it names no field to project */
       | ExplicitNonlabel => [Mark.BadLabel(Label(label))]

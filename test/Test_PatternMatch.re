@@ -45,6 +45,62 @@ let tests = (
         },
       )
     }),
+    /* Rows: what the pattern's entry writes; columns: the value's. The
+       same rule as for casts (TupleEntry.line_up). */
+    test_case(
+      "A match follows the labels of both entries",
+      `Quick,
+      () => {
+        let entry = (labeled', unlabeled, label) =>
+          switch (label) {
+          | "" => unlabeled
+          | "_" => labeled'(Label.explicit_non_label())
+          | "?" => labeled'(Label.empty_hole())
+          | name => labeled'(Label.label(name))
+          };
+        let result = (p, v) =>
+          switch (
+            PatternMatch.matches(
+              Util.Id.Map.empty,
+              Pat.tuple_entries([
+                entry(
+                  l => Pat.labeled'(l, Pat.var("x")),
+                  Unlabeled(Pat.var("x")),
+                  p,
+                ),
+              ]),
+              Exp.tuple_entries([
+                entry(
+                  l => Exp.labeled'(l, Exp.int(1)),
+                  Unlabeled(Exp.int(1)),
+                  v,
+                ),
+              ]),
+            ).
+              matches
+          ) {
+          | Matches(_) => "yes"
+          | DoesNotMatch => "no"
+          | IndetMatch => "unknown"
+          };
+        List.iter(
+          [
+            ("", ["yes", "yes", "yes", "yes", "yes"]),
+            ("a", ["yes", "yes", "no", "no", "unknown"]),
+            ("b", ["yes", "no", "yes", "no", "unknown"]),
+            ("_", ["yes", "no", "no", "yes", "unknown"]),
+            ("?", ["yes", "unknown", "unknown", "unknown", "unknown"]),
+          ],
+          ~f=((p, expected)) =>
+          check(
+            list(string),
+            Printf.sprintf("(%s=x) against 1, a=1, b=1, _=1, ?=1", p),
+            expected,
+            List.map(["", "a", "b", "_", "?"], ~f=result(p)),
+          )
+        );
+      },
+    ),
     test_case(
       "Labeled Tuple with casts",
       `Quick,

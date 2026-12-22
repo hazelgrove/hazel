@@ -912,8 +912,10 @@ module Transition = (EV: EV_MODE) => {
                 ap(
                   Forward,
                   d3,
-                  switch (new_args) {
-                  | [Unlabeled(d)] => d
+                  /* A single argument without a label is no tuple, also if
+                     it says so with `_` */
+                  switch (List.map(~f=TupleEntry.unlabeled_value, new_args)) {
+                  | [Some(d)] => d
                   | _ => tuple_entries(new_args)
                   },
                 ),
@@ -1156,7 +1158,11 @@ module Transition = (EV: EV_MODE) => {
       let-unbox e1_entries = (TupleEntries, e1');
       let-unbox e2_entries = (TupleEntries, e2');
       /* Wait while filling an unknown label could join two entries */
-      if (TupleEntry.extension_may_collide(e1_entries, e2_entries)) {
+      if (TupleEntry.extension_may_collide(
+            ~label_unknown=TupleEntry.label_unknown,
+            e1_entries,
+            e2_entries,
+          )) {
         Indet;
       } else {
         Step({
