@@ -1053,13 +1053,7 @@ let insertion_tests = [
     `Quick,
     () => {
       let rule_shards = (typed: string): list(int) => {
-        let z =
-          mk("¦")
-          @ List.map(
-              ~f=c => Action.Insert(String.make(1, c)),
-              String.to_list(typed),
-            )
-          |> perform(Zipper.init());
+        let z = string_to_ltr_actions(typed) |> perform(Zipper.init());
         Zipper.zip(z)
         |> List.filter_map(~f=Piece.is_tile)
         |> List.find(~f=Tile.is_case_rule)
