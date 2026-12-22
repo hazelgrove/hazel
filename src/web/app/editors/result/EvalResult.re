@@ -222,7 +222,6 @@ module Update = {
     };
   };
 
-
   // Update is meant to make minimal changes to the model, and calculate will do the rest.
   let update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
     switch (action, model) {
