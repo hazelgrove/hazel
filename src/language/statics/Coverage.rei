@@ -73,7 +73,6 @@ module Matrix: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = list(row);
   let of_constraints: list(Constraint.t) => t;
-  let contains_row: (int, t) => bool;
   let rev: t => t;
 };
 module Seen: {

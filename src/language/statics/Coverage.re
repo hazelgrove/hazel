@@ -230,9 +230,6 @@ module Matrix = {
     );
   };
 
-  let contains_row = (idx: int, m: t): bool =>
-    List.exists(~f=(row: row) => row.idx == idx, m);
-
   let rev = (m: t): t => List.rev(m);
 };
 
@@ -1118,6 +1115,24 @@ module CheckMatrix: CheckMatrix = {
       unseen_pattern;
     };
 
+  /* A row is redundant when it is so for every constructor it applies to.
+     Gathering the rows that are not, a submatrix at a time, goes through each
+     submatrix once; asking of each row whether each submatrix has it would go
+     through all the rows for each constructor. */
+  let add_useful_rows =
+      (
+        submatrix: Matrix.t,
+        submatrix_redundant_rows: redundant_rows,
+        useful_rows: Int.Set.t,
+      )
+      : Int.Set.t => {
+    let redundant = Int.Set.of_list(submatrix_redundant_rows);
+    List.fold(submatrix, ~init=useful_rows, ~f=(useful_rows, row: Matrix.row) =>
+      Set.mem(redundant, row.idx)
+        ? useful_rows : Set.add(useful_rows, row.idx)
+    );
+  };
+
   // We assume col_tys is already normalized.
   let rec check_matrix = (m: Matrix.t, col_tys: list(Typ.t)): result => {
     switch (col_tys) {
@@ -1141,18 +1156,18 @@ module CheckMatrix: CheckMatrix = {
         } =
           Submatrices.of_matrix(m, all_ctrs);
 
-        let (is_exhaustive, unseen_pattern, redundant_rows) =
+        let (is_exhaustive, unseen_pattern, useful_rows) =
           Ctr.Map.fold(
             ctrs,
             ~init=(
               true, // fold initialized to true regardless of current column so unseen checks work.
               UnseenPatternList.empty,
-              first_col_redundant_rows,
+              Int.Set.empty,
             ),
             ~f=(
                  ~key as ctr,
                  ~data as submatrix,
-                 (is_exhaustive, unseen_pattern, redundant_rows),
+                 (is_exhaustive, unseen_pattern, useful_rows),
                ) => {
               // for each submatrix, recursively check_matrix, computing the col_tys based
               // on the first_col_ty and the constructor name.
@@ -1168,7 +1183,7 @@ module CheckMatrix: CheckMatrix = {
                     first_col_ty,
                     seen_data,
                   );
-                (is_exhaustive, unseen_pattern', redundant_rows);
+                (is_exhaustive, unseen_pattern', useful_rows);
               | _ =>
                 let {
                   is_exhaustive: is_submatrix_exhaustive,
@@ -1192,21 +1207,15 @@ module CheckMatrix: CheckMatrix = {
                     unseen_pattern,
                   );
 
-                let redundant_rows =
-                  List.filter(
-                    ~f=
-                      (idx: int) => {
-                        !Matrix.contains_row(idx, submatrix)
-                        || List.mem(
-                             submatrix_redundant_rows,
-                             idx,
-                             ~equal=Int.equal,
-                           )
-                      },
-                    redundant_rows,
-                  );
-
-                (is_still_exhaustive, unseen_pattern', redundant_rows);
+                (
+                  is_still_exhaustive,
+                  unseen_pattern',
+                  add_useful_rows(
+                    submatrix,
+                    submatrix_redundant_rows,
+                    useful_rows,
+                  ),
+                );
               };
             },
           );
@@ -1214,7 +1223,10 @@ module CheckMatrix: CheckMatrix = {
         {
           is_exhaustive: is_exhaustive && first_col_exhaustive,
           unseen_pattern,
-          redundant_rows,
+          redundant_rows:
+            List.filter(first_col_redundant_rows, ~f=idx =>
+              !Set.mem(useful_rows, idx)
+            ),
         };
       }
     };
