@@ -21,7 +21,7 @@ let single: Simple.t = {
     {
       sub_id: ModLet1,
       term: mk_example("let m = {\nlet x = 1;\nlet y = x + 1\n} in m.y"),
-      message: "A module with two let declarations. The field y uses x and is accessed via dot notation.",
+      message: "A module with two `let` declarations. The field `y` uses `x` and is accessed via dot notation.",
     },
   ],
 };

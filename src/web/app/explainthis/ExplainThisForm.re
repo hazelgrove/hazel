@@ -163,6 +163,9 @@ type example_id =
 type example = {
   sub_id: example_id,
   term: [@sexp.opaque] [@yojson.opaque] [@opaque] Lazy.t(Segment.t),
+  /* Markdown. All Hazel code in it (values, expressions, variables, labels,
+     types, constructors, operators, keywords named as such) is in backticks,
+     so a reader can tell it from the English around it. */
   message: string,
 };
 

@@ -5,28 +5,28 @@ open Example;
 let tuple_example_1 = {
   sub_id: Tuple1,
   term: mk_example("(true, 1)"),
-  message: "A tuple with first elment true and second element 1.",
+  message: "A tuple with first element `true` and second element `1`.",
 };
 let tuple_example_2 = {
   sub_id: Tuple2,
   term: mk_example("(1, 2, 3)"),
-  message: "A tuple with first element 1, second element 2, and third element 3.",
+  message: "A tuple with first element `1`, second element `2`, and third element `3`.",
 };
 
 let tuple_example_labeled_1 = {
   sub_id: TupleLabeled1,
   term: mk_example("(x=1)"),
-  message: "A labeled tuple with the label x and the element 1.",
+  message: "A labeled tuple with the label `x` and the element `1`.",
 };
 let tuple_example_labeled_2 = {
   sub_id: TupleLabeled2,
   term: mk_example("(1, y=2)"),
-  message: "A tuple with first element 1 and second element 2 with the label y.",
+  message: "A tuple with first element `1` and second element `2` with the label `y`.",
 };
 let tuple_example_labeled_3 = {
   sub_id: TupleLabeled3,
   term: mk_example("(x=1, 4, y=2)"),
-  message: "A tuple with first element 1 labeled with x, second element 4 unlabelled, and third element 2 with label y.",
+  message: "A tuple with first element `1` labeled with `x`, second element `4` unlabelled, and third element `2` with label `y`.",
 };
 
 let tuple_exp_id: form_id = TupleExp;
@@ -144,12 +144,12 @@ let tuple_extension_exp = (~x_id: Id.t, ~y_id: Id.t): form => {
     {
       sub_id: TupleExtension1,
       term: mk_example("(1, 2) ... (3, 4)"),
-      message: "Combines the tuples (1, 2) and (3, 4) into a new tuple.",
+      message: "Combines the tuples `(1, 2)` and `(3, 4)` into a new tuple.",
     },
     {
       sub_id: TupleExtension2,
       term: mk_example("(x=1, y=2) ... (x=3, z=4)"),
-      message: "Combines the labeled tuples (x=1, y=2) and (x=3, z=4), updating the x label to 3 and adding a new label z with value 4.",
+      message: "Combines the labeled tuples `(x=1, y=2)` and `(x=3, z=4)`, updating the `x` label to `3` and adding a new label `z` with value `4`.",
     },
     {
       sub_id: TupleExtension3,
@@ -157,7 +157,7 @@ let tuple_extension_exp = (~x_id: Id.t, ~y_id: Id.t): form => {
         mk_example(
           {|("Alice", active=true, age=30, location="Paris") ... ("Engineer", age=31, department="R&D", active=false)|},
         ),
-      message: {|Combines a partially labeled tuple representing a user with another tuple containing new and overlapping fields. The `age` and `active` labels are updated, and a new label `department` is added. The unlabeled string "Engineer" is added in order after the original unlabeled "Alice".|},
+      message: {|Combines a partially labeled tuple representing a user with another tuple containing new and overlapping fields. The `age` and `active` labels are updated, and a new label `department` is added. The unlabeled string `"Engineer"` is added in order after the original unlabeled `"Alice"`.|},
     },
   ],
 };

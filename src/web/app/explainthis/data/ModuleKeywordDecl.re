@@ -24,7 +24,7 @@ let single: Simple.t = {
         mk_example(
           "let m = {\nmodule Inner = {\nlet x = 1\n};\nlet y = Inner.x\n} in m.y",
         ),
-      message: "A nested module declaration. Inner is defined inside a module and its field x is accessed via dot notation.",
+      message: "A nested module declaration. `Inner` is defined inside a module and its field `x` is accessed via dot notation.",
     },
   ],
 };

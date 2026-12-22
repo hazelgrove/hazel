@@ -24,7 +24,7 @@ let single: Simple.t = {
         mk_example(
           "let m : {\nlet x : Int;\nlet y : Bool\n} = {\nlet x = 1;\nlet y = true\n} in m",
         ),
-      message: "A signature with two let declarations specifying the types of fields x and y.",
+      message: "A signature with two `let` declarations specifying the types of fields `x` and `y`.",
     },
   ],
 };

@@ -13,7 +13,7 @@ let single: Simple.t = {
         mk_example(
           "let m = {\ntype T = Int;\nlet x : T = 5;\nlet y = true\n} in m.x",
         ),
-      message: "A module with a type alias and two let declarations. The field x is accessed via dot notation.",
+      message: "A module with a type alias and two `let` declarations. The field `x` is accessed via dot notation.",
     },
   ],
 };

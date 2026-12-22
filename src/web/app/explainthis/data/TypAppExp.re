@@ -8,7 +8,7 @@ let typfunapp_exp_ex = {
     mk_example(
       "let id : \n poly a -> (a -> a) = \n typfun a -> \n fun x : a -> x \n in id@<Int>",
     ),
-  message: "The polymorphic identity function is instantiated at Int. The type variable a is bound to Int in the type function body and the body evaluates to the identity function on integers.",
+  message: "The polymorphic identity function is instantiated at `Int`. The type variable `a` is bound to `Int` in the type function body and the body evaluates to the identity function on integers.",
 };
 let exp_tfun = exp("e_tfun");
 let typ = typ("ty");

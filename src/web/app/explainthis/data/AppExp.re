@@ -5,13 +5,13 @@ open Example;
 let funapp_exp_ex = {
   sub_id: FunAp,
   term: mk_example("(fun x -> x)(1)"),
-  message: "The identity function is applied to 1. The argument x is bound to 1 in the function body and the body evaluates to 1.",
+  message: "The identity function is applied to `1`. The argument `x` is bound to `1` in the function body and the body evaluates to `1`.",
 };
 // TODO Has a red box around it in the result
 let conapp_exp_ex = {
   sub_id: ConAp,
   term: mk_example("type T = None + Some(Int)\nin Some(1)"),
-  message: "The constructor Some is applied to 1, which evaluates to Some(1).",
+  message: "The constructor `Some` is applied to `1`, which evaluates to `Some(1)`.",
 };
 let deferred_funapp_exp_ex = {
   sub_id: DeferredAp,
@@ -19,7 +19,7 @@ let deferred_funapp_exp_ex = {
     mk_example(
       "let plus = fun (x, y) -> x + y in\nlet incr = plus(_, 1) in\nincr(5)",
     ),
-  message: "The plus function is partially applied. The argument y is bound to 1 in the function body. The deferred argument x is not applied until in the full function application, incr(5), where it's bound to 5. The partial application evaluates to a new function, (fun x -> x + 1).",
+  message: "The `plus` function is partially applied. The argument `y` is bound to `1` in the function body. The deferred argument `x` is not applied until the full function application, `incr(5)`, where it's bound to `5`. The partial application evaluates to a new function, `(fun x -> x + 1)`.",
 };
 let exp_fun = exp("e_fun");
 let exp_arg = exp("e_arg");
@@ -114,7 +114,7 @@ let deferredaps = (~x_id: Id.t, ~supplied_id: Id.t, ~deferred_id: Id.t): group =
 let livelitapp_exp_ex = {
   sub_id: LivelitAp,
   term: mk_example("^slider(50)"),
-  message: "The slider livelit is expanded to its value, which is 50 in this case. The livelit presents a GUI widget that allows setting the value.",
+  message: "The `slider` livelit is expanded to its value, which is `50` in this case. The livelit presents a GUI widget that allows setting the value.",
 };
 
 let exp_livelit = exp("^livelit_name");

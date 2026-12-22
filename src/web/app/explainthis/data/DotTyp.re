@@ -5,7 +5,7 @@ let dot_typ_example: example = {
   sub_id: DotTyp,
   term: mk_example({|module M = { type T = Int } in
 let x : M.T = 1 in x|}),
-  message: "The type M.T projects the type member T from module M, resolving to Int.",
+  message: "The type `M.T` projects the type member `T` from module `M`, resolving to `Int`.",
 };
 
 let typ_module = typ("M");

@@ -769,40 +769,54 @@ let rendered_message = (message: string) =>
     ),
   );
 
-let malformed_in_group = (group: Web.ExplainThisForm.group): list(string) =>
-  List.concat_map(group.forms, ~f=(form: Web.ExplainThisForm.form) =>
-    List.filter_map(
-      form.examples,
-      ~f=(ex: Web.ExplainThisForm.example) => {
-        let contents = rendered_message(ex.message);
-        let one_paragraph =
-          !
-            List.is_empty(
-              H.select(
-                contents,
-                ~selector=".explanation-contents > p:only-child",
-              ),
-            );
-        let breaks = List.length(H.select(contents, ~selector="br"));
-        let raw_code = String.mem(H.inner_text(contents), '`');
-        one_paragraph && breaks == 0 && !raw_code
-          ? None
-          : Some(
-              Web.ExplainThisForm.show_example_id(ex.sub_id)
-              ++ sprintf(
-                   ": one paragraph %b, %d line breaks, raw backticks %b",
-                   one_paragraph,
-                   breaks,
-                   raw_code,
-                 ),
-            );
-      },
-    )
-  );
+let malformed_caption = (ex: Web.ExplainThisForm.example): option(string) => {
+  let contents = rendered_message(ex.message);
+  let one_paragraph =
+    !
+      List.is_empty(
+        H.select(contents, ~selector=".explanation-contents > p:only-child"),
+      );
+  let breaks = List.length(H.select(contents, ~selector="br"));
+  let raw_code = String.mem(H.inner_text(contents), '`');
+  one_paragraph && breaks == 0 && !raw_code
+    ? None
+    : Some(
+        Web.ExplainThisForm.show_example_id(ex.sub_id)
+        ++ sprintf(
+             ": one paragraph %b, %d line breaks, raw backticks %b",
+             one_paragraph,
+             breaks,
+             raw_code,
+           ),
+      );
+};
 
-/* Programs for docs the corpus does not reach whose messages markdown has
-   misread: multi-line literals, and float operators, whose messages can open
-   with "1. " (a list marker) because a float literal ends in a point. */
+/* English prose has no use for a number standing alone ("2-tuple" is a word),
+   a boolean or these symbols, so outside a code span they are code that lost
+   its backticks. Names and keywords are also English words: not checked. */
+let code_outside_spans = (ex: Web.ExplainThisForm.example): option(string) => {
+  let code =
+    Str.regexp(
+      {|\(^\|[ (]\)[0-9]+\(\.[0-9]*\)?\($\|[] ,.:;)]\)\|\btrue\b\|\bfalse\b\|["$_=<>+*|]\|\[\|->\|()\|'[A-Za-z]'|},
+    );
+  let has_code = prose =>
+    switch (Str.search_forward(code, prose, 0)) {
+    | _ => true
+    | exception Stdlib.Not_found => false
+    };
+  ex.message
+  |> String.split(~on='`')
+  |> List.filteri(~f=(i, _) => i % 2 == 0)
+  |> List.exists(~f=has_code)
+    ? Some(
+        Web.ExplainThisForm.show_example_id(ex.sub_id) ++ ": " ++ ex.message,
+      )
+    : None;
+};
+
+/* Programs for docs the corpus does not reach, so that their captions are
+   checked too. Float operators are here because a caption that opens with a
+   float literal reads as a list unless the literal is in a code span. */
 let message_programs = [
   "(x=1) ... (y=2)",
   "use SInt in 1 + 2",
@@ -817,7 +831,87 @@ let message_programs = [
   "1. >. 2.",
   "1. >=. 2.",
   "1. ==. 2.",
+  "fun true -> 1",
+  "fun 1.1 -> 1",
+  {|fun "a" -> 1|},
+  "fun () -> 1",
+  "fun [] -> 1",
+  "fun [x] -> 1",
+  "type T = A + B(Int) in fun A -> B(1)",
+  "type T = A + B(Int) in fun B(x) -> x",
+  "use SInt in fun 1 -> 1",
+  "let _ = 1 in 2",
+  "let 1 = 1 in 2",
+  "use SInt in let 1 = 1 in 2",
+  "let 1.1 = 1.1 in 2",
+  "let true = true in 2",
+  {|let "a" = "a" in 2|},
+  "let () = () in 2",
+  "let [] = [] in 2",
+  "let [x] = [1] in x",
+  "type T = A in let A = A in 2",
+  "-1",
+  "1 - 2",
+  "1 / 2",
+  "1 < 2",
+  "1 <= 2",
+  "1 > 2",
+  "1 >= 2",
+  "true && false",
+  "true || false",
+  "1 != 2",
+  {|hint "h" test true end|},
+  "pause $e in 1",
+  "eval $e in 1",
+  "debug $e in 1",
+  "hide $e in 1",
+  "let m = { let x = 1 } in m.x",
+  "let m = { type T = Int } in m",
+  "module M = { let x = 1 } in M.x",
+  "let m = { module N = { let x = 1 } } in m",
+  "let m : { let x : Int } = { let x = 1 } in m",
+  "let m : { type T = Int } = { type T = Int } in m",
+  "let x : M.T = 1 in x",
+  "type P = rec P -> Z + S(P) in Z",
+  "undefined",
+  "^slider(50)",
+  "typfun a -> 1",
+  "f@<Int>",
+  "(x=1) : (x=Int)",
+  "let (x=a) = (x=1) in a",
+  "fun (v : Void) -> case v end",
 ];
+
+let examples_documenting =
+    (info_map: Id.Map.t(Info.t)): list(Web.ExplainThisForm.example) =>
+  Id.Map.data(info_map)
+  |> List.concat_map(~f=swept_docs)
+  |> List.concat_map(~f=(d: ET.doc) => d.group.forms)
+  |> List.concat_map(~f=(form: Web.ExplainThisForm.form) => form.examples);
+
+let dedup_examples =
+  List.dedup_and_sort(
+    ~compare=(a: Web.ExplainThisForm.example, b: Web.ExplainThisForm.example) =>
+    Poly.compare((a.sub_id, a.message), (b.sub_id, b.message))
+  );
+
+/* The captions the programs above lead to, and those that their examples' own
+   programs lead to, which covers most docs that no program here names. */
+let captioned_examples =
+  lazy({
+    let first =
+      List.map(~f=snd, corpus)
+      @ message_programs
+      |> List.concat_map(~f=src => examples_documenting(info_map_of(src)))
+      |> dedup_examples;
+    let second =
+      List.concat_map(first, ~f=ex =>
+        examples_documenting(
+          statics(MakeTerm.go(Lazy.force(ex.term)).term),
+        )
+      );
+    dedup_examples(first @ second);
+  });
 
 /* `example_explanation_view` (the part of `example_view` beside the example
    editor, which needs a DOM) puts the feedback widget after the markdown
@@ -880,11 +974,15 @@ let example_markdown_cases = [
       Alcotest.list(Alcotest.string),
       "example messages not rendered as a single markdown paragraph",
       [],
-      over_docs(
-        List.map(~f=snd, corpus) @ message_programs, (_info_map, d: ET.doc) =>
-        malformed_in_group(d.group)
-      )
-      |> List.dedup_and_sort(~compare=Poly.compare),
+      List.filter_map(~f=malformed_caption, Lazy.force(captioned_examples)),
+    )
+  ),
+  Alcotest.test_case("example messages keep code in backticks", `Quick, () =>
+    Alcotest.check(
+      Alcotest.list(Alcotest.string),
+      "example messages with code outside backticks",
+      [],
+      List.filter_map(~f=code_outside_spans, Lazy.force(captioned_examples)),
     )
   ),
   Alcotest.test_case(

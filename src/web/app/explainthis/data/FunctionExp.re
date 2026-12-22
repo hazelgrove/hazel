@@ -10,42 +10,42 @@ let basic_fun_ex = {
 let wild_fun_ex = {
   sub_id: Fun(Wild),
   term: mk_example("fun _ -> 3"),
-  message: "When given an argument, the function throws away the supplied argument and always evaluates to 3.",
+  message: "When given an argument, the function throws away the supplied argument and always evaluates to `3`.",
 };
 let intlit_fun_ex = {
   sub_id: Fun(IntLit),
   term: mk_example("fun 1 -> 2"),
-  message: "When given an argument with value 1, the function throws away the supplied argument and always evaluates to 2.",
+  message: "When given an argument with value `1`, the function throws away the supplied argument and always evaluates to `2`.",
 };
 let sintlit_fun_ex = {
   sub_id: Fun(SIntLit),
   term: mk_example("fun 1 -> 2"),
-  message: "When given an argument with value 1, the function throws away the supplied argument and always evaluates to 2.",
+  message: "When given an argument with value `1`, the function throws away the supplied argument and always evaluates to `2`.",
 };
 let floatlit_fun_ex = {
   sub_id: Fun(FloatLit),
   term: mk_example("fun 1.1 -> 2"),
-  message: "When given an argument with value 1.1, the function throws away the supplied argument and always evaluates to 2.",
+  message: "When given an argument with value `1.1`, the function throws away the supplied argument and always evaluates to `2`.",
 };
 let boollit_fun_ex = {
   sub_id: Fun(BoolLit),
   term: mk_example("fun true -> 2"),
-  message: "When given an argument with value true, the function throws away the supplied argument and always evaluates to 2.",
+  message: "When given an argument with value `true`, the function throws away the supplied argument and always evaluates to `2`.",
 };
 let strlit_fun_ex = {
   sub_id: Fun(StrLit),
   term: mk_example("fun \"abc\" -> 2"),
-  message: "When given an argument with value \"abc\", the function throws away the supplied argument and always evaluates to 2.",
+  message: "When given an argument with value `\"abc\"`, the function throws away the supplied argument and always evaluates to `2`.",
 };
 let triv_fun_ex = {
   sub_id: Fun(Triv),
   term: mk_example("fun () -> 2"),
-  message: "When given an argument with the () value, the function throws away the supplied argument and always evaluates to 2.",
+  message: "When given an argument with the `()` value, the function throws away the supplied argument and always evaluates to `2`.",
 };
 let listnil_fun_ex = {
   sub_id: Fun(ListNil),
   term: mk_example("fun [] -> 2"),
-  message: "When given an argument with the empty list value, the function throws away the supplied argument and always evaluates to 2.",
+  message: "When given an argument with the empty list value, the function throws away the supplied argument and always evaluates to `2`.",
 };
 let listlit_fun_ex = {
   sub_id: Fun(ListLit),
@@ -65,12 +65,12 @@ let cons_snd_fun_ex = {
 let var_incr_fun_ex = {
   sub_id: Fun(VarIncr),
   term: mk_example("fun x -> x + 1"),
-  message: "When given an integer argument, the function evaluates to the argument plus 1.",
+  message: "When given an integer argument, the function evaluates to the argument plus `1`.",
 };
 let var_and_fun_ex = {
   sub_id: Fun(VarAnd),
   term: mk_example("fun b -> b && true"),
-  message: "When given a boolean argument, the function evaluates to the logical-and of the argument and true, which evaluates to the truth value of the argument.",
+  message: "When given a boolean argument, the function evaluates to the logical-and of the argument and `true`, which evaluates to the truth value of the argument.",
 };
 let tuple2_fun_ex = {
   sub_id: Fun(Tuple2),
@@ -90,12 +90,12 @@ let tuplabel_fun_ex = {
 let ctr_fun_ex = {
   sub_id: Fun(Ctr),
   term: mk_example("fun None -> 1"),
-  message: "When given a None constructor argument, the function evaluates 1.",
+  message: "When given a `None` constructor argument, the function evaluates to `1`.",
 };
 let ap_fun_ex = {
   sub_id: Fun(Ap),
   term: mk_example("fun Some(a) -> a"),
-  message: "When given a Some constructor argument, the function evaluates to the constructor's argument.",
+  message: "When given a `Some` constructor argument, the function evaluates to the constructor's argument.",
 };
 // TODO for shared examples, should the feedback be stored separately for each "instance"?
 let pat_body_function_exp_coloring_ids =

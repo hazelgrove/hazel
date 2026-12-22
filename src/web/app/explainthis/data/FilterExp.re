@@ -19,7 +19,7 @@ let filter_pause = (~p_id: Id.t, ~body_id: Id.t): Simple.t => {
     {
       sub_id: FilterStep,
       term: mk_example("eval $e + $e in\n(1 + 2) * (3 + 4)"),
-      message: "The expression (1 * 2) + (3 * 4) is guarded by a pause filter expression pause $v + $v, which instruct the evaluator to pause the evaluation when it sees a value is added to another value. After evaluating subterms (1 * 2) and (3 * 4), the expression turns into 2 + 12. 2 matches the first $v pattern, and 12 matches the second $v pattern. Therefore, the evaluator stops when the expression steps to 2 + 12",
+      message: "The expression `(1 * 2) + (3 * 4)` is guarded by a `pause` filter expression `pause $v + $v`, which instructs the evaluator to pause the evaluation when it sees a value is added to another value. After evaluating subterms `(1 * 2)` and `(3 * 4)`, the expression turns into `2 + 12`. `2` matches the first `$v` pattern, and `12` matches the second `$v` pattern. Therefore, the evaluator stops when the expression steps to `2 + 12`.",
     },
   ],
 };
@@ -44,7 +44,7 @@ let filter_eval = (~p_id: Id.t, ~body_id: Id.t): Simple.t => {
         mk_example(
           "pause $e in\nhide let = in in\nlet x = 1 in\nlet y = 2 in\nx + y",
         ),
-      message: "pause $e in instruct the evaluator to act like a single-stepper, e.g. stop at every step. The hide filter expression instructs the evaluator to skip over all evaluator steps that destructs perform substitution on a let-expression. Here, the substitution of variable x and y is skipped over and we directly got 1 + 2 in the result area.",
+      message: "`pause $e in` instructs the evaluator to act like a single-stepper, e.g. stop at every step. The `hide` filter expression instructs the evaluator to skip over all evaluator steps that perform substitution on a `let`-expression. Here, the substitution of variables `x` and `y` is skipped over and we directly get `1 + 2` in the result area.",
     },
   ],
 };
@@ -69,7 +69,7 @@ let filter_hide = (~p_id: Id.t, ~body_id: Id.t): Simple.t => {
         mk_example(
           "pause $e in\nhide let = in in\nlet x = 1 in\nlet y = 2 in\nx + y",
         ),
-      message: "pause $e in instruct the evaluator to act like a single-stepper, e.g. stop at every step. The hide filter expression instructs the evaluator to skip over all evaluator steps that destructs perform substitution on a let-expression. Here, the substitution of variable x and y is skipped over and we directly got 1 + 2 in the result area.",
+      message: "`pause $e in` instructs the evaluator to act like a single-stepper, e.g. stop at every step. The `hide` filter expression instructs the evaluator to skip over all evaluator steps that perform substitution on a `let`-expression. Here, the substitution of variables `x` and `y` is skipped over and we directly get `1 + 2` in the result area.",
     },
   ],
 };
@@ -91,7 +91,7 @@ let filter_debug = (~p_id: Id.t, ~body_id: Id.t): Simple.t => {
     {
       sub_id: FilterDebug,
       term: mk_example("eval $e in\ndebug $v + $v + $v in\n1 + 2 + 3"),
-      message: "The debug filter pattern $v + $v + $v matches 1 + 2 + 3, therefore, the evaluator will step into the evaluation of the matched sub-expression 1 + 2 + 3.",
+      message: "The `debug` filter pattern `$v + $v + $v` matches `1 + 2 + 3`, therefore, the evaluator will step into the evaluation of the matched sub-expression `1 + 2 + 3`.",
     },
   ],
 };
