@@ -1,3 +1,6 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Virtual_dom.Vdom;
 open Util;
 open Language;
@@ -232,7 +235,7 @@ let render_attr = (mvu: t, d: DHExp.t): Attr.t => {
          input, the browser stops mirroring the attribute into the displayed
          value, so an attribute-only update cannot clear or reset the field.
          An MVU app that empties `Value` after a submit needs the property. */
-      | Some(s) => Attr.many([Attr.value(s), Attr.value_prop(s)])
+      | Some(s) => Attr.many([Attr.value(s), Attr.string_property("value", s)])
       | None => attr_err(d)
       }
     | ("Checked", body) =>
@@ -616,7 +619,7 @@ let rec render_elem = (~elide_errors=false, mvu: t, d: DHExp.t): Node.t =>
       | Some((attrs, content)) =>
         /* Property as well as attribute, for the same reason as `Value` */
         Node.textarea(
-          ~attrs=attrs @ [Attr.value(content), Attr.value_prop(content)],
+          ~attrs=attrs @ [Attr.value(content), Attr.string_property("value", content)],
           [],
         )
       | None => of_error(elide_errors, mvu, d)
