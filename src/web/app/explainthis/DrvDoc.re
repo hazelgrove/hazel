@@ -264,7 +264,7 @@ let pat_form: pat_t => (Segment.t, string) = pat =>
   | Var(_) => (pat |> f_pat, "The pattern variable represents the pattern.")
   | Cast(_) => (
       Cast(x, t) |> Drv.Pat.fresh |> f_pat,
-      "Only expression that matches the pattern `x` and have the type `t` match this type annotation pattern.",
+      "Only expressions that match the pattern `x` and have the type `t` match this type annotation pattern.",
     )
   | InjL(_) => (
       InjL(x) |> Drv.Pat.fresh |> f_pat,

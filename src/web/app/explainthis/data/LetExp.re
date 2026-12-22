@@ -41,7 +41,7 @@ let let_triv_ex = {
 let let_listlit_ex = {
   sub_id: Let(ListLit),
   term: mk_example("let [x, y] = [1, 2] in \nx"),
-  message: "The variable `x` is bound to `1` and the `y` is bound to `2`, so the expression evaluates to `1`. The pattern does not match every list, so this is marked with an inexhaustive match error.",
+  message: "The variable `x` is bound to `1` and `y` is bound to `2`, so the expression evaluates to `1`. The pattern does not match every list, so this is marked with an inexhaustive match error.",
 };
 let let_listnil_ex = {
   sub_id: Let(ListNil),
@@ -66,12 +66,12 @@ let let_var_ex = {
 let let_tuple2_ex = {
   sub_id: Let(Tuple2),
   term: mk_example("let (x, y) = (1, 2) in \nx + y"),
-  message: "The variable `x` is bound to `1` and the `y` is bound to `2`, so the expression evaluates to `1 + 2`, which is `3`.",
+  message: "The variable `x` is bound to `1` and `y` is bound to `2`, so the expression evaluates to `1 + 2`, which is `3`.",
 };
 let let_tuple3_ex = {
   sub_id: Let(Tuple3),
   term: mk_example("let (x, y, z) = (1, 2, 3)\nin x + y + z"),
-  message: "The variable `x` is bound to `1`, the `y` is bound to `2`, and the `z` is bound to `3`, so the expression evaluates to `1 + 2 + 3`, which is `6`.",
+  message: "The variable `x` is bound to `1`, `y` is bound to `2`, and `z` is bound to `3`, so the expression evaluates to `1 + 2 + 3`, which is `6`.",
 };
 let let_ctr_ex = {
   sub_id: Let(Ctr),
