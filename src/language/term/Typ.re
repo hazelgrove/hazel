@@ -2006,6 +2006,114 @@ let remove_duplicate_labels =
   List.rev(rev_deduplicated);
 };
 
+/* The field a signature's `let` item declares: `let x : T` gives
+   ("x", Some(T)) and `let x` gives ("x", None), looking through Parens and
+   Projector on both the item and the bound variable. Other patterns
+   declare no field. */
+let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
+  let var_of = (p: Pat.t): option(Var.t) =>
+    switch (Pat.strip_wrappers(p).term) {
+    | Var(name) => Some(name)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | ExplicitNonlabel
+    | Atom(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Cons(_)
+    | Tuple(_)
+    | Label(_)
+    | TupLabel(_)
+    | Parens(_)
+    | Projector(_)
+    | Ap(_)
+    | Asc(_) => None
+    };
+  switch (Pat.strip_wrappers(pat).term) {
+  | Var(name) => Some((name, None))
+  | Asc(p, typ) => var_of(p) |> Option.map(~f=name => (name, Some(typ)))
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | ExplicitNonlabel
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Tuple(_)
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Ap(_) => None
+  };
+};
+
+/* The callee under the applications of a weak head normal form. */
+let rec callee = ty =>
+  switch (term_of(ty)) {
+  | TypParamAp(fn, _) => callee(fn)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | TypAbs(_)
+  | TypTuple(_)
+  | Sig(_) => ty
+  };
+
+/* Whether [ty] has a projection or an extension in it, or an application, which
+   can reduce to one. */
+let may_project = (ty: t): bool => {
+  let found = ref(false);
+  let f_typ = (continue, ty) => {
+    switch (term_of(ty)) {
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | TypParamAp(_) => found := true
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | TypAbs(_)
+    | TypTuple(_)
+    | ProofOf(_)
+    | Sig(_) => ()
+    };
+    found^ ? ty : continue(ty);
+  };
+  ignore(map_term(~f_typ, ty): t);
+  found^;
+};
+
 let rec weak_head_normalize =
         (
           ~rec_counter=0,
@@ -2020,6 +2128,16 @@ let rec weak_head_normalize =
       ~rec_counter=rec_counter + 1,
       ~apply,
       ~recursive_names,
+      ctx,
+      ty,
+    );
+  /* What entries are taken from, by its name if it is recursive, which then
+     stands for it in them. */
+  let operand = ty =>
+    weak_head_normalize(
+      ~rec_counter=rec_counter + 1,
+      ~apply,
+      ~recursive_names=true,
       ctx,
       ty,
     );
@@ -2088,15 +2206,17 @@ let rec weak_head_normalize =
   | TupLabel({ term: ExplicitNonlabel, _ }, ty) => go(ty)
   | ProdProjection(tuple, label) =>
     let (_, rewrap) = unwrap(tuple);
+    let tuple = operand(tuple);
     let projected =
-      switch (go(tuple).term, label.term) {
-      | (Prod(tys), Label(l)) => project_type(tys, l) |> Option.map(~f=go)
+      switch (term_of(tuple), label.term) {
       /* An application left as it is blocks the projections from it. */
       | (TypParamAp(_) | ProdProjection(_) | ProdExtension(_), _) when !apply =>
         Some(ty)
-      /* Only a product has fields, and only a label names one. It would be
-         better to do this via a more direct error recovery mechanism in
-         statics. */
+      | (_, Label(l)) =>
+        pick_entries(ctx, ~pick=project_type(_, l), tuple)
+        |> Option.map(~f=go)
+      /* Only a label names an entry. It would be better to do this via a more
+         direct error recovery mechanism in statics. */
       | _ => None
       };
     Option.value(projected, ~default=Unknown(Internal) |> rewrap);
@@ -2113,13 +2233,22 @@ let rec weak_head_normalize =
   | ProdExtension(t1, t2) =>
     let (_, rewrap) = unwrap(ty);
 
-    switch (go(t1).term, go(t2).term) {
-    | (Prod(tys1), Prod(tys2)) => product_extension(tys1, tys2) |> rewrap
+    let (t1, t2) = (operand(t1), operand(t2));
+    let product = pick_entries(ctx, ~pick=tys => Some(Prod(tys) |> temp));
+    switch (term_of(t1), term_of(t2)) {
     | (TypParamAp(_) | ProdProjection(_) | ProdExtension(_), _)
     | (_, TypParamAp(_) | ProdProjection(_) | ProdExtension(_)) when !apply => ty
-    /* Only products extend each other. It would be better to do this via a
-       more direct error recovery mechanism in statics. */
-    | _ => Unknown(Internal) |> rewrap
+    | _ =>
+      switch (
+        Option.map(product(t1), ~f=term_of),
+        Option.map(product(t2), ~f=term_of),
+      ) {
+      | (Some(Prod(tys1)), Some(Prod(tys2))) =>
+        product_extension(tys1, tys2) |> rewrap
+      /* Only products extend each other. It would be better to do this via a
+         more direct error recovery mechanism in statics. */
+      | _ => Unknown(Internal) |> rewrap
+      }
     };
   | Unknown(_)
   | Atom(_)
@@ -2137,215 +2266,66 @@ let rec weak_head_normalize =
   | ProofOf(_)
   | Sig(_) => ty
   };
-};
-
-/* Bound on nested unfoldings of recursive families, whose arguments may
-   grow without end, so that no two unfoldings need be equal. */
-let max_family_unfoldings = 64;
-
-let non_contractive = (ctx: Ctx.t, ty: t): option(TPat.t) => {
-  /* [bound]: the binders [ty] is under, each abstract in ctx, so the head of
-     [ty] reduces to one of them just when the loop closes. */
-  let rec go =
-          (~unfoldings, ~bound: list((TyVar.t, TPat.t)), ctx: Ctx.t, ty: t)
-          : option(TPat.t) => {
-    let ty = weak_head_normalize(ctx, ty);
-    /* The definition of a recursive type under its binder, at the arguments
-       of a family. The binder stays abstract, so this one step both finds a
-       loop through the family and follows its head into the arguments. Those
-       are outside its scope and may mention its name, as in `C(C(Int))`, so
-       it is renamed apart from them. */
-    let enter = (~unfoldings, binder, body, args) => {
-      let (tp, body) =
-        switch (args, TPat.tyvar_of_utpat(binder)) {
-        | ([_, ..._], Some(name)) =>
-          let free =
-            List.concat_map([body, ...args], ~f=free_vars(~bound=[]));
-          let fresh =
-            TyVar.fresh(
-              ~taken=
-                x =>
-                  is_bound(ctx, x) || List.mem(free, x, ~equal=TyVar.equal),
-              name,
-            );
-          (
-            TPat.rename(fresh, binder),
-            subst(Var(fresh) |> temp, binder, body),
-          );
-        | ([], _)
-        | (_, None) => (binder, body)
-        };
-      let (ctx, tp, body) = under_binder(ctx, tp, body);
-      let named =
-        TPat.tyvar_of_utpat(tp)
-        |> Option.map(~f=x => (x, binder))
-        |> Option.to_list;
-      List.fold(args, ~init=body, ~f=(fn, arg) =>
-        TypParamAp(fn, arg) |> temp
-      )
-      |> go(~unfoldings, ~bound=named @ bound, ctx);
+}
+/* A recursive type, or a recursive family at arguments, as it is defined: its
+   body at the arguments, reduced to its head. The type's own name is abstract
+   there, bound in the ctx returned, as the variable returned. */
+and definition =
+    (ctx: Ctx.t, { binder, body, args, _ }: recursive_spine)
+    : (Ctx.t, TPat.t, t) => {
+  /* The arguments are outside the binder's scope and may mention its name, as
+     in `C(C(Int))`, so it is renamed apart from them. */
+  let (tp, body) =
+    switch (args, TPat.tyvar_of_utpat(binder)) {
+    | ([_, ..._], Some(name)) =>
+      let free = List.concat_map([body, ...args], ~f=free_vars(~bound=[]));
+      let fresh =
+        TyVar.fresh(
+          ~taken=
+            x => is_bound(ctx, x) || List.mem(free, x, ~equal=TyVar.equal),
+          name,
+        );
+      (
+        TPat.rename(fresh, binder),
+        subst(Var(fresh) |> temp, binder, body),
+      );
+    | ([], _)
+    | (_, None) => (binder, body)
     };
-    switch (term_of(ty)) {
-    | Rec(tp, body) => enter(~unfoldings, tp, body, [])
-    | Var(x) => List.Assoc.find(bound, x, ~equal=TyVar.equal)
-    /* a recursive family `rec L -> abs a -> L(…)` reaches its own
-       binder through the type function and the application head */
-    | TypAbs(tp, body) =>
-      let (ctx, _, body) = under_binder(ctx, tp, body);
-      go(~unfoldings, ~bound, ctx, body);
-    | TypParamAp(fn, _) =>
-      switch (recursive_spine(ty)) {
-      | Some({ binder, _ }) when unfoldings >= max_family_unfoldings =>
-        Some(binder)
-      /* The head may be an argument:
-         `type G(a) = Fst(a, G(a)) in type F = G(F)`. */
-      | Some({ binder, body, args, _ }) =>
-        enter(~unfoldings=unfoldings + 1, binder, body, args)
-      | None => go(~unfoldings, ~bound, ctx, fn)
-      }
-    | Parens(_)
-    | Projector(_)
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | List(_)
-    | Arrow(_)
-    | Sum(_)
-    | Prod(_)
-    | ExplicitNonlabel
-    | Label(_)
-    | TupLabel(_)
-    | Poly(_)
-    | TypTuple(_)
-    | ProofOf(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | Sig(_) => None
-    };
-  };
-  go(~unfoldings=0, ~bound=[], ctx, ty);
-};
+  let (ctx, tp, body) = under_binder(ctx, tp, body);
+  let applied =
+    List.fold(args, ~init=body, ~f=(fn, arg) => TypParamAp(fn, arg) |> temp);
+  (ctx, tp, weak_head_normalize(ctx, applied));
+}
+/* What [pick] takes from the entries of the tuple type [ty]; None if [ty] is
+   no tuple. A recursive type's entries are those of its
+   definition, with the type itself for its name.
 
-/* A recursive type, or a recursive family at arguments, by its definition,
-   which has the type itself, as [self], for its name. The arguments are put
-   back as they were: the definition may take them one by one, and need
-   unfolding in between, as `F(T(Int))(Bool)` does where `T = F(T(Int))`. */
-let by_definition = (~self: t, { binder, body, args, _ }: recursive_spine): t =>
-  List.fold(args, ~init=subst(self, binder, body), ~f=(fn, arg) =>
-    TypParamAp(fn, arg) |> temp
-  );
-
-let unroll = (ctx: Ctx.t, ty: t): option(t) =>
-  switch (recursive_spine(ty)) {
-  | Some({ head, _ }) when Option.is_some(non_contractive(ctx, head)) =>
-    None
-  | Some({ head, _ } as spine) => Some(by_definition(~self=head, spine))
-  | None => Some(ty)
-  };
-
-/* One step of unfolding, the only one: whatever has to see through a
-   recursive type takes this step, or repeats it (unfold_recursive). Its
-   result is reduced to its head, and may be recursive again. */
-type unfolding =
-  | Unfolded(t)
-  | Loop(t)
-  | NotRecursive(t);
-
-let unfold = (ctx: Ctx.t, ty: t): unfolding => {
-  /* The callee under the applications of a weak head normal form. */
-  let rec callee = ty =>
-    switch (term_of(ty)) {
-    | TypParamAp(fn, _) => callee(fn)
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Var(_)
-    | List(_)
-    | Arrow(_)
-    | Sum(_)
-    | Prod(_)
-    | ExplicitNonlabel
-    | Label(_)
-    | TupLabel(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
-    | Poly(_)
-    | ProofOf(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | TypAbs(_)
-    | TypTuple(_)
-    | Sig(_) => ty
-    };
-  let named = weak_head_normalize(~recursive_names=true, ctx, ty);
+   INVARIANT: reducing ends, although here it goes through recursion. A
+   projection from a type inside its own definition is from a variable, and
+   unknown: were it unfolded, `type T = (a = (T.a, T.a))` would have no normal
+   form. So an entry that could hold such a projection is normalized while the
+   name is still abstract; no other needs it, and keeps its names. */
+and pick_entries =
+    (ctx: Ctx.t, ~pick: list(t) => option(t), named: t): option(t) => {
   let ty = weak_head_normalize(ctx, named);
-  switch (recursive_spine(ty)) {
-  | None => NotRecursive(ty)
-  | Some({ head, _ }) when Option.is_some(non_contractive(ctx, head)) =>
-    Loop(ty)
-  | Some(spine) =>
-    Unfolded(
-      by_definition(~self=callee(named), spine) |> weak_head_normalize(ctx),
-    )
+  switch (term_of(ty), recursive_spine(ty)) {
+  | (Prod(tys), _) => pick(tys)
+  | (_, None) => None
+  | (_, Some(spine)) =>
+    let (ctx, tp, ty) = definition(ctx, spine);
+    let+ picked = pick_entries(ctx, ~pick, ty);
+    let mentions_itself =
+      TPat.tyvar_of_utpat(tp)
+      |> Option.exists(~f=List.mem(free_vars(picked), ~equal=TyVar.equal));
+    let picked =
+      mentions_itself && may_project(picked)
+        ? normalize(ctx, picked) : picked;
+    mentions_itself ? subst(callee(named), tp, picked) : picked;
   };
-};
-
-let unfold_once = (ctx: Ctx.t, ty: t): option(t) =>
-  switch (unfold(ctx, ty)) {
-  | Unfolded(ty) => Some(ty)
-  | Loop(_)
-  | NotRecursive(_) => None
-  };
-
-/* The field a signature's `let` item declares: `let x : T` gives
-   ("x", Some(T)) and `let x` gives ("x", None), looking through Parens and
-   Projector on both the item and the bound variable. Other patterns
-   declare no field. */
-let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
-  let var_of = (p: Pat.t): option(Var.t) =>
-    switch (Pat.strip_wrappers(p).term) {
-    | Var(name) => Some(name)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | Wild
-    | ExplicitNonlabel
-    | Atom(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Cons(_)
-    | Tuple(_)
-    | Label(_)
-    | TupLabel(_)
-    | Parens(_)
-    | Projector(_)
-    | Ap(_)
-    | Asc(_) => None
-    };
-  switch (Pat.strip_wrappers(pat).term) {
-  | Var(name) => Some((name, None))
-  | Asc(p, typ) => var_of(p) |> Option.map(~f=name => (name, Some(typ)))
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | ExplicitNonlabel
-  | Atom(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Cons(_)
-  | Tuple(_)
-  | Label(_)
-  | TupLabel(_)
-  | Parens(_)
-  | Projector(_)
-  | Ap(_) => None
-  };
-};
-
-let rec normalize =
-        (~rec_counter=0, ~expand=_ => true, ~apply=true, ctx: Ctx.t, ty: t): t => {
+}
+and normalize =
+    (~rec_counter=0, ~expand=_ => true, ~apply=true, ctx: Ctx.t, ty: t): t => {
   let normalize_with = normalize(~rec_counter=rec_counter + 1, ~expand);
   let normalize = normalize_with(~apply);
   let (term, rewrap) = unwrap(ty);
@@ -2456,6 +2436,122 @@ let rec normalize =
     };
   };
 };
+
+/* Bound on nested unfoldings of recursive families, whose arguments may
+   grow without end, so that no two unfoldings need be equal. */
+let max_family_unfoldings = 64;
+
+let non_contractive = (ctx: Ctx.t, ty: t): option(TPat.t) => {
+  /* [bound]: the binders [ty] is under, each abstract in ctx, so the head of
+     [ty] reduces to one of them just when the loop closes. */
+  let rec go =
+          (~unfoldings, ~bound: list((TyVar.t, TPat.t)), ctx: Ctx.t, ty: t)
+          : option(TPat.t) => {
+    let ty = weak_head_normalize(ctx, ty);
+    /* The type's own name stays abstract, so this one step both finds a loop
+       through a family and follows its head into the arguments. */
+    let enter = (~unfoldings, { binder, _ } as spine: recursive_spine) => {
+      let (ctx, tp, ty) = definition(ctx, spine);
+      let named =
+        TPat.tyvar_of_utpat(tp)
+        |> Option.map(~f=x => (x, binder))
+        |> Option.to_list;
+      go(~unfoldings, ~bound=named @ bound, ctx, ty);
+    };
+    switch (term_of(ty)) {
+    | Rec(binder, body) =>
+      enter(
+        ~unfoldings,
+        {
+          head: ty,
+          binder,
+          body,
+          args: [],
+        },
+      )
+    | Var(x) => List.Assoc.find(bound, x, ~equal=TyVar.equal)
+    /* a recursive family `rec L -> abs a -> L(…)` reaches its own
+       binder through the type function and the application head */
+    | TypAbs(tp, body) =>
+      let (ctx, _, body) = under_binder(ctx, tp, body);
+      go(~unfoldings, ~bound, ctx, body);
+    | TypParamAp(fn, _) =>
+      switch (recursive_spine(ty)) {
+      | Some({ binder, _ }) when unfoldings >= max_family_unfoldings =>
+        Some(binder)
+      /* The head may be an argument:
+         `type G(a) = Fst(a, G(a)) in type F = G(F)`. */
+      | Some(spine) => enter(~unfoldings=unfoldings + 1, spine)
+      | None => go(~unfoldings, ~bound, ctx, fn)
+      }
+    | Parens(_)
+    | Projector(_)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Poly(_)
+    | TypTuple(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => None
+    };
+  };
+  go(~unfoldings=0, ~bound=[], ctx, ty);
+};
+
+/* A recursive type, or a recursive family at arguments, by its definition,
+   which has the type itself, as [self], for its name. The arguments are put
+   back as they were: the definition may take them one by one, and need
+   unfolding in between, as `F(T(Int))(Bool)` does where `T = F(T(Int))`. */
+let by_definition = (~self: t, { binder, body, args, _ }: recursive_spine): t =>
+  List.fold(args, ~init=subst(self, binder, body), ~f=(fn, arg) =>
+    TypParamAp(fn, arg) |> temp
+  );
+
+let unroll = (ctx: Ctx.t, ty: t): option(t) =>
+  switch (recursive_spine(ty)) {
+  | Some({ head, _ }) when Option.is_some(non_contractive(ctx, head)) =>
+    None
+  | Some({ head, _ } as spine) => Some(by_definition(~self=head, spine))
+  | None => Some(ty)
+  };
+
+/* One step of unfolding, the only one: whatever has to see through a
+   recursive type takes this step, or repeats it (unfold_recursive). Its
+   result is reduced to its head, and may be recursive again. */
+type unfolding =
+  | Unfolded(t)
+  | Loop(t)
+  | NotRecursive(t);
+
+let unfold = (ctx: Ctx.t, ty: t): unfolding => {
+  let named = weak_head_normalize(~recursive_names=true, ctx, ty);
+  let ty = weak_head_normalize(ctx, named);
+  switch (recursive_spine(ty)) {
+  | None => NotRecursive(ty)
+  | Some({ head, _ }) when Option.is_some(non_contractive(ctx, head)) =>
+    Loop(ty)
+  | Some(spine) =>
+    Unfolded(
+      by_definition(~self=callee(named), spine) |> weak_head_normalize(ctx),
+    )
+  };
+};
+
+let unfold_once = (ctx: Ctx.t, ty: t): option(t) =>
+  switch (unfold(ctx, ty)) {
+  | Unfolded(ty) => Some(ty)
+  | Loop(_)
+  | NotRecursive(_) => None
+  };
 
 let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
   let (term, rewrap) = unwrap(ty);

@@ -33,6 +33,7 @@ let without_errors = (name, program) =>
     )
   );
 
+let tree = "type T = (a = Int, b = [T]) in ";
 let kids = "type R = (kids = [R]) in ";
 
 /* [inner] inside [depth] pairs of [left] and [right]. */
@@ -153,6 +154,31 @@ let tests = (
       "a partly applied curried type that is recursive",
       "1",
       "type F = abs a -> abs b -> + End(b) + More(a, F(a)(b)) in type T = F(T(Int)) in let x : T(Bool) = End(true) in case x | End(b) => if b then 1 else 2 | More(_, _) => 3 end",
+    ),
+    /* 2254/F222. The type of an entry, and an extension, of a recursive
+       tuple. */
+    evaluates_to("an entry's type", "1", tree ++ "(1 : T.a)"),
+    with_errors(1, "not of an entry's type", tree ++ "(true : T.a)"),
+    evaluates_to(
+      "an entry's type that is recursive",
+      "1",
+      tree
+      ++ "let x : T.b = [(a = 1, b = [])] in case x | [t] => t.a | _ => 0 end",
+    ),
+    evaluates_to(
+      "an entry's type, of a recursive type function",
+      "1",
+      "type F(x) = (a = x, b = [F([x])]) in (1 : F(Int).a)",
+    ),
+    evaluates_to(
+      "an extension of the type",
+      "3",
+      tree ++ "let x : T ... (c = Int) = (a = 1, b = [], c = 3) in x.c",
+    ),
+    /* A projection from a type in its own definition has no end. */
+    without_errors(
+      "an entry's type inside itself",
+      "type T = (a = (T.a, T.a)) in type S = (a = (S.a, S.a)) in let x : T.a = ? in let y : S.a = x in 1",
     ),
     /* No number of labels lifts a value into these. */
     one_error("nothing but labels", "type R = (x = R) in let r : R = 1 in r"),

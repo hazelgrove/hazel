@@ -4288,7 +4288,7 @@ and resolved_utyp_to_info_map =
         TypeExpected | AnyKindExpected | ProductExpected,
         ProdProjection(pty, l),
       ) =>
-      switch (Typ.weak_head_normalize(ctx, pty), l.term) {
+      switch (MatchedTyp.head(ctx, pty), l.term) {
       | ({ term: Prod(tys), _ }, Label(l)) =>
         switch (Typ.project_type(tys, l)) {
         | Some(ty') =>
@@ -4338,8 +4338,8 @@ and resolved_utyp_to_info_map =
         ProdExtension(t1, t2),
       ) =>
       switch (
-        Typ.weak_head_normalize(ctx, t1).term,
-        Typ.weak_head_normalize(ctx, t2).term,
+        MatchedTyp.head(ctx, t1).term,
+        MatchedTyp.head(ctx, t2).term,
       ) {
       | (Prod(t1s), Prod(t2s)) =>
         ok(
@@ -4368,7 +4368,7 @@ and resolved_utyp_to_info_map =
         )
       }
     | (ProductExpected, _) =>
-      switch (Typ.weak_head_normalize(ctx, utyp)) {
+      switch (MatchedTyp.head(ctx, utyp)) {
       | { term: Prod(_), _ } as ty_prod => ok(Message.Type(ty_prod))
       | ty_n => err(TypWantProduct(ty_n))
       }
@@ -4711,7 +4711,7 @@ and resolved_utyp_to_info_map =
     add(~typ_kind=TypKind.Type, m);
   | ProdProjection(t, label) =>
     let labels =
-      switch (Typ.weak_head_normalize(ctx, t).term) {
+      switch (MatchedTyp.head(ctx, t).term) {
       | Prod(ts) =>
         Some(
           List.filter_map(
