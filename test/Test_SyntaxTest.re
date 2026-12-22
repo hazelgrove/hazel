@@ -47,5 +47,20 @@ let tests = (
       "let (b=f, a=g) = (fun x -> f(x), fun x -> x) in f",
       [(IsRecursive("f"), true), (IsRecursive("g"), false)],
     ),
+    test_predicates(
+      "A function without a one-entry pattern's label goes to that entry",
+      "let (a=f) = fun x -> f(x) in f",
+      [(IsRecursive("f"), true), (IsNotRecursive("f"), false)],
+    ),
+    test_predicates(
+      "A tuple without a one-entry pattern's label goes to that entry",
+      "let (a=(f, g)) = (fun x -> f(x), fun x -> x) in f",
+      [(IsRecursive("f"), true), (IsRecursive("g"), false)],
+    ),
+    test_predicates(
+      "A one-entry tuple with the pattern's label is matched by its entry",
+      "let (a=f) = (a=fun x -> f(x)) in f",
+      [(IsRecursive("f"), true)],
+    ),
   ],
 );

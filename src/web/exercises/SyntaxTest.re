@@ -32,6 +32,16 @@ let rec find_in_let =
   | (_, Projector(_, ue)) => find_in_let(name, upat, ue, l)
   | (Asc(up, _), _) => find_in_let(name, up, def, l)
   | (Var(x), Fun(_)) => String.equal(x, name) ? [def, ...l] : l
+  | (
+      Tuple([Labeled(_, { term: Label(lp), _ }, up)]),
+      Tuple([Labeled(_, { term: Label(le), _ }, ue)]),
+    )
+      when String.equal(lp, le) =>
+    find_in_let(name, up, ue, l)
+  /* Statics lifts a definition without a one-entry tuple pattern's label into
+     that tuple, so all of the definition goes to the entry. */
+  | (Tuple([Labeled(_, { term: Label(_), _ }, up)]), _) =>
+    find_in_let(name, up, def, l)
   | (Tuple(pl), Tuple(ul)) =>
     if (List.length(pl) != List.length(ul)) {
       l;
