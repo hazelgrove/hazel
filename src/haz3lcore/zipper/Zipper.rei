@@ -43,7 +43,6 @@ let do_until_piece: (t => option(t), neighbors => bool, t) => option(t);
 let do_until: (t => option(t), neighbors => bool, t) => option(t);
 let do_to_extreme: (t => option(t), t) => t;
 let linebreak_on: (Util.Direction.t, neighbors) => bool;
-let do_until_linebreak: (t => option(t), Util.Direction.t, t) => option(t);
 let local_missing_shards: t => list(Tile.t);
 let missing_shards_hd: t => option(Tile.t);
 let find_missing_shard: (Token.t, t) => option(Tile.t);
