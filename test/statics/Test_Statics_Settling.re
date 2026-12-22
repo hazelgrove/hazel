@@ -1690,6 +1690,14 @@ let tests = (
       {|let p : (?, Int) = fix (?=x, y) -> ("s", 1) in p|},
     ),
     marks_by_sort(
+      "A tuple under a fix binder's unexpected label is expected of the body where the label is all that is wrong",
+      "let p : (?, Int) = fix (a=(x, y), z) -> (1, 2) in p",
+      [
+        "Exp: Expecting type (?, ?) but got inconsistent type Int",
+        "Pat: Unexpected label a; no labels were expected",
+      ],
+    ),
+    marks_by_sort(
       "A type on a fix binder's entry is kept beside repeated labels where the expected type is open",
       "let p : (?, Int) = fix ((a=x : String, a=y), z) -> ((1, 2), 3) in p",
       [

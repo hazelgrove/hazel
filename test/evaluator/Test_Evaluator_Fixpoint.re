@@ -124,6 +124,16 @@ let tests = (
       "let p : (a=?, b=Int) = fix (a=(x, y), a=z) -> (a=1, b=2) in p",
     ),
     runs(
+      "a tuple in the entry of an unexpected label",
+      "(b=1, c=2)",
+      "let p : (b=?, c=Int) = fix (a=(x, y), z) -> (1, 2) in p",
+    ),
+    runs(
+      "a label within an entry with an empty label",
+      "(1, (2, 3))",
+      "let p : (Int, (?, ?)) = fix (x, ?=(a=y, z)) -> (1, (2, 3)) in p",
+    ),
+    runs(
       "a label within a list",
       "3",
       "let p : [(Int, Int)] = fix [(a=x, y)] -> [(1, 2)] in case p | [(u, v)] => u + v | _ => 0 end",
