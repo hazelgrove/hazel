@@ -16,6 +16,8 @@ module Shape = {
     | Ap(_dir, { term: LivelitName(llname), _ }, model) =>
       Some((llname, model))
     | Ap(_)
+    /* The peel above never leaves a Parens or a Projector on top; they are
+       listed only so the match is exhaustive. */
     | Parens(_)
     | Projector(_)
     | Invalid(_)
@@ -79,6 +81,8 @@ module Shape = {
         }),
       )
     | Ap(_)
+    /* The peel above never leaves a Parens or a Projector on top; they are
+       listed only so the match is exhaustive. */
     | Parens(_)
     | Projector(_)
     | Invalid(_)
