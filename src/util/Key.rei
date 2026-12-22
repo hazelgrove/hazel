@@ -51,6 +51,9 @@ let meta_held:
     metaKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool) }),
   }) =>
   bool;
+/* AltGr is not a modifier here: it chooses a character, as Shift does, so a
+   key pressed with it has `ctrl` and `alt` up even where the browser reports
+   AltGr as Ctrl+Alt (Windows). */
 let mk:
   (
     dir,
@@ -76,6 +79,9 @@ let mk:
         }),
       metaKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool) }),
       shiftKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool) }),
+      getModifierState:
+        Js_of_ocaml.Js.t(Js_of_ocaml.Js.js_string) =>
+        Js_of_ocaml.Js.meth(Js_of_ocaml.Js.t(bool)),
     })
   ) =>
   t;
