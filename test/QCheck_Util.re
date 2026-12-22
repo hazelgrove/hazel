@@ -130,29 +130,3 @@ let arb_typ_full = (~size=?, ()) => {
     );
   set_print(show_core_typ, mapped);
 };
-
-/* Statics doesn't finish on a name whose type alias reaches back to it
-   through another binding (`{ type y = x; module x = y; type z = x }`,
-   #2570, #1627): normalizing hits its cap. A property skips such a term.
-   Test_Elaboration's crash property matches the same two messages; #2907
-   moves it onto this helper and pins the loop in a test there.
-   TODO: delete when #2686 and #2732 land (that pinned test goes red). */
-let is_alias_loop = (e: exn): bool =>
-  switch (e) {
-  | Failure(msg) =>
-    List.mem(
-      [
-        "normalize exceeded 1000 recursive calls",
-        "weak_head_normalize exceeded 1000 recursive calls",
-      ],
-      msg,
-      ~equal=String.equal,
-    )
-  | _ => false
-  };
-
-let skip_alias_loop = (statics: unit => 'a): 'a =>
-  switch (statics()) {
-  | result => result
-  | exception e when is_alias_loop(e) => assume_fail()
-  };
