@@ -612,6 +612,12 @@ let split_form_regressions = {
         ~edits=[backspace, Undo, insert("]")],
         ~expected="x+?]¦",
       ),
+      split_form_case(
+        "paste without text over the end of a form",
+        ~program="type t = Int in ",
+        ~edits=select(Left, 3) @ [paste("")],
+        ~expected="type t = Int ¦in §?",
+      ),
       /* The second paren takes the `)` of the first, and the `e` behind it
          turns from an operand into an operator: the hole beside it must
          change its shape too, or nothing can be parsed any more. */
