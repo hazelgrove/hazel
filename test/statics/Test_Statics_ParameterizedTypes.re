@@ -955,6 +955,35 @@ let pair : poly a, b -> a -> b -> (a, b) =
       },
     ),
     test_case(
+      "a signature's type item is a type declaration",
+      `Quick,
+      () => {
+        let mark = testable(Mark.pp, equal_mark);
+        let marks = (expected, items) => {
+          let src = "let x : { " ++ items ++ "; let v : Int } = ? in x";
+          check(list(mark), src, expected, static_errors(src));
+        };
+        marks([], "type T(a) = (a, a)");
+        marks([], "type (T(a)) = [a]");
+        marks([], "type F = abs a -> [a]");
+        /* Its parameters and definition are checked as any other's are. */
+        let duplicate: Mark.t =
+          DuplicateVar("a", Unknown(Internal) |> Typ.temp);
+        marks([duplicate, duplicate], "type T(a, a) = a");
+        marks(
+          [
+            TypParamApplyArityMismatch({
+              callee: Var(TyVar.of_written("Option")) |> Typ.temp,
+              callee_kind: Arrow([Type], Type),
+              expected: 1,
+              actual: 2,
+            }),
+          ],
+          "type T(a) = Option(a, a)",
+        );
+      },
+    ),
+    test_case(
       "T(a) form is rejected as a poly binder",
       `Quick,
       () => {
