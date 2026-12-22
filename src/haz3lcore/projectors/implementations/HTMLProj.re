@@ -109,8 +109,18 @@ let on_pointer_prop =
     ),
   );
 
-let target_of = evt =>
-  evt##.currentTarget |> Js_of_ocaml.Js.Opt.get(_, _ => failwith("no target"));
+let target_of = (evt): Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) =>
+  Js_of_ocaml.Js.Unsafe.coerce(
+    Js_of_ocaml.Js.Unsafe.coerce(evt)##.currentTarget
+    |> Js_of_ocaml.Js.Opt.get(_, _ => failwith("no target")),
+  );
+
+/* A pointer event's id, whichever DOM binding typed the event (virtual_dom's
+   Browser_types reads it as a JS number, jsoo's Dom_html as an int). */
+let pointer_id = (evt): int => {
+  let id: float = Js_of_ocaml.Js.Unsafe.coerce(evt)##.pointerId;
+  int_of_float(id);
+};
 
 // Checkpoint writes are debounced per app: a model is persisted once the app
 // has been idle this long, never per message.
@@ -142,7 +152,7 @@ let schedule_checkpoint =
           Bonsai.Effect.Expert.handle(~on_exn=raise, save(checkpoint));
         };
       }),
-      checkpoint_delay_ms,
+      Js_of_ocaml.Js.float(checkpoint_delay_ms),
     );
   Stdlib.Hashtbl.replace(checkpoint_timers, id, timer);
 };
@@ -442,8 +452,8 @@ module M: Projector = {
       | None => Effect.Ignore
       | Some(_) =>
         let target = target_of(evt);
-        if (JsUtil.hasPointerCapture(target, evt##.pointerId)) {
-          JsUtil.releasePointerCapture(target, evt##.pointerId);
+        if (JsUtil.hasPointerCapture(target, pointer_id(evt))) {
+          JsUtil.releasePointerCapture(target, pointer_id(evt));
         };
         let committed = resize_committed^;
         let (cols, rows) = (resize_cols^, resize_rows^);
@@ -460,9 +470,9 @@ module M: Projector = {
         ~attrs=[
           Attr.classes(["html-proj-resize", ...clss]),
           Attr.on_pointerdown(
-            (evt: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.pointerEvent)) => {
+            evt => {
             let target = target_of(evt);
-            JsUtil.setPointerCapture(target, evt##.pointerId);
+            JsUtil.setPointerCapture(target, pointer_id(evt));
             let (x, y) = client_pos(evt);
             resize_anchor :=
               Some({
