@@ -67,8 +67,8 @@ let label_form = (label: Exp.t): label_form =>
   };
 
 /* A malformed label stays malformed in the elaboration. Elaborating it drops
-   the MultiHole and parentheses around it, and without them the `a` of
-   (`a`)=1 would be a label that statics never saw. */
+   the MultiHole around it and evaluating it drops the parentheses, and without
+   either the `a` of (`a`)=1 would be a label that statics never saw. */
 let malformed_label_elab = (~label: Exp.t, label_elab: Exp.t): Exp.t => {
   term: MultiHole([Exp(label_elab)]),
   annotation: label.annotation,

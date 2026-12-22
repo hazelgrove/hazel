@@ -1482,9 +1482,9 @@ and uexp_to_info_map =
         | _ => ty
         };
       };
+      let e1_ty = whnf_dot(info_e1.elab_syn_ty);
       let available_labels = {
-        let ty = whnf_dot(info_e1.elab_syn_ty);
-        switch (ty.term) {
+        switch (e1_ty.term) {
         | Prod(ts) =>
           List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst)
         | List({ term: Prod(ts), _ }) =>
@@ -1536,6 +1536,7 @@ and uexp_to_info_map =
               elab_e2,
             ),
             m
+            |> append_mark_exp(_, e2, [BadLabel(Exp(e2))])
             |> set_label_sort_exp(_, e2, true)
             |> set_dot_labels_exp(_, e2, available_labels),
           );
@@ -1549,25 +1550,7 @@ and uexp_to_info_map =
           info_e2.probe_targets,
         ]);
 
-      let (ty, m) = {
-        switch (info_e1.elab_syn_ty.term, info_e2.elab_syn_ty.term) {
-        | (Unknown(_), Label(name)) =>
-          // This is so that the statics will result in Unknown(Internal)
-          let ty =
-            Prod([
-              TupLabel(
-                Label(name) |> Typ.temp,
-                Unknown(Internal) |> Typ.temp,
-              )
-              |> Typ.temp,
-            ])
-            |> Typ.temp;
-          let (_, _, m) = go(~ana=ty, e1, m);
-          (ty, m);
-        | _ => (whnf_dot(info_e1.elab_syn_ty), m)
-        };
-      };
-      switch (ty.term) {
+      switch (e1_ty.term) {
       | Prod(ts) =>
         let labels =
           List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst);
@@ -1599,21 +1582,12 @@ and uexp_to_info_map =
               m,
             )
           };
-        | Missing =>
-          add(
-            ~elab_term=dot_elab,
-            ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-            ~marks=[],
-            ~dot_labels=available_labels,
-            ~co_ctx=dot_co_ctx,
-            ~probe_targets=dot_probe_targets,
-            m,
-          )
+        | Missing
         | Malformed =>
           add(
             ~elab_term=dot_elab,
             ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-            ~marks=[BadLabel(Exp(e2))],
+            ~marks=[],
             ~dot_labels=available_labels,
             ~co_ctx=dot_co_ctx,
             ~probe_targets=dot_probe_targets,
@@ -1651,7 +1625,8 @@ and uexp_to_info_map =
               m,
             )
           };
-        | Missing =>
+        | Missing
+        | Malformed =>
           add(
             ~elab_term=dot_elab,
             ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
@@ -1661,17 +1636,34 @@ and uexp_to_info_map =
             ~probe_targets=dot_probe_targets,
             m,
           )
-        | Malformed =>
-          add(
-            ~elab_term=dot_elab,
-            ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-            ~marks=[BadLabel(Exp(e2))],
-            ~dot_labels=available_labels,
-            ~co_ctx=dot_co_ctx,
-            ~probe_targets=dot_probe_targets,
-            m,
-          )
         };
+      | Unknown(_) =>
+        /* An unknown type is consistent with a tuple, whatever the label. A
+           name also says which field, so e1 is analyzed again against a
+           tuple that has it. */
+        let m =
+          switch (label_form) {
+          | Name(name) =>
+            let field =
+              TupLabel(
+                Label(name) |> Typ.temp,
+                Unknown(Internal) |> Typ.temp,
+              )
+              |> Typ.temp;
+            let (_, _, m) = go(~ana=Prod([field]) |> Typ.temp, e1, m);
+            m;
+          | Missing
+          | Malformed => m
+          };
+        add(
+          ~elab_term=dot_elab,
+          ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
+          ~marks=[],
+          ~dot_labels=available_labels,
+          ~co_ctx=dot_co_ctx,
+          ~probe_targets=dot_probe_targets,
+          m,
+        );
       | List({ term: Unknown(_), _ }) =>
         add(
           ~elab_term=dot_elab,
@@ -1682,7 +1674,25 @@ and uexp_to_info_map =
           ~probe_targets=dot_probe_targets,
           m,
         )
-      | _ =>
+      /* The other known types are no tuple. They are listed so that a new
+         type has to be placed here, as a tuple, an unknown or neither. */
+      | List(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | Arrow(_)
+      | Sum(_)
+      | ExplicitNonlabel
+      | Label(_)
+      | TupLabel(_)
+      | Parens(_)
+      | Projector(_)
+      | Rec(_)
+      | Poly(_)
+      | ProofOf(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Sig(_) =>
         add(
           ~elab_term=dot_elab,
           ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
