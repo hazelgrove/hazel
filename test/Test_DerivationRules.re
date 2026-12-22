@@ -46,7 +46,41 @@ let test_e_eq_t = () => {
   wrong(E_Eq_T, "1 == 2 \\=/ True", ["1 \\=/ 1", "2 \\=/ 2"]);
 };
 
+let test_binder_annotations = () => {
+  /* The repro of the finding, then the same binder annotated correctly. */
+  let let_pair = ann => "[] |- let (x : " ++ ann ++ ", y) = (1, True) in x";
+  let prems = [
+    "[] |- (1, True) => Num * Bool",
+    "[(x : Num), (y : Bool)] |- x => Num",
+  ];
+  wrong(S_LetPair, let_pair("Bool") ++ " => Num", prems);
+  correct(S_LetPair, let_pair("Num") ++ " => Num", prems);
+
+  let prems = ["[] |- 1 : Num", "[x : Num] |- x : Num"];
+  wrong(T_Let, "[] |- (let (x : Bool) = 1 in x) : Num", prems);
+  correct(T_Let, "[] |- (let (x : Num) = 1 in x) : Num", prems);
+  correct(T_Let, "[] |- (let x = 1 in x) : Num", prems);
+
+  let prems = ["[x : Num] |- x : Num"];
+  wrong(T_Fun, "[] |- (fun (x : Bool) -> x) : (Num -> Num)", prems);
+  correct(T_Fun, "[] |- (fun (x : Num) -> x) : (Num -> Num)", prems);
+
+  /* Evaluation does not look at annotations. */
+  correct(
+    E_Let,
+    "(let (x : Bool) = 1 in x) \\=/ 1",
+    ["1 \\=/ 1", "1 \\=/ 1"],
+  );
+};
+
 let tests = (
   "DerivationRules",
-  [test_case("E_Eq_T compares its numbers", `Quick, test_e_eq_t)],
+  [
+    test_case("E_Eq_T compares its numbers", `Quick, test_e_eq_t),
+    test_case(
+      "binder annotations are checked",
+      `Quick,
+      test_binder_annotations,
+    ),
+  ],
 );

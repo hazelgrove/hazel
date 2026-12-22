@@ -358,6 +358,27 @@ let go_test = (map: map, test: test): option(failure) => {
       };
     | ExpVar(s) => Var(go(s)) |> Drv.Exp.fresh
     | HasType(e, t) => HasType(go(e), go(t)) |> Drv.Exp.fresh
+    | Binds({ term: LookUpPat(x), _ }, { term: LookUpTyp(t), _ }) =>
+      let (spec_x, _) as specced_x = lookup(x);
+      let specced_t = lookup(t);
+      let t = typ_of_specced(specced_t);
+      let rec name = p =>
+        switch (Drv.Pat.term_of(p)) {
+        | Var(x) => x
+        | Parens(p) => name(p)
+        | Cast(p, ann) =>
+          Drv.Typ.eq(ann, t, ~skip_hole=false)
+            ? name(p)
+            : raise(Failure(NotEqual((spec_x, Typ(ann)), specced_t)))
+        | Hole(_)
+        | Quote(_)
+        | InjL(_)
+        | InjR(_)
+        | Pair(_) => raise(Failure(FailUnbox(specced_x, Pat(Var))))
+        };
+      let x = name(pat_of_specced(specced_x));
+      HasType(Var(x) |> Drv.Exp.fresh, t) |> Drv.Exp.fresh;
+    | Binds(_) => raise(Unreachable)
     | Type(t) => Type(go(t)) |> Drv.Exp.fresh
     | Fix(p, e) => Fix(go(p), go(e)) |> Drv.Exp.fresh
     | Subst(e, p, e') => Drv.Exp.subst(go(e), go(p), go(e'))

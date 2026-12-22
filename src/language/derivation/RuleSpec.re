@@ -423,10 +423,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
       ],
       tests:
         T.[
-          EqCtx(
-            UnboxCtx(gamma'),
-            Cons(HasType(ExpVar(UnboxPatVar(x)), t_def), UnboxCtx(gamma)),
-          ),
+          EqCtx(UnboxCtx(gamma'), Cons(Binds(x, t_def), UnboxCtx(gamma))),
           Subset(UnboxCtx(delta), UnboxCtx(gamma)),
         ],
     }
@@ -445,10 +442,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
       prems: [has(gamma, e_def, t_def), has(gamma', e_body, t)],
       tests:
         T.[
-          EqCtx(
-            UnboxCtx(gamma'),
-            Cons(HasType(ExpVar(UnboxPatVar(x)), t_def), UnboxCtx(gamma)),
-          ),
+          EqCtx(UnboxCtx(gamma'), Cons(Binds(x, t_def), UnboxCtx(gamma))),
         ],
     }
   | S_Let => {
@@ -456,10 +450,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
       prems: [syn(gamma, e_def, t_def), syn(gamma', e_body, t)],
       tests:
         T.[
-          EqCtx(
-            UnboxCtx(gamma'),
-            Cons(HasType(ExpVar(UnboxPatVar(x)), t_def), UnboxCtx(gamma)),
-          ),
+          EqCtx(UnboxCtx(gamma'), Cons(Binds(x, t_def), UnboxCtx(gamma))),
         ],
     }
   | A_Let => {
@@ -467,10 +458,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
       prems: [syn(gamma, e_def, t_def), ana(gamma', e_body, t)],
       tests:
         T.[
-          EqCtx(
-            UnboxCtx(gamma'),
-            Cons(HasType(ExpVar(UnboxPatVar(x)), t_def), UnboxCtx(gamma)),
-          ),
+          EqCtx(UnboxCtx(gamma'), Cons(Binds(x, t_def), UnboxCtx(gamma))),
         ],
     }
   | E_Let => {
@@ -483,10 +471,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
       prems: [has(gamma', e_body, t_out)],
       tests:
         T.[
-          EqCtx(
-            UnboxCtx(gamma'),
-            Cons(HasType(ExpVar(UnboxPatVar(x)), t_in), UnboxCtx(gamma)),
-          ),
+          EqCtx(UnboxCtx(gamma'), Cons(Binds(x, t_in), UnboxCtx(gamma))),
         ],
     }
   | T_FunAnn_TV => {
@@ -494,10 +479,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
       prems: [type_(delta, t_in), has(gamma', e_body, t_out)],
       tests:
         T.[
-          EqCtx(
-            UnboxCtx(gamma'),
-            Cons(HasType(ExpVar(UnboxPatVar(x)), t_in), UnboxCtx(gamma)),
-          ),
+          EqCtx(UnboxCtx(gamma'), Cons(Binds(x, t_in), UnboxCtx(gamma))),
           Subset(UnboxCtx(delta), UnboxCtx(gamma)),
         ],
     }
@@ -506,10 +488,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
       prems: [syn(gamma', e_body, t_out)],
       tests:
         T.[
-          EqCtx(
-            UnboxCtx(gamma'),
-            Cons(HasType(ExpVar(UnboxPatVar(x)), t_in), UnboxCtx(gamma)),
-          ),
+          EqCtx(UnboxCtx(gamma'), Cons(Binds(x, t_in), UnboxCtx(gamma))),
         ],
     }
   | A_FunAnn => {
@@ -517,10 +496,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
       prems: [ana(gamma', e_body, t_out)],
       tests:
         T.[
-          EqCtx(
-            UnboxCtx(gamma'),
-            Cons(HasType(ExpVar(UnboxPatVar(x)), t_in), UnboxCtx(gamma)),
-          ),
+          EqCtx(UnboxCtx(gamma'), Cons(Binds(x, t_in), UnboxCtx(gamma))),
         ],
     }
   | A_FunAnn_GT => {
@@ -532,10 +508,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
       ],
       tests:
         T.[
-          EqCtx(
-            UnboxCtx(gamma'),
-            Cons(HasType(ExpVar(UnboxPatVar(x)), t_in'), UnboxCtx(gamma)),
-          ),
+          EqCtx(UnboxCtx(gamma'), Cons(Binds(x, t_in'), UnboxCtx(gamma))),
         ],
     }
   | T_Fun => {
@@ -543,10 +516,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
       prems: [has(gamma', e_body, t_out)],
       tests:
         T.[
-          EqCtx(
-            UnboxCtx(gamma'),
-            Cons(HasType(ExpVar(UnboxPatVar(x)), t_in), UnboxCtx(gamma)),
-          ),
+          EqCtx(UnboxCtx(gamma'), Cons(Binds(x, t_in), UnboxCtx(gamma))),
         ],
     }
   | A_Fun => {
@@ -554,10 +524,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
       prems: [ana(gamma', e_body, t_out)],
       tests:
         T.[
-          EqCtx(
-            UnboxCtx(gamma'),
-            Cons(HasType(ExpVar(UnboxPatVar(x)), t_in), UnboxCtx(gamma)),
-          ),
+          EqCtx(UnboxCtx(gamma'), Cons(Binds(x, t_in), UnboxCtx(gamma))),
         ],
     }
   | A_Fun_GT => {
@@ -568,10 +535,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
       ],
       tests:
         T.[
-          EqCtx(
-            UnboxCtx(gamma'),
-            Cons(HasType(ExpVar(UnboxPatVar(x)), t_in), UnboxCtx(gamma)),
-          ),
+          EqCtx(UnboxCtx(gamma'), Cons(Binds(x, t_in), UnboxCtx(gamma))),
         ],
     }
   | V_Fun => {
@@ -659,10 +623,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
         T.[
           EqCtx(
             UnboxCtx(gamma'),
-            Cons(
-              HasType(ExpVar(UnboxPatVar(y)), t2),
-              Cons(HasType(ExpVar(UnboxPatVar(x)), t1), UnboxCtx(gamma)),
-            ),
+            Cons(Binds(y, t2), Cons(Binds(x, t1), UnboxCtx(gamma))),
           ),
         ],
     }
@@ -673,10 +634,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
         T.[
           EqCtx(
             UnboxCtx(gamma'),
-            Cons(
-              HasType(ExpVar(UnboxPatVar(y)), t2),
-              Cons(HasType(ExpVar(UnboxPatVar(x)), t1), UnboxCtx(gamma)),
-            ),
+            Cons(Binds(y, t2), Cons(Binds(x, t1), UnboxCtx(gamma))),
           ),
         ],
     }
@@ -691,10 +649,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
         T.[
           EqCtx(
             UnboxCtx(gamma'),
-            Cons(
-              HasType(ExpVar(UnboxPatVar(y)), t2),
-              Cons(HasType(ExpVar(UnboxPatVar(x)), t1), UnboxCtx(gamma)),
-            ),
+            Cons(Binds(y, t2), Cons(Binds(x, t1), UnboxCtx(gamma))),
           ),
         ],
     }
@@ -705,10 +660,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
         T.[
           EqCtx(
             UnboxCtx(gamma'),
-            Cons(
-              HasType(ExpVar(UnboxPatVar(y)), t2),
-              Cons(HasType(ExpVar(UnboxPatVar(x)), t1), UnboxCtx(gamma)),
-            ),
+            Cons(Binds(y, t2), Cons(Binds(x, t1), UnboxCtx(gamma))),
           ),
         ],
     }
@@ -723,10 +675,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
         T.[
           EqCtx(
             UnboxCtx(gamma'),
-            Cons(
-              HasType(ExpVar(UnboxPatVar(y)), t2),
-              Cons(HasType(ExpVar(UnboxPatVar(x)), t1), UnboxCtx(gamma)),
-            ),
+            Cons(Binds(y, t2), Cons(Binds(x, t1), UnboxCtx(gamma))),
           ),
         ],
     }
@@ -840,14 +789,8 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
       ],
       tests:
         T.[
-          EqCtx(
-            UnboxCtx(gamma'),
-            Cons(HasType(ExpVar(UnboxPatVar(x)), t1), UnboxCtx(gamma)),
-          ),
-          EqCtx(
-            UnboxCtx(gamma''),
-            Cons(HasType(ExpVar(UnboxPatVar(y)), t2), UnboxCtx(gamma)),
-          ),
+          EqCtx(UnboxCtx(gamma'), Cons(Binds(x, t1), UnboxCtx(gamma))),
+          EqCtx(UnboxCtx(gamma''), Cons(Binds(y, t2), UnboxCtx(gamma))),
         ],
     }
   | S_Case => {
@@ -859,14 +802,8 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
       ],
       tests:
         T.[
-          EqCtx(
-            UnboxCtx(gamma'),
-            Cons(HasType(ExpVar(UnboxPatVar(x)), t1), UnboxCtx(gamma)),
-          ),
-          EqCtx(
-            UnboxCtx(gamma''),
-            Cons(HasType(ExpVar(UnboxPatVar(y)), t2), UnboxCtx(gamma)),
-          ),
+          EqCtx(UnboxCtx(gamma'), Cons(Binds(x, t1), UnboxCtx(gamma))),
+          EqCtx(UnboxCtx(gamma''), Cons(Binds(y, t2), UnboxCtx(gamma))),
         ],
     }
   | S_Case_GT => {
@@ -879,14 +816,8 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
       ],
       tests:
         T.[
-          EqCtx(
-            UnboxCtx(gamma'),
-            Cons(HasType(ExpVar(UnboxPatVar(x)), t1), UnboxCtx(gamma)),
-          ),
-          EqCtx(
-            UnboxCtx(gamma''),
-            Cons(HasType(ExpVar(UnboxPatVar(y)), t2), UnboxCtx(gamma)),
-          ),
+          EqCtx(UnboxCtx(gamma'), Cons(Binds(x, t1), UnboxCtx(gamma))),
+          EqCtx(UnboxCtx(gamma''), Cons(Binds(y, t2), UnboxCtx(gamma))),
           EqTyp(t', Glb(t1', t2')),
         ],
     }
@@ -899,14 +830,8 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
       ],
       tests:
         T.[
-          EqCtx(
-            UnboxCtx(gamma'),
-            Cons(HasType(ExpVar(UnboxPatVar(x)), t1), UnboxCtx(gamma)),
-          ),
-          EqCtx(
-            UnboxCtx(gamma''),
-            Cons(HasType(ExpVar(UnboxPatVar(y)), t2), UnboxCtx(gamma)),
-          ),
+          EqCtx(UnboxCtx(gamma'), Cons(Binds(x, t1), UnboxCtx(gamma))),
+          EqCtx(UnboxCtx(gamma''), Cons(Binds(y, t2), UnboxCtx(gamma))),
         ],
     }
   | A_Case_GT => {
@@ -919,14 +844,8 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
       ],
       tests:
         T.[
-          EqCtx(
-            UnboxCtx(gamma'),
-            Cons(HasType(ExpVar(UnboxPatVar(x)), t1), UnboxCtx(gamma)),
-          ),
-          EqCtx(
-            UnboxCtx(gamma''),
-            Cons(HasType(ExpVar(UnboxPatVar(y)), t2), UnboxCtx(gamma)),
-          ),
+          EqCtx(UnboxCtx(gamma'), Cons(Binds(x, t1), UnboxCtx(gamma))),
+          EqCtx(UnboxCtx(gamma''), Cons(Binds(y, t2), UnboxCtx(gamma))),
         ],
     }
   | E_Case_L => {
@@ -949,10 +868,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
       prems: [type_(delta, t), has(gamma', e, t)],
       tests:
         T.[
-          EqCtx(
-            UnboxCtx(gamma'),
-            Cons(HasType(ExpVar(UnboxPatVar(x)), t), UnboxCtx(gamma)),
-          ),
+          EqCtx(UnboxCtx(gamma'), Cons(Binds(x, t), UnboxCtx(gamma))),
           Subset(UnboxCtx(delta), UnboxCtx(gamma)),
         ],
     }
@@ -960,12 +876,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
       concl: has(gamma, Fix(x, e), t),
       prems: [has(gamma', e, t)],
       tests:
-        T.[
-          EqCtx(
-            UnboxCtx(gamma'),
-            Cons(HasType(ExpVar(UnboxPatVar(x)), t), UnboxCtx(gamma)),
-          ),
-        ],
+        T.[EqCtx(UnboxCtx(gamma'), Cons(Binds(x, t), UnboxCtx(gamma)))],
     }
   | E_Fix => {
       concl: eval(Fix(x, e_body), v),

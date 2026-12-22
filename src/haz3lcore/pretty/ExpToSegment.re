@@ -1804,6 +1804,10 @@ let rec drv_formula_to_pretty
     let+ e = go(e, Exp)
     and+ t = go(t, Typ);
     [mk_form(Parens, id, [e @ [mk_form(TypeAsc, id, [])] @ t])];
+  | Binds(x, t) =>
+    let+ x = go(x, Exp)
+    and+ t = go(t, Typ);
+    [mk_form(Parens, id, [x @ [mk_form(TypeAsc, id, [])] @ t])];
   | Type(t) =>
     let+ t = go(t, Typ);
     [mk_form(Valid, id, [t])];

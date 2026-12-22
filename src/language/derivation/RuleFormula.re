@@ -39,6 +39,9 @@ module M =
     | UnboxTPatVar(t(tpat_t, 'b)): term(Var.t, 'b)
     | ExpVar(t(Var.t, 'b)): term(exp_t, 'b)
     | HasType(t(exp_t, 'b), t(typ_t, 'b)): term(exp_t, 'b)
+    /* The hypothesis [x : t] that a binder [x] of type [t] adds to the
+       context. If [x] is annotated, the annotation must be [t]. */
+    | Binds(t(pat_t, 'b), t(typ_t, 'b)): term(exp_t, 'b)
     | Type(t(typ_t, 'b)): term(exp_t, 'b)
     | Fix(t(pat_t, 'b), t(exp_t, 'b)): term(exp_t, 'b)
     | Subst(t(exp_t, 'b), t(Var.t, 'b), t(exp_t, 'b)): term(exp_t, 'b)
@@ -107,6 +110,7 @@ and get_symbols_term: type a. term(a) => list(string) =
   | UnboxTPatVar(a) => get_symbols(a)
   | ExpVar(a) => get_symbols(a)
   | HasType(a, b) => get_symbols(a) @ get_symbols(b)
+  | Binds(a, b) => get_symbols(a) @ get_symbols(b)
   | Type(a) => get_symbols(a)
   | Fix(a, b) => get_symbols(a) @ get_symbols(b)
   | Subst(a, b, c) => get_symbols(a) @ get_symbols(b) @ get_symbols(c)
@@ -156,6 +160,7 @@ module M_Id = {
     | UnboxTPatVar(a) => UnboxTPatVar(a |> tag)
     | ExpVar(a) => ExpVar(a |> tag)
     | HasType(a, b) => HasType(a |> tag, b |> tag)
+    | Binds(a, b) => Binds(a |> tag, b |> tag)
     | Type(a) => Type(a |> tag)
     | Fix(a, b) => Fix(a |> tag, b |> tag)
     | Subst(a, b, c) => Subst(a |> tag, b |> tag, c |> tag)
