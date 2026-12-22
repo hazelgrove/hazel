@@ -236,7 +236,11 @@ let delete_to_line_start = (z: t, ~root): option(t) => {
         Option.is_some(in_multiline_comment)
           ? Zipper.Caret.set(Outer, z) : z;
       row_start(Zipper.generalized_neighbors(z))
-        ? Some(z)
+        /* Inside the row's first token, only its start is left to delete */
+        ? switch (z.caret) {
+          | Inner(idx) => Zipper.extend(select_chars(idx + 1), z)
+          | Outer => Some(z)
+          }
         : Zipper.extend(
             step =>
               Zipper.do_until(Select.by(ByToken, step, Left), row_start),

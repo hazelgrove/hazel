@@ -4075,6 +4075,16 @@ let char_selection_tests = [
       @ [Select(Resize(Line(Right)))],
     ~goal="if hel§lo¦\nthen 1 else 2",
   ),
+  test(
+    ~name="Delete to line start from inside its first word",
+    ~acts=mk("let x = 1 in\nhel¦lo + 1") @ [Destruct(Line(Left))],
+    ~goal="let x = 1 in\n¦lo + 1",
+  ),
+  test(
+    ~name="Delete to line start from inside the program's first word",
+    ~acts=mk("hel¦lo + 1") @ [Destruct(Line(Left))],
+    ~goal="¦lo + 1",
+  ),
   /* Extending moves only the focus: the starting point stays put, even
    * when the focus crosses it within one token. */
   test(
