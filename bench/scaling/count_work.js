@@ -9,9 +9,9 @@
 // after coverage starts, so this has to run before the bundle loads.
 
 "use strict";
+const { realpathSync } = require("node:fs");
 const { Session } = require("node:inspector");
 const { setFlagsFromString } = require("node:v8");
-const { resolve } = require("node:path");
 const { pathToFileURL } = require("node:url");
 
 // Ids end in bits drawn once per process, and polymorphic hashes of syntax see
@@ -42,7 +42,8 @@ function post(method, params = {}) {
 post("enable");
 post("startPreciseCoverage", { callCount: true, detailed: true });
 
-const bundle = pathToFileURL(resolve(process.argv[1])).href;
+// V8 names a script by its real path, whatever symlinks led node to it.
+const bundle = pathToFileURL(realpathSync(process.argv[1])).href;
 globalThis.takeWork = () => {
   const { result } = post("takePreciseCoverage"); // resets the counts
   const script = result.find((s) => s.url === bundle);
