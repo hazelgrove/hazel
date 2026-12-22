@@ -104,6 +104,39 @@ let misspelled_modifier = () =>
     ),
   );
 
+/* Both formatting commands leave the built-in slide as it ships, with each
+   description on the line above its action. */
+let slide_is_formatted = () => {
+  let zipper =
+    Haz3lcore.PersistentZipper.unpersist(
+      Web.ShortcutConfiguration.source,
+      ~root=Exp,
+    );
+  let print = Haz3lcore.Printer.of_zipper(~holes="");
+  let after = f =>
+    Test_Editing.perform(zipper, [Haz3lcore.Action.Format(f)]) |> print;
+  let slide = print(zipper);
+  check(string, "Tidy Spacing", slide, after(TidySpacing));
+  check(string, "Reformat", slide, after(Reformat));
+  let lines = String.split_lines(slide) |> List.map(~f=String.strip);
+  List.iter(Web.ShortcutAction.all, ~f=a =>
+    Option.iter(Web.ShortcutAction.description(a), ~f=description =>
+      check(
+        bool,
+        "described above its field: " ++ Web.ShortcutAction.label(a),
+        true,
+        List.findi(lines, ~f=(_, line) =>
+          String.equal(line, "# " ++ description ++ " #")
+        )
+        |> Option.bind(~f=((i, _)) => List.nth(lines, i + 1))
+        |> Option.exists(
+             ~f=String.is_substring(~substring=Web.ShortcutAction.label(a)),
+           ),
+      )
+    )
+  );
+};
+
 let tests = [
   (
     "ShortcutConfiguration.expected_type",
@@ -123,6 +156,11 @@ let tests = [
         "misspelling a modifier keeps the other keys",
         `Quick,
         misspelled_modifier,
+      ),
+      test_case(
+        "the built-in slide is formatted, with its descriptions",
+        `Quick,
+        slide_is_formatted,
       ),
       test_case(
         "deleting an action keeps the other keys",

@@ -51,8 +51,9 @@ let shortcut_theme = (): Exp.t => {
 };
 
 /* Puts the description of each action that has one in a comment on the line
-   above its field. Done on the segment, after it is laid out: a term built
-   here has no place for a comment. */
+   above its field. Done on the segment, as a term built here has no place for
+   a comment, and before it is laid out, so that Reformat leaves the slide as
+   it is. */
 let with_descriptions: Haz3lcore.Segment.t => Haz3lcore.Segment.t = {
   open Haz3lcore;
   let described =
@@ -97,8 +98,7 @@ let with_descriptions: Haz3lcore.Segment.t => Haz3lcore.Segment.t = {
         )
         |> end_line
       : seg;
-  seg =>
-    Segment.map_deep(describe_fields, seg) |> Indentation.reindent_segment;
+  Segment.map_deep(describe_fields);
 };
 
 let source = {
@@ -112,8 +112,8 @@ let source = {
     ~settings=ExpToSegment.Settings.editable(~inline=false),
     exp,
   )
-  |> PrettySegment.prettify
   |> with_descriptions
+  |> PrettySegment.prettify
   |> Zipper.unzip(~direction=Left)
   |> PersistentZipper.persist;
 };
