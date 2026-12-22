@@ -95,6 +95,15 @@ let misspelled_action = () => keys_survive(~edit=("Fold =", "Fodl ="));
 let deleted_action = () =>
   keys_survive(~edit=({|Fold = ^^keybinding(Bound([Alt], "f")),|}, ""));
 
+/* An unknown modifier must not leave the bare key bound: F alone would fold. */
+let misspelled_modifier = () =>
+  keys_survive(
+    ~edit=(
+      {|Fold = ^^keybinding(Bound([Alt]|},
+      {|Fold = ^^keybinding(Bound([Atl]|},
+    ),
+  );
+
 let tests = [
   (
     "ShortcutConfiguration.expected_type",
@@ -109,6 +118,11 @@ let tests = [
         "misspelling an action keeps the other keys",
         `Quick,
         misspelled_action,
+      ),
+      test_case(
+        "misspelling a modifier keeps the other keys",
+        `Quick,
+        misspelled_modifier,
       ),
       test_case(
         "deleting an action keeps the other keys",
