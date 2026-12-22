@@ -38,9 +38,9 @@ no longer the PR's head (a re-run of an old run) leaves the comment alone.
 Once the check has finished green, no comment means nothing significant was
 found in what was compared, not that everything was compared. A head whose
 harness crashes or hangs where the base's ran counts as significant, but a
-harness that fails on the base (editor profiling included), or that does not
-build on either side, leaves its measurement uncompared without a comment of
-its own. The job summary says what was not compared. A red check means the
+harness that fails on the base (editor profiling included), or that cannot be
+built for one of the sides, leaves its measurement uncompared without a comment
+of its own. The job summary says what was not compared. A red check means the
 tooling broke, and then nothing is commented. Forks get the check but not the
 comment.
 
