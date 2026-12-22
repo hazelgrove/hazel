@@ -403,12 +403,8 @@ let parts_of_piece = (p: Piece.t): Segment.t =>
 let split_parts = (d: Direction.t, z: t): t => {
   let (l, r) = z.relatives.siblings;
   let put = (caret, siblings) => {
-    ...z,
+    ...update_siblings(_ => siblings, z),
     caret,
-    relatives: {
-      ...z.relatives,
-      siblings,
-    },
   };
   /* [n] characters of [parts] are left of the caret */
   let rec split_at = (l, n, parts) =>
@@ -483,12 +479,8 @@ let join_exponents = (~across=true, z: t): t => {
     join_exponents_of_segment(r),
   );
   let put = (caret, siblings) => {
-    ...z,
+    ...update_siblings(_ => siblings, z),
     caret,
-    relatives: {
-      ...z.relatives,
-      siblings,
-    },
   };
   let length = p =>
     Option.value_map(Piece.token_of(p), ~default=0, ~f=Token.length);
