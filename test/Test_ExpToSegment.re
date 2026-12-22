@@ -629,6 +629,72 @@ let tests = (
         );
       },
     ),
+    /* A multihole around one term prints as that term, so in every sort it
+       takes that term's parentheses and no others. */
+    test_case(
+      "Multiholes around one term take its parentheses",
+      `Quick,
+      () => {
+        let check_print = (expected, exp) =>
+          check(string, expected, expected, print_seg(exp_to_segment(exp)));
+
+        let x = Exp.fresh(Var("x"));
+        let int = n => Exp.fresh(Atom(Int(Bigint.of_int(n))));
+        let one = e => Exp.fresh(MultiHole([Exp(e)]));
+        let times = e => Exp.fresh(BinOp(Int(Times), e, int(3)));
+        check_print("x * 3", times(one(x)));
+        check_print(
+          "(1 + 2) * 3",
+          times(one(Exp.fresh(BinOp(Int(Plus), int(1), int(2))))),
+        );
+
+        let var = x => Pat.fresh(Var(x));
+        let one = p => Pat.fresh(MultiHole([Pat(p)]));
+        let cons = (p1, p2) => Pat.fresh(Cons(p1, p2));
+        let bind = p => Exp.fresh(Let(p, x, x));
+        check_print(
+          "let a:: b = x in x",
+          bind(cons(one(var("a")), var("b"))),
+        );
+        check_print(
+          "let (a:: b):: c = x in x",
+          bind(cons(one(cons(var("a"), var("b"))), var("c"))),
+        );
+
+        let var = x => Typ.fresh(Var(TyVar.of_written(x)));
+        let multihole = xs => Typ.fresh(Unknown(Hole(MultiHole(xs))));
+        let arrow = (t1, t2) => Typ.fresh(Arrow(t1, t2));
+        let from = t => Exp.fresh(Asc(x, arrow(t, var("C"))));
+        check_print("x:A -> C", from(multihole([Typ(var("A"))])));
+        check_print(
+          "x:(A -> B) -> C",
+          from(multihole([Typ(arrow(var("A"), var("B")))])),
+        );
+        check_print(
+          "x:(A  B) -> C",
+          from(multihole([Typ(var("A")), Typ(var("B"))])),
+        );
+        /* A type pattern has no precedence of its own, and a stranded prefix
+           operator is not part of the one term. */
+        check_print(
+          "x:(t) -> C",
+          from(
+            multihole([TPat(TPat.fresh(Var(TyVar.of_written("t"))))]),
+          ),
+        );
+        let stranded = multihole([Typ(var("A"))]);
+        check_print(
+          "x:(-A) -> C",
+          from({
+            ...stranded,
+            annotation: {
+              ...stranded.annotation,
+              lexeme: Some("-"),
+            },
+          }),
+        );
+      },
+    ),
     /* A pattern's annotation is parenthesized only where its type would
        otherwise run into what follows: a fun's `->` is an arrow's token. */
     test_case("Pattern annotations print stably", `Quick, () =>
