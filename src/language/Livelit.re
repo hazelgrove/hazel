@@ -190,7 +190,10 @@ module Emotion: BuiltinLivelit = {
   let view = (model: model_t, send_action) => {
     let n = model;
     /* Calculate mouth curvature from the model value */
-    let smile = (100.0 -. Bigint.to_float(n)) /. 100.0 *. 50.0 -. 25.0;
+    /* Clamped to the slider's range: the model can be any integer, and the
+       mouth leaves the face outside of it. */
+    let level = Float.max(0.0, Float.min(100.0, Bigint.to_float(n)));
+    let smile = (100.0 -. level) /. 100.0 *. 50.0 -. 25.0;
     let pathData =
       "M60 130 Q100 " ++ sprintf("%.1f", 130.0 -. smile) ++ " 140 130";
 
