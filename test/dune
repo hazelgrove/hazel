@@ -115,12 +115,17 @@
  (deps
   (alias test-linkage)))
 
+(cram
+ (applies_to test_slow_parse)
+ (deps ../src/CLI/cli.bc.js ../src/CLI/polyfill.js))
+
 ; The script tests that test-quick runs; runtest finds them by itself.
 
 (alias
  (name test-quick)
  (deps
   (alias test-linkage)
+  (alias test_slow_parse)
   (alias ../scripts/test_gen_bisect_exclude)))
 
 ; The exit statuses of the built command line tool.
