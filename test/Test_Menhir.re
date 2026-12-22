@@ -1379,9 +1379,7 @@ let shrink_and_convert_group = {
         `Quick,
         () => {
           let shrunk = ref([]);
-          MenhirParser.AST.shrink_ident("日", s =>
-            shrunk := [s, ...shrunk^]
-          );
+          MenhirParser.AST.shrink_ident("日", s => shrunk := [s, ...shrunk^]);
           check(list(string), "shrinks", ["x"], shrunk^);
         },
       ),

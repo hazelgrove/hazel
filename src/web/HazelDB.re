@@ -302,12 +302,7 @@ let kv_load_all = (callback: list((string, string)) => unit): unit =>
       (key, value, acc) => [(key, value), ...acc],
       [],
       pairs => {
-        cache :=
-          List.fold_left(
-            ~f=(m, (k, v)) => Util.Maps.StringMap.set(m, ~key=k, ~data=v),
-            ~init=Util.Maps.StringMap.empty,
-            pairs,
-          );
+        cache := Util.Maps.StringMap.of_list(pairs);
         committed := cache^;
         recover_journal();
         /* Hand back the recovered view, not the pre-recovery `pairs`. */

@@ -89,12 +89,73 @@ let tests = (
           elaborate(parse_exp("type T = +A+B(Int) in B(2) == B(1)")),
         );
         evaluation_test(
+          "Different constructors with payloads of different types, ==",
+          bool(false),
+          elaborate(
+            parse_exp("type T = +A(Int)+B(Bool) in A(1) == B(true)"),
+          ),
+        );
+        evaluation_test(
+          "Different constructors with payloads of different types, !=",
+          bool(true),
+          elaborate(
+            parse_exp("type T = +A(Int)+B(Bool) in A(1) != B(true)"),
+          ),
+        );
+        evaluation_test(
           "Indet Variables in sum constructors",
           ~ignore_constructor_types=true,
           parse_exp("C(x) == C(x)"),
           elaborate(parse_exp("type T = +C(Int) in C(x) == C(x)")),
         );
       },
+    ),
+    test_case(
+      "== and float patterns compare bits, ==. is IEEE",
+      `Quick,
+      () => {
+        let evaluates_to = (expected, src) =>
+          evaluation_test(src, bool(expected), elaborate(parse_exp(src)));
+        evaluates_to(true, "nan == nan");
+        evaluates_to(true, "0.0 /. 0.0 == nan");
+        evaluates_to(true, "-nan == nan");
+        evaluates_to(false, "0.0 !=. -0.0");
+        evaluates_to(true, "nan !=. nan");
+        evaluates_to(false, "0.0 == -0.0");
+        evaluates_to(true, "-0.0 == -0.0");
+        evaluates_to(false, "[0.0] == [-0.0]");
+        evaluates_to(false, "nan ==. nan");
+        evaluates_to(true, "0.0 ==. -0.0");
+        evaluates_to(
+          false,
+          "case 0.0 *. -1.0 | 0.0 => true | _ => false end",
+        );
+        evaluates_to(
+          true,
+          "case 0.0 *. -1.0 | -0.0 => true | _ => false end",
+        );
+        evaluates_to(
+          false,
+          "let nz = -1.0 in case nz | -0.0 => true | _ => false end",
+        );
+      },
+    ),
+    test_case("The stepper matches float patterns by bits", `Quick, () =>
+      List.iter(
+        ~f=
+          ((expected, src)) =>
+            check(
+              step_limited,
+              src,
+              LimitedCompleted((bool(expected), EvaluatorState.empty)),
+              full_small_step_reduction(elaborate(parse_exp(src))),
+            ),
+        [
+          (false, "case 0.0 *. -1.0 | 0.0 => true | _ => false end"),
+          (true, "case 0.0 *. -1.0 | -0.0 => true | _ => false end"),
+          (true, "case 0.0 | 0.0 => true | _ => false end"),
+        ],
+      )
     ),
     test_case(
       "Polymorphic Equality Type Inconsistency Dynamics",
@@ -156,6 +217,40 @@ let tests = (
               "type T2 = +A(Int->Int)+B in let b1 : ? = B in b1 == b1",
             ),
           ),
+        );
+        /* A generic sum instantiated with a function type: the stored
+           constructor types must be instantiated too, or the guard misses
+           the function and different constructors are judged unequal. The
+           comparison is incomparable, so it is stuck rather than decided. */
+        let generic_sum =
+          "let a = typfun X -> fun (x : X) -> let y : +A(X)+B(X) = A(x) in y in "
+          ++ "let b = typfun X -> fun (x : X) -> let y : +A(X)+B(X) = B(x) in y in ";
+        let stuck = (msg, s) =>
+          check(
+            Alcotest.bool,
+            msg,
+            true,
+            switch (DHExp.term_of(parse_and_evaluate(s))) {
+            | BinOp(Poly(Equals), _, _) => true
+            /* Anything else means `==` was decided (a Bool) or the term
+               evaluated to some other form, neither of which is stuck. */
+            | _ => false
+            },
+          );
+        stuck(
+          "Generic sum at a function type, different constructors",
+          generic_sum
+          ++ "a@<Int -> Int>(fun x -> x) == b@<Int -> Int>(fun x -> x)",
+        );
+        stuck(
+          "Generic sum at a function type, same constructor",
+          generic_sum
+          ++ "a@<Int -> Int>(fun x -> x) == a@<Int -> Int>(fun x -> x)",
+        );
+        evaluation_test(
+          "Generic sum at Int, different constructors",
+          bool(false),
+          elaborate(parse_exp(generic_sum ++ "a@<Int>(1) == b@<Int>(2)")),
         );
       },
     ),

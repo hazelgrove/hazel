@@ -12,7 +12,7 @@ let trim_non_content: Segment.t => Segment.t =
   List.filter_map(
     ~f=
       fun
-      | Piece.Grout({shape: Concave, _}) => None
+      | Piece.Grout({ shape: Concave, _ }) => None
       | Secondary(s) when Secondary.is_space(s) => None
       | p => Some(p),
   );
@@ -41,11 +41,7 @@ let compute_context =
     | [] => List.rev(acc)
     | [x, ...rest] =>
       let effective_prev = last_contentful;
-      let next =
-        switch (rest) {
-        | [] => None
-        | [n, ..._] => Some(n)
-        };
+      let next = List.hd(rest);
       let effective_next = find_effective_next(rest);
       let new_last_contentful =
         switch (x) {
@@ -79,7 +75,7 @@ let rec shallow_complete_segment = (seg: Segment.t): Segment.t => {
       List.rev([
         Piece.Tile({
           ...t,
-          shards: List.init(Tile.arity(t), ~f=i => i),
+          shards: List.range(0, Tile.arity(t)),
           children: t.children @ [shallow_complete_segment(rest)],
           /* Note: Potentially wrong number of children */
         }),
@@ -170,7 +166,7 @@ let has_content = (seg: Segment.t): bool =>
  * we expect the next rule at the same level, not more body content. */
 let is_complete_case_rule_with_body = (p: Piece.t): bool =>
   switch (p) {
-  | Tile({shards, children, _} as t) when Tile.is_case_rule(t) =>
+  | Tile({ shards, children, _ } as t) when Tile.is_case_rule(t) =>
     /* Complete = has both shards [0, 1] */
     shards == [0, 1]
     /* Body is children[1], check if it has content */
@@ -187,13 +183,6 @@ let is_complete_case_rule_with_body = (p: Piece.t): bool =>
 let is_module_semi = (p: Piece.t): bool =>
   switch (p) {
   | Tile(t) when Tile.is_semi(t) => Tile.mold(t).out == Sort.Mod
-  | _ => false
-  };
-
-/* Check if piece is convex grout (hole for missing expression/pattern) */
-let is_convex_grout = (p: Piece.t): bool =>
-  switch (p) {
-  | Grout({shape: Convex, _}) => true
   | _ => false
   };
 
@@ -284,7 +273,7 @@ let rec go =
               | (_, Some(next)) when Piece.is_case_rule(next) => base
               | (_, None) => base
               /* If next is linebreak but eff_next is None, effectively at end */
-              | _ when effective_next == None => base
+              | _ when Option.is_none(effective_next) => base
               | (_, Some(p)) when Piece.is_infix_delimiter_op_prefix(p) =>
                 /* Special case for kw prefixes */
                 base
@@ -462,7 +451,7 @@ let walk_columns =
     | Secondary(w) when Secondary.is_linebreak(w) => col := 0
     | Secondary(w) when is_multiline_comment(w) =>
       let text = on_comment(w, col^);
-      col := Token.columns(Util.ListUtil.last(String.split(text, ~on='\n')));
+      col := Token.columns(List.last_exn(String.split(text, ~on='\n')));
     | Secondary(w) => col := col^ + Secondary.columns(w)
     | Grout(_)
     | Projector(_) => col := col^ + 1

@@ -271,15 +271,14 @@ let weave =
       ~f=Language.ProjectorKind.of_name_opt,
     );
   let trigger_is_refractor = (trigger: string): bool =>
-    switch (trigger_kind(trigger)) {
-    | Some(kind) => Language.ProjectorKind.is_refractor(kind)
-    | None => false
-    };
+    Option.exists(
+      trigger_kind(trigger),
+      ~f=Language.ProjectorKind.is_refractor,
+    );
   let trigger_is_projector = (trigger: string): bool =>
-    switch (trigger_kind(trigger)) {
-    | Some(kind) => !Language.ProjectorKind.is_refractor(kind)
-    | None => false
-    };
+    Option.exists(trigger_kind(trigger), ~f=kind =>
+      !Language.ProjectorKind.is_refractor(kind)
+    );
   let rec weave_seg = (seg: Segment.t): Segment.t => {
     switch (weave_trigger(seg)) {
     | Some((head, rest)) =>
@@ -313,7 +312,7 @@ let weave =
           Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []),
           ...tail,
         ];
-      | [Tile({children: [[Tile(unit_tile)]], _} as ap_tile), ...rest]
+      | [Tile({ children: [[Tile(unit_tile)]], _ } as ap_tile), ...rest]
           when
             Tile.is_paren_shaped(ap_tile)
             && Tile.is_empty_tuple_shaped(unit_tile)
@@ -554,7 +553,10 @@ let parsed_of_text =
        spliced separators (leading/trailing ;) fail the wrap parse and
        fall back — they are small. */
     switch (attempt(~materialize, "{" ++ String.strip(text) ++ "}")) {
-    | Some({segment: [Tile({children: [inner], _} as bt)], refractors})
+    | Some({
+        segment: [Tile({ children: [inner], _ } as bt)],
+        refractors,
+      })
         when Tile.has_label(bt, ["{", "}"]) =>
       Ok({
         segment: inner,

@@ -233,16 +233,16 @@ let equality =
     | (_, Asc(x, _)) when ignore_ascriptions => exp'(e1, x)
     | (Filter(_, x), _) when ignore_filters => exp'(x, e2)
     | (_, Filter(_, x)) when ignore_filters => exp'(e1, x)
-    | (Tuple([{term: TupLabel(_), _} as field]), TupLabel(_))
+    | (Tuple([{ term: TupLabel(_), _ } as field]), TupLabel(_))
         when labeled_field_as_tuple =>
       exp'(field, e2)
-    | (TupLabel(_), Tuple([{term: TupLabel(_), _} as field]))
+    | (TupLabel(_), Tuple([{ term: TupLabel(_), _ } as field]))
         when labeled_field_as_tuple =>
       exp'(e1, field)
-    | (TupLabel({term: ExplicitNonlabel, _}, e1), _)
+    | (TupLabel({ term: ExplicitNonlabel, _ }, e1), _)
         when ignore_explicit_unlabelling =>
       exp'(e1, e2)
-    | (_, TupLabel({term: ExplicitNonlabel, _}, e2))
+    | (_, TupLabel({ term: ExplicitNonlabel, _ }, e2))
         when ignore_explicit_unlabelling =>
       exp'(e1, e2)
 
@@ -280,7 +280,7 @@ let equality =
             let* env1 = env1;
             let v = Environment.lookup(env1, x);
             switch (v) {
-            | Some({term: Var(v), _}) when String.equal(v, x) => None
+            | Some({ term: Var(v), _ }) when String.equal(v, x) => None
             | _ => v
             };
           };
@@ -288,7 +288,7 @@ let equality =
             let* env2 = env2;
             let v = Environment.lookup(env2, y);
             switch (v) {
-            | Some({term: Var(v), _}) when String.equal(v, y) => None
+            | Some({ term: Var(v), _ }) when String.equal(v, y) => None
             | _ => v
             };
           };
@@ -324,10 +324,7 @@ let equality =
         let* env2 = env2;
         Environment.lookup(env2, y);
       };
-      switch (lookup2) {
-      | Some(v2) => exp'(e1, v2)
-      | None => false
-      };
+      Option.exists(lookup2, ~f=v2 => exp'(e1, v2));
 
     // Wrappers otherwise: compare.
     | (DynamicErrorHole(x, err1), DynamicErrorHole(y, err2)) =>
@@ -454,7 +451,7 @@ let equality =
     | (Deferral(_), ExplicitNonlabel) when nonlabel_as_underscore => true
     | (Deferral(pos1), Deferral(pos2)) => pos1 == pos2
     | (Deferral(_), _) => false
-    | (Atom(c1), Atom(c2)) => atom(c1) == atom(c2)
+    | (Atom(c1), Atom(c2)) => Atom.same(atom(c1), atom(c2))
     | (Atom(_), _) => false
     | (Label(l1), Label(l2)) => String.equal(l1, l2)
     | (Label(_), _) => false
@@ -630,16 +627,16 @@ let equality =
     | (_, Projector(_, x)) when ignore_projectors => pat'(p1, x)
     | (Asc(x, _), _) when ignore_ascriptions => pat'(x, p2)
     | (_, Asc(x, _)) when ignore_ascriptions => pat'(p1, x)
-    | (Tuple([{term: TupLabel(_), _} as field]), TupLabel(_))
+    | (Tuple([{ term: TupLabel(_), _ } as field]), TupLabel(_))
         when labeled_field_as_tuple =>
       pat'(field, p2)
-    | (TupLabel(_), Tuple([{term: TupLabel(_), _} as field]))
+    | (TupLabel(_), Tuple([{ term: TupLabel(_), _ } as field]))
         when labeled_field_as_tuple =>
       pat'(p1, field)
-    | (TupLabel({term: ExplicitNonlabel, _}, x), _)
+    | (TupLabel({ term: ExplicitNonlabel, _ }, x), _)
         when ignore_explicit_unlabelling =>
       pat'(x, p2)
-    | (_, TupLabel({term: ExplicitNonlabel, _}, x))
+    | (_, TupLabel({ term: ExplicitNonlabel, _ }, x))
         when ignore_explicit_unlabelling =>
       pat'(p1, x)
 
@@ -701,24 +698,25 @@ let equality =
       Some(Alphas.empty)
     | (Wild, Wild) => Some(Alphas.empty)
     | (Wild, _) => None
-    | (Atom(c1), Atom(c2)) when atom(c1) == atom(c2) => Some(Alphas.empty)
+    | (Atom(c1), Atom(c2)) when Atom.same(atom(c1), atom(c2)) =>
+      Some(Alphas.empty)
     | (Atom(_), _) => None
     | (Label(l1), Label(l2)) when String.equal(l1, l2) => Some(Alphas.empty)
     | (Label(_), _) => None
     | (Tuple(xs1), Tuple(xs2)) when List.length(xs1) == List.length(xs2) =>
-      ListUtil.fold_left_opt(
+      OptUtil.fold_left_opt(
         (alphas, (x, y)) =>
           pat'(x, y) |> Option.map(~f=Alphas.combine(_, alphas)),
-        Alphas.empty,
         List.zip_exn(xs1, xs2),
+        Alphas.empty,
       )
     | (Tuple(_), _) => None
     | (ListLit(xs1), ListLit(xs2)) when List.length(xs1) == List.length(xs2) =>
-      ListUtil.fold_left_opt(
+      OptUtil.fold_left_opt(
         (alphas, (x, y)) =>
           pat'(x, y) |> Option.map(~f=Alphas.combine(_, alphas)),
-        Alphas.empty,
         List.zip_exn(xs1, xs2),
+        Alphas.empty,
       )
     | (ListLit(_), _) => None
     | (Cons(p1, p2), Cons(p3, p4)) =>
@@ -763,16 +761,16 @@ let equality =
     | (_, Parens(x)) when ignore_parens => typ'(t1, x)
     | (Projector(_, x), _) when ignore_projectors => typ'(x, t2)
     | (_, Projector(_, x)) when ignore_projectors => typ'(t1, x)
-    | (Prod([{term: TupLabel(_), _} as field]), TupLabel(_))
+    | (Prod([{ term: TupLabel(_), _ } as field]), TupLabel(_))
         when labeled_field_as_tuple =>
       typ'(field, t2)
-    | (TupLabel(_), Prod([{term: TupLabel(_), _} as field]))
+    | (TupLabel(_), Prod([{ term: TupLabel(_), _ } as field]))
         when labeled_field_as_tuple =>
       typ'(t1, field)
-    | (TupLabel({term: ExplicitNonlabel, _}, t1), _)
+    | (TupLabel({ term: ExplicitNonlabel, _ }, t1), _)
         when ignore_explicit_unlabelling =>
       typ'(t1, t2)
-    | (_, TupLabel({term: ExplicitNonlabel, _}, t2))
+    | (_, TupLabel({ term: ExplicitNonlabel, _ }, t2))
         when ignore_explicit_unlabelling =>
       typ'(t1, t2)
 
@@ -1003,7 +1001,7 @@ let equality =
       : bool => {
     let exp' = exp(alphas_exp, alphas_typ);
     switch (f1, f2) {
-    | (Filter({pat: pat1, act: act1}), Filter({pat: pat2, act: act2})) =>
+    | (Filter({ pat: pat1, act: act1 }), Filter({ pat: pat2, act: act2 })) =>
       exp'(pat1, pat2) && act1 == act2
     | (Filter(_), _) => false
     | (Residue(_), Residue(_)) => f1 == f2
@@ -1193,13 +1191,13 @@ let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
    structural equality. */
 let with_annotations = (eq: equality): equality => {
   let lift: 'a. ('a => Any.t, ('a, 'a) => bool, 'a, 'a) => bool =
-    (wrap, cmp, a, b) =>
-      IdTagged.with_annotation_trace(
-        ~trace=x => annotation_trace(wrap(x)),
-        ~eq=cmp,
-        a,
-        b,
-      );
+      (wrap, cmp, a, b) =>
+    IdTagged.with_annotation_trace(
+      ~trace=x => annotation_trace(wrap(x)),
+      ~eq=cmp,
+      a,
+      b,
+    );
   {
     exp: lift(e => Exp(e), eq.exp),
     pat: lift(p => Pat(p), eq.pat),
