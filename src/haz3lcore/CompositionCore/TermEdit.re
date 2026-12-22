@@ -127,9 +127,8 @@ let find_module_containing_item =
           switch (Exp.term_of(e)) {
           | Module(items) =>
             switch (
-              ListUtil.findi_opt(
-                (item: Mod.t) => Id.equal(Mod.rep_id(item), target_item_id),
-                items,
+              List.findi(items, ~f=(_, item: Mod.t) =>
+                Id.equal(Mod.rep_id(item), target_item_id)
               )
             ) {
             | Some((idx, _)) =>
@@ -334,7 +333,7 @@ let rec trailing_secondary_of = (e: Exp.t): list(Secondary.t) => {
     | Ap(_, _, e2) => trailing_secondary_of(e2)
     | Tuple(es)
     | ListLit(es) =>
-      switch (ListUtil.last_opt(es)) {
+      switch (List.last(es)) {
       | Some(last) => trailing_secondary_of(last)
       | None => []
       }
@@ -569,9 +568,8 @@ let find_match_containing_arm_by_body =
           switch (Exp.term_of(e)) {
           | Match(scrutinee, arms) =>
             switch (
-              ListUtil.findi_opt(
-                ((_, body)) => Id.equal(Exp.rep_id(body), target_body_id),
-                arms,
+              List.findi(arms, ~f=(_, (_, body)) =>
+                Id.equal(Exp.rep_id(body), target_body_id)
               )
             ) {
             | Some((idx, _)) =>
@@ -599,9 +597,8 @@ let find_match_containing_arm_by_pat =
           switch (Exp.term_of(e)) {
           | Match(scrutinee, arms) =>
             switch (
-              ListUtil.findi_opt(
-                ((pat, _)) => Id.equal(Pat.rep_id(pat), target_pat_id),
-                arms,
+              List.findi(arms, ~f=(_, (pat, _)) =>
+                Id.equal(Pat.rep_id(pat), target_pat_id)
               )
             ) {
             | Some((idx, _)) =>
@@ -777,9 +774,8 @@ let find_list_containing_element =
           switch (Exp.term_of(e)) {
           | ListLit(elements) =>
             switch (
-              ListUtil.findi_opt(
-                el => Id.equal(Exp.rep_id(el), target_element_id),
-                elements,
+              List.findi(elements, ~f=(_, el) =>
+                Id.equal(Exp.rep_id(el), target_element_id)
               )
             ) {
             | Some((idx, _)) =>
@@ -886,9 +882,8 @@ let find_tuple_containing_element =
           switch (Exp.term_of(e)) {
           | Tuple(elements) =>
             switch (
-              ListUtil.findi_opt(
-                el => Id.equal(Exp.rep_id(el), target_element_id),
-                elements,
+              List.findi(elements, ~f=(_, el) =>
+                Id.equal(Exp.rep_id(el), target_element_id)
               )
             ) {
             | Some((idx, _)) =>
@@ -1075,13 +1070,11 @@ let update_pattern =
             | Module(items) =>
               /* Check if any ModLet has the target pattern */
               let target_idx =
-                ListUtil.findi_opt(
-                  (item: Mod.t) =>
-                    switch (item.term) {
-                    | ModLet(pat, _) => Id.equal(Pat.rep_id(pat), target_id)
-                    | _ => false
-                    },
-                  items,
+                List.findi(items, ~f=(_, item: Mod.t) =>
+                  switch (item.term) {
+                  | ModLet(pat, _) => Id.equal(Pat.rep_id(pat), target_id)
+                  | _ => false
+                  }
                 );
               switch (target_idx) {
               | Some((idx, target_item)) =>

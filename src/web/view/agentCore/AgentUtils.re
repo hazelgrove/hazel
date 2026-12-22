@@ -116,14 +116,14 @@ let llm_context_snapshot_text =
 let format_cursor_context =
     (z: Zipper.t, info_map: Language.StaticsBase.Map.t): string => {
   switch (Indicated.ci_of(z, info_map)) {
-  | Some(InfoExp({ana, ctx, elab_syn_ty, _})) =>
+  | Some(InfoExp({ ana, ctx, elab_syn_ty, _ })) =>
     let expected = ErrorPrint.Print.typ(ana);
     let synthesized = ErrorPrint.Print.typ(elab_syn_ty);
     let ctx_entries =
       Language.Ctx.filter_shadowed(ctx).entries
       |> List.filter_map(~f=(entry: Language.Ctx.entry) =>
            switch (entry) {
-           | VarEntry({name, typ, _}) =>
+           | VarEntry({ name, typ, _ }) =>
              Some(name ++ " : " ++ ErrorPrint.Print.typ(typ))
            | _ => None
            }
@@ -132,7 +132,7 @@ let format_cursor_context =
       switch (ctx_entries) {
       | [] => "none"
       | entries =>
-        let shown = Util.ListUtil.take(10, entries);
+        let shown = List.take(entries, 10);
         let suffix =
           List.length(entries) > 10
             ? " (+" ++ string_of_int(List.length(entries) - 10) ++ " more)"
@@ -145,13 +145,13 @@ let format_cursor_context =
     ++ synthesized
     ++ "\nVariables in scope: "
     ++ vars_str;
-  | Some(InfoPat({ana, ctx, _})) =>
+  | Some(InfoPat({ ana, ctx, _ })) =>
     let expected = ErrorPrint.Print.typ(ana);
     let ctx_entries =
       Language.Ctx.filter_shadowed(ctx).entries
       |> List.filter_map(~f=(entry: Language.Ctx.entry) =>
            switch (entry) {
-           | ConstructorEntry({name, typ, _}) =>
+           | ConstructorEntry({ name, typ, _ }) =>
              Some(name ++ " : " ++ ErrorPrint.Print.typ(typ))
            | _ => None
            }
@@ -159,7 +159,7 @@ let format_cursor_context =
     let ctors_str =
       switch (ctx_entries) {
       | [] => "none"
-      | entries => String.concat(~sep=", ", Util.ListUtil.take(10, entries))
+      | entries => String.concat(~sep=", ", List.take(entries, 10))
       };
     "Pattern expected type: "
     ++ expected

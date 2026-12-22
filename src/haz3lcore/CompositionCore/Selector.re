@@ -342,7 +342,7 @@ let pat_head_matches = (name: string, pat: Pat.t): bool =>
   | Some(n) when String.equal(n, name) => true
   | _ =>
     switch (Pat.term_of(pat)) {
-    | Ap({term: Constructor(cname, _), _}, _)
+    | Ap({ term: Constructor(cname, _), _ }, _)
         when String.equal(cname, name) =>
       true
     | Constructor(cname, _) when String.equal(cname, name) => true
@@ -1223,7 +1223,7 @@ let resolve_sem = (steps: sem_selector, root: Exp.t): list(match_result) => {
     | [MatchDelimiter("("), ...rest] =>
       switch (Exp.term_of(current)) {
       | Tuple(items) => walk_seq_spine(items, current, rest)
-      | Parens({term: Tuple(items), _} as inner) =>
+      | Parens({ term: Tuple(items), _ } as inner) =>
         walk_seq_spine(items, inner, rest)
       | _ => []
       }
@@ -1639,7 +1639,7 @@ let resolve_sem = (steps: sem_selector, root: Exp.t): list(match_result) => {
       let seen = Stdlib.Hashtbl.create(List.length(all));
       List.filter(
         ~f=
-          ({focused_id, _}) =>
+          ({ focused_id, _ }) =>
             if (Stdlib.Hashtbl.mem(seen, focused_id)) {
               false;
             } else {
@@ -2095,7 +2095,7 @@ let resolve_sem = (steps: sem_selector, root: Exp.t): list(match_result) => {
     let seen = Stdlib.Hashtbl.create(List.length(all));
     List.filter(
       ~f=
-        ({focused_id, _}) =>
+        ({ focused_id, _ }) =>
           if (Stdlib.Hashtbl.mem(seen, focused_id)) {
             false;
           } else {
@@ -2457,7 +2457,7 @@ let resolve_sem = (steps: sem_selector, root: Exp.t): list(match_result) => {
     let seen = Stdlib.Hashtbl.create(List.length(all));
     List.filter(
       ~f=
-        ({focused_id, _}) =>
+        ({ focused_id, _ }) =>
           if (Stdlib.Hashtbl.mem(seen, focused_id)) {
             false;
           } else {
@@ -2612,7 +2612,7 @@ let diagnose_no_match = (selector_str: string, root: Exp.t): string => {
           let probe = prefix @ [MatchFocus];
           let matches = resolve_sem(probe, root);
           switch (matches) {
-          | [{focused: FocusExp(e), _}, ..._] => e
+          | [{ focused: FocusExp(e), _ }, ..._] => e
           | _ => root
           };
         } else {
@@ -2637,7 +2637,7 @@ let diagnose_no_match = (selector_str: string, root: Exp.t): string => {
           let probe = prefix @ [MatchFocus];
           let matches = resolve_sem(probe, root);
           switch (matches) {
-          | [{focused: FocusExp(e), _}, ..._] => e
+          | [{ focused: FocusExp(e), _ }, ..._] => e
           | _ => root
           };
         } else {

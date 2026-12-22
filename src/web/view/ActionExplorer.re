@@ -19,12 +19,12 @@ open Haz3lcore;
    execute button, and result/error display. */
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type tier =
     | Selector
     | Original;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action_kind =
     | Update
     | Insert
@@ -36,7 +36,7 @@ module Model = {
     | SelectorInsertBefore
     | SelectorInsertAfter;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type target =
     | Definition
     | Body
@@ -44,13 +44,13 @@ module Model = {
     | BindingClause
     | TypeAnnotation;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type direction =
     | Before
     | After;
 
   /* Read sub-kinds for the Original tier (path-based) */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type read_kind =
     | GetSyntax
     | GetStatics
@@ -58,14 +58,14 @@ module Model = {
     | GetCompleteness;
 
   /* Read sub-kinds for the Selector tier */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type selector_read_kind =
     | SelSyntax
     | SelStatics
     | SelContext
     | SelCanonical;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     tier,
     action_kind,
@@ -162,7 +162,7 @@ module Model = {
 };
 
 module Update = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | SetTier(Model.tier)
     | SetActionKind(Model.action_kind)
@@ -248,7 +248,10 @@ module View = {
         ~on_change: string => Ui_effect.t(unit),
       ) =>
     select(
-      ~attrs=[Attr.class_(clss), Attr.on_change((_, v) => on_change(v))],
+      ~attrs=[
+        Attr.class_(clss),
+        Attr.on_change_js_of_ocaml((_, v) => on_change(v)),
+      ],
       List.map(
         ~f=
           ((v, label)) =>
@@ -276,17 +279,17 @@ module View = {
         Attr.type_("text"),
         Attr.placeholder(placeholder),
         Attr.value(value),
-        Attr.on_input((_, v) => on_input(v)),
+        Attr.on_input_js_of_ocaml((_, v) => on_input(v)),
         /* Stop propagation so typing doesn't trigger editor keybindings */
-        Attr.on_keydown(evt => {
+        Attr.on_keydown_js_of_ocaml(evt => {
           Js_of_ocaml.Dom_html.stopPropagation(evt);
           Effect.Ignore;
         }),
-        Attr.on_keypress(evt => {
+        Attr.on_keypress_js_of_ocaml(evt => {
           Js_of_ocaml.Dom_html.stopPropagation(evt);
           Effect.Ignore;
         }),
-        Attr.on_keyup(evt => {
+        Attr.on_keyup_js_of_ocaml(evt => {
           Js_of_ocaml.Dom_html.stopPropagation(evt);
           Effect.Ignore;
         }),
@@ -524,7 +527,7 @@ module View = {
       div(
         ~attrs=[
           clss(["ae-execute"]),
-          Attr.on_click(_ => inject(Execute)),
+          Attr.on_click_js_of_ocaml(_ => inject(Execute)),
           Attr.title("Execute action"),
         ],
         [text("Run")],

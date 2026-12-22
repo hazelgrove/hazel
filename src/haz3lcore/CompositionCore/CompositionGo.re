@@ -4,10 +4,6 @@ open Language;
 open OptUtil.Syntax;
 open Poly;
 
-/* phase timers for the journal's perf lines */
-let build = (z, info_map) =>
-  PerfTimer.time("node-map", () => build(z, info_map));
-
 type node_map = HighLevelNodeMap.t;
 type node = HighLevelNodeMap.node;
 
@@ -29,7 +25,7 @@ module Local = {
        calling get_inner_term_id(curr_node_info, Body) will return the id of the body "100 + 200".
        */
       switch (node.info) {
-      | InfoExp({user_term: term, _}) =>
+      | InfoExp({ user_term: term, _ }) =>
         switch (Exp.term_of(term)) {
         | Let(pat, def, body) =>
           switch (inner_term) {
@@ -90,7 +86,7 @@ module Local = {
        the members), which must never be an edit target. */
     let is_module_member = (node: node): bool =>
       switch (node.info) {
-      | InfoExp({cls: Mod(_), _}) => true
+      | InfoExp({ cls: Mod(_), _ }) => true
       | _ => false
       };
 
@@ -140,14 +136,8 @@ module Local = {
       : option((Segment.t, option(Segment.t))) => {
     switch (action) {
     | Insert(_, _, _) =>
-      let* old_segment =
-        PerfTimer.time("diff/segment", () =>
-          segment_of_term(old_zipper, None, old_syntax)
-        );
-      let new_segment =
-        PerfTimer.time("diff/segment", () =>
-          segment_of_term(new_zipper, None, new_syntax)
-        );
+      let* old_segment = segment_of_term(old_zipper, None, old_syntax);
+      let new_segment = segment_of_term(new_zipper, None, new_syntax);
       Some((old_segment, new_segment));
     | Update(_, path, _)
     | Delete(_, path) =>
@@ -159,34 +149,17 @@ module Local = {
          raising. Historical bug: using [[path_to_id]] here raised
          "Path X not found in node map" after every successful delete,
          surfacing to the agent as a spurious tool-call failure. */
-      let old_statics =
-        PerfTimer.time("diff/statics", () => mk_statics(old_zipper));
-      let* old_node_map =
-        PerfTimer.time("diff/node-map", () =>
-          HighLevelNodeMap.build(old_zipper, old_statics)
-        );
-      let new_statics =
-        PerfTimer.time("diff/statics", () => mk_statics(new_zipper));
-      let* new_node_map =
-        PerfTimer.time("diff/node-map", () =>
-          HighLevelNodeMap.build(new_zipper, new_statics)
-        );
-      let old_target_id =
-        PerfTimer.time("diff/path", () => path_to_id(old_node_map, path));
+      let old_statics = mk_statics(old_zipper);
+      let* old_node_map = HighLevelNodeMap.build(old_zipper, old_statics);
+      let new_statics = mk_statics(new_zipper);
+      let* new_node_map = HighLevelNodeMap.build(new_zipper, new_statics);
+      let old_target_id = path_to_id(old_node_map, path);
       let* old_segment =
-        PerfTimer.time("diff/segment", () =>
-          segment_of_term(old_zipper, Some(old_target_id), old_syntax)
-        );
+        segment_of_term(old_zipper, Some(old_target_id), old_syntax);
       let new_segment =
-        switch (
-          PerfTimer.time("diff/path", () =>
-            path_to_id_opt(new_node_map, path)
-          )
-        ) {
+        switch (path_to_id_opt(new_node_map, path)) {
         | Some(new_target_id) =>
-          PerfTimer.time("diff/segment", () =>
-            segment_of_term(new_zipper, Some(new_target_id), new_syntax)
-          )
+          segment_of_term(new_zipper, Some(new_target_id), new_syntax)
         | None => None
         };
       Some((old_segment, new_segment));
@@ -195,14 +168,8 @@ module Local = {
     | SelectorInsertBefore(_, _)
     | SelectorInsertAfter(_, _) =>
       /* Selector-driven edits: diff the whole program */
-      let* old_segment =
-        PerfTimer.time("diff/segment", () =>
-          segment_of_term(old_zipper, None, old_syntax)
-        );
-      let new_segment =
-        PerfTimer.time("diff/segment", () =>
-          segment_of_term(new_zipper, None, new_syntax)
-        );
+      let* old_segment = segment_of_term(old_zipper, None, old_syntax);
+      let new_segment = segment_of_term(new_zipper, None, new_syntax);
       Some((old_segment, new_segment));
     };
   };
@@ -534,7 +501,7 @@ module Local = {
               ~of_def,
               ~of_body,
             );
-          PerfTimer.time("errors", () => ErrorPrint.all(initial_subtree));
+          ErrorPrint.all(initial_subtree);
         };
       let new_subtree =
         GeneralTreeUtils.subtree_of(
@@ -544,8 +511,7 @@ module Local = {
           ~of_def,
           ~of_body,
         );
-      let new_errors =
-        PerfTimer.time("errors", () => ErrorPrint.all(new_subtree));
+      let new_errors = ErrorPrint.all(new_subtree);
       if (List.length(new_errors) > List.length(initial_errors)) {
         Some(
           "Not applying the action you requested as it would have the following static error(s): "
@@ -567,27 +533,21 @@ module Local = {
     let pad_fusing_edges = (z: Zipper.t, seg: Segment.t): Segment.t => {
       let edge_token = (d: Direction.t, p: Piece.t): option(Token.t) =>
         switch (p) {
-        | Secondary({content: Whitespace(s) | Comment(s), _}) => Some(s)
+        | Secondary({ content: Whitespace(s) | Comment(s), _ }) => Some(s)
         | Grout(_)
         | Projector(_) => None
         | Tile(t) =>
-          let* shard =
-            d == Left
-              ? ListUtil.hd_opt(t.shards) : ListUtil.last_opt(t.shards);
+          let* shard = d == Left ? List.hd(t.shards) : List.last(t.shards);
           List.nth(Tile.label(t), shard);
         };
       let outer_token = (d: Direction.t): option(Token.t) => {
         let (l_sibs, r_sibs) = z.relatives.siblings;
-        switch (
-          d == Left ? ListUtil.last_opt(l_sibs) : ListUtil.hd_opt(r_sibs)
-        ) {
+        switch (d == Left ? List.last(l_sibs) : List.hd(r_sibs)) {
         | Some(p) => edge_token(Direction.toggle(d), p)
         | None =>
           let* a = Ancestors.parent(z.relatives.ancestors);
           let* shard =
-            d == Left
-              ? ListUtil.last_opt(fst(a.shards))
-              : ListUtil.hd_opt(snd(a.shards));
+            d == Left ? List.last(fst(a.shards)) : List.hd(snd(a.shards));
           List.nth(Ancestor.label(a), shard);
         };
       };
@@ -602,7 +562,7 @@ module Local = {
           content: Secondary.Whitespace(Token.space),
         });
       let seg_edge = (d: Direction.t, seg: Segment.t) => {
-        let* p = d == Left ? ListUtil.hd_opt(seg) : ListUtil.last_opt(seg);
+        let* p = d == Left ? List.hd(seg) : List.last(seg);
         edge_token(d, p);
       };
       let seg =
@@ -619,7 +579,7 @@ module Local = {
        the run's linebreak ids and allocate only missing pieces. */
     let is_linebreak = (p: Piece.t): bool =>
       switch (p) {
-      | Secondary({content: Whitespace(s), _}) =>
+      | Secondary({ content: Whitespace(s), _ }) =>
         String.equal(s, Token.linebreak)
       | _ => false
       };
@@ -649,7 +609,7 @@ module Local = {
                   || module_body
                   && (
                     switch (p) {
-                    | Secondary({content: Whitespace(_), _}) => true
+                    | Secondary({ content: Whitespace(_), _ }) => true
                     | _ => false
                     }
                   ) =>
@@ -697,13 +657,10 @@ module Local = {
              | `Tok(p) => [p]
              | `Run(left, run, right, witness) => {
                  let preserved =
-                   switch (
-                     Id.Map.find(old_runs, Piece.id(List.hd_exn(run)))
-                   ) {
-                   | Some((l, old, r)) =>
-                     l == witness && r == id(right) && old == run
-                   | None => false
-                   };
+                   Id.Map.find(old_runs, Piece.id(List.hd_exn(run)))
+                   |> Option.exists(~f=((l, old, r)) =>
+                        l == witness && r == id(right) && old == run
+                      );
                  if (preserved) {
                    run;
                  } else {
@@ -779,7 +736,7 @@ module Local = {
       };
     let is_space = (p: Piece.t): bool =>
       switch (p) {
-      | Secondary({content: Whitespace(w), _}) => w != Token.linebreak
+      | Secondary({ content: Whitespace(w), _ }) => w != Token.linebreak
       | _ => false
       };
     let is_mod_body = (t: Tile.t): bool =>
@@ -821,10 +778,7 @@ module Local = {
          separator collapse below. Holes INSIDE a member (e.g. `let x = ?`)
          have a non-separator neighbor and are kept. */
       let is_member_boundary = (tok: option(Piece.t)): bool =>
-        switch (tok) {
-        | None => true
-        | Some(t) => is_semi(t)
-        };
+        Option.for_all(tok, ~f=is_semi);
       let rec drop_hole_members = (prev_tok: option(Piece.t), ps) =>
         switch (ps) {
         | [] => []
@@ -935,13 +889,12 @@ module Local = {
     let normalize_top_level = (~before=?, z: Zipper.t): Zipper.t => {
       let after = Zipper.unselect_and_zip(z);
       let old =
-        Option.map(before, ~f=Zipper.unselect_and_zip)
-        |> Option.value(~default=[]);
+        Option.value_map(before, ~default=[], ~f=Zipper.unselect_and_zip);
       let next =
         after
         |> normalize_top_level_whitespace(~before=old)
         |> normalize_module_bodies(~before=old)
-        |> EditIdentity.restore(before == None ? after : old, _);
+        |> EditIdentity.restore(Option.is_none(before) ? after : old, _);
       Segment.ptr_eq(next, after)
         ? z
         : {
@@ -1102,17 +1055,16 @@ module Local = {
         root == Sort.Mod ? split_separators(code) : (None, code, None);
       switch (
         fast
-          ? PerfTimer.time("fast-parse", () =>
-              FastParse.of_text(
-                ~materialize=Triggers.invoked_projector,
-                ~collect_refractors=false,
-                ~root,
-                String.strip(core),
-              )
+          ? FastParse.of_text(
+              ~materialize=Triggers.invoked_projector,
+              ~collect_refractors=false,
+              ~root,
+              String.strip(core),
             )
           : None
       ) {
-      | Some(segment) when reserved_binder_garbage(code, segment) != None =>
+      | Some(segment)
+          when Option.is_some(reserved_binder_garbage(code, segment)) =>
         Error(
           Action.Failure.Composition_action_failure(
             "Inserted code does not parse as intended."
@@ -1147,25 +1099,22 @@ module Local = {
           } else {
             segment;
           };
+        /* Keep a generated terminal hole after the inserted separator
+           newline, matching the typing parser's fragment insertion. */
         let z' =
-          PerfTimer.time("splice", ()
-            /* Keep a generated terminal hole after the inserted separator
-               newline, matching the typing parser's fragment insertion. */
-            =>
-              Zipper.replace_selection(
-                Right,
-                pad_fusing_edges(
-                  z,
-                  EditIdentity.reuse(z.selection.content, segment),
-                ),
-                z,
-              )
-              |> Zipper.unselect
-              |> Zipper.remold_regrout(
-                   keep_edge_ws ? Left : Right,
-                   ~root=splice_root,
-                 )
-            );
+          Zipper.replace_selection(
+            Right,
+            pad_fusing_edges(
+              z,
+              EditIdentity.reuse(z.selection.content, segment),
+            ),
+            z,
+          )
+          |> Zipper.unselect
+          |> Zipper.remold_regrout(
+               keep_edge_ws ? Left : Right,
+               ~root=splice_root,
+             );
         Ok(z');
       | None =>
         if (fast) {
@@ -1197,10 +1146,9 @@ module Local = {
           ),
         );
       } else {
-        switch (
-          PerfTimer.time("typing-parse", () => Parser.to_segment(code, ~root))
-        ) {
-        | Some(segment) when reserved_binder_garbage(code, segment) != None =>
+        switch (Parser.to_segment(code, ~root)) {
+        | Some(segment)
+            when Option.is_some(reserved_binder_garbage(code, segment)) =>
           Error(
             Action.Failure.Composition_action_failure(
               "Inserted code does not parse as intended."
@@ -1209,15 +1157,13 @@ module Local = {
           )
         | Some(segment) =>
           Ok(
-            PerfTimer.time("splice", () =>
-              Zipper.insert_segment(
+            Zipper.insert_segment(
+              z,
+              pad_fusing_edges(
                 z,
-                pad_fusing_edges(
-                  z,
-                  EditIdentity.reuse(z.selection.content, segment),
-                ),
-                ~root=splice_root,
-              )
+                EditIdentity.reuse(z.selection.content, segment),
+              ),
+              ~root=splice_root,
             ),
           )
         | None =>
@@ -1436,10 +1382,8 @@ module Local = {
        static errors warn. */
     let finish = (new_z: Zipper.t) => {
       let new_info_map = mk_statics(new_z);
-      let old_errors =
-        PerfTimer.time("errors", () => ErrorPrint.all(initial_info_map));
-      let new_errors =
-        PerfTimer.time("errors", () => ErrorPrint.all(new_info_map));
+      let old_errors = ErrorPrint.all(initial_info_map);
+      let new_errors = ErrorPrint.all(new_info_map);
       if (List.length(new_errors) <= List.length(old_errors)) {
         Ok((new_z, None));
       } else if (PerformUtils.reserved_word_note(code) != "") {
@@ -1525,13 +1469,14 @@ module Local = {
       ) {
       | Error(e) => Error(e)
       | Ok(new_z) =>
-        if (Zipper.local_missing_shards(new_z) != []) {
+        if (!List.is_empty(Zipper.local_missing_shards(new_z))) {
           /* Incomplete binding (e.g. `let b = 2` without `in`): the pasted
              form parks its closer in the backpack and Dump can misplace it.
              Prefer the term-level insert, which completes the form; keep
              the paste result if TermEdit can't do better. */
           switch (TermEdit.insert_binding(initial_z, target_id, code, d)) {
-          | Some(z_te) when PerformUtils.parse_error_check(z_te) == None =>
+          | Some(z_te)
+              when Option.is_none(PerformUtils.parse_error_check(z_te)) =>
             finish(z_te)
           | _ => finish(new_z)
           };
@@ -1560,7 +1505,7 @@ module Local = {
          update_type_annotation (parse_typ + replace_typ_by_id). */
       let is_type_alias =
         switch (initial_node.info) {
-        | InfoExp({user_term: term, _}) =>
+        | InfoExp({ user_term: term, _ }) =>
           switch (Exp.term_of(term)) {
           | TyAlias(_, _, _) => true
           | _ => false
@@ -1589,14 +1534,12 @@ module Local = {
         };
       } else {
         switch (
-          PerfTimer.time("overwrite", () =>
-            PerformUtils.overwrite_term(
-              initial_z,
-              target_id,
-              code,
-              false,
-              syntax,
-            )
+          PerformUtils.overwrite_term(
+            initial_z,
+            target_id,
+            code,
+            false,
+            syntax,
           )
         ) {
         | Error(e) => Error(e)
@@ -1697,14 +1640,12 @@ module Local = {
       } else {
         let target_id = Utils.get_inner_term_id(Body, initial_node);
         switch (
-          PerfTimer.time("overwrite", () =>
-            PerformUtils.overwrite_term(
-              initial_z,
-              target_id,
-              code,
-              false,
-              syntax,
-            )
+          PerformUtils.overwrite_term(
+            initial_z,
+            target_id,
+            code,
+            false,
+            syntax,
           )
         ) {
         | Error(e) => Error(e)
@@ -1766,14 +1707,12 @@ module Local = {
                "Failed trying to rename all occurences of the pattern. Could not find the old pattern in the statics map.",
              );
         switch (
-          PerfTimer.time("overwrite", () =>
-            PerformUtils.overwrite_term(
-              initial_z,
-              target_id,
-              code,
-              false,
-              syntax,
-            )
+          PerformUtils.overwrite_term(
+            initial_z,
+            target_id,
+            code,
+            false,
+            syntax,
           )
         ) {
         | Error(e) => Error(e)
@@ -1815,7 +1754,7 @@ module Local = {
                  rewrite; any other bound-name count change makes old→new use
                  site mapping ambiguous, so reject rather than silently leaving
                  stale references. */
-              if (old_names != []
+              if (!List.is_empty(old_names)
                   && List.length(old_names) != List.length(new_names)) {
                 Error(
                   Action.Failure.Composition_action_failure(
@@ -1865,7 +1804,7 @@ module Local = {
                      spellings but paths stay consistent after follow-up edits
                      (see [[GeneralTreeUtils.get_refs_to_after_pattern_edit]]). */
                   let final_z =
-                    old_names == []
+                    List.is_empty(old_names)
                       ? new_z
                       : GeneralTreeUtils.update_use_sites_of_pat(
                           ~z=new_z,
@@ -1880,14 +1819,8 @@ module Local = {
                         );
                   /* Belt-and-suspenders: re-validate after the use-site rewrite;
                      anything the pre-checks missed must not grow the error count. */
-                  let initial_errors =
-                    PerfTimer.time("errors", () =>
-                      ErrorPrint.all(initial_info_map)
-                    );
-                  let final_errors =
-                    PerfTimer.time("errors", () =>
-                      ErrorPrint.all(mk_statics(final_z))
-                    );
+                  let initial_errors = ErrorPrint.all(initial_info_map);
+                  let final_errors = ErrorPrint.all(mk_statics(final_z));
                   if (List.length(final_errors) > List.length(initial_errors)) {
                     Error(
                       Action.Failure.Composition_action_failure(
@@ -2070,7 +2003,7 @@ module Local = {
       let term = MakeTerm.from_zip_for_sem(initial_z, ~root=Exp).term;
       switch (Selector.query_unique(selector, term)) {
       | Error(msg) => Error(Action.Failure.Composition_action_failure(msg))
-      | Ok({focused, focused_id, _}) =>
+      | Ok({ focused, focused_id, _ }) =>
         let parse_err = msg =>
           Error(
             Action.Failure.Composition_action_failure(
@@ -2131,7 +2064,7 @@ module Local = {
       let term = MakeTerm.from_zip_for_sem(initial_z, ~root=Exp).term;
       switch (Selector.query_unique(selector, term)) {
       | Error(msg) => Error(Action.Failure.Composition_action_failure(msg))
-      | Ok({focused, focused_id, _}) =>
+      | Ok({ focused, focused_id, _ }) =>
         let new_term =
           switch (focused) {
           | FocusExp(_) =>
@@ -2165,7 +2098,7 @@ module Local = {
       let term = MakeTerm.from_zip_for_sem(initial_z, ~root=Exp).term;
       switch (Selector.query_unique(selector, term)) {
       | Error(msg) => Error(Action.Failure.Composition_action_failure(msg))
-      | Ok({focused_id, _}) =>
+      | Ok({ focused_id, _ }) =>
         let (term_edit_result, kind) =
           if (TermEdit.is_case_arm(initial_z, focused_id)) {
             (
@@ -2684,11 +2617,9 @@ module Local = {
         ) {
         | Ok((new_z, warning)) =>
           Ok((
-            PerfTimer.time("normalize", () =>
-              PerformUtils.normalize_top_level(
-                ~before=z,
-                Materialize.all(new_z, ~root=Exp),
-              )
+            PerformUtils.normalize_top_level(
+              ~before=z,
+              Materialize.all(new_z, ~root=Exp),
             ),
             warning,
           ))
@@ -2699,7 +2630,7 @@ module Local = {
         /* an exception out of a structural action is OUR bug: dump the
            pre-action program and the action so it can be replayed in a test */
         Js_of_ocaml.(
-          Firebug.console##error_3(
+          Console.console##error_3(
             Js.string("[structural action] Failure: " ++ e),
             Js.string(Action.Structural.show(a)),
             Js.string(Printer.of_zipper(~holes="?", z)),
@@ -2750,13 +2681,7 @@ module Public = {
     };
   };
 
-  let go =
-    record_warning(
-      Local.go(
-        ~mk_statics=z => PerfTimer.time("statics", () => mk_statics(z)),
-        ~initial_info_map=None,
-      ),
-    );
+  let go = record_warning(Local.go(~mk_statics, ~initial_info_map=None));
   /* With the editor's statics for this zipper in hand (CachedStatics.
      for_zipper), both maps of the error check are computed the editor's
      way — same settings — so the comparison stays fair while the initial
@@ -2766,22 +2691,21 @@ module Public = {
     record_warning(
       Local.go(
         ~mk_statics=
-          z =>
-            PerfTimer.time("statics", () => {
-              /* The full record, computed with the editor's settings and
-                 offered: the editor's recompute for this program takes it
-                 instead of running statics again */
-              let full =
-                CachedStatics.init(
-                  ~settings,
-                  ~is_dynamic_term=false,
-                  ~stitch=x => x,
-                  ~root=Sort.Exp,
-                  z,
-                );
-              CachedStatics.offer(~settings, z, full);
-              full.info_map;
-            }),
+          z => {
+            /* The full record, computed with the editor's settings and
+               offered: the editor's recompute for this program takes it
+               instead of running statics again */
+            let full =
+              CachedStatics.init(
+                ~settings,
+                ~is_dynamic_term=false,
+                ~stitch=x => x,
+                ~root=Sort.Exp,
+                z,
+              );
+            CachedStatics.offer(~settings, z, full);
+            full.info_map;
+          },
         ~initial_info_map=Some(initial.info_map),
       ),
     );
