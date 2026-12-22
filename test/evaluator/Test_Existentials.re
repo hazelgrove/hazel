@@ -60,6 +60,19 @@ let test_witness_needs_standard_value = () => {
   check_obligation_count("the witness must be standard", 1, pm, proof);
 };
 
+let test_evaluated_disjunction_is_a_quantified_goal = () => {
+  let (pm, proof) =
+    run(
+      {|theorem t = false || (exists (k : Int) -> 2 * k == 6) proof evaluate; witness 3 => algebra true end in t|},
+    );
+  check_proven("an exists is the goal", pm, proof);
+  let (pm, proof) =
+    run(
+      {|theorem t = false || (forall (n : Int) -> n + 0 == n) proof evaluate; forall n => algebra true end in t|},
+    );
+  check_proven("a forall is the goal", pm, proof);
+};
+
 let test_witness_on_other_goal_is_marked = () => {
   let (pm, proof) =
     run({|theorem t = 1 == 1 proof witness 3 => rewrite refl end in t|});
@@ -132,6 +145,11 @@ let tests = (
       "witness: the value must be standard",
       `Quick,
       test_witness_needs_standard_value,
+    ),
+    test_case(
+      "evaluating `false || P` leaves a quantified P as the goal",
+      `Quick,
+      test_evaluated_disjunction_is_a_quantified_goal,
     ),
     test_case(
       "witness: a goal that isn't an exists is marked",
