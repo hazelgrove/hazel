@@ -61,14 +61,14 @@ let by_token = (d: Direction.t, z: t): option(t) =>
    and movement is normal until the caret exits the run. */
 let in_skippable_indent = (z: t): bool =>
   z.caret == Outer
-  && z.selection.content == []
+  && List.is_empty(z.selection.content)
   && (
     switch (z.relatives.siblings) {
     | (l, [Piece.Secondary(w), ..._]) when Secondary.is_space(w) =>
       let rec all_white = (ps: list(Piece.t)) =>
         /* scanning right-to-left from the caret */
         switch (ps) {
-        | [] => z.relatives.ancestors == [] /* buffer start */
+        | [] => List.is_empty(z.relatives.ancestors) /* buffer start */
         | [Piece.Secondary(s), ...rest] =>
           Secondary.is_space(s)
             ? all_white(rest) : Secondary.is_linebreak(s)
@@ -306,19 +306,7 @@ let canonicalize_inner_unselect =
  * then checks if it's indicated. If not, move one token
  * to the right. I believe but have not proved this
  * always results in the token being indicated  */
-/* first anchor that resolves wins; callers pass the preferred id
-   followed by fallbacks (e.g. its statics ancestors) so a vanished
-   id can never dump the caret at the document default */
-let rec jump_to_first_indicated = (z: t, ids: list(Id.t)): option(t) =>
-  switch (ids) {
-  | [] => None
-  | [id, ...rest] =>
-    switch (jump_to_id_indicated(z, id)) {
-    | Some(z') => Some(z')
-    | None => jump_to_first_indicated(z, rest)
-    }
-  }
-and jump_to_id_indicated = (z: t, id: Id.t): option(t) => {
+let jump_to_id_indicated = (z: t, id: Id.t): option(t) => {
   let* z_l = jump_to_side_of_id(Left, z, id);
   let* indicated_id = Indicated.index(z_l);
   if (id == indicated_id) {
@@ -351,7 +339,7 @@ let skip_refractor_dead_rows =
   Id.Map.fold(
     refractor_rows, ~init=candidate, ~f=(~key as id, ~data as height, acc) =>
     switch (Measured.find_by_id(id, measured)) {
-    | Some({last, _})
+    | Some({ last, _ })
         when height > 0 && acc >= last.row + 1 && acc <= last.row + height =>
       dir > 0 ? last.row + height + 1 : last.row
     | _ => acc
@@ -435,7 +423,7 @@ let to_linebreak = (d: Direction.t, z: t): option(t) => {
 let to_next_problem =
     (
       ~measured: Measured.t,
-      ~problem_ids: Stdlib.Seq.t(Id.t),
+      ~problem_ids: Sequence.t(Id.t),
       d: Direction.t,
       z: t,
     )
@@ -444,13 +432,13 @@ let to_next_problem =
   /* Sort problem IDs by measured position */
   let sorted =
     problem_ids
-    |> Stdlib.Seq.filter_map(id =>
+    |> Sequence.filter_map(~f=id =>
          switch (Measured.find_by_id(id, measured)) {
-         | Some({origin, _}) => Some((id, origin))
+         | Some({ origin, _ }) => Some((id, origin))
          | None => None
          }
        )
-    |> Stdlib.List.of_seq
+    |> Sequence.to_list
     |> List.sort(~compare=((_, p1), (_, p2)) => Point.compare(p1, p2));
   switch (sorted) {
   | [] => None
@@ -489,7 +477,7 @@ let to_next_problem =
 let move_dispatch =
     (
       ~statics: Language.Statics.Map.t,
-      ~problem_ids: Stdlib.Seq.t(Id.t),
+      ~problem_ids: Sequence.t(Id.t),
       ~col_target: int,
       ~measured: Measured.t,
       ~refractor_rows: Id.Map.t(int),
@@ -550,7 +538,7 @@ let rec skip_indent = (~fuel=10000, d: Direction.t, z: t): t =>
 let go =
     (
       ~statics: Language.Statics.Map.t,
-      ~problem_ids: Stdlib.Seq.t(Id.t),
+      ~problem_ids: Sequence.t(Id.t),
       ~col_target: int,
       ~measured: Measured.t,
       ~refractor_rows: Id.Map.t(int),

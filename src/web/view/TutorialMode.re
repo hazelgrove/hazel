@@ -7,7 +7,7 @@ open Poly;
 /* The exercises mode interface for a single exercise. Composed of multiple editors and results. */
 /* This file follows conventions in [docs/ui-architecture.md] */
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     spec: Tutorial.spec, // The spec that the model will be reset to on ResetExercise
     /* We keep a separate editors field below (even though each cell technically also has its own editor)
@@ -36,7 +36,7 @@ module Model = {
       cells,
     };
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = Tutorial.persistent_tutorial_mode;
 
   let persist = (exercise: t, ~instructor_mode: bool) => {
@@ -78,7 +78,7 @@ module Model = {
 
 module Update = {
   open Updated;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Editor(Tutorial.pos, CellEditor.Update.t)
     | RefreshStatics
@@ -235,7 +235,11 @@ module Update = {
     };
     let cells =
       Tutorial.map2_stitched(
-        (pos, {term, editor}: Tutorial.TermItem.t, cell: CellEditor.Model.t) =>
+        (
+          pos,
+          { term, editor }: Tutorial.TermItem.t,
+          cell: CellEditor.Model.t,
+        ) =>
           {
             editor: {
               editor,
@@ -324,7 +328,7 @@ module Update = {
 
 module Selection = {
   open Cursor;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Cell(Tutorial.pos, CellEditor.Selection.t)
     | TextBox;
@@ -493,7 +497,7 @@ module View = {
        (whose only test is the default `test true end`) do not. */
     let show_task_ui = model.spec.show_report && !text_only;
     //let has_checkmark = Model.all_tests_passed(model);
-    let {user_impl, hidden_tests}: Tutorial.stitched('a) = model.cells;
+    let { user_impl, hidden_tests }: Tutorial.stitched('a) = model.cells;
 
     let stitched_tests =
       Tutorial.map_stitched(
@@ -622,10 +626,7 @@ module View = {
         ~key="tasks-" ++ eds.module_name,
         ~attrs=[Attr.class_("tasks-cell")],
         [
-          summary(
-            ~attrs=[Attr.class_("tasks-title")],
-            [text("📋 Tasks")],
-          ),
+          summary(~attrs=[Attr.class_("tasks-title")], [text("📋 Tasks")]),
           div(
             ~attrs=[Attr.class_("tasks-content")],
             render_markdown(body),
@@ -707,15 +708,10 @@ module View = {
               if (test_results.total == test_results.passing) {
                 div(
                   ~attrs=[Attr.class_("checkmark-container")],
-                  [
-                    div(~attrs=[Attr.class_("checkmark")], [text("🤩")]),
-                  ],
+                  [div(~attrs=[Attr.class_("checkmark")], [text("🤩")])],
                 );
               } else {
-                div(
-                  ~attrs=[Attr.class_("checkmark-grey")],
-                  [text("🤔")],
-                );
+                div(~attrs=[Attr.class_("checkmark-grey")], [text("🤔")]);
               }
             | _ => div([])
             };

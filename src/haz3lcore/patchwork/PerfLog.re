@@ -24,13 +24,13 @@ let disable = () => enabled := false;
 
 let log = (message: string): unit =>
   if (enabled^) {
-    Firebug.console##log(Js.string("[PERF] " ++ message));
+    Console.console##log(Js.string("[PERF] " ++ message));
   };
 
 let now = (): float => {
   // Use performance.now() for high-resolution timing
   Js.Unsafe.fun_call(Js.Unsafe.js_expr("performance.now"), [||])
-  |> Js.float_of_number;
+  |> Js.to_float;
 };
 
 let start = (~context: option(string)=None, name: string): t => {
@@ -49,18 +49,17 @@ let end_ = (log: t): unit =>
       | Some(c) => " (" ++ c ++ ")"
       | None => ""
       };
-    let elapsed_str =
-      Js.number_of_float(elapsed)##toFixed(2) |> Js.to_string;
+    let elapsed_str = Js.float(elapsed)##toFixed(2) |> Js.to_string;
     let message =
       "[PERF] " ++ log.name ++ context_str ++ ": " ++ elapsed_str ++ "ms";
-    Firebug.console##log(Js.string(message));
+    Console.console##log(Js.string(message));
 
     // Also log as structured data for easier parsing
     let data = [|
       ("type", Js.Unsafe.inject(Js.string("perf"))),
       ("name", Js.Unsafe.inject(Js.string(log.name))),
-      ("elapsed_ms", Js.Unsafe.inject(Js.number_of_float(elapsed))),
-      ("timestamp", Js.Unsafe.inject(Js.number_of_float(now()))),
+      ("elapsed_ms", Js.Unsafe.inject(Js.float(elapsed))),
+      ("timestamp", Js.Unsafe.inject(Js.float(now()))),
     |];
     switch (log.context) {
     | Some(c) =>
@@ -69,8 +68,8 @@ let end_ = (log: t): unit =>
           data,
           [|("context", Js.Unsafe.inject(Js.string(c)))|],
         );
-      Firebug.console##log(Js.Unsafe.obj(data_with_context));
-    | None => Firebug.console##log(Js.Unsafe.obj(data))
+      Console.console##log(Js.Unsafe.obj(data_with_context));
+    | None => Console.console##log(Js.Unsafe.obj(data))
     };
   };
 
@@ -100,7 +99,7 @@ module Count = {
       + 1
       + (
         switch (piece) {
-        | Base.Tile({children, _}) =>
+        | Base.Tile({ children, _ }) =>
           List.fold(children, ~init=0, ~f=(acc2, child_seg) =>
             acc2 + pieces_in_segment_deep(child_seg)
           )

@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   siblings: Siblings.t,
   ancestors: Ancestors.t,
@@ -47,16 +47,16 @@ let pop = (d: Direction.t, rs: t): option((Piece.t, t)) =>
     }
   };
 
-let zip = (~sel=Segment.empty, {siblings, ancestors}: t) =>
+let zip = (~sel=Segment.empty, { siblings, ancestors }: t) =>
   Ancestors.zip(Siblings.zip(~sel, siblings), ancestors);
 
-let local_missing_shards = ({siblings, ancestors}: t): list(Tile.t) => {
+let local_missing_shards = ({ siblings, ancestors }: t): list(Tile.t) => {
   Siblings.local_missing_shards(siblings)
   @ Ancestors.local_missing_shards(ancestors);
 };
 
 let parent =
-    (~sel=Segment.empty, {siblings: (l_sibs, r_sibs), ancestors}: t)
+    (~sel=Segment.empty, { siblings: (l_sibs, r_sibs), ancestors }: t)
     : option(Piece.t) =>
   ancestors
   |> Ancestors.parent
@@ -67,7 +67,7 @@ let parent =
  * annotation ':' in patterns). This looks at the right nib
  * of the last tile to the left, which determines what sort
  * should come next - the same logic used by Segment.remold. */
-let sort = (~root, {siblings: (pre, _), ancestors}: t): Sort.t => {
+let sort = (~root, { siblings: (pre, _), ancestors }: t): Sort.t => {
   let outer_sort = Ancestors.sort(root, ancestors);
   let rec find_last_tile =
     fun
@@ -142,7 +142,7 @@ let remold_parent = (~root, ancestors: Ancestors.t): Ancestors.t =>
     };
   };
 
-let remold = ({siblings, ancestors}: t, root: Sort.t): t => {
+let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
   let s = Ancestors.sort(root, ancestors);
   let siblings = Siblings.remold(siblings, s);
   let ancestors = remold_parent(~root, ancestors);
@@ -152,7 +152,7 @@ let remold = ({siblings, ancestors}: t, root: Sort.t): t => {
   };
 };
 
-let regrout = (d: Direction.t, {siblings, ancestors}: t): t => {
+let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
   /* Direction is side of grout caret will end up on */
 
   let ancestors = Ancestors.regrout(ancestors);
@@ -180,7 +180,7 @@ let regrout = (d: Direction.t, {siblings, ancestors}: t): t => {
          * both, and at most one shape of grout fits. */
         let fits = g => Grout.fits_shape(g, s_l);
         let g_l = Option.map(ListUtil.split_last_opt(gs_l), ~f=snd);
-        let g_r = ListUtil.hd_opt(gs_r);
+        let g_r = List.hd(gs_r);
         switch (g_l, g_r) {
         | (Some(gl), Some(gr)) when fits(gl) && fits(gr) =>
           // note: assumes single grout invariant in un-caret-interrupted trim
@@ -218,7 +218,7 @@ let reassemble_parent = (rs: t): t =>
     let (l, r) =
       rs.siblings
       |> Siblings.split_by_matching(a.id)
-      |> TupleUtil.map2(Aba.trim);
+      |> Tuple2.map(~f=Aba.trim);
     let flatten_match =
       Aba.fold_right(
         (t: Tile.t, kid, (shards, kids)) =>
@@ -232,10 +232,10 @@ let reassemble_parent = (rs: t): t =>
         let (shards_l, kids_l) = flatten_match(match_l);
         let a = {
           ...a,
-          shards: a.shards |> PairUtil.map_fst(ss => ss @ shards_l),
+          shards: a.shards |> Tuple2.map_fst(~f=ss => ss @ shards_l),
           children:
             a.children
-            |> PairUtil.map_fst(kids =>
+            |> Tuple2.map_fst(~f=kids =>
                  Segment.inner_regrout(kids @ [outer_l, ...kids_l])
                ),
         };
@@ -248,10 +248,10 @@ let reassemble_parent = (rs: t): t =>
         let (shards_r, kids_r) = flatten_match(match_r);
         let a = {
           ...a,
-          shards: a.shards |> PairUtil.map_snd(ss => shards_r @ ss),
+          shards: a.shards |> Tuple2.map_snd(~f=ss => shards_r @ ss),
           children:
             a.children
-            |> PairUtil.map_snd(kids =>
+            |> Tuple2.map_snd(~f=kids =>
                  Segment.inner_regrout([outer_r, ...kids_r] @ kids)
                ),
         };
@@ -276,11 +276,11 @@ let reassemble = (rs: t): t => {
       switch (
         rs.siblings
         |> Siblings.split_by_matching(t.id)
-        |> TupleUtil.map2(Aba.trim)
+        |> Tuple2.map(~f=Aba.trim)
       ) {
       | (_, None) => failwith("impossible")
       | (None, Some((inner_r, match_r, outer_r))) =>
-        let {siblings: (pre, suf), ancestors} =
+        let { siblings: (pre, suf), ancestors } =
           go({
             ...rs,
             siblings: (fst(rs.siblings), outer_r),

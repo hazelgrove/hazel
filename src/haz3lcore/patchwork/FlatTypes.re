@@ -5,7 +5,7 @@
 open Util;
 
 module Flat = {
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type tile = {
     id: Id.t,
     label: Label.t,
@@ -14,7 +14,7 @@ module Flat = {
     children: list(list(Id.t)),
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type projector = {
     id: Id.t,
     kind: string,
@@ -22,7 +22,7 @@ module Flat = {
     model: string,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type piece =
     | Tile(tile)
     | Grout(Grout.t)

@@ -101,7 +101,7 @@ let validate_all = (seg: Segment.t): unit => {
     @ validate_unique_ids(seg);
   errors
   |> List.iter(~f=e =>
-       Js_of_ocaml.Firebug.console##warn(
+       Js_of_ocaml.Console.console##warn(
          Js_of_ocaml.Js.string("[SYNC VALIDATION] " ++ e),
        )
      );

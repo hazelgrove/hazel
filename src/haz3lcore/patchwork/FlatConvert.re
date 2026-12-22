@@ -19,7 +19,7 @@ let validate_tile =
   let num_children = List.length(children);
   let expected_children = max(0, num_shards - 1);
   if (num_children != expected_children && num_shards > 0) {
-    Js_of_ocaml.Firebug.console##warn(
+    Js_of_ocaml.Console.console##warn(
       Js_of_ocaml.Js.string(
         "[FLAT DEBUG] "
         ++ context
@@ -71,7 +71,7 @@ let seg_to_doc = (seg: Segment.t): Doc.t => {
   and go_piece = (piece: Piece.t): Doc.t => {
     piece_count := piece_count^ + 1;
     switch (piece) {
-    | Projector({id, kind, syntax, model}) =>
+    | Projector({ id, kind, syntax, model }) =>
       /* Flatten the wrapped syntax piece and add it to the doc,
          then add the projector entry referencing that piece by ID */
       go_piece(syntax)
@@ -89,7 +89,7 @@ let seg_to_doc = (seg: Segment.t): Doc.t => {
     | Secondary(secondary) =>
       Doc.singleton(secondary.id, Flat.Secondary(secondary))
     | Grout(grout) => Doc.singleton(grout.id, Flat.Grout(grout))
-    | Tile({id, shards, children, _} as t) =>
+    | Tile({ id, shards, children, _ } as t) =>
       let label = Tile.label(t);
       validate_tile(~context="seg_to_doc", ~id, ~label, ~shards, ~children);
       children
@@ -133,7 +133,7 @@ let doc_to_seg = (doc: Doc.t): Segment.t => {
   let piece_count = ref(0);
   let root_seg_ids =
     switch (Doc.find(doc, Id.invalid)) {
-    | Some(Tile({children: [children], _})) => children
+    | Some(Tile({ children: [children], _ })) => children
     | _ => failwith("Root not found")
     };
   let rec go_seg = (seg_ids: list(Id.t)): Segment.t => {
@@ -142,7 +142,7 @@ let doc_to_seg = (doc: Doc.t): Segment.t => {
   and go_piece = (piece_id: Id.t): Base.piece => {
     piece_count := piece_count^ + 1;
     switch (Doc.find(doc, piece_id)) {
-    | Some(Tile({id, label, mold, shards, children})) =>
+    | Some(Tile({ id, label, mold, shards, children })) =>
       validate_tile(~context="doc_to_seg", ~id, ~label, ~shards, ~children);
       let (form, sort) = form_of_label_mold(label, mold);
       Tile({
@@ -154,7 +154,7 @@ let doc_to_seg = (doc: Doc.t): Segment.t => {
       });
     | Some(Grout(grout)) => Grout(grout)
     | Some(Secondary(secondary)) => Secondary(secondary)
-    | Some(Projector({id, kind, syntax, model})) =>
+    | Some(Projector({ id, kind, syntax, model })) =>
       Projector({
         id,
         kind: ProjectorCore.Kind.of_name(kind),

@@ -95,7 +95,7 @@ module JsConvert = {
 
   let of_nib: Nib.t => FlatDoc.Nib.t =
     fun
-    | {shape, sort} =>
+    | { shape, sort } =>
       FlatDoc.Nib.create(
         ~shape=of_nib_shape(shape),
         ~sort=of_sort(sort),
@@ -130,7 +130,7 @@ module JsConvert = {
     let num_children = List.length(children);
     let expected_children = max(0, num_shards - 1);
     if (num_children != expected_children && num_shards > 0) {
-      Firebug.console##warn(
+      Console.console##warn(
         Js.string(
           "[SYNC DEBUG] "
           ++ context
@@ -218,65 +218,50 @@ module JsConvert = {
         let n = FlatDoc.NibShape.AnonymousInterface0.get_n(concave);
         Concave(n);
       }
-  and to_nib: FlatDoc.Nib.t => Nib.t =
-    nib => {
-      shape: to_nib_shape(FlatDoc.Nib.get_shape(nib)),
-      sort: to_sort(FlatDoc.Nib.get_sort(nib)),
-    }
+  and to_nib: FlatDoc.Nib.t => Nib.t = nib => {
+    shape: to_nib_shape(FlatDoc.Nib.get_shape(nib)),
+    sort: to_sort(FlatDoc.Nib.get_sort(nib)),
+  }
   and to_nibs: ((FlatDoc.Nib.t, FlatDoc.Nib.t)) => (Nib.t, Nib.t) =
     fun
     | (nib1, nib2) => (to_nib(nib1), to_nib(nib2))
-  and to_mold: FlatDoc.Mold.t => Mold.t =
-    mold => {
-      out: to_sort(FlatDoc.Mold.get_out(mold)),
-      in_: FlatDoc.Mold.get_in(mold) |> List.map(~f=to_sort),
-      nibs: to_nibs(FlatDoc.Mold.get_nibs(mold)),
-    }
-  and to_tile: FlatDoc.FlatTile.t => FlatConvert.Flat.tile =
-    tile => {
-      let id =
-        Id.of_string(FlatDoc.FlatTile.get_id(tile)) |> Option.value_exn;
-      let label = FlatDoc.FlatTile.get_label(tile);
-      let shards = FlatDoc.FlatTile.get_shards(tile);
-      let children =
-        FlatDoc.FlatTile.get_children(tile)
-        |> List.map(
-             ~f=
-               List.map(~f=id_str =>
-                 Id.of_string(id_str) |> Option.value_exn
-               ),
-           );
-      validate_tile_structure(
-        ~context="RECV",
-        ~id,
-        ~label,
-        ~shards,
-        ~children,
-      );
-      {
-        id,
-        label,
-        mold: to_mold(FlatDoc.FlatTile.get_mold(tile)),
-        shards,
-        children,
-      };
-    }
-  and to_secondary: FlatDoc.Secondary.t => Secondary.t =
-    secondary => {
-      id:
-        Id.of_string(FlatDoc.Secondary.get_id(secondary)) |> Option.value_exn,
-      content:
-        to_secondary_content(FlatDoc.Secondary.get_content(secondary)),
-    }
-  and to_secondary_content:
-    FlatDoc.SecondaryContent.t => Language.Secondary.secondary_content =
-    x => {
-      switch (FlatDoc.SecondaryContent.get_t(x)) {
-      | `L_s16_Whitespace =>
-        Whitespace(FlatDoc.SecondaryContent.get_content(x))
-      | `L_s1_Comment => Comment(FlatDoc.SecondaryContent.get_content(x))
-      };
-    }
+  and to_mold: FlatDoc.Mold.t => Mold.t = mold => {
+    out: to_sort(FlatDoc.Mold.get_out(mold)),
+    in_: FlatDoc.Mold.get_in(mold) |> List.map(~f=to_sort),
+    nibs: to_nibs(FlatDoc.Mold.get_nibs(mold)),
+  }
+  and to_tile: FlatDoc.FlatTile.t => FlatConvert.Flat.tile = tile => {
+    let id = Id.of_string(FlatDoc.FlatTile.get_id(tile)) |> Option.value_exn;
+    let label = FlatDoc.FlatTile.get_label(tile);
+    let shards = FlatDoc.FlatTile.get_shards(tile);
+    let children =
+      FlatDoc.FlatTile.get_children(tile)
+      |> List.map(
+           ~f=List.map(~f=id_str => Id.of_string(id_str) |> Option.value_exn),
+         );
+    validate_tile_structure(~context="RECV", ~id, ~label, ~shards, ~children);
+    {
+      id,
+      label,
+      mold: to_mold(FlatDoc.FlatTile.get_mold(tile)),
+      shards,
+      children,
+    };
+  }
+  and to_secondary: FlatDoc.Secondary.t => Secondary.t = secondary => {
+    id:
+      Id.of_string(FlatDoc.Secondary.get_id(secondary)) |> Option.value_exn,
+    content: to_secondary_content(FlatDoc.Secondary.get_content(secondary)),
+  }
+  and to_secondary_content
+      : FlatDoc.SecondaryContent.t => Language.Secondary.secondary_content =
+      x => {
+    switch (FlatDoc.SecondaryContent.get_t(x)) {
+    | `L_s16_Whitespace =>
+      Whitespace(FlatDoc.SecondaryContent.get_content(x))
+    | `L_s1_Comment => Comment(FlatDoc.SecondaryContent.get_content(x))
+    };
+  }
   and to_grout = (grout: FlatDoc.Grout.t): Grout.t => {
     {
       id: Id.of_string(FlatDoc.Grout.get_id(grout)) |> Option.value_exn,
@@ -397,7 +382,7 @@ module JsConvert = {
         |> Id.Map.to_alist
         |> List.map(~f=((id, _)) => Id.to_string(id))
         |> String.concat(~sep=", ");
-      Firebug.console##log(
+      Console.console##log(
         Js.string(
           "[DELTA] old_doc ("
           ++ string_of_int(old_count)
@@ -406,7 +391,7 @@ module JsConvert = {
           ++ "]",
         ),
       );
-      Firebug.console##log(
+      Console.console##log(
         Js.string(
           "[DELTA] new_doc ("
           ++ string_of_int(new_count)
@@ -420,7 +405,7 @@ module JsConvert = {
     // Helper for debug logging
     let piece_debug = (piece: FlatConvert.Flat.piece): string =>
       switch (piece) {
-      | Tile({id, label, shards, children, _}) =>
+      | Tile({ id, label, shards, children, _ }) =>
         let children_str =
           children
           |> List.map(~f=seg =>
@@ -438,9 +423,9 @@ module JsConvert = {
         ++ "],children=["
         ++ children_str
         ++ "])";
-      | Grout({id, _}) => "Grout(" ++ Id.to_string(id) ++ ")"
-      | Secondary({id, _}) => "Secondary(" ++ Id.to_string(id) ++ ")"
-      | Projector({id, _}) => "Projector(" ++ Id.to_string(id) ++ ")"
+      | Grout({ id, _ }) => "Grout(" ++ Id.to_string(id) ++ ")"
+      | Secondary({ id, _ }) => "Secondary(" ++ Id.to_string(id) ++ ")"
+      | Projector({ id, _ }) => "Projector(" ++ Id.to_string(id) ++ ")"
       };
 
     // Find changed and added pieces
@@ -455,7 +440,7 @@ module JsConvert = {
            if (old_count <= 10 && new_count <= 10) {
              let phys_eq = phys_equal(old_piece, new_piece);
              let struct_eq = Poly.equal(old_piece, new_piece);
-             Firebug.console##log(
+             Console.console##log(
                Js.string(
                  "[DELTA] Piece "
                  ++ Id.to_string(id)
@@ -465,10 +450,10 @@ module JsConvert = {
                  ++ string_of_bool(struct_eq),
                ),
              );
-             Firebug.console##log(
+             Console.console##log(
                Js.string("  old: " ++ piece_debug(old_piece)),
              );
-             Firebug.console##log(
+             Console.console##log(
                Js.string("  new: " ++ piece_debug(new_piece)),
              );
            };
@@ -633,7 +618,7 @@ let listen = (schedule_action: Action.t => unit): unit => {
           | Some(`L_s7_right) => Some(Direction.Right)
           | None => None
           };
-        // Firebug.console##log(
+        // Console.console##log(
         //   Js.string(
         //     "[CARET] iframe received remote-caret: user="
         //     ++ user_id
@@ -666,7 +651,7 @@ let listen = (schedule_action: Action.t => unit): unit => {
             Maps.StringMap.set(remote_carets^, ~key=user_id, ~data=caret);
           schedule_action(UpdateRemoteCarets);
         | None =>
-          // Firebug.console##log(
+          // Console.console##log(
           //   Js.string(
           //     "[CARET] Invalid piece_id in remote-caret: " ++ piece_id_str,
           //   ),
@@ -675,7 +660,7 @@ let listen = (schedule_action: Action.t => unit): unit => {
         };
       | `U_s6_remote_caret_remove(rcr) =>
         let user_id = RemoteCaretRemove.get_userId(rcr);
-        // Firebug.console##log(
+        // Console.console##log(
         //   Js.string(
         //     "[CARET] iframe received remote-caret-remove: user=" ++ user_id,
         //   ),
@@ -701,7 +686,7 @@ let listen = (schedule_action: Action.t => unit): unit => {
         if (num_entries > 0 && num_entries <= 10) {
           let piece_summary = (piece: FlatConvert.Flat.piece): string =>
             switch (piece) {
-            | Tile({id, label, shards, children, _}) =>
+            | Tile({ id, label, shards, children, _ }) =>
               "Tile(id="
               ++ Id.to_string(id)
               ++ ", label=["
@@ -711,7 +696,7 @@ let listen = (schedule_action: Action.t => unit): unit => {
               ++ "], children="
               ++ string_of_int(List.length(children))
               ++ ")"
-            | Grout({id, shape}) =>
+            | Grout({ id, shape }) =>
               "Grout(id="
               ++ Id.to_string(id)
               ++ ", shape="
@@ -722,7 +707,7 @@ let listen = (schedule_action: Action.t => unit): unit => {
                 }
               )
               ++ ")"
-            | Secondary({id, content}) =>
+            | Secondary({ id, content }) =>
               "Secondary(id="
               ++ Id.to_string(id)
               ++ ", "
@@ -733,14 +718,14 @@ let listen = (schedule_action: Action.t => unit): unit => {
                 }
               )
               ++ ")"
-            | Projector({id, kind, _}) =>
+            | Projector({ id, kind, _ }) =>
               "Projector(id=" ++ Id.to_string(id) ++ ", kind=" ++ kind ++ ")"
             };
 
-          Firebug.console##log(Js.string("[DELTA RECV] Received pieces:"));
+          Console.console##log(Js.string("[DELTA RECV] Received pieces:"));
           delta_doc
           |> FlatConvert.Doc.iter(_, ~f=piece => {
-               Firebug.console##log(Js.string("  " ++ piece_summary(piece)))
+               Console.console##log(Js.string("  " ++ piece_summary(piece)))
              });
         };
 
@@ -789,7 +774,7 @@ let send_state =
   if (total_changes > 0 && total_changes <= 10) {
     let piece_summary = (piece: FlatConvert.Flat.piece): string =>
       switch (piece) {
-      | Tile({id, label, shards, children, _}) =>
+      | Tile({ id, label, shards, children, _ }) =>
         "Tile(id="
         ++ Id.to_string(id)
         ++ ", label=["
@@ -799,7 +784,7 @@ let send_state =
         ++ "], children="
         ++ string_of_int(List.length(children))
         ++ ")"
-      | Grout({id, shape}) =>
+      | Grout({ id, shape }) =>
         "Grout(id="
         ++ Id.to_string(id)
         ++ ", shape="
@@ -810,7 +795,7 @@ let send_state =
           }
         )
         ++ ")"
-      | Secondary({id, content}) =>
+      | Secondary({ id, content }) =>
         "Secondary(id="
         ++ Id.to_string(id)
         ++ ", "
@@ -821,28 +806,28 @@ let send_state =
           }
         )
         ++ ")"
-      | Projector({id, kind, _}) =>
+      | Projector({ id, kind, _ }) =>
         "Projector(id=" ++ Id.to_string(id) ++ ", kind=" ++ kind ++ ")"
       };
 
     if (num_changed > 0) {
-      Firebug.console##log(Js.string("[DELTA SEND] Changed pieces:"));
+      Console.console##log(Js.string("[DELTA SEND] Changed pieces:"));
       delta.changed
       |> Id.Map.iter(_, ~f=piece => {
-           Firebug.console##log(Js.string("  " ++ piece_summary(piece)))
+           Console.console##log(Js.string("  " ++ piece_summary(piece)))
          });
     };
 
     if (num_added > 0) {
-      Firebug.console##log(Js.string("[DELTA SEND] Added pieces:"));
+      Console.console##log(Js.string("[DELTA SEND] Added pieces:"));
       delta.added
       |> Id.Map.iter(_, ~f=piece => {
-           Firebug.console##log(Js.string("  " ++ piece_summary(piece)))
+           Console.console##log(Js.string("  " ++ piece_summary(piece)))
          });
     };
 
     if (num_deleted > 0) {
-      Firebug.console##log(
+      Console.console##log(
         Js.string(
           "[DELTA SEND] Deleted IDs: ["
           ++ String.concat(
@@ -884,7 +869,7 @@ let send_state =
   let json_str = Js.Unsafe.global##.JSON##stringify(js_obj);
   let payload_size = json_str##.length;
   let size_kb = float_of_int(payload_size) /. 1024.0;
-  let size_kb_str = Js.number_of_float(size_kb)##toFixed(2) |> Js.to_string;
+  let size_kb_str = Js.float(size_kb)##toFixed(2) |> Js.to_string;
   PerfLog.log(
     "Payload size: "
     ++ string_of_int(payload_size)
@@ -924,7 +909,7 @@ let send_caret =
       side: option(Direction.t),
     )
     : unit => {
-  // Firebug.console##log(
+  // Console.console##log(
   //   Js.string(
   //     "[CARET] iframe sending caret: piece="
   //     ++ Id.to_string(piece_id)

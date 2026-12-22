@@ -115,7 +115,7 @@ let get_caret_position =
       ) =>
   switch (Indicated.indicated(~no_ws=false, ~ign=_ => false, z)) {
   | None => None
-  | Some({piece, side: direction, relation}) =>
+  | Some({ piece, side: direction, relation }) =>
     let piece_id = Piece.id(piece);
     let shard_index =
       switch (relation) {
