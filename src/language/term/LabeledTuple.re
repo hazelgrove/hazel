@@ -193,7 +193,8 @@ let is_singleton_of =
     | Some((existing, _)) => String.equal(existing, label)
     | None => true
     }
-  | _ => false
+  | []
+  | [_, _, ..._] => false
   };
 
 let find_label: ('a => option((label, 'a)), list('a), label) => option('a) =

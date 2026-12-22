@@ -345,6 +345,9 @@ and uexp_to_info_map =
       switch (value.label_inference, value_elab.term) {
       | (Some(SingletonLabelInference(_)), Tuple([field])) =>
         Exp.rep_id(field)
+      /* Only a lift made here records that inference, and it elaborates to
+         that tuple. So any other value, of any form, is not one, and its
+         own ids are not yet used. */
       | _ => Exp.rep_id(uexp)
       };
     let elab_term =
@@ -3301,8 +3304,27 @@ and uexp_to_info_map =
        The cast, or the pattern, lifts it at runtime by the same rule once
        its form shows it isn't the record (Ascriptions.lifts_into). */
     | Unknown(_) => default_case()
-    | _ => autolabel_singleton_tuple(uexp, ana_ty, l1, m)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => autolabel_singleton_tuple(uexp, ana_ty, l1, m)
     };
+  /* Only this one form of type has a single label to lift into, so at any
+     other, whatever it is, there is nothing to lift. */
   | _ => default_case()
   };
 }
@@ -3457,6 +3479,9 @@ and upat_to_info_map =
       switch (value.label_inference, value_elab.term) {
       | (Some(SingletonLabelInference(_)), Tuple([field])) =>
         Pat.rep_id(field)
+      /* Only a lift made here records that inference, and it elaborates to
+         that tuple. So any other value, of any form, is not one, and its
+         own ids are not yet used. */
       | _ => Pat.rep_id(upat)
       };
     let elab_term =
@@ -4338,12 +4363,46 @@ and upat_to_info_map =
         | Var(name) when String.equal(name, l1) =>
           /* Pattern name matches label - this is destructuring */
           elaborate_singleton_tuple(upat, ana_ty, l1, m)
-        | _ =>
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | Wild
+        | ExplicitNonlabel
+        | Atom(_)
+        | ListLit(_)
+        | Constructor(_)
+        | Cons(_)
+        | Var(_)
+        | Tuple(_)
+        | Label(_)
+        | TupLabel(_)
+        | Parens(_)
+        | Projector(_)
+        | Ap(_)
+        | Asc(_) =>
           /* Pattern name doesn't match label - use full tuple type */
           default_case()
         }
-      | _ => elaborate_singleton_tuple(upat, ana_ty, l1, m)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | List(_)
+      | Arrow(_)
+      | Sum(_)
+      | Prod(_)
+      | ExplicitNonlabel
+      | Label(_)
+      | TupLabel(_)
+      | Parens(_)
+      | Projector(_)
+      | Rec(_)
+      | Poly(_)
+      | ProofOf(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Sig(_) => elaborate_singleton_tuple(upat, ana_ty, l1, m)
       };
+    /* As for an expression: no other form of type has a label to lift into. */
     | _ => default_case()
     };
   };
