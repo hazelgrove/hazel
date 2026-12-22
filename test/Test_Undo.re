@@ -1117,7 +1117,7 @@ let tests = (
       },
     ),
     test_case(
-      "undo and redo leave no statics refresh pending",
+      "undo and redo do not force a statics refresh",
       `Quick,
       () => {
         CodeWithStatics.StaticsDebounce.force_on_next := false;
