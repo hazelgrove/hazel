@@ -23,9 +23,9 @@ on:
         default: true
       upload-coverage:
         description: >
-          Send coverage to Codecov: Fast checks' and Full tests' (which adds the
-          Slow-tagged QCheck paths). Off for forks and pre-land runs, which get
-          no token.
+          Send coverage to Codecov and keep it as a run artifact: Fast checks'
+          and Full tests' (which adds the Slow-tagged QCheck paths). Off for
+          forks and pre-land runs, which get no token.
         type: boolean
         default: true
       runs-on:
