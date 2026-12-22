@@ -681,21 +681,36 @@ let flatten_and_repair = (z: t): t => {
    since a pasted leading keyword presents as an ordinary right-missing tile
    indistinguishable from a normal unclosed opener; should_accept_repair still
    rejects any flatten that would not strictly improve completeness. */
-let go_with = (~thorough: bool, z: t): t => {
+let go_with = (~thorough: bool, z: t, ~root): t => {
   let repaired = go_request(z);
-  if (!phys_equal(repaired, z)) {
-    repaired;
-  } else {
-    let needs_repair =
-      thorough
-        ? has_incomplete_multi_deep(Relatives.zip(z.relatives))
-        : siblings_have_orphaned_trailing_shard(z.relatives.siblings);
-    needs_repair ? flatten_and_repair(z) : z;
-  };
+  let repaired =
+    if (!phys_equal(repaired, z)) {
+      repaired;
+    } else {
+      let needs_repair =
+        thorough
+          ? has_incomplete_multi_deep(Relatives.zip(z.relatives))
+          : siblings_have_orphaned_trailing_shard(z.relatives.siblings);
+      needs_repair ? flatten_and_repair(z) : z;
+    };
+  /* What is in and after the reassembled forms was read as following an
+     open one, so read it again. */
+  phys_equal(repaired, z)
+    ? z
+    : Zipper.rescan_reassemble(
+        Left,
+        {
+          ...repaired,
+          relatives:
+            Relatives.remold(repaired.relatives, root)
+            |> Relatives.regrout(Left),
+        },
+        ~root,
+      );
 };
 
-let go = (z: t): t => go_with(~thorough=false, z);
+let go = (z: t, ~root): t => go_with(~thorough=false, z, ~root);
 
 /* Thorough variant for Paste (a rare bulk edit): admits a full-relatives scan
    for incomplete forms left anywhere in the pasted region. */
-let go_thorough = (z: t): t => go_with(~thorough=true, z);
+let go_thorough = (z: t, ~root): t => go_with(~thorough=true, z, ~root);

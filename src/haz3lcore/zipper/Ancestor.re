@@ -39,6 +39,16 @@ let zip = (child: Segment.t, { id, form, sort, shards, children }: t): Tile.t =>
   children: fst(children) @ [child, ...snd(children)],
 };
 
+let unzip = ({ form, sort, children, _ }: Tile.t, a: t): t => {
+  let (l, r) = ListUtil.split_n(List.length(fst(a.children)), children);
+  {
+    ...a,
+    form,
+    sort,
+    children: (l, List.drop(r, 1)),
+  };
+};
+
 let sort = (a: t): Sort.t => {
   let (pre, _suf) = a.shards;
   switch (ListUtil.split_last_opt(pre)) {

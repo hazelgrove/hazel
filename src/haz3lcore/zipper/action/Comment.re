@@ -203,7 +203,7 @@ let reselect_lines = (z: t, num_newlines: int): t => {
  * Extends selection to cover full lines, then processes each line
  * individually from top to bottom. Result remains selected. */
 let toggle_multi = (z: t, ~root): option(t) => {
-  let maybe_reassoc = Reassociate.go;
+  let maybe_reassoc = Reassociate.go(~root);
   /* Extend selection to cover full lines.
    * Must set focus to match the extension direction,
    * since to_linebreak moves the focus end. */

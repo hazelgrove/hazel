@@ -540,7 +540,7 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
     },
   };
   let z = remold_regrout(Right, z, ~root);
-  let z = Reassociate.go(z);
+  let z = Reassociate.go(z, ~root);
   let right = snd(z.relatives.siblings);
   {
     ...z,
@@ -707,10 +707,11 @@ let go =
   let char = char == "\r\n" ? "\n" : char;
   let+ z = go(~auto_indent, char, z, ~root);
   let z = Triggers.insert(~ci, z);
-  let z =
-    switch (z.caret) {
-    | Inner(_) => z
-    | Outer => Zipper.rescan_reassemble(Left, z, ~root)
-    };
-  z;
+  switch (z.caret) {
+  /* insert_shard_inplace does not look for a form missing the token, as
+     insert_shard does, so look around the caret too. New grout goes left of
+     the caret: the token it is inside has to stay on its right. */
+  | Inner(_) => Zipper.rescan_reassemble(~with_parent=true, Right, z, ~root)
+  | Outer => Zipper.rescan_reassemble(Left, z, ~root)
+  };
 };

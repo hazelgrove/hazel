@@ -108,30 +108,39 @@ let members_typed_in = (name, typed, expected) =>
     },
   );
 
-/* Type `keys` one by one. Test_Editing.perform also derives the statics and
-   the syntax cache after each key. These insertions do not depend on them, and
-   they take most of the time. */
+/* Test_Editing.perform also derives the statics and the syntax cache after
+   each action. These edits do not depend on them, and they take most of the
+   time. */
+let act = (~syntax=?, z: Zipper.t, a: Action.t): Zipper.t =>
+  switch (
+    Perform.go(
+      ~settings=Test_Editing.default_settings,
+      ~statics=CachedStatics.empty,
+      ~syntax=
+        Option.value_or_thunk(syntax, ~default=() => CachedSyntax.init(z)),
+      ~root=Exp,
+      a,
+      {
+        zipper: z,
+        col_target: None,
+      },
+    )
+  ) {
+  | Ok(z) => z
+  | Error(e) => fail(Action.Failure.show(e))
+  };
+
+/* Type `keys` one by one. */
 let type_keys = (z: Zipper.t, keys: string): Zipper.t => {
   let syntax = CachedSyntax.init(z);
   List.fold_left(Token.to_list(keys), ~init=z, ~f=(z, c) =>
-    switch (
-      Perform.go(
-        ~settings=Test_Editing.default_settings,
-        ~statics=CachedStatics.empty,
-        ~syntax,
-        ~root=Exp,
-        Insert(c),
-        {
-          zipper: z,
-          col_target: None,
-        },
-      )
-    ) {
-    | Ok(z) => z
-    | Error(e) => fail(Action.Failure.show(e))
-    }
+    act(~syntax, z, Insert(c))
   );
 };
+
+/* Put the caret after `n` characters of the member line's text. */
+let to_member_char = (z: Zipper.t, n: int): Zipper.t =>
+  act(z, Test_Editing.move_point(~row=2, ~col=2 + n, ()));
 
 /* Every tile's text, sort and children, without whitespace and grout. A
    tile still missing a delimiter is marked `...`. */
@@ -154,36 +163,40 @@ let rec show_tiles = (seg: Segment.t): string =>
      )
   |> String.concat(~sep="  ");
 
-/* Check that a program typed so far has the tiles and the term of the same
-   text parsed whole. */
-let check_as_whole = (z: Zipper.t, text: string): unit => {
-  let typed = Zipper.unselect_and_zip(z);
+/* Checks that a program has the tiles and the term of `text` parsed whole. */
+let as_whole = (text: string): ((string, Zipper.t) => unit) =>
   switch (FastParse.of_text(~root=Exp, text)) {
   | None => fail("does not parse whole: " ++ text)
   | Some(whole) =>
-    check(
-      string,
-      "tiles of " ++ text,
-      show_tiles(whole),
-      show_tiles(typed),
-    );
-    check(
-      bool,
-      "same term: " ++ text,
-      true,
-      Language.Equality.(
-        equality({
-          ...syntactic_settings,
-          ignore_parens: false,
-        }).
-          exp
-      )(
-        MakeTerm.go(typed).term,
-        MakeTerm.go(whole).term,
-      ),
+    let tiles = show_tiles(whole);
+    let term = MakeTerm.go(whole).term;
+    (
+      (what, z) => {
+        let typed = Zipper.unselect_and_zip(z);
+        check(string, "tiles of " ++ what, tiles, show_tiles(typed));
+        check(
+          bool,
+          "same term: " ++ what,
+          true,
+          Language.Equality.(
+            equality({
+              ...syntactic_settings,
+              ignore_parens: false,
+            }).
+              exp
+          )(
+            MakeTerm.go(typed).term,
+            term,
+          ),
+        );
+      }
     );
   };
-};
+let check_as_whole = (z: Zipper.t, text: string): unit =>
+  as_whole(text, text, z);
+
+let program_with = (member: string): string =>
+  String.substr_replace_first(member_line, ~pattern="¦", ~with_=member);
 
 /* Type each member key by key on the member line, and compare with the text
    parsed whole twice: when the member is complete, and with a member after
@@ -194,15 +207,13 @@ let members_as_whole = (name, members) =>
     `Quick,
     () => {
       let start = at_member_line();
-      let program = member =>
-        String.substr_replace_first(member_line, ~pattern="¦", ~with_=member);
       List.iter(
         members,
         ~f=member => {
           let z = type_keys(start, member);
-          check_as_whole(z, program(member));
+          check_as_whole(z, program_with(member));
           let next = "; let d = 2";
-          check_as_whole(type_keys(z, next), program(member ++ next));
+          check_as_whole(type_keys(z, next), program_with(member ++ next));
         },
       );
     },
@@ -265,6 +276,63 @@ let nested_typs = {
    `let` is read as a member's `let =`, before any `in` could tell them
    apart. */
 let not_a_let = List.filter(~f=e => !String.is_prefix(e, ~prefix="let"));
+
+/* Delete and retype each character of each member. The program has to read
+   the same, both with the caret still at the character, which can be inside
+   a token, and after moving on to the member's end. */
+let retyped_as_whole = (name, members) =>
+  test_case(name ++ " (each character retyped, as parsed whole)", `Quick, () =>
+    List.iter(
+      members,
+      ~f=member => {
+        let typed = type_keys(at_member_line(), member);
+        let check = as_whole(program_with(member));
+        List.iteri(
+          Token.to_list(member),
+          ~f=(i, c) => {
+            let what =
+              String.prefix(member, i)
+              ++ "¦"
+              ++ String.drop_prefix(member, i);
+            let z =
+              act(
+                to_member_char(typed, i + 1),
+                Destruct(Local(Left, ByChar)),
+              );
+            let z = type_keys(z, c);
+            check(what, z);
+            check(
+              "moved on, " ++ what,
+              Fn.apply_n_times(
+                ~n=String.length(member) - i - 1,
+                act(_, Move(Local(Right, ByChar))),
+                z,
+              ),
+            );
+          },
+        );
+      },
+    )
+  );
+
+/* Members with a form for each keyword, and members after it. */
+let edited_members = [
+  "(a); let d = 2; let e = 3",
+  "[a]; type t = Int; let d = 2",
+  "case a | b => c end; let d = 2",
+  "if a then b else c; type t = Int",
+  "let f = if a then b else c; type t = Int",
+  "fun x -> x; let d = 2",
+  "test a end; let d = 2",
+  "typfun t -> a; type u = Int",
+  "fix f -> a; let u = b",
+  "(a); module M = {let x = 1}; let d = 2",
+  "let f = (a; let x = 1 in x); let d = 2",
+  "let (a, b) : (t, t) = c; type u = Int; let d = 2",
+  "let b : {let (a, c) : t; type t = Int -> t} = c; let d = 2",
+  "let f = (a; type t = Int in let y = (b) in y); let d = 2",
+  "let f = fun x -> case x | (a, b) => {let y = a; b} | c => d end; let d = 2",
+];
 
 /* typed key by key at the caret (¦) of a loaded program: each `(`, `[`
    or `{` typed opens its delimited form */
@@ -537,6 +605,7 @@ let tests = (
         ["type u = " ++ t, "let b : " ++ t ++ " = c"]
       ),
     ),
+    retyped_as_whole("members after a form", edited_members),
     semantic("case with ctor pats", "case a | Down(x, y) => x | Up => 0 end"),
     rejected("unbalanced brace", "let m = { let a = 1 in m"),
     test_case("projector trigger materializes", `Quick, () => {

@@ -85,70 +85,11 @@ let sort = (~root, { siblings: (pre, _), ancestors }: t): Sort.t => {
   };
 };
 
-/* Remold the immediate parent ancestor tile based on its
- * sibling context. This handles cases where completing a
- * bidelimited form (e.g. putting down a pending `(` to
- * complete `(...)`) leaves the caret inside, and the parent
- * tile needs a different mold (e.g. `ap(...)` instead of
- * plain parens) to fit its neighbors. */
-let remold_parent = (~root, ancestors: Ancestors.t): Ancestors.t =>
-  switch (ancestors) {
-  | [] => []
-  | [(a, sibs), ...rest] =>
-    let outer_sort = Ancestors.sort(root, rest);
-    let (pre, _) = sibs;
-    let sort = {
-      let rec find_last_tile = (
-        fun
-        | [] => None
-        | [p, ...rest] =>
-          switch (Piece.is_tile(p)) {
-          | Some(t) => Some(t)
-          | None => find_last_tile(rest)
-          }
-      );
-      switch (find_last_tile(List.rev(pre))) {
-      | None => outer_sort
-      | Some(t) =>
-        let (_, r) = Tile.nibs(t);
-        r.sort;
-      };
-    };
-    switch (Form.remold_candidates(Ancestor.label(a), sort)) {
-    | []
-    | [_] => [(a, sibs), ...rest]
-    | forms =>
-      let (pre, _) = sibs;
-      let (_, left_shape, _) =
-        Segment.shape_affix(Left, pre, Nib.Shape.concave());
-      let l_idx = Ancestor.l_shard(a);
-      let a =
-        switch (
-          forms
-          |> List.filter(~f=((form, sort)) => {
-               let (l_nib, _) =
-                 Mold.nibs(~index=l_idx, Form.mold_of(form, sort));
-               Nib.Shape.fits(left_shape, Nib.shape(l_nib));
-             })
-        ) {
-        | [(form, sort), ..._] => {
-            ...a,
-            form,
-            sort,
-          }
-        | [] => a
-        };
-      [(a, sibs), ...rest];
-    };
-  };
-
 let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
-  let s = Ancestors.sort(root, ancestors);
-  let siblings = Siblings.remold(siblings, s);
-  let ancestors = remold_parent(~root, ancestors);
+  let ancestors = Ancestors.remold(root, ancestors);
   {
     ancestors,
-    siblings,
+    siblings: Siblings.remold(siblings, Ancestors.sort(root, ancestors)),
   };
 };
 

@@ -8,5 +8,5 @@ type repair_stats = {
   incomplete_multitiles: int,
   preserved_anchors: int,
 };
-let go: t => t;
-let go_thorough: t => t;
+let go: (t, ~root: Sort.t) => t;
+let go_thorough: (t, ~root: Sort.t) => t;
