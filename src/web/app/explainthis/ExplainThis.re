@@ -540,6 +540,7 @@ let binder_names = (tpat: TPat.t): list((string, Id.t)) =>
 let type_args = (ty: Typ.t): list(Typ.t) =>
   switch (ty.term) {
   | TypTuple(args) => args
+  /* Only a `TypTuple` supplies several arguments; any other type is one. */
   | _ => [ty]
   };
 

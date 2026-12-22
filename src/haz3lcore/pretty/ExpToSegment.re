@@ -987,6 +987,7 @@ and parenthesize_typ =
     let tuple_arg =
       switch (t2.term) {
       | Prod([_, _, ..._]) => true
+      /* Only a bare tuple would read as several arguments. */
       | _ => false
       };
     let t2 =

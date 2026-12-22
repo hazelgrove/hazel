@@ -456,7 +456,11 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
         },
         body',
       );
-    | _ => avoid_capture_one(tp2, body)
+    | Var(_)
+    | Param(_, _)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => avoid_capture_one(tp2, body)
     };
   /* `x` shadows the binder if it appears anywhere in the binder's
      flattened tyvars list. */
@@ -960,6 +964,7 @@ let shared_binders =
       subst_many(args, bs1, body1),
       subst_many(args, bs2, body2),
     ));
+  /* Binder lists of different lengths have no binders to share. */
   | _ => None
   };
 };
@@ -1805,6 +1810,7 @@ let rec typabs_binders = (ty: t): (list(list(TPat.t)), t) =>
   | TypAbs(p, body) =>
     let (groups, body) = typabs_binders(body);
     ([TPat.binders_of(p), ...groups], body);
+  /* Only a leading `abs` binds, so the groups end at any other type. */
   | _ => ([], ty)
   };
 
@@ -1833,6 +1839,7 @@ let rec beta = (fn: t, arg: t): option(t) =>
     | (binders, TypTuple(args))
         when List.length(binders) == List.length(args) =>
       Some(subst_many(args, binders, body))
+    /* Any other pairing has the wrong number of arguments. */
     | _ => None
     }
   | TypParamAp(f, a) when !TypDeferral.has_deferral(arg) =>
@@ -2620,6 +2627,8 @@ let rec meet =
       let* f = meet'(f1, f2);
       let+ a = meet'(a1, a2);
       TypParamAp(f, a) |> temp;
+    /* Neither side reduced and they are not two applications, so nothing is
+       left to compare. */
     | _ when equal(ty1', ty1) && equal(ty2', ty2) => None
     /* Otherwise a side reduced, so it is the reducts that must meet. */
     | _ => meet'(ty1', ty2')
@@ -3052,6 +3061,7 @@ let rec print_written = (ty: t): string =>
     let arg =
       switch (term_of(t2)) {
       | Prod([_, _, ..._]) => "(" ++ print_written(t2) ++ ")"
+      /* Only a bare tuple would read as several arguments. */
       | _ => print_written(t2)
       };
     print_written(t1) ++ "(" ++ arg ++ ")";

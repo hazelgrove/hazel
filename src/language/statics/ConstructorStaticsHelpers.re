@@ -164,6 +164,7 @@ let wrap_typ_param_aps =
   switch (args) {
   | [] => ctor
   | [arg] => TypAp(ctor, arg) |> rewrap
+  /* Two or more arguments are supplied at once, as one tuple. */
   | _ => TypAp(ctor, TypTuple(args) |> Typ.temp) |> rewrap
   };
 

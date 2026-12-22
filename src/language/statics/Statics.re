@@ -1849,6 +1849,8 @@ and uexp_to_info_map =
               Some(schema),
               Some(Typ.normalize(ctx, schema) |> Typ.all_ids_temp),
             )
+          /* Only a constructor declared with a `Poly` type has a schema to
+             instantiate. */
           | _ => (None, None)
           };
         let type_args =

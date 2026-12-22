@@ -399,6 +399,8 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
             term: Prod(ts),
             annotation: u.annotation,
           }
+        /* Only a `TypTuple` stands for several arguments; any other type is
+           the payload as written. */
         | _ => u
         };
       Variant(
@@ -519,6 +521,7 @@ let apply_typ_param_args = (fn: Typ.t, arg: Typ.t): Typ.term =>
         annotation: arg.annotation,
       },
     )
+  /* Only a bare comma list supplies several arguments; any other type is one. */
   | _ => TypParamAp(fn, arg)
   };
 
@@ -1152,6 +1155,8 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
               },
             ),
           )
+        /* Only a bare comma list supplies several arguments; any other type is
+           one. */
         | _ => ret(TypAp(l, ty))
         }
       | _ => ret(hole(tm))

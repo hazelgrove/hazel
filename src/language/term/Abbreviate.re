@@ -2358,6 +2358,7 @@ and abbreviate_typ_ctx = (~in_parens: bool, typ: Typ.t): Typ.t => {
           let tuple_arg =
             switch (Typ.term_of(t2)) {
             | Prod([_, _, ..._]) => true
+            /* Only a bare tuple would read as several arguments. */
             | _ => false
             };
           let (t1', _) =

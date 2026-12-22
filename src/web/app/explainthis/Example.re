@@ -146,6 +146,7 @@ let rec zip_colorings =
       (Piece.id(p), id),
       ...zip_colorings(ps, ids),
     ]
+  /* Pairing ends as soon as either list does. */
   | _ => []
   };
 

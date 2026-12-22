@@ -421,6 +421,7 @@ let result_type_for_params =
         switch (group) {
         | [] => head
         | [param] => typ(TypParamAp(head, arg(param)))
+        /* Two or more parameters are applied at once, as one tuple. */
         | _ =>
           typ(TypParamAp(head, typ(TypTuple(List.map(~f=arg, group)))))
         },
@@ -436,6 +437,7 @@ let quantify_params = (params: list(TermBase.TPat.t), ty: TermBase.Typ.t) =>
   switch (params) {
   | [] => ty
   | [param] => (Poly(param, ty): TermBase.Typ.term) |> IdTagged.fresh
+  /* Two or more parameters bind as one tuple binder. */
   | _ =>
     let tuple_binder: TermBase.TPat.t =
       (Tuple(params): TermBase.TPat.term) |> IdTagged.fresh;

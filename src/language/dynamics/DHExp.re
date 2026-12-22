@@ -300,6 +300,7 @@ let type_args = (tpat: TPat.t, tau: Typ.t): (list(TPat.t), list(Typ.t)) => {
       binders,
       ts,
     )
+  /* Any other pairing has the wrong number of arguments. */
   | _ => (binders, List.map(~f=_ => unknown(), binders))
   };
 };
