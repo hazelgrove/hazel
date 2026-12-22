@@ -112,10 +112,13 @@ let set_outbox_current =
     }),
 };
 
+/* An entry of `stream` replaces one of `incr`. Merged from the smaller side:
+   the evaluator and ReusePass do this at every level of a program, where an
+   entry would otherwise be added again at each level it is nested. */
 let add_stream = (stream: t('state), incr: t('state)): t('state) => {
   ...incr,
   entries:
-    Id.Map.add_all(
+    Id.Map.merge_skewed(
       incr.entries, stream.entries, ~combine=(~key as _, _old, new_) =>
       new_
     ),

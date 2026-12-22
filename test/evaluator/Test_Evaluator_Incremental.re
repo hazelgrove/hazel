@@ -120,6 +120,47 @@ let reuse_plan =
   ReusePass.reuse_pass(~prev, ~eval_info, ~env=Builtins.env_init, elab);
 };
 
+/* add_stream merges from the smaller side, but the side must not show: either
+   way the stream's entry is the one kept. The number is the state of the
+   entry, saying which cache it came from. */
+let test_add_stream_keeps_the_streams_entry = () => {
+  let ids = List.init(5, ~f=_ => Id.mk());
+  let cache = (state: int, ids): IncrEval.t(int) =>
+    List.fold_left(ids, ~init=IncrEval.empty, ~f=(cache, id) =>
+      IncrEval.add_entry(
+        id,
+        IncrEval.{
+          prev_elab: parse_exp("1"),
+          prev_ascribed: None,
+          prev_reuse_map: empty_reuse_map,
+          prev_probe_targets: ProbeAll,
+          value: parse_exp("1"),
+          state,
+        },
+        cache,
+      )
+    );
+  let states = (~stream, incr) => {
+    let merged = IncrEval.add_stream(stream, incr);
+    List.map(ids, ~f=id =>
+      Option.map(Id.Map.find(merged.entries, id), ~f=entry => entry.state)
+    );
+  };
+  let shared = List.take(ids, 1);
+  check(
+    list(option(int)),
+    "into a larger cache",
+    [Some(1), Some(0), Some(0), Some(0), Some(0)],
+    states(~stream=cache(1, shared), cache(0, ids)),
+  );
+  check(
+    list(option(int)),
+    "into a smaller cache",
+    [Some(1), Some(1), Some(1), Some(1), Some(1)],
+    states(~stream=cache(1, ids), cache(0, shared)),
+  );
+};
+
 let has_reuse = (ack_incr: EvaluatorState.incr_eval): bool =>
   !Id.Map.is_empty(ack_incr.entries);
 
@@ -2412,6 +2453,11 @@ let tests = (
       "Module c inner ids land in frozen set after edit in module a",
       `Quick,
       test_module_c_inner_ids_in_frozen_set_after_edit_in_module_a,
+    ),
+    test_case(
+      "add_stream keeps the stream's entry, whichever cache is larger",
+      `Quick,
+      test_add_stream_keeps_the_streams_entry,
     ),
     test_case(
       "Populates entries on fresh run",

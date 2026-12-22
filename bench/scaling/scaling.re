@@ -101,20 +101,6 @@ let known: list(exception_) = {
       families,
     );
   List.concat([
-    /* Evaluator.eval_5_state_merge adds the cache entries of each expression
-       to its parent's one by one (IncrEval.add_stream), so an entry is added
-       again at every level it is nested, and a let's body is nested in it. */
-    hold(
-      2.,
-      Eval,
-      [
-        "let chain",
-        "function chain",
-        "type chain",
-        "nested lets",
-        "nested parens",
-      ],
-    ),
     /* Skel.push_shunted pops a whole chain of commas (or of a sum's `+`s)
        off the stack, and puts it back, for each one it adds. */
     hold(2., MakeTerm, ["list", "tuple", "sum type"]),
