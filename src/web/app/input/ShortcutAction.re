@@ -153,7 +153,7 @@ let meta = (a: t): action_meta =>
       label: "TyDi Assistant",
       section: General,
       mdIcon: "assistant",
-      default_binding: Bound([Meta], "/"),
+      default_binding: Unbound,
     }
   | GoToDefinition => {
       label: "Go to Definition",

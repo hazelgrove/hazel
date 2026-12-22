@@ -132,7 +132,11 @@ let option_is_for_typing = () =>
 
 /* The editor sees a key before the palette does, so a key it handled would
    run whatever Keyboard.re says, not what the user bound it to. */
-let editor_leaves_action_keys_alone = () =>
+let editor_leaves_action_keys_alone = () => {
+  let model =
+    Web.CodeEditable.Model.mk(
+      Haz3lcore.Editor.Model.mk(Haz3lcore.Zipper.init(), ~root=Exp),
+    );
   on_both(sys =>
     List.iter(
       ~f=
@@ -150,7 +154,11 @@ let editor_leaves_action_keys_alone = () =>
                    A.label(action) ++ ", " ++ sys_name(sys),
                    true,
                    Option.is_none(
-                     Web.Keyboard.handle_key_event(press_hotkey(hotkey)),
+                     Web.CodeEditable.Selection.handle_key_event(
+                       ~selection=(),
+                       model,
+                       press_hotkey(hotkey),
+                     ),
                    ),
                  )
                )
@@ -158,6 +166,7 @@ let editor_leaves_action_keys_alone = () =>
       A.all,
     )
   );
+};
 
 let old_keys = () => {
   let free = (name, key) => {
