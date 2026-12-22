@@ -112,36 +112,83 @@ let probe_leaves_keys = () => {
   is("an arrow is the probe's", taken, press(probe, "ArrowLeft"));
 };
 
+/* What a key pressed in the code editor, or in a probe in it, does to the
+   program */
 let editor_ignores_keys = () => {
-  let heard = ref(0);
+  let performed = ref([]);
+  let inject = (a: Web.CodeEditable.Update.t) =>
+    Ui_effect.of_sync_fun(
+      () => performed := performed^ @ [Web.CodeEditable.Update.show(a)],
+      (),
+    );
   let editor =
-    node([
-      Util.Key.listener_except(
-        ~ignore=Util.JsUtil.from_probe,
-        ~f=_ => {
-          incr(heard);
-          Ui_effect.Ignore;
-        },
-      ),
-    ]);
-  let _: outcome = press(~in_probe=true, editor, "Backspace");
-  check(int, "a key pressed in the probe", 0, heard^);
-  let _: outcome = press(~in_probe=false, editor, "Backspace");
-  check(int, "a key pressed in the editor", 1, heard^);
+    Web.CodeEditable.View.view(
+      ~globals=Web.Globals.Model.init(),
+      ~signal=_ => Ui_effect.Ignore,
+      ~edit_mode=
+        Editable({
+          inject,
+          escape: _ => Ui_effect.Ignore,
+          take_focus: _ => Ui_effect.Ignore,
+          focus: Some(),
+        }),
+      ~dynamics=Language.Dynamics.Map.empty,
+      Test_FormatShortcuts.editor("1"),
+    )
+    |> H.unsafe_convert_exn;
+  let does = (~in_probe, key) => {
+    performed := [];
+    let outcome = press(~in_probe, editor, key);
+    (performed^, outcome);
+  };
+  let is = (name, expected, actual) =>
+    check(pair(list(string), outcome), name, expected, actual);
+  let performs = (a: Action.t) => (
+    [Web.CodeEditable.Update.show(Perform(a))],
+    taken,
+  );
+  is("Backspace in a probe", ([], left), does(~in_probe=true, "Backspace"));
+  is("a letter in a probe", ([], left), does(~in_probe=true, "x"));
+  is(
+    "Backspace in the editor",
+    performs(Destruct(Local(Left, ByChar))),
+    does(~in_probe=false, "Backspace"),
+  );
+  is(
+    "a letter in the editor",
+    performs(Insert("x")),
+    does(~in_probe=false, "x"),
+  );
+};
+
+/* The page is where a key the probe leaves ends up. */
+let page_hears_keys = () => {
+  let sent = ref([]);
+  let inject = (a: Web.Page.Update.t) =>
+    Ui_effect.of_sync_fun(
+      () => sent := sent^ @ [Web.Page.Update.show(a)],
+      (),
+    );
+  let page =
+    node(Web.Page.View.handlers(~inject, Test_Undo.mk_model().current));
+  let is = (name, key, action: Web.Page.Update.t) => {
+    sent := [];
+    check(
+      outcome,
+      name,
+      taken,
+      press(~ctrl=true, ~in_probe=true, page, key),
+    );
+    check(list(string), name, [Web.Page.Update.show(action)], sent^);
+  };
+  is("Ctrl+Z", "z", Globals(Undo));
+  is("Ctrl+P", "p", Globals(Set(AutoprobeMode)));
 };
 
 /* A palette with every action on the key [overrides] and the defaults give */
 let palette = (~overrides=[], ()): Test_PaletteHotkeys.palette => {
   let palette = Test_PaletteHotkeys.mk_palette();
-  palette.refresh(
-    ~accepts=
-      (name, evt) =>
-        Web.NinjaKeys.accepts(
-          List.find_exn(A.all, ~f=a => String.equal(A.label(a), name)),
-          evt,
-        ),
-    List.map(A.all, ~f=a => (A.label(a), A.hotkey(~overrides, a))),
-  );
+  palette.refresh(List.map(A.all, ~f=a => (a, A.hotkey(~overrides, a))));
   palette;
 };
 
@@ -182,6 +229,11 @@ let tests = [
         "the editor ignores keys pressed in a probe",
         `Quick,
         editor_ignores_keys,
+      ),
+      test_case(
+        "the page hears keys pressed in a probe",
+        `Quick,
+        page_hears_keys,
       ),
       test_case(
         "the palette runs what makes sense in a probe",

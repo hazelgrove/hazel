@@ -1,9 +1,11 @@
 open Alcotest;
+module A = Web.ShortcutAction;
 module Js = Js_of_ocaml.Js;
 
-/* The palette's hotkeys, as prebundle.js binds them. It runs here on a
-   ninja-keys and a hotkeys-js cut down to what matters: a palette is refreshed
-   by setting its data, and unbinding leaves an empty record behind. */
+/* The palette's hotkeys, as prebundle.js binds them for the items NinjaKeys
+   makes. It runs here on a ninja-keys and a hotkeys-js cut down to what
+   matters: a palette is refreshed by setting its data, and unbinding leaves an
+   empty record behind. */
 let harness =
   {|
   var records = [];
@@ -47,8 +49,6 @@ let harness =
   };
 |};
 
-type event = Js.t(Js_of_ocaml.Dom_html.keyboardEvent);
-
 /* An element with the focus, as JsUtil.from_probe sees it */
 let target = (~in_probe: bool): Js.Unsafe.any => {
   let closest = selector =>
@@ -61,13 +61,12 @@ let target = (~in_probe: bool): Js.Unsafe.any => {
 };
 
 type palette = {
-  /* Gives it actions, each a name and a key */
-  refresh:
-    (~accepts: (string, event) => bool=?, list((string, option(string)))) =>
-    unit,
+  /* Gives it these actions, each with its key */
+  refresh: list((A.t, option(string))) => unit,
   /* How many records hotkeys-js holds */
   records: unit => int,
-  /* The actions a key runs, and whether the browser was kept from it */
+  /* The actions a key runs, each with the number of the refresh that gave it,
+     and whether the browser was kept from the key */
   press: (~in_probe: bool=?, string) => (list(string), bool),
 };
 
@@ -75,37 +74,25 @@ let mk_palette = (): palette => {
   let js = Test_BrowserCheck.run_prebundle(harness);
   let ran = ref([]);
   let call = (name, args) => Js.Unsafe.meth_call(js, name, args);
-  let item = (~refresh, ~accepts, (name, hotkey)) =>
-    Js.Unsafe.obj([|
-      (
-        "hotkey",
-        Js.Unsafe.inject(
-          Js.Optdef.option(Option.map(~f=Js.string, hotkey)),
-        ),
-      ),
-      (
-        "accepts",
-        Js.Unsafe.inject(
-          Js.wrap_callback(evt => Js.bool(accepts(name, evt))),
-        ),
-      ),
-      (
-        "handler",
-        Js.Unsafe.inject(
-          Js.wrap_callback(_ =>
-            ran := ran^ @ [name ++ " " ++ Int.to_string(refresh)]
-          ),
-        ),
-      ),
-    |]);
   let refreshes = ref(0);
   {
-    refresh: (~accepts=(_, _) => true, actions) => {
+    refresh: actions => {
       incr(refreshes);
-      let items = List.map(~f=item(~refresh=refreshes^, ~accepts), actions);
+      let refresh = Int.to_string(refreshes^);
+      let item = ((a, _)) =>
+        Web.ContextualAction.of_shortcut(
+          ~action=
+            Ui_effect.of_sync_fun(
+              () => ran := ran^ @ [A.label(a) ++ " " ++ refresh],
+              (),
+            ),
+          a,
+        );
+      let overrides =
+        List.map(~f=((a, key)) => (A.label(a), key), actions);
       call(
         "refresh",
-        [|Js.Unsafe.inject(Js.array(Array.of_list(items)))|],
+        [|Web.NinjaKeys.data(~overrides, List.map(~f=item, actions))|],
       );
     },
     records: () => call("records", [||]),
@@ -128,9 +115,9 @@ let pressed = pair(list(string), bool);
 let refreshes_bind_nothing_new = () => {
   let palette = mk_palette();
   let actions = [
-    ("Tidy", Some("ctrl+s")),
-    ("Reformat", Some("ctrl+shift+s")),
-    ("Export", None),
+    (A.TidySpacing, Some("ctrl+s")),
+    (Reformat, Some("ctrl+shift+s")),
+    (ExportForInit, None),
   ];
   for (_ in 1 to 100) {
     palette.refresh(actions);
@@ -139,21 +126,26 @@ let refreshes_bind_nothing_new = () => {
   check(
     pressed,
     "a key runs its action once, as it was given last",
-    (["Tidy 100"], true),
+    (["Tidy Spacing 100"], true),
     palette.press("ctrl+s"),
   );
 };
 
 let rebinding_moves_the_key = () => {
   let palette = mk_palette();
-  let on = key => palette.refresh([("Tidy", key)]);
+  let on = key => palette.refresh([(A.TidySpacing, key)]);
   /* Each key is bound once, however often the action goes back and forth */
   for (_ in 1 to 50) {
     on(Some("ctrl+s"));
     on(Some("ctrl+j"));
   };
   check(int, "one record for each key", 2, palette.records());
-  check(pressed, "new key", (["Tidy 100"], true), palette.press("ctrl+j"));
+  check(
+    pressed,
+    "new key",
+    (["Tidy Spacing 100"], true),
+    palette.press("ctrl+j"),
+  );
   check(
     pressed,
     "the old key is the browser's",

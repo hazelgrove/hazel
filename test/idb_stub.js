@@ -1,8 +1,12 @@
-// Minimal stubs for browser globals needed by Ezjs_idb module initialization.
+// Minimal stubs for browser globals the tests need.
 // The test suite runs in Node.js which lacks these browser APIs.
 if (typeof window === "undefined") {
   globalThis.window = globalThis;
 }
+// Js_of_ocaml reads document once, as its module initializes. Drawing the code
+// editor adds listeners to both (MenuListener), which no test needs to fire.
+globalThis.document ??= {addEventListener: () => {}};
+globalThis.addEventListener ??= () => {};
 if (typeof IDBKeyRange === "undefined") {
   globalThis.IDBKeyRange = {
     only: () => ({}),
