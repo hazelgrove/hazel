@@ -98,18 +98,7 @@ module M: Projector = {
   let is_mac = () => Util.Os.is_mac^;
 
   let mod_symbol = (m: S.key_mod): string =>
-    switch (m, is_mac()) {
-    | (Meta, true) => {js|⌘|js}
-    | (Meta, false) => "Ctrl"
-    | (Meta2, true) => {js|⌃|js}
-    | (Meta2, false) => "Alt"
-    | (Ctrl, true) => {js|⌃|js}
-    | (Ctrl, false) => "Ctrl"
-    | (Alt, true) => {js|⌥|js}
-    | (Alt, false) => "Alt"
-    | (Shift, true) => {js|⇧|js}
-    | (Shift, false) => "Shift"
-    };
+    S.symbol(S.string_of_key_mod(m));
 
   let mod_tooltip = (m: S.key_mod): string =>
     switch (m) {
@@ -118,20 +107,6 @@ module M: Projector = {
     | Ctrl => "Literal Control. Does not follow the platform."
     | Alt => is_mac() ? "Option" : "Alt"
     | Shift => "Shift"
-    };
-
-  let key_symbol = (k: string): string =>
-    switch (k) {
-    | "left" => {js|←|js}
-    | "right" => {js|→|js}
-    | "up" => {js|↑|js}
-    | "down" => {js|↓|js}
-    | "tab" => {js|⇥|js}
-    | "space" => {js|␣|js}
-    | "enter" => {js|↩|js}
-    | "escape" => "Esc"
-    | "backspace" => {js|⌫|js}
-    | k => String.uppercase(k)
     };
 
   /* Canonical order, so the same chord always reads the same way. */
@@ -152,7 +127,7 @@ module M: Projector = {
         ~f=m => (mod_symbol(m), "kbd-mod", mod_tooltip(m)),
         ordered_mods(mods),
       )
-      @ [(key_symbol(key), "", "")]
+      @ [(S.symbol(key), "", "")]
     };
 
   let cap = ((text, cls, tooltip)): Node.t =>

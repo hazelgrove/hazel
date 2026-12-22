@@ -62,15 +62,10 @@ let pos_style =
  * Menu item builders
  * ============================================================ */
 
-/* Keyboard shortcuts - platform-dependent */
+/* The clipboard's keys, which cannot be rebound. The other rows show their
+ * action's key from ShortcutAction: its default, as the menu does not see the
+ * settings that hold the user's own. */
 module Shortcuts = {
-  let manual_probe = () => Os.is_mac^ ? "⌘E" : "Ctrl+E";
-  let goto_definition = "F12";
-  let fold = () => Os.is_mac^ ? "⌥F" : "Alt+F";
-  let type_annotation = () => Os.is_mac^ ? "⌥T" : "Alt+T";
-  let livelit = () => Os.is_mac^ ? "⌥L" : "Alt+L";
-  let introduce = () => Os.is_mac^ ? "⌘I" : "Ctrl+I";
-  let select_current_term = () => Os.is_mac^ ? "⌘D" : "Ctrl+D";
   let cut = () => Os.is_mac^ ? "⌘X" : "Ctrl+X";
   let copy = () => Os.is_mac^ ? "⌘C" : "Ctrl+C";
   let paste = () => Os.is_mac^ ? "⌘V" : "Ctrl+V";
@@ -113,7 +108,7 @@ let probe_data =
   switch (ci) {
   | Some(InfoExp(_) | InfoPat(_)) when can_probe => [
       action_item(
-        ~shortcut=Shortcuts.manual_probe(),
+        ~shortcut=?ShortcutAction.key_label(Probe),
         if (is_def) {
           switch (probe_status) {
           | Multi => "Remove multi probe"
@@ -149,7 +144,7 @@ let type_annotation_data =
   switch (ci) {
   | Some(InfoExp(_) | InfoPat(_)) when can_type => [
       action_item(
-        ~shortcut=Shortcuts.type_annotation(),
+        ~shortcut=?ShortcutAction.key_label(Statics),
         switch (probe_status) {
         | Statics(_) => "Remove type probe"
         | Manual(_)
@@ -169,7 +164,7 @@ let jump_to_binding_data =
   switch (Option.bind(ci, ~f=Language.Info.get_binding_site)) {
   | Some(_) => [
       action_item(
-        ~shortcut=Shortcuts.goto_definition,
+        ~shortcut=?ShortcutAction.key_label(GoToDefinition),
         "Goto definition",
         Action.Move(Goal(BindingSiteOfIndicatedVar)),
       ),
@@ -191,7 +186,7 @@ let introduce_data =
       when
         Introduce.can_introduce_exp_type(Language.MatchedTyp.head(ctx, ana)) => [
       action_item(
-        ~shortcut=Shortcuts.introduce(),
+        ~shortcut=?ShortcutAction.key_label(Introduce),
         "Introduce",
         Action.Introduce,
       ),
@@ -207,7 +202,7 @@ let introduce_data =
       when
         Introduce.can_introduce_pat_type(Language.MatchedTyp.head(ctx, ana)) => [
       action_item(
-        ~shortcut=Shortcuts.introduce(),
+        ~shortcut=?ShortcutAction.key_label(Introduce),
         "Introduce",
         Action.Introduce,
       ),
@@ -248,7 +243,7 @@ let clipboard_data = (z: Zipper.t): list(Menu.item(command)) => {
 
 let select_current_term_data = (): list(Menu.item(command)) => [
   action_item(
-    ~shortcut=Shortcuts.select_current_term(),
+    ~shortcut=?ShortcutAction.key_label(SelectCurrentTerm),
     "Select term",
     Action.Select(Term(Current)),
   ),
@@ -316,9 +311,10 @@ module Projectors = {
       )
       : option(string) =>
     switch (kind) {
-    | Fold => Some(Shortcuts.fold())
-    | Statics => Some(Shortcuts.type_annotation())
-    | _ when chosen_livelit == Some(kind) => Some(Shortcuts.livelit())
+    | Fold => ShortcutAction.key_label(Fold)
+    | Statics => ShortcutAction.key_label(Statics)
+    | _ when chosen_livelit == Some(kind) =>
+      ShortcutAction.key_label(Livelit)
     | _ => None
     };
 

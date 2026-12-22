@@ -358,6 +358,37 @@ module Shortcut = {
     | Unbound => None
     | Bound(mods, key) => Some(string_of_chord(mods, key))
     };
+
+  /* ---- Display: how a resolved chord is written for the user ---- */
+
+  /* One part of a chord, a modifier or the key, as the platform writes it. */
+  let symbol = (part: string): string =>
+    switch (part, Util.Os.is_mac^) {
+    | ("cmd", _) => {js|⌘|js}
+    | ("ctrl", true) => {js|⌃|js}
+    | ("ctrl", false) => "Ctrl"
+    | ("alt", true) => {js|⌥|js}
+    | ("alt", false) => "Alt"
+    | ("shift", true) => {js|⇧|js}
+    | ("shift", false) => "Shift"
+    | ("left", _) => {js|←|js}
+    | ("right", _) => {js|→|js}
+    | ("up", _) => {js|↑|js}
+    | ("down", _) => {js|↓|js}
+    | ("tab", _) => {js|⇥|js}
+    | ("space", _) => {js|␣|js}
+    | ("enter", _) => {js|↩|js}
+    | ("escape", _) => "Esc"
+    | ("backspace", _) => {js|⌫|js}
+    | (key, _) => String.uppercase(key)
+    };
+
+  /* A whole chord, from string_of_binding's form: "ctrl+p" is ⌃P on a Mac
+     and Ctrl+P elsewhere. */
+  let label_of_chord = (chord: string): string =>
+    String.split(chord, ~on='+')
+    |> List.map(~f=symbol)
+    |> String.concat(~sep=Util.Os.is_mac^ ? "" : "+");
 };
 
 /* Colors, used as the analyzed type of the Colors config slide.

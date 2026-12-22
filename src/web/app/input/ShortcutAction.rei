@@ -86,3 +86,5 @@ let section_string: t => option(string);
 let default_hotkey: t => option(string);
 let hotkey:
   (~overrides: list((string, option(string))), t) => option(string);
+let key_label:
+  (~overrides: list((string, option(string)))=?, t) => option(string);

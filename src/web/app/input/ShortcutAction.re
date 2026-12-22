@@ -507,3 +507,7 @@ let hotkey =
     (~overrides: list((string, option(string))), a: t): option(string) =>
   List.Assoc.find(overrides, label(a), ~equal=String.equal)
   |> Option.value(~default=default_hotkey(a));
+
+/* That key as shown to the user: ⌃P on a Mac, Alt+P elsewhere. */
+let key_label = (~overrides=[], a: t): option(string) =>
+  hotkey(~overrides, a) |> Option.map(~f=S.label_of_chord);

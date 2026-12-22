@@ -523,6 +523,7 @@ let probearium =
   [div_c("header", [mode_title(~explain_this_inject)])]
   @ [toggle_controls_view(~globals, ~explain_this_inject)]
   @ ProbeControls.quick_ref_panel(
+      ~globals,
       ~context_clss=
         (indicated_can_probe ? ["can-probe"] : [])
         @ (indicated_has_probe ? ["has-probe"] : [])
