@@ -855,8 +855,12 @@ and parenthesize_mod_item =
     };
   let payload = (e: Exp.t): Exp.t => {
     let e = parenthesize(e);
-    needs_parens(~at_start=true, e) && !has_incomplete(e)
-      ? paren_at(Precedence.semi, e) : e;
+    switch (parenthesization) {
+    | Structural => e
+    | Defensive =>
+      needs_parens(~at_start=true, e) && !has_incomplete(e)
+        ? paren_at(Precedence.semi, e) : e
+    };
   };
   let term: Mod.term =
     switch (item.term) {
