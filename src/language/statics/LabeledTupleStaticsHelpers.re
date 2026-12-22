@@ -195,9 +195,10 @@ let expected_labels_of_ana = (ctx: Ctx.t, ana: Typ.t): option(list(string)) =>
    shapes differ: their sizes and, if the tuple has labels, the labels it is
    missing. A label it should not have is not said here: it is marked on its
    own entry. None when either is not a tuple, or is the empty one, or their
-   sizes agree and no label is missing: the types say more. */
+   sizes agree and no label is missing: the types say more. The tuple's size
+   is `written_size` if it is given, as syn leaves out repeated labels. */
 let shape_mismatch_message =
-    (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): option(string) => {
+    (~written_size=?, ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): option(string) => {
   let labels = (ty: Typ.t) =>
     switch (MatchedTyp.head(ctx, ty).term) {
     | Prod([_, ..._] as tys) =>
@@ -233,23 +234,23 @@ let shape_mismatch_message =
     let missing =
       List.is_empty(actual_names)
         ? [] : List.filter(expected_names, ~f=not_in(actual_names));
-    let size = labels => {
-      let n = List.length(labels);
-      Printf.sprintf("%d element%s", n, n == 1 ? "" : "s");
-    };
+    let expected_size = List.length(expected);
+    let actual_size =
+      Option.value(written_size, ~default=List.length(actual));
+    let size = n => Printf.sprintf("%d element%s", n, n == 1 ? "" : "s");
     let quoted = names =>
       String.concat(
         ~sep=", ",
         List.map(names, ~f=Token.quote_label_when_necessary),
       );
     let sizes =
-      List.length(expected) == List.length(actual)
+      expected_size == actual_size
         ? None
         : Some(
             Printf.sprintf(
               "Expecting a tuple of %s but got %s",
-              size(expected),
-              size(actual),
+              size(expected_size),
+              size(actual_size),
             ),
           );
     let labels = names =>

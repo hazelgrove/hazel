@@ -1244,6 +1244,7 @@ let labeled_tuple_additional_error = {
                                     FTemp.Typ.unknown(Internal),
                                   ),
                                 ]),
+                              written_size: Some(2),
                             }),
                           ]),
                         ),

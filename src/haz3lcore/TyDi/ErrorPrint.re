@@ -63,8 +63,16 @@ let prn = sprintf;
 
 /* Why `syn` does not fit `ana`: how their tuple shapes differ, if they do,
    or else the two types. */
-let expectation_message = (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): string =>
-  switch (LabeledTupleStaticsHelpers.shape_mismatch_message(ctx, ~ana, ~syn)) {
+let expectation_message =
+    (~written_size=?, ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): string =>
+  switch (
+    LabeledTupleStaticsHelpers.shape_mismatch_message(
+      ~written_size?,
+      ctx,
+      ~ana,
+      ~syn,
+    )
+  ) {
   | Some(message) => message
   | None =>
     let shown = Typ.show_vars_in(~ctx, [ana, syn]);
@@ -78,8 +86,6 @@ let expectation_message = (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): string =>
 let core_mark_string =
     (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   let ana = Statics.ana_skip_explicit_nonlabel(ana);
-  let expectation = (ana: Typ.t, syn: Typ.t) =>
-    expectation_message(ctx, ~ana, ~syn);
   switch (m) {
   | BadLabel(_) => "Invalid label"
   | InvalidLabel(name, []) =>
@@ -111,7 +117,8 @@ let core_mark_string =
   | FreeConstructor(_name) => prn("Constructor is not defined")
   | CtrPatMissingArg(name) =>
     prn("Constructor %s needs an argument in a pattern", name)
-  | ExpectationMismatch({ ana, syn }) => expectation(ana, syn)
+  | ExpectationMismatch({ ana, syn, written_size }) =>
+    expectation_message(~written_size?, ctx, ~ana, ~syn)
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
     prn(
@@ -130,7 +137,9 @@ let core_mark_string =
     | None =>
       switch (ana.term, syn.term) {
       | (Label(_), _) => "Invalid label"
-      | _ => expectation(ana, syn)
+      /* Only a label has a message of its own. The general one shows the
+         two types, whatever their forms. */
+      | _ => expectation_message(ctx, ~ana, ~syn)
       }
     };
   /* Listed explicitly (no wildcard) so a new Mark.t constructor must be
@@ -308,7 +317,8 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | DuplicateLabel(name, _) => prn("Type %s is already defined", name)
   | TypWantProduct(ty) =>
     prn("Expected a tuple type, found type %s", Print.typ(ty))
-  | ExpectationMismatch({ ana, syn }) => expectation_message(ctx, ~ana, ~syn)
+  | ExpectationMismatch({ ana, syn, written_size }) =>
+    expectation_message(~written_size?, ctx, ~ana, ~syn)
   /* Not marks statics puts on a type. */
   | BuiltinError(_)
   | Free(_)

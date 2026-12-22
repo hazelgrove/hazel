@@ -40,6 +40,7 @@ absurd(diverge())
                         ExpectationMismatch({
                           ana: sum([]),
                           syn: int(),
+                          written_size: None,
                         }),
                       ])
                     ),

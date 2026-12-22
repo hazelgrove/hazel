@@ -25,6 +25,7 @@ let ordered = (): list(Mark.t) => [
   ExpectationMismatch({
     ana: Typ.int(),
     syn: Typ.bool(),
+    written_size: None,
   }),
   BadToken("@"),
   BadLabel(hole_any()),
@@ -89,10 +90,12 @@ let compare_tests = [
           ExpectationMismatch({
             ana: Typ.int(),
             syn: Typ.bool(),
+            written_size: None,
           }),
           ExpectationMismatch({
             ana: Typ.string(),
             syn: Typ.float(),
+            written_size: None,
           }),
         ),
       );

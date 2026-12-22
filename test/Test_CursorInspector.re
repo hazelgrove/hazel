@@ -244,6 +244,31 @@ let tests = (
       },
     ),
     test_case(
+      "a tuple of the wrong size is counted with its repeated labels",
+      `Quick,
+      () => {
+        let message = "Expecting a tuple of 3 elements but got 2 elements";
+        let tuple =
+          find(infos("let x : (Int, Int, Int) = (a=1, a=2) in x"), ~f=info =>
+            String.equal(
+              message,
+              Haz3lcore.ErrorPrint.string_of_marks(
+                info,
+                Info.marks_of(info),
+              ),
+            )
+          );
+        let shown =
+          H.inner_text(view_of(~inject_global=_ => Ui_effect.Ignore, tuple));
+        check(
+          bool,
+          "shows the size mismatch in: " ++ shown,
+          true,
+          String.is_substring(shown, ~substring=message),
+        );
+      },
+    ),
+    test_case(
       "a type variable shadowed at the cursor shows its tag",
       `Quick,
       () => {

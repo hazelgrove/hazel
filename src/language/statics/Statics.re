@@ -230,10 +230,13 @@ and uexp_to_info_map =
            the rule's own marks already say why it does not fit; it settles
            on ana either way. */
         ~mark_mismatch=true,
+        /* How many entries a tuple is written with, for that mark. */
+        ~written_size: option(int)=?,
         m: Map.t,
       )
       : (Info.exp, Exp.t, Map.t) => {
-    let mismatch = expectation_mismatch_mark(ctx, ana, elab_syn_ty);
+    let mismatch =
+      expectation_mismatch_mark(~written_size?, ctx, ana, elab_syn_ty);
     let marks =
       switch (mismatch) {
       | None => marks
@@ -1230,6 +1233,7 @@ and uexp_to_info_map =
                    ~syn_tys=ty_list,
                  )
           ),
+        ~written_size=List.length(es),
         ~co_ctx=CoCtx.union(List.map(~f=Info.exp_co_ctx, es')),
         ~probe_targets=
           SubexpProbeTargets.union_all(
@@ -3103,12 +3107,15 @@ and upat_to_info_map =
            expressions. False where the rule's own marks already say why it
            does not fit; ty settles on ana either way. */
         ~mark_mismatch=true,
+        /* How many entries a tuple is written with, for that mark. */
+        ~written_size: option(int)=?,
         m: Id.Map.t(Info.t),
       )
       : (Info.pat, Pat.t, Map.t) => {
     /* A mismatch is marked here, beside any other marks, and goes no
        further up: ty settles on ana, and parents build from ty. */
-    let mismatch = expectation_mismatch_mark(ctx, ana, rule_ty);
+    let mismatch =
+      expectation_mismatch_mark(~written_size?, ctx, ana, rule_ty);
     let marks =
       switch (mismatch) {
       | None => marks
@@ -3899,6 +3906,7 @@ and upat_to_info_map =
                    ~syn_tys=tys,
                  )
           ),
+        ~written_size=List.length(ps),
         ~ctx,
         ~constraint_,
         ~probe_targets=

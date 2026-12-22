@@ -1042,6 +1042,7 @@ let tests = (
                   ExpectationMismatch({
                     ana: { term: Var(ana_var), _ },
                     syn: { term: Atom(String), _ },
+                    written_size: None,
                   }),
                 ],
               _,
@@ -1379,10 +1380,30 @@ let tests = (
       [
         "Exp: Duplicate label",
         "Exp: Duplicate label",
-        "Exp: Expecting a tuple of 2 elements but got 3 elements",
+        "Exp: Expecting a tuple of 2 elements but got 4 elements",
         "Exp: Invalid tuple label",
         "Exp: Invalid tuple label",
         "Exp: Invalid tuple label",
+      ],
+    ),
+    marks_by_sort(
+      "A tuple's size counts its repeated labels",
+      "let x : (Int, Int, Int) = (a=1, a=2) in x",
+      [
+        "Exp: Expecting a tuple of 3 elements but got 2 elements",
+        "Exp: Invalid tuple label",
+        "Exp: Unexpected label a; no labels were expected",
+        "Exp: Unexpected label a; no labels were expected",
+      ],
+    ),
+    marks_by_sort(
+      "A tuple pattern's size counts its repeated labels",
+      "let (a=x, a=y) : (Int, Int, Int) = (1, 2, 3) in x",
+      [
+        "Pat: Expecting a tuple of 3 elements but got 2 elements",
+        "Pat: Invalid tuple label",
+        "Pat: Unexpected label a; no labels were expected",
+        "Pat: Unexpected label a; no labels were expected",
       ],
     ),
     marks_by_sort(

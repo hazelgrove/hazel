@@ -471,7 +471,8 @@ let syn_ana_ok_common =
 };
 
 let expectation_mismatch_mark =
-    (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): option(Mark.t) => {
+    (~written_size=?, ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t)
+    : option(Mark.t) => {
   let ana' = ana_skip_explicit_nonlabel(ana);
   let syn' = ana_skip_explicit_nonlabel(elab_syn_ty);
   if (Typ.is_syn_switch(ana')) {
@@ -484,6 +485,7 @@ let expectation_mismatch_mark =
         Mark.ExpectationMismatch({
           ana: ana',
           syn: syn',
+          written_size,
         }),
       )
     };
@@ -713,6 +715,7 @@ let mark_misfit_ascription =
               Typ.strip_wrappers(part)
               |> Typ.desugar_sig(ctx)
               |> ana_skip_explicit_nonlabel,
+            written_size: None,
           }),
         ],
       )
@@ -934,6 +937,7 @@ module type ExpressionStatics = {
       ~label_sort: bool=?,
       ~dot_labels: list(string)=?,
       ~mark_mismatch: bool=?,
+      ~written_size: int=?,
       Map.t
     ) =>
     (Info.exp, Exp.t, Map.t);

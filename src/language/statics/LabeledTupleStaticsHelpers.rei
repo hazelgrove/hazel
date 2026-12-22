@@ -37,7 +37,7 @@ let standalone_tup_label_syn_type:
   (Typ.t, list(Mark.t));
 let expected_labels_of_ana: (Ctx.t, Typ.t) => option(list(string));
 let shape_mismatch_message:
-  (Ctx.t, ~ana: Typ.t, ~syn: Typ.t) => option(string);
+  (~written_size: int=?, Ctx.t, ~ana: Typ.t, ~syn: Typ.t) => option(string);
 let label_error_explains_misfit:
   (
     Ctx.t,
