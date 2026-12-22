@@ -1268,16 +1268,21 @@ x
 
 /* Elaborations the runtime can use as they are. */
 module RuntimeSafeElaboration = {
-  open Language;
   open Test_Evaluator_Prelude;
-  open Alcotest;
+  module E = IdTagged.FreshGrammar.Exp;
 
   let statics_of = (e: Exp.t) =>
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
 
-  let marks_of = (e: Exp.t, info_map): list(Mark.t) =>
+  let check_marks = (expected: list(Mark.t), e: Exp.t, info_map) =>
     switch (Statics.Map.lookup_exp(Exp.rep_id(e), info_map)) {
-    | Some({ marks, _ }) => marks
+    | Some({ marks, _ }) =>
+      check(
+        list(string),
+        "marks",
+        List.map(~f=Mark.show, expected),
+        List.map(~f=Mark.show, marks),
+      )
     | None => fail("no info for the expression")
     };
 
@@ -1289,18 +1294,12 @@ module RuntimeSafeElaboration = {
       "BuiltinFun of " ++ kind ++ " is Invalid",
       `Quick,
       () => {
-        module E = IdTagged.FreshGrammar.Exp;
         let builtin = E.builtin_fun(name);
         let expected = E.(ap(Forward, invalid(name), empty_hole()));
         let (info_map, elab) =
           statics_of(E.(ap(Forward, builtin, empty_hole())));
         check(dhexp_typ, "elaboration", expected, elab);
-        check(
-          list(string),
-          "marks",
-          [Mark.show(Free(name))],
-          List.map(~f=Mark.show, marks_of(builtin, info_map)),
-        );
+        check_marks([Free(name)], builtin, info_map);
         check(dhexp_typ, "result", expected, evaluate(elab));
       },
     );
@@ -1310,12 +1309,11 @@ module RuntimeSafeElaboration = {
       "BuiltinFun of an OCaml builtin stays one",
       `Quick,
       () => {
-        module E = IdTagged.FreshGrammar.Exp;
         let builtin = E.builtin_fun("string_length");
         let ap = E.(ap(Forward, builtin, string("abc")));
         let (info_map, elab) = statics_of(ap);
         check(dhexp_typ, "elaboration", ap, elab);
-        check(int, "marks", 0, List.length(marks_of(builtin, info_map)));
+        check_marks([], builtin, info_map);
         check(dhexp_typ, "result", E.int(3), evaluate(elab));
       },
     );
