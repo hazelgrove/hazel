@@ -382,46 +382,50 @@ let tests = (
       },
     ),
     test_case(
-      "agent model responses, filters and navigation preserve redo",
+      "agent settings are not undoable and survive undo and redo",
       `Quick,
       () => {
-        let m = apply(mk_model(), insert("1"));
-        let after =
+        let agent = (m: History.Model.t) => settings_of(m).agent_globals;
+        let set_agent = (m, a) => apply(m, Globals(SetAgentGlobals(a)));
+        let llm: Util.OpenRouter.AvailableLLMs.Model.llm_info = {
+          id: "test/model",
+          name: "Test",
+          pricing: {
+            prompt: "0",
+            completion: "0",
+          },
+          context_length: None,
+          supports_reasoning: false,
+        };
+        let edited = apply(mk_model(), insert("1"));
+        let set =
           List.fold(
-            ~init=apply(m, undo),
-            ~f=(m, a) => apply(m, Globals(SetAgentGlobals(a))),
+            ~init=apply(edited, undo),
+            ~f=set_agent,
             [
-              AgentGlobals.Update.SetAvailableLLMs([]),
+              AgentGlobals.Update.SetAvailableLLMs([llm]),
+              SetActiveLlm(llm),
               SetModelFilter("test"),
               SetOnlyFreeModels(true),
               SwitchInterface(AgentChatInterface),
               ToggleShowThinking,
               ToggleCollapseTopBar,
+              CycleSessionMode,
             ],
           );
-        check(
-          string,
-          "filter applied",
-          "test",
-          after.current.globals.settings.agent_globals.model_filter,
-        );
-        check(int, "no agent undo entries", 0, undo_len(after));
-        check(int, "edit still on redo stack", 1, redo_len(after));
-        check(
-          string,
-          "redo edit",
-          text_of(m),
-          text_of(apply(after, redo)),
-        );
-        let changed =
-          apply(after, Globals(SetAgentGlobals(CycleSessionMode)));
-        check(
-          int,
-          "session mode is a deliberate change",
-          1,
-          undo_len(changed),
-        );
-        check(int, "deliberate change clears redo", 0, redo_len(changed));
+        check(int, "no undo entries", 0, undo_len(set));
+        check(int, "edit still on redo stack", 1, redo_len(set));
+        let same = (label, m) =>
+          check(
+            string,
+            label,
+            AgentGlobals.Model.show(agent(set)),
+            AgentGlobals.Model.show(agent(m)),
+          );
+        let redone = apply(set, redo);
+        check(string, "redo edit", text_of(edited), text_of(redone));
+        same("redo keeps agent settings", redone);
+        same("undo keeps agent settings", apply(redone, undo));
       },
     ),
     test_case(

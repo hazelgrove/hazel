@@ -167,7 +167,8 @@ module Model = {
     };
 
   /* Fields written only by non-undoable actions (see Update.kind_of):
-     panel, navigation, and view state (including autoprobe_mode). Undo and
+     panel, navigation, and view state (including autoprobe_mode), and all
+     agent settings (Page's SetAgentGlobals is never historic). Undo and
      redo restore a whole-page snapshot, so without this a panel or view
      setting toggled after an edit would be rolled back when the edit is
      undone. Returns `settings` itself when nothing differs, so History's
@@ -196,6 +197,7 @@ module Model = {
          from.autoprobe_mode,
          settings.autoprobe_mode,
        )
+    && phys_equal(from.agent_globals, settings.agent_globals)
     && show_settings_same
       ? settings
       : {
@@ -217,6 +219,7 @@ module Model = {
         benchmark: from.benchmark,
         cap_undo_stack: from.cap_undo_stack,
         autoprobe_mode: from.autoprobe_mode,
+        agent_globals: from.agent_globals,
       };
   };
 

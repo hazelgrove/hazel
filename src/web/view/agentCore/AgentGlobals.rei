@@ -42,6 +42,5 @@ module Update: {
     | ToggleCollapseTopBar
     | CycleSessionMode
     | SwitchInterface(Model.screen);
-  let is_historic: action => bool;
   let update: (action, Model.t, action => unit) => Model.t;
 };

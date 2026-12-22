@@ -247,10 +247,10 @@ module Update = {
           },
         },
       }
-      |> Updated.return(
-           ~scroll=Never,
-           ~historic=AgentGlobals.Update.is_historic(agent_globals_action),
-         );
+      /* Agent settings are not program edits, and a fetched model list can
+         arrive between Undo and Redo. Still an edit, so that the autosave
+         persists them. */
+      |> Updated.return(~scroll=Never, ~historic=false);
     | JumpToTile(id) => jump_to_tile(id)
     | JumpToTileInActiveEditor(id) =>
       let cursor_info =

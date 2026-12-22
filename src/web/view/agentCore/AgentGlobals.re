@@ -142,22 +142,6 @@ module Update = {
     | CycleSessionMode
     | SwitchInterface(Model.screen);
 
-  /* Catalog responses and navigation in the model picker and chat can
-     arrive between Undo and Redo. Only agent configuration is undoable. */
-  let is_historic = (action: action) =>
-    switch (action) {
-    | SetAvailableLLMs(_)
-    | SetModelFilter(_)
-    | SetOnlyFreeModels(_)
-    | ToggleShowThinking
-    | ToggleCollapseTopBar
-    | SwitchInterface(_) => false
-    | SetApiKey(_)
-    | SetActiveLlm(_)
-    | SetReasoningEffort(_)
-    | CycleSessionMode => true
-    };
-
   let update =
       (action: action, model: Model.t, schedule_action: action => unit)
       : Model.t => {
