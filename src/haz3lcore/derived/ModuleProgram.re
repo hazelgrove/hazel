@@ -46,30 +46,78 @@ let exp_of_text = (text: string): option(Exp.t) =>
 let preamble_of_text = (text: string): option(Exp.t) =>
   exp_of_text(text ++ " ?");
 
+/* What follows a definition (let, type, module and the like) in the chain
+   of them a program is, and the definition around another rest; None for an
+   expression that ends the chain. Every form is listed, so that a new one
+   has to say which it is: fill_tail and of_term both walk the chain by
+   this. */
+let after_definition = (e: Exp.t): option((Exp.t, Exp.t => Exp.term)) =>
+  switch (e.term) {
+  | Let(p, def, rest) => Some((rest, (rest => Let(p, def, rest))))
+  | TyAlias(tp, def, rest) => Some((rest, (rest => TyAlias(tp, def, rest))))
+  | ModuleExp(mp, def, rest) =>
+    Some((rest, (rest => ModuleExp(mp, def, rest))))
+  | Theorem(p, def, rest) => Some((rest, (rest => Theorem(p, def, rest))))
+  | Use(t, rest) => Some((rest, (rest => Use(t, rest))))
+  | Filter(kind, rest) => Some((rest, (rest => Filter(kind, rest))))
+  | Seq(e1, rest) => Some((rest, (rest => Seq(e1, rest))))
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Test(_)
+  | HintedTest(_)
+  | Closure(_)
+  | Parens(_)
+  | Projector(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_) => None
+  };
+
 /* e with rest in place of the hole that ends its chain of definitions
    (let, type, module and the like), or, when that chain ends in
    something else, e then rest. A module definition's body is followed
    too, so a module scopes over what comes after it. */
-let rec fill_tail = (e: Exp.t, rest: Exp.t): Exp.t => {
-  let with_term = (term: Exp.term): Exp.t => {
-    ...e,
-    term,
+let rec fill_tail = (e: Exp.t, rest: Exp.t): Exp.t =>
+  switch (after_definition(e), e.term) {
+  | (Some((body, around)), _) => {
+      ...e,
+      term: around(fill_tail(body, rest)),
+    }
+  | (None, EmptyHole) => rest
+  /* any other expression that ends the chain (after_definition lists them)
+     is one to run before the rest */
+  | (None, _) => Exp.fresh(Seq(e, rest))
   };
-  switch (e.term) {
-  | EmptyHole => rest
-  | Let(p, def, body) => with_term(Let(p, def, fill_tail(body, rest)))
-  | TyAlias(tp, def, body) =>
-    with_term(TyAlias(tp, def, fill_tail(body, rest)))
-  | ModuleExp(mp, def, body) =>
-    with_term(ModuleExp(mp, def, fill_tail(body, rest)))
-  | Theorem(p, def, body) =>
-    with_term(Theorem(p, def, fill_tail(body, rest)))
-  | Use(t, body) => with_term(Use(t, fill_tail(body, rest)))
-  | Filter(kind, body) => with_term(Filter(kind, fill_tail(body, rest)))
-  | Seq(e1, e2) => with_term(Seq(e1, fill_tail(e2, rest)))
-  | _ => Exp.fresh(Seq(e, rest))
-  };
-};
 
 /* Every id a term carries, through all its sorts */
 let ids_of = (e: Exp.t): list(Id.t) => {
@@ -571,27 +619,28 @@ let rec name_of_module_pat = (mp: MPat.t): option(string) =>
   };
 
 /* A program written out as one term (text_of_parts read back, or any
-   text): each `module Name = def in` along the chain of definitions that
-   fill_tail follows owns the ids in def and in its name, and errors and
+   text): each `module Name = def in` along its chain of definitions
+   (after_definition) owns the ids in def and in its name, and errors and
    holes are told per module by them, as for a stitched program. names:
    the names the program's modules were given, in order, whose holes to
    count and whose problems to tell; by default, the modules found. */
 let of_term = (~names: option(list(string))=?, term: Exp.t): t => {
-  let rec chain = (e: Exp.t, found) =>
-    switch (e.term) {
-    | Let(_, _, rest)
-    | TyAlias(_, _, rest)
-    | Theorem(_, _, rest)
-    | Use(_, rest)
-    | Filter(_, rest)
-    | Seq(_, rest) => chain(rest, found)
-    | ModuleExp(mp, def, rest) =>
-      switch (name_of_module_pat(mp)) {
-      | Some(name) => chain(rest, [(name, mp, def), ...found])
-      | None => chain(rest, found)
-      }
-    | _ => List.rev(found)
+  let rec chain = (e: Exp.t, found) => {
+    let found =
+      switch (e.term) {
+      | ModuleExp(mp, def, _) =>
+        switch (name_of_module_pat(mp)) {
+        | Some(name) => [(name, mp, def), ...found]
+        | None => found
+        }
+      /* only a module's definition names a module */
+      | _ => found
+      };
+    switch (after_definition(e)) {
+    | Some((rest, _)) => chain(rest, found)
+    | None => List.rev(found)
     };
+  };
   let modules = chain(term, []);
   let owners =
     List.fold(
