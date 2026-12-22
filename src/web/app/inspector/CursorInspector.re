@@ -1306,21 +1306,10 @@ let piece_error_inspector =
     [term_view(~globals, ~force_error=true, ci), div_err(message)],
   );
 
-/* Tokens joined as prose: `a`, `a and b`, `a, b, and c`. The bar lays its
-   items out with a gap, so a comma is kept with its token in one item. */
-let join_and = (tokens: list(string)): list(Node.t) => {
-  let n = List.length(tokens);
-  let item = (i, token) =>
-    i < n - 1 && n > 2
-      ? div(
-          ~attrs=[Attr.create("style", "display: flex")],
-          [code(token), text(",")],
-        )
-      : code(token);
-  List.concat_mapi(tokens, ~f=(i, token) =>
-    i == n - 1 && n > 1 ? [text("and"), item(i, token)] : [item(i, token)]
-  );
-};
+/* Tokens joined as prose: `a` or `a and b`. No form in FormId has more than
+   three tokens, so an incomplete tile lacks at most two delimiters. */
+let join_and = (tokens: list(string)): list(Node.t) =>
+  List.intersperse(List.map(~f=code, tokens), ~sep=text("and"));
 
 /* The syntax error of the indicated piece: the delimiters a tile lacks,
    as in `let x = 1` (no `in`), `case x` (no `end`), or an unmatched `(`
