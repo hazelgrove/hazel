@@ -7,7 +7,7 @@ open Calc.Syntax;
 /* Types are defined outside the functor to make it
    easier to use them in other files. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type model'('stepper) = {
   at_idx: int,
   at_exp: Exp.t,
@@ -15,18 +15,18 @@ type model'('stepper) = {
   next_exp: Calc.saved(Exp.t),
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent'('stepper) = {
   at_idx: int,
   at_exp: Exp.t,
   with_exp: Exp.t,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action'('step) =
   |;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type focus'('step) =
   |;
 
@@ -45,13 +45,13 @@ module F =
              type action = action'(Stepper.action) and
              type focus = focus'(Stepper.focus)
        ) => {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = model'(Stepper.model);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = persistent'(Stepper.persistent);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = action'(Stepper.action);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type focus = focus'(Stepper.focus);
 
   let persist = (model: model): persistent => {
@@ -87,7 +87,7 @@ module F =
         ~ana as _,
         model: model,
       ) => {
-    let {at_idx, at_exp, with_exp, next_exp} = model;
+    let { at_idx, at_exp, with_exp, next_exp } = model;
     let+ next_exp =
       next_exp
       |> Calc.map_saved(Option.some)
