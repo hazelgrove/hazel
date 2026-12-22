@@ -1,6 +1,7 @@
 let open_command_palette: unit => unit;
 /* Whether an action's key, pressed in this event, runs the action: not if the
-   event comes from a probe and the action makes no sense there. */
+   event comes from a probe or a projector's text and the action makes no sense
+   there. */
 let accepts:
   (ShortcutAction.t, Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.keyboardEvent)) =>
   bool;

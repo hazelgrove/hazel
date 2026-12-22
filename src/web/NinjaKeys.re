@@ -17,7 +17,11 @@ let open_command_palette = (): unit => {
 
 let accepts =
     (action: ShortcutAction.t, evt: Js.t(Dom_html.keyboardEvent)): bool =>
-  !JsUtil.from_probe(evt) || ShortcutAction.works_in_probe(action);
+  (!JsUtil.from_probe(evt) || ShortcutAction.works_in_probe(action))
+  && (
+    !JsUtil.from_text_projector(evt)
+    || ShortcutAction.works_in_text_projector(action)
+  );
 
 let of_contextual_action =
     (action: ContextualAction.t)

@@ -271,22 +271,11 @@ let page_keys = () => {
   on(
     PC,
     () => {
-      is("Ctrl+Z", Some(Globals(Undo)), press(~ctrl=true, "z"));
-      is(
-        "Ctrl+Shift+Z",
-        Some(Globals(Redo)),
-        press(~ctrl=true, ~shift=true, "Z"),
-      );
+      is("Shift+F7", Some(Benchmark(Start)), press(~shift=true, "F7"));
       is("Ctrl+P", None, press(~ctrl=true, "p"));
     },
   );
-  on(
-    Mac,
-    () => {
-      is("Cmd+Z", Some(Globals(Undo)), press(~cmd=true, "z"));
-      is("Cmd+P", None, press(~cmd=true, "p"));
-    },
-  );
+  on(Mac, () => {is("Cmd+P", None, press(~cmd=true, "p"))});
 };
 
 /* What the palette runs for its key, with the caret in the editor */

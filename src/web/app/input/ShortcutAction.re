@@ -627,3 +627,8 @@ let works_in_probe = (a: t): bool =>
   | Introduce
   | ApplyCompletion => false
   };
+
+/* Whether the action's key also works while the text of a projector has the
+   focus. All other keys are for editing that text. */
+let works_in_text_projector = (a: t): bool =>
+  List.mem([Undo, Redo], a, ~equal=Poly.equal);

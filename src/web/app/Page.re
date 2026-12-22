@@ -624,6 +624,13 @@ module Selection = {
       (~inject: Update.t => Ui_effect.t(unit), ~selection: t, model: Model.t)
       : cursor(Editors.Update.t) => {
     let of_shortcut = ContextualAction.of_shortcut;
+    /* What is typed in a color's text is not in the program until it is
+       entered, so there it is the typing that is undone. */
+    let history = (command, action: Globals.Update.t) =>
+      Ui_effect.bind(
+        Ui_effect.of_sync_fun(JsUtil.run_in_color_text, command), ~f=in_text =>
+        in_text ? Ui_effect.Ignore : inject(Globals(action))
+      );
     Editors.Selection.get_cursor_info(
       ~inject=a => inject(Editors(a)),
       ~selection,
@@ -631,8 +638,8 @@ module Selection = {
     )
     |> Cursor.with_actions([
          /* Undo / Redo */
-         of_shortcut(~action=inject(Globals(Undo)), Undo),
-         of_shortcut(~action=inject(Globals(Redo)), Redo),
+         of_shortcut(~action=history("undo", Undo), Undo),
+         of_shortcut(~action=history("redo", Redo), Redo),
          of_shortcut(
            ~action=inject(Globals(Set(AutoprobeMode))),
            AutoProbe,
@@ -742,45 +749,7 @@ module View = {
         _,
       } =>
       Some(Update.Benchmark(Start))
-    | {
-        key: D("Z" | "z"),
-        sys: Mac,
-        shift: Down,
-        meta: Down,
-        ctrl: Up,
-        alt: Up,
-        _,
-      }
-    | {
-        key: D("Z" | "z"),
-        sys: PC,
-        shift: Down,
-        meta: Up,
-        ctrl: Down,
-        alt: Up,
-        _,
-      } =>
-      Some(Update.Globals(Redo))
-    | {
-        key: D("Z" | "z"),
-        sys: Mac,
-        shift: Up,
-        meta: Down,
-        ctrl: Up,
-        alt: Up,
-        _,
-      }
-    | {
-        key: D("Z" | "z"),
-        sys: PC,
-        shift: Up,
-        meta: Up,
-        ctrl: Down,
-        alt: Up,
-        _,
-      } =>
-      Some(Update.Globals(Undo))
-    /* The page claims only the chords above. Every other key, whatever is
+    /* The page claims only the chord above. Every other key, whatever is
        held with it, must go on to the palette's hotkeys and the browser. */
     | _ => None
     };

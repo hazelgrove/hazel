@@ -132,17 +132,21 @@ let key_handler = (id, ~parent, evt) => {
         && WebUtil.TextArea.is_first_pos(Id.cls(id)) =>
     focus_parent_editor(id);
     Many([parent(Escape(Left)), Stop_propagation]);
-  /* Defer to parent editor undo for now */
-  | D("z" | "Z" | "y" | "Y") when Key.ctrl_held(evt) || Key.meta_held(evt) =>
-    FocusEffect.schedule_editor_if_missing(id);
-    Many([Prevent_default]);
-  | D("z" | "Z")
-      when Key.shift_held(evt) && (Key.ctrl_held(evt) || Key.meta_held(evt)) =>
-    Many([Prevent_default])
   | D("\"") =>
     /* Hide quotes from both the textarea and parent editor */
     Many([Prevent_default, Stop_propagation])
-  | _ => Stop_propagation
+  | _ when Key.types_character(key) => Stop_propagation
+  /* Any other key may be the user's for Undo or Redo, which the page runs, as
+     this text is part of the program (NinjaKeys.accepts). They can remove this
+     projector. The browser's own undo would edit the text behind the page's
+     history, so its keys do nothing here if they are not the user's. */
+  | D("z" | "Z" | "y" | "Y") when key.ctrl == Down || key.meta == Down =>
+    FocusEffect.schedule_editor_if_missing(id);
+    Prevent_default;
+  | D(_)
+  | U(_) =>
+    FocusEffect.schedule_editor_if_missing(id);
+    Ignore;
   };
 };
 

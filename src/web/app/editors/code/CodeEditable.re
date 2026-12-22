@@ -1072,9 +1072,11 @@ module View = {
         let z = model.editor.state.zipper;
         /* A listener (not Key.handler): handler adds its own tabindex(0),
            duplicating this div's tabindex — vdom warns every render. Keys
-           pressed in a probe are the probe's or the page's, though it is
-           inside this div. */
-        Key.listener_except(~ignore=JsUtil.from_probe, ~f=key => {
+           pressed in a probe or a projector's text are its own or the page's,
+           though it is inside this div. */
+        let ignore = evt =>
+          JsUtil.from_probe(evt) || JsUtil.from_text_projector(evt);
+        Key.listener_except(~ignore, ~f=key => {
           /* 1. Check for arrow key escape at boundaries FIRST.
            *    Keyboard.handle_key_event always returns Some for arrows,
            *    so boundary escape must be checked before delegation. */

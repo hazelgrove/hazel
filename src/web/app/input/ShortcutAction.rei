@@ -91,3 +91,5 @@ let key_label:
   (~overrides: list((string, option(string)))=?, t) => option(string);
 /* Whether the action's key also works while a probe has the focus */
 let works_in_probe: t => bool;
+/* Whether the action's key also works in the text field of a projector */
+let works_in_text_projector: t => bool;

@@ -73,6 +73,20 @@ let mk = (dir, evt): t => {
   };
 };
 
+let types_character = (key: t): bool =>
+  switch (key) {
+  | { key: D(char), ctrl: Up, meta: Up, alt, sys, _ } =>
+    Unicode.length(char) == 1
+    && (
+      switch (alt, sys) {
+      | (Up, Mac | PC)
+      | (Down, Mac) => true
+      | (Down, PC) => false
+      }
+    )
+  | { key: D(_) | U(_), _ } => false
+  };
+
 /* Keyboard event handler for focusable components.
  * Adds tabindex(0) so the element can receive focus and key events. */
 let handler = (~f: t => Virtual_dom.Vdom.Effect.t(unit)) =>
