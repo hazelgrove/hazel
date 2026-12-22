@@ -275,11 +275,12 @@ let fixed_typ = (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): Typ.t =>
 
 /* `syn` refined by `ana` where the two agree: their meet if they have one;
    otherwise, for products of one size, arrows, lists, entries whose labels
-   agree or of which only one has a label, the arguments of the constructors two sums share, or the bodies of
-   two `poly` or two `rec` types read under one binder, each part refined on
-   its own; otherwise `syn`. A `rec` type is read as its unrolling beside a
-   type of another form. So a binder that conflicts with `ana` in one part
-   still has what `ana` expects of the others.
+   agree or of which only one has a label, the arguments of the constructors
+   two sums share, or the bodies of two `poly` or two `rec` types read under
+   one binder, each part refined on its own; otherwise `syn`. A `rec` type is
+   read as its unrolling beside a type of another form. So a binder that
+   conflicts with `ana` in one part still has what `ana` expects of the
+   others.
 
    `seen` holds the pairs being refined through an unrolling on the way here,
    as in Typ.meet. At a pair in it, the types only repeat, and `syn` is kept
