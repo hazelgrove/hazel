@@ -117,18 +117,25 @@ module Scratchpad = {
     dormant: true,
   };
 
-  let blank_drv = (~settings, name: string): t => {
+  let mk_drv = (~settings, name: string, spec: DerivationExercise.spec): t => {
     name,
     kind:
       Drv(
         DerivationExerciseMode.Model.of_spec(
           ~settings,
           ~instructor_mode=false,
-          DerivationExercise.blank_spec(~title=name, ~module_name=name),
+          spec,
         ),
       ),
     dormant: false,
   };
+
+  let blank_drv = (~settings, name: string): t =>
+    mk_drv(
+      ~settings,
+      name,
+      DerivationExercise.blank_spec(~title=name, ~module_name=name),
+    );
 };
 
 module Model = {
@@ -355,19 +362,7 @@ module Persist = {
          registered spec. Otherwise fall back to a code slide (either the
          named documentation slide, or an empty code scratchpad). */
       switch (Init.find_documentation_drv_spec(name)) {
-      | Some(spec) =>
-        Scratchpad.{
-          name,
-          kind:
-            Drv(
-              DerivationExerciseMode.Model.of_spec(
-                ~settings,
-                ~instructor_mode=false,
-                spec,
-              ),
-            ),
-          dormant: false,
-        }
+      | Some(spec) => Scratchpad.mk_drv(~settings, name, spec)
       | None =>
         let agent =
           switch (load_agent(prefix, name)) {
@@ -926,7 +921,15 @@ module Update = {
         };
       | Drv(_) =>
         let new_sp =
-          Scratchpad.blank_drv(~settings=settings.core, scratchpad.name);
+          switch (
+            is_documentation
+              ? Init.find_documentation_drv_spec(scratchpad.name) : None
+          ) {
+          | Some(spec) =>
+            Scratchpad.mk_drv(~settings=settings.core, scratchpad.name, spec)
+          | None =>
+            Scratchpad.blank_drv(~settings=settings.core, scratchpad.name)
+          };
         {
           ...model,
           scratchpads:
@@ -1080,6 +1083,18 @@ module Selection = {
     | Cell(CellEditor.Selection.t)
     | Drv(DerivationExerciseMode.Selection.t)
     | TextBox;
+
+  let clamp = (~selection: t, model: Model.t): t =>
+    switch (selection) {
+    | Drv(s) =>
+      switch (List.nth_exn(model.scratchpads, model.current).kind) {
+      | Drv(m) =>
+        Drv(DerivationExerciseMode.Selection.clamp(~selection=s, m))
+      | Code(_) => selection
+      }
+    | Cell(_)
+    | TextBox => selection
+    };
 
   let get_cursor_info =
       (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
