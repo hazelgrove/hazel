@@ -497,22 +497,25 @@ funAscAtom:
    4. A few r/r around no-leading-plus sums and ap-patterns as fun
       parameters: the competing productions have identical actions.
    Adding grammar rules? Rerun the three suites; do not trust silence. *)
+(* A parameter an argument can follow: `fun (_:(`z`))([]) -> e`. The forms are
+   spelled out here because a parameter never reduces back to `pat`. Only a
+   parenthesized ascription is one of them: after a bare one, as in
+   `fun x : T(y) ->`, MakeTerm reads the argument as part of the type. *)
+funApElem:
+    | p = nonAscriptingPat; { p }
+    | OPEN_PAREN; p1 = pat; COLON; t1 = typ; CLOSE_PAREN { ParenPat(AscPat(p1, t1)) }
+    | f = funApElem; OPEN_PAREN; a = pat; CLOSE_PAREN { ApPat(f, a) }
+    | f = funApElem; UNIT { ApPat(f, TuplePat([])) }
+    | f = funApElem; OPEN_PAREN; a = tupPatEntry; COMMA; tl = separated_nonempty_list(COMMA, tupPatEntry); CLOSE_PAREN { ApPat(f, TuplePat(a :: tl)) }
+    | f = funApElem; OPEN_PAREN; l = label; SINGLE_EQUAL; a = pat; CLOSE_PAREN { ApPat(f, TuplePat([TupLabelPat(LabelPat(l), a)])) }
+    | f = funApElem; OPEN_PAREN; WILD; SINGLE_EQUAL; a = pat; CLOSE_PAREN { ApPat(f, TuplePat([TupLabelPat(ExplicitNonlabelPat, a)])) }
+
 (* Ascription binds tighter than cons, so it attaches to the cons element:
    `fun p : T :: q ->` is ConsPat(AscPat(p,T), q), as MakeTerm reads it.
    Left-recursive because asc is left-associative. *)
 funConsElem:
-    | p = nonAscriptingPat; { p }
+    | p = funApElem; { p }
     | p = funConsElem; COLON; t = ascTyp; { AscPat(p, t) } %prec PAT_ASC
-    (* `fun (x : a -> b) ->`: the parenthesized ascription lives here rather
-       than in funPat so an ap-pattern can still be applied to it. *)
-    | OPEN_PAREN; p1 = pat; COLON; t1 = typ; CLOSE_PAREN { ParenPat(AscPat(p1, t1)) }
-    (* Ap-patterns as parameters: `fun (_:(`z`))([]) -> e`. Spelled out here
-       because a parameter reduces to funConsElem, never back to `pat`. *)
-    | f = funConsElem; OPEN_PAREN; a = pat; CLOSE_PAREN { ApPat(f, a) }
-    | f = funConsElem; UNIT { ApPat(f, TuplePat([])) }
-    | f = funConsElem; OPEN_PAREN; a = tupPatEntry; COMMA; tl = separated_nonempty_list(COMMA, tupPatEntry); CLOSE_PAREN { ApPat(f, TuplePat(a :: tl)) }
-    | f = funConsElem; OPEN_PAREN; l = label; SINGLE_EQUAL; a = pat; CLOSE_PAREN { ApPat(f, TuplePat([TupLabelPat(LabelPat(l), a)])) }
-    | f = funConsElem; OPEN_PAREN; WILD; SINGLE_EQUAL; a = pat; CLOSE_PAREN { ApPat(f, TuplePat([TupLabelPat(ExplicitNonlabelPat, a)])) }
 
 funConsPat:
     | p = funConsElem; { p }

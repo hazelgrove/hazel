@@ -69,6 +69,16 @@ let menhir_matches = (exp: Exp.t, actual: string) =>
 let menhir_only_test = (name: string, exp: Exp.t, actual: string) =>
   test_case(name, `Quick, () => {menhir_matches(exp, actual)});
 
+/* Text the editor reads differently from what Menhir could make of it: Menhir
+   has to give up, so that the caller falls back to the editor's parser. */
+let menhir_gives_up_test = (name: string, actual: string) =>
+  test_case(name, `Quick, () =>
+    switch (Interface.parse_program(actual)) {
+    | exception (Failure(_)) => ()
+    | ast => fail("Menhir reads it as " ++ AST.show_exp(ast))
+    }
+  );
+
 /* A known disagreement between the parsers: goes red once they agree. */
 let parsers_disagree_test = (name: string, actual: string) =>
   test_case(name, `Quick, () =>
@@ -887,6 +897,14 @@ let (parse_cases, agreement_cases, read_back_cases) =
           "fun f(y=z) -> z",
         ),
         menhir_maketerm_equivalent_test("projection from `_`", "_.a"),
+        menhir_gives_up_test(
+          "an argument after a fun parameter's bare ascription",
+          "fun x : T(y) -> 1",
+        ),
+        menhir_gives_up_test(
+          "`()` after a fun parameter's bare ascription",
+          "fun x : T() -> 1",
+        ),
         menhir_maketerm_equivalent_test(
           "fun parameter applied to several arguments",
           "fun P(x, y) :: t, Q(a=b, _=c)(d) : T -> x",
