@@ -6,6 +6,21 @@ let tests = (
     test_case("Inconsisent type ascription on let", `Quick, () =>
       parse_and_evaluate_test("(4 : String)", {|let x : String = 4  in x|})
     ),
+    /* A proposition is not evaluated, so its result must keep the
+       environment its variables are bound in. */
+    test_case("A `forall` keeps the variables around it", `Quick, () =>
+      parse_and_evaluate_test(
+        "forall z -> 1 == z",
+        "let x = 1 in forall z -> x == z",
+      )
+    ),
+    test_case(
+      "A `theorem` with a pattern keeps the variables around it", `Quick, () =>
+      parse_and_evaluate_test(
+        "theorem (a, b) = 1 == 1 in 1",
+        "let x = 1 in theorem (a, b) = x == 1 in x",
+      )
+    ),
     /* ===== Function-definition sugar evaluates correctly =====
        `let f(args) = body` must produce the same value as the explicit
        `let f = fun (args) -> body` form. */
