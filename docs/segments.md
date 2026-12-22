@@ -359,6 +359,33 @@ registered mold has N-1 child sorts; this holds by construction
 (`Form.defs_of_rows` fails fast on a row whose `in_` disagrees with
 its family's label) rather than per tile.
 
+### One form, one piece
+
+An id names one piece. After every edit, a program (`Zipper.unselect_and_zip`)
+has one tile for each form that is not finished, so the form's shards are
+
+- each there at most once,
+- in the order of its label, and
+- all in one segment: no shard is inside a tile that the others are outside of.
+
+In a zipper the caret or the selection can come between the shards of a form,
+which are then several pieces with one id. They must still be in order, and
+nested: when some of `A`'s shards are between two of `B`'s, all of them are.
+That is what lets `Segment.reassemble` and `Relatives.reassemble` join them,
+which relies on it and does not repair it: `Tile.reassemble` fails on shards out
+of order, and completion would finish each piece of a form on its own.
+
+Whatever gives a piece an id or puts pieces at another level has to keep this:
+
+- `Segment.rescan` and `Zipper.rescan_parent_shards` turn a loose token into a
+  shard of an unfinished form only if it fits between the shards the form has.
+- `Reassociate` gives shards new ids to match them again, and gives an old id
+  back only where the shard still fits.
+- `Insert.wrap_balanced` cuts the forms that are partly selected. The part
+  outside the new tile keeps the id, and the part inside gets a new one.
+- `Destruct.capture` hands a deleted piece's id to a grout of the same edit, and
+  not to a later one, when undo may have brought the piece back.
+
 ## Complete vs Incomplete Tiles
 
 A tile is **complete** when every label index has a shard:

@@ -543,7 +543,11 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
     List.map(
       ~f=(t: Tile.t) => t.id,
       Segment.incomplete_tiles(left_sibs @ right_sibs),
-    );
+    )
+    @ List.map(
+        ~f=((a, _): Ancestors.generation) => a.id,
+        z.relatives.ancestors,
+      );
   let content =
     Segment.reassemble(content)
     |> List.map(
