@@ -3,12 +3,17 @@
 // the report steps in .github/workflows/ expect.
 //
 //   node merge_junit.js OUT DIR EXIT_CODE...
+//   node merge_junit.js OUT DIR --stopped
 //
 // Shard i ended with the i-th exit code and left DIR/i.log and DIR/i.xml. If
 // that report is missing or cut short (the shard crashed), OUT gets a failing
 // entry in its place, even if no other shard left one, and the exit code is 1.
 // Prints the totals. If no shard crashed but no test ran, the exit code is 1
 // too and there is no OUT: one left by an earlier run is removed.
+//
+// --stopped is for a run that was killed before it could merge: the shards are
+// those with a log in DIR, and one failing entry stands for all that had not
+// finished.
 'use strict';
 
 const fs = require('fs');
@@ -83,6 +88,17 @@ function missingReport(shard, code, log) {
   // run_node.sh prints the logs of the shards that fail.
   const printed = code === '0'
     ? '' : `\nThe output of the run has it too, under "===== shard ${shard} =====".`;
+  return failingEntry(message, `Its log: ${log}${printed}`);
+}
+
+function stoppedReport(shards, count) {
+  return failingEntry(
+    `${shards.length} of ${count} shards had not finished when the run was ` +
+      'stopped, so the results of their tests are missing',
+    `Not finished: ${shards.join(', ')}`);
+}
+
+function failingEntry(message, details) {
   return {
     attributes:
       ' package="HazelTests" id="0" name="HazelTests"' +
@@ -93,12 +109,16 @@ function missingReport(shard, code, log) {
       '<testcase name="every shard leaves a complete report"' +
       ' classname="run_node.sh" time="0">' +
       `<failure message="${escape(message)}" type="missing tests">` +
-      escape(`${message}.\nIts log: ${log}${printed}`) +
+      escape(`${message}.\n${details}`) +
       '</failure></testcase>',
   };
 }
 
 function main([out, dir, ...codes]) {
+  const stopped = codes[0] === '--stopped';
+  if (stopped) {
+    codes = fs.readdirSync(dir).filter((file) => /^\d+\.log$/.test(file));
+  }
   fs.rmSync(out, { force: true });
   const reports = [];
   const missing = [];
@@ -108,17 +128,19 @@ function main([out, dir, ...codes]) {
       reports.push(parse(fs.readFileSync(input, 'utf8')));
     } catch (error) {
       console.error(`merge_junit: leaving out ${input}: ${error.message}`);
-      missing.push(missingReport(
+      missing.push(stopped ? i : missingReport(
         `${i}/${codes.length}`, code, path.join(dir, `${i}.log`)));
     }
   });
+  const entries = stopped && missing.length > 0
+    ? [stoppedReport(missing, codes.length)] : missing;
   const total = (key) =>
     reports.reduce((sum, report) => sum + report.counts[key], 0);
   if (missing.length === 0 && total('tests') === total('skipped')) {
     console.error(`merge_junit: no tests ran, so ${out} is not written`);
     return 1;
   }
-  fs.writeFileSync(out, merge([...reports, ...missing]).xml);
+  fs.writeFileSync(out, merge([...reports, ...entries]).xml);
   // The entries for missing reports are not tests, so these leave them out.
   console.log(
     `${total('tests')} tests: ${total('failures') + total('errors')} failed, ` +

@@ -15,7 +15,7 @@ const { merge, parse } = require('./merge_junit.js');
 // "all") exits shard i before it reports, SKIP_ALL skips every case, and
 // GITHUB_ACTIONS ends the output as Alcotest does there. HANG makes every shard
 // write its process id to pid<i> and wait, the first only until there is a file
-// "go". Written the way the junit library prints.
+// "go"; one that is never stopped writes "gave-up" and goes on. Written the way the junit library prints.
 const CASES = 23;
 const STAND_IN = `
   const fs = require('fs');
@@ -25,7 +25,11 @@ const STAND_IN = `
   if (env.CRASH === String(i) || env.CRASH === 'all') process.exit(7);
   if (env.HANG) {
     fs.writeFileSync('pid' + i, String(process.pid));
-    for (let t = 0; t < 6000 && !(i === 0 && fs.existsSync('go')); t++) {
+    for (let t = 0; !(i === 0 && fs.existsSync('go')); t++) {
+      if (t === 6000) {
+        fs.writeFileSync('gave-up', '');
+        break;
+      }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     }
   }
@@ -195,6 +199,27 @@ test('a report that is cut short gets an entry', () => {
   assert.doesNotMatch(entry, /=====/);
 });
 
+test('the finished shards of a run that was stopped are merged', () => {
+  const { cwd } = run({ FAIL: '1', HAZEL_TEST_SHARDS: '4' });
+  const logs = path.join(cwd, '_build/haz3ltest-shards');
+  const dir = path.join(logs, fs.readdirSync(logs)[0]);
+  const out = path.join(cwd, 'stopped.xml');
+  const merged = () => {
+    spawnSync(process.execPath, [path.join(__dirname, 'merge_junit.js'), out, dir, '--stopped']);
+    return fs.readFileSync(out, 'utf8');
+  };
+  assert.deepEqual(testcases(merged()).length, CASES);
+  // Shard 3 has the failure of case 3, and shard 0 the error of case 4.
+  for (const i of [1, 2]) fs.rmSync(path.join(dir, `${i}.xml`));
+  const xml = merged();
+  assert.match(xml, /name="c3"[^>]*><failure/);
+  assert.match(xml, /name="c4"[^>]*><error/);
+  const entries = missingEntries(xml);
+  assert.equal(entries.length, 1);
+  assert.match(entries[0], /2 of 4 shards had not finished[\s\S]*Not finished: 1, 2</);
+  assert.equal(parse(xml).counts.tests, CASES - 6 - 6 + 1);
+});
+
 // Runs run_node.sh in the background of a script that waits until its three
 // shards hang and then does this to it, $pid, whose output is the pipe "out".
 // Returns the script's output, the shards that run_node.sh signals and how many
@@ -219,6 +244,8 @@ function interrupt(action) {
         sleep 0.05
       done`, RUN_NODE],
   });
+  // Then the shards ended by themselves, which says nothing about run_node.sh.
+  assert.ok(!fs.existsSync(path.join(cwd, 'gave-up')), 'the shards were not stopped');
   const read = (file) => fs.readFileSync(path.join(cwd, file), 'utf8');
   const pids = [0, 1, 2].map((i) => read(`pid${i}`));
   const [kill] = read('trace').match(/^\++ kill .*$/m) || [''];
