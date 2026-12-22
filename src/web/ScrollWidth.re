@@ -3,52 +3,61 @@
  * stripe in a cell's code box (JsUtil.CodeScroll) spans that box's code
  * editor; any other spans #main, whose effective scrollWidth is published
  * as the `--main-scroll-width` CSS var (JsUtil.update_main_scroll_width).
- * The measures force whole-document layouts (cost scales with probe count),
- * so we gate on `key` and re-measure only when an input changes. Width
- * changes that come without a re-render (a sidebar drag, a window resize)
- * reach us through a ResizeObserver on #main instead. */
+ * Measuring #main forces whole-document layouts (cost scales with probe
+ * count), so we gate it on `key` and re-measure only when an input changes.
+ * The code boxes are only read, so they are fitted after every render: what
+ * a probe draws also changes with its samples, which `key` doesn't cover.
+ * Width changes that come without a re-render (a sidebar drag, a window
+ * resize) reach us through a ResizeObserver on #main instead. */
 
 open Js_of_ocaml;
 open Haz3lcore;
 
-/* Stretch each stripe in a code box from its left edge to the right edge of
- * the box's code editor: the box's, or a longer line's. Being absolutely
- * positioned, a stripe adds nothing to the editor's width, so one pass
- * measures it; any wider content extends the stripe (width: max-content)
- * and scrolls in the box. */
-let fit_code_box_stripes = (): unit => {
-  let stripes =
+/* The code editor in a cell's code box. */
+let code_editor =
+    (box: Js.t(Dom_html.element)): option(Js.t(Dom_html.element)) =>
+  box##querySelector(Js.string(":scope > .code-editor")) |> Js.Opt.to_option;
+
+/* Set a CSS variable on a code box, for what is rendered inside it to
+ * inherit. Written only when it changes, so an idle frame stays clean. */
+let set_box_var =
+    (box: Js.t(Dom_html.element), name: string, px: float): unit => {
+  let name = Js.string(name);
+  let value = Js.string(Printf.sprintf("%.2fpx", px));
+  if (!Js.equals(box##.style##getPropertyValue(name), value)) {
+    box##.style##setProperty(name, value, Js.undefined) |> ignore;
+  };
+};
+
+/* A stripe reaches from its left edge to the right edge of the box's code
+ * editor: the box's, or a longer line's. Being absolutely positioned, it
+ * adds nothing to the editor's width, so one pass measures it; any wider
+ * content extends the stripe (width: max-content) and scrolls in the box.
+ * All of a box's stripes start at column 0 (ProjectorView.below_wrapper), so
+ * they share one width, which a stripe drawn afresh inherits. */
+let fit_code_box = (box: Js.t(Dom_html.element)): unit =>
+  switch (
+    code_editor(box),
+    box##querySelector(Js.string(".below-wrapper")) |> Js.Opt.to_option,
+  ) {
+  | (Some(editor), Some(stripe)) =>
+    set_box_var(
+      box,
+      "--code-box-stripe-width",
+      Js.to_float(editor##getBoundingClientRect##.right)
+      -. Js.to_float(stripe##getBoundingClientRect##.left),
+    )
+  | (None, _)
+  | (_, None) => ()
+  };
+
+let fit_code_boxes = (): unit => {
+  let boxes =
     Dom_html.document##querySelectorAll(
-      Js.string(
-        "." ++ Util.JsUtil.CodeScroll.class_name ++ " .below-wrapper",
-      ),
+      Js.string("." ++ Util.JsUtil.CodeScroll.class_name),
     );
-  for (i in 0 to stripes##.length - 1) {
-    Js.Opt.iter(
-      stripes##item(i),
-      stripe => {
-        let stripe: Js.t(Dom_html.element) = Js.Unsafe.coerce(stripe);
-        let editor =
-          Util.JsUtil.CodeScroll.containing(stripe)
-          |> Option.bind(~f=scroller =>
-               scroller##querySelector(Js.string(":scope > .code-editor"))
-               |> Js.Opt.to_option
-             );
-        switch (editor) {
-        | None => ()
-        | Some(editor) =>
-          let width =
-            Js.to_float(editor##getBoundingClientRect##.right)
-            -. Js.to_float(stripe##getBoundingClientRect##.left);
-          stripe##.style##setProperty(
-            Js.string("min-width"),
-            Js.string(Printf.sprintf("%fpx", width)),
-            Js.undefined,
-          )
-          |> ignore;
-        };
-      },
-    );
+  for (i in 0 to boxes##.length - 1) {
+    Js.Opt.iter(boxes##item(i), fit_code_box);
   };
 };
 
@@ -65,7 +74,7 @@ let last_key: ref(option(key)) = ref(None);
 
 let measure = () => {
   Util.JsUtil.update_main_scroll_width();
-  fit_code_box_stripes();
+  fit_code_boxes();
 };
 
 /* #main's width follows the window and the sidebar, which
@@ -132,7 +141,7 @@ let update =
     | None => true
     };
   if (stale) {
-    measure();
+    Util.JsUtil.update_main_scroll_width();
     last_key :=
       Some((
         measured,

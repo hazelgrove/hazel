@@ -717,8 +717,7 @@
   pointer-events: auto;
   background-color: var(--surface-raised);
   /* border-box is global, so min-width is the outer width (padding
-   * included). In a cell's code box, ScrollWidth sets an inline min-width
-   * spanning the code instead. */
+   * included) */
   min-width: var(--main-scroll-width, 100ch);
   width: max-content;
   margin-left: -1em;
@@ -857,6 +856,11 @@
 
 .below-wrapper .live-offside .sample-group {
   gap: 4px;
+}
+
+/* In a cell's code box the stripe spans the code instead (ScrollWidth). */
+:is(#main, .cell) .code-scroll .below-wrapper {
+  min-width: var(--code-box-stripe-width, 100%);
 }
 
 /* In drawer mode the nav-bar lives in the INLINE (offside) slot — NOT
