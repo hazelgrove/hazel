@@ -775,16 +775,23 @@ let malformed_in_group = (group: Web.ExplainThisForm.group): list(string) =>
       form.examples,
       ~f=(ex: Web.ExplainThisForm.example) => {
         let contents = rendered_message(ex.message);
-        let paragraphs = List.length(H.select(contents, ~selector="p"));
+        let one_paragraph =
+          !
+            List.is_empty(
+              H.select(
+                contents,
+                ~selector=".explanation-contents > p:only-child",
+              ),
+            );
         let breaks = List.length(H.select(contents, ~selector="br"));
         let raw_code = String.mem(H.inner_text(contents), '`');
-        paragraphs == 1 && breaks == 0 && !raw_code
+        one_paragraph && breaks == 0 && !raw_code
           ? None
           : Some(
               Web.ExplainThisForm.show_example_id(ex.sub_id)
               ++ sprintf(
-                   ": %d paragraphs, %d line breaks, raw backticks %b",
-                   paragraphs,
+                   ": one paragraph %b, %d line breaks, raw backticks %b",
+                   one_paragraph,
                    breaks,
                    raw_code,
                  ),
