@@ -525,6 +525,7 @@ tpat:
     | v = IDENT {VarTPat v}
     | v = CONSTRUCTOR_IDENT {VarTPat v}
     | t1 = tpat; CONCAVE_HOLE; t2 = tpat {BinHoleTPat(t1, t2)}
+    | OPEN_PAREN; t = tpat; CLOSE_PAREN {ParenTPat(t)}
 
 (* `poly a, b -> t`, `abs a, b -> t` and `typfun a, b -> e` allow a comma-separated list of
    binders directly, with optional parens around the list (`poly (a, b) -> t`).
@@ -532,8 +533,12 @@ tpat:
 polyTpat:
     | t = tpat { t }
     | t = tpat; COMMA; ts = separated_nonempty_list(COMMA, tpat) { TupleTPat(t :: ts) }
-    | OPEN_PAREN; t = tpat; CLOSE_PAREN { t }
-    | OPEN_PAREN; t = tpat; COMMA; ts = separated_nonempty_list(COMMA, tpat); CLOSE_PAREN { TupleTPat(t :: ts) }
+    | t = parenTpats { t }
+
+(* A binder list in parentheses, `(a, b)`, or in several, `((a, b))`. *)
+parenTpats:
+    | OPEN_PAREN; t = tpat; COMMA; ts = separated_nonempty_list(COMMA, tpat); CLOSE_PAREN { ParenTPat(TupleTPat(t :: ts)) }
+    | OPEN_PAREN; t = parenTpats; CLOSE_PAREN { ParenTPat(t) }
 
 unExp:
     | MINUS; e = exp {UnOp(Int(Minus), e)} %prec UMINUS

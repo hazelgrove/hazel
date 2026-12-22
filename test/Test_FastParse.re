@@ -113,6 +113,17 @@ let rejected = (name, txt) =>
     )
   });
 
+/* 2254/F164, F165: the types and binders of parameterized types. */
+let parameterized_type_sources = [
+  ("parenthesized abs binders", "type F = abs (a, b) -> (a, b) in 0"),
+  ("one parenthesized binder", "typfun (a) -> 0"),
+  ("doubled parentheses", "typfun ((a, b)) -> 0"),
+  ("parentheses in a binder list", "typfun (a), b -> 0"),
+  ("parenthesized parameter", "type T((a)) = a in 0"),
+  ("parenthesized rec binder", "type T = rec (t) -> [t] in 0"),
+  ("parenthesized alias", "type (T) = Int in 0"),
+];
+
 let tests = (
   "FastParse",
   [
@@ -498,6 +509,11 @@ let tests = (
         FastParse.of_text(~root=Mod, "let x = 1") != None,
       )
     }),
+  ]
+  @ List.concat_map(parameterized_type_sources, ~f=((name, src)) =>
+      [verbatim(name, src), semantic(name, src)]
+    )
+  @ [
     test_case("graph module chunk: verbatim + fast", `Quick, () => {
       switch (graph_module) {
       | None => () /* corpus unreachable (sandboxed) */

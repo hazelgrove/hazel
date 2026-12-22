@@ -80,7 +80,8 @@ type tpat =
   | BinHoleTPat(tpat, tpat) /* concave grout (the `⧖` marker) */
   | VarTPat(string)
   | ParamTPat(string, list(tpat))
-  | TupleTPat(list(tpat));
+  | TupleTPat(list(tpat))
+  | ParenTPat(tpat);
 
 [@deriving (show({ with_path: false }), sexp, eq)]
 type typ =
@@ -350,8 +351,8 @@ let gen_tpat: (~minimal_idents: bool) => QCheck.Gen.t(tpat) =
 /**
  * `tpat` for a `Poly`/`TypFun` binder. May be a single `Var`/hole or a
  * comma-separated `TupleTPat([...])` for n-ary type abstractions
- * (`poly a, b, c -> …`). `ParamTPat(_, _)` is rejected in binder
- * position so we don't generate it here.
+ * (`poly a, b, c -> …`), parenthesized or not. `ParamTPat(_, _)` is rejected
+ * in binder position so we don't generate it here.
  */
 let gen_tpat_binder: (~minimal_idents: bool) => QCheck.Gen.t(tpat) =
     (~minimal_idents) => {
@@ -364,7 +365,8 @@ let gen_tpat_binder: (~minimal_idents: bool) => QCheck.Gen.t(tpat) =
     let+ tps = list_size(return(len), gen_tuple_inner);
     TupleTPat(tps);
   };
-  oneof([gen_simple, gen_tuple]);
+  let gen_bare = oneof([gen_simple, gen_tuple]);
+  oneof([gen_bare, map(tp => ParenTPat(tp), gen_bare)]);
 };
 
 /**
@@ -377,14 +379,15 @@ let gen_tpat_alias: (~minimal_idents: bool) => QCheck.Gen.t(tpat) =
     (~minimal_idents) => {
   open QCheck.Gen;
   let gen_ident = gen_ident(~minimal_idents);
-  let gen_var = map(x => VarTPat(x), gen_ident);
+  let gen_paren = gen => oneof([gen, map(tp => ParenTPat(tp), gen)]);
+  let gen_var = gen_paren(map(x => VarTPat(x), gen_ident));
   let gen_param = {
     let* head = gen_ident;
     let* len = int_range(1, 3);
-    let+ params = list_size(return(len), map(x => VarTPat(x), gen_ident));
+    let+ params = list_size(return(len), gen_var);
     ParamTPat(head, params);
   };
-  oneof([gen_var, gen_param]);
+  oneof([gen_var, gen_paren(gen_param)]);
 };
 
 /**
