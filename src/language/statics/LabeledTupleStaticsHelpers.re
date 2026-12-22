@@ -107,6 +107,8 @@ let singleton_entry =
   switch (MatchedTyp.head(ctx, ty).term) {
   | Prod([{ term: TupLabel({ term: Label(l), _ }, ty), _ }]) =>
     Some((l, ty))
+  /* A value is lifted into one label and nothing else, so no other type, of
+     whatever form, has such an entry. */
   | _ => None
   };
 

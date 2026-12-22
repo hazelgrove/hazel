@@ -1559,6 +1559,8 @@ and uexp_to_info_map =
             |> Typ.temp;
           let (_, _, m) = go(~ana=ty, e1, m);
           (ty, m);
+        /* Only an unknown subject needs a type made up for it, from the
+           label. Of any other, the type itself decides, below. */
         | _ => (head_dot(info_e1.elab_syn_ty), m)
         };
       };
