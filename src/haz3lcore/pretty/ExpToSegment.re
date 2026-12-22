@@ -740,8 +740,22 @@ let paren_juxtaposed =
     | (None, [first, ...rest]) => [paren(first), ...rest]
     | (None, []) => []
     };
-  let last = List.length(pieces) - 1;
-  List.mapi(pieces, ~f=(i, piece) => i < last ? close_type(piece) : piece);
+  let rec close_types = (pieces: list(Any.t)): list(Any.t) =>
+    switch (pieces) {
+    /* A type is a piece of a term's hole only where it follows a type (the
+       `y` of `fun x : Int  y -> 1`): parens would give it a term to follow. */
+    | [piece, Typ(_) as next, ...rest] => [
+        piece,
+        ...close_types([next, ...rest]),
+      ]
+    | [piece, next, ...rest] => [
+        close_type(piece),
+        ...close_types([next, ...rest]),
+      ]
+    | [_]
+    | [] => pieces
+    };
+  close_types(pieces);
 };
 
 let rec parenthesize =
@@ -1141,11 +1155,6 @@ and parenthesize_mod_item =
      last part is a sequence that nothing closes (`fun x -> a; b`). Any
      other reads the same without them (`let f = fun x -> x`).
 
-     An expression that is an item by itself keeps the parens of anything
-     as loose as a `;`: where an item starts, the editor molds a form's
-     binder by the module's sort (the `y` of a bare `forall y -> …` as an
-     expression), and in parens it is molded as it is anywhere else.
-
      Parens around a part missing a delimiter would cross it, so those
      stay bare. */
   let rec ends_in_seq = (e: Exp.t): bool =>
@@ -1177,9 +1186,9 @@ and parenthesize_mod_item =
     /* no other form starts with a word that opens an item */
     | _ => false
     };
-  let payload = (~bare=false, e: Exp.t): Exp.t => {
+  let payload = (e: Exp.t): Exp.t => {
     let e = parenthesize(e);
-    (bare || opens_item(e) || ends_in_seq(e)) && !has_incomplete(e)
+    (opens_item(e) || ends_in_seq(e)) && !has_incomplete(e)
       ? paren_at(Precedence.semi, e) : e;
   };
   let term: Mod.term =
@@ -1205,7 +1214,7 @@ and parenthesize_mod_item =
         ),
         payload(e),
       )
-    | ModExp(e) => ModExp(payload(~bare=true, e))
+    | ModExp(e) => ModExp(payload(e))
     | ModType(tp, t) =>
       ModType(
         tp,
@@ -2576,6 +2585,26 @@ let item_hole_to_pretty =
   p_just(wrap_with_secondary(~secondary=settings.secondary, item, seg));
 };
 
+/* The tile of a parenthesized operand, as the postfix `(…)` that follows an
+   operand with no grout between (`A(Int)`), at the same sort. */
+let postfix_parens = (t: Tile.t): Tile.t =>
+  Form.remold_candidates(Tile.label(t), t.sort)
+  |> List.map(~f=((form, sort)) =>
+       {
+         ...t,
+         form,
+         sort,
+       }
+     )
+  |> List.find(~f=t =>
+       switch (fst(Tile.shapes(t))) {
+       | Concave(_) => true
+       | Convex => false
+       }
+     )
+  /* a sort with no postfix parens */
+  |> Option.value(~default=t);
+
 /* A hole's pieces with grout between them, except before the parens
    MakeTerm keeps for a postfix `(…)` (MakeTerm.hole_parens_annotation):
    those follow their head with nothing between, as typed (`1(?`), and
@@ -2607,7 +2636,7 @@ let join_hole_pieces =
                 switch (p) {
                 | Tile(t) when Id.equal(t.id, parens_id) =>
                   Piece.Tile({
-                    ...t,
+                    ...postfix_parens(t),
                     id,
                   })
                 /* any other piece is not those parens */
