@@ -1188,6 +1188,16 @@ let test_sig_type_member_errors =
           ]),
         ],
       );
+      /* A base type's name is marked and binds nothing, as in an alias, and
+         a hole names nothing; the items after are read as without them. */
+      check_marks(
+        {|let m : { type Int = Bool; let x : Int; let y : Bool } = { let x = 3; let y = true } in m.x|},
+        [Marks([TPatShadowsType("Int", BaseTyp)])],
+      );
+      check_marks(
+        {|let m : { type ? = U; let x : Int; let y : Bool } = { let x = 3; let y = true } in m.x|},
+        [Marks([TypFreeTypeVariable("U")])],
+      );
       Alcotest.(check(int))(
         "a value of another type",
         1,
