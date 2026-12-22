@@ -2946,9 +2946,15 @@ let rec meet_within =
         same_family(f1, f2)
         && !TypDeferral.has_deferral(a1)
         && !TypDeferral.has_deferral(a2) =>
-    let* f = meet'(f1, f2);
-    let+ a = meet'(a1, a2);
-    TypParamAp(f, a) |> temp;
+    /* The heads are equal, so either is their meet. To meet them would
+       compare the families inside them again, normalizing each. */
+    let* spine1 = recursive_spine(ty1);
+    let* spine2 = recursive_spine(ty2);
+    let* args = ListUtil.map2_opt(meet', spine1.args, spine2.args);
+    let+ args = Option.all(args);
+    List.fold(args, ~init=spine1.head, ~f=(fn, arg) =>
+      TypParamAp(fn, arg) |> temp
+    );
   /* The other application is reduced before the family is unfolded: it may
      come to the same family, which is compared by arguments. */
   | (TypParamAp(_), TypParamAp(_)) when is_family(ty1) && is_reducible(ty2) =>
