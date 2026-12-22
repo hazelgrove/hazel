@@ -26,9 +26,10 @@ let kbd_default_chunk: Action.chunkiness = ByChar;
 let kbd_modifier_chunk: Action.chunkiness = BySmart;
 
 /* Keys fixed in the code editor. One handled here never reaches the command
-   palette's hotkeys, so an action whose key the user can rebind must not have
-   that key here: ShortcutAction and the Shortcuts slide would no longer
-   decide it. */
+   palette's hotkeys, so ShortcutAction and the Shortcuts slide do not decide
+   it: rebinding its action leaves the old key working. Tidy Spacing and
+   Reformat therefore have no key here. Some actions the user can rebind still
+   do, such as Select All, Probe and Fold. */
 let handle_key_event = (k: Key.t): option(Action.t) => {
   let now = (a: Action.t) => Some(a);
   let def = kbd_default_chunk;
