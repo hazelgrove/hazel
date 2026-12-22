@@ -2695,9 +2695,20 @@ module M: Projector = {
         Some(
           id =>
             /* A stale Focus idx may resolve to a probe with no DOM; a missed
-               focus beats a crash. */
+               focus beats a crash. An exercise shows one program in two
+               cells, so two probes can share an id: the one that has the
+               focus keeps it, or Tab could never pass the second. */
             switch (JsUtil.get_elem_by_id_opt(Id.cls(id))) {
-            | Some(elem) => elem##focus
+            | Some(elem) =>
+              let has_focus =
+                Js.Opt.case(
+                  Dom_html.document##.activeElement,
+                  () => false,
+                  active => Js.to_string(active##.id) == Id.cls(id),
+                );
+              if (!has_focus) {
+                elem##focus;
+              };
             | None => ()
             },
         ),
