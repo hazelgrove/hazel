@@ -109,6 +109,8 @@ let is_bare_label = (e: Language.Exp.t): bool =>
   switch (Exp.term_of(e)) {
   | Label(_)
   | ExplicitNonlabel => true
+  /* Every other form is compared, a new one too: if it needs skipping, the
+     property fails and says so. */
   | _ => false
   };
 
@@ -119,6 +121,7 @@ let is_bare_label = (e: Language.Exp.t): bool =>
 let is_multihole = (e: Language.Exp.t): bool =>
   switch (Exp.term_of(e)) {
   | MultiHole(_) => true
+  /* compared, as in is_bare_label */
   | _ => false
   };
 
@@ -143,11 +146,18 @@ let is_checked_module = (info_map: Statics.Map.t, e: Language.Exp.t): bool =>
       | ModLet(p, _) =>
         switch (Pat.strip_wrappers(p).term) {
         | Var(name) => List.mem(labels, name, ~equal=String.equal)
+        /* compared, as in is_bare_label */
         | _ => false
         }
-      | _ => false
+      | ModType(_)
+      | ModuleMod(_)
+      | ModExp(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => false
       }
     );
+  /* compared, as in is_bare_label */
   | _ => false
   };
 
@@ -237,19 +247,31 @@ let elab_aliases = (info_map: Statics.Map.t, elab: Exp.t): list(string) => {
   let bound = ref([]);
   let found = ref([]);
   let f_typ = (cont, t: Typ.t) => {
-    switch (t.term) {
-    | Var(x)
-        when
-          !List.mem(bound^, x, ~equal=TyVar.equal) && Ctx.is_alias(ctx^, x) =>
-      found := [TyVar.written(x), ...found^]
-    | _ => ()
-    };
     let outer = bound^;
     switch (t.term) {
+    | Var(x) =>
+      if (!List.mem(outer, x, ~equal=TyVar.equal) && Ctx.is_alias(ctx^, x)) {
+        found := [TyVar.written(x), ...found^];
+      }
     | Rec(tp, _)
     | Poly(tp, _) =>
       bound := Option.to_list(TPat.tyvar_of_utpat(tp)) @ outer
-    | _ => ()
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Parens(_)
+    | Projector(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => ()
     };
     let t = cont(t);
     bound := outer;
@@ -413,6 +435,7 @@ let found_cause_tests = [
         let is_module = (e: Language.Exp.t) =>
           switch (Exp.term_of(e)) {
           | Module(_) => true
+          /* asks for this one form, so any other is a no */
           | _ => false
           };
         switch (safe_statics(exp)) {
