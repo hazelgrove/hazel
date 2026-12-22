@@ -80,6 +80,36 @@ let full_generator_coverage = () => {
   );
 };
 
+/* A draw builds only what it can use. The ppx builds a generator for every
+   payload, even of a constructor at [@weight 0], and for type patterns it
+   does so on every draw: with a recursive payload left in place there, a
+   type took about 1.2 MB to draw, and the quick suite 3 GB. It takes under
+   0.1 MB without. Adds up the growth of the JS heap from draw to draw;
+   collections in between only make the sum smaller. */
+let full_typ_allocation = () => {
+  let heap_used = (): float =>
+    Js_of_ocaml.Js.Unsafe.eval_string("process.memoryUsage().heapUsed");
+  let rand = Stdlib.Random.State.make([|42|]);
+  let draw = () =>
+    ignore(
+      QCheck.Gen.generate1(~rand, MenhirParser.AST.gen_typ_full()): MenhirParser.AST.typ,
+    );
+  /* The first draw builds the generator, which is then kept. */
+  draw();
+  let draws = 500;
+  let allocated = ref(0.);
+  for (_ in 1 to draws) {
+    let before = heap_used();
+    draw();
+    allocated := allocated^ +. Float.max(0., heap_used() -. before);
+  };
+  let mb_per_draw = allocated^ /. Float.of_int(draws) /. 1e6;
+  Printf.printf("%.3f MB per draw\n", mb_per_draw);
+  if (Float.(mb_per_draw > 0.4)) {
+    failf("Drawing a type allocates %.2f MB, over 0.4 MB", mb_per_draw);
+  };
+};
+
 /*
  * Constructs a sample expression from a given class expression.
  * This is used to make sure we have a factory function for every expression
@@ -271,6 +301,11 @@ let tests = (
       "The full generator reaches every constructor",
       `Quick,
       full_generator_coverage,
+    ),
+    test_case(
+      "Drawing a type builds no dead generators",
+      `Quick,
+      full_typ_allocation,
     ),
     test_case(
       "Expression classes are correct",
