@@ -1551,6 +1551,8 @@ let agrees_with_listing_values = {
     depth == 0
       ? bool : oneof_weighted([(1, bool), (2, pair()), (4, sum())]);
   };
+  /* `_` stands for any value: Truth takes them all, and gen_typ makes no
+     pattern with the constructors in the last case, whatever the value. */
   let rec takes = (pat: Constraint.t, value: Constraint.t): bool =>
     switch (pat, value) {
     | (Truth, _) => true
