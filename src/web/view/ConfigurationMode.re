@@ -8,18 +8,18 @@ open Util;
    and each has a side effect after evaluation */
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
   type config_type =
     | ColorScheme
     | Shortcuts;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: int,
     configs: list((config_type, CellEditor.Model.t)),
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = (
     int,
     list((string, option(CellEditor.Model.persistent))),
@@ -83,10 +83,10 @@ module Model = {
 
   /* The built-in source for each config slide, used as both the initial
      buffer and the baseline for "has the user changed this?". */
-  let default_source = config_type => {
+  let default_source = (config_type: config_type): PersistentZipper.t => {
     switch (config_type) {
-    | ColorScheme => ("Colors", ColorConfiguration.source)
-    | Shortcuts => ("Shortcuts", ShortcutConfiguration.source)
+    | ColorScheme => ColorConfiguration.source
+    | Shortcuts => ShortcutConfiguration.source
     };
   };
 
@@ -110,9 +110,7 @@ module Model = {
              projection instead, and store nothing for an untouched slide
              so a later change to the default is picked up. */
           let default_text =
-            default_source(config_type)
-            |> snd
-            |> ((z: PersistentZipper.t) => z.backup_text)
+            default_source(config_type).backup_text
             |> StringUtil.strip_final_newline;
           let unchanged =
             String.equal(
@@ -140,12 +138,9 @@ module Model = {
         };
       (
         config_type,
-        OptUtil.get(
-          () =>
-            default_source(config_type)
-            |> snd
-            |> CellEditor.Model.from_persistent_zipper(~root=Exp),
-          m,
+        Option.value_or_thunk(m, ~default=() =>
+          default_source(config_type)
+          |> CellEditor.Model.from_persistent_zipper(~root=Exp)
         )
         |> CellEditor.Model.unpersist(~settings),
       );
@@ -158,8 +153,7 @@ module Model = {
             List.nth_exn(slides, current) |> fst,
           )
         )
-        |> Option.map(~f=fst)
-        |> Option.value(~default=0),
+        |> Option.value_map(~default=0, ~f=fst),
       configs:
         List.map(
           ~f=
@@ -171,11 +165,10 @@ module Model = {
                       ? Some(get_persistent(s)) : None,
                 slides,
               )
-              |> OptUtil.get(() =>
+              |> Option.value_or_thunk(~default=() =>
                    (
                      config_type,
                      default_source(config_type)
-                     |> snd
                      |> CellEditor.Model.from_persistent_zipper(~root=Exp)
                      |> CellEditor.Model.unpersist(~settings),
                    )
@@ -188,19 +181,18 @@ module Model = {
 
 module StoreConfig =
   Store.F({
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = Model.persistent;
     let key = Store.Configuration;
+    /* Every slide untouched, i.e. None, the same shape `Model.persist`
+       gives an unedited config. Storing the built-in source as Some(..)
+       here would read as an edit wherever this is saved (`reset`, or Export
+       All of a never-visited Configuration followed by Import All), pinning
+       that copy of the default so later changes to it never arrive. */
     let default = () => (
       0,
       List.map(
-        ~f=
-          x =>
-            Model.default_source(x)
-            |> PairUtil.map_snd(
-                 CellEditor.Model.from_persistent_zipper(~root=Exp),
-               )
-            |> PairUtil.map_snd(Option.some),
+        ~f=c => (Model.persistence_key(c), None),
         Model.all_of_config_type,
       ),
     );
@@ -241,33 +233,30 @@ let colors_source = ((_, slides): Model.persistent): PersistentZipper.t =>
       ~equal=String.equal,
     )
   ) {
-  | Some(Some({editor: {zipper, _}, _}: CellEditor.Model.persistent)) => zipper
+  | Some(Some({ editor: { zipper, _ }, _ }: CellEditor.Model.persistent)) => zipper
   | Some(None)
   | None => ColorConfiguration.source
   };
 
 /* Keyed on the slide TEXT, plus the contract's variable names.
 
-   Text rather than the persisted slot because the two sides disagree on
-   shape: the store's `default()` carries the built-in source as `Some(..)`
-   while `Model.persist` collapses an untouched slide to `None`. Keying the
-   slot directly makes those hash differently, and since a stale key only
-   means "recompute", the cache would have silently never hit. The contract
+   Text rather than the persisted slot, so a slot holding the built-in text
+   as `Some(..)` (e.g. one stored by an older build) keys the same as an
+   untouched `None`: both paint the same colors, and since a stale key only
+   means "recompute", keying the slot would just miss the cache. The contract
    goes in so a build that adds a variable does not serve a cache that never
    defines it. */
 let theme_key = (persistent: Model.persistent): string =>
   Printf.sprintf(
     "%d:%d",
-    Stdlib.Hashtbl.hash(colors_source(persistent).backup_text),
+    Hashtbl.hash(colors_source(persistent).backup_text),
     /* Joined into one string on purpose: `Hashtbl.hash` samples only the
        first few nodes of a list, so a name added at the end of the
        contract would not change the hash. */
     /* The OUTPUT contract, not the slide's field names: a field can be
        re-pointed at different properties without its name changing, and the
        cache has to notice. */
-    Stdlib.Hashtbl.hash(
-      String.concat(~sep=",", ColorConfiguration.all_targets),
-    ),
+    Hashtbl.hash(String.concat(~sep=",", ColorConfiguration.all_targets)),
   );
 
 let apply_colors = (vars: list((string, string))): unit =>
@@ -378,7 +367,7 @@ let perform_side_effect =
 module Update = {
   open Updated;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | CellAction(CellEditor.Update.t)
     | SwitchConfig(int)
@@ -397,7 +386,9 @@ module Update = {
     switch (action) {
     | CellAction(a) =>
       switch (a) {
-      | CellEditor.Update.ResultAction(UpdateResult(ResultOk({result, _}))) =>
+      | CellEditor.Update.ResultAction(
+          UpdateResult(ResultOk({ result, _ })),
+        ) =>
         let (config_type, _) = Model.get_current_config(model);
         perform_side_effect(~schedule_global, model, config_type, result);
       // Continue with normal cell update
@@ -422,7 +413,7 @@ module Update = {
       })
     | ResetCurrent =>
       let (config_type, _) = Model.get_current_config(model);
-      let (_, source) = Model.default_source(config_type);
+      let source = Model.default_source(config_type);
       Updated.return({
         ...model,
         configs:
@@ -488,14 +479,14 @@ module Update = {
         /* the Shortcuts slide is checked against the known action set */
         ~ana=?Model.expected_type(config_type),
         ~queue_worker,
-        ~stitch=x => x,
+        ~stitch=Fn.id,
         ed,
       );
     let dispatch = (_key, action) =>
       schedule_action(CellAction(ResultAction(action)));
     EvalRequest.request(
       worker_request^,
-      ~pos_of_key=key => key,
+      ~pos_of_key=Fn.id,
       ~dispatch,
       ~on_timeout=
         List.iter(~f=((key, _)) =>
@@ -525,7 +516,7 @@ module Update = {
 module Selection = {
   open Cursor;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Cell(CellEditor.Selection.t)
     | TextBox;
