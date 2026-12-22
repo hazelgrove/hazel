@@ -72,6 +72,10 @@ let alias_entry = (code: string, name: string): Ctx.tvar_entry =>
    `Rec(Tree, TypAbs((a, b), body))`. */
 let tree = "type Tree(a, b) = + Leaf(a) + Node(b, Tree(a, b)) in 1";
 
+/* A module exporting a family applied, applied in part, and recursive, and
+   names for two of its types. */
+let exporting = "module M = { type F(a) = + N + C(a); type I = F(Int); type P(a, b) = (a, b); type D = P(Int, _); type L(a) = + Nil + Cons(a, L(a)); type LI = L(Int) } in type T = M.I in type U = M.L in 1";
+
 let tests = (
   "ContextInspector",
   [
@@ -122,6 +126,26 @@ let tests = (
           "type Tree = rec Tree -> (abs a, b -> (+ Leaf(a) + Node(b, Tree(a, b))))",
           render(TVarEntry(other)),
         );
+      },
+    ),
+    test_case(
+      "a module's types show with their type functions applied",
+      `Quick,
+      () => {
+        let shows = (name, expected) =>
+          check(
+            string,
+            name,
+            expected,
+            render(TVarEntry(alias_entry(exporting, name))),
+          );
+        shows(
+          "M",
+          "type M = (F=(abs a -> (+ N + C(a))), I=(+ N + C(Int)), P=(abs a, b -> (a, b)), D=(abs d -> (Int, d)), L=(rec L -> (abs a -> (+ Nil + Cons(a, L(a))))), LI=(rec L -> (abs a -> (+ Nil + Cons(a, L(a)))))(Int))",
+        );
+        /* Applying them expands no name. */
+        shows("T", "type T = M.I");
+        shows("U", "type U = M.L");
       },
     ),
   ],

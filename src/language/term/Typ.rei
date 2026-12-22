@@ -120,6 +120,12 @@ let subst: (t, TPat.t, t) => t;
    callers check the arity first. */
 let subst_many: (list(t), list(TPat.t), t) => t;
 
+/* The `?` that statics checks against in place of an ill-kinded type
+   (Kinding.erase_kind_errors). It holds the type function that was written,
+   at unknown arguments: any type is consistent with it, but the function
+   still says which constructors its values have. */
+let ill_kinded: t => t;
+
 /* ty with each type name ctx does not bind replaced by the unknown type,
    so a binding added to ctx later cannot capture it. */
 let unbound_to_unknown: (Ctx.t, t) => t;
@@ -127,8 +133,9 @@ let unbound_to_unknown: (Ctx.t, t) => t;
 /* ty as it is displayed: each unknown that keeps the token it was written
    as (an unbound type name, or an invalid one) made an unknown that keeps
    none. Displayed, the token would read as a type of that name, which a
-   bound type shown beside it may be. Terms held as the user wrote them (a
-   multihole's, a proof type's) keep theirs. */
+   bound type shown beside it may be. One that stands for an ill-kinded
+   type (ill_kinded) no longer says for which. Terms held as the user wrote
+   them (a multihole's, a proof type's) keep theirs. */
 let forget_tokens: t => t;
 
 /* When `name` is bound in ctx, the renaming of it to bind it under
@@ -206,8 +213,9 @@ type shown_var = {
    binding there: one a later binding in ctx or a binder around it
    shadows. A binder is not tagged. A signature's type member is taken to
    scope over the whole signature. Of the names nothing binds that share a
-   written name, all but the one written as is are tagged. Each node gets
-   ids of its own first, in place of the temporary id, Id.invalid, as
+   written name, all but the one written as is are tagged. The types are
+   taken as displayed (apply_written_abs), and each node then gets ids of
+   its own, in place of the temporary id, Id.invalid, as
    replace_temp gives them, and of ids an earlier node holds, as
    uniquify_ids does: the function returns the type with them, which the
    map names. */
@@ -275,14 +283,16 @@ let non_contractive: (Ctx.t, t) => option(TPat.t);
    a loop ([non_contractive]). */
 let unroll: (Ctx.t, t) => option(t);
 
-/* The binders of a type function's leading `abs`s and the body under
-   them: `abs a, b -> body` gives ([[a, b]], body) and the curried
-   `abs a -> abs b -> body` gives ([[a], [b]], body). */
-let typabs_binders: t => (list(list(TPat.t)), t);
-
 /* Beta-reduce the type-level application `fn(arg)` when `fn` is a type
    function (looking through parens). */
 let beta: (t, t) => option(t);
+
+/* ty as it is displayed: each application of a written type function
+   reduced, so that `(abs a -> [a])(Int)` reads `[Int]`. A module exports its
+   types with such applications (ModuleHelpers.expand_locals). This needs no
+   context and expands no name: `Option(Int)`, `M.T(Int)` and a recursive
+   family's application stay as they are. */
+let apply_written_abs: t => t;
 
 /* The Rec at the head of zero or more type applications. */
 let recursive_head: t => option(t);
@@ -294,6 +304,23 @@ let recursive_binder: t => option(TPat.t);
 /* One unfolding of a higher-kinded recursive family at an argument; None
    when it is a loop ([non_contractive]). */
 let unfold_family: (Ctx.t, t) => option(t);
+
+/* [ty], reduced to its head, unfolded once if it is a recursive type or a
+   recursive family at arguments. A loop ([non_contractive]) does not unfold.
+
+   A recursive type is its definition with the type itself for the binder, so
+   any type equal to it may stand there. Where [ty] reaches it by a name, the
+   name does: `Tree(Int)` unfolds to `+ Leaf + Node(Tree(Int), Int, Tree(Int))`
+   and not to its `rec`. The name is ctx's, so it means there what it means in
+   a type written there, and leaves its scope as that would. This is not so of
+   a module's name, which a later module may shadow (extend_alias): `M.Tree`
+   unfolds to its `rec`. */
+type unfolding =
+  | Unfolded(t)
+  | Loop(t)
+  | NotRecursive(t);
+
+let unfold: (Ctx.t, t) => unfolding;
 
 /* Type Equality: This coincides with alpha equivalence for normalized types.
    Other types may be equivalent but this will not detect so if they are not normalized. */
@@ -323,13 +350,28 @@ let product_extension: (list(t), list(t)) => term;
 let remove_duplicate_labels:
   (~duplicate_labels: list(string), list(t)) => list(t);
 
-let weak_head_normalize: (~rec_counter: int=?, Ctx.t, t) => t;
+/* With [apply] false, only names and projections are followed to the head:
+   a type application is left as written, and so is a projection from one.
+   With [recursive_names] true, a name for a recursive type is itself a head,
+   so `Tree(Int)` is left as it is. */
+let weak_head_normalize:
+  (~rec_counter: int=?, ~apply: bool=?, ~recursive_names: bool=?, Ctx.t, t) =>
+  t;
 
 /* ~expand restricts which alias names get expanded (default: all). Used
    by module lowering to expand only module-LOCAL aliases when a member
-   type escapes its scope, keeping global/builtin aliases compact. */
+   type escapes its scope, keeping global/builtin aliases compact.
+   With ~apply false a type application is kept, though not those inside it:
+   its callee and arguments are normalized in full. */
 let normalize:
-  (~rec_counter: int=?, ~expand: TyVar.t => bool=?, Ctx.t, t) => t;
+  (
+    ~rec_counter: int=?,
+    ~expand: TyVar.t => bool=?,
+    ~apply: bool=?,
+    Ctx.t,
+    t
+  ) =>
+  t;
 
 /* The type with each signature in it as the labeled tuple type it describes:
    `{ type T = Int; let x : T }` is `(x=Int)`. A signature's type member is in

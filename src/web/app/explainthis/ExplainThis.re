@@ -1743,7 +1743,21 @@ let decide =
     };
   | Some(InfoTPat(info)) =>
     switch (TPat.unwrap_parens(info.user_term).term) {
-    | Invalid(_) => Prose("Type names must begin with a capital letter")
+    | Invalid(_) =>
+      let is_parameter =
+        List.exists(
+          info.marks,
+          ~f=
+            fun
+            | Mark.TPatNotAVar(NotAParameter) => true
+            /* Only that mark is sought. */
+            | _ => false,
+        );
+      Prose(
+        is_parameter
+          ? "A type parameter must be a name, such as `a`."
+          : "Type names must begin with a capital letter",
+      );
     | EmptyHole => get_message(HoleTPat.empty_hole_tpats)
     | MultiHole(_) => get_message(HoleTPat.multi_hole_tpats)
     | Var(v) => get_message(VarTPat.var_typ_pats(TyVar.written(v)))

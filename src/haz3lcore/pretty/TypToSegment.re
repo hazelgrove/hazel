@@ -7,12 +7,16 @@ type t = {
 
 let prepare = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
   let (typ, _) =
-    (
+    /* Desugaring puts a signature's type function at its uses, applied, and
+       applying one can leave an implicit `poly` outermost. */
+    typ
+    |> Typ.desugar_sig(Ctx.empty)
+    |> Typ.apply_written_abs
+    |> (
       settings.show_implicit_quantifiers
-        ? typ : ImplicitQuantification.strip_typ(typ)
+        ? Fun.id : ImplicitQuantification.strip_typ
     )
     |> Typ.forget_tokens
-    |> Typ.desugar_sig(Ctx.empty)
     |> ExpToSegment.parenthesize_typ(
          ~parenthesization=settings.parenthesization,
          ~show_filters=settings.show_filters,

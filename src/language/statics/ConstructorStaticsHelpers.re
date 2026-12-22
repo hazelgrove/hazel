@@ -260,17 +260,25 @@ let rec unfold_to_owner =
       | Some(projected) => step(projected)
       | None => ty
       };
-    /* A recursive type that is not the owner's unrolls to its
+    /* The owner's own recursive type is the owner: an expected type comes
+       with the owner's name expanded when it is a payload of the unrolled
+       type, or names the owner's type otherwise, as `Tree` does where the
+       owner is `T`, for `type T = Tree`. Any other unrolls to its
        definition, which may be the owner's spine: `type T = Either(T, Int)`
        unrolls to `Either(T, Int)`, and the family in
        `type T = Either(T(Int), _)` to `abs d -> Either(T(Int), d)`, so
        `T(Bool)` reduces to `Either(T(Int), Bool)`. A self-loop has no
        unrolling. */
     | Rec(_) =>
-      switch (Typ.unroll(ctx, ty)) {
-      | Some(unrolled) => step(unrolled)
-      | None => ty
-      }
+      let owner = Var(owner) |> Typ.temp;
+      if (Typ.equal_up_to_aliases(ctx, ty, owner)) {
+        owner;
+      } else {
+        switch (Typ.unroll(ctx, ty)) {
+        | Some(unrolled) => step(unrolled)
+        | None => ty
+        };
+      };
     | Atom(_)
     | Unknown(_)
     | DrvQuoteTy(_)

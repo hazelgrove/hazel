@@ -47,7 +47,10 @@ partial application defers its missing arguments explicitly with `_` (see
 
 An annotation with a kind error is marked once, at the ill-kinded part;
 that part then stands for `?`, so `let x : Either(Int) = A(3)` does not
-also report a mismatch on `A(3)`. A type hole applied to arguments,
+also report a mismatch on `A(3)`. The `?` still has the constructors of the
+type function written there: `let x : M.Res(Int) = Done(3)`, one argument
+short, does not report `Done`, a constructor of module `M`'s type that only
+the annotation can find, as an unknown name. A type hole applied to arguments,
 `?(Int)`, is a hole, just as an applied expression hole `?(1)` is.
 
 Recursive aliases remain implicit, matching existing Hazel type aliases:
@@ -407,7 +410,9 @@ matching kind).
 or kinds of arguments, or whose callee is not a type function. Statics
 analyzes annotations, type arguments and alias definitions against the
 erased type, so each kind error is marked once, at its own site, instead
-of cascading into a mismatch on the annotated term.
+of cascading into a mismatch on the annotated term. Each such `?` holds the
+type function it replaces, at unknown arguments (`Typ.ill_kinded`), and
+`Typ.get_sum_constructors` looks for constructors there.
 
 ## Schemas of parameterized constructors
 
@@ -427,6 +432,21 @@ argument against the tuple binder element-wise in one substitution step.
 When an expected type is available, such as `Either(Int, Bool)`,
 constructor checking uses the instantiated sum so `A(3)` is checked against
 `Int -> Either(Int, Bool)`.
+
+A type definition brings constructors into scope when it leads to a sum
+through names, projections, parentheses and `rec` only
+(`TypeDecl.bind_constructors`): `type T = M.T` brings those of `M.T`, and
+`type L = M.List` the polymorphic ones of the family. A type application on
+the way stops it, wherever it is met, so that neither
+`type IntOption = Option(Int)` nor an alias of `M.IntOption` hides the
+polymorphic `Some`. For that, a module's exports keep their applications
+unreduced (`Typ.normalize(~apply=false)`).
+
+Such an export, `(abs a -> + N + C(a))(Int)`, is shown to the user applied, as
+`+ N + C(Int)`: `TypToSegment` puts every type it prints through
+`Typ.apply_written_abs`, which reduces the applications of a written `abs`.
+That needs no context and expands no name, so `M.T` stays `M.T`, and a
+recursive family's application stays as it is.
 
 When several sum types in scope declare a constructor of the same name,
 `ConstructorStaticsHelpers.lookup_ctr_for_ana` picks the entry declared in
@@ -514,10 +534,26 @@ canonical encoding for that specialization. For uniform recursion
 `<inner_arg> = arg`; for non-uniform recursion `<inner_arg>` may be a
 transformation of `arg`.
 
+#### The name in an unfolding
+
+Any type equal to \(\mu X.\,F\) may stand for \(X\) in its unfolding. Where a
+type reaches its family by an alias, `Typ.unfold` puts the alias there:
+`Tree(Int)` unfolds to `+ Leaf + Node(Tree(Int), Int, Tree(Int))`, so expected
+types, messages and the cursor inspector show a payload as the user would
+write it, and not as `(rec Tree -> (abs a -> …))(Int)`.
+
+This is as sound as an alias in any written type. Statics renames an alias
+apart from those it shadows, so its name has one meaning wherever it is in
+scope (a shadowed one is displayed with a tag, `Tree~077`), and substitutes
+its definition in a type that leaves its scope. A module's name has no such
+guarantee: a later module may take it, and an expected type that mentions it
+is then misread. So `M.Tree(Int)` unfolds to the `rec` form.
+
 ### Where this matters
 
-- `get_sum_constructors` unfolds `TypParamAp(Rec, _)` (`unfold_recursive`)
-  to extract the constructor map for a parameterized recursive type.
+- `get_sum_constructors` unfolds `TypParamAp(Rec, _)` (`unfold_recursive`,
+  which repeats `unfold`) to extract the constructor map for a parameterized
+  recursive type. `MatchedTyp.head` unfolds once, for any other shape.
 - `meet` compares two `TypParamAp(Rec, _)` structurally (same `Rec`, meet
   arguments), once any other application facing one has been reduced, and
   falls back to one-step unfolding when one side is a `Sum`/`Rec` form that

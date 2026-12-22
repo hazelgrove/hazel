@@ -852,6 +852,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
             ),
             fun
             | EmptyHole => true
+            /* Only the hole is sought. */
             | _ => false,
           );
         let forms = ty => [ty, Typ.weak_head_normalize(ctx, ty)];
@@ -873,6 +874,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
               },
             )
           )
+        /* The program annotates a pair, so any other type is a failure. */
         | _ => fail("the annotation is a pair")
         };
       },
@@ -1067,6 +1069,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
               statics(parse_exp("let x : " ++ ty ++ " = ? in 1")),
               fun
               | EmptyHole => true
+              /* Only the hole is sought. */
               | _ => false,
             );
           let offered =

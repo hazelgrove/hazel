@@ -92,6 +92,57 @@ let well_kinded_ap =
   | None => false
   };
 
+/* The type function [ty] names, at `?` for each of its arguments, whatever
+   arguments [ty] gives it: `Either(?, ?)` for `Either` and `Either(Int)`.
+   None if [ty] names no type function. */
+let at_unknown_args = (ctx: Ctx.t, ty: Typ.t): option(Typ.t) => {
+  let rec callee = (ty: Typ.t): Typ.t =>
+    switch (ty.term) {
+    | Parens(ty)
+    | Projector(_, ty)
+    | TypParamAp(ty, _) => callee(ty)
+    | Atom(_)
+    | Unknown(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | TypAbs(_)
+    | TypTuple(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => ty
+    };
+  let rec apply = (ty: Typ.t, kind: TypKind.t): Typ.t =>
+    switch (kind) {
+    | Arrow(params, result) =>
+      let arg =
+        switch (
+          List.map(params, ~f=_ => (Unknown(Internal): Typ.term) |> Typ.temp)
+        ) {
+        | [arg] => arg
+        | args => TypTuple(args) |> Typ.temp
+        };
+      apply(TypParamAp(ty, arg) |> Typ.temp, result);
+    | Type
+    | Unknown => ty
+    };
+  let fn = callee(ty);
+  switch (kind_of_typ(ctx, fn)) {
+  | Arrow(_) as kind => Some(apply(fn, kind))
+  | Type
+  | Unknown => None
+  };
+};
+
 /* [ty], a type that must be a proper type, with each ill-kinded part
    replaced by `?`: an unapplied type function (`let x : Option`), a type
    application with the wrong number or kind of arguments (`Either(Int)`,
@@ -101,23 +152,33 @@ let well_kinded_ap =
    a well-kinded application is a type function, with ill-kinded parts of
    its own: `Result(Option, _)(Int)` is `?(Int)`, which is `?`. Those parts
    already carry a kind mark, so analyzing against `?` there keeps that
-   mark from cascading into a mismatch on the annotated term. With
+   mark from cascading into a mismatch on the annotated term. With [hold],
+   the `?` holds the type function that was written (Typ.ill_kinded), so
+   that its constructors are known: a module's are in no context. With
    [any_kind], [ty] is an alias definition, which may itself be a type
    function (`abs a -> …`, `Result(String)`). */
-let rec erase_kind_errors = (~any_kind=false, ctx: Ctx.t, ty: Typ.t): Typ.t => {
-  let go = erase_kind_errors(ctx);
-  let unknown = (Unknown(Internal): Typ.term) |> Typ.temp;
+let rec erase_kind_errors =
+        (~any_kind=false, ~hold=false, ctx: Ctx.t, ty: Typ.t): Typ.t => {
+  let erase_kind_errors = erase_kind_errors(~hold);
+  let go = erase_kind_errors(~any_kind=false, ctx);
+  let unknown = () =>
+    (hold ? at_unknown_args(ctx, ty) : None)
+    |> Option.value_map(
+         ~default=(Unknown(Internal): Typ.term) |> Typ.temp,
+         ~f=Typ.ill_kinded,
+       );
   let rewrap = (term: Typ.term): Typ.t => {
     ...ty,
     term,
   };
   switch (kind_of_typ(ctx, ty)) {
-  | TypKind.Arrow(_) when !any_kind => unknown
+  | TypKind.Arrow(_) when !any_kind => unknown()
   | TypKind.Arrow(_)
   | TypKind.Type
   | TypKind.Unknown =>
     switch (ty.term) {
-    | TypParamAp(fn, arg) when !well_kinded_ap(~any_kind, ctx, fn, arg) => unknown
+    | TypParamAp(fn, arg) when !well_kinded_ap(~any_kind, ctx, fn, arg) =>
+      unknown()
     | TypParamAp(fn, arg) =>
       let arg =
         switch (TypDeferral.group(arg)) {
@@ -145,7 +206,12 @@ let rec erase_kind_errors = (~any_kind=false, ctx: Ctx.t, ty: Typ.t): Typ.t => {
     | Sum(variants) =>
       rewrap(Sum(ConstructorMap.map(Option.map(~f=go), variants)))
     | Poly(tp, body) =>
-      rewrap(Poly(tp, erase_kind_errors(Typ.bind_apart(ctx, tp), body)))
+      rewrap(
+        Poly(
+          tp,
+          erase_kind_errors(~any_kind=false, Typ.bind_apart(ctx, tp), body),
+        ),
+      )
     | Rec(tp, body) =>
       rewrap(
         Rec(

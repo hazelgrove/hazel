@@ -3046,82 +3046,8 @@ and uexp_to_info_map_core =
             m,
           );
         let ty_def = decl.typ;
-        let ctx_body = TypeDecl.bind(ctx, decl);
-        /* Constructors only for a definition that is itself a sum: an
-           alias of an application, `type IntOption = Option(Int)`, must
-           not shadow `Some`'s polymorphic schema with a monomorphic one. */
-        let rec defines_sum = (ty: Typ.t) =>
-          switch (Typ.term_of(ty)) {
-          | Parens(ty)
-          | Rec(_, ty) => defines_sum(ty)
-          | Sum(_) => true
-          | Unknown(_)
-          | Atom(_)
-          | DrvQuoteTy(_)
-          | Label(_)
-          | ExplicitNonlabel
-          | Var(_)
-          | Projector(_)
-          | ProdProjection(_)
-          | List(_)
-          | Arrow(_)
-          | TupLabel(_)
-          | ProdExtension(_)
-          | Prod(_)
-          | Poly(_)
-          | ProofOf(_)
-          | Sig(_)
-          | TypTuple(_)
-          | TypAbs(_)
-          | TypParamAp(_) => false
-          };
-        let ty_def_inner =
-          switch (Typ.term_of(ty_def)) {
-          | Rec(_, inner) => inner
-          | Unknown(_)
-          | Atom(_)
-          | DrvQuoteTy(_)
-          | Label(_)
-          | ExplicitNonlabel
-          | Var(_)
-          | Parens(_)
-          | Projector(_)
-          | ProdProjection(_)
-          | List(_)
-          | Arrow(_)
-          | TupLabel(_)
-          | ProdExtension(_)
-          | Prod(_)
-          | Sum(_)
-          | Poly(_)
-          | ProofOf(_)
-          | Sig(_)
-          | TypTuple(_)
-          | TypAbs(_)
-          | TypParamAp(_) => ty_def
-          };
-        let (param_groups, def_body) = Typ.typabs_binders(ty_def_inner);
-        let ctrs =
-          switch (param_groups) {
-          /* A definition that is not a sum has no constructors, however many
-             parameters it takes. */
-          | _ when !defines_sum(def_body) => None
-          | [] => Typ.get_sum_constructors(ctx, ty_def)
-          | [_, ..._] =>
-            Typ.get_sum_constructors(
-              TypeDecl.bind_params(
-                TypeDecl.bind_in_def(ctx, decl),
-                List.concat(param_groups),
-              ),
-              def_body,
-            )
-          };
         let ctx_body =
-          switch (ctrs) {
-          | Some(sm) =>
-            Ctx.add_ctrs_with_params(ctx_body, decl.name, param_groups, sm)
-          | None => ctx_body
-          };
+          TypeDecl.bind_constructors(TypeDecl.bind(ctx, decl), decl);
         let (
           {
             co_ctx,
@@ -4339,7 +4265,7 @@ and utyp_to_ty_and_info_map =
   let (info, m) = utyp_to_info_map(~ctx, ~ancestors, utyp, m);
   let ty =
     Typ.desugar_sig(ctx, info.user_term)
-    |> Kinding.erase_kind_errors(ctx)
+    |> Kinding.erase_kind_errors(~hold=true, ctx)
     |> Typ.unbound_to_unknown(ctx);
   (info, ty, m);
 }
@@ -5220,6 +5146,11 @@ and utpat_to_info_map =
         }
       }
     | Tuple(_) => ([], Some(Message.Default))
+    | Invalid(_)
+    | MultiHole(_) when !at_alias_head => (
+        [TPatNotAVar(NotAParameter)],
+        None,
+      )
     | Invalid(_) => ([TPatNotAVar(NotCapitalized)], None)
     | MultiHole(_) => ([TPatNotAVar(Other)], None)
     };

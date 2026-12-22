@@ -30,6 +30,23 @@ let elaboration_contains = (src, predicate) => {
   found^;
 };
 
+/* The type of each use of the constructor [name] in [src], an expression's
+   or a pattern's, as shown to the user, once each. */
+let types_of_constructor = (src, name): list(string) =>
+  Id.Map.fold(statics(parse_exp(src)), ~init=[], ~f=(~key as _, ~data, acc) =>
+    switch ((data: Info.t)) {
+    | InfoExp({ user_term: { term: Constructor(c, _), _ }, syn_ty, _ })
+    | InfoPat({ user_term: { term: Constructor(c, _), _ }, syn_ty, _ })
+        when String.equal(c, name) => [
+        QCheck_Util.show_core_typ(syn_ty),
+        ...acc,
+      ]
+    /* Only the uses of the one constructor are sought. */
+    | _ => acc
+    }
+  )
+  |> List.dedup_and_sort(~compare=String.compare);
+
 /* A "fallback" constructor is a `Constructor` node that appears in the
    elaboration *without* a surrounding `TypAp` wrapper. The TypAp spine
    is what records the constructor's implicit type instantiation, so a
@@ -551,6 +568,48 @@ let x : Either(Int) = A(3) in x
       },
     ),
     test_case(
+      "a module's ill-kinded type still has its constructors",
+      `Quick,
+      () => {
+        let m = "module M = { type Res(a, b) = + Fail(a) + Done(b) } in ";
+        /* The names marked as no constructor, and how many other errors. */
+        let errors = src =>
+          List.partition_map(static_errors(m ++ src), ~f=mark =>
+            switch (mark) {
+            | Mark.FreeConstructor(name) => Either.First(name)
+            /* Any other error is counted. */
+            | _ => Either.Second()
+            }
+          )
+          |> (((free, others)) => (free, List.length(others)));
+        let shows = (expected, src) =>
+          check(pair(list(string), int), src, expected, errors(src));
+        let once = shows(([], 1));
+        once("let x : M.Res(Int) = Done(3) in x");
+        once("let x : M.Res = Done(3) in x");
+        once("let x : (M.Res(Int), Int) = (Done(3), 4) in x");
+        once("let f : Int -> M.Res(Int) = fun n -> Done(n) in f");
+        once("type T = M.Res(Int) in let x : T = Done(3) in x");
+        once(
+          "let f : poly t -> t -> M.Res(t) = typfun t -> fun z -> Done(z) in f",
+        );
+        once("(Done(3) : M.Res(Int))");
+        once(
+          "fun r : M.Res(Int) -> case r | Done(x) => x | Fail(_) => 0 end",
+        );
+        /* It is still consistent with any type. */
+        once("let x : M.Res(Int) = 3 in x");
+        /* A name the type does not declare is unknown all the same. */
+        shows((["Dnoe"], 1), "let x : M.Res(Int) = Dnoe(3) in x");
+        shows((["Done"], 0), "let x : ? = Done(3) in x");
+        /* `R(a, a)` holds `R(?)`, which is `R(a, a)` once more. */
+        shows(
+          (["Foo"], 1),
+          "type R(a) = R(a, a) in let x : R(Int) = Foo(1) in x",
+        );
+      },
+    ),
+    test_case(
       "Either((Int, Bool)) reports arity mismatch, not partial application",
       `Quick,
       () => {
@@ -725,10 +784,10 @@ type List(a) = + Nil + Cons(a, L(a)) in ?
       },
     ),
     test_case(
-      "Multi-param Either evaluates to a self-typed constructor",
+      "Multi-param Either elaborates to a constructor applied to both arguments",
       `Quick,
       () => {
-        /* End-to-end: declare `Either(a, b)`, build a value at
+        /* Declare `Either(a, b)`, build a value at
            `Either(Int, Bool)`, and check that the elaboration wraps the
            constructor in a `TypAp` that consumes the entire argument
            tuple at once via a `TypTuple` payload. */
@@ -741,10 +800,17 @@ let x : Either(Int, Bool) = A(3) in x
           switch (e.term) {
           | TypAp(
               { term: Constructor("A", _), _ },
-              { term: TypTuple(_), _ },
+              {
+                term:
+                  TypTuple([
+                    { term: Atom(Int), _ },
+                    { term: Atom(Bool), _ },
+                  ]),
+                _,
+              },
             ) =>
             incr(typ_ap_with_tuple)
-          /* Only `A` applied to a `TypTuple` is counted. */
+          /* Only `A` applied to `Int` and `Bool`, in order, is counted. */
           | _ => ()
           }
         );
@@ -1115,10 +1181,10 @@ B@<Int>(0)
 |},
           );
         Alcotest.check(
-          bool,
+          int,
           "exactly one TypFunApplyArityMismatch on the program",
-          true,
-          List.exists(
+          1,
+          List.count(
             ~f=
               (m: Mark.t) =>
                 switch (m) {
@@ -1867,6 +1933,72 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         check_pat_elab(
           "unannotated user multi-param constructor match",
           {|type Pair(a, b) = + Mk(a, b) in let f = fun p -> case p | Mk(x, y) => x end in f(Mk(1, true))|},
+        );
+      },
+    ),
+    test_case(
+      "a recursive type's nested constructors get its arguments",
+      `Quick,
+      () => {
+        let tree = "type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in ";
+        let gets = (name, expected, src) => {
+          check(
+            list(string),
+            src,
+            expected,
+            types_of_constructor(src, name),
+          );
+          check(
+            bool,
+            src ++ " elaborates with no unknown type argument",
+            false,
+            elaboration_contains(src, e =>
+              switch (e.term) {
+              | TypAp({ term: Constructor(_), _ }, arg) =>
+                String.is_substring(
+                  QCheck_Util.show_core_typ(arg),
+                  ~substring="?",
+                )
+              /* Only instantiated constructors have type arguments. */
+              | _ => false
+              }
+            ),
+          );
+        };
+        gets(
+          "Leaf",
+          ["Tree(Int)"],
+          tree
+          ++ "let t : Tree(Int) = Node(Node(Leaf, 1, Node(Leaf, 2, Leaf)), 3, Leaf) in t",
+        );
+        /* The argument of a non-uniform family differs at each depth. */
+        gets(
+          "N",
+          ["P((Int, Int))"],
+          "type P(a) = + N + C(a, P((a, a))) in let p : P(Int) = C(1, N) in p",
+        );
+        gets(
+          "Leaf",
+          ["Tree(Int)"],
+          tree
+          ++ "fun (t : Tree(Int)) -> case t | Node(Node(_, _, Leaf), _, Leaf) => 1 | _ => 0 end",
+        );
+        gets(
+          "Nil",
+          ["L(Rose(Int))"],
+          "type L(a) = + Nil + Cons(a, L(a)) in type Rose(a) = + Rose(a, L(Rose(a))) in let r : Rose(Int) = Rose(1, Cons(Rose(2, Nil), Nil)) in r",
+        );
+        /* The type is named otherwise than by the constructors' owner. */
+        gets(
+          "Leaf",
+          ["T(Int)"],
+          tree
+          ++ "type T = Tree in let t : Tree(Int) = Node(Leaf, 1, Leaf) in t",
+        );
+        gets(
+          "Leaf",
+          ["T(Int)"],
+          "module M = { type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) } in type T = M.Tree in let t : M.Tree(Int) = Node(Leaf, 1, Leaf) in t",
         );
       },
     ),

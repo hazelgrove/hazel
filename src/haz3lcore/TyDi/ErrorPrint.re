@@ -335,8 +335,9 @@ let typ_mark_string: Mark.t => string =
     prn("Expected a tuple type, found type %s", Print.typ(ty))
   | TypKindMismatch({ expected: Type, actual: Arrow(_) as actual }) =>
     prn(
-      "Expected a type, but found a type function of kind %s; apply it to type arguments, e.g. T(Int)",
+      "Expected a type, but found a type function of kind %s; apply it to type arguments, e.g. %s",
       TypKind.to_string(actual),
+      TypKind.example_application(~name="T", actual),
     )
   | TypKindMismatch({ expected, actual }) =>
     prn(
@@ -356,7 +357,8 @@ let typ_mark_string: Mark.t => string =
 
 let tpat_mark_string: Mark.t => string =
   fun
-  | TPatNotAVar(_) => "Not a valid type name" //TODO: elaborate
+  | TPatNotAVar(NotAParameter) => "Expected a type parameter, a name such as a"
+  | TPatNotAVar(NotCapitalized | Other) => "Not a valid type name" //TODO: elaborate
   | TPatShadowsType(name, _) => "Can't shadow type " ++ name //TODO: elaborate
   | DuplicateVar(name, _) => prn("Duplicate type variable %s", name)
   | TPatParamNotAtAliasHead(name) =>

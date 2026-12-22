@@ -268,10 +268,17 @@ let meet_type_provenance =
   | (Internal, SynSwitch) => SynSwitch
   /* An unknown the user wrote as a token (an unbound type name, made
      unknown by unbound_to_unknown, or an invalid one) keeps the token,
-     which says what the unknown was written as. A displayed type does
-     not show it (forget_tokens). */
-  | (Hole(Invalid(_)) as written, SynSwitch | Internal)
-  | (SynSwitch | Internal, Hole(Invalid(_)) as written) => written
+     which says what the unknown was written as, as does one that stands
+     for an ill-kinded type (ill_kinded). A displayed type does not show
+     it (forget_tokens). */
+  | (
+      Hole(Invalid(_) | MultiHole([Typ(_)])) as written,
+      SynSwitch | Internal,
+    )
+  | (
+      SynSwitch | Internal,
+      Hole(Invalid(_) | MultiHole([Typ(_)])) as written,
+    ) => written
   | (Internal | Hole(_), _)
   | (_, Hole(_)) => Internal
   | (SynSwitch, SynSwitch) => SynSwitch
@@ -340,8 +347,13 @@ let match_tup_label = ty => {
   };
 };
 
+let ill_kinded = (at_unknown_args: t): t =>
+  Unknown(Hole(MultiHole([Typ(at_unknown_args)]))) |> temp;
+
 let rec free_vars = (~bound=[], ty: t): list(TyVar.t) =>
   switch (term_of(ty)) {
+  /* The type an ill-kinded one is held as is used where the `?` is */
+  | Unknown(Hole(MultiHole([Typ(ty)]))) => free_vars(~bound, ty)
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -476,6 +488,8 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
     | Atom(_) => ty
     | Label(name) => Grammar.Label(name) |> rewrap
     | ExplicitNonlabel => ExplicitNonlabel |> rewrap
+    | Unknown(Hole(MultiHole([Typ(ty)]))) =>
+      Unknown(Hole(MultiHole([Typ(subst(s, x, ty))]))) |> rewrap
     | Unknown(prov) => Unknown(prov) |> rewrap
     | Arrow(ty1, ty2) =>
       Arrow(subst(s, x, ty1), subst(s, x, ty2)) |> rewrap
@@ -585,7 +599,7 @@ let forget_tokens = (ty: t): t =>
     ~f_typ=
       (continue, ty: t) =>
         switch (ty.term) {
-        | Unknown(Hole(Invalid(_))) => {
+        | Unknown(Hole(Invalid(_) | MultiHole([Typ(_)]))) => {
             ...ty,
             term: Unknown(Internal),
           }
@@ -1076,7 +1090,8 @@ type var_occurrence = {
   shadowed: bool,
 };
 
-let show_vars_in =
+/* show_vars_in, for types with their written type functions applied. */
+let show_vars_in_applied =
     (~ctx: Ctx.t=Ctx.empty, tys: list(t)): (t => (t, Id.Map.t(shown_var))) => {
   let same_written = (x, y) =>
     String.equal(TyVar.written(x), TyVar.written(y));
@@ -1698,37 +1713,6 @@ let extend_alias =
     },
   );
 
-/* The binders of a type function's leading `abs`s and the body under
-   them: `abs a, b -> body` gives ([[a, b]], body) and the curried
-   `abs a -> abs b -> body` gives ([[a], [b]], body). */
-let rec typabs_binders = (ty: t): (list(list(TPat.t)), t) =>
-  switch (term_of(strip_wrappers(ty))) {
-  | TypAbs(p, body) =>
-    let (groups, body) = typabs_binders(body);
-    ([TPat.binders_of(p), ...groups], body);
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | List(_)
-  | Arrow(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | Sum(_)
-  | Prod(_)
-  | ExplicitNonlabel
-  | Label(_)
-  | TupLabel(_)
-  | Parens(_)
-  | Projector(_)
-  | Rec(_)
-  | Poly(_)
-  | ProofOf(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | Sig(_) => ([], ty)
-  };
-
 /* Beta-reduce the type-level application `fn(arg)` when `fn` is a type
    function (looking through parens and projectors, so a folded callee
    applies as a parenthesized one does). A multi-binder
@@ -1779,6 +1763,93 @@ let rec beta = (fn: t, arg: t): option(t) =>
   | ProdExtension(_)
   | Sig(_) => TypDeferral.expand(~annotation=IdTagged.IdTag.temp(), fn, arg)
   };
+
+/* Whether [ty] is a written `abs`, or one applied to arguments. */
+let rec headed_by_abs = (ty: t): bool =>
+  switch (term_of(ty)) {
+  | TypAbs(_) => true
+  | Parens(ty)
+  | Projector(_, ty)
+  | TypParamAp(ty, _) => headed_by_abs(ty)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | TypTuple(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => false
+  };
+
+/* Callee and arguments are reduced first and the result is not reduced
+   again. That leaves no application of a written `abs` in a well-kinded
+   type, as parameters have kind Type, so substituting for one applies
+   nothing new; and it ends on an ill-kinded one, such as `abs x -> x(x)`
+   applied to itself. */
+let rec apply_written_abs = (ty: t): t =>
+  map_term(
+    ~f_typ=
+      (continue, ty) => {
+        let (term, rewrap) = unwrap(ty);
+        switch (term) {
+        | TypParamAp(fn, arg) when headed_by_abs(fn) =>
+          switch (TypDeferral.expand(~annotation=ty.annotation, fn, arg)) {
+          /* `fn(String, _)` is `abs d -> fn(String, d)`, where nothing
+             is deferred. */
+          | Some(abs) => apply_written_abs(abs)
+          | None =>
+            let fn = apply_written_abs(fn);
+            let arg = apply_written_abs(arg);
+            beta(fn, arg)
+            |> Option.value(~default=TypParamAp(fn, arg) |> rewrap);
+          }
+        /* Terms as the user wrote them */
+        | Unknown(Hole(MultiHole(_)))
+        | ProofOf(_) => ty
+        | Unknown(Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | List(_)
+        | Arrow(_)
+        | Sum(_)
+        | Prod(_)
+        | ExplicitNonlabel
+        | Label(_)
+        | TupLabel(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | Poly(_)
+        | TypAbs(_)
+        | TypParamAp(_)
+        | TypTuple(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | Sig(_) => continue(ty)
+        };
+      },
+    ty,
+  );
+
+/* Applied first, as applying can put a variable under a binder that shadows
+   it, and repeats nodes, each copy of which is to have ids of its own. */
+let show_vars_in =
+    (~ctx: option(Ctx.t)=?, tys: list(t)): (t => (t, Id.Map.t(shown_var))) => {
+  let show =
+    show_vars_in_applied(~ctx?, List.map(tys, ~f=apply_written_abs));
+  ty => show(apply_written_abs(ty));
+};
 
 /* Keep argument groups intact: R(a, b)(c) has two beta steps. */
 type recursive_spine = {
@@ -1898,7 +1969,23 @@ let remove_duplicate_labels =
   List.rev(rev_deduplicated);
 };
 
-let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
+let rec weak_head_normalize =
+        (
+          ~rec_counter=0,
+          ~apply=true,
+          ~recursive_names=false,
+          ctx: Ctx.t,
+          ty: t,
+        )
+        : t => {
+  let go = ty =>
+    weak_head_normalize(
+      ~rec_counter=rec_counter + 1,
+      ~apply,
+      ~recursive_names,
+      ctx,
+      ty,
+    );
   switch (term_of(ty)) {
   /* Out of fuel the type comes back unreduced. Statics binds aliases so
      they form no cycles: an alias's definition is resolved where it is
@@ -1908,16 +1995,21 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
      as builtins and tests do, and types nested past the cap. */
   | _ when rec_counter > 1000 => ty
   | Parens(t)
-  | Projector(_, t) =>
-    weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t)
+  | Projector(_, t) => go(t)
+  | Var(_)
+      when
+        recursive_names
+        && recursive_spine(weak_head_normalize(ctx, ty))
+        |> Option.exists(~f=({ args, _ }) => List.is_empty(args)) => ty
   | Var(x) =>
     switch (Ctx.lookup_alias(ctx, x)) {
-    | Some(ty) => weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
+    | Some(ty) => go(ty)
     | None => ty
     }
+  | TypParamAp(_) when !apply => ty
   | TypParamAp(fn, arg) =>
     let (_, rewrap) = unwrap(ty);
-    let fn_whnf = weak_head_normalize(~rec_counter=rec_counter + 1, ctx, fn);
+    let fn_whnf = go(fn);
     /* `T(String, _)` is the type function `abs d -> T(String, d)`, a weak
        head normal form, kept over its callee as written. A hole applied
        to arguments, deferred or not, is a hole (`beta`). */
@@ -1950,31 +2042,27 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
     | Some(abs) => abs
     | None =>
       switch (beta(fn_whnf, arg)) {
-      | Some(ty) => weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
+      | Some(ty) => go(ty)
       /* Stuck, or a recursive family at an argument: that is a normal
          form, peered into one step at a time by `unfold_family`. */
       | None => TypParamAp(fn_whnf, arg) |> rewrap
       }
     };
-  | TupLabel({ term: ExplicitNonlabel, _ }, ty) =>
-    weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
-  | ProdProjection(ty, label) =>
-    let (_, rewrap) = unwrap(ty);
-
-    let normalized_ty =
-      weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty);
-
-    (
-      switch (normalized_ty.term, label.term) {
-      | (Prod(tys), Label(l)) =>
-        project_type(tys, l)
-        |> Option.map(
-             ~f=weak_head_normalize(~rec_counter=rec_counter + 1, ctx),
-           )
-      | _ => None // It would be better to do this via a more direct error recovery mechanism in statics
-      }
-    )
-    |> Option.value(~default=Unknown(Internal) |> rewrap);
+  | TupLabel({ term: ExplicitNonlabel, _ }, ty) => go(ty)
+  | ProdProjection(tuple, label) =>
+    let (_, rewrap) = unwrap(tuple);
+    let projected =
+      switch (go(tuple).term, label.term) {
+      | (Prod(tys), Label(l)) => project_type(tys, l) |> Option.map(~f=go)
+      /* An application left as it is blocks the projections from it. */
+      | (TypParamAp(_) | ProdProjection(_) | ProdExtension(_), _) when !apply =>
+        Some(ty)
+      /* Only a product has fields, and only a label names one. It would be
+         better to do this via a more direct error recovery mechanism in
+         statics. */
+      | _ => None
+      };
+    Option.value(projected, ~default=Unknown(Internal) |> rewrap);
   | Prod(ts) =>
     let (_, rewrap) = unwrap(ty);
     let duplicate_labels =
@@ -1988,15 +2076,29 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
   | ProdExtension(t1, t2) =>
     let (_, rewrap) = unwrap(ty);
 
-    let t1 = weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t1);
-    let t2 = weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t2);
-    switch (t1.term, t2.term) {
+    switch (go(t1).term, go(t2).term) {
     | (Prod(tys1), Prod(tys2)) => product_extension(tys1, tys2) |> rewrap
-    | _ =>
-      // It would be better to do this via a more direct error recovery mechanism in statics
-      Unknown(Internal) |> rewrap
+    | (TypParamAp(_) | ProdProjection(_) | ProdExtension(_), _)
+    | (_, TypParamAp(_) | ProdProjection(_) | ProdExtension(_)) when !apply => ty
+    /* Only products extend each other. It would be better to do this via a
+       more direct error recovery mechanism in statics. */
+    | _ => Unknown(Internal) |> rewrap
     };
-  | _ => ty
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Rec(_)
+  | Poly(_)
+  | TypAbs(_)
+  | TypTuple(_)
+  | ProofOf(_)
+  | Sig(_) => ty
   };
 };
 
@@ -2103,16 +2205,18 @@ let non_contractive = (ctx: Ctx.t, ty: t): option(TPat.t) => {
   go(~unfoldings=0, ~bound=[], ctx, ty);
 };
 
-/* [ty] with its leading Recs unrolled. [ty] must be contractive, and so
-   then are the Recs under its binder. */
-let rec unroll_contractive = (ty: t): t =>
+/* [ty] with its leading Recs unrolled, and with [name], a type equal to
+   [ty], in place of [ty] in the result if given. [ty] must be contractive,
+   and so then are the Recs under its binder. */
+let rec unroll_contractive = (~name: option(t)=?, ty: t): t =>
   switch (term_of(ty)) {
   | Rec(tp, body) =>
     let body = unroll_contractive(body);
     let (_, rewrap) = unwrap(ty);
     switch (TPat.tyvar_of_utpat(tp)) {
     | None => body
-    | Some(_) => subst(Rec(tp, body) |> rewrap, tp, body)
+    | Some(_) =>
+      subst(Option.value(name, ~default=Rec(tp, body) |> rewrap), tp, body)
     };
   | Unknown(_)
   | Atom(_)
@@ -2152,6 +2256,62 @@ let unfold_spine = (ctx: Ctx.t, spine: recursive_spine): option(t) =>
 
 let unfold_family = (ctx: Ctx.t, ty: t): option(t) =>
   Option.bind(recursive_spine(ty), ~f=unfold_spine(ctx));
+
+type unfolding =
+  | Unfolded(t)
+  | Loop(t)
+  | NotRecursive(t);
+
+let unfold = (ctx: Ctx.t, ty: t): unfolding => {
+  /* The callee under the applications of a weak head normal form. */
+  let rec callee = ty =>
+    switch (term_of(ty)) {
+    | TypParamAp(fn, _) => callee(fn)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | TypAbs(_)
+    | TypTuple(_)
+    | Sig(_) => ty
+    };
+  let named = weak_head_normalize(~recursive_names=true, ctx, ty);
+  let ty = weak_head_normalize(ctx, named);
+  switch (recursive_spine(ty)) {
+  | None => NotRecursive(ty)
+  | Some({ head, _ }) when Option.is_some(non_contractive(ctx, head)) =>
+    Loop(ty)
+  | Some({ args: [], _ }) => Unfolded(unroll_contractive(~name=named, ty))
+  | Some({ args: [_, ..._], _ } as spine) =>
+    switch (
+      unfold_contractive_spine(
+        ctx,
+        {
+          ...spine,
+          head: callee(named),
+        },
+      )
+    ) {
+    | Some(ty) => Unfolded(ty)
+    /* More arguments than the family takes. */
+    | None => NotRecursive(ty)
+    }
+  };
+};
 
 /* The field a signature's `let` item declares: `let x : T` gives
    ("x", Some(T)) and `let x` gives ("x", None), looking through Parens and
@@ -2308,8 +2468,10 @@ and sig_fields =
     };
   };
 
-let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t => {
-  let normalize = normalize(~rec_counter=rec_counter + 1, ~expand);
+let rec normalize =
+        (~rec_counter=0, ~expand=_ => true, ~apply=true, ctx: Ctx.t, ty: t): t => {
+  let normalize_with = normalize(~rec_counter=rec_counter + 1, ~expand);
+  let normalize = normalize_with(~apply);
   let (term, rewrap) = unwrap(ty);
   switch (term) {
   /* as in weak_head_normalize */
@@ -2320,6 +2482,9 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
     | None => ty
     }
   | Var(_) => ty
+  /* Held (ill_kinded), so its names leave their scope as others do */
+  | Unknown(Hole(MultiHole([Typ(ty)]))) =>
+    Unknown(Hole(MultiHole([Typ(normalize(ctx, ty))]))) |> rewrap
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -2331,10 +2496,12 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
   | TypParamAp(t1, t2) =>
     /* With `expand` off for the callee's alias, `Option(Int)` stays
        compact; a recursive family's application is left as is.
-       `T(String, _)` normalizes as `abs d -> T(String, d)` (`beta`). */
-    let t1 = normalize(ctx, t1);
-    let t2 = normalize(ctx, t2);
-    switch (beta(t1, t2)) {
+       `T(String, _)` normalizes as `abs d -> T(String, d)` (`beta`).
+       Reduced within even when it is itself kept: what the arguments
+       discard or repeat would otherwise pile up in each type built on it. */
+    let t1 = normalize_with(~apply=true, ctx, t1);
+    let t2 = normalize_with(~apply=true, ctx, t2);
+    switch (apply ? beta(t1, t2) : None) {
     | Some(ty) => normalize(ctx, ty)
     | None => TypParamAp(t1, t2) |> rewrap
     };
@@ -2349,8 +2516,17 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
       List.is_empty(duplicate_labels)
         ? ts : remove_duplicate_labels(~duplicate_labels, ts);
     Prod(ts) |> rewrap;
-  | ProdProjection(_) => weak_head_normalize(ctx, ty) |> normalize(ctx)
-  | ProdExtension(_) => weak_head_normalize(ctx, ty) |> normalize(ctx)
+  /* One that an application blocks comes back as it is. */
+  | ProdProjection(tuple, label) =>
+    let reduct = weak_head_normalize(~apply, ctx, ty);
+    phys_equal(reduct, ty)
+      ? ProdProjection(normalize(ctx, tuple), label) |> rewrap
+      : normalize(ctx, reduct);
+  | ProdExtension(t1, t2) =>
+    let reduct = weak_head_normalize(~apply, ctx, ty);
+    phys_equal(reduct, ty)
+      ? ProdExtension(normalize(ctx, t1), normalize(ctx, t2)) |> rewrap
+      : normalize(ctx, reduct);
   | TupLabel({ term: ExplicitNonlabel, _ }, ty) => normalize(ctx, ty) // Drop ExplicitNonlabel in normalization
   | TupLabel(label, ty) =>
     TupLabel(normalize(ctx, label), normalize(ctx, ty)) |> rewrap
@@ -2591,6 +2767,13 @@ let rec meet =
       let+ ty_meet = meet_unrolled(~seen=[(ty_rec, ty), ...seen], ty_rec');
       equal(ty_rec', ty_meet) ? ty_rec : ty_meet;
     };
+  /* The result is [ty] as written, `Tree(Int)`, when the meet is exactly
+     its reduct, as for an alias. */
+  let through_reduct = (ty: t, meet_reduct: t => option(t)): option(t) => {
+    let reduct = weak_head_normalize(ctx, ty);
+    let+ ty_meet = meet_reduct(reduct);
+    equal(reduct, ty_meet) ? ty : ty_meet;
+  };
   let same_family = (fn1, fn2) =>
     switch (recursive_head(fn1), recursive_head(fn2)) {
     | (Some(r1), Some(r2)) => fast_equal(r1, r2)
@@ -2663,9 +2846,9 @@ let rec meet =
   /* The other application is reduced before the family is unfolded: it may
      come to the same family, which is compared by arguments. */
   | (TypParamAp(_), TypParamAp(_)) when is_family(ty1) && is_reducible(ty2) =>
-    meet'(ty1, weak_head_normalize(ctx, ty2))
+    through_reduct(ty2, ty2' => meet'(ty1, ty2'))
   | (TypParamAp(_), TypParamAp(_)) when is_family(ty2) && is_reducible(ty1) =>
-    meet'(weak_head_normalize(ctx, ty1), ty2)
+    through_reduct(ty1, ty1' => meet'(ty1', ty2))
   | (TypParamAp(_), _) when is_family(ty1) =>
     through_family(ty1, ty2, (~seen, ty1') => meet(~seen, ctx, ty1', ty2))
   | (_, TypParamAp(_)) when is_family(ty2) =>
@@ -2862,66 +3045,20 @@ let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool => {
    value's type exposes at run time exactly the sum statics checked it
    against. */
 let unfold_recursive = (ctx: Ctx.t, ty: t): option(t) => {
-  let rec go = (~unfoldings, ty: t) => {
-    let ty =
-      switch (term_of(ty)) {
-      /* A type variable of the evaluated program, which no context binds. */
-      | Var(x) when !is_bound(ctx, x) => ty
-      | Var(_)
-      | Parens(_)
-      | Projector(_)
-      | TypParamAp(_)
-      | Rec(_)
-      | Unknown(_)
-      | Atom(_)
-      | DrvQuoteTy(_)
-      | List(_)
-      | Arrow(_)
-      | Sum(_)
-      | Prod(_)
-      | ExplicitNonlabel
-      | Label(_)
-      | TupLabel(_)
-      | Poly(_)
-      | TypAbs(_)
-      | TypTuple(_)
-      | ProofOf(_)
-      | ProdProjection(_)
-      | ProdExtension(_)
-      | Sig(_) => weak_head_normalize(ctx, ty)
-      };
-    let unfolded = (ty: option(t)) =>
-      unfoldings < max_family_unfoldings
-        ? Option.bind(ty, ~f=go(~unfoldings=unfoldings + 1)) : None;
-    switch (term_of(ty)) {
-    | Parens(ty)
-    | Projector(_, ty) => go(~unfoldings, ty)
-    | TypParamAp(_) =>
-      switch (recursive_spine(ty)) {
-      | Some(spine) => unfolded(unfold_spine(ctx, spine))
-      | None => Some(ty)
+  let rec go = (~unfoldings, ty: t) =>
+    switch (var_of(ty)) {
+    /* A type variable of the evaluated program, which no context binds. */
+    | Some(x) when !is_bound(ctx, x) => Some(ty)
+    | Some(_)
+    | None =>
+      switch (unfold(ctx, ty)) {
+      | NotRecursive(ty) => Some(ty)
+      | Loop(_) => None
+      | Unfolded(ty) =>
+        unfoldings < max_family_unfoldings
+          ? go(~unfoldings=unfoldings + 1, ty) : None
       }
-    | Rec(_) => unfolded(unroll(ctx, ty))
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Var(_)
-    | List(_)
-    | Arrow(_)
-    | Sum(_)
-    | Prod(_)
-    | ExplicitNonlabel
-    | Label(_)
-    | TupLabel(_)
-    | Poly(_)
-    | TypAbs(_)
-    | TypTuple(_)
-    | ProofOf(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | Sig(_) => Some(ty)
     };
-  };
   go(~unfoldings=0, ty);
 };
 
@@ -2932,9 +3069,23 @@ let unfold_recursive = (ctx: Ctx.t, ty: t): option(t) => {
    non-uniform recursion) arguments. The unrolling need not be a sum
    itself: `type T = Either(T(Int), _)` unfolds at `Bool` to
    `Either(T(Int), Bool)`, a sum once reduced. A loop
-   (`type T(a) = Id(T(a))`) has no constructors. */
-let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) =>
-  Option.bind(unfold_recursive(ctx, ty), ~f=ty =>
+   (`type T(a) = Id(T(a))`) has no constructors. The `?` in place of an
+   ill-kinded type has those of the type function it holds, so that
+   `Done(3)` at `M.Res(Int)`, which lacks an argument, is no unknown name:
+   `M`'s constructors are found by the expected type alone. Only once, as
+   `type T(a) = T(a, a)` holds itself. */
+let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
+  let held = (ty: t): t =>
+    switch (term_of(ty)) {
+    | Unknown(Hole(MultiHole([Typ(ty)]))) => ty
+    /* Every other form is the type itself. */
+    | _ => ty
+    };
+  let unfolded =
+    Option.bind(unfold_recursive(ctx, ty), ~f=ty =>
+      unfold_recursive(ctx, held(ty))
+    );
+  Option.bind(unfolded, ~f=ty =>
     switch (term_of(ty)) {
     | Sum(sm) => Some(sm)
     | Unknown(_)
@@ -2960,6 +3111,7 @@ let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) =>
     | Sig(_) => None
     }
   );
+};
 
 let rec is_syn = (ty: t): bool =>
   switch (ty |> term_of) {

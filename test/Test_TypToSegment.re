@@ -731,6 +731,55 @@ let shown_var_tests = [
       );
     },
   ),
+  test_case(
+    "types a type function's binder shadows are tagged apart once applied",
+    `Quick,
+    () => {
+      /* `X` bound twice, at sites whose ids start alike. Only the first is
+         shadowed until the `poly` binds an `X` around both. */
+      let x = TyVar.of_written("X");
+      let later = TyVar_Util.renamed("X", 1);
+      let ctx =
+        List.fold(
+          [
+            (x, "5b7a0000-0000-4000-8000-000000000000"),
+            (later, "5b7c0000-0000-4000-8000-000000000000"),
+          ],
+          ~init=Ctx.empty,
+          ~f=(ctx, (name, id)) =>
+          Ctx.extend_tvar(
+            ctx,
+            {
+              name,
+              id: Id.v(id),
+              kind: Abstract,
+              typ_kind: TypKind.Type,
+            },
+          )
+        );
+      let var = x => Var(x) |> Typ.temp;
+      let (a, b) = (TyVar.of_written("a"), TyVar.of_written("b"));
+      let binder = x => Var(x) |> TPat.temp;
+      /* (abs a, b -> poly X -> (a, b))(X, X) */
+      let applied =
+        TypParamAp(
+          TypAbs(
+            Tuple([binder(a), binder(b)]) |> TPat.temp,
+            Poly(binder(x), Prod([var(a), var(b)]) |> Typ.temp)
+            |> Typ.temp,
+          )
+          |> Typ.temp,
+          TypTuple([var(x), var(later)]) |> Typ.temp,
+        )
+        |> Typ.temp;
+      check(
+        list(pair(string, string)),
+        "each token printed for a type variable, and how it shows",
+        [("X", "X"), ("X", "X~5b7a"), ("X", "X~5b7c")],
+        printed_vars(~ctx, applied),
+      );
+    },
+  ),
 ];
 
 let tests = [

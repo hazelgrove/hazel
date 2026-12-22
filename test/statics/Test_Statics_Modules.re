@@ -957,16 +957,34 @@ let x : B.T = (module B = { type T = Bool } in (true : B.T)) in
 x|},
   );
 
-/* [P.A]'s [B] is [M]'s item, Int, but is read against the later alias
-   [B], Bool: false errors. */
+/* [P.A]'s [B] is [M]'s item, Int, not the later alias [B], Bool. */
 let test_nested_module_type_keeps_enclosing_item =
-  skip_known_bug(
-    ~fixed_errors=0,
+  reports_errors(
+    0,
     "A nested module's type naming an item of its enclosing module is not captured by a later alias",
     {|module M = { type B = Int; module P = { type A = B } } in
 type B = Bool in
 let z : M.P.A = 1 in
 z + 1|},
+  );
+
+/* [U] is exported as what [T], the outer module's item, stands for: [T] is
+   unbound outside [N]. */
+let test_nested_module_names_outer_item =
+  reports_errors(
+    0,
+    "A nested module's type naming an item of the outer module has its constructors",
+    {|module N = { type T = + A + B(Int); module I = { type U = T } } in
+let x : N.I.U = B(1) in
+case x | A => 0 | B(n) => n end|},
+  );
+
+let test_error_nested_module_names_outer_item =
+  reports_errors(
+    1,
+    "A nested module's type naming an item of the outer module is that type",
+    {|module N = { type T = Int; module I = { type U = T } } in
+let x : N.I.U = true in x|},
   );
 
 /* [L]'s [A] is [M]'s item, Int. Recursive type items expand earlier module
@@ -1363,6 +1381,8 @@ let tests = (
     test_module_shadowing_module_keeps_expected_type,
     test_nested_module_type_keeps_enclosing_item,
     test_module_recursive_type_keeps_earlier_item,
+    test_nested_module_names_outer_item,
+    test_error_nested_module_names_outer_item,
     test_let_of_variable_is_not_a_type_alias,
     test_let_of_variable_aliases_shadowed_type,
     test_module_sig_resolved,

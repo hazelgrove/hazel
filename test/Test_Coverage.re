@@ -217,11 +217,11 @@ let parameterized_recursive_list_exhaustive =
   no_errors(
     "Exhaustive case on a parameterized recursive list",
     {|
-type PList(a) = +Nil + Cons(a) in
+type PList(a) = +Nil + Cons(a, PList(a)) in
 let f = fun (xs : PList(Int)) ->
   case xs
     | Nil => 0
-    | Cons(x) => x
+    | Cons(x, _) => x
   end
 in ?|},
   );

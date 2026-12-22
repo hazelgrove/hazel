@@ -248,11 +248,6 @@ let gen_constructor_ident: (~minimal_idents: bool) => QCheck.Gen.t(string) =
     }
   );
 
-/* A float that a literal can write: not negative, as a minus sign is the
-   operator UnOp, and neither infinite nor NaN. */
-let gen_float_literal: QCheck.Gen.t(float) =
-  QCheck.Gen.map(x => Float.is_finite(x) ? x : 0.0, QCheck.float_pos.gen);
-
 /**
  * Generates a random IDENT string. Used for IDENT in the lexer.
  *
@@ -407,6 +402,11 @@ let gen_string_literal: QCheck.Gen.t(string) =
     ascii ++ extra
   );
 
+/* A float a literal can write. `float_pos` draws raw bits, so one in some 2000
+ * is nan or infinite, which have no literal: `nan` is a builtin variable. */
+let gen_float_literal: QCheck.Gen.t(float) =
+  QCheck.Gen.map(x => Float.is_finite(x) ? x : 0., QCheck.float_pos.gen);
+
 let gen_label: QCheck.Gen.t(string) = gen_ident(~minimal_idents=false);
 
 /* Both F(A, B) and e@<A, B> pack two or more arguments in TypTuple.
@@ -450,7 +450,7 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
     oneof([
       map(x => Atom(Int(x |> Bigint.of_int)), nat_small),
       map(x => Atom(String(x)), gen_string_literal),
-      map(x => Atom(Float(x)), gen_float_literal),
+      map(x => Atom(Float(x)), gen_float_literal), // Floats are positive because we use UnOp minus
       map(x => Var(x), gen_ident),
       map(x => Atom(Bool(x)), bool),
       pure(EmptyHole),

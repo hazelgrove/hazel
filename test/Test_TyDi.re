@@ -115,6 +115,12 @@ let constructor_tests = (
       ~code="fun x : +None +Some(Int) -> case x | No¦",
       ~expect=Some("ne"),
     ),
+    tydi_test(
+      ~name="Constructor of a module's sum given a local name",
+      ~code=
+        "module M = { type T = +Apple +Pear(Int) } in type T = M.T in let x : T = App¦",
+      ~expect=Some("le"),
+    ),
   ],
 );
 
