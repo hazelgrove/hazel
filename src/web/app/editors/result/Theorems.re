@@ -4,7 +4,7 @@ open Language;
 open Poly;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type theorem = {
     name: string,
     ctx: Calc.saved(Ctx.t),
@@ -14,7 +14,7 @@ module Model = {
     stepper_view: StepperView.Model.t,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent_theorem = {stepper_view: StepperView.Model.persistent};
 
   let theorem_init = name => {
@@ -26,13 +26,13 @@ module Model = {
     stepper_view: StepperView.Model.init,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     thm_map: Id.Map.t(theorem),
     thms: Calc.saved(list(Id.t)),
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {thm_map: Id.Map.t(persistent_theorem)};
 
   let init = {
@@ -43,7 +43,7 @@ module Model = {
   let persist = (model: t): persistent => {
     thm_map:
       Id.Map.map(model.thm_map, ~f=(thm: theorem) =>
-        {stepper_view: StepperView.Model.persist(thm.stepper_view)}
+        { stepper_view: StepperView.Model.persist(thm.stepper_view) }
       ),
   };
 
@@ -90,7 +90,7 @@ module Model = {
 module Update = {
   open Updated;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | TheoremUpdate(int, StepperView.Update.t);
 
@@ -142,7 +142,7 @@ module Update = {
         ~settings: Calc.t(CoreSettings.t),
         ~statics: Calc.t(Haz3lcore.CachedStatics.t),
         ~dynamics: Calc.t(option(Dynamics.t)),
-        {thm_map, thms}: Model.t,
+        { thm_map, thms }: Model.t,
       ) => {
     let settings' = {
       ...Calc.get_value(settings),
@@ -274,7 +274,7 @@ module Update = {
 
 module Focus = {
   open Cursor;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = (int, StepperView.Focus.t);
 
   let get_cursor_info = (~inject, ~focus: t, model: Model.t) => {
@@ -329,7 +329,7 @@ module View = {
       List.mapi(
         ~f=
           (idx, id) => {
-            let Model.{stepper_view, name, _} =
+            let Model.{ stepper_view, name, _ } =
               Id.Map.find_exn(model.thm_map, id);
             let status =
               switch (StepperView.Model.get_validity(stepper_view)) {

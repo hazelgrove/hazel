@@ -3,22 +3,24 @@ open Util;
 let capped_undo_stack_size = 250;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type state = Page.Model.t;
 
-  /* The import replaces even settings that normally follow the live UI.
-     Keep that distinction on the entry as it moves between both stacks. */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  /* `focus` is the DOM focus when the entry was made. `full_import` says the
+     entry is an import, which replaces even settings that normally follow the
+     live UI; it stays with the entry as it moves between both stacks. */
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type entry = {
-    snapshot: Updated.t(state),
+    state,
+    focus: option(Haz3lcore.FocusEffect.snapshot),
     full_import: bool,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: state,
-    undo_stack: list(entry),
-    redo_stack: list(entry),
+    undo_stack: list(Updated.t(entry)),
+    redo_stack: list(Updated.t(entry)),
   };
 
   let equal = phys_equal;
@@ -76,10 +78,10 @@ module Update = {
       };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
 
-  let navigate = (~schedule_action, ~undo, model: Model.t) => {
+  let navigate = (~schedule_action, ~focus, ~undo, model: Model.t) => {
     let (source, destination) =
       undo
         ? (model.undo_stack, model.redo_stack)
@@ -88,29 +90,36 @@ module Update = {
     | [] =>
       print_endline(undo ? "Cannot undo" : "Cannot redo");
       model |> Updated.raise_invalid_action;
-    | [{snapshot, full_import}, ...rest] =>
+    | [{ model: entry, _ } as x, ...rest] =>
       /* A cached result on the restored slide means no replacement worker
          request. Drop the outgoing config's callbacks even in that case. */
-      switch (model.current.editors, snapshot.model.editors) {
+      switch (model.current.editors, entry.state.editors) {
       | (Config(_), _)
       | (_, Config(_)) => WorkerClient.cancel()
       | _ => ()
       };
+      Haz3lcore.FocusEffect.restore(entry.focus);
       let current =
-        keep_environment(~from=model.current, ~full_import, snapshot.model);
+        keep_environment(
+          ~from=model.current,
+          ~full_import=entry.full_import,
+          entry.state,
+        );
       Page.Update.sync_tutorial_settings(~schedule_action, current);
       let destination = [
-        Model.{
-          snapshot: {
-            ...snapshot,
-            model: model.current,
-          },
-          full_import,
+        {
+          ...x,
+          model:
+            Model.{
+              state: model.current,
+              focus,
+              full_import: entry.full_import,
+            },
         },
         ...destination,
       ];
       {
-        ...snapshot,
+        ...x,
         model:
           Model.{
             current,
@@ -121,7 +130,7 @@ module Update = {
     };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   let update =
       (
         ~import_log,
@@ -130,10 +139,11 @@ module Update = {
         action: t,
         model: Model.t,
       )
-      : Updated.t(Model.t) =>
+      : Updated.t(Model.t) => {
+    let focus = Haz3lcore.FocusEffect.capture();
     switch (action) {
-    | Globals(Undo) => navigate(~schedule_action, ~undo=true, model)
-    | Globals(Redo) => navigate(~schedule_action, ~undo=false, model)
+    | Globals(Undo) => navigate(~schedule_action, ~focus, ~undo=true, model)
+    | Globals(Redo) => navigate(~schedule_action, ~focus, ~undo=false, model)
     | action =>
       let current =
         Page.Update.update(
@@ -145,15 +155,17 @@ module Update = {
         );
       if (current.historic) {
         let new_stack = [
-          Model.{
-            snapshot: {
-              ...current,
-              model: model.current,
-            },
-            full_import:
-              switch (action) {
-              | Globals(FinishImportAll(Some(_))) => true
-              | _ => false
+          {
+            ...current,
+            model:
+              Model.{
+                state: model.current,
+                focus,
+                full_import:
+                  switch (action) {
+                  | Globals(FinishImportAll(Some(_))) => true
+                  | _ => false
+                  },
               },
           },
           ...model.undo_stack,
@@ -183,6 +195,7 @@ module Update = {
         };
       };
     };
+  };
 
   let calculate =
       (

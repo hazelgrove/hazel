@@ -24,7 +24,7 @@ let get_fn_info =
     (~info_map: Statics.Map.t, app_id: Id.t)
     : (option(string), option(Id.t)) =>
   switch (Statics.Map.lookup(app_id, info_map)) {
-  | Some(InfoExp({user_term: {term: Ap(_, fn_exp, _), _}, _})) =>
+  | Some(InfoExp({ user_term: { term: Ap(_, fn_exp, _), _ }, _ })) =>
     let fn_id = Exp.rep_id(fn_exp);
     switch (fn_exp.term) {
     | Var(name) =>
@@ -35,18 +35,14 @@ let get_fn_info =
         if (Option.is_some(Environment.lookup(Builtins.env_init, name))) {
           None;
         } else {
-          switch (Statics.Map.lookup(fn_id, info_map)) {
-          | Some(ci) => Info.get_binding_site(ci)
-          | None => None
-          };
+          Statics.Map.lookup(fn_id, info_map)
+          |> Option.bind(~f=Info.get_binding_site);
         };
       (Some(name), body_id);
     | Constructor(name, _) =>
       let body_id =
-        switch (Statics.Map.lookup(fn_id, info_map)) {
-        | Some(ci) => Info.get_binding_site(ci)
-        | None => None
-        };
+        Statics.Map.lookup(fn_id, info_map)
+        |> Option.bind(~f=Info.get_binding_site);
       (Some(name), body_id);
     | Fun(_) =>
       /* Anonymous function - the fn_exp itself is the body */
@@ -102,6 +98,17 @@ let get_call_site_target =
     : find_nearest_user_app(~info_map, ~call_stack, ~from_index=index - 1);
 };
 
+/* Whether a call-stack name (possibly suffixed with "+") names a builtin. */
+let is_builtin_stack_name = (stack_name: option(string)): bool =>
+  Option.exists(stack_name, ~f=n =>
+    Option.is_some(
+      Environment.lookup(
+        Builtins.env_init,
+        String.chop_suffix_if_exists(n, ~suffix="+"),
+      ),
+    )
+  );
+
 /* Get the definition jump target for a breadcrumb entry.
  * Used for the "body" icon at the end of the bar.
  * Tier 1: body_id from statics. Tier 2: fn_def_id from Closure.
@@ -113,26 +120,13 @@ let get_definition_target =
       ~fn_def_id: option(Id.t),
       ~stack_name: option(string),
     )
-    : option(Id.t) => {
-  let is_builtin_name =
-    switch (stack_name) {
-    | Some(n) =>
-      let base =
-        String.is_suffix(n, ~suffix="+")
-          ? String.sub(n, ~pos=0, ~len=String.length(n) - 1) : n;
-      Option.is_some(Environment.lookup(Builtins.env_init, base));
-    | None => false
-    };
-  if (is_builtin_name) {
+    : option(Id.t) =>
+  if (is_builtin_stack_name(stack_name)) {
     None;
   } else {
     let (_, body_id_opt) = get_fn_info(~info_map, app_id);
-    switch (body_id_opt) {
-    | Some(_) => body_id_opt
-    | None => fn_def_id
-    };
+    Option.first_some(body_id_opt, fn_def_id);
   };
-};
 
 /* Get the parameter pattern target for a breadcrumb's body icon.
  * Looks up the function literal in info_map and extracts the
@@ -144,17 +138,8 @@ let get_param_target =
       ~fn_def_id: option(Id.t),
       ~stack_name: option(string),
     )
-    : option(Id.t) => {
-  let is_builtin_name =
-    switch (stack_name) {
-    | Some(n) =>
-      let base =
-        String.is_suffix(n, ~suffix="+")
-          ? String.sub(n, ~pos=0, ~len=String.length(n) - 1) : n;
-      Option.is_some(Environment.lookup(Builtins.env_init, base));
-    | None => false
-    };
-  if (is_builtin_name) {
+    : option(Id.t) =>
+  if (is_builtin_stack_name(stack_name)) {
     None;
   } else {
     /* First, find the function definition ID */
@@ -169,13 +154,12 @@ let get_param_target =
     | None => None
     | Some(fn_id) =>
       switch (Statics.Map.lookup(fn_id, info_map)) {
-      | Some(InfoExp({user_term: {term: Fun(pat, _, _, _), _}, _})) =>
+      | Some(InfoExp({ user_term: { term: Fun(pat, _, _, _), _ }, _ })) =>
         Some(Pat.rep_id(pat))
       | _ => None
       }
     };
   };
-};
 
 /* Windowed breadcrumb display: when the call stack has more entries than
  * fit in the available space, we show entry 0 (outermost call), a sliding
@@ -193,10 +177,7 @@ let resolve_display_name =
   | Some(name) => name
   | None =>
     let (name_opt, _) = get_fn_info(~info_map, frame.id);
-    switch (name_opt) {
-    | Some(name) => name
-    | None => {js|λ|js}
-    };
+    Option.value(name_opt, ~default={js|λ|js});
   };
 
 /* Character cost of a separator (❯ + surrounding gaps) */
@@ -205,18 +186,11 @@ let separator_chars = 3;
 /* Total character cost of a visible item set */
 let visible_char_cost =
     (items: list(visible_item), names: array(string)): int =>
-  List.fold_left(
-    ~f=
-      (acc, item) =>
-        acc
-        + (
-          switch (item) {
-          | Entry(i) => separator_chars + Unicode.length(names[i])
-          | Ellipsis => separator_chars + 1 /* ❯ + ⋯ */
-          }
-        ),
-    ~init=0,
-    items,
+  List.sum((module Int), items, ~f=item =>
+    switch (item) {
+    | Entry(i) => separator_chars + Unicode.length(names[i])
+    | Ellipsis => separator_chars + 1 /* ❯ + ⋯ */
+    }
   );
 
 /* Fixed character overhead for non-entry elements in the bar:
@@ -369,10 +343,10 @@ let view =
       switch (pinned_stack) {
       | Some(ps)
           when
-            ListUtil.is_suffix_of(
-              ~eq=CallStack.equal_frame,
-              ps,
+            List.is_suffix(
               sample_focus.call_stack,
+              ~suffix=ps,
+              ~equal=CallStack.equal_frame,
             ) =>
         Some(List.length(ps) - 1)
       | _ => None
@@ -449,7 +423,7 @@ let view =
               ~attrs=[
                 Attr.class_("pin-icon"),
                 Attr.title("Click to unpin"),
-                Attr.on_pointerdown(evt =>
+                Attr.on_pointerdown_js_of_ocaml(evt =>
                   Effect.Many([
                     Effect.Stop_propagation,
                     unpin(~globals, ps, evt),
@@ -477,7 +451,7 @@ let view =
           ~attrs=[
             Attr.classes(entry_classes),
             Attr.title(entry_tooltip),
-            Attr.on_pointerdown(on_entry_click),
+            Attr.on_pointerdown_js_of_ocaml(on_entry_click),
           ],
           pin_icon @ [text(display_text)],
         );
@@ -536,7 +510,7 @@ let view =
      * (ap_id prepended to call_stack in capture), this naturally covers
      * both the "inside a function" and "on an application" cases. */
     let body_icon =
-      switch (ListUtil.last_opt(call_stack)) {
+      switch (List.last(call_stack)) {
       | Some(last_frame) =>
         let param_target =
           get_param_target(
@@ -574,7 +548,7 @@ let view =
               ~attrs=[
                 Attr.classes(["breadcrumb-body", "ghost"]),
                 Attr.title("Jump to function body"),
-                Attr.on_pointerdown(on_body_click),
+                Attr.on_pointerdown_js_of_ocaml(on_body_click),
               ],
               [text({js|●|js})],
             ),
@@ -589,7 +563,7 @@ let view =
         ~attrs=[
           Attr.classes(["clear-all"]),
           Attr.title("Remove all probes"),
-          Attr.on_pointerdown(_
+          Attr.on_pointerdown_js_of_ocaml(_
             /* also switch auto-probe off, else the auto system repopulates
                the probes we just cleared */
             =>
@@ -606,7 +580,7 @@ let view =
       ~attrs=[
         Attr.id("sample-focus-bar"),
         Attr.tabindex(0),
-        Attr.on_keydown(
+        Attr.on_keydown_js_of_ocaml(
           key_handler(~globals, ~index, ~max_index, ~call_stack, ~info_map),
         ),
       ],

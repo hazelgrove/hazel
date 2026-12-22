@@ -109,8 +109,8 @@ This can be combined with using `make hot` rather than `make serve` to add hot r
 - If that doesn't work, your opam switch may be out of sync. Remove and recreate it, then reinstall deps:
   
   ```sh
-  # Replace 5.2.0 with the name of your switch
-  opam switch remove 5.2.0
+  # Replace hazel with the name of your switch (INSTALL.md creates one named hazel)
+  opam switch remove hazel
   ```
   
   Then recreate the switch following the steps in this guide (see "Install OCaml" and "Install Library Dependencies"), run `eval $(opam env)`, `make deps`, and rebuild.
@@ -143,7 +143,7 @@ If Hazel is hanging on load or when you perform certain actions, you can load in
 If you want to do a fully clean reset and debug mode isn't working, you need to manually clear local storage by going into your browser development tools. In Chrome devtools, you do so via Application > Storage > Local Storage. You may also want to clear the IndexedDB, which holds saved state and logs edit actions. Each git branch's build has its own IndexedDB database, named `hazel:<branch>` (`dev` and builds outside a git checkout use plain `hazel`), so delete the one for the build you're resetting.
 
 ## Testing
-You can run all of the unit tests located in `test` by running `make test`. Unit tests are written using the [Alcotest framework](https://github.com/mirage/alcotest). See more documentation in the [test README](test/README.md).
+You can run all of the unit tests located in `test` by running `make test`. Unit tests are written using the [Alcotest framework](https://github.com/mirage/alcotest). The performance tests run separately, with `make test-perf`. See more documentation in the [test README](test/README.md).
 
 ### Test Coverage
 Code coverage is provided by [bisect_ppx](https://github.com/aantron/bisect_ppx). To collect coverage statistics from tests run `make coverage`. After coverage statistics are generated, running `make generate-coverage-html` will generate a local webpage at `_coverage/index.html` that can be viewed to see line coverage per module.
@@ -151,36 +151,62 @@ Code coverage is provided by [bisect_ppx](https://github.com/aantron/bisect_ppx)
 ### Coverage From Browser Sessions
 Unit-test coverage can't see what a person exercises in the editor. To get coverage of a manual (or scripted) browser session, build with `make coverage-web`, use Hazel, and download the counters from the sidebar; [docs/browser-coverage.md](docs/browser-coverage.md) walks through it. When **reviewing a PR that changes behavior**, `make coverage-web-diff` lists which of the PR's changed lines your session never ran; see "Reviewing a PR with it" in that doc.
 
+### When a property test fails
+QCheck properties run in `Full tests` (the merge queue) and the weekly Extended Tests. CI draws a new seed per run and prints it in the job summary; a re-run keeps the seed, so don't re-run to get past a counterexample. Locally the seed is `42` unless `QCHECK_SEED` is set.
+
+1. **Reproduce:** for `Full tests`, `QCHECK_SEED=<seed> ./run_tests`. For Extended Tests, `QCHECK_LONG=1 QCHECK_LONG_FACTOR=<factor> QCHECK_SEED=<seed> ./run_tests`, as printed in the run's job summary and its issue: it runs `<factor>` times as many cases (100 by default), so without long mode the run can stop before the counterexample.
+2. **Check `dev`:** add the shrunk counterexample as a regression test and run it on `dev`. Use the counterexample, not the seed: the seed draws different cases once the generators differ.
+3. **Your change caused it:** fix it.
+4. **`dev` fails too:** file an issue (seed, counterexample, property), keep the regression test as a known bug, skip the property with a case naming the issue, and requeue.
+
+Extended Tests files one issue per failing property itself; close it once the property is fixed.
+
 ## Continuous Integration
 
-Five workflows run against `hazelgrove/hazel`. You can view them in the [Actions
-tab on Github](https://github.com/hazelgrove/hazel/actions).
+The workflows below run against `hazelgrove/hazel`; see the [Actions tab on
+GitHub](https://github.com/hazelgrove/hazel/actions).
 
-`.github/workflows/ci.yml` runs on **every branch push**, when a same-repo draft
-PR is marked ready for review, and in the merge queue. It calls
-`.github/workflows/checks.yml`, which defines three checks that run in parallel:
+`.github/workflows/ci.yml` runs on **every branch push**, draft PR or not, and
+in the merge queue. It calls `.github/workflows/checks.yml`, which defines three
+checks that run in parallel:
 
-- **Static checks** — formatting and the strict-warning gate (`make ci-check`).
-  Skipped on draft PRs and run when a PR is marked ready for review.
-- **Fast checks** — the suite under alcotest's `-q` filter, which skips the
-  `Slow`-tagged cases. Always runs, including on draft PRs.
-- **Full tests** — the full suite including the `Slow` QCheck property tests,
-  plus the Codecov upload. Runs only in the merge queue (`merge_group`) and on
-  `dev` so active feature branches do not saturate the runner limit.
+- **Static checks** — `scripts/check-interfaces.sh`, formatting and
+  `make ci-check`, a `release`-profile build where unused variables and the like
+  are errors (under `dev` they are warnings).
+- **Fast checks** — the suite without `Slow`-tagged tests (so without QCheck
+  properties), then the performance tests, which count work
+  (`make test-perf`; see [docs/performance.md](docs/performance.md)), plus the
+  Codecov upload and the coverage artifact (see the
+  [test README](test/README.md#continuous-integration)).
+- **Full tests** — the whole suite. Only in the merge queue (and on `dev` if the
+  queue didn't already pass the commit), to spare the runner limit, or on demand
+  via `.github/workflows/pre-land-full-tests.yml`; it takes about 20 minutes, so
+  run `make test` locally for that signal earlier.
 
-`Full tests` takes an order of magnitude longer than `Fast checks`, because the
-`Slow`-tagged cases are the large majority of the suite's runtime. If you want
-that signal before opening a PR, run `make test` locally.
+Each check runs once per commit: one whose latest completed, non-skipped run on
+the commit passed is skipped, and the run's **Plan checks** job logs which. Only
+the latest completed, non-skipped run of each check counts, so an older pass
+never hides a newer failure, while a skipped run neither passes nor hides an
+earlier pass. Only *completed* passes are reused: a run still in progress
+elsewhere (say, the merge queue's run of the commit that is about to land on
+`dev`) is neither waited for nor counted, so unless the commit already has a
+latest completed pass, the check runs here too. "Re-run all jobs"
+runs everything again, for failures outside the code such as the network. The
+rules are in `.github/scripts/plan-checks.js`, tested by
+`node --test .github/scripts/plan-checks.test.js` (part of Static checks). Test
+results are in each job's summary.
 
-`Fast checks` and `Full tests` render a table of results into their own job summary, reachable from
-the run page. They deliberately create no `Test Report` check of their own: a
-check run belongs to a commit rather than to a workflow, and GitHub picks which
-of the commit's check suites it joins, which used to file the test results under
-`Deploy branch preview`.
+Static and Fast checks share one runner pool, picked by the **Choose runner** job
+in `ci.yml`: the self-hosted `batcat` ARM64 runners if enough of them are idle to
+run the planned checks in parallel, else the self-hosted `fplab` X64 runners on
+the same condition, else GitHub's `ubuntu-24.04-arm`. Full tests, fork PRs and
+pre-land runs always use `ubuntu-24.04-arm`. The choice is tested by
+`.github/scripts/choose-runner.test.js`, which the planner's test command above
+also runs.
 
-`.github/workflows/fork-ci.yml` runs the same checks for **pull requests
-from forks**, which push no branch here and so never reach `ci.yml`. It skips
-only the Codecov upload, since a fork gets no secrets.
+`.github/workflows/fork-ci.yml` runs the same checks for **pull requests from
+forks**, without the Codecov upload (forks get no secrets) or the coverage
+artifact.
 
 `.github/workflows/deploy.yml` runs on **every branch push** and builds in
 `release` mode, deploying to `https://build.hazel.org/<branch name>/` (see
@@ -191,8 +217,7 @@ your branch.
 `.github/workflows/extended-tests.yml` runs **weekly against `dev`**, replaying
 the whole suite with QCheck's counts multiplied (see the [test
 README](test/README.md)) to shake out properties that fail only on rare seeds.
-It gates nothing, and a failure there reproduces from the seed printed in its
-job summary.
+It gates nothing; each failing property gets an issue of its own.
 
 `.github/workflows/perf-report.yml` runs on **ready-for-review pull requests
 into `dev`**: the advisory **Performance report** check, comparing the head
