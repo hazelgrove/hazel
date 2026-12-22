@@ -988,7 +988,9 @@ and uexp_to_info_map =
         Typ.weak_head_normalize(ctx, t2.elab_syn_ty).term,
       ) {
       | (Prod(ts1), Prod(ts2)) =>
-        let ty = Typ.product_extension(ts1, ts2) |> Typ.temp;
+        let ty =
+          Typ.product_extension(ts1, ts2)
+          |> Option.value(~default=Unknown(Internal) |> Typ.temp);
         add(
           ~elab_term,
           ~elab_syn_ty=ty,
@@ -3776,12 +3778,21 @@ and resolved_utyp_to_info_map =
         Typ.weak_head_normalize(ctx, t2).term,
       ) {
       | (Prod(t1s), Prod(t2s)) =>
-        ok(
-          Message.WHNormalizedTo({
-            unnormalized: utyp,
-            whnormalized: Typ.product_extension(t1s, t2s) |> Typ.fresh,
-          }),
-        )
+        switch (Typ.product_extension(t1s, t2s)) {
+        | Some(whnormalized) =>
+          ok(
+            Message.WHNormalizedTo({
+              unnormalized: utyp,
+              whnormalized,
+            }),
+          )
+        | None =>
+          ok(
+            Message.TypeUnderdetermined(
+              Message.ProdExtensionUnderdetermined([t1, t2]),
+            ),
+          )
+        }
       | (Prod(_), _) =>
         ok(
           Message.TypeUnderdetermined(

@@ -74,5 +74,8 @@ let extension: (list(t('e)), list(t('e))) => list(t('e));
 
 /* Whether some valid fill of an unknown label (one that duplicates no label
    on its own side) makes extending the first entries with the second join
-   two entries under one label */
-let extension_may_collide: (list(t('e)), list(t('e))) => bool;
+   two entries under one label. Which labels are unknown is asked of
+   label_unknown: a value's by TupleEntry's own, a type's by
+   Typ.is_open_entry, as an entry of type `?` may have a labeled value. */
+let extension_may_collide:
+  (~label_unknown: t('e) => bool, list(t('e)), list(t('e))) => bool;

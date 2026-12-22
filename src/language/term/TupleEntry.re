@@ -190,7 +190,8 @@ let extension = (left: list(t('e)), right: list(t('e))): list(t('e)) => {
    right join two entries under one label. A fill may not duplicate a label
    on its own side, so an unknown label joins only an unknown label across,
    or a label named across that its own side does not name. */
-let extension_may_collide = (left: list(t('e)), right: list(t('e))): bool => {
+let extension_may_collide =
+    (~label_unknown, left: list(t('e)), right: list(t('e))): bool => {
   let names = entries => List.filter_map(entries, ~f=known_label_name);
   let may_join = (side, across) =>
     List.exists(side, ~f=label_unknown)

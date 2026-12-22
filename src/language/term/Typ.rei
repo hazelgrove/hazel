@@ -261,8 +261,11 @@ let equal_with_annotations: (t, t) => bool;
 
 let project_type: (list(TupleEntry.t(t)), string) => option(t);
 
+/* The type of a tuple of the first product extended with one of the second.
+   None if it is not known: an open entry (is_open_entry) may have a label of
+   the other side, and then the two are one entry. */
 let product_extension:
-  (list(TupleEntry.t(t)), list(TupleEntry.t(t))) => term;
+  (list(TupleEntry.t(t)), list(TupleEntry.t(t))) => option(t);
 
 /**
  * Removes duplicate labels from a given list of types inside a tuple.

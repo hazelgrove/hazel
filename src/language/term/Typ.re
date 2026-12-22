@@ -1516,9 +1516,9 @@ let project_type = (tys: list(TupleEntry.t(t)), label: string): option(t) =>
   |> Option.map(~f=TupleEntry.value);
 
 let product_extension =
-    (tys1: list(TupleEntry.t(t)), tys2: list(TupleEntry.t(t))): term => {
-  Prod(TupleEntry.extension(tys1, tys2));
-};
+    (tys1: list(TupleEntry.t(t)), tys2: list(TupleEntry.t(t))): option(t) =>
+  TupleEntry.extension_may_collide(~label_unknown=is_open_entry, tys1, tys2)
+    ? None : Some(Prod(TupleEntry.extension(tys1, tys2)) |> temp);
 
 let remove_duplicate_labels =
     (
@@ -1618,7 +1618,11 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
     let t1 = weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t1);
     let t2 = weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t2);
     switch (t1.term, t2.term) {
-    | (Prod(tys1), Prod(tys2)) => product_extension(tys1, tys2) |> rewrap
+    | (Prod(tys1), Prod(tys2)) =>
+      switch (product_extension(tys1, tys2)) {
+      | Some({ term, _ }) => term |> rewrap
+      | None => Unknown(Internal) |> rewrap
+      }
     | _ =>
       // It would be better to do this via a more direct error recovery mechanism in statics
       Unknown(Internal) |> rewrap

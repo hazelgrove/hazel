@@ -332,6 +332,27 @@ module OpenEntries = {
   let typed = (name, src, expected) =>
     fully_consistent_typecheck(~normalize=true, name, src, Some(expected));
   let tests = [
+    /* 2782/F74 */
+    typed(
+      "An extension that may replace a field has no known type",
+      "let x : (?, Int) = (a=1, 2) in (a=true) ... x",
+      unknown(Internal),
+    ),
+    typed(
+      "An extension with a label hole that may collide has no known type",
+      "(a=true) ... (?=1)",
+      unknown(Internal),
+    ),
+    typed(
+      "An unknown entry collides with no unlabeled one",
+      "let x : (?, Int) = (a=1, 2) in (true, 3) ... x",
+      prod([bool(), int(), unknown(Internal), int()]),
+    ),
+    typed(
+      "An extension type that may replace a field is unknown",
+      "? : ((a=Bool) ... (?, Int))",
+      unknown(Internal),
+    ),
     /* 2782/F76: ? without a label may have one, and `_` may not */
     LetPatternLabels.marks(
       "An unknown value written with _ takes no label",
