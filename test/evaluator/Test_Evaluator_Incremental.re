@@ -2002,17 +2002,18 @@ let test_type_argument_edit = () => {
 };
 
 /* With two applications in one program, the cache kept the body of the later
- * one, and served it for the first when an edit made that run again. */
+ * one. The edit is in `f`'s definition, so both run again, and the first was
+ * served the body for `String`. */
 let test_two_type_arguments = () => {
   let exp =
     parse_exp(
-      {|let f : poly a -> a -> a = typfun a -> fun x -> x in
-let n = f@<Int>(1) in let s = f@<String>("s") in (n, s)|},
+      {|let f : poly a -> a -> a = (let k = 1 in typfun a -> fun x -> x) in
+(f@<Int>(2), f@<String>("s"))|},
     );
   check_edit(
     ~expected={|(2, "s")|},
     exp,
-    replace_int_lit(~from=1, ~to_=2, exp),
+    replace_int_lit(~from=1, ~to_=3, exp),
   );
 };
 
