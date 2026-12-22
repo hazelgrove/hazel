@@ -44,11 +44,3 @@ let base_typs: list(string) = List.map(~f=fst, table);
 
 let typ_term_of = (t: string): option(TermBase.Typ.term) =>
   List.Assoc.find(table, t, ~equal=String.equal);
-
-let token_of_typ = (tm: TermBase.Typ.term): option(string) =>
-  switch (tm) {
-  | Atom(a) => Some(atom_token(a))
-  | Sum([]) => Some(void_token)
-  | DrvQuoteTy(s) => Some(DrvSort.to_string(s))
-  | _ => None
-  };

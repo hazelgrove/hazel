@@ -6,7 +6,7 @@
    than replaced. Shadowed bindings stay in the list and reappear in
    `to_list`, which is what makes this a scope stack instead of a map. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t_('a) = list((string, 'a));
 let empty: t_('a);
 let extend: (t_('a), (string, 'a)) => t_('a);
