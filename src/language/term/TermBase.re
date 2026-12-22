@@ -708,20 +708,19 @@ and Typ: {
                 | ConstructorMap.Variant(c, ann, t) => {
                     /* We turn a variant back into its original term (see MakeTerm.parse_sum_term)
                      * in order to map over it. The main reason this was implemented is so that
-                     * id renaming passes work. The term carries the variant's secondary
-                     * too, so that a pass that reads or clears secondary reaches it. */
+                     * id renaming passes work. */
                     switch (
                       typ_map_term({
                         term: Var(TyVar.of_written(c)),
-                        annotation: IdTagged.IdTag.mk(ann.ids, ann.secondary),
+                        annotation: IdTagged.IdTag.mk_internal(ann.ids),
                       })
                     ) {
-                    | { term: Var(c), annotation: { ids, secondary, _ } } =>
+                    | { term: Var(c), annotation: { ids, _ } } =>
                       ConstructorMap.Variant(
                         TyVar.written(c),
                         {
                           ids,
-                          secondary,
+                          secondary: ann.secondary,
                         },
                         Option.map(~f=typ_map_term, t),
                       )
