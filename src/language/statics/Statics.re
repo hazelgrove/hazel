@@ -5369,8 +5369,7 @@ and mod_to_info_map =
       any_to_info_map(~ctx, ~ancestors, ~probe_ids, Pat(p), m);
     (co_ctx_e, Mod(m_term), add_mod_info(m));
   | ModType(tp, t) =>
-    let (_, _, m) = any_to_info_map(~ctx, ~ancestors, TPat(tp), m);
-    let (_, _, m) = any_to_info_map(~ctx, ~ancestors, Typ(t), m);
+    let m = type_item_to_info_map(~ctx, ~ancestors, tp, t, m);
     (CoCtx.empty, Mod(m_term), add_mod_info(m));
   | ModExp(e) =>
     let (co_ctx, _, m) =
@@ -5383,6 +5382,40 @@ and mod_to_info_map =
       any_to_info_map(~ctx, ~ancestors, ~probe_ids, Exp(e), m);
     (co_ctx, Mod(m_term), add_mod_info(m));
   };
+}
+/* The item `type tp = t` of a signature, or of a module that is not properly
+   positioned. [tp] is the head of a type alias, whose parameters [t] may
+   mention, and [t] may be a type function. The alias is not in scope
+   (docs/modules.md, "Type declarations in signatures don't work"). */
+and type_item_to_info_map =
+    (~ctx, ~ancestors, tp: TPat.t, t: Typ.t, m: Map.t): Map.t => {
+  let m =
+    utpat_to_info_map(
+      ~at_alias_head=true,
+      ~ctx,
+      ~ancestors,
+      TPat.to_written(tp),
+      m,
+    )
+    |> snd;
+  let params =
+    switch (TPat.unwrap_parens(tp).term) {
+    | Param(_, params) => params
+    | Var(_)
+    | Tuple(_)
+    | Parens(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => []
+    };
+  utyp_to_info_map(
+    ~ctx=TypeDecl.bind_params(ctx, params),
+    ~ancestors,
+    ~expects=TypExpectation.AnyKindExpected,
+    t,
+    m,
+  )
+  |> snd;
 }
 and sig_to_info_map =
     (
@@ -5435,8 +5468,7 @@ and sig_to_info_map =
       );
     (CoCtx.empty, Sig(s_term), add_sig_info(m));
   | SigType(tp, t) =>
-    let (_, _, m) = any_to_info_map(~ctx, ~ancestors, TPat(tp), m);
-    let (_, _, m) = any_to_info_map(~ctx, ~ancestors, Typ(t), m);
+    let m = type_item_to_info_map(~ctx, ~ancestors, tp, t, m);
     (CoCtx.empty, Sig(s_term), add_sig_info(m));
   };
 }

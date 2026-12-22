@@ -317,11 +317,6 @@ map@<Int, Int>((fun x -> x + 1), [1, 2, 3])|},
         );
       },
     ),
-    /* Type-level `abs a -> body` is the prefix-binder spelling
-       of `type T(a) = body`. End-to-end check: declare the alias
-       with the new syntax and use it through a polymorphic
-       constructor — `Some(3)` should evaluate to a fully-
-       specialized constructor (not stuck on a `TypAp` wrapper). */
     /* Constructors of a curried abs alias get a schema over both
        parameters (Max's "D is not found" on #2254). */
     test_case("curried abs alias constructors evaluate", `Quick, () =>
@@ -413,6 +408,11 @@ let f = Some in
 (a, b, f(2))|},
       )
     ),
+    /* Type-level `abs a -> body` is the prefix-binder spelling
+       of `type T(a) = body`. End-to-end check: declare the alias
+       with the new syntax and use it through a polymorphic
+       constructor — `Some(3)` should evaluate to a fully-
+       specialized constructor (not stuck on a `TypAp` wrapper). */
     test_case(
       "type-level abs: type Option = abs a -> + None + Some(a)",
       `Quick,
@@ -634,6 +634,29 @@ let g = fun (y : T) -> y in
           String.is_substring(printed, ~substring="T1"),
         );
       },
+    ),
+    /* An ill-kinded type stands for `?`, which holds the type for its
+       constructors (Typ.ill_kinded). Nothing is checked against the type it
+       holds, so a result must not show that one. */
+    test_case("a result prints an ill-kinded type as `?`", `Quick, () =>
+      List.iter(
+        [
+          "type R = Option(Int, Int) in let f : Int -> R = fun x -> x in f",
+          "let f : [Option(Int, Int)] -> [?] = fun x -> x in f",
+          "type R = Option in let g : R -> R = fun r -> r in g",
+        ],
+        ~f=src => {
+          let printed = printed_with_ascriptions(parse_and_evaluate(src));
+          check(
+            list(string),
+            src ++ " prints " ++ printed,
+            [],
+            List.filter(["Some", "None", "Option"], ~f=name =>
+              String.is_substring(printed, ~substring=name)
+            ),
+          );
+        },
+      )
     ),
     /* Elaboration makes a type name nothing binds the unknown type
        (Typ.normalize, through Ctx.lookup_alias), so no elaborated term

@@ -146,6 +146,7 @@ let missing_case = (src: string): Any.t => {
     |> List.concat_map(~f=snd);
   switch (marks) {
   | [InexhaustiveMatch(_, _, example)] => example
+  /* Any other marks mean the source does not test what it should. */
   | _ => fail("expected one inexhaustive match in " ++ src)
   };
 };

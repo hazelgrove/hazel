@@ -159,7 +159,6 @@ let typ_marks = (src: string): list(string) =>
      )
   |> List.sort(~compare=String.compare);
 
-/* [src]'s marks are on its types only, as [expected], each "type: mark". */
 /* As [check_typ_marks], parsed by MakeTerm only (see
    [check_marks_make_term]). */
 let check_typ_marks_make_term =
@@ -183,6 +182,7 @@ let check_typ_marks_make_term =
   );
 };
 
+/* [src]'s marks are on its types only, as [expected], each "type: mark". */
 let check_typ_marks = (name, expected: list((string, Mark.t)), src) => {
   check(
     int,

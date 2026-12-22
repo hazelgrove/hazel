@@ -567,6 +567,55 @@ let x : Either(Int) = A(3) in x
         );
       },
     ),
+    /* Each type of the chain mentions the one before it twice, so the last,
+       written out, holds every definition over and over. Its size doubles
+       with each type; looking for the names free in it again at each of its
+       binders made the time grow by the square of that (a regression makes
+       this test take minutes). */
+    test_case(
+      "a match on the last of a chain of recursive types is checked in time",
+      `Quick,
+      () => {
+        let count = 12;
+        let last = count - 1;
+        let prev = last - 1;
+        let program = (~params, ~args, ~at) => {
+          let def = i => {
+            let before =
+              i == 0
+                ? ""
+                : Printf.sprintf(", A%d%s, A%d%s", i - 1, args, i - 1, args);
+            Printf.sprintf(
+              "type A%d%s = + X%d(A%d%s%s) + E%d in ",
+              i,
+              params,
+              i,
+              i,
+              args,
+              before,
+              i,
+            );
+          };
+          String.concat(List.init(count, ~f=def))
+          ++ Printf.sprintf(
+               "let x : A%d%s = X%d(E%d, E%d, E%d) in case x | X%d(_, b, _) => b | E%d => E%d end",
+               last,
+               at,
+               last,
+               last,
+               prev,
+               prev,
+               last,
+               last,
+               prev,
+             );
+        };
+        let checks = src =>
+          check(int, src, 0, List.length(static_errors(src)));
+        checks(program(~params="", ~args="", ~at=""));
+        checks(program(~params="(k)", ~args="(k)", ~at="(Int)"));
+      },
+    ),
     test_case(
       "a module's ill-kinded type still has its constructors",
       `Quick,
@@ -902,6 +951,35 @@ let pair : poly a, b -> a -> b -> (a, b) =
           "no curried TypFun chains for the multi-binder form",
           0,
           nested_abs^,
+        );
+      },
+    ),
+    test_case(
+      "a signature's type item is a type declaration",
+      `Quick,
+      () => {
+        let mark = testable(Mark.pp, equal_mark);
+        let marks = (expected, items) => {
+          let src = "let x : { " ++ items ++ "; let v : Int } = ? in x";
+          check(list(mark), src, expected, static_errors(src));
+        };
+        marks([], "type T(a) = (a, a)");
+        marks([], "type (T(a)) = [a]");
+        marks([], "type F = abs a -> [a]");
+        /* Its parameters and definition are checked as any other's are. */
+        let duplicate: Mark.t =
+          DuplicateVar("a", Unknown(Internal) |> Typ.temp);
+        marks([duplicate, duplicate], "type T(a, a) = a");
+        marks(
+          [
+            TypParamApplyArityMismatch({
+              callee: Var(TyVar.of_written("Option")) |> Typ.temp,
+              callee_kind: Arrow([Type], Type),
+              expected: 1,
+              actual: 2,
+            }),
+          ],
+          "type T(a) = Option(a, a)",
         );
       },
     ),

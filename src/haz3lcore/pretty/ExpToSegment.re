@@ -1014,6 +1014,12 @@ and parenthesize_typ =
       ),
     )
     |> rewrap
+  /* The `?` in place of an ill-kinded type (Typ.ill_kinded) prints as the
+     `?` it is, and not as the type it holds. A stranded prefix op is a
+     multihole of the same shape, which has the op for a lexeme. */
+  | Unknown(Hole(MultiHole([Typ(_)])))
+      when Option.is_none(op_lexeme(typ.annotation)) =>
+    Unknown(Internal) |> rewrap
   | Unknown(Hole(MultiHole(xs))) =>
     Unknown(
       Hole(

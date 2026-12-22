@@ -419,14 +419,18 @@ let rec count_unknowns = (ty: t): int =>
 let contains_unknown = (ty: t): bool => count_unknowns(ty) > 0;
 
 let rec subst = (s: t, x: TPat.t, ty: t): t => {
+  /* Found once for all the binders of `ty`: `s` can be large, and `ty` can
+     bind many names, as an expanded recursive type does. */
+  let free_in_s = lazy(free_vars(s));
   /* Rename a single binder to a fresh name in `body` if its name
      would capture a free variable of `s`. */
   let avoid_capture_one = (tp2: TPat.t, body: t): (TPat.t, t) =>
     switch (TPat.tyvar_of_utpat(tp2)) {
-    | Some(name) when List.mem(free_vars(s), name, ~equal=TyVar.equal) =>
+    | Some(name)
+        when List.mem(Lazy.force(free_in_s), name, ~equal=TyVar.equal) =>
       let taken =
         Option.to_list(TPat.tyvar_of_utpat(x))
-        @ free_vars(s)
+        @ Lazy.force(free_in_s)
         @ free_vars(body);
       let fresh =
         TyVar.fresh(~taken=List.mem(taken, ~equal=TyVar.equal), name);
@@ -483,48 +487,46 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
     };
   switch (TPat.tyvar_of_utpat(x)) {
   | Some(str) =>
-    let (term, rewrap) = Annotated.unwrap(ty);
-    switch (term) {
-    | Atom(_) => ty
-    | Label(name) => Grammar.Label(name) |> rewrap
-    | ExplicitNonlabel => ExplicitNonlabel |> rewrap
-    | Unknown(Hole(MultiHole([Typ(ty)]))) =>
-      Unknown(Hole(MultiHole([Typ(subst(s, x, ty))]))) |> rewrap
-    | Unknown(prov) => Unknown(prov) |> rewrap
-    | Arrow(ty1, ty2) =>
-      Arrow(subst(s, x, ty1), subst(s, x, ty2)) |> rewrap
-    | TypParamAp(ty1, ty2) =>
-      TypParamAp(subst(s, x, ty1), subst(s, x, ty2)) |> rewrap
-    | TypTuple(ts) => TypTuple(List.map(~f=subst(s, x), ts)) |> rewrap
-    | Prod(tys) => Prod(List.map(~f=subst(s, x), tys)) |> rewrap
-    | TupLabel(label, ty) => TupLabel(label, subst(s, x, ty)) |> rewrap
-    | Sum(sm) =>
-      Sum(ConstructorMap.map(Option.map(~f=subst(s, x)), sm)) |> rewrap
-    | Poly(tp2, ty) when binder_shadows_x(tp2) => Poly(tp2, ty) |> rewrap
-    | Poly(tp2, ty) =>
-      let (tp2', ty') = avoid_capture(tp2, ty);
-      Poly(tp2', subst(s, x, ty')) |> rewrap;
-    | TypAbs(tp2, ty) when binder_shadows_x(tp2) =>
-      TypAbs(tp2, ty) |> rewrap
-    | TypAbs(tp2, ty) =>
-      let (tp2', ty') = avoid_capture(tp2, ty);
-      TypAbs(tp2', subst(s, x, ty')) |> rewrap;
-    | Rec(tp2, ty) when binder_shadows_x(tp2) => Rec(tp2, ty) |> rewrap
-    | Rec(tp2, ty) =>
-      let (tp2', ty') = avoid_capture(tp2, ty);
-      Rec(tp2', subst(s, x, ty')) |> rewrap;
-    | List(ty) => List(subst(s, x, ty)) |> rewrap
-    | Var(y) => TyVar.equal(str, y) ? s : Var(y) |> rewrap
-    | Parens(ty) => Parens(subst(s, x, ty)) |> rewrap
-    | Projector(data, ty) => Projector(data, subst(s, x, ty)) |> rewrap
-    | ProdProjection(t1, t2) =>
-      ProdProjection(subst(s, x, t1), subst(s, x, t2)) |> rewrap
-    | ProdExtension(t1, t2) =>
-      ProdExtension(subst(s, x, t1), subst(s, x, t2)) |> rewrap
-    | ProofOf(e) => ProofOf(e) |> rewrap
-    | Sig(_) => ty
-    | DrvQuoteTy(_) => ty
+    let rec go = (ty: t): t => {
+      let (term, rewrap) = Annotated.unwrap(ty);
+      switch (term) {
+      | Atom(_) => ty
+      | Label(name) => Grammar.Label(name) |> rewrap
+      | ExplicitNonlabel => ExplicitNonlabel |> rewrap
+      | Unknown(Hole(MultiHole([Typ(ty)]))) =>
+        Unknown(Hole(MultiHole([Typ(go(ty))]))) |> rewrap
+      | Unknown(prov) => Unknown(prov) |> rewrap
+      | Arrow(ty1, ty2) => Arrow(go(ty1), go(ty2)) |> rewrap
+      | TypParamAp(ty1, ty2) => TypParamAp(go(ty1), go(ty2)) |> rewrap
+      | TypTuple(ts) => TypTuple(List.map(~f=go, ts)) |> rewrap
+      | Prod(tys) => Prod(List.map(~f=go, tys)) |> rewrap
+      | TupLabel(label, ty) => TupLabel(label, go(ty)) |> rewrap
+      | Sum(sm) => Sum(ConstructorMap.map(Option.map(~f=go), sm)) |> rewrap
+      | Poly(tp2, ty) when binder_shadows_x(tp2) => Poly(tp2, ty) |> rewrap
+      | Poly(tp2, ty) =>
+        let (tp2', ty') = avoid_capture(tp2, ty);
+        Poly(tp2', go(ty')) |> rewrap;
+      | TypAbs(tp2, ty) when binder_shadows_x(tp2) =>
+        TypAbs(tp2, ty) |> rewrap
+      | TypAbs(tp2, ty) =>
+        let (tp2', ty') = avoid_capture(tp2, ty);
+        TypAbs(tp2', go(ty')) |> rewrap;
+      | Rec(tp2, ty) when binder_shadows_x(tp2) => Rec(tp2, ty) |> rewrap
+      | Rec(tp2, ty) =>
+        let (tp2', ty') = avoid_capture(tp2, ty);
+        Rec(tp2', go(ty')) |> rewrap;
+      | List(ty) => List(go(ty)) |> rewrap
+      | Var(y) => TyVar.equal(str, y) ? s : Var(y) |> rewrap
+      | Parens(ty) => Parens(go(ty)) |> rewrap
+      | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
+      | ProdProjection(t1, t2) => ProdProjection(go(t1), go(t2)) |> rewrap
+      | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
+      | ProofOf(e) => ProofOf(e) |> rewrap
+      | Sig(_) => ty
+      | DrvQuoteTy(_) => ty
+      };
     };
+    go(ty);
   | None => ty
   };
 };

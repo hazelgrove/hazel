@@ -1012,6 +1012,34 @@ let tests = (
       },
     ),
     test_case(
+      "a signature's type is not taken for a type parameter",
+      `Quick,
+      () => {
+        let names = src =>
+          List.filter_map(infos(src), ~f=info =>
+            switch (info) {
+            | InfoTPat({ user_term: { term: Var(name), _ }, _ }) =>
+              Some((TyVar.written(name), Info.cls_label(info)))
+            /* Only the names bound are sought. */
+            | _ => None
+            }
+          );
+        check(
+          list(pair(string, string)),
+          "T and its parameter",
+          [("T", "Type alias"), ("a", "Type parameter")],
+          names("let x : { type T(a) = [a]; let v : Int } = ? in x")
+          |> List.sort(~compare=Poly.compare),
+        );
+        check(
+          list(pair(string, string)),
+          "T",
+          [("T", "Type alias")],
+          names("let x : { type T = Int; let v : Int } = ? in x"),
+        );
+      },
+    ),
+    test_case(
       "a mistaken type parameter is not taken for an alias",
       `Quick,
       () => {

@@ -1366,6 +1366,36 @@ let parenthesized_binders = () =>
     },
   );
 
+/* The head of `type T(a) = …` may be in parentheses, and is explained as the
+   same declaration. */
+let parenthesized_alias_head = () => {
+  let form = src => {
+    let term =
+      switch (Haz3lcore.Parser.to_term(src, ~root=Exp)) {
+      | Some(e) => e
+      | None => Alcotest.fail("Failed to parse: " ++ src)
+      };
+    Id.Map.find(statics(term), Exp.rep_id(term))
+    |> Option.bind(~f=doc_of(~docs))
+    |> Option.map(~f=(d: ET.doc) =>
+         Web.ExplainThisForm.show_form_id(d.form.id)
+       );
+  };
+  let explains = (expected, src) =>
+    Alcotest.(check(option(string)))(src, form(expected), form(src));
+  explains("type T(a) = [a] in 1", "type (T(a)) = [a] in 1");
+  explains("type T = Int in 1", "type (T) = Int in 1");
+  Alcotest.(check(bool))(
+    "a parameterized declaration has an explanation of its own",
+    false,
+    Option.equal(
+      String.equal,
+      form("type T(a) = [a] in 1"),
+      form("type T = Int in 1"),
+    ),
+  );
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
@@ -1375,6 +1405,11 @@ let tests = (
       "a parenthesized binder is explained as what it holds",
       `Quick,
       parenthesized_binders,
+    ),
+    Alcotest.test_case(
+      "a parenthesized alias head is explained as without parentheses",
+      `Quick,
+      parenthesized_alias_head,
     ),
     Alcotest.test_case("negation labels re-kind by class", `Quick, () =>
       negation_labels()
