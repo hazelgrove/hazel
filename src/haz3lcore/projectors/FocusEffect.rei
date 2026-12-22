@@ -2,7 +2,9 @@
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type snapshot =
   | EditorFocus
-  | TextAreaFocus(string, int, int, string);
+  | TextAreaFocus(string, int, int, string)
+  /* the DOM id of a probe, or of the probe around the focused fold */
+  | ProbeFocus(string);
 type target =
   | Editor
   | Cell

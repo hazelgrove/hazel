@@ -836,6 +836,63 @@ let test_heads_by_keyboard = () => {
   );
 };
 
+/* The caret follows the focus to a probe only when a key moved it there. */
+let test_focus_indicates_probe = () => {
+  let caret_moves = (~indicated, ~by_keyboard) => {
+    let moved = ref(false);
+    let js = Js_of_ocaml.Js.Unsafe.inject;
+    Virtual_dom.Vdom.Node.div(
+      ~attrs=[
+        Virtual_dom.Vdom.Attr.on_focus_js_of_ocaml(
+          ProbeProj.indicate_on_focus(
+            ~indicated,
+            ~indicate=Ui_effect.of_sync_fun(() => moved := true, ()),
+          ),
+        ),
+      ],
+      [],
+    )
+    |> H.unsafe_convert_exn
+    |> H.trigger(
+         ~event_name="onfocus",
+         ~extra_fields=[
+           (
+             "currentTarget",
+             Js_of_ocaml.Js.Unsafe.obj([|
+               (
+                 "matches",
+                 js(
+                   Js_of_ocaml.Js.wrap_callback(_ =>
+                     Js_of_ocaml.Js.bool(by_keyboard)
+                   ),
+                 ),
+               ),
+             |]),
+           ),
+         ],
+       );
+    moved^;
+  };
+  check(
+    bool,
+    "Tab to another probe",
+    true,
+    caret_moves(~indicated=false, ~by_keyboard=true),
+  );
+  check(
+    bool,
+    "a press, which moves the caret itself",
+    false,
+    caret_moves(~indicated=false, ~by_keyboard=false),
+  );
+  check(
+    bool,
+    "back to the probe with the caret",
+    false,
+    caret_moves(~indicated=true, ~by_keyboard=true),
+  );
+};
+
 let tests = (
   "ValueOutline",
   [
@@ -896,5 +953,10 @@ let tests = (
     test_case("other shapes", `Quick, test_other_shapes),
     test_case("rows fit the width", `Quick, test_rows_fit_width),
     test_case("fit stays within the cap", `Quick, test_fit_within_cap),
+    test_case(
+      "keyboard focus indicates the probe",
+      `Quick,
+      test_focus_indicates_probe,
+    ),
   ],
 );

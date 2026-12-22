@@ -474,6 +474,7 @@ let flex_code =
 let mk_view =
     (
       inject: Action.t => Ui_effect.t(unit),
+      make_active,
       font_metrics: FontMetrics.t,
       ~core_settings: Language.CoreSettings.t,
       {
@@ -527,7 +528,11 @@ let mk_view =
               |> Option.map(~f=fst);
             switch (target_idx) {
             | Some(target_idx) =>
-              inject(Project(Focus(target_idx, Probe, None)))
+              /* Tab can come from another cell's editor */
+              Effect.Many([
+                make_active,
+                inject(Project(Focus(target_idx, Probe, None))),
+              ])
             | None => Effect.Ignore
             };
           | a => inject(handle(idx, p.kind, a))
@@ -578,6 +583,7 @@ let split_views =
   let views =
     mk_view(
       inject,
+      make_active,
       font_metrics,
       ~core_settings,
       projector_data,

@@ -2041,6 +2041,29 @@ let key_handler =
   };
 };
 
+/* Tab moves the page's focus alone. This moves the caret along with it, so
+   that the probe the keys act on is the one shown as indicated, whose folds
+   are the next Tab stops. A press moves the caret itself (view_wrapper), and
+   a Cmd-click pins without moving it, so only focus from the keyboard, which
+   browsers show as :focus-visible, counts. */
+let indicate_on_focus =
+    (~indicated: bool, ~indicate: Effect.t(unit), evt): Effect.t(unit) => {
+  let by_keyboard =
+    Js.Opt.case(
+      evt##.currentTarget,
+      () => false,
+      el =>
+        Js.to_bool(
+          Js.Unsafe.meth_call(
+            el,
+            "matches",
+            [|Js.Unsafe.inject(Js.string(":focus-visible"))|],
+          ),
+        ),
+    );
+  by_keyboard && !indicated ? indicate : Effect.Ignore;
+};
+
 let empty_view = (~id: Id.t, ~settings: settings) =>
   Node.div(
     ~attrs=[
@@ -2303,6 +2326,12 @@ let live_offside_view =
       Attr.tabindex(0),
       Attr.on_keydown_js_of_ocaml(
         key_handler(ctx, ~id, ~drawer_mode_active, local),
+      ),
+      Attr.on_focus_js_of_ocaml(
+        indicate_on_focus(
+          ~indicated=ctx.indicated,
+          ~indicate=ctx.parent(FocusById(id)),
+        ),
       ),
       Attr.classes(
         base_classes @ (drawer_mode_active ? ["drawer-mode"] : []),

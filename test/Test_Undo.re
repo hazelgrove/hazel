@@ -656,6 +656,27 @@ let tests = (
       },
     ),
     test_case(
+      "Focusing a probe moves the caret to it and is no undo step",
+      `Quick,
+      () => {
+        let m0 = apply(with_probe(), insert("+ 2"));
+        let zipper = (m: History.Model.t) =>
+          Page.Update.get_editor(m.current).editor.state.zipper;
+        let (probe, _) = List.hd_exn(zipper(m0).refractors.manuals);
+        let on_probe = m =>
+          Haz3lcore.Indicated.index(zipper(m))
+          |> Option.exists(~f=Haz3lcore.Id.equal(probe));
+        check(bool, "the caret starts elsewhere", false, on_probe(m0));
+        let m1 =
+          apply(
+            m0,
+            Globals(ActiveEditor(Project(Focus(0, Probe, None)))),
+          );
+        check(bool, "then on the probe", true, on_probe(m1));
+        check(int, "with no new undo step", undo_len(m0), undo_len(m1));
+      },
+    ),
+    test_case(
       "Resizing a probe drawer by one drag is one undo step",
       `Quick,
       () => {
