@@ -266,13 +266,18 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
   let ctx = Ctx.filter_shadowed(ctx); /* Remove shadowing */
   switch (ci) {
   | InfoExp({ ana, _ }) =>
+    /* A constructor, applied or not, is checked under the implicit typfuns
+       that an expected `poly` gives it; a variable or a function's
+       application is not. */
+    let (ctx_intro, ana_intro) =
+      ImplicitQuantification.under_typfuns(ctx, ana);
     bound_variables(ana, ctx)
     @ bound_livelits(ana, ctx)
     @ bound_aps(ana, ctx)
     @ bound_qualified(~prefix?, ana, ctx)
     @ bound_qualified_aps(~prefix?, ana, ctx)
-    @ bound_constructors(exp_position, ana, ctx)
-    @ bound_constructor_aps(exp_position, ana, ctx)
+    @ bound_constructors(exp_position, ana_intro, ctx_intro)
+    @ bound_constructor_aps(exp_position, ana_intro, ctx_intro);
   | InfoPat({ ana, co_ctx, _ }) =>
     free_variables(ana, ctx, co_ctx)
     @ bound_constructors(pat_position, ana, ctx)
@@ -314,24 +319,28 @@ let suggest_lookahead_variable =
   let ctx = Ctx.filter_shadowed(ctx); /* Remove shadowing */
   switch (ci) {
   | InfoExp({ ana, _ }) =>
-    let exp_refs = ty =>
+    /* A list or a tuple literal is checked under implicit typfuns, as in
+       suggest_variable; a comparison is not. */
+    let (ctx_intro, ana_intro) =
+      ImplicitQuantification.under_typfuns(ctx, ana);
+    let exp_refs = (~ctx=ctx, ty) =>
       bound_variables(ty, ctx)
       @ bound_qualified(~prefix?, ty, ctx)
       @ bound_constructors(exp_position, ty, ctx);
-    let exp_aps = ty =>
+    let exp_aps = (~ctx=ctx, ty) =>
       bound_aps(ty, ctx)
       @ bound_qualified_aps(~prefix?, ty, ctx)
       @ bound_constructor_aps(exp_position, ty, ctx);
-    switch (ana |> Typ.term_of) {
+    switch (ana_intro |> Typ.term_of) {
     | List(ty) =>
-      List.map(~f=restrategize(" )::"), exp_aps(ty))
-      @ List.map(~f=restrategize("::"), exp_refs(ty))
+      List.map(~f=restrategize(" )::"), exp_aps(~ctx=ctx_intro, ty))
+      @ List.map(~f=restrategize("::"), exp_refs(~ctx=ctx_intro, ty))
     | Prod([ty, ...tys]) =>
       let commas =
         List.init(List.length(tys), ~f=_ => ",") |> String.concat(~sep=" ");
-      List.map(~f=restrategize(" )" ++ commas), exp_aps(ty))
-      @ List.map(~f=restrategize(commas), exp_refs(ty));
-    | Atom(Bool) =>
+      List.map(~f=restrategize(" )" ++ commas), exp_aps(~ctx=ctx_intro, ty))
+      @ List.map(~f=restrategize(commas), exp_refs(~ctx=ctx_intro, ty));
+    | Atom(Bool) when phys_equal(ana, ana_intro) =>
       /* TODO: Find a UI to make these less confusing */
       exp_refs(Atom(Int) |> Typ.fresh)
       @ exp_refs(Atom(SInt) |> Typ.fresh)

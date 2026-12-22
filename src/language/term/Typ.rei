@@ -159,6 +159,11 @@ let bind_named:
 let bind_tpat_abstract:
   (~skip_base: bool=?, Ctx.t, TPat.t) => (Ctx.t, TPat.t);
 
+/* ctx extended to read [body] under its binder [tp], with the binder and
+   body to read: a binder that shadows is first renamed apart from ctx and
+   from the body. */
+let under_binder: (Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t);
+
 /* ctx extended with [tp]'s variables as abstract type parameters of kind
    Type, for a binder already named apart from ctx. */
 let bind_apart: (Ctx.t, TPat.t) => Ctx.t;

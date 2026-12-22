@@ -51,6 +51,10 @@ let wrap_exp:
   (~ctx: Ctx.t, ~ana: Typ.t, ~generalize: bool, ~chain: chain, Exp.t) =>
   option((Exp.t, chain));
 
+/* The context and expected type that an introduction form is checked in where
+   [ana] is expected: under all the implicit `typfun`s it gets by rule 2. */
+let under_typfuns: (Ctx.t, Typ.t) => (Ctx.t, Typ.t);
+
 /* Whether the module literal [def], checked against [ana], gets an implicit
    `typfun`. One that does exports no type aliases, as under a written
    `typfun`: they may mention its binders, which are out of scope outside

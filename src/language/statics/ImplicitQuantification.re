@@ -638,6 +638,17 @@ let expected_typfun =
   | None => None
   };
 
+let under_typfuns = (ctx: Ctx.t, ana: Typ.t): (Ctx.t, Typ.t) => {
+  let rec go = (chain, ctx, ana) =>
+    switch (expected_typfun(~ctx, ~ana, ~chain)) {
+    | Some((tp, body, chain)) =>
+      let (ctx, _, body) = Typ.under_binder(ctx, tp, body);
+      go(chain, ctx, body);
+    | None => (ctx, ana)
+    };
+  go(empty_chain, ctx, ana);
+};
+
 /* The implicit `typfun` to wrap [e] in, checked against [ana] in [ctx]:
    - rule 2, when [e] is an introduction form;
    - rule 1, when [generalize] ([e] is the definition of a let whose
