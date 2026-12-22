@@ -837,6 +837,8 @@ let show_message = (msg: WorkerServer.ServerMessage.t): option(string) =>
     let value =
       switch (response) {
       | [(_, Ok(({ term: Atom(Int(n)), _ }, _)))] => Bigint.to_string(n)
+      /* The test expects one integer. Whatever else a response may ever
+         hold is wrong here, and this text makes the check fail. */
       | _ => "unexpected response"
       };
     Some(Printf.sprintf("result %d: %s", request_id, value));
