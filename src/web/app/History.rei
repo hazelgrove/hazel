@@ -1,3 +1,4 @@
+/* The most steps on a stack. */
 let capped_undo_stack_size: int;
 /* How many of the newest entries on each stack keep evaluation results. */
 let entries_with_results: int;
@@ -11,12 +12,14 @@ module Model: {
   type entry = {
     state,
     focus: option(Haz3lcore.FocusEffect.snapshot),
+    step: UndoStep.t,
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: state,
     undo_stack: list(Updated.t(entry)),
     redo_stack: list(Updated.t(entry)),
+    tail: option(UndoStep.tail),
   };
   let equal: (t, t) => bool;
   let load: unit => t;
@@ -26,11 +29,13 @@ module Update: {
   let keep_environment: (~from: Model.state, Model.state) => Model.state;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
+  /* `now` is when the action happened, in milliseconds. */
   let update:
     (
       ~import_log: string => unit,
       ~get_log_and: (string => unit) => unit,
       ~schedule_action: t => unit,
+      ~now: float,
       t,
       Model.t
     ) =>

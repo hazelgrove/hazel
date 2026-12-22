@@ -28,7 +28,8 @@ type t('a) = {
   recalculate: bool, // Should the editor recalculate after this action?
   scroll, // When should the editor scroll to the cursor after this action?
   logged: bool, // Should this action be logged?
-  historic: bool // Should this action be undoable? (consumed by History.re to gate undo-stack pushes)
+  historic: bool, // Should this action be undoable? (consumed by History.re to gate undo-stack pushes)
+  edit: option(UndoStep.edit) // If it is, the typing or erasing that may share an undo step with its neighbors
 };
 
 let ( let* ) = (updated: t('a), f) => {
@@ -45,6 +46,7 @@ let return =
       ~scroll=Always,
       ~logged=true,
       ~historic=true,
+      ~edit=None,
       model: 'a,
     ) => {
   {
@@ -54,6 +56,7 @@ let return =
     scroll,
     logged,
     historic,
+    edit,
   };
 };
 
@@ -73,6 +76,7 @@ let return_quiet =
     scroll,
     logged,
     historic,
+    edit: None,
   };
 };
 

@@ -128,6 +128,7 @@ module Update = {
                 ~import_log,
                 ~get_log_and,
                 ~schedule_action,
+                ~now=t,
                 next,
                 model.current,
               );
@@ -203,6 +204,7 @@ module Update = {
           ~import_log,
           ~get_log_and,
           ~schedule_action,
+          ~now=JsUtil.timestamp(),
           action,
           model.current,
         );

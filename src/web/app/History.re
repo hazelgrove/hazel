@@ -1,5 +1,6 @@
 open Util;
 
+/* Counts steps, each of which may hold many edits (UndoStep). */
 let capped_undo_stack_size = 250;
 
 /* An undo entry is a whole page model (its state) plus the focus to
@@ -46,8 +47,10 @@ module Model = {
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type entry = {
+    /* before the step on the undo stack, after it on the redo stack */
     state,
     focus: option(Haz3lcore.FocusEffect.snapshot),
+    step: UndoStep.t,
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -55,6 +58,8 @@ module Model = {
     current: state,
     undo_stack: list(Updated.t(entry)),
     redo_stack: list(Updated.t(entry)),
+    /* The end of the newest undo step, while an edit may still join it */
+    tail: option(UndoStep.tail),
   };
 
   let equal = phys_equal;
@@ -63,12 +68,14 @@ module Model = {
     current: Page.Store.load(),
     undo_stack: [],
     redo_stack: [],
+    tail: None,
   };
 
   let reset = (~font_metrics=?, ()) => {
     current: Page.Model.reset(~font_metrics?, ()),
     undo_stack: [],
     redo_stack: [],
+    tail: None,
   };
 };
 
@@ -134,6 +141,7 @@ module Update = {
         ~import_log,
         ~get_log_and,
         ~schedule_action: t => unit,
+        ~now: float,
         action: t,
         model: Model.t,
       )
@@ -158,12 +166,14 @@ module Update = {
                   ...x,
                   model:
                     Model.{
+                      ...x.model,
                       state: slim(model.current),
                       focus,
                     },
                 },
                 model.redo_stack,
               ),
+            tail: None,
           },
         };
       }
@@ -184,6 +194,7 @@ module Update = {
                   ...x,
                   model:
                     Model.{
+                      ...x.model,
                       state: slim(model.current),
                       focus,
                     },
@@ -191,6 +202,7 @@ module Update = {
                 model.undo_stack,
               ),
             redo_stack: rest,
+            tail: None,
           },
         };
       }
@@ -205,32 +217,53 @@ module Update = {
         );
       if (current.historic) {
         let undo_stack =
-          push_entry(
-            {
-              ...current,
-              model:
-                Model.{
-                  state: slim(model.current),
-                  focus,
+          switch (model.undo_stack, model.tail, current.edit) {
+          | ([newest, ...older], Some(tail), Some(edit))
+              when UndoStep.joins(~now, ~step=newest.model.step, ~tail, edit) => [
+              {
+                ...newest,
+                model: {
+                  ...newest.model,
+                  step: UndoStep.extend(newest.model.step, edit),
                 },
-            },
-            model.undo_stack,
-          );
+              },
+              ...older,
+            ]
+          | (_, _, edit) =>
+            push_entry(
+              {
+                ...current,
+                edit: None,
+                model:
+                  Model.{
+                    state: slim(model.current),
+                    focus,
+                    step:
+                      Option.value_map(
+                        edit,
+                        ~default=UndoStep.Other,
+                        ~f=UndoStep.did,
+                      ),
+                  },
+              },
+              model.undo_stack,
+            )
+          };
         {
           ...current,
           model: {
             current: current.model,
             undo_stack,
             redo_stack: [],
+            tail: Option.map(current.edit, ~f=UndoStep.tail(~now)),
           },
         };
       } else {
         {
           ...current,
           model: {
+            ...model,
             current: current.model,
-            undo_stack: model.undo_stack,
-            redo_stack: model.redo_stack,
           },
         };
       };
@@ -255,9 +288,8 @@ module Update = {
       ~redo=model.redo_stack,
     );
     {
+      ...model,
       current,
-      undo_stack: model.undo_stack,
-      redo_stack: model.redo_stack,
     };
   };
 };

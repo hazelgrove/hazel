@@ -28,18 +28,31 @@ let mk_model = (): History.Model.t => {
     current: page,
     undo_stack: [],
     redo_stack: [],
+    tail: None,
   };
 };
 
-let apply = (model: History.Model.t, action: Page.Update.t): History.Model.t =>
+let apply_at =
+    (~now: float, model: History.Model.t, action: Page.Update.t)
+    : History.Model.t =>
   History.Update.update(
     ~import_log=_ => (),
     ~get_log_and=_ => (),
     ~schedule_action=_ => (),
+    ~now,
     action,
     model,
   ).
     model;
+
+/* An action after a pause long enough to make it an undo step of its own. */
+let apply = {
+  let clock = ref(0.);
+  (model, action) => {
+    clock := clock^ +. UndoStep.pause_ms;
+    apply_at(~now=clock^, model, action);
+  };
+};
 
 let insert = (s: string): Page.Update.t =>
   Globals(ActiveEditor(Insert(s)));
@@ -646,6 +659,7 @@ let tests = (
             }),
           undo_stack: [],
           redo_stack: [],
+          tail: None,
         };
         let t0 = text_of(m0);
         let m = edits(m0, 20);
@@ -779,6 +793,7 @@ let tests = (
           },
           undo_stack: [],
           redo_stack: [],
+          tail: None,
         };
         let t0 = text_of(m0);
         let m1 = apply(m0, insert("1"));

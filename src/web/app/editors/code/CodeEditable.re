@@ -96,6 +96,20 @@ module Update = {
     | Structural(_) => u
     };
 
+  /* Typing and erasing say what they did and where, so that History can put
+   * a run of them in one undo step. */
+  let text_step =
+      (action: Action.t, before: Model.t, u: Updated.t(Model.t))
+      : Updated.t(Model.t) => {
+    ...u,
+    edit:
+      UndoStep.of_action(
+        action,
+        ~before=before.editor,
+        ~after=u.model.editor,
+      ),
+  };
+
   let update =
       (~settings: Settings.t, action: t, model: Model.t): Updated.t(Model.t) => {
     let perform = (action: Action.t, model: Model.t) =>
@@ -165,7 +179,8 @@ module Update = {
            },
          )
       |> pin_step(model)
-      |> model_step(action, model);
+      |> model_step(action, model)
+      |> text_step(action, model);
     switch (action) {
     | Perform(action) =>
       /* Rapid input snaps instead of gliding: every qualifying action
