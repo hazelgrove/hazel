@@ -470,12 +470,18 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
                 annotation:
                   { ids: ids_ctr, secondary: (inner_before, _), _ },
               }),
-              Typ({ term: Parens(u), annotation: { incomplete, _ } }),
+              Typ({
+                term: Parens(u),
+                annotation: { ids: [paren_id], incomplete, _ },
+              }),
             ]),
           ),
         ),
-      annotation: { ids: ids_ap, secondary: (_, outer_after), _ },
-    } =>
+      annotation: { ids: [ap_id], secondary: (_, outer_after), _ },
+    }
+      /* Only a postfix has the derived id. In `A !!! (Int)` the parens
+         belong to the right operand and the operator must survive. */
+      when Id.equal(paren_id, hole_parens_id(ap_id)) =>
     /* For constructor applications, use the inner before (constructor's leading space)
        and outer after (trailing space on the whole application) for round-tripping.
        An argument whose `)` is still to be typed carries the parens' mask, so
@@ -483,7 +489,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
     Variant(
       TyVar.written(ctr),
       {
-        ids: ids_ctr @ ids_ap,
+        ids: ids_ctr @ [ap_id],
         secondary: (inner_before, outer_after),
       },
       Some({
@@ -494,6 +500,8 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
         },
       }),
     )
+  /* Only a name or its application declares a constructor. Keep any
+     other entry intact for the diagnostic and for printing. */
   | t => BadEntry(t);
 
 /* The token of a single-token form (grout's pseudo-token " " excluded):

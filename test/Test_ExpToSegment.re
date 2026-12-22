@@ -970,6 +970,10 @@ in f(42)|},
     roundtrip_test({|Sum type: single constructor|}, {|type T = +A in T|}),
     roundtrip_test({|Sum type: two constructors|}, {|type T = +A + B in T|}),
     roundtrip_test({|Sum type: with args|}, {|type T = +A(Int) + B in T|}),
+    roundtrip_text_test(
+      {|Sum type: a grouped operand is not a constructor argument|},
+      {|type T = + A !!! (Int) in 1|},
+    ),
     roundtrip_ids_test(
       {|Sum type: ctor-ap ids stable|},
       {|type T = +A(Int) + B in T|},
