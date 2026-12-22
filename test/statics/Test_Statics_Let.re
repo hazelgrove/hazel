@@ -165,6 +165,28 @@ let qcheck_uses_see_binder_types =
     },
   );
 
+/* `f(true)`, where f takes an Int, is an error wherever it is written, and
+   whether or not another function is around f. USE holds it where the co_ctx
+   does not record it. */
+let recursive_use_is_checked = (what, use) =>
+  Alcotest.test_case(
+    "a recursive use is checked " ++ what,
+    `Quick,
+    () => {
+      let f = Printf.sprintf("let f = fun x : Int -> (%s) in f(1)", use);
+      let nested = Printf.sprintf("let k = fun y : Int -> (%s) in k(1)", f);
+      let error_count = code =>
+        List.length(errors(statics(parse_exp(code))));
+      Alcotest.check(Alcotest.int, "on its own", 1, error_count(f));
+      Alcotest.check(
+        Alcotest.int,
+        "in another function",
+        1,
+        error_count(nested),
+      );
+    },
+  );
+
 /* The entry for NAME in the ctx at the one empty hole in CODE. */
 let entry_at_hole = (code, name): option(Ctx.var_entry) => {
   let s = statics(parse_exp(code));
@@ -440,6 +462,14 @@ let tests = (
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Quick,
       qcheck_uses_see_binder_types,
+    ),
+    recursive_use_is_checked(
+      "in a proof type",
+      "let p : proof_of f(true) == 1 end = ? in 1",
+    ),
+    recursive_use_is_checked(
+      "in a proof object",
+      "let p = proof_object f(true) == 1 end in 1",
     ),
     binder_inside(
       "inside its definition, a function has its synthesized type",

@@ -2329,32 +2329,39 @@ and uexp_to_info_map =
            over each definition nested in this one.
          - The probe IS the final pass when what the ctx says about the binders
            is the same in both, as when they are annotated, or when the
-           definition does not mention them (its co_ctx: every variable lookup
-           records one there, except a derivation's quotes, so a definition
-           holding a derivation is not reused then). It only recorded another
-           ctx, which reuse_probe repairs. This is exact whatever the binders
+           definition does not mention them. It only recorded another ctx,
+           which reuse_probe repairs. This is exact whatever the binders
            shadow (but for the id of a tuple definition's expected type, which
-           the final pass would build afresh).
+           the final pass would build afresh). Neither way of looking for a
+           mention finds them all: the co_ctx leaves out uses in proof_object,
+           in proof_of types and in label position, and Exp.free_vars leaves
+           out modules, which are written as constructors. So both must find
+           none. Neither sees a derivation's quotes, so a definition holding a
+           derivation is not reused then.
 
          So the probe must run in full when it may be the final pass, and for
          its type alone when it may not. may_be_final guesses which. A wrong
          guess costs time only: reuse_probe is what decides. Looking for the
-         binders in the definition costs time as well, so it is not done for a
-         let that no other multiplies: that one's probe is always in full.
+         binders in the definition costs time as well, so the guess does not
+         do it for a let that no other multiplies: that one's probe is always
+         in full.
 
          The probe starts from an empty info map, so that its map holds
          exactly the infos it added. */
-      let may_be_final =
+      let names_binders =
         lazy({
           let bound = Pat.bound_vars(p);
+          List.exists(Exp.free_vars(def), ~f=x =>
+            List.mem(bound, x, ~equal=String.equal)
+          );
+        });
+      let may_be_final =
+        lazy(
           !nested
           || !Typ.contains_unknown(p_syn.ty)
           && is_recursive(ctx, p_syn.ty)
-          || !
-               List.exists(Exp.free_vars(def), ~f=x =>
-                 List.mem(bound, x, ~equal=String.equal)
-               );
-        });
+          || !Lazy.force(names_binders)
+        );
       let probe =
         lazy(
           go(
@@ -2399,10 +2406,11 @@ and uexp_to_info_map =
             }
           );
         let same_binders = lazy(same(onto.entries, p_syn.ctx.entries));
+        let mentions_binders =
+          CoCtx.has_any(def_info.co_ctx, Pat.bound_vars(p))
+          || Lazy.force(names_binders);
         let* () =
-          !CoCtx.has_any(def_info.co_ctx, Pat.bound_vars(p))
-          || Lazy.force(same_binders)
-            ? Some() : None;
+          !mentions_binders || Lazy.force(same_binders) ? Some() : None;
         let retail = Ctx.retail(~from=p_syn.ctx.entries, ~onto=onto.entries);
         let* m =
           Id.Map.fold(
