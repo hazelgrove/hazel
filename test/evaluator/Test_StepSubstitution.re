@@ -2,9 +2,9 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
-/* Steps that substitute into a body (let, function application, case
-   selection) record which variables they substitute, so the stepper can
-   show them next to the step. */
+/* Steps that substitute into a body (let, theorem, function and type
+   application, fixpoint unrolling, case selection) record which names they
+   substitute, so the stepper can show them next to the step. */
 
 let step_kind =
   testable(Fmt.using(Transition.show_step_kind, Fmt.string), Poly.equal);
@@ -37,30 +37,60 @@ let step_kinds = (s: string): list(Transition.step_kind) => {
   go(200, elaborate(parse_exp(s)));
 };
 
-let first_kind = (p: Transition.step_kind => bool, s: string) =>
-  switch (List.find(~f=p, step_kinds(s))) {
+/* Which rule a step came from, ignoring what it carries. */
+type rule_form =
+  | LetForm
+  | TheoremForm
+  | FixForm
+  | TypFunForm
+  | FunForm
+  | CaseForm
+  | DeferredForm
+  | BinOpForm
+  | SeqForm
+  | UntestedForm;
+
+let rule_form: Transition.step_kind => rule_form =
+  fun
+  | LetBind(_) => LetForm
+  | TheoremBind(_) => TheoremForm
+  | FixUnwrap(_) => FixForm
+  | TypFunAp(_) => TypFunForm
+  | FunAp(_) => FunForm
+  | CaseApply(_) => CaseForm
+  | DeferredAp => DeferredForm
+  | BinOp(_) => BinOpForm
+  | Seq => SeqForm
+  | InvalidStep
+  | VarLookup
+  | RecordTheorem
+  | WrapClosure
+  | FixClosure
+  | UpdateTest
+  | AscriptionTypAp
+  | AscriptionAp
+  | BuiltinWrap
+  | BuiltinAp(_)
+  | UnOp(_)
+  | MarkIncomparable
+  | Dot
+  | Conditional(_)
+  | Projection
+  | TupleExtension
+  | ListCons
+  | ListConcat
+  | CompleteClosure
+  | CompleteFilter
+  | Ascription
+  | RemoveTypeAlias
+  | RemoveUse
+  | RemoveParens => UntestedForm;
+
+let first_of = (form: rule_form, s: string): Transition.step_kind =>
+  switch (List.find(~f=k => Poly.equal(rule_form(k), form), step_kinds(s))) {
   | Some(k) => k
   | None => Alcotest.fail("No matching step in: " ++ s)
   };
-
-let let_bind_of =
-  first_kind(
-    fun
-    | Transition.LetBind(_) => true
-    | _ => false,
-  );
-let fun_ap_of =
-  first_kind(
-    fun
-    | Transition.FunAp(_) => true
-    | _ => false,
-  );
-let case_apply_of =
-  first_kind(
-    fun
-    | Transition.CaseApply(_) => true
-    | _ => false,
-  );
 
 let check_step = (~kind, ~justification, ~hover_vars, k: Transition.step_kind) => {
   check(step_kind, "kind", kind, k);
@@ -82,23 +112,31 @@ let tests = (
   "Evaluator.StepSubstitution",
   [
     test_case("Let binding one variable names it", `Quick, () =>
-      let_bind_of("let x = 1 in x + 1")
+      first_of(LetForm, "let x = 1 in x + 1")
       |> check_step(
            ~kind=LetBind(["x"]),
            ~justification="substitution for x",
            ~hover_vars=[],
          )
     ),
-    test_case("Let binding several variables lists them on hover", `Quick, () =>
-      let_bind_of("let (a, b, c) = (1, 2, 3) in a + b + c")
+    test_case("Let binding three variables names them in the line", `Quick, () =>
+      first_of(LetForm, "let (a, b, c) = (1, 2, 3) in a + b + c")
       |> check_step(
            ~kind=LetBind(["a", "b", "c"]),
+           ~justification="substitution for a, b, c",
+           ~hover_vars=[],
+         )
+    ),
+    test_case("Let binding four variables lists them in the popup", `Quick, () =>
+      first_of(LetForm, "let (a, b, c, d) = (1, 2, 3, 4) in a + d")
+      |> check_step(
+           ~kind=LetBind(["a", "b", "c", "d"]),
            ~justification="substitution for ...",
-           ~hover_vars=["a", "b", "c"],
+           ~hover_vars=["a", "b", "c", "d"],
          )
     ),
     test_case("Let binding no variables", `Quick, () =>
-      let_bind_of("let _ = 1 in 2")
+      first_of(LetForm, "let _ = 1 in 2")
       |> check_step(
            ~kind=LetBind([]),
            ~justification="substitution",
@@ -106,42 +144,49 @@ let tests = (
          )
     ),
     test_case("Let binding labeled tuple preserves pattern order", `Quick, () =>
-      let_bind_of("let (b=y, a=x) = (a=1, b=2) in x + y")
+      first_of(LetForm, "let (b=y, a=x) = (a=1, b=2) in x + y")
       |> check_step(
            ~kind=LetBind(["y", "x"]),
-           ~justification="substitution for ...",
-           ~hover_vars=["y", "x"],
+           ~justification="substitution for y, x",
+           ~hover_vars=[],
          )
     ),
     test_case("Let binding duplicate names records both bindings", `Quick, () =>
-      let_bind_of("let (x, x) = (1, 2) in x")
+      first_of(LetForm, "let (x, x) = (1, 2) in x")
       |> check_step(
            ~kind=LetBind(["x", "x"]),
-           ~justification="substitution for ...",
-           ~hover_vars=["x", "x"],
+           ~justification="substitution for x, x",
+           ~hover_vars=[],
          )
     ),
-    /* Contrasts with LetBind(["x"]), whose label already names x. */
-    test_case(
-      "Function application lists its single parameter on hover", `Quick, () =>
-      fun_ap_of("(fun x -> x + 1)(1)")
+    test_case("Function application names its parameter", `Quick, () =>
+      first_of(FunForm, "(fun x -> x + 1)(1)")
       |> check_step(
            ~kind=FunAp(["x"]),
-           ~justification="apply function",
-           ~hover_vars=["x"],
+           ~justification="apply function, substituting x",
+           ~hover_vars=[],
          )
     ),
-    test_case("Function application lists its parameters", `Quick, () =>
-      fun_ap_of("(fun (x, y) -> x + y)(1, 2)")
+    test_case("Function application names its parameters", `Quick, () =>
+      first_of(FunForm, "(fun (x, y) -> x + y)(1, 2)")
       |> check_step(
            ~kind=FunAp(["x", "y"]),
-           ~justification="apply function",
-           ~hover_vars=["x", "y"],
+           ~justification="apply function, substituting x, y",
+           ~hover_vars=[],
          )
     ),
     test_case(
-      "Function application with unit pattern has no hover", `Quick, () =>
-      fun_ap_of("(fun () -> 1)()")
+      "Function application with many parameters uses the popup", `Quick, () =>
+      first_of(FunForm, "(fun (a, b, c, d) -> a + d)(1, 2, 3, 4)")
+      |> check_step(
+           ~kind=FunAp(["a", "b", "c", "d"]),
+           ~justification="apply function, substituting ...",
+           ~hover_vars=["a", "b", "c", "d"],
+         )
+    ),
+    test_case(
+      "Function application with unit pattern names nothing", `Quick, () =>
+      first_of(FunForm, "(fun () -> 1)()")
       |> check_step(
            ~kind=FunAp([]),
            ~justification="apply function",
@@ -149,8 +194,8 @@ let tests = (
          )
     ),
     test_case(
-      "Function application with wildcard pattern has no hover", `Quick, () =>
-      fun_ap_of("(fun _ -> 1)(2)")
+      "Function application with wildcard pattern names nothing", `Quick, () =>
+      first_of(FunForm, "(fun _ -> 1)(2)")
       |> check_step(
            ~kind=FunAp([]),
            ~justification="apply function",
@@ -158,63 +203,72 @@ let tests = (
          )
     ),
     test_case(
-      "Deferred application has no hover; subsequent FunAp lists params",
+      "Deferred application names nothing; the later FunAp does",
       `Quick,
       () => {
-        let kinds = step_kinds("(fun (x, y) -> x + y)(1, _)(2)");
-        let deferred =
-          switch (
-            List.find(
-              ~f=
-                fun
-                | Transition.DeferredAp => true
-                | _ => false,
-              kinds,
-            )
-          ) {
-          | Some(k) => k
-          | None => Alcotest.fail("No DeferredAp step")
-          };
-        check_step(
-          ~kind=DeferredAp,
-          ~justification="deferred application",
-          ~hover_vars=[],
-          deferred,
-        );
-        let fun_ap =
-          switch (
-            List.find(
-              ~f=
-                fun
-                | Transition.FunAp(_) => true
-                | _ => false,
-              kinds,
-            )
-          ) {
-          | Some(k) => k
-          | None => Alcotest.fail("No FunAp step")
-          };
-        check_step(
-          ~kind=FunAp(["x", "y"]),
-          ~justification="apply function",
-          ~hover_vars=["x", "y"],
-          fun_ap,
-        );
+        let program = "(fun (x, y) -> x + y)(1, _)(2)";
+        first_of(DeferredForm, program)
+        |> check_step(
+             ~kind=DeferredAp,
+             ~justification="deferred application",
+             ~hover_vars=[],
+           );
+        first_of(FunForm, program)
+        |> check_step(
+             ~kind=FunAp(["x", "y"]),
+             ~justification="apply function, substituting x, y",
+             ~hover_vars=[],
+           );
       },
     ),
-    test_case("Case selection lists the matched rule's variables", `Quick, () =>
-      case_apply_of("case [1, 2] | [] => 0 | hd :: tl => hd end")
+    test_case("Case selection names the matched rule's variables", `Quick, () =>
+      first_of(CaseForm, "case [1, 2] | [] => 0 | hd :: tl => hd end")
       |> check_step(
            ~kind=CaseApply(["hd", "tl"]),
-           ~justification="case selection",
-           ~hover_vars=["hd", "tl"],
+           ~justification="case selection, substituting hd, tl",
+           ~hover_vars=[],
          )
     ),
-    test_case("Case selection binding nothing has no hover", `Quick, () =>
-      case_apply_of("case 1 | 1 => true | _ => false end")
+    test_case("Case selection binding nothing names nothing", `Quick, () =>
+      first_of(CaseForm, "case 1 | 1 => true | _ => false end")
       |> check_step(
            ~kind=CaseApply([]),
            ~justification="case selection",
+           ~hover_vars=[],
+         )
+    ),
+    test_case("Theorem substitution names the theorem", `Quick, () =>
+      first_of(TheoremForm, "theorem p = 1 in 2")
+      |> check_step(
+           ~kind=TheoremBind(["p"]),
+           ~justification="theorem substitution for p",
+           ~hover_vars=[],
+         )
+    ),
+    test_case("Unrolling a recursive function names it", `Quick, () =>
+      first_of(
+        FixForm,
+        "let f = fun n -> if n == 0 then 0 else f(n - 1) in f(1)",
+      )
+      |> check_step(
+           ~kind=FixUnwrap(["f"]),
+           ~justification="unroll fixpoint, substituting f",
+           ~hover_vars=[],
+         )
+    ),
+    test_case("Unrolling mutually recursive functions names both", `Quick, () =>
+      first_of(FixForm, "let (f, g) = (fun n -> g(n), fun n -> n) in f(1)")
+      |> check_step(
+           ~kind=FixUnwrap(["f", "g"]),
+           ~justification="unroll fixpoint, substituting f, g",
+           ~hover_vars=[],
+         )
+    ),
+    test_case("Type application names the type variable", `Quick, () =>
+      first_of(TypFunForm, "(typfun a -> fun x : a -> x)@<Int>(1)")
+      |> check_step(
+           ~kind=TypFunAp(["a"]),
+           ~justification="apply type function, substituting a",
            ~hover_vars=[],
          )
     ),
@@ -222,23 +276,13 @@ let tests = (
       "Non-binding steps have no hover variables",
       `Quick,
       () => {
-        first_kind(
-          fun
-          | Transition.BinOp(_) => true
-          | _ => false,
-          "1 + 2",
-        )
+        first_of(BinOpForm, "1 + 2")
         |> check_step(
              ~kind=BinOp(Operators.Int(Operators.Plus)),
              ~justification="arithmetic",
              ~hover_vars=[],
            );
-        first_kind(
-          fun
-          | Transition.Seq => true
-          | _ => false,
-          "1; 2",
-        )
+        first_of(SeqForm, "1; 2")
         |> check_step(~kind=Seq, ~justification="sequence", ~hover_vars=[]);
         List.iter(
           ~f=
@@ -253,13 +297,10 @@ let tests = (
             InvalidStep,
             VarLookup,
             Seq,
-            TheoremBind,
             RecordTheorem,
             WrapClosure,
-            FixUnwrap,
             FixClosure,
             UpdateTest,
-            TypFunAp,
             DeferredAp,
             AscriptionTypAp,
             AscriptionAp,

@@ -152,10 +152,11 @@ module F =
     switch (Transition.stepper_justification_vars(kind)) {
     | [] => text
     | vars =>
-      /* The substituted variables pop up over the steps below on hover. */
+      /* The substituted variables pop up over the steps below, on hover or
+         keyboard focus. */
       WebUtil.(
-        div_c(
-          "stepper-justification",
+        Node.div(
+          ~attrs=[clss(["stepper-justification"]), Attr.tabindex(0)],
           [
             span_c("substitutions-hint", [text]),
             div_c(

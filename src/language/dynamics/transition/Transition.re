@@ -101,16 +101,16 @@ type step_kind =
   | InvalidStep
   | VarLookup
   | Seq
-  /* LetBind, FunAp and CaseApply carry the variables the step
-     substitutes, in pattern order; see stepper_justification_vars. */
+  /* A step that substitutes into a body carries the names it substitutes, in
+     pattern order; see stepper_justification. */
   | LetBind(list(string))
-  | TheoremBind
+  | TheoremBind(list(string))
   | RecordTheorem
   | WrapClosure
-  | FixUnwrap
+  | FixUnwrap(list(string))
   | FixClosure
   | UpdateTest
-  | TypFunAp
+  | TypFunAp(list(string))
   | FunAp(list(string))
   | DeferredAp
   | AscriptionTypAp
@@ -159,9 +159,9 @@ let provenance_of_kind: step_kind => provenance =
   | VarLookup
   | Seq
   | LetBind(_)
-  | TheoremBind
+  | TheoremBind(_)
   | UpdateTest
-  | TypFunAp
+  | TypFunAp(_)
   | FunAp(_)
   | DeferredAp
   | BuiltinAp(_)
@@ -174,7 +174,7 @@ let provenance_of_kind: step_kind => provenance =
   | ListCons
   | ListConcat
   | CaseApply(_)
-  | FixUnwrap
+  | FixUnwrap(_)
   | RemoveTypeAlias
   | RemoveUse => Proper
   | WrapClosure
@@ -189,8 +189,8 @@ let provenance_of_kind: step_kind => provenance =
   | AscriptionTypAp
   | AscriptionAp => Administrative({ may_delegate: true });
 
-/* The names a successful pattern match binds, for the step kinds above.
-   Pattern matching returns its bindings in source order. */
+/* The names of a step's bindings, which pattern matching returns in source
+   order. */
 let bound_vars = (bindings: list((string, 'a))): list(string) =>
   List.map(~f=fst, bindings);
 
@@ -571,7 +571,7 @@ module Transition = (EV: EV_MODE) => {
             samples: [],
           }),
         ],
-        kind: TheoremBind,
+        kind: TheoremBind([n]),
         is_value: false,
       });
     | Theorem(_) =>
@@ -635,7 +635,7 @@ module Transition = (EV: EV_MODE) => {
             samples: [],
           }),
         ],
-        kind: FixUnwrap,
+        kind: FixUnwrap(bound_vars(env')),
         is_value: false,
       });
     | Test(d'') =>
@@ -703,7 +703,12 @@ module Transition = (EV: EV_MODE) => {
               ),
             ),
           side_effects: [],
-          kind: TypFunAp,
+          kind:
+            TypFunAp(
+              TPat.tyvar_of_utpat(utpat)
+              |> Option.map(~f=TyVar.written)
+              |> Option.to_list,
+            ),
           is_value: false,
         })
       };
@@ -1334,10 +1339,10 @@ module Transition = (EV: EV_MODE) => {
 let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   fun
   | LetBind(_)
-  | TheoremBind
+  | TheoremBind(_)
   | Seq
   | UpdateTest
-  | TypFunAp
+  | TypFunAp(_)
   | FunAp(_)
   | DeferredAp
   | BuiltinAp(_)
@@ -1357,7 +1362,7 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | AscriptionTypAp
   | AscriptionAp
   | Ascription => !settings.show_ascription_steps
-  | FixUnwrap => !settings.show_fixpoints
+  | FixUnwrap(_) => !settings.show_fixpoints
   | CompleteClosure
   | CompleteFilter
   | BuiltinWrap
@@ -1367,18 +1372,65 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | RecordTheorem
   | RemoveParens => true;
 
+/* A longer list of substituted names goes in a popup instead of the line. */
+let fits_in_line = (vars: list(string)): bool => List.length(vars) <= 3;
+
+/* A step's label followed by the names it substitutes. */
+let naming = (label: string, link: string, vars: list(string)): string =>
+  if (List.is_empty(vars)) {
+    label;
+  } else {
+    label
+    ++ link
+    ++ (fits_in_line(vars) ? String.concat(~sep=", ", vars) : "...");
+  };
+
+let substituted_vars: step_kind => list(string) =
+  fun
+  | LetBind(xs)
+  | TheoremBind(xs)
+  | FixUnwrap(xs)
+  | TypFunAp(xs)
+  | FunAp(xs)
+  | CaseApply(xs) => xs
+  | InvalidStep
+  | VarLookup
+  | Seq
+  | RecordTheorem
+  | WrapClosure
+  | FixClosure
+  | UpdateTest
+  | DeferredAp
+  | AscriptionTypAp
+  | AscriptionAp
+  | BuiltinWrap
+  | BuiltinAp(_)
+  | UnOp(_)
+  | BinOp(_)
+  | MarkIncomparable
+  | Dot
+  | Conditional(_)
+  | Projection
+  | TupleExtension
+  | ListCons
+  | ListConcat
+  | CompleteClosure
+  | CompleteFilter
+  | Ascription
+  | RemoveTypeAlias
+  | RemoveUse
+  | RemoveParens => [];
+
 let stepper_justification: step_kind => string =
   fun
-  | LetBind([]) => "substitution"
-  | LetBind([x]) => "substitution for " ++ x
-  | LetBind([_, _, ..._]) => "substitution for ..." // names listed on hover
-  | TheoremBind => "theorem substitution"
+  | LetBind(xs) => naming("substitution", " for ", xs)
+  | TheoremBind(xs) => naming("theorem substitution", " for ", xs)
   | RecordTheorem => "record theorem"
   | Seq => "sequence"
-  | FixUnwrap => "unroll fixpoint"
+  | FixUnwrap(xs) => naming("unroll fixpoint", ", substituting ", xs)
   | UpdateTest => "update test"
-  | TypFunAp => "apply type function"
-  | FunAp(_) => "apply function"
+  | TypFunAp(xs) => naming("apply type function", ", substituting ", xs)
+  | FunAp(xs) => naming("apply function", ", substituting ", xs)
   | DeferredAp => "deferred application"
   | BuiltinWrap => "wrap builtin"
   | BuiltinAp(s) => "evaluate " ++ s
@@ -1403,7 +1455,7 @@ let stepper_justification: step_kind => string =
   | Conditional(_) => "conditional"
   | ListCons => "list manipulation"
   | ListConcat => "list manipulation"
-  | CaseApply(_) => "case selection"
+  | CaseApply(xs) => naming("case selection", ", substituting ", xs)
   | Projection => "projection" // TODO(Matt): We don't want to show projection to the user
   | InvalidStep => "error"
   | VarLookup => "variable lookup"
@@ -1421,43 +1473,9 @@ let stepper_justification: step_kind => string =
   | TupleExtension => "Tuple extension"
   | MarkIncomparable => "mark equality as incomparable";
 
-/* The variables to list when the user hovers over a step's justification:
-   those substituted by a function application, a case selection, or a let
-   binding several names. Empty when there is nothing to add, including a let
-   binding exactly one name, which stepper_justification already spells out. */
-let stepper_justification_vars: step_kind => list(string) =
-  fun
-  | LetBind([_]) => []
-  | LetBind(xs)
-  | FunAp(xs)
-  | CaseApply(xs) => xs
-  | InvalidStep
-  | VarLookup
-  | Seq
-  | TheoremBind
-  | RecordTheorem
-  | WrapClosure
-  | FixUnwrap
-  | FixClosure
-  | UpdateTest
-  | TypFunAp
-  | DeferredAp
-  | AscriptionTypAp
-  | AscriptionAp
-  | BuiltinWrap
-  | BuiltinAp(_)
-  | UnOp(_)
-  | BinOp(_)
-  | MarkIncomparable
-  | Dot
-  | Conditional(_)
-  | Projection
-  | TupleExtension
-  | ListCons
-  | ListConcat
-  | CompleteClosure
-  | CompleteFilter
-  | Ascription
-  | RemoveTypeAlias
-  | RemoveUse
-  | RemoveParens => [];
+/* The names to list in a popup: all of them, when there are too many for the
+   line. */
+let stepper_justification_vars = (kind: step_kind): list(string) => {
+  let vars = substituted_vars(kind);
+  fits_in_line(vars) ? [] : vars;
+};
