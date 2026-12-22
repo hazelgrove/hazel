@@ -309,17 +309,33 @@ let operator_tests = [
     },
   ),
   test_case(
-    "negative exponent prefixes are operands, but only with digits after `-`",
+    "negative exponents are joined from their parts",
     `Quick,
     () => {
-      List.iter(
-        ~f=s => check(bool, s, true, Token.is_potential_operand(s)),
-        ["1e-", "1e-5", "1.e-5", "2.5E-1_0", "1.e-"],
+      let joined = (m, e) => Token.join_exponent(m, e);
+      check(option(string), "1e-5", Some("1e-5"), joined("1e", "5"));
+      check(
+        option(string),
+        "2.5E-10",
+        Some("2.5E-10"),
+        joined("2.5E", "10"),
       );
       List.iter(
-        ~f=s => check(bool, s, false, Token.is_potential_operand(s)),
-        ["1e-x", "2.5e-n", "1e-5a", "_1e-1"],
+        ~f=
+          ((m, e)) =>
+            check(option(string), m ++ "-" ++ e, None, joined(m, e)),
+        [
+          ("1e", "x"),
+          ("1e", "5a"),
+          ("_1e", "1"),
+          ("1", "5"),
+          ("1e", ""),
+        ],
       );
+      check(list(string), "whole", ["1e", "-", "5"], Token.parts("1e-5"));
+      check(list(string), "broken", ["1", "-", "5"], Token.parts("1-5"));
+      check(list(string), "arrow", ["->"], Token.parts("->"));
+      check(list(string), "string", ["\"1-5\""], Token.parts("\"1-5\""));
     },
   ),
   test_case(

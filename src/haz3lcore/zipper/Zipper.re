@@ -367,6 +367,158 @@ let split_piece = (p: Piece.t, tok: Token.t): Piece.t =>
   | _ => mk_remainder_piece(tok)
   };
 
+/* `1e-5` is one token when complete, but is edited as its parts `1e`, `-` and
+ * `5` (see Token.join_exponent): split_parts, edit, join_exponents. */
+
+/* [p] as its token's parts, the first of them keeping the id */
+let parts_of_piece = (p: Piece.t): Segment.t =>
+  switch (p) {
+  | Tile({ shards: [0], _ } as t) when Tile.arity(t) == 1 =>
+    switch (Token.parts(List.hd_exn(Tile.label(t)))) {
+    | []
+    | [_] => [p]
+    | parts =>
+      List.mapi(
+        parts,
+        ~f=(i, tok) => {
+          let (form, sort) = Form.classify_label(t.sort, [tok]);
+          Piece.Tile({
+            ...t,
+            id: i == 0 ? t.id : Id.mk(),
+            form,
+            sort,
+          });
+        },
+      )
+    }
+  | Tile(_)
+  | Grout(_)
+  | Projector(_)
+  | Secondary(_) => [p]
+  };
+
+/* Split the [d]-neighbor into its parts. The caret stays at the same
+ * character, so from inside the token (always the right neighbor) it can end
+ * up between two parts. Callers remold. */
+let split_parts = (d: Direction.t, z: t): t => {
+  let (l, r) = z.relatives.siblings;
+  let put = (caret, siblings) => {
+    ...z,
+    caret,
+    relatives: {
+      ...z.relatives,
+      siblings,
+    },
+  };
+  /* [n] characters of [parts] are left of the caret */
+  let rec split_at = (l, n, parts) =>
+    switch (parts) {
+    | [p, ...rest] when n > 0 =>
+      let len =
+        Option.value_map(Piece.token_of(p), ~default=0, ~f=Token.length);
+      n >= len
+        ? split_at(l @ [p], n - len, rest)
+        : (l, CaretBase.Inner(n - 1), parts);
+    | [_, ..._]
+    | [] => (l, Outer, parts)
+    };
+  switch (d, ListUtil.split_last_opt(l), r) {
+  | (Left, Some((_, p)), _)
+  | (Right, _, [p, ..._]) when List.length(parts_of_piece(p)) == 1 => z
+  | (Left, Some((l, p)), _) => put(z.caret, (l @ parts_of_piece(p), r))
+  | (Right, _, [p, ...r]) =>
+    let n =
+      switch (z.caret) {
+      | Outer => 0
+      | Inner(i) => i + 1
+      };
+    let (l, caret, parts) = split_at(l, n, parts_of_piece(p));
+    put(caret, (l, parts @ r));
+  | (Left, None, _)
+  | (Right, _, []) => z
+  };
+};
+
+/* The one tile for `1e`, `-` and `5`, keeping the first one's id */
+let join_exponent = (m: Piece.t, minus: Piece.t, e: Piece.t): option(Piece.t) =>
+  switch (m, minus, e) {
+  | (Tile(t), Tile(_), Tile(_))
+      when Option.exists(Piece.token_of(minus), ~f=String.equal("-")) =>
+    let* m = Piece.token_of(m);
+    let* e = Piece.token_of(e);
+    let+ tok = Token.join_exponent(m, e);
+    let (form, sort) = Form.classify_label(t.sort, [tok]);
+    Piece.Tile({
+      ...t,
+      form,
+      sort,
+    });
+  | _ => None /* not three tiles, or no `-` between the outer two */
+  };
+
+/* Physically the same segment if there is nothing to join */
+let join_exponents_of_segment = (seg: Segment.t): Segment.t => {
+  let rec go = (before, rest) =>
+    switch (rest) {
+    | [m, minus, e, ...after] =>
+      switch (join_exponent(m, minus, e)) {
+      | Some(p) => go([p, ...before], after)
+      | None => go([m, ...before], [minus, e, ...after])
+      }
+    | [_, _]
+    | [_]
+    | [] => List.rev_append(before, rest)
+    };
+  let joined = go([], seg);
+  List.length(joined) == List.length(seg) ? seg : joined;
+};
+
+/* Make one token of each negative exponent among the caret's siblings. With
+ * [across] false, not of one the caret is inside: something is about to be
+ * put there. */
+let join_exponents = (~across=true, z: t): t => {
+  let (l, r) = z.relatives.siblings;
+  let (l', r') = (
+    join_exponents_of_segment(l),
+    join_exponents_of_segment(r),
+  );
+  let put = (caret, siblings) => {
+    ...z,
+    caret,
+    relatives: {
+      ...z.relatives,
+      siblings,
+    },
+  };
+  let length = p =>
+    Option.value_map(Piece.token_of(p), ~default=0, ~f=Token.length);
+  /* The joined token, the characters of it left of the caret's right
+   * neighbor, and what surrounds it */
+  let around_caret =
+    switch (List.rev(l'), r') {
+    | _ when !across => None
+    | ([m, ...l], [minus, e, ...r])
+        when Option.is_some(join_exponent(m, minus, e)) =>
+      let+ p = join_exponent(m, minus, e);
+      (p, length(m), l, r);
+    | ([minus, m, ...l], [e, ...r]) =>
+      let+ p = join_exponent(m, minus, e);
+      (p, length(m) + 1, l, r);
+    | _ => None /* fewer than three pieces around the caret */
+    };
+  switch (around_caret) {
+  | Some((p, n, l, r)) =>
+    let i =
+      switch (z.caret) {
+      | Outer => n - 1
+      | Inner(i) => n + i
+      };
+    put(Inner(i), (List.rev(l), [p, ...r]));
+  | None when phys_equal(l, l') && phys_equal(r, r') => z
+  | None => put(z.caret, (l', r'))
+  };
+};
+
 /* (unselected head, selected pieces, unselected tail). Nothing is deleted or
  * placed — callers decide where the remainders go, unlike
  * normalize_char_selection, which drops the selection and rejoins them.
@@ -378,7 +530,9 @@ let split_char_selection = (z: t): (Segment.t, Segment.t, Segment.t) =>
     let content = z.selection.content;
     let (left_offset, right_offset) = char_selection_offsets(z);
     let seg = (p: Piece.t, tok: Token.t): Segment.t =>
-      tok == "" ? [] : [split_piece(p, tok)];
+      tok == ""
+        ? []
+        : split_piece(p, tok) |> parts_of_piece |> join_exponents_of_segment;
     /* Offsets are token positions of the caret, one past the char they name */
     let cut = (tok: Token.t, n: int) =>
       Token.split_nth(tok, max(0, min(n, Token.length(tok))));
@@ -424,183 +578,190 @@ let split_char_selection = (z: t): (Segment.t, Segment.t, Segment.t) =>
  * portions, setting caret appropriately. Must be called explicitly
  * by top-level actions (Destruct, Insert) — NOT from internal helpers
  * like replace_shard which set Inner caret for other purposes. */
-let normalize_char_selection = (z: t): t =>
-  if (!has_char_selection(z)) {
-    z;
-  } else {
-    let content = z.selection.content;
-    let (left_offset, right_offset) = char_selection_offsets(z);
-
-    /* Compute left remainder (exterior chars before left boundary) */
-    let left_remainder =
-      switch (left_offset) {
-      | None => None
-      | Some(n) =>
-        switch (content) {
-        | [] => None
-        | [p, ..._] =>
-          switch (Piece.token_of(p)) {
-          | Some(tok) =>
-            let (rest, _) = Token.split_nth(tok, n + 1);
-            String.equal(rest, "") ? None : Some(rest);
-          | None => None
-          }
-        }
-      };
-
-    /* Compute right remainder (exterior chars after right boundary) */
-    let right_remainder =
-      switch (right_offset) {
-      | None => None
-      | Some(n) =>
-        switch (List.last(content)) {
-        | None => None
-        | Some(p) =>
-          switch (Piece.token_of(p)) {
-          | Some(tok) =>
-            let (_, rest) = Token.split_nth(tok, n + 1);
-            String.equal(rest, "") ? None : Some(rest);
-          | None => None
-          }
-        }
-      };
-
-    /* For strings and comments, preserve delimiters that would be
-     * destroyed. If the selection includes an opening/closing delimiter,
-     * add it back to the corresponding remainder. */
-    let (left_remainder, right_remainder) =
-      switch (content) {
-      | [p] when Option.is_some(Piece.token_of(p)) =>
-        let tok = Option.value_exn(Piece.token_of(p));
-        if (Token.is_string_or_comment(tok)) {
-          let tok_len = Token.length(tok);
-          let (opening, _) = Token.split_nth(tok, 1);
-          let (_, closing) = Token.split_nth(tok, tok_len - 1);
-          /* Check if opening delimiter is in the selected (deleted) range */
-          let left_remainder =
-            switch (left_offset) {
-            | None when tok_len > 0 =>
-              /* Selection starts at piece boundary → includes opening delimiter */
-              switch (left_remainder) {
-              | None => Some(opening)
-              | Some(r) => Some(opening ++ r)
-              }
-            | _ => left_remainder
-            };
-          /* Check if closing delimiter is in the selected (deleted) range */
-          let right_remainder =
-            switch (right_offset) {
-            | None when tok_len > 0 =>
-              /* Selection ends at piece boundary → includes closing delimiter */
-              switch (right_remainder) {
-              | None => Some(closing)
-              | Some(r) => Some(r ++ closing)
-              }
-            | _ => right_remainder
-            };
-          (left_remainder, right_remainder);
-        } else {
-          (left_remainder, right_remainder);
-        };
-      | _ => (left_remainder, right_remainder)
-      };
-
-    let left_str = Option.value(left_remainder, ~default="");
-    let right_str = Option.value(right_remainder, ~default="");
-    let is_single_piece = List.length(content) == 1;
-
-    if (is_single_piece) {
-      /* Single-piece: combine remainders into one token to avoid
-       * creating two adjacent pieces that would need grout between them.
-       * Caret is set to Inner at the seam position so callers (like
-       * Insert.go) can insert at the correct spot within the token. */
-      let combined = left_str ++ right_str;
-      let z = {
-        ...z,
-        selection: Selection.empty,
-        caret: Outer,
-      };
-      let z = unselect(z);
-      if (String.equal(combined, "")) {
-        z;
-      } else {
-        let piece = mk_remainder_piece(combined);
-        let seam_pos = Token.length(left_str);
-        let combined_len = Token.length(combined);
-        let max_idx = combined_len - 2;
-        if (seam_pos == 0) {
-          /* No left remainder: piece on right, caret before it */
-          let siblings =
-            Siblings.prepend(Right, [piece], z.relatives.siblings);
-          let relatives =
-            Relatives.reassemble({
-              ...z.relatives,
-              siblings,
-            });
-          {
-            ...z,
-            caret: Outer,
-            relatives,
-          };
-        } else if (seam_pos >= combined_len) {
-          /* No right remainder: piece on left, caret after it */
-          let siblings =
-            Siblings.prepend(Left, [piece], z.relatives.siblings);
-          let relatives =
-            Relatives.reassemble({
-              ...z.relatives,
-              siblings,
-            });
-          {
-            ...z,
-            caret: Outer,
-            relatives,
-          };
-        } else {
-          /* Seam in middle: piece on right, Inner caret at seam */
-          let siblings =
-            Siblings.prepend(Right, [piece], z.relatives.siblings);
-          let relatives =
-            Relatives.reassemble({
-              ...z.relatives,
-              siblings,
-            });
-          {
-            ...z,
-            caret: Inner(min(seam_pos - 1, max_idx)),
-            relatives,
-          };
-        };
-      };
+let normalize_char_selection = (z: t): t => {
+  let z =
+    if (!has_char_selection(z)) {
+      z;
     } else {
-      /* Multi-piece: separate remainders. Callers (Destruct.go) run
-       * merge_or_noop which will merge adjacent compatible tokens. */
-      let siblings = z.relatives.siblings;
-      let siblings =
-        switch (left_remainder) {
-        | Some(tok) =>
-          Siblings.prepend(Left, [mk_remainder_piece(tok)], siblings)
-        | None => siblings
+      let content = z.selection.content;
+      let (left_offset, right_offset) = char_selection_offsets(z);
+
+      /* Compute left remainder (exterior chars before left boundary) */
+      let left_remainder =
+        switch (left_offset) {
+        | None => None
+        | Some(n) =>
+          switch (content) {
+          | [] => None
+          | [p, ..._] =>
+            switch (Piece.token_of(p)) {
+            | Some(tok) =>
+              let (rest, _) = Token.split_nth(tok, n + 1);
+              String.equal(rest, "") ? None : Some(rest);
+            | None => None
+            }
+          }
         };
-      let siblings =
-        switch (right_remainder) {
-        | Some(tok) =>
-          Siblings.prepend(Right, [mk_remainder_piece(tok)], siblings)
-        | None => siblings
+
+      /* Compute right remainder (exterior chars after right boundary) */
+      let right_remainder =
+        switch (right_offset) {
+        | None => None
+        | Some(n) =>
+          switch (List.last(content)) {
+          | None => None
+          | Some(p) =>
+            switch (Piece.token_of(p)) {
+            | Some(tok) =>
+              let (_, rest) = Token.split_nth(tok, n + 1);
+              String.equal(rest, "") ? None : Some(rest);
+            | None => None
+            }
+          }
         };
-      let relatives =
-        Relatives.reassemble({
-          ...z.relatives,
-          siblings,
-        });
-      {
-        ...z,
-        caret: Outer,
-        selection: Selection.empty,
-        relatives,
+
+      /* For strings and comments, preserve delimiters that would be
+       * destroyed. If the selection includes an opening/closing delimiter,
+       * add it back to the corresponding remainder. */
+      let (left_remainder, right_remainder) =
+        switch (content) {
+        | [p] when Option.is_some(Piece.token_of(p)) =>
+          let tok = Option.value_exn(Piece.token_of(p));
+          if (Token.is_string_or_comment(tok)) {
+            let tok_len = Token.length(tok);
+            let (opening, _) = Token.split_nth(tok, 1);
+            let (_, closing) = Token.split_nth(tok, tok_len - 1);
+            /* Check if opening delimiter is in the selected (deleted) range */
+            let left_remainder =
+              switch (left_offset) {
+              | None when tok_len > 0 =>
+                /* Selection starts at piece boundary → includes opening delimiter */
+                switch (left_remainder) {
+                | None => Some(opening)
+                | Some(r) => Some(opening ++ r)
+                }
+              | _ => left_remainder
+              };
+            /* Check if closing delimiter is in the selected (deleted) range */
+            let right_remainder =
+              switch (right_offset) {
+              | None when tok_len > 0 =>
+                /* Selection ends at piece boundary → includes closing delimiter */
+                switch (right_remainder) {
+                | None => Some(closing)
+                | Some(r) => Some(r ++ closing)
+                }
+              | _ => right_remainder
+              };
+            (left_remainder, right_remainder);
+          } else {
+            (left_remainder, right_remainder);
+          };
+        | _ => (left_remainder, right_remainder)
+        };
+
+      let left_str = Option.value(left_remainder, ~default="");
+      let right_str = Option.value(right_remainder, ~default="");
+      let is_single_piece = List.length(content) == 1;
+
+      if (is_single_piece) {
+        /* Single-piece: combine remainders into one token to avoid
+         * creating two adjacent pieces that would need grout between them.
+         * Caret is set to Inner at the seam position so callers (like
+         * Insert.go) can insert at the correct spot within the token. */
+        let combined = left_str ++ right_str;
+        let z = {
+          ...z,
+          selection: Selection.empty,
+          caret: Outer,
+        };
+        let z = unselect(z);
+        if (String.equal(combined, "")) {
+          z;
+        } else {
+          let piece = mk_remainder_piece(combined);
+          let seam_pos = Token.length(left_str);
+          let combined_len = Token.length(combined);
+          let max_idx = combined_len - 2;
+          if (seam_pos == 0) {
+            /* No left remainder: piece on right, caret before it */
+            let siblings =
+              Siblings.prepend(Right, [piece], z.relatives.siblings);
+            let relatives =
+              Relatives.reassemble({
+                ...z.relatives,
+                siblings,
+              });
+            {
+              ...z,
+              caret: Outer,
+              relatives,
+            };
+          } else if (seam_pos >= combined_len) {
+            /* No right remainder: piece on left, caret after it */
+            let siblings =
+              Siblings.prepend(Left, [piece], z.relatives.siblings);
+            let relatives =
+              Relatives.reassemble({
+                ...z.relatives,
+                siblings,
+              });
+            {
+              ...z,
+              caret: Outer,
+              relatives,
+            };
+          } else {
+            /* Seam in middle: piece on right, Inner caret at seam */
+            let siblings =
+              Siblings.prepend(Right, [piece], z.relatives.siblings);
+            let relatives =
+              Relatives.reassemble({
+                ...z.relatives,
+                siblings,
+              });
+            {
+              ...z,
+              caret: Inner(min(seam_pos - 1, max_idx)),
+              relatives,
+            };
+          };
+        };
+      } else {
+        /* Multi-piece: separate remainders. Callers (Destruct.go) run
+         * merge_or_noop which will merge adjacent compatible tokens. */
+        let siblings = z.relatives.siblings;
+        let siblings =
+          switch (left_remainder) {
+          | Some(tok) =>
+            Siblings.prepend(Left, [mk_remainder_piece(tok)], siblings)
+          | None => siblings
+          };
+        let siblings =
+          switch (right_remainder) {
+          | Some(tok) =>
+            Siblings.prepend(Right, [mk_remainder_piece(tok)], siblings)
+          | None => siblings
+          };
+        let relatives =
+          Relatives.reassemble({
+            ...z.relatives,
+            siblings,
+          });
+        {
+          ...z,
+          caret: Outer,
+          selection: Selection.empty,
+          relatives,
+        };
       };
     };
-  };
+  /* What is left of a negative exponent may no longer be one */
+  z
+  |> split_parts(Left)
+  |> split_parts(Right)
+  |> join_exponents(~across=false);
+};
 
 /* Typing or pasting over a selection: keep the unselected characters of a
  * char-level selection, then delete the selected pieces. Shared by Insert

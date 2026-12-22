@@ -580,7 +580,7 @@ let insertion_tests = [
   test(
     ~name="Type name inside negative exponent literal",
     ~acts=mk({|1e-¦5|}) @ [Insert("x")],
-    ~goal={|1e-x~¦5|},
+    ~goal={|1e-x¦5|},
   ),
   test(
     ~name="Paste name after unfinished exponent",

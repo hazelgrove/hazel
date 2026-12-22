@@ -322,14 +322,6 @@ let excluded_chars = {|"`#¿⧖\s\x00-\x1F\x7F\[\]\(\)\{\}|};
  * as before; the var/ctr regexps below drop all but `_` and `'`. */
 let non_name_chars = operator_chars ++ excluded_chars;
 
-/* A negative exponent (`1e-5`, `2.5E-10`, and the `1e-` on the way there) is
- * the one operand holding an operator character: its `-` is part of the number
- * rather than subtraction. It requires a leading digit, so `_1e-1` is still
- * `_1e - 1`. What follows can still rule the number out: see
- * [split_subtraction]. Groups: the mantissa with its `e`, the exponent digits. */
-let negative_exponent = {|^([0-9][0-9_]*(?:\.[0-9_]*)?[eE])-([0-9_]*)$|};
-let negative_exponent_regexp = regexp(negative_exponent);
-
 /* UTF-8-aware rather than StringUtil.match: Js_of_ocaml.Regexp is
  * byte-oriented, so `¿` in a class excludes its two bytes independently --
  * rejecting `¢ £ ± ¬` and anything ending 0xBF -- and `\s` rejects anything
@@ -341,9 +333,7 @@ let is_potential_operand =
       ++ non_name_chars
       ++ "]+)$|^([0-9_]+\\.(?:[^"
       ++ non_name_chars
-      ++ {|\^\$]|\.)*)$|}
-      ++ "|"
-      ++ negative_exponent,
+      ++ {|\^\$]|\.)*)$|},
     ),
   );
 
@@ -378,36 +368,6 @@ let is_potential_token = t =>
     || is_quoted_label(t);
   };
 
-/* A `1e-` still waiting for its first exponent digit. */
-let is_unfinished_exponent = t =>
-  String.is_suffix(~suffix="-", t) && match(negative_exponent_regexp, t);
-
-/* A negative exponent is one token only until what directly follows it rules
- * out the number, as in `1e-x` or `1e-5a`: the `-` was subtraction after all.
- * Gives the tokens [t] stands for then (`1e`, `-` and any digits), or None if
- * [next] leaves [t] as it is. */
-let split_subtraction = (t: t, ~next: t): option(list(t)) =>
-  switch (Js_of_ocaml.Regexp.string_match(negative_exponent_regexp, t, 0)) {
-  | Some(groups) when !is_potential_token(append(t, next)) =>
-    let group = i =>
-      Js_of_ocaml.Regexp.matched_group(groups, i) |> Option.value_exn;
-    let (mantissa, digits) = (group(1), group(2));
-    if (String.is_empty(digits)) {
-      Some([mantissa, "-"]);
-    } else if (is_potential_token(append(digits, next))) {
-      /* [next] belongs with the digits: `5a`, `5.` */
-      Some([
-        mantissa,
-        "-",
-        digits,
-      ]);
-    } else {
-      None;
-    };
-  | Some(_)
-  | None => None
-  };
-
 let int_regexp = regexp("^-?\\d+[0-9_]*$");
 let is_float = match(regexp("^-?[0-9]*\\.?[0-9]*((e|E)-?[0-9]*)?$"));
 let is_arbitary_float = x =>
@@ -427,6 +387,41 @@ let is_float = str =>
   !match(int_regexp, str)
   && is_arbitary_float(str)
   && Option.is_some(float_of_string_opt(str));
+
+/* NEGATIVE EXPONENTS. `1e-5` is the one token that is not a potential token:
+ * growing it a character at a time passes through `1e-`, which is a
+ * subtraction. So the rule is on neighbors instead: adjacent `1e`, `-` and `5`
+ * that together spell a float are one token. Edits work on the three parts and
+ * then join them again; see Zipper.join_exponents. */
+
+let join_exponent = (mantissa: t, exponent: t): option(t) => {
+  let t = append(append(mantissa, "-"), exponent);
+  match(regexp("^[0-9]"), mantissa) && is_float(t) ? Some(t) : None;
+};
+
+/* The tokens [t] grows into one character at a time: the three parts of a
+ * negative exponent, or whatever an edit has left of one (`1-5`, `e-5`). Any
+ * other token is its own only part. */
+let parts = (t: t): list(t) =>
+  !String.mem(t, '-') || is_potential_token(t)
+    ? [t]
+    : List.fold_left(to_list(t), ~init=[], ~f=(parts, c) =>
+        switch (parts) {
+        | [last, ...rest] when is_potential_token(append(last, c)) => [
+            append(last, c),
+            ...rest,
+          ]
+        | [_, ..._]
+        | [] => [c, ...parts]
+        }
+      )
+      |> List.rev;
+
+/* Would [l] and [r] lex differently side by side than apart? */
+let glues = (l: t, r: t): bool =>
+  is_potential_token(
+    append(List.last_exn(parts(l)), List.hd_exn(parts(r))),
+  );
 
 /* CASE. Hazel tells constructors from variables by capitalization, but most
  * of Unicode has no case at all. Caseless characters count as NON-uppercase,

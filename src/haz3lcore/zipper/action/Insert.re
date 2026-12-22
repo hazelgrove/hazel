@@ -330,25 +330,6 @@ let move_into_string_or_comment = (char: string, z: t): t =>
       }
     : z;
 
-/* [next] is about to directly follow the left neighbor. If that shows the
- * neighbor's `-` to be subtraction (see Token.split_subtraction), put down the
- * tokens it stands for in its place. */
-let split_left_subtraction = (next: Token.t, z: t, ~root): t =>
-  switch (
-    Option.bind(
-      Zipper.neighbor_token(Left, z),
-      ~f=Token.split_subtraction(~next),
-    )
-  ) {
-  | None => z
-  | Some(tokens) =>
-    List.fold_left(
-      tokens, ~init=delete(Left, z) |> Option.value_exn, ~f=(z, t) =>
-      insert_shard(~id=Id.mk(), ~d=Left, t, z, ~root)
-    )
-    |> remold_regrout(Left, ~root)
-  };
-
 /* Split creates three tokens; two from splitting the existing one,
  * and a new single-character token (or grout) in the middle. */
 let split =
@@ -376,7 +357,8 @@ let split =
       : z
         |> insert_shard(~auto_indent, ~id, ~d=Left, l)
         |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Right, r);
-  let z = split_left_subtraction(char, z, ~root);
+  /* [char] could close a delimiter around a number completed by the cut */
+  let z = Zipper.join_exponents(~across=false, z);
   let z =
     switch (
       String.equal(Token.space, char)
@@ -394,19 +376,6 @@ let split =
   remold_regrout(Right, z, ~root);
 };
 
-/* Would merging make a `1e-` with something already after it? Typing could no
- * longer finish that number, so its `-` stays a subtraction. */
-let merge_strands_exponent = (merged: Token.t, z: t): bool =>
-  Token.is_unfinished_exponent(merged)
-  && (
-    switch (snd(z.relatives.siblings)) {
-    | [_, Tile(_) | Secondary(_) | Projector(_), ..._] => true
-    | [_, Grout(_), ..._]
-    | [_]
-    | [] => false
-    }
-  );
-
 /* If the caret is precisely between two tokens, which
  * can become a valid token if merged, merge those tokens.
  * Guarded against merging with a complete multi-shard right
@@ -417,15 +386,20 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
       when
         Token.is_potential_token(Token.append(l, r))
         && z.caret == Outer
-        && !has_complete_multishard_right_sibling(z)
-        && !merge_strands_exponent(Token.append(l, r), z) =>
+        && !has_complete_multishard_right_sibling(z) =>
     Some((l, r))
   | _ => None
   };
 
 /* If the caret is precisely between two tokens, which
  * can become a valid token if merged, merge those tokens */
-let merge_or_noop = (z: t, ~root): t =>
+let merge_or_noop = (z: t, ~root): t => {
+  let z =
+    switch (z.caret, Zipper.neighbor_tokens(z)) {
+    | (Outer, (Some(l), Some(r))) when Token.glues(l, r) =>
+      z |> Zipper.split_parts(Left) |> Zipper.split_parts(Right)
+    | (Outer | Inner(_), _) => z
+    };
   switch (will_merge(z)) {
   | Some((l, r)) =>
     /* We remove the left manually, and then replace the right */
@@ -437,6 +411,7 @@ let merge_or_noop = (z: t, ~root): t =>
     remold_regrout(Right, z, ~root);
   | None => z
   };
+};
 
 /* If a grout is due to be inserted to the right of the caret,
  * when the caret position will end up inside a token, we want
@@ -665,6 +640,21 @@ let try_wrap_selection =
     None;
   };
 
+/* Split a negative exponent that [char] goes into or glues onto, so that it is
+ * inserted beside the parts as beside any tokens. */
+let split_exponent = (char: string, z: t, ~root): t => {
+  let z' =
+    switch (z.caret, neighbor_tokens(z)) {
+    | (Inner(_), _) => split_parts(Right, z)
+    | (Outer, (Some(t), _)) when Token.glues(t, char) =>
+      split_parts(Left, z)
+    | (Outer, (_, Some(t))) when Token.glues(char, t) =>
+      split_parts(Right, z)
+    | (Outer, _) => z
+    };
+  phys_equal(z', z) ? z : remold(z', ~root);
+};
+
 let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
   /* If there's a selection, try wrapping before falling through */
   switch (
@@ -677,6 +667,7 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
     let z =
       !List.is_empty(z.selection.content)
         ? Zipper.normalize_and_destroy_selection(z) : z;
+    let z = split_exponent(char, z, ~root);
     switch (z.caret, neighbor_tokens(z)) {
     /* If we try to insert a quote inside an existing string, or a #
      * in a comment, we are instead moved to the righthand side of
@@ -723,10 +714,7 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
              )
         : split(~auto_indent, z, char, idx, t, ~root);
     | (Inner(_), (_, None)) => None
-    | (Outer, _) =>
-      z
-      |> split_left_subtraction(char, ~root)
-      |> insert_or_append(~auto_indent, char, ~root)
+    | (Outer, _) => insert_or_append(~auto_indent, char, z, ~root)
     };
   };
 };
@@ -751,5 +739,5 @@ let go =
     | Inner(_) => z
     | Outer => Zipper.rescan_reassemble(Left, z, ~root)
     };
-  z;
+  Zipper.join_exponents(z);
 };
