@@ -200,8 +200,9 @@ module Label = {
   let gen = Var.gen;
 };
 
-/* LivelitName stores the lexeme including its leading caret, so the generated
- * name must match Lexer.livelit_ident: '^' ['a'-'z'] ['a'-'z' 'A'-'Z' '0'-'9' '_']*. */
+/* LivelitName stores the lexeme including its leading caret. The lexer's
+ * livelit_ident allows after the caret any variable name without a `'`, and
+ * Var.gen makes none with one. */
 let gen_ppx_livelit_ident: QCheck.Gen.t(string) =
   QCheck.Gen.map(name => "^" ++ name, Var.gen);
 
