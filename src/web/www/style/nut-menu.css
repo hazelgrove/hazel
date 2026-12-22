@@ -103,11 +103,8 @@
   outline: 0.6px solid var(--menu-outline);
   box-shadow: 0px 10px 20px var(--menu-shadow);
 }
-/* Hovering opens the menu unless it has been dismissed: an item that
- * navigates away marks the enclosing .top-menu-item (NutMenu.dismiss), and
- * its mouseleave clears the mark. */
-#top-bar .nut-menu .top-menu-item:not(.dismissed) > .submenu-icon:hover + .submenu,
-#top-bar .nut-menu .top-menu-item:not(.dismissed) > .submenu-icon + .submenu:hover {
+#top-bar .nut-menu .top-menu-item > .submenu-icon:hover + .submenu,
+#top-bar .nut-menu .top-menu-item > .submenu-icon + .submenu:hover {
   display: flex;
 }
 

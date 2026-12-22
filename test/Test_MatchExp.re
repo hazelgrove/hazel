@@ -7,18 +7,17 @@ let parse_exp = (s: string) => {
   };
 };
 
-let match_check =
+let match_check_terms =
     (
       ~info_map=Language.Statics.Map.empty,
       ~alphas=[],
       ~ctx_in=[],
-      exp_r,
-      exp,
+      ~name,
+      exp_r',
+      exp',
       expected,
       (),
-    ) => {
-  let exp_r' = parse_exp(exp_r);
-  let exp' = parse_exp(exp);
+    ) =>
   check(
     testable(
       Fmt.using(
@@ -36,7 +35,7 @@ let match_check =
         )
       ),
     ),
-    exp_r ++ " against " ++ exp,
+    name,
     expected,
     Language.MatchExp.match_exp(
       ~info_map,
@@ -47,7 +46,19 @@ let match_check =
       exp',
     ),
   );
-};
+
+let match_check =
+    (~info_map=?, ~alphas=?, ~ctx_in=?, exp_r, exp, expected, ()) =>
+  match_check_terms(
+    ~info_map?,
+    ~alphas?,
+    ~ctx_in?,
+    ~name=exp_r ++ " against " ++ exp,
+    parse_exp(exp_r),
+    parse_exp(exp),
+    expected,
+    (),
+  );
 
 open Language.IdTagged.FreshGrammar;
 open Exp;
@@ -230,6 +241,56 @@ let tests = [
           "x == x",
           Some([("x", (hole_typ, Some(var("x"))))]),
         ),
+      ),
+      /* Float literals match by bits (`Atom.same`), as `==` compares them.
+         In an expression `-0.0` is a negation, so build the literals. */
+      test_case(
+        "Float literals match by bits",
+        `Quick,
+        () => {
+          match_check_terms(
+            ~name="0.0 against 0.0",
+            float(0.0),
+            float(0.0),
+            Some([]),
+            (),
+          );
+          match_check_terms(
+            ~name="0.0 against -0.0",
+            float(0.0),
+            float(-0.0),
+            None,
+            (),
+          );
+          match_check_terms(
+            ~name="nan against nan",
+            float(Float.nan),
+            float(Float.nan),
+            Some([]),
+            (),
+          );
+        },
+      ),
+      /* In a pattern `-0.0` is a literal. */
+      test_case(
+        "Float patterns match by bits",
+        `Quick,
+        () => {
+          match_check(
+            ~ctx_in=[("x", (hole_typ, None))],
+            "case z | -0.0 => x | _ => 0 end",
+            "case z | -0.0 => y | _ => 0 end",
+            Some([("x", (hole_typ, Some(var("y"))))]),
+            (),
+          );
+          match_check(
+            ~ctx_in=[("x", (hole_typ, None))],
+            "case z | 0.0 => x | _ => 0 end",
+            "case z | -0.0 => y | _ => 0 end",
+            None,
+            (),
+          );
+        },
       ),
     ],
   ),
