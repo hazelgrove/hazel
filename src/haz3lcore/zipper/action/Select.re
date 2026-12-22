@@ -80,6 +80,16 @@ let decompose_multi_shard_neighbor = (d: Direction.t, z: Zipper.t): Zipper.t => 
   };
 };
 
+/* Likewise for the selection itself, so that shrinking it steps into the
+ * last delimiter of a form selected whole. */
+let decompose_multi_shard_content = (z: Zipper.t): Zipper.t => {
+  ...z,
+  selection: {
+    ...z.selection,
+    content: List.concat_map(z.selection.content, ~f=Piece.disassemble),
+  },
+};
+
 /* Character-level selection: grow the selection by one character in
  * direction d. Uses anchor_caret to track partial tokens at the
  * anchor end of the selection. */
@@ -259,6 +269,7 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
   | Outer =>
     /* Focus is at a piece boundary. Look at the focus-side boundary
      * piece in the selection to see if we should enter it. */
+    let z = decompose_multi_shard_content(z);
     switch (focus_boundary_piece(z)) {
     | None =>
       /* Empty selection — toggle and grow */
@@ -303,7 +314,7 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
           Some(enter_token_edge(d, max_idx, z));
         };
       }
-    }
+    };
   };
 };
 
@@ -337,6 +348,8 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
  *   becomes single-piece as a result, Selection.pop clears
  *   smart_rounded so the original anchor re-displays. */
 let local_smart = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
+  /* A form selected whole counts as its several pieces below */
+  let z = decompose_multi_shard_content(z);
   /* If we arrived here with an Inner caret in multi-piece state
    * (reachable from a ByChar phase before a chunkiness switch),
    * round the focus to the Outer edge before dispatching. Smart

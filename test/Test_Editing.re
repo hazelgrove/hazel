@@ -4129,6 +4129,11 @@ let char_selection_tests = [
       @ [Destruct(Local(Left, ByChar))],
     ~goal={|¦n~ x|},
   ),
+  test(
+    ~name="Shrink by char from the end of a let selected whole",
+    ~acts=mk({|¦let x = 1 in x|}) @ sel_r_token(9) @ sel_l(1),
+    ~goal={|§let x = 1 i¦n x|},
+  ),
   /* C. Grow then shrink (round-trip) */
   test(
     ~name="Grow right 2 then shrink left 2 returns to start",
