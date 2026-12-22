@@ -223,9 +223,35 @@ let has_balanced_delimiters = (s: string): bool => {
   ok^ && List.is_empty(stack^);
 };
 
+/* Could typing this text, whose brackets are balanced, close a tile that is
+   still open at the caret? Its closing brackets all match its own opening
+   ones, so an open bracket is safe. Any other missing delimiter counts as
+   soon as its characters occur in the text, even inside a longer word. So
+   does text that would merge with a token beside it (`i` before `n` makes an
+   `in`), also across a hole, which typing would fill. */
+let may_close_open_tile = (text: string, z: Zipper.t): bool =>
+  switch (Zipper.local_missing_shards(z)) {
+  | [] => false
+  | missing =>
+    let drop_grout = List.filter(~f=p => !Piece.is_grout(p));
+    let without_holes =
+      Zipper.update_siblings(
+        ((l, r)) => (drop_grout(l), drop_grout(r)),
+        z,
+      );
+    boundary_merges(text, without_holes)
+    || missing
+    |> List.concat_map(~f=Tile.effective_label)
+    |> List.exists(~f=tok =>
+         !Token.is_closing_bracket(tok)
+         && String.is_substring(text, ~substring=tok)
+       );
+  };
+
 /* Gate for the FastParse paste attempt (segment splice at the caret).
-   Requires: caret between tokens, no incomplete tiles, Exp sort, no
-   token merging at boundaries, and balanced delimiters in the clipboard.
+   Requires: caret between tokens, no open tile the clipboard could close,
+   Exp sort, no token merging at boundaries, and balanced delimiters in the
+   clipboard.
    Unlike dev's can_fast_paste this does NOT require a top-level caret:
    the splice + remold doesn't depend on ancestors beyond the sort check,
    so nested pastes (inside parens, case arms) take the fast path too.
@@ -237,17 +263,44 @@ let fast_paste_blocker =
     Some("empty clipboard");
   } else if (z.caret != Outer) {
     Some("caret is inside a token");
-  } else if (!List.is_empty(Zipper.local_missing_shards(z))) {
-    Some("incomplete tiles (missing shards) at the caret");
   } else if (Relatives.sort(~root, z.relatives) != Sort.Exp) {
     Some("caret sort is not Exp");
   } else if (!has_balanced_delimiters(clipboard)) {
     Some("clipboard delimiters unbalanced");
+  } else if (may_close_open_tile(clipboard, z)) {
+    Some("clipboard could close an incomplete tile at the caret");
   } else if (boundary_merges(clipboard, z)) {
     Some("clipboard would merge with a token at the caret boundary");
   } else {
     None;
   };
+
+/* Items such as `1, 2, 3` are no program by themselves, so also try them as
+   the contents of a list, and take the brackets off again. The clipboard's
+   own brackets must be balanced, or these could match one of them. */
+let parse_clipboard =
+    (clipboard: string, ~root): result(FastParse.parsed, string) => {
+  let parse =
+    FastParse.parsed_of_text(
+      ~materialize=Triggers.invoked_projector,
+      ~collect_refractors=true,
+      ~root,
+    );
+  switch (parse(clipboard)) {
+  | Error(why) when String.contains(clipboard, ',') =>
+    switch (parse("[" ++ clipboard ++ "]")) {
+    | Ok({ segment: [Tile({ children: [items], _ } as t)], refractors })
+        when Tile.has_label(t, ["[", "]"]) =>
+      Ok({
+        segment: items,
+        refractors,
+      })
+    | Ok(_)
+    | Error(_) => Error(why)
+    }
+  | (Ok(_) | Error(_)) as parsed => parsed
+  };
+};
 
 /* Fast paste: linear Menhir zip of the clipboard spliced at the caret.
    A failed attempt costs ~1ms, and a hit turns the worst paste case (a
@@ -262,14 +315,7 @@ let fast_paste =
   | None =>
     /* untrimmed: an edge linebreak is pasted text, and the gate's
        boundary check was made on these edges */
-    switch (
-      FastParse.parsed_of_text(
-        ~materialize=Triggers.invoked_projector,
-        ~collect_refractors=true,
-        ~root,
-        clipboard,
-      )
-    ) {
+    switch (parse_clipboard(clipboard, ~root)) {
     | Error(why) => Error("parse bailed — " ++ why)
     | Ok({ segment, refractors }) =>
       /* Like Zipper.insert_segment, but regrout with Left so the caret

@@ -6478,6 +6478,93 @@ let long_segment_tests = {
       },
     ),
     test_case(
+      "Paste text from outside into an open list, then close it",
+      `Quick,
+      () => {
+        let count = 2000;
+        let text = String.concat(~sep=", ", numbers(count));
+        List.iter(
+          ["[", "let xs = ["],
+          ~f=opener => {
+            let z = parse_text(opener);
+            /* Typing the text in instead takes minutes. */
+            check(
+              bool,
+              opener ++ " takes the linear path",
+              true,
+              Result.is_ok(Parser.fast_paste(text, z, ~root=Exp)),
+            );
+          },
+        );
+        let z = perform(Zipper.init(), [Insert("[")]);
+        let pasted =
+          Ref.set_temporarily(Parser.segment_cache, None, ~f=() =>
+            paste(z, text)
+          );
+        let closed = Zipper.put_down(pasted, ~root=Exp) |> Option.value_exn;
+        check_list(count, Zipper.zip(closed));
+      },
+    ),
+    test_case(
+      "Pasting into an open form gives what typing gives",
+      `Quick,
+      () => {
+        let contexts = [
+          "¦",
+          "[¦",
+          "[¦ ]",
+          "(¦",
+          "f(¦",
+          "[1, ¦",
+          "[[¦",
+          "let xs = [¦",
+          "if ¦",
+          "if true then ¦",
+          "case 1 | 2 => ¦",
+        ];
+        let texts = [
+          "1, 2, 3",
+          "[1], [2, 3]",
+          "(1, 2)",
+          "\"a, b\"",
+          "1 + 2 * 3",
+          "fun x -> x",
+          "let y = 1 in y",
+          "if a then b else c",
+          "case 1 | 2 => 3 end",
+          "1,\n2",
+        ];
+        List.iter(contexts, ~f=context =>
+          List.iter(
+            texts,
+            ~f=text => {
+              let z = parse_with_caret(context);
+              let typed =
+                Parser.to_zipper(~root=Exp, ~zipper_init=z, text)
+                |> Option.value_exn;
+              let pasted =
+                Ref.set_temporarily(Parser.segment_cache, None, ~f=() =>
+                  paste(z, text)
+                );
+              check(
+                string,
+                context ++ " + " ++ text,
+                printer(typed),
+                printer(pasted),
+              );
+              let term = z => MakeTerm.go(Zipper.zip(z)).term;
+              check(
+                bool,
+                "same term: " ++ context ++ " + " ++ text,
+                true,
+                Language.Exp.fast_equal(term(typed), term(pasted)),
+              );
+            },
+          )
+        );
+      },
+    ),
+    test_case(
       "Multiline text paste reindents every list element",
       `Quick,
       () => {
