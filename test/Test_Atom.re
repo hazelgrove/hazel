@@ -49,6 +49,9 @@ let tests = (
         ~count=1000,
         QCheck.float,
         f => {
+          /* `QCheck.float` draws any 64 bits, NaN and infinity included,
+             and those have no decimal. */
+          QCheck.assume(Float.is_finite(f));
           let text = Atom.to_literal(Float(f));
           Util.FloatUtil.same(float_of_string(text), f)
           && String.contains(text, '.')
