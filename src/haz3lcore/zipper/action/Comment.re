@@ -185,17 +185,24 @@ let reselect_lines = (z: t, num_newlines: int): t => {
       ~init=z,
       List.init(num_newlines, ~f=Fn.id),
     );
-  /* Select to end of current (first) line */
-  let z = or_stay(Select.to_linebreak(Right), z);
-  /* Cross linebreaks going right, selecting each subsequent line */
-  List.fold_left(
-    ~f=
-      (z, _) =>
-        z
-        |> or_stay(Select.local(Right))
-        |> or_stay(Select.to_linebreak(Right)),
-    ~init=z,
-    List.init(num_newlines, ~f=Fn.id),
+  or_stay(
+    Zipper.extend((step, z) => {
+      /* Select to end of current (first) line */
+      let z = or_stay(Select.by_linebreak(step, Right), z);
+      /* Cross linebreaks going right, selecting each subsequent line */
+      Some(
+        List.fold_left(
+          ~f=
+            (z, _) =>
+              z
+              |> or_stay(Select.by(ByToken, step, Right))
+              |> or_stay(Select.by_linebreak(step, Right)),
+          ~init=z,
+          List.init(num_newlines, ~f=Fn.id),
+        ),
+      );
+    }),
+    z,
   );
 };
 

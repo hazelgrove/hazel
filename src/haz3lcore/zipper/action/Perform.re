@@ -589,12 +589,8 @@ let rec go =
     |> return(Cant_move)
   | Unselect(Some(d)) => Ok(Zipper.directional_unselect(d, z))
   | Unselect(None) => Ok(Zipper.unselect(z))
-  | Select(Resize(Local(d, ByToken))) =>
-    Select.local(d, z) |> return(Cant_select)
-  | Select(Resize(Local(d, ByChar))) =>
-    Select.local_by_char(d, z) |> return(Cant_select)
-  | Select(Resize(Local(d, BySmart))) =>
-    Select.local_smart(d, z) |> return(Cant_select)
+  | Select(Resize(Local(d, chunkiness))) =>
+    Select.local(chunkiness, d, z) |> return(Cant_select)
   | Select(Resize(Vertical(d, chunkiness))) =>
     Select.vertical(
       ~col_target=Option.value(col_target, ~default=0),

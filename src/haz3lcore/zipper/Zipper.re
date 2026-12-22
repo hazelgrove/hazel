@@ -608,51 +608,72 @@ let replace_selection = (focus, segment, z: t): t => {
   selection: Selection.mk(~focus, segment),
 };
 
-/* Rejoin the program around the selection after p moved into or out of it.
- * Only a delimiter can take a form apart or complete one; skipping the rest
- * matters in long programs, where rejoining looks at every piece. */
-let rejoin_after = (p: Piece.t, relatives: Relatives.t): Relatives.t =>
-  Piece.is_complete(p) ? relatives : Relatives.reassemble(relatives);
+type step = (Direction.t, t) => option(t);
 
-let grow_selection = (z: t): option(t) => {
-  let+ (p, relatives) = Relatives.pop(z.selection.focus, z.relatives);
-  {
-    ...z,
-    selection: Selection.push(p, z.selection),
-    /* As when shrinking, so that the zipper depends only on what is
-     * selected and not on how it came to be */
-    relatives: rejoin_after(p, relatives),
-  };
-};
-
-/* Move the focus one token toward the starting point, and on past it when
- * nothing separates them: extending moves only the focus, so the starting
- * point stays where it is. */
-let shrink_selection = (z: t): option(t) => {
-  switch (Selection.pop(z.selection), z.selection.anchor_caret) {
-  | (None, Outer | Inner(_)) =>
-    let selection = Selection.toggle_focus(z.selection);
-    grow_selection({
+/* Extend the selection by a walk of any number of steps. Taking a delimiter
+ * takes its form apart, and joining what is left looks at every piece of the
+ * selection and around it, so that is done once, when the walk is over. The
+ * walk is given the step it is to use, and there is no other way to get one,
+ * so that the joining cannot be forgotten.
+ *
+ * A step has to work on forms that are not joined yet. It relies only on the
+ * tokens on each side of the focus and their order, which joining does not
+ * change: Relatives.pop takes the next token of a tile (Piece.pop_l, pop_r)
+ * whichever of its form's delimiters are in it, and when the siblings run out,
+ * the delimiters of the parent (Ancestor.disassemble), which puts what is
+ * loose among them in its place. What a walk does between steps must not look
+ * at the forms around the caret, except through unselect (and so
+ * generalized_neighbors), which joins them. */
+let extend = (walk: (step, t) => option(t), z: t): option(t) => {
+  let took_delimiter = ref(false);
+  let taking = (p: Piece.t) =>
+    if (!Piece.is_complete(p)) {
+      took_delimiter := true;
+    };
+  let grow = (z: t): option(t) => {
+    let+ (p, relatives) = Relatives.pop(z.selection.focus, z.relatives);
+    taking(p);
+    {
       ...z,
-      selection,
-    });
-  | (Some((_, { content: [], _ })), Inner(_)) =>
-    /* The starting point is inside the last selected token, so that token
-     * stays, now selected from the starting point to its other edge. */
-    Some({
-      ...z,
-      caret: Outer,
-      selection: Selection.toggle_focus(z.selection),
-    })
-  | (Some((p, selection)), Outer | Inner(_)) =>
-    let relatives =
-      z.relatives |> Relatives.push(selection.focus, p) |> rejoin_after(p);
-    Some({
-      ...z,
-      selection,
+      selection: Selection.push(p, z.selection),
       relatives,
-    });
+    };
   };
+  /* Move the focus one token toward the starting point, and on past it when
+   * nothing separates them: extending moves only the focus, so the starting
+   * point stays where it is. */
+  let shrink = (z: t): option(t) =>
+    switch (Selection.pop(z.selection), z.selection.anchor_caret) {
+    | (None, Outer | Inner(_)) =>
+      grow({
+        ...z,
+        selection: Selection.toggle_focus(z.selection),
+      })
+    | (Some((_, { content: [], _ })), Inner(_)) =>
+      /* The starting point is inside the last selected token, so that token
+       * stays, now selected from the starting point to its other edge. */
+      Some({
+        ...z,
+        caret: Outer,
+        selection: Selection.toggle_focus(z.selection),
+      })
+    | (Some((p, selection)), Outer | Inner(_)) =>
+      taking(p);
+      Some({
+        ...z,
+        selection,
+        relatives: Relatives.push(selection.focus, p, z.relatives),
+      });
+    };
+  let+ z = walk((d, z) => d == z.selection.focus ? grow(z) : shrink(z), z);
+  /* Moving whole pieces can neither take a form apart nor complete one */
+  took_delimiter^
+    ? {
+      ...z,
+      selection: Selection.rejoin(z.selection),
+      relatives: Relatives.reassemble(z.relatives),
+    }
+    : z;
 };
 
 let toggle_focus = (z: t): t =>
@@ -750,8 +771,7 @@ let move = (d: Direction.t, z: t): option(t) =>
     Some(directional_unselect(d, z));
   };
 
-let select = (d: Direction.t, z: t): option(t) =>
-  d == z.selection.focus ? grow_selection(z) : shrink_selection(z);
+let select = (d: Direction.t): (t => option(t)) => extend(step => step(d));
 
 /* As opposed to the Siblings.neighbor functions, which simply returns
  * the adjacent piece (if any) in the focal segment, this function is a

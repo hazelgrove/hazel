@@ -2,8 +2,8 @@ open Util;
 open Zipper;
 open Language;
 
-/* Selection restoration data: both endpoints by piece id (+ shards for
-   tiles), and which EDGE of the selection reposition will park the
+/* Selection restoration data: the token at each end by piece id (+ shard
+   for tiles), and which EDGE of the selection reposition will park the
    cursor at — the side whose neighbor id_init tracks. Restoration
    grows from that edge toward the far endpoint. The anchor's place in
    its token is kept as is; the focus's is the caret, which reposition
@@ -35,28 +35,30 @@ let endpoint_of = (p: Piece.t): endpoint => {
 /* None for empty or Buffer selections. */
 let get_selection_anchor_info =
     (~cursor_edge: Direction.t, z: Zipper.t): option(selection_anchor_info) =>
-  switch (z.selection) {
-  | { content: [], _ } => None
-  | { mode: Buffer(_), _ } => None
-  | {
-      focus,
-      content: [first_piece, ..._] as content,
-      mode: Normal,
-      anchor_caret,
-      smart_rounded,
-    } =>
+  switch (
+    z.selection,
+    Selection.end_piece(Left, z.selection),
+    Selection.end_piece(Right, z.selection),
+  ) {
+  | (_, None, _)
+  | (_, _, None) => None
+  | ({ mode: Buffer(_), _ }, _, _) => None
+  | (
+      { focus, content: _, mode: Normal, anchor_caret, smart_rounded },
+      Some(first),
+      Some(last),
+    ) =>
     Some({
       focus,
-      first: endpoint_of(first_piece),
-      last: endpoint_of(List.last_exn(content)),
+      first: endpoint_of(first),
+      last: endpoint_of(last),
       cursor_edge,
       anchor_caret,
       smart_rounded,
     })
   };
 
-/* Tiles must match both ID and shards: multi-delimiter forms may be
-   fragmented into several pieces sharing one ID. */
+/* The delimiters of one form share its ID, so tiles must match shards too. */
 let piece_matches = (p: Piece.t, e: endpoint): bool =>
   Id.equal(Piece.id(p), e.id)
   && (
@@ -66,15 +68,6 @@ let piece_matches = (p: Piece.t, e: endpoint): bool =>
     | (_, Some(_)) => false
     }
   );
-
-/* Get the piece at the grow-direction end of the selection. */
-let get_selection_edge_piece =
-    (grow_direction: Direction.t, z: Zipper.t): option(Piece.t) =>
-  switch (grow_direction, z.selection.content) {
-  | (_, []) => None
-  | (Left, [p, ..._]) => Some(p)
-  | (Right, content) => List.last(content)
-  };
 
 /* Grow from the cursor's edge toward the far endpoint: cursor at the
    RIGHT edge grows leftward to the first piece; at the LEFT edge (a
@@ -96,24 +89,24 @@ let restore_selection =
     | Left => (Direction.Right, last)
     };
   let z = Zipper.set_focus(z, grow_direction);
-  let rec grow_to_target = (z: Zipper.t): Zipper.t =>
-    switch (Zipper.select(grow_direction, z)) {
-    | None => Zipper.unselect(z)
-    | Some(z) =>
-      switch (get_selection_edge_piece(grow_direction, z)) {
-      | Some(p) when piece_matches(p, target) => {
-          ...z,
-          selection: {
-            ...z.selection,
-            focus: focus_init,
-            anchor_caret,
-            smart_rounded,
-          },
-        }
-      | _ => grow_to_target(z)
-      }
-    };
-  grow_to_target(z);
+  let rec grow_to_target = (step: Zipper.step, z: Zipper.t): option(Zipper.t) => {
+    open OptUtil.Syntax;
+    let* z = step(grow_direction, z);
+    let* p = Selection.focus_piece(z.selection);
+    piece_matches(p, target) ? Some(z) : grow_to_target(step, z);
+  };
+  switch (Zipper.extend(grow_to_target, z)) {
+  | None => z
+  | Some(z) => {
+      ...z,
+      selection: {
+        ...z.selection,
+        focus: focus_init,
+        anchor_caret,
+        smart_rounded,
+      },
+    }
+  };
 };
 
 let rec move_to_start = (z: t): t =>

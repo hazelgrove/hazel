@@ -47,5 +47,9 @@ let focus_piece: t => option(Piece.t);
 let anchor_piece: t => option(Piece.t);
 /* Whether both ends are in, or at the edges of, the same token */
 let is_one_token: t => bool;
+/* Move one token into or out of the selection at the focus. If it is a
+   delimiter, content is no longer joined until rejoin; to extend the
+   selection of a zipper, use Zipper.extend, which sees to that. */
 let push: (Piece.t, t) => t;
 let pop: t => option((Piece.t, t));
+let rejoin: t => t;

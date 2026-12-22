@@ -5873,7 +5873,7 @@ let drag_to_zero_width_tests = [
    * Without the fix, the stale Inner(0) gets re-interpreted
    * against later focus pieces on each multi-piece smart step,
    * landing the caret at Inner(0) of `in` (between `i` and `n`).
-   * With the fix, local_smart rounds the caret to Outer at entry,
+   * With the fix, a smart step rounds the caret to Outer at entry,
    * and subsequent smart steps grow by whole pieces — the selection
    * extends through `in` to its right edge. */
   test(
@@ -6700,6 +6700,25 @@ let selection_laws = {
   [
     extending_keeps_start,
     Selecting.law_of_selections("Selecting keeps every form joined", joined),
+    /* A walk joins once, at its end, so its steps meet forms that are not
+     * joined yet; one step at a time, they meet only joined ones */
+    Selecting.law_of_selections("A long walk is many short ones", z =>
+      List.for_all(
+        [(Direction.Left, Start), (Right, End)],
+        ~f=((d, extreme: Action.move)) => {
+          let rec one_by_one = (z: Zipper.t): Zipper.t =>
+            switch (perform_one(Select(Resize(Local(d, ByToken))), z)) {
+            | Ok(z) => one_by_one(z)
+            | Error(_) => z
+            };
+          let short: Zipper.t = one_by_one(z);
+          let long: Zipper.t = Selecting.step(z, Resize(extreme));
+          Selection.equal(short.selection, long.selection)
+          && Poly.equal(short.relatives, long.relatives)
+          && Poly.equal(short.caret, long.caret);
+        },
+      )
+    ),
     Selecting.law_of_selections("Switching ends keeps the selected text", z =>
       List.for_all(
         Selecting.switching_ends,

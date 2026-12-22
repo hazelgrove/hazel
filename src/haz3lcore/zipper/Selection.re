@@ -108,30 +108,32 @@ let is_one_token = (sel: t): bool =>
   | [_, _, ..._] => false
   };
 
-/* Restore the invariant after p moved into or out of content: only a
- * delimiter can take a form apart or complete one. */
-let rejoin_after = (p: Piece.t, content: Segment.t): Segment.t =>
-  Piece.is_complete(p) ? content : Segment.reassemble(content);
-
+/* push and pop move one token and leave the invariant to rejoin, because
+ * joining looks at all of content. They work on content in any state, joined
+ * or not: its tokens and their order are the same, end_piece and is_one_token
+ * see only tokens, and Piece.pop_l and pop_r take the outermost token off a
+ * tile whichever of its form's delimiters it has. */
 let push = (p: Piece.t, sel: t): t => {
   ...sel,
   content:
-    rejoin_after(
-      p,
-      switch (sel.focus) {
-      | Left => Segment.cons(p, sel.content)
-      | Right => Segment.snoc(sel.content, p)
-      },
-    ),
+    switch (sel.focus) {
+    | Left => Segment.cons(p, sel.content)
+    | Right => Segment.snoc(sel.content, p)
+    },
+};
+
+let rejoin = (sel: t): t => {
+  ...sel,
+  content: Segment.reassemble(sel.content),
 };
 
 let pop = (sel: t): option((Piece.t, t)) => {
   /* What is recorded about the starting token ends when the selection no
    * longer has it (anchor_caret) or no longer goes past it (smart_rounded). */
-  let without = (p: Piece.t, content: Segment.t): t => {
+  let without = (content: Segment.t): t => {
     let sel = {
       ...sel,
-      content: rejoin_after(p, content),
+      content,
     };
     {
       ...sel,
@@ -145,9 +147,9 @@ let pop = (sel: t): option((Piece.t, t)) => {
   | (_, _, None) => None
   | (Left, [p, ...content], _) =>
     let (p, rest) = Piece.pop_l(p);
-    Some((p, without(p, rest @ content)));
+    Some((p, without(rest @ content)));
   | (Right, _, Some((content, p))) =>
     let (rest, p) = Piece.pop_r(p);
-    Some((p, without(p, content @ rest)));
+    Some((p, without(content @ rest)));
   };
 };

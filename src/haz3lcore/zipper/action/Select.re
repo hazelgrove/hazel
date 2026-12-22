@@ -3,7 +3,9 @@ open OptUtil.Syntax;
 open Zipper;
 open Poly;
 
-let local = (d: Direction.t, z: t): option(t) =>
+/* The steps of each size, made of the token steps that Zipper.extend gives a
+ * walk. The loops below take them many times and join only at the end. */
+let by_token = (step: step, d: Direction.t, z: t): option(t) =>
   /* Only extending left from an Inner caret with an empty selection needs
    * to first move past the token; with a non-empty selection the caret is
    * the selection's, so `move(Right)` would collapse it. */
@@ -11,9 +13,9 @@ let local = (d: Direction.t, z: t): option(t) =>
     z
     |> Zipper.Caret.set(Outer)
     |> Zipper.move(Right)
-    |> Option.bind(~f=Zipper.select(d));
+    |> Option.bind(~f=step(d));
   } else {
-    z |> Zipper.Caret.set(Outer) |> Zipper.select(d);
+    z |> Zipper.Caret.set(Outer) |> step(d);
   };
 
 /* Max inner index for a piece (Token.length - 2, or None for non-tokens / single-char) */
@@ -42,17 +44,18 @@ let enter_token_edge = (d: Direction.t, max_idx: int, z: Zipper.t): Zipper.t =>
 /* Character-level selection: grow the selection by one character in
  * direction d. Uses anchor_caret to track partial tokens at the
  * anchor end of the selection. */
-let rec local_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
+let rec by_char = (step: step, d: Direction.t, z: Zipper.t): option(Zipper.t) => {
   let is_growing = Selection.is_empty(z.selection) || d == z.selection.focus;
 
   if (is_growing) {
-    grow_by_char(d, z);
+    grow_by_char(step, d, z);
   } else {
-    shrink_by_char(d, z);
+    shrink_by_char(step, d, z);
   };
 }
 
-and grow_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
+and grow_by_char =
+    (step: step, d: Direction.t, z: Zipper.t): option(Zipper.t) => {
   let is_empty = Selection.is_empty(z.selection);
   /* Ensure focus direction matches growth direction */
   let z =
@@ -78,10 +81,13 @@ and grow_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
     switch (d) {
     | Right =>
       let+ z =
-        Zipper.grow_selection({
-          ...z,
-          caret: Outer,
-        });
+        step(
+          d,
+          {
+            ...z,
+            caret: Outer,
+          },
+        );
       let z = {
         ...z,
         selection: {
@@ -103,7 +109,7 @@ and grow_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
           },
         }
         |> Zipper.move(Right)
-        |> Option.bind(~f=z => Zipper.grow_selection(z));
+        |> Option.bind(~f=step(d));
       let z = {
         ...z,
         selection: {
@@ -127,7 +133,7 @@ and grow_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
     };
 
   | Outer =>
-    let* z = Zipper.select(d, z);
+    let* z = step(d, z);
     let+ p = Selection.end_piece(d, z.selection);
     switch (piece_max_idx(p)) {
     | None => z
@@ -136,7 +142,8 @@ and grow_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
   };
 }
 
-and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
+and shrink_by_char =
+    (step: step, d: Direction.t, z: Zipper.t): option(Zipper.t) => {
   /* Shrinking: d is opposite to focus. Pulling focus toward anchor. */
   switch (z.caret) {
   | Inner(n) =>
@@ -192,12 +199,11 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
         let max = focus_max_idx(z);
         n < max
           ? Some(Zipper.Caret.set(Inner(n + 1), z))
-          : Zipper.shrink_selection(z)
-            |> Option.map(~f=Zipper.Caret.set(Outer));
+          : step(d, z) |> Option.map(~f=Zipper.Caret.set(Outer));
       | Left =>
         /* n == 0 but not at crossover: more pieces; pop focus-side
          * piece back to siblings and continue at Outer. */
-        Zipper.shrink_selection(z) |> Option.map(~f=Zipper.Caret.set(Outer))
+        step(d, z) |> Option.map(~f=Zipper.Caret.set(Outer))
       };
     };
 
@@ -209,6 +215,7 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
       /* Empty selection — toggle and grow */
       let selection = Selection.toggle_focus(z.selection);
       grow_by_char(
+        step,
         d,
         {
           ...z,
@@ -219,7 +226,7 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
       switch (piece_max_idx(p)) {
       | None =>
         /* Single-char / non-token piece: shrink by whole piece */
-        Zipper.shrink_selection(z)
+        step(d, z)
       | Some(max_idx) =>
         /* If entering from the focus side at Inner(entry_idx) would
          * coincide with anchor_caret's Inner index, skip the
@@ -267,7 +274,7 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
  * shrinking back to that one token clears `smart_rounded`, so the
  * original partial-token anchor re-displays automatically.
  *
- * - Nothing selected: bootstrap via local_by_char.
+ * - Nothing selected: bootstrap via by_char.
  * - One token, caret Inner: char step (no round-up).
  * - One token, caret Outer, shrinking: char step — re-enter the starting
  *   token at Inner(max_idx), or pop it if it is a single char.
@@ -276,15 +283,15 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
  *   on this step — this is the "going past" transition.
  * - Several tokens: grow or shrink by a whole token. smart_rounded is
  *   kept until Selection.pop is back to one token. */
-let local_smart = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
+let by_smart = (step: step, d: Direction.t, z: Zipper.t): option(Zipper.t) => {
   let one_token = Selection.is_one_token(z.selection);
   let growing = d == z.selection.focus;
   if (Selection.is_empty(z.selection)
       || one_token
       && (z.caret != Outer || !growing)) {
-    local_by_char(d, z);
+    by_char(step, d, z);
   } else if (one_token) {
-    let+ z = Zipper.grow_selection(z);
+    let+ z = step(d, z);
     {
       ...z,
       selection: {
@@ -301,9 +308,19 @@ let local_smart = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
      * caret jumps several chars into them. The partial-token offset is
      * intentionally discarded — re-engaging the modifier resumes ByChar
      * from this Outer position. */
-    z |> Zipper.Caret.set(Outer) |> Zipper.select(d);
+    z |> Zipper.Caret.set(Outer) |> step(d);
   };
 };
+
+let by = (chunkiness: Action.chunkiness) =>
+  switch (chunkiness) {
+  | ByChar => by_char
+  | ByToken => by_token
+  | BySmart => by_smart
+  };
+
+let local = (chunkiness: Action.chunkiness, d: Direction.t): (t => option(t)) =>
+  Zipper.extend(step => by(chunkiness, step, d));
 
 /* Basic term selection uses term data, which is out of date
  * with the parsing logic which makes list listerals. We also
@@ -366,6 +383,7 @@ let containing_rule = (z: t): option(t) => {
     | (l, [r, ...rs]) =>
       let z = Zipper.Caret.set(Outer, z);
       let z = Zipper.update_siblings(_ => (l, rs), z);
+      /* Whole siblings are joined already, so this needs no rejoining */
       Some({
         ...z,
         selection: Selection.push(r, z.selection),
@@ -445,7 +463,7 @@ let shard_range = (l: Piece.t, r: Piece.t, z: t): option(t) => {
   let* z =
     pl(Zipper.generalized_neighbors(z))
       ? Some(z) : Zipper.do_until(Move.local(ByToken, Left), pl, z);
-  Zipper.do_until(local(Right), pr, z);
+  Zipper.extend(step => Zipper.do_until(by_token(step, Right), pr), z);
 };
 
 /* Select the currently indicated term. Optionally, we can consider
@@ -524,7 +542,9 @@ let containing_secondary_run = (z: t): option(t) => {
     | (Some(piece), _) => not_comment_or_space(piece)
     | (None, _) => true;
   let grow_right_until_not_comment_or_space =
-    Zipper.do_until(local(Right), not_comment_or_space_to_right);
+    Zipper.extend(step =>
+      Zipper.do_until(by_token(step, Right), not_comment_or_space_to_right)
+    );
   let move_left_until_not_comment_or_space = z =>
     not_comment_or_space_to_left(Zipper.generalized_neighbors(z))
       ? Some(z)
@@ -551,8 +571,8 @@ let indicated_token = (z: t) =>
     /* If we're on the far right side of a non-secondary piece, we
      * still prefer to select it over secondary to the right */
     let* z = Move.local(ByToken, Left, z);
-    local(Right, z);
-  | Some(_) => local(Right, z)
+    local(ByToken, Right, z);
+  | Some(_) => local(ByToken, Right, z)
   | _ => None
   };
 
@@ -822,13 +842,16 @@ let vertical =
           from_row + dir,
         ),
     };
-  let step =
-    switch (chunkiness) {
-    | ByChar => local_by_char
-    | ByToken => local
-    | BySmart => local_smart
-    };
-  Zipper.do_towards_point(~measured, ~force_progress=true, step, goal, z);
+  Zipper.extend(
+    step =>
+      Zipper.do_towards_point(
+        ~measured,
+        ~force_progress=true,
+        by(chunkiness, step),
+        goal,
+      ),
+    z,
+  );
 };
 
 let to_point =
@@ -852,28 +875,43 @@ let to_point =
       },
     )
     |> Option.value(~default=Zipper.Caret.point(measured, z));
-  let step =
-    switch (chunkiness) {
-    | ByChar => local_by_char
-    | ByToken => local
-    | BySmart => local_smart
-    };
   Some(
-    Zipper.do_towards_point(~measured, ~anchor, step, goal, z)
+    Zipper.extend(
+      step =>
+        Zipper.do_towards_point(
+          ~measured,
+          ~anchor,
+          by(chunkiness, step),
+          goal,
+        ),
+      z,
+    )
     |> Option.value(~default=z),
   );
 };
 
-let to_start: t => t = Zipper.do_to_extreme(local(Left));
+let to_extreme = (d: Direction.t, z: t): t =>
+  z
+  |> OptUtil.replace(
+       Zipper.extend((step, z) =>
+         Some(Zipper.do_to_extreme(by_token(step, d), z))
+       ),
+     );
 
-let to_end: t => t = Zipper.do_to_extreme(local(Right));
+let to_start: t => t = to_extreme(Left);
+
+let to_end: t => t = to_extreme(Right);
 
 let all = (z: t): t => z |> Move.to_start |> to_end;
 
-let to_linebreak = (d: Direction.t, z: t): option(t) =>
+let by_linebreak = (step: step, d: Direction.t, z: t): option(t) =>
   Zipper.do_until_text_linebreak(
     (d, z) =>
-      Zipper.multiline_step(d, z) ? local_by_char(d, z) : local(d, z),
+      Zipper.multiline_step(d, z)
+        ? by_char(step, d, z) : by_token(step, d, z),
     d,
     z,
   );
+
+let to_linebreak = (d: Direction.t): (t => option(t)) =>
+  Zipper.extend(step => by_linebreak(step, d));
