@@ -1328,7 +1328,65 @@ module FromLvs = {
     ),
   ];
 };
+/* The statics map holds a tuple argument's elaboration, not its source.
+   They differ here: elaboration gives the constructor A its type. */
+module ArgumentElaboration = {
+  open Language;
+  let records_elaboration = (name, call) =>
+    test_case(
+      name,
+      `Quick,
+      () => {
+        let map = statics(parse_exp("type T = A in " ++ call));
+        let arg =
+          info_where(
+            map,
+            fun
+            | Tuple([_, { term: Label("a"), _ }]) => true
+            /* Only the call's argument has this form. */
+            | _ => false,
+          );
+        let ap =
+          info_where(
+            map,
+            fun
+            | Ap(_) => true
+            /* The call is the program's one application. */
+            | _ => false,
+          );
+        let elaborated_arg =
+          switch (ap.elab_term.term) {
+          | Ap(_, _, arg) => arg
+          /* An application elaborates to one, or the test fails. */
+          | _ => fail("the call does not elaborate to an application")
+          };
+        check(
+          Alcotest.bool,
+          "elaboration changes the argument",
+          false,
+          String.equal(Exp.show(arg.user_term), Exp.show(elaborated_arg)),
+        );
+        check(
+          Alcotest.string,
+          "the argument's entry has its elaboration",
+          Exp.show(elaborated_arg),
+          Exp.show(arg.elab_term),
+        );
+      },
+    );
+  let tests = [
+    records_elaboration(
+      "a labeled-tuple builtin",
+      "project_labels((a = A, b = 2), `a`)",
+    ),
+    records_elaboration(
+      "a grouping builtin",
+      "group_by_label([(a = A, b = 2)], `a`)",
+    ),
+  ];
+};
 let tests = [
+  ("Statics.Builtins.argument_elaboration", ArgumentElaboration.tests),
   ("Statics.Builtins.to_lvs", ToLvsOperation.tests),
   ("Statics.Builtins.project_labels", ProjectLabels.tests),
   ("Statics.Builtins.select_labels", SelectLabels.tests),
