@@ -166,13 +166,13 @@ let autolabel_singleton_pat =
     (~analyze, ~recorded_info, ~store_info, upat: Pat.t, ~label, m) => {
   let (term, rewrap) = Pat.unwrap(upat);
   let original_pattern = Pat.fresh(term);
-  let elaborated_pat =
+  let lifted_pat =
     rewrap(
       Tuple([
         TupLabel(Label(label) |> Pat.fresh, original_pattern) |> Pat.fresh,
       ]),
     );
-  let (info: Info.pat, _, m) = analyze(elaborated_pat, m);
+  let (info: Info.pat, elab, m) = analyze(lifted_pat, m);
   let original_info =
     Option.value(recorded_info(original_pattern, m), ~default=info);
   let info = {
@@ -186,5 +186,5 @@ let autolabel_singleton_pat =
         }),
       ),
   };
-  (info, elaborated_pat, store_info(elaborated_pat, info, m));
+  (info, elab, store_info(lifted_pat, info, m));
 };

@@ -63,6 +63,16 @@ let tests = (
       nest ++ "let b : B(Int) = [] in case b | [] => 1 | _ :: _ => 2 end",
     ),
     evaluates_to(
+      "a pattern lifted inside a lifted pattern",
+      "1",
+      nest ++ "let b : B(Int) = [[]] in case b | [[]] => 1 | _ => 2 end",
+    ),
+    evaluates_to(
+      "a pattern lifted inside a lifted pattern, without recursion",
+      "1",
+      "let p : (a = (b = Int)) = 1 in case p | 1 => 1 | _ => 2 end",
+    ),
+    evaluates_to(
       "an argument that has the type is not lifted again",
       "0",
       nest
