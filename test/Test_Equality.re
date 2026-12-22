@@ -262,6 +262,24 @@ let tests = (
         );
       },
     ),
+    /* An application's head and a field's label bind nothing, so only their
+       argument can be renamed. */
+    test_case(
+      "pattern heads and labels compare by name",
+      `Quick,
+      () => {
+        let rule = (pat, arg) => Exp.fn(pat, Exp.var(arg), None, None);
+        let head = (f, x) => rule(Pat.ap(Pat.var(f), Pat.var(x)), x);
+        let field = (l, x) =>
+          rule(Pat.tup_label(Pat.var(l), Pat.var(x)), x);
+        let check_eq = (name, expected, e1, e2) =>
+          check(bool, name, expected, Equality.semantic.exp(e1, e2));
+        check_eq("f(x) vs f(y)", true, head("f", "x"), head("f", "y"));
+        check_eq("f(x) vs g(x)", false, head("f", "x"), head("g", "x"));
+        check_eq("(l=x) vs (l=y)", true, field("l", "x"), field("l", "y"));
+        check_eq("(l=x) vs (m=x)", false, field("l", "x"), field("m", "x"));
+      },
+    ),
     test_case(
       "duplicate binder alpha (Ap pat)",
       `Quick,

@@ -620,10 +620,9 @@ let equality =
       Some(Alphas.combine(alphas2, alphas1));
     | (Cons(_, _), _) => None
     | (TupLabel(label1, d1'), TupLabel(label2, d2')) =>
-      open OptUtil.Syntax;
-      let* alphas1 = pat'(label1, label2);
-      let* alphas2 = pat'(d1', d2');
-      Some(Alphas.combine(alphas2, alphas1));
+      /* A label binds nothing either, so labels are equal by name. */
+      pat_names_equal(alphas_exp, alphas_typ, label1, label2)
+        ? pat'(d1', d2') : None
     | (TupLabel(_, _), _) => None
     | (ExplicitNonlabel, ExplicitNonlabel) => Some(Alphas.empty)
     | (ExplicitNonlabel, _) => None
