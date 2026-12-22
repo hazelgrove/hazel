@@ -326,6 +326,33 @@ let check_elaboration_preserves_type_never_skipped = exp =>
   check_elaboration_preserves_type(~skipped=Alcotest.fail, exp);
 
 let known_gap_tests = [
+  /* A `let`-bound module's name stands for its type members in the body, and
+     the type recorded for the whole `let` is `?` where a fresh run on the
+     elaboration synthesizes those members. The full generator does not reach
+     this; the curated one does (QCHECK_SEED=1, size 50).
+     TODO(#2493): expect no disagreement. */
+  Alcotest.test_case(
+    "A let whose body's type names its module re-checks differently",
+    `Quick,
+    () => {
+      let exp = parse_exp("let m = { type t = Bool } in ? : m");
+      switch (safe_statics(exp)) {
+      | `Skip => Alcotest.fail("statics skipped the program")
+      | `Ok(info_map, _) =>
+        Alcotest.(
+          check(
+            list(string),
+            "the sub-expressions whose types differ",
+            ["let m = { type t = Bool } in ?:m: parent ?, fresh (t=Bool)"],
+            List.map(
+              ~f=show_syn_disagreement,
+              differing_subs(info_map, exp),
+            ),
+          )
+        )
+      };
+    },
+  ),
   /* `module x = def in body` is checked non-recursively but elaborates to
      a `let`, which a fresh run checks as recursive. The two differ only in
      what a `proof_of` quotes, which the properties erase, so they don't
