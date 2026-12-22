@@ -201,7 +201,9 @@ let provenance_of_kind: step_kind => provenance =
    are the program's functions, but their environments come from wherever
    it was computed. An application through an ascribed function, a
    projection from a list of labeled tuples and the lookup of a fixpoint do
-   that. For the steps that end in a value the answer is not used. */
+   that. No rule makes an AscriptionTypAp now, but it would be the same step
+   for a type function. For the steps that end in a value the answer is not
+   used. */
 let stays_in_place: step_kind => bool =
   fun
   | FunAp
@@ -209,6 +211,7 @@ let stays_in_place: step_kind => bool =
   | BuiltinAp(_)
   | TypFunAp
   | AscriptionAp
+  | AscriptionTypAp
   | Dot
   | VarLookup => false
   | InvalidStep
@@ -220,7 +223,6 @@ let stays_in_place: step_kind => bool =
   | FixUnwrap
   | FixClosure
   | UpdateTest
-  | AscriptionTypAp
   | BuiltinWrap
   | UnOp(_)
   | BinOp(_)
