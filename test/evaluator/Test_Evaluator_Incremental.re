@@ -1968,6 +1968,175 @@ let test_reuse_keeps_function_env = () =>
 let test_reuse_keeps_type_function_env = () =>
   check_reuse_keeps_env("let a = 1 in let b = 2 in typfun T -> a");
 
+/* What follows the top-level definitions of `exp`, replaced by `line`: the
+ * edit of a program's last line, which leaves its definitions, and their
+ * ids, as they were. */
+let rec replace_last_line = (~line: string, exp: Exp.t): Exp.t =>
+  switch (exp.term) {
+  | Let(p, def, body) => {
+      ...exp,
+      term: Let(p, def, replace_last_line(~line, body)),
+    }
+  | _ => parse_exp(line)
+  };
+
+/* `edited`, evaluated with the cache of `exp`, gives `expected`, as it does
+ * from scratch. */
+let check_edit = (~expected: string, exp: Exp.t, edited: Exp.t) => {
+  let (_, _, prev) = eval_incr(exp);
+  let (fresh, _, _) = eval_incr(edited);
+  let (incremental, _, _) = eval_incr(~prev, edited);
+  check(dhexp_typ, "from scratch", parse_exp(expected), fresh);
+  check(dhexp_typ, "incrementally", parse_exp(expected), incremental);
+};
+
+/* The body of a type function depends on the type argument substituted into
+ * it. Kept under its own id, the body for `Int` was served for `String`. */
+let test_type_argument_edit = () => {
+  let exp =
+    parse_exp(
+      "let f : poly a -> a -> a = typfun a -> fun x -> x in f@<Int>(1) + 1",
+    );
+  let line = {|f@<String>("s") ++ "t"|};
+  check_edit(~expected={|"st"|}, exp, replace_last_line(~line, exp));
+};
+
+/* With two applications in one program, the cache kept the body of the later
+ * one. The edit is in `f`'s definition, so both run again, and the first was
+ * served the body for `String`. */
+let test_two_type_arguments = () => {
+  let exp =
+    parse_exp(
+      {|let f : poly a -> a -> a = (let k = 1 in typfun a -> fun x -> x) in
+(f@<Int>(2), f@<String>("s"))|},
+    );
+  check_edit(
+    ~expected={|(2, "s")|},
+    exp,
+    replace_int_lit(~from=1, ~to_=3, exp),
+  );
+};
+
+/* The body of a type function runs in the environment of its definition. At
+ * the application another `n` is in scope, which the edit leaves alone. */
+let test_type_function_env_edit = () => {
+  let exp =
+    parse_exp(
+      "let n = 1 in let f = typfun a -> n + 10 in let n = 2 in f@<Int> + n",
+    );
+  check_edit(~expected="17", exp, replace_int_lit(~from=1, ~to_=5, exp));
+};
+
+/* Applying a function through an ascription evaluates the function's value
+ * once more, at the application. It is `h`'s inner function, whose `n` is
+ * the argument of `h`, not the outer `n` in scope at the application. */
+let test_ascribed_function_value_edit = () => {
+  let exp =
+    parse_exp(
+      {|let n = 1 in
+let h : Int -> ? = fun n -> (fun (x, y) -> x + y + n)(_, 10) in
+let g : Int -> Int = h(3) in g(100) + n|},
+    );
+  check_edit(~expected="115", exp, replace_int_lit(~from=3, ~to_=4, exp));
+};
+
+/* The same for a projection from each of a list of labeled tuples. */
+let test_projected_function_value_edit = () => {
+  let exp =
+    parse_exp(
+      {|let g = fun n -> [(a=fun x -> x + n)] in
+let n = 7 in case g(3).a | [f] => f(100) + n | _ => 0 end|},
+    );
+  check_edit(~expected="111", exp, replace_int_lit(~from=3, ~to_=4, exp));
+};
+
+/* Replaces the annotation written `from` by `to_`, keeping its id. */
+let replace_annotation = (~from: string, ~to_: string, exp: Exp.t): Exp.t => {
+  let typ = (s: string): Typ.t =>
+    switch (parse_exp("? : " ++ s).term) {
+    | Asc(_, t) => t
+    | _ => failwith("replace_annotation: not a type: " ++ s)
+    };
+  let (from, to_) = (typ(from), typ(to_));
+  TermBase.Exp.map_term(
+    ~f_typ=
+      (continue, t: Typ.t) =>
+        Typ.fast_equal(t, from)
+          ? {
+            ...t,
+            term: to_.term,
+          }
+          : continue(t),
+    exp,
+  );
+};
+
+/* An ascription is pushed into the expression it is on: `y::[y]` is
+ * evaluated as `(y : Int)::([y] : [Int])` under its own id, and its
+ * elaboration says nothing of `Int`. */
+let test_ascription_edit = () => {
+  let exp =
+    parse_exp(
+      {|let y : ? = "s" in case (y::[y] : [Int]) | [a, b] => a ++ b | _ => "" end|},
+    );
+  check_edit(
+    ~expected={|"ss"|},
+    exp,
+    replace_annotation(~from="[Int]", ~to_="[String]", exp),
+  );
+};
+
+/* An annotated pattern ascribes the value it binds, so what reads `l`
+ * depends on the annotation, with the definition as it was. */
+let test_pattern_annotation_edit = () => {
+  let exp =
+    parse_exp(
+      {|let y : ? = "s" in let l : [Int] = y::[y] in case l | [a, b] => a ++ b | _ => "" end|},
+    );
+  check_edit(
+    ~expected={|"ss"|},
+    exp,
+    replace_annotation(~from="[Int]", ~to_="[String]", exp),
+  );
+};
+
+/* Under an annotation that stays, what is inside is reused as before. */
+let test_annotated_reuses_after_unrelated_edit = () => {
+  let exp =
+    parse_exp(
+      "let y : ? = 1 in let l : [Int] = (y + 2)::[y] in let knob = 7 in (l, knob)",
+    );
+  let edited = replace_int_lit(~from=7, ~to_=8, exp);
+  let (_, _, prev) = eval_incr(exp);
+  let (result, _, _, plan) = eval_incr_with_plan(~prev, edited);
+  check(dhexp_typ, "result", parse_exp("([3, 1], 8)"), result);
+  let (_, elab) = statics_and_elab(edited);
+  check(
+    bool,
+    "l's definition is reused",
+    true,
+    directly_reused(Exp.rep_id(nth_top_level_rhs(1, elab)), plan),
+  );
+};
+
+/* The application of a type function is itself still reused. */
+let test_type_application_reuses_after_unrelated_edit = () => {
+  let exp =
+    parse_exp(
+      "let f : poly a -> a -> a = typfun a -> fun x -> x in let r = f@<Int>(1) in let knob = 7 in r + knob",
+    );
+  let edited = replace_int_lit(~from=7, ~to_=8, exp);
+  let (_, _, prev) = eval_incr(exp);
+  let (result, _, _, plan) = eval_incr_with_plan(~prev, edited);
+  check(dhexp_typ, "result", parse_exp("9"), result);
+  check(
+    bool,
+    "f@<Int>(1) is reused",
+    true,
+    directly_reused(Exp.rep_id(nth_top_level_rhs(1, exp)), plan),
+  );
+};
+
 /* Replace the float literal `from` with `to_` everywhere in `exp`, keeping
  * ids, as `replace_int_lit` does for ints. */
 let replace_float_lit = (~from: float, ~to_: float, exp: Exp.t): Exp.t =>
@@ -2164,6 +2333,51 @@ let tests = (
     nan_edit_test,
     completion_edit_test,
     partial_completion_edit_test,
+    test_case(
+      "Editing a type argument re-evaluates the type function's body",
+      `Quick,
+      test_type_argument_edit,
+    ),
+    test_case(
+      "Two type arguments do not share the type function's body",
+      `Quick,
+      test_two_type_arguments,
+    ),
+    test_case(
+      "A type function's body depends on its own environment",
+      `Quick,
+      test_type_function_env_edit,
+    ),
+    test_case(
+      "A function applied through an ascription keeps its own environment",
+      `Quick,
+      test_ascribed_function_value_edit,
+    ),
+    test_case(
+      "A function projected from a list keeps its own environment",
+      `Quick,
+      test_projected_function_value_edit,
+    ),
+    test_case(
+      "Editing an ascription re-evaluates what it is pushed into",
+      `Quick,
+      test_ascription_edit,
+    ),
+    test_case(
+      "Editing a pattern's annotation re-evaluates what reads its variables",
+      `Quick,
+      test_pattern_annotation_edit,
+    ),
+    test_case(
+      "An annotated definition is reused after an unrelated edit",
+      `Quick,
+      test_annotated_reuses_after_unrelated_edit,
+    ),
+    test_case(
+      "A type application is reused after an unrelated edit",
+      `Quick,
+      test_type_application_reuses_after_unrelated_edit,
+    ),
     test_case(
       "Top-level cast call: incremental reuse preserves result",
       `Quick,

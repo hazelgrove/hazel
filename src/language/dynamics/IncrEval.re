@@ -3,7 +3,8 @@ open Util;
 /* Cache used by the incremental evaluator to skip re-evaluating sub-expressions
  * whose elaboration and free-variable dependencies haven't changed since the
  * previous run. Function bodies are a "deferred boundary": ids inside a closure
- * body are never cached (so calling a function twice re-runs the body). */
+ * body are never cached (so calling a function twice re-runs the body), and
+ * nor are ids inside the body of a type function. */
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type projection =
@@ -13,7 +14,8 @@ type projection =
   | ConsTail
   | ConstructorArg(string)
   | TupleLabel(option(string))
-  | Ascribed;
+  /* a value takes the type it is ascribed (Ascriptions) */
+  | Ascribed(Typ.t);
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type flag =
@@ -38,6 +40,10 @@ let empty_reuse_map: reuse_map = Maps.StringMap.empty;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry('state) = {
   prev_elab: Exp.t,
+  /* The type of the ascription that was pushed into the expression, if one
+     was. That rebuilds it under its own id (Ascriptions), so the result
+     depends on the type, which prev_elab does not show. */
+  prev_ascribed: option(Typ.t),
   prev_reuse_map: reuse_map,
   prev_probe_targets: EvalInfo.probe_targets,
   value: DHExp.t,
@@ -167,9 +173,29 @@ let visible_ids = (incr: t('state)): list(Id.t) => {
 /* Ids the UI should paint as "frozen" for a reuse plan / prediction. */
 let frozen_ids = (~incr: t('state)): list(Id.t) => visible_ids(incr);
 
+let equal_projection = (a: projection, b: projection): bool =>
+  switch (a, b) {
+  | (TupleIndex(n1, i1), TupleIndex(n2, i2))
+  | (ListIndex(n1, i1), ListIndex(n2, i2)) => n1 == n2 && i1 == i2
+  | (ConsHead, ConsHead)
+  | (ConsTail, ConsTail) => true
+  | (ConstructorArg(c1), ConstructorArg(c2)) => String.equal(c1, c2)
+  | (TupleLabel(l1), TupleLabel(l2)) => Option.equal(String.equal, l1, l2)
+  | (Ascribed(t1), Ascribed(t2)) => Typ.fast_equal_with_annotations(t1, t2)
+  | (
+      TupleIndex(_) | ListIndex(_) | ConsHead | ConsTail | ConstructorArg(_) |
+      TupleLabel(_) |
+      Ascribed(_),
+      TupleIndex(_) | ListIndex(_) | ConsHead | ConsTail | ConstructorArg(_) |
+      TupleLabel(_) |
+      Ascribed(_),
+    ) =>
+    false
+  };
+
 let equal_provenance = (a: provenance, b: provenance): bool =>
   Id.equal(a.source, b.source)
-  && Poly.equal(a.path, b.path)
+  && List.equal(equal_projection, a.path, b.path)
   && Poly.equal(a.flag, b.flag);
 
 let make_clean = (reuse_map: reuse_map): reuse_map =>
@@ -281,7 +307,7 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
       ]
     | Parens(p)
     | Projector(_, p) => go(path, p)
-    | Asc(p, _) => go([Ascribed, ...path], p)
+    | Asc(p, t) => go([Ascribed(t), ...path], p)
     | TupLabel(label, p) => go([TupleLabel(pat_label(label)), ...path], p)
     | Ap(ctr, p) =>
       switch (Pat.ctr_name(ctr)) {
@@ -323,27 +349,18 @@ let update_maps_after_binding =
   with_pat_provenance(~source_id, ~flag, pat, reuse_map);
 };
 
-/* The incremental cache works only outside calls: no entry is recorded,
-   reused, or used to update the reuse map inside a function call. Every
-   site that depends on this rule asks this predicate (reuse_check below;
-   Evaluator's eval_1 for body_reuse_map, eval_4_reuse's shortcut and
-   eval_5_state_merge's isolated state for entries to record and replay),
-   so changing the rule here changes it everywhere. */
-let caches_here = (call_stack: CallStack.t): bool =>
-  List.is_empty(call_stack);
-
 let reuse_check =
     (
-      ~call_stack: CallStack.t,
       ~prev: t('state),
       ~reuse_map: reuse_map,
       ~eval_info: EvalInfo.t,
+      ~ascribed: option(Typ.t),
       ~id: Id.t,
     )
     : option(entry('state)) => {
   open OptUtil.Syntax;
 
-  let* () = Option.some_if(caches_here(call_stack) && !is_empty(prev), ());
+  let* () = Option.some_if(!is_empty(prev), ());
   let* entry = Id.Map.find(prev.entries, id);
   let* info = EvalInfo.find_opt(id, eval_info);
 
@@ -357,6 +374,16 @@ let reuse_check =
   let elab_same =
     Exp.fast_equal_with_annotations(entry.prev_elab, info.elab_term);
   let* () = Option.some_if(elab_same, ());
+
+  let* () =
+    Option.some_if(
+      Option.equal(
+        Typ.fast_equal_with_annotations,
+        entry.prev_ascribed,
+        ascribed,
+      ),
+      (),
+    );
 
   let* () =
     Option.some_if(
