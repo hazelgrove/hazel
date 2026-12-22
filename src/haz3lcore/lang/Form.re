@@ -945,3 +945,12 @@ let remold_candidates = (label: Label.t, sort: Sort.t): list((t, Sort.t)) =>
   base_candidates(label)
   |> List.filter(~f=((_, m): (t, Mold.t)) => m.out == sort)
   |> List.map(~f=((id, _)) => (id, sort));
+
+/* Like remold_candidates, but compound forms only: a single token never
+ * resolves to an atomic form (a variable) here. Segment.remold_tile uses it
+ * to give an incomplete tile the form its present shards spell. */
+let remold_candidates_compound =
+    (label: Label.t, sort: Sort.t): list((t, Sort.t)) =>
+  compound_defs(label)
+  |> List.filter(~f=((_, m): (family, Mold.t)) => Sort.equal(m.out, sort))
+  |> List.map(~f=((fam, _)) => (Compound(fam), sort));

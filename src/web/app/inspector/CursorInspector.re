@@ -1686,7 +1686,7 @@ let resize_grip = (): Node.t => {
     let h =
       max(60, min(int_of_float(bottom^ -. y), int_of_float(bottom^)));
     panel_height := Some(h);
-    switch (JsUtil.get_elem_by_id_opt("ci-expanded")) {
+    switch (Util.JsUtil.get_elem_by_id_opt("ci-expanded")) {
     | Some(elem) =>
       Js.Unsafe.coerce(elem)##.style##.height :=
         Js.string(string_of_int(h) ++ "px")
@@ -1700,7 +1700,7 @@ let resize_grip = (): Node.t => {
     ();
   };
   let handle_mousedown = _ => {
-    switch (JsUtil.get_elem_by_id_opt("ci-expanded")) {
+    switch (Util.JsUtil.get_elem_by_id_opt("ci-expanded")) {
     | Some(elem) => bottom :=  elem##getBoundingClientRect##.bottom
     | None => ()
     };

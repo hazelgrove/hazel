@@ -153,6 +153,16 @@ let twin = (ty: Typ.t): Typ.t =>
         },
     ty,
   );
+/* consistent_by_hash with the computation it remembers, as the evaluator
+   passes it. */
+let by_hash = (a, b) =>
+  Ascriptions.consistent_by_hash(a, b, () =>
+    switch (Typ.unroll(b)) {
+    | Some(b') => Ascriptions.unrolled_consistent(Ctx.empty, a, b')
+    | None => false
+    }
+  );
+
 let remembered_is_direct =
   QCheck_alcotest.to_alcotest(
     QCheck.Test.make(
@@ -342,13 +352,13 @@ let tests = (
           bool,
           "consistent, computed",
           true,
-          Ascriptions.consistent_by_hash(a, b),
+          by_hash(a, b),
         );
         check(
           bool,
           "inconsistent, computed",
           false,
-          Ascriptions.consistent_by_hash(a, sum([("A", None)])),
+          by_hash(a, sum([("A", None)])),
         );
       },
     ),

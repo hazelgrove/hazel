@@ -40,7 +40,7 @@ let typ_infos = (src: string): list(Info.typ) =>
 
 let var_info = (src, name) =>
   switch (
-    List.find(typ_infos(src), ~f=(t: Info.typ) => t.user_term.term == Var(name))
+    List.find(typ_infos(src), ~f=(t: Info.typ) => t.user_term.term == Var(TyVar.of_written(name)))
   ) {
   | Some(t) => t
   | None => fail("no type " ++ name ++ " in " ++ src)

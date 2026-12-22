@@ -56,7 +56,7 @@ let declared_width_at = (info: ProjectorBase.info, llname: string): int =>
   switch (info.statics) {
   | Some(InfoExp(exp)) =>
     switch (Ctx.lookup_livelit(exp.ctx, llname)) {
-    | Some(ll) => ll.size.horizontal
+    | Some(ll) => ll.shape.horizontal
     | None => failwith("livelit not in ctx: " ++ llname)
     }
   | _ => failwith("no expression statics at the projector")

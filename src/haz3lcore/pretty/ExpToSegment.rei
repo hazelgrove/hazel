@@ -104,3 +104,4 @@ let any_to_projector_segment:
   Segment.t;
 let collect_shard_masks:
   Language.Any.t => Util.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask);
+let should_add_space: (string, string) => bool;

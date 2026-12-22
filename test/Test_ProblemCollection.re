@@ -473,6 +473,7 @@ let semi_arms = (src: string) => {
          | Tile(t) => Haz3lcore.Tile.is_semi(t) ? Some(t) : None
          | Grout(_)
          | Projector(_)
+         | Splice(_)
          | Secondary(_) => None
          }
        );

@@ -48,3 +48,4 @@ let mold_of: (t, Sort.t) => Mold.t;
 let classify_label: (Sort.t, Label.t) => (t, Sort.t);
 let parens_form: Sort.t => (t, Sort.t);
 let remold_candidates: (Label.t, Sort.t) => list((t, Sort.t));
+let remold_candidates_compound: (Label.t, Sort.t) => list((t, Sort.t));
