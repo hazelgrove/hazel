@@ -6,80 +6,23 @@ open Language;
 /* The term-shape helpers are in their own unsealed module so tests can
    reach them; M below is sealed by the Projector signature. */
 module Shape = {
-  /* The statics at the projector's id describe the Projector node itself,
-     and a slide's ^^livelit(...) invoke adds a Parens layer, so look
-     through both (Exp.strip_wrappers). This is the single definition of
-     what a livelit application looks like: get_model and init go through
-     it, and replace_in_exp below matches the same shape. */
-  let livelit_app = (e: Exp.t): option((string, Exp.t)) =>
-    switch (Exp.strip_wrappers(e).term) {
-    | Ap(_dir, { term: LivelitName(llname), _ }, model) =>
-      Some((llname, model))
-    | Ap(_)
-    /* The peel above never leaves a Parens or a Projector on top; they are
-       listed only so the match is exhaustive. */
-    | Parens(_)
-    | Projector(_)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | DrvQuote(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Fun(_)
-    | TypFun(_)
-    | Tuple(_)
-    | Label(_)
-    | ExplicitNonlabel
-    | TupLabel(_)
-    | Dot(_)
-    | LivelitName(_)
-    | Var(_)
-    | Let(_)
-    | Theorem(_)
-    | ProofObject(_)
-    | Forall(_)
-    | FixF(_)
-    | TyAlias(_)
-    | Use(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | If(_)
-    | Seq(_)
-    | Test(_)
-    | HintedTest(_)
-    | Filter(_)
-    | Closure(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | BuiltinFun(_)
-    | Match(_)
-    | TupleExtension(_)
-    | Asc(_)
-    | Module(_)
-    | ModuleExp(_) => None
-    };
+  /* The one definition of what a livelit application looks like: its name,
+     its model, and how to rebuild the term around another model.
 
-  /* Rebuild the term with the model replaced, keeping the wrapper layers
-     that livelit_app looked through. */
-  let replace_in_exp =
-      (updated_model_term: TermBase.Exp.t, exp: TermBase.Exp.t)
-      : option(TermBase.Exp.t) => {
-    let (core, rewrap) = Exp.split_wrappers(exp);
+     The statics at the projector's id describe the Projector node itself,
+     and a slide's ^^livelit(...) invoke adds a Parens layer, so look
+     through both (Exp.split_wrappers) and put them back when rebuilding. */
+  let split_livelit_app =
+      (e: Exp.t): option((string, Exp.t, Exp.t => Exp.t)) => {
+    let (core, rewrap) = Exp.split_wrappers(e);
     switch (core.term) {
-    | Ap(dir, { term: LivelitName(_), _ } as name, _model) =>
-      Some(
+    | Ap(dir, { term: LivelitName(llname), _ } as name, model) =>
+      let with_model = new_model =>
         rewrap({
           ...core,
-          term: Ap(dir, name, updated_model_term),
-        }),
-      )
+          term: Ap(dir, name, new_model),
+        });
+      Some((llname, model, with_model));
     | Ap(_)
     /* The peel above never leaves a Parens or a Projector on top; they are
        listed only so the match is exhaustive. */
@@ -131,6 +74,18 @@ module Shape = {
     | ModuleExp(_) => None
     };
   };
+
+  let livelit_app = (e: Exp.t): option((string, Exp.t)) =>
+    Option.map(split_livelit_app(e), ~f=((llname, model, _)) =>
+      (llname, model)
+    );
+
+  let replace_in_exp =
+      (updated_model_term: TermBase.Exp.t, exp: TermBase.Exp.t)
+      : option(TermBase.Exp.t) =>
+    Option.map(split_livelit_app(exp), ~f=((_, _, with_model)) =>
+      with_model(updated_model_term)
+    );
 
   let replace_model_term =
       (updated_model_term: TermBase.Exp.t, start_term: TermBase.Any.t)
