@@ -33,3 +33,7 @@ let apply_slots: (t, list(option(t))) => option(t);
 let of_param_count: int => t;
 
 let to_string: t => string;
+
+/* [name], a type function of kind [kind], applied to as many arguments as it
+   takes, for a message to give as an example: `T(Int, Int)`. */
+let example_application: (~name: string, t) => string;

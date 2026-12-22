@@ -28,7 +28,9 @@ type tpat_shadow_src =
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type tpat_var_err =
   | Other
-  | NotCapitalized;
+  | NotCapitalized
+  /* Where a type parameter is bound, rather than an alias. */
+  | NotAParameter;
 [@deriving (show({ with_path: false }), sexp, yojson, variants)]
 type t =
   | BuiltinError(error_builtin)

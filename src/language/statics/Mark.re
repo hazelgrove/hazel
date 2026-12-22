@@ -37,7 +37,9 @@ type tpat_shadow_src =
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type tpat_var_err =
   | Other
-  | NotCapitalized;
+  | NotCapitalized
+  /* Where a type parameter is bound, rather than an alias. */
+  | NotAParameter;
 
 /* NOTE: Declaration order is load-bearing.
    The priority of a mark (for cursor inspector / error printer selection)

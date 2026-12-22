@@ -66,20 +66,9 @@ let plain = (text: string): token => {
   tag: None,
 };
 
-/* The tokens of the inspector's view of [info], in order. A link's target
-   is read by clicking it, and the click must go no further than the link:
-   the view is also shown inside things that are themselves clicked. */
-let inspect = (info: Info.t): list(token) => {
-  let injected = ref([]);
-  let globals =
-    Web.Globals.Model.{
-      ...init(~settings=Web.Settings.Model.init, ()),
-      inject_global: action => {
-        injected := [action, ...injected^];
-        Ui_effect.Ignore;
-      },
-    };
-  let view =
+/* The inspector's view of [info]. */
+let view = (~globals: Web.Globals.t, info: Info.t): H.t =>
+  (
     switch (info) {
     | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
       Web.CursorInspector.typ_view(
@@ -108,6 +97,22 @@ let inspect = (info: Info.t): list(token) => {
     | InfoMPat(_)
     | Secondary(_) =>
       fail("only the inspector's expression and type views are tested")
+    }
+  )
+  |> H.unsafe_convert_exn;
+
+/* The tokens of the inspector's view of [info], in order. A link's target
+   is read by clicking it, and the click must go no further than the link:
+   the view is also shown inside things that are themselves clicked. */
+let inspect = (info: Info.t): list(token) => {
+  let injected = ref([]);
+  let globals =
+    Web.Globals.Model.{
+      ...init(~settings=Web.Settings.Model.init, ()),
+      inject_global: action => {
+        injected := [action, ...injected^];
+        Ui_effect.Ignore;
+      },
     };
   let jumps_to = (link: H.t): Id.t => {
     injected := [];
@@ -158,7 +163,7 @@ let inspect = (info: Info.t): list(token) => {
           : go(~jumps_to=link, child)
       );
     };
-  go(~jumps_to=None, H.unsafe_convert_exn(view));
+  go(~jumps_to=None, view(~globals, info));
 };
 
 /* The id of the binder of type [name] that is bound where [name] already
@@ -949,6 +954,68 @@ let tests = (
           "M . I + N + C ( Int )",
           String.concat(~sep=" ", List.map(inspect(info), ~f=t => t.text)),
         );
+      },
+    ),
+    test_case(
+      "a type function's message gives as many arguments as it takes",
+      `Quick,
+      () => {
+        let shows = (example, src) => {
+          let info = find(infos(src), ~f=Info.is_error);
+          let globals =
+            Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
+          let text = H.inner_text(view(~globals, info));
+          check(bool, src ++ ": " ++ text, true, in_order([example], text));
+        };
+        shows("T(Int)", "type F(a) = [a] in let x : F = ? in x");
+        shows("T(Int, Int)", "type F(a, b) = (a, b) in let x : F = ? in x");
+        shows(
+          "T(Int)(Int, Int)",
+          "type F = abs a -> abs b, c -> (a, b, c) in let x : F = ? in x",
+        );
+      },
+    ),
+    test_case(
+      "a mistaken type parameter is not taken for an alias",
+      `Quick,
+      () => {
+        let label = src =>
+          List.filter_map(infos(src), ~f=info =>
+            switch (info) {
+            | InfoTPat({ marks: [DuplicateVar(_), ..._], _ }) =>
+              Some(Info.cls_label(info))
+            /* Only the repeated parameters are sought. */
+            | _ => None
+            }
+          );
+        let both = ["Type parameter", "Type parameter"];
+        check(
+          list(string),
+          "T(a, a)",
+          both,
+          label("type T(a, a) = a in ?"),
+        );
+        check(
+          list(string),
+          "poly a, a",
+          both,
+          label("let x : poly a, a -> a = ? in x"),
+        );
+        let marks = src =>
+          List.concat_map(infos(src), ~f=info =>
+            switch (info) {
+            | InfoTPat({ marks, _ }) => marks
+            /* Only marks on type names are sought. */
+            | _ => []
+            }
+          );
+        let mark = testable(Mark.pp, equal_mark);
+        let shows = (err, src) =>
+          check(list(mark), src, [TPatNotAVar(err)], marks(src));
+        shows(NotAParameter, "type T(1) = Int in ?");
+        shows(NotAParameter, "let x : poly 1 -> Int = ? in x");
+        shows(NotAParameter, "typfun 1 -> 2");
+        shows(NotCapitalized, "type 1 = Int in ?");
       },
     ),
     test_case(

@@ -100,3 +100,12 @@ let rec to_string = (kind: t): string =>
     ++ ") -> "
     ++ to_string(result)
   };
+
+let rec example_application = (~name: string, kind: t): string =>
+  switch (kind) {
+  | Unknown
+  | Type => name
+  | Arrow(args, result) =>
+    let args = String.concat(~sep=", ", List.map(args, ~f=_ => "Int"));
+    example_application(~name=name ++ "(" ++ args ++ ")", result);
+  };

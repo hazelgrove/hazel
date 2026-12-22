@@ -5093,6 +5093,11 @@ and utpat_to_info_map =
         }
       }
     | Tuple(_) => ([], Some(Message.Default))
+    | Invalid(_)
+    | MultiHole(_) when !at_alias_head => (
+        [TPatNotAVar(NotAParameter)],
+        None,
+      )
     | Invalid(_) => ([TPatNotAVar(NotCapitalized)], None)
     | MultiHole(_) => ([TPatNotAVar(Other)], None)
     };

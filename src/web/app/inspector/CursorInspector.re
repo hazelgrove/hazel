@@ -616,7 +616,7 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
     ]
   | Variant(name, sum_ty) => [
       view_typ_name(~globals, name),
-      text("is a sum type constuctor of type"),
+      text("is a sum type constructor of type"),
       view_type(sum_ty),
     ]
   | TypeUnderdetermined(underdetermined) =>
@@ -636,7 +636,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
       text("Expected a type, found a type function of kind "),
       code(TypKind.to_string(actual)),
       text("; apply it to type arguments, e.g. "),
-      code("T(Int)"),
+      code(TypKind.example_application(~name="T", actual)),
     ]
   | TypKindMismatch({ expected, actual }) => [
       text("Expected kind "),
@@ -1267,6 +1267,11 @@ let tpat_view =
       switch (m) {
       | TPatNotAVar(NotCapitalized) =>
         div_err([text("Must begin with a capital letter")])
+      | TPatNotAVar(NotAParameter) =>
+        div_err([
+          text("Expected a type parameter, a name such as"),
+          code("a"),
+        ])
       | TPatNotAVar(Other) => div_err([text("Expected an alias")])
       | TPatShadowsType(name, BaseTyp) =>
         div_err([

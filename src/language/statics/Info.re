@@ -238,9 +238,20 @@ let cls_label = (info: t): string =>
     | UnOp(op, _) => Operators.show_unop(op)
     | _ => Cls.show(cls)
     }
-  | (TPat(Var) as cls, InfoTPat({ message, _ })) =>
+  | (TPat(Var) as cls, InfoTPat({ message, marks, _ })) =>
     switch (message) {
     | Some(TPatOk(TypeParameter(_))) => "Type parameter"
+    /* Only parameters are bound in lists, where one can repeat. */
+    | None
+        when
+          List.exists(
+            marks,
+            ~f=
+              fun
+              | Mark.DuplicateVar(_) => true
+              /* Only that mark is sought. */
+              | _ => false,
+          ) => "Type parameter"
     | Some(TPatOk(TypeAlias(_))) => "Type alias"
     /* Only a type parameter or alias is named by its role; any other status
        keeps the class name. */
