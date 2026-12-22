@@ -217,7 +217,8 @@ your branch.
 `.github/workflows/extended-tests.yml` runs **nightly against `dev`**, replaying
 the whole suite with new seeds and QCheck's counts multiplied (see the [test
 README](test/README.md)) to shake out properties that fail only on rare seeds.
-It gates nothing; each failing property gets an issue of its own.
+It gates nothing; `.github/scripts/report-extended.js` files an issue per failing
+property.
 
 `.github/workflows/perf-report.yml` runs on **ready-for-review pull requests
 into `dev`**: the advisory **Performance report** check, comparing the head
