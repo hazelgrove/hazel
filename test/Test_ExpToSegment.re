@@ -340,17 +340,31 @@ let tests = (
     }),
     /* A name after `.` that isn't a label keeps its parens, and the `let`
        elaboration makes of a module binding prints as one. */
-    test_case("A projection of a variable keeps its parens", `Quick, () =>
-      check(
-        string,
-        "t.(x)",
-        "t. (x)",
-        print_seg(
-          exp_to_segment(
-            IdTagged.FreshGrammar.Exp.(dot(var("t"), var("x"))),
-          ),
-        ),
-      )
+    test_case(
+      "Names after a dot keep parentheses unless they are labels",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        let project = rhs => dot(var("t"), rhs);
+        let check_rhs = (rhs, text, parsed_rhs) => {
+          let printed = print_seg(exp_to_segment(project(rhs)));
+          check(Alcotest.string, text, text, printed);
+          let expected = project(parsed_rhs);
+          Test_MakeTerm.exp_check(expected, printed);
+          Test_Menhir.menhir_matches(expected, printed);
+        };
+        let enclosed = e => multi_hole([Exp(parens(e))]);
+        check_rhs(var("x"), "t. (x)", enclosed(var("x")));
+        let c = constructor("C", None);
+        check_rhs(c, "t. (C)", enclosed(c));
+        /* Built-ins read back as variables until evaluation resolves them. */
+        check_rhs(
+          builtin_fun("float_mod"),
+          "t. (float_mod)",
+          enclosed(var("float_mod")),
+        );
+        check_rhs(label("C"), "t.C", label("C"));
+      },
     ),
     test_case(
       "An elaborated module binding prints as one",
