@@ -425,6 +425,20 @@ let test_unknown_typed_root_is_not_an_error =
     {|let n : ? = 1 in let y : n.T = 2 in y|},
   );
 
+/* A type path binds tighter than `->` and `,`, so a function between
+   module types needs no parentheses (#2493/F51). */
+let test_type_paths_in_function_type =
+  no_marks_test(
+    "A function type between type paths needs no parentheses",
+    {|let a = { type T = Int } in let f : a.T -> a.T = fun x -> x in f(1)|},
+  );
+
+let test_type_paths_in_tuple_type =
+  no_marks_test(
+    "A tuple of type paths, and a path through a sub-module, need no parentheses",
+    {|let a = { type T = Int; module b = { type U = Int } } in let f : (a.T, a.b.U) -> a.b.U = fun (x, y) -> y in f(1, 2)|},
+  );
+
 let test_signature_literal_in_use_path =
   no_marks_test(
     "A signature literal's type member names a `use` mode",
@@ -3748,6 +3762,8 @@ let tests = (
     test_type_alias,
     test_bare_expression,
     test_module_access,
+    test_type_paths_in_function_type,
+    test_type_paths_in_tuple_type,
     test_module_complex_expression,
     test_bound_module_member_access,
     test_module_in_let_def,

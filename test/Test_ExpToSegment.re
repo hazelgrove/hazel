@@ -650,6 +650,14 @@ let tests = (
         ],
       )
     ),
+    /* A type path binds tighter than `->` and `,`, as in the Menhir
+       grammar (#2493/F51) */
+    test_case("ProdProjection - in a function type", `Quick, () => {
+      type_equivalent_to_make_term("a.T -> a.b.T")
+    }),
+    test_case("ProdProjection - in a tuple type", `Quick, () => {
+      type_equivalent_to_make_term("(a.T, a.b.T)")
+    }),
     test_case("ProdProjection - basic product type", `Quick, () => {
       type_equivalent_to_make_term("(a=Int, b=String).a")
     }),
