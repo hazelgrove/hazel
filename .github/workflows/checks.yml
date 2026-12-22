@@ -68,6 +68,10 @@ jobs:
       - name: Test the CI check planner
         run: node --test .github/scripts/plan-checks.test.js
 
+      # Offline and about a second; stubs bisect-ppx-report and needs node.
+      - name: Test the coverage report script
+        run: bash .github/scripts/test-write-coverage-report.sh
+
       # No --auto-promote: a misformatted commit should fail, not be rewritten
       # into a checkout that is then thrown away.
       - name: Check formatting
