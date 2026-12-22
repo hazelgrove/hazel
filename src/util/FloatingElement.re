@@ -204,7 +204,8 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
       let base_top =
         switch (edge_y) {
         | Some("bottom") => bottom
-        | _ => top
+        | Some(_)
+        | None => top
         };
       let raw_top = base_top +. local_top;
       let viewport_top =
@@ -223,7 +224,8 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
       let base_left =
         switch (get_data_string(el, "anchor-edge-x")) {
         | Some("right") => right
-        | _ => left
+        | Some(_)
+        | None => left
         };
       let viewport_left = base_left +. local_left;
       let visible =
@@ -232,7 +234,8 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
           switch (min_top, get_data_string(el, "local-bottom")) {
           | (Some(y), Some(bottom)) =>
             Float.(base_top + float_of_string(bottom) >= y)
-          | _ => true
+          | (None, _)
+          | (_, None) => true
           }
         );
       el##.style##.top := Js.string(sprintf("%fpx", viewport_top));
