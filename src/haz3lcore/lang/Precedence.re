@@ -46,8 +46,7 @@ let type_binder = 15;
 // ======== PATTERNS =========
 // ======= EXPRESSIONS =======
 
-// $_____ (dot is now defined above the TYPES section so it can bind
-// tighter than the type-level postfix `T(Int)`).
+// $_____
 let ap = 23;
 // _____(x)
 // 5 : _____

@@ -3265,6 +3265,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   };
 }
 and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
+  let (@) = concat_segment(~secondary=settings.secondary);
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
   /* Use settings-aware concatenation and form building */
   switch (tpat |> IdTagged.term_of) {

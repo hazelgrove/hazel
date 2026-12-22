@@ -128,9 +128,41 @@ let make = (~only_injective=false, name, prop) =>
     ),
   );
 
+/* Families that each lead to the one before them, of which none is a loop. */
+let family_chain =
+  List.init(30, ~f=i =>
+    Printf.sprintf("type F%d(a) = Fst(F%d(a), F%d(a)) in ", i + 1, i, i + 1)
+  )
+  |> String.concat
+  |> Printf.sprintf(
+       "type Fst(a, b) = a in type F0(a) = Fst(a, F0(a)) in %slet x : F30([Int]) = [] in x",
+     );
+
+/* A curried family applied to itself, 2^5 deep. */
+let curried_nest =
+  List.init(5, ~f=i =>
+    Printf.sprintf("type A%d(z) = A%d(A%d(z)) in ", i + 1, i, i)
+  )
+  |> String.concat
+  |> Printf.sprintf(
+       "type Fst(a, b) = a in type C = abs a -> abs b -> Fst(a, C(a)(b)) in type A0(z) = C(z)(Int) in %stype D(z) = A5([D(z)]) in let x : D(Int) = [] in x",
+     );
+
 let tests = (
   "Statics.TypeLoops",
   [
+    /* Deciding each family twice would double the work at every one. */
+    Alcotest.test_case(
+      "a chain of families is decided in one pass", `Quick, () =>
+      List.iter([family_chain, curried_nest], ~f=src =>
+        Alcotest.check(
+          Alcotest.int,
+          src,
+          0,
+          List.length(errors(statics(parse_menhir_exp(src)))),
+        )
+      )
+    ),
     /* So `x : T` cannot carry a value from one base type to another. */
     make(
       "a type without holes is consistent with at most one base type",

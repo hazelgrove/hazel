@@ -2049,14 +2049,16 @@ let max_family_unfoldings = 64;
 /* A recursive family at arguments, `(rec L -> abs a -> body)(arg)`, with
    the head unrolled just once, even when the body is non-uniformly
    recursive. Only consumes the arguments already present on the spine. The
-   head must be contractive. */
+   head must be contractive. What a curried family gives at its first
+   arguments may have to be reduced to be a type function of the next:
+   `type R = abs a -> Pair([R(a)(a)])` where `type Pair(x) = abs b -> (x, b)`. */
 let unfold_contractive_spine =
-    ({ head, binder, body, args }: recursive_spine): option(t) =>
+    (ctx: Ctx.t, { head, binder, body, args }: recursive_spine): option(t) =>
   switch (args) {
   | [] => None
   | [_, ..._] =>
     List.fold(args, ~init=Some(subst(head, binder, body)), ~f=(acc, arg) =>
-      Option.bind(acc, ~f=fn => beta(fn, arg))
+      Option.bind(acc, ~f=fn => beta(weak_head_normalize(ctx, fn), arg))
     )
   };
 
@@ -2067,14 +2069,43 @@ let non_contractive = (ctx: Ctx.t, ty: t): option(TPat.t) => {
           (~unfoldings, ~bound: list((TyVar.t, TPat.t)), ctx: Ctx.t, ty: t)
           : option(TPat.t) => {
     let ty = weak_head_normalize(ctx, ty);
-    switch (term_of(ty)) {
-    | Rec(tp, body) =>
+    /* The definition of a recursive type under its binder, at the arguments
+       of a family. The binder stays abstract, so this one step both finds a
+       loop through the family and follows its head into the arguments. Those
+       are outside its scope and may mention its name, as in `C(C(Int))`, so
+       it is renamed apart from them. */
+    let enter = (~unfoldings, binder, body, args) => {
+      let (tp, body) =
+        switch (args, TPat.tyvar_of_utpat(binder)) {
+        | ([_, ..._], Some(name)) =>
+          let free =
+            List.concat_map([body, ...args], ~f=free_vars(~bound=[]));
+          let fresh =
+            TyVar.fresh(
+              ~taken=
+                x =>
+                  is_bound(ctx, x) || List.mem(free, x, ~equal=TyVar.equal),
+              name,
+            );
+          (
+            TPat.rename(fresh, binder),
+            subst(Var(fresh) |> temp, binder, body),
+          );
+        | ([], _)
+        | (_, None) => (binder, body)
+        };
       let (ctx, tp, body) = under_binder(ctx, tp, body);
       let named =
         TPat.tyvar_of_utpat(tp)
-        |> Option.map(~f=x => (x, tp))
+        |> Option.map(~f=x => (x, binder))
         |> Option.to_list;
-      go(~unfoldings, ~bound=named @ bound, ctx, body);
+      List.fold(args, ~init=body, ~f=(fn, arg) =>
+        TypParamAp(fn, arg) |> temp
+      )
+      |> go(~unfoldings, ~bound=named @ bound, ctx);
+    };
+    switch (term_of(ty)) {
+    | Rec(tp, body) => enter(~unfoldings, tp, body, [])
     | Var(x) => List.Assoc.find(bound, x, ~equal=TyVar.equal)
     /* a recursive family `rec L -> abs a -> L(…)` reaches its own
        binder through the type function and the application head */
@@ -2082,21 +2113,14 @@ let non_contractive = (ctx: Ctx.t, ty: t): option(TPat.t) => {
       let (ctx, _, body) = under_binder(ctx, tp, body);
       go(~unfoldings, ~bound, ctx, body);
     | TypParamAp(fn, _) =>
-      switch (go(~unfoldings, ~bound, ctx, fn)) {
-      | Some(tp) => Some(tp)
-      /* The callee has a head, which may be its argument:
+      switch (recursive_spine(ty)) {
+      | Some({ binder, _ }) when unfoldings >= max_family_unfoldings =>
+        Some(binder)
+      /* The head may be an argument:
          `type G(a) = Fst(a, G(a)) in type F = G(F)`. */
-      | None =>
-        switch (recursive_spine(ty)) {
-        | Some({ binder, _ }) when unfoldings >= max_family_unfoldings =>
-          Some(binder)
-        | Some(spine) =>
-          Option.bind(
-            unfold_contractive_spine(spine),
-            ~f=go(~unfoldings=unfoldings + 1, ~bound, ctx),
-          )
-        | None => None
-        }
+      | Some({ binder, body, args, _ }) =>
+        enter(~unfoldings=unfoldings + 1, binder, body, args)
+      | None => go(~unfoldings, ~bound, ctx, fn)
       }
     | Parens(_)
     | Projector(_)
@@ -2166,7 +2190,7 @@ let unroll = (ctx: Ctx.t, ty: t): option(t) =>
 
 let unfold_spine = (ctx: Ctx.t, spine: recursive_spine): option(t) =>
   Option.is_some(non_contractive(ctx, spine.head))
-    ? None : unfold_contractive_spine(spine);
+    ? None : unfold_contractive_spine(ctx, spine);
 
 let unfold_family = (ctx: Ctx.t, ty: t): option(t) =>
   Option.bind(recursive_spine(ty), ~f=unfold_spine(ctx));

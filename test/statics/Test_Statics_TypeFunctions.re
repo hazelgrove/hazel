@@ -1109,5 +1109,18 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
         },
       )
     ),
+    /* R is a type function of its second argument only once the
+       alias in its body is expanded. */
+    test_case(
+      "a curried family whose body is an application unfolds", `Quick, () =>
+      List.iter(
+        [
+          {|type Pair(x) = abs b -> (x, b) in type R = abs a -> Pair([R(a)(a)]) in let v : R(Int)(Bool) = ([], true) in let (_, b) = v in b|},
+          {|type Two(x) = abs b -> + A(x) + B(b) in type R = abs a -> Two([R(a)(a)]) in let v : R(Int)(Bool) = B(true) in case v | A(_) => false | B(b) => b end|},
+        ],
+        ~f=src =>
+        no_errors(src, src)
+      )
+    ),
   ],
 );

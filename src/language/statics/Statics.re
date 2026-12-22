@@ -2136,13 +2136,7 @@ and uexp_to_info_map_core =
         | None => (ty_body, []) /* invalid name matches with no free type variables. */
         | Some(name) =>
           let binders = TPat.binders_of(name);
-          let args =
-            switch (Typ.term_of(arg_ty)) {
-            | TypTuple(ts) => ts
-            /* Only a `TypTuple` supplies several arguments; any other type is
-               one. */
-            | _ => [arg_ty]
-            };
+          let args = TypDeferral.slots(arg_ty);
           let (n_expected, n_actual) = (
             List.length(binders),
             List.length(args),
