@@ -69,25 +69,14 @@ let tests = (
 /* Small-step and big-step must agree. Takes a thunk so counterexamples with
    no surface syntax can be built as terms. */
 let check_confluence = (~name, mk_uexp) =>
-  test_case(
-    name,
-    `Quick,
-    () => {
-      let elab = elaborate(mk_uexp());
-      switch (
-        Evaluator.evaluate_and_limit(
-          ~env=Builtins.env_init,
-          ~step_limit=1000,
-          elab,
-        ),
-        full_small_step_reduction(~step_limit=1000, elab),
-      ) {
-      | (LimitedCompleted((big, _)), LimitedCompleted((small, _))) =>
-        check(testable_core_exp, "small step and big step agree", small, big)
-      | _ =>
-        fail("Expected both evaluators to complete within the step limit")
-      };
-    },
+  test_case(name, `Quick, () =>
+    check_evaluator_stepper_consistent(
+      ~step_limit=1000,
+      ~testable=testable_core_exp,
+      ~msg="small step and big step agree",
+      ~require_comparison=true,
+      mk_uexp(),
+    )
   );
 
 let confluence_regression_test = (~name, src) =>
