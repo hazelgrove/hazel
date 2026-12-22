@@ -729,15 +729,17 @@ let get_local_storage = (key: string): option(string) =>
   | _ => None
   };
 
-let set_css_variable = (name: string, value: string) => {
-  let doc = Dom_html.document;
-  let root = doc##.documentElement;
-  let style: Js.t(Dom_html.cssStyleDeclaration) = root##.style;
+let set_css_variable = (name: string, value: string) =>
+  /* No document under Node (the test runner). */
+  if (Js.Optdef.test(Js.Unsafe.global##.document)) {
+    let doc = Dom_html.document;
+    let root = doc##.documentElement;
+    let style: Js.t(Dom_html.cssStyleDeclaration) = root##.style;
 
-  let _ =
-    style##setProperty(Js.string(name), Js.string(value), Js.undefined);
-  ();
-};
+    let _ =
+      style##setProperty(Js.string(name), Js.string(value), Js.undefined);
+    ();
+  };
 let prompt = (message: string, default: string): option(string) => {
   Js.Opt.to_option(
     Dom_html.window##prompt(Js.string(message), Js.string(default)),

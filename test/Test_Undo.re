@@ -366,6 +366,30 @@ let tests = (
       },
     ),
     test_case(
+      "undo and redo keep the settings filter",
+      `Quick,
+      () => {
+        let m0 = mk_model();
+        let m1 = apply(m0, insert("1"));
+        let m2 = apply(m1, Globals(SetSettingsFilter("probe")));
+        let m3 = apply(m2, undo);
+        check(
+          string,
+          "undo kept the filter",
+          "probe",
+          m3.current.globals.settings_filter,
+        );
+        let m4 = apply(m3, Globals(SetSettingsFilter("")));
+        let m5 = apply(m4, redo);
+        check(
+          string,
+          "redo kept the cleared filter",
+          "",
+          m5.current.globals.settings_filter,
+        );
+      },
+    ),
+    test_case(
       "undo keeps the visible rows within the same editor",
       `Quick,
       () => {

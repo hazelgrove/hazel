@@ -109,10 +109,9 @@ module Model = {
     export_persistent: unit => unit,
   };
 
-  let init =
-      (~settings=Settings.Model.init, ~font_metrics=FontMetrics.init, ()) => {
+  let init = (~settings=Settings.Model.init, ()) => {
     settings,
-    font_metrics,
+    font_metrics: FontMetrics.init,
     meta_down: false,
     visible_rows: None,
     settings_filter: "",

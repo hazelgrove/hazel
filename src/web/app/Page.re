@@ -38,8 +38,40 @@ module Model = {
     | Config(_) => None
     };
 
-  let reset = (~font_metrics=?, ()) => {
-    let globals = Globals.Model.init(~font_metrics?, ());
+  /* Keep what belongs to the live page (font metrics, held modifiers,
+     viewport culling range, settings filter) when replacing the whole
+     model — on undo/redo, import, log import, or crash recovery. The
+     culling range belongs to the live editor, so it is kept only when the
+     new state shows the same editor; otherwise it is reset to None for
+     Main.seed_visible_rows to re-measure, as Page.Update.update_model does
+     on a slide or mode switch. */
+  let keep_environment = (~from: t, state: t): t => {
+    let (f, g) = (from.globals, state.globals);
+    let visible_rows =
+      String.equal(
+        Editors.Model.editor_key(from.editors),
+        Editors.Model.editor_key(state.editors),
+      )
+        ? f.visible_rows : None;
+    FontMetrics.equal(f.font_metrics, g.font_metrics)
+    && Bool.equal(f.meta_down, g.meta_down)
+    && Option.equal(Globals.VisibleRows.equal, visible_rows, g.visible_rows)
+    && String.equal(f.settings_filter, g.settings_filter)
+      ? state
+      : {
+        ...state,
+        globals: {
+          ...g,
+          font_metrics: f.font_metrics,
+          meta_down: f.meta_down,
+          visible_rows,
+          settings_filter: f.settings_filter,
+        },
+      };
+  };
+
+  let reset = () => {
+    let globals = Globals.Model.init();
     let settings = globals.settings;
     let instructor_mode = globals.settings.instructor_mode;
     let editors =
@@ -329,7 +361,7 @@ module Update = {
       /* the imported color scheme: the theme is applied at startup, not
          by whichever mode is open */
       ConfigurationMode.apply_theme_at_startup();
-      Store.load() |> return;
+      Store.load() |> Model.keep_environment(~from=model) |> return;
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {

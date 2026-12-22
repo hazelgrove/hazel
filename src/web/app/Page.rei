@@ -12,7 +12,8 @@ module Model: {
   /* The current lesson's reference panel, if in Tutorial and it has one. */
   let tutorial_reference_of:
     Editors.Model.t => option(TutorialReferencePanel.context);
-  let reset: (~font_metrics: FontMetrics.t=?, unit) => t;
+  let keep_environment: (~from: t, t) => t;
+  let reset: unit => t;
 };
 module Store: {
   let load: unit => Model.t;

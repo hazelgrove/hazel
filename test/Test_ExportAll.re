@@ -243,6 +243,217 @@ let share_params_need_text = () => {
   );
 };
 
+let page_update = (action: Page.Update.t, page: Page.Model.t): Page.Model.t =>
+  Page.Update.update(
+    ~import_log=_ => (),
+    ~get_log_and=_ => (),
+    ~schedule_action=_ => (),
+    action,
+    page,
+  ).
+    model;
+
+let measured_metrics: FontMetrics.t = {
+  row_height: 24.5,
+  col_width: 9.6,
+};
+let scrolled_rows: Globals.VisibleRows.t = {
+  first: 10,
+  last: 50,
+};
+
+let with_live_environment = (page: Page.Model.t): Page.Model.t =>
+  page
+  |> page_update(Globals(SetFontMetrics(measured_metrics)))
+  |> page_update(Globals(SetMetaDown(true)))
+  |> page_update(Globals(SetSettingsFilter("probe")))
+  |> page_update(Globals(UpdateVisibleRows(scrolled_rows)));
+
+let check_live_environment =
+    (
+      ~label: string,
+      ~expect_rows: option(Globals.VisibleRows.t),
+      g: Globals.t,
+    ) => {
+  check(
+    bool,
+    label ++ ": font metrics survive",
+    true,
+    FontMetrics.equal(g.font_metrics, measured_metrics),
+  );
+  check(bool, label ++ ": held modifier survives", true, g.meta_down);
+  check(
+    string,
+    label ++ ": settings filter survives",
+    "probe",
+    g.settings_filter,
+  );
+  check(
+    bool,
+    label ++ ": visible rows",
+    true,
+    Option.equal(Globals.VisibleRows.equal, g.visible_rows, expect_rows),
+  );
+};
+
+let import_all_keeps_environment = () => {
+  HazelDB.kv_clear();
+  let data = export() |> Export.yojson_of_all |> Yojson.Safe.to_string;
+
+  /* Same editor key (default Tutorial slide 0): visible rows survive too. */
+  let same_editor = Page.Store.load() |> with_live_environment;
+  let after_same =
+    same_editor |> page_update(Globals(FinishImportAll(Some(data))));
+  check_live_environment(
+    ~label="FinishImportAll (same editor)",
+    ~expect_rows=Some(scrolled_rows),
+    after_same.globals,
+  );
+
+  /* Different editor key (Scratch -> imported Tutorial): visible rows reset
+     so Main.seed_visible_rows re-measures for the incoming editor. */
+  let other_editor =
+    Page.Store.load()
+    |> page_update(Editors(SwitchMode(Scratch)))
+    |> with_live_environment;
+  check(
+    bool,
+    "switched to a different editor before import",
+    true,
+    !
+      String.equal(
+        Editors.Model.editor_key(other_editor.editors),
+        Editors.Model.editor_key(same_editor.editors),
+      ),
+  );
+  let after_other =
+    other_editor |> page_update(Globals(FinishImportAll(Some(data))));
+  check_live_environment(
+    ~label="FinishImportAll (different editor)",
+    ~expect_rows=None,
+    after_other.globals,
+  );
+};
+
+let log_import_keeps_environment = () => {
+  HazelDB.kv_clear();
+  let data =
+    Export.yojson_of_all({
+      settings: "",
+      explainThisModel: "",
+      scratch: "",
+      tutorial: "",
+      exercise: "",
+      documentation: "",
+      configuration: "",
+      log: "()",
+    })
+    |> Yojson.Safe.to_string;
+  let run_log_import = (page: Page.Model.t): Page.Model.t =>
+    Logged.Update.update(
+      ~import_log=_ => (),
+      ~get_log_and=_ => (),
+      ~schedule_action=_ => (),
+      Globals(Log(FinishImport(Some(data)))),
+      {
+        current: {
+          current: page,
+          undo_stack: [],
+          redo_stack: [],
+        },
+        future_log: [],
+        past_log: [],
+        replay_messages: [],
+        replay_toggle: false,
+      },
+    ).
+      model.
+      current.
+      current;
+
+  /* Already on the reset target editor: visible rows survive. */
+  let same_editor = Page.Model.reset() |> with_live_environment;
+  let after_same = run_log_import(same_editor);
+  check(
+    string,
+    "log import stayed on the same editor",
+    Editors.Model.editor_key(same_editor.editors),
+    Editors.Model.editor_key(after_same.editors),
+  );
+  check_live_environment(
+    ~label="Log FinishImport (same editor)",
+    ~expect_rows=Some(scrolled_rows),
+    after_same.globals,
+  );
+
+  /* On a different mode (Scratch): reset moves to Tutorial, so visible rows
+     reset to None. */
+  let other_editor =
+    Page.Store.load()
+    |> page_update(Editors(SwitchMode(Scratch)))
+    |> with_live_environment;
+  let after_other = run_log_import(other_editor);
+  check_live_environment(
+    ~label="Log FinishImport (different editor)",
+    ~expect_rows=None,
+    after_other.globals,
+  );
+};
+
+let restore_last_known_good_keeps_environment = () => {
+  HazelDB.kv_clear();
+  let wrap = (page: Page.Model.t): Logged.Model.t => {
+    current: {
+      current: page,
+      undo_stack: [],
+      redo_stack: [],
+    },
+    future_log: [],
+    past_log: [],
+    replay_messages: [],
+    replay_toggle: false,
+  };
+  let restore = (~good: Page.Model.t, ~current: Page.Model.t): Page.Model.t => {
+    CrashHandling.last_known_good := Some(wrap(good));
+    CrashHandling.current_exception := Some(CrashHandling.View("boom"));
+    let result =
+      CrashHandling.Update.update(
+        ~import_log=_ => (),
+        ~get_log_and=_ => (),
+        ~schedule_action=_ => (),
+        Globals(RestoreLastKnownGood),
+        { model: wrap(current) },
+      ).
+        model.
+        model.
+        current.
+        current;
+    CrashHandling.last_known_good := None;
+    result;
+  };
+
+  /* Snapshot captured before font measurement (default 10x10 metrics) on the
+     same editor: recovery keeps the live metrics, modifier, filter and rows. */
+  let good_same = Page.Store.load();
+  let current = Page.Store.load() |> with_live_environment;
+  let restored_same = restore(~good=good_same, ~current);
+  check_live_environment(
+    ~label="RestoreLastKnownGood (same editor)",
+    ~expect_rows=Some(scrolled_rows),
+    restored_same.globals,
+  );
+
+  /* Snapshot on a different editor: visible rows reset to None. */
+  let good_other =
+    Page.Store.load() |> page_update(Editors(SwitchMode(Scratch)));
+  let restored_other = restore(~good=good_other, ~current);
+  check_live_environment(
+    ~label="RestoreLastKnownGood (different editor)",
+    ~expect_rows=None,
+    restored_other.globals,
+  );
+};
+
 let tests = (
   "ExportAll",
   [
@@ -280,6 +491,21 @@ let tests = (
       "Share on a derivation slide removes the share params",
       `Quick,
       share_params_need_text,
+    ),
+    test_case(
+      "FinishImportAll keeps live page environment",
+      `Quick,
+      import_all_keeps_environment,
+    ),
+    test_case(
+      "Log FinishImport keeps live page environment",
+      `Quick,
+      log_import_keeps_environment,
+    ),
+    test_case(
+      "RestoreLastKnownGood keeps live page environment",
+      `Quick,
+      restore_last_known_good_keeps_environment,
     ),
   ],
 );

@@ -66,8 +66,7 @@ module Model: {
       Yojson.Safe.t,
     export_persistent: unit => unit,
   };
-  let init:
-    (~settings: Settings.Model.t=?, ~font_metrics: FontMetrics.t=?, unit) => t;
+  let init: (~settings: Settings.Model.t=?, unit) => t;
   let load: unit => t;
   let save: t => unit;
 };

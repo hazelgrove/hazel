@@ -41,6 +41,23 @@ module Update = {
   [@deriving (sexp, yojson)]
   type t = Logged.Update.t;
 
+  let keep_environment = (~from: Model.state, state: Model.state): Model.state => {
+    let page =
+      Page.Model.keep_environment(
+        ~from=from.current.current,
+        state.current.current,
+      );
+    phys_equal(page, state.current.current)
+      ? state
+      : {
+        ...state,
+        current: {
+          ...state.current,
+          current: page,
+        },
+      };
+  };
+
   let update =
       (
         ~import_log,
@@ -65,7 +82,8 @@ module Update = {
       | Some(good_model) =>
         clear_last_exception();
         clear_current_exception();
-        Model.{ model: good_model } |> Updated.return_quiet;
+        Model.{ model: keep_environment(~from=model.model, good_model) }
+        |> Updated.return_quiet;
       | None =>
         /* No known-good state (e.g. first render crashed).
            Redirect to #debug so the user can reset. */
@@ -130,7 +148,7 @@ module Update = {
       let msg = Exn.to_string(exn);
       print_endline("CrashHandling: Caught exception in calculate: " ++ msg);
       set_current_exception(Calculate(msg));
-      previous_model;
+      { model: keep_environment(~from=model.model, previous_model.model) };
     };
 };
 
