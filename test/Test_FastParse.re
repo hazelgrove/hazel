@@ -401,6 +401,66 @@ let rejected = (name, txt) =>
     )
   });
 
+/* A letter typed directly before a member that follows an open form is a
+   piece of its own, and the member stays one. */
+let typed_before_member = (opened, member) =>
+  test_case(
+    "a letter typed before `"
+    ++ member
+    ++ "`, after an open `"
+    ++ opened
+    ++ "`",
+    `Quick,
+    () => {
+      let z =
+        Test_Editing.perform(
+          Test_TabDispatch.padding_zipper(
+            "let m = {\n  " ++ opened ++ ";\n  ¦" ++ member ++ "\n} in m.c",
+          ),
+          [Insert("x")],
+        );
+      check(
+        bool,
+        "the letter is a tile",
+        true,
+        String.is_substring(
+          show_tiles(Zipper.unselect_and_zip(z)),
+          ~substring=";:Exp  x:",
+        ),
+      );
+      let (_, elab) =
+        Language.Statics.mk(
+          Language.CoreSettings.on,
+          Language.Builtins.ctx_init(Some(Int)),
+          MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+        );
+      let (value, _) =
+        Language.Evaluator.evaluate(~env=Language.Builtins.env_init, elab);
+      check(
+        bool,
+        "the program is 3",
+        true,
+        Language.Equality.syntactic.exp(
+          value,
+          Language.IdTagged.FreshGrammar.Exp.int(3),
+        ),
+      );
+    },
+  );
+
+/* Edits that leave a form without its first delimiter while its last is
+   also missing. Test_Editing.perform fails if the result has no term. */
+let first_delimiter_broken = (marked, action: Action.t) =>
+  test_case(
+    Action.show(action) ++ " at " ++ String.escaped(marked),
+    `Quick,
+    () => {
+      let start = Test_TabDispatch.padding_zipper(marked);
+      let _: Zipper.t = Test_Editing.perform(start, [action]);
+      ();
+    },
+  );
+
 let tests = (
   "FastParse",
   [
@@ -683,6 +743,25 @@ let tests = (
          the `let` takes the label's `=` instead. Deleting the operator does
          not undo that yet (3216/F13). */
       ~except=["let m = {let a =", "let m = {let a = 1; let p ="],
+    ),
+  ]
+  @ List.concat_map(["(1", "case 1 | _ => 3", "if true", "fun x"], ~f=opened =>
+      List.map(
+        [
+          "let c = 3",
+          "type S = Int;\n  let c = 3",
+          "module N = {let z = 1};\n  let c = 3",
+        ],
+        ~f=typed_before_member(opened),
+      )
+    )
+  @ [
+    first_delimiter_broken("¦type S = Int", Insert("x")),
+    first_delimiter_broken("t¦ype S = Int", Insert("x")),
+    first_delimiter_broken("t¦ype S = Int", Destruct(Local(Left, ByChar))),
+    first_delimiter_broken(
+      "let m = {\n  (1;\n  l¦et c = 3\n} in m.c",
+      Destruct(Local(Left, ByChar)),
     ),
     semantic("case with ctor pats", "case a | Down(x, y) => x | Up => 0 end"),
     rejected("unbalanced brace", "let m = { let a = 1 in m"),
