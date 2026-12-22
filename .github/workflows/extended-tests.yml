@@ -66,9 +66,11 @@ jobs:
             for i in 0 1 2 3; do
               seeds+=" $(( (GITHUB_RUN_ID * 4 + i) % 2147483647 ))"
             done
-          elif ! [[ "$seeds" =~ ^-?[0-9]+$ ]]; then
-            # qcheck would ignore it and pick a random one.
-            echo "::error::The seed must be an integer"
+          elif ! { [[ "$seeds" =~ ^-?[0-9]+$ ]] &&
+                   [ "$seeds" -ge -2147483648 ] && [ "$seeds" -le 2147483647 ]; }; then
+            # qcheck would ignore it and pick a random one. The range is that of
+            # an int in js_of_ocaml.
+            echo "::error::The seed must be a 32-bit integer"
             exit 1
           fi
           factor="$FACTOR_INPUT"
