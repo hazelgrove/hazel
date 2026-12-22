@@ -581,7 +581,8 @@ module Axiom = {
     };
     /* A goal the rule doesn't rewrite, or rewrites leaving a binder
      * unassigned (a bare-variable side matches anything), may still be an
-     * instance of the whole statement, which a forward citation proves. */
+     * instance of the statement or its conclusion, which a forward
+     * citation proves. */
     let ordinary =
       switch (rewrite(rule), hoisted) {
       | (Some(m), _) => Some((rule, m))
@@ -595,15 +596,15 @@ module Axiom = {
       | None => false
       };
     let matched =
-      switch (determined, direction, ProofRule.whole_statement(rule)) {
-      | (false, Direction.Right, Some(whole)) =>
-        switch (rewrite(whole)) {
-        | Some(m) => Some((whole, m))
-        | None => ordinary
-        }
-      | (true, _, _)
-      | (false, Direction.Left, _)
-      | (false, Direction.Right, None) => ordinary
+      switch (determined, direction) {
+      | (false, Direction.Right) =>
+        ProofRule.as_facts(rule)
+        |> List.find_map(~f=fact =>
+             rewrite(fact) |> Option.map(~f=m => (fact, m))
+           )
+        |> Option.first_some(_, ordinary)
+      | (true, _)
+      | (false, Direction.Left) => ordinary
       };
     switch (matched) {
     | None =>

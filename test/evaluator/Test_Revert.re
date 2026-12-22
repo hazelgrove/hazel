@@ -168,6 +168,33 @@ let test_whole_statement_instance = () => {
   );
 };
 
+/* A goal that is an instance of an equation a rule concludes is proved by
+ * citing it where the rule's assumption is in scope. */
+let test_conclusion_instance = () => {
+  let lem = "theorem lem = forall a: Int -> forall b: Int -> a >= b && b >= a ==> a == b proof algebra true end in ";
+  let (pm, proof) =
+    run_named(
+      "t",
+      lem
+      ++ "theorem t = forall x: Int -> forall y: Int -> x >= y && y >= x ==> x == y proof assume h = x >= y && y >= x => rewrite lem end in t",
+    );
+  check_mark_free("an instance of a conclusion", pm, proof);
+  check_proven("an instance of a conclusion: Proven", pm, proof);
+  let (pm, proof) =
+    run_named(
+      "t",
+      lem
+      ++ "theorem t = forall x: Int -> forall y: Int -> x == y proof rewrite lem end in t",
+    );
+  check(
+    list(string),
+    "without its assumption in scope, it is left open",
+    ["x >= y && y >= x"],
+    ProofMap.pending_obligations(pm, proof)
+    |> List.map(~f=(ob: Obligation.t) => print_exp(ob.goal)),
+  );
+};
+
 /* A binder after an assumption is the rule's binder too. */
 let test_binder_after_assumption = () => {
   let (pm, proof) =
@@ -254,6 +281,11 @@ let tests = (
       "citing a fact proves an instance of the whole fact",
       `Quick,
       test_whole_statement_instance,
+    ),
+    test_case(
+      "an instance of a rule's concluding equation is proved",
+      `Quick,
+      test_conclusion_instance,
     ),
     test_case(
       "a binder after an assumption is a binder of the rule",
