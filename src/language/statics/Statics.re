@@ -2278,9 +2278,31 @@ and uexp_to_info_map =
       let m =
         utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m)
         |> snd;
+      let binders = TPat.binders_of(utpat);
       let (ctx_body, utpat) =
         Typ.bind_tpat_abstract(~skip_base=true, ctx, utpat);
       let user_binders = TPat.binders_of(utpat);
+      /* Uses of a written binder find it in ctx by its written name. One that
+         elaboration renamed is used by that very name, and a step can put it
+         under another so renamed: its uses are then renamed with it. */
+      let body = {
+        let renamed_again =
+          List.zip_exn(binders, user_binders)
+          |> List.filter_map(~f=((b, b')) =>
+               switch (TPat.tyvar_of_utpat(b), TPat.tyvar_of_utpat(b')) {
+               | (Some(x), Some(x'))
+                   when
+                     Option.is_none(TyVar.as_written(x))
+                     && !TyVar.equal(x, x') =>
+                 Some((Var(x') |> Typ.temp, b))
+               | (Some(_) | None, Some(_) | None) => None
+               }
+             );
+        switch (List.unzip(renamed_again)) {
+        | ([], _) => body
+        | (names, binders) => DHExp.ty_subst_many(names, binders, body)
+        };
+      };
       let mode_body =
         switch (name_expected_opt) {
         | Some(expected_tpat) =>
