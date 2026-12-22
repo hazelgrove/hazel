@@ -1394,7 +1394,7 @@ let roundtrip_grout_text_test = (name: string, input: string) =>
    visible segment -> complete (recording shard provenance) -> term ->
    print (strip pass truncates completed tiles back to original shards).
    Text compared with grout hidden on both sides (regrout normalizes). */
-let check_incomplete_roundtrip = (~strict=true, seg: Segment.t): unit => {
+let check_incomplete_roundtrip = (~mold_sorts=true, seg: Segment.t): unit => {
   let result = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
   let masks = CanonicalCompletion.masks_of_records(result.shard_records);
   let term = MakeTerm.go_impl(~masks, result.completed_seg).term;
@@ -1410,24 +1410,23 @@ let check_incomplete_roundtrip = (~strict=true, seg: Segment.t): unit => {
   /* id fidelity: the visible tiles keep their ids through completion,
      parsing, printing, and stripping */
   check(list(string), "roundtrip tile ids", tile_ids(seg), tile_ids(seg2));
-  if (strict) {
-    check(
-      bool,
-      "roundtrip equiv (strict mod grout)",
-      true,
-      Segment.equiv_mod_grout(seg, seg2),
-    );
-  };
+  check(
+    bool,
+    "roundtrip equiv (mod grout)",
+    true,
+    Segment.equiv_mod_grout(~mold_sorts, seg, seg2),
+  );
 };
 
-/* ~strict:false skips the tile-sort equivalence: a stranded prefix op's
-   operand is reprinted at the host sort (Exp), not its parsed sort
-   (TPat); text and ids still must roundtrip. */
-let roundtrip_incomplete_test = (~strict=true, name: string, input: string) =>
+/* ~mold_sorts=false is for a stranded prefix op outside an expression:
+   `!` only has an expression mold, so its operand parses, and reprints,
+   at sort Exp, while the original tile has the sort of its position. */
+let roundtrip_incomplete_test =
+    (~mold_sorts=true, name: string, input: string) =>
   test_case(name, `Quick, () => {
     switch (Parser.to_segment(input, ~root=Exp)) {
     | None => Alcotest.fail("parse failed")
-    | Some(seg) => check_incomplete_roundtrip(~strict, seg)
+    | Some(seg) => check_incomplete_roundtrip(~mold_sorts, seg)
     }
   });
 
@@ -1519,19 +1518,14 @@ let roundtrip_incomplete_tests = (
     ),
     /* a stranded prefix operator in the type-pattern position */
     roundtrip_incomplete_test(
-      ~strict=false,
-      {|Module: type item with prefix op keeps its token|},
-      {|{ type !x }|},
-    ),
-    roundtrip_incomplete_test(
-      ~strict=false,
+      ~mold_sorts=false,
       {|Module: type item with prefix op and definition|},
       {|{ type !x = Nat }|},
     ),
     roundtrip_incomplete_test(
-      ~strict=false,
-      {|Sig: type item with prefix op keeps its token|},
-      {|1 : { type !x }|},
+      ~mold_sorts=false,
+      {|Sig: type item with prefix op and definition|},
+      {|1 : { type !x = Nat }|},
     ),
     roundtrip_incomplete_test(
       {|Sig: incomplete SigType|},

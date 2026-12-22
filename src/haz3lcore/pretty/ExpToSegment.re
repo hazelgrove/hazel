@@ -3239,12 +3239,12 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
         ])
       };
     wrap(tpat, seg);
-  | MultiHole([x]) when op_lexeme(tpat.annotation) != None =>
+  | MultiHole([x]) when Option.is_some(op_lexeme(tpat.annotation)) =>
     /* Stranded prefix op (see MakeTerm's Pre captures) */
     let op = Option.value_exn(op_lexeme(tpat.annotation));
     let+ x = any_to_pretty(~settings, x);
     wrap(tpat, [pre_op_tile(tpat |> TPat.rep_id, Sort.TPat, op), ...x]);
-  | MultiHole([l, r]) when op_lexeme(tpat.annotation) != None =>
+  | MultiHole([l, r]) when Option.is_some(op_lexeme(tpat.annotation)) =>
     /* Unknown infix operator in type-pattern position (see MakeTerm's
        tpat Bin fallthrough) */
     let op = Option.value_exn(op_lexeme(tpat.annotation));
