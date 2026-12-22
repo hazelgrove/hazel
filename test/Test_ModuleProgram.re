@@ -497,6 +497,25 @@ let tests = (
       },
     ),
     test_case(
+      "a caret move in a Mod-rooted editor reuses its term, and its ids",
+      `Quick,
+      () => {
+        let z = zipper(~root=Sort.Mod, "let a = 1; let b = ");
+        let moved =
+          Zipper.unzip(~direction=Right, Zipper.unselect_and_zip(z));
+        check(bool, "the caret moved", false, z == moved);
+        check(
+          bool,
+          "the same term",
+          true,
+          phys_equal(
+            ModuleProgram.body_of_zipper(z),
+            ModuleProgram.body_of_zipper(moved),
+          ),
+        );
+      },
+    ),
+    test_case(
       "a name is a module's when the program can use it",
       `Quick,
       () => {

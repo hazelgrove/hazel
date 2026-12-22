@@ -2062,55 +2062,65 @@ let of_semantic_source =
     },
   );
 
+/* The same for the source of an editor rooted at Mod, a module's body
+   (members, no `in`): it is completed and read inside a ModBody tile, so its
+   term is the Exp Module(items), the items carrying the editor's own ids,
+   and the braces a fresh one. */
+let of_module_source =
+  Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly,
+    ~cache_size_bound=16,
+    (seg: Segment.t) => {
+      let result =
+        CanonicalCompletion.complete_segment_deep(
+          ~sort=Sort.Exp,
+          [mod_body_tile(seg)],
+        );
+      let masks = CanonicalCompletion.masks_of_records(result.shard_records);
+      /* the snapshot describes the editor's own segment, so without the
+         braces */
+      let completed =
+        switch (result.completed_seg) {
+        | [Tile({ children: [inner], _ })] => inner
+        /* completion adds shards to the one ModBody tile it is given and
+           takes nothing away, so there is no other shape to unwrap */
+        | completed => completed
+        };
+      let made = go_impl(~masks, result.completed_seg);
+      /* A body with nothing written in it (whitespace, comments, and the
+         empty editor's own hole) is the empty module, not a module of one
+         hole */
+      let nothing_written =
+        List.for_all(seg, ~f=(p: Piece.t) =>
+          Piece.is_secondary(p) || Piece.is_grout(p)
+        );
+      (
+        nothing_written
+          ? {
+            ...made,
+            term: {
+              ...made.term,
+              term: Module([]),
+            },
+          }
+          : made,
+        {
+          source: seg,
+          completed,
+        },
+      );
+    },
+  );
+
 let from_zip_for_sem_with_completion = (z: Zipper.t, ~root: Sort.t) => {
   /* Semantic terms come from the canonical completion of the visible
    * segment (caret-independent, provenance-recorded), replacing the
    * old caret-sensitive missing-shard dump. Completion runs at Exp.
-   * An editor rooted at Mod holds a module body (members, no `in`): it
-   * is completed and read inside a ModBody tile, so its term is the
-   * Exp Module(items), the items carrying the editor's own ids, and
-   * the braces a fresh one. Every other root is read as Exp. */
+   * An editor rooted at Mod holds a module body; every other root is
+   * read as Exp. */
   let seg = semantic_source(z);
   switch (root) {
-  | Sort.Mod =>
-    let result =
-      CanonicalCompletion.complete_segment_deep(
-        ~sort=Sort.Exp,
-        [mod_body_tile(seg)],
-      );
-    let masks = CanonicalCompletion.masks_of_records(result.shard_records);
-    /* the snapshot describes the editor's own segment, so without the
-       braces */
-    let completed =
-      switch (result.completed_seg) {
-      | [Tile({ children: [inner], _ })] => inner
-      /* completion adds shards to the one ModBody tile it is given and
-         takes nothing away, so there is no other shape to unwrap */
-      | completed => completed
-      };
-    let made = go_impl(~masks, result.completed_seg);
-    /* A body with nothing written in it (whitespace, comments, and the
-       empty editor's own hole) is the empty module, not a module of one
-       hole */
-    let nothing_written =
-      List.for_all(seg, ~f=(p: Piece.t) =>
-        Piece.is_secondary(p) || Piece.is_grout(p)
-      );
-    (
-      nothing_written
-        ? {
-          ...made,
-          term: {
-            ...made.term,
-            term: Module([]),
-          },
-        }
-        : made,
-      {
-        source: seg,
-        completed,
-      },
-    );
+  | Sort.Mod => of_module_source(seg)
   /* a root says what an editor holds, and only a module body is not an
      expression, or completed as one */
   | _ => of_semantic_source(seg)
@@ -2122,7 +2132,7 @@ let from_zip_for_sem_with_completion = (z: Zipper.t, ~root: Sort.t) => {
    completion and MakeTerm (Tutorial's stitch does, on every calculate).
    Results are whole-program terms and maps, hence the small bound. This
    outer memo only saves a repeat semantic_source on an equal zipper; the
-   caret-move win comes from of_semantic_source. root is part of the key:
+   caret-move win comes from the memos on the source. root is part of the key:
    an editor rooted at Mod is read inside a ModBody tile. */
 let from_zip_for_sem_with_completion = {
   let memo =
