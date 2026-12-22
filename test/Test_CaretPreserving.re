@@ -109,6 +109,36 @@ let tests = [
     ],
   ),
   (
+    "CaretPreserving: a selection that is lost leaves the caret at its focus",
+    [
+      dedents(
+        ~name="focus on the right",
+        "foo +§ 1\n ¦ + bar",
+        "foo + 1\n¦+ bar",
+      ),
+      prettifies(
+        ~name="focus on the left",
+        "let ¦ x §=  foo in\nx",
+        "let¦ x = foo in\nx",
+      ),
+      prettifies(
+        ~name="focus inside a word",
+        "let x = f¦oo §  + bar in\nx",
+        "let x = f¦oo + bar in\nx",
+      ),
+      dedents(
+        ~name="focus inside a delimiter",
+        "if ab then§\n  1\n  el¦se 2",
+        "if ab then§\n1\nel¦se 2",
+      ),
+      dedents(
+        ~name="focus inside a delimiter, on the right of a lost start",
+        "if ab then\n § 1\n  el¦se 2",
+        "if ab then\n1\nel¦se 2",
+      ),
+    ],
+  ),
+  (
     "CaretPreserving: formatting an unfinished program",
     [
       formats(

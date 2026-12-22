@@ -75,10 +75,10 @@ let is_token = (p: Piece.t, tok: token): bool => {
    RIGHT edge grows leftward to the first token; at the LEFT edge (a
    selection abutting buffer end has no right neighbor to track)
    grows rightward to the last token. An offset inside a token is only good
-   for that token, so unless both ends' tokens are where they should be,
-   nothing is selected. */
+   for that token, so unless both ends' tokens are where they should be, this
+   is None. */
 let restore_selection =
-    (z: Zipper.t, anchor_info: selection_anchor_info): Zipper.t => {
+    (z: Zipper.t, anchor_info: selection_anchor_info): option(Zipper.t) => {
   let {
     focus: focus_init,
     cursor_edge,
@@ -104,29 +104,25 @@ let restore_selection =
     let* p = Selection.focus_piece(z.selection);
     is_token(p, far) ? Some(z) : grow_to_far(step, z);
   };
-  let restored = {
-    open OptUtil.Syntax;
-    let* start =
-      switch (near) {
-      | None => Some(z)
-      | Some(near) =>
-        let+ at_near = move_to_near(near, z);
-        /* Space that the transform put there was not selected */
-        space_before_near ? z : at_near;
-      };
+  open OptUtil.Syntax;
+  let* start =
+    switch (near) {
+    | None => Some(z)
+    | Some(near) =>
+      let+ at_near = move_to_near(near, z);
+      /* Space that the transform put there was not selected */
+      space_before_near ? z : at_near;
+    };
+  let+ z =
     Zipper.set_focus(start, grow_direction) |> Zipper.extend(grow_to_far);
-  };
-  switch (restored) {
-  | None => Zipper.Caret.set(Outer, z)
-  | Some(z) => {
-      ...z,
-      selection: {
-        ...z.selection,
-        focus: focus_init,
-        anchor_caret,
-        smart_rounded,
-      },
-    }
+  {
+    ...z,
+    selection: {
+      ...z.selection,
+      focus: focus_init,
+      anchor_caret,
+      smart_rounded,
+    },
   };
 };
 
@@ -284,92 +280,73 @@ let places = (z: t): list(place) => {
   );
 };
 
-/* Reposition cursor after a transform, using layered fallback strategy:
+/* The first of the places that can be found, with the cursor there */
+let move_to_place = (z_init: t, z: t): option((t, place)) =>
+  List.find_map(places(z_init), ~f=place =>
+    move_to_token(place.side, place.token, z)
+    |> Option.map(~f=z =>
+         (
+           {
+             ...z,
+             caret: z_init.caret,
+           },
+           place,
+         )
+       )
+  );
+
+/* The selection of z_init in the transformed z, if both its ends are found */
+let reselect = (z_init: t, z: t): option(t) =>
+  if (Selection.is_empty(z_init.selection)) {
+    None;
+  } else {
+    open OptUtil.Syntax;
+    let* (z, { cursor_edge, _ }) = move_to_place(z_init, z);
+    let* anchor_info = get_selection_anchor_info(~cursor_edge, z_init);
+    restore_selection(z, anchor_info);
+  };
+
+/* Put the cursor of z_init, which has no selection, in the transformed z,
+   using layered fallback strategy:
    1. Try to find one of the places the cursor was at
    2. If all are gone, find the rightmost "same-segment predecessor" that
       survives
-   3. Fall back to ancestor-based positioning
-
-   Returns (zipper, place), where place is the one found in case 1. */
-let reposition_cursor =
-    (
-      z: t,
-      ~predecessor_ids: Id.Map.t(unit),
-      ~ancestor_ids: list((Id.t, option(int), int)),
-      ~places: list(place),
-      ~caret_init: Caret.t,
-    )
-    : (Zipper.t, option(place)) =>
-  switch (
-    List.find_map(places, ~f=place =>
-      move_to_token(place.side, place.token, z)
-      |> Option.map(~f=z => (z, place))
-    )
-  ) {
-  | Some((z, place)) => (
-      {
-        ...z,
-        caret: caret_init,
-      },
-      Some(place),
-    )
+   3. Fall back to ancestor-based positioning */
+let reposition_cursor = (z_init: t, z: t): t =>
+  switch (move_to_place(z_init, z)) {
+  | Some((z, _)) => z
   | None =>
-    let z = {
-      ...z,
-      caret: Outer,
-    };
-    let z =
-      switch (move_to_predecessor(z, predecessor_ids)) {
-      | Some(z) => z
-      | None =>
-        List.find_map(ancestor_ids, ~f=move_to_id_anc(z))
-        |> Option.value(~default=z)
-      };
-    (z, None);
+    switch (move_to_predecessor(z, collect_predecessor_ids(z_init))) {
+    | Some(z) => z
+    | None =>
+      z_init.relatives.ancestors
+      |> List.map(~f=((anc: Ancestor.t, _sibs)) =>
+           (
+             anc.id,
+             anc.shards |> fst |> List.hd,
+             List.length(fst(anc.children)),
+           )
+         )
+      |> List.find_map(~f=move_to_id_anc(z))
+      |> Option.value(~default=z)
+    }
   };
 
 /* Apply a segment transformation while preserving caret position.
    Saves cursor state, unzips to segment, applies the transform,
-   re-zips, and repositions the cursor using layered fallback. */
-let transform = (z: Zipper.t, f: Segment.t => Segment.t): Zipper.t => {
-  let z_init = z;
-  let caret_init = z.caret;
-  let refractors = z.refractors;
-  let predecessor_ids = collect_predecessor_ids(z);
-  let ancestor_ids =
-    z.relatives.ancestors
-    |> List.map(~f=((anc: Ancestor.t, _sibs)) =>
-         (
-           anc.id,
-           anc.shards |> fst |> List.hd,
-           List.length(fst(anc.children)),
-         )
-       );
-
-  let current_seg = Zipper.unselect_and_zip(z);
-  let new_seg = f(current_seg);
-  let z = Zipper.unzip(~direction=Left, new_seg);
-
+   re-zips, and finds the selection again or, without one, the caret. */
+let transform = (z_init: Zipper.t, f: Segment.t => Segment.t): Zipper.t => {
   let z = {
-    ...z,
-    refractors,
+    ...Zipper.unzip(~direction=Left, f(Zipper.unselect_and_zip(z_init))),
+    refractors: z_init.refractors,
   };
-
-  let (z, place) =
-    reposition_cursor(
-      z,
-      ~predecessor_ids,
-      ~ancestor_ids,
-      ~places=places(z_init),
-      ~caret_init,
-    );
-
-  switch (
-    Option.bind(place, ~f=({ cursor_edge, _ }) =>
-      get_selection_anchor_info(~cursor_edge, z_init)
-    )
-  ) {
-  | Some(anchor_info) => restore_selection(z, anchor_info)
-  | None => z
+  switch (reselect(z_init, z)) {
+  | Some(z) => z
+  /* What cannot stay selected leaves the caret where its focus was */
+  | None =>
+    let z_init =
+      Selection.is_empty(z_init.selection)
+        ? z_init : Move.pre_unselect(Line(Left), z_init);
+    reposition_cursor(z_init, z);
   };
 };
