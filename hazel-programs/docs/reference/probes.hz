@@ -8,12 +8,12 @@
 
 # INTRODUCTION #
 
-# Probe permit a kind of inline evaluation, #
+# Probes permit a kind of inline evaluation, #
 # similar to value hints in Emacs or IntelliJ. #
 
 # You can put one on any expression or pattern to see #
 # the values it takes on during evaluation. Sampled #
-# values are sorted by left-to-right by most-recent. #
+# values are shown from left to right, oldest first. #
 
 # Right-click a cell (or Alt/Option-click it) to open its #
 # menu, which shows the values of the variables in it. #
@@ -29,7 +29,7 @@
 
 # TUTORIAL #
 
-# The expression 10 * 10 below has a probe.  #
+# The expression 10 + 10 below has a probe.  #
 # Its value, 20, is shown in a cell to the right. #
 let chips = ^^probe(10 + 10) in
 
@@ -69,9 +69,9 @@ let ^^probe(pow) = ^^slider(54) ** 2 in
 # have multiple samples. Note the closure counts circles #
 # are all 2, indicating each probe was evaluated twice. #
 # Double click on any sample to show all samples. #
-let celsius = fun ^^probe(farenheit) ->
+let celsius = fun ^^probe(fahrenheit) ->
   # Click to select the cell above reading 72.5 #
-  let diff = ^^probe(farenheit -. 32.) in
+  let diff = ^^probe(fahrenheit -. 32.) in
   # This highlights cells below corresponding to the same #
   # function call: the cells reading 40.5 and 22.5 #
   ^^probe(5./.9. *. diff) in
