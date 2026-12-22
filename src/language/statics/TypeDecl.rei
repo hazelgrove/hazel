@@ -28,5 +28,15 @@ let resolve: (Ctx.t, TPat.t, Typ.t) => option(t);
    own meaning. */
 let bind: (~kind: Ctx.kind=?, Ctx.t, t) => Ctx.t;
 
+/* [ctx], where the alias is bound, extended with the constructors the
+   declaration brings into scope: those of the sum its definition leads to
+   through names, projections, parentheses and `rec` only. A type application
+   on the way stops it, wherever it is met: `type IntOption = Option(Int)`
+   must not hide the polymorphic `Some` behind a monomorphic one, and neither
+   must an alias of `M.IntOption`. An alias of a parameterized family,
+   `type L = M.List`, gets the constructors the family's own definition would
+   give it. */
+let bind_constructors: (Ctx.t, t) => Ctx.t;
+
 /* [ctx] extended with the parameters of a declaration, each abstract. */
 let bind_params: (Ctx.t, list(TPat.t)) => Ctx.t;

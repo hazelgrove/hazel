@@ -113,3 +113,68 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
          typ: Typ.unbound_to_unknown(ctx, typ),
        };
      });
+
+/* The constructors, each with its argument type, and the groups of
+   parameters that quantify them. Every binder on the way is abstract in ctx,
+   so a definition that leads back to itself ends at a variable. */
+let constructors =
+    (ctx: Ctx.t, decl: t): option((list(list(TPat.t)), Typ.sum_map)) => {
+  let rec go = (ctx: Ctx.t, ty: Typ.t) => {
+    let ty = Typ.weak_head_normalize(~apply=false, ctx, ty);
+    switch (Typ.term_of(ty)) {
+    | Sum(ctrs) => Some(([], ctrs))
+    | TypAbs(params, body) =>
+      let (ctx, params, body) = Typ.under_binder(ctx, params, body);
+      go(ctx, body)
+      |> Option.map(~f=((groups, ctrs)) =>
+           ([TPat.binders_of(params), ...groups], ctrs)
+         );
+    | Rec(binder, body) =>
+      let (ctx, binder, body) = Typ.under_binder(ctx, binder, body);
+      go(ctx, body)
+      |> Option.map(~f=((groups, ctrs)) => {
+           /* A family's own constructors refer to it by its name, which is
+              in scope wherever they are. */
+           let by_name =
+             !List.is_empty(groups)
+             && Id.equal(TPat.rep_id(binder), TPat.rep_id(decl.binder));
+           (
+             groups,
+             by_name
+               ? ctrs
+               : ConstructorMap.map(
+                   Option.map(~f=Typ.subst(ty, binder)),
+                   ctrs,
+                 ),
+           );
+         });
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | Var(_)
+    | Parens(_)
+    | Projector(_)
+    | ProdProjection(_)
+    | List(_)
+    | Arrow(_)
+    | TupLabel(_)
+    | ProdExtension(_)
+    | Prod(_)
+    | Poly(_)
+    | ProofOf(_)
+    | Sig(_)
+    | TypTuple(_)
+    | TypParamAp(_) => None
+    };
+  };
+  go(ctx, decl.typ);
+};
+
+let bind_constructors = (ctx: Ctx.t, decl: t): Ctx.t =>
+  switch (constructors(ctx, decl)) {
+  | Some((param_groups, ctrs)) =>
+    Ctx.add_ctrs_with_params(ctx, decl.name, param_groups, ctrs)
+  | None => ctx
+  };

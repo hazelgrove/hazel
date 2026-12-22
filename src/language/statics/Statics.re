@@ -2996,85 +2996,14 @@ and uexp_to_info_map =
           )
           |> snd;
         let ty_def = decl.typ;
-        let ctx_body = TypeDecl.bind(ctx, decl);
+        let ctx_alias = TypeDecl.bind(ctx, decl);
+        let ctx_body = TypeDecl.bind_constructors(ctx_alias, decl);
         /* ctx_def: where the definition's info is read. The alias is in
            scope there, as it was where its names were resolved. */
         let ctx_def =
           switch (decl.meaning) {
           | Plain => TypeDecl.bind(~kind=Abstract, ctx, decl)
-          | Recursive(_) => ctx_body
-          };
-        /* Constructors only for a definition that is itself a sum: an
-           alias of an application, `type IntOption = Option(Int)`, must
-           not shadow `Some`'s polymorphic schema with a monomorphic one. */
-        let rec defines_sum = (ty: Typ.t) =>
-          switch (Typ.term_of(ty)) {
-          | Parens(ty)
-          | Rec(_, ty) => defines_sum(ty)
-          | Sum(_) => true
-          | Unknown(_)
-          | Atom(_)
-          | DrvQuoteTy(_)
-          | Label(_)
-          | ExplicitNonlabel
-          | Var(_)
-          | Projector(_)
-          | ProdProjection(_)
-          | List(_)
-          | Arrow(_)
-          | TupLabel(_)
-          | ProdExtension(_)
-          | Prod(_)
-          | Poly(_)
-          | ProofOf(_)
-          | Sig(_)
-          | TypTuple(_)
-          | TypAbs(_)
-          | TypParamAp(_) => false
-          };
-        let ty_def_inner =
-          switch (Typ.term_of(ty_def)) {
-          | Rec(_, inner) => inner
-          | Unknown(_)
-          | Atom(_)
-          | DrvQuoteTy(_)
-          | Label(_)
-          | ExplicitNonlabel
-          | Var(_)
-          | Parens(_)
-          | Projector(_)
-          | ProdProjection(_)
-          | List(_)
-          | Arrow(_)
-          | TupLabel(_)
-          | ProdExtension(_)
-          | Prod(_)
-          | Sum(_)
-          | Poly(_)
-          | ProofOf(_)
-          | Sig(_)
-          | TypTuple(_)
-          | TypAbs(_)
-          | TypParamAp(_) => ty_def
-          };
-        let (param_groups, def_body) = Typ.typabs_binders(ty_def_inner);
-        let ctrs =
-          switch (param_groups) {
-          /* A definition that is not a sum has no constructors, however many
-             parameters it takes. */
-          | _ when !defines_sum(def_body) => None
-          | [] => Typ.get_sum_constructors(ctx, ty_def)
-          | [_, ..._] =>
-            Typ.get_sum_constructors(
-              TypeDecl.bind_params(ctx_def, List.concat(param_groups)),
-              def_body,
-            )
-          };
-        let ctx_body =
-          switch (ctrs) {
-          | Some(sm) =>
-            Ctx.add_ctrs_with_params(ctx_body, decl.name, param_groups, sm)
-          | None => ctx_body
+          | Recursive(_) => ctx_alias
           };
         let (
           {

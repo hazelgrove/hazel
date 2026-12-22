@@ -583,6 +583,31 @@ let test_ctr_use_from_outside_module =
     },
   );
 
+let test_ctr_through_alias =
+  test_case(
+    "Constructor: a sum given a local name keeps its constructors' definitions",
+    `Quick,
+    () => {
+      let info_map =
+        statics(
+          parse_exp(
+            "module M = { type T = + A + B(Int) } in type T = M.T in case B(0) | B(_) => 1 | A => 2 end",
+          ),
+        );
+      let (def_id, _) = Option.value_exn(find_ctr_def(info_map, "B"));
+      let uses = find_ctr_refs(info_map, "B");
+      check(int, "B is used twice", 2, List.length(uses));
+      List.iter(uses, ~f=((_, use)) =>
+        check(
+          option(string),
+          "binding site of B",
+          Some(Id.to_string(def_id)),
+          Info.get_binding_site(use) |> Option.map(~f=Id.to_string),
+        )
+      );
+    },
+  );
+
 let test_ctr_def_named_like_its_type =
   test_case(
     "Constructor: definition sharing its type's name is not a type reference",
@@ -955,6 +980,7 @@ let tests = (
     test_tvar_does_not_conflate_with_ctr,
     test_ctr_type_directed_disambiguation,
     test_ctr_use_from_outside_module,
+    test_ctr_through_alias,
     test_qualified_type_label_highlight,
     test_qualified_type_label_highlight_parameterized,
     test_ctr_def_named_like_its_type,

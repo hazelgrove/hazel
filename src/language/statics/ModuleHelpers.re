@@ -233,8 +233,12 @@ let rec collect_type_exports =
              switch (TypeDecl.resolve(ctx, tpat, typ)) {
              | Some(decl) =>
                let typ =
+                 /* Applications stay: an alias of the exported type brings no
+                    constructors into scope through one
+                    (TypeDecl.bind_constructors). */
                  Typ.normalize(
                    ~expand=n => List.mem(locals, n, ~equal=TyVar.equal),
+                   ~apply=false,
                    ctx,
                    decl.typ,
                  );

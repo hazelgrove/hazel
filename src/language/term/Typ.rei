@@ -261,14 +261,14 @@ let extend_alias: (Ctx.t, TyVar.t, Id.t, ~typ_kind: TypKind.t=?, t) => Ctx.t;
    steps counts as a loop. */
 let non_contractive: (Ctx.t, t) => option(TPat.t);
 
+/* ctx extended to read [body] under its binder [tp], with the binder and
+   body to read: a binder that shadows is first renamed apart from ctx and
+   from the body. */
+let under_binder: (Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t);
+
 /* Unroll a recursive type until its head is not a Rec; None when it is
    a loop ([non_contractive]). */
 let unroll: (Ctx.t, t) => option(t);
-
-/* The binders of a type function's leading `abs`s and the body under
-   them: `abs a, b -> body` gives ([[a, b]], body) and the curried
-   `abs a -> abs b -> body` gives ([[a], [b]], body). */
-let typabs_binders: t => (list(list(TPat.t)), t);
 
 /* Beta-reduce the type-level application `fn(arg)` when `fn` is a type
    function (looking through parens). */
@@ -309,13 +309,23 @@ let product_extension: (list(t), list(t)) => term;
 let remove_duplicate_labels:
   (~duplicate_labels: list(string), list(t)) => list(t);
 
-let weak_head_normalize: (~rec_counter: int=?, Ctx.t, t) => t;
+/* With [apply] false, only names and projections are followed to the head:
+   a type application is left as written, and so is a projection from one. */
+let weak_head_normalize: (~rec_counter: int=?, ~apply: bool=?, Ctx.t, t) => t;
 
 /* ~expand restricts which alias names get expanded (default: all). Used
    by module lowering to expand only module-LOCAL aliases when a member
-   type escapes its scope, keeping global/builtin aliases compact. */
+   type escapes its scope, keeping global/builtin aliases compact.
+   ~apply is as for weak_head_normalize, throughout the type. */
 let normalize:
-  (~rec_counter: int=?, ~expand: TyVar.t => bool=?, Ctx.t, t) => t;
+  (
+    ~rec_counter: int=?,
+    ~expand: TyVar.t => bool=?,
+    ~apply: bool=?,
+    Ctx.t,
+    t
+  ) =>
+  t;
 
 /* Targeted Sig desugaring: Only converts Sig nodes to Prod (labeled tuples),
    preserving Parens and everything else. Use this instead of normalize when

@@ -1724,37 +1724,6 @@ let extend_alias =
     },
   );
 
-/* The binders of a type function's leading `abs`s and the body under
-   them: `abs a, b -> body` gives ([[a, b]], body) and the curried
-   `abs a -> abs b -> body` gives ([[a], [b]], body). */
-let rec typabs_binders = (ty: t): (list(list(TPat.t)), t) =>
-  switch (term_of(strip_wrappers(ty))) {
-  | TypAbs(p, body) =>
-    let (groups, body) = typabs_binders(body);
-    ([TPat.binders_of(p), ...groups], body);
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | List(_)
-  | Arrow(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | Sum(_)
-  | Prod(_)
-  | ExplicitNonlabel
-  | Label(_)
-  | TupLabel(_)
-  | Parens(_)
-  | Projector(_)
-  | Rec(_)
-  | Poly(_)
-  | ProofOf(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | Sig(_) => ([], ty)
-  };
-
 /* Beta-reduce the type-level application `fn(arg)` when `fn` is a type
    function (looking through parens and projectors, so a folded callee
    applies as a parenthesized one does). A multi-binder
@@ -1921,7 +1890,10 @@ let remove_duplicate_labels =
   List.rev(rev_deduplicated);
 };
 
-let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
+let rec weak_head_normalize =
+        (~rec_counter=0, ~apply=true, ctx: Ctx.t, ty: t): t => {
+  let go = ty =>
+    weak_head_normalize(~rec_counter=rec_counter + 1, ~apply, ctx, ty);
   switch (term_of(ty)) {
   /* Out of fuel the type comes back unreduced. Statics binds aliases so
      they form no cycles: an alias's definition is resolved where it is
@@ -1931,16 +1903,16 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
      as builtins and tests do, and types nested past the cap. */
   | _ when rec_counter > 1000 => ty
   | Parens(t)
-  | Projector(_, t) =>
-    weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t)
+  | Projector(_, t) => go(t)
   | Var(x) =>
     switch (Ctx.lookup_alias(ctx, x)) {
-    | Some(ty) => weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
+    | Some(ty) => go(ty)
     | None => ty
     }
+  | TypParamAp(_) when !apply => ty
   | TypParamAp(fn, arg) =>
     let (_, rewrap) = unwrap(ty);
-    let fn_whnf = weak_head_normalize(~rec_counter=rec_counter + 1, ctx, fn);
+    let fn_whnf = go(fn);
     /* `T(String, _)` is the type function `abs d -> T(String, d)`, a weak
        head normal form, kept over its callee as written. A hole applied
        to arguments, deferred or not, is a hole (`beta`). */
@@ -1973,31 +1945,27 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
     | Some(abs) => abs
     | None =>
       switch (beta(fn_whnf, arg)) {
-      | Some(ty) => weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
+      | Some(ty) => go(ty)
       /* Stuck, or a recursive family at an argument: that is a normal
          form, peered into one step at a time by `unfold_family`. */
       | None => TypParamAp(fn_whnf, arg) |> rewrap
       }
     };
-  | TupLabel({ term: ExplicitNonlabel, _ }, ty) =>
-    weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
-  | ProdProjection(ty, label) =>
-    let (_, rewrap) = unwrap(ty);
-
-    let normalized_ty =
-      weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty);
-
-    (
-      switch (normalized_ty.term, label.term) {
-      | (Prod(tys), Label(l)) =>
-        project_type(tys, l)
-        |> Option.map(
-             ~f=weak_head_normalize(~rec_counter=rec_counter + 1, ctx),
-           )
-      | _ => None // It would be better to do this via a more direct error recovery mechanism in statics
-      }
-    )
-    |> Option.value(~default=Unknown(Internal) |> rewrap);
+  | TupLabel({ term: ExplicitNonlabel, _ }, ty) => go(ty)
+  | ProdProjection(tuple, label) =>
+    let (_, rewrap) = unwrap(tuple);
+    let projected =
+      switch (go(tuple).term, label.term) {
+      | (Prod(tys), Label(l)) => project_type(tys, l) |> Option.map(~f=go)
+      /* An application left as it is blocks the projections from it. */
+      | (TypParamAp(_) | ProdProjection(_) | ProdExtension(_), _) when !apply =>
+        Some(ty)
+      /* Only a product has fields, and only a label names one. It would be
+         better to do this via a more direct error recovery mechanism in
+         statics. */
+      | _ => None
+      };
+    Option.value(projected, ~default=Unknown(Internal) |> rewrap);
   | Prod(ts) =>
     let (_, rewrap) = unwrap(ty);
     let duplicate_labels =
@@ -2011,15 +1979,29 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
   | ProdExtension(t1, t2) =>
     let (_, rewrap) = unwrap(ty);
 
-    let t1 = weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t1);
-    let t2 = weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t2);
-    switch (t1.term, t2.term) {
+    switch (go(t1).term, go(t2).term) {
     | (Prod(tys1), Prod(tys2)) => product_extension(tys1, tys2) |> rewrap
-    | _ =>
-      // It would be better to do this via a more direct error recovery mechanism in statics
-      Unknown(Internal) |> rewrap
+    | (TypParamAp(_) | ProdProjection(_) | ProdExtension(_), _)
+    | (_, TypParamAp(_) | ProdProjection(_) | ProdExtension(_)) when !apply => ty
+    /* Only products extend each other. It would be better to do this via a
+       more direct error recovery mechanism in statics. */
+    | _ => Unknown(Internal) |> rewrap
     };
-  | _ => ty
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Rec(_)
+  | Poly(_)
+  | TypAbs(_)
+  | TypTuple(_)
+  | ProofOf(_)
+  | Sig(_) => ty
   };
 };
 
@@ -2222,8 +2204,9 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
   };
 };
 
-let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t => {
-  let normalize = normalize(~rec_counter=rec_counter + 1, ~expand);
+let rec normalize =
+        (~rec_counter=0, ~expand=_ => true, ~apply=true, ctx: Ctx.t, ty: t): t => {
+  let normalize = normalize(~rec_counter=rec_counter + 1, ~expand, ~apply);
   let (term, rewrap) = unwrap(ty);
   switch (term) {
   /* as in weak_head_normalize */
@@ -2248,7 +2231,7 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
        `T(String, _)` normalizes as `abs d -> T(String, d)` (`beta`). */
     let t1 = normalize(ctx, t1);
     let t2 = normalize(ctx, t2);
-    switch (beta(t1, t2)) {
+    switch (apply ? beta(t1, t2) : None) {
     | Some(ty) => normalize(ctx, ty)
     | None => TypParamAp(t1, t2) |> rewrap
     };
@@ -2263,8 +2246,17 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
       List.is_empty(duplicate_labels)
         ? ts : remove_duplicate_labels(~duplicate_labels, ts);
     Prod(ts) |> rewrap;
-  | ProdProjection(_) => weak_head_normalize(ctx, ty) |> normalize(ctx)
-  | ProdExtension(_) => weak_head_normalize(ctx, ty) |> normalize(ctx)
+  /* One that an application blocks comes back as it is. */
+  | ProdProjection(tuple, label) =>
+    let reduct = weak_head_normalize(~apply, ctx, ty);
+    phys_equal(reduct, ty)
+      ? ProdProjection(normalize(ctx, tuple), label) |> rewrap
+      : normalize(ctx, reduct);
+  | ProdExtension(t1, t2) =>
+    let reduct = weak_head_normalize(~apply, ctx, ty);
+    phys_equal(reduct, ty)
+      ? ProdExtension(normalize(ctx, t1), normalize(ctx, t2)) |> rewrap
+      : normalize(ctx, reduct);
   | TupLabel({ term: ExplicitNonlabel, _ }, ty) => normalize(ctx, ty) // Drop ExplicitNonlabel in normalization
   | TupLabel(label, ty) =>
     TupLabel(normalize(ctx, label), normalize(ctx, ty)) |> rewrap

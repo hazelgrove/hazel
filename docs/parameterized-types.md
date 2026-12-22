@@ -363,6 +363,15 @@ When an expected type is available, such as `Either(Int, Bool)`,
 constructor checking uses the instantiated sum so `A(3)` is checked against
 `Int -> Either(Int, Bool)`.
 
+A type definition brings constructors into scope when it leads to a sum
+through names, projections, parentheses and `rec` only
+(`TypeDecl.bind_constructors`): `type T = M.T` brings those of `M.T`, and
+`type L = M.List` the polymorphic ones of the family. A type application on
+the way stops it, wherever it is met, so that neither
+`type IntOption = Option(Int)` nor an alias of `M.IntOption` hides the
+polymorphic `Some`. For that, a module's exports keep their applications
+unreduced (`Typ.normalize(~apply=false)`).
+
 When several sum types in scope declare a constructor of the same name,
 `ConstructorStaticsHelpers.lookup_ctr_for_ana` picks the entry declared in
 the sum that the expected type denotes (by declaration id), as for
