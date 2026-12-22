@@ -419,6 +419,15 @@ let typed_regressions = (
     typed_case("orphan closer under incomplete parens", "(?\n(]"),
     typed_case("prefix witness: i completes to in", "let x = 1 i 2"),
     typed_case("prefix witness: e completes to else", "if true then 1 e 2"),
+    typed_case("keyword as a label", "x.in"),
+    typed_case("keyword as a label in a tuple type", "1 : (in=Int, x=Int)"),
+    typed_case("space before a constructor's argument", "1 : [+A (Int)]"),
+    typed_case("lines before a constructor's argument", "1 : [+A\n\n(Int)]"),
+    typed_case("two leading pluses in a sum", "1 : [+ +A]"),
+    typed_case("two leading pluses before a longer sum", "1 : [+ +A + B]"),
+    /* Operators that only types have, stranded in an expression */
+    typed_case("arrow between types stranded in an expression", ":]x->x+"),
+    typed_case("leading plus stranded in an expression", "):\n>+)"),
     /* An expression where a type or pattern belongs is kept whole inside a
        hole; the spaces around it must be recorded once, not on both (#3354) */
     typed_case("projected string at typ", "1 : ^^text(\"a\")"),

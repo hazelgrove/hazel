@@ -142,6 +142,23 @@ let op_lexeme = (ann: IdTagged.IdTag.t): option(string) =>
   | _ => None
   };
 
+let sort_of_any = (any: Any.t): Sort.t =>
+  switch (any) {
+  | Exp(_) => Exp
+  | Pat(_) => Pat
+  | TPat(_) => TPat
+  | Typ(_) => Typ
+  | Rul(_) => Rul
+  | Mod(_) => Mod
+  | Sig(_) => Sig
+  | MPat(_) => MPat
+  | Drv(Exp(_)) => Drv(Exp)
+  | Drv(Pat(_)) => Drv(Pat)
+  | Drv(Typ(_)) => Drv(Typ)
+  | Drv(TPat(_)) => Drv(TPat)
+  | Any(_) => Any
+  };
+
 /* Reconstruct an unknown-op tile from its lexeme, mirroring insertion
    molding: a DEFINED token stranded in an unparseable position keeps
    its defined bin mold (the : of `? : ? t ?` keeps Cast's mold);
@@ -149,39 +166,49 @@ let op_lexeme = (ann: IdTagged.IdTag.t): option(string) =>
    the host sort (TokInfix); truly unknown ops the Any-sorted
    max-precedence fallback (Tok at Any). */
 /* Insertion-time sort context is unrecorded, so approximate: host
-   sort, then Exp, then the undefined-token fallbacks. Residual sort
-   drift is absorbed by equiv_mod_grout(~mold_sorts=false). */
+   sort, then Exp, then the sorts of the operands (the -> between two types
+   that ended up in an expression), then the undefined-token fallbacks.
+   Residual sort drift is absorbed by equiv_mod_grout(~mold_sorts=false). */
 let op_form_with =
-    (~shape_filter, ~fallback: (Form.t, Sort.t), sort, op): (Form.t, Sort.t) => {
+    (
+      ~shape_filter,
+      ~fallback: (Form.t, Sort.t),
+      ~operands: list(Any.t),
+      sort,
+      op,
+    )
+    : (Form.t, Sort.t) => {
   let cands =
     Form.base_candidates([op])
     |> List.filter(~f=((_, m): (Form.t, Mold.t)) => shape_filter(m));
-  let at_sort = srt =>
-    List.filter(~f=((_, m): (Form.t, Mold.t)) => m.out == srt, cands);
-  switch (at_sort(sort), at_sort(Sort.Exp)) {
-  | ([(f, m), ..._], _)
-  | ([], [(f, m), ..._]) => (f, m.out)
-  | ([], []) => fallback
-  };
+  [sort, Sort.Exp, ...List.map(operands, ~f=sort_of_any)]
+  |> List.find_map(~f=srt =>
+       List.find(cands, ~f=((_, m): (Form.t, Mold.t)) =>
+         Sort.equal(m.out, srt)
+       )
+     )
+  |> Option.value_map(~default=fallback, ~f=((f, m: Mold.t)) => (f, m.out));
 };
 
-let op_form = (sort, op): (Form.t, Sort.t) =>
+let op_form = (~operands, sort, op): (Form.t, Sort.t) =>
   op_form_with(
     ~shape_filter=Mold.is_infix_op,
     ~fallback=
       Form.is_infix_delimiter_op_prefix(op)
         ? (Form.TokInfix(op), sort) : (Form.Tok(op), Sort.Any),
+    ~operands,
     sort,
     op,
   );
 
 /* Stranded prefix op (the unary - of `? : - ?` on the typ side) */
-let pre_op_form = (sort, op): (Form.t, Sort.t) =>
+let pre_op_form = (~operands, sort, op): (Form.t, Sort.t) =>
   op_form_with(
     ~shape_filter=Mold.is_prefix_op,
     /* no (form, sort) spells a fallback PREFIX mold; Tok at Any is
        the unmolded stand-in */
     ~fallback=(Form.Tok(op), Sort.Any),
+    ~operands,
     sort,
     op,
   );
@@ -195,10 +222,11 @@ let op_tile_of = (id, (form, sort): (Form.t, Sort.t)): Piece.t =>
     children: [],
   });
 
-let op_tile = (id, sort, op): Piece.t => op_tile_of(id, op_form(sort, op));
+let op_tile = (~operands, id, sort, op): Piece.t =>
+  op_tile_of(id, op_form(~operands, sort, op));
 
-let pre_op_tile = (id, sort, op): Piece.t =>
-  op_tile_of(id, pre_op_form(sort, op));
+let pre_op_tile = (~operands, id, sort, op): Piece.t =>
+  op_tile_of(id, pre_op_form(~operands, sort, op));
 
 /* The precedence at which the i-th operand of a MultiHole is
    parenthesized: that of the operator printed next to it. A hole
@@ -207,7 +235,7 @@ let pre_op_tile = (id, sort, op): Piece.t =>
    that op's tile, so its operands bind at the tile mold's nibs; every
    other hole prints concave grout (`⧖`) between its operands. */
 let hole_operand_precedence =
-    (ann: IdTagged.IdTag.t, sort: Sort.t, xs: list('a))
+    (ann: IdTagged.IdTag.t, sort: Sort.t, xs: list(Any.t))
     : (int => Precedence.t) => {
   /* Atoms sit at Precedence.max and never need parens, so an op molded
      there (an unknown op, Form.unmolded_mold) or with no operand slot (a
@@ -220,14 +248,29 @@ let hole_operand_precedence =
   let nibs = ((form, sort)) => Form.mold_of(form, sort).nibs;
   switch (op_lexeme(ann), xs) {
   | (Some(op), [_]) =>
-    let (_, r) = nibs(pre_op_form(sort, op));
+    let (_, r) = nibs(pre_op_form(~operands=xs, sort, op));
     (_ => nib_precedence(r));
   | (Some(op), [_, _]) =>
-    let (l, r) = nibs(op_form(sort, op));
+    let (l, r) = nibs(op_form(~operands=xs, sort, op));
     (i => nib_precedence(i == 0 ? l : r));
   | _ => (_ => Precedence.concave_grout)
   };
 };
+
+/* The lexeme of a label in a place only a label can be. A keyword written
+   there without quotes (`x.in`) stays so only in a print that keeps the
+   text as it was: laid out anew, or moved, an enclosing form could take it
+   as its delimiter. */
+let label_lexeme =
+    (~settings: Settings.t, ann: IdTagged.IdTag.t, label: string)
+    : option(string) =>
+  switch (
+    settings.use_literal_lexemes ? ann.lexeme : None,
+    settings.secondary,
+  ) {
+  | (Some(l), AutoFormat) when String.equal(l, label) => None
+  | (lexeme, AutoFormat | PreserveExact) => lexeme
+  };
 
 let quoted_label_lexeme =
     (~settings: Settings.t, ann: IdTagged.IdTag.t, label: string): string =>
@@ -2125,15 +2168,18 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | MultiHole([x]) when Option.is_some(op_lexeme(exp.annotation)) =>
     /* Stranded prefix op (see MakeTerm's Pre captures) */
     let op = Option.value_exn(op_lexeme(exp.annotation));
-    let+ x = any_to_pretty(~settings, x);
-    wrap(exp, [pre_op_tile(exp |> Exp.rep_id, Sort.Exp, op), ...x]);
+    let+ x' = any_to_pretty(~settings, x);
+    wrap(
+      exp,
+      [pre_op_tile(~operands=[x], exp |> Exp.rep_id, Sort.Exp, op), ...x'],
+    );
   | MultiHole([l, r]) when Option.is_some(op_lexeme(exp.annotation)) =>
     /* Unknown infix operator (see MakeTerm's exp Bin fallthrough) */
     let op = Option.value_exn(op_lexeme(exp.annotation));
     let id = exp |> Exp.rep_id;
-    let+ l = any_to_pretty(~settings, l)
-    and+ r = any_to_pretty(~settings, r);
-    wrap(exp, l @ [op_tile(id, Sort.Exp, op)] @ r);
+    let+ l' = any_to_pretty(~settings, l)
+    and+ r' = any_to_pretty(~settings, r);
+    wrap(exp, l' @ [op_tile(~operands=[l, r], id, Sort.Exp, op)] @ r');
   | MultiHole(es) =>
     // TODO: Add optional newlines
     let+ es = es |> List.map(~f=any_to_pretty(~settings)) |> all;
@@ -2288,7 +2334,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
           label_to_pretty(
             ~label_format=settings.label_format,
             ~label_only_position=true,
-            ~lexeme=settings.use_literal_lexemes ? l.annotation.lexeme : None,
+            ~lexeme=label_lexeme(~settings, l.annotation, l'),
             Sort.Exp,
             l',
             l |> Exp.rep_id,
@@ -2334,7 +2380,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
           label_to_pretty(
             ~label_format=settings.label_format,
             ~label_only_position=true,
-            ~lexeme=settings.use_literal_lexemes ? l.annotation.lexeme : None,
+            ~lexeme=label_lexeme(~settings, l.annotation, l'),
             Sort.Exp,
             l',
             l |> Exp.rep_id,
@@ -2814,7 +2860,7 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
           label_to_pretty(
             ~label_format=settings.label_format,
             ~label_only_position=true,
-            ~lexeme=settings.use_literal_lexemes ? l.annotation.lexeme : None,
+            ~lexeme=label_lexeme(~settings, l.annotation, l'),
             Sort.Pat,
             l',
             l |> Pat.rep_id,
@@ -2873,16 +2919,19 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
   | MultiHole([x]) when Option.is_some(op_lexeme(pat.annotation)) =>
     /* Stranded prefix op (see MakeTerm's Pre captures) */
     let op = Option.value_exn(op_lexeme(pat.annotation));
-    let+ x = any_to_pretty(~settings, x);
-    wrap(pat, [pre_op_tile(pat |> Pat.rep_id, Sort.Pat, op), ...x]);
+    let+ x' = any_to_pretty(~settings, x);
+    wrap(
+      pat,
+      [pre_op_tile(~operands=[x], pat |> Pat.rep_id, Sort.Pat, op), ...x'],
+    );
   | MultiHole([l, r]) when Option.is_some(op_lexeme(pat.annotation)) =>
     /* Unknown infix operator in pattern position (see MakeTerm's pat
        Bin fallthrough) */
     let op = Option.value_exn(op_lexeme(pat.annotation));
     let id = pat |> Pat.rep_id;
-    let+ l = any_to_pretty(~settings, l)
-    and+ r = any_to_pretty(~settings, r);
-    wrap(pat, l @ [op_tile(id, Sort.Pat, op)] @ r);
+    let+ l' = any_to_pretty(~settings, l)
+    and+ r' = any_to_pretty(~settings, r);
+    wrap(pat, l' @ [op_tile(~operands=[l, r], id, Sort.Pat, op)] @ r');
   | MultiHole(es) =>
     let+ es = es |> List.map(~f=any_to_pretty(~settings: Settings.t)) |> all;
     /* Use IDs from the term for grout pieces, like Tuple uses for commas. */
@@ -2963,6 +3012,12 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
         wrap_variant_secondary(
           ann,
           constructor
+          @ (
+            switch (settings.secondary) {
+            | PreserveExact => secondary_to_segment(ann.before_argument)
+            | AutoFormat => []
+            }
+          )
           @ [
             mk_form(
               Ap,
@@ -3001,17 +3056,20 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       when Option.is_some(op_lexeme(typ.annotation)) =>
     /* Stranded prefix op (see MakeTerm's Pre captures) */
     let op = Option.value_exn(op_lexeme(typ.annotation));
-    let+ x = any_to_pretty(~settings, x);
-    wrap(typ, [pre_op_tile(typ |> Typ.rep_id, Sort.Typ, op), ...x]);
+    let+ x' = any_to_pretty(~settings, x);
+    wrap(
+      typ,
+      [pre_op_tile(~operands=[x], typ |> Typ.rep_id, Sort.Typ, op), ...x'],
+    );
   | Unknown(Hole(MultiHole([l, r])))
       when Option.is_some(op_lexeme(typ.annotation)) =>
     /* Unknown infix operator in type position (see MakeTerm's typ Bin
        fallthrough) */
     let op = Option.value_exn(op_lexeme(typ.annotation));
     let id = typ |> Typ.rep_id;
-    let+ l = any_to_pretty(~settings, l)
-    and+ r = any_to_pretty(~settings, r);
-    wrap(typ, l @ [op_tile(id, Sort.Typ, op)] @ r);
+    let+ l' = any_to_pretty(~settings, l)
+    and+ r' = any_to_pretty(~settings, r);
+    wrap(typ, l' @ [op_tile(~operands=[l, r], id, Sort.Typ, op)] @ r');
   | Unknown(Hole(MultiHole(es))) =>
     let+ es = es |> List.map(~f=any_to_pretty(~settings: Settings.t)) |> all;
     /* Use IDs from the term for grout pieces, like Tuple uses for commas. */
@@ -3088,7 +3146,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
           label_to_pretty(
             ~label_format=settings.label_format,
             ~label_only_position=true,
-            ~lexeme=settings.use_literal_lexemes ? l.annotation.lexeme : None,
+            ~lexeme=label_lexeme(~settings, l.annotation, l'),
             Sort.Typ,
             l',
             l |> Typ.rep_id,
@@ -3134,7 +3192,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
           label_to_pretty(
             ~label_format=settings.label_format,
             ~label_only_position=true,
-            ~lexeme=settings.use_literal_lexemes ? t2.annotation.lexeme : None,
+            ~lexeme=label_lexeme(~settings, t2.annotation, l'),
             Sort.Typ,
             l',
             t2 |> Typ.rep_id,
@@ -3484,11 +3542,9 @@ and label_to_pretty =
     switch (lexeme) {
     | Some(l)
         when
-          Token.is_quoted_label(l)
-          && (
-            Token.strip_quotes(~quote=Token.label_delim, l) == label
-            || l == label
-          ) =>
+          l == label
+          || Token.is_quoted_label(l)
+          && Token.strip_quotes(~quote=Token.label_delim, l) == label =>
       Some(l)
     | _ => None
     };

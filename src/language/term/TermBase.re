@@ -721,6 +721,7 @@ and Typ: {
                         {
                           ids,
                           secondary: ann.secondary,
+                          before_argument: ann.before_argument,
                         },
                         Option.map(~f=typ_map_term, t),
                       )

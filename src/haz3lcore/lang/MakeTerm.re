@@ -298,6 +298,13 @@ let take_lexeme = (): option(string) => {
   l;
 };
 
+/* The annotation of a label written without quotes. A keyword can be one
+ * (`x.in`), though its canonical print is quoted. */
+let bare_label = (ann: IdTagged.IdTag.t, name: Token.t): IdTagged.IdTag.t => {
+  ...ann,
+  lexeme: Some(name),
+};
+
 /* Register the wrapped term under every id and build its annotation
  * from those same ids (present-shard masks, outer secondary, optional
  * surface lexeme). Callers take_lexeme() BEFORE calling, never inside:
@@ -385,6 +392,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
       {
         ids,
         secondary: to_variant_secondary(secondary),
+        before_argument: [],
       },
       None,
     )
@@ -400,7 +408,11 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
               Typ({
                 term: Var(ctr),
                 annotation:
-                  { ids: ids_ctr, secondary: (inner_before, _), _ },
+                  {
+                    ids: ids_ctr,
+                    secondary: (inner_before, inner_after),
+                    _,
+                  },
               }),
               Typ(u),
             ]),
@@ -408,13 +420,15 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
         ),
       annotation: { ids: ids_ap, secondary: (_, outer_after), _ },
     } =>
-    /* For constructor applications, use the inner before (constructor's leading space)
-       and outer after (trailing space on the whole application) for round-tripping */
+    /* For constructor applications, use the inner before (constructor's leading space),
+       the inner after (what stands before the argument's parentheses) and the outer
+       after (trailing space on the whole application) for round-tripping */
     Variant(
       TyVar.written(ctr),
       {
         ids: ids_ctr @ ids_ap,
         secondary: (inner_before, outer_after),
+        before_argument: inner_after,
       },
       Some(u),
     )
@@ -1108,7 +1122,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
             | Constructor(name, None) =>
               TupLabel(
                 {
-                  annotation: l.annotation,
+                  annotation: bare_label(l.annotation, name),
                   term: Label(name),
                 },
                 r,
@@ -1134,7 +1148,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
               Dot(
                 l,
                 {
-                  annotation: r.annotation,
+                  annotation: bare_label(r.annotation, name),
                   term: Label(name),
                 },
               )
@@ -1323,7 +1337,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
           ret(
             TupLabel(
               {
-                annotation: l.annotation,
+                annotation: bare_label(l.annotation, name),
                 term: Label(name),
               },
               r,
@@ -1508,8 +1522,11 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     ret(Poly(tpat, t))
   | Pre(([(_id, (F(Compound(Rec)), [TPat(tpat)]))], []), Typ(t)) =>
     ret(Rec(tpat, t))
-  | Pre(tiles, Typ({ term: Sum(t0), annotation: { ids, _ } })) as tm =>
-    /* Case for leading prefix + preceeding a sum */
+  | Pre(tiles, Typ({ term: Sum(t0), annotation: { ids, _ } })) as tm
+      when List.length(ids) < List.length(t0) =>
+    /* Case for leading prefix + preceeding a sum, which has an id for each +
+       between its variants. One with an id more has a leading + already
+       (`+ + A`), and is a bad entry of the outer sum. */
     switch (tiles) {
     | ([(_, (F(Compound(SumSingle)), []))], []) =>
       adopted_ids := ids @ adopted_ids^;
@@ -1553,7 +1570,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
           ret(
             TupLabel(
               {
-                annotation: l.annotation,
+                annotation: bare_label(l.annotation, TyVar.written(name)),
                 term: Label(TyVar.written(name)),
               },
               r,
@@ -1568,7 +1585,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
             ProdProjection(
               l,
               {
-                annotation: r.annotation,
+                annotation: bare_label(r.annotation, TyVar.written(name)),
                 term: Label(TyVar.written(name)),
               },
             ),
