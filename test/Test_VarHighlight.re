@@ -568,17 +568,13 @@ let test_ctr_use_from_outside_module =
       let info_map = statics(exp);
       let cons_uses = find_ctr_refs(info_map, "Cons");
       check(bool, "found Cons use", true, List.length(cons_uses) >= 1);
-      /* From the outside use, the highlight set must be non-empty —
-         it should at least include the constructor's binding site
-         inside the module. */
-      let (use_id, use_info) = List.hd_exn(cons_uses);
-      let ids = highlight_ids(info_map, use_info);
-      let other_ids = List.filter(~f=id => !Id.equal(id, use_id), ids);
+      let (_, use_info) = List.hd_exn(cons_uses);
+      let (def_id, _) = Option.value_exn(find_ctr_def(info_map, "Cons"));
       check(
         bool,
-        "outside use produces highlights",
+        "outside use highlights the definition inside the module",
         true,
-        List.length(other_ids) > 0,
+        has_id(highlight_ids(info_map, use_info), def_id),
       );
     },
   );
@@ -768,14 +764,13 @@ let test_qualified_type_label_highlight =
           }
         );
       check(bool, "found m.T label use", true, Option.is_some(label_use));
-      let (use_id, use_info) = Option.value_exn(label_use);
-      let ids = highlight_ids(info_map, use_info);
-      let other_ids = List.filter(~f=id => !Id.equal(id, use_id), ids);
+      let (_, use_info) = Option.value_exn(label_use);
+      let (def_id, _) = Option.value_exn(find_tvar_binding(info_map, "T"));
       check(
         bool,
         "label use highlights the alias declaration",
         true,
-        List.length(other_ids) > 0,
+        has_id(highlight_ids(info_map, use_info), def_id),
       );
     },
   );

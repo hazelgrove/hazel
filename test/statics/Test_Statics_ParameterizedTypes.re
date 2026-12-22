@@ -725,10 +725,10 @@ type List(a) = + Nil + Cons(a, L(a)) in ?
       },
     ),
     test_case(
-      "Multi-param Either evaluates to a self-typed constructor",
+      "Multi-param Either elaborates to a constructor applied to both arguments",
       `Quick,
       () => {
-        /* End-to-end: declare `Either(a, b)`, build a value at
+        /* Declare `Either(a, b)`, build a value at
            `Either(Int, Bool)`, and check that the elaboration wraps the
            constructor in a `TypAp` that consumes the entire argument
            tuple at once via a `TypTuple` payload. */
@@ -741,10 +741,17 @@ let x : Either(Int, Bool) = A(3) in x
           switch (e.term) {
           | TypAp(
               { term: Constructor("A", _), _ },
-              { term: TypTuple(_), _ },
+              {
+                term:
+                  TypTuple([
+                    { term: Atom(Int), _ },
+                    { term: Atom(Bool), _ },
+                  ]),
+                _,
+              },
             ) =>
             incr(typ_ap_with_tuple)
-          /* Only `A` applied to a `TypTuple` is counted. */
+          /* Only `A` applied to `Int` and `Bool`, in order, is counted. */
           | _ => ()
           }
         );
@@ -1115,10 +1122,10 @@ B@<Int>(0)
 |},
           );
         Alcotest.check(
-          bool,
+          int,
           "exactly one TypFunApplyArityMismatch on the program",
-          true,
-          List.exists(
+          1,
+          List.count(
             ~f=
               (m: Mark.t) =>
                 switch (m) {

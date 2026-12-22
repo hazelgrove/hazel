@@ -289,7 +289,7 @@ map@<Int, Int>((fun x -> x + 1), [1, 2, 3])|},
       "Prelude option_map evaluates and returns a Some constructor",
       `Quick,
       () => {
-        let (ok, _) =
+        let (ok, evaluated) =
           evaluated_is_self_typed_ctr(
             {|option_map((Some(1), fun x -> x + 1))|},
             "Some",
@@ -299,6 +299,21 @@ map@<Int, Int>((fun x -> x + 1), [1, 2, 3])|},
           "option_map of Some(1) returns a Some constructor value",
           true,
           ok,
+        );
+        check(
+          bool,
+          "its value is Some(2)",
+          true,
+          switch (Exp.strip_wrappers(evaluated).term) {
+          | Ap(
+              Forward,
+              { term: Constructor("Some", _), _ },
+              { term: Atom(Int(n)), _ },
+            ) =>
+            Bigint.equal(n, Bigint.of_int(2))
+          /* Any other form is not that value. */
+          | _ => false
+          },
         );
       },
     ),

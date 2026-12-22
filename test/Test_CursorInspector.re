@@ -24,6 +24,18 @@ let find = (infos: list(Info.t), ~f: Info.t => bool): Info.t =>
     failf("expected one matching info, found %d", List.length(found))
   };
 
+/* Whether [text] has each of [parts], one after the other. */
+let rec in_order = (parts: list(string), text: string): bool =>
+  switch (parts) {
+  | [] => true
+  | [part, ...parts] =>
+    switch (String.substr_index(text, ~pattern=part)) {
+    | None => false
+    | Some(i) =>
+      in_order(parts, String.drop_prefix(text, i + String.length(part)))
+    }
+  };
+
 /* A token as the inspector shows it: its text, the binding a click on it
    jumps to, and the tag shown after it. */
 type token = {
@@ -547,10 +559,7 @@ let tests = (
           bool,
           "Either(Int) shows arity mismatch: " ++ arity_text,
           true,
-          String.is_substring(arity_text, ~substring="expects")
-          && String.is_substring(arity_text, ~substring="2")
-          && String.is_substring(arity_text, ~substring="got")
-          && String.is_substring(arity_text, ~substring="1"),
+          in_order(["expects", "2", "got", "1"], arity_text),
         );
         /* Parameterized alias head distinguishes Type alias vs Type parameter */
         let param_infos =
@@ -652,12 +661,10 @@ let tests = (
           bool,
           "f@<Int> shows type abstraction arity mismatch: " ++ typap_arity_text,
           true,
-          String.is_substring(
+          in_order(
+            ["Type abstraction expects", "2", "got", "1"],
             typap_arity_text,
-            ~substring="Type abstraction expects",
-          )
-          && String.is_substring(typap_arity_text, ~substring="2")
-          && String.is_substring(typap_arity_text, ~substring="1"),
+          ),
         );
         /* Module parameterized type M.L(Int): M links to module binding */
         let mod_infos =

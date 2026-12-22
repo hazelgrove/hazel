@@ -139,10 +139,20 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
     ) =>
     e1 == e2 && a1 == a2
   | (
-      TypParamApplyArityMismatch({ expected: e1, actual: a1, _ }),
-      TypParamApplyArityMismatch({ expected: e2, actual: a2, _ }),
+      TypParamApplyArityMismatch({
+        callee: c1,
+        callee_kind: k1,
+        expected: e1,
+        actual: a1,
+      }),
+      TypParamApplyArityMismatch({
+        callee: c2,
+        callee_kind: k2,
+        expected: e2,
+        actual: a2,
+      }),
     ) =>
-    e1 == e2 && a1 == a2
+    Typ.fast_equal(c1, c2) && TypKind.equal(k1, k2) && e1 == e2 && a1 == a2
   /* Mismatched constructors. Every constructor is listed on the left (no
      wildcard) so a new Mark.t constructor must be compared above. The right
      side is ignored because each like pair is matched above, and marks of

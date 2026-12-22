@@ -1145,6 +1145,13 @@ let parameterized_types_vdom_case =
         | _ => false,
       );
       check_examples(
+        "typfun a, b -> fun (x, y) : (a, b) -> (y, x)",
+        fun
+        | InfoExp({ user_term: { term: TypFun(_), _ }, _ }) => true
+        /* Only the `typfun` is sought. */
+        | _ => false,
+      );
+      check_examples(
         "type F = abs a -> [a] in 1",
         fun
         | InfoTyp({ user_term: { term: TypAbs(_), _ }, _ }) => true
