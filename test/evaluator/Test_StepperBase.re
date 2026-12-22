@@ -243,6 +243,25 @@ let tests = (
         );
       },
     ),
+    /* A theorem's context has the program's use mode. */
+    test_case(
+      "a step shows an elaborated negation and its literal as they are",
+      `Quick,
+      () => {
+        let exp = IdTagged.FreshGrammar.Exp.(un_op(Int(Minus), int(1)));
+        let step =
+          mk_test_step(~step_kind=StepKindHelpers.mk_missing_step(), ());
+        let (model, _, _) =
+          test_calculate(
+            ~exp,
+            ~ctx=Builtins.ctx_init(Some(Float)),
+            ~ana=IdTagged.FreshGrammar.Typ.unknown(Internal),
+            step,
+          );
+        let editor = Calc.get_saved_exc(~print="editor", model.editor);
+        check(dhexp_typ, "shown term", exp, editor.statics.elaborated);
+      },
+    ),
     // ============================================================
     // SingleStep tests
     // ============================================================
