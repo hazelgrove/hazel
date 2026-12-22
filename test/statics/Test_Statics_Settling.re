@@ -1511,6 +1511,22 @@ let tests = (
         "Typ: Expecting type + A(Int) + B(Bool) but got inconsistent type + A(String) + ?",
       ],
     ),
+    marks_by_sort(
+      "A fix binder that does not fit within a recursive sum it writes out keeps ana for the rest",
+      {|type T = A(Int, Bool) + B(T) in let x : T = fix (x : (+ A(String, ?) + B(?))) -> A("s", "no") in x|},
+      [
+        "Exp: Expecting type Bool but got inconsistent type String",
+        "Typ: Expecting type T but got inconsistent type + A(String, ?) + B(?)",
+      ],
+    ),
+    marks_by_sort(
+      "A fix binder with a hole for a label keeps ana for the rest",
+      {|let x : (a=(Int, Bool), b=Int) = fix (x : (?=(String, ?), b=Int)) -> (a=("s", "no"), b=1) in x|},
+      [
+        "Exp: Expecting type Bool but got inconsistent type String",
+        "Typ: Missing label a; expecting labels a, b",
+      ],
+    ),
     types_of(
       "A function's syn type keeps its body's error",
       "let f : Int -> Bool = fun x -> x + 1 in f",
@@ -1785,6 +1801,42 @@ let tests = (
       ~ana="+ A(Int, Int) + A(String, String) + B",
       ~syn="+ A(Bool, ?) + B + A(?, Bool)",
       "A((Bool, Int)) + B + A((Int, Bool))",
+    ),
+    refines_written(
+      "Refinement reads a recursive ana as its unrolling",
+      ~ana="rec t -> (Int, [t])",
+      ~syn="(Bool, [(?, ?)])",
+      "(Bool, [(Int, [rec t -> (Int, [t])])])",
+    ),
+    refines_written(
+      "Refinement reads a recursive syn as its unrolling",
+      ~ana="(Int, [(Int, Bool)])",
+      ~syn="rec t -> (?, [(Bool, ?)])",
+      "(Int, [(Bool, Bool)])",
+    ),
+    refines_written(
+      "Refinement keeps a recursive syn that it does not change",
+      ~ana="(Int, [Int])",
+      ~syn="rec t -> (Bool, [t])",
+      "rec t -> (Bool, [t])",
+    ),
+    refines_written(
+      "Refinement ends where two recursive types unroll in turn",
+      ~ana="rec t -> (Int, Int, [t])",
+      ~syn="(Bool, ?, rec u -> [(Bool, ?, u)])",
+      "(Bool, Int, rec u -> [(Bool, ?, u)])",
+    ),
+    refines_written(
+      "Refinement reads a hole for a label as the label it is matched with",
+      ~ana="(a=(Int, Int), b=Int)",
+      ~syn="(?=(Bool, ?), b=Int)",
+      "(a=(Bool, Int), b=Int)",
+    ),
+    refines_written(
+      "Refinement leaves entries with different labels as they are",
+      ~ana="(a=(Int, Int), b=Int)",
+      ~syn="(c=(Bool, ?), b=?)",
+      "(c=(Bool, ?), b=Int)",
     ),
     refines(
       "Refinement leaves a type of another form as it is",

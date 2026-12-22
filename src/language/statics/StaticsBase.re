@@ -274,81 +274,119 @@ let fixed_typ = (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): Typ.t =>
   };
 
 /* `syn` refined by `ana` where the two agree: their meet if they have one;
-   otherwise, for products of one size, arrows, lists, entries with one
-   label, the arguments of the constructors two sums share, or the bodies of
+   otherwise, for products of one size, arrows, lists, entries whose labels
+   agree, the arguments of the constructors two sums share, or the bodies of
    two `poly` or two `rec` types read under one binder, each part refined on
-   its own; otherwise `syn`. So a binder that conflicts with `ana` in one part
-   still has what `ana` expects of the others. */
-let rec refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t =>
+   its own; otherwise `syn`. A `rec` type is read as its unrolling beside a
+   type of another form. So a binder that conflicts with `ana` in one part
+   still has what `ana` expects of the others.
+
+   `seen` holds the pairs being refined through an unrolling on the way here,
+   as in Typ.meet. At a pair in it, the types only repeat, and `syn` is kept
+   as it is. */
+let rec refined_where_consistent =
+        (~seen: list((Typ.t, Typ.t))=[], ctx: Ctx.t, ana: Typ.t, syn: Typ.t)
+        : Typ.t =>
   switch (Typ.meet(ctx, ana, syn)) {
   | Some(ty) => ty
   | None =>
-    let refine = refined_where_consistent(ctx);
+    let refine = refined_where_consistent(~seen, ctx);
     let under_binder = (ana_tp, ana_body, syn_tp, syn_body) => {
       let (tp, ana_body, syn_body) =
         Typ.shared_binder(ctx, ana_tp, ana_body, syn_tp, syn_body);
       (
         tp,
         refined_where_consistent(
+          ~seen,
           Typ.bind_apart(ctx, tp),
           ana_body,
           syn_body,
         ),
       );
     };
-    switch (Typ.match_tup_label(ana), Typ.match_tup_label(syn)) {
-    | (Some((ana_name, ana_ty)), Some((syn_name, syn_ty)))
-        when String.equal(ana_name, syn_name) =>
-      TupLabel(Label(syn_name) |> Typ.temp, refine(ana_ty, syn_ty))
-      |> Typ.temp
-    | (Some(_), Some(_))
-    | (Some(_), None)
-    | (None, _) =>
-      switch (
-        Typ.weak_head_normalize(ctx, ana).term,
-        Typ.weak_head_normalize(ctx, syn).term,
-      ) {
-      | (Prod(anas), Prod(syns))
-          when List.length(anas) == List.length(syns) =>
-        /* Paired by label where they share one, as a tuple's entries are,
-           and otherwise in order. The result keeps syn's order. */
-        let anas =
-          LabeledTuple.rearrange(
-            Typ.match_tup_label, Typ.match_tup_label, syns, anas, (_, ana) =>
-            ana
-          );
-        Prod(List.map2_exn(anas, syns, ~f=refine)) |> Typ.temp;
-      | (Arrow(ana_in, ana_out), Arrow(syn_in, syn_out)) =>
-        Arrow(refine(ana_in, syn_in), refine(ana_out, syn_out)) |> Typ.temp
-      | (List(ana_elem), List(syn_elem)) =>
-        List(refine(ana_elem, syn_elem)) |> Typ.temp
-      | (Sum(ana_ctrs), Sum(syn_ctrs)) =>
-        Sum(ConstructorMap.refine(refine, ~ana=ana_ctrs, ~syn=syn_ctrs))
-        |> Typ.temp
-      | (Poly(ana_tp, ana_body), Poly(syn_tp, syn_body)) =>
-        let (tp, body) = under_binder(ana_tp, ana_body, syn_tp, syn_body);
-        Poly(tp, body) |> Typ.temp;
-      | (Rec(ana_tp, ana_body), Rec(syn_tp, syn_body)) =>
-        let (tp, body) = under_binder(ana_tp, ana_body, syn_tp, syn_body);
-        Rec(tp, body) |> Typ.temp;
-      | (
-          Prod(_) | Arrow(_) | Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) |
-          List(_) |
-          Sum(_) |
-          ExplicitNonlabel |
-          Label(_) |
-          TupLabel(_) |
-          Parens(_) |
-          Projector(_) |
-          Rec(_) |
-          Poly(_) |
-          ProofOf(_) |
-          ProdProjection(_) |
-          ProdExtension(_) |
-          Sig(_),
-          _,
-        ) => syn
+    let ana_head = Typ.weak_head_normalize(ctx, ana);
+    let syn_head = Typ.weak_head_normalize(ctx, syn);
+    switch (ana_head.term, syn_head.term) {
+    | (TupLabel(ana_label, ana_ty), TupLabel(syn_label, syn_ty)) =>
+      switch (Typ.meet(ctx, ana_label, syn_label)) {
+      | Some(label) => TupLabel(label, refine(ana_ty, syn_ty)) |> Typ.temp
+      | None => syn
       }
+    | (Prod(anas), Prod(syns)) when List.length(anas) == List.length(syns) =>
+      /* Paired by label where they share one, as a tuple's entries are,
+         and otherwise in order. The result keeps syn's order. */
+      let anas =
+        LabeledTuple.rearrange(
+          Typ.match_tup_label, Typ.match_tup_label, syns, anas, (_, ana) =>
+          ana
+        );
+      Prod(List.map2_exn(anas, syns, ~f=refine)) |> Typ.temp;
+    | (Arrow(ana_in, ana_out), Arrow(syn_in, syn_out)) =>
+      Arrow(refine(ana_in, syn_in), refine(ana_out, syn_out)) |> Typ.temp
+    | (List(ana_elem), List(syn_elem)) =>
+      List(refine(ana_elem, syn_elem)) |> Typ.temp
+    | (Sum(ana_ctrs), Sum(syn_ctrs)) =>
+      Sum(ConstructorMap.refine(refine, ~ana=ana_ctrs, ~syn=syn_ctrs))
+      |> Typ.temp
+    | (Poly(ana_tp, ana_body), Poly(syn_tp, syn_body)) =>
+      let (tp, body) = under_binder(ana_tp, ana_body, syn_tp, syn_body);
+      Poly(tp, body) |> Typ.temp;
+    | (Rec(ana_tp, ana_body), Rec(syn_tp, syn_body)) =>
+      let (tp, body) = under_binder(ana_tp, ana_body, syn_tp, syn_body);
+      Rec(tp, body) |> Typ.temp;
+    /* A rec type is its unrolling, whatever form the other type has. */
+    | (Rec(_), _)
+    | (_, Rec(_))
+        when
+          !
+            List.exists(seen, ~f=((ana, syn)) =>
+              Typ.fast_equal(ana, ana_head) && Typ.fast_equal(syn, syn_head)
+            ) =>
+      switch (Typ.unroll(ana_head), Typ.unroll(syn_head)) {
+      | (Some(ana_unrolled), Some(syn_unrolled)) =>
+        let refined =
+          refined_where_consistent(
+            ~seen=[(ana_head, syn_head), ...seen],
+            ctx,
+            ana_unrolled,
+            syn_unrolled,
+          );
+        Typ.fast_equal(refined, syn_unrolled) ? syn : refined;
+      /* A type with no unrolling has no parts. */
+      | (None, _)
+      | (_, None) => syn
+      }
+    /* Nothing of ana is lost by keeping syn here:
+       - Two forms that differ conflict as a whole: no part of one answers to
+         a part of the other. Nor do the entries of products of different sizes
+         line up.
+       - Atom, DrvQuoteTy, Label, ExplicitNonlabel, and a Var that is still
+         one once normalized have no parts. ProofOf holds an expression, which
+         either is the one expected or is not.
+       - Unknown meets every type, so it does not get here.
+       - Parens, Projector, ProdProjection and ProdExtension are normalized
+         away. (Typ.weak_head_normalize does not go on into the field a
+         projection picks out, so one that is an alias or in parentheses is
+         still taken alone.)
+       - Sig is desugared to a product where a written type enters statics.
+       - Rec gets here only where it repeats a pair in `seen`. */
+    | (
+        Prod(_) | Arrow(_) | Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) |
+        List(_) |
+        Sum(_) |
+        ExplicitNonlabel |
+        Label(_) |
+        TupLabel(_) |
+        Parens(_) |
+        Projector(_) |
+        Rec(_) |
+        Poly(_) |
+        ProofOf(_) |
+        ProdProjection(_) |
+        ProdExtension(_) |
+        Sig(_),
+        _,
+      ) => syn
     };
   };
 
