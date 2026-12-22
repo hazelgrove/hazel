@@ -272,6 +272,17 @@ let request_after_edit = (name, autoprobe_mode) =>
         true,
         Option.is_some(cell_zipper(cell).refractors.pending_probe_cursor),
       );
+      /* Anything else that recalculates meanwhile, such as an earlier run's
+         result arriving, must see that statics are still waiting. */
+      Web.CodeWithStatics.StaticsDebounce.force_on_next := true;
+      let cell = cell_calculate(~is_edited=false, ~queued, cell);
+      Web.CodeWithStatics.StaticsDebounce.force_on_next := false;
+      check(
+        bool,
+        "other recalculations leave the request waiting",
+        true,
+        Option.is_some(cell_zipper(cell).refractors.pending_probe_cursor),
+      );
       let cell =
         cell_calculate(~is_edited=false, ~statics_mode=Force, ~queued, cell);
       check(bool, "the edit is re-run", true, !List.is_empty(queued^));
