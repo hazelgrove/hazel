@@ -262,14 +262,16 @@ let parens_edge_case = (char: string, z: t): bool =>
   };
 
 /* Check if the RIGHT sibling (without disassembly) is a multi-shard
- * tile, complete or not (`let x = 1` before its `in` is typed). Only
- * block rightward merges (where a new token would steal the leading
- * delimiter of the tile and cause shard theft during rescan). Leftward
- * merges (extending the trailing delimiter) are legitimate editing
- * (e.g., typing after `in` to make `inner`). */
+ * tile that has its form's leading delimiter, complete or not
+ * (`let x = 1` before its `in` is typed). Only block rightward merges
+ * (where a new token would steal that delimiter and cause shard theft
+ * during rescan). A tile that lost it starts with a later one, such as
+ * the `=` of a deleted `let`, and `!` typed before that makes `!=`.
+ * Leftward merges (extending the trailing delimiter) are legitimate
+ * editing (e.g., typing after `in` to make `inner`). */
 let has_multishard_right_sibling = (z: t): bool =>
   switch (Siblings.neighbor(Right, z.relatives.siblings)) {
-  | Some(Tile(t)) => List.length(t.shards) > 1
+  | Some(Tile(t)) => Tile.has_end(Left, t) && List.length(t.shards) > 1
   | Some(Grout(_) | Secondary(_) | Projector(_))
   | None => false
   };
