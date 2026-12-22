@@ -189,7 +189,12 @@ let on_wheel_at = (mvu: t, handler, evt) => {
 };
 
 let on_key = (mvu: t, handler, evt) =>
-  on_payload(mvu, "keyboard", handler, SubManager.key_event_of_js(evt));
+  on_payload(
+    mvu,
+    "keyboard",
+    handler,
+    SubManager.key_event_of_js(Js_of_ocaml.Js.Unsafe.coerce(evt)),
+  );
 
 // === Attribute rendering ===
 
