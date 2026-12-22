@@ -3931,9 +3931,11 @@ and upat_to_info_map =
         m,
       );
     | Label(name) =>
+      /* As for expressions: a label belongs only in a TupLabel, whose cases
+         add its info themselves. */
       add(
-        ~rule_ty=Label(name) |> Typ.temp,
-        ~marks=[],
+        ~rule_ty=Unknown(Internal) |> Typ.temp,
+        ~marks=[UnexpectedLabelSort(name)],
         ~ctx,
         ~constraint_=Coverage.Constraint.Truth,
         m,

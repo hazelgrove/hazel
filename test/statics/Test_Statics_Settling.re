@@ -1858,6 +1858,25 @@ let tests = (
       "Literal patterns can be naturals",
       "use Nat in case 1 | 1 => 1 | _ => 2 end",
     ),
+    marks_by_sort(
+      "A label that labels nothing is marked in a let pattern, as in an expression",
+      "let `a` = `b` in 1",
+      ["Pat: Unexpected label sort", "Exp: Unexpected label sort"],
+    ),
+    marks_by_sort(
+      "A label that labels nothing is marked once beside a type it does not fit",
+      "case 1 | `a` => 1 | _ => 2 end",
+      ["Pat: Unexpected label sort"],
+    ),
+    marks_by_sort(
+      "A label that labels nothing is marked in a tuple pattern",
+      "fun (`a`, x) -> x",
+      ["Pat: Unexpected label sort"],
+    ),
+    unmarked(
+      "A label that labels a pattern is not marked",
+      "fun (`a`=x) -> x",
+    ),
     standalone_label_pattern(
       "A label outside a tuple keeps its name",
       IdTagged.FreshGrammar.Pat.label("a"),
