@@ -3,13 +3,13 @@ open Util;
 
 /* Secondary runs type - duplicated here from IdTagged to avoid dependency cycle.
    Stores (before, after) pairs for round-tripping whitespace/comments. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type secondary_runs = (list(Secondary.t), list(Secondary.t));
 
 let empty_secondary: secondary_runs = ([], []);
 
 /* Annotation for variants - stores ids and secondary for round-tripping. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type variant_ann = {
   ids: list(Id.t),
   secondary: secondary_runs,
@@ -26,12 +26,12 @@ let mk_variant_ann = (~ids, ~secondary=empty_secondary, ()): variant_ann => {
 
 /* Variant now stores full annotation to preserve secondary for round-tripping.
    Previously stored only list(Id.t), losing whitespace information. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type variant('a) =
   | Variant(Constructor.t, variant_ann, option('a))
   | BadEntry('a);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = list(variant('a));
 
 let equal_constructor =
@@ -85,14 +85,14 @@ let has_good_entry = (x: t('a)): bool =>
   );
 
 let free_variables = (f, m) =>
-  m
-  |> List.map(
-       ~f=
-         fun
-         | Variant(_, _, Some(value)) => f(value)
-         | _ => [],
-     )
-  |> List.concat;
+  List.concat_map(
+    m,
+    ~f=
+      fun
+      | Variant(_, _, Some(value)) => f(value)
+      | Variant(_, _, None)
+      | BadEntry(_) => [],
+  );
 
 /* Extract constructor name from a variant, if it has one */
 let constructor_key =
@@ -207,7 +207,13 @@ let meet_entry =
       when Constructor.equal(ctr1, ctr2) =>
     Some(Variant(ctr1, ids1, None))
   | (BadEntry(x), BadEntry(_)) => Some(BadEntry(x))
-  | _ => None
+  /* Different constructors (the guards above failed), an arity mismatch, or
+     a good entry against a bad one. */
+  | (Variant(_, _, Some(_)), Variant(_, _, Some(_)))
+  | (Variant(_, _, None), Variant(_, _, None))
+  | (Variant(_, _, Some(_)), Variant(_, _, None) | BadEntry(_))
+  | (Variant(_, _, None), Variant(_, _, Some(_)) | BadEntry(_))
+  | (BadEntry(_), Variant(_, _, Some(_)) | Variant(_, _, None)) => None
   };
 
 let meet =
@@ -262,7 +268,11 @@ let match_synswitch =
           fun
           | (Variant(ctr, ids, Some(value1)), Variant(_, _, Some(value2))) =>
             Variant(ctr, ids, Some(match_synswitch(value1, value2)))
-          | (v, _) => v,
+          | (Variant(_, _, Some(_)) as v, Variant(_, _, None) | BadEntry(_))
+          | (
+              (Variant(_, _, None) | BadEntry(_)) as v,
+              Variant(_, _, Some(_)) | Variant(_, _, None) | BadEntry(_),
+            ) => v,
         inter,
       );
     inter' @ left;
@@ -286,7 +296,10 @@ let equal = (eq: ('a, 'a) => bool, m1: t('a), m2: t('a)) =>
               eq(value1, value2)
             | (Variant(_, _, None), Variant(_, _, None)) => true
             | (BadEntry(x), BadEntry(y)) => eq(x, y)
-            | _ => false
+            | (Variant(_, _, Some(_)), Variant(_, _, None) | BadEntry(_))
+            | (Variant(_, _, None), Variant(_, _, Some(_)) | BadEntry(_))
+            | (BadEntry(_), Variant(_, _, Some(_)) | Variant(_, _, None)) =>
+              false
             },
         inter,
       )

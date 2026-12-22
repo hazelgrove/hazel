@@ -21,7 +21,7 @@ let run_test = (msg, expected_text, program) =>
 let has_mark = (pred: Mark.t => bool, m: Statics.Map.t): bool =>
   Id.Map.exists(m, ~f=info =>
     switch ((info: Info.t)) {
-    | InfoExp({marks, _}) => List.exists(~f=pred, marks)
+    | InfoExp({ marks, _ }) => List.exists(~f=pred, marks)
     | _ => false
     }
   );
@@ -699,7 +699,7 @@ let untyped_ctor_ascription = () => {
       ),
     );
   switch (Exp.term_of(Ascriptions.transition_multiple(applied))) {
-  | Ap(_, {term: Constructor("Nand", Some(Some(_))), _}, _) => ()
+  | Ap(_, { term: Constructor("Nand", Some(Some(_))), _ }, _) => ()
   | _ => fail("applied untyped constructor did not take the sum's type")
   };
 };
@@ -757,7 +757,7 @@ shift(p0)";
            own parameter is Point-typed too, but ^point is not in scope
            there — and Id.Map order depends on the ids the suite has
            minted so far */
-        | (None, Some(Info.InfoExp({elab_syn_ty: ty, ctx, _}) as info))
+        | (None, Some(Info.InfoExp({ elab_syn_ty: ty, ctx, _ }) as info))
             when Option.is_some(Ctx.lookup_livelit(ctx, "point")) =>
           switch (Typ.term_of(ty)) {
           | Var(x) when String.equal(TyVar.written(x), "Point") =>
@@ -765,7 +765,7 @@ shift(p0)";
             | [s, ..._] =>
               let s: Sample.t = s;
               switch (Exp.term_of(s.value)) {
-              | Ap(_, {term: Constructor("P", _), _}, _) =>
+              | Ap(_, { term: Constructor("P", _), _ }, _) =>
                 Some((info, s.value))
               | _ => acc
               };
@@ -860,14 +860,14 @@ let point_sample =
         ~init=None,
         ~f=(~key as id, ~data as samples, acc) =>
         switch (acc, Id.Map.find(info_map, id)) {
-        | (None, Some(Info.InfoExp({elab_syn_ty: ty, ctx, _}) as info))
+        | (None, Some(Info.InfoExp({ elab_syn_ty: ty, ctx, _ }) as info))
             when Option.is_some(Ctx.lookup_livelit(ctx, "point")) =>
           switch (Typ.term_of(ty), samples) {
           | (Var(x), [s, ..._])
               when String.equal(TyVar.written(x), "Point") =>
             let s: Sample.t = s;
             switch (Exp.term_of(s.value)) {
-            | Ap(_, {term: Constructor("P", _), _}, _) =>
+            | Ap(_, { term: Constructor("P", _), _ }, _) =>
               Some((info, s.value))
             | _ => acc
             };
@@ -972,7 +972,7 @@ let lookup_point = (text: string): LivelitCtx.raw_livelit => {
     Id.Map.fold(m, ~init=None, ~f=(~key as _, ~data as info: Info.t, acc) =>
       switch (acc, info) {
       | (Some(_), _) => acc
-      | (None, InfoExp({ctx, _})) => Ctx.lookup_livelit(ctx, "point")
+      | (None, InfoExp({ ctx, _ })) => Ctx.lookup_livelit(ctx, "point")
       | (None, _) => None
       }
     );
@@ -1166,7 +1166,9 @@ let var_sample = (text: string, var: string): (Info.t, Exp.t) =>
         switch (acc, Id.Map.find(info_map, id), samples) {
         | (
             None,
-            Some(Info.InfoExp({user_term: {term: Var(x), _}, _}) as info),
+            Some(
+              Info.InfoExp({ user_term: { term: Var(x), _ }, _ }) as info,
+            ),
             [s, ..._],
           )
             when String.equal(x, var) =>

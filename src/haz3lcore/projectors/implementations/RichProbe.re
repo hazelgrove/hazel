@@ -6,7 +6,7 @@ module Sexp = Sexplib.Sexp;
 
 /* How the sample menu's "View as" list names a view: as it is written
    (a livelit's `^name`, set in the code font) or as prose (Table). */
-[@deriving show({with_path: false})]
+[@deriving show({ with_path: false })]
 type view_label = {
   name: string,
   code: bool,
@@ -16,7 +16,7 @@ type view_label = {
    sizes itself, and Lines(lines, columns) in a sample chip on the line
    (lines_on_line, and the sample's width), where it is clipped to that
    room. Livelit views are told (see UserLivelit.room). */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type room = UserLivelit.room;
 
 /* The lines a view has on the line: two, as a hand of cards needs */
@@ -30,11 +30,11 @@ let lines_on_line = 2;
      editor-level effects (syntax edits, focus) through its `~parent`
      callback (external_action). */
 module type RichProbe = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type value;
 
   let update: (model, action) => model;
@@ -222,10 +222,7 @@ let pack_renderer =
     can_handle: (~statics, sort, exp) =>
       Option.is_some(R.parse(~statics, sort, exp)),
     auto_applies: (~statics, sort, exp) =>
-      switch (R.parse(~statics, sort, exp)) {
-      | Some(v) => R.auto_applies(v)
-      | None => false
-      },
+      Option.exists(R.parse(~statics, sort, exp), ~f=R.auto_applies),
     init_model: (~statics, sort, exp) =>
       R.parse(~statics, sort, exp)
       |> Option.map(~f=v => PModel(id, model_id, R.init(v))),

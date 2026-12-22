@@ -1,42 +1,42 @@
 open Util;
 open Haz3lcore;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type wrong_impl('code) = {
   impl: 'code,
   hint: string,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type hidden_tests('code) = {
   tests: 'code,
   hints: list(string),
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type hint = string;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type syntax_test = (hint, SyntaxTest.predicate);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type syntax_tests = list(syntax_test);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type your_tests('code) = {
   tests: 'code,
   required: int,
   provided: int,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type point_distribution = {
   test_validation: int,
   mutation_testing: int,
   impl_grading: int,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type p('code) = {
   id: Id.t,
   title: string,
@@ -82,15 +82,15 @@ let is_probes_lesson = (p: p('a)): bool =>
   | _ => false
   };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type pos =
   | YourImpl
   | HiddenTests;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type spec = p(Zipper.t);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type transitionary_spec = p(string);
 
 let map = (p: p('a), f: 'a => 'b, f_hidden: 'a => 'b): p('b) => {
@@ -113,13 +113,13 @@ let map = (p: p('a), f: 'a => 'b, f_hidden: 'a => 'b): p('b) => {
   };
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type eds = p(Editor.t);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type state = {eds};
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent_state = list((pos, PersistentZipper.t));
 
 let main_editor_of_state = (~selection: pos, eds) =>
@@ -146,7 +146,6 @@ let put_main_editor = (~selection: pos, eds: p('a), editor: 'a): p('a) =>
 let editors = eds => [eds.your_impl, eds.hidden_tests.tests];
 
 let editor_positions = [YourImpl, HiddenTests];
-[YourImpl, HiddenTests];
 
 let positioned_editors = state =>
   List.zip_exn(editor_positions, editors(state));
@@ -158,22 +157,8 @@ let zipper_of_code = code =>
 
 /* Counterpart to [export_transitionary_module] below: rebuild a spec from
  * a transitionary (string-based) module at load time. */
-let transition: transitionary_spec => spec =
-  p => map(p, zipper_of_code, zipper_of_code);
-
-/* Persistent counterpart of [spec] (see CodeExercise.persistent_spec):
- * serialized zippers with plaintext fallback; the shipped format for
- * example modules. */
-[@deriving (show({with_path: false}), sexp, yojson)]
-type persistent_spec = p(PersistentZipper.t);
-
-let of_persistent: persistent_spec => spec =
-  p =>
-    map(
-      p,
-      PersistentZipper.unpersist(~root=Exp),
-      PersistentZipper.unpersist(~root=Exp),
-    );
+let transition: transitionary_spec => spec = p =>
+  map(p, zipper_of_code, zipper_of_code);
 
 let is_editable = (pos, ~instructor_mode) => {
   switch (pos) {
@@ -195,7 +180,7 @@ module StaticsItem = {
   type t = CachedStatics.t;
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type stitched('a) = {
   user_impl: 'a, // prelude + your_impl
   hidden_tests: 'a,
@@ -293,7 +278,7 @@ let editor_pp = (fmt, editor: Editor.t) => {
   Format.pp_print_string(fmt, serialization);
 };
 
-let export_module = (_module_name, {eds, _}: state) => {
+let export_module = (_module_name, { eds, _ }: state) => {
   let prefix = "let exercise: Tutorial.spec = ";
   let record = show_p(editor_pp, eds);
   let data = prefix ++ record ++ "\n";
@@ -306,14 +291,14 @@ let transitionary_editor_pp = (fmt, editor: Editor.t) => {
   Format.pp_print_string(fmt, "\"" ++ String.escaped(code) ++ "\"");
 };
 
-let export_transitionary_module = (_module_name, {eds, _}: state) => {
+let export_transitionary_module = (_module_name, { eds, _ }: state) => {
   let prefix = "let exercise: Tutorial.spec = Tutorial.transition(";
   let record = show_p(transitionary_editor_pp, eds);
   let data = prefix ++ record ++ ")\n";
   data;
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent_tutorial_mode = list((pos, PersistentZipper.t));
 
 let unpersist = (~instructor_mode, positioned_zippers, spec: spec): spec => {
@@ -321,8 +306,7 @@ let unpersist = (~instructor_mode, positioned_zippers, spec: spec): spec => {
     if (is_editable(pos, ~instructor_mode)) {
       positioned_zippers
       |> (l => List.Assoc.find(l, pos, ~equal=Poly.equal))
-      |> Option.map(~f=PersistentZipper.unpersist(~root=Exp))
-      |> Option.value(~default);
+      |> Option.value_map(~default, ~f=PersistentZipper.unpersist(~root=Exp));
     } else {
       default;
     };

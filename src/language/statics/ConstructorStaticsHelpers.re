@@ -30,10 +30,8 @@ let ctr_ana_typ =
     | Arrow(_, ty_out) =>
       let* ctrs = Typ.get_sum_constructors(ctx, ty_out);
       let* ty_entry = ConstructorMap.get_entry(ctr, ctrs);
-      switch (ty_entry) {
-      | None => None
-      | Some(ty_in) => Some(Arrow(ty_in, ty_out) |> Typ.temp)
-      };
+      let+ ty_in = ty_entry;
+      Arrow(ty_in, ty_out) |> Typ.temp;
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -76,7 +74,7 @@ let syn_marks_ctr =
     | Some(ty) => (ty, [])
     | None =>
       switch (Ctx.lookup_ctr(ctx, name)) {
-      | Some({typ, _}) => (typ, [])
+      | Some({ typ, _ }) => (typ, [])
       | None => (
           free_constructor_syn_ty(name),
           [Mark.FreeConstructor(name)],
@@ -156,7 +154,7 @@ let normalize_ctr_type = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
   let return_type_name =
     switch (Typ.term_of(ty)) {
     | Var(name) => Some(name)
-    | Arrow(_, {term: Var(name), _}) => Some(name)
+    | Arrow(_, { term: Var(name), _ }) => Some(name)
     | _ => None
     };
   switch (return_type_name) {

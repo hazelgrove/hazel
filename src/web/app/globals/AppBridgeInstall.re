@@ -38,6 +38,7 @@ let ensure_app =
       | None => Stdlib.Hashtbl.remove(pending_checkpoints, id)
       };
       Bonsai.Effect.Expert.handle(
+        ~on_exn=raise,
         globals.inject_global(
           InitAppView(id, app, init_model, update_fn, view_fn, subs_fn),
         ),

@@ -24,12 +24,12 @@ module C = Language.BuiltinsADT.Color;
 module M: Projector = {
   /* Read off the term, not held in the model, so the lit tab and the
      constructor on screen cannot disagree. */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type form =
     | AsOklch
     | AsRgb;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type target =
     | Plane /* Oklch: lightness x chroma.  Rgb: saturation x value */
     | Hue;
@@ -38,12 +38,12 @@ module M: Projector = {
      because that is what a saturation x value square addresses: drag value to
      the floor and the hue must still be there on the way back up, which is
      what `C.hsv_of_rgb`'s `~like` preserves. */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type components =
     | Lch(float, float, float) /* l 0..100, chroma, hue 0..360 */
     | Hsv(float, float, float); /* hue 0..360, s 0..1, v 0..1 */
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = {
     open_: bool,
     /* Feedback only; the syntax is written once, on pointerup, so a drag is
@@ -57,7 +57,7 @@ module M: Projector = {
     dragging: bool,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | Toggle
     | Set(target, float, float)
@@ -151,7 +151,7 @@ module M: Projector = {
     switch (
       info.syntax
       |> info.utility.seg_to_term
-      |> OptUtil.and_then(literal_of_any)
+      |> Option.bind(~f=literal_of_any)
     ) {
     | Some(t) => t
     | None => failwith("Color: Get: not an Oklch or Rgb literal")
@@ -161,17 +161,14 @@ module M: Projector = {
     switch (
       info.syntax
       |> info.utility.seg_to_term
-      |> OptUtil.and_then(literal_of_any)
+      |> Option.bind(~f=literal_of_any)
     ) {
     | Some(l) => form_of_literal(l)
     | None => AsOklch
     };
 
   let init = (any: Language.Any.t) =>
-    switch (literal_of_any(any)) {
-    | Some(_) => Some(init_model)
-    | None => None
-    };
+    Option.map(literal_of_any(any), ~f=_ => init_model);
 
   /* --- moving between the two representations --- */
 
@@ -246,7 +243,7 @@ module M: Projector = {
       );
     let rewrite = (e: Language.Exp.t): Language.Exp.t =>
       switch (e.term) {
-      | Ap(d, c, {term: Tuple([el, ec, eh]), _} as tup) => {
+      | Ap(d, c, { term: Tuple([el, ec, eh]), _ } as tup) => {
           ...e,
           term:
             Ap(
@@ -327,10 +324,7 @@ module M: Projector = {
         | _ => None
         };
       | None =>
-        switch (C.rgb_of_css(s)) {
-        | Some((r, g, b)) => Some(LRgb(r, g, b))
-        | None => None
-        }
+        Option.map(C.rgb_of_css(s), ~f=((r, g, b)) => LRgb(r, g, b))
       };
     switch (parsed) {
     | None => None
@@ -352,11 +346,12 @@ module M: Projector = {
     let target = e##.currentTarget |> Js.Opt.get(_, _ => failwith("target"));
     let r = target##getBoundingClientRect;
     let clamp = x => Float.min(1., Float.max(0., x));
-    let w = r##.right -. r##.left;
-    let h = r##.bottom -. r##.top;
+    let (left, top) = (Js.to_float(r##.left), Js.to_float(r##.top));
+    let w = Js.to_float(r##.right) -. left;
+    let h = Js.to_float(r##.bottom) -. top;
     (
-      clamp((float_of_int(e##.clientX) -. r##.left) /. Float.max(1., w)),
-      clamp((float_of_int(e##.clientY) -. r##.top) /. Float.max(1., h)),
+      clamp((Js.to_float(e##.clientX) -. left) /. Float.max(1., w)),
+      clamp((Js.to_float(e##.clientY) -. top) /. Float.max(1., h)),
     );
   };
 
@@ -402,7 +397,7 @@ module M: Projector = {
         }
       : ProjectorCore.Shape.inline(2);
 
-  let view = ({model, info, local, parent, _}: View.args(model, action)) => {
+  let view = ({ model, info, local, parent, _ }: View.args(model, action)) => {
     let current = showing(model, info);
     let form = form_of_info(info);
     let swatch = (~extra=[], ()) =>
@@ -422,7 +417,7 @@ module M: Projector = {
         Node.div(
           ~attrs=[
             Attr.classes(["cp-closed"]),
-            Attr.on_pointerdown(e =>
+            Attr.on_pointerdown_js_of_ocaml(e =>
               primary(e)
                 ? Effect.Many([local(Toggle), Effect.Stop_propagation])
                 : Effect.Ignore
@@ -469,9 +464,9 @@ module M: Projector = {
           ]);
         };
       let drag_attrs = t => [
-        Attr.on_pointerdown(grab(t)),
-        Attr.on_mousemove(move(t)),
-        Attr.on_pointerup(release(t)),
+        Attr.on_pointerdown_js_of_ocaml(grab(t)),
+        Attr.on_mousemove_js_of_ocaml(move(t)),
+        Attr.on_pointerup_js_of_ocaml(release(t)),
       ];
       let pct = x => Printf.sprintf("%.2f%%", x *. 100.);
       let dot = (~extra=[], style) =>
@@ -591,7 +586,7 @@ module M: Projector = {
           ~attrs=
             [
               Attr.classes(["cp-tab", ...Poly.equal(form, f) ? ["on"] : []]),
-              Attr.on_pointerdown(e =>
+              Attr.on_pointerdown_js_of_ocaml(e =>
                 if (!primary(e)) {
                   Effect.Ignore;
                 } else if (Poly.equal(f, form)) {
@@ -629,7 +624,7 @@ module M: Projector = {
           ~attrs=[
             Attr.classes(["cp-text"]),
             Attr.string_property("value", text_of(form, current)),
-            Attr.on_change((_, v) =>
+            Attr.on_change_js_of_ocaml((_, v) =>
               switch (parse_text(form, v)) {
               | Some(l) => parent(SetSyntax(put(info, l)))
               | None => Effect.Ignore
@@ -637,7 +632,7 @@ module M: Projector = {
             ),
             /* The editor treats keystrokes as edits; the text field needs
                them. */
-            Attr.on_keydown(_ => Effect.Stop_propagation),
+            Attr.on_keydown_js_of_ocaml(_ => Effect.Stop_propagation),
           ],
           (),
         );
@@ -651,7 +646,7 @@ module M: Projector = {
                rather than opening the editor's menu on top of it. The closed
                swatch is the opposite -- there the code underneath is what you
                are pointing at. */
-            Attr.on_pointerdown(_ => Effect.Stop_propagation),
+            Attr.on_pointerdown_js_of_ocaml(_ => Effect.Stop_propagation),
           ],
           surface
           @ [
@@ -661,7 +656,7 @@ module M: Projector = {
                 Node.div(
                   ~attrs=[
                     Attr.classes(["cp-close"]),
-                    Attr.on_pointerdown(e =>
+                    Attr.on_pointerdown_js_of_ocaml(e =>
                       primary(e)
                         ? Effect.Many([
                             local(Toggle),

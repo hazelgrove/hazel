@@ -8,12 +8,12 @@ open Language;
    code. Non-interactive: dispatch is a no-op and .rich-html-view sets
    pointer-events: none, so handler attrs in the value are inert. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type model = unit;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action = unit;
 /* the closed Html value (environments substituted) */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type value = Exp.t;
 
 let update = (m: model, _: action) => m;

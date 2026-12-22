@@ -158,7 +158,7 @@ let extract_field = (name: string, exp: Exp.t): option(Exp.t) => {
       | [] => None
       | [field, ...rest] =>
         switch (Haz3lcore.MvuShape.strip_wrappers(field).term) {
-        | TupLabel({term: Label(label), _}, value)
+        | TupLabel({ term: Label(label), _ }, value)
             when String.equal(label, name) =>
           Some(Haz3lcore.MvuShape.strip_wrappers(value))
         | _ => find(rest)

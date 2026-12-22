@@ -25,7 +25,7 @@ module Handles = {
 };
 
 module Entry = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     source_result: DHExp.t, // program eval result this entry derives from
     model: DHExp.t, // THE state
@@ -179,7 +179,7 @@ let dispatch =
         switch (result.term) {
         | Tuple([m, c]) => (m, c)
         | _ =>
-          Js_of_ocaml.Firebug.console##warn(
+          Js_of_ocaml.Console.console##warn(
             Js_of_ocaml.Js.string(
               "AppStore.dispatch: update result is not a tuple, using fallback",
             ),
@@ -213,7 +213,7 @@ let dispatch =
       );
     }) {
     | exn =>
-      Js_of_ocaml.Firebug.console##error(
+      Js_of_ocaml.Console.console##error(
         Js_of_ocaml.Js.string(
           "AppStore.dispatch EXCEPTION: " ++ Stdlib.Printexc.to_string(exn),
         ),

@@ -23,7 +23,7 @@ module Placement = Language.ProjectorPlacement;
 /* Projectors in syntax.
  * `placement` is defaulted on deserialization so documents persisted
  * before placement existed (init slides, localStorage) still load. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t('syntax) = {
   id: Id.t,
   kind: Kind.t,

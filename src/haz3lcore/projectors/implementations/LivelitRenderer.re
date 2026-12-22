@@ -23,20 +23,20 @@ open Language;
    the model records the one chosen there. */
 
 /* the livelit chosen in the "View as" list; None: the first that renders */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type model = option(string);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action = unit;
 /* A livelit that draws the value, and the lines it takes: where its room is
    Free (its shape's, in the drawer) and in a chip on the line, where a
    view told its room fits itself into the line's (line_rows_of) */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type drawn = {
   name: string,
   rows: int,
   line_rows: int,
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type value = {
   first: drawn,
   raw: Exp.t, /* the raw sample term: the render memo's key */
@@ -84,7 +84,7 @@ let record_of = (def_elab: Exp.t): option(Exp.t) =>
   | None =>
     switch (MvuShape.safe_evaluate(def_elab)) {
     | Ok(r) =>
-      record_memo := [(def_elab, r), ...ListUtil.take(15, record_memo^)];
+      record_memo := [(def_elab, r), ...List.take(record_memo^, 15)];
       Some(r);
     | Error(_) => None
     }
@@ -96,9 +96,9 @@ let site = (statics: option(Info.t)): option((Ctx.t, Typ.t)) =>
   switch (statics) {
   /* the expected type folded in, as an expression's ty did before dev
      dropped it: a hole expected to be a Point is a Point site */
-  | Some(Info.InfoExp({ctx, ana, elab_syn_ty, _})) =>
+  | Some(Info.InfoExp({ ctx, ana, elab_syn_ty, _ })) =>
     Some((ctx, Statics.fixed_typ(ctx, ana, elab_syn_ty)))
-  | Some(Info.InfoPat({ctx, ty, _})) => Some((ctx, ty))
+  | Some(Info.InfoPat({ ctx, ty, _ })) => Some((ctx, ty))
   | _ => None
   };
 
@@ -315,7 +315,7 @@ let html_of =
             },
             h,
           ),
-          ...ListUtil.take(95, html_memo^),
+          ...List.take(html_memo^, 95),
         ];
       h;
     };

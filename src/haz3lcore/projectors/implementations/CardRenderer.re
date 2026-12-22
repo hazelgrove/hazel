@@ -3,28 +3,28 @@ open ProjectorBase;
 open Language;
 open CardTypes;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type mode =
   | Show
   | Choose
   | Flipped;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type m = {mode};
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type a =
   | SetMode(mode);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type model = m;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action = a;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type value = collection;
 
 let model_of_sexp = (sexp: Sexplib.Sexp.t): model =>
   switch (model_of_sexp(sexp)) {
-  | exception _ => {mode: Show}
+  | exception _ => { mode: Show }
   | m => m
   };
 
@@ -39,8 +39,8 @@ let parse_chosen = (~statics, sort, exp, _: model) =>
   parse(~statics, sort, exp);
 let on_request = (~statics as _, _: Sort.t, _: Exp.t): list(model) => [];
 
-let init = (_: value) => {mode: Show};
-let empty = {mode: Show};
+let init = (_: value) => { mode: Show };
+let empty = { mode: Show };
 
 /* An empty list parses as an empty hand, so it matches vacuously: no
    evidence for auto-picking cards ([] of Int was rendering as an empty
@@ -64,11 +64,10 @@ let label = (_: model, _: value): RichProbe.view_label => {
   code: false,
 };
 
-let update: (m, a) => m =
-  (_, action) =>
-    switch (action) {
-    | SetMode(new_mode) => {mode: new_mode}
-    };
+let update: (m, a) => m = (_, action) =>
+  switch (action) {
+  | SetMode(new_mode) => { mode: new_mode }
+  };
 
 let put = (info: info, card: card): option(Base.segment) =>
   info.utility.lift_syntax(
@@ -128,7 +127,7 @@ module Singleton = {
         Node.div(
           ~attrs=[
             Attr.classes(["card-wrapper", mode_class(mode)]),
-            Attr.on_mousedown(mode_click(mode, true, local)),
+            Attr.on_mousedown_js_of_ocaml(mode_click(mode, true, local)),
           ],
           [
             switch (mode) {
@@ -178,7 +177,7 @@ module Hand = {
     Node.div(
       ~attrs=[
         projector_attrs(mode, sort),
-        Attr.on_mousedown(mode_click(mode, false, local)),
+        Attr.on_mousedown_js_of_ocaml(mode_click(mode, false, local)),
       ],
       [
         Node.div(

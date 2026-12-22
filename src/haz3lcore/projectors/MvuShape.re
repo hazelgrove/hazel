@@ -92,8 +92,8 @@ let rec of_constructor_raw = (d: DHExp.t): option((string, DHExp.t)) =>
   | Ap(Forward, fn, body) =>
     switch (fn.term) {
     | Constructor(name, _) => Some((name, body))
-    | Asc({term: Constructor(name, _), _}, _) => Some((name, body))
-    | Closure(_, {term: Constructor(name, _), _}) => Some((name, body))
+    | Asc({ term: Constructor(name, _), _ }, _) => Some((name, body))
+    | Closure(_, { term: Constructor(name, _), _ }) => Some((name, body))
     | _ => None
     }
   | Constructor(name, _) =>
@@ -218,8 +218,8 @@ let is_function = (exp: DHExp.t): bool =>
   switch (exp.term) {
   | Fun(_)
   | FixF(_)
-  | Closure(_, {term: Fun(_), _})
-  | Closure(_, {term: FixF(_), _}) => true
+  | Closure(_, { term: Fun(_), _ })
+  | Closure(_, { term: FixF(_), _ }) => true
   | _ => false
   };
 
@@ -231,7 +231,7 @@ type app_kind =
 // alone: update/view are Closures, and is_function looks through those.
 let of_field = (d: DHExp.t): option((string, DHExp.t)) =>
   switch (strip_wrappers(d).term) {
-  | TupLabel({term: Label(name), _}, v) => Some((name, v))
+  | TupLabel({ term: Label(name), _ }, v) => Some((name, v))
   | _ => None
   };
 
@@ -262,7 +262,7 @@ let of_positional_app = (elements: list(DHExp.t)): option(app_kind) =>
 let detect_app_kind = (exp: DHExp.t): option(app_kind) => {
   switch (exp.term) {
   | Tuple(elements)
-  | Parens({term: Tuple(elements), _}) =>
+  | Parens({ term: Tuple(elements), _ }) =>
     switch (of_labeled_app(elements)) {
     | Some(app) => Some(app)
     | None => of_positional_app(elements)
@@ -287,7 +287,7 @@ let variant_names = (ty: Language.Typ.t): list(string) => {
       variants,
     );
   switch (ty.term) {
-  | Rec(_, {term: Sum(variants), _}) => of_sum(variants)
+  | Rec(_, { term: Sum(variants), _ }) => of_sum(variants)
   | Sum(variants) => of_sum(variants)
   | _ => []
   };
@@ -325,7 +325,7 @@ let rec constructed_type = (ty: Typ.t): Typ.t =>
 let rec names_html = (ty: Typ.t): bool =>
   switch (Typ.term_of(ty)) {
   | Var(x)
-  | Rec({term: Var(x), _}, _) => TyVar.equal(x, TyVar.of_written("HTML"))
+  | Rec({ term: Var(x), _ }, _) => TyVar.equal(x, TyVar.of_written("HTML"))
   | Parens(t) => names_html(t)
   | _ => false
   };
