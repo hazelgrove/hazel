@@ -715,6 +715,22 @@ let incremental_literal_edit_stuck_result_test =
     )
   );
 
+/* The two results are the same, but a comparison of literals that takes NaN
+   as unequal to itself, as IEEE equality does, reports a disagreement. */
+let incremental_literal_edit_nan_test =
+  test_case(
+    "Incremental eval agrees with fresh eval beside a NaN after a literal edit",
+    `Quick,
+    () =>
+    check_incremental_against_fresh_after_edit(
+      ~literal_index=0,
+      ~testable=testable_core_exp,
+      ~msg="Incremental eval and fresh eval agree",
+      ~require_comparison=true,
+      parse_exp("(0, nan)"),
+    )
+  );
+
 let rec finish_yielding = (~remaining_slices: int, evaluation) => {
   if (remaining_slices <= 0) {
     fail("Yielding evaluation did not complete");
@@ -1008,6 +1024,7 @@ let tests = (
     pattern_equivalence_filter_test,
     QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edit),
     incremental_literal_edit_stuck_result_test,
+    incremental_literal_edit_nan_test,
     /* Preservation does not currently hold: stepping can produce a type that
        is not more precise than the original. */
     test_case("Preservation of types (disabled)", `Quick, () => {

@@ -6,14 +6,22 @@ it they run against this checkout's _build/default/bench/perf_incr.bc.js
 (`dune build --profile release ./bench/perf_incr.bc.js`) and are skipped if
 there is none, as in the workflow's first test step, which runs before any
 bundle is built.
+
+With PERF_INCR_BUNDLE set, an editor profiler that crashes or hangs is a
+warning and a skip rather than a failure: the report has already run, and a
+failing job would keep its alert from being commented.
 """
 
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import perf_report  # noqa: E402
 
 LOCAL = Path(__file__).resolve().parents[1] / "_build/default/bench/perf_incr.bc.js"
 REQUIRED = os.environ.get("PERF_INCR_BUNDLE")
@@ -59,6 +67,15 @@ class PerfIncr(unittest.TestCase):
                            cwd=tmp, check=True, capture_output=True)
             data = json.loads((Path(tmp) / "results.json").read_text())
         results = {Path(p["program"]).name: p for p in data["programs"]}
+        for case, edit in (("early-literal", "2 -> 3"), ("structural", "2 -> (2 + 1)")):
+            row = results[case]
+            self.assertEqual(row["status"], "ok")
+            self.assertEqual(row["literal"], edit)
+            self.assertGreater(row["reused_nodes"], 0)
+            self.assertGreater(row["incr_steps"], 0)
+            self.assertEqual(len(row["incr_ms"]), 2)
+        self.assertGreater(results["structural"]["scratch_steps"],
+                           results["early-literal"]["scratch_steps"])
         self.assertEqual(results["last.hz"]["literal"], "41 -> 42")
         self.assertEqual(results["branch.hz"]["literal"], "8 -> 9")
         self.assertEqual(results["string.hz"]["literal"], '"last" -> "last!"')
@@ -112,6 +129,41 @@ class PerfIncr(unittest.TestCase):
         ):
             with self.subTest(a=a, b=b):
                 self.assertEqual(self.same_result(a, b), same)
+
+
+# The work counter is built beside the incremental harness. Tested here
+# because this is the file the workflow runs once the head's bundles exist.
+WORK_HARNESS = HARNESS.with_name("perf_work.bc.js")
+
+
+@unittest.skipUnless(WORK_HARNESS.is_file(), "build bench/perf_work.bc.js first")
+class PerfWorkEditor(unittest.TestCase):
+    def calls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = perf_report.measure_editor(str(WORK_HARNESS), tmp, "smoke",
+                                             perf_report.EDITOR_TIMEOUT_S)
+        if run["status"] == "ok":
+            return run["calls"]
+        failure = run["failure"]
+        message = (f"editor profiling {perf_report.fmt_failure(failure)}: "
+                   f"{failure['last_line']}")
+        if not REQUIRED:
+            self.fail(message)
+        print(f"::warning::{message}", flush=True)
+        self.skipTest(message)
+
+    def test_editor_counts(self):
+        first, second = self.calls(), self.calls()
+        names = {f"let{n}/{a}" for n in (100, 500) for a in ("move", "edit")}
+        self.assertEqual(set(first), names)
+        self.assertEqual(set(second), names)
+        for name in names:
+            # every binding is visited at least once
+            self.assertGreater(first[name], int(name[3:6]), name)
+            self.assertLess(abs(second[name] - first[name]), first[name] / 100, name)
+        for action in ("move", "edit"):
+            # a chain five times as long: counts follow the program's size
+            self.assertGreater(first[f"let500/{action}"], 3 * first[f"let100/{action}"])
 
 
 if __name__ == "__main__":

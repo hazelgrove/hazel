@@ -1,5 +1,5 @@
 HTML_DIR="$(shell pwd)/_build/default/src/web/www"
-SERVER="http://0.0.0.0:8000/"
+SERVER="http://localhost:8000/"
 
 .PHONY: all deps change-deps setup-instructor setup-student dev dev-helper dev-student fmt rei watch watch-release release release-student echo-html-dir serve serve2 hot repl test test-quick watch-test coverage generate-coverage-html coverage-web coverage-web-report coverage-web-diff ci ci-quick ci-check ci-extended lint-css update-css-defaults dead-code dead-code-json dead-code-summary clean install-hooks
 
@@ -162,8 +162,9 @@ ci-check:
 # and instrumenting only makes a multi-hour run slower.
 #
 # --force because the runtest alias is otherwise cached, and dune does not track
-# QCHECK_* as a dependency of the rule (there is no (env_var) in test/dune), so
-# an env-only change would be a no-op against a cached result.
+# QCHECK_* as a dependency of the rule (test/dune's (env_var)s name only the
+# settings that select tests), so an env-only change would be a no-op against a
+# cached result.
 ci-extended:
 	QCHECK_LONG=1 dune runtest --force
 

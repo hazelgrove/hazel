@@ -29,18 +29,48 @@ tooling itself breaks.
 Click into the check (its job summary) for the tables. A **PR comment** appears
 only when something changed significantly. It is one comment, edited on later
 pushes: updated while the change persists, and marked resolved, with the old
-report collapsed, once a push no longer shows it. If a later push makes a
-change significant again, the resolved comment is replaced by a new one, so
-that it notifies. Converting the PR back to a draft marks a comment that shows
-a change as out of date until the PR is ready again. A run for a commit that is
-no longer the PR's head (a re-run of an old run) leaves the comment alone.
+report collapsed, once a push that compared everything no longer shows it. If a
+later push makes a change significant again, the resolved comment is replaced
+by a new one, so that it notifies. Converting the PR back to a draft marks a
+comment that shows a change as out of date until the PR is ready again. A run
+for a commit that is no longer the PR's head (a re-run of an old run) leaves
+the comment alone.
 
-Once the check has finished green, no comment means no significant change: a
-head whose harness crashes or hangs where the base's ran counts as
-significant. A red check means the tooling broke, and then nothing is
-commented. Forks get the check but not the comment.
+The report makes four comparisons: editor work, evaluator work, incremental
+re-evaluation and timings. One is not made when its harness fails on the base,
+cannot be built for one of the sides, or has nothing on the base to compare
+with. The report says so at the top, and why in that comparison's section. If
+nothing else is significant, the report is incomplete: a comment that shows a
+change keeps its earlier report and gets a note naming what was not compared,
+rather than being marked resolved. A head whose harness crashes or hangs where
+the base's ran counts as significant instead.
+
+An incomplete report posts no comment of its own. So once the check has
+finished green, no comment means nothing significant was found in what was
+compared; the job summary says whether that was everything. A red check means
+the tooling broke, and then nothing is commented. Forks get the check but not
+the comment.
 
 ### What it measures
+
+**Editor work** (`bench/perf_work.re`). The four `editor_calls` entries
+measure the same primed `let100` and `let500` move and edit passes as the
+timing harness. Each starts after the action and counts calls through
+`CachedStatics` and `CachedSyntax`. The js_of_ocaml runtime stubs OCaml's GC
+counters, so the harness uses Node's local Inspector with V8 precise coverage
+and sums function entry counts in the bundle. Timing runs use a separate
+process without profiling, and so does the profiling itself, apart from the
+evaluator's counts (`perf_work.bc.js --editor-calls --out FILE`,
+stopped after `EDITOR_TIMEOUT_S`). Calls measure work such as recursive AST visits.
+They cannot detect every allocation or extra work inside a single call.
+
+Changes of at least `EDITOR_CALL_PCT` percent (as shown, to one decimal) in
+either direction, or a missing head counter, trigger the advisory comment even if timing ranges
+overlap. Small variations in runtime bookkeeping are ignored. Compare
+like builds on the same Node version, since compiler inlining can change
+call counts. Editor work is not compared when the harness the base was measured
+with has no call counters, or when the evaluator's counts below did not finish
+on both sides. A profiling failure leaves the other measurements as they are.
 
 **Evaluator work** (deterministic, `bench/perf_work.re`). The steps the
 evaluator's trampoline takes (`Evaluator.evaluate_counting_work_limited`, the
@@ -56,8 +86,7 @@ least `WORK_MIN_STEPS` steps; or a program that finished on the base no longer
 does (over the limit, or an exception); or the head's work counter as a whole
 crashes or runs longer than `RUN_TIMEOUT_S` where the base's finished. Its last
 line of output, in the report, names the program it was on. If the base's work
-counter fails, the head's is not run: the work counts are unavailable for that
-base.
+counter fails, the head's is not run, as there is nothing to compare it with.
 
 **Incremental re-evaluation** (`bench/perf_incr.re`). Whether evaluating
 with the incremental cache after an edit beats evaluating from scratch, on
@@ -72,6 +101,13 @@ such a literal are skipped as `no-literal`, and programs that are already a
 value (no steps from scratch, such as a lesson that is a bare `0`) as
 `zero-steps`: there is nothing to re-evaluate, and the overheads of two
 empty runs would skew the ratios.
+
+Two additional rows use a small program with two independent chains of
+24 additions. `generated/early-literal` changes the first seed from 2 to 3
+with its id intact. `generated/structural` wraps that seed in a fresh
+addition, `2 + 1`, retaining the original operand. Both edits should
+propagate through one chain while leaving the other reusable. They run
+once per suite of programs with the same repetition and validation rules.
 
 Each repetition evaluates the original program to seed the cache. The two
 timed runs use independent parses of the edited program, so memoized
@@ -133,15 +169,28 @@ in the steps when it matters.
   `move` and `edit` most of the pass is memo hits, so they also show a
   regression in the memo tables. (An earlier `warm` scenario, a pass over an
   unchanged primed program, showed nothing `move` does not, and was dropped.)
+- `rich/cold` checks a module, a polymorphic identity and a sum type with
+  exhaustive case analysis, exercising pattern coverage. `rich/tydi` times
+  completion of a partial module member after statics.
+- `paste/list64`, `paste/list256` and their tuple counterparts measure the
+  editor paste action and subsequent MakeTerm pass separately. Compare
+  growth across the two sizes when investigating quadratic behavior.
 - evaluating `bench/eval-bench.hz` the way `hazel bench-eval` times it: plain
   and incremental (seeding the incremental cache).
 
-Every scenario is a whole pass, not what the editor does per action: the
+Each let-chain scenario is a whole pass, not what the editor does per action: the
 editor updates through `Editor.Update.calculate` with the previous state, and
 these do not go through it. So `move` and `edit` show what a whole pass costs
 after an action, not what the action costs. Timing the editor's real update
 path is part of the follow-up plan in
 [#2771](https://github.com/hazelgrove/hazel/issues/2771).
+
+The PR defaults retain five timing rounds per side with one measured run
+after warmup, and one incremental round with one repetition over the full
+corpus. The report lets V8 schedule collections during incremental runs
+to avoid hundreds of forced collections. Treat individual incremental
+times as diagnostic and use the step counts for regression detection.
+Standalone runs can still force collections with `--expose-gc`.
 
 Each round runs every benchmark `--reps` times after an untimed run and keeps
 the median. The report runs `--rounds` rounds per side (both default to
@@ -173,8 +222,8 @@ build is not an option, as the core libraries call JavaScript (for instance
 ### How the comparison is built
 
 The measurement code is the PR's whenever it can be. `bench/perf-compare.sh`
-copies the head's `bench/dune`, `bench/perf_work.re`, `bench/perf_incr.re` and
-`bench/hazel_bench.re` into the base checkout and builds each executable there
+copies the head's `bench/dune`, `bench/editorWork.re`, `bench/editorWork.rei`,
+`bench/perf_work.re`, `bench/perf_incr.re` and `bench/hazel_bench.re` into the base checkout and builds each executable there
 and in the head; both sides run on the head's programs.
 
 If the head's harness does not compile against the base, typically because
@@ -182,9 +231,8 @@ the PR changes an API the harness calls and updates the harness to match, the
 base is built with its own harness instead, and the report says so (the two
 harnesses may then differ in what they measure). If that does not build
 either, or the base has no harness (it predates this report, or `bench/`), that
-measurement is reported as unavailable for this base, and the rest of the
-report still runs. Not being able to measure the base never turns the check
-red.
+measurement is reported as not compared, and the rest of the report still runs.
+Not being able to measure the base never turns the check red.
 
 Both sides are built with the head's toolchain and lock file, so **a PR that
 bumps a dependency** (OCaml, js_of_ocaml, a library) measures the new version
@@ -207,13 +255,15 @@ python3 -m unittest discover -s bench -p 'test_*.py'
 node --test bench/test_perf_comment.js
 ```
 
-After building `bench/perf_incr.bc.js`, the same Python command also runs
-the harness smoke tests in `bench/test_perf_incr.py` (skipped without the
-bundle). CI runs them after building the head's bundle, with
+After building `bench/perf_incr.bc.js` and `bench/perf_work.bc.js`, the same
+Python command also runs the harness smoke tests in `bench/test_perf_incr.py`,
+including the editor counts (each skipped without its bundle). CI runs them after building the head's bundle, with
 `PERF_INCR_BUNDLE` pointing at it, which makes a missing bundle a failure
 rather than a skip. If the head's harness did not build at all, CI skips
 these tests with a warning instead of failing: the report already says the
-build failed.
+build failed. Likewise, an editor profiler that crashes or runs longer than
+`EDITOR_TIMEOUT_S` in these CI tests is a warning, not a failure, so that it
+cannot keep the report's comment from being posted.
 
 ### Running it locally
 
@@ -256,8 +306,11 @@ benchmark as JSON the same way.
 
 ### When the report flags something
 
-- **Work counts went up:** the evaluator does more steps on those programs. If
-  it is intended (a semantics change, say), say so in the PR. If the budget
+- **Editor work went up:** a primed editor pass makes more function calls,
+  e.g. a memo table hits less or does more work on each hit. Profile that
+  `move` or `edit` pass for the extra calls and allocations.
+- **Evaluator work counts went up:** the evaluator does more steps on those
+  programs. If it is intended (a semantics change, say), say so in the PR. If the budget
   programs moved too, `Test_PerfBudgets` will already have asked you to raise
   a budget with the reason in the commit.
 - **A timing went up:** check it locally with more rounds
