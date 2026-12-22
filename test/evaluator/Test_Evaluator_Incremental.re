@@ -215,6 +215,75 @@ let test_append_keeps_the_order_of_samples = () => {
   );
 };
 
+/* The tests of append(first, last) are those of `first`, then those of `last`,
+   where a test in both moves to the end and keeps its earlier reports before
+   the later ones: what adding the reports of `last` one by one gives, the
+   definition checked here. The two sizes vary so that each side is at times
+   the larger one. A report is told by its hint. */
+let qcheck_append_keeps_the_order_of_tests = {
+  let ids = Array.init(8, ~f=_ => Id.mk());
+  let exp = parse_exp("1");
+  let extend_all = (reports, tests: TestMap.t): TestMap.t =>
+    List.fold_left(reports, ~init=tests, ~f=(tests, (test, hint)) =>
+      TestMap.extend(
+        (
+          ids[test],
+          TestMap.{
+            exp,
+            status: Pass,
+            hint: Int.to_string(hint),
+          },
+        ),
+        tests,
+      )
+    );
+  /* By the rule itself, over a list. */
+  let model = reports =>
+    List.fold_left(
+      reports,
+      ~init=[],
+      ~f=(tests, (test, hint)) => {
+        let earlier =
+          List.Assoc.find(tests, test, ~equal=Int.equal)
+          |> Option.value(~default=[]);
+        List.Assoc.remove(tests, test, ~equal=Int.equal)
+        @ [(test, earlier @ [Int.to_string(hint)])];
+      },
+    );
+  let shown = (tests: TestMap.t) =>
+    List.map(TestMap.to_list(tests), ~f=((id, reports)) =>
+      (id, List.map(reports, ~f=(r: TestMap.instance_report) => r.hint))
+    );
+  let runs = QCheck.(list_small(pair(int_bound(7), nat_small)));
+  QCheck.Test.make(
+    ~name="append gives the tests that adding them one by one gives",
+    ~count=500,
+    QCheck.triple(runs, runs, runs),
+    ((a, b, c)) => {
+      let tests = extend_all(_, TestMap.empty);
+      let expected =
+        List.map(model(a @ b @ c), ~f=((test, hints)) =>
+          (ids[test], hints)
+        );
+      let same = tests =>
+        List.equal(
+          Tuple2.equal(~eq1=Id.equal, ~eq2=List.equal(String.equal)),
+          expected,
+          shown(tests),
+        )
+        && TestMap.count(tests) == List.length(expected);
+      same(tests(a @ b @ c))
+      && same(
+           TestMap.append(TestMap.append(tests(a), tests(b)), tests(c)),
+         )
+      && same(
+           TestMap.append(tests(a), TestMap.append(tests(b), tests(c))),
+         )
+      && same(TestMap.t_of_sexp(TestMap.sexp_of_t(tests(a @ b @ c))));
+    },
+  );
+};
+
 let has_reuse = (ack_incr: EvaluatorState.incr_eval): bool =>
   !Id.Map.is_empty(ack_incr.entries);
 
@@ -2517,6 +2586,10 @@ let tests = (
       "append keeps the order of samples, whichever state is larger",
       `Quick,
       test_append_keeps_the_order_of_samples,
+    ),
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Quick,
+      qcheck_append_keeps_the_order_of_tests,
     ),
     test_case(
       "Populates entries on fresh run",

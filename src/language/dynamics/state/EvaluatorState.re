@@ -99,18 +99,6 @@ let append = (base: t, ext: t): t => {
       base.probes, ext_probes, ~combine=(~key as _, existing, samples) =>
       samples @ existing
     );
-  let tests =
-    List.fold_left(
-      ~f=
-        (acc, (id, reports)) =>
-          List.fold_left(
-            ~f=(acc, report) => TestMap.extend((id, report), acc),
-            ~init=acc,
-            reports,
-          ),
-      ~init=base.tests,
-      ext.tests,
-    );
   let obs_trace =
     switch (ext.obs_trace) {
     | [] => base.obs_trace
@@ -120,7 +108,7 @@ let append = (base: t, ext: t): t => {
     ...base,
     step_count: base.step_count + (ext.step_count - ext.initial_step_count),
     probes,
-    tests,
+    tests: TestMap.append(base.tests, ext.tests),
     theorems: ext.theorems @ base.theorems,
     /* ext's spans are balanced by the time it is appended (spans never
      * cross top-level segment boundaries); the base's in-flight opens
