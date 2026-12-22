@@ -611,6 +611,34 @@ let test_code_leaf_summaries = () => {
   );
 };
 
+/* A labeled field cut to a few columns shows a plain … */
+let test_labeled_scraps = () => {
+  let record = value({|^^probe((tags = ["vine", "summer", "red"], n = 1))|});
+  let at = b => summary(u, tree(record), b);
+  List.iter(
+    [
+      (18, {|(tags = …, …+1)|}),
+      (23, {|(tags = …, …+1)|}),
+      (26, {|(tags = ["vine", …+2], …+1)|}),
+    ],
+    ~f=((b, expected)) =>
+    check(string, Printf.sprintf("at %d columns", b), expected, at(b))
+  );
+  let name = value({|^^probe((name = "tomato", n = 1))|});
+  check(
+    string,
+    "a string",
+    {|(name = …, …+1)|},
+    summary(u, tree(name), 19),
+  );
+  check(
+    string,
+    "a string with enough to read",
+    {|(name = "toma…", …+1)|},
+    summary(u, tree(name), 21),
+  );
+};
+
 /* Every row fits the width, at any width, for every value. */
 let test_rows_fit_width = () =>
   List.iter(
@@ -687,6 +715,7 @@ let tests = (
     ),
     test_case("chunk", `Quick, test_chunk),
     test_case("code leaf summaries", `Quick, test_code_leaf_summaries),
+    test_case("labeled scraps", `Quick, test_labeled_scraps),
     test_case("fill packs short items", `Quick, test_fill_packs_short_items),
     test_case(
       "long list stops at a count",

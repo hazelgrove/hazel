@@ -227,6 +227,36 @@ let join_width = (parts: list(string)): int =>
   + 2
   * max(0, List.length(parts) - 1);
 
+/* A cut list, string or piece of code that says less than this many columns
+   of the value reads as noise after a label: tags = ["v…", …+2]. A tuple's
+   or a constructor's slots say something by themselves. */
+let min_said = 4;
+
+let is_scrap = (n: node, s: string): bool =>
+  switch (n.shape) {
+  | Group(Tuple | Ctor(_), _) => false
+  | Group(List, _)
+  | Leaf =>
+    let drop_count = (after_ellipsis: string) =>
+      switch (String.chop_prefix(after_ellipsis, ~prefix="+")) {
+      | Some(rest) => String.lstrip(rest, ~drop=Char.is_digit)
+      | None => after_ellipsis
+      };
+    let said =
+      switch (
+        String.substr_replace_all(s, ~pattern=ellipsis, ~with_="\n")
+        |> String.split(~on='\n')
+      ) {
+      | [] => ""
+      | [first, ...rest] =>
+        String.concat([first, ...List.map(rest, ~f=drop_count)])
+      };
+    let said =
+      String.filter(said, ~f=c => !String.mem("[]\"", c))
+      |> String.strip(~drop=c => String.mem(", ", c));
+    cols(said) < min_said;
+  };
+
 let rec summary = (u, n: node, b: int): string =>
   if (fits(u, n, b)) {
     flat_text(u, n);
@@ -331,6 +361,8 @@ and prefix_body = (u, items: array(item), b: int): string => {
         /* unlabeled, a partial must say more than "…" or [<…>] */
         switch (partial) {
         | Some(s) when s != "" && (Option.is_some(it.label) || cols(s) >= 4) =>
+          let s =
+            Option.is_some(it.label) && is_scrap(it.node, s) ? ellipsis : s;
           String.concat(~sep=", ", shown @ [pre ++ s] @ tail)
         | _ =>
           let rec trim = (shown: list(string)) =>
@@ -380,7 +412,8 @@ and slot_body = (u, items: array(item), b: int): string => {
         let room = b - width() + cols(vals[i]);
         if (room > 1) {
           let s = summary(u, it.node, room);
-          if (cols(s) > 1) {
+          if (cols(s) > 1
+              && !(Option.is_some(it.label) && is_scrap(it.node, s))) {
             vals[i] = s;
           };
         };
