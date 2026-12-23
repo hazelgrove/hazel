@@ -503,6 +503,15 @@ let programs = [
   "module M : {let x : Int} = {let x = true} in M.x",
   "module M : {let x : Int; let y : Bool} = {let x = 1; let y = 2} in M.y",
   "let tm : (x=Int) = {let x = true} in tm",
+  "let x : Option(Int) = None in x",
+  "let x : Option(Int) = Some(1) in x",
+  "let x : Either(Int, Bool) = L(1) in x",
+  "let f = fun x -> Some(x) in f(1)",
+  "type MyInt = Int in (None : Option(MyInt))",
+  "type Flip(a, b) = Either(b, a) in let x : Flip(Int, Bool) = L(true) in x",
+  "type Id(a) = a in let x : Id(Option(Int)) = Some(1) in x",
+  "type Foo(a) = + A(a) in let x : Foo(Bool) = None in x",
+  "let f = fun o -> case o | Some(n) => n | None => 0 end in f(Some(5))",
 ];
 
 /* Fixes whose binder fits what is expected, leaves it open, or conflicts
@@ -956,6 +965,62 @@ let tests = (
       "let f : poly a -> a -> a = (? : poly b -> b -> Int) in f",
       ~on="Int",
       "Expecting type b but got inconsistent type Int",
+    ),
+    one_mark_on_typ(
+      "A type that binds several variables is stepped into, its names in another order",
+      "let f : poly a, b -> (a, b, Int) = (? : poly b, a -> (b, Bool, Int)) in f",
+      ~on="Bool",
+      "Expecting type a but got inconsistent type Bool",
+    ),
+    one_mark_on_typ(
+      "A type that binds another number of variables is marked whole",
+      "let f : poly a, b -> Int = (? : poly a -> Int) in f",
+      ~on="poly a -> Int",
+      "Expecting type poly a, b -> Int but got inconsistent type poly a -> Int",
+    ),
+    one_mark_on_typ(
+      "A type application is marked on the argument that does not fit",
+      "type P(a, b) = (a, b) in let x : P(Int, Int) = (? : P(Int, String)) in x",
+      ~on="String",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_on_typ(
+      "A type application is stepped into where an alias of one is expected",
+      "type Q = Either(Int, [Int]) in let x : Q = (? : Either(Int, [String])) in x",
+      ~on="String",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_on_typ(
+      "A recursive type function's application is marked on the argument that does not fit",
+      "type L(a) = + N + C(a, L(a)) in let x : L(Int) = (? : L(String)) in x",
+      ~on="String",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_on_typ(
+      "A type application two of whose arguments do not fit is marked once, as a whole",
+      "let x : Either(Int, Int) = (? : Either(Bool, String)) in x",
+      ~on="Either(Bool, String)",
+      "Expecting type Either(Int, Int) but got inconsistent type Either(Bool, String)",
+    ),
+    one_mark_on_typ(
+      "An application of another type function is marked whole",
+      "let x : Option(Int) = (? : Either(Int, Int)) in x",
+      ~on="Either(Int, Int)",
+      "Expecting type Option(Int) but got inconsistent type Either(Int, Int)",
+    ),
+    one_mark_on_typ(
+      "A pattern's ascription is marked on the type argument that does not fit",
+      "case (? : Option(Int)) | (x : Option(String)) => 0 end",
+      ~on="String",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    marks_by_sort(
+      "An ill-kinded part is marked for its kind, and does not hide the part that does not fit",
+      "let x : (Int, Int) = (? : (Option, String)) in x",
+      [
+        "Typ: Expected a type, but found a type function of kind Type -> Type; apply it to type arguments, e.g. T(Int)",
+        "Typ: Expecting type Int but got inconsistent type String",
+      ],
     ),
     one_mark_on_typ(
       "A nested polymorphic type with swapped binder names avoids capture",
@@ -2029,6 +2094,42 @@ let tests = (
       ~ana="(Int, [(Int, Bool)])",
       ~syn="rec t -> (?, [(Bool, ?)])",
       "(Int, [(Bool, Bool)])",
+    ),
+    refines_written(
+      "Refinement reads into the arguments of one type function",
+      ~ana="Either(Int, (Int, Bool))",
+      ~syn="Either(String, (?, ?))",
+      "Either(String, (Int, Bool))",
+    ),
+    refines_written(
+      "Refinement keeps the arguments of another type function",
+      ~ana="Either(Int, Bool)",
+      ~syn="Option(?)",
+      "Option(?)",
+    ),
+    refines_written(
+      "Refinement reads a type function's application as what it stands for",
+      ~ana="+ None + Some((Int, Bool))",
+      ~syn="Option((String, ?))",
+      "None + Some((String, Bool))",
+    ),
+    refines_written(
+      "Refinement reads under several binders at once, their names in another order",
+      ~ana="poly a, b -> (a, b, Int)",
+      ~syn="poly b, a -> (Bool, ?, ?)",
+      "poly b, a -> (Bool, a, Int)",
+    ),
+    refines_written(
+      "Refinement keeps a type that binds another number of variables",
+      ~ana="poly a, b -> (a, Int)",
+      ~syn="poly a -> (a, ?)",
+      "poly a -> (a, ?)",
+    ),
+    refines_written(
+      "Refinement ends where a type function calls itself at a growing argument",
+      ~ana="(rec P -> abs a -> + E + C(Int, a, P((a, a))))(Int)",
+      ~syn="(rec Q -> abs a -> + E + C(Bool, a, Q((a, a))))(Int)",
+      "(rec Q -> abs a -> E + C((Bool, a, Q((a, a)))))(Int)",
     ),
     refines_written(
       "Refinement keeps a recursive syn that it does not change",
