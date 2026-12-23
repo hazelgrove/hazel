@@ -2187,9 +2187,14 @@ and uexp_to_info_map =
          module named like ANY constructor in scope lost to it regardless of
          which was bound later. Resolve like every other name: the most
          recent binding of that name wins, whichever kind it is. */
+      /* Except a module: outside a projection (which the Dot rule reads as
+         the module already) a module is not applied or matched, so the
+         constructor of that name still applies (as in modules II part 3). */
       let shadowing_var =
         switch (ty, Ctx.newest_var_or_ctr(ctx, ctr)) {
-        | (None, Some(`Var(v))) => Some(v)
+        | (None, Some(`Var(v)))
+            when Option.is_none(Typ.as_sig(~rec_counter=0, ctx, v.typ)) =>
+          Some(v)
         | _ => None
         };
       switch (marks_res, shadowing_var) {
@@ -4069,9 +4074,7 @@ and uexp_to_info_map =
         /* The definition may refer to the alias itself. */
         let (ctx_self, name, bound) =
           Typ.bind_tvar(ctx, ~name=written, typat, Abstract);
-        let def_written =
-          Typ.resolve_vars(ctx_self, utyp)
-          |> Typ.resolve_manifest_paths(ctx_self);
+        let def_written = Typ.resolve_vars(ctx_self, utyp);
         /* A signature stays a signature: modules synthesize Sig types, so an
            alias of one unifies with them as written. */
         let utyp_desugared = def_written;
