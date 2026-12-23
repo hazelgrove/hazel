@@ -70,7 +70,28 @@ proposal, not applied.
 
 The full enumeration (2,304 pairs of definitions, 78,624 comparisons) has no
 disagreement. Random runs are cut off by time. Growing recursion is only checked
-to a bounded depth. Proof outlines are still to be written.
+to a bounded depth.
+
+## Proofs in outline
+
+- **An idle argument never shows.** Let two uses of F agree on the parameters that
+  matter. By induction on n their unrollings agree to depth n: outside recursive
+  calls the body has only parameters that matter; in a call, an argument at a
+  place that matters has only such parameters, so the calls agree there again,
+  and to depth n - 1. Conversely, by induction on the round in which a parameter
+  comes to matter, a finite path leads to where it is used. This leaves out
+  projections (`a.x` counts as whole) and loops.
+- **A yes is right.** The pairs assumed on the way are closed under one step of
+  unrolling, and only contractive types unroll, so each step passes a type former:
+  they are a bisimulation up to `?`. For the shortcut through two definitions I
+  read the argument in the comment at `by_definitions` and tested it; I have no
+  proof of my own.
+- **Termination fails** (1). The argument "finitely many pairs" needs finitely many
+  texts of the sides. Idle arguments and new `poly` names give infinitely many.
+- **Kinds.** `judge` goes down the type, each object once. Parameters have kind
+  Type, so reducing a judged type creates no new kind of redex and ends. That a
+  `rec` body seen with its own name at `?` gives the kind is right as a name can
+  only take the kind of the body's head, or be the head, which is a loop.
 
 ## Files
 
