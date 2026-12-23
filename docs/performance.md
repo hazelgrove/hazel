@@ -58,6 +58,61 @@ line of output, in the report, names the program it was on. If the base's work
 counter fails, the head's is not run: the work counts are unavailable for that
 base.
 
+**Incremental re-evaluation** (`bench/perf_incr.re`). Whether evaluating
+with the incremental cache after an edit beats evaluating from scratch, on
+every program in `hazel-programs/` (tutorial lessons, `.hzt`, as their
+`@solution`, or their `@code` if they have none) and `bench/eval-bench.hz`.
+The harness edits the last numeric or string expression literal in source
+order, keeping every id as a text edit would. It adds one to a number or
+appends `!` to a string. Programs without such a literal are skipped.
+
+Each repetition evaluates the original program to seed the cache. The two
+timed runs use independent parses of the edited program, so memoized
+statics and object comparisons cannot carry over between them. The
+incremental run shares ids with the original. Both runs finish parsing,
+statics and elaboration before timing starts. Both use
+`Evaluator.start_yielding_evaluation` and `Evaluator.run_yielding_slice`
+with the same streaming bookkeeping as the eval worker.
+
+- The from-scratch run starts with an empty cache and reuse plan.
+- The incremental run starts with the original program's cache. Its time
+  includes `ReusePass.reuse_pass`, which the harness also times separately.
+  The evaluator receives that plan through `~reuse_stream`, as in
+  `WorkerServer`. The benchmark exercises both paths regardless of the
+  worker's size threshold (`WorkerServer.wants_incremental`).
+
+After both timers stop, the harness compares the final expressions with
+`Equality.semantic.exp` and checks the results of every test instance.
+Disagreement produces a `mismatch` status naming the differing result.
+Indeterminate results (including dynamic error holes) or unfinished tests
+produce `indet`. Matching failed assertions produce `failed-test`. These
+programs are excluded from the timing comparison. Separate untimed
+evaluations count trampoline steps on the prepared inputs.
+
+The report alternates `INCR_ROUNDS` rounds per side. Each round runs each
+program up to `INCR_REPS` times, stopping after at least one repetition
+once `INCR_BUDGET_MS` of wall time has elapsed, including setup and checks.
+The report keeps per-round statuses and pools only successful runs with
+the same edit and identical work and reuse counts on that side.
+
+The headline is the median of the per-round median ratios of incremental
+to from-scratch time, with the range across rounds. Every round on both
+sides uses the same programs, requiring a successful measurement and a
+positive median from-scratch time in every round. Over the programs
+measured on both sides the report also shows how often incremental
+evaluation is slower (by more than `TIME_PCT` percent), the median step
+ratio, the median share of time in the pre-pass and the ratio of summed
+times. It lists changes in counts. The job summary adds the full table
+and the programs that crossed into or out of being slower.
+
+*Significant:* a program's incremental step count moves by the work
+counts' rule; a program measured on the base is not on the head; the head's
+harness crashes or hangs where the base's ran; or, with at least
+`TIME_MIN_ROUNDS` rounds a side (not the default), the median time ratio
+moves by more than `TIME_PCT` percent with the two sides' ranges of round
+medians apart. A change in reused nodes is shown, not flagged: it shows up
+in the steps when it matters.
+
 **Timings** (noisy, `bench/hazel_bench.re`). Wall time of:
 
 - the editor's derived-data pipeline, a whole `CachedStatics` pass followed by
@@ -108,9 +163,9 @@ build is not an option, as the core libraries call JavaScript (for instance
 ### How the comparison is built
 
 The measurement code is the PR's whenever it can be. `bench/perf-compare.sh`
-copies the head's `bench/dune`, `bench/perf_work.re` and `bench/hazel_bench.re`
-into the base checkout and builds each executable there and in the head; both
-sides run on the head's programs.
+copies the head's `bench/dune`, `bench/perf_work.re`, `bench/perf_incr.re` and
+`bench/hazel_bench.re` into the base checkout and builds each executable there
+and in the head; both sides run on the head's programs.
 
 If the head's harness does not compile against the base, typically because
 the PR changes an API the harness calls and updates the harness to match, the
@@ -129,7 +184,7 @@ its own switch, and run the harnesses (below) on each.
 
 Because the harness is compiled by `make ci-check` (`dune build @check
 --profile release` covers `bench/`), a change that breaks it fails `Static
-checks` and has to fix it in the same PR. The two bundles themselves are not
+checks` and has to fix it in the same PR. The three bundles themselves are not
 part of `dune build`'s default target (nor of `make watch-test`), so nothing
 but the report, or asking for them by name, links them.
 
@@ -141,6 +196,9 @@ standard library only, which the workflow runs before measuring:
 python3 -m unittest discover -s bench -p 'test_*.py'
 node --test bench/test_perf_comment.js
 ```
+
+After building `bench/perf_incr.bc.js`, the same Python command also runs
+the harness smoke tests in `bench/test_perf_incr.py`.
 
 ### Running it locally
 
@@ -155,7 +213,8 @@ It checks the base out as a worktree under `_perf/base` (git-ignored, and
 removed again afterwards), prints the report and leaves it in `_perf/report/`.
 A checkout with uncommitted changes is labelled with its commit and `-dirty`.
 `--rounds` and `--reps` trade time for precision (below `TIME_MIN_ROUNDS`
-rounds, timings are shown but not flagged); `--out DIR` puts the report
+rounds, timings are shown but not flagged), and `--incr-rounds` and
+`--incr-reps` the same for the incremental measurements; `--out DIR` puts the report
 elsewhere; `--timeout SECONDS` is how long one harness run may take before it
 counts as hung. An existing checkout can stand in for the ref: its own `bench/`
 files are put back as they were afterwards, though its `_build` keeps the
@@ -164,16 +223,20 @@ release bundles.
 Or run one harness on your checkout alone:
 
 ```sh
-dune build --profile release ./bench/perf_work.bc.js ./bench/hazel_bench.bc.js
+dune build --profile release ./bench/perf_work.bc.js ./bench/perf_incr.bc.js \
+  ./bench/hazel_bench.bc.js
 node --stack-size=8192 _build/default/bench/perf_work.bc.js \
   --out work.json hazel-programs bench/eval-bench.hz
+node --expose-gc --stack-size=8192 _build/default/bench/perf_incr.bc.js \
+  --reps 3 --out incr.json hazel-programs bench/eval-bench.hz
 node --expose-gc --stack-size=8192 _build/default/bench/hazel_bench.bc.js \
   --reps 10 --eval-bench bench/eval-bench.hz --out times.json [--filter let500/edit]
 ```
 
 `perf_work` logs each program's step count to stderr and writes them all as
 JSON to `--out FILE` (use it: without it the JSON goes to stdout, which the
-slow parser also logs to); `hazel_bench` writes median milliseconds per
+slow parser also logs to); `perf_incr` likewise, with each program's samples
+in milliseconds (`--budget-ms` caps a program's reps by wall time); `hazel_bench` writes median milliseconds per
 benchmark as JSON the same way.
 
 ### When the report flags something
@@ -185,5 +248,8 @@ benchmark as JSON the same way.
 - **A timing went up:** check it locally with more rounds
   (`bench/perf-compare.sh --rounds 10 origin/dev`) before chasing it, then
   iterate on that one benchmark with `hazel_bench`'s `--filter`.
+- **Incremental steps went up:** the cache reuses less after an edit than
+  it did. The table shows the reused nodes next to the steps; compare the
+  program's reuse plan before and after (`ReusePass.reuse_pass`).
 - **Something got faster:** good. If it is a budget program, lower the budget
   (`Test_PerfBudgets` will insist).
