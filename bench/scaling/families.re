@@ -76,6 +76,15 @@ let nested_lets = (n: int): string =>
        },
      );
 
+/* (l0=1000, l1=1001, ...) */
+let labeled_tuple = (n: int): string =>
+  "("
+  ++ String.concat(
+       ", ",
+       List.init(n, i => Printf.sprintf("l%d=%s", i, lit(i))),
+     )
+  ++ ")";
+
 /* let f0 = fun x : Int -> if x < 1 then 1000 else (let f1 = ... in f1(1))
      + f0(x - 1) in f0(1)
    As nested functions, but each calls itself, so statics takes the recursive
@@ -151,6 +160,12 @@ let all: list(t) = [
     text: EditorWork.items("(", ")"),
     edit_after: n => Printf.sprintf(", %d", n / 2),
     largest: 64,
+  },
+  {
+    name: "labeled tuple",
+    text: labeled_tuple,
+    edit_after: middle_lit,
+    largest: 256,
   },
   {
     name: "nested recursive",
