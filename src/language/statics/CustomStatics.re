@@ -476,6 +476,12 @@ let handle_tuple_operation =
   );
 };
 
+/* The type of the field a label asks for, `?` if either is not known */
+let field_type =
+    (tuple: option(tuple_type), label: option(LabeledTuple.label)): Typ.t =>
+  Option.map2(tuple, label, ~f=get_tuple_label)
+  |> Option.value(~default=unknown);
+
 let project_labels_statics =
     (
       module S: ExpressionStatics,
@@ -491,22 +497,10 @@ let project_labels_statics =
     ~fn_info,
     ~ctx,
     ~compute_result_type=
-      (labeled_tup_info, labels, ~labs as _) => {
-        let val_types =
-          List.map(
-            ~f=
-              (optional_lab: option(string)) => {
-                Option.map2(
-                  labeled_tup_info,
-                  optional_lab,
-                  ~f=get_tuple_label,
-                )
-                |> Option.value(~default=unknown)
-              },
-            labels,
-          );
-        Typ.to_product(val_types);
-      },
+      (labeled_tup_info, labels, ~labs as _) =>
+        LabelOperations.(
+          type_(project(~field=field_type(labeled_tup_info), labels))
+        ),
     m,
     arg,
   );
@@ -552,19 +546,10 @@ let select_labels_statics =
     ~fn_info,
     ~ctx,
     ~compute_result_type=
-      (labeled_tup_info, labels, ~labs as _) => {
-        let val_types =
-          List.map(labels, ~f=(optional_lab: option(string)) => {
-            Option.map2(labeled_tup_info, optional_lab, ~f=(a, b) =>
-              Typ.labeled_entry(b, get_tuple_label(a, b))
-            )
-            |> Option.value(~default=Grammar.Unlabeled(unknown))
-          });
-        let duplicate_labels =
-          LabeledTuple.get_duplicate_labels(Typ.get_label, val_types);
-        Prod(Typ.remove_duplicate_labels(~duplicate_labels, val_types))
-        |> Typ.temp;
-      },
+      (labeled_tup_info, labels, ~labs as _) =>
+        LabelOperations.(
+          type_(select(~field=field_type(labeled_tup_info), labels))
+        ),
     ~mark_labels=mark_duplicate_labels,
     m,
     arg,
@@ -608,18 +593,7 @@ let omit_labels_statics =
                    Option.is_none(TupleEntry.find(label, labeled_tup_info))
                  ) => unknown
         | Some(labeled_tup_info) =>
-          let tys =
-            List.filter(
-              ~f=
-                entry =>
-                  switch (TupleEntry.known_label_name(entry)) {
-                  | Some(lab) =>
-                    !List.mem(labels_to_drop, lab, ~equal=String.equal)
-                  | None => true
-                  },
-              labeled_tup_info,
-            );
-          Prod(tys) |> Typ.temp;
+          LabelOperations.(type_(omit(labels_to_drop, labeled_tup_info)))
         };
       },
     m,
@@ -789,9 +763,11 @@ let omit_all_labels_statics =
 
     switch (Typ.tuple_type(MatchedTyp.head(ctx, arg_ty))) {
     | Entries(entries) =>
-      let entries = List.map(~f=TupleEntry.value, entries);
-
-      add(~elab_syn_ty=Typ.to_product(entries), ~marks=[], m);
+      add(
+        ~elab_syn_ty=LabelOperations.(type_(omit_all(entries))),
+        ~marks=[],
+        m,
+      )
     | MayBeTuple => add(~elab_syn_ty=ty_out, ~marks=[], m)
     | NoTuple =>
       add(
@@ -812,6 +788,18 @@ let analyze_args_syn =
     args,
     m,
   );
+
+/* Whether to_lvs has an argument here that has no label: an argument left (`_`)
+   is given without one, and any other may have one as its type says */
+let lacks_a_label =
+    (entries: list(TupleEntry.t(Exp.t)), args_info: list(Info.exp)): bool =>
+  List.map2_exn(positional_arguments(entries), args_info, ~f=(arg, info) =>
+    Exp.is_deferral(arg) ? Parens(unknown) |> Typ.temp : info.elab_syn_ty
+  )
+  |> TupleEntry.with_values(entries)
+  |> List.exists(~f=entry =>
+       Option.is_none(Typ.match_tup_optional_label(entry))
+     );
 
 let custom_statics_deferred_ap =
     (
@@ -837,7 +825,12 @@ let custom_statics_deferred_ap =
 
     | (GroupByLabel, [_, pivot_label]) =>
       let (_, m) = labels_to_info_map((module S), ~ctx, [pivot_label], m);
-      (unknown, [], m);
+      let ty_in' =
+        LabeledTupleStaticsHelpers.type_of_arguments_left(
+          [Unlabeled(List(unknown) |> Typ.temp), Unlabeled(unknown)],
+          entries,
+        );
+      (Arrow(ty_in', unknown) |> Typ.temp, [], m);
 
     | (ToLvs | OmitAllLabels, [_]) => (unknown, [], m)
 
@@ -860,7 +853,20 @@ let custom_statics_deferred_ap =
           List.map(entries, ~f=_ => Grammar.Unlabeled(unknown)),
           entries,
         );
-      (Arrow(ty_in', unknown) |> Typ.temp, [], m);
+      (
+        Arrow(ty_in', unknown) |> Typ.temp,
+        switch (kind) {
+        | ToLvs when lacks_a_label(entries, args_info) => [
+            Mark.BuiltinError(
+              ToLvsMissingLabelsOnTuple(
+                snd(MatchedTyp.arrow_tolerant(ctx, fn_info.elab_syn_ty)),
+              ),
+            ),
+          ]
+        | _ => []
+        },
+        m,
+      );
     };
 
   let (info, elab, m) =

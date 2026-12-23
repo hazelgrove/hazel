@@ -332,6 +332,54 @@ let pattern_equivalence_singleton_label_test =
     },
   );
 
+/* 2782/F114: the let put a definition without parentheses in the order of its
+   type before statics did, which then took the other of two entries with one
+   label for the one that is not a repeat. */
+let pattern_equivalence_repeated_label_test =
+  test_case("Pattern equivalence with a label twice", `Quick, () =>
+    IdTagged.FreshGrammar.(
+      check_pattern_equivalence(
+        ~require_comparison=true,
+        parse_exp("(), y=[], y=[1], ()"),
+        Typ.prod_entries([
+          Unlabeled(Typ.prod([])),
+          Unlabeled(Typ.prod([])),
+          Unlabeled(Typ.prod([])),
+          Typ.labeled("y", Typ.prod([])),
+        ]),
+      )
+    )
+  );
+
+/* #3405: at a projection that has no field, recursive or not, both forms give
+   the fix's body in the tuple that the fix's binder says it is. The let used to
+   leave it out, with the cast around it. */
+let pattern_equivalence_projection_test =
+  test_case(
+    "Pattern equivalence at a projection without a known field", `Quick, () => {
+    IdTagged.FreshGrammar.(
+      List.iter(
+        [
+          Label.empty_hole(),
+          Label.invalid("()"),
+          Label.explicit_non_label(),
+          Label.label("x"),
+        ],
+        ~f=label => {
+          let projection = Typ.prod_projection(Typ.prod([]), label);
+          List.iter(
+            [projection, Typ.rec_(TPat.var("x"), projection)], ~f=typ =>
+            check_pattern_equivalence(
+              ~require_comparison=true,
+              parse_exp("fix (x=_) -> []"),
+              typ,
+            )
+          );
+        },
+      )
+    )
+  });
+
 // Taking a step should result in a consistent type that is more precise than the original type
 [@warning "-52"]
 let qcheck_preservation_test =
@@ -970,6 +1018,8 @@ let tests = (
     qcheck_stepper_confluence_disabled,
     QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test),
     pattern_equivalence_free_variable_test,
+    pattern_equivalence_projection_test,
+    pattern_equivalence_repeated_label_test,
     pattern_equivalence_singleton_label_test,
     QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edit),
     incremental_literal_edit_stuck_result_test,

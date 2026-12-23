@@ -91,7 +91,9 @@ let line_up_all: (list(claim), list(claim)) => all_lined_up;
    (line_up_all). Otherwise each goes to the place of its name, if there is
    one, and the others keep their order as far as line_up lets them. Whenever
    some order may fit, this is one that may. If none does, as many entries as
-   can have a place that fits. */
+   can have a place that fits. Entries once arranged stay as they are when
+   they are arranged again, also where nothing fits: a repeated label's place
+   goes to the entry that is at it, if one is, and else to the first. */
 let arrange:
   (~place: 'p => claim, ~entry: 'e => claim, list('p), list('e)) => list('e);
 

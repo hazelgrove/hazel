@@ -175,6 +175,27 @@ module LetPatternLabels = {
       "let f = fun (x : Int, y : ?) -> x in f(_, _)(1, b=2)",
       ["Unexpected label b; no labels were expected"],
     ),
+    /* 2782/F125: true was put at b, and said to be no Int */
+    marks(
+      "Labels without a place do not keep the others from theirs",
+      "let t : (?, Bool, b=Int) = (c=1, d=2, _=true) in t",
+      [
+        "Missing label b; expecting label b",
+        "Unexpected label c; expecting label b",
+        "Unexpected label d; expecting label b",
+      ],
+    ),
+    /* 2782/F122: what is said of the programs of its review */
+    marks(
+      "A pattern has another label than its own type",
+      "let v : ? = (b=1) in let (a=x) : (b=Int) = v in x",
+      ["Unexpected label a; expecting label b"],
+    ),
+    marks(
+      "A rule after one that ascribes a label is still marked, as on dev",
+      "let v : ? = (b=1) in case v | ((a=x) : (a=Int)) => x | (b=y) => y end",
+      ["Redundant"],
+    ),
     /* 2782/F111: the builtins on tuples of any size had missed it */
     marks(
       "Also where a builtin takes any number of arguments",
@@ -186,8 +207,33 @@ module LetPatternLabels = {
     ),
     marks(
       "Also for to_lvs",
-      "to_lvs(_, 0, _)(1, b=2)",
+      "to_lvs(a=_, b=0, c=_)(1, b=2)",
       ["Unexpected label b; no labels were expected"],
+    ),
+    /* 2782/F119: these were stuck and did not say why */
+    marks(
+      "An argument left to to_lvs has to have a label",
+      "to_lvs(_, _)(1, 2)",
+      [
+        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
+      ],
+    ),
+    marks(
+      "So has one that is there",
+      "to_lvs(a=_, 0)(1)",
+      [
+        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
+      ],
+    ),
+    no_marks("With labels it has them", "to_lvs(a=_, b=0, c=_)(1, 2)"),
+    marks(
+      "The table left to group_by_label has to be a list",
+      "group_by_label(_, `k`)(1)",
+      ["Expecting type [?] but got inconsistent type Int"],
+    ),
+    no_marks(
+      "And may be any list",
+      {|group_by_label(_, `k`)([(k="a", b=1)])|},
     ),
     no_marks(
       "But a single argument left is a value of any type",
@@ -542,7 +588,7 @@ module OpenEntries = {
     typed(
       "A label to project may be behind a label hole",
       "project_labels((?=1, b=2), `a`, `b`)",
-      prod([unknown(Internal), int()]),
+      prod([parens(unknown(Internal)), int()]),
     ),
     typed(
       "Omitting a label that may be behind a label hole gives no known type",

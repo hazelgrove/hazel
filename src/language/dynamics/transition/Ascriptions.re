@@ -241,6 +241,12 @@ let rec is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
   | ModuleExp(_) => false
   };
 
+/* Whether [ty] is a recursive type, or a recursive family at its arguments. */
+let is_recursive = (ty: Typ.t): bool =>
+  Typ.weak_head_normalize(Ctx.empty, ty)
+  |> Typ.recursive_head
+  |> Option.is_some;
+
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   let recur = (d: DHExp.t): DHExp.t =>
     if (recursive) {
@@ -255,21 +261,30 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     switch (DHExp.term_of(e), Typ.term_of(t_unrolled)) {
     // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
     | (Asc(e', t'), _) =>
-      let* t'_unrolled = unroll(t');
+      let* _ = unroll(t');
       /* The inner one may be stuck on a label hole, and the outer one must not
-         undo that. Nor may it undo that no value is lifted at a recursive
-         type (below): where the two types meet at its unrolling, the inner
-         one stays recursive. */
-      let+ met =
-        Typ.meet(~labels_known=true, Ctx.empty, t_unrolled, t'_unrolled);
-      let is_recursive =
-        Typ.weak_head_normalize(Ctx.empty, t')
-        |> Typ.recursive_head
-        |> Option.is_some;
-      let t = is_recursive && Typ.equal(met, t'_unrolled) ? t' : met;
-      recur(
-        IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', t) |> DHExp.fresh),
-      );
+         undo that. The types meet as they are written, as two recursive ones
+         meet at a recursive one. */
+      let* met = Typ.meet(~labels_known=true, Ctx.empty, t, t');
+      /* Nor may it undo that no value is lifted at a recursive type (below).
+         At what the two meet at, one would be, so the inner one goes first:
+         the outer one is for the tuple it gives, or waits as long as it is
+         stuck. */
+      let is_lifted_at = ty =>
+        Option.is_some(
+          LabeledTupleStaticsHelpers.sole_labeled_field(Ctx.empty, ty),
+        );
+      is_recursive(t') && is_lifted_at(met)
+        ? transition(~recursive, e)
+          |> Option.map(~f=e => recur(Asc(e, t) |> DHExp.fresh))
+        : Some(
+            recur(
+              IdTagged.fast_copy(
+                DHExp.rep_id(e),
+                Asc(e', met) |> DHExp.fresh,
+              ),
+            ),
+          );
     | (_, Parens(t)) =>
       /* Of a normalized type only an entry's `(?)` has parentheses. e as it
          is, not a fresh copy: its id is kept, as everywhere here, and an e
