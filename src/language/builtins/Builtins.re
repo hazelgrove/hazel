@@ -90,14 +90,11 @@ let ctx_entries = {
   );
 };
 
-/* Every statics ctx ends in this list; index it once (see Ctx.tail_index).
-   The index relies on this list never changing after this point. */
-let () = Ctx.index_tail(ctx_entries);
-
 /* built once: of_entries is O(n) (a List.length) and ctx_init runs per
    statics run. one record per mode, so memos keyed on context identity
    (Statics.mk) can hit */
 let ctx_init_base: Ctx.t = Ctx.of_entries(~use_mode=None, ctx_entries);
+let () = Ctx.register_builtins(ctx_init_base);
 let ctx_init: option(Operators.mode) => Ctx.t = {
   let by_mode = Stdlib.Hashtbl.create(5);
   use_mode =>

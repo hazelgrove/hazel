@@ -77,14 +77,9 @@ let add_ctrs_with_params:
   (t, TyVar.t, list(list(TermBase.TPat.t)), TermBase.Typ.sum_map) => t;
 let set_use_mode: (t, option(Operators.mode)) => t;
 
-/* Index the builtin entries, the tail every statics ctx ends in, so a
-   lookup that reaches them answers in constant time. Builtins calls this
-   once, on the list it never changes afterwards; a lookup recognizes the
-   tail by physical equality. */
-let index_tail: list(entry) => unit;
-
-/* Whether lookups in a ctx reach the indexed tail (for tests). */
-let ends_in_indexed_tail: t => bool;
+/* The ctx of the builtins, which every program's starts from: having an entry
+   of it says nothing of what a ctx was built from. Builtins registers it. */
+let register_builtins: t => unit;
 
 /* [retail(~from, ~onto)] maps a ctx built by extending [from] (physically:
    a ctx some analysis consed onto it) to the same ctx over [onto], and
@@ -207,6 +202,7 @@ let note_modules: (~notes: list((TyVar.t, TermBase.typ_t)), ~ctx: t, t) => t;
 /* What can give a type a name, newest first: every alias, and every value that
    may be a module. */
 let definitions: t => list(entry);
+let may_be_module: TermBase.typ_t => bool;
 /* Everything in scope, newest first: a read of the whole ctx, so an item
    whose check does this is never reused in another. */
 let entries: t => list(entry);

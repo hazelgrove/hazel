@@ -461,17 +461,7 @@ let remerge =
 
 /* [co] without the uses [ids] made: scaffolding standing for terms */
 let without_uses = (ids: Id.Set.t, co: CoCtx.t): CoCtx.t =>
-  List.filter_map(
-    ~f=
-      ((n, es)) =>
-        switch (
-          List.filter(~f=(e: CoCtx.entry) => !Id.Set.mem(ids, e.id), es)
-        ) {
-        | [] => None
-        | es => Some((n, es))
-        },
-    CoCtx.to_list(co),
-  );
+  CoCtx.filter_uses(e => !Id.Set.mem(ids, e.id), co);
 
 /* [map]'s patterns scoped over [h], the hole a hollow analysis put for
    what follows, without that use; and their ids */
@@ -509,47 +499,6 @@ let hollow_binders =
     | Secondary(_) => (m, ids)
     }
   );
-
-/* CoCtx.union([a, b]) in a pass over each, where its name lookups are
-   linear: b's names a lacks (newest first), then a's (b's uses after
-   their own). [b] is a union's or a filter of one, so its names are
-   unique; a repeated name in [a] takes CoCtx.union */
-let co_union = (a: CoCtx.t, b: CoCtx.t): CoCtx.t => {
-  let a = CoCtx.to_list(a);
-  let names =
-    List.fold_left(~f=(s, (n, _)) => SSet.add(n, s), ~init=SSet.empty, a);
-  if (SSet.cardinal(names) < List.length(a)) {
-    CoCtx.union([a, b]);
-  } else {
-    let (fresh, shared) =
-      List.fold_left(
-        ~f=
-          ((fresh, shared), (n, es)) =>
-            SSet.mem(n, names)
-              ? (fresh, SMap.add(n, es, shared))
-              : ([(n, es), ...fresh], shared),
-        ~init=([], SMap.empty),
-        CoCtx.to_list(b),
-      );
-    fresh
-    @ List.fold_left(
-        ~f=
-          (acc, (n, es)) =>
-            [
-              (
-                n,
-                switch (SMap.find_opt(n, shared)) {
-                | Some(more) => es @ more
-                | None => es
-                },
-              ),
-              ...acc,
-            ],
-        ~init=[],
-        a,
-      );
-  };
-};
 
 let probes_in = (~probe_ids, it: item): SubexpProbeTargets.t =>
   Id.Map.fold(
@@ -680,16 +629,7 @@ let summarize =
       without_uses(Id.Set.of_list(Option.to_list(it.d_hole)), co_ctx)
     | _ => CoCtx.empty
     };
-  let s_co =
-    co_union(
-      raw_co,
-      bound == []
-        ? co
-        : CoCtx.filter_names(
-            name => !List.exists(~f=String.equal(name), bound),
-            co,
-          ),
-    );
+  let s_co = CoCtx.union([raw_co, CoCtx.without(bound, co)]);
   let split = split_body(it.d_node);
   /* the item's node over the item below, as the program holds it */
   let node =
@@ -741,7 +681,7 @@ let summarize =
         id =>
           switch (Id.Map.find(it.d_map, id)) {
           | Some(InfoPat(i)) =>
-            let co_ctx = co_union(i.co_ctx, co);
+            let co_ctx = CoCtx.union([i.co_ctx, co]);
             Some((
               id,
               Info.InfoPat({
@@ -793,7 +733,7 @@ let summarize =
               Info.InfoMod({
                 ...i,
                 co_ctx: s_co,
-                scope_co_ctx: co_union(i.scope_co_ctx, co),
+                scope_co_ctx: CoCtx.union([i.scope_co_ctx, co]),
               }),
             ),
         IdTagged.ids(item),
@@ -1964,18 +1904,7 @@ and calc_member =
       ~init=map,
       [tail_id, ...IdTagged.ids(mc.mc_module)],
     );
-  let untail = (co: CoCtx.t): CoCtx.t =>
-    List.filter_map(
-      ~f=
-        ((n, es)) =>
-          switch (
-            List.filter(~f=(e: CoCtx.entry) => !Id.equal(e.id, tail_id), es)
-          ) {
-          | [] => None
-          | es => Some((n, es))
-          },
-      CoCtx.to_list(co),
-    );
+  let untail = CoCtx.filter_uses(e => !Id.equal(e.id, tail_id));
   let map =
     switch (Id.Map.find(map, rep)) {
     | Some(InfoMod(i)) =>
@@ -2264,7 +2193,7 @@ and calc_module_item =
       switch (top) {
       | Some(s) => {
           ...raw,
-          co_ctx: co_union(co, s.s_co),
+          co_ctx: CoCtx.union([co, s.s_co]),
           probe_targets: SubexpProbeTargets.union(raw.probe_targets, s.s_wit),
         }
       | None => {
@@ -2319,7 +2248,7 @@ and calc_module_item =
               | Top(_) => raw.user_term
               },
             co_ctx:
-              co_union(without_uses(sur.u_scaffold, raw.co_ctx), below),
+              CoCtx.union([without_uses(sur.u_scaffold, raw.co_ctx), below]),
             scope_co_ctx: without_uses(sur.u_scaffold, raw.scope_co_ctx),
           }),
           wrap,

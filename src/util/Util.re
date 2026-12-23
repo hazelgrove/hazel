@@ -37,6 +37,7 @@ module Unicode = Unicode;
 module HazelString = HazelString;
 module StructureShareSexp = StructureShareSexp;
 module VarMap = VarMap;
+module Work = Work;
 module ProjectorShape = ProjectorShape;
 module API = API;
 module OpenRouter = OpenRouter;

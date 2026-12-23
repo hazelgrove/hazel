@@ -468,7 +468,7 @@ let used_in_body = (source): list(string) => {
   | Fun(_, body, _, _) =>
     switch (Language.Id.Map.find(statics(e), Language.Exp.rep_id(body))) {
     | Some(InfoExp({ co_ctx, _ })) =>
-      co_ctx
+      Language.CoCtx.to_list(co_ctx)
       |> List.map(~f=fst)
       |> List.dedup_and_sort(~compare=String.compare)
     | _ => Alcotest.fail("no expression info for the body of " ++ source)
@@ -946,7 +946,7 @@ let test_item_scope_references_are_variables =
         |> List.concat_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
              | InfoMod({ scope_co_ctx, _ }) =>
-               List.concat_map(~f=snd, scope_co_ctx)
+               List.concat_map(~f=snd, Language.CoCtx.to_list(scope_co_ctx))
              | _ => []
              }
            );

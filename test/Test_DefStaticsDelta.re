@@ -380,9 +380,9 @@ let signed_zero_edits = () => {
   };
 };
 
-/* co_union is CoCtx.union([a, b]) on the corpus's co_ctxs, order and
-   uses included */
-let co_union_is_union = () => {
+/* of two, whichever goes into the other, a union has every name's uses in
+   the first and then those in the second */
+let union_in_order = () => {
   let ds =
     DefStatics.calc(
       ~settings,
@@ -394,11 +394,14 @@ let co_union_is_union = () => {
   let cos =
     Id.Map.fold(ds.merged, ~init=[], ~f=(~key as _, ~data as info, acc) =>
       switch (info) {
-      | Info.InfoExp({ co_ctx, _ }) when co_ctx != [] => [co_ctx, ...acc]
+      | Info.InfoExp({ co_ctx, _ }) when !CoCtx.is_empty(co_ctx) => [
+          co_ctx,
+          ...acc,
+        ]
       | _ => acc
       }
     );
-  let show = (co: CoCtx.t) =>
+  let show = (co: list((string, list(CoCtx.entry)))) =>
     String.concat(
       ~sep=" ",
       List.map(
@@ -413,6 +416,13 @@ let co_union_is_union = () => {
         co,
       ),
     );
+  let one_by_one = (a, b) => {
+    let uses = (co, x) => Option.value(CoCtx.lookup(co, x), ~default=[]);
+    CoCtx.names(a)
+    @ CoCtx.names(b)
+    |> List.dedup_and_sort(~compare=String.compare)
+    |> List.map(~f=x => (x, uses(a, x) @ uses(b, x)));
+  };
   let n = ref(0);
   List.iteri(
     ~f=
@@ -425,8 +435,8 @@ let co_union_is_union = () => {
                 check(
                   string,
                   "union",
-                  show(CoCtx.union([a, b])),
-                  show(DefStatics.co_union(a, b)),
+                  show(one_by_one(a, b)),
+                  show(CoCtx.to_list(CoCtx.union([a, b]))),
                 );
               },
           cos,
@@ -441,7 +451,7 @@ let tests = (
   [
     test_case("clean members compare in O(1)", `Quick, clean_heads),
     test_case("a zero's sign is an edit", `Quick, signed_zero_edits),
-    test_case("co_union is CoCtx.union", `Quick, co_union_is_union),
+    test_case("a union has the uses in order", `Quick, union_in_order),
     test_case(
       "a lib-like module's edits",
       `Slow,

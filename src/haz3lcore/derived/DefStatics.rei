@@ -148,9 +148,6 @@ let strip: Exp.t => Exp.t;
 /* As written: items depend on each other by the names they write. */
 let entry_name: Ctx.entry => string;
 
-/* CoCtx.union([a, b]) in a pass over each, where [b]'s names are unique. */
-let co_union: (CoCtx.t, CoCtx.t) => CoCtx.t;
-
 /* The ctx a whole program starts from. */
 let ctx0: Ctx.t;
 

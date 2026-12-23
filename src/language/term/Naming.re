@@ -131,6 +131,7 @@ let other_names =
     )
     : list(IdTagged.IdTag.called) => {
   let name = Typ.hidden_path(ctx, name) |> Option.value(~default=name);
+  Util.Work.step(List.length(Lazy.force(definitions)));
   List.filter_map(Lazy.force(definitions), ~f=((other, def)) =>
     switch (written_name(def)) {
     | Some({ name: name', args: args', _ }) when Typ.fast_equal(name, name') =>

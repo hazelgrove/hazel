@@ -1,4 +1,5 @@
 open Util;
+module StringMap = Maps.StringMap;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type custom_statics =
@@ -54,36 +55,172 @@ type entry =
   | TVarEntry(tvar_entry)
   | LivelitEntry(LivelitCtx.raw_livelit);
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+/* An entry where it is bound in a ctx: an object made for that, so it is in
+   another ctx only if that was made by binding more, and then all below it is
+   there too. */
+type placed = {
+  /* how many entries are below it */
+  at: int,
+  entry,
+};
+
+/* The entries of a ctx by what they are asked for by: the name written, or
+   that they define a type. Each list is newest first. */
+type index = {
+  types: StringMap.t(list(placed)),
+  /* those types whose name in the term they are read from is written otherwise
+     than their name, by that one */
+  in_term: StringMap.t(list(placed)),
+  values: StringMap.t(list(placed)),
+  constructors: StringMap.t(list(placed)),
+  livelits: StringMap.t(list(placed)),
+  definitions: list(placed),
+};
+
 type t = {
   use_mode: option(Operators.mode), // None if elaboration has already occurred
   entries: list(entry), /* newest first */
-  size: int /* the entries' length, so [added] is O(diff) */
+  size: int, /* the entries' length, so [added] is O(diff) */
+  /* the newest of [entries] */
+  top: option(placed),
+  /* [entries] once more, so that a look-up doesn't walk them: a program's last
+     item has all the others in scope */
+  index,
 };
 
 let empty: t = {
   use_mode: None,
   entries: [],
   size: 0,
+  top: None,
+  index: {
+    types: StringMap.empty,
+    in_term: StringMap.empty,
+    values: StringMap.empty,
+    constructors: StringMap.empty,
+    livelits: StringMap.empty,
+    definitions: [],
+  },
 };
 
+/* Whether a value of type [typ] may be a module, as far as the form of the type
+   says: a name can stand for a signature. */
+let rec may_be_module = (typ: TermBase.typ_t): bool =>
+  switch (typ.term) {
+  | Sig(_)
+  | Var(_)
+  | TypeMember(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | TypParamAp(_)
+  | Rec(_) => true
+  | Parens(typ)
+  | Projector(_, typ) => may_be_module(typ)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | TupLabel(_)
+  | Poly(_)
+  | TypAbs(_)
+  | TypTuple(_)
+  | ProofOf(_) => false
+  };
+
+/* What can say what a type is: an alias, and a value that may be a module. */
+let is_definition = (entry: entry): bool =>
+  switch (entry) {
+  | TVarEntry({ kind: Singleton(_), _ }) => true
+  | VarEntry({ typ, _ }) => may_be_module(typ)
+  | TVarEntry({ kind: Abstract, _ })
+  | ConstructorEntry(_)
+  | LivelitEntry(_) => false
+  };
+
 let extend = (ctx: t, entry): t => {
-  ...ctx,
-  entries: [entry, ...ctx.entries],
-  size: ctx.size + 1,
+  let placed = {
+    at: ctx.size,
+    entry,
+  };
+  let add = (table, written) =>
+    StringMap.update(table, written, ~f=named =>
+      [placed, ...Option.value(named, ~default=[])]
+    );
+  let ix = ctx.index;
+  let ix =
+    switch (entry) {
+    | TVarEntry({ name, in_term, _ }) =>
+      let written = TyVar.written(name);
+      let read_as = TyVar.written(in_term);
+      {
+        ...ix,
+        types: add(ix.types, written),
+        in_term:
+          String.equal(written, read_as)
+            ? ix.in_term : add(ix.in_term, read_as),
+      };
+    | VarEntry({ name, _ }) => {
+        ...ix,
+        values: add(ix.values, TyVar.written(name)),
+      }
+    | ConstructorEntry({ name, _ }) => {
+        ...ix,
+        constructors: add(ix.constructors, TyVar.written(name)),
+      }
+    | LivelitEntry({ name, _ }) => {
+        ...ix,
+        livelits: add(ix.livelits, name),
+      }
+    };
+  {
+    ...ctx,
+    entries: [entry, ...ctx.entries],
+    size: ctx.size + 1,
+    top: Some(placed),
+    index:
+      is_definition(entry)
+        ? {
+          ...ix,
+          definitions: [placed, ...ix.definitions],
+        }
+        : ix,
+  };
 };
 
 /* prepend a newest-first run of entries */
 let prepend_entries = (ctx: t, new_entries: list(entry)): t =>
   List.fold_right(~f=(e, ctx) => extend(ctx, e), ~init=ctx, new_entries);
 
-/* The same list when there is nothing to bind over, so the builtins' ctx
-   ends in the indexed tail (index_tail). */
 let of_entries = (~use_mode=None, entries: list(entry)): t => {
   ...prepend_entries(empty, entries),
   use_mode,
-  entries,
 };
+
+/* As data and in text a ctx is its entries, from which its index is made. */
+module Saved = {
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type saved = {
+    use_mode: option(Operators.mode),
+    entries: list(entry),
+  };
+  let of_ctx = ({ use_mode, entries, _ }: t): saved => {
+    use_mode,
+    entries,
+  };
+  let to_ctx = ({ use_mode, entries }: saved): t =>
+    of_entries(~use_mode, entries);
+};
+let pp = (f, ctx: t) => Saved.pp_saved(f, Saved.of_ctx(ctx));
+let show = (ctx: t) => Saved.show_saved(Saved.of_ctx(ctx));
+let sexp_of_t = (ctx: t) => Saved.sexp_of_saved(Saved.of_ctx(ctx));
+let t_of_sexp = sexp => Saved.to_ctx(Saved.saved_of_sexp(sexp));
+let yojson_of_t = (ctx: t) => Saved.yojson_of_saved(Saved.of_ctx(ctx));
+let t_of_yojson = json => Saved.to_ctx(Saved.saved_of_yojson(json));
 
 let extend_tvar = (ctx: t, tvar_entry: tvar_entry): t =>
   extend(ctx, TVarEntry(tvar_entry));
@@ -228,35 +365,6 @@ let value_refers_in_term = (x: TyVar.t, v: var_entry): bool =>
   | None => TyVar.equal(v.name, x)
   };
 
-/* Whether a value of type [typ] may be a module, as far as the form of the type
-   says: a name can stand for a signature. */
-let rec may_be_module = (typ: TermBase.typ_t): bool =>
-  switch (typ.term) {
-  | Sig(_)
-  | Var(_)
-  | TypeMember(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | TypParamAp(_)
-  | Rec(_) => true
-  | Parens(typ)
-  | Projector(_, typ) => may_be_module(typ)
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | ExplicitNonlabel
-  | Label(_)
-  | List(_)
-  | Arrow(_)
-  | Sum(_)
-  | Prod(_)
-  | TupLabel(_)
-  | Poly(_)
-  | TypAbs(_)
-  | TypTuple(_)
-  | ProofOf(_) => false
-  };
-
 let answers = ({ among, by, how_many: _ }: question, entry: entry): bool => {
   let var_named = (v: var_entry) =>
     switch (by) {
@@ -300,136 +408,65 @@ let answers = ({ among, by, how_many: _ }: question, entry: entry): bool => {
   };
 };
 
-/* An index of one shared tail of entries: the builtin ctx, which every
- * statics ctx is a user prefix consed onto (Builtins registers it). A
- * lookup scans the prefix and, on reaching that exact list, answers from
- * the index, which holds each name's entries of each kind, newest first, and
- * where in the list each is -- what the scan would have found. A ctx not ending in it
- * (Ctx.filter_shadowed builds one, say) is scanned to the end as before. A
- * name that misses (a lookup as a type variable, say, of what turns out to
- * be a variable) used to scan every builtin.
- *
- * INVARIANT: the index is only right because Builtins.ctx_entries is built
- * once, at module initialization, and never changes afterwards; the lookup
- * recognizes it by physical equality. Anything that makes the builtin ctx
- * dynamic (per-project livelits, builtins defined in configuration) must
- * call index_tail again with the new list. */
-type by_written = Hashtbl.t(string, list((int, entry)));
-type tail_index = {
-  tail: list(entry),
-  types: by_written,
-  values: by_written,
-  ctrs: by_written,
-  livelits: by_written,
-  /* all those by [Definition], and where they are */
-  definitions: list((int, entry)),
-};
-
-let tail_index: ref(option(tail_index)) = ref(None);
-
-let index_tail = (tail: list(entry)): unit => {
-  let placed = List.mapi(tail, ~f=(i, entry) => (i, entry));
-  let table = (): by_written => Hashtbl.create(~size=256, (module String));
-  let (types, values, ctrs, livelits) = (table(), table(), table(), table());
-  /* From the oldest, so each name's newest entry comes to be first. */
-  List.iter(
-    ~f=
-      ((i, entry)) => {
-        let (tbl, key) =
-          switch (entry) {
-          | TVarEntry(v) => (types, TyVar.written(v.name))
-          | VarEntry(v) => (values, TyVar.written(v.name))
-          | ConstructorEntry(v) => (ctrs, TyVar.written(v.name))
-          | LivelitEntry(v) => (livelits, v.name)
-          };
-        Hashtbl.add_multi(tbl, ~key, ~data=(i, entry));
-      },
-    List.rev(placed),
-  );
-  let definition = {
-    how_many: Every,
-    among: TypesOrValues,
-    by: Definition,
+/* Two lists of placed entries, newest first, as one. */
+let both = (a: list(placed), b: list(placed)): list(placed) =>
+  switch (a, b) {
+  | ([], one)
+  | (one, []) => one
+  | ([_, ..._], [_, ..._]) =>
+    List.merge(a, b, ~compare=(a, b) => Int.compare(b.at, a.at))
   };
-  tail_index :=
-    Some({
-      tail,
-      types,
-      values,
-      ctrs,
-      livelits,
-      definitions:
-        List.filter(placed, ~f=((_, entry)) => answers(definition, entry)),
-    });
-};
-
-let is_indexed_tail = (entries: list(entry)): bool =>
-  switch (tail_index^) {
-  | Some(ix) => phys_equal(entries, ix.tail)
-  | None => false
-  };
-
-/* Whether lookups in CTX reach the indexed tail (for tests). */
-let ends_in_indexed_tail = (ctx: t): bool => {
-  let rec go = entries =>
-    is_indexed_tail(entries)
-    || (
-      switch (entries) {
-      | [] => false
-      | [_, ...rest] => go(rest)
-      }
-    );
-  Option.is_some(tail_index^) && go(ctx.entries);
-};
-
-/* The entries of the indexed tail that answer the question, newest first. */
-let indexed = (ix: tail_index, q: question): list(entry) => {
-  let find = tbl =>
-    switch (q.by) {
-    | Written(x) => Hashtbl.find_multi(tbl, x)
-    | Bound(x)
-    | InTerm(x) => Hashtbl.find_multi(tbl, TyVar.written(x))
-    | Definition => ix.definitions
-    };
-  let merge = List.merge(~compare=((i, _), (j, _)) => Int.compare(i, j));
-  let found =
-    switch (q.among) {
-    | Types => find(ix.types)
-    | Values => find(ix.values)
-    | Constructors => find(ix.ctrs)
-    | Livelits => find(ix.livelits)
-    | ValuesOrConstructors => merge(find(ix.values), find(ix.ctrs))
-    | TypesOrValues =>
-      switch (q.by) {
-      | Definition => ix.definitions
-      | Written(_)
-      | Bound(_)
-      | InTerm(_) => merge(find(ix.types), find(ix.values))
-      }
-    };
-  let answer = ((_, e)) => answers(q, e) ? Some(e) : None;
-  switch (q.how_many) {
-  | Newest => Option.to_list(List.find_map(found, ~f=answer))
-  | Every => List.filter_map(found, ~f=answer)
-  };
-};
 
 /* The question's answer: the entries that answer it, newest first; at most
    one if it asks for the newest. */
-let find = (q: question, entries: list(entry)): list(entry) => {
-  let rec go = (above, entries) =>
-    switch (tail_index^, entries) {
-    | (Some(ix), _) when phys_equal(entries, ix.tail) =>
-      List.rev_append(above, indexed(ix, q))
-    | (_, []) => List.rev(above)
-    | (_, [e, ...rest]) =>
-      switch (answers(q, e), q.how_many) {
-      | (true, Newest) => [e]
-      | (true, Every) => go([e, ...above], rest)
-      | (false, Newest | Every) => go(above, rest)
-      }
+let find = (q: question, { index: ix, _ }: t): list(placed) => {
+  Work.step(1);
+  let written =
+    switch (q.by) {
+    | Written(x) => Some(x)
+    | Bound(x)
+    | InTerm(x) => Some(TyVar.written(x))
+    | Definition => None
     };
-  go([], entries);
+  let found =
+    switch (written) {
+    | None => ix.definitions
+    | Some(x) =>
+      let named = table =>
+        Option.value(StringMap.find(table, x), ~default=[]);
+      let types = () =>
+        switch (q.by) {
+        | InTerm(_) => both(named(ix.types), named(ix.in_term))
+        | Written(_)
+        | Bound(_)
+        | Definition => named(ix.types)
+        };
+      switch (q.among) {
+      | Types => types()
+      | Values => named(ix.values)
+      | Constructors => named(ix.constructors)
+      | Livelits => named(ix.livelits)
+      | ValuesOrConstructors =>
+        both(named(ix.values), named(ix.constructors))
+      | TypesOrValues => both(types(), named(ix.values))
+      };
+    };
+  let is_answer = ({ entry, _ }: placed) => {
+    Work.step(1);
+    answers(q, entry);
+  };
+  switch (q.how_many) {
+  | Newest => Option.to_list(List.find(found, ~f=is_answer))
+  | Every =>
+    /* what the index has as it is, if all of it answers: the same object from
+       item to item, which [same_entries] relies on */
+    switch (q.by, q.among) {
+    | (Written(_), _)
+    | (Definition, TypesOrValues) => found
+    | (Bound(_) | InTerm(_) | Definition, _) =>
+      List.filter(found, ~f=is_answer)
+    }
+  };
 };
 
 /* Whether two entries are the same version of the same binding, which is
@@ -440,6 +477,7 @@ let find = (q: question, entries: list(entry)): list(entry) => {
    that a use can jump to (TypVersion): a recursive alias gets a fresh binder
    each analysis. */
 let entry_equal = (a: entry, b: entry): bool => {
+  Work.step(1);
   let var_equal = (a: var_entry, b: var_entry) =>
     TyVar.equal(a.name, b.name)
     && Id.equal(a.id, b.id)
@@ -523,7 +561,7 @@ let map_entry_typ = (f: TermBase.typ_t => TermBase.typ_t, entry: entry): entry =
    for every entry, its own bindings answer a part, and the rest is here. The
    mode it started under is read by all. */
 type reads = {
-  asked: list((question, list(entry))),
+  asked: list((question, list(placed))),
   from_mode: option(Operators.mode),
   /* whether asking again tells if the answers are the same. Not when the
      computation read a whole ctx, or one the outside's entries were
@@ -533,107 +571,118 @@ type reads = {
 
 type trace = {
   base: t,
-  table: Hashtbl.t(question, list(entry)),
+  table: Hashtbl.t(question, list(placed)),
   mutable repeatable: bool,
-  /* the entries last seen to extend [base], a shortcut for [extends] */
-  mutable known: list(entry),
 };
 let active: ref(option(trace)) = ref(None);
 
-/* Whether CTX is the trace's base with bindings added. */
-let extends = (tr: trace, ctx: t): bool =>
-  phys_equal(ctx.entries, tr.known)
-  || {
-    let rec drop = (n, entries) =>
-      switch (entries) {
-      | _ when n == 0 => phys_equal(entries, tr.base.entries)
-      | [] => false
-      | [_, ...rest] => drop(n - 1, rest)
-      };
-    let n = ctx.size - tr.base.size;
-    let yes = n >= 0 && drop(n, ctx.entries);
-    if (yes) {
-      tr.known = ctx.entries;
+/* The entries of CTX that are found where ENTRY would be. */
+let beside = ({ index: ix, _ }: t, entry: entry): list(placed) => {
+  let (table, written) =
+    switch (entry) {
+    | TVarEntry({ name, _ }) => (ix.types, TyVar.written(name))
+    | VarEntry({ name, _ }) => (ix.values, TyVar.written(name))
+    | ConstructorEntry({ name, _ }) => (
+        ix.constructors,
+        TyVar.written(name),
+      )
+    | LivelitEntry({ name, _ }) => (ix.livelits, name)
     };
-    yes;
-  };
-
-/* Whether any of ENTRIES came from the trace's base, by identity: a ctx
-   rebuilt from others holds the same entries. The builtins are in every
-   ctx, whatever it was built from. */
-let has_outer = (tr: trace, entries: list(entry)): bool => {
-  let rec mem = (e, base) =>
-    !is_indexed_tail(base)
-    && (
-      switch (base) {
-      | [] => false
-      | [b, ...rest] => phys_equal(b, e) || mem(e, rest)
-      }
-    );
-  let rec go = entries =>
-    !is_indexed_tail(entries)
-    && (
-      switch (entries) {
-      | [] => false
-      | [e, ...rest] => mem(e, tr.base.entries) || go(rest)
-      }
-    );
-  go(entries);
+  Option.value(StringMap.find(table, written), ~default=[]);
 };
 
-let ask_base = (tr: trace, q: question): list(entry) =>
-  Hashtbl.find_or_add(tr.table, q, ~default=() => find(q, tr.base.entries));
+/* Whether CTX is BASE with bindings added: the newest of BASE is bound in it,
+   and then all that is below that. */
+let extends = (~base: t, ctx: t): bool =>
+  phys_equal(ctx.entries, base.entries)
+  || ctx.size >= base.size
+  && (
+    switch (base.top) {
+    | None => true
+    | Some(top) =>
+      let rec go = (placed: list(placed)) =>
+        switch (placed) {
+        | [p, ...rest] when p.at > top.at =>
+          Work.step(1);
+          go(rest);
+        | [p, ..._] => phys_equal(p, top)
+        | [] => false
+        };
+      Work.step(1);
+      go(beside(ctx, top.entry));
+    }
+  );
+
+/* The builtins' ctx: they are in every ctx, whatever it was built from. */
+let builtins: ref(t) = ref(empty);
+let register_builtins = (ctx: t): unit => builtins := ctx;
+
+let has = (ctx: t, entry: entry): bool => {
+  Work.step(1);
+  List.exists(beside(ctx, entry), ~f=p => phys_equal(p.entry, entry));
+};
+
+/* Whether an entry came from the trace's base, by identity: a ctx rebuilt from
+   others holds the same entries. */
+let is_outer = (tr: trace, entry: entry): bool =>
+  has(tr.base, entry) && !has(builtins^, entry);
+
+/* Whether any in CTX did. */
+let has_outer = (tr: trace, ctx: t): bool => {
+  let rec go = entries =>
+    !phys_equal(entries, builtins^.entries)
+    && (
+      switch (entries) {
+      | [] => false
+      | [e, ...rest] => is_outer(tr, e) || go(rest)
+      }
+    );
+  go(ctx.entries);
+};
+
+let ask_base = (tr: trace, q: question): list(placed) =>
+  Hashtbl.find_or_add(tr.table, q, ~default=() => find(q, tr.base));
 
 /* The answer to a question in CTX, as [find] gives it. What the ctx being
    traced answers is recorded; what was bound since is the computation's
    own. */
-let ask = (ctx: t, q: question): list(entry) =>
+let ask = (ctx: t, q: question): list(placed) => {
+  let found = find(q, ctx);
   switch (active^) {
-  | None => find(q, ctx.entries)
+  | None => ()
+  | Some(tr) when extends(~base=tr.base, ctx) =>
+    switch (q.how_many, found) {
+    | (Newest, [{ at, _ }, ..._]) when at >= tr.base.size => ()
+    | (Newest | Every, _) => ignore(ask_base(tr, q): list(placed))
+    }
   | Some(tr) =>
     /* CTX does not extend the base: built up from nothing or the builtins,
        it says nothing of the outside, but entries of the outside in it do:
        then the base has to give the same answer, behind the computation's
        own entries if it asks for every one. */
-    let elsewhere = found => {
-      let outer =
-        switch (q.how_many, found) {
-        | (Newest, [_, ..._]) => has_outer(tr, found)
-        | (Newest, [])
-        | (Every, _) => has_outer(tr, ctx.entries)
-        };
-      if (outer) {
-        let base = ask_base(tr, q);
-        let own = List.length(found) - List.length(base);
-        let same =
-          switch (q.how_many) {
-          | Newest => own == 0
-          | Every => own >= 0
-          };
-        if (!(same && List.equal(phys_equal, List.drop(found, own), base))) {
-          tr.repeatable = false;
-        };
+    let outer =
+      switch (q.how_many, found) {
+      | (Newest, [{ entry, _ }, ..._]) => is_outer(tr, entry)
+      | (Newest, [])
+      | (Every, _) => has_outer(tr, ctx)
       };
-      found;
+    if (outer) {
+      let base = ask_base(tr, q);
+      let own = List.length(found) - List.length(base);
+      let same =
+        switch (q.how_many) {
+        | Newest => own == 0
+        | Every => own >= 0
+        };
+      let same_entry = (a: placed, b: placed) =>
+        phys_equal(a.entry, b.entry);
+      if (!(same && List.equal(same_entry, List.drop(found, own), base))) {
+        tr.repeatable = false;
+      };
     };
-    let rec go = (above, entries) =>
-      if (phys_equal(entries, tr.base.entries)) {
-        List.rev_append(above, ask_base(tr, q));
-      } else {
-        switch (entries) {
-        | [] => elsewhere(List.rev(above))
-        | _ when is_indexed_tail(entries) =>
-          elsewhere(List.rev_append(above, find(q, entries)))
-        | [e, ...rest] =>
-          switch (answers(q, e), q.how_many) {
-          | (true, Newest) => extends(tr, ctx) ? [e] : elsewhere([e])
-          | (true, Every) => go([e, ...above], rest)
-          | (false, Newest | Every) => go(above, rest)
-          }
-        };
-      };
-    go([], ctx.entries);
   };
+  found;
+};
 
 let ask_newest = (ctx: t, among: among, by: by): option(entry) =>
   List.hd(
@@ -645,14 +694,15 @@ let ask_newest = (ctx: t, among: among, by: by): option(entry) =>
         by,
       },
     ),
-  );
+  )
+  |> Option.map(~f=({ entry, _ }: placed) => entry);
 
 /* A read of everything in CTX, so also that nothing else is bound: of a ctx
    that is the base with bindings added, it is a read of the base even where the
    base has nothing but the builtins, as a program's first item has. */
 let read_whole = (ctx: t): unit =>
   switch (active^) {
-  | Some(tr) when extends(tr, ctx) || has_outer(tr, ctx.entries) =>
+  | Some(tr) when extends(~base=tr.base, ctx) || has_outer(tr, ctx) =>
     tr.repeatable = false
   | Some(_)
   | None => ()
@@ -687,7 +737,6 @@ let recording = (ctx: t, f: unit => 'a): ('a, reads) => {
     base: ctx,
     table: Hashtbl.create(~size=16, (module Question)),
     repeatable: true,
-    known: ctx.entries,
   };
   let reads = () => {
     asked: Hashtbl.to_alist(tr.table),
@@ -725,17 +774,68 @@ let once_for_each = (f: t => 'a): (t => 'a) => {
   };
 };
 
+/* Whether two answers have the same entries. Of a question for every entry
+   they can be as long as the program, and each item's is that of the item
+   before with a few more: [compared] has for a list the last one it was
+   compared with, so all items' together cost what the last one's does.
+   VALID for good: it depends on the two lists alone. */
+let compared: ObjectTable.t(list(placed), (list(placed), bool)) =
+  ObjectTable.create();
+let same_entries = (was: list(placed), now: list(placed)): bool => {
+  let known = (was, now) =>
+    switch (ObjectTable.find(compared, was)) {
+    | Some((with_, same)) when phys_equal(with_, now) => Some(same)
+    | Some(_)
+    | None => None
+    };
+  /* [above]: the lists passed on the way, all the same so far */
+  let rec go = (above, was: list(placed), now: list(placed)) => {
+    let settle = same => {
+      List.iter(above, ~f=((was, now)) =>
+        ObjectTable.set(compared, was, (now, same))
+      );
+      same;
+    };
+    if (phys_equal(was, now)) {
+      settle(true);
+    } else {
+      switch (was, now) {
+      | ([a], [b]) => settle(entry_equal(a.entry, b.entry))
+      | ([a, ...was'], [b, ...now']) =>
+        switch (known(was, now)) {
+        | Some(same) => settle(same)
+        | None =>
+          let above = [(was, now), ...above];
+          entry_equal(a.entry, b.entry)
+            ? go(above, was', now')
+            : {
+              List.iter(above, ~f=((was, now)) =>
+                ObjectTable.set(compared, was, (now, false))
+              );
+              false;
+            };
+        }
+      | ([], _)
+      | (_, []) => settle(false)
+      };
+    };
+  };
+  go([], was, now);
+};
+
 let same_answers = (ctx: t, reads: reads): bool =>
   reads.again
   && Poly.equal(reads.from_mode, ctx.use_mode)
   && List.for_all(reads.asked, ~f=((q, was)) =>
-       List.equal(entry_equal, was, find(q, ctx.entries))
+       same_entries(was, find(q, ctx))
      );
 
 let answered_by = (reads: reads, entries: list(entry)): bool =>
   !reads.again
   || List.exists(reads.asked, ~f=((_, answer)) =>
-       List.exists(answer, ~f=e => List.exists(entries, ~f=phys_equal(e)))
+       List.exists(answer, ~f=({ entry, _ }: placed) =>
+         List.exists(entries, ~f=phys_equal(entry))
+       )
      );
 
 let questions = (reads: reads): list(question) =>
@@ -753,7 +853,8 @@ let poisoned = (ctx: t, reads: reads, ~decoys: list(string)): t => {
     stands_for: None,
   };
   let answer =
-    List.concat_map(reads.asked, ~f=((q, _)) => find(q, ctx.entries));
+    List.concat_map(reads.asked, ~f=((q, _)) => find(q, ctx))
+    |> List.map(~f=({ entry, _ }: placed) => entry);
   let kept =
     List.map(ctx.entries, ~f=e =>
       List.exists(answer, ~f=phys_equal(e)) ? e : VarEntry(value("poison"))
@@ -906,13 +1007,13 @@ let lookup_ctrs = (ctx: t, name: string): list(var_entry) =>
       by: Written(name),
     },
   )
-  |> List.filter_map(
-       ~f=
-         fun
-         | ConstructorEntry(c) => Some(c)
-         | VarEntry(_)
-         | TVarEntry(_)
-         | LivelitEntry(_) => None,
+  |> List.filter_map(~f=({ entry, _ }: placed) =>
+       switch (entry) {
+       | ConstructorEntry(c) => Some(c)
+       | VarEntry(_)
+       | TVarEntry(_)
+       | LivelitEntry(_) => None
+       }
      );
 
 /* Walk `ty` past `Poly`, `Arrow` outputs, `TypParamAp` callees, and
@@ -981,30 +1082,25 @@ module PhysEntries =
    item as they were (see [ask]). */
 let retail = (~from: t, ~onto: t): (t => option(t)) => {
   let memo = PhysEntries.create(64);
-  let rec go = (entries: list(entry)): option(list(entry)) =>
-    if (phys_equal(entries, from.entries)) {
-      Some(onto.entries);
-    } else {
+  let rec go = (size: int, entries: list(entry)): t =>
+    switch (entries) {
+    | [e, ...rest] when size > from.size =>
       switch (PhysEntries.find_opt(memo, entries)) {
       | Some(r) => r
       | None =>
-        let r =
-          switch (entries) {
-          | [] => None
-          | [e, ...rest] => Option.map(go(rest), ~f=rest => [e, ...rest])
-          };
+        let r = extend(go(size - 1, rest), e);
         PhysEntries.add(memo, entries, r);
         r;
-      };
+      }
+    | _ => onto
     };
   ctx =>
-    Option.map(go(ctx.entries), ~f=entries =>
-      {
-        ...ctx,
-        entries,
-        size: ctx.size + onto.size - from.size,
-      }
-    );
+    extends(~base=from, ctx)
+      ? Some({
+          ...go(ctx.size, ctx.entries),
+          use_mode: ctx.use_mode,
+        })
+      : None;
 };
 
 let is_alias = (ctx: t, name: TyVar.t): bool =>
@@ -1133,7 +1229,10 @@ let added = (ctx_after: t, ctx_before: t): list(entry) => {
   /* what was bound since ctx_before is no read of the outside, unless
      ctx_before is itself outside the item */
   switch (active^) {
-  | Some(tr) when !extends(tr, ctx_before) && has_outer(tr, added) =>
+  | Some(tr)
+      when
+        !extends(~base=tr.base, ctx_before)
+        && List.exists(added, ~f=is_outer(tr)) =>
     tr.repeatable = false
   | Some(_)
   | None => ()
@@ -1259,7 +1358,8 @@ let definitions = (ctx: t): list(entry) =>
       among: TypesOrValues,
       by: Definition,
     },
-  );
+  )
+  |> List.map(~f=({ entry, _ }: placed) => entry);
 
 /* Everything in scope, newest first. */
 let entries = (ctx: t): list(entry) => {

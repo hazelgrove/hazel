@@ -2,9 +2,8 @@ open Alcotest;
 open Haz3lcore;
 open Language;
 
-/* Ctx's look-ups answer from an index once a scan reaches the builtin tail.
-   They must answer exactly as the plain scan does: the same entry, not
-   merely an equal one. */
+/* Ctx's look-ups answer from an index of its entries. They must answer exactly
+   as a scan of these does: the same entry, not merely an equal one. */
 
 let scan_tvar = (ctx: Ctx.t, name) =>
   List.find_map(
@@ -127,10 +126,22 @@ let read_file = path => {
   s;
 };
 
-/* Names asked about: every name in the ctx, and some in no ctx. INDEXED
-   says whether the ctxs reach the indexed builtin tail, so that the index
-   answers (true), or not, so that the scan runs to the end (false). */
-let check_ctxs = (~indexed=true, what, ctxs) => {
+/* Whether [entry] can say what a type is: an alias, or a module as a value's
+   type shows it. */
+let scan_definitions = (ctx: Ctx.t): list(Ctx.entry) =>
+  List.filter(
+    Ctx.entries(ctx),
+    ~f=
+      fun
+      | Ctx.TVarEntry({ kind: Singleton(_), _ }) => true
+      | VarEntry({ typ, _ }) => Ctx.may_be_module(typ)
+      | TVarEntry({ kind: Abstract, _ })
+      | ConstructorEntry(_)
+      | LivelitEntry(_) => false,
+  );
+
+/* Names asked about: every name in the ctx, and some in no ctx. */
+let check_ctxs = (what, ctxs) => {
   let checked = ref(0);
   List.iteri(
     ~f=
@@ -206,15 +217,13 @@ let check_ctxs = (~indexed=true, what, ctxs) => {
     ctxs,
   );
   check(bool, what ++ ": some lookups", true, checked^ > 0);
-  /* The control: every ctx takes the path under test, so the comparison
-     covers the index (or the full scan) and not only the other. */
-  check(
-    bool,
-    what ++ (indexed ? ": index used" : ": index not used"),
-    true,
-    List.for_all(ctxs, ~f=ctx =>
-      Bool.equal(Ctx.ends_in_indexed_tail(ctx), indexed)
-    ),
+  List.iteri(ctxs, ~f=(i, ctx) =>
+    check(
+      bool,
+      Printf.sprintf("%s: ctx %d, definitions", what, i),
+      true,
+      List.equal(phys_equal, Ctx.definitions(ctx), scan_definitions(ctx)),
+    )
   );
 };
 
@@ -227,7 +236,7 @@ let sample = ctxs => {
 };
 
 let tests = (
-  "Ctx.TailIndex",
+  "Ctx.Index",
   [
     test_case("Probes slide: index is the scan", `Quick, () =>
       check_ctxs(
@@ -253,8 +262,7 @@ let tests = (
         ),
       )
     ),
-    /* User bindings that shadow builtin names, of each kind: the prefix
-       must win over the index. */
+    /* User bindings that shadow builtin names, of each kind. */
     test_case("shadowed builtin names", `Quick, () =>
       check_ctxs(
         "shadowing",
@@ -264,12 +272,10 @@ let tests = (
         ),
       )
     ),
-    /* Ctx.filter_shadowed, which TyDi calls before suggesting, rebuilds
-       the whole list, so the result does not end in the builtin tail and
-       a lookup must scan to the end instead of consulting the index. */
-    test_case("a ctx not ending in the builtin tail", `Quick, () =>
+    /* Ctx.filter_shadowed, which TyDi calls before suggesting, rebuilds the
+       whole ctx. */
+    test_case("a ctx made of another's entries", `Quick, () =>
       check_ctxs(
-        ~indexed=false,
         "filtered",
         ctxs_of(
           "filtered",

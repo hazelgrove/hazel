@@ -236,13 +236,13 @@ let get_refs_to = (curr: Info.t, info_map: Id.Map.t(Info.t)): CoCtx.t => {
       };
     // Find variables that appear in body_coctx but not in entire_coctx
     // Effectively takes the set difference of body_coctx and entire_coctx
-    VarMap.filter(
-      ((var_name, _)) => !VarMap.contains(entire_coctx, var_name),
+    CoCtx.filter_names(
+      var_name => !CoCtx.contains(entire_coctx, var_name),
       body_coctx,
     );
   | InfoMod({ co_ctx, scope_co_ctx, _ }) =>
-    VarMap.filter(
-      ((var_name, _)) => !VarMap.contains(co_ctx, var_name),
+    CoCtx.filter_names(
+      var_name => !CoCtx.contains(co_ctx, var_name),
       scope_co_ctx,
     )
   | _ =>
@@ -302,8 +302,8 @@ let get_refs_to_after_pattern_edit =
     let def_refs =
       switch (exp_to_info(def)) {
       | InfoExp({ co_ctx, _ }) =>
-        VarMap.filter(
-          ((n, _)) => List.mem(old_names, n, ~equal=String.equal),
+        CoCtx.filter_names(
+          n => List.mem(old_names, n, ~equal=String.equal),
           co_ctx,
         )
       | InfoDrv(_)
@@ -313,14 +313,14 @@ let get_refs_to_after_pattern_edit =
       | InfoMod(_)
       | InfoSig(_)
       | InfoMPat(_)
-      | Secondary(_) => []
+      | Secondary(_) => CoCtx.empty
       };
     let body_refs =
-      VarMap.filter(
-        ((n, _)) => List.mem(head_names, n, ~equal=String.equal),
+      CoCtx.filter_names(
+        n => List.mem(head_names, n, ~equal=String.equal),
         body_coctx,
       );
-    def_refs @ body_refs;
+    CoCtx.union([def_refs, body_refs]);
   };
   switch (pre_edit_let_info, post_edit_let_info) {
   | (InfoExp(pre_let), InfoExp(term_after)) =>
@@ -352,16 +352,16 @@ let get_refs_to_after_pattern_edit =
         when is_sugar(p_old) && is_sugar(p_new) =>
       refs_after_sugar_edit(~p_old, ~def, ~body_coctx)
     | _ =>
-      VarMap.filter(
-        ((var_name, _)) => !VarMap.contains(entire_coctx, var_name),
+      CoCtx.filter_names(
+        var_name => !CoCtx.contains(entire_coctx, var_name),
         body_coctx,
       )
     };
   | (InfoMod(pre_item), InfoMod(item_after)) =>
     let body_coctx = item_after.scope_co_ctx;
     let unaffected = () =>
-      VarMap.filter(
-        ((var_name, _)) => !VarMap.contains(pre_item.co_ctx, var_name),
+      CoCtx.filter_names(
+        var_name => !CoCtx.contains(pre_item.co_ctx, var_name),
         body_coctx,
       );
     switch (pre_item.user_term.term) {
@@ -468,7 +468,7 @@ let update_use_sites_of_var =
           acc_z;
         },
     ~init=z,
-    co_ctx,
+    CoCtx.to_list(co_ctx),
   );
 };
 

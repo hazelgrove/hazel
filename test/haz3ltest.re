@@ -245,7 +245,11 @@ let suites =
     @ [Test_CompletionItems.tests]
     @ [Test_ModuleCompletion.tests]
     @ Test_DefStaticsReads.tests
-    @ [Test_ShownInfo.tests, Test_PerItemLaw.tests],
+    @ [
+      Test_DefStaticsGrowth.tests,
+      Test_ShownInfo.tests,
+      Test_PerItemLaw.tests,
+    ],
   )
   |> List.map(~f=((title, cases)) => (title, List.map(cases, ~f=note_run)));
 
