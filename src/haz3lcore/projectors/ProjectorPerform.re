@@ -70,18 +70,21 @@ let migrate_refractor = (from_id: Id.t, to_id: Id.t, z: Zipper.t): Zipper.t =>
     z,
   );
 
-let replace_selection_and_unselect =
-    (piece: Base.piece, focus: Direction.t, z: Zipper.t): Zipper.t =>
-  z
-  |> Zipper.replace_selection(focus, [piece])
-  |> Zipper.directional_unselect(focus);
+/* A projector stands for the same code, but it is an operand, whatever it
+ * shows: what follows the `x : Int` of `x : Int -> Bool` is no type's any
+ * more, nor what follows one again after an `x : Int` that is no longer
+ * projected. So these are edits. */
+let replace_with =
+    (piece: Base.piece, focus: Direction.t, z: Zipper.t, ~root): Zipper.t =>
+  Zipper.replace_selected(focus, [piece], z, ~root);
 
-let remove = (piece: Base.piece, focus: Direction.t, z: Zipper.t): Zipper.t => {
+let remove =
+    (piece: Base.piece, focus: Direction.t, z: Zipper.t, ~root): Zipper.t => {
   let seg = Piece.unparenthesize(piece);
   /* If it's a convex tile, unselect; otherwise, leave selection to guarantee you can toggle */
   switch (seg) {
-  | [piece] => replace_selection_and_unselect(piece, Right, z)
-  | _ => Zipper.replace_selection(focus, seg, z)
+  | [piece] => replace_with(piece, Right, z, ~root)
+  | _ => Zipper.replace_and_select(focus, seg, z, ~root)
   };
 };
 
@@ -93,6 +96,8 @@ let update_piece =
   | x => [x]
   };
 
+/* Changes only what is inside a projector, its model or its syntax. Nothing
+ * around it looks there, so nothing is put together or taken apart. */
 let update =
     (f: Base.projector => Base.projector, id: Id.t, z: ZipperBase.t)
     : ZipperBase.t =>
@@ -130,7 +135,7 @@ let string_range = (z: Zipper.t) => {
 let can_newline_in_string = (z: Zipper.t) =>
   Option.is_some(string_range(z));
 
-let insert_text_in_string = (z: Zipper.t, text: string, ~elaborated) => {
+let insert_text_in_string = (z: Zipper.t, text: string, ~elaborated, ~root) => {
   let* (tile, body, start, finish) = string_range(z);
   /* Snap an endpoint inside an existing \n escape after the escape. */
   let split = idx => {
@@ -181,19 +186,19 @@ let insert_text_in_string = (z: Zipper.t, text: string, ~elaborated) => {
     let* z = Move.jump_to_side_of_id(Left, z, tile.id);
     let+ z = Zipper.select(Right, z);
     let z = migrate_refractor(tile.id, pr.id, z);
-    (replace_selection_and_unselect(piece, Left, z), pr.id, offset);
+    (replace_with(piece, Left, z, ~root), pr.id, offset);
   | _ => None
   };
 };
 
-let newline_in_string = (z, ~elaborated) =>
+let newline_in_string = (z, ~elaborated, ~root) =>
   can_newline_in_string(z)
-    ? insert_text_in_string(z, "\n", ~elaborated) : None;
+    ? insert_text_in_string(z, "\n", ~elaborated, ~root) : None;
 
 /* One action updates the string, removes the projector, and restores its
  * inner caret, so joining is a single undo step. Resolve by projector ID even
  * if the code caret has moved since the textarea received focus. */
-let join_text_lines = (z: Zipper.t, id: Id.t, start, finish, d) => {
+let join_text_lines = (z: Zipper.t, id: Id.t, start, finish, d, ~root) => {
   let* z = Move.jump_to_side_of_id(Left, z, id);
   switch (Zipper.generalized_neighbor(Right, z)) {
   | Some(Projector(pr))
@@ -212,7 +217,7 @@ let join_text_lines = (z: Zipper.t, id: Id.t, start, finish, d) => {
           form: Tok(Token.string_quote(joined)),
         });
       let z = migrate_refractor(pr.id, tile.id, z);
-      let z = replace_selection_and_unselect(piece, Left, z);
+      let z = replace_with(piece, Left, z, ~root);
       Some(Zipper.Caret.set(Inner(caret), z));
     | _ => None
     };
@@ -302,7 +307,7 @@ let go =
         | Some(term_id) => migrate_refractor(pr.id, term_id, z)
         | None => z
         };
-      Some(remove(restore_syntax, focus, z));
+      Some(remove(restore_syntax, focus, z, ~root));
     | [Projector(pr)] =>
       /* Switch projector kind: migrate refractor to new projector */
       let+ piece = init(kind, Piece.unparenthesize(pr.syntax), ~elaborated);
@@ -311,7 +316,7 @@ let go =
         | Projector(new_pr) => migrate_refractor(pr.id, new_pr.id, z)
         | _ => z
         };
-      replace_selection_and_unselect(piece, focus, z);
+      replace_with(piece, focus, z, ~root);
     | seg =>
       /* Add projector: migrate refractor from term to projector. A
          projector stands for a whole term, so a selection that isn't one,
@@ -324,7 +329,7 @@ let go =
         | Projector(new_pr) => migrate_refractor(term_id, new_pr.id, z)
         | _ => z
         };
-      replace_selection_and_unselect(piece, focus, z);
+      replace_with(piece, focus, z, ~root);
     };
   };
 
@@ -339,7 +344,7 @@ let go =
         | Some(term_id) => migrate_refractor(pr.id, term_id, z)
         | None => z
         };
-      Some(remove(restore_syntax, focus, z));
+      Some(remove(restore_syntax, focus, z, ~root));
     | _ => None
     };
   };
@@ -348,7 +353,7 @@ let go =
   | JoinTextLines(idx, start, finish, d) =>
     let result = {
       let* id = projector_idx_to_id(idx);
-      let+ z = join_text_lines(z, id, start, finish, d);
+      let+ z = join_text_lines(z, id, start, finish, d, ~root);
       FocusEffect.schedule_editor_if_missing(id);
       z;
     };
@@ -357,7 +362,7 @@ let go =
     | None => Error(Cant_project)
     };
   | NewlineInString =>
-    switch (newline_in_string(z, ~elaborated)) {
+    switch (newline_in_string(z, ~elaborated, ~root)) {
     | Some((z, id, offset)) =>
       FocusEffect.schedule_textarea(id, offset);
       Ok(z);
@@ -407,11 +412,10 @@ let go =
           List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal)
           |> Option.map(~f=(pr: Refractors.entry) => pr.model);
         let is_ephemeral = Id.Map.mem(z.refractors.multis.ephemerals, id);
-        /* don't unselect/remold here — the normal update cycle handles that */
         let do_replace = () => {
           let* (l, r) = TermData.extremes_shards(id, term_data);
           let+ z = Select.shard_range(l, r, z);
-          Zipper.replace_selection(Right, parenthesized_seg, z);
+          Zipper.replace_and_select(Right, parenthesized_seg, z, ~root);
         };
         if (is_ephemeral && Option.is_none(manual_model)) {
           /* Ephemeral refractor: replace syntax only, auto system re-detects */
@@ -580,6 +584,7 @@ let try_place_syntax_projector =
       id: Id.t,
       kind: ProjectorCore.Kind.t,
       z: Zipper.t,
+      ~root,
     )
     : option(Zipper.t) => {
   with_selection_after_term(~term_data, id, z, (focus, z) =>
@@ -593,7 +598,7 @@ let try_place_syntax_projector =
         | Projector(new_pr) => migrate_refractor(pr.id, new_pr.id, z)
         | _ => z
         };
-      Some(replace_selection_and_unselect(piece, focus, z));
+      Some(replace_with(piece, focus, z, ~root));
     | seg =>
       let* piece = init(kind, seg, ~elaborated);
       let z =
@@ -602,7 +607,7 @@ let try_place_syntax_projector =
           migrate_refractor(term_id, new_pr.id, z)
         | _ => z
         };
-      Some(replace_selection_and_unselect(piece, focus, z));
+      Some(replace_with(piece, focus, z, ~root));
     }
   );
 };
@@ -615,6 +620,7 @@ let try_toggle_syntax_projector =
       id: Id.t,
       kind: ProjectorCore.Kind.t,
       z: Zipper.t,
+      ~root,
     )
     : option(Zipper.t) => {
   with_selection_after_term(~term_data, id, z, (focus, z) =>
@@ -626,7 +632,7 @@ let try_toggle_syntax_projector =
         | Some(term_id) => migrate_refractor(pr.id, term_id, z)
         | None => z
         };
-      Some(remove(pr.syntax, focus, z));
+      Some(remove(pr.syntax, focus, z, ~root));
     | [Projector(pr)] =>
       let* piece = init(kind, Piece.unparenthesize(pr.syntax), ~elaborated);
       let z =
@@ -634,7 +640,7 @@ let try_toggle_syntax_projector =
         | Projector(new_pr) => migrate_refractor(pr.id, new_pr.id, z)
         | _ => z
         };
-      Some(replace_selection_and_unselect(piece, focus, z));
+      Some(replace_with(piece, focus, z, ~root));
     | seg =>
       let* piece = init(kind, seg, ~elaborated);
       let z =
@@ -643,14 +649,14 @@ let try_toggle_syntax_projector =
           migrate_refractor(term_id, new_pr.id, z)
         | _ => z
         };
-      Some(replace_selection_and_unselect(piece, focus, z));
+      Some(replace_with(piece, focus, z, ~root));
     }
   );
 };
 
 /** Remove a syntax projector on the term at [id], if the selection is a projector. */
 let try_remove_syntax_projector =
-    (~term_data: TermData.t, id: Id.t, z: Zipper.t): option(Zipper.t) => {
+    (~term_data: TermData.t, id: Id.t, z: Zipper.t, ~root): option(Zipper.t) => {
   with_selection_after_term(~term_data, id, z, (focus, z) =>
     switch (z.selection.content) {
     | [Projector(pr)] =>
@@ -660,7 +666,7 @@ let try_remove_syntax_projector =
         | Some(term_id) => migrate_refractor(pr.id, term_id, z)
         | None => z
         };
-      Some(remove(pr.syntax, focus, z));
+      Some(remove(pr.syntax, focus, z, ~root));
     | _ => None
     }
   );

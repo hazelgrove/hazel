@@ -3,16 +3,33 @@ let init:
   option(ProjectorBase.syntax);
 let can_newline_in_string: ZipperBase.t => bool;
 let insert_text_in_string:
-  (ZipperBase.t, string, ~elaborated: Language.TermBase.exp_t) =>
+  (
+    ZipperBase.t,
+    string,
+    ~elaborated: Language.TermBase.exp_t,
+    ~root: Language.Sort.t
+  ) =>
   option((ZipperBase.t, Uuidm.t, int));
 let newline_in_string:
-  (ZipperBase.t, ~elaborated: Language.TermBase.exp_t) =>
+  (
+    ZipperBase.t,
+    ~elaborated: Language.TermBase.exp_t,
+    ~root: Language.Sort.t
+  ) =>
   option((ZipperBase.t, Uuidm.t, int));
 /* One action updates the string, removes the projector, and restores its
  * inner caret, so joining is a single undo step. Resolve by projector ID even
  * if the code caret has moved since the textarea received focus. */
 let join_text_lines:
-  (ZipperBase.t, Uuidm.t, int, int, Util.Direction.t) => option(ZipperBase.t);
+  (
+    ZipperBase.t,
+    Uuidm.t,
+    int,
+    int,
+    Util.Direction.t,
+    ~root: Language.Sort.t
+  ) =>
+  option(ZipperBase.t);
 /* The order refractor actions index into. */
 let refractor_list: ZipperBase.t => list(Uuidm.t);
 /* The model that SetModel(idx, kind, _) would replace, resolved as `go`
@@ -43,7 +60,8 @@ let try_place_syntax_projector:
     ~elaborated: Language.Exp.t,
     Util.Id.t,
     ProjectorCore.Kind.t,
-    Zipper.t
+    Zipper.t,
+    ~root: Language.Sort.t
   ) =>
   option(Zipper.t);
 let try_toggle_syntax_projector:
@@ -52,10 +70,12 @@ let try_toggle_syntax_projector:
     ~elaborated: Language.Exp.t,
     Util.Id.t,
     ProjectorCore.Kind.t,
-    Zipper.t
+    Zipper.t,
+    ~root: Language.Sort.t
   ) =>
   option(Zipper.t);
 let try_remove_syntax_projector:
-  (~term_data: TermData.t, Util.Id.t, Zipper.t) => option(Zipper.t);
+  (~term_data: TermData.t, Util.Id.t, Zipper.t, ~root: Language.Sort.t) =>
+  option(Zipper.t);
 let revalidate_projectors_in_segment:
   (Zipper.t, Base.segment) => (Zipper.t, Base.segment, bool);

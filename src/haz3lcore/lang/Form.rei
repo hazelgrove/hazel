@@ -39,6 +39,12 @@ module Expansion: {
   let sorted_expansions: sorted_expansions;
   let try_get: (Sort.t, Token.t) => option((Label.t, Util.Direction.t));
   let get: (Sort.t, Token.t) => (Label.t, Util.Direction.t);
+  type place = {
+    local: Sort.t,
+    parent: Sort.t,
+    in_case: Lazy.t(bool),
+  };
+  let typed: (place, Token.t) => (Sort.t, Label.t, Util.Direction.t);
   let is_leading: Token.t => bool;
 };
 let compound_defs: Label.t => list((family, Mold.t));

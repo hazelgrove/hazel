@@ -168,13 +168,15 @@ let is_unmolded = (t: Tile.t): bool =>
    expression. After a type in an expression it is that operator, as `+`
    is: an ascription binds tighter, so `1 : Int - 2` subtracts, as Menhir
    reads it, and the `-` of an arrow becomes one once its `>` is typed. A
-   word that starts a keyword (`th`, `in`) is no operator, and stays. */
-let is_exp_op_backup = (t: Tile.t): bool =>
+   word that starts a keyword (`th`, `in`) is no operator, and stays. The
+   same goes for the sorts of derivations: `parent` is the sort around the
+   run. */
+let is_op_backup_of = (parent: Sort.t, t: Tile.t): bool =>
   switch (t.form) {
   | TokInfix(_) =>
     List.exists(
       Form.base_candidates(Tile.label(t)), ~f=((form, m: Mold.t)) =>
-      Sort.equal(m.out, Sort.Exp)
+      Sort.equal(m.out, parent)
       && Mold.is_infix_op(m)
       && (
         switch (form) {
@@ -187,6 +189,9 @@ let is_exp_op_backup = (t: Tile.t): bool =>
   | Tok(_)
   | Compound(_) => false
   };
+
+/* How many times a tile was remolded, for the performance budgets. */
+let tiles_remolded = ref(0);
 
 let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t) =>
   switch (s) {
@@ -201,89 +206,68 @@ let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t) =>
   | Sig => remold_sig([], shape, seg)
   | MPat => remold_mpat([], shape, seg)
   }
+/* `t` with another form or sort, and those of its children whose sort that
+   changes remolded. The others are molded for the form already: whoever puts
+   one together sees to that (see settle_children). */
+and with_form = (t: Tile.t, form: Form.t, sort: Sort.t): Tile.t => {
+  let remolded = {
+    ...t,
+    form,
+    sort,
+  };
+  let sort_in = (t: Tile.t) => Mold.child_sort(Tile.mold(t));
+  {
+    ...remolded,
+    children:
+      List.mapi(
+        t.children,
+        ~f=(i, child) => {
+          let shard = List.nth_exn(t.shards, i);
+          let expected = sort_in(remolded, shard);
+          Sort.equal(sort_in(t, shard), expected)
+            ? child : remold(child, expected);
+        },
+      ),
+  };
+}
 and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
   open OptUtil.Syntax;
-  let+ remolded =
+  incr(tiles_remolded);
+  let+ (form, sort) =
     switch (Form.remold_candidates(Tile.label(t), s)) {
     | [] => None
     | forms =>
       forms
-      |> List.map(~f=((form, sort)) =>
-           {
-             ...t,
-             form,
-             sort,
-           }
-         )
       |> (
         fun
-        | [_] as ts => ts
-        | ts =>
+        | [_] as forms => forms
+        | forms =>
           /* Shape picks among candidates (a prefix or an infix `-`, parens
              or an application). When none fits, regrouting adds a hole
              either way, so take the first, as for a lone candidate; the
              tile's old mold would make its sort depend on whether that hole
              is written. */
           switch (
-            List.filter(ts, ~f=t =>
-              Nib.Shape.fits(shape, fst(Tile.shapes(t)))
+            List.filter(forms, ~f=((form, sort)) =>
+              Nib.Shape.fits(
+                shape,
+                fst(
+                  Tile.shapes({
+                    ...t,
+                    form,
+                    sort,
+                  }),
+                ),
+              )
             )
           ) {
-          | [] => ts
+          | [] => forms
           | fitting => fitting
           }
       )
       |> List.hd
     };
-  let remolded_mold = Tile.mold(remolded);
-  let orig_mold = Tile.mold(t);
-  /* A kid is revisited when its expected sort changes, and also when it
-     carries a mold left over from another context: the Any fallback (the
-     `| y =>` of a `case` typed after an unfinished `fun `, whose own kids
-     would else stay patterns), or a module/signature separator where neither
-     belongs (the `;` of `1 : { (9; 8) }`, molded while typing inside the
-     braces; only signatures need this one). Remolding every kid instead
-     costs ~4x in the editor parser; these two are what goes stale. */
-  let has_stale_mold = (expected: Sort.t, child: t) =>
-    List.exists(
-      ~f=
-        (p: Piece.t) =>
-          switch (p) {
-          | Tile(kid) =>
-            let is = Sort.equal(kid.sort);
-            let expects = Sort.equal(expected);
-            is(Sort.Any)
-            || (is(Mod) || is(Sig))
-            && !expects(Mod)
-            && !expects(Sig);
-          | Grout(_)
-          | Secondary(_)
-          | Projector(_) => false
-          },
-      child,
-    );
-  let children =
-    List.fold_right(
-      ~f=
-        ((l, child, r), children) => {
-          let child =
-            if (l + 1 == r) {
-              let expected = List.nth_exn(remolded_mold.in_, l);
-              Sort.equal(List.nth_exn(orig_mold.in_, l), expected)
-              && !has_stale_mold(expected, child)
-                ? child : remold(child, expected);
-            } else {
-              child;
-            };
-          [child, ...children];
-        },
-      Aba.aba_triples(Aba.mk(remolded.shards, remolded.children)),
-      ~init=[],
-    );
-  {
-    ...remolded,
-    children,
-  };
+  with_form(t, form, sort);
 }
 and subsort_of = (sort: Sort.t): list(Sort.t) =>
   switch (sort) {
@@ -310,11 +294,7 @@ and remold_stray = (shape, t: Tile.t): Tile.t =>
   | Some(t) => t
   | None =>
     let (form, sort) = Form.classify_label(Exp, Tile.label(t));
-    {
-      ...t,
-      form,
-      sort,
-    };
+    with_form(t, form, sort);
   }
 /* The rest of a run from an unfinished form on: what follows it is its
    child, a stray form's too. `x - 1` in `fun x if y then x - 1 else 2`
@@ -353,14 +333,16 @@ and remold_template = (sort: Sort.t, before: t, shape, seg: t): t =>
     | Tile(t) =>
       switch (remold_tile(sort, shape, t)) {
       /* Such as a `let` typed after a derivation whose `end` is missing. */
-      | None when !Tile.has_end(Right, t) => remold_unfinished(before, t, tl)
       | None =>
-        remold_template(
-          sort,
-          [Tile(t), ...before],
-          snd(Tile.shapes(t)),
-          tl,
-        )
+        let t = remold_stray(shape, t);
+        Tile.has_end(Right, t)
+          ? remold_template(
+              sort,
+              [Tile(t), ...before],
+              snd(Tile.shapes(t)),
+              tl,
+            )
+          : remold_unfinished(before, t, tl);
       | Some(t) when !Tile.has_end(Right, t) =>
         remold_unfinished(before, t, tl)
       | Some(t) =>
@@ -368,7 +350,7 @@ and remold_template = (sort: Sort.t, before: t, shape, seg: t): t =>
         | (_, { shape, sort: sub })
             when List.mem(subsort_of(sort), sub, ~equal=Poly.equal) =>
           let (remolded, shape, rest) =
-            remold_template_uni(sub, [], shape, tl);
+            remold_template_uni(sub, [], shape, tl, [sort]);
           remold_template(
             sort,
             List.rev_append(remolded, [Tile(t), ...before]),
@@ -387,14 +369,16 @@ and remold_template = (sort: Sort.t, before: t, shape, seg: t): t =>
     }
   }
 and remold_template_uni =
-    (sort: Sort.t, before: t, shape, seg: t): (t, Nib.Shape.t, t) =>
+    (sort: Sort.t, before: t, shape, seg: t, parent_sorts)
+    : (t, Nib.Shape.t, t) =>
   switch (seg) {
   | [] => (List.rev(before), shape, [])
   | [hd, ...tl] =>
     switch (hd) {
     | Secondary(_)
     | Grout(_)
-    | Projector(_) => remold_template_uni(sort, [hd, ...before], shape, tl)
+    | Projector(_) =>
+      remold_template_uni(sort, [hd, ...before], shape, tl, parent_sorts)
     | Tile(t) =>
       switch (remold_tile(sort, shape, t)) {
       | None when is_unmolded(t) =>
@@ -403,21 +387,29 @@ and remold_template_uni =
           [Tile(t), ...before],
           snd(Tile.shapes(t)),
           tl,
+          parent_sorts,
         )
       | None => (List.rev(before), shape, seg)
       | Some(t) when !Tile.has_end(Right, t) =>
         remold_unfinished_uni(before, t, tl)
+      /* As in remold_typ_uni: `of_alfa_exp 1 : Int - 2 end` subtracts. */
+      | Some(t) when List.exists(parent_sorts, ~f=is_op_backup_of(_, t)) => (
+          List.rev(before),
+          Nib.Shape.Convex,
+          seg,
+        )
       | Some(t) =>
         switch (Tile.nibs(t)) {
         | (_, { shape, sort: sub })
             when List.mem(subsort_of(sort), sub, ~equal=Poly.equal) =>
           let (remolded, shape, rest) =
-            remold_template_uni(sub, [], shape, tl);
+            remold_template_uni(sub, [], shape, tl, [sort, ...parent_sorts]);
           remold_template_uni(
             sort,
             List.rev_append(remolded, [Tile(t), ...before]),
             shape,
             rest,
+            parent_sorts,
           );
         | _ =>
           remold_template_uni(
@@ -425,6 +417,7 @@ and remold_template_uni =
             [Tile(t), ...before],
             snd(Tile.shapes(t)),
             tl,
+            parent_sorts,
           )
         }
       }
@@ -487,7 +480,7 @@ and remold_typ_uni =
       | Some(t)
           when
             Tile.has_label_of(t, Comma)
-            || (Tile.has_label_of(t, Plus) || is_exp_op_backup(t))
+            || (Tile.has_label_of(t, Plus) || is_op_backup_of(Exp, t))
             && List.exists(~f=y => Sort.equal(Sort.Exp, y), parent_sorts) => (
           List.rev(before),
           Nib.Shape.Convex,
@@ -683,7 +676,7 @@ and remold_exp_uni =
           (List.rev_append(before, [Tile(t)]), shape, tl)
         | (_, { shape, sort: Drv(_) as sort }) =>
           let (remolded, shape, rest) =
-            remold_template_uni(sort, [], shape, tl);
+            remold_template_uni(sort, [], shape, tl, [Exp, ...parent_sorts]);
           remold_exp_uni(
             List.rev_append(remolded, [Tile(t), ...before]),
             shape,
@@ -793,7 +786,7 @@ and remold_exp = (before: t, shape, seg: t): t =>
           remold_rul([Tile(t), ...before], shape, tl)
         | (_, { shape, sort: Drv(_) as sort }) =>
           let (remolded, shape, rest) =
-            remold_template_uni(sort, [], shape, tl);
+            remold_template_uni(sort, [], shape, tl, [Exp]);
           remold_exp(
             List.rev_append(remolded, [Tile(t), ...before]),
             shape,
@@ -950,6 +943,47 @@ and remold_mpat = (before: t, shape, seg: t): t =>
     }
   };
 
+/* `seg`, molded as what follows `pre` in something of sort `s`. `pre` is molded
+   already, and what follows never changes it, but it says how `seg` starts:
+   `Int` after `x :` is a type. Only its end does: a tile of sort `s` there
+   was molded as one of `s`'s own run and not of another sort's within it, so
+   remolding can start at the last such tile. The exceptions are where the
+   run of another sort does not end again, or has tiles of sort `s` in it
+   too: after an unfinished form, a rule, or a derivation's keyword.
+   In a module or a rule the expressions are another sort's run, so there all of
+   `pre` is remolded: 645 tiles for a `(` typed after 320 terms in
+   `{x0 + x1 + … 1)}`, where a parenthesis has 4 (2888/F40). Starting inside
+   that run would need its place in it, which only remolding knows. */
+let remold_after = (pre: t, seg: t, s: Sort.t): t => {
+  let rec restart = (i, found, ps: t) =>
+    switch (ps) {
+    | [] => found
+    | [Grout(_) | Secondary(_) | Projector(_), ...ps] =>
+      restart(i + 1, found, ps)
+    | [Tile(t), ...ps] =>
+      let found = Sort.equal(t.sort, s) ? i : found;
+      let after = snd(Tile.nibs(t)).sort;
+      switch (after) {
+      | Rul => found
+      | Drv(_) when !Sort.equal(after, s) => found
+      | _ when !Tile.has_end(Right, t) && !Sort.equal(after, s) => found
+      | Drv(_)
+      | Exp
+      | Pat
+      | Typ
+      | TPat
+      | Mod
+      | Sig
+      | MPat
+      | Any => restart(i + 1, found, ps)
+      };
+    };
+  let (before, from) = List.split_n(pre, restart(0, 0, pre));
+  let shape = shape_affix(Left, before, Nib.Shape.concave());
+  let remolded = remold(~shape, from @ seg, s);
+  List.drop(remolded, List.length(from));
+};
+
 /* Note: This was previously memoized via Core.Memo.general(~cache_size_bound=10000, ...).
    The ~sort parameter (added for Mod/Sig grout precedence) broke the single-arg cache.
    Memoization is likely not a net win here anyway: the cache key is a full segment list
@@ -978,21 +1012,20 @@ module Trim = {
   let cons_g = (g: Grout.t, (wss, gs)) =>
     Aba.mk([[], ...wss], [g, ...gs]);
 
-  let ws = ((wss, gs): t): seg => {
-    let extra = Option.to_list(Grout.redeem_space_from(gs));
-    List.(map(concat(wss) @ extra, ~f=Piece.secondary));
-  };
+  /* The trim without its grout, which gives back the spaces it owes. */
+  let secondaries = (trim: t): list(Secondary.t) =>
+    trim |> Aba.join(Fn.id, Grout.owed_spaces) |> List.concat;
+
+  let ws = (trim: t): seg =>
+    List.map(secondaries(trim), ~f=Piece.secondary);
 
   /* Like ws, but keeps the result a trim (for re-adding grout). */
-  let strip_grout = ((wss, gs): t): t => {
-    let extra = Option.to_list(Grout.redeem_space_from(gs));
-    Aba.mk([List.concat(wss) @ extra], []);
-  };
+  let strip_grout = (trim: t): t => Aba.mk([secondaries(trim)], []);
 
   // postcond: result is either <ws> or <ws,g,ws'>
-  let merge = ((wss, gs): t): t => {
+  let merge = ((wss, gs) as trim: t): t => {
     switch (Grout.merge(gs)) {
-    | None => Aba.mk([List.concat(wss)], [])
+    | None => strip_grout(trim)
     | Some(g) =>
       let (ws, wss) = ListUtil.split_first(wss);
       Aba.mk([ws, List.concat(wss)], [g]);
@@ -1006,20 +1039,16 @@ module Trim = {
   // shapes on both its sides it fits neither (see below)
   let regrout = ((l, r): Nibs.shapes, trim: t): t =>
     if (Nib.Shape.fits(l, r)) {
-      let (_, gs) = trim;
-      let extra = Option.to_list(Grout.redeem_space_from(gs));
-      Aba.mk([List.concat(trim |> fst) @ extra], []);
+      strip_grout(trim);
     } else {
       let (wss, gs) as merged = merge(trim);
       switch (gs) {
       | [] => add_grout(l, merged)
       /* Two shapes that don't fit are alike, and one shape of grout fits
-         between them. One edit can turn both: in a derivation, where `in` is
-         only an operand, deleting the parens of
-         `let x = let y = (1 in in 2)` makes both `in`s delimiters, and the
-         operator hole between them must become an operand's. The grout takes
-         that shape and keeps its id. Skel.mk fails on shapes that don't
-         fit. */
+         between them. One edit can turn both, as when two operands beside
+         each other become delimiters: the operator hole between them must
+         become an operand's. The grout takes that shape and keeps its id.
+         Skel.mk fails on shapes that don't fit. */
       | [g, ...rest] => (
           wss,
           [
@@ -1088,7 +1117,75 @@ let split_by_matching = (id: Id.t): (t => Aba.t(t, Tile.t)) =>
 let inner_regrout = (children: list(t)): list(t) =>
   List.map(~f=regrout((Nib.Shape.concave(), Nib.Shape.concave())), children);
 
-let rec reassemble = (seg: t): t =>
+/* What the code was before its parts are put together, which tells what is
+   newly enclosed. The callers say. */
+type since =
+  /* The same code: the caret moved, or a selection grew. */
+  | Same_code
+  /* Code edited since it was this segment. */
+  | Edited(t);
+
+/* Mold the children of a form just put together for their places in it. Only
+   what is newly enclosed, or whose sort changes, needs that: each child comes
+   with the sort it is molded at already, if it stood between the same two
+   delimiters before, and with None if it did not. A new one was molded as what
+   followed the piece before it, or as what stood somewhere else altogether:
+   the `f(1)` of `let x = f(1) in x` was a pattern's while `l` was missing.
+   Nothing is new in code that is the same. `shards` are the form's shards that
+   have the children between them. */
+let settle_children =
+    (
+      ~since: since,
+      mold: Mold.t,
+      shards: list(int),
+      children: list((t, option(Sort.t))),
+    )
+    : list(t) =>
+  children
+  |> List.mapi(~f=(i, (child, known)) =>
+       switch (since, known) {
+       | (Same_code, _) => child
+       | (Edited(_), known) =>
+         let expected = Mold.child_sort(mold, List.nth_exn(shards, i));
+         Option.equal(Sort.equal, known, Some(expected))
+           ? child : remold(child, expected);
+       }
+     )
+  |> inner_regrout;
+
+/* The children of `t`, with the sorts they are molded at. */
+let with_known_sorts = (t: Tile.t): list((t, option(Sort.t))) =>
+  List.mapi(t.children, ~f=(i, child) =>
+    (
+      child,
+      Some(Mold.child_sort(Tile.mold(t), List.nth_exn(t.shards, i))),
+    )
+  );
+
+/* The sort that `child`, found after the shard `shard` of the form `id`, had
+   there before already. Rescanning takes unfinished forms apart, and most of
+   them are put together again as they were. */
+let known_since =
+    (since: since, ~id: Id.t, ~shard: int, child: t): option(Sort.t) =>
+  switch (since) {
+  | Same_code => None
+  | Edited(was) =>
+    List.find_map(was, ~f=(p: Piece.t) =>
+      switch (p) {
+      | Tile(t) when Id.equal(t.id, id) =>
+        List.zip_exn(List.drop_last_exn(t.shards), with_known_sorts(t))
+        |> List.find_map(~f=((s, (before, sort))) =>
+             s == shard && List.equal(phys_equal, before, child) ? sort : None
+           )
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => None
+      }
+    )
+  };
+
+let rec reassemble = (~since: since, seg: t): t =>
   switch (incomplete_tiles(seg)) {
   | [] => seg
   | [t, ..._] =>
@@ -1096,14 +1193,35 @@ let rec reassemble = (seg: t): t =>
     | None => seg
     | Some((seg_l, match, seg_r)) =>
       let t = Tile.reassemble(match);
-      let children = List.map(~f=reassemble, t.children);
-      let children = inner_regrout(children);
+      let children =
+        Aba.fold_right(
+          (t: Tile.t, child, children) =>
+            with_known_sorts(t)
+            @ [
+              (
+                child,
+                known_since(since, ~id=t.id, ~shard=Tile.r_shard(t), child),
+              ),
+              ...children,
+            ],
+          with_known_sorts,
+          match,
+        )
+        |> List.map(~f=((child, known)) => {
+             let reassembled = reassemble(~since, child);
+             /* A form put together in it changes what is beside that. */
+             (
+               reassembled,
+               List.equal(phys_equal, child, reassembled) ? known : None,
+             );
+           });
       let p =
         Tile.to_piece({
           ...t,
-          children,
+          children:
+            settle_children(~since, Tile.mold(t), t.shards, children),
         });
-      seg_l @ [p, ...reassemble(seg_r)];
+      seg_l @ [p, ...reassemble(~since, seg_r)];
     }
   };
 
@@ -1159,6 +1277,12 @@ let presplit_orphans = (seg: t): t =>
          | p => [p],
      );
 
+/* An incomplete tile that rescan has passed, and the shards it waits for. */
+type frame = {
+  tile: option(Id.t),
+  waiting: list(Tile.t),
+};
+
 let rescan = (seg: t): t => {
   let has_incomplete =
     List.exists(
@@ -1176,78 +1300,93 @@ let rescan = (seg: t): t => {
     /* Walk left-to-right with a STACK of expectation frames.
      * Each incomplete tile pushes a new frame with its missing shards.
      * Only the TOP frame is checked for matching.
-     * When a match exhausts the top frame, pop to the previous one.
+     * When the top frame waits for nothing more, pop to the previous one.
      *
-     * Each frame tracks max_idx: the highest shard index matched so far.
-     * A candidate match is only accepted if its shard index > max_idx,
-     * enforcing that matches occur in label order (monotonicity). This
+     * The shards of a tile stay in label order (monotonicity): once one is
+     * passed, matched or its own, the tile waits only for those after it, and
+     * a match is only accepted before those of its own still to come. This
      * prevents e.g. `then` (idx 1) matching after `else` (idx 2) in
-     * `if 1 else 2 then`. */
-    let missing_entries = (t: Tile.t): list((Token.t, Tile.t)) =>
-      Tile.right_missing_shards(t)
-      |> List.filter_map(~f=(shard: Tile.t) =>
-           switch (Tile.effective_label(shard)) {
-           | [tok] => Some((tok, shard))
-           | _ => None
-           }
-         );
-    let shard_idx = (shard: Tile.t): int =>
-      switch (shard.shards) {
-      | [i] => i
-      | _ => (-1)
-      };
-    /* frame = (entries, max_idx) where max_idx is the highest shard
-     * index matched so far for this incomplete tile */
-    let empty_frame = ([], (-1));
-    let mk_frame = (t: Tile.t) => (missing_entries(t), Tile.r_shard(t));
-    let rec go = (~frame=empty_frame, ~stack=[], seg: t): t =>
-      switch (seg) {
-      | [] => []
-      | [hd, ...tl] =>
-        switch (hd) {
-        | Secondary(_)
-        | Grout(_)
-        | Projector(_) => [hd, ...go(~frame, ~stack, tl)]
+     * `if 1 else 2 then`, also when the `else` was passed under another frame,
+     * as in `if a let x else = 1 in then`. And a `let … in` without its `=`
+     * must not hide the frame below: `end` is the `test`'s in
+     * `test let x in y end`. */
+    let empty_frame = {
+      tile: None,
+      waiting: [],
+    };
+    let mk_frame = (t: Tile.t) => {
+      tile: Some(t.id),
+      waiting: Tile.right_missing_shards(t),
+    };
+    let is_of = (frame, t: Tile.t) =>
+      Option.exists(frame.tile, ~f=Id.equal(t.id));
+    let pass = (t: Tile.t, frame) =>
+      is_of(frame, t)
+        ? {
+          ...frame,
+          waiting:
+            List.filter(frame.waiting, ~f=shard =>
+              Tile.l_shard(shard) > Tile.r_shard(t)
+            ),
+        }
+        : frame;
+    let precedes_own = (frame, shard: Tile.t, tl: t) =>
+      List.for_all(tl, ~f=(p: Piece.t) =>
+        switch (p) {
         | Tile(t) =>
-          let (entries, max_idx) = frame;
-          if (List.length(t.shards) == 1) {
-            /* Singleton tile (standalone monotile or orphaned shard):
-             * try matching against the TOP frame first.
-             * This handles both fresh standalone tokens (label length 1)
-             * and orphaned shards from deleted forms (label length > 1),
-             * enabling cross-form re-association (e.g. fix reusing fun's ->). */
-            let tok = List.hd_exn(Tile.effective_label(t));
-            switch (List.Assoc.find(entries, tok, ~equal=Poly.equal)) {
-            | Some(target_shard) when shard_idx(target_shard) > max_idx =>
-              let idx = shard_idx(target_shard);
-              let converted = Piece.Tile(target_shard);
-              let entries =
-                List.filter(~f=((k, _)) => !String.equal(k, tok), entries);
-              /* If this frame is exhausted, pop to previous frame */
-              let (frame, stack) =
-                switch (entries, stack) {
-                | ([], [prev, ...rest]) => (prev, rest)
-                | _ => ((entries, max(max_idx, idx)), stack)
-                };
-              [converted, ...go(~frame, ~stack, tl)];
-            | Some(_)
-            | None =>
-              if (!Tile.is_complete(t)) {
-                /* Unmatched singleton incomplete tile: push its
-                 * right-missing shards as a new frame */
-                let new_frame = mk_frame(t);
-                [hd, ...go(~frame=new_frame, ~stack=[frame, ...stack], tl)];
-              } else {
-                [hd, ...go(~frame, ~stack, tl)];
-              }
-            };
-          } else if (!Tile.is_complete(t)) {
-            /* Multi-shard incomplete tile: push new frame */
-            let new_frame = mk_frame(t);
-            [hd, ...go(~frame=new_frame, ~stack=[frame, ...stack], tl)];
-          } else {
-            [hd, ...go(~frame, ~stack, tl)];
-          };
+          !is_of(frame, t) || Tile.l_shard(shard) < Tile.l_shard(t)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => true
+        }
+      );
+    /* The top frame's shard that the token can be, if any */
+    let match_ = (frame, t: Tile.t, tl): option(Tile.t) =>
+      switch (t.shards) {
+      /* Singleton tile (standalone monotile or orphaned shard).
+       * This handles both fresh standalone tokens (label length 1)
+       * and orphaned shards from deleted forms (label length > 1),
+       * enabling cross-form re-association (e.g. fix reusing fun's ->). */
+      | [_] =>
+        List.find(frame.waiting, ~f=shard =>
+          Poly.equal(Tile.effective_label(shard), Tile.effective_label(t))
+        )
+        |> Option.filter(~f=precedes_own(frame, _, tl))
+      | []
+      | [_, _, ..._] => None
+      };
+    let rec go = (~frame=empty_frame, ~stack=[], seg: t): t =>
+      switch (seg, frame.waiting, stack) {
+      | ([], _, _) => []
+      | (_, [], [frame, ...stack]) => go(~frame, ~stack, seg)
+      | ([(Secondary(_) | Grout(_) | Projector(_)) as hd, ...tl], _, _) => [
+          hd,
+          ...go(~frame, ~stack, tl),
+        ]
+      | ([Tile(t), ...tl], _, _) =>
+        switch (match_(frame, t, tl)) {
+        | Some(shard) => [
+            Piece.Tile(shard),
+            ...go(~frame=pass(shard, frame), ~stack, tl),
+          ]
+        | None =>
+          /* An unfinished form has its missing shards looked for next, before
+           * those of the forms around it. A shard of one of those ends the
+           * wait of what is inside: with the `else` the `if`'s, the `end` in
+           * `if 1 of_alfa_exp a else a end` is not the derivation's, or the
+           * two would cross. */
+          let around = [frame, ...stack];
+          let around =
+            List.exists(around, ~f=is_of(_, t))
+              ? List.drop_while(around, ~f=frame => !is_of(frame, t)) : around;
+          [
+            Piece.Tile(t),
+            ...go(
+                 ~frame=mk_frame(t),
+                 ~stack=List.map(around, ~f=pass(t)),
+                 tl,
+               ),
+          ];
         }
       };
     go(seg);

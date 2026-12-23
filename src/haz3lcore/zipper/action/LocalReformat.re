@@ -364,7 +364,8 @@ let go = (~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
   };
 
 /* Bracket an edit with the completion trigger: snapshot incomplete
-   tiles, run the edit, re-indent what it completed */
+   tiles, run the edit, re-indent what it completed. That changes only
+   whitespace, in which no form or sort can change. */
 let around =
     (~enabled: bool, z: Zipper.t, f: Zipper.t => option(Zipper.t))
     : option(Zipper.t) => {
