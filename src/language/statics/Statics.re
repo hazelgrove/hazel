@@ -1935,13 +1935,8 @@ and uexp_to_info_map =
           let (ty_in, ty_out) =
             MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
           let (arg, arg_elab, m) = go(~ana=ty_in, arg, m);
-          /* What the callee takes for of its parameter's type is of it: a function
-             casts what its pattern says, but a constructor holds its argument
-             as it is, by whatever name it is called. */
           let arg_elab =
-            Typ.is_more_precise(ctx, arg.elab_syn_ty, ty_in)
-              ? arg_elab
-              : ascribe(ctx, arg_elab, arg.elab_syn_ty, Some(ty_in));
+            ascribe_argument(ctx, arg_elab, arg.elab_syn_ty, ty_in);
           let elab_term = Ap(dir, fn_elab, arg_elab) |> rewrap;
           let co_ap = CoCtx.union([fn.co_ctx, arg.co_ctx]);
           let probe_targets_ap =
@@ -2068,6 +2063,12 @@ and uexp_to_info_map =
         switch (MatchedTyp.args(ctx, ty_in, num_args)) {
         | Ok(ty_ins) =>
           let ((args_infos, args_elabs), m) = map_m_go(m, ty_ins, args);
+          let args_elabs =
+            List.map3_exn(
+              args_elabs, args_infos, ty_ins, ~f=(elab, arg: Info.exp, ty_in) =>
+              Exp.is_deferral(arg.user_term)
+                ? elab : ascribe_argument(ctx, elab, arg.elab_syn_ty, ty_in)
+            );
           let arg_co_ctx =
             CoCtx.union(List.map(~f=Info.exp_co_ctx, args_infos));
           let arg_probe_targets =
@@ -4156,7 +4157,7 @@ and upat_to_info_map =
           )
         ) {
         | Some(_) => arg_elab
-        | None => ascribe_pat(ctx, arg_elab, ty_in)
+        | None => ascribe_pat(ctx, arg_elab, ~of_=unknown, ty_in)
         };
       /* Parentheses and projectors pass through the head's coverage hole,
          even though the mark belongs only to the constructor inside. */
