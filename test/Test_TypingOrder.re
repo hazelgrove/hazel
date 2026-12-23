@@ -1734,6 +1734,31 @@ let in_any_order = [
   entered_case(~entry=Pasted, ["", "1 : { let x : Int; type t }"], [1, 2]),
 ];
 
+/* 2888/F47: strings that Menhir has and typing does not. */
+let pasted_strings = {
+  let pasted_case = (name, text, expected) =>
+    Alcotest.test_case(
+      name,
+      `Quick,
+      () => {
+        let z = enter(Pasted, Zipper.init(), text);
+        Alcotest.(check(EditingPrelude.segment))(
+          expected,
+          holes_first(read_whole(expected)),
+          holes_first(Zipper.unselect_and_zip(~erase_buffer=true, z)),
+        );
+      },
+    );
+  [
+    pasted_case("with an escaped quote: as typed", {|"a\"b"|}, {|"a\"b"|}),
+    pasted_case(
+      "over two lines: one string, with the line break in it",
+      "let s = \"a\nb\" in s",
+      {|let s = "a\nb" in s|},
+    ),
+  ];
+};
+
 let typed_last_case = pieces =>
   Alcotest.test_case(
     String.concat(~sep=" ~ ", pieces),
@@ -1800,7 +1825,7 @@ let tests = [
     ],
   ),
   ("Typing Order: Typed Last", List.map(typed_last, ~f=typed_last_case)),
-  ("Typing Order: Pieces In Any Order", in_any_order),
+  ("Typing Order: Pieces In Any Order", in_any_order @ pasted_strings),
   (
     "Typing Order: Any Order",
     [
