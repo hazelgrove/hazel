@@ -99,14 +99,8 @@ module Update = {
 
   /* The run that the result's dynamics come from, for the program as it now
      is. While an edit's statics are deferred, so is the re-run with them. */
-  let run =
-      (~statics_mode: StaticsMode.t, result: EvalResult.Model.t)
-      : Language.Dynamics.run =>
-    switch (statics_mode) {
-    | Defer => Unsettled
-    | Normal
-    | Force => EvalResult.Model.run(result)
-    };
+  let run = ({ editor, result }: Model.t): Language.Dynamics.run =>
+    editor.statics.outdated ? Unsettled : EvalResult.Model.run(result);
 
   let calculate =
       (
@@ -168,7 +162,11 @@ module Update = {
       | (Some(a), Some(b)) => !phys_equal(a, b)
       | _ => true
       };
-    let run = run(~statics_mode, result);
+    let run =
+      run({
+        editor,
+        result,
+      });
     /* Second pass: if there's a pending focus, a pending_probe_cursor that
        this run settles, dynamics changed since the first pass, a result has just
        arrived, or this is a statics refresh */

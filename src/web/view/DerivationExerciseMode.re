@@ -449,7 +449,7 @@ module Update = {
           ~settings,
           ~autoprobe_mode,
           ~is_edited,
-          ~run=CellEditor.Update.run(~statics_mode=Normal, cell.result),
+          ~run=CellEditor.Update.run(cell),
           cell.editor.statics,
           cell.editor.dynamics,
         );

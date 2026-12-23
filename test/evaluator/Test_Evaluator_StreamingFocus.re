@@ -272,8 +272,7 @@ let request_after_edit = (name, autoprobe_mode) =>
       );
       /* Anything else that recalculates meanwhile, such as an earlier run's
          result arriving, must see that statics are still waiting. */
-      let cell =
-        cell_calculate(~is_edited=false, ~statics_mode=Defer, ~queued, cell);
+      let cell = cell_calculate(~is_edited=false, ~queued, cell);
       check(
         bool,
         "other recalculations leave the request waiting",
@@ -1070,7 +1069,7 @@ late|},
         let cell =
           cell
           |> deliver(~queued)
-          |> cell_calculate(~is_edited=false, ~statics_mode=Defer, ~queued);
+          |> cell_calculate(~is_edited=false, ~queued);
         check(
           bool,
           "while statics wait the pin is not judged",
@@ -1239,19 +1238,6 @@ let g = fun x -> ^^probe(x + 1) in g(1)|},
         );
       },
     ),
-    /* A recalculation during the wait must learn that statics are still to
-       come, and the mode is all that tells a cell. */
-    test_case("Statics stay deferred until the debounce fires", `Quick, () =>
-      with_debounce(() => {
-        let mode = testable(Fmt.nop, Web.StaticsMode.equal);
-        check(mode, "at rest", Normal, consume(~is_edited=false));
-        check(mode, "an edit", Defer, consume(~is_edited=true));
-        check(mode, "a recalculation", Defer, consume(~is_edited=false));
-        Web.CodeWithStatics.StaticsDebounce.force_on_next := true;
-        check(mode, "the refresh", Force, consume(~is_edited=false));
-        check(mode, "after it", Normal, consume(~is_edited=false));
-      })
-    ),
     /* Derivation exercises never defer statics: their mode is always Normal. */
     test_case("Another mode's waiting statics hold no request", `Quick, () =>
       with_debounce(() => {
@@ -1298,6 +1284,50 @@ first|},
           |> finish(~autoprobe_mode=All, ~queued);
         check(list(string), "the focus", ["91"], focused_values(cell));
         check(bool, "no request is left", false, has_request(cell));
+      })
+    ),
+    /* Adding a probe starts its run at once, though it is an edit and so
+       starts the debounce too. */
+    test_case("A new probe's focus does not wait for the debounce", `Quick, () =>
+      with_debounce(() => {
+        let queued = ref([]);
+        let cell =
+          cell_of(
+            ~queued,
+            {|let double = fun n -> n * 2 in
+let first = ^^probe(double(45)) in
+let last = double(100) in
+(first, last)|},
+          )
+          |> perform(
+               ~queued,
+               Move(
+                 Point(
+                   {
+                     row: 0,
+                     col: 24,
+                   },
+                   None,
+                 ),
+               ),
+             )
+          |> perform(~queued, Probe(ToggleManual));
+        check(bool, "a run for it", false, List.is_empty(queued^));
+        check(bool, "the request waits for it", true, has_request(cell));
+        let cell = finish(~queued, cell);
+        check(
+          bool,
+          "the debounce has not fired",
+          true,
+          Web.CodeWithStatics.StaticsDebounce.pending(),
+        );
+        check(bool, "on the result it resolves", false, has_request(cell));
+        check(
+          list(string),
+          "to the new probe",
+          ["90", "200"],
+          focused_values(cell),
+        );
       })
     ),
     request_for_auto_probes("a finished run", ~last_run=(~queued as _) =>

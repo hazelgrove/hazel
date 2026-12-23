@@ -102,10 +102,7 @@ module StaticsDebounce = {
   let pending = () => timer_id^ != None || force_on_next^;
 
   /* Call from calculate to get the statics_mode for this cycle.
-     schedule_refresh should dispatch the mode's RefreshStatics action.
-     A cycle without an edit is Defer too while an earlier edit's statics
-     wait: cells learn of the wait only from the mode they are given, so one
-     that never defers is not held by a wait that another left behind. */
+     schedule_refresh should dispatch the mode's RefreshStatics action. */
   let consume = (~is_edited, ~schedule_refresh: unit => unit): StaticsMode.t => {
     let force_now = force_on_next^;
     force_on_next := false;
@@ -138,8 +135,6 @@ module StaticsDebounce = {
             Js_of_ocaml.Js.float(debounce_ms),
           ),
         );
-      Defer;
-    } else if (timer_id^ != None) {
       Defer;
     } else {
       Normal;
@@ -219,6 +214,7 @@ module Update = {
             ? {
               ...statics,
               completion: None,
+              outdated: true,
             }
             : statics;
     PerfMetrics.record_statics_counts(
