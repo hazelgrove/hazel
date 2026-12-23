@@ -26,7 +26,7 @@ let same_for_history: (string, string) => bool;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
   | ChangeLength(int, int)
-  | ToggleModal(option(RichProbe.packed_model))
+  | ToggleRenderer(option(RichProbe.packed_model))
   | RendererAction(RichProbe.packed_action)
   | ToggleWindowMode
   | ToggleAutoRich

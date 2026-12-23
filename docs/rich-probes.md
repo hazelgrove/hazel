@@ -19,7 +19,7 @@ and where to look when something doesn't render.
 | `src/haz3lcore/projectors/implementations/RichProbeRegistry.re` | Registry list + sexp/yojson dispatch for `packed_model` / `packed_action` |
 | `src/haz3lcore/projectors/implementations/TableRenderer.re` | Reference implementation (the gradebook-style table view) |
 | `src/haz3lcore/projectors/implementations/TableRenderer.rei` | Mandatory interface file (see "Why a `.rei`" below) |
-| `src/haz3lcore/projectors/implementations/ProbeProj.re` | Probe projector — owns `active_renderer`, drives `ToggleModal` / `RendererAction`, places the view in the sample chip or the drawer, and renders the sample-context-menu entries |
+| `src/haz3lcore/projectors/implementations/ProbeProj.re` | Probe projector — owns `active_renderer`, drives `ToggleRenderer` / `RendererAction`, places the view in the sample chip or the drawer, and renders the sample-context-menu entries |
 
 ## The `RichProbe` module signature
 
@@ -71,10 +71,11 @@ registry. The flow:
    iterates `RichProbeRegistry.renderers`, calls `can_handle` on each
    (which under the hood calls `parse`), and renders a "View as <id>"
    entry for every match.
-2. **Open.** Clicking the entry dispatches `ToggleModal` with a fresh
+2. **Open.** Clicking the entry dispatches `ToggleRenderer` with a fresh
    packed model from `init_model`. `ProbeProj` stores it in
    `probe_model.active_renderer`, and opens the drawer if the view lives
-   there (`ProbeProj.in_drawer`).
+   there (`ProbeProj.in_drawer`). Clicking the entry of the open renderer
+   again closes it.
 3. **Render.** Each draw, `ProbeProj` finds the renderer by id and calls
    `render_model`: in `value_view` for a view that fits the sample chip,
    or in `rich_content` for the drawer, which adds a close-X
@@ -84,7 +85,7 @@ registry. The flow:
    `action`; `ProbeProj` wraps it in `RendererAction` and dispatches
    `update_model`, which casts back to your concrete types via the
    registry's `Type.Id.t` witness.
-5. **Close.** The close-X dispatches `ToggleModal(None)`, as "Hide <id>"
+5. **Close.** The close-X dispatches `ToggleRenderer(None)`, as "Hide <id>"
    in the sample context menu does. Closing the drawer (∨, Escape, Cmd+↑)
    also drops a view that lives only there (`set_drawer_mode`).
 

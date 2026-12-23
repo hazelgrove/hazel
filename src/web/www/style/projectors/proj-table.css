@@ -145,8 +145,7 @@ table.table {
 }
 
 /* Round the fills in the card's corners to its inner radius. The table
- * does not clip them (overflow would trap the drawer's column menus, and
- * would break a sticky header). */
+ * does not clip them (overflow would break a sticky header). */
 :is(.projector.table, .rich-drawer) .table th:first-child {
   border-top-left-radius: 5px;
 }

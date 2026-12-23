@@ -368,7 +368,6 @@ body.sample-resizing * {
   transition:
     scale 0.1s ease-in-out,
     transform 0.1s ease-in-out,
-    translate 0.1s ease-in-out,
     top 0.1s ease-in-out;
 }
 
@@ -407,9 +406,10 @@ body.sample-resizing * {
   --bottom-border-clr: var(--exp-shadow);
 }
 /* Structural layer: depth effects from call stack (colors from --depth-shadow).
- * Layout transforms (top/translate/height) stay on .sample so the whole
- * sample (including its context menu) moves together; visual box-shadow
- * and border edges live on .value so they don't wrap the menu. */
+ * Layout offsets (top/height) stay on .sample so the whole sample moves
+ * together; visual box-shadow and border edges live on .value so they don't
+ * wrap the menu. Not `translate`: the sample would become the containing
+ * block of its context menu, which is position: fixed. */
 .live-offside.Many .sample:has(.value.depth-above) {
   position: relative;
   top: -3.5px;
@@ -420,7 +420,7 @@ body.sample-resizing * {
   border-bottom-style: solid;
 }
 .live-offside.Many .sample:has(.value.depth-below) {
-  translate: 0 3px;
+  top: 3px;
   height: calc(1.45em - 4.25px);
 }
 .live-offside.Many .value.depth-below {
@@ -458,7 +458,7 @@ body.sample-resizing * {
   box-shadow: 0 2.5px 0 var(--depth-shadow);
 }
 .live-offside.Many .sample:has(.value.depth-below.depth-1) {
-  translate: 0 0.75px;
+  top: 0.75px;
   height: calc(1.45em - 2px);
 }
 .live-offside.Many .value.depth-below.depth-1 {
@@ -467,7 +467,7 @@ body.sample-resizing * {
 }
 
 .live-offside.Many .sample:has(.value.depth-below.depth-2) {
-  translate: 0 1.5px;
+  top: 1.5px;
   height: calc(1.45em - 2.75px);
 }
 .live-offside.Many .value.depth-below.depth-2 {
@@ -478,7 +478,7 @@ body.sample-resizing * {
 }
 
 .live-offside.Many .sample:has(.value.depth-below.depth-3) {
-  translate: 0 2.25px;
+  top: 2.25px;
   height: calc(1.45em - 3.5px);
 }
 .live-offside.Many .value.depth-below.depth-3 {
@@ -490,7 +490,7 @@ body.sample-resizing * {
 }
 
 .live-offside.Many .sample:has(.value.depth-below.depth-4) {
-  translate: 0 3px;
+  top: 3px;
   height: calc(1.45em - 4.25px);
 }
 .live-offside.Many .value.depth-below.depth-4 {
@@ -507,7 +507,7 @@ body.sample-resizing * {
  * natural height. Clamped, the sample-group's align-items:center put
  * the ~1-row box a third of the way down the group, so its overflowing
  * content sat a full row below its unclamped (depth-same/above)
- * neighbours and jumped as the focus moved. The translate stays: that
+ * neighbours and jumped as the focus moved. The offset stays: that
  * IS the stagger. Placed after the depth-N rules to outrank them. */
 .live-offside.Many .sample:has(.value.depth-below):has(.value-rich) {
   height: auto;
@@ -746,8 +746,9 @@ body.sample-resizing * {
 .below-wrapper {
   pointer-events: auto;
   background-color: var(--surface-raised);
-  /* border-box is global, so min-width is the outer width (padding included) */
-  min-width: var(--main-scroll-width, 100ch);
+  /* The stripe spans the code of its box (ScrollWidth). border-box is global,
+   * so min-width is the outer width (padding included) */
+  min-width: var(--code-box-stripe-width, 100%);
   width: max-content;
   margin-left: -1em;
   padding-left: 1em;
@@ -867,11 +868,12 @@ body.sample-resizing * {
   }
 }
 
-/* Scroll affordance. The stripe spans the pane's full scroll width, so
- * the native scrollbar at its right edge is usually off-screen. Instead,
- * pin a fade to the scrollport bottom (sticky both axes: `bottom` against
- * the wrapper's own vertical scroll, `left` against the pane's horizontal
- * scroll) while more content is below. The wrapper's scroll listener
+/* Scroll affordance. The stripe is as wide as the code, so beside a long
+ * line the native scrollbar at its right edge is off-screen. Instead,
+ * pin a fade to the scrollport bottom (sticky against the wrapper's own
+ * vertical scroll) while more content is below. It spans the stripe but
+ * adds nothing to the stripe's max-content width, which would have a code
+ * box scroll sideways past its code. The wrapper's scroll listener
  * (JsUtil.sync_at_bottom_class) maintains .at-bottom; `drawer-overflow`
  * is set by ProbeProj when content exceeds the drawer cap. */
 .below-wrapper:has(.drawer-overflow)::after {
@@ -879,8 +881,8 @@ body.sample-resizing * {
   display: block;
   position: sticky;
   bottom: 0;
-  left: 0;
-  width: 100vw;
+  width: 0;
+  min-width: 100%;
   height: 22px;
   margin-top: -22px;
   background: linear-gradient(transparent, var(--probe-drawer-fade));
@@ -1024,16 +1026,6 @@ body.sample-resizing * {
   padding-left: 0;
 }
 
-/* Tutorial/Exercises slide cells are narrower than the pane (#main has
- * 1.5em side paddings), so the stripe's pane-width minimum would spill
- * past the cell edge; subtract the paddings. Do NOT cap with overflow-x
- * on the cell instead: that clips wide drawer content with no way to
- * scroll. Wide drawers extend rightward via `width: max-content`. */
-#main.Tutorial .below-wrapper,
-#main.Exercises .below-wrapper {
-  min-width: calc(var(--main-scroll-width, 100ch) - 3em);
-}
-
 /* Drawer-mode overrides for .live-offside: cells can be many rows tall, so
  * top-align everything (vs the inline baseline/center) and bump gaps ~2x. */
 .below-wrapper .live-offside,
@@ -1061,13 +1053,12 @@ body.sample-resizing * {
  * CSS — so no override is needed here. */
 
 /* Many-mode depth-stacking hardcodes a one-row .sample height (right for
- * inline cells); release it + the translate in drawer mode so multi-row
+ * inline cells); release it + the offset in drawer mode so multi-row
  * cells aren't clamped. */
 .below-wrapper .live-offside.Many .sample:has(.value.depth-above),
 .below-wrapper .live-offside.Many .sample:has(.value.depth-below) {
   height: auto;
   top: auto;
-  translate: none;
 }
 
 /* --- Inner: call display section --- */
@@ -1155,11 +1146,11 @@ body.sample-resizing * {
   display: none;
 }
 
-/* Viewport-aware open direction, set after render from the menu's measured
- * size (SampleMenuPlacement; FloatingElement for drawer menus). Down-right
- * is the rule above. Without room below, the menu hangs from the sample's
- * top edge; without room to the right, it is right-aligned to the sample;
- * the square corner stays at the sample. */
+/* The side a menu opens to, set after render from its measured size
+ * (FloatingElement's flip). Down-right is the rule above. Without room
+ * below, the menu hangs from the sample's top edge; without room to the
+ * right, it is right-aligned to the sample; the square corner stays at the
+ * sample. */
 .live-offside .sample-context-menu.open-down-left {
   border-radius: 0.2em 0 0.2em 0.2em;
   transform-origin: top right;
@@ -1172,21 +1163,11 @@ body.sample-resizing * {
   border-radius: 0.2em 0.2em 0 0.2em;
   transform-origin: bottom right;
 }
-/* Inline (absolute) menus only: drawer menus get top/left from
- * FloatingElement. */
-.live-offside
-  .sample-context-menu:is(.open-down-left, .open-up-left):not(.floating-fixed) {
-  left: auto;
-  right: 3px;
-}
-.live-offside
-  .sample-context-menu:is(.open-up-right, .open-up-left):not(.floating-fixed) {
-  bottom: 100%;
-}
 
-/* Drawer-mode dropdowns are promoted to position:fixed (FloatingElement)
- * to escape `.below-wrapper`'s overflow clip; the fixed inline style wins
- * over the absolute rule above. Lift above the code it now floats over. */
+/* Dropdowns are promoted to position:fixed (FloatingElement) to escape
+ * the clip of the box a cell's code scrolls in and, in drawer mode,
+ * `.below-wrapper`'s; the fixed inline style wins over the absolute rule
+ * above. Lift above the code it now floats over. */
 .live-offside .sample-context-menu.floating-fixed {
   z-index: var(--context-menu-z);
 }
