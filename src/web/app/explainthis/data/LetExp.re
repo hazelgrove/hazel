@@ -376,7 +376,7 @@ let let_str_exp =
       "The only value for the [*definition*](%s) that matches the [*pattern*](%s) is `%s`. The [*definition*](%s) can't be referenced in the [*body*](%s).",
       Id.to_string(def_id),
       Id.to_string(pat_id),
-      s |> abbreviate |> Token.string_quote,
+      Token.string_quote(s),
       Id.to_string(def_id),
       Id.to_string(body_id),
     ),

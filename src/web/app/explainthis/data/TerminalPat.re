@@ -79,8 +79,8 @@ let strlit_pat = (s: string): form => {
   explanation:
     sprintf(
       "Only expressions with value `%s` match the *`%s` pattern*.",
-      s |> abbreviate |> Haz3lcore.Token.string_quote,
-      s |> abbreviate |> Haz3lcore.Token.string_quote,
+      Haz3lcore.Token.string_quote(s),
+      Haz3lcore.Token.string_quote(s),
     ),
   examples: [],
 };
