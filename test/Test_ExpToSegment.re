@@ -3096,6 +3096,46 @@ let operator_hole_operand_tests = {
           ),
         ),
       ),
+      /* A hole whose first piece is a postfix application leaves that piece
+         open on the left at application precedence, which binds looser than
+         `->` and `.` */
+      prints_with_hole_as(
+        "postfix first piece inside right-associative operator",
+        "x -> (f(y) -> z)",
+        hole([
+          Exp(Exp.fresh(Var("x"))),
+          Exp(
+            hole([
+              Exp(
+                Exp.fresh(
+                  Ap(Forward, Exp.fresh(Var("f")), Exp.fresh(Var("y"))),
+                ),
+              ),
+              Exp(Exp.fresh(Var("z"))),
+            ])
+            |> with_op_lexeme("->"),
+          ),
+        ])
+        |> with_op_lexeme("->"),
+      ),
+      prints_with_hole_as(
+        "postfix first piece inside dot",
+        "a. (f(y) -> z)",
+        Exp.fresh(
+          Dot(
+            Exp.fresh(Var("a")),
+            hole([
+              Exp(
+                Exp.fresh(
+                  Ap(Forward, Exp.fresh(Var("f")), Exp.fresh(Var("y"))),
+                ),
+              ),
+              Exp(Exp.fresh(Var("z"))),
+            ])
+            |> with_op_lexeme("->"),
+          ),
+        ),
+      ),
     ],
   );
 };

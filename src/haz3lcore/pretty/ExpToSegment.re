@@ -571,18 +571,20 @@ and sides = (piece: Any.t): sides => {
   };
 }
 
-/* A hole's own operator is the one its lexeme prints as, or grout, and its
-   last piece may be a prefix form, which takes in what comes after. */
+/* A hole's own operator is the one its lexeme prints as, or grout; its
+   first piece may be a postfix form open on the left, and its last piece
+   may be a prefix form open on the right. */
 and hole_sides = (sort: Sort.t, ann: IdTagged.IdTag.t, pieces: list(Any.t)) => {
   let sort = operator_sort(sort, pieces);
+  let left = Option.bind(List.hd(pieces), ~f=piece => sides(piece).left);
   let right = Option.bind(List.last(pieces), ~f=piece => sides(piece).right);
   let infix = p => {
-    left: Some(p),
+    left: looser(Some(p), left),
     right: looser(Some(p), right),
   };
   switch (op_lexeme(ann), pieces) {
   | _ when is_hole_application(ann, pieces) => {
-      left: Some(Precedence.type_sum_ap),
+      left: looser(Some(Precedence.type_sum_ap), left),
       right: None,
     }
   | (None, []) => closed
