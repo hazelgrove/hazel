@@ -886,12 +886,21 @@ let written_apart =
  * enclosing scope. Forms whose binders aren't tracked here (type binders,
  * module items) fall through too, which can only report a bound name as
  * free. */
-let iter_with_free_vars = (~f: (t, String.Set.t) => unit, e: t): unit => {
+let iter_with_free_vars =
+    (
+      ~extra_vars: option(t => list(Var.t))=?,
+      ~f: (t, String.Set.t, String.Set.t) => unit,
+      e: t,
+    )
+    : unit => {
   /* The names found so far in the expression being walked. */
   let free = ref(String.Set.empty);
-  let rec f_exp = (f, cont, e: t): t => {
+  let extra = ref(String.Set.empty);
+  let rec f_exp = (~in_typ=false, f, cont, e: t): t => {
     let outer = free^;
+    let outer_extra = extra^;
     free := String.Set.empty;
+    extra := String.Set.empty;
     switch (e |> term_of) {
     | Var(x) => free := String.Set.singleton(x)
     | DrvQuote(drv, _) =>
@@ -949,25 +958,37 @@ let iter_with_free_vars = (~f: (t, String.Set.t) => unit, e: t): unit => {
     | Module(_)
     | ModuleExp(_) => ignore(cont(e))
     };
-    f(e, free^);
+    switch (extra_vars) {
+    | Some(get) when !in_typ =>
+      extra := List.fold(get(e), ~init=extra^, ~f=Set.add)
+    | Some(_)
+    | None => ()
+    };
+    f(e, free^, extra^);
     free := Set.union(outer, free^);
+    extra := Set.union(outer_extra, extra^);
     e;
   }
   and go = (f, e) => ignore(map_term(~f_exp=f_exp(f), ~f_typ=f_typ(f), e))
   /* `body` in the scope of `p`: the names it adds, less those `p` binds */
   and under = (f, p, body) => {
     let outer = free^;
+    let outer_extra = extra^;
     free := String.Set.empty;
+    extra := String.Set.empty;
     go(f, body);
-    free := List.fold(Pat.bound_vars(p), ~init=free^, ~f=Set.remove);
+    let bound = Pat.bound_vars(p);
+    free := List.fold(bound, ~init=free^, ~f=Set.remove);
+    extra := List.fold(bound, ~init=extra^, ~f=Set.remove);
     ignore(Pat.map_term(~f_exp=f_exp(f), ~f_typ=f_typ(f), p));
     free := Set.union(outer, free^);
+    extra := Set.union(outer_extra, extra^);
   }
   and go_typ = (f, t) => ignore(f_typ(f, Fn.id, t))
   /* An expression in a type (ProofOf) has free names, but it is part of the
      type, not one of the expressions of `e`. */
   and f_typ = (_, _, t) => {
-    ignore(Typ.map_term(~f_exp=f_exp((_, _) => ()), t));
+    ignore(Typ.map_term(~f_exp=f_exp(~in_typ=true, (_, _, _) => ()), t));
     t;
   };
   go(f, e);
@@ -976,6 +997,6 @@ let iter_with_free_vars = (~f: (t, String.Set.t) => unit, e: t): unit => {
 let free_vars = (e: t): list(Var.t) => {
   let free = ref(String.Set.empty);
   /* `e` itself comes last. */
-  iter_with_free_vars(~f=(_, names) => free := names, e);
+  iter_with_free_vars(~f=(_, names, _) => free := names, e);
   Set.to_list(free^);
 };

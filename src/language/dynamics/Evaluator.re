@@ -474,15 +474,19 @@ let rec evaluate =
         | Some({
             program_term: prev_elab,
             free_vars,
+            probe_vars,
             probe_targets: prev_probe_targets,
-            _,
           }) =>
           let entry: IncrEval.entry(EvaluatorState.t) = {
             prev_elab,
             prev_ascribed: ascribed,
             prev_reuse_map:
               IncrEval.make_clean(
-                IncrEval.restrict_to_vars(reuse_map, free_vars),
+                IncrEval.restrict_to_vars(
+                  reuse_map,
+                  List.is_empty(probe_vars)
+                    ? free_vars : free_vars @ probe_vars,
+                ),
               ),
             prev_probe_targets,
             value:

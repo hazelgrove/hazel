@@ -17,6 +17,9 @@ type entry = {
   program_term: Exp.t,
   /* The names program_term reads. Not Info's co_ctx, for the same reason. */
   free_vars: list(Var.t),
+  /* The names explicit probes inside program_term capture from the
+     environment, free in program_term. */
+  probe_vars: list(Var.t),
   probe_targets,
 };
 
@@ -99,18 +102,31 @@ let of_info_map =
     : t => {
   /* None at an id that two different expressions share: no one term is
      evaluated there. */
-  let terms: ref(Id.Map.t(option((Exp.t, String.Set.t)))) =
+  let terms: ref(Id.Map.t(option((Exp.t, String.Set.t, String.Set.t)))) =
     ref(Id.Map.empty);
+  let extra_vars =
+    Id.Map.is_empty(targets)
+      ? None
+      : Some(
+          (e: Exp.t) =>
+            switch (Id.Map.find(targets, Exp.rep_id(e))) {
+            | Some(spec) => List.map(spec.refs, ~f=(b: Binding.t) => b.name)
+            | None => []
+            },
+        );
   Exp.iter_with_free_vars(
+    ~extra_vars?,
     program,
-    ~f=(program_term, names) => {
+    ~f=(program_term, names, probe_names) => {
       let id = Exp.rep_id(program_term);
       if (Option.is_some(StaticsBase.Map.lookup_exp(id, info_map))) {
         let data =
           switch (Id.Map.find(terms^, id)) {
-          | None => Some((program_term, names))
-          | Some(Some((other, _)) as term)
-              when Exp.fast_equal_with_annotations(other, program_term) => term
+          | None => Some((program_term, names, probe_names))
+          | Some(Some((other, _, other_probe_names)) as term)
+              when
+                Exp.fast_equal_with_annotations(other, program_term)
+                && Set.equal(other_probe_names, probe_names) => term
           | Some(Some(_) | None) => None
           };
         terms := Id.Map.set(terms^, ~key=id, ~data);
@@ -131,10 +147,11 @@ let of_info_map =
         Option.map2(
           term,
           probe_targets_at(id),
-          ~f=((program_term, names), probe_targets) =>
+          ~f=((program_term, names, probe_names), probe_targets) =>
           {
             program_term,
             free_vars: Set.to_list(names),
+            probe_vars: Set.to_list(probe_names),
             probe_targets,
           }
         )

@@ -240,13 +240,23 @@ let restrict_to_vars = (reuse_map: reuse_map, vars: list(Var.t)): reuse_map =>
     vars,
   );
 
-/* The same, if the map has every name that is read. */
+/* The same, if the map has every name that is read. Names that only a probe's
+ * environment captures (`probe_vars`) are included when present in the map,
+ * without blocking reuse when absent (e.g. `$hole` or an unshadowed recursive
+ * binder name in `co_ctx`). */
 let reuse_map_for_vars =
-    (reuse_map: reuse_map, vars: list(Var.t)): option(reuse_map) =>
+    (reuse_map: reuse_map, ~probe_vars: list(Var.t)=[], vars: list(Var.t))
+    : option(reuse_map) =>
   List.for_all(vars, ~f=name =>
     !is_runtime_dependency(name) || Maps.StringMap.mem(reuse_map, name)
   )
-    ? Some(restrict_to_vars(reuse_map, vars)) : None;
+    ? Some(
+        restrict_to_vars(
+          reuse_map,
+          List.is_empty(probe_vars) ? vars : vars @ probe_vars,
+        ),
+      )
+    : None;
 
 // For builtins
 let clean_reuse_map_of_env = (env: Environment.t(Exp.t)): reuse_map =>
@@ -361,7 +371,12 @@ let reuse_check =
   let* entry = Id.Map.find(prev.entries, id);
   let* info = EvalInfo.find_opt(id, eval_info);
 
-  let* current_reuse_map = reuse_map_for_vars(reuse_map, info.free_vars);
+  let* current_reuse_map =
+    reuse_map_for_vars(
+      reuse_map,
+      ~probe_vars=info.probe_vars,
+      info.free_vars,
+    );
   let* () =
     Option.some_if(
       equal_reuse_map(entry.prev_reuse_map, current_reuse_map),

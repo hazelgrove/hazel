@@ -118,6 +118,13 @@ let written_apart: t => t;
    track can make a bound name show up as free. */
 let free_vars: t => list(Var.t);
 /* Calls a function on every expression in an expression, itself included and
-   last, with the names free in it as `free_vars` has them. Expressions inside
-   types are not among them. */
-let iter_with_free_vars: (~f: (t, String.Set.t) => unit, t) => unit;
+   last, with the names free in it as `free_vars` has them, and any extra names
+   attached by `extra_vars` to evaluated expressions under the same scoping.
+   Expressions inside types are not among them. */
+let iter_with_free_vars:
+  (
+    ~extra_vars: t => list(Var.t)=?,
+    ~f: (t, String.Set.t, String.Set.t) => unit,
+    t
+  ) =>
+  unit;

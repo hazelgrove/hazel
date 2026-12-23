@@ -6,9 +6,10 @@ let equal_probe_targets: (probe_targets, probe_targets) => bool;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
   /* the expression the elaborated program has at the id, so the one evaluated
-     there, and the names it reads */
+     there, the names it reads, and any names explicit probes inside it capture */
   program_term: Exp.t,
   free_vars: list(Var.t),
+  probe_vars: list(Var.t),
   probe_targets,
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
