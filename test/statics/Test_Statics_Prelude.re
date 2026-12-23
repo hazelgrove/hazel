@@ -549,6 +549,7 @@ let open_signatures_of = (term: Exp.t): list(string) => {
             | TupLabel(_)
             | Parens(_)
             | Projector(_)
+            | Splice(_)
             | Rec(_)
             | Poly(_)
             | ProdProjection(_)

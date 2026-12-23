@@ -895,8 +895,6 @@ and uexp_to_info_map =
       };
     };
     (
-      p_syn,
-    (
       {
         p,
         def,

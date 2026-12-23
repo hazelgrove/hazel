@@ -341,6 +341,7 @@ and label_name = (label: Typ.t): option(string) =>
   | TupLabel(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Rec(_)
   | Poly(_)
   | ProofOf(_)
@@ -373,7 +374,8 @@ and projects =
   | Rec(_)
   | ProdExtension(_)
   | TypeMember(_)
-  | Projector(_) => `Depends
+  | Projector(_)
+  | Splice(_) => `Depends
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -456,6 +458,7 @@ and inserted =
   | Label(_)
   | TupLabel(_)
   | Projector(_)
+  | Splice(_)
   | Rec(_)
   | Poly(_)
   | ProofOf(_)
@@ -573,6 +576,7 @@ and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
             | TupLabel(_, _)
             | Parens(_)
             | Projector(_)
+            | Splice(_)
             | Rec(_, _)
             | Poly(_, _)
             | ProdProjection(_, _)

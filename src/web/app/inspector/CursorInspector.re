@@ -702,6 +702,7 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
     | TupLabel(_)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | Rec(_)
     | Poly(_)
     | ProofOf(_)
@@ -1597,6 +1598,11 @@ let mod_view =
       SigLetNotAName |
       BadOperator(_) |
       BadLivelitModel(_) |
+      BadLivelitExpansion(_) |
+      BadMacroExpansion(_) |
+      InvalidLivelitDef(_) |
+      LivelitNeedsTypeArgument(_) |
+      LivelitNeedsArguments(_) |
       BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |
@@ -1801,6 +1807,11 @@ let sig_view =
       ModuleMemberIsType(_) |
       BadOperator(_) |
       BadLivelitModel(_) |
+      BadLivelitExpansion(_) |
+      BadMacroExpansion(_) |
+      InvalidLivelitDef(_) |
+      LivelitNeedsTypeArgument(_) |
+      LivelitNeedsArguments(_) |
       BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |

@@ -379,9 +379,6 @@ module FreshGrammar: {
     let prod_extension:
       (~ann: IdTag.t=?, Grammar.typ_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
       Grammar.typ_t(IdTag.t);
-    let sig_:
-      (~ann: IdTag.t=?, list(Grammar.sig_t(IdTag.t))) =>
-      Grammar.typ_t(IdTag.t);
     let label: (~ann: IdTag.t=?, string) => Grammar.typ_t(IdTag.t);
     let explicit_non_label: (~ann: IdTag.t=?, unit) => Grammar.typ_t(IdTag.t);
     let tup_label:
@@ -449,10 +446,6 @@ module FreshGrammar: {
       Grammar.sig_t(IdTag.t);
     let sig_let:
       (~ann: IdTag.t=?, Grammar.pat_t(IdTag.t)) => Grammar.sig_t(IdTag.t);
-    let sig_module:
-      (~ann: IdTag.t=?, Grammar.mpat_t(IdTag.t)) => Grammar.sig_t(IdTag.t);
-    let sig_type_abstract:
-      (~ann: IdTag.t=?, Grammar.tpat_t(IdTag.t)) => Grammar.sig_t(IdTag.t);
     let sig_type:
       (~ann: IdTag.t=?, Grammar.tpat_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
       Grammar.sig_t(IdTag.t);

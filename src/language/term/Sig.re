@@ -70,6 +70,7 @@ let rec typ_of_pat = (p: TermBase.Pat.t): option(TermBase.Typ.t) =>
   | Asc(_, ty) => Some(ty)
   | Parens(p)
   | Projector(_, p)
+  | Splice(p)
   | TupLabel(_, p) => typ_of_pat(p)
   | Invalid(_)
   | EmptyHole
@@ -100,6 +101,7 @@ let rec read_pat = (p: TermBase.Pat.t): reading =>
   switch (p.term) {
   | Parens(p)
   | Projector(_, p)
+  | Splice(p)
   | TupLabel(_, p) => read_pat(p)
   | Asc(p, ty) =>
     switch (read_pat(p)) {
@@ -229,6 +231,10 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
     | Projector(d, p') => {
         ...p,
         term: (Projector(d, pat_map(p')): TermBase.Pat.term),
+      }
+    | Splice(p') => {
+        ...p,
+        term: (Splice(pat_map(p')): TermBase.Pat.term),
       }
     | TupLabel(l, p') => {
         ...p,

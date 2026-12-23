@@ -30,7 +30,6 @@ let hole: list(TermBase.Any.t) => TermBase.Pat.term;
 let strip_wrappers: t => t;
 let ctr_name: Grammar.pat_t('a) => option(Constructor.t);
 let cls_of_term: Grammar.pat_term('a) => cls;
-let has_hole_binder: t => bool;
 let is_var: t => option(Var.t);
 let get_var: t => option(Var.t);
 let get_num_of_vars: t => option(int);

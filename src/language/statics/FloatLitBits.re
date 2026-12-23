@@ -200,8 +200,7 @@ and mod_ = (acc, m: TermBase.mod_t) =>
   | MultiHole(l) => list(any, acc, l)
   | ModLet(p, e) => exp(pat(acc, p), e)
   | ModType(tp, t) => typ(tpat(acc, tp), t)
-  | ModExp(e)
-  | ModVal(_, e) => exp(acc, e)
+  | ModExp(e) => exp(acc, e)
   | ModuleMod(mp, e) => exp(mpat(acc, mp), e)
   | ModVal(_, e) => exp(acc, e)
   }

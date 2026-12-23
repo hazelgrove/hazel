@@ -56,7 +56,8 @@ let graph = ty => {
       | None => put(Leaf(ty))
       }
     | Parens(t)
-    | Projector(_, t) => sub(t)
+    | Projector(_, t)
+    | Splice(t) => sub(t)
     | List(t) => put(Shape("list", [sub(t)]))
     | Arrow(a, b) => put(Shape("arrow", [sub(a), sub(b)]))
     | Prod(ts) => put(Shape("product", List.map(ts, ~f=sub)))

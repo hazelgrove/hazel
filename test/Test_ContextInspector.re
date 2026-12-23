@@ -43,7 +43,9 @@ let typ_of = (ctx: Ctx.t, name: string): Typ.t =>
     List.find_map(ctx.entries, ~f=(e: Ctx.entry) =>
       switch (e) {
       | VarEntry({ name: n, typ, _ })
-      | ConstructorEntry({ name: n, typ, _ }) when n == name => Some(typ)
+      | ConstructorEntry({ name: n, typ, _ })
+          when String.equal(TyVar.written(n), name) =>
+        Some(typ)
       | _ => None
       }
     )
