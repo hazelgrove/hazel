@@ -1219,6 +1219,53 @@ let tests = (
       true,
     ),
     compared(
+      "an argument that is never used, under a `poly`",
+      "type F(a) = [poly p -> [poly q -> F(p)]] in",
+      "F(Int)",
+      "[poly p -> F(Int)]",
+      true,
+    ),
+    compared(
+      "an argument that is the variable of a `poly`, a step written out",
+      "type F(b) = [poly p -> (b, F(p))] in type G(b) = [poly p -> (b, [poly q -> (p, G(q))])] in",
+      "F(Int)",
+      "G(Int)",
+      true,
+    ),
+    compared(
+      "an argument that is the variable of another `poly`",
+      "type F(b) = [poly p -> (b, F(p))] in type G(b) = [poly p -> (b, [poly q -> (q, G(q))])] in",
+      "F(Int)",
+      "G(Int)",
+      false,
+    ),
+    compared(
+      "a recursion that is a hole",
+      "",
+      "(rec R -> ?)(_)",
+      "Int",
+      true,
+    ),
+    test_case(
+      "an entry of a parameter, normalized",
+      `Quick,
+      () => {
+        let (ctx, applied, written) =
+          pair_of(
+            "type F(a) = + N + C([a.y]) in let x : (F((x=Bool, y=[Int])), (+ N + C([[Int]]))) = ? in 0",
+          );
+        check(
+          bool,
+          "as applied",
+          true,
+          Typ.fast_equal(
+            Typ.normalize(ctx, applied),
+            Typ.normalize(ctx, written),
+          ),
+        );
+      },
+    ),
+    compared(
       "an argument that only grows",
       "type T(a) = + E + C(T((a, a))) in",
       "T(Int)",

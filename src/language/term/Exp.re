@@ -698,65 +698,6 @@ let unfix = (e: t, p: Pat.t) => {
   };
 };
 
-/* The constructor that a function stands for: `fun x -> C(x)`, named C, under a
-   `typfun` for each of its types. Statics makes these of the constructors that are
-   not applied where they stand (StaticsBase.constructor_as_function). They are
-   shown as the constructor, and calling one is no step of the program. No
-   function that is written is one, as its name is not that of a constructor. */
-let as_constructor = (e: t): option(t) => {
-  let rec bare = (e: t): t =>
-    switch (e.term) {
-    | Asc(e, _)
-    | Parens(e)
-    | Closure(_, e) => bare(e)
-    /* Any other form is the term itself. */
-    | _ => e
-    };
-  let rec bare_pat = (p: Pat.t): Pat.t =>
-    switch (p.term) {
-    | Asc(p, _)
-    | Parens(p) => bare_pat(p)
-    /* As above. */
-    | _ => p
-    };
-  /* A constructor of this name, at type arguments or not. */
-  let rec named = (c, e: t): bool =>
-    switch (bare(e).term) {
-    | Constructor(name, _) => String.equal(name, c)
-    | TypAp(e, _) => named(c, e)
-    /* Another term. */
-    | _ => false
-    };
-  let rec stands_for = (c, e: t): bool =>
-    switch (bare(e).term) {
-    | Fun(p, body, _, Some(name)) when String.equal(name, c) =>
-      switch (bare_pat(p).term, bare(body).term) {
-      | (Var(x), Ap(_, fn, arg)) =>
-        named(c, fn)
-        && (
-          switch (bare(arg).term) {
-          | Var(y) => String.equal(x, y)
-          /* It does more than hand on its argument. */
-          | _ => false
-          }
-        )
-      | _ => false
-      }
-    | TypFun(_, body, Some(name)) when String.equal(name, c) =>
-      stands_for(c, body) || named(c, body)
-    /* No function. */
-    | _ => false
-    };
-  switch (e.term) {
-  | Fun(_, _, _, Some(c))
-  | TypFun(_, _, Some(c)) when stands_for(c, e) =>
-    let (_, rewrap) = unwrap(e);
-    Some(Constructor(c, None) |> rewrap);
-  /* It has no name, or another. */
-  | _ => None
-  };
-};
-
 let rec get_fn_name = (e: t) => {
   switch (e.term) {
   | Fun(_, _, _, n) => n
@@ -815,9 +756,6 @@ let rec get_fn_name = (e: t) => {
 let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   let (term, rewrap) = unwrap(e);
   switch (term) {
-  /* The name says that it is a constructor. */
-  | Fun(_)
-  | TypFun(_) when Option.is_some(as_constructor(e)) => e
   | Fun(p, body, t, name) => Fun(p, body, t, f(name)) |> rewrap
   | TypFun(tpat, body, name) => TypFun(tpat, body, f(name)) |> rewrap
   | Parens(e) => Parens(map_fn_name(f, e)) |> rewrap

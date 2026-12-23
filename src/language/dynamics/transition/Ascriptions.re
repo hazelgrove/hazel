@@ -46,6 +46,17 @@ let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
     Typ.is_consistent(Ctx.empty, ty_rec, ty)
   );
 
+/* Whether [d] is an entry with a label. */
+let rec has_label = (d: DHExp.t): bool =>
+  switch (DHExp.term_of(d)) {
+  | TupLabel({ term: Label(_), _ }, _) => true
+  | Asc(d, _)
+  | Closure(_, d)
+  | Parens(d) => has_label(d)
+  /* Any other form has none. */
+  | _ => false
+  };
+
 /* What a constructor's own type becomes where it is ascribed another: it is the
    same if it says all that the other does, and what the two say together if
    not. The value then has the type it was ascribed: `None` of type `Option(?)`
@@ -128,26 +139,14 @@ let is_nullary = (d: DHExp.t): bool =>
   };
 
 /* A function under a cast that stays on it, with the argument and result type it
-   is cast to: a builtin or a partial application, which have no body to put the
-   cast in, or something that is no value. The type can be a recursive one that
-   unrolls to a function type, as `F` is in `type F = Int -> F`. None for a value
-   that is no function: its cast has failed, and stays. A constructor is only
-   there where it is applied, and is a function if it takes an argument
-   (StaticsBase.constructor_as_function). */
-let cast_function = (d: DHExp.t): option((DHExp.t, Typ.t, Typ.t)) => {
-  let is_no_function = (d: DHExp.t): bool =>
-    switch (DHExp.term_of(d)) {
-    | Constructor(_) => is_nullary(d)
-    | Ap(_, { term: Constructor(_), _ }, _)
-    | Atom(_)
-    | ListLit(_)
-    | Tuple(_)
-    | TypFun(_) => true
-    /* A function, or not a value yet. */
-    | _ => false
-    };
+   is cast to: a builtin, a partial application or a constructor, which have no
+   body to put the cast in. The type can be a recursive one that unrolls to a
+   function type, as `F` is in `type F = Int -> F`. */
+let cast_function = (d: DHExp.t): option((DHExp.t, Typ.t, Typ.t)) =>
   switch (DHExp.term_of(d)) {
-  | Asc(d, ty) when !is_no_function(d) =>
+  /* No function: its cast has failed, and stays. */
+  | Asc(d, _) when is_nullary(d) => None
+  | Asc(d, ty) =>
     switch (Option.map(unroll(ty), ~f=Typ.term_of)) {
     | Some(Arrow(t1, t2)) => Some((d, t1, t2))
     /* A cast to a type of any other form is no function's. */
@@ -157,7 +156,6 @@ let cast_function = (d: DHExp.t): option((DHExp.t, Typ.t, Typ.t)) => {
   /* Nothing else is a cast. */
   | _ => None
   };
-};
 
 /* What `typfun tp -> e` binds where it is cast to `poly tp' -> ty'`, and the type
    [e] is cast to there. As in Typ.shared_binders, what matches is element-wise,
@@ -250,6 +248,40 @@ let cast_result = (d: DHExp.t, ty: Typ.t): DHExp.t => {
 let hide_name = (x: TyVar.t, d: DHExp.t): DHExp.t =>
   Exp.map_term(~f_typ=(_, ty) => Typ.hide_name(x, ty), d);
 
+/* As cast_function, for a constructor that takes types: their binders, and the
+   type that it is cast to under them. */
+let rec cast_constructor = (d: DHExp.t): option((DHExp.t, TPat.t, Typ.t)) =>
+  switch (DHExp.term_of(d)) {
+  | Asc(d, ty) =>
+    let* tp =
+      switch (DHExp.constructor_type(d)) {
+      | Some({ term: Poly(tp, _), _ }) => Some(tp)
+      /* It may be under another cast. */
+      | _ => Option.map(cast_constructor(d), ~f=((_, tp, _)) => tp)
+      };
+    let* ty = unroll(ty);
+    switch (Typ.term_of(ty)) {
+    | Poly(tp', body) =>
+      let+ (tp, body) = binders_for_cast(tp, tp', body);
+      (d, tp, body);
+    /* A cast to a type of any other form has failed, and stays. */
+    | _ => None
+    };
+  /* Nothing else is a cast. */
+  | _ => None
+  };
+
+/* Whether a cast of the constructor [d], which takes an argument or a type, to
+   [ty] says nothing that it does not: it is then neither shown nor kept beside
+   the one to its own type. One that hides what a type is says that. */
+let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
+  switch (DHExp.constructor_type(d)) {
+  | Some({ term: Arrow(_) | Poly(_), _ } as own) =>
+    !Typ.has_hidden_name(ty) && Typ.is_more_precise(Ctx.empty, own, ty)
+  | Some(_)
+  | None => false
+  };
+
 let rec transition_multiple = (d: DHExp.t): DHExp.t => {
   switch (transition(~recursive=true, d)) {
   | Some(d'') => transition_multiple(d'')
@@ -276,6 +308,7 @@ and transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     let* t_unrolled = unroll(t);
     switch (DHExp.term_of(e), Typ.term_of(t_unrolled)) {
     // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
+    | (Asc(e', _), _) when says_nothing_new(e', t) => Some(e)
     | (Asc(e', t'), _) =>
       if (Typ.has_signature(t)) {
         /* Two signatures are two steps, of which the second may leave out or
@@ -544,6 +577,14 @@ and transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         )
       | None => None
       };
+    /* An entry has no label that the type has: the cast has failed, as a whole. */
+    | (Tuple(es), Prod(tys))
+        when
+          List.length(es) == List.length(tys)
+          && List.exists2_exn(es, tys, ~f=(e, ty) =>
+               Option.is_some(Typ.match_tup_label(ty)) && !has_label(e)
+             ) =>
+      None
     | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
       let es' =
         List.map2_exn(es, tys, ~f=(e, ty) =>
@@ -634,7 +675,7 @@ and transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       )
     | (
         Ap(
-          Forward,
+          dir,
           {
             term: Constructor(c, Some(Some({ term: Arrow(_, sumt), _ }))),
             _,
@@ -668,7 +709,7 @@ and transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           : Some(
               IdTagged.fast_copy(
                 DHExp.rep_id(e),
-                Ap(Forward, con', payload') |> DHExp.fresh,
+                Ap(dir, con', payload') |> DHExp.fresh,
               ),
             );
       | Some(None) => None
@@ -678,17 +719,21 @@ and transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | None => None
       };
     | (Constructor(c, Some(Some(ty_con))), _) =>
-      let* refinement = refinement(ty_con, t);
-      switch (refinement, Option.map(unroll(ty_con), ~f=Typ.term_of)) {
-      | (Same, _) => Some(e)
-      /* About to be applied (cast_function). */
-      | (To(_), Some(Arrow(_) | Poly(_))) => None
+      switch (Option.map(unroll(ty_con), ~f=Typ.term_of)) {
+      /* The cast stays, and looks at the argument (cast_function), which the
+         constructor does not. It is the constructor's own, or says more. */
+      | Some(Arrow(_) | Poly(_)) => None
       /* A constructor without an argument is a value of the sum: it has what the
          two types say from here on. */
-      | (To(ty), _) =>
-        let (_, rewrap) = DHExp.unwrap(e);
-        Some(Constructor(c, Some(Some(ty))) |> rewrap);
-      };
+      | _ =>
+        let+ refinement = refinement(ty_con, t);
+        switch (refinement) {
+        | Same => e
+        | To(ty) =>
+          let (_, rewrap) = DHExp.unwrap(e);
+          Constructor(c, Some(Some(ty))) |> rewrap;
+        };
+      }
     | (ProofObject(e1), ProofOf(e2)) when Exp.fast_equal(e1, e2) =>
       Some(
         IdTagged.fast_copy(DHExp.rep_id(e), ProofObject(e1) |> DHExp.fresh),

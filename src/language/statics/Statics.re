@@ -280,8 +280,8 @@ and uexp_to_info_map =
       ~ctx: Ctx.t,
       ~ana=syn,
       ~is_in_filter=false,
-      /* Whether this is what is applied: a constructor there is one, and
-         anywhere else a function (constructor_as_function). */
+      /* Whether this is what is applied: a constructor there needs no cast
+         to its own type (ascribe_constructor). */
       ~is_ap_head=false,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
@@ -2553,8 +2553,7 @@ and uexp_to_info_map =
         let (syn_ty, _) =
           ConstructorStaticsHelpers.exp_typ(ctx, ctr, ana, ty);
         let elab_term =
-          is_ap_head
-            ? elab_term : constructor_as_function(ctx, elab_term, syn_ty);
+          is_ap_head ? elab_term : ascribe_constructor(elab_term);
         add(
           ~elab_term,
           ~elab_syn_ty=syn_ty,
@@ -2663,13 +2662,8 @@ and uexp_to_info_map =
           let (ty_in, ty_out) =
             MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
           let (arg, arg_elab, m) = go(~ana=ty_in, arg, m);
-          /* A constructor holds its argument as it is. A function casts it by its
-             pattern. */
           let arg_elab =
-            Option.is_some(constructor_name(fn_elab))
-            && !Typ.is_more_precise(ctx, arg.elab_syn_ty, ty_in)
-              ? ascribe(ctx, arg_elab, arg.elab_syn_ty, Some(ty_in))
-              : arg_elab;
+            ascribe_argument(ctx, arg_elab, arg.elab_syn_ty, ty_in);
           let elab_term = Ap(dir, fn_elab, arg_elab) |> rewrap;
           let co_ap = CoCtx.union([fn.co_ctx, arg.co_ctx]);
           let probe_targets_ap =
@@ -2707,7 +2701,8 @@ and uexp_to_info_map =
           utyp,
           m,
         );
-      let elab_term = TypAp(fn_elab, embedded_typ(ctx, arg_ty)) |> rewrap;
+      let applied = TypAp(fn_elab, embedded_typ(ctx, arg_ty)) |> rewrap;
+      let elab_term = is_ap_head ? applied : ascribe_constructor(applied);
       let unknown = Unknown(Internal) |> Typ.temp;
       let (option_name, ty_body) =
         MatchedTyp.poly_pair_tolerant(ctx, fn.elab_syn_ty);
@@ -2743,7 +2738,12 @@ and uexp_to_info_map =
                 ty_body,
               );
             (
-              cast_unless_equal(ctx, elab_term, ty, unknown),
+              cast_unless_equal(
+                ctx,
+                ascribe_constructor(applied),
+                ty,
+                unknown,
+              ),
               unknown,
               [
                 Mark.TypFunApplyArityMismatch({
@@ -2754,9 +2754,6 @@ and uexp_to_info_map =
             );
           };
         };
-      let elab_term =
-        is_ap_head
-          ? elab_term : constructor_as_function(ctx, elab_term, elab_syn_ty);
       add(
         ~elab_term,
         ~elab_syn_ty,
@@ -2801,6 +2798,12 @@ and uexp_to_info_map =
         switch (MatchedTyp.args(ctx, ty_in, num_args)) {
         | Ok(ty_ins) =>
           let ((args_infos, args_elabs), m) = map_m_go(m, ty_ins, args);
+          let args_elabs =
+            List.map3_exn(
+              args_elabs, args_infos, ty_ins, ~f=(elab, arg: Info.exp, ty_in) =>
+              Exp.is_deferral(arg.user_term)
+                ? elab : ascribe_argument(ctx, elab, arg.elab_syn_ty, ty_in)
+            );
           let arg_co_ctx =
             CoCtx.union(List.map(~f=Info.exp_co_ctx, args_infos));
           let arg_probe_targets =
@@ -2867,14 +2870,11 @@ and uexp_to_info_map =
       let (p', _, _) =
         go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana=mode_pat, p, m);
       let (e, e_elab, m) = go(~ctx=p'.ctx, ~ana=mode_body, e, m);
-      /* Second pass: re-analyze the pattern to attach the body's co_ctx.
-         Use `p'.ty` (the ana-meet'd type) rather than `p'.syn_ty`.
-         For bare `Var`/`EmptyHole` patterns `syn_ty` is `?`, which
-         would erase the ana info on the pattern (breaking e.g. the
-         Introduce feature and any display that relies on the pattern's
-         recorded `ana`). `p'.ty` preserves the ana. */
+      /* Second pass: re-analyze the pattern to attach the body's co_ctx, at
+         what the first pass knew of the argument, as a `let`, a `case` and a
+         `fix` do: what the pattern itself says more, its variables cast to. */
       let (p, p_elab, m) =
-        go_pat(~is_synswitch=false, ~co_ctx=e.co_ctx, ~ana=p'.ty, p, m);
+        go_pat(~is_synswitch=false, ~co_ctx=e.co_ctx, ~ana=mode_pat, p, m);
       /* A type in the pattern can name a module bound before it there,
          `fun (m : S, x : m.T) -> ...`. */
       let leave = Typ.leave_scope(~inner=p.ctx, ~outer=ctx);

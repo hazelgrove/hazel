@@ -743,6 +743,8 @@ let g = fun (y : T) -> y in
           "type P = + Pair(Int, Int) in case Pair(true : ?, _)(1) | Pair(n, _) => n + 1 end",
           "let v : [?] = [0 : ?, true : ?] in case v | [0, x] => x + 1 | _ => 0 end",
           "let v : [?] = [0 : ?, true : ?] in case v | 0 :: x :: _ => x + 1 | _ => 0 end",
+          "type S1 = + B(Bool) in type S2 = + B(Int) in let f : ? -> Int = fun B(x) -> x + 1 in let v : ? = (B(true) : S1) in f(v)",
+          "type W = + W(Int -> Int) in let v : ? = true in case W(fun x -> x + 1) | W(f) => f(v) end",
         ],
         ~f=src => {
           check(
@@ -791,6 +793,67 @@ let g = fun (y : T) -> y in
             "type T = + N in let f : ? = N in let g : Bool -> ? = f in g(true)",
             "(N:Bool -> ?)(true)",
           ),
+          (
+            "type T = + C([Int]) in let f : [?] -> ? = fun (0 :: xs) -> C(xs) in f([0, true])",
+            "C([true:Int])",
+          ),
+          /* At a wrong number of types, marked. */
+          ("type T(a) = + C(Int) in C@<Int, Bool>(true)", "C(true:Int)"),
+          (
+            "type T(a) = + C(Int) in let f = C@<Int, Bool> in f(true)",
+            "C(true:Int)",
+          ),
+          (
+            "let f : poly a, b -> a -> ? = (Some : ?) in f@<Int, Bool>",
+            "(Some:(poly a, b -> a -> ?))@<Int, Bool>",
+          ),
+          /* By a pipe. */
+          (
+            "let x : Option(Int) = 1 |> Some in case x | Some(n) => n + 1 | None => 0 end",
+            "2",
+          ),
+          (
+            "type T = + C(Int) in let x : (+ C(Int) + D) = 1 |> C in case x | C(n) => n + 1 | D => 0 end",
+            "2",
+          ),
+          /* It is no value of the sum yet. */
+          (
+            "type T = + C(Int) + N in case (C : ?) | C(_) => 1 | N => 2 | _ => 3 end",
+            "3",
+          ),
+          /* It takes none, and matches no pattern with one. */
+          (
+            "type T = + N in case N(1) | N(x) => x | _ => 0 end",
+            "case N(1) | N(x) => x:Int | _ => 0 end",
+          ),
+          /* Its cast to another type is shown. */
+          ("type T = + C(Int) in (C : Int -> T)", "C"),
+          ("type T = + C(Int) in (C : Int -> String)", "C:Int -> String"),
+          ("type T = + C(Int) in (C : Bool -> T)", "C:Bool -> (+ C(Int))"),
+          (
+            "(Some : poly a -> Bool -> Option(Int))",
+            "Some:(poly a -> Bool -> Option(Int))",
+          ),
+          (
+            "let x : poly a -> a -> Option(a) = Some in let f : ? = x in let g : poly b -> b -> Option(b) = f in g",
+            "Some",
+          ),
+          /* At `?` it was given a type, so this cast has failed. */
+          (
+            "let x : ? = Some in let f : poly b -> b -> ? = x in f",
+            "Some:(poly b -> b -> ?)",
+          ),
+          (
+            "type L = + Nil + Cons(Int, L) in let x : ? = Cons in let f : (Int, L) -> (+ Nil + Cons(Int, L)) = x in f",
+            "Cons",
+          ),
+          /* This one takes no argument, and has no cast of its own. */
+          ("type T = + N in fun x -> (N : T)", "fun x:(?) -> (N : (+ N))"),
+          /* A function that is written is no constructor. */
+          (
+            "module M = { module C = fun (x : Int) -> (type T = + C(Int) in C(x)) } in M.C",
+            "fun (x:(Int)) -> (C(x))",
+          ),
           /* Not applied, it is shown as it is written. */
           ("type T = + C(Int) + N in let f = C in [f, C]", "[C, C]"),
           ("let f : poly a -> a -> Option(a) = Some in f", "Some"),
@@ -824,6 +887,29 @@ let g = fun (y : T) -> y in
           string,
           src,
           "3",
+          printed_with_ascriptions(parse_and_evaluate(src)),
+        )
+      )
+    ),
+    /* Whether a value gets labels as the program runs is for #2782 to say. Until
+       then the cast fails on the pair, and not on its entries. */
+    test_case("a pair cast to a type with labels", `Quick, () =>
+      List.iter(
+        [
+          (
+            "let v : ? = (0, true) in let w : (a=Int, b=Bool) = v in w",
+            "(0, true):(a=Int, b=Bool)",
+          ),
+          (
+            "type R = + Mk(a=Int, b=Bool) in let f : ? = Mk in f(1, true)",
+            "Mk((1, true):(a=Int, b=Bool))",
+          ),
+        ],
+        ~f=((src, value)) =>
+        check(
+          string,
+          src,
+          value,
           printed_with_ascriptions(parse_and_evaluate(src)),
         )
       )

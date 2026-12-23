@@ -532,8 +532,6 @@ let rec parenthesize =
   let paren_typ_at = paren_typ_at(~parenthesization);
   /* For tuples: with Structural, don't auto-wrap in parens */
   let should_auto_wrap_tuple = parenthesization == Defensive;
-  /* The function that a constructor stands as by itself is shown as that. */
-  let exp = Option.value(Exp.as_constructor(exp), ~default=exp);
   let (term, rewrap) = Exp.unwrap(exp);
   switch (term) {
   // Indivisible forms dont' change
@@ -719,6 +717,9 @@ let rec parenthesize =
       parenthesize(e2) |> paren_assoc_at(Precedence.semi),
     )
     |> rewrap
+  /* As a constructor's cast to its own type (StaticsBase.ascribe_constructor). */
+  | Asc(e, t) when show_ascriptions && Ascriptions.says_nothing_new(e, t) =>
+    parenthesize(e)
   | Asc(e, t) when show_ascriptions =>
     Asc(
       parenthesize(e) |> paren_assoc_at(Precedence.asc),

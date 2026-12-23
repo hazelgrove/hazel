@@ -1114,6 +1114,61 @@ let type_and_module = [
   ),
 ];
 
+/* A signature that hands on a type it hides to itself, against one that is written
+   once unrolled: each unrolling hides another type. */
+let handed_on = {
+  let s = "type S(a) = { let v : a; type T; module N : S(T) } in ";
+  let r = v =>
+    "type R(a) = { let v : a; type T; module N : { let v : "
+    ++ v
+    ++ "; type T; module N : R(T) } } in ";
+  [
+    once(
+      "A signature that hands on its hidden type, unrolled",
+      s ++ r("T") ++ "let f = fun (m : S(Int)) -> (m : R(Int)) in 1",
+      Value("1"),
+    ),
+    once(
+      "The unrolled one first",
+      s ++ r("T") ++ "let f = fun (m : R(Int)) -> (m : S(Int)) in 1",
+      Value("1"),
+    ),
+    once(
+      "A signature that hands on its hidden type, unrolled to another",
+      s ++ r("a") ++ "let f = fun (m : S(Int)) -> (m : R(Int)) in 1",
+      Marked,
+    ),
+  ];
+};
+
+/* A constructor is a function of its own type, and is cast where it is sealed. */
+let sealed_constructors = {
+  let a = "module A : { type T; let mk : Int -> T; let read : T -> Int } = { type T = + C(Int); let mk = C; let read(x) = case x | C(n) => n end } in ";
+  [
+    once("A sealed constructor, applied", a ++ "A.read(A.mk(1))", Value("1")),
+    once(
+      "A sealed constructor, of another value",
+      a ++ "A.mk(true)",
+      Mismatch("Bool", "Int"),
+    ),
+    once(
+      "A sealed constructor, of an unknown value",
+      a ++ "let u : ? = true in A.read(A.mk(u)) + 1",
+      FailedCast,
+    ),
+    once(
+      "A sealed constructor of a type function",
+      "module A : { type T(a); let mk : poly a -> a -> T(a); let read : T(Int) -> Int } = { type T(a) = + C(a); let mk = C; let read(x) = case x | C(n) => n end } in A.read(A.mk@<Int>(1))",
+      Value("1"),
+    ),
+    once(
+      "A constructor of a hidden type",
+      "module A : { type T; let mk : T -> Option(T); let x : T } = { type T = Int; let mk = Some; let x = 1 } in case A.mk(A.x) | Some(_) => 1 | None => 0 end",
+      Value("1"),
+    ),
+  ];
+};
+
 /* A module goes out of scope, and its hidden type with what is left of it. */
 let leaving = [
   once(
@@ -1410,6 +1465,8 @@ let tests = (
     one_way,
     any_order,
     type_and_module,
+    handed_on,
+    sealed_constructors,
     leaving,
     holes,
     unknown_with_parameters,

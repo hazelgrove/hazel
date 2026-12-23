@@ -163,12 +163,23 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
       when String.equal(name1, name2) =>
     Matches()
   | (SumNoArg(_), Constructor(_)) => DoesNotMatch
+  /* One that takes no argument, given one, is no value. */
+  | (
+      SumNoArg(_) | SumWithArg(_),
+      Ap(_, { term: Constructor(_), _ } as d, _),
+    )
+      when Ascriptions.is_nullary(d) =>
+    IndetMatch
   | (SumNoArg(_), Ap(_, { term: Constructor(_), _ }, _)) => DoesNotMatch
   | (SumWithArg(_), Constructor(_)) => DoesNotMatch
   | (SumWithArg(name1), Ap(_, { term: Constructor(name2, _), _ }, d3))
       when String.equal(name1, name2) =>
     Matches(d3)
   | (SumWithArg(_), Ap(_, { term: Constructor(_), _ }, _)) => DoesNotMatch
+  /* One that takes an argument it was not given. */
+  | (SumNoArg(_) | SumWithArg(_), Asc({ term: Constructor(_), _ } as d, _))
+      when !Ascriptions.is_nullary(d) =>
+    DoesNotMatch
   /* Function-like things can look like the following when values */
   | (Fun, Constructor(name, _)) => Matches(Constructor(name)) // Perhaps we should check if the constructor actually is a function?
   | (Fun, Closure(env', { term: Fun(dp, d3, _, _), _ })) =>

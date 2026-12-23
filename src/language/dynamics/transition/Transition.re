@@ -708,8 +708,39 @@ module Transition = (EV: EV_MODE) => {
         let (binders, args) = DHExp.type_args(tpat, tau);
         DHExp.ty_subst_many(~into_closures=false, args, binders, body);
       };
-      switch (DHExp.term_of(d')) {
-      | Constructor(name, Some(Some({ term: Poly(tpat, body), _ }))) =>
+      switch (Ascriptions.cast_constructor(d'), DHExp.term_of(d')) {
+      | (Some(({ term: Constructor(name, _), _ } as d'', tpat, body)), _) =>
+        /* Specialized as below, and its cast with it, in one step. */
+        let (binders, args) = DHExp.type_args(tpat, tau);
+        let own = DHExp.constructor_type(generated(TypAp(d'', tau)));
+        let d'' = generated(Constructor(name, Some(own)));
+        let ty = Typ.subst_many(args, binders, body);
+        Step({
+          expr:
+            Ascriptions.transition_multiple(generated(Asc(d'', ty)))
+            |> fast_copy(rep_id(d)),
+          side_effects: [],
+          kind: TypFunAp,
+          is_value: true,
+          at: None,
+        });
+      /* Under a cast that failed, and one more. */
+      | (Some((d'', tpat, body)), _) =>
+        let (binders, args) = DHExp.type_args(tpat, tau);
+        Step({
+          expr:
+            generated(
+              Asc(
+                TypAp(d'' |> fast_copy(Id.mk()), tau) |> rewrap,
+                Typ.subst_many(args, binders, body),
+              ),
+            ),
+          side_effects: [],
+          kind: Ascription,
+          is_value: false,
+          at: None,
+        });
+      | (_, Constructor(name, Some(Some({ term: Poly(tpat, body), _ })))) =>
         /* A polymorphic constructor is specialized in place, keeping the
            enclosing `TypAp`'s id (`rewrap`, not `fresh`) so probes on
            constructors preserve their identity through specialization. */
@@ -728,7 +759,7 @@ module Transition = (EV: EV_MODE) => {
         });
       /* Only a polymorphic constructor is specialized in place; anything else
          must be a type function, which the unboxing below checks. */
-      | _ =>
+      | (None, _) =>
         let-unbox typfun = (TypFun, d');
         switch (typfun) {
         | TypFun(utpat, tfbody, name) =>
@@ -776,11 +807,17 @@ module Transition = (EV: EV_MODE) => {
       | Some((d1'', t1, t2)) =>
         Step({
           /* inner Ap reuses this redex's id (rewrap, not fresh) so the call
-             keeps identity through the cast — probes/step-into still resolve */
+             keeps identity through the cast — probes/step-into still resolve.
+             The callee is a value: under its own id it would be probed again. */
           expr:
             generated(
               Asc(
-                Ap(Forward, d1'', generated(Asc(d2', t1))) |> rewrap,
+                Ap(
+                  Forward,
+                  d1'' |> fast_copy(Id.mk()),
+                  generated(Asc(d2', t1)),
+                )
+                |> rewrap,
                 t2,
               ),
             ),
@@ -793,12 +830,6 @@ module Transition = (EV: EV_MODE) => {
         /* Extract function name and def ID before unboxing (unboxing discards them) */
         let fn_name = get_fn_name_from_expr(d1');
         let fn_def_id = get_fn_def_id_from_expr(d1');
-        /* The function a constructor stands as only casts its argument. */
-        let is_constructor = Option.is_some(Exp.as_constructor(d1'));
-        let kind = is_constructor ? AscriptionAp : FunAp;
-        let frame: list(EvaluatorState.effect) =
-          is_constructor
-            ? [] : [RecordStackFrame(fn_name, Some(d2'), fn_def_id)];
         let-unbox unboxed_fun = (Fun, d1');
         switch (unboxed_fun) {
         /* One that takes no argument is no function. */
@@ -812,18 +843,17 @@ module Transition = (EV: EV_MODE) => {
             let env'' = Environment.add_bindings(replacement_env, added_env);
             Step({
               expr: subst_env(env'', d3),
-              side_effects:
-                frame
-                @ [
-                  /* Use pre-req_final `d2` so dirty propagation walks the
-                   * source tree's stable ids (cache entries live at those). */
-                  RecordPatMatch({
-                    pat: dp,
-                    rhs: d2,
-                    samples: matches.samples,
-                  }),
-                ],
-              kind,
+              side_effects: [
+                RecordStackFrame(fn_name, Some(d2'), fn_def_id),
+                /* Use pre-req_final `d2` so dirty propagation walks the
+                 * source tree's stable ids (cache entries live at those). */
+                RecordPatMatch({
+                  pat: dp,
+                  rhs: d2,
+                  samples: matches.samples,
+                }),
+              ],
+              kind: FunAp,
               is_value: false,
               at: None,
             });
@@ -840,16 +870,15 @@ module Transition = (EV: EV_MODE) => {
                   Environment.add_bindings(Environment.empty, added_env),
                   d3,
                 ),
-              side_effects:
-                frame
-                @ [
-                  RecordPatMatch({
-                    pat: dp,
-                    rhs: d2,
-                    samples: matches.samples,
-                  }),
-                ],
-              kind,
+              side_effects: [
+                RecordStackFrame(fn_name, Some(d2'), fn_def_id),
+                RecordPatMatch({
+                  pat: dp,
+                  rhs: d2,
+                  samples: matches.samples,
+                }),
+              ],
+              kind: FunAp,
               is_value: false,
               at: None,
             })

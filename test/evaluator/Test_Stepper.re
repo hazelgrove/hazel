@@ -939,6 +939,60 @@ twice@<Int>(3)|},
         List.iter(steps, ~f=check_refreshes_to_itself(exp));
       },
     ),
+    /* It casts its argument, which is no step that is shown. A type application is
+       one step of [all], those that are not shown among them. */
+    test_case("the steps of a constructor called by a name", `Quick, () =>
+      List.iter(
+        [
+          (
+            "type T = + C(Int) in let f = C in f(1)",
+            false,
+            [Transition.LetBind("f")],
+          ),
+          (
+            "let x : poly a -> Option(a) = None in x@<Int>",
+            true,
+            [LetBind("x"), TypFunAp],
+          ),
+          (
+            "let f : poly a -> a -> Option(a) = Some in f@<Int>(1)",
+            false,
+            [LetBind("f"), TypFunAp],
+          ),
+          (
+            "let f : poly a -> a -> Option(a) = Some in f@<Int>",
+            true,
+            [LetBind("f"), TypFunAp],
+          ),
+        ],
+        ~f=((src, all, expected)) => {
+          let shown = ref([]);
+          let on_state = (_, steps) =>
+            switch (steps) {
+            | [step, ..._] =>
+              let kind = EvaluatorStep.get_step_kind(step);
+              if (all
+                  || !
+                       Transition.should_hide_step_kind(
+                         ~settings=CoreSettings.on.evaluation,
+                         kind,
+                       )) {
+                shown := [Transition.show_step_kind(kind), ...shown^];
+              };
+            | [] => ()
+            };
+          ignore(
+            step_through(~on_state, elaborate(parse_exp(src))): Exp.t,
+          );
+          check(
+            list(string),
+            src,
+            List.map(expected, ~f=Transition.show_step_kind),
+            List.rev(shown^),
+          );
+        },
+      )
+    ),
     /* exp_idx and nth_exp must stay inverse on nested occurrences: in
        `(1 : Int) : Int`, both ascriptions, the parentheses and the literal
        all equal `1` up to ascriptions, and are indexed in pre-order. */
