@@ -97,6 +97,8 @@ let suites =
       Test_ValueOutline.tests,
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,
+      Test_ParserPieces.tests,
+      Test_LongSegments.tests,
       Test_Memo.tests,
       Test_Menhir.tests,
       Test_ProjectorEdits.tests,
@@ -109,6 +111,7 @@ let suites =
       Test_HazelJson_JsonADT.tests,
       Test_PatternMatch.tests,
       Test_Equality.tests,
+      Test_Printed.tests,
       Test_Substitution.tests,
       Test_TypHash.tests,
       Test_CodeScroll.tests,
@@ -140,7 +143,7 @@ let suites =
     @ Test_TabDispatch.tests
     @ Test_ImpliedHole.tests
     @ Test_CaretPreserving.tests
-    @ [Test_Coverage.tests, Test_Unboxing.tests]
+    @ [Test_Coverage.tests, Test_CoverageLaws.tests, Test_Unboxing.tests]
     @ [Test_ExhaustiveEditorCore.tests]
     @ [Test_ExhaustiveLanguage.tests]
     @ Test_ProblemCollection.tests

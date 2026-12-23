@@ -1344,6 +1344,20 @@ let text_to_pretty = (id, sort, str): pretty => {
   ]);
 };
 
+/* A function's pattern, ascribed with the type of its argument if it has one:
+   there is no other way to write that type. */
+let argument_pat = (~settings: Settings.t, p: Pat.t, t: option(Typ.t)): Pat.t =>
+  switch (t) {
+  | None => p
+  | Some(t) =>
+    Pat.fresh(Asc(p, Exp.replace_all_ids_typ(t)))
+    |> parenthesize_pat(
+         ~parenthesization=settings.parenthesization,
+         ~show_ascriptions=settings.show_ascriptions,
+         ~show_filters=settings.show_filters,
+       )
+  };
+
 /* A variable keeps its sort even if its name is no token of the language:
    Abbreviate writes cut values as such variables (`0.33…`), and at Sort.Any,
    where classify_label puts them, they would look like errors. */
@@ -2251,10 +2265,11 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
           )
       };
     wrap(exp, seg);
-  | Parens({ term: Fun(p, e, _, _), _ } as inner_exp) =>
+  | Parens({ term: Fun(p, e, t, _), _ } as inner_exp) =>
     // TODO: Add optional newlines
     let id = inner_exp |> Exp.rep_id;
-    let+ p = pat_to_pretty(~settings: Settings.t, p)
+    let+ p =
+      pat_to_pretty(~settings: Settings.t, argument_pat(~settings, p, t))
     and+ e = go(e);
     let name = Exp.get_fn_name(exp) |> Option.value(~default="anon fun");
     let name =
@@ -2287,19 +2302,8 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | Fun(p, e, t, _) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
-    let p =
-      switch (t) {
-      | None => p
-      | Some(t) =>
-        let t = t |> Exp.replace_all_ids_typ;
-        Pat.fresh(Asc(p, t))
-        |> parenthesize_pat(
-             ~parenthesization=settings.parenthesization,
-             ~show_ascriptions=settings.show_ascriptions,
-             ~show_filters=settings.show_filters,
-           );
-      };
-    let+ p = pat_to_pretty(~settings: Settings.t, p)
+    let+ p =
+      pat_to_pretty(~settings: Settings.t, argument_pat(~settings, p, t))
     and+ e = go(e);
     let name = Exp.get_fn_name(exp) |> Option.value(~default="anon fun");
     let name =
