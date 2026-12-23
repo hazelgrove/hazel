@@ -249,7 +249,8 @@ After checking:
   is marked on the definition (`Mark.ModuleTypeMemberMismatch`). This uses
   `Typ.is_consistent`, as ordinary type checking does, including alias
   expansion, binder renaming, recursive unfolding and holes. A hole does not
-  excuse an inconsistent part elsewhere in the definition.
+  excuse an inconsistent part elsewhere in the definition. The type is unknown
+  to the members after it, so none is marked for the same difference.
 - `ModuleHelpers.missing_items` / `extra_members` produce
   `Mark.ModuleMissingMembers` / `Mark.ModuleExtraMembers` on the module node.
   A hole in a binding position of the module stands in for the members it

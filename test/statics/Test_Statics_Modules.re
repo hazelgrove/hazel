@@ -1452,20 +1452,15 @@ let test_type_member_mismatch_mark =
     | _ => false,
   );
 
-/* The signature's `x : T` means Int: a value member is checked against the
-   signature's definition of a type member, not the module's. */
+/* What T is comes from the signature or from the module, and only the
+   difference is an error: `true` fits the module's T. */
 let test_type_member_mismatch_on_the_definition =
   Alcotest.test_case(
-    "A differing type member is marked on its definition type, and the member declared through it against the signature's definition",
+    "A differing type member is marked on its definition type, and the member declared through it is not",
     `Quick,
     () => {
       let src = {|module M : { type T = Int; let x : T } = { type T = Bool; let x = true } in M|};
-      Alcotest.(check(int))("two marks", 2, List.length(marks_of(src)));
-      Alcotest.(check(bool))(
-        "true marked against Int",
-        true,
-        List.exists(~f=is_int_vs(Bool), marks_of(src)),
-      );
+      Alcotest.(check(int))("one mark", 1, List.length(marks_of(src)));
       Alcotest.(check(bool))(
         "Bool marked",
         true,
