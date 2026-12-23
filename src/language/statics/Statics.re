@@ -6737,6 +6737,14 @@ and mpat_to_info_map =
     : (CoCtx.t, Any.t, Map.t) => {
   let ids = IdTagged.ids(mp_term);
   let cls = Cls.MPat(MPat.cls_of_term(mp_term.term));
+  let marks: list(Mark.t) =
+    switch (mp_term.term) {
+    | Invalid(token) => [BadToken(token)]
+    | MultiHole(_) => [IsMulti]
+    | EmptyHole
+    | Var(_)
+    | Asc(_) => []
+    };
   let add_mpat_info = m =>
     add_info(
       ids,
@@ -6747,6 +6755,7 @@ and mpat_to_info_map =
         sort: MPat,
         ctx,
         ancestors,
+        marks,
       }),
       m,
     );

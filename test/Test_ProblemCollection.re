@@ -797,7 +797,7 @@ let parens_list_the_marked_term = () =>
 
 /* ---------- Mark.is_syntax_error ----------
 
-   Exp and Pat ask whether the highest-ranked mark is a bad token or a
+   Exp, Pat and MPat ask whether the highest-ranked mark is a bad token or a
    multihole, so a higher-ranked static mark or a TypParseFailure hides
    them. Typ asks whether any mark is a bad token or a type parse failure,
    and does not count IsMulti. Every other sort never reports one. */
@@ -817,7 +817,7 @@ let check_syntax_error =
     Mark.is_syntax_error(sort, marks),
   );
 
-let exp_pat_syntax_error = (sort: Language.Sort.t, ()) => {
+let highest_syntax_error = (sort: Language.Sort.t, ()) => {
   check_syntax_error(sort, [], false);
   check_syntax_error(sort, [BadToken("?")], true);
   check_syntax_error(sort, [IsMulti], true);
@@ -857,12 +857,17 @@ let other_sorts_no_syntax_error = () =>
           [[Mark.BadToken("?")], [Mark.IsMulti], [Mark.TypParseFailure]],
         ),
     List.map(~f=s => Language.Sort.Drv(s), Language.DrvSort.all)
-    @ [Any, TPat, Rul, Mod, Sig, MPat],
+    @ [Any, TPat, Rul, Mod, Sig],
   );
 
 let is_syntax_error_cases = [
-  test_case("Exp: highest mark decides", `Quick, exp_pat_syntax_error(Exp)),
-  test_case("Pat: highest mark decides", `Quick, exp_pat_syntax_error(Pat)),
+  test_case("Exp: highest mark decides", `Quick, highest_syntax_error(Exp)),
+  test_case("Pat: highest mark decides", `Quick, highest_syntax_error(Pat)),
+  test_case(
+    "MPat: highest mark decides",
+    `Quick,
+    highest_syntax_error(MPat),
+  ),
   test_case("Typ: any bad token or parse failure", `Quick, typ_syntax_error),
   test_case(
     "Other sorts never report a syntax error",

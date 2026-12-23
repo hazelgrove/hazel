@@ -1689,6 +1689,13 @@ let sig_view =
     div_err([text("Signature error")])
   };
 
+let mpat_view = ({ cls, marks, _ } as info: Info.mpat): Node.t =>
+  List.is_empty(marks)
+    ? div_ok([text(Cls.show(cls))])
+    : div_err([
+        text(Haz3lcore.ErrorPrint.string_of_marks(InfoMPat(info), marks)),
+      ]);
+
 let view_of_info = (~globals, ci): list(Node.t) => {
   let wrapper = status_view => [term_view(~globals, ci), status_view];
   switch (ci) {
@@ -1697,7 +1704,7 @@ let view_of_info = (~globals, ci): list(Node.t) => {
     wrapper(mod_view(~globals, ~ctx, cls, ~user_term, ~marks, ~ty))
   | InfoSig({ cls, marks, member, ctx, _ }) =>
     wrapper(sig_view(~globals, ~ctx, cls, ~marks, ~member))
-  | InfoMPat({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
+  | InfoMPat(info) => wrapper(mpat_view(info))
   | InfoExp({ cls, message, _ } as ie) =>
     wrapper(exp_view(~globals, cls, message, ie))
   | InfoPat({ cls, message, _ } as ip) =>

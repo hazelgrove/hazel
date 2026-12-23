@@ -438,6 +438,17 @@ let tests = [
           "abs a -> [a]",
         )
       ),
+      test_case(
+        "a signature's malformed module name is reported",
+        `Quick,
+        () => {
+          check_has(
+            "type S = { module 1 2 : {} } in 1",
+            "\"1\" isn't a valid module name",
+          );
+          check_has("type S = { module 1 : {} } in 1", "Broken module name");
+        },
+      ),
     ],
   ),
 ];

@@ -346,12 +346,13 @@ let syntax_mark: t => option(syntax_mark) =
 
 /* Determines whether a set of marks represents a syntax error (bad token or
    parse failure) as opposed to a static type error. Dispatches on sort because
-   Exp/Pat look at the highest-ranked mark, while Typ looks for any BadToken or
+   Exp/Pat/MPat look at the highest-ranked mark, while Typ looks for any BadToken or
    TypParseFailure anywhere in the list. */
 let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   switch (sort) {
   | Exp
-  | Pat =>
+  | Pat
+  | MPat =>
     switch (Option.bind(highest(marks), ~f=syntax_mark)) {
     | Some(Token | Multi) => true
     | Some(TypParse)
@@ -374,6 +375,5 @@ let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   | TPat
   | Rul
   | Mod
-  | Sig
-  | MPat => false
+  | Sig => false
   };

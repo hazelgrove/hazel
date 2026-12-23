@@ -636,6 +636,14 @@ let tpat_mark_string: Mark.t => string =
     )
   | _ => "(static error)";
 
+/* A malformed module name is all that is wrong with one. */
+let mpat_mark_string = (~cls: Cls.t, m: Mark.t): string =>
+  switch (m) {
+  | BadToken(token) => prn("\"%s\" isn't a valid module name", token)
+  /* The class says what is broken: "Broken module name". */
+  | _ => Cls.show(cls)
+  };
+
 let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
   switch (info) {
   | InfoDrv(drv) =>
@@ -686,7 +694,12 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
     | Some(m) => sig_mark_string(m)
     | None => "(static error)"
     }
-  | _ => "(static error)"
+  | InfoMPat({ cls, _ }) =>
+    switch (Mark.highest(marks)) {
+    | Some(m) => mpat_mark_string(~cls, m)
+    | None => "(static error)"
+    }
+  | Secondary(_) => "(static error)"
   };
 
 let format_error = (term, error) =>

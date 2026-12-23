@@ -120,9 +120,9 @@ let view_of = (~sidebar=false, ~inject_global, info: Info.t): H.t => {
           )
         | InfoSig({ cls, marks, member, ctx, _ }) =>
           Web.CursorInspector.sig_view(~globals, ~ctx, cls, ~marks, ~member)
+        | InfoMPat(name) => Web.CursorInspector.mpat_view(name)
         | InfoPat(_)
         | InfoDrv(_)
-        | InfoMPat(_)
         | Secondary(_) =>
           fail("the inspector's type views show types and binders")
         }
@@ -1443,6 +1443,32 @@ let tests = (
           "Type -> (Type, Type) -> Type",
           "type F(a) = abs b, c -> a in ?",
         );
+      },
+    ),
+    test_case(
+      "a malformed module name in a signature shows its error",
+      `Quick,
+      () => {
+        let shows = (src, error) => {
+          let name =
+            find(infos(src), ~f=info =>
+              Sort.equal(Info.sort_of(info), MPat) && Info.is_error(info)
+            );
+          List.iter(
+            [false, true],
+            ~f=sidebar => {
+              let view =
+                view_of(~sidebar, ~inject_global=_ => Ui_effect.Ignore, name)
+                |> H.to_string_html;
+              check(bool, view, true, in_order(["err", error], view));
+            },
+          );
+        };
+        shows(
+          "type S = { module 1 2 : {} } in 1",
+          "isn't a valid module name",
+        );
+        shows("type S = { module 1 : {} } in 1", "Broken module name");
       },
     ),
   ],
