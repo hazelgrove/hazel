@@ -149,7 +149,7 @@ let restore = (snapshot: option(snapshot)): unit =>
       switch (focused_probe()) {
       | Some(probe) when String.equal(Js.to_string(probe##.id), id) => None
       | Some(_)
-      | None => JsUtil.get_elem_by_id_opt(id)
+      | None => JsUtil.get_elem_in_selected_cell(id)
       }
     )
   | None => ()

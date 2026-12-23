@@ -892,8 +892,14 @@ let tests = (
             [("closest", Js.Unsafe.inject(Js.wrap_callback(_ => probe)))],
           );
         let elsewhere = element("sidebar", []);
-        let find = id =>
-          String.equal(Js.to_string(id), "the-probe")
+        /* another cell that draws the probe is before the selected one */
+        let double = element("live-offside", []);
+        let by_id = _ => double;
+        let find = selector =>
+          String.equal(
+            Js.to_string(selector),
+            ".code-editor.selected [id='the-probe']",
+          )
             ? probe : Js.Unsafe.inject(Js.null);
         let focus_on = el =>
           Js.Unsafe.set(FakePage.document(), "activeElement", el);
@@ -912,7 +918,8 @@ let tests = (
           FakePage.document(),
           [
             ("activeElement", Js.Unsafe.inject(Js.null)),
-            ("getElementById", Js.Unsafe.inject(Js.wrap_callback(find))),
+            ("getElementById", Js.Unsafe.inject(Js.wrap_callback(by_id))),
+            ("querySelector", Js.Unsafe.inject(Js.wrap_callback(find))),
           ],
           () => {
             let on = (msg, from) => {
