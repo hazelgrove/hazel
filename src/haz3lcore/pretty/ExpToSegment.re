@@ -3566,7 +3566,8 @@ and label_to_pretty =
           || Token.is_quoted_label(l)
           && Token.strip_quotes(~quote=Token.label_delim, l) == label =>
       Some(l)
-    | _ => None
+    | Some(_)
+    | None => None
     };
   text_to_pretty(
     id,
