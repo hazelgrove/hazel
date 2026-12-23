@@ -332,7 +332,10 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
                 Ap(Forward, con', payload') |> DHExp.fresh,
               ),
             );
-      | Some(None)
+      | Some(None) => None
+      /* One of those that a hole in the sum stands for: the type says nothing of
+         its argument. */
+      | None when ConstructorMap.has_bad_entry(m) => Some(e)
       | None => None
       };
     | (Constructor(c, Some(Some(ty_con))), _) =>
