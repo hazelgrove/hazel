@@ -33,7 +33,13 @@ let tests = (
             String.is_suffix(shorter, ~suffix=".")
               ? false : Float.equal(float_of_string(shorter), f),
           );
-          check(bool, text, true, Float.equal(float_of_string(text), f));
+          /* `Float.equal` would take -0.0 read back as 0.0 for the same. */
+          check(
+            bool,
+            text,
+            true,
+            Util.FloatUtil.same(float_of_string(text), f),
+          );
           check(
             bool,
             text ++ " is a decimal",
