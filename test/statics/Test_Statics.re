@@ -28,6 +28,7 @@ let tests =
     Test_Statics_AlphaRenaming.tests,
     Test_Statics_TypeLoops.tests,
     Test_Statics_TypeEquality.tests,
+    Test_Statics_TypReference.tests,
     Test_Statics_ElabTypes.tests,
     Test_Statics_EmbeddedTypes.tests,
     Test_Statics_FamilyMeet.tests,
