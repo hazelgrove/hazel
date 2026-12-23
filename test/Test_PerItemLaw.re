@@ -9,18 +9,19 @@ module S = ItemSession;
    item is what it would compute from nothing: normalized segment, parse,
    layout, view, completion, statics.
 
-   Three tests hold it, on programs of items that define and use types
+   Four tests hold it, on programs of items that define and use types
    through modules (ItemProgram):
    - every small program with every edit of a whole item (statics); of the
      larger ones, those whose items name one another, edited at the top;
+   - every name for a module, and edits of which module it is;
    - every kind of edit with every way a use can reach what it changes: it
      fails if one of these pairs is never tried;
    - random sessions through the editor's own update functions, with
      characters typed, undo, redo and probes in between (every layer).
 
-   The law does not hold yet. The differences below are known, and a
-   session goes on past them, from cold caches; each has its smallest
-   example among the "Known Bug" tests. Any other difference fails */
+   The law holds for statics. The parse and the completion of unfinished
+   programs differ still: the differences below are known, and each has its
+   smallest example among the "Known Bug" tests. Any other difference fails */
 
 type known =
   /* unfinished syntax that is read or completed otherwise item by item */
@@ -29,8 +30,7 @@ type known =
   | Adopted_ids
   | Broken_member
   | Token_sort
-  | Lone_label
-  | Lost_opener;
+  | Lone_label;
 
 let name =
   fun
@@ -39,8 +39,7 @@ let name =
   | Adopted_ids => "#2937 2: a module of one broken member: whether the member's ids are the module's"
   | Broken_member => "a broken member the whole parse records and the parse by items doesn't"
   | Token_sort => "the sort recorded for a token that is no operator"
-  | Lone_label => "an element with a label alone: recorded as a tuple or as its element"
-  | Lost_opener => "a `)` or `}` that lost its opener: what it closed has no info";
+  | Lone_label => "an element with a label alone: recorded as a tuple or as its element";
 
 /* the known bugs that explain [diffs] of [s], and the differences left */
 let excuse =
@@ -95,19 +94,9 @@ let excuse =
       | known => First(known)
       }
     );
-  let lost_opener =
-    List.mem(shapes, Shape(LayerCheck.Not_prefix), ~equal=(==))
-    && List.for_all(statics, ~f=((_, why)) =>
-         String.is_prefix(why, ~prefix="no info")
-       );
-  let (known, left) =
-    switch (statics) {
-    | [] => ([], left)
-    | _ => lost_opener ? ([Lost_opener], left) : ([], statics @ left)
-    };
   (
-    List.dedup_and_sort(~compare=Poly.compare, known @ List.concat(excused)),
-    left,
+    List.dedup_and_sort(~compare=Poly.compare, List.concat(excused)),
+    statics @ left,
   );
 };
 
@@ -163,6 +152,13 @@ let known_bugs = [
     "#2937 1: `a` takes the next member when its `;` is deleted",
     "let a = 1 in\na;\nlet c = 3",
     [To("let a = 1 in\na\nlet c = 3")],
+  ),
+  known_bug(
+    ~root=Mod,
+    Shape(Without_in),
+    "a member stays a `let ... in` once its `in` is gone: whose the `;` is",
+    "let = 3 in let a = 0;\nlet b = 1;\nb",
+    [To("let a = 0;\nlet b = 1;\nb")],
   ),
   known_bug(
     Adopted_ids,
@@ -511,12 +507,25 @@ let statics = (~prev=?, ~root, seg) =>
     MakeTerm.semantic_term(~root, seg),
   );
 
-/* [ds] against whole-program statics */
-let agrees = (~what: unit => string, ds: DefStatics.t): unit =>
-  switch (LayerCheck.statics(~settings=S.settings.core, ds)) {
-  | [] => ()
-  | diffs => fail(what() ++ "\n" ++ LayerCheck.show(diffs))
+/* [ds], computed from [prev], against whole-program statics, and its items
+   against those computed from nothing */
+let agrees = (~what: unit => string, ~prev=?, ds: DefStatics.t): unit => {
+  let settings = S.settings.core;
+  switch (
+    LayerCheck.statics(~settings, ds),
+    DefStaticsCheck.delta_diffs(~settings, ~prev?, ds)
+    @ Test_DefStaticsReads.named_aliases(ds),
+  ) {
+  | ([], []) => ()
+  | (diffs, of_items) =>
+    fail(
+      String.concat(
+        ~sep="\n",
+        [what(), LayerCheck.show(diffs), ...List.take(of_items, 6)],
+      ),
+    )
   };
+};
 
 type trial = {
   ids: Stdlib.Hashtbl.t(string, Id.t),
@@ -547,8 +556,9 @@ let try_edit = ({ ids, program: p, base }: trial, e: P.edit): trial => {
   let told = (a, b, ()) =>
     e.kind ++ "\n" ++ P.text(a) ++ "\n=>\n" ++ P.text(b);
   let there = statics(~prev=base, ~root, segment(~ids, p'));
-  agrees(~what=told(p, p'), there);
-  agrees(~what=told(p', p), statics(~prev=there, ~root, segment(~ids, p)));
+  agrees(~what=told(p, p'), ~prev=base, there);
+  let back = statics(~prev=there, ~root, segment(~ids, p));
+  agrees(~what=told(p', p), ~prev=there, back);
   {
     ids,
     program: p',
@@ -626,6 +636,111 @@ let every_pair = (~stride, size, ()) => {
     },
   );
 };
+
+/* ---- another name for a module ---- */
+
+/* two modules that hide a type, a name for the first by every form of
+   binding, and a value of the name at the type of each: which module a name
+   stands for reaches its uses */
+let every_name = (~stride=1, ~kinds, ()) => {
+  let n = ref(0);
+  let item = (uid, node): P.item => {
+    uid,
+    gap: Whole,
+    node,
+  };
+  let hidden: P.ty = Sg([SHide("T"), SLet("x", Name("T"))]);
+  let module_ = (uid, name, t, value): P.item =>
+    item(
+      uid,
+      Module(
+        name,
+        Some(hidden),
+        Body([
+          item(uid + 1, Type("T", Base(t))),
+          item(uid + 2, Let("x", None, Lit(value))),
+        ]),
+      ),
+    );
+  let at = (t: string): option(P.ty) => Some(Path([t], "T"));
+  let by_name = (name): list(P.item) =>
+    List.map(["M", "N"], ~f=m =>
+      item(8, Let("y", at(m), Get([name], "x")))
+    );
+  let forms: list((option(P.item), list(P.item))) =
+    [
+      (Some(item(7, Let("n", None, Var("M")))), by_name("n")),
+      (Some(item(7, Module("B", None, Var("M")))), by_name("B")),
+    ]
+    @ List.concat_map(P.holders, ~f=how =>
+        [
+          (Some(item(7, Let("n", None, Tupled("M", how)))), by_name("n")),
+          (
+            Some(
+              item(
+                7,
+                Let(
+                  "n",
+                  Some(
+                    Sg([
+                      SType("T", Path(["M"], "T")),
+                      SLet("x", Name("T")),
+                    ]),
+                  ),
+                  Tupled("M", how),
+                ),
+              ),
+            ),
+            by_name("n"),
+          ),
+          (
+            None,
+            List.map(["M", "N"], ~f=m =>
+              item(8, Let("y", at(m), Arm("M", how)))
+            ),
+          ),
+        ]
+      );
+  List.iter(forms, ~f=((name, uses)) =>
+    List.iter(
+      uses,
+      ~f=use => {
+        let p: P.t = {
+          root: Exp,
+          items:
+            [module_(1, "M", "Int", "1"), module_(4, "N", "Bool", "true")]
+            @ Option.to_list(name)
+            @ [use],
+          tail: Var("y"),
+        };
+        let t = trial(p);
+        List.iter(
+          List.filter(edits(~nth=1, p), ~f=e => kinds(e.kind)),
+          ~f=e => {
+            incr(n);
+            if (n^ mod stride == 0) {
+              ignore(try_edit(t, e));
+            };
+          },
+        );
+      },
+    )
+  );
+};
+
+/* which module it is, and what of it is hidden */
+let of_the_module = kind =>
+  List.mem(
+    [
+      "change the module in a let",
+      "change module",
+      "change type",
+      "signature: show type member",
+      "remove signature",
+    ],
+    kind,
+    ~equal=String.equal,
+  );
 
 /* ---- every way to reach what an edit changes ---- */
 
@@ -877,12 +992,10 @@ type session = {
   written: list((string, P.t)),
 };
 
-/* the law at [s]; past a known bug, [s] goes on from cold caches */
+/* the law at [s], past the known bugs */
 let holds = (s: S.t): S.t =>
   switch (excuse(s, S.check(s))) {
-  | ([], []) => s
-  | (known, []) =>
-    List.mem(known, Lost_opener, ~equal=(==)) ? S.afresh(s) : s
+  | (_, []) => s
   | (_, left) =>
     QCheck.Test.fail_report(
       "after: " ++ S.text(s) ++ "\n" ++ LayerCheck.show(left),
@@ -1077,6 +1190,16 @@ let tests = (
       "every kind of edit, many times each way a use reaches it",
       `Slow,
       every_way(~times=long ? 10 : 2),
+    ),
+    test_case(
+      "another name for a module, and which module it is",
+      `Quick,
+      every_name(~kinds=of_the_module),
+    ),
+    test_case(
+      "every edit around another name for a module",
+      `Slow,
+      every_name(~stride=long ? 1 : 4, ~kinds=_ => true),
     ),
     test_case(
       "every edit of a module of one member",
