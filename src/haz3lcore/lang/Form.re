@@ -693,6 +693,35 @@ module Expansion = {
     (sort, label, d);
   };
 
+  /* The labels that a token can have as the first of its form, for those that
+     have one here and another there: `let`, `type`, `module`, `rec`, `|`. */
+  let choices: Token.t => list(Label.t) = {
+    let sorts = List.map(sorted_expansions, ~f=((_, sort, _, _)) => sort);
+    let tbl =
+      List.map(sorted_expansions, ~f=((token, _, _, _)) => token)
+      |> Token.sort_uniq
+      |> List.map(~f=token => {
+           let label_at = ((sort, in_case)) => {
+             let place = {
+               local: sort,
+               parent: sort,
+               in_case: lazy(in_case),
+             };
+             let (_, label, _) = typed(place, token);
+             label;
+           };
+           let labels =
+             List.cartesian_product([Sort.Exp, ...sorts], [false, true])
+             |> List.map(~f=label_at)
+             |> List.filter(~f=label => List.hd(label) == Some(token))
+             |> List.dedup_and_sort(~compare=Poly.compare);
+           (token, labels);
+         })
+      |> List.filter(~f=((_, labels)) => List.length(labels) > 1)
+      |> Hashtbl.of_alist_exn((module String));
+    token => Hashtbl.find(tbl, token) |> Option.value(~default=[]);
+  };
+
   /* Check if token is a leading delimiter in ANY sort (sort-agnostic) */
   let is_leading = (t: Token.t): bool =>
     switch (List.Assoc.find(expansions, t, ~equal=Poly.equal)) {

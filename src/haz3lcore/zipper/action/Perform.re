@@ -353,7 +353,10 @@ let rec go =
           { zipper: z, col_target }: state,
         )
         : Action.Result.t(Zipper.t) => {
-  let maybe_reassoc = Reassociate.go(~root);
+  /* Last of all, as the forms depend on what belongs together. */
+  let choose_forms = (~copied=[], z') =>
+    FormChoice.after_edit(~copied, ~was=z, ~root, z');
+  let maybe_reassoc = z => Reassociate.go(~root, z) |> choose_forms;
   /* Paste is a rare bulk edit that can leave incomplete delimiter forms
      anywhere in the pasted region, so it gets the thorough (full-relatives)
      reassociation guard rather than the cheap caret-local one. */
@@ -406,14 +409,15 @@ let rec go =
           && Zipper.equal_caret(z.caret, Outer),
         z,
       );
-    let finish = z =>
+    let finish = (~copied=[], z) =>
       z
       |> LocalReformat.follow_pasted_comments(~before_pieces=comment_pieces)
       |> maybe_reassoc_thorough
+      |> choose_forms(~copied)
       |> LocalReformat.go(~before)
       |> LocalReformat.go_region(~before_pieces);
     switch (Parser.try_segment_paste(clipboard, z, ~root)) {
-    | Some(z) => Ok(finish(z))
+    | Some((z, copied)) => Ok(finish(~copied, z))
     | None =>
       /* console-visible paste telemetry (dev): which parser ran and why */
       let n = string_of_int(String.length(clipboard)) ++ " chars";
@@ -447,6 +451,7 @@ let rec go =
        applies; ordinary un-settling deletions leave it silent. */
     LocalReformat.around(~enabled=settings.auto_reindent, z, z =>
       Destruct.go(Local(Left, ByChar), z, ~root)
+      |> Option.map(~f=choose_forms)
     )
     |> return(Cant_destruct)
   | Copy =>
@@ -532,6 +537,7 @@ let rec go =
         z,
         ~root,
       )
+      |> Result.map(~f=choose_forms)
     )
   | Project(a) =>
     ProjectorPerform.go(
@@ -857,14 +863,16 @@ let rec go =
                    | p => [p]
                    }
                  ),
-             );
+             )
+          |> Option.map(~f=choose_forms);
         },
       )
       |> return(Cant_put_down);
     }
-  | ApplyCompletion(All) => Ok(Materialize.all(z, ~root))
+  | ApplyCompletion(All) => Ok(Materialize.all(z, ~root) |> choose_forms)
   | ApplyCompletion(One(id)) =>
     Materialize.one(z, ~root, id)
+    |> Option.map(~f=choose_forms)
     |> Result.of_option(~error=Action.Failure.Cant_put_down)
   | Put_down =>
     LocalReformat.around(~enabled=settings.auto_reindent, z, z =>
@@ -879,7 +887,7 @@ let rec go =
     /* uncommenting can restore delimiters that complete enclosing
        forms; the comment-out direction leaves the trigger silent */
     LocalReformat.around(~enabled=settings.auto_reindent, z, z =>
-      Comment.go(z, ~root)
+      Comment.go(z, ~root) |> Option.map(~f=choose_forms)
     )
     |> return(Cant_destruct)
   | Structural(a) =>

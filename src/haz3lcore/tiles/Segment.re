@@ -182,6 +182,31 @@ let shape_affix =
 let is_unmolded = (t: Tile.t): bool =>
   List.is_empty(Form.base_candidates(Tile.label(t)));
 
+/* Where a token typed after the piece `p` is, if `place` is where `p` is; and
+   where one is at the start of the child `i` of `t`: as Insert.place has it for
+   the caret there. */
+let place_after = (place: Form.Expansion.place, p: Piece.t) =>
+  switch (p) {
+  | Tile(t) when !is_unmolded(t) => {
+      ...place,
+      local: snd(Tile.nibs(t)).sort,
+      in_case:
+        Tile.is_case(t) && t.shards == [0] ? lazy(true) : place.in_case,
+    }
+  | Tile(_)
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => place
+  };
+let place_inside = (t: Tile.t, i: int): Form.Expansion.place => {
+  let sort = Mold.child_sort(Tile.mold(t), List.nth_exn(t.shards, i));
+  {
+    local: sort,
+    parent: sort,
+    in_case: lazy(Tile.is_case(t)),
+  };
+};
+
 /* Whether a tile molded as the start of a longer delimiter (the `-` of an
    `->` still being typed) is an infix operator of its own in an
    expression. After a type in an expression it is that operator, as `+`

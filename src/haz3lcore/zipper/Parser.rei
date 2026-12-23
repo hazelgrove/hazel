@@ -4,7 +4,9 @@ let segment_cache: ref(option((string, Segment.t)));
 let prepare_clipboard: (ZipperBase.t, string) => string;
 let set_segment_cache: (option(Segment.t), string) => unit;
 let boundary_merges: (string, Zipper.t, ~root: Sort.t) => bool;
-let try_segment_paste: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
+/* With the segment that was put in */
+let try_segment_paste:
+  (string, Zipper.t, ~root: Sort.t) => option((Zipper.t, Segment.t));
 let to_zipper:
   (~root: Sort.t, ~zipper_init: Zipper.t=?, string) => option(Zipper.t);
 /* Check if the zipper is at a "safe split point": top level with

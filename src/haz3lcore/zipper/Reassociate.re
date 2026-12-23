@@ -520,7 +520,11 @@ let accept_candidate =
         ancestors: local_relatives.ancestors @ outer_ancestors,
       },
     }
-    |> Zipper.remold_regrout(Left, ~root);
+    |> Zipper.remold_regrout(Left, ~root)
+    /* A form that is put together no longer hides a delimiter after it from
+       the form around: the `=` after the `}` of `let x : {type t = Int} = 1`,
+       which the `type` had until its own was typed. */
+    |> Zipper.rescan_reassemble(~with_parent=true, Left, ~root);
   } else {
     z;
   };

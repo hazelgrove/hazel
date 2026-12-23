@@ -588,7 +588,6 @@ let reads_as_typed = (~place: Form.Expansion.place, seg: Segment.t): bool => {
         | Grout(_)
         | Projector(_) => Some((None, place))
         | Tile(t) =>
-          let mold = Tile.mold(t);
           let opens_the_same = token => {
             let (_, label, _) = Form.Expansion.typed(place, token);
             List.equal(String.equal, label, Tile.label(t));
@@ -603,11 +602,6 @@ let reads_as_typed = (~place: Form.Expansion.place, seg: Segment.t): bool => {
             && !opens_the_same(token)
               ? None : Some(Some(token));
           };
-          let inside = i => {
-            ...place,
-            Form.Expansion.local: Mold.child_sort(mold, i),
-            in_case: Tile.is_case(t) ? lazy(true) : place.in_case,
-          };
           let+ (before, _) =
             Aba.mk(t.shards, t.children)
             |> Aba.fold_left(
@@ -617,22 +611,14 @@ let reads_as_typed = (~place: Form.Expansion.place, seg: Segment.t): bool => {
                  },
                  (state, child, i) => {
                    let* (before, last) = state;
-                   let inside = inside(last);
+                   let inside = Segment.place_inside(t, last);
                    let* _ = stays(child, inside.local) ? Some() : None;
                    let* (before, _) = go((before, inside), child);
                    let+ before = shard(before, i);
                    (before, i);
                  },
                );
-          (
-            before,
-            Segment.is_unmolded(t)
-              ? place
-              : {
-                ...place,
-                local: snd(Tile.nibs(t)).sort,
-              },
-          );
+          (before, Segment.place_after(place, p));
         };
       },
     );

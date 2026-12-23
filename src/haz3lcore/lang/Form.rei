@@ -44,6 +44,7 @@ module Expansion: {
     in_case: Lazy.t(bool),
   };
   let typed: (place, Token.t) => (Sort.t, Label.t, Util.Direction.t);
+  let choices: Token.t => list(Label.t);
   let is_leading: Token.t => bool;
 };
 let compound_defs: Label.t => list((family, Mold.t));

@@ -18,6 +18,9 @@ type kind =
   | TP
   | M
   | S
+  /* A module or a signature, in its braces. */
+  | ME
+  | ST
   | DE
   | DT
   | DP
@@ -49,6 +52,8 @@ let leaves =
   | TP => ["t"]
   | M => ["1", "let x = 1"]
   | S => ["let x : Int", "type t = Int"]
+  | ME
+  | ST => []
   | DE => ["a", "1"]
   | DT => ["a", "1"]
   | DP => ["x"]
@@ -84,7 +89,7 @@ let forms =
       "hint a test %e end",
       "{%m}",
       "{%m; %m}",
-      "module M = {%m} in %e",
+      "module M = %b in %e",
       "use %t in %e",
       "of_alfa_exp %d end",
       "of_alfa_typ %u end",
@@ -103,8 +108,10 @@ let forms =
       "{%s; %s}",
     ]
   | TP => []
-  | M => ["let %p = %e", "type %q = %t", "module M = {%m}", "%e"]
+  | M => ["let %p = %e", "type %q = %t", "module M = %b", "%e"]
   | S => ["let %p : %t", "type %q = %t"]
+  | ME => ["{%m}", "{%m; %m}", "{%m; %m; %m}"]
+  | ST => ["{%s}", "{%s; %s}", "{%s; %s; %s}"]
   | DE => [
       "(%d)",
       "%d + %d",
@@ -129,19 +136,56 @@ let kind_of_letter =
   | 'q' => TP
   | 'm' => M
   | 's' => S
+  | 'b' => ME
+  | 'g' => ST
   | 'd' => DE
   | 'u' => DT
   | 'v' => DP
   | c => failwith("kind_of_letter: " ++ String.of_char(c));
 
-let gen_tree: (kind, int) => QCheck.Gen.t(tree) = {
+/* Those with a module or a signature in them. */
+let item_forms =
+  fun
+  | E => [
+      "{%m; %m}",
+      "{%m; %m; %m}",
+      "module M = %b in %e",
+      "module M : %g = %b in %e",
+      "let %p : %g = %b in %e",
+      "%e : %g",
+    ]
+  | T => forms(ST)
+  | M => [
+      "let %p = %e",
+      "let %p : %t = %e",
+      "type %q = %t",
+      "module M = %b",
+      "module M : %g = %b",
+    ]
+  | P
+  | TP
+  | S
+  | ME
+  | ST
+  | DE
+  | DT
+  | DP
+  | Rule => [];
+
+/* With `items`, more often than not one of `item_forms` where there is one. */
+let gen_tree = (~items: bool, kind: kind, size: int): QCheck.Gen.t(tree) => {
   open QCheck.Gen;
   let rec go = (kind, size): t(tree) => {
     let leaf = oneof_list(leaves(kind)) >|= (s => Node(kind, [Text(s)]));
-    switch (forms(kind)) {
+    switch (size > 0 ? forms(kind) : List.take(forms(kind), 1)) {
     | [] => leaf
-    | forms when size > 0 =>
-      let* form = oneof_list(forms);
+    | forms when size > 0 || List.is_empty(leaves(kind)) =>
+      let* any = int_bound(2);
+      let* form =
+        switch (item_forms(kind)) {
+        | [_, ..._] as forms when items && any > 0 => oneof_list(forms)
+        | _ => oneof_list(forms)
+        };
       switch (String.split(form, ~on='%')) {
       | [] => leaf
       | [first, ...rest] =>
@@ -158,7 +202,7 @@ let gen_tree: (kind, int) => QCheck.Gen.t(tree) = {
     | _ => leaf
     };
   };
-  go;
+  go(kind, size);
 };
 
 /* --- Typing --- */
@@ -453,9 +497,6 @@ type form = {
   kind,
   /* Its own, without those of its parts. */
   tokens: list(token),
-  /* What stands before it and decides which forms there are in its place: the
-     `{` of a module's items, the `:` before a type, the `type` and `=`. */
-  deciders: list(token),
 };
 
 let words_in = (words, tokens) =>
@@ -546,7 +587,7 @@ let forms_of = (case: case): list(form) => {
        )
     |> List.filter(~f=((word, _)) => !String.is_empty(word))
     |> List.map(~f=((word, start)) => token(case, word, start));
-  let rec go = (~deciders, start, Node(kind, parts): tree) => {
+  let rec go = (start, Node(kind, parts): tree) => {
     let (_, tokens, inner) =
       List.fold(
         parts, ~init=(start, [], []), ~f=((start, tokens, inner), part) =>
@@ -556,36 +597,16 @@ let forms_of = (case: case): list(form) => {
             tokens @ words(s, start),
             inner,
           )
-        | Sub(t) =>
-          let before =
-            switch (parts, tokens) {
-            /* An item is one because of the brace and of a complete one before.
-               The left part of an operator can end in an open form, which then
-               has the right one inside it: `type t = Int in a > b`. */
-            | (_, [{ word: "{", _ }, ..._])
-            | ([Text(""), ..._], _) =>
-              tokens @ List.concat_map(inner, ~f=form => form.tokens)
-            /* Nor is a definition's `type` closed until its `in` is there: in
-               `(type t = a in 1, {let x = 1})` the braces are a type's. So they
-               are in `fix (x)::x -> {let x = 1}` after the first `:`. */
-            | _ =>
-              tokens
-              @ List.concat_map(inner, ~f=form =>
-                  List.is_empty(words_in(["type", "::"], form.tokens))
-                    ? [] : form.tokens
-                )
-            };
-          (
+        | Sub(t) => (
             start + String.length(text_of(t)),
             tokens,
-            inner @ go(~deciders=before @ deciders, start, t),
-          );
+            inner @ go(start, t),
+          )
         }
       );
-    let form = (kind, tokens, deciders) => {
+    let form = (kind, tokens) => {
       kind,
       tokens,
-      deciders,
     };
     let (rules, own) =
       switch (tokens) {
@@ -594,7 +615,7 @@ let forms_of = (case: case): list(form) => {
         (
           words_in(["|", "=>"], rules)
           |> List.chunks_of(~length=2)
-          |> List.map(~f=rule => form(Rule, rule, [case])),
+          |> List.map(~f=rule => form(Rule, rule)),
           [case, ...last],
         );
       | _ => ([], tokens)
@@ -604,41 +625,21 @@ let forms_of = (case: case): list(form) => {
       | [{ word: "f", _ }, ...own] => own
       | _ => own
       };
-    [form(kind, own, deciders), ...rules] @ inner;
+    [form(kind, own), ...rules] @ inner;
   };
-  go(~deciders=[], 0, case.tree);
+  go(0, case.tree);
 };
 
-/* 2888/F18: which form a token belongs to is chosen when it is typed, by what
-   is before it then, and not again. */
-let chosen_when_typed = (case: case): bool =>
-  List.exists(
-    forms_of(case),
-    ~f=({ kind, tokens, deciders }) => {
-      let (chosen, deciders) =
-        switch (kind) {
-        | T
-        | DT => (words_in(["rec", "poly"], tokens), deciders)
-        | M
-        | S => (words_in(["let", "type", "module"], tokens), deciders)
-        | Rule => (words_in(["|"], tokens), deciders)
-        | E
-        | DE =>
-          switch (tokens) {
-          | [{ word: "hint", _ } as t, ...rest] => (
-              words_in(["test"], rest),
-              [t],
-            )
-          | _ => ([], [])
-          }
-        | P
-        | TP
-        | DP => ([], [])
-        };
-      List.exists(chosen, ~f=c =>
-        List.exists(deciders, ~f=d => may_precede(c, d))
-      );
-    },
+/* The `test` of a `hint` is the `hint`'s only if that is there when it is typed:
+   before, it opens a form of its own. No other form begins there (2888/F18), it
+   is a complete one that would have to give its beginning to another. */
+let test_before_hint = (case: case): bool =>
+  List.exists(forms_of(case), ~f=({ tokens, _ }) =>
+    switch (tokens) {
+    | [{ word: "hint", _ } as hint, ...rest] =>
+      List.exists(words_in(["test"], rest), ~f=may_precede(_, hint))
+    | _ => false
+    }
   );
 
 /* A form still missing a delimiter takes the like one of another form, or a
@@ -762,8 +763,9 @@ let keyword_before_form = (case: case): bool =>
     String.equal(right, "fun")
   );
 
-/* `type t = a in 1` as a module's item is a definition with a stray `in`, or an
-   expression, or its `in` is a form's around it. */
+/* A module's item has no `in`. The one of `type t = a in 1` there is a stray one,
+   or a form's around the module that is not complete yet: `module M = {let x = 1
+   in a} in a` typed from the start. */
 let definition_with_in_as_item = (case: case): bool => {
   let rec is_definition = (Node(kind, parts): tree) =>
     Poly.equal(kind, E)
@@ -868,46 +870,12 @@ let example = (~entry=Typed, ~retyped=0, tree, pieces, ranks): case => {
 
 let known_exceptions: list(exception_) = [
   {
-    name: "chosen when typed (2888/F18)",
-    covers: chosen_when_typed,
+    name: "a `test` before its `hint` (2888/F18)",
+    covers: test_before_hint,
     examples: [
-      example(
-        node(
-          E,
-          "case %e | %p => %e end",
-          [leaf(E, "a"), leaf(P, "b"), leaf(E, "c")],
-        ),
-        ["case ", "a | b => c end"],
-        [2, 1],
-      ),
       example(
         node(E, "hint 1 test %e end", [leaf(E, "2")]),
         ["hint ", "1 test 2 end"],
-        [2, 1],
-      ),
-      example(
-        node(
-          E,
-          "of_alfa_typ %u end",
-          [node(DT, "rec a -> %u", [leaf(DT, "a + 1")])],
-        ),
-        ["of_alfa_typ ", "rec a -> a + 1 end"],
-        [2, 1],
-      ),
-      example(
-        node(
-          E,
-          "%e : %t",
-          [
-            leaf(E, "1"),
-            node(
-              T,
-              "{ %s; %s }",
-              [leaf(S, "let x : Int"), leaf(S, "type T = Int -> Int")],
-            ),
-          ],
-        ),
-        ["1 : ", "{ let x : Int; type T = Int -> Int }"],
         [2, 1],
       ),
     ],
@@ -1010,23 +978,30 @@ let known_exceptions: list(exception_) = [
       example(
         node(
           E,
-          "{%m}",
+          "module M = %b in %e",
           [
             node(
-              M,
-              "%e",
+              ME,
+              "{%m}",
               [
                 node(
-                  E,
-                  "type %q = %t in %e",
-                  [leaf(TP, "t"), leaf(T, "a"), leaf(E, "1")],
+                  M,
+                  "%e",
+                  [
+                    node(
+                      E,
+                      "let %p = %e in %e",
+                      [leaf(P, "x"), leaf(E, "1"), leaf(E, "a")],
+                    ),
+                  ],
                 ),
               ],
             ),
+            leaf(E, "a"),
           ],
         ),
-        ["{", "ty", "pe t = a in 1}"],
-        [3, 1, 2],
+        ["module M =", " {let x = 1 in a} in a"],
+        [2, 1],
       ),
     ],
   },
@@ -1037,10 +1012,10 @@ let excused = (case: case): bool =>
 
 /* --- The check --- */
 
-let gen_case = (~size): QCheck.Gen.t(case) => {
+let gen_case = (~items, ~size): QCheck.Gen.t(case) => {
   open QCheck.Gen;
   let* n = int_bound(size);
-  let* tree = gen_tree(E, n);
+  let* tree = gen_tree(~items, E, n);
   let* two = bool;
   let* cuts = list_size(return(two ? 2 : 1), int_bound(1000));
   let* ranks = shuffle_list(two ? [0, 1, 2] : [0, 1]);
@@ -1086,18 +1061,23 @@ let rec shrink_tree = (Node(kind, parts): tree): list(tree) => {
   to_leaf @ to_part @ within;
 };
 
-let arb_case = (~size) =>
-  QCheck.make(gen_case(~size), ~print=show_case, ~shrink=(case, yield) =>
-    List.iter(shrink_tree(case.tree), ~f=tree =>
-      yield({
-        ...case,
-        tree,
-      })
-    )
+let shrink_case = (case, yield) =>
+  List.iter(shrink_tree(case.tree), ~f=tree =>
+    yield({
+      ...case,
+      tree,
+    })
   );
 
-let any_order = (~count, ~size, ~name) =>
-  QCheck.Test.make(~count, ~name, arb_case(~size), case =>
+let arb_case = (~items, ~size) =>
+  QCheck.make(
+    gen_case(~items, ~size),
+    ~print=show_case,
+    ~shrink=shrink_case,
+  );
+
+let any_order = (~items, ~count, ~size, ~name) =>
+  QCheck.Test.make(~count, ~name, arb_case(~items, ~size), case =>
     excused(case) || Option.is_none(check(case))
   );
 
@@ -1457,7 +1437,7 @@ let tokens_of = (text): list(string) =>
    them missing; then a form opened in it, or a part of it, whole tokens or not,
    wrapped, deleted, or typed or pasted over; or a completion or a suggestion
    accepted. */
-let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
+let gen_edit = (~items, ~size): QCheck.Gen.t((string, edit)) => {
   open QCheck.Gen;
   let is_delimiter = t => String.length(t) > 1 || !is_word(t.[0]);
   let break_ = (tokens): t(list(string)) => {
@@ -1479,7 +1459,7 @@ let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
       ]);
     };
   };
-  let* tree = int_bound(size) >>= gen_tree(E);
+  let* tree = int_bound(size) >>= gen_tree(~items, E);
   let tokens = tokens_of(text_of(tree));
   let* times = int_bound(2);
   let* tokens =
@@ -1573,11 +1553,11 @@ let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
   (text, edit);
 };
 
-let no_faults = (~count, ~size, ~name) =>
+let no_faults = (~items, ~count, ~size, ~name) =>
   QCheck.Test.make(
     ~count,
     ~name,
-    QCheck.make(gen_edit(~size), ~print=show_edit),
+    QCheck.make(gen_edit(~items, ~size), ~print=show_edit),
     ((text, edit)) =>
     Option.is_none(fault_after(text, edit))
   );
@@ -1749,6 +1729,43 @@ let keyword_deleted =
     },
   );
 
+/* 3408/F7: in a module too, what follows an unfinished `fun` or `case` is of
+   the sort inside it. After each key, as the finished form would hide it. */
+let pattern_in_a_module = (before, pattern, after) =>
+  Alcotest.test_case(
+    before ++ pattern ++ after,
+    `Quick,
+    () => {
+      let rec sorts = (seg: Segment.t): list(Sort.t) =>
+        List.concat_map(seg, ~f=(p: Piece.t) =>
+          switch (p) {
+          | Tile(t) =>
+            (Poly.equal(Tile.label(t), [pattern]) ? [t.sort] : [])
+            @ List.concat_map(t.children, ~f=sorts)
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => []
+          }
+        );
+      let _: Zipper.t =
+        String.fold(
+          after,
+          ~init=enter(Typed, Zipper.init(), before ++ pattern),
+          ~f=(z, c) => {
+            let z = enter(Typed, z, String.of_char(c));
+            let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+            Alcotest.(check(bool))(
+              print(seg),
+              true,
+              Poly.equal(List.hd(sorts(seg)), Some(Sort.Pat)),
+            );
+            z;
+          },
+        );
+      ();
+    },
+  );
+
 /* 2888/F27: a type's run in a derivation ends where the type outside does. */
 let subtracts_in_a_derivation = text =>
   Alcotest.test_case(
@@ -1872,8 +1889,15 @@ let owed_spaces = {
 };
 
 /* A piece typed last, in the middle. */
-let entered_case = (~entry=Typed, pieces, ranks) => {
-  let case = example(~entry, leaf(E, String.concat(pieces)), pieces, ranks);
+let entered_case = (~entry=Typed, ~retyped=0, pieces, ranks) => {
+  let case =
+    example(
+      ~entry,
+      ~retyped,
+      leaf(E, String.concat(pieces)),
+      pieces,
+      ranks,
+    );
   Alcotest.test_case(show_case(case), `Quick, () =>
     Alcotest.(check(bool))(
       "reads as the text read whole",
@@ -1918,6 +1942,159 @@ let in_any_order = [
   /* 2888/F43 */
   entered_case(~entry=Pasted, ["", "1 : { let x : Int; type t }"], [1, 2]),
 ];
+
+/* Once exceptions (2888/F18): the form of a token depends on what was typed
+   before it only later. */
+let chosen_again = {
+  let last = pieces =>
+    [Typed, Pasted]
+    |> List.map(~f=entry => entered_case(~entry, pieces, [1, 3, 2]));
+  List.concat_map(
+    ~f=last,
+    [
+      /* The `;` before an item */
+      ["{ let x = 1", ";", " let y = 2 }"],
+      ["{ let x = 1", ";", " type t = Int }"],
+      ["{ let x = 1", ";", " module M = { let y = 2 } }"],
+      ["{ let x = { let y = 1", ";", " let z = 2 }; let w = 3 }"],
+      ["1 : { let x : Int", ";", " let y : Int }"],
+      ["1 : { let x : Int", ";", " type t = Int }"],
+      /* The `=` of the item before */
+      ["{ let a ", "=", " 1; let b = 2 }"],
+      /* The `case` or the type around */
+      ["", "case ", "a | b => c end"],
+      ["1 : ", "{ ", "let x : Int; type t = Int }"],
+      ["1 ", ": ", "rec t -> t"],
+    ],
+  )
+  @ [
+    /* The braces, both after what is in them */
+    entered_case(["{ ", "let x = 1", " }"], [2, 1, 3]),
+    entered_case(["{ ", "module M = { let x = 1 }", " }"], [2, 1, 3]),
+    entered_case(["1 : { ", "type t = Int", " }"], [2, 1, 3]),
+    /* 3408/F3: the `in` is free in a module, and stays so when its `n` is
+       deleted and typed again. */
+    entered_case(~retyped=12, ["{", "let x = 1 in x", "}"], [2, 1, 3]),
+    entered_case(~retyped=14, ["{", "type T = Int in 1", "}"], [2, 1, 3]),
+    entered_case(~retyped=15, ["{", "module M = {} in 1", "}"], [2, 1, 3]),
+    Alcotest.test_case(
+      "braces around a definition's beginning, and gone again",
+      `Quick,
+      () => {
+        let text = "let x = 1 in x";
+        let delete = (i, z) =>
+          perform(move_to(i, z), Destruct(Local(Left, ByChar)));
+        /* The `let` has lost its `in` between the two, and finds it again. */
+        let z = edited(text, Wrap(0, 9, "{")) |> delete(11) |> delete(1);
+        Alcotest.(check(EditingPrelude.segment))(
+          text,
+          holes_first(read_whole(text)),
+          holes_first(Zipper.unselect_and_zip(~erase_buffer=true, z)),
+        );
+      },
+    ),
+  ];
+};
+
+/* Code that was not typed can have forms that typing does not make. They stay,
+   whatever is edited beside them or in them. */
+let not_typed = {
+  let loaded = (text): Segment.t =>
+    Option.value_exn(FastParse.of_text(~root=Exp, text));
+  let is_loaded = (text, z) =>
+    Alcotest.(check(EditingPrelude.segment))(
+      text,
+      holes_first(loaded(text)),
+      holes_first(Zipper.unselect_and_zip(~erase_buffer=true, z)),
+    );
+  let text = "{1; let x = 1 in x}";
+  let delete = perform(_, Destruct(Local(Left, ByChar)));
+  [
+    Alcotest.test_case(
+      "an expression that is an item",
+      `Quick,
+      () => {
+        let z = Zipper.unzip(~direction=Left, loaded(text));
+        is_loaded(
+          "{12; let x = 1 in x}",
+          z |> move_to(2) |> enter(Typed, _, "2"),
+        );
+        /* Its `in`, one letter of it and all of it. */
+        let z = z |> move_to(16) |> delete |> enter(Typed, _, "n");
+        is_loaded(text, z);
+        let z =
+          z |> move_to(16) |> delete |> delete |> enter(Typed, _, "in");
+        is_loaded(text, z);
+      },
+    ),
+    Alcotest.test_case(
+      "copied, with the module around it",
+      `Quick,
+      () => {
+        Parser.set_segment_cache(Some(loaded(text)), text);
+        let z = perform(Zipper.init(), Paste(text));
+        Parser.set_segment_cache(None, "");
+        is_loaded(text, z);
+      },
+    ),
+    /* A substitution that lost its `/` is no list, also where the sort around it
+       changes. */
+    Alcotest.test_case(
+      "a substitution without its `/`",
+      `Quick,
+      () => {
+        let tile = (form, sort, children) =>
+          Piece.mk_tile((form, sort), children);
+        let subst =
+          tile(
+            Compound(Subst),
+            Drv(Exp),
+            [
+              [tile(Tok("a"), Drv(Exp), [])],
+              [tile(Tok("x"), Drv(Pat), [])],
+            ],
+          );
+        let keeps = z => {
+          let forms = ref([]);
+          let _: Segment.t =
+            Segment.map_deep(
+              seg => {
+                forms :=
+                  List.filter_map(seg, ~f=Piece.is_tile)
+                  |> List.map(~f=(t: Tile.t) => (t.form, t.shards))
+                  |> List.append(forms^);
+                seg;
+              },
+              Zipper.unselect_and_zip(~erase_buffer=true, z),
+            );
+          Alcotest.(check(bool))(
+            print(Zipper.unselect_and_zip(z)),
+            true,
+            List.mem(
+              forms^,
+              (Form.Compound(Subst), [0, 2]),
+              ~equal=Poly.equal,
+            ),
+          );
+        };
+        let before = "of_alfa_exp ";
+        let z =
+          enter(Typed, Zipper.init(), before ++ " end")
+          |> move_to(String.length(before));
+        let z =
+          Zipper.insert_segment(
+            z,
+            [subst, tile(Tok("b"), Drv(Exp), [])],
+            ~root=Exp,
+          );
+        /* `[a/x]b` */
+        let z = z |> move_to(String.length(before) + 3) |> delete;
+        keeps(z);
+        keeps(z |> move_to(String.length(before) - 1) |> delete);
+      },
+    ),
+  ];
+};
 
 /* 2888/F47: strings that Menhir has and typing does not. */
 let pasted_strings = {
@@ -1982,7 +2159,219 @@ let typed_last = [
   ["", "if a ", "then a else 1"],
 ];
 
+/* TEMPSCAN */
+let env = (k, d) =>
+  switch (Sys.getenv(k)) {
+  | Some(s) => int_of_string(s)
+  | None => d
+  };
+let rec dbg = (seg: Segment.t): string =>
+  String.concat(
+    ~sep=" ",
+    List.map(seg, ~f=(p: Piece.t) =>
+      switch (p) {
+      | Tile(t) =>
+        "<"
+        ++ String.concat(~sep="~", Tile.label(t))
+        ++ "|"
+        ++ String.concat(~sep=",", List.map(t.shards, ~f=Int.to_string))
+        ++ "|"
+        ++ Sort.to_string(t.sort)
+        ++ String.concat(List.map(t.children, ~f=c => "(" ++ dbg(c) ++ ")"))
+        ++ ">"
+      | Grout(_) => "?"
+      | Secondary(_) => "_"
+      | Projector(_) => "P"
+      }
+    ),
+  );
+let dbg_case = c => {
+  Stdlib.prerr_endline("CASE " ++ show_case(c));
+  let ps = pieces(c);
+  let _: Zipper.t =
+    List.sort(ps, ~compare=((r, _), (r', _)) => Int.compare(r, r'))
+    |> List.fold(
+         ~init=Zipper.init(),
+         ~f=(z, (rank, piece)) => {
+           let before =
+             List.take_while(ps, ~f=((r, _)) => r != rank)
+             |> List.filter(~f=((r, _)) => r < rank)
+             |> List.sum((module Int), ~f=((_, p)) => String.length(p));
+           let z = enter(c.entry, move_to(before, z), piece);
+           Stdlib.prerr_endline(
+             "  DBG " ++ dbg(Zipper.unselect_and_zip(z)),
+           );
+           z;
+         },
+       );
+  Stdlib.prerr_endline("  WHOLE " ++ dbg(read_whole(text_of(c.tree))));
+};
+let timing = () =>
+  if (env("SCAN_TIME", 0) == 1) {
+    List.iter([30, 100, 320], ~f=n => {
+      let items = k =>
+        String.concat(
+          ~sep="; ",
+          List.init(k, ~f=i => Printf.sprintf("let x%d = %d + 1", i, i)),
+        );
+      let time = (name, text, at, a) => {
+        let z = enter(Pasted, Zipper.init(), text) |> move_to(at);
+        let c0 = FormChoice.forms_chosen^;
+        let t = Stdlib.Sys.time();
+        let z' = perform(z, a);
+        let t = Stdlib.Sys.time() -. t;
+        Stdlib.prerr_endline(
+          Printf.sprintf(
+            "TIME %d %s: %.1f ms, %d chosen, caret %d",
+            n,
+            name,
+            t *. 1000.,
+            FormChoice.forms_chosen^ - c0,
+            offset(z') - at,
+          ),
+        );
+      };
+      let all = "{" ++ items(n) ++ "}";
+      time("digit", all, String.length(all) - 1, Insert("2"));
+      time("digit", all, String.length(all) - 1, Insert("2"));
+      let t = "{" ++ items(n / 2) ++ " " ++ items(n / 2) ++ "}";
+      time("semi", t, 1 + String.length(items(n / 2)), Insert(";"));
+      time("brace", items(n) ++ "}", 0, Insert("{"));
+    });
+  };
+let scan = () => {
+  timing();
+  if (env("SCAN_DBG", 0) == 1) {
+    List.iter(
+      [
+        (
+          Typed,
+          [
+            "{module M : {let x : Int; let x : Int} = {let x = 1",
+            "}",
+            ";",
+            " type t = a}",
+          ],
+          [1, 3, 4, 2],
+        ),
+        (
+          Pasted,
+          [
+            "{t",
+            "ype t = Int in let x : {let x : Int; type t = Int} = {let x = 1} in a}",
+          ],
+          [2, 1],
+        ),
+        (Typed, ["module M =", " {let x = 1 in a} in a"], [2, 1]),
+        (Typed, ["module M ", "=", " {let x = 1 in a} in a"], [2, 3, 1]),
+      ],
+      ~f=((entry, ps, ranks)) =>
+      dbg_case(example(~entry, leaf(E, String.concat(ps)), ps, ranks))
+    );
+  };
+  let n = env("SCAN_N", 0);
+  let size = env("SCAN_SIZE", 4);
+  let items = env("SCAN_ITEMS", 1) == 1;
+  let rand = Stdlib.Random.State.make([|env("QCHECK_SEED", 42)|]);
+  let arb = arb_case(~items, ~size);
+  let fail = c => Option.is_some(check(c));
+  let rec shrink = (ok, c) => {
+    let best = ref(None);
+    try(
+      shrink_case(c, c' =>
+        if (ok(c')) {
+          best := Some(c');
+          raise(Stdlib.Exit);
+        }
+      )
+    ) {
+    | Stdlib.Exit => ()
+    };
+    switch (best^) {
+    | Some(c) => shrink(ok, c)
+    | None => c
+    };
+  };
+  let (bad, unexcused) = (ref(0), ref(0));
+  let excused_by = Hashtbl.create((module String));
+  for (_ in 1 to n) {
+    let c = QCheck.Gen.generate1(~rand, QCheck.get_gen(arb));
+    let ex =
+      List.filter(known_exceptions, ~f=({ covers, _ }) => covers(c))
+      |> List.map(~f=(e: exception_) => e.name);
+    List.iter(ex, ~f=Hashtbl.incr(excused_by));
+    if (fail(c)) {
+      incr(bad);
+      if (List.is_empty(ex)) {
+        incr(unexcused);
+        let c = shrink(c => !excused(c) && fail(c), c);
+        Stdlib.prerr_endline(
+          "UNEXCUSED "
+          ++ show_case(c)
+          ++ (
+            switch (check(c)) {
+            | Some((Entering, _)) => " [entering"
+            | Some((Retyping, _)) => " [retyping"
+            | None => " [?"
+            }
+          )
+          ++ (
+            switch (check(c)) {
+            | Some((_, In_text)) => " text]"
+            | Some((_, In_segment)) => " segment]"
+            | Some((_, In_term)) => " term]"
+            | Some((_, Raised(e))) => " raised " ++ e
+            | None => "]"
+            }
+          ),
+        );
+      } else {
+        Hashtbl.incr(excused_by, "BAD " ++ String.concat(~sep=" + ", ex));
+        if (env("SCAN_SHOW", 0) == 1) {
+          Stdlib.prerr_endline("EXCUSED " ++ show_case(shrink(fail, c)));
+        };
+      };
+    };
+  };
+  Stdlib.prerr_endline(
+    Printf.sprintf("SCAN total %d bad %d unexcused %d", n, bad^, unexcused^),
+  );
+  Hashtbl.iteri(excused_by, ~f=(~key, ~data) =>
+    Stdlib.prerr_endline(Printf.sprintf("  %5d %s", data, key))
+  );
+  let arb = QCheck.make(gen_edit(~items, ~size), ~print=show_edit);
+  let faults = ref(0);
+  let m = env("SCAN_EDITS", 0);
+  for (_ in 1 to m) {
+    let (text, edit) = QCheck.Gen.generate1(~rand, QCheck.get_gen(arb));
+    switch (fault_after(text, edit)) {
+    | None => ()
+    | Some(f) =>
+      incr(faults);
+      Stdlib.prerr_endline(
+        "FAULT "
+        ++ (
+          switch (f) {
+          | Raises(s) => "raises " ++ s
+          | Other_text(s) => "text " ++ s
+          | Stale_molds => "molds"
+          | Stale_holes => "holes"
+          | Read_otherwise => "otherwise"
+          }
+        )
+        ++ " "
+        ++ show_edit((text, edit)),
+      );
+    };
+  };
+  Stdlib.prerr_endline(
+    Printf.sprintf("EDITS total %d faults %d", m, faults^),
+  );
+};
+/* ENDTEMP */
+
 let tests = [
+  ("ZScan", [Alcotest.test_case("scan", `Quick, scan)]),
   (
     "Typing Order: Edits",
     List.map(edits, ~f=((text, edit)) => edit_case(text, edit))
@@ -1995,36 +2384,84 @@ let tests = [
       subtracts_in_a_derivation("of_alfa_exp 1 : a - 2 end"),
     ]
     @ [projected]
+    @ [
+      pattern_in_a_module("{ fun ", "x", " -> 1 }"),
+      pattern_in_a_module("{ case 1 | ", "2", " => 3 end }"),
+    ]
     @ owed_spaces
     @ [
       QCheck_alcotest.to_alcotest(
-        no_faults(~count=300, ~size=4, ~name="leave no stale molds or holes"),
+        no_faults(
+          ~items=false,
+          ~count=300,
+          ~size=4,
+          ~name="leave no stale molds or holes",
+        ),
       ),
       QCheck_alcotest.to_alcotest(
         ~speed_level=`Slow,
         no_faults(
+          ~items=false,
           ~count=5000,
           ~size=6,
           ~name="leave no stale molds or holes, larger programs",
         ),
       ),
+      QCheck_alcotest.to_alcotest(
+        no_faults(
+          ~items=true,
+          ~count=150,
+          ~size=4,
+          ~name="nor in modules and signatures",
+        ),
+      ),
+      QCheck_alcotest.to_alcotest(
+        ~speed_level=`Slow,
+        no_faults(
+          ~items=true,
+          ~count=3000,
+          ~size=6,
+          ~name="nor in larger ones",
+        ),
+      ),
     ],
   ),
   ("Typing Order: Typed Last", List.map(typed_last, ~f=typed_last_case)),
-  ("Typing Order: Pieces In Any Order", in_any_order @ pasted_strings),
+  (
+    "Typing Order: Pieces In Any Order",
+    in_any_order @ chosen_again @ not_typed @ pasted_strings,
+  ),
   (
     "Typing Order: Any Order",
     [
       QCheck_alcotest.to_alcotest(
-        any_order(~count=150, ~size=3, ~name="reads as the text read whole"),
+        any_order(
+          ~items=false,
+          ~count=150,
+          ~size=3,
+          ~name="reads as the text read whole",
+        ),
       ),
       QCheck_alcotest.to_alcotest(
         ~speed_level=`Slow,
         any_order(
+          ~items=false,
           ~count=2000,
           ~size=5,
           ~name="reads as the text read whole, larger programs",
         ),
+      ),
+      QCheck_alcotest.to_alcotest(
+        any_order(
+          ~items=true,
+          ~count=150,
+          ~size=4,
+          ~name="modules and signatures read as the text read whole",
+        ),
+      ),
+      QCheck_alcotest.to_alcotest(
+        ~speed_level=`Slow,
+        any_order(~items=true, ~count=3000, ~size=6, ~name="and larger ones"),
       ),
     ],
   ),

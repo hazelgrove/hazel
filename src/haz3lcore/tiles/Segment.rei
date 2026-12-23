@@ -19,7 +19,10 @@ let shape_affix:
 let tiles_remolded: ref(int);
 let remold: (~shape: Nib.Shape.t=?, t, Sort.t) => t;
 let remold_after: (t, t, Sort.t) => t;
+let with_form: (Tile.t, Form.t, Sort.t) => Tile.t;
 let is_unmolded: Tile.t => bool;
+let place_after: (Form.Expansion.place, Piece.t) => Form.Expansion.place;
+let place_inside: (Tile.t, int) => Form.Expansion.place;
 let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
 let skel: (~sort: Sort.t=?, list(Piece.t)) => Skel.t;
 module Trim: {

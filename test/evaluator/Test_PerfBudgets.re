@@ -306,9 +306,9 @@ let fresh_grammar_test = () => {
   );
 };
 
-/* The tiles that `actions` remold, in `before ++ after` with the caret between
-   the two. */
-let tiles_remolded = (~before, ~after, actions): int => {
+/* How much `counter` goes up by `actions`, in `before ++ after` with the caret
+   between the two. */
+let counted = (counter, ~before, ~after, actions): int => {
   open Haz3lcore;
   let syntax = CachedSyntax.init(Zipper.init());
   let perform = (z: Zipper.t, a: Action.t): Zipper.t =>
@@ -326,7 +326,7 @@ let tiles_remolded = (~before, ~after, actions): int => {
       )
     ) {
     | Ok(z) => z
-    | Error(_) => failwith("tiles_remolded: an action failed")
+    | Error(_) => failwith("counted: an action failed")
     };
   let z =
     List.init(String.length(after), ~f=_ =>
@@ -336,10 +336,12 @@ let tiles_remolded = (~before, ~after, actions): int => {
          ~init=perform(Zipper.init(), Paste(before ++ after)),
          ~f=perform,
        );
-  let count = Segment.tiles_remolded^;
+  let count = counter^;
   let _: Zipper.t = List.fold(actions, ~init=z, ~f=perform);
-  Segment.tiles_remolded^ - count;
+  counter^ - count;
 };
+let tiles_remolded = counted(Haz3lcore.Segment.tiles_remolded);
+let forms_chosen = counted(Haz3lcore.FormChoice.forms_chosen);
 
 let typed = (text): list(Haz3lcore.Action.t) =>
   List.map(String.to_list(text), ~f=c =>
@@ -465,9 +467,39 @@ let closing_test = () => {
   );
 };
 
+/* A form is chosen again only where typing its first token would now give
+   another (2888/F18): not by an ordinary key, however many forms are around. */
+let choosing_test = () => {
+  let items = n => parts(~sep="; ", n, i => "let x" ++ i ++ " = 1");
+  let chosen = (~after=n => "; " ++ items(n) ++ "}", before, keys, n) =>
+    forms_chosen(
+      ~before="{" ++ items(n) ++ before,
+      ~after=after(n),
+      typed(keys),
+    );
+  let same = (name, expected, count) => {
+    check(int, name ++ ", small", expected, count(5));
+    check(int, name ++ ", large", expected, count(80));
+  };
+  same("a number", 0, chosen("; 1", "234"));
+  same("an operator and a parenthesis", 0, chosen("; 1", " + (2)"));
+  same("a definition", 0, chosen("", "; let y = 2"));
+  same("a type", 0, chosen("; let y", " : Int"));
+  same(
+    "a `;` before an item: that one",
+    1,
+    chosen(~after=_ => " let y = 2}", "", ";"),
+  );
+};
+
 let tests = (
   "PerfBudgets",
   [
+    test_case(
+      "Typing beside many forms: none chosen again",
+      `Quick,
+      choosing_test,
+    ),
     test_case(
       "Typing in an unfinished form: tiles remolded within budget",
       `Quick,

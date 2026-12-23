@@ -71,9 +71,10 @@ let boundary_merges = (text: string, z: Zipper.t, ~root): bool => {
 
 /* Try pasting from segment cache. Returns Some if cache hits and
    guards pass (caret Outer, no token merging at boundaries).
-   The segment gets fresh IDs to support multiple pastes. */
+   The segment gets fresh IDs to support multiple pastes, and is
+   returned with them too. */
 let try_segment_paste =
-    (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
+    (clipboard: string, z: Zipper.t, ~root): option((Zipper.t, Segment.t)) => {
   let trim = Token.trim_leading_code_whitespace;
   switch (segment_cache^) {
   | Some((cached, seg)) when String.equal(trim(cached), trim(clipboard)) =>
@@ -82,7 +83,7 @@ let try_segment_paste =
     } else if (!String.equal(trim(clipboard), "")
                && !boundary_merges(trim(clipboard), z, ~root)) {
       let seg = Segment.IDs.replace(seg);
-      Some(Zipper.insert_segment(z, seg, ~root));
+      Some((Zipper.insert_segment(z, seg, ~root), seg));
     } else {
       None;
     }
