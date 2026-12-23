@@ -85,7 +85,7 @@ let differ_parts = (~types, a: Info.t, b: Info.t): option(string) =>
 
 /* the names in an info's ctx, innermost first */
 let ctx_names = (i: Info.t): list(string) =>
-  List.map(~f=DefStatics.entry_name, Info.ctx_of(i).entries);
+  List.map(~f=DefStatics.entry_name, Ctx.entries(Info.ctx_of(i)));
 
 /* every name an info's co_ctx holds, "$hole" (a hole's use) included */
 let co_names = (i: Info.t): option(list(string)) =>
@@ -403,6 +403,32 @@ let divergences = (~settings, ~cold=true, t: DefStatics.t): list(string) => {
   List.rev(out^);
 };
 
+/* the ids of everything written in a term */
+let ids_in = (term: Exp.t): Stdlib.Hashtbl.t(Id.t, unit) => {
+  let own = Stdlib.Hashtbl.create(256);
+  let grab = (cont, x) => {
+    List.iter(
+      ~f=id => Stdlib.Hashtbl.replace(own, id, ()),
+      IdTagged.ids(x),
+    );
+    cont(x);
+  };
+  ignore(
+    Exp.map_term(
+      ~f_exp=grab,
+      ~f_pat=grab,
+      ~f_typ=grab,
+      ~f_tpat=grab,
+      ~f_rul=grab,
+      ~f_mod=grab,
+      ~f_sig=grab,
+      ~f_mpat=grab,
+      term,
+    ),
+  );
+  own;
+};
+
 /* how [t] differs from a cold calc of its term: the merged map by key,
    every item's map (members included) by its keys and, where the item
    is new since [prev], its infos; and the items' aggregates */
@@ -413,6 +439,13 @@ let delta_diffs = (~settings, ~prev=?, t: DefStatics.t): list(string) => {
   let out = ref([]);
   let note = s => out := [s, ...out^];
   let cls = i => Cls.show(Info.cls_of(i));
+  let written = ids_in(t.term);
+  let by_name = List.sort(~compare=String.compare);
+  let same = (what, show, a, b) =>
+    if (a != b) {
+      note(what ++ ": " ++ show(b) ++ " / " ++ show(a));
+    };
+  let names = String.concat(~sep=" ");
   /* [places]: the merged map, whose roots read as in the whole program
      (an item's own map holds its hollow analysis) */
   let maps =
@@ -430,6 +463,16 @@ let delta_diffs = (~settings, ~prev=?, t: DefStatics.t): list(string) => {
         note(what ++ ": " ++ s ++ " " ++ Id.str8(id));
       };
     };
+    /* the labels a check gives a tuple are new terms in each check: those
+       in one map only are compared by what they are */
+    let (got_made, want_made) = (ref([]), ref([]));
+    let made = (id, into, i) => {
+      let made = !Stdlib.Hashtbl.mem(written, id);
+      if (made) {
+        into := [cls(i), ...into^];
+      };
+      made;
+    };
     ignore(
       Id.Map.merge(
         got,
@@ -446,6 +489,8 @@ let delta_diffs = (~settings, ~prev=?, t: DefStatics.t): list(string) => {
               );
             };
           | `Both(_) => ()
+          | `Left(g) when made(id, got_made, g) => ()
+          | `Right(w) when made(id, want_made, w) => ()
           | `Left(g) => at(id, "stale " ++ cls(g))
           | `Right(w) => at(id, "missing " ++ cls(w))
           };
@@ -453,16 +498,17 @@ let delta_diffs = (~settings, ~prev=?, t: DefStatics.t): list(string) => {
         },
       ),
     );
+    same(
+      what ++ ": terms made",
+      names,
+      by_name(got_made^),
+      by_name(want_made^),
+    );
     if (n^ > 3) {
       note(what ++ ": " ++ string_of_int(n^) ++ " keys in all");
     };
   };
   let ids = xs => List.sort(~compare=Poly.compare, List.map(~f=Id.str8, xs));
-  let same = (what, show, a, b) =>
-    if (a != b) {
-      note(what ++ ": " ++ show(b) ++ " / " ++ show(a));
-    };
-  let names = String.concat(~sep=" ");
   maps(~places=true, "merged", t.merged, cold.merged);
   same(
     "errors",
@@ -519,7 +565,11 @@ let delta_diffs = (~settings, ~prev=?, t: DefStatics.t): list(string) => {
               ids(w.d_warning_ids),
             );
             same(at ++ " free", names, g.d_free, w.d_free);
-            same(at ++ " tfree", names, g.d_tfree, w.d_tfree);
+            let asked = (it: DefStatics.item) =>
+              sorted(
+                List.map(~f=Ctx.show_question, Ctx.questions(it.d_reads)),
+              );
+            same(at ++ " reads", names, asked(g), asked(w));
             same(
               at ++ " exports",
               names,

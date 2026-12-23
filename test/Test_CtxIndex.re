@@ -12,7 +12,7 @@ let scan_tvar = (ctx: Ctx.t, name) =>
       fun
       | Ctx.TVarEntry(v) when TyVar.equal(v.name, name) => Some(v.kind)
       | _ => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 let scan_var = (ctx: Ctx.t, name) =>
@@ -22,7 +22,7 @@ let scan_var = (ctx: Ctx.t, name) =>
       | Ctx.VarEntry(v) when String.equal(TyVar.written(v.name), name) =>
         Some(v)
       | _ => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 let scan_ctr = (ctx: Ctx.t, name) =>
@@ -33,7 +33,7 @@ let scan_ctr = (ctx: Ctx.t, name) =>
           when String.equal(TyVar.written(v.name), name) =>
         Some(v)
       | _ => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 let same = (a, b) =>
@@ -55,7 +55,7 @@ let entry_name: Ctx.entry => string =
 let tvar_names = (ctx: Ctx.t, written: list(string)): list(TyVar.t) =>
   List.map(written, ~f=TyVar.of_written)
   @ List.filter_map(
-      ctx.entries,
+      Ctx.entries(ctx),
       ~f=
         fun
         | TVarEntry({ name, _ }) => Some(name)
@@ -99,7 +99,7 @@ let check_ctxs = (~indexed=true, what, ctxs) => {
       (i, ctx: Ctx.t) => {
         let names =
           ["NoSuchName", "no_such_name", "T", "Html", "HTML", "Int"]
-          @ List.map(ctx.entries, ~f=entry_name)
+          @ List.map(Ctx.entries(ctx), ~f=entry_name)
           |> List.dedup_and_sort(~compare=String.compare);
         List.iter(
           ~f=

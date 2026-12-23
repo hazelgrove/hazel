@@ -3,9 +3,9 @@ open Language;
 open Poly;
 
 /* whole-program statics per top-level item (body replaced by a hole)
-   with chained ctxs: an edit recomputes the edited item plus downstream
-   items that mention a name whose export changed (d_free for expression
-   names, d_tfree for type-side ones). unused-binding warnings are
+   with chained ctxs: an edit recomputes the edited item plus the items
+   whose check asked its ctx something that is answered differently now
+   (d_reads, recorded by Ctx as it answers). unused-binding warnings are
    computed across items, since an item alone can't see its later uses.
    what the items add up to (a chain's merged map, its roots' suffix
    patches, its aggregates) is kept between calcs and updated where items
@@ -19,14 +19,19 @@ type item = {
   d_node: Exp.t,
   d_ctx_in: Ctx.t,
   /* the ctx its map was analyzed in: a reused item's d_ctx_in can differ
-     at entries it doesn't use (ctx_stale) */
+     at entries it didn't read (ctx_stale) */
   d_ctx_seen: Ctx.t,
+  /* what its check asked of its ctx, that of the items inside it included */
+  d_reads: Ctx.reads,
+  /* a member's: what its module told it, beside its ctx */
+  d_input: option(member_input),
   d_map: Statics.Map.t,
   d_error_ids: list(Id.t),
   d_warning_ids: list(Id.t), /* never its top-level binders (own_unused) */
   d_exports: list(Ctx.entry),
-  d_free: list(string), /* free expression vars of pat+def */
-  d_tfree: list(string), /* type-side names the item depends on */
+  /* free expression vars of pat+def, for unused-binding warnings: what the
+     item depends on is d_reads */
+  d_free: list(string),
   d_ctx_out: Ctx.t,
   d_elab: Exp.t, /* elaboration of the hollow item; a member's, its module of it */
   d_hole: option(Id.t), /* the body hole's id (None: trailing exp, member) */
@@ -57,8 +62,10 @@ and sum = {
   s_elab: option(Exp.t), /* None on an unexpected elab shape */
   /* the root's synthesized types (elab_syn_ty, syn_ty), a member's None */
   s_syn: option((Typ.t, Typ.t)),
+  /* what summing asked of the item's ctx: the types that leave its scope
+     are written out there, whether or not the item read them */
+  s_reads: Ctx.reads,
   s_free: list(string),
-  s_tfree: list(string),
   s_holes: bool, /* a real hole at or below */
   s_errors: list(Id.t),
   s_warnings: list(Id.t),
@@ -79,13 +86,14 @@ and memo = {
   m_sig: Typ.t,
   m_sur: sur,
 }
-/* members' chain nodes (stand_in) by rep id, each with its source and
-   what its analysis read from the module (member_input) */
-and stands = Id.Map.t((Mod.t, Exp.t, member_input))
+/* members' chain nodes (stand_in) by rep id, each with its source */
+and stands = Id.Map.t((Mod.t, Exp.t))
 /* what a member's analysis reads from its module beyond its ctx: the
-   names it exports (those no later member rebinds), the signature's
-   expectations that can bear on it, and the module's declared types */
+   module's ids (its parent), the names it exports (those no later member
+   rebinds), the signature's expectations that can bear on it, and the
+   module's declared types */
 and member_input = {
+  i_module: list(Id.t),
   i_exported: list(Var.t),
   i_expected: list(Sig.member),
   i_declared: list(Var.t),
@@ -101,6 +109,7 @@ and sur = {
   u_input: option(member_input), /* a member's */
   u_map: Statics.Map.t, /* scaffolding removed */
   u_elab: Exp.t,
+  u_reads: Ctx.reads,
   u_ctx_out: Ctx.t,
   u_hole: Id.t,
   /* the holes standing for the def and what follows, whose uses are none */
@@ -113,6 +122,7 @@ and sur = {
 type t = {
   items: list(item),
   term: Exp.t, /* the whole term these items were computed from */
+  settings: CoreSettings.t,
   probe_ids: Id.Map.t(unit),
   merged: Statics.Map.t, /* union of the items' maps, kept incrementally */
   /* each item's elab grafted into its predecessor's body hole: recursion
@@ -328,294 +338,38 @@ let var_names = (exports: list(Ctx.entry)): list(string) =>
     exports,
   );
 
-let entry_equal = (a: Ctx.entry, b: Ctx.entry): bool =>
-  switch (a, b) {
-  | (VarEntry(v1), VarEntry(v2))
-  | (ConstructorEntry(v1), ConstructorEntry(v2)) =>
-    TyVar.equal(v1.name, v2.name)
-    && Id.equal(v1.id, v2.id)
-    && Typ.fast_equal(v1.typ, v2.typ)
-    && v1.custom_statics == v2.custom_statics
-  | (TVarEntry(t1), TVarEntry(t2)) =>
-    TyVar.equal(t1.name, t2.name)
-    && Id.equal(t1.id, t2.id)
-    && (
-      switch (t1.kind, t2.kind) {
-      /* not ids: a recursive alias gets a fresh binder each analysis */
-      | (Ctx.Singleton(a), Ctx.Singleton(b)) => Typ.fast_equal(a, b)
-      | (Abstract, Abstract) => true
-      | _ => false
-      }
-    )
-  | (LivelitEntry(l1), LivelitEntry(l2)) => phys_equal(l1, l2) /* closures */
-  | _ => false
-  };
-
 /* whether [it]'s infos were analyzed in a ctx other than its own: it was
-   reused across an upstream change to entries it doesn't use, so its
+   reused across an upstream change to entries it didn't read, so its
    infos' ctx lag (refresh) */
 let ctx_stale = (it: item): bool => {
-  let rec differ = (a: list(Ctx.entry), b: list(Ctx.entry)) =>
-    !phys_equal(a, b)
-    && (
-      switch (a, b) {
-      | ([x, ...a], [y, ...b]) => !entry_equal(x, y) || differ(a, b)
-      | ([], [])
-      | ([], [_, ..._])
-      | ([_, ..._], []) => true
-      }
-    );
   !phys_equal(it.d_ctx_in, it.d_ctx_seen)
-  && (
-    it.d_ctx_in.size != it.d_ctx_seen.size
-    || differ(it.d_ctx_in.entries, it.d_ctx_seen.entries)
-  );
-};
-
-/* type-side dependencies: co_ctx records only expression variables, so
-   type names get parallel tracking (d_tfree, export deltas, a dirty set
-   down the chain) with transitive closure through alias definitions,
-   since users of an alias never mention the names it expands to */
-
-/* constructors share the type side's name lists (d_tfree, dirty_tnames)
-   with types, tagged: each namespace shadows only its own names */
-let ctor_key = (c: string): string => "#" ++ c;
-let untag = (n: string): string =>
-  String.is_prefix(n, ~prefix="#")
-    ? String.sub(n, ~pos=1, ~len=String.length(n) - 1) : n;
-
-/* a type binding has two keys: its site, which a resolved type names
-   it by, and its written name, which a written reference matches. an
-   alias shadows only the written key: a type below it can still name
-   the earlier binding's site, through a value of that type */
-let site_key = (v: TyVar.t): option(string) =>
-  switch (TyVar.site(v)) {
-  | Some(Binder(id)) => Some(TyVar.written(v) ++ "@" ++ Id.to_string(id))
-  | Some(Builtin)
-  | Some(Opened(_))
-  | None => None
-  };
-let binding_keys = (v: TyVar.t): list(string) => [
-  TyVar.written(v),
-  ...Option.to_list(site_key(v)),
-];
-
-/* the type variables [ty] mentions: a resolved one by its site */
-let tvar_names = (ty: Typ.t): list(string) =>
-  List.map(Typ.free_vars(ty), ~f=v =>
-    Option.value(site_key(v), ~default=TyVar.written(v))
-  );
-
-/* type-side names an export ENTRY involves (the ctor's typ mentions
-   its sum name — case scrutinee infos mention the sum, not the ctor) */
-let tnames_of_entry = (e: Ctx.entry): list(string) =>
-  switch (e) {
-  | TVarEntry({ name, _ }) => binding_keys(name)
-  | ConstructorEntry({ name, typ, _ }) => [
-      ctor_key(TyVar.written(name)),
-      ...tvar_names(typ),
-    ]
-  | VarEntry(_)
-  | LivelitEntry(_) => []
-  };
-
-let is_type_entry = (e: Ctx.entry): bool =>
-  switch (e) {
-  | TVarEntry(_)
-  | ConstructorEntry(_) => true
-  | VarEntry(_)
-  | LivelitEntry(_) => false
-  };
-
-/* type-side names an item depends on: those it writes (types,
-   constructors) plus those in its infos' stored types, since using
-   x : T depends on T without writing it */
-let tfree_of_item = (node: Exp.t, map: Statics.Map.t): list(string) => {
-  let acc = ref([]);
-  let add = names =>
-    switch (names) {
-    | [] => ()
-    | _ => acc := names @ acc^
-    };
-  let f_typ = (cont, ty: Typ.t) => {
-    switch (Typ.term_of(ty)) {
-    | Var(v) => add([TyVar.written(v)])
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | List(_)
-    | Arrow(_)
-    | Sum(_)
-    | Prod(_)
-    | ExplicitNonlabel
-    | Label(_)
-    | TupLabel(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
-    | Poly(_)
-    | ProofOf(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | Sig(_) => ()
-    };
-    cont(ty);
-  };
-  let f_exp = (cont, e: Exp.t) => {
-    switch (e.term) {
-    | Constructor(c, _) => add([ctor_key(c)])
-    | _ => ()
-    };
-    cont(e);
-  };
-  let f_pat = (cont, p: Pat.t) => {
-    switch (p.term) {
-    | Constructor(c, _) => add([ctor_key(c)])
-    | _ => ()
-    };
-    cont(p);
-  };
-  /* a walk too deep for the stack: depend on everything */
-  switch (Exp.map_term(~f_typ, ~f_exp, ~f_pat, node)) {
-  | _ => ()
-  | exception Stack_overflow => add(["*"])
-  };
-  /* the synthesized type too: an inconsistent use's [ty] is what was
-     expected, and its own type is what goes stale */
-  Id.Map.iter(map, ~f=(info: Info.t) =>
-    switch (info) {
-    | InfoExp({ syn_ty: ty, elab_syn_ty, _ })
-    | InfoPat({ ty, elab_syn_ty, _ }) =>
-      add(tvar_names(ty));
-      add(tvar_names(elab_syn_ty));
-    | InfoTyp(_)
-    | InfoTPat(_)
-    | InfoMod(_)
-    | InfoSig(_)
-    | InfoMPat(_)
-    | InfoDrv(_)
-    | Secondary(_) => ()
-    }
-  );
-  List.dedup_and_sort(~compare=Poly.compare, acc^);
-};
-
-/* drop dirty type-side names this item's exports rebind in the same
-   namespace: an alias shadows a type's written name (not its site), a
-   constructor a constructor */
-let tshadow = (exports: list(Ctx.entry), dirty: list(string)) => {
-  let bound =
-    List.filter_map(
-      ~f=
-        fun
-        | Ctx.TVarEntry({ name, _ }) => Some(TyVar.written(name))
-        | ConstructorEntry({ name, _ }) =>
-          Some(ctor_key(TyVar.written(name)))
-        | VarEntry(_)
-        | LivelitEntry(_) => None,
-      exports,
-    );
-  List.filter(~f=n => !List.mem(bound, n, ~equal=Poly.equal), dirty);
-};
-
-/* transitive closure step: aliases exported here whose DEFINITION
-   mentions a dirty name are dirty for everything downstream. a dirty
-   value counts: `type U = M.T` reads module M's signature */
-let ttransit =
-    (exports: list(Ctx.entry), ~dirty_vars: list(string), dirty_tnames) => {
-  let dirty = dirty_tnames @ dirty_vars;
-  dirty == []
-    ? []
-    : List.concat_map(
-        ~f=
-          e =>
-            switch (e) {
-            | Ctx.TVarEntry({ name, kind: Singleton(def), _ }) =>
-              List.exists(
-                ~f=v => List.mem(dirty, v, ~equal=Poly.equal),
-                tvar_names(def)
-                @ List.map(Typ.free_vars(def), ~f=TyVar.written),
-              )
-                ? binding_keys(name) : []
-            | TVarEntry({ kind: Abstract, _ })
-            | VarEntry(_)
-            | ConstructorEntry(_)
-            | LivelitEntry(_) => []
-            },
-        exports,
+  /* asked of an item within one being computed, it is no read of that
+     one's check */
+  && {
+    let (a, b) =
+      Ctx.untraced(() =>
+        (Ctx.entries(it.d_ctx_in), Ctx.entries(it.d_ctx_seen))
       );
-};
-
-type export_delta =
-  | Unchanged
-  | Changed({
-      vars: list(string),
-      tnames: list(string),
-    });
-
-let export_delta =
-    (old: list(Ctx.entry), new_: list(Ctx.entry)): export_delta => {
-  let changed =
-    List.length(old) != List.length(new_)
-      ? old @ new_
-      : List.concat(
-          List.map2_exn(old, new_, ~f=(o, n) =>
-            entry_equal(o, n) ? [] : [o, n]
-          ),
-        );
-  let vars =
-    List.concat_map(
-      ~f=e => is_type_entry(e) ? [] : [entry_name(e)],
-      changed,
-    );
-  let tnames = List.concat_map(~f=tnames_of_entry, changed);
-  vars == [] && tnames == []
-    ? Unchanged
-    : Changed({
-        vars: List.dedup_and_sort(~compare=Poly.compare, vars),
-        tnames: List.dedup_and_sort(~compare=Poly.compare, tnames),
-      });
-};
-
-/* likewise for dirty value names: only a value binding shadows one */
-let shadow_filter = (exports: list(Ctx.entry), dirty: list(string)) => {
-  let bound = var_names(exports);
-  List.filter(~f=v => !List.mem(bound, v, ~equal=Poly.equal), dirty);
-};
-
-/* "*" is the unknown-free-vars sentinel: depends on anything dirty */
-let depends = (free: list(string), dirty: list(string)): bool =>
-  dirty != []
-  && (
-    List.mem(free, "*", ~equal=Poly.equal)
-    || List.exists(~f=v => List.mem(free, v, ~equal=Poly.equal), dirty)
-  );
-
-/* whether [q] uses a dirty name, on either side: a capitalized name may
-   resolve to a module or a constructor, an annotation's module ref reads
-   the module's value, and `let n = m` copies m's type exports (module
-   names needn't be capitalized) */
-let stale = (q: item, dirty_vars, dirty_tnames): bool =>
-  depends(q.d_free, dirty_vars @ List.map(~f=untag, dirty_tnames))
-  || depends(
-       q.d_tfree,
-       dirty_tnames @ dirty_vars @ List.map(~f=ctor_key, dirty_vars),
-     );
-
-let names_of = (exports: list(Ctx.entry)): list(string) =>
-  List.dedup_and_sort(
-    ~compare=Poly.compare,
-    List.map(~f=entry_name, exports),
-  );
-
-let seed_delta = (delta: export_delta, dirty_vars, dirty_tnames) =>
-  switch (delta) {
-  | Unchanged => (dirty_vars, dirty_tnames)
-  | Changed({ vars, tnames }) => (
-      List.dedup_and_sort(~compare=Poly.compare, vars @ dirty_vars),
-      List.dedup_and_sort(~compare=Poly.compare, tnames @ dirty_tnames),
-    )
+    let rec differ = (a: list(Ctx.entry), b: list(Ctx.entry)) =>
+      !phys_equal(a, b)
+      && (
+        switch (a, b) {
+        | ([x, ...a], [y, ...b]) => !Ctx.entry_equal(x, y) || differ(a, b)
+        | ([], [])
+        | ([], [_, ..._])
+        | ([_, ..._], []) => true
+        }
+      );
+    differ(a, b);
   };
+};
+
+/* [names] but those a value export binds: only a value binding shadows a
+   free variable */
+let shadow_filter = (exports: list(Ctx.entry), names: list(string)) => {
+  let bound = var_names(exports);
+  List.filter(~f=v => !List.mem(bound, v, ~equal=String.equal), names);
+};
 
 /* observability: how many items the last calc actually re-analyzed */
 let last_analyzed: ref(int) = ref(0);
@@ -897,14 +651,13 @@ let summarize =
     )
     : sum => {
   incr(summed);
-  let (wit, co, elab, free, tfree, holes, errors, warnings, unused) =
+  let (wit, co, elab, free, holes, errors, warnings, unused) =
     switch (below) {
     | Some(s) => (
         s.s_wit,
         s.s_co,
         s.s_elab,
         s.s_free,
-        s.s_tfree,
         s.s_holes,
         s.s_errors,
         s.s_warnings,
@@ -914,7 +667,6 @@ let summarize =
         SubexpProbeTargets.empty,
         CoCtx.empty,
         None,
-        [],
         [],
         false,
         [],
@@ -1005,7 +757,7 @@ let summarize =
               switch (scope) {
               | Aliases(tp, utyp) => alias_escape(it.d_ctx_in, tp, utyp)
               | Binds =>
-                Typ.leave_scope(~inner=s.s_item.d_ctx_in, ~outer=it.d_ctx_in)
+                Typ.leave_scope(~inner=it.d_ctx_out, ~outer=it.d_ctx_in)
               | Plain => Fn.id
               };
             (leave(elab_syn_ty), leave(syn_ty));
@@ -1131,15 +883,11 @@ let summarize =
     s_co,
     s_elab,
     s_syn,
+    s_reads: Ctx.no_reads,
     s_free:
       List.dedup_and_sort(
         ~compare=String.compare,
         it.d_free @ shadow_filter(it.d_exports, free),
-      ),
-    s_tfree:
-      List.dedup_and_sort(
-        ~compare=String.compare,
-        it.d_tfree @ tshadow(it.d_exports, tfree),
       ),
     s_holes: holes || List.mem(it.d_free, "$hole", ~equal=Poly.equal),
     s_errors: it.d_error_ids @ errors,
@@ -1155,13 +903,16 @@ let sums_still =
   let q = s.s_item;
   List.equal(Id.equal, s.s_parent, parent)
   && (
+    phys_equal(q.d_ctx_in, it.d_ctx_in)
+    || Ctx.same_answers(it.d_ctx_in, s.s_reads)
+  )
+  && (
     phys_equal(q, it)
     || Id.equal(q.d_id, it.d_id)
     && phys_equal(q.d_map, it.d_map)
     && phys_equal(q.d_elab, it.d_elab)
     && phys_equal(q.d_exports, it.d_exports)
     && phys_equal(q.d_free, it.d_free)
-    && phys_equal(q.d_tfree, it.d_tfree)
     && phys_equal(q.d_error_ids, it.d_error_ids)
     && phys_equal(q.d_warning_ids, it.d_warning_ids)
     && phys_equal(q.d_node, it.d_node)
@@ -1221,7 +972,8 @@ let step_chain =
     switch (up, old) {
     | ([(it, src, parent), ...up'], [s, ...old'])
         when !Id.Set.mem(changed, it.d_id) && sums_still(s, it, src, parent) =>
-      keep(up', old', [s, ...kept])
+      Ctx.replay(it.d_ctx_in, s.s_reads);
+      keep(up', old', [s, ...kept]);
     | _ => (up, old, kept)
     };
   let (up, replaced, kept) =
@@ -1237,7 +989,14 @@ let step_chain =
     List.fold_left(
       ~f=
         ((acc, below), (it, src, parent)) => {
-          let s = summarize(~probe_ids, ~src, ~parent, it, below);
+          let (s, s_reads) =
+            Ctx.recording(it.d_ctx_in, () =>
+              summarize(~probe_ids, ~src, ~parent, it, below)
+            );
+          let s = {
+            ...s,
+            s_reads,
+          };
           ([s, ...acc], Some(s));
         },
       ~init=([], top_sum(kept)),
@@ -1370,7 +1129,8 @@ let nest_map =
    be what the signature says of the names it exports; a type member, what
    it says of its name, unless a later member declares that again */
 let member_inputs =
-    (~expected: list(Sig.member), members: list(Mod.t)): list(member_input) => {
+    (~expected: list(Sig.member), module_: Exp.t, members: list(Mod.t))
+    : list(member_input) => {
   let declared = ModuleHelpers.declared_type_names(members);
   /* the expectations by name (a signature declares each member once) */
   let (vals, types) =
@@ -1436,6 +1196,7 @@ let member_inputs =
             later_types,
             [
               {
+                i_module: IdTagged.ids(module_),
                 i_exported: exported,
                 i_expected,
                 i_declared: declared,
@@ -1455,10 +1216,11 @@ let input_equal = (a: member_input, b: member_input): bool => {
     switch (x, y) {
     | (Val(n1, t1), Val(n2, t2))
     | (TypeManifest(n1, t1), TypeManifest(n2, t2)) =>
-      String.equal(n1, n2) && Typ.fast_equal(t1, t2)
-    | _ => false
+      String.equal(n1, n2) && Typ.equal(t1, t2)
+    | (Val(_) | TypeManifest(_), _) => false
     };
-  names(a.i_exported, b.i_exported)
+  List.equal(Id.equal, a.i_module, b.i_module)
+  && names(a.i_exported, b.i_exported)
   && names(a.i_declared, b.i_declared)
   && List.equal(member, a.i_expected, b.i_expected);
 };
@@ -1471,8 +1233,7 @@ type member_level = {
 };
 
 /* a module's members as chain nodes, reusing [prev]'s for members it
-   holds unchanged; also the members whose input differs from [prev]'s,
-   which re-analyze though their nodes are clean */
+   holds unchanged */
 let member_level =
     (
       ~prev: option(stands),
@@ -1480,39 +1241,33 @@ let member_level =
       module_: Exp.t,
       members: list(Mod.t),
     ) => {
-  let (nodes, stands, changed) =
-    List.fold2_exn(
+  let (nodes, stands) =
+    List.fold_left(
       members,
-      member_inputs(~expected, members),
-      ~init=([], Id.Map.empty, Id.Set.empty),
-      ~f=((nodes, stands, changed), m: Mod.t, input) => {
+      ~init=([], Id.Map.empty),
+      ~f=((nodes, stands), m: Mod.t) => {
         let id = Mod.rep_id(m);
-        let prior = Option.bind(prev, ~f=stands => Id.Map.find(stands, id));
         let node =
-          switch (prior) {
-          | Some((src, node, _)) when phys_equal(src, m) => node
+          switch (Option.bind(prev, ~f=stands => Id.Map.find(stands, id))) {
+          | Some((src, node)) when phys_equal(src, m) => node
           | _ => stand_in(m)
           };
-        let changed =
-          switch (prior) {
-          | Some((_, _, i)) when !input_equal(i, input) =>
-            Id.Set.add(changed, id)
-          | _ => changed
-          };
-        (
-          [node, ...nodes],
-          Id.Map.set(stands, ~key=id, ~data=(m, node, input)),
-          changed,
-        );
+        ([node, ...nodes], Id.Map.set(stands, ~key=id, ~data=(m, node)));
       },
     );
   (
     List.rev(nodes),
     stands,
-    changed,
     {
       mc_module: module_,
-      mc_inputs: Id.Map.map(stands, ~f=((_, _, i)) => i),
+      mc_inputs:
+        List.fold2_exn(
+          members,
+          member_inputs(~expected, module_, members),
+          ~init=Id.Map.empty,
+          ~f=(inputs, m, input) =>
+          Id.Map.set(inputs, ~key=Mod.rep_id(m), ~data=input)
+        ),
     },
   );
 };
@@ -1604,9 +1359,10 @@ let names_meet = (~ana_items: list(Sig.t), items: list(Mod.t)): bool => {
       ~f=
         ((vs, ts), item: Mod.t) =>
           switch (item.term) {
+          /* a base type's name is not bound (Statics' `Module` arm) */
           | ModType({ term: Var(n), _ }, _) => (
               vs,
-              SSet.add(TyVar.written(n), ts),
+              Ctx.is_base_typ(n) ? ts : SSet.add(TyVar.written(n), ts),
             )
           | ModType({ term: Invalid(_) | EmptyHole | MultiHole(_), _ }, _)
           | Invalid(_)
@@ -1695,7 +1451,9 @@ let surrogate =
         && Id.equal(u.u_def, Exp.rep_id(def))
         && same_binding(u.u_hollow, node)
         && Option.equal(input_equal, u.u_input, input)
-        && Id.Map.equal((_, _) => true, u.u_probes, probe_ids) => u
+        && Id.Map.equal((_, _) => true, u.u_probes, probe_ids) =>
+    Ctx.replay(ctx_in, u.u_reads);
+    u;
   | _ =>
     let sur_hole = Exp.fresh(EmptyHole);
     /* the type with ids of its own: a sealed member's type is the
@@ -1715,65 +1473,68 @@ let surrogate =
         Exp.fresh(Asc(sur_hole, ty_copy)),
       );
     let body_hole = Exp.fresh(EmptyHole);
-    let (hollow, map, elab, scaffold) =
-      switch (site) {
-      | Top(rebuild) =>
-        let hollow = {
-          ...node,
-          term: rebuild(sur_def, body_hole),
-        };
-        let (map, elab) =
-          Statics.mk_unmemoized(~probe_ids, settings, ctx_in, hollow);
-        (hollow, map, elab, []);
-      | Member(mc, item) =>
-        let term: Mod.term =
-          switch (item.term) {
-          | ModuleMod(mp, _) => ModuleMod(mp, sur_def)
-          | ModLet(p, _) => ModLet(p, sur_def)
-          /* member_module makes a member site of these only */
-          | ModType(_)
-          | ModExp(_)
-          | ModVal(_)
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) =>
-            failwith("DefStatics.surrogate: member not a binding")
+    let ((hollow, map, elab, scaffold), u_reads) =
+      Ctx.recording(ctx_in, () =>
+        switch (site) {
+        | Top(rebuild) =>
+          let hollow = {
+            ...node,
+            term: rebuild(sur_def, body_hole),
           };
-        let module_ = {
-          ...mc.mc_module,
-          term: (
-            Module([
-              {
-                ...item,
-                term,
+          let (map, elab) =
+            Statics.mk_unmemoized(~probe_ids, settings, ctx_in, hollow);
+          (hollow, map, elab, []);
+        | Member(mc, item) =>
+          let term: Mod.term =
+            switch (item.term) {
+            | ModuleMod(mp, _) => ModuleMod(mp, sur_def)
+            | ModLet(p, _) => ModLet(p, sur_def)
+            /* member_module makes a member site of these only */
+            | ModType(_)
+            | ModExp(_)
+            | ModVal(_)
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_) =>
+              failwith("DefStatics.surrogate: member not a binding")
+            };
+          let module_ = {
+            ...mc.mc_module,
+            term: (
+              Module([
+                {
+                  ...item,
+                  term,
+                },
+              ]): Exp.term
+            ),
+          };
+          let input =
+            Option.value(
+              ~default={
+                i_module: IdTagged.ids(mc.mc_module),
+                i_exported: Mod.bound_names(item),
+                i_expected: [],
+                i_declared: [],
               },
-            ]): Exp.term
-          ),
-        };
-        let input =
-          Option.value(
-            ~default={
-              i_exported: Mod.bound_names(item),
-              i_expected: [],
-              i_declared: [],
-            },
-            input,
-          );
-        let (map, elab) =
-          Statics.mk_segment(
-            ~probe_ids,
-            settings,
-            ctx_in,
-            ~segment={
-              seg_declared: input.i_declared,
-              seg_expected: input.i_expected,
-              seg_exported: input.i_exported,
-              seg_tail: body_hole,
-            },
-            module_,
-          );
-        (node, map, elab, IdTagged.ids(mc.mc_module));
-      };
+              input,
+            );
+          let (map, elab) =
+            Statics.mk_segment(
+              ~probe_ids,
+              settings,
+              ctx_in,
+              ~segment={
+                seg_declared: input.i_declared,
+                seg_expected: input.i_expected,
+                seg_exported: input.i_exported,
+                seg_tail: body_hole,
+              },
+              module_,
+            );
+          (node, map, elab, IdTagged.ids(mc.mc_module));
+        }
+      );
     /* surrogate scaffolding ids (inner hole, the signature annotation,
        which may carry member annotations' ids), minus the def's rep id,
        whose entry stands in for the module node */
@@ -1830,6 +1591,7 @@ let surrogate =
       u_input: input,
       u_map: map,
       u_elab: elab,
+      u_reads,
       u_ctx_out: ctx_out,
       u_hole: Exp.rep_id(body_hole),
       u_scaffold: [Exp.rep_id(body_hole), Exp.rep_id(sur_hole)],
@@ -1840,25 +1602,114 @@ let surrogate =
   };
 };
 
-/* compute one item's statics in isolation: body swapped for a hole. a
-   nested item computed from its previous version also returns the keys
-   its map changed at. a module's member ([member]: its level) is
-   analyzed as its module analyzes it */
+/* set by tests, to check an item's reads: called with each item computed,
+   and the same computed again in a ctx where all it did not read is
+   replaced (Ctx.poisoned) */
+let check_reads: ref(option((item, item) => unit)) = ref(None);
+
+/* the names an item writes, as types, values and constructors: what its
+   check can ask about. only poisoned bindings are made of them, so a form
+   that writes a name and isn't here costs the test a case, no more */
+let written_names = (node: Exp.t): list(string) => {
+  let acc = ref(SSet.empty);
+  let add = x => acc := SSet.add(x, acc^);
+  let f_typ = (cont, ty: Typ.t) => {
+    switch (Typ.term_of(ty)) {
+    | Var(v) => add(TyVar.written(v))
+    | _ => ()
+    };
+    cont(ty);
+  };
+  let f_exp = (cont, e: Exp.t) => {
+    switch (e.term) {
+    | Var(x)
+    | Constructor(x, _) => add(x)
+    | _ => ()
+    };
+    cont(e);
+  };
+  let f_pat = (cont, p: Pat.t) => {
+    switch (p.term) {
+    | Var(x)
+    | Constructor(x, _) => add(x)
+    | _ => ()
+    };
+    cont(p);
+  };
+  ignore(Exp.map_term(~f_typ, ~f_exp, ~f_pat, node));
+  SSet.elements(acc^);
+};
+
+/* compute one item's statics in isolation, its body swapped for a hole,
+   and record what it read of its ctx. a nested item computed from its
+   previous version also returns the keys its map changed at. a module's
+   member ([member]: its level) is analyzed as its module analyzes it */
 let rec calc_item =
         (
           ~settings,
           ~probe_ids=Id.Map.empty,
           ~probe_dirty: item => bool=_ => false,
           ~prev: option(item)=?,
-          /* dirty names incoming here: a module item passes them to its
-             members, or members using a changed name reuse stale maps */
-          ~dirty_vars: list(string)=[],
-          ~dirty_tnames: list(string)=[],
           ~member: option(member_level)=?,
           ~ctx_in: Ctx.t,
           node: Exp.t,
         )
-        : (item, option(list(Id.t))) =>
+        : (item, option(list(Id.t))) => {
+  let calc = (~prev=?, ctx_in) => {
+    let ((it, touched), d_reads) =
+      Ctx.recording(ctx_in, () =>
+        calc_item_in(
+          ~settings,
+          ~probe_ids,
+          ~probe_dirty,
+          ~prev,
+          ~member,
+          ~ctx_in,
+          node,
+        )
+      );
+    let d_input =
+      Option.bind(member, ~f=mc => Id.Map.find(mc.mc_inputs, it.d_id));
+    (
+      {
+        ...it,
+        d_reads,
+        d_input,
+      },
+      touched,
+    );
+  };
+  let (it, touched) = calc(~prev?, ctx_in);
+  Option.iter(
+    check_reads^,
+    ~f=check => {
+      let (saved, analyzed) = (check_reads^, last_analyzed^);
+      check_reads := None;
+      let (again, _) =
+        Ctx.untraced(() =>
+          calc(
+            Ctx.poisoned(ctx_in, it.d_reads, ~decoys=written_names(node)),
+          )
+        );
+      check_reads := saved;
+      last_analyzed := analyzed;
+      check(it, again);
+    },
+  );
+  (it, touched);
+}
+
+and calc_item_in =
+    (
+      ~settings,
+      ~probe_ids,
+      ~probe_dirty: item => bool,
+      ~prev: option(item),
+      ~member: option(member_level),
+      ~ctx_in: Ctx.t,
+      node: Exp.t,
+    )
+    : (item, option(list(Id.t))) =>
   switch (member, Option.bind(member, ~f=_ => member_of(node))) {
   | (Some(mc), Some(item)) =>
     switch (member_chain(item), member_module(~ctx=ctx_in, ~mc, item)) {
@@ -1868,8 +1719,6 @@ let rec calc_item =
         ~probe_ids,
         ~probe_dirty,
         ~prev,
-        ~dirty_vars,
-        ~dirty_tnames,
         ~ctx_in,
         ~site=Member(mc, item),
         ~binder,
@@ -1884,8 +1733,6 @@ let rec calc_item =
         ~probe_ids,
         ~probe_dirty,
         ~prev,
-        ~dirty_vars,
-        ~dirty_tnames,
         ~ctx_in,
         ~mc,
         item,
@@ -1905,8 +1752,6 @@ let rec calc_item =
         ~probe_ids,
         ~probe_dirty,
         ~prev,
-        ~dirty_vars,
-        ~dirty_tnames,
         ~ctx_in,
         ~site=Top(rebuild),
         ~binder,
@@ -1987,7 +1832,7 @@ and calc_plain_item =
         | _ => CoCtx.empty
         },
       );
-  let exports = Ctx.added_bindings(ctx_out, ctx_in).entries;
+  let exports = Ctx.added(ctx_out, ctx_in);
   /* a recursive definition's info drops its own name (the FixF patch),
      but the Let's co_ctx keeps it, and monolithic statics reads that one
      from above: a copy's recursive call uses the binding above it */
@@ -2019,12 +1864,14 @@ and calc_plain_item =
     d_node: node,
     d_ctx_in: ctx_in,
     d_ctx_seen: ctx_in,
+    /* calc_item's, once it is known */
+    d_reads: Ctx.no_reads,
+    d_input: None,
     d_map: map,
     d_error_ids: Statics.Map.error_ids(map),
     d_warning_ids: Statics.Map.warning_ids(map),
     d_exports: exports,
     d_free: free,
-    d_tfree: tfree_of_item(hollow, map),
     d_ctx_out: ctx_out,
     d_elab: elab,
     d_hole: is_tail ? None : Some(Exp.rep_id(hole)),
@@ -2056,6 +1903,7 @@ and calc_member =
     switch (Id.Map.find(mc.mc_inputs, rep)) {
     | Some(i) => i
     | None => {
+        i_module: IdTagged.ids(mc.mc_module),
         i_exported: Mod.bound_names(item),
         i_expected: [],
         i_declared: [],
@@ -2141,12 +1989,14 @@ and calc_member =
     d_node: node,
     d_ctx_in: ctx_in,
     d_ctx_seen: ctx_in,
+    /* calc_item's, once it is known */
+    d_reads: Ctx.no_reads,
+    d_input: None,
     d_map: map,
     d_error_ids: Statics.Map.error_ids(map),
     d_warning_ids: Statics.Map.warning_ids(map),
-    d_exports: Ctx.added_bindings(ctx_out, ctx_in).entries,
+    d_exports: Ctx.added(ctx_out, ctx_in),
     d_free: free,
-    d_tfree: tfree_of_item(node, map),
     d_ctx_out: ctx_out,
     d_elab: elab,
     d_hole: None,
@@ -2260,8 +2110,6 @@ and calc_module_item =
       ~probe_ids,
       ~probe_dirty: item => bool,
       ~prev: option(item),
-      ~dirty_vars: list(string),
-      ~dirty_tnames: list(string),
       ~ctx_in: Ctx.t,
       ~site: binding_site,
       /* the binding's pattern, a name plain or ascribed (bound_literal) */
@@ -2291,7 +2139,7 @@ and calc_module_item =
       ~default=[],
       ~f=ModuleHelpers.expected_members(~ctx=ctx_in, ~declared),
     );
-  let (nodes, stands, changed, mc) =
+  let (nodes, stands, mc) =
     member_level(
       ~prev=Option.map(memo, ~f=m => m.m_stands),
       ~expected,
@@ -2302,12 +2150,10 @@ and calc_module_item =
     calc_chain(
       ~settings,
       ~probe_ids,
-      ~probe_dirty=q => probe_dirty(q) || Id.Set.mem(changed, q.d_id),
+      ~probe_dirty,
       ~member=mc,
       ~keep_ctx=false,
       ~prevs=prev_members,
-      ~dirty_vars,
-      ~dirty_tnames,
       ~ctx_in,
       nodes,
     );
@@ -2433,33 +2279,13 @@ and calc_module_item =
       };
     let (d_map, touched) =
       nest_map(~prev=prev_nest, ~touched, chain_map, wrap);
-    let (errors, warnings, unused, free, tfree) =
+    let (errors, warnings, unused, free) =
       switch (top) {
-      | Some(s) => (s.s_errors, s.s_warnings, s.s_unused, s.s_free, s.s_tfree)
-      | None => ([], [], [], [], [])
+      | Some(s) => (s.s_errors, s.s_warnings, s.s_unused, s.s_free)
+      | None => ([], [], [], [])
       };
-    /* the binder's ascription is an input too, as calc_plain_item reads
-       its annotations: a retyped signature alias re-checks the members */
-    let rec asc_tnames = (p: Pat.t): list(string) =>
-      switch (p.term) {
-      | Asc(p, ann) => tvar_names(ann) @ asc_tnames(p)
-      | Parens(p)
-      | Projector(_, p) => asc_tnames(p)
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_)
-      | Wild
-      | ExplicitNonlabel
-      | Atom(_)
-      | ListLit(_)
-      | Constructor(_)
-      | Cons(_)
-      | Var(_)
-      | Tuple(_)
-      | Label(_)
-      | TupLabel(_)
-      | Ap(_) => []
-      };
+    /* the binder's ascription uses modules too, as calc_plain_item reads
+       its annotations */
     let asc_free =
       CoCtx.names(ModuleHelpers.collect_pat_type_refs(ctx_in, binder));
     /* the binding of the module's value, as the `let` or the member
@@ -2493,14 +2319,16 @@ and calc_module_item =
           d_node: node,
           d_ctx_in: ctx_in,
           d_ctx_seen: ctx_in,
+          /* calc_item's, once it is known */
+          d_reads: Ctx.no_reads,
+          d_input: None,
           d_map,
           d_error_ids: errors @ sur.u_errors,
           /* members' unused bindings (a shadowed one), as the top chain's */
           d_warning_ids: warnings @ unused @ sur.u_warnings,
-          d_exports: Ctx.added_bindings(ctx_out, ctx_in).entries,
+          d_exports: Ctx.added(ctx_out, ctx_in),
           /* the members' frees minus module-internal bindings */
           d_free: free @ asc_free,
-          d_tfree: tfree @ asc_tnames(binder),
           d_ctx_out: ctx_out,
           d_elab,
           d_hole:
@@ -2545,8 +2373,6 @@ and calc_member_chain =
       ~probe_ids,
       ~probe_dirty: item => bool,
       ~prev: option(item),
-      ~dirty_vars: list(string),
-      ~dirty_tnames: list(string),
       ~ctx_in: Ctx.t,
       ~mc: member_level,
       item: Mod.t,
@@ -2570,8 +2396,6 @@ and calc_member_chain =
       ~probe_dirty,
       ~keep_ctx=false,
       ~prevs=prev_links,
-      ~dirty_vars,
-      ~dirty_tnames,
       ~ctx_in,
       chain(e),
     );
@@ -2596,13 +2420,15 @@ and calc_member_chain =
         d_node: node,
         d_ctx_in: ctx_in,
         d_ctx_seen: ctx_in,
+        /* calc_item's, once it is known */
+        d_reads: Ctx.no_reads,
+        d_input: None,
         d_map,
         d_error_ids: s.s_errors,
         /* the links' binders are own_unused's call, as the top chain's */
         d_warning_ids: s.s_warnings @ s.s_unused,
         d_exports: [],
         d_free: s.s_free,
-        d_tfree: s.s_tfree,
         d_ctx_out: ctx_in,
         d_elab: {
           ...mc.mc_module,
@@ -2634,11 +2460,12 @@ and calc_member_chain =
   };
 }
 
-/* an item chain from [ctx_in], aligned with the previous run's [prevs] BY
-   ID, so a restructure costs the changed item plus downstream users of
-   its exports: a deleted item's names go dirty where it was, and a moved
-   one is popped aside there and recomputed whole where it lands. also
-   returns, newest first, each dropped or recomputed item's map change.
+/* an item chain from [ctx_in], each item with its version in the previous
+   run's [prevs] BY ID, wherever it was: a moved item is as good as one that
+   stayed. An item is used again if its own text and ids, what its module
+   told it, the probes in it, and every answer its check got from its ctx
+   are the same; else it is computed, its own nested chain by the same rule.
+   also returns, newest first, each dropped or recomputed item's map change.
    [keep_ctx]: a recomputed item whose exports didn't change keeps its
    old ctx_out, so the items below stay reusable as is.
    lazy analysis (world-tree A3) would plug in here: an item no view needs
@@ -2654,215 +2481,99 @@ and calc_chain =
       ~member: option(member_level)=?,
       ~keep_ctx: bool,
       ~prevs: list(item),
-      ~dirty_vars: list(string),
-      ~dirty_tnames: list(string),
       ~ctx_in: Ctx.t,
       nodes: list(Exp.t),
     )
     : (list(item), list((Id.t, delta))) => {
-  /* with no previous run nothing can be clean, so the dirty names (sorted
-     lists grown per item) go untracked */
-  let track = prevs != [];
-  let id_set = ids =>
-    List.fold_left(
-      ~f=(s, id) => Id.Set.add(s, id),
-      ~init=Id.Set.empty,
-      ids,
+  let node_ids = Id.Set.of_list(List.map(~f=Exp.rep_id, nodes));
+  /* first: an id a dropped item loses may be claimed by a computed one */
+  let dropped =
+    List.filter_map(
+      ~f=
+        (q: item) =>
+          Id.Set.mem(node_ids, q.d_id)
+            ? None : Some((q.d_id, Whole(q.d_map, None))),
+      prevs,
     );
-  let node_ids =
-    track ? id_set(List.map(~f=Exp.rep_id, nodes)) : Id.Set.empty;
-  let prev_ids =
-    track ? id_set(List.map(~f=(q: item) => q.d_id, prevs)) : Id.Set.empty;
-  let moved: ref(Id.Map.t(item)) = ref(Id.Map.empty);
-  /* q's exports leave the chain here */
-  let vacate = (q: item, dirty_vars, dirty_tnames) =>
-    seed_delta(export_delta(q.d_exports, []), dirty_vars, dirty_tnames);
-  let rec go = (ps, ns, ctx, dirty_vars, dirty_tnames, acc, changes) =>
-    switch (ps, ns) {
-    | (ps, []) =>
-      /* remaining prev items were deleted */
-      let changes =
-        List.fold_left(
-          ~f=
-            (cs, q: item) =>
-              Id.Set.mem(node_ids, q.d_id)
-                ? cs : [(q.d_id, Whole(q.d_map, None)), ...cs],
-          ~init=changes,
-          ps,
-        );
-      (List.rev(acc), changes);
-    | ([q, ...pt], _) when !Id.Set.mem(node_ids, q.d_id) =>
-      let (dirty_vars, dirty_tnames) = vacate(q, dirty_vars, dirty_tnames);
-      let changes = [(q.d_id, Whole(q.d_map, None)), ...changes];
-      go(pt, ns, ctx, dirty_vars, dirty_tnames, acc, changes);
-    | ([q, ...pt], [n, ..._])
-        when
-          q.d_id != Exp.rep_id(n)
-          && Id.Set.mem(prev_ids, Exp.rep_id(n))
-          && !Id.Map.mem(moved^, Exp.rep_id(n)) =>
-      /* the node sits deeper in prev, so q moved later: pop it aside.
-         its exports go dirty for the span it crosses; its old map stays
-         until the move-in replaces it */
-      moved := Id.Map.set(moved^, ~key=q.d_id, ~data=q);
-      let (dirty_vars, dirty_tnames) = vacate(q, dirty_vars, dirty_tnames);
-      go(pt, ns, ctx, dirty_vars, dirty_tnames, acc, changes);
-    | (ps, [n, ...nt]) =>
-      let nid = Exp.rep_id(n);
-      let (prev_it, moved_in, ps) =
-        switch (ps) {
-        | [q, ...pt] when q.d_id == nid => (Some(q), false, pt)
-        | _ =>
-          switch (Id.Map.find(moved^, nid)) {
-          | Some(q) => (Some(q), true, ps)
-          | None => (None, false, ps) /* inserted */
-          }
-        };
-      let clean =
-        switch (prev_it) {
-        | Some(q) =>
-          !moved_in
-          && head_equal(q.d_node, n)
-          && !stale(q, dirty_vars, dirty_tnames)
-          /* as it would be reused, so its ctx is this walk's */
-          && !
-               probe_dirty(
-                 phys_equal(ctx, q.d_ctx_in)
-                   ? q
-                   : {
-                     ...q,
-                     d_ctx_in: ctx,
-                   },
-               )
-        | None => false
-        };
-      switch (clean, prev_it) {
-      | (true, Some(q)) =>
-        let (it, ctx_out) =
-          phys_equal(ctx, q.d_ctx_in)
-            ? (q, q.d_ctx_out)
-            /* upstream changed only names this item doesn't use:
-               re-chain its exports without re-running statics */
-            : {
-              let ctx_out = Ctx.prepend_entries(ctx, q.d_exports);
-              (
-                {
-                  ...q,
-                  d_ctx_in: ctx,
-                  d_ctx_out: ctx_out,
-                },
-                ctx_out,
-              );
-            };
-        let incoming = shadow_filter(it.d_exports, dirty_vars);
-        let incoming_t = tshadow(it.d_exports, dirty_tnames);
-        go(
-          ps,
-          nt,
-          ctx_out,
-          incoming,
-          List.dedup_and_sort(
-            ~compare=Poly.compare,
-            ttransit(it.d_exports, ~dirty_vars=incoming, incoming_t)
-            @ incoming_t,
-          ),
-          [it, ...acc],
-          changes,
-        );
-      | _ =>
-        let (it, touched) =
-          calc_item(
-            ~settings,
-            ~probe_ids,
-            ~probe_dirty,
-            /* a moved item's ctx gained or lost the names it crossed,
-               which the dirty sets don't hold: nothing nested in it is
-               reusable */
-            ~prev=?moved_in ? None : prev_it,
-            ~dirty_vars,
-            ~dirty_tnames,
-            ~member?,
-            ~ctx_in=ctx,
-            n,
-          );
-        let (p_exports, p_map) =
-          switch (prev_it) {
-          | Some(q) => (q.d_exports, q.d_map)
-          | None => ([], Id.Map.empty)
+  let olds =
+    List.fold_left(
+      ~f=(m, q: item) => Id.Map.set(m, ~key=q.d_id, ~data=q),
+      ~init=Id.Map.empty,
+      prevs,
+    );
+  let clean = (q: item, n, ctx) =>
+    head_equal(q.d_node, n)
+    && Option.equal(
+         input_equal,
+         q.d_input,
+         Option.bind(member, ~f=mc => Id.Map.find(mc.mc_inputs, q.d_id)),
+       )
+    && (phys_equal(ctx, q.d_ctx_in) || Ctx.same_answers(ctx, q.d_reads))
+    /* as it would be reused, so its ctx is this walk's */
+    && !
+         probe_dirty(
+           phys_equal(ctx, q.d_ctx_in)
+             ? q
+             : {
+               ...q,
+               d_ctx_in: ctx,
+             },
+         );
+  let step = ((acc, ctx, olds, changes), n) => {
+    let nid = Exp.rep_id(n);
+    let prev = Id.Map.find(olds, nid);
+    /* each version is used once, were an id ever to repeat */
+    let olds = Id.Map.remove(olds, nid);
+    switch (prev) {
+    | Some(q) when clean(q, n, ctx) =>
+      Ctx.replay(ctx, q.d_reads);
+      let it =
+        phys_equal(ctx, q.d_ctx_in)
+          ? q
+          /* what changed upstream is nothing this item read: bind its
+             exports there without checking it again */
+          : {
+            ...q,
+            d_ctx_in: ctx,
+            d_ctx_out: Ctx.prepend_entries(ctx, q.d_exports),
           };
-        let changes = [
-          (
-            it.d_id,
-            switch (touched) {
-            | Some(ks) => Keys(ks, it.d_map)
-            | None => Whole(p_map, Some(it.d_map))
-            },
-          ),
-          ...changes,
-        ];
-        if (!track) {
-          go(
-            ps,
-            nt,
-            it.d_ctx_out,
-            dirty_vars,
-            dirty_tnames,
-            [it, ...acc],
-            changes,
-          );
-        } else {
-          let delta = export_delta(p_exports, it.d_exports);
-          let (it, ctx_out) =
-            switch (prev_it, delta) {
-            | (Some(q), Unchanged)
-                when keep_ctx && phys_equal(ctx, q.d_ctx_in) => (
-                {
-                  ...it,
-                  d_ctx_out: q.d_ctx_out,
-                },
-                q.d_ctx_out,
-              )
-            | _ => (it, it.d_ctx_out)
-            };
-          /* this item's exports shadow INCOMING dirty names; its own
-             delta is added after (it must not filter itself) */
-          let incoming = shadow_filter(it.d_exports, dirty_vars);
-          let incoming_t = tshadow(it.d_exports, dirty_tnames);
-          let (dirty_vars, dirty_tnames) =
-            seed_delta(delta, incoming, incoming_t);
-          /* a move changes shadowing order, so its names may resolve to a
-             different binder downstream: all its exports go dirty */
-          let (dirty_vars, dirty_tnames) =
-            moved_in
-              ? (
-                List.dedup_and_sort(
-                  ~compare=Poly.compare,
-                  names_of(it.d_exports) @ dirty_vars,
-                ),
-                List.dedup_and_sort(
-                  ~compare=Poly.compare,
-                  List.concat_map(~f=tnames_of_entry, it.d_exports)
-                  @ dirty_tnames,
-                ),
-              )
-              : (dirty_vars, dirty_tnames);
-          let dirty_tnames =
-            List.dedup_and_sort(
-              ~compare=Poly.compare,
-              ttransit(it.d_exports, ~dirty_vars, dirty_tnames) @ dirty_tnames,
-            );
-          go(
-            ps,
-            nt,
-            ctx_out,
-            dirty_vars,
-            dirty_tnames,
-            [it, ...acc],
-            changes,
-          );
+      ([it, ...acc], it.d_ctx_out, olds, changes);
+    | _ =>
+      let (it, touched) =
+        calc_item(
+          ~settings,
+          ~probe_ids,
+          ~probe_dirty,
+          ~prev?,
+          ~member?,
+          ~ctx_in=ctx,
+          n,
+        );
+      let delta =
+        switch (touched, prev) {
+        | (Some(ks), _) => Keys(ks, it.d_map)
+        | (None, Some(q)) => Whole(q.d_map, Some(it.d_map))
+        | (None, None) => Whole(Id.Map.empty, Some(it.d_map))
         };
-      };
+      let it =
+        switch (prev) {
+        | Some(q)
+            when
+              keep_ctx
+              && phys_equal(ctx, q.d_ctx_in)
+              && List.equal(Ctx.entry_equal, q.d_exports, it.d_exports) => {
+            ...it,
+            d_ctx_out: q.d_ctx_out,
+          }
+        | Some(_)
+        | None => it
+        };
+      ([it, ...acc], it.d_ctx_out, olds, [(it.d_id, delta), ...changes]);
     };
-  go(prevs, nodes, ctx_in, dirty_vars, dirty_tnames, [], []);
+  };
+  let (items, _, _, changes) =
+    List.fold_left(~f=step, ~init=([], ctx_in, olds, dropped), nodes);
+  (List.rev(items), changes);
 };
 
 /* the seed ctx must be PHYSICALLY stable across calc calls: reuse
@@ -2871,40 +2582,27 @@ let ctx0: Ctx.t = Builtins.ctx_init(Some(Operators.default_mode));
 
 /* [chain], except a Module root's members are its items (chain never
    descends into defs, so only a root Module is seen here): its nodes, and
-   the members and their level a Module root has */
-let chain_root = (~prev: option(t), e: Exp.t) => {
-  let s = strip(e);
-  switch (s.term) {
+   the members and their level a Module root has. A root inside parens or a
+   projector stays whole, as a chain does: the wrapper has info and
+   elaboration of its own */
+let chain_root = (~prev: option(t), e: Exp.t) =>
+  switch (e.term) {
   | Module(members) =>
-    let (nodes, stands, changed, mc) =
+    let (nodes, stands, mc) =
       member_level(
         ~prev=Option.bind(prev, ~f=(p: t) => p.stands),
         ~expected=[],
-        s,
+        e,
         members,
       );
-    /* the members are the root's children: a new root id (its first item
-       replaced) is a new parent for each */
-    let changed =
-      switch (prev) {
-      | Some(p) when !Id.equal(Exp.rep_id(strip(p.term)), Exp.rep_id(s)) =>
-        List.fold_left(
-          ~f=(c, m) => Id.Set.add(c, Mod.rep_id(m)),
-          ~init=changed,
-          members,
-        )
-      | _ => changed
-      };
-    (nodes, Some((members, stands, changed, mc)));
+    (nodes, Some((members, stands, mc)));
   | _ => (chain(e), None)
   };
-};
 
-/* INVARIANT down the walk: [ctx] differs from the previous run's only at
-   dirty names. a clean item (same head, d_free/d_tfree avoid the dirty
-   sets) is reused; its map may keep stale ctx entries for dirty names it
-   doesn't use (ctx_stale), sound for typing, and analyzed afresh where
-   read (refresh) */
+/* INVARIANT down the walk: an item is reused only where all it read of its
+   ctx is there as it was (Ctx.same_answers); its map may keep stale ctx
+   entries for what it didn't read (ctx_stale), sound for typing, and
+   analyzed afresh where read (refresh) */
 let calc =
     (
       ~settings,
@@ -2915,6 +2613,11 @@ let calc =
       whole: Exp.t,
     )
     : t => {
+  /* every item's check reads the settings */
+  let prev =
+    Option.filter(prev, ~f=(p: t) =>
+      phys_equal(p.settings, settings) || p.settings == settings
+    );
   last_analyzed := 0;
   summed := 0;
   let (nodes, root) = chain_root(~prev, whole);
@@ -2938,23 +2641,14 @@ let calc =
     && Id.Map.existsi(probe_delta, ~f=(~key as pid, ~data as ()) =>
          Id.Map.mem(p.d_map, pid)
        );
-  let probe_dirty =
-    switch (root) {
-    | Some((_, _, changed, _)) when !Id.Set.is_empty(changed) => (
-        p => probe_dirty(p) || Id.Set.mem(changed, p.d_id)
-      )
-    | _ => probe_dirty
-    };
   let (items, changes) =
     calc_chain(
       ~settings,
       ~probe_ids,
       ~probe_dirty,
-      ~member=?Option.map(root, ~f=((_, _, _, mc)) => mc),
+      ~member=?Option.map(root, ~f=((_, _, mc)) => mc),
       ~keep_ctx=true,
       ~prevs=Option.value_map(prev, ~default=[], ~f=(p: t) => p.items),
-      ~dirty_vars=[],
-      ~dirty_tnames=[],
       ~ctx_in=ctx0,
       nodes,
     );
@@ -2965,7 +2659,7 @@ let calc =
       ~container=[],
       ~srcs=
         switch (root) {
-        | Some((members, _, _, _)) => List.map(~f=Option.some, members)
+        | Some((members, _, _)) => List.map(~f=Option.some, members)
         | None => []
         },
       ~prev=Option.map(prev, ~f=(p: t) => (p.sums, p.merged)),
@@ -2974,10 +2668,10 @@ let calc =
     );
   let elab = Option.bind(top_sum(sums), ~f=s => s.s_elab);
   let program_elab =
-    switch (strip(whole).term) {
+    switch (whole.term) {
     | Module(_) =>
       /* mod root: its value of the members' elabs */
-      Some(module_elab(strip(whole), elab))
+      Some(module_elab(whole, elab))
     | _ => elab
     };
   /* a Module root's own info, as a whole analysis gives it: the module
@@ -2985,7 +2679,6 @@ let calc =
   let merged =
     switch (root, program_elab) {
     | (Some(_), Some(value)) =>
-      let s = strip(whole);
       let ty =
         Typ.temp(
           Sig(
@@ -3004,7 +2697,7 @@ let calc =
         | None => (CoCtx.empty, SubexpProbeTargets.empty)
         };
       let info: Info.exp = {
-        user_term: s,
+        user_term: whole,
         elab_term: value,
         ancestors: [],
         ctx: ctx0,
@@ -3014,11 +2707,11 @@ let calc =
         co_ctx,
         probe_targets:
           SubexpProbeTargets.add_self(
-            ~is_probed=Id.Map.mem(probe_ids, Exp.rep_id(s)),
-            Exp.rep_id(s),
+            ~is_probed=Id.Map.mem(probe_ids, Exp.rep_id(whole)),
+            Exp.rep_id(whole),
             wit,
           ),
-        cls: Cls.Exp(Exp.cls_of_term(s.term)),
+        cls: Cls.Exp(Exp.cls_of_term(whole.term)),
         message: Message.Exp(Default),
         warnings: [],
         syn_ty: ty,
@@ -3027,18 +2720,19 @@ let calc =
         label_sort: false,
         dot_labels: [],
       };
-      Statics.Map.add_info(IdTagged.ids(s), InfoExp(info), merged);
+      Statics.Map.add_info(IdTagged.ids(whole), InfoExp(info), merged);
     | _ => merged
     };
   {
     items,
     term: whole,
+    settings,
     probe_ids,
     merged,
     elab,
     program_elab,
     sums,
-    stands: Option.map(root, ~f=((_, stands, _, _)) => stands),
+    stands: Option.map(root, ~f=((_, stands, _)) => stands),
   };
 };
 

@@ -481,12 +481,10 @@ and uexp_to_info_map =
          it gets the single ordinary pass in ctx and no probe at all.
          Exact.
        - A function-shaped one gets the recursion probe, with its binders
-         in scope at the pattern's type (? when unannotated). When the
-         definition does not mention its own binders (its co_ctx: every
-         variable lookup records one there, and so does every type path
-         rooted at a value (collect_module_refs_in_typ), but a
-         derivation's quotes do not, so a definition holding a derivation
-         is never reused), what the ctx says about them changed nothing
+         in scope at the pattern's type (? when unannotated). When none of
+         the probe's lookups was answered by one of those binders
+         (Ctx.reads: a variable's, a type path's, a proof type's, a
+         derivation quote's), what the ctx says about them changed nothing
          the probe computed but the ctxs it recorded. So the probe IS the
          analysis the later passes would repeat, once those ctxs are given
          the later pass's tail (reuse_probe): the binders at the probe's
@@ -501,11 +499,16 @@ and uexp_to_info_map =
        is_rec, and so the elaboration (requires_fixf in let_finish), is
        unchanged. The probe starts from an empty info map, so that its map
        holds exactly the infos it added. */
-    let probe = lazy(go(~ctx=p_syn.ctx, ~ana=def_ana, def, Map.empty));
+    let probe =
+      lazy(
+        Ctx.recording(p_syn.ctx, () =>
+          go(~ctx=p_syn.ctx, ~ana=def_ana, def, Map.empty)
+        )
+      );
     let is_rec =
       fn_shaped
       && {
-        let (def_rec_probe, _, _) = Lazy.force(probe);
+        let ((def_rec_probe, _, _), _) = Lazy.force(probe);
         let rec_check_ty =
           Typ.is_syn_switch(Typ.weak_head_normalize(ctx, def_ana))
             ? def_rec_probe.elab_syn_ty : def_ana;
@@ -514,38 +517,24 @@ and uexp_to_info_map =
     let may_reuse_probe =
       fn_shaped
       && {
-        let (def_rec_probe, _, _) = Lazy.force(probe);
-        !CoCtx.has_any(def_rec_probe.co_ctx, Pat.bound_vars(p));
+        let (_, reads) = Lazy.force(probe);
+        !Ctx.answered_by(reads, Ctx.added(p_syn.ctx, ctx));
       };
     /* The probe's analysis as if run in ONTO, the ctx of the pass it
        stands for: every ctx it recorded has its tail p_syn.ctx swapped
        for ONTO's entries, in time proportional to the definition's size.
-       None if an info cannot be repaired that way, or holds a
-       derivation. */
+       None if an info cannot be repaired that way. */
     let reuse_probe = (onto: Ctx.t): option((Info.exp, Exp.t, Map.t)) => {
       open OptUtil.Syntax;
-      let (def_info, def_elab, m_def) = Lazy.force(probe);
-      let retail = Ctx.retail(~from=p_syn.ctx.entries, ~onto=onto.entries);
+      let ((def_info, def_elab, m_def), _) = Lazy.force(probe);
+      let retail = Ctx.retail(~from=p_syn.ctx, ~onto);
       let* m =
         Id.Map.fold(
           m_def,
           ~init=Some(m),
           ~f=(~key as id, ~data as info, m) => {
             let* m = m;
-            let+ info =
-              switch (info) {
-              /* A derivation's quotes look variables up without
-                 recording them in co_ctx, so the probe can't stand in */
-              | Info.InfoDrv(_) => None
-              | InfoExp(_)
-              | InfoPat(_)
-              | InfoTyp(_)
-              | InfoTPat(_)
-              | InfoMod(_)
-              | InfoSig(_)
-              | InfoMPat(_)
-              | Secondary(_) => Info.map_ctx(retail, info)
-              };
+            let+ info = Info.map_ctx(retail, info);
             Id.Map.set(m, ~key=id, ~data=info);
           },
         );
@@ -563,7 +552,7 @@ and uexp_to_info_map =
       } else {
         /* The recursive path's first pass had exactly the probe's inputs,
            so it IS the probe. */
-        let (def_base, _, _) = Lazy.force(probe);
+        let ((def_base, _, _), _) = Lazy.force(probe);
         /* Analyze pattern to incorporate def type into ctx */
         let (p_ana', _, _) =
           go_pat(
@@ -1002,7 +991,11 @@ and uexp_to_info_map =
     | Atom(c) =>
       // Replace literal if necessary due to `use` or ana
       let c =
-        Operators.replace_literal(c, Typ.is_ana_atom(ana), ctx.use_mode);
+        Operators.replace_literal(
+          c,
+          Typ.is_ana_atom(ana),
+          Ctx.use_mode(ctx),
+        );
       switch (c) {
       | Ok(c) =>
         let ty = Atom(Atom.cls_of_t(c)) |> Typ.temp;
@@ -1267,7 +1260,7 @@ and uexp_to_info_map =
         m,
       );
     | UnOp(op, e) =>
-      let op = Operators.replace_un_op(op, ctx.use_mode); // Replace op if necessary due to `use`
+      let op = Operators.replace_un_op(op, Ctx.use_mode(ctx)); // Replace op if necessary due to `use`
       /* Re-kind numeric negation by the analyzed class, else by the
          operand's own class (peeked with a discarded pass) — mirrors
          replace_literal, so `-1.5` and `let x: Float = -5` type as float
@@ -1309,7 +1302,7 @@ and uexp_to_info_map =
         );
       };
     | BinOp(op, e1, e2) =>
-      let op = Operators.replace_bin_op(op, ctx.use_mode); // Replace op if necessary due to `use`
+      let op = Operators.replace_bin_op(op, Ctx.use_mode(ctx)); // Replace op if necessary due to `use`
       let op_semantics = Operators.semantics_of_bin_op(op);
       switch (op_semantics) {
       | Undefined(msg) =>
@@ -3868,7 +3861,11 @@ and upat_to_info_map =
       )
     | Atom(c) =>
       let c =
-        Operators.replace_literal(c, Typ.is_ana_atom(ana), ctx.use_mode); // Replace literal if necessary due to `use`
+        Operators.replace_literal(
+          c,
+          Typ.is_ana_atom(ana),
+          Ctx.use_mode(ctx),
+        ); // Replace literal if necessary due to `use`
       switch (c) {
       | Ok(Nat(nat)) =>
         add(
@@ -5618,6 +5615,22 @@ let mk_impl = (~segment=None, (ana, ctx, e, probe_ids)) => {
   (m_ref^, elab);
 };
 
+/* A memoized analysis, with what it read of its ctx: a hit inside another
+   recording depends on that too. */
+type result = {
+  map: Map.t,
+  elab: Exp.t,
+  reads: Ctx.reads,
+};
+let mk_result = ((_, ctx, _, _) as key): result => {
+  let ((map, elab), reads) = Ctx.recording(ctx, () => mk_impl(key));
+  {
+    map,
+    elab,
+    reads,
+  };
+};
+
 /* Polymorphic compare and hash take 0.0 and -0.0 as equal, so a key holding
    a zero float literal (in `ana`, `ctx` or `e`) must also be told apart by
    `FloatLitBits.of_key`, the bits of every float literal: else an
@@ -5643,8 +5656,13 @@ let mk_impl = (~segment=None, (ana, ctx, e, probe_ids)) => {
    at most one result per key class, so the total stays within the 1,000
    entries bound below. */
 type float_key =
-  | NoSignedZero(Map.t, Exp.t)
-  | SignedZero(ref((FloatLitBits.t, Map.t, Exp.t)));
+  | NoSignedZero(result)
+  | SignedZero(ref((FloatLitBits.t, result)));
+
+/* The bits of a memo key. Reading its whole ctx for them is no read of the
+   result's, which brings its own. */
+let key_bits = (~ana, ~ctx, e) =>
+  Ctx.untraced(() => FloatLitBits.of_key(~ana, ~ctx, e));
 
 let bits_equal = (a: FloatLitBits.t, b: FloatLitBits.t) =>
   List.equal(Int64.equal, a.bits, b.bits)
@@ -5661,46 +5679,51 @@ let by_key =
   Core.Memo.general(
     ~hashable=Core.Hashtbl.Hashable.poly,
     ~cache_size_bound=1000,
-    ((ana, ctx, e, probe_ids)) => {
-      let bits = FloatLitBits.of_key(~ana, ~ctx, e);
-      let (m, elab) = mk_impl((ana, ctx, e, probe_ids));
+    ((ana, ctx, e, _) as key) => {
+      let bits = key_bits(~ana, ~ctx, e);
+      let result = Ctx.untraced(() => mk_result(key));
       FloatLitBits.has_signed_zero(bits)
         ? {
           missed := true;
-          SignedZero(ref((bits, m, elab)));
+          SignedZero(ref((bits, result)));
         }
-        : NoSignedZero(m, elab);
+        : NoSignedZero(result);
     },
   );
 
 /* [mk_impl], cached by [by_key] */
-let mk_memo = ((ana, ctx, exp, _) as key) =>
-  switch (
-    {
-      missed := false;
-      by_key(key);
-    }
-  ) {
-  | NoSignedZero(m, elab) => (m, elab)
-  | SignedZero(cell) =>
-    let (cached_bits, m, elab) = cell^;
-    missed^
-      /* Just computed under this key's own bits. */
-      ? {
+let mk_memo = ((ana, ctx, exp, _) as key) => {
+  let result =
+    switch (
+      {
         missed := false;
-        (m, elab);
+        by_key(key);
       }
-      : {
-        let bits = FloatLitBits.of_key(~ana, ~ctx, exp);
-        if (bits_equal(bits, cached_bits)) {
-          (m, elab);
-        } else {
-          let (m, elab) = mk_impl(key);
-          cell := (bits, m, elab);
-          (m, elab);
+    ) {
+    | NoSignedZero(result) => result
+    | SignedZero(cell) =>
+      let (cached_bits, result) = cell^;
+      missed^
+        /* Just computed under this key's own bits. */
+        ? {
+          missed := false;
+          result;
+        }
+        : {
+          let bits = key_bits(~ana, ~ctx, exp);
+          if (bits_equal(bits, cached_bits)) {
+            result;
+          } else {
+            let result = Ctx.untraced(() => mk_result(key));
+            cell := (bits, result);
+            result;
+          };
         };
-      };
-  };
+    };
+  /* computed now or before, the result's reads are asked here */
+  Ctx.replay(ctx, result.reads);
+  (result.map, result.elab);
+};
 
 /* [f], or nothing with statics off */
 let statics_gated =

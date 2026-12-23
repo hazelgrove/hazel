@@ -17,7 +17,7 @@ let alias = (name: string, atom: Atom.cls, ctx: Ctx.t): Ctx.t => {
 
 let type_entries_kept = (ctx: Ctx.t): list(string) =>
   List.filter_map(
-    Ctx.filter_shadowed(ctx).entries,
+    Ctx.entries(Ctx.filter_shadowed(ctx)),
     ~f=
       fun
       | Ctx.TVarEntry({ name, kind: Singleton(def), _ }) =>

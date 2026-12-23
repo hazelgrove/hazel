@@ -52,11 +52,19 @@ let filter_names = (pred: Var.t => bool, co_ctx: t): t =>
   VarMap.filter(((name, _)) => pred(name), co_ctx);
 
 let mk = (ctx_before: Ctx.t, ctx_after, co_ctx: t): t => {
-  let added_bindings = Ctx.added_bindings(ctx_after, ctx_before);
-  filter_names(
-    name => Option.is_none(Ctx.lookup_var(added_bindings, name)),
-    co_ctx,
-  );
+  let bound =
+    Ctx.added(ctx_after, ctx_before)
+    |> List.filter_map(
+         ~f=
+           fun
+           | Ctx.VarEntry({ name, _ }) => Some(TyVar.written(name))
+           | ConstructorEntry(_)
+           | TVarEntry(_)
+           | LivelitEntry(_) => None,
+       )
+    |> String.Set.of_list;
+  Set.is_empty(bound)
+    ? co_ctx : filter_names(name => !Set.mem(bound, name), co_ctx);
 };
 
 /* Merge co-contexts, combining entry lists for the same variable name. */

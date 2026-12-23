@@ -33,3 +33,12 @@
  (modes js)
  (preprocess
   (pps js_of_ocaml-ppx)))
+
+; Not part of the report: run by hand, before and after a change to
+; DefStatics.
+
+(executable
+ (name per_item)
+ (modules per_item)
+ (libraries haz3lcore unix)
+ (modes js))

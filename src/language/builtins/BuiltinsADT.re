@@ -769,7 +769,7 @@ let constructors: Ctx.t = {
 };
 
 let builtins = Option.builtins;
-let constructor_entries = constructors.entries @ types;
+let constructor_entries = Ctx.entries(constructors) @ types;
 
 /* Build an Ord-returning compare builtin from an Atom.compare_entry, the
  * same way of_atom_builtin handles atom-to-atom conversions. */

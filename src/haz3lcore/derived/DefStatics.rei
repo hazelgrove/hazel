@@ -1,9 +1,9 @@
 open Language;
 
 /* whole-program statics per top-level item (body replaced by a hole)
-   with chained ctxs: an edit recomputes the edited item plus downstream
-   items that mention a name whose export changed (d_free for expression
-   names, d_tfree for type-side ones). unused-binding warnings are
+   with chained ctxs: an edit recomputes the edited item plus the items
+   whose check asked its ctx something that is answered differently now
+   (d_reads, recorded by Ctx as it answers). unused-binding warnings are
    computed across items, since an item alone can't see its later uses.
    what the items add up to (a chain's merged map, its roots' suffix
    patches, its aggregates) is kept between calcs and updated where items
@@ -14,14 +14,19 @@ type item = {
   d_node: Exp.t,
   d_ctx_in: Ctx.t,
   /* the ctx its map was analyzed in: a reused item's d_ctx_in can differ
-     at entries it doesn't use (ctx_stale) */
+     at entries it didn't read (ctx_stale) */
   d_ctx_seen: Ctx.t,
+  /* what its check asked of its ctx, that of the items inside it included */
+  d_reads: Ctx.reads,
+  /* a member's: what its module told it, beside its ctx */
+  d_input: option(member_input),
   d_map: Statics.Map.t,
   d_error_ids: list(Id.t),
   d_warning_ids: list(Id.t), /* never its top-level binders (own_unused) */
   d_exports: list(Ctx.entry),
-  d_free: list(string), /* free expression vars of pat+def */
-  d_tfree: list(string), /* type-side names the item depends on */
+  /* free expression vars of pat+def, for unused-binding warnings: what the
+     item depends on is d_reads */
+  d_free: list(string),
   d_ctx_out: Ctx.t,
   d_elab: Exp.t, /* elaboration of the hollow item; a member's, its module of it */
   d_hole: option(Id.t), /* the body hole's id (None: trailing exp, member) */
@@ -52,8 +57,9 @@ and sum = {
   s_elab: option(Exp.t), /* None on an unexpected elab shape */
   /* the root's synthesized types (elab_syn_ty, syn_ty), a member's None */
   s_syn: option((Typ.t, Typ.t)),
+  /* what summing asked of the item's ctx */
+  s_reads: Ctx.reads,
   s_free: list(string),
-  s_tfree: list(string),
   s_holes: bool, /* a real hole at or below */
   s_errors: list(Id.t),
   s_warnings: list(Id.t),
@@ -74,13 +80,14 @@ and memo = {
   m_sig: Typ.t,
   m_sur: sur,
 }
-/* members' chain nodes (stand_in) by rep id, each with its source and
-   what its analysis read from the module (member_input) */
-and stands = Id.Map.t((Mod.t, Exp.t, member_input))
+/* members' chain nodes (stand_in) by rep id, each with its source */
+and stands = Id.Map.t((Mod.t, Exp.t))
 /* what a member's analysis reads from its module beyond its ctx: the
-   names it exports (those no later member rebinds), the signature's
-   expectations that can bear on it, and the module's declared types */
+   module's ids (its parent), the names it exports (those no later member
+   rebinds), the signature's expectations that can bear on it, and the
+   module's declared types */
 and member_input = {
+  i_module: list(Id.t),
   i_exported: list(Var.t),
   i_expected: list(Sig.member),
   i_declared: list(Var.t),
@@ -96,6 +103,7 @@ and sur = {
   u_input: option(member_input), /* a member's */
   u_map: Statics.Map.t, /* scaffolding removed */
   u_elab: Exp.t,
+  u_reads: Ctx.reads,
   u_ctx_out: Ctx.t,
   u_hole: Id.t,
   /* the holes standing for the def and what follows, whose uses are none */
@@ -108,6 +116,7 @@ and sur = {
 type t = {
   items: list(item),
   term: Exp.t, /* the whole term these items were computed from */
+  settings: CoreSettings.t,
   probe_ids: Id.Map.t(unit),
   merged: Statics.Map.t, /* union of the items' maps, kept incrementally */
   /* each item's elab grafted into its predecessor's body hole: recursion
@@ -128,7 +137,7 @@ let strip: Exp.t => Exp.t;
 let entry_name: Ctx.entry => string;
 
 /* Whether an item's infos were analyzed in a ctx other than its own: it was
-   reused across an upstream change to entries it doesn't use. */
+   reused across an upstream change to entries it didn't read. */
 let ctx_stale: item => bool;
 
 /* CoCtx.union([a, b]) in a pass over each, where [b]'s names are unique. */
@@ -179,6 +188,11 @@ let cached: Exp.t => option(t);
 let head_compares: ref(int);
 let last_analyzed: ref(int);
 let summed: ref(int);
+
+/* Set by tests to check that an item's reads are all it depends on: called
+   with each item computed, and with the same computed again where all it
+   did not read is replaced (Ctx.poisoned). */
+let check_reads: ref(option((item, item) => unit));
 
 /* Set by the test runner to check each calc_auto result. */
 let after_calc: ref(option((CoreSettings.t, t) => unit));

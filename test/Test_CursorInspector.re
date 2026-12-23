@@ -179,7 +179,7 @@ let binder = (infos: list(Info.t), name: string, ~shadows: bool): Id.t =>
         when String.equal(n, name) =>
       Bool.equal(
         shadows,
-        List.exists(ctx.entries, ~f=entry =>
+        List.exists(Ctx.entries(ctx), ~f=entry =>
           switch (entry) {
           | TVarEntry({ name: x, _ }) =>
             String.equal(TyVar.written(x), name)

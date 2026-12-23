@@ -899,51 +899,6 @@ let bind_var =
   );
 };
 
-/* The type variable that `x`, written where ctx is in scope, refers to:
-   the latest one bound under that written name. A name that is not as
-   written, a binding's own or a renaming, refers to itself. None when
-   nothing in ctx is bound under `x`. */
-let lookup_written = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) => {
-  let refers_to = (name: TyVar.t) =>
-    switch (TyVar.as_written(x)) {
-    | Some(written) => String.equal(TyVar.written(name), written)
-    | None => TyVar.equal(name, x)
-    };
-  List.find_map(
-    ctx.entries,
-    ~f=
-      fun
-      | Ctx.TVarEntry({ name, _ }) when refers_to(name) => Some(name)
-      | TVarEntry(_)
-      | VarEntry(_)
-      | ConstructorEntry(_)
-      | LivelitEntry(_) => None,
-  );
-};
-
-/* The binding that `x`, written where ctx is in scope as the root of a
-   path (`x` in `x.T`), refers to: the newest type or value of its name,
-   as it is bound. None for a name nothing binds. A name that is not as
-   written refers to itself. */
-let lookup_root = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) =>
-  switch (TyVar.as_written(x)) {
-  | None => Some(x)
-  | Some(written) =>
-    List.find_map(
-      ctx.entries,
-      ~f=
-        fun
-        | Ctx.TVarEntry({ name, _ })
-        | VarEntry({ name, _ })
-            when String.equal(TyVar.written(name), written) =>
-          Some(name)
-        | VarEntry(_)
-        | ConstructorEntry(_)
-        | TVarEntry(_)
-        | LivelitEntry(_) => None,
-    )
-  };
-
 /* What a written name inside a type may refer to before anything ctx
    binds, the innermost first: the type's own binders, each of which a
    reference numbers whether or not it binds a name, and the members of
@@ -1004,7 +959,7 @@ let rec resolve_locals = (locals: list(local), ctx: Ctx.t, ty: t): t =>
           switch (local(~root=false, x)) {
           | Some(name) => Var(name) |> rewrap
           | None =>
-            switch (lookup_written(ctx, x)) {
+            switch (Ctx.lookup_written(ctx, x)) {
             | Some(name) => Var(name) |> rewrap
             | None => ty
             }
@@ -1013,7 +968,7 @@ let rec resolve_locals = (locals: list(local), ctx: Ctx.t, ty: t): t =>
           let name =
             switch (local(~root=true, x)) {
             | Some(name) => Some(name)
-            | None => lookup_root(ctx, x)
+            | None => Ctx.lookup_root(ctx, x)
             };
           let root =
             switch (name) {
@@ -1225,7 +1180,7 @@ let show_vars_in =
   let meant = (ctx, x) => {
     let written = TyVar.of_written(TyVar.written(x));
     Option.is_some(Ctx.lookup_var_named(ctx, x))
-      ? lookup_root(ctx, written) : lookup_written(ctx, written);
+      ? Ctx.lookup_root(ctx, written) : Ctx.lookup_written(ctx, written);
   };
   /* Whether x's written name, read where ctx is in scope, means x. Of the
      names nothing binds that share a written name, the one written as is
@@ -2305,7 +2260,7 @@ let rec project_sigs = (ty: t): t =>
 
 let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t =>
   switch (
-    Ctx.added_bindings(inner, outer).entries
+    Ctx.added(inner, outer)
     |> List.filter_map(
          ~f=
            fun

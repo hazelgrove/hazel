@@ -82,7 +82,7 @@ let ctx_view = (~globals, ctx: Language.Ctx.t): Node.t =>
       ctx
       |> Language.Ctx.filter_shadowed
       |> Language.Ctx.filter_stepper_filter_variables
-      |> (x => x.entries)
+      |> Language.Ctx.entries
       |> List.rev,
     ),
   );
@@ -91,7 +91,7 @@ let ctx_sorts_view = (~globals, ci: Language.Statics.Info.t) =>
   Language.Info.ctx_of(ci)
   |> Language.Ctx.filter_shadowed
   |> Language.Ctx.filter_stepper_filter_variables
-  |> (x => x.entries)
+  |> Language.Ctx.entries
   |> List.rev
   |> List.map(~f=context_entry_view(~globals));
 

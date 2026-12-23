@@ -1,0 +1,500 @@
+open Alcotest;
+open Haz3lcore;
+open Language;
+
+/* What an item's check read of its ctx (Ctx.reads) is what it depends on:
+   an edit re-checks an item when an answer changed, and nothing it did not
+   read can change its result. */
+
+let settings = CoreSettings.on;
+
+/* === each edit of a program gives what checking it from nothing gives === */
+
+let edited = (~keep_id=true, ~at=`First, needle, repl, seg) =>
+  switch (CorpusUtil.edit_token(~at, ~keep_id, ~needle, ~repl, seg)) {
+  | (seg, true) => seg
+  | (_, false) => fail("no token " ++ needle)
+  };
+
+/* [term]: from the program's, for syntax that has no concrete form */
+let same_as_fresh =
+    (~at=?, ~term=Fn.id, ~analyzed=?, src, needle, repl, errors, ()) => {
+  let calc = (~prev=?, seg) =>
+    DefStatics.calc(~settings, ~prev?, term(MakeTerm.Incr.term_of(seg)));
+  let seg = CorpusUtil.seg_of(src);
+  let before = calc(seg);
+  let after = calc(~prev=before, edited(~at?, needle, repl, seg));
+  Option.iter(analyzed, ~f=n =>
+    check(int, "items checked", n, DefStatics.last_analyzed^)
+  );
+  let (was, is) = errors;
+  let count = t => List.length(DefStatics.all_error_ids(t));
+  check(int, "errors before", was, count(before));
+  check(int, "errors after", is, count(after));
+  check(
+    list(string),
+    "as from nothing",
+    [],
+    DefStaticsCheck.delta_diffs(~settings, ~prev=before, after)
+    @ DefStaticsCheck.divergences(~settings, after),
+  );
+};
+
+/* derivations have no concrete form here: quoted_p stands for one that
+   quotes p, quoted_hole for one that quotes nothing yet */
+let quoting = (term: Exp.t): Exp.t =>
+  Exp.map_term(
+    ~f_exp=
+      (cont, e: Exp.t) => {
+        let quote = (d: Drv.Exp.term): Exp.t => {
+          ...e,
+          term: DrvQuote(Exp(Drv.Exp.fresh(d)), Exp),
+        };
+        switch (e.term) {
+        | Var("quoted_p") => quote(Quote("p"))
+        | Var("quoted_hole") => quote(ExpHole)
+        | _ => cont(e)
+        };
+      },
+    term,
+  );
+
+let edit_case = (name, test) => test_case(name, `Quick, test);
+let edits = [
+  /* a type two modules away */
+  edit_case(
+    "the alias inside a module's type member",
+    same_as_fresh(
+      "type A = Int in module M = { type T = A } in let x : M.T = 1 in x",
+      "Int",
+      "String",
+      (0, 1),
+    ),
+  ),
+  edit_case(
+    "an alias of the member",
+    same_as_fresh(
+      "type A = Int in module M = { type T = A } in type B = M.T in let x : B = 1 in x",
+      "Int",
+      "String",
+      (0, 1),
+    ),
+  ),
+  edit_case(
+    "an alias of the module",
+    same_as_fresh(
+      "type A = Int in module M = { type T = A } in module N = M in let x : N.T = 1 in x",
+      "Int",
+      "String",
+      (0, 1),
+    ),
+  ),
+  edit_case(
+    "the labels a member's type gives a tuple",
+    same_as_fresh(
+      "type A = (a = Int) in module M = { type U = A } in let x : M.U = 1 in x",
+      "a",
+      "b",
+      (0, 0),
+    ),
+  ),
+  edit_case(
+    "the mode a member's type gives operators",
+    same_as_fresh(
+      "type A = Int in module M = { type T = A } in use M.T in 1 + 2",
+      "Int",
+      "Float",
+      (0, 0),
+    ),
+  ),
+  edit_case(
+    "a module in a module",
+    same_as_fresh(
+      "type T = Int in module M = { module N = { type X = T } } in let x : M.N.X = 1 in let y = x + 1 in y",
+      "Int",
+      "Bool",
+      (0, 2),
+    ),
+  ),
+  /* a value whose type names a module its user does not */
+  edit_case(
+    "a value of a module's type",
+    same_as_fresh(
+      "module M = { type T = Int } in let x : M.T = 1 in let y = x + 1 in y",
+      "Int",
+      "String",
+      (0, 2),
+    ),
+  ),
+  edit_case(
+    "a value of a shadowed module's type",
+    same_as_fresh(
+      "module M = { type T = Int } in let x : M.T = 1 in module M = { let z = 0 } in let y = x + 1 in y",
+      "Int",
+      "String",
+      (0, 2),
+    ),
+  ),
+  /* what a signature expects of a member */
+  edit_case(
+    "a type the signature gives a member's type",
+    same_as_fresh(
+      "type A = Int in module M : { type T = A } = { type T = Int } in M",
+      "Int",
+      "String",
+      (0, 1),
+    ),
+  ),
+  edit_case(
+    "a type the signature gives a member",
+    same_as_fresh(
+      "type A = (Int, ?) in module M : { let x : A } = { let x = (1, 2) } in M",
+      "Int",
+      "String",
+      (0, 1),
+    ),
+  ),
+  edit_case(
+    "labels the signature gives a member",
+    same_as_fresh(
+      "type A = (a = Int, b = ?) in module M : { let x : A } = { let x = (1, \"hi\") } in M",
+      "a",
+      "c",
+      (0, 0),
+    ),
+  ),
+  /* look-ups no free variable tells of */
+  edit_case(
+    "a variable in a proof type",
+    same_as_fresh(
+      "let x = 1 in type P = proof_of x == 1 end in 0",
+      "1",
+      "true",
+      (0, 1),
+    ),
+  ),
+  edit_case(
+    "a variable in an annotation's proof type",
+    same_as_fresh(
+      "let x = 1 in let f : proof_of x == 1 end -> Int = fun p -> 0 in f",
+      "1",
+      "true",
+      (0, 1),
+    ),
+  ),
+  edit_case(
+    "a variable in a proof object",
+    same_as_fresh(
+      "let x = 1 in let p = proof_object x + 1 == 2 end in p",
+      "1",
+      "true",
+      (0, 1),
+    ),
+  ),
+  edit_case(
+    "a variable in a derivation's quote",
+    same_as_fresh(
+      ~term=quoting,
+      "let p = 1 in quoted_p",
+      "1",
+      "quoted_hole",
+      (1, 0),
+    ),
+  ),
+  /* the root and a signature's odd names */
+  edit_case(
+    "a module literal in parentheses",
+    same_as_fresh("({ let x = 1 })", "1", "true", (0, 0)),
+  ),
+  edit_case(
+    "a type member with a base type's name",
+    same_as_fresh(
+      "module M : { type Int = String } = { type Int = String } in M",
+      "String",
+      "Bool",
+      (3, 3),
+    ),
+  ),
+  /* the answer "nothing" */
+  edit_case(
+    "a name bound where there was none",
+    same_as_fresh("let y = 1 in let z = x in z", "y", "x", (1, 0)),
+  ),
+  edit_case(
+    "a constructor bound where there was none",
+    same_as_fresh("type T = +A in let z = B in z", "A", "B", (1, 0)),
+  ),
+];
+
+/* === and no more is checked again than has to be === */
+
+let counts = [
+  edit_case(
+    "a new use of an old name leaves the others alone",
+    same_as_fresh(
+      ~analyzed=1,
+      "type A = Int in type B = Bool in let x : A = 1 in let y : B = true in 0",
+      ~at=`Last,
+      "0",
+      "x",
+      (0, 0),
+    ),
+  ),
+  edit_case(
+    "a type's users, and theirs, but nobody else",
+    same_as_fresh(
+      ~analyzed=3,
+      "type A = Int in let x : A = 1 in let y = 2 in let z = x in 0",
+      "Int",
+      "Bool",
+      (0, 1),
+    ),
+  ),
+];
+
+/* === a definition is checked as if its probe had never been === */
+
+/* a proof type that mentions the definition it is in: the recursion probe
+   reads it at an unknown type */
+let probes = () => {
+  let errors = src => {
+    let (map, _) =
+      Statics.mk_unmemoized(
+        settings,
+        DefStatics.ctx0,
+        EditSession.parse(src),
+      );
+    List.length(Statics.Map.error_ids(map));
+  };
+  let with_ = extra =>
+    "let m = fun (x : Int) -> "
+    ++ extra
+    ++ "type P = proof_of m == 2 end in x in m";
+  check(
+    bool,
+    "a function compared with a number",
+    true,
+    errors(with_("")) > 0,
+  );
+  check(
+    int,
+    "with and without a use of it beside",
+    errors(with_("let _ = m in ")),
+    errors(with_("")),
+  );
+};
+
+/* === what an item did not read changes nothing === */
+
+/* [f] with every item it computes computed again among poisoned entries;
+   how many there were, and how the results differ */
+let poisoning = (f: unit => unit): (int, list(string)) => {
+  let n = ref(0);
+  let out = ref([]);
+  DefStatics.check_reads :=
+    Some(
+      (it, again) => {
+        incr(n);
+        let note = s => out := [Id.str8(it.d_id) ++ ": " ++ s, ...out^];
+        if (!Ctx.repeatable(it.d_reads)) {
+          note("read a whole ctx");
+        };
+        let own = DefStaticsCheck.ids_in(it.d_node);
+        let mine = ids =>
+          List.filter(~f=Stdlib.Hashtbl.mem(own), ids)
+          |> List.sort(~compare=Id.compare);
+        if (!List.equal(Ctx.entry_equal, it.d_exports, again.d_exports)) {
+          note("other exports");
+        };
+        if (!
+              List.equal(
+                Id.equal,
+                mine(it.d_error_ids),
+                mine(again.d_error_ids),
+              )) {
+          note("other errors");
+        };
+        Id.Map.iteri(it.d_map, ~f=(~key as id, ~data as a) =>
+          if (Stdlib.Hashtbl.mem(own, id)) {
+            switch (Id.Map.find(again.d_map, id)) {
+            | None => note("no info " ++ Id.str8(id))
+            | Some(b) =>
+              Option.iter(DefStaticsCheck.differ(~types=true, a, b), ~f=d =>
+                note(d ++ " at " ++ Cls.show(Info.cls_of(a)))
+              )
+            };
+          }
+        );
+      },
+    );
+  Exn.protect(~f, ~finally=() => DefStatics.check_reads := None);
+  (n^, List.rev(out^));
+};
+let unread_is_unused = (~min, name, f) => {
+  let (n, diffs) = poisoning(f);
+  check(list(string), name, [], List.take(diffs, 8));
+  check(bool, name ++ ": some items", true, n >= min);
+};
+
+let cold = (term): unit => ignore(DefStatics.calc(~settings, term));
+let poisoned_corpus = (part, ()) =>
+  List.iteri(CorpusUtil.slide_corpus(), ~f=(i, (path, src)) =>
+    if (i mod 4 == part) {
+      Option.iter(CorpusUtil.parse(src), ~f=seg =>
+        unread_is_unused(~min=1, path, () =>
+          cold(MakeTerm.Incr.term_of(seg))
+        )
+      );
+    }
+  );
+let poisoned_mega = () =>
+  unread_is_unused(~min=100, "mega-1k", () =>
+    cold(MakeTerm.Incr.term_of(CorpusUtil.mega_seg("mega-1k.hz")))
+  );
+
+/* the check itself: a read that goes unrecorded is found */
+let poison_is_found = () => {
+  let read = ref(true);
+  let ctx =
+    Typ.bind_var(
+      DefStatics.ctx0,
+      ~name="x",
+      ~id=Id.mk(),
+      ~typ=Typ.temp(Atom(Int)),
+      (),
+    )
+    |> fst;
+  let ask = ctx => {
+    let look = () => Ctx.lookup_var(ctx, "x");
+    let look = read^ ? look() : Ctx.untraced(look);
+    Option.map(look, ~f=(v: Ctx.var_entry) => Typ.show(v.typ));
+  };
+  let unchanged = () => {
+    let (was, reads) = Ctx.recording(ctx, () => ask(ctx));
+    let poisoned = Ctx.poisoned(ctx, reads, ~decoys=["x"]);
+    Option.equal(String.equal, was, ask(poisoned));
+  };
+  check(bool, "recorded: the same", true, unchanged());
+  read := false;
+  check(bool, "unrecorded: another", false, unchanged());
+};
+
+/* === random sessions of edits === */
+
+exception Differs(string);
+
+let session = (~edits, ~poison, seed): unit => {
+  let r = Random.State.make([|seed|]);
+  let compare_to_fresh = (~prev=?, was, p: EditSession.program) => {
+    let t = DefStatics.calc(~settings, ~prev?, EditSession.term(p));
+    let diffs =
+      switch (
+        DefStaticsCheck.delta_diffs(~settings, ~prev?, t)
+        @ DefStaticsCheck.divergences(~settings, ~cold=false, t)
+      ) {
+      | [] => []
+      | diffs => List.take(diffs, 6)
+      };
+    if (!List.is_empty(diffs)) {
+      raise(
+        Differs(
+          Printf.sprintf(
+            "seed %d\n  before: %s\n  after:  %s\n  %s",
+            seed,
+            was,
+            EditSession.show(p),
+            String.concat(~sep="\n  ", diffs),
+          ),
+        ),
+      );
+    };
+    t;
+  };
+  let run = () => {
+    let p = EditSession.program(r);
+    let t = compare_to_fresh("", p);
+    ignore(
+      List.fold_left(
+        List.init(edits, ~f=Fn.id),
+        ~init=(p, t),
+        ~f=((p, prev), _) => {
+          let p' = EditSession.edit(r, p);
+          (p', compare_to_fresh(~prev, EditSession.show(p), p'));
+        },
+      ),
+    );
+  };
+  if (poison) {
+    let (_, diffs) = poisoning(run);
+    if (!List.is_empty(diffs)) {
+      raise(
+        Differs(
+          Printf.sprintf(
+            "seed %d, poisoned\n  %s",
+            seed,
+            String.concat(~sep="\n  ", List.take(diffs, 8)),
+          ),
+        ),
+      );
+    };
+  } else {
+    run();
+  };
+};
+
+/* EDIT_SESSIONS=from-to runs those seeds instead, reporting every failure */
+let sessions = (~poison, from, upto, ()) => {
+  let (from, upto) =
+    switch (
+      Option.map(
+        Stdlib.Sys.getenv_opt("EDIT_SESSIONS"),
+        ~f=String.split(~on='-'),
+      )
+    ) {
+    | Some([a, b]) => (Int.of_string(a), Int.of_string(b))
+    | Some(_)
+    | None => (from, upto)
+    };
+  let failed =
+    List.range(from, upto, ~stop=`inclusive)
+    |> List.filter_map(~f=seed =>
+         switch (session(~edits=10, ~poison, seed)) {
+         | () => None
+         | exception (Differs(s)) => Some(s)
+         }
+       );
+  List.iter(~f=s => Stdlib.print_endline(s), failed);
+  check(int, "sessions that differ", 0, List.length(failed));
+};
+
+let tests = [
+  ("DefStaticsReads", edits @ counts),
+  (
+    "DefStaticsReads.Complete",
+    [
+      test_case("a definition in its own proof type", `Quick, probes),
+      test_case("an unrecorded read is found", `Quick, poison_is_found),
+      test_case("slides, 1 of 4", `Slow, poisoned_corpus(0)),
+      test_case("slides, 2 of 4", `Slow, poisoned_corpus(1)),
+      test_case("slides, 3 of 4", `Slow, poisoned_corpus(2)),
+      test_case("slides, 4 of 4", `Slow, poisoned_corpus(3)),
+      test_case("a 1,000-line program", `Slow, poisoned_mega),
+    ],
+  ),
+  (
+    "DefStaticsReads.Sessions",
+    [
+      test_case("random edits", `Quick, sessions(~poison=false, 1, 15)),
+      test_case(
+        "random edits, every item poisoned",
+        `Quick,
+        sessions(~poison=true, 101, 110),
+      ),
+      test_case(
+        "more random edits",
+        `Slow,
+        sessions(~poison=false, 1000, 1100),
+      ),
+    ],
+  ),
+];

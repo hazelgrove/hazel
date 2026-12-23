@@ -528,7 +528,7 @@ let open_signatures_of = (term: Exp.t): list(string) => {
       ),
     );
   let check_ctx = (where, ctx: Language.Ctx.t) =>
-    List.iter(ctx.entries, ~f=entry =>
+    List.iter(Language.Ctx.entries(ctx), ~f=entry =>
       switch (entry) {
       | VarEntry({ typ, _ })
       | ConstructorEntry({ typ, _ }) => check(where ++ " context", typ)
