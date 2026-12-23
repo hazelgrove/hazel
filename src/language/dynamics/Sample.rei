@@ -182,13 +182,19 @@ module Selection: {
      the whole program's samples. */
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type below =
-    | Coordinated(option(span_ref), CallStack.t)
+    | Coordinated({
+        pick: option(span_ref),
+        root: CallStack.t,
+        path: CallStack.t,
+      })
     | PerLine;
   let below_of:
     (~cursor: Focus.t, ~probe_id: Util.Id.t, Util.Id.Map.t(list(t))) => below;
   let most_aligned_index:
     (~ap_id: option(Util.Id.t), ~below: below, Focus.t, list(t)) =>
     option(int);
+  /* The sample at that index, or, if there is none, the one that a click or an
+     arrow on the line goes to: the nearest to where you are. */
   let most_aligned_sample:
     (~ap_id: option(Util.Id.t), ~below: below, ~cursor: Focus.t, list(t)) =>
     option(t);

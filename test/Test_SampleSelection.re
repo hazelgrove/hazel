@@ -637,7 +637,12 @@ let intent_preservation_tests = [
         Some(1),
         Sample.Selection.most_aligned_index(
           ~ap_id=None,
-          ~below=Sample.Selection.Coordinated(None, [frame(id_a)]),
+          ~below=
+            Sample.Selection.Coordinated({
+              pick: None,
+              root: [frame(id_a)],
+              path: [frame(id_a)],
+            }),
           cursor,
           [at_b, at_a],
         ),

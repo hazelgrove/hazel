@@ -1135,10 +1135,10 @@ module Selection = {
       ),
     ) =
     ref(None);
-  /* The path under `cursor` and the coordinated choice. */
+  /* The root and the path under `cursor`, and the coordinated choice. */
   let coordinated =
       (~cursor: Focus.t, all: Id.Map.t(list(t)))
-      : (CallStack.t, Id.Map.t(span_ref)) => {
+      : (CallStack.t, CallStack.t, Id.Map.t(span_ref)) => {
     let (root, path) = alignment_path(cursor, all);
     switch (coordinated_memo^) {
     | Some((a, r, p, chosen))
@@ -1147,33 +1147,42 @@ module Selection = {
           && CallStack.equal(r, root)
           /* the choice also reads the path's functions */
           && CallStack.equal_with_functions(p, path) => (
+        root,
         path,
         chosen,
       )
     | _ =>
       let chosen = coordinated_below(~root, ~path, all);
       coordinated_memo := Some((all, root, path, chosen));
-      (path, chosen);
+      (root, path, chosen);
     };
   };
 
   /* How a line with no sample on the sightline picks one.
-   * - Coordinated(pick, path): this probe's sample in the
+   * - Coordinated({pick, root, path}): this probe's sample in the
    *   coordinated choice (coordinated_below), if it has one; otherwise the
-   *   line shows ⊖. The choice was made under `path`
+   *   line shows ⊖. The choice was made under `root` and `path`
    *   (alignment_path), which the line's own alignment reads too.
    * - PerLine: the line's first related sample, chosen on its own. Only
    *   for callers without the whole program's samples. */
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type below =
-    | Coordinated(option(span_ref), CallStack.t)
+    | Coordinated({
+        pick: option(span_ref),
+        root: CallStack.t,
+        path: CallStack.t,
+      })
     | PerLine;
 
   /* This probe's place in the coordinated choice under `cursor`. */
   let below_of =
       (~cursor: Focus.t, ~probe_id: Id.t, all: Id.Map.t(list(t))): below => {
-    let (path, chosen) = coordinated(~cursor, all);
-    Coordinated(Id.Map.find(chosen, probe_id), path);
+    let (root, path, chosen) = coordinated(~cursor, all);
+    Coordinated({
+      pick: Id.Map.find(chosen, probe_id),
+      root,
+      path,
+    });
   };
 
   /* Find the sample most aligned with the sightline.
@@ -1233,7 +1242,7 @@ module Selection = {
      * line, clicked under the pin. */
     let ref_on_path = (r: option(span_ref)): bool =>
       switch (below, r) {
-      | (Coordinated(_, path), Some(r)) =>
+      | (Coordinated({ path, _ }), Some(r)) =>
         let r_ids = CallStack.ids_of_stack(r.stack);
         !
           List.is_suffix(
@@ -1274,7 +1283,7 @@ module Selection = {
        re-entry and skip shadowed samples; PerLine keeps the old reading. */
     let path =
       switch (below) {
-      | Coordinated(_, path) => path
+      | Coordinated({ path, _ }) => path
       | PerLine => cursor.call_stack
       };
     let path_ids = CallStack.ids_of_stack(path);
@@ -1292,7 +1301,7 @@ module Selection = {
       };
     let coordinated_pick =
       switch (below) {
-      | Coordinated(pick, _) => by_ref(pick)
+      | Coordinated({ pick, _ }) => by_ref(pick)
       | PerLine => None
       };
     let suffix_scan = (stack: CallStack.t): option(int) =>
@@ -1322,7 +1331,7 @@ module Selection = {
       let here = Focus.shown_stack(cursor);
       switch (below) {
       /* the same, in the frames of this run */
-      | Coordinated(_, path) =>
+      | Coordinated({ path, _ }) =>
         List.drop(path, List.length(path) - List.length(here))
       | PerLine => here
       };
@@ -1423,9 +1432,9 @@ module Selection = {
     result;
   };
 
-  /* Find sample most aligned with the sightline (returns the sample
-   * rather than the index). Used by ArrowUp/Down navigation and probe
-   * click alignment. Same suffix-scan logic as most_aligned_index. */
+  /* The sample that a line shows, or, if it shows ⊖, the one that a click or an
+   * arrow on it goes to: the first under the root, else under the nearest call
+   * around the root, which at the top level is the first of all. */
   let most_aligned_sample =
       (
         ~ap_id: option(Id.t),
@@ -1434,13 +1443,24 @@ module Selection = {
         samples: list(t),
       )
       : option(t) =>
-    switch (samples) {
-    | [] => None
-    | [first, ..._] =>
-      switch (most_aligned_index(~ap_id, ~below, cursor, samples)) {
-      | Some(idx) => List.nth(samples, idx)
-      | None => Some(first)
-      }
+    switch (most_aligned_index(~ap_id, ~below, cursor, samples)) {
+    | Some(idx) => List.nth(samples, idx)
+    | None =>
+      let root =
+        switch (below) {
+        | Coordinated({ root, _ }) => root
+        | PerLine => Focus.shown_stack(cursor)
+        };
+      let shared = (s: t) => fst(shared_depth(root, s.call_stack));
+      /* the first of those that share most */
+      List.fold(samples, ~init=None, ~f=(nearest, s) =>
+        switch (nearest) {
+        | Some((n, _)) when n >= shared(s) => nearest
+        | Some(_)
+        | None => Some((shared(s), s))
+        }
+      )
+      |> Option.map(~f=snd);
     };
 
   /* Check if two samples belong to the same function call */

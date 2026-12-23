@@ -19,6 +19,9 @@
  *                 | shown. Those beneath the end of the path come first, then
  *                 | those beneath the call before it, up to the root.
  *   beside it     | Not beneath the root: none, so ⊖.
+ *   ⊖ clicked, or | The focus goes to its first sample beneath the root, or else
+ *     come to by  | beneath the nearest call around the root that has one there:
+ *     an arrow    | you stay in the same test, or as near as the line comes.
  *
  * The root is
  *   no focus      | the top level: every call is below it

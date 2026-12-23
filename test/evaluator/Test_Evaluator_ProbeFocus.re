@@ -3417,6 +3417,32 @@ classify(5)|},
       },
     ),
     test_case(
+      "⊖ goes to the nearest sample: the same test's, not the first one's",
+      `Quick,
+      () => {
+        /* rows: 0 nums, 1 acc and xs, 3 [], 4 the rule for ::, 7 go(0, nums) */
+        let t =
+          Live.load(
+            "let sum(nums) =\n  let go = fun (acc, xs) ->\n    case xs\n    | [] => acc\n    | x::rest => go(acc + x, rest)\n    end\n  in\n  go(0, nums)\nin\ntest sum([1, 2, 3]) == 6 end;\ntest sum([5]) == 5 end",
+          )
+          |> Live.click(0, 1);
+        Live.shows(t, [(0, "[5]"), (3, "⊖")]);
+        let id = probe_on_row(Live.editor(t), 3);
+        /* with an arrow, or by an edit of the line */
+        let in_second_test = [(0, "[5]"), (3, "5")];
+        Live.shows(Live.focus_probe(id, t), in_second_test);
+        let edited =
+          t
+          |> Live.caret_to(3, 15)
+          |> Live.act(Insert(" "))
+          |> Live.act(Insert("+"))
+          |> Live.act(Insert(" "))
+          |> Live.act(Insert("0"))
+          |> Live.finish;
+        Live.shows(edited, in_second_test);
+      },
+    ),
+    test_case(
       "Moved up out of a recursion, its helper shows with the call shown",
       `Quick,
       () => {
