@@ -1206,8 +1206,9 @@ module CheckMatrix: CheckMatrix = {
   };
 
   /* A row is redundant only "if that branch will never be matched no matter
-     how he/she fills the pattern holes" (Yuan et al., Theorem 4.10): its own
-     holes count as wildcards, and those of the rows before it as refuted. As a
+     how the pattern holes are filled" (Yuan et al., OOPSLA 2023, Theorem 4.10):
+     its own holes count as wildcards, and those of the rows before it as
+     refuted. As a
      row with a refuted part matches nothing, only the rows without a hole count
      as rows before. */
   let redundant_rows = (m: Matrix.t, col_tys: list(Typ.t)): redundant_rows => {

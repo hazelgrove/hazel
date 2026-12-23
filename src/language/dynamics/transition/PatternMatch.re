@@ -24,9 +24,9 @@ let match_pattern =
     (recur: (Pat.t, DHExp.t) => match_result, dp: Pat.t, d: DHExp.t)
     : match_result =>
   switch (DHPat.term_of(dp)) {
-  /* "Considering a pattern hole, either empty or non-empty, Rules MMEHole and
-     MMHole specify that all expressions indeterminately match it": "Live
-     Pattern Matching with Typed Holes" (Yuan et al., OOPSLA 2023), Fig. 9. */
+  /* Until it is filled, it is not known whether a value matches a pattern
+     hole, empty or not: rules MMEHole and MMHole of "Live Pattern Matching
+     with Typed Holes" (Yuan et al., OOPSLA 2023). */
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => IndetMatch
