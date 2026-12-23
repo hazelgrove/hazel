@@ -73,9 +73,28 @@ let any_to_pretty:
   (~settings: Settings.t, Language.Any.t) => PrettySegment.pretty;
 let strip_if_incomplete: (Language.Any.t, Segment.t) => Segment.t;
 let uniquify_repeated_tiles: Segment.t => Segment.t;
+/* The builtins: what a result can be read with, or anything else shown away
+   from the program. */
+let in_scope_everywhere: Language.Ctx.t;
+
+/* [ctx], what is in scope where the term is shown, says what the types in it
+   that were written out are called there (Naming); by default, only what is in
+   scope everywhere. */
 let exp_to_segment:
-  (~already_paren: bool=?, ~settings: Settings.t, Language.Exp.t) => Segment.t;
+  (
+    ~already_paren: bool=?,
+    ~settings: Settings.t,
+    ~ctx: Language.Ctx.t=?,
+    Language.Exp.t
+  ) =>
+  Segment.t;
 let any_to_segment:
-  (~already_paren: bool=?, ~settings: Settings.t, Language.Any.t) => Segment.t;
+  (
+    ~already_paren: bool=?,
+    ~settings: Settings.t,
+    ~ctx: Language.Ctx.t=?,
+    Language.Any.t
+  ) =>
+  Segment.t;
 let collect_shard_masks:
   Language.Any.t => Util.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask);

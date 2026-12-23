@@ -12,10 +12,13 @@ let alias_view = (s: string): Node.t =>
 
 let jump_to = entry => Globals.Update.JumpToTile(Language.Ctx.get_id(entry));
 
-let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
-  let view_type =
+/* [ctx], which [entry] is of, says what the types in it are called. */
+let context_entry_view =
+    (~globals, ~ctx: Language.Ctx.t, entry: Language.Ctx.entry): Node.t => {
+  let view_type = (~ctx) =>
     CodeViewable.view_typ(
       ~globals,
+      ~ctx,
       ~settings={
         secondary: AutoFormat,
         parenthesization: Defensive,
@@ -50,6 +53,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
   let view_tvar_entry =
       ({ name: tvar, id, kind, _ }: Language.Ctx.tvar_entry): list(Node.t) => {
     let name = Language.TyVar.written(tvar);
+    let ctx = Language.Naming.defining(ctx, tvar);
     switch (kind) {
     | Abstract => [
         div_name([alias_view(name)]),
@@ -88,13 +92,13 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
             ),
           ]),
           div_c("seperator", [text("=")]),
-          view_type(body),
+          view_type(~ctx=Language.Typ.bind_shown(ctx, binder), body),
         ]
       /* Only a type function has parameters to show beside the name. */
       | _ => [
           div_name([typ_keyword, alias_view(name)]),
           div_c("seperator", [text("=")]),
-          view_type(unwrapped),
+          view_type(~ctx, unwrapped),
         ]
       };
     };
@@ -111,7 +115,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
       [
         div_name([text(Language.TyVar.written(name))]),
         div_c("seperator", [text(":")]),
-        view_type(typ),
+        view_type(~ctx, typ),
       ],
     )
   | TVarEntry(tvar_entry) => div(~attrs, view_tvar_entry(tvar_entry))
@@ -126,7 +130,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
       [
         div_name([text("^" ++ name)]),
         div_c("seperator", [text(":")]),
-        view_type(expansion_t),
+        view_type(~ctx, expansion_t),
       ],
     )
   };
@@ -136,7 +140,7 @@ let ctx_view = (~globals, ctx: Language.Ctx.t): Node.t =>
   div_c(
     "context-inspector",
     List.map(
-      ~f=context_entry_view(~globals),
+      ~f=context_entry_view(~globals, ~ctx),
       ctx
       |> Language.Ctx.filter_shadowed
       |> Language.Ctx.filter_stepper_filter_variables
@@ -145,13 +149,15 @@ let ctx_view = (~globals, ctx: Language.Ctx.t): Node.t =>
     ),
   );
 
-let ctx_sorts_view = (~globals, ci: Language.Statics.Info.t) =>
-  Language.Info.ctx_of(ci)
+let ctx_sorts_view = (~globals, ci: Language.Statics.Info.t) => {
+  let ctx = Language.Info.ctx_of(ci);
+  ctx
   |> Language.Ctx.filter_shadowed
   |> Language.Ctx.filter_stepper_filter_variables
   |> (x => x.entries)
   |> List.rev
-  |> List.map(~f=context_entry_view(~globals));
+  |> List.map(~f=context_entry_view(~globals, ~ctx));
+};
 
 let view = (~globals: Globals.t, ci: option(Language.Statics.Info.t)): Node.t => {
   let clss =

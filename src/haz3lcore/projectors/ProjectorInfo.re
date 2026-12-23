@@ -16,12 +16,12 @@ let seg_settings = (~inline: bool): ExpToSegment.Settings.t => {
 
 /* Gather utility functions/values to be passed to the projector.
  * See ProjectorBase.utility definition for more information */
-let utility: ProjectorBase.utility = {
+let utility_in = (ctx: Ctx.t): ProjectorBase.utility => {
   let seg_to_term = MakeTerm.for_projection;
   let term_to_seg = (inline, any) =>
-    ExpToSegment.any_to_segment(~settings=seg_settings(~inline), any);
+    ExpToSegment.any_to_segment(~settings=seg_settings(~inline), ~ctx, any);
   let typ_to_seg = (inline, typ) =>
-    TypToSegment.typ_to_segment(~settings=seg_settings(~inline), typ);
+    TypToSegment.typ_to_segment(~settings=seg_settings(~inline), ~ctx, typ);
   let typ_to_seg_with_diff_ids = (inline, ctx, against, typ) =>
     TypToSegment.typ_to_segment_with_diff_ids(
       ~settings=seg_settings(~inline),
@@ -62,6 +62,8 @@ let utility: ProjectorBase.utility = {
   };
 };
 
+let utility = utility_in(ExpToSegment.in_scope_everywhere);
+
 let mk_info =
     (
       p: Piece.projector,
@@ -71,44 +73,50 @@ let mk_info =
       ~elaborated: option(Exp.t),
     )
     : ProjectorBase.info => {
-  id: p.id,
-  syntax: Piece.unparenthesize(p.syntax),
-  statics: Statics.Map.lookup(p.id, statics),
-  dynamics:
-    switch (Dynamics.Map.lookup(p.id, dynamics)) {
-    | Some(samples) =>
-      let pinned_interval =
-        switch (sample_focus.pinned_span) {
-        | None => None
-        | Some(r) =>
-          Dynamics.Map.lookup(r.probe_id, dynamics)
-          |> Option.value(~default=[])
-          |> List.find(~f=s => Sample.ref_matches(r, s))
-          |> Option.map(~f=(s: Sample.t) => (s.step_start, s.step_end))
-        };
-      Some({
-        samples,
-        sample_focus,
-        pinned_interval,
-      });
-    | None => None
+  let info = Statics.Map.lookup(p.id, statics);
+  {
+    id: p.id,
+    syntax: Piece.unparenthesize(p.syntax),
+    statics: info,
+    dynamics:
+      switch (Dynamics.Map.lookup(p.id, dynamics)) {
+      | Some(samples) =>
+        let pinned_interval =
+          switch (sample_focus.pinned_span) {
+          | None => None
+          | Some(r) =>
+            Dynamics.Map.lookup(r.probe_id, dynamics)
+            |> Option.value(~default=[])
+            |> List.find(~f=s => Sample.ref_matches(r, s))
+            |> Option.map(~f=(s: Sample.t) => (s.step_start, s.step_end))
+          };
+        Some({
+          samples,
+          sample_focus,
+          pinned_interval,
+        });
+      | None => None
+      },
+    elaborated: {
+      let (module P) = ProjectorInit.to_module(p.kind);
+      if (P.elaborate_syntax) {
+        let seg = Piece.unparenthesize(p.syntax);
+        let inner_id =
+          try(Some(Segment.root_id(Segment.skel(seg), seg))) {
+          | _ => None
+          };
+        Option.bind(inner_id, ~f=id =>
+          Option.bind(elaborated, ~f=Exp.find_by_id(id))
+        );
+      } else {
+        None;
+      };
     },
-  elaborated: {
-    let (module P) = ProjectorInit.to_module(p.kind);
-    if (P.elaborate_syntax) {
-      let seg = Piece.unparenthesize(p.syntax);
-      let inner_id =
-        try(Some(Segment.root_id(Segment.skel(seg), seg))) {
-        | _ => None
-        };
-      Option.bind(inner_id, ~f=id =>
-        Option.bind(elaborated, ~f=Exp.find_by_id(id))
-      );
-    } else {
-      None;
-    };
-  },
-  utility,
+    utility:
+      Option.value_map(info, ~default=utility, ~f=info =>
+        utility_in(Info.ctx_of(info))
+      ),
+  };
 };
 
 module ShapeMapSemantics = {

@@ -1903,6 +1903,34 @@ let rec members_as_vars =
     );
   };
 
+/* The binding [x]'s written name means where ctx is in scope: a value's name is
+   read as a path's root, the newest type or value of that name. */
+let read_in = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) => {
+  let same_written = y => String.equal(TyVar.written(x), TyVar.written(y));
+  let roots_path = Option.is_some(Ctx.lookup_var_named(ctx, x));
+  List.find_map(
+    ctx.entries,
+    ~f=
+      fun
+      | Ctx.TVarEntry({ name, _ }) when same_written(name) => Some(name)
+      | VarEntry({ name, _ }) when roots_path && same_written(name) =>
+        Some(name)
+      | TVarEntry(_)
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | LivelitEntry(_) => None,
+  );
+};
+
+/* ctx with the variables [tp] binds, for reading a type under it as it is. */
+let bind_shown = (ctx: Ctx.t, tp: TPat.t): Ctx.t =>
+  List.fold_left(TPat.binders_of(tp), ~init=ctx, ~f=(ctx, b) =>
+    switch (TPat.tyvar_of_utpat(b)) {
+    | Some(name) => bind_named(ctx, ~name, b, Abstract)
+    | None => ctx
+    }
+  );
+
 /* show_vars_in, for types with their written type functions applied. */
 let show_vars_in_applied =
     (~ctx: Ctx.t=Ctx.empty, tys: list(t)): (t => (t, Id.Map.t(shown_var))) => {
@@ -1911,29 +1939,11 @@ let show_vars_in_applied =
     String.equal(TyVar.written(x), TyVar.written(y));
   /* The names in the types that nothing binds. */
   let unbound = List.concat_map(tys, ~f=ty => free_vars(ty));
-  /* The binding x's written name means where ctx is in scope: a value's
-     name is read as a path's root, the newest type or value of that name. */
-  let meant = (ctx: Ctx.t, x) => {
-    let roots_path = Option.is_some(Ctx.lookup_var_named(ctx, x));
-    List.find_map(
-      ctx.entries,
-      ~f=
-        fun
-        | Ctx.TVarEntry({ name, _ }) when same_written(name, x) =>
-          Some(name)
-        | VarEntry({ name, _ }) when roots_path && same_written(name, x) =>
-          Some(name)
-        | TVarEntry(_)
-        | VarEntry(_)
-        | ConstructorEntry(_)
-        | LivelitEntry(_) => None,
-    );
-  };
   /* Whether x's written name, read where ctx is in scope, means x. Of the
      names nothing binds that share a written name, the one written as is
      means itself. */
   let reads_as_itself = (ctx, x) =>
-    switch (meant(ctx, x)) {
+    switch (read_in(ctx, x)) {
     | Some(y) => TyVar.equal(x, y)
     | None =>
       Option.is_some(TyVar.as_written(x))
@@ -1954,13 +1964,7 @@ let show_vars_in_applied =
            }
          )
     );
-  let bind = (ctx, tp: TPat.t) =>
-    List.fold_left(TPat.binders_of(tp), ~init=ctx, ~f=(ctx, b) =>
-      switch (TPat.tyvar_of_utpat(b)) {
-      | Some(name) => bind_named(ctx, ~name, b, Abstract)
-      | None => ctx
-      }
-    );
+  let bind = bind_shown;
   /* The type variables of [ty], read where ctx is in scope. */
   let rec occurrences = (ctx: Ctx.t, ty: t): list(var_occurrence) =>
     switch (term_of(ty)) {
@@ -2761,21 +2765,6 @@ let new_normal_forms = (): normal_forms => {
   named: lazy(TypHash.table()),
 };
 
-/* A name or a path as written (`T`, `M.T`), for what it stands for to be called
-   by; None for any other type. */
-let rec name_of = (ty: t): option(t) =>
-  switch (term_of(ty)) {
-  | Var(x) => Some(Var(x) |> temp)
-  | Parens(ty)
-  | Projector(_, ty) => name_of(ty)
-  | ProdProjection(ty, { term: Label(label), _ }) =>
-    name_of(ty)
-    |> Option.map(~f=ty => ProdProjection(ty, Label(label) |> temp) |> temp)
-  /* A member of a type written out, or by where it is in a signature, has no
-     name that could be shown further out. */
-  | _ => None
-  };
-
 /* [normal], a normal form, called [names] too: one object, as [normal] is. */
 let normal_called =
     (~forms, names: list(IdTagged.IdTag.called), normal: t): t => {
@@ -2860,6 +2849,21 @@ let rec without_names = (~fuel=1000, ctx: Ctx.t, ty: t): t =>
     }
   | Some(_)
   | None => ty
+  };
+
+/* A name or a path as written (`T`, `M.T`), for what it stands for to be called
+   by; None for any other type. */
+let rec name_of = (ty: t): option(t) =>
+  switch (term_of(ty)) {
+  | Var(x) => Some(Var(x) |> temp)
+  | Parens(ty)
+  | Projector(_, ty) => name_of(ty)
+  | ProdProjection(ty, { term: Label(label), _ }) =>
+    name_of(ty)
+    |> Option.map(~f=ty => ProdProjection(ty, Label(label) |> temp) |> temp)
+  /* A member of a type written out, or by where it is in a signature, has no
+     name that could be shown further out. */
+  | _ => None
   };
 
 let rec weak_head_normalize =
@@ -2970,7 +2974,23 @@ let rec weak_head_normalize =
       | _ => Nothing
       };
     switch (projected) {
-    | Projected(ty) => go(ty)
+    | Projected(definition) =>
+      let head = go(definition);
+      switch (term_of(head), name_of(ty)) {
+      /* Unfolded, it has itself in it, which goes by this name then. */
+      | (Rec(_), Some(name)) when List.is_empty(IdTagged.called(head)) =>
+        also_called(
+          [
+            {
+              name,
+              args: [],
+            },
+          ],
+          head,
+        )
+      /* Any other type is only what it is defined as. */
+      | _ => head
+      };
     | Blocked => ty
     | Nothing => Unknown(Internal) |> rewrap
     };

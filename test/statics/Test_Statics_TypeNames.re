@@ -11,7 +11,7 @@ let one_line = (s: string): string =>
 
 /* [ty] as a message shows it where [ctx] is in scope */
 let shown = (ctx: Ctx.t, ty: Typ.t): string =>
-  Haz3lcore.ErrorPrint.Print.typ_among(Typ.show_vars_in(~ctx, [ty]), ty)
+  Haz3lcore.ErrorPrint.Print.typ_among(Naming.show(~ctx, [ty]), ty)
   |> one_line;
 
 let printed = (e: Exp.t): string =>
@@ -304,30 +304,10 @@ let place_tests = [
     "module P = { type T = Int; module Q = { let x : T = 1 } } in P.Q.x",
     [("P.Q.x", "P.T"), ("P.Q", "{ let x:P.T }")],
   ),
-  /* Two modules named M: the outer one's path is told apart, as M~3f2.T. */
-  Alcotest.test_case(
+  check(
     "A path rooted at a shadowed module is not shown as the newer one's",
-    `Quick,
-    () => {
-      let (infos, _) =
-        Statics.mk(
-          CoreSettings.on,
-          Builtins.ctx_init(Some(Int)),
-          parse_exp(
-            "module M = { type T = Int; let x : T = 1 } in let a = M.x in module M = { type T = Bool } in a",
-          ),
-        );
-      switch (types_of(infos, "a")) {
-      | [ty] =>
-        Alcotest.(check(bool))(
-          ty,
-          true,
-          String.is_prefix(ty, ~prefix="M~")
-          && String.is_suffix(ty, ~suffix=".T"),
-        )
-      | tys => Alcotest.fail("one type expected: " ++ String.concat(tys))
-      };
-    },
+    "module M = { type T = Int; let x : T = 1 } in let a = M.x in module M = { type T = Bool } in a",
+    [("a", "Int")],
   ),
 ];
 

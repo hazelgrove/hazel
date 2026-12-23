@@ -179,27 +179,26 @@ let tests = [
       ),
       /* https://github.com/hazelgrove/hazel/issues/2478 */
       test_case(
-        "a type shown alone is tagged when its name means another binding here",
+        "a type whose name means another binding here is written out",
         `Quick,
         () =>
         reports(
           "type T = Int in let x : T = 1 in type T = Bool in !x",
-          "Expecting type Bool but got inconsistent type T~[0-9a-f][0-9a-f][0-9a-f]$",
-        )
-      ),
-      test_case("a tagged path root is printed with its dot tight", `Quick, () =>
-        reports(
-          "module M = {type T = Int} in let x : M.T = 1 in module M = {type T = Bool} in (x : M.T)",
-          "Expecting type M.T but got inconsistent type M~[0-9a-f][0-9a-f][0-9a-f]\\.T$",
+          "Expecting type Bool but got inconsistent type Int$",
         )
       ),
       test_case(
-        "a type in a message that expects no particular type is tagged too",
-        `Quick,
-        () =>
+        "a type of a module that is shadowed is written out", `Quick, () =>
+        reports(
+          "module M = {type T = Int} in let x : M.T = 1 in module M = {type T = Bool} in (x : M.T)",
+          "Expecting type M.T but got inconsistent type Int$",
+        )
+      ),
+      test_case(
+        "so is one in a message that expects no particular type", `Quick, () =>
         reports(
           "type T = Int in let x : T = 1 in type T = Bool in x(1)",
-          "but got inconsistent type T~[0-9a-f][0-9a-f][0-9a-f]$",
+          "but got inconsistent type Int$",
         )
       ),
       /* An unbound type name is unknown to statics, and a message shows it
@@ -295,13 +294,12 @@ let tests = [
         `Quick,
         () => {
           let tree = "type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in ";
-          /* Shadowed where the payload is used: tagged, as any such type. */
+          /* Shadowed where the payload is used: written out, as any such
+             type. */
           reports(
             tree
             ++ "fun (t : Tree(Int)) -> type Tree(a) = + Bud(a) in case t | Node(l, _, _) => (l : Bool) | _ => true end",
-            "Expecting type Bool but got inconsistent type Tree"
-            ++ tag
-            ++ "(Int)$",
+            "Expecting type Bool but got inconsistent type (rec Tree -> .*)(Int)$",
           );
           /* Out of its scope: the type itself. */
           reports(
@@ -311,9 +309,15 @@ let tests = [
             "got inconsistent type (rec Tree -> .*)(Int) -> (rec Tree -> .*)(Int)$",
           );
           /* A module's name can come to mean another module. */
+          let tree = "module M = { type Tree(a) = + Leaf + Node(Tree(a), a) } in ";
           reports(
-            "module M = { type Tree(a) = + Leaf + Node(Tree(a), a) } in let t : M.Tree(Int) = Node(5, 1) in t",
-            "Expecting type (rec Tree -> .*)(Int) but got inconsistent type Int$",
+            tree ++ "let t : M.Tree(Int) = Node(5, 1) in t",
+            "Expecting type M.Tree(Int) but got inconsistent type Int$",
+          );
+          reports(
+            tree
+            ++ "let t : M.Tree(Int) = Leaf in module M = { type Tree(a) = Int } in (t : Bool)",
+            "Expecting type Bool but got inconsistent type (rec Tree -> .*)(Int)$",
           );
         },
       ),
@@ -369,12 +373,10 @@ let tests = [
         },
       ),
       test_case(
-        "shadowed parameterized alias is tagged in mismatch", `Quick, () =>
+        "shadowed parameterized alias is written out in mismatch", `Quick, () =>
         reports(
           "type Box(a) = (a, a) in let mk : poly a -> a -> Box(a) = typfun a -> fun x -> (x, x) in type Box(a) = [a] in let b : Box(Int) = mk@<Int>(3) in b",
-          "Expecting type Box(Int) but got inconsistent type Box"
-          ++ tag
-          ++ "(Int)$",
+          "Expecting type Box(Int) but got inconsistent type (Int, Int)$",
         )
       ),
     ],

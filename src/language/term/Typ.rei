@@ -301,6 +301,29 @@ type shown_var = {
   site: option(Id.t),
 };
 
+/* The path of [labels] from [ty], the type of a module or a type: `ty.I.T`. */
+let project: (t, list(string)) => t;
+
+/* [ty], the type of an item of a signature, as it is read inside [by] more
+   signatures: its references to members lead as much further out. */
+let further_in: (~by: int, t) => t;
+
+/* The binding that the written name of a variable means where a ctx is in
+   scope: another than the variable's own, if a later one has its name. */
+let read_in: (Ctx.t, TyVar.t) => option(TyVar.t);
+
+/* A ctx with the variables a binder binds, for reading the type under it. */
+let bind_shown: (Ctx.t, TPat.t) => Ctx.t;
+
+/* The variable a type path (`m.T`, `m.P.T`) is rooted at. */
+let long_path_root: t => option(TyVar.t);
+
+/* A name or a path as written (`T`, `M.T`), without its tokens; None for any
+   other type. */
+let name_of: t => option(t);
+
+let is_unknown: t => bool;
+
 /* For types shown together, [tys], where [ctx] is in scope: how each type
    variable in one of them shows, by the id of each use and each binder. A
    use is read as written where it occurs, under ctx and the binders of the

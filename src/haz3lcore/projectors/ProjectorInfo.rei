@@ -1,4 +1,7 @@
 let seg_settings: (~inline: bool) => ExpToSegment.Settings.t;
+/* What projectors show terms and types with, each type by what it is called
+   where a ctx is in scope: that of the projected term in [mk_info]. */
+let utility_in: Language.Ctx.t => ProjectorBase.utility;
 let utility: ProjectorBase.utility;
 let mk_info:
   (
