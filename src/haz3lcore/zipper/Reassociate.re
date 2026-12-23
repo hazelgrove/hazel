@@ -243,12 +243,8 @@ let rec explode_incomplete = (seg: Segment.t): Segment.t =>
    shards keep their original IDs (first-seen in L-to-R order).
    Returns (freshened_segment, updated_fresh_map). */
 let freshen_ancestor_shards =
-    (
-      ancestor_id: Id.t,
-      fresh_map: Id.Map.t((Id.t, list(int))),
-      seg: Segment.t,
-    )
-    : (Segment.t, Id.Map.t((Id.t, list(int)))) =>
+    (ancestor_id: Id.t, fresh_map: Id.Map.t(Id.t), seg: Segment.t)
+    : (Segment.t, Id.Map.t(Id.t)) =>
   List.fold_right(
     ~f=
       (piece, (acc_seg, acc_map)) =>
@@ -263,11 +259,7 @@ let freshen_ancestor_shards =
               }),
               ...acc_seg,
             ],
-            Id.Map.set(
-              acc_map,
-              ~key=fresh_id,
-              ~data=(ancestor_id, tile.shards),
-            ),
+            Id.Map.set(acc_map, ~key=fresh_id, ~data=ancestor_id),
           );
         | _ => ([piece, ...acc_seg], acc_map)
         },
@@ -281,9 +273,9 @@ let flatten_generation =
     (
       (ancestor, parent_sibs): Ancestors.generation,
       siblings: Siblings.t,
-      fresh_map: Id.Map.t((Id.t, list(int))),
+      fresh_map: Id.Map.t(Id.t),
     )
-    : (Siblings.t, Id.Map.t((Id.t, list(int)))) => {
+    : (Siblings.t, Id.Map.t(Id.t)) => {
   let (left_dis, right_dis) = Ancestor.disassemble(ancestor);
   let (right_dis, fresh_map) =
     freshen_ancestor_shards(ancestor.id, fresh_map, right_dis);
@@ -303,7 +295,7 @@ let rec expand_scope =
           siblings: Siblings.t,
           affected_rev: Ancestors.t,
           ancestors: Ancestors.t,
-          fresh_map: Id.Map.t((Id.t, list(int))),
+          fresh_map: Id.Map.t(Id.t),
         ) =>
   switch (ancestors) {
   | [] => (siblings, List.rev(affected_rev), [], fresh_map)
@@ -333,8 +325,7 @@ let rec expand_scope =
    original ID so reassembly can group it with its siblings. Any other keeps
    the fresh ID: it is no longer a part of that form. */
 let repair_fresh_ids =
-    (fresh_map: Id.Map.t((Id.t, list(int))), (pre, suf): Siblings.t)
-    : Siblings.t =>
+    (fresh_map: Id.Map.t(Id.t), (pre, suf): Siblings.t): Siblings.t =>
   if (Id.Map.is_empty(fresh_map)) {
     (pre, suf);
   } else {
@@ -357,9 +348,9 @@ let repair_fresh_ids =
       | Tile(tile) when !Tile.is_complete(tile) =>
         let tile =
           switch (Id.Map.find(fresh_map, tile.id)) {
-          | Some((original_id, shards))
+          | Some(original_id)
               when
-                List.for_all(shards, ~f=i =>
+                List.for_all(tile.shards, ~f=i =>
                   List.for_all(shards_in(behind, original_id), ~f=j => j < i)
                   && List.for_all(shards_in(ahead, original_id), ~f=j =>
                        i < j
@@ -559,7 +550,7 @@ let flatten_to_depth =
       siblings: Siblings.t,
       ancestors: Ancestors.t,
     )
-    : (Siblings.t, Ancestors.t, Ancestors.t, Id.Map.t((Id.t, list(int)))) => {
+    : (Siblings.t, Ancestors.t, Ancestors.t, Id.Map.t(Id.t)) => {
   let rec go = (i, siblings, affected_rev, ancestors, fresh_map) =>
     if (i >= depth) {
       (siblings, List.rev(affected_rev), ancestors, fresh_map);
