@@ -188,6 +188,12 @@ let bind_tpat_abstract:
    default, for a binder already named apart from ctx. */
 let bind_apart: (~typ_kind: TypKind.t=?, Ctx.t, TPat.t) => Ctx.t;
 
+/* One binder list to compare the bodies of two binding forms under where ctx is
+   in scope, each form given as its binder and body, with both bodies renamed to
+   it. The second form's binders are kept where they can be. None when the forms
+   bind different numbers of variables; a single hole takes the other form's. */
+let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
+
 /* ty, part of a term where ctx is in scope, with each type variable named as
    the binding it refers to: the innermost whose binder the term calls by that
    very name (Ctx.lookup_in_term), be it one the user wrote or one elaboration

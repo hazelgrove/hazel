@@ -947,7 +947,7 @@ let menhir_tests = [
       open MenhirParser.AST;
       let shrunk = ty => List.length(standalone_typs(ty));
       check(int, "group", 2, shrunk(TypTuple([IntType, BoolType])));
-      check(int, "deferred slot", 0, shrunk(ExplicitNonlabel));
+      check(int, "deferred slot", 0, shrunk(ExplicitNonlabelType));
       check(int, "item", 1, shrunk(TupLabelType(LabelType("x"), IntType)));
       check(
         int,

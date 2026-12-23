@@ -5,8 +5,11 @@ open OptUtil.Syntax;
 let find_exp_id = Exp.find_by_id;
 
 /* The subterms of [e2] that are equal to [e1] up to ascriptions, each before
-   those inside it. A term equal to [e1] may hold others: `x : Int` and the
-   `x` in it are both occurrences of `x`, and either can be the one meant. */
+   those inside it. A term equal to [e1] may hold others, and either can be the
+   one meant: `x : Int` and the `x` in it are both occurrences of `x`, and so
+   are a `pause` filter directly around a redex and the redex (#2331), or the
+   `e : t` that substitution into a mismatched annotation leaves around a copy
+   of `e` (#2790). */
 let occurrences = (e1: Exp.t, e2: Exp.t): list(Exp.t) => {
   let found = ref([]);
   let _: Exp.t =

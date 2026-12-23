@@ -115,7 +115,7 @@ type typ =
   | RecType(tpat, typ)
   | ProofOfType(exp)
   | LabelType(string)
-  | ExplicitNonlabel
+  | ExplicitNonlabelType
   | TupLabelType(typ, typ)
   | IndicationTyp(typ)
   | ProdProjection(typ, typ)
@@ -142,7 +142,7 @@ and pat =
   | TupLabelPat(pat, pat)
   | LabelPat(string)
   | IndicationPat(pat)
-  | ExplicitNonlabel
+  | ExplicitNonlabelPat
 and exp =
   | ParenExp(exp)
   | Atom(Language.Atom.t)
@@ -224,3 +224,13 @@ let shrink_pat: QCheck.Shrink.t(pat);
 let shrink_typ: QCheck.Shrink.t(typ);
 let arb_typ: (~minimal_idents: bool=?, int) => QCheck.arbitrary(typ);
 let arb_exp: (~minimal_idents: bool=?, int) => QCheck.arbitrary(exp);
+
+/* How many more list-like elements the term being generated may have. */
+let ppx_size_budget: ref(int);
+/* Generators over every constructor, to a fixed depth. `size` is how many
+   list-like elements the term may have. Once they are used up, a form that
+   needs an element, such as a sum type or a `case`, still gets it. */
+let gen_typ_full: (~size: int=?, unit) => QCheck.Gen.t(typ);
+let gen_exp_full: (~size: int=?, unit) => QCheck.Gen.t(exp);
+let arb_typ_full: (~size: int=?, unit) => QCheck.arbitrary(typ);
+let arb_exp_full: (~size: int=?, unit) => QCheck.arbitrary(exp);

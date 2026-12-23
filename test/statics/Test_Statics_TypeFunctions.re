@@ -137,6 +137,7 @@ let d = D(true) in
           ExpectationMismatch({
             ana: Atom(Int) |> Typ.temp,
             syn: Atom(Bool) |> Typ.temp,
+            written_size: None,
           }),
         ],
         {|let c : Option(Int) = Some(true) in c|},

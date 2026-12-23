@@ -144,6 +144,7 @@ let mismatch = (ana: Typ.t, syn: Typ.t): Mark.t =>
   ExpectationMismatch({
     ana,
     syn,
+    written_size: None,
   });
 
 /* The marks on the types of [src] (MakeTerm), each with the type it is
