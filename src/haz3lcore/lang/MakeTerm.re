@@ -1479,9 +1479,11 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
         | Label(_) => ret(TupLabel(l, r))
         | EmptyHole => ret(TupLabel(l, r))
         | _ =>
-          /* As in exp: the wrapper shares the pattern's ids, and the
-             pattern keeps its own annotation (an unknown operator's
-             lexeme among it). */
+          /* A label is a name, `_` or still to be written, as above. Any
+             other pattern stays whole in a hole there, so that it prints
+             back. As in exp, the wrapper shares the pattern's ids, and the
+             pattern keeps its own annotation (an unknown operator's lexeme
+             among it). */
           ret(
             TupLabel(
               {
