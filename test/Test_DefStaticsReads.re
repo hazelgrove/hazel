@@ -221,6 +221,97 @@ let edits = [
       (3, 3),
     ),
   ),
+  /* type functions, recursive families and their modules */
+  edit_case(
+    "a parameter that starts to matter",
+    same_as_fresh(
+      ~at=`First,
+      "type F(a) = Int in type L(a) = + Z + C(F(a), L(a)) in let x : L(Int) = C(1, Z) in let y : L(Bool) = x in y",
+      "Int",
+      "a",
+      (0, 1),
+    ),
+  ),
+  edit_case(
+    "a parameter that starts to matter, in a module",
+    same_as_fresh(
+      ~at=`First,
+      "module M = { type F(a) = Int; module N = { type L(a) = + Z + C(F(a), L(a)) } } in let x : M.N.L(Int) = C(1, Z) in let y : M.N.L(Bool) = x in y",
+      "Int",
+      "a",
+      (0, 1),
+    ),
+  ),
+  edit_case(
+    "a value two modules away, at a parameter that does not matter",
+    same_as_fresh(
+      ~at=`First,
+      "module A = { type T = Int; let start = 7 } in module P = { module Inner = A; type Box(a, b) = + E + K(a, Box(a, b)) } in let b : P.Box(A.T, Int) = K(P.Inner.start, E) in let c : P.Box(P.Inner.T, Bool) = b in c",
+      "7",
+      "true",
+      (0, 1),
+    ),
+  ),
+  edit_case(
+    "the type a member applies a family to",
+    same_as_fresh(
+      ~at=`First,
+      "module M = { type T = Int; type Box(a, b) = + E + K(a, Box(a, b)); let start = 1 } in let b : M.Box(M.T, Int) = K(M.start, E) in b",
+      "Int",
+      "String",
+      (0, 1),
+    ),
+  ),
+  edit_case(
+    "a family's module renamed",
+    same_as_fresh(
+      ~at=`First,
+      "module M = { type T = Int; type Box(a, b) = (a, b) } in let b : M.Box(M.T, Int) = (1, 2) in b",
+      "M",
+      "N",
+      (0, 2),
+    ),
+  ),
+  edit_case(
+    "the kind of a name for a family",
+    same_as_fresh(
+      ~at=`Last,
+      "type F(a) = a in type I = Int in type G = F in let x : G(Int) = 1 in x",
+      "F",
+      "I",
+      (0, 1),
+    ),
+  ),
+  edit_case(
+    "a member's type declared again below it",
+    same_as_fresh(
+      ~at=`First,
+      "module M = { type T = Int; let x : T = 1; type U = Bool } in let z : M.T = M.x in z",
+      "U",
+      "T",
+      (0, 1),
+    ),
+  ),
+  edit_case(
+    "an older constructor of the name",
+    same_as_fresh(
+      ~at=`First,
+      "type A = + K(Int) in type B = + K(Bool) in let x : A = K(1) in x",
+      "K",
+      "J",
+      (0, 2),
+    ),
+  ),
+  edit_case(
+    "a signature's sum for a member that leaves it open",
+    same_as_fresh(
+      ~at=`First,
+      "module M : { type B = + E + K(B); let x : B } = { type B = Int; let x = E } in M",
+      "Int",
+      "String",
+      (1, 1),
+    ),
+  ),
   /* the answer "nothing" */
   edit_case(
     "a name bound where there was none",

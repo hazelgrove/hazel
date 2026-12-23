@@ -1,10 +1,10 @@
 open Haz3lcore;
 open Language;
 
-/* Random programs of definitions, types and modules in modules, and random
-   edits of them, as terms whose unedited parts keep their ids and objects,
-   as an editor's do. Few names, so that they shadow, capture and go
-   missing. */
+/* Random programs of definitions, types, type functions and modules in
+   modules, and random edits of them, as terms whose unedited parts keep their
+   ids and objects, as an editor's do. Few names, so that they shadow, capture
+   and go missing. */
 
 type item = {
   ids: IdTagged.IdTag.t, /* the item's own */
@@ -98,7 +98,72 @@ type rand = Random.State.t;
 let pick = (r: rand, xs: list('a)): 'a =>
   List.nth_exn(xs, Random.State.int(r, List.length(xs)));
 
-let type_ = (r: rand): string =>
+/* a type that applies families, or names one */
+let applied = (r: rand): string =>
+  pick(
+    r,
+    [
+      "F(Int)",
+      "F(T)",
+      "F(M.T)",
+      "L(Int)",
+      "L(T)",
+      "L(F(A))",
+      "Box(T, Int)",
+      "Box(Int, F(T))",
+      "M.F(Int)",
+      "M.F(T)",
+      "N.F(M.T)",
+      "M.N.F(Int)",
+      "M.L(Int)",
+      "M.L(M.T)",
+      "N.L(T)",
+      "M.N.L(M.N.T)",
+      "M.Box(M.T, Int)",
+      "M.Box(Int, String)",
+      "N.Box(M.T, A)",
+      "M.N.Box(M.T, M.N.T)",
+      "L(Int) -> Int",
+      "(a=F(T), b=L(T))",
+      "Option(F(T))",
+      "poly a -> F(a) -> a",
+      "F",
+      "M.F",
+      "{ type F(a) = a; let x : F(Int) }",
+    ],
+  );
+/* what a family with the parameters a, and maybe b, stands for */
+let family_body = (r: rand): string =>
+  pick(
+    r,
+    [
+      /* parameters that matter, and ones that don't */
+      "Int",
+      "a",
+      "a",
+      "T",
+      "M.T",
+      "(a, Int)",
+      "(a=a, b=Int)",
+      "a -> T",
+      "F(a)",
+      "F(T)",
+      "M.F(a)",
+      "N.F(a)",
+      "M.N.F(a)",
+      "L(a)",
+      "M.L(F(a))",
+      "[L(a)]",
+      "+ Z + C(F(a), L(a))",
+      "+ Z + C(a, L(a))",
+      "+ Z + C(M.F(a), L(a))",
+      "+ Z + C(T, L((a, a)))",
+      "+ E + K(a, Box(a, Int))",
+      "+ E + K(F(a), Box(T, a))",
+      "+ Z + K(a)",
+    ],
+  );
+let plain = (r: rand): string =>
   pick(
     r,
     [
@@ -127,10 +192,30 @@ let type_ = (r: rand): string =>
       "proof_of x == 1 end",
     ],
   );
+let type_ = (r: rand): string =>
+  Random.State.bool(r) ? applied(r) : plain(r);
 let expr = (r: rand): string =>
   pick(
     r,
     [
+      "Z",
+      "C(1, Z)",
+      "C(x, y)",
+      "(C(1, Z) : L(Int))",
+      "(C(x, Z) : M.L(M.T))",
+      "E",
+      "K(1, E)",
+      "K(x, E)",
+      "(K(M.x, E) : M.Box(M.T, Int))",
+      "(x : " ++ applied(r) ++ ")",
+      "(M.x : " ++ applied(r) ++ ")",
+      "fun (z : " ++ applied(r) ++ ") -> z",
+      "case x | C(h, _) => h | Z => y end",
+      "case y | K(h, _) => h | E => M.x end",
+      "typfun a -> fun (z : F(a)) -> z",
+      "x@<T>(y)",
+      "(type F(a) = a in (x : L(Int)))",
+      "[x, y]",
       "1",
       "\"s\"",
       "true",
@@ -172,8 +257,14 @@ let definition_of = (r: rand): string =>
   ++ (Random.State.bool(r) ? " : " ++ type_(r) : "")
   ++ " = "
   ++ expr(r);
+let family = (r: rand): string =>
+  "type "
+  ++ pick(r, ["F(a)", "F(a)", "L(a)", "L(a)", "Box(a, b)"])
+  ++ " = "
+  ++ family_body(r);
 let alias = (r: rand): string =>
-  "type " ++ pick(r, ["A", "B", "T"]) ++ " = " ++ type_(r);
+  Random.State.bool(r)
+    ? family(r) : "type " ++ pick(r, ["A", "B", "T"]) ++ " = " ++ type_(r);
 let binder = (r: rand): string =>
   pick(r, ["M", "N"])
   ++ (
@@ -188,6 +279,11 @@ let binder = (r: rand): string =>
                "{ type T = B; let x : T }",
                "{ let x : M.T; let y : Int }",
                "{ module N : { type T = A } }",
+               "{ type F(a) = a }",
+               "{ type F(a) = Int; let x : F(T) }",
+               "{ type T = A; type L(a) = + Z + C(F(a), L(a)); let x : L(T) }",
+               "{ type Box(a, b) = + E + K(a, Box(a, b)); let x : Box(Int, A) }",
+               "{ type T = Int; module N : { type F(a) = (a, T); let x : F(T) } }",
              ],
            )
   );
@@ -250,7 +346,8 @@ let rewrite = (r: rand, i: item): item => {
   | Value(_) => like(definition_of(r))
   | Alias(tp, _) =>
     let head = List.hd_exn(String.split(i.text, ~on='='));
-    switch (item(head ++ "= " ++ type_(r))) {
+    let body = String.mem(head, '(') ? family_body(r) : type_(r);
+    switch (item(head ++ "= " ++ body)) {
     | { form: Alias(_, ty), text, _ } => {
         ...i,
         text,
@@ -284,7 +381,45 @@ let rec edit_items = (~depth=0, r: rand, items: list(item)): list(item) => {
       | Alias(_) => None
       }
     );
-  switch (Random.State.int(r, 12)) {
+  switch (Random.State.int(r, 14)) {
+  | 12 when !List.is_empty(nested) =>
+    /* a member moves out of its module */
+    let (k, mp, ids, inner) = pick(r, nested);
+    switch (inner) {
+    | [out, ...inner] =>
+      List.concat_mapi(items, ~f=(j, i) =>
+        j == k
+          ? [
+            out,
+            {
+              ...i,
+              form: Module(mp, ids, inner),
+            },
+          ]
+          : [i]
+      )
+    | [] => items
+    };
+  | 13 when n > 1 && !List.is_empty(nested) =>
+    /* an item moves into a module */
+    let (k, mp, ids, inner) = pick(r, nested);
+    let in_ = List.nth_exn(items, at);
+    at == k
+      ? items
+      : List.concat_mapi(items, ~f=(j, i) =>
+          if (j == at) {
+            [];
+          } else if (j == k) {
+            [
+              {
+                ...i,
+                form: Module(mp, ids, [in_, ...inner]),
+              },
+            ];
+          } else {
+            [i];
+          }
+        );
   | 0
   | 1
   | 2

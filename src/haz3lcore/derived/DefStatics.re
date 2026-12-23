@@ -1460,15 +1460,7 @@ let surrogate =
     let sur_hole = Exp.fresh(EmptyHole);
     /* the type with ids of its own: a sealed member's type is the
        signature's, whose nodes the program holds */
-    let ty_copy =
-      Grammar.map_typ_annotation(
-        (tag: IdTagged.IdTag.t) =>
-          {
-            ...tag,
-            ids: IdTagged.IdTag.fresh().ids,
-          },
-        ty,
-      );
+    let ty_copy = Exp.replace_all_ids_typ(ty);
     let sur_def =
       IdTagged.fast_copy(
         Exp.rep_id(def),
