@@ -162,6 +162,47 @@ let tests = (
         ],
       )
     ),
+    /* A prefix form is an operand as it stands. In parens it would be the
+       argument of the piece before it. */
+    test_case(
+      "Pieces of a hole take the parentheses they need only", `Quick, () =>
+      List.iter(
+        ~f=
+          ((text, expected)) => {
+            let parse = (s): Language.Exp.t =>
+              Option.value_exn(Parser.to_term(s, ~root=Exp));
+            let printed = print_seg(exp_to_segment(parse(text)));
+            check(string, text, expected, printed);
+            check(
+              bool,
+              "reads back: " ++ printed,
+              true,
+              Language.Equality.(
+                equality({
+                  ...syntactic_settings,
+                  ignore_parens: true,
+                }).
+                  exp
+              )(
+                parse(text),
+                parse(printed),
+              ),
+            );
+          },
+        [
+          ("1 fun y -> 1", "1  fun y -> 1"),
+          ("x a fun y -> 1", "x  a  fun y -> 1"),
+          ("x a let y = 1 in y", "x  a  let y = 1 in y"),
+          ("x a if y then 1 else 2", "x  a  if y then 1 else 2"),
+          ("x a 1 + 2", "x  a  1 + 2"),
+          ("(fun y -> 1) a", "(fun y -> 1)  a"),
+          ("1 @@@ fun y -> 1", "1 @@@ fun y -> 1"),
+          ("(1 + 2) @@@ 3", "(1 + 2) @@@ 3"),
+          ("f(x) @@@ 3", "f(x) @@@ 3"),
+          ("1 : (Int -> Int) @@@ Bool", "1:(Int -> Int) @@@ Bool"),
+        ],
+      )
+    ),
     test_case(
       "Insert parentheses at module item boundaries",
       `Quick,
@@ -1329,6 +1370,8 @@ end|}),
 let roundtrip_defensive_paren_tests = (
   "Round-Trip: Defensive Parenthesization Forms",
   [
+    roundtrip_test("Comment in a function's parens", "( # c # fun x -> x )"),
+    roundtrip_test("Space in a fixpoint's parens", "( fix f -> f )"),
     /* Rec types after type annotation - previously got wrapped in parens
        with Defensive mode. With Structural mode, round-trips correctly. */
     roundtrip_test({|Rec type after ascription|}, {|1 : rec t -> t|}),
@@ -2632,7 +2675,7 @@ let operator_hole_operand_tests = {
       ),
       prints_with_hole_as(
         "right-hand operand",
-        "3 ⧖(fun x -> x)",
+        "3 ⧖fun x -> x",
         hole([Exp(int(3)), Exp(fun_x)]),
       ),
       /* Structural mode emits only the parens in the term */
@@ -2741,7 +2784,7 @@ let operator_hole_operand_tests = {
          `Int -> (Int @@@ Bool)` */
       prints_with_hole_as(
         "unknown infix op lexeme in a type",
-        "():((Int -> Int) @@@ Bool)",
+        "():(Int -> Int) @@@ Bool",
         Exp.fresh(
           Asc(
             unit,
