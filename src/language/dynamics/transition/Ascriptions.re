@@ -156,6 +156,16 @@ let is_unknown = (ty: Typ.t): bool =>
   | _ => false
   };
 
+/* Whether a cast to `ty` leaves every value as it is that a cast to `from` has
+   left as it is: the elements of a list that carries `from`, for which nobody
+   then has to go through them. `from` says all that `ty` does, and no list in
+   an element would carry less from there on. */
+let leaves_as_is = (~from: Typ.t, ty: Typ.t): bool =>
+  is_unknown(ty)
+  || Typ.fast_equal(from, ty)
+  || Typ.is_more_precise(Ctx.empty, from, ty)
+  && !overrides(~first=from, ~last=ty);
+
 /* `d` under one more cast, where `d` is not evaluated yet and may be never:
    the body and the parameter of a function that is cast. Casts that are one
    become one; of others in a row, a type is kept only where it is first and
@@ -390,13 +400,12 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
             IdTagged.fast_copy(DHExp.rep_id(e), Tuple(es') |> DHExp.fresh),
           );
     | (Atom(_), Atom(_)) => has_type(e, t_unrolled) ? Some(e) : None
-    /* A list's elements have been cast to the type it carries, and a cast to
-       `?` leaves them as they are, so neither goes through them. Without
+    /* A list's elements have been cast to the type it carries. Without
        ~recursive this is a step the stepper shows, on each element. */
     | (ListLit(_), List(_)) when recursive && has_type(e, t_unrolled) =>
       Some(e)
-    | (ListLit((ds, _)), List({ term: Unknown(_), _ } as ty))
-        when recursive =>
+    | (ListLit((ds, from)), List(ty))
+        when recursive && leaves_as_is(~from, ty) =>
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
@@ -627,5 +636,4 @@ let cast = (d: DHExp.t, t: Typ.t): DHExp.t =>
 /* The elements `ds` of a list that carries `from`, cast to `ty`. */
 let cast_elements =
     (ds: list(DHExp.t), ~from: Typ.t, ty: Typ.t): list(DHExp.t) =>
-  is_unknown(ty) || Typ.fast_equal(from, ty)
-    ? ds : List.map(ds, ~f=cast(_, ty));
+  leaves_as_is(~from, ty) ? ds : List.map(ds, ~f=cast(_, ty));
