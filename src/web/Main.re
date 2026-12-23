@@ -317,21 +317,11 @@ let start = default_model => {
         Haz3lcore.FocusEffect.keep_focus();
         /* Scroll-compensate when focus bar appears/disappears */
         JsUtil.setup_focus_bar_scroll_compensation();
-        /* Update floating elements (probe menus) to viewport coordinates */
-        FloatingElement.setup_scroll_listener();
-        FloatingElement.update_all();
         let editor =
           Page.Update.get_editor(model.model.current.current).editor;
         let zipper = editor.state.zipper;
         let measured = editor.syntax.measured;
         let font_metrics = model.model.current.current.globals.font_metrics;
-        ScrollWidth.update(
-          ~measured,
-          ~refractor_rows=editor.syntax.refractor_rows,
-          ~sample_focus=zipper.refractors.sample_focus,
-          ~font_metrics,
-          ~visible_rows=model.model.current.current.globals.visible_rows,
-        );
         RefractorShift.update(
           ~editor_key=
             Editors.Model.editor_key(model.model.current.current.editors),
@@ -343,7 +333,12 @@ let start = default_model => {
         /* stagger multi-row offside displays clear of code and of each
            other (top-down priority, first-fit), per code container */
         ProbeStagger.update(~font_metrics);
+        ScrollWidth.fit_code_boxes();
         SampleAnchor.consume();
+        /* Update floating elements (probe menus) to viewport coordinates,
+           once what they hang from has its place */
+        FloatingElement.setup_scroll_listener();
+        FloatingElement.update_all();
         seed_visible_rows(model, ~dispatch=a =>
           app_inject(a) |> Bonsai.Effect.Expert.handle(~on_exn=raise)
         );
