@@ -2208,34 +2208,29 @@ and uexp_to_info_map =
       let mode_body =
         switch (name_expected_opt) {
         | Some(expected_tpat) =>
+          /* Each expected binder by the name the user has for it, and `?` where
+             there is none: a hole, a name of a base type (an error), or another
+             number of binders, which the abstraction reports if it does not fit.
+             The expected name is not in scope in the body, where it could mean
+             another binder or an outer type. */
           let expected_binders = TPat.binders_of(expected_tpat);
-          if (List.length(expected_binders) != List.length(user_binders)) {
-            /* The abstraction reports the arity mismatch. Keep the rest of
-               the expected type for its body, but no expected binder is in
-               scope there. A same-named typfun binder could capture it. */
-            let args =
-              List.map(expected_binders, ~f=_ =>
-                Unknown(Internal) |> Typ.temp
-              );
-            Typ.subst_many(args, expected_binders, item);
-          } else {
-            /* A binder the user did not name (or named after a base
-               type, an error) keeps the expected name. */
-            let args =
-              List.map2_exn(
-                expected_binders, user_binders, ~f=(exp_b, user_b) =>
-                switch (
-                  TPat.tyvar_of_utpat(user_b),
-                  TPat.tyvar_of_utpat(exp_b),
-                ) {
-                | (Some(name), _) when !Ctx.is_base_typ(name) =>
-                  Var(name) |> Typ.temp
-                | (_, Some(name)) => Var(name) |> Typ.temp
-                | (_, None) => Unknown(Internal) |> Typ.temp
-                }
-              );
-            Typ.subst_many(args, expected_binders, item);
-          };
+          let name_of = (user_b): Typ.term =>
+            switch (TPat.tyvar_of_utpat(user_b)) {
+            | Some(name) when !Ctx.is_base_typ(name) => Var(name)
+            | Some(_)
+            | None => Unknown(Internal)
+            };
+          let args =
+            List.length(expected_binders) == List.length(user_binders)
+              ? List.map(user_binders, ~f=name_of)
+              : List.map(expected_binders, ~f=_: Typ.term =>
+                  Unknown(Internal)
+                );
+          Typ.subst_many(
+            List.map(args, ~f=Typ.temp),
+            expected_binders,
+            item,
+          );
         | None => item
         };
       let (body, body_elab, m) = go(~ctx=ctx_body, ~ana=mode_body, body, m);

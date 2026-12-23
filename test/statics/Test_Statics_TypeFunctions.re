@@ -403,6 +403,63 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
         },
       )
     ),
+    /* `typfun` and `poly` name their types, or not, as they like: with
+       parameters whose types are not written, a function fits its type by any
+       names, wherever each of the two comes from. */
+    test_case(
+      "binders without names fit any",
+      `Quick,
+      () => {
+        let expected = [
+          ("", "poly a, b -> (a, b) -> a"),
+          ("type F = poly a, b -> (a, b) -> a in ", "F"),
+          ("type F = poly a, b -> (a, b) -> a in type a = Int in ", "F"),
+          (
+            "type F = poly a, b -> (a, b) -> a in type a = Int in type b = Bool in ",
+            "F",
+          ),
+          (
+            "type F(c) = poly a, b -> (a, b) -> a in type a = Int in ",
+            "F(a)",
+          ),
+          (
+            "module M = { type F = poly a, b -> (a, b) -> a } in type b = Int in ",
+            "M.F",
+          ),
+          ("", "poly ?, b -> (?, b) -> ?"),
+          ("", "poly a, ? -> (a, ?) -> a"),
+          ("", "poly ? -> ? -> ?"),
+        ];
+        let binders = ["a", "b", "c", "?"];
+        List.iter(expected, ~f=((defs, ty)) =>
+          List.iter(List.cartesian_product(binders, binders), ~f=((x, y)) =>
+            if (String.equal(x, "?") || !String.equal(x, y)) {
+              no_errors(
+                "typfun " ++ x ++ ", " ++ y ++ " as " ++ defs ++ ty,
+                Printf.sprintf(
+                  "%slet f : %s = typfun %s, %s -> fun (x, y) -> x in f@<Int, String>((1, \"hi\"))",
+                  defs,
+                  ty,
+                  x,
+                  y,
+                ),
+              );
+            }
+          )
+        );
+        /* One in another. */
+        List.iter(
+          [
+            "type F = poly a -> a -> a in type a = Int in let f : F = typfun ? -> fun x -> x in f@<String>(\"hello\")",
+            "type F = poly a -> a -> a in let g : poly a -> F = typfun a -> typfun ? -> fun x -> x in g@<Int>@<String>(\"hello\")",
+            "type F = poly a -> a -> a in let g : poly a -> F = typfun ? -> typfun a -> fun x -> x in g@<Int>@<String>(\"hello\")",
+            "type F = poly a -> a -> a in let g : poly b -> (b, F) = typfun a -> (?, typfun ? -> fun x -> x) in g@<Int>",
+          ],
+          ~f=src =>
+          no_errors(src, src)
+        );
+      },
+    ),
     test_case(
       "multi-hole poly binder enforces arity",
       `Quick,
