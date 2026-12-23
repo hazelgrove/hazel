@@ -3,7 +3,8 @@ open ProjectorBase;
 open Language;
 
 /* Shared rendering helpers for probe-like projectors (ProbeProj samples and
- * TableProj/TableRenderer cells). Width is measured in Unicode display
+ * TableProj/TableRenderer cells): cutting a value to a budget of columns, and
+ * the budgets that make a cut value wider or narrower. Width is measured in Unicode display
  * columns rather than byte length so wide-glyph values size correctly. */
 
 let len_seg = (utility: utility, seg: Segment.t): int =>
@@ -22,4 +23,38 @@ let abbreviated_seg_of =
     |> Exp.strip_projectors
     |> Abbreviate.abbreviate_exp(~available);
   seg_of_exp(utility, abbr_exp);
+};
+
+let width_at = (utility: utility, exp: Exp.t, budget: int): int =>
+  abbreviated_seg_of(utility, budget, exp) |> snd;
+
+/* Bisects, as the shown width is not linear in the budget: Abbreviate cuts at
+   discrete places. */
+let budget_for_width = (utility: utility, ~width: int, exp: Exp.t): int => {
+  let fits = budget => width_at(utility, exp, budget) <= width;
+  let rec find_upper = (b: int): int =>
+    b > 500 || !fits(b) ? b : find_upper(b * 2 + 1);
+  let rec bisect = (lo: int, hi: int): int =>
+    if (lo >= hi) {
+      lo;
+    } else {
+      let mid = (lo + hi + 1) / 2;
+      fits(mid) ? bisect(mid, hi) : bisect(lo, mid - 1);
+    };
+  bisect(width, find_upper(max(1, width)));
+};
+
+let wider_budget = (utility: utility, ~budget: int, exp: Exp.t): int => {
+  let goal = width_at(utility, exp, budget) + 1;
+  let (_, full) = seg_of_exp(utility, DHExp.strip_ascriptions(exp));
+  let rec go = (b: int): int =>
+    width_at(utility, exp, b) < goal && b <= full ? go(b + 1) : b;
+  go(goal);
+};
+
+let narrower_budget = (utility: utility, ~budget: int, exp: Exp.t): int => {
+  let goal = max(1, width_at(utility, exp, budget) - 1);
+  let rec go = (b: int): int =>
+    width_at(utility, exp, b) > goal && b > 0 ? go(b - 1) : b;
+  go(goal);
 };

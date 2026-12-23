@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const { latestVerdicts, planChecks, run } = require('./plan-checks.js');
 // Required here so that the one file Static checks names runs these too.
 require('./choose-runner.test.js');
+require('./report-extended.test.js');
 
 const STATIC = 'checks / Static checks';
 const FAST = 'checks / Fast checks';
