@@ -7,14 +7,14 @@ let boundary_merges: (string, Zipper.t) => bool;
 let try_segment_paste: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
 let to_zipper:
   (~root: Sort.t, ~zipper_init: Zipper.t=?, string) => option(Zipper.t);
-/* Whether [to_segment] may cut its text at the caret, given the character
-   just inserted: it is whitespace at the top level, and the last tile is
-   complete and expects an operand of the root sort (`in`, or an infix such
-   as `;` or `+`). What follows then parses alone as it would in place. */
-let is_split_point: (~root: Sort.t, string, ZipperBase.t) => bool;
-/* The pieces [to_segment] parses alone, in order. Each ends at the first
-   split point at least [min_segment_size] characters (100 by default) after
-   the one before; the last is what is left. */
+/* The settled pieces at the left of a zipper that has just read a blank, which
+   nothing read later depends on or changes, and the zipper without them. None
+   if there are none. */
+let split_settled:
+  (~root: Sort.t, Zipper.t) => option((Segment.t, Zipper.t));
+/* The pieces [to_segment] reads, in order. Each ends at the last settled place
+   at a blank, at least [min_segment_size] characters (100 by default) after
+   the blank before; the last is what is left. */
 let to_pieces:
   (~min_segment_size: int=?, string, ~root: Sort.t) =>
   option(list(Segment.t));

@@ -51,35 +51,45 @@ let tests =
           List.range(80, 101),
         )
       ),
-      /* Test_ParserPieces finds wrong splits. These are what it does not see:
-         where splits are made at all, and comments and projectors, which it
-         does not generate. */
-      test_case(
-        "Where long text is split: past a comment, not after a projector",
-        `Quick,
-        () =>
+      /* Test_ParserPieces finds wrong splits, but not that text is split too
+         late or not at all, which is only slow. The bar is the split. */
+      test_case("Where long text is split", `Quick, () =>
         List.iter(
           ~f=
-            ((text, expected)) =>
+            text => {
+              let print =
+                Haz3lcore.Printer.of_segment(~holes="", ~refractors=[]);
+              let typed =
+                String.substr_replace_all(text, ~pattern="|", ~with_="");
+              let z =
+                Option.value_exn(
+                  Haz3lcore.Parser.to_zipper(~root=Exp, typed),
+                );
               check(
-                Alcotest.bool,
+                Alcotest.string,
                 text,
-                expected,
-                Haz3lcore.Parser.(
-                  is_split_point(
-                    ~root=Exp,
-                    " ",
-                    Option.value_exn(to_zipper(~root=Exp, text)),
-                  )
-                ),
-              ),
+                text,
+                switch (Haz3lcore.Parser.split_settled(~root=Exp, z)) {
+                | None => print(Haz3lcore.Zipper.unselect_and_zip(z))
+                | Some((settled, z)) =>
+                  print(settled)
+                  ++ "|"
+                  ++ print(Haz3lcore.Zipper.unselect_and_zip(z))
+                },
+              );
+            },
           [
-            ("let a = 1 in ", true),
-            ("a; ", true),
-            ("a + ", true),
-            ("let a = 1 in # comment # ", true),
-            ("a + ^^fold(b) ", false),
-            ("^^fold(a) + ", true),
+            /* after a tile that expects an operand */
+            "let a = 1 in| ",
+            "a;| ",
+            "let a = 1 in # comment #| ",
+            "a + |^^fold(b) ",
+            /* not inside what is not complete, */
+            "a;| (b; c; ",
+            "a;| let b = c; ",
+            /* nor where a type can follow */
+            "a : b c ",
+            "a; |b : (c) ... d ",
           ],
         )
       ),
