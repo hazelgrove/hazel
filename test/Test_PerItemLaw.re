@@ -185,18 +185,6 @@ let known_bug = (~root: Sort.t=Exp, bug: known, title, src, edits) =>
 
 let known_bugs = [
   known_bug(
-    Stale(Operator),
-    "`1 & 2` still evaluates to 2, as `1` over `2` did",
-    "let x = 1 in\n1\n2",
-    [Type(2, 0, ["&"])],
-  ),
-  known_bug(
-    Stale(Hole_ids),
-    "an undo brings back `i\"\"n` with no info at the join before `n`",
-    "let x = 1 in\n0",
-    [Type(0, 11, ["\""]), To("0"), Undo],
-  ),
-  known_bug(
     Stale(Nested_function),
     "f's binder in a tuple has no unused warning of its own",
     "let (y, f(x)) = 1 in 0",
@@ -360,6 +348,16 @@ let dependencies = [
     "a pattern that loses a bracket and comes apart into two items",
     "module M = { let (x, y = 1; let z = 2 } in M",
     [To("module M = { let x, y = 1; let z = 2 } in M")],
+  ),
+  agrees_after(
+    "an unknown operator typed between two operands",
+    "let x = 1 in\n1\n2",
+    [Type(2, 0, ["&"])],
+  ),
+  agrees_after(
+    "an undo that gives a join between operands a new id",
+    "let x = 1 in\n0",
+    [Type(0, 11, ["\""]), To("0"), Undo],
   ),
 ];
 

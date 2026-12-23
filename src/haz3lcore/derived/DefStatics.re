@@ -326,8 +326,15 @@ let head_equal = (a: Exp.t, b: Exp.t): bool => {
       structural := true;
       compare(x, y) == 0;
     };
+  /* of the root itself: the ids its infos are filed under (a sequence of
+     holes has one for each join, some of them new after an undo), and the
+     words of an unknown operator, which the term leaves out */
+  let same_root = (a: IdTagged.t(_), b: IdTagged.t(_)) =>
+    List.equal(Id.equal, IdTagged.ids(a), IdTagged.ids(b))
+    && Option.equal(String.equal, a.annotation.lexeme, b.annotation.lexeme);
   phys_equal(a, b)
-  || (
+  || same_root(a, b)
+  && (
     switch (a.term, b.term) {
     | (Let(p1, d1, _), Let(p2, d2, _)) => same(p1, p2) && same(d1, d2)
     | (TyAlias(t1, y1, _), TyAlias(t2, y2, _)) =>
@@ -337,8 +344,7 @@ let head_equal = (a: Exp.t, b: Exp.t): bool => {
     | (Seq(e1, _), Seq(e2, _)) => same(e1, e2)
     | (Filter(f1, _), Filter(f2, _)) => same(f1, f2)
     /* members' stand-ins: the item's binder and definition */
-    | (Module([i1]), Module([i2]))
-        when List.equal(Id.equal, IdTagged.ids(i1), IdTagged.ids(i2)) =>
+    | (Module([i1]), Module([i2])) when same_root(i1, i2) =>
       switch (i1.term, i2.term) {
       | (ModLet(p1, d1), ModLet(p2, d2)) => same(p1, p2) && same(d1, d2)
       | (ModuleMod(m1, d1), ModuleMod(m2, d2)) =>
