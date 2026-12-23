@@ -72,8 +72,10 @@ type folds = {
 };
 let no_folds: folds;
 
-/* The value at this width, opened as far as fits in `rows`, with the user's
-   folds on top. Memoized, also for an equal value from a later run. */
+/* The value at this width, fitted to `rows` (opening groups level by level,
+   left to right, whenever all of a group fits, skipping any that don't),
+   with the user's folds on top. Memoized, also for an equal value from a
+   later run. */
 let layout:
   (
     ProjectorBase.utility,
