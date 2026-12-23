@@ -493,11 +493,18 @@ and uexp_to_info_map =
     let go = go(~ancestors);
     let go_pat = upat_to_info_map(~ctx, ~ancestors, ~probe_ids);
     let outer_abbrev_site = livelit_abbrev_site^;
-    switch (UserLivelit.binder_name(p), UserLivelit.strip_parens(def)) {
-    | (Some(_), { term: Ap(_, head, _), _ } as ap)
-        when Option.is_some(UserLivelit.head_key(head)) =>
-      livelit_abbrev_site := Some(Exp.rep_id(ap))
-    | _ => ()
+    /* The livelit `let ^name` binds, if it binds one: asked once, since
+       every let reaches here, and most bind none. */
+    let livelit_binder = UserLivelit.binder_name(p);
+    switch (livelit_binder) {
+    | Some(_) =>
+      switch (UserLivelit.strip_parens(def)) {
+      | { term: Ap(_, head, _), _ } as ap
+          when Option.is_some(UserLivelit.head_key(head)) =>
+        livelit_abbrev_site := Some(Exp.rep_id(ap))
+      | _ => ()
+      }
+    | None => ()
     };
     /* Some(n) when the definition is function-shaped: n functions for
        the n variables the pattern binds. Only then can it be recursive.
@@ -510,7 +517,7 @@ and uexp_to_info_map =
           when
             num_vars != 0
             && num_vars == num_fns
-            && Option.is_none(UserLivelit.binder_name(p)) =>
+            && Option.is_none(livelit_binder) =>
         Some(num_vars)
       | _ => None
       };
@@ -660,7 +667,7 @@ and uexp_to_info_map =
            the ordinary synthesizing pass, whose marks are then what the
            author gets. */
         let livelit_sig =
-          switch (UserLivelit.binder_name(p)) {
+          switch (livelit_binder) {
           | None => None
           | Some(_) => UserLivelit.livelit_ana_ty(~ctx, ~m, def)
           };
@@ -753,8 +760,11 @@ and uexp_to_info_map =
        values: ^b is ^a applied to them. */
     let abbreviation =
       switch (
-        UserLivelit.binder_name(p),
-        UserLivelit.strip_parens(def.user_term).term,
+        livelit_binder,
+        switch (livelit_binder) {
+        | Some(_) => UserLivelit.strip_parens(def.user_term).term
+        | None => def.user_term.term
+        },
       ) {
       | (Some(ll_name), Ap(_, fn, _)) =>
         switch (UserLivelit.strip_parens(fn).term) {
@@ -817,7 +827,7 @@ and uexp_to_info_map =
       | _ => None
       };
     let (ctx_scope, livelit_marks) =
-      switch (UserLivelit.binder_name(p), abbreviation) {
+      switch (livelit_binder, abbreviation) {
       | (Some(_), Some(ll)) => (
           Ctx.extend(ctx_scope, Ctx.LivelitEntry(ll)),
           [],
@@ -852,13 +862,17 @@ and uexp_to_info_map =
         | Asc({ term: Var(x), _ }, ty) => Some((x, Some(ty)))
         | _ => None
         };
+      /* Only a module literal's livelits are recorded. */
+      let def_term = UserLivelit.strip_parens(def.user_term);
       switch (
-        binder(p),
-        Stdlib.Hashtbl.find_opt(
-          module_livelits,
-          Exp.rep_id(UserLivelit.strip_parens(def.user_term)),
-        ),
+        def_term.term,
+        Stdlib.Hashtbl.length(module_livelits) > 0,
       ) {
+      | (Module(_), true) =>
+        switch (
+          binder(p),
+          Stdlib.Hashtbl.find_opt(module_livelits, Exp.rep_id(def_term)),
+        ) {
       | (Some((module_name, sealed)), Some(lls)) =>
         let declared = (ll: LivelitCtx.raw_livelit) =>
           switch (sealed) {
@@ -885,6 +899,8 @@ and uexp_to_info_map =
               )
             : c
         );
+      | _ => ctx_scope
+        }
       | _ => ctx_scope
       };
     };
@@ -3223,10 +3239,18 @@ and uexp_to_info_map =
             }
           };
         };
+        /* A function that is a name or a constructor is no livelit: most
+           applications, so they skip the livelit keys. */
+        let may_be_livelit =
+          switch (fn.term) {
+          | Var(_)
+          | Constructor(_) => false
+          | _ => true
+          };
         switch (
           fn.term,
-          UserLivelit.head_key(fn),
-          UserLivelit.ap_head_key(fn),
+          may_be_livelit ? UserLivelit.head_key(fn) : None,
+          may_be_livelit ? UserLivelit.ap_head_key(fn) : None,
         ) {
         /* A direct use with parameters, `^a(args)(model)`: the paper's
            `$slider 0 100`, beside the abbreviation `let ^b = ^a(args) in`.
