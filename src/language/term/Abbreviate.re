@@ -429,13 +429,14 @@ let shorten_number = (~width: int, text: string): string => {
       if (String.length(exact) <= width) {
         exact;
       } else {
-        let columns = n =>
-          String.length(mantissa(n)) + ellipsis_cost + String.length(power);
-        List.range(~stride=-1, count - 1, 0)
-        |> List.find(~f=n => columns(n) <= width)
-        |> Option.value_map(~default=flat_ellipses, ~f=n =>
-             mantissa(n) ++ flat_ellipses ++ power
-           );
+        /* The columns left for the digits that stay, and for the point that
+           comes with a second one. Counted, not tried out: a number can have
+           many thousand digits, and is cut again at each move of a drag. */
+        let room =
+          width - String.length(sign) - ellipsis_cost - String.length(power);
+        let kept =
+          Int.min(count - 1, room >= 3 ? room - 1 : Int.min(room, 1));
+        kept < 1 ? flat_ellipses : mantissa(kept) ++ flat_ellipses ++ power;
       };
     };
   };
