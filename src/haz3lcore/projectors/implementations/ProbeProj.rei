@@ -108,8 +108,9 @@ type probe_ctx = {
   model: probe_model,
   /* the first sample shown, for DrawerWidth.drag */
   first_sample: option(int),
-  /* the one the drawer shows whole; others are previews */
-  whole_sample: option(int),
+  /* the one with the focus, of those shown: whole in the drawer, where the
+     others are previews */
+  focused_sample: option(Language.Sample.t),
 };
 /* The menu of one of this probe's samples. */
 let sample_menu: (Language.Id.t, Language.Sample.t) => Util.OpenMenu.owner;

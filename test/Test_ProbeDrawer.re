@@ -166,13 +166,13 @@ let no_modifiers =
     (key, js(Js_of_ocaml.Js._false))
   );
 
-/* How many times Shift+Right on the open drawer resizes its samples. */
-let resizes = (info, model): int => {
-  let calls = ref(0);
+/* The sizes that Shift+Right on the open drawer sets. */
+let resized = (info, model): list(ProbeProj.drawer_sizes) => {
+  let calls = ref([]);
   let local = action => {
     switch (ProbeProj.action_of_sexp(ProbeProj.M.sexp_of_action(action))) {
-    | SetSizes(_) => incr(calls)
-    | _ => () /* this counts one action, whatever others there are */
+    | SetSizes(sizes) => calls := [sizes, ...calls^]
+    | _ => () /* this lists one action, whatever others there are */
     };
     Ui_effect.Ignore;
   };
@@ -198,6 +198,8 @@ let resizes = (info, model): int => {
      );
   calls^;
 };
+
+let resizes = (info, model): int => List.length(resized(info, model));
 
 let count = (node: H.t, selector: string): int =>
   List.length(H.select(node, ~selector));
@@ -996,6 +998,64 @@ let tests = (
           "a long string: its row, its lines, what is left out",
           [1, cap + 1],
           rows_of([code, code]),
+        );
+      },
+    ),
+    test_case(
+      "a sample that a pin hides has no say in the drawer",
+      `Quick,
+      () => {
+        /* by itself the first is the one aligned with the focus */
+        let hiding = (values): ProjectorBase.info => {
+          let info = probe(values);
+          let pin = (d: Dynamics.Info.t): Dynamics.Info.t => {
+            ...d,
+            pinned_interval: Some((1, 9)),
+            sample_focus: {
+              ...d.sample_focus,
+              pinned_stack: Some([frame("pinned")]),
+            },
+          };
+          {
+            ...info,
+            dynamics: Option.map(info.dynamics, ~f=pin),
+          };
+        };
+        let info = hiding([table(20), table(2)]);
+        List.iter([Sample.Window.Single, Many], ~f=window =>
+          in_window(
+            window,
+            () => {
+              let mode = Sample.Window.show_mode(window);
+              let tables = drawer(info, model_of("table"));
+              check(int, mode ++ ": its rows", 2, count(tables, "tbody tr"));
+              check(
+                int,
+                mode ++ ": the drawer's",
+                3,
+                drawer_rows(info, model_of("table")),
+              );
+              let own = {
+                ...read(model_of("drawer")),
+                sample_widths: [(1, 40)],
+              };
+              check(
+                list(pair(int, int)),
+                mode ++ ": the keys resize the one shown",
+                [(1, 44)],
+                List.concat_map(
+                  resized(
+                    info,
+                    ProbeProj.M.model_of_sexp(
+                      ProbeProj.sexp_of_probe_model(own),
+                    ),
+                  ),
+                  ~f=sizes =>
+                  sizes.samples
+                ),
+              );
+            },
+          )
         );
       },
     ),

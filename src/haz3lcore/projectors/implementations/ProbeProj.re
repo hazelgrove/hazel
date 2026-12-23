@@ -287,8 +287,8 @@ type probe_ctx = {
   model: probe_model,
   /* the first sample shown, for DrawerWidth.drag */
   first_sample: option(int),
-  /* the one the drawer shows whole (whole_sample) */
-  whole_sample: option(int),
+  /* the one with the focus, of those shown (shown_samples) */
+  focused_sample: option(Sample.t),
 };
 
 module WindowState = {
@@ -339,26 +339,24 @@ module SampleLength = {
     Hashtbl.set(lengths, ~key=id, ~data=length);
 };
 
+/* The samples that the pin, if any, leaves. */
+let unhidden_samples = (~ap_id, dynamics: Dynamics.Info.t): list(Sample.t) =>
+  Sample.Selection.filter_by_pin(
+    ~ap_id,
+    ~pinned=dynamics.sample_focus.pinned_stack,
+    ~pinned_interval=dynamics.pinned_interval,
+    dynamics.samples,
+  );
+
 let select_samples =
     (
       ~settings: settings,
       ~id: Id.t,
       ~ap_id: option(Id.t),
-      ~filtered: option(list(Sample.t))=?,
       dynamics: Dynamics.Info.t,
     )
     : list(Sample.t) => {
-  let samples =
-    switch (filtered) {
-    | Some(s) => s
-    | None =>
-      Sample.Selection.filter_by_pin(
-        ~ap_id,
-        ~pinned=dynamics.sample_focus.pinned_stack,
-        ~pinned_interval=dynamics.pinned_interval,
-        dynamics.samples,
-      )
-    };
+  let samples = unhidden_samples(~ap_id, dynamics);
   let first_idx =
     Sample.Selection.most_aligned_index(
       ~ap_id,
@@ -380,6 +378,52 @@ let select_samples =
     ListUtil.slice(new_offset, max, samples) |> List.rev;
   };
 };
+
+let first_shown = (samples: list(Sample.t)): option(Sample.t) =>
+  Sample.Selection.collate(samples) |> snd |> List.concat |> List.hd;
+
+type shown = {
+  samples: list(Sample.t),
+  focused: option(Sample.t),
+};
+
+/* The samples that a probe shows, and which of them has the focus. That one
+   the keys act on, a table is live for, and the drawer shows whole: the others
+   are previews there, as tall as the drawer and no taller, so that it costs as
+   much to draw as they are many, however long they are. Sample.Selection
+   chooses it, among the samples that no pin hides; if that isn't shown, it is
+   the first. */
+let shown_samples =
+    (~settings, ~id: Id.t, ~ap_id, dynamics: Dynamics.Info.t): shown => {
+  let samples = select_samples(~settings, ~id, ~ap_id, dynamics);
+  let chosen =
+    Sample.Selection.most_aligned_sample(
+      ~ap_id,
+      ~cursor=dynamics.sample_focus,
+      unhidden_samples(~ap_id, dynamics),
+    );
+  {
+    samples,
+    focused:
+      switch (chosen) {
+      | Some(s) when List.exists(samples, ~f=(x: Sample.t) => x.id == s.id) => chosen
+      | Some(_)
+      | None => first_shown(samples)
+      },
+  };
+};
+
+let shown_by = (~settings, info: info): shown =>
+  switch (info.dynamics, info.statics) {
+  | (Some(dynamics), Some(statics)) =>
+    let ap_id = Sample.Focus.cur_var_ap(statics);
+    shown_samples(~settings, ~id=info.id, ~ap_id, dynamics);
+  | (None, _)
+  | (_, None) => {
+      samples: [],
+      focused: None,
+    }
+  };
 
 let seg_of_exp = ProbeUtil.seg_of_exp;
 let abbreviated_seg_of = ProbeUtil.abbreviated_seg_of;
@@ -463,12 +507,6 @@ module DrawerWidth = {
     resize(model, owner, width(model, owner) + columns);
   };
 
-  let first_shown = (samples: list(Sample.t)): option(int) =>
-    switch (Sample.Selection.collate(samples) |> snd |> List.concat) {
-    | [s, ..._] => Some(s.id)
-    | [] => None
-    };
-
   /* What a drag of the sample to this width does, given the model as it was
      when the drag began. */
   let drag =
@@ -488,19 +526,6 @@ module DrawerWidth = {
     resize(model, owner, columns);
   };
 };
-
-/* Of several samples in a drawer one is whole, the one with the focus. The
-   others are previews, as tall as the drawer and no taller, so that it costs
-   as much to draw as they are many, however long they are. */
-let whole_sample =
-    (~ap_id, dynamics: Dynamics.Info.t, samples: list(Sample.t))
-    : option(int) =>
-  switch (Dynamics.Info.most_aligned_sample(ap_id, dynamics)) {
-  | Some(s) when List.exists(samples, ~f=(x: Sample.t) => x.id == s.id) =>
-    Some(s.id)
-  | Some(_)
-  | None => DrawerWidth.first_shown(samples)
-  };
 
 module DrawerHeight = {
   /* Cap until the drawer's edge is dragged; taller content scrolls
@@ -576,22 +601,13 @@ module DrawerHeight = {
     ValueOutline.rows(outline(model, utility, ~whole, sample));
 
   /* Uncapped content height in rows. */
-  let content_rows = (model: probe_model, info: info): int =>
-    switch (info.dynamics, info.statics) {
-    | (Some(dynamics), Some(statics)) =>
-      let settings = Settings.s^;
-      let ap_id = Sample.Focus.cur_var_ap(statics);
-      let samples = select_samples(~settings, ~id=info.id, ~ap_id, dynamics);
-      let whole = whole_sample(~ap_id, dynamics, samples);
-      List.fold_left(
-        ~f=
-          (acc, sample) =>
-            max(acc, sample_rows(model, info.utility, ~whole, sample)),
-        ~init=1,
-        samples,
-      );
-    | _ => 1
-    };
+  let content_rows = (model: probe_model, info: info): int => {
+    let { samples, focused } = shown_by(~settings=Settings.s^, info);
+    let whole = Option.map(focused, ~f=s => s.id);
+    List.fold(samples, ~init=1, ~f=(rows, sample) =>
+      max(rows, sample_rows(model, info.utility, ~whole, sample))
+    );
+  };
 
   let compute = (model: probe_model, info: info): int =>
     min(cap(model), content_rows(model, info));
@@ -1006,7 +1022,7 @@ let value_view =
         DrawerHeight.outline(
           ctx.model,
           utility,
-          ~whole=ctx.whole_sample,
+          ~whole=Option.map(ctx.focused_sample, ~f=s => s.id),
           sample,
         ),
       )
@@ -1306,7 +1322,7 @@ let rich_probe_action =
 };
 
 let rich_probe_items = (ctx: probe_ctx, _sample: Sample.t): list(Node.t) =>
-  switch (Dynamics.Info.most_aligned_sample(ctx.ap_id, ctx.dynamics)) {
+  switch (ctx.focused_sample) {
   | None => []
   | Some(indicated) =>
     renderers
@@ -1629,7 +1645,7 @@ let sample_view =
     && {
       let hide_env = hide_env(ctx.statics);
       let has_rich =
-        Dynamics.Info.most_aligned_sample(ctx.ap_id, ctx.dynamics)
+        ctx.focused_sample
         |> Option.exists(~f=(indicated: Sample.t) =>
              List.exists(
                ~f=r => r.can_handle(ctx.sort, indicated.value),
@@ -1649,7 +1665,8 @@ let sample_view =
     ["sample"]
     @ (is_indicated ? ["indicated-sample"] : [])
     @ (
-      display == Block && ctx.whole_sample != Some(sample.id)
+      display == Block
+      && Option.for_all(ctx.focused_sample, ~f=s => s.id != sample.id)
         ? ["preview"] : []
     );
   div(
@@ -1682,13 +1699,7 @@ let sample_view =
  * sample focus. */
 let mv_least_distant_sample = (ctx: probe_ctx, _evt): Effect.t(unit) => {
   let { ap_id, dynamics, parent, _ } = ctx;
-  let samples =
-    Sample.Selection.filter_by_pin(
-      ~ap_id,
-      ~pinned=dynamics.sample_focus.pinned_stack,
-      ~pinned_interval=dynamics.pinned_interval,
-      dynamics.samples,
-    );
+  let samples = unhidden_samples(~ap_id, dynamics);
   switch (
     Sample.Selection.most_aligned_sample(
       ~ap_id,
@@ -1756,13 +1767,7 @@ let empty_status_view =
 
 let move_cursor = (ctx: probe_ctx, offset: int) => {
   let { ap_id, dynamics, parent, _ } = ctx;
-  let samples =
-    Sample.Selection.filter_by_pin(
-      ~ap_id,
-      ~pinned=dynamics.sample_focus.pinned_stack,
-      ~pinned_interval=dynamics.pinned_interval,
-      dynamics.samples,
-    );
+  let samples = unhidden_samples(~ap_id, dynamics);
   let cursor_idx =
     Sample.Selection.most_aligned_index(
       ~ap_id,
@@ -1791,13 +1796,7 @@ let move_cursor = (ctx: probe_ctx, offset: int) => {
  * corners; shape centered at (0,0) so CSS `scaleY(-1)` flips it in drawer mode. */
 let nav_bar_view = (ctx: probe_ctx, ~num_total, ~show_arrows: bool) => {
   let (disable_left, disable_right) = {
-    let samples =
-      Sample.Selection.filter_by_pin(
-        ~ap_id=ctx.ap_id,
-        ~pinned=ctx.dynamics.sample_focus.pinned_stack,
-        ~pinned_interval=ctx.dynamics.pinned_interval,
-        ctx.dynamics.samples,
-      );
+    let samples = unhidden_samples(~ap_id=ctx.ap_id, ctx.dynamics);
     switch (
       Sample.Selection.most_aligned_index(
         ~ap_id=ctx.ap_id,
@@ -1972,9 +1971,6 @@ let round_down = (ctx: probe_ctx, sample: Sample.t): int => {
   find_target(goal);
 };
 
-let indicated_sample = (ctx: probe_ctx): option(Sample.t) =>
-  Dynamics.Info.most_aligned_sample(ctx.ap_id, ctx.dynamics);
-
 let key_handler =
     (
       ctx: probe_ctx,
@@ -2033,14 +2029,14 @@ let key_handler =
     let step = dir == "ArrowRight" ? 4 : (-4);
     Many([
       local(
-        DrawerWidth.step(ctx.model, ~indicated=indicated_sample(ctx), step),
+        DrawerWidth.step(ctx.model, ~indicated=ctx.focused_sample, step),
       ),
       Stop_propagation,
       Prevent_default,
     ]);
   | D("ArrowRight") when key.shift == Down =>
     let effect =
-      switch (indicated_sample(ctx)) {
+      switch (ctx.focused_sample) {
       | Some(sample) =>
         local(ChangeLength(sample.id, round_up(ctx, sample)))
       | None => Ignore
@@ -2048,7 +2044,7 @@ let key_handler =
     Many([effect, Stop_propagation, Prevent_default]);
   | D("ArrowLeft") when key.shift == Down =>
     let effect =
-      switch (indicated_sample(ctx)) {
+      switch (ctx.focused_sample) {
       | Some(sample) =>
         local(ChangeLength(sample.id, round_down(ctx, sample)))
       | None => Ignore
@@ -2087,7 +2083,7 @@ let key_handler =
   | D("k" | "K") when key.meta == Down || key.ctrl == Down => Ignore /* Command palette (document-level hotkey) */
   | D("p") =>
     /* Pin/Unpin the indicated sample, or Focus/Unfocus for non-ap probes */
-    switch (indicated_sample(ctx), ap_id) {
+    switch (ctx.focused_sample, ap_id) {
     | (Some(_), Some(_)) =>
       Many([pin_call(ctx), Stop_propagation, Prevent_default])
     | (Some(_), None) =>
@@ -2096,7 +2092,7 @@ let key_handler =
     }
   | D("Enter") =>
     /* Step into the indicated sample */
-    switch (indicated_sample(ctx), ap_id) {
+    switch (ctx.focused_sample, ap_id) {
     | (Some(sample), Some(ap_id)) =>
       Many([
         Stop_propagation,
@@ -2109,7 +2105,7 @@ let key_handler =
     /* Toggle sticky mode (web/Settings owns it). */
     Many([Settings.on_sticky_toggle^(), Stop_propagation, Prevent_default])
   | D("c" | "C") when Key.meta_held(evt) || Key.ctrl_held(evt) =>
-    switch (indicated_sample(ctx)) {
+    switch (ctx.focused_sample) {
     | Some(sample) =>
       let seg = ctx.utility.term_to_seg(~inline=true, Exp(sample.value));
       let str = ctx.utility.seg_to_string(seg);
@@ -2233,15 +2229,9 @@ let prepare_offside =
       p_info: info,
       model,
       first_sample: None,
-      whole_sample: None,
+      focused_sample: None,
     };
-    let filtered_samples =
-      Sample.Selection.filter_by_pin(
-        ~ap_id,
-        ~pinned=dynamics.sample_focus.pinned_stack,
-        ~pinned_interval=dynamics.pinned_interval,
-        dynamics.samples,
-      );
+    let filtered_samples = unhidden_samples(~ap_id, dynamics);
     let num_total = List.length(filtered_samples);
     /* Arrow Up/Down probe-navigation reachability. When pinned, this
      * restricts motion to probes that won't silently realign the dynamic
@@ -2304,19 +2294,13 @@ let prepare_offside =
           filtered_samples,
         )
       };
-    let samples =
-      select_samples(
-        ~settings,
-        ~id,
-        ~ap_id,
-        ~filtered=filtered_samples,
-        dynamics,
-      );
+    let { samples, focused } =
+      shown_samples(~settings, ~id, ~ap_id, dynamics);
     let (num_shown, groups) = Sample.Selection.collate(samples);
     let ctx = {
       ...ctx,
-      first_sample: DrawerWidth.first_shown(samples),
-      whole_sample: whole_sample(~ap_id, dynamics, samples),
+      first_sample: Option.map(first_shown(samples), ~f=s => s.id),
+      focused_sample: focused,
     };
     let is_evaluating =
       Option.exists(
@@ -2444,7 +2428,7 @@ let live_offside_view =
     | (None, Some(content)) => [content]
     | (None, None) =>
       let indicated_sample_id =
-        indicated_sample(ctx) |> Option.map(~f=(s: Sample.t) => s.id);
+        ctx.focused_sample |> Option.map(~f=(s: Sample.t) => s.id);
       let sample_view =
         sample_chip(~display, ~indicated_sample_id, data, local, view_seg);
       let group_views =
@@ -2478,19 +2462,9 @@ let live_offside_view =
   );
 };
 
-let get_current = (~settings, info: info) => {
-  switch (info.dynamics, info.statics) {
-  | (Some(di), Some(statics)) =>
-    let ap_id = Sample.Focus.cur_var_ap(statics);
-    switch (Dynamics.Info.most_aligned_sample(ap_id, di)) {
-    | Some(closure) => Some(closure.value)
-    | None =>
-      let samples = select_samples(~settings, ~id=info.id, ~ap_id, di);
-      List.hd(samples) |> Option.map(~f=(s: Sample.t) => s.value);
-    };
-  | _ => None
-  };
-};
+let get_current = (~settings, info: info): option(Exp.t) =>
+  shown_by(~settings, info).focused
+  |> Option.map(~f=(s: Sample.t) => s.value);
 
 /* A new evaluation makes every value anew, though most come out as they were.
    This gives a probe's samples the values they had if those are equal, so that
@@ -2536,18 +2510,11 @@ module SteadyValues = {
 /* In Many mode with more than one sample, the drawer shows these samples
    side by side. */
 let many_samples = (~settings, info: info): option(list(Sample.t)) =>
-  switch (settings.window, info.dynamics, info.statics) {
-  | (Many, Some(di), Some(statics)) =>
-    let ap_id = Sample.Focus.cur_var_ap(statics);
-    switch (select_samples(~settings, ~id=info.id, ~ap_id, di)) {
-    | [_, _, ..._] as samples =>
-      Some(SteadyValues.of_samples(info.id, samples))
-    | []
-    | [_] => None
-    };
-  | (Single, _, _)
-  | (Many, None, _)
-  | (Many, Some(_), None) => None
+  switch (settings.window, shown_by(~settings, info).samples) {
+  | (Many, [_, _, ..._] as samples) =>
+    Some(SteadyValues.of_samples(info.id, samples))
+  | (Many, [] | [_])
+  | (Single, _) => None
   };
 
 /* The active rich renderer's rendering of `exp` (by default the indicated
@@ -2680,14 +2647,11 @@ let rich_renderer_rows =
 let rich_drawer_rows = (model: probe_model, info: info): option(int) =>
   rich_renderer_rows(model, info)
   |> Option.map(~f=((r: packed_renderer, rows)) =>
-       switch (
-         many_samples(~settings=Settings.s^, info),
-         info.dynamics,
-         info.statics,
-       ) {
-       | (Some(samples), Some(dynamics), Some(statics)) =>
-         let ap_id = Sample.Focus.cur_var_ap(statics);
-         let whole = whole_sample(~ap_id, dynamics, samples);
+       switch (many_samples(~settings=Settings.s^, info)) {
+       | Some(samples) =>
+         let whole =
+           shown_by(~settings=Settings.s^, info).focused
+           |> Option.map(~f=(s: Sample.t) => s.id);
          let rows_of = (s: Sample.t): int =>
            switch (r.drawer_rows(probed_sort(info), s.value)) {
            | Some(n) =>
@@ -2695,7 +2659,7 @@ let rich_drawer_rows = (model: probe_model, info: info): option(int) =>
            | None => DrawerHeight.sample_rows(model, info.utility, ~whole, s)
            };
          List.fold(samples, ~init=1, ~f=(rows, s) => max(rows, rows_of(s)));
-       | (Some(_) | None, _, _) => rows
+       | None => rows
        }
      );
 
@@ -3039,7 +3003,8 @@ module M: Projector = {
     let rich_samples = (data: offside_data): option((Node.t, bool)) => {
       let samples =
         SteadyValues.of_samples(info.id, List.concat(data.groups));
-      let live_id = data.ctx.whole_sample;
+      let live_id =
+        Option.map(data.ctx.focused_sample, ~f=(s: Sample.t) => s.id);
       let is_live = (sample: Sample.t) => Some(sample.id) == live_id;
       let rich_view = (sample: Sample.t) =>
         rich_of(
