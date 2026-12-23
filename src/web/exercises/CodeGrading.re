@@ -19,6 +19,8 @@ let int_input = (~id, ~value, ~on_focus) =>
       Attr.id(id),
       Attr.value(string_of_int(value)),
       Attr.create("min", "0"),
+      /* Past this the number is not an [int] in the browser. */
+      Attr.create("max", string_of_int(Int.max_value)),
       Attr.create("step", "1"),
       Attr.create("required", ""),
       Attr.on_focus_js_of_ocaml(_ => on_focus),
@@ -26,20 +28,32 @@ let int_input = (~id, ~value, ~on_focus) =>
     (),
   );
 
-/* Let the browser explain empty, negative, or fractional values at the box
-   instead of silently leaving the editor open. */
-let read_int_input = (id: string): option(int) => {
-  let el =
-    Js_of_ocaml.Js.Opt.get(
-      Js_of_ocaml.Dom_html.CoerceTo.input(JsUtil.get_elem_by_id(id)), () =>
-      assert(false)
-    );
+/* The number in a box made by [int_input], if the browser accepts it; if not,
+   the browser says why at the box. The number is read as the browser reads it,
+   so "1.0" is 1 and "1e2" is 100. It accepts a number a hair off a whole one,
+   such as "2.99999999", hence the rounding. */
+let int_of_box =
+    (el: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.inputElement)): option(int) => {
   let valid =
     Js_of_ocaml.Js.to_bool(
       Js_of_ocaml.Js.Unsafe.meth_call(el, "reportValidity", [||]),
     );
-  valid ? int_of_string_opt(Js_of_ocaml.Js.to_string(el##.value)) : None;
+  valid
+    ? Some(
+        Js_of_ocaml.Js.Unsafe.get(el, "valueAsNumber")
+        |> Js_of_ocaml.Js.float_of_number
+        |> Float.iround_nearest_exn,
+      )
+    : None;
 };
+
+let read_int_input = (id: string): option(int) =>
+  int_of_box(
+    Js_of_ocaml.Js.Opt.get(
+      Js_of_ocaml.Dom_html.CoerceTo.input(JsUtil.get_elem_by_id(id)), () =>
+      assert(false)
+    ),
+  );
 
 module TestValidationReport = {
   type t = {

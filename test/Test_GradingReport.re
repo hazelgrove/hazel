@@ -163,9 +163,75 @@ let thm_blank_grading = () => {
   check(float(0.01), "theorem earned is 0 (manual grading)", 0.0, earned);
 };
 
+/* Stands in for the <input> holding [typed], which the browser reads as
+   [number] and accepts or refuses. */
+let number_box =
+    (~accepted, typed: string, number: float)
+    : Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.inputElement) =>
+  Js_of_ocaml.Js.Unsafe.(
+    coerce(
+      obj([|
+        (
+          "reportValidity",
+          inject(
+            Js_of_ocaml.Js.wrap_callback(() => Js_of_ocaml.Js.bool(accepted)),
+          ),
+        ),
+        ("value", inject(Js_of_ocaml.Js.string(typed))),
+        ("valueAsNumber", inject(Js_of_ocaml.Js.number_of_float(number))),
+      |]),
+    )
+  );
+
+/* "1.0" and "1e2" reach us as the numbers 1 and 100. */
+let grading_box_reads_browser_number = () => {
+  let check_read = (~accepted=true, expected, typed, number) =>
+    check(
+      option(int),
+      typed,
+      expected,
+      Web.CodeGrading.int_of_box(number_box(~accepted, typed, number)),
+    );
+  check_read(Some(1), "1.0", 1.0);
+  check_read(Some(100), "1e2", 1e2);
+  check_read(Some(3), "2.99999999", 2.99999999);
+  check_read(Some(Int.max_value), "2147483647", 2147483647.);
+  check_read(~accepted=false, None, "1.5", 1.5);
+};
+
+/* The browser has to be told the largest number we can hold, or it accepts
+   a larger one without a message. */
+let grading_box_has_largest_number = () => {
+  let box =
+    Web.CodeGrading.int_input(
+      ~id="box",
+      ~value=1,
+      ~on_focus=Virtual_dom.Vdom.Effect.Ignore,
+    )
+    |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn;
+  let max =
+    switch (box) {
+    | Element({ attributes, _ }) =>
+      List.Assoc.find(attributes, ~equal=String.equal, "max")
+    | Text(_)
+    | Widget => None
+    };
+  check(option(string), "max", Some("2147483647"), max);
+};
+
 let tests = (
   "GradingReport",
   [
+    test_case(
+      "a grading box reads the number as the browser does",
+      `Quick,
+      grading_box_reads_browser_number,
+    ),
+    test_case(
+      "a grading box names the largest number",
+      `Quick,
+      grading_box_has_largest_number,
+    ),
     test_case("max_points_of Code", `Quick, max_points_code),
     test_case("max_points_of Derivation", `Quick, max_points_derivation),
     test_case("max_points_of Theorem", `Quick, max_points_theorem),
