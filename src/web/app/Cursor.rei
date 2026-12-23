@@ -12,9 +12,12 @@ type cursor('update) = {
   redo_action: option('update),
   error_ids: list(Util.Id.t),
   contextual_actions: list(ContextualAction.t),
+  contextual_actions_lazy: unit => list(ContextualAction.t),
 };
 let map: ('a => 'b, cursor('a)) => cursor('b);
 let map_opt: ('a => option('b), cursor('a)) => cursor('b);
 let empty: cursor('a);
 let with_actions: (list(ContextualAction.t), cursor('a)) => cursor('a);
+let with_lazy_actions:
+  (unit => list(ContextualAction.t), cursor('a)) => cursor('a);
 let (let+): (cursor('a), 'a => 'b) => cursor('b);

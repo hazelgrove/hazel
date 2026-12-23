@@ -151,6 +151,7 @@ let suites =
     @ Test_TextRoundtrip.tests
     @ Test_RoundtripFuzz.tests
     @ Test_LocalReformat.tests
+    @ Test_Refactor.tests
     @ Test_MatchExp.tests
     @ [Test_ProofHacks.tests]
     @ Test_RefractorSerialization.tests

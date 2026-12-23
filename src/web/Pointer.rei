@@ -25,6 +25,7 @@ module Event: {
     alt: held,
   };
   let button: Js_of_ocaml.Js.t('a) => button;
+  let is_touch: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.pointerEvent) => bool;
   let id_of: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.pointerEvent) => int;
   let mk:
     Js_of_ocaml.Js.t({

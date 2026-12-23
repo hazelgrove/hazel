@@ -87,6 +87,7 @@ module View: {
     (
       ~globals: Globals.t,
       ~inject: Editors.Update.t => Virtual_dom__.Effect.t(unit),
+      ~cursor: Cursor.cursor('a),
       ~editors: Editors.Model.t
     ) =>
     Virtual_dom.Vdom.Node.t;
@@ -95,6 +96,7 @@ module View: {
     (
       ~globals: Globals.t,
       ~inject: Update.t => Ui_effect.t(unit),
+      ~cursor: Cursor.cursor('a),
       ~editors: Editors.Model.t
     ) =>
     Virtual_dom.Vdom.Node.t;

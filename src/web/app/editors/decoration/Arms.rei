@@ -15,6 +15,7 @@ let term:
     ~refine_sort: (Haz3lcore.Id.t, Haz3lcore.Sort.t) => Haz3lcore.Sort.t=?,
     ~syntax: Haz3lcore.CachedSyntax.t,
     ~font_metrics: FontMetrics.t,
+    ~dom_prefix: string=?,
     ~clip_right: option(Haz3lcore.Measured.Point.t)=?,
     ~attr: list(Virtual_dom.Vdom.Attr.t)=?,
     Haz3lcore.Tile.t

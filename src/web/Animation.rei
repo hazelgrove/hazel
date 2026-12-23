@@ -47,6 +47,7 @@ type transition_internal = {
 let go: unit => unit;
 let caret_glide_available: unit => bool;
 let request: list(transition) => unit;
+let easeOutExpo: string;
 module Keyframes: {
   let transform_translate: (float, float) => Js.keyframe;
   let translate: (Js.box, Js.box) => list(Js.keyframe);

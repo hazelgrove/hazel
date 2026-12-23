@@ -9,6 +9,7 @@ type piece = {
 };
 let for_decoration: ZipperBase.t => option(piece);
 let for_index: ZipperBase.t => option(piece);
+let shard_index: ZipperBase.t => option(int);
 let direction: ZipperBase.t => option(Util.Direction.t);
 let index: ZipperBase.t => option(Util.Id.t);
 let ci_of:

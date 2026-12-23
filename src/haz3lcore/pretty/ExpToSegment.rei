@@ -42,6 +42,7 @@ module Settings: {
     t;
   let editable: (~inline: bool) => t;
 };
+let external_precedence: Language.Exp.t => Precedence.t;
 let parenthesize_typ:
   (
     ~parenthesization: Settings.parenthesization,
@@ -75,6 +76,7 @@ let strip_if_incomplete: (Language.Any.t, Segment.t) => Segment.t;
 let uniquify_repeated_tiles: Segment.t => Segment.t;
 let exp_to_segment:
   (~already_paren: bool=?, ~settings: Settings.t, Language.Exp.t) => Segment.t;
+let pat_to_segment: (~settings: Settings.t, Language.Pat.t) => Segment.t;
 let any_to_segment:
   (~already_paren: bool=?, ~settings: Settings.t, Language.Any.t) => Segment.t;
 let collect_shard_masks:

@@ -107,6 +107,12 @@ module Update: {
     | ExplainThis(ExplainThisModel.Settings.action)
     | DisplayWarnings
     | FlipAnimations
+    | AnimateAllEdits
+    | DragChain
+    | DragPush
+    | DragComposites
+    | DragLabels
+    | DragTracks
     | CompletionDisplay(CompletionDisplay.t)
     | AutoprobeMode
     | SetAutoprobe(Haz3lcore.AutoProbe.t)

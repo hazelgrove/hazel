@@ -25,6 +25,13 @@ module FormatShortcut: {
     | Spaces
     | Breaks;
 };
+module DragChain: {
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type t =
+    | Off
+    | SameKind
+    | Everything;
+};
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   statics: bool,
@@ -36,6 +43,12 @@ type t = {
   format_shortcut: FormatShortcut.t,
   indentation_ux: bool,
   flip_animations: bool,
+  animate_all_edits: bool,
+  drag_chain: DragChain.t,
+  drag_push: bool,
+  drag_composites: bool,
+  drag_labels: bool,
+  drag_tracks: bool,
   display_warnings: bool,
   selection_chunkiness: bool,
   evaluation: Evaluation.t,

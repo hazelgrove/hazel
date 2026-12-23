@@ -57,6 +57,7 @@ type t =
   | ToggleShowWhitespace
   | ToggleCharacterLevelMouse
   | TogglePrintBenchmarks
+  | ToggleSlowAnimations
   | ToggleDebugSidebar
   | ToggleDynamics
   | ToggleShowElaboration
@@ -80,5 +81,6 @@ let md_icon: t => string;
 let default_binding: t => binding;
 let in_section: section => list(t);
 let populated_sections: list(section);
+let section_group: section => option(string);
 let section_string: t => option(string);
 let default_hotkey: t => option(string);

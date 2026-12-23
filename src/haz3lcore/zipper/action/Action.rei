@@ -107,6 +107,66 @@ type indent_gate =
   | Always
   | AtBoundary;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type refactor =
+  | InlineLet
+  | FeedLet
+  | RemoveUnusedLet
+  | InlineAlias
+  | ExtractAlias
+  | AddTypeAnnotation
+  | EtaExpand
+  | EvaluateInPlace
+  | AddCaseArm
+  | ExpandWildcard
+  | AddParameter
+  | RemoveParameter
+  | RenameFree(string, string)
+  | RenameTypFree(string, string)
+  | SwapParams(int)
+  | SwapArms(int)
+  | SwapTuplePat(int)
+  | HoistLet
+  | SinkLet
+  | MergeUp
+  | MergeDown
+  | IfToCase
+  | CaseToIf
+  | ExtractLet
+  | Explode
+  | Implode
+  | EtaReduce
+  | BindArgument
+  | UnfoldCall
+  | HoistCarry
+  | SinkCarry
+  | LiftFunction
+  | UnliftFunction
+  | SplitComponent
+  | JoinLet
+  | BetaReduce
+  | SplitLet
+  | ReduceCase
+  | BindArm
+  | ReduceIf
+  | NegateIf;
+
+/* Directional refactor gestures (see Refactor.gesture): the caret's
+ * target zone plus a direction resolves to a refactor, or a dead
+ * press */
+module Gesture: {
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+  type t =
+    | Up
+    | Down
+    | Left
+    | Right
+    /* the temporal axis: Step advances evaluation one rewrite
+       (beta / take arm / take branch); Bind stages it (introduce
+       the binding without substituting) */
+    | Step
+    | Bind;
+};
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type format =
   | Indent
   | Spacing
@@ -133,6 +193,9 @@ type t =
   | Put_down
   | ApplyCompletion(apply_target)
   | Introduce
+  | Refactor(refactor)
+  | RefactorGesture(Gesture.t)
+  | RefactorPath(list((refactor, Util.Id.t)))
   | Probe(probe)
   | Format(format)
   | AdjustIndent(Util.Direction.t, indent_gate)
@@ -151,6 +214,7 @@ module Failure: {
     | CantReparse
     | CantAccept
     | CantIntroduce
+    | Cant_refactor
     | Composition_action_failure(string)
     | Cant_derive_local_AST_information;
   exception Exception(t);

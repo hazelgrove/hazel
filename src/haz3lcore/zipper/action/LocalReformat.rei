@@ -23,3 +23,4 @@ let around:
 let around_res:
   (~enabled: bool, Zipper.t, Zipper.t => Core.result(Zipper.t, 'e)) =>
   Core.result(Zipper.t, 'e);
+let go_refactor: (~enabled: bool, Zipper.t) => Zipper.t;
