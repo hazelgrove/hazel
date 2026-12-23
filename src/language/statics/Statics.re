@@ -495,7 +495,17 @@ and uexp_to_info_map =
     let outer_abbrev_site = livelit_abbrev_site^;
     /* The livelit `let ^name` binds, if it binds one: asked once, since
        every let reaches here, and most bind none. */
-    let livelit_binder = UserLivelit.binder_name(p);
+    let livelit_binder =
+      switch (p.term) {
+      /* a livelit's binder is `^name`, maybe in parens or ascribed */
+      | Var(name) when String.length(name) < 2 || !Char.equal(name.[0], '^') =>
+        None
+      | Wild
+      | Tuple(_)
+      | Constructor(_)
+      | Ap(_) => None
+      | _ => UserLivelit.binder_name(p)
+      };
     switch (livelit_binder) {
     | Some(_) =>
       switch (UserLivelit.strip_parens(def)) {
@@ -4954,7 +4964,7 @@ and upat_to_info_map =
   let add =
       (
         ~user_term: Pat.t=upat,
-        ~elab_term: Pat.t=IdTagged.strip_secondary(user_term),
+        ~elab_term: Pat.t=user_term,
         ~ctx=ctx,
         ~co_ctx=co_ctx,
         ~ana=ana,
