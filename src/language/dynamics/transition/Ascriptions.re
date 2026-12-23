@@ -185,7 +185,13 @@ let add_cast =
     switch (split(d)) {
     | Some((d', t')) when has(t, d') =>
       let rest = without_middle(t, d');
-      Typ.fast_equal(t', t) ? rest : recast(d, rest, t');
+      if (Typ.fast_equal(t', t)) {
+        rest;
+      } else if (phys_equal(rest, d')) {
+        d;
+      } else {
+        recast(d, rest, t');
+      };
     | Some(_)
     | None => d
     };
@@ -240,13 +246,48 @@ let add_cast_pat: (DHPat.t, Typ.t) => DHPat.t =
     ~inner_first=false,
   );
 
-/* What `d`, stuck under casts, was before it was cast on from `t`. */
-let rec back_to = (t: Typ.t, d: DHExp.t): option(DHExp.t) =>
-  switch (DHExp.term_of(d)) {
-  | Asc(_, t') when Typ.fast_equal(t', t) => Some(d)
-  | Asc(d, _) => back_to(t, d)
-  | _ => None
+/* What the value `d`, stuck under casts, was before it was cast on from `t`:
+   the first of them has failed, and fails whatever comes after it. None for
+   anything else, a hole for one. That may still be filled with a value that
+   passes some of its casts and fails at others, so they all have to stay. */
+let back_to = (t: Typ.t, d: DHExp.t): option(DHExp.t) => {
+  let rec is_value = (d: DHExp.t) =>
+    switch (DHExp.term_of(d)) {
+    | Asc(d, _) => is_value(d)
+    | Atom(_)
+    | ListLit(_)
+    | Tuple(_)
+    | TupLabel(_)
+    | Fun(_)
+    | TypFun(_)
+    | Closure(_, { term: Fun(_) | TypFun(_), _ })
+    | Constructor(_)
+    | Ap(_, { term: Constructor(_), _ }, _) => true
+    /* Not surely one. */
+    | _ => false
+    };
+  let rec back = (d: DHExp.t) =>
+    switch (DHExp.term_of(d)) {
+    | Asc(_, t') when Typ.fast_equal(t', t) => Some(d)
+    | Asc(d, _) => back(d)
+    /* Never cast to `t`. */
+    | _ => None
+    };
+  is_value(d) ? back(d) : None;
+};
+
+/* `d`, stuck under casts and not a value, under one to `t` too, if a cast to
+   `t` between the first and this one can go: see add_cast. None if there is
+   none. So however often it is cast on, it holds no more than two casts to each
+   type. */
+let cast_on = (t: Typ.t, d: DHExp.t): option(DHExp.t) => {
+  let cast = add_cast_exp(d, t);
+  switch (DHExp.term_of(cast)) {
+  | Asc(d', _) when phys_equal(d', d) => None
+  /* It holds a cast less. */
+  | _ => Some(cast)
   };
+};
 
 /* Whether `d` is plainly a value of type `t` already: a literal, or a list
    that carries the type, whose elements have been cast to it. */
@@ -277,9 +318,10 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
        taken first. Unless ~recursive, that is for the evaluator to do, which
        evaluates the operand of a cast that is stuck here. An operand that is
        stuck for good has no elements to cast, so its casts are one after
-       all; and if their types do not meet, casting it back to a type it was
-       stuck at before gives it back as it was then. So a stuck value holds
-       no two casts to one type, and none in a row that agree. */
+       all; and if their types do not meet, casting a value back to a type it
+       was stuck at before gives it back as it was then. So a stuck value
+       holds no two casts to one type, a hole no three, and neither two in a
+       row that agree. */
     | (Asc(e', t'), _) =>
       let met = meet_of_casts(t', t);
       let merged = met =>
@@ -299,7 +341,11 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         switch (transition(~recursive, e), met) {
         | (Some(e), _) => Some(recur(Asc(e, t) |> DHExp.fresh))
         | (None, Some(met)) => merged(met)
-        | (None, None) => back_to(t, e')
+        | (None, None) =>
+          switch (back_to(t, e')) {
+          | Some(_) as before => before
+          | None => cast_on(t, e) |> Option.map(~f=recur)
+          }
         }
       };
     | (_, Parens(t)) =>

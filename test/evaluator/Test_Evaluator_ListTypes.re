@@ -245,9 +245,9 @@ let rec casts = (e: Exp.t): list(Typ.t) =>
   | Asc(e, ty) => [ty, ...casts(e)]
   | _ => []
   };
-/* The rows of two casts or more in `value`: a part's own row begins below it,
+/* The rows of two casts or more in `value`, each with what it is on: a part's own row begins below it,
    so the tail of a row is not one. */
-let rows = (value: Exp.t): list(list(Typ.t)) => {
+let rows = (value: Exp.t): list((Exp.t, list(Typ.t))) => {
   let found = ref([]);
   let rec skip = (e: Exp.t) =>
     switch (e.term) {
@@ -260,7 +260,7 @@ let rows = (value: Exp.t): list(list(Typ.t)) => {
         (continue, e) =>
           switch (casts(e)) {
           | [_, _, ..._] as row =>
-            found := [row, ...found^];
+            found := [(skip(e), row), ...found^];
             go(skip(e));
           | _ => continue(e)
           },
@@ -312,22 +312,31 @@ let random = (~speed_level, ~count, name) =>
     ),
   );
 
-/* A row on a value holds a type once, and no two casts in a row that agree:
-   those are one. */
+/* A row on a value holds a type once, one on a hole at most twice, and neither
+   two casts in a row that agree: those are one. */
 let short_rows = (src: string): bool => {
   let (_, elab) = StandaloneProgram.statics_and_elab(parse(src));
-  let rec apart = (row: list(Typ.t)) =>
+  let count = (row, ty) => List.count(row, ~f=Typ.fast_equal(ty));
+  let is_value = (e: Exp.t) =>
+    switch (e.term) {
+    | Atom(_)
+    | ListLit(_)
+    | Tuple(_) => true
+    /* The programs make no other. */
+    | _ => false
+    };
+  let rec apart = (~most, row: list(Typ.t)) =>
     switch (row) {
     | [a, ...[b, ..._] as rest] =>
       !Typ.is_consistent(Ctx.empty, a, b)
-      && !List.mem(rest, a, ~equal=Typ.fast_equal)
-      && apart(rest)
+      && count(rest, a) < most
+      && apart(~most, rest)
     | [_]
     | [] => true
     };
   rows(Test_Evaluator_Prelude.evaluate(elab))
-  |> List.for_all(~f=row =>
-       apart(row)
+  |> List.for_all(~f=((operand, row)) =>
+       apart(~most=is_value(operand) ? 1 : 2, row)
        || QCheck.Test.fail_reportf(
             "%s\nholds the casts: %s",
             src,

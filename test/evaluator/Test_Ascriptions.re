@@ -138,6 +138,21 @@ let row_tests = [
     {|(((("a" : ?) : Int) : ?) : String) : ? : Int|},
   ),
   cast_case(
+    "a hole keeps the casts that what fills it can fail at",
+    ~expect="?:Int:String:Int",
+    "let x : ? = (? : Int) in let y : ? = (x : String) in (y : Int)",
+  ),
+  cast_case(
+    "and no more of them, however often it is cast",
+    ~expect="?:Int:String:Int",
+    {|let f = fun (x : ?) -> ((x : String) : ?) : Int in f(f(f(? : Int)))|},
+  ),
+  cast_case(
+    "that hole, filled",
+    ~expect="1:String:Int",
+    "let x : ? = (1 : Int) in let y : ? = (x : String) in (y : Int)",
+  ),
+  cast_case(
     "a loop of casts",
     ~expect="?:(Int, String)",
     {|let f : (?, String) -> (Int, ?) = fun x -> x in
