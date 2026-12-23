@@ -96,8 +96,12 @@ let ran = (ed: editor, call: CallStack.t): bool => {
        ~f=
          List.exists(~f=(s: Sample.t) => {
            let stack = ids(s.call_stack);
-           List.is_suffix(stack, ~suffix=call, ~equal=Id.equal)
-           || List.equal(Id.equal, [s.syntax_id, ...stack], call);
+           /* what a print shows is no probe's sample */
+           Sample.is_probe_origin(s.origin)
+           && (
+             List.is_suffix(stack, ~suffix=call, ~equal=Id.equal)
+             || List.equal(Id.equal, [s.syntax_id, ...stack], call)
+           );
          }),
      );
 };
@@ -121,15 +125,18 @@ let with_focus = (z: Haz3lcore.Zipper.t, focus) =>
 
 /* WHAT A LINE SHOWS, by brute force: from the raw samples and the fields of
  * the focus alone, with none of the code that the page uses. A call is its
- * list of frame ids, innermost first; the functions of its frames come from
- * the samples. */
+ * list of frame ids, innermost first. The function of a call is what the
+ * samples say; the focus names functions too, but an edit can have made its
+ * calls calls of others. */
 module Law = {
   type call = list(Id.t);
   type raw = {
     line: Id.t,
     call,
-    /* of the innermost frame */
-    fn: option(Id.t),
+    /* the function of each of these calls: its own, its caller's, ... */
+    fns: list(option(Id.t)),
+    /* and of the call that this sample is the result of */
+    callee: option(Id.t),
     first: int,
     last: int,
   };
@@ -154,7 +161,8 @@ module Law = {
              Some({
                line: s.syntax_id,
                call: ids(s.call_stack),
-               fn: Option.bind(List.hd(s.call_stack), ~f=f => f.fn_def_id),
+               fns: List.map(s.call_stack, ~f=f => f.fn_def_id),
+               callee: Option.bind(s.frame, ~f=f => f.fn_def_id),
                first: s.step_start,
                last: s.step_end,
              })
@@ -167,26 +175,40 @@ module Law = {
     List.length(raws) <= 250
     && List.for_all(raws, ~f=s => List.length(s.call) <= 30);
 
-  /* The sample that each line shows. */
-  let shown =
-      (ed: editor, focus: Sample.Focus.t, all: list(raw))
-      : (Id.t => option(raw)) => {
+  type what_lines_show = {
+    /* the sample that a line shows */
+    shown: Id.t => option(raw),
+    /* the one that a click or an arrow on it goes to if it shows ⊖ */
+    goes_to: Id.t => option(raw),
+  };
+
+  let read =
+      (ed: editor, focus: Sample.Focus.t, all: list(raw)): what_lines_show => {
     let pinned = Option.map(focus.pinned_stack, ~f=ids);
-    let sightline_frames =
-      switch (focus.pinned_stack) {
-      | Some(p) when !in_or_beneath(ids(focus.call_stack), ids(p)) => p
+    let sightline =
+      switch (pinned) {
+      | Some(p) when !in_or_beneath(ids(focus.call_stack), p) => p
       | Some(_)
-      | None => focus.call_stack
+      | None => ids(focus.call_stack)
       };
-    let sightline = ids(sightline_frames);
-    let fn_of_call = (call: call): option(Id.t) => {
-      let n = List.length(sightline) - List.length(call);
-      n >= 0 && in_or_beneath(sightline, call)
-        ? Option.bind(List.nth(sightline_frames, n), ~f=f => f.fn_def_id)
-        : List.find_map(all, ~f=s => same(s.call, call) ? s.fn : None);
-    };
+    let fn_of_call = (call: call): option(Id.t) =>
+      List.find_map(all, ~f=s =>
+        if (!List.is_empty(call) && in_or_beneath(s.call, call)) {
+          List.nth_exn(s.fns, List.length(s.call) - List.length(call));
+        } else if (same([s.line, ...s.call], call)) {
+          s.callee;
+        } else {
+          None;
+        }
+      );
     let has_lines = fn =>
-      List.exists(all, ~f=s => Option.equal(Id.equal, s.fn, Some(fn)));
+      List.exists(all, ~f=s =>
+        switch (s.fns) {
+        | [Some(f), ..._] => Id.equal(f, fn)
+        | [None, ..._]
+        | [] => false
+        }
+      );
     let fns = call =>
       List.filter_map(outer_calls(call), ~f=c =>
         List.is_empty(c) ? None : fn_of_call(c)
@@ -227,7 +249,7 @@ module Law = {
       };
     let rec extend = call =>
       switch (next_on_sightline(call)) {
-      | Some(next) when !comes_again(next, ~in_=root) => extend(next)
+      | Some(next) when !comes_again(next, ~in_=call) => extend(next)
       | Some(_)
       | None => call
       };
@@ -273,12 +295,11 @@ module Law = {
         below,
         ~init=[],
         ~f=(chosen, call) => {
-          let is_shown = c => on_path(c) || List.mem(chosen, c, ~equal=same);
+          let is_shown = c =>
+            is_shown_on_path(c) || List.mem(chosen, c, ~equal=same);
           let caller =
             List.find(List.tl_exn(outer_calls(call)), ~f=c =>
-              !in_or_beneath(c, root)
-              || same(c, root)
-              || List.mem(calls, c, ~equal=same)
+              in_or_beneath(root, c) || List.mem(calls, c, ~equal=same)
             );
           let shown_calls = outer_calls(path) @ chosen;
           let is_new =
@@ -297,19 +318,21 @@ module Law = {
                   ~f=mem(lines_of(call)),
                 )
             };
-          Option.for_all(caller, ~f=is_shown) && is_new
+          Option.for_all(caller, ~f=c => same(c, root) || is_shown(c))
+          && is_new
             ? [call, ...chosen] : chosen;
         },
       );
 
-    line => {
-      let is_call =
-        Option.is_some(
-          Option.bind(
-            Statics.Map.lookup(line, ed.info_map),
-            ~f=Sample.Focus.cur_var_ap,
-          ),
-        );
+    let is_call = line =>
+      Option.is_some(
+        Option.bind(
+          Statics.Map.lookup(line, ed.info_map),
+          ~f=Sample.Focus.cur_var_ap,
+        ),
+      );
+    /* what the pin leaves of a line's samples */
+    let visible = line => {
       let samples = List.filter(all, ~f=s => Id.equal(s.line, line));
       /* the evaluation of the pinned call */
       let pinned_sample =
@@ -321,28 +344,31 @@ module Law = {
         | Some([])
         | None => None
         };
-      let samples =
-        switch (pinned) {
-        | None => samples
-        | Some(p)
-            when is_call && Option.exists(List.hd(p), ~f=Id.equal(line)) => samples
-        | Some(p) =>
-          List.filter(samples, ~f=s =>
-            switch (pinned_sample) {
-            | Some(pin) =>
-              s.first >= pin.first
-              && s.last <= pin.last
-              || is_call
-              && s.first <= pin.first
-              && s.last >= pin.last
-            | None =>
-              in_or_beneath(s.call, p)
-              || is_call
-              && mem(p, line)
-              && in_or_beneath(p, s.call)
-            }
-          )
-        };
+      switch (pinned) {
+      | None => samples
+      | Some(p)
+          when
+            is_call(line) && Option.exists(List.hd(p), ~f=Id.equal(line)) => samples
+      | Some(p) =>
+        List.filter(samples, ~f=s =>
+          switch (pinned_sample) {
+          | Some(pin) =>
+            s.first >= pin.first
+            && s.last <= pin.last
+            || is_call(line)
+            && s.first <= pin.first
+            && s.last >= pin.last
+          | None =>
+            in_or_beneath(s.call, p)
+            || is_call(line)
+            && mem(p, line)
+            && in_or_beneath(p, s.call)
+          }
+        )
+      };
+    };
+    let shown = line => {
+      let samples = visible(line);
       /* the clicked sample, and the pinned call's own, show themselves as
          long as their call is on the path and shown */
       let by_ref = (~call, ~step, own) =>
@@ -381,12 +407,57 @@ module Law = {
       ]
       |> List.find_map(~f=f => f());
     };
+    /* the first under the call where you are, or else around it */
+    let goes_to = line =>
+      List.find_map(outer_calls(root), ~f=around =>
+        List.find(visible(line), ~f=s => in_or_beneath(s.call, around))
+      );
+    {
+      shown,
+      goes_to,
+    };
+  };
+
+  /* The sample that a click or an arrow on this line goes to, if it shows ⊖,
+     as ids of its call and its first step. */
+  let gap_goes_to = (ed: editor, line): option((call, int)) => {
+    let all = raw(ed);
+    if (is_small(all)) {
+      let { shown, goes_to } = read(ed, ed.z.refractors.sample_focus, all);
+      Option.is_some(shown(line))
+        ? None : Option.map(goes_to(line), ~f=s => (s.call, s.first));
+    } else {
+      None;
+    };
+  };
+
+  /* One call is one frame: a frame that is no application of the program's
+     comes from a library function that calls. */
+  let check_frames = (ed: editor) => {
+    let is_own = Id.Map.mem(ed.info_map);
+    let rec one_frame_a_call = (stack: CallStack.t) =>
+      switch (stack) {
+      | [callee, ...[caller, ..._] as callers] =>
+        (is_own(callee.id) || !Option.exists(caller.fn_def_id, ~f=is_own))
+        && one_frame_a_call(callers)
+      | [_]
+      | [] => true
+      };
+    check(
+      bool,
+      "one frame for one call",
+      true,
+      Id.Map.for_all(
+        ed.dynamics,
+        ~f=List.for_all(~f=(s: Sample.t) => one_frame_a_call(s.call_stack)),
+      ),
+    );
   };
 
   let check = (ed: editor, focus: Sample.Focus.t, lines: list(Id.t)) => {
     let all = raw(ed);
     if (is_small(all)) {
-      let shown = shown(ed, focus, all);
+      let { shown, _ } = read(ed, focus, all);
       List.iter(
         lines,
         ~f=line => {
@@ -478,8 +549,13 @@ let check_step = (s: session, step: step, before: state) => {
         must_fill: caret_line,
       }
     | Ask(id) =>
+      /* it was clicked, and the focus bar has not moved since */
       let has_it =
-        Option.exists(was.focus.anchor, ~f=a => Id.equal(a.probe_id, id));
+        Option.exists(was.focus.anchor, ~f=a =>
+          Id.equal(a.probe_id, id)
+          && List.length(a.stack) == was.focus.index
+          + 1
+        );
       has_it
         ? was
         : {
@@ -651,6 +727,11 @@ let check_step = (s: session, step: step, before: state) => {
   };
 
   Law.check(ed, focus, live_probes);
+  switch (run) {
+  | Finished(_) => Law.check_frames(ed)
+  | Stopped
+  | Unsettled => ()
+  };
 
   /* THE LIFE OF A FOCUS */
   let finished =
@@ -695,6 +776,20 @@ let check_step = (s: session, step: step, before: state) => {
           "only a finished run moves the focus by itself",
           finished || was.unpinned && stopped && dead,
         );
+        /* the clicked line did not run in its call this time */
+        let anchor_gone =
+          Option.exists(was.focus.anchor, ~f=a =>
+            !
+              List.exists(samples_of(ed, a.probe_id), ~f=(s: Sample.t) =>
+                List.equal(Id.equal, ids(s.call_stack), ids(a.stack))
+              )
+          );
+        let was_unanchored = {
+          ...was.focus,
+          anchor: None,
+          time: None,
+          step_range: None,
+        };
         /* at the top level, with no call left on the path: no focus either */
         let nothing_left =
           path_dead && List.is_empty(Sample.Focus.focused_call(was.focus));
@@ -703,6 +798,13 @@ let check_step = (s: session, step: step, before: state) => {
             ...was,
             focus,
             lost: true,
+          };
+        } else if (finished
+                   && anchor_gone
+                   && same_place(was_unanchored, focus)) {
+          {
+            ...was,
+            focus,
           };
         } else if (path_dead
                    && List.equal(
@@ -1101,6 +1203,187 @@ let focus_probe = (s: session, step, id) => {
   );
 };
 
+/* The functions of the program, and where it calls them. */
+let functions = (s: session): list(string) =>
+  List.filter_map(rows(s), ~f=row =>
+    Option.bind(row, ~f=String.chop_prefix(~prefix="let "))
+    |> Option.bind(~f=String.lsplit2(~on='('))
+    |> Option.map(~f=fst)
+    |> Option.filter(~f=String.for_all(~f=Char.is_alpha))
+  );
+let calls_of = (s: session, f): list((int, int)) =>
+  List.concat_mapi(rows(s), ~f=(row, line) =>
+    Option.value_map(line, ~default=[], ~f=line =>
+      String.substr_index_all(line, ~may_overlap=false, ~pattern=f ++ "(")
+      |> List.filter(~f=col =>
+           col == 0
+           || !Char.is_alphanum(line.[col - 1])
+           && !String.is_prefix(line, ~prefix="let " ++ f ++ "(")
+         )
+      |> List.map(~f=col => (row, col))
+    )
+  );
+
+/* Make a call one of another function of the program. */
+let edit_callee = (s: session) =>
+  switch (functions(s)) {
+  | []
+  | [_] => ()
+  | [_, _, ..._] as fs =>
+    let f = pick(s, fs);
+    switch (calls_of(s, f)) {
+    | [] => ()
+    | calls =>
+      let (row, col) = pick(s, calls);
+      let g = pick(s, List.filter(fs, ~f=g => !String.equal(f, g)));
+      act(
+        s,
+        Other,
+        sprintf("select %s on row %d", f, row),
+        Select(
+          PointToPoint((
+            Live.point(row, col),
+            Live.point(row, col + String.length(f)),
+          )),
+        ),
+      );
+      String.iter(g, ~f=c => key(s, String.of_char(c)));
+    };
+  };
+
+/* What the page knows of a probe, as ProbeProj has it. */
+let dynamics_info = (ed: editor, id): Dynamics.Info.t => {
+  let sample_focus = ed.z.refractors.sample_focus;
+  {
+    samples: samples_of(ed, id),
+    sample_focus,
+    pinned_interval:
+      Haz3lcore.ProjectorInfo.pinned_interval(~sample_focus, ed.dynamics),
+    below:
+      Sample.Selection.below_of(
+        ~cursor=sample_focus,
+        ~probe_id=id,
+        ed.dynamics,
+      ),
+  };
+};
+let gaps = (s: session): list(Id.t) => {
+  let ed = Live.editor(live(s));
+  List.filter(probes_from_top(s), ~f=id =>
+    switch (selection(ed, ed.z, id)) {
+    | ([_, ..._], None) => true
+    | (_, Some(_))
+    | ([], None) => false
+    }
+  );
+};
+
+/* Click ⊖, or come to it with an arrow. */
+let to_gap = (s: session) =>
+  switch (gaps(s)) {
+  | [] => ()
+  | lines =>
+    let id = pick(s, lines);
+    let ed = Live.editor(live(s));
+    let expected = Law.gap_goes_to(ed, id);
+    let goes_there = () =>
+      Option.iter(
+        expected,
+        ~f=((call, step)) => {
+          let anchor = Live.focus(live(s)).anchor;
+          check(
+            bool,
+            "⊖ goes to the sample nearest to where you are",
+            true,
+            Option.exists(anchor, ~f=a =>
+              Id.equal(a.probe_id, id)
+              && List.equal(Id.equal, ids(a.stack), call)
+              && Option.equal(Int.equal, a.opened, Some(step))
+            ),
+          );
+        },
+      );
+    if (int(s, 2) == 0) {
+      Dynamics.Info.most_aligned_sample(
+        ap_id_of(ed, id),
+        dynamics_info(ed, id),
+      )
+      |> Option.iter(~f=sample => {
+           act(
+             s,
+             By_hand,
+             "click a gap",
+             Project(
+               SampleFocus(
+                 Capture(
+                   Sample.capture_of_sample(sample),
+                   ap_id_of(ed, id),
+                 ),
+               ),
+             ),
+           );
+           goes_there();
+         });
+    } else {
+      let settled =
+        switch (run(s.now.cell)) {
+        | Finished(targets) => Id.Map.mem(targets, id)
+        | Stopped
+        | Unsettled => false
+        };
+      focus_probe(s, Ask(id), id);
+      /* the caret can bring other lines of Auto Probe, and so a run */
+      if (settled && List.is_empty(s.now.queued)) {
+        goes_there();
+      };
+    };
+  };
+
+/* P on a line: pin the call it is of, or the one around it, or unpin. */
+let pin_line = (s: session) => {
+  let ed = Live.editor(live(s));
+  let shown = id =>
+    Option.map(snd(selection(ed, ed.z, id)), ~f=sample => (id, sample));
+  switch (List.filter_map(probes_from_top(s), ~f=shown)) {
+  | [] => ()
+  | lines =>
+    let (id, sample) = pick(s, lines);
+    let ap_id = ap_id_of(ed, id);
+    let call =
+      Option.is_some(ap_id)
+        ? [id, ...ids(sample.call_stack)] : ids(sample.call_stack);
+    let pinned = () => Option.map(Live.focus(live(s)).pinned_stack, ~f=ids);
+    let before = pinned();
+    switch (Haz3lcore.ProbeProj.pin(~ap_id, sample)) {
+    | None => check(bool, "P pins a call", true, List.is_empty(call))
+    | Some(action) =>
+      act(
+        s,
+        Option.is_some(before) ? Unpin : By_hand,
+        "P on the line that shows "
+        ++ Test_Evaluator_Probes.format_sample_value(sample.value),
+        switch (action) {
+        | Probe(a) => Probe(a)
+        | SampleFocus(a) => Project(SampleFocus(a))
+        | Remove
+        | Escape(_)
+        | EscapeToLineEnd(_)
+        | SetSyntax(_)
+        | JoinTextLines(_)
+        | FocusById(_) => fail("P pins")
+        },
+      );
+      check(
+        option(list(testable(Id.pp, Id.equal))),
+        "P pins the call shown, or unpins it",
+        Option.equal(List.equal(Id.equal), before, Some(call))
+          ? None : Some(call),
+        pinned(),
+      );
+    };
+  };
+};
+
 /* Show a number as a slider or fold it, or focus such a projector, as clicking
    on it does, or take it away. */
 let project = (s: session) =>
@@ -1176,7 +1459,7 @@ let step = (s: session) => {
   let is_own_call = (sample: Sample.t) =>
     Option.bind(sample.frame, ~f=frame => frame.fn_def_id)
     |> Option.exists(~f=Id.Map.mem(ed.info_map));
-  switch (int(s, 110)) {
+  switch (int(s, 130)) {
   | n when n < 3 => set_mode(s)
   | n when n < 14 =>
     let (row, col) = random_place(s);
@@ -1298,7 +1581,10 @@ let step = (s: session) => {
     let (row, col) = random_place(s);
     caret(s, row, col);
     act(s, Toggle_probe, "toggle a type", Probe(ToggleStatics));
-  | _ => project(s)
+  | n when n < 110 => project(s)
+  | n when n < 117 => to_gap(s)
+  | n when n < 124 => pin_line(s)
+  | _ => edit_callee(s)
   };
 };
 
@@ -1357,6 +1643,57 @@ let session = (~seed, ~steps, code) => {
   };
 };
 
+let partial = {|let add(x, y) =
+  let s = x + y in
+  s
+in
+let p = add(10, _) in
+let q = p(1) in
+p(5)|};
+
+let tests_of_sum = {|let sum(nums) =
+  let go = fun (acc, xs) ->
+    case xs
+    | [] => acc
+    | x::rest => go(acc + x, rest)
+    end
+  in
+  go(0, nums)
+in
+test sum([1, 2, 3]) == 6 end;
+test sum([5]) == 5 end;
+test sum([]) == 0 end|};
+
+let helper_in_recursion = {|let h(v) =
+  v * 10
+in
+let g(n) =
+  if n == 0
+  then 0
+  else h(n) + g(n - 1)
+in
+let f(x) =
+  g(x)
+in
+f(2)|};
+
+let one_calls_another = {|let a(n) =
+  n + 1
+in
+let b(n) =
+  a(n)
+in
+let r = a(1) in
+b(2)|};
+
+let printing = {|let f(x) =
+  let _ = print(x) in
+  x + 1
+in
+let a = f(1) in
+let b = f(2) in
+a + b|};
+
 let programs = [
   ("clamp", clamp),
   ("clamp, a line that never runs", clamp_no_negative),
@@ -1367,6 +1704,11 @@ let programs = [
   ("two callers", two_callers),
   ("a function mapped twice", classify_twice),
   ("two callers in a map", two_callers_in_map),
+  ("a partial application", partial),
+  ("several tests", tests_of_sum),
+  ("a helper called in a recursion", helper_in_recursion),
+  ("a function that another calls", one_calls_another),
+  ("printing", printing),
 ];
 
 let env_int = (name, default) =>
