@@ -811,6 +811,10 @@ let binding_tests = [
             fun
             | InfoExp({ user_term: { term: Constructor("M", _), _ }, _ }) =>
               true
+            /* modules II: a capitalized name projected from, with a module
+               of that name in scope, is read as that module's variable, so
+               its info carries Var("M") (Statics' Dot rule). */
+            | InfoExp({ user_term: { term: Var("M"), _ }, _ }) => true
             /* Intentional: matches only the `M` use. */
             | _ => false,
         );

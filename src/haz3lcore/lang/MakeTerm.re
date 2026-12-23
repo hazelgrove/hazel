@@ -149,6 +149,21 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
    Non-Sig children are wrapped to isolate breakage, matching flatten_mod. */
 let rec flatten_sig = (s: TermBase.Sig.t): list(TermBase.Sig.t) =>
   switch (s.term) {
+  /* Only a sequence's hole holds signatures alone. One that also holds
+     other sorts is a single broken item (`type ? x Nat w`, juxtaposed
+     after a complete abstract member) and stays one, so printing it adds
+     no `;`. */
+  | MultiHole(kids)
+      when
+        !
+          List.for_all(kids, ~f=(k: TermBase.Any.t) =>
+            switch (k) {
+            | Grammar.Sig(_) => true
+            | _ => false
+            }
+          ) => [
+      s,
+    ]
   | MultiHole(kids) =>
     kids
     |> List.map(

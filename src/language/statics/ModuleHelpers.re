@@ -390,8 +390,11 @@ let shadowed_type_names = (items: list(Mod.t)): list(Var.t) => {
 let module_sig_type =
     (~ctx: Ctx.t, items: list(Mod.t), m: StaticsBase.Map.t): Typ.t => {
   let shadowed = shadowed_type_names(items);
+  /* A renamed alias (one that shadowed an outer name, bound apart as
+     `T/1`) cannot be written outside the body, so it is expanded too. */
   let expand = n =>
-    List.mem(shadowed, TyVar.written(n), ~equal=String.equal);
+    Option.is_none(TyVar.as_written(n))
+    || List.mem(shadowed, TyVar.written(n), ~equal=String.equal);
   let rec go = (ctx: Ctx.t, items: list(Mod.t), acc: list(Sig.t)) =>
     switch (items) {
     | [] => List.rev(acc)

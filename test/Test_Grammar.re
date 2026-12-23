@@ -83,7 +83,9 @@ let exp_constructors = {
 let switched_off = {
   applied:
     words(
-      "ProofObject ProofOfType BinHole BinHolePat BinHoleTyp BinHoleTPat",
+      "ProofObject ProofOfType BinHole BinHolePat BinHoleTyp BinHoleTPat "
+      /* Livelits and modules II: not generated (yet); see AST.re. */
+      ++ "Bind Quote Unquote SigItemTypeAbstract SigItemModule",
     ),
   nullary: [],
 };
