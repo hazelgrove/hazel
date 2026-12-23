@@ -6857,6 +6857,11 @@ let awaited_equal = (a: awaited, b: awaited): bool =>
   && List.equal(String.equal, a.path, b.path)
   && Int.equal(a.arity, b.arity);
 
+type in_body = {
+  ty: t,
+  awaits: bool,
+};
+
 let sig_in_body =
     (ctx: Ctx.t, ty: t): option((list(Sig.t), list(awaited))) =>
   head_sig(ctx, ty)
@@ -6893,30 +6898,47 @@ let define_awaited =
       awaited: list(awaited),
       ty: t,
     )
-    : t => {
+    : in_body => {
   let definition = ({ path, arity, _ }) => {
     let sibling = (~is_type, label) =>
       member(~is_type, label) |> Option.map(~f=name => Var(name) |> temp);
-    let found =
-      switch (path) {
-      | [] => None
-      | [label] =>
-        sibling(~is_type=true, label)
-        |> Option.filter(~f=def =>
-             member_arity(ctx, def) |> Option.for_all(~f=Int.equal(arity))
-           )
-      | [label, ...labels] =>
-        sibling(~is_type=false, label) |> Option.map(~f=project(_, labels))
-      };
-    Option.value(found, ~default=Unknown(Internal) |> temp);
+    switch (path) {
+    | [] => None
+    | [label] =>
+      sibling(~is_type=true, label)
+      |> Option.filter(~f=def =>
+           member_arity(ctx, def) |> Option.for_all(~f=Int.equal(arity))
+         )
+    | [label, ...labels] =>
+      sibling(~is_type=false, label) |> Option.map(~f=project(_, labels))
+    };
+  };
+  let known = {
+    ty,
+    awaits: false,
   };
   if (List.is_empty(awaited)) {
-    ty;
+    known;
   } else {
     let mentioned = mentioned_vars(ty);
-    List.fold(awaited, ~init=ty, ~f=(ty, a) =>
-      List.mem(mentioned, a.stand_in, ~equal=TyVar.equal)
-        ? subst(definition(a), Var(a.stand_in) |> TPat.fresh, ty) : ty
+    List.fold(awaited, ~init=known, ~f=({ ty, awaits }, a) =>
+      if (List.mem(mentioned, a.stand_in, ~equal=TyVar.equal)) {
+        let def = definition(a);
+        {
+          ty:
+            subst(
+              Option.value(def, ~default=Unknown(Internal) |> temp),
+              Var(a.stand_in) |> TPat.fresh,
+              ty,
+            ),
+          awaits: awaits || Option.is_none(def),
+        };
+      } else {
+        {
+          ty,
+          awaits,
+        };
+      }
     );
   };
 };

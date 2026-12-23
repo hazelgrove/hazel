@@ -367,7 +367,8 @@ let expected_members =
       { members, awaited }: expected,
     )
     : list(Sig.member) => {
-  let define = Typ.define_awaited(ctx, ~member=siblings.member, awaited);
+  let define = ty =>
+    Typ.define_awaited(ctx, ~member=siblings.member, awaited, ty).ty;
   List.concat_map(members, ~f=select)
   |> List.map(~f=(m: Sig.member) =>
        switch (m) {
@@ -377,6 +378,19 @@ let expected_members =
        }
      );
 };
+
+let awaits =
+    (
+      ~ctx: Ctx.t,
+      ~siblings: siblings,
+      { members, awaited }: expected,
+      label: string,
+    )
+    : bool =>
+  Sig.find_value(members, label)
+  |> Option.exists(~f=ty =>
+       Typ.define_awaited(ctx, ~member=siblings.member, awaited, ty).awaits
+     );
 
 /* An expectation on a binder pattern and the names it holds to it. */
 type pat_expectation = {

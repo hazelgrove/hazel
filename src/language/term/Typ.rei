@@ -576,8 +576,12 @@ let sig_in_body: (Ctx.t, t) => option((list(Sig.t), list(awaited)));
 
 /* The type of such an item, read where [ctx] is in scope in the module, with
    what [member], given a label, says that the items so far bind in place of what
-   it awaits; unknown where they bind nothing that fits. Only what [ty] mentions
-   is asked for. */
+   it awaits; unknown where they bind nothing that fits, and then it still
+   [awaits] a type. Only what [ty] mentions is asked for. */
+type in_body = {
+  ty: t,
+  awaits: bool,
+};
 let define_awaited:
   (
     Ctx.t,
@@ -585,7 +589,7 @@ let define_awaited:
     list(awaited),
     t
   ) =>
-  t;
+  in_body;
 
 /* The signature [ty] is, if it is one, its items as they are. */
 let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));

@@ -82,6 +82,10 @@ let expected_members:
   ) =>
   list(Sig.member);
 
+/* Whether what is expected there of the value [label] still awaits a type that no
+   item before defines. That is unknown there, so the item is not checked. */
+let awaits: (~ctx: Ctx.t, ~siblings: siblings, expected, string) => bool;
+
 /* The pattern type and the signature members it checks. */
 type pat_expectation =
   pri {

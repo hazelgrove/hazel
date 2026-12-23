@@ -1286,6 +1286,33 @@ let members_first = [
   ),
 ];
 
+/* A member written before the type it is to have is checked once that is known. */
+let awaited = [
+  once(
+    "Another value before the type",
+    {|module A : { type T; let y : T; let read : T -> Int } = { let y = true; type T = Int; let read(n : T) = n + 1 } in A.read(A.y)|},
+    Mismatch(
+      "{ let y : Bool; type T = Int; let read : T -> Int }",
+      "{ type T; let y : T; let read : T -> Int }",
+    ),
+  ),
+  once(
+    "Another value before the last type of the name",
+    {|module A : { type T; let y : T; let read : T -> Int } = { type T = Bool; let y = true; type T = Int; let read(n : T) = n + 1 } in A.read(A.y)|},
+    Marked,
+  ),
+  once(
+    "A value of the type before it",
+    {|module A : { type T; let y : T; let read : T -> Int } = { let y = 1; type T = Int; let read(n : T) = n + 1 } in A.read(A.y)|},
+    Value("2"),
+  ),
+  once(
+    "Another value before the module the type is in",
+    {|module A : { module I : { type T; let read : T -> Int }; let y : I.T } = { let y = true; module I = { type T = Int; let read(n) = n + 1 } } in A.I.read(A.y)|},
+    Marked,
+  ),
+];
+
 let tests = (
   "Statics.HiddenTypes",
   List.concat([
@@ -1305,5 +1332,6 @@ let tests = (
     labels,
     patterns,
     members_first,
+    awaited,
   ]),
 );
