@@ -85,18 +85,24 @@ let core_exp = (rule: t): Exp.t =>
     ~init=conclusion_exp(rule),
   );
 
-/* The whole statement read as one boolean fact, so that `A ==> l == r`
- * rewrites an instance of itself to `true`. */
-let whole_statement = (rule: t): option(t) =>
+/* The readings of `A ==> l == r` that prove a goal instead of rewriting
+ * with the equation: as a fact, an instance of the statement rewrites to
+ * `true`, and so does an instance of `l == r` under the assumption `A`. */
+let as_facts = (rule: t): list(t) =>
   switch (rule.conclusion) {
   | Equality(_, _)
-  | BoolFact(_) =>
-    Some({
-      bindings: rule.bindings,
-      assumptions: [],
-      conclusion: BoolFact(core_exp(rule)),
-    })
-  | Other(_) => None
+  | BoolFact(_) => [
+      {
+        ...rule,
+        assumptions: [],
+        conclusion: BoolFact(core_exp(rule)),
+      },
+      {
+        ...rule,
+        conclusion: BoolFact(conclusion_exp(rule)),
+      },
+    ]
+  | Other(_) => []
   };
 
 /* The rule with the binders after its assumptions moved in front, so
