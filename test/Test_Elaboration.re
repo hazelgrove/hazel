@@ -510,7 +510,7 @@ module PlainTests = {
           fix_f(
             Pat.(asc(var("f"), Typ.(arrow(int(), int())))),
             fn(
-              Pat.var("n"),
+              Pat.(asc(var("n"), Typ.int())),
               ap(Forward, var("f"), var("n")),
               Some(Typ.int()),
               None,
