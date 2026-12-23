@@ -225,6 +225,31 @@ let counter = "type Counter = { type T = Int; let start : T; let read : T -> Int
 let two_orders = "type S1 = { type T = Bool; type U = Int; let x : U } in type S2 = { let x : Int; type U = Int; type T = Bool } in ";
 
 let programs = [
+  /* What stands where a label has to is read as a type all the same. */
+  test_case("a signature in the place of a label", `Quick, () =>
+    List.iter(
+      [
+        "type T = B.{} in 1",
+        "type T(x) = B.{ let y : x } in 1",
+        "type T = { let y : B.{} } in 1",
+        "let y : B.{ type T = Int; let z : T } = 1 in y",
+      ],
+      ~f=src =>
+      check(
+        bool,
+        "it is no label in " ++ src,
+        true,
+        marks_of(src)
+        |> List.exists(
+             ~f=
+               fun
+               | Mark.TypWantLabel => true
+               /* Whatever else is wrong. */
+               | _ => false,
+           ),
+      )
+    )
+  ),
   one_mismatch(
     "a value of a type member's other type",
     counter ++ "A.read(true)",

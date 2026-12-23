@@ -447,9 +447,16 @@ let match_tup_label = ty => {
 let ill_kinded = (at_unknown_args: t): t =>
   Unknown(Hole(MultiHole([Typ(at_unknown_args)]))) |> temp;
 
-/* The types [ty] is made of. A label is no such part, and neither are the types
-   in a proof's expression, which substitution leaves alone. */
-let parts = (ty: t): list(t) =>
+/* The types [ty] is made of. A label is no such part, but what stands wrongly
+   in the place of one is (`T.{}`). The types in a proof's expression are none
+   either: substitution leaves them alone. */
+let parts = (ty: t): list(t) => {
+  let at_label = label =>
+    switch (term_of(label)) {
+    | Label(_) => []
+    /* Any other form is an error there, and can hold what a type can. */
+    | _ => [label]
+    };
   switch (term_of(ty)) {
   /* The type an ill-kinded one is held as is used where the `?` is */
   | Unknown(Hole(MultiHole([Typ(ty)]))) => [ty]
@@ -464,11 +471,11 @@ let parts = (ty: t): list(t) =>
   | Parens(ty)
   | Projector(_, ty)
   | List(ty)
-  | TupLabel(_, ty)
-  | ProdProjection(ty, _)
   | Rec(_, ty)
   | Poly(_, ty)
   | TypAbs(_, ty) => [ty]
+  | TupLabel(label, ty)
+  | ProdProjection(ty, label) => [ty, ...at_label(label)]
   | TypParamAp(t1, t2)
   | ProdExtension(t1, t2)
   | Arrow(t1, t2) => [t1, t2]
@@ -484,6 +491,7 @@ let parts = (ty: t): list(t) =>
     )
   | Sig(s) => List.filter_map(Sig.items(s), ~f=Sig.typ_of_item)
   };
+};
 
 /* Whether [holds] of [ty] or of a type in it, found once for each type object. */
 let somewhere = (holds: t => bool): (t => bool) => {
@@ -1719,8 +1727,9 @@ type var_occurrence = {
 
 /* [ty] with each reference to a sibling member (`this.T`) as the variable the
    member's declaration binds, so that showing and printing, which may rename
-   that binder, or tag it, treat the reference as the mention it reads as. A
-   path into a sibling module (`this.I.T`) reads as its path. [scopes]: the
+   that binder, or tag it, treat the reference as the mention it reads as; so
+   with a path from a type member (`this.T.a`). One into a sibling module
+   (`this.I.T`) reads as its path. [scopes]: the
    type members of the signatures around [ty], the innermost first. */
 let rec members_as_vars =
         (~scopes: list(list((string, TyVar.t)))=[], ty: t): t =>
@@ -1735,17 +1744,18 @@ let rec members_as_vars =
           | TypeMember({ up, path } as member) =>
             let mention =
               switch (path) {
-              | [name] =>
+              | [name, ...labels] =>
                 List.nth(scopes, up)
                 |> Option.bind(
                      ~f=List.Assoc.find(~equal=String.equal, _, name),
                    )
-                |> Option.map(~f=(x): term => Var(x))
-              | [_, _, ..._]
+                |> Option.map(~f=x => project(Var(x) |> temp, labels))
               | [] => None
               };
-            Option.value_or_thunk(mention, ~default=() =>
-              term_of(member_as_written(member))
+            term_of(
+              Option.value_or_thunk(mention, ~default=() =>
+                member_as_written(member)
+              ),
             )
             |> rewrap;
           | Sig(Closed(items)) =>
@@ -1879,9 +1889,11 @@ let show_vars_in_applied =
     | TypAbs(tp, body) => binders(tp) @ occurrences(bind(ctx, tp), body)
     | Parens(ty)
     | Projector(_, ty)
-    | List(ty)
-    | TupLabel(_, ty)
-    | ProdProjection(ty, _) => occurrences(ctx, ty)
+    | List(ty) => occurrences(ctx, ty)
+    /* In the place of a label can stand what is none. */
+    | TupLabel(label, ty) => occurrences(ctx, label) @ occurrences(ctx, ty)
+    | ProdProjection(ty, label) =>
+      occurrences(ctx, ty) @ occurrences(ctx, label)
     | ProdExtension(t1, t2)
     | Arrow(t1, t2)
     | TypParamAp(t1, t2) => occurrences(ctx, t1) @ occurrences(ctx, t2)
