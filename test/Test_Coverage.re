@@ -1437,6 +1437,164 @@ let float_ctr_decoding_tests = [
   ),
 ];
 
+/* No value is an A, so the rule after the first for A is redundant, and so is
+   a wildcard after A and B, wherever the rules stand. */
+let empty_argument_redundant = {
+  open Coverage;
+  let variant = (ctr, arg) =>
+    ConstructorMap.Variant(ctr, ConstructorMap.empty_variant_ann, arg);
+  let void = Typ.temp(Sum([]));
+  let typ = Typ.temp(Sum([variant("A", Some(void)), variant("B", None)]));
+  let a = Constraint.Ap("A", Some(Truth));
+  let b = Constraint.Ap("B", None);
+  let redundant = (name, pats, expected) =>
+    Alcotest.check(
+      list(int),
+      name,
+      expected,
+      Coverage.check(pats, typ).redundant_rows,
+    );
+  test_case(
+    "Redundant rules for a constructor of an empty type",
+    `Quick,
+    () => {
+      redundant("A, A, B", [a, a, b], [1]);
+      redundant("B, A, A", [b, a, a], [2]);
+      redundant("A, B, _", [a, b, Truth], [2]);
+    },
+  );
+};
+
+/* On types with few enough values to list them all, the checker agrees with
+   the definitions: a match is exhaustive when some rule takes each value, and
+   a rule is redundant when the rules above it take every value it does. */
+let agrees_with_listing_values = {
+  open Coverage;
+  let sum = args =>
+    Typ.temp(
+      Sum(
+        List.mapi(args, ~f=(i, arg) =>
+          ConstructorMap.Variant(
+            "C" ++ Int.to_string(i),
+            ConstructorMap.empty_variant_ann,
+            arg,
+          )
+        ),
+      ),
+    );
+  /* A type, its values, and a generator of patterns for it. */
+  let rec gen_typ = (depth: int) => {
+    open QCheck.Gen;
+    let bool =
+      return((
+        Typ.temp(Atom(Bool)),
+        [Constraint.true_, Constraint.false_],
+        oneof_list(Constraint.[Truth, true_, false_]),
+      ));
+    let pair = () =>
+      map2(
+        ((t1, vs1, p1), (t2, vs2, p2)) =>
+          (
+            Typ.temp(Prod([t1, t2])),
+            List.map(List.cartesian_product(vs1, vs2), ~f=((v1, v2)) =>
+              Constraint.Tuple([v1, v2])
+            ),
+            oneof_weighted([
+              (1, return(Constraint.Truth)),
+              (4, map2((p1, p2) => Constraint.Tuple([p1, p2]), p1, p2)),
+            ]),
+          ),
+        gen_typ(depth - 1),
+        gen_typ(depth - 1),
+      );
+    let sum = () =>
+      map(
+        args => {
+          let ap = (i, arg) => Constraint.Ap("C" ++ Int.to_string(i), arg);
+          (
+            sum(List.map(args, ~f=Option.map(~f=((t, _, _)) => t))),
+            List.concat_mapi(args, ~f=i =>
+              fun
+              | None => [ap(i, None)]
+              | Some((_, vs, _)) => List.map(vs, ~f=v => ap(i, Some(v)))
+            ),
+            oneof_weighted([
+              (1, return(Constraint.Truth)),
+              ...List.mapi(args, ~f=i =>
+                   fun
+                   | None => (2, return(ap(i, None)))
+                   | Some((_, _, p)) => (2, map(p => ap(i, Some(p)), p))
+                 ),
+            ]),
+          );
+        },
+        list_size(int_range(1, 4), option(gen_typ(depth - 1))),
+      );
+    depth == 0
+      ? bool : oneof_weighted([(1, bool), (2, pair()), (4, sum())]);
+  };
+  /* `_` stands for any value: Truth takes them all, and gen_typ makes no
+     pattern with the constructors in the last case, whatever the value. */
+  let rec takes = (pat: Constraint.t, value: Constraint.t): bool =>
+    switch (pat, value) {
+    | (Truth, _) => true
+    | (Ap(c, p), Ap(c', v)) =>
+      String.equal(c, c') && Option.equal(takes, p, v)
+    | (Tuple(ps), Tuple(vs)) => List.for_all2_exn(ps, vs, ~f=takes)
+    | (Ap(_), Truth | Hole(_) | BigInt(_) | SInt(_) | Float(_))
+    | (Ap(_), String(_) | Tuple(_))
+    | (Tuple(_), Truth | Hole(_) | BigInt(_) | SInt(_) | Float(_))
+    | (Tuple(_), String(_) | Ap(_))
+    | (Hole(_) | BigInt(_) | SInt(_) | Float(_) | String(_), _) =>
+      failwith("gen_typ makes no such pattern for the value's type")
+    };
+  let gen =
+    QCheck.Gen.(
+      gen_typ(2)
+      >>= (
+        ((typ, values, pat)) =>
+          map(pats => (typ, values, pats), list_size(int_range(1, 8), pat))
+      )
+    );
+  let print = ((typ, _, pats)) =>
+    String.concat(
+      ~sep="\n",
+      [Typ.show(typ), ...List.map(pats, ~f=Constraint.show)],
+    );
+  QCheck_alcotest.to_alcotest(
+    QCheck.Test.make(
+      ~name="exhaustive and redundant are what listing the values says",
+      ~count=1000,
+      QCheck.make(~print, gen),
+      ((typ, values, pats)) => {
+        let taken_by = (pats, value) =>
+          List.exists(pats, ~f=pat => takes(pat, value));
+        let exhaustive = List.for_all(values, ~f=taken_by(pats));
+        let redundant =
+          List.filter_mapi(pats, ~f=(i, pat) =>
+            List.filter(values, ~f=takes(pat))
+            |> List.for_all(~f=taken_by(List.take(pats, i)))
+              ? Some(i) : None
+          );
+        let { exhaustiveness, redundant_rows }: CheckMatrix.t =
+          check(pats, typ);
+        Bool.equal(
+          exhaustive,
+          switch (exhaustiveness) {
+          | Exhaustive => true
+          | Inexhaustive(_) => false
+          },
+        )
+        && List.equal(
+             Int.equal,
+             redundant,
+             List.sort(redundant_rows, ~compare=Int.compare),
+           );
+      },
+    ),
+  );
+};
+
 let tests = (
   "Pattern Coverage Checker",
   [
@@ -1511,6 +1669,8 @@ let tests = (
     exhaustive_strings_with_wilds,
     exhaustive_bools_with_wilds,
     regression_2074_tuplabel_emptyhole_label,
+    empty_argument_redundant,
+    agrees_with_listing_values,
   ]
   @ float_ctr_decoding_tests,
 );
