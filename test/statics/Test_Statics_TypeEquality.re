@@ -1246,6 +1246,55 @@ let tests = (
       "Int",
       true,
     ),
+    compared(
+      "a bare recursion that is a hole",
+      "",
+      "rec R -> ?",
+      "Int",
+      true,
+    ),
+    compared(
+      "a nested recursion that is a hole",
+      "",
+      "(rec R -> (rec S -> ?))(_)",
+      "Int",
+      true,
+    ),
+    test_case(
+      "a recursion that is a hole normalizes and is no more precise than ?",
+      `Quick,
+      () => {
+        let (ctx, bare, deferred) =
+          pair_of("let x : (rec R -> ?, (rec R -> ?)(_)) = ? in 0");
+        let unknown = Typ.temp(Unknown(Internal));
+        check(
+          bool,
+          "bare normalizes to ?",
+          true,
+          Typ.is_unknown(Typ.normalize(ctx, bare)),
+        );
+        check(
+          bool,
+          "deferred normalizes to ?",
+          true,
+          Typ.is_unknown(Typ.normalize(ctx, deferred)),
+        );
+        check(
+          bool,
+          "? as precise as rec R -> ?",
+          true,
+          Typ.is_more_precise(ctx, unknown, bare),
+        );
+        let (ctx2, applied, _) =
+          pair_of("let x : ((rec R -> abs a -> ?)(Int), Int) = ? in 0");
+        check(
+          bool,
+          "? as precise as (rec R -> abs a -> ?)(Int)",
+          true,
+          Typ.is_more_precise(ctx2, unknown, applied),
+        );
+      },
+    ),
     test_case(
       "an entry of a parameter, normalized",
       `Quick,

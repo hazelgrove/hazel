@@ -2153,6 +2153,47 @@ let takes_of_variable: t => bool =
     }
   );
 
+/* If [ty] is a hole (possibly under wrappers, names, recursions, or applied
+   arguments), that hole; None otherwise. Self-references to binders in [own]
+   are not followed, so a loop like `rec R -> R` gives None. */
+let rec hole_of =
+        (~fuel=100, ~own: list(TyVar.t)=[], ctx: Ctx.t, ty: t): option(t) =>
+  if (fuel <= 0) {
+    None;
+  } else {
+    let ty = strip_wrappers(ty);
+    switch (term_of(ty)) {
+    | Unknown(_) => Some(ty)
+    | Var(x) when !List.mem(own, x, ~equal=TyVar.equal) =>
+      switch (Ctx.lookup_alias(ctx, x)) {
+      | Some(def) => hole_of(~fuel=fuel - 1, ~own, ctx, def)
+      | None => None
+      }
+    | Rec(tp, body) =>
+      hole_of(~fuel=fuel - 1, ~own=TPat.tyvars_of(tp) @ own, ctx, body)
+    | TypParamAp(fn, _) => hole_of(~fuel=fuel - 1, ~own, ctx, fn)
+    | Var(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Parens(_)
+    | Projector(_)
+    | Poly(_)
+    | TypAbs(_)
+    | TypTuple(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => None
+    };
+  };
+
 /* What a name stands for, past every name on the way. As in
    weak_head_normalize, names in a raw ctx can stand for each other. */
 let rec without_names = (~fuel=1000, ctx: Ctx.t, ty: t): t =>
@@ -2327,12 +2368,7 @@ let rec weak_head_normalize =
       }
     };
   /* A recursion whose definition is a hole is a hole, also at arguments. */
-  | Rec(tp, body) =>
-    let body = strip_wrappers(body);
-    let is_own =
-      Option.equal(TyVar.equal, var_of(body), TPat.tyvar_of_utpat(tp));
-    let body = is_own ? body : without_names(ctx, body);
-    is_unknown(body) ? body : ty;
+  | Rec(_) => Option.value(hole_of(ctx, ty), ~default=ty)
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -2595,7 +2631,7 @@ and normalize_term =
        as in current implementation Recs do not occur in the
        surface syntax, so we won't try to jump to them. */
     let (tpat, ty) = under(ctx, tpat, ty);
-    Rec(tpat, ty) |> rewrap;
+    is_unknown(ty) ? ty : Rec(tpat, ty) |> rewrap;
   | Poly(tpat, ty) =>
     let (tpat, ty) = under(ctx, tpat, ty);
     Poly(tpat, ty) |> rewrap;
@@ -2823,21 +2859,44 @@ type unfolding =
   | Loop(t)
   | NotRecursive(t);
 
-let unfold = (ctx: Ctx.t, ty: t): unfolding => {
-  let named = weak_head_normalize(~recursive_names=true, ctx, ty);
+let unfold_with = (~on_variable=ignore, ctx: Ctx.t, ty: t): unfolding => {
+  let named =
+    weak_head_normalize(~recursive_names=true, ~on_variable, ctx, ty);
   /* Only a name is left to follow. */
   let ty =
     Option.is_some(var_of(callee(named)))
-      ? weak_head_normalize(ctx, named) : named;
+      ? weak_head_normalize(~on_variable, ctx, named) : named;
   switch (recursive_spine(ty)) {
   | None => NotRecursive(ty)
   | Some({ head, _ }) when Option.is_some(non_contractive(ctx, head)) =>
     Loop(ty)
   | Some(spine) =>
     Unfolded(
-      by_definition(~self=callee(named), spine) |> weak_head_normalize(ctx),
+      by_definition(~self=callee(named), spine)
+      |> weak_head_normalize(~on_variable, ctx),
     )
   };
+};
+
+let unfold = (ctx: Ctx.t, ty: t): unfolding => unfold_with(ctx, ty);
+
+let unfold_recursive_with =
+    (~on_variable=ignore, ctx: Ctx.t, ty: t): option(t) => {
+  let rec go = (~unfoldings, ty: t) =>
+    switch (var_of(ty)) {
+    /* A type variable of the evaluated program, which no context binds. */
+    | Some(x) when !is_bound(ctx, x) => Some(ty)
+    | Some(_)
+    | None =>
+      switch (unfold_with(~on_variable, ctx, ty)) {
+      | NotRecursive(ty) => Some(ty)
+      | Loop(_) => None
+      | Unfolded(ty) =>
+        unfoldings < max_family_unfoldings
+          ? go(~unfoldings=unfoldings + 1, ty) : None
+      }
+    };
+  go(~unfoldings=0, ty);
 };
 
 let unfold_once = (ctx: Ctx.t, ty: t): option(t) =>
@@ -3617,11 +3676,19 @@ let reduce_head = (ctx: Ctx.t, ty: t): (t, bool) => {
 /* Whether [ty] is `?`, however it is written. */
 let is_hole = (ctx: Ctx.t, ty: t): bool =>
   is_unknown(ty)
-  || (
-    switch (reduce_head(ctx, ty)) {
-    | (ty, blocked) => !blocked && is_unknown(ty)
-    }
-  );
+  || {
+    let blocked = ref(false);
+    let on_variable = () => blocked := true;
+    let ty = weak_head_normalize(~on_variable, ctx, ty);
+    ! blocked^
+    && (
+      is_unknown(ty)
+      || Option.is_some(recursive_spine(ty))
+      && Option.exists(unfold_recursive_with(~on_variable, ctx, ty), ~f=ty =>
+           ! blocked^ && is_unknown(ty)
+         )
+    );
+  };
 
 /* The variables of [bound] that are free in [ty]. */
 let among = (bound: list(TyVar.t), ty: t): list(TyVar.t) =>
@@ -3637,6 +3704,7 @@ let with_unknown =
     switch (term_of(ty)) {
     | Unknown(_) => yes
     | Var(_)
+    | Rec(_)
     | TypParamAp(_)
     | ProdProjection(_)
     | ProdExtension(_)
@@ -3651,7 +3719,6 @@ let with_unknown =
     | Arrow(_)
     | Sum(_)
     | Prod(_)
-    | Rec(_)
     | Poly(_)
     | TypAbs(_)
     | TypTuple(_)
@@ -4547,6 +4614,7 @@ and meet_terms =
       /* One that is stuck, its callee a type variable, is its own head. */
       (same(head, ty) ? ty : head, blocked);
     | Var(_)
+    | Rec(_)
     | Parens(_)
     | Projector(_)
     | ProdProjection(_)
@@ -4562,7 +4630,6 @@ and meet_terms =
     | Sum(_)
     /* Its entries are gone through as they are reduced. */
     | Prod(_)
-    | Rec(_)
     | Poly(_)
     | TypAbs(_)
     | TypTuple(_)
@@ -4956,23 +5023,8 @@ let is_own_head = (ty: t): bool =>
   | Sig(_) => false
   };
 
-let unfold_recursive = (ctx: Ctx.t, ty: t): option(t) => {
-  let rec go = (~unfoldings, ty: t) =>
-    switch (var_of(ty)) {
-    /* A type variable of the evaluated program, which no context binds. */
-    | Some(x) when !is_bound(ctx, x) => Some(ty)
-    | Some(_)
-    | None =>
-      switch (unfold(ctx, ty)) {
-      | NotRecursive(ty) => Some(ty)
-      | Loop(_) => None
-      | Unfolded(ty) =>
-        unfoldings < max_family_unfoldings
-          ? go(~unfoldings=unfoldings + 1, ty) : None
-      }
-    };
-  go(~unfoldings=0, ty);
-};
+let unfold_recursive = (ctx: Ctx.t, ty: t): option(t) =>
+  unfold_recursive_with(ctx, ty);
 
 /* The constructors of the sum [ty] denotes. A recursive type is unrolled,
    and a higher-kinded recursive family at an argument unfolded, so that
