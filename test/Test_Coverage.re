@@ -696,6 +696,42 @@ let has_redundant_arm = (name, src, expected) =>
     )
   );
 
+/* The witness that the match in `src` misses, if one is marked */
+let has_witness = (name, src, expected: Pat.t) =>
+  test_case(name, `Quick, () =>
+    check(
+      list(testable(Fmt.using(Any.show, Fmt.string), Any.fast_equal)),
+      src,
+      [Grammar.Pat(expected)],
+      statics(parse_exp(src))
+      |> collect_errors
+      |> Id.Map.data
+      |> List.concat
+      |> List.filter_map(~f=mark =>
+           switch (mark) {
+           | InexhaustiveMatch(_, _, witness) => Some(witness)
+           /* Only this mark has a witness, and no other is under test. */
+           | _ => None
+           }
+         )
+      |> List.fold(~init=[], ~f=(seen, witness) =>
+           List.mem(seen, witness, ~equal=Any.fast_equal)
+             ? seen : [witness, ...seen]
+         ),
+    )
+  );
+
+/* A label's type is no sum: only a wildcard covers it, as it does Int. */
+let label_type_tests =
+  IdTagged.FreshGrammar.Pat.[
+    has_witness("Label types: no arms", "case (1 : `a`) end", wild()),
+    has_witness(
+      "Label types: in a later column",
+      "case (true, (1 : `a`)) | (true, _) => () end",
+      tuple([bool(false), wild()]),
+    ),
+  ];
+
 let floats_signed_zeros =
   has_redundant_arm(
     "Floats: -0.0 is a different arm from 0.0",
@@ -1302,10 +1338,10 @@ in ?|},
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
-              tuple([
-                tup_label(label("x"), constructor("D", None)),
-                tup_label(label("y"), wild()),
-                tup_label(label("z"), constructor("A", None)),
+              tuple_entries([
+                labeled("x", constructor("D", None)),
+                labeled("y", wild()),
+                labeled("z", constructor("A", None)),
               ])
             ),
           ),
@@ -1337,10 +1373,10 @@ in ?|},
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
-              tuple([
-                tup_label(label("x"), constructor("A", None)),
-                tup_label(label("y"), constructor("E", None)),
-                tup_label(label("z"), constructor("B", None)),
+              tuple_entries([
+                labeled("x", constructor("A", None)),
+                labeled("y", constructor("E", None)),
+                labeled("z", constructor("B", None)),
               ])
             ),
           ),
@@ -1354,59 +1390,65 @@ in ?|},
   );
 
 let labeled_tuple_additional_error = {
-  test_case("Labeled Tuple Additional Error Test", `Quick, () => {
-    Test_Statics_Prelude.(
-      annotated_tree_test(
-        {|case () | _ => ""| {{{([], a=?)}}} => "" end|},
-        FTemp.Typ.(string()),
-        FIError.(
-          Exp.(
-            match(
-              tuple([]),
-              [
-                (Pat.wild(), string("")),
-                (
-                  Pat.(
-                    tuple(
-                      ~ann=
-                        Some(
-                          Marks([
-                            Redundant,
-                            ExpectationMismatch({
-                              ana: FTemp.Typ.prod([]),
-                              syn:
-                                FTemp.Typ.prod([
-                                  FTemp.Typ.list(
-                                    FTemp.Typ.unknown(Internal),
-                                  ),
-                                  FTemp.Typ.tup_label(
-                                    FTemp.Typ.label("a"),
-                                    FTemp.Typ.unknown(Internal),
-                                  ),
-                                ]),
-                              written_size: Some(2),
-                            }),
-                          ]),
-                        ),
-                      [
-                        list_lit([]),
-                        tup_label(
-                          ~ann=Some(Marks([InvalidLabel("a", [])])),
-                          label("a"),
-                          empty_hole(),
-                        ),
-                      ],
-                    )
+  test_case(
+    "Labeled Tuple Additional Error Test",
+    `Quick,
+    () => {
+      /* the tuple owns its entries' `=` tiles, so they show its marks */
+      let tuple_ann =
+        Test_Statics_Prelude.(
+          Some(
+            Marks([
+              Redundant,
+              ExpectationMismatch({
+                ana: FTemp.Typ.prod([]),
+                syn:
+                  FTemp.Typ.(
+                    prod_entries([
+                      Unlabeled(list(unknown(Internal))),
+                      labeled("a", unknown(Internal)),
+                    ])
                   ),
-                  string(""),
-                ),
-              ],
-            )
+                written_size: Some(2),
+              }),
+            ]),
           )
-        ),
-      )
-    )
-  });
+        );
+      Test_Statics_Prelude.(
+        annotated_tree_test(
+          {|case () | _ => ""| {{{([], a=?)}}} => "" end|},
+          FTemp.Typ.(string()),
+          FIError.(
+            Exp.(
+              match(
+                tuple([]),
+                [
+                  (Pat.wild(), string("")),
+                  (
+                    Pat.(
+                      tuple_entries(
+                        ~ann=tuple_ann,
+                        [
+                          Unlabeled(list_lit([])),
+                          labeled(
+                            ~ann=tuple_ann,
+                            ~label_ann=Some(Marks([InvalidLabel("a", [])])),
+                            "a",
+                            empty_hole(),
+                          ),
+                        ],
+                      )
+                    ),
+                    string(""),
+                  ),
+                ],
+              )
+            )
+          ),
+        )
+      );
+    },
+  );
 };
 
 let function_scrutinee =
@@ -1452,6 +1494,76 @@ let exhaustive_ints_with_wilds =
         end
       in ?
     |},
+  );
+
+/* Menhir reads no label hole, so these parse as the editor does */
+let no_errors_editor_parse = (name: string, code: string) =>
+  test_case(name, `Quick, () =>
+    Alcotest.check(
+      testable_error_map,
+      "Static Errors",
+      Id.Map.empty,
+      collect_errors(statics(parse_exp(code))) |> issue_map_of_marks_map,
+    )
+  );
+
+/* An entry without a label matches whatever the value's is, so after such
+   entries nothing is left, even while the value's label is not known
+   (2782/F90). One with a label may not match then, nor may one whose own
+   label is not known: the wildcard after it is needed. */
+let unknown_label_scrutinee_redundant =
+  test_case(
+    "Unknown label in the scrutinee: a wildcard after unlabeled entries is redundant",
+    `Quick,
+    () =>
+    Alcotest.check(
+      list(testable_issue),
+      "Static Errors",
+      [Marks([Redundant])],
+      collect_errors(
+        statics(parse_exp("case (?=1, b=2) | (x, y) => x | _ => 0 end")),
+      )
+      |> issue_map_of_marks_map
+      |> Id.Map.data,
+    )
+  );
+
+let unknown_label_scrutinee_irredundant =
+  no_errors_editor_parse(
+    "Unknown label in the scrutinee: a wildcard after a labeled entry is not redundant",
+    "case (?=1, b=2) | (a=x, y) => x | _ => 0 end",
+  );
+
+let unknown_label_pattern_irredundant =
+  no_errors_editor_parse(
+    "Unknown label in a pattern: a later wildcard is not redundant",
+    "case (a=1, b=2) | (?=x, b=y) => x | _ => 0 end",
+  );
+
+/* 2782/F73: both raised an exception */
+let label_type =
+  no_errors_editor_parse(
+    "A scrutinee whose type is a label",
+    "fun (x : `a`) -> case x | y => 1 end",
+  );
+
+let label_type_in_entry =
+  no_errors_editor_parse(
+    "A scrutinee with an entry whose type is a label",
+    "fun (x : (a=`b`, Bool)) -> case x | (y, true) => 1 | (_, false) => 2 end",
+  );
+
+/* 2782/F75: a label does not match a value with another one */
+let labeled_pattern_irredundant =
+  no_errors_editor_parse(
+    "A label against an unknown value: another label is not redundant",
+    "fun (x : ?) -> case x | (a=p) => 1 | (b=q) => 2 end",
+  );
+
+let labeled_entry_irredundant =
+  no_errors_editor_parse(
+    "Labels against unknown entries: a later wildcard is not redundant",
+    "fun (x : (?, ?)) -> case x | (a=p, b=q) => p | _ => 0 end",
   );
 
 let exhaustive_strings_with_wilds =
@@ -1647,6 +1759,13 @@ let tests = (
     function_scrutinee,
     type_function_scrutinee,
     fun_labeled_tuple,
+    unknown_label_scrutinee_redundant,
+    unknown_label_scrutinee_irredundant,
+    unknown_label_pattern_irredundant,
+    label_type,
+    label_type_in_entry,
+    labeled_pattern_irredundant,
+    labeled_entry_irredundant,
     exhaustive_ints_with_wilds,
     exhaustive_strings_with_wilds,
     exhaustive_bools_with_wilds,
@@ -1657,5 +1776,6 @@ let tests = (
     missing_case_of_recursive_types,
     regression_2074_tuplabel_emptyhole_label,
   ]
-  @ float_ctr_decoding_tests,
+  @ float_ctr_decoding_tests
+  @ label_type_tests,
 );

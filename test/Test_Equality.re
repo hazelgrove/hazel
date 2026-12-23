@@ -6,8 +6,7 @@ open IdTagged.FreshGrammar;
 /* A module whose single item is `let <p> = 1`. */
 let mod_with = p => Exp.module_([Mod.mod_let(p, Exp.int(1))]);
 /* The pattern `(l=x)`. */
-let label_pat = (l, x) =>
-  Pat.tuple([Pat.tup_label(Pat.label(l), Pat.var(x))]);
+let label_pat = (l, x) => Pat.tuple_entries([Pat.labeled(l, Pat.var(x))]);
 
 let tests = (
   "Equality",
@@ -42,8 +41,8 @@ let tests = (
           );
         };
         let nonlabel = () =>
-          Pat.tuple([
-            Pat.tup_label(Pat.explicit_non_label(), Pat.var("x")),
+          Pat.tuple_entries([
+            Pat.labeled'(Label.explicit_non_label(), Pat.var("x")),
           ]);
         both(
           "(a=x) vs (b=x)",
@@ -494,13 +493,13 @@ let tests = (
           Exp.module_exp(
             MPat.var("M"),
             Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]),
-            Exp.dot(Exp.var("M"), Exp.label("x")),
+            Exp.dot(Exp.var("M"), Label.label("x")),
           );
         let e2 =
           Exp.module_exp(
             MPat.var("N"),
             Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]),
-            Exp.dot(Exp.var("N"), Exp.label("x")),
+            Exp.dot(Exp.var("N"), Label.label("x")),
           );
         /* MPat supports alpha-equivalence: M and N are just binders,
            so module M = ... in M.x === module N = ... in N.x */
@@ -520,13 +519,13 @@ let tests = (
           Exp.module_exp(
             MPat.var("M"),
             Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]),
-            Exp.dot(Exp.var("M"), Exp.label("x")),
+            Exp.dot(Exp.var("M"), Label.label("x")),
           );
         let e2 =
           Exp.module_exp(
             MPat.var("M"),
             Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]),
-            Exp.dot(Exp.var("M"), Exp.label("x")),
+            Exp.dot(Exp.var("M"), Label.label("x")),
           );
         check(
           bool,
@@ -906,6 +905,27 @@ let tests = (
         check_callbacks(
           "Parens",
           Language.TPat.fresh(Parens(hole_with_all)),
+        );
+      },
+    ),
+    test_case(
+      "Semantic equality ignores how an unknown label was written",
+      `Quick,
+      () => {
+        let entry = l => Typ.prod_entries([Typ.labeled'(l, Typ.int())]);
+        let hole = () => entry(Label.empty_hole());
+        let invalid = () => entry(Label.invalid("1x"));
+        check(
+          bool,
+          "semantic",
+          true,
+          Equality.semantic.typ(hole(), invalid()),
+        );
+        check(
+          bool,
+          "syntactic",
+          false,
+          Equality.syntactic.typ(hole(), invalid()),
         );
       },
     ),

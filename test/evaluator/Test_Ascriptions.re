@@ -105,9 +105,129 @@ y|},
   ),
 ];
 
+/* (Cyrus, #2982) A cast to a tuple type whose labels differ from the
+   value's fails, as one of another size does. An entry without a label
+   takes the type's, and has it from then on (2782/F81). */
+let label_tests = [
+  cast_case(
+    "a cast to a tuple type with a different label fails",
+    ~expect="(a=2):(b=Int)",
+    "let f = fun (x : (b=Int)) -> x in f((a=2) : ?)",
+  ),
+  cast_case(
+    "a cast to a tuple type with the same labels passes",
+    ~expect="(a=2)",
+    "let f = fun (x : (a=Int)) -> x in f((a=2) : ?)",
+  ),
+  /* A cast that goes through must still go through once the program's
+     holes are filled in, so a label not known yet against a label stays
+     stuck: filling it could make the two differ. */
+  cast_case(
+    "a value's unknown label against a label stays stuck",
+    ~expect="(?=1):(b=Int)",
+    "let f = fun (x : (b=Int)) -> x in f((?=1) : ?)",
+  ),
+  cast_case(
+    "a type's unknown label against a label stays stuck",
+    ~expect="(a=1):(?=Int)",
+    "let x : (?=Int) = ((a=1) : ?) in x",
+  ),
+  cast_case(
+    "an unknown label stays stuck beside agreeing labels",
+    ~expect="(?=1, c=2):(b=Int, c=Int)",
+    "(?=1, c=2) : (b=Int, c=Int)",
+  ),
+  cast_case(
+    "an unknown label against an unknown label stays stuck",
+    ~expect="(?=1):(?=Int)",
+    "let x : (?=Int) = ((?=1) : ?) in x",
+  ),
+  cast_case(
+    "an unknown label against a typed position without one stays stuck",
+    ~expect="(?=1, 2):(Int, Int)",
+    "let f = fun (x : (Int, Int)) -> x in f((?=1, 2) : ?)",
+  ),
+  cast_case(
+    "a labeled value to an unlabeled tuple type stays stuck",
+    ~expect="(a=1, b=2):(Int, Int)",
+    "let f = fun (x : (Int, Int)) -> x in f((a=1, b=2) : ?)",
+  ),
+  cast_case(
+    "a labeled value to a tuple type of unknowns passes",
+    ~expect="(a=1, b=2)",
+    "let f = fun (x : (?, ?)) -> x in f((a=1, b=2) : ?)",
+  ),
+  cast_case(
+    "an unknown label against an unknown position passes",
+    ~expect="(?=1, 2)",
+    "let f = fun (x : (?, Int)) -> x in f((?=1, 2) : ?)",
+  ),
+  cast_case(
+    "an unlabeled value against an unknown label takes it",
+    ~expect="(1, ?=2)",
+    "let x : (Int, ?=Int) = ((1, 2) : ?) in x",
+  ),
+  cast_case(
+    "an unlabeled value to a labeled tuple type takes its labels",
+    ~expect="(a=1, b=2)",
+    "let f = fun (x : (a=Int, b=Int)) -> x in f((1, 2) : ?)",
+  ),
+  cast_case(
+    "a field of an unlabeled value cast to a labeled tuple type is read",
+    ~expect="1",
+    "let f = fun (x : (a=Int, b=Int)) -> x.a in f((1, 2) : ?)",
+  ),
+  cast_case(
+    "a cast that would give a label twice stays stuck",
+    ~expect="(1, a=2):(a=Int, ?)",
+    "let f = fun (x : (a=Int, ?)) -> x in f((1, a=2) : ?)",
+  ),
+  /* An explicit _ is no missing label (2782/F76) */
+  cast_case(
+    "a value's explicit _ against a label stays stuck",
+    ~expect="(_=1, b=2):(a=Int, b=Int)",
+    "let f = fun (x : (a=Int, b=Int)) -> x in f((_=1, b=2) : ?)",
+  ),
+  cast_case(
+    "a value's label against an explicit _ stays stuck",
+    ~expect="(a=1, 2):(_=?, Int)",
+    "let f = fun (x : (_=?, Int)) -> x in f((a=1, 2) : ?)",
+  ),
+];
+
+/* A label is a value of its own singleton label type. */
+let label_value_tests = [
+  test_case(
+    "a label cast to its own label type passes",
+    `Quick,
+    () => {
+      let v = LabelLit("a") |> DHExp.fresh;
+      check(
+        bool,
+        "the same object",
+        true,
+        phys_equal(push(v, Label("a") |> Typ.temp), v),
+      );
+    },
+  ),
+  test_case(
+    "a label cast to another label type stays stuck",
+    `Quick,
+    () => {
+      let v = LabelLit("a") |> DHExp.fresh;
+      switch (DHExp.term_of(push(v, Label("b") |> Typ.temp))) {
+      | Asc(_) => ()
+      | _ => fail("the cast went through")
+      };
+    },
+  ),
+];
+
 let tests = (
   "Ascriptions",
   memo_tests
+  @ label_tests
+  @ label_value_tests
   @ [
     test_case(
       "a value that already has the type is given back, not copied",

@@ -161,10 +161,8 @@ let rec ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
           | Cons(_)
           | ListConcat(_)
           | Tuple(_)
-          | TupLabel(_)
           | TupleExtension(_)
-          | Label(_)
-          | ExplicitNonlabel
+          | LabelLit(_)
           | Dot(_)
           | Match(_)
           | LivelitName(_)
@@ -304,21 +302,12 @@ let rec ty_comparable = (d1, d2) => {
   | (_, Projector(_, d2)) => ty_comparable(d1, d2)
   | (Asc(d1, _), _) => ty_comparable(d1, d2)
   | (_, Asc(d2, _)) => ty_comparable(d1, d2)
-  | (TupLabel({ term: ExplicitNonlabel, _ }, d1), _) =>
-    ty_comparable(d1, d2)
-  | (_, TupLabel({ term: ExplicitNonlabel, _ }, d2)) =>
-    ty_comparable(d1, d2)
   | (Atom(t1), Atom(t2)) => same_atom_class(t1, t2)
   | (Atom(_), _) => false
   | (DrvQuote(_, t1), DrvQuote(_, t2)) => DrvSort.equal(t1, t2)
   | (DrvQuote(_, _), _) => false
-  | (Label(l1), Label(l2)) => String.equal(l1, l2)
-  | (Label(_), _) => false
-  | (TupLabel(l1, d1), TupLabel(l2, d2)) =>
-    ty_comparable(l1, l2) && ty_comparable(d1, d2)
-  | (TupLabel(_), _) => false
-  | (ExplicitNonlabel, ExplicitNonlabel) => true
-  | (ExplicitNonlabel, _) => false
+  | (LabelLit(l1), LabelLit(l2)) => String.equal(l1, l2)
+  | (LabelLit(_), _) => false
   /* [ListLit] checks that *all* elements (across both literals) are mutually
      consistent, unlike [Tuple] below, which checks pairwise consistency. */
   | (ListLit(ds1), ListLit(ds2)) =>
@@ -329,7 +318,16 @@ let rec ty_comparable = (d1, d2) => {
   | (ListLit(_), _) => false
   | (Tuple(ds1), Tuple(ds2)) =>
     List.length(ds1) == List.length(ds2)
-    && List.for_all2_exn(ds1, ds2, ~f=ty_comparable)
+    && List.for_all2_exn(ds1, ds2, ~f=(e1, e2) =>
+         switch (TupleEntry.labels_agree(e1, e2)) {
+         | Some(true) =>
+           ty_comparable(TupleEntry.value(e1), TupleEntry.value(e2))
+         /* an unknown label could be filled to disagree, so no answer is
+            safe until it is known */
+         | Some(false)
+         | None => false
+         }
+       )
   | (Tuple(_), _) => false
   | (
       Constructor(_, Some(Some(t1))) |
@@ -411,9 +409,6 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (_, Projector(_, d2)) => poly_equal(d1, d2)
   | (Asc(d1, _), _) => poly_equal(d1, d2)
   | (_, Asc(d2, _)) => poly_equal(d1, d2)
-  // An explicitly unlabelled element `_=d` is just `d`
-  | (TupLabel({ term: ExplicitNonlabel, _ }, d1), _) => poly_equal(d1, d2)
-  | (_, TupLabel({ term: ExplicitNonlabel, _ }, d2)) => poly_equal(d1, d2)
 
   // Comparable forms
   | (Atom(t1), Atom(t2)) =>
@@ -424,21 +419,29 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (DrvQuote(d1, _), DrvQuote(d2, _)) =>
     Drv.Any.eq(d1, d2, ~skip_hole=false) |> Option.some
   | (DrvQuote(_, _), _) => None
-  | (Label(l1), Label(l2)) => String.equal(l1, l2) ? Some(true) : None
-  | (Label(_), _) => None
-  | (ExplicitNonlabel, ExplicitNonlabel) => Some(true)
-  | (ExplicitNonlabel, _) => None
-  | (TupLabel(l1, d1), TupLabel(l2, d2)) =>
-    let* l_eq = poly_equal(l1, l2);
-    let* d_eq = poly_equal(d1, d2);
-    Some(l_eq && d_eq);
-  | (TupLabel(_), _) => None
+  | (LabelLit(l1), LabelLit(l2)) => String.equal(l1, l2) ? Some(true) : None
+  | (LabelLit(_), _) => None
   | (ListLit(ds1), ListLit(ds2)) when List.length(ds1) == List.length(ds2) =>
     ListUtil.forall2_opt(poly_equal, ds1, ds2)
   | (ListLit(_), ListLit(_)) => Some(false)
   | (ListLit(_), _) => None
-  | (Tuple(ds1), Tuple(ds2)) when List.length(ds1) == List.length(ds2) =>
-    ListUtil.forall2_opt(poly_equal, ds1, ds2)
+  /* Check every label before any value: an unknown label could be filled
+     to pair different values, so a value already unequal decides nothing */
+  | (Tuple(ds1), Tuple(ds2))
+      when
+        List.length(ds1) == List.length(ds2)
+        && List.for_all2_exn(ds1, ds2, ~f=(e1, e2) =>
+             Option.equal(
+               Bool.equal,
+               TupleEntry.labels_agree(e1, e2),
+               Some(true),
+             )
+           ) =>
+    ListUtil.forall2_opt(
+      (e1, e2) => poly_equal(TupleEntry.value(e1), TupleEntry.value(e2)),
+      ds1,
+      ds2,
+    )
   | (Tuple(_), _) => None
   | (Constructor(c1, _), Constructor(c2, _)) => Some(String.equal(c1, c2))
   // Note: Only Constructor Ap is comparable

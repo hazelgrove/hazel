@@ -6,6 +6,73 @@ open Typ;
 let tests = (
   "Statics.Functions",
   [
+    test_case(
+      "Partial application marks invalid and duplicate labels",
+      `Quick,
+      () => {
+        open Language;
+        let check_labels = (code, expected) => {
+          let infos = statics(parse_exp(code));
+          let actual =
+            Id.Map.data(infos)
+            |> List.filter_map(
+                 ~f=
+                   fun
+                   | Info.InfoLabel({ user_term, marks, _ })
+                       when !List.is_empty(marks) =>
+                     Some((
+                       Option.value_exn(Label.name(user_term)),
+                       Marks(marks),
+                     ))
+                   | _ => None,
+               );
+          check(
+            Alcotest.list(pair(Alcotest.string, testable_issue)),
+            "label diagnostics",
+            expected,
+            actual,
+          );
+        };
+        check_labels(
+          "let f = fun (a=x : Int, b=y : Int) -> x in f(c=_, b=2)(1)",
+          [("c", Marks([Mark.InvalidLabel("c", ["a", "b"])]))],
+        );
+        check_labels(
+          "let f = fun (a=x : Int, b=y : Int) -> x in f(a=_, a=2)",
+          [
+            (
+              "a",
+              Marks([
+                Mark.DuplicateLabel(
+                  "a",
+                  IdTagged.FreshGrammar.Typ.label("a"),
+                ),
+              ]),
+            ),
+          ],
+        );
+      },
+    ),
+    fully_consistent_typecheck(
+      "Deferred labeled arguments align with parameter types",
+      "let f = fun (a=x : Int, b=y : String) -> x in f(b=_, a=1)",
+      Some(arrow(string(), int())),
+    ),
+    fully_consistent_typecheck(
+      "Multiple deferred labels follow parameter order",
+      "let f = fun (a=x : Int, b=y : String) -> x in f(b=_, a=_)",
+      Some(arrow(prod([int(), string()]), int())),
+    ),
+    fully_consistent_typecheck(
+      "Single deferred labeled argument has an unlabeled domain",
+      "let f = fun (a=x : Int, b=y : Int) -> x in f(a=_, b=2)",
+      Some(arrow(int(), int())),
+    ),
+    fully_consistent_typecheck(
+      "Multiple deferred labeled arguments have an unlabeled domain",
+      "let f = fun (a=x : Int, b=y : Int) -> x in f(a=_, b=_)",
+      Some(arrow(prod([int(), int()]), int())),
+    ),
     fully_consistent_typecheck(
       "Function with unknown param",
       "fun x -> 4 + 5",
@@ -19,9 +86,7 @@ let tests = (
     fully_consistent_typecheck(
       "Function with labeled param",
       "fun (a=x) -> 4",
-      Some(
-        arrow(prod([tup_label(label("a"), unknown(Internal))]), int()),
-      ),
+      Some(arrow(prod_entries([labeled("a", unknown(Internal))]), int())),
     ),
     fully_consistent_typecheck(
       "bifunction",
@@ -58,7 +123,7 @@ let tests = (
       {|?(1, _, _)|},
       Some(
         arrow(
-          prod([unknown(Internal), unknown(Internal)]),
+          prod([parens(unknown(Internal)), parens(unknown(Internal))]),
           unknown(Internal),
         ),
       ),
@@ -90,7 +155,7 @@ let tests = (
       annotated_tree_test(
         {|(? : (? -> ?))(1, _, _)|},
         arrow(
-          prod([unknown(Internal), unknown(Internal)]),
+          prod([parens(unknown(Internal)), parens(unknown(Internal))]),
           unknown(Internal),
         ),
         FIError.(

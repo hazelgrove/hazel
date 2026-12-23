@@ -405,7 +405,8 @@ let rec outcome_of = (e: Exp.t): option(outcome) => {
   | Atom(Int(n)) => Some(Value(Int(Bigint.to_int_exn(n))))
   | Atom(Bool(b)) => Some(Value(Bool(b)))
   | ListLit(es) => all(es, vs => List(vs))
-  | Tuple(es) => all(es, vs => Tuple(vs))
+  | Tuple(entries) =>
+    all(List.map(entries, ~f=TupleEntry.value), vs => Tuple(vs))
   | Constructor(c, _) => Some(Value(Constructor(c, None)))
   | Ap(_, { term: Constructor(c, _), _ }, e) =>
     all([e], vs => Constructor(c, List.hd(vs)))
@@ -461,7 +462,9 @@ let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
   | (ListLit(es), Some(List(ty))) => List.for_all(es, ~f=keeps_type(_, ty))
   | (Tuple(es), Some(Prod(tys))) =>
     List.length(es) == List.length(tys)
-    && List.for_all2_exn(es, tys, ~f=keeps_type)
+    && List.for_all2_exn(es, tys, ~f=(e, ty) =>
+         keeps_type(TupleEntry.value(e), TupleEntry.value(ty))
+       )
   /* Nothing in it keeps a type, or nothing is known of the type. */
   | _ => true
   };

@@ -153,5 +153,48 @@ let tests = (
         ["S(n)", "S((n))", "S(^^fold(n))"],
       )
     ),
+    test_case(
+      "Tuple pattern binds under labels that agree or may yet agree",
+      `Quick,
+      () =>
+      List.iter(
+        ~f=
+          ((src, expected)) => {
+            let pat =
+              switch (parse_exp("fun (" ++ src ++ ") -> ?").term) {
+              | Fun(p, _, _, _) => p
+              | _ => fail("expected a lambda for: " ++ src)
+              };
+            /* Some(whether x is bound at Int), or None for no context */
+            let x_is_int =
+              Language.ProofHacks.dhpat_extend_ctx(
+                pat,
+                Language.Typ.temp(Unknown(Internal)),
+                Language.Ctx.empty,
+              )
+              |> Option.map(~f=ctx =>
+                   switch (Language.Ctx.lookup_var(ctx, "x")) {
+                   | Some(entry) =>
+                     Language.Typ.equal(
+                       entry.typ,
+                       Language.Typ.temp(Atom(Int)),
+                     )
+                   | None => false
+                   }
+                 );
+            check(option(bool), src, expected, x_is_int);
+          },
+        [
+          ("(a=x, b=y) : (a=Int, b=Int)", Some(true)),
+          ("(?=x, b=y) : (a=Int, b=Int)", Some(true)),
+          ("(x, b=y) : (a=Int, b=Int)", Some(true)),
+          ("(c=x, b=y) : (a=Int, b=Int)", None),
+          ("(_=x, b=y) : (a=Int, b=Int)", None),
+          ("(_=x, b=y) : (Int, b=Int)", Some(true)),
+          ("(a=x, b=y) : (Int, b=Int)", None),
+          ("(a=x, b=y) : (?=Int, b=Int)", Some(true)),
+        ],
+      )
+    ),
   ],
 );

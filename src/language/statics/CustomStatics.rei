@@ -8,16 +8,17 @@
    Both functions take the enclosing statics as a module rather than calling
    Statics directly, because Statics is what calls them. */
 
+/* Both report a written label on an argument of a builtin that reads its
+   arguments by position. */
 let custom_statics_deferred_ap:
   (
+    ~annotation: IdTagged.IdTag.t,
     ~ctx: Ctx.t,
-    ~ancestors: list(Id.t),
     ~fn_info: Info.exp,
     Ctx.custom_statics,
     (module StaticsBase.ExpressionStatics),
     StaticsBase.Map.t,
-    list(Exp.t),
-    ~elab_term: Exp.t
+    list(TupleEntry.t(Exp.t))
   ) =>
   (Info.exp, Exp.t, StaticsBase.Map.t);
 
@@ -27,7 +28,6 @@ let custom_statics_ap:
     (module StaticsBase.ExpressionStatics),
     ~annotation: IdTagged.IdTag.t,
     ~fn_info: Info.exp,
-    ~ancestors: list(Id.t),
     ~ctx: Ctx.t,
     StaticsBase.Map.t,
     Exp.t

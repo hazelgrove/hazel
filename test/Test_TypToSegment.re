@@ -489,12 +489,13 @@ let count_tests =
         check_count(
           "a pair needs one separator",
           1,
-          Prod([int(), bool()]) |> Typ.temp,
+          Prod([Unlabeled(int()), Unlabeled(bool())]) |> Typ.temp,
         );
         check_count(
           "a triple needs two separators",
           2,
-          Prod([int(), bool(), string()]) |> Typ.temp,
+          Prod([Unlabeled(int()), Unlabeled(bool()), Unlabeled(string())])
+          |> Typ.temp,
         );
         check_count("Void prints from rep_id", 1, Sum([]) |> Typ.temp);
         check_count("Int prints from rep_id", 1, int());
@@ -578,7 +579,9 @@ let shown_var_tests = [
         list(pair(string, string)),
         "each token printed for a type variable, and the name it shows",
         List.init(4, ~f=_ => ("E", "E")),
-        printed_vars(Prod([rec_e, rec_e]) |> Typ.temp),
+        printed_vars(
+          Prod([Unlabeled(rec_e), Unlabeled(rec_e)]) |> Typ.temp,
+        ),
       );
     },
   ),
@@ -594,7 +597,10 @@ let shown_var_tests = [
       let instance = (bound, arg) =>
         Poly(
           IdTagged.mk_internal([binder], Var(bound): TPat.term),
-          Prod([arg, IdTagged.mk_internal([use], Var(bound): Typ.term)])
+          Prod([
+            Unlabeled(arg),
+            Unlabeled(IdTagged.mk_internal([use], Var(bound): Typ.term)),
+          ])
           |> Typ.temp,
         )
         |> Typ.temp;
@@ -621,8 +627,10 @@ let shown_var_tests = [
               },
             ),
           Prod([
-            instance(TyVar_Util.renamed("X", 1), Var(x) |> Typ.temp),
-            instance(x, Atom(Int) |> Typ.temp),
+            Unlabeled(
+              instance(TyVar_Util.renamed("X", 1), Var(x) |> Typ.temp),
+            ),
+            Unlabeled(instance(x, Atom(Int) |> Typ.temp)),
           ])
           |> Typ.temp,
         ),
@@ -641,7 +649,11 @@ let shown_var_tests = [
         printed_vars(
           Arrow(
             var("T"),
-            Prod([var("U"), List(var("T")) |> Typ.temp]) |> Typ.temp,
+            Prod([
+              Unlabeled(var("U")),
+              Unlabeled(List(var("T")) |> Typ.temp),
+            ])
+            |> Typ.temp,
           )
           |> Typ.temp,
         ),
@@ -683,7 +695,10 @@ let shown_var_tests = [
         TypParamAp(
           TypAbs(
             Tuple([binder(a), binder(b)]) |> TPat.temp,
-            Poly(binder(x), Prod([var(a), var(b)]) |> Typ.temp)
+            Poly(
+              binder(x),
+              Prod([Unlabeled(var(a)), Unlabeled(var(b))]) |> Typ.temp,
+            )
             |> Typ.temp,
           )
           |> Typ.temp,

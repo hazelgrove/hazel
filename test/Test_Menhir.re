@@ -134,7 +134,9 @@ let qcheck_menhir_maketerm_equivalent_test =
     ~name="Menhir and maketerm are equivalent",
     ~count=1000,
     QCheck_Util.arb_exp(~minimal_idents=false, 7),
-    core_exp => {
+    core_exp =>
+    QCheck_Util.outside_menhir_grammar(core_exp)
+    || {
       let segment =
         Haz3lcore.ExpToSegment.(
           exp_to_segment(~settings=Settings.editable(~inline=true), core_exp)
@@ -172,14 +174,10 @@ let qcheck_menhir_maketerm_equivalent_test =
       | exception (Failure(msg)) =>
         print_endline("Error: " ++ msg);
         print_endline("Serialized: " ++ serialized);
-        /* Menhir grammar gap: bare sums with hole entries
-           (`? + Lka(X)`). The id-faithful printer emits the bare form
-           for single-id (evaluator-built) sums; tylr parses it back,
-           menhir does not. */
-        String.equal(msg, "Sum type has non-unique constructors")
-        || String.is_prefix(~prefix="Exception MenhirParser", msg);
+        /* Conversion's check, which the editor's parser does not make */
+        String.equal(msg, "Sum type has non-unique constructors");
       };
-    },
+    }
   );
 
 /**
@@ -225,11 +223,9 @@ let qcheck_menhir_serialized_equivalent_test =
         );
       let serialized = Haz3lcore.Printer.of_segment(~holes="?", segment);
       switch (Interface.parse_program(serialized)) {
-      | exception (Failure(msg))
-          when String.is_prefix(~prefix="Exception MenhirParser", msg) =>
-        /* Menhir grammar gap (see above): bare sums with hole entries */
-        print_endline("Skipping menhir grammar gap: " ++ serialized);
-        true;
+      | exception (Failure(_))
+          when QCheck_Util.outside_menhir_grammar(core_exp) =>
+        true
       | menhir_parsed =>
         /* The random AST generator (AST.arb_exp) can produce non-canonical
            forms that get normalized during the Conversion round-trip. In
@@ -463,6 +459,30 @@ let concave_marker_tests = [
     "let f : poly a " ++ h ++ " b -> Int = 1 in 2",
   ),
 ];
+
+/* Every way to write a label in each sort */
+let label_tests =
+  List.map(
+    [
+      {|(1, _=1)|},
+      {|(?=1, 2)|},
+      {|(_=1)|},
+      {|f(_=1)|},
+      {|f(?=1)|},
+      {|A(a=1)|},
+      {|let (_, _=x) = (1, 2) in x|},
+      {|let (?=x) = 1 in x|},
+      {|fun _=x -> x|},
+      {|fun ?=x, y -> x|},
+      {|case x | A(a=p) => p | A(_=p) => p | A(?=p) => p end|},
+      {|case x | a=p => p | _=p => p end|},
+      {|case x | a=p, b=q => p end|},
+      {|type T = (?=Int, _=Int) in ()|},
+      {|type T = + A(a=Int) + B(_=Int) + C(?=Int) in ()|},
+    ],
+    ~f=source =>
+    menhir_maketerm_equivalent_test("Labels: " ++ source, source)
+  );
 
 let tests =
   Fresh.(
@@ -724,15 +744,15 @@ let tests =
         ty_alias(TPat.var("x"), Typ.int(), int(1)),
         "type x = Int in 1",
       ),
-      /* A deferred argument slot, `R(String, _)`, is an
-         `ExplicitNonlabel` in the argument group. */
+      /* A deferred argument slot, `R(String, _)`, is a `Deferral` in the
+         argument group. */
       full_parser_test(
         "Deferred type argument",
         ty_alias(
           TPat.var("S"),
           Typ.typ_param_ap(
             Typ.var("R"),
-            Typ.typ_tuple([Typ.string(), Typ.explicit_non_label()]),
+            Typ.typ_tuple([Typ.string(), Typ.deferral()]),
           ),
           int(1),
         ),
@@ -742,7 +762,7 @@ let tests =
         "Deferred single type argument",
         ty_alias(
           TPat.var("B"),
-          Typ.typ_param_ap(Typ.var("F"), Typ.explicit_non_label()),
+          Typ.typ_param_ap(Typ.var("F"), Typ.deferral()),
           int(1),
         ),
         "type B = F(_) in 1",
@@ -1365,7 +1385,7 @@ let ex5 = list_of_mylist(x) in
             Fresh.Pat.(
               asc(
                 var("x"),
-                Fresh.Typ.(parens(prod([tup_label(label("a"), int())]))),
+                Fresh.Typ.(parens(prod_entries([labeled("a", int())]))),
               )
             ),
             int(1),
@@ -1389,7 +1409,7 @@ let ex5 = list_of_mylist(x) in
       /* H.2 fix: capitalized name on RHS of dot converts to label */
       menhir_only_test(
         "Capitalized name in dot RHS",
-        Fresh.Exp.(dot(var("m"), label("X"))),
+        Fresh.Exp.(dot(var("m"), Label.label("X"))),
         {|m.X|},
       ),
       menhir_maketerm_equivalent_test(
@@ -1422,6 +1442,224 @@ let ex5 = list_of_mylist(x) in
       menhir_maketerm_equivalent_test(
         "Calling unbound abs parses on Menhir fast path",
         {|abs(0 - 3)|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "A labeled deferral makes a partial application",
+        {|f(a=_)|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "A labeled deferral among other arguments",
+        {|f(1, a=_)|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "An integer label is an invalid label",
+        {|(1="hello", 2)|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "An integer label in a pattern is an invalid label",
+        {|let (1=x, b=y) = ? in x|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "An integer label in a type is an invalid label",
+        {|let x : (1=Int, b=Int) = ? in x|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "A literal projected label is an invalid label",
+        {|t.1|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "A base type name projected from a type is a label",
+        {|let x : ((a=Int, b=Int).Int) = ? in x|},
+      ),
+      test_case(
+        "Invalid labels survive of_core",
+        `Quick,
+        () => {
+          module G = Conversion.IndicatedG;
+          let exp =
+            G.Exp.tuple_entries([
+              G.Exp.labeled'(G.Label.invalid("1"), G.Exp.int(1)),
+              Unlabeled(
+                G.Exp.asc(
+                  G.Exp.empty_hole(),
+                  G.Typ.prod_entries([
+                    G.Typ.labeled'(G.Label.invalid("2"), G.Typ.int()),
+                    Unlabeled(G.Typ.int()),
+                  ]),
+                ),
+              ),
+              Unlabeled(
+                G.Exp.fn(
+                  G.Pat.tuple_entries([
+                    G.Pat.labeled'(G.Label.invalid("3"), G.Pat.var("x")),
+                    Unlabeled(G.Pat.var("y")),
+                  ]),
+                  G.Exp.var("x"),
+                  None,
+                  None,
+                ),
+              ),
+            ]);
+          let temp = Grammar.map_exp_annotation(_ => IdTagged.IdTag.temp());
+          alco_check(
+            "of_menhir_ast(of_core(e)) is e",
+            temp(exp),
+            temp(Conversion.Exp.(of_menhir_ast(of_core(exp)))),
+          );
+        },
+      ),
+      menhir_maketerm_equivalent_test(
+        "undefined projected as a label is an invalid label",
+        {|t.undefined|},
+      ),
+      test_case(
+        "A literal label in a pattern is an invalid label",
+        `Quick,
+        () => {
+          let p =
+            Conversion.Pat.of_menhir_ast(
+              TuplePat([
+                TupLabelPat(AtomPat(Bool(true)), VarPat("x")),
+                VarPat("y"),
+              ]),
+            );
+          check(
+            Alcotest.(option(string)),
+            "the literal as an invalid label",
+            Some("true"),
+            switch (p.term) {
+            | Tuple([Labeled(_, { term: Invalid(s), _ }, _), _]) => Some(s)
+            | _ => None
+            },
+          );
+        },
+      ),
+      test_case(
+        "A label of several terms prints back as a chain",
+        `Quick,
+        () => {
+          module G = Conversion.IndicatedG;
+          let exp =
+            G.Exp.tuple_entries([
+              G.Exp.labeled'(
+                G.Label.multi_hole([
+                  Exp(G.Exp.var("a")),
+                  Exp(G.Exp.var("b")),
+                ]),
+                G.Exp.int(1),
+              ),
+              Unlabeled(G.Exp.int(2)),
+            ]);
+          check(
+            Alcotest.bool,
+            "a ⧖ b = 1",
+            true,
+            AST.equal_exp(
+              Conversion.Exp.of_core(exp),
+              TupleExp([
+                TupLabel(
+                  BinHole(Var("a"), Var("b")),
+                  Atom(Int(Bigint.of_int(1))),
+                ),
+                Atom(Int(Bigint.of_int(2))),
+              ]),
+            ),
+          );
+        },
+      ),
+      test_case(
+        "A label of several terms reads back with one item per term",
+        `Quick,
+        () => {
+          module G = Conversion.IndicatedG;
+          let exp =
+            G.Exp.tuple_entries([
+              G.Exp.labeled'(
+                G.Label.multi_hole([
+                  Exp(G.Exp.var("a")),
+                  Exp(G.Exp.var("b")),
+                ]),
+                G.Exp.int(1),
+              ),
+              Unlabeled(G.Exp.int(2)),
+            ]);
+          let temp = e =>
+            Grammar.map_exp_annotation(_ => IdTagged.IdTag.temp(), e);
+          alco_check(
+            "a ⧖ b = 1",
+            temp(exp),
+            temp(Conversion.Exp.of_menhir_ast(Conversion.Exp.of_core(exp))),
+          );
+        },
+      ),
+      test_case(
+        "A type or pattern label of several terms reads back with one item per term",
+        `Quick,
+        () => {
+          module G = Conversion.IndicatedG;
+          let exp =
+            G.Exp.fn(
+              G.Pat.tuple_entries([
+                G.Pat.labeled'(
+                  G.Label.multi_hole([
+                    Pat(G.Pat.var("a")),
+                    Pat(G.Pat.var("b")),
+                  ]),
+                  G.Pat.var("x"),
+                ),
+                Unlabeled(G.Pat.var("y")),
+              ]),
+              G.Exp.asc(
+                G.Exp.empty_hole(),
+                G.Typ.prod_entries([
+                  G.Typ.labeled'(
+                    G.Label.multi_hole([
+                      Typ(G.Typ.var("A")),
+                      Typ(G.Typ.var("B")),
+                    ]),
+                    G.Typ.int(),
+                  ),
+                  Unlabeled(G.Typ.int()),
+                ]),
+              ),
+              None,
+              None,
+            );
+          let temp = Grammar.map_exp_annotation(_ => IdTagged.IdTag.temp());
+          alco_check(
+            "fun (a ⧖ b = x, y) -> ? : (A ⧖ B = Int, Int)",
+            temp(exp),
+            temp(Conversion.Exp.(of_menhir_ast(of_core(exp)))),
+          );
+        },
+      ),
+      test_case(
+        "An indicated labeled entry is indicated at its =",
+        `Quick,
+        () => {
+          let e =
+            Conversion.Exp.of_menhir_ast(
+              TupleExp([
+                IndicationExp(
+                  TupLabel(Label("a"), Atom(Int(Bigint.of_int(1)))),
+                ),
+                Atom(Int(Bigint.of_int(2))),
+              ]),
+            );
+          check(
+            Alcotest.(list(bool)),
+            "the = and nothing else in the entry",
+            [true, false, false],
+            switch (e.term) {
+            | Tuple([Labeled(eq, l, v), _]) => [
+                eq,
+                l.annotation,
+                v.annotation,
+              ]
+            | _ => fail("expected a labeled tuple")
+            },
+          );
+        },
       ),
       QCheck_alcotest.to_alcotest(qcheck_menhir_maketerm_equivalent_test),
       QCheck_alcotest.to_alcotest(qcheck_menhir_serialized_equivalent_test),
@@ -1953,6 +2191,7 @@ let shrink_and_convert_group = {
           ["T(a)", "(T)(a)", "((T))(a)", "T(a)(b)", "(T(a))(b)"],
         )
       ),
-    ],
+    ]
+    @ label_tests,
   );
 };

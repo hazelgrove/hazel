@@ -144,14 +144,24 @@ module Ctr = {
         |> Map.of_list,
       )
     | Prod(elts) =>
-      Finite(Map.singleton(tuple_ctr(List.length(elts)), elts))
+      Finite(
+        Map.singleton(
+          tuple_ctr(List.length(elts)),
+          List.map(
+            ~f=entry => Typ.strip_wrappers(TupleEntry.value(entry)),
+            elts,
+          ),
+        ),
+      )
     | ProofOf(_) => Infinite
-    | TupLabel(_, ty) => Finite(Map.singleton(tuple_ctr(1), [ty]))
     | List(elt_ty) =>
       Finite(
         Map.of_alist_exn([
           (nil_ctr, []),
-          (cons_ctr, [Prod([elt_ty, ty]) |> Typ.temp]),
+          (
+            cons_ctr,
+            [Prod([Unlabeled(elt_ty), Unlabeled(ty)]) |> Typ.temp],
+          ),
         ]),
       )
     | Atom(Bool) =>
@@ -162,6 +172,10 @@ module Ctr = {
     | Atom(Float)
     | Atom(Nat)
     | Atom(String)
+    /* It has one value, but no pattern for it: a label is no pattern of its
+       own, so only a wildcard or a variable covers it */
+    | Deferral
+    | Label(_)
     | DrvQuoteTy(_)
     | Arrow(_)
     | Rec(_)
@@ -174,8 +188,6 @@ module Ctr = {
     | Var(_) => Infinite
     | Parens(_)
     | Projector(_)
-    | ExplicitNonlabel
-    | Label(_)
     | Sig(_) =>
       failwith(
         "all_ctrs_of_type called with a non-normalized type: " ++ Typ.show(ty),
@@ -342,9 +354,9 @@ module UnseenPatternList: UnseenPatternList = {
           )
         };
       };
-    | Prod(_) =>
+    | Prod(fields) =>
       // take the number of elements we need from the unseen list
-      // and package them into the tuple
+      // and package them into the tuple, labeled as the product's fields are
       let num_elts = Ctr.num_args_of(ctr);
       let rec partition_first_n = (n, list, acc) =>
         if (n == 0) {
@@ -357,21 +369,17 @@ module UnseenPatternList: UnseenPatternList = {
         };
 
       let (first_n, tl) = partition_first_n(num_elts, pat_list, []);
-
-      cons_pat_t(tuple(List.rev(first_n)), { pat: tl });
-    | TupLabel(label_pos, _) =>
-      // associate the tuple's labels to element in the unseen list
-      switch (IdTagged.term_of(label_pos)) {
-      | Label(pat_label) =>
-        switch (pat_list) {
-        | [] =>
-          cons_pat_t(wild(), unseen_pattern) |> cons_pat_t(label(pat_label))
-        | [hd, ...tl] =>
-          cons_pat_t(tup_label(label(pat_label), hd), { pat: tl })
-        }
-      // No label (e.g. label_pos is EmptyHole) — skip this column.
-      | _ => unseen_pattern
-      }
+      let first_n = List.rev(first_n);
+      let entries =
+        List.length(fields) == List.length(first_n)
+          ? List.map2_exn(fields, first_n, ~f=(field, p) =>
+              switch (Typ.match_tup_label(field)) {
+              | Some((name, _)) => labeled(name, p)
+              | None => Grammar.Unlabeled(p)
+              }
+            )
+          : List.map(~f=p => Grammar.Unlabeled(p), first_n);
+      cons_pat_t(tuple_entries(entries), { pat: tl });
     | List(_) =>
       switch (ctr.ctr) {
       | "nil" => cons_pat_t(list_lit([]), unseen_pattern)
@@ -385,7 +393,7 @@ module UnseenPatternList: UnseenPatternList = {
           let term = IdTagged.term_of(hd);
           let cons =
             switch (term) {
-            | Tuple([fst, snd]) => cons(fst, snd)
+            | Tuple([Unlabeled(fst), Unlabeled(snd)]) => cons(fst, snd)
             | _ => cons(wild(), hd)
             };
 
@@ -454,13 +462,13 @@ module UnseenPatternList: UnseenPatternList = {
     | TypTuple(_)
     | ProofOf(_)
     | DrvQuoteTy(_)
+    | Deferral
+    | Label(_)
     | Var(_) => unseen_pattern
     | Parens(_)
     | Projector(_)
     | ProdProjection(_)
     | ProdExtension(_)
-    | ExplicitNonlabel
-    | Label(_)
     | Sig(_) =>
       failwith(
         "prepend_ctr called with a non-normalized type: "
@@ -556,7 +564,6 @@ module UnseenPatternList: UnseenPatternList = {
       }
     | Prod(_) => cons_ctr(col_ctr, col_type, unseen_pattern)
     | Unknown(_) => cons_ctr(col_ctr, col_type, unseen_pattern)
-    | TupLabel(_) => cons_ctr(col_ctr, col_type, unseen_pattern)
     | Atom(Int)
     | Atom(Nat) =>
       let rec first_unused_bigint = n => {
@@ -595,13 +602,13 @@ module UnseenPatternList: UnseenPatternList = {
     | TypTuple(_)
     | ProofOf(_)
     | DrvQuoteTy(_)
+    | Deferral
+    | Label(_)
     | Var(_) => cons_wild(unseen_pattern)
     | Parens(_)
     | Projector(_)
     | ProdProjection(_)
     | ProdExtension(_)
-    | ExplicitNonlabel
-    | Label(_)
     | Sig(_) =>
       failwith(
         "cons_from_type called with a non-normalized type: "
@@ -649,7 +656,6 @@ module UnseenPatternList: UnseenPatternList = {
       }
     | Prod(_) => cons_ctr(col_ctr, col_type, unseen_pattern)
     | Unknown(_) => unseen_pattern
-    | TupLabel(_) => cons_ctr(col_ctr, col_type, unseen_pattern)
     | Atom(Int)
     | Atom(Nat) => cons_wild(unseen_pattern)
     | Atom(SInt) => cons_wild(unseen_pattern)
@@ -663,13 +669,13 @@ module UnseenPatternList: UnseenPatternList = {
     | TypTuple(_)
     | ProofOf(_)
     | DrvQuoteTy(_)
+    | Deferral
+    | Label(_)
     | Var(_) => cons_wild(unseen_pattern)
     | Parens(_)
     | Projector(_)
     | ProdProjection(_)
     | ProdExtension(_)
-    | ExplicitNonlabel
-    | Label(_)
     | Sig(_) =>
       failwith(
         "prepend_from_type called with a non-normalized type: "

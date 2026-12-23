@@ -130,7 +130,7 @@ let tests = (
     ),
     runs(
       "a label within an entry with an empty label",
-      "(1, (2, 3))",
+      "(1, (a=2, 3))",
       "let p : (Int, (?, ?)) = fix (x, ?=(a=y, z)) -> (1, (2, 3)) in p",
     ),
     runs(

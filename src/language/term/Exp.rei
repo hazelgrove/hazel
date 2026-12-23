@@ -12,9 +12,7 @@ type cls =
   | Constructor
   | Fun
   | TypFun
-  | ExplicitNonlabel
-  | Label
-  | TupLabel
+  | LabelLit
   | TupleExtension
   | Tuple
   | Dot
@@ -67,9 +65,10 @@ let split_wrappers: t => (t, t => t);
 /* The first half of split_wrappers. */
 let strip_wrappers: t => t;
 let cls_of_term: Grammar.exp_term('a) => cls;
-let match_tup_label:
-  Grammar.exp_t(IdTagged.IdTag.t) => option((LabeledTuple.label, t));
-let get_label: t => option(LabeledTuple.label);
+/* The ids e's statics info is stored under: a tuple also owns its
+   entries' `=` tiles, as it owns its commas, and a partial application its
+   arguments' */
+let info_ids: t => list(Id.t);
 let is_fun: t => bool;
 /* Whether the term is itself a module (not looking through parens). */
 let is_module: t => bool;
@@ -82,7 +81,9 @@ let unfix: (t, Pat.t) => Grammar.exp_t(IdTagged.IdTag.t);
 let get_fn_name: t => option(Var.t);
 let map_fn_name: (option(Var.t) => option(Var.t), t) => t;
 let get_fn_def_id: t => option(Id.t);
-let to_tuple: list(t) => t;
+/* A tuple of the entries. A single one without a label is written with `_`,
+   the only way to write it: (1) is just 1. */
+let to_tuple: list(TupleEntry.t(t)) => t;
 let find_by_id: (Id.t, t) => option(t);
 let add_name: (option(string), t) => t;
 let tpat_binder: t => option(TPat.t);

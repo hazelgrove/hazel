@@ -277,21 +277,25 @@ module Js: BuiltinLivelit = {
 
   /* Model type in Hazel: a 2-tuple of strings. */
   let hazel_model_t: TermBase.Typ.t =
-    Prod([Typ.temp(Atom(String)), Typ.temp(Atom(String))]) |> Typ.fresh;
+    Prod([
+      Unlabeled(Typ.temp(Atom(String))),
+      Unlabeled(Typ.temp(Atom(String))),
+    ])
+    |> Typ.fresh;
 
   /* Convert model to a Hazel expression. */
   let model_to_hazel: model_t => model_exp = (m: model_t) => {
     let code_expr = DHExp.fresh(Atom(String(m.code)));
     let result_expr = DHExp.fresh(Atom(String(m.result)));
-    DHExp.fresh(Tuple([code_expr, result_expr]));
+    DHExp.fresh(Tuple([Unlabeled(code_expr), Unlabeled(result_expr)]));
   };
 
   /* Convert a Hazel expression back to the model. */
   let model_from_hazel: model_exp => option(model_t) = (expr: model_exp) => {
     switch (expr.term) {
     | Tuple([
-        { term: Atom(String(code)), _ },
-        { term: Atom(String(result)), _ },
+        Unlabeled({ term: Atom(String(code)), _ }),
+        Unlabeled({ term: Atom(String(result)), _ }),
       ]) =>
       Some({
         code,
@@ -330,7 +334,10 @@ module Js: BuiltinLivelit = {
         "SetModel",
         ConstructorMap.mk_variant_ann(~ids=[], ()),
         Some(
-          Prod([Typ.temp(Atom(String)), Typ.temp(Atom(String))])
+          Prod([
+            Unlabeled(Typ.temp(Atom(String))),
+            Unlabeled(Typ.temp(Atom(String))),
+          ])
           |> Typ.fresh,
         ),
       ),
@@ -343,7 +350,8 @@ module Js: BuiltinLivelit = {
     | SetModel(m) =>
       let code_expr = DHExp.fresh(Atom(String(m.code)));
       let result_expr = DHExp.fresh(Atom(String(m.result)));
-      let tuple_expr = DHExp.fresh(Tuple([code_expr, result_expr]));
+      let tuple_expr =
+        DHExp.fresh(Tuple([Unlabeled(code_expr), Unlabeled(result_expr)]));
 
       Ap(
         Forward,
@@ -351,7 +359,10 @@ module Js: BuiltinLivelit = {
           "SetModel",
           Some(
             Some(
-              Prod([Typ.temp(Atom(String)), Typ.temp(Atom(String))])
+              Prod([
+                Unlabeled(Typ.temp(Atom(String))),
+                Unlabeled(Typ.temp(Atom(String))),
+              ])
               |> Typ.fresh,
             ),
           ),
@@ -371,8 +382,8 @@ module Js: BuiltinLivelit = {
         {
           term:
             Tuple([
-              { term: Atom(String(code)), _ },
-              { term: Atom(String(result)), _ },
+              Unlabeled({ term: Atom(String(code)), _ }),
+              Unlabeled({ term: Atom(String(result)), _ }),
             ]),
           _,
         },

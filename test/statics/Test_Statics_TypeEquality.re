@@ -352,6 +352,40 @@ let is_meet = (~limit=300, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
       );
       true;
     };
+  /* What is known of a label: that there may be any, that it is not known yet,
+     that there is none, or its name. */
+  let label = (entry: TupleEntry.t(Typ.t)) =>
+    switch (TupleEntry.type_claim(entry)) {
+    | Open => `Any
+    | Closed => `None
+    | Written(_, l) =>
+      switch (l.term) {
+      | Label(name) => `Name(name)
+      | ExplicitNonlabel => `None
+      | EmptyHole
+      | Invalid(_)
+      | MultiHole(_) => `Unknown
+      }
+    };
+  /* Entries meet in place, and an entry of the meet has the label that is known
+     of either. */
+  let tuples = (ls, rs, ms) =>
+    all(
+      List.map(ls, ~f=TupleEntry.value),
+      List.map(rs, ~f=TupleEntry.value),
+      List.map(ms, ~f=TupleEntry.value),
+    )
+    && List.for_all2_exn(List.zip_exn(ls, rs), ms, ~f=((l, r), m) =>
+         Poly.equal(
+           label(m),
+           switch (label(l), label(r)) {
+           | (`Any, known)
+           | (known, `Any)
+           | (`Unknown, known)
+           | (known, `Unknown | `None | `Name(_)) => known
+           },
+         )
+       );
   /* The entries of the meet are those of both, but for a side that has a hole
      for them, and it has a hole if both do. */
   let sums = (ls, rs, ms) => {
@@ -431,9 +465,7 @@ let is_meet = (~limit=300, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
         | (List(l), List(r), List(m)) => all([l], [r], [m])
         | (Arrow(l1, l2), Arrow(r1, r2), Arrow(m1, m2)) =>
           all([l1, l2], [r1, r2], [m1, m2])
-        | (Prod(ls), Prod(rs), Prod(ms)) => all(ls, rs, ms)
-        | (TupLabel(_, l), TupLabel(_, r), TupLabel(_, m)) =>
-          all([l], [r], [m])
+        | (Prod(ls), Prod(rs), Prod(ms)) => tuples(ls, rs, ms)
         | (Sum(ls), Sum(rs), Sum(ms)) => sums(ls, rs, ms)
         | (Poly(tpl, l), Poly(tpr, r), Poly(tpm, m)) =>
           polys((tpl, l), (tpr, r), (tpm, m))
@@ -843,7 +875,7 @@ let show_case = c =>
 let pair_of = (src: string): (Ctx.t, Typ.t, Typ.t) => {
   let (ctx, ty) = Test_Statics_TypeLoops.annotation(src);
   switch (Typ.weak_head_normalize(ctx, ty).term) {
-  | Prod([left, right]) => (ctx, left, right)
+  | Prod([Unlabeled(left), Unlabeled(right)]) => (ctx, left, right)
   /* The program annotates a pair. */
   | _ => QCheck.Test.fail_report("the annotation is a pair")
   };
@@ -1149,7 +1181,8 @@ let resting_on_a_failed_pair = (~filler: Typ.t, leaf: Typ.t): (Typ.t, Typ.t) => 
   let w = put(u, "U", put(z, "Z", w));
   let q = put(w, "W", put(z, "Z", q));
   /* So many entries that the pairs after them are kept. */
-  let many: Typ.t = Prod(List.init(200, ~f=_ => filler)) |> Typ.temp;
+  let many: Typ.t =
+    Prod(List.init(200, ~f=_ => Grammar.Unlabeled(filler))) |> Typ.temp;
   let h =
     recursive(
       "H",
@@ -1185,13 +1218,15 @@ let names_in_two_scopes =
       let unrolled = recursive(t(List(written)));
       /* So many pairs that those after them are kept. */
       let filler = List.init(60, ~f=i => t(Label(Int.to_string(i))));
+      let tuple = tys =>
+        t(Prod(List.map(tys, ~f=ty => Grammar.Unlabeled(ty))));
       let pairs = [(by_name(), written), (written, unrolled)];
       let apart = List.for_all(pairs, ~f=((a, b)) => equal(a, b));
       let together = pairs => {
         let (ls, rs) = List.unzip(pairs);
         equal(
-          t(Prod(filler @ ls)),
-          t(Prod(List.map(filler, ~f=Typ.all_ids_temp) @ rs)),
+          tuple(filler @ ls),
+          tuple(List.map(filler, ~f=Typ.all_ids_temp) @ rs),
         );
       };
       check(bool, "in this order", apart, together(pairs));

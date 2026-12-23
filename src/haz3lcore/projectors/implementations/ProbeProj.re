@@ -1066,7 +1066,17 @@ let get_arg_var_info =
     switch (arg.term) {
     | Var(name) => [Some(name)]
     | Parens(inner) => [extract_var(inner)]
-    | Tuple(elements) => List.map(~f=extract_var, elements)
+    /* The argument value has its labeled entries in the function's order,
+       not as written, so a written name is shown only for an entry
+       matched by position */
+    | Tuple(elements) =>
+      List.map(
+        elements,
+        ~f=
+          fun
+          | Unlabeled(e) => extract_var(e)
+          | Labeled(_) => None,
+      )
     | _ => [None]
     }
   | _ => []
@@ -1105,6 +1115,29 @@ let arg_row =
     ),
   );
 
+/* The name beside a call argument's row, and the value in it. A labeled
+   argument shows its label where a positional one shows its parameter's
+   name (var_info); a label not known yet shows as written, inside its
+   one-entry tuple. */
+let call_arg_row =
+    (~var_info: option(string), elem: TupleEntry.t(Exp.t))
+    : (option(string), Exp.t) =>
+  switch (elem) {
+  | Unlabeled(v) => (var_info, v)
+  | Labeled(_, { term: Label(name), _ }, v) => (
+      Some(Token.quote_label_when_necessary(name)),
+      v,
+    )
+  | Labeled(
+      _,
+      { term: Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _ },
+      _,
+    ) => (
+      None,
+      Exp.fresh(Tuple([elem])),
+    )
+  };
+
 let sample_call_display =
     (ctx: probe_ctx, view_seg, sample: Sample.t): list(Node.t) =>
   switch (sample.args, get_fn_name_from_statics(ctx.statics)) {
@@ -1132,18 +1165,19 @@ let sample_call_display =
         let num_elems = List.length(elements);
         let arg_rows =
           List.mapi(
-            ~f=
-              (i, elem) =>
-                arg_row(
-                  ~var_info=
-                    switch (List.nth(arg_var_info, i)) {
-                    | Some(v) => v
-                    | None => None
-                    },
-                  ~is_last=i == num_elems - 1,
-                  render_exp(elem),
-                ),
             elements,
+            ~f=(i, elem) => {
+              let (var_info, value) =
+                call_arg_row(
+                  ~var_info=Option.join(List.nth(arg_var_info, i)),
+                  elem,
+                );
+              arg_row(
+                ~var_info,
+                ~is_last=i == num_elems - 1,
+                render_exp(value),
+              );
+            },
           );
         [
           div(

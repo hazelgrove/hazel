@@ -236,7 +236,8 @@ less precise annotation can stop a working program.
 
 `typfun` is a keyword everywhere. `poly`, `abs` and `rec` are keywords in
 type positions. So that `abs` reads only as the type-function keyword, the
-integer absolute-value builtin is called `abs_int` (next to `abs_float`).
+integer absolute-value builtin is called `abs_int` (next to `abs_float`). A
+label with one of these names is printed in backticks.
 
 ## Naming
 
@@ -244,7 +245,7 @@ integer absolute-value builtin is called `abs_int` (next to `abs_float`).
 |---|---|---|
 | Type-level: parameterized type applied to args — `Either(Int, Bool)` | `Typ.TypParamAp(typ_t, typ_t)` | "Type parameter application" |
 | Multi-arg bundle inside a `TypParamAp` | `Typ.TypTuple(list(typ_t))` | "Type parameter argument tuple" |
-| Deferred argument slot — `_` in `Result(String, _)` | `Typ.ExplicitNonlabel` in a `TypParamAp` argument | "Deferred type argument" |
+| Deferred argument slot — `_` in `Result(String, _)` | `Typ.Deferral`, only a slot of a `TypParamAp` argument | "Deferred type argument" |
 | Type-level type function — `abs a -> body` | `Typ.TypAbs(tpat_t, typ_t)` | "Type-level function" |
 | Value-level type abstraction — `typfun a -> e` | `Exp.TypFun(tpat_t, exp_t, option(Var.t))` | "Type Function Literal" |
 | Binder list — `a, b` in `poly a, b -> t` | `TPat.Tuple(list(tpat_t))` | "Type binder tuple" |
@@ -286,7 +287,8 @@ of the argument:
 - `T(a=Int, b)` → `TypParamAp(T, TypTuple([Prod([a=Int]), b]))` — a labeled
   argument is a tuple of one label, as it is in `T(a=Int)`. So a label is
   never an argument by itself, and `T(a=Int, a=Bool)` repeats none. The
-  explicitly unlabeled `T(_ = Int, b)` still has the argument `Int`.
+  same goes for `T(_ = Int, b)`, whose argument is the tuple `(_ = Int)`, and
+  not `Int`.
 
 `MakeTerm.typ_args` and the Menhir parser implement this lift;
 the sum-variant extractor reverses it locally when a `Cons(a, b)` shape
@@ -531,6 +533,21 @@ is then misread. So `M.Tree(Int)` unfolds to the `rec` form.
   `Constructor(_, Some(Some(_)))` annotations, so re-statics on evaluated
   results meets and unfolds them correctly even after the original
   `type List(a) = …` alias has been stripped from the elaboration.
+
+### Labeled tuples
+
+A type function that gives a labeled tuple is one at its arguments: with
+`type Box(a) = (x = a)`, a lone `1` at `Box(Int)` is lifted into `(x = 1)`. A
+recursive type that unrolls to a labeled tuple is one where a tuple is taken
+apart: at `.`, at `...` and by a pattern. But nothing is lifted into it: with
+`type B(a) = (v = [B(a)])`, `(v = [])` is a `B(Int)` and `[]` is not, as
+lifting into `type R = (x = R)` would have no end.
+
+The meet of two tuples lines their entries up by what each says of its label
+(`TupleEntry.line_up_all`), and then meets their types as any others. An entry
+that takes no label takes none for any argument: in `F(?)` with
+`type F(a) = (a, Int)` the first entry is `(?)`, and not a `?` that could still
+be labeled (`TupleEntry.map_type`).
 
 ### Loops
 

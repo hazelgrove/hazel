@@ -219,9 +219,9 @@ module type Projector = {
    *
    * Some projectors (e.g. TableProj) require syntactic features
    * that only exist after elaboration — for example, auto-labels
-   * inserted by `LabeledTuple.rearrange` during type-directed
+   * inserted by `Typ.align_entries` during type-directed
    * elaboration. Without elaboration, a list of unlabeled tuples
-   * like `[("Alice", 12)]` has no `TupLabel` nodes, so the
+   * like `[("Alice", 12)]` has no labeled entries, so the
    * projector can't determine column headers.
    *
    * When this flag is true:

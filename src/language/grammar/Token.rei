@@ -80,8 +80,14 @@ let is_float: string => bool;
 let is_livelit: string => bool;
 let parse_livelit: string => string;
 let is_var: string => bool;
+/* is_var without a module qualifier */
+let is_unqualified_var: string => bool;
 let is_ctr: string => bool;
-let quote_label_when_necessary: (~sort: Sort.t=?, string) => string;
+/* A tuple or projection label written without quotes. Module-qualified
+   names lex as projections and keywords as keywords, so either needs the
+   quotes (#2512). */
+let is_label_name: string => bool;
+let quote_label_when_necessary: string => string;
 let base_typs: list(string);
 let is_base_typ: string => bool;
 let is_typ_var: string => bool;

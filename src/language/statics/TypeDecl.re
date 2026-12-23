@@ -148,14 +148,13 @@ let constructors =
     | Atom(_)
     | DrvQuoteTy(_)
     | Label(_)
-    | ExplicitNonlabel
+    | Deferral
     | Var(_)
     | Parens(_)
     | Projector(_)
     | ProdProjection(_)
     | List(_)
     | Arrow(_)
-    | TupLabel(_)
     | ProdExtension(_)
     | Prod(_)
     | Poly(_)

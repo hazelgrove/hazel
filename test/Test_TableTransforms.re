@@ -33,15 +33,10 @@ let assert_transforms = (transforms, expected_str) => {
 let mk_table = (rows: list(list((string, Exp.t)))): Exp.t =>
   IdTagged.FreshGrammar.Exp.(
     list_lit(
-      List.map(
-        ~f=
-          fields =>
-            parens(
-              tuple(
-                List.map(~f=((l, v)) => tup_label(label(l), v), fields),
-              ),
-            ),
-        rows,
+      List.map(rows, ~f=fields =>
+        parens(
+          tuple_entries(List.map(~f=((l, v)) => labeled(l, v), fields)),
+        )
       ),
     )
   );
@@ -304,7 +299,7 @@ let sort_tests = [
 
 let mk_list_ty = (cols: list((string, Typ.t))) =>
   IdTagged.FreshGrammar.Typ.(
-    list(prod(List.map(~f=((l, t)) => tup_label(label(l), t), cols)))
+    list(prod_entries(List.map(~f=((l, t)) => labeled(l, t), cols)))
   );
 
 let type_utility_tests = {
@@ -490,6 +485,43 @@ let mk_info = (elaborated: option(Exp.t)): ProjectorBase.info => {
   utility: ProjectorInfo.utility,
 };
 
+/* A table lifted into a one-field labeled tuple is still a table. */
+let lifted_table_type_test =
+  test_case(
+    "get_type_from_info: a lifted table has its own type",
+    `Quick,
+    () => {
+      let program =
+        switch (
+          Parser.to_term(
+            "let t : (rows=[(x=Int, y=Int)]) = [(x=1, y=2)] in t",
+            ~root=Sort.Exp,
+          )
+        ) {
+        | Some(exp) => exp
+        | None => fail("Failed to parse the program")
+        };
+      let (map, _) =
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), program);
+      let table_id =
+        switch (program.term) {
+        | Let(_, def, _) => Exp.rep_id(def)
+        /* a let parses to a let: any other term is a failure */
+        | _ => fail("expected a let")
+        };
+      module T = IdTagged.FreshGrammar.Typ;
+      check(
+        option(testable(Fmt.using(Typ.show, Fmt.string), Typ.equal)),
+        "the table's type",
+        Some(mk_list_ty([("x", T.int()), ("y", T.int())])),
+        TableTransforms.get_type_from_info({
+          ...mk_info(None),
+          statics: Id.Map.find(map, table_id),
+        }),
+      );
+    },
+  );
+
 let table_proj_error_tests = {
   module G = IdTagged.FreshGrammar.Exp;
   let good_table = mk_table([[("x", G.int(1))], [("x", G.int(2))]]);
@@ -613,6 +645,7 @@ let tests = (
   @ transform_tests
   @ sort_tests
   @ type_utility_tests
+  @ [lifted_table_type_test]
   @ table_proj_error_tests
   @ packed_renderer_tests,
 );

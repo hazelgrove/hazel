@@ -38,11 +38,20 @@ let head = (ty: Typ.t): Typ.term =>
   |> Option.value(~default=ty)
   |> Typ.term_of;
 
+/* `(?)` is `?` here. An entry of a tuple's type that is `(?)` takes no label,
+   which statics knows of `(e : A, 1)` where `A` is an alias of `?`. The
+   elaboration does not: a cast to `(?)` gives a value nothing
+   (TupleEntry.close_type_if). */
+let without_parens =
+  Typ.map_term(~f_typ=(continue, ty) => continue(Typ.strip_wrappers(ty)));
+
 /* Whether [a] says all that [b] does, and whether they say the same. Where
    statics says so it is so; where it does not see it, the check of
    Test_Statics_TypeEquality can, which looks at the types as far as they go. */
-let at_least = (a: Typ.t, b: Typ.t): bool =>
+let at_least = (a: Typ.t, b: Typ.t): bool => {
+  let (a, b) = (without_parens(a), without_parens(b));
   Typ.is_more_precise(Ctx.empty, a, b) || is_meet(Ctx.empty, a, b, a);
+};
 let agree = (a: Typ.t, b: Typ.t): bool => at_least(a, b) && at_least(b, a);
 
 /* What the variables of a pattern are bound to, matched with a value of type
@@ -53,18 +62,12 @@ let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
   | Asc(p, ty) => bound(p, Some(ty))
   | Parens(p)
   | Projector(_, p) => bound(p, ty)
-  | TupLabel(_, p) =>
-    let inner =
-      switch (Option.map(ty, ~f=Typ.term_of)) {
-      | Some(TupLabel(_, ty)) => Some(ty)
-      | _ => ty
-      };
-    bound(p, inner);
-  | Tuple(ps) =>
+  | Tuple(entries) =>
+    let ps = List.map(entries, ~f=TupleEntry.value);
     let tys =
       switch (Option.map(ty, ~f=head)) {
       | Some(Prod(tys)) when List.length(tys) == List.length(ps) =>
-        List.map(tys, ~f=Option.some)
+        List.map(tys, ~f=entry => Some(TupleEntry.value(entry)))
       | Some(Unknown(_)) => List.map(ps, ~f=_ => Some(unknown))
       | _ => List.map(ps, ~f=_ => None)
       };
@@ -84,10 +87,9 @@ let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
   | EmptyHole
   | MultiHole(_)
   | Wild
-  | ExplicitNonlabel
   | Atom(_)
   | Constructor(_)
-  | Label(_) => []
+  | LabelLit(_) => []
   }
 and element = (ty: found): found =>
   switch (Option.map(ty, ~f=head)) {
@@ -127,15 +129,12 @@ let rec type_of =
       Some(ty);
     | Parens(e)
     | Projector(_, e) => go(e)
-    | Tuple(es) =>
-      let+ tys = Option.all(List.map(es, ~f=go));
-      Prod(tys) |> temp;
-    | TupLabel(l, e) =>
-      let* ty = go(e);
-      switch (l.term) {
-      | Label(name) => Some(TupLabel(Label(name) |> temp, ty) |> temp)
-      | _ => None
-      };
+    | Tuple(entries) =>
+      let+ tys =
+        Option.all(
+          List.map(entries, ~f=entry => go(TupleEntry.value(entry))),
+        );
+      Prod(TupleEntry.with_values(entries, tys)) |> temp;
     | ListLit([]) => Some(List(unknown) |> temp)
     | ListLit(es) =>
       let+ ty = one(List.map(es, ~f=go));
@@ -204,7 +203,13 @@ let rec type_of =
     /* A function of the arguments left out. Those given are held as they are. */
     | DeferredAp(fn, args) =>
       let given =
-        List.map(args, ~f=arg => Exp.is_deferral(arg) ? None : go(arg));
+        List.map(
+          args,
+          ~f=entry => {
+            let arg = TupleEntry.value(entry);
+            Exp.is_deferral(arg) ? None : go(arg);
+          },
+        );
       let* fn = go(fn);
       switch (head(fn)) {
       | Arrow(ty_in, out) =>
@@ -212,11 +217,13 @@ let rec type_of =
           switch (head(ty_in)) {
           | Prod(tys) when List.length(tys) == List.length(args) =>
             Some(tys)
-          | Unknown(_) => Some(List.map(args, ~f=_ => unknown))
+          | Unknown(_) =>
+            Some(List.map(args, ~f=_ => Grammar.Unlabeled(unknown)))
           | _ => None
           };
         let+ tys = tys;
-        List.iter2_exn(given, tys, ~f=(ty, ty_in) =>
+        List.iter2_exn(
+          given, List.map(tys, ~f=TupleEntry.value), ~f=(ty, ty_in) =>
           switch (ty) {
           | Some(ty) when !at_least(ty, ty_in) => at(e, Types([ty, ty_in]))
           | Some(_)
@@ -226,11 +233,11 @@ let rec type_of =
         let left =
           List.zip_exn(args, tys)
           |> List.filter_map(~f=((arg, ty)) =>
-               Exp.is_deferral(arg) ? Some(ty) : None
+               Exp.is_deferral(TupleEntry.value(arg)) ? Some(ty) : None
              );
         let ty_in =
           switch (left) {
-          | [ty] => ty
+          | [Unlabeled(ty)] => ty
           | tys => Prod(tys) |> temp
           };
         Arrow(ty_in, out) |> temp;
@@ -352,6 +359,7 @@ let differing =
         }
       | InfoDrv(_)
       | InfoPat(_)
+      | InfoLabel(_)
       | InfoTyp(_)
       | InfoTPat(_)
       | InfoMod(_)

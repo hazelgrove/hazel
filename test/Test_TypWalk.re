@@ -45,9 +45,11 @@ let x = TyVar.of_written("x");
 let int_ty = (): Typ.t => t(Atom(Int));
 let var = (): Typ.t => t(Var(x));
 
+let label = IdTagged.FreshGrammar.Label.label("l");
+
 let doubled = (n: int, leaf: Typ.t): Typ.t =>
   List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
-    t(Prod([ty, ty]))
+    t(Prod([Unlabeled(ty), Unlabeled(ty)]))
   );
 let functions = (n: int, leaf: Typ.t): Typ.t =>
   List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
@@ -168,7 +170,17 @@ let applications = (n: int, leaf: Typ.t): Typ.t => {
             t(
               Sum([
                 entry("N", None),
-                entry("A", Some(t(Prod([of_name(a), of_name(b)])))),
+                entry(
+                  "A",
+                  Some(
+                    t(
+                      Prod([
+                        Unlabeled(of_name(a)),
+                        Unlabeled(of_name(b)),
+                      ]),
+                    ),
+                  ),
+                ),
                 entry(
                   "C",
                   Some(both(of_name(f), of_name(a), of_name(b))),
@@ -240,7 +252,7 @@ let of_one: list((string, Typ.t => unit)) = [
                       t(Var(TyVar.of_written("a"))),
                     ),
                   ),
-                  t(TypTuple([ty, t(ExplicitNonlabel)])),
+                  t(TypTuple([ty, t(Deferral)])),
                 ),
               ),
               ty,
@@ -288,19 +300,22 @@ let of_one: list((string, Typ.t => unit)) = [
                   Var(TyVar.of_written("S")) |> TPat.temp,
                   t(
                     Prod([
-                      t(
-                        TupLabel(
-                          t(Label("l")),
-                          t(
-                            Prod([ty, t(Var(TyVar.of_written("S"))), ty]),
-                          ),
+                      Labeled(
+                        IdTagged.IdTag.temp(),
+                        label,
+                        t(
+                          Prod([
+                            Unlabeled(ty),
+                            Unlabeled(t(Var(TyVar.of_written("S")))),
+                            Unlabeled(ty),
+                          ]),
                         ),
                       ),
                     ]),
                   ),
                 ),
               ),
-              t(Label("l")),
+              label,
             ),
           ),
         ),

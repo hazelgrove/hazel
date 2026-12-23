@@ -1,85 +1,74 @@
 module Map = StaticsBase.Map;
 module Info = StaticsBase.Info;
-let decompose_label_mode: (Ctx.t, Typ.t) => (Typ.t, Typ.t);
-/* What stands in the label position of a TupLabel. */
-type label_position =
-  | LabelName(string)
-  | LabelHole
-  | NotALabel;
-let exp_label_position: Exp.t => label_position;
-let pat_label_position: Pat.t => label_position;
-let validate_label_name:
+/* The first label a tuple has of each name: a later one of the same name repeats
+   it, and is the one marked */
+type first_labels;
+let no_labels: first_labels;
+let first_labels: list(TupleEntry.t('e)) => first_labels;
+/* How many of a tuple's entries repeat no label */
+let count_distinct: list(TupleEntry.t('e)) => int;
+/* The labels a tuple may have, in the order of its type and as a set */
+type expected_labels = {
+  names: list(string),
+  set: String.Set.t,
+};
+/* The error on a tuple entry's label, if it has one that can be seen only
+   from its tuple: the analyzed type lacks it, or it repeats one of the tuple's
+   `first_labels` */
+let check_label:
   (
-    ~name: string,
-    ~expected_labels: option(list(string)),
-    ~duplicate_labels: list(string)
+    ~expected_labels: option(expected_labels),
+    ~first_labels: first_labels,
+    Label.t
   ) =>
-  (Typ.t, list(Mark.t), bool);
-let tup_label_type:
-  (~lab_name: option(string), ~label_is_empty_hole: bool, Typ.t) => Typ.t;
-let singleton_type: (LabeledTuple.label, Typ.t) => Typ.t;
-let tup_label_syn_type:
-  (
-    ~lab_name: option(string),
-    ~label_invalid: bool,
-    ~duplicate_labels: list(string),
-    ~value_ty: Typ.t,
-    ~label_is_empty_hole: bool,
-    ~malformed_source: Any.t
-  ) =>
-  (Typ.t, list(Mark.t));
-let standalone_tup_label_syn_type:
-  (
-    ~lab_name: option(string),
-    ~value_ty: Typ.t,
-    ~label_is_empty_hole: bool,
-    ~malformed_source: Any.t
-  ) =>
-  (Typ.t, list(Mark.t));
-let lifting_entry: (Ctx.t, Typ.t) => option((LabeledTuple.label, Typ.t));
-let expected_labels_of_ana: (Ctx.t, Typ.t) => option(list(string));
+  list(Mark.t);
+/* The known labels of the product [ana], if it is one */
+let labels_of_ana: (Ctx.t, Typ.t) => option(list(string));
+/* The labels a tuple with these entries, analyzed against [ana], may have, if
+   they are known; None when an open entry of [ana] may take them, or [ana] is
+   not a product. A single entry may have none where no tuple is expected. */
+let expected_labels_of_ana:
+  (Ctx.t, Typ.t, list(TupleEntry.t('e))) => option(expected_labels);
+/* Whether no tuple is of the type. A type not known yet may still turn out to
+   be a tuple type. */
+let is_no_tuple: (Ctx.t, Typ.t) => bool;
+
+/* The field of a tuple type with one labeled field, and its label and type:
+   what a lone value is lifted into. None for any other type, a recursive one
+   that unrolls to such a tuple included. */
+let sole_labeled_field:
+  (Ctx.t, Typ.t) => option((TupleEntry.t(Typ.t), LabeledTuple.label, Typ.t));
+/* Whether a tuple whose only entry is of type `entry` has the wrong label for
+   a tuple type whose only field is of type `field`, rather than being that
+   field's value with its label left out */
+let mislabels_sole_field: (Ctx.t, ~field: Typ.t, TupleEntry.t(Typ.t)) => bool;
 let shape_mismatch_message:
   (~written_size: int=?, Ctx.t, ~ana: Typ.t, ~syn: Typ.t) => option(string);
-let label_error_explains_misfit:
-  (
-    Ctx.t,
-    ~ana: Typ.t,
-    ~expected_labels: option(list(string)),
-    ~entries: list('a),
-    ~syn_tys: list(Typ.t)
-  ) =>
-  bool;
+/* Whether the labels a tuple repeats, marked themselves, already say why it
+   does not fit `ana`, given how many entries are `written` and how many of
+   them are `distinct`, those its type has */
+let repeats_explain_misfit:
+  (Ctx.t, ~ana: Typ.t, ~written: int, ~distinct: int) => bool;
+/* The type of the arguments a partial application still takes, given the fields
+   its function takes and, for each, the argument or a deferral */
+let type_of_arguments_left:
+  (list(TupleEntry.t(Typ.t)), list(TupleEntry.t(Exp.t))) => Typ.t;
+/* Match a tuple's entries with the tuple type it is expected to be: the
+   entries as matched, with the labels they are inferred to have; their
+   expected types; and whether the labels check_label marks are all that is
+   wrong with the tuple */
 let match_entries:
   (
     Ctx.t,
-    ~match_tup_label: 'a => option((string, 'a)),
-    ~label: (string, (option(string), 'a)) => (option(string), 'a),
-    ~expected_labels: option(list(string)),
+    ~expected_labels: option(expected_labels),
     Typ.t,
-    list('a)
+    list(TupleEntry.t('e))
   ) =>
-  (list((option(string), 'a)), list(Typ.t), bool);
-let expand_duplicate_labels:
   (
-    ~match_tup_label: 'a => option((string, 'b)),
-    ~unique_duplicates: list(string),
-    list('a)
-  ) =>
-  list(string);
-let collect_malformed_labels:
-  (
-    ~has_tup_label: 'info => bool,
-    ~get_marks: 'info => list(Mark.t),
-    list('info)
-  ) =>
-  list(Any.t);
-let tuple_syn_type:
-  (
-    ~duplicate_labels: list(string),
-    ~malformed_labels: list(Any.t),
-    list(Typ.t)
-  ) =>
-  (Typ.t, list(Mark.t));
+    list((option(string), TupleEntry.t('e))),
+    list(TupleEntry.t(Typ.t)),
+    bool,
+  );
 let apply_inferred_label_exp:
   (~inferred_label: option(string), Info.exp, Map.t) => (Info.exp, Map.t);
 let apply_inferred_label_pat:

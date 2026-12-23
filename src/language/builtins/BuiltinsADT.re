@@ -111,7 +111,11 @@ module Option = {
                | Some(x) => Some(f(x))
              end|},
       name: "option_map",
-      arg: Prod([applied, arrow(unknown_internal, unknown_internal)]),
+      arg:
+        Prod([
+          Unlabeled(applied),
+          Unlabeled(arrow(unknown_internal, unknown_internal)),
+        ]),
       ret: applied.term,
       imp: {
         Fresh.(
@@ -145,7 +149,11 @@ module Option = {
                | Some x => f(x)
              end|},
       name: "option_bind",
-      arg: Prod([applied, arrow(unknown_internal, applied)]),
+      arg:
+        Prod([
+          Unlabeled(applied),
+          Unlabeled(arrow(unknown_internal, applied)),
+        ]),
       ret: applied.term,
       imp: {
         Fresh.(
@@ -880,7 +888,7 @@ let of_atom_compare =
   let ty = Typ.fresh_atom(Atom.cls_of_kind(kind));
   BuiltinsUtil.{
     name,
-    arg: Prod([ty, ty]),
+    arg: Prod([Unlabeled(ty), Unlabeled(ty)]),
     ret: Ord.named.term,
     imp:
       binary((d1, d2) => {

@@ -107,18 +107,23 @@ let run_abbreviation = (~available: int, exp: Exp.t): Exp.t => {
   abbreviated;
 };
 
-let collect_labels = (elements: list(Exp.t)): list(string) =>
+/* abbreviated labels use Invalid */
+let label_text = (l: TermBase.Label.t): option(string) =>
+  switch (l.term) {
+  | Label(name)
+  | Invalid(name) => Some(name)
+  | EmptyHole
+  | MultiHole(_)
+  | ExplicitNonlabel => None
+  };
+
+let collect_labels = (elements: list(TupleEntry.t(Exp.t))): list(string) =>
   elements
-  |> List.filter_map(~f=(element: Exp.t) =>
-       switch (element.term) {
-       | TupLabel(label_exp, _value_exp) =>
-         switch (label_exp.term) {
-         | Label(name) => Some(name)
-         | Invalid(name) => Some(name) /* abbreviated labels use Invalid */
-         | _ => None
-         }
-       | _ => None
-       }
+  |> List.filter_map(
+       ~f=
+         fun
+         | Grammar.Labeled(_, l, _) => label_text(l)
+         | Unlabeled(_) => None,
      );
 
 let is_flat_ellipses_exp = (exp: Exp.t): bool =>
@@ -135,7 +140,11 @@ let rec exp_contains_flat_ellipses = (exp: Exp.t): bool =>
     true;
   } else {
     switch (exp.term) {
-    | Tuple(elements)
+    | Tuple(elements) =>
+      List.exists(
+        ~f=e => exp_contains_flat_ellipses(TupleEntry.value(e)),
+        elements,
+      )
     | ListLit(elements) =>
       List.exists(~f=exp_contains_flat_ellipses, elements)
     | _ => false
@@ -189,16 +198,38 @@ let monotonicity_tests =
 
 let structural_tests = [
   test_case(
+    "a label inside a broken expression is abbreviated",
+    `Quick,
+    (): unit => {
+      let long = "averyveryverylonglabelname";
+      let label: Any.t = Label(IdTagged.FreshGrammar.Label.label(long));
+      let original: Exp.t = IdTagged.FreshGrammar.Exp.multi_hole([label]);
+      switch (run_abbreviation(~available=6, original).term) {
+      | MultiHole([Label(l)]) =>
+        check(
+          Alcotest.bool,
+          "label shortened",
+          true,
+          switch (label_text(l)) {
+          | Some(text) => String.length(text) < String.length(long)
+          | None => false
+          },
+        )
+      | _ => fail("expected a multihole holding one label")
+      };
+    },
+  ),
+  test_case(
     "labeled tuples: greedy distribution with count annotation",
     `Quick,
     (): unit => {
       open IdTagged.FreshGrammar;
       open Exp;
       let original: Exp.t =
-        tuple([
-          tup_label(label("alpha"), string("aaaaaaaaaaaa")),
-          tup_label(label("beta"), string("bbbbbbbbbbbb")),
-          tup_label(label("gamma"), string("cccccccccccc")),
+        tuple_entries([
+          labeled("alpha", string("aaaaaaaaaaaa")),
+          labeled("beta", string("bbbbbbbbbbbb")),
+          labeled("gamma", string("cccccccccccc")),
         ]);
       /* Budget 12: shows 1 field + annotation (1*5 + 1*2 + 3 = 10 ≤ 12).
          Greedy gives first field surplus budget. */
@@ -207,20 +238,16 @@ let structural_tests = [
       | Tuple(elements) =>
         check(Alcotest.int, "element count at 12", 2, List.length(elements));
         switch (List.hd_exn(elements)) {
-        | { term: TupLabel(label_exp, _), _ } =>
-          switch (label_exp.term) {
-          | Label(name) =>
-            check(Alcotest.string, "first label name", "alpha", name)
-          | Invalid(name) =>
-            check(
-              Alcotest.bool,
-              "label has content",
-              true,
-              String.length(name) > 0,
-            )
-          | _ => fail("expected label expression")
-          }
-        | _ => fail("expected TupLabel as first element")
+        | Labeled(_, { term: Label(name), _ }, _) =>
+          check(Alcotest.string, "first label name", "alpha", name)
+        | Labeled(_, { term: Invalid(name), _ }, _) =>
+          check(
+            Alcotest.bool,
+            "label has content",
+            true,
+            String.length(name) > 0,
+          )
+        | _ => fail("expected a labeled first element")
         };
       | _ => fail("expected tuple at budget 12")
       };
@@ -240,20 +267,19 @@ let structural_tests = [
       open IdTagged.FreshGrammar;
       open Exp;
       let original: Exp.t =
-        tuple([
-          tup_label(
-            label("capacity"),
+        tuple_entries([
+          labeled(
+            "capacity",
             list_lit([int(1), int(2), int(3), int(4)]),
           ),
         ]);
       let abbreviated: Exp.t = run_abbreviation(~available=8, original);
       switch (abbreviated.term) {
-      | Tuple([{ term: TupLabel(label_exp, value_exp), _ }]) =>
+      | Tuple([Labeled(_, l, value_exp)]) =>
         let label_text: string =
-          switch (label_exp.term) {
-          | Label(text)
-          | Invalid(text) => text /* abbreviated labels use Invalid */
-          | _ => fail("expected label expression")
+          switch (label_text(l)) {
+          | Some(text) => text
+          | None => fail("expected label expression")
           };
         check(
           Alcotest.bool,
@@ -269,7 +295,7 @@ let structural_tests = [
           true,
           exp_contains_flat_ellipses(value_exp),
         );
-      | _ => fail("expected tuple with TupLabel")
+      | _ => fail("expected a labeled tuple")
       };
     },
   ),
@@ -602,10 +628,10 @@ let module_abbreviation_tests = [
       open IdTagged.FreshGrammar;
       open Exp;
       let original: Exp.t =
-        tuple([
-          tup_label(label("alpha"), string("aaaaaaaaaaaa")),
-          tup_label(label("beta"), string("bbbbbbbbbbbb")),
-          tup_label(label("gamma"), string("cccccccccccc")),
+        tuple_entries([
+          labeled("alpha", string("aaaaaaaaaaaa")),
+          labeled("beta", string("bbbbbbbbbbbb")),
+          labeled("gamma", string("cccccccccccc")),
         ]);
       let abbreviated: Exp.t = run_abbreviation(~available=24, original);
       switch (abbreviated.term) {
@@ -635,9 +661,9 @@ let module_abbreviation_tests = [
       open IdTagged.FreshGrammar;
       open Exp;
       let original: Exp.t =
-        tuple([
-          tup_label(
-            label("capacity"),
+        tuple_entries([
+          labeled(
+            "capacity",
             list_lit([int(1), int(2), int(3), int(4)]),
           ),
         ]);
@@ -646,13 +672,11 @@ let module_abbreviation_tests = [
          TupLabel since its min cost is 5. */
       let abbreviated: Exp.t = run_abbreviation(~available=12, original);
       switch (abbreviated.term) {
-      | Tuple([{ term: TupLabel(label_exp, value_exp), _ }]) =>
+      | Tuple([Labeled(_, l, value_exp)]) =>
         let label_text: string =
-          switch (label_exp.term) {
-          | Label(text) => text
-          | Var(text) => text
-          | Invalid(text) => text
-          | _ => fail("expected label expression")
+          switch (label_text(l)) {
+          | Some(text) => text
+          | None => fail("expected label expression")
           };
         check(
           Alcotest.bool,
@@ -668,7 +692,7 @@ let module_abbreviation_tests = [
           true,
           exp_contains_flat_ellipses(value_exp),
         );
-      | _ => fail("expected tuple with TupLabel")
+      | _ => fail("expected a labeled tuple")
       };
     },
   ),
@@ -771,7 +795,7 @@ let module_abbreviation_tests = [
         Exp.module_exp(
           MPat.asc(
             MPat.var("M"),
-            Typ.prod([Typ.tup_label(Typ.label("x"), Typ.int())]),
+            Typ.prod_entries([Typ.labeled("x", Typ.int())]),
           ),
           Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]),
           Exp.var("M"),
@@ -810,7 +834,12 @@ let typ_width_tests = {
   let var = (s: string): Typ.t => t(Var(TyVar.of_written(s)));
   let tvar = (s: string): TPat.t => TPat.fresh(Var(TyVar.of_written(s)));
   let arrow = (t1, t2) => t(Arrow(t1, t2));
-  let prod = (ts: list(Typ.t)): Typ.t => t(Prod(ts));
+  let prod = (ts: list(Typ.t)): Typ.t =>
+    t(Prod(List.map(ts, ~f=ty => Grammar.Unlabeled(ty))));
+  let entry = (l: Language.Label.term, ty: Typ.t): TupleEntry.t(Typ.t) =>
+    Labeled(IdTagged.IdTag.fresh(), IdTagged.fresh(l), ty);
+  let record = (l: string, ty: Typ.t): Typ.t =>
+    t(Prod([entry(Label(l), ty)]));
   let variant = (c: string, arg: option(Typ.t)) =>
     ConstructorMap.Variant(c, ConstructorMap.empty_variant_ann, arg);
   let sum2 = (): Typ.t =>
@@ -941,11 +970,11 @@ let typ_width_tests = {
         check_full("unknown", ~expected="?", t(Unknown(Internal)));
         check_full("synswitch", ~expected="?", t(Unknown(SynSwitch)));
         check_full("hole", ~expected="?", t(Unknown(Hole(EmptyHole))));
-        check_full("deferred", ~expected="_", t(ExplicitNonlabel));
+        check_full("deferred", ~expected="_", t(Deferral));
         check_full(
           "in an arrow",
           ~expected="? -> _",
-          arrow(t(Unknown(Internal)), t(ExplicitNonlabel)),
+          arrow(t(Unknown(Internal)), t(Deferral)),
         );
         check_full(
           "as type arguments",
@@ -953,7 +982,7 @@ let typ_width_tests = {
           t(
             TypParamAp(
               var("F"),
-              t(TypTuple([t(Unknown(Internal)), t(ExplicitNonlabel)])),
+              t(TypTuple([t(Unknown(Internal)), t(Deferral)])),
             ),
           ),
         );
@@ -968,10 +997,7 @@ let typ_width_tests = {
           TypParamAp(
             var("F"),
             t(
-              TypTuple([
-                t(Prod([t(TupLabel(t(Label("a")), atom(Int)))])),
-                t(Prod([t(TupLabel(t(Label("b")), atom(Bool)))])),
-              ]),
+              TypTuple([record("a", atom(Int)), record("b", atom(Bool))]),
             ),
           ),
         ),
@@ -1132,8 +1158,19 @@ let typ_width_tests = {
           ("[[[String]]]", t(List(t(List(t(List(atom(String)))))))),
           ("[(A + B(Int))]", t(List(sum2()))),
           ("(Int)", t(Parens(atom(Int)))),
-          ("x=Int", t(TupLabel(t(Label("x")), atom(Int)))),
-          ("lbl=(A + B(Int))", t(TupLabel(t(Label("lbl")), sum2()))),
+          ("(x=Int)", record("x", atom(Int))),
+          ("(lbl=(A + B(Int)))", record("lbl", sum2())),
+          (
+            "(x=Int, _=Int, ?=Int, Int)",
+            t(
+              Prod([
+                entry(Label("x"), atom(Int)),
+                entry(ExplicitNonlabel, atom(Int)),
+                entry(EmptyHole, atom(Int)),
+                Unlabeled(atom(Int)),
+              ]),
+            ),
+          ),
           ("rec a -> a", t(Rec(tvar("a"), var("a")))),
           ("poly a -> a", t(Poly(tvar("a"), var("a")))),
           ("abs a -> a", t(TypAbs(tvar("a"), var("a")))),
@@ -1174,13 +1211,21 @@ let typ_width_tests = {
             "(Int -> Int)(Int)",
             t(TypParamAp(arrow(atom(Int), atom(Int)), atom(Int))),
           ),
-          ("t.x", t(ProdProjection(var("t"), t(Label("x"))))),
+          (
+            "t.x",
+            t(
+              ProdProjection(
+                var("t"),
+                IdTagged.FreshGrammar.Label.label("x"),
+              ),
+            ),
+          ),
           (
             "(Int -> Bool).x",
             t(
               ProdProjection(
                 arrow(atom(Int), atom(Bool)),
-                t(Label("x")),
+                IdTagged.FreshGrammar.Label.label("x"),
               ),
             ),
           ),
@@ -1258,26 +1303,15 @@ let typ_width_tests = {
       "a collapsed one-field record is not printed as a one-tuple",
       `Quick,
       () => {
-        let field = (name: string) =>
-          t(TupLabel(t(Label(name)), atom(Int)));
-        check_full("one field", ~expected="(x=Int)", prod([field("x")]));
+        let one = () => record("x", atom(Int));
+        check_full("one field", ~expected="(x=Int)", one());
         /* Not `(_=…)`, five columns for three. */
-        check_at(
-          "one field at 3",
-          ~available=3,
-          ~expected="?",
-          prod([field("x")]),
-        );
-        check_at(
-          "one field at 5",
-          ~available=5,
-          ~expected="(x=?)",
-          prod([field("x")]),
-        );
+        check_at("one field at 3", ~available=3, ~expected="?", one());
+        check_at("one field at 5", ~available=5, ~expected="(x=?)", one());
         check_full(
           "one long field",
           ~expected="(abcdef=Int)",
-          prod([field("abcdef")]),
+          record("abcdef", atom(Int)),
         );
         List.iter(
           ~f=src => check_sweep(parse_typ(src)),
@@ -1365,32 +1399,41 @@ let typ_width_tests = {
       "labels are charged the backticks they are printed with",
       `Quick,
       () => {
-        let field = (name: string) =>
-          t(TupLabel(t(Label(name)), atom(Int)));
+        let field = (name: string) => record(name, atom(Int));
         check_full(
           "quoted label",
-          ~expected="`my label`=Int",
+          ~expected="(`my label`=Int)",
           field("my label"),
         );
-        check_full("keyword label", ~expected="`rec`=Int", field("rec"));
-        check_full("plain label", ~expected="abc=Int", field("abc"));
+        check_full("keyword label", ~expected="(`rec`=Int)", field("rec"));
+        check_full("plain label", ~expected="(abc=Int)", field("abc"));
         /* Shortened, a label is printed unquoted. */
         check_at(
           "quoted label at 10",
           ~available=10,
-          ~expected="my labe…=?",
+          ~expected="(my la…=?)",
           field("my label"),
         );
         check_full("bare label", ~expected="`x`", t(Label("x")));
         check_full(
           "projection",
           ~expected="t.`my label`",
-          t(ProdProjection(var("t"), t(Label("my label")))),
+          t(
+            ProdProjection(
+              var("t"),
+              IdTagged.FreshGrammar.Label.label("my label"),
+            ),
+          ),
         );
         check_full(
           "projection of a plain label",
           ~expected="t.abcdef",
-          t(ProdProjection(var("t"), t(Label("abcdef")))),
+          t(
+            ProdProjection(
+              var("t"),
+              IdTagged.FreshGrammar.Label.label("abcdef"),
+            ),
+          ),
         );
         check_full(
           "record",
@@ -1431,7 +1474,7 @@ let typ_width_tests = {
       () => {
         let e = (term: Exp.term): Exp.t => IdTagged.fresh(term);
         let record = (name: string, value: Exp.t): Exp.t =>
-          e(Tuple([e(TupLabel(e(Label(name)), value))]));
+          IdTagged.FreshGrammar.Exp.(tuple_entries([labeled(name, value)]));
         let one = () => record("x", parse("1"));
         check(Alcotest.string, "printed", "(x=1)", render_exp(one()));
         check_exp_term_at("at 3", ~available=3, ~expected="…", one());
@@ -1452,16 +1495,18 @@ let typ_width_tests = {
             record("abcdef", e(Var("value"))),
             record("界", e(Var("界界"))),
             /* Likewise any tuple ExpToSegment parenthesizes. */
-            e(Tuple([parse("1"), parse("2")])),
-            e(Tuple([e(Var("abc")), e(Var("defgh")), e(Var("ij"))])),
-            e(Tuple([e(Var("x"))])),
+            IdTagged.FreshGrammar.Exp.tuple([parse("1"), parse("2")]),
+            IdTagged.FreshGrammar.Exp.(
+              tuple([var("abc"), var("defgh"), var("ij")])
+            ),
+            IdTagged.FreshGrammar.Exp.(tuple([var("x")])),
           ],
         );
         check_exp_term_at(
           "a pair at 6",
           ~available=6,
           ~expected="(1, 2)",
-          e(Tuple([parse("1"), parse("2")])),
+          IdTagged.FreshGrammar.Exp.tuple([parse("1"), parse("2")]),
         );
       },
     ),
@@ -1475,25 +1520,16 @@ let typ_width_tests = {
           ~expected="{ let _:Bool }",
           parse_typ("{ let _ : Bool }"),
         );
-        List.iter(
-          ~f=
-            (p: Pat.t) => {
-              let (p', consumed) =
-                Abbreviate.abbreviate_pat(~available=1, p);
-              let rendered =
-                ExpToSegment.any_to_segment(
-                  ~settings=abbrev_settings,
-                  Pat(p'),
-                )
-                |> seg_to_str;
-              check(Alcotest.string, "underscore", "_", rendered);
-              check(Alcotest.int, "underscore width", 1, consumed);
-            },
-          [
+        let (p, consumed) =
+          Abbreviate.abbreviate_pat(
+            ~available=1,
             IdTagged.fresh(Wild: Pat.term),
-            IdTagged.fresh(ExplicitNonlabel: Pat.term),
-          ],
-        );
+          );
+        let rendered =
+          ExpToSegment.any_to_segment(~settings=abbrev_settings, Pat(p))
+          |> seg_to_str;
+        check(Alcotest.string, "underscore", "_", rendered);
+        check(Alcotest.int, "underscore width", 1, consumed);
       },
     ),
     /* 2254/F104 */
@@ -1537,12 +1573,17 @@ let typ_width_tests = {
         /* A compound target is printed in parentheses, a projection
            included. */
         let e = (term: Exp.term): Exp.t => IdTagged.fresh(term);
-        let label = (l: string): Exp.t => e(Label(l));
+        let label = IdTagged.FreshGrammar.Label.label(_);
         List.iter(
           ~f=check_exp_term_sweep,
           [
             e(Dot(parse("f@<Int>"), label("abc"))),
-            e(Dot(e(Tuple([parse("1"), parse("2")])), label("abc"))),
+            e(
+              Dot(
+                IdTagged.FreshGrammar.Exp.tuple([parse("1"), parse("2")]),
+                label("abc"),
+              ),
+            ),
             e(Dot(e(Dot(e(Var("x")), label("a"))), label("bcd"))),
             e(Dot(e(Var("abcdef")), label("ghijkl"))),
           ],
@@ -1555,7 +1596,12 @@ let typ_width_tests = {
       `Quick,
       () => {
         let projection = (label: string): Typ.t =>
-          t(ProdProjection(var("t"), t(Label(label))));
+          t(
+            ProdProjection(
+              var("t"),
+              IdTagged.FreshGrammar.Label.label(label),
+            ),
+          );
         check_at(
           "type at 5",
           ~available=5,
@@ -1584,7 +1630,12 @@ let typ_width_tests = {
       `Quick,
       () => {
         let projection = () =>
-          t(ProdProjection(var("t"), t(Label("abcdef"))));
+          t(
+            ProdProjection(
+              var("t"),
+              IdTagged.FreshGrammar.Label.label("abcdef"),
+            ),
+          );
         check_at(
           "arrow at 9",
           ~available=9,
@@ -1598,7 +1649,12 @@ let typ_width_tests = {
             t(ProdExtension(projection(), var("u"))),
             arrow(arrow(projection(), atom(Int)), atom(Bool)),
             arrow(
-              t(ProdProjection(var("t"), t(Label("my label")))),
+              t(
+                ProdProjection(
+                  var("t"),
+                  IdTagged.FreshGrammar.Label.label("my label"),
+                ),
+              ),
               atom(Int),
             ),
           ],
@@ -1638,11 +1694,16 @@ let typ_width_tests = {
           [
             var("界界界"),
             arrow(var("界界"), var("界界界")),
-            t(TupLabel(t(Label("界界")), atom(Int))),
+            record("界界", atom(Int)),
             prod([var("界"), var("界界")]),
             t(Sum([variant("界界", None), variant("B", Some(var("界")))])),
             tvar_sig("界界界"),
-            t(ProdProjection(var("界"), t(Label("界界")))),
+            t(
+              ProdProjection(
+                var("界"),
+                IdTagged.FreshGrammar.Label.label("界界"),
+              ),
+            ),
           ],
         );
         let e = (term: Exp.term): Exp.t => IdTagged.fresh(term);

@@ -174,6 +174,39 @@ let shape_affix =
   go((d == Left ? List.rev : Fn.id)(affix), r);
 };
 
+/* The shape a label takes after this tile, when a label belongs on its right,
+   as after `.` or a tuple's `=`. */
+let label_on_right = (t: Tile.t): option(Nib.Shape.t) =>
+  switch (Tile.nibs(t)) {
+  | (_, { shape: Concave(_) as shape, sort: Label }) => Some(shape)
+  | (_, { shape: Convex, sort: Label })
+  | (
+      _,
+      {
+        sort: Drv(_) | Any | Pat | Typ | TPat | Rul | Exp | Mod | Sig | MPat,
+        _,
+      },
+    ) =>
+    None
+  };
+
+/* A tile that has no form at the sort of its segment stays as it is, unless it
+   is molded as a label: only a dot or a labeled-tuple `=` makes it one, so it
+   gets the form its text would have if it were typed there. For the sorts at
+   which a label's text may have no form: names, `_`, quoted labels and holes all
+   have one in expressions, patterns and types. */
+let without_form = (sort: Sort.t, t: Tile.t): Tile.t =>
+  if (Sort.equal(Tile.mold(t).out, Label)) {
+    let (form, sort) = Form.classify_label(sort, Tile.label(t));
+    {
+      ...t,
+      form,
+      sort,
+    };
+  } else {
+    t;
+  };
+
 let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t) =>
   switch (s) {
   | Drv(_) => remold_template(s, shape, seg)
@@ -186,6 +219,114 @@ let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t) =>
   | Mod => remold_mod(shape, seg)
   | Sig => remold_sig(shape, seg)
   | MPat => remold_mpat(shape, seg)
+  | Label =>
+    let (remolded, _, rest) = remold_label_uni(shape, seg);
+    remolded @ rest;
+  }
+/* Remolding runs left to right, but a tuple label is only known to be one
+   once the `=` after it is seen: look one piece ahead and mold the operand
+   as a Label when a labeled-tuple `=` follows and takes the operand from
+   what is to its left (`shape`), as in `(x = 1)` but not `(y + x = 1)`.
+   Grout is looked past too: between an operand and an infix `=` it can
+   only be left over from an edit, as in deleting `+ y` from `(x + y=1)`,
+   and the regrout after this remold removes it. */
+and remold_operand =
+    (sort: Sort.t, shape: Nib.Shape.t, t: Tile.t, rest: t): option(Tile.t) => {
+  let as_label =
+    labels_operand(shape, rest) ? remold_tile(Label, shape, t) : None;
+  switch (as_label) {
+  | Some(_) => as_label
+  | None => remold_tile(sort, shape, t)
+  };
+}
+/* Whether an operand with `shape` to its left and `rest` to its right is a
+   tuple label: a labeled-tuple `=` follows and takes it */
+and labels_operand = (shape: Nib.Shape.t, rest: t): bool => {
+  let rec precedes_tuple_label_eq =
+    fun
+    | [Piece.Secondary(_) | Piece.Grout(_), ...tl] =>
+      precedes_tuple_label_eq(tl)
+    | [Piece.Tile(t), ..._] => Tile.has_label_of(t, TupleLabeled)
+    | [Piece.Projector(_), ..._]
+    | [] => false;
+  switch (shape) {
+  | Concave(left) =>
+    Precedence.right_takes_operand(~left, ~right=Precedence.lab)
+    && precedes_tuple_label_eq(rest)
+  | Convex => false
+  };
+}
+/* Whether a Label-molded tile in `seg` has lost what made it a label: a
+   `.` before it or a labeled-tuple `=` after it, as when typing `>` turns
+   the `=` of `| A =` into the rule's `=>`. `left` is the nib of the tile
+   before, as remolding sees it. */
+and has_stale_label = (~left: option(Nib.t)=None, seg: t): bool =>
+  switch (seg) {
+  | [] => false
+  | [Secondary(_) | Grout(_), ...tl] => has_stale_label(~left, tl)
+  | [Projector(p), ...tl] =>
+    /* A projector has no sort of its own */
+    has_stale_label(
+      ~left=
+        Some({
+          shape: snd(ProjectorCore.shapes(p)),
+          sort: Any,
+        }),
+      tl,
+    )
+  | [Tile(t), ...tl] =>
+    let stale =
+      Sort.equal(Tile.mold(t).out, Label)
+      && (
+        switch (left) {
+        | Some({ sort: Label, shape: Concave(_) }) => false
+        | Some({ shape, _ }) => !labels_operand(shape, tl)
+        | None => !labels_operand(Nib.Shape.concave(), tl)
+        }
+      );
+    stale || has_stale_label(~left=Some(snd(Tile.nibs(t))), tl);
+  }
+/* A label is a single operand: mold the first piece as a Label and hand
+   back the rest. */
+and remold_label_uni = (shape, seg: t): (t, Nib.Shape.t, t) =>
+  switch (seg) {
+  | [] => ([], shape, [])
+  | [hd, ...tl] =>
+    switch (hd) {
+    | Secondary(_) =>
+      let (remolded, shape, rest) = remold_label_uni(shape, tl);
+      ([hd, ...remolded], shape, rest);
+    /* A concave grout before the label can only be left over from an
+       edit, as in deleting `b +` from `e.b + a`; regrouting removes it */
+    | Grout({ shape: Concave, _ }) =>
+      let (remolded, shape, rest) = remold_label_uni(shape, tl);
+      ([hd, ...remolded], shape, rest);
+    | Grout({ shape: Convex, _ } as g) =>
+      /* An empty label right before an operand is left over too, as in
+         deleting `+` from `e. + a`, or, with an operator's hole between them,
+         `)` from `(e.) a`: the operand is the label */
+      let rec operand_follows = (
+        fun
+        | [Piece.Secondary(_) | Piece.Grout({ shape: Concave, _ }), ...tl] =>
+          operand_follows(tl)
+        | [Piece.Tile(t), ..._] =>
+          Option.is_some(remold_tile(Label, shape, t))
+        | [Piece.Grout({ shape: Convex, _ }) | Piece.Projector(_), ..._]
+        | [] => false
+      );
+      if (operand_follows(tl)) {
+        let (remolded, shape, rest) = remold_label_uni(shape, tl);
+        ([hd, ...remolded], shape, rest);
+      } else {
+        ([hd], snd(Grout.shapes(g)), tl);
+      };
+    | Projector(_) => ([], shape, seg)
+    | Tile(t) =>
+      switch (remold_tile(Label, shape, t)) {
+      | Some(t) => ([Tile(t)], snd(Tile.shapes(t)), tl)
+      | None => ([], shape, seg)
+      }
+    }
   }
 and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
   open OptUtil.Syntax;
@@ -212,6 +353,9 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
     };
   let remolded_mold = Tile.mold(remolded);
   let orig_mold = Tile.mold(t);
+  /* An edit can take from a label what made it one without changing the sort
+     of the child it is in: a labeled-tuple `=` becomes part of a shard (`| A =`
+     of `| A =>`), or parentheses close between the label and its `=`. */
   let children =
     List.fold_right(
       ~f=
@@ -219,8 +363,11 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
           let child =
             if (l
                 + 1 == r
-                && List.nth_exn(remolded_mold.in_, l)
-                != List.nth_exn(orig_mold.in_, l)) {
+                && (
+                  List.nth_exn(remolded_mold.in_, l)
+                  != List.nth_exn(orig_mold.in_, l)
+                  || has_stale_label(child)
+                )) {
               remold(child, List.nth_exn(remolded_mold.in_, l));
             } else {
               child;
@@ -320,13 +467,19 @@ and remold_typ = (shape, seg: t): t =>
     | Grout(_) => [hd, ...remold_typ(shape, tl)]
     | Projector(p) => [hd, ...remold_typ(snd(ProjectorCore.shapes(p)), tl)]
     | Tile(t) =>
-      switch (remold_tile(Typ, shape, t)) {
+      switch (remold_operand(Typ, shape, t, tl)) {
       | None => [Tile(t), ...remold_typ(snd(Tile.shapes(t)), tl)]
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
         [Tile(t), ...remolded];
-      | Some(t) => [Tile(t), ...remold_typ(snd(Tile.shapes(t)), tl)]
+      | Some(t) =>
+        switch (label_on_right(t)) {
+        | Some(shape) =>
+          let (remolded, shape, rest) = remold_label_uni(shape, tl);
+          [Piece.Tile(t), ...remolded] @ remold_typ(shape, rest);
+        | None => [Tile(t), ...remold_typ(snd(Tile.shapes(t)), tl)]
+        }
       }
     }
   }
@@ -347,7 +500,7 @@ and remold_typ_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
       /* If we encounter ; and Mod or Sig is a parent sort, return to let the parent
          handle it as ModSeq/SigSeq. This handles cases like `type T = Int;` where ;
          follows a Typ child of ModType or SigType. */
-      switch (remold_tile(Typ, shape, t)) {
+      switch (remold_operand(Typ, shape, t, tl)) {
       | None
           when
             Tile.is_semi(t)
@@ -379,9 +532,17 @@ and remold_typ_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
           seg,
         )
       | Some(t) =>
-        let (remolded, shape, rest) =
-          remold_typ_uni(snd(Tile.shapes(t)), tl, parent_sorts);
-        ([Tile(t), ...remolded], shape, rest);
+        switch (label_on_right(t)) {
+        | Some(shape) =>
+          let (remolded_label, shape, rest) = remold_label_uni(shape, tl);
+          let (remolded_typ, shape, rest) =
+            remold_typ_uni(shape, rest, parent_sorts);
+          ([Piece.Tile(t), ...remolded_label] @ remolded_typ, shape, rest);
+        | None =>
+          let (remolded, shape, rest) =
+            remold_typ_uni(snd(Tile.shapes(t)), tl, parent_sorts);
+          ([Tile(t), ...remolded], shape, rest);
+        }
       }
     }
   }
@@ -399,7 +560,7 @@ and remold_pat_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
         remold_pat_uni(snd(ProjectorCore.shapes(p)), tl, parent_sorts);
       ([hd, ...remolded], shape, rest);
     | Tile(t) =>
-      switch (remold_tile(Pat, shape, t)) {
+      switch (remold_operand(Pat, shape, t, tl)) {
       | None => ([], shape, seg)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
@@ -431,7 +592,7 @@ and remold_pat = (shape, seg: t): t =>
     | Grout(_) => [hd, ...remold_pat(shape, tl)]
     | Projector(p) => [hd, ...remold_pat(snd(ProjectorCore.shapes(p)), tl)]
     | Tile(t) =>
-      switch (remold_tile(Pat, shape, t)) {
+      switch (remold_operand(Pat, shape, t, tl)) {
       | None => [Tile(t), ...remold_pat(snd(Tile.shapes(t)), tl)]
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
@@ -492,7 +653,9 @@ and remold_tpat = (shape, seg: t): t =>
       ]
     | Tile(t) =>
       switch (remold_tile(TPat, shape, t)) {
-      | None => [Tile(t), ...remold_tpat(snd(Tile.shapes(t)), tl)]
+      | None =>
+        let t = without_form(TPat, t);
+        [Tile(t), ...remold_tpat(snd(Tile.shapes(t)), tl)];
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
@@ -522,7 +685,7 @@ and remold_exp_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
         remold_exp_uni(snd(ProjectorCore.shapes(p)), tl, parent_sorts);
       ([hd, ...remolded], shape, rest);
     | Tile(t) =>
-      switch (remold_tile(Exp, shape, t)) {
+      switch (remold_operand(Exp, shape, t, tl)) {
       | None => ([], shape, seg)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
@@ -570,7 +733,13 @@ and remold_exp_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
             remold_template_uni(sort, shape, tl);
           let (remolded_exp, shape, rest) = remold_exp_uni(shape, rest, []);
           ([Piece.Tile(t), ...remolded_drv] @ remolded_exp, shape, rest);
-        | _ =>
+        | (_, { shape: Concave(_) as shape, sort: Label }) =>
+          let (remolded_label, shape, rest) = remold_label_uni(shape, tl);
+          let (remolded_exp, shape, rest) =
+            remold_exp_uni(shape, rest, parent_sorts);
+          ([Piece.Tile(t), ...remolded_label] @ remolded_exp, shape, rest);
+        | (_, { shape: Convex, sort: Label })
+        | (_, { sort: Any | Exp | Mod | Sig | MPat, _ }) =>
           let (remolded, shape, rest) =
             remold_exp_uni(snd(Tile.shapes(t)), tl, parent_sorts);
           ([Tile(t), ...remolded], shape, rest);
@@ -625,7 +794,7 @@ and remold_exp = (shape, seg: t): t =>
     | Grout(_) => [hd, ...remold_exp(shape, tl)]
     | Projector(p) => [hd, ...remold_exp(snd(ProjectorCore.shapes(p)), tl)]
     | Tile(t) =>
-      switch (remold_tile(Exp, shape, t)) {
+      switch (remold_operand(Exp, shape, t, tl)) {
       | None => [Tile(t), ...remold_exp(snd(Tile.shapes(t)), tl)]
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
@@ -650,7 +819,14 @@ and remold_exp = (shape, seg: t): t =>
           let (remolded, shape, rest) =
             remold_mod_uni(shape, tl, [Sort.Exp]);
           [Piece.Tile(t), ...remolded] @ remold_exp(shape, rest);
-        | _ => [Tile(t), ...remold_exp(snd(Tile.shapes(t)), tl)]
+        | (_, { shape: Concave(_) as shape, sort: Label }) =>
+          let (remolded, shape, rest) = remold_label_uni(shape, tl);
+          [Piece.Tile(t), ...remolded] @ remold_exp(shape, rest);
+        | (_, { shape: Convex, sort: Label })
+        | (_, { sort: Any | Exp | Sig | MPat, _ }) => [
+            Tile(t),
+            ...remold_exp(snd(Tile.shapes(t)), tl),
+          ]
         }
       }
     }
@@ -722,12 +898,18 @@ and remold_mod = (shape, seg: t): t =>
       switch (remold_tile(Mod, shape, t)) {
       | None =>
         /* No Mod form - try Exp since bare expressions are valid module items */
-        switch (remold_tile(Exp, shape, t)) {
+        switch (remold_operand(Exp, shape, t, tl)) {
         | None => [Tile(t), ...remold_mod(snd(Tile.shapes(t)), tl)]
         | Some(t) =>
-          let (remolded, shape, rest) =
-            remold_exp_uni(snd(Tile.shapes(t)), tl, [Mod]);
-          [Piece.Tile(t), ...remolded] @ remold_mod(shape, rest);
+          /* an operator with a label on its right, as `.` in `{ .a }`,
+             molds what follows as a label first */
+          let (label, shape, tl) =
+            switch (label_on_right(t)) {
+            | Some(shape) => remold_label_uni(shape, tl)
+            | None => ([], snd(Tile.shapes(t)), tl)
+            };
+          let (remolded, shape, rest) = remold_exp_uni(shape, tl, [Mod]);
+          [Piece.Tile(t), ...label] @ remolded @ remold_mod(shape, rest);
         }
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
@@ -762,7 +944,9 @@ and remold_sig = (shape, seg: t): t =>
     | Projector(p) => [hd, ...remold_sig(snd(ProjectorCore.shapes(p)), tl)]
     | Tile(t) =>
       switch (remold_tile(Sig, shape, t)) {
-      | None => [Tile(t), ...remold_sig(snd(Tile.shapes(t)), tl)]
+      | None =>
+        let t = without_form(Sig, t);
+        [Tile(t), ...remold_sig(snd(Tile.shapes(t)), tl)];
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
@@ -796,7 +980,9 @@ and remold_mpat = (shape, seg: t): t =>
       ]
     | Tile(t) =>
       switch (remold_tile(MPat, shape, t)) {
-      | None => [Tile(t), ...remold_mpat(snd(Tile.shapes(t)), tl)]
+      | None =>
+        let t = without_form(MPat, t);
+        [Tile(t), ...remold_mpat(snd(Tile.shapes(t)), tl)];
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);

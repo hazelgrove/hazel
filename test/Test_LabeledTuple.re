@@ -1,117 +1,286 @@
 open Alcotest;
 open Language;
 
-let test_rearrange = (name, analyzed_types, actual_values, expected_values) =>
-  test_case(
-    name,
-    `Quick,
-    () => {
-      let actual =
-        LabeledTuple.rearrange_base(
-          ~show_b=[%derive.show: int],
-          analyzed_types,
-          actual_values,
-        );
-      check(
-        list(pair(option(string), int)),
-        name,
-        expected_values,
-        actual,
-      );
-      ();
-    },
+module F = IdTagged.FreshGrammar;
+
+/* What an entry says about its label, as written: a name, `_`, a hole `?`, or
+   nothing, which is `any` where it may have any label and "" where not */
+let any = "any";
+let claim = (~unwritten: TupleEntry.claim, label: string): TupleEntry.claim => {
+  let written = l =>
+    TupleEntry.claim(
+      ~unwritten=_ => unwritten,
+      F.Exp.labeled'(l, F.Exp.int(0)),
+    );
+  switch (label) {
+  | "" => unwritten
+  | "any" => Open
+  | "_" => written(F.Label.explicit_non_label())
+  | "?" => written(F.Label.empty_hole())
+  | name => written(F.Label.label(name))
+  };
+};
+let place = claim(~unwritten=Closed);
+let entry = claim(~unwritten=Open);
+
+let arrange =
+    (places: list(string), entries: list((string, 'e))): list('e) =>
+  TupleEntry.arrange(
+    ~place,
+    ~entry=((label, _)) => entry(label),
+    places,
+    entries,
+  )
+  |> List.map(~f=snd);
+
+/* Entries are numbered as they are written. */
+let test_arrange = (name, places, entries, expected) =>
+  test_case(name, `Quick, () =>
+    check(
+      list(int),
+      name,
+      expected,
+      arrange(places, List.mapi(entries, ~f=(i, l) => (l, i + 1))),
+    )
   );
+
+/* All tuples of n labels, none with a label twice */
+let tuples = (n: int): list(list(string)) => {
+  let rec lists = n =>
+    n == 0
+      ? [[]]
+      : List.concat_map(lists(n - 1), ~f=rest =>
+          List.map(["", any, "a", "b", "_", "?"], ~f=l => [l, ...rest])
+        );
+  List.filter(lists(n), ~f=labels =>
+    List.filter(labels, ~f=l => List.mem(["a", "b"], l, ~equal=String.equal))
+    |> List.contains_dup(~compare=String.compare)
+    |> (!)
+  );
+};
+let written = String.concat(~sep=", ");
+
+let line_up_all = (places: list(string), entries: list(string)) =>
+  TupleEntry.line_up_all(
+    List.map(places, ~f=place),
+    List.map(entries, ~f=entry),
+  );
+let may_fit = (places, entries) =>
+  switch (line_up_all(places, entries)) {
+  | Fit(_)
+  | MayFit(_) => true
+  | Misfit => false
+  };
+
+let arrange_finds_what_fits = () => {
+  let rec insert = (x, xs) =>
+    switch (xs) {
+    | [] => [[x]]
+    | [hd, ...tl] => [
+        [x, ...xs],
+        ...List.map(insert(x, tl), ~f=rest => [hd, ...rest]),
+      ]
+    };
+  let orders =
+    List.fold(~init=[[]], ~f=(acc, x) =>
+      List.concat_map(acc, ~f=insert(x))
+    );
+  let sorted = List.sort(~compare=String.compare);
+  let check = (places, entries) => {
+    let arranged = arrange(places, List.map(entries, ~f=l => (l, l)));
+    let fails = why =>
+      failf(
+        "(%s) at (%s) goes to (%s), %s",
+        written(entries),
+        written(places),
+        written(arranged),
+        why,
+      );
+    if (!List.equal(String.equal, sorted(entries), sorted(arranged))) {
+      fails("which has other entries");
+    };
+    if (may_fit(places, entries)
+        && !List.equal(String.equal, entries, arranged)) {
+      fails("though it may fit as it is");
+    };
+    if (!may_fit(places, arranged)
+        && List.exists(orders(entries), ~f=may_fit(places))) {
+      fails("though it may fit in another order");
+    };
+  };
+  List.iter([1, 2, 3], ~f=n =>
+    List.iter(tuples(n), ~f=places =>
+      List.iter(tuples(n), ~f=check(places))
+    )
+  );
+};
+
+/* Filling the label holes changes no answer but "not known yet", and that one
+   is given only where some fill fits. */
+let fills_keep_the_answer = () => {
+  let rec fills = (used, labels) =>
+    switch (labels) {
+    | [] => [[]]
+    | ["?", ...rest] =>
+      List.filter(["a", "b", "c", "_"], ~f=l =>
+        !List.mem(used, l, ~equal=String.equal)
+      )
+      |> List.concat_map(~f=l =>
+           fills(String.equal(l, "_") ? used : [l, ...used], rest)
+           |> List.map(~f=rest => [l, ...rest])
+         )
+    | [l, ...rest] => fills(used, rest) |> List.map(~f=rest => [l, ...rest])
+    };
+  let fills = labels =>
+    fills(labels |> List.filter(~f=l => !String.equal(l, "_")), labels);
+  let check = (places, entries) => {
+    let filled = List.cartesian_product(fills(places), fills(entries));
+    let fails = (places', entries') =>
+      failf(
+        "(%s) at (%s) lines up otherwise as (%s) at (%s)",
+        written(entries),
+        written(places),
+        written(entries'),
+        written(places'),
+      );
+    let all_known = ((places, entries)) =>
+      switch (line_up_all(places, entries)) {
+      | Fit(_) => true
+      | Misfit => false
+      | MayFit(_) => failf("a hole is left")
+      };
+    switch (line_up_all(places, entries)) {
+    | Fit(_) =>
+      List.find(filled, ~f=fill => !all_known(fill))
+      |> Option.iter(~f=((ps, es)) => fails(ps, es))
+    | Misfit =>
+      List.find(filled, ~f=all_known)
+      |> Option.iter(~f=((ps, es)) => fails(ps, es))
+    | MayFit(_) =>
+      if (List.for_all(filled, ~f=all_known)
+          || !List.exists(filled, ~f=all_known)) {
+        failf(
+          "(%s) at (%s) is known, whatever the holes are",
+          written(entries),
+          written(places),
+        );
+      }
+    };
+  };
+  List.iter([1, 2, 3], ~f=n =>
+    List.iter(tuples(n), ~f=places =>
+      List.iter(tuples(n), ~f=check(places))
+    )
+  );
+};
 
 let tests = (
   "LabeledTuple",
   [
-    test_rearrange(
-      "Singleton unlabeled",
-      [None],
-      [(None, 1)],
-      [(None, 1)],
-    ),
-    test_rearrange(
-      "Singleton labeled",
-      [Some("a")],
-      [(Some("a"), 1)],
-      [(Some("a"), 1)],
-    ),
-    test_rearrange(
+    test_arrange("Singleton unlabeled", [""], [""], [1]),
+    test_arrange("Singleton labeled", ["a"], ["a"], [1]),
+    test_arrange(
       "unlabeled remains same order",
-      [None, None, None],
-      [(None, 1), (None, 2), (None, 3)],
-      [(None, 1), (None, 2), (None, 3)],
+      ["", "", ""],
+      ["", "", ""],
+      [1, 2, 3],
     ),
-    test_rearrange(
+    test_arrange(
       "fully labeled retains ordering",
-      [Some("a"), Some("b"), Some("c")],
-      [(Some("a"), 1), (Some("b"), 2), (Some("c"), 3)],
-      [(Some("a"), 1), (Some("b"), 2), (Some("c"), 3)],
+      ["a", "b", "c"],
+      ["a", "b", "c"],
+      [1, 2, 3],
     ),
-    test_rearrange(
+    test_arrange(
       "Missing labels get added",
-      [Some("a"), Some("b"), Some("c")],
-      [(None, 1), (None, 2), (None, 3)],
-      [(Some("a"), 1), (Some("b"), 2), (Some("c"), 3)],
+      ["a", "b", "c"],
+      ["", "", ""],
+      [1, 2, 3],
     ),
-    test_rearrange(
+    test_arrange(
       "Present labels get reordered",
-      [Some("a"), Some("b"), Some("c")],
-      [(Some("b"), 1), (Some("a"), 2), (Some("c"), 3)],
-      [(Some("a"), 2), (Some("b"), 1), (Some("c"), 3)],
+      ["a", "b", "c"],
+      ["b", "a", "c"],
+      [2, 1, 3],
     ),
-    test_rearrange(
+    test_arrange(
       "Partial labels get reordered",
-      [Some("a"), Some("b"), Some("c")],
-      [(Some("b"), 1), (None, 2), (None, 3)],
-      [(Some("a"), 2), (Some("b"), 1), (Some("c"), 3)],
+      ["a", "b", "c"],
+      ["b", "", ""],
+      [2, 1, 3],
     ),
-    test_rearrange(
-      "Extra labels get reordered",
-      [Some("a"), Some("b"), Some("c")],
-      [
-        (Some("d"), 4),
-        (Some("b"), 1),
-        (Some("a"), 2),
-        (Some("c"), 3),
-      ],
-      [
-        (Some("a"), 2),
-        (Some("b"), 1),
-        (Some("c"), 3),
-        (Some("d"), 4),
-      ],
-    ),
-    test_rearrange(
-      "pair labeled, unlabeled",
-      [Some("a"), None],
-      [(Some("a"), 1), (None, 2)],
-      [(Some("a"), 1), (None, 2)],
-    ),
-    test_rearrange(
+    test_arrange("pair labeled, unlabeled", ["a", ""], ["a", ""], [1, 2]),
+    test_arrange(
       "Independent label sets with some overlap",
-      [Some("a"), Some("b"), None, Some("c"), None],
-      [
-        (Some("d"), 4),
-        (Some("c"), 1),
-        (Some("e"), 5),
-        (Some("b"), 3),
-        (None, 2),
-      ],
-      [
-        (Some("a"), 4),
-        (Some("b"), 3),
-        (None, 5),
-        (Some("c"), 1),
-        (None, 2),
-      ],
+      ["a", "b", "", "c", ""],
+      ["d", "c", "e", "b", ""],
+      [5, 4, 1, 2, 3],
     ),
-    test_rearrange(
+    test_arrange(
+      "A label's place goes to an entry without a label, not another one's",
+      ["a", ""],
+      ["b", ""],
+      [2, 1],
+    ),
+    test_arrange(
+      "A place without a label leaves the entries the labels need",
+      ["", "a"],
+      ["", "b"],
+      [2, 1],
+    ),
+    test_arrange(
+      "Entries without labels keep their order around labels",
+      ["", "a", ""],
+      ["", "", "b"],
+      [1, 2, 3],
+    ),
+    test_arrange(
       "Repeated label keeps every entry",
-      [Some("a"), Some("b")],
-      [(Some("a"), 1), (Some("a"), 2)],
-      [(Some("a"), 1), (Some("b"), 2)],
+      ["a", "b"],
+      ["a", "a"],
+      [1, 2],
+    ),
+    /* 2782/F89 */
+    test_arrange(
+      "An entry with another label goes where any label may be",
+      ["", any],
+      ["b", ""],
+      [2, 1],
+    ),
+    test_arrange(
+      "An entry written with `_` leaves a label's place to one without a label",
+      ["a", ""],
+      ["_", ""],
+      [2, 1],
+    ),
+    test_arrange(
+      "An entry without a label leaves a place without one to a `_`",
+      ["", "a"],
+      ["", "_"],
+      [2, 1],
+    ),
+    test_arrange(
+      "Entries that fit in place stay there",
+      [any, any],
+      ["b", "a"],
+      [1, 2],
+    ),
+    test_arrange(
+      "A tuple of another size is left as it is",
+      ["a"],
+      ["", "a"],
+      [1, 2],
+    ),
+    test_case(
+      "Entries fit as arranged if they do in any order",
+      `Quick,
+      arrange_finds_what_fits,
+    ),
+    /* 2782/F88 */
+    test_case(
+      "Whether entries fit does not change as their label holes are filled",
+      `Quick,
+      fills_keep_the_answer,
     ),
     test_case(
       "extension: repeated label in e2, last binding wins",
@@ -185,22 +354,6 @@ let tests = (
             (None, 4),
             (Some(("b", ())), 5),
             (Some(("a", ())), 6),
-          ],
-        ),
-      )
-    ),
-    test_case("get_labels keeps order and alignment", `Quick, () =>
-      check(
-        list(option(string)),
-        "labels",
-        [Some("a"), None, Some("b"), Some("a")],
-        LabeledTuple.get_labels(
-          fst,
-          [
-            (Some(("a", ())), 0),
-            (None, 1),
-            (Some(("b", ())), 2),
-            (Some(("a", ())), 3),
           ],
         ),
       )
