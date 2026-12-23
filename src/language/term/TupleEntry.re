@@ -304,10 +304,6 @@ let arrange =
   };
   let count = (claims, f) =>
     List.count(claims, ~f=c => Poly.equal(freedom(c), f));
-  let counts = claims => {
-    let counted = List.map(freedoms, ~f=f => (f, count(claims, f)));
-    f => List.Assoc.find_exn(counted, f, ~equal=Poly.equal);
-  };
   let one_less = (n, f) =>
     List.map(n, ~f=((f', k)) => (f', Poly.equal(f, f') ? k - 1 : k));
   /* Fills the places in order, each with the first entry of those that leave
