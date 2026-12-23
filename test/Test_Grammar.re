@@ -66,7 +66,8 @@ let exp_constructors = {
       ++ "PipelineExp FixF Asc Filter BuiltinFun Seq Test HintedTest TypFun "
       ++ "Cons ListConcat If InvalidExp TypAp DynamicErrorHole TyAlias Use "
       ++ "IndicationExp TupleExtension Module ModuleExp ModItemLet "
-      ++ "ModItemType ModItemExp ModItemModule Filter(Pause) Filter(Debug) "
+      ++ "ModItemType ModItemExp ModItemModule InvalidMPat VarMPat AscMPat "
+      ++ "Filter(Pause) Filter(Debug) "
       ++ "Filter(Hide) Filter(Eval) IntOp IntOp(Plus) IntOp(Minus) "
       ++ "IntOp(Times) IntOp(Power) IntOp(Divide) IntOp(LessThan) "
       ++ "IntOp(LessThanOrEqual) IntOp(GreaterThan) "
@@ -77,7 +78,8 @@ let exp_constructors = {
       ++ "StringOp StringOp(Concat) BoolOp BoolOp(And) BoolOp(Or) PolyOp "
       ++ "PolyOp(Equals) PolyOp(NotEquals) Int Int(Minus) Bool Bool(Not)",
     ),
-  nullary: words("ExplicitNonlabel EmptyHole Undefined Deferral"),
+  nullary:
+    words("ExplicitNonlabel EmptyHole Undefined Deferral EmptyHoleMPat"),
 };
 
 let switched_off = {
@@ -105,6 +107,7 @@ let is_nullary_constructor = (atom: string): bool => {
       || reads(mod_item_of_sexp)
       || reads(sig_item_of_sexp)
       || reads(tpat_of_sexp)
+      || reads(mpat_of_sexp)
     )
   );
 };
