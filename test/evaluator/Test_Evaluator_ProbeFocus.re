@@ -3817,5 +3817,105 @@ p(1)|},
         );
       },
     ),
+    test_case(
+      "Pending probe resolution scales linearly with probe count",
+      `Quick,
+      () => {
+        let probe_id = Id.mk();
+        let statics_id = Id.mk();
+        let eph_id = Id.mk();
+        let z0 =
+          Haz3lcore.Zipper.init()
+          |> Haz3lcore.Zipper.add_manual(probe_id, Probe)
+          |> Haz3lcore.Zipper.add_manual(statics_id, Statics)
+          |> Haz3lcore.Zipper.update_ephemerals(m =>
+               Id.Map.set(
+                 m,
+                 ~key=eph_id,
+                 ~data=Haz3lcore.Refractors.mk_entry(Probe),
+               )
+             );
+        check(
+          bool,
+          "manual Probe counts as probe",
+          true,
+          Haz3lcore.SampleFocusPerform.has_probe(probe_id, z0),
+        );
+        check(
+          bool,
+          "manual Statics does not count as probe",
+          false,
+          Haz3lcore.SampleFocusPerform.has_probe(statics_id, z0),
+        );
+        check(
+          bool,
+          "ephemeral Probe counts as probe",
+          true,
+          Haz3lcore.SampleFocusPerform.has_probe(eph_id, z0),
+        );
+        let measure = n => {
+          let ids = List.init(n, ~f=_ => Id.mk());
+          let ephemerals =
+            List.fold(ids, ~init=Id.Map.empty, ~f=(m, id) =>
+              Id.Map.set(
+                m,
+                ~key=id,
+                ~data=Haz3lcore.Refractors.mk_entry(Probe),
+              )
+            );
+          let z =
+            Haz3lcore.Zipper.init()
+            |> Haz3lcore.Zipper.update_ephemerals(_ => ephemerals)
+            |> Haz3lcore.SampleFocusPerform.set_pending_probe(
+                 ~kind=Fill_gap,
+                 ids,
+               );
+          let info_map =
+            List.fold(ids, ~init=Id.Map.empty, ~f=(m, id) =>
+              Id.Map.set(
+                m,
+                ~key=id,
+                ~data=
+                  Info.Secondary({
+                    id,
+                    cls: Secondary(Whitespace),
+                    sort: Exp,
+                    ctx: Ctx.empty,
+                  }),
+              )
+            );
+          let targets =
+            List.fold(ids, ~init=Id.Map.empty, ~f=(m, id) =>
+              Id.Map.set(m, ~key=id, ~data=Sample.empty_capture_spec)
+            );
+          let t0 = Util.JsUtil.precise_timestamp();
+          for (_ in 1 to 10) {
+            ignore(
+              Haz3lcore.ProbeFocus.resolve_pending_probe_cursor(
+                ~run=Finished(targets),
+                ~autoprobe_mode=All,
+                ~dynamics=Id.Map.empty,
+                ~info_map,
+                z,
+              ),
+            );
+          };
+          Util.JsUtil.precise_timestamp() -. t0;
+        };
+        ignore(measure(100));
+        let t200 = measure(200);
+        let t1200 = measure(1200);
+        check(
+          bool,
+          Printf.sprintf(
+            "linear (n=200: %.1fms, n=1200: %.1fms)",
+            t200,
+            t1200,
+          ),
+          true,
+          Float.(t1200 < 15.0 *. Float.max(0.5, t200)),
+        );
+      },
+    ),
   ],
 );
