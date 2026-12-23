@@ -21,6 +21,7 @@ let tests = (
                     ExpectationMismatch({
                       ana: FTemp.Typ.int(),
                       syn: FTemp.Typ.string(),
+                      written_size: None,
                     }),
                   ]),
                 ),
@@ -63,7 +64,7 @@ let y : Int = id@<Color> in y|};
           |> List.filter_map(
                ~f=
                  fun
-                 | Language.Mark.ExpectationMismatch({syn, _}) => Some(syn)
+                 | Language.Mark.ExpectationMismatch({ syn, _ }) => Some(syn)
                  | _ => None,
              ),
         );
@@ -131,7 +132,7 @@ let y : Int = id@<Color> in y|};
           Language.Id.Map.fold(
             map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
             switch (info) {
-            | Language.Info.InfoTPat({user_term: {term: Var(a), _}, _})
+            | Language.Info.InfoTPat({ user_term: { term: Var(a), _ }, _ })
                 when String.equal(Language.TyVar.written(a), "a") => [
                 id,
                 ...acc,
@@ -143,7 +144,7 @@ let y : Int = id@<Color> in y|};
           Language.Id.Map.fold(
             map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
             switch (info) {
-            | Language.Info.InfoTyp({user_term: {term: Var(a), _}, _})
+            | Language.Info.InfoTyp({ user_term: { term: Var(a), _ }, _ })
                 when String.equal(Language.TyVar.written(a), "a") => [
                 Language.Info.get_binding_site(info),
                 ...acc,

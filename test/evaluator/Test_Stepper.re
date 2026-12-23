@@ -2,9 +2,9 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
-let id = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
+let id_testable = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
 
-let steps = (exp: Exp.t) =>
+let offered_steps = (exp: Exp.t): list(EvaluatorStep.step) =>
   switch (
     EvaluatorStep.get_status(
       ~settings=CoreSettings.on,
@@ -17,13 +17,327 @@ let steps = (exp: Exp.t) =>
   };
 
 let module_bind_steps = (x: string, exp: Exp.t) =>
-  steps(exp)
+  offered_steps(exp)
   |> List.filter(~f=step =>
-       switch (EvaluatorStep.get_step_kind(step)) {
-       | ModuleBind(y) => String.equal(x, y)
-       | _ => false
-       }
+       Transition.equal_step_kind(
+         EvaluatorStep.get_step_kind(step),
+         ModuleBind(x),
+       )
      );
+
+/* The binder sites the types in [exp] name, in order */
+let named_sites = (exp: Exp.t): list(Id.t) => {
+  let sites = ref([]);
+  ignore(
+    Exp.map_term(
+      ~f_typ=
+        (cont, ty: Typ.t) => {
+          switch (ty.term) {
+          | Var(x) =>
+            switch (TyVar.site(x)) {
+            | Some(Binder(site)) => sites := [site, ...sites^]
+            | Some(Builtin | Opened(_))
+            | None => ()
+            }
+          | Unknown(_)
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | List(_)
+          | Arrow(_)
+          | Sum(_)
+          | Prod(_)
+          | ExplicitNonlabel
+          | Label(_)
+          | TupLabel(_)
+          | Parens(_)
+          | Projector(_)
+          | Rec(_)
+          | Poly(_)
+          | ProofOf(_)
+          | ProdProjection(_)
+          | ProdExtension(_)
+          | TypeMember(_)
+          | Sig(_) => ()
+          };
+          cont(ty);
+        },
+      exp,
+    ),
+  );
+  List.rev(sites^);
+};
+
+/* The types written in [exp], outermost first, printed */
+let written_types = (exp: Exp.t): list(string) => {
+  let found = ref([]);
+  ignore(
+    Exp.map_term(
+      ~f_typ=
+        (_, ty: Typ.t) => {
+          found := [Typ.pretty_print(ty), ...found^];
+          ty;
+        },
+      exp,
+    ),
+  );
+  List.rev(found^);
+};
+
+/* The ids of the binders in [exp] a site can name: type patterns, and the
+   value binders paths are rooted at (patterns, module items, signature
+   items) */
+let binders = (exp: Exp.t): list(Id.t) => {
+  let found = ref([]);
+  let add = (rep_id, cont, x) => {
+    found := [rep_id(x), ...found^];
+    cont(x);
+  };
+  ignore(
+    Exp.map_term(
+      ~f_tpat=add(TPat.rep_id),
+      ~f_pat=add(Pat.rep_id),
+      ~f_mod=add(Mod.rep_id),
+      ~f_sig=add(Sig.rep_id),
+      exp,
+    ),
+  );
+  found^;
+};
+
+/* The sites [exp]'s types name that no binder in it has */
+let dangling = (exp: Exp.t): list(Id.t) => {
+  let bound = binders(exp);
+  List.filter(named_sites(exp), ~f=site =>
+    !List.mem(bound, site, ~equal=Id.equal)
+  );
+};
+
+/* The type binder of each type function in [exp], with the binder sites
+   its body's types name, in order. */
+let type_functions = (exp: Exp.t): list((Id.t, list(Id.t))) => {
+  let found = ref([]);
+  ignore(
+    Exp.map_term(
+      ~f_exp=
+        (cont, e: Exp.t) => {
+          switch (e.term) {
+          | TypFun(tp, body, _) =>
+            found := [(TPat.rep_id(tp), named_sites(body)), ...found^]
+          | Fun(_)
+          | FixF(_)
+          | Parens(_)
+          | Projector(_)
+          | Asc(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_)
+          | DynamicErrorHole(_)
+          | Deferral(_)
+          | Undefined
+          | Atom(_)
+          | DrvQuote(_)
+          | ListLit(_)
+          | Constructor(_)
+          | Tuple(_)
+          | Label(_)
+          | ExplicitNonlabel
+          | TupLabel(_)
+          | Dot(_)
+          | LivelitName(_)
+          | Var(_)
+          | Let(_)
+          | Theorem(_)
+          | ProofObject(_)
+          | Forall(_)
+          | TyAlias(_)
+          | Use(_)
+          | Ap(_)
+          | TypAp(_)
+          | DeferredAp(_)
+          | If(_)
+          | Seq(_)
+          | Test(_)
+          | HintedTest(_)
+          | Filter(_)
+          | Closure(_)
+          | Cons(_)
+          | ListConcat(_)
+          | UnOp(_)
+          | BinOp(_)
+          | BuiltinFun(_)
+          | Match(_)
+          | TupleExtension(_)
+          | Module(_)
+          | ModuleExp(_) => ()
+          };
+          cont(e);
+        },
+      exp,
+    ),
+  );
+  List.rev(found^);
+};
+
+let rec step_to_end = (fuel, exp) =>
+  switch (offered_steps(exp)) {
+  | [first, ..._] when fuel > 0 =>
+    EvaluatorStep.take_step(first)
+    |> Option.value_map(~default=exp, ~f=step_to_end(fuel - 1))
+  | _ => exp
+  };
+
+/* The path roots in [exp] written apart from the value binder they name:
+   (written, binder's name) for each */
+let misnamed_roots = (exp: Exp.t): list((string, string)) => {
+  let names = ref([]);
+  let roots = ref([]);
+  ignore(
+    Exp.map_term(
+      ~f_pat=
+        (cont, p: Pat.t) => {
+          Pat.is_var(p)
+          |> Option.iter(~f=x => names := [(Pat.rep_id(p), x), ...names^]);
+          cont(p);
+        },
+      ~f_typ=
+        (cont, ty: Typ.t) => {
+          switch (ty.term) {
+          | ProdProjection({ term: Var(y), _ }, _) =>
+            switch (TyVar.site(y)) {
+            | Some(Binder(site)) =>
+              roots := [(site, TyVar.written(y)), ...roots^]
+            | Some(Builtin | Opened(_))
+            | None => ()
+            }
+          | Unknown(_)
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | Var(_)
+          | List(_)
+          | Arrow(_)
+          | Sum(_)
+          | Prod(_)
+          | ExplicitNonlabel
+          | Label(_)
+          | TupLabel(_)
+          | Parens(_)
+          | Projector(_)
+          | Rec(_)
+          | Poly(_)
+          | ProofOf(_)
+          | ProdProjection(_)
+          | ProdExtension(_)
+          | TypeMember(_)
+          | Sig(_) => ()
+          };
+          cont(ty);
+        },
+      exp,
+    ),
+  );
+  List.filter_map(roots^, ~f=((site, written)) =>
+    switch (List.Assoc.find(names^, site, ~equal=Id.equal)) {
+    | Some(name) when !String.equal(name, written) => Some((written, name))
+    | Some(_)
+    | None => None
+    }
+  );
+};
+
+/* Evaluated and stepped, a program whose result holds two copies of
+   something with binders: no site its types name lacks a binder, no two
+   binders share an id, and the copies name [sites] different binders. */
+let copies_keep_their_binders = (name, ~sites, program) =>
+  test_case(name, `Quick, () => {
+    List.iter(
+      [
+        ("evaluated", parse_and_evaluate(program)),
+        (
+          "stepped",
+          elaborate(parse_exp(program))
+          |> Exp.replace_all_ids
+          |> step_to_end(10),
+        ),
+      ],
+      ~f=((how, result)) => {
+        check(
+          list(id_testable),
+          how ++ ": dangling sites",
+          [],
+          dangling(result),
+        );
+        check(
+          list(id_testable),
+          how ++ ": binders sharing an id",
+          [],
+          List.find_all_dups(binders(result), ~compare=Id.compare),
+        );
+        check(
+          int,
+          how ++ ": the copies name different binders",
+          sites,
+          List.length(
+            List.dedup_and_sort(named_sites(result), ~compare=Id.compare),
+          ),
+        );
+      },
+    )
+  });
+
+/* A step saved with `persist` must be found again in the state that offered
+   it. */
+let check_refreshes_to_itself = (exp: Exp.t, step: EvaluatorStep.step) =>
+  check(
+    option(id_testable),
+    Transition.show_step_kind(EvaluatorStep.get_step_kind(step))
+    ++ " refreshes to itself",
+    Some(EvaluatorStep.get_step_id(step)),
+    EvaluatorStep.refresh_step(
+      ~settings=CoreSettings.on,
+      exp,
+      Environment.empty,
+      EvaluatorStep.persist(step),
+    )
+    |> Option.map(~f=((_, step)) => EvaluatorStep.get_step_id(step)),
+  );
+
+/* Steps `exp` to completion, always taking the first offered step, and calls
+   `on_state(exp, steps)` on every state reached (including the final one)
+   with the steps offered there. Returns the final state. */
+let step_through =
+    (~on_state: (Exp.t, list(EvaluatorStep.step)) => unit, exp: Exp.t): Exp.t => {
+  let rec go = (fuel, exp) => {
+    let steps = offered_steps(exp);
+    on_state(exp, steps);
+    switch (steps) {
+    | [] => exp
+    | [step, ..._] =>
+      if (fuel == 0) {
+        Alcotest.fail("Step limit exceeded");
+      };
+      switch (EvaluatorStep.take_step(step)) {
+      | Some(exp) => go(fuel - 1, exp)
+      | None => Alcotest.fail("take_step failed")
+      };
+    };
+  };
+  go(100, exp);
+};
+
+/* Elaborates `body` under a recursive `fac` whose calls are wrapped in a
+   `pause fac($v)` filter, so the filter sits directly around each redex
+   (#2331). */
+let pause_fac_program = (body: string): Exp.t =>
+  elaborate(
+    parse_exp(
+      {|let fac : Int -> Int =
+          fun n -> if n < 2 then 2 else n * fac(n - 1)
+        in
+        pause fac($v) in
+        |}
+      ++ body,
+    ),
+  );
 
 let tests = (
   "Evaluator.Stepper",
@@ -134,7 +448,7 @@ let tests = (
         switch (module_bind_steps("a", exp)) {
         | [step, ..._] =>
           check(
-            id,
+            id_testable,
             "the item, not the module",
             item_id,
             EvaluatorStep.get_step_id(step),
@@ -151,7 +465,7 @@ let tests = (
       `Quick,
       () => {
         let discard_step = exp =>
-          steps(exp)
+          offered_steps(exp)
           |> List.find(~f=step =>
                switch (EvaluatorStep.get_step_kind(step)) {
                | ModuleDiscardExp => true
@@ -159,7 +473,7 @@ let tests = (
                }
              );
         let rec to_discard = (fuel, exp) =>
-          switch (discard_step(exp), steps(exp)) {
+          switch (discard_step(exp), offered_steps(exp)) {
           | (Some(step), _) => Some((exp, step))
           | (None, [first, ..._]) when fuel > 0 =>
             Option.bind(
@@ -190,7 +504,7 @@ let tests = (
             | _ => None
             };
           check(
-            option(id),
+            option(id_testable),
             "the expression item",
             expression_id,
             Some(EvaluatorStep.get_step_id(step)),
@@ -247,7 +561,7 @@ let tests = (
       `Quick,
       () => {
         let rec go = (fuel, exp) =>
-          switch (steps(exp)) {
+          switch (offered_steps(exp)) {
           | [] => ()
           | [first, ..._] as steps =>
             let rendered =
@@ -289,6 +603,357 @@ let tests = (
             {|{ (); let x = 1 + 1; let y = x * 2 }|},
             {|{ let x = 1 + 1; (); let y = x * 2 }|},
           ],
+        );
+      },
+    ),
+    /* Substitution copies a type function once per mention. Each copy
+       binds its own type variable, and its mentions (the parameter's
+       annotation and the function's type) name that copy's binder: an
+       id-keyed view (jump to binding, highlighting) then stays within one
+       copy. */
+    test_case(
+      "Each copy of a type function has its own binder, linked to its mentions",
+      `Quick,
+      () => {
+        let result =
+          elaborate(
+            parse_exp("let f = typfun t -> fun (x : t) -> x in (f, f)"),
+          )
+          |> Exp.replace_all_ids
+          |> step_to_end(10);
+        switch (type_functions(result)) {
+        | [(first, first_sites), (second, second_sites)] =>
+          check(
+            neg(id_testable),
+            "the copies' binders differ",
+            first,
+            second,
+          );
+          check(
+            list(id_testable),
+            "the first copy's mentions",
+            [first, first],
+            first_sites,
+          );
+          check(
+            list(id_testable),
+            "the second copy's mentions",
+            [second, second],
+            second_sites,
+          );
+        | found =>
+          fail(
+            Printf.sprintf(
+              "expected two type functions, got %d",
+              List.length(found),
+            ),
+          )
+        };
+      },
+    ),
+    /* A copy is re-idded after its closures are expanded, so what they hold
+       is re-idded with it (#2493/F31) */
+    test_case(
+      "A module's type mentions stay linked through its closures", `Quick, () =>
+      check(
+        list(id_testable),
+        "dangling sites",
+        [],
+        dangling(
+          parse_and_evaluate(
+            "let m = { type T = Int; let f = fun (x : T) -> x; let g = fun (y : Int) -> f(y) } in fun (u : Int) -> m",
+          ),
+        ),
+      )
+    ),
+    /* A path's root names a value binder, which moves with its copy too
+       (#2493/F32) */
+    copies_keep_their_binders(
+      "Each copy's path roots name its own value binder",
+      ~sites=2,
+      "let f = fun (m : { ? }) -> fun (x : m.T) -> x in (f, f)",
+    ),
+    /* A value used twice is copied, closure or not (#2493/F34) */
+    copies_keep_their_binders(
+      "Each copy of a module has its own type binder",
+      ~sites=2,
+      "let m = { type T = Int; let f = fun (x : T) -> x } in (m, m)",
+    ),
+    /* Unrolling a recursive function puts a copy of it under its own
+       binders, which substitution renames away from capture (m to m'). A
+       path rooted at a renamed binder still names it, and reads as it:
+       `m'.T`, not the outer `m.T` */
+    test_case(
+      "A path rooted at a binder renamed away from capture follows it",
+      `Quick,
+      () => {
+        /* The renamed binder keeps its ids, so no two binders may share one;
+           and a nested path (m.N.T) is renamed at its root */
+        let check_result = (how, result) => {
+          check(
+            list(id_testable),
+            how ++ ": binders sharing an id",
+            [],
+            List.find_all_dups(binders(result), ~compare=Id.compare),
+          );
+          check(
+            list(id_testable),
+            how ++ ": dangling sites",
+            [],
+            dangling(result),
+          );
+          check(
+            list(pair(string, string)),
+            how ++ ": roots written apart from their binders",
+            [],
+            misnamed_roots(result),
+          );
+        };
+        List.iter(
+          [
+            "let f = fun (m : { ? }) -> fun (x : m.T) -> if false then f(m)(x) else x in f",
+            "let f = fun (m : { ? }) -> fun (x : m.N.T) -> if false then f(m)(x) else x in f",
+          ],
+          ~f=program => {
+            check_result(
+              program ++ ", evaluated",
+              parse_and_evaluate(program),
+            );
+            check_result(
+              program ++ ", stepped",
+              elaborate(parse_exp(program))
+              |> Exp.replace_all_ids
+              |> step_to_end(10),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "A path rooted at a module parameter a call consumed reads as the module's member",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          (
+            "let m = { type T = Bool } in (fun (m : { ? }) -> fun (x : m.T) -> x)({ type T = Int })",
+            "Int",
+          ),
+          (
+            "(fun (m : { ? }) -> fun (x : m.T) -> x)({ type T = Int })",
+            "Int",
+          ),
+          /* Elaboration has already written U's definition out */
+          (
+            "(fun (m : { ? }) -> fun (x : m.U) -> x)({ type T = Int; type U = T -> T })",
+            "Int -> Int",
+          ),
+          /* A value with no such member, or no module at all: unknown, as
+             statics reads the path */
+          ("(fun (m : { ? }) -> fun (x : m.T) -> x)({ let y = 2 })", "?"),
+          ("(fun (m : ?) -> fun (x : m.T) -> x)(5)", "?"),
+          (
+            "(fun (m : { ? }) -> fun (x : m.N.T) -> x)({ module N = { let z = 1 } })",
+            "?",
+          ),
+          ("(fun (m : { ? }) -> fun (x : m.N.T) -> x)({ let y = 2 })", "?"),
+          /* A type and a sub-module of one name: the last label names the
+             type, one before it the sub-module, as statics reads them */
+          (
+            "(fun (m : { ? }) -> fun (x : m.N) -> x)({ type N = Int; module N = { type S = Bool } })",
+            "Int",
+          ),
+          (
+            "(fun (m : { ? }) -> fun (x : m.N.S) -> x)({ type N = Int; module N = { type S = Bool } })",
+            "Bool",
+          ),
+          /* A label of a member's tuple type still projects */
+          (
+            "(fun (m : { ? }) -> fun (x : m.P.a) -> x)({ type P = (a=Int, b=Bool) })",
+            "(a=Int, b=Bool).a",
+          ),
+          /* A label the member's type does not have: unknown, as statics
+             reads the projection */
+          (
+            "(fun (m : { ? }) -> fun (x : m.P.b) -> x)({ type P = Int })",
+            "?",
+          ),
+          (
+            "(fun (m : { ? }) -> fun (x : m.P.c) -> x)({ type P = (a=Int, b=Bool) })",
+            "?",
+          ),
+          /* A member whose type is a signature: its type member projects,
+             a label it lacks is unknown */
+          (
+            "(fun (m : { ? }) -> fun (x : m.P.Q) -> x)({ type P = { type Q = Int } })",
+            "{ type Q = Int }.Q",
+          ),
+          (
+            "(fun (m : { ? }) -> fun (x : m.P.R) -> x)({ type P = { type Q = Int } })",
+            "?",
+          ),
+          (
+            "(fun (m : { ? }) -> fun (x : m.N.S) -> x)({ module N = { type S = Int } })",
+            "Int",
+          ),
+        ],
+        ~f=((program, expected)) =>
+        List.iter(
+          [
+            ("evaluated", parse_and_evaluate(program)),
+            (
+              "stepped",
+              elaborate(parse_exp(program))
+              |> Exp.replace_all_ids
+              |> step_to_end(10),
+            ),
+          ],
+          ~f=((how, result)) => {
+            let how = program ++ ", " ++ how;
+            check(
+              list(id_testable),
+              how ++ ": dangling sites",
+              [],
+              dangling(result),
+            );
+            check(
+              list(string),
+              how ++ ": the types written",
+              [expected, "?"],
+              written_types(result),
+            );
+          },
+        )
+      )
+    ),
+    /* A type application copies the type for each mention, all ids shared
+       (#2493/F36) */
+    copies_keep_their_binders(
+      "Each copy of a signature a type application makes has its own binder",
+      ~sites=0,
+      "let id = typfun A -> fun (x : (A, A)) -> x in id@<{ type T = Int; let x : T }>",
+    ),
+    /* #2331: a `pause` filter directly around a redex made
+       EvaluatorStep.persist raise "exp_idx: e1 not found in e2", crashing
+       the stepper. Every step offered along the way must persist and
+       refresh back to itself. */
+    test_case(
+      "Steps under a pause filter persist and refresh (#2331)", `Quick, () => {
+      check(
+        dhexp_typ,
+        "fac(3) = 12",
+        parse_exp("12"),
+        step_through(
+          ~on_state=
+            (exp, steps) =>
+              List.iter(steps, ~f=check_refreshes_to_itself(exp)),
+          pause_fac_program("fac(3)"),
+        ),
+      )
+    }),
+    /* `nth_exp` must invert `exp_idx` for every subexpression, including
+       equal-up-to-wrapper occurrences (siblings, and a `pause` filter
+       directly around a redex, #2331). Checked on every state along the
+       evaluation of a program with a `pause` filter. */
+    test_case(
+      "nth_exp inverts exp_idx on every subexpression (#2331)",
+      `Quick,
+      () => {
+        let check_all = (e: Exp.t) => {
+          let subs = ref([]);
+          let _ =
+            Exp.map_term(
+              ~f_exp=
+                (cont, sub) => {
+                  subs := [sub, ...subs^];
+                  cont(sub);
+                },
+              e,
+            );
+          List.iter(subs^, ~f=sub =>
+            check(
+              bool,
+              "nth_exp (exp_idx sub e) returns sub",
+              true,
+              switch (ProofHacks.nth_exp(sub, ProofHacks.exp_idx(sub, e), e)) {
+              | Some(found) => Id.equal(Exp.rep_id(found), Exp.rep_id(sub))
+              | None => false
+              },
+            )
+          );
+        };
+        let _ =
+          step_through(
+            ~on_state=(exp, _) => check_all(exp),
+            pause_fac_program("fac(3) + fac(3)"),
+          );
+        ();
+      },
+    ),
+    /* Issue #2790: substituting into a mismatched annotation leaves the
+       copied term under an Asc wrapper that equals it up to ascriptions.
+       Every offered step must still persist and refresh to itself. */
+    test_case(
+      "Steps inside a substituted ascription persist",
+      `Quick,
+      () => {
+        let exp = elaborate(parse_exp("let x : Bool = 1 + 1 in x"));
+        let exp =
+          switch (
+            List.find(
+              ~f=
+                (step: EvaluatorStep.step) =>
+                  String.equal(
+                    Transition.stepper_justification(
+                      EvaluatorStep.get_step_kind(step),
+                    ),
+                    Transition.stepper_justification(LetBind("x")),
+                  ),
+              offered_steps(exp),
+            )
+            |> Option.bind(~f=EvaluatorStep.take_step)
+          ) {
+          | Some(exp) => exp
+          | None => fail("expected a LetBind(x) step")
+          };
+        let steps = offered_steps(exp);
+        check(bool, "steps are offered", false, List.is_empty(steps));
+        List.iter(steps, ~f=check_refreshes_to_itself(exp));
+      },
+    ),
+    /* exp_idx and nth_exp must stay inverse on nested occurrences: in
+       `(1 : Int) : Int`, both ascriptions, the parentheses and the literal
+       all equal `1` up to ascriptions, and are indexed in pre-order. */
+    test_case(
+      "exp_idx and nth_exp round-trip on nested ascriptions",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let literal = Exp.int(1);
+        let inner = Exp.asc(literal, Typ.int());
+        let parens = Exp.parens(inner);
+        let root = Exp.asc(parens, Typ.int());
+        let pre_order = [root, parens, inner, literal];
+        let nth_id = i =>
+          ProofHacks.nth_exp(literal, i, root)
+          |> Option.map(~f=Language.Exp.rep_id);
+        List.iteri(
+          pre_order,
+          ~f=(i, node) => {
+            check(int, "exp_idx", i, ProofHacks.exp_idx(node, root));
+            check(
+              option(id_testable),
+              "nth_exp returns the same node",
+              Some(Language.Exp.rep_id(node)),
+              nth_id(i),
+            );
+          },
+        );
+        check(
+          option(id_testable),
+          "there are no other occurrences",
+          None,
+          nth_id(List.length(pre_order)),
         );
       },
     ),

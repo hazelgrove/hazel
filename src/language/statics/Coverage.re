@@ -7,7 +7,7 @@
 open Util;
 
 module Constraint = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Truth
     | Hole(option(t))
@@ -30,13 +30,18 @@ module Constraint = {
     fun
     | Truth => true
     | Tuple(cs) => List.for_all(~f=is_irrefutable, cs)
-    | _ => false;
+    | Hole(_)
+    | BigInt(_)
+    | SInt(_)
+    | Float(_)
+    | String(_)
+    | Ap(_) => false;
 };
 
 module Ctr = {
   module M = {
     // Ctrs are Constructors equipped with arities and a status.
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = {
       ctr: Constructor.t,
       num_args: int,
@@ -45,8 +50,8 @@ module Ctr = {
 
     let compare =
         (
-          {ctr: _, num_args: _, string_key: string_key1},
-          {ctr: _, num_args: _, string_key: string_key2},
+          { ctr: _, num_args: _, string_key: string_key1 },
+          { ctr: _, num_args: _, string_key: string_key2 },
         ) =>
       String.compare(string_key1, string_key2);
 
@@ -72,10 +77,24 @@ module Ctr = {
   let num_args_of = (ctr: t): int => ctr.num_args;
 
   // Ctrs for primitive types
-  // Names here should not be anotherwise valid sum type constructor names.
+  /* Names here should not be otherwise valid sum type constructor names.
+     The prefixes keep primitive keys apart: a double quote for strings, f for
+     floats; ints are bare numerals. */
   let of_int = n => mk(Bigint.to_string(n), 0);
   let of_sint = n => mk(string_of_int(n), 0);
-  let of_float = x => mk(string_of_float(x), 0);
+  /* Keyed by `FloatUtil.bits`, as `Atom.same` compares floats; the "f"
+     matters since 0.0 has bits 0. `float_of_ctr` inverts it, with `None`
+     for any ctr it didn't make: one without the "f" prefix, with a payload
+     that isn't an int64, or with one `of_float` wouldn't write (e.g. "f007",
+     "f+5", "f0x10", which `Int64.of_string` accepts) or with arguments. So
+     it checks the payload re-encodes to exactly `ctr`. */
+  let of_float_bits = bits => mk("f" ++ Int64.to_string(bits), 0);
+  let of_float = x => of_float_bits(FloatUtil.bits(x));
+  let float_of_ctr = (ctr): option(float) =>
+    String.chop_prefix(ctr.ctr, ~prefix="f")
+    |> Option.bind(~f=Stdlib.Int64.of_string_opt)
+    |> Option.filter(~f=bits => compare(of_float_bits(bits), ctr) == 0)
+    |> Option.map(~f=Int64.float_of_bits);
   let of_string = s => mk("\"" ++ s, 0); // don't need closing quote, just need to distinguish from others
   let tuple_ctr = n => mk("tuple", n);
   let nil_ctr = mk("nil", 0);
@@ -86,27 +105,26 @@ module Ctr = {
   // used when not all constructors have been seen to handle the unseen cases when a wildcard appears
   let default_ctr = mk("_", 0);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type arity = list(Typ.t);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type all_ctrs =
     | Unknown
     | Infinite
     | Finite(Map.t(arity));
 
-  let arity_of = (ctr, all_ctrs: all_ctrs): arity =>
+  let arity_of = (ctr, all_ctrs: all_ctrs): arity => {
+    let unknown_arity = () =>
+      List.init(ctr.num_args, ~f=_ => Unknown(Internal) |> Typ.temp);
     switch (all_ctrs) {
-    | Unknown =>
-      List.init(ctr.num_args, ~f=_ => Unknown(Internal) |> Typ.temp)
-    | Infinite =>
-      List.init(ctr.num_args, ~f=_ => Unknown(Internal) |> Typ.temp)
+    | Unknown
+    | Infinite => unknown_arity()
     | Finite(all_ctrs) =>
-      switch (Map.find(all_ctrs, ctr)) {
-      | Some(arity) => arity
-      | None => List.init(ctr.num_args, ~f=_ => Unknown(Internal) |> Typ.temp)
-      }
+      Map.find(all_ctrs, ctr)
+      |> Option.value_or_thunk(~default=unknown_arity)
     };
+  };
 
   let rec all_ctrs_of_typ = (~rec_count=0, ty: Typ.t): all_ctrs => {
     if (rec_count > 1000) {
@@ -182,20 +200,20 @@ module Ctr = {
   };
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type redundant_rows = list(int);
 
 module Matrix = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type col = Constraint.t;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type row = {
     idx: int, // retaining row index from original matrix when constructing submatrices
     cols: list(col),
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = list(row);
 
   let of_constraints = (xis: list(Constraint.t)): t => {
@@ -223,7 +241,7 @@ module Seen = {
   type t = {
     seen_ints: Bigint.Set.t,
     seen_sints: Int.Set.t,
-    seen_floats: Float.Set.t,
+    seen_floats: Int64.Set.t, // by `FloatUtil.bits`: -0.0 is not 0.0
     seen_strings: String.Set.t,
     seen_ctrs: Ctr.Set.t,
     seen_all_ctrs: bool,
@@ -235,7 +253,7 @@ module Seen = {
   let init: t = {
     seen_ints: Bigint.Set.empty,
     seen_sints: Int.Set.empty,
-    seen_floats: Float.Set.empty,
+    seen_floats: Int64.Set.empty,
     seen_strings: String.Set.empty,
     seen_ctrs: Ctr.Set.empty,
     seen_all_ctrs: false,
@@ -246,9 +264,9 @@ module Seen = {
 };
 
 module type UnseenPatternList = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type pat_t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t;
 
   let empty: t;
@@ -281,13 +299,13 @@ module type UnseenPatternList = {
 module UnseenPatternList: UnseenPatternList = {
   open IdTagged.FreshGrammar.Pat;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type pat_t = Grammar.pat_t(IdTagged.IdTag.t);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {pat: list(pat_t)};
 
-  let empty = {pat: []};
+  let empty = { pat: [] };
 
   let is_empty = unseen_pat => {
     switch (unseen_pat.pat) {
@@ -326,7 +344,7 @@ module UnseenPatternList: UnseenPatternList = {
           cons_pat_t(
             // absorb the args of the constructor
             ap(pat_ctr, hd),
-            {pat: tl},
+            { pat: tl },
           )
         };
       };
@@ -346,7 +364,7 @@ module UnseenPatternList: UnseenPatternList = {
 
       let (first_n, tl) = partition_first_n(num_elts, pat_list, []);
 
-      cons_pat_t(tuple(List.rev(first_n)), {pat: tl});
+      cons_pat_t(tuple(List.rev(first_n)), { pat: tl });
     | TupLabel(label_pos, _) =>
       // associate the tuple's labels to element in the unseen list
       switch (IdTagged.term_of(label_pos)) {
@@ -355,7 +373,7 @@ module UnseenPatternList: UnseenPatternList = {
         | [] =>
           cons_pat_t(wild(), unseen_pattern) |> cons_pat_t(label(pat_label))
         | [hd, ...tl] =>
-          cons_pat_t(tup_label(label(pat_label), hd), {pat: tl})
+          cons_pat_t(tup_label(label(pat_label), hd), { pat: tl })
         }
       // No label (e.g. label_pos is EmptyHole) — skip this column.
       | _ => unseen_pattern
@@ -377,7 +395,7 @@ module UnseenPatternList: UnseenPatternList = {
             | _ => cons(wild(), hd)
             };
 
-          cons_pat_t(cons, {pat: tl});
+          cons_pat_t(cons, { pat: tl });
         }
       | _ => cons_pat_t(wild(), unseen_pattern)
       }
@@ -408,8 +426,9 @@ module UnseenPatternList: UnseenPatternList = {
       )
     | Atom(Float) =>
       cons_pat_t(
-        try(float(float_of_string(ctr.ctr))) {
-        | _ => wild()
+        switch (Ctr.float_of_ctr(ctr)) {
+        | Some(x) => float(x)
+        | None => wild() // not a float ctr: show a wildcard, as for Int
         },
         unseen_pattern,
       )
@@ -471,7 +490,7 @@ module UnseenPatternList: UnseenPatternList = {
     // be packaged into a tuple
     let unseen_pattern_list =
       switch (unseen_pattern.pat) {
-      | [_, ...tl] when Ctr.num_args_of(col_ctr) > 0 => {pat: tl}
+      | [_, ...tl] when Ctr.num_args_of(col_ctr) > 0 => { pat: tl }
       | _ => unseen_pattern
       };
 
@@ -533,7 +552,7 @@ module UnseenPatternList: UnseenPatternList = {
           // when the user is performing actions, unseen_pattern may be empty
           switch (pat_list) {
           | [] => cons_ctr(unseen_ctr, col_type, unseen_pattern)
-          | [_, ...tl] => cons_ctr(unseen_ctr, col_type, {pat: tl})
+          | [_, ...tl] => cons_ctr(unseen_ctr, col_type, { pat: tl })
           };
         } else {
           cons_ctr(unseen_ctr, col_type, unseen_pattern);
@@ -560,7 +579,7 @@ module UnseenPatternList: UnseenPatternList = {
       cons_ctr(first_unused_sint(0), col_type, unseen_pattern);
     | Atom(Float) =>
       let rec first_unused_float = n => {
-        Set.mem(seen_in_col.seen_floats, n)
+        Set.mem(seen_in_col.seen_floats, FloatUtil.bits(n))
           ? first_unused_float(n +. 1.) : Ctr.of_float(n);
       };
 
@@ -626,7 +645,7 @@ module UnseenPatternList: UnseenPatternList = {
           // a new argument. So, discard the existing arg
           switch (pat_list) {
           | [] => cons_wild(unseen_pattern)
-          | [_, ...tl] => cons_wild({pat: tl})
+          | [_, ...tl] => cons_wild({ pat: tl })
           };
         }
       }
@@ -725,10 +744,10 @@ module Submatrices = {
         }
       | [Float(x), ..._] => {
           ...seen,
-          seen_floats: seen.seen_floats |> Set.add(_, x),
+          seen_floats: seen.seen_floats |> Set.add(_, FloatUtil.bits(x)),
           first_col_redundant_rows:
             add_redundant_row_if(
-              Set.mem(seen.seen_floats, x) || seen.seen_truth,
+              Set.mem(seen.seen_floats, FloatUtil.bits(x)) || seen.seen_truth,
               row.idx,
               seen.first_col_redundant_rows,
             ),
@@ -952,7 +971,7 @@ module Submatrices = {
                )
             |> update_ctrs_with_truth(
                  ctr_set_of_list(
-                   elt => {Ctr.of_float(elt)},
+                   Ctr.of_float_bits,
                    Set.to_list(seen_floats),
                  ),
                )
@@ -995,7 +1014,7 @@ module Submatrices = {
   };
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type result = {
   is_exhaustive: bool,
   unseen_pattern: UnseenPatternList.t,
@@ -1003,7 +1022,7 @@ type result = {
 };
 
 module type CheckMatrix = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type exhaustiveness =
     | Exhaustive
     | Inexhaustive(Any.t);
@@ -1017,7 +1036,7 @@ module type CheckMatrix = {
 };
 
 module CheckMatrix: CheckMatrix = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type exhaustiveness =
     | Exhaustive
     | Inexhaustive(Any.t);
@@ -1107,7 +1126,7 @@ module CheckMatrix: CheckMatrix = {
         {
           is_exhaustive: true,
           unseen_pattern: UnseenPatternList.empty,
-          redundant_rows: List.init(List.length(m), ~f=i => i),
+          redundant_rows: List.range(0, List.length(m)),
         }
       | all_ctrs =>
         let Submatrices.{
@@ -1197,7 +1216,7 @@ module CheckMatrix: CheckMatrix = {
 
   // IMPORTANT: ty should already be fully normalized.
   let check = (xis: list(Constraint.t), ty: Typ.t): t => {
-    let {is_exhaustive, unseen_pattern, redundant_rows} =
+    let { is_exhaustive, unseen_pattern, redundant_rows } =
       check_matrix(Matrix.of_constraints(xis), [ty]);
     {
       exhaustiveness:

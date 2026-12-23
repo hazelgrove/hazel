@@ -10,7 +10,7 @@ let member_tests = {
   let stuck = F.Mod.mod_let(F.Pat.var("a"), F.Exp.empty_hole());
   let member_name = (items, name) =>
     switch (Mod.member(items, name)) {
-    | Some({term: Var(x), _}) => Some(x)
+    | Some({ term: Var(x), _ }) => Some(x)
     | Some(_)
     | None => None
     };

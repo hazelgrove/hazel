@@ -273,6 +273,32 @@ let test_sealing_keeps_shadowed_type_mention =
     )
   );
 
+/* Sealing puts a dropped type item's definition into the mentions that
+   named it, and no others (2493/F22): not a sub-module's own type of the
+   same name, nor a value bound outside the module. */
+let sealing_leaves_type_mentions_it_did_not_drop = (name, program) =>
+  test_case(name, `Quick, () =>
+    check(int, "errors in the sealed value", 0, value_errors(program))
+  );
+
+let test_sealing_leaves_sub_module_types =
+  sealing_leaves_type_mentions_it_did_not_drop(
+    "Sealing leaves a sub-module's own type of a dropped type's name",
+    {|let n = { type B = Bool; let g = fun (y : B) -> y } in ({ type B = Int; module N = n; type B = String } : { module N : { type B = Bool; let g : Bool -> Bool }; type B = String })|},
+  );
+
+let test_sealing_leaves_sub_module_types_under_a_hole =
+  sealing_leaves_type_mentions_it_did_not_drop(
+    "Sealing with a hole signature leaves a sub-module's own type",
+    {|let n = { type B = Bool; let g = fun (y : B) -> y } in ({ type B = Int; module N = n; type B = String } : { type B = String; ? })|},
+  );
+
+let test_sealing_leaves_outside_values =
+  sealing_leaves_type_mentions_it_did_not_drop(
+    "Sealing leaves a value bound outside the module",
+    {|type B = Bool in let fn = fun (y : B) -> y in ({ type B = Int; let f = fn; type B = String } : { type B = String; let f : Bool -> Bool })|},
+  );
+
 /* The annotation `f` prints with in [printed], the sealed result of
    [sealing_shadowed_type_program]: what the last parenthesis before the
    arrow holds. */
@@ -525,7 +551,7 @@ let check_module_steps = code => {
       Haz3lcore.ErrorPrint.all(map),
     );
     switch (Statics.Map.lookup_exp(Exp.rep_id(e), map)) {
-    | Some({ana, elab_syn_ty: ty, ctx, _}) =>
+    | Some({ ana, elab_syn_ty: ty, ctx, _ }) =>
       Typ.match_synswitch(ana, ty) |> Typ.normalize(ctx) |> Typ.all_ids_temp
     | None => fail("missing root type")
     };
@@ -582,7 +608,7 @@ let retained_module_property =
       ~print=Fn.id,
       rs => {
         let n = QCheck.Gen.int_bound(100, rs);
-        QCheck.Gen.oneofl(retained_module_programs(n), rs);
+        QCheck.Gen.oneof_list(retained_module_programs(n), rs);
       },
     ),
     code => {
@@ -711,6 +737,9 @@ let tests = (
     test_pattern_binding_sealed,
     test_sealing_hole_item,
     test_sealing_keeps_shadowed_type_mention,
+    test_sealing_leaves_sub_module_types,
+    test_sealing_leaves_sub_module_types_under_a_hole,
+    test_sealing_leaves_outside_values,
     test_sealed_value_prints_shadowed_type_apart_from_member,
     test_sealing_inlines_chained_local_aliases,
     test_sealing_keeps_exposed_type_name,

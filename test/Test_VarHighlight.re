@@ -11,12 +11,21 @@ let parse_exp = (s: string) =>
   | None => fail("Failed to parse: " ++ s)
   };
 
+/* The first reference found, failing the test (naming what was looked for)
+   when there is none. */
+let first = (what: string, refs: list('a)): 'a =>
+  switch (refs) {
+  | [] => fail("found no " ++ what)
+  | [r, ..._] => r
+  };
+
 /* Build info_map and find all InfoExp Var entries with the given name */
 let find_var_refs =
     (info_map: Statics.Map.t, name: string): list((Id.t, Info.t)) =>
   Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (info) {
-    | InfoExp({user_term: {term: Var(n), _}, _}) when String.equal(n, name) => [
+    | InfoExp({ user_term: { term: Var(n), _ }, _ })
+        when String.equal(n, name) => [
         (id, info),
         ...acc,
       ]
@@ -34,7 +43,7 @@ let find_var_binding =
     | Some(_) => acc
     | None =>
       switch (info) {
-      | InfoPat({user_term: {term: Var(n), _}, _})
+      | InfoPat({ user_term: { term: Var(n), _ }, _ })
           when String.equal(n, name) =>
         Some((id, info))
       | _ => None
@@ -51,7 +60,7 @@ let find_tvar_binding =
     | Some(_) => acc
     | None =>
       switch (info) {
-      | InfoTPat({user_term: {term: Var(n), _}, _})
+      | InfoTPat({ user_term: { term: Var(n), _ }, _ })
           when String.equal(TyVar.written(n), name) =>
         Some((id, info))
       | _ => None
@@ -59,14 +68,14 @@ let find_tvar_binding =
     }
   );
 
-/* Find InfoTyp Var entries for type variable references */
+/* Find InfoTyp Var entries for type variable references, as the payload */
 let find_tvar_refs =
-    (info_map: Statics.Map.t, name: string): list((Id.t, Info.t)) =>
+    (info_map: Statics.Map.t, name: string): list((Id.t, Info.typ)) =>
   Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (info) {
-    | InfoTyp({user_term: {term: Var(n), _}, _})
+    | InfoTyp({ user_term: { term: Var(n), _ }, _ } as ti)
         when String.equal(TyVar.written(n), name) => [
-        (id, info),
+        (id, ti),
         ...acc,
       ]
     | _ => acc
@@ -88,8 +97,7 @@ let test_let_ref_to_binding =
       let exp = parse_exp("let x = 1 in x");
       let info_map = statics(exp);
       let refs = find_var_refs(info_map, "x");
-      check(bool, "found x reference", true, List.length(refs) >= 1);
-      let (_, ref_info) = List.hd_exn(refs);
+      let (_, ref_info) = first("x reference", refs);
       let ids = highlight_ids(info_map, ref_info);
       /* Should include the binding site */
       let binding = find_var_binding(info_map, "x");
@@ -191,8 +199,7 @@ let test_match_ref_to_binding =
       let exp = parse_exp("case 1 | x => x end");
       let info_map = statics(exp);
       let refs = find_var_refs(info_map, "x");
-      check(bool, "found x reference", true, List.length(refs) >= 1);
-      let (_, ref_info) = List.hd_exn(refs);
+      let (_, ref_info) = first("x reference", refs);
       let ids = highlight_ids(info_map, ref_info);
       let (binding_id, _) =
         Option.value_exn(find_var_binding(info_map, "x"));
@@ -209,15 +216,14 @@ let test_shadowing =
       let info_map = statics(exp);
       /* The reference x should resolve to the inner binding */
       let refs = find_var_refs(info_map, "x");
-      check(bool, "found x reference", true, List.length(refs) >= 1);
-      let (_, ref_info) = List.hd_exn(refs);
+      let (_, ref_info) = first("x reference", refs);
       let ids = highlight_ids(info_map, ref_info);
       /* Should highlight exactly 1 binding (the inner one) */
       let bindings =
         Id.Map.fold(
           info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
           switch (info) {
-          | InfoPat({user_term: {term: Var("x"), _}, _})
+          | InfoPat({ user_term: { term: Var("x"), _ }, _ })
               when has_id(ids, id) => [
               id,
               ...acc,
@@ -292,9 +298,8 @@ let test_tvar_ref_to_binding =
       let exp = parse_exp("type T = Int in let x : T = 1 in x");
       let info_map = statics(exp);
       let tvar_refs = find_tvar_refs(info_map, "T");
-      check(bool, "found T reference", true, List.length(tvar_refs) >= 1);
-      let (_, ref_info) = List.hd_exn(tvar_refs);
-      let ids = highlight_ids(info_map, ref_info);
+      let (_, ref_ti) = first("T reference", tvar_refs);
+      let ids = highlight_ids(info_map, Info.InfoTyp(ref_ti));
       let binding = find_tvar_binding(info_map, "T");
       check(bool, "found T binding", true, binding != None);
       let (binding_id, _) = Option.value_exn(binding);
@@ -335,12 +340,12 @@ let find_ctr_refs =
     (info_map: Statics.Map.t, name: string): list((Id.t, Info.t)) =>
   Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (info) {
-    | InfoExp({user_term: {term: Constructor(n, _), _}, _})
+    | InfoExp({ user_term: { term: Constructor(n, _), _ }, _ })
         when String.equal(n, name) => [
         (id, info),
         ...acc,
       ]
-    | InfoPat({user_term: {term: Constructor(n, _), _}, _})
+    | InfoPat({ user_term: { term: Constructor(n, _), _ }, _ })
         when String.equal(n, name) => [
         (id, info),
         ...acc,
@@ -359,7 +364,7 @@ let find_ctr_def =
     | None =>
       switch (info) {
       | InfoTyp({
-          user_term: {term: Var(n), _},
+          user_term: { term: Var(n), _ },
           expects: ConstructorExpected(_, _),
           _,
         })
@@ -378,8 +383,7 @@ let test_ctr_ref_to_def =
       let exp = parse_exp("type T = A + B in let x : T = A in x");
       let info_map = statics(exp);
       let refs = find_ctr_refs(info_map, "A");
-      check(bool, "found A reference", true, List.length(refs) >= 1);
-      let (_, ref_info) = List.hd_exn(refs);
+      let (_, ref_info) = first("A reference", refs);
       let ids = highlight_ids(info_map, ref_info);
       /* Should highlight the constructor definition site */
       let def = find_ctr_def(info_map, "A");
@@ -399,10 +403,8 @@ let test_ctr_distinct_defs =
       let info_map = statics(exp);
       let a_refs = find_ctr_refs(info_map, "A");
       let b_refs = find_ctr_refs(info_map, "B");
-      check(bool, "found A ref", true, List.length(a_refs) >= 1);
-      check(bool, "found B ref", true, List.length(b_refs) >= 1);
-      let (_, a_info) = List.hd_exn(a_refs);
-      let (_, b_info) = List.hd_exn(b_refs);
+      let (_, a_info) = first("A ref", a_refs);
+      let (_, b_info) = first("B ref", b_refs);
       let a_ids = highlight_ids(info_map, a_info);
       let b_ids = highlight_ids(info_map, b_info);
       let a_def = find_ctr_def(info_map, "A");
@@ -528,8 +530,7 @@ let test_ctr_pat_in_case =
               },
           all_refs,
         );
-      check(bool, "found expr A ref", true, List.length(expr_refs) >= 1);
-      let (expr_ref_id, expr_ref_info) = List.hd_exn(expr_refs);
+      let (expr_ref_id, expr_ref_info) = first("expr A ref", expr_refs);
       let expr_ids = highlight_ids(info_map, expr_ref_info);
       List.iter(
         ~f=
@@ -543,6 +544,87 @@ let test_ctr_pat_in_case =
               );
             },
         all_refs,
+      );
+    },
+  );
+
+let test_ctr_def_named_like_its_type =
+  test_case(
+    "Constructor: definition sharing its type's name is not a type reference",
+    `Quick,
+    () => {
+      let exp =
+        parse_exp("type Foo = Foo(Int) + Bar in let v : Foo = Foo(3) in v");
+      let info_map = statics(exp);
+      let (_, ctr_def_info) =
+        Option.value_exn(find_ctr_def(info_map, "Foo"));
+      let (tpat_id, _) =
+        Option.value_exn(find_tvar_binding(info_map, "Foo"));
+      check(
+        option(string),
+        "constructor definition has no binding site",
+        None,
+        Info.get_binding_site(ctr_def_info) |> Option.map(~f=Id.to_string),
+      );
+      let ctr_ids = highlight_ids(info_map, ctr_def_info);
+      let (ctr_ref_id, _) = List.hd_exn(find_ctr_refs(info_map, "Foo"));
+      check(bool, "def highlights use", true, has_id(ctr_ids, ctr_ref_id));
+      check(
+        bool,
+        "def doesn't highlight alias",
+        false,
+        has_id(ctr_ids, tpat_id),
+      );
+      /* The annotation `Foo` refers to the alias, not the constructor.
+       * `Foo(Int)` has several ids, each with its own entry for the
+       * definition, and map order varies with how many ids earlier tests
+       * minted: tell definition from annotation by the info, not the id. */
+      let (ctr_defs, anns) =
+        List.partition_tf(
+          ~f=((_, ti)) => Info.typ_is_constructor_expected(ti),
+          find_tvar_refs(info_map, "Foo"),
+        );
+      let (_, ann_ti) = first("Foo annotation", anns);
+      let ann_ids = highlight_ids(info_map, Info.InfoTyp(ann_ti));
+      check(
+        bool,
+        "alias use highlights alias",
+        true,
+        has_id(ann_ids, tpat_id),
+      );
+      check(
+        bool,
+        "alias use doesn't highlight constructor",
+        false,
+        List.exists(~f=((id, _)) => has_id(ann_ids, id), ctr_defs),
+      );
+    },
+  );
+
+let test_bare_ctr_def_named_like_its_type =
+  test_case(
+    "Constructor: bare definition sharing its type's name is not a type reference",
+    `Quick,
+    () => {
+      let exp = parse_exp("type Foo = Foo + Bar in let v : Foo = Foo in v");
+      let info_map = statics(exp);
+      let defs =
+        List.filter(
+          ~f=((_, ti)) => Info.typ_is_constructor_expected(ti),
+          find_tvar_refs(info_map, "Foo"),
+        );
+      check(bool, "found bare constructor definition", true, defs != []);
+      List.iter(
+        ~f=
+          ((_, ti)) =>
+            check(
+              option(string),
+              "bare constructor definition has no binding site",
+              None,
+              Info.get_binding_site(Info.InfoTyp(ti))
+              |> Option.map(~f=Id.to_string),
+            ),
+        defs,
       );
     },
   );
@@ -565,5 +647,7 @@ let tests = (
     test_ctr_def_to_uses,
     test_ctr_ref_to_siblings,
     test_ctr_pat_in_case,
+    test_ctr_def_named_like_its_type,
+    test_bare_ctr_def_named_like_its_type,
   ],
 );
