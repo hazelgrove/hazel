@@ -309,19 +309,10 @@ let arrange =
     List.map(n, ~f=((f', k)) => (f', Poly.equal(f, f') ? k - 1 : k));
   /* Fills the places in order, each with the first entry of those that leave
      the fewest entries unplaced. Entries of one freedom are alike for this,
-     so there is a queue of them, with its length, for each. If the names cannot
-     all be placed, they are what is wrong: of two orders as good, their entries
-     go where an entry without a label would. */
+     so there is a queue of them, with its length, for each. Of two orders as
+     good it is the one written: a label that is not the place's is one error,
+     where it is. */
   let fill = (places, entries) => {
-    let names_fit =
-      unplaced(counts(places), counts(List.map(entries, ~f=fst))) == 0;
-    let without_name = claim =>
-      Option.is_some(claimed_name(claim)) ? Closed : claim;
-    let without_names = n =>
-      fun
-      | OneName => 0
-      | NoName => n(NoName) + n(OneName)
-      | (AnyLabel | AnyLabelYet) as f => n(f);
     let of_ = (n, f) => List.Assoc.find_exn(n, f, ~equal=Poly.equal);
     let rec go = (places, n_places, queues, acc) =>
       switch (places) {
@@ -334,13 +325,10 @@ let arrange =
             List.hd(q)
             |> Option.map(~f=((i, claim, e)) => {
                  let left = of_(one_less(n_entries, f));
-                 let cost = (claim, left) =>
+                 let cost =
                    (may_line_up(place, claim) ? 0 : 1)
                    + unplaced(of_(n_places), left);
-                 let tie =
-                   names_fit
-                     ? 0 : cost(without_name(claim), without_names(left));
-                 ([cost(claim, left), tie, i], f, e);
+                 ([cost, i], f, e);
                })
           );
         switch (

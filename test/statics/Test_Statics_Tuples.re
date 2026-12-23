@@ -196,6 +196,31 @@ module LetPatternLabels = {
       "let v : ? = (b=1) in case v | ((a=x) : (a=Int)) => x | (b=y) => y end",
       ["Redundant"],
     ),
+    /* 2782/F127: true was put at a, and 1 at the Bool */
+    marks(
+      "A mistyped label says nothing of the entries beside it",
+      "let t : (a=Int, Bool) = (c=1, true) in t",
+      [
+        "Missing label a; expecting label a",
+        "Unexpected label c; expecting label a",
+      ],
+    ),
+    marks(
+      "Nor of those before it",
+      "let t : (Bool, a=Int) = (true, c=1) in t",
+      [
+        "Missing label a; expecting label a",
+        "Unexpected label c; expecting label a",
+      ],
+    ),
+    marks(
+      "Nor in a call",
+      "let f = fun (a=x : Int, y : Bool) -> x in f(c=1, true)",
+      [
+        "Missing label a; expecting label a",
+        "Unexpected label c; expecting label a",
+      ],
+    ),
     /* 2782/F111: the builtins on tuples of any size had missed it */
     marks(
       "Also where a builtin takes any number of arguments",

@@ -498,11 +498,13 @@ let tests = (
         "Unexpected label c; expecting label b",
       ],
     ),
-    /* The unlabeled entry is b (2782/F79) */
     marked_with(
-      "A label is not missing if an unlabeled entry has it",
+      "So does one with a mistyped label",
       "(a=1, 2) : (b=Int, Int)",
-      ["Unexpected label a; expecting label b"],
+      [
+        "Missing label b; expecting label b",
+        "Unexpected label a; expecting label b",
+      ],
     ),
     marked_once(
       "A function body that fails the return type is marked, not the function",
