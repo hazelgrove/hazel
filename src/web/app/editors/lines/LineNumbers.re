@@ -12,24 +12,16 @@ module View = {
   let view = (model: Model.t, show_relative_numbers: bool, selected: bool) => {
     let { editor: { syntax: { measured, _ }, state: { zipper, _ }, _ }, _ }: Model.t = model;
     let Point.{ row, _ } = Zipper.Caret.point(measured, zipper);
-    /* each row's line number, 0 for an empty row, which takes none; and the
-       number at the caret, on an empty row the next line's */
-    let count = ref(0);
-    let cursor_line_number = ref(0);
+    /* each row's line number, 0 for an empty row, which takes none */
+    let rows = List.rev(measured.piece_rows);
+    let has_code = pieces => !List.is_empty(pieces);
     let line_numbers =
-      List.rev(measured.piece_rows)
-      |> List.mapi(~f=(i, pieces) => {
-           if (i == row) {
-             cursor_line_number := count^ + 1;
-           };
-           switch (pieces) {
-           | [] => 0
-           | [_, ..._] =>
-             incr(count);
-             count^;
-           };
-         });
-    let cursor_line_number = cursor_line_number^;
+      List.folding_map(rows, ~init=0, ~f=(count, pieces) =>
+        has_code(pieces) ? (count + 1, count + 1) : (count, 0)
+      );
+    /* on an empty row, the next line's number */
+    let cursor_line_number =
+      1 + List.count(List.take(rows, row), ~f=has_code);
     let num_rows = List.length(line_numbers);
     /*
      Converts a row index to its display text.
