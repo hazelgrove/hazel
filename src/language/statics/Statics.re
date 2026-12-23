@@ -3214,6 +3214,10 @@ and upat_to_info_map =
       ~cast_variables: bool=false,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~warn_unused: bool=true,
+      /* Whether a list's elements are analyzed again at what they all say of
+         their type. False for an elaborated pattern (constraint_of_elab), which
+         has the labels that gave: at each depth it would double the work. */
+      ~refine_lists: bool=true,
       upat: Pat.t,
       m: Map.t,
     )
@@ -3331,6 +3335,7 @@ and upat_to_info_map =
         ~under_ascription=false,
         ~is_ap_head=false,
         ~cast_variables=cast_variables,
+        ~refine_lists=refine_lists,
         upat: Pat.t,
         m: Map.t,
       ) => {
@@ -3346,6 +3351,7 @@ and upat_to_info_map =
       ~cast_variables,
       ~probe_ids,
       ~warn_unused,
+      ~refine_lists,
       upat,
       m: Map.t,
     );
@@ -3363,7 +3369,7 @@ and upat_to_info_map =
     | _ when Typ.fast_equal(refined, known) => info.constraint_
     /* fits, and may ask for labels */
     | _ =>
-      let (info, _, _) = go(~ctx, ~ana=known, elab, m);
+      let (info, _, _) = go(~ctx, ~ana=known, ~refine_lists=false, elab, m);
       info.constraint_;
     };
 
@@ -3602,8 +3608,10 @@ and upat_to_info_map =
          nothing the first pass is the answer: a second one would double the
          work at each level of a nested list. */
       let refined_mode =
-        Typ.meet_all(~empty=unknown, ctx, tys_first)
-        |> Option.value(~default=mode);
+        refine_lists
+          ? Typ.meet_all(~empty=unknown, ctx, tys_first)
+            |> Option.value(~default=mode)
+          : mode;
       let (ctx', tys, _, m, infos, ps_elabs) as refined =
         Typ.is_more_precise(ctx, mode, refined_mode)
           ? first : analyze_at(~cast_variables=true, refined_mode);
@@ -3668,8 +3676,10 @@ and upat_to_info_map =
          the element type used to analyze both the head and tail in pass two. */
       let (hd_first, _, _) as first = go(~ctx, ~ana=inner_ty, hd, m);
       let refined_inner =
-        Typ.meet(ctx, inner_ty, hd_first.ty)
-        |> Option.value(~default=inner_ty);
+        refine_lists
+          ? Typ.meet(ctx, inner_ty, hd_first.ty)
+            |> Option.value(~default=inner_ty)
+          : inner_ty;
       /* Second pass: re-analyze with the refined element type so that
          pattern-variable bindings (e.g. `x` in `0 :: x` giving `x : [Int]`)
          pick up the refined type in their context. Mirrors the re-analysis
