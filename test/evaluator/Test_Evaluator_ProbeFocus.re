@@ -1300,9 +1300,14 @@ let tests = (
         );
         shows(ed, z_dropped, 8, "0");
         /* Case 2: removing another probe leaves the pin alone. */
+        let changing =
+          Haz3lcore.ProbePerform.changing_probes(
+            ~syntax=ed.syntax,
+            ~info_map=ed.info_map,
+          );
         let z_other_rm =
-          Haz3lcore.ProbePerform.rm_manual(
-            [call3_id],
+          changing(
+            Haz3lcore.ProbePerform.rm_manual([call3_id]),
             Haz3lcore.Zipper.add_manual(call3_id, Probe, z_pinned),
           );
         check(
@@ -1325,13 +1330,11 @@ let tests = (
         shows(ed, z_other_rm, 8, "⍟");
         /* Case 3: removing the pinned probe drops the pin and unfilters. */
         let z_no_pin =
-          Haz3lcore.ProbePerform.rm_manual(
-            [call1_id],
-            Haz3lcore.ProbePerform.add_suppression([call1_id], z_pinned)
-            |> Haz3lcore.ProbePerform.add_ids_from_multi_term(
-                 ~syntax=ed.syntax,
-                 ~info_map=ed.info_map,
-               ),
+          changing(
+            z =>
+              Haz3lcore.ProbePerform.rm_manual([call1_id], z)
+              |> Haz3lcore.ProbePerform.add_suppression([call1_id]),
+            z_pinned,
           );
         check(
           bool,
@@ -2648,7 +2651,13 @@ f(399)|};
           );
         let in_second = z =>
           List.iter(
-            [(0, "5"), (1, "false"), (2, "⍟"), (3, "\"pos\""), (6, "\"pos\"")],
+            [
+              (0, "5"),
+              (1, "false"),
+              (2, "⍟"),
+              (3, "\"pos\""),
+              (6, "\"pos\""),
+            ],
             ~f=((row, expected)) =>
             shows(ed, z, row, expected)
           );
@@ -2670,8 +2679,7 @@ f(399)|};
             line,
             sample(k).call_stack,
           );
-        let z =
-          Haz3lcore.SampleFocusPerform.toggle_pin_call(ed.z, frame(1));
+        let z = Haz3lcore.SampleFocusPerform.toggle_pin_call(ed.z, frame(1));
         shows(ed, z, 0, "10");
         let z = click(ed, z, 2, 0);
         shows(ed, z, 2, "-2");
@@ -2750,21 +2758,17 @@ classify(5)|},
         let focused = click(probed, 6);
         shows(focused, [(2, "\"neg\""), (3, "⊖")]);
         /* an edit of a gap */
-        let t =
-          focused |> act(caret(3, 11)) |> act(Insert("!")) |> finish;
+        let t = focused |> act(caret(3, 11)) |> act(Insert("!")) |> finish;
         shows(t, [(2, "⊖"), (3, "\"pos!\"")]);
         /* the focused call goes, with the caret at the other */
         let without_first = t =>
           t
           |> act(
-               Select(
-                 PointToPoint((Live.point(6, 0), Live.point(6, 12))),
-               ),
+               Select(PointToPoint((Live.point(6, 0), Live.point(6, 12)))),
              )
           |> act(Destruct(Local(Left, ByChar)))
           |> act(Insert("7"));
-        let t =
-          focused |> without_first |> act(caret(7, 1)) |> finish;
+        let t = focused |> without_first |> act(caret(7, 1)) |> finish;
         shows(t, [(2, "⊖"), (3, "\"pos\"")]);
         check(
           option(testable(Id.pp, Id.equal)),
@@ -2847,6 +2851,54 @@ classify(5)|},
         check(bool, "no focus", false, has_focus(t));
         let t = t |> Live.pass |> Live.finish;
         check(bool, "then on 42", true, has_focus(t));
+      },
+    ),
+    test_case(
+      "Taking away the probe of the pinned call ends the pin, in whatever way",
+      `Quick,
+      () => {
+        let caret = (row, col) => Live.caret_to(row, col);
+        let pinned = t => Option.is_some(Live.focus(t).pinned_stack);
+        /* the pin is on clamp(150), whose line, row 7, is Auto Probe's */
+        let t =
+          Live.load(clamp)
+          |> Live.click(0, 0)
+          |> Live.pin_enclosing_call(0, 0);
+        check(bool, "pinned", true, pinned(t));
+        let off = Live.calculate(~autoprobe_mode=Off, ~is_edited=false);
+        List.iter(
+          [
+            (
+              "hidden",
+              t => t |> caret(7, 5) |> Live.act(Probe(ToggleManual)),
+              false,
+            ),
+            (
+              "another probe on its line",
+              t => t |> caret(7, 8) |> Live.act(Probe(ToggleManual)),
+              false,
+            ),
+            (
+              "its type instead",
+              t => t |> caret(7, 5) |> Live.act(Probe(ToggleStatics)),
+              false,
+            ),
+            ("Auto Probe off", t => off(t), false),
+            ("all removed", Live.act(Probe(RemoveAll)), false),
+            (
+              "another line hidden",
+              t => t |> caret(8, 5) |> Live.act(Probe(ToggleManual)),
+              true,
+            ),
+            (
+              "Auto Probe only at the caret's definition",
+              t => Live.calculate(~autoprobe_mode=Caret, ~is_edited=false, t),
+              true,
+            ),
+          ],
+          ~f=((msg, change, stays)) =>
+          check(bool, msg, stays, pinned(change(t)))
+        );
       },
     ),
   ],

@@ -93,19 +93,6 @@ let promote_to_manual = (id: Id.t, z: Zipper.t): Zipper.t => {
   Zipper.add_manual(~model?, id, Probe, z);
 };
 
-/* Drop the pin if the pinned call is one of these, which have lost their
- * probe. */
-let rm_pin = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
-  SampleFocusPerform.update_pinned_call(
-    z,
-    Option.filter(~f=(pinned: CallStack.t) =>
-      switch (pinned) {
-      | [{ id, _ }, ..._] => !List.mem(ids, id, ~equal=Id.equal)
-      | [] => true
-      }
-    ),
-  );
-
 let has_no_probes = (z: Zipper.t): bool =>
   List.is_empty(z.refractors.manuals)
   && Id.Map.is_empty(z.refractors.multis.ids);
@@ -116,62 +103,31 @@ let maybe_reset_cursor = (z: Zipper.t): Zipper.t =>
   has_no_probes(z) ? SampleFocusPerform.reset(z) : z;
 
 let rm_multi =
-    (
-      ~drill: bool=true,
-      ~syntax: CachedSyntax.t,
-      ~info_map: Statics.Map.t,
-      id: Id.t,
-      z: Zipper.t,
-    )
+    (~drill: bool=true, ~info_map: Statics.Map.t, id: Id.t, z: Zipper.t)
     : Zipper.t => {
   /* drill=false removes the id directly (must match how it was added). */
   let target_ids = drill ? target_subterm_ids(id, info_map) : [id];
-  let lines = List.concat_map(~f=ids_from_term(~syntax, ~info_map));
-  /* the lines that had a probe; without this probe, some may keep one because
-     another multi probe has them too */
-  let had_probe = Id.Map.mem(z.refractors.multis.ephemerals);
-  let z =
-    Zipper.update_refractors(z, refractors =>
-      {
-        ...refractors,
-        multis: {
-          ids:
-            Id.Map.filteri(
-              z.refractors.multis.ids, ~f=(~key as id, ~data as _) =>
-              !List.mem(target_ids, id, ~equal=Id.equal)
-            ),
-          suppressed:
-            Id.Map.filteri(
-              z.refractors.multis.suppressed, ~f=(~key as id, ~data as _) =>
-              !List.mem(target_ids, id, ~equal=Id.equal)
-            ),
-          ephemerals:
-            Id.Map.filteri(
-              z.refractors.multis.ephemerals, ~f=(~key as id', ~data as _) =>
-              !List.mem(target_ids, id', ~equal=Id.equal)
-            ),
-        },
-      }
+  let without = map =>
+    Id.Map.filter_keys(map, ~f=id =>
+      !List.mem(target_ids, id, ~equal=Id.equal)
     );
-
-  let still = lines(Id.Map.keys(z.refractors.multis.ids));
-  let lost = id =>
-    had_probe(id)
-    && !List.mem(still, id, ~equal=Id.equal)
-    && !List.Assoc.mem(z.refractors.manuals, id, ~equal=Id.equal);
-  rm_pin(List.filter(~f=lost, lines(target_ids)), z);
+  Zipper.update_refractors(z, refractors =>
+    {
+      ...refractors,
+      multis: {
+        ids: without(refractors.multis.ids),
+        suppressed: without(refractors.multis.suppressed),
+        ephemerals: without(refractors.multis.ephemerals),
+      },
+    }
+  );
 };
 
 let rm_manual = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
   Zipper.update_manuals(
-    map =>
-      List.filter(
-        ~f=((id, _)) => !List.mem(ids, id, ~equal=Id.equal),
-        map,
-      ),
+    List.filter(~f=((id, _)) => !List.mem(ids, id, ~equal=Id.equal)),
     z,
-  )
-  |> (z => rm_pin(List.filter(~f=id => !has_probe(id, z), ids), z));
+  );
 
 /* After edits, probes can reflow onto the same line; keep the rightmost, drop the rest. */
 let remove_colliding_probes = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t => {
@@ -216,8 +172,7 @@ let remove_colliding_probes = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =
       [],
     );
 
-  /* 3. Remove colliding probes */
-  rm_manual(ids_to_remove, z);
+  List.is_empty(ids_to_remove) ? z : rm_manual(ids_to_remove, z);
 };
 
 let add_manual_targets =
@@ -277,8 +232,7 @@ let toggle_manual =
     (~syntax: CachedSyntax.t, id: Id.t, ~info_map: Statics.Map.t, z: Zipper.t)
     : Zipper.t =>
   switch (probe_status(id, info_map, z.refractors)) {
-  | Multi =>
-    rm_multi(~syntax, ~info_map, id, z) |> add_manual(~syntax, id, info_map)
+  | Multi => rm_multi(~info_map, id, z) |> add_manual(~syntax, id, info_map)
   | Statics(ids) => rm_manual(ids, z) |> add_manual(~syntax, id, info_map)
   | Manual(ids) => rm_manual(ids, z)
   | Ephemeral(_)
@@ -381,6 +335,35 @@ let add_ids_from_multi_term =
   z;
 };
 
+/* A change of the probes by the user, or by an edit that puts two on one line:
+ * it ends the pin if it takes away the probe of the pinned call, in whatever
+ * way, and leaves none there. Auto Probe's lines follow only in the next pass,
+ * so they are looked up ahead, before the change too: a line that an edit has
+ * taken away is not this change's doing. */
+let changing_probes =
+    (
+      ~syntax: CachedSyntax.t,
+      ~info_map: Statics.Map.t,
+      change: Zipper.t => Zipper.t,
+      z: Zipper.t,
+    )
+    : Zipper.t => {
+  let changed = change(z);
+  let has = (id, z) =>
+    has_probe(id, add_ids_from_multi_term(~syntax, ~info_map, z));
+  phys_equal(changed, z)
+    ? z
+    : SampleFocusPerform.update_pinned_call(
+        changed,
+        Option.filter(~f=(pinned: CallStack.t) =>
+          switch (pinned) {
+          | [{ id, _ }, ..._] => has(id, changed) || !has(id, z)
+          | [] => true
+          }
+        ),
+      );
+};
+
 /* The Auto Probe lines that were not there before join an automatic request
  * that waits. Without one they ask for nothing: statics find an edit's lines
  * some time after it, and by then the user may have ended its request. */
@@ -461,7 +444,7 @@ let toggle_multi =
     (~syntax: CachedSyntax.t, id: Id.t, info_map: Statics.Map.t, z: Zipper.t)
     : Zipper.t =>
   switch (probe_status(id, info_map, z.refractors)) {
-  | Multi => rm_multi(~syntax, ~info_map, id, z)
+  | Multi => rm_multi(~info_map, id, z)
   | Manual(ids)
   | Statics(ids) => rm_manual(ids, z) |> add_multi(id, ~syntax, ~info_map)
   | Ephemeral(_)
@@ -496,7 +479,7 @@ let toggle_probe =
   if (is_definition_form(id, info_map)) {
     /* Definition form: use multi probe */
     switch (probe_status(id, info_map, z.refractors)) {
-    | Multi => rm_multi(~syntax, ~info_map, id, z)
+    | Multi => rm_multi(~info_map, id, z)
     | Manual(ids) => rm_manual(ids, z)
     | Statics(ids) => rm_manual(ids, z) |> add_multi(id, ~syntax, ~info_map)
     | Ephemeral(ids) => add_suppression(ids, z)
@@ -511,7 +494,7 @@ let toggle_probe =
     /* Non-definition: use manual probe */
     switch (probe_status(id, info_map, z.refractors)) {
     | Manual(ids) => rm_manual(ids, z) |> add_suppression(ids)
-    | Multi => rm_multi(~syntax, ~info_map, id, z)
+    | Multi => rm_multi(~info_map, id, z)
     | Statics(ids) => rm_manual(ids, z) |> add_manual(~syntax, id, info_map)
     | Ephemeral(ids) => add_suppression(ids, z)
     | Suppressed(ids) => show_suppressed(ids, z)
@@ -718,8 +701,7 @@ let can_statics = (id: Id.t, info_map: Statics.Map.t): bool =>
 
 /* Type annotations don't support auto mode or pins. */
 let toggle_statics =
-    (~syntax: CachedSyntax.t, id: Id.t, info_map: Statics.Map.t, z: Zipper.t)
-    : Zipper.t =>
+    (id: Id.t, info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
   if (!can_statics(id, info_map)) {
     z;
   } else {
@@ -733,7 +715,7 @@ let toggle_statics =
     switch (probe_status(id, info_map, z.refractors)) {
     | Statics(ids) => rm_manual(ids, z)
     | Manual(ids) => rm_manual(ids, z) |> add_statics
-    | Multi => rm_multi(~syntax, ~info_map, id, z) |> add_statics
+    | Multi => rm_multi(~info_map, id, z) |> add_statics
     | Ephemeral(_)
     | Suppressed(_)
     | Non => add_statics(z)
@@ -742,8 +724,7 @@ let toggle_statics =
 
 /** Ensure statics overlays are on for this binding; idempotent if already statics. */
 let place_statics_at =
-    (~syntax: CachedSyntax.t, id: Id.t, info_map: Statics.Map.t, z: Zipper.t)
-    : Zipper.t =>
+    (id: Id.t, info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
   if (!can_statics(id, info_map)) {
     z;
   } else {
@@ -757,7 +738,7 @@ let place_statics_at =
     switch (probe_status(id, info_map, z.refractors)) {
     | Statics(_) => z
     | Manual(ids) => rm_manual(ids, z) |> add_statics
-    | Multi => rm_multi(~syntax, ~info_map, id, z) |> add_statics
+    | Multi => rm_multi(~info_map, id, z) |> add_statics
     | Ephemeral(_)
     | Suppressed(_)
     | Non => add_statics(z)
@@ -791,68 +772,71 @@ let go =
       z: Zipper.t,
     )
     : Zipper.t =>
-  switch (a) {
-  | ToggleManual =>
-    switch (z.selection.content) {
-    | [] =>
-      switch (Indicated.index(z)) {
-      | None => z
-      | Some(id) => toggle_probe(~syntax, id, ~info_map, z)
-      }
-    | _ =>
-      switch (
-        TermData.get_root_id_using_ranges(
-          z.selection.content,
-          syntax.term_data,
-          syntax.measured,
-        )
-      ) {
-      | Some(id) =>
-        let z = Zipper.unselect(z);
-        toggle_probe(~syntax, id, ~info_map, z);
-      | None => z
-      }
-    }
-  | ToggleAuto =>
-    switch (Indicated.index(z)) {
-    | Some(id) => toggle_multi(~syntax, id, info_map, z)
-    | None => z
-    }
-  | ToggleStatics =>
-    switch (Indicated.index(z)) {
-    | Some(id) => toggle_statics(~syntax, id, info_map, z)
-    | None => z
-    }
-  | StepInto(call_stack, frame) =>
-    step_into_call_stack(~syntax, ~call_stack, ~frame, info_map, z)
-    |> Option.value(~default=z)
-  | Pin(call_stack, ap_id) =>
-    /* Promote any multi probe to manual so the pin persists across cursor movement. */
-    let z =
-      switch (probe_status(ap_id, info_map, z.refractors)) {
-      | Manual(_)
-      | Statics(_) => z
-      | Multi
-      | Ephemeral(_)
-      | Suppressed(_)
-      | Non => promote_to_manual(ap_id, z)
-      };
-    SampleFocusPerform.toggle_pin_call(z, call_stack);
-  | RemoveAll =>
-    z
-    |> Zipper.update_manuals(_ => [])
-    |> Zipper.update_refractors(_, r =>
-         {
-           ...r,
-           multis: {
-             ...r.multis,
-             ids: Id.Map.empty,
-             suppressed: Id.Map.empty,
-           },
+  z
+  |> changing_probes(~syntax, ~info_map, z =>
+       switch (a) {
+       | ToggleManual =>
+         switch (z.selection.content) {
+         | [] =>
+           switch (Indicated.index(z)) {
+           | None => z
+           | Some(id) => toggle_probe(~syntax, id, ~info_map, z)
+           }
+         | _ =>
+           switch (
+             TermData.get_root_id_using_ranges(
+               z.selection.content,
+               syntax.term_data,
+               syntax.measured,
+             )
+           ) {
+           | Some(id) =>
+             let z = Zipper.unselect(z);
+             toggle_probe(~syntax, id, ~info_map, z);
+           | None => z
+           }
          }
-       )
-    |> SampleFocusPerform.reset
-  };
+       | ToggleAuto =>
+         switch (Indicated.index(z)) {
+         | Some(id) => toggle_multi(~syntax, id, info_map, z)
+         | None => z
+         }
+       | ToggleStatics =>
+         switch (Indicated.index(z)) {
+         | Some(id) => toggle_statics(id, info_map, z)
+         | None => z
+         }
+       | StepInto(call_stack, frame) =>
+         step_into_call_stack(~syntax, ~call_stack, ~frame, info_map, z)
+         |> Option.value(~default=z)
+       | Pin(call_stack, ap_id) =>
+         /* Promote any multi probe to manual so the pin persists across cursor movement. */
+         let z =
+           switch (probe_status(ap_id, info_map, z.refractors)) {
+           | Manual(_)
+           | Statics(_) => z
+           | Multi
+           | Ephemeral(_)
+           | Suppressed(_)
+           | Non => promote_to_manual(ap_id, z)
+           };
+         SampleFocusPerform.toggle_pin_call(z, call_stack);
+       | RemoveAll =>
+         z
+         |> Zipper.update_manuals(_ => [])
+         |> Zipper.update_refractors(_, r =>
+              {
+                ...r,
+                multis: {
+                  ...r.multis,
+                  ids: Id.Map.empty,
+                  suppressed: Id.Map.empty,
+                },
+              }
+            )
+         |> SampleFocusPerform.reset
+       }
+     );
 
 let refractor_kind = (id: Id.t, z: Zipper.t): option(ProjectorCore.Kind.t) => {
   Option.first_some(

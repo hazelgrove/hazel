@@ -107,13 +107,12 @@ let clear_autoprobe =
   | old_ids =>
     /* The stale probes render one more frame, with the focus they have:
      * editor_effects resets it once they're gone. */
-    List.fold_left(
-      ~f=
-        (z, old_id) =>
-          ProbePerform.rm_multi(~drill=false, ~syntax, ~info_map, old_id, z),
-      ~init=z,
-      old_ids,
-    )
+    z
+    |> ProbePerform.changing_probes(~syntax, ~info_map, z =>
+         List.fold(old_ids, ~init=z, ~f=(z, old_id) =>
+           ProbePerform.rm_multi(~drill=false, ~info_map, old_id, z)
+         )
+       )
     |> Zipper.update_refractors(_, r =>
          {
            ...r,

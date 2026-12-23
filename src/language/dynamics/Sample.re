@@ -921,7 +921,8 @@ module Selection = {
     };
     mark_path(call_of(path));
     let on_path = (c: call) => c.path_depth == c.depth;
-    let beneath_root = (c: call) => c.path_depth >= n_root && c.depth > n_root;
+    let beneath_root = (c: call) =>
+      c.path_depth >= n_root && c.depth > n_root;
     let shown = Hash_set.create((module Id.Key));
     /* The functions shown: those on the path, then each shown call's. A
        later call of one shows nothing, even when its lines are disjoint

@@ -45,8 +45,11 @@
  * THE LIFE OF A PIN (sample_focus.pinned_stack)
  *
  * Set by the user: Pin, or Step into. Ends when the user unpins it, clears the
- * focus or removes the probe of the pinned call, when no probes are left, or
- * when a finished run has no sample of the pinned call. While it lasts, only
+ * focus or takes away the probe of the pinned call, when no probes are left, or
+ * when a finished run has no sample of the pinned call. It does not matter how
+ * the probe is taken away (ProbePerform.changing_probes): switched off, hidden,
+ * replaced by the type or by another probe on its line, or gone with Auto Probe
+ * when that is turned off. While it lasts, only
  * its samples are shown, and "where you are" is never outside the pinned call
  * (Sample.Focus.shown_stack): pinning a call that the path does not run through
  * moves the focus to it, as Step into does.
@@ -498,7 +501,11 @@ let editor_effects =
     )
     : Zipper.t =>
   z
-  |> ProbePerform.remove_colliding_probes(~syntax)
+  |> ProbePerform.changing_probes(
+       ~syntax,
+       ~info_map,
+       ProbePerform.remove_colliding_probes(~syntax),
+     )
   |> update_auto_lines(~autoprobe_mode, ~syntax, ~info_map)
   |> resolve_pending_focus(~dynamics)
   |> settle(~run, ~dynamics, ~syntax, ~info_map)
