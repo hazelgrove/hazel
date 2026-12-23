@@ -127,6 +127,21 @@ let tests = (
     ),
     verbatim("hole", "let x = ? in x"),
     test_case(
+      "float spellings match by the float they spell",
+      `Quick,
+      () => {
+        let matches = (expected, a, b) =>
+          check(
+            bool,
+            a ++ " and " ++ b,
+            expected,
+            FastParse.float_equal_toks(a, b),
+          );
+        matches(true, "400.000", "400.0");
+        matches(false, "-0.0", "0.0");
+      },
+    ),
+    test_case(
       "? lands as explicit tile, \xc2\xbf as Grout",
       `Quick,
       () => {
