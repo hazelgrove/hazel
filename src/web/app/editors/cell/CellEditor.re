@@ -79,7 +79,18 @@ module Update = {
     | MainEditor(action) =>
       let* editor =
         if (read_only) {
-          switch (CodeSelectable.Update.convert_action(action)) {
+          /* Tab has nothing to accept or put down here, which leaves its move
+             to the next problem. Mapped here and not in CodeSelectable, whose
+             other users (results, steppers) are not cells. */
+          let selection_action =
+            switch (action) {
+            | TAB =>
+              Some(CodeSelectable.Update.Move(Goal(NextProblem(Right))))
+            | Perform(_)
+            | ContextMenu(_)
+            | DebugConsole(_) => CodeSelectable.Update.convert_action(action)
+            };
+          switch (selection_action) {
           | Some(action) =>
             CodeSelectable.Update.update(~settings, action, model.editor)
           | None => Updated.return_quiet(model.editor)

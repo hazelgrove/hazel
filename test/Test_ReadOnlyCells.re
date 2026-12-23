@@ -8,9 +8,9 @@ open Web;
 
 let settings = Settings.Model.init;
 
-/* `let a = 1 in a`, with the caret on the use of `a`. */
-let prelude: Editor.t =
-  switch (Parser.to_zipper("let a = 1 in a", ~root=Exp)) {
+/* An editor on [code], with the caret at its end. */
+let editor_at_end = (code: string): Editor.t =>
+  switch (Parser.to_zipper(code, ~root=Exp)) {
   | Some(z) =>
     let editor = Editor.Model.mk(z, ~root=Exp);
     switch (
@@ -28,9 +28,12 @@ let prelude: Editor.t =
   | None => failwith("failed to parse fixture")
   };
 
-/* The prelude cell as a calculation would leave it: its statics computed. */
-let prelude_cell: CellEditor.Model.t = {
-  let cell = CellEditor.Model.mk(prelude);
+/* `let a = 1 in a`, with the caret on the use of `a`. */
+let prelude: Editor.t = editor_at_end("let a = 1 in a");
+
+/* The cell as a calculation would leave it: its statics computed. */
+let calculated_cell = (editor: Editor.t): CellEditor.Model.t => {
+  let cell = CellEditor.Model.mk(editor);
   {
     ...cell,
     editor: {
@@ -41,11 +44,13 @@ let prelude_cell: CellEditor.Model.t = {
           ~is_dynamic_term=false,
           ~stitch=Fun.id,
           ~root=Exp,
-          prelude.state.zipper,
+          editor.state.zipper,
         ),
     },
   };
 };
+
+let prelude_cell: CellEditor.Model.t = calculated_cell(prelude);
 
 let go_to_definition: CellEditor.Update.t =
   MainEditor(Perform(Move(Goal(BindingSiteOfIndicatedVar))));
@@ -63,16 +68,16 @@ let check_jumped = (editor: Editor.t) =>
 let insert_x: CellEditor.Update.t = MainEditor(Perform(Insert("x")));
 
 /* An edit in a read-only cell is ignored. */
-let check_unedited = (editor: Editor.t) =>
+let check_unedited = (~original=prelude, editor: Editor.t) =>
   check(
     string,
     "read-only cell left unedited",
-    Editor.Model.to_string(prelude),
+    Editor.Model.to_string(original),
     Editor.Model.to_string(editor),
   );
 
 /* A student's code exercise, with the fixture as its prelude. */
-let code_exercise = () => {
+let code_exercise = (~prelude=prelude, ()) => {
   let spec =
     CodeExercise.blank_spec(
       ~title="test",
@@ -96,17 +101,17 @@ let code_exercise = () => {
     },
     cells: {
       ...model.cells,
-      prelude: prelude_cell,
+      prelude: calculated_cell(prelude),
     },
   };
 };
 
-let update_code_exercise = (pos, action) =>
+let update_code_exercise = (~prelude=?, pos, action) =>
   CodeExerciseMode.Update.update(
     ~settings,
     ~schedule_action=_ => (),
     Editor(pos, action),
-    code_exercise(),
+    code_exercise(~prelude?, ()),
   ).
     model;
 
@@ -175,6 +180,19 @@ let tests = (
     test_case(
       "edit in a student's code exercise prelude is ignored", `Quick, () =>
       check_unedited(update_code_exercise(Prelude, insert_x).editors.prelude)
+    ),
+    test_case(
+      "Tab goes to the next problem in a student's code exercise prelude",
+      `Quick,
+      () => {
+        let ill_typed = editor_at_end("let a = true + 1 in a");
+        let editor =
+          update_code_exercise(~prelude=ill_typed, Prelude, MainEditor(TAB)).
+            editors.
+            prelude;
+        check_jumped(editor);
+        check_unedited(~original=ill_typed, editor);
+      },
     ),
     test_case(
       "go-to-definition in a student's derivation exercise prelude", `Quick, () =>
