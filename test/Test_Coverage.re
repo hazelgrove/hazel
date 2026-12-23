@@ -748,6 +748,31 @@ let exhaustive_column_tests =
     ),
   ];
 
+/* A recursive type can unroll to a type other than a sum. */
+let recursive_non_sum_tests =
+  IdTagged.FreshGrammar.Pat.[
+    inexhaustive_witnesses(
+      "Recursive type: tuple",
+      "type R = (Bool, [R]) in fun x : R -> case x | (true, _) => () end",
+      [tuple([bool(false), wild()])],
+    ),
+    inexhaustive_witnesses(
+      "Recursive type: tuple in an earlier column",
+      "type R = (Bool, [R]) in fun x : (R, Bool) -> case x | ((true, _), true) => () end",
+      [tuple([tuple([bool(true), wild()]), bool(false)])],
+    ),
+    inexhaustive_witnesses(
+      "Recursive type: list, `[]` missing",
+      "type R = [R] in fun x : R -> case x | _::_ => () end",
+      [list_lit([])],
+    ),
+    inexhaustive_witnesses(
+      "Recursive type: list, `::` missing",
+      "type R = [R] in fun x : R -> case x | [] => () end",
+      [cons(wild(), wild())],
+    ),
+  ];
+
 let floats_signed_zeros =
   has_redundant_arm(
     "Floats: -0.0 is a different arm from 0.0",
@@ -1708,5 +1733,6 @@ let tests = (
   @ label_typed_tests
   @ ctr_at_type_without_ctrs_tests
   @ foreign_ctr_tests
-  @ exhaustive_column_tests,
+  @ exhaustive_column_tests
+  @ recursive_non_sum_tests,
 );

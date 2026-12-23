@@ -356,8 +356,7 @@ module UnseenPatternList: UnseenPatternList = {
       cons_hidden();
     } else {
       switch (col_type.term) {
-      | Sum(_)
-      | Rec(_) =>
+      | Sum(_) =>
         let pat_ctr = constructor(ctr.ctr, None);
         if (Ctr.num_args_of(ctr) == 0) {
           cons_pat_t(pat_ctr, unseen_pattern);
@@ -463,6 +462,7 @@ module UnseenPatternList: UnseenPatternList = {
         | None => cons_hidden()
         }
       | Unknown(_)
+      | Rec(_)
       | Arrow(_)
       | Poly(_)
       | ProofOf(_)
@@ -520,7 +520,6 @@ module UnseenPatternList: UnseenPatternList = {
 
     switch (col_type.term) {
     | Sum(_)
-    | Rec(_)
     | Atom(Bool)
     | List(_) =>
       switch (Ctr.all_ctrs_of_typ(col_type)) {
@@ -567,6 +566,7 @@ module UnseenPatternList: UnseenPatternList = {
 
       cons_ctr(first_unused_str(""), col_type, rest);
     | Unknown(_)
+    | Rec(_)
     | Arrow(_)
     | Poly(_)
     | ProofOf(_)
@@ -590,8 +590,7 @@ module UnseenPatternList: UnseenPatternList = {
     let rest = drop_args(col_ctr, unseen_pattern);
 
     switch (col_type.term) {
-    | Sum(_)
-    | Rec(_) =>
+    | Sum(_) =>
       switch (Ctr.all_ctrs_of_typ(col_type)) {
       | Unknown
       | Infinite => cons_wild(rest)
@@ -604,6 +603,7 @@ module UnseenPatternList: UnseenPatternList = {
     | List(_)
     | Unknown(_)
     | Atom(Int | Nat | SInt | Float | String)
+    | Rec(_)
     | Arrow(_)
     | Poly(_)
     | ProofOf(_)
@@ -1065,6 +1065,11 @@ module CheckMatrix: CheckMatrix = {
     switch (col_tys) {
     | [] => failwith("Empty column types.")
     | [first_col_ty, ...rem_col_tys] =>
+      /* A recursive type has the constructors of the type it unrolls to, which
+         need not be a sum: `type R = (Bool, [R])` has a tuple. One with no
+         unrolling stays a `Rec`, whose constructors are unknown. */
+      let first_col_ty =
+        Typ.unroll(first_col_ty) |> Option.value(~default=first_col_ty);
       switch (Ctr.all_ctrs_of_typ(first_col_ty)) {
       | Finite(map) when Ctr.Map.is_empty(map) =>
         /* No constructors (e.g. Void): no value of this type can exist, so
@@ -1156,7 +1161,7 @@ module CheckMatrix: CheckMatrix = {
           unseen_pattern,
           redundant_rows,
         };
-      }
+      };
     };
   };
 
