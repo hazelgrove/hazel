@@ -32,7 +32,8 @@
      and Typ.equal_up_to_aliases (what was found equal), Typ.match_synswitch
      (what each pair became), and by a table of
      theirs Typ.reduce_within and size_up_to.
-   - Two types side by side, by the hash of each (TypHash): Typ.meet.
+   - Two types side by side, by the hash of each (TypHash): Typ.meet. And one,
+     by its hash: LabeledTupleStaticsHelpers.asks_for_labels.
    - Typ.desugar_sig goes only into parts that have what it changes. Such parts
      are as written, and small.
    - The head, step by step: Typ.weak_head_normalize, beta, unfold, unroll,

@@ -114,36 +114,58 @@ let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
 let labels_of_ana = (ctx: Ctx.t, ana: Typ.t): option(list(string)) =>
   product_labels(ctx, ana) |> Option.map(~f=fst);
 
-let rec asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool =>
-  switch (Typ.weak_head_normalize(ctx, ana).term) {
-  | Prod(entries) =>
-    List.exists(entries, ~f=entry =>
-      !Typ.is_open_entry(entry)
-      || asks_for_labels(ctx, TupleEntry.value(entry))
-    )
-  | List(ty) => asks_for_labels(ctx, ty)
-  | Arrow(ty_in, ty_out) =>
-    asks_for_labels(ctx, ty_in) || asks_for_labels(ctx, ty_out)
-  /* What is in a constructor has been cast to its type. */
-  | Sum(_)
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | Label(_)
-  | Parens(_)
-  | Projector(_)
-  | Rec(_)
-  | Poly(_)
-  | TypAbs(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | Deferral
-  | ProofOf(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | Sig(_) => false
-  };
+/* As TypWalk has it, each type is looked at once, though `type F2 = F1 -> F1`
+   has another many times: by its hash, as an application of a type function
+   gives new objects. Nothing is kept for the first few, as most are small. */
+let asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool => {
+  let steps_to_keep = 50;
+  let steps = ref(0);
+  let found = lazy(Hashtbl.Poly.create());
+  let rec go = (ty: Typ.t): bool => {
+    incr(steps);
+    switch (steps^ > steps_to_keep ? TypHash.hash(ty) : None) {
+    | Some(key) =>
+      let found = Lazy.force(found);
+      switch (Hashtbl.find(found, key)) {
+      | Some(asks) => asks
+      | None =>
+        let asks = of_head(ty);
+        Hashtbl.set(found, ~key, ~data=asks);
+        asks;
+      };
+    | None => of_head(ty)
+    };
+  }
+  and of_head = ty =>
+    switch (Typ.weak_head_normalize(ctx, ty).term) {
+    | Prod(entries) =>
+      List.exists(entries, ~f=entry =>
+        !Typ.is_open_entry(entry) || go(TupleEntry.value(entry))
+      )
+    | List(ty) => go(ty)
+    | Arrow(ty_in, ty_out) => go(ty_in) || go(ty_out)
+    /* What is in a constructor has been cast to its type. */
+    | Sum(_)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Deferral
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => false
+    };
+  go(ana);
+};
 
 /* Whether no tuple is of type `ty`. A type not known yet may still turn out
    to be a tuple type. */
