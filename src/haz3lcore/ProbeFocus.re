@@ -134,16 +134,16 @@ let clear_pending_probe_cursor = (z: Zipper.t): Zipper.t =>
     }
   );
 
-/* Whether this run settles the pending request; see THE LIFE OF A REQUEST. A
- * probe that the run did not have, because it was just added, is in the next
- * one. */
+/* Whether this run can meet or end the pending request; see THE LIFE OF A
+ * REQUEST. A probe that a finished run did not have, because it was just
+ * added, is in the next one. */
 let request_due = (~run: Dynamics.run, z: Zipper.t): bool =>
   switch (z.refractors.pending_probe_cursor, run) {
   | (None, _)
   | (Some(_), Unsettled) => false
-  | (Some({ kind: Explicit, _ }), Stopped | Finished(_)) => true
+  | (Some({ kind: Explicit, _ }), Stopped) => true
   | (Some({ kind: Fill_gap, _ }), Stopped) => false
-  | (Some({ kind: Fill_gap, ids }), Finished(targets)) =>
+  | (Some({ ids, _ }), Finished(targets)) =>
     List.for_all(ids, ~f=id =>
       Id.Map.mem(targets, id) || !ProbePerform.has_probe(id, z)
     )
@@ -198,10 +198,11 @@ let resolve_pending_probe_cursor =
     let rec resolve = candidates =>
       switch (candidates) {
       | [] =>
-        /* no line has samples */
-        switch (kind) {
-        | Fill_gap => clear_pending_probe_cursor(z)
-        | Explicit => z
+        /* no line has samples: only a finished run says that none ran */
+        switch (run) {
+        | Finished(_) => clear_pending_probe_cursor(z)
+        | Stopped
+        | Unsettled => z
         }
       | [(probe_id, candidate_kind: Refractors.request_kind), ...rest] =>
         switch (Dynamics.Map.lookup(probe_id, dynamics)) {

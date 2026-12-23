@@ -1763,7 +1763,7 @@ let tests = (
       },
     ),
     test_case(
-      "A request ends only with a run that had its probe; an explicit one stays until its line runs",
+      "A request ends with the first finished run that had its probe, met or not",
       `Quick,
       () => {
         let ed = load(clamp);
@@ -1775,6 +1775,13 @@ let tests = (
           Haz3lcore.ProbePerform.set_pending_probe(~kind, [id], z);
         let pending = (z: Haz3lcore.Zipper.t) =>
           Option.is_some(z.refractors.pending_probe_cursor);
+        let stopped = (ed: editor) =>
+          Haz3lcore.ProbeFocus.resolve_pending_probe_cursor(
+            ~run=Stopped,
+            ~dynamics=ed.dynamics,
+            ~syntax=ed.syntax,
+            ~info_map=ed.info_map,
+          );
         let never_ran = {
           ...ed,
           dynamics: Id.Map.remove(ed.dynamics, id),
@@ -1783,23 +1790,51 @@ let tests = (
           ...never_ran,
           targets: Id.Map.remove(ed.targets, id),
         };
-        let waiting = resolve(not_probed, pend(Fill_gap));
-        check(
-          bool,
-          "automatic, probe not in the run",
-          true,
-          pending(waiting),
+        List.iter(
+          [("automatic", Haz3lcore.Refractors.Fill_gap), ("explicit", Explicit)],
+          ~f=((name, kind)) => {
+            let waits = (msg, z) => {
+              check(bool, name ++ ", " ++ msg, true, pending(z));
+              z;
+            };
+            let waiting =
+              pend(kind)
+              |> resolve(not_probed)
+              |> waits("probe not in the run")
+              |> stopped(never_ran)
+              |> waits("no sample in a run that stopped");
+            check(
+              bool,
+              name ++ ", line never ran",
+              false,
+              pending(resolve(never_ran, waiting)),
+            );
+            shows(ed, resolve(ed, waiting), 0, "-45");
+          },
         );
-        check(
-          bool,
-          "automatic, line never ran",
-          false,
-          pending(resolve(never_ran, waiting)),
-        );
-        shows(ed, resolve(ed, waiting), 0, "-45");
-        let waiting = resolve(never_ran, pend(Explicit));
-        check(bool, "explicit, line never ran", true, pending(waiting));
-        shows(ed, resolve(ed, waiting), 0, "-45");
+        /* a run that stopped meets the user's request, not an automatic one */
+        shows(ed, stopped(ed, pend(Explicit)), 0, "-45");
+        shows(ed, stopped(ed, pend(Fill_gap)), 0, "150");
+      },
+    ),
+    test_case(
+      "A probe added on a line that never ran leaves nothing behind that moves the focus",
+      `Quick,
+      () => {
+        let before =
+          Live.load(clamp_no_negative)
+          |> Live.click(7, 0)
+          |> Live.click(0, 0);
+        /* the 0 on row 4, hidden and shown again: the user's own request */
+        let toggle = Live.act(Probe(ToggleManual));
+        let t = before |> Live.caret_to(4, 7) |> toggle |> Live.finish;
+        let t = toggle(t);
+        check(bool, "a request", true, Option.is_some(Live.request(t)));
+        let t = Live.finish(t);
+        check(int, "the line never ran", 0, Live.n_samples(4, t));
+        check(bool, "no request", true, Option.is_none(Live.request(t)));
+        let t = Live.caret_to(5, 7, t);
+        Live.same_focus("the caret moves, the focus does not", before, t);
       },
     ),
     /* With the worker, the edit's result stays pending (with the old
