@@ -758,161 +758,172 @@ and uexp_to_info_map =
     let (p_scope, _, _) =
       go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana=ty_p, p, m);
     let ctx_scope = p_scope.ctx;
-    /* Bind a livelit: `let ^name = { ...members } in ...` additionally
-       puts a LivelitEntry in the body's context, carrying the module's
-       declared Model, Action and Expansion types. The definition also
-       remains an ordinary binding of `^name`, which the expansion of
-       each use references at runtime — and which typing that expansion
-       consults, so the declaration is an obligation, not an assertion. */
-    livelit_abbrev_site := outer_abbrev_site;
-    /* An abbreviation, `let ^b = ^a@<T> in`, where ^a takes a type
-       argument: ^b is ^a at T. Or `let ^b = ^a(args) in`, where ^a takes
-       values: ^b is ^a applied to them. */
-    let abbreviation =
-      switch (
-        livelit_binder,
-        switch (livelit_binder) {
-        | Some(_) => UserLivelit.strip_parens(def.user_term).term
-        | None => def.user_term.term
-        },
-      ) {
-      | (Some(ll_name), Ap(_, fn, _)) =>
-        switch (UserLivelit.strip_parens(fn).term) {
-        | _ when Option.is_some(UserLivelit.head_key(fn)) =>
-          let a = Option.value_exn(UserLivelit.head_key(fn));
-          Option.bind(Ctx.lookup_livelit(ctx, a), ~f=ll =>
-            Option.bind(UserLivelit.ap_arg(def_elab), ~f=args =>
-              UserLivelit.apply_args(
-                ~name=ll_name,
-                ~id=Pat.rep_id(p),
-                ~args,
-                ll,
-              )
-            )
-          );
-        /* Both: `let ^b = ^a@<T>(args) in`, where ^a takes a type
-           and then values (`typfun A -> fun x -> {...}`): ^a at T,
-           applied to them. */
-        | TypAp(tfn, ty) =>
-          switch (UserLivelit.strip_parens(tfn).term) {
-          | _ when Option.is_some(UserLivelit.head_key(tfn)) =>
-            let a = Option.value_exn(UserLivelit.head_key(tfn));
+    /* What a livelit binder, or a module binding with livelits, adds to the
+       scope; most lets are neither, and skip it. */
+    let livelit_scope = () => {
+      /* Bind a livelit: `let ^name = { ...members } in ...` additionally
+         puts a LivelitEntry in the body's context, carrying the module's
+         declared Model, Action and Expansion types. The definition also
+         remains an ordinary binding of `^name`, which the expansion of
+         each use references at runtime — and which typing that expansion
+         consults, so the declaration is an obligation, not an assertion. */
+      livelit_abbrev_site := outer_abbrev_site;
+      /* An abbreviation, `let ^b = ^a@<T> in`, where ^a takes a type
+         argument: ^b is ^a at T. Or `let ^b = ^a(args) in`, where ^a takes
+         values: ^b is ^a applied to them. */
+      let abbreviation =
+        switch (
+          livelit_binder,
+          switch (livelit_binder) {
+          | Some(_) => UserLivelit.strip_parens(def.user_term).term
+          | None => def.user_term.term
+          },
+        ) {
+        | (Some(ll_name), Ap(_, fn, _)) =>
+          switch (UserLivelit.strip_parens(fn).term) {
+          | _ when Option.is_some(UserLivelit.head_key(fn)) =>
+            let a = Option.value_exn(UserLivelit.head_key(fn));
             Option.bind(Ctx.lookup_livelit(ctx, a), ~f=ll =>
-              Option.bind(
-                UserLivelit.instantiate(
+              Option.bind(UserLivelit.ap_arg(def_elab), ~f=args =>
+                UserLivelit.apply_args(
                   ~name=ll_name,
                   ~id=Pat.rep_id(p),
-                  ~ty=Typ.normalize(ctx, Typ.resolve_vars(ctx, ty)),
+                  ~args,
                   ll,
-                ),
-                ~f=ll =>
-                Option.bind(UserLivelit.ap_arg(def_elab), ~f=args =>
-                  UserLivelit.apply_args(
+                )
+              )
+            );
+          /* Both: `let ^b = ^a@<T>(args) in`, where ^a takes a type
+             and then values (`typfun A -> fun x -> {...}`): ^a at T,
+             applied to them. */
+          | TypAp(tfn, ty) =>
+            switch (UserLivelit.strip_parens(tfn).term) {
+            | _ when Option.is_some(UserLivelit.head_key(tfn)) =>
+              let a = Option.value_exn(UserLivelit.head_key(tfn));
+              Option.bind(Ctx.lookup_livelit(ctx, a), ~f=ll =>
+                Option.bind(
+                  UserLivelit.instantiate(
                     ~name=ll_name,
                     ~id=Pat.rep_id(p),
-                    ~args,
+                    ~ty=Typ.normalize(ctx, Typ.resolve_vars(ctx, ty)),
                     ll,
+                  ),
+                  ~f=ll =>
+                  Option.bind(UserLivelit.ap_arg(def_elab), ~f=args =>
+                    UserLivelit.apply_args(
+                      ~name=ll_name,
+                      ~id=Pat.rep_id(p),
+                      ~args,
+                      ll,
+                    )
                   )
                 )
+              );
+            | _ => None
+            }
+          | _ => None
+          }
+        | (Some(ll_name), TypAp(fn, ty)) =>
+          switch (UserLivelit.strip_parens(fn).term) {
+          | _ when Option.is_some(UserLivelit.head_key(fn)) =>
+            let a = Option.value_exn(UserLivelit.head_key(fn));
+            Option.bind(Ctx.lookup_livelit(ctx, a), ~f=ll =>
+              UserLivelit.instantiate(
+                ~name=ll_name,
+                ~id=Pat.rep_id(p),
+                ~ty=Typ.normalize(ctx, Typ.resolve_vars(ctx, ty)),
+                ll,
               )
             );
           | _ => None
           }
         | _ => None
-        }
-      | (Some(ll_name), TypAp(fn, ty)) =>
-        switch (UserLivelit.strip_parens(fn).term) {
-        | _ when Option.is_some(UserLivelit.head_key(fn)) =>
-          let a = Option.value_exn(UserLivelit.head_key(fn));
-          Option.bind(Ctx.lookup_livelit(ctx, a), ~f=ll =>
-            UserLivelit.instantiate(
+        };
+      let (ctx_scope, livelit_marks) =
+        switch (livelit_binder, abbreviation) {
+        | (Some(_), Some(ll)) => (
+            Ctx.extend(ctx_scope, Ctx.LivelitEntry(ll)),
+            [],
+          )
+        | (Some(ll_name), None) =>
+          let (ll, marks) =
+            UserLivelit.mk(
+              ~ctx,
+              ~m,
               ~name=ll_name,
               ~id=Pat.rep_id(p),
-              ~ty=Typ.normalize(ctx, Typ.resolve_vars(ctx, ty)),
-              ll,
-            )
-          );
-        | _ => None
-        }
-      | _ => None
-      };
-    let (ctx_scope, livelit_marks) =
-      switch (livelit_binder, abbreviation) {
-      | (Some(_), Some(ll)) => (
-          Ctx.extend(ctx_scope, Ctx.LivelitEntry(ll)),
-          [],
-        )
-      | (Some(ll_name), None) =>
-        let (ll, marks) =
-          UserLivelit.mk(
-            ~ctx,
-            ~m,
-            ~name=ll_name,
-            ~id=Pat.rep_id(p),
-            ~def_user=def.user_term,
-            ~def_elab,
-          );
-        /* A definition with a bad member type is still bound, so its
-           uses resolve and get their own check. */
-        switch (ll) {
-        | Some(ll) => (Ctx.extend(ctx_scope, Ctx.LivelitEntry(ll)), marks)
-        | None => (ctx_scope, marks)
+              ~def_user=def.user_term,
+              ~def_elab,
+            );
+          /* A definition with a bad member type is still bound, so its
+             uses resolve and get their own check. */
+          switch (ll) {
+          | Some(ll) => (Ctx.extend(ctx_scope, Ctx.LivelitEntry(ll)), marks)
+          | None => (ctx_scope, marks)
+          };
+        | (None, _) => (ctx_scope, [])
         };
+      /* Binding a module, `module Lib = { let ^f = ... }`: its livelits
+         are usable outside it as `Lib.^f`. Under an annotation (a
+         signature, or a parent module's expectation) only a member the
+         signature declares gets out, as sealing keeps only those. */
+      let ctx_scope = {
+        let rec binder = (p: Pat.t) =>
+          switch (p.term) {
+          | Parens(p) => binder(p)
+          | Var(x) => Some((x, None))
+          | Asc({ term: Var(x), _ }, ty) => Some((x, Some(ty)))
+          | _ => None
+          };
+        /* Only a module literal's livelits are recorded. */
+        let def_term =
+          Stdlib.Hashtbl.length(module_livelits) > 0
+            ? Some(UserLivelit.strip_parens(def.user_term)) : None;
+        switch (def_term) {
+        | Some({ term: Module(_), _ } as def_term) =>
+          switch (
+            binder(p),
+            Stdlib.Hashtbl.find_opt(module_livelits, Exp.rep_id(def_term)),
+          ) {
+          | (Some((module_name, sealed)), Some(lls)) =>
+            let declared = (ll: LivelitCtx.raw_livelit) =>
+              switch (sealed) {
+              | None => true
+              | Some(ty) =>
+                let member =
+                  switch (String.index(ll.name, '.')) {
+                  | Some(i) => String.sub(ll.name, ~pos=0, ~len=i)
+                  | None => "^" ++ ll.name
+                  };
+                switch (
+                  Typ.head_sig(ctx, Typ.close(ctx, Typ.resolve_vars(ctx, ty)))
+                ) {
+                | Some(s) =>
+                  Option.is_some(Sig.find_value(Typ.sig_members(s), member))
+                | None => false
+                };
+              };
+            List.fold_left(List.rev(lls), ~init=ctx_scope, ~f=(c, ll) =>
+              declared(ll)
+                ? Ctx.extend(
+                    c,
+                    Ctx.LivelitEntry(UserLivelit.requalify(~module_name, ll)),
+                  )
+                : c
+            );
+          | _ => ctx_scope
+          }
+        | _ => ctx_scope
+        };
+      };
+      (ctx_scope, livelit_marks);
+    };
+    let (ctx_scope, livelit_marks) =
+      switch (livelit_binder, def.user_term.term) {
+      | (Some(_), _)
+      | (None, Module(_) | Parens(_)) => livelit_scope()
       | (None, _) => (ctx_scope, [])
       };
-    /* Binding a module, `module Lib = { let ^f = ... }`: its livelits
-       are usable outside it as `Lib.^f`. Under an annotation (a
-       signature, or a parent module's expectation) only a member the
-       signature declares gets out, as sealing keeps only those. */
-    let ctx_scope = {
-      let rec binder = (p: Pat.t) =>
-        switch (p.term) {
-        | Parens(p) => binder(p)
-        | Var(x) => Some((x, None))
-        | Asc({ term: Var(x), _ }, ty) => Some((x, Some(ty)))
-        | _ => None
-        };
-      /* Only a module literal's livelits are recorded. */
-      let def_term =
-        Stdlib.Hashtbl.length(module_livelits) > 0
-          ? Some(UserLivelit.strip_parens(def.user_term)) : None;
-      switch (def_term) {
-      | Some({ term: Module(_), _ } as def_term) =>
-        switch (
-          binder(p),
-          Stdlib.Hashtbl.find_opt(module_livelits, Exp.rep_id(def_term)),
-        ) {
-        | (Some((module_name, sealed)), Some(lls)) =>
-          let declared = (ll: LivelitCtx.raw_livelit) =>
-            switch (sealed) {
-            | None => true
-            | Some(ty) =>
-              let member =
-                switch (String.index(ll.name, '.')) {
-                | Some(i) => String.sub(ll.name, ~pos=0, ~len=i)
-                | None => "^" ++ ll.name
-                };
-              switch (
-                Typ.head_sig(ctx, Typ.close(ctx, Typ.resolve_vars(ctx, ty)))
-              ) {
-              | Some(s) =>
-                Option.is_some(Sig.find_value(Typ.sig_members(s), member))
-              | None => false
-              };
-            };
-          List.fold_left(List.rev(lls), ~init=ctx_scope, ~f=(c, ll) =>
-            declared(ll)
-              ? Ctx.extend(
-                  c,
-                  Ctx.LivelitEntry(UserLivelit.requalify(~module_name, ll)),
-                )
-              : c
-          );
-        | _ => ctx_scope
-        }
-      | _ => ctx_scope
-      };
-    };
     (
       {
         p,
@@ -4964,7 +4975,7 @@ and upat_to_info_map =
   let add =
       (
         ~user_term: Pat.t=upat,
-        ~elab_term: Pat.t=user_term,
+        ~elab_term: Pat.t=IdTagged.strip_secondary(user_term),
         ~ctx=ctx,
         ~co_ctx=co_ctx,
         ~ana=ana,
