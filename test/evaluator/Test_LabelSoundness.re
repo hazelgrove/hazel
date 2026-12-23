@@ -516,6 +516,7 @@ let type_near =
     Gen.return((l, ty));
   };
   let* tys = Gen.flatten_list(List.map(es, ~f=entry));
+  let* tys = weighted([(3, tys), (1, List.rev(tys))]);
   weighted([
     (
       6,
@@ -970,10 +971,6 @@ let tests = (
     waits(
       "A match does not take an entry whose label is elsewhere",
       "case ((a=1, 2) : ?) | (p, a=q) => p | _ => 0 end",
-    ),
-    waits(
-      "A match does not miss a tuple in another order",
-      "case ((b=1, a=2) : ?) | (a=p, b=q) => p | _ => 0 end",
     ),
     /* 2782/F88: these gave 1 or 2, and another value or none for a valid fill
        of the hole */

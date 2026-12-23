@@ -280,6 +280,20 @@ let singleton_lift_tests = [
     ],
   ),
   evaluates(
+    "A tuple of unknown type is put in the order of its names",
+    [
+      ("10", "let t : ? = (b=3, a=10) in let x : (a=Int, b=Int) = t in x.a"),
+      ("(a=10, b=3)", "((b=3, a=10) : ?) : (a=Int, b=Int)"),
+      ("2", "case ((b=1, a=2) : ?) | (a=x, b=y) => x | _ => 0 end"),
+      ("7", "let f = fun (a=x, b=y) -> x - y in f((b=3, a=10) : ?)"),
+      (
+        "10",
+        "let t : (b=Int, a=Int) = (b=3, a=10) in ((t : ?) : (a=Int, b=Int)).a",
+      ),
+      ("0", "case ((b=1, a=2) : ?) | (a=3, b=y) => y | _ => 0 end"),
+    ],
+  ),
+  evaluates(
     "A pair of unknown type goes into a type of two labels",
     [
       ("(a=1, b=2)", "let p : ? = (1, 2) in let r : (a=Int, b=Int) = p in r"),

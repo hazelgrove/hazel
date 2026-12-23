@@ -102,10 +102,10 @@ let tests = (
       },
     ),
     /* Statics arranges a pattern's entries as those of the value's type, so
-       where it does not know the type, a match in another order waits
-       (2782/F87) */
+       where it does not know the type, names alone give the order, and a
+       match that needs more than names for it waits (2782/F87) */
     test_case(
-      "A match waits if the labels fit only in another order",
+      "A match in another order goes by the names, or waits",
       `Quick,
       () => {
         let result = (ps, vs) => {
@@ -147,7 +147,9 @@ let tests = (
           [
             (["a", ""], ["", "a"], "unknown"),
             (["", "a"], ["a", ""], "unknown"),
-            (["a", "b"], ["b", "a"], "unknown"),
+            (["a", "b"], ["b", "a"], "yes"),
+            (["a", "b", ""], ["b", "a", ""], "unknown"),
+            (["a", "a"], ["a", "b"], "no"),
             (["a", ""], ["b", ""], "unknown"),
             (["a", "b"], ["", "c"], "no"),
             (["a", "b"], ["c", "d"], "no"),

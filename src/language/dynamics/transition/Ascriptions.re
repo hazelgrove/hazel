@@ -205,19 +205,27 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
          does. So does a label not known yet: filling it in could make them
          differ, and a cast that goes through must still go through once its
          holes are filled. An entry without a label takes the type's, and
-         has it from here on. */
-      let* slots =
+         has it from here on. Entries whose names are those of the type in
+         another order are put in its order, as statics does with a tuple that
+         is written out. */
+      let* labeled =
         switch (
           TupleEntry.line_up_all(
             List.map(es, ~f=TupleEntry.term_claim),
             List.map(tys, ~f=Typ.label_claim),
           )
         ) {
-        | Fit(slots) => Some(slots)
-        | MayFit(_)
-        | Misfit => None
+        | Fit(slots) =>
+          Some(List.map2_exn(slots, es, ~f=TupleEntry.take_label))
+        | MayFit(_) => None
+        | Misfit =>
+          TupleEntry.in_order_of_names(
+            ~place=Typ.label_claim,
+            ~entry=TupleEntry.term_claim,
+            tys,
+            es,
+          )
         };
-      let labeled = List.map2_exn(slots, es, ~f=TupleEntry.take_label);
       let es' =
         List.map2_exn(labeled, tys, ~f=(entry, ty) =>
           TupleEntry.map(

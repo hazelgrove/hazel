@@ -85,6 +85,15 @@ let line_up_all: (list(claim), list(claim)) => all_lined_up;
 let arrange:
   (~place: 'p => claim, ~entry: 'e => claim, list('p), list('e)) => list('e);
 
+/* The entries in the order of the places' names, where the names alone decide
+   it: every place and every entry has a known one, no name is there twice,
+   and both have the same. None otherwise. What arrange does beyond this is
+   for a tuple that is written out: with a hole or an entry without a label, a
+   more precise type may put a value's entries in another order. */
+let in_order_of_names:
+  (~place: 'p => claim, ~entry: 'e => claim, list('p), list('e)) =>
+  option(list('e));
+
 /* Whether two finished values' labels agree, by line_up; None if it is not
    known yet */
 let labels_agree: (t('e1), t('e2)) => option(bool);

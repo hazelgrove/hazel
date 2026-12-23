@@ -396,6 +396,35 @@ let arrange =
   };
 };
 
+let in_order_of_names =
+    (
+      ~place: 'p => claim,
+      ~entry: 'e => claim,
+      places: list('p),
+      entries: list('e),
+    )
+    : option(list('e)) => {
+  open Util.OptUtil.Syntax;
+  let named = (claim, xs) =>
+    Util.OptUtil.traverse(
+      x => claimed_name(claim(x)) |> Option.map(~f=name => (name, x)),
+      xs,
+    );
+  let* places = named(place, places);
+  let* entries = named(entry, entries);
+  switch (
+    String.Map.of_alist(entries),
+    String.Set.of_list(List.map(places, ~f=fst)),
+  ) {
+  | (`Ok(by_name), names)
+      when
+        Set.length(names) == List.length(places)
+        && Set.equal(names, Map.key_set(by_name)) =>
+    Some(List.map(places, ~f=((name, _)) => Map.find_exn(by_name, name)))
+  | (`Ok(_) | `Duplicate_key(_), _) => None
+  };
+};
+
 /* Two finished values: an entry without a written label has none */
 let labels_agree = (e1: t('e1), e2: t('e2)): option(bool) => {
   let closed = entry => claim(~unwritten=_ => Closed, entry);

@@ -62,19 +62,29 @@ let match_pattern =
         List.map(ps, ~f=TupleEntry.term_claim),
         List.map(entries, ~f=TupleEntry.term_claim),
       );
-    switch (line_up(entries)) {
-    | Fit(_) =>
+    let in_place = entries =>
       List.map2_exn(ps, entries, ~f=(p, entry) =>
         recur(TupleEntry.value(p), TupleEntry.value(entry))
       )
-      |> List.fold(~init=Matches([]), ~f=combine_result)
+      |> List.fold(~init=Matches([]), ~f=combine_result);
+    /* Statics arranges the entries of a pattern as those of the value's type,
+       where it knows it. Where it did not, names alone may give the order. */
+    let by_name =
+      TupleEntry.in_order_of_names(
+        ~place=TupleEntry.term_claim,
+        ~entry=TupleEntry.term_claim,
+        ps,
+        entries,
+      );
+    switch (line_up(entries), by_name) {
+    | (Fit(_), _) => in_place(entries)
     /* While it is not known whether the labels fit, neither is the match. */
-    | MayFit(_) => IndetMatch
-    | Misfit =>
-      /* Statics arranges the entries of a pattern as those of the value's type,
-         where it knows it. Where it did not, entries that fit only in another
-         order are left waiting, as by a cast: to match or not would give
-         another result than with the type known. */
+    | (MayFit(_), _) => IndetMatch
+    | (Misfit, Some(entries)) => in_place(entries)
+    | (Misfit, None) =>
+      /* Other entries that fit only in another order are left waiting, as by
+         a cast: to match or not would give another result than with the type
+         known. */
       switch (
         line_up(
           TupleEntry.arrange(
