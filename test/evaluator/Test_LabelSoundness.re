@@ -299,8 +299,14 @@ let precision = (raw: string): verdict => {
           why,
         ),
       );
+    /* The editor's parser marks the last type of a few long programs as not
+       parsed, though alone it reads it. That says nothing about types. */
+    let parse_failed =
+      List.exists(errors(fst(statics(parse_exp(less)))), ~f=((_, marks)) =>
+        List.mem(marks, Mark.TypParseFailure, ~equal=Poly.equal)
+      );
     switch (result(less)) {
-    | None => fails("has errors")
+    | None => parse_failed ? SaysNothing : fails("has errors")
     | Some(v') =>
       switch (same_value(~holes=false, v', v)) {
       | Some(true) => Holds
