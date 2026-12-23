@@ -1,6 +1,6 @@
 /* Statics, casts, extension, projection and matching tell the same story
    about the labels of tuple entries. Small programs over labeled, unlabeled,
-   `_` and unknown-label entries check six laws:
+   `_` and unknown-label entries check seven laws:
 
    - Soundness: a program without marks ends in a value of its type, or shows
      why not: a failed cast, or a label that is still a hole. At type `?` it
@@ -25,6 +25,8 @@
      else is lost with the type: with the tuple written as the type has it, the
      law holds.
    - Plainness: a program without labels shows none, nor a `_` for one.
+   - Families: a program gives the same, or is stuck or marked as well, with
+     its tuple types written as uses of parameterized types.
 
    Ascription, filling and precision are about programs without marks as well
    (other than Redundant), both the one that is changed and the one it is
@@ -412,6 +414,13 @@ let with_unknowns = (src: string): string =>
 let without_unknowns = (src: string): string =>
   String.filter(src, ~f=c => !Char.equal(c, '{') && !Char.equal(c, '}'));
 
+/* The editor's parser marks the last type of a few long programs as not parsed,
+   though alone it reads it. That says nothing about types. */
+let parse_failed = (map: Statics.Map.t): bool =>
+  List.exists(errors(map), ~f=((_, marks)) =>
+    List.mem(marks, Mark.TypParseFailure, ~equal=Poly.equal)
+  );
+
 /* `as_typed` is the program with each tuple written as its unknown types have
    it, if they have it in another way (see Precision above). */
 let precision = (~as_typed=?, ~stops=false, raw: string): verdict => {
@@ -436,14 +445,10 @@ let precision = (~as_typed=?, ~stops=false, raw: string): verdict => {
           why,
         ),
       );
-    /* The editor's parser marks the last type of a few long programs as not
-       parsed, though alone it reads it. That says nothing about types. */
-    let parse_failed =
-      List.exists(errors(fst(statics(parse_exp(less)))), ~f=((_, marks)) =>
-        List.mem(marks, Mark.TypParseFailure, ~equal=Poly.equal)
-      );
     switch (result(less)) {
-    | None => parse_failed ? SaysNothing : fails("has errors")
+    | None =>
+      parse_failed(fst(statics(parse_exp(less))))
+        ? SaysNothing : fails("has errors")
     | Some(v') =>
       switch (same_value(~holes=false, v', v)) {
       | Some(true) => Holds
@@ -920,6 +925,13 @@ let raw_function_lift: Gen.t(string) = {
     pick([
       ("", "(a=(Int -> Int))", "Int -> Int", "2"),
       ("type R = (a=(R -> Int)) in ", "R", "R -> Int", "x"),
+      ("type R(t) = (a=(R(t) -> t)) in ", "R(Int)", "R(Int) -> Int", "x"),
+      (
+        "type R(s, t) = (a=(R(t, s) -> Int)) in ",
+        "R(Int, (a=Int))",
+        "R((a=Int), Int) -> Int",
+        "(x : ?)",
+      ),
       (
         "type R = (a=((R, Int) -> Int)) in ",
         "R",
@@ -943,6 +955,30 @@ let raw_function_lift: Gen.t(string) = {
   Gen.return(
     Printf.sprintf("%slet f : {%s} = %s in %s", alias, fun_ty, f, program),
   );
+};
+
+/* A function of a type variable whose parameter is a tuple of a type that may
+   mention it, put at a type that says so, or through `?`, and used at a type */
+let raw_poly: Gen.t(string) = {
+  let* es = entries;
+  let* ty = type_near(~vars=["A"], es);
+  let* ty' = type_near(~vars=["A"], es);
+  let* body = body(es);
+  let* arg =
+    weighted([(1, "?"), (2, "Int"), (2, "Bool"), (2, "(a=Int)")]);
+  let f = Printf.sprintf("typfun A -> fun (x : %s) -> %s", ty, body);
+  let to_poly = String.substr_replace_all(~pattern="A", ~with_="B");
+  let* program =
+    pick([
+      Printf.sprintf("let f : poly B -> %s -> ? = %s in ", to_poly(ty'), f),
+      Printf.sprintf(
+        "let g : ? = %s in let f : poly B -> %s -> ? = g in ",
+        f,
+        to_poly(ty'),
+      ),
+      Printf.sprintf("let f : poly ? -> ? = %s in ", f),
+    ]);
+  Gen.return(Printf.sprintf("%sf@<%s>(%s)", program, arg, written(es)));
 };
 
 /* A partial application whose arguments are given by place, some written with
@@ -1089,6 +1125,116 @@ let raw_binding: Gen.t(string) = {
       Printf.sprintf("case x | %s => p0 | %s => p0 end", p1, p2),
     ]);
   Gen.return(Printf.sprintf("let x : %s = %s in %s", ty, written(es), use));
+};
+
+/* The place after the parenthesis that closes the one at [i] */
+let after_group = (src: string, i: int): int => {
+  let rec go = (i, depth) =>
+    switch (src.[i]) {
+    | '(' => go(i + 1, depth + 1)
+    | ')' => depth == 1 ? i + 1 : go(i + 1, depth - 1)
+    | _ => go(i + 1, depth)
+    };
+  go(i, 0);
+};
+let between = (src, i, j) => String.sub(src, ~pos=i, ~len=j - i);
+
+/* The type of a tuple, as text, as the use of a parameterized type, and its
+   definition. What is `?` in it stays in the definition: as an argument it would
+   take no label. */
+let family_of = (name: string, ty: string): Gen.t((string, string)) => {
+  let word = w => Str.regexp("\\b" ++ w ++ "\\b");
+  /* A labeled tuple in it is an argument as well. */
+  let* (ty, inner) =
+    switch (Str.search_forward(Str.regexp("([^(){}]*)"), ty, 1)) {
+    | exception Stdlib.Not_found => Gen.return((ty, []))
+    | i =>
+      let j = after_group(ty, i);
+      pick([
+        (ty, []),
+        (
+          String.prefix(ty, i) ++ "e" ++ String.drop_prefix(ty, j),
+          [("e", between(ty, i, j))],
+        ),
+      ]);
+    };
+  let (body, args) =
+    List.fold(
+      [("Int", "a"), ("Bool", "b"), ("A", "c"), ("B", "d")],
+      ~init=(ty, []),
+      ~f=((body, args), (arg, param)) => {
+        let body' = Str.global_replace(word(arg), param, body);
+        String.equal(body, body')
+          ? (body, args) : (body', [(param, arg), ...args]);
+      },
+    );
+  let args = args @ inner;
+  let listed = f => String.concat(~sep=", ", List.map(args, ~f));
+  let def = Printf.sprintf("type %s(%s) = %s in ", name, listed(fst), body);
+  let use = Printf.sprintf("%s(%s)", name, listed(snd));
+  List.is_empty(args)
+    ? Gen.return(("", "Id(" ++ ty ++ ")"))
+    : pick([(def, use), (def, "Id(" ++ use ++ ")")]);
+};
+
+/* A program, with some of its tuple types written so: those right after a `:`,
+   or after the variable of a poly. */
+let in_families = (raw: string): Gen.t(string) => {
+  let rec go = (raw, start, i) =>
+    switch (Str.search_forward(Str.regexp(": (\\|poly B -> ("), raw, start)) {
+    | exception Stdlib.Not_found => Gen.return(("", raw))
+    | _ =>
+      let from = Str.match_end() - 1;
+      let til = after_group(raw, from);
+      let ty = between(raw, from, til);
+      let* (def, use) = family_of("F" ++ Int.to_string(i), ty);
+      let raw =
+        String.prefix(raw, from) ++ use ++ String.drop_prefix(raw, til);
+      let* (defs, raw) = go(raw, from + String.length(use), i + 1);
+      Gen.return((def ++ defs, raw));
+    };
+  let* (defs, raw) = go(raw, 0, 0);
+  Gen.return("type Id(a) = a in " ++ defs ++ raw);
+};
+
+/* A program and the same one with types written so */
+let with_families: Gen.t((string, string)) = {
+  let* raw =
+    Gen.oneof([
+      Gen.map(fst, raw_program),
+      Gen.map(fst, raw_named_by_type),
+      raw_lift,
+      raw_poly,
+      raw_branches,
+      raw_binding,
+    ]);
+  let* raw' = in_families(raw);
+  let* unknowns = pick([with_unknowns, without_unknowns]);
+  Gen.return((unknowns(raw), unknowns(raw')));
+};
+
+/* Both have marks or neither, and they give the same value, or both none. */
+let same_in_families = ((src, src'): (string, string)): verdict => {
+  let (map, elab) = statics(parse_exp(src));
+  let (map', elab') = statics(parse_exp(src'));
+  let fails = (say, say') =>
+    Fails(Printf.sprintf("`%s` %s, but `%s` %s", src, say, src', say'));
+  let say_marks = map => has_errors(map) ? "has marks" : "has none";
+  if (parse_failed(map) || parse_failed(map')) {
+    SaysNothing;
+  } else if (!Bool.equal(has_errors(map), has_errors(map'))) {
+    fails(say_marks(map), say_marks(map'));
+  } else if (has_errors(map)) {
+    SaysNothing;
+  } else {
+    let (v, v') = (evaluate(elab), evaluate(elab'));
+    let finished = v => Option.is_some(same_value(~holes=false, v, v));
+    switch (same_value(~holes=false, v, v')) {
+    | Some(true) => Holds
+    | None when !finished(v') => Holds
+    | _ => fails("gives " ++ show(v), "gives " ++ show(v'))
+    };
+  };
 };
 
 /* What a builtin on a tuple's labels returns, of a tuple whose type may know
@@ -1238,6 +1384,12 @@ let cast_chain: Gen.t(string) = {
       "R",
       "S",
       "W",
+      "F(?)",
+      "F(Bool)",
+      "F(Int)",
+      "F((a=Int))",
+      "G(Bool, ?)",
+      "G(?, Int)",
       "(a=?)",
       "(a=(Bool, ?))",
       "(a=(Int, ?))",
@@ -1288,7 +1440,7 @@ let cast_chain: Gen.t(string) = {
     ]);
   Gen.return(
     Printf.sprintf(
-      "type R = (a=(?, R)) in type S = (a=(Bool, S)) in type W = (a=(Int, W)) in let w : ? = %s in let f = fun (_ : Int) -> (%s : ?) in %s",
+      "type R = (a=(?, R)) in type S = (a=(Bool, S)) in type W = (a=(Int, W)) in type F(t) = (a=(t, F(t))) in type G(s, t) = (a=(s, G(t, s))) in let w : ? = %s in let f = fun (_ : Int) -> (%s : ?) in %s",
       v,
       v,
       use,
@@ -1517,7 +1669,7 @@ let tests = (
     ),
     law(
       "A function put where a labeled tuple is expected gives the same with types unknown",
-      ~count=120,
+      ~count=200,
       ~enough=20,
       ~print=Fn.id,
       raw_function_lift,
@@ -1606,6 +1758,31 @@ let tests = (
       ~print=Fn.id,
       cast_chain,
       cast_keeps_type,
+    ),
+    law(
+      "A program gives the same with its types parameterized",
+      ~count=320,
+      ~enough=50,
+      ~print=((src, src')) => src ++ " and " ++ src',
+      with_families,
+      same_in_families,
+    ),
+    law(
+      "A polymorphic function on tuples gives a value of its type, or a reason",
+      ~count=160,
+      ~enough=15,
+      ~print=Fn.id,
+      Gen.map(with_unknowns, raw_poly),
+      soundness(~stops=true),
+    ),
+    law(
+      "And gives the same with types unknown",
+      ~count=160,
+      ~enough=3,
+      ~print=Fn.id,
+      raw_poly,
+      raw =>
+      precision(~stops=true, raw)
     ),
     law(
       "An arm marked Redundant never runs",

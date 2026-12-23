@@ -51,6 +51,10 @@ let doubled = (n: int, leaf: Typ.t): Typ.t =>
   List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
     t(Prod([Unlabeled(ty), Unlabeled(ty)]))
   );
+let labeled = (n: int, leaf: Typ.t): Typ.t =>
+  List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
+    t(Prod([TupleEntry.labeled("l", ty), TupleEntry.labeled("m", ty)]))
+  );
 let functions = (n: int, leaf: Typ.t): Typ.t =>
   List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
     t(Arrow(ty, ty))
@@ -401,6 +405,7 @@ let resolved =
 
 let shapes = [
   ("doubled", doubled),
+  ("labeled", labeled),
   ("functions", functions),
   ("recursive", recursive),
   ("applications", applications),
@@ -466,6 +471,17 @@ let programs = [
       times(n, "P("),
       times(n, ")"),
     )
+  ),
+  program("a program with labeled tuples in tuples as arguments", n =>
+    "type P(a) = (l=a, m=a) in type R0 = Int in "
+    ++ chain(n, (i, before) =>
+         Printf.sprintf("type R%d = P(R%d)", i, before)
+       )
+    ++ Printf.sprintf(
+         "let x : R%d = ? in let y : ? = x in let z : R%d = y in z.l",
+         n,
+         n,
+       )
   ),
   /* An entry of a recursive tuple type is normalized where it is taken. */
   program("a program with entries of entries", n =>
