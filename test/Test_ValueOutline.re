@@ -1349,10 +1349,13 @@ let test_heads_by_keyboard = () => {
       layout(u, value(code), ~width=40, ~rows, ~folds=no_folds),
     )
     |> H.unsafe_convert_exn;
-  let press = (node, key): list(string) => {
+  let fire = (~event="onkeydown", ~held="", node, key): list(string) => {
     calls := [];
     let js = Js_of_ocaml.Js.Unsafe.inject;
-    let no = js(Js_of_ocaml.Js._false);
+    let is_held = name => (
+      name,
+      js(Js_of_ocaml.Js.bool(String.equal(name, held))),
+    );
     let ignore = js(Js_of_ocaml.Js.wrap_callback(() => ()));
     /* an element with nothing around it to take the focus */
     let detached =
@@ -1365,21 +1368,22 @@ let test_heads_by_keyboard = () => {
     /* User_actions.keydown leaves `key` empty, which Key.mk reads */
     H.trigger(
       node,
-      ~event_name="onkeydown",
+      ~event_name=event,
       ~extra_fields=[
         ("key", js(Js_of_ocaml.Js.string(key))),
         ("code", js(Js_of_ocaml.Js.string(""))),
         ("currentTarget", detached),
-        ("shiftKey", no),
-        ("ctrlKey", no),
-        ("altKey", no),
-        ("metaKey", no),
+        is_held("shiftKey"),
+        is_held("ctrlKey"),
+        is_held("altKey"),
+        is_held("metaKey"),
         ("preventDefault", ignore),
         ("stopPropagation", ignore),
       ],
     );
     calls^;
   };
+  let press = (node, key) => fire(node, key);
   let stops = H.select(_, ~selector="[tabindex=\"0\"]");
   let describe = node => (
     attr(node, "aria-expanded"),
@@ -1416,6 +1420,17 @@ let test_heads_by_keyboard = () => {
       (Some("false"), acts("fold 1 true")),
     ],
     drawer(~tabbable=true, folded, ~rows=5),
+  );
+  let click = held =>
+    fire(
+      ~event="onclick",
+      ~held,
+      List.nth_exn(stops(drawer(~tabbable=true, folded, ~rows=5)), 1),
+      "",
+    );
+  check(row, "a click opens a record", ["fold 0 true"], click(""));
+  List.iter(["shiftKey", "ctrlKey", "altKey", "metaKey"], ~f=held =>
+    check(row, "not with " ++ held, [], click(held))
   );
   check(
     int,

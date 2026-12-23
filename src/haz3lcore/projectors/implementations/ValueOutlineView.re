@@ -137,11 +137,12 @@ let head =
     ~attrs=
       [
         Attr.classes(["fold-head", kind] @ (bare ? ["bare"] : [])),
-        /* Alt, Cmd and Ctrl clicks are the sample's (menu, pin) */
+        /* Alt, Cmd, Ctrl and Shift clicks are the sample's (menu, pin, width) */
         Attr.on_click_js_of_ocaml(e => {
           let head = Js.Opt.to_option(e##.currentTarget);
           Option.iter(head, ~f=focus_probe);
           Js.to_bool(e##.altKey)
+          || Js.to_bool(e##.shiftKey)
           || Util.Key.meta_held(e)
           || Util.Key.ctrl_held(e)
             ? Effect.Ignore : act(head);
