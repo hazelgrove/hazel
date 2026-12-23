@@ -371,7 +371,10 @@ inert, with its definition closed at elaboration. A module whose items are
 all `ModVal` or `type` items is a value. An item's label and the name it binds are
 two things: where a value put into later items mentions a variable written as
 an item's name, the item becomes `ModRenamed`, which binds a new name and keeps
-the member's label, and shows as `let (y=y') = e`.
+the member's label. No program has such an item, so it is shown with the
+label for a name, and the variable from outside bound to another around the
+module, `let y' = y in { let y = e; … }` (`ModuleForms`, which also shows a
+module bound by an elaborated `let` as `module A = e in …`).
 
 `Dot` on a module value returns the named binding. Ascribing a module value
 to a signature (`Ascriptions.re`) seals it: the signature's type members

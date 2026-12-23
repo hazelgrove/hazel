@@ -233,6 +233,35 @@ let step_through =
   go(100, exp);
 };
 
+/* Every state on the way to the value of [src], as it is shown, reads again as
+   a program of that value, and shows [shows] in one of them. */
+let states_read_again = (name, src, ~shows) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let value = e => printed(evaluate(e));
+      let expected = value(elaborate(parse_exp(src)));
+      let states = ref([]);
+      let _ =
+        step_to_value(
+          ~on_step=exp => states := [printed(exp), ...states^],
+          src,
+        );
+      List.iter(List.rev(states^), ~f=state =>
+        check(string, state, expected, value(elaborate(parse_exp(state))))
+      );
+      List.iter(shows, ~f=form =>
+        check(
+          bool,
+          form ++ " is shown in\n" ++ String.concat(~sep="\n", states^),
+          true,
+          List.exists(states^, ~f=String.is_substring(~substring=form)),
+        )
+      );
+    },
+  );
+
 /* Elaborates `body` under a recursive `fac` whose calls are wrapped in a
    `pause fac($v)` filter, so the filter sits directly around each redex
    (#2331). */
@@ -251,6 +280,59 @@ let pause_fac_program = (body: string): Exp.t =>
 let tests = (
   "Evaluator.Stepper",
   [
+    states_read_again(
+      "A module binding is shown as one",
+      "module A : { type T; let start : T; let next : T -> T } = { type T = Int; let start = 0; let next(n) = n + 1 } in A.next(A.start)",
+      ~shows=["module A = {"],
+    ),
+    states_read_again(
+      "A module's module item is shown as one",
+      "{ module M = { let k = 1 }; let w = M.k }.w",
+      ~shows=["{ module M = "],
+    ),
+    states_read_again(
+      "A module binds a member of the name of a variable from outside",
+      "(fun x -> { let y = 1; let w = x; let v = y }.w)(y)",
+      ~shows=["let y' = y in", "{ let y = 1; let w = y'; let v = y }"],
+    ),
+    states_read_again(
+      "A module inside one binds members of its member's name",
+      "(fun x -> { let y = 1; let m = { let y = 2; let w = x; let v = y }; let u = y })(y).m.w",
+      ~shows=["let y' = y in"],
+    ),
+    states_read_again(
+      "A member of a name primed already",
+      "(fun x -> { let y = 1; let y' = 2; let w = (x, y, y') }.w)(y)",
+      ~shows=["let y'' = y in"],
+    ),
+    /* No name of a module from outside is left in a program that runs, so the
+       term is made here. */
+    test_case(
+      "A module binds a module of the name of one from outside",
+      `Quick,
+      () => {
+        module F = IdTagged.FreshGrammar;
+        let outer = F.Exp.var("A");
+        let renamed =
+          Mod.fresh(
+            ModRenamed([("A'", "A")], F.Pat.var("A'"), F.Exp.module_([])),
+          );
+        check(
+          string,
+          "bound to another by a module binding",
+          "module A' = A in { module A = {}; let w = (A', A) }",
+          printed(
+            F.Exp.module_([
+              renamed,
+              F.Mod.mod_let(
+                F.Pat.var("w"),
+                F.Exp.tuple([outer, F.Exp.var("A'")]),
+              ),
+            ]),
+          ),
+        );
+      },
+    ),
     test_case(
       "Simple arithmetic",
       `Quick,
@@ -594,7 +676,8 @@ let tests = (
       },
     ),
     /* The value put into `w` mentions a `y` that is not the member (#2493/F53).
-       The member's binder steps aside, and the item shows it. */
+       The member's binder steps aside, and what is shown binds the other `y` to
+       a name around the module. */
     test_case(
       "Stepper: a module item does not capture a value's variable",
       `Quick,
@@ -619,7 +702,7 @@ let tests = (
           "every state reads as it means",
           [
             "(fun x -> { let y = 1; let w = x }.w == 1)(y)",
-            "{ let (y=y') = 1; let w = y }.w == 1",
+            "(let y' = y in { let y = 1; let w = y' }).w == 1",
             "y == 1",
           ],
           List.rev(states^),

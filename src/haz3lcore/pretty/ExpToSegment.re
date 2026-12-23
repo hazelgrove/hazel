@@ -815,7 +815,12 @@ let rec parenthesize =
     |> rewrap
   | ModuleExp(mp, def, body) =>
     ModuleExp(
-      mp,
+      parenthesize_mpat(
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions,
+        mp,
+      ),
       parenthesize(def) |> paren_at(Precedence.min),
       parenthesize(body) |> paren_assoc_at(Precedence.let_),
     )
@@ -913,6 +918,39 @@ and parenthesize_pat =
     )
     |> rewrap
   | Asc(p, _) => parenthesize_pat(p) // skip ascription if not showing
+  };
+}
+
+and parenthesize_mpat =
+    (
+      ~parenthesization: Settings.parenthesization,
+      ~show_filters: bool,
+      ~show_ascriptions: bool,
+      mp: MPat.t,
+    )
+    : MPat.t => {
+  let go =
+    parenthesize_mpat(~parenthesization, ~show_filters, ~show_ascriptions);
+  switch (mp.term) {
+  | Asc(inner, _) when !show_ascriptions => go(inner)
+  | Asc(inner, ty) => {
+      ...mp,
+      term:
+        Asc(
+          go(inner),
+          parenthesize_typ(
+            ~parenthesization,
+            ~show_filters,
+            ~show_ascriptions,
+            ty,
+          )
+          |> paren_typ_at(~parenthesization, Precedence.max),
+        ),
+    }
+  | Var(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => mp
   };
 }
 
@@ -1253,7 +1291,17 @@ and parenthesize_mod =
   /* Not `definition`: a fresh Parens would split the item from the
      expression it shares ids with. */
   | ModExp(e) => ModExp(parenthesize(e)) |> rewrap
-  | ModuleMod(mp, e) => ModuleMod(mp, definition(e)) |> rewrap
+  | ModuleMod(mp, e) =>
+    ModuleMod(
+      parenthesize_mpat(
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions,
+        mp,
+      ),
+      definition(e),
+    )
+    |> rewrap
   | ModVal(x, e) => ModVal(x, definition(e)) |> rewrap
   };
 }
@@ -2701,10 +2749,10 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let id = exp |> Exp.rep_id;
     let wrap_item = wrap_with_secondary(~secondary=settings.secondary);
     let+ items_pretty =
-      Exp.module_items_as_written(items)
+      items
       |> List.map(~f=(item: Mod.t) =>
            switch (item.term) {
-           /* module_items_as_written leaves none. */
+           /* ModuleForms leaves none in what is shown. */
            | ModRenamed(_) => mod_to_pretty(~settings, item)
            | ModLet(p, e) =>
              let+ p = pat_to_pretty(~settings, p)
@@ -3592,14 +3640,7 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
   let mk_form = (~sort=Sort.Mod, fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
   switch (item.term) {
-  | ModRenamed(labels, p, e) =>
-    mod_to_pretty(
-      ~settings,
-      {
-        ...item,
-        term: Mod.renamed_as_written(labels, p, e),
-      },
-    )
+  | ModRenamed(_) => mod_to_pretty(~settings, Mod.binding_label(item))
   | ModLet(p, e) =>
     let+ p = pat_to_pretty(~settings, p)
     and+ e = exp_to_pretty(~settings, e);
@@ -4011,6 +4052,7 @@ let exp_to_segment =
     : Segment.t => {
   let exp =
     exp
+    |> ModuleForms.exp
     |> Naming.exp(ctx)
     |> Exp.written_apart
     |> parenthesize(
@@ -4036,6 +4078,7 @@ let any_to_segment =
     : Segment.t => {
   let any =
     any
+    |> ModuleForms.any
     |> Naming.any(ctx)
     |> Any.written_apart
     |> parenthesize_any(
