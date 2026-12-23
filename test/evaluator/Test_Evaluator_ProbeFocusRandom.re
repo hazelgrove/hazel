@@ -220,7 +220,16 @@ module Law = {
     steps: option((int, int)),
   };
 
-  let read = (ed: editor, focus: Sample.Focus.t): (Id.t => line, bar) => {
+  /* What a run's samples say, whatever the focus. */
+  type tree = {
+    top: call,
+    /* the call that an application makes in another; new if no sample has it */
+    call_in: (call, Id.t) => call,
+    all: list(raw),
+    calls_with_lines: list(call),
+  };
+
+  let tree_of = (dynamics: Dynamics.Map.t): tree => {
     let calls = Hashtbl.Poly.create();
     let top = {
       name: 0,
@@ -250,11 +259,9 @@ module Law = {
       call.fn = Option.first_some(call.fn, f.fn_def_id);
       call;
     };
-    let call_of_path =
-      List.fold_right(~init=top, ~f=(id, c) => call_in(c, id));
 
     let all: list(raw) =
-      Id.Map.data(ed.dynamics)
+      Id.Map.data(dynamics)
       |> List.concat
       |> List.filter_map(~f=(s: Sample.t) =>
            switch (s.origin) {
@@ -284,6 +291,30 @@ module Law = {
     let calls_with_lines =
       List.map(all, ~f=s => s.call)
       |> List.dedup_and_sort(~compare=(a, b) => Int.compare(a.name, b.name));
+    {
+      top,
+      call_in,
+      all,
+      calls_with_lines,
+    };
+  };
+
+  /* Most steps leave the run as it is, and making its tree is the slow part. */
+  let latest: ref(option((Dynamics.Map.t, tree))) = ref(None);
+  let tree_of = dynamics =>
+    switch (latest^) {
+    | Some((d, tree)) when phys_equal(d, dynamics) => tree
+    | Some(_)
+    | None =>
+      let tree = tree_of(dynamics);
+      latest := Some((dynamics, tree));
+      tree;
+    };
+
+  let read = (ed: editor, focus: Sample.Focus.t): (Id.t => line, bar) => {
+    let { top, call_in, all, calls_with_lines } = tree_of(ed.dynamics);
+    let call_of_path =
+      List.fold_right(~init=top, ~f=(id, c) => call_in(c, id));
     let same_fn = (a, b) =>
       Option.is_some(a.fn) && Option.equal(Id.equal, a.fn, b.fn);
     /* one of each function with lines */
@@ -2087,48 +2118,89 @@ twice@<Int>(inc, 1);
 twice@<Int>(fun s ->
   s * 2, 5)|};
 
+/* With seeds that find faults this law has found before: each was seen to fail
+   with one of their repairs undone, one or more for each program. */
 let programs = [
-  ("clamp", clamp),
-  ("clamp, a line that never runs", clamp_no_negative),
-  ("two calls in f", two_calls_in_f),
-  ("recursion", fact),
-  ("recursion on its own line", fact_let),
-  ("nested map", nested_map),
-  ("two callers", two_callers),
-  ("a function mapped twice", classify_twice),
-  ("two callers in a map", two_callers_in_map),
-  ("a partial application", partial),
-  ("several tests", tests_of_sum),
-  ("a helper called in a recursion", helper_in_recursion),
-  ("a function that another calls", one_calls_another),
-  ("printing", printing),
-  ("a typed partial application", typed_partial),
-  ("a constructor for a call", constructor),
-  ("conditions", conditions),
-  ("a recursive call on its own line", sub_on_its_line),
-  ("a recursion a few hundred deep", deep),
-  ("calls in arguments", arguments),
-  ("a call in one branch", one_branch),
-  ("applications that are no calls", no_calls),
-  ("calls of a type function", type_function),
+  ("clamp", clamp, [0, 13]),
+  ("clamp, a line that never runs", clamp_no_negative, [3, 20]),
+  ("two calls in f", two_calls_in_f, [13, 24]),
+  ("recursion", fact, [20, 23]),
+  ("recursion on its own line", fact_let, [27, 39]),
+  ("nested map", nested_map, [36]),
+  ("two callers", two_callers, [0, 24]),
+  ("a function mapped twice", classify_twice, [10, 26, 2000006]),
+  ("two callers in a map", two_callers_in_map, [21, 31]),
+  ("a partial application", partial, [13, 22]),
+  ("several tests", tests_of_sum, [1, 6]),
+  ("a helper called in a recursion", helper_in_recursion, [4, 19]),
+  ("a function that another calls", one_calls_another, [0, 28]),
+  ("printing", printing, [12, 21]),
+  ("a typed partial application", typed_partial, [12, 26]),
+  ("a constructor for a call", constructor, [4, 13]),
+  ("conditions", conditions, [19, 30]),
+  ("a recursive call on its own line", sub_on_its_line, [0, 34]),
+  ("a recursion a few hundred deep", deep, [1, 4, 18]),
+  ("calls in arguments", arguments, [4, 13, 31]),
+  ("a call in one branch", one_branch, [3, 37]),
+  ("applications that are no calls", no_calls, [12, 39]),
+  ("calls of a type function", type_function, [2, 12]),
 ];
 
-let env_int = (name, default) =>
-  Option.value_map(Stdlib.Sys.getenv_opt(name), ~default, ~f=Int.of_string);
+let env_int = name =>
+  Option.map(Stdlib.Sys.getenv_opt(name), ~f=Int.of_string);
 
-/* HAZEL_FOCUS_SESSIONS=500 HAZEL_FOCUS_SEED=1000 for a longer search */
+let print_drawn = ((n, seed)) => {
+  let (name, _, _) = List.nth_exn(programs, n);
+  Printf.sprintf(
+    "%s, seed %d: HAZEL_FOCUS_SEED=%d ./run_tests test Evaluator.ProbeFocusRandom %d",
+    name,
+    seed,
+    seed,
+    n,
+  );
+};
+
+/* New sessions, by QCHECK_SEED; the nightly run has many more of them. */
+let drawn =
+  QCheck.Test.make(
+    ~name="sessions with new seeds",
+    ~count=10,
+    QCheck.make(
+      ~print=print_drawn,
+      QCheck.Gen.(
+        pair(
+          int_bound(List.length(programs) - 1),
+          int_bound(1_000_000_000),
+        )
+      ),
+    ),
+    ((n, seed)) => {
+      let (_, code, _) = List.nth_exn(programs, n);
+      session(~seed, ~steps=40, code);
+      true;
+    },
+  );
+
+/* HAZEL_FOCUS_SEED=1000 HAZEL_FOCUS_SESSIONS=500 runs these seeds instead */
 let tests = (
   "Evaluator.ProbeFocusRandom",
-  List.map(programs, ~f=((name, code)) =>
+  List.map(programs, ~f=((name, code, seeds)) =>
     test_case(
       name,
       `Quick,
       () => {
-        let first = env_int("HAZEL_FOCUS_SEED", 0);
-        for (seed in first to first + env_int("HAZEL_FOCUS_SESSIONS", 10) - 1) {
-          session(~seed, ~steps=40, code);
-        };
+        let seeds =
+          switch (env_int("HAZEL_FOCUS_SEED")) {
+          | None => seeds
+          | Some(first) =>
+            List.init(
+              Option.value(env_int("HAZEL_FOCUS_SESSIONS"), ~default=1), ~f=n =>
+              first + n
+            )
+          };
+        List.iter(seeds, ~f=seed => session(~seed, ~steps=40, code));
       },
     )
-  ),
+  )
+  @ [QCheck_alcotest.to_alcotest(drawn)],
 );
