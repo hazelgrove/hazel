@@ -6,13 +6,6 @@ type drawer_sizes = {
   samples: list((int, int)),
 };
 
-/* A drag, and the sizes from before it. */
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type drag = {
-  id: Language.Id.t,
-  start: drawer_sizes,
-};
-
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type probe_model = {
   active_renderer: option(RichProbe.packed_model),
@@ -30,21 +23,10 @@ type probe_model = {
   drawer_width: option(int),
   /* the widths of samples resized by themselves, by id (DrawerWidth) */
   sample_widths: list((int, int)),
-  /* the drag that last set a size */
-  drag: option(drag),
 };
 let init_probe_model: probe_model;
 let model_string_for_renderer: string => option(string);
 let renderer_of_model_string: string => option(string);
-/* What replacing a model with another is to undo. */
-type history_step =
-  /* nothing: undo would have nothing to show for it */
-  | Same
-  /* a step, of a drag if it is one's first change */
-  | Step(option(Language.Id.t))
-  /* the end of the drag's step: its sizes are again those from before it */
-  | Back(Language.Id.t);
-let history_step: (string, string) => history_step;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
   | ChangeLength(int, int)
@@ -56,11 +38,7 @@ type action =
   | SetDrawerMode(bool)
   | SetFold(string, bool)
   | ShowItems(string, int)
-  /* a size, and the drag it is part of, if any */
-  | SetDrawerRows(int, option(Language.Id.t))
-  /* a sample's own width in the drawer (DrawerWidth) */
-  | SetSampleWidth(int, int, option(Language.Id.t))
-  | SetDrawerWidth(int, option(Language.Id.t))
+  | SetSizes(drawer_sizes)
   | ResetSettings;
 type sample_display =
   | Inline
@@ -156,25 +134,26 @@ let in_drawer: (RichProbe.packed_renderer, int) => bool;
 /* Whose width a sample in the drawer has: see the rule in ProbeProj.re. */
 module DrawerWidth: {
   let of_sample: (probe_model, Language.Sample.t) => int;
+  type owner =
+    | Probe
+    | Sample(int);
+  /* The model's sizes, with this width. */
+  let resize: (probe_model, owner, int) => action;
   /* What Shift+Left/Right does, by columns. */
   let step:
     (probe_model, ~indicated: option(Language.Sample.t), int) => action;
-  /* What a drag of the sample to this width does. */
+  /* What a drag of the sample to this width does, given the model as it was
+     when the drag began. */
   let drag:
-    (
-      probe_model,
-      ~first: option(int),
-      ~drag: option(Language.Id.t),
-      Language.Sample.t,
-      int
-    ) =>
-    action;
+    (probe_model, ~first: option(int), Language.Sample.t, int) => action;
 };
 module DrawerHeight: {
   /* The height cap until the drawer's edge is dragged. */
   let max_rows: int;
   /* The drawer's height cap in rows: the dragged height, or the default. */
   let cap: probe_model => int;
+  /* The model's sizes, with this height. */
+  let resize: (probe_model, int) => action;
   /* A drag of the drawer's bottom edge: the pointer's y when pressed, whether
      it has moved since, and the drawer's rows. */
   type drag = {

@@ -21,13 +21,6 @@ type drawer_sizes = {
   samples: list((int, int)),
 };
 
-/* A drag, and the sizes from before it. */
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type drag = {
-  id: Id.t,
-  start: drawer_sizes,
-};
-
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type probe_model = {
   active_renderer: option(packed_model),
@@ -48,9 +41,6 @@ type probe_model = {
   drawer_width: option(int),
   /* the widths of samples resized by themselves, by id (DrawerWidth) */
   sample_widths: list((int, int)),
-  /* the drag that last set a size, so that undo can treat all those it passes
-     through as one step (history_step) */
-  drag: option(drag),
 };
 
 let init_probe_model: probe_model = {
@@ -63,7 +53,6 @@ let init_probe_model: probe_model = {
   drawer_rows: None,
   drawer_width: None,
   sample_widths: [],
-  drag: None,
 };
 
 /* Any deserialization failure resets to defaults (transient UI state). */
@@ -113,46 +102,6 @@ let with_sizes = (m: probe_model, sizes: drawer_sizes): probe_model => {
   sample_widths: sizes.samples,
 };
 
-/* What replacing a model with another is to undo. */
-type history_step =
-  /* nothing: undo would have nothing to show for it */
-  | Same
-  /* a step, of a drag if it is one's first change */
-  | Step(option(Id.t))
-  /* the end of the drag's step: its sizes are again those from before it */
-  | Back(Id.t);
-
-let history_step = (a: string, b: string): history_step => {
-  let read = s =>
-    switch (probe_model_of_sexp(Sexplib.Sexp.of_string(s))) {
-    | m => Some(m)
-    | exception _ => None
-    };
-  let same = (a, b) => {
-    let key = m =>
-      sexp_of_probe_model({
-        ...m,
-        drag: None,
-      });
-    Sexplib.Sexp.equal(key(a), key(b));
-  };
-  switch (read(a), read(b)) {
-  | _ when String.equal(a, b) => Same
-  | (Some(a), Some(b)) when same(a, b) => Same
-  | (Some(a), Some({ drag: Some({ id, start }), _ } as b))
-      when
-        Option.exists(a.drag, ~f=d => Id.equal(d.id, id))
-        && same(with_sizes(a, start), with_sizes(b, start)) =>
-    /* a drag that goes on: from its start, a step again */
-    same(a, with_sizes(a, start))
-      ? Step(Some(id)) : same(b, with_sizes(b, start)) ? Back(id) : Same
-  | (Some(_), Some(b)) => Step(Option.map(b.drag, ~f=d => d.id))
-  | (Some(_), None)
-  | (None, Some(_))
-  | (None, None) => Step(None)
-  };
-};
-
 let renderer_of_model_string = (model: string): option(string) =>
   switch (probe_model_of_sexp(Sexplib.Sexp.of_string(model))) {
   | { active_renderer: Some(PModel(rid, _, _)), _ } => Some(rid)
@@ -172,11 +121,7 @@ type action =
   | SetDrawerMode(bool)
   | SetFold(string, bool)
   | ShowItems(string, int)
-  /* a size, and the drag it is part of, if any */
-  | SetDrawerRows(int, option(Id.t))
-  /* a sample's own width in the drawer (DrawerWidth) */
-  | SetSampleWidth(int, int, option(Id.t))
-  | SetDrawerWidth(int, option(Id.t))
+  | SetSizes(drawer_sizes)
   | ResetSettings;
 
 type sample_display =
@@ -486,12 +431,28 @@ module DrawerWidth = {
   let of_sample = (model: probe_model, sample: Sample.t): int =>
     width(model, owner(model, sample));
 
-  let resize = (owner: owner, ~drag: option(Id.t)=?, width: int): action => {
-    let width = max(ValueOutline.min_width, width);
-    switch (owner) {
-    | Probe => SetDrawerWidth(width, drag)
-    | Sample(id) => SetSampleWidth(id, width, drag)
-    };
+  /* The model's sizes, with this width: the same if it is so already, though
+     an owner without a width of its own shares that of the probe. */
+  let resize = (model: probe_model, owner: owner, columns: int): action => {
+    let columns = max(ValueOutline.min_width, columns);
+    let sizes = sizes_of(model);
+    SetSizes(
+      columns == width(model, owner)
+        ? sizes
+        : (
+          switch (owner) {
+          | Probe => {
+              ...sizes,
+              width: Some(columns),
+            }
+          | Sample(id) => {
+              ...sizes,
+              samples:
+                List.Assoc.add(sizes.samples, id, columns, ~equal=Int.equal),
+            }
+          }
+        ),
+    );
   };
 
   /* What Shift+Left/Right does, by columns. */
@@ -499,7 +460,7 @@ module DrawerWidth = {
       (model: probe_model, ~indicated: option(Sample.t), columns: int)
       : action => {
     let owner = Option.value_map(indicated, ~default=Probe, ~f=owner(model));
-    resize(owner, width(model, owner) + columns);
+    resize(model, owner, width(model, owner) + columns);
   };
 
   let first_shown = (samples: list(Sample.t)): option(int) =>
@@ -508,14 +469,14 @@ module DrawerWidth = {
     | [] => None
     };
 
-  /* What a drag of the sample to this width does. */
+  /* What a drag of the sample to this width does, given the model as it was
+     when the drag began. */
   let drag =
       (
         model: probe_model,
         ~first: option(int),
-        ~drag: option(Id.t),
         sample: Sample.t,
-        width: int,
+        columns: int,
       )
       : action => {
     let is_first = Option.equal(Int.equal, first, Some(sample.id));
@@ -524,7 +485,7 @@ module DrawerWidth = {
       | Probe when !is_first => Sample(sample.id)
       | (Probe | Sample(_)) as owner => owner
       };
-    resize(owner, ~drag?, width);
+    resize(model, owner, columns);
   };
 };
 
@@ -551,6 +512,20 @@ module DrawerHeight = {
 
   let cap = (model: probe_model): int =>
     Option.value(model.drawer_rows, ~default=max_rows);
+
+  /* The model's sizes, with this height, as DrawerWidth.resize. */
+  let resize = (model: probe_model, rows: int): action => {
+    let rows = max(min_rows, rows);
+    let sizes = sizes_of(model);
+    SetSizes(
+      rows == cap(model)
+        ? sizes
+        : {
+          ...sizes,
+          rows: Some(rows),
+        },
+    );
+  };
 
   /* A drag of the drawer's bottom edge. The height is where the pointer is in
      the drawer now, as pressing the edge can scroll the page under it. */
@@ -848,8 +823,8 @@ let find_best_budget = (width_at: int => int, target_width: int): int => {
 };
 
 module ValueState = {
-  /* the shift-drag in progress */
-  let drag = ref(None: option(Id.t));
+  /* the shift-drag in progress: its undo step, and the model from before it */
+  let drag = ref(None: option((Id.t, probe_model)));
 };
 
 /* Shift-drag resizes a sample. While Shift is held, `shift-held` on the
@@ -953,7 +928,7 @@ let value_view =
       let target =
         e##.currentTarget |> Js.Opt.get(_, _ => failwith("no target"));
       JsUtil.setPointerCapture(target, e##.pointerId);
-      ValueState.drag := Some(Id.mk());
+      ValueState.drag := Some((Id.mk(), ctx.model));
       ResizeCursor.dragging(true);
     };
     ctx.parent(
@@ -980,7 +955,7 @@ let value_view =
       ValueState.drag^,
       Js.to_bool(e##.shiftKey) && buttons > 0 ? pos_rel_to_target(e) : None,
     ) {
-    | (Some(_) as drag, Some(goal)) =>
+    | (Some((step, start)), Some(goal)) =>
       let target_width = max(1, goal.col);
       /* Inline: width isn't linear in budget (Abbreviate is discrete), so
        * bisect. Block: wrap width is target_width directly. */
@@ -991,14 +966,15 @@ let value_view =
         let budget = find_best_budget(width_at, target_width);
         local(ChangeLength(sample.id, budget));
       | Block =>
-        local(
-          DrawerWidth.drag(
-            ctx.model,
-            ~first=ctx.first_sample,
-            ~drag,
-            sample,
-            target_width,
-          ),
+        DragStep.within(step, () =>
+          local(
+            DrawerWidth.drag(
+              start,
+              ~first=ctx.first_sample,
+              sample,
+              target_width,
+            ),
+          )
         )
       };
     | _ => Effect.Ignore
@@ -2761,54 +2737,19 @@ let drawer_rows = (model: probe_model, info: info): int =>
   | None => DrawerHeight.compute(model, info)
   };
 
-/* Gives the drawer a size. One that it has already changes nothing. A drag
-   changes the sizes from before it, so back where it began they are the same
-   again, to the sample that has no width of its own. */
-let set_size =
-    (
-      model: probe_model,
-      ~drag: option(Id.t),
-      ~size: probe_model => int,
-      ~set: (probe_model, int) => probe_model,
-      n: int,
-    )
-    : probe_model => {
-  let before =
-    switch (model.drag, drag) {
-    | (Some({ id, start }), Some(id')) when Id.equal(id, id') =>
-      with_sizes(model, start)
-    | (Some(_), Some(_))
-    | (Some(_), None)
-    | (None, _) => model
-    };
-  if (n == size(model)) {
-    model;
-  } else {
-    Settings.version := Settings.version^ + 1;
-    {
-      ...n == size(before) ? before : set(before, n),
-      drag:
-        Option.map(drag, ~f=id =>
-          {
-            id,
-            start: sizes_of(before),
-          }
-        ),
-    };
-  };
-};
-
 module DrawerEdge = {
   /* The drawer's bottom edge. Dragging it sets the probe's height cap; the
      fit then opens or folds groups to use the rows. The edge captures the
      pointer and handles its moves itself, so that each render renews the
      handlers and `local` acts on the probe as it is now, not as it was when
      the edge was pressed. */
-  /* the drag in progress; a pointerup lost outside the window leaves it here
-     until the next move */
-  let dragged = ref(None: option((Id.t, DrawerHeight.drag)));
+  /* the drag in progress: its undo step, the model from before it, and where
+     it is; a pointerup lost outside the window leaves it here until the next
+     move */
+  let dragged = ref(None: option((Id.t, probe_model, DrawerHeight.drag)));
 
-  let view = (~focus: unit => Effect.t(unit), local): Node.t => {
+  let view =
+      (~model: probe_model, ~focus: unit => Effect.t(unit), local): Node.t => {
     let edge_and_drawer = (e: Js.t(Dom_html.pointerEvent)) => {
       open OptUtil.Syntax;
       let* edge = Js.Opt.to_option(e##.currentTarget);
@@ -2826,6 +2767,7 @@ module DrawerEdge = {
         dragged :=
           Some((
             Id.mk(),
+            model,
             {
               pressed: Js.to_float(e##.clientY),
               moved: false,
@@ -2840,7 +2782,7 @@ module DrawerEdge = {
     let move = (e: Js.t(Dom_html.pointerEvent)) => {
       let buttons: int = Js.Unsafe.get(e, "buttons");
       switch (dragged^, edge_and_drawer(e)) {
-      | (Some((id, before)), Some((_, box))) when buttons > 0 =>
+      | (Some((step, start, before)), Some((_, box))) when buttons > 0 =>
         let now =
           DrawerHeight.drag_to(
             before,
@@ -2848,9 +2790,12 @@ module DrawerEdge = {
             ~top=Js.to_float(box##.top),
             ~row_height=row_height(),
           );
-        dragged := Some((id, now));
+        dragged := Some((step, start, now));
         now.rows == before.rows
-          ? Effect.Ignore : local(SetDrawerRows(now.rows, Some(id)));
+          ? Effect.Ignore
+          : DragStep.within(step, () =>
+              local(DrawerHeight.resize(start, now.rows))
+            );
       /* no button held: the pointerup was lost outside the window */
       | (Some(_), _) =>
         dragged := None;
@@ -2955,46 +2900,9 @@ module M: Projector = {
           ...List.Assoc.remove(model.shown, ~equal=String.equal, key),
         ],
       }
-    | SetDrawerRows(n, drag) =>
-      set_size(
-        model,
-        ~drag,
-        ~size=DrawerHeight.cap,
-        ~set=
-          (m, n) =>
-            {
-              ...m,
-              drawer_rows: Some(n),
-            },
-        max(DrawerHeight.min_rows, n),
-      )
-    | SetSampleWidth(id, w, drag) =>
-      set_size(
-        model,
-        ~drag,
-        ~size=DrawerWidth.width(_, Sample(id)),
-        ~set=
-          (m, w) =>
-            {
-              ...m,
-              sample_widths:
-                List.Assoc.add(m.sample_widths, id, w, ~equal=Int.equal),
-            },
-        max(ValueOutline.min_width, w),
-      )
-    | SetDrawerWidth(w, drag) =>
-      set_size(
-        model,
-        ~drag,
-        ~size=DrawerWidth.width(_, Probe),
-        ~set=
-          (m, w) =>
-            {
-              ...m,
-              drawer_width: Some(w),
-            },
-        max(ValueOutline.min_width, w),
-      )
+    | SetSizes(sizes) =>
+      Settings.version := Settings.version^ + 1;
+      with_sizes(model, sizes);
     | ResetSettings =>
       Settings.reset_mode();
       SampleLength.reset();
@@ -3005,7 +2913,6 @@ module M: Projector = {
         drawer_rows: init_model.drawer_rows,
         drawer_width: init_model.drawer_width,
         sample_widths: init_model.sample_widths,
-        drag: init_model.drag,
       };
     | ToggleRenderer(pm) =>
       /* activation: a view that lives in the drawer opens it (chevron /
@@ -3256,6 +3163,7 @@ module M: Projector = {
                   ~settings,
                 ),
                 DrawerEdge.view(
+                  ~model,
                   ~focus=() => parent(FocusById(info.id)),
                   local,
                 ),

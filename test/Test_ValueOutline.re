@@ -515,7 +515,11 @@ let test_drawer_width_floor = () => {
         elaborated: None,
         utility: u,
       },
-      str(ProbeProj.sexp_of_action(SetDrawerWidth(w, None))),
+      str(
+        ProbeProj.sexp_of_action(
+          ProbeProj.DrawerWidth.resize(ProbeProj.init_probe_model, Probe, w),
+        ),
+      ),
     )
     |> Sexplib.Sexp.of_string
     |> ProbeProj.probe_model_of_sexp
@@ -571,7 +575,6 @@ let test_drawer_widths = () =>
         ProbeProj.DrawerWidth.drag(
           model,
           ~first=Some(first.id),
-          ~drag=None,
           sample,
           width,
         ),

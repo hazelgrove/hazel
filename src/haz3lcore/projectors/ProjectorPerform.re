@@ -225,7 +225,7 @@ let refractor_list = (z: ZipperBase.t): list(Id.t) =>
   List.map(~f=fst, z.refractors.manuals)
   @ List.map(~f=fst, Id.Map.to_alist(z.refractors.multis.ephemerals));
 
-/* The model that SetModel(idx, kind, _) would replace, resolved as `go`
+/* The model that SetModel(idx, kind, _, _) would replace, resolved as `go`
  * resolves it. */
 let model_at =
     (
@@ -453,7 +453,7 @@ let go =
         );
       };
     }
-  | SetModel(idx, kind, new_model) =>
+  | SetModel(idx, kind, new_model, _) =>
     switch (idx_to_id(kind, idx)) {
     | None => Error(Cant_project)
     | Some(id) =>

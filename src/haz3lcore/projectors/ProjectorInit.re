@@ -52,22 +52,3 @@ let init_or_noop_from_str =
   | Some(_) => Projector(ProjectorCore.mk(kind, syntax, model_str))
   };
 };
-
-/* What replacing model a with b is to undo. */
-let history_step =
-    (kind: ProjectorCore.Kind.t, a: string, b: string): ProbeProj.history_step =>
-  switch (kind) {
-  | Probe => ProbeProj.history_step(a, b)
-  | Fold
-  | Statics
-  | Slider
-  | SliderF
-  | Checkbox
-  | TextArea
-  | Livelit
-  | Card
-  | Keybinding
-  | Color
-  | Table
-  | Csv => String.equal(a, b) ? Same : Step(None)
-  };

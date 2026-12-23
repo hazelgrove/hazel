@@ -21,6 +21,14 @@ let merge_scroll = (a: scroll, b: scroll): scroll =>
   | (Never, Never) => Never
   };
 
+/* A drag's change of a projector's model. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type drag = {
+  id: Util.Id.t,
+  before: string,
+  after: string,
+};
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = {
   model: 'a,
@@ -29,10 +37,9 @@ type t('a) = {
   scroll, // When should the editor scroll to the cursor after this action?
   logged: bool, // Should this action be logged?
   historic: bool, // Should this action be undoable? (consumed by History.re to gate undo-stack pushes)
-  /* The drag that a historic action begins to change something by: its later
-     changes belong to that undo step. On an action that isn't historic: the
-     drag that has undone its own changes, which takes its step back. */
-  drag: option(Util.Id.t),
+  /* What a historic action is part of, if a drag: History makes one step of
+     all its changes. */
+  drag: option(drag),
 };
 
 let ( let* ) = (updated: t('a), f) => {

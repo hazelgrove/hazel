@@ -49,7 +49,7 @@ module Update = {
       (action: Action.t, before: Model.t, u: Updated.t(Model.t))
       : Updated.t(Model.t) =>
     switch (action) {
-    | Project(SetModel(idx, kind, new_model)) =>
+    | Project(SetModel(idx, kind, new_model, drag)) =>
       let old_model =
         ProjectorPerform.model_at(
           ~projector_list=before.editor.syntax.projector_list,
@@ -59,21 +59,20 @@ module Update = {
           idx,
         );
       switch (old_model) {
-      | Some(old_model) =>
-        switch (ProjectorInit.history_step(kind, old_model, new_model)) {
-        | Same => {
-            ...u,
-            historic: false,
-          }
-        | Step(drag) => {
-            ...u,
-            drag,
-          }
-        | Back(drag) => {
-            ...u,
-            historic: false,
-            drag: Some(drag),
-          }
+      | Some(old_model) when String.equal(old_model, new_model) => {
+          ...u,
+          historic: false,
+        }
+      | Some(old_model) => {
+          ...u,
+          drag:
+            Option.map(drag, ~f=id =>
+              Updated.{
+                id,
+                before: old_model,
+                after: new_model,
+              }
+            ),
         }
       | None => u
       };

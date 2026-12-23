@@ -534,7 +534,8 @@ let mk_view =
         info,
         local: a => {
           let new_model = P.update(p.model, info, a);
-          inject(Project(SetModel(idx, p.kind, new_model)));
+          let drag = DragStep.current^;
+          inject(Project(SetModel(idx, p.kind, new_model, drag)));
         },
         parent: a =>
           switch (a) {

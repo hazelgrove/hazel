@@ -120,9 +120,12 @@ let probe_updated =
 };
 /* A probe-local action on the first manual probe, as ProjectorView sends it. */
 let probe_local =
-    (model: History.Model.t, a: Haz3lcore.ProbeProj.action): Page.Update.t =>
+    (~drag=?, model: History.Model.t, a: Haz3lcore.ProbeProj.action)
+    : Page.Update.t =>
   Globals(
-    ActiveEditor(Project(SetModel(0, Probe, probe_updated(model, a)))),
+    ActiveEditor(
+      Project(SetModel(0, Probe, probe_updated(model, a), drag)),
+    ),
   );
 /* Whether model_step keeps SetModel(0, kind, new_model) an undo step. */
 let model_step_historic =
@@ -133,11 +136,205 @@ let model_step_historic =
     )
     : bool =>
   CodeEditable.Update.model_step(
-    Project(SetModel(0, kind, new_model)),
+    Project(SetModel(0, kind, new_model, None)),
     before,
     Updated.return(before),
   ).
     historic;
+
+let probe = (m: History.Model.t): Haz3lcore.ProbeProj.probe_model =>
+  Haz3lcore.ProbeProj.probe_model_of_sexp(
+    Sexplib.Sexp.of_string(probe_model(m)),
+  );
+
+/* The drawer's sizes, and what gives a model one of them. */
+type size =
+  | Rows
+  | Width(Haz3lcore.ProbeProj.DrawerWidth.owner);
+let resize = (m: History.Model.t, size, n: int): Haz3lcore.ProbeProj.action =>
+  switch (size) {
+  | Rows => Haz3lcore.ProbeProj.DrawerHeight.resize(probe(m), n)
+  | Width(owner) =>
+    Haz3lcore.ProbeProj.DrawerWidth.resize(probe(m), owner, n)
+  };
+
+/* A drag through these sizes. A move marked as early comes before the render
+   that the last one asked for. */
+let drag_through =
+    (m: History.Model.t, size, moves: list((bool, int))): History.Model.t => {
+  let id = Haz3lcore.Id.mk();
+  let (_, last) =
+    List.fold(
+      moves,
+      ~init=(m, m),
+      ~f=((rendered, now), (early, n)) => {
+        let rendered = early ? rendered : now;
+        let action = probe_local(~drag=id, rendered, resize(m, size, n));
+        (rendered, apply(now, action));
+      },
+    );
+  last;
+};
+let drag = (m, size, sizes) =>
+  drag_through(m, size, List.map(sizes, ~f=n => (false, n)));
+
+/* What someone does to a probe, and undo. */
+type step =
+  | Drag(size, list((bool, int)))
+  | Key(size, int)
+  | Do(Haz3lcore.ProbeProj.action)
+  | Undo
+  | Redo;
+
+let show_step = {
+  let show_size =
+    fun
+    | Rows => "rows"
+    | Width(Probe) => "width"
+    | Width(Sample(id)) => sprintf("width of %d", id);
+  fun
+  | Drag(size, moves) =>
+    sprintf(
+      "drag %s:%s",
+      show_size(size),
+      String.concat(
+        List.map(moves, ~f=((early, n)) =>
+          sprintf(" %d%s", n, early ? "!" : "")
+        ),
+      ),
+    )
+  | Key(size, n) => sprintf("%s to %d", show_size(size), n)
+  | Do(a) => Haz3lcore.ProbeProj.show_action(a)
+  | Undo => "undo"
+  | Redo => "redo";
+};
+
+let gen_step: QCheck.Gen.t(step) = {
+  open QCheck.Gen;
+  let sized = f =>
+    oneof([
+      map(n => f(Rows, n), 12 -- 17),
+      map(n => f(Width(Probe), n), 78 -- 82),
+      map2((id, n) => f(Width(Sample(id)), n), 1 -- 2, 78 -- 82),
+    ]);
+  let key = oneof_list(["", "0", "1"]);
+  oneof_weighted([
+    (
+      4,
+      map2(
+        (size, moves) => Drag(size, moves),
+        oneof_list([Rows, Width(Probe), Width(Sample(1))]),
+        list_size(1 -- 5, pair(bool, oneof([12 -- 17, 78 -- 82]))),
+      ),
+    ),
+    (2, sized((size, n) => Key(size, n))),
+    (3, map2((k, b) => Do(SetFold(k, b)), key, bool)),
+    (1, map2((k, n) => Do(ShowItems(k, n)), key, 1 -- 3)),
+    (1, return(Do(ToggleAutoRich))),
+    (1, return(Do(ResetSettings))),
+    (4, return(Undo)),
+    (2, return(Redo)),
+  ]);
+};
+
+/* The states before and after the one shown, the nearest first. */
+type timeline = {
+  past: list(string),
+  now: string,
+  future: list(string),
+};
+
+/* Undo and redo go through the states that each thing done left, where a drag
+   is one thing done, and one that changes nothing is none. */
+let undo_is_a_list_of_states =
+  QCheck_alcotest.to_alcotest(
+    ~speed_level=`Quick,
+    QCheck.Test.make(
+      ~name="undo and redo go through what each action left",
+      ~count=150,
+      QCheck.make(
+        ~print=
+          steps => String.concat(~sep="\n", List.map(steps, ~f=show_step)),
+        ~shrink=QCheck.Shrink.list,
+        QCheck.Gen.(list_size(1 -- 12, gen_step)),
+      ),
+      steps => {
+        let m0 = with_probe();
+        let base = undo_len(m0);
+        let act = (m, { past, now, _ } as t, m') => {
+          let now' = probe_model(m');
+          let changed = !String.equal(now, now');
+          /* a drag that comes back has changed something meanwhile, and there
+             is nothing to redo after a change */
+          let future = redo_len(m') < redo_len(m) ? [] : t.future;
+          (
+            m',
+            changed
+              ? {
+                past: [now, ...past],
+                now: now',
+                future: [],
+              }
+              : {
+                ...t,
+                future,
+              },
+          );
+        };
+        let take = ((m, t), step) =>
+          switch (step, t) {
+          | (Undo, { past: [before, ...past], now, future }) => (
+              apply(m, undo),
+              {
+                past,
+                now: before,
+                future: [now, ...future],
+              },
+            )
+          | (Redo, { past, now, future: [after, ...future] }) => (
+              apply(m, redo),
+              {
+                past: [now, ...past],
+                now: after,
+                future,
+              },
+            )
+          | (Undo | Redo, _) => (m, t)
+          | (Drag(size, moves), _) =>
+            act(m, t, drag_through(m, size, moves))
+          | (Key(size, n), _) =>
+            act(m, t, apply(m, probe_local(m, resize(m, size, n))))
+          | (Do(a), _) => act(m, t, apply(m, probe_local(m, a)))
+          };
+        let agrees = ((m, t)) =>
+          String.equal(probe_model(m), t.now)
+          && undo_len(m) == base
+          + List.length(t.past)
+          && redo_len(m) == List.length(t.future);
+        let start = (
+          m0,
+          {
+            past: [],
+            now: probe_model(m0),
+            future: [],
+          },
+        );
+        let (last, ok) =
+          List.fold(
+            steps,
+            ~init=(start, true),
+            ~f=((at, ok), step) => {
+              let at = take(at, step);
+              (at, ok && agrees(at));
+            },
+          );
+        /* and all the way back */
+        let rec back = ((_, t) as at) =>
+          agrees(at) && (List.is_empty(t.past) || back(take(at, Undo)));
+        ok && back(last);
+      },
+    ),
+  );
 
 let tests = (
   "Undo",
@@ -737,165 +934,77 @@ let tests = (
       },
     ),
     test_case(
-      "Resizing a probe drawer by one drag is one undo step",
+      "a drag of a probe drawer's sizes is one undo step",
       `Quick,
       () => {
         let m0 = with_probe();
-        let steps = (m: History.Model.t) => List.length(m.undo_stack);
-        let drag = (m, sizes: list(Haz3lcore.ProbeProj.action)) =>
-          List.fold(sizes, ~init=m, ~f=(m, a) =>
-            apply(m, probe_local(m, a))
+        let steps = undo_len;
+        let sizes = m => (
+          probe(m).drawer_rows,
+          probe(m).drawer_width,
+          probe(m).sample_widths,
+        );
+        let check_sizes =
+          check(triple(option(int), option(int), list(pair(int, int))));
+        let m1 = drag(m0, Rows, [14, 13, 12]);
+        check(int, "the edge", steps(m0) + 1, steps(m1));
+        let m2 = drag(m1, Width(Probe), [60, 50]);
+        check(int, "then the width", steps(m1) + 1, steps(m2));
+        check_sizes("both", (Some(12), Some(50), []), sizes(m2));
+        let m3 = drag(m2, Width(Sample(7)), [40, 30]);
+        check(int, "then a sample's width", steps(m2) + 1, steps(m3));
+        check_sizes("all", (Some(12), Some(50), [(7, 30)]), sizes(m3));
+        let u = apply(m3, undo);
+        check_sizes("undo", (Some(12), Some(50), []), sizes(u));
+        let u = apply(u, undo);
+        check_sizes("again", (Some(12), None, []), sizes(u));
+        /* through the default height, and back */
+        let back = drag(m0, Rows, [14, 15, 16, 20, 15]);
+        check(int, "back where it began", steps(m0), steps(back));
+        check_sizes("no size", (None, None, []), sizes(back));
+        let back = drag(m2, Width(Sample(7)), [40, 50]);
+        check(int, "a sample too", steps(m2), steps(back));
+        check_sizes("without its own", sizes(m2), sizes(back));
+        /* two moves before a render: the second acts on the model from before
+           the first */
+        let id = Haz3lcore.Id.mk();
+        let twice =
+          List.fold([14, 15], ~init=m0, ~f=(m, n) =>
+            apply(m, probe_local(~drag=id, m0, resize(m0, Rows, n)))
           );
-        let model = (m: History.Model.t) => {
-          let z = Page.Update.get_editor(m.current).editor.state.zipper;
-          let (_, entry: Haz3lcore.Refractors.entry) =
-            List.hd_exn(z.refractors.manuals);
-          Haz3lcore.ProbeProj.probe_model_of_sexp(
-            Sexplib.Sexp.of_string(entry.model),
-          );
-        };
-        let a = Some(Haz3lcore.Id.mk());
-        let b = Some(Haz3lcore.Id.mk());
-        let m1 =
-          drag(
-            m0,
+        check(int, "back within a frame", steps(m0), steps(twice));
+        /* a key while the button is held */
+        let held =
+          List.fold(
             [
-              SetDrawerRows(14, a),
-              SetDrawerRows(13, a),
-              SetDrawerRows(12, a),
+              (Some(id), resize(m0, Rows, 12)),
+              (None, SetFold("0", true)),
+              (Some(id), resize(m0, Rows, 11)),
             ],
+            ~init=m0,
+            ~f=(m, (drag, a)) =>
+            apply(m, probe_local(~drag?, m, a))
           );
-        check(int, "one step for the edge drag", steps(m0) + 1, steps(m1));
-        let m2 = drag(m1, [SetDrawerWidth(60, b), SetDrawerWidth(50, b)]);
-        check(int, "another for the next drag", steps(m1) + 1, steps(m2));
+        let u = apply(held, undo);
         check(
-          pair(option(int), option(int)),
-          "both sizes set",
-          (Some(12), Some(50)),
-          (model(m2).drawer_rows, model(m2).drawer_width),
+          pair(option(int), int),
+          "undo the rest of the drag, but not the fold",
+          (Some(12), 1),
+          (probe(u).drawer_rows, List.length(probe(u).folds)),
         );
-        let u1 = apply(m2, undo);
+        let u = apply(u, undo);
         check(
-          pair(option(int), option(int)),
-          "undo takes back the whole width drag",
-          (Some(12), None),
-          (model(u1).drawer_rows, model(u1).drawer_width),
+          pair(option(int), int),
+          "then the fold",
+          (Some(12), 0),
+          (probe(u).drawer_rows, List.length(probe(u).folds)),
         );
-        check(
-          option(int),
-          "and the next undo the whole edge drag",
-          None,
-          model(apply(u1, undo)).drawer_rows,
-        );
-        let m3 =
-          drag(m2, [SetDrawerWidth(54, None), SetDrawerWidth(58, None)]);
-        check(
-          int,
-          "each Shift+arrow press is a step",
-          steps(m2) + 2,
-          steps(m3),
-        );
-        /* a drag whose first moves set the size there is */
-        let c = Some(Haz3lcore.Id.mk());
-        let m4 =
-          drag(
-            m3,
-            [
-              SetDrawerWidth(58, c),
-              SetDrawerWidth(65, c),
-              SetDrawerWidth(80, c),
-            ],
-          );
-        check(int, "one step for it too", steps(m3) + 1, steps(m4));
-        check(
-          option(int),
-          "undo goes back to where it began",
-          Some(58),
-          model(apply(m4, undo)).drawer_width,
-        );
-        let d = Some(Haz3lcore.Id.mk());
-        let m5 = drag(m4, [SetDrawerRows(12, d), SetDrawerRows(24, d)]);
-        check(int, "and for the edge", steps(m4) + 1, steps(m5));
-        check(
-          option(int),
-          "undo goes back to its height",
-          Some(12),
-          model(apply(m5, undo)).drawer_rows,
-        );
-        let still =
-          drag(
-            m5,
-            [
-              SetDrawerRows(24, Some(Haz3lcore.Id.mk())),
-              SetDrawerWidth(80, Some(Haz3lcore.Id.mk())),
-              SetDrawerWidth(80, None),
-            ],
-          );
-        check(int, "none where nothing changed", steps(m5), steps(still));
-        /* through the default height, and back to where it began */
-        let f = Some(Haz3lcore.Id.mk());
-        let r = (n): Haz3lcore.ProbeProj.action => SetDrawerRows(n, f);
-        let through = drag(m0, List.map(~f=r, List.range(9, 21)));
-        check(
-          int,
-          "one step across the default",
-          steps(m0) + 1,
-          steps(through),
-        );
-        check(
-          option(int),
-          "undone at once",
-          None,
-          model(apply(through, undo)).drawer_rows,
-        );
-        let home = drag(through, [r(16), r(15)]);
-        check(int, "no step back where it began", steps(m0), steps(home));
-        check(option(int), "nor a height", None, model(home).drawer_rows);
-        let again = drag(home, [r(14), r(12)]);
-        check(int, "a step once it leaves", steps(m0) + 1, steps(again));
-        let g = Some(Haz3lcore.Id.mk());
-        let sample =
-          drag(
-            m5,
-            [
-              SetSampleWidth(7, 70, g),
-              SetSampleWidth(7, 60, g),
-              SetSampleWidth(7, 80, g),
-            ],
-          );
-        check(int, "nor for a sample", steps(m5), steps(sample));
-        check(
-          list(pair(int, int)),
-          "which has no width of its own",
-          [],
-          model(sample).sample_widths,
-        );
-        /* a sample resized by itself */
-        let widths = m => model(m).sample_widths;
-        let e = Some(Haz3lcore.Id.mk());
-        let m6 =
-          drag(
-            m5,
-            [
-              SetSampleWidth(7, 80, e),
-              SetSampleWidth(7, 40, e),
-              SetSampleWidth(7, 30, e),
-            ],
-          );
-        let sizes = list(pair(int, int));
-        check(int, "one step for a sample", steps(m5) + 1, steps(m6));
-        check(sizes, "its own width", [(7, 30)], widths(m6));
-        check(sizes, "undone", [], widths(apply(m6, undo)));
-        let reset = apply(m6, probe_local(m6, ResetSettings));
-        check(sizes, "Shift+Escape gives it back", [], widths(reset));
-        check(
-          sizes,
-          "and undo restores it",
-          [(7, 30)],
-          widths(apply(reset, undo)),
-        );
+        let reset = apply(m3, probe_local(m3, ResetSettings));
+        check_sizes("Shift+Escape", (None, None, []), sizes(reset));
+        check_sizes("undone", sizes(m3), sizes(apply(reset, undo)));
       },
     ),
+    undo_is_a_list_of_states,
     test_case(
       "SetModel on a syntax projector is an undo step only if it changes the model",
       `Quick,

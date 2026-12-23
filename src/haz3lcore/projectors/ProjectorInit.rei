@@ -8,6 +8,3 @@ let init_or_noop:
 let init_or_noop_from_str:
   (ProjectorCore.Kind.t, ProjectorBase.syntax, Language.Any.t, string) =>
   ProjectorBase.syntax;
-/* What replacing model a with b is to undo. */
-let history_step:
-  (ProjectorCore.Kind.t, string, string) => ProbeProj.history_step;
