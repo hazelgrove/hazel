@@ -322,12 +322,14 @@ let tests = (
            probe's chevron, with the caret on the probe or not, then rendering,
            which may drop focus. */
         let info = probe([table(2)]);
-        let focus_after = (~indication, ~dropped, focused: string): string => {
+        let focus_after =
+            (~in_other_cell=false, ~indication, ~dropped, focused: string)
+            : string => {
           open Js_of_ocaml;
           let page =
             Js.Unsafe.fun_call(
               Js.Unsafe.eval_string(
-                {|((focused, probe) => {
+                {|((focused, probe, in_other_cell) => {
                   const page = {};
                   const el = id => ({id, isConnected: true,
                     focus() { page.active = this; }});
@@ -338,12 +340,18 @@ let tests = (
                     s === `.code-editor.selected [id='${probe}']` ? get(probe) : null;
                   page.chevron = {closest: () => ({contains: e => e.id === probe})};
                   page.active = get(focused);
+                  /* the probe's double, in another cell; the render replaces it */
+                  if (in_other_cell) {
+                    page.active = {id: probe, isConnected: false};
+                    page.chevron = {closest: () => ({contains: () => false})};
+                  }
                   return page;
                 })|},
               ),
               [|
                 Js.Unsafe.inject(Js.string(focused)),
                 Js.Unsafe.inject(Js.string(Id.cls(info.id))),
+                Js.Unsafe.inject(Js.bool(in_other_cell)),
               |],
             );
           let active = () => Js.Unsafe.get(page, "active");
@@ -408,6 +416,17 @@ let tests = (
               focus_after(~indication, ~dropped=true, focused),
             );
           },
+        );
+        check(
+          string,
+          "the same probe in another cell",
+          Id.cls(info.id),
+          focus_after(
+            ~in_other_cell=true,
+            ~indication=None,
+            ~dropped=true,
+            "",
+          ),
         );
       },
     ),
@@ -642,6 +661,15 @@ let tests = (
         );
         ignore(of_values([first]));
         kept("another", false, table(4));
+        /* two cells take turns to draw the probe, and are evaluated anew */
+        let cells = () =>
+          List.map([3, 4], ~f=rows => of_values([table(rows)]));
+        check(
+          bool,
+          "each cell's",
+          true,
+          List.equal(List.equal(phys_equal), cells(), cells()),
+        );
       },
     ),
     test_case(

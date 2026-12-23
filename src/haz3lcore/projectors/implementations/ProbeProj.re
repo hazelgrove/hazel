@@ -1620,7 +1620,7 @@ let nav_bar_view = (ctx: probe_ctx, ~num_total, ~show_arrows: bool) => {
            * drops focus, so it is found again after the render. */
           let has_focus =
             Js.Opt.to_option(evt##.target)
-            |> Option.exists(~f=FocusEffect.in_same_projector);
+            |> Option.exists(~f=FocusEffect.is_on(ctx.id));
           if (has_focus) {
             FocusEffect.schedule(ctx.id);
           } else {
@@ -2191,7 +2191,9 @@ let get_current = (~settings, info: info) => {
    This gives a probe's samples the values they had if those are equal, so that
    what is kept for a value (TableRenderer) lasts beyond a letter typed. */
 module SteadyValues = {
-  let last: Hashtbl.t(Id.t, list((int, Exp.t))) =
+  /* By probe, the values it had, the latest first: two sets, as two cells of
+     an exercise may draw one probe, with values of their own. */
+  let last: Hashtbl.t(Id.t, list(list((int, Exp.t)))) =
     Hashtbl.create((module Id.Key));
   let steady: PhysMemo.t(Exp.t, Exp.t) = PhysMemo.create();
 
@@ -2237,19 +2239,22 @@ module SteadyValues = {
           ...sample,
           value:
             PhysMemo.find_or_add(steady, sample.value, ~compute=() =>
-              switch (List.Assoc.find(before, ~equal=Int.equal, sample.id)) {
-              | Some(value) when equal(value, sample.value) => value
-              | Some(_)
-              | None => sample.value
-              }
+              before
+              |> List.filter_map(~f=values =>
+                   List.Assoc.find(values, ~equal=Int.equal, sample.id)
+                 )
+              |> List.find(~f=equal(_, sample.value))
+              |> Option.value(~default=sample.value)
             ),
         }
       );
-    Hashtbl.set(
-      last,
-      ~key=probe,
-      ~data=List.map(samples, ~f=s => (s.id, s.value)),
-    );
+    let values = List.map(samples, ~f=s => (s.id, s.value));
+    let same =
+      List.equal(((id, value), (other_id, other)) =>
+        Int.equal(id, other_id) && phys_equal(value, other)
+      );
+    let others = List.filter(before, ~f=other => !same(values, other));
+    Hashtbl.set(last, ~key=probe, ~data=[values, ...List.take(others, 1)]);
     samples;
   };
 };
