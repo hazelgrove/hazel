@@ -33,11 +33,21 @@ and exp_term('a) =
   | Undefined
   | Atom(Atom.t)
   | DrvQuote(DrvGrammar.any_t('a), DrvSort.t)
-  /* The elements of a list, and the element type of one built at runtime,
-     so that `[]` has one too: elaboration, and each step or builtin that
-     builds a list, sets it where it knows it. `None` says no more than that
-     the type is unknown, as it is for a list the user wrote. Statics starts
-     the elements' meet from it.
+  /* The elements of a list, and the element type of one built at runtime.
+
+     INVARIANT: every element of a list that carries `Some(t)` has been cast to
+     `t`, and `[t]` is the type statics gives the term the list is the value
+     of; so an empty list has a type too. `None` promises nothing: a list the
+     user wrote, or one whose elements were cast to no one type that is known.
+     It counts as `?` where a type is needed.
+
+     Elaboration casts the operands of a list form to its element type, so
+     that the steps for Cons and ListConcat only have to keep what their
+     operands carry. A cast to `[t]` leaves `t`, whatever the list carried
+     (Ascriptions). A builtin gives a list the element type that it, or its
+     custom statics, declares. Statics starts the elements' meet from it, and
+     falls back on it where they do not meet.
+
      Only change detection (Exp.fast_equal) compares it: equal lists reached
      along different paths carry different types. */
   | ListLit((list(exp_t('a)), option(typ_t('a))))

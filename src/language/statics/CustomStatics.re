@@ -602,17 +602,22 @@ let to_lvs_statics =
         )
         |> Option.value(~default=unknown);
 
+      let list_ty =
+        IdTagged.FreshGrammar.Typ.(
+          list(
+            prod([
+              tup_label(label("label"), string()),
+              tup_label(label("value"), joined_typ),
+            ]),
+          )
+        );
+
       add(
-        ~elab_term=mk_builtin_ap_elab(~annotation, fn_info, arg.elab_term),
-        ~elab_syn_ty=
-          IdTagged.FreshGrammar.Typ.(
-            list(
-              prod([
-                tup_label(label("label"), string()),
-                tup_label(label("value"), joined_typ),
-              ]),
-            )
-          ),
+        /* The function returns the type it declares, which says less. */
+        ~elab_term=
+          mk_builtin_ap_elab(~annotation, fn_info, arg.elab_term)
+          |> ascribe(ctx, _, ty_out, Some(list_ty)),
+        ~elab_syn_ty=list_ty,
         ~marks=[],
         ~co_ctx=CoCtx.union([fn_info.co_ctx, arg.co_ctx]),
         m,

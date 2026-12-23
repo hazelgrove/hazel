@@ -407,7 +407,7 @@ let rec refined_where_consistent =
    written, errors and all.
 
    `p` is the binder's elaboration, whose entries are in the order `ana` has
-   them in, and `m` has its infos. */
+   them in, without the casts elaboration inserts, and `m` has its infos. */
 let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
   let go = fix_body_ana(ctx, m);
   let unknown = Unknown(Internal) |> Typ.temp;
@@ -1001,13 +1001,16 @@ let elab_typ = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
 
 let elab_ascription_salt = "elab-ascription";
 
+/* Settle the common case before resolving anything: equal types need no
+   ascription, and comparing normalized forms expands every alias on both
+   sides first. */
+let needs_no_cast = (ctx: Ctx.t, t: Typ.t, ty: Typ.t): bool =>
+  Typ.fast_equal(ty, t) || Typ.equal_up_to_aliases(ctx, ty, t);
+
 /* `d`, of type `t`, cast to `ty` unless the two are equal up to aliases. The
    cast's id derives from `d`'s. */
 let cast_unless_equal = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty: Typ.t): Exp.t =>
-  /* Settle the common case before resolving anything: equal types need no
-     ascription, and comparing normalized forms expands every alias on both
-     sides first. */
-  if (Typ.fast_equal(ty, t) || Typ.equal_up_to_aliases(ctx, ty, t)) {
+  if (needs_no_cast(ctx, t, ty)) {
     d;
   } else {
     let ty = elab_typ(ctx, ty);
@@ -1017,6 +1020,17 @@ let cast_unless_equal = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty: Typ.t): Exp.t =>
       Asc(d, ty): Exp.term,
     );
   };
+
+/* `p`, matched against a value of type `t`, casting it to `ty` first, the type
+   that statics gives the variables of `p` by. */
+let cast_pat_unless_equal = (ctx: Ctx.t, p: Pat.t, t: Typ.t, ty: Typ.t): Pat.t =>
+  needs_no_cast(ctx, t, ty)
+    ? p
+    : IdTagged.derived(
+        ~salt=elab_ascription_salt,
+        Pat.rep_id(p),
+        Asc(p, elab_typ(ctx, ty)): Pat.term,
+      );
 
 /* `d`, of type `t`, cast to `t'` if there is one, except to the internal `?`. */
 let ascribe = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
@@ -1038,18 +1052,30 @@ let ascribe_branch =
   List.is_empty(marks)
     ? ascribe(ctx, d, t, Some(met)) : cast_unless_equal(ctx, d, t, met);
 
+/* Whether an ascription with id `id`, of a term with id `inner`, was inserted
+   by elaboration. */
+let is_inserted = (id: Id.t, ~inner: Id.t): bool =>
+  Id.equal(id, Id.derive(~salt=elab_ascription_salt, inner));
+
 /* What `d` wraps, if `d` is an ascription that `ascribe` inserted. */
 let inserted_ascription = (d: Exp.t): option(Exp.t) =>
   switch (d.term) {
-  | Asc(inner, _)
-      when
-        Id.equal(
-          Exp.rep_id(d),
-          Id.derive(~salt=elab_ascription_salt, Exp.rep_id(inner)),
-        ) =>
+  | Asc(inner, _) when is_inserted(Exp.rep_id(d), ~inner=Exp.rep_id(inner)) =>
     Some(inner)
   | _ => None
   };
+
+/* An elaborated pattern with only the ascriptions the program writes. */
+let without_inserted_casts: Pat.t => Pat.t =
+  Pat.map_term(~f_pat=(continue, p) =>
+    switch (p.term) {
+    | Asc(inner, _)
+        when is_inserted(Pat.rep_id(p), ~inner=Pat.rep_id(inner)) =>
+      continue(inner)
+    /* Any other pattern is not such an ascription. */
+    | _ => continue(p)
+    }
+  );
 
 /* `d` without the ascription `ascribe` inserted on it, looking through
    parentheses and projectors for it. */

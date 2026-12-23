@@ -31,22 +31,32 @@ module DeclaredTypes = {
     test_case("to_lvs of an empty tuple keeps its declared type", `Quick, () =>
       keeps_its_type("to_lvs(())")
     ),
-    /* The tail of a group of one shows the type the group carries. */
     test_case(
-      "A group of group_by_label has the type of the other entries", `Quick, () =>
-      evaluates_to_type(
-        {|case group_by_label([(l="a", j=1, k=true)], `l`).a
-          | _ :: rest => rest | [] => [] end|},
-        IdTagged.FreshGrammar.Typ.(
-          list(
-            prod([
-              tup_label(label("j"), int()),
-              tup_label(label("k"), bool()),
-            ]),
-          )
-        ).
-          term,
-      )
+      "A group of group_by_label carries the type of the other entries",
+      `Quick,
+      () => {
+        let (_, elab) =
+          parse_exp({|group_by_label([(l="a", j=1, k=true)], `l`).a|})
+          |> StandaloneProgram.statics_and_elab;
+        check(
+          option(testable(Fmt.using(Typ.show, Fmt.string), Typ.equal)),
+          "element type",
+          Some(
+            IdTagged.FreshGrammar.Typ.(
+              prod([
+                tup_label(label("j"), int()),
+                tup_label(label("k"), bool()),
+              ])
+            ),
+          ),
+          switch (evaluate(elab).term) {
+          | ListLit(([_], ty)) => ty
+          /* Intentionally a wildcard: the group is a list of one, so any
+             other form fails. */
+          | _ => None
+          },
+        );
+      },
     ),
   ];
 };
