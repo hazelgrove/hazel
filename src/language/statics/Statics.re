@@ -475,7 +475,7 @@ and uexp_to_info_map =
           ? mark_misfit_ascription(ctx, ~ann=t.user_term, ~ana, m)
           : (false, m);
       add(
-        ~elab_term=Asc(e_elab, Typ.normalize(ctx, t.user_term)) |> rewrap,
+        ~elab_term=Asc(e_elab, embedded_typ(ctx, t.user_term)) |> rewrap,
         ~elab_syn_ty=t_ty,
         ~marks=[],
         ~mark_mismatch=!marked_in_type,
@@ -1754,7 +1754,7 @@ and uexp_to_info_map =
            keeps the aliases written, so messages name them. */
         add(
           ~elab_term=
-            Constructor(ctr, Some(Some(Typ.normalize(ctx, ctor_ty))))
+            Constructor(ctr, Some(Some(embedded_typ(ctx, ctor_ty))))
             |> rewrap,
           ~elab_syn_ty=ctor_ty,
           ~syn_ty=syn_res,
@@ -1914,7 +1914,7 @@ and uexp_to_info_map =
           m,
         );
       let utyp = utyp_info.user_term;
-      let elab_term = TypAp(fn_elab, Typ.normalize(ctx, utyp)) |> rewrap;
+      let elab_term = TypAp(fn_elab, embedded_typ(ctx, utyp)) |> rewrap;
       let (option_name, ty_body) =
         MatchedTyp.poly_pair_tolerant(ctx, fn.elab_syn_ty);
       switch (option_name) {
@@ -2634,7 +2634,7 @@ and uexp_to_info_map =
       let elab_term =
         FixF(
           p_elab,
-          Asc(e_elab, Typ.normalize(ctx, body_ana)) |> Exp.fresh,
+          Asc(e_elab, embedded_typ(ctx, body_ana)) |> Exp.fresh,
           env,
         )
         |> rewrap;
@@ -3993,8 +3993,8 @@ and upat_to_info_map =
           ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, ctr),
           Ctx.lookup_ctr(ctx, ctr),
         ) {
-        | (Some(ana_ty), _) => Some(Typ.normalize(ctx, ana_ty))
-        | (_, Some({ typ, _ })) => Some(Typ.normalize(ctx, typ))
+        | (Some(ana_ty), _) => Some(embedded_typ(ctx, ana_ty))
+        | (_, Some({ typ, _ })) => Some(embedded_typ(ctx, typ))
         | (None, None) => None
         };
       add(
@@ -4085,7 +4085,7 @@ and upat_to_info_map =
           ? mark_misfit_ascription(ctx, ~ann=ann.user_term, ~ana, m)
           : (false, m);
       add(
-        ~elab_term=Asc(p_elab, Typ.normalize(ctx, ann.user_term)) |> rewrap,
+        ~elab_term=Asc(p_elab, embedded_typ(ctx, ann.user_term)) |> rewrap,
         ~rule_ty=ann_ty,
         ~marks=[],
         ~mark_mismatch=!marked_in_type,

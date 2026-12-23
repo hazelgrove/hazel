@@ -58,6 +58,11 @@ let newest_var_or_ctr:
     ],
   );
 let lookup_ctr: (t, string) => option(var_entry);
+/* Tables keyed by lists of entries, as objects. */
+module PhysEntries: Stdlib.Hashtbl.S with type key = list(entry);
+/* The entries of a ctx from its newest type entry on: ctxs with one such list
+   (PhysEntries) read every type alike. */
+let type_scope: t => list(entry);
 /* [retail(~from, ~onto)] maps a ctx whose entries end in the list FROM
    (physically: a ctx some analysis consed onto it) to the same ctx with
    that tail swapped for ONTO, and anything else to None. It is for

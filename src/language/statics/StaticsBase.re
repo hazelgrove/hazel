@@ -973,8 +973,32 @@ let prepend_pat_mark =
    those the type binds itself.
 
    The types statics records beside the term (`elab_syn_ty`) are read in
-   `ctx` and keep their names. */
-let embedded_typ = (ctx: Ctx.t, ty: Typ.t): Typ.t => Typ.normalize(ctx, ty);
+   `ctx` and keep their names.
+
+   Every cast and every list holds its whole type, so a type embedded many
+   times, a large sum say, is one object at all of them. What goes through an
+   elaboration then takes it once: Typ.all_ids_temp, Equality, TypHash and
+   Marshal. */
+let embedded_typ: (Ctx.t, Typ.t) => Typ.t = {
+  /* By the type names in scope, which the normal forms depend on. Past 64
+     scopes the table is dropped whole and refilled. */
+  let scopes = Ctx.PhysEntries.create(64);
+  (ctx, ty) => {
+    let scope = Ctx.type_scope(ctx);
+    let forms =
+      switch (Ctx.PhysEntries.find_opt(scopes, scope)) {
+      | Some(forms) => forms
+      | None =>
+        if (Ctx.PhysEntries.length(scopes) >= 64) {
+          Ctx.PhysEntries.reset(scopes);
+        };
+        let forms = Typ.new_normal_forms();
+        Ctx.PhysEntries.add(scopes, scope, forms);
+        forms;
+      };
+    TypHash.find_or_add(forms, ty, () => Typ.normalize(~forms, ctx, ty));
+  };
+};
 
 /* The same for a type elaboration inserts. The program writes it nowhere, so
    its ids are temporary. */

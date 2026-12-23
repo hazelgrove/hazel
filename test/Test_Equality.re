@@ -897,5 +897,82 @@ let tests = (
         );
       },
     ),
+    /* Equality stops at a type that is one object on both sides, or that it
+       has found equal before (StaticsBase.embedded_typ makes such types). */
+    test_case(
+      "One type object under binders of other names is not equal",
+      `Quick,
+      () => {
+        open Language.Typ;
+        let var = x => fresh(Var(TyVar.of_written(x)));
+        let pair = () => fresh(Prod([var("a"), var("b")]));
+        let poly = (x, ty) =>
+          fresh(Poly(Language.TPat.fresh(Var(TyVar.of_written(x))), ty));
+        let (one, copy) = (pair(), pair());
+        check(bool, "a copy is equal", true, fast_equal(one, copy));
+        let swapped = (msg, ty1, ty2) =>
+          check(
+            bool,
+            msg,
+            false,
+            fast_equal(
+              poly("a", poly("b", ty1)),
+              poly("b", poly("a", ty2)),
+            ),
+          );
+        swapped("one object", one, one);
+        swapped("a pair found equal before", one, copy);
+      },
+    ),
+    test_case(
+      "Annotations of a type that a term holds many times",
+      `Quick,
+      () => {
+        let spelled = (lexeme): Language.Typ.t => {
+          let ty = Language.Typ.fresh(Atom(Int));
+          {
+            ...ty,
+            annotation: {
+              ...ty.annotation,
+              lexeme,
+            },
+          };
+        };
+        let pair = lexeme =>
+          Language.Typ.fresh(Prod([spelled(lexeme), spelled(None)]));
+        let (plain, marked) = (pair(None), pair(Some("int")));
+        let casts = tys =>
+          Exp.tuple(List.map(tys, ~f=ty => Exp.asc(Exp.int(1), ty)));
+        let same = (tys1, tys2) =>
+          Language.Exp.fast_equal_with_annotations(
+            casts(tys1),
+            casts(tys2),
+          );
+        check(
+          bool,
+          "the same",
+          true,
+          same([plain, marked], [plain, marked]),
+        );
+        check(
+          bool,
+          "a copy",
+          true,
+          same([plain, marked], [pair(None), pair(Some("int"))]),
+        );
+        check(
+          bool,
+          "only the second is marked",
+          false,
+          same([plain, plain], [plain, marked]),
+        );
+        check(
+          bool,
+          "the other one is marked",
+          false,
+          same([marked, plain], [plain, marked]),
+        );
+      },
+    ),
   ],
 );
