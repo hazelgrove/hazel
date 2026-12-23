@@ -1201,12 +1201,98 @@ let ascribe = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
   };
 };
 
-/* An argument `d`, of type `t`, cast to its parameter's type, unless it says as
-   much. What a callee takes for of its parameter's type is of it: a function
-   casts what its pattern says, but a constructor holds its arguments as they
-   are, by whatever name it is called, and also those given before others. */
-let ascribe_argument = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty_in: Typ.t): Exp.t =>
-  Typ.is_more_precise(ctx, t, ty_in) ? d : ascribe(ctx, d, t, Some(ty_in));
+/* The constructor that an elaborated term is, at type arguments or not. */
+let rec constructor_name = (d: Exp.t): option(Constructor.t) =>
+  switch (d.term) {
+  | Constructor(c, _) => Some(c)
+  | TypAp(d, _)
+  | Asc(d, _)
+  | Parens(d)
+  | Projector(_, d) => constructor_name(d)
+  /* Any other form is another term. */
+  | _ => None
+  };
+
+/* A constructor `d` of type [ty] that is not applied where it stands, as the
+   function that it is: `fun x : ty_in -> C(x)`, named C, under a `typfun` for a
+   `poly`. Any other term, and a constructor without an argument, is itself.
+
+   A constructor holds its argument as it is, and evaluation does not look at
+   it. So a constructor is only elaborated where it is applied, and there statics
+   casts the argument to what it takes. By a name, in a list, given its arguments
+   in part or cast to any type, it is a function like others, which looks at its
+   argument by its pattern. */
+let constructor_as_function = (ctx: Ctx.t, d: Exp.t, ty: Typ.t): Exp.t => {
+  let derived = (salt, term: Exp.term) =>
+    IdTagged.derived(~salt, Exp.rep_id(d), term);
+  let name = constructor_name(d);
+  let rec go = (d: Exp.t, ty: Typ.t): option(Exp.term) =>
+    switch (ty.term) {
+    | Arrow(ty_in, _) =>
+      let var: Pat.t =
+        IdTagged.derived(
+          ~salt="ctr-pat",
+          Exp.rep_id(d),
+          Var("x"): Pat.term,
+        );
+      let pat =
+        switch (ty_in.term) {
+        | Unknown(_) => var
+        /* The function casts its argument to any other type. */
+        | _ =>
+          IdTagged.derived(
+            ~salt="ctr-pat-type",
+            Exp.rep_id(d),
+            Asc(var, ty_in): Pat.term,
+          )
+        };
+      let body =
+        derived("ctr-ap", Ap(Forward, d, derived("ctr-var", Var("x"))));
+      Some(Fun(pat, body, Some(ty_in), name));
+    | Poly(tp, body) =>
+      let args =
+        List.map(TPat.binders_of(tp), ~f=b =>
+          switch (TPat.tyvar_of_utpat(b)) {
+          | Some(x) => Var(x) |> Typ.temp
+          | None => Unknown(Internal) |> Typ.temp
+          }
+        );
+      let applied =
+        derived(
+          "ctr-typ-ap",
+          TypAp(
+            d,
+            switch (args) {
+            | [arg] => arg
+            | args => TypTuple(args) |> Typ.temp
+            },
+          ),
+        );
+      let body = go(applied, body);
+      Some(
+        TypFun(
+          tp,
+          switch (body) {
+          | Some(body) => derived("ctr-typ-body", body)
+          | None => applied
+          },
+          name,
+        ),
+      );
+    /* It takes no argument. */
+    | _ => None
+    };
+  if (Option.is_some(name)) {
+    let (term, rewrap) = Exp.unwrap(d);
+    let inner = derived("ctr", term);
+    switch (go(inner, embedded_typ(ctx, ty) |> Typ.all_ids_temp)) {
+    | Some(term) => term |> rewrap
+    | None => d
+    };
+  } else {
+    d;
+  };
+};
 
 /* A pattern `p` whose value is first cast to [ty]. */
 let ascribe_pat = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>

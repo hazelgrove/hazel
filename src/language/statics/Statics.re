@@ -200,6 +200,9 @@ and uexp_to_info_map =
       ~ctx: Ctx.t,
       ~ana=syn,
       ~is_in_filter=false,
+      /* Whether this is what is applied: a constructor there is one, and
+         anywhere else a function (constructor_as_function). */
+      ~is_ap_head=false,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       uexp: Exp.t,
@@ -321,6 +324,7 @@ and uexp_to_info_map =
         ~ctx=ctx,
         ~ana=syn,
         ~is_in_filter=is_in_filter,
+        ~is_ap_head=false,
         ~ancestors=ancestors_inclusive,
         uexp: Exp.t,
         m: Map.t,
@@ -330,6 +334,7 @@ and uexp_to_info_map =
       ~ctx,
       ~ana,
       ~is_in_filter,
+      ~is_ap_head,
       ~ancestors,
       ~probe_ids,
       uexp,
@@ -797,7 +802,7 @@ and uexp_to_info_map =
         m,
       );
     | Parens(e) =>
-      let (e, e_elab, m) = go(~ana, e, m);
+      let (e, e_elab, m) = go(~ana, ~is_ap_head, e, m);
       add(
         ~elab_term=Parens(e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
@@ -808,7 +813,7 @@ and uexp_to_info_map =
         m,
       );
     | Projector(data, e) =>
-      let (e, e_elab, m) = go(~ana, e, m);
+      let (e, e_elab, m) = go(~ana, ~is_ap_head, e, m);
       add(
         ~elab_term=Projector(data, e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
@@ -1813,6 +1818,9 @@ and uexp_to_info_map =
            for the surrounding `Ap` to pass on to nested constructors. */
         let (syn_ty, _) =
           ConstructorStaticsHelpers.exp_typ(ctx, ctr, ana, ty);
+        let elab_term =
+          is_ap_head
+            ? elab_term : constructor_as_function(ctx, elab_term, syn_ty);
         add(
           ~elab_term,
           ~elab_syn_ty=syn_ty,
@@ -1912,7 +1920,7 @@ and uexp_to_info_map =
             }
           | None => Arrow(syn, syn) |> Typ.temp
           };
-        let (fn, fn_elab, m) = go(~ana=fn_ana, fn, m);
+        let (fn, fn_elab, m) = go(~ana=fn_ana, ~is_ap_head=true, fn, m);
         switch (custom_statics) {
         | Some(kind) =>
           CustomStatics.custom_statics_ap(
@@ -1935,8 +1943,13 @@ and uexp_to_info_map =
           let (ty_in, ty_out) =
             MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
           let (arg, arg_elab, m) = go(~ana=ty_in, arg, m);
+          /* A constructor holds its argument as it is. A function casts it by its
+             pattern. */
           let arg_elab =
-            ascribe_argument(ctx, arg_elab, arg.elab_syn_ty, ty_in);
+            Option.is_some(constructor_name(fn_elab))
+            && !Typ.is_more_precise(ctx, arg.elab_syn_ty, ty_in)
+              ? ascribe(ctx, arg_elab, arg.elab_syn_ty, Some(ty_in))
+              : arg_elab;
           let elab_term = Ap(dir, fn_elab, arg_elab) |> rewrap;
           let co_ap = CoCtx.union([fn.co_ctx, arg.co_ctx]);
           let probe_targets_ap =
@@ -1966,7 +1979,7 @@ and uexp_to_info_map =
       }
     | TypAp(fn, utyp) =>
       let typfn_ana = Poly(EmptyHole |> TPat.fresh, syn) |> Typ.temp;
-      let (fn, fn_elab, m) = go(~ana=typfn_ana, fn, m);
+      let (fn, fn_elab, m) = go(~ana=typfn_ana, ~is_ap_head=true, fn, m);
       let (_, arg_ty, m) =
         utyp_to_ty_and_info_map(
           ~ctx,
@@ -2021,6 +2034,9 @@ and uexp_to_info_map =
             );
           };
         };
+      let elab_term =
+        is_ap_head
+          ? elab_term : constructor_as_function(ctx, elab_term, elab_syn_ty);
       add(
         ~elab_term,
         ~elab_syn_ty,
@@ -2080,12 +2096,6 @@ and uexp_to_info_map =
         switch (MatchedTyp.args(ctx, ty_in, num_args)) {
         | Ok(ty_ins) =>
           let ((args_infos, args_elabs), m) = map_m_go(m, ty_ins, args);
-          let args_elabs =
-            List.map3_exn(
-              args_elabs, args_infos, ty_ins, ~f=(elab, arg: Info.exp, ty_in) =>
-              Exp.is_deferral(arg.user_term)
-                ? elab : ascribe_argument(ctx, elab, arg.elab_syn_ty, ty_in)
-            );
           let arg_co_ctx =
             CoCtx.union(List.map(~f=Info.exp_co_ctx, args_infos));
           let arg_probe_targets =

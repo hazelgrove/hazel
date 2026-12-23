@@ -746,6 +746,54 @@ let g = fun (y : T) -> y in
         },
       )
     ),
+    /* By whatever name and type a constructor is called, what it holds is of the
+       type it takes. */
+    test_case("a constructor called by a name", `Quick, () =>
+      List.iter(
+        [
+          (
+            "let mk : poly a -> ? = Some in let v : (+ None + ?) = mk@<Int>(true) in v",
+            "Some(true:Int)",
+          ),
+          (
+            "type T = + C(Int) + N in let mk : ? = C in let v : (+ N + ?) = mk(true) in v",
+            "C(true:Int)",
+          ),
+          (
+            "type T = + C(Int) + N in let f : ? = C in let g : Bool -> (+ N + ?) = f in g(true)",
+            "C(true:Int)",
+          ),
+          (
+            "type T = + C(Int, Bool) + N in let mk : ? -> (+ N + ?) = C(1, _) in mk(2)",
+            "C(1, 2:Bool)",
+          ),
+          (
+            "type T = + C(Int) + N in let app = fun f -> f(true) in app(C)",
+            "C(true:Int)",
+          ),
+          /* It takes none. */
+          (
+            "type T = + N in let f : ? = N in let g : Bool -> ? = f in g(true)",
+            "(N:Bool -> ?)(true)",
+          ),
+          /* Not applied, it is shown as it is written. */
+          ("type T = + C(Int) + N in let f = C in [f, C]", "[C, C]"),
+          ("let f : poly a -> a -> Option(a) = Some in f", "Some"),
+          ("type P = + Pair(Int, Int) in Pair(1, _)", "Pair(1, _)"),
+        ],
+        ~f=((src, value)) => {
+          let without_spaces = String.filter(~f=c => !Char.equal(c, ' '));
+          check(
+            string,
+            src,
+            without_spaces(value),
+            without_spaces(
+              printed_with_ascriptions(parse_and_evaluate(src)),
+            ),
+          );
+        },
+      )
+    ),
     /* Only a variable casts the value: a label in a pattern is a name for the
        entry, which the value need not have. */
     test_case("labels beside a value that has none", `Quick, () =>

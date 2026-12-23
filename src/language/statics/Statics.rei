@@ -13,6 +13,7 @@ let uexp_to_info_map:
     ~ctx: Ctx.t,
     ~ana: Typ.t=?,
     ~is_in_filter: bool=?,
+    ~is_ap_head: bool=?,
     ~ancestors: Info.ancestors,
     ~probe_ids: Util.Id.Map.t(unit)=?,
     Exp.t,
