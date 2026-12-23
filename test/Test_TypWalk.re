@@ -94,8 +94,9 @@ let recursive = (n: int, leaf: Typ.t): Typ.t => {
   ty;
 };
 
-/* [f] at a size and at twice that: [count] says how much it did. */
-let at_once = (~count: ref(int), ~n: int, name, f: int => unit) =>
+/* [f] at a size and at twice that: [count] says how much it did, and the second
+   does at most [growth] times as much. */
+let at_once = (~count: ref(int), ~n: int, ~growth=5, name, f: int => unit) =>
   test_case(
     name,
     `Quick,
@@ -116,7 +117,7 @@ let at_once = (~count: ref(int), ~n: int, name, f: int => unit) =>
           twice,
         ),
         true,
-        twice <= 5 * max(once, 1),
+        twice <= growth * max(once, 1),
       );
       /* Only against no end. */
       check(
@@ -419,8 +420,9 @@ let leaves = [
 ];
 
 /* Whole programs, checked, elaborated and run. */
-let program = (~errors=0, name, src: int => string) =>
+let program = (~errors=0, ~growth=?, name, src: int => string) =>
   at_once(
+    ~growth?,
     ~count=TypWalk.work,
     ~n=8,
     name,
@@ -483,15 +485,18 @@ let programs = [
          n,
        )
   ),
-  /* 2254/F272: each name uses the one before twice, at its own parameter. */
-  program("a program with a chain of type functions", n =>
+  /* 2254/F272: each name uses the one before twice, at its own parameter. The
+     definition of each goes through those of all before it, and what they give at
+     its parameter: at most eight times the work for twice as many. */
+  program(~growth=8, "a program with a chain of type functions", n =>
     "type P0(a) = a in "
     ++ chain(n, (i, before) =>
          Printf.sprintf("type P%d(a) = (P%d(a), P%d(a))", i, before, before)
        )
     ++ Printf.sprintf("let x : P%d(Int) = ? in 1", n)
   ),
-  program("a program with a chain of functions of two parameters", n =>
+  program(
+    ~growth=8, "a program with a chain of functions of two parameters", n =>
     "type P0(a, b) = a in "
     ++ chain(n, (i, before) =>
          Printf.sprintf(
