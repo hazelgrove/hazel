@@ -96,37 +96,36 @@ let table_view =
     ],
   );
 
-/* The width of each column's cells, in characters. Printing every cell to
- * measure it would cost as much as drawing them all, so only those are that may
- * be wider than the ones before them, going by what the abbreviation says of
- * its length. That leaves out the parentheses that a tuple is printed in, and
- * is too low for what isn't data (`<function>`): hence the first is printed. */
-let column_widths = (utility: utility, rows: list(list(Exp.t))): list(int) => {
-  let printed = abbreviated =>
-    snd(ProbeUtil.seg_of_exp(utility, abbreviated));
-  let tuples = (e: Exp.t): int => {
-    let count = ref(0);
-    ignore(
-      Exp.map_term(
-        ~f_exp=
-          (continue, e) => {
-            switch (e.term) {
-            | Tuple(_) => incr(count)
-            | _ => ()
-            };
-            continue(e);
-          },
-        e,
-      ),
+/* What a printed value has beyond the length its abbreviation counted: the
+ * parentheses around a tuple. None if that length says nothing of it, as what
+ * stands for a value that can't be shown (`<function>`) isn't counted. */
+let rec uncounted = (abbreviated: Exp.t): option(int) => {
+  let all = (es: list(Exp.t)): option(int) =>
+    List.fold(es, ~init=Some(0), ~f=(sum, e) =>
+      Option.map2(sum, uncounted(e), ~f=(+))
     );
-    count^;
+  switch (abbreviated.term) {
+  | Atom(_)
+  | Label(_) => Some(0)
+  | Invalid(s) when String.is_prefix(s, ~prefix=Abbreviate.flat_ellipses) =>
+    Some(0)
+  | Parens(e) => uncounted(e)
+  | TupLabel(label, e) => all([label, e])
+  | ListLit(es) => all(es)
+  | Tuple(es) => Option.map(all(es), ~f=(+)(2))
+  | _ => None
   };
+};
+
+/* Printing every cell to measure it would cost as much as drawing them all, so
+ * only those are that may be wider than the ones before them. */
+let column_widths = (utility: utility, rows: list(list(Exp.t))): list(int) => {
   let widest = (width: int, e: Exp.t): int => {
-    let (abbreviated, length) = ProbeUtil.abbreviate(max_column_length, e);
-    if (width == 0 || length + 2 * tuples(abbreviated) > width) {
-      max(width, printed(abbreviated));
-    } else {
-      width;
+    let (abbreviated, counted) = ProbeUtil.abbreviate(max_column_length, e);
+    switch (uncounted(abbreviated)) {
+    | Some(more) when counted + more <= width => width
+    | Some(_)
+    | None => max(width, snd(ProbeUtil.seg_of_exp(utility, abbreviated)))
     };
   };
   switch (rows) {
@@ -140,34 +139,18 @@ let column_widths = (utility: utility, rows: list(list(Exp.t))): list(int) => {
   };
 };
 
-/* The rows above and below those drawn are one row each, as tall as they are
- * together, and the one above holds each column open. Drawing from an even
- * row to an even row keeps the stripes. */
-let table_window =
+let table_preview =
     (
-      ~drawn: DrawerWindow.range,
+      ~max_rows: int,
       ~widths: list(int),
       ~header_cells: list(Node.t),
       ~row: list(Exp.t) => list(Node.t),
       rows: list(list(Exp.t)),
     )
     : Node.t => {
-  let total = List.length(rows);
-  /* Of a table that ends above what shows, the last rows: the styles know the
-   * table's end by them. */
-  let first = min(drawn.first, max(0, total - 1)) / 2 * 2;
-  let past = {
-    let past = max(first, min(drawn.past, total));
-    min(past + past mod 2, total);
-  };
-  let undrawn = (n: int, cells: list(Node.t)): Node.t =>
-    Node.tr(
-      ~attrs=[
-        Attr.classes(["undrawn-rows"]),
-        Attr.create("style", Printf.sprintf("--undrawn-rows: %d", n)),
-      ],
-      cells,
-    );
+  /* Besides the header and the line that says what is left out */
+  let (shown, left_out) = List.split_n(rows, max(0, max_rows - 2));
+  let left_out = List.length(left_out);
   /* As a cell (value_view), but with room in place of code */
   let hold_open = (width: int): Node.t =>
     Node.td([
@@ -188,13 +171,29 @@ let table_window =
     ~attrs=[Attr.classes(["table"])],
     [
       Node.thead([Node.tr(header_cells)]),
-      Node.tbody([undrawn(first, List.map(~f=hold_open, widths))]),
-      Node.tbody(
-        List.map(
-          ~f=r => Node.tr(row(r)),
-          List.sub(rows, ~pos=first, ~len=past - first),
-        )
-        @ (past < total ? [undrawn(total - past, [])] : []),
+      Node.tbody(List.map(~f=r => Node.tr(row(r)), shown)),
+      Node.create(
+        "tfoot",
+        [
+          Node.tr(List.map(~f=hold_open, widths)),
+          Node.tr(
+            ~attrs=[Attr.classes(["rows-left-out"])],
+            [
+              Node.td(
+                ~attrs=[Attr.colspan(List.length(header_cells))],
+                [
+                  Node.text(
+                    Printf.sprintf(
+                      "+%d %s",
+                      left_out,
+                      left_out == 1 ? "row" : "rows",
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
       ),
     ],
   );

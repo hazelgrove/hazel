@@ -1,10 +1,10 @@
 open Js_of_ocaml;
 
 /* Document-level listener shared by transient menus (context menu, column
- * menu, sample menu). Each kind of menu is an instance, functorized over its
- * menu-class string and a couple of feature flags. Provides:
+ * menu, sample menu). Each kind of menu is an instance, functorized over a
+ * couple of feature flags. Provides:
  *   - capture-phase pointerdown that fires `on_close` when the click lands
- *     outside any ancestor with `Config.menu_class`,
+ *     outside the open menu's element,
  *   - window blur that fires `on_close`,
  *   - optional capture-phase keydown dispatch to a per-render `handle_key`,
  *     and optionally `on_close` for the keys it doesn't handle,
@@ -16,21 +16,20 @@ open Js_of_ocaml;
  *
  * One menu is open at a time on a page, whatever its kind and whoever
  * renders it (each table has a column menu, say). So the page has one state,
- * which names the open menu's owner. An owner that opens its menu while
+ * which names the open menu's owner, by the DOM id of its element. That is how
+ * the listener finds the menu: others of its kind may be on the page, hidden
+ * (samples have theirs in sticky mode). An owner that opens its menu while
  * another's is open has that one closed; an owner that renders its menu
  * closed leaves another's alone. */
 
 module Effect = Bonsai.Effect;
 
 module type Config = {
-  /* CSS class identifying ancestors of the menu (used to detect
-   * "click outside"). */
-  let menu_class: string;
   /* When true, attach a capture-phase keydown listener that dispatches to
    * the most-recent `handle_key` supplied to `sync`. */
   let supports_keys: bool;
-  /* When true, call `scrollIntoView` on `.{menu_class} .menu-item.selected`
-   * (falling back to the menu container) after every sync where the menu
+  /* When true, call `scrollIntoView` on the menu's selected item (falling
+   * back to the menu) after every sync where the menu
    * is open. */
   let scroll_into_view: bool;
   /* Dismiss on `#main` scroll — for position:fixed menus (the probe drawer
@@ -42,14 +41,9 @@ module type Config = {
   let close_on_other_keys: bool;
 };
 
-/* A menu: the kind, and which rendering of that kind. */
-type owner = {
-  menu_class: string,
-  name: string,
-};
-
-let equal_owner = (a: owner, b: owner): bool =>
-  String.equal(a.menu_class, b.menu_class) && String.equal(a.name, b.name);
+/* The DOM id of a menu's element. */
+type owner = string;
+let equal_owner = String.equal;
 
 /* What one `sync` call does, given the owner whose menu is active. */
 type transition =
@@ -198,7 +192,7 @@ module State = {
 module type S = {
   let sync:
     (
-      ~owner: string=?,
+      ~owner: owner,
       ~menu_open: bool,
       ~on_close: unit => Effect.t(unit),
       ~handle_key: string => option(Effect.t(unit))=?,
@@ -207,24 +201,16 @@ module type S = {
     unit;
 };
 
-let has_ancestor_with_class =
-    (elem: Js.t(Dom_html.element), class_name: string): bool => {
-  let class_js = Js.string(class_name);
-  let rec check = (el: Js.t(Dom_html.element)): bool =>
-    if (Js.to_bool(el##.classList##contains(class_js))) {
-      true;
-    } else {
-      switch (Js.Opt.to_option(el##.parentNode)) {
-      | Some(parent_node) =>
-        switch (Dom_html.CoerceTo.element(parent_node) |> Js.Opt.to_option) {
-        | Some(parent) => check(parent)
-        | None => false
-        }
-      | None => false
-      };
-    };
-  check(elem);
-};
+/* Whether the element or one around it is as asked. */
+let rec within =
+        (elem: Js.t(Dom_html.element), ~f: Js.t(Dom_html.element) => bool)
+        : bool =>
+  f(elem)
+  || Js.Opt.to_option(elem##.parentNode)
+  |> Option.bind(~f=node =>
+       Js.Opt.to_option(Dom_html.CoerceTo.element(node))
+     )
+  |> Option.exists(~f=within(~f));
 
 /* Keys that do nothing on their own. */
 let is_modifier = (key: string): bool =>
@@ -241,7 +227,7 @@ module type Page = {
   let sync:
     (
       ~config: (module Config),
-      ~name: string,
+      ~owner: owner,
       ~menu_open: bool,
       ~on_close: unit => Effect.t(unit),
       ~handle_key: option(string => option(Effect.t(unit)))
@@ -260,11 +246,9 @@ module MkPage = () : Page => {
   let now = (): float => Js.Unsafe.global##.performance##now();
 
   let menu_in_dom = (): bool =>
-    Option.exists(State.owner(state), ~f=({ menu_class, _ }) =>
-      Js.Opt.test(
-        Dom_html.document##querySelector(Js.string("." ++ menu_class)),
-      )
-    );
+    State.owner(state)
+    |> Option.bind(~f=JsUtil.get_elem_in_selected_cell)
+    |> Option.is_some;
 
   let run = (effect: Effect.t(unit)): unit =>
     Effect.Expert.handle(~on_exn=raise, effect);
@@ -281,6 +265,7 @@ module MkPage = () : Page => {
 
       let click_handler =
         Js.wrap_callback((evt: Js.t(Dom_html.mouseEvent)) => {
+          OpenMenu.press();
           let target =
             Js.Opt.to_option(evt##.target)
             |> Option.map(~f=t => Js.Unsafe.coerce(t));
@@ -289,16 +274,19 @@ module MkPage = () : Page => {
            * itself — skip the close-on-outside path so the trigger can
            * implement open/close as a toggle. A trigger of another menu
            * closes this one by opening its own (State.sync). */
-          let owned_by = (menu_class: string): bool =>
-            switch (target) {
-            | Some(elem) =>
-              has_ancestor_with_class(elem, menu_class)
-              || has_ancestor_with_class(elem, "menu-trigger")
-            | None => false
-            };
+          let owned_by = (owner: owner): bool =>
+            Option.exists(
+              target,
+              ~f=
+                within(~f=el =>
+                  String.equal(Js.to_string(el##.id), owner)
+                  || Js.to_bool(
+                       el##.classList##contains(Js.string("menu-trigger")),
+                     )
+                ),
+            );
           switch (State.owner(state)) {
-          | Some({ menu_class, _ }) when !owned_by(menu_class) =>
-            execute_close()
+          | Some(owner) when !owned_by(owner) => execute_close()
           | Some(_)
           | None => ()
           };
@@ -363,7 +351,7 @@ module MkPage = () : Page => {
   let sync =
       (
         ~config as module C: Config,
-        ~name: string,
+        ~owner: owner,
         ~menu_open: bool,
         ~on_close: unit => Effect.t(unit),
         ~handle_key: option(string => option(Effect.t(unit))),
@@ -374,10 +362,7 @@ module MkPage = () : Page => {
       State.sync(
         state,
         ~now=now(),
-        ~owner={
-          menu_class: C.menu_class,
-          name,
-        },
+        ~owner,
         ~menu_open,
         ~on_close,
         ~handle_key=C.supports_keys ? handle_key : None,
@@ -412,24 +397,18 @@ module MkPage = () : Page => {
 module App = MkPage();
 
 module Make = (P: Page, C: Config) => {
-  let scroll_selected_into_view = () => {
+  let scroll_selected_into_view = (owner: owner) => {
     let _ =
       Dom_html.window##setTimeout(
         Js.wrap_callback(() => {
-          let selected_sel = "." ++ C.menu_class ++ " .menu-item.selected";
-          let container_sel = "." ++ C.menu_class;
-          let target =
-            switch (
+          let menu = JsUtil.get_elem_in_selected_cell(owner);
+          let selected =
+            Option.bind(menu, ~f=menu =>
               Js.Opt.to_option(
-                Dom_html.document##querySelector(Js.string(selected_sel)),
+                menu##querySelector(Js.string(".menu-item.selected")),
               )
-            ) {
-            | Some(_) as found => found
-            | None =>
-              Js.Opt.to_option(
-                Dom_html.document##querySelector(Js.string(container_sel)),
-              )
-            };
+            );
+          let target = Option.first_some(selected, menu);
           switch (target) {
           | None => ()
           | Some(elem) =>
@@ -453,7 +432,7 @@ module Make = (P: Page, C: Config) => {
 
   let sync =
       (
-        ~owner: string="",
+        ~owner: owner,
         ~menu_open: bool,
         ~on_close: unit => Effect.t(unit),
         ~handle_key: option(string => option(Effect.t(unit)))=?,
@@ -461,16 +440,10 @@ module Make = (P: Page, C: Config) => {
       )
       : unit =>
     switch (
-      P.sync(
-        ~config=(module C),
-        ~name=owner,
-        ~menu_open,
-        ~on_close,
-        ~handle_key,
-      )
+      P.sync(~config=(module C), ~owner, ~menu_open, ~on_close, ~handle_key)
     ) {
     | Activate
-    | Refresh when C.scroll_into_view => scroll_selected_into_view()
+    | Refresh when C.scroll_into_view => scroll_selected_into_view(owner)
     | Activate
     | Refresh
     | Deactivate

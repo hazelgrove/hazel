@@ -41,8 +41,7 @@ module Action: {
     | SetMetaDown(bool)
     | SetSettingsFilter(string)
     | UpdateVisibleRows(VisibleRows.t)
-    /* Render again, for UI state held outside the model (OpenMenu,
-       DrawerWindow) */
+    /* Render again, for UI state held outside the model (OpenMenu) */
     | Redraw
     | RethrowException
     | ClearException

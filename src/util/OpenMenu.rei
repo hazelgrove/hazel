@@ -18,11 +18,15 @@ let is_open: owner => bool;
    view depends on. */
 let of_probe: Id.t => option((string, Menu.state));
 
-/* Open this menu, in place of any other; or close it, if it is open. */
+/* Open this menu, in place of any other; or close it, if it is open, or was
+   until the press that this is part of. */
 let toggle: owner => Effect.t(unit);
 /* These do nothing if another menu is open when they run. */
 let update: (owner, Menu.action) => Effect.t(unit);
 let close: owner => Effect.t(unit);
+
+/* Call when a press begins, before anything closes a menu for it. */
+let press: unit => unit;
 
 /* Call after each render: a menu it left out is closed. */
 let close_undrawn: unit => unit;

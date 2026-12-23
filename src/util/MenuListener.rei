@@ -1,7 +1,6 @@
 /* Document-level listeners shared by transient menus (the context menu, the
    table column menu, the sample menu). An instance closes its menu on a
-   click outside any element with `Config.menu_class` and on window blur,
-   and can route keys to the menu and keep its selection scrolled into view.
+   click outside its element and on window blur, and can route keys to the menu and keep its selection scrolled into view.
 
    Each kind of menu is an instance, which serves several owners (the column
    menu of each table on the page): `sync` says whose menu it is about. All
@@ -11,12 +10,10 @@
 module Effect = Bonsai.Effect;
 
 module type Config = {
-  /* CSS class marking the menu's elements, to tell a click outside it. */
-  let menu_class: string;
   /* Route capture-phase keydowns to the latest `handle_key` given to `sync`. */
   let supports_keys: bool;
-  /* Scroll `.{menu_class} .menu-item.selected` (or else the menu) into view
-     after each `sync` while the menu is open. */
+  /* Scroll the menu's selected item (or else the menu) into view after each
+     `sync` while the menu is open. */
   let scroll_into_view: bool;
   /* Also close on a scroll of `#main`, for position:fixed menus that would
      otherwise drift from what they're anchored to. */
@@ -26,11 +23,8 @@ module type Config = {
   let close_on_other_keys: bool;
 };
 
-/* A menu: the kind, and which rendering of that kind. */
-type owner = {
-  menu_class: string,
-  name: string,
-};
+/* The DOM id of a menu's element, which is looked for in the selected cell. */
+type owner = string;
 
 /* What one `sync` call does, given the owner whose menu is active. */
 type transition =
@@ -73,7 +67,7 @@ module type S = {
      the menu is open and the latest closures to run. */
   let sync:
     (
-      ~owner: string=?,
+      ~owner: owner,
       ~menu_open: bool,
       ~on_close: unit => Effect.t(unit),
       ~handle_key: string => option(Effect.t(unit))=?,
@@ -87,7 +81,7 @@ module type Page = {
   let sync:
     (
       ~config: (module Config),
-      ~name: string,
+      ~owner: owner,
       ~menu_open: bool,
       ~on_close: unit => Effect.t(unit),
       ~handle_key: option(string => option(Effect.t(unit)))

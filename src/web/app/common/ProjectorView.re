@@ -25,7 +25,6 @@ module ViewCache = {
     core_settings: Language.CoreSettings.t,
     settings_version: int,
     open_menu: option((string, Menu.state)),
-    drawer_window: DrawerWindow.t,
     status: View.status,
     model: string,
     view: View.t,
@@ -55,7 +54,6 @@ module ViewCache = {
           && Poly.equal(e.core_settings, core_settings)
           && e.settings_version == ProbeProj.Settings.version^
           && Poly.equal(e.open_menu, OpenMenu.of_probe(id))
-          && DrawerWindow.equal(e.drawer_window, DrawerWindow.get(id))
           && Poly.equal(e.status, status)
           && String.equal(e.model, model) =>
       Some(e.view)
@@ -85,7 +83,6 @@ module ViewCache = {
         core_settings,
         settings_version: ProbeProj.Settings.version^,
         open_menu: OpenMenu.of_probe(id),
-        drawer_window: DrawerWindow.get(id),
         status,
         model,
         view,
@@ -268,12 +265,17 @@ let backing_deco =
 let projector_clss =
     (
       ~view_error: bool=false,
-      { kind, sort, indication, selected, error, warning, _ }: Model.status,
+      ~id: Id.t,
+      { kind, sort, indication, selected, error, warning, editor_active }: Model.status,
     ) =>
   ["projector", ProjectorCore.Kind.name(kind), Sort.show(sort)]
   @ (selected ? ["selected"] : [])
   @ (error || view_error ? ["error"] : [])
   @ (warning ? ["warning"] : [])
+  @ (
+    editor_active && Option.is_some(OpenMenu.of_probe(id))
+      ? ["has-open-menu"] : []
+  )
   @ (
     switch (indication) {
     | Some(d) => ["indicated", Direction.show(d)]
@@ -300,7 +302,7 @@ let view_wrapper =
   div(
     ~key="proj-" ++ Id.to_string(id),
     ~attrs=[
-      Attr.classes(projector_clss(~view_error, status)),
+      Attr.classes(projector_clss(~view_error, ~id, status)),
       /* Stopping propagation here stops the base editor's
        * drag-select interaction from being triggered.
        * However, we let right-clicks bubble through so the

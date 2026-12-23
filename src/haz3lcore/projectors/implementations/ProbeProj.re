@@ -841,7 +841,7 @@ let value_view =
         r.render_model(
           pm,
           ~scope=string_of_int(sample.id),
-          ~drawn=None,
+          ~max_rows=None,
           ~editor_active=ctx.editor_active,
           ~info=ctx.p_info,
           ~exp=sample.value,
@@ -1628,7 +1628,7 @@ let nav_bar_view = (ctx: probe_ctx, ~num_total, ~show_arrows: bool) => {
            * drops focus, so it is found again after the render. */
           let has_focus =
             Js.Opt.to_option(evt##.target)
-            |> Option.exists(~f=FocusEffect.in_same_projector);
+            |> Option.exists(~f=FocusEffect.is_on(ctx.id));
           if (has_focus) {
             FocusEffect.schedule(ctx.id);
           } else {
@@ -2201,7 +2201,9 @@ let get_current = (~settings, info: info) => {
    This gives a probe's samples the values they had if those are equal, so that
    what is kept for a value (TableRenderer) lasts beyond a letter typed. */
 module SteadyValues = {
-  let last: Hashtbl.t(Id.t, list((int, Exp.t))) =
+  /* By probe, the values it had, the latest first: two sets, as two cells of
+     an exercise may draw one probe, with values of their own. */
+  let last: Hashtbl.t(Id.t, list(list((int, Exp.t)))) =
     Hashtbl.create((module Id.Key));
   let steady: PhysMemo.t(Exp.t, Exp.t) = PhysMemo.create();
 
@@ -2247,19 +2249,22 @@ module SteadyValues = {
           ...sample,
           value:
             PhysMemo.find_or_add(steady, sample.value, ~compute=() =>
-              switch (List.Assoc.find(before, ~equal=Int.equal, sample.id)) {
-              | Some(value) when equal(value, sample.value) => value
-              | Some(_)
-              | None => sample.value
-              }
+              before
+              |> List.filter_map(~f=values =>
+                   List.Assoc.find(values, ~equal=Int.equal, sample.id)
+                 )
+              |> List.find(~f=equal(_, sample.value))
+              |> Option.value(~default=sample.value)
             ),
         }
       );
-    Hashtbl.set(
-      last,
-      ~key=probe,
-      ~data=List.map(samples, ~f=s => (s.id, s.value)),
-    );
+    let values = List.map(samples, ~f=s => (s.id, s.value));
+    let same =
+      List.equal(((id, value), (other_id, other)) =>
+        Int.equal(id, other_id) && phys_equal(value, other)
+      );
+    let others = List.filter(before, ~f=other => !same(values, other));
+    Hashtbl.set(last, ~key=probe, ~data=[values, ...List.take(others, 1)]);
     samples;
   };
 };
@@ -2283,14 +2288,14 @@ let many_samples = (~settings, info: info): option(list(Sample.t)) =>
 
 /* The active rich renderer's rendering of `exp` (by default the indicated
  * sample's value), if that renderer still applies to it. A preview gets the
- * renderer's empty model, so it shows none of the live view's open menus. */
+ * renderer's empty model, and draws no menu, as in a cell that isn't active. */
 let rich_content =
     (
       ~settings,
       ~editor_active,
       ~exp=?,
       ~scope="",
-      ~drawn: option(DrawerWindow.range)=?,
+      ~max_rows: option(int)=?,
       ~preview=false,
       model: probe_model,
       info: info,
@@ -2310,8 +2315,8 @@ let rich_content =
       renderer.render_model(
         preview ? renderer.empty_model : pm,
         ~scope,
-        ~drawn,
-        ~editor_active,
+        ~max_rows,
+        ~editor_active=editor_active && !preview,
         ~info,
         ~exp,
         ~view_seg,
@@ -2621,13 +2626,13 @@ module M: Projector = {
       );
     /* In drawer mode an active rich renderer replaces the sample view in
      * the drawer itself; inline mode embeds small rich views in the chip. */
-    let rich_of = (~exp=?, ~scope=?, ~drawn=?, ~preview=?, ()) =>
+    let rich_of = (~exp=?, ~scope=?, ~max_rows=?, ~preview=?, ()) =>
       rich_content(
         ~settings,
         ~editor_active=status.editor_active,
         ~exp?,
         ~scope?,
-        ~drawn?,
+        ~max_rows?,
         ~preview?,
         model,
         info,
@@ -2640,7 +2645,9 @@ module M: Projector = {
        they are without it. The indicated sample is live; the others are
        previews, and a click focuses their sample. None when it can draw none
        of them: the drawer is then the one without a renderer.
-       They are drawn as far as they show (DrawerWindow). */
+       A preview is no taller than the drawer, so that a drawer costs as much
+       to draw as its samples are many, however long they are; the live view
+       is whole, for scrolling, Cmd+F and copying. */
     let rich_samples = (data: offside_data): option(Node.t) => {
       let samples =
         SteadyValues.of_samples(info.id, List.concat(data.groups));
@@ -2652,18 +2659,11 @@ module M: Projector = {
         | None => List.hd(samples) |> Option.map(~f=(s: Sample.t) => s.id)
         };
       let is_live = (sample: Sample.t) => Some(sample.id) == live_id;
-      let drawn = DrawerWindow.get(info.id);
-      let rich_view = (i: int, sample: Sample.t) =>
+      let rich_view = (sample: Sample.t) =>
         rich_of(
           ~exp=sample.value,
           ~scope=string_of_int(sample.id),
-          ~drawn=
-            DrawerWindow.rows_drawn(
-              drawn,
-              ~index=i,
-              ~sample=sample.id,
-              ~focused=is_live(sample),
-            ),
+          ~max_rows=?is_live(sample) ? None : Some(DrawerHeight.max_rows),
           ~preview=!is_live(sample),
           (),
         );
@@ -2702,14 +2702,11 @@ module M: Projector = {
             ];
         div(~attrs, [content]);
       };
-      let views = List.mapi(~f=(i, s) => (s, rich_view(i, s)), samples);
+      let views = List.map(~f=s => (s, rich_view(s)), samples);
       List.exists(~f=((_, view)) => Option.is_some(view), views)
         ? Some(
             div(
-              ~attrs=[
-                Attr.classes(["rich-samples"]),
-                DrawerWindow.attr(info.id),
-              ],
+              ~attrs=[Attr.classes(["rich-samples"])],
               List.map(
                 ~f=
                   ((sample, view)) =>

@@ -22,7 +22,6 @@ module FloatingElement = FloatingElement;
 module SampleAnchor = SampleAnchor;
 module Menu = Menu;
 module OpenMenu = OpenMenu;
-module DrawerWindow = DrawerWindow;
 module PhysMemo = PhysMemo;
 module MenuListener = MenuListener;
 module ContextMenuListener = ContextMenuListener;

@@ -150,14 +150,9 @@ let transition_str = (t: Util.MenuListener.transition): string =>
   | Ignore => "ignore"
   };
 
-let column_menu = (name: string): Util.MenuListener.owner => {
-  menu_class: "column-menu",
-  name,
-};
-let sample_menu: Util.MenuListener.owner = {
-  menu_class: "sample-context-menu",
-  name: "",
-};
+let column_menu = (name: string): Util.MenuListener.owner =>
+  "column-menu " ++ name;
+let sample_menu: Util.MenuListener.owner = "sample-context-menu";
 
 let check_transition = (msg, ~active, ~owner, ~menu_open, expected) =>
   check(
@@ -259,7 +254,7 @@ let render = (s, ~owner: Util.MenuListener.owner, ~menu_open) =>
     ~now=0.0,
     ~owner,
     ~menu_open,
-    ~on_close=() => "close " ++ owner.menu_class ++ " " ++ owner.name,
+    ~on_close=() => "close " ++ owner,
     ~handle_key=None,
   )
   |> snd;
@@ -295,7 +290,7 @@ let state_tests = [
         check(
           effect,
           "the first opens again, and closes the second",
-          Some("close " ++ owner.menu_class ++ " " ++ owner.name),
+          Some("close " ++ owner),
           render(s, ~owner=column_menu("t1"), ~menu_open=true)
           |> Option.map(~f=close => close()),
         );

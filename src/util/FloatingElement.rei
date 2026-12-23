@@ -12,7 +12,8 @@
    optionally `data-float-anchor-edge="bottom"` to hang off the anchor's
    bottom rather than its top, `data-float-anchor-edge-x="right"` to measure
    from its right edge rather than its left, `data-float-flip` to open up or
-   left when it doesn't fit down or right, and inline `position: fixed;
+   left when it doesn't fit down or right (`data-float-local-above` being
+   the offset it then goes above), and inline `position: fixed;
    visibility: hidden`. It stays hidden until positioned, so nothing
    flashes at 0,0, and while what it hangs from is clipped by an ancestor of
    its anchor (scrolled out of a code box or the pane). One that hangs from
