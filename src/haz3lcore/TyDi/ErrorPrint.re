@@ -197,8 +197,8 @@ let exp_mark_to_string =
   switch (m) {
   | Free(name) => "Variable " ++ name ++ " is not bound"
   | InexhaustiveMatch(_) => "Match is not exhaustive"
-  | IsDeferral(InAp) => "(internal)"
-  | IsDeferral(_) => "Unused deferral"
+  | IsDeferral(InAp | InApLabeled) => "(internal)"
+  | IsDeferral(OutsideAp) => "Unused deferral"
   | IsBadPartialAp(NoDeferredArgs) => "Bad partial application"
   | IsBadPartialAp(ArityMismatch(_)) => "Bad partial application"
   | BuiltinError(ArgumentMustBeTuple) => "Argument must be a tuple"

@@ -510,12 +510,41 @@ let repeats_explain_misfit =
     }
   );
 
+type partial_application = {
+  placed: list((TupleEntry.t(Typ.t), TupleEntry.t(Exp.t))),
+  left: Typ.t,
+  is_labeled_alone: bool,
+  is_out_of_order: bool,
+};
+
+let expected_input = (ctx: Ctx.t, ana: Typ.t): Typ.t =>
+  MatchedTyp.arrow_tolerant(ctx, ana) |> fst |> MatchedTyp.head(ctx);
+
+/* Whether a function's arguments of the type have no labels. An open entry may
+   have one, and says nothing if they are all open. */
+let is_without_labels = (input: Typ.t): bool =>
+  switch (Typ.tuple_type(input)) {
+  | NoTuple => true
+  | MayBeTuple => false
+  | Entries(entries) =>
+    List.for_all(entries, ~f=entry =>
+      switch (TupleEntry.label_status(entry)) {
+      | NoLabel => true
+      | Named(_)
+      | UnknownLabel => false
+      }
+    )
+    && !List.for_all(entries, ~f=Typ.is_open_entry)
+  };
+
 let partial_application =
     (
+      ctx: Ctx.t,
+      ~ana: Typ.t,
       fields: list(TupleEntry.t(Typ.t)),
       written: list(TupleEntry.t(Exp.t)),
     )
-    : (list((TupleEntry.t(Typ.t), TupleEntry.t(Exp.t))), Typ.t) => {
+    : partial_application => {
   /* The arguments in the order of the fields, with the labels they are inferred
      to have, and in each its index and the argument as written */
   let by_field =
@@ -530,6 +559,25 @@ let partial_application =
       Int.compare(index(x), index(y))
     );
   let left = List.filter(in_order_written, ~f=is_left);
+  /* The function puts them in its own order if their names say it. */
+  let has_order_of_names =
+    TupleEntry.in_order_of_names(
+      ~place=Typ.label_claim,
+      ~entry=TupleEntry.term_claim,
+      fields,
+      List.map(by_field, ~f=snd),
+    )
+    |> Option.is_some;
+  let placed = has_order_of_names ? in_order_written : by_field;
+  /* Whether arguments that come for these without labels are placed as they are
+     written: they go to the deferrals in the order these are placed. */
+  let come_in_order = left =>
+    List.is_sorted(left, ~compare=(x, y) =>
+      Int.compare(index(x), index(y))
+    );
+  let keep_labels =
+    !is_without_labels(expected_input(ctx, ana))
+    || !come_in_order(List.filter(placed, ~f=is_left));
 
   /* Names are placed first, and the others around them. So a label in the rest
      may move an argument, unless those without a name are all of the rest and
@@ -557,7 +605,9 @@ let partial_application =
     let typed = entry => TupleEntry.map(_ => TupleEntry.value(field), entry);
     Typ.closed_if(
       !moves_none,
-      if (keep_names) {
+      if (!keep_labels) {
+        Unlabeled(TupleEntry.value(field));
+      } else if (keep_names) {
         switch (placed) {
         | Grammar.Labeled(_) => typed(placed)
         | Unlabeled(_) => field
@@ -567,38 +617,90 @@ let partial_application =
       },
     );
   };
-  let type_left =
+  let has_name_left = x =>
+    Option.is_some(TupleEntry.known_label_name(field_left(x)));
+  let is_labeled_alone =
     switch (left) {
-    /* a single one is a value by itself */
-    | [(field, _)] => TupleEntry.value(field)
+    | [x] => has_name_left(x)
     | []
-    | [_, _, ..._] => Prod(List.map(left, ~f=field_left)) |> Typ.temp
+    | [_, _, ..._] => false
     };
-
-  /* The function puts them in its own order if their names say it. */
-  let in_order_of_names =
-    TupleEntry.in_order_of_names(
-      ~place=Typ.label_claim,
-      ~entry=TupleEntry.term_claim,
-      fields,
-      List.map(by_field, ~f=snd),
-    );
   /* A deferral has no inferred label if the type of the rest says it: what
      comes without one then is not to get it here. */
-  let has_name_in_rest = x =>
-    keep_names && is_left(x) && List.length(left) > 1;
-  (
-    (Option.is_some(in_order_of_names) ? in_order_written : by_field)
-    |> List.map(~f=((field, placed) as x) => {
-         let arg = as_written(x);
-         (
-           field,
-           has_name_in_rest(x)
-             ? arg : TupleEntry.map(_ => TupleEntry.value(arg), placed),
-         );
-       }),
-    type_left,
-  );
+  let is_told_by_rest = x =>
+    keep_labels && keep_names && is_left(x) && !is_labeled_alone;
+  {
+    placed:
+      List.map(
+        placed,
+        ~f=((field, inferred) as x) => {
+          let arg = as_written(x);
+          (
+            field,
+            is_told_by_rest(x)
+              ? arg : TupleEntry.map(_ => TupleEntry.value(arg), inferred),
+          );
+        },
+      ),
+    left:
+      switch (left) {
+      /* a single one without a label is a value by itself */
+      | [(field, _)] when !is_labeled_alone => TupleEntry.value(field)
+      | []
+      | [_, ..._] => Prod(List.map(left, ~f=field_left)) |> Typ.temp
+      },
+    is_labeled_alone,
+    is_out_of_order:
+      !
+        come_in_order(
+          List.filter(placed, ~f=x => is_left(x) && !has_name_left(x)),
+        ),
+  };
+};
+
+let elab_partial_application =
+    (
+      ctx: Ctx.t,
+      ~ana: Typ.t,
+      ~annotation: IdTagged.IdTag.t,
+      ~ty_out: Typ.t,
+      { left, is_labeled_alone, _ }: partial_application,
+      fn: Exp.t,
+      args: list(TupleEntry.t(Exp.t)),
+    )
+    : Exp.t => {
+  let ap = (args): Exp.t => {
+    term: DeferredAp(fn, args),
+    annotation,
+  };
+  if (is_labeled_alone) {
+    let ap =
+      List.map(
+        args,
+        ~f=
+          TupleEntry.map((arg: Exp.t) =>
+            Exp.is_deferral(arg)
+              ? {
+                ...arg,
+                term: Grammar.Deferral(InApLabeled),
+              }
+              : arg
+          ),
+      )
+      |> ap;
+    /* What it is applied to there may come without the label: only a cast puts
+       it into the tuple. */
+    let input = expected_input(ctx, ana);
+    switch (Typ.tuple_type(input)) {
+    | MayBeTuple when !Typ.is_syn_switch(input) =>
+      StaticsBase.cast(ctx, ap, Arrow(left, ty_out) |> Typ.temp)
+    | MayBeTuple
+    | Entries(_)
+    | NoTuple => ap
+    };
+  } else {
+    ap(args);
+  };
 };
 
 /* Match a tuple's entries with the tuple type `ana` it is expected to be:

@@ -189,10 +189,28 @@ module LetPatternLabels = {
       "let f = fun (a=x, b=y, c=z) -> x in f(_, 2, _)(d=1, 3)",
       ["Unexpected label d; no labels were expected"],
     ),
-    marks(
-      "An argument left by itself is a value, whose label is not the parameter's",
+    no_marks(
+      "Also on the only argument left",
       "let f = fun (a=x, b=y) -> x in f(_, 2)(a=1)",
-      ["Unexpected label a; no labels were expected"],
+    ),
+    marks(
+      "It is lost only where the application is written",
+      "let f = fun (a=x : Int, b=y : Int) -> x in let g = f(_, 2) in let h : Int -> Int = g in h",
+      ["Expecting type Int -> Int but got inconsistent type (a=Int) -> Int"],
+    ),
+    marks(
+      "And not if the arguments would then change places",
+      "let f = fun (a=x : Int, y : Int, c=z : Int) -> x in let g : (Int, Int) -> Int = f(c=_, 1, _) in g",
+      [
+        "Expecting type (Int, Int) -> Int but got inconsistent type (c=Int, Int) -> Int",
+      ],
+    ),
+    marks(
+      "Arguments left in an order that their labels cannot say",
+      "let f = fun (a=x : Int, b=y : Int, z : Int, c=w : Int) -> x in f(_=_, _, _, 5)",
+      [
+        "Expecting type (a=Int, b=Int, Int, c=Int) but got inconsistent type (a=?, b=?, _=?, c=Int)",
+      ],
     ),
     marks(
       "A `_` for an argument left that has a label, as in a call",

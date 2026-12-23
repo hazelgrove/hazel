@@ -874,15 +874,17 @@ module Transition = (EV: EV_MODE) => {
         | DeferredAp(d3, d4s) =>
           let is_deferral = entry =>
             Exp.is_deferral(TupleEntry.value(entry));
-          let n_args = List.length(List.filter(~f=is_deferral, d4s));
+          let deferrals = List.filter(~f=is_deferral, d4s);
           let-unboxed args =
-            if (n_args == 1) {
-              Matches([Grammar.Unlabeled(d2')]);
-            } else {
-              Unboxing.unbox(TupleEntriesN(n_args), d2');
+            switch (deferrals) {
+            | [entry] when !Exp.is_labeled_deferral(TupleEntry.value(entry)) =>
+              Unboxing.Matches([Grammar.Unlabeled(d2')])
+            | []
+            | [_, ..._] =>
+              Unboxing.unbox(TupleEntriesN(List.length(deferrals)), d2')
             };
-          /* A deferral takes the next argument, as it is written. Its own label
-             is for one without. */
+          /* A deferral takes the next argument, as it is written. One without a
+             label takes that of the deferral, if it has one. */
           let rec fill = (deferred, args) =>
             switch (deferred, args) {
             | ([], _) => []
@@ -903,7 +905,6 @@ module Transition = (EV: EV_MODE) => {
             };
           /* They stay in place if their labels fit the deferrals', and else go
              to those that have them. A `_` is for the function to refuse. */
-          let deferrals = List.filter(~f=is_deferral, d4s);
           let claim = arg =>
             switch (TupleEntry.label_status(arg)) {
             | NoLabel => TupleEntry.Open

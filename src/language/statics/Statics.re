@@ -70,18 +70,14 @@ let custom_statics_of_head =
 
 /* What is wrong with the labels in the rest of a partial application's
    arguments, `rest`, that are its function's. In f(_, 2, _)(c=1, 3), c would
-   move 2 from b to a, and no type of f(_, 2, _) can say that. A single argument
-   left is a value by itself, so that a label is part of it, and not the
-   parameter's as at once. `ty_in` is the type it has there. */
+   move 2 from b to a, and no type of f(_, 2, _) can say that. */
 let mark_labels_of_rest =
-    (ctx: Ctx.t, ~ty_in: Typ.t, fn: Exp.t, rest: Exp.t, m: Map.t): Map.t =>
+    (ctx: Ctx.t, fn: Exp.t, rest: Exp.t, m: Map.t): Map.t =>
   switch (Exp.strip_wrappers(fn).term, Exp.strip_wrappers(rest).term) {
   | (DeferredAp(fn, given), Tuple(rest)) =>
-    let (left, given) =
-      List.partition_tf(given, ~f=arg =>
-        Exp.is_deferral(TupleEntry.value(arg))
-      );
-    let given = List.filter_map(given, ~f=TupleEntry.known_label_name);
+    let given =
+      List.filter(given, ~f=arg => !Exp.is_deferral(TupleEntry.value(arg)))
+      |> List.filter_map(~f=TupleEntry.known_label_name);
     let parameters =
       switch (Map.lookup_exp(Exp.rep_id(fn), m)) {
       | Some(info) =>
@@ -95,21 +91,11 @@ let mark_labels_of_rest =
       List.mem(parameters, name, ~equal=String.equal)
       && !List.mem(given, name, ~equal=String.equal);
     let mark = (m, l, name) =>
-      switch (left) {
-      | [_] =>
-        switch (Typ.tuple_type(MatchedTyp.head(ctx, ty_in))) {
-        | MayBeTuple => set_marks_label(m, l, [InvalidLabel(name, [])])
-        | Entries(_)
-        | NoTuple => m
-        }
-      | []
-      | [_, _, ..._] =>
-        switch (Map.lookup(Label.rep_id(l), m)) {
-        | Some(InfoLabel({ marks: [InvalidLabel(_)], _ })) =>
-          set_marks_label(m, l, [LateLabel(name)])
-        /* Only what is wrong with the label's name is said otherwise. */
-        | _ => m
-        }
+      switch (Map.lookup(Label.rep_id(l), m)) {
+      | Some(Info.InfoLabel({ marks: [InvalidLabel(_)], _ })) =>
+        set_marks_label(m, l, [LateLabel(name)])
+      /* Only what is wrong with the label's name is said otherwise. */
+      | _ => m
       };
     List.fold(rest, ~init=m, ~f=(m, entry) =>
       switch (entry) {
@@ -708,7 +694,8 @@ and uexp_to_info_map =
     | Deferral(position) =>
       let (elab_term, marks: list(Mark.t), message: option(Message.t)) =
         switch (position) {
-        | InAp => (
+        | InAp
+        | InApLabeled => (
             Deferral(position) |> rewrap,
             [],
             Some(Exp(AnaDeferralConsistent(ana))),
@@ -1732,8 +1719,7 @@ and uexp_to_info_map =
           let (ty_in, ty_out) =
             MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
           let (arg, arg_elab, m) = go(~ana=ty_in, arg, m);
-          let m =
-            mark_labels_of_rest(ctx, ~ty_in, fn.user_term, arg.user_term, m);
+          let m = mark_labels_of_rest(ctx, fn.user_term, arg.user_term, m);
           let elab_term = Ap(dir, fn_elab, arg_elab) |> rewrap;
           let co_ap = CoCtx.union([fn.co_ctx, arg.co_ctx]);
           let probe_targets_ap =
@@ -1856,6 +1842,7 @@ and uexp_to_info_map =
           CustomStatics.custom_statics_deferred_ap(
             ~annotation=uexp.annotation,
             ~ctx,
+            ~ana,
             ~fn_info={
               ...fn,
               co_ctx: fn_co_ctx,
@@ -1875,19 +1862,24 @@ and uexp_to_info_map =
           let num_args = List.length(args);
           switch (MatchedTyp.args(ctx, ty_in, num_args)) {
           | Ok(fields) =>
-            let (placed, left) =
-              LabeledTupleStaticsHelpers.partial_application(fields, args);
+            let partial =
+              LabeledTupleStaticsHelpers.partial_application(
+                ctx,
+                ~ana,
+                fields,
+                args,
+              );
             /* Where the arguments are not as the function's type has them, by
                their order or by a wrong label, it is cast, so that it takes
                them as it would at once. */
             let as_typed =
-              List.for_all2_exn(fields, placed, ~f=(field, (_, arg)) =>
+              List.for_all2_exn(fields, partial.placed, ~f=(field, (_, arg)) =>
                 TupleEntry.may_line_up(
                   Typ.label_claim(field),
                   TupleEntry.term_claim(arg),
                 )
               );
-            let (fields, args) = List.unzip(placed);
+            let (fields, args) = List.unzip(partial.placed);
             let arg_values = List.map(args, ~f=TupleEntry.value);
             let ty_ins = List.map(fields, ~f=TupleEntry.value);
             let ((args_infos, args_elabs), m) =
@@ -1910,18 +1902,19 @@ and uexp_to_info_map =
               | (None, _) => false
               };
             let misplaced =
-              List.exists2_exn(fields, args, ~f=(field, arg) =>
-                switch (
-                  TupleEntry.line_up(
-                    Typ.label_claim(field),
-                    TupleEntry.term_claim(arg),
-                  )
-                ) {
-                | Differ => !marked_unexpected(arg)
-                | Agree(_)
-                | NotKnownYet(_) => false
-                }
-              );
+              partial.is_out_of_order
+              || List.exists2_exn(fields, args, ~f=(field, arg) =>
+                   switch (
+                     TupleEntry.line_up(
+                       Typ.label_claim(field),
+                       TupleEntry.term_claim(arg),
+                     )
+                   ) {
+                   | Differ => !marked_unexpected(arg)
+                   | Agree(_)
+                   | NotKnownYet(_) => false
+                   }
+                 );
             /* A single argument is a tuple if it is labeled, if only with `_`,
                or has got its field's name, and otherwise a value by itself.
                It misfits as the argument of a full application would. */
@@ -1973,14 +1966,18 @@ and uexp_to_info_map =
               };
             add(
               ~elab_term=
-                DeferredAp(
+                LabeledTupleStaticsHelpers.elab_partial_application(
+                  ctx,
+                  ~ana,
+                  ~annotation=uexp.annotation,
+                  ~ty_out,
+                  partial,
                   as_typed && List.is_empty(marks)
                     ? fn_elab
                     : cast(ctx, fn_elab, Arrow(ty_in, ty_out) |> Typ.temp),
                   TupleEntry.with_values(args, args_elabs),
-                )
-                |> rewrap,
-              ~elab_syn_ty=Arrow(left, ty_out) |> Typ.temp,
+                ),
+              ~elab_syn_ty=Arrow(partial.left, ty_out) |> Typ.temp,
               ~marks,
               ~co_ctx=CoCtx.union([fn_co_ctx, arg_co_ctx]),
               ~probe_targets=

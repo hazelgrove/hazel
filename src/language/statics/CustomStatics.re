@@ -761,6 +761,7 @@ let custom_statics_deferred_ap =
     (
       ~annotation: IdTagged.IdTag.t,
       ~ctx: Ctx.t,
+      ~ana: Typ.t,
       ~fn_info: Info.exp,
       kind: Ctx.custom_statics,
       module S: ExpressionStatics,
@@ -772,6 +773,32 @@ let custom_statics_deferred_ap =
   let args_elabs =
     List.map(~f=(info: Info.exp) => info.elab_term, args_info);
 
+  /* What is known of the function's parameters; None if that says nothing of
+     the rest */
+  let fields =
+    switch (kind, args) {
+    | (GroupByLabel, [_, _]) =>
+      Some([
+        Grammar.Unlabeled(List(unknown) |> Typ.temp),
+        Typ.closed_if(true, Unlabeled(unknown)),
+      ])
+    | (ToLvs | OmitAllLabels, [] | [_, _, ..._]) =>
+      Some(List.map(entries, ~f=_ => Grammar.Unlabeled(unknown)))
+    | (ToLvs | OmitAllLabels, [_])
+    | (GroupByLabel, [] | [_] | [_, _, _, ..._])
+    | (ProjectLabels | SelectLabels | OmitLabels, _) => None
+    };
+  let partial =
+    Option.map(fields, ~f=fields =>
+      LabeledTupleStaticsHelpers.partial_application(
+        ctx,
+        ~ana,
+        fields,
+        entries,
+      )
+    );
+  let ty_in = Option.value_map(partial, ~default=unknown, ~f=p => p.left);
+
   let (elab_syn_ty, marks, m) =
     switch (kind, args) {
     | (ProjectLabels | SelectLabels | OmitLabels, [_, label, ...labels]) =>
@@ -781,15 +808,7 @@ let custom_statics_deferred_ap =
 
     | (GroupByLabel, [_, pivot_label]) =>
       let (_, m) = labels_to_info_map((module S), ~ctx, [pivot_label], m);
-      let (_, ty_in') =
-        LabeledTupleStaticsHelpers.partial_application(
-          [
-            Unlabeled(List(unknown) |> Typ.temp),
-            Typ.closed_if(true, Unlabeled(unknown)),
-          ],
-          entries,
-        );
-      (Arrow(ty_in', unknown) |> Typ.temp, [], m);
+      (Arrow(ty_in, unknown) |> Typ.temp, [], m);
 
     | (ToLvs | OmitAllLabels, [_]) => (unknown, [], m)
 
@@ -806,14 +825,8 @@ let custom_statics_deferred_ap =
       )
 
     // to_lvs and omit_all_labels with the wrong arity
-    | (ToLvs | OmitAllLabels, [] | [_, _, ..._]) =>
-      let (_, ty_in') =
-        LabeledTupleStaticsHelpers.partial_application(
-          List.map(entries, ~f=_ => Grammar.Unlabeled(unknown)),
-          entries,
-        );
-      (
-        Arrow(ty_in', unknown) |> Typ.temp,
+    | (ToLvs | OmitAllLabels, [] | [_, _, ..._]) => (
+        Arrow(ty_in, unknown) |> Typ.temp,
         switch (kind) {
         | ToLvs when lacks_a_label(entries) => [
             Mark.BuiltinError(
@@ -825,23 +838,34 @@ let custom_statics_deferred_ap =
         | _ => []
         },
         m,
-      );
+      )
     };
+  let elab_entries =
+    TupleEntry.with_values(
+      entries,
+      takes_positional_arguments(kind)
+        ? keep_malformed_labels(args, args_elabs) : args_elabs,
+    );
 
   let (info, elab, m) =
     S.add(
-      ~elab_term={
-        term:
-          DeferredAp(
+      ~elab_term=
+        switch (partial) {
+        | Some(partial) =>
+          LabeledTupleStaticsHelpers.elab_partial_application(
+            ctx,
+            ~ana,
+            ~annotation,
+            ~ty_out=unknown,
+            partial,
             fn_info.elab_term,
-            TupleEntry.with_values(
-              entries,
-              takes_positional_arguments(kind)
-                ? keep_malformed_labels(args, args_elabs) : args_elabs,
-            ),
-          ),
-        annotation,
-      },
+            elab_entries,
+          )
+        | None => {
+            term: DeferredAp(fn_info.elab_term, elab_entries),
+            annotation,
+          }
+        },
       ~elab_syn_ty,
       ~marks,
       ~co_ctx=

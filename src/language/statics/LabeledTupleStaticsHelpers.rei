@@ -68,18 +68,47 @@ let shape_mismatch_message:
    them are `distinct`, those its type has */
 let repeats_explain_misfit:
   (Ctx.t, ~ana: Typ.t, ~written: int, ~distinct: int) => bool;
-/* The arguments and deferrals of a partial application, each with the field of
-   the function it goes to, and the type of the rest. The rest are the deferrals
-   in the order written, each with its parameter's name: f(c=_, 2, _) of
-   (a=Int, b=Int, c=Int) takes (c=Int, b=Int). But several without a label take
-   none where one in the rest could move an argument given before, as c would
-   move 2 from b to a in f(_, 2, _)(c=1, 3).
-   The first are in the order written too if all have names, and else in the
-   function's. They have the labels they are inferred to have, but for what the
-   type of the rest says. */
+type partial_application = {
+  /* The arguments and deferrals, each with the field of the function it goes
+     to: in the order written if all have names, and else in the function's.
+     They have the labels they are inferred to have, but for what `left` says. */
+  placed: list((TupleEntry.t(Typ.t), TupleEntry.t(Exp.t))),
+  /* The type of the rest: the deferrals in the order written, each with its
+     parameter's name. f(c=_, 2, _) of (a=Int, b=Int, c=Int) takes
+     (c=Int, b=Int). */
+  left: Typ.t,
+  /* Whether it is a tuple of one label */
+  is_labeled_alone: bool,
+  /* Whether `left` cannot say where its entries go, so that the application is
+     wrong: f(_=_, _, _, 5) of (a=Int, b=Int, Int, c=Int) has the first of them
+     go to the third parameter. */
+  is_out_of_order: bool,
+};
+/* The partial application of a function with these fields, where `ana` is
+   expected. The rest has no labels where a function of arguments without labels
+   is expected, unless they are needed to say where the arguments go. Nor have
+   several deferrals without a label where one in the rest could move an argument
+   given before, as c would move 2 from b to a in f(_, 2, _)(c=1, 3). */
 let partial_application:
-  (list(TupleEntry.t(Typ.t)), list(TupleEntry.t(Exp.t))) =>
-  (list((TupleEntry.t(Typ.t), TupleEntry.t(Exp.t))), Typ.t);
+  (
+    Ctx.t,
+    ~ana: Typ.t,
+    list(TupleEntry.t(Typ.t)),
+    list(TupleEntry.t(Exp.t))
+  ) =>
+  partial_application;
+/* Its elaboration, given those of the function and of the placed arguments */
+let elab_partial_application:
+  (
+    Ctx.t,
+    ~ana: Typ.t,
+    ~annotation: IdTagged.IdTag.t,
+    ~ty_out: Typ.t,
+    partial_application,
+    Exp.t,
+    list(TupleEntry.t(Exp.t))
+  ) =>
+  Exp.t;
 /* Match a tuple's entries with the tuple type it is expected to be: the
    entries as matched, with the labels they are inferred to have; their
    expected types; and whether the labels check_label marks are all that is

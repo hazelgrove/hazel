@@ -5,12 +5,7 @@
    - Soundness: a program without marks ends in a value of its type, or shows
      why not: a failed cast, or a label that is still a hole. At type `?` it
      ends in some value, unless one of type `?` has not got what is asked of
-     it. An exception (2782/F122): where a pattern asks for a label or a size
-     that the value's type leaves open, and the value has another, the program
-     stops at that match and does not say why, as in
-     let t : (a=Int, ?) = (a=1, c=2) in let (a=_, b=x : Int) = t in x.
-     Only where nothing at all is known of the type, and a let or a function's
-     type asks for labels, a cast shows them. Precision has the same exception.
+     it.
    - Coverage: an arm marked Redundant never gives the result.
    - Ascription: if a program gives a finished value with a tuple ascribed
      `: ?`, it gives the same value without the ascription.
@@ -18,25 +13,42 @@
      valid fill of the hole gives the same value, up to the filled label.
    - Precision: if a program gives a finished value, it has no errors with some
      of its types made unknown either, and gives the same value or shows why
-     not. Except that a tuple does not get from an unknown type what it got
-     from the known one and does not say itself: a label for an entry that has
-     none, and for entries that all have a name, another order. They go on
-     without: as the program runs, no type gives them a label (2782/F108). A
-     cast then fails where the labels are asked for, but a case takes a rule
-     that asks for none. Nothing else is lost with the type: with the tuple
-     written as the type has it, the law holds.
-   - Casts and matches (2782/F108): a value of unknown type fits a type or a
-     pattern exactly where the checker says that a variable of the value's own
-     type does. Except that a cast puts entries that all have names in the
-     type's order.
+     not.
+   - Casts and matches: a value of unknown type fits a type or a pattern exactly
+     where the checker says that a variable of the value's own type does.
    - Plainness: a program without labels shows none, nor a `_` for one.
    - In part: a partial application applied to the rest is what its function is,
-     applied to all at once. Or it is refused with a mark on a label, where one
-     in the rest could move an argument given before.
+     applied to all at once.
+   - Without labels: a partial application where a function of arguments without
+     labels is expected gives the same as without that type.
 
    Ascription, filling and precision are about programs without marks as well
    (other than Redundant), both the one that is changed and the one it is
-   changed to. */
+   changed to.
+
+   These are the exceptions, all of them:
+
+   - Soundness, precision: `let t : (a=Int, ?) = (a=1, c=2) in
+     let (a=_, b=x : Int) = t in x` stops at the pattern and does not say why.
+     Where a value's type leaves a label or a size open, no cast asks for it.
+   - Precision: `let x : (a=Int, b=Int) = (1, 2) in
+     case (x : ?) | (a=p, b=q) => p | _ => 0 end` gives 1, and 0 with x : ?. As a
+     program runs, no type gives a tuple labels.
+   - Precision: `let x : (b=Int, a=Int) = (a=1, b=2) in fst(x)` gives 2, and 1 with
+     x : ?. Nor does an unknown type give it another order. With the tuple
+     written as the type has it, precision holds in both.
+   - Precision: `let v = (b=1) in let t : (a=(b=Int)) = v in
+     case t | (a=x) => 0 | (b=y) => y end` gives 0, and 1 with t : ?. Only a type
+     that is known says that v is not the tuple, but the entry a of it.
+   - Casts: `((a=1, b=2) : ?) : (b=Int, a=Int)` is (b=2, a=1), though a variable
+     would be put in that order when it is checked. The names say where each
+     entry goes.
+   - In part: `f(_, 2, _)(c=1, 3)` for parameters a, b and c is refused, with a mark
+     on c. At once c moves 2 from b to a, and no type of f(_, 2, _) can say that.
+   - In part: `f(_=_, _, _, 5)` for parameters a, b, one without a label, and c is
+     refused. What is written first goes last, and no label says so.
+   - In part: `f(_, 2)(a=1)` where f is of unknown type is f((a=1), 2). Nothing
+     says that a is a parameter, and not a label of the value. */
 open Alcotest;
 open Language;
 open Test_Statics_Prelude;
@@ -699,7 +711,7 @@ let pattern_near = (es: list((string, string))): Gen.t(string) => {
 };
 
 let is_name = (l: string): bool =>
-  List.mem(["a=", "b=", "c="], l, ~equal=String.equal);
+  List.mem(["a=", "b=", "c=", "d="], l, ~equal=String.equal);
 
 /* The entries as a type may have them that names those without a label, or, if
    all have a name, has them in another order */
@@ -1419,14 +1431,18 @@ type two_ways = {
   at_once: string,
   /* Whether the rest has labels, and one could move an argument that has none, as
      c does in f(c=1, 2, 3), but the place of one was settled without it. No type
-     says that, so where the function's is known, the rest may be refused. So may
-     a single argument with a parameter's label, which is a value by itself. */
+     says that, so where the function's is known, the rest may be refused. */
   may_be_refused: bool,
+  /* Whether a deferral is written with `_`, and others without a label. They may
+     be of an order that no type of the rest can say. */
+  may_be_out_of_order: bool,
+  /* In part where the rest is expected without labels, if it has none */
+  without_labels: option(string),
 };
 let two_ways: Gen.t(two_ways) = {
-  let* n = pick([1, 2, 2, 2, 3, 3]);
+  let* n = pick([1, 2, 2, 2, 3, 3, 4]);
   let some_labels = (~stray) => {
-    let* names = Gen.shuffle_list(["a=", "b=", "c="]);
+    let* names = Gen.shuffle_list(["a=", "b=", "c=", "d="]);
     Gen.flatten_list(
       List.map(List.take(names, n), ~f=l =>
         weighted([(5, l), (2, ""), (stray, "_=")])
@@ -1491,9 +1507,9 @@ let two_ways: Gen.t(two_ways) = {
       ? deferred : List.map(deferred, ~f=_ => true);
   let is_only = List.count(deferred, ~f=Fn.id) == 1;
   let* is_known = Gen.bool;
-  /* An argument's label is given with the argument, or before, or both. A single
-     one is a value by itself, f(_, 2)(a=1) is f((a=1), 2), and only where a is
-     known to be a parameter can it be told that a call was meant. */
+  /* An argument's label is given with the argument, or before, or both. But a
+     single one without a label before is a value by itself, unless its parameter
+     is known to have the label. */
   let* split =
     Gen.flatten_list(
       List.map2_exn(args, deferred, ~f=((l, v), deferred) =>
@@ -1507,6 +1523,7 @@ let two_ways: Gen.t(two_ways) = {
           weighted([
             (3, ((l, "_"), Some(("", v)))),
             (is_parameter ? 1 : 0, (("", "_"), Some((l, v)))),
+            (is_name(l) ? 1 : 0, ((l, "_"), Some((l, v)))),
           ]);
         } else {
           pick([
@@ -1524,7 +1541,6 @@ let two_ways: Gen.t(two_ways) = {
   /* Given by name on both sides, the order is free. */
   let by_name =
     named
-    && !is_only
     && List.for_all(first, ~f=((l, v)) =>
          !String.equal(v, "_") || is_name(l)
        )
@@ -1544,11 +1560,22 @@ let two_ways: Gen.t(two_ways) = {
   Gen.return({
     may_be_refused:
       List.exists(rest, ~f=is_labeled)
-      && (
-        is_only
-        || List.exists(first, ~f=((l, v)) =>
-             is_labeled((l, v)) || !is_left(v)
-           )
+      && List.exists(first, ~f=((l, v)) =>
+           is_labeled((l, v)) || !is_left(v)
+         ),
+    may_be_out_of_order:
+      List.mem(first, ("_=", "_"), ~equal=Poly.equal)
+      && List.mem(first, ("", "_"), ~equal=Poly.equal),
+    without_labels:
+      Option.some_if(
+        !List.exists(rest, ~f=is_labeled),
+        Printf.sprintf(
+          "%slet g : %s -> ? = f%s in g%s",
+          bind,
+          given(List.map(rest, ~f=((_, v)) => ("", type_of_value(v)))),
+          given(first),
+          given(rest),
+        ),
       ),
     in_part: bind ++ "f" ++ given(first) ++ given(rest),
     at_once: bind ++ "f" ++ given(args),
@@ -1557,7 +1584,9 @@ let two_ways: Gen.t(two_ways) = {
 
 /* Both have an error or neither, the same type, and the same finished value, if
    any. What is refused only in part has a mark on a label that says so. */
-let same_in_part = ({ in_part, at_once, may_be_refused }: two_ways): verdict => {
+let same_in_part =
+    ({ in_part, at_once, may_be_refused, may_be_out_of_order, _ }: two_ways)
+    : verdict => {
   let look = src => {
     let exp = parse_exp(src);
     let (map, elab) = statics(exp);
@@ -1597,8 +1626,8 @@ let same_in_part = ({ in_part, at_once, may_be_refused }: two_ways): verdict => 
         Option.value_map(ty', ~default="-", ~f=Typ.pretty_print),
       ),
     );
-  if (errs && !errs' && may_be_refused) {
-    on_a_label
+  if (errs && !errs' && (may_be_refused || may_be_out_of_order)) {
+    on_a_label || may_be_out_of_order
       ? SaysNothing : fails("Refused in part without a mark on a label");
   } else if (!Bool.equal(errs, errs')) {
     fails(errs ? "Only in part has errors" : "Only at once has errors");
@@ -1618,6 +1647,36 @@ let same_in_part = ({ in_part, at_once, may_be_refused }: two_ways): verdict => 
     };
   };
 };
+
+/* The type that is expected of a partial application decides whether the program
+   is accepted, but not what it gives. */
+let same_without_labels = ({ in_part, without_labels, _ }): verdict =>
+  switch (without_labels) {
+  | None => SaysNothing
+  | Some(src) =>
+    switch (result(in_part), result(src)) {
+    | (None, _)
+    | (_, None) => SaysNothing
+    | (Some(v), Some(v')) =>
+      switch (same_value(~holes=false, v, v')) {
+      | Some(true) => Holds
+      | Some(false) =>
+        Fails(
+          Printf.sprintf(
+            "`%s` gives %s, but `%s` gives %s",
+            in_part,
+            show(v),
+            src,
+            show(v'),
+          ),
+        )
+      | None =>
+        Option.is_some(same_value(~holes=false, v', v'))
+          ? Fails(Printf.sprintf("Only `%s` gives a value", src))
+          : SaysNothing
+      }
+    }
+  };
 
 /* 2782/F108: while a program runs, a tuple gets no labels. A value of unknown
    type that is cast to a type, or matched, and that a variable of its own type
@@ -2069,6 +2128,16 @@ let tests = (
       same_in_part,
     ),
     law(
+      "And gives the same where its arguments are expected without labels",
+      ~count=600,
+      ~enough=150,
+      ~print=
+        ({ in_part, without_labels, _ }) =>
+          in_part ++ " and " ++ Option.value(without_labels, ~default="-"),
+      two_ways,
+      same_without_labels,
+    ),
+    law(
       "An arm marked Redundant never runs",
       ~count=200,
       ~enough=20,
@@ -2409,6 +2478,45 @@ let tests = (
       gives_the_same(
         "let f = fun (t : (?, ?)) -> case t | (a=u, b=v) => u | _ => 0 end in f(_, _)(_=1, 2)",
         "let f = fun (t : (?, ?)) -> case t | (a=u, b=v) => u | _ => 0 end in f(_=1, 2)",
+      )
+    ),
+    test_case(
+      "The type expected of a partial application says whether it has labels",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("f(_, 3)(10)", "7"),
+          ("f(_, 3)(a=10)", "7"),
+          ("f(a=_, b=3)(a=10)", "7"),
+          ("map([10, 20], f(_, 3))", "[7, 17]"),
+          ("map([(a=10), (a=20)], f(_, 3))", "[7, 17]"),
+          ("let g : Int -> Int = f(_, 3) in g(10)", "7"),
+          (
+            "let g : Int -> Int = if true then f(_, 3) else f(3, _) in g(10)",
+            "7",
+          ),
+          ("let g : (a=Int) -> Int = f(_, 3) in g(10)", "7"),
+          ("let g : ? = f(_, 3) in g(10)", "7"),
+          ("let g : (Int, Int) -> Int = f(_, _) in g(10, 3)", "7"),
+          ("f(b=_, a=_)(10, 3)", "-7"),
+          ("let g : (Int, Int) -> Int = f(b=_, a=_) in g(10, 3)", "-7"),
+        ],
+        ~f=((use, expected)) =>
+        check(
+          option(string),
+          use,
+          Some(expected),
+          result("let f = fun (a=x : Int, b=y : Int) -> x - y in " ++ use)
+          |> Option.map(~f=show),
+        )
+      )
+    ),
+    /* The value (a=10) is the parameter's, and not a tuple with its label. */
+    holds("The label of a value is not taken for the parameter's", () =>
+      gives_the_same(
+        "7",
+        "let f = fun (a=x : (a=Int), b=y : Int) -> x.a - y in let v = (a=10) in f(_, 3)((a=v))",
       )
     ),
     /* 2782/F122: the exception to soundness, by the smallest program first */

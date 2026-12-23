@@ -786,11 +786,11 @@ let exp_mark_err_view =
         view_any(example),
       ]);
     };
-  | IsDeferral(InAp) =>
+  | IsDeferral(InAp | InApLabeled) =>
     div_err([
       text("(internal) deferral in application is not an error mark"),
     ])
-  | IsDeferral(_) =>
+  | IsDeferral(OutsideAp) =>
     div_err([text("Deferral must appear as a function argument")])
   | IsBadPartialAp(NoDeferredArgs) =>
     div_err([text("Expected at least one non-deferred argument")])

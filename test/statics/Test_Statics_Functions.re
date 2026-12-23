@@ -56,7 +56,7 @@ let tests = (
     fully_consistent_typecheck(
       "Deferred labeled arguments align with parameter types",
       "let f = fun (a=x : Int, b=y : String) -> x in f(b=_, a=1)",
-      Some(arrow(string(), int())),
+      Some(arrow(prod_entries([labeled("b", string())]), int())),
     ),
     fully_consistent_typecheck(
       "Multiple deferred labels are taken in the order written",
@@ -69,8 +69,13 @@ let tests = (
       ),
     ),
     fully_consistent_typecheck(
-      "Single deferred labeled argument has an unlabeled domain",
-      "let f = fun (a=x : Int, b=y : Int) -> x in f(a=_, b=2)",
+      "Single deferred labeled argument has a labeled domain",
+      "let f = fun (a=x : Int, b=y : Int) -> x in f(_, 2)",
+      Some(arrow(prod_entries([labeled("a", int())]), int())),
+    ),
+    fully_consistent_typecheck(
+      "But not where a function of an argument without a label is expected",
+      "let f = fun (a=x : Int, b=y : Int) -> x in let g : Int -> Int = f(a=_, b=2) in g",
       Some(arrow(int(), int())),
     ),
     fully_consistent_typecheck(

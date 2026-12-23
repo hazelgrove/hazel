@@ -54,6 +54,12 @@ let same_people : [Person] = [
   make_aged(name="Mallory", age=23)
 ] in
 
+# A single argument left keeps its label too, unless a function of an argument without a label is expected #
+let named_eve = make_person(name="Eve", age=_) in
+let eve : Person = named_eve(age=30) in
+let eve_of_age : Int -> Person = make_person(name="Eve", age=_) in
+let eves : [Person] = map([30, 31], eve_of_age) in
+
 # Labeled args can also be inferred from the type signature #
 let make_name : (first=String, last=String) -> String = fun f, b -> f ++ " " ++ b in
 test string_compare(make_name(first="Hay", last="Zul"), "Hay Zul") == Eq end;

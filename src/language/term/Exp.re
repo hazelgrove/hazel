@@ -586,6 +586,13 @@ let is_deferral = (e: t) => {
   };
 };
 
+let is_labeled_deferral = (e: t) => {
+  switch (e.term) {
+  | Deferral(InApLabeled) => true
+  | _ => false
+  };
+};
+
 let rec get_num_of_functions = (e: t) =>
   if (is_fun(e)) {
     Some(1);
