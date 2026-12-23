@@ -17,14 +17,17 @@ type slot = option((IdTagged.IdTag.t, Label.t));
    two depends on what the entry is:
    - a type's is Open if it is `?`, whose values may have a label, and
      otherwise Closed (Typ.label_claim);
-   - an expression's or a pattern's is Open, as it takes the label of the
-     place it goes to (term_claim). */
+   - one that is written out in an expression or a pattern is Open, as it
+     takes the label of the place it goes to (term_claim);
+   - a value's is Closed: while a program runs, no entry gets a label
+     (value_claim). */
 type claim =
   | Written(IdTagged.IdTag.t, Label.t)
   | Open
   | Closed;
 let claim: (~unwritten: 'e => claim, t('e)) => claim;
 let term_claim: t('e) => claim;
+let value_claim: t('e) => claim;
 
 /* A type entry's claim. Without a written label, it is Open if it is a bare
    `?`, also in a projector, and Closed otherwise: `(?)`, an alias of `?` and
@@ -103,11 +106,6 @@ let labels_agree: (t('e1), t('e2)) => option(bool);
 /* An entry with the label line_up gives */
 let with_slot: (slot, 'e) => t('e);
 
-/* The entry with the label it lined up to have, unless one is written on it.
-   A `_` is no label to take: only a program writes one, and (Int, Int) and
-   (_=Int, Int) are the same type, so a cast to either gives the same.
-   Its ids are fresh, so a label of several broken parts becomes a hole. */
-let take_label: (slot, t('e)) => t('e);
 /* For name lookup only: None does not imply that the entry is unlabeled. */
 let known_label_name: t('e) => option(LabeledTuple.label);
 let get_label: t('e) => option((LabeledTuple.label, t('e)));

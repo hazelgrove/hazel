@@ -15,7 +15,7 @@ let mixed_labels : (Int, a=String, Float, flag=Bool) = (1, a="String Value", 2.5
 
 type Person = (String, age=Int, favorite_color=String) in
 
-# These labels can be automatically applied based on the type expectation #
+# In a tuple that is written out, labels that are left out are filled in from the type expectation #
 let alice : Person = ("Alice", 22, "Blue") in
 test alice.age == 22 end;
 
@@ -140,6 +140,17 @@ let ^^statics(dropped) = omit_all_labels(a=1, b="str", true, c=4) in
 let ^^statics(i) = 
   omit_all_labels((a=1)) in
 ^^probe(i);
+
+# Only a tuple that is written out gets labels from a type. #
+# A value of unknown type is put in the type's order by the labels it has. Without them its cast fails when the program runs #
+^^fold((
+  let with_labels : ? = (y=2, x=1) in
+  let reordered : (x=Int, y=Int) = with_labels in
+  ^^probe(reordered);
+  let without_labels : ? = (1, 2) in
+  let failed_cast : (x=Int, y=Int) = without_labels in
+  ^^probe(failed_cast)
+));
 
 # Static Errors #
 ^^fold((

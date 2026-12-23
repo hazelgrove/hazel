@@ -1,6 +1,6 @@
 /* Statics, casts, extension, projection and matching tell the same story
    about the labels of tuple entries. Small programs over labeled, unlabeled,
-   `_` and unknown-label entries check seven laws:
+   `_` and unknown-label entries check these laws:
 
    - Soundness: a program without marks ends in a value of its type, or shows
      why not: a failed cast, or a label that is still a hole. At type `?` it
@@ -8,9 +8,9 @@
      it. An exception (2782/F122): where a pattern asks for a label or a size
      that the value's type leaves open, and the value has another, the program
      stops at that match and does not say why, as in
-     let t : ? = (a=1, 2) in let (b=x, y) = t in x.
-     Precision has the same one, also where the type would have told the order
-     of a pattern's entries, not all of which have a name.
+     let t : (a=Int, ?) = (a=1, c=2) in let (a=_, b=x : Int) = t in x.
+     Only where nothing at all is known of the type, and a let or a function's
+     type asks for labels, a cast shows them. Precision has the same exception.
    - Coverage: an arm marked Redundant never gives the result.
    - Ascription: if a program gives a finished value with a tuple ascribed
      `: ?`, it gives the same value without the ascription.
@@ -21,9 +21,14 @@
      not. Except that a tuple does not get from an unknown type what it got
      from the known one and does not say itself: a label for an entry that has
      none, and for entries that all have a name, another order. They go on
-     without, and may get other labels from the next type (2782/F108). Nothing
-     else is lost with the type: with the tuple written as the type has it, the
-     law holds.
+     without: as the program runs, no type gives them a label (2782/F108). A
+     cast then fails where the labels are asked for, but a case takes a rule
+     that asks for none. Nothing else is lost with the type: with the tuple
+     written as the type has it, the law holds.
+   - Casts and matches (2782/F108): a value of unknown type fits a type or a
+     pattern exactly where the checker says that a variable of the value's own
+     type does. Except that a cast puts entries that all have names in the
+     type's order.
    - Plainness: a program without labels shows none, nor a `_` for one.
    - In part: a partial application applied to the rest is what its function is,
      applied to all at once. Or it is refused with a mark on a label, where one
@@ -1614,6 +1619,175 @@ let same_in_part = ({ in_part, at_once, may_be_refused }: two_ways): verdict => 
   };
 };
 
+/* 2782/F108: while a program runs, a tuple gets no labels. A value of unknown
+   type that is cast to a type, or matched, and that a variable of its own type
+   would be: */
+type of_unknown_type = {
+  value: list((string, string)),
+  own_type: string,
+  known: string, /* the program where the value's own type is known */
+  unknown: string,
+};
+let of_unknown_type = (value, use): of_unknown_type => {
+  let own_type =
+    written(List.map(value, ~f=((l, v)) => (l, type_of_value(v))));
+  let program = (ty, value) =>
+    Printf.sprintf("let v : %s = %s in %s", ty, written(value), use);
+  {
+    value,
+    own_type,
+    known: program(own_type, value),
+    unknown: program("?", value),
+  };
+};
+let no_holes = String.substr_replace_all(~pattern="?=", ~with_="");
+let finished_value: Gen.t(list((string, string))) = {
+  let entry = {
+    let* l = pick(["", "", "a=", "b=", "c=", "_="]);
+    let* v = pick(["1", "true"]);
+    Gen.return((l, v));
+  };
+  let* n = weighted([(1, 1), (5, 2), (2, 3)]);
+  let* es = Gen.list_size(Gen.return(n), entry);
+  Gen.return(
+    switch (es) {
+    | [("", v)] => [("_=", v)]
+    | _ => es
+    },
+  );
+};
+
+/* A cast to a type of several entries, of which some are named. The checker
+   does not put a variable's entries in another order and a cast does, if all
+   have names: so what the checker is asked has them in the type's order. */
+let cast_of_unknown: Gen.t(of_unknown_type) = {
+  let* es = finished_value;
+  let* tys =
+    Gen.flatten_list(
+      List.map(
+        es,
+        ~f=((l, v)) => {
+          let* l = weighted([(5, l), (3, ""), (3, "a="), (3, "b=")]);
+          let* ty =
+            weighted([
+              (6, type_of_value(v)),
+              (2, "?"),
+              (1, "(?)"),
+              (1, "Bool"),
+            ]);
+          Gen.return((l, ty));
+        },
+      ),
+    );
+  let* tys = weighted([(3, tys), (1, List.rev(tys))]);
+  let ty =
+    written(
+      switch (tys) {
+      | [("", ty)] => [("_=", ty)]
+      | _ => tys
+      },
+    );
+  let* use =
+    pick([
+      Printf.sprintf("(v : %s)", ty),
+      Printf.sprintf("(let x : %s = v in x)", ty),
+      Printf.sprintf("(fun (x : %s) -> x)(v)", ty),
+      Printf.sprintf("([v] : [%s])", ty),
+    ]);
+  let names = List.map(~f=fst);
+  let sorted = es => List.sort(names(es), ~compare=String.compare);
+  let in_order =
+    List.for_all(names(es), ~f=is_name)
+    && List.equal(String.equal, sorted(es), sorted(tys))
+    && !List.contains_dup(names(es), ~compare=String.compare)
+      ? List.map(tys, ~f=((l, _)) =>
+          (l, List.Assoc.find_exn(es, l, ~equal=String.equal))
+        )
+      : es;
+  Gen.return({
+    ...of_unknown_type(es, use),
+    known: of_unknown_type(in_order, use).known,
+  });
+};
+
+/* The value in a list of one, or the value itself, if it is finished */
+let finished = (v: Exp.t): option(Exp.t) => {
+  let v =
+    switch (Exp.strip_wrappers(v).term) {
+    | ListLit([v]) => v
+    /* no list, so what is left is the value itself */
+    | _ => v
+    };
+  Option.is_some(same_value(~holes=false, v, v)) ? Some(v) : None;
+};
+
+/* The cast fails exactly where the checker says that a variable of the value's
+   own type does not fit, and gives the same where it fits. */
+let cast_fails_as_checked = ({ known, unknown, _ }): verdict =>
+  switch (result(unknown)) {
+  | None => SaysNothing /* the type has an error of its own */
+  | Some(v) =>
+    let fails = why =>
+      Fails(
+        Printf.sprintf(
+          "`%s` gives %s, but `%s` %s",
+          unknown,
+          show(v),
+          known,
+          why,
+        ),
+      );
+    switch (Option.map(result(known), ~f=finished), finished(v)) {
+    | (None, None) => shows_why(v) ? Holds : fails("has errors, not shown")
+    | (None, Some(_)) => fails("has errors")
+    | (Some(None), _) => fails("gives no value")
+    | (Some(Some(_)), None) => fails("has none")
+    | (Some(Some(v)), Some(v')) =>
+      Poly.equal(same_value(~holes=false, v, v'), Some(true))
+        ? Holds : fails("gives " ++ show(v))
+    };
+  };
+
+/* A pattern on the value */
+let match_of_unknown: Gen.t(of_unknown_type) = {
+  let* es = finished_value;
+  let* pat = Gen.map(no_holes, pattern_near(es));
+  Gen.return(
+    of_unknown_type(
+      es,
+      Printf.sprintf("case v | %s => (p0, 0) | _ => (0, 7) end", pat),
+    ),
+  );
+};
+
+/* A pattern that the checker says cannot be the value's does not match it. Any
+   other gives the same as with the type known, or waits. */
+let matches_as_checked = ({ known, unknown, _ }): verdict =>
+  switch (result(unknown)) {
+  | None => SaysNothing
+  | Some(v) =>
+    let fails = why =>
+      Fails(
+        Printf.sprintf(
+          "`%s` gives %s, but `%s` %s",
+          unknown,
+          show(v),
+          known,
+          why,
+        ),
+      );
+    let default = parse_exp("(0, 7)");
+    switch (result(known), finished(v)) {
+    | (_, None) => Holds
+    | (None, Some(v)) =>
+      Poly.equal(same_value(~holes=false, v, default), Some(true))
+        ? Holds : fails("has errors")
+    | (Some(v'), Some(v)) =>
+      Poly.equal(same_value(~holes=false, v', v), Some(true))
+        ? Holds : fails("gives " ++ show(v'))
+    };
+  };
+
 /* A program without labels, over types that become `?` when it runs: an alias
    of it, `(?)` and a type variable applied to it */
 let plain_program: Gen.t(string) = {
@@ -1816,8 +1990,9 @@ let tests = (
       ~enough=20,
       ~print=Fn.id,
       raw_partial_application,
+      /* Arguments without labels get none from a function of unknown type. */
       raw =>
-      precision(raw)
+      precision(~stops=true, raw)
     ),
     law(
       "A partial application of a builtin gives a value",
@@ -1959,7 +2134,9 @@ let tests = (
       Gen.map(with_unknowns, raw_branches),
       soundness,
     ),
-    holds("An unlabeled value gets the labels of the type it is cast to", () =>
+    holds(
+      "An unlabeled value cast to a type with labels shows that it has none",
+      () =>
       soundness("let f = fun (x : (a=Int, b=Int)) -> x.a in f((1, 2) : ?)")
     ),
     holds("A field an extension may replace has no known type", () =>
@@ -1985,6 +2162,22 @@ let tests = (
       soundness(
         "let f = typfun A -> fun (x : (A, Int)) -> if ((a=true) ... x).a then 1 else 0 in f@<?>((a=1, 2) : ?)",
       )
+    ),
+    law(
+      "A cast of a value of unknown type fails where a variable of its type has errors",
+      ~count=600,
+      ~enough=400,
+      ~print=({ unknown, _ }) => unknown,
+      cast_of_unknown,
+      cast_fails_as_checked,
+    ),
+    law(
+      "A pattern that has errors on a variable does not match one of unknown type",
+      ~count=600,
+      ~enough=400,
+      ~print=({ unknown, _ }) => unknown,
+      match_of_unknown,
+      matches_as_checked,
     ),
     law(
       "A program without labels shows none",
@@ -2037,11 +2230,10 @@ let tests = (
         "type A = ? in let x : (?, Int) = (a=1, 2) in let y = if true then x else ((1, 2) : (A, Int)) in ((a=true) ... y).a",
       )
     ),
-    /* 2782/F108: the exception to Precision, which is to stay. The first type
-       to name the entries of a tuple without labels gives them their labels,
-       and a type that is unknown leaves that to the next one. */
+    /* 2782/F108: the exception to Precision, which is to stay. Only a type that
+       is known gives a tuple without labels its labels. */
     test_case(
-      "A tuple without labels takes those of the first type that has some",
+      "A tuple without labels gets none as the program runs",
       `Quick,
       () => {
         let gives = (expected, src) =>
@@ -2055,15 +2247,20 @@ let tests = (
           "2",
           "let x : (a=Int, b=Int) = (1, 2) in ((x : ?) : (b=Int, a=Int)).b",
         );
-        gives("1", "let x : ? = (1, 2) in ((x : ?) : (b=Int, a=Int)).b");
+        gives(
+          "((1, 2):(b=Int, a=Int)).b",
+          "let x : ? = (1, 2) in ((x : ?) : (b=Int, a=Int)).b",
+        );
         gives(
           "2",
           "let x : (a=Int, b=Int) = (1, 2) in case (x : ?) | (b=u, a=v) => u | _ => 0 end",
         );
         gives(
-          "1",
+          "0",
           "let x : ? = (1, 2) in case (x : ?) | (b=u, a=v) => u | _ => 0 end",
         );
+        gives("1", "let x : (a=Int, b=Int) = (1, 2) in ((a=7) ... x).a");
+        gives("7", "let x : ? = (1, 2) in ((a=7) ... x).a");
         gives("2", "let x : (b=Int, a=Int) = (a=1, b=2) in fst(x)");
         gives("1", "let x : ? = (a=1, b=2) in fst(x)");
       },
@@ -2217,10 +2414,6 @@ let tests = (
     /* 2782/F122: the exception to soundness, by the smallest program first */
     stops(
       "A let stops at a label that its value's type leaves open",
-      "let t : ? = (a=1, 2) in let (b=x, y) = t in x",
-    ),
-    stops(
-      "Also where the type knows the others",
       "let t : (a=Int, ?) = (a=1, c=2) in let (a=_, b=x : Int) = t in x",
     ),
     stops("And at a size", "let t : ? = 1 in let (p : Int, q) = t in p"),
@@ -2236,9 +2429,19 @@ let tests = (
       "Also for a tuple within the value",
       "type T = + A((a=Int, ?)) + B in case A((a=1, c=2)) | A((a=_, b=x : Int)) => x | B => 0 end",
     ),
-    stops(
-      "And at an order that the type would have told",
-      "let x : ? = (b=1, a=2, 3) in let f = fun (a=p, b=q, r) -> p in f(x)",
+    /* 2782/F108: a cast shows the labels asked for in these */
+    holds("A value of unknown type shows the labels that a let asks for", () =>
+      soundness("let t : ? = (a=1, 2) in let (b=x, y) = t in x")
+    ),
+    holds("And those that a function asks for", () =>
+      soundness(
+        "let sub = fun (a=x : Int, b=y : Int) -> x - y in let twice = fun p -> 2 * sub(p) in twice((10, 3))",
+      )
+    ),
+    holds("Also in an order that the type would have told", () =>
+      soundness(
+        "let x : ? = (b=1, a=2, 3) in let f = fun (a=p, b=q, r) -> p in f(x)",
+      )
     ),
     /* The programs of the review that had F115 taken out again: one did not
        end, one gave a value for `: ?` alone, and in the others the value was
@@ -2362,6 +2565,11 @@ let tests = (
     waits(
       "A match does not take an entry whose label is elsewhere",
       "case ((a=1, 2) : ?) | (p, a=q) => p | _ => 0 end",
+    ),
+    /* A more precise type has the entries in other places, where q is no Int. */
+    waits(
+      "Nor one whose type says another place",
+      "let v : (?, Int, ?) = ((a=1, 2, true) : ?) in case v | (p, q, a=r) => q + 1 | _ => 0 end",
     ),
     /* 2782/F88: these gave 1 or 2, and another value or none for a valid fill
        of the hole */

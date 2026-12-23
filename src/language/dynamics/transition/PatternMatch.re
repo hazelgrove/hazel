@@ -60,7 +60,7 @@ let match_pattern =
     let line_up = entries =>
       TupleEntry.line_up_all(
         List.map(ps, ~f=TupleEntry.term_claim),
-        List.map(entries, ~f=TupleEntry.term_claim),
+        List.map(entries, ~f=TupleEntry.value_claim),
       );
     let in_place = entries =>
       List.map2_exn(ps, entries, ~f=(p, entry) =>
@@ -72,7 +72,7 @@ let match_pattern =
     let by_name =
       TupleEntry.in_order_of_names(
         ~place=TupleEntry.term_claim,
-        ~entry=TupleEntry.term_claim,
+        ~entry=TupleEntry.value_claim,
         ps,
         entries,
       );
@@ -89,7 +89,7 @@ let match_pattern =
         line_up(
           TupleEntry.arrange(
             ~place=TupleEntry.term_claim,
-            ~entry=TupleEntry.term_claim,
+            ~entry=TupleEntry.value_claim,
             ps,
             entries,
           ),

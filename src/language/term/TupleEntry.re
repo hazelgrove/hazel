@@ -49,6 +49,9 @@ let claim = (~unwritten: 'e => claim, entry: t('e)): claim =>
 let term_claim = (entry: t('e)): claim =>
   claim(~unwritten=_ => Open, entry);
 
+let value_claim = (entry: t('e)): claim =>
+  claim(~unwritten=_ => Closed, entry);
+
 /* The provenance of an unlabeled product entry's type if it is unknown,
    seen through projectors. Parentheses are not seen through: a
    parenthesized unknown is the type of an unlabeled entry, and takes no
@@ -455,43 +458,17 @@ let in_order_of_names =
   };
 };
 
-/* Two finished values: an entry without a written label has none */
-let labels_agree = (e1: t('e1), e2: t('e2)): option(bool) => {
-  let closed = entry => claim(~unwritten=_ => Closed, entry);
-  switch (line_up(closed(e1), closed(e2))) {
+let labels_agree = (e1: t('e1), e2: t('e2)): option(bool) =>
+  switch (line_up(value_claim(e1), value_claim(e2))) {
   | Agree(_) => Some(true)
   | Differ => Some(false)
   | NotKnownYet(_) => None
   };
-};
 
 let with_slot = (slot: slot, v: 'e): t('e) =>
   switch (slot) {
   | Some((eq, l)) => Labeled(eq, l, v)
   | None => Unlabeled(v)
-  };
-
-let take_label = (slot: slot, entry: t('e)): t('e) =>
-  switch (entry, slot) {
-  | (Unlabeled(_), Some((_, { term: ExplicitNonlabel, _ }))) => entry
-  | (Unlabeled(v), Some((_, l))) =>
-    let fresh: Label.t =
-      switch (l.term) {
-      | Label(_)
-      | ExplicitNonlabel
-      | EmptyHole
-      | Invalid(_) => {
-          term: l.term,
-          annotation: {
-            ...IdTagged.IdTag.fresh(),
-            lexeme: l.annotation.lexeme,
-          },
-        }
-      | MultiHole(_) => IdTagged.fresh(EmptyHole: TermBase.label_term)
-      };
-    Labeled(IdTagged.IdTag.fresh(), fresh, v);
-  | (Unlabeled(_), None)
-  | (Labeled(_), _) => entry
   };
 
 let inferred_label = (name, entry: t('e)): option(LabeledTuple.label) =>
