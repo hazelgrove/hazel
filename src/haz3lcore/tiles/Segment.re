@@ -352,6 +352,8 @@ and remold_template = (sort: Sort.t, before: t, shape, seg: t): t =>
     | Projector(_) => remold_template(sort, [hd, ...before], shape, tl)
     | Tile(t) =>
       switch (remold_tile(sort, shape, t)) {
+      /* Such as a `let` typed after a derivation whose `end` is missing. */
+      | None when !Tile.has_end(Right, t) => remold_unfinished(before, t, tl)
       | None =>
         remold_template(
           sort,
