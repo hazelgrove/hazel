@@ -96,6 +96,9 @@ module Ctr = {
     |> Option.filter(~f=bits => compare(of_float_bits(bits), ctr) == 0)
     |> Option.map(~f=Int64.float_of_bits);
   let of_string = s => mk("\"" ++ s, 0); // don't need closing quote, just need to distinguish from others
+  /* Inverts `of_string`, with `None` for any ctr it didn't make. */
+  let string_of_ctr = (ctr): option(string) =>
+    String.chop_prefix(ctr.ctr, ~prefix="\"");
   let tuple_ctr = n => mk("tuple", n);
   let nil_ctr = mk("nil", 0);
   let cons_ctr = mk("cons", 1);
@@ -283,6 +286,9 @@ module type UnseenPatternList = {
   /* Adds a wildcard with the given status to the beginning of the list*/
   let cons_wild: t => t;
 
+  /* A wildcard for each of the given columns */
+  let wilds: list(Typ.t) => t;
+
   /*
    Generate and prepend the new item to the list based on the type of the column.
    */
@@ -298,7 +304,9 @@ module type UnseenPatternList = {
   let to_pat: t => Grammar.any_t(IdTagged.IdTag.t);
 };
 
-// A list of expressions that represents an unseen pattern.
+/* A list of expressions that represents an unseen pattern: one for each column
+   of the matrix it was found in. So the list found under a constructor starts
+   with that constructor's arguments, which `drop_args` relies on. */
 module UnseenPatternList: UnseenPatternList = {
   open IdTagged.FreshGrammar.Pat;
 
@@ -321,167 +329,165 @@ module UnseenPatternList: UnseenPatternList = {
     pat: [pat, ...unseen_pat.pat],
   };
 
+  /* Removes the arguments of [ctr], the constructor this list was found under */
+  let drop_args = (ctr: Ctr.t, unseen_pat: t) => {
+    pat: List.drop(unseen_pat.pat, Ctr.num_args_of(ctr)),
+  };
+
   /* Appends any Ctr to the beginning of the unseen pattern list*/
   let cons_ctr = (ctr: Ctr.t, col_type: Typ.t, unseen_pattern: t) => {
     let pat_list = unseen_pattern.pat;
-    let cons_pat_t = (pat, unseen_pattern) =>
-      cons_pat_t(pat, unseen_pattern);
 
-    switch (col_type.term) {
-    // wildcards do nothing special
-    // also resolves an edge case with ctr/col_type mismatch
-    | _ when Ctr.compare(ctr, Ctr.default_ctr) == 0 =>
-      cons_pat_t(wild(), unseen_pattern)
-    | Sum(_)
-    | Rec(_) =>
-      let pat_ctr = constructor(ctr.ctr, None);
-      if (Ctr.num_args_of(ctr) == 0) {
-        cons_pat_t(pat_ctr, unseen_pattern);
-      } else {
-        // absorb the args of the constructor
-        // the empty case can happen if the example is providing a constructor
-        // that has args, but no args are provided
-        switch (pat_list) {
-        | [] => cons_pat_t(ap(pat_ctr, wild()), unseen_pattern)
-        | [hd, ...tl] =>
-          cons_pat_t(
-            // absorb the args of the constructor
-            ap(pat_ctr, hd),
-            { pat: tl },
-          )
-        };
+    /* The column as `_`, in place of the constructor and its arguments. */
+    let cons_hidden = () =>
+      cons_pat_t(wild(), drop_args(ctr, unseen_pattern));
+
+    /* A pattern ascribed `?` can put any constructor in any column, so [ctr]
+       may not be one of the column type's. */
+    let may_belong =
+      switch (Ctr.all_ctrs_of_typ(col_type)) {
+      | Finite(ctrs) => Ctr.Map.mem(ctrs, ctr)
+      | Unknown => false
+      // the literal types' cases below check the rest
+      | Infinite => Ctr.compare(ctr, Ctr.default_ctr) != 0
       };
-    | Prod(_) =>
-      // take the number of elements we need from the unseen list
-      // and package them into the tuple
-      let num_elts = Ctr.num_args_of(ctr);
-      let rec partition_first_n = (n, list, acc) =>
-        if (n == 0) {
-          (acc, list);
+
+    if (!may_belong) {
+      cons_hidden();
+    } else {
+      switch (col_type.term) {
+      | Sum(_)
+      | Rec(_) =>
+        let pat_ctr = constructor(ctr.ctr, None);
+        if (Ctr.num_args_of(ctr) == 0) {
+          cons_pat_t(pat_ctr, unseen_pattern);
         } else {
-          switch (list) {
-          | [] => (acc, list)
-          | [hd, ...tl] => partition_first_n(n - 1, tl, [hd, ...acc])
+          // absorb the args of the constructor
+          // the empty case can happen if the example is providing a constructor
+          // that has args, but no args are provided
+          switch (pat_list) {
+          | [] => cons_pat_t(ap(pat_ctr, wild()), unseen_pattern)
+          | [hd, ...tl] =>
+            cons_pat_t(
+              // absorb the args of the constructor
+              ap(pat_ctr, hd),
+              { pat: tl },
+            )
           };
         };
-
-      let (first_n, tl) = partition_first_n(num_elts, pat_list, []);
-
-      cons_pat_t(tuple(List.rev(first_n)), { pat: tl });
-    | TupLabel(label_pos, _) =>
-      // associate the tuple's labels to element in the unseen list
-      switch (IdTagged.term_of(label_pos)) {
-      | Label(pat_label) =>
-        switch (pat_list) {
-        | [] =>
-          cons_pat_t(wild(), unseen_pattern) |> cons_pat_t(label(pat_label))
-        | [hd, ...tl] =>
-          cons_pat_t(tup_label(label(pat_label), hd), { pat: tl })
-        }
-      // No label (e.g. label_pos is EmptyHole) — skip this column.
-      | _ => unseen_pattern
-      }
-    | List(_) =>
-      switch (ctr.ctr) {
-      | "nil" => cons_pat_t(list_lit([]), unseen_pattern)
-      | "cons" =>
-        switch (pat_list) {
-        | [] => cons_pat_t(cons(wild(), wild()), unseen_pattern) // this shouldn't happen
-        | [hd, ...tl] =>
-          // the structure of the list should have a tuple that contains
-          // the element in the first position, and a cons in the second.
-          // Everything else is just making sure weird errors don't happen.
-          let term = IdTagged.term_of(hd);
-          let cons =
-            switch (term) {
-            | Tuple([fst, snd]) => cons(fst, snd)
-            | _ => cons(wild(), hd)
+      | Prod(_) =>
+        // take the number of elements we need from the unseen list
+        // and package them into the tuple
+        let num_elts = Ctr.num_args_of(ctr);
+        let rec partition_first_n = (n, list, acc) =>
+          if (n == 0) {
+            (acc, list);
+          } else {
+            switch (list) {
+            | [] => (acc, list)
+            | [hd, ...tl] => partition_first_n(n - 1, tl, [hd, ...acc])
             };
+          };
 
-          cons_pat_t(cons, { pat: tl });
+        let (first_n, tl) = partition_first_n(num_elts, pat_list, []);
+
+        cons_pat_t(tuple(List.rev(first_n)), { pat: tl });
+      | TupLabel(label_pos, _) =>
+        // associate the tuple's labels to element in the unseen list
+        switch (IdTagged.term_of(label_pos)) {
+        | Label(pat_label) =>
+          switch (pat_list) {
+          | [] =>
+            cons_pat_t(wild(), unseen_pattern)
+            |> cons_pat_t(label(pat_label))
+          | [hd, ...tl] =>
+            cons_pat_t(tup_label(label(pat_label), hd), { pat: tl })
+          }
+        // No label (e.g. label_pos is EmptyHole) — skip this column.
+        | _ => unseen_pattern
         }
-      | _ => cons_pat_t(wild(), unseen_pattern)
-      }
-    | Atom(Bool) =>
-      let boolTyp =
+      | List(_) =>
         switch (ctr.ctr) {
-        | s when String.equal(s, Token.true_) => bool(true)
-        | s when String.equal(s, Token.false_) => bool(false)
-        | _ => wild()
-        };
-      cons_pat_t(boolTyp, unseen_pattern);
-    | Atom(Int) =>
-      cons_pat_t(
-        // while the user is perfroming actions, parse errors can occur.
-        // this just inserts a wildcard instead of that happens.
-        try(big_int(Bigint.of_string(ctr.ctr))) {
-        | _ => wild()
-        },
-        unseen_pattern,
-      )
-    | Atom(SInt) =>
-      cons_pat_t(
-        try(sint(int_of_string(ctr.ctr))) {
-        | _ => wild()
-        },
-        unseen_pattern,
-      )
-    | Atom(Float) =>
-      cons_pat_t(
+        | "nil" => cons_pat_t(list_lit([]), unseen_pattern)
+        | "cons" =>
+          switch (pat_list) {
+          | [] => cons_pat_t(cons(wild(), wild()), unseen_pattern) // this shouldn't happen
+          | [hd, ...tl] =>
+            // the structure of the list should have a tuple that contains
+            // the element in the first position, and a cons in the second.
+            // Everything else is just making sure weird errors don't happen.
+            let term = IdTagged.term_of(hd);
+            let cons =
+              switch (term) {
+              | Tuple([fst, snd]) => cons(fst, snd)
+              | _ => cons(wild(), hd)
+              };
+
+            cons_pat_t(cons, { pat: tl });
+          }
+        | _ => cons_pat_t(wild(), unseen_pattern)
+        }
+      | Atom(Bool) =>
+        let boolTyp =
+          switch (ctr.ctr) {
+          | s when String.equal(s, Token.true_) => bool(true)
+          | s when String.equal(s, Token.false_) => bool(false)
+          | _ => wild()
+          };
+        cons_pat_t(boolTyp, unseen_pattern);
+      | Atom(Int) =>
+        switch (Bigint.of_string(ctr.ctr)) {
+        | n => cons_pat_t(big_int(n), unseen_pattern)
+        // exceptions are an open type: any of them means it is not a numeral
+        | exception _ => cons_hidden()
+        }
+      | Atom(SInt) =>
+        switch (int_of_string_opt(ctr.ctr)) {
+        | Some(n) => cons_pat_t(sint(n), unseen_pattern)
+        | None => cons_hidden()
+        }
+      | Atom(Float) =>
         switch (Ctr.float_of_ctr(ctr)) {
-        | Some(x) => float(x)
-        | None => wild() // not a float ctr: show a wildcard, as for Int
-        },
-        unseen_pattern,
-      )
-    | Atom(Nat) =>
-      cons_pat_t(
-        try(nat(Bigint.of_string(ctr.ctr))) {
-        | _ => wild()
-        },
-        unseen_pattern,
-      )
-    | Atom(String) =>
-      cons_pat_t(
-        // treat any string wildcard as a normal wildcard
-        if (Ctr.compare(ctr, Ctr.default_ctr) == 0) {
-          wild();
-        } else {
-          // ctr has a " as the first character
-          string(
-            String.sub(ctr.ctr, ~pos=1, ~len=String.length(ctr.ctr) - 1),
-          );
-        },
-        unseen_pattern,
-      )
-    | Unknown(_)
-    | Arrow(_)
-    | Poly(_)
-    | ProofOf(_)
-    | DrvQuoteTy(_)
-    | Var(_)
-    | Label(_)
-    | ExplicitNonlabel =>
-      // The type lists no constructors, but a pattern can still put one here:
-      // any pattern at type `?`, or one ascribed `?` at the others. This
-      // column shows `_` in place of the constructor and its arguments.
-      cons_pat_t(
-        wild(),
-        { pat: List.drop(pat_list, Ctr.num_args_of(ctr)) },
-      )
-    | Parens(_)
-    | Projector(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | Sig(_) =>
-      failwith(
-        "prepend_ctr called with a non-normalized type: "
-        ++ Typ.show(col_type),
-      )
+        | Some(x) => cons_pat_t(float(x), unseen_pattern)
+        | None => cons_hidden()
+        }
+      | Atom(Nat) =>
+        switch (Bigint.of_string(ctr.ctr)) {
+        | n => cons_pat_t(nat(n), unseen_pattern)
+        // exceptions are an open type: any of them means it is not a numeral
+        | exception _ => cons_hidden()
+        }
+      | Atom(String) =>
+        switch (Ctr.string_of_ctr(ctr)) {
+        | Some(s) => cons_pat_t(string(s), unseen_pattern)
+        | None => cons_hidden()
+        }
+      | Unknown(_)
+      | Arrow(_)
+      | Poly(_)
+      | ProofOf(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | Label(_)
+      | ExplicitNonlabel => cons_hidden()
+      | Parens(_)
+      | Projector(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Sig(_) =>
+        failwith(
+          "prepend_ctr called with a non-normalized type: "
+          ++ Typ.show(col_type),
+        )
+      };
     };
   };
 
-  let cons_wild = cons_ctr(Ctr.default_ctr, Typ.temp(Unknown(Internal)));
+  let cons_wild = cons_pat_t(wild());
+
+  let wilds = (col_tys: list(Typ.t)) => {
+    pat: List.map(col_tys, ~f=_ => wild()),
+  };
 
   let find_first_unseen_ctr = (seen_in_col: Seen.t, all_ctrs: Ctr.Map.t('a)) => {
     seen_in_col.seen_all_ctrs
@@ -490,25 +496,14 @@ module UnseenPatternList: UnseenPatternList = {
         |> List.find_exn(~f=ctr => !Set.mem(seen_in_col.seen_ctrs, ctr));
   };
 
-  // add a sum type constructor to the unseen pattern list
-  let cons_sum =
-      (col_ctr: Ctr.t, col_type: Typ.t, new_ctr: Ctr.t, unseen_pattern: t) => {
-    // handle the case where the old constructor has arguments
-    // that have accumulated in the list
-    // Do this by just removing them, since the args will
-    // be packaged into a tuple
-    let unseen_pattern_list =
-      switch (unseen_pattern.pat) {
-      | [_, ...tl] when Ctr.num_args_of(col_ctr) > 0 => { pat: tl }
-      | _ => unseen_pattern
-      };
-
-    if (Ctr.num_args_of(new_ctr) > 0) {
-      cons_ctr(new_ctr, col_type, cons_wild(unseen_pattern_list));
-    } else {
-      cons_ctr(new_ctr, col_type, unseen_pattern_list);
-    };
-  };
+  /* Adds a constructor of [col_type] that the list was not found under, with
+     wildcards for its arguments */
+  let cons_new_ctr = (ctr: Ctr.t, col_type: Typ.t, unseen_pattern: t) =>
+    cons_ctr(
+      ctr,
+      col_type,
+      Fn.apply_n_times(~n=Ctr.num_args_of(ctr), cons_wild, unseen_pattern),
+    );
 
   /* Takes a type appends it to the start of the list. The list
      may receive additional modifications outside of just the type
@@ -521,54 +516,25 @@ module UnseenPatternList: UnseenPatternList = {
         unseen_pattern: t,
       )
       : t => {
-    let all_ctrs = Ctr.all_ctrs_of_typ(col_type);
-    let pat_list = unseen_pattern.pat;
+    let rest = drop_args(col_ctr, unseen_pattern);
 
     switch (col_type.term) {
     | Sum(_)
-    | Rec(_) =>
-      switch (all_ctrs) {
+    | Rec(_)
+    | Atom(Bool)
+    | List(_) =>
+      switch (Ctr.all_ctrs_of_typ(col_type)) {
       | Unknown
-      | Infinite => cons_wild(unseen_pattern)
+      | Infinite => cons_wild(rest)
       | Finite(all_ctrs) =>
-        let new_ctr = find_first_unseen_ctr(seen_in_col, all_ctrs);
-        cons_sum(col_ctr, col_type, new_ctr, unseen_pattern);
-      }
-    | Atom(Bool) =>
-      switch (all_ctrs) {
-      | Unknown
-      | Infinite => cons_wild(unseen_pattern)
-      | Finite(all_ctrs) =>
-        cons_ctr(
+        cons_new_ctr(
           find_first_unseen_ctr(seen_in_col, all_ctrs),
           col_type,
-          unseen_pattern,
+          rest,
         )
       }
-    | List(_) =>
-      switch (all_ctrs) {
-      | Unknown
-      | Infinite => cons_ctr(col_ctr, col_type, unseen_pattern)
-      | Finite(all_ctrs) =>
-        let unseen_ctr = find_first_unseen_ctr(seen_in_col, all_ctrs);
-        let is_unseen_ctr_nil = Ctr.compare(unseen_ctr, Ctr.nil_ctr) == 0;
-        if (Ctr.compare(col_ctr, Ctr.nil_ctr) == 0) {
-          cons_ctr(unseen_ctr, col_type, cons_wild(unseen_pattern));
-        } else if (Ctr.num_args_of(col_ctr) > 0 && is_unseen_ctr_nil) {
-          // if the unseen ctr is a nil, and the current ctr has args,
-          // it's a cons and we need to get rid of those args
-          // it's guaranteed to be a tuple of whatever.
-          // when the user is performing actions, unseen_pattern may be empty
-          switch (pat_list) {
-          | [] => cons_ctr(unseen_ctr, col_type, unseen_pattern)
-          | [_, ...tl] => cons_ctr(unseen_ctr, col_type, { pat: tl })
-          };
-        } else {
-          cons_ctr(unseen_ctr, col_type, unseen_pattern);
-        };
-      }
-    | Prod(_) => cons_ctr(col_ctr, col_type, unseen_pattern)
-    | Unknown(_) => cons_ctr(col_ctr, col_type, unseen_pattern)
+    // these have one constructor, whose arguments hold what is unseen
+    | Prod(_)
     | TupLabel(_) => cons_ctr(col_ctr, col_type, unseen_pattern)
     | Atom(Int)
     | Atom(Nat) =>
@@ -578,35 +544,36 @@ module UnseenPatternList: UnseenPatternList = {
           ? first_unused_bigint(n + 1) : Ctr.of_int(Bigint.of_int(n));
       };
 
-      cons_ctr(first_unused_bigint(0), col_type, unseen_pattern);
+      cons_ctr(first_unused_bigint(0), col_type, rest);
     | Atom(SInt) =>
       let rec first_unused_sint = n => {
         Set.mem(seen_in_col.seen_sints, n)
           ? first_unused_sint(n + 1) : Ctr.of_sint(n);
       };
 
-      cons_ctr(first_unused_sint(0), col_type, unseen_pattern);
+      cons_ctr(first_unused_sint(0), col_type, rest);
     | Atom(Float) =>
       let rec first_unused_float = n => {
         Set.mem(seen_in_col.seen_floats, FloatUtil.bits(n))
           ? first_unused_float(n +. 1.) : Ctr.of_float(n);
       };
 
-      cons_ctr(first_unused_float(0.), col_type, unseen_pattern);
+      cons_ctr(first_unused_float(0.), col_type, rest);
     | Atom(String) =>
       let rec first_unused_str = n => {
         Set.mem(seen_in_col.seen_strings, n)
           ? first_unused_str(n ++ "*") : Ctr.of_string(n);
       };
 
-      cons_ctr(first_unused_str(""), col_type, unseen_pattern);
+      cons_ctr(first_unused_str(""), col_type, rest);
+    | Unknown(_)
     | Arrow(_)
     | Poly(_)
     | ProofOf(_)
     | DrvQuoteTy(_)
     | Var(_)
     | Label(_)
-    | ExplicitNonlabel => cons_wild(unseen_pattern)
+    | ExplicitNonlabel => cons_wild(rest)
     | Parens(_)
     | Projector(_)
     | ProdProjection(_)
@@ -620,58 +587,30 @@ module UnseenPatternList: UnseenPatternList = {
   };
 
   let cons_type_default = (col_type: Typ.t, col_ctr: Ctr.t, unseen_pattern: t) => {
-    let all_ctrs = Ctr.all_ctrs_of_typ(col_type);
-    let pat_list = unseen_pattern.pat;
+    let rest = drop_args(col_ctr, unseen_pattern);
 
     switch (col_type.term) {
     | Sum(_)
     | Rec(_) =>
-      switch (all_ctrs) {
+      switch (Ctr.all_ctrs_of_typ(col_type)) {
       | Unknown
-      | Infinite => cons_wild(unseen_pattern)
+      | Infinite => cons_wild(rest)
       | Finite(all_ctrs) =>
-        let new_ctr = Ctr.Map.min_elt_exn(all_ctrs) |> fst;
-        cons_sum(col_ctr, col_type, new_ctr, unseen_pattern);
+        cons_new_ctr(Ctr.Map.min_elt_exn(all_ctrs) |> fst, col_type, rest)
       }
-    | Atom(Bool) =>
-      switch (all_ctrs) {
-      | Unknown
-      | Infinite => cons_wild(unseen_pattern)
-      | Finite(_) => cons_ctr(Ctr.false_ctr, col_type, unseen_pattern)
-      }
-    | List(_) =>
-      switch (all_ctrs) {
-      | Unknown
-      | Infinite => unseen_pattern
-      | Finite(_) =>
-        // the terminal cons/nil case will have 0 arguments,
-        // so we want to generate a default constructor for it
-        if (Ctr.num_args_of(col_ctr) <= 0) {
-          cons_wild(unseen_pattern);
-        } else {
-          // otherwise, the non-terminal ctr wants to generate
-          // a new argument. So, discard the existing arg
-          switch (pat_list) {
-          | [] => cons_wild(unseen_pattern)
-          | [_, ...tl] => cons_wild({ pat: tl })
-          };
-        }
-      }
-    | Prod(_) => cons_ctr(col_ctr, col_type, unseen_pattern)
-    | Unknown(_) => unseen_pattern
+    | Atom(Bool) => cons_new_ctr(Ctr.false_ctr, col_type, rest)
+    | Prod(_)
     | TupLabel(_) => cons_ctr(col_ctr, col_type, unseen_pattern)
-    | Atom(Int)
-    | Atom(Nat) => cons_wild(unseen_pattern)
-    | Atom(SInt) => cons_wild(unseen_pattern)
-    | Atom(Float) => cons_wild(unseen_pattern)
-    | Atom(String) => cons_wild(unseen_pattern)
+    | List(_)
+    | Unknown(_)
+    | Atom(Int | Nat | SInt | Float | String)
     | Arrow(_)
     | Poly(_)
     | ProofOf(_)
     | DrvQuoteTy(_)
     | Var(_)
     | Label(_)
-    | ExplicitNonlabel => cons_wild(unseen_pattern)
+    | ExplicitNonlabel => cons_wild(rest)
     | Parens(_)
     | Projector(_)
     | ProdProjection(_)
@@ -1132,7 +1071,7 @@ module CheckMatrix: CheckMatrix = {
            every row is unreachable and the match is vacuously exhaustive. */
         {
           is_exhaustive: true,
-          unseen_pattern: UnseenPatternList.empty,
+          unseen_pattern: UnseenPatternList.wilds(col_tys),
           redundant_rows: List.range(0, List.length(m)),
         }
       | all_ctrs =>

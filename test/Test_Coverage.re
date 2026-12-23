@@ -585,7 +585,9 @@ let inexhaustive_witnesses = (name, src, expected: list(Pat.t)) =>
   );
 
 /* A label type or a bare `_` type survives normalization. Neither is a sum,
-   so coverage treats it as it does Int: only a wildcard covers it. */
+   so coverage treats it as it does Int: only a wildcard covers it. A `_` type
+   agrees with no type, so a tuple pattern with one is already marked, and it
+   is only tested as the whole scrutinee's type. */
 let label_typed_tests =
   IdTagged.FreshGrammar.Pat.[
     inexhaustive_witnesses(
@@ -608,16 +610,6 @@ let label_typed_tests =
       "case (1 : _) end",
       [wild()],
     ),
-    inexhaustive_witnesses(
-      "Bare `_` types: in a later column",
-      "case (true, (1 : _)) | (true, _) => () end",
-      [tuple([bool(false), wild()])],
-    ),
-    inexhaustive_witnesses(
-      "Bare `_` types: in an earlier column",
-      "case ((1 : _), true) | (_, true) => () end",
-      [tuple([wild(), bool(false)])],
-    ),
   ];
 
 /* A constructor can appear in a column whose type lists none: any at type `?`,
@@ -633,10 +625,6 @@ let ctr_at_type_without_ctrs_tests =
       (
         "Label type, tuple",
         "case ((1 : `a`), true) | (((1, 2) : ?), true) => () end",
-      ),
-      (
-        "Bare `_` type, literal",
-        "case ((1 : _), true) | ((1 : ?), true) => () end",
       ),
       (
         "Function type, literal",
@@ -659,6 +647,106 @@ let ctr_at_type_without_ctrs_tests =
          )
        )
   );
+
+/* A pattern ascribed `?` can put a constructor in a column whose type has
+   others. The witness then still has one part for each column. */
+let foreign_ctr_tests =
+  IdTagged.FreshGrammar.Pat.(
+    [
+      (
+        "Bool, unseen in a later column",
+        "case (true, true) | (((1, 2) : ?), true) => () end",
+        [wild(), bool(false)],
+      ),
+      (
+        "Int, unseen in a later column",
+        "case (1, true) | (((1, 2) : ?), true) => () end",
+        [wild(), bool(false)],
+      ),
+      (
+        "SInt, unseen in a later column",
+        "case (1s, true) | (((1, 2) : ?), true) => () end",
+        [wild(), bool(false)],
+      ),
+      (
+        "Float, unseen in a later column",
+        "case (1.5, true) | (((1, 2) : ?), true) => () end",
+        [wild(), bool(false)],
+      ),
+      (
+        "String, unseen in a later column",
+        "case (\"a\", true) | (((1, 2) : ?), true) => () end",
+        [wild(), bool(false)],
+      ),
+      (
+        "String, a literal of another type",
+        "case (\"a\", true) | ((12 : ?), true) => () end",
+        [wild(), bool(false)],
+      ),
+      (
+        "List, unseen in a later column",
+        "case ([1], true) | (((1, 2) : ?), true) => () end",
+        [wild(), bool(false)],
+      ),
+      (
+        "Tuple, unseen in a later column",
+        "case ((1, 2), true) | (((1, 2, 3) : ?), true) => () end",
+        [wild(), bool(false)],
+      ),
+      (
+        "Sum, unseen in a later column",
+        "type T = A + B in case (A, true) | (((1, 2) : ?), true) => () end",
+        [wild(), bool(false)],
+      ),
+      (
+        "Bool, unseen in its own column",
+        "case (true, 1) | (((1, 2) : ?), _) => () end",
+        [bool(false), wild()],
+      ),
+      (
+        "Int, unseen in its own column",
+        "case (1, 1) | (((1, 2) : ?), _) => () end",
+        [big_int(Bigint.zero), wild()],
+      ),
+      (
+        "List, unseen in its own column",
+        "case ([1], 1) | (((1, 2) : ?), _) => () end",
+        [list_lit([]), wild()],
+      ),
+      (
+        "Sum, unseen in its own column",
+        "type T = A + B(Int) in case (A, 1) | (A, _) => () | (((1, 2) : ?), _) => () end",
+        [ap(constructor("B", None), wild()), wild()],
+      ),
+      (
+        "Bool, unseen in an earlier column",
+        "case (true, true) | (true, ((1, 2) : ?)) => () | (true, _) => () end",
+        [bool(false), bool(false)],
+      ),
+    ]
+    |> List.map(~f=((name, src, witness)) =>
+         inexhaustive_witnesses(
+           "Constructor of another type: " ++ name,
+           src,
+           [tuple(witness)],
+         )
+       )
+  );
+
+/* An exhaustive column still has its part in the witness. */
+let exhaustive_column_tests =
+  IdTagged.FreshGrammar.Pat.[
+    inexhaustive_witnesses(
+      "Exhaustive column of unknown type",
+      "case (true, (1 : ?)) | (true, _) => () end",
+      [tuple([bool(false), wild()])],
+    ),
+    inexhaustive_witnesses(
+      "Exhaustive column of a type with no values",
+      "fun v : Void -> case (true, v) | (true, _) => () end",
+      [tuple([bool(false), wild()])],
+    ),
+  ];
 
 let floats_signed_zeros =
   has_redundant_arm(
@@ -1336,11 +1424,9 @@ let labeled_tuple_additional_error = {
                         Some(
                           Marks([
                             Redundant,
-                            TupleLabelError({
-                              malformed_labels: [],
-                              duplicate_labels: [],
-                              invalid_labels: ["a"],
-                              typ:
+                            ExpectationMismatch({
+                              ana: FTemp.Typ.prod([]),
+                              syn:
                                 FTemp.Typ.prod([
                                   FTemp.Typ.list(
                                     FTemp.Typ.unknown(Internal),
@@ -1350,31 +1436,15 @@ let labeled_tuple_additional_error = {
                                     FTemp.Typ.unknown(Internal),
                                   ),
                                 ]),
+                              written_size: Some(2),
                             }),
                           ]),
                         ),
                       [
                         list_lit([]),
                         tup_label(
-                          ~ann=
-                            Some(
-                              Marks([
-                                TupleLabelError({
-                                  malformed_labels: [],
-                                  duplicate_labels: [],
-                                  invalid_labels: ["a"],
-                                  typ:
-                                    FTemp.Typ.tup_label(
-                                      FTemp.Typ.label("a"),
-                                      FTemp.Typ.unknown(Internal),
-                                    ),
-                                }),
-                              ]),
-                            ),
-                          label(
-                            ~ann=Some(Marks([InvalidLabel("a", [])])),
-                            "a",
-                          ),
+                          ~ann=Some(Marks([InvalidLabel("a", [])])),
+                          label("a"),
                           empty_hole(),
                         ),
                       ],
@@ -1636,5 +1706,7 @@ let tests = (
   ]
   @ float_ctr_decoding_tests
   @ label_typed_tests
-  @ ctr_at_type_without_ctrs_tests,
+  @ ctr_at_type_without_ctrs_tests
+  @ foreign_ctr_tests
+  @ exhaustive_column_tests,
 );
