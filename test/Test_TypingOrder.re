@@ -1904,6 +1904,41 @@ let kept = {
       )
     }),
     Alcotest.test_case(
+      "refractor triggers on empty parens expand to manual refractors on a hole",
+      `Quick,
+      () => {
+        List.iter(
+          ["1 + ^^probe()", "1 + ^^probe_table()", "1 + ^^statics()"],
+          ~f=src => {
+            let z = enter(Typed, Zipper.init(), src);
+            Alcotest.(check(int))(
+              src ++ ": manual refractors",
+              1,
+              List.length(z.refractors.manuals),
+            );
+            Alcotest.(check(int))(
+              src ++ ": inline projectors",
+              0,
+              projectors(z),
+            );
+          },
+        );
+        /* Reparse round-trips a probe placed on a hole (which prints as ^^probe()). */
+        let orig = enter(Typed, Zipper.init(), "1 + ^^probe( )");
+        let reparsed = perform(orig, Reparse);
+        Alcotest.(check(int))(
+          "reparsed probes",
+          1,
+          List.length(reparsed.refractors.manuals),
+        );
+        Alcotest.(check(int))(
+          "reparsed projectors",
+          0,
+          projectors(reparsed),
+        );
+      },
+    ),
+    Alcotest.test_case(
       "selected when a projector whose code ends in a hole is removed",
       `Quick,
       () => {

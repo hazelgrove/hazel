@@ -133,6 +133,11 @@ let replace_left = (~l: Segment.t, seg: Segment.t, z: t): t =>
   );
 
 let expand_projector = (z: t): option(t) => {
+  let refractor_kind_model = (nt: Tile.t) =>
+    Option.value_or_thunk(
+      refractor_of_invoke_token(Tile.token(nt, 0)), ~default=() =>
+      (of_refractor_trigger(Tile.token(nt, 0)), None)
+    );
   switch (z.relatives.siblings |> fst |> List.rev) {
   | [Tile({ children: [syntax], _ } as parens), Tile(nt), ...rest]
       when
@@ -141,17 +146,23 @@ let expand_projector = (z: t): option(t) => {
     /* Left siblings are stored as [oldest, ..., newest]. After List.rev we have
      * [newest(parens), ^^refractor, ...rest] where rest is [third_newest, ..., oldest].
      * We want syntax in the newest position: [oldest, ..., third_newest, syntax...] */
-    let (kind, model) =
-      Option.value_or_thunk(
-        refractor_of_invoke_token(Tile.token(nt, 0)), ~default=() =>
-        (of_refractor_trigger(Tile.token(nt, 0)), None)
-      );
+    let (kind, model) = refractor_kind_model(nt);
     replace_left(~l=List.rev(rest), syntax, z)
     |> Zipper.add_manual(
          ~model?,
          Segment.root_id(Segment.skel(syntax), syntax),
          kind,
        )
+    |> Option.some;
+  /* Special case for reparsing of refractors placed on holes */
+  | [Tile(ht), Tile(nt), ...rest]
+      when
+        Tile.is_empty_tuple_shaped(ht)
+        && is_invoke_tile(is_refractor_trigger, nt) =>
+    let (kind, model) = refractor_kind_model(nt);
+    let hole = Grout.mk(Convex);
+    replace_left(~l=List.rev(rest), [Piece.Grout(hole)], z)
+    |> Zipper.add_manual(~model?, hole.id, kind)
     |> Option.some;
 
   | [Tile({ children: [syntax], _ } as parens), Tile(nt), ...rest]
