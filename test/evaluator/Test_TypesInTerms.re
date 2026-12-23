@@ -102,9 +102,67 @@ let evaluation = (~prev=IncrEval.empty, exp: Exp.t) => {
 let cache_of = (exp): EvaluatorState.incr_eval =>
   snd(evaluation(exp, ())).incr_eval;
 
+/* Lists carry their type and do not print it. */
+let prints_lists = (name, with_: Exp.t => Exp.t) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let built = ctrs => {
+        let value =
+          Test_Evaluator_Prelude.parse_and_evaluate(
+            "type T = "
+            ++ (
+              List.init(ctrs, ~f=i => "+ C" ++ Int.to_string(i) ++ "(Int) ")
+              |> String.concat
+            )
+            ++ "in ("
+            ++ (List.init(uses, ~f=_ => "([] : [T]), ") |> String.concat)
+            ++ "0)",
+          )
+          |> with_;
+        nodes_built(() =>
+          ignore(
+            Haz3lcore.(
+              ExpToSegment.exp_to_segment(
+                ~settings=
+                  ExpToSegment.Settings.of_core(
+                    ~inline=true,
+                    CoreSettings.on,
+                  ),
+                value,
+              )
+            ): Haz3lcore.Segment.t,
+          )
+        );
+      };
+      let extra = built(60) - built(5);
+      check(
+        bool,
+        Printf.sprintf("%d nodes built for a larger type", extra),
+        true,
+        extra <= 3 * per_object,
+      );
+    },
+  );
+
 let tests = (
   "Types in terms",
   [
+    prints_lists("Printing lists takes each type once", Fn.id),
+    /* Two type variables of one name are printed apart, by where they are. */
+    prints_lists("Printing apart passes over types with no variable", e => {
+      let a = TyVar.of_written("a");
+      let hole = ty => Exp.fresh(Asc(Exp.fresh(EmptyHole), ty));
+      let apart = TyVar.fresh(~taken=TyVar.equal(a), a);
+      Exp.fresh(
+        Tuple([
+          e,
+          hole(Typ.fresh(Var(a))),
+          hole(Typ.fresh(Var(apart))),
+        ]),
+      );
+    }),
     passes_over("A map of expressions", e =>
       ignore(Exp.map_term(~f_exp=(continue, e) => continue(e), e): Exp.t)
     ),

@@ -3552,7 +3552,8 @@ let collect_shard_masks =
     Any.map_term(
       ~f_exp=f,
       ~f_pat=f,
-      ~f_typ=f,
+      /* A list or cast holds a whole type, one object at many of them. */
+      ~f_typ=TypHash.once(f),
       ~f_tpat=f,
       ~f_rul=f,
       ~f_mod=f,
