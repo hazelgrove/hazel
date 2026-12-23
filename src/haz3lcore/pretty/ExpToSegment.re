@@ -360,7 +360,13 @@ let external_precedence_pat = (dp: Pat.t) =>
   | MultiHole(_) => Precedence.min
   };
 
-let external_precedence_typ = (tp: Typ.t) =>
+/* How a type's printed form is bounded: by delimiters of its own, or by
+   the precedence of its outermost operator. */
+type typ_bound =
+  | Delimited
+  | Bare(Precedence.t);
+
+let typ_bound = (tp: Typ.t): typ_bound =>
   switch (Typ.term_of(tp)) {
   // Indivisible forms never need parentheses around them
   | Unknown(Hole(Invalid(_)))
@@ -372,32 +378,43 @@ let external_precedence_typ = (tp: Typ.t) =>
   | DrvQuoteTy(_)
   | Label(_)
   | ExplicitNonlabel
-  | TupLabel(_) => Precedence.max
-  | ProdProjection(_) => Precedence.dot
-  | ProdExtension(_) => Precedence.ap
+  | TupLabel(_) => Bare(Precedence.max)
+  | ProdProjection(_) => Bare(Precedence.dot)
+  | ProdExtension(_) => Bare(Precedence.ap)
   // Same goes for forms which are already surrounded
-  | Parens(_)
   | Projector(_)
+  | Prod([]) => Delimited // the atomic () unit-type token (#2296)
+  /* Unless the parser completed it: the closing delimiter the user never
+     typed is not printed (strip_if_incomplete), so nothing would close the
+     form off from what follows it. */
+  | Parens(_)
   | ProofOf(_)
-  | List(_) => Precedence.max
+  | List(_) =>
+    List.is_empty(tp.annotation.incomplete)
+      ? Delimited : Bare(Precedence.max)
 
   // Other forms
-  | Prod([]) => Precedence.max // the atomic () unit-type token (#2296)
-  | Prod(_) => Precedence.comma
-  | Arrow(_, _) => Precedence.type_arrow
+  | Prod([_, ..._]) => Bare(Precedence.comma)
+  | Arrow(_, _) => Bare(Precedence.type_arrow)
   /* Empty sum prints as the atomic token Void. */
-  | Sum([]) => Precedence.max
+  | Sum([]) => Bare(Precedence.max)
   /* Loosest, deliberately: a bare sum reparses differently in most
      operator slots (Arrow(Sum(..), t) printed bare comes back as the
      sum swallowing the arrow — caught by the Menhir fuzz property), so
      Defensive mode always parenthesizes sums in operand position. */
-  | Sum(_) => Precedence.min
-  | Rec(_, _) => Precedence.let_
-  | Poly(_, _) => Precedence.let_
+  | Sum(_) => Bare(Precedence.min)
+  | Rec(_, _) => Bare(Precedence.let_)
+  | Poly(_, _) => Bare(Precedence.let_)
 
   // Matt: I think multiholes are min because we don't know the precedence of the `⟩?⟨`s
-  | Unknown(Hole(MultiHole(_))) => Precedence.min
-  | Sig(_) => Precedence.min
+  | Unknown(Hole(MultiHole(_))) => Bare(Precedence.min)
+  | Sig(_) => Bare(Precedence.min)
+  };
+
+let external_precedence_typ = (tp: Typ.t): Precedence.t =>
+  switch (typ_bound(tp)) {
+  | Delimited => Precedence.max
+  | Bare(precedence) => precedence
   };
 
 /* Conditional parenthesization helpers.
@@ -633,13 +650,22 @@ let rec parenthesize =
     )
     |> rewrap
   | Fun(p, e, typ, n) =>
+    /* The parameter type prints as an ascription on the pattern. Folding
+       it in here, rather than in the printer, lets both printer arms (Fun
+       and Parens(Fun)) print it, and spares the printer a second
+       parenthesize_pat pass over the pattern. */
+    let p =
+      switch (typ) {
+      | None => p
+      | Some(t) => Pat.fresh(Asc(p, t |> Exp.replace_all_ids_typ))
+      };
     Fun(
       parenthesize_pat(p) |> paren_pat_at(Precedence.min),
       parenthesize(e) |> paren_assoc_at(Precedence.fun_),
-      typ, // this typ is currently never output
+      None,
       n,
     )
-    |> rewrap
+    |> rewrap;
   | Forall(p, e) =>
     Forall(
       parenthesize_pat(p) |> paren_pat_at(Precedence.min),
@@ -789,7 +815,11 @@ let rec parenthesize =
   | Asc(e, _) => parenthesize(e) // skip ascription if not showing
   | Test(e) => Test(parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
   | HintedTest(e, hint) =>
-    HintedTest(parenthesize(e) |> paren_at(Precedence.min), hint) |> rewrap
+    HintedTest(
+      parenthesize(e) |> paren_at(Precedence.min),
+      parenthesize(hint) |> paren_at(Precedence.min),
+    )
+    |> rewrap
   | Parens(e) =>
     Parens(parenthesize(~already_paren=true, e) |> paren_at(Precedence.min))
     |> rewrap
@@ -869,8 +899,53 @@ let rec parenthesize =
       ),
     )
     |> rewrap
-  | Module(_) => exp /* Phase 1.2: proper module parenthesization */
-  | ModuleExp(_) => exp
+  /* A module's items, and a module binding's definition and body, are
+     parenthesized like any other subterm, so a function among them prints
+     its parameter type, which the Fun arm folds into its pattern. */
+  | Module(items) =>
+    Module(
+      List.map(items, ~f=(item: Mod.t) =>
+        {
+          ...item,
+          term: (
+            switch (item.term) {
+            | ModLet(p, e) =>
+              ModLet(
+                parenthesize_pat(p) |> paren_pat_at(Precedence.min),
+                parenthesize(e) |> paren_at(Precedence.min),
+              )
+            | ModType(tp, t) => ModType(tp, parenthesize_typ(t))
+            | ModExp(e) =>
+              ModExp(parenthesize(e) |> paren_at(Precedence.min))
+            | ModuleMod(mp, e) =>
+              ModuleMod(mp, parenthesize(e) |> paren_at(Precedence.min))
+            | MultiHole(xs) =>
+              MultiHole(
+                List.map(
+                  ~f=
+                    parenthesize_any(
+                      ~parenthesization,
+                      ~show_ascriptions,
+                      ~show_filters,
+                    ),
+                  xs,
+                ),
+              )
+            | Invalid(_)
+            | EmptyHole => item.term
+            }: Mod.term
+          ),
+        }
+      ),
+    )
+    |> rewrap
+  | ModuleExp(mp, def, body) =>
+    ModuleExp(
+      mp,
+      parenthesize(def) |> paren_at(Precedence.min),
+      parenthesize(body) |> paren_assoc_at(Precedence.let_),
+    )
+    |> rewrap
   };
 }
 and parenthesize_pat =
@@ -958,11 +1033,16 @@ and parenthesize_pat =
     )
     |> rewrap
   | Asc(p, t) when show_ascriptions =>
-    Asc(
-      parenthesize_pat(p) |> paren_pat_assoc_at(Precedence.asc),
-      parenthesize_typ(t) |> paren_typ_at(Precedence.max) // Hack[Matt]: always add parens to get the arrows right
-    )
-    |> rewrap
+    // Hack[Matt]: always add parens to get the arrows right, unless the
+    // type already has delimiters of its own
+    let t = parenthesize_typ(t);
+    let t =
+      switch (typ_bound(t)) {
+      | Delimited => t
+      | Bare(_) => t |> paren_typ_at(Precedence.max)
+      };
+    Asc(parenthesize_pat(p) |> paren_pat_assoc_at(Precedence.asc), t)
+    |> rewrap;
   | Asc(p, _) => parenthesize_pat(p) // skip ascription if not showing
   };
 }
@@ -994,12 +1074,10 @@ and parenthesize_typ =
   | DrvQuoteTy(_) => typ
 
   // Other forms
-  | Parens(t) =>
-    Parens(
-      parenthesize_typ(~already_paren=true, t)
-      |> paren_typ_at(Precedence.min),
-    )
-    |> rewrap
+  /* The parentheses already close their contents off, so nothing inside
+     needs another pair; paren_typ_at(Precedence.min) would add one around
+     a sum, which Defensive mode parenthesizes in every slot. */
+  | Parens(t) => Parens(parenthesize_typ(~already_paren=true, t)) |> rewrap
   | Projector(data, t) =>
     Projector(data, parenthesize_typ(t) |> paren_typ_at(Precedence.min))
     |> rewrap
@@ -2279,21 +2357,10 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     );
   | LivelitName(s) =>
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, "^" ++ s))
-  | Fun(p, e, t, _) =>
+  | Fun(p, e, _, _) =>
     // TODO: Add optional newlines
+    // The parameter type was folded into p by [parenthesize].
     let id = exp |> Exp.rep_id;
-    let p =
-      switch (t) {
-      | None => p
-      | Some(t) =>
-        let t = t |> Exp.replace_all_ids_typ;
-        Pat.fresh(Asc(p, t))
-        |> parenthesize_pat(
-             ~parenthesization=settings.parenthesization,
-             ~show_ascriptions=settings.show_ascriptions,
-             ~show_filters=settings.show_filters,
-           );
-      };
     let+ p = pat_to_pretty(~settings: Settings.t, p)
     and+ e = go(e);
     let name = Exp.get_fn_name(exp) |> Option.value(~default="anon fun");

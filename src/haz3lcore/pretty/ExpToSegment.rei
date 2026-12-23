@@ -42,6 +42,16 @@ module Settings: {
     t;
   let editable: (~inline: bool) => t;
 };
+/* Insert the parentheses printing needs (one pass; exp_to_segment runs it) */
+let parenthesize:
+  (
+    ~parenthesization: Settings.parenthesization,
+    ~show_filters: bool,
+    ~show_ascriptions: bool,
+    ~already_paren: bool=?,
+    Language.Exp.t
+  ) =>
+  Language.Exp.t;
 let parenthesize_typ:
   (
     ~parenthesization: Settings.parenthesization,

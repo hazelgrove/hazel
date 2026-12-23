@@ -61,6 +61,18 @@ module TempGrammar =
       lexeme: None,
     };
   });
+
+/* The function tests build their terms directly, so none of them has to
+   take a parsed term apart. Each call mints fresh ids. */
+let fun_ = (p: Pat.t, body: Exp.t, t: option(Typ.t)): Exp.t =>
+  IdTagged.FreshGrammar.Exp.fn(p, body, t, None);
+let var_x = (): Exp.t => IdTagged.FreshGrammar.Exp.var("x");
+let pat_x = (): Pat.t => IdTagged.FreshGrammar.Pat.var("x");
+let typ_int = (): Typ.t => IdTagged.FreshGrammar.Typ.int();
+/* (p : t), as the parser builds a written parameter ascription. */
+let ascribed = (p: Pat.t, t: Typ.t): Pat.t =>
+  IdTagged.FreshGrammar.Pat.(parens(asc(p, t)));
+
 let tests = (
   "ExpToSegment",
   [
@@ -82,9 +94,17 @@ let tests = (
     test_case(
       "A variant's tuple payload is in its application's parentheses",
       `Quick,
-      () =>
-      switch (Parser.to_term("1 : (+ R(Float, Float))", ~root=Exp)) {
-      | Some({ term: Asc(_, { term: Parens(t), _ }), _ }) =>
+      () => {
+        let t =
+          IdTagged.FreshGrammar.Typ.(
+            sum([
+              Variant(
+                "R",
+                ConstructorMap.empty_variant_ann,
+                Some(prod([float(), float()])),
+              ),
+            ])
+          );
         check(
           string,
           "type",
@@ -92,9 +112,282 @@ let tests = (
           print_seg(
             TypToSegment.typ_to_segment(~settings=exp_to_segment_settings, t),
           ),
+        );
+      },
+    ),
+    test_case(
+      "A function's parameter type wraps each ascription in one pair of parentheses",
+      `Quick,
+      ()
+      /* Elaboration keeps the written ascription in the pattern and also
+         records the parameter type on the Fun; both print as ascriptions. */
+      =>
+        check(
+          string,
+          "function",
+          "fun (x:(Int)):(Int) -> x",
+          print_seg(
+            exp_to_segment(
+              fun_(ascribed(pat_x(), typ_int()), var_x(), Some(typ_int())),
+            ),
+          ),
         )
-      | _ => Alcotest.fail("Failed to parse the ascription")
+      ),
+    test_case(
+      "A function in a test's hint prints its parameter type, unless ascriptions are hidden",
+      `Quick,
+      () => {
+        let hinted = () =>
+          IdTagged.FreshGrammar.Exp.hinted_test(
+            IdTagged.FreshGrammar.Exp.bool(true),
+            fun_(ascribed(pat_x(), typ_int()), var_x(), Some(typ_int())),
+          );
+        check(
+          string,
+          "shown",
+          "hint fun (x:(Int)):(Int) -> x test true end",
+          print_seg(exp_to_segment(hinted())),
+        );
+        check(
+          string,
+          "hidden",
+          "hint fun (x) -> x test true end",
+          print_seg(
+            ExpToSegment.exp_to_segment(
+              ~settings={
+                ...exp_to_segment_settings,
+                show_ascriptions: false,
+              },
+              hinted(),
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "A function's ascriptions are omitted when show_ascriptions is false",
+      `Quick,
+      () =>
+      check(
+        string,
+        "function",
+        "fun (x) -> x",
+        print_seg(
+          ExpToSegment.exp_to_segment(
+            ~settings={
+              ...exp_to_segment_settings,
+              show_ascriptions: false,
+            },
+            fun_(ascribed(pat_x(), typ_int()), var_x(), Some(typ_int())),
+          ),
+        ),
+      )
+    ),
+    test_case(
+      "A function's parameter type alone prints as one ascription", `Quick, () =>
+      check(
+        string,
+        "function",
+        "fun x:(Int) -> x",
+        print_seg(exp_to_segment(fun_(pat_x(), var_x(), Some(typ_int())))),
+      )
+    ),
+    test_case(
+      "A function in a module or after a module binding prints its parameter type",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let f = () => fun_(pat_x(), var_x(), Some(typ_int()));
+        check(
+          string,
+          "in a module",
+          "{ let g = fun x:(Int) -> x }",
+          print_seg(
+            exp_to_segment(Exp.module_([Mod.mod_let(Pat.var("g"), f())])),
+          ),
+        );
+        check(
+          string,
+          "after a module binding",
+          "module M = {} in fun x:(Int) -> x",
+          print_seg(
+            exp_to_segment(
+              Exp.module_exp(MPat.var("M"), Exp.module_([]), f()),
+            ),
+          ),
+        );
+      },
+    ),
+    test_case("A function without a parameter type is unchanged", `Quick, () =>
+      switch (Parser.to_term("fun x -> x", ~root=Exp)) {
+      | Some(e) =>
+        check(
+          string,
+          "function",
+          "fun x -> x",
+          print_seg(exp_to_segment(e)),
+        )
+      | None => Alcotest.fail("Failed to parse")
       }
+    ),
+    test_case(
+      "An elaborated function with an unknown parameter type prints it",
+      `Quick,
+      ()
+      /* Elaboration always fills the Fun's type slot, with Unknown when the
+         parameter is unannotated; this is the shape the result view
+         prints. */
+      =>
+        check(
+          string,
+          "function",
+          "fun x:(?) -> x",
+          print_seg(
+            exp_to_segment(
+              fun_(pat_x(), var_x(), Some(Typ.fresh(Unknown(Internal)))),
+            ),
+          ),
+        )
+      ),
+    test_case(
+      "A function the printer parenthesizes prints its parameter type",
+      `Quick,
+      () => {
+        /* An applied function, as the stepper shows it: the printer wraps
+           the Fun in parentheses and folds its parameter type into p. */
+        let f = fun_(pat_x(), var_x(), Some(typ_int()));
+        check(
+          string,
+          "application",
+          "(fun x:(Int) -> x)(1)",
+          print_seg(
+            exp_to_segment(
+              IdTagged.FreshGrammar.Exp.(ap(Forward, f, int(1))),
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "Parenthesizing a function twice is stable",
+      `Quick,
+      () => {
+        /* The parameter type is in the Fun's type slot, so parenthesize folds
+           it into the pattern. */
+        let e = fun_(pat_x(), var_x(), Some(typ_int()));
+        /* exp_to_segment parenthesizes once itself, so printing e shows one
+           pass and printing an already parenthesized e shows two. */
+        let one_pass = print_seg(exp_to_segment(e));
+        let two_passes =
+          print_seg(
+            exp_to_segment(
+              ExpToSegment.parenthesize(
+                ~parenthesization=Defensive,
+                ~show_filters=true,
+                ~show_ascriptions=true,
+                e,
+              ),
+            ),
+          );
+        check(string, "one pass", "fun x:(Int) -> x", one_pass);
+        check(string, "two passes", one_pass, two_passes);
+      },
+    ),
+    test_case(
+      "A pattern ascription with a tuple type prints one pair of parentheses",
+      `Quick,
+      () =>
+      switch (
+        Parser.to_term("let (a, b) : (Int, Int) = (1, 2) in a", ~root=Exp)
+      ) {
+      | Some(e) =>
+        check(
+          string,
+          "let",
+          "let (a, b):(Int, Int) = (1, 2) in a",
+          print_seg(exp_to_segment(e)),
+        )
+      | None => Alcotest.fail("Failed to parse")
+      }
+    ),
+    test_case(
+      "A function's tuple parameter type prints one pair of parentheses",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let p = Pat.tuple([Pat.var("a"), Pat.var("b")]);
+        let t = Typ.prod([typ_int(), typ_int()]);
+        check(
+          string,
+          "function",
+          "fun (a, b):(Int, Int) -> a",
+          print_seg(exp_to_segment(fun_(p, Exp.var("a"), Some(t)))),
+        );
+      },
+    ),
+    test_case(
+      "An ascription to an already delimited type adds no parentheses",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("fun (x : [Int]) -> x", "fun (x:[Int]) -> x"),
+          ("fun (x : ()) -> x", "fun (x:()) -> x"),
+        ],
+        ~f=((source, expected)) =>
+        switch (Parser.to_term(source, ~root=Exp)) {
+        | Some(e) =>
+          check(string, source, expected, print_seg(exp_to_segment(e)))
+        | None => Alcotest.fail("Failed to parse " ++ source)
+        }
+      )
+    ),
+    test_case(
+      "A parenthesized sum type prints in one pair of parentheses",
+      `Quick,
+      () => {
+        List.iter(
+          [
+            ("fun (x : (+ A + B)) -> x", "fun (x:(+ A + B)) -> x"),
+            ("A : (+ A + B)", "A:(+ A + B)"),
+          ],
+          ~f=((source, expected)) =>
+          switch (Parser.to_term(source, ~root=Exp)) {
+          | Some(e) =>
+            check(string, source, expected, print_seg(exp_to_segment(e)))
+          | None => Alcotest.fail("Failed to parse " ++ source)
+          }
+        );
+        /* parenthesize puts a sum parameter type in parentheses, so a
+           second pass meets them as written ones. */
+        let e =
+          fun_(
+            pat_x(),
+            var_x(),
+            Some(
+              IdTagged.FreshGrammar.Typ.sum([
+                Variant("R", ConstructorMap.empty_variant_ann, None),
+              ]),
+            ),
+          );
+        let one_pass = print_seg(exp_to_segment(e));
+        check(string, "one pass", "fun x:(+ R) -> x", one_pass);
+        check(
+          string,
+          "two passes",
+          one_pass,
+          print_seg(
+            exp_to_segment(
+              ExpToSegment.parenthesize(
+                ~parenthesization=Defensive,
+                ~show_filters=true,
+                ~show_ascriptions=true,
+                e,
+              ),
+            ),
+          ),
+        );
+      },
     ),
     test_case("A module is not wrapped in parentheses", `Quick, () =>
       switch (Parser.to_term("let m = {let x = 1} in m", ~root=Exp)) {
@@ -1462,6 +1755,30 @@ let roundtrip_incomplete_test =
     }
   });
 
+/* The parser completes `[Int` to a list type, and printing drops the `]`
+   nobody typed; the ascription's parentheses must still close it off. */
+let unclosed_ascription_test =
+  test_case(
+    "An ascribed type whose closing delimiter was never typed stays closed off",
+    `Quick,
+    () => {
+      let printed =
+        print_seg(
+          exp_to_segment(
+            Test_Evaluator_Prelude.(
+              elaborate(parse_exp("let x : [Int in x"))
+            ),
+          ),
+        );
+      check(
+        bool,
+        printed ++ " parenthesizes [Int",
+        true,
+        String.is_substring(printed, ~substring="([Int)"),
+      );
+    },
+  );
+
 let result_display_test =
   test_case(
     "Result display: hole flavor, canonical literals, stuck ops",
@@ -1522,6 +1839,7 @@ let roundtrip_incomplete_tests = (
   "Round-Trip: Incomplete (completion provenance)",
   [
     result_display_test,
+    unclosed_ascription_test,
     roundtrip_incomplete_test({|Let missing in|}, {|let x = 1 |}),
     roundtrip_incomplete_test({|If missing else|}, {|if true then 1 |}),
     roundtrip_incomplete_test({|Fun missing arrow|}, {|fun x |}),
