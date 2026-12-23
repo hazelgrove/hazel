@@ -382,7 +382,7 @@ let tests = (
         );
         check_elaboration_preserves_type(
           parse_exp(
-            {|let f : forall A -> A -> Int =
+            {|let f : poly A -> A -> Int =
   typfun A -> fun x -> f@<[A]>([x]) in
 f|},
           ),
