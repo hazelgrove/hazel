@@ -525,6 +525,9 @@ module WithContext = {
  * View
  * ============================================================ */
 
+/* The selected cell draws the menu, and no other. */
+let element_id = "editor-context-menu";
+
 /* Pick a direction by treating the caret as a zero-size anchor at
  * (caret_left, caret_bottom) in viewport coordinates, then routing
  * through the shared `Menu.{space_from, direction_of}` helpers. */
@@ -594,6 +597,7 @@ let view =
     let dir_class = direction_class(direction);
     div(
       ~attrs=[
+        Attr.id(element_id),
         Attr.classes([
           "context-menu",
           "nut-menu",
