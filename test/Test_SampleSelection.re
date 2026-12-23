@@ -1657,9 +1657,9 @@ let mk_id_stability_tests = [
   ),
 ];
 
-/* --- ProbeProj.many_values: the drawer's per-sample values in Many mode --- */
+/* --- ProbeProj.many_samples: the samples side by side in the drawer --- */
 
-let many_values_tests = {
+let many_samples_tests = {
   let int_exp = (n: int): Exp.t =>
     switch (Haz3lcore.Parser.to_term(string_of_int(n), ~root=Sort.Exp)) {
     | Some(e) => e
@@ -1705,10 +1705,10 @@ let many_values_tests = {
     window: Single,
   };
   let values = (~settings=many, info) =>
-    Haz3lcore.ProbeProj.many_values(~settings, info)
-    |> Option.map(~f=List.map(~f=(e: Exp.t) => Exp.show(e)));
+    Haz3lcore.ProbeProj.many_samples(~settings, info)
+    |> Option.map(~f=List.map(~f=(s: Sample.t) => Exp.show(s.value)));
   [
-    test_case("many_values: Single mode is None", `Quick, () =>
+    test_case("many_samples: Single mode is None", `Quick, () =>
       check(
         option(list(string)),
         "single",
@@ -1717,7 +1717,7 @@ let many_values_tests = {
       )
     ),
     test_case(
-      "many_values: no dynamics or no statics is None",
+      "many_samples: no dynamics or no statics is None",
       `Quick,
       () => {
         check(
@@ -1735,7 +1735,7 @@ let many_values_tests = {
       },
     ),
     test_case(
-      "many_values: fewer than two samples is None",
+      "many_samples: fewer than two samples is None",
       `Quick,
       () => {
         check(option(list(string)), "zero", None, values(info_of(0)));
@@ -1743,7 +1743,7 @@ let many_values_tests = {
       },
     ),
     test_case(
-      "many_values: two or more samples give every value",
+      "many_samples: two or more samples give every value",
       `Quick,
       () => {
         check(
@@ -1765,7 +1765,7 @@ let many_values_tests = {
       },
     ),
     test_case(
-      "many_values: the window holds at most max_samples",
+      "many_samples: the window holds at most max_samples",
       `Quick,
       () => {
         let n = Sample.Window.max_samples(Many);
@@ -1801,7 +1801,7 @@ let tests = (
     recursive_tests,
     call_click_alignment_tests,
     perspective_extension_tests,
-    many_values_tests,
+    many_samples_tests,
     mk_id_stability_tests,
   ]),
 );

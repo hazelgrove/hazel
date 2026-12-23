@@ -1,51 +1,121 @@
 open Alcotest;
 open Haz3lcore;
 
-/* `above_locus_delta_rows` totals the row growth of probe drawers whose
-   term ends above the locus row (a drawer follows its term's last row).
-   refractor_rows holds nonzero entries only, so a drawer opening or closing
-   is a key appearing or disappearing. */
+/* `a` and `b` end on one line, and the parentheses span two. */
+let program = "x +\na + b +\n(p +\nq) +\nc +\ne";
 
-let id_a = Id.mk_str("a");
-let id_b = Id.mk_str("b");
-let id_c = Id.mk_str("c");
-let id_d = Id.mk_str("d");
-let id_e = Id.mk_str("e");
+let parse = (text: string): Zipper.t =>
+  Parser.to_zipper(~root=Exp, text) |> Option.value_exn;
 
-/* Terms on rows 1, 2 and 5, and two spanning rows 2-5 and 2-4, as
-   secondary pieces. */
-let measured: Measured.t = {
-  let span = (first, last): Measured.measurement => {
-    origin: {
-      row: first,
+/* The caret at the start of a row, counted without drawers. */
+let caret_on = (row: int, z: Zipper.t): Zipper.t =>
+  Move.to_point(
+    ~measured=CachedSyntax.init(z).measured,
+    ~goal={
+      row,
       col: 0,
     },
-    last: {
-      row: last,
-      col: 1,
-    },
-  };
-  let at = row => span(row, row);
+    z,
+  )
+  |> Option.value(~default=z);
+
+/* The code laid out with these drawers. */
+let syntax_with =
+    (z: Zipper.t, refractor_rows: Id.Map.t(int)): CachedSyntax.t => {
+  let syntax = CachedSyntax.init(z);
   {
-    ...Measured.empty,
-    secondary:
-      Id.Map.of_alist_exn([
-        (id_a, at(1)),
-        (id_b, at(2)),
-        (id_c, at(5)),
-        (id_d, span(2, 5)),
-        (id_e, span(2, 4)),
-      ]),
+    ...syntax,
+    refractor_rows,
+    measured:
+      Measured.of_program_segment(
+        syntax.segment,
+        syntax.shape_map,
+        refractor_rows,
+      ),
   };
 };
 
-let delta = (~locus_row, prev, curr) =>
-  Web.RefractorShift.above_locus_delta_rows(
-    ~prev=Id.Map.of_alist_exn(prev),
-    ~curr=Id.Map.of_alist_exn(curr),
-    ~measured,
-    ~locus_row,
+/* Every tile, by its first token. */
+let rec tiles = (seg: Segment.t): list((string, Id.t)) =>
+  List.concat_map(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Tile(t) => [
+        (Tile.token(t, 0), t.id),
+        ...List.concat_map(t.children, ~f=tiles),
+      ]
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => []
+    }
   );
+
+/* The correction for a caret on this row of the program, when its drawers
+   change from `prev` to `curr`, each named by its tile's first token. */
+let delta = (~locus_row, prev, curr): int => {
+  let z = parse(program) |> caret_on(locus_row);
+  let ids = tiles(Zipper.unselect_and_zip(z));
+  let rows = drawers =>
+    drawers
+    |> List.map(~f=((name, rows)) =>
+         (
+           List.Assoc.find(ids, name, ~equal=String.equal)
+           |> Option.value(~default=Id.mk_str(name)),
+           rows,
+         )
+       )
+    |> Id.Map.of_alist_exn;
+  Web.RefractorShift.above_locus_delta_rows(
+    ~prev_rows=rows(prev),
+    ~syntax=syntax_with(z, rows(curr)),
+    z,
+  );
+};
+
+/* Under each line, room for the tallest of the drawers whose terms end on
+   it: summed over the lines above the caret, before and after. */
+let correction_is_layout_change = {
+  let z = parse(program);
+  let bare = CachedSyntax.init(z);
+  let ids = tiles(bare.segment) |> List.map(~f=snd);
+  let last_row = id =>
+    (Measured.find_by_id(id, bare.measured) |> Option.value_exn).last.row;
+  let drawers =
+    QCheck.(list_size(Gen.return(List.length(ids)), int_range(0, 6)));
+  let rows_of = (heights: list(int)): Id.Map.t(int) =>
+    List.zip_exn(ids, heights)
+    |> List.filter(~f=((_, n)) => n > 0)
+    |> Id.Map.of_alist_exn;
+  let reserved_above = (row: int, drawers: Id.Map.t(int)): int =>
+    List.init(row, ~f=line =>
+      Id.Map.fold(drawers, ~init=0, ~f=(~key as id, ~data as rows, acc) =>
+        last_row(id) == line ? max(rows, acc) : acc
+      )
+    )
+    |> List.fold(~init=0, ~f=(+));
+  QCheck.Test.make(
+    ~name=
+      "the correction is the change of the layout's height above the caret",
+    ~count=200,
+    QCheck.(
+      triple(
+        int_range(0, bare.measured |> Measured.total_rows |> pred),
+        drawers,
+        drawers,
+      )
+    ),
+    ((row, prev, curr)) => {
+      let z = caret_on(row, z);
+      let (prev, curr) = (rows_of(prev), rows_of(curr));
+      Web.RefractorShift.above_locus_delta_rows(
+        ~prev_rows=prev,
+        ~syntax=syntax_with(z, curr),
+        z,
+      )
+      == reserved_above(row, curr)
+      - reserved_above(row, prev);
+    },
+  );
+};
 
 /* A page with a probe, and the code that holds it, whose drawers change
    height during a render. The code's top is 700px down #main's content and
@@ -92,29 +162,13 @@ module Page = {
     let set = (name, v) => Js.Unsafe.set(page, name, v);
     /* a fresh editor, so that nothing carries over from another case */
     let editor_key = Id.to_string(Id.mk());
-    let zipper = Zipper.init();
-    /* a drawer on the row above the caret's, which is row 0 */
-    let measured = {
-      ...
-        Measured.of_segment(
-          Zipper.zip(zipper),
-          ProjectorCore.Shape.Map.empty,
-          Id.Map.empty,
-        ),
-      secondary: {
-        let above: Util.Point.t = {
-          row: (-1),
-          col: 0,
-        };
-        Id.Map.singleton(
-          id_a,
-          {
-            origin: above,
-            last: above,
-          }: Measured.measurement,
-        );
-      },
-    };
+    /* a drawer on the row above the caret's */
+    let zipper = parse(program) |> caret_on(1);
+    let drawer = rows =>
+      Id.Map.singleton(
+        tiles(Zipper.unselect_and_zip(zipper)) |> List.hd_exn |> snd,
+        rows,
+      );
     let render = refractor_rows => {
       Web.RefractorShift.before_render(~editor_key, ~refractor_rows);
       () =>
@@ -124,8 +178,7 @@ module Page = {
             row_height,
             col_width: 10.,
           },
-          ~refractor_rows,
-          ~measured,
+          ~syntax=syntax_with(zipper, refractor_rows),
           zipper,
         );
     };
@@ -150,9 +203,8 @@ module Page = {
         ),
       ],
       () => {
-        render(Id.Map.of_alist_exn([(id_a, 10)]), ());
-        let after_render =
-          render(Id.Map.of_alist_exn([(id_a, 10 + grown)]));
+        render(drawer(10), ());
+        let after_render = render(drawer(10 + grown));
         set("probe", 100. +. float_of_int(grown) *. row_height);
         set("scroll", 300. +. anchored);
         set("connected", Js.bool(connected));
@@ -167,10 +219,10 @@ let tests = (
   "RefractorShift",
   [
     test_case("a drawer opening above the locus counts its rows", `Quick, () =>
-      check(int, "delta", 3, delta(~locus_row=3, [], [(id_a, 3)]))
+      check(int, "delta", 3, delta(~locus_row=3, [], [("a", 3)]))
     ),
     test_case("a drawer closing above the locus counts negatively", `Quick, () =>
-      check(int, "delta", -2, delta(~locus_row=3, [(id_a, 2)], []))
+      check(int, "delta", -2, delta(~locus_row=3, [("a", 2)], []))
     ),
     test_case(
       "a drawer growing or shrinking counts the difference", `Quick, () =>
@@ -178,32 +230,46 @@ let tests = (
         int,
         "delta",
         1,
-        delta(
-          ~locus_row=3,
-          [(id_a, 2), (id_b, 4)],
-          [(id_a, 5), (id_b, 2)],
-        ),
+        delta(~locus_row=4, [("a", 2), ("(", 4)], [("a", 5), ("(", 2)]),
       )
+    ),
+    test_case(
+      "drawers under one line share the rows of the tallest",
+      `Quick,
+      () => {
+        let both = [("a", 6), ("b", 2)];
+        check(
+          int,
+          "the shorter closes",
+          0,
+          delta(~locus_row=4, both, [("a", 6)]),
+        );
+        check(
+          int,
+          "the taller closes",
+          -4,
+          delta(~locus_row=4, both, [("b", 2)]),
+        );
+        check(int, "both close", -6, delta(~locus_row=4, both, []));
+      },
     ),
     test_case("drawers at or below the locus row are ignored", `Quick, () =>
       check(
         int,
         "delta",
         0,
-        delta(~locus_row=2, [(id_b, 1)], [(id_b, 4), (id_c, 7)]),
+        delta(~locus_row=1, [("a", 1)], [("a", 4), ("c", 7)]),
       )
     ),
     test_case(
-      "unchanged drawers and unmeasured ids contribute nothing", `Quick, () =>
+      "unchanged drawers and those of deleted terms contribute nothing",
+      `Quick,
+      () =>
       check(
         int,
         "delta",
         0,
-        delta(
-          ~locus_row=9,
-          [(id_a, 2), (Id.mk_str("gone"), 1)],
-          [(id_a, 2)],
-        ),
+        delta(~locus_row=5, [("a", 2), ("gone", 1)], [("a", 2)]),
       )
     ),
     test_case(
@@ -214,15 +280,19 @@ let tests = (
           int,
           "ends on the locus row",
           0,
-          delta(~locus_row=5, [], [(id_d, 4)]),
+          delta(~locus_row=3, [], [("(", 4)]),
         );
         check(
           int,
           "ends just above",
           4,
-          delta(~locus_row=5, [], [(id_e, 4)]),
+          delta(~locus_row=4, [], [("(", 4)]),
         );
       },
+    ),
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Quick,
+      correction_is_layout_change,
     ),
     test_case(
       "a focused probe is brought back by however far it moved",
