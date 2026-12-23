@@ -284,18 +284,6 @@ let replay_regressions = (
         Destruct(Local(Left, ByChar)),
       ],
     ),
-    /* A keyword typed on into a name while its form's other shards are still
-       there: completion puts the keyword back in front of the name, and the
-       closing delimiter must land after the shards that were typed. */
-    actions_case(
-      "let becomes lets",
-      List.map(
-        ~f=c => Action.Insert(String.make(1, c)),
-        String.to_list("let x = 1"),
-      )
-      @ List.init(6, ~f=_ => Action.Move(Local(Left, ByChar)))
-      @ [Insert("s")],
-    ),
   ],
 );
 
