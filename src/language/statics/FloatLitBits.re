@@ -67,7 +67,7 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | LivelitName(_)
   | Var(_)
   | BuiltinFun(_) => acc
-  /* DrvGrammar has no float payloads (its `NumLit` holds an int), so a
+  /* DrvGrammar has no float payloads (its `NumLit` holds an integer), so a
      quoted derivation holds no float literal. */
   | DrvQuote(_, _) => acc
   | MultiHole(l) => list(any, acc, l)
