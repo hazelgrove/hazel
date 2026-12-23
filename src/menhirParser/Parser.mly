@@ -633,7 +633,10 @@ mpat:
         match mp with
         | AscMPat(_, t1) when open_for_colon t1 ->
             raise Stdlib.Parsing.Parse_error
-        | _ -> AscMPat(mp, t)
+        | AscMPat _
+        | VarMPat _
+        | InvalidMPat _
+        | EmptyHoleMPat -> AscMPat(mp, t)
       }
 
 modItem:
