@@ -21,11 +21,7 @@ let located =
 /* The parentheses directly around the tuple or tuple type `id`, which are
    part of its syntax as the user sees it, so are drawn as part of its mark. */
 let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
-  /* An implicit `typfun` may be between the two; nothing shows it. */
-  switch (
-    Statics.Map.ancestors_of(id, info_map)
-    |> List.drop_while(~f=Id.is_implicit)
-  ) {
+  switch (Statics.Map.ancestors_of(id, info_map)) {
   | [parent, ..._] =>
     switch (Statics.Map.lookup(parent, info_map)) {
     | Some(

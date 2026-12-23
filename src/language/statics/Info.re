@@ -381,7 +381,7 @@ let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
   };
 };
 
-let ancestors_of: t => ancestors =
+let all_ancestors_of: t => ancestors =
   fun
   | InfoDrv(drv) => DrvInfo.ancestors_of(drv)
   | InfoExp({ ancestors, _ })
@@ -392,6 +392,9 @@ let ancestors_of: t => ancestors =
   | InfoSig({ ancestors, _ })
   | InfoMPat({ ancestors, _ }) => ancestors
   | Secondary(_) => []; //TODO
+
+let ancestors_of = (info: t): ancestors =>
+  List.filter(all_ancestors_of(info), ~f=id => !Id.is_implicit(id));
 
 let parent_id_of: t => option(Id.t) = info => info |> ancestors_of |> List.hd;
 
