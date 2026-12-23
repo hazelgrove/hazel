@@ -110,7 +110,8 @@ let rec any_to_info_map =
   | MPat(mp_term) =>
     mpat_to_info_map(~ctx, ~ancestors, ~probe_ids, mp_term, m)
   | Label(l) =>
-    let (co_ctx, m) = label_to_info_map(~ctx, ~ancestors, ~probe_ids, l, m);
+    let (co_ctx, l, m) =
+      label_to_info_map(~ctx, ~ancestors, ~probe_ids, l, m);
     (co_ctx, Label(l), m);
   | Any () => (CoCtx.empty, Any(), m)
   }
@@ -562,13 +563,19 @@ and uexp_to_info_map =
         m,
       )
     | Deferral(position) =>
-      let (marks: list(Mark.t), message: option(Message.t)) =
+      let (elab_term, marks: list(Mark.t), message: option(Message.t)) =
         switch (position) {
-        | InAp => ([], Some(Exp(AnaDeferralConsistent(ana))))
-        | OutsideAp => ([IsDeferral(position)], None)
+        | InAp => (
+            Deferral(position) |> rewrap,
+            [],
+            Some(Exp(AnaDeferralConsistent(ana))),
+          )
+        /* A deferral anywhere else would survive elaboration and could be
+           moved around by later rewrites, so it elaborates to a hole. */
+        | OutsideAp => (EmptyHole |> rewrap, [IsDeferral(position)], None)
         };
       add(
-        ~elab_term=Deferral(position) |> rewrap,
+        ~elab_term,
         ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
         ~marks,
         ~message?,
@@ -1108,14 +1115,14 @@ and uexp_to_info_map =
                     m,
                   )
                 }
-              | Labeled(_, l, _) =>
+              | Labeled(eq, l, _) =>
                 let marks =
                   LabeledTupleStaticsHelpers.check_label(
                     ~expected_labels,
                     ~repeated,
                     l,
                   );
-                let (label_co_ctx, m) =
+                let (label_co_ctx, l_elab, m) =
                   label_to_info_map(
                     ~ctx,
                     ~ancestors=ancestors_inclusive,
@@ -1125,7 +1132,7 @@ and uexp_to_info_map =
                     m,
                   );
                 let elab: TupleEntry.t(Exp.t) =
-                  TupleEntry.map(_ => value_elab, entry);
+                  Labeled(eq, l_elab, value_elab);
                 (
                   with_label(Some(Label.for_type(l))),
                   elab,
@@ -1306,7 +1313,7 @@ and uexp_to_info_map =
         | EmptyHole
         | MultiHole(_) => label_marks
         };
-      let (label_co_ctx, m) =
+      let (label_co_ctx, l_elab, m) =
         label_to_info_map(
           ~ctx,
           ~ancestors=ancestors_inclusive,
@@ -1317,7 +1324,7 @@ and uexp_to_info_map =
           m,
         );
       add(
-        ~elab_term=Dot(e1_elab, l) |> rewrap,
+        ~elab_term=Dot(e1_elab, l_elab) |> rewrap,
         ~elab_syn_ty,
         ~marks=dot_marks,
         ~co_ctx=CoCtx.union([info_e1.co_ctx, label_co_ctx]),
@@ -1664,17 +1671,18 @@ and uexp_to_info_map =
       let expected_labels =
         LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ty_in, args);
       let repeated = LabeledTupleStaticsHelpers.repeated_labels(args);
-      let (label_co_ctxs, m) =
-        List.fold(args, ~init=([], m), ~f=((co_ctxs, m), arg) =>
+      /* The arguments with their labels elaborated */
+      let ((label_co_ctxs, m), args) =
+        List.fold_map(args, ~init=([], m), ~f=((co_ctxs, m), arg) =>
           switch (arg) {
-          | Grammar.Labeled(_, l, _) =>
+          | Grammar.Labeled(eq, l, value) =>
             let marks =
               LabeledTupleStaticsHelpers.check_label(
                 ~expected_labels,
                 ~repeated,
                 l,
               );
-            let (co_ctx, m) =
+            let (co_ctx, l_elab, m) =
               label_to_info_map(
                 ~ctx,
                 ~ancestors=ancestors_inclusive,
@@ -1683,8 +1691,11 @@ and uexp_to_info_map =
                 l,
                 m,
               );
-            ([co_ctx, ...co_ctxs], m);
-          | Unlabeled(_) => (co_ctxs, m)
+            (
+              ([co_ctx, ...co_ctxs], m),
+              Grammar.Labeled(eq, l_elab, value),
+            );
+          | Unlabeled(_) => ((co_ctxs, m), arg)
           }
         );
       /* The variables the function and the argument labels use */
@@ -3393,14 +3404,14 @@ and upat_to_info_map =
                   )
                 | None => (None, Unlabeled(value_elab), m)
                 }
-              | Labeled(_, l, _) =>
+              | Labeled(eq, l, _) =>
                 let marks =
                   LabeledTupleStaticsHelpers.check_label(
                     ~expected_labels,
                     ~repeated,
                     l,
                   );
-                let (_, m) =
+                let (_, l_elab, m) =
                   label_to_info_map(
                     ~ctx,
                     ~ancestors=ancestors_inclusive,
@@ -3410,7 +3421,7 @@ and upat_to_info_map =
                     m,
                   );
                 let elab: TupleEntry.t(Pat.t) =
-                  TupleEntry.map(_ => value_elab, entry);
+                  Labeled(eq, l_elab, value_elab);
                 (Some(Label.for_type(l)), elab, m);
               };
             let entry_tys: (TupleEntry.t(Typ.t), TupleEntry.t(Typ.t)) =
@@ -3928,7 +3939,7 @@ and resolved_utyp_to_info_map =
                 l,
                 m,
               )
-              |> snd;
+              |> (((_, _, m)) => m);
             | Unlabeled(_) => m
             };
           go(TupleEntry.value(entry), m) |> snd;
@@ -3971,7 +3982,7 @@ and resolved_utyp_to_info_map =
         label,
         m,
       )
-      |> snd;
+      |> (((_, _, m)) => m);
     let m = go(~expects=ProductExpected, t, m) |> snd;
     add(~expects=TypeExpected, m);
   | ProdExtension(t1, t2) =>
@@ -4363,15 +4374,16 @@ and label_to_info_map =
       l: Label.t,
       m: Map.t,
     )
-    : (CoCtx.t, Map.t) => {
-  let (co_ctx, marks, m): (CoCtx.t, list(Mark.t), Map.t) =
+    : (CoCtx.t, Label.t, Map.t) => {
+  let (co_ctx, l_elab, marks, m): (CoCtx.t, Label.t, list(Mark.t), Map.t) =
     switch (l.term) {
     | Label(_)
     | ExplicitNonlabel
-    | EmptyHole => (CoCtx.empty, [], m)
-    | Invalid(token) => (CoCtx.empty, [BadToken(token)], m)
+    | EmptyHole => (CoCtx.empty, l, [], m)
+    | Invalid(token) => (CoCtx.empty, l, [BadToken(token)], m)
     | MultiHole(tms) =>
-      let (co_ctxs, _, m) =
+      /* A malformed label stays one, around its terms' elaborations. */
+      let (co_ctxs, tms_elab, m) =
         multi(
           ~ctx,
           ~ancestors=[Label.rep_id(l), ...ancestors],
@@ -4385,7 +4397,15 @@ and label_to_info_map =
         List.fold(tms, ~init=m, ~f=(m, tm) =>
           append_mark_any(m, tm, [BadLabel(tm)])
         );
-      (CoCtx.union(co_ctxs), [IsMulti], m);
+      (
+        CoCtx.union(co_ctxs),
+        {
+          ...l,
+          term: MultiHole(tms_elab),
+        },
+        [IsMulti],
+        m,
+      );
     };
   let info =
     Info.InfoLabel({
@@ -4399,11 +4419,15 @@ and label_to_info_map =
   switch (l.term) {
   /* The multihole shares the ids of the term it holds, whose info owns
      those tiles and carries the BadLabel */
-  | MultiHole(_) => (co_ctx, add_missing_info(IdTagged.ids(l), info, m))
+  | MultiHole(_) => (
+      co_ctx,
+      l_elab,
+      add_missing_info(IdTagged.ids(l), info, m),
+    )
   | Label(_)
   | ExplicitNonlabel
   | EmptyHole
-  | Invalid(_) => (co_ctx, add_info(IdTagged.ids(l), info, m))
+  | Invalid(_) => (co_ctx, l_elab, add_info(IdTagged.ids(l), info, m))
   };
 };
 

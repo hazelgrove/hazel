@@ -138,6 +138,12 @@ module LetPatternLabels = {
       "[(a=2)].1",
       [{|"1" isn't a valid token|}],
     ),
+    marks(
+      "A dot without a label on what is no tuple",
+      "fun (r : Int) -> r.?",
+      ["Expected a tuple"],
+    ),
+    marks("A dot on rows that are no tuples", "[2].a", ["Expected a tuple"]),
     /* A recursive type is unrolled wherever a tuple type is taken apart. */
     no_marks(
       "A dot on a recursive record",

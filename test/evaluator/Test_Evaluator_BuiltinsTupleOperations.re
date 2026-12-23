@@ -334,6 +334,10 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
       )
     ),
     test_case(
+      "A stray _ in a partial application's tuple is a hole", `Quick, () =>
+      parse_and_evaluate_test("(a=?)", "omit_labels((a=_, b=2), _)(`b`)")
+    ),
+    test_case(
       "Partial application evaluates its argument's elaboration",
       `Quick,
       () => {

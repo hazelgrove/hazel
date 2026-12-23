@@ -639,6 +639,46 @@ module PlainTests = {
         )
       )
     }),
+    /* A `_` that no application's argument is has no later argument to stand
+       for. */
+    test_case(
+      "A stray _ elaborates to a hole, also in a malformed label",
+      `Quick,
+      () => {
+        let deferrals = (e: Exp.t): int => {
+          let count = ref(0);
+          let _: Exp.t =
+            Language.Exp.map_term(
+              ~f_exp=
+                (continue, e) => {
+                  if (Language.Exp.is_deferral(e)) {
+                    count := count^ + 1;
+                  };
+                  continue(e);
+                },
+              e,
+            );
+          count^;
+        };
+        List.iter(
+          [
+            ("(_, 1)", 0),
+            ("((_)=1, 2)", 0),
+            ("((_)=1)", 0),
+            ("(a=1).(_)", 0),
+            ("omit_labels((a=_, b=2), _)", 1),
+            ("(fun (a=x, y) -> y)((_)=1, _)", 1),
+          ],
+          ~f=((source, expected)) =>
+          check(
+            int,
+            source,
+            expected,
+            deferrals(dhexp_of_uexp(parse_exp(source))),
+          )
+        );
+      },
+    ),
     /* The definition has one entry, and the type as written two. */
     test_case(
       "A recursive definition at a type that repeats a label", `Quick, () =>
