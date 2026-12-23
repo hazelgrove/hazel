@@ -1057,27 +1057,110 @@ let inner_regrout = (children: list(t)): list(t) =>
 /* Put the parts of each form together. What is newly inside one keeps the molds
    and holes that it had outside, until `settle` and `regrout`. */
 let rec reassemble = (seg: t): t => {
-  /* [done_]: the segments before [seg], last one first */
-  let rec go = (done_: list(t), seg: t): t => {
-    let finish = () => List.concat(List.rev([seg, ...done_]));
-    switch (incomplete_tiles(seg)) {
-    | [] => List.is_empty(done_) ? seg : finish()
-    | [t, ..._] =>
-      switch (Aba.trim(split_by_matching(t.id, seg))) {
-      | None => finish()
-      | Some((seg_l, match, seg_r)) =>
-        let t = Tile.reassemble(match);
-        let children = List.map(~f=reassemble, t.children);
-        let p =
-          Tile.to_piece({
-            ...t,
-            children,
-          });
-        go([[p], seg_l, ...done_], seg_r);
-      }
-    };
+  let has_incomplete =
+    List.exists(
+      seg,
+      ~f=
+        fun
+        | Piece.Tile(t) => !Tile.is_complete(t)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => false,
+    );
+  if (!has_incomplete) {
+    seg;
+  } else {
+    let counts = Hashtbl.Poly.create();
+    List.iter(
+      seg,
+      ~f=
+        fun
+        | Piece.Tile(t) =>
+          Hashtbl.update(
+            counts,
+            t.id,
+            ~f=Option.value_map(~default=1, ~f=Int.succ),
+          )
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => (),
+    );
+    let decr = (id: Id.t) =>
+      switch (Hashtbl.find(counts, id)) {
+      | Some(n) when n > 1 => Hashtbl.set(counts, ~key=id, ~data=n - 1)
+      | Some(_)
+      | None => Hashtbl.remove(counts, id)
+      };
+    /* Collect the remaining [need] occurrences of [id] in [seg], stopping as
+       soon as the last one is found so disjoint repeated forms stay linear. */
+    let rec collect = (id, need, tiles, children, cur_child, seg) =>
+      if (need == 0) {
+        (tiles, children, seg);
+      } else {
+        switch (seg) {
+        | [] => (tiles, children, [])
+        | [Piece.Tile(u), ...tl] when Id.equal(u.id, id) =>
+          decr(u.id);
+          collect(
+            id,
+            need - 1,
+            [u, ...tiles],
+            [List.rev(cur_child), ...children],
+            [],
+            tl,
+          );
+        | [p, ...tl] =>
+          switch (p) {
+          | Piece.Tile(u) => decr(u.id)
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => ()
+          };
+          collect(id, need, tiles, children, [p, ...cur_child], tl);
+        };
+      };
+    let rec go = (acc: t, seg: t): t =>
+      switch (seg) {
+      | [] => List.rev(acc)
+      | [Piece.Tile(t) as p, ...tl] =>
+        let n = Hashtbl.find(counts, t.id) |> Option.value(~default=0);
+        decr(t.id);
+        if (!Tile.is_complete(t) && n > 1) {
+          let (tiles_rev, children_rev, rest) =
+            collect(t.id, n - 1, [t], [], [], tl);
+          let match_ = Aba.mk(List.rev(tiles_rev), List.rev(children_rev));
+          let t = Tile.reassemble(match_);
+          let children = List.map(~f=reassemble, t.children);
+          go(
+            [
+              Tile.to_piece({
+                ...t,
+                children,
+              }),
+              ...acc,
+            ],
+            rest,
+          );
+        } else if (!Tile.is_complete(t) && !List.is_empty(t.children)) {
+          let children = List.map(~f=reassemble, t.children);
+          go(
+            [
+              Tile.to_piece({
+                ...t,
+                children,
+              }),
+              ...acc,
+            ],
+            tl,
+          );
+        } else {
+          go([p, ...acc], tl);
+        };
+      | [(Grout(_) | Secondary(_) | Projector(_)) as p, ...tl] =>
+        go([p, ...acc], tl)
+      };
+    go([], seg);
   };
-  go([], seg);
 };
 
 /* `seg` with the molds of its place, where `was` is the code before it was

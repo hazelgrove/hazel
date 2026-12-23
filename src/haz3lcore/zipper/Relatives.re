@@ -232,42 +232,60 @@ let reassemble_parent = (rs: t): t =>
  * after a move none has to, and what an edit changes is settled as the action
  * ends (Settle). */
 let reassemble = (rs: t): t => {
-  let rec go = (rs: t): t =>
-    switch (Segment.incomplete_tiles(snd(rs.siblings))) {
-    | [] => rs
-    | [t, ..._] =>
+  /* After Siblings.reassemble, each side's own shards are already combined, so
+   * only incomplete tiles in [r] whose id also appears in [l] wrap an ancestor
+   * around the caret. */
+  let first_match = (l: Segment.t, r: Segment.t): option(Tile.t) =>
+    if (List.is_empty(l)) {
+      None;
+    } else {
+      let right_incomplete = Segment.incomplete_tiles(r);
+      if (List.is_empty(right_incomplete)) {
+        None;
+      } else {
+        let left_ids = Hashtbl.Poly.create();
+        List.iter(
+          l,
+          ~f=
+            fun
+            | Piece.Tile(t) => Hashtbl.set(left_ids, ~key=t.id, ~data=())
+            | Grout(_)
+            | Secondary(_)
+            | Projector(_) => (),
+        );
+        List.find(right_incomplete, ~f=t => Hashtbl.mem(left_ids, t.id));
+      };
+    };
+  /* [wrapped]: newly wrapped ancestors, outermost first */
+  let rec go = (wrapped, rs: t): t =>
+    switch (first_match(fst(rs.siblings), snd(rs.siblings))) {
+    | None =>
+      List.fold(wrapped, ~init=rs, ~f=(rs, (a, inner_l, inner_r)) =>
+        {
+          ancestors: [(a, rs.siblings), ...rs.ancestors],
+          siblings: (inner_l, inner_r),
+        }
+      )
+    | Some(t) =>
       switch (
         rs.siblings
         |> Siblings.split_by_matching(t.id)
         |> Tuple2.map(~f=Aba.trim)
       ) {
-      | (_, None) => failwith("impossible")
-      | (None, Some((inner_r, match_r, outer_r))) =>
-        let { siblings: (pre, suf), ancestors } =
-          go({
-            ...rs,
-            siblings: (fst(rs.siblings), outer_r),
-          });
-        let t = Tile.reassemble(match_r);
-        let suf = Segment.concat([inner_r, [Tile.to_piece(t), ...suf]]);
-        {
-          siblings: (pre, suf),
-          ancestors,
-        };
       | (
           Some((outer_l, match_l, inner_l)),
           Some((inner_r, match_r, outer_r)),
         ) =>
-        let rs =
-          go({
+        let a = Ancestor.reassemble(match_l, match_r);
+        go(
+          [(a, inner_l, inner_r), ...wrapped],
+          {
             ...rs,
             siblings: (outer_l, outer_r),
-          });
-        let a = Ancestor.reassemble(match_l, match_r);
-        {
-          ancestors: [(a, rs.siblings), ...rs.ancestors],
-          siblings: (inner_l, inner_r),
-        };
+          },
+        );
+      | (None, _)
+      | (_, None) => failwith("impossible")
       }
     };
   {
@@ -275,5 +293,5 @@ let reassemble = (rs: t): t => {
     siblings: Siblings.reassemble(rs.siblings),
   }
   |> reassemble_parent
-  |> go;
+  |> go([]);
 };

@@ -98,6 +98,45 @@ let tests = (
         );
       },
     ),
+    Alcotest.test_case(
+      "reassemble on many unfinished definitions",
+      `Quick,
+      () => {
+        let seg = List.take(unfinished, 4 * 2_000);
+        let t0 = Stdlib.Sys.time();
+        let out = Segment.reassemble(seg);
+        let rs =
+          Relatives.reassemble({
+            siblings: ([], seg),
+            ancestors: [],
+          });
+        let dt = Stdlib.Sys.time() -. t0;
+        Alcotest.(check(int))(
+          "same piece count",
+          List.length(seg),
+          List.length(out),
+        );
+        Alcotest.(check(int))(
+          "same relatives piece count",
+          List.length(seg),
+          List.length(snd(rs.siblings)),
+        );
+        Alcotest.(check(bool))(
+          Printf.sprintf("took %.2f s", dt),
+          true,
+          Float.(dt < 0.5),
+        );
+        switch (
+          Relatives.reassemble({
+            siblings: ([], unfinished),
+            ancestors: [],
+          })
+        ) {
+        | _ => ()
+        | exception Stack_overflow => Alcotest.fail("stack overflow")
+        };
+      },
+    ),
     safe(
       "siblings",
       on_each(
