@@ -159,21 +159,25 @@ let bound_constructor_aps =
     Ctx.entries(ctx),
   );
 
-/* The named fields of a labeled tuple type or the value members of a
- * signature type, with their types (a signature's own manifest type members
- * are substituted into its member types). */
-let named_fields = (ctx: Ctx.t, typ: Typ.t): list((string, Typ.t)) =>
-  switch (Typ.normalize(ctx, typ) |> Typ.term_of) {
+/* The named fields of variable [name], a labeled tuple, or its value members,
+ * if it is a module, with the types they have in [scope] as `name.label`: a
+ * member's type names the module's type members by their paths. */
+let named_fields =
+    (scope: Ctx.t, name: TyVar.t, typ: Typ.t): list((string, Typ.t)) =>
+  switch (Typ.normalize(scope, typ) |> Typ.term_of) {
   | Prod(ts) => List.filter_map(~f=Typ.match_tup_label, ts)
   | Sig(s) =>
-    Typ.sig_members(s)
+    let self =
+      Some(Var(name) |> Typ.temp)
+      |> Option.filter(~f=path => Option.is_some(Typ.path_sig(scope, path)));
+    Typ.sig_members(~self?, s)
     |> List.filter_map(~f=(m: Sig.member) =>
          switch (m) {
          | Val(label, field_ty) => Some((label, field_ty))
          | TypeManifest(_)
          | TypeAbstract(_) => None
          }
-       )
+       );
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -199,7 +203,8 @@ let named_fields = (ctx: Ctx.t, typ: Typ.t): list((string, Typ.t)) =>
 
 /* Suggest qualified member access: for variables with labeled tuple or
  * module types, suggest Name.label for fields consistent with the expected
- * type. E.g., if String has type { let empty : String; let length : String
+ * type. A member's type is judged in [scope], the whole ctx of the place, as
+ * statics does (ctr_position). E.g., if String has type { let empty : String; let length : String
  * -> Int } and we expect String, suggest "String.empty".
  *
  * TODO: Only goes one level deep. Nested qualified access (A.B.x) would
@@ -222,15 +227,16 @@ let could_qualify = (~prefix: option(string), name: string): bool =>
   };
 
 let bound_qualified =
-    (~prefix=?, ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
+    (~prefix=?, ~scope: Ctx.t, ty_expect: Typ.t, ctx: Ctx.t)
+    : list(TyDiSuggestion.t) =>
   List.concat_map(
     ~f=
       fun
       | Ctx.VarEntry({ typ, name, _ })
           when could_qualify(~prefix, TyVar.written(name)) =>
-        named_fields(ctx, typ)
+        named_fields(scope, name, typ)
         |> List.filter_map(~f=((label, field_ty)) =>
-             Typ.is_consistent(ctx, ty_expect, field_ty)
+             Typ.is_consistent(scope, ty_expect, field_ty)
                ? Some(
                    TyDiSuggestion.{
                      content: TyVar.written(name) ++ "." ++ label,
@@ -248,19 +254,20 @@ let bound_qualified =
  * E.g., if String has (length=String->Int) and we expect Int,
  * suggest "String.length(". */
 let bound_qualified_aps =
-    (~prefix=?, ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
+    (~prefix=?, ~scope: Ctx.t, ty_expect: Typ.t, ctx: Ctx.t)
+    : list(TyDiSuggestion.t) =>
   List.concat_map(
     ~f=
       fun
       | Ctx.VarEntry({ typ, name, _ })
           when could_qualify(~prefix, TyVar.written(name)) =>
-        named_fields(ctx, typ)
+        named_fields(scope, name, typ)
         |> List.filter_map(~f=((label, field_ty: Typ.t)) =>
              switch (field_ty.term) {
              | Arrow(_, ty_out)
                  when
-                   Typ.is_consistent(ctx, ty_expect, ty_out)
-                   && !Typ.is_consistent(ctx, ty_expect, field_ty) =>
+                   Typ.is_consistent(scope, ty_expect, ty_out)
+                   && !Typ.is_consistent(scope, ty_expect, field_ty) =>
                Some(
                  TyDiSuggestion.{
                    content: TyVar.written(name) ++ "." ++ label ++ "(",
@@ -353,8 +360,8 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
     bound_variables(ana, ctx)
     @ bound_livelits(ana, ctx)
     @ bound_aps(ana, ctx)
-    @ bound_qualified(~prefix?, ana, ctx)
-    @ bound_qualified_aps(~prefix?, ana, ctx)
+    @ bound_qualified(~prefix?, ~scope, ana, ctx)
+    @ bound_qualified_aps(~prefix?, ~scope, ana, ctx)
     @ bound_constructors(exp_position(scope), ana, ctx)
     @ bound_constructor_aps(exp_position(scope), ana, ctx)
   | InfoPat({ ana, co_ctx, _ }) =>
@@ -401,11 +408,11 @@ let suggest_lookahead_variable =
   | InfoExp({ ana, _ }) =>
     let exp_refs = ty =>
       bound_variables(ty, ctx)
-      @ bound_qualified(~prefix?, ty, ctx)
+      @ bound_qualified(~prefix?, ~scope, ty, ctx)
       @ bound_constructors(exp_position(scope), ty, ctx);
     let exp_aps = ty =>
       bound_aps(ty, ctx)
-      @ bound_qualified_aps(~prefix?, ty, ctx)
+      @ bound_qualified_aps(~prefix?, ~scope, ty, ctx)
       @ bound_constructor_aps(exp_position(scope), ty, ctx);
     switch (ana |> Typ.term_of) {
     | List(ty) =>
