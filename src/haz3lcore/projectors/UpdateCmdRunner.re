@@ -16,7 +16,50 @@ open MvuShape;
    applies them (SpliceStore.write_model), so an update that fails
    halfway changes nothing. */
 
-let rec run =
+/* (Matthew and Cyrus, 2026-12-16) Foreign data. A ForeignRef((id, value))
+   names a value the editor keeps beside the program and carries the value
+   as last recorded, as a SpliceRef carries its splice's. Within one run,
+   foreign_new and foreign_set note the value here and foreign_get reads
+   it; when the run ends, each ref in the model it yields is given its
+   new value, so whoever keeps that model keeps the data. */
+let foreign_now: Hashtbl.t(string, DHExp.t) = Hashtbl.create(4);
+
+/* ForeignRef((id, value)) ~> (id, value) */
+let foreign_ref = (r: DHExp.t): option((string, DHExp.t)) =>
+  switch (of_constructor(r)) {
+  | Some(("ForeignRef", body)) =>
+    switch (of_tuple(body)) {
+    | Some([id, v]) => Option.map(id => (id, v), of_string(id))
+    | _ => None
+    }
+  | _ => None
+  };
+let mk_foreign_ref = (id: string, v: DHExp.t): DHExp.t =>
+  Exp.ap(
+    Forward,
+    Exp.constructor("ForeignRef", None),
+    Exp.tuple([Exp.string(id), v]),
+  );
+/* the model with each ref's value as this run left it (a ref's own value
+   is not walked: it may be large) */
+let with_foreign = (m: DHExp.t): DHExp.t =>
+  Hashtbl.length(foreign_now) == 0
+    ? m
+    : TermBase.Exp.map_term(
+        ~f_exp=
+          (continue, e: TermBase.Exp.t) =>
+            switch (foreign_ref(e)) {
+            | Some((id, _)) =>
+              switch (Hashtbl.find_opt(foreign_now, id)) {
+              | Some(v) => mk_foreign_ref(id, v)
+              | None => e
+              }
+            | None => continue(e)
+            },
+        m,
+      );
+
+let rec run_cmd =
         (d: DHExp.t): result((DHExp.t, list(SpliceStore.effect)), string) =>
   switch (of_constructor_raw(d)) {
   | None => Error("update did not return an UpdateCmd")
@@ -26,7 +69,7 @@ let rec run =
   | Some(("Bind", body)) =>
     switch (of_tuple(body)) {
     | Some([c, k]) =>
-      switch (run(c)) {
+      switch (run_cmd(c)) {
       | Error(_) as e => e
       | Ok((x, done_)) => resume(~done_, k, x)
       }
@@ -83,6 +126,50 @@ let rec run =
       Error("malformed set_splice: expected arguments and a continuation")
     }
 
+  /* foreign_new(v): a fresh id, the value noted under it. */
+  | Some(("NewForeign", body)) =>
+    switch (of_tuple(body)) {
+    | Some([v, k]) =>
+      let id = Id.to_string(Id.mk());
+      Hashtbl.replace(foreign_now, id, v);
+      resume(~done_=[], k, mk_foreign_ref(id, v));
+    | _ => Error("malformed foreign_new: expected a value and a continuation")
+    }
+
+  /* foreign_set(r, v): the value r names is v from here on. */
+  | Some(("SetForeign", body)) =>
+    switch (of_tuple(body)) {
+    | Some([args, k]) =>
+      switch (of_tuple(args)) {
+      | Some([r, v]) =>
+        switch (foreign_ref(r)) {
+        | Some((id, _)) =>
+          Hashtbl.replace(foreign_now, id, v);
+          resume(~done_=[], k, Exp.tuple([]));
+        | None => Error("foreign_set: expected a ForeignRef")
+        }
+      | _ => Error("malformed foreign_set: expected (ForeignRef, value)")
+      }
+    | _ =>
+      Error("malformed foreign_set: expected arguments and a continuation")
+    }
+
+  /* foreign_get(r): the value r names, as this run has it. */
+  | Some(("GetForeign", body)) =>
+    switch (of_tuple(body)) {
+    | Some([r, k]) =>
+      switch (foreign_ref(r)) {
+      | Some((id, v)) =>
+        resume(
+          ~done_=[],
+          k,
+          Option.value(~default=v, Hashtbl.find_opt(foreign_now, id)),
+        )
+      | None => Error("foreign_get: expected a ForeignRef")
+      }
+    | _ => Error("malformed foreign_get: expected a ref and a continuation")
+    }
+
   | Some((name, _)) => Error("not an UpdateCmd command: " ++ name)
   }
 
@@ -92,11 +179,24 @@ and resume = (~done_, k: DHExp.t, x: DHExp.t) =>
   switch (safe_evaluate(Exp.ap(Forward, k, x))) {
   | Error(e) => Error("continuation: " ++ e)
   | Ok(next) =>
-    switch (run(next)) {
+    switch (run_cmd(next)) {
     | Error(_) as e => e
     | Ok((m, rest)) => Ok((m, done_ @ rest))
     }
   };
+
+/* One command tree, run to its model: the foreign values noted on the way
+   are written into the model's refs. */
+let run = (d: DHExp.t): result((DHExp.t, list(SpliceStore.effect)), string) => {
+  Hashtbl.reset(foreign_now);
+  let r =
+    switch (run_cmd(d)) {
+    | Ok((m, effects)) => Ok((with_foreign(m), effects))
+    | Error(_) as e => e
+    };
+  Hashtbl.reset(foreign_now);
+  r;
+};
 
 /* A new use's model (Sec. 3.2.1). init is an UpdateCmd(Model), performed
    when the use is created; the model it answers is written out with the

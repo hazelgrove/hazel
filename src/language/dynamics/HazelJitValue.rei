@@ -56,7 +56,14 @@ let call_view_why: (view, Exp.t) => result(Js.Unsafe.any, call_failure);
 let call_view: (view, Exp.t) => result(Js.Unsafe.any, string);
 let answer_of: (view, Js.Unsafe.any) => result(Exp.t, string);
 /* The compiled update on a model and an action, when it answers Pure(new model) */
-let call_update: (view, Exp.t, Exp.t) => result(Exp.t, string);
+let call_update:
+  (
+    ~run_cmd: Js_of_ocaml.Js.Unsafe.any => Js_of_ocaml.Js.Unsafe.any=?,
+    view,
+    Exp.t,
+    Exp.t
+  ) =>
+  result(Exp.t, string);
 let run_view: (view, Exp.t) => result(Exp.t, string);
 
 /* f () under the main thread's budget on the compiled code's runtime */

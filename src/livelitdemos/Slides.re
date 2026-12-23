@@ -64,6 +64,9 @@ let all_slides: list((string, Haz3lcore.PersistentZipper.t)) =
     /* Livelits / Advanced: the least typical livelits, at the end of
        the deck (hazel-programs/docs/livelits/advanced). */
     ("Advanced / JavaScript", [%blob "javascript.hz"]),
+    /* foreign data: init allocates it with foreign_new; update and view
+       read it with foreign_get; update writes it with foreign_set */
+    ("Foreign: Data Beside the Program", [%blob "foreign.hz"]),
   ]
   |> List.map(~f=((name, text)) =>
        (

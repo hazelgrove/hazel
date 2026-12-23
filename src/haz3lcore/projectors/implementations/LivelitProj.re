@@ -1053,7 +1053,12 @@ module M: Projector = {
       | Ok(v) =>
         switch (
           HazelJitValue.with_budget(() =>
-            HazelJitValue.call_update(v, model, action)
+            HazelJitValue.call_update(
+              ~run_cmd=HazelJitDOM.run_update,
+              v,
+              model,
+              action,
+            )
           )
         ) {
         | Ok(m) =>

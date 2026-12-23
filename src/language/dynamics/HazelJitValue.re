@@ -781,7 +781,13 @@ let answer_of = (v: view, js: Js.Unsafe.any): result(Exp.t, string) =>
    change is that model's own, the same Hazel value), read by the definition's Model type when it names one. Any other
    command, or a diff that does not fit, is Error: the caller runs the update on the interpreter, as before. */
 let call_update =
-    (v: view, model: Exp.t, action: Exp.t): result(Exp.t, string) => {
+    (
+      ~run_cmd: option(Js.Unsafe.any => Js.Unsafe.any)=?,
+      v: view,
+      model: Exp.t,
+      action: Exp.t,
+    )
+    : result(Exp.t, string) => {
   let update = get(v.members, "update");
   if (typeof(update) != "function") {
     Error("the definition has no update member");
@@ -812,7 +818,20 @@ let call_update =
             );
           patch(v.types, ty, model, diff(before, get(cmd, "v")));
         } else {
-          unsupported("an update command other than Pure");
+          /* (foreign data) an update that reads and writes foreign data is
+             a command tree, not Pure: the caller's runner (HazelJitDOM's
+             run_update) runs its foreign commands in JS, down to the model */
+          switch (run_cmd) {
+          | Some(run) =>
+            let ty =
+              Option.map(
+                Stdlib.Hashtbl.find_opt(v.types.aliases, "Model"),
+                ~f=(t: Typ.t) =>
+                t
+              );
+            patch(v.types, ty, model, diff(before, run(cmd)));
+          | None => unsupported("an update command other than Pure")
+          };
         };
       }
     ) {

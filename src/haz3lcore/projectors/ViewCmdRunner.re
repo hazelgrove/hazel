@@ -146,6 +146,17 @@ and run = (~call_memo=?, d: DHExp.t): result(DHExp.t, string) =>
       }
     | _ => Error("malformed eval_splice: expected a ref and a continuation")
     }
+  /* foreign_get(r): the value the ref carries (UpdateCmdRunner's
+     ForeignRef((id, value))). */
+  | Some(("GetForeign", body)) =>
+    switch (of_tuple_open(body)) {
+    | Some([r, k]) =>
+      switch (UpdateCmdRunner.foreign_ref(r)) {
+      | Some((_, v)) => resume(~call_memo?, k, v)
+      | None => Error("foreign_get: expected a ForeignRef")
+      }
+    | _ => Error("malformed foreign_get: expected a ref and a continuation")
+    }
   /* result_view(r, FixedWidth(n)) (Sec. 3.2.3, "Result Rendering"): the
      splice's evaluation result, drawn by Hazel, for the view to place --
      the paper's $dataframe shows each cell this way, and only its formula
