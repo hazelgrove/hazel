@@ -8,13 +8,15 @@ module EvalObj = {
     d_loc: DHExp.t,
     ctx: EvalCtx.t,
     knd: step_kind,
+    at: option(Id.t),
   };
 
-  let mk = (ctx, env, d_loc, knd) => {
+  let mk = (ctx, env, d_loc, knd, at) => {
     ctx,
     env,
     d_loc,
     knd,
+    at,
   };
 
   let wrap = (f: EvalCtx.t => EvalCtx.t, obj: t) => {
@@ -321,7 +323,7 @@ module Decompose = {
           when Poly.equal(s.kind, CompleteFilter) && !List.is_empty(rq_steps) =>
         Result.Step(rq_steps)
       | Step(s) =>
-        Result.Step([EvalObj.mk(Mark, env, undo, s.kind), ...rq_steps])
+        Result.Step([EvalObj.mk(Mark, env, undo, s.kind, s.at), ...rq_steps])
       // TODO: Actually show these exceptions to the user!
       | exception (EvaluatorError.Exception(_)) => Result.Indet
       };
@@ -382,8 +384,7 @@ module TakeStep = {
       ~in_closure?,
       env,
       d,
-    )
-    |> Option.map(~f=DHExp.replace_all_ids);
+    );
 };
 
 let take_step = TakeStep.take_step;
@@ -421,7 +422,8 @@ let get_status = (~settings: CoreSettings.t, exp, env) => {
   };
 };
 
-let get_step_id = (step: step): Id.t => step.d_loc |> DHExp.rep_id;
+let get_step_id = (step: step): Id.t =>
+  Option.value(step.at, ~default=DHExp.rep_id(step.d_loc));
 
 let get_step_kind = (step: step): step_kind => step.knd;
 

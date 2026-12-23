@@ -91,6 +91,18 @@ module M : {
   let x = true
 } in
 
-# 23. Error: a hole-typed member is still required #
+# 23a. Error: a member declared twice in a signature #
+let d : {let x : Int; let x : Bool} = {let x = 1} in
+
+# 23b. Error: a signature declares a member by name #
+let e : {let (a, b) : (Int, Int)} = {} in
+
+# 25. Error: a hole-typed member is still required #
 let m : {let x : ?} = {let y = 1} in
+
+# 26. A type variable passed into a signature that declares a type member #
+# of the same name keeps its meaning: the member does not capture it. #
+let f : poly a -> {type X = Int; let v : a -> Int} =
+  typfun a -> {type X = Int; let v = fun x -> 1} in
+let g = typfun X -> f@<X> in
 ¿

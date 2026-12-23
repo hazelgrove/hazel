@@ -369,6 +369,10 @@ module FreshGrammar: {
     let prod:
       (~ann: IdTag.t=?, list(Grammar.typ_t(IdTag.t))) =>
       Grammar.typ_t(IdTag.t);
+    let type_member: (~ann: IdTag.t=?, string) => Grammar.typ_t(IdTag.t);
+    let sig_:
+      (~ann: IdTag.t=?, list(Grammar.sig_t(IdTag.t))) =>
+      Grammar.typ_t(IdTag.t);
     let prod_projection:
       (~ann: IdTag.t=?, Grammar.typ_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
       Grammar.typ_t(IdTag.t);
@@ -452,6 +456,10 @@ module FreshGrammar: {
     let sig_type:
       (~ann: IdTag.t=?, Grammar.tpat_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
       Grammar.sig_t(IdTag.t);
+    let sig_module:
+      (~ann: IdTag.t=?, Grammar.mpat_t(IdTag.t)) => Grammar.sig_t(IdTag.t);
+    let sig_type_abstract:
+      (~ann: IdTag.t=?, Grammar.tpat_t(IdTag.t)) => Grammar.sig_t(IdTag.t);
   };
   module MPat: {
     let invalid: (~ann: IdTag.t=?, string) => Grammar.mpat_t(IdTag.t);

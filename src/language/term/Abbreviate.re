@@ -1307,12 +1307,21 @@ and abbreviate_mod_item = (item: Mod.t): Mod.t => {
         available := available^ - 10; // "module " " = "
         ModuleMod(abbreviate_mpat(mp), abbreviate_exp(e));
       }
+    /* Abbreviated as the `module` item it prints as: a cut name need not
+       read as a module's any more. */
+    | ModVal(x, e) when Token.is_ctr(x) =>
+      abbreviate_mod_item({
+        ...item,
+        term: ModuleMod(MPat.fresh(Var(x)), e),
+      }).
+        term
     | ModVal(x, e) =>
       if (available^ <= 5) {
         Invalid(flat_ellipses);
       } else {
         available := available^ - 6; // "let " " = "
-        ModVal(x, abbreviate_exp(e));
+        let x' = abbreviate_str(available^, x);
+        ModVal(x', abbreviate_exp(e));
       }
     };
   rewrap(term);
@@ -1661,6 +1670,7 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
           Atom(String);
         }
       | Var(v) => Var(abbreviate_tyvar(available^, v))
+      | TypeMember(v) => TypeMember(abbreviate_str(available^, v))
       | ExplicitNonlabel => ExplicitNonlabel
       | Label(v) =>
         /* Typ has no Invalid constructor; keep as Label even when truncated.
@@ -1812,12 +1822,23 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
         )
       | Projector(data, t) => Projector(data, abbreviate_typ(t))
       | Splice(t) => Splice(abbreviate_typ(t))
-      | Sig(items) =>
+      | Sig(s) =>
         if (available^ <= 2) {
-          Sig([]);
+          Sig(
+            switch (s) {
+            | Open(_) => Open([])
+            | Closed(_) => Closed(ClosedSig.of_items([]))
+            },
+          );
         } else {
           available := available^ - 2; /* { } */
-          Sig(List.map(~f=abbreviate_sig_item, items));
+          Sig(
+            switch (s) {
+            | Open(items) => Open(List.map(~f=abbreviate_sig_item, items))
+            | Closed(items) =>
+              Closed(ClosedSig.map(abbreviate_sig_item, items))
+            },
+          );
         }
       };
     let result = rewrap(term);

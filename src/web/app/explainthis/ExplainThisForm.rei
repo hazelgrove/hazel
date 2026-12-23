@@ -146,6 +146,9 @@ type example_id =
   | SigType1
   | ModuleKeyword1
   | ModuleKeywordDecl1
+  | ModuleDotTyp1
+  | ModuleDotExp1
+  | SigModule1
   | SigTypeAbstract1;
 type example = {
   sub_id: example_id,
@@ -289,6 +292,11 @@ type form_id =
   | SigTypeDecl
   | ModuleKeywordExp
   | ModuleKeywordDecl
+  | ModuleRefTyp
+  | ModuleDotTyp
+  | ModuleMember
+  | ModuleDotExp
+  | SigModuleDecl
   | SigTypeAbstractDecl;
 type form = {
   id: form_id,

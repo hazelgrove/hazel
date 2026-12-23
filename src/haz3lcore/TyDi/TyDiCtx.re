@@ -33,7 +33,7 @@ let bound_variables = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
       | Ctx.VarEntry({ typ, name, _ })
           when Typ.is_consistent(ctx, ty_expect, typ) =>
         Some({
-          content: name,
+          content: TyVar.written(name),
           strategy: Exp(Common(FromCtx(typ))),
         })
       | _ => None,
@@ -64,7 +64,7 @@ let bound_constructors =
       | Ctx.ConstructorEntry({ typ, name, _ })
           when Typ.is_consistent(ctx, ty, typ) =>
         Some({
-          content: name,
+          content: TyVar.written(name),
           strategy: wrap(FromCtx(typ)),
         })
       | _ => None,
@@ -85,7 +85,7 @@ let bound_aps = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
             Typ.is_consistent(ctx, ty_expect, ty_out)
             && !Typ.is_consistent(ctx, ty_expect, ty_arr) => {
           Some({
-            content: name ++ "(",
+            content: TyVar.written(name) ++ "(",
             strategy: Exp(Common(FromCtxAp(ty_out))),
           });
         }
@@ -107,7 +107,7 @@ let bound_constructor_aps =
             Typ.is_consistent(ctx, ty, ty_out)
             && !Typ.is_consistent(ctx, ty, ty_arr) =>
         Some({
-          content: name ++ "(",
+          content: TyVar.written(name) ++ "(",
           strategy: wrap(FromCtxAp(ty_out)),
         })
       | _ => None,
@@ -120,32 +120,57 @@ let bound_constructor_aps =
 let named_fields = (ctx: Ctx.t, typ: Typ.t): list((string, Typ.t)) =>
   switch (Typ.normalize(ctx, typ) |> Typ.term_of) {
   | Prod(ts) => List.filter_map(~f=Typ.match_tup_label, ts)
-  | Sig(items) =>
-    /* Close every member in one pass, not one sig_project_value per
-     * member: each of those re-substitutes the type members from scratch,
-     * and for Html that is its whole HTML type substituted ~50 times, over
-     * a second a keystroke. Same substitution, same defaults, and the last
-     * declaration of each value wins, as in sig_project_value. */
-    let closed = Typ.sig_members_closed(items);
-    let closed_value = label =>
-      List.fold(closed, ~init=None, ~f=(found, (m: Sig.member, ty)) =>
-        switch (m) {
-        | Val(x, _) when String.equal(x, label) => Some(ty)
-        | _ => found
-        }
-      );
-    Sig.members(items)
-    |> Sig.dedup_last
+  | Sig(s) =>
+    Typ.sig_members(s)
     |> List.filter_map(~f=(m: Sig.member) =>
          switch (m) {
-         | Val(label, _) =>
-           closed_value(label)
-           |> Option.map(~f=field_ty => (label, field_ty))
+         | Val(label, field_ty) => Some((label, field_ty))
          | TypeManifest(_)
          | TypeAbstract(_) => None
          }
-       );
-  | _ => []
+       )
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | TypeMember(_) => []
+  };
+
+/* Suggest qualified member access: for variables with labeled tuple or
+ * module types, suggest Name.label for fields consistent with the expected
+ * type. E.g., if String has type { let empty : String; let length : String
+ * -> Int } and we expect String, suggest "String.empty".
+ *
+ * TODO: Only goes one level deep. Nested qualified access (A.B.x) would
+ * require recursive expansion. See also: List(Prod) types could generate
+ * qualified suggestions where field types are wrapped in List(...). */
+
+/* Whether `name.` can start a suggestion the caller will keep. The only
+ * caller, TyDi.set_buffer, keeps a suggestion only if it starts with the
+ * token left of the caret; a qualified one is `name.label...`, so that
+ * needs the token and `name.` to be prefixes one of the other. Checked
+ * before the entry's type is normalized, which is the cost here, for every
+ * variable in scope on every keystroke. No prefix: keep everything. */
+let could_qualify = (~prefix: option(string), name: string): bool =>
+  switch (prefix) {
+  | None => true
+  | Some(tok) =>
+    let head = name ++ ".";
+    String.is_prefix(head, ~prefix=tok)
+    || String.is_prefix(tok, ~prefix=head);
   };
 
 /* The livelits branch cached named_fields across keystrokes by tracing
@@ -165,36 +190,11 @@ let fields_memo = () => {
     switch (List.Assoc.find(seen^, ~equal=phys_equal, typ)) {
     | Some(fields) => fields
     | None =>
-      let fields = named_fields_cached(ctx, typ);
+      let fields = named_fields(ctx, typ);
       seen := [(typ, fields), ...seen^];
       fields;
     };
 };
-
-/* Suggest qualified member access: for variables with labeled tuple or
- * module types, suggest Name.label for fields consistent with the expected
- * type. E.g., if String has type { let empty : String; let length : String
- * -> Int } and we expect String, suggest "String.empty".
- *
- * TODO: Only goes one level deep. Nested qualified access (A.B.x) would
- * require recursive expansion. See also: List(Prod) types could generate
- * qualified suggestions where field types are wrapped in List(...). */
-
-/* Whether `name.` can start a suggestion the caller will keep. The only
- * caller, TyDi.set_buffer, keeps a suggestion only if it starts with the
- * token left of the caret; a qualified one is `name.label...`, so that
- * needs the token and `name.` to be prefixes one of the other. Checked
- * before named_fields, which normalizes the entry's type -- for a module,
- * its whole signature -- and is most of a keystroke's cost when every
- * builtin module is in scope. No prefix: keep everything. */
-let could_qualify = (~prefix: option(string), name: string): bool =>
-  switch (prefix) {
-  | None => true
-  | Some(tok) =>
-    let head = name ++ ".";
-    String.is_prefix(head, ~prefix=tok)
-    || String.is_prefix(tok, ~prefix=head);
-  };
 
 let bound_qualified =
     (~prefix=?, ~fields=named_fields, ty_expect: Typ.t, ctx: Ctx.t)
@@ -202,13 +202,14 @@ let bound_qualified =
   List.concat_map(
     ~f=
       fun
-      | Ctx.VarEntry({ typ, name, _ }) when could_qualify(~prefix, name) =>
+      | Ctx.VarEntry({ typ, name, _ })
+          when could_qualify(~prefix, TyVar.written(name)) =>
         fields(ctx, typ)
         |> List.filter_map(~f=((label, field_ty)) =>
              Typ.is_consistent(ctx, ty_expect, field_ty)
                ? Some(
                    TyDiSuggestion.{
-                     content: name ++ "." ++ label,
+                     content: TyVar.written(name) ++ "." ++ label,
                      strategy: Exp(Common(FromCtx(field_ty))),
                    },
                  )
@@ -228,7 +229,8 @@ let bound_qualified_aps =
   List.concat_map(
     ~f=
       fun
-      | Ctx.VarEntry({ typ, name, _ }) when could_qualify(~prefix, name) =>
+      | Ctx.VarEntry({ typ, name, _ })
+          when could_qualify(~prefix, TyVar.written(name)) =>
         fields(ctx, typ)
         |> List.filter_map(~f=((label, field_ty: Typ.t)) =>
              switch (field_ty.term) {
@@ -238,11 +240,30 @@ let bound_qualified_aps =
                    && !Typ.is_consistent(ctx, ty_expect, field_ty) =>
                Some(
                  TyDiSuggestion.{
-                   content: name ++ "." ++ label ++ "(",
+                   content: TyVar.written(name) ++ "." ++ label ++ "(",
                    strategy: Exp(Common(FromCtxAp(ty_out))),
                  },
                )
-             | _ => None
+             | Unknown(_)
+             | Atom(_)
+             | DrvQuoteTy(_)
+             | Var(_)
+             | List(_)
+             | Arrow(_)
+             | Sum(_)
+             | Prod(_)
+             | ExplicitNonlabel
+             | Label(_)
+             | TupLabel(_)
+             | Parens(_)
+             | Projector(_)
+             | Rec(_)
+             | Poly(_)
+             | ProofOf(_)
+             | ProdProjection(_)
+             | ProdExtension(_)
+             | Sig(_)
+             | TypeMember(_) => None
              }
            )
       | _ => [],

@@ -183,25 +183,16 @@ jobs:
 
       - uses: ./.github/actions/setup-hazel-toolchain
 
-      # New QCheck draws per run (test/run_node.sh's default seed is fixed).
-      # From the run id, so a re-run keeps the seed and a counterexample fails
-      # again rather than being re-run away.
-      - name: Choose the QCheck seed
-        id: seed
-        run: |
-          seed=$(( GITHUB_RUN_ID % 2147483647 ))
-          echo "seed=$seed" >> "$GITHUB_OUTPUT"
-          printf 'QCheck seed `%s`; replay with `QCHECK_SEED=%s ./run_tests`.\n' \
-            "$seed" "$seed" >> "$GITHUB_STEP_SUMMARY"
-
       # Instrumented with bisect_ppx whenever coverage is uploaded, so Codecov
       # includes the Slow/QCheck paths that Fast checks skips. Not gated on the
       # ref: the planner reuses a successful Full tests check for the same
       # commit, so every run of it must produce the same coverage. Callers that
       # don't want the slowdown pass upload-coverage: false.
+      #
+      # QCheck draws from test/run_node.sh's fixed seed, so a red run is down to
+      # the change under test. Extended Tests tries new seeds.
       - name: Run tests
         env:
-          QCHECK_SEED: ${{ steps.seed.outputs.seed }}
           # An env var rather than inline ${{ }}: one step covers both modes.
           COVERAGE: ${{ inputs.upload-coverage }}
         run: |

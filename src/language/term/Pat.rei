@@ -40,3 +40,16 @@ let get_label: t => option(LabeledTuple.label);
 let bindings: Grammar.pat_t(IdTagged.IdTag.t) => Binding.s;
 let bound_vars: t => list(Var.t);
 let get_duplicate_bindings: t => list(Var.t);
+/* Whether a hole occurs in a binding position of the pattern: one a
+   variable could fill. Labels, constructors and annotations are not. */
+let has_hole_binder: t => bool;
+/* The function-definition sugar `f(args)`, curried `f(args)(more)` or
+   either with `: ret`: the name, the argument pattern of each application
+   and the return type. The name may carry an ascription. A nullary `f()`
+   carries `Id.nullary_ap_flag` on its argument tuple, replaced by a
+   deterministic id so the arguments are a well-formed pattern once they
+   become a function's. */
+let function_sugar: t => option((t, list(t), option(TermBase.Typ.t)));
+/* The pattern that names the binding: the function name for the sugar, the
+   pattern itself otherwise. */
+let binder: t => t;
