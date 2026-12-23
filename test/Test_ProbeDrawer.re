@@ -1067,6 +1067,104 @@ let tests = (
       },
     ),
     test_case(
+      "the moves of one press on the drawer's edge name one drag",
+      `Quick,
+      () => {
+        /* what each change set, and the drag it was part of */
+        let changes = ref([]);
+        let local = action => {
+          switch (
+            ProbeProj.action_of_sexp(ProbeProj.M.sexp_of_action(action))
+          ) {
+          | SetSizes({ rows, _ }) =>
+            changes := [(rows, DragStep.current^), ...changes^]
+          | _ => () /* this lists one action, whatever others there are */
+          };
+          Ui_effect.Ignore;
+        };
+        let edge =
+          view(~local, probe([tall_text(20)]), model_of("drawer")).below
+          |> Option.value_exn
+          |> H.unsafe_convert_exn
+          |> H.select_first_exn(~selector=".drawer-edge");
+        let number = n => js(Js_of_ocaml.Js.float(n));
+        let nothing = js(Js_of_ocaml.Js.wrap_callback(_ => ()));
+        /* a drawer of 15 rows, each 10px high without the page's specimen */
+        let box =
+          js(
+            Js_of_ocaml.Js.Unsafe.obj([|
+              ("top", number(0.)),
+              ("bottom", number(150.)),
+            |]),
+          );
+        let wrapper =
+          js(
+            Js_of_ocaml.Js.Unsafe.obj([|
+              (
+                "getBoundingClientRect",
+                js(Js_of_ocaml.Js.wrap_callback(() => box)),
+              ),
+            |]),
+          );
+        let element =
+          js(
+            Js_of_ocaml.Js.Unsafe.obj([|
+              ("closest", js(Js_of_ocaml.Js.wrap_callback(_ => wrapper))),
+              ("setPointerCapture", nothing),
+            |]),
+          );
+        let fire = (event, ~buttons, y) =>
+          H.trigger(
+            edge,
+            ~event_name=event,
+            ~extra_fields=[
+              ("currentTarget", element),
+              ("clientY", number(y)),
+              ("buttons", js(buttons)),
+              ("pointerId", js(1)),
+              ("preventDefault", nothing),
+              ("stopPropagation", nothing),
+            ],
+          );
+        let drag = ys => {
+          changes := [];
+          fire("onpointerdown", ~buttons=1, 150.);
+          List.iter(ys, ~f=fire("onpointermove", ~buttons=1));
+          fire("onpointerup", ~buttons=0, 0.);
+          fire("onpointermove", ~buttons=0, 20.);
+          let (rows, drags) = List.unzip(List.rev(changes^));
+          (rows, List.dedup_and_sort(drags, ~compare=Poly.compare));
+        };
+        let (rows, first) = drag([151., 120., 90.]);
+        check(
+          list(option(int)),
+          "a size for each move of a row or more",
+          [Some(12), Some(9)],
+          rows,
+        );
+        let (_, second) = drag([120.]);
+        check(
+          pair(int, int),
+          "one name for each",
+          (1, 1),
+          (List.length(first), List.length(second)),
+        );
+        check(
+          bool,
+          "each its own",
+          true,
+          !Poly.equal(first, second)
+          && List.for_all(first @ second, ~f=Option.is_some),
+        );
+        check(
+          bool,
+          "and none once released",
+          true,
+          Option.is_none(DragStep.current^),
+        );
+      },
+    ),
+    test_case(
       "the drawer reserves the rows of what it draws",
       `Quick,
       () => {
