@@ -1622,6 +1622,26 @@ let ptr_eq = (a: t, b: t): bool => {
   phys_equal(a, b) || go(a, b);
 };
 
+/* whether remolding [a] into [b] changed nothing: it keeps an unchanged
+   tile's record, under a new piece, and every piece that is no tile */
+let same_tiles = (a: t, b: t): bool => {
+  let same = (p: Piece.t, q: Piece.t) =>
+    switch (p, q) {
+    | (Tile(t), Tile(u)) => phys_equal(t, u)
+    | (Tile(_), Grout(_) | Secondary(_) | Projector(_))
+    | (Grout(_) | Secondary(_) | Projector(_), Tile(_)) => false
+    | (
+        Grout(_) | Secondary(_) | Projector(_),
+        Grout(_) | Secondary(_) | Projector(_),
+      ) =>
+      true
+    };
+  switch (List.for_all2(~f=same, a, b)) {
+  | Ok(same) => same
+  | Unequal_lengths => false
+  };
+};
+
 /* the same program, ids included: [ptr_eq] but through the tiles above a
    caret, which every move re-zips as new objects. Walks only where the
    two don't share objects */

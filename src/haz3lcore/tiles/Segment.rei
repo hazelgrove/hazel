@@ -20,6 +20,8 @@ let shape_affix:
   (Util.Aba.t(list(Secondary.t), Grout.t), Nib.Shape.t, t);
 /* [owed]: the delimiters unfinished forms around the segment still expect */
 let remold: (~shape: Nib.Shape.t=?, ~owed: list(Token.t)=?, t, Sort.t) => t;
+/* whether a remold of the first into the second changed nothing */
+let same_tiles: (t, t) => bool;
 let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
 let skel: (~sort: Sort.t=?, list(Piece.t)) => Skel.t;
 module Trim: {

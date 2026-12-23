@@ -2917,20 +2917,7 @@ let items_widened: ref(int) = ref(0); /* observability for tests */
    root sort. [item] so re-molded and regrouted, when that changes it */
 let remolded = (~sort: Sort.t, item: Segment.t): option(Segment.t) => {
   let r = Segment.remold(item, sort);
-  /* remold keeps an unchanged tile's record; a tile against a non-tile
-     at the same index is a change */
-  let same = (p: Piece.t, q: Piece.t) =>
-    switch (p, q) {
-    | (Tile(t), Tile(u)) => phys_equal(t, u)
-    | (Tile(_), Grout(_) | Secondary(_) | Projector(_))
-    | (Grout(_) | Secondary(_) | Projector(_), Tile(_)) => false
-    | (
-        Grout(_) | Secondary(_) | Projector(_),
-        Grout(_) | Secondary(_) | Projector(_),
-      ) =>
-      true
-    };
-  List.length(r) == List.length(item) && List.for_all2_exn(~f=same, item, r)
+  Segment.same_tiles(item, r)
     ? None
     : Some(Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave()), r));
 };

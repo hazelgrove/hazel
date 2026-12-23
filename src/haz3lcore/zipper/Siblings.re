@@ -20,8 +20,13 @@ let concat = (sibss: list(t)): t =>
   |> Tuple2.map_fst(~f=List.concat)
   |> Tuple2.map_snd(~f=List.concat);
 
-let remold = (~owed=[], (pre, _) as sibs: t, s: Sort.t): t =>
-  Segment.remold(~owed, zip(sibs), s) |> unzip(List.length(pre));
+/* [sibs] itself when nothing changes */
+let remold = (~owed=[], (pre, _) as sibs: t, s: Sort.t): t => {
+  let seg = zip(sibs);
+  let remolded = Segment.remold(~owed, seg, s);
+  Segment.same_tiles(seg, remolded)
+    ? sibs : unzip(List.length(pre), remolded);
+};
 
 let shapes = ((pre, suf): t) => {
   let s = Nib.Shape.concave();
