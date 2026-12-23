@@ -338,7 +338,10 @@ let rec expand_scope =
    survived rescan (still has its fresh ID) and no other piece was
    converted to take its original (id, shard_index), then it was
    merely shadowed by rescan's LIFO stack — not genuinely displaced.
-   Restore its original ID so reassembly can group it with its siblings. */
+   Restore its original ID so reassembly can group it with its siblings,
+   unless a later shard of the tile now stands before it: in
+   `hint o x end test a end`, where the tile took the first `end`, its `test`
+   is out of place, and Tile.reassemble fails on shards out of order. */
 let repair_fresh_ids =
     (fresh_map: Id.Map.t((Id.t, list(int))), siblings: Siblings.t)
     : Siblings.t =>
@@ -358,23 +361,37 @@ let repair_fresh_ids =
         ~init=ShardKeySet.empty,
         fst(siblings) @ snd(siblings),
       );
+    /* The shards seen so far, from left to right */
+    let seen = ref([]);
+    let follows_all_seen = (id, shards) =>
+      List.for_all(seen^, ~f=((seen_id, seen_shards)) =>
+        !Id.equal(seen_id, id) || compare(seen_shards, shards) < 0
+      );
     let repair =
       List.map(
         ~f=
           fun
-          | Piece.Tile(tile) =>
-            switch (Id.Map.find(fresh_map, tile.id)) {
-            | Some((original_id, shards))
-                when !Set.mem(stolen_originals, (original_id, shards)) =>
-              Piece.Tile({
-                ...tile,
-                id: original_id,
-              })
-            | _ => Piece.Tile(tile)
+          | Piece.Tile(tile) => {
+              let tile =
+                switch (Id.Map.find(fresh_map, tile.id)) {
+                | Some((original_id, shards))
+                    when
+                      !Set.mem(stolen_originals, (original_id, shards))
+                      && follows_all_seen(original_id, shards) => {
+                    ...tile,
+                    id: original_id,
+                  }
+                | Some(_)
+                | None => tile
+                };
+              seen := [(tile.id, tile.shards), ...seen^];
+              Piece.Tile(tile);
             }
           | (Piece.Grout(_) | Secondary(_) | Projector(_)) as piece => piece,
       );
-    Tuple2.map(siblings, ~f=repair);
+    let (pre, suf) = siblings;
+    let pre = repair(pre);
+    (pre, repair(suf));
   };
 
 /* The standard candidate-construction step over a flattened sibling scope:
