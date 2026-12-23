@@ -290,10 +290,12 @@ let newest_tvar_or_var =
 
 /* How many binders of types being walked are open in ctx (see
    Typ.open_binder): each is numbered by how many were open before it, so
-   the newest has the highest number. */
+   the newest has the highest number. The indexed tail has none: its types
+   are named by the builtin site. */
 let open_level = (ctx: t): int =>
-  List.find_map(
-    ~f=
+  lookup_first(
+    ctx,
+    ~entry=
       fun
       | TVarEntry({ name, _ }) =>
         switch (TyVar.site(name)) {
@@ -304,7 +306,8 @@ let open_level = (ctx: t): int =>
       | VarEntry(_)
       | ConstructorEntry(_)
       | LivelitEntry(_) => None,
-    ctx.entries,
+    ~index=_ =>
+    None
   )
   |> Option.value(~default=0);
 

@@ -2806,6 +2806,10 @@ let rec meet =
   | (_, ProdProjection(_)) => meet'(ty1, weak_head_normalize(ctx, ty2))
   | (ProdExtension(_), _) => meet'(weak_head_normalize(ctx, ty1), ty2)
   | (_, ProdExtension(_)) => meet'(ty1, weak_head_normalize(ctx, ty2))
+  /* Equal types are their own meet. Opening a binder rebuilds its body, and
+     so does closing it again, which most annotations would pay for. */
+  | (Rec(_), Rec(_))
+  | (Poly(_), Poly(_)) when fast_equal(ty1, ty2) => Some(ty2)
   | (Rec(tp1, body1), Rec(tp2, body2)) =>
     let tp = shared_binder(tp1, tp2);
     let o = open_binder(ctx, tp);
