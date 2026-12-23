@@ -746,6 +746,25 @@ let g = fun (y : T) -> y in
         },
       )
     ),
+    /* Only a variable casts the value: a label in a pattern is a name for the
+       entry, which the value need not have. */
+    test_case("labels beside a value that has none", `Quick, () =>
+      List.iter(
+        [
+          "let r1 : ? = (a=1, b=2) in let r2 : ? = (3, 4) in case [r1, r2] | (a=1, b=2) :: (a=x, b=y) :: _ => x | _ => 0 end",
+          "let r1 : ? = [(a=1, b=2)] in let r2 : ? = [(3, 4)] in case [r1, r2] | [[(a=1, b=2)], [(a=x, b=y)]] => x | _ => 0 end",
+          "type R = (a=Int, b=[R]) in let r1 : ? = (a=1, b=[]) in let r2 : ? = (3, []) in case [r1, r2] | [(_ : R), (a=x, b=y)] => x | _ => 0 end",
+          "type R(t) = (a=t, b=[R(t)]) in let r1 : ? = (a=1, b=[]) in let r2 : ? = (3, []) in case [r1, r2] | [(_ : R(Int)), (a=x, b=y)] => x | _ => 0 end",
+        ],
+        ~f=src =>
+        check(
+          string,
+          src,
+          "3",
+          printed_with_ascriptions(parse_and_evaluate(src)),
+        )
+      )
+    ),
     test_case("a constructor that a hole in the sum stands for", `Quick, () =>
       check(
         string,

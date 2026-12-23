@@ -1208,49 +1208,13 @@ let ascribe = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
 let ascribe_argument = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty_in: Typ.t): Exp.t =>
   Typ.is_more_precise(ctx, t, ty_in) ? d : ascribe(ctx, d, t, Some(ty_in));
 
-/* A pattern `p`, analyzed at [ty], for a value that is known to be of type [of_]
-   only: the value is cast first, unless [of_] says as much. The cast is on the
-   parts of a tuple pattern and not around it, as a label in it is a name for the
-   entry, which the value need not have. */
-let rec ascribe_pat = (ctx: Ctx.t, p: Pat.t, ~of_: Typ.t, ty: Typ.t): Pat.t => {
-  let head = ty => Typ.weak_head_normalize(ctx, ty).term;
-  let (term, rewrap) = Pat.unwrap(p);
-  switch (term, head(ty)) {
-  | (_, Unknown(_)) => p
-  | _ when Typ.is_more_precise(ctx, of_, ty) => p
-  | (Parens(p), _) => Parens(ascribe_pat(ctx, p, ~of_, ty)) |> rewrap
-  | (Projector(data, p), _) =>
-    Projector(data, ascribe_pat(ctx, p, ~of_, ty)) |> rewrap
-  | (TupLabel(label, p), TupLabel(_, ty)) =>
-    let of_ =
-      switch (head(of_)) {
-      | TupLabel(_, of_) => of_
-      /* It has no label. */
-      | _ => of_
-      };
-    TupLabel(label, ascribe_pat(ctx, p, ~of_, ty)) |> rewrap;
-  | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
-    let ofs =
-      switch (head(of_)) {
-      | Prod(ofs) when List.length(ofs) == List.length(tys) => ofs
-      /* Nothing is known of its entries. */
-      | _ => List.map(tys, ~f=_ => Unknown(Internal) |> Typ.temp)
-      };
-    Tuple(
-      List.map3_exn(ps, ofs, tys, ~f=(p, of_, ty) =>
-        ascribe_pat(ctx, p, ~of_, ty)
-      ),
-    )
-    |> rewrap;
-  /* It says something of the value that is not known. */
-  | _ =>
-    IdTagged.derived(
-      ~salt=elab_ascription_salt,
-      Pat.rep_id(p),
-      Asc(p, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Pat.term,
-    )
-  };
-};
+/* A pattern `p` whose value is first cast to [ty]. */
+let ascribe_pat = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
+  IdTagged.derived(
+    ~salt=elab_ascription_salt,
+    Pat.rep_id(p),
+    Asc(p, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Pat.term,
+  );
 
 /* Cast a branch `d`, of type `t`, to the type the branches meet at, `met`,
    so the value has it whichever branch runs. Where they do not meet, as

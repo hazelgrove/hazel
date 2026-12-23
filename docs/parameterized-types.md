@@ -435,6 +435,10 @@ the argument is cast when it is applied. At runtime a constructor ascribed a
 more precise type takes that type on: `None : Option(?)` at
 `Option(Int -> Int)` holds functions from there on.
 
+A variable in a pattern can be taken for more than is known of the value, by
+what is written beside it: in `[0, x]` against a `[?]`, `x` is an `Int`. The
+variable then casts the value. Nothing else in a pattern does.
+
 The inner `Constructor` node keeps its *polymorphic schema* as its type
 ascription, fully normalized so no alias names leak into the elab. For
 `Cons` the annotation is the `poly`-quantified form of the result sum

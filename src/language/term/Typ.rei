@@ -478,6 +478,7 @@ let get_sum_constructors: (Ctx.t, t) => option(sum_map);
 let is_syn: t => bool;
 /* Exactly Unknown(SynSwitch), without is_syn's look-through. */
 let is_syn_switch: t => bool;
+let is_unknown: t => bool;
 
 let is_ana_atom: t => option(Atom.cls);
 
