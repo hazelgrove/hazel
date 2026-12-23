@@ -1291,6 +1291,20 @@ let ex5 = list_of_mylist(x) in
         {|module Void = 1 in 2|},
       ),
       full_parser_test(
+        "Module binder named Unknown",
+        Fresh.Exp.(module_exp(Fresh.MPat.var("Unknown"), int(1), int(2))),
+        {|module Unknown = 1 in 2|},
+      ),
+      full_parser_test(
+        "Module item binder named Internal",
+        Fresh.Exp.(
+          module_([
+            Fresh.Mod.module_mod(Fresh.MPat.var("Internal"), int(1)),
+          ])
+        ),
+        {|{ module Internal = 1 }|},
+      ),
+      full_parser_test(
         "Module item binder with ascription",
         Fresh.Exp.(
           module_([
