@@ -102,7 +102,9 @@ let shows_why = (d: Exp.t): bool => {
           | term =>
             switch (term) {
             | Asc(_) => found := true
-            | Tuple(es) when List.exists(es, ~f=TupleEntry.label_unknown) =>
+            | Tuple(es)
+            | DeferredAp(_, es)
+                when List.exists(es, ~f=TupleEntry.label_unknown) =>
               found := true
             | Match(scrut, rules) =>
               let waits = ((p, _)) =>
@@ -3147,6 +3149,62 @@ let tests = (
           ~f=src => {
             let v = evaluate(snd(statics(parse_exp(src))));
             check(bool, src ++ " gives " ++ show(v), true, is_call(v));
+          },
+        );
+      },
+    ),
+    /* 2782/F145: the hole was given a label, by which the rest was placed or
+       cast: the first gave a value, and the others failed, or put one label into
+       another. With the label written in they give a value. */
+    test_case(
+      "A partial application with a label hole waits for the label",
+      `Quick,
+      () => {
+        let sub = "let sub = fun (a=x : Int, b=y : Int) -> x - y in ";
+        List.iter(
+          [
+            ("let f = fun (p : (?, ?)) -> p in f(1, ?=_)(2)", ["b"]),
+            (sub ++ "sub(a=1, ?=_)(b=2)", ["b"]),
+            (sub ++ "sub(a=1, ?=_)(2)", ["b"]),
+            (
+              "let f = fun (a=x : Int, ?=y : Int) -> x + y in f(a=1, _)(b=2)",
+              ["b"],
+            ),
+            (sub ++ "sub(?=1, _)(a=3)", ["b"]),
+            (sub ++ "sub(?=1, _)(3)", ["a", "b"]),
+            (sub ++ "let g : ? = sub(?=1, _) in g(3)", ["a", "b"]),
+          ],
+          ~f=((src, labels)) => {
+            switch (result(src)) {
+            | None => failf("`%s` has errors", src)
+            | Some(v) =>
+              let rec waits = v =>
+                switch (Exp.strip_wrappers(v).term) {
+                | Asc(v, _) => waits(v)
+                | Ap(_, { term: DeferredAp(_), _ }, arg) =>
+                  Option.is_some(same_value(~holes=false, arg, arg))
+                | _ => false
+                };
+              check(bool, src ++ " gives " ++ show(v), true, waits(v));
+            };
+            List.iter(
+              labels,
+              ~f=label => {
+                let filled =
+                  Str.global_replace(
+                    Str.regexp_string("?="),
+                    label ++ "=",
+                    src,
+                  );
+                switch (result(filled)) {
+                | None => failf("`%s` has errors", filled)
+                | Some(v) =>
+                  if (Option.is_none(same_value(~holes=false, v, v))) {
+                    failf("`%s` gives %s", filled, show(v));
+                  }
+                };
+              },
+            );
           },
         );
       },

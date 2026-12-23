@@ -84,11 +84,14 @@ type partial_application = {
   placed: list((TupleEntry.t(Typ.t), TupleEntry.t(Exp.t))),
   /* The type of the rest: the deferrals in the order written, each with its
      parameter's name. f(c=_, 2, _) of (a=Int, b=Int, c=Int) takes
-     (c=Int, b=Int). */
+     (c=Int, b=Int). A label that is still a hole, of an argument, of a deferral
+     or of the parameter a deferral is for, says nothing yet: the type is
+     unknown then. */
   left: Typ.t,
   /* What the rest is cast to when it comes: `left`, but a single argument is put
-     into the tuple of its label also where `left` has none. */
-  takes: Typ.t,
+     into the tuple of its label also where `left` has none. None while a label is
+     a hole: the application then waits, as a call with such a label does. */
+  takes: option(Typ.t),
 };
 /* The partial application of a function with these fields, where `ana` is
    expected. The rest has no labels where a function of arguments without labels
@@ -102,8 +105,8 @@ let partial_application:
     list(TupleEntry.t(Exp.t))
   ) =>
   partial_application;
-/* Its elaboration, cast to its own type, so that the rest is cast to that
-   wherever it comes from. No other cast takes this one off. */
+/* Its elaboration, cast to its own type, if it takes the rest, so that this is
+   cast to that wherever it comes from. No other cast takes this one off. */
 let ascribe_partial_application:
   (Ctx.t, ~ty_out: Typ.t, partial_application, Exp.t) => Exp.t;
 /* Match a tuple's entries with the tuple type it is expected to be: the

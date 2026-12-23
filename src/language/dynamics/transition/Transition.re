@@ -890,6 +890,10 @@ module Transition = (EV: EV_MODE) => {
             | None => Indet
             };
           }
+        /* Where the arguments go is not known before the label is. */
+        | DeferredAp(_, d4s)
+            when List.exists(d4s, ~f=TupleEntry.label_unknown) =>
+          Indet
         | DeferredAp(d3, d4s) =>
           let d4s = Exp.number_deferrals(d4s);
           let n_left =
