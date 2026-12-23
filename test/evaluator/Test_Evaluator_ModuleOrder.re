@@ -763,7 +763,8 @@ let rec program = (g, n, scope: scope): string =>
       let (x1, k) = (sprintf("m%d", fresh(g)), sprintf("k%d", fresh(g)));
       let (inside, inner) = block(scope);
       let (text, ms) = exported(g, ~outer=scope, inner);
-      let number = value(g, inner, Int);
+      /* Beside a module, a value of a type of it is of an unknown one. */
+      let number = sprintf("(%s : Int)", value(g, inner, Int));
       sprintf("let (%s, %s) = (%s(%s, %s)) in ", x1, k, inside, text, number)
       ++ rest([Module(x1, outside(g, ~outer=scope, ms)), Value(k, Int)]);
     | 5 =>
