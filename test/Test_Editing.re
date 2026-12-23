@@ -7712,9 +7712,6 @@ let bracket_in_cell = (~tag: string, program: string): unit => {
 /* Whether the (single) projector in the zipper reports a hidden-syntax
  * error via its chrome: some error is shown at the projector
  * (ErrorSites.located, as ProjectorView.Model.mk decides). */
-/* TEMPORARY diagnostics */
-let last_chrome_flags = ref("");
-
 let projector_has_hidden_error =
     (~settings=default_settings, z: Zipper.t): bool => {
   let rec find_pr = (seg: Segment.t): option(Base.projector) =>
@@ -7735,64 +7732,26 @@ let projector_has_hidden_error =
   let statics =
     CachedStatics.init_from_term(~settings, ~is_dynamic_term=true, term);
   let measured = CachedSyntax.measured(CachedSyntax.init(z));
-  let flagged =
-    List.filter(statics.error_ids, ~f=id =>
+  /* An error at a splice, or under one, is in a cell, which the cell's
+     own editor shows: since dev's merge (fffd4d914e) a cell's term can
+     share the splice's id, which the main editor never measures, so
+     located walks past it to the projector. */
+  let splice_ids = List.map(splices_of(z), ~f=(s: Base.splice) => s.id);
+  let in_cell = id =>
+    List.exists(
+      [id, ...Language.Statics.Map.ancestors_of(id, statics.info_map)],
+      ~f=a =>
+      List.mem(splice_ids, a, ~equal=Id.equal)
+    );
+  List.exists(statics.error_ids, ~f=id =>
+    !in_cell(id)
+    && (
       switch (ErrorSites.located(~info_map=statics.info_map, ~measured, id)) {
       | Some(shown) => Id.equal(shown, pr.id)
       | None => false
       }
-    );
-  /* TEMPORARY diagnostics: what flags the chrome. */
-  last_chrome_flags := "";
-  List.iter(flagged, ~f=id =>
-    switch (Language.Statics.Map.lookup(id, statics.info_map)) {
-    | Some(ci) =>
-      last_chrome_flags :=
-        last_chrome_flags^
-        ++ " FLAG "
-        ++ Id.show(id)
-        ++ " "
-        ++ Haz3lcore.ErrorPrint.term_string_of(ci)
-        ++ " :: "
-        ++ String.concat(
-             ~sep=",",
-             List.map(~f=Language.Mark.show, Language.Info.marks_of(ci)),
-           )
-        ++ " self_measured="
-        ++ Bool.to_string(
-             Option.is_some(Measured.find_opt_by_id(id, measured)),
-           )
-        ++ " ancestors="
-        ++ String.concat(
-             ~sep=";",
-             List.map(
-               Language.Statics.Map.ancestors_of(id, statics.info_map),
-               ~f=a =>
-               Id.show(a)
-               ++ (
-                 Option.is_some(Measured.find_opt_by_id(a, measured))
-                   ? "(m)" : ""
-               )
-               ++ (
-                 switch (Language.Statics.Map.lookup(a, statics.info_map)) {
-                 | Some(ai) =>
-                   ":" ++ Haz3lcore.ErrorPrint.term_string_of(ai)
-                 | None => ":?"
-                 }
-               )
-             ),
-           )
-        ++ " splices="
-        ++ String.concat(
-             ~sep=";",
-             List.map(splices_of(z), ~f=(sp: Base.splice) =>
-               Id.show(sp.id)
-             ),
-           )
-    | None => last_chrome_flags := last_chrome_flags^ ++ " FLAG none"
-    }
+    )
   );
-  !List.is_empty(flagged);
 };
 
 let table_decoration_tests = [
@@ -7875,8 +7834,7 @@ let table_decoration_tests = [
         );
       Alcotest.check(
         Alcotest.bool,
-        "in-splice errors are reported in the cell, not on the chrome"
-        ++ last_chrome_flags^,
+        "in-splice errors are reported in the cell, not on the chrome",
         false,
         projector_has_hidden_error(z),
       );

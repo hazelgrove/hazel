@@ -115,7 +115,10 @@ let make_problem_context =
     | Some([]) => []
     | Some(marks) =>
       Statics.Map.ancestors_of(id, info_map)
-      |> List.filter(~f=inherits_marks(marks))
+      /* A term can share its id with the node around it (dev's MakeTerm
+         gives a kid its host's root tile ids), so its own id can be
+         among its ancestors: never drop the term itself. */
+      |> List.filter(~f=a => !Id.equal(a, id) && inherits_marks(marks, a))
     };
   /* The innermost id of a chain owns the mark; the wrappers above it are
      the ones to drop. */
