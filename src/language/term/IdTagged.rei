@@ -260,10 +260,20 @@ module FreshGrammar: {
       (~ann: IdTag.t=?, Grammar.projector_data, Grammar.exp_t(IdTag.t)) =>
       Grammar.exp_t(IdTag.t);
     let cons:
-      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
+      (
+        ~ann: IdTag.t=?,
+        ~ty: Grammar.typ_t(IdTag.t)=?,
+        Grammar.exp_t(IdTag.t),
+        Grammar.exp_t(IdTag.t)
+      ) =>
       Grammar.exp_t(IdTag.t);
     let list_concat:
-      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
+      (
+        ~ann: IdTag.t=?,
+        ~ty: Grammar.typ_t(IdTag.t)=?,
+        Grammar.exp_t(IdTag.t),
+        Grammar.exp_t(IdTag.t)
+      ) =>
       Grammar.exp_t(IdTag.t);
     let un_op:
       (~ann: IdTag.t=?, Operators.op_un, Grammar.exp_t(IdTag.t)) =>

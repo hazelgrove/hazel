@@ -1373,7 +1373,7 @@ let decide =
         let hint_id = IdTagged.rep_id(hint);
         let body_id = IdTagged.rep_id(body);
         get_message(HintedTestExp.tests(~hint_id, ~body_id));
-      | Cons(hd, tl) =>
+      | Cons(hd, tl, _) =>
         let hd_id = IdTagged.rep_id(hd);
         let tl_id = IdTagged.rep_id(tl);
         get_message(ListExp.listcons(~hd_id, ~tl_id));
@@ -1381,7 +1381,7 @@ let decide =
         let x_id = IdTagged.rep_id(x);
         let y_id = IdTagged.rep_id(y);
         get_message(TupleExp.tuple_extensions(~x_id, ~y_id));
-      | ListConcat(xs, ys) =>
+      | ListConcat(xs, ys, _) =>
         let xs_id = IdTagged.rep_id(xs);
         let ys_id = IdTagged.rep_id(ys);
         get_message(ListExp.listconcats(~xs_id, ~ys_id));

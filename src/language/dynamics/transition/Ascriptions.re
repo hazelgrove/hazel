@@ -411,15 +411,15 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           ListLit((ds', ty)) |> DHExp.fresh,
         ),
       );
-    | (Cons(d1, d2), List(ty)) =>
+    | (Cons(d1, d2, ty0), List(ty)) =>
       let d1' = recur(Asc(d1, ty) |> DHExp.fresh);
       let d2' = recur(Asc(d2, t) |> DHExp.fresh);
-      phys_equal(d1', d1) && phys_equal(d2', d2)
+      phys_equal(d1', d1) && phys_equal(d2', d2) && Typ.fast_equal(ty0, ty)
         ? Some(e)
         : Some(
             IdTagged.fast_copy(
               DHExp.rep_id(e),
-              Cons(d1', d2') |> DHExp.fresh,
+              Cons(d1', d2', ty) |> DHExp.fresh,
             ),
           );
     | (TypFun(tp, body, name), Poly(tp', t')) =>
@@ -528,13 +528,14 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | Undefined(_)
       | Defined(_) => None
       }
-    | (ListConcat(d1, d2), List(_)) =>
+    | (ListConcat(d1, d2, _), List(ty)) =>
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
           ListConcat(
             recur(Asc(d1, t) |> DHExp.fresh),
             recur(Asc(d2, t) |> DHExp.fresh),
+            ty,
           )
           |> DHExp.fresh,
         ),
@@ -622,3 +623,9 @@ let rec transition_multiple = (d: DHExp.t): DHExp.t => {
 /* The value `d`, cast to `t`. */
 let cast = (d: DHExp.t, t: Typ.t): DHExp.t =>
   has_type(d, t) ? d : transition_multiple(Asc(d, t) |> DHExp.fresh);
+
+/* The elements `ds` of a list that carries `from`, cast to `ty`. */
+let cast_elements =
+    (ds: list(DHExp.t), ~from: Typ.t, ty: Typ.t): list(DHExp.t) =>
+  is_unknown(ty) || Typ.fast_equal(from, ty)
+    ? ds : List.map(ds, ~f=cast(_, ty));

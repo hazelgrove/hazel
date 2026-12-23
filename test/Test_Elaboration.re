@@ -77,7 +77,7 @@ let adt_node_ids = exp => {
       go(t);
       go(f);
     | BinOp(_, e1, e2)
-    | Cons(e1, e2)
+    | Cons(e1, e2, _)
     | TupleExtension(e1, e2)
     | Dot(e1, e2) =>
       go(e1);
@@ -1175,8 +1175,9 @@ x
   let list_concat_uexp: Exp.t =
     Exp.(
       list_concat(
-        list_lit([int(1), int(2)]),
-        list_lit([int(3), int(4)]),
+        ~ty=Language.Typ.unsettled,
+        list_lit(~ty=Language.Typ.unsettled, [int(1), int(2)]),
+        list_lit(~ty=Language.Typ.unsettled, [int(3), int(4)]),
       )
     );
   let list_concat_menhir = () =>

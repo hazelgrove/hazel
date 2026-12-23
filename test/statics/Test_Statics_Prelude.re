@@ -321,6 +321,17 @@ let annotated_tree_test =
             ...e,
             term: (ListLit((es, Typ.unsettled)): TermBase.exp_term),
           })
+        | Cons(hd, tl, _) =>
+          continue({
+            ...e,
+            term: (Cons(hd, tl, Typ.unsettled): TermBase.exp_term),
+          })
+        | ListConcat(e1, e2, _) =>
+          continue({
+            ...e,
+            term: (ListConcat(e1, e2, Typ.unsettled): TermBase.exp_term),
+          })
+        /* Any other form makes no list. */
         | _ => continue(e)
         };
       TermBase.Exp.map_term(~f_exp, fresh(syntax));

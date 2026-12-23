@@ -666,17 +666,17 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
       // Indeterminant forms
 
       // List operations
-      | Cons(e1, e2) =>
+      | Cons(e1, e2, t) =>
         handle_op_indet(
           ~cost=4, // " :: "
-          ~make_term=(e1', e2') => Cons(e1', e2'),
+          ~make_term=(e1', e2') => Cons(e1', e2', t),
           e1,
           e2,
         )
-      | ListConcat(e1, e2) =>
+      | ListConcat(e1, e2, t) =>
         handle_op_indet(
           ~cost=3, // " @ "
-          ~make_term=(e1', e2') => ListConcat(e1', e2'),
+          ~make_term=(e1', e2') => ListConcat(e1', e2', t),
           e1,
           e2,
         )

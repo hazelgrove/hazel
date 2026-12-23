@@ -51,7 +51,7 @@ let rec find_in_let =
       EmptyHole | Wild | Invalid(_) | MultiHole(_) | Atom(_) | Label(_) |
       ListLit(_) |
       Constructor(_) |
-      Cons(_, _) |
+      Cons(_) |
       Ap(_, _) |
       ExplicitNonlabel,
       _,
@@ -91,9 +91,9 @@ let rec find_fn = (name: string, uexp: Exp.t, l: list(Exp.t)): list(Exp.t) => {
   | Ap(_, u1, u2)
   | Dot(u1, u2)
   | Seq(u1, u2)
-  | Cons(u1, u2)
+  | Cons(u1, u2, _)
   | TupleExtension(u1, u2)
-  | ListConcat(u1, u2)
+  | ListConcat(u1, u2, _)
   | BinOp(_, u1, u2) => l |> find_fn(name, u1) |> find_fn(name, u2)
   | If(u1, u2, u3) =>
     l |> find_fn(name, u1) |> find_fn(name, u2) |> find_fn(name, u3)
@@ -247,9 +247,9 @@ let rec var_mention = (name: string, uexp: Exp.t): bool => {
   | Ap(_, u1, u2)
   | Dot(u1, u2)
   | Seq(u1, u2)
-  | Cons(u1, u2)
+  | Cons(u1, u2, _)
   | TupleExtension(u1, u2)
-  | ListConcat(u1, u2)
+  | ListConcat(u1, u2, _)
   | BinOp(_, u1, u2) => var_mention(name, u1) || var_mention(name, u2)
   | DeferredAp(u1, us) =>
     var_mention(name, u1) || List.exists(~f=var_mention(name), us)
@@ -350,9 +350,9 @@ let rec var_applied = (name: string, uexp: Exp.t): bool => {
       String.equal(x, name) ? true : List.exists(~f=var_applied(name), us)
     | _ => List.exists(~f=var_applied(name), us)
     }
-  | Cons(u1, u2)
+  | Cons(u1, u2, _)
   | Seq(u1, u2)
-  | ListConcat(u1, u2)
+  | ListConcat(u1, u2, _)
   | Dot(u1, u2)
   | TupleExtension(u1, u2)
   | BinOp(_, u1, u2) => var_applied(name, u1) || var_applied(name, u2)
@@ -458,9 +458,9 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
   | DeferredAp(fn, args) =>
     tail_check(name, Ap(Forward, fn, Tuple(args) |> Exp.fresh) |> Exp.fresh)
   | Seq(u1, u2) => var_mention(name, u1) ? false : tail_check(name, u2)
-  | Cons(u1, u2)
+  | Cons(u1, u2, _)
   | TupleExtension(u1, u2)
-  | ListConcat(u1, u2)
+  | ListConcat(u1, u2, _)
   | Dot(u1, u2)
   | BinOp(_, u1, u2) => !(var_mention(name, u1) || var_mention(name, u2))
   | If(u1, u2, u3) =>

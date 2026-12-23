@@ -1137,14 +1137,22 @@ module Transition = (EV: EV_MODE) => {
         kind: TupleExtension,
         is_value: true,
       });
-    | Cons(d1, d2) =>
-      let. _ = otherwise(env, (d1, d2) => Cons(d1, d2) |> rewrap)
-      and. d1' = req_final(req(env), d1 => Cons1(d1, d2) |> wrap_ctx, d1)
-      and. d2' = req_final(req(env), d2 => Cons2(d1, d2) |> wrap_ctx, d2);
+    | Cons(d1, d2, ty) =>
+      let. _ = otherwise(env, (d1, d2) => Cons(d1, d2, ty) |> rewrap)
+      and. d1' =
+        req_final(req(env), d1 => Cons1(d1, d2, ty) |> wrap_ctx, d1)
+      and. d2' =
+        req_final(req(env), d2 => Cons2(d1, d2, ty) |> wrap_ctx, d2);
       switch (Unboxing.unbox(ListLit, d2')) {
-      | Matches((ds, ty)) =>
+      /* The new list has the type statics gives it. The other list may carry
+         one that says more, which the head need not have. */
+      | Matches((ds, from)) =>
         Step({
-          expr: list_lit(~ty, [d1', ...ds]),
+          expr:
+            list_lit(
+              ~ty,
+              [d1', ...Ascriptions.cast_elements(ds, ~from, ty)],
+            ),
           side_effects: [],
           kind: ListCons,
           is_value: true,
@@ -1152,21 +1160,21 @@ module Transition = (EV: EV_MODE) => {
       | DoesNotMatch => Indet
       | IndetMatch => Constructor // Treat list cons with indet tail as constructors
       };
-    | ListConcat(d1, d2) =>
-      let. _ = otherwise(env, (d1, d2) => ListConcat(d1, d2) |> rewrap)
+    | ListConcat(d1, d2, ty) =>
+      let. _ = otherwise(env, (d1, d2) => ListConcat(d1, d2, ty) |> rewrap)
       and. d1' =
-        req_final(req(env), d1 => ListConcat1(d1, d2) |> wrap_ctx, d1)
+        req_final(req(env), d1 => ListConcat1(d1, d2, ty) |> wrap_ctx, d1)
       and. d2' =
-        req_final(req(env), d2 => ListConcat2(d1, d2) |> wrap_ctx, d2);
+        req_final(req(env), d2 => ListConcat2(d1, d2, ty) |> wrap_ctx, d2);
       let-unbox (ds1, ty1) = (ListLit, d1');
       let-unbox (ds2, ty2) = (ListLit, d2');
-      /* The type all the elements were cast to. Elaboration casts both lists
-         to one, unless it marks that they have none; they can differ in a
-         builtin's body too, which is not elaborated. */
-      let ty =
-        Typ.fast_equal(ty1, ty2) ? ty1 : Unknown(Internal) |> Typ.temp;
       Step({
-        expr: list_lit(~ty, ds1 @ ds2),
+        expr:
+          list_lit(
+            ~ty,
+            Ascriptions.cast_elements(ds1, ~from=ty1, ty)
+            @ Ascriptions.cast_elements(ds2, ~from=ty2, ty),
+          ),
         side_effects: [],
         kind: ListConcat,
         is_value: true,

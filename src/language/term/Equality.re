@@ -450,11 +450,16 @@ let equality =
         };
       exp'(e1, e2) && match_rules(rs1, rs2);
     | (Match(_, _), _) => false
-    | (Cons(e11, e12), Cons(e21, e22)) => exp'(e11, e21) && exp'(e12, e22)
-    | (Cons(_, _), _) => false
-    | (ListConcat(e11, e12), ListConcat(e21, e22)) =>
-      exp'(e11, e21) && exp'(e12, e22)
-    | (ListConcat(_, _), _) => false
+    | (Cons(e11, e12, t1), Cons(e21, e22, t2)) =>
+      exp'(e11, e21)
+      && exp'(e12, e22)
+      && (ignore_list_types || typ'(t1, t2))
+    | (Cons(_), _) => false
+    | (ListConcat(e11, e12, t1), ListConcat(e21, e22, t2)) =>
+      exp'(e11, e21)
+      && exp'(e12, e22)
+      && (ignore_list_types || typ'(t1, t2))
+    | (ListConcat(_), _) => false
     | (ProofObject(e1), ProofObject(e2)) => exp'(e1, e2)
     | (ProofObject(_), _) => false
     | (Module(items1), Module(items2)) =>

@@ -207,14 +207,14 @@ let rec match_exp =
   // Note: This code should never be called with closures
   | (Closure(_, e1), Closure(_, e2)) => match_exp(alphas, ctx, e1, e2)
   | (Closure(_, _), _) => None
-  | (Cons(e1, e2), Cons(e3, e4)) =>
+  | (Cons(e1, e2, _), Cons(e3, e4, _)) =>
     let* ctx = match_exp(alphas, ctx, e1, e3);
     match_exp(alphas, ctx, e2, e4);
-  | (Cons(_, _), _) => None
-  | (ListConcat(e1, e2), ListConcat(e3, e4)) =>
+  | (Cons(_), _) => None
+  | (ListConcat(e1, e2, _), ListConcat(e3, e4, _)) =>
     let* ctx = match_exp(alphas, ctx, e1, e3);
     match_exp(alphas, ctx, e2, e4);
-  | (ListConcat(_, _), _) => None
+  | (ListConcat(_), _) => None
   | (UnOp(op1, e1), UnOp(op2, e2)) when op1 == op2 =>
     match_exp(alphas, ctx, e1, e2)
   | (UnOp(_, _), _) => None
@@ -304,7 +304,7 @@ and match_pat = (pat_r: Pat.t, pat: Pat.t): option(alphas) =>
     let* alphas1 = match_pat(x1, y1);
     let* alphas2 = match_pat(x2, y2);
     Some(alphas1 @ alphas2);
-  | (Cons(_, _), _) => None
+  | (Cons(_), _) => None
   | (Tuple(xs), Tuple(ys)) when List.length(xs) == List.length(ys) =>
     OptUtil.fold_left_opt(
       (alphas, (x, y)) =>

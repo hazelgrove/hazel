@@ -147,7 +147,7 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
   | (ListLitn(_), ListLit(_)) => DoesNotMatch
   /* A cons final form is always indet, so either does NOT match or indet matches with a listliteral*/
   | (ListLitn(0), Cons(_)) => DoesNotMatch // Cons is not an empty list
-  | (ListLitn(n), Cons(x, xs)) =>
+  | (ListLitn(n), Cons(x, xs, _)) =>
     let* tail = unbox(ListLitn(n - 1), xs);
     Matches([x, ...tail]);
   | (ListLit, Cons(_)) => IndetMatch // Without length of ListLit we cannot know
@@ -155,7 +155,7 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
   | (Cons, ListLit(([x, ...xs], ty))) =>
     Matches((x, ListLit((xs, ty)) |> DHExp.fresh))
   | (Cons, ListLit(([], _))) => DoesNotMatch
-  | (Cons, Cons(x, xs)) => Matches((x, xs))
+  | (Cons, Cons(x, xs, _)) => Matches((x, xs))
   /* Tuples  */
   | (Tuple(n), Tuple(t)) when List.length(t) == n => Matches(t)
   | (Tuple(_), Tuple(_)) => IndetMatch

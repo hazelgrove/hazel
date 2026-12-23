@@ -149,30 +149,64 @@ let rec exp = (~size: int, ty: ty, rs): string => {
   };
 };
 
-/* The lists in `value` with an element that disagrees with the type carried.
-   Each is looked at by itself: in a stuck form, statics gives a list the type
-   that the form expects. */
-let bad_lists = (value: Exp.t): list(Exp.t) => {
+/* The law of what a list carries: a cast to it leaves each element as it is.
+   Evaluation takes this on trust, and skips the cast. What a list inside an
+   element carries may say more, as a value may, and the cast gives it another
+   type. A function is not seen into: a cast wraps it. Any `?` is the same. */
+let passes = (e: Exp.t, ty: Typ.t): bool => {
+  let plain = e => {
+    let f_exp = (continue, e: Exp.t) =>
+      switch (e.term) {
+      | Fun(_)
+      | TypFun(_)
+      | BuiltinFun(_)
+      | FixF(_)
+      | Closure(_) => Exp.fresh(Undefined)
+      /* Any other form is data, or holds it. */
+      | _ => continue(e)
+      };
+    let f_typ = (continue, ty: Typ.t) =>
+      switch (ty.term) {
+      | Unknown(_) => Typ.temp(Unknown(Internal))
+      /* Any other type is what its parts are. */
+      | _ => continue(ty)
+      };
+    TermBase.Exp.map_term(~f_exp, ~f_typ, e);
+  };
+  Exp.fast_equal_ignoring_list_types(
+    plain(Ascriptions.cast(e, ty)),
+    plain(e),
+  );
+};
+
+/* The lists in `e`, a program on its way or its value, that break the law with
+   an element that is a value. */
+let bad_lists = (e: Exp.t): list(Exp.t) => {
   let found = ref([]);
-  let bad = (list: Exp.t, es, ty) => {
-    let (info_map, _) = StandaloneProgram.statics_and_elab(list);
-    !
-      List.for_all(es, ~f=e =>
-        switch (Statics.Map.ty_of(Exp.rep_id(e), info_map)) {
-        | Some(elem_ty) => Typ.is_consistent(Ctx.empty, elem_ty, ty)
-        | None => false
-        }
-      );
-  };
-  let f_exp = (continue, e: Exp.t) => {
-    switch (e.term) {
-    | ListLit((es, ty)) when bad(e, es, ty) => found := [e, ...found^]
-    /* Any other form carries no element type. */
-    | _ => ()
+  let is_final = (e: Exp.t) =>
+    switch (ValueChecker.check_value(Builtins.env_init, e)) {
+    | Value
+    | Indet => true
+    | Expr => false
     };
-    continue(e);
-  };
-  ignore(TermBase.Exp.map_term(~f_exp, value): Exp.t);
+  let f_exp = (continue, e: Exp.t) =>
+    switch (e.term) {
+    /* What is under a binder has not run. */
+    | Fun(_)
+    | TypFun(_)
+    | FixF(_)
+    | Closure(_)
+    | Let(_)
+    | Match(_) => e
+    | ListLit((es, ty)) =>
+      if (List.exists(es, ~f=e => is_final(e) && !passes(e, ty))) {
+        found := [e, ...found^];
+      };
+      continue(e);
+    /* Any other form carries no element type. */
+    | _ => continue(e)
+    };
+  ignore(TermBase.Exp.map_term(~f_exp, e): Exp.t);
   found^;
 };
 
@@ -296,7 +330,102 @@ let cast_often = (rs): string => {
   );
 };
 
-let random = (~speed_level, ~count, name) =>
+/* Every list on the way to the value of `src` keeps the law too. */
+let keeps_law = (src: string): bool => {
+  let (info_map, elab) = StandaloneProgram.statics_and_elab(parse(src));
+  let rec go = (~fuel, e) =>
+    switch (bad_lists(e)) {
+    | [bad, ..._] =>
+      QCheck.Test.fail_reportf(
+        "an element does not pass the type its list carries: %s\nin: %s\nof: %s",
+        QCheck_Util.show_core_exp(bad),
+        QCheck_Util.show_core_exp(e),
+        src,
+      )
+    | [] when fuel == 0 => true
+    | [] =>
+      switch (
+        EvaluatorStep.get_status(
+          ~settings=CoreSettings.on,
+          e,
+          Builtins.env_init,
+        )
+      ) {
+      | AutoStep(step)
+      | AvailableSteps([step, ..._]) =>
+        switch (EvaluatorStep.take_step(step)) {
+        | Some(e) => go(~fuel=fuel - 1, e)
+        | None => true
+        }
+      | AvailableSteps([]) => true
+      }
+    };
+  switch (Haz3lcore.ErrorPrint.all(info_map)) {
+  | [_, ..._] => QCheck.assume_fail()
+  | [] =>
+    go(~fuel=60, elab) && go(~fuel=0, Test_Evaluator_Prelude.evaluate(elab))
+  };
+};
+
+/* `v :: vs` and `vs @ us` of values that were made at any types. The step gives
+   the type it is told, not one that a list came with. */
+let steps_lawfully = ((v, (vs, us), ty)): bool => {
+  open IdTagged.FreshGrammar;
+  let value = src =>
+    Test_Evaluator_Prelude.evaluate(
+      snd(StandaloneProgram.statics_and_elab(parse(src))),
+    );
+  let ty = Test_Statics_Prelude.parse_typ(print_ty(ty));
+  let keeps = (what, e) => {
+    let list = Test_Evaluator_Prelude.evaluate(e);
+    switch (list.term) {
+    | ListLit((_, ty'))
+        when
+          Language.Typ.fast_equal(ty, ty') && List.is_empty(bad_lists(list)) =>
+      true
+    /* Another type, or not a list, of two lists. */
+    | _ =>
+      QCheck.Test.fail_reportf(
+        "%s gives %s",
+        what,
+        QCheck_Util.show_core_exp(list),
+      )
+    };
+  };
+  let (vs, us) = (value(vs), value(us));
+  keeps("::", Exp.cons(~ty, Ascriptions.cast(value(v), ty), vs))
+  && keeps("@", Exp.list_concat(~ty, vs, us));
+};
+let random_steps = (~speed_level, ~count, name) =>
+  QCheck_alcotest.to_alcotest(
+    ~speed_level,
+    QCheck.Test.make(
+      ~name,
+      ~count,
+      QCheck.make(
+        rs => {
+          let any = () => exp(~size=1, random_ty(rs), rs);
+          /* As it is written, so that it is a list whatever is in it. */
+          let list = () => {
+            let ty = random_ty(~depth=1, rs);
+            Printf.sprintf(
+              "([%s, %s] : [%s])",
+              Printf.sprintf("(%s : ?)", exp(~size=0, ty, rs)),
+              Printf.sprintf("(%s : ?)", any()),
+              print_ty(less(ty, rs)),
+            );
+          };
+          (any(), (list(), list()), random_ty(rs));
+        },
+        ~print=
+          ((v, (vs, us), ty)) =>
+            String.concat(~sep="\n", [v, vs, us, print_ty(ty)]),
+      ),
+      steps_lawfully,
+    ),
+  );
+
+let random = (~holds=keeps_type, ~speed_level, ~count, name) =>
   QCheck_alcotest.to_alcotest(
     ~speed_level,
     QCheck.Test.make(
@@ -308,7 +437,7 @@ let random = (~speed_level, ~count, name) =>
           exp(~size=1 + below(4, rs), List(random_ty(~depth=1, rs)), rs),
         ~print=Fn.id,
       ),
-      keeps_type,
+      holds,
     ),
   );
 
@@ -360,6 +489,13 @@ let random_casts = (~speed_level, ~count, name) =>
 let one = src =>
   Alcotest.test_case(src, `Quick, () =>
     Alcotest.(check(bool, "keeps its type", true, keeps_type(src)))
+  );
+
+/* What goes wrong before the step is not for it to mend: such a list carries
+   more than statics says, or its elements were not cast. */
+let lawful = src =>
+  Alcotest.test_case(src, `Quick, () =>
+    Alcotest.(check(bool, "keeps the law", true, keeps_law(src)))
   );
 
 let tests = (
@@ -463,11 +599,47 @@ let ys = ("a" : ?) :: xs in ys : [Int] end|},
     one({|case ([0, "a"] : [?]) | [0, x] => [x] | _ => [] end|}),
     one({|case ([0, "a"] : [?]) | 0 :: x :: _ => [x] | _ => [] end|}),
     one({|let xs : [?] = (? : [Int]) in ("a" : ?) :: xs|}),
+    lawful(
+      {|type S = + Box([?]) in
+let apply = typfun a -> fun (f : [?] -> a) -> f([1]) in
+case apply@<S>(Box) | Box(xs) =>
+let ys : [Int] = ("a" : ?) :: xs in ys end|},
+    ),
+    lawful(
+      {|type S = + Box([?]) in let f : [Int] -> S = Box in
+case f([1]) | Box(xs) => let ys : [Int] = ("a" : ?) :: xs in ys end|},
+    ),
+    lawful(
+      {|type S = + Box([?], Int) in let f = Box([1], _) in
+case f(0) | Box(xs, _) => let ys : [Int] = ("a" : ?) :: xs in ys end|},
+    ),
+    lawful(
+      {|module M = { let xs : [?] = [1] } in
+let ys : [Int] = ("a" : ?) :: M.xs in ys|},
+    ),
+    lawful(
+      {|module M : { let xs : [?] } = { let xs = [1] } in
+let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
+    ),
     one({|let xs : ? = [1, "a"] in xs|}),
     one({|([1, "a"] : ?)|}),
     one({|(([1] : [Int]) @ (["a"] : [String]) : ?)|}),
     random_casts(~speed_level=`Quick, ~count=100, "random casts in a row"),
     random_casts(~speed_level=`Slow, ~count=2000, "random casts, more"),
+    random_steps(~speed_level=`Quick, ~count=100, "random steps"),
+    random_steps(~speed_level=`Slow, ~count=2000, "random steps, more"),
+    random(
+      ~holds=keeps_law,
+      ~speed_level=`Quick,
+      ~count=50,
+      "a random list, step by step",
+    ),
+    random(
+      ~holds=keeps_law,
+      ~speed_level=`Slow,
+      ~count=300,
+      "a random list, step by step, more",
+    ),
     random(~speed_level=`Quick, ~count=100, "a random list"),
     random(~speed_level=`Slow, ~count=2000, "a random list, more"),
   ],
