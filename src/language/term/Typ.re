@@ -810,6 +810,85 @@ let rec avoid_capture
   };
 };
 
+let has_member_ref: t => bool =
+  somewhere(ty =>
+    switch (term_of(ty)) {
+    | TypeMember(_) => true
+    /* Only that leaf refers to a member. */
+    | _ => false
+    }
+  );
+
+/* [ty], the type of an item of a signature, with [f] of each reference in it to
+   a member of that signature, or, by [out] more, of one further out, in its
+   place: of its `TypeMember` leaves, those that lead out of all the signatures
+   inside [ty]. */
+let rec map_refs_out =
+        (~up=0, ~f: (~out: int, list(string), t) => t, ty: t): t =>
+  if (!has_member_ref(ty)) {
+    ty;
+  } else {
+    map_term(
+      ~f_typ=
+        (continue, ty) => {
+          let (term, rewrap) = unwrap(ty);
+          switch (term) {
+          | TypeMember({ up: out, path }) =>
+            out >= up ? f(~out=out - up, path, ty) : ty
+          | Sig(Closed(items)) =>
+            Sig(
+              Closed(
+                ClosedSig.map(
+                  Sig.map_typ(map_refs_out(~up=up + 1, ~f)),
+                  items,
+                ),
+              ),
+            )
+            |> rewrap
+          | ProofOf(_) => ty
+          | Sig(Open(_))
+          | Unknown(_)
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | ExplicitNonlabel
+          | Label(_)
+          | Var(_)
+          | Parens(_)
+          | Projector(_)
+          | List(_)
+          | Arrow(_)
+          | Sum(_)
+          | Prod(_)
+          | TupLabel(_)
+          | Rec(_)
+          | Poly(_)
+          | TypAbs(_)
+          | TypParamAp(_)
+          | TypTuple(_)
+          | ProdProjection(_)
+          | ProdExtension(_) => continue(ty)
+          };
+        },
+      ty,
+    );
+  };
+
+/* Of the references to members of that signature, and no further. */
+let map_member_refs = (~f: (list(string), t) => t): (t => t) =>
+  map_refs_out(~f=(~out, path, ty) => out == 0 ? f(path, ty) : ty);
+
+/* [ty], the type of an item of a signature, as it is read inside [by] more
+   signatures. */
+let further_in = (~by: int): (t => t) =>
+  map_refs_out(~f=(~out, path, ty) => {
+    let (_, rewrap) = unwrap(ty);
+    TypeMember({
+      up: out + by,
+      path,
+    })
+    |> rewrap;
+  });
+
 let rec subst = (s: t, x: TPat.t, ty: t): t => {
   /* Found once for all the binders of `ty`: `s` can be large, and `ty` can
      bind many names, as an expanded recursive type does. */
@@ -901,11 +980,12 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
       | ProdProjection(t1, t2) => ProdProjection(go(t1), go(t2)) |> rewrap
       | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
       | ProofOf(e) => ProofOf(e) |> rewrap
-      /* The items bind nothing by name, and a type held outside a signature
-         has no member's leaf in it, so nothing is captured either way. */
-      | Sig(s) =>
-        Sig(Closed(ClosedSig.map(Sig.map_typ(go), Sig.closed(s))))
-        |> rewrap
+      /* The items bind nothing by name, but a member can be referred to in
+         [s], by where it is, which is further out from in here. */
+      | Sig(items) =>
+        let go = has_member_ref(s) ? subst(further_in(~by=1, s), x) : go;
+        Sig(Closed(ClosedSig.map(Sig.map_typ(go), Sig.closed(items))))
+        |> rewrap;
       | DrvQuoteTy(_) => ty
       };
     };
@@ -975,67 +1055,6 @@ let member_as_written = ({ path, _ }: Grammar.member_ref): t =>
   switch (path) {
   | [root, ...path] => project(Var(TyVar.of_written(root)) |> temp, path)
   | [] => Unknown(Internal) |> temp
-  };
-
-let has_member_ref: t => bool =
-  somewhere(ty =>
-    switch (term_of(ty)) {
-    | TypeMember(_) => true
-    /* Only that leaf refers to a member. */
-    | _ => false
-    }
-  );
-
-/* [ty], the type of an item of a signature, with [f] of each reference to a
-   member of that signature in its place: of its `TypeMember` leaves, those that
-   lead out of all the signatures inside [ty], and no further. */
-let rec map_member_refs = (~up=0, ~f: (list(string), t) => t, ty: t): t =>
-  if (!has_member_ref(ty)) {
-    ty;
-  } else {
-    map_term(
-      ~f_typ=
-        (continue, ty) => {
-          let (term, rewrap) = unwrap(ty);
-          switch (term) {
-          | TypeMember({ up: out, path }) =>
-            Int.equal(out, up) ? f(path, ty) : ty
-          | Sig(Closed(items)) =>
-            Sig(
-              Closed(
-                ClosedSig.map(
-                  Sig.map_typ(map_member_refs(~up=up + 1, ~f)),
-                  items,
-                ),
-              ),
-            )
-            |> rewrap
-          | ProofOf(_) => ty
-          | Sig(Open(_))
-          | Unknown(_)
-          | Atom(_)
-          | DrvQuoteTy(_)
-          | ExplicitNonlabel
-          | Label(_)
-          | Var(_)
-          | Parens(_)
-          | Projector(_)
-          | List(_)
-          | Arrow(_)
-          | Sum(_)
-          | Prod(_)
-          | TupLabel(_)
-          | Rec(_)
-          | Poly(_)
-          | TypAbs(_)
-          | TypParamAp(_)
-          | TypTuple(_)
-          | ProdProjection(_)
-          | ProdExtension(_) => continue(ty)
-          };
-        },
-      ty,
-    );
   };
 
 /* [ty], the type of an item of a signature, with each mention of a member in

@@ -432,6 +432,16 @@ let reused_names = {
       "let x = module M = { type T = Int } in (1 : M.T) in x ++ \"!\"",
     ),
     runs(
+      "a member given to a family that is a signature with one of its name",
+      "type F(b) = { type T = Int; let y : b } in let m : { type T = Bool; let x : F(T) } = { type T = Bool; let x = { type T = Int; let y = true } } in m.x.y && true",
+      "true",
+    ),
+    runs(
+      "such a member at the cast of a function's argument",
+      "type F(b) = { type T = Int; let y : b } in let f = fun (m : { type T = Bool; let x : F(T) }) -> m in let u : ? = { type T = Bool; let x = { type T = Int; let y = true } } in f(u).x.y && true",
+      "true",
+    ),
+    runs(
       "a recursive member beside another type of its sibling's name",
       known(~between="type A = String in ", "(1, [])"),
       "2",

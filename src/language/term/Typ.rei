@@ -166,7 +166,8 @@ let avoid_capture:
 /* Capture-avoiding substitution of `s` for `x` in `ty`.
 
    A closed signature's items refer to each other by where they are, never by
-   name, so they are substituted into one by one, and capture nothing. */
+   name, so they are substituted into one by one, and capture no name. A
+   reference in [s] to a member leads out of them to where it did. */
 let subst: (t, TPat.t, t) => t;
 
 /* Substitute `args` for the corresponding `binders` of a multi-binder
