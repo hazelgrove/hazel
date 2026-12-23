@@ -119,12 +119,7 @@ let play =
     ++ ".view(r))";
   let t0 = now();
   let (m, elab) = check_text(file, prefix ++ body);
-  check(
-    list(string),
-    "the program checks",
-    [],
-    errors(m),
-  );
+  check(list(string), "the program checks", [], errors(m));
   Printf.eprintf("[%s] check: %s\n%!", name, ms(t0));
   let t1 = now();
   let cmds =

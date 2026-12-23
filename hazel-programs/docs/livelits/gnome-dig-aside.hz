@@ -21,6 +21,9 @@ type Choice = (dir = Float, flash = Bool, blast = Bool) in
 # A game waiting for its first step, or being played #
 type DigPlay = + Waiting + Playing(Game) in
 
+# A key event, as the table's key handlers get it #
+type Key = (key = String, code = String, ctrl = Bool, shift = Bool, alt = Bool, meta = Bool) in
+
 let ^dig = {
   # Gnome dig (Deep dig until 0.0.61): a level's ground made by chance (earth, gems, boulders, monsters in their pockets), and one step of the game (1/60 of a second): you dig a cell at a time; a boulder dug under wobbles, then falls, squashing what it lands on; the monsters follow the tunnels toward you, now and then burrowing (never into a gem); your lantern's flash stuns every monster within three cells of you, and a stunned one is caught by walking into it; and a robot that plays it, for 🤖 Hazel plays. (0.0.60, Matthew: "if the AI cannot clear every level, that implies that the levels that are too challenging to clear need a redesign to be clearable": the lantern all around you, at most four monsters, never faster than you dig, burrowing half as often; the robot clears every level of 200 grounds each, the first twelve) #
   # (0.0.163) Its numbers are Floats, under use Float in, as JavaScript's are doubles: every one a whole number far under 2^53, so exact (the largest, a seed times 48271 in next, about 1.0e14; exact for any seed under 1.8e11, and the page's are under 2.1e9). A division is the floor of its quotient, and md the remainder after it, where the number divided is never below zero (a seed, a cell, a level, the steps: so every md here), the same as an Int division's; and quot, the quotient truncated toward zero as an Int division's was, where it might be (not float_mod, which the interpreter works out inexactly) #
@@ -431,12 +434,12 @@ let ^dig = {
     Html.node("svg", [Attr.create("viewBox", "0 0 420 480"), Attr.create("width", "420"), Attr.create("height", "480")],
       cells_svg(g.cells, 0.) @ animals_svg(g.animals) @ rocks_svg(g.rocks) @ mons_svg(g.mons) @
       [dot(g.px, g.py, 12., "#3366aa"), dot(g.px, g.py -. 0.3, 6., "#cc3333")]);
-  let draw_state = fun m : State -> Pure(
+  let draw_state = fun m : State -> (
     let g = game_of(m) in
     Html.div([Attr.style([("display", "flex"), ("gap", "0.8em"), ("align-items", "flex-start"), ("font-family", "system-ui, sans-serif")])], [
       Html.div([Attr.create("tabindex", "0"), Attr.title("click, then: arrows to dig, F the lantern, L the love blast, R the robot"),
-                Attr.on_key_down(fun (e : Attr.KeyEvent) -> KeyDown(e.key)),
-                Attr.on_key_up(fun (e : Attr.KeyEvent) -> KeyUp(e.key))], [ground_svg(g)]),
+                Attr.on_key_down(fun (e : Key) -> KeyDown(e.key)),
+                Attr.on_key_up(fun (e : Key) -> KeyUp(e.key))], [ground_svg(g)]),
       Html.div([Attr.style([("display", "flex"), ("flex-direction", "column"), ("gap", "0.4em")])], [
         Html.div([Attr.style([("font-weight", "600")])], [Html.text("Gnome Dig, level " ++ num(g.level +. 1.))]),
         Html.div([], [Html.text("score " ++ num(g.score))]),
@@ -451,7 +454,7 @@ let ^dig = {
   let view = fun r : Model ->
     do s <- foreign_get(r) in
     let m : State = s in
-    draw_state(m);
+    Pure(draw_state(m));
   # expand builds the program's query: the ref, how stale an answer #
   # may be (2 seconds), and a projection from the state #
   let expand = Functional(fun r : Model -> (foreign_ref = r, period = 2., project = fun m : State -> case m.play | Waiting => (score = 0., gems = 10., lives = 3., level = 0., over = false) | Playing(g) => (score = g.score, gems = g.gems, lives = g.lives, level = g.level, over = g.over) end));

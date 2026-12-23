@@ -48,6 +48,9 @@ type Play = + Ready + Playing(Game) in
 # board, how long it lasted (seconds) and its score. The dataset is these #
 type Row = (date = Float, board = String, seconds = Float, score = Float) in
 
+# A key event, as the table's key handlers get it #
+type Key = (key = String, code = String, ctrl = Bool, shift = Bool, alt = Bool, meta = Bool) in
+
 let ^pinball = {
   # Pinball: ten boards as data, and one step of the game, 1/60 of a second: the flippers turned as their buttons are held, then in four small steps gravity, the walls, the bumpers, the flippers and the portals, then the drain. One module: in hazeljs a call into another module costs the build seconds. Round two (ticket 805): chambers with flippers of their own, portals that hold the ball a moment, a ball save, a launch from soft to full; round three: bumpers that ride tracks; round four: mezzanines over the back half (a second level), reached and left by wire ramps, lifts and holes #
   # (0.0.163) Its numbers are Floats, under use Float in, as JavaScript's are doubles: the boards' pieces, a game's places and speeds in thousandths, the flippers' angles in thousandths of a radian, points, counts and steps, each a whole number far under 2^53, so exact (a place in thousandths is about a million at most, and nothing is multiplied by more than a thousand); inside a step the physics is in Floats as it always was, and its answers rounded to thousandths by floor; a division that was an Int one (an arc's angles, a row of lamps) is still cut toward zero, by floor, exact for whole numbers of that size in the interpreter and compiled alike #
@@ -705,13 +708,13 @@ let ^pinball = {
     if over then [("background", "#ffd166"), ("color", "#3b2a00"), ("font-weight", "700"), ("border", "2px solid #b8860b"),
                   ("box-shadow", "0 0 0 3px rgba(255, 209, 102, 0.45)"), ("padding", "0.3em 0.8em")]
     else [];
-  let draw_state = fun m : State -> Pure(
+  let draw_state = fun m : State -> (
     let b = board(m.board) in
     let g = (case m.play | Ready => start(m.board) | Playing(g) => g end) in
     Html.div([Attr.style([("display", "flex"), ("gap", "0.8em"), ("align-items", "flex-start"), ("font-family", "system-ui, sans-serif")])], [
       Html.div([Attr.create("tabindex", "0"), Attr.title("click, then: Left or Z, Right or /, hold Down to pull, R the robot"),
-                Attr.on_key_down(fun (e : Attr.KeyEvent) -> KeyDown(e.key)),
-                Attr.on_key_up(fun (e : Attr.KeyEvent) -> KeyUp(e.key)),
+                Attr.on_key_down(fun (e : Key) -> KeyDown(e.key)),
+                Attr.on_key_up(fun (e : Key) -> KeyUp(e.key)),
                 Attr.style([("display", "flex"), ("flex-direction", "column"), ("gap", "0.4em"), ("align-items", "center")])], [
         table(b, g, m.keys.pull, m.strikes),
         Html.div([Attr.style([("display", "flex"), ("gap", "0.4em")])], [
@@ -735,7 +738,7 @@ let ^pinball = {
   let view = fun r : Model ->
     do s <- foreign_get(r) in
     let m : State = s in
-    draw_state(m);
+    Pure(draw_state(m));
 
   # expand builds the program's query: the ref, how stale an answer #
   # may be, and a projection from the state to what the program reads #
