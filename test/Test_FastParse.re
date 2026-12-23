@@ -125,6 +125,25 @@ let tests = (
       "module with members",
       "let m = {\n  let a = 1;\n\n  let b = fun x, y -> x + y\n} in m",
     ),
+    verbatim(
+      "module binders",
+      "module M : A : Int = { module ? = 1; module _ = 2 } in module Void = 3 in 4",
+    ),
+    semantic(
+      "module binders",
+      "module M : A : Int = { module ? = 1; module _ = 2 } in module Void = 3 in 4",
+    ),
+    test_case("\xc2\xbf as a module binder lands as Grout", `Quick, () =>
+      check(
+        option(string),
+        "printed",
+        Some("module \xc2\xbf = 1 in 2"),
+        FastParse.of_text(~root=Exp, "module \xc2\xbf = 1 in 2")
+        |> Option.map(
+             ~f=Printer.of_segment(~holes="\xc2\xbf", ~refractors=[]),
+           ),
+      )
+    ),
     verbatim("hole", "let x = ? in x"),
     test_case(
       "float spellings match by the float they spell",

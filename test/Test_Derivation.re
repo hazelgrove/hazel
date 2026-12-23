@@ -795,6 +795,340 @@ let test_gradual_let_pair = () => {
   );
 };
 
+/* Regression for #3025: editing a derivation cell must go through the cell's
+   own model. It used to update a fresh, empty `CodeEditable.Model.mk`, so
+   everything but the editor (context menu, and the statics/dynamics that
+   completion and go-to-definition read) was thrown away. */
+let test_edit_updates_cell_model = () => {
+  module M = Web.DerivationExerciseMode;
+  let settings = Web.Settings.Model.init;
+  let model =
+    M.Model.of_spec(
+      ~settings,
+      ~instructor_mode=false,
+      Web.DerivationExercise.blank_spec(~title="t", ~module_name="t"),
+    );
+  let pos = Web.DerivationExercise.Prelude;
+  let updated =
+    M.Update.update(
+      ~settings,
+      ~schedule_action=_ => (),
+      ~scratch_mode=true,
+      Editor(pos, MainEditor(ContextMenu(Util.Menu.Open))),
+      model,
+    );
+  let cell =
+    Web.DerivationExercise.get_stitched_opt(pos, updated.model.cells)
+    |> Option.value_exn;
+  check(
+    bool,
+    "context menu opened in the cell's model",
+    true,
+    Option.is_some(cell.editor.context_menu),
+  );
+};
+
+let cell_test_model = () => {
+  let settings = Web.Settings.Model.init;
+  (
+    settings,
+    Web.DerivationExerciseMode.Model.of_spec(
+      ~settings,
+      ~instructor_mode=false,
+      Web.DerivationExercise.blank_spec(~title="t", ~module_name="t"),
+    ),
+  );
+};
+
+/* An edit must keep the statics the cell already has. */
+let test_edit_preserves_cell_statics = () => {
+  module M = Web.DerivationExerciseMode;
+  let (settings, model) = cell_test_model();
+  let pos = Web.DerivationExercise.Prelude;
+  let marker = Id.mk();
+  let cell =
+    Web.DerivationExercise.get_stitched_opt(pos, model.cells)
+    |> Option.value_exn;
+  let model = {
+    ...model,
+    cells:
+      Web.DerivationExercise.put_stitched(
+        pos,
+        model.cells,
+        {
+          ...cell,
+          editor: {
+            ...cell.editor,
+            statics: {
+              ...cell.editor.statics,
+              error_ids: [marker],
+            },
+          },
+        },
+      ),
+  };
+  let updated =
+    M.Update.update(
+      ~settings,
+      ~schedule_action=_ => (),
+      ~scratch_mode=true,
+      Editor(pos, MainEditor(ContextMenu(Util.Menu.Open))),
+      model,
+    );
+  let cell' =
+    Web.DerivationExercise.get_stitched_opt(pos, updated.model.cells)
+    |> Option.value_exn;
+  check(
+    bool,
+    "statics survive an edit",
+    true,
+    List.equal(Id.equal, cell'.editor.statics.error_ids, [marker]),
+  );
+};
+
+/* Evaluation results reach a cell the user can't edit; other result actions
+   (e.g. toggling the stepper) don't. */
+let test_read_only_result_action = () => {
+  module M = Web.DerivationExerciseMode;
+  let (settings, model) = cell_test_model();
+  let pos = Web.DerivationExercise.Prelude;
+  let send = action =>
+    M.Update.update(
+      ~settings,
+      ~schedule_action=_ => (),
+      ~scratch_mode=false,
+      Editor(pos, ResultAction(action)),
+      model,
+    );
+  check(
+    bool,
+    "prelude is read-only for a student",
+    false,
+    M.Model.is_editable(~instructor_mode=false, pos, model),
+  );
+  let result_of =
+      (cells: Web.DerivationExercise.stitched(Web.CellEditor.Model.t)) =>
+    Calc.get_value(
+      (
+        Web.DerivationExercise.get_stitched_opt(pos, cells) |> Option.value_exn
+      ).
+        result.
+        result,
+    );
+  check(
+    bool,
+    "UpdateResult lands in a read-only cell",
+    true,
+    phys_equal(
+      result_of(send(UpdateResult(ProgramResult.evaluating)).model.cells),
+      ProgramResult.evaluating,
+    ),
+  );
+  check_raises(
+    "ToggleStepper is invalid in a read-only cell",
+    Web.Updated.InvalidAction,
+    () =>
+    ignore(send(ToggleStepper))
+  );
+};
+
+/* An edit aimed at a position that no longer names a cell is dropped
+   quietly, the same rule as a late worker result (#3121 + #3129). */
+let test_edit_missing_cell_dropped = () => {
+  module M = Web.DerivationExerciseMode;
+  let (settings, model) = cell_test_model();
+  let missing = Web.DerivationExercise.Trees(0, Children(0, Value));
+  let updated =
+    M.Update.update(
+      ~settings,
+      ~schedule_action=_ => (),
+      ~scratch_mode=true,
+      Editor(missing, MainEditor(ContextMenu(Util.Menu.Open))),
+      model,
+    );
+  check(
+    bool,
+    "missing-cell edit leaves model untouched",
+    true,
+    phys_equal(updated.model, model),
+  );
+};
+
+/* After a debounced edit on a Scratch/Doc derivation slide, RefreshStatics
+   must reach DerivationExerciseMode.Update.calculate (not be swallowed by
+   ScratchMode.Update.calculate) so statics and judgement status catch up. */
+let test_scratch_drv_refresh_statics = () => {
+  module S = Web.ScratchMode;
+  let settings = Web.Settings.Model.init;
+  let core_no_dyn = {
+    ...settings.core,
+    elaborate: true,
+    dynamics: false,
+  };
+  let pad = S.Scratchpad.blank_drv(~settings=core_no_dyn, "D");
+  let scratch: S.Model.t = {
+    current: 0,
+    scratchpads: [pad],
+  };
+  let drv_of = (s: S.Model.t) =>
+    switch (List.nth_exn(s.scratchpads, 0).kind) {
+    | Drv(m) => m
+    | Code(_) => fail("expected a derivation scratchpad")
+    };
+  let goal = Web.DerivationExercise.Trees(0, Value);
+  /* Pick Truth_I and enter `[] |- Truth` in the goal judgement. */
+  let scratch =
+    S.Update.update(
+      ~settings,
+      ~is_documentation=false,
+      ~schedule_action=_ => (),
+      DrvAction(
+        MapEditor(
+          Web.DerivationExercise.switch_rule(~pos=goal, ~rule=Some(Truth_I)),
+        ),
+      ),
+      scratch,
+    ).
+      model;
+  let drv = drv_of(scratch);
+  let edited_goal =
+    Editor.Model.mk(
+      ~root=Drv(Exp),
+      Web.DerivationExercise.zipper_of_code(~root=Drv(Exp), "[] |- Truth"),
+    );
+  let drv = {
+    ...drv,
+    editors:
+      Web.DerivationExercise.put_main_editor(
+        ~selection=goal,
+        drv.editors,
+        edited_goal,
+      ),
+  };
+  let scratch: S.Model.t = {
+    ...scratch,
+    scratchpads: [
+      {
+        ...List.nth_exn(scratch.scratchpads, 0),
+        kind: Drv(drv),
+      },
+    ],
+  };
+  Fun.protect(
+    ~finally=
+      () => {
+        Web.CodeWithStatics.StaticsDebounce.timer_id := None;
+        Web.CodeWithStatics.StaticsDebounce.force_on_next := false;
+      },
+    () => {
+      /* Deliver RefreshStatics (what the 225ms debounce timer fires) and
+         recalculate through ScratchMode with is_edited=false. */
+      let scratch =
+        S.Update.update(
+          ~settings,
+          ~is_documentation=false,
+          ~schedule_action=_ => (),
+          DrvAction(RefreshStatics),
+          scratch,
+        ).
+          model;
+      let scratch =
+        S.Update.calculate(
+          ~settings=core_no_dyn,
+          ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
+          ~is_edited=false,
+          ~schedule_action=_ => (),
+          scratch,
+        );
+      let goal_cell =
+        Web.DerivationExercise.get_stitched_opt(goal, drv_of(scratch).cells)
+        |> Option.value_exn;
+      let elab = goal_cell.editor.statics.elaborated;
+      let eval_result =
+        switch (
+          WorkerServer.evaluate_sync({
+            expr: elab,
+            eval_info_map:
+              EvalInfo.of_info_map(
+                ~probe_all=false,
+                ~targets=goal_cell.editor.statics.targets,
+                goal_cell.editor.statics.info_map,
+              ),
+            prev: IncrEval.empty,
+          })
+        ) {
+        | Ok((result, state)) =>
+          ProgramResult.ResultOk(
+            ProgramResult.{
+              result,
+              state,
+            },
+          )
+        | Error(e) => ProgramResult.ResultFail(e)
+        };
+      /* Deliver the evaluated judgement back and recalculate: verified_tree
+         must now mark the goal Correct (not left stale). */
+      let scratch =
+        S.Update.update(
+          ~settings,
+          ~is_documentation=false,
+          ~schedule_action=_ => (),
+          DrvAction(Editor(goal, ResultAction(UpdateResult(eval_result)))),
+          scratch,
+        ).
+          model;
+      let scratch =
+        S.Update.calculate(
+          ~settings=core_no_dyn,
+          ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
+          ~is_edited=false,
+          ~schedule_action=_ => (),
+          scratch,
+        );
+      let info =
+        Web.DerivationExerciseMode.Model.get_derivation_info_at(
+          goal,
+          drv_of(scratch),
+        )
+        |> Option.value_exn;
+      check(
+        string,
+        "goal judgement is verified Correct after RefreshStatics",
+        Web.DrvGrading.VerifiedTree.show_res(Correct),
+        Web.DrvGrading.VerifiedTree.show_res(info.res),
+      );
+    },
+  );
+};
+
+/* RefreshStatics asks for a recalculation and forces the next statics run. */
+let test_refresh_statics_forces = () => {
+  module M = Web.DerivationExerciseMode;
+  let (settings, model) = cell_test_model();
+  Web.CodeWithStatics.StaticsDebounce.force_on_next := false;
+  /* Reset the global flag even if a check fails, so it can't leak into later
+     tests. */
+  Fun.protect(
+    ~finally=() => Web.CodeWithStatics.StaticsDebounce.force_on_next := false,
+    () => {
+      let updated =
+        M.Update.update(
+          ~settings,
+          ~schedule_action=_ => (),
+          RefreshStatics,
+          model,
+        );
+      check(
+        bool,
+        "force_on_next set",
+        true,
+        Web.CodeWithStatics.StaticsDebounce.force_on_next^,
+      );
+      check(bool, "recalculate requested", true, updated.recalculate);
+    },
+  );
+};
+
 /* ----------------------- test registration ----------------------- */
 
 let tests = (
@@ -898,6 +1232,36 @@ let tests = (
       "stitch_term memo is bounded",
       `Quick,
       test_stitch_term_memo_bounded,
+    ),
+    test_case(
+      "edit updates the cell model (#3025)",
+      `Quick,
+      test_edit_updates_cell_model,
+    ),
+    test_case(
+      "edit preserves the cell's statics (#3025)",
+      `Quick,
+      test_edit_preserves_cell_statics,
+    ),
+    test_case(
+      "read-only cells take only evaluation results (#3025)",
+      `Quick,
+      test_read_only_result_action,
+    ),
+    test_case(
+      "RefreshStatics forces a statics run (#3025)",
+      `Quick,
+      test_refresh_statics_forces,
+    ),
+    test_case(
+      "editing a missing cell is dropped quietly (#3121 + #3129)",
+      `Quick,
+      test_edit_missing_cell_dropped,
+    ),
+    test_case(
+      "Scratch Drv slide refreshes statics and status after RefreshStatics",
+      `Quick,
+      test_scratch_drv_refresh_statics,
     ),
   ],
 );
