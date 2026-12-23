@@ -372,7 +372,7 @@ let rec elem = (mvu: HazelDOM.t, types, v: any): Node.t => {
     let a = attrs(mvu, types, at(body, 0));
     let content = str(at(body, 1));
     Node.textarea(
-      ~attrs=a @ [Attr.value(content), Attr.value_prop(content)],
+      ~attrs=a @ [Attr.value(content), Attr.string_property("value", content)],
       [],
     );
   | "Option" =>
