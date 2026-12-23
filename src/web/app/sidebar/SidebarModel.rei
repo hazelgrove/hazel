@@ -1,5 +1,5 @@
 module Settings: {
-  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
   type panel =
     | LanguageDocumentation
     | HelpfulAssistant
@@ -9,6 +9,8 @@ module Settings: {
     | TaskReference
     | DebugInfo
     | Settings;
+  let url_name_of_panel: panel => string;
+  let panel_of_url_name: string => option(panel);
   [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
   type problem_category =
     Haz3lcore.ProblemCollection.problem_category =

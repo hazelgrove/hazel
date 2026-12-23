@@ -40,6 +40,11 @@ module Action: {
     | Log(log)
     | SetMetaDown(bool)
     | SetSettingsFilter(string)
+    | FollowDeepLink(DeepLink.request)
+    | CopyDeepLink({
+        position: DeepLink.position,
+        text: string,
+      })
     | UpdateVisibleRows(VisibleRows.t)
     /* Render again, for UI state held outside the model (OpenMenu) */
     | Redraw

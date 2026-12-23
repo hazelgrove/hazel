@@ -37,6 +37,11 @@ let vertical:
     ZipperBase.t
   ) =>
   option(ZipperBase.t);
+let piece_starting_on_row:
+  (~measured: Measured.t, ~row: int, Segment.t) => option(Util.Id.t);
+let jump_to_row:
+  (~measured: Measured.t, ~row: int, Zipper.t) => option(Zipper.t);
+let far_rows: int;
 let to_point:
   (~measured: Measured.t, ~goal: Util.Point.t, Zipper.t) => option(Zipper.t);
 let to_start: Zipper.t => Zipper.t;

@@ -6,7 +6,8 @@ module Model = Util.Menu;
 
 type command =
   | Perform(Haz3lcore.Action.t)
-  | PasteFromClipboard;
+  | PasteFromClipboard
+  | CopyDeepLink;
 
 module WithContext: {
   let update:

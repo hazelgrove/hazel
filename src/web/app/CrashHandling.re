@@ -34,7 +34,7 @@ module Model = {
 
   let equal = phys_equal;
 
-  let load = () => { model: Logged.Model.load() };
+  let load = (~link) => { model: Logged.Model.load(~link) };
 };
 
 module Update = {

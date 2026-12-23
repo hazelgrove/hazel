@@ -10,7 +10,7 @@ module Model: {
     replay_toggle: bool,
   };
   let equal: (t, t) => bool;
-  let load: unit => t;
+  let load: (~link: option(DeepLink.place)) => t;
 };
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

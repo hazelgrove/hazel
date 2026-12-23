@@ -9,7 +9,7 @@ module Model: {
   [@deriving (sexp, yojson)]
   type t = {model: state};
   let equal: (t, t) => bool;
-  let load: unit => t;
+  let load: (~link: option(DeepLink.place)) => t;
 };
 module Update: {
   [@deriving (sexp, yojson)]

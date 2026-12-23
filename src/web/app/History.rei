@@ -13,7 +13,7 @@ module Model: {
     redo_stack: list(Updated.t(entry)),
   };
   let equal: (t, t) => bool;
-  let load: unit => t;
+  let load: (~link: option(DeepLink.place)) => t;
   let reset: (~font_metrics: FontMetrics.t=?, unit) => t;
 };
 module Update: {

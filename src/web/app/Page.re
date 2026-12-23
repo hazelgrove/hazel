@@ -54,12 +54,18 @@ module Model = {
 };
 
 module Store = {
-  let load = (): Model.t => {
+  /* `link` is the place the page's address names, read once at startup
+     (`Main`). A load after that, as when imported data is read back in,
+     passes `None`: the address bar may still name the link the page was
+     opened by, and following it again would jump back to its slide, or
+     add another copy of its scratchpad. */
+  let load = (~link: option(DeepLink.place)): Model.t => {
     let globals = Globals.Model.load();
     let editors =
       Editors.Store.load(
         ~settings=globals.settings.core,
         ~instructor_mode=globals.settings.instructor_mode,
+        ~link,
       );
     let explain_this = ExplainThisModel.Store.load();
     {
@@ -314,6 +320,89 @@ module Update = {
         },
       }
       |> return_quiet
+    | FollowDeepLink(link) =>
+      let link =
+        DeepLink.landed(
+          ~slide=
+            switch (model.editors) {
+            | Documentation(m) =>
+              Some(List.nth_exn(m.scratchpads, m.current).name)
+            | Scratch(_)
+            | Tutorial(_)
+            | Exercises(_)
+            | Config(_) => None
+            },
+          link,
+        );
+      DeepLink.action(link)
+      |> Option.iter(~f=a => schedule_action(Globals(ActiveEditor(a))));
+      {
+        ...model,
+        globals: {
+          ...model.globals,
+          settings: DeepLink.settings(link, model.globals.settings),
+        },
+      }
+      /* not logged: the editor's move is its own logged action, so a replay
+         would move twice, and the log would keep a share's whole text. An
+         edit, as a Set is, so the panel it opens is saved with the
+         settings. */
+      |> return(~historic=false, ~scroll=Never, ~logged=false);
+    | CopyDeepLink({ position, text }) =>
+      /* A documentation slide has a name to point at. Anywhere else the link
+         carries the editor's text, and lands in a new scratchpad. */
+      let target: DeepLink.target =
+        switch (model.editors) {
+        | Documentation(m) =>
+          Documentation(List.nth_exn(m.scratchpads, m.current).name)
+        | Scratch(m) =>
+          Scratchpad({
+            name: List.nth_exn(m.scratchpads, m.current).name,
+            text,
+          })
+        | Tutorial(m) =>
+          Scratchpad({
+            name: TutorialsMode.Model.get_current(m).editors.module_name,
+            text,
+          })
+        | Exercises(m) =>
+          Scratchpad({
+            name:
+              ExercisesMode.Model.get_exercise_module_name(
+                List.nth_exn(m.exercises, m.current),
+              ),
+            text,
+          })
+        | Config(m) =>
+          Scratchpad({
+            name:
+              ConfigurationMode.Model.config_name_of_type(
+                List.nth_exn(m.configs, m.current) |> fst,
+              ),
+            text,
+          })
+        };
+      let url =
+        DeepLink.url({
+          place:
+            Some({
+              target,
+              position: Some(position),
+            }),
+          panel:
+            Some(
+              {
+                let state =
+                  SidebarModel.Settings.current(
+                    ~mode=Editors.Model.mode_of(model.editors),
+                    model.globals.settings.sidebar,
+                  );
+                state.show ? Open(state.panel) : Closed;
+              },
+            ),
+        });
+      JsUtil.copy_text(url);
+      model |> return_quiet;
     | UpdateVisibleRows(visible_rows) =>
       {
         ...model,
@@ -340,7 +429,7 @@ module Update = {
       /* the imported color scheme: the theme is applied at startup, not
          by whichever mode is open */
       ConfigurationMode.apply_theme_at_startup();
-      Store.load() |> return;
+      Store.load(~link=None) |> return;
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {

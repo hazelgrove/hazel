@@ -113,9 +113,109 @@ let slides_agree = (~limit=?, dir, ()) => {
   );
 };
 
+/* Move.to_point jumps to the first piece on a goal row more than
+   Move.far_rows away before walking along it. It must land where the
+   character walk alone does: rows in a deep body, a comment-only row and a
+   closing-shard row (no piece starts there, so it walks), both ways. */
+let far_program = {
+  let body =
+    List.init(70, ~f=i => sprintf("  let a%d = %d + x in\n", i, i))
+    |> String.concat;
+  "let f = fun x ->\n"
+  ++ body
+  ++ "  x\nin\n# a comment #\nlet g = (1,\n2) in\nf(g)";
+};
+
+let to_point_is_walk = () =>
+  switch (PersistentZipper.parse_text(~source="far", ~root=Exp, far_program)) {
+  | None => fail("far: failed to parse")
+  | Some(z0) =>
+    let measured = CachedSyntax.init(z0).measured;
+    let at = (row, col): Measured.Point.t => {
+      row,
+      col,
+    };
+    let row_of = (z: Zipper.t) => Zipper.Caret.point(measured, z).row;
+    let top = Move.to_start(z0);
+    let bottom = Move.to_end(z0);
+    let last = row_of(bottom);
+    check(bool, "program is far", true, last > Move.far_rows + 20);
+    let seg = Zipper.unselect_and_zip(z0);
+    let starts_on = row =>
+      Option.is_some(Move.piece_starting_on_row(~measured, ~row, seg));
+    /* the control: a body row takes the jump; the comment row and the
+       closing-shard row (`in`, after the body) do not */
+    check(bool, "body row has a piece", true, starts_on(60));
+    check(bool, "comment row has none", false, starts_on(last - 3));
+    check(bool, "closing row has none", false, starts_on(last - 4));
+    /* the jump lands on the goal row itself: `let g = (1,` starts a tile
+       whose right side is on the row below */
+    let jumped_row = row =>
+      Move.jump_to_row(~measured, ~row, top) |> Option.map(~f=row_of);
+    check(
+      option(int),
+      "jump to a split row",
+      Some(last - 2),
+      jumped_row(last - 2),
+    );
+    check(option(int), "jump to a body row", Some(60), jumped_row(60));
+    check(
+      option(int),
+      "no jump to a comment row",
+      None,
+      jumped_row(last - 3),
+    );
+    let before = Move.direct_jumps^;
+    List.iter(
+      ~f=
+        ((start, goal: Measured.Point.t)) => {
+          let walked =
+            Zipper.do_towards_point(
+              ~measured,
+              Move.local(ByChar),
+              goal,
+              start,
+            )
+            |> Option.value(~default=start);
+          let fast = Move.to_point(~measured, ~goal, start);
+          if (!Poly.equal(fast, Some(walked))) {
+            fail(
+              sprintf(
+                "to_point to %d:%d from row %d differs from the walk",
+                goal.row,
+                goal.col,
+                row_of(start),
+              ),
+            );
+          };
+        },
+      [
+        (top, at(60, 9)),
+        (top, at(60, 0)),
+        (top, at(60, 200)),
+        (top, at(last - 1, 5)),
+        (top, at(last - 2, 4)),
+        (top, at(last - 3, 4)),
+        (top, at(last - 4, 1)),
+        (top, at(last, 1)),
+        (bottom, at(3, 12)),
+        (bottom, at(1, 2)),
+        (bottom, at(0, 6)),
+        (bottom, at(20, 200)),
+      ],
+    );
+    /* far goals took the direct jump, not only the walk */
+    check(bool, "direct jump taken", true, Move.direct_jumps^ > before);
+  };
+
 let tests = (
   "Move.JumpToId",
   [
+    test_case(
+      "to_point: a far jump lands where the walk does",
+      `Quick,
+      to_point_is_walk,
+    ),
     test_case(
       "reference slides: direct jump is the walk",
       `Slow,

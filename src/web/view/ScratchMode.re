@@ -522,39 +522,39 @@ module Persist = {
     };
 };
 
+/* A shared scratchpad (a link's ?name=&share=, read by DeepLink), added
+   after the others and opened. */
 let integrate_share =
-    (~settings: Language.CoreSettings.t, model: Model.t): Model.t => {
-  let share_name =
-    JsUtil.QueryParams.get_param("name")
-    |> Option.value(~default="Unknown Share");
-  switch (JsUtil.QueryParams.get_param("share")) {
-  | None => model
-  | Some(data) =>
-    let shared_text = data |> StringUtil.decompress;
-    /* zipper: "" = the intentional text path (share links carry only
-       text); a non-empty sentinel would take the sexp arm and print the
-       stale-serialization warning on every share-link load */
-    let shared: PersistentZipper.t = {
-      zipper: "",
-      backup_text: shared_text,
-    };
-    let shared: CellEditor.Model.persistent = {
-      editor: {
-        root: Exp,
-        zipper: shared,
-      },
-      result: EvalResult.Model.init |> EvalResult.Model.persist,
-    };
-    let new_sp =
-      Scratchpad.mk_code(
-        ~name=share_name,
-        ~editor=CellEditor.Model.unpersist(~settings, shared),
-        (),
-      );
-    Model.{
-      current: List.length(model.scratchpads),
-      scratchpads: model.scratchpads @ [new_sp],
-    };
+    (
+      ~settings: Language.CoreSettings.t,
+      ~name: string,
+      ~text: string,
+      model: Model.t,
+    )
+    : Model.t => {
+  /* zipper: "" = the intentional text path (share links carry only
+     text); a non-empty sentinel would take the sexp arm and print the
+     stale-serialization warning on every share-link load */
+  let shared: PersistentZipper.t = {
+    zipper: "",
+    backup_text: text,
+  };
+  let shared: CellEditor.Model.persistent = {
+    editor: {
+      root: Exp,
+      zipper: shared,
+    },
+    result: EvalResult.Model.init |> EvalResult.Model.persist,
+  };
+  let new_sp =
+    Scratchpad.mk_code(
+      ~name,
+      ~editor=CellEditor.Model.unpersist(~settings, shared),
+      (),
+    );
+  Model.{
+    current: List.length(model.scratchpads),
+    scratchpads: model.scratchpads @ [new_sp],
   };
 };
 
@@ -613,12 +613,18 @@ module Update = {
     | Drv(_) => [("name", None), ("share", None)]
     };
 
+  /* The address bar, as a link to a copy of this scratchpad: exactly the
+     params Share sets, in one history entry, so none left from the link
+     that brought the reader here (a slide, a panel, a caret) rides along
+     (#2583's review). The same params as DeepLink.to_params of this
+     scratchpad with no position or panel. */
   let encode_scratch_slide = (model: Model.t): unit =>
     List.nth_exn(model.scratchpads, model.current)
     |> share_params
-    |> List.iter(~f=((name, value)) =>
-         JsUtil.QueryParams.set_param(name, value)
-       );
+    |> List.filter_map(~f=((name, value)) =>
+         Option.map(value, ~f=value => (name, value))
+       )
+    |> JsUtil.QueryParams.set_params;
   let rec prompt_slide_name =
           (
             ~error: option(string)=?,

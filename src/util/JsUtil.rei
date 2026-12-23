@@ -103,6 +103,11 @@ module QueryParams: {
   let get_param: string => option(string);
   /* `None` removes the param */
   let set_param: (string, option(string)) => unit;
+  /* The address bar with exactly these parameters, in one history entry. */
+  let set_params: list((string, string)) => unit;
+  /** This page's address with exactly these parameters and no fragment:
+      a link to hand someone else. */
+  let url_with: list((string, string)) => string;
 };
 let navigate_probes:
   (

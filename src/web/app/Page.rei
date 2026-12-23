@@ -15,7 +15,7 @@ module Model: {
   let reset: (~font_metrics: FontMetrics.t=?, unit) => t;
 };
 module Store: {
-  let load: unit => Model.t;
+  let load: (~link: option(DeepLink.place)) => Model.t;
   let save: Model.t => unit;
 };
 module Update: {

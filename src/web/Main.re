@@ -174,7 +174,8 @@ let apply =
   model';
 };
 
-let start = default_model => {
+/* `link` is the page's deep link, read once before the model loaded. */
+let start = (~link: DeepLink.request, default_model) => {
   let%sub save_scheduler = BonsaiUtil.Alarm.alarm;
   let%sub (app_model, app_inject) =
     Bonsai.state_machine_with_input(
@@ -295,6 +296,14 @@ let start = default_model => {
         ),
       );
     });
+    /* A deep link: its slide or scratchpad opened as the model loaded, and
+       its panel and caret are actions, now that there is an editor to act
+       on. `scroll_to_caret` because a caret moved by a click is already in
+       view, and one moved by a link is not. */
+    if (!Poly.equal(link, DeepLink.none)) {
+      schedule_action(Page.Update.Globals(FollowDeepLink(link)));
+      scroll_to_caret := true;
+    };
     // Sync log count from database
     Log.sync_count();
   };
@@ -440,7 +449,11 @@ let boot = (): unit =>
          in. The inline script in index.html has already themed the loading
          screen from the same cache; this validates it and fills a miss. */
       ConfigurationMode.apply_theme_at_startup();
-      let model = CrashHandling.Model.load();
+      /* The deep link is read here, once: the address is parsed, and a
+         share's text decompressed, a single time. Its place opens as the
+         model loads; the whole request goes to `start` for the rest. */
+      let link = DeepLink.current();
+      let model = CrashHandling.Model.load(~link=link.place);
       let default_model =
         CrashHandling.Update.calculate(
           ~schedule_action=_ => (),
@@ -450,7 +463,7 @@ let boot = (): unit =>
           model,
         );
       Bonsai_web.Start.start(
-        start(default_model),
+        start(~link, default_model),
         ~bind_to_element_with_id="container",
       );
     });

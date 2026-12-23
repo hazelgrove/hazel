@@ -32,8 +32,16 @@ module Store: {
     (~settings: Language.CoreSettings.t) => ScratchMode.Model.t;
   let load_documentation: (~settings: 'a) => ScratchMode.Model.t;
   let load_config: (~settings: 'a) => ConfigurationMode.Model.t;
+  let linked_slide:
+    (~settings: Language.CoreSettings.t, string) =>
+    option(ScratchMode.Model.t);
   let load:
-    (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
+    (
+      ~settings: Language.CoreSettings.t,
+      ~instructor_mode: bool,
+      ~link: option(DeepLink.place)
+    ) =>
+    Model.t;
   let save: (~instructor_mode: bool, Model.t) => unit;
   let reset:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
