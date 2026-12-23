@@ -716,6 +716,9 @@ and typ_operand_last_token = (~at: int, ~assoc: bool, t: Typ.t) =>
     ? Some(")") : typ_last_token(t)
 and label_last_token = (l: Label.t): option(string) =>
   switch (l.term) {
+  /* A cut one is printed as it is (abbreviate_label_term). */
+  | Label(s) when Option.equal(String.equal, l.annotation.lexeme, Some(s)) =>
+    Some(s)
   | Label(s) => Some(Token.quote_label_when_necessary(s))
   | Invalid(s) => Some(s)
   | ExplicitNonlabel => Some(Token.wild)

@@ -22,6 +22,8 @@ let abbrev_settings: ExpToSegment.Settings.t = {
 };
 
 let exp_to_seg = ExpToSegment.exp_to_segment(~settings=abbrev_settings);
+let pat_to_seg = (pat: Pat.t): Segment.t =>
+  ExpToSegment.any_to_segment(~settings=abbrev_settings, Pat(pat));
 let seg_to_str = Printer.of_segment(~holes="?");
 
 /* Render an expression to string using the same pipeline as ProbeProj */
@@ -230,20 +232,21 @@ let structural_tests = [
           labeled("beta", string("bbbbbbbbbbbb")),
           labeled("gamma", string("cccccccccccc")),
         ]);
-      /* Budget 12: shows 1 field + annotation (1*5 + 1*2 + 3 = 10 ≤ 12).
-         Greedy gives first field surplus budget. */
-      let abbreviated_12: Exp.t = run_abbreviation(~available=12, original);
-      switch (abbreviated_12.term) {
+      /* Budget 14: shows 1 field + annotation (1*5 + 1*2 + 3 = 10 ≤ 12)
+         in the 2 columns of the parentheses. Greedy gives first field
+         surplus budget. */
+      let abbreviated_14: Exp.t = run_abbreviation(~available=14, original);
+      switch (abbreviated_14.term) {
       | Tuple(elements) =>
-        check(Alcotest.int, "element count at 12", 2, List.length(elements));
+        check(Alcotest.int, "element count at 14", 2, List.length(elements));
         switch (List.hd_exn(elements)) {
         | Labeled(_, { term: Label(name), _ }, _) =>
           check(Alcotest.string, "first label name", "alpha", name)
         | _ => fail("expected a labeled first element")
         };
-      | _ => fail("expected tuple at budget 12")
+      | _ => fail("expected tuple at budget 14")
       };
-      /* Budget 22: all 3 fields fit (3*5 + 2*2 = 19 ≤ 22), no annotation. */
+      /* Budget 22: all 3 fields fit (3*5 + 2*2 = 19 ≤ 20), no annotation. */
       let abbreviated_22: Exp.t = run_abbreviation(~available=22, original);
       switch (abbreviated_22.term) {
       | Tuple(elements) =>
@@ -1789,9 +1792,7 @@ let float_tests = [
           string,
           expected,
           expected,
-          utility.seg_to_string(
-            utility.term_to_seg(~inline=true, Pat(pat)),
-          ),
+          utility.seg_to_string(pat_to_seg(pat)),
         );
       },
     )
@@ -1849,9 +1850,9 @@ let wider_tests = [
       let renders = ref(0);
       let counting = {
         ...utility,
-        term_to_seg: (~inline, any) => {
+        exp_to_seg: (~inline, exp) => {
           incr(renders);
-          utility.term_to_seg(~inline, any);
+          utility.exp_to_seg(~inline, exp);
         },
       };
       /* 1e2000 at every budget from 6 until its 2001 digits all fit */
@@ -2100,12 +2101,7 @@ let number_tests = [
           ~available=8,
           IdTagged.FreshGrammar.Pat.float(1e20),
         );
-      check(
-        string,
-        "1e20",
-        "1e20",
-        utility.seg_to_string(utility.term_to_seg(~inline=true, Pat(pat))),
-      );
+      check(string, "1e20", "1e20", utility.seg_to_string(pat_to_seg(pat)));
     },
   ),
   test_case(
@@ -2379,7 +2375,7 @@ let colour_tests = [
         list(string),
         "cut",
         ["aver…", "b"],
-        labels_at(15, "averylongname"),
+        labels_at(17, "averylongname"),
       );
       check(
         list(string),
@@ -2391,7 +2387,7 @@ let colour_tests = [
         list(string),
         "cut",
         ["my l…", "b"],
-        labels_at(15, "my long name"),
+        labels_at(17, "my long name"),
       );
       check(
         list(string),
@@ -2410,12 +2406,7 @@ let colour_tests = [
           ~available=5,
           IdTagged.FreshGrammar.Pat.float(1.0 /. 3.0),
         );
-      check(
-        list(string),
-        "0.33…",
-        [],
-        red_tokens(utility.term_to_seg(~inline=true, Pat(pat))),
-      );
+      check(list(string), "0.33…", [], red_tokens(pat_to_seg(pat)));
     },
   ),
   test_case(

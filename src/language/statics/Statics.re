@@ -3386,7 +3386,8 @@ and upat_to_info_map =
       ])
       |> rewrap;
     let singleton_type = entry_ty => {
-      let of_label = (l, ty) => Prod([Typ.labeled_entry(l, ty)]) |> Typ.temp;
+      let of_label = (l, ty) =>
+        Prod([Typ.labeled_entry(l, ty)]) |> Typ.temp;
       of_label(l, within(entry_ty, ~f=of_label));
     };
     let (entry, entry_elab, m) =
@@ -3404,27 +3405,27 @@ and upat_to_info_map =
       );
     let lifted =
       add(
-      ~user_term=singleton(original),
-      ~elab_term=singleton(entry_elab),
-      ~ctx=entry.ctx,
-      ~rule_ty=singleton_type(entry.ty),
-      ~syn_ty=singleton_type(entry.syn_ty),
-      ~marks=entry.marks,
-      ~message=entry.message,
-      ~probe_targets=entry.probe_targets,
-      ~constraint_=
-        Coverage.Constraint.(
-          Tuple([within(entry.constraint_, ~f=(_, c) => Tuple([c]))])
-        ),
-      ~label_inference=
-        Some(
-          SingletonLabelInference({
-            label: l,
-            pre_labeled_info: entry,
-          }),
-        ),
-      m,
-    );
+        ~user_term=singleton(original),
+        ~elab_term=singleton(entry_elab),
+        ~ctx=entry.ctx,
+        ~rule_ty=singleton_type(entry.ty),
+        ~syn_ty=singleton_type(entry.syn_ty),
+        ~marks=entry.marks,
+        ~message=entry.message,
+        ~probe_targets=entry.probe_targets,
+        ~constraint_=
+          Coverage.Constraint.(
+            Tuple([within(entry.constraint_, ~f=(_, c) => Tuple([c]))])
+          ),
+        ~label_inference=
+          Some(
+            SingletonLabelInference({
+              label: l,
+              pre_labeled_info: entry,
+            }),
+          ),
+        m,
+      );
     (entry, lifted);
   };
 
@@ -3704,7 +3705,12 @@ and upat_to_info_map =
           SubexpProbeTargets.union_all([hd.probe_targets, tl.probe_targets]),
         ~constraint_=
           Coverage.Constraint.cons(
-            constraint_of(hd, hd_elab, ~refined=refined_inner, ~known=inner_ty),
+            constraint_of(
+              hd,
+              hd_elab,
+              ~refined=refined_inner,
+              ~known=inner_ty,
+            ),
             constraint_of(
               tl,
               tl_elab,
