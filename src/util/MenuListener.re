@@ -265,10 +265,25 @@ module MkPage = () : Page => {
 
       let click_handler =
         Js.wrap_callback((evt: Js.t(Dom_html.mouseEvent)) => {
-          OpenMenu.press();
           let target =
             Js.Opt.to_option(evt##.target)
             |> Option.map(~f=t => Js.Unsafe.coerce(t));
+          /* The open menu is the selected cell's. A press in another cell,
+           * which may draw the same menu, ends it, whatever it is on. */
+          let in_its_cell =
+            Option.exists(
+              target,
+              ~f=
+                within(~f=el =>
+                  Js.to_bool(
+                    el##.classList##contains(Js.string("code-editor")),
+                  )
+                  && Js.to_bool(
+                       el##.classList##contains(Js.string("selected")),
+                     )
+                ),
+            );
+          OpenMenu.press(~in_its_cell);
           /* Clicks inside the menu, or on an element explicitly tagged
            * as a menu trigger (the ⋮ button), are handled by the menu
            * itself — skip the close-on-outside path so the trigger can
@@ -286,7 +301,8 @@ module MkPage = () : Page => {
                 ),
             );
           switch (State.owner(state)) {
-          | Some(owner) when !owned_by(owner) => execute_close()
+          | Some(owner) when !(in_its_cell && owned_by(owner)) =>
+            execute_close()
           | Some(_)
           | None => ()
           };

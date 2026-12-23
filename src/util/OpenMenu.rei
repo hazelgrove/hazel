@@ -25,8 +25,9 @@ let toggle: owner => Effect.t(unit);
 let update: (owner, Menu.action) => Effect.t(unit);
 let close: owner => Effect.t(unit);
 
-/* Call when a press begins, before anything closes a menu for it. */
-let press: unit => unit;
+/* Call when a press begins, before anything closes a menu for it, with whether
+   it is in the cell that draws the open menu (the selected one). */
+let press: (~in_its_cell: bool) => unit;
 
 /* Call after each render: a menu it left out is closed. */
 let close_undrawn: unit => unit;

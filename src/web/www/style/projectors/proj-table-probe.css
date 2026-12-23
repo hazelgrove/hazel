@@ -34,12 +34,12 @@
 /* Column Menu — adopts .context-menu styling from editor.css but anchors
  * to the <th> cell: it is a FloatingElement placed at a corner of the cell
  * (TableRenderer), whose .open-* class rounds the menu's other corners. */
-.table th .context-menu.column-menu {
-    z-index: calc(var(--projector-z) + 2);
-}
 
-/* Indicate which column the open menu belongs to. */
+/* The column the open menu belongs to. A header cell that sticks to its drawer
+ * is a stacking context, so it is as high as the menu: above the drawer's × and
+ * its fade. */
 .table th.menu-open {
+    z-index: var(--context-menu-z);
     background-color: var(--df-hover-bg);
 }
 
