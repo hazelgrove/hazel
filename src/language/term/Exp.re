@@ -878,7 +878,10 @@ let written_apart =
  * statics, `Closure(env, body)` and `FixF(p, body, Some(env))` look only at
  * the body: expanding `env` would inline the whole environment.
  *
- * Non-binding forms fall through to `map_term`'s generic traversal,
+ * A derivation quotation reads the variables quoted in it, which `map_term`
+ * does not visit.
+ *
+ * Other non-binding forms fall through to `map_term`'s generic traversal,
  * which also walks expressions nested inside patterns (`Asc`) under the
  * enclosing scope. Forms whose binders aren't tracked here (type binders,
  * module items) fall through too, which can only report a bound name as
@@ -891,6 +894,8 @@ let iter_with_free_vars = (~f: (t, String.Set.t) => unit, e: t): unit => {
     free := String.Set.empty;
     switch (e |> term_of) {
     | Var(x) => free := String.Set.singleton(x)
+    | DrvQuote(drv, _) =>
+      free := String.Set.of_list(Drv.Any.quoted_vars(drv))
     | Fun(p, body, t, _) =>
       under(f, p, body);
       Option.iter(~f=go_typ(f), t);
@@ -912,7 +917,6 @@ let iter_with_free_vars = (~f: (t, String.Set.t) => unit, e: t): unit => {
     | Deferral(_)
     | Undefined
     | Atom(_)
-    | DrvQuote(_)
     | ListLit(_)
     | Constructor(_)
     | TypFun(_)
