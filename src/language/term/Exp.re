@@ -792,18 +792,6 @@ let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   };
 };
 
-/* Get the definition-site ID of a function expression.
- * Used to enable jump-to-definition from the closure cursor bar
- * even when the app_id comes from built-in internal code. */
-let rec get_fn_def_id = (e: t) =>
-  switch (e.term) {
-  | Fun(_)
-  | TypFun(_) => Some(rep_id(e))
-  | FixF(_, e, _)
-  | Parens(e) => get_fn_def_id(e)
-  | _ => None
-  };
-
 let to_tuple = (es: list(t)): t => TempGrammar.Exp.(tuple(es));
 
 let find_by_id = (id: Id.t, exp: t): option(t) => {

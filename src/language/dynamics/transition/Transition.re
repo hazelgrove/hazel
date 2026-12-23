@@ -274,15 +274,72 @@ module Transition = (EV: EV_MODE) => {
   /* Extract the definition-site ID from a function expression (including closures).
      Used to enable jump-to-definition from the closure cursor bar even when the
      app_id comes from built-in internal code (not in user's info_map). */
-  let rec get_fn_def_id_from_expr = (d: DHExp.t): option(Id.t) =>
+  /* The id of what a called function is defined as, for jumping there. An
+     implicit `typfun` is nowhere in the program: what it is around is, under
+     the casts that statics and evaluation (Ascriptions) put on that. */
+  let rec get_fn_def_id_from_expr = (d: DHExp.t): option(Id.t) => {
+    let rec without_casts = (d: DHExp.t): DHExp.t =>
+      switch (d.term) {
+      | Asc(d, _) => without_casts(d)
+      /* Only an ascription is a cast. */
+      | _ => d
+      };
+    let rec written = (d: DHExp.t): DHExp.t =>
+      switch (ImplicitQuantification.split_implicit_typfun(d)) {
+      | Some(body) => written(without_casts(body))
+      | None => d
+      };
     switch (d.term) {
-    | Closure(_, e) => get_fn_def_id_from_expr(e)
     | Fun(_)
-    | TypFun(_) => Some(DHExp.rep_id(d))
-    | DeferredAp(d3, _) => get_fn_def_id_from_expr(d3)
-    | BuiltinFun(_) => None
-    | _ => Exp.get_fn_def_id(d)
+    | TypFun(_) => Some(DHExp.rep_id(written(d)))
+    | Closure(_, e)
+    | FixF(_, e, _)
+    | Parens(e)
+    | DeferredAp(e, _) => get_fn_def_id_from_expr(e)
+    /* Nothing else is a function that is written somewhere. */
+    | BuiltinFun(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Tuple(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Projector(_)
+    | Module(_)
+    | ModuleExp(_) => None
     };
+  };
 
   /* Transition for derivation terms is much narrower than for Hazel
      expressions: it is limited to (1) resolving variable references and

@@ -833,6 +833,57 @@ let strip_typ = (ty: Typ.t): Typ.t =>
   | None => ty
   };
 
+let split_implicit_typfun = (e: Exp.t): option(Exp.t) =>
+  switch (e.term) {
+  | TypFun(tp, body, _) => is_implicit_tpat(tp) ? Some(body) : None
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Parens(_)
+  | Projector(_)
+  | Module(_)
+  | ModuleExp(_) => None
+  };
+
 let rec strip_exp_f = (continue, e: Exp.t): Exp.t =>
   switch (e.term) {
   | TypFun(tp, body, _) when is_implicit_tpat(tp) =>
