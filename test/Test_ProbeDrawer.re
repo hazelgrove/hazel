@@ -1532,6 +1532,19 @@ let tests = (
                 sample_focus: second,
               },
             };
+            /* and it is selected at once */
+            let selected =
+              calculate(
+                Zipper.select(Left, moved) |> Option.value_exn,
+                syntax,
+              );
+            check(int, "the focus moves", 1, reserved(selected));
+            check(
+              list(string),
+              "with a selection",
+              [Id.to_string(info.id)],
+              List.map(selected.selection_ids, ~f=Id.to_string),
+            );
             let syntax = calculate(moved, syntax);
             check(int, "the focus moves to the number", 1, reserved(syntax));
             let syntax = calculate(z, syntax);

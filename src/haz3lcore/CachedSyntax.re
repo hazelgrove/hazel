@@ -167,6 +167,12 @@ let mark_old: t => t = old => {
   old: true,
 };
 
+/* The old list if it is equal, as for refractor_rows. */
+let selection_ids = (z: Zipper.t, old: t): list(Id.t) => {
+  let ids = Selection.selection_ids(z.selection);
+  List.equal(Id.equal, ids, old.selection_ids) ? old.selection_ids : ids;
+};
+
 /* The sources changed but the segment didn't: reuse
  * segment/term_data, recompute only the shape-derived fields. */
 let refresh_shapes =
@@ -192,6 +198,7 @@ let refresh_shapes =
       : Measured.of_program_segment(old.segment, shape_map, refractor_rows);
   {
     ...old,
+    selection_ids: selection_ids(z, old),
     shape_map,
     refractor_rows,
     projector_errors,
@@ -221,8 +228,8 @@ let calculate = (z: Zipper.t, info_map, dyn_map, ~elaborated=None, old: t) =>
                )) {
     refresh_shapes(z, info_map, dyn_map, ~elaborated, old);
   } else {
-    let selection_ids = Selection.selection_ids(z.selection);
-    List.equal(Id.equal, selection_ids, old.selection_ids)
+    let selection_ids = selection_ids(z, old);
+    phys_equal(selection_ids, old.selection_ids)
       ? old
       : {
         ...old,
