@@ -13,6 +13,7 @@ type kind('a) =
   | Float: kind(float)
   | Bool: kind(bool)
   | String: kind(string);
+/* `equal` holds of the same literal; floats compare by `Util.FloatUtil.same`. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | Int(Util.Bigint.t)
@@ -28,8 +29,6 @@ type wrapper =
   | V('a, kind('a)): wrapper;
 let unpack: t => wrapper;
 let repack: (kind('a), 'a) => t;
-/* Same literal; floats compare by `Util.FloatUtil.same`. */
-let same: (t, t) => bool;
 type cls_wrapper =
   | W(kind('a)): cls_wrapper;
 let (let.cls): (cls, cls_wrapper => 'b) => 'b;
