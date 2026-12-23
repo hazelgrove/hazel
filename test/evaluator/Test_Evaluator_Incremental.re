@@ -246,13 +246,7 @@ let test_materialize_stream_state_marks_reused_entries = () => {
 let eval_with_targets =
     (~prev: EvaluatorState.incr_eval=IncrEval.empty, ~term, ~targets, ()) => {
   let (info_map, elab) = statics_and_elab(term);
-  let eval_info =
-    EvalInfo.of_info_map(
-      ~probe_all=CoreSettings.on.probe_all,
-      ~targets,
-      ~program=elab,
-      info_map,
-    );
+  let eval_info = EvalInfo.of_info_map(~targets, ~program=elab, info_map);
   Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab);
 };
 
@@ -841,12 +835,7 @@ let test_probe_replay_on_reuse = () => {
   let exp = parse_exp(src);
   let (info_map, elab) = statics_and_elab(exp);
   let eval_info =
-    EvalInfo.of_info_map(
-      ~probe_all=CoreSettings.on.probe_all,
-      ~targets=Id.Map.empty,
-      ~program=elab,
-      info_map,
-    );
+    EvalInfo.of_info_map(~targets=Id.Map.empty, ~program=elab, info_map);
   /* First run: no probes targeted. */
   let (_, state1) =
     Evaluator.evaluate(
@@ -2422,6 +2411,21 @@ let label_edits = [
   ),
 ];
 
+/* `edited` with the cache of `exp` has the samples that it has from scratch. */
+let check_samples = (~probes_before, ~probes_after, exp: Exp.t, edited: Exp.t) => {
+  let run = (~prev=IncrEval.empty, probes, exp) => {
+    let (info_map, elab) = statics_and_elab(exp);
+    let eval_info = eval_info_with_probes(probes, info_map, elab);
+    snd(Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab));
+  };
+  let prev = run(probes_before, exp).incr_eval;
+  check_same_samples(
+    "samples",
+    EvaluatorState.get_probes(run(probes_after, edited)),
+    EvaluatorState.get_probes(run(~prev, probes_after, edited)),
+  );
+};
+
 /* A module's id is on the tuple of its members, whose names are bound inside
  * the module, so what is at that id reads names that the module does not. */
 let test_module_member_edit = () => {
@@ -2457,9 +2461,184 @@ let h = fun z -> [(p=z)] in
     (),
   );
 
+/* The same with every probe on. The edit gives `^^probe(p=[8])` its own id
+ * back, as relabeling made a new field in its place before. */
+let test_label_edit_keeps_sample_with_all_probes = () => {
+  let (exp, _, _, _) =
+    parse_with_probes(
+      {|let r : (p=[Int], q=Int) = (^^probe(p=[8]), q=3) in
+let h = fun z -> [(p=z)] in
+(r.p, h(r.p).p, r.q)|},
+    );
+  let all = {
+    all: true,
+    own: [],
+  };
+  check_samples(
+    ~probes_before=all,
+    ~probes_after=all,
+    exp,
+    replace_annotation(~from="(p=[Int], q=Int)", ~to_="(?, q=Int)", exp),
+  );
+};
+
+/* With every probe on, the samples have no bindings, except at an expression
+ * that has a probe of its own. So one more probe has to run again there. */
+let test_own_probe_gets_bindings_with_all_probes = () => {
+  let exp = parse_exp("let x = 1 in let y = x + 2 in y");
+  let probes_before = {
+    all: true,
+    own: [],
+  };
+  let probes_after = {
+    all: true,
+    own: [Exp.rep_id(nth_top_level_rhs(1, exp))],
+  };
+  check_samples(~probes_before, ~probes_after, exp, exp);
+};
+
+/* A probed field that leaves the program, as relabeling makes a new one in its
+ * place, or comes back, is no reason to run again what does not contain it. */
+let test_label_edit_reuses_beside_probe = () => {
+  let (exp, _, _, targets) =
+    parse_with_probes(
+      {|let u = 1 + 2 in
+let r : (p=[Int], q=Int) = (^^probe(p=[8]), q=3) in (u, r.p, r.q)|},
+    );
+  let edited =
+    replace_annotation(~from="(p=[Int], q=Int)", ~to_="(?, q=Int)", exp);
+  let probed = Id.Map.keys(targets);
+  let probes = {
+    all: false,
+    own: probed,
+  };
+  let prepare = (exp: Exp.t) => {
+    let (info_map, elab) = statics_and_elab(exp);
+    (elab, eval_info_with_probes(probes, info_map, elab));
+  };
+  let probed_in_program = (exp: Exp.t) =>
+    List.map(probed, ~f=id =>
+      Option.is_some(EvalInfo.find_opt(id, snd(prepare(exp))))
+    );
+  check(
+    pair(list(bool), list(bool)),
+    "the field is in the program after the edit only",
+    ([false], [true]),
+    (probed_in_program(exp), probed_in_program(edited)),
+  );
+  let check_reuse = (msg, exp, edited) => {
+    let (elab, eval_info) = prepare(exp);
+    let (_, state) =
+      Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
+    let (elab, eval_info) = prepare(edited);
+    let plan =
+      ReusePass.reuse_pass(
+        ~prev=state.incr_eval,
+        ~eval_info,
+        ~env=Builtins.env_init,
+        elab,
+      );
+    check(
+      bool,
+      msg ++ ": u is reused",
+      true,
+      directly_reused(Exp.rep_id(nth_top_level_rhs(0, elab)), plan),
+    );
+    check(
+      bool,
+      msg ++ ": r is not",
+      false,
+      directly_reused(Exp.rep_id(nth_top_level_rhs(1, elab)), plan),
+    );
+  };
+  check_reuse("edit", exp, edited);
+  check_reuse("edit undone", edited, exp);
+};
+
+/* A quoted derivation term reads the variables that it quotes. */
+let test_quoted_variable_edit = () => {
+  let exp =
+    parse_exp(
+      {|let $a = of_alfa_exp 1 end in
+let $b = of_alfa_exp $a + 2 end in $b|},
+    );
+  let (_, _, prev) = eval_incr(exp);
+  let edited =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e: Exp.t) =>
+          switch (e.term) {
+          | DrvQuote(Exp({ term: NumLit(_), _ } as n), sort) => {
+              ...e,
+              term:
+                DrvQuote(
+                  Exp({
+                    ...n,
+                    term: NumLit(Bigint.of_int(9)),
+                  }),
+                  sort,
+                ),
+            }
+          /* Only the definition of $a is a number, whatever forms there
+             are. */
+          | _ => continue(e)
+          },
+      exp,
+    );
+  let expected = parse_exp("of_alfa_exp 9 + 2 end");
+  let (fresh, _, _) = eval_incr(edited);
+  let (incremental, _, _) = eval_incr(~prev, edited);
+  check(dhexp_typ, "from scratch", expected, fresh);
+  check(dhexp_typ, "incrementally", expected, incremental);
+};
+
+let test_quoted_variables_are_free = () => {
+  let quoted: Drv.Any.t = {
+    let exp = (term: Drv.Exp.term): Drv.Exp.t => IdTagged.fresh(term);
+    let typ = (term: Drv.Typ.term): Drv.Typ.t => IdTagged.fresh(term);
+    let pat = (term: Drv.Pat.term): Drv.Pat.t => IdTagged.fresh(term);
+    let tpat = (term: Drv.TPat.term): Drv.TPat.t => IdTagged.fresh(term);
+    let t = typ(Rec(tpat(Quote("$tpat")), typ(Quote("$typ"))));
+    Exp(
+      exp(Fun(pat(Cast(pat(Quote("$pat")), t)), exp(Quote("$exp")))),
+    );
+  };
+  check(
+    list(string),
+    "the variables of all four sorts",
+    ["$exp", "$pat", "$tpat", "$typ"],
+    Exp.free_vars(Exp.fresh(DrvQuote(quoted, Exp))),
+  );
+};
+
 let tests = (
   "Evaluator.Incremental",
   [
+    test_case(
+      "With all probes on, a label edit keeps each sample",
+      `Quick,
+      test_label_edit_keeps_sample_with_all_probes,
+    ),
+    test_case(
+      "With all probes on, a probe of its own gets its bindings",
+      `Quick,
+      test_own_probe_gets_bindings_with_all_probes,
+    ),
+    test_case(
+      "A label edit of a probed tuple reuses what is beside it",
+      `Quick,
+      test_label_edit_reuses_beside_probe,
+    ),
+    test_case(
+      "Editing a quoted derivation term re-evaluates what quotes it",
+      `Quick,
+      test_quoted_variable_edit,
+    ),
+    test_case(
+      "The variables that a derivation term quotes are free in it",
+      `Quick,
+      test_quoted_variables_are_free,
+    ),
     lexeme_edit_test,
     float_literal_edit_test(~from=1e-9, ~to_=2e-9),
     float_literal_edit_test(~from=0.0, ~to_=-0.0),

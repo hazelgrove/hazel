@@ -626,7 +626,7 @@ let no_comparison = (~require_comparison: bool, reason: string): unit =>
   };
 
 /* Check that `edited`, evaluated with the cache of a run of `exp`, gives what
-   it gives from scratch. Skips and `require_comparison` as above. */
+   it gives from scratch, its probes' samples included. Skips and `require_comparison` as above. */
 let check_incremental_against_fresh =
     (
       ~step_limit: int=10000,
@@ -634,6 +634,8 @@ let check_incremental_against_fresh =
       ~testable: testable(Exp.t),
       ~msg: string,
       ~require_comparison: bool,
+      ~probes_before=no_probes,
+      ~probes_after=no_probes,
       exp: Exp.t,
       edited: Exp.t,
     )
@@ -658,19 +660,9 @@ let check_incremental_against_fresh =
   switch (try_statics(exp), try_statics(edited)) {
   | (Some((info_map_orig, elab_orig)), Some((info_map_edit, elab_edit))) =>
     let info_slice_orig =
-      EvalInfo.of_info_map(
-        ~probe_all=CoreSettings.on.probe_all,
-        ~targets=Id.Map.empty,
-        ~program=elab_orig,
-        info_map_orig,
-      );
+      eval_info_with_probes(probes_before, info_map_orig, elab_orig);
     let info_slice_edit =
-      EvalInfo.of_info_map(
-        ~probe_all=CoreSettings.on.probe_all,
-        ~targets=Id.Map.empty,
-        ~program=elab_edit,
-        info_map_edit,
-      );
+      eval_info_with_probes(probes_after, info_map_edit, elab_edit);
     /* Baseline run (no prev) of the original — its incr_eval becomes
      * the cache handed to the incremental run of the edited exp. */
     switch (try_eval(info_slice_orig, elab_orig)) {
@@ -685,11 +677,16 @@ let check_incremental_against_fresh =
         try_eval(~prev=state_before.incr_eval, info_slice_edit, elab_edit);
       switch (fresh, incr_eval_result) {
       | (
-          Some(LimitedCompleted((e_fresh, _))),
-          Some(LimitedCompleted((e_incr, _))),
+          Some(LimitedCompleted((e_fresh, state_fresh))),
+          Some(LimitedCompleted((e_incr, state_incr))),
         ) =>
         Option.iter(compared, ~f=incr);
         check(testable, msg, e_fresh, e_incr);
+        check_same_samples(
+          msg,
+          EvaluatorState.get_probes(state_fresh),
+          EvaluatorState.get_probes(state_incr),
+        );
       | (None | Some(StepLimitExceeded), _)
       | (_, None | Some(StepLimitExceeded)) =>
         no_comparison(
@@ -949,12 +946,7 @@ let yielding_streaming_outbox_test =
           parse_exp("let x = 1 in let y = x + 2 in y"),
         );
       let eval_info =
-        EvalInfo.of_info_map(
-          ~probe_all=CoreSettings.on.probe_all,
-          ~targets=Id.Map.empty,
-          ~program=exp,
-          info_map,
-        );
+        EvalInfo.of_info_map(~targets=Id.Map.empty, ~program=exp, info_map);
       let evaluation =
         Evaluator.start_yielding_evaluation(
           ~eval_info,
@@ -1013,12 +1005,7 @@ let yielding_streaming_current_state_test =
           parse_exp("let x = 1 + 2 in let y = x + 3 in y"),
         );
       let eval_info =
-        EvalInfo.of_info_map(
-          ~probe_all=CoreSettings.on.probe_all,
-          ~targets=Id.Map.empty,
-          ~program=exp,
-          info_map,
-        );
+        EvalInfo.of_info_map(~targets=Id.Map.empty, ~program=exp, info_map);
       let evaluation =
         Evaluator.start_yielding_evaluation(
           ~eval_info,
@@ -1129,12 +1116,7 @@ let yielding_streaming_current_id_invalid_race_test =
           ),
         );
       let eval_info =
-        EvalInfo.of_info_map(
-          ~probe_all=false,
-          ~targets=Id.Map.empty,
-          ~program=exp,
-          info_map,
-        );
+        EvalInfo.of_info_map(~targets=Id.Map.empty, ~program=exp, info_map);
       let evaluation =
         Evaluator.start_yielding_evaluation(
           ~eval_info,

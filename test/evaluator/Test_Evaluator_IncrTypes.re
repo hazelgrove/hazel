@@ -2,12 +2,13 @@ open Language;
 open Haz3lcore;
 
 /* Incremental evaluation against evaluation from scratch after an edit of a
-   type: a type argument, an annotation, an ascription or an alias. The
+   type (a type argument, an annotation, an ascription or an alias) or of a
+   number, and with any probes in the two runs. The
    programs are generated as text, well typed, small, and dense in the forms
    where a type reaches the result: type functions applied at several types,
    aliases, annotations that say less than is known (`?`), labels that an
-   annotation gives to an expression without them, patterns of several names
-   and recursive definitions. No binder shadows another, and a recursive call
+   annotation gives to an expression without them, patterns of several names,
+   recursive definitions and derivation terms that quote others. No binder shadows another, and a recursive call
    is on a smaller argument, so that every program terminates. The edit may
    well make the program ill typed. The law holds all the same. */
 
@@ -21,7 +22,9 @@ type ty =
   | Pair(ty, ty)
   | Arrow(ty, ty)
   /* a labeled tuple, of one field or more */
-  | Labeled(list((string, ty)));
+  | Labeled(list((string, ty)))
+  /* a quoted expression of the derivation language */
+  | Quoted;
 
 let rec show = (t: ty): string =>
   switch (t) {
@@ -29,6 +32,7 @@ let rec show = (t: ty): string =>
   | String => "String"
   | Bool => "Bool"
   | Param => "a"
+  | Quoted => "ALFAExp"
   | List(t) => "[" ++ show(t) ++ "]"
   | Pair(t1, t2) => "(" ++ show(t1) ++ ", " ++ show(t2) ++ ")"
   | Arrow(t1, t2) => "(" ++ show(t1) ++ " -> " ++ show(t2) ++ ")"
@@ -42,7 +46,8 @@ let rec instantiate = (arg: ty, t: ty): ty =>
   | Param => arg
   | Int
   | String
-  | Bool => t
+  | Bool
+  | Quoted => t
   | List(t) => List(instantiate(arg, t))
   | Pair(t1, t2) => Pair(instantiate(arg, t1), instantiate(arg, t2))
   | Arrow(t1, t2) => Arrow(instantiate(arg, t1), instantiate(arg, t2))
@@ -88,7 +93,10 @@ let type_argument = (result: ty, t: ty): option(ty) =>
   | (Param, t)
   | (List(Param), List(t))
   | (Pair(Param, Int), Pair(t, Int)) => Some(t)
-  | (Int | String | Bool | List(_) | Pair(_) | Arrow(_) | Labeled(_), _) =>
+  | (
+      Int | String | Bool | List(_) | Pair(_) | Arrow(_) | Labeled(_) | Quoted,
+      _,
+    ) =>
     None
   };
 
@@ -113,7 +121,8 @@ let bind = (scope: scope, x: string, t: ty): scope => {
     | Param
     | List(_)
     | Pair(_)
-    | Arrow(_) => []
+    | Arrow(_)
+    | Quoted => []
     };
   {
     ...scope,
@@ -121,8 +130,20 @@ let bind = (scope: scope, x: string, t: ty): scope => {
     names: scope.names + 1,
   };
 };
-/* a name not in scope */
-let fresh = (scope: scope): string => "x" ++ Int.to_string(scope.names);
+/* A name not in scope, for a variable of type `t`. A derivation term can quote
+   only a variable whose name starts with $. */
+let fresh = (scope: scope, t: ty): string =>
+  switch (t) {
+  | Quoted => "$x" ++ Int.to_string(scope.names)
+  | Int
+  | String
+  | Bool
+  | Param
+  | List(_)
+  | Pair(_)
+  | Arrow(_)
+  | Labeled(_) => "x" ++ Int.to_string(scope.names)
+  };
 
 /* The generators take the random state last, as QCheck.Gen's do. */
 let pick = QCheck.Gen.oneof_list;
@@ -130,7 +151,7 @@ let percent = (p, st) => QCheck.Gen.int_range(1, 100, st) <= p;
 
 let rec gen_ty = (depth, st): ty =>
   if (depth == 0) {
-    pick([Int, Int, String, Bool], st);
+    pick([Int, Int, String, Bool, Quoted], st);
   } else {
     let ty = () => gen_ty(depth - 1, st);
     switch (pick([`Base, `Base, `Base, `List, `Pair, `Arrow, `Labeled], st)) {
@@ -160,16 +181,27 @@ let written = (scope, t: ty, st): string =>
 let rec gen_exp = (scope: scope, t: ty, depth: int, st): string => {
   let exp = (~scope=scope, t) => gen_exp(scope, t, depth - 1, st);
   let written = t => written(scope, t, st);
-  let x = fresh(scope);
   let intro = () =>
     switch (t) {
     | Int => Int.to_string(QCheck.Gen.int_range(0, 9, st))
     | String => pick(["\"s\"", "\"t\""], st)
     | Bool => pick(["true", "false"], st)
     | Param => "?"
+    | Quoted =>
+      let quotable =
+        List.filter_map(scope.vars, ~f=((x, t)) =>
+          Poly.equal(t, Quoted) && String.is_prefix(x, ~prefix="$")
+            ? Some(x) : None
+        );
+      let operand = () =>
+        List.is_empty(quotable) || percent(20, st)
+          ? Int.to_string(QCheck.Gen.int_range(0, 9, st))
+          : pick(quotable, st);
+      Printf.sprintf("of_alfa_exp %s + %s end", operand(), operand());
     | List(t) => percent(70, st) ? "[" ++ exp(t) ++ "]" : "[]"
     | Pair(t1, t2) => Printf.sprintf("(%s, %s)", exp(t1), exp(t2))
     | Arrow(t1, t2) =>
+      let x = fresh(scope, t1);
       let annotation = percent(50, st) ? " : " ++ written(t1) : "";
       let body = exp(~scope=bind(scope, x, t1), t2);
       Printf.sprintf("(fun %s%s -> %s)", x, annotation, body);
@@ -207,6 +239,7 @@ let rec gen_exp = (scope: scope, t: ty, depth: int, st): string => {
       Printf.sprintf("(if %s then %s else %s)", exp(Bool), exp(t), exp(t))
     | `Let =>
       let t1 = gen_ty(1, st);
+      let x = fresh(scope, t1);
       let body = exp(~scope=bind(scope, x, t1), t);
       Printf.sprintf(
         "(let %s : %s = %s in %s)",
@@ -221,6 +254,7 @@ let rec gen_exp = (scope: scope, t: ty, depth: int, st): string => {
       Printf.sprintf("%s(%s)", exp(Arrow(t1, t)), argument);
     | `Case =>
       let t1 = gen_ty(1, st);
+      let x = fresh(scope, t1);
       let body = exp(~scope=bind(scope, x, t1), t);
       Printf.sprintf("(case %s | %s => %s end)", exp(t1), x, body);
     };
@@ -242,7 +276,8 @@ and gen_for = (scope, t, depth, st): string =>
   | Param
   | List(_)
   | Pair(_)
-  | Arrow(_) => gen_exp(scope, t, depth, st)
+  | Arrow(_)
+  | Quoted => gen_exp(scope, t, depth, st)
   };
 
 /* `x` in a pattern, annotated with its type or not */
@@ -253,9 +288,9 @@ let gen_binder = (scope, (x, t), st): string =>
 let gen_tuple_definition = (scope: scope, st): (scope, string) => {
   let t1 = gen_ty(1, st);
   let t2 = gen_ty(1, st);
-  let x1 = fresh(scope);
+  let x1 = fresh(scope, t1);
   let scope1 = bind(scope, x1, t1);
-  let x2 = fresh(scope1);
+  let x2 = fresh(scope1, t2);
   let binder1 = gen_binder(scope, (x1, t1), st);
   let binder2 = gen_binder(scope, (x2, t2), st);
   let labeled = Labeled([("a", t1), ("b", t2)]);
@@ -294,7 +329,7 @@ let gen_tuple_definition = (scope: scope, st): (scope, string) => {
    smaller argument, or on the same one from the second to the first. Past 2
    the recursion ends at once, so that a program takes few steps. */
 let gen_recursive_definition = (scope: scope, st): (scope, string) => {
-  let f1 = fresh(scope);
+  let f1 = "x" ++ Int.to_string(scope.names);
   let n = f1 ++ "n";
   let call = (f, argument, t) => (f ++ "(" ++ argument ++ ")", t);
   /* After the definition, calls that recurse are read as often as `f` is. */
@@ -387,7 +422,7 @@ let gen_definition = (scope: scope, st): (scope, string) =>
     );
   } else {
     let t = gen_ty(2, st);
-    let x = fresh(scope);
+    let x = fresh(scope, t);
     let annotation = percent(60, st) ? " : " ++ written(scope, t, st) : "";
     let body = gen_for(scope, t, 3, st);
     (
@@ -431,9 +466,61 @@ let gen_program = (st): string => {
   |> String.concat(~sep="\n");
 };
 
+/* The fast parser has no derivation terms and no names with $, and the other
+   parser is slow. So for the fast one a quotation is written as a call, which
+   here becomes the quotation, and $ is written d. */
+let without_quotations = (src: string): string =>
+  src
+  |> Str.global_replace(
+       Str.regexp({|of_alfa_exp \([^ ]+\) \+ \([^ ]+\) end|}),
+       {|of_alfa_exp(\1, \2)|},
+     )
+  |> String.tr(~target='$', ~replacement='d');
+let with_quotations = (exp: Exp.t): Exp.t => {
+  let operand = (e: Exp.t): Drv.Exp.t =>
+    switch (e.term) {
+    | Var(x) => IdTagged.fresh(Quote(x): Drv.Exp.term)
+    | Atom(Int(n)) => IdTagged.fresh(NumLit(n): Drv.Exp.term)
+    /* gen_exp writes only these two, so any other form means that a
+       quotation was not read as meant. */
+    | _ => failwith("not an operand of a quotation: " ++ Exp.show(e))
+    };
+  Exp.map_term(
+    ~f_typ=
+      (continue, t) =>
+        switch (t.term) {
+        | Var(x) when TyVar.equal(x, TyVar.of_written("ALFAExp")) => {
+            ...t,
+            term: DrvQuoteTy(Exp),
+          }
+        /* Only this name stands for something else, whatever forms there
+           are. */
+        | _ => continue(t)
+        },
+    ~f_exp=
+      (continue, e) =>
+        switch (e.term) {
+        | Ap(
+            _,
+            { term: Var("of_alfa_exp"), _ },
+            { term: Tuple([a, b]), _ },
+          ) =>
+          let sum: Drv.Exp.term = BinOp(Plus, operand(a), operand(b));
+          {
+            ...e,
+            term: DrvQuote(Exp(IdTagged.fresh(sum)), Exp),
+          };
+        /* Only this call stands for something else, whatever forms there
+           are. */
+        | _ => continue(e)
+        },
+    exp,
+  );
+};
+
 let parse = (src: string): Exp.t =>
-  switch (FastParse.of_text(~root=Exp, src)) {
-  | Some(segment) => MakeTerm.go(segment).term
+  switch (FastParse.of_text(~root=Exp, without_quotations(src))) {
+  | Some(segment) => with_quotations(MakeTerm.go(segment).term)
   /* It does not know every form, such as `fun x : (a=Int) -> x`. */
   | None => Test_Evaluator_Prelude.parse_exp(src)
   };
@@ -616,39 +703,165 @@ let rec edit_type =
   };
 };
 
-let qcheck_incremental_matches_fresh_after_type_edit =
+/* `exp` with one of its numbers, in a derivation term or not, replaced by 10:
+   the one numbered `index`, modulo how many there are. */
+let edit_number = (~index: int, exp: Exp.t): Exp.t => {
+  let count = ref(0);
+  let visit = (at: option(int)) => {
+    count := 0;
+    let is_edited = () => {
+      let here = Option.equal(Int.equal, at, Some(count^));
+      count := count^ + 1;
+      here;
+    };
+    let ten = Bigint.of_int(10);
+    let f_drv = (continue, e: Drv.Exp.t): Drv.Exp.t =>
+      switch (e.term) {
+      | NumLit(_) =>
+        is_edited()
+          ? {
+            ...e,
+            term: NumLit(ten),
+          }
+          : e
+      /* The only form edited here is a number, whatever others there are. */
+      | _ => continue(e)
+      };
+    let f_exp = (continue, e: Exp.t): Exp.t =>
+      switch (e.term) {
+      | Atom(Int(_)) =>
+        is_edited()
+          ? {
+            ...e,
+            term: Atom(Int(ten)),
+          }
+          : e
+      | DrvQuote(drv, sort) => {
+          ...e,
+          term: DrvQuote(Drv.Any.map_term(~f_exp=f_drv, drv), sort),
+        }
+      /* The only forms edited here are the numbers, whatever others there
+         are. */
+      | _ => continue(e)
+      };
+    TermBase.Exp.map_term(~f_exp, exp);
+  };
+  let unchanged = visit(None);
+  count^ == 0 ? unchanged : visit(Some(index mod count^));
+};
+
+/* Which probes a run has: the numbers of the expressions and patterns that
+   have one of their own, modulo how many there are, and whether all have one */
+type probing = {
+  all: bool,
+  own: list(int),
+};
+
+let gen_probing = (st): probing => {
+  all: percent(30, st),
+  own:
+    List.init(pick([0, 0, 1, 3], st), ~f=_ =>
+      QCheck.Gen.int_range(0, 999, st)
+    ),
+};
+
+let probes_of =
+    (exp: Exp.t, { all, own }: probing): Test_Evaluator_Prelude.probes => {
+  let ids = ref([]);
+  let _ =
+    TermBase.Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          ids := [Exp.rep_id(e), ...ids^];
+          continue(e);
+        },
+      ~f_pat=
+        (continue, p) => {
+          ids := [Pat.rep_id(p), ...ids^];
+          continue(p);
+        },
+      exp,
+    );
+  let ids = Array.of_list(ids^);
+  {
+    all,
+    own: List.map(own, ~f=n => ids[n mod Array.length(ids)]),
+  };
+};
+
+type edit =
+  | Type(int, change, place)
+  | Number(int);
+
+let apply_edit = (edit: edit, exp: Exp.t): Exp.t =>
+  switch (edit) {
+  | Type(index, change, place) => edit_type(~index, ~change, ~place, exp)
+  | Number(index) => edit_number(~index, exp)
+  };
+
+let show_edit =
+  fun
+  | Type(index, change, place) =>
+    Printf.sprintf(
+      "%s %d %s",
+      switch (place) {
+      | Any_type => "type"
+      | Annotation => "annotation"
+      },
+      index,
+      show_change(change),
+    )
+  | Number(index) => Printf.sprintf("number %d replaced by 10", index);
+
+let show_probing = ({ all, own }: probing): string =>
+  (all ? "all probes and " : "probes ")
+  ++ String.concat(~sep=", ", List.map(own, ~f=Int.to_string));
+
+let gen_edit = (st): edit => {
+  let index = QCheck.Gen.int_range(0, 999, st);
+  if (percent(25, st)) {
+    Number(index);
+  } else {
+    let change = pick(percent(50, st) ? written_changes : label_changes, st);
+    Type(index, change, pick([Any_type, Annotation], st));
+  };
+};
+
+let qcheck_incremental_matches_fresh_after_edit =
   QCheck.Test.make(
-    ~name="Incremental eval agrees with fresh eval after an edit of a type",
-    ~count=1000,
+    ~name=
+      "Incremental eval agrees with fresh eval after an edit of a type or number",
+    ~count=400,
     QCheck.make(
       ~print=
-        ((src, index, change, place)) =>
+        ((src, edit, (before, after))) =>
           Printf.sprintf(
-            "%s\nwith %s %d %s",
+            "%s\nwith %s; %s, then %s",
             src,
-            switch (place) {
-            | Any_type => "type"
-            | Annotation => "annotation"
-            },
-            index,
-            show_change(change),
+            show_edit(edit),
+            show_probing(before),
+            show_probing(after),
           ),
-      QCheck.Gen.quad(
+      QCheck.Gen.triple(
         gen_program,
-        QCheck.Gen.int_range(0, 999),
-        st => pick(percent(50, st) ? written_changes : label_changes, st),
-        pick([Any_type, Annotation]),
+        gen_edit,
+        st => {
+          let before = gen_probing(st);
+          (before, percent(60, st) ? before : gen_probing(st));
+        },
       ),
     ),
-    ((src, index, change, place)) => {
+    ((src, edit, (before, after))) => {
       let exp = parse(src);
       Test_Evaluator_Properties.check_incremental_against_fresh(
         ~step_limit=100_000,
         ~testable=Test_Evaluator_Properties.testable_core_exp,
         ~msg="Incremental eval and fresh eval agree",
         ~require_comparison=true,
+        ~probes_before=probes_of(exp, before),
+        ~probes_after=probes_of(exp, after),
         exp,
-        edit_type(~index, ~change, ~place, exp),
+        apply_edit(edit, exp),
       );
       true;
     },
@@ -656,9 +869,5 @@ let qcheck_incremental_matches_fresh_after_type_edit =
 
 let tests = (
   "Evaluator.IncrTypes",
-  [
-    QCheck_alcotest.to_alcotest(
-      qcheck_incremental_matches_fresh_after_type_edit,
-    ),
-  ],
+  [QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edit)],
 );
