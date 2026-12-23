@@ -13,10 +13,8 @@ let segment_testable =
 
 /* Parse a string to a segment */
 let parse_segment = (s: string): option(Segment.t) => {
-  /* Parser.to_segment (not bare to_zipper): the final rescan_reassemble
-     is what gloms |/=> shards into rule tiles, and Zipper.init's
-     trailing grout is stripped — matching what the editor's sem path
-     actually feeds completion. */
+  /* Parser.to_segment (not bare to_zipper) strips Zipper.init's trailing
+     grout, matching what the editor's sem path actually feeds completion. */
   switch (Parser.to_segment(~root=Exp, s)) {
   | exception _ => None
   | seg => seg
@@ -61,7 +59,7 @@ let reassemble_tests = [
     () => {
       /* A complete tile should be unchanged */
       let seg = must_parse("let x = 1 in x");
-      let result = Segment.reassemble(~since=Edited([]), seg);
+      let result = Segment.reassemble(seg);
       let output = print_seg(result);
       check(string_testable, "unchanged", "let x = 1 in x", output);
     },
@@ -106,7 +104,7 @@ let reassemble_tests = [
         print_endline("Seg with shard: " ++ print_seg(seg_with_shard));
 
         /* Now reassemble - should combine the shards */
-        let result = Segment.reassemble(~since=Edited([]), seg_with_shard);
+        let result = Segment.reassemble(seg_with_shard);
         print_endline("Reassembled: " ++ print_seg(result));
 
         /* Should have no incomplete tiles now */
@@ -346,8 +344,7 @@ let regrout_tests = [
       print_endline(
         "Before reassemble: " ++ print_seg(with_shard_and_grout),
       );
-      let reassembled =
-        Segment.reassemble(~since=Edited([]), with_shard_and_grout);
+      let reassembled = Segment.reassemble(with_shard_and_grout);
       print_endline("After reassemble: " ++ print_seg(reassembled));
 
       check(Alcotest.bool, "completed", true, true);

@@ -497,16 +497,7 @@ let accept_candidate =
       Relatives.siblings: candidate_siblings,
       ancestors: [],
     }
-    |> Relatives.reassemble(
-         ~edit=
-           Edited({
-             was: {
-               siblings: (Relatives.zip(base_scope), []),
-               ancestors: [],
-             },
-             root: Ancestors.sort(root, outer_ancestors),
-           }),
-       );
+    |> Relatives.reassemble;
   let candidate_stats = stats_of(~anchors, Relatives.zip(local_relatives));
   if (should_accept_repair(base_stats, candidate_stats)) {
     /* Otherwise, when reassociation absorbs a sibling that was serving as an
@@ -515,12 +506,17 @@ let accept_candidate =
        crashes downstream. */
     {
       ...z,
-      relatives: {
-        siblings: local_relatives.siblings,
-        ancestors: local_relatives.ancestors @ outer_ancestors,
-      },
+      relatives:
+        Relatives.settle(
+          ~was=Zipper.zip(z),
+          ~root,
+          {
+            siblings: local_relatives.siblings,
+            ancestors: local_relatives.ancestors @ outer_ancestors,
+          },
+        ),
     }
-    |> Zipper.remold_regrout(Left, ~root);
+    |> Zipper.regrout(Left);
   } else {
     z;
   };

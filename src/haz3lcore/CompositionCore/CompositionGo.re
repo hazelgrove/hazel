@@ -792,6 +792,18 @@ module Local = {
         has_opener(segment) ? Some(w) : None;
       };
 
+    /* Settled here and not by Perform, as the statics of the program are asked
+       for next. */
+    let splice = (~d: Direction.t, ~root, z: Zipper.t, segment: Segment.t) =>
+      Zipper.insert_segment(
+        z,
+        pad_fusing_edges(
+          z,
+          EditIdentity.reuse(z.selection.content, segment),
+        ),
+      )
+      |> Settle.go(~was=z, ~d, ~root);
+
     let rec introduce =
             (
               ~root=Sort.Exp,
@@ -820,6 +832,12 @@ module Local = {
               ~root,
               String.strip(core),
             )
+            |> Option.bind(
+                 ~f=
+                   FastParse.as_typed(
+                     ~place=Insert.place(z, ~root=splice_root),
+                   ),
+               )
           : None
       ) {
       | Some(segment)
@@ -860,17 +878,14 @@ module Local = {
           };
         /* Keep a generated terminal hole after the inserted separator
            newline, matching the typing parser's fragment insertion. */
-        let z' =
-          Zipper.insert_segment(
-            ~d=keep_edge_ws ? Left : Right,
-            z,
-            pad_fusing_edges(
-              z,
-              EditIdentity.reuse(z.selection.content, segment),
-            ),
+        Ok(
+          splice(
+            ~d=keep_edge_ws ? Right : Left,
             ~root=splice_root,
-          );
-        Ok(z');
+            z,
+            segment,
+          ),
+        );
       | None =>
         if (fast) {
           /* console-visible fallback telemetry (dev): which construct
@@ -911,16 +926,7 @@ module Local = {
             ),
           )
         | Some(segment) =>
-          Ok(
-            Zipper.insert_segment(
-              z,
-              pad_fusing_edges(
-                z,
-                EditIdentity.reuse(z.selection.content, segment),
-              ),
-              ~root=splice_root,
-            ),
-          )
+          Ok(splice(~d=Left, ~root=splice_root, z, segment))
         | None =>
           Error(
             Action.Failure.Composition_action_failure(
@@ -951,7 +957,7 @@ module Local = {
       | Some(z') =>
         switch (Destruct.go(Local(Left, ByChar), z', ~root=Exp)) {
         | None => Error(Action.Failure.Cant_destruct)
-        | Some(z'') => Ok(z'')
+        | Some(z'') => Ok(Settle.go(~was=z, z'', ~root=Exp))
         }
       | None => Error(Action.Failure.Cant_select)
       };
@@ -1176,12 +1182,8 @@ module Local = {
                       seg,
                     );
                   did_change
-                    ? Zipper.replace_and_select(
-                        focus,
-                        new_seg,
-                        z_sel',
-                        ~root=Sort.Exp,
-                      )
+                    ? Zipper.replace_and_select(focus, new_seg, z_sel')
+                      |> Settle.go(~was=new_z, ~root=Sort.Exp)
                     : new_z;
                 };
               }) {
