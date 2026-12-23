@@ -123,7 +123,11 @@ type step =
   | Beside_in_branch(typ)
   /* `f@<T>(x)`, f the identity and cast through `?`. */
   | Applied(typ)
-  /* The same, f cast to a type function of two types. */
+  /* The same, f of two types, or of types it does not name, `typfun ? -> …`, and
+     cast through a type that does not say how many, `poly ? -> …`. */
+  | Applied_to_two(typ)
+  | Applied_unnamed(typ)
+  /* The same, f of one type cast to a type function of two. */
   | Misapplied(typ)
   /* The constructor of the value, cast to a function to the type, and applied
      to the value's argument, of type `?`. The argument is taken from x0: as
@@ -167,6 +171,8 @@ let type_of_step =
   | Beside_in_list(ty)
   | Beside_in_branch(ty)
   | Applied(ty)
+  | Applied_to_two(ty)
+  | Applied_unnamed(ty)
   | Misapplied(ty)
   | Rebuilt(ty) => ty;
 
@@ -180,6 +186,8 @@ let given_types = (p: program): list(typ) => {
       | Annotated(ty)
       | Through_hole(ty)
       | Applied(ty)
+      | Applied_to_two(ty)
+      | Applied_unnamed(ty)
       | Misapplied(ty) => ([ty, ...given], [ty])
       | Merged(ty) => ([ty, ...given], [ty, ...known])
       | Beside_in_list(ty)
@@ -239,6 +247,20 @@ let print_program = ({ defs, start, value, steps }) => {
         y,
         print(ty),
       )
+    | Applied_to_two(ty) =>
+      Printf.sprintf(
+        "let h : poly ? -> ? -> ? = typfun a, c -> fun (w : c) -> w in let f : poly b, a -> a -> a = h in let h : ? = %s in let %s = f@<Int, %s>(h) in ",
+        x,
+        y,
+        print(ty),
+      )
+    | Applied_unnamed(ty) =>
+      Printf.sprintf(
+        "let h : ? = typfun ? -> fun w -> w in let f : poly a, b -> ? -> b = h in let %s = f@<Int, %s>(%s) in ",
+        y,
+        print(ty),
+        x,
+      )
     | Misapplied(ty) =>
       Printf.sprintf(
         "let h : ? = typfun a -> fun (w : a) -> w in let f : poly b, c -> b -> c = h in let %s = f@<?, %s>(%s) in ",
@@ -285,6 +307,8 @@ let print_program = ({ defs, start, value, steps }) => {
           | Merged(_)
           | Beside_in_branch(_)
           | Applied(_)
+          | Applied_to_two(_)
+          | Applied_unnamed(_)
           | Misapplied(_)
           | Rebuilt(_) => "",
       ),
@@ -411,6 +435,8 @@ let holds = (p: program): bool => {
         | Beside_in_list(_)
         | Beside_in_branch(_)
         | Applied(_)
+        | Applied_to_two(_)
+        | Applied_unnamed(_)
         | Rebuilt(_) => false,
     );
   let fits_all =
@@ -462,7 +488,7 @@ let program = (rs): option(program) => {
     };
   let step = _ => {
     let ty = near();
-    switch (below(8, rs)) {
+    switch (below(10, rs)) {
     | 0 => Annotated(ty)
     | 1 => Through_hole(ty)
     | 2 => Merged(ty)
@@ -471,6 +497,8 @@ let program = (rs): option(program) => {
     | 4 => Beside_in_list(pick([left, right], rs))
     | 5 => Beside_in_branch(pick([left, right], rs))
     | 6 when below(3, rs) == 0 => Misapplied(ty)
+    | 7 => Applied_to_two(ty)
+    | 8 => Applied_unnamed(ty)
     | _ => Rebuilt(ty)
     };
   };

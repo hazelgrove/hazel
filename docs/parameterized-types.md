@@ -265,6 +265,11 @@ simultaneously (renaming apart first when an argument mentions a binder),
 so permuted names never capture. `Typ.shared_binders` does the same when
 two multi-binder `poly`s or `abs`es meet.
 
+A hole alone, as in `poly ? -> …` or `typfun ? -> …`, is a binder list that is
+not written yet (`TPat.binds_any_number`). It stands for any binders, one or
+more, in statics as in a cast, and takes those of the other side. In
+`poly ?, ? -> …` each hole stands for one.
+
 ## Parsing & disambiguation
 
 Source-level `T(args)` is always a `Typ.TypParamAp(T, arg)` at the AST. The

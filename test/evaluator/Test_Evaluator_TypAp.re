@@ -716,6 +716,56 @@ let g = fun (y : T) -> y in
         },
       )
     ),
+    /* `poly ? -> …` does not say how many types it takes, and `typfun ? -> …`
+       not what it calls them. */
+    test_case(
+      "a type function cast to one with a hole for its types", `Quick, () =>
+      List.iter(
+        [
+          (
+            "type P(a, b) = + K(a, ?) in let id = fun (x : poly ? -> (?, Int) -> ?) -> x in let g : poly a, b -> (a, Int) -> P(a, b) = id(K) in g@<String, Bool>(\"hi\", 1)",
+            "K(\"hi\", 1)",
+          ),
+          (
+            "let f : poly ? -> ? = typfun a, b -> fun (x : a, y : b) -> x in f@<Int>(1, \"hi\")",
+            "1",
+          ),
+          (
+            "let f : poly ? -> ? = typfun a, b -> fun (x : a, y : b) -> x in f@<Int, String>(1, \"hi\")",
+            "1",
+          ),
+          (
+            "let f : poly ? -> ? = typfun a, b -> fun (x : a) -> x in let g : poly a, b -> a -> a = f in let x : ? = 1 in g@<String, Bool>(x)",
+            "1 : String",
+          ),
+          (
+            "let f : ? = typfun ? -> fun x -> x in let g : poly a -> ? -> a = f in g@<String>(1)",
+            "1 : String",
+          ),
+          (
+            "let f : ? = typfun ?, b -> fun x -> x in let g : poly b, c -> ? -> (b, c) = f in g@<Int, String>((1, 2))",
+            "(1, 2 : String)",
+          ),
+        ],
+        ~f=((src, value)) => {
+          let without_spaces = String.filter(~f=c => !Char.equal(c, ' '));
+          check(
+            int,
+            src,
+            0,
+            List.length(Test_Statics_TypeFunctions.static_errors(src)),
+          );
+          check(
+            string,
+            src,
+            without_spaces(value),
+            without_spaces(
+              printed_with_ascriptions(parse_and_evaluate(src)),
+            ),
+          );
+        },
+      )
+    ),
     test_case(
       "a type function cast to one of another number of types is stuck",
       `Quick,

@@ -1984,6 +1984,8 @@ and uexp_to_info_map =
       let (elab_syn_ty, marks) =
         switch (option_name) {
         | None => (ty_body, []) /* invalid name matches with no free type variables. */
+        /* It takes any arguments, and names none in its body. */
+        | Some(name) when TPat.binds_any_number(name) => (ty_body, [])
         | Some(name) =>
           let binders = TPat.binders_of(name);
           let args = TypDeferral.slots(arg_ty);

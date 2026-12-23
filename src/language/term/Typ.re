@@ -1000,18 +1000,18 @@ let shared_binder =
 
 /* [shared_binder] for binders that may bind several variables
    (`poly a, b -> …`), compared element-wise; None when the binder counts
-   differ. A single hole binder, as in the `poly ? -> ?` that a type
-   application's callee is analyzed against, takes the other side's. */
+   differ, unless one side does not say how many it binds
+   (TPat.binds_any_number), as in the `poly ? -> ?` that a type application's
+   callee is analyzed against. That side takes the other's. */
 let shared_binders =
     (ctx: Ctx.t, tp1: TPat.t, body1: t, tp2: TPat.t, body2: t)
     : option((TPat.t, t, t)) => {
-  let is_hole = b => Option.is_none(TPat.tyvar_of_utpat(b));
   switch (TPat.binders_of(tp1), TPat.binders_of(tp2)) {
   | ([_], [_]) => Some(shared_binder(ctx, tp1, body1, tp2, body2))
-  | ([b], _) when is_hole(b) =>
+  | _ when TPat.binds_any_number(tp1) =>
     let (_, tp2, body2) = under_binder(ctx, tp2, body2);
     Some((tp2, body1, body2));
-  | (_, [b]) when is_hole(b) =>
+  | _ when TPat.binds_any_number(tp2) =>
     let (_, tp1, body1) = under_binder(ctx, tp1, body1);
     Some((tp1, body1, body2));
   | (bs1, bs2) when List.length(bs1) != List.length(bs2) => None
@@ -3690,9 +3690,7 @@ let equal_calls = (c1: option(call), c2: option(call)) =>
    parameter on.
 
    Binding forms (`poly`, `abs`) meet when their bodies do under a shared
-   binder ([shared_binders]); a `poly ? -> …` whose binder is a single hole,
-   the expected type of a type application's callee, matches a quantifier over
-   any number of variables and takes its binders.
+   binder ([shared_binders]).
 
    What the meet is called, if it is one of the two, is found on the way
    ([met]). A pair assumed to be both, and used so, that turns out to be neither

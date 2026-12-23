@@ -36,6 +36,13 @@ let binders_of: t => list(t);
 /* The type variables bound by [binders_of]. */
 let tyvars_of: t => list(TyVar.t);
 
+/* Whether a binder list does not say how many it binds. A hole alone, as in
+   `poly ? -> …`, is a list not yet written: it stands for any binders, one or
+   more, and names none. In `poly ?, ? -> …` each stands for one. Whatever
+   matches the binders of two types, or of a type and a `typfun`, or type
+   arguments to binders, takes the other side's where one is such a list. */
+let binds_any_number: t => bool;
+
 /* The variables bound more than once in a binder list (`poly a, a -> …`)
    or alias head (`type E(a, a) = …`). */
 let duplicate_binders: list(t) => list(TyVar.t);

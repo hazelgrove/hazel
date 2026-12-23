@@ -243,8 +243,10 @@ let ty_subst_many = (args: list(Typ.t), binders: list(TPat.t), exp: t): t => {
 
 /* The type arguments of `e@<tau>` for the binders of [tpat]: one each
    from a `TypTuple` of matching length, or `tau` itself for a single
-   binder. Any other arity is a type error (statics marks it); the
-   binders are then taken as unknown so evaluation can go on. */
+   binder. Any other arity is a type error, which statics marks unless the type
+   does not say the arity (`poly ? -> …`), or one of no names for the arguments
+   (`typfun ? -> …`); the binders are then taken as unknown so evaluation can
+   go on. */
 let type_args = (tpat: TPat.t, tau: Typ.t): (list(TPat.t), list(Typ.t)) => {
   let binders = TPat.binders_of(tpat);
   let args = TypDeferral.slots(tau);

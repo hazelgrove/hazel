@@ -122,6 +122,13 @@ let rec binders_of = (tpat: t): list(t) =>
 let tyvars_of = (tpat: t): list(TyVar.t) =>
   binders_of(tpat) |> List.filter_map(~f=tyvar_of_utpat);
 
+let binds_any_number = (tpat: t): bool =>
+  switch (binders_of(tpat)) {
+  | [tpat] => Option.is_none(tyvar_of_utpat(tpat))
+  | []
+  | [_, _, ..._] => false
+  };
+
 /* The names bound more than once among the single binders [tps] of a
    binder list (`poly a, a -> …`) or alias head (`type E(a, a) = …`). */
 let duplicate_binders = (tps: list(t)): list(TyVar.t) => {

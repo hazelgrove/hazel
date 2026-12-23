@@ -87,6 +87,52 @@ let refinement = (ty_con: Typ.t, ty: Typ.t): option(refinement) => {
 let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool =>
   Option.is_some(refinement(ty_con, ty));
 
+/* What `typfun tp -> e` binds where it is cast to `poly tp' -> ty'`, and the type
+   [e] is cast to there. As in Typ.shared_binders, what matches is element-wise,
+   and binders of which one side does not say the number are the other's. A
+   binder that the `typfun` does not name is the `poly`'s, so that the cast says
+   of its argument what the type says. None if the numbers differ. */
+let binders_for_cast =
+    (tp: TPat.t, tp': TPat.t, ty': Typ.t): option((TPat.t, Typ.t)) => {
+  let (binders, binders') = (TPat.binders_of(tp), TPat.binders_of(tp'));
+  if (List.length(binders) == List.length(binders')) {
+    let names = TPat.tyvars_of(tp);
+    let (_, binders) =
+      List.fold_map(
+        List.zip_exn(binders, binders'),
+        ~init=names @ TPat.tyvars_of(tp'),
+        ~f=(taken, (b, b')) =>
+        switch (TPat.tyvar_of_utpat(b), TPat.tyvar_of_utpat(b')) {
+        | (None, Some(x)) when List.mem(names, x, ~equal=TyVar.equal) =>
+          let x = TyVar.fresh(~taken=List.mem(taken, ~equal=TyVar.equal), x);
+          ([x, ...taken], TPat.rename(x, b'));
+        | (None, Some(_)) => (taken, b')
+        | (Some(_), _)
+        | (None, None) => (taken, b)
+        }
+      );
+    let args =
+      List.map(binders, ~f=b =>
+        switch (TPat.tyvar_of_utpat(b)) {
+        | Some(x) => Var(x) |> Typ.temp
+        | None => Unknown(Internal) |> Typ.temp
+        }
+      );
+    let tp =
+      switch (binders) {
+      | [b] => b
+      | binders => Tuple(binders) |> TPat.fresh
+      };
+    Some((tp, Typ.subst_many(args, binders', ty')));
+  } else if (TPat.binds_any_number(tp)) {
+    Some((tp', ty'));
+  } else if (TPat.binds_any_number(tp')) {
+    Some((tp, ty'));
+  } else {
+    None;
+  };
+};
+
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   let recur = (d: DHExp.t): DHExp.t =>
     if (recursive) {
@@ -184,33 +230,20 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
               Cons(d1', d2') |> DHExp.fresh,
             ),
           );
-    | (TypFun(tp, body, name), Poly(tp', t'))
-        when
-          List.length(TPat.binders_of(tp))
-          == List.length(TPat.binders_of(tp')) =>
-      /* Push the ascription into the body, renaming the `poly`'s binders
-         to the `typfun`'s (element-wise for `typfun a, b`). Arities that differ
-         are a type error, and the ascription is stuck, as on a tuple of another
-         size: to drop it would leave a value of another type. The ascription
-         stays in the body, even in a recursive push, as in a function's body:
-         until the `typfun` is applied its type has variables, which in the
-         empty context fit anything, and judged now it would be dropped. */
-      let args =
-        List.map(
-          ~f=
-            (b: TPat.t): Typ.t =>
-              switch (TPat.tyvar_of_utpat(b)) {
-              | Some(tyvar) => Var(tyvar) |> Typ.temp
-              | None => Unknown(Internal) |> Typ.temp
-              },
-          TPat.binders_of(tp),
-        );
-      let body_ty = Typ.subst_many(args, TPat.binders_of(tp'), t');
-      Some(
-        IdTagged.fast_copy(
-          DHExp.rep_id(e),
-          TypFun(tp, Asc(body, body_ty) |> DHExp.fresh, name) |> DHExp.fresh,
-        ),
+    | (TypFun(tp, body, name), Poly(tp', t')) =>
+      /* Push the ascription into the body, with the `poly`'s binders renamed
+         to the `typfun`'s. The ascription stays in the body, even in a recursive
+         push, as in a function's body: until the `typfun` is applied its type
+         has variables, which in the empty context fit anything, and judged now
+         it would be dropped.
+
+         Arities that differ are a type error, and the ascription is stuck, as on
+         a tuple of another size: to drop it would leave a value of another
+         type. */
+      let+ (tp, body_ty) = binders_for_cast(tp, tp', t');
+      IdTagged.fast_copy(
+        DHExp.rep_id(e),
+        TypFun(tp, Asc(body, body_ty) |> DHExp.fresh, name) |> DHExp.fresh,
       );
     | (If(cond, e1, e2), _) =>
       Some(
@@ -282,14 +315,21 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       };
     | (Constructor(c, Some(Some(ty_con))), _) =>
       let* refinement = refinement(ty_con, t);
-      switch (refinement, Typ.term_of(t_unrolled)) {
+      let refined =
+        switch (refinement) {
+        | Same => None
+        | To(ty) => unroll(ty) |> Option.map(~f=Typ.term_of)
+        };
+      switch (refinement, refined) {
       | (Same, _) => Some(e)
       /* A constructor that takes an argument, cast to a function type: the
          argument is cast where it is applied, so the ascription stays, as one
          on any other function that is no [Fun] does. */
-      | (To(_), Arrow(_)) => None
-      /* The same under type arguments, which the ascription has to wait for. */
-      | (To(_), Poly(tp, body_ty)) =>
+      | (To(_), Some(Arrow(_))) => None
+      /* The same under type arguments, which the ascription has to wait for.
+         They are those of the refined type, which has the constructor's where
+         the ascription does not say how many. */
+      | (To(_), Some(Poly(tp, body_ty))) =>
         let args =
           List.map(TPat.binders_of(tp), ~f=b =>
             switch (TPat.tyvar_of_utpat(b)) {
