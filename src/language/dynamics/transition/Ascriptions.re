@@ -241,6 +241,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         when consistent_by_hash(ty_con, t) =>
       Some(e)
     | (Test(_), Prod([])) => Some(e)
+    | (Forall(_) | Exists(_), Atom(Bool)) => Some(e)
     // These are non-value cases we're handling to process ascriptions as early as possible
     | (BinOp(bin_op, _, _), _) =>
       switch (Operators.semantics_of_bin_op(bin_op)) {
