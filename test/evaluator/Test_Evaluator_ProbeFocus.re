@@ -3917,5 +3917,24 @@ p(1)|},
         );
       },
     ),
+    test_case(
+      "Unpinning via P on the pinned call's line does not promote it to manual",
+      `Quick,
+      () => {
+        let t =
+          Live.load("let f(x) =\n  x + 1\nin\nf(1)")
+          |> Live.click(1, 0)
+          |> Live.press_p
+          |> Live.click(3, 0)
+          |> Live.press_p;
+        check(bool, "unpinned", true, Option.is_none(Live.focus(t).pinned));
+        check(
+          int,
+          "f(1) was not promoted to manual",
+          0,
+          List.length(cell_zipper(t.cell).refractors.manuals),
+        );
+      },
+    ),
   ],
 );

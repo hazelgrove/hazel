@@ -704,15 +704,26 @@ let go =
          |> Option.value(~default=z)
        | Pin([]) => z
        | Pin([ap_id, ..._] as call) =>
-         /* Promote any multi probe to manual so the pin persists across cursor movement. */
+         /* Promote any multi probe to manual so a new pin persists across cursor movement;
+            unpinning should not promote an ephemeral probe. */
+         let is_unpinning =
+           Option.equal(
+             List.equal(Id.equal),
+             z.refractors.sample_focus.pinned,
+             Some(call),
+           );
          let z =
-           switch (probe_status(ap_id, info_map, z.refractors)) {
-           | Manual(_)
-           | Statics(_) => z
-           | Multi
-           | Ephemeral(_)
-           | Suppressed(_)
-           | Non => promote_to_manual(ap_id, z)
+           if (is_unpinning) {
+             z;
+           } else {
+             switch (probe_status(ap_id, info_map, z.refractors)) {
+             | Manual(_)
+             | Statics(_) => z
+             | Multi
+             | Ephemeral(_)
+             | Suppressed(_)
+             | Non => promote_to_manual(ap_id, z)
+             };
            };
          SampleFocusPerform.toggle_pin_call(z, call);
        | RemoveAll =>
