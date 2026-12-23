@@ -981,7 +981,93 @@ module M: Projector = {
     };
   };
 
-  /* Dynamics on: the view fold-in (Statics' Projector case) samples the
+  /* (^ticket(694), ^ticket(714), ^ticket(715); from #2817) hazel-jit: with
+     Compiled views on (HazelJitValue.enabled), a livelit's definition is
+     compiled to JS once, and its view and update run as that JS. Anything
+     it does not compile, or a run that fails, falls back to the
+     interpreter as before, and the console says why, once. */
+  let jit_warned: Stdlib.Hashtbl.t(string, unit) = Stdlib.Hashtbl.create(16);
+  let jit_warn = (why: string): unit =>
+    if (!Stdlib.Hashtbl.mem(jit_warned, why)) {
+      Stdlib.Hashtbl.add(jit_warned, why, ());
+      Js_of_ocaml.Firebug.console##warn(
+        Js_of_ocaml.Js.string("hazel-jit: " ++ why),
+      );
+    };
+  /* The compiled view called on a model, its answer left in JS */
+  let compiled_view =
+      (def_elab: DHExp.t, model: DHExp.t)
+      : option((HazelJitValue.view, Js_of_ocaml.Js.Unsafe.any)) =>
+    if (!HazelJitValue.enabled^) {
+      None;
+    } else {
+      switch (HazelJitValue.view_of_def(~env=Builtins.env_init, def_elab)) {
+      | Error(why) =>
+        jit_warn("a livelit's view runs on the interpreter: " ++ why);
+        HazelJitValue.count(~why, "view on the interpreter");
+        None;
+      | Ok(v) =>
+        switch (
+          HazelJitValue.with_budget(() =>
+            HazelJitValue.call_view_why(v, model)
+          )
+        ) {
+        | Ok(js) =>
+          HazelJitValue.count("view compiled");
+          Some((v, js));
+        /* this model could not go into JS (a splice's code, before the
+           run): the next may, so the definition stays compiled */
+        | Error(Model(why)) =>
+          HazelJitValue.count(~why, "view on the interpreter");
+          None;
+        | Error(Call(why)) =>
+          HazelJitValue.give_up(def_elab, why);
+          jit_warn("a livelit's view runs on the interpreter: " ++ why);
+          HazelJitValue.count(~why, "view on the interpreter");
+          None;
+        }
+      };
+    };
+  /* The compiled view's answer carried back as Hazel and run to its Html */
+  let compiled_view_html =
+      (def_elab: DHExp.t, model: DHExp.t): option(result(DHExp.t, string)) =>
+    Option.bind(compiled_view(def_elab, model), ~f=((v, js)) =>
+      switch (HazelJitValue.answer_of(v, js)) {
+      | Ok(cmd) =>
+        Some(ViewCmdRunner.run(~call_memo=Lazy.force(view_calls), cmd))
+      | Error(why) =>
+        HazelJitValue.give_up(def_elab, why);
+        jit_warn("a livelit's view runs on the interpreter: " ++ why);
+        None;
+      }
+    );
+  /* The compiled update on a model and an action, when it answers
+     Pure(new model): the new model, with no effects */
+  let compiled_update =
+      (def_elab: DHExp.t, model: DHExp.t, action: DHExp.t): option(DHExp.t) =>
+    if (!HazelJitValue.enabled^) {
+      None;
+    } else {
+      switch (HazelJitValue.view_of_def(~env=Builtins.env_init, def_elab)) {
+      | Error(_) => None
+      | Ok(v) =>
+        switch (
+          HazelJitValue.with_budget(() =>
+            HazelJitValue.call_update(v, model, action)
+          )
+        ) {
+        | Ok(m) =>
+          HazelJitValue.count("update compiled");
+          Some(m);
+        | Error(why) =>
+          jit_warn("an update runs on the interpreter: " ++ why);
+          HazelJitValue.count(~why, "update on the interpreter");
+          None;
+        }
+      };
+    };
+
+  /* Dynamics on:the view fold-in (Statics' Projector case) samples the
      live HTML of a user-defined livelit at this projector's id */
   let dynamics = true;
   let elaborate_syntax = false;
@@ -1163,7 +1249,12 @@ module M: Projector = {
     let store_entry = (new_model, record, ~committed) =>
       switch (record_field(record, "view")) {
       | Some(view_fn) =>
-        switch (eval_view(ap(Forward, view_fn, new_model))) {
+        switch (
+          switch (compiled_view_html(def_elab, new_model)) {
+          | Some(Ok(_) as r) => r
+          | _ => eval_view(ap(Forward, view_fn, new_model))
+          }
+        ) {
         | Ok(html) when MvuShape.is_html(html) =>
           let prior = Stdlib.Hashtbl.find_opt(optimistic, id);
           /* Transient and ephemeral events change nothing in the syntax,
@@ -1237,9 +1328,13 @@ module M: Projector = {
              UpdateCmdRunner performs it. */
           let applied = ap(Forward, ap(Forward, update_fn, base), action);
           switch (
-            switch (MvuShape.safe_evaluate(applied)) {
-            | Error(_) as err => err
-            | Ok(cmd) => UpdateCmdRunner.run(cmd)
+            switch (compiled_update(def_elab, base, action)) {
+            | Some(new_model) => Ok((new_model, []))
+            | None =>
+              switch (MvuShape.safe_evaluate(applied)) {
+              | Error(_) as err => err
+              | Ok(cmd) => UpdateCmdRunner.run(cmd)
+              }
             }
           ) {
           | Error(e) => `Error("update error: " ++ e)
@@ -1506,6 +1601,26 @@ module M: Projector = {
          An unchanged definition and model draw what they drew last time,
          without evaluating either (view_memo). */
       let view_model = Option.value(model_value, ~default=model);
+      /* (^ticket(714)) with the view compiled, its answer is drawn straight
+         from its JS, never made Hazel; a form HazelJitDOM does not draw
+         goes through Hazel below */
+      let from_js =
+        switch (compiled_view(def_elab, view_model)) {
+        | None => None
+        | Some((v, js)) =>
+          switch (HazelJitDOM.go(seed(~model, ~model_value), v.types, js)) {
+          | node =>
+            HazelJitValue.count("drawn from JS");
+            Some(node);
+          | exception (HazelJit.Unsupported(why)) =>
+            jit_warn("drawn through Hazel: " ++ why);
+            HazelJitValue.count(~why, "drawn through Hazel");
+            None;
+          }
+        };
+      switch (from_js) {
+      | Some(node) => ok(node)
+      | None =>
       let evaluated =
         memo_view(~id, ~def_elab, ~view_model, () =>
           switch (MvuShape.safe_evaluate_open(def_elab)) {
@@ -1535,6 +1650,7 @@ module M: Projector = {
           HazelDOM.go(~elide_errors=true, seed(~model, ~model_value), html),
         )
       | Ok(_) => err("livelit view did not produce HTML")
+      };
       };
     };
   };
