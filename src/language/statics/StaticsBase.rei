@@ -51,8 +51,8 @@ let expectation_mismatch_mark:
   (~written_size: int=?, Ctx.t, Typ.t, Typ.t) => option(Mark.t);
 let prepend_pat_mark:
   (Info.pat, Mark.t, ~warnings: list(Warning.list_item)=?, unit) => Info.pat;
-let cast: (Ctx.t, Exp.t, Typ.t) => Exp.t;
-let ascribe: (Ctx.t, Exp.t, Typ.t, option(Typ.t)) => Exp.t;
+/* Both expand the type at most once: apply to it, then to each part. */
+let ascribe: (Ctx.t, option(Typ.t), Exp.t, Typ.t) => Exp.t;
 let ascribe_branch:
   (Ctx.t, ~marks: list(Mark.t), ~met: Typ.t, Exp.t, Typ.t) => Exp.t;
 let without_inserted_ascription: Exp.t => Exp.t;

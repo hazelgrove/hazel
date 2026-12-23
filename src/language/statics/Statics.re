@@ -338,7 +338,7 @@ and uexp_to_info_map =
       switch (mismatch) {
       | Some(_) when !Typ.is_syn_plus(ana) => (
           ana,
-          ascribe(ctx, elab_term, elab_syn_ty, Some(ana)),
+          ascribe(ctx, Some(ana), elab_term, elab_syn_ty),
         )
       | _ => (elab_syn_ty, elab_term)
       };
@@ -733,10 +733,7 @@ and uexp_to_info_map =
       let syn_tys = List.map(~f=(e: Info.exp) => e.elab_syn_ty, es);
       let meet_ty =
         Typ.meet_all(~empty=Unknown(Internal) |> Typ.temp, ctx, syn_tys);
-      let ds =
-        List.map2_exn(es_elabs, syn_tys, ~f=(d, t) =>
-          ascribe(ctx, d, t, meet_ty)
-        );
+      let ds = List.map2_exn(es_elabs, syn_tys, ~f=ascribe(ctx, meet_ty));
       let list_syn_ty =
         List(
           meet_syn_types(
@@ -785,25 +782,21 @@ and uexp_to_info_map =
         Typ.match_synswitch(ana, List(hd.elab_syn_ty) |> Typ.temp);
       let (tl, tl_elab, m) = go(~ana=tail_ana_ty, tl, m);
       /* The head's elab syn type is the element type: it is already settled
-         against the element-level ana. normalize_ctr_type, not full
-         normalize: a compact builtin alias (Var("HTML")) must stay compact
-         here — full normalization expanded the whole recursive sum PER CONS
-         CELL and embedded it in the ascriptions, making every list of
-         HTML/Attr elements quadratically expensive downstream (the
-         large-sum-types contract: consumers weak_head_normalize on
-         demand). */
+         against the element-level ana. canonicalize, not normalize: it is
+         recorded for every cons cell, so an alias of a large sum expanded
+         here would be expanded once per cell. The cast on the tail, if one is
+         needed, expands it (cast_unless_equal). */
       let inner_elab_syn_ty =
         hd.elab_syn_ty |> Typ.canonicalize(ctx) |> Typ.all_ids_temp;
       let elab_term =
         Cons(
           hd_elab,
-          tl_elab
-          |> ascribe(
-               ctx,
-               _,
-               tl.elab_syn_ty,
-               Some(List(inner_elab_syn_ty) |> Typ.temp),
-             ),
+          ascribe(
+            ctx,
+            Some(List(inner_elab_syn_ty) |> Typ.temp),
+            tl_elab,
+            tl.elab_syn_ty,
+          ),
         )
         |> rewrap;
       add(
@@ -2581,20 +2574,13 @@ and uexp_to_info_map =
           [cons.elab_syn_ty, alt.elab_syn_ty],
           branch_ids,
         );
-      let branch_elab = (branch: Info.exp, elab) =>
-        ascribe_branch(
-          ctx,
-          ~marks=cms_if,
-          ~met=syn_if,
-          elab,
-          branch.elab_syn_ty,
-        );
+      let ascribe_branch = ascribe_branch(ctx, ~marks=cms_if, ~met=syn_if);
       add(
         ~elab_term=
           If(
             cond_elab,
-            branch_elab(cons, cons_elab),
-            branch_elab(alt, alt_elab),
+            ascribe_branch(cons_elab, cons.elab_syn_ty),
+            ascribe_branch(alt_elab, alt.elab_syn_ty),
           )
           |> rewrap,
         ~elab_syn_ty=syn_if,
@@ -2706,14 +2692,10 @@ and uexp_to_info_map =
           @ List.map(~f=Info.exp_probe_targets, es),
         );
       let es_elabs =
-        List.map2_exn(es, es_elabs, ~f=(e: Info.exp, elab) =>
-          ascribe_branch(
-            ctx,
-            ~marks=marks_match,
-            ~met=syn_ty_match,
-            elab,
-            e.elab_syn_ty,
-          )
+        List.map2_exn(
+          es_elabs,
+          e_syn_tys,
+          ~f=ascribe_branch(ctx, ~marks=marks_match, ~met=syn_ty_match),
         );
       let elab_term =
         Match(scrut_elab, List.zip_exn(ps_elabs, es_elabs)) |> rewrap;
@@ -2989,7 +2971,7 @@ and uexp_to_info_map =
     switch (Typ.tuple_type(MatchedTyp.head(ctx, info.elab_syn_ty))) {
     | MayBeTuple when !Exp.is_deferral(uexp) =>
       let ty = Typ.synswitch_to_internal(ana);
-      let elab = ascribe(ctx, elab, info.elab_syn_ty, Some(ty));
+      let elab = ascribe(ctx, Some(ty), elab, info.elab_syn_ty);
       let info = {
         ...info,
         elab_syn_ty: ty,

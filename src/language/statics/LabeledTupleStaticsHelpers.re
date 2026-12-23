@@ -616,7 +616,7 @@ let ascribe_partial_application =
       Exp.rep_id(d),
       Asc(d, Typ.normalize(ctx, from(takes)) |> Typ.all_ids_temp): Exp.term,
     );
-  StaticsBase.ascribe(ctx, own, from(takes), Some(from(left)));
+  StaticsBase.ascribe(ctx, Some(from(left)), own, from(takes));
 };
 
 /* Match a tuple's entries with the tuple type `ana` it is expected to be:
