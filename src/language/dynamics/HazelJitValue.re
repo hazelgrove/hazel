@@ -300,6 +300,9 @@ let whole = (f: float): Bigint.t =>
     ? Bigint.of_int(int_of_float(f))
     : Bigint.of_string(Printf.sprintf("%.0f", f));
 
+let shared_true = G.Exp.bool(true);
+let shared_false = G.Exp.bool(false);
+
 /* ~seen: the functions being carried back, outermost first: one met again inside itself is a recursive function (or
    one that captures itself through another), which a Hazel closure cannot hold as a plain value */
 let rec of_js =
@@ -329,7 +332,9 @@ let rec of_js =
     | _ => G.Exp.big_int(n)
     };
   | "string" => G.Exp.string(Js.to_string(Js.Unsafe.coerce(v)))
-  | "boolean" => G.Exp.bool(Js.to_bool(Js.Unsafe.coerce(v)))
+  /* one shared node per truth value, as the interpreter's values share the literals they came from: a tape of 25,600
+     cells carried back with a fresh node each was too large to send to the eval worker on every run (^ticket(1071)) */
+  | "boolean" => Js.to_bool(Js.Unsafe.coerce(v)) ? shared_true : shared_false
   | "function" when has(v, "$k") =>
     /* a function the compiled code made: its Hazel function, closed over the values it captured, each carried back
        (with no type to go by) */
