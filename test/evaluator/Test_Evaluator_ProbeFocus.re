@@ -3246,5 +3246,63 @@ classify(5)|},
         check(bool, "the pin has ended", false, pinned(t));
       },
     ),
+    test_case(
+      "Auto Probe turned on with the caret after `in` starts from that line",
+      `Quick,
+      () => {
+        let off = Haz3lcore.AutoProbe.Off;
+        List.iter(
+          /* on the call, after `in`, and before the `let` */
+
+            [11, 16, 0],
+            ~f=col => {
+              let t =
+                Live.load(
+                  "let g(y) =\n  y * 2\nin\nlet r1 = g(3) in\nlet r2 = g(7) in\n(r1, r2)",
+                )
+                |> Live.act(Project(SampleFocus(Reset)))
+                |> Live.calculate(~autoprobe_mode=off, ~is_edited=false)
+                |> Live.calculate(~autoprobe_mode=off, ~is_edited=false)
+                |> Live.finish(~autoprobe_mode=off)
+                |> Live.act(
+                     ~autoprobe_mode=off,
+                     Move(Point(Live.point(4, col), None)),
+                   )
+                |> Live.pass
+                |> Live.finish;
+              Live.shows(t, [(0, "7"), (1, "14"), (4, "14")]);
+            },
+          );
+      },
+    ),
+    test_case(
+      "Pinned with no focus, the pinned call's own line shows it",
+      `Quick,
+      () => {
+        let no_focus =
+          Live.load(two_callers) |> Live.act(Project(SampleFocus(Reset)));
+        let call = probe_on_row(Live.editor(no_focus), 8);
+        let pinned = Live.pin_call(8, 0, no_focus);
+        Live.shows(pinned, [(0, "5"), (6, "\"pos\"")]);
+        let ed = Live.editor(pinned);
+        check(
+          option(string),
+          "the pinned call's line",
+          Some("\"pos\""),
+          snd(selection(ed, ed.z, call))
+          |> Option.map(~f=(s: Sample.t) =>
+               Test_Evaluator_Probes.format_sample_value(s.value)
+             ),
+        );
+        /* also when only the pin is set */
+        let ed = Live.editor(no_focus);
+        let z =
+          Haz3lcore.SampleFocusPerform.update_pinned_call(ed.z, _ =>
+            Live.focus(pinned).pinned_stack
+          );
+        shows(ed, z, 8, "\"pos\"");
+        shows(ed, z, 0, "5");
+      },
+    ),
   ],
 );
