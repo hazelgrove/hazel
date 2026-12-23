@@ -751,6 +751,20 @@ let tests = (
       false,
     ),
     compared(
+      "an argument whose entry another takes the place of",
+      "type T(a) = + N(((x=a) ... (x=Int)).x) + C((x=a, x=Int, y=Int)) + D((x=a) ... (x=Bool)) + E(T(a)) in",
+      "T(Int)",
+      "T(Bool)",
+      true,
+    ),
+    compared(
+      "an argument beside such an entry",
+      "type T(a) = + N(((x=a, y=a) ... (x=Int)).y) + E(T(a)) in",
+      "T(Int)",
+      "T(Bool)",
+      false,
+    ),
+    compared(
       "arguments of functions that call each other",
       "type T(a, b) = + E + C((rec S -> + F(b) + G(T(a, b), S))) in",
       "T(Int, Int)",

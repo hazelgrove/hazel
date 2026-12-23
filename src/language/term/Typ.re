@@ -3015,7 +3015,11 @@ type usage = {
 
    Where a parameter is used only in part, `a.x`, all of it counts: two
    arguments that differ in another entry only are then told apart, and types
-   that differ are never taken for the same. */
+   that differ are never taken for the same. So the rule above holds one way
+   only there, and such a type can equal a third that both of the two equal,
+   without their being equal. An entry that another takes the place of is not
+   used, as far as the tuples are written out: a label written twice, and `x` of
+   `(x=a) ... (x=Int)`. */
 let usage = (ctx: Ctx.t, fn: t): usage => {
   let none = {
     vars: [],
@@ -3024,12 +3028,26 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
   };
   let mem = (xs, x) => List.mem(xs, x, ~equal=TyVar.equal);
   let without = (xs, ys) => List.filter(xs, ~f=x => !mem(ys, x));
-  let written_entry = (tuple, label) =>
+  /* The entries of a tuple type written out, as they are once it is reduced. */
+  let rec written_entries = (tuple: t): option(list(t)) =>
     switch (term_of(strip_wrappers(tuple))) {
-    | Prod(tys) => project_type(tys, label)
+    | Prod(tys) =>
+      let duplicate_labels =
+        LabeledTuple.get_duplicate_labels(match_tup_label, tys);
+      Some(remove_duplicate_labels(~duplicate_labels, tys));
+    | ProdExtension(t1, t2) =>
+      let* tys1 = written_entries(t1);
+      let* tys2 = written_entries(t2);
+      switch (product_extension(tys1, tys2)) {
+      | Prod(tys) => Some(tys)
+      /* It is always a tuple. */
+      | _ => None
+      };
     /* A tuple type of any other form has to be reduced to one. */
     | _ => None
     };
+  let written_entry = (tuple, label) =>
+    Option.bind(written_entries(tuple), ~f=project_type(_, label));
   /* An alias mentions no variable bound here, and is looked at once. */
   let aliases: Hashtbl.t(TyVar.t, usage) = Hashtbl.create((module TyVar));
   /* [bound]: the parameters and other variables bound on the way, innermost
@@ -3176,6 +3194,8 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
     | ProdProjection(tuple, { term: Label(label), _ })
         when Option.is_some(written_entry(tuple, label)) =>
       written_entry(tuple, label) |> Option.value_map(~default=none, ~f=here)
+    | ProdExtension(_) when Option.is_some(written_entries(ty)) =>
+      written_entries(ty) |> Option.value_map(~default=none, ~f=all)
     | ProdProjection(_)
     | ProdExtension(_) =>
       let { vars, _ } as used = whole();
@@ -3217,7 +3237,8 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
     | List(ty)
     | TupLabel(_, ty) => all([ty])
     | Arrow(t1, t2) => all([t1, t2])
-    | Prod(tys)
+    | Prod(_) =>
+      written_entries(ty) |> Option.value_map(~default=none, ~f=all)
     | TypTuple(tys) => all(tys)
     | Sum(sm) =>
       all(
