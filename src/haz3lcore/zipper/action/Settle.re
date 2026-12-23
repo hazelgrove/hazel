@@ -1,12 +1,5 @@
 open Util;
 
-/* The one place where code is settled after an edit. An edit only puts pieces in
- * or takes them out, and may leave what is around them as it was: forms whose
- * delimiters are there but apart, tokens with the molds of another place, holes
- * that nothing needs. Perform.go settles what an action left, whatever it did,
- * and what types several keys settles each of them (type_text), as the next
- * reads the code before it. */
-
 /* Whether the token to the right of the caret opens a form of several
  * delimiters, or is a delimiter that a form around the caret is missing. Asks
  * the tile, not the token: `<=` is a leading delimiter to Form.Expansion,
@@ -120,9 +113,6 @@ let around_selection =
   };
 };
 
-/* `z`, that an edit made of the settled `was`, settled. New holes go to the `d`
- * side of the caret. Free if no code changed. `reassociate` is what else the
- * edit wants once it is settled (Reassociate). */
 let go =
     (
       ~was: Zipper.t,
@@ -155,15 +145,16 @@ let go =
     };
   };
 
-/* Type the characters `cs` one by one, as the user would. `was` is the settled
- * code before, if some of it is gone since. */
+let trigger = (~ci=None, z: Zipper.t, ~root): Zipper.t =>
+  go(~was=z, Triggers.insert(~ci, z), ~root);
+
 let type_text =
     (~was: option(Zipper.t)=?, ~auto_indent=true, cs, z: Zipper.t, ~root)
     : option(Zipper.t) =>
   OptUtil.fold_left_opt(
     (z, c) =>
       Insert.go(~auto_indent, c, z, ~root)
-      |> Option.map(~f=go(~was=z, ~root)),
+      |> Option.map(~f=z' => trigger(go(~was=z, z', ~root), ~root)),
     cs,
     Option.value_map(was, ~default=z, ~f=was => go(~was, z, ~root)),
   );

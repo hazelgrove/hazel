@@ -253,7 +253,9 @@ let atom_lexeme =
            )
       | Float(f) =>
         Token.is_float(l)
-        && Option.exists(float_of_string_opt(l), ~f=v => v == f)
+        && Option.exists(float_of_string_opt(l), ~f=v =>
+             FloatUtil.same(v, f)
+           )
       | _ => false
       };
     valid ? l : canonical;
@@ -921,6 +923,72 @@ let paren_juxtaposed =
   | Defensive => close_types(List.mapi(pieces, ~f=operand))
   };
 };
+
+/* Whether `exp` is a float whatever is around it. Statics reads a unary minus
+   as a float's negation when its operand is a float, so `-exp` then reads back
+   as it was. A variable or an application may be a float too, but that depends
+   on types the printer does not have: they count as not. */
+let rec is_float_by_form = (exp: Exp.t): bool =>
+  switch (Exp.term_of(exp)) {
+  | Atom(Float(_)) => true
+  | Parens(e)
+  | Projector(_, e) => is_float_by_form(e)
+  | UnOp(op, _) =>
+    switch (Operators.semantics_of_un_op(op)) {
+    | Defined(_, out, _) => Atom.equal_cls(Atom.cls_of_kind(out), Float)
+    | Undefined(_) => false
+    }
+  | BinOp(op, _, _) =>
+    switch (Operators.semantics_of_bin_op(op)) {
+    | Defined(_, _, out, _) => Atom.equal_cls(Atom.cls_of_kind(out), Float)
+    | DefinedPoly(_)
+    | Undefined(_) => false
+    }
+  | Atom(Bool(_) | Int(_) | SInt(_) | Nat(_) | String(_))
+  | Var(_)
+  | Ap(_)
+  | DeferredAp(_)
+  | TypAp(_)
+  | Closure(_)
+  | DynamicErrorHole(_)
+  | Invalid(_)
+  | DrvQuote(_)
+  | EmptyHole
+  | Deferral(_)
+  | ExplicitNonlabel
+  | BuiltinFun(_)
+  | Undefined
+  | Label(_)
+  | Constructor(_)
+  | LivelitName(_)
+  | TupLabel(_)
+  | ListLit(_)
+  | Test(_)
+  | HintedTest(_)
+  | ProofObject(_)
+  | Module(_)
+  | Match(_)
+  | Asc(_)
+  | Cons(_)
+  | ListConcat(_)
+  | If(_)
+  | TypFun(_)
+  | Fun(_)
+  | FixF(_)
+  | Forall(_)
+  | Tuple(_)
+  | Seq(_)
+  | TupleExtension(_)
+  | Dot(_)
+  | Filter(_)
+  | TyAlias(_)
+  | Use(_)
+  | Let(_)
+  | Theorem(_)
+  | MultiHole(_)
+  | ModuleExp(_) => false
+  };
+
 let rec parenthesize =
         (
           ~parenthesization: Settings.parenthesization,
@@ -997,7 +1065,7 @@ let rec parenthesize =
     Fun(
       parenthesize_pat(p) |> paren_pat_at(Precedence.min),
       parenthesize(e) |> paren_assoc_at(Precedence.fun_),
-      typ, // fun_pat groups the elaborated type with the pattern at print time
+      typ, // argument_pat groups the elaborated type with the pattern at print time
       n,
     )
     |> rewrap
@@ -1208,15 +1276,21 @@ let rec parenthesize =
   | UnOp(Bool(Not), e) =>
     UnOp(Bool(Not), parenthesize(e) |> paren_at(Precedence.not_)) |> rewrap
   | UnOp(Float(Minus), e) =>
-    /* Rewrite float negation as 0.0 -. e so that the segment round-trips
-       correctly through MakeTerm (which parses unary - as Int(Minus)) */
-    let zero = Exp.fresh(Atom(Float(0.0)));
-    BinOp(
-      Float(Minus),
-      parenthesize(zero) |> paren_assoc_at(Precedence.plus),
-      parenthesize(e) |> paren_at(Precedence.plus),
-    )
-    |> rewrap;
+    let e = parenthesize(e);
+    if (is_float_by_form(e)) {
+      UnOp(Float(Minus), e |> paren_at(Precedence.neg)) |> rewrap;
+    } else {
+      /* MakeTerm reads a unary - as Int(Minus), and Statics may leave it so
+         here. -0.0 -. e is -. e bit for bit; 0.0 -. 0.0 would give 0.0, not
+         -0.0 */
+      let zero = Exp.fresh(Atom(Float(-0.0)));
+      BinOp(
+        Float(Minus),
+        parenthesize(zero) |> paren_assoc_at(Precedence.plus),
+        e |> paren_at(Precedence.plus),
+      )
+      |> rewrap;
+    };
   | UnOp((Int(Minus) | Nat(Minus) | SInt(Minus)) as op, e) =>
     UnOp(op, parenthesize(e) |> paren_at(Precedence.neg)) |> rewrap
   | BinOp(op, e1, e2) =>
@@ -2132,6 +2206,34 @@ let module_token_to_pretty = (sort: Sort.t, id, str): pretty => {
   ]);
 };
 
+/* A function's pattern, ascribed with the type of its argument if it has one:
+   there is no other way to write that type. */
+let argument_pat = (~settings: Settings.t, p: Pat.t, t: option(Typ.t)): Pat.t =>
+  switch (t) {
+  | None => p
+  | Some(t) =>
+    Pat.fresh(Asc(p, Exp.replace_all_ids_typ(t)))
+    |> parenthesize_pat(
+         ~parenthesization=settings.parenthesization,
+         ~show_ascriptions=settings.show_ascriptions,
+         ~show_filters=settings.show_filters,
+       )
+  };
+
+/* A variable keeps its sort even if its name is no token of the language:
+   Abbreviate writes cut values as such variables (`0.33…`), and at Sort.Any,
+   where classify_label puts them, they would look like errors. */
+let var_to_pretty = (id, sort, name): pretty =>
+  p_just([
+    Tile({
+      id,
+      form: Form.Tok(name),
+      sort,
+      shards: [0],
+      children: [],
+    }),
+  ]);
+
 /* Invalid tokens reprint with the (form, sort) the editor leaves on
    them: sort-matched if defined, else the token's first base candidate
    (a wrong-sort literal keeps it), else the undefined-token fallback. */
@@ -2438,7 +2540,7 @@ let rec drv_exp_to_pretty =
       and+ t = drv_typ_to_pretty(~settings, t);
       e @ [mk_form(Lte, id, [])] @ t;
     | Var(x) => text_to_pretty(id, Sort.Drv(sort), x)
-    | NumLit(n) => text_to_pretty(id, Sort.Drv(Exp), Int.to_string(n))
+    | NumLit(n) => text_to_pretty(id, Sort.Drv(Exp), Bigint.to_string(n))
     | Neg(e) =>
       let+ e = go(e, ~sort=Exp);
       [mk_form(UnaryMinus, id, [])] @ e;
@@ -2881,19 +2983,6 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
   /* Use settings-aware concatenation and form building */
   let (@) = concat_segment(~secondary=settings.secondary);
-  /* A function's elaborated argument type shows as an ascription. */
-  let fun_pat = (p: Pat.t, t: option(Typ.t)) =>
-    switch (t) {
-    | None => p
-    | Some(t) =>
-      let t = t |> Exp.replace_all_ids_typ;
-      Pat.fresh(Asc(p, t))
-      |> parenthesize_pat(
-           ~parenthesization=settings.parenthesization,
-           ~show_ascriptions=settings.show_ascriptions,
-           ~show_filters=settings.show_filters,
-         );
-    };
   let mk_form = (~sort=Sort.Exp, fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
   switch (exp |> Exp.term_of) {
@@ -3009,7 +3098,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       p_just(form(x, xs) |> project_table_if(settings.project_tables)),
     );
   // TODO: Add optional newlines
-  | Var(v) => wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, v))
+  | Var(v) => wrap(exp, var_to_pretty(exp |> Exp.rep_id, Sort.Exp, v))
   | BinOp(op, l, r) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
@@ -3077,7 +3166,8 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | Parens({ term: Fun(p, e, t, _), _ } as inner_exp) =>
     // TODO: Add optional newlines
     let id = inner_exp |> Exp.rep_id;
-    let+ p = pat_to_pretty(~settings: Settings.t, fun_pat(p, t))
+    let+ p =
+      pat_to_pretty(~settings: Settings.t, argument_pat(~settings, p, t))
     and+ e = go(e);
     let name = Exp.get_fn_name(exp) |> Option.value(~default="anon fun");
     let name =
@@ -3110,7 +3200,8 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | Fun(p, e, t, _) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
-    let+ p = pat_to_pretty(~settings: Settings.t, fun_pat(p, t))
+    let+ p =
+      pat_to_pretty(~settings: Settings.t, argument_pat(~settings, p, t))
     and+ e = go(e);
     let name = Exp.get_fn_name(exp) |> Option.value(~default="anon fun");
     let name =
@@ -3426,14 +3517,10 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let id = exp |> Exp.rep_id;
     let+ e = go(e);
     wrap(exp, [mk_form(Not, id, [])] @ e);
-  | UnOp(Int(Minus) | Nat(Minus) | SInt(Minus), e) =>
+  | UnOp(Int(Minus) | Nat(Minus) | Float(Minus) | SInt(Minus), e) =>
     let id = exp |> Exp.rep_id;
     let+ e = go(e);
     wrap(exp, [mk_form(UnaryMinus, id, [])] @ e);
-  | UnOp(Float(Minus), _) =>
-    failwith(
-      "ExpToSegment: UnOp(Float(Minus)) should have been rewritten by parenthesize",
-    )
   /* TODO: this isn't actually correct because we could the builtin
      could have been overriden in this scope; worth fixing when we fix
      closures. */
@@ -3669,7 +3756,7 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
     wrap(pat, text_to_pretty(pat |> Pat.rep_id, Sort.Pat, Token.wild))
   | ExplicitNonlabel =>
     wrap(pat, text_to_pretty(pat |> Pat.rep_id, Sort.Pat, Token.wild))
-  | Var(v) => wrap(pat, text_to_pretty(pat |> Pat.rep_id, Sort.Pat, v))
+  | Var(v) => wrap(pat, var_to_pretty(pat |> Pat.rep_id, Sort.Pat, v))
   | Atom(c) =>
     wrap(
       pat,
