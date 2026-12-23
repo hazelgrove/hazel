@@ -41,21 +41,27 @@ let same_as_fresh =
 };
 
 /* derivations have no concrete form here: quoted_p stands for one that
-   quotes p, quoted_hole for one that quotes nothing yet */
+   quotes p, quoted_hole for one that quotes nothing yet. Made once: a quote
+   with new ids at each parse would be an edit of its item */
+let (quotes_p, quotes_hole) = (
+  Drv.Exp.fresh(Quote("p")),
+  Drv.Exp.fresh(ExpHole),
+);
 let quoting = (term: Exp.t): Exp.t =>
   Exp.map_term(
     ~f_exp=
-      (cont, e: Exp.t) => {
-        let quote = (d: Drv.Exp.term): Exp.t => {
-          ...e,
-          term: DrvQuote(Exp(Drv.Exp.fresh(d)), Exp),
-        };
+      (cont, e: Exp.t) =>
         switch (e.term) {
-        | Var("quoted_p") => quote(Quote("p"))
-        | Var("quoted_hole") => quote(ExpHole)
+        | Var("quoted_p") => {
+            ...e,
+            term: DrvQuote(Exp(quotes_p), Exp),
+          }
+        | Var("quoted_hole") => {
+            ...e,
+            term: DrvQuote(Exp(quotes_hole), Exp),
+          }
         | _ => cont(e)
-        };
-      },
+        },
     term,
   );
 
