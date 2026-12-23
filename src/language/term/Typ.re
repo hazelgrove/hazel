@@ -4829,6 +4829,193 @@ let has_fun = has_fun_up_to_aliases(Ctx.empty_post_elaboration);
 
 /* Whether two signatures' members have the same value names and the same
    type names, in any order. */
+/* A type member of a signature, by the labels that lead to it through the modules
+   whose signatures are written out in it. */
+type place = list(string);
+let equal_place: (place, place) => bool = List.equal(String.equal);
+
+/* What a type member is: hidden, or defined in the module [at]. */
+type type_member =
+  | IsHidden(list(TPat.t))
+  | IsDefined({
+      at: place,
+      def: t,
+    });
+
+let written_out = (ty: t) =>
+  switch (term_of(strip_wrappers(ty))) {
+  | Sig(Closed(items)) => Some(items)
+  /* No other form has members written out. */
+  | _ => None
+  };
+
+let rec type_members = (~at: place=[], items): list((place, type_member)) =>
+  List.concat_map(
+    Sig.members(ClosedSig.items(items)), ~f=(member: Sig.member) =>
+    switch (member) {
+    | TypeAbstract(x, params) => [(at @ [x], IsHidden(params))]
+    | TypeManifest(x, def) => [
+        (
+          at @ [x],
+          IsDefined({
+            at,
+            def,
+          }),
+        ),
+      ]
+    | Val(x, ty) =>
+      Option.value_map(
+        written_out(ty),
+        ~default=[],
+        ~f=type_members(~at=at @ [x]),
+      )
+    }
+  );
+
+/* The hidden type that the one at [place] is, by its place, if it is defined as
+   one or hidden itself. */
+let hidden_place = (members, place: place): option(place) => {
+  let rec go = (~seen, place) =>
+    if (List.mem(seen, place, ~equal=equal_place)) {
+      None;
+    } else {
+      switch (List.Assoc.find(members, place, ~equal=equal_place)) {
+      | Some(IsHidden(_)) => Some(place)
+      | Some(IsDefined({ at, def })) =>
+        switch (term_of(strip_wrappers(def))) {
+        | TypeMember({ up, path }) when up <= List.length(at) =>
+          go(
+            ~seen=[place, ...seen],
+            List.take(at, List.length(at) - up) @ path,
+          )
+        /* It is defined as something else, or as a type further out. */
+        | _ => None
+        }
+      | None => None
+      };
+    };
+  go(~seen=[], place);
+};
+
+/* [s2] with its hidden types hidden where [s1] hides them, if a type has the same
+   names in both: `{ type T; type U = T }` and `{ type U; type T = U }` say the
+   same. */
+let hidden_alike =
+    (
+      s1: Grammar.signature(IdTagged.IdTag.t),
+      s2: Grammar.signature(IdTagged.IdTag.t),
+    )
+    : Grammar.signature(IdTagged.IdTag.t) => {
+  let members1 = type_members(Sig.closed(s1));
+  let members2 = type_members(Sig.closed(s2));
+  /* The place in [s2] of a type that it is to hide at another, and that one. */
+  let moved =
+    List.filter_map(members1, ~f=((place, member)) =>
+      switch (member) {
+      | IsDefined(_) => None
+      | IsHidden(_) =>
+        hidden_place(members2, place)
+        |> Option.filter(~f=from =>
+             !equal_place(from, place)
+             && Option.equal(
+                  equal_place,
+                  hidden_place(members1, from),
+                  Some(place),
+                )
+           )
+        |> Option.map(~f=from => (from, place))
+      }
+    );
+  /* The places that are to hide one, with its parameters. */
+  let hides =
+    List.filter_map(moved, ~f=((from, place)) =>
+      switch (List.Assoc.find(members2, from, ~equal=equal_place)) {
+      | Some(IsHidden(params)) => Some((place, params))
+      | Some(IsDefined(_))
+      | None => None
+      }
+    );
+  /* From an item of the module [at], [out] signatures up and then down. */
+  let rec reference = (~at: place, to_: place) =>
+    switch (at, to_) {
+    | ([x, ...at], [y, _, ..._]) when String.equal(x, y) =>
+      reference(~at, List.tl_exn(to_))
+    | _ => (List.length(at), to_)
+    };
+  let rec move = (~at: place, items) => {
+    let typ =
+      map_refs_out(~f=(~out, path, ty) => {
+        let (term, rewrap) = unwrap(ty);
+        let to_ =
+          out <= List.length(at)
+            ? List.Assoc.find(
+                moved,
+                List.take(at, List.length(at) - out) @ path,
+                ~equal=equal_place,
+              )
+            : None;
+        switch (term, to_) {
+        | (TypeMember({ up, _ }), Some(to_)) =>
+          let (out', path) = reference(~at, to_);
+          TypeMember({
+            up: up - out + out',
+            path,
+          })
+          |> rewrap;
+        /* Only references come here, and this one is to no type that moved. */
+        | _ => ty
+        };
+      });
+    ClosedSig.map(
+      (item: Sig.t) =>
+        switch (item.term, Sig.member_of_item(item)) {
+        | (SigTypeAbstract(tp), Some(TypeAbstract(x, _))) =>
+          switch (
+            List.Assoc.find(moved, at @ [x], ~equal=equal_place),
+            TPat.alias_head(tp),
+          ) {
+          | (None, _)
+          | (_, None) => item
+          | (Some(to_), Some((_, head, _))) =>
+            let (up, path) = reference(~at, to_);
+            let def =
+              TypeMember({
+                up,
+                path,
+              })
+              |> temp;
+            {
+              ...item,
+              term: SigType(head, def),
+            };
+          }
+        | (SigType(tp, _), Some(TypeManifest(x, _)))
+            when List.Assoc.mem(hides, at @ [x], ~equal=equal_place) =>
+          let params =
+            List.Assoc.find_exn(hides, at @ [x], ~equal=equal_place);
+          {
+            ...item,
+            term: Sig.abstract_item(tp, params).term,
+          };
+        | (_, Some(Val(x, ty))) =>
+          Sig.map_typ(
+            _ =>
+              switch (written_out(ty)) {
+              | Some(items) =>
+                Sig(Closed(move(~at=at @ [x], items))) |> temp
+              | None => typ(ty)
+              },
+            item,
+          )
+        | (_, Some(TypeManifest(_) | TypeAbstract(_)) | None) =>
+          Sig.map_typ(typ, item)
+        },
+      items,
+    );
+  };
+  List.is_empty(moved) ? s2 : Closed(move(~at=[], Sig.closed(s2)));
+};
+
 /* Two signatures opened together: the items of each, read on their own, with one
    new type variable, bound in the ctx returned, for each type that either hides
    at the same path. So two hidden types that correspond are one type of which
@@ -4888,7 +5075,7 @@ let open_together =
     };
     let read = read_items(~hidden, ~signature=signature_named(ctx^));
     let items1 = read(s1);
-    let items2 = read(s2);
+    let items2 = read(hidden_alike(s1, s2));
     {
       ctx: ctx^,
       items1,

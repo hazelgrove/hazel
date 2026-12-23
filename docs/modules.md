@@ -240,7 +240,8 @@ printing, id collection, counting.
   `Prod`. Before any member is compared, the hidden types of the two are
   paired by name, also those of sub-modules, and each pair is one new abstract
   type in both: never `?`, so that a member's type in terms of one is no other
-  type. A hidden type and a defined one do not meet.
+  type. Where a type has several names (`type U = T`), any of them can be the one
+  that hides it. A hidden type and a defined one do not meet.
 - A path to a hidden type (`Typ.hidden_path`) is a head normal form: a
   `ProdProjection` that nothing reduces, in the canonical form of its module's
   path, equal only to itself. One with parameters is a type function, and so is

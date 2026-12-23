@@ -1329,6 +1329,40 @@ let steps = [
   ),
 ];
 
+/* Of the names that a signature has for one hidden type, any can be the one that hides it. */
+let either_hides = [
+  once(
+    "The other name hides it in the signature expected",
+    {|let x : { type T; type U = T; let t : T; let u : U } = { type T = Int; type U = T; let t = 1; let u = 2 } in let f = fun (m : { type U; type T = U; let t : T; let u : U }) -> 1 in f((x : { type T; type U = T; let t : T; let u : U }))|},
+    Value("1"),
+  ),
+  once(
+    "Another module hides it in the signature expected",
+    {|module A : { type T; let start : T; let read : T -> Int } = { type T = Int; let start = 0; let read(n) = n + 1 } in let f = fun (m : { module J : { type T; let start : T }; module I : { type T = J.T; let start : T } }) -> 1 in f(({ module I = A; module J = A } : { module I : { type T; let start : T }; module J : { type T = I.T; let start : T } }))|},
+    Value("1"),
+  ),
+  once(
+    "Another module hides it in the other branch",
+    {|module A : { type T; let start : T; let read : T -> Int } = { type T = Int; let start = 0; let read(n) = n + 1 } in module P = { module I = A; module J = A } in let b = if true then (P : { module I : { type T; let start : T }; module J : { type T = I.T; let start : T } }) else (P : { module J : { type T; let start : T }; module I : { type T = J.T; let start : T } }) in (b.I.start : b.J.T)|},
+    Value("0"),
+  ),
+  once(
+    "A module in a module hides it in the other branch",
+    {|module P = { module K = { type U = Int; let u = 1 }; module L = { module M = { type T = Int; let read = fun (x : (Int, Int)) -> 2 }; let v = 3 } } in let b = if true then (P : { module K : { type U; let u : U }; module L : { module M : { type T = K.U; let read : (T, K.U) -> Int }; let v : M.T } }) else (P : { module L : { module M : { type T; let read : (T, T) -> Int }; let v : M.T }; module K : { type U = L.M.T; let u : L.M.T } }) in b.L.M.read(b.K.u, b.L.v)|},
+    Value("2"),
+  ),
+  once(
+    "Two hidden types, where the signature expected has one",
+    {|let f = fun (m : { type U; type T = U }) -> 1 in f(({ type T = Int; type U = Int } : { type T; type U }))|},
+    Marked,
+  ),
+  once(
+    "A hidden type, where the signature expected has two",
+    {|let f = fun (m : { type T; type U }) -> 1 in f(({ type T = Int; type U = T } : { type T; type U = T }))|},
+    Marked,
+  ),
+];
+
 let tests = (
   "Statics.HiddenTypes",
   List.concat([
@@ -1350,5 +1384,6 @@ let tests = (
     members_first,
     awaited,
     steps,
+    either_hides,
   ]),
 );
