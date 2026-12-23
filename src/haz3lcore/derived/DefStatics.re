@@ -1960,21 +1960,18 @@ and calc_plain_item =
         },
       );
   let exports = Ctx.added(ctx_out, ctx_in);
-  /* a recursive definition's info drops its own name (the FixF patch),
-     but the Let's co_ctx keeps it, and monolithic statics reads that one
-     from above: a copy's recursive call uses the binding above it */
+  /* of the names it binds itself, those its definition uses from above are
+     the Let's to say, which monolithic statics reads: a recursive
+     definition's info drops its own name (the FixF patch) while the Let
+     keeps it, and an implicit type function's definition is the other way
+     round */
   let free =
     switch (node.term, Statics.Map.lookup_exp(Exp.rep_id(node), map)) {
     | (Let(_), Some(root)) =>
-      let bound = var_names(exports);
-      free
-      @ List.filter(
-          ~f=
-            n =>
-              List.mem(bound, n, ~equal=Poly.equal)
-              && !List.mem(free, n, ~equal=Poly.equal),
-          CoCtx.names(root.co_ctx),
-        );
+      let own = var_names(exports);
+      let bound = List.mem(own, ~equal=String.equal);
+      List.filter(free, ~f=n => !bound(n))
+      @ List.filter(CoCtx.names(root.co_ctx), ~f=bound);
     | _ => free
     };
   /* the hole is scaffolding, not program: keep it out of the merged

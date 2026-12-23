@@ -341,6 +341,17 @@ let edits = [
       (1, 1),
     ),
   ),
+  /* `fun` at a `poly` type is a type function: the `x` in it is its own */
+  edit_case(
+    "a binding above a recursive definition at a polymorphic type",
+    same_as_fresh(
+      ~at=`First,
+      "let x = 1 in let x : poly a -> a -> a = fun z -> x(z) in x",
+      "1",
+      "2",
+      (2, 2),
+    ),
+  ),
   /* the answer "nothing" */
   edit_case(
     "a name bound where there was none",
