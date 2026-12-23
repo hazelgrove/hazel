@@ -3451,5 +3451,46 @@ classify(5)|},
         Live.shows(t, [(1, "2"), (4, "2"), (6, "2")]);
       },
     ),
+    test_case(
+      "A print does not keep a pin whose call has no probes left",
+      `Quick,
+      () => {
+        let off = Haz3lcore.AutoProbe.Off;
+        let act = Live.act(~autoprobe_mode=off);
+        let probe = (row, col, t) =>
+          t
+          |> act(Move(Point(Live.point(row, col), None)))
+          |> act(Probe(ToggleManual));
+        let t =
+          Live.load(
+            "let f(x) =\n  let _ = print(x) in\n  x + 1\nin\nlet a = f(1) in\nlet b = 2 + 2 in\na + b",
+          )
+          |> Live.calculate(~autoprobe_mode=off, ~is_edited=false)
+          |> Live.calculate(~autoprobe_mode=off, ~is_edited=false)
+          |> probe(2, 5)
+          |> probe(5, 11)
+          |> Live.finish(~autoprobe_mode=off);
+        let ed = Live.editor(t);
+        let in_f =
+          Id.Map.data(ed.dynamics)
+          |> List.concat
+          |> List.find_exn(~f=(s: Sample.t) => !List.is_empty(s.call_stack));
+        let pinned =
+          act(Project(SampleFocus(TogglePin(in_f.call_stack))), t);
+        check(
+          bool,
+          "f(1) is pinned",
+          true,
+          Option.is_some(Live.focus(pinned).pinned_stack),
+        );
+        let t = pinned |> probe(2, 5) |> Live.finish(~autoprobe_mode=off);
+        check(
+          bool,
+          "and not when no probe is left in it",
+          false,
+          Option.is_some(Live.focus(t).pinned_stack),
+        );
+      },
+    ),
   ],
 );

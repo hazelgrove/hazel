@@ -779,7 +779,7 @@ module Selection = {
       let from_outermost = Array.of_list(List.rev(path));
       let n_path = Array.length(from_outermost);
       let deeper = ((n, ran), s: t) =>
-        if (n == n_path) {
+        if (n == n_path || !is_probe_origin(s.origin)) {
           (n, ran);
         } else {
           let (shared, is_whole_stack) = shared_depth(path, s.call_stack);
