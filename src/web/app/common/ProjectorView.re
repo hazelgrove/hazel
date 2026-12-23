@@ -24,6 +24,8 @@ module ViewCache = {
     elaborated: option(Language.Exp.t),
     core_settings: Language.CoreSettings.t,
     settings_version: int,
+    open_menu: option((string, Menu.state)),
+    drawer_window: DrawerWindow.t,
     status: View.status,
     model: string,
     view: View.t,
@@ -52,6 +54,8 @@ module ViewCache = {
           && CachedSyntax.elaborated_phys_eq(e.elaborated, elaborated)
           && Poly.equal(e.core_settings, core_settings)
           && e.settings_version == ProbeProj.Settings.version^
+          && Poly.equal(e.open_menu, OpenMenu.of_probe(id))
+          && DrawerWindow.equal(e.drawer_window, DrawerWindow.get(id))
           && Poly.equal(e.status, status)
           && String.equal(e.model, model) =>
       Some(e.view)
@@ -80,11 +84,15 @@ module ViewCache = {
         elaborated,
         core_settings,
         settings_version: ProbeProj.Settings.version^,
+        open_menu: OpenMenu.of_probe(id),
+        drawer_window: DrawerWindow.get(id),
         status,
         model,
         view,
       },
     );
+
+  let clear = () => Hashtbl.clear(cache);
 
   let hits = ref(0);
   let misses = ref(0);
@@ -174,6 +182,7 @@ module Model = {
     error,
     warning,
     kind: p.kind,
+    editor_active,
     indication: editor_active ? indication(indicated, id) : None,
     selected:
       editor_active ? List.mem(selection_ids, id, ~equal=Id.equal) : false,
@@ -259,7 +268,7 @@ let backing_deco =
 let projector_clss =
     (
       ~view_error: bool=false,
-      { kind, sort, indication, selected, error, warning }: Model.status,
+      { kind, sort, indication, selected, error, warning, _ }: Model.status,
     ) =>
   ["projector", ProjectorCore.Kind.name(kind), Sort.show(sort)]
   @ (selected ? ["selected"] : [])
@@ -393,7 +402,8 @@ let below_wrapper =
   );
 
 let simple_code =
-    (~background=false, ~classes=?, font_metrics, _sort, segment): Node.t => {
+    (~background=false, ~bare=false, ~classes=?, font_metrics, _sort, segment)
+    : Node.t => {
   let shape_map = ProjectorCore.Shape.Map.empty; /* Assume this doesn't contain projectors */
   let refractor_rows = Id.Map.empty; /* Assume this doesn't contain refractors (probes) */
   let measured = Measured.of_segment(segment, shape_map, Id.Map.empty);
@@ -429,7 +439,9 @@ let simple_code =
     };
   div(
     ~attrs=[Attr.class_("code")],
-    [span_c("code-text", code)] @ [div_c("quick-select-deco", backing)],
+    bare
+      ? code
+      : [span_c("code-text", code)] @ [div_c("quick-select-deco", backing)],
   );
 };
 
@@ -454,13 +466,21 @@ let flex_code =
       ~font_metrics,
       ~background=?,
       ~text_only=false,
+      ~bare=?,
       ~classes=?,
       sort,
       segment,
     ) => {
   text_only
     ? text_code(segment)
-    : simple_code(~background?, ~classes?, font_metrics, sort, segment);
+    : simple_code(
+        ~background?,
+        ~bare?,
+        ~classes?,
+        font_metrics,
+        sort,
+        segment,
+      );
 };
 
 /* Route top-level metadata to the projector view function. */
@@ -530,12 +550,14 @@ let mk_view =
             };
           | a => inject(handle(idx, p.kind, a))
           },
-        view_seg: (~background=?, ~classes=?, ~text_only=?, sort, segment) =>
+        view_seg:
+          (~background=?, ~classes=?, ~text_only=?, ~bare=?, sort, segment) =>
           flex_code(
             ~font_metrics,
             ~background?,
             ~classes?,
             ~text_only?,
+            ~bare?,
             sort,
             segment,
           ),

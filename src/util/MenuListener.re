@@ -7,6 +7,7 @@ open Js_of_ocaml;
  *     outside any ancestor with `Config.menu_class`,
  *   - window blur that fires `on_close`,
  *   - optional capture-phase keydown dispatch to a per-render `handle_key`,
+ *     and optionally `on_close` for the keys it doesn't handle,
  *   - optional scrollIntoView on sync while the menu is open.
  *
  * Capture phase is used so a click on a menu item still reaches the item
@@ -35,6 +36,10 @@ module type Config = {
   /* Dismiss on `#main` scroll — for position:fixed menus (the probe drawer
    * dropdown) that would otherwise lag the content they're anchored to. */
   let close_on_scroll: bool;
+  /* When true, a key that `handle_key` has no use for closes the menu, and
+   * then does what it does without one. The editor's menu leaves this to the
+   * editor, whose actions close it, and whose Cmd+. toggles it. */
+  let close_on_other_keys: bool;
 };
 
 /* A menu: the kind, and which rendering of that kind. */
@@ -151,24 +156,30 @@ module State = {
       (t, close_other);
     };
 
-  /* An outside click or blur: the effect that closes the open menu. The
-   * listener lets go at once rather than waiting for the owner to render
-   * closed, as the owner may render under another key or not at all; if
-   * the menu stays open, its next sync activates it again. A menu that has
-   * left the DOM is dropped without its close effect. `now` and
-   * `menu_in_dom` are thunks, read only while a menu is open, so idle
-   * clicks and keys don't scan the document. */
+  /* The effect that closes the open menu. The listener lets go at once
+   * rather than waiting for the owner to render closed, as the owner may
+   * render under another key or not at all; if the menu stays open, its next
+   * sync activates it again. A menu that has left the DOM is dropped without
+   * its close effect. `menu_in_dom` is a thunk, read only while a menu is
+   * open, so idle clicks and keys don't scan the document. */
+  let dismiss = (s: t('e), ~menu_in_dom: unit => bool): option('e) =>
+    switch (s.on_close) {
+    | None => None
+    | Some(on_close) =>
+      /* asked while the state still names the menu */
+      let in_dom = menu_in_dom();
+      clear(s);
+      in_dom ? Some(on_close()) : None;
+    };
+
+  /* As `dismiss`, for an outside click or blur. */
   let close =
       (s: t('e), ~now: unit => float, ~menu_in_dom: unit => bool)
       : option('e) =>
     switch (s.on_close) {
     | None => None
     | Some(_) when Float.(now() -. s.opened_at <= grace_ms) => None
-    | Some(on_close) =>
-      /* asked while the state still names the menu */
-      let in_dom = menu_in_dom();
-      clear(s);
-      in_dom ? Some(on_close()) : None;
+    | Some(_) => dismiss(s, ~menu_in_dom)
     };
 
   /* A key press: the open menu's effect for it, if it handles the key. A
@@ -215,6 +226,17 @@ let has_ancestor_with_class =
   check(elem);
 };
 
+/* Keys that do nothing on their own. */
+let is_modifier = (key: string): bool =>
+  switch (key) {
+  | "Shift"
+  | "Control"
+  | "Alt"
+  | "Meta"
+  | "CapsLock" => true
+  | _ => false
+  };
+
 module type Page = {
   let sync:
     (
@@ -233,6 +255,7 @@ module MkPage = () : Page => {
   let listener_attached: ref(bool) = ref(false);
   let scroll_listener_attached: ref(bool) = ref(false);
   let closes_on_scroll: ref(bool) = ref(false);
+  let closes_on_other_keys: ref(bool) = ref(false);
 
   let now = (): float => Js.Unsafe.global##.performance##now();
 
@@ -297,7 +320,10 @@ module MkPage = () : Page => {
               Dom.preventDefault(evt);
               Dom_html.stopPropagation(evt);
               run(effect);
-            | None => ()
+            | None =>
+              if (closes_on_other_keys^ && !is_modifier(Js.to_string(k))) {
+                Option.iter(State.dismiss(state, ~menu_in_dom), ~f=run);
+              }
             }
           }
         );
@@ -359,6 +385,7 @@ module MkPage = () : Page => {
     switch (transition) {
     | Activate =>
       closes_on_scroll := C.close_on_scroll;
+      closes_on_other_keys := C.close_on_other_keys;
       if (C.close_on_scroll) {
         setup_scroll();
       };

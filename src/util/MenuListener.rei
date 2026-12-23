@@ -21,6 +21,9 @@ module type Config = {
   /* Also close on a scroll of `#main`, for position:fixed menus that would
      otherwise drift from what they're anchored to. */
   let close_on_scroll: bool;
+  /* A key that `handle_key` has no use for closes the menu, and then does
+     what it does without one. */
+  let close_on_other_keys: bool;
 };
 
 /* A menu: the kind, and which rendering of that kind. */
@@ -56,8 +59,9 @@ module State: {
       ~handle_key: option(string => option('e))
     ) =>
     (transition, option(unit => 'e));
-  /* An outside click or blur: the effect that closes the open menu. None
-     right after opening, or if the menu has left the DOM. */
+  /* The effect that closes the open menu, unless it has left the DOM. */
+  let dismiss: (t('e), ~menu_in_dom: unit => bool) => option('e);
+  /* As `dismiss`, for an outside click or blur: not right after opening. */
   let close:
     (t('e), ~now: unit => float, ~menu_in_dom: unit => bool) => option('e);
   /* A key press: the open menu's effect for it, if it handles the key. */

@@ -22,8 +22,21 @@ let row_cells:
     list(Exp.t)
   ) =>
   list(Node.t);
+/* The width of each column's cells, in characters. */
+let column_widths: (utility, list(list(Exp.t))) => list(int);
 let table_view:
   (~header_cells: list(Node.t), ~rows: list(list(Node.t))) => Node.t;
+/* The same table with only these of its rows in it. It is as large as with
+   all of them. `row` draws one; `widths` are the rows' `column_widths`. */
+let table_window:
+  (
+    ~drawn: Util.DrawerWindow.range,
+    ~widths: list(int),
+    ~header_cells: list(Node.t),
+    ~row: list(Exp.t) => list(Node.t),
+    list(list(Exp.t))
+  ) =>
+  Node.t;
 
 /* --- Table Parsing --- */
 

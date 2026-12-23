@@ -8,6 +8,8 @@ module ViewCache: {
     elaborated: option(Language.Exp.t),
     core_settings: Language.CoreSettings.t,
     settings_version: int,
+    open_menu: option((string, Util.Menu.state)),
+    drawer_window: Util.DrawerWindow.t,
     status: Haz3lcore.ProjectorBase.View.status,
     model: string,
     view: Haz3lcore.ProjectorBase.View.t,
@@ -38,6 +40,8 @@ module ViewCache: {
       ~view: Haz3lcore.ProjectorBase.View.t
     ) =>
     unit;
+  /* Drop all views: for what the lookup does not compare. */
+  let clear: unit => unit;
   let hits: ref(int);
   let misses: ref(int);
   let log_frame: unit => unit;

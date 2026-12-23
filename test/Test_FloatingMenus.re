@@ -210,6 +210,7 @@ let with_listener = (f: listener => unit): unit => {
               let supports_keys = true;
               let scroll_into_view = false;
               let close_on_scroll = false;
+              let close_on_other_keys = true;
             },
           );
         let closed = ref(0);
@@ -291,6 +292,74 @@ let listener_tests = [
       check(list(string), "open", ["ArrowDown"], keys^);
     })
   ),
+  test_case("a key that an open menu has no use for closes it", `Quick, () =>
+    with_listener(({ open_menu, key, closed, _ }) => {
+      open_menu();
+      key("ArrowDown");
+      key("Shift");
+      check(int, "its own keys, and a modifier alone", 0, closed^);
+      key("ArrowRight");
+      key("ArrowRight");
+      check(int, "an arrow it doesn't take", 1, closed^);
+    })
+  ),
+];
+
+/* --- OpenMenu --- */
+
+let open_menu_tests = [
+  test_case(
+    "the page has one open menu, and only its owner closes it",
+    `Quick,
+    () => {
+      module OpenMenu = Util.OpenMenu;
+      let run = Effect.Expert.handle(~on_exn=raise);
+      let redraws = ref(0);
+      let menu = (probe, element): OpenMenu.owner => {
+        probe: Haz3lcore.Id.mk_str(probe),
+        element,
+      };
+      let sample = menu("p", "sample");
+      let column = menu("p", "column");
+      let other = menu("q", "column");
+      let shows = (msg, expected) =>
+        check(
+          list(bool),
+          msg,
+          expected,
+          List.map([sample, column, other], ~f=OpenMenu.is_open),
+        );
+      OpenMenu.redraw := (() => Effect.of_sync_fun(() => incr(redraws), ()));
+      Exn.protect(
+        ~f=
+          () => {
+            /* made before the other menu opens, as a view's handlers are */
+            let close_sample = OpenMenu.close(sample);
+            run(OpenMenu.toggle(sample));
+            shows("the sample's", [true, false, false]);
+            run(OpenMenu.toggle(column));
+            shows("the column's, in its place", [false, true, false]);
+            run(close_sample);
+            run(OpenMenu.update(sample, SetSelected(1)));
+            shows("a late request changes nothing", [false, true, false]);
+            check(int, "nor draws again", 2, redraws^);
+            run(OpenMenu.toggle(other));
+            shows("another probe's", [false, false, true]);
+            check(
+              bool,
+              "which its own view shows",
+              true,
+              Option.is_some(OpenMenu.of_probe(other.probe))
+              && Option.is_none(OpenMenu.of_probe(column.probe)),
+            );
+            /* the test page has no elements */
+            OpenMenu.close_undrawn();
+            shows("left out by a render", [false, false, false]);
+          },
+        ~finally=() => OpenMenu.redraw := (() => Effect.Ignore),
+      );
+    },
+  ),
 ];
 
 /* --- The One / Many control --- */
@@ -347,4 +416,7 @@ let window_tests = [
   ),
 ];
 
-let tests = ("FloatingMenus", floating_tests @ listener_tests @ window_tests);
+let tests = (
+  "FloatingMenus",
+  floating_tests @ listener_tests @ open_menu_tests @ window_tests,
+);

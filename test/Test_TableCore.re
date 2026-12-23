@@ -263,10 +263,18 @@ let tests = (
             local: _ => Ui_effect.Ignore,
             parent: _ => Ui_effect.Ignore,
             view_seg:
-              (~background as _=?, ~classes as _=?, ~text_only as _=?, _, _) => Virtual_dom.Vdom.Node.none,
+              (
+                ~background as _=?,
+                ~classes as _=?,
+                ~text_only as _=?,
+                ~bare as _=?,
+                _,
+                _,
+              ) => Virtual_dom.Vdom.Node.none,
             status: {
               kind: Table,
               sort: Exp,
+              editor_active: true,
               indication: None,
               selected: false,
               error: false,
@@ -285,6 +293,152 @@ let tests = (
           "cells",
           [false, true, false, true],
           numeric("td"),
+        );
+      },
+    ),
+    test_case(
+      "a column is as wide as its widest cell is when printed",
+      `Quick,
+      () => {
+        let columns = [
+          "[1, 22, 333]",
+          "[(1, 2), (-17, 30), (100, 30)]",
+          {|["a", "abcdefghijklmnopqrstuvwxyz", "abc"]|},
+          "[[1], [1, 2, 3, 4, 5, 6, 7, 8, 9], [77]]",
+          "[Some((1, 2)), None, Some((10, 2))]",
+          "[((1, 2), 3), ((1, 2), 30), ((10, 20), 3)]",
+          "[fun x -> x, fun y -> y + 1]",
+          "[(a=1, b=2), (a=1, b=22)]",
+          "[1.5, 2., -10.25]",
+          "[true, false]",
+        ];
+        /* values have no Parens: the printer puts them around a tuple */
+        module G = Language.IdTagged.FreshGrammar.Exp;
+        let bare = [G.int(12345), G.tuple([G.int(1), G.int(2)])];
+        let parsed = column =>
+          switch (parse_exp(column).term) {
+          | ListLit(cells) => (column, cells)
+          | _ => fail("not a list: " ++ column)
+          };
+        List.iter(
+          [("bare tuple", bare), ...List.map(columns, ~f=parsed)],
+          ~f=((column, cells)) => {
+            let printed =
+              List.map(cells, ~f=e =>
+                ProjectorInfo.utility
+                |> ProbeUtil.abbreviated_seg_of(
+                     _,
+                     TableCore.max_column_length,
+                     e,
+                   )
+                |> snd
+              );
+            let widths = order =>
+              TableCore.column_widths(
+                ProjectorInfo.utility,
+                List.map(order(cells), ~f=e => [e]),
+              );
+            let widest = [List.fold(printed, ~init=0, ~f=max)];
+            check(list(int), column, widest, widths(Fn.id));
+            check(
+              list(int),
+              column ++ " reversed",
+              widest,
+              widths(List.rev),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "a table drawn in part keeps its rows' places and stripes",
+      `Quick,
+      () => {
+        module H = Virtual_dom_test_helpers.Node_helpers;
+        let total = 21;
+        let rows =
+          List.init(total, ~f=n =>
+            [Language.IdTagged.FreshGrammar.Exp.int(n)]
+          );
+        let window = (first, past) =>
+          TableCore.table_window(
+            ~drawn={
+              first,
+              past,
+            },
+            ~widths=[2],
+            ~header_cells=[],
+            ~row=
+              row =>
+                List.map(row, ~f=e =>
+                  Virtual_dom.Vdom.Node.td([
+                    Virtual_dom.Vdom.Node.text(
+                      switch (Language.Exp.term_of(e)) {
+                      | Atom(Int(n)) => Bigint.to_string(n)
+                      | _ => "?"
+                      },
+                    ),
+                  ])
+                ),
+            rows,
+          )
+          |> H.unsafe_convert_exn;
+        let left_out = (table, selector) =>
+          H.select(table, ~selector)
+          |> List.sum(
+               (module Int),
+               ~f=
+                 fun
+                 | H.Element({ attributes, _ }) =>
+                   List.Assoc.find_exn(
+                     attributes,
+                     ~equal=String.equal,
+                     "style",
+                   )
+                   |> String.filter(~f=Char.is_digit)
+                   |> Int.of_string
+                 | Text(_)
+                 | Widget => 0,
+             );
+        List.iter(
+          [
+            (0, 0),
+            (0, 5),
+            (3, 8),
+            (4, 8),
+            (15, 21),
+            (0, 1000),
+            (30, 40),
+          ],
+          ~f=((first, past)) => {
+            let msg = Printf.sprintf("%d to %d: %s", first, past);
+            let table = window(first, past);
+            let drawn =
+              H.select(table, ~selector="tbody tr:not(.undrawn-rows)")
+              |> List.map(~f=row => Int.of_string(H.inner_text(row)));
+            let above = left_out(table, "tbody:first-of-type .undrawn-rows");
+            let all = left_out(table, ".undrawn-rows");
+            check(
+              list(int),
+              msg("in their places"),
+              List.init(total - all, ~f=i => above + i),
+              drawn,
+            );
+            check(int, msg("stripes"), 0, above % 2 * List.length(drawn));
+            check(
+              list(int),
+              msg("none missing"),
+              [],
+              List.range(first, min(past, total))
+              |> List.filter(~f=n => !List.mem(drawn, n, ~equal=Int.equal)),
+            );
+            check(
+              bool,
+              msg("few more"),
+              true,
+              List.length(drawn) <= max(0, past - first) + 2,
+            );
+          },
         );
       },
     ),

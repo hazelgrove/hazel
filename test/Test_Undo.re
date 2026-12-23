@@ -579,23 +579,6 @@ let tests = (
       },
     ),
     test_case(
-      "opening or closing a probe dropdown is not an undo step",
-      `Quick,
-      () => {
-        let m1 = with_probe();
-        let m2 = apply(m1, probe_local(m1, ToggleDropdown("d")));
-        check(
-          bool,
-          "the model changed (repaint counter)",
-          false,
-          String.equal(probe_model(m1), probe_model(m2)),
-        );
-        let m3 = apply(m2, probe_local(m2, SetDropdown(None)));
-        check(int, "pushed nothing", undo_len(m1), undo_len(m3));
-        Haz3lcore.ProbeProj.Settings.reset_mode();
-      },
-    ),
-    test_case(
       "a probe action that changes the probe is an undo step",
       `Quick,
       () => {

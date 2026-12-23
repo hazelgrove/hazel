@@ -44,8 +44,7 @@ module Update = {
 
   /* A SetModel is an undo step only if undo would visibly restore
    * something. Probe actions that change only global settings (held
-   * outside the undo snapshot) or a repaint counter return a model that
-   * is the same for history. */
+   * outside the undo snapshot) return the model as it was. */
   let model_step =
       (action: Action.t, before: Model.t, u: Updated.t(Model.t))
       : Updated.t(Model.t) =>

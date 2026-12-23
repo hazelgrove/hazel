@@ -14,5 +14,6 @@ include MenuListener.Make(
             let supports_keys = true;
             let scroll_into_view = true;
             let close_on_scroll = false;
+            let close_on_other_keys = true;
           },
         );
