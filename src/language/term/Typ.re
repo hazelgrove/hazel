@@ -364,13 +364,13 @@ let rec strip_wrappers = (ty: t): t =>
 let entry_unknown = TupleEntry.type_unknown;
 let label_claim = TupleEntry.type_claim;
 
-let explicit_nonlabel: TupleEntry.slot =
-  Some((IdTagged.IdTag.temp(), Label.temp(ExplicitNonlabel)));
-
-/* The entry, closed by a `_` if it is to be and is not */
+/* The entry, closed if it is to be and is not, by the parentheses of `(?)`.
+   They say just this, that the entry takes no label. A `_` would too, but the
+   program may have written none, and a cast gives it to the value, which
+   would then show it. */
 let closed_if = (closed: bool, entry: TupleEntry.t(t)): TupleEntry.t(t) =>
   switch (label_claim(entry)) {
-  | Open when closed => TupleEntry.take_label(explicit_nonlabel, entry)
+  | Open when closed => TupleEntry.map(ty => Parens(ty) |> temp, entry)
   | Open
   | Closed
   | Written(_) => entry
@@ -384,7 +384,7 @@ let is_closed = (entry: TupleEntry.t(t)): bool =>
 
 /* The entry with f applied to its type. One that takes no label still takes
    none if f leaves `?`, as normalizing does with (?) and an alias of `?`, and
-   as substituting `?` for a type variable does: a `_` says so. */
+   as substituting `?` for a type variable does. */
 let map_entry = (f: t => t, entry: TupleEntry.t(t)): TupleEntry.t(t) =>
   closed_if(is_closed(entry), TupleEntry.map(f, entry));
 

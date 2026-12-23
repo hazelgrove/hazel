@@ -31,7 +31,9 @@ let term_claim: t('e) => claim;
    a type variable take no label. What every function on types keeps to:
    - rewriting an entry (Typ.map_entry), filling in what is not known of it
      (Typ.match_synswitch) and the meet of two (Typ.meet) leave it Closed, or
-     written with `_`, if it was, or for a meet if either was;
+     written with `_`, if it was, or for a meet if either was. `?` is then
+     `(?)`, also in a normalized type: only a program writes a `_`, and
+     nothing else is shown with one;
    - two types that count as equal (Equality.semantic,
      Typ.equal_up_to_aliases) have the same entries Open. So a value of the one
      is one of the other, and needs no cast (StaticsBase.cast_unless_equal):

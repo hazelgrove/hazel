@@ -151,11 +151,15 @@ module Ctr = {
       | None => Unknown
       | Some(ty') => all_ctrs_of_typ(ty')
       }
+    /* An entry that takes no label may be `(?)`, also when normalized. */
     | Prod(elts) =>
       Finite(
         Map.singleton(
           tuple_ctr(List.length(elts)),
-          List.map(~f=TupleEntry.value, elts),
+          List.map(
+            ~f=entry => Typ.strip_wrappers(TupleEntry.value(entry)),
+            elts,
+          ),
         ),
       )
     | ProofOf(_) => Infinite

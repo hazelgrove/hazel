@@ -1,6 +1,6 @@
 /* Statics, casts, extension, projection and matching tell the same story
    about the labels of tuple entries. Small programs over labeled, unlabeled,
-   `_` and unknown-label entries check four laws:
+   `_` and unknown-label entries check six laws:
 
    - Soundness: a program without marks ends in a value of its type, or shows
      why not: a failed cast, or a label that is still a hole.
@@ -9,15 +9,15 @@
      `: ?`, it gives the same value without the ascription.
    - Filling: if a program with a label hole gives a finished value, every
      valid fill of the hole gives the same value, up to the filled label.
-
    - Precision: if a program gives a finished value, it has no errors with some
      of its types made unknown either, and gives the same value or shows why
      not.
+   - Plainness: a program without labels shows none, nor a `_` for one.
 
-   The last three are about programs without marks as well (other than Redundant),
-   both the one that is changed and the one it is changed to. `?` as a type promises nothing, so
-   neither does the first law: projecting from it is checked only as the
-   program runs. */
+   Ascription, filling and precision are about programs without marks as well
+   (other than Redundant), both the one that is changed and the one it is
+   changed to. `?` as a type promises nothing, so neither does the first law:
+   projecting from it is checked only as the program runs. */
 open Alcotest;
 open Language;
 open Test_Statics_Prelude;
@@ -27,7 +27,8 @@ let evaluate = (elab: Exp.t): Exp.t =>
   fst(Evaluator.evaluate(~env=Builtins.env_init, elab));
 
 let rec has_type = (v: Exp.t, ty: Typ.t): bool =>
-  switch (Typ.term_of(ty)) {
+  /* An entry that takes no label may be `(?)`. */
+  switch (Typ.strip_wrappers(ty).term) {
   | Unknown(_) => true
   | Atom(cls) =>
     switch (Exp.strip_wrappers(v).term) {
@@ -310,6 +311,66 @@ let precision = (raw: string): verdict => {
   };
 };
 
+/* Whether a text shows a label, or a `_` or `?` in the place of one: only an
+   entry's `=` has something right before it. */
+let shows_label = (text: string): bool =>
+  switch (Str.search_forward(Str.regexp("[A-Za-z0-9_`?]=[^=>]"), text, 0)) {
+  | _ => true
+  | exception Stdlib.Not_found => false
+  };
+
+/* A program without labels: its result, each step to it and each probe on the
+   way show none. */
+let plainness = (src: string): verdict => {
+  let (map, elab) = statics(parse_exp(src));
+  let check_shown = (where, ds) =>
+    List.map(ds, ~f=show)
+    |> List.find(~f=shows_label)
+    |> Option.map(~f=text =>
+         Printf.sprintf("`%s` shows %s %s", src, text, where)
+       );
+  let rec steps = (n, d) =>
+    n == 0
+      ? []
+      : (
+        switch (Test_Evaluator_Prelude.single_step(d)) {
+        | Some(d) => [d, ...steps(n - 1, d)]
+        | None => []
+        }
+      );
+  switch (
+    Evaluator.evaluate_and_limit(
+      ~step_limit=10000,
+      ~eval_info=
+        EvalInfo.of_info_map(~probe_all=true, ~targets=Id.Map.empty, map),
+      ~env=Builtins.env_init,
+      elab,
+    )
+  ) {
+  | StepLimitExceeded => SaysNothing
+  | LimitedCompleted((result, state)) =>
+    let samples =
+      EvaluatorState.get_probes(state)
+      |> Id.Map.data
+      |> List.concat
+      |> List.map(~f=(s: Sample.t) => s.value);
+    switch (
+      List.find_map(
+        [
+          ("as its result", [result]),
+          ("in a step", steps(30, elab)),
+          ("in a probe", samples),
+        ],
+        ~f=((where, ds)) =>
+        check_shown(where, ds)
+      )
+    ) {
+    | Some(message) => Fails(message)
+    | None => Holds
+    };
+  };
+};
+
 /* A program is written with its tuple left out, as `$`. */
 let ascription = ((program, tuple): (string, string)): verdict => {
   let with_tuple = tuple =>
@@ -579,6 +640,52 @@ let raw_lift: Gen.t(string) = {
 };
 let lift = Gen.map(with_unknowns, raw_lift);
 
+/* A program without labels, over types that become `?` when it runs: an alias
+   of it, `(?)` and a type variable applied to it */
+let plain_program: Gen.t(string) = {
+  let leaf = pick(["Int", "?", "(?)", "A", "X"]);
+  let ty = {
+    let* ts = Gen.list_size(Gen.int_range(2, 3), leaf);
+    let* inner = leaf;
+    let tuple = "(" ++ String.concat(~sep=", ", ts) ++ ")";
+    let n = List.length(ts);
+    pick([(tuple, n), ("(" ++ tuple ++ ", " ++ inner ++ ")", - n)]);
+  };
+  let* (ty, n) = ty;
+  let tuple = n =>
+    "(" ++ String.concat(~sep=", ", List.init(n, ~f=Int.to_string)) ++ ")";
+  let value = n > 0 ? tuple(n) : "(" ++ tuple(- n) ++ ", 5)";
+  let* body =
+    pick([
+      "x",
+      "(x : ?)",
+      "[x, x]",
+      "(if true then x else " ++ value ++ ")",
+      "case x | (p, q) => (q, p) | _ => x end",
+      "(let (p, q) = (x, x) in q)",
+      "(fun y -> (y, x))(x)",
+      "(x ... (1, 2))",
+      "(fun (y : ?, z) -> z)(1, _)(x)",
+    ]);
+  let* program =
+    pick([
+      Printf.sprintf("let x : %s = %s in %s", ty, value, body),
+      Printf.sprintf("let x = (%s : %s) in %s", value, ty, body),
+      Printf.sprintf("(fun (x : %s) -> %s)((%s : ?))", ty, body, value),
+      Printf.sprintf("let f : %s -> ? = ? in f", ty),
+      Printf.sprintf(
+        "case [%s] : [%s] | [x] => %s | _ => 0 end",
+        value,
+        ty,
+        body,
+      ),
+    ]);
+  let* arg = pick(["?", "Int"]);
+  Gen.return(
+    Printf.sprintf("type A = ? in (typfun X -> %s)@<%s>", program, arg),
+  );
+};
+
 /* Only a program with a label hole can be filled, and one with many can be
    in many ways. */
 let program_with_hole: Gen.t(string) = {
@@ -752,6 +859,41 @@ let tests = (
       soundness(
         "let f = typfun A -> fun (x : (A, Int)) -> if ((a=true) ... x).a then 1 else 0 in f@<?>((a=1, 2) : ?)",
       )
+    ),
+    law(
+      "A program without labels shows none",
+      ~count=400,
+      ~enough=400,
+      ~print=Fn.id,
+      plain_program,
+      plainness,
+    ),
+    law(
+      "Nor does any program of the generator the properties share",
+      ~count=300,
+      ~enough=30,
+      ~print=Fn.id,
+      Gen.map(
+        QCheck_Util.show_core_exp,
+        QCheck_Util.arb_exp(~minimal_idents=true, 12).gen,
+      ),
+      /* A module is a labeled tuple when it runs. */
+      src =>
+      shows_label(src)
+      || String.exists(src, ~f=c => Char.equal(c, '`') || Char.equal(c, '{'))
+        ? SaysNothing : plainness(src)
+    ),
+    /* 2782/F93: these showed `_=` */
+    holds("A type variable applied to ? shows no _", () =>
+      plainness(
+        "let id = typfun A -> fun (x : (A, Int)) -> x in id@<?>((3, 4))",
+      )
+    ),
+    holds("An alias of ? shows no _", () =>
+      plainness({|type A = ? in ([(1, 2), (true, "a")] : [(A, A)])|})
+    ),
+    holds("(?) shows no _", () =>
+      plainness("let x : ((?), Int) = (1, 2) in x")
     ),
     holds("Branches of types that differ in what takes a label are cast", () =>
       soundness(

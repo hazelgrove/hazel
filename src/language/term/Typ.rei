@@ -389,10 +389,11 @@ let canonicalize: (Ctx.t, t) => t;
 let meet:
   (~seen: list((t, t))=?, ~labels_known: bool=?, Ctx.t, t, t) => option(t);
 
-/* REQUIRES NORMALIZED TYPES
-   Remove synswitches from t1 by matching against t2 */
 /* Each `?` that asks for synthesis made one that is not known */
 let synswitch_to_internal: t => t;
+
+/* REQUIRES NORMALIZED TYPES
+   Remove synswitches from t1 by matching against t2 */
 let match_synswitch: (t, t) => t;
 
 let meet_all: (~empty: t, Ctx.t, list(t)) => option(t);

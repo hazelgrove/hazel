@@ -456,9 +456,10 @@ let capitalized_name_regexp =
 let is_ctr = unicode_match(capitalized_name_regexp);
 
 /* The words a form uses as a delimiter that lex as their form where a
-   label of an expression, a pattern or a type belongs, so a label named one prints quoted. Other form words,
-   as val, read back as labels and print bare. A test keeps this in step
-   with FormId.delims, which this module cannot see. */
+   label of an expression, a pattern or a type belongs, so a label named one
+   prints quoted. Other form words, as val, read back as labels and print
+   bare. A test keeps this in step with FormId.delims, which this module
+   cannot see. */
 let label_breaking_words = [
   "case",
   "debug",

@@ -171,8 +171,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', t) |> DHExp.fresh),
       );
     | (_, Parens(t)) =>
-      /* An impossible case: types are normalized before they come to
-         transitions. e as it is, not a fresh copy: its id is kept, as
+      /* Of a normalized type only an entry's `(?)` has parentheses. e as it is, not a fresh copy: its id is kept, as
          everywhere here, and an e that already has the type comes back
          as itself. */
       transition(~recursive, Asc(e, t) |> DHExp.fresh)
