@@ -806,6 +806,11 @@ let g = fun (y : T) -> y in
             "type T = + C(Int) + N in case (C : ?) | C(_) => 1 | N => 2 | _ => 3 end",
             "3",
           ),
+          /* It takes none, and matches no pattern with one. */
+          (
+            "type T = + N in case N(1) | N(x) => x | _ => 0 end",
+            "case N(1) | N(x) => x:Int | _ => 0 end",
+          ),
           /* Its cast to another type is shown. */
           ("type T = + C(Int) in (C : Int -> T)", "C"),
           ("type T = + C(Int) in (C : Int -> String)", "C:Int -> String"),
