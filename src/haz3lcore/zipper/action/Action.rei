@@ -162,5 +162,7 @@ module Result: {
   type t('success) = Util.Result.t('success, Failure.t);
 };
 let is_edit: t => bool;
+/* An edit of the program itself, which the probe actions are not. */
+let is_program_edit: t => bool;
 let is_historic: t => bool;
 let should_animate: t => bool;

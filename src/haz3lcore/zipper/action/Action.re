@@ -251,6 +251,14 @@ let is_edit: t => bool =
     }
   | Probe(_) => true;
 
+/* An edit of the program itself. (The probe actions count as edits because
+ * they need a new run.) */
+let is_program_edit: t => bool =
+  fun
+  | Probe(_) => false
+  /* is_edit tells the others apart, each by name */
+  | action => is_edit(action);
+
 /* Determines whether undo/redo skips action. CodeEditable.Update refines
  * two cases: pin_step makes SampleFocus historic when the pin changes, and
  * model_step drops a SetModel that leaves the model the same for history. */

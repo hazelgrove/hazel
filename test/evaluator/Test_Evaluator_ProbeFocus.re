@@ -177,9 +177,18 @@ let effects =
     z,
   );
 
+/* What an edit's action leaves in the state (Editor.Update.update) */
+let mark_edited = Haz3lcore.Zipper.update_refractors(_, r =>
+  {
+    ...r,
+    line_edited: true,
+  }
+);
+
 let edit_on_row =
     (ed: editor, z: Haz3lcore.Zipper.t, row: int): Haz3lcore.Zipper.t =>
   caret_on_row(ed, z, row)
+  |> mark_edited
   |> effects(~is_edited=true, ~dynamics=ed.dynamics, ed)
   |> effects(~is_edited=false, ~dynamics=ed.dynamics, ed);
 
@@ -859,6 +868,7 @@ let tests = (
         /* the edit's pass leaves the request for the next one */
         let z' =
           caret_on_row(ed, z, 4)
+          |> mark_edited
           |> effects(~is_edited=true, ~dynamics=stale, ed);
         check(
           focus_testable,
@@ -1391,7 +1401,6 @@ let tests = (
       "Recursion: pinning a call where it is called shows that call",
       `Quick,
       () => {
-        let ed = load(fact_let);
         /* Click the k-th sample of the recursive call's line, then pin the
            call it is the result of. */
         let pin_call = (ed, k) => {
@@ -1765,27 +1774,39 @@ let tests = (
       },
     ),
     test_case(
-      "Undoing an edit on a line that never ran brings no request back",
+      "Undo and redo are no edits: they restore the focus and request nothing",
       `Quick,
       () => {
+        /* clamp(150) focused; row 4, a gap, edited, then the focus brought
+           back by hand */
         let before =
-          Live.load(clamp_no_negative)
-          |> Live.click(7, 0)
-          |> Live.click(0, 0);
-        /* undo recalculates as an edit, with the caret where it was */
-        let undone =
+          Live.load(clamp) |> Live.click(7, 0) |> Live.click(0, 0);
+        let edited =
           before
-          |> Live.caret_to(4, 7)
-          |> Live.calculate(~is_edited=true)
-          |> Live.pass
-          |> Live.caret_to(5, 7);
-        check(
-          bool,
-          "no request",
-          true,
-          Option.is_none(Live.request(undone)),
+          |> Live.caret_to(4, 8)
+          |> Live.act(Insert("7"))
+          |> Live.finish
+          |> Live.click(0, 0);
+        /* they restore the model (Test_Undo), which is then recalculated as
+           an edit, with the caret on the line edited */
+        let restored = t => Live.calculate(~is_edited=true, t);
+        let caret_there = before |> Live.caret_to(4, 8);
+        List.iter(
+          [("undo", caret_there), ("redo", edited)],
+          ~f=((name, state)) => {
+            let t = restored(state);
+            check(
+              bool,
+              name ++ ": no request",
+              true,
+              Option.is_none(Live.request(t)),
+            );
+            Live.same_focus(name ++ ": the focus is restored", state, t);
+            let t = Live.act(Unselect(None), t);
+            Live.same_focus(name ++ ": and stays", state, t);
+            Live.shows(t, [(0, "150"), (4, "⊖")]);
+          },
         );
-        Live.same_focus("focus unchanged", before, undone);
       },
     ),
     test_case(

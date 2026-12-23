@@ -178,7 +178,13 @@ module Update = {
       root,
       state: {
         ...state,
-        zipper,
+        zipper:
+          Zipper.update_refractors(zipper, r =>
+            {
+              ...r,
+              line_edited: Action.is_program_edit(a),
+            }
+          ),
       },
       syntax,
     };

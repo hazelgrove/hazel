@@ -16,7 +16,12 @@ let has_probe = (id: Id.t, z: Zipper.t): bool =>
  * never replaces a pending explicit one, which would make that request
  * conditional; it joins a pending automatic one. */
 let set_pending_probe =
-    (~kind: Refractors.request_kind=Explicit, ids: list(Id.t), z: Zipper.t)
+    (
+      ~kind: Refractors.request_kind=Explicit,
+      ~first: bool=false,
+      ids: list(Id.t),
+      z: Zipper.t,
+    )
     : Zipper.t => {
   let set = ids =>
     Zipper.update_refractors(z, r =>
@@ -36,8 +41,9 @@ let set_pending_probe =
   | (Fill_gap, None) => set(ids)
   | (Fill_gap, Some({ kind: Fill_gap, ids: waiting })) =>
     let waiting = List.filter(~f=id => has_probe(id, z), waiting);
-    let is_new = id => !List.mem(waiting, id, ~equal=Id.equal);
-    set(waiting @ List.filter(~f=is_new, ids));
+    let without = (ids, l) =>
+      List.filter(~f=id => !List.mem(ids, id, ~equal=Id.equal), l);
+    set(first ? ids @ without(ids, waiting) : waiting @ without(waiting, ids));
   };
 };
 

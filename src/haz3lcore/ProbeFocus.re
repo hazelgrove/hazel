@@ -41,8 +41,9 @@
  *               | none of them is left; when the user moves the focus by hand
  *   a pin       | ends it, and none is set     | limits it to the samples
  *               |                              | that the pin shows
- *   a later one | joins it, its lines last;    | is dropped if automatic,
- *               | the user's replaces it       | and else replaces it
+ *   a later one | joins it: an edit's line     | is dropped if automatic,
+ *               | first, other lines last. The | and else replaces it
+ *               | user's replaces it           |
  *
  * A run counts only if it is of the program as it now is (Dynamics.run): not
  * one that is running or is yet to start, nor in the pass of an edit, whose
@@ -216,14 +217,25 @@ let request_caret_line = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
   | None => z
   };
 
-/* When grout ID preservation keeps the same id across a structural edit,
- * add_ids_from_multi_term won't set pending_probe_cursor; align to the
- * caret-nearest ephemeral instead. Indicated.index gives a piece id, ephemerals
- * key on term ids — try a direct match, then fall back to spatial proximity.
- * Automatic: the edited line moves the focus only if it shows ⊖. */
-let align_to_indicated_probe =
-    (~is_edited: bool, ~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
-  is_edited ? request_caret_line(~syntax, z) : z;
+/* An edit's request, for the line edited: Auto Probe's line at the caret. It
+ * may not be there yet, while statics are deferred; then a later pass finds
+ * it. */
+let request_edited_line = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
+  switch (
+    z.refractors.line_edited
+      ? ProbePerform.caret_nearest_ephemeral(~syntax, z) : None
+  ) {
+  | Some(id) =>
+    z
+    |> ProbePerform.set_pending_probe(~kind=Fill_gap, ~first=true, [id])
+    |> Zipper.update_refractors(_, r =>
+         {
+           ...r,
+           line_edited: false,
+         }
+       )
+  | None => z
+  };
 
 /* How many of the outermost frames these stacks have in common, and whether
  * those are all of the sample's. */
@@ -396,7 +408,7 @@ let editor_effects =
   z
   |> ProbePerform.remove_colliding_probes(~syntax)
   |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)
-  |> align_to_indicated_probe(~is_edited, ~syntax)
+  |> request_edited_line(~syntax)
   |> resolve_pending_focus(~dynamics)
   |> settle(~is_edited, ~run, ~dynamics, ~syntax, ~info_map)
   |> ProbePerform.maybe_reset_cursor;

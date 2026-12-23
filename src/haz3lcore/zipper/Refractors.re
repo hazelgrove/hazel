@@ -69,10 +69,9 @@ type request_kind =
      the probe would otherwise show ⊖ */
   | Fill_gap;
 
-/* A request to move the sample focus to one of these probes (in lexical
-   order; the caret's is tried first) once evaluation results give them
-   samples: set when a probe is added or focused, after an edit, and when
-   Auto Probe adds lines. ProbeFocus.re says what ends it. */
+/* A request to move the sample focus to the first of these probes that
+   evaluation gives samples. THE LIFE OF A REQUEST, in ProbeFocus.re, says
+   what sets it and what ends it. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type pending_probe_cursor = {
   ids: list(Id.t),
@@ -88,6 +87,13 @@ type t = {
      but `let f(args) = body` sugar also anchors the param pattern, so it's a list. */
   autoprobe_target: list(Id.t),
   pending_probe_cursor: option(pending_probe_cursor),
+  /* The last action edited the program, and has not yet requested the focus
+     for the line it edited: which line that is, only the next pass can say,
+     from the program after the edit (ProbeFocus.request_edited_line). Kept in
+     the state, and set by the action, because undo and redo, which restore a
+     state, are no edits. */
+  [@sexp.bool]
+  line_edited: bool,
 };
 
 let init = {
@@ -96,6 +102,7 @@ let init = {
   sample_focus: Language.Sample.Focus.init,
   autoprobe_target: [],
   pending_probe_cursor: None,
+  line_edited: false,
 };
 
 /* Prepares refractors for serialization by resetting non-persistable state.

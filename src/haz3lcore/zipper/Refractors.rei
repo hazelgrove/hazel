@@ -23,8 +23,8 @@ type request_kind =
   | Explicit
   /* automatic: moves the focus only if the probe would otherwise show ⊖ */
   | Fill_gap;
-/* A request to move the sample focus to one of these probes (in lexical
-   order; the caret's is tried first) once evaluation gives them samples. */
+/* A request to move the sample focus to the first of these probes that
+   evaluation gives samples. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type pending_probe_cursor = {
   ids: list(Util.Id.t),
@@ -37,6 +37,10 @@ type t = {
   sample_focus: Language.Sample.Focus.t,
   autoprobe_target: list(Util.Id.t),
   pending_probe_cursor: option(pending_probe_cursor),
+  /* The last action edited the program, and has not yet requested the focus
+     for the line it edited. */
+  [@sexp.bool]
+  line_edited: bool,
 };
 let init: t;
 let for_serialization: t => t;
