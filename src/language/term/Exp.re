@@ -817,7 +817,15 @@ let rec get_fn_def_id = (e: t) =>
   };
 
 let to_tuple = (es: list(TupleEntry.t(t))): t =>
-  TempGrammar.Exp.tuple_entries(es);
+  switch (es) {
+  | [Unlabeled(e)] =>
+    TempGrammar.Exp.tuple_entries([
+      Labeled(IdTagged.IdTag.temp(), Label.temp(ExplicitNonlabel), e),
+    ])
+  | []
+  | [Labeled(_)]
+  | [_, _, ..._] => TempGrammar.Exp.tuple_entries(es)
+  };
 
 let find_by_id = (id: Id.t, exp: t): option(t) => {
   module M = {
