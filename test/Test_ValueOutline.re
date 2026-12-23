@@ -230,6 +230,36 @@ let test_chunk = () => {
   );
 };
 
+/* One item too wide for a row, wherever it is, leaves every item a row of its
+   own. So a chunk that is packed has no such item. */
+let test_chunk_of_mixed_list = () => {
+  let zeros = n => List.init(n, ~f=_ => "0");
+  let rows_of = (~width, items) =>
+    show(
+      ~width,
+      ~rows=5,
+      ~folds={
+        opened: [("0", true)],
+        shown: [],
+      },
+      value(
+        sprintf(
+          "^^probe((xs = [%s], y = 1))",
+          String.concat(~sep=", ", items),
+        ),
+      ),
+    )
+    |> List.length;
+  let mixed = zeros(405) @ ["(1, 2)"] @ zeros(44);
+  check(int, "within the chunk: ten items", 6, rows_of(~width=230, mixed));
+  check(
+    int,
+    "after it: about six packed rows",
+    12,
+    rows_of(~width=80, mixed),
+  );
+};
+
 let test_fill_packs_short_items = () => {
   let ls = show(value(squares(60)));
   check(int, "60 squares pack into 7 rows", 7, List.length(ls));
@@ -1507,6 +1537,7 @@ let tests = (
       test_refolded_list_shows_whole,
     ),
     test_case("chunk", `Quick, test_chunk),
+    test_case("chunk of a mixed list", `Quick, test_chunk_of_mixed_list),
     test_case("code leaf summaries", `Quick, test_code_leaf_summaries),
     test_case("labeled scraps", `Quick, test_labeled_scraps),
     test_case("printed parts", `Quick, test_printed_parts),

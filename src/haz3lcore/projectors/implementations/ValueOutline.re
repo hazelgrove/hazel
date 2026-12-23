@@ -568,26 +568,22 @@ let pretty = (u: ProjectorBase.utility, n: node, width: int) =>
     (seg, r);
   };
 
+/* Whether an item can share a row this wide with others. */
+let packs = (u, line_w: int, it: item): bool =>
+  Option.is_none(it.label)
+  && (
+    switch (it.node.shape) {
+    | Leaf => true
+    | Group(_) => false
+    }
+  )
+  && flat_width(u, it.node, line_w)
+  + 1 <= line_w;
+
+/* Whether the first `shown` items are packed: every one of them must fit in. */
 let packable = (u, items: array(item), shown: int, line_w: int): bool =>
   shown >= 2
-  && {
-    let ok = ref(true);
-    for (i in 0 to shown - 1) {
-      let it = items[i];
-      let leaf =
-        switch (it.node.shape) {
-        | Leaf => true
-        | Group(_) => false
-        };
-      if (Option.is_some(it.label)
-          || !leaf
-          || flat_width(u, it.node, line_w)
-          + 1 > line_w) {
-        ok := false;
-      };
-    };
-    ok^;
-  };
+  && List.for_all(List.range(0, shown), ~f=i => packs(u, line_w, items[i]));
 
 let pack =
     (u, items, ~shown, ~hidden, ~key, ~next, line_w): list(list(packed)) => {
@@ -811,34 +807,40 @@ let fit = (u, root: node, ~width: int, ~rows as h: int): base => {
   };
 };
 
-/* A sequence the user opens shows a chunk at a time. */
+/* A sequence the user opens shows a chunk at a time: about six packed rows,
+   if each of its items can be packed, as `emit` then does; else ten items,
+   which take a row each at most. */
 let chunk = (u, n: node, ~line_w: int): int =>
   switch (n.shape) {
   | Group(kind, items) =>
     let count = Array.length(items);
-    if (count <= 14) {
-      Int.max_value;
-    } else if (kind == List && packable(u, items, min(count, 400), line_w)) {
-      /* about six packed rows */
-      let col = ref(0);
-      let rows = ref(1);
-      let i = ref(0);
-      while (i^ < count && rows^ <= 6) {
-        let w = flat_width(u, items[i^].node, line_w) + 1;
-        if (col^ > 0 && col^ + 1 + w > line_w) {
-          incr(rows);
-          col := 0;
-        };
-        if (rows^ <= 6) {
-          col := col^ + (col^ > 0 ? 1 : 0) + w;
-          incr(i);
+    /* the items from `i` on, the rows so far ending at column `col` */
+    let rec packed = (i, ~row, ~col): int =>
+      if (i >= count) {
+        Int.max_value; /* all of them fit: nothing to count */
+      } else if (!packs(u, line_w, items[i])) {
+        10;
+      } else {
+        let w = flat_width(u, items[i].node, line_w) + 1;
+        if (col == 0 || col + 1 + w <= line_w) {
+          packed(i + 1, ~row, ~col=col == 0 ? w : col + 1 + w);
+        } else if (row < 6) {
+          packed(i + 1, ~row=row + 1, ~col=w);
+        } else {
+          max(
+            1,
+            i - 1 /* one back, for the `…+N` */
+          );
         };
       };
-      /* all of them fit: nothing to count. Otherwise one back, for the
-         `…+N` */
-      i^ >= count ? Int.max_value : max(1, i^ - 1);
+    if (count <= 14) {
+      Int.max_value;
     } else {
-      10;
+      switch (kind) {
+      | List => packed(0, ~row=1, ~col=0)
+      | Tuple
+      | Ctor(_) => 10
+      };
     };
   | Leaf => Int.max_value
   };
