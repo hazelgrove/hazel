@@ -158,9 +158,12 @@ let suites =
     @ Test_RefractorSerialization.tests
     @ [
       Test_TableCore.tests,
+      Test_ProbeUiHelpers.tests,
       Test_StepperPasses.tests,
       Test_TableTransforms.tests,
       Test_RichProbeRegistry.tests,
+      Test_ProbeDrawer.tests,
+      Test_FloatingMenus.tests,
     ]
     @ Test_PrettyPrint.tests
     @ Test_TyDi.tests
@@ -170,6 +173,7 @@ let suites =
     @ Test_Autoprobe.tests
     @ [
       Test_VarHighlight.tests,
+      Test_Highlight.tests,
       Test_Evaluator_ProbeNav.tests,
       Test_StepProvenance.tests,
       Test_ObsTraceShadow.tests,

@@ -284,7 +284,8 @@ let assoc_err = (x, xs, err: string) =>
   List.Assoc.find(~equal=Poly.equal, xs, x) |> OptUtil.get_or_fail(err);
 
 /* Give a list of optional 'a, split the
- * list up using the Nones as dividers */
+ * list up using the Nones as dividers;
+ * n Nones give n + 1 lists */
 let split_at_nones = (xs: list(option('a))): list(list('a)) => {
   let rec go = (xs, acc) =>
     switch (xs) {
@@ -296,20 +297,8 @@ let split_at_nones = (xs: list(option('a))): list(list('a)) => {
       | [] => go(xs, [[x]])
       }
     };
-  go(xs, []) |> List.map(~f=List.rev) |> List.rev;
+  go(xs, [[]]) |> List.map(~f=List.rev) |> List.rev;
 };
-
-/* Give a list of lists, return a list of pairs of
- * the first and last element of each list. */
-let first_and_last = (xss: list(list('a))): list(('a, 'a)) =>
-  xss
-  |> List.filter_map(
-       ~f=
-         fun
-         | [] => None
-         | [x] => Some((x, x))
-         | [x, ...xs] => Some((x, List.last_exn(xs))),
-     );
 
 /* Returns Some(depth) if xs is a suffix of ys at depth, None otherwise */
 
