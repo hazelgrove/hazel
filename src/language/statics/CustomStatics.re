@@ -472,6 +472,12 @@ let handle_tuple_operation =
   );
 };
 
+/* The type of the field a label asks for, `?` if either is not known */
+let field_type =
+    (tuple: option(tuple_type), label: option(LabeledTuple.label)): Typ.t =>
+  Option.map2(tuple, label, ~f=get_tuple_label)
+  |> Option.value(~default=unknown);
+
 let project_labels_statics =
     (
       module S: ExpressionStatics,
@@ -487,22 +493,10 @@ let project_labels_statics =
     ~fn_info,
     ~ctx,
     ~compute_result_type=
-      (labeled_tup_info, labels, ~labs as _) => {
-        let val_types =
-          List.map(
-            ~f=
-              (optional_lab: option(string)) => {
-                Option.map2(
-                  labeled_tup_info,
-                  optional_lab,
-                  ~f=get_tuple_label,
-                )
-                |> Option.value(~default=unknown)
-              },
-            labels,
-          );
-        Typ.to_product(val_types);
-      },
+      (labeled_tup_info, labels, ~labs as _) =>
+        LabelOperations.(
+          type_(project(~field=field_type(labeled_tup_info), labels))
+        ),
     m,
     arg,
   );
@@ -548,19 +542,10 @@ let select_labels_statics =
     ~fn_info,
     ~ctx,
     ~compute_result_type=
-      (labeled_tup_info, labels, ~labs as _) => {
-        let val_types =
-          List.map(labels, ~f=(optional_lab: option(string)) => {
-            Option.map2(labeled_tup_info, optional_lab, ~f=(a, b) =>
-              Typ.labeled_entry(b, get_tuple_label(a, b))
-            )
-            |> Option.value(~default=Grammar.Unlabeled(unknown))
-          });
-        let duplicate_labels =
-          LabeledTuple.get_duplicate_labels(Typ.get_label, val_types);
-        Prod(Typ.remove_duplicate_labels(~duplicate_labels, val_types))
-        |> Typ.temp;
-      },
+      (labeled_tup_info, labels, ~labs as _) =>
+        LabelOperations.(
+          type_(select(~field=field_type(labeled_tup_info), labels))
+        ),
     ~mark_labels=mark_duplicate_labels,
     m,
     arg,
@@ -604,18 +589,7 @@ let omit_labels_statics =
                    Option.is_none(TupleEntry.find(label, labeled_tup_info))
                  ) => unknown
         | Some(labeled_tup_info) =>
-          let tys =
-            List.filter(
-              ~f=
-                entry =>
-                  switch (TupleEntry.known_label_name(entry)) {
-                  | Some(lab) =>
-                    !List.mem(labels_to_drop, lab, ~equal=String.equal)
-                  | None => true
-                  },
-              labeled_tup_info,
-            );
-          Prod(tys) |> Typ.temp;
+          LabelOperations.(type_(omit(labels_to_drop, labeled_tup_info)))
         };
       },
     m,
@@ -785,9 +759,11 @@ let omit_all_labels_statics =
 
     switch (Typ.tuple_type(MatchedTyp.head(ctx, arg_ty))) {
     | Entries(entries) =>
-      let entries = List.map(~f=TupleEntry.value, entries);
-
-      add(~elab_syn_ty=Typ.to_product(entries), ~marks=[], m);
+      add(
+        ~elab_syn_ty=LabelOperations.(type_(omit_all(entries))),
+        ~marks=[],
+        m,
+      )
     | MayBeTuple => add(~elab_syn_ty=ty_out, ~marks=[], m)
     | NoTuple =>
       add(

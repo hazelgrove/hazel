@@ -1032,6 +1032,103 @@ let raw_binding: Gen.t(string) = {
   Gen.return(Printf.sprintf("let x : %s = %s in %s", ty, written(es), use));
 };
 
+/* What a builtin on a tuple's labels returns, of a tuple whose type may know
+   less of it: taken apart, at a type, or as it is */
+type label_operation = {
+  bind: string, /* let x : ... = ... in */
+  call: string,
+  use: string,
+};
+let raw_label_operation: Gen.t(label_operation) = {
+  let* n = pick([1, 2, 2, 3]);
+  let* names = Gen.shuffle_list(["a=", "b=", "c="]);
+  let* labels =
+    Gen.flatten_list(
+      List.map(List.take(names, n), ~f=l =>
+        weighted([(4, l), (1, ""), (1, "_=")])
+      ),
+    );
+  /* one of them is there to ask for */
+  let labels =
+    List.mapi(labels, ~f=(i, l) => i == 0 ? List.hd_exn(names) : l);
+  let* es =
+    Gen.shuffle_list(
+      List.mapi(labels, ~f=(i, l) => (l, i == 1 ? "true" : "1")),
+    );
+  let* ty = type_near(es);
+  let named = List.filter(es, ~f=((l, _)) => is_name(l));
+  let* asked = Gen.shuffle_list(named);
+  let* k = Gen.int_range(1, List.length(asked));
+  let asked = List.take(asked, k);
+  let args =
+    String.concat(
+      List.map(asked, ~f=((l, _)) =>
+        ", `" ++ String.chop_suffix_exn(l, ~suffix="=") ++ "`"
+      ),
+    );
+  let left = List.filter(es, ~f=e => !List.mem(asked, e, ~equal=Poly.equal));
+  let unlabeled = List.map(~f=((_, v)) => ("_=", v));
+  let* (call, returned) =
+    pick([
+      ("project_labels(x" ++ args ++ ")", unlabeled(asked)),
+      ("select_labels(x" ++ args ++ ")", asked),
+      ("omit_labels(x" ++ args ++ ")", left),
+      ("omit_all_labels(x)", unlabeled(es)),
+    ]);
+  let returned = List.is_empty(returned) ? [("a=", "1")] : returned;
+  let* pat =
+    Gen.map(
+      String.substr_replace_all(~pattern="?=", ~with_="_="),
+      pattern_near(returned),
+    );
+  let* ty2 = type_near(returned);
+  let ty2 = String.substr_replace_all(ty2, ~pattern="?=", ~with_="_=");
+  let* use =
+    pick([
+      call,
+      Printf.sprintf("(%s : %s)", call, ty2),
+      Printf.sprintf("let %s = %s in p0", pat, call),
+      Printf.sprintf("case %s | %s => p0 end", call, pat),
+      Printf.sprintf("(fun (y : %s) -> y)(%s)", ty2, call),
+    ]);
+  Gen.return({
+    bind: Printf.sprintf("let x : %s = %s in ", ty, written(es)),
+    call,
+    use,
+  });
+};
+let used = Gen.map(({ bind, use, _ }) => bind ++ use, raw_label_operation);
+
+/* The type of what a builtin on labels returns leaves no label open that the
+   value cannot have: only omit_labels keeps entries that may have any. */
+let label_operation_type = ({ bind, call, _ }): verdict => {
+  let src = with_unknowns(bind ++ call);
+  let exp = parse_exp(src);
+  let (map, _) = statics(exp);
+  if (has_errors(map) || String.is_prefix(call, ~prefix="omit_labels")) {
+    SaysNothing;
+  } else {
+    switch (synthesized_type(~normalize=true, map, exp)) {
+    | None => Alcotest.failf("no type for `%s`", src)
+    | Some(ty) =>
+      switch (Typ.tuple_type(ty)) {
+      | Entries(tys) =>
+        List.exists(tys, ~f=Typ.is_open_entry)
+          ? Fails(
+              Printf.sprintf(
+                "`%s` has type %s, which leaves a label open",
+                src,
+                Typ.pretty_print(ty),
+              ),
+            )
+          : Holds
+      | MayBeTuple => SaysNothing
+      | NoTuple => Fails(Printf.sprintf("`%s` has no tuple type", src))
+      }
+    };
+  };
+};
+
 /* A program without labels, over types that become `?` when it runs: an alias
    of it, `(?)` and a type variable applied to it */
 let plain_program: Gen.t(string) = {
@@ -1252,6 +1349,31 @@ let tests = (
       raw_binding,
       raw =>
       precision(raw)
+    ),
+    law(
+      "What a builtin on labels returns has its type or shows why not",
+      ~count=400,
+      ~enough=60,
+      ~print=Fn.id,
+      Gen.map(with_unknowns, used),
+      soundness,
+    ),
+    law(
+      "And is the same with the tuple's type unknown",
+      ~count=320,
+      ~enough=20,
+      ~print=Fn.id,
+      used,
+      raw =>
+      precision(raw)
+    ),
+    law(
+      "Its type leaves no label open that is known",
+      ~count=200,
+      ~enough=60,
+      ~print=({ bind, call, _ }) => with_unknowns(bind ++ call),
+      raw_label_operation,
+      label_operation_type,
     ),
     law(
       "An arm marked Redundant never runs",
@@ -1546,6 +1668,41 @@ let tests = (
         is_inexhaustive(false, "| (a=1, b=x) => x | (a=_, b=x) => x");
         is_inexhaustive(false, "| (a=_, b=x) => x");
       },
+    ),
+    /* 2782/F117: the type left the label open, and the value got one */
+    test_case(
+      "What has lost its label takes no other, also where its type is unknown",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "let x : (a=Int, b=?) = (a=1, b=2) in (omit_all_labels(x) : (Int, c=Int))",
+          "let x : (a=?, c=?) = (a=1, c=2) in let (b=y, d=z) = omit_all_labels(x) in y",
+          "let x : (a=?, c=?) = (a=1, c=2) in let (b=y, z) = project_labels(x, `a`, `c`) in y",
+          "let t : ? = (a=1, c=2) in let (b=x, c=y) = select_labels(t, `a`, `c`) in x",
+        ],
+        ~f=src =>
+        if (Option.is_some(result(src))) {
+          failf("`%s` has no errors", src);
+        }
+      )
+    ),
+    test_case(
+      "Where an entry left may have a label, its type leaves that open",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("(a=1, 2)", "let (b=y) = omit_labels(x, `a`) in y"),
+          ("(a=1, b=2)", "let (b=y) = omit_labels(x, `a`) in y"),
+        ],
+        ~f=((v, use)) =>
+        switch (soundness("let x : (a=Int, ?) = " ++ v ++ " in " ++ use)) {
+        | Holds => ()
+        | SaysNothing => failf("%s: the law says nothing", v)
+        | Fails(message) => fail(message)
+        }
+      )
     ),
     /* 2782/F87: these gave p by its place, or 0 */
     waits(

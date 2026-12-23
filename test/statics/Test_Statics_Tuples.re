@@ -542,7 +542,7 @@ module OpenEntries = {
     typed(
       "A label to project may be behind a label hole",
       "project_labels((?=1, b=2), `a`, `b`)",
-      prod([unknown(Internal), int()]),
+      prod([parens(unknown(Internal)), int()]),
     ),
     typed(
       "Omitting a label that may be behind a label hole gives no known type",

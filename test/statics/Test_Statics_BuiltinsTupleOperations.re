@@ -3,6 +3,9 @@ open Alcotest;
 open FTemp;
 open Typ;
 
+/* The type of an entry that takes no label, also where it is `?` */
+let no_label = parens;
+
 module ToLvsOperation = {
   let tests = [
     fully_consistent_typecheck(
@@ -189,7 +192,7 @@ module ProjectLabels = {
     test_case("project_labels with non-label", `Quick, () =>
       annotated_tree_test(
         {|project_labels((a=1, b=true, c=3), `a`, 3, `c`)|},
-        prod([int(), unknown(Internal), int()]),
+        prod([int(), no_label(unknown(Internal)), int()]),
         FIError.Exp.(
           ap(
             Forward,
@@ -211,12 +214,12 @@ module ProjectLabels = {
     fully_consistent_typecheck(
       "project_labels with holes for labels",
       {|project_labels((a=1, b="", c=true), `a`, ?, `c`)|},
-      Some(prod([int(), unknown(Internal), bool()])),
+      Some(prod([int(), no_label(unknown(Internal)), bool()])),
     ),
     test_case("project_labels with label not in tuple", `Quick, () =>
       annotated_tree_test(
         {|project_labels((a=1, b=true, c=3), `d`)|},
-        prod([unknown(Internal)]),
+        prod([no_label(unknown(Internal))]),
         FIError.Exp.(
           ap(
             Forward,
@@ -239,7 +242,7 @@ module ProjectLabels = {
     test_case("project_labels with a single tuple and no labels", `Quick, () =>
       annotated_tree_test(
         {|project_labels(1, 2, 3)|},
-        prod([unknown(Internal), unknown(Internal)]),
+        prod([no_label(unknown(Internal)), no_label(unknown(Internal))]),
         FIError.Exp.(
           ap(
             Forward,
@@ -302,7 +305,7 @@ module ProjectLabels = {
     test_case("project_labels with first arg unknown type", `Quick, () =>
       annotated_tree_test(
         {|project_labels(?, `a`)|},
-        prod([unknown(Internal)]),
+        prod([no_label(unknown(Internal))]),
         FIError.Exp.(
           ap(
             Forward,
@@ -368,7 +371,7 @@ module ProjectLabels = {
     test_case("project_labels with deferral in subsequent args", `Quick, () => {
       annotated_tree_test(
         {|project_labels((a=1, b=true, c=3), `a`, _, `c`)|},
-        prod([int(), unknown(Internal), int()]),
+        prod([int(), no_label(unknown(Internal)), int()]),
         FIError.Exp.(
           ap(
             Forward,
@@ -513,7 +516,7 @@ module SelectLabels = {
     test_case("select_labels with label not in tuple", `Quick, () =>
       annotated_tree_test(
         {|select_labels((a=1, b=true, c=3), `d`)|},
-        prod([unknown(Internal)]),
+        unknown(Internal),
         FIError.Exp.(
           ap(
             Forward,
@@ -584,7 +587,7 @@ module SelectLabels = {
     test_case("select_labels with first arg unknown type", `Quick, () =>
       annotated_tree_test(
         {|select_labels(?, `a`)|},
-        prod([unknown(Internal)]),
+        prod_entries([labeled("a", unknown(Internal))]),
         FIError.Exp.(
           ap(
             Forward,

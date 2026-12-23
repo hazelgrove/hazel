@@ -22,6 +22,18 @@ let tuple_and_labels = d => {
   };
 };
 
+/* The projection of a label, which is there to ask for a field by */
+let field_of = (tup: Exp.t, label: option(LabeledTuple.label)): Exp.t =>
+  Fresh.(
+    Exp.dot(
+      tup,
+      switch (label) {
+      | Some(name) => Label.label(name)
+      | None => Label.empty_hole()
+      },
+    )
+  );
+
 let builtins: list(BuiltinsUtil.fn) = [
   {
     name: "group_by_label",
@@ -157,14 +169,12 @@ let builtins: list(BuiltinsUtil.fn) = [
     ret: Unknown(Internal),
     imp: d => {
       open OptUtil.Syntax;
-      let* (tup, labels) = tuple_and_labels(d);
-      let entries =
-        List.map(labels, ~f=l =>
-          Grammar.Unlabeled(
-            IdTagged.FreshGrammar.(Exp.dot(tup, Label.label(l))),
-          )
-        );
-      Some(Exp.to_tuple(entries));
+      let+ (tup, labels) = tuple_and_labels(d);
+      LabelOperations.(
+        value(
+          project(~field=field_of(tup), List.map(labels, ~f=Option.some)),
+        )
+      );
     },
     custom_statics: Some(Ctx.ProjectLabels),
   },
@@ -174,15 +184,12 @@ let builtins: list(BuiltinsUtil.fn) = [
     ret: Unknown(Internal),
     imp: d => {
       open OptUtil.Syntax;
-      let* (tup, labels) = tuple_and_labels(d);
-      let entries =
-        List.map(labels, ~f=l =>
-          TupleEntry.labeled(
-            l,
-            IdTagged.FreshGrammar.(Exp.dot(tup, Label.label(l))),
-          )
-        );
-      Some(Exp.to_tuple(entries));
+      let+ (tup, labels) = tuple_and_labels(d);
+      LabelOperations.(
+        value(
+          select(~field=field_of(tup), List.map(labels, ~f=Option.some)),
+        )
+      );
     },
     custom_statics: Some(SelectLabels),
   },
@@ -201,17 +208,7 @@ let builtins: list(BuiltinsUtil.fn) = [
       && List.exists(labels, ~f=label =>
            !List.mem(names, label, ~equal=String.equal)
          )
-        ? None
-        : Some(
-            Exp.to_tuple(
-              List.filter(entries, ~f=entry =>
-                !
-                  Option.exists(TupleEntry.known_label_name(entry), ~f=name =>
-                    List.mem(labels, name, ~equal=String.equal)
-                  )
-              ),
-            ),
-          );
+        ? None : Some(LabelOperations.(value(omit(labels, entries))));
     },
     custom_statics: Some(OmitLabels),
   },
@@ -221,12 +218,7 @@ let builtins: list(BuiltinsUtil.fn) = [
     ret: Unknown(Internal),
     imp: d => {
       let-unbox entries = (TupleEntries, d);
-      let entries =
-        List.map(
-          ~f=entry => Grammar.Unlabeled(TupleEntry.value(entry)),
-          entries,
-        );
-      Some(Exp.to_tuple(entries));
+      Some(LabelOperations.(value(omit_all(entries))));
     },
     custom_statics: Some(OmitAllLabels),
   },
