@@ -45,7 +45,10 @@ let snapshot = (): list((string, Exp.t)) =>
 /* The worker's side: its store becomes the editor's copy. */
 let replace_all = (entries: list((string, Exp.t))): unit => {
   Stdlib.Hashtbl.reset(store);
-  Stdlib.List.iter(((id, v)) => Stdlib.Hashtbl.replace(store, id, v), entries);
+  Stdlib.List.iter(
+    ((id, v)) => Stdlib.Hashtbl.replace(store, id, v),
+    entries,
+  );
   incr(version);
 };
 
