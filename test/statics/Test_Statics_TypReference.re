@@ -5,7 +5,7 @@ open TypReference;
 /* Consistency and precision (Typ), against the reference model, which unrolls
    both types and knows none of the rules that Typ goes by: on every pair of a
    small enumeration, with recursion that hands on a variable of a `poly`. Where
-   the model does not come to an end, Typ has to. */
+   the model does not come to an end, Typ has to, within its limit. */
 
 let rec to_typ = (t: TypReference.t): Typ.t => Typ.temp(term(t))
 and term = (t): Typ.term =>
@@ -50,10 +50,15 @@ let rec renamed = (t: TypReference.t): TypReference.t =>
   | t => map(renamed, t)
   };
 
+/* The most a comparison may take, of what TypWalk.work counts. */
+let most_work = 40_000;
+
 /* What is wrong with the answers for [a] and [b], if something is. */
 let wrong = (a: TypReference.t, b: TypReference.t): option(string) => {
   let (ty_a, ty_b) = (to_typ(a), to_typ(b));
+  let before = TypWalk.work^;
   let met = Typ.meet(Ctx.empty, ty_a, ty_b);
+  let work = TypWalk.work^ - before;
   let precise = Typ.is_more_precise(Ctx.empty, ty_a, ty_b);
   let agrees = (verdict, answer) =>
     switch (verdict) {
@@ -61,7 +66,9 @@ let wrong = (a: TypReference.t, b: TypReference.t): option(string) => {
     | No => !answer
     | Open => true
     };
-  if (!agrees(compare(~precise=false, a, b), Option.is_some(met))) {
+  if (work > most_work) {
+    Some(Printf.sprintf("takes %d", work));
+  } else if (!agrees(compare(~precise=false, a, b), Option.is_some(met))) {
     Some("consistent: " ++ Bool.to_string(Option.is_some(met)));
   } else if (!agrees(compare(~precise=true, a, b), precise)) {
     Some("more precise: " ++ Bool.to_string(precise));
@@ -199,6 +206,64 @@ let tests = (
            );
          })
       |> check_all
+    ),
+    /* Three functions defined by each other, of arguments that swap. The limit
+       on work has to end it, or it is decided. */
+    test_case(
+      "many calls of three functions",
+      `Quick,
+      () => {
+        let at = (f, x, y) => App(Var(f), [x, y]);
+        let (a, b) = (Var("a"), Var("b"));
+        let define = (f, x, y) =>
+          Rec(
+            f,
+            Abs(["a", "b"], List(Prod([Prod([at(f, a, b), x]), y]))),
+          );
+        let within = (x, t, f) => subst([(x, t)], f);
+        let f0 = define("F", a, at("G", Hole, a));
+        let g0 =
+          Rec(
+            "G",
+            Abs(
+              ["a", "b"],
+              List(Prod([Prod([at("F", a, b), Hole]), at("H", b, a)])),
+            ),
+          );
+        let h0 = define("H", a, at("G", b, a));
+        /* Each with the others written into it. */
+        let g_in_h = within("F", f0, g0);
+        let f = within("G", within("H", h0, g0), f0);
+        let g = within("H", h0, g_in_h);
+        let h = within("G", g_in_h, h0);
+        let at = (f, x, y) => App(f, [x, y]);
+        check_all([
+          (
+            at(g, at(h, Hole, int), at(f, int, Hole)),
+            at(f, at(h, int, int), at(h, int, Hole)),
+          ),
+        ]);
+      },
+    ),
+    /* The definitions do not say of each other what the types do. */
+    test_case(
+      "as precise only at these arguments",
+      `Quick,
+      () => {
+        let define = (argument, beside) =>
+          Rec(
+            "F",
+            Abs(["a"], List(Prod([call(Var("F"), argument), beside]))),
+          );
+        let g = define(Hole, Hole);
+        let h = define(Hole, Var("a"));
+        check_all([
+          (call(g, Hole), call(h, Hole)),
+          (call(h, Hole), call(g, Hole)),
+          (call(g, int), call(h, int)),
+          (call(h, int), call(g, int)),
+        ]);
+      },
     ),
     test_case("two recursions", `Quick, () =>
       List.cartesian_product(definitions, definitions)

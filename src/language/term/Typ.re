@@ -3530,8 +3530,9 @@ let size_up_to = (limit: int, ty: t): int => {
 };
 
 /* The most work a meet does below a recursive function called at arguments
-   that changed, in types met plus nodes of the arguments; and how many such
-   calls it follows into each other. */
+   that changed: all that TypWalk.work counts, which is types met, gone through,
+   reduced and unfolded, plus the nodes of the arguments; and how many such calls
+   it follows into each other. */
 let max_growing_work = 20_000;
 let max_growing_calls = 64;
 
@@ -3742,6 +3743,13 @@ type known = {
   mutable resting: list(question),
   mutable steps: int,
   mutable given_up: int,
+  /* What TypWalk.work was when it was last looked at. */
+  mutable counted: int,
+  /* Whether definitions are compared as written ([by_definitions]), and whether
+     that said of two types, at the arguments they have, that one says less than
+     it may. */
+  by_definitions: bool,
+  mutable said_less: bool,
   /* And the function without idle calls. */
   usages: Lazy.t(Hashtbl.t(TypHash.t, (usage, t))),
 };
@@ -3913,8 +3921,9 @@ and meet_terms =
   let meet = meet_under(~bound);
   let spend = (cost: int) => work := work^ - cost;
   if (growing > 0) {
-    spend(1);
+    spend(TypWalk.work^ - known.counted);
   };
+  known.counted = TypWalk.work^;
 
   /* Whether what is found is kept by now, and types are looked at by their
      hashes only: from the start where arguments grow. */
@@ -4374,6 +4383,11 @@ and meet_terms =
               union(among(bound, arg), xs)
             ),
     });
+    /* A place where one says less can be one that says the same at these
+       arguments. */
+    if (!List.is_empty(own)) {
+      known.said_less = true;
+    };
     List.is_empty(own) || Lazy.force(is1^) || Lazy.force(is2^);
   };
   /* The meet of the arguments of two uses of recursive functions that meet. If a
@@ -4471,11 +4485,13 @@ and meet_terms =
             ty: call1.head,
           };
         }
-        : settle(
-            hashes => By_definitions(hashes),
-            (call1.head, call2.head),
-            () => by_definitions(call1.head, call2.head),
-          );
+        : !known.by_definitions
+            ? None
+            : settle(
+                hashes => By_definitions(hashes),
+                (call1.head, call2.head),
+                () => by_definitions(call1.head, call2.head),
+              );
     switch (fn) {
     | Some({ blocked: false, _ } as fn) =>
       let args = part_of_args(call1.head, call2.head, call1.args, call2.args);
@@ -4641,7 +4657,7 @@ and meet_terms =
       of_calls(call1, call2);
     /* Tried only once on the way, or types in types would be compared twice at
        every step inwards. */
-    | (Rec(_), Rec(_)) when at_top =>
+    | (Rec(_), Rec(_)) when at_top && known.by_definitions =>
       switch (by_definitions(ty1, ty2)) {
       | Some({ blocked: false, _ } as met) when holds_at(met, [], []) =>
         Some(whole(met.ty))
@@ -4747,25 +4763,53 @@ and meet_terms =
     ? answer() : settle(hashes => Meet(hashes), (ty1, ty2), answer);
 };
 
-let found_meet = (ctx: Ctx.t, ty1: t, ty2: t): option(met) =>
-  meet_within(
-    ~work=ref(max_growing_work),
-    ~known={
+let found_meet = (ctx: Ctx.t, ty1: t, ty2: t): option(met) => {
+  let find = (~by_definitions) => {
+    let known = {
       settled: lazy(Hashtbl.Poly.create()),
       resting: [],
       steps: 0,
       given_up: 0,
+      counted: 0,
+      by_definitions,
+      said_less: false,
       usages: lazy(Hashtbl.Poly.create()),
-    },
-    ~assumed=[],
-    ~growing=0,
-    ~at_top=true,
-    ~as_both=true,
-    ~bound=[],
-    ctx,
-    ty1,
-    ty2,
-  );
+    };
+    let met =
+      meet_within(
+        ~work=ref(max_growing_work),
+        ~known,
+        ~assumed=[],
+        ~growing=0,
+        ~at_top=true,
+        ~as_both=true,
+        ~bound=[],
+        ctx,
+        ty1,
+        ty2,
+      );
+    (met, known.said_less);
+  };
+  switch (find(~by_definitions=true)) {
+  /* Of definitions it is asked whether one says as much as the other at any
+     arguments. At those that the types have, only unfolding them can tell. */
+  | (Some(met), true) =>
+    let unfolded = lazy(fst(find(~by_definitions=false)));
+    let or_unfolded = (is, of_) =>
+      lazy(
+        Lazy.force(is)
+        || Option.exists(Lazy.force(unfolded), ~f=met =>
+             Lazy.force(of_(met))
+           )
+      );
+    Some({
+      ...met,
+      is1: or_unfolded(met.is1, met => met.is1),
+      is2: or_unfolded(met.is2, met => met.is2),
+    });
+  | (met, _) => met
+  };
+};
 let meet = (ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
   Option.map(found_meet(ctx, ty1, ty2), ~f=({ ty, _ }: met) => ty);
 

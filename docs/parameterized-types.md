@@ -584,13 +584,16 @@ grow alike. The meet of the definitions is that of the types if neither has a
 two, and the meet of the arguments is those of the same one. Any other meet of
 definitions can say more than the two types do: that of `F(a) = + N + C(a)` and
 `G(a) = + N + C(?)` has `a`, but `F(?)` and `G(Int)` both have `?` there.
+Where the definitions say that one type is less precise, the unrollings are
+asked too, as it may not be at the arguments it has.
 
 How a type is written says nothing: a type is what it reduces to. So where the
 meet asks whether a type is `?`, or whether a call has come up before, it asks
 that of the reduced type. `Const(?, Int)` is a `?`, and `T(Id(a))` hands on `a`.
 
 If no recursive call changes an argument that matters, there are finitely many
-pairs, and this ends. Otherwise it may not, and is limited. Past the limit two
+pairs, and this ends. Otherwise it may not, and is limited, by all the work it
+takes: pairs, reductions and unrollings (`TypWalk.work`). Past the limit two
 types count as different, though they may be the same. Issue #3384 says why
 there is no simple way to decide this.
 
