@@ -37,7 +37,7 @@ type probe_model = {
   /* the drawer's height cap in rows, once its edge is dragged */
   [@default None]
   drawer_rows: option(int),
-  /* the drawer's sample width, once the first sample is resized */
+  /* the probe's sample width in the drawer (DrawerWidth), once resized */
   [@default None]
   drawer_width: option(int),
   /* the drag that last set the height or width, so that undo can treat all
@@ -148,6 +148,8 @@ type action =
   | ShowItems(string, int)
   /* a size, and the drag it is part of, if any */
   | SetDrawerRows(int, option(Id.t))
+  /* a sample's own width in the drawer (DrawerWidth) */
+  | SetSampleWidth(int, int)
   | SetDrawerWidth(int, option(Id.t))
   | ToggleDropdown(string)
   | SetDropdown(option(string))
@@ -320,7 +322,7 @@ type probe_ctx = {
   p_info: info,
   /* drawer folds, height and width live in the model */
   model: probe_model,
-  /* the first sample shown, whose width is the drawer's */
+  /* the first sample shown, for DrawerWidth.drag */
   first_sample: option(int),
 };
 
@@ -427,6 +429,83 @@ let inline_rows_cap = 4;
 let in_drawer = (r: packed_renderer, rows: int): bool =>
   rows > inline_rows_cap || r.drawer_only;
 
+/* Whose width a sample in the drawer has. The probe has one, which is every
+   sample's until that sample is resized by itself; its own width then goes
+   with it, whether it is shown first, later or alone. A resize changes:
+   - by Shift+Left/Right, the width that the indicated sample has;
+   - by a drag, the same, but a sample shown after others, which has the
+     probe's, gets its own: resizing them all would move it out from under
+     the pointer.
+   Resetting the probe leaves the samples no widths of their own.
+
+   What a sample's chip in the line has room for (SampleLength) is another
+   matter: a few columns there would be too few for the drawer. */
+module DrawerWidth = {
+  type owner =
+    | Probe
+    | Sample(int);
+
+  let own: Hashtbl.t(int, int) = Hashtbl.create((module Int));
+
+  let owner = (sample: Sample.t): owner =>
+    Hashtbl.mem(own, sample.id) ? Sample(sample.id) : Probe;
+
+  let width = (model: probe_model, owner: owner): int => {
+    let probes =
+      Option.value(model.drawer_width, ~default=Settings.s^.drawer.width);
+    max(
+      ValueOutline.min_width,
+      switch (owner) {
+      | Probe => probes
+      | Sample(id) => Hashtbl.find(own, id) |> Option.value(~default=probes)
+      },
+    );
+  };
+
+  let of_sample = (model: probe_model, sample: Sample.t): int =>
+    width(model, owner(sample));
+
+  let resize = (owner: owner, ~drag: option(Id.t)=?, width: int): action => {
+    let width = max(ValueOutline.min_width, width);
+    switch (owner) {
+    | Probe => SetDrawerWidth(width, drag)
+    | Sample(id) => SetSampleWidth(id, width)
+    };
+  };
+
+  /* What Shift+Left/Right does, by columns. */
+  let step =
+      (model: probe_model, ~indicated: option(Sample.t), columns: int)
+      : action => {
+    let owner = Option.value_map(indicated, ~default=Probe, ~f=owner);
+    resize(owner, width(model, owner) + columns);
+  };
+
+  let first_shown = (samples: list(Sample.t)): option(int) =>
+    switch (Sample.Selection.collate(samples) |> snd |> List.concat) {
+    | [s, ..._] => Some(s.id)
+    | [] => None
+    };
+
+  /* What a drag of the sample to this width does. */
+  let drag =
+      (
+        ~first: option(int),
+        ~drag: option(Id.t),
+        sample: Sample.t,
+        width: int,
+      )
+      : action => {
+    let is_first = Option.equal(Int.equal, first, Some(sample.id));
+    let owner =
+      switch (owner(sample)) {
+      | Probe when !is_first => Sample(sample.id)
+      | (Probe | Sample(_)) as owner => owner
+      };
+    resize(owner, ~drag?, width);
+  };
+};
+
 module DrawerHeight = {
   /* Cap until the drawer's edge is dragged; taller content scrolls
      inside `.below-wrapper`. */
@@ -437,56 +516,6 @@ module DrawerHeight = {
 
   let cap = (model: probe_model): int =>
     Option.value(model.drawer_rows, ~default=max_rows);
-
-  /* The first sample's width is the probe's, and resizing it resizes them
-     all. A later sample can be resized on its own: resizing it for all
-     would move it out from under the pointer. */
-  let first_shown = (samples: list(Sample.t)): option(int) =>
-    switch (Sample.Selection.collate(samples) |> snd |> List.concat) {
-    | [s, ..._] => Some(s.id)
-    | [] => None
-    };
-
-  let sample_width =
-      (model: probe_model, ~first: option(int), sample: Sample.t): int => {
-    let probe_wide =
-      Option.value(model.drawer_width, ~default=Settings.s^.drawer.width);
-    /* a later sample's width may come from a narrower inline resize */
-    max(
-      ValueOutline.min_width,
-      first == Some(sample.id)
-        ? probe_wide
-        : Hashtbl.find(SampleLength.lengths, sample.id)
-          |> Option.value(~default=probe_wide),
-    );
-  };
-
-  /* Widens the drawer's samples by `step` columns: the probe's width,
-     unless the indicated sample has one of its own, which is then what
-     changes. */
-  let resize =
-      (
-        model: probe_model,
-        ~first: option(int),
-        ~indicated: option(Sample.t),
-        step: int,
-      )
-      : action =>
-    switch (indicated) {
-    | Some(s)
-        when
-          !Option.equal(Int.equal, first, Some(s.id))
-          && SampleLength.is_explicit(s) =>
-      ChangeLength(
-        s.id,
-        max(ValueOutline.min_width, sample_width(model, ~first, s) + step),
-      )
-    | Some(_)
-    | None =>
-      let width =
-        Option.value(model.drawer_width, ~default=Settings.s^.drawer.width);
-      SetDrawerWidth(width + step, None);
-    };
 
   /* A drag of the drawer's bottom edge. The height is where the pointer is in
      the drawer now, as pressing the edge can scroll the page under it. */
@@ -516,20 +545,18 @@ module DrawerHeight = {
   };
 
   let outline =
-      (model: probe_model, utility, ~first, sample: Sample.t)
-      : ValueOutline.out =>
+      (model: probe_model, utility, sample: Sample.t): ValueOutline.out =>
     ValueOutline.layout(
       utility,
       sample.value,
-      ~width=sample_width(model, ~first, sample),
+      ~width=DrawerWidth.of_sample(model, sample),
       ~rows=cap(model),
       ~folds=folds(model),
     );
 
   /* Uncapped height of one sample's outline, in rows. */
-  let sample_rows =
-      (model: probe_model, utility, ~first, sample: Sample.t): int =>
-    ValueOutline.rows(outline(model, utility, ~first, sample));
+  let sample_rows = (model: probe_model, utility, sample: Sample.t): int =>
+    ValueOutline.rows(outline(model, utility, sample));
 
   /* Uncapped content height in rows. */
   let content_rows = (model: probe_model, info: info): int =>
@@ -538,11 +565,10 @@ module DrawerHeight = {
       let settings = Settings.s^;
       let ap_id = Sample.Focus.cur_var_ap(statics);
       let samples = select_samples(~settings, ~id=info.id, ~ap_id, dynamics);
-      let first = first_shown(samples);
       List.fold_left(
         ~f=
           (acc, sample) =>
-            max(acc, sample_rows(model, info.utility, ~first, sample)),
+            max(acc, sample_rows(model, info.utility, sample)),
         ~init=1,
         samples,
       );
@@ -914,19 +940,23 @@ let value_view =
     | (Some(_) as drag, Some(goal)) =>
       let target_width = max(1, goal.col);
       /* Inline: width isn't linear in budget (Abbreviate is discrete), so
-       * bisect. Block: wrap width is target_width directly, floored as the
-       * drawer draws it, so a drag never stores a narrower width. */
-      let budget =
-        switch (display) {
-        | Inline =>
-          let width_at = (b: int): int =>
-            abbreviated_seg_of(utility, b, sample.value) |> snd;
-          find_best_budget(width_at, target_width);
-        | Block => max(ValueOutline.min_width, target_width)
-        };
-      display == Block && ctx.first_sample == Some(sample.id)
-        ? local(SetDrawerWidth(budget, drag))
-        : local(ChangeLength(sample.id, budget));
+       * bisect. Block: wrap width is target_width directly. */
+      switch (display) {
+      | Inline =>
+        let width_at = (b: int): int =>
+          abbreviated_seg_of(utility, b, sample.value) |> snd;
+        let budget = find_best_budget(width_at, target_width);
+        local(ChangeLength(sample.id, budget));
+      | Block =>
+        local(
+          DrawerWidth.drag(
+            ~first=ctx.first_sample,
+            ~drag,
+            sample,
+            target_width,
+          ),
+        )
+      };
     | _ => Effect.Ignore
     };
   };
@@ -953,12 +983,7 @@ let value_view =
         ~on_fold=(key, b) => local(SetFold(key, b)),
         ~on_show=(key, n) => local(ShowItems(key, n)),
         ~view_seg=view_seg(~text_only=false),
-        DrawerHeight.outline(
-          ctx.model,
-          utility,
-          ~first=ctx.first_sample,
-          sample,
-        ),
+        DrawerHeight.outline(ctx.model, utility, sample),
       )
     };
 
@@ -1967,12 +1992,7 @@ let key_handler =
     let step = dir == "ArrowRight" ? 4 : (-4);
     Many([
       local(
-        DrawerHeight.resize(
-          ctx.model,
-          ~first=ctx.first_sample,
-          ~indicated=indicated_sample(ctx),
-          step,
-        ),
+        DrawerWidth.step(ctx.model, ~indicated=indicated_sample(ctx), step),
       ),
       Stop_propagation,
       Prevent_default,
@@ -2253,7 +2273,7 @@ let prepare_offside =
     let (num_shown, groups) = Sample.Selection.collate(samples);
     let ctx = {
       ...ctx,
-      first_sample: DrawerHeight.first_shown(samples),
+      first_sample: DrawerWidth.first_shown(samples),
     };
     let is_evaluating =
       Option.exists(
@@ -2580,11 +2600,10 @@ let rich_drawer_rows = (model: probe_model, info: info): option(int) =>
        let samples =
          many_samples(~settings=Settings.s^, info)
          |> Option.value(~default=[]);
-       let first = DrawerHeight.first_shown(samples);
        let rows_of = (s: Sample.t): int =>
          switch (r.drawer_rows(probed_sort(info), s.value)) {
          | Some(n) => n
-         | None => DrawerHeight.sample_rows(model, info.utility, ~first, s)
+         | None => DrawerHeight.sample_rows(model, info.utility, s)
          };
        List.fold(samples, ~init=rows, ~f=(rows, s) =>
          max(rows, rows_of(s))
@@ -2842,6 +2861,10 @@ module M: Projector = {
         drawer_rows: Some(max(DrawerHeight.min_rows, n)),
         drag,
       }
+    | SetSampleWidth(id, w) =>
+      Hashtbl.set(DrawerWidth.own, ~key=id, ~data=w);
+      Settings.version := Settings.version^ + 1;
+      model;
     | SetDrawerWidth(w, drag) =>
       Settings.version := Settings.version^ + 1;
       {
@@ -2866,6 +2889,7 @@ module M: Projector = {
     | ResetSettings =>
       Settings.reset_mode();
       SampleLength.reset();
+      Hashtbl.clear(DrawerWidth.own);
       {
         ...model,
         folds: init_model.folds,

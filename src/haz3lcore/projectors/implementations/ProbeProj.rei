@@ -12,7 +12,7 @@ type probe_model = {
   shown: list((string, int)),
   /* the drawer's height cap in rows, once its edge is dragged */
   drawer_rows: option(int),
-  /* the drawer's sample width, once the first sample is resized */
+  /* the probe's sample width in the drawer (DrawerWidth), once resized */
   drawer_width: option(int),
   /* the drag that last set the height or width */
   drag: option(Language.Id.t),
@@ -36,6 +36,8 @@ type action =
   | ShowItems(string, int)
   /* a size, and the drag it is part of, if any */
   | SetDrawerRows(int, option(Language.Id.t))
+  /* a sample's own width in the drawer (DrawerWidth) */
+  | SetSampleWidth(int, int)
   | SetDrawerWidth(int, option(Language.Id.t))
   | ToggleDropdown(string)
   | SetDropdown(option(string))
@@ -107,7 +109,7 @@ type probe_ctx = {
   p_info: ProjectorBase.info,
   /* drawer folds, height and width live in the model */
   model: probe_model,
-  /* the first sample shown, whose width is the drawer's */
+  /* the first sample shown, for DrawerWidth.drag */
   first_sample: option(int),
 };
 module WindowState: {
@@ -128,6 +130,22 @@ module SampleLength: {
 let inline_rows_cap: int;
 /* Whether rich content this many rows tall lives in the drawer instead. */
 let in_drawer: (RichProbe.packed_renderer, int) => bool;
+/* Whose width a sample in the drawer has: see the rule in ProbeProj.re. */
+module DrawerWidth: {
+  let of_sample: (probe_model, Language.Sample.t) => int;
+  /* What Shift+Left/Right does, by columns. */
+  let step:
+    (probe_model, ~indicated: option(Language.Sample.t), int) => action;
+  /* What a drag of the sample to this width does. */
+  let drag:
+    (
+      ~first: option(int),
+      ~drag: option(Language.Id.t),
+      Language.Sample.t,
+      int
+    ) =>
+    action;
+};
 module DrawerHeight: {
   /* The drawer's height cap in rows: the dragged height, or the default. */
   let cap: probe_model => int;
@@ -140,20 +158,6 @@ module DrawerHeight: {
   };
   /* The drag with the pointer at `y` and the drawer's top at `top`. */
   let drag_to: (drag, ~y: float, ~top: float, ~row_height: float) => drag;
-  /* A sample's width in the drawer: the probe's, or for a sample after the
-     first, its own if it was resized. */
-  let sample_width:
-    (probe_model, ~first: option(int), Language.Sample.t) => int;
-  /* What Shift+Left/Right does, by columns: resizes the indicated sample if
-     it has a width of its own, otherwise the probe. */
-  let resize:
-    (
-      probe_model,
-      ~first: option(int),
-      ~indicated: option(Language.Sample.t),
-      int
-    ) =>
-    action;
 };
 let cursor_clss:
   (

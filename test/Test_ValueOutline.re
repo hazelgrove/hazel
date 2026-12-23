@@ -517,78 +517,94 @@ let test_drawer_width_floor = () => {
     width_after(12),
   );
   check(option(int), "a wider one is kept", Some(36), width_after(36));
-  /* a later sample narrowed inline still draws at the floor in the drawer */
-  switch (Test_DynamicTypInfer.first_probe_samples_and_ctx(root_leaf)) {
-  | ([sample, ..._], _) =>
-    Hashtbl.set(ProbeProj.SampleLength.lengths, ~key=sample.id, ~data=5);
-    let w =
-      ProbeProj.DrawerHeight.sample_width(
-        ProbeProj.init_probe_model,
-        ~first=None,
-        sample,
-      );
-    Hashtbl.remove(ProbeProj.SampleLength.lengths, sample.id);
-    check(int, "a narrow later sample stops at the floor", min_width, w);
-  | ([], _) => fail("no sample")
-  };
 };
 
-/* Shift+Left/Right resizes what is indicated: a later sample that was
-   dragged to a width of its own, otherwise the whole probe. */
-let test_resize_indicated = () =>
+/* Whose width a resize changes, and which width each sample then has. */
+let test_drawer_widths = () =>
   switch (Test_DynamicTypInfer.first_probe_samples_and_ctx(root_leaf)) {
-  | ([sample, ..._], _) =>
-    let show_action = a =>
-      Sexplib.Sexp.to_string(ProbeProj.sexp_of_action(a));
+  | ([a, ..._], _) =>
+    let b = {
+      ...a,
+      id: a.id + 1,
+    };
     let model = {
       ...ProbeProj.init_probe_model,
       drawer_width: Some(60),
     };
-    let resize = (~first, step) =>
-      show_action(
-        ProbeProj.DrawerHeight.resize(
-          model,
-          ~first,
-          ~indicated=Some(sample),
-          step,
+    let act = (model, action): ProbeProj.probe_model => {
+      let (module P) = ProjectorInit.to_module(Probe);
+      P.update(
+        Sexplib.Sexp.to_string(ProbeProj.sexp_of_probe_model(model)),
+        {
+          id: Id.invalid,
+          syntax: [],
+          statics: None,
+          dynamics: None,
+          elaborated: None,
+          utility: u,
+        },
+        Sexplib.Sexp.to_string(ProbeProj.sexp_of_action(action)),
+      )
+      |> Sexplib.Sexp.of_string
+      |> ProbeProj.probe_model_of_sexp;
+    };
+    let check_widths = (msg, expected, model) =>
+      check(
+        pair(int, int),
+        msg,
+        expected,
+        ProbeProj.DrawerWidth.(of_sample(model, a), of_sample(model, b)),
+      );
+    let drag = (model, ~first: Language.Sample.t, sample, width) =>
+      act(
+        model,
+        ProbeProj.DrawerWidth.drag(
+          ~first=Some(first.id),
+          ~drag=None,
+          sample,
+          width,
         ),
       );
-    let probe = w => show_action(SetDrawerWidth(w, None));
-    let own = w => show_action(ChangeLength(sample.id, w));
-    let first = Some(sample.id);
-    let another = Some(sample.id + 1);
-    check(
-      string,
-      "a later sample without its own width",
-      probe(64),
-      resize(~first=another, 4),
-    );
-    Hashtbl.set(
-      ProbeProj.SampleLength.lengths,
-      ~key=sample.id,
-      ~data=min_width + 10,
-    );
+    let step = (model, indicated, columns) =>
+      act(
+        model,
+        ProbeProj.DrawerWidth.step(
+          model,
+          ~indicated=Some(indicated),
+          columns,
+        ),
+      );
+    let saved = ProbeProj.Settings.s^;
     Fun.protect(
       ~finally=
-        () => Hashtbl.remove(ProbeProj.SampleLength.lengths, sample.id),
+        () => {
+          ignore(act(model, ResetSettings): ProbeProj.probe_model);
+          ProbeProj.Settings.s := saved;
+        },
       () => {
+        ProbeProj.SampleLength.set(b.id, 5);
+        check_widths("a chip's width is not the drawer's", (60, 60), model);
+        let m = drag(model, ~first=a, a, 50);
+        check_widths("a drag of the first resizes all", (50, 50), m);
+        let m = step(m, b, 4);
+        check_widths("so do the keys, on any without its own", (54, 54), m);
+        let m = drag(m, ~first=a, b, 30);
+        check_widths("a drag of a later one resizes it alone", (54, 30), m);
+        let m = step(m, b, 4);
+        check_widths("and then the keys on it", (54, 34), m);
+        /* `b` alone, as in One mode, or first */
+        let m = drag(m, ~first=b, b, 40);
+        check_widths("also once it is shown first", (54, 40), m);
+        let m = step(m, a, -4);
+        check_widths("the others keep the probe's", (50, 40), m);
+        let m = step(m, b, -40);
+        check_widths("no width is below the floor", (50, min_width), m);
+        let m = act(m, ResetSettings);
         check(
-          string,
-          "a later sample's own width",
-          own(min_width + 14),
-          resize(~first=another, 4),
-        );
-        check(
-          string,
-          "stops at the floor",
-          own(min_width),
-          resize(~first=another, -40),
-        );
-        check(
-          string,
-          "the first sample's width is the probe's",
-          probe(56),
-          resize(~first, -4),
+          bool,
+          "a reset leaves it none of its own",
+          true,
+          ProbeProj.DrawerWidth.(of_sample(m, a) == of_sample(m, b)),
         );
       },
     );
@@ -1695,11 +1711,7 @@ let tests = (
       test_reset_restores_drawer,
     ),
     test_case("drawer width floor", `Quick, test_drawer_width_floor),
-    test_case(
-      "Shift+arrows resize the indicated sample",
-      `Quick,
-      test_resize_indicated,
-    ),
+    test_case("drawer widths", `Quick, test_drawer_widths),
     test_case("drag of the drawer's edge", `Quick, test_edge_drag),
     test_case("comma after an opened leaf", `Quick, test_opened_leaf_comma),
     test_case("other shapes", `Quick, test_other_shapes),
