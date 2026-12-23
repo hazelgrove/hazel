@@ -4001,5 +4001,96 @@ p(1)|},
         );
       },
     ),
+    test_case(
+      "A call with labeled arguments, clicked, names them and can be pinned",
+      `Quick,
+      () => {
+        let t =
+          Live.load("let f = fun (a=x, b=y) ->\n  x + y\nin\nf(a=1, b=2)")
+          |> Live.click(3, 0);
+        /* kept, since pinning makes the line's probe a manual one */
+        let id = probe_on_row(Live.editor(t), 3);
+        let sample = Live.sample(3, 0, t);
+        /* the probe of the call's line, as the page draws it, with the menu
+           of its sample open */
+        let menu = t => {
+          let ed = Live.editor(t);
+          let line = line(ed, ed.z, id);
+          let info: Haz3lcore.ProjectorBase.info = {
+            id,
+            syntax: [],
+            statics: Id.Map.find(ed.info_map, id),
+            dynamics:
+              Some({
+                samples: samples_of(ed, id),
+                line,
+                shown:
+                  Shown.of_run(ed.z.refractors.sample_focus, ed.dynamics),
+              }),
+            elaborated: None,
+            utility: Haz3lcore.ProjectorInfo.utility,
+          };
+          Test_ProbeDrawer.with_menu(
+            Haz3lcore.ProbeProj.sample_menu(id, sample), () =>
+            Test_ProbeDrawer.view(info, Test_ProbeDrawer.plain).offside
+            |> Option.value_exn
+            |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+            |> Virtual_dom_test_helpers.Node_helpers.select_first_exn(
+                 ~selector=".sample-context-menu",
+               )
+          );
+        };
+        let texts = (selector, t) =>
+          menu(t)
+          |> Virtual_dom_test_helpers.Node_helpers.select(~selector)
+          |> List.map(~f=Virtual_dom_test_helpers.Node_helpers.inner_text);
+        let has_focus = t => {
+          let ed = Live.editor(t);
+          line(ed, ed.z, id).has_focus;
+        };
+        check(bool, "the clicked line has the focus", true, has_focus(t));
+        check(
+          list(string),
+          "arguments under their labels",
+          ["a = 1 ,", "b = 2 )"],
+          texts(".call-arg-row", t),
+        );
+        check(
+          list(string),
+          "can be pinned",
+          ["Pin this call P"],
+          texts(".pin-action", t),
+        );
+        let t = Live.press_p(t);
+        check(
+          option(list(Alcotest.string)),
+          "the call is pinned",
+          Some(List.map(~f=Id.to_string, call_of(sample))),
+          Option.map(~f=List.map(~f=Id.to_string), Live.focus(t).pinned),
+        );
+        Live.shows(t, [(1, "3")]);
+        let ed = Live.editor(t);
+        check(
+          option(Alcotest.int),
+          "the call's line shows the call under the pin",
+          Some(0),
+          line(ed, ed.z, id).index,
+        );
+        check(
+          list(string),
+          "can be unpinned",
+          ["Unpin this call P"],
+          texts(".pin-action", t),
+        );
+        check(
+          list(string),
+          "labels under the pin",
+          ["a = 1 ,", "b = 2 )"],
+          texts(".call-arg-row", t),
+        );
+        let t = Live.press_p(t);
+        check(bool, "unpinned", true, Option.is_none(Live.focus(t).pinned));
+      },
+    ),
   ],
 );
