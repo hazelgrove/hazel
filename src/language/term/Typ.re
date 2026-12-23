@@ -1992,19 +1992,18 @@ let find_declared =
       | (Some(Val(x, _)), Some(name)) =>
         String.equal(x, label)
         && Option.is_some(Ctx.lookup_var_named(ctx, name))
-      | (Some(Val(_) | TypeManifest(_) | TypeAbstract(_)) | None, _) =>
-        false
+      | (Some(Val(_) | TypeManifest(_) | TypeAbstract(_)) | None, _) => false
       }
     );
   let type_ = () =>
-      List.find(items, ~f=({ item, member, _ }) =>
-        switch (Sig.member_of_item(item)) {
-        | Some(TypeManifest(x, _) | TypeAbstract(x, _)) =>
-          Option.is_some(member) && String.equal(x, label)
-        | Some(Val(_))
-        | None => false
-        }
-      );
+    List.find(items, ~f=({ item, member, _ }) =>
+      switch (Sig.member_of_item(item)) {
+      | Some(TypeManifest(x, _) | TypeAbstract(x, _)) =>
+        Option.is_some(member) && String.equal(x, label)
+      | Some(Val(_))
+      | None => false
+      }
+    );
   switch (root ? value() : None) {
   | Some(item) => Some(item)
   | None => type_()
@@ -2048,7 +2047,12 @@ let rec members_as_vars =
             let mention =
               switch (path, List.nth(scopes, up)) {
               | ([label, ...labels], Some(items)) =>
-                find_declared(ctx, items, ~label, ~root=!List.is_empty(labels))
+                find_declared(
+                  ctx,
+                  items,
+                  ~label,
+                  ~root=!List.is_empty(labels),
+                )
                 |> Option.bind(~f=({ member, _ }) => member)
                 |> Option.map(~f=x => project(Var(x) |> temp, labels))
               | ([], _)
