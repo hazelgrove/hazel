@@ -265,6 +265,7 @@ module MkPage = () : Page => {
 
       let click_handler =
         Js.wrap_callback((evt: Js.t(Dom_html.mouseEvent)) => {
+          OpenMenu.press();
           let target =
             Js.Opt.to_option(evt##.target)
             |> Option.map(~f=t => Js.Unsafe.coerce(t));

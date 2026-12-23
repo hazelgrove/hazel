@@ -388,6 +388,23 @@ let open_menu_tests = [
               Option.is_some(OpenMenu.of_probe(other.probe))
               && Option.is_none(OpenMenu.of_probe(column.probe)),
             );
+            /* on its own sample: the listener closes it, before the toggle */
+            OpenMenu.press();
+            run(OpenMenu.close(other));
+            run(OpenMenu.toggle(other));
+            shows("a press that closed it doesn't open it", [
+              false,
+              false,
+              false,
+            ]);
+            OpenMenu.press();
+            run(OpenMenu.toggle(other));
+            shows("the next press does", [false, false, true]);
+            /* on another's */
+            OpenMenu.press();
+            run(OpenMenu.close(other));
+            run(OpenMenu.toggle(sample));
+            shows("nor does it keep another closed", [true, false, false]);
             /* the test page has no elements */
             OpenMenu.close_undrawn();
             shows("left out by a render", [false, false, false]);
