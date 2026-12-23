@@ -5983,15 +5983,20 @@ and resolved_utyp_to_info_map =
               },
             hole: Sig.has_hole_item(items),
             unnameable:
-              Typ.is_module_path(ctx, t.ty)
-                ? []
-                : List.filter_map(Sig.members(items), ~f=(m: Sig.member) =>
-                    switch (m) {
-                    | TypeAbstract(x, _) => Some(x)
-                    | TypeManifest(_)
-                    | Val(_) => None
-                    }
-                  ),
+              switch (member) {
+              /* A signature hides types, not modules: one can have a module
+                 of a hidden type's name. */
+              | SubModule => []
+              | TypeMember when Typ.is_module_path(ctx, t.ty) => []
+              | TypeMember =>
+                List.filter_map(Sig.members(items), ~f=(m: Sig.member) =>
+                  switch (m) {
+                  | TypeAbstract(x, _) => Some(x)
+                  | TypeManifest(_)
+                  | Val(_) => None
+                  }
+                )
+              },
           },
         );
       | None when root_names_no_type(t.ty) =>

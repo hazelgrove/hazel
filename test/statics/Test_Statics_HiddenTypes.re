@@ -1065,6 +1065,16 @@ let one_way = [
   ),
 ];
 
+/* A signature can have a type and a module of one name. What it hides is the
+   type. */
+let beside_a_module = [
+  program(
+    "A module of a hidden type's name is reached through a signature",
+    "type S = { type T; module T : { type U = Int } } in let x : S.T.U = 1 in x",
+    always(Value("1")),
+  ),
+];
+
 let tests = (
   "Statics.HiddenTypes",
   List.concat([
@@ -1076,5 +1086,6 @@ let tests = (
     together,
     reviews,
     one_way,
+    beside_a_module,
   ]),
 );
