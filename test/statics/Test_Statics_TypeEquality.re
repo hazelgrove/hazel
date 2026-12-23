@@ -1415,6 +1415,20 @@ let tests = (
       true,
     ),
     compared(
+      "an unused argument passed through a deferred slot",
+      "type F(a, b) = + N + C(a, F([a], _)(Int)) in type G(a, b) = + N + C(a, G([a], _)(Bool)) in",
+      "F(Int, Int)",
+      "G(Int, Int)",
+      true,
+    ),
+    compared(
+      "an unused argument in a parenthesized recursive call",
+      "type F(a, b) = + N + C(a, (F)([a], Int)) in type G(a, b) = + N + C(a, (G)([a], Bool)) in",
+      "F(Int, Int)",
+      "G(Int, Int)",
+      true,
+    ),
+    compared(
       "arguments that change places",
       "type A(a, b) = + N + C(a, A(b, a)) in type B(a, b) = + N + C(a, (+ N + C(b, B(a, b)))) in",
       "A(Int, Bool)",

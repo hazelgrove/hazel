@@ -3547,26 +3547,60 @@ let without_idle_arguments = (~idle: int => bool, name: TyVar.t, ty: t): t => {
     /* A call is an application. */
     | _ => TypWalk.map_parts(go, ty)
     }
-  /* Applied to arguments, and how many of the variable's own they are; None for
-     another function. */
-  and call = (ty: t): (t, option(int)) =>
+  /* Applied to arguments, with the parameter indices still waiting for deferred
+     slots followed by the next unused parameter index; None for another
+     function. */
+  and call = (ty: t): (t, option((list(int), int))) =>
     switch (unwrap(ty)) {
-    | (Var(x), _) when TyVar.equal(x, name) => (ty, Some(0))
-    | (TypParamAp(fn, arg), rewrap) =>
-      let (fn, before) = call(fn);
-      let slots = TypDeferral.slots(arg);
-      let slots' =
-        List.mapi(slots, ~f=(i, slot) =>
-          Option.exists(before, ~f=n => idle(n + i))
-          && !TypDeferral.is_deferral(slot)
-            ? Unknown(Internal) |> temp : go(slot)
-        );
+    | (Var(x), _) when TyVar.equal(x, name) => (ty, Some(([], 0)))
+    | (Parens(inner), rewrap) =>
+      let (inner', slots) = call(inner);
+      (phys_equal(inner', inner) ? ty : Parens(inner') |> rewrap, slots);
+    | (Projector(data, inner), rewrap) =>
+      let (inner', slots) = call(inner);
       (
-        TypParamAp(fn, argument_group(slots')) |> rewrap,
-        /* What a deferred slot takes comes after the others. */
-        TypDeferral.has_deferral(arg)
-          ? None : Option.map(before, ~f=n => n + List.length(slots)),
+        phys_equal(inner', inner) ? ty : Projector(data, inner') |> rewrap,
+        slots,
       );
+    | (TypParamAp(fn, arg), rewrap) =>
+      let (fn', before) = call(fn);
+      let slots = TypDeferral.slots(arg);
+      let (rev_slots', after) =
+        List.fold(
+          slots,
+          ~init=([], Option.map(before, ~f=b => ([], b))),
+          ~f=((rev_slots, state), slot) => {
+            let (index, state) =
+              switch (state) {
+              | None => (None, None)
+              | Some((rev_deferred, ([i, ...deferred], next))) =>
+                let rev_deferred =
+                  TypDeferral.is_deferral(slot)
+                    ? [i, ...rev_deferred] : rev_deferred;
+                (Some(i), Some((rev_deferred, (deferred, next))));
+              | Some((rev_deferred, ([], next))) =>
+                let rev_deferred =
+                  TypDeferral.is_deferral(slot)
+                    ? [next, ...rev_deferred] : rev_deferred;
+                (Some(next), Some((rev_deferred, ([], next + 1))));
+              };
+            let slot' =
+              Option.exists(index, ~f=idle) && !TypDeferral.is_deferral(slot)
+                ? Unknown(Internal) |> temp : go(slot);
+            ([slot', ...rev_slots], state);
+          },
+        );
+      let slots' = List.rev(rev_slots');
+      let changed =
+        !phys_equal(fn', fn)
+        || List.exists2_exn(slots, slots', ~f=(s, s') => !phys_equal(s, s'));
+      let ty' =
+        changed ? TypParamAp(fn', argument_group(slots')) |> rewrap : ty;
+      let after =
+        Option.map(after, ~f=((rev_deferred, (deferred, next))) =>
+          (List.rev_append(rev_deferred, deferred), next)
+        );
+      (ty', after);
     | _ => (go(ty), None)
     };
   go(ty);
