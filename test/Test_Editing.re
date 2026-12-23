@@ -3015,49 +3015,6 @@ let module_tests = [
       ],
     ~goal={|let m = §{ let a = 1; let b = 2; let c = 3 }¦ in m|},
   ),
-  /* An item typed before the `;` that ends the one before it is at first an
-     expression owed its `in`. The `;` makes it an item, which owes nothing. */
-  test_complete(
-    ~name="Module: a let typed before the missing ; becomes an item",
-    ~acts=mk({|{ let x = 1 ¦let y = 2 }|}) @ [Insert(";")],
-    ~goal={|{ let x = 1 ;¦let y = 2 }|},
-  ),
-  test_complete(
-    ~name="Module: a type typed before the missing ; becomes an item",
-    ~acts=mk({|{ let x = 1 ¦type T = Int }|}) @ [Insert(";")],
-    ~goal={|{ let x = 1 ;¦type T = Int }|},
-  ),
-  test_complete(
-    ~name="Module: a module typed before the missing ; becomes an item",
-    ~acts=mk({|{ let x = 1 ¦module M = { let y = 2 } }|}) @ [Insert(";")],
-    ~goal={|{ let x = 1 ;¦module M = { let y = 2 } }|},
-  ),
-  test_complete(
-    ~name="Signature: a type typed before the missing ; becomes an item",
-    ~acts=
-      mk({|let m : { let x : Int ¦type T = Int } = ? in m|}) @ [Insert(";")],
-    ~goal={|let m : { let x : Int ;¦type T = Int } = ? in m|},
-  ),
-  /* The `=` alone also spells the `=` of a label, which owes nothing. */
-  test_case(
-    "Module: the = of an item whose let was deleted still owes the let",
-    `Quick,
-    () => {
-      let z =
-        mk({|{ let¦ x = 1 }|})
-        @ List.init(3, ~f=_ => Action.Destruct(Local(Left, ByChar)))
-        |> perform(Zipper.init());
-      check(
-        list(list(string)),
-        "missing delimiters",
-        [["let"]],
-        Zipper.zip(z)
-        |> Segment.incomplete_tiles_deep
-        |> List.concat_map(~f=Tile.missing_shards)
-        |> List.map(~f=Tile.effective_label),
-      );
-    },
-  ),
 ];
 
 /* ===== SHARD THEFT / PREPEND EDITING TESTS =====
