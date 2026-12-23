@@ -275,7 +275,12 @@ module WindowState = {
     | None => 0
     };
 
-  let set_offset = (k: Id.t, v: int) => Hashtbl.set(offset, ~key=k, ~data=v);
+  /* which samples are shown is one of `sources` */
+  let set_offset = (k: Id.t, v: int) =>
+    if (v != get_offset(k)) {
+      Hashtbl.set(offset, ~key=k, ~data=v);
+      version := version^ + 1;
+    };
 
   let reform =
       (

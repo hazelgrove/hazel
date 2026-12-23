@@ -116,6 +116,43 @@ let view_as = (rid: string, value: Exp.t): ProbeProj.action => {
   ToggleRenderer(r.init_model(Sort.Exp, value));
 };
 
+/* A program of one number, with that probe on it. */
+let program = (~focus: Sample.Focus.t, model: ProbeProj.probe_model): Zipper.t => {
+  let id = Id.mk_str("probe");
+  let z =
+    Zipper.unzip([
+      Tile({
+        id,
+        form: Tok("1"),
+        sort: Exp,
+        shards: [0],
+        children: [],
+      }),
+    ]);
+  {
+    ...z,
+    refractors: {
+      ...z.refractors,
+      sample_focus: focus,
+      manuals: [
+        (
+          id,
+          {
+            kind: Probe,
+            model: Sexp.to_string(ProbeProj.sexp_of_probe_model(model)),
+          },
+        ),
+      ],
+    },
+  };
+};
+let dynamics_of = (info: ProjectorBase.info): Dynamics.Info.t =>
+  Option.value_exn(info.dynamics);
+/* The rows reserved in the code of such a program. */
+let reserved = (syntax: CachedSyntax.t): int =>
+  Id.Map.find(syntax.refractor_rows, Id.mk_str("probe"))
+  |> Option.value(~default=0);
+
 let drawer_rows = (info, model): int =>
   switch (ProbeProj.M.placeholder(model, info).vertical) {
   | Tab(n) => n
@@ -1304,54 +1341,22 @@ let tests = (
            number */
         let hand = G.list_lit(List.init(10, ~f=_ => card));
         let info = probe([hand, G.int(42)]);
-        let dynamics = Option.value_exn(info.dynamics);
-        /* a program of one number, with the probe on it */
-        let program =
-          Zipper.unzip([
-            Tile({
-              id: info.id,
-              form: Tok("1"),
-              sort: Exp,
-              shards: [0],
-              children: [],
-            }),
-          ]);
-        let with_probe = (~focus, ~model, z: Zipper.t): Zipper.t => {
-          ...z,
-          refractors: {
-            ...z.refractors,
-            sample_focus: focus,
-            manuals: [
-              (
-                info.id,
-                {
-                  kind: Probe,
-                  model:
-                    Sexp.to_string(ProbeProj.sexp_of_probe_model(model)),
-                },
-              ),
-            ],
-          },
-        };
+        let dynamics = dynamics_of(info);
         let statics = Id.Map.singleton(info.id, statics);
         let samples = Id.Map.singleton(info.id, dynamics.samples);
         let first = dynamics.sample_focus;
         let second =
-          (probe(~focus=1, [hand, G.int(42)]).dynamics |> Option.value_exn).
-            sample_focus;
+          dynamics_of(probe(~focus=1, [hand, G.int(42)])).sample_focus;
         let open_ = read(model_of("drawer"));
         let calculate = (z, syntax) =>
           CachedSyntax.calculate(z, statics, samples, syntax);
-        let rows = (syntax: CachedSyntax.t) =>
-          Id.Map.find(syntax.refractor_rows, info.id)
-          |> Option.value(~default=0);
         in_window(
           Single,
           () => {
-            let z = with_probe(~focus=first, ~model=open_, program);
+            let z = program(~focus=first, open_);
             let syntax =
               CachedSyntax.mk(~info_map=statics, ~dyn_map=samples, z);
-            check(int, "cards", 4, rows(syntax));
+            check(int, "cards", 4, reserved(syntax));
             /* a key that changes nothing here: the focus made anew, equal */
             let same =
               calculate(
@@ -1383,7 +1388,7 @@ let tests = (
               );
             let once = editor(Editor.Model.mk(z, ~root=Exp));
             let twice = editor(once);
-            check(int, "in the editor", 4, rows(once.syntax));
+            check(int, "in the editor", 4, reserved(once.syntax));
             check(
               bool,
               "no work for a key that changes nothing",
@@ -1398,15 +1403,15 @@ let tests = (
               },
             };
             let syntax = calculate(moved, syntax);
-            check(int, "the focus moves to the number", 1, rows(syntax));
+            check(int, "the focus moves to the number", 1, reserved(syntax));
             let syntax = calculate(z, syntax);
-            check(int, "and back", 4, rows(syntax));
+            check(int, "and back", 4, reserved(syntax));
             ProbeProj.Settings.go(ToggleAutoRichDefault);
             let syntax = calculate(z, syntax);
-            check(int, "rich views off", 12, rows(syntax));
+            check(int, "rich views off", 12, reserved(syntax));
             ProbeProj.Settings.go(SetWindow(Many));
             let syntax = calculate(moved, syntax);
-            check(int, "Many: the tallest", 12, rows(syntax));
+            check(int, "Many: the tallest", 12, reserved(syntax));
             let pinned = {
               ...z,
               refractors: {
@@ -1418,7 +1423,49 @@ let tests = (
               },
             };
             let syntax = calculate(pinned, syntax);
-            check(int, "a pin hides the cards", 1, rows(syntax));
+            check(int, "a pin hides the cards", 1, reserved(syntax));
+          },
+        );
+      },
+    ),
+    test_case(
+      "the rows reserved follow which samples Many shows",
+      `Quick,
+      () => {
+        /* more than it has room for, the last one tall */
+        let values =
+          List.init(35, ~f=i => i == 34 ? tall_text(10) : G.int(1));
+        let at = focus => {
+          let info = probe(~focus, values);
+          let model = model_of("drawer");
+          (
+            program(~focus=dynamics_of(info).sample_focus, read(model)),
+            () => drawer_rows(info, model),
+          );
+        };
+        let samples =
+          Id.Map.singleton(
+            Id.mk_str("probe"),
+            dynamics_of(probe(values)).samples,
+          );
+        let statics = Id.Map.singleton(Id.mk_str("probe"), statics);
+        let (early, drawn_early) = at(5);
+        let (late, drawn_late) = at(34);
+        in_window(
+          Many,
+          () => {
+            let before =
+              CachedSyntax.mk(~info_map=statics, ~dyn_map=samples, early);
+            check(int, "without the tall one", 1, reserved(before));
+            check(int, "as drawn", drawn_early(), reserved(before));
+            let moved =
+              CachedSyntax.calculate(late, statics, samples, before);
+            check(int, "with it", 12, reserved(moved));
+            check(int, "as drawn", drawn_late(), reserved(moved));
+            /* undo: the editor from before, whose focus is still in view */
+            let undone =
+              CachedSyntax.calculate(early, statics, samples, before);
+            check(int, "undone, as drawn", drawn_early(), reserved(undone));
           },
         );
       },
