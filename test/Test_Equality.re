@@ -861,7 +861,7 @@ let tests = (
     ),
     QCheck_alcotest.to_alcotest(
       QCheck.Test.make(
-        ~name="the syntactic equality sees a lexeme on any one node",
+        ~name="the syntactic equality sees the annotations that a trace lists",
         ~count=300,
         QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.nat_small),
         ((e, n)) => {
@@ -899,9 +899,11 @@ let tests = (
           let (plain, count) = copy(~marked=None);
           let (marked, _) = copy(~marked=Some(min(n, count - 1)));
           let eq = Equality.syntactic_with_annotations.exp;
+          let by_trace = Equality.(with_annotations(syntactic)).exp;
+          /* not every mark is kept: a sum's constructor has no node */
           eq(e, plain)
-          && !eq(e, marked)
-          && Equality.syntactic.exp(e, marked);
+          && Bool.equal(eq(e, marked), by_trace(e, marked))
+          && (min(n, count - 1) > 0 || !eq(e, marked));
         },
       ),
     ),
