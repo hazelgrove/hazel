@@ -91,7 +91,7 @@ let member = ((kind, e, t)): AST.mod_item =>
   | 1 => ModItemLet(VarPat("x"), e)
   | 2 => ModItemLet(AscPat(VarPat("x"), t), e)
   | 3 => ModItemType(VarTPat("T"), t)
-  | _ => ModItemModule(VarPat("M"), e)
+  | _ => ModItemModule(VarMPat("M"), e)
   };
 
 let body_text = ((members, inline)) =>
