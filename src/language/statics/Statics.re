@@ -3398,14 +3398,11 @@ and uexp_to_info_map =
                  module's extra members are gone. Otherwise the
                  definition's own type, as before. */
               let ty_p_ana =
-                switch (
-                  Typ.term_of(Typ.weak_head_normalize(ctx, p_syn.ty)),
-                  Typ.term_of(Typ.weak_head_normalize(ctx, def.elab_syn_ty)),
-                ) {
-                | (Sig(_), Sig(_)) =>
+                switch (Typ.meet(ctx, p_syn.ty, def.elab_syn_ty)) {
+                | Some(_) => def.elab_syn_ty
+                | None =>
                   Typ.coercion(ctx, ~from=def.elab_syn_ty, ~to_=p_syn.ty)
                   |> Option.value(~default=def.elab_syn_ty)
-                | _ => def.elab_syn_ty
                 };
               let (p_ana', _, _) =
                 go_pat(

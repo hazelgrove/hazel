@@ -19,7 +19,7 @@ jobs:
         run: |
           eval $(opam env)
           HAZEL_TEST_SHARDS=4 dune build @test-quick --profile dev > $RUNNER_TEMP/tests.txt 2>&1 || true
-          for f in _build/haz3ltest-shards/*/*.log; do echo "=== $f"; grep -a -A60 "^.\? *\[FAIL\]\|│ \[FAIL\]" "$f" | grep -av "^  \[OK\]\|^  \[SKIP\]"; done > $RUNNER_TEMP/fails.txt 2>&1 || true
+          for f in _build/haz3ltest-shards/*/*.log; do echo "=== $f $(wc -c < $f)"; tail -c 20000 "$f"; done > $RUNNER_TEMP/fails.txt 2>&1 || true
       - name: Generate .rei starters
         run: |
           eval $(opam env)
