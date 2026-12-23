@@ -190,13 +190,10 @@ let schedule_cold = (): unit =>
       | (_, None) => ()
       | (Some((row, rh)), Some(caret)) =>
         switch (JsUtil.find_scroll_container_cached(caret)) {
-        | None =>
-          caret##scrollIntoView(
-            Js.Unsafe.obj([|
-              ("block", Js.Unsafe.inject(Js.string("nearest"))),
-              ("inline", Js.Unsafe.inject(Js.string("nearest"))),
-            |]),
-          )
+        /* nothing around the caret scrolls vertically, so all rows show.
+           (The browser's scrollIntoView would read the caret mid-glide and
+           scroll its code box sideways, against [schedule_sideways]) */
+        | None => geom := None
         | Some(container) =>
           let caret_r = caret##getBoundingClientRect;
           let cont_r = container##getBoundingClientRect;
