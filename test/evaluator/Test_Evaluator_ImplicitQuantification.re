@@ -65,7 +65,7 @@ let tests = (
         let m = "{ let id = fun x -> x; let k = 1 }";
         let sig_ = "{ let id : a -> a; let k : Int }";
         List.iter(
-          ((expected, src)) => parse_and_evaluate_test(expected, src),
+          ~f=((expected, src)) => parse_and_evaluate_test(expected, src),
           [
             (
               "1",
