@@ -171,7 +171,8 @@ let core_mark_string =
   | TypWantConstructorFoundAp
   | TypParseFailure
   | Redundant
-  | ExpectedConstructor => "(static error)"
+  | ExpectedConstructor
+  | ExpectedStringLiteral => "(static error)"
   };
 };
 
@@ -232,6 +233,7 @@ let exp_mark_to_string =
   | BadTrivAp(ty) =>
     prn("Function argument type \"%s\" inconsistent with ()", Print.typ(ty))
   | DotOperatorRequiresTuple => "Expected a tuple"
+  | ExpectedStringLiteral => "Expected a string literal"
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
   | BadLivelitModel(_) => "Bad internal livelit model"
@@ -346,6 +348,7 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | NoMeet(_)
   | Redundant
   | ExpectedConstructor
+  | ExpectedStringLiteral
   | IsMulti
   | DuplicateVar(_) => "(static error)"
   };

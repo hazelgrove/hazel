@@ -347,6 +347,60 @@ let dot_tuple_entry = (e1: t, e2: t): option(t) =>
 let get_label: t => option(LabeledTuple.label) = e =>
   match_tup_label(e) |> Option.map(~f=fst);
 
+/* The string in a string literal, looking through parens and projectors. */
+let string_lit: t => option(string) = e =>
+  switch (strip_wrappers(e).term) {
+  | Atom(String(s)) => Some(s)
+  | Atom(Int(_) | SInt(_) | Nat(_) | Float(_) | Bool(_))
+  | EmptyHole
+  | Invalid(_)
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_)
+  | ModuleExp(_)
+  /* Cannot occur after strip_wrappers; listed to keep the match exhaustive. */
+  | Parens(_)
+  | Projector(_) => None
+  };
+
 // Typfun should be treated as a function here as this is only used to
 // determine when to allow for recursive definitions in a let binding.
 let rec is_fun = (e: t) => {

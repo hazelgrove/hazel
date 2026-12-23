@@ -1606,14 +1606,84 @@ and uexp_to_info_map =
       );
     | HintedTest(e, hint) =>
       let (e, e_elab, m) = go(~ana=Atom(Bool) |> Typ.temp, e, m);
-      let (hint, hint_elab, m) = go(~ana=Atom(String) |> Typ.temp, hint, m);
+      /* Synthesize so a non-string literal gets ExpectedStringLiteral rather
+         than a type mismatch with String. */
+      let (hint_info, hint_elab, m) = go(~ana=syn, hint, m);
+      let stripped = Exp.strip_wrappers(hint);
+      let (m, hint_elab) =
+        switch (Exp.string_lit(stripped)) {
+        | Some(_) => (m, hint_elab)
+        | None =>
+          let m =
+            switch (stripped.term) {
+            | EmptyHole => m
+            /* Parens and Projector cannot occur after Exp.strip_wrappers. */
+            | Invalid(_)
+            | MultiHole(_)
+            | DynamicErrorHole(_)
+            | Deferral(_)
+            | Undefined
+            | Atom(_)
+            | DrvQuote(_)
+            | ListLit(_)
+            | Constructor(_)
+            | Fun(_)
+            | TypFun(_)
+            | Tuple(_)
+            | Label(_)
+            | ExplicitNonlabel
+            | TupLabel(_)
+            | Dot(_)
+            | LivelitName(_)
+            | Var(_)
+            | Let(_)
+            | Theorem(_)
+            | ProofObject(_)
+            | Forall(_)
+            | FixF(_)
+            | TyAlias(_)
+            | Use(_)
+            | Ap(_)
+            | TypAp(_)
+            | DeferredAp(_)
+            | If(_)
+            | Seq(_)
+            | Test(_)
+            | HintedTest(_)
+            | Filter(_)
+            | Closure(_)
+            | Cons(_)
+            | ListConcat(_)
+            | UnOp(_)
+            | BinOp(_)
+            | BuiltinFun(_)
+            | Match(_)
+            | TupleExtension(_)
+            | Asc(_)
+            | Module(_)
+            | ModuleExp(_)
+            | Parens(_)
+            | Projector(_) =>
+              switch (Map.lookup_exp(Exp.rep_id(stripped), m)) {
+              | Some({ marks: [], _ }) =>
+                append_mark_exp(m, stripped, [ExpectedStringLiteral])
+              | Some({ marks: [_, ..._], _ })
+              | None => m
+              }
+            };
+          let (_, hint_rewrap) = Exp.unwrap(hint);
+          (m, EmptyHole |> hint_rewrap);
+        };
       add(
         ~elab_term=HintedTest(e_elab, hint_elab) |> rewrap,
         ~elab_syn_ty=Prod([]) |> Typ.temp,
         ~marks=[],
-        ~co_ctx=CoCtx.union([e.co_ctx, hint.co_ctx]),
+        ~co_ctx=CoCtx.union([e.co_ctx, hint_info.co_ctx]),
         ~probe_targets=
-          SubexpProbeTargets.union_all([e.probe_targets, hint.probe_targets]),
+          SubexpProbeTargets.union_all([
+            e.probe_targets,
+            hint_info.probe_targets,
+          ]),
         m,
       );
     | Filter(Filter({ pat: cond, act }), body) =>

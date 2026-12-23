@@ -70,6 +70,8 @@ let cls_of_term: Grammar.exp_term('a) => cls;
 let match_tup_label:
   Grammar.exp_t(IdTagged.IdTag.t) => option((LabeledTuple.label, t));
 let get_label: t => option(LabeledTuple.label);
+/* The string in a string literal, looking through parens and projectors. */
+let string_lit: t => option(string);
 let is_fun: t => bool;
 /* Whether the term is itself a module (not looking through parens). */
 let is_module: t => bool;

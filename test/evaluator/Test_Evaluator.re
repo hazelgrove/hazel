@@ -11,6 +11,7 @@ let tests =
     Test_Evaluator_Livelit.tests,
     Test_Evaluator_Builtins.tests,
     Test_Evaluator_DynamicErrors.tests,
+    Test_Evaluator_HintedTest.tests,
     Test_Evaluator_Builtins_Lists.tests,
     Test_Evaluator_Builtins_OptionType.tests,
     Test_Evaluator_Match.tests,

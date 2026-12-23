@@ -232,7 +232,7 @@ let format_test_result =
   let status = TestMap.joint_status(reports);
   let hint =
     switch (reports) {
-    | [{ hint, _ }, ..._] when hint != "No hint available." => Some(hint)
+    | [{ hint: Some(hint), _ }, ..._] => Some(hint)
     | _ => None
     };
 

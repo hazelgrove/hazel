@@ -420,6 +420,7 @@ let other_marks_on_a_typ =
           NoMeet(List, []),
           Redundant,
           ExpectedConstructor,
+          ExpectedStringLiteral,
           IsMulti,
           DuplicateVar("x", ty),
         ],
