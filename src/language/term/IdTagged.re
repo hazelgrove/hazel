@@ -58,9 +58,10 @@ module IdTag = {
     secondary: secondary_runs,
     incomplete: incomplete_tiles,
     /* Surface spelling of single-token terms whose canonical print
-       differs (int/float spellings, quoted labels, explicit/LLM hole
-       tokens). Printing uses it verbatim after validating it still
-       matches the term's value; None for rebuilt/internal terms. */
+       differs (int/float spellings, quoted labels, keywords written as
+       labels without quotes, explicit/LLM hole tokens). Printing uses it
+       verbatim after validating it still matches the term's value; None
+       for rebuilt/internal terms. */
     lexeme: option(string),
   };
 
