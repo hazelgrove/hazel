@@ -337,24 +337,27 @@ let init_compositional =
     st;
   };
 
-/* [st], per-item statics, read afresh at [at] where the item holding it
-   was reused in a stale ctx (DefStatics.refresh): the inspector and the
-   suggestions there see the names in scope. [st] when nothing is stale */
-let refresh_compositional = (~settings: CoreSettings.t, ~at: Id.t, st: t): t =>
-  switch (DefStatics.refresh_auto(~settings, ~at, st.term)) {
+/* [st], per-item statics, with the infos that an editor of [z] shows
+   something of in the ctx they are in now (DefStatics.refresh): those that
+   the caret's inspector and suggestions read, those of its projectors and
+   probes, and those of the problems it lists. [st] when nothing of these
+   lags. Whatever is shown of the info at a place goes through here, so a new
+   reader's places belong here too */
+let refresh_shown =
+    (~projectors: Id.Map.t(Base.projector), z: Zipper.t, st: t): t => {
+  let at =
+    Id.Map.merge_skewed(
+      Id.Map.map(projectors, ~f=_ => ()),
+      probe_ids_of_zipper(z),
+      ~combine=(~key as _, (), ()) =>
+      ()
+    );
+  switch (DefStatics.refresh_auto(~around=Indicated.places(z), ~at, st.term)) {
   | None => st
   | Some(ds) =>
     let fresh = {
       ...st,
-      info_map: ds.merged,
-      error_ids: DefStatics.all_error_ids(ds),
-      warning_ids: DefStatics.all_warning_ids(ds),
-      targets:
-        compute_targets(
-          ~settings,
-          ~info_map=ds.merged,
-          ~probe_ids=ds.probe_ids,
-        ),
+      info_map: ds.shown,
     };
     /* the tool path's entry for [st] (for_zipper) is now [fresh]'s */
     last_inits :=
@@ -371,3 +374,4 @@ let refresh_compositional = (~settings: CoreSettings.t, ~at: Id.t, st: t): t =>
       );
     fresh;
   };
+};

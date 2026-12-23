@@ -41,7 +41,7 @@ type item = {
   d_node: Exp.t,
   d_ctx_in: Ctx.t,
   /* the ctx its map was analyzed in: a reused item's d_ctx_in can differ
-     at entries it didn't read (ctx_stale) */
+     at entries it didn't read (refresh) */
   d_ctx_seen: Ctx.t,
   /* what its check asked of its ctx, that of the items inside it included */
   d_reads: Ctx.reads,
@@ -155,6 +155,10 @@ type t = {
   settings: CoreSettings.t,
   probe_ids: Id.Map.t(unit),
   merged: Statics.Map.t, /* union of the items' maps, kept incrementally */
+  /* [merged] as it is shown: the infos at [moved] in their item's present
+     ctx (refresh) */
+  shown: Statics.Map.t,
+  moved: Id.Map.t(unit),
   /* each item's elab grafted into its predecessor's body hole: recursion
      depth is per item, so it fits the browser stack where a monolithic
      elaboration doesn't */
@@ -373,32 +377,6 @@ let var_names = (exports: list(Ctx.entry)): list(string) =>
       | LivelitEntry(_) => None,
     exports,
   );
-
-/* whether [it]'s infos were analyzed in a ctx other than its own: it was
-   reused across an upstream change to entries it didn't read, so its
-   infos' ctx lag (refresh) */
-let ctx_stale = (it: item): bool => {
-  !phys_equal(it.d_ctx_in, it.d_ctx_seen)
-  /* asked of an item within one being computed, it is no read of that
-     one's check */
-  && {
-    let (a, b) =
-      Ctx.untraced(() =>
-        (Ctx.entries(it.d_ctx_in), Ctx.entries(it.d_ctx_seen))
-      );
-    let rec differ = (a: list(Ctx.entry), b: list(Ctx.entry)) =>
-      !phys_equal(a, b)
-      && (
-        switch (a, b) {
-        | ([x, ...a], [y, ...b]) => !Ctx.entry_equal(x, y) || differ(a, b)
-        | ([], [])
-        | ([], [_, ..._])
-        | ([_, ..._], []) => true
-        }
-      );
-    differ(a, b);
-  };
-};
 
 /* observability: how many items the last calc actually re-analyzed */
 let last_analyzed: ref(int) = ref(0);
@@ -2701,18 +2679,10 @@ let without_root = (t: t): Statics.Map.t =>
 
 /* INVARIANT down the walk: an item is reused only where all it read of its
    ctx is there as it was (Ctx.same_answers); its map may keep stale ctx
-   entries for what it didn't read (ctx_stale), sound for typing, and
-   analyzed afresh where read (refresh) */
+   entries for what it didn't read, sound for typing, and
+   brought up to date where they are shown (refresh) */
 let calc =
-    (
-      ~settings,
-      ~prev: option(t)=?,
-      ~probe_ids=Id.Map.empty,
-      /* items to re-analyze though clean (refresh) */
-      ~refresh: item => bool=_ => false,
-      whole: Exp.t,
-    )
-    : t => {
+    (~settings, ~prev: option(t)=?, ~probe_ids=Id.Map.empty, whole: Exp.t): t => {
   /* every item's check reads the settings */
   let prev =
     Option.filter(prev, ~f=(p: t) =>
@@ -2736,8 +2706,7 @@ let calc =
     | None => Id.Map.empty
     };
   let probe_dirty = (p: item): bool =>
-    refresh(p)
-    || !Id.Map.is_empty(probe_delta)
+    !Id.Map.is_empty(probe_delta)
     && Id.Map.existsi(probe_delta, ~f=(~key as pid, ~data as ()) =>
          Id.Map.mem(p.d_map, pid)
        );
@@ -2834,6 +2803,8 @@ let calc =
     settings,
     probe_ids,
     merged,
+    shown: merged,
+    moved: Id.Map.empty,
     elab,
     program_elab,
     sums,
@@ -2860,26 +2831,91 @@ let all_warning_ids = (t: t): list(Id.t) =>
   | [] => []
   };
 
-/* an item holding [id] whose infos there lag its ctx: stale itself, or
-   holding a member that is */
-let rec stale_at = (id: Id.t, it: item): bool =>
-  Id.Map.mem(it.d_map, id)
-  && (ctx_stale(it) || List.exists(~f=stale_at(id), it.d_members));
-
-/* [t] with what holds [at] analyzed afresh where reused in a stale ctx
-   (stale_at), so the infos there have their ctx: one item per read (the
-   inspector's, suggestions'), not every item below an upstream rename on
-   every edit. [t] itself when nothing is stale */
-let refresh = (~settings, ~at: Id.t, t: t): t =>
-  List.exists(~f=stale_at(at), t.items)
-    ? calc(
-        ~settings,
-        ~prev=t,
-        ~probe_ids=t.probe_ids,
-        ~refresh=stale_at(at),
-        t.term,
+/* [t] with the infos at [at], those of the innermost item around each of
+   [around], and those of the listed problems in the ctx their item has now. An
+   item that was reused read nothing that differs in the two ctxs, so nothing
+   else of its infos changes, and it isn't checked again: only what its infos
+   bind over its ctx is put on the new one. An info moved is noted in [moved]
+   until the next calc, so this is [t] itself when nothing asked for lags */
+let refresh = (~around: list(Id.t), ~at: Id.Map.t(unit), t: t): t => {
+  let at =
+    lazy(
+      List.fold(
+        all_error_ids(t) @ all_warning_ids(t), ~init=at, ~f=(at, id) =>
+        Id.Map.set(at, ~key=id, ~data=())
       )
-    : t;
+    );
+  let asked = lazy(Id.Map.length(Lazy.force(at)));
+  /* the infos that are the item's own, not those of an item in it */
+  let own = (it: item): Statics.Map.t =>
+    switch (it.d_nest) {
+    | Some(n) => n.n_wrap
+    | None => it.d_map
+    };
+  let shown_in = (it: item): list(Id.t) => {
+    let own = own(it);
+    let at = Lazy.force(at);
+    /* a walk of the shorter: of many places in many items, each item's are
+       few */
+    List.exists(~f=Id.Map.mem(own), around)
+      ? Id.Map.keys(own)
+      : Lazy.force(asked) <= Id.Map.length(own)
+          ? List.filter(~f=Id.Map.mem(own), Id.Map.keys(at))
+          : List.filter(~f=Id.Map.mem(at), Id.Map.keys(own));
+  };
+  /* [onto]: from a ctx over the one that what holds [it] was checked in to
+     the same over the one it has now; None if they are one */
+  let rec go = (~onto: option(Ctx.t => option(Ctx.t)), acc, it: item) => {
+    let above = Option.value(onto, ~default=Option.some);
+    let onto =
+      if (phys_equal(it.d_ctx_in, it.d_ctx_seen)) {
+        onto;
+      } else {
+        let own = Ctx.retail(~from=it.d_ctx_seen, ~onto=it.d_ctx_in);
+        Some(ctx => Option.bind(own(ctx), ~f=above));
+      };
+    /* summing gave the item's root the ctx the item had then (summarize) */
+    let roots = IdTagged.ids(it.d_node);
+    let move = (onto, id, info: Info.t) =>
+      switch (info) {
+      | InfoExp(_) when List.mem(roots, id, ~equal=Id.equal) =>
+        Info.map_ctx(_ => above(it.d_ctx_in), info)
+      | _ => Info.map_ctx(onto, info)
+      };
+    let acc =
+      switch (onto) {
+      | None => acc
+      | Some(onto) =>
+        List.fold(shown_in(it), ~init=acc, ~f=((shown, moved) as acc, id) =>
+          if (Id.Map.mem(moved, id)) {
+            acc;
+          } else {
+            switch (
+              Option.bind(Id.Map.find(t.merged, id), ~f=move(onto, id))
+            ) {
+            | Some(info) => (
+                Id.Map.set(shown, ~key=id, ~data=info),
+                Id.Map.set(moved, ~key=id, ~data=()),
+              )
+            /* not of [it] after all: the id is in two items, and the
+               program's info at it is the other's */
+            | None => acc
+            };
+          }
+        )
+      };
+    List.fold(it.d_members, ~init=acc, ~f=go(~onto));
+  };
+  let (shown, moved) =
+    List.fold(t.items, ~init=(t.shown, t.moved), ~f=go(~onto=None));
+  phys_equal(moved, t.moved)
+    ? t
+    : {
+      ...t,
+      shown,
+      moved,
+    };
+};
 
 /* set by the test runner to check each calc_auto result */
 let after_calc: ref(option((CoreSettings.t, t) => unit)) = ref(None);
@@ -2908,18 +2944,17 @@ let calc_auto = (~settings, ~probe_ids=Id.Map.empty, whole: Exp.t): t => {
 };
 
 /* [refresh] of [whole]'s cached calc, kept as its document's: None when
-   not cached or nothing at [at] is stale */
-let refresh_auto = (~settings, ~at: Id.t, whole: Exp.t): option(t) => {
+   not cached or nothing asked for lags */
+let refresh_auto = (~around, ~at, whole: Exp.t): option(t) => {
   let key = Exp.rep_id(whole);
   switch (List.Assoc.find(slots^, ~equal=Id.equal, key)) {
   | Some(t) when phys_equal(t.term, whole) =>
-    let t' = refresh(~settings, ~at, t);
+    let t' = refresh(~around, ~at, t);
     if (phys_equal(t', t)) {
       None;
     } else {
       slots :=
         [(key, t'), ...List.Assoc.remove(slots^, ~equal=Id.equal, key)];
-      Option.iter(after_calc^, ~f=check => check(settings, t'));
       Some(t');
     };
   | Some(_)

@@ -192,9 +192,9 @@ type statics = {
 
 /* [t] against whole-program statics of its term. Design leaves open: ids
    minted by each run (compared in number); and the ctx of an item reused
-   below a change it doesn't read, which the inspector brings up to date
-   where it reads one (DefStatics.refresh): so ctxs are compared after a
-   refresh of every such item. What else is left out of an info's comparison
+   below a change it doesn't read, which is brought up to date where
+   something is shown of one (DefStatics.refresh): so ctxs are compared after
+   a refresh of them all. What else is left out of an info's comparison
    is said at ReadInfo */
 let statics_of = (~settings: CoreSettings.t, t: DefStatics.t): statics => {
   let out = ref([]);
@@ -207,20 +207,7 @@ let statics_of = (~settings: CoreSettings.t, t: DefStatics.t): statics => {
       out := [(layer, s), ...out^];
     };
   };
-  let analyzed = DefStatics.last_analyzed^;
-  let rec has_stale = (it: DefStatics.item) =>
-    DefStatics.ctx_stale(it) || List.exists(~f=has_stale, it.d_members);
-  let fresh =
-    List.exists(~f=has_stale, t.items)
-      ? DefStatics.calc(
-          ~settings,
-          ~prev=t,
-          ~probe_ids=t.probe_ids,
-          ~refresh=has_stale,
-          t.term,
-        )
-      : t;
-  DefStatics.last_analyzed := analyzed;
+  let fresh = DefStaticsCheck.all_shown(t);
   let (mono, elab) =
     Statics.mk_unmemoized(
       ~probe_ids=t.probe_ids,
@@ -310,7 +297,7 @@ let statics_of = (~settings: CoreSettings.t, t: DefStatics.t): statics => {
           ),
           ~f=at(Infos),
         );
-        switch (Id.Map.find(fresh.merged, id)) {
+        switch (Id.Map.find(fresh, id)) {
         | Some(f) =>
           Option.iter(
             ctx_differs(

@@ -309,8 +309,8 @@ let items_leave_binders_unflagged = () => {
 };
 
 /* a rename upstream reuses the items below in a ctx with the new name,
-   their infos still the old one's: reading one (DefStatics.refresh)
-   analyzes it alone, and its ctx has the new name */
+   their infos still the old one's: showing one (DefStatics.refresh) gives
+   its ctx the new name, and checks nothing again */
 let refresh_reads_fresh_ctx = (src, old_name, new_name, ()) => {
   let calc = (~prev=?, seg) =>
     DefStatics.calc(~settings, ~prev?, MakeTerm.Incr.term_of(seg));
@@ -337,7 +337,7 @@ let refresh_reads_fresh_ctx = (src, old_name, new_name, ()) => {
     )
     |> Option.value_exn;
   let names = (ds: DefStatics.t) =>
-    DefStaticsCheck.ctx_names(Id.Map.find_exn(ds.merged, hole))
+    DefStaticsCheck.ctx_names(Id.Map.find_exn(ds.shown, hole))
     |> List.filter(~f=n => n == old_name || n == new_name);
   check(
     list(string),
@@ -345,9 +345,9 @@ let refresh_reads_fresh_ctx = (src, old_name, new_name, ()) => {
     [old_name],
     names(ds),
   );
-  let read = DefStatics.refresh(~settings, ~at=hole, ds);
-  check(int, "reading it analyzes its item", 1, DefStatics.last_analyzed^);
-  check(list(string), "read, its ctx is fresh", [new_name], names(read));
+  let refresh = DefStatics.refresh(~around=[hole], ~at=Id.Map.empty);
+  let read = refresh(ds);
+  check(list(string), "shown, its ctx is fresh", [new_name], names(read));
   check(
     list(string),
     "and matches monolithic statics",
@@ -358,7 +358,7 @@ let refresh_reads_fresh_ctx = (src, old_name, new_name, ()) => {
     bool,
     "nothing stale: the same calc",
     true,
-    phys_equal(DefStatics.refresh(~settings, ~at=hole, read), read),
+    phys_equal(refresh(read), read),
   );
 };
 

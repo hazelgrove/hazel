@@ -75,7 +75,8 @@ let init_compositional:
   ) =>
   t;
 
-/* Per-item statics read afresh at [at] where the item holding it was reused
-   in a stale ctx, so the names in scope there are seen. */
-let refresh_compositional:
-  (~settings: Language.CoreSettings.t, ~at: Language.Id.t, t) => t;
+/* Per-item statics with the infos that an editor of the zipper shows something
+   of (at its caret, its projectors and probes, its problems) brought up to
+   date, where the item holding one was reused below an edit it doesn't read. */
+let refresh_shown:
+  (~projectors: Language.Id.Map.t(Base.projector), Zipper.t, t) => t;

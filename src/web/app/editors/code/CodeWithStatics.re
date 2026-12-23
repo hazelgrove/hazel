@@ -178,7 +178,7 @@ module Update = {
      * computed there for its error check — one statics pass per tool call
      * instead of several. The offer is a monolithic init, so compositional
      * (per-item) editors compute their own. */
-    let do_init = (editor: Editor.t) =>
+    let init = (editor: Editor.t) =>
       switch (
         Option.is_none(ctx)
         && Option.is_none(ana)
@@ -218,6 +218,18 @@ module Update = {
               )
         )
       };
+    /* what is shown at the caret, projectors and probes reads the info there,
+       and an item reused below an edit has infos of before it: so statics
+       leave here only through this */
+    let shown = (editor: Editor.t, statics: CachedStatics.t) =>
+      compositional
+        ? CachedStatics.refresh_shown(
+            ~projectors=editor.syntax.projectors,
+            editor.state.zipper,
+            statics,
+          )
+        : statics;
+    let do_init = (editor: Editor.t) => shown(editor, init(editor));
     let needs_refresh =
       statics_mode == StaticsMode.Force
       || probes_differ(editor.state.zipper, statics)
@@ -228,22 +240,15 @@ module Update = {
     let statics =
       needs_refresh
         ? do_init(editor)
-        : is_edited
-            ? {
-              ...statics,
-              completion: None,
-            }
-            : statics;
-    /* per-item statics reused across an upstream rename read afresh
-       where the caret is */
-    let statics =
-      switch (
-        compositional ? Haz3lcore.Indicated.index(editor.state.zipper) : None
-      ) {
-      | Some(at) =>
-        CachedStatics.refresh_compositional(~settings, ~at, statics)
-      | None => statics
-      };
+        : shown(
+            editor,
+            is_edited
+              ? {
+                ...statics,
+                completion: None,
+              }
+              : statics,
+          );
     PerfMetrics.record_statics_counts(
       ~recompute=needs_refresh,
       ~mode=statics_mode,

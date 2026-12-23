@@ -191,15 +191,14 @@ let direction = (z: ZipperBase.t): option(Direction.t) =>
 let index = (z: ZipperBase.t): option(Id.t) =>
   Option.map(for_index(z), ~f=({ piece, _ }) => Piece.id(piece));
 
-let ci_of =
-    (z: ZipperBase.t, info_map: Language.Statics.Map.t)
-    : option(Language.Statics.Info.t) =>
-  /* First try the decoration indication function. If it succeeds,
-   * look up the piece's info. If not (e.g. only secondary neighbors),
-   * create a 'virtual' info map entry for the secondary notation,
-   * borrowing semantic context from a nearby 'proxy' term. */
+/* Where the info that is shown for the caret is, and, in whitespace or a
+   comment, what secondary piece it stands in for. */
+let place = (z: ZipperBase.t): option((Id.t, option(Language.Cls.t))) =>
+  /* First try the decoration indication function. If it fails (e.g. only
+   * secondary neighbors), borrow the semantic context of a nearby 'proxy'
+   * term. */
   switch (for_decoration(z)) {
-  | Some({ piece, _ }) => Id.Map.find(info_map, Piece.id(piece))
+  | Some({ piece, _ }) => Some((Piece.id(piece), None))
   | None =>
     let sibs = ZipperBase.sibs_with_sel(z);
     let* cls =
@@ -215,20 +214,32 @@ let ci_of =
       | (Some(Secondary(s)), _) => Some(Language.Secondary.cls_of(s))
       | _ => None
       };
-    let* proxy_id =
+    let+ proxy_id =
       switch (Siblings.neighbors(Siblings.trim_secondary(sibs))) {
       | (_, Some(p))
       | (Some(p), _) => Some(Piece.id(p))
       | _ => None
       };
-    let+ ci = Id.Map.find(info_map, proxy_id);
-    Language.Statics.Info.Secondary({
-      id: proxy_id,
-      cls: Secondary(cls),
+    (proxy_id, Some(Language.Cls.Secondary(cls)));
+  };
+
+let ci_of =
+    (z: ZipperBase.t, info_map: Language.Statics.Map.t)
+    : option(Language.Statics.Info.t) => {
+  let* (id, secondary) = place(z);
+  let+ ci = Id.Map.find(info_map, id);
+  switch (secondary) {
+  | None => ci
+  /* a 'virtual' info map entry for the secondary notation */
+  | Some(cls) =>
+    Secondary({
+      id,
+      cls,
       sort: Language.Statics.Info.sort_of(ci),
       ctx: Language.Statics.Info.ctx_of(ci),
-    });
+    })
   };
+};
 
 /* The ci of what the indicated term presents: its own, except that the
    parentheses around a tuple present the tuple, as they are part of its
@@ -247,19 +258,28 @@ let presented_ci =
   | ci => ci
   };
 
+/* The token that type-directed completion (TyDi) completes: the left
+   neighbor, if it is one. */
+let completed = (z: ZipperBase.t): option(Id.t) =>
+  switch (Siblings.neighbor(Left, z.relatives.siblings)) {
+  | Some(p) when !Piece.is_secondary(p) && !Piece.is_grout(p) =>
+    Some(Piece.id(p))
+  | Some(_)
+  | None => None
+  };
+
 /* For type-directed completion (TyDi): returns the ci of the
  * left neighbor tile, which is the token being completed.
- * Falls back to ci_of when no suitable left neighbor exists. */
+ * Falls back to ci_of when no suitable left neighbor exists, or when
+ * completion has consumed it (witness prefix), leaving no info at its id. */
 let ci_for_completion =
     (z: ZipperBase.t, info_map: Language.Statics.Map.t)
     : option(Language.Statics.Info.t) =>
-  switch (Siblings.neighbor(Left, z.relatives.siblings)) {
-  | Some(p) when !Piece.is_secondary(p) && !Piece.is_grout(p) =>
-    switch (Id.Map.find(info_map, Piece.id(p))) {
-    | Some(_) as ci => ci
-    /* completion may have consumed the neighbor token (witness
-       prefix), leaving no info at its id — fall back to indication */
-    | None => ci_of(z, info_map)
-    }
-  | _ => ci_of(z, info_map)
+  switch (Option.bind(completed(z), ~f=Id.Map.find(info_map))) {
+  | Some(_) as ci => ci
+  | None => ci_of(z, info_map)
   };
+
+let places = (z: ZipperBase.t): list(Id.t) =>
+  Option.to_list(completed(z))
+  @ Option.to_list(Option.map(~f=fst, place(z)));

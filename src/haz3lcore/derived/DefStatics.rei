@@ -14,7 +14,7 @@ type item = {
   d_node: Exp.t,
   d_ctx_in: Ctx.t,
   /* the ctx its map was analyzed in: a reused item's d_ctx_in can differ
-     at entries it didn't read (ctx_stale) */
+     at entries it didn't read (refresh) */
   d_ctx_seen: Ctx.t,
   /* what its check asked of its ctx, that of the items inside it included */
   d_reads: Ctx.reads,
@@ -127,6 +127,10 @@ type t = {
   settings: CoreSettings.t,
   probe_ids: Id.Map.t(unit),
   merged: Statics.Map.t, /* union of the items' maps, kept incrementally */
+  /* [merged] as it is shown: the infos at [moved] in their item's present
+     ctx (refresh) */
+  shown: Statics.Map.t,
+  moved: Id.Map.t(unit),
   /* each item's elab grafted into its predecessor's body hole: recursion
      depth is per item, so it fits the browser stack where a monolithic
      elaboration doesn't */
@@ -144,24 +148,18 @@ let strip: Exp.t => Exp.t;
 /* As written: items depend on each other by the names they write. */
 let entry_name: Ctx.entry => string;
 
-/* Whether an item's infos were analyzed in a ctx other than its own: it was
-   reused across an upstream change to entries it didn't read. */
-let ctx_stale: item => bool;
-
 /* CoCtx.union([a, b]) in a pass over each, where [b]'s names are unique. */
 let co_union: (CoCtx.t, CoCtx.t) => CoCtx.t;
 
 /* The ctx a whole program starts from. */
 let ctx0: Ctx.t;
 
-/* [whole]'s statics, reusing [prev]'s clean items. [refresh] picks items to
-   re-analyze though clean. */
+/* [whole]'s statics, reusing [prev]'s clean items. */
 let calc:
   (
     ~settings: CoreSettings.t,
     ~prev: t=?,
     ~probe_ids: Id.Map.t(unit)=?,
-    ~refresh: item => bool=?,
     Exp.t
   ) =>
   t;
@@ -172,17 +170,20 @@ let whole_elab: t => option(Exp.t);
 let all_error_ids: t => list(Id.t);
 let all_warning_ids: t => list(Id.t);
 
-/* [t] with what holds [at] analyzed afresh where reused in a stale ctx, so
-   the infos there have their ctx; [t] itself when nothing is stale. */
-let refresh: (~settings: CoreSettings.t, ~at: Id.t, t) => t;
+/* [t] whose [shown] has, in the ctx their item has now, the infos at [at],
+   those of the innermost item around each of [around], and those of the
+   program's errors and warnings; [t] itself when none of them lags. No item is
+   checked again. */
+let refresh: (~around: list(Id.t), ~at: Id.Map.t(unit), t) => t;
 
 /* [calc] from the last one of the same document, which is kept. */
 let calc_auto:
   (~settings: CoreSettings.t, ~probe_ids: Id.Map.t(unit)=?, Exp.t) => t;
 
 /* [refresh] of the term's cached calc, kept as its document's: None when not
-   cached or nothing at [at] is stale. */
-let refresh_auto: (~settings: CoreSettings.t, ~at: Id.t, Exp.t) => option(t);
+   cached or nothing asked for lags. */
+let refresh_auto:
+  (~around: list(Id.t), ~at: Id.Map.t(unit), Exp.t) => option(t);
 
 /* The last calc of the term's document, if still cached. */
 let cached: Exp.t => option(t);

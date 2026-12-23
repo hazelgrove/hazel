@@ -121,6 +121,11 @@ let place_differs =
   };
 };
 
+/* [t]'s infos, all of them in the ctx their item has now (DefStatics.refresh) */
+let all_shown = (t: DefStatics.t): Statics.Map.t =>
+  DefStatics.refresh(~around=[], ~at=Id.Map.map(t.merged, ~f=_ => ()), t).
+    shown;
+
 /* how [t] differs from a cold calc and from monolithic statics: error and
    warning ids, and per id the info (differ) and place in the program;
    from the cold calc, also its items and their exports */
@@ -130,20 +135,7 @@ let divergences = (~settings, ~cold=true, t: DefStatics.t): list(string) => {
     cold
       ? Some(DefStatics.calc(~settings, ~probe_ids=t.probe_ids, t.term))
       : None;
-  /* every item reused in a stale ctx analyzed afresh, as reading it does
-     (DefStatics.refresh): its infos' ctx are compared from this */
-  let rec has_stale = (it: DefStatics.item) =>
-    DefStatics.ctx_stale(it) || List.exists(~f=has_stale, it.d_members);
-  let fresh =
-    List.exists(~f=has_stale, t.items)
-      ? DefStatics.calc(
-          ~settings,
-          ~prev=t,
-          ~probe_ids=t.probe_ids,
-          ~refresh=has_stale,
-          t.term,
-        )
-      : t;
+  let fresh = all_shown(t);
   DefStatics.last_analyzed := analyzed;
   let (mono, _) =
     Statics.mk_unmemoized(
@@ -257,9 +249,6 @@ let divergences = (~settings, ~cold=true, t: DefStatics.t): list(string) => {
       );
     },
   );
-  if (List.exists(~f=has_stale, fresh.items)) {
-    note("a stale ctx after refreshing");
-  };
   ids(
     "error ids vs monolithic",
     Statics.Map.error_ids(mono),
@@ -301,7 +290,7 @@ let divergences = (~settings, ~cold=true, t: DefStatics.t): list(string) => {
           place_differs(~own, ~a_map=mono, m, ~b_map=t.merged, got), ~f=d =>
           at(d ++ " vs monolithic")
         );
-        switch (Id.Map.find(fresh.merged, id)) {
+        switch (Id.Map.find(fresh, id)) {
         | Some(f) when ctx_names(f) != ctx_names(m) =>
           at(
             "ctx ["

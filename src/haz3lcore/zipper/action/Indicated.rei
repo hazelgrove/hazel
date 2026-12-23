@@ -17,3 +17,7 @@ let presented_ci:
   (ZipperBase.t, Language.Statics.Map.t) => option(Language.Statics.Info.t);
 let ci_for_completion:
   (ZipperBase.t, Language.Statics.Map.t) => option(Language.Statics.Info.t);
+
+/* Every place whose info the functions above give for this caret: the info map
+   they are asked in has to be up to date there. */
+let places: ZipperBase.t => list(Util.Id.t);
