@@ -436,7 +436,6 @@ let other_marks_on_a_typ =
           IsMulti,
           DuplicateVar("x", ty),
           ModuleMissingMembers(["x"]),
-          ModuleExtraMembers(["x"]),
           ModuleMemberNotFound({
             name: "x",
             members: [],

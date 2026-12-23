@@ -15,6 +15,7 @@ let uexp_to_info_map:
     ~is_in_filter: bool=?,
     ~ancestors: Info.ancestors,
     ~probe_ids: Util.Id.Map.t(unit)=?,
+    ~fit: fit=?,
     Exp.t,
     Map.t
   ) =>

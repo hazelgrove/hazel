@@ -42,6 +42,8 @@ let get_duplicate_bindings: t => list(Var.t);
 /* Whether a hole occurs in a binding position of the pattern: one a
    variable could fill. Labels, constructors and annotations are not. */
 let has_hole_binder: t => bool;
+/* Whether a type is written anywhere in the pattern. */
+let is_annotated: t => bool;
 /* The function-definition sugar `f(args)`, curried `f(args)(more)` or
    either with `: ret`: the name, the argument pattern of each application
    and the return type. The name may carry an ascription. A nullary `f()`

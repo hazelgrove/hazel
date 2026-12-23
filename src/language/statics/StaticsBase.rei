@@ -38,6 +38,16 @@ let map_m2:
   (('a, 'b, Map.t) => ('c, Map.t), list('a), list('b), Map.t) =>
   (list('c), Map.t);
 let syn: Typ.t;
+/* What becomes of a module that has members its expected signature lacks, or
+   shows types that it hides. */
+type fit =
+  /* It does not fit: signatures must agree. */
+  | Agree
+  /* The other members are left out. What the signature hides stays known: only
+     the module around this one is sealed. */
+  | Narrow
+  /* The other members are left out, and the types hidden. */
+  | Seal;
 let fixed_typ: (Ctx.t, Typ.t, Typ.t) => Typ.t;
 let refined_where_consistent: (Ctx.t, Typ.t, Typ.t) => Typ.t;
 let fix_body_ana: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
@@ -55,6 +65,7 @@ let prepend_pat_mark:
   (Info.pat, Mark.t, ~warnings: list(Warning.list_item)=?, unit) => Info.pat;
 let embedded_typ: (Ctx.t, Typ.t) => Typ.t;
 let ascribe: (Ctx.t, Exp.t, Typ.t, option(Typ.t)) => Exp.t;
+let coerced: (Ctx.t, Exp.t, Typ.t, Typ.coercion) => Exp.t;
 let ascribe_branch:
   (Ctx.t, ~marks: list(Mark.t), ~met: Typ.t, Exp.t, Typ.t) => Exp.t;
 let without_inserted_ascription: Exp.t => Exp.t;

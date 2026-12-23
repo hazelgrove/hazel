@@ -1,0 +1,88 @@
+# SEALING AND HIDDEN TYPES #
+
+# Continues the Module Signatures slide: what a signature leaves out #
+# of a module, and what it hides. #
+
+
+# E. LEAVING MEMBERS OUT #
+
+# 27. An annotation leaves out the members it does not have #
+module Wide = {let x = 1; let y = 2} in
+module Narrow : {let x : Int} = Wide in
+let x = Narrow.x in
+
+# 28. Error: y is not in Narrow #
+let y = Narrow.y in
+
+# 29. So does an ascription #
+let n = (Wide : {let y : Int}) in
+
+# 30. A module written out is checked against the signature expected #
+let get_x = fun (m : {let x : Int}) -> m.x in
+let one = get_x({let x = 1; let y = 2}) in
+
+# 31. Error: any other argument must have that very signature #
+let two = get_x(Wide) in
+
+# 32. ...which an ascription gives it #
+let three = get_x((Wide : {let x : Int})) in
+
+
+# F. HIDDEN TYPES #
+
+# A signature may declare `type T` without a definition. The module #
+# must define T, but outside the module T is known only as M.T. #
+
+# 33. Counter hides what it counts with #
+type CounterSig = {
+  type T;
+  let start : T;
+  let next : T -> T;
+  let read : T -> Int
+} in
+module Counter : CounterSig = {
+  type T = Int;
+  let start = 0;
+  let next(n) = n + 1;
+  let read(n) = n
+} in
+let two = Counter.read(Counter.next(Counter.next(Counter.start))) in
+
+# 34. Error: Counter.start is a Counter.T, not an Int #
+let leak = Counter.start + 1 in
+
+# 35. The path is the name of the type #
+let c : Counter.T = Counter.next(Counter.start) in
+
+# 36. Another name for a module is the same module #
+module Same = Counter in
+let r = Same.read(c) in
+
+# 37. Error: an annotation makes another module, with a type of its own #
+module Other : CounterSig = Counter in
+let r = Other.read(c) in
+
+# 38. Error: a signature is no module, so its hidden type has no name #
+let none : CounterSig.T = Counter.start in
+
+# 39. A hidden type may have parameters #
+module Stack : {
+  type T(a);
+  let empty : T(Int);
+  let push : (Int, T(Int)) -> T(Int);
+  let size : T(Int) -> Int
+} = {
+  type T(a) = [a];
+  let empty = [];
+  let push(x, s) = x :: s;
+  let size(s) = case s | [] => 0 | _ :: _ => 1 end
+} in
+let n = Stack.size(Stack.push(3, Stack.empty)) in
+
+# 40. A module without a name: its hidden type is unknown #
+let id : CounterSig -> CounterSig = fun m -> m in
+let u : ? = id(Counter).start in
+
+# 41. Error: the module must define the hidden type #
+module Missing : {type T; let x : T} = {let x = 1} in
+¿

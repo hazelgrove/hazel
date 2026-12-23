@@ -8,8 +8,10 @@
    element of a list. */
 
 /* The path of the module [e], analyzed into the map, is a name for, in
-   canonical form (Typ.canonical_path); None if it is none. */
-let path_of: (StaticsBase.Map.t, Exp.t) => option(Typ.t);
+   canonical form (Typ.canonical_path); None if it is none. [at] is the context
+   and the type of [e] itself, if they are not in the map yet. */
+let path_of:
+  (~at: (Ctx.t, Typ.t)=?, StaticsBase.Map.t, Exp.t) => option(Typ.t);
 
 /* [scope], the context [pat] was bound in over [ctx] by a binding to [def],
    analyzed into the map, with the module each variable stands for noted. The

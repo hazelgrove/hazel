@@ -5,12 +5,26 @@ open Util.OptUtil.Syntax;
    parts of a tuple name, or `?` for anything else. */
 let nothing = (): Typ.t => Unknown(Internal) |> Typ.temp;
 
-let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): Typ.t => {
+/* The context [e] was analyzed in, and its type. */
+let analyzed = (m: StaticsBase.Map.t, e: Exp.t): option((Ctx.t, Typ.t)) =>
+  switch (StaticsBase.Map.lookup(Exp.rep_id(e), m)) {
+  | Some(InfoExp({ ctx, elab_syn_ty, _ })) => Some((ctx, elab_syn_ty))
+  | Some(
+      InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) | InfoMod(_) |
+      InfoSig(_) |
+      InfoMPat(_) |
+      Secondary(_),
+    )
+  | None => None
+  };
+
+/* [at]: the context and type of [e], if [m] does not have them yet. */
+let rec named_by = (~at=?, m: StaticsBase.Map.t, e: Exp.t): Typ.t => {
+  let analyzed = () => Option.is_some(at) ? at : analyzed(m, e);
   /* The variable [x] as a path, if it is a module. */
   let variable = (x: string): Typ.t => {
     let path = {
-      let* info = StaticsBase.Map.lookup(Exp.rep_id(e), m);
-      let ctx = StaticsBase.Info.ctx_of(info);
+      let* (ctx, _) = analyzed();
       switch (Ctx.newest_var_or_ctr(ctx, x)) {
       | Some(`Var({ name, typ, _ })) when Typ.is_module(ctx, typ) =>
         Some(Typ.canonical_path(ctx, Var(name) |> Typ.temp))
@@ -27,20 +41,8 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): Typ.t => {
   | Dot(left, { term: Label(label), _ }) =>
     let path = {
       let* left = path_of(m, left);
-      let* info = StaticsBase.Map.lookup(Exp.rep_id(e), m);
-      switch (info) {
-      | InfoExp({ ctx, elab_syn_ty, _ }) when Typ.is_module(ctx, elab_syn_ty) =>
-        Some(Typ.project(left, [label]))
-      | InfoExp(_)
-      | InfoPat(_)
-      | InfoTyp(_)
-      | InfoTPat(_)
-      | InfoDrv(_)
-      | InfoMod(_)
-      | InfoSig(_)
-      | InfoMPat(_)
-      | Secondary(_) => None
-      };
+      let* (ctx, ty) = analyzed();
+      Typ.is_module(ctx, ty) ? Some(Typ.project(left, [label])) : None;
     };
     Option.value_or_thunk(path, ~default=nothing);
   | Parens(e)
@@ -92,8 +94,8 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): Typ.t => {
   | DynamicErrorHole(_) => nothing()
   };
 }
-and path_of = (m, e): option(Typ.t) => {
-  let named = named_by(m, e);
+and path_of = (~at=?, m, e): option(Typ.t) => {
+  let named = named_by(~at?, m, e);
   Option.is_some(Typ.long_path_root(named)) ? Some(named) : None;
 };
 

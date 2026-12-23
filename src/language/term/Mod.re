@@ -115,7 +115,9 @@ let bound_names = (item: t): list(Var.t) =>
 
 /* ==================== Evaluated bindings (dynamics) ====================
    A module evaluates item by item; each evaluated binding becomes a ModVal
-   item. */
+   item. Its definition is a value `v`, or `v : ty` where a signature gave the
+   member a type that says less than the value does: a type it hides is unknown
+   there, and the member must not show it. */
 
 /* Replace the definition carried by an item. */
 let with_def = (item: t, d: TermBase.Exp.t): t =>
@@ -154,12 +156,30 @@ let split_pending = (items: list(t)): (list(t), option((t, list(t)))) => {
   go([], items);
 };
 
+/* The value in the definition of an evaluated binding, and the definition with
+   another in its place. */
+let modval_value =
+    (d: TermBase.Exp.t): (TermBase.Exp.t, TermBase.Exp.t => TermBase.Exp.t) =>
+  switch (d.term) {
+  | Asc(v, ty) => (
+      v,
+      (
+        v => {
+          ...d,
+          term: Asc(v, ty),
+        }
+      ),
+    )
+  /* Any other definition is the value. */
+  | _ => (d, Fun.id)
+  };
+
 let modval_defs = (items: list(t)): list(TermBase.Exp.t) =>
   List.filter_map(
     ~f=
       (item: t) =>
         switch (item.term) {
-        | ModVal(_, d) => Some(d)
+        | ModVal(_, d) => Some(fst(modval_value(d)))
         | Invalid(_)
         | EmptyHole
         | MultiHole(_)
@@ -171,15 +191,15 @@ let modval_defs = (items: list(t)): list(TermBase.Exp.t) =>
     items,
   );
 
-/* Replace the definitions of the evaluated bindings, in order. */
+/* Replace the values of the evaluated bindings, in order. */
 let with_modval_defs =
     (items: list(t), defs: list(TermBase.Exp.t)): list(t) => {
   let rec go = (items: list(t), defs: list(TermBase.Exp.t)) =>
     switch (items, defs) {
-    | ([{ term: ModVal(x, _), _ } as item, ...items], [d, ...defs]) => [
+    | ([{ term: ModVal(x, d0), _ } as item, ...items], [d, ...defs]) => [
         {
           ...item,
-          term: (ModVal(x, d): term),
+          term: (ModVal(x, snd(modval_value(d0), d)): term),
         },
         ...go(items, defs),
       ]

@@ -167,6 +167,8 @@ and sig_term('a) =
   | MultiHole(list(any_t('a)))
   | SigLet(pat_t('a))
   | SigType(tpat_t('a), typ_t('a))
+  /* `type T` with no definition: a hidden type member. */
+  | SigTypeAbstract(tpat_t('a))
   /* `module M : S` declares a sub-module member (the MPat carries the
      optional signature). */
   | SigModule(mpat_t('a))
@@ -810,6 +812,9 @@ module Factory:
           typ_t(DefaultAnnotation.t)
         ) =>
         sig_t(DefaultAnnotation.t);
+      let sig_type_abstract:
+        (~ann: DefaultAnnotation.t=?, tpat_t(DefaultAnnotation.t)) =>
+        sig_t(DefaultAnnotation.t);
       let sig_module:
         (~ann: DefaultAnnotation.t=?, mpat_t(DefaultAnnotation.t)) =>
         sig_t(DefaultAnnotation.t);
@@ -1061,6 +1066,7 @@ module UnitGrammar: {
     let multi_hole: (~ann: unit=?, list(any_t(unit))) => sig_t(unit);
     let sig_let: (~ann: unit=?, pat_t(unit)) => sig_t(unit);
     let sig_type: (~ann: unit=?, tpat_t(unit), typ_t(unit)) => sig_t(unit);
+    let sig_type_abstract: (~ann: unit=?, tpat_t(unit)) => sig_t(unit);
     let sig_module: (~ann: unit=?, mpat_t(unit)) => sig_t(unit);
   };
   module MPat: {

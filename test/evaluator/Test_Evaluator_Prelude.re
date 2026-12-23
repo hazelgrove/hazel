@@ -225,6 +225,29 @@ let full_preservation_test = (uexp: TermBase.exp_t): unit => {
   };
 };
 
+/* An ascription left on a value is a cast that failed. Those in a function are
+   yet to come. */
+let has_failed_cast = (value: Exp.t): bool => {
+  let found = ref(false);
+  ignore(
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          | Asc(_) =>
+            found := true;
+            e;
+          | Fun(_)
+          | TypFun(_) => e
+          /* Every other form is looked into. */
+          | _ => continue(e)
+          },
+      value,
+    ): Exp.t,
+  );
+  found^;
+};
+
 /* Printed with function bodies and ascriptions shown. */
 let printed_with_ascriptions = (exp: Language.Exp.t): string =>
   Haz3lcore.ExpToSegment.(

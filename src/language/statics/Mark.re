@@ -78,7 +78,6 @@ type t =
   | TupleExtensionRequiresTuples
   | LabelNotFound(LabeledTuple.label, list(LabeledTuple.label))
   | ModuleMissingMembers(list(Var.t))
-  | ModuleExtraMembers(list(Var.t))
   /* `M.y` where the module has no value member y: on the label, while the
      dot carries a message. */
   | ModuleMemberNotFound(member_not_found)
@@ -162,6 +161,9 @@ type t =
     })
   /* `N.T` where nothing named N is bound. */
   | TypFreePathRoot(Var.t)
+  /* `S.T` where S is a signature alias that hides T: no module is named, so
+     there is no T to name. */
+  | TypAbstractMemberOfSignature(Var.t)
   | TypWantConstructorFoundType(Typ.t)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -201,22 +203,12 @@ let highest = (marks: list(t)): option(t) =>
     )
   };
 
-/* A module's missing or extra members are its first error, and the Module
-   arm in Statics can mark the module with missing and extra members both
-   and with a member that doesn't fit its signature. The marks reported
-   after the first: the extra members after the missing ones, then the
-   mismatch. */
+/* A module's missing members are its first error, and the Module arm in Statics
+   can mark it with a member that doesn't fit its signature as well: the
+   mismatch, reported after the first. */
 let beside_members = (marks: list(t)): list(t) =>
-  Option.value_map(highest(marks), ~default=[], ~f=m =>
-    if (is_modulemissingmembers(m)) {
-      List.filter(marks, ~f=is_moduleextramembers)
-      @ List.filter(marks, ~f=is_expectationmismatch);
-    } else if (is_moduleextramembers(m)) {
-      List.filter(marks, ~f=is_expectationmismatch);
-    } else {
-      [];
-    }
-  );
+  Option.exists(highest(marks), ~f=is_modulemissingmembers)
+    ? List.filter(marks, ~f=is_expectationmismatch) : [];
 
 /* The marks that report malformed syntax rather than a static (type) error.
    Exhaustive so that a new mark must be classified explicitly. */
@@ -240,7 +232,6 @@ let syntax_mark: t => option(syntax_mark) =
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
   | ModuleMissingMembers(_)
-  | ModuleExtraMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | SigDuplicateMember(_)
@@ -271,6 +262,7 @@ let syntax_mark: t => option(syntax_mark) =
   | ModuleTypeMemberNotFound(_)
   | TypWantModule(_)
   | TypFreePathRoot(_)
+  | TypAbstractMemberOfSignature(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TupleLabelError(_)

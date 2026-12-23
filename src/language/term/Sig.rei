@@ -5,6 +5,7 @@ type cls =
   | MultiHole
   | SigLet
   | SigType
+  | SigTypeAbstract
   | SigModule;
 include (module type of TermBase.Sig);
 let fast_equal: (t, t) => bool;
@@ -17,7 +18,9 @@ let temp: term => t;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type member =
   | Val(Var.t, TermBase.Typ.t)
-  | TypeManifest(Var.t, TermBase.Typ.t);
+  | TypeManifest(Var.t, TermBase.Typ.t)
+  /* A hidden type, with the parameters it is declared with. */
+  | TypeAbstract(Var.t, list(TermBase.TPat.t));
 /* What a written item declares. */
 [@deriving show({ with_path: false })]
 type reading =
@@ -42,6 +45,9 @@ let items: TermBase.signature => list(t);
 /* The items of a closed signature, for an operation that reads their types. */
 let closed: TermBase.signature => ClosedSig.t(t);
 let item_of_member: member => t;
+/* `type T`, or `type T(params)`, with the pattern of the name: a type the
+   signature hides. */
+let abstract_item: (TermBase.TPat.t, list(TermBase.TPat.t)) => t;
 /* `type name = ty`, the member that the binder with [id] declares, for
    finding it from a path that names it. */
 let type_item: (~id: Id.t, string, TermBase.Typ.t) => t;
@@ -62,3 +68,10 @@ let type_names: list(member) => list(string);
 let same_kind: (member, member) => bool;
 let find_value: (list(member), string) => option(TermBase.Typ.t);
 let find_type_def: (list(member), string) => option(TermBase.Typ.t);
+/* The parameters of the hidden type of that name, if there is one. */
+let find_hidden_type:
+  (list(member), string) => option(list(TermBase.TPat.t));
+/* The kind of a type hidden with these parameters. */
+let hidden_kind: list(TermBase.TPat.t) => TypKind.t;
+/* Whether there is a type member of that name, hidden or not. */
+let has_type: (list(member), string) => bool;

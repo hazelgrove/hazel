@@ -48,10 +48,14 @@ let expected_pat_type:
 
 /* Keep the last binding of each member name and kind. */
 let exports: list(Sig.t) => list(Sig.t);
+/* The exported items as read outside the module, once all are known: a type
+   hidden by a module of the body that is no member is a member's, or unknown
+   (Typ.own_hidden). [inner] is in scope at the end of the body. */
+let own_hidden: (~inner: Ctx.t, ~outer: Ctx.t, list(Sig.t)) => list(Sig.t);
 let missing_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
-/* The items of the list the analyzed signature declares. */
-let declared_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
-let extra_members: (~ana_items: list(Sig.t), list(Sig.t)) => list(Var.t);
+/* The items with the missing ones beside them, as the expected signature
+   declares them; a missing hidden type may be anything. */
+let with_missing: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
 let has_hole_binder: list(Mod.t) => bool;
 
 /* Use the expected type for disagreements already reported on an item. */

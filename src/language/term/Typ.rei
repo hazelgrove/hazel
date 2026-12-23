@@ -439,8 +439,9 @@ let weak_head_normalize:
 /* The members of a closed signature, each read on its own: a reference to a
    sibling (`this.T`, `this.I.T`) is replaced by the member's definition or,
    given the module path [self] the signature is read through, by the member of
-   that path (`self.T`, `self.I.T`). Every reading of a member's type goes
-   through here. */
+   that path (`self.T`, `self.I.T`). A type the signature hides (`type T`) is
+   unknown without [self]: only the path from a module names it. Every reading
+   of a member's type goes through here. */
 let sig_members:
   (~self: t=?, Grammar.signature(IdTagged.IdTag.t)) => list(Sig.member);
 
@@ -489,6 +490,13 @@ let path_prod: (Ctx.t, t) => option(list(t));
 
 let as_sig: (Ctx.t, t) => option(ClosedSig.t(Sig.t));
 
+/* The items of the signature [ty] is, if it is one, each read on its own within
+   a module checked against it: a type the signature hides is the one the module
+   defines, unknown before it does. [siblings] are the members so far, as for
+   [to_member_refs]. */
+let sig_in_body:
+  (Ctx.t, ~siblings: list((TyVar.t, string)), t) => option(list(Sig.t));
+
 /* The signature [ty] is, if it is one, its items as they are. */
 let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));
 
@@ -507,13 +515,81 @@ let is_module: (Ctx.t, t) => bool;
    to one module if they are equal in this form. */
 let canonical_path: (Ctx.t, t) => t;
 
+/* The path of the hidden type [ty] is (`A.T`, where the signature of `A` has
+   `type T`), in canonical form; None if it is none. Such a type is a head
+   normal form that equals only itself. */
+let hidden_path: (Ctx.t, t) => option(t);
+
+/* The parameters of the hidden type [ty] is; None if it is none. */
+let hidden_type_params: (Ctx.t, t) => option(list(TPat.t));
+
+/* Whether [path] leads to a module: a variable or a member of one. */
+let is_module_path: (Ctx.t, t) => bool;
+
+/* The type of a module, with the types it hides, also in its sub-modules,
+   defined where [define] has a definition for the labels that lead to them and
+   the parameters they take. A type with none to define is as it was. */
+let define_hidden:
+  (~define: (~params: list(TPat.t), list(string)) => option(t), Ctx.t, t) =>
+  t;
+
+/* Whether [ty] is the type of a module that hides a type, itself or in a
+   sub-module. */
+let hides: (Ctx.t, t) => bool;
+
+/* The normal form of [ty] with each hidden type unknown, as it is when a program
+   runs: then a module has no name, and `type T` is `type T = ?`. */
+let erase_hidden: (Ctx.t, t) => t;
+
+/* How the type of a value is made another where the program says so: an
+   annotation may leave members out of a module's signature, and hide the
+   definitions of its types. */
+type coercion = {
+  /* The expected type, the types it hides defined as the module defines them.
+     The value is cast to it first at run time: its members are checked against
+     the definitions before those are hidden. */
+  filled: t,
+  /* The type the value then has: the expected one, or, if it is not sealed by
+     it, [filled]. */
+  ty: t,
+};
+
+/* The coercion of a value of type [from] to [to_], if there is one: of a module,
+   or of a tuple of them. Types that meet need none. */
+let coerce: (Ctx.t, ~seal: bool, ~from: t, t) => option(coercion);
+
+/* The signature [ty], each type it hides defined as a module of type [from]
+   defines it, if that has a definition with as many parameters. */
+let fill_hidden: (Ctx.t, ~from: t, t) => t;
+
+/* Whether `?` is anywhere in the type. */
+let has_unknown: t => bool;
+
+/* Whether a signature is written anywhere in the type. */
+let has_signature: t => bool;
+
+/* The type of the module [path] leads to, with each type it hides defined as
+   its own path, `type T = A.T`, so it is known wherever the module goes. */
+let name_hidden: (Ctx.t, ~path: t, t) => t;
+
 /* [ty], found where [inner] is in scope, as read where [outer] is, [inner]
    being [outer] with some values bound: each type path rooted at one of
    those values (`m` in `m.T`) is replaced by what it denotes in [inner], or
    by `?` where it denotes nothing there, so no type names a value outside
-   its scope. The values in [keep] may stay named. */
-let leave_scope:
+   its scope. One to a hidden type denotes only itself (own_hidden). */
+let leave_scope: (~inner: Ctx.t, ~outer: Ctx.t, t) => t;
+
+/* leave_scope for a part of a type: the paths to hidden types stay, as another
+   part may be what gives them a place. The values in [keep] may stay named. */
+let reduce_escaping:
   (~keep: list(TyVar.t)=?, ~inner: Ctx.t, ~outer: Ctx.t, t) => t;
+
+/* The rest of leave_scope, for the whole type: a hidden type goes with the last
+   name of its module. The first type member defined as it hides it from then
+   on, and the items after that refer to the member, as in
+   `{ module B = A; let x = A.start }` where `A` is gone. Anywhere else it is
+   `?`. */
+let own_hidden: (~inner: Ctx.t, ~outer: Ctx.t, t) => t;
 
 /* Members of a signature a type-level path may continue through
    (`M.P.T`), as a path is read: value members whose type is a

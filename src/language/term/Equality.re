@@ -464,31 +464,37 @@ let equality =
         (tp2: TPat.t, t2: Typ.t),
       )
       : option(Alphas.t(TyVar.t)) => {
-    let rec head = (tp1: TPat.t, tp2: TPat.t) =>
-      switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
-      | (Parens(tp1), _) when ignore_parens => head(tp1, tp2)
-      | (_, Parens(tp2)) when ignore_parens => head(tp1, tp2)
-      | (Parens(tp1), Parens(tp2)) => head(tp1, tp2)
-      | (Param(name1, ps1), Param(name2, ps2)) =>
-        open OptUtil.Syntax;
-        let* name = tpat(~type_alpha=name_alpha, name1, name2);
-        let+ params = tpats(~type_alpha, ps1, ps2);
-        (name, params);
-      /* Without a parameter list on both sides, the whole head is the name. */
-      | (
-          Parens(_) | Param(_) | Var(_) | Tuple(_) | Invalid(_) | EmptyHole |
-          MultiHole(_),
-          _,
-        ) =>
-        tpat(~type_alpha=name_alpha, tp1, tp2)
-        |> Option.map(~f=name => (name, Alphas.empty))
-      };
-    switch (head(tp1, tp2)) {
+    switch (type_head(~type_alpha=name_alpha, tp1, tp2)) {
     | Some((name, params)) =>
       let alphas_after = Alphas.combine(name, alphas_typ);
       typ(alphas_exp, Alphas.combine(params, alphas_after), t1, t2)
         ? Some(alphas_after) : None;
     | None => None
+    };
+  }
+  /* The head of a type declaration, `T` or `T(a, b)`: the pairs its name makes,
+     and those its parameters make. */
+  and type_head =
+      (~type_alpha as name_alpha: bool, tp1: TPat.t, tp2: TPat.t)
+      : option((Alphas.t(TyVar.t), Alphas.t(TyVar.t))) => {
+    let head = type_head(~type_alpha=name_alpha);
+    switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
+    | (Parens(tp1), _) when ignore_parens => head(tp1, tp2)
+    | (_, Parens(tp2)) when ignore_parens => head(tp1, tp2)
+    | (Parens(tp1), Parens(tp2)) => head(tp1, tp2)
+    | (Param(name1, ps1), Param(name2, ps2)) =>
+      open OptUtil.Syntax;
+      let* name = tpat(~type_alpha=name_alpha, name1, name2);
+      let+ params = tpats(~type_alpha, ps1, ps2);
+      (name, params);
+    /* Without a parameter list on both sides, the whole head is the name. */
+    | (
+        Parens(_) | Param(_) | Var(_) | Tuple(_) | Invalid(_) | EmptyHole |
+        MultiHole(_),
+        _,
+      ) =>
+      tpat(~type_alpha=name_alpha, tp1, tp2)
+      |> Option.map(~f=name => (name, Alphas.empty))
     };
   }
   /* The items of a module, each in the scope of those before it. */
@@ -911,6 +917,10 @@ let equality =
         (tp2, t2),
       )
     | (SigType(_, _), _) => None
+    | (SigTypeAbstract(tp1), SigTypeAbstract(tp2)) =>
+      type_head(~type_alpha=false, tp1, tp2)
+      |> Option.map(~f=((name, _)) => Alphas.combine(name, alphas_typ))
+    | (SigTypeAbstract(_), _) => None
     | (SigModule(mp1), SigModule(mp2)) =>
       mpat(~exp_alpha=false, alphas_exp, alphas_typ, mp1, mp2)
       |> Option.is_some

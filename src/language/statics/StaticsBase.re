@@ -105,6 +105,7 @@ module Map = {
         List.find_map(ClosedSig.items(items), ~f=(item: Sig.t) =>
           switch (item.term) {
           | SigType(tp, _)
+          | SigTypeAbstract(tp)
               when
                 Option.exists(TPat.head_name_of(tp), ~f=x =>
                   String.equal(TyVar.written(x), name)
@@ -114,6 +115,7 @@ module Map = {
               when Option.exists(MPat.name(p), ~f=String.equal(name)) =>
             MPat.name_id(p)
           | SigType(_)
+          | SigTypeAbstract(_)
           | SigModule(_)
           | SigLet(_)
           | Invalid(_)
@@ -321,6 +323,17 @@ let map_m2 = (f, xs, ys, m: Map.t) =>
   );
 
 let syn = Unknown(SynSwitch) |> Typ.temp;
+
+/* What becomes of a module that has members its expected signature lacks, or
+   shows types that it hides. */
+type fit =
+  /* It does not fit: signatures must agree. */
+  | Agree
+  /* The other members are left out. What the signature hides stays known: only
+     the module around this one is sealed. */
+  | Narrow
+  /* The other members are left out, and the types hidden. */
+  | Seal;
 
 /* Type after hole fixing: best type consistent with analysis expectation and
    statics synthetic type (Typ.meet). On meet failure, prefer syn under
@@ -1168,17 +1181,28 @@ let prepend_pat_mark =
    alias is resolved here, the predefined ones (`Option`, `JSON`) too, which
    evaluation does not know either. The names left are the type variables of
    the `typfun`s around the term, for which evaluation substitutes, and
-   those the type binds itself.
+   those the type binds itself. A type a module hides is unknown: there is no
+   module to name it by when the program runs.
 
    Every rule that puts a type into an elaborated term does it through this
    function. The types statics records beside the term (`elab_syn_ty`) are
    read in `ctx` and keep their names. */
-let embedded_typ = (ctx: Ctx.t, ty: Typ.t): Typ.t => Typ.normalize(ctx, ty);
+let embedded_typ = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
+  Typ.erase_hidden(ctx, ty);
 
 let elab_ascription_salt = "elab-ascription";
 
-/* `d`, of type `t`, cast to `ty` unless the two are equal up to aliases. The
-   cast's id derives from `d`'s. */
+/* `d` cast to `ty`. The cast's id derives from `d`'s. */
+let cast = (ctx: Ctx.t, d: Exp.t, ty: Typ.t): Exp.t => {
+  let ty = embedded_typ(ctx, ty) |> Typ.all_ids_temp;
+  IdTagged.derived(
+    ~salt=elab_ascription_salt,
+    Exp.rep_id(d),
+    Asc(d, ty): Exp.term,
+  );
+};
+
+/* `d`, of type `t`, cast to `ty` unless the two are equal up to aliases. */
 let cast_unless_equal = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty: Typ.t): Exp.t =>
   /* Settle the common case before resolving anything: equal types need no
      ascription, and comparing normalized forms expands every alias on both
@@ -1186,12 +1210,7 @@ let cast_unless_equal = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty: Typ.t): Exp.t =>
   if (Typ.fast_equal(ty, t) || Typ.equal_up_to_aliases(ctx, ty, t)) {
     d;
   } else {
-    let ty = embedded_typ(ctx, ty) |> Typ.all_ids_temp;
-    IdTagged.derived(
-      ~salt=elab_ascription_salt,
-      Exp.rep_id(d),
-      Asc(d, ty): Exp.term,
-    );
+    cast(ctx, d, ty);
   };
 
 /* `d`, of type `t`, cast to `t'` if there is one, except to the internal `?`. */
@@ -1202,6 +1221,16 @@ let ascribe = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
   | Some(ty) => cast_unless_equal(ctx, d, t, ty)
   };
 };
+
+/* `d`, of type `t`, cast to the signature it is coerced to. Where that hides
+   a type, whoever uses the module may give it a value of any type for the
+   hidden one, so its members are cast to the definitions first, even if they
+   have those types already. */
+let coerced =
+    (ctx: Ctx.t, d: Exp.t, t: Typ.t, { filled, ty }: Typ.coercion): Exp.t =>
+  Typ.equal_up_to_aliases(ctx, filled, ty)
+    ? cast_unless_equal(ctx, d, t, ty)
+    : cast(ctx, d, filled) |> cast(ctx, _, ty);
 
 /* Cast a branch `d`, of type `t`, to the type the branches meet at, `met`,
    so the value has it whichever branch runs. Where they do not meet, as

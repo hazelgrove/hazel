@@ -693,6 +693,7 @@ and sig_item_last_token = (item: Sig.t): option(string) =>
   | SigLet(p) => pat_last_token(p)
   | SigType(_, t) =>
     typ_operand_last_token(~at=typ_prec_min, ~assoc=false, t)
+  | SigTypeAbstract(tp) => tpat_last_token(tp)
   | SigModule(mp) => mpat_last_token(mp)
   }
 and mod_last_token = (item: Mod.t): option(string) =>
@@ -833,7 +834,8 @@ let sig_item_collapsed = (item: Sig.t): bool => {
   | Invalid(s) => is_flat_ellipses(s)
   | SigLet(p) => pat_collapsed(p)
   | SigModule(mp) => mpat_collapsed(mp)
-  | SigType(tp, _) => tpat_collapsed(tp)
+  | SigType(tp, _)
+  | SigTypeAbstract(tp) => tpat_collapsed(tp)
   | EmptyHole
   | MultiHole(_) => false
   };
@@ -1805,6 +1807,13 @@ and abbreviate_sig_item = (item: Sig.t): Sig.t => {
       } else {
         available := available^ - 7; /* "module " */
         SigModule(abbreviate_mpat(mp));
+      }
+    | SigTypeAbstract(tp) =>
+      if (available^ <= 4) {
+        Invalid(flat_ellipses);
+      } else {
+        available := available^ - 5; /* "type " */
+        SigTypeAbstract(abbreviate_tpat(tp));
       }
     };
   rewrap(term);

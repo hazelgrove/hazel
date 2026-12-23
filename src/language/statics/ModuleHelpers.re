@@ -217,7 +217,7 @@ let exported_type =
     : Typ.t => {
   let keep = List.map(siblings, ~f=fst);
   let rec spell_out = (ty: Typ.t): Typ.t => {
-    let ty = Typ.leave_scope(~keep, ~inner, ~outer, ty);
+    let ty = Typ.reduce_escaping(~keep, ~inner, ~outer, ty);
     let local =
       List.find_map(Typ.free_vars(ty), ~f=x =>
         List.mem(keep, x, ~equal=TyVar.equal)
@@ -367,6 +367,21 @@ let exports = (bound: list(Sig.t)): list(Sig.t) =>
     ),
   );
 
+let own_hidden =
+    (~inner: Ctx.t, ~outer: Ctx.t, items: list(Sig.t)): list(Sig.t) =>
+  switch (
+    Typ.own_hidden(
+      ~inner,
+      ~outer,
+      Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp,
+    ).
+      term
+  ) {
+  | Sig(s) => ClosedSig.items(Sig.closed(s))
+  /* A signature stays one. */
+  | _ => items
+  };
+
 /* The analyzed signature's items the module does not define. */
 let missing_items =
     (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) => {
@@ -375,27 +390,30 @@ let missing_items =
   |> List.filter(~f=item =>
        switch (Sig.member_of_item(item)) {
        | Some(Val(x, _)) => Option.is_none(Sig.find_value(have, x))
-       | Some(TypeManifest(t, _)) =>
-         Option.is_none(Sig.find_type_def(have, t))
+       | Some(TypeManifest(t, _) | TypeAbstract(t, _)) =>
+         !Sig.has_type(have, t)
        | None => false
        }
      );
 };
 
-/* The items of [have] the analyzed signature declares. */
-let declared_items =
-    (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) => {
-  let want = Sig.members(ana_items);
+let with_missing =
+    (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) =>
   have
-  |> List.filter(~f=item =>
-       switch (Sig.member_of_item(item)) {
-       | Some(Val(x, _)) => Option.is_some(Sig.find_value(want, x))
-       | Some(TypeManifest(t, _)) =>
-         Option.is_some(Sig.find_type_def(want, t))
-       | None => false
-       }
-     );
-};
+  @ (
+    missing_items(~ana_items, have)
+    |> List.map(~f=item =>
+         switch (Sig.member_of_item(item)) {
+         | Some(TypeAbstract(name, params)) =>
+           let unknown = Typ.temp(Unknown(Internal));
+           Sig.item_of_member(
+             TypeManifest(name, TypeDecl.type_function(params, unknown)),
+           );
+         | Some(Val(_) | TypeManifest(_))
+         | None => item
+         }
+       )
+  );
 
 /* Whether an item has a hole where a member could be bound: a hole item, a
    hole in a binding position of a `let` pattern, or a hole module or type
@@ -417,24 +435,6 @@ let has_hole_binder = (items: list(Mod.t)): bool =>
         },
     items,
   );
-
-/* Members the module exports that the analyzed signature does not declare;
-   none when a hole item in the signature could declare them. */
-let extra_members =
-    (~ana_items: list(Sig.t), have: list(Sig.t)): list(Var.t) =>
-  if (Sig.has_hole_item(ana_items)) {
-    [];
-  } else {
-    let have = Sig.members(have);
-    let want = Sig.members(ana_items);
-    let extra_values =
-      Sig.value_names(have)
-      |> List.filter(~f=x => Option.is_none(Sig.find_value(want, x)));
-    let extra_types =
-      Sig.type_names(have)
-      |> List.filter(~f=t => Option.is_none(Sig.find_type_def(want, t)));
-    extra_values @ extra_types;
-  };
 
 /* The module's type under the signature it is checked against: each
    member [checked] against the signature on its item at the type
@@ -459,8 +459,14 @@ let sealed =
     | Some(Val(x, ty)) when List.exists(~f=String.equal(x), checked) =>
       switch (Sig.find_value(expected, x)) {
       | Some(expected) =>
-        let fixed = StaticsBase.fixed_typ(ctx, expected, ty);
-        Typ.fast_equal(fixed, ty) ? item : Sig.map_typ(_ => fixed, item);
+        switch (Typ.meet(ctx, expected, ty)) {
+        | Some(fixed) =>
+          Typ.fast_equal(fixed, ty) ? item : Sig.map_typ(_ => fixed, item)
+        /* A module may have more than is expected of it. */
+        | None =>
+          Option.is_some(Typ.coerce(ctx, ~seal=false, ~from=ty, expected))
+            ? item : Sig.map_typ(_ => expected, item)
+        }
       | None => item
       }
     | Some(TypeManifest(name, _))
@@ -469,7 +475,7 @@ let sealed =
       | Some(expected) => Sig.map_typ(_ => expected, item)
       | None => item
       }
-    | Some(Val(_) | TypeManifest(_))
+    | Some(Val(_) | TypeManifest(_) | TypeAbstract(_))
     | None => item
     }
   );
