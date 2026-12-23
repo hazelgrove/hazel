@@ -189,6 +189,7 @@ let flatten_sumterms (l : sumterm list) : sumtype =
 /* Type-level `...` is stratified above typ_inner so it stays looser than `->`
    (Precedence: ProdExtension=ap, Arrow=type_arrow). %prec cannot express it:
    TUPLE_EXTENSION also carries exp-level PLUS precedence. */
+%nonassoc TYP_PROJ
 %right DASH_ARROW
 
 %right L_OR
@@ -377,9 +378,16 @@ typ:
     | t = typ_no_hole { t }
     | t1 = typ; CONCAVE_HOLE; t2 = typ_no_hole { BinHoleTyp(t1, t2) }
 
-/* ProdExtension (`...`) looser than arrow/projection/sum. */
+/* ProdExtension (`...`) is looser than projection, which is looser than arrow
+   and sum: `A -> B . c` is `(A -> B) . c`. `.` itself has the level of an
+   expression's projection, hence the nonterminal, and TYP_PROJ for an arrow
+   on the right. */
 typ_no_hole:
-    | t1 = typ_inner; TUPLE_EXTENSION; t2 = typ_no_hole { ProdExtension(t1, t2) }
+    | t1 = typ_proj; TUPLE_EXTENSION; t2 = typ_no_hole { ProdExtension(t1, t2) }
+    | t = typ_proj { t }
+
+typ_proj:
+    | t1 = typ_proj; DOT; t2 = typ_inner { ProdProjection(t1, t2) } %prec TYP_PROJ
     | t = typ_inner { t }
 
 (* A type with no infix operator or sum at its top. `outer` is what a binder's
@@ -427,7 +435,6 @@ noLeadSumTerm:
 %inline typ_core(self, outer):
     | t = typ_operand(outer) { t }
     | t1 = self; DASH_ARROW; t2 = self { ArrowType(t1, t2) }
-    | t1 = self; DOT; t2 = self { ProdProjection(t1, t2) }
 
 typ_inner:
     | t = typ_core(typ_inner, typ_body) { t }
@@ -446,7 +453,11 @@ typ_inner:
    sum reading must not be on offer here, after `...` either. Nor with a
    leading plus: `x : + A` is `(x : ?) + A`. *)
 exp_asc_typ:
-    | t1 = exp_asc_typ_inner; TUPLE_EXTENSION; t2 = exp_asc_typ { ProdExtension(t1, t2) }
+    | t1 = exp_asc_proj; TUPLE_EXTENSION; t2 = exp_asc_typ { ProdExtension(t1, t2) }
+    | t = exp_asc_proj { t }
+
+exp_asc_proj:
+    | t1 = exp_asc_proj; DOT; t2 = exp_asc_typ_inner { ProdProjection(t1, t2) } %prec TYP_PROJ
     | t = exp_asc_typ_inner { t }
 
 (* A binder's body there takes in a following hole, as any binder's does:
@@ -552,7 +563,7 @@ funAscAtom:
     | p = funConsPat; { p }
     | p = funConsElem; COLON; t = ascTyp; CONCAVE_HOLE; q = patOnlyAtom; { BinHolePat(AscPat(p, t), q) }
 
-(* KNOWN CONFLICT FAMILIES: 10 shift/reduce states and 9 reduce/reduce
+(* KNOWN CONFLICT FAMILIES: 12 shift/reduce states and 9 reduce/reduce
    states, all resolved by menhir's defaults and pinned by the
    MenhirParser/MenhirFuzz/MenhirCorpus differential suites.
    1. Fun parameters. After `FUN nonAscriptingPat`, CONS, COLON and

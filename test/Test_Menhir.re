@@ -1120,7 +1120,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
             String.split(
               ~on=' ',
               "+ * / ** < <= > >= +. -. *. /. **. <. <=. >. >=. ==. !=. "
-              ++ "== != ++ && || |> @ :: ; : ...",
+              ++ "== != ++ && || |> @ :: ; : . ...",
             ),
           ),
         ),
@@ -1138,6 +1138,15 @@ let (parse_cases, agreement_cases, read_back_cases) =
         agrees_on_each_test(
           "`()` applies a projection",
           ["a.b()", "a.b.c()", "1 + a.b().c", "a.b () :: d"],
+        ),
+        agrees_on_each_test(
+          "a type's projection looser than its arrow",
+          [
+            "type t = A -> B . c in 1",
+            "type t = A . b -> C . d in 1",
+            "x : A . b . c ... D . e",
+            "let x : A -> rec t -> B . c = 1 in 2",
+          ],
         ),
         /* The editor splits the member in two, `x` and a hole with `A`. */
         parsers_disagree_test(
