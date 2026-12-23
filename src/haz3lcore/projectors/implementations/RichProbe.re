@@ -48,6 +48,8 @@ module type RichProbe = {
        other renderings (one per sample in Many mode) */
     (
       ~scope: string,
+      /* As in ProjectorBase.View.status: a menu shows only if so */
+      ~editor_active: bool,
       ~info: info,
       ~exp: Exp.t,
       ~value: value,
@@ -93,6 +95,7 @@ type packed_renderer = {
     (
       packed_model,
       ~scope: string,
+      ~editor_active: bool,
       ~info: info,
       ~exp: Exp.t,
       ~view_seg: (Sort.t, Segment.t) => Node.t,
@@ -171,12 +174,24 @@ let pack_renderer =
       | _ => pm
       },
     render_model:
-      (pm, ~scope, ~info, ~exp, ~view_seg, ~local, ~parent, ~sort, ()) =>
+      (
+        pm,
+        ~scope,
+        ~editor_active,
+        ~info,
+        ~exp,
+        ~view_seg,
+        ~local,
+        ~parent,
+        ~sort,
+        (),
+      ) =>
       switch (cast_model(pm), R.parse(sort, exp)) {
       | (Some(m), Some(value)) =>
         Some(
           R.render(
             ~scope,
+            ~editor_active,
             ~info,
             ~exp,
             ~value,

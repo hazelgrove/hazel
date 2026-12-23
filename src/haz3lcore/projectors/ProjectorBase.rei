@@ -60,6 +60,9 @@ module View: {
   type status = {
     kind: ProjectorCore.Kind.t,
     sort: Language.Sort.t,
+    /* Is the parent editor the selected one? Exercises may draw a program,
+       and so a projector, in two cells. */
+    editor_active: bool,
     indication: option(Util.Direction.t),
     selected: bool,
     error: bool,

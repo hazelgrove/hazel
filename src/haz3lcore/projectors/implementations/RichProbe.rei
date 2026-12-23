@@ -21,6 +21,8 @@ module type RichProbe = {
   let render:
     (
       ~scope: string,
+      /* As in ProjectorBase.View.status: a menu shows only if so. */
+      ~editor_active: bool,
       ~info: ProjectorBase.info,
       ~exp: Language.Exp.t,
       ~value: value,
@@ -50,6 +52,7 @@ type packed_renderer = {
     (
       packed_model,
       ~scope: string,
+      ~editor_active: bool,
       ~info: ProjectorBase.info,
       ~exp: Language.Exp.t,
       ~view_seg: (Language.Sort.t, Segment.t) => Virtual_dom.Vdom.Node.t,

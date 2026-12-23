@@ -122,6 +122,7 @@ let view = (~parent=_ => Ui_effect.Ignore, info, model): ProjectorBase.View.t =>
     status: {
       kind: Probe,
       sort: Exp,
+      editor_active: true,
       indication: None,
       selected: false,
       error: false,
@@ -159,17 +160,16 @@ let tall_text = (lines: int): Exp.t =>
 
 let card: Exp.t = CardSyntax.card_to_exp((Hearts, Ace));
 
-/* The table with the menu of its first column open. */
-let with_column_menu = (model: ProbeProj.M.model): ProbeProj.M.model => {
-  let r = RichProbeRegistry.find("table") |> Option.value_exn;
-  update(
-    probe([]),
-    RendererAction(
-      ShowMenu(0) |> TableRenderer.sexp_of_action |> r.action_payload_of_sexp,
-    ),
-    model,
-  );
+let run: Ui_effect.t(unit) => unit = Ui_effect.Expert.handle(~on_exn=raise);
+
+/* [f] while this menu is open. */
+let with_menu = (menu: Util.OpenMenu.owner, f: unit => 'a): 'a => {
+  run(Util.OpenMenu.toggle(menu));
+  Exn.protect(~f, ~finally=() => run(Util.OpenMenu.close(menu)));
 };
+/* The menu of the first column of a probe's table. */
+let column_menu = (~scope="", info: ProjectorBase.info): Util.OpenMenu.owner =>
+  TableRenderer.column_menu(info.id, ~scope, 0);
 
 /* The classes on the page's body while [f] runs, with a way to press and
    release keys, or to give a text field the focus. */
@@ -432,8 +432,11 @@ let tests = (
       `Quick,
       () => {
         let info = probe([table(1), table(5), table(3)]);
-        let model = model_of("table") |> with_column_menu;
-        let many = in_window(Many, () => drawer(info, model));
+        let model = model_of("table");
+        let many =
+          with_menu(column_menu(~scope="0", info), () =>
+            in_window(Many, () => drawer(info, model))
+          );
         check(int, "tables", 3, count(many, "table"));
         check(int, "live", 1, count(many, ".rich-sample.live"));
         check(int, "one open menu", 1, count(many, ".column-menu"));
@@ -639,7 +642,9 @@ let tests = (
       `Quick,
       () => {
         let menu =
-          drawer(probe([table(2)]), model_of("table") |> with_column_menu)
+          with_menu(column_menu(probe([table(2)])), () =>
+            drawer(probe([table(2)]), model_of("table"))
+          )
           |> H.select_first_exn(~selector=".menu-open .column-menu");
         check(
           bool,
@@ -671,19 +676,16 @@ let tests = (
           true,
           Option.is_none(menu_of(view(info, plain).offside)),
         );
-        ProbeProj.Settings.set_open_dropdown(Some("sample-dropdown-0"));
+        let sample =
+          (info.dynamics |> Option.value_exn).samples |> List.hd_exn;
         let (inline, in_drawer) =
-          Exn.protect(
-            ~f=
-              () =>
-                (
-                  menu_of(view(info, plain).offside),
-                  menu_of(
-                    view(info, plain |> update(info, ToggleDrawerMode)).
-                      below,
-                  ),
-                ),
-            ~finally=() => ProbeProj.Settings.set_open_dropdown(None),
+          with_menu(ProbeProj.sample_menu(info.id, sample), () =>
+            (
+              menu_of(view(info, plain).offside),
+              menu_of(
+                view(info, plain |> update(info, ToggleDrawerMode)).below,
+              ),
+            )
           );
         List.iter(
           [("inline", inline), ("in the drawer", in_drawer)],

@@ -11,24 +11,11 @@ open Poly;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type v = (list(option(string)), list(list(Exp.t))); /* (headers, rows) */
 
-/* Open column menu: column index + Menu state (path + selected_idx).
- * The Menu module owns the inner state — projector code never reads it. */
+/* Nothing to persist: its only state is the open column menu (OpenMenu). */
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type menu_state = option((int, Menu.t));
+type model = unit;
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type m = {menu_state};
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type a =
-  | CloseMenu
-  | ShowMenu(int)
-  | MenuAction(Menu.action);
-
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type model = m;
-
-/* Table actions that can be performed on columns */
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type action = a;
+type action = unit;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type value = v;
@@ -40,7 +27,7 @@ type menu_data = list(Menu.item(unit => Ui_effect.t(unit)));
 let parse = (_sort: Sort.t, exp: Exp.t) => parse_table(exp);
 
 /* Initialize table model from parsed value */
-let empty = { menu_state: None };
+let empty = ();
 let init = (_: v) => empty;
 
 /* Never auto-selected: any list of tuples parses as a table, and the
@@ -69,7 +56,7 @@ let build_column_menu =
       info: info,
       h: string,
       dyn_type: option(Typ.t),
-      local: action => Ui_effect.t(unit),
+      close: unit => Ui_effect.t(unit),
       parent: external_action => Ui_effect.t(unit),
     )
     : menu_data => {
@@ -80,8 +67,8 @@ let build_column_menu =
   let can_move_right = can_move_column(columns_opt, h, false);
   let apply = ts =>
     switch (to_segment(info, ts)) {
-    | Some(seg) => Effect.Many([local(CloseMenu), parent(SetSyntax(seg))])
-    | None => local(CloseMenu)
+    | Some(seg) => Effect.Many([close(), parent(SetSyntax(seg))])
+    | None => close()
     };
 
   let column_cls = Option.bind(column_type, ~f=atom_cls_of_typ);
@@ -182,13 +169,13 @@ let build_column_menu =
     leaf(~tooltip="Sort from lowest to highest", "Ascending", () =>
       switch (sort_column(column_type, h, false)) {
       | Some(ts) => apply(ts)
-      | None => local(CloseMenu)
+      | None => close()
       }
     ),
     leaf(~tooltip="Sort from highest to lowest", "Descending", () =>
       switch (sort_column(column_type, h, true)) {
       | Some(ts) => apply(ts)
-      | None => local(CloseMenu)
+      | None => close()
       }
     ),
   ];
@@ -203,7 +190,7 @@ let build_column_menu =
             () =>
             switch (move_column(dyn_type, h, true)) {
             | Some(t) => apply([t])
-            | None => local(CloseMenu)
+            | None => close()
             }
           ),
         ]
@@ -218,7 +205,7 @@ let build_column_menu =
             () =>
             switch (move_column(dyn_type, h, false)) {
             | Some(t) => apply([t])
-            | None => local(CloseMenu)
+            | None => close()
             }
           ),
         ]
@@ -233,7 +220,7 @@ let build_column_menu =
     leaf(~tooltip="Change this column's label", "Rename", () => {
       let new_column_name = JsUtil.prompt("New column name:", h);
       switch (new_column_name) {
-      | None => local(CloseMenu)
+      | None => close()
       | Some(new_name) => apply([rename_column(h, new_name)])
       };
     }),
@@ -311,7 +298,7 @@ let items_for_column =
       info: info,
       exp: Exp.t,
       headers: list(option(string)),
-      local: action => Ui_effect.t(unit),
+      close: unit => Ui_effect.t(unit),
       parent: external_action => Ui_effect.t(unit),
       col: int,
     )
@@ -324,19 +311,29 @@ let items_for_column =
       | Some(_) as ty => ty
       | None => get_dynamic_type(exp)
       };
-    build_column_menu(info, name, dyn_type, local, parent);
+    build_column_menu(info, name, dyn_type, close, parent);
   };
+
+/* Tells this table from the others on the page, by its probe and `scope` (the
+   sample, in Many mode): they all draw the ids made from it. */
+let table_key = (probe: Id.t, ~scope: string): string =>
+  Id.to_string(probe) ++ (scope == "" ? "" : "-" ++ scope);
+let column_menu = (probe: Id.t, ~scope: string, i: int): OpenMenu.owner => {
+  probe,
+  element: Printf.sprintf("column-menu-%s-%d", table_key(probe, ~scope), i),
+};
 
 /* Main table rendering function */
 let render =
     (
       ~scope: string,
+      ~editor_active: bool,
       ~info: info,
       ~exp: Exp.t,
       ~value: value,
       ~view_seg: (Sort.t, Segment.t) => Node.t,
-      ~model: model, /* (column_index, menu_path) */
-      ~local: action => Ui_effect.t(unit),
+      ~model as (): model,
+      ~local as _: action => Ui_effect.t(unit),
       ~parent: external_action => Ui_effect.t(unit),
       ~sort: Sort.t,
       _: unit,
@@ -345,20 +342,22 @@ let render =
   let is_readonly = sort != Sort.Exp;
   let (headers, rows) = value;
   let numeric = numeric_columns(rows);
-  /* Scoped by probe and by `scope` (the sample, in Many mode): every table
-     on the page draws these ids and owns its column menu's listener */
-  let table_key = Id.to_string(info.id) ++ (scope == "" ? "" : "-" ++ scope);
-  let dom_id = (prefix, i) => prefix ++ table_key ++ "-" ++ string_of_int(i);
-  let menu_button_id = dom_id("column-menu-button-");
+  let menu_of = column_menu(info.id, ~scope);
+  let menu_button_id = i =>
+    Printf.sprintf(
+      "column-menu-button-%s-%d",
+      table_key(info.id, ~scope),
+      i,
+    );
   let make_menu_button = i =>
     Node.div(
       ~attrs=[
         Attr.id(menu_button_id(i)),
         /* `menu-trigger` exempts the button from MenuListener's
          * click-outside detection so opening + closing both flow
-         * through ShowMenu, letting it toggle the same column. */
+         * through the toggle. */
         Attr.classes(["icon", "closure-nav-button", "menu-trigger"]),
-        Attr.on_click_js_of_ocaml(_ => local(ShowMenu(i))),
+        Attr.on_click_js_of_ocaml(_ => OpenMenu.toggle(menu_of(i))),
         Attr.title("Column options"),
       ],
       [Node.text("⋮")],
@@ -385,17 +384,37 @@ let render =
             is_readonly || !has_name ? Node.none : menu_button,
           ];
 
+          let menu = menu_of(i);
+          let menu_t = editor_active ? OpenMenu.state(menu) : None;
+          let close = () => OpenMenu.close(menu);
+          let items = () =>
+            items_for_column(info, exp, headers, close, parent, i);
+          if (editor_active) {
+            ColumnMenuListener.sync(
+              ~owner=menu.element,
+              ~menu_open=Menu.is_open(menu_t),
+              ~on_close=close,
+              ~handle_key=
+                key =>
+                  Menu.key_dispatcher(
+                    ~items=items(),
+                    ~dispatch_menu=OpenMenu.update(menu),
+                    ~dispatch_action=thunk => thunk(),
+                    menu_t,
+                    key,
+                  ),
+              (),
+            );
+          };
           let full_content =
-            switch (h, model.menu_state) {
-            | (Some(_), Some((j, menu_t))) when i == j =>
-              let items =
-                items_for_column(info, exp, headers, local, parent, j);
+            switch (h, menu_t) {
+            | (Some(_), Some(_)) =>
               let menu_nodes =
                 Menu.render(
                   ~inject_action=thunk => thunk(),
-                  ~inject_menu=a => local(MenuAction(a)),
+                  ~inject_menu=OpenMenu.update(menu),
                   ~item_class="named-menu-item",
-                  ~items,
+                  ~items=items(),
                   menu_t,
                 );
               let dir =
@@ -443,7 +462,7 @@ let render =
               @ [
                 Node.div(
                   ~attrs=[
-                    Attr.id(dom_id("column-menu-", i)),
+                    Attr.id(menu.element),
                     Attr.classes([
                       "context-menu",
                       "column-menu",
@@ -462,11 +481,9 @@ let render =
               ];
             | _ => content
             };
-          let is_menu_open =
-            Option.exists(model.menu_state, ~f=((j, _)) => i == j);
           Node.th(
             ~attrs=
-              (is_menu_open ? [Attr.classes(["menu-open"])] : [])
+              (Menu.is_open(menu_t) ? [Attr.classes(["menu-open"])] : [])
               @ numeric_attrs(numeric, i),
             full_content,
           );
@@ -496,27 +513,6 @@ let render =
       header_cells;
     };
 
-  /* Sync the document-level click-outside + keyboard listeners. */
-  let handle_key = (key: string): option(Ui_effect.t(unit)) =>
-    switch (model.menu_state) {
-    | None => None
-    | Some((col, menu_t)) =>
-      let items = items_for_column(info, exp, headers, local, parent, col);
-      Menu.key_dispatcher(
-        ~items,
-        ~dispatch_menu=a => local(MenuAction(a)),
-        ~dispatch_action=thunk => thunk(),
-        menu_t,
-        key,
-      );
-    };
-  ColumnMenuListener.sync(
-    ~owner=table_key,
-    ~menu_open=Option.is_some(model.menu_state),
-    ~on_close=() => local(CloseMenu),
-    ~handle_key,
-    (),
-  );
   table_view(
     ~header_cells,
     ~rows=
@@ -531,28 +527,7 @@ let render =
   );
 };
 
-let menu_col = (st: menu_state): option(int) =>
-  Option.map(~f=((c, _)) => c, st);
-
-let update: (model, action) => model = (model, action) => {
-  switch (action) {
-  | CloseMenu => { menu_state: None }
-  | ShowMenu(i) when Some(i) == menu_col(model.menu_state) => {
-      menu_state: None,
-    }
-  | ShowMenu(i) => { menu_state: Some((i, Menu.opened)) }
-  | MenuAction(a) =>
-    switch (model.menu_state) {
-    | Some((col, menu_t)) =>
-      let new_menu = Menu.update(a, menu_t);
-      switch (new_menu) {
-      | None => { menu_state: None }
-      | Some(_) => { menu_state: Some((col, new_menu)) }
-      };
-    | None => model
-    }
-  };
-};
+let update = ((): model, (): action): model => ();
 
 let table_icon =
   SvgUtil.simple_icon(

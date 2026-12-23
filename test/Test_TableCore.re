@@ -267,6 +267,7 @@ let tests = (
             status: {
               kind: Table,
               sort: Exp,
+              editor_active: true,
               indication: None,
               selected: false,
               error: false,

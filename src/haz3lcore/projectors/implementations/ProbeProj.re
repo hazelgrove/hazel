@@ -17,9 +17,6 @@ open RichProbeRegistry;
 type probe_model = {
   active_renderer: option(packed_model),
   drawer_mode: bool,
-  /* Bumped to force a repaint when only the global open_dropdown ref
-   * changed (SetModel repaints only on structural model change). */
-  dropdown_redraw: int,
   /* When no renderer is explicitly active, render the first applicable
    * one automatically (canvas value wells). Off for editor probes. */
   [@default false]
@@ -32,7 +29,6 @@ type probe_model = {
 let init_probe_model: probe_model = {
   active_renderer: None,
   drawer_mode: false,
-  dropdown_redraw: 0,
   auto_rich: false,
   rich_off: false,
 };
@@ -64,32 +60,6 @@ let model_string_for_renderer = (rid: string): option(string) =>
        |> Sexplib.Sexp.to_string
      );
 
-/* Equal up to dropdown_redraw, which only forces a repaint: undo would
-   have nothing to show for a change in it alone. */
-let same_for_history = (a: string, b: string): bool => {
-  let key = s =>
-    switch (probe_model_of_sexp(Sexplib.Sexp.of_string(s))) {
-    | m =>
-      Some(
-        sexp_of_probe_model({
-          ...m,
-          dropdown_redraw: 0,
-        })
-        |> Sexplib.Sexp.to_string,
-      )
-    | exception _ => None
-    };
-  String.equal(a, b)
-  || (
-    switch (key(a), key(b)) {
-    | (Some(ka), Some(kb)) => String.equal(ka, kb)
-    | (Some(_), None)
-    | (None, Some(_))
-    | (None, None) => false
-    }
-  );
-};
-
 let renderer_of_model_string = (model: string): option(string) =>
   switch (probe_model_of_sexp(Sexplib.Sexp.of_string(model))) {
   | { active_renderer: Some(PModel(rid, _, _)), _ } => Some(rid)
@@ -106,8 +76,6 @@ type action =
   | ToggleAutoRich
   | ToggleDrawerMode
   | SetDrawerMode(bool)
-  | ToggleDropdown(string)
-  | SetDropdown(option(string))
   | ResetSettings;
 
 type sample_display =
@@ -213,7 +181,7 @@ module Settings = {
   let s = ref(init);
   let version = ref(0);
 
-  /* '/' keyboard mode (orthogonal to open_dropdown): the focused sample's
+  /* '/' keyboard mode (orthogonal to the open menu, OpenMenu): the focused sample's
    * dropdown stays open and follows arrow-nav. CSS-driven, transient. */
   let sticky = ref(false);
 
@@ -227,17 +195,9 @@ module Settings = {
     version := version^ + 1;
   };
 
-  /* DOM id of the open right-click dropdown (None = closed). */
-  let open_dropdown: ref(option(string)) = ref(None);
-  let set_open_dropdown = (o: option(string)) => {
-    open_dropdown := o;
-    version := version^ + 1;
-  };
-
   let reset_mode = () => {
     Hashtbl.clear(offset);
     s := init;
-    open_dropdown := None;
     sticky := false;
     version := version^ + 1;
   };
@@ -274,6 +234,8 @@ type probe_ctx = {
   auto_unbounded: bool,
   /* the parent editor's caret is on this probe's term */
   indicated: bool,
+  /* the parent editor is the selected one (ProjectorBase.View.status) */
+  editor_active: bool,
   p_info: info,
 };
 
@@ -879,6 +841,7 @@ let value_view =
         r.render_model(
           pm,
           ~scope=string_of_int(sample.id),
+          ~editor_active=ctx.editor_active,
           ~info=ctx.p_info,
           ~exp=sample.value,
           ~view_seg=(_, sg) => view_seg(~text_only=false, sg),
@@ -982,12 +945,15 @@ let pin_view = (ctx: probe_ctx, sample: Sample.t) =>
     [];
   };
 
-/* sample.id is collision-resistant + stable across re-eval, so an open dropdown keeps its identity. */
-let dropdown_id = (sample: Sample.t): string =>
-  Printf.sprintf("sample-dropdown-%d", sample.id);
+/* sample.id is collision-resistant + stable across re-eval, so an open menu keeps its identity. */
+let sample_menu = (probe: Id.t, sample: Sample.t): OpenMenu.owner => {
+  probe,
+  element:
+    Printf.sprintf("sample-menu-%s-%d", Id.to_string(probe), sample.id),
+};
 
 let step_into_sample =
-    (~parent, ~local, ~sample: Sample.t, ~ap_id: Id.t): Ui_effect.t(unit) => {
+    (~id: Id.t, ~parent, ~sample: Sample.t, ~ap_id: Id.t): Ui_effect.t(unit) => {
   /* ap_id (from statics) enriched with the sample's recorded fn_name/def_id. */
   let dyn = sample.frame;
   let frame: CallStack.frame = {
@@ -996,7 +962,7 @@ let step_into_sample =
     fn_def_id: Option.bind(dyn, ~f=(f: CallStack.frame) => f.fn_def_id),
   };
   Effect.Many([
-    local(SetDropdown(None)),
+    OpenMenu.close(sample_menu(id, sample)),
     parent(Probe(StepInto(sample.call_stack, frame))),
   ]);
 };
@@ -1073,12 +1039,7 @@ let step_into_action = (ctx: probe_ctx, sample: Sample.t, ap_id: Id.t) =>
         =>
           Effect.Many([
             Effect.Stop_propagation,
-            step_into_sample(
-              ~parent=ctx.parent,
-              ~local=ctx.local,
-              ~sample,
-              ~ap_id,
-            ),
+            step_into_sample(~id=ctx.id, ~parent=ctx.parent, ~sample, ~ap_id),
           ])
         ),
     ],
@@ -1390,7 +1351,7 @@ let sample_context_menu =
               @ (has_env || has_call ? [] : ["no-env"])
               @ (show_env ? ["dropdown-active"] : []),
             ),
-            Attr.id(dropdown_id(sample)),
+            Attr.id(sample_menu(ctx.id, sample).element),
           ]
           @ float_attrs,
         nodes,
@@ -1410,11 +1371,22 @@ let sample_view =
       sample: Sample.t,
     ) => {
   let is_indicated = indicated_sample_id == Some(sample.id);
-  let did = dropdown_id(sample);
-  let show_env = Settings.open_dropdown^ == Some(did);
+  let menu = sample_menu(ctx.id, sample);
+  let show_env = ctx.editor_active && OpenMenu.is_open(menu);
+  let close_menu = () => OpenMenu.close(menu);
+  if (ctx.editor_active) {
+    SampleMenuListener.sync(
+      ~owner=menu.element,
+      ~menu_open=show_env,
+      ~on_close=close_menu,
+      ~handle_key=
+        key => String.equal(key, "Escape") ? Some(close_menu()) : None,
+      (),
+    );
+  };
   /* Only build the dropdown when something can reveal it (open or sticky):
    * building it for every sample dominated render cost in auto-probe All
-   * mode. open_dropdown/sticky bump Settings.version to invalidate the cache. */
+   * mode. */
   let render_dropdown =
     show_env
     || Settings.sticky^
@@ -1449,7 +1421,7 @@ let sample_view =
     [
       value_view(
         ~display,
-        ~alt_toggle=() => local(ToggleDropdown(did)),
+        ~alt_toggle=() => OpenMenu.toggle(menu),
         ctx,
         ~num_total,
         view_seg,
@@ -1776,8 +1748,6 @@ let key_handler =
     /* the focused sample goes with the probe */
     blur_to_editor();
     parent(Remove);
-  | D("Escape") when Option.is_some(Settings.open_dropdown^) =>
-    Many([local(SetDropdown(None)), Stop_propagation, Prevent_default])
   | D("Escape") when key.shift == Down =>
     blur_to_editor();
     Many([local(ResetSettings), parent(SampleFocus(Reset))]);
@@ -1868,7 +1838,7 @@ let key_handler =
       Many([
         Stop_propagation,
         Prevent_default,
-        step_into_sample(~parent, ~local, ~sample, ~ap_id),
+        step_into_sample(~id, ~parent, ~sample, ~ap_id),
       ])
     | _ => Many([Stop_propagation, Prevent_default])
     }
@@ -1933,6 +1903,7 @@ let prepare_offside =
       ~sort: Sort.t,
       ~model: probe_model,
       ~indicated: bool,
+      ~editor_active: bool,
     )
     : option(offside_data) =>
   switch (info.dynamics, info.statics) {
@@ -1972,6 +1943,7 @@ let prepare_offside =
         (model.auto_rich || settings.auto_rich_default) && !model.rich_off,
       auto_unbounded: model.auto_rich,
       indicated,
+      editor_active,
       p_info: info,
     };
     let filtered_samples =
@@ -2149,12 +2121,6 @@ let live_offside_view =
     ["live-offside", settings.window |> Sample.Window.show_mode]
     @ (Settings.sticky^ ? ["sticky"] : [])
     @ (scrollable ? ["drawer-overflow"] : []);
-  /* on_close is a thunk: a bare local(SetDropdown(None)) would fire every render. */
-  SampleMenuListener.sync(
-    ~menu_open=Option.is_some(Settings.open_dropdown^),
-    ~on_close=() => local(SetDropdown(None)),
-    (),
-  );
   Node.div(
     ~attrs=[
       Attr.id(Id.cls(id)),
@@ -2246,6 +2212,7 @@ let many_samples = (~settings, info: info): option(list(Sample.t)) =>
 let rich_content =
     (
       ~settings,
+      ~editor_active,
       ~exp=?,
       ~scope="",
       ~preview=false,
@@ -2267,6 +2234,7 @@ let rich_content =
       renderer.render_model(
         preview ? renderer.empty_model : pm,
         ~scope,
+        ~editor_active,
         ~info,
         ~exp,
         ~view_seg,
@@ -2484,20 +2452,6 @@ module M: Projector = {
       Settings.version := Settings.version^ + 1;
       FocusEffect.schedule(info.id);
       set_drawer_mode(model, info, b);
-    | ToggleDropdown(did) =>
-      Settings.set_open_dropdown(
-        Settings.open_dropdown^ == Some(did) ? None : Some(did),
-      );
-      {
-        ...model,
-        dropdown_redraw: model.dropdown_redraw + 1,
-      };
-    | SetDropdown(o) =>
-      Settings.set_open_dropdown(o);
-      {
-        ...model,
-        dropdown_redraw: model.dropdown_redraw + 1,
-      };
     | ResetSettings =>
       Settings.reset_mode();
       SampleLength.reset();
@@ -2568,6 +2522,7 @@ module M: Projector = {
         ~sort,
         ~model,
         ~indicated=status.indication != None,
+        ~editor_active=status.editor_active,
       );
     let drawer = model.drawer_mode;
     let offside_main =
@@ -2602,6 +2557,7 @@ module M: Projector = {
     let rich_of = (~exp=?, ~scope=?, ~preview=?, ()) =>
       rich_content(
         ~settings,
+        ~editor_active=status.editor_active,
         ~exp?,
         ~scope?,
         ~preview?,

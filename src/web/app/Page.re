@@ -320,6 +320,12 @@ module Update = {
         },
       }
       |> return_quiet
+    | Redraw =>
+      {
+        ...model,
+        globals: model.globals,
+      }
+      |> return_quiet
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
       Export.import_all(
@@ -1104,6 +1110,7 @@ module View = {
      * update global Settings call out through these refs */
     Haz3lcore.ProbeProj.Settings.on_sticky_toggle :=
       (() => inject(Globals(Set(SampleStickyInPlace))));
+    OpenMenu.redraw := (() => inject(Globals(Redraw)));
     let cursor =
       Selection.get_cursor_info(~inject, ~selection=model.selection, model);
     NinjaKeys.initialize(

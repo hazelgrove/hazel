@@ -8,6 +8,7 @@ module ViewCache: {
     elaborated: option(Language.Exp.t),
     core_settings: Language.CoreSettings.t,
     settings_version: int,
+    open_menu: option((string, Util.Menu.state)),
     status: Haz3lcore.ProjectorBase.View.status,
     model: string,
     view: Haz3lcore.ProjectorBase.View.t,

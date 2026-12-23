@@ -130,6 +130,7 @@ let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) => {
     status: {
       kind: p.kind,
       sort: Exp,
+      editor_active: true,
       indication: None,
       selected: false,
       error: false,

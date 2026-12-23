@@ -193,6 +193,7 @@ module Hand = {
 let render =
     (
       ~scope as _: string,
+      ~editor_active as _: bool,
       ~info: info,
       ~exp as _: Exp.t,
       ~value: value,
