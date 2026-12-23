@@ -45,6 +45,7 @@ let regrout_affix:
   (Util.Direction.t, t, Nib.Shape.t) => (Trim.t, Nib.Shape.t, t);
 let split_by_matching: (Util.Id.t, t) => Util.Aba.t(t, Tile.t);
 let inner_regrout: list(t) => list(t);
+let settle_children: (Mold.t, list(int), list(t)) => list(t);
 let reassemble: Tile.segment => t;
 let presplit_orphans: t => t;
 let rescan: t => t;

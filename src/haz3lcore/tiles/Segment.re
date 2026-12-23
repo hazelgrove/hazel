@@ -223,6 +223,8 @@ let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t) =>
   | Sig => remold_sig(shape, seg)
   | MPat => remold_mpat(shape, seg)
   }
+/* A child is remolded only when its sort changes: whoever puts a form together
+   has molded what is now inside it for that form (see settle_children). */
 and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
   open OptUtil.Syntax;
   incr(tiles_remolded);
@@ -260,31 +262,6 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
     };
   let remolded_mold = Tile.mold(remolded);
   let orig_mold = Tile.mold(t);
-  /* A kid is revisited when its expected sort changes, and also when it
-     carries a mold left over from another context: the Any fallback (the
-     `| y =>` of a `case` typed after an unfinished `fun `, whose own kids
-     would else stay patterns), or a module/signature separator where neither
-     belongs (the `;` of `1 : { (9; 8) }`, molded while typing inside the
-     braces; only signatures need this one). Remolding every kid instead
-     costs ~4x in the editor parser; these two are what goes stale. */
-  let has_stale_mold = (expected: Sort.t, child: t) =>
-    List.exists(
-      ~f=
-        (p: Piece.t) =>
-          switch (p) {
-          | Tile(kid) =>
-            let is = Sort.equal(kid.sort);
-            let expects = Sort.equal(expected);
-            is(Sort.Any)
-            || (is(Mod) || is(Sig))
-            && !expects(Mod)
-            && !expects(Sig);
-          | Grout(_)
-          | Secondary(_)
-          | Projector(_) => false
-          },
-      child,
-    );
   let children =
     List.fold_right(
       ~f=
@@ -293,7 +270,6 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
             if (l + 1 == r) {
               let expected = List.nth_exn(remolded_mold.in_, l);
               Sort.equal(List.nth_exn(orig_mold.in_, l), expected)
-              && !has_stale_mold(expected, child)
                 ? child : remold(child, expected);
             } else {
               child;
@@ -991,6 +967,20 @@ let split_by_matching = (id: Id.t): (t => Aba.t(t, Tile.t)) =>
 let inner_regrout = (children: list(t)): list(t) =>
   List.map(~f=regrout((Nib.Shape.concave(), Nib.Shape.concave())), children);
 
+/* The children of a form just put together from loose pieces. Each was molded
+   as what followed the piece before it, or as what stood somewhere else
+   altogether, and is remolded for its place in the form: the `f(1)` of
+   `let x = f(1) in x` was a pattern's while `l` was missing. `shards` are the
+   form's shards that have the children between them. */
+let settle_children =
+    (mold: Mold.t, shards: list(int), children: list(t)): list(t) =>
+  children
+  |> List.mapi(~f=(i, child) => {
+       let (_, r) = Mold.nibs(~index=List.nth_exn(shards, i), mold);
+       remold(child, r.sort);
+     })
+  |> inner_regrout;
+
 let rec reassemble = (seg: t): t =>
   switch (incomplete_tiles(seg)) {
   | [] => seg
@@ -1000,7 +990,11 @@ let rec reassemble = (seg: t): t =>
     | Some((seg_l, match, seg_r)) =>
       let t = Tile.reassemble(match);
       let children = List.map(~f=reassemble, t.children);
-      let children = inner_regrout(children);
+      let children =
+        switch (Aba.get_as(match)) {
+        | [_] => inner_regrout(children)
+        | _ => settle_children(Tile.mold(t), t.shards, children)
+        };
       let p =
         Tile.to_piece({
           ...t,

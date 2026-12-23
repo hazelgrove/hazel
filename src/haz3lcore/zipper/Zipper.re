@@ -100,11 +100,11 @@ let rescan_parent_shards = (z: t): t => {
 
   /* Try converting sibs against target ancestor's missing shards.
    * If conversion happens, absorb converted shards into the target
-   * ancestor using reassemble_parent-style logic. Returns updated
-   * (sibs, target) or None if no conversion happened. */
+   * ancestor (Relatives.absorb). Returns the updated
+   * (target, sibs) or None if no conversion happened. */
   let try_absorb =
       (sibs: Siblings.t, target: Ancestor.t)
-      : option((Siblings.t, Ancestor.t)) => {
+      : option((Ancestor.t, Siblings.t)) => {
     let missing = ancestor_missing(target);
     if (List.is_empty(missing)) {
       None;
@@ -115,50 +115,7 @@ let rescan_parent_shards = (z: t): t => {
       if (new_sibs == sibs) {
         None;
       } else {
-        /* Absorb converted shards into target using split_by_matching */
-        let flatten_match =
-          Aba.fold_right(
-            (t: Tile.t, kid, (shards, kids)) =>
-              Aba.mk(t.shards @ shards, t.children @ [kid, ...kids]),
-            (t: Tile.t) => Aba.mk(t.shards, t.children),
-          );
-        let (l_match, r_match) =
-          new_sibs
-          |> Siblings.split_by_matching(target.Ancestor.id)
-          |> Tuple2.map(~f=Aba.trim);
-        let (target, new_l) =
-          switch (l_match) {
-          | None => (target, fst(new_sibs))
-          | Some((outer_l, match_l, inner_l)) =>
-            let (shards_l, kids_l) = flatten_match(match_l);
-            let target = {
-              ...target,
-              shards: target.shards |> Tuple2.map_fst(~f=ss => ss @ shards_l),
-              children:
-                target.children
-                |> Tuple2.map_fst(~f=kids =>
-                     Segment.inner_regrout(kids @ [outer_l, ...kids_l])
-                   ),
-            };
-            (target, inner_l);
-          };
-        let (target, new_r) =
-          switch (r_match) {
-          | None => (target, snd(new_sibs))
-          | Some((inner_r, match_r, outer_r)) =>
-            let (shards_r, kids_r) = flatten_match(match_r);
-            let target = {
-              ...target,
-              shards: target.shards |> Tuple2.map_snd(~f=ss => shards_r @ ss),
-              children:
-                target.children
-                |> Tuple2.map_snd(~f=kids =>
-                     Segment.inner_regrout([outer_r, ...kids_r] @ kids)
-                   ),
-            };
-            (target, inner_r);
-          };
-        Some(((new_l, new_r), target));
+        Relatives.absorb(target, new_sibs);
       };
     };
   };
@@ -177,7 +134,7 @@ let rescan_parent_shards = (z: t): t => {
       | [(parent, parent_sibs), ...rest_tail] =>
         switch (try_absorb(sibs, parent)) {
         | None => [(a, sibs), (parent, parent_sibs), ...rest_tail]
-        | Some((new_sibs, new_parent)) => [
+        | Some((new_parent, new_sibs)) => [
             (a, new_sibs),
             (new_parent, parent_sibs),
             ...rest_tail,
@@ -193,7 +150,7 @@ let rescan_parent_shards = (z: t): t => {
     | [(a, a_sibs), ...rest] =>
       switch (try_absorb(z.relatives.siblings, a)) {
       | None => (z.relatives.siblings, ancestors)
-      | Some((new_sibs, new_a)) => (new_sibs, [(new_a, a_sibs), ...rest])
+      | Some((new_a, new_sibs)) => (new_sibs, [(new_a, a_sibs), ...rest])
       }
     };
 

@@ -275,56 +275,71 @@ let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
 let settle = (~was: Ancestors.t, ~root, d: Direction.t, rs: t): t =>
   remold_ancestors(~was, rs, root) |> remold(_, root) |> regrout(d);
 
+/* Mold the children of an ancestor just put together for their places in it. */
+let settle_ancestor = (a: Ancestor.t): Ancestor.t => {
+  let settle = Segment.settle_children(Ancestor.mold(a));
+  let (shards_l, shards_r) = a.shards;
+  let (kids_l, kids_r) = a.children;
+  {
+    ...a,
+    children: (settle(shards_l, kids_l), settle(shards_r, kids_r)),
+  };
+};
+
+/* Move the shards of `a` that stand among the text inside it, and what is
+ * beyond them, into `a`. None if there are none. */
+let absorb =
+    (a: Ancestor.t, sibs: Siblings.t): option((Ancestor.t, Siblings.t)) => {
+  let flatten_match =
+    Aba.fold_right(
+      (t: Tile.t, kid, (shards, kids)) =>
+        Aba.mk(t.shards @ shards, t.children @ [kid, ...kids]),
+      (t: Tile.t) => Aba.mk(t.shards, t.children),
+    );
+  let (match_l, match_r) =
+    sibs |> Siblings.split_by_matching(a.id) |> Tuple2.map(~f=Aba.trim);
+  let (shards_l, shards_r) = a.shards;
+  let (kids_l, kids_r) = a.children;
+  let (shards_l, kids_l, l) =
+    switch (match_l) {
+    | None => (shards_l, kids_l, fst(sibs))
+    | Some((outer_l, match_l, inner_l)) =>
+      let (shards, kids) = flatten_match(match_l);
+      (shards_l @ shards, kids_l @ [outer_l, ...kids], inner_l);
+    };
+  let (shards_r, kids_r, r) =
+    switch (match_r) {
+    | None => (shards_r, kids_r, snd(sibs))
+    | Some((inner_r, match_r, outer_r)) =>
+      let (shards, kids) = flatten_match(match_r);
+      (shards @ shards_r, kids @ [outer_r, ...kids_r], inner_r);
+    };
+  switch (match_l, match_r) {
+  | (None, None) => None
+  | (Some(_), _)
+  | (_, Some(_)) =>
+    Some((
+      settle_ancestor({
+        ...a,
+        shards: (shards_l, shards_r),
+        children: (kids_l, kids_r),
+      }),
+      (l, r),
+    ))
+  };
+};
+
 let reassemble_parent = (rs: t): t =>
   switch (rs.ancestors) {
   | [] => rs
   | [(a, sibs), ...ancs] =>
-    let (l, r) =
-      rs.siblings
-      |> Siblings.split_by_matching(a.id)
-      |> Tuple2.map(~f=Aba.trim);
-    let flatten_match =
-      Aba.fold_right(
-        (t: Tile.t, kid, (shards, kids)) =>
-          Aba.mk(t.shards @ shards, t.children @ [kid, ...kids]),
-        (t: Tile.t) => Aba.mk(t.shards, t.children),
-      );
-    let (a, l) =
-      switch (l) {
-      | None => (a, fst(rs.siblings))
-      | Some((outer_l, match_l, inner_l)) =>
-        let (shards_l, kids_l) = flatten_match(match_l);
-        let a = {
-          ...a,
-          shards: a.shards |> Tuple2.map_fst(~f=ss => ss @ shards_l),
-          children:
-            a.children
-            |> Tuple2.map_fst(~f=kids =>
-                 Segment.inner_regrout(kids @ [outer_l, ...kids_l])
-               ),
-        };
-        (a, inner_l);
-      };
-    let (a, r) =
-      switch (r) {
-      | None => (a, snd(rs.siblings))
-      | Some((inner_r, match_r, outer_r)) =>
-        let (shards_r, kids_r) = flatten_match(match_r);
-        let a = {
-          ...a,
-          shards: a.shards |> Tuple2.map_snd(~f=ss => shards_r @ ss),
-          children:
-            a.children
-            |> Tuple2.map_snd(~f=kids =>
-                 Segment.inner_regrout([outer_r, ...kids_r] @ kids)
-               ),
-        };
-        (a, inner_r);
-      };
-    {
-      siblings: (l, r),
-      ancestors: [(a, sibs), ...ancs],
-    };
+    switch (absorb(a, rs.siblings)) {
+    | None => rs
+    | Some((a, siblings)) => {
+        siblings,
+        ancestors: [(a, sibs), ...ancs],
+      }
+    }
   };
 
 let reassemble_siblings = (rs: t) => {
@@ -364,10 +379,13 @@ let reassemble = (rs: t): t => {
             ...rs,
             siblings: (outer_l, outer_r),
           });
-        let ancestors = [
-          (Ancestor.reassemble(match_l, match_r), rs.siblings),
-          ...rs.ancestors,
-        ];
+        /* Both sides are put together already. Only if their shards were
+           remolded apart can the right side have other sorts inside it. */
+        let a = Ancestor.reassemble(match_l, match_r);
+        let a =
+          Mold.equal(Ancestor.mold(a), Tile.mold(Aba.hd(match_r)))
+            ? a : settle_ancestor(a);
+        let ancestors = [(a, rs.siblings), ...rs.ancestors];
         let siblings = (inner_l, inner_r);
         {
           ancestors,

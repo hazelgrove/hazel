@@ -468,6 +468,7 @@ let accept_candidate =
       ~base_scope: Relatives.t,
       ~candidate_siblings: Siblings.t,
       ~outer_ancestors: Ancestors.t,
+      ~root: Sort.t,
       z: t,
     )
     : t => {
@@ -495,15 +496,18 @@ let accept_candidate =
   let candidate_stats = stats_of(~anchors, Relatives.zip(local_relatives));
   if (should_accept_repair(base_stats, candidate_stats)) {
     {
-      /* Reassembly only regrouts tile children (Segment.inner_regrout); the
-         sibling level must be regrouted here. Otherwise, when reassociation
-         absorbs a sibling that was serving as an operand (e.g. an `in`
-         monotile that was the outer let's body) into a form as a shard, the
-         siblings are left nonconvex and Segment.skel crashes downstream. */
+      /* Reassembly only settles tile children (Segment.settle_children); the
+         levels around the caret must be settled here. Otherwise, when
+         reassociation absorbs a sibling that was serving as an operand (e.g.
+         an `in` monotile that was the outer let's body) into a form as a
+         shard, what follows keeps the molds it had, and the siblings are left
+         nonconvex and Segment.skel crashes downstream. */
 
       ...z,
       relatives:
-        Relatives.regrout(
+        Relatives.settle(
+          ~was=outer_ancestors,
+          ~root,
           Left,
           {
             siblings: local_relatives.siblings,
@@ -578,7 +582,7 @@ let flatten_to_depth =
    an incomplete tile reachable through a bounded number of ancestor
    generations) cheaply. Returns z UNCHANGED (physically) when it finds no
    local request to act on or when no candidate improves on the base. */
-let go_request = (z: t): t =>
+let go_request = (~root, z: t): t =>
   switch (request_of_relatives(z.relatives)) {
   | None => z
   | Some(request) =>
@@ -619,6 +623,7 @@ let go_request = (z: t): t =>
         ~base_scope,
         ~candidate_siblings=siblings,
         ~outer_ancestors,
+        ~root,
         z,
       );
     } else {
@@ -636,6 +641,7 @@ let go_request = (z: t): t =>
           ~base_scope,
           ~candidate_siblings=siblings,
           ~outer_ancestors=z.relatives.ancestors,
+          ~root,
           z,
         );
       };
@@ -660,7 +666,7 @@ let max_repair_depth = 32;
    typical fire is proportional to the local nesting context that actually held
    the match — not the whole document. A non-matching orphan rejects at every
    depth and falls through (capped at max_repair_depth), leaving z unchanged. */
-let flatten_and_repair = (z: t): t => {
+let flatten_and_repair = (~root, z: t): t => {
   let limit = min(List.length(z.relatives.ancestors), max_repair_depth);
   let rec ascend = (depth: int): t =>
     if (depth > limit) {
@@ -678,6 +684,7 @@ let flatten_and_repair = (z: t): t => {
           },
           ~candidate_siblings,
           ~outer_ancestors,
+          ~root,
           z,
         );
       !phys_equal(result, z) ? result : ascend(depth + 1);
@@ -701,8 +708,8 @@ let flatten_and_repair = (z: t): t => {
    since a pasted leading keyword presents as an ordinary right-missing tile
    indistinguishable from a normal unclosed opener; should_accept_repair still
    rejects any flatten that would not strictly improve completeness. */
-let go_with = (~thorough: bool, z: t): t => {
-  let repaired = go_request(z);
+let go_with = (~thorough: bool, ~root, z: t): t => {
+  let repaired = go_request(~root, z);
   if (!phys_equal(repaired, z)) {
     repaired;
   } else {
@@ -710,12 +717,12 @@ let go_with = (~thorough: bool, z: t): t => {
       thorough
         ? has_incomplete_multi_deep(Relatives.zip(z.relatives))
         : siblings_have_orphaned_trailing_shard(z.relatives.siblings);
-    needs_repair ? flatten_and_repair(z) : z;
+    needs_repair ? flatten_and_repair(~root, z) : z;
   };
 };
 
-let go = (z: t): t => go_with(~thorough=false, z);
+let go = (~root, z: t): t => go_with(~thorough=false, ~root, z);
 
 /* Thorough variant for Paste (a rare bulk edit): admits a full-relatives scan
    for incomplete forms left anywhere in the pasted region. */
-let go_thorough = (z: t): t => go_with(~thorough=true, z);
+let go_thorough = (~root, z: t): t => go_with(~thorough=true, ~root, z);
