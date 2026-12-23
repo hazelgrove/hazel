@@ -1297,6 +1297,133 @@ let tests = (
       },
     ),
     test_case(
+      "the rows reserved in the code follow the drawer drawn",
+      `Quick,
+      () => {
+        /* ten cards, which are four rows as cards and twelve as text; then a
+           number */
+        let hand = G.list_lit(List.init(10, ~f=_ => card));
+        let info = probe([hand, G.int(42)]);
+        let dynamics = Option.value_exn(info.dynamics);
+        /* a program of one number, with the probe on it */
+        let program =
+          Zipper.unzip([
+            Tile({
+              id: info.id,
+              form: Tok("1"),
+              sort: Exp,
+              shards: [0],
+              children: [],
+            }),
+          ]);
+        let with_probe = (~focus, ~model, z: Zipper.t): Zipper.t => {
+          ...z,
+          refractors: {
+            ...z.refractors,
+            sample_focus: focus,
+            manuals: [
+              (
+                info.id,
+                {
+                  kind: Probe,
+                  model:
+                    Sexp.to_string(ProbeProj.sexp_of_probe_model(model)),
+                },
+              ),
+            ],
+          },
+        };
+        let statics = Id.Map.singleton(info.id, statics);
+        let samples = Id.Map.singleton(info.id, dynamics.samples);
+        let first = dynamics.sample_focus;
+        let second =
+          (probe(~focus=1, [hand, G.int(42)]).dynamics |> Option.value_exn).
+            sample_focus;
+        let open_ = read(model_of("drawer"));
+        let calculate = (z, syntax) =>
+          CachedSyntax.calculate(z, statics, samples, syntax);
+        let rows = (syntax: CachedSyntax.t) =>
+          Id.Map.find(syntax.refractor_rows, info.id)
+          |> Option.value(~default=0);
+        in_window(
+          Single,
+          () => {
+            let z = with_probe(~focus=first, ~model=open_, program);
+            let syntax =
+              CachedSyntax.mk(~info_map=statics, ~dyn_map=samples, z);
+            check(int, "cards", 4, rows(syntax));
+            /* a key that changes nothing here: the focus made anew, equal */
+            let same =
+              calculate(
+                {
+                  ...z,
+                  refractors: {
+                    ...z.refractors,
+                    sample_focus: {
+                      ...first,
+                      index: first.index,
+                    },
+                  },
+                },
+                syntax,
+              );
+            check(bool, "nothing to do", true, phys_equal(same, syntax));
+            /* the editor goes through its probes at each action */
+            let editor = (state: Editor.t) =>
+              Editor.Update.calculate(
+                ~settings=CoreSettings.on,
+                ~autoprobe_mode=Off,
+                ~is_edited=false,
+                {
+                  ...CachedStatics.empty,
+                  info_map: statics,
+                },
+                samples,
+                state,
+              );
+            let once = editor(Editor.Model.mk(z, ~root=Exp));
+            let twice = editor(once);
+            check(int, "in the editor", 4, rows(once.syntax));
+            check(
+              bool,
+              "no work for a key that changes nothing",
+              true,
+              phys_equal(once.syntax, twice.syntax),
+            );
+            let moved = {
+              ...z,
+              refractors: {
+                ...z.refractors,
+                sample_focus: second,
+              },
+            };
+            let syntax = calculate(moved, syntax);
+            check(int, "the focus moves to the number", 1, rows(syntax));
+            let syntax = calculate(z, syntax);
+            check(int, "and back", 4, rows(syntax));
+            ProbeProj.Settings.go(ToggleAutoRichDefault);
+            let syntax = calculate(z, syntax);
+            check(int, "rich views off", 12, rows(syntax));
+            ProbeProj.Settings.go(SetWindow(Many));
+            let syntax = calculate(moved, syntax);
+            check(int, "Many: the tallest", 12, rows(syntax));
+            let pinned = {
+              ...z,
+              refractors: {
+                ...z.refractors,
+                sample_focus: {
+                  ...second,
+                  pinned_stack: Some(second.call_stack),
+                },
+              },
+            };
+            let syntax = calculate(pinned, syntax);
+            check(int, "a pin hides the cards", 1, rows(syntax));
+          },
+        );
+      },
+    ),
+    test_case(
       "Shift+Esc resets the probe and the focus at once",
       `Quick,
       () => {

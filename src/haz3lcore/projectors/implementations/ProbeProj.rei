@@ -159,6 +159,33 @@ module DrawerHeight: {
   /* The drag with the pointer at `y` and the drawer's top at `top`. */
   let drag_to: (drag, ~y: float, ~top: float, ~row_height: float) => drag;
 };
+/* All that the rows reserved for a drawer depend on: see ProbeProj.re. */
+type sources('models) = {
+  models: 'models,
+  statics: Language.Statics.Map.t,
+  dynamics: Language.Dynamics.Map.t,
+  elaborated: option(Language.Exp.t),
+  focus: Language.Sample.Focus.t,
+  settings: Settings.settings,
+  settings_version: int,
+};
+/* As they are now. */
+let sources:
+  (
+    ~models: 'models,
+    ~statics: Language.Statics.Map.t,
+    ~dynamics: Language.Dynamics.Map.t,
+    ~elaborated: option(Language.Exp.t),
+    ~focus: Language.Sample.Focus.t
+  ) =>
+  sources('models);
+let same_sources:
+  (
+    ~same_models: ('models, 'models) => bool,
+    sources('models),
+    sources('models)
+  ) =>
+  bool;
 let cursor_clss:
   (
     ~settings: Settings.settings,

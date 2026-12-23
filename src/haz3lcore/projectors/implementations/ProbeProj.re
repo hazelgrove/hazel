@@ -2612,6 +2612,45 @@ type drawer = {
   focused: option((Sample.t, drawn)),
 };
 
+/* All that drawer_of depends on, and so the rows reserved for drawers in the
+   code, which are found apart from drawing them. Whoever keeps those rows
+   keeps this with them, and finds them anew when it differs. `models` has the
+   probes with their models, however those are kept. */
+type sources('models) = {
+  models: 'models,
+  statics: Statics.Map.t,
+  dynamics: Dynamics.Map.t,
+  elaborated: option(Exp.t),
+  /* with the pin */
+  focus: Sample.Focus.t,
+  settings,
+  /* also counts changes of what else Settings has: which samples Many mode
+     shows of more than it has room for */
+  settings_version: int,
+};
+
+let sources =
+    (~models, ~statics, ~dynamics, ~elaborated, ~focus): sources('models) => {
+  models,
+  statics,
+  dynamics,
+  elaborated,
+  focus,
+  settings: Settings.s^,
+  settings_version: Settings.version^,
+};
+
+/* By identity where a change makes a new one: this is asked at each key. */
+let same_sources =
+    (~same_models, a: sources('models), b: sources('models)): bool =>
+  same_models(a.models, b.models)
+  && phys_equal(a.statics, b.statics)
+  && phys_equal(a.dynamics, b.dynamics)
+  && Option.equal(phys_equal, a.elaborated, b.elaborated)
+  && (phys_equal(a.focus, b.focus) || Sample.Focus.equal(a.focus, b.focus))
+  && phys_equal(a.settings, b.settings)
+  && a.settings_version == b.settings_version;
+
 let drawer_of = (model: probe_model, info: info): drawer => {
   let settings = Settings.s^;
   let sort = probed_sort(info);

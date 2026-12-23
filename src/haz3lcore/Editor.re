@@ -210,7 +210,7 @@ module Update = {
       };
 
     /* 2. Recalculate syntax cache. `CachedSyntax.calculate` detects
-     * input changes (info_map/dyn_map/elaborated refs) and chooses
+     * input changes (its `sources`) and chooses
      * between full `mk`, shape-only refresh, or cheap selection-only
      * update — so callers don't need to plumb "statics changed" signals. */
     let syntax = is_edited ? CachedSyntax.mark_old(syntax) : syntax;
@@ -262,6 +262,17 @@ module Update = {
           z,
         );
       };
+
+    /* 5. Those can have moved the sample focus or placed probes, and the view
+     * draws the drawers as they are now. */
+    let syntax =
+      CachedSyntax.calculate(
+        zipper,
+        statics.info_map,
+        new_dynamics,
+        ~elaborated=Some(statics.elaborated),
+        syntax,
+      );
 
     Model.{
       root,
