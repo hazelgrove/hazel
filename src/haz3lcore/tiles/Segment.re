@@ -1131,13 +1131,15 @@ let rescan = (seg: t): t => {
               [converted, ...go(~frame, ~stack, tl)];
             | Some(_)
             | None =>
-              if (!Tile.is_complete(t)) {
-                /* Unmatched singleton incomplete tile: push its
-                 * right-missing shards as a new frame */
+              /* Unmatched singleton incomplete tile: push its
+               * right-missing shards as a new frame. A last shard misses
+               * none, and must not hide the frame below: `end` is still the
+               * `test`'s in `test 1) end`. */
+              switch (missing_entries(t)) {
+              | [] => [hd, ...go(~frame, ~stack, tl)]
+              | [_, ..._] =>
                 let new_frame = mk_frame(t);
                 [hd, ...go(~frame=new_frame, ~stack=[frame, ...stack], tl)];
-              } else {
-                [hd, ...go(~frame, ~stack, tl)];
               }
             };
           } else if (!Tile.is_complete(t)) {
