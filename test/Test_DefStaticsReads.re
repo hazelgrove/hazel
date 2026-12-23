@@ -332,6 +332,55 @@ let edits = [
       (1, 1),
     ),
   ),
+  /* hidden types, and names that stand for a module */
+  edit_case(
+    "the module a name stands for",
+    same_as_fresh(
+      ~at=`Last,
+      "type S = { type T; let x : T } in module A : S = { type T = Int; let x = 1 } in module O : S = { type T = Int; let x = 2 } in module C = A in module B = C in let y : A.T = B.x in y",
+      "C",
+      "O",
+      (0, 1),
+    ),
+  ),
+  edit_case(
+    "a type that a signature shows, hidden",
+    same_as_fresh(
+      ~at=`Last,
+      "type Shown = { type T = Int; let x : T } in type Hidden = { type T; let x : T } in module A : Shown = { type T = Int; let x = 1 } in let y : Int = A.x in y",
+      "Shown",
+      "Hidden",
+      (0, 1),
+    ),
+  ),
+  edit_case(
+    "a type that a signature hides, shown",
+    same_as_fresh(
+      ~at=`Last,
+      "type Shown = { type T = Int; let x : T } in type Hidden = { type T; let x : T } in module A : Hidden = { type T = Int; let x = 1 } in let y : Int = A.x in y",
+      "Hidden",
+      "Shown",
+      (1, 0),
+    ),
+  ),
+  edit_case(
+    "a hidden type's definition, for the members of that type",
+    same_as_fresh(
+      "module A : { type T; let x : T } = { type T = Int; let x = 1 } in A.x",
+      "Int",
+      "Bool",
+      (0, 1),
+    ),
+  ),
+  edit_case(
+    "a hidden type's definition declared again below a member of it",
+    same_as_fresh(
+      "module A : { type T; let x : T } = { type U = Bool; let x = 1; type T = Int } in A.x",
+      "U",
+      "T",
+      (0, 0),
+    ),
+  ),
   edit_case(
     "a hidden type without the argument it takes",
     same_as_fresh(
@@ -385,6 +434,93 @@ let counts = [
       "Int",
       "Bool",
       (0, 1),
+    ),
+  ),
+];
+
+/* What hiding is for: another definition of a hidden type, and only the module
+   it is in is checked again, of its members the ones that mention the type.
+   [checked] items are, the module and the members of modules counted; every
+   top-level item but [item] is as it was. */
+let only_inside = (~item=0, src, needle, repl, ~checked, ()) => {
+  let calc = (~prev=?, seg) =>
+    DefStatics.calc(~settings, ~prev?, MakeTerm.Incr.term_of(seg));
+  let seg = CorpusUtil.seg_of(src);
+  let before = calc(seg);
+  check(
+    int,
+    "errors before",
+    0,
+    List.length(DefStatics.all_error_ids(before)),
+  );
+  let after = calc(~prev=before, edited(~at=`Last, needle, repl, seg));
+  check(int, "items checked", checked, DefStatics.last_analyzed^);
+  let changed =
+    List.zip_exn(before.items, after.items)
+    |> List.filter_mapi(~f=(i, (a: DefStatics.item, b: DefStatics.item)) =>
+         phys_equal(a.d_map, b.d_map) ? None : Some(i)
+       );
+  check(list(int), "top-level items checked", [item], changed);
+};
+let counter = "module A : { type T; let start : T; let next : T -> T; let n : Int } = { type T = Int; let start : T = ?; let next = fun (z : T) -> z; let n = 1 } in ";
+let inside = [
+  edit_case(
+    "a hidden type's definition: uses of the type and of values",
+    only_inside(
+      ~checked=4,
+      counter
+      ++ "let y : A.T = A.next(A.start) in type U = A.T in let z : U = y in z",
+      "Int",
+      "Bool",
+    ),
+  ),
+  edit_case(
+    "a hidden type's definition: another name for the module",
+    only_inside(
+      ~checked=4,
+      counter
+      ++ "module B = A in let y : A.T = B.start in module C : { type T = B.T } = { type T = A.T } in let z : C.T = y in z",
+      "Int",
+      "Bool",
+    ),
+  ),
+  edit_case(
+    "a hidden type's definition: a function on modules",
+    only_inside(
+      ~checked=4,
+      counter
+      ++ "let f = fun (m : { type T; let start : T }) -> m.start in let y = f(A : { type T; let start : T }) in let g = fun (z : A.T) -> z in (y, g(A.start))",
+      "Int",
+      "Bool",
+    ),
+  ),
+  edit_case(
+    "a hidden type's definition: with a parameter",
+    only_inside(
+      ~checked=3,
+      "module A : { type F(a); let x : F(Int); let n : Int } = { type F(a) = (a, Bool); let x : F(Int) = ?; let n = 1 } in let y : A.F(Int) = A.x in y",
+      "Bool",
+      "String",
+    ),
+  ),
+  /* a name for the module inside another, a recursive family that takes the
+     hidden type, and a use that needs both */
+  edit_case(
+    "a hidden type's definition: a recursive family of a module",
+    only_inside(
+      ~checked=3,
+      "module A : { type T; let start : T } = { type T = String; let start : T = ? } in module P = { module Inner = A; type Box(a, b) = + E + K(a, Box(a, b)) } in let b : P.Box(A.T, Int) = K(P.Inner.start, E) in (b : P.Box(P.Inner.T, Bool))",
+      "String",
+      "Float",
+    ),
+  ),
+  edit_case(
+    "a hidden type's definition: in a module of a module",
+    only_inside(
+      ~checked=4,
+      "module P = { module A : { type T; let x : T } = { type T = Bool; let x : T = ? }; let y : A.T = A.x; type F(a) = (a, A.T) } in let z : P.F(P.A.T) = (P.y, P.A.x) in z",
+      "Bool",
+      "String",
     ),
   ),
 ];
@@ -565,6 +701,52 @@ let entries_differ = () => {
     ~f=((what, entry)) =>
     check(bool, what, false, same(entry))
   );
+  let entry: Ctx.var_entry = {
+    name: TyVar.of_written("B"),
+    id: Id.mk(),
+    typ: Typ.temp(Atom(Int)),
+    custom_statics: None,
+    stands_for: Some(Typ.temp(Var(TyVar.of_written("A")))),
+  };
+  let ctx = entry => Ctx.of_entries([VarEntry(entry)]);
+  let base = ctx(entry);
+  let (_, reads) = Ctx.recording(base, () => Ctx.lookup_var(base, "B"));
+  let same = entry => Ctx.same_answers(ctx(entry), reads);
+  check(bool, "the same", true, same(entry));
+  List.iter(
+    [
+      (
+        "its type",
+        {
+          ...entry,
+          typ: Typ.temp(Atom(Bool)),
+        },
+      ),
+      (
+        "the module it stands for",
+        {
+          ...entry,
+          stands_for: Some(Typ.temp(Var(TyVar.of_written("O")))),
+        },
+      ),
+      (
+        "that it stands for one",
+        {
+          ...entry,
+          stands_for: None,
+        },
+      ),
+      (
+        "its binder",
+        {
+          ...entry,
+          id: Id.mk(),
+        },
+      ),
+    ],
+    ~f=((what, entry)) =>
+    check(bool, what, false, same(entry))
+  );
 };
 
 /* === random sessions of edits === */
@@ -657,7 +839,7 @@ let sessions = (~poison, from, upto, ()) => {
 };
 
 let tests = [
-  ("DefStaticsReads", edits @ counts),
+  ("DefStaticsReads", edits @ counts @ inside),
   (
     "DefStaticsReads.Complete",
     [
