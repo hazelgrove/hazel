@@ -200,9 +200,8 @@ let exercise : Exercise.t =
                 65120000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
                 \"))))(Grout((id fe110000-0000-4000-894f-7eb1f01610a1)(shape \
                 Convex))))))(ancestors())))(caret \
-                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                -1)(pinned_stack())(indicated_call())(time())(seq \
-                0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text =
                "let snoc = fun (t, h) ->\n\
                \  case t\n\
@@ -225,9 +224,8 @@ let exercise : Exercise.t =
                 false)))(relatives((siblings(()((Grout((id \
                 fb110000-0000-4000-894f-7eb1f01610a1)(shape \
                 Convex))))))(ancestors())))(caret \
-                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                -1)(pinned_stack())(indicated_call())(time())(seq \
-                0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text = "\194\191\n";
            };
          theorem =
@@ -282,9 +280,8 @@ let exercise : Exercise.t =
                 fa110000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
                 \"))))(Grout((id f9110000-0000-4000-894f-7eb1f01610a1)(shape \
                 Convex))))))(ancestors())))(caret \
-                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                -1)(pinned_stack())(indicated_call())(time())(seq \
-                0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text =
                "theorem rev_rev =\n\
                \  forall xs:[Int] -> rev(rev(xs)) == xs\n\

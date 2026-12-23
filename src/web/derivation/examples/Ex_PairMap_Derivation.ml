@@ -20,9 +20,8 @@ let exercise : DerivationExercise.spec =
              7d140000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
              \"))))(Grout((id 7c140000-0000-4000-894f-7eb1f01610a1)(shape \
              Convex))))))(ancestors())))(caret \
-             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-             -1)(pinned_stack())(indicated_call())(time())(seq \
-             0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+             -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
           backup_text = " \194\191\n";
         };
       setup =
@@ -155,9 +154,8 @@ let exercise : DerivationExercise.spec =
              7b140000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\"\\n\"))))(Grout((id \
              7a140000-0000-4000-894f-7eb1f01610a1)(shape \
              Convex))))))(ancestors())))(caret \
-             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-             -1)(pinned_stack())(indicated_call())(time())(seq \
-             0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+             -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
           backup_text =
             "let $tau_pm = of_alfa_typ (Bool -> Bool) -> (Bool * Bool) -> \
              (Bool * Bool) end in\n\
@@ -237,9 +235,8 @@ let exercise : DerivationExercise.spec =
                          \"))))(Tile((id \
                          ec130000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                          Bool))(sort(Drv Typ))))))))))))(ancestors())))(caret \
-                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                         -1)(pinned_stack())(indicated_call())(time())(seq \
-                         0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                         -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                       backup_text =
                         "$gamma_pm |- (fun z -> if z then False else True) <= \
                          (Bool -> Bool)\n";
@@ -294,9 +291,8 @@ let exercise : DerivationExercise.spec =
                                \"))))(Tile((id \
                                c9130000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                                Bool))(sort(Drv Typ)))))))(ancestors())))(caret \
-                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                               -1)(pinned_stack())(indicated_call())(time())(seq \
-                               0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                               -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                             backup_text =
                               "$gamma_pmz |- (if z then False else True) <= Bool\n";
                           };
@@ -332,9 +328,8 @@ let exercise : DerivationExercise.spec =
                                      8e130000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                                      Bool))(sort(Drv \
                                      Typ)))))))(ancestors())))(caret \
-                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                                     -1)(pinned_stack())(indicated_call())(time())(seq \
-                                     0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                                     -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                                   backup_text = "$gamma_pmz |- z <= Bool\n";
                                 };
                               rule = Some A_Subsumption;
@@ -373,9 +368,8 @@ let exercise : DerivationExercise.spec =
                                            85130000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                                            Bool))(sort(Drv \
                                            Typ)))))))(ancestors())))(caret \
-                                           Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                                           -1)(pinned_stack())(indicated_call())(time())(seq \
-                                           0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                                           Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                                           -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                                         backup_text =
                                           "$gamma_pmz |- z => Bool\n";
                                       };
@@ -412,9 +406,8 @@ let exercise : DerivationExercise.spec =
                                      a0130000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                                      Bool))(sort(Drv \
                                      Typ)))))))(ancestors())))(caret \
-                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                                     -1)(pinned_stack())(indicated_call())(time())(seq \
-                                     0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                                     -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                                   backup_text = "$gamma_pmz |- False <= Bool\n";
                                 };
                               rule = Some A_Subsumption;
@@ -454,9 +447,8 @@ let exercise : DerivationExercise.spec =
                                            97130000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                                            Bool))(sort(Drv \
                                            Typ)))))))(ancestors())))(caret \
-                                           Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                                           -1)(pinned_stack())(indicated_call())(time())(seq \
-                                           0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                                           Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                                           -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                                         backup_text =
                                           "$gamma_pmz |- False => Bool\n";
                                       };
@@ -493,9 +485,8 @@ let exercise : DerivationExercise.spec =
                                      b2130000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                                      Bool))(sort(Drv \
                                      Typ)))))))(ancestors())))(caret \
-                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                                     -1)(pinned_stack())(indicated_call())(time())(seq \
-                                     0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                                     -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                                   backup_text = "$gamma_pmz |- True <= Bool\n";
                                 };
                               rule = Some A_Subsumption;
@@ -535,9 +526,8 @@ let exercise : DerivationExercise.spec =
                                            a9130000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                                            Bool))(sort(Drv \
                                            Typ)))))))(ancestors())))(caret \
-                                           Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                                           -1)(pinned_stack())(indicated_call())(time())(seq \
-                                           0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                                           Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                                           -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                                         backup_text =
                                           "$gamma_pmz |- True => Bool\n";
                                       };
@@ -638,9 +628,8 @@ let exercise : DerivationExercise.spec =
                          \"))))(Tile((id \
                          24140000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                          Bool))(sort(Drv Typ))))))))))))(ancestors())))(caret \
-                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                         -1)(pinned_stack())(indicated_call())(time())(seq \
-                         0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                         -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                       backup_text =
                         "$gamma_pm |- pairmap (fun z -> if z then False else \
                          True) => (Bool * Bool) -> (Bool * Bool)\n";
@@ -676,9 +665,8 @@ let exercise : DerivationExercise.spec =
                                f6130000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                                $tau_pm))(sort(Drv \
                                Typ)))))))(ancestors())))(caret \
-                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                               -1)(pinned_stack())(indicated_call())(time())(seq \
-                               0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                               -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                             backup_text = "$gamma_pm |- pairmap => $tau_pm\n";
                           };
                         rule = Some S_Var;

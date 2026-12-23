@@ -530,9 +530,10 @@ let p = add(10, _) in
         "of the call p(5)",
         [true],
         List.map(in_call, ~f=(s: Sample.t) =>
-          CallStack.equal(
-            s.call_stack,
-            CallStack.extend(~callee=call.frame, call.syntax_id, []),
+          Option.equal(
+            CallStack.equal,
+            Some(s.call_stack),
+            Sample.call_of(call),
           )
         ),
       );

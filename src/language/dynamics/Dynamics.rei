@@ -1,15 +1,12 @@
 module Info: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
+    /* a probe's samples, all of them */
     samples: list(Sample.t),
-    sample_focus: Sample.Focus.t,
-    pinned_interval: option((int, int)),
-    /* how this line picks a sample when it has none on the sightline */
-    below: Sample.Selection.below,
+    /* what its line shows, and what the others and the focus bar do */
+    line: Shown.line,
+    shown: Shown.t,
   };
-  /* The samples that the pin leaves. */
-  let samples_shown: (option(Util.Id.t), t) => list(Sample.t);
-  let most_aligned_sample: (option(Util.Id.t), t) => option(Sample.t);
 };
 module Map: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

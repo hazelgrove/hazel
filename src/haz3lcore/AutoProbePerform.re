@@ -190,6 +190,7 @@ let update_autoprobe =
       ~mode: AutoProbe.t,
       ~syntax: CachedSyntax.t,
       ~info_map: Statics.Map.t,
+      ~has_focus: Id.t => bool,
       z: Zipper.t,
     )
     : Zipper.t => {
@@ -310,10 +311,7 @@ let update_autoprobe =
       );
     /* A click on a sample brings the caret to its probe: the focus is where
        the user has just put it. */
-    let at_focus =
-      Option.exists(Indicated.index(z), ~f=id =>
-        Sample.Focus.is_on(id, z.refractors.sample_focus)
-      );
+    let at_focus = Option.exists(Indicated.index(z), ~f=has_focus);
     add_new(~set_pending_cursor=!same_code && !at_focus, without_prev)
     |> set_anchors;
   };

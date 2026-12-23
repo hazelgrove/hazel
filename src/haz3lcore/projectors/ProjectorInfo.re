@@ -59,19 +59,6 @@ let utility: ProjectorBase.utility = {
   };
 };
 
-/* The pinned span's step interval, when a sample resolves it. */
-let pinned_interval =
-    (~sample_focus: Sample.Focus.t, dynamics: Dynamics.Map.t)
-    : option((int, int)) =>
-  switch (Sample.Focus.pinned_span(sample_focus)) {
-  | None => None
-  | Some(r) =>
-    Dynamics.Map.lookup(r.probe_id, dynamics)
-    |> Option.value(~default=[])
-    |> List.find(~f=s => Sample.ref_matches(r, s))
-    |> Option.map(~f=(s: Sample.t) => (s.step_start, s.step_end))
-  };
-
 let mk_info =
     (
       p: Piece.projector,
@@ -85,21 +72,18 @@ let mk_info =
   syntax: Piece.unparenthesize(p.syntax),
   statics: Statics.Map.lookup(p.id, statics),
   dynamics:
-    switch (Dynamics.Map.lookup(p.id, dynamics)) {
-    | Some(samples) =>
-      Some({
-        samples,
-        sample_focus,
-        pinned_interval: pinned_interval(~sample_focus, dynamics),
-        below:
-          Sample.Selection.below_of(
-            ~cursor=sample_focus,
-            ~probe_id=p.id,
-            dynamics,
-          ),
-      })
-    | None => None
-    },
+    Dynamics.Map.lookup(p.id, dynamics)
+    |> Option.bind(~f=samples => {
+         let shown = Shown.of_run(sample_focus, dynamics);
+         Shown.line(p.id, shown)
+         |> Option.map(~f=(line): Dynamics.Info.t =>
+              {
+                samples,
+                line,
+                shown,
+              }
+            );
+       }),
   elaborated: {
     let (module P) = ProjectorInit.to_module(p.kind);
     if (P.elaborate_syntax) {

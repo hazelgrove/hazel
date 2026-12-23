@@ -25,38 +25,10 @@ type t = list(frame);
 
 let equal = (a: t, b: t): bool => List.equal(equal_frame, a, b);
 
-/* Also of the same functions, which an edit can change where the calls stay. */
-let equal_with_functions = (a: t, b: t): bool =>
-  List.equal(
-    (f, g) =>
-      equal_frame(f, g)
-      && Option.equal(Id.equal, f.fn_def_id, g.fn_def_id)
-      && Option.equal(String.equal, f.name, g.name),
-    a,
-    b,
-  );
-
 /* Project a call stack to ids. Prefer `equal` for equality checks; this is
  * for suffix/prefix comparisons that need a bare id list. */
 let ids_of_stack = (cs: t): list(Id.t) =>
   List.map(~f=(f: frame) => f.id, cs);
-
-/* Prepend an application's frame — used for perspective extension /
- * pinning when looking at a call without having entered it. `callee` is the
- * call's own frame when known (a call site's sample carries it), so the
- * frame names its function; otherwise the frame is nameless. */
-let extend = (~callee: option(frame), app_id: Id.t, stack: t): t => [
-  switch (callee) {
-  | Some(f) when Id.equal(f.id, app_id) => f
-  | Some(_)
-  | None => {
-      id: app_id,
-      name: None,
-      fn_def_id: None,
-    }
-  },
-  ...stack,
-];
 
 /* Conceptually belongs to Sample.re, but lives here because Sample
  * depends on CallStack and observation events need it here. */

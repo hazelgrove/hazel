@@ -20,9 +20,8 @@ let exercise : Exercise.t =
                 false)))(relatives((siblings(()((Grout((id \
                 d9110000-0000-4000-894f-7eb1f01610a1)(shape \
                 Convex))))))(ancestors())))(caret \
-                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                -1)(pinned_stack())(indicated_call())(time())(seq \
-                0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text = "\194\191\n";
            };
          correct_impl =
@@ -132,9 +131,8 @@ let exercise : Exercise.t =
                 d8110000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
                 \"))))(Grout((id 9f110000-0000-4000-894f-7eb1f01610a1)(shape \
                 Convex))))))(ancestors())))(caret \
-                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                -1)(pinned_stack())(indicated_call())(time())(seq \
-                0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text =
                "let fib: Int -> Int =\n\
                \  fun x ->\n\
@@ -152,9 +150,8 @@ let exercise : Exercise.t =
                     false)))(relatives((siblings(()((Grout((id \
                     9d110000-0000-4000-894f-7eb1f01610a1)(shape \
                     Convex))))))(ancestors())))(caret \
-                    Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                    -1)(pinned_stack())(indicated_call())(time())(seq \
-                    0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                    Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                    -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                  backup_text = "\194\191\n";
                };
              required = 5;
@@ -204,9 +201,8 @@ let exercise : Exercise.t =
                 9c110000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
                 \"))))(Grout((id 87110000-0000-4000-894f-7eb1f01610a1)(shape \
                 Convex))))))(ancestors())))(caret \
-                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                -1)(pinned_stack())(indicated_call())(time())(seq \
-                0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text =
                "let fib : Int -> Int =\n  fun n ->\194\191\nin \194\191\n";
            };
@@ -364,9 +360,8 @@ let exercise : Exercise.t =
                       \"))))(Grout((id \
                       01110000-0000-4000-894f-7eb1f01610a1)(shape \
                       Convex))))))(ancestors())))(caret \
-                      Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                      -1)(pinned_stack())(indicated_call())(time())(seq \
-                      0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                      Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                      -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                    backup_text =
                      "let fib: Int -> Int =\n\
                      \  fun x ->\n\
@@ -498,9 +493,8 @@ let exercise : Exercise.t =
                       \"))))(Grout((id \
                       4c110000-0000-4000-894f-7eb1f01610a1)(shape \
                       Convex))))))(ancestors())))(caret \
-                      Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                      -1)(pinned_stack())(indicated_call())(time())(seq \
-                      0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                      Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                      -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                    backup_text =
                      "let fib: Int -> Int =\n\
                      \  fun x ->\n\
@@ -728,9 +722,8 @@ let exercise : Exercise.t =
                     ff100000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\"\\n\"))))(Grout((id \
                     9c100000-0000-4000-894f-7eb1f01610a1)(shape \
                     Convex))))))(ancestors())))(caret \
-                    Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                    -1)(pinned_stack())(indicated_call())(time())(seq \
-                    0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                    Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                    -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                  backup_text =
                    "test fib(0) == 1 end;\n\
                     test fib(1) == 1 end;\n\

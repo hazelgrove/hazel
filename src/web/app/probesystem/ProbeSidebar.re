@@ -11,13 +11,14 @@ let legend_sample =
     (
       ~indicated: bool,
       ~mode: Sample.Window.mode,
-      ~ap_id: option(Id.t),
+      ~frame: option(CallStack.frame)=None,
       ~indicated_call: option(Id.t),
       ~cursor_stack: CallStack.t,
       ~sample_stack: CallStack.t,
       ~step_range: (int, int),
       ~focus_step_range: option((int, int)),
       ~caption: string,
+      (),
     ) => {
   let (step_start, step_end) = step_range;
   let sample: Sample.t = {
@@ -27,36 +28,38 @@ let legend_sample =
     env: Sample.Env.empty,
     call_stack: sample_stack,
     args: None,
-    frame: None,
+    frame,
     time: 0.0,
     seq: 0,
     origin: Sample.Probe,
     step_start,
     step_end,
   };
-  let dynamics: Dynamics.Info.t = {
-    samples: [sample],
-    sample_focus: {
-      call_stack: cursor_stack,
-      index: List.length(cursor_stack) - 1,
-      pinned_stack: None,
-      indicated_call,
-      time: None,
-      seq: 0,
-      step_range: focus_step_range,
-      pending_focus: None,
-      anchor: None,
+  let shown: Shown.t = {
+    focus: {
+      ...Sample.Focus.init,
+      probe: indicated_call,
     },
-    pinned_interval: None,
-    /* one sample, drawn on its own */
-    below: PerLine,
+    lines: Id.Map.empty,
+    here: CallStack.ids_of_stack(cursor_stack),
+    chosen:
+      Option.map(focus_step_range, ~f=((step_start, step_end)) =>
+        {
+          ...sample,
+          step_start,
+          step_end,
+        }
+      ),
+    bar: cursor_stack,
+    n_ran: List.length(cursor_stack),
+    has_focused_call: true,
+    has_pinned_call: true,
   };
   let settings = {
     ...ProbeProj.Settings.s^,
     window: mode,
   };
-  let cursor_clss =
-    ProbeProj.cursor_clss(~settings, ~ap_id, dynamics, sample);
+  let cursor_clss = ProbeProj.cursor_clss(~settings, shown, sample);
   let caption_node =
     div_c(
       "code",
@@ -99,13 +102,13 @@ let legend_view = (~globals as _: Globals.t, ~explain_this_inject) => {
         "This sample is at the current focal position in the call stack.",
       legend_sample(
         ~indicated=true,
-        ~ap_id=None,
         ~indicated_call=None,
         ~cursor_stack=[f],
         ~sample_stack=[f],
         ~step_range=(10, 20),
         ~focus_step_range=Some((10, 20)),
         ~caption="Focused",
+        (),
       ),
     );
   let simple_items = [
@@ -115,7 +118,6 @@ let legend_view = (~globals as _: Globals.t, ~explain_this_inject) => {
         "Every sample outside the focal call is shown in the same subdued green.",
       legend_sample(
         ~indicated=false,
-        ~ap_id=None,
         ~indicated_call=None,
         ~cursor_stack=[f],
         ~sample_stack=[
@@ -127,6 +129,7 @@ let legend_view = (~globals as _: Globals.t, ~explain_this_inject) => {
         ~step_range=(0, 0),
         ~focus_step_range=None,
         ~caption="Unfocused",
+        (),
       ),
     ),
   ];
@@ -141,13 +144,13 @@ let legend_view = (~globals as _: Globals.t, ~explain_this_inject) => {
         },
       legend_sample(
         ~indicated=false,
-        ~ap_id=None,
         ~indicated_call=None,
         ~cursor_stack=[f, f],
         ~sample_stack=[f],
         ~step_range=(0, 5),
         ~focus_step_range=focus,
         ~caption=before_label,
+        (),
       ),
     ),
     focused_item,
@@ -161,13 +164,13 @@ let legend_view = (~globals as _: Globals.t, ~explain_this_inject) => {
         },
       legend_sample(
         ~indicated=false,
-        ~ap_id=None,
         ~indicated_call=None,
         ~cursor_stack=[f],
         ~sample_stack=[f, f],
         ~step_range=(25, 30),
         ~focus_step_range=focus,
         ~caption=after_label,
+        (),
       ),
     ),
     legend_item(
@@ -181,12 +184,13 @@ let legend_view = (~globals as _: Globals.t, ~explain_this_inject) => {
       legend_sample(
         ~indicated=false,
         ~indicated_call=None,
-        ~ap_id=Some(Id.invalid),
+        ~frame=Some(f),
         ~cursor_stack=[f, f],
         ~sample_stack=[f],
         ~step_range=(5, 25),
         ~focus_step_range=focus,
         ~caption=contains_label,
+        (),
       ),
     ),
     switch (mode) {
@@ -202,7 +206,6 @@ let legend_view = (~globals as _: Globals.t, ~explain_this_inject) => {
           "This sample is from a different branch of the call stack than the focus.",
         legend_sample(
           ~indicated=false,
-          ~ap_id=None,
           ~indicated_call=None,
           ~cursor_stack=[
             {
@@ -214,6 +217,7 @@ let legend_view = (~globals as _: Globals.t, ~explain_this_inject) => {
           ~step_range=(0, 0),
           ~focus_step_range=None,
           ~caption="Unfocused",
+          (),
         ),
       )
     },
@@ -228,12 +232,12 @@ let legend_view = (~globals as _: Globals.t, ~explain_this_inject) => {
       legend_sample(
         ~indicated=false,
         ~indicated_call=Some(Id.invalid),
-        ~ap_id=None,
         ~cursor_stack=[f],
         ~sample_stack=[f, f],
         ~step_range=(12, 18),
         ~focus_step_range=focus,
         ~caption=inside_label,
+        (),
       ),
     ),
   ];

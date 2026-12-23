@@ -17,9 +17,8 @@ let exercise : Exercise.t =
                 false)))(relatives((siblings(()((Grout((id \
                 540f0000-0000-4000-894f-7eb1f01610a1)(shape \
                 Convex))))))(ancestors())))(caret \
-                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                -1)(pinned_stack())(indicated_call())(time())(seq \
-                0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text = "\194\191\n";
            };
          setup =
@@ -30,9 +29,8 @@ let exercise : Exercise.t =
                 false)))(relatives((siblings(()((Grout((id \
                 530f0000-0000-4000-894f-7eb1f01610a1)(shape \
                 Convex))))))(ancestors())))(caret \
-                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                -1)(pinned_stack())(indicated_call())(time())(seq \
-                0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text = "\194\191\n";
            };
          rule_set = ALF;
@@ -127,9 +125,8 @@ let exercise : Exercise.t =
                             \"))))(Tile((id \
                             510f0000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                             1))(sort(Drv Exp)))))))(ancestors())))(caret \
-                            Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                            -1)(pinned_stack())(indicated_call())(time())(seq \
-                            0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                            Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                            -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                          backup_text =
                            "let isNat = fun a -> a > -1 in if isNat (5 - 3) \
                             then 1 else 2 \\=/ 1\n";

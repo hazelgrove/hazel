@@ -64,9 +64,9 @@ let set_focus_index = (~globals: Globals.t, i: int, _) =>
   globals.inject_global(ActiveEditor(Project(SampleFocus(SetIndex(i)))));
 
 /* Remove a pin by toggling it off */
-let unpin = (~globals: Globals.t, pinned_stack: CallStack.t, _) =>
+let unpin = (~globals: Globals.t, pinned: list(Id.t), _) =>
   globals.inject_global(
-    ActiveEditor(Project(SampleFocus(TogglePin(pinned_stack)))),
+    ActiveEditor(Project(SampleFocus(TogglePin(pinned)))),
   );
 
 /* Walk up the call stack from a given index to find the nearest frame
@@ -316,41 +316,22 @@ let key_handler =
 
 /* Main view function */
 let view =
-    (
-      ~globals: Globals.t,
-      ~refractors: Zipper.Refractor.t,
-      ~info_map: Statics.Map.t,
-      ~indicated_id as _: option(Id.t),
-    )
-    : Node.t =>
+    (~globals: Globals.t, ~shown: Shown.t, ~info_map: Statics.Map.t): Node.t =>
   /* Hide when call stack is empty, unless auto-probe mode keeps bar visible */
-  if (refractors.sample_focus.call_stack == []
+  if (List.is_empty(shown.bar)
       && globals.settings.autoprobe_mode == AutoProbe.Off) {
     div(~attrs=[Attr.id("sample-focus-bar"), Attr.class_("hidden")], []);
   } else {
-    let sample_focus = refractors.sample_focus;
-    let call_stack = sample_focus.call_stack |> List.rev;
-    let index = sample_focus.index;
+    let { calls, index, pinned, _ }: Sample.Focus.t = shown.focus;
+    let call_stack = List.rev(shown.bar);
 
-    /* The pin icon marks the head (innermost call) of the pinned stack.
-     * It belongs at exactly one breadcrumb position — and only when the
-     * pinned stack is a suffix of the raw focus stack (both are in
-     * innermost-first order, so "pinned is a suffix" = "pinned path is
-     * a tail of the current focus path"). Comparing by id alone would
-     * produce duplicates in recursive functions. */
-    let pinned_stack = sample_focus.pinned_stack;
+    /* The pin icon is on the pinned call, if the path runs through it. (By its
+     * id alone it would be on all calls of a recursion.) */
     let pinned_breadcrumb_index: option(int) =
-      switch (pinned_stack) {
-      | Some(ps)
-          when
-            List.is_suffix(
-              sample_focus.call_stack,
-              ~suffix=ps,
-              ~equal=CallStack.equal_frame,
-            ) =>
-        Some(List.length(ps) - 1)
-      | _ => None
-      };
+      Option.bind(pinned, ~f=call =>
+        List.is_suffix(calls, ~suffix=call, ~equal=Id.equal)
+          ? Some(List.length(call) - 1) : None
+      );
 
     /* Top-level entry (always present when bar is shown)
      * Clicking resets cursor to top level (index -1) */
@@ -417,7 +398,7 @@ let view =
 
       let is_pinned = Some(i) == pinned_breadcrumb_index;
       let pin_icon =
-        switch (is_pinned, pinned_stack) {
+        switch (is_pinned, pinned) {
         | (true, Some(ps)) => [
             span(
               ~attrs=[
@@ -506,9 +487,8 @@ let view =
     let max_index = List.length(call_stack) - 1;
 
     /* Body icon (●) at end of breadcrumbs: jumps to definition of the
-     * deepest function in the call stack. With perspective extension
-     * (ap_id prepended to call_stack in capture), this naturally covers
-     * both the "inside a function" and "on an application" cases. */
+     * deepest function in the call stack, also of a call that was clicked where
+     * it is called. */
     let body_icon =
       switch (List.last(call_stack)) {
       | Some(last_frame) =>

@@ -164,20 +164,15 @@ module Update = {
     /* While statics are left behind by an edit no run counts, and catching up
        may start none: the last one is then of this program after all. */
     let statics_caught_up = was_outdated && !editor.statics.outdated;
-    /* Second pass: if there's a pending focus, a pending_probe_cursor that
+    /* Second pass: if there's a pending_probe_cursor that
        this run settles, dynamics changed since the first pass, a result has just
        arrived, or it counts only now */
-    let has_pending_focus =
-      Option.is_some(
-        editor.editor.state.zipper.refractors.sample_focus.pending_focus,
-      );
     let needs_second_pass =
-      has_pending_focus
-      || ProbeFocus.request_due(
-           ~run,
-           ~info_map=editor.statics.info_map,
-           editor.editor.state.zipper,
-         )
+      ProbeFocus.request_due(
+        ~run,
+        ~info_map=editor.statics.info_map,
+        editor.editor.state.zipper,
+      )
       || dynamics_changed
       || result_arrived
       || statics_caught_up;
@@ -187,7 +182,7 @@ module Update = {
         CodeEditable.Update.calculate(
           ~settings,
           ~autoprobe_mode,
-          ~is_edited=false, /* Not an edit, just resolving pending focus/cursor */
+          ~is_edited=false, /* Not an edit, just resolving a pending cursor */
           ~stitch,
           ~ana?,
           ~dynamics=EvalResult.Model.dynamics(result),

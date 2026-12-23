@@ -13,9 +13,8 @@ let exercise : DerivationExercise.spec =
              Outer)(smart_rounded false)))(relatives((siblings(()((Grout((id \
              05160000-0000-4000-894f-7eb1f01610a1)(shape \
              Convex))))))(ancestors())))(caret \
-             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-             -1)(pinned_stack())(indicated_call())(time())(seq \
-             0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+             -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
           backup_text = "\194\191\n";
         };
       setup =
@@ -83,9 +82,8 @@ let exercise : DerivationExercise.spec =
              02160000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
              \")))))))))(Grout((id 04160000-0000-4000-894f-7eb1f01610a1)(shape \
              Convex))))))(ancestors())))(caret \
-             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-             -1)(pinned_stack())(indicated_call())(time())(seq \
-             0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+             -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
           backup_text =
             "let $delta = of_ctx [valid A end] end in\n\
              let $delta' = of_ctx (x : A)::$delta end in\194\191\n";
@@ -150,9 +148,8 @@ let exercise : DerivationExercise.spec =
                          \"))))(Tile((id \
                          d4150000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                          A))(sort(Drv Typ)))))))(ancestors())))(caret \
-                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                         -1)(pinned_stack())(indicated_call())(time())(seq \
-                         0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                         -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                       backup_text = "$delta |- (fun x : A -> x) : A -> A\n";
                     };
                   rule = Some T_FunAnn;
@@ -184,9 +181,8 @@ let exercise : DerivationExercise.spec =
                                A))(sort(Drv Typ))))(Secondary((id \
                                b1150000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
                                \"))))))))))))(ancestors())))(caret \
-                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                               -1)(pinned_stack())(indicated_call())(time())(seq \
-                               0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                               -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                             backup_text = "$delta |- valid A end\n";
                           };
                         rule = Some TV_TVar;
@@ -219,9 +215,8 @@ let exercise : DerivationExercise.spec =
                                \"))))(Tile((id \
                                bb150000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                                A))(sort(Drv Typ)))))))(ancestors())))(caret \
-                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                               -1)(pinned_stack())(indicated_call())(time())(seq \
-                               0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                               -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                             backup_text = "$delta' |- x : A\n";
                           };
                         rule = Some T_Var;

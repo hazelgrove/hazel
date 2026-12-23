@@ -77,9 +77,8 @@ let exercise : Exercise.t =
                 92100000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
                 \"))))(Grout((id 70100000-0000-4000-894f-7eb1f01610a1)(shape \
                 Convex))))))(ancestors())))(caret \
-                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                -1)(pinned_stack())(indicated_call())(time())(seq \
-                0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text =
                "let not : Bool -> Bool =\n\
                \  fun x ->\n\
@@ -212,9 +211,8 @@ let exercise : Exercise.t =
                 6e100000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
                 \"))))(Grout((id 2b100000-0000-4000-894f-7eb1f01610a1)(shape \
                 Convex))))))(ancestors())))(caret \
-                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                -1)(pinned_stack())(indicated_call())(time())(seq \
-                0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text =
                "let odd:Int->Bool =\n\
                \  fun x ->\n\
@@ -268,9 +266,8 @@ let exercise : Exercise.t =
                     29100000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\"\\n\"))))(Grout((id \
                     19100000-0000-4000-894f-7eb1f01610a1)(shape \
                     Convex))))))(ancestors())))(caret \
-                    Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                    -1)(pinned_stack())(indicated_call())(time())(seq \
-                    0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                    Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                    -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                  backup_text =
                    "test not(false) end;\ntest not(not(true)) end;\n\194\191\n";
                };
@@ -319,9 +316,8 @@ let exercise : Exercise.t =
                 16100000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
                 \"))))(Grout((id 02100000-0000-4000-894f-7eb1f01610a1)(shape \
                 Convex))))))(ancestors())))(caret \
-                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                -1)(pinned_stack())(indicated_call())(time())(seq \
-                0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text =
                "let odd: Int -> Bool =\n  fun n ->\194\191\nin \194\191\n";
            };
@@ -378,9 +374,8 @@ let exercise : Exercise.t =
                       \"))))(Grout((id \
                       8a0f0000-0000-4000-894f-7eb1f01610a1)(shape \
                       Convex))))))(ancestors())))(caret \
-                      Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                      -1)(pinned_stack())(indicated_call())(time())(seq \
-                      0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                      Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                      -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                    backup_text =
                      "let odd: Int -> Bool =\n  fun x -> false\nin \194\191\n";
                  };
@@ -437,9 +432,8 @@ let exercise : Exercise.t =
                       \"))))(Grout((id \
                       a10f0000-0000-4000-894f-7eb1f01610a1)(shape \
                       Convex))))))(ancestors())))(caret \
-                      Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                      -1)(pinned_stack())(indicated_call())(time())(seq \
-                      0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                      Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                      -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                    backup_text =
                      "let odd: Int -> Bool =\n  fun x -> true\nin \194\191\n";
                  };
@@ -595,9 +589,8 @@ let exercise : Exercise.t =
                       00100000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\"\\n\"))))(Grout((id \
                       b80f0000-0000-4000-894f-7eb1f01610a1)(shape \
                       Convex))))))(ancestors())))(caret \
-                      Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                      -1)(pinned_stack())(indicated_call())(time())(seq \
-                      0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                      Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                      -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                    backup_text =
                      "let odd: Int -> Bool =\n\
                      \  fun x -> if x < 0 then odd(-x)\n\
@@ -716,9 +709,8 @@ let exercise : Exercise.t =
                     27)))))))))(Secondary((id \
                     870f0000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
                     \"))))))))))))(ancestors())))(caret \
-                    Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                    -1)(pinned_stack())(indicated_call())(time())(seq \
-                    0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                    Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                    -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                  backup_text =
                    "test not(odd(0)) end;\n\
                     test odd(1) end;\n\

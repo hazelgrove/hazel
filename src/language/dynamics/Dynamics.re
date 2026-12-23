@@ -6,41 +6,12 @@ open Util;
  * sample gathering for probe projectors */
 
 module Info = {
-  /* Collected samples for a given id */
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     samples: list(Sample.t),
-    sample_focus: Sample.Focus.t,
-    /* The pinned span's step interval, resolved once at info-assembly
-     * time (the pinned sample usually belongs to a DIFFERENT probe than
-     * the one viewing). Lets filter_by_pin use temporal containment
-     * — "during the pinned evaluation" — instead of stack-id suffixes,
-     * which is also the correct semantics for pinning non-call spans. */
-    pinned_interval: option((int, int)),
-    /* This probe's sample in the coordinated choice for lines below the
-     * sightline (Sample.Selection.coordinated_below), resolved from every
-     * probe's samples at info-assembly time. */
-    below: Sample.Selection.below,
+    line: Shown.line,
+    shown: Shown.t,
   };
-
-  /* The samples that the pin leaves. */
-  let samples_shown = (ap_id: option(Id.t), di: t): list(Sample.t) =>
-    Sample.Selection.filter_by_pin(
-      ~ap_id,
-      ~pinned=di.sample_focus.pinned_stack,
-      ~pinned_interval=di.pinned_interval,
-      di.samples,
-    );
-
-  /* The sample that this probe shows, or the one that a click on its ⊖ goes
-   * to; see WHAT A LINE SHOWS in ProbeFocus. */
-  let most_aligned_sample = (ap_id: option(Id.t), di: t): option(Sample.t) =>
-    Sample.Selection.most_aligned_sample(
-      ~ap_id,
-      ~below=di.below,
-      ~cursor=di.sample_focus,
-      samples_shown(ap_id, di),
-    );
 };
 
 module Map = {

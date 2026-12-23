@@ -54,8 +54,9 @@ type select =
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type sample_focus =
-  | Capture(Language.Sample.Capture.t, option(Id.t))
-  | TogglePin(Language.CallStack.t)
+  | Capture(Language.Sample.Capture.t)
+  /* a call, by the ids of the applications that lead to it, innermost first */
+  | TogglePin(list(Id.t))
   | SetIndex(int) /* Navigate to a specific depth in the call stack */
   | Reset;
 
@@ -132,8 +133,9 @@ type probe =
   | ToggleManual
   | ToggleAuto
   | ToggleStatics
-  | StepInto(Language.CallStack.t, Language.CallStack.frame)
-  | Pin(Language.CallStack.t, Id.t)
+  /* the call of this frame, made in that call */
+  | StepInto(list(Id.t), Language.CallStack.frame)
+  | Pin(list(Id.t))
   | RemoveAll;
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]

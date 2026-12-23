@@ -311,9 +311,9 @@ let changing_probes =
     ? z
     : SampleFocusPerform.update_pinned_call(
         changed,
-        Option.filter(~f=(pinned: CallStack.t) =>
+        Option.filter(~f=pinned =>
           switch (pinned) {
-          | [{ id, _ }, ..._] => has(id, changed) || !has(id, z)
+          | [id, ..._] => has(id, changed) || !has(id, z)
           | [] => true
           }
         ),
@@ -458,65 +458,6 @@ let toggle_probe =
     };
   };
 
-/* STEP-INTO: Sample-Level Navigation Through Execution Traces
- *
- * Step-into operates at the SAMPLE level, not the syntax level. When f(x) is
- * called 5 times during evaluation, stepping into from a specific sample takes
- * you to the function body while maintaining your position in that particular
- * execution trace - you see the body's evaluation for THAT invocation, not all
- * invocations blended together.
- *
- * This is why step-into lives in the sample context menu (environment dropdown)
- * rather than the syntax context menu - being in that dropdown means you've
- * already selected a specific sample, so step-into uses that sample's exact
- * call_stack to maintain execution context.
- *
- * WHY THIS IS COMPLEX:
- *
- * 1. CALL STACK SEMANTICS: When stepping into ap_id from a sample with
- *    call_stack=[a,b,c], the new stack is [ap_id,a,b,c]. This matches what
- *    samples inside the function body will have (the evaluator adds ap_id
- *    when RecordStackFrame is processed).
- *
- * 2. TIMING: Even when samples are available (probe_all on), the projector
- *    DOM element won't exist until after a view cycle. Both probe_all on/off
- *    cases need deferred focus - the difference is just whether we're also
- *    waiting for the worker to return samples.
- *
- * 3. TWO-PASS CALCULATION: In CellEditor.calculate, Editor.calculate runs
- *    BEFORE EvalResult.calculate. The second pass (when pending_focus is set)
- *    ensures resolve_pending_focus sees fresh dynamics after worker results.
- *
- * 4. SAMPLE ID VS JUMP TARGET: For function literals, we distinguish between:
- *    - jump_target (pattern ID): where cursor goes for UX
- *    - sample_probe_id (inner body ID): where samples are stored in dynamics
- *    target_subterm_ids(Fun) returns [inner_body, pattern], and samples are
- *    stored under inner_body. pending_focus uses sample_probe_id for lookup.
- *
- * STEP-INTO FLOW:
- * 1. User clicks "Step Into" on a sample in ProbeProj context menu
- * 2. ProbeProj dispatches Probe(StepInto(sample, ap_id))
- * 3. step_into_sample (below) sets pending_focus with probe_id and target_stack
- * 4. If probe_all enabled, an ephemeral probe is added at target, triggering eval
- * 5. CellEditor.calculate runs:
- *    a. First pass: Editor.calculate → resolve_pending_focus (may have stale dynamics)
- *    b. EvalResult.calculate processes worker results, updating dynamics
- *    c. Second pass (if pending_focus still set): resolve_pending_focus with fresh dynamics
- * 6. When resolve_pending_focus finds a matching sample:
- *    a. SampleFocusPerform.resolve_pending_focus updates sample_focus, clears pending_focus
- *    b. FocusEffect.schedule(probe_id) schedules DOM focus
- * 7. Main.re's after_display hook calls FocusEffect.execute()
- * 8. execute() calls elem##focus, triggering CSS :focus styles on the probe
- *
- * KEY FILES:
- * - ProbeProj.re: UI, step_into_sample action dispatch
- * - ProbePerform.re: step_into_sample, resolve_pending_focus
- * - SampleFocusPerform.re: cursor update operations (sample matching)
- * - CellEditor.re: Two-pass calculation for timing
- * - Sample.re: pending_focus type in Cursor.t
- * - Main.re: after_display calls FocusEffect.execute()
- */
-
 /* For function-sugar (`let f(args) = body`, or curried `let f(x)(y) = body`),
    params live in the surface binder outside the body's rows, so return their
    pattern ids (one per argument group) to anchor separately.
@@ -548,13 +489,14 @@ let function_sugar_param_anchors =
   Option.value(anchors, ~default=[]);
 };
 
-/* Step-into is sample-level: a sample with call_stack [a,b,c] gives the body
- * stack [ap_id,a,b,c]. Sets pending_focus; CellEditor's second calculate pass
- * (once worker dynamics land) resolves it and FocusEffect schedules DOM focus. */
-let step_into_call_stack =
+/* Step into the call that a sample is the result of: when f(x) is called 5
+ * times, that one, not all five. (So it is in the sample's menu and not in the
+ * term's.) The function's lines get probes, the call is pinned, and the caret
+ * goes to the function's parameters. */
+let step_into_call =
     (
       ~syntax: CachedSyntax.t,
-      ~call_stack: CallStack.t,
+      ~caller: list(Id.t),
       ~frame: CallStack.frame,
       info_map: Statics.Map.t,
       z: Zipper.t,
@@ -620,30 +562,18 @@ let step_into_call_stack =
       }
     );
 
-  /* Use the real captured frame (name + dynamic fn_def_id), not a synthesized id-only one, so the pin/focus is precise. */
-  let new_stack: CallStack.t = [frame, ...call_stack];
-
-  /* jump_target = params (cursor for UX); samples live under body_id. */
-  let (jump_target, _sample_probe_id) =
+  let jump_target =
     switch (param_anchors, ci_body) {
-    | ([args_id, ..._], _) => (args_id, body_id)
-    | (
-        [],
-        InfoExp({ user_term: { term: Fun(pat, inner_body, _, _), _ }, _ }),
-      ) =>
-      let pat_id = IdTagged.rep_id(pat);
-      let inner_body_id = IdTagged.rep_id(inner_body);
-      (pat_id, inner_body_id);
-    | ([], _) => (body_id, body_id)
+    | ([args_id, ..._], _) => args_id
+    | ([], InfoExp({ user_term: { term: Fun(pat, _, _, _), _ }, _ })) =>
+      IdTagged.rep_id(pat)
+    | ([], _) => body_id
     };
 
   let z =
     /* also ends the request that adding the probes above made */
-    SampleFocusPerform.move_by_hand(z, focus =>
-      {
-        ...SampleFocusPerform.focus_on_pinned(new_stack, focus),
-        pending_focus: None,
-      }
+    SampleFocusPerform.move_by_hand(z, _ =>
+      SampleFocusPerform.focus_on_pinned([ap_id, ...caller])
     );
 
   /* Schedule focus back to the main editor after render */
@@ -762,10 +692,11 @@ let go =
          | Some(id) => toggle_statics(id, info_map, z)
          | None => z
          }
-       | StepInto(call_stack, frame) =>
-         step_into_call_stack(~syntax, ~call_stack, ~frame, info_map, z)
+       | StepInto(caller, frame) =>
+         step_into_call(~syntax, ~caller, ~frame, info_map, z)
          |> Option.value(~default=z)
-       | Pin(call_stack, ap_id) =>
+       | Pin([]) => z
+       | Pin([ap_id, ..._] as call) =>
          /* Promote any multi probe to manual so the pin persists across cursor movement. */
          let z =
            switch (probe_status(ap_id, info_map, z.refractors)) {
@@ -776,7 +707,7 @@ let go =
            | Suppressed(_)
            | Non => promote_to_manual(ap_id, z)
            };
-         SampleFocusPerform.toggle_pin_call(z, call_stack);
+         SampleFocusPerform.toggle_pin_call(z, call);
        | RemoveAll =>
          z
          |> Zipper.update_manuals(_ => [])
