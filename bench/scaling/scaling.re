@@ -131,6 +131,8 @@ let known: list(exception_) = {
         "nested functions",
         "nested recursive",
         "nested shadowed",
+        "nested proof types",
+        "nested type holes",
       ],
     ),
     hold(
@@ -142,6 +144,8 @@ let known: list(exception_) = {
         "nested functions",
         "nested recursive",
         "nested shadowed",
+        "nested proof types",
+        "nested type holes",
       ],
     ),
     /* Every level of nesting goes through all the definition holds again:
@@ -152,6 +156,12 @@ let known: list(exception_) = {
       Statics,
       ["nested functions", "nested recursive", "nested shadowed"],
     ),
+    /* A let looks for its names in all its definition holds, and so does
+       resolving the names in a type (Typ.resolve_vars). */
+    hold(2., Statics, ["nested type holes"]),
+    /* The fast parser (menhirParser) has no proof types, so these are
+       typed in a character at a time. */
+    hold(2., Parse, ["nested proof types"]),
     /* Each T_i is looked up through the whole chain of aliases before it,
        and each of those lookups walks the ctx (Ctx.lookup_alias). Statics
        fits as 2.6 to 2.7, too much for 2. */

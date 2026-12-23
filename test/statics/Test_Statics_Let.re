@@ -495,6 +495,44 @@ let tests = (
         i,
       )
     ),
+    /* Each in a type of the one around it. */
+  ]
+  @ List.map(
+      [
+        ("an ascription's proof type", "(? : proof_of (", ") == 1 end)", true),
+        (
+          "a type argument",
+          "(typfun a -> 1)@<proof_of (",
+          ") == 1 end>",
+          true,
+        ),
+        ("a hole in a type", "(? : Int (", "))", false),
+      ],
+      ~f=((what, before, after, well_typed)) =>
+      nested_recursive_lets_are_fast(
+        ~well_typed, "recursive functions in " ++ what, (i, inner) =>
+        Printf.sprintf(
+          "let f%d = fun x : Int -> let _ = %s%s%s in f%d(x - 1) in f%d(1) + 1",
+          i,
+          before,
+          inner,
+          after,
+          i,
+          i,
+        )
+      )
+    )
+  @ [
+    nested_recursive_lets_are_fast(
+      "recursive functions in an annotation's proof type", (i, inner) =>
+      Printf.sprintf(
+        "let f%d = fun x : Int -> let p : proof_of (%s) == 1 end = ? in f%d(x - 1) in f%d(1) + 1",
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
     nested_recursive_lets_are_fast(
       ~well_typed=false,
       /* 2^n passes, not 3^n */

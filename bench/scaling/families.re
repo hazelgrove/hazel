@@ -76,36 +76,76 @@ let nested_lets = (n: int): string =>
        },
      );
 
-/* let f0 = fun x : Int -> if x < 1 then 1000 else (let f1 = ... in f1(1))
-     + f0(x - 1) in f0(1)
-   As nested functions, but each calls itself, so statics takes the recursive
-   path at every level. */
-let recursive_after = (~before: int => string, n: int): string => {
+/* let f0 = fun x : Int -> BODY in f0(1), where BODY(0, inner) holds the same
+   for f1 as INNER, and so on. */
+let nested_called = (~body: (int, string) => string, n: int): string => {
   let rec go = i =>
     i == n
       ? "x"
       : Printf.sprintf(
-          "let f%d = fun x : Int -> %sif x < 1 then %s else (%s) + f%d(x - 1) in f%d(1)",
+          "let f%d = fun x : Int -> %s in f%d(1)",
           i,
-          before(i),
-          lit(i),
-          go(i + 1),
-          i,
+          body(i, go(i + 1)),
           i,
         );
   go(0);
 };
 
-let nested_recursive = recursive_after(~before=_ => "");
+/* As nested functions, but each calls itself, so statics takes the recursive
+   path at every level. */
+let call_inner = (i, inner) =>
+  Printf.sprintf(
+    "if x < 1 then %s else (%s) + f%d(x - 1)",
+    lit(i),
+    inner,
+    i,
+  );
 
-/* The same, each first defining a helper whose parameter has the function's
-   name, `let g(f0) = 1 in`, which hides the function in the helper only. */
-let nested_shadowed = (n: int): string =>
-  recursive_after(~before=i => Printf.sprintf("let g(f%d) = 1 in ", i), n);
+let nested_recursive = nested_called(~body=call_inner);
+
+/* Each first defines a helper whose parameter has the function's name, which
+   hides the function in the helper only. */
+let nested_shadowed =
+  nested_called(~body=(i, inner) =>
+    Printf.sprintf("let g(f%d) = 1 in %s", i, call_inner(i, inner))
+  );
+
+/* let r = NESTED in [0, 1, ...], where each function of NESTED holds the next
+   in a type, in what BINDING(inner) binds. Evaluation does not go into types,
+   so the list is there to give that stage work that grows with n. */
+let nested_in_type = (binding: string => string, n: int): string => {
+  let body = (i, inner) =>
+    Printf.sprintf(
+      "let %s in if x < 1 then %s else f%d(x - 1)",
+      binding(inner),
+      lit(i),
+      i,
+    );
+  Printf.sprintf(
+    "let r = %s in %s",
+    nested_called(~body, n),
+    EditorWork.items("[", "]", 4 * n),
+  );
+};
+
+/* In a pattern's annotation, as a let looks at its pattern more often than at
+   its definition. */
+let nested_proof_types =
+  nested_in_type(Printf.sprintf("p : proof_of (%s) == 1 end = ?"));
+
+/* The type is a hole that holds the expression. */
+let nested_type_holes = nested_in_type(Printf.sprintf("p = (? : Int (%s))"));
 
 /* The slowest first: run.js starts them in this order, and a slow one started
    last would finish alone. */
 let all: list(t) = [
+  {
+    name: "nested proof types",
+    text: nested_proof_types,
+    edit_after: middle_lit,
+    /* Its slow parse (see `known`) leaves no time for more. */
+    largest: 4,
+  },
   {
     name: "sum type",
     text: sum_type,
@@ -169,6 +209,12 @@ let all: list(t) = [
   {
     name: "nested shadowed",
     text: nested_shadowed,
+    edit_after: middle_lit,
+    largest: 16,
+  },
+  {
+    name: "nested type holes",
+    text: nested_type_holes,
     edit_after: middle_lit,
     largest: 16,
   },

@@ -1,13 +1,4 @@
 include (module type of StaticsBase);
-let multi:
-  (
-    ~ctx: Ctx.t,
-    ~ancestors: Info.ancestors,
-    ~probe_ids: Util.Id.Map.t(unit)=?,
-    Map.t,
-    list(Any.t)
-  ) =>
-  (list(CoCtx.t), list(Any.t), Map.t);
 let uexp_to_info_map:
   (
     ~ctx: Ctx.t,
