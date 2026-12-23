@@ -286,13 +286,15 @@ and remold_label_uni = (shape, seg: t): (t, Nib.Shape.t, t) =>
       ([hd, ...remolded], shape, rest);
     | Grout({ shape: Convex, _ } as g) =>
       /* An empty label right before an operand is left over too, as in
-         deleting `+` from `e. + a`: the operand is the label */
+         deleting `+` from `e. + a`, or, with an operator's hole between them,
+         `)` from `(e.) a`: the operand is the label */
       let rec operand_follows = (
         fun
-        | [Piece.Secondary(_), ...tl] => operand_follows(tl)
+        | [Piece.Secondary(_) | Piece.Grout({ shape: Concave, _ }), ...tl] =>
+          operand_follows(tl)
         | [Piece.Tile(t), ..._] =>
           Option.is_some(remold_tile(Label, shape, t))
-        | [Piece.Grout(_) | Piece.Projector(_), ..._]
+        | [Piece.Grout({ shape: Convex, _ }) | Piece.Projector(_), ..._]
         | [] => false
       );
       if (operand_follows(tl)) {
@@ -334,16 +336,9 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
     };
   let remolded_mold = Tile.mold(remolded);
   let orig_mold = Tile.mold(t);
-  /* An edit can absorb a labeled-tuple `=` into a shard (`| A =` into
-     `| A =>`, `let x =`) without changing the sort of the child before it,
-     leaving a label there stale. Only a shard spelled with a leading `=`
-     can have been one, and the child before it is a binder, so this looks
-     into few, small children rather than every child on every edit. */
-  let may_hold_stale_label = (r: int) =>
-    switch (List.nth(Tile.label(remolded), r)) {
-    | Some(shard) => String.is_prefix(shard, ~prefix="=")
-    | None => false
-    };
+  /* An edit can take from a label what made it one without changing the sort
+     of the child it is in: a labeled-tuple `=` becomes part of a shard (`| A =`
+     of `| A =>`), or parentheses close between the label and its `=`. */
   let children =
     List.fold_right(
       ~f=
@@ -354,8 +349,7 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
                 && (
                   List.nth_exn(remolded_mold.in_, l)
                   != List.nth_exn(orig_mold.in_, l)
-                  || may_hold_stale_label(r)
-                  && has_stale_label(child)
+                  || has_stale_label(child)
                 )) {
               remold(child, List.nth_exn(remolded_mold.in_, l));
             } else {

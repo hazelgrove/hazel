@@ -3327,22 +3327,8 @@ let segment_cache_tests = [
    parentheses in type position) can cause the parentheses to be remolded
    as Exp instead of Typ. */
 
-/* Recursively find all tiles with a given label in a segment. */
-let rec find_tiles = (pred: Tile.t => bool, seg: Segment.t): list(Tile.t) =>
-  List.concat_map(
-    ~f=
-      fun
-      | Piece.Tile(t) => {
-          let matches = pred(t) ? [t] : [];
-          let child_matches =
-            List.concat_map(~f=find_tiles(pred), t.children);
-          matches @ child_matches;
-        }
-      | _ => [],
-    seg,
-  );
 let find_tiles_by_label = (label: list(string)) =>
-  find_tiles(t => Tile.has_label(t, label));
+  EditingPrelude.find_tiles(t => Tile.has_label(t, label));
 
 let remold_sort_tests = [
   /* BUG: Type `1:(Int)`, place caret inside parens at `1:(Int|)`,
@@ -3409,26 +3395,13 @@ let remold_sort_tests = [
    program was typed. */
 let label_sort_tests = {
   let sort = testable(Fmt.of_to_string(Sort.show), Sort.equal);
-  /* A Label-molded tile must also parse as a label, or the editor shows
-     it as sort-inconsistent */
-  let check_label_tiles_parse_as_labels = (z: Zipper.t) => {
-    let syntax = CachedSyntax.init(z);
-    find_tiles(t => Sort.equal(Tile.mold(t).out, Label), Zipper.zip(z))
-    |> List.iter(~f=(t: Tile.t) => {
-         check(
-           sort,
-           "term_data sort",
-           Label,
-           TermData.sort(t.id, syntax.term_data),
-         );
-         switch (Id.Map.find(syntax.terms, t.id)) {
-         | Some(Label(_)) => ()
-         | Some(any) =>
-           fail("label tile's term is " ++ Language.Any.show(any))
-         | None => fail("label tile has no term")
-         };
-       });
-  };
+  let check_label_tiles_parse_as_labels = (~root=?, z: Zipper.t) =>
+    check(
+      list(string),
+      "Label tiles that are no labels",
+      [],
+      EditingPrelude.misread_label_tiles(~root?, z),
+    );
   let check_sorts = (~token, ~expected, acts) => {
     let z = acts |> perform(Zipper.init());
     check(
@@ -3512,6 +3485,30 @@ let label_sort_tests = {
     test_case("A dot starting a later module item takes a label", `Quick, () =>
       check_sorts(~token="a", ~expected=[Label], mk("{ let x = 1; .a¦ }"))
     ),
+    /* 2782/F106: parentheses around what was a label */
+    test_case("A paren closed after a label remolds it", `Quick, () =>
+      check_sorts(
+        ~token="a",
+        ~expected=[Exp],
+        mk("¦a=1")
+        @ [Insert("("), Move(Local(Right, ByToken)), Insert(")")],
+      )
+    ),
+    test_case("Wrapping a dot's label remolds it", `Quick, () =>
+      check_sorts(
+        ~token="a",
+        ~expected=[Exp],
+        mk("e.¦a") @ [Select(Resize(Local(Right, ByToken))), Insert("(")],
+      )
+    ),
+    test_case("Wrapping a type projection's label remolds it", `Quick, () =>
+      check_sorts(
+        ~token="a",
+        ~expected=[Typ],
+        mk("let t : T.¦a = ? in t")
+        @ [Select(Resize(Local(Right, ByToken))), Insert("(")],
+      )
+    ),
     test_case("Deleting the = remolds the label", `Quick, () =>
       check_sorts(
         ~token="x",
@@ -3531,7 +3528,7 @@ let label_sort_tests = {
           find_tiles_by_label(["a"], Zipper.zip(z))
           |> List.map(~f=t => Tile.mold(t).out),
         );
-        check_label_tiles_parse_as_labels(z);
+        check_label_tiles_parse_as_labels(~root=Mod, z);
       },
     ),
     test_case(

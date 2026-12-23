@@ -513,7 +513,13 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
   /* Sort is read before the remainders move: they are fragments of the
    * tokens already at this position, so the wrapping tile's mold is the
    * one it would get without them. */
-  let sort = Relatives.sort(~root, z.relatives);
+  let sort =
+    switch (Relatives.sort(~root, z.relatives)) {
+    /* What is wrapped is no label any more, but a term of the form that had
+       it, as in effective_sort. */
+    | Label => Ancestors.sort(root, z.relatives.ancestors)
+    | sort => sort
+    };
   /* A char-level selection holds whole boundary pieces; only the selected
    * characters go inside the new tile, the rest stay outside it. */
   let (left_rem, content, right_rem) = Zipper.split_char_selection(z);
@@ -524,13 +530,6 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
   );
   let label = delimiter_label(char);
   let (form, sort) = Form.classify_label(sort, label);
-  let ancestor: Ancestor.t = {
-    id: Id.mk(),
-    form,
-    sort,
-    shards: ([0], [1]),
-    children: ([], []),
-  };
   /* Re-ID incomplete shards in the content whose counterparts remain
    * in the outer siblings. Wrapping places these at different nesting
    * levels, and shared IDs would cause MakeTerm to create duplicate
@@ -553,21 +552,72 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
         | p => p,
       content,
     );
-  /* Place content as right siblings inside the new ancestor,
-   * remold/regrout with empty selection, then re-select */
-  let z = {
-    ...z,
-    caret: Outer,
-    selection: Selection.empty,
-    relatives: {
-      siblings: ([], content),
-      ancestors: [
-        (ancestor, (left_sibs, right_sibs)),
-        ...z.relatives.ancestors,
-      ],
-    },
-  };
-  let z = remold_regrout(Right, z, ~root);
+  let id = Id.mk();
+  let wrapped =
+    Piece.Tile({
+      id,
+      form,
+      sort,
+      shards: [0, 1],
+      children: [content],
+    });
+  /* Mold the new tile and what is around it as the segment they are in: its
+   * sort may come from there, and a label beside it may have lost its `=` or
+   * its dot to it. */
+  let z =
+    {
+      ...z,
+      caret: Outer,
+      selection: Selection.empty,
+      relatives: {
+        ...z.relatives,
+        siblings: (left_sibs @ [wrapped], right_sibs),
+      },
+    }
+    |> remold_regrout(Right, ~root);
+  /* Open the tile: its content, as it was, as right siblings inside a new
+   * ancestor. Remold/regrout with empty selection, then re-select. (The
+   * tile's child has grout already, which does not belong to the selection.) */
+  let (before, after) =
+    List.split_while(
+      fst(z.relatives.siblings),
+      ~f=
+        fun
+        | Piece.Tile(t) => !Id.equal(t.id, id)
+        | Secondary(_)
+        | Grout(_)
+        | Projector(_) => true,
+    );
+  let relatives: Relatives.t =
+    switch (after) {
+    | [Tile({ form, sort, _ }), ...after] => {
+        siblings: ([], content),
+        ancestors: [
+          (
+            {
+              id,
+              form,
+              sort,
+              shards: ([0], [1]),
+              children: ([], []),
+            },
+            (before, after @ snd(z.relatives.siblings)),
+          ),
+          ...z.relatives.ancestors,
+        ],
+      }
+    /* Molding and grouting keep every tile. */
+    | _ => failwith("wrap_balanced: the new tile is gone")
+    };
+  let z =
+    remold_regrout(
+      Right,
+      {
+        ...z,
+        relatives,
+      },
+      ~root,
+    );
   let z = Reassociate.go(z);
   let right = snd(z.relatives.siblings);
   {
