@@ -539,7 +539,7 @@ let tests = (
       },
     ),
     test_case(
-      "Many mode draws no more cells for longer tables and more samples",
+      "in Many mode the live table is whole, and a preview as tall as the drawer",
       `Quick,
       () => {
         let drawn = (~focus=0, samples, rows) => {
@@ -550,101 +550,49 @@ let tests = (
         let cells = drawer =>
           H.select(drawer, ~selector="td .value")
           |> List.count(~f=cell => !String.is_empty(H.inner_text(cell)));
+        let live = cells_of =>
+          cells(H.select_first_exn(cells_of, ~selector=".rich-sample.live"));
+        let left_out = drawer =>
+          H.select(drawer, ~selector=".rows-left-out")
+          |> List.map(~f=H.inner_text);
+        let rows = ProbeProj.DrawerHeight.max_rows;
         let small = drawn(3, 3);
         check(int, "3 x 3: all of them", 9, cells(small));
+        check(list(string), "3 x 3: none left out", [], left_out(small));
         let large = drawn(30, 100);
-        check(int, "30 x 100: places", 30, count(large, ".rich-sample"));
-        let budget = 8 * 20;
-        check(bool, "30 x 100: cells", true, cells(large) <= budget);
+        check(int, "30 x 100: the live one is whole", 100, live(large));
+        /* beside the header, and the line that says so */
+        let preview = rows - 2;
+        check(int, "30 x 100", 100 + 29 * preview, cells(large));
         check(
-          bool,
-          "30 x 100: with what keeps the place of the others",
-          true,
-          count(large, "td") <= 2 * budget,
+          list(string),
+          "30 x 100: what the previews say",
+          List.init(29, ~f=_ => Printf.sprintf("+%d rows", 100 - preview)),
+          left_out(large),
         );
         check(
           int,
-          "30 x 1000: no more",
-          cells(large),
-          cells(drawn(30, 1000)),
+          "30 x 1000: the previews are no longer",
+          29 * preview,
+          cells(drawn(30, 1000)) - 1000,
         );
-        let far = drawn(~focus=25, 30, 100);
-        check(bool, "focus on 25: cells", true, cells(far) <= budget);
         check(
-          bool,
-          "focus on 25: is drawn",
-          true,
-          cells(H.select_first_exn(far, ~selector=".rich-sample.live")) > 0,
+          int,
+          "focus on 25: is whole at once",
+          100,
+          live(drawn(~focus=25, 30, 100)),
+        );
+        check(
+          list(string),
+          "as tall as the drawer: whole",
+          [],
+          left_out(drawn(2, rows - 1)),
         );
         let single =
           in_window(Single, () =>
             drawer(probe([table(100)]), model_of("table"))
           );
         check(int, "One mode: all rows", 100, cells(single));
-      },
-    ),
-    test_case(
-      "the drawer's window moves only when something else shows",
-      `Quick,
-      () => {
-        open Util.DrawerWindow;
-        let window = testable(pp_window, equal_window);
-        let range = testable(pp_range, equal_range);
-        let at = (first, past, top, bottom): window => {
-          samples: {
-            first,
-            past,
-          },
-          rows: {
-            first: top,
-            past: bottom,
-          },
-        };
-        let drawn = at(2, 9, 0, 20);
-        let same = (msg, shows) =>
-          check(window, msg, drawn, follow(~shows, drawn));
-        same("all of it", drawn);
-        same("less", at(4, 7, 3, 18));
-        same("off the page", at(0, 0, 3, 18));
-        check(
-          window,
-          "a sample to the left",
-          at(0, 6, 0, 24),
-          follow(~shows=at(1, 4, 3, 18), drawn),
-        );
-        check(
-          window,
-          "a row below",
-          at(2, 9, 34, 61),
-          follow(~shows=at(4, 7, 40, 55), drawn),
-        );
-        let rows = (~whole=None, ~focused=false, index) =>
-          rows_drawn(
-            {
-              window: drawn,
-              whole,
-            },
-            ~index,
-            ~sample=index,
-            ~focused,
-          );
-        check(range, "a sample that shows", drawn.rows, rows(2));
-        check(
-          range,
-          "one that doesn't",
-          {
-            first: 0,
-            past: 0,
-          },
-          rows(9),
-        );
-        check(range, "focused", drawn.rows, rows(~focused=true, 9));
-        check(
-          bool,
-          "whole",
-          true,
-          rows(~whole=Some(9), 9).past > 1_000_000,
-        );
       },
     ),
     test_case(

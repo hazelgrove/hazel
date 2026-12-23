@@ -839,7 +839,7 @@ let value_view =
         r.render_model(
           pm,
           ~scope=string_of_int(sample.id),
-          ~drawn=None,
+          ~max_rows=None,
           ~editor_active=ctx.editor_active,
           ~info=ctx.p_info,
           ~exp=sample.value,
@@ -2280,7 +2280,7 @@ let rich_content =
       ~editor_active,
       ~exp=?,
       ~scope="",
-      ~drawn: option(DrawerWindow.range)=?,
+      ~max_rows: option(int)=?,
       ~preview=false,
       model: probe_model,
       info: info,
@@ -2300,7 +2300,7 @@ let rich_content =
       renderer.render_model(
         preview ? renderer.empty_model : pm,
         ~scope,
-        ~drawn,
+        ~max_rows,
         ~editor_active,
         ~info,
         ~exp,
@@ -2611,13 +2611,13 @@ module M: Projector = {
       );
     /* In drawer mode an active rich renderer replaces the sample view in
      * the drawer itself; inline mode embeds small rich views in the chip. */
-    let rich_of = (~exp=?, ~scope=?, ~drawn=?, ~preview=?, ()) =>
+    let rich_of = (~exp=?, ~scope=?, ~max_rows=?, ~preview=?, ()) =>
       rich_content(
         ~settings,
         ~editor_active=status.editor_active,
         ~exp?,
         ~scope?,
-        ~drawn?,
+        ~max_rows?,
         ~preview?,
         model,
         info,
@@ -2630,7 +2630,9 @@ module M: Projector = {
        they are without it. The indicated sample is live; the others are
        previews, and a click focuses their sample. None when it can draw none
        of them: the drawer is then the one without a renderer.
-       They are drawn as far as they show (DrawerWindow). */
+       A preview is no taller than the drawer, so that a drawer costs as much
+       to draw as its samples are many, however long they are; the live view
+       is whole, for scrolling, Cmd+F and copying. */
     let rich_samples = (data: offside_data): option(Node.t) => {
       let samples =
         SteadyValues.of_samples(info.id, List.concat(data.groups));
@@ -2642,18 +2644,11 @@ module M: Projector = {
         | None => List.hd(samples) |> Option.map(~f=(s: Sample.t) => s.id)
         };
       let is_live = (sample: Sample.t) => Some(sample.id) == live_id;
-      let drawn = DrawerWindow.get(info.id);
-      let rich_view = (i: int, sample: Sample.t) =>
+      let rich_view = (sample: Sample.t) =>
         rich_of(
           ~exp=sample.value,
           ~scope=string_of_int(sample.id),
-          ~drawn=
-            DrawerWindow.rows_drawn(
-              drawn,
-              ~index=i,
-              ~sample=sample.id,
-              ~focused=is_live(sample),
-            ),
+          ~max_rows=?is_live(sample) ? None : Some(DrawerHeight.max_rows),
           ~preview=!is_live(sample),
           (),
         );
@@ -2692,14 +2687,11 @@ module M: Projector = {
             ];
         div(~attrs, [content]);
       };
-      let views = List.mapi(~f=(i, s) => (s, rich_view(i, s)), samples);
+      let views = List.map(~f=s => (s, rich_view(s)), samples);
       List.exists(~f=((_, view)) => Option.is_some(view), views)
         ? Some(
             div(
-              ~attrs=[
-                Attr.classes(["rich-samples"]),
-                DrawerWindow.attr(info.id),
-              ],
+              ~attrs=[Attr.classes(["rich-samples"])],
               List.map(
                 ~f=
                   ((sample, view)) =>

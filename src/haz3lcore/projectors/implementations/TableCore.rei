@@ -26,11 +26,12 @@ let row_cells:
 let column_widths: (utility, list(list(Exp.t))) => list(int);
 let table_view:
   (~header_cells: list(Node.t), ~rows: list(list(Node.t))) => Node.t;
-/* The same table with only these of its rows in it. It is as large as with
-   all of them. `row` draws one; `widths` are the rows' `column_widths`. */
-let table_window:
+/* The first rows of the table, and how many more there are, in `max_rows` lines
+   with the header. It is as wide as the whole table. `row` draws one row;
+   `widths` are the rows' `column_widths`. */
+let table_preview:
   (
-    ~drawn: Util.DrawerWindow.range,
+    ~max_rows: int,
     ~widths: list(int),
     ~header_cells: list(Node.t),
     ~row: list(Exp.t) => list(Node.t),

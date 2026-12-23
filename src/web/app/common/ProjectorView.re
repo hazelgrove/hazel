@@ -25,7 +25,6 @@ module ViewCache = {
     core_settings: Language.CoreSettings.t,
     settings_version: int,
     open_menu: option((string, Menu.state)),
-    drawer_window: DrawerWindow.t,
     status: View.status,
     model: string,
     view: View.t,
@@ -55,7 +54,6 @@ module ViewCache = {
           && Poly.equal(e.core_settings, core_settings)
           && e.settings_version == ProbeProj.Settings.version^
           && Poly.equal(e.open_menu, OpenMenu.of_probe(id))
-          && DrawerWindow.equal(e.drawer_window, DrawerWindow.get(id))
           && Poly.equal(e.status, status)
           && String.equal(e.model, model) =>
       Some(e.view)
@@ -85,7 +83,6 @@ module ViewCache = {
         core_settings,
         settings_version: ProbeProj.Settings.version^,
         open_menu: OpenMenu.of_probe(id),
-        drawer_window: DrawerWindow.get(id),
         status,
         model,
         view,

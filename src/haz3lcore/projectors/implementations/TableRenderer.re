@@ -340,7 +340,7 @@ let column_menu = (probe: Id.t, ~scope: string, i: int): OpenMenu.owner => {
 let render =
     (
       ~scope: string,
-      ~drawn: option(DrawerWindow.range),
+      ~max_rows: option(int),
       ~editor_active: bool,
       ~info: info,
       ~exp: Exp.t,
@@ -540,15 +540,16 @@ let render =
       );
     is_readonly ? cells : cells @ [Node.td([])];
   };
-  switch (drawn) {
-  | Some(drawn) =>
-    table_window(
-      ~drawn,
+  switch (max_rows) {
+  | Some(max_rows) when List.length(rows) + 1 > max_rows =>
+    table_preview(
+      ~max_rows,
       ~widths=Lazy.force(widths),
       ~header_cells,
       ~row,
       rows,
     )
+  | Some(_)
   | None => table_view(~header_cells, ~rows=List.map(~f=row, rows))
   };
 };
