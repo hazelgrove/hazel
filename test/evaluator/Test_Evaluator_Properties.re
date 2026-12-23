@@ -262,7 +262,9 @@ let check_pattern_equivalence =
    definition can be lifted into such a tuple where an ascription's body is
    not, so the two forms differ: see `pattern_equivalence_singleton_label_test`. */
 let is_singleton_labeled_tuple = (typ: Typ.t): bool => {
-  switch (MatchedTyp.head(Ctx.empty, typ).term) {
+  /* Closed as statics closes it: a generated signature is open, and none of
+     its members can be read (`{}.x`) before that. */
+  switch (MatchedTyp.head(Ctx.empty, Typ.close(Ctx.empty, typ)).term) {
   | Prod([elt]) => Option.is_some(Typ.match_tup_label(elt))
   | Prod([])
   | Prod([_, _, ..._])
