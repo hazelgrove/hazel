@@ -1,4 +1,5 @@
 open Alcotest;
+open Haz3lcore;
 open Language;
 
 /* Pinball and Gnome Dig, the two games whose state is foreign data:
@@ -60,7 +61,8 @@ let parts = (text: string, ~name: string, ~use: string) => {
 
 let now = () => Stdlib.Sys.time();
 
-let ms = (t0: float): string => Printf.sprintf("%.0f ms", (now() -. t0) *. 1000.);
+let ms = (t0: float): string =>
+  Printf.sprintf("%.0f ms", (now() -. t0) *. 1000.);
 
 let elements = (d: Exp.t): list(Exp.t) =>
   switch (d.term) {
@@ -91,10 +93,16 @@ let play =
     ++ ".view(r))";
   let t0 = now();
   let (m, elab) = check_text(file, prefix ++ body);
-  check(list(string), "the program checks", [], Test_ExpansionErrors.messages(m));
+  check(
+    list(string),
+    "the program checks",
+    [],
+    Test_ExpansionErrors.messages(m),
+  );
   Printf.eprintf("[%s] check: %s\n%!", name, ms(t0));
   let t1 = now();
-  let cmds = Evaluator.evaluate(~env=Builtins.env_init, elab) |> fst |> elements;
+  let cmds =
+    Evaluator.evaluate(~env=Builtins.env_init, elab) |> fst |> elements;
   Printf.eprintf("[%s] evaluate: %s\n%!", name, ms(t1));
   let n = List.length(actions);
   check(int, "a command per action, and the view", n + 1, List.length(cmds));
@@ -105,7 +113,8 @@ let play =
       ~f=(i, before, cmd) => {
         let t = now();
         switch (Haz3lcore.UpdateCmdRunner.run(cmd)) {
-        | Error(e) => fail("update " ++ List.nth_exn(actions, i) ++ ": " ++ e)
+        | Error(e) =>
+          fail("update " ++ List.nth_exn(actions, i) ++ ": " ++ e)
         | Ok(_) => ()
         };
         Printf.eprintf(
