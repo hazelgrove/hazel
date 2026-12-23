@@ -2653,7 +2653,15 @@ and uexp_to_info_map =
               ~elab_syn_ty,
               child,
             ) =>
-          dot(~cls, ~marks, ~message?, ~elab_term?, ~elab_syn_ty, labels, child);
+          dot(
+            ~cls,
+            ~marks,
+            ~message?,
+            ~elab_term?,
+            ~elab_syn_ty,
+            labels,
+            child,
+          );
         let element = (ts, name) =>
           LabeledTuple.find_label(Typ.match_tup_label, ts, name)
           |> Option.map(~f=(t: Typ.t) =>
@@ -2727,56 +2735,58 @@ and uexp_to_info_map =
             );
           };
         | _ =>
-            let (ty, m) =
-              switch (info_e1.elab_syn_ty.term, e2.term) {
-              | (Unknown(_), Label(name)) =>
-                /* The left is a tuple with at least this label. */
-                let ty =
-                  Prod([TupLabel(Label(name) |> Typ.temp, unknown) |> Typ.temp])
-                  |> Typ.temp;
-                let (_, _, m) = go(~ana=ty, e1, m);
-                (ty, m);
-              | _ => (e1_ty, m)
-              };
-            /* The element named: the label at the element's type, the dot at
-               the type [projected] from it. A label the tuple lacks is marked on
-               the label, and the dot carries the same as a message. */
-            let project = (ts, name, ~projected) =>
-              switch (element(ts, name)) {
-              | Some(typ) =>
-                label_child(~elab_syn_ty=typ, m)
-                |> dot(~elab_syn_ty=projected(typ))
-              | None =>
-                label_child(
-                  ~marks=[LabelNotFound(name, labels)],
-                  ~elab_syn_ty=Label(name) |> Typ.temp,
-                  m,
-                )
-                |> dot(
-                     ~message=Message.Exp(TupleLabelNotFound(name, labels)),
-                     ~elab_syn_ty=unknown,
-                   )
-              };
-            switch (ty.term, e2.term) {
-            | (Prod(ts), Label(name)) => project(ts, name, ~projected=Fun.id)
-            | (List({ term: Prod(ts), _ }), Label(name)) =>
-              project(ts, name, ~projected=typ => List(typ) |> Typ.fresh)
-            | (Prod(_) | List({ term: Prod(_), _ }), EmptyHole) =>
-              label_child(~elab_syn_ty=unknown, m) |> dot(~elab_syn_ty=unknown)
-            | (Prod(_) | List({ term: Prod(_), _ }), _) =>
-              label_child(~elab_syn_ty=unknown, m)
-              |> dot(~marks=[BadLabel(Exp(e2))], ~elab_syn_ty=unknown)
-            | (List({ term: Unknown(_), _ }), _) =>
-              label_child(~elab_syn_ty=unknown, m)
-              |> dot(~elab_syn_ty=List(unknown) |> Typ.temp)
-            | _ =>
-              label_child(~elab_syn_ty=unknown, m)
+          let (ty, m) =
+            switch (info_e1.elab_syn_ty.term, e2.term) {
+            | (Unknown(_), Label(name)) =>
+              /* The left is a tuple with at least this label. */
+              let ty =
+                Prod([
+                  TupLabel(Label(name) |> Typ.temp, unknown) |> Typ.temp,
+                ])
+                |> Typ.temp;
+              let (_, _, m) = go(~ana=ty, e1, m);
+              (ty, m);
+            | _ => (e1_ty, m)
+            };
+          /* The element named: the label at the element's type, the dot at
+             the type [projected] from it. A label the tuple lacks is marked on
+             the label, and the dot carries the same as a message. */
+          let project = (ts, name, ~projected) =>
+            switch (element(ts, name)) {
+            | Some(typ) =>
+              label_child(~elab_syn_ty=typ, m)
+              |> dot(~elab_syn_ty=projected(typ))
+            | None =>
+              label_child(
+                ~marks=[LabelNotFound(name, labels)],
+                ~elab_syn_ty=Label(name) |> Typ.temp,
+                m,
+              )
               |> dot(
-                   ~cls=Cls.Exp(Dot),
-                   ~marks=[DotOperatorRequiresTuple],
+                   ~message=Message.Exp(TupleLabelNotFound(name, labels)),
                    ~elab_syn_ty=unknown,
                  )
-        };
+            };
+          switch (ty.term, e2.term) {
+          | (Prod(ts), Label(name)) => project(ts, name, ~projected=Fun.id)
+          | (List({ term: Prod(ts), _ }), Label(name)) =>
+            project(ts, name, ~projected=typ => List(typ) |> Typ.fresh)
+          | (Prod(_) | List({ term: Prod(_), _ }), EmptyHole) =>
+            label_child(~elab_syn_ty=unknown, m) |> dot(~elab_syn_ty=unknown)
+          | (Prod(_) | List({ term: Prod(_), _ }), _) =>
+            label_child(~elab_syn_ty=unknown, m)
+            |> dot(~marks=[BadLabel(Exp(e2))], ~elab_syn_ty=unknown)
+          | (List({ term: Unknown(_), _ }), _) =>
+            label_child(~elab_syn_ty=unknown, m)
+            |> dot(~elab_syn_ty=List(unknown) |> Typ.temp)
+          | _ =>
+            label_child(~elab_syn_ty=unknown, m)
+            |> dot(
+                 ~cls=Cls.Exp(Dot),
+                 ~marks=[DotOperatorRequiresTuple],
+                 ~elab_syn_ty=unknown,
+               )
+          };
         };
       };
     /* `quote e end`: e as code, of type Exp (PLDI 2021 Sec. 3.2.5, Fig. 3
