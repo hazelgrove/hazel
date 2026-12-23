@@ -1174,10 +1174,11 @@ body.sample-resizing * {
 
 /* Sticky ('/') mode: show the dropdown for the focal sample of the offside
  * you're keyboard-controlling. `.sticky` is set whenever sticky mode is on;
- * `:focus` narrows to the one offside that has keyboard focus, and
- * `.value.focus` to its single focal (red-outlined) sample — so exactly one
- * dropdown shows, and it follows arrow-key navigation. */
-.live-offside.sticky:focus
+ * `:focus` narrows to the one offside that has keyboard focus, itself or on
+ * one of its drawer folds, and `.value.focus` to its single focal
+ * (red-outlined) sample — so exactly one dropdown shows, and it follows
+ * arrow-key navigation. */
+.live-offside.sticky:is(:focus, :has(.fold-head:focus))
   .sample:has(.value.focus)
   .sample-context-menu:not(:empty) {
   display: block;
