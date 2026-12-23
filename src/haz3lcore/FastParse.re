@@ -375,11 +375,7 @@ let weave =
       gap_pieces(gap)
       @ [
         String.equal(tok, implicit_hole)
-          ? Piece.Grout({
-              id: t.id,
-              shape: Convex,
-            })
-          : Piece.Tile(t),
+          ? Piece.Grout(Grout.mk(~id=t.id, Convex)) : Piece.Tile(t),
       ];
     | Projector(_) => raise(Mismatch)
     | Tile(t) =>
@@ -479,12 +475,42 @@ type parsed = {
   refractors: list((Id.t, string)),
 };
 
+/* A string of the source can go over several lines. Hazel's are on one, with
+   `\n` for a line break, as when text is pasted into one. None if they all
+   are. */
+let strings_on_one_line =
+    (tokens: list(tok), ~trailing_gap: string)
+    : option((list(tok), string)) => {
+  let is_split = ({ text, _ }: tok) =>
+    String.is_prefix(text, ~prefix="\"") && String.mem(text, '\n');
+  if (List.exists(tokens, ~f=is_split)) {
+    let tokens =
+      List.map(tokens, ~f=tok =>
+        is_split(tok)
+          ? {
+            ...tok,
+            text: StringUtil.escape_linebreaks(tok.text),
+          }
+          : tok
+      );
+    let text =
+      List.concat_map(tokens, ~f=({ gap, text }) => [gap, text])
+      |> String.concat;
+    Some((tokens, text ++ trailing_gap));
+  } else {
+    None;
+  };
+};
+
 let attempt =
     (~materialize: materialize, ~collect_refractors: bool, text: string)
     : option(parsed) =>
   switch (lex_with_gaps(text)) {
   | None => None
   | Some((tokens, trailing_gap)) =>
+    let (tokens, text) =
+      strings_on_one_line(tokens, ~trailing_gap)
+      |> Option.value(~default=(tokens, text));
     switch (MenhirParser.Interface.parse_program(text)) {
     | exception e =>
       note("menhir: " ++ Exn.to_string(e));
@@ -516,8 +542,102 @@ let attempt =
           })
         }
       };
-    }
+    };
   };
+
+/* Whether typing the text of `seg` at `place`, from left to right, gives its
+   tokens and forms too. Typed, a character joins the token before it if the two
+   can be one: `+-` in `1+-2` is one, and two to Menhir. What a token opens is
+   asked of the function that typing asks, so a `let` in a signature opens a
+   signature's; Menhir takes a word that it does not know for a variable, as the
+   derivations' `of_prop`.
+   Menhir's lexer also has tokens that typing never makes, as a string with an
+   escaped quote.
+   Last, remolding must agree with Menhir on what a symbol is where, as it does
+   not on the `+` of `(1 : A + B)`. What is not in another form is as paste will
+   remold it, with what is around it. */
+let reads_as_typed = (~place: Form.Expansion.place, seg: Segment.t): bool => {
+  open OptUtil.Syntax;
+  let joins = (before: option(Token.t), t: Token.t) =>
+    Option.exists(before, ~f=before =>
+      Token.is_potential_token(
+        Token.append(before, fst(Token.split_nth(t, 1))),
+      )
+    );
+  let stays = (seg, sort) =>
+    List.for_all2_exn(
+      seg, Segment.remold(seg, sort), ~f=(p: Piece.t, q: Piece.t) =>
+      switch (p, q) {
+      | (Tile(t), Tile(u)) => t.form == u.form && Sort.equal(t.sort, u.sort)
+      | (Tile(_), Grout(_) | Secondary(_) | Projector(_))
+      | (Grout(_) | Secondary(_) | Projector(_), _) => true
+      }
+    );
+  /* `before` is the token that the next one would stand against, if any; and
+     `place.local` what comes after the last tile, as in Relatives.sort */
+  let rec go =
+          ((before, place: Form.Expansion.place), seg: Segment.t)
+          : option((option(Token.t), Form.Expansion.place)) =>
+    List.fold(
+      seg,
+      ~init=Some((before, place)),
+      ~f=(state, p) => {
+        let* (before, place) = state;
+        switch (p) {
+        | Piece.Secondary(_)
+        | Grout(_)
+        | Projector(_) => Some((None, place))
+        | Tile(t) =>
+          let mold = Tile.mold(t);
+          let opens_the_same = token => {
+            let (_, label, _) = Form.Expansion.typed(place, token);
+            List.equal(String.equal, label, Tile.label(t));
+          };
+          let shard = (before, i) => {
+            let token = Tile.token(t, i);
+            let is_token =
+              Tile.arity(t) > 1 || Token.is_potential_token(token);
+            joins(before, token)
+            || !is_token
+            || i == 0
+            && !opens_the_same(token)
+              ? None : Some(Some(token));
+          };
+          let inside = i => {
+            ...place,
+            Form.Expansion.local: Mold.child_sort(mold, i),
+            in_case: Tile.is_case(t) ? lazy(true) : place.in_case,
+          };
+          let+ (before, _) =
+            Aba.mk(t.shards, t.children)
+            |> Aba.fold_left(
+                 i => {
+                   let+ before = shard(before, i);
+                   (before, i);
+                 },
+                 (state, child, i) => {
+                   let* (before, last) = state;
+                   let inside = inside(last);
+                   let* _ = stays(child, inside.local) ? Some() : None;
+                   let* (before, _) = go((before, inside), child);
+                   let+ before = shard(before, i);
+                   (before, i);
+                 },
+               );
+          (
+            before,
+            Segment.is_unmolded(t)
+              ? place
+              : {
+                ...place,
+                local: snd(Tile.nibs(t)).sort,
+              },
+          );
+        };
+      },
+    );
+  Option.is_some(go((None, place), Segment.remold(seg, place.local)));
+};
 
 /* Binding-chain fragments (agent insert convention: "let y = 2 in") are
    not complete programs; complete with a hole, then strip exactly the
