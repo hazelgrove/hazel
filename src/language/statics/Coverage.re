@@ -11,9 +11,6 @@ module Constraint = {
   type t =
     | Truth
     | Hole(option(t))
-    /* A pattern that may not match a value the others would: one with a label
-       where the type leaves it open */
-    | MayMiss(t)
     | BigInt(Bigint.t)
     | SInt(int)
     | Float(float)
@@ -34,25 +31,11 @@ module Constraint = {
     | Truth => true
     | Tuple(cs) => List.for_all(~f=is_irrefutable, cs)
     | Hole(_)
-    | MayMiss(_)
     | BigInt(_)
     | SInt(_)
     | Float(_)
     | String(_)
     | Ap(_) => false;
-
-  let rec may_miss =
-    fun
-    | MayMiss(_) => true
-    | Tuple(cs) => List.exists(~f=may_miss, cs)
-    | Ap(_, c) => Option.exists(~f=may_miss, c)
-    /* what matches a hole is not known, whatever is in it */
-    | Hole(_)
-    | Truth
-    | BigInt(_)
-    | SInt(_)
-    | Float(_)
-    | String(_) => false;
 };
 
 module Ctr = {
@@ -827,7 +810,7 @@ module Submatrices = {
               seen.first_col_redundant_rows,
             ),
         }
-      | [Hole(_) | MayMiss(_), ..._] => {
+      | [Hole(_), ..._] => {
           ...seen,
           seen_hole: true,
           first_col_redundant_rows:
@@ -955,7 +938,7 @@ module Submatrices = {
             ...submatrices,
             ctrs: update_ctrs(ctr, row.idx, cols', submatrices.ctrs),
           };
-        | [Truth | Hole(_) | MayMiss(_), ...cols] =>
+        | [Truth | Hole(_), ...cols] =>
           // holes act like truth for the purposes of exhaustiveness checking
           // update all submatrices for seen ctrs
           let update_ctrs_with_truth = (seen_ctrs, ctrs) =>

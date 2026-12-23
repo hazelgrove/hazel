@@ -72,12 +72,27 @@ let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool => {
   };
 };
 
-/* Whether a term has the form of a value: what it is of may be asked. One that
-   is no value yet, such as a call or a hole, may still turn out to be
-   anything. */
-let rec has_value_form = (d: DHExp.t): bool =>
+/* Whether a value cast to a tuple type of one labeled entry, `field`, is that
+   entry's value: 1 at (a=Int) is (a=1). Statics lifts a value by its type; one
+   whose type it did not know is lifted here, by the same rule
+   (Statics.uexp_to_info_map): any value but a tuple of one entry that is, or
+   may yet be, the field itself, or that only has the wrong label for it. A
+   term that is no value yet, such as a call or a hole, may still turn out to
+   be the tuple, so it waits. */
+let rec is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
   switch (DHExp.term_of(d)) {
-  | Tuple(_)
+  | Tuple([entry]) =>
+    !
+      TupleEntry.may_line_up(
+        Typ.label_claim(field),
+        TupleEntry.term_claim(entry),
+      )
+    && !
+         LabeledTupleStaticsHelpers.is_no_tuple(
+           Ctx.empty,
+           TupleEntry.value(field),
+         )
+  | Tuple([] | [_, _, ..._])
   | Atom(_)
   | ListLit(_)
   | Cons(_)
@@ -92,7 +107,8 @@ let rec has_value_form = (d: DHExp.t): bool =>
   | Constructor(name, _)
   | Ap(_, { term: Constructor(name, _), _ }, _) =>
     !String.is_prefix(name, ~prefix="$")
-  | Closure(_, d) => has_value_form(d)
+  /* a function's closure goes into the tuple whole */
+  | Closure(_, d) => is_value_of_field(field, d)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -126,32 +142,6 @@ let rec has_value_form = (d: DHExp.t): bool =>
   | Module(_)
   | ModuleExp(_) => false
   };
-
-/* Whether a value cast to a tuple type of one labeled entry, `field`, is that
-   entry's value: 1 at (a=Int) is (a=1). Statics lifts a value by its type; one
-   whose type it did not know is lifted here, by the same rule
-   (Statics.uexp_to_info_map): any value but a tuple of one entry that is, or
-   may yet be, the field itself, or that only has the wrong label for it. A
-   function's closure goes into the tuple whole. */
-let is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
-  has_value_form(d)
-  && (
-    switch (DHExp.term_of(d)) {
-    | Tuple([entry]) =>
-      !
-        TupleEntry.may_line_up(
-          Typ.label_claim(field),
-          TupleEntry.term_claim(entry),
-        )
-      && !
-           LabeledTupleStaticsHelpers.is_no_tuple(
-             Ctx.empty,
-             TupleEntry.value(field),
-           )
-    /* any other form is no tuple of one entry */
-    | _ => true
-    }
-  );
 
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   let recur = (d: DHExp.t): DHExp.t =>

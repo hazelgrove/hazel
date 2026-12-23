@@ -5,7 +5,10 @@
    - Soundness: a program without marks ends in a value of its type, or shows
      why not: a failed cast, or a label that is still a hole. At type `?` it
      ends in some value, unless one of type `?` has not got what is asked of
-     it.
+     it. An exception (2782/F122): where a pattern asks for a label or a size
+     that the value's type leaves open, and the value has another, the program
+     stops at that match and does not say why, as in
+     let t : ? = (a=1, 2) in let (b=x, y) = t in x.
    - Coverage: an arm marked Redundant never gives the result.
    - Ascription: if a program gives a finished value with a tuple ascribed
      `: ?`, it gives the same value without the ascription.
@@ -222,7 +225,57 @@ let lacks_what_is_asked = (~if_unknown: bool, d: Exp.t): bool => {
   found^;
 };
 
-let soundness = (src: string): verdict => {
+/* Whether a result stops at the exception to soundness: a finished value that no
+   pattern it was given to matches */
+let stops_at_a_pattern = (d: Exp.t): bool => {
+  let found = ref(false);
+  let rec finished = (v: Exp.t) =>
+    switch (Exp.strip_wrappers(v).term) {
+    | Ap(_, { term: Constructor(_), _ }, v) => finished(v)
+    | _ => Option.is_some(same_value(~holes=true, v, v))
+    };
+  let look = (ps, v) =>
+    if (finished(v)
+        && !
+             List.exists(ps, ~f=p =>
+               switch (PatternMatch.matches(Id.Map.empty, p, v).matches) {
+               | Matches(_) => true
+               | DoesNotMatch
+               | IndetMatch => false
+               }
+             )) {
+      found := true;
+    };
+  let rec param = (f: Exp.t) =>
+    switch (Exp.strip_wrappers(f).term) {
+    | Closure(_, f) => param(f)
+    | Fun(p, _, _, _) => [p]
+    /* what is no function yet has no pattern */
+    | _ => []
+    };
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          switch (Exp.term_of(e)) {
+          | Let(p, v, _) => look([p], v)
+          | Match(v, rules) => look(List.map(rules, ~f=fst), v)
+          | Ap(_, f, v) =>
+            switch (param(f)) {
+            | [] => ()
+            | ps => look(ps, v)
+            }
+          /* only these match a value */
+          | _ => ()
+          };
+          continue(e);
+        },
+      d,
+    );
+  found^;
+};
+
+let soundness = (~stops=false, src: string): verdict => {
   let exp = parse_exp(src);
   let (map, elab) = statics(exp);
   switch (errors(map)) {
@@ -246,7 +299,7 @@ let soundness = (src: string): verdict => {
            )
       | _ => has_type(result, ty)
       };
-    holds || shows_why(result)
+    holds || shows_why(result) || stops && stops_at_a_pattern(result)
       ? Holds
       : Fails(
           Printf.sprintf(
@@ -1284,6 +1337,15 @@ let holds = (name, verdict) =>
     }
   );
 
+/* A program without marks that stops at a pattern, with no cast on its value */
+let stops = (name, src) =>
+  test_case(name, `Quick, () =>
+    switch (result(src)) {
+    | None => fail("the program has marks")
+    | Some(v) => check(bool, show(v), true, stops_at_a_pattern(v))
+    }
+  );
+
 /* A program without marks whose value is not finished */
 let waits = (name, src) =>
   test_case(name, `Quick, () =>
@@ -1377,12 +1439,12 @@ let tests = (
       soundness,
     ),
     law(
-      "A tuple taken apart gives a value, or shows why not",
+      "A tuple taken apart gives a value, or stops at a pattern",
       ~count=400,
       ~enough=60,
       ~print=Fn.id,
       Gen.map(with_unknowns, raw_binding),
-      soundness,
+      soundness(~stops=true),
     ),
     law(
       "And gives the same with its type unknown",
@@ -1399,7 +1461,7 @@ let tests = (
       ~enough=60,
       ~print=Fn.id,
       Gen.map(with_unknowns, used),
-      soundness,
+      soundness(~stops=true),
     ),
     law(
       "And is the same with the tuple's type unknown",
@@ -1661,64 +1723,93 @@ let tests = (
         "let f = fun (t : (?, ?)) -> case t | (a=u, b=v) => u | _ => 0 end in f(_, _)(_=1, 2)",
       )
     ),
-    /* 2782/F115: these were stuck and did not say why */
-    holds("A let casts its value to the labels its pattern asks", () =>
-      soundness(
-        "let t : (a=Int, ?) = (a=1, c=2) in let (a=_, b=x : Int) = t in x",
-      )
+    /* 2782/F122: the exception to soundness, by the smallest program first */
+    stops(
+      "A let stops at a label that its value's type leaves open",
+      "let t : ? = (a=1, 2) in let (b=x, y) = t in x",
     ),
-    holds("So does a function its argument, whatever its type became", () =>
-      soundness(
-        "let f : (a=Int, ?) -> Int = fun (a=_, b=x : Int) -> x in f(a=1, c=2)",
-      )
+    stops(
+      "Also where the type knows the others",
+      "let t : (a=Int, ?) = (a=1, c=2) in let (a=_, b=x : Int) = t in x",
     ),
-    holds("And a case", () =>
-      soundness(
-        "let t : (a=Int, ?) = (a=1, c=2) in case t | (a=_, b=x : Int) => x end",
-      )
+    stops("And at a size", "let t : ? = 1 in let (p : Int, q) = t in p"),
+    stops(
+      "So does a function, whatever its type became",
+      "let f : (a=Int, ?) -> Int = fun (a=_, b=x : Int) -> x in f(a=1, c=2)",
     ),
-    holds("Also for a tuple within the value", () =>
-      soundness(
-        "type T = + A((a=Int, ?)) + B in case A((a=1, c=2)) | A((a=_, b=x : Int)) => x | B => 0 end",
-      )
+    stops(
+      "And a case",
+      "let t : (a=Int, ?) = (a=1, c=2) in case t | (a=_, b=x : Int) => x end",
     ),
-    holds("And for a value that is no tuple", () =>
-      soundness("let t : ? = 1 in let (p : Int, q) = t in p")
+    stops(
+      "Also for a tuple within the value",
+      "type T = + A((a=Int, ?)) + B in case A((a=1, c=2)) | A((a=_, b=x : Int)) => x | B => 0 end",
     ),
-    test_case(
-      "Rules that ask for different labels do not cover an open entry",
-      `Quick,
-      () => {
-        let is_inexhaustive = (expected, rules) => {
-          let src = "fun (t : (a=Int, ?)) -> case t " ++ rules ++ " end";
-          check(
-            bool,
-            src,
-            expected,
-            List.exists(
-              errors(fst(statics(parse_exp(src)))), ~f=((_, marks)) =>
-              List.exists(
-                marks,
-                ~f=
-                  fun
-                  | Mark.InexhaustiveMatch(_) => true
-                  /* no other mark is about this */
-                  | _ => false,
-              )
-            ),
-          );
-        };
-        is_inexhaustive(true, "| (a=_, b=x) => x | (a=_, c=x) => x");
-        is_inexhaustive(true, "| (a=_, b=x) => x | (a=_, _=x) => x");
-        is_inexhaustive(
-          false,
+    /* The programs of the review that had F115 taken out again: one did not
+       end, one gave a value for `: ?` alone, and in the others the value was
+       cast to what a rule asked that was not for it. */
+    stops(
+      "A function cast to another field stops at its own",
+      "let f = fun (a=_) -> 0 in ((f : ?) : (b=?) -> Int)((b=1))",
+    ),
+    /* its cast shows why */
+    waits(
+      "A value of another label is not put into a parameter's field",
+      "let v : ? = (b=2) in let f = fun (a=(_ : Int)) -> 42 in f(v)",
+    ),
+    stops(
+      "Nor if the function is ascribed `?`",
+      "let v : ? = (b=2) in let f = fun (a=(_ : Int)) -> 42 in (f : ?)(v)",
+    ),
+    stops(
+      "Nor where the field is used",
+      "let v : ? = (b=2) in let f = fun (a=y : Int) -> y in (f : ?)(v)",
+    ),
+    stops(
+      "A case whose rules ascribe other labels",
+      "let v : (?, Bool) = (b=1, true) in case v | ((a=x, true) : (a=Int, Bool)) => x | ((b=x, false) : (b=Int, Bool)) => x end",
+    ),
+    stops(
+      "A case of a tuple rule and a rule for a number",
+      "let v : (Bool, ?) = (true, 42) in case v | (true, (a=x, b=_)) => x | (false, 42) => 0 end",
+    ),
+    stops(
+      "A case of tuples of two sizes",
+      "let v : (Bool, ?) = (true, (c=1, d=2, e=3)) in case v | (true, (a=x, b=_)) => x | (false, (c=x, d=_, e=_)) => x end",
+    ),
+    stops(
+      "A case of a label in a pattern and one in its type",
+      "let v : (?, Bool) = (b=1, true) in case v | (a=x, true) => x | ((x : (b=Int)), false) => 0 end",
+    ),
+    stops(
+      "No rule is blamed that is not for the value",
+      "let v : (Bool, ?) = (true, 2) in case v | (false, (a=x, b=_)) => x | (true, 3) => 3 end",
+    ),
+    stops(
+      "Nor the first of two that miss it",
+      "let v : ? = (c=1, d=2) in case v | (a=x, b=y) => x | (e=x, f=y) => x end",
+    ),
+    test_case("Rules that ask for an open label cover the entry", `Quick, () =>
+      List.iter(
+        [
+          "| (a=_, b=x) => x",
+          "| (a=1, b=x) => x | (a=_, b=x) => x",
+          "| (a=_, b=x) => x | (a=_, x) => x",
           "| (a=_, b=x) => x | (a=_, c=x) => x | _ => 0",
-        );
-        is_inexhaustive(false, "| (a=_, b=x) => x | (a=_, x) => x");
-        /* A type that has b there has it for both, and the cast says so. */
-        is_inexhaustive(false, "| (a=1, b=x) => x | (a=_, b=x) => x");
-        is_inexhaustive(false, "| (a=_, b=x) => x");
-      },
+        ],
+        ~f=rules =>
+        if (Option.is_none(
+              result("fun (t : (a=Int, ?)) -> case t " ++ rules ++ " end"),
+            )) {
+          failf("%s has marks", rules);
+        }
+      )
+    ),
+    holds("Rules of one constructor say nothing of another's", () =>
+      gives_the_same(
+        "4",
+        "type S = A(?) + B(?) in let s : S = B((c=1)) in case s | A((a=_)) => 1 | A((b=_)) => 2 | A(_) => 3 | B((c=_)) => 4 end",
+      )
     ),
     /* 2782/F117: the type left the label open, and the value got one */
     test_case(

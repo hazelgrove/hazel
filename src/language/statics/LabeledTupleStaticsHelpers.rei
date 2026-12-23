@@ -72,6 +72,3 @@ let apply_inferred_label_exp:
   (~inferred_label: option(string), Info.exp, Map.t) => (Info.exp, Map.t);
 let apply_inferred_label_pat:
   (~inferred_label: option(string), Info.pat, Map.t) => (Info.pat, Map.t);
-/* Whether some type has all the labels that the patterns ask for in the same
-   places */
-let ask_the_same: list(Pat.t) => bool;

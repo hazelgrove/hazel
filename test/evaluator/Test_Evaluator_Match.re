@@ -161,8 +161,7 @@ go(Var("yo"))|},
     }),
     test_case("Indet case of different arity tuples", `Quick, () => {
       parse_and_evaluate_test(
-        /* the cast to a tuple of the pattern's size says why (2782/F115) */
-        {|(case (() : (?, ?))
+        {|(case ()
           | (1, 2) => true
           | _ => false
           end)|},

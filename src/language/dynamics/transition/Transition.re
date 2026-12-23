@@ -522,21 +522,6 @@ module Transition = (EV: EV_MODE) => {
       | `Substitution => d |> Substitution.in_exp(env)
       };
 
-    /* Where a value does not match the patterns `ps`, the term is stuck. If one
-       of them asks more of it than its type said, it is cast to that, so that
-       the cast shows why. */
-    let cast_or_indet = (~is_only, ps, d, with_value): rule =>
-      switch (List.find_map(ps, ~f=cast_to_asked(~is_only, _, d))) {
-      | Some(d) =>
-        Step({
-          expr: with_value(d),
-          side_effects: [],
-          kind: Ascription,
-          is_value: false,
-        })
-      | None => Indet
-      };
-
     // Transition rules
     switch (term) {
     | Var(x) =>
@@ -592,10 +577,7 @@ module Transition = (EV: EV_MODE) => {
 
       switch (matches) {
       | IndetMatch
-      | DoesNotMatch =>
-        cast_or_indet(~is_only=true, [dp], d1', d1 =>
-          Let(dp, d1, d2) |> rewrap
-        )
+      | DoesNotMatch => Indet
       | Matches(env') =>
         let env' = Environment.add_bindings(env, env');
         Step({
@@ -809,10 +791,7 @@ module Transition = (EV: EV_MODE) => {
           let matches = matches(targets, dp, d2');
           switch (matches.matches) {
           | IndetMatch
-          | DoesNotMatch =>
-            cast_or_indet(~is_only=true, [dp], d2', d2 =>
-              Ap(dir, d1', d2) |> rewrap
-            )
+          | DoesNotMatch => Indet
           | Matches(added_env) =>
             let env'' = Environment.add_bindings(replacement_env, added_env);
             Step({
@@ -835,10 +814,7 @@ module Transition = (EV: EV_MODE) => {
           let matches = matches(targets, dp, d2');
           switch (matches.matches) {
           | IndetMatch
-          | DoesNotMatch =>
-            cast_or_indet(~is_only=true, [dp], d2', d2 =>
-              Ap(dir, d1', d2) |> rewrap
-            )
+          | DoesNotMatch => Indet
           | Matches(added_env) =>
             Step({
               expr:
@@ -1247,22 +1223,20 @@ module Transition = (EV: EV_MODE) => {
       let. _ = otherwise(env, d1 => Match(d1, rules) |> rewrap)
       and. d1' =
         req_final(req(env), d1 => MatchScrut(d1, rules) |> wrap_ctx, d1);
-      /* The first rule that matches, or else the patterns that keep it from
-         being known which does: the one that waits, or all of them */
       let rec next_rule = (
         fun
-        | [] => Error(List.map(~f=fst, rules))
+        | [] => None
         | [(dp, d2), ...rules] => {
             let matches = matches(targets, dp, d1');
             switch (matches.matches) {
-            | Matches(env') => Ok((dp, env', d2, matches.samples))
+            | Matches(env') => Some((dp, env', d2, matches.samples))
             | DoesNotMatch => next_rule(rules)
-            | IndetMatch => Error([dp])
+            | IndetMatch => None
             };
           }
       );
       switch (next_rule(rules)) {
-      | Ok((dp, env', d2, samples)) =>
+      | Some((dp, env', d2, samples)) =>
         Step({
           expr: subst_env(Environment.add_bindings(env, env'), d2),
           /* Use the pre-req_final scrutinee `d1` (not `d1'`) so dirty
@@ -1278,11 +1252,9 @@ module Transition = (EV: EV_MODE) => {
           kind: CaseApply,
           is_value: false,
         })
-      | Error(ps) =>
+      | None =>
         let.wrap_closure _ = (env, Match(d1', rules) |> rewrap);
-        cast_or_indet(~is_only=List.length(rules) == 1, ps, d1', d1 =>
-          Match(d1, rules) |> rewrap
-        );
+        Indet;
       };
     | Closure(env', d) =>
       // HACK [Matt] This ref is a hack to ensure that we don't get into an infinite loop
