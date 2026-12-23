@@ -1,20 +1,5 @@
-/* Request that the sample focus move to the first of these probes that gets
-   samples; by default an explicit request. An automatic one is dropped under a
-   pin or while an explicit one waits, and otherwise joins one that waits, with
-   its probes last, unless it is to ~replace it. */
-let set_pending_probe:
-  (
-    ~kind: Refractors.request_kind=?,
-    ~replace: bool=?,
-    list(Language.Id.t),
-    Zipper.t
-  ) =>
-  Zipper.t;
-/* Not under a pin. */
-let auto_focus: Zipper.t => bool;
 /* The probed line that the caret is on, probed by hand or by Auto Probe. */
 let caret_line: (~syntax: CachedSyntax.t, Zipper.t) => option(Language.Id.t);
-let has_probe: (Language.Id.t, Zipper.t) => bool;
 let maybe_reset_cursor: Zipper.t => Zipper.t;
 /* Applies a change of the probes that the user makes, or an edit that puts two
    on one line, and ends the pin if that removes the probe of the pinned call.

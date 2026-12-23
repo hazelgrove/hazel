@@ -92,6 +92,8 @@
  * if that run has no sample of the focused call. By hand it ends as the
  * others do, and any later one replaces it.
  *
+ * All requests are for probes: focusing a fold or a slider sets none.
+ *
  * The caret's line is the probe on the caret's row, put there by the user or by
  * Auto Probe, wherever the caret is on the row (ProbePerform.caret_line).
  *
@@ -160,7 +162,7 @@ let has_focus = (z: Zipper.t): bool =>
 /* A probe that a run can still sample: a manual one is kept when its
  * expression is deleted. */
 let is_left = (~info_map: Statics.Map.t, id: Id.t, z: Zipper.t): bool =>
-  ProbePerform.has_probe(id, z) && Id.Map.mem(info_map, id);
+  SampleFocusPerform.has_probe(id, z) && Id.Map.mem(info_map, id);
 
 /* Whether this run can meet or end the pending request; see THE LIFE OF A
  * REQUEST. A probe that a finished run did not have, because it was just
@@ -347,7 +349,7 @@ let resolve_pending_probe_cursor =
 /* An automatic request for the caret's line. */
 let request_caret_line = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
   switch (ProbePerform.caret_line(~syntax, z)) {
-  | Some(id) => ProbePerform.set_pending_probe(~kind=Fill_gap, [id], z)
+  | Some(id) => SampleFocusPerform.set_pending_probe(~kind=Fill_gap, [id], z)
   | None => z
   };
 
@@ -357,7 +359,7 @@ let request_caret_line = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
 let request_edited_line = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
   z.refractors.line_edited
     ? z
-      |> ProbePerform.set_pending_probe(
+      |> SampleFocusPerform.set_pending_probe(
            ~kind=Fill_gap,
            ~replace=true,
            Option.to_list(ProbePerform.caret_line(~syntax, z)),
@@ -375,7 +377,7 @@ let request_if_lost = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
   switch (z.refractors.pending_probe_cursor) {
   | Some({ kind: If_lost, ids: [] }) =>
     switch (ProbePerform.caret_line(~syntax, z)) {
-    | Some(id) => ProbePerform.set_pending_probe(~kind=If_lost, [id], z)
+    | Some(id) => SampleFocusPerform.set_pending_probe(~kind=If_lost, [id], z)
     | None => z
     }
   | Some({ kind: If_lost | Explicit | Fill_gap, _ })

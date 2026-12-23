@@ -673,7 +673,7 @@ let run_then_edit = (~queued) => {
         " + f(2)",
       )
     ) {
-    | Some(z) => Haz3lcore.ProbePerform.set_pending_probe([probe_id], z)
+    | Some(z) => Haz3lcore.SampleFocusPerform.set_pending_probe([probe_id], z)
     | None => fail("Failed to edit")
     };
   /* the edit keeps the cell's statics, as typing does until they refresh */
@@ -1053,7 +1053,7 @@ let tests = (
         let ed = load(nested_map);
         /* the new line is the then line, with the caret on it */
         let pend = (row, z) =>
-          Haz3lcore.ProbePerform.set_pending_probe(
+          Haz3lcore.SampleFocusPerform.set_pending_probe(
             ~kind=Fill_gap,
             [probe_on_row(ed, row)],
             caret_on_row(ed, z, row),
@@ -1084,7 +1084,7 @@ let tests = (
         let z' =
           resolve(
             ed,
-            Haz3lcore.ProbePerform.set_pending_probe(
+            Haz3lcore.SampleFocusPerform.set_pending_probe(
               [probe_on_row(ed, 4)],
               z,
             ),
@@ -1137,8 +1137,8 @@ let tests = (
         let id4 = probe_on_row(ed, 4);
         let z =
           ed.z
-          |> Haz3lcore.ProbePerform.set_pending_probe([id3])
-          |> Haz3lcore.ProbePerform.set_pending_probe(~kind=Fill_gap, [id4]);
+          |> Haz3lcore.SampleFocusPerform.set_pending_probe([id3])
+          |> Haz3lcore.SampleFocusPerform.set_pending_probe(~kind=Fill_gap, [id4]);
         check(
           bool,
           "explicit request kept",
@@ -1165,7 +1165,7 @@ let tests = (
         let z' =
           resolve(
             ed,
-            Haz3lcore.ProbePerform.set_pending_probe(
+            Haz3lcore.SampleFocusPerform.set_pending_probe(
               [probe_on_row(ed, 4)],
               z,
             ),
@@ -1572,7 +1572,7 @@ let tests = (
         let z' =
           resolve(
             ed,
-            Haz3lcore.ProbePerform.set_pending_probe(
+            Haz3lcore.SampleFocusPerform.set_pending_probe(
               [probe_on_row(ed, 4)],
               z,
             ),
@@ -1595,7 +1595,7 @@ let tests = (
         let z' =
           resolve(
             ed,
-            Haz3lcore.ProbePerform.set_pending_probe(
+            Haz3lcore.SampleFocusPerform.set_pending_probe(
               [probe_on_row(ed, 4), probe_on_row(ed, 2)],
               z,
             ),
@@ -1917,7 +1917,7 @@ let tests = (
            caret is */
         let z = caret_on_row(ed, click(ed, ed.z, 0, 0), 4);
         let pend = kind =>
-          Haz3lcore.ProbePerform.set_pending_probe(~kind, [id], z);
+          Haz3lcore.SampleFocusPerform.set_pending_probe(~kind, [id], z);
         let pending = (z: Haz3lcore.Zipper.t) =>
           Option.is_some(z.refractors.pending_probe_cursor);
         let stopped = (ed: editor) =>
@@ -2432,7 +2432,7 @@ let tests = (
           let z =
             ed.z
             |> Haz3lcore.Zipper.add_manual(gone, Probe)
-            |> Haz3lcore.ProbePerform.set_pending_probe([gone]);
+            |> Haz3lcore.SampleFocusPerform.set_pending_probe([gone]);
           /* with probe_all the targets are the program's expressions */
           let targets =
             probe_all
@@ -2899,6 +2899,35 @@ classify(5)|},
           ~f=((msg, change, stays)) =>
           check(bool, msg, stays, pinned(change(t)))
         );
+      },
+    ),
+    test_case(
+      "Focusing a fold leaves a waiting request alone",
+      `Quick,
+      () => {
+        let t =
+          Live.load(clamp)
+          |> Live.click(7, 0)
+          |> Live.click(0, 0)
+          |> Live.caret_to(7, 3)
+          |> Live.act(Project(SetIndicated(Specific(Fold))))
+          |> Live.finish;
+        Live.shows(t, [(0, "150"), (4, "⊖")]);
+        let t = Live.retype(~row=4, ~from=7, ~until=8, "7", t);
+        let waiting = Live.request(t);
+        check(bool, "a request", true, Option.is_some(waiting));
+        let t = Live.act(Project(Focus(0, Fold, None)), t);
+        check(
+          bool,
+          "still waits",
+          true,
+          Option.equal(
+            Haz3lcore.Refractors.equal_pending_probe_cursor,
+            waiting,
+            Live.request(t),
+          ),
+        );
+        Live.shows(Live.finish(t), [(0, "-45"), (4, "7")]);
       },
     ),
   ],

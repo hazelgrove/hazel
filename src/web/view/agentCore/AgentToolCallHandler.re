@@ -319,7 +319,7 @@ let update =
           | ToggleProbe(_) =>
             let z =
               change(ProbePerform.toggle_manual(~syntax, id, ~info_map), z);
-            let has_probe = ProbePerform.has_probe(id, z);
+            let has_probe = SampleFocusPerform.has_probe(id, z);
             Some((z, has_probe));
           };
         },

@@ -3,57 +3,6 @@ open OptUtil.Syntax;
 open Language;
 open ProbeTargets;
 
-/* Nothing moves the focus by itself under a pin: see set_pending_probe, which
- * all automatic requests go through. */
-let auto_focus = (z: Zipper.t): bool =>
-  Option.is_none(z.refractors.sample_focus.pinned_stack);
-
-let probes = (z: Zipper.t): list(Id.t) =>
-  List.filter_map(z.refractors.manuals, ~f=((id, entry: Refractors.entry)) =>
-    ProjectorCore.Kind.equal(entry.kind, Probe) ? Some(id) : None
-  )
-  @ Id.Map.keys(z.refractors.multis.ephemerals);
-
-let has_probe = (id: Id.t, z: Zipper.t): bool =>
-  List.mem(probes(z), id, ~equal=Id.equal);
-
-/* See THE LIFE OF A REQUEST in ProbeFocus.re. An automatic request (Fill_gap)
- * never replaces a pending explicit one, which would make that request
- * conditional; it joins a pending automatic one. */
-let set_pending_probe =
-    (
-      ~kind: Refractors.request_kind=Explicit,
-      ~replace: bool=false,
-      ids: list(Id.t),
-      z: Zipper.t,
-    )
-    : Zipper.t => {
-  let set = ids =>
-    Zipper.update_refractors(z, r =>
-      {
-        ...r,
-        pending_probe_cursor:
-          Some({
-            ids,
-            kind,
-          }),
-      }
-    );
-  switch (kind, z.refractors.pending_probe_cursor) {
-  | (Explicit, _) => set(ids)
-  | (Fill_gap, _) when !auto_focus(z) => z
-  | (Fill_gap, Some({ kind: Explicit, _ })) => z
-  | (Fill_gap, Some({ kind: Fill_gap, ids: waiting })) when !replace =>
-    /* Also those with no probe now: Auto Probe may be at another definition
-       for a while, and one that has none when the run finishes is passed
-       over. */
-    let is_new = id => !List.mem(waiting, id, ~equal=Id.equal);
-    set(waiting @ List.filter(~f=is_new, ids));
-  | (Fill_gap, Some({ kind: Fill_gap | If_lost, _ }) | None)
-  | (If_lost, _) => set(ids)
-  };
-};
-
 /* The caret's line: the probe drawn on the caret's row, wherever the caret is
  * on it, whether the user or Auto Probe put it there. A probe is drawn on its
  * term's last row, and a row has one. On another row of such a term, the probe
@@ -64,8 +13,8 @@ let caret_line = (~syntax: CachedSyntax.t, z: Zipper.t): option(Id.t) => {
     TermData.extreme_measures(id, syntax.term_data, syntax.measured)
     |> Option.exists(~f=((_, end_pt: Point.t)) => end_pt.row == row);
   Option.first_some(
-    List.find(probes(z), ~f=is_on_row),
-    Indicated.index(z) |> Option.filter(~f=id => has_probe(id, z)),
+    List.find(SampleFocusPerform.probes(z), ~f=is_on_row),
+    Indicated.index(z) |> Option.filter(~f=id => SampleFocusPerform.has_probe(id, z)),
   );
 };
 
@@ -94,7 +43,7 @@ let promote_to_manual = (id: Id.t, z: Zipper.t): Zipper.t => {
 };
 
 let has_no_probes = (z: Zipper.t): bool =>
-  List.is_empty(z.refractors.manuals)
+  List.is_empty(SampleFocusPerform.probes(z))
   && Id.Map.is_empty(z.refractors.multis.ids);
 
 /* Only at the end of a pass (ProbeFocus.editor_effects): an action that
@@ -215,7 +164,7 @@ let add_manual_targets =
       target_ids,
     );
 
-  set_pending_probe(sort_ids_lexically(~syntax, target_ids), z);
+  SampleFocusPerform.set_pending_probe(sort_ids_lexically(~syntax, target_ids), z);
 };
 
 let add_manual =
@@ -264,7 +213,7 @@ let rm_suppression = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
  * explicitly, as add_manual does (its reappearance alone would only fill a
  * gap). */
 let show_suppressed = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
-  rm_suppression(ids, z) |> set_pending_probe(ids);
+  rm_suppression(ids, z) |> SampleFocusPerform.set_pending_probe(ids);
 
 let add_ids_from_multi_term =
     (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t): Zipper.t => {
@@ -350,7 +299,7 @@ let changing_probes =
     : Zipper.t => {
   let changed = change(z);
   let has = (id, z) =>
-    has_probe(id, add_ids_from_multi_term(~syntax, ~info_map, z));
+    SampleFocusPerform.has_probe(id, add_ids_from_multi_term(~syntax, ~info_map, z));
   phys_equal(changed, z)
     ? z
     : SampleFocusPerform.update_pinned_call(
@@ -382,7 +331,7 @@ let new_lines_join_request =
     switch (new_ids) {
     | [] => z
     | [_, ..._] =>
-      set_pending_probe(
+      SampleFocusPerform.set_pending_probe(
         ~kind=Fill_gap,
         request_order(~syntax, z, new_ids),
         z,
@@ -434,7 +383,7 @@ let add_multi =
       | Explicit
       | If_lost => sort_ids_lexically(~syntax, ephemeral_ids)
       };
-    set_pending_probe(~kind, ids, z);
+    SampleFocusPerform.set_pending_probe(~kind, ids, z);
   } else {
     z;
   };
