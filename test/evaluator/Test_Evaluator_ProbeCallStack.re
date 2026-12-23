@@ -635,6 +635,34 @@ go(3)|},
       check(int, "three recursive probe hits", 3, List.length(samples));
     },
   ),
+  test_case(
+    "An argument evaluated once has one sample, however it is applied",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        "let p = f(_) in p(^^probe(5))",
+        "let p: Int -> Int = f(_) in p(^^probe(5))",
+        "let p = f(_) in p((^^probe(5), 6))",
+        "let p = add(_, _) in p(^^probe(1), 2)",
+        /* applied twice, but evaluated where it is written */
+        "let p = add(^^probe(10), _) in p(1); p(2)",
+        /* in the function that is an argument: when that is called */
+        "let p = f(_) in p(fun x -> ^^probe(x))(1)",
+      ],
+      ~f=code =>
+      check(
+        int,
+        code,
+        1,
+        List.length(
+          get_all_samples(
+            "let f = fun x -> x in let add = fun (a, b) -> a + b in " ++ code,
+          ),
+        ),
+      )
+    )
+  ),
 ];
 
 /* Every id in a term, in traversal order. */

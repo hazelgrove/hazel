@@ -738,7 +738,7 @@ module Transition = (EV: EV_MODE) => {
               ),
             ),
           side_effects: [],
-          kind: Ascription,
+          kind: AscriptionAp,
           is_value: false,
         })
       | _ =>
