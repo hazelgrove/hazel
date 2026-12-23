@@ -2856,21 +2856,32 @@ module M: Projector = {
           ...List.Assoc.remove(model.shown, ~equal=String.equal, key),
         ],
       }
-    | SetDrawerRows(n, drag) => {
-        ...model,
-        drawer_rows: Some(max(DrawerHeight.min_rows, n)),
-        drag,
-      }
+    /* A size that is set already changes nothing, not even `drag`: the first
+       size to change anything is the drag's undo step (same_for_history). */
+    | SetDrawerRows(n, drag) =>
+      let n = max(DrawerHeight.min_rows, n);
+      n == DrawerHeight.cap(model)
+        ? model
+        : {
+          ...model,
+          drawer_rows: Some(n),
+          drag,
+        };
     | SetSampleWidth(id, w) =>
       Hashtbl.set(DrawerWidth.own, ~key=id, ~data=w);
       Settings.version := Settings.version^ + 1;
       model;
     | SetDrawerWidth(w, drag) =>
-      Settings.version := Settings.version^ + 1;
-      {
-        ...model,
-        drawer_width: Some(max(ValueOutline.min_width, w)),
-        drag,
+      let w = max(ValueOutline.min_width, w);
+      if (w == DrawerWidth.width(model, Probe)) {
+        model;
+      } else {
+        Settings.version := Settings.version^ + 1;
+        {
+          ...model,
+          drawer_width: Some(w),
+          drag,
+        };
       };
     | ToggleDropdown(did) =>
       Settings.set_open_dropdown(

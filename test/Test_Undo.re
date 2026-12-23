@@ -812,6 +812,43 @@ let tests = (
           steps(m2) + 2,
           steps(m3),
         );
+        /* a drag whose first moves set the size there is */
+        let c = Some(Haz3lcore.Id.mk());
+        let m4 =
+          drag(
+            m3,
+            [
+              SetDrawerWidth(58, c),
+              SetDrawerWidth(65, c),
+              SetDrawerWidth(80, c),
+            ],
+          );
+        check(int, "one step for it too", steps(m3) + 1, steps(m4));
+        check(
+          option(int),
+          "undo goes back to where it began",
+          Some(58),
+          model(apply(m4, undo)).drawer_width,
+        );
+        let d = Some(Haz3lcore.Id.mk());
+        let m5 = drag(m4, [SetDrawerRows(12, d), SetDrawerRows(24, d)]);
+        check(int, "and for the edge", steps(m4) + 1, steps(m5));
+        check(
+          option(int),
+          "undo goes back to its height",
+          Some(12),
+          model(apply(m5, undo)).drawer_rows,
+        );
+        let still =
+          drag(
+            m5,
+            [
+              SetDrawerRows(24, Some(Haz3lcore.Id.mk())),
+              SetDrawerWidth(80, Some(Haz3lcore.Id.mk())),
+              SetDrawerWidth(80, None),
+            ],
+          );
+        check(int, "none where nothing changed", steps(m5), steps(still));
       },
     ),
     test_case(
