@@ -1429,6 +1429,48 @@ let tests = (
         "type R = (a=(R -> Int)) in let f : ? = (fun (r : R) -> 1) in let x = (f : R) in case x | (a=g) => g(x) end",
       )
     ),
+    /* 2782/F116: a second recursive type, or its unrolling, undid that */
+    test_case(
+      "Nor by any other cast that follows one to a recursive type",
+      `Quick,
+      () => {
+        let types = [
+          "R",
+          "S",
+          "T",
+          "?",
+          "(a=(R -> Int))",
+          "(a=(S -> Int))",
+          "(a=?)",
+        ];
+        List.iter(["1", "(fun (r : ?) -> 1)"], ~f=v =>
+          List.iter(["R", "S", "T"], ~f=first =>
+            List.iter(
+              List.cartesian_product(types, types),
+              ~f=((ty2, ty3)) => {
+                let src =
+                  Printf.sprintf(
+                    "type R = (a=(R -> ?)) in type S = (a=(S -> Int)) in type T = (a=(T -> (T, ?))) in let v : ? = %s in (((((v : %s) : ?) : %s) : ?) : %s)",
+                    v,
+                    first,
+                    ty2,
+                    ty3,
+                  );
+                switch (result(src)) {
+                | None => failf("`%s` has errors", src)
+                | Some(d) =>
+                  switch (DHExp.strip_ascriptions(d).term) {
+                  | Tuple(_) => failf("`%s` gives %s", src, show(d))
+                  /* the value as it was */
+                  | _ => ()
+                  }
+                };
+              },
+            )
+          )
+        );
+      },
+    ),
     /* 2782/F110: these were stuck, and the last gave 0 */
     holds("A `_` on an argument left does not keep it from a label", () =>
       precision(
