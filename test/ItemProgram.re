@@ -333,21 +333,38 @@ let segment =
       Stdlib.Hashtbl.replace(ids, key, id);
       id;
     };
+  /* the token before, and what stood between it and the next so far */
+  let last = ref(("", 0));
   let next = s =>
     switch (left^) {
     | [(k, s'), ...rest] when String.equal(s, s') =>
       left := rest;
+      last := (k, 0);
       k;
     | _ => raise(Unlike)
     };
+  /* an id new at each reading would be an edit of the item it is in */
+  let between = () => {
+    let (k, n) = last^;
+    last := (k, n + 1);
+    id_of(k ++ " " ++ string_of_int(n));
+  };
   let rec seg = (ps: Segment.t): Segment.t =>
     List.rev(
       List.fold_left(~f=(acc, p) => [piece(p), ...acc], ~init=[], ps),
     )
   and piece = (p: Piece.t): Piece.t =>
     switch (p) {
-    | Secondary(_)
-    | Grout(_)
+    | Secondary(w) =>
+      Secondary({
+        ...w,
+        id: between(),
+      })
+    | Grout(g) =>
+      Grout({
+        ...g,
+        id: between(),
+      })
     | Projector(_) => p
     | Tile(t) =>
       let rec go = (labels, children, key, acc) =>

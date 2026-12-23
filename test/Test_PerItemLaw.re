@@ -3,7 +3,7 @@ open Haz3lcore;
 open Language;
 open Poly;
 module P = ItemProgram;
-module S = EditSession;
+module S = ItemSession;
 
 /* After every step of an editing session, what the editor keeps item by
    item is what it would compute from nothing: normalized segment, parse,
