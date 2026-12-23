@@ -2,6 +2,50 @@ open Alcotest;
 open Language;
 open Poly;
 
+let short_digits =
+  QCheck.make(
+    ~print=string_of_int,
+    /* one to six digits, either sign */
+    QCheck.Gen.(
+      map2(
+        (k, drop) => k / Int.pow(10, drop),
+        int_range(-999999, 999999),
+        int_range(0, 5),
+      )
+    ),
+  );
+let exponent = QCheck.int_range(-30, 30);
+let decimal = (k, e) => float_of_string(Printf.sprintf("%de%d", k, e));
+
+/* Any 64 bits, and beside them short decimals: random bits nearly always need
+   16 or 17 digits. */
+let any_float =
+  QCheck.make(
+    ~print=Printf.sprintf("%.17g"),
+    QCheck.Gen.(
+      oneof([
+        float,
+        map2(decimal, QCheck.gen(short_digits), QCheck.gen(exponent)),
+      ])
+    ),
+  );
+
+/* Whether the nearest decimal with one significant digit fewer than the text of
+   `f` reads back as another float. A zero or a one-digit text has none. */
+let needs_every_digit = (f: float): bool => {
+  let digits =
+    Atom.to_literal(Float(f))
+    |> String.filter(~f=Char.is_digit)
+    |> String.strip(~drop=Char.equal('0'))
+    |> String.length;
+  digits <= 1
+  || !
+       Util.FloatUtil.same(
+         float_of_string(Printf.sprintf("%.*e", digits - 2, f)),
+         f,
+       );
+};
+
 let tests = (
   "Atom",
   [
@@ -23,15 +67,11 @@ let tests = (
         ],
         ~f=f => {
           let text = Atom.to_literal(Float(f));
-          /* the shortest such decimal: one digit fewer reads back as
-             another float */
-          let shorter = String.drop_suffix(text, 1);
           check(
             bool,
             text ++ " has no digit to spare",
-            false,
-            String.is_suffix(shorter, ~suffix=".")
-              ? false : Float.equal(float_of_string(shorter), f),
+            true,
+            needs_every_digit(f),
           );
           /* `Float.equal` would take -0.0 read back as 0.0 for the same. */
           check(
@@ -53,15 +93,26 @@ let tests = (
       QCheck.Test.make(
         ~name="Any finite float prints as a decimal that reads back as it",
         ~count=1000,
-        QCheck.float,
+        any_float,
         f => {
-          /* `QCheck.float` draws any 64 bits, NaN and infinity included,
+          /* `any_float` draws any 64 bits, NaN and infinity included,
              and those have no decimal. */
           QCheck.assume(Float.is_finite(f));
           let text = Atom.to_literal(Float(f));
           Util.FloatUtil.same(float_of_string(text), f)
           && String.contains(text, '.')
           && !String.contains(text, 'e');
+        },
+      ),
+    ),
+    QCheck_alcotest.to_alcotest(
+      QCheck.Test.make(
+        ~name="No finite float prints more digits than it needs",
+        ~count=1000,
+        any_float,
+        f => {
+          QCheck.assume(Float.is_finite(f));
+          needs_every_digit(f);
         },
       ),
     ),
@@ -73,26 +124,42 @@ let tests = (
         Atom.to_literal(Float(5e-324)),
       )
     ),
-    test_case(
-      "Floats are equal exactly when they print alike",
-      `Quick,
-      () => {
-        let floats = [0.0, (-0.0), 0.000017, 0.0000172, 0.1 +. 0.2, 0.3];
-        List.iter(floats, ~f=a =>
+    /* `Quick, so that the quick tests check it too */
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Quick,
+      QCheck.Test.make(
+        ~name="Floats are equal exactly when they print alike",
+        ~count=1000,
+        QCheck.quad(any_float, short_digits, short_digits, exponent),
+        ((a, j, k, e)) => {
+          let sum = decimal(j, e) +. decimal(k, e);
           List.iter(
-            floats,
-            ~f=b => {
-              let (a, b) = Atom.(Float(a), Float(b));
+            [
+              (a, a),
+              (a, Stdlib.Float.succ(a)),
+              (a, Stdlib.Float.pred(a)),
+              (a, Float.neg(a)),
+              (0.0, (-0.0)),
+              (0.000017, 0.0000172),
+              (0.1 +. 0.2, 0.3),
+              (sum, float_of_string(Atom.to_literal(Float(sum)))),
+              /* the same sum, added in decimals */
+              (sum, decimal(j + k, e)),
+            ],
+            ~f=((x, y)) =>
+            if (!Float.is_inf(x) && !Float.is_inf(y)) {
+              let (a, b) = Atom.(Float(x), Float(y));
               check(
                 bool,
-                Atom.to_literal(a) ++ " and " ++ Atom.to_literal(b),
+                Printf.sprintf("%.17g and %.17g", x, y),
                 String.equal(Atom.to_literal(a), Atom.to_literal(b)),
                 Atom.equal(a, b),
               );
-            },
-          )
-        );
-      },
+            }
+          );
+          true;
+        },
+      ),
     ),
     test_case(
       "conversions_from: Int has one entry per other class",
