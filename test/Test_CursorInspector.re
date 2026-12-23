@@ -417,10 +417,11 @@ let tests = (
   "CursorInspector",
   [module_path_links, module_member_views, ...module_diagnostic_tests]
   @ [
-    /* A member mismatch beside missing or extra members reads as
-       ErrorPrint has it, joined by "; " (#2493/F37). */
+    /* A member mismatch beside missing members reads as ErrorPrint has
+       it, joined by "; " (#2493/F37). Extra members are sealed away at a
+       coercion site (modules II part 2), so they are not reported. */
     test_case(
-      "a module's missing and extra members read as one message",
+      "a module's missing members are reported, its extra ones not",
       `Quick,
       () => {
         let module_info =
@@ -443,15 +444,15 @@ let tests = (
               bool,
               (sidebar ? "sidebar: " : "inspector: ") ++ shown^,
               true,
-              String.is_substring(shown^, ~substring="signature: y ;")
-              && String.is_substring(shown^, ~substring="does not declare: z"),
+              String.is_substring(shown^, ~substring="signature: y")
+              && !String.is_substring(shown^, ~substring="does not declare"),
             );
           },
         );
       },
     ),
     test_case(
-      "a module's members and member mismatch read as one message",
+      "a module's member mismatch is reported without its extra members",
       `Quick,
       () => {
         let module_info =
@@ -474,7 +475,7 @@ let tests = (
               bool,
               (sidebar ? "sidebar: " : "inspector: ") ++ shown^,
               true,
-              String.is_substring(shown^, ~substring="does not declare: z ;")
+              !String.is_substring(shown^, ~substring="does not declare")
               && String.is_substring(
                    shown^,
                    ~substring="inconsistent with expected type",

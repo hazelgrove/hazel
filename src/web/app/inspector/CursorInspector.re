@@ -208,7 +208,12 @@ let core_mark_err_view =
         code(an_label),
       ]
     | (None, _, _)
-        when Option.is_some(Typ.coercion(ctx, ~from=syn, ~to_=ana)) =>
+        when
+          switch (Typ.coercion(ctx, ~from=syn, ~to_=ana)) {
+          | Some(_) => true
+          | None
+          | exception Sig.OpenSignature => false
+          } =>
       colon_prefix(show_type_colon)
       @ [
         view_type(syn) |> code_box_container,
