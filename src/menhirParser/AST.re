@@ -73,10 +73,13 @@ type typ_provenance =
   | Internal
   | EmptyHole;
 
-/* A label as the parser reads it: a name, quoted or not, or a token of
-   another sort (the `1` of `(1="hello")`), which reads as an invalid label */
+/* A label as the parser reads it: a name, quoted or not, a `_`, a `?`, or a
+   token of another sort (the `1` of `(1="hello")`), which reads as an invalid
+   label */
 type label_token =
   | LabelName(string)
+  | NonLabel
+  | LabelHole
   | IllSortedLabel(string);
 
 /* Mixed into the generators so the MakeTerm/Menhir equivalence tests
@@ -645,6 +648,18 @@ let gen_non_singleton_array = (n: int): QCheck.Gen.t(array(int)) =>
     }
   );
 
+/* The sizes of a tuple's entries: mostly none or at least two, sometimes one,
+   which is a tuple if it is labeled. */
+let gen_tuple_array = (n: int): QCheck.Gen.t(array(int)) =>
+  QCheck.Gen.(
+    n <= 1
+      ? gen_non_singleton_array(n)
+      : oneof_weighted([
+          (3, gen_non_singleton_array(n)),
+          (1, pure([|n - 1|])),
+        ])
+  );
+
 /**
  * Generates an array of natural numbers has a length of at least 1.
  * Useful for generating recursive structures with arrays/lists.
@@ -679,7 +694,36 @@ let gen_tpat: (~minimal_idents: bool) => QCheck.Gen.t(tpat) =
     oneof([gen_var, gen_empty])
   );
 
-let gen_label: QCheck.Gen.t(string) = gen_ident(~minimal_idents=false);
+/* The same names as variables, so that labels pun with them, repeat, and are
+   the ones a dot asks for. */
+let gen_label = gen_ident;
+
+/* A tuple's entries of the given sizes: labeled, without a label, or written
+   with `_ =`. `inject` makes an entry of a label and its value. */
+let gen_curated_entries =
+    (
+      ~minimal_idents: bool,
+      ~labeled: (string, 'a) => 'a,
+      ~unlabeled: 'a => 'a,
+      gen: int => QCheck.Gen.t('a),
+      sizes: array(int),
+    )
+    : QCheck.Gen.t(list('a)) => {
+  open QCheck.Gen;
+  let with_label = n =>
+    oneof_weighted([
+      (3, map2(labeled, gen_label(~minimal_idents), gen(n - 1))),
+      (1, map(unlabeled, gen(n - 1))),
+    ]);
+  /* The value of a single entry without a label is no tuple. */
+  let entry = n =>
+    Array.length(sizes) == 1
+      ? with_label(n) : oneof_weighted([(1, with_label(n)), (1, gen(n))]);
+  map(Array.to_list, flatten_array(Array.map(~f=entry, sizes)));
+};
+
+/* The builtins that take a tuple and labels */
+let label_builtins = ["select_labels", "omit_labels", "project_labels"];
 
 /**
  * Generates an expression of a given size.
@@ -697,6 +741,7 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
   open QCheck.Gen;
   let gen_constructor_ident = gen_constructor_ident(~minimal_idents);
   let gen_ident = gen_ident(~minimal_idents);
+  let gen_label = gen_label(~minimal_idents);
 
   let gen_pat_sized = n => gen_pat_sized(~minimal_idents, n);
   let gen_typ_sized = n => gen_typ_sized(~minimal_idents, n);
@@ -727,24 +772,23 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
             ListExp(Array.to_list(exps));
           },
           {
-            let* sizes = gen_non_singleton_array(n);
-            let+ exps =
-              flatten_array(
-                Array.map(
-                  ~f=
-                    (n: int) =>
-                      oneof([
-                        {
-                          let* l = gen_label;
-                          let+ e = self(n - 1);
-                          TupLabel(Label(l), e);
-                        },
-                        self(n),
-                      ]),
-                  sizes,
-                ),
+            let* sizes = gen_tuple_array(n);
+            let+ entries =
+              gen_curated_entries(
+                ~minimal_idents,
+                ~labeled=(l, e) => TupLabel(Label(l), e),
+                ~unlabeled=e => TupLabel(ExplicitNonlabel, e),
+                self,
+                sizes,
               );
-            TupleExp(Array.to_list(exps));
+            TupleExp(entries);
+          },
+          {
+            /* A label is an expression where a builtin takes it. */
+            let* name = oneof_list(label_builtins);
+            let* e = self(n - 1);
+            let+ l = gen_label;
+            ApExp(Var(name), TupleExp([e, Label(l)]));
           },
           {
             let+ inner = self(n - 1);
@@ -905,6 +949,7 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
     (~minimal_idents, n) =>
   QCheck.Gen.(
     let gen_ident = gen_ident(~minimal_idents);
+    let gen_label = gen_label(~minimal_idents);
     let gen_constructor_ident = gen_constructor_ident(~minimal_idents);
     let gen_tpat = gen_tpat(~minimal_idents);
     let leaf_nodes =
@@ -925,24 +970,16 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
           oneof([
             leaf_nodes,
             {
-              let* sizes = gen_non_singleton_array(n - 1);
-              let+ typs =
-                flatten_array(
-                  Array.map(
-                    ~f=
-                      (size: int) =>
-                        oneof([
-                          self(size),
-                          {
-                            let* l = gen_label;
-                            let+ t = self(size);
-                            TupLabelType(LabelType(l), t);
-                          },
-                        ]),
-                    sizes,
-                  ),
+              let* sizes = gen_tuple_array(n - 1);
+              let+ entries =
+                gen_curated_entries(
+                  ~minimal_idents,
+                  ~labeled=(l, t) => TupLabelType(LabelType(l), t),
+                  ~unlabeled=t => TupLabelType(ExplicitNonlabelType, t),
+                  self,
+                  sizes,
                 );
-              TupleType(Array.to_list(typs));
+              TupleType(entries);
             },
             {
               let+ t = self(n - 1);
@@ -1050,24 +1087,16 @@ and gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat) =
               ConsPat(p1, p2);
             },
             {
-              let* sizes = gen_non_singleton_array(n - 1);
-              let+ pats =
-                flatten_array(
-                  Array.map(
-                    ~f=
-                      (n: int) =>
-                        oneof([
-                          self(n),
-                          {
-                            let* l = gen_label;
-                            let+ p = self(n - 1);
-                            TupLabelPat(LabelPat(l), p);
-                          },
-                        ]),
-                    sizes,
-                  ),
+              let* sizes = gen_tuple_array(n - 1);
+              let+ entries =
+                gen_curated_entries(
+                  ~minimal_idents,
+                  ~labeled=(l, p) => TupLabelPat(LabelPat(l), p),
+                  ~unlabeled=p => TupLabelPat(ExplicitNonlabelPat, p),
+                  self,
+                  sizes,
                 );
-              TuplePat(Array.to_list(pats));
+              TuplePat(entries);
             },
             {
               let* sizes = gen_sized_array(n - 1);

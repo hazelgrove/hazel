@@ -70,6 +70,62 @@ let arb_exp = (~minimal_idents: bool, size: int) =>
  * size. */
 let arb_exp_full = (~size=?, ()) => core_exps(AST.arb_exp_full(~size?, ()));
 
+/* Whether the Menhir grammar is known to lack a form that `exp` prints as, or
+   to group it another way than the editor:
+   - a sum of several entries without the leading `+`;
+   - a type extension in or beside another one or an arrow, which the editor
+     nests to the right and binds looser than the arrow;
+   - a function's or fixpoint's parameter with an ascription inside an
+     ascription or a cons.
+   Properties that compare the two parsers skip these and nothing else, so that
+   any other form Menhir rejects fails them. */
+let outside_menhir_grammar = (exp: Exp.t): bool => {
+  let found = ref(false);
+  let is_ext = (t: Typ.t) =>
+    switch (t.term) {
+    | ProdExtension(_) => true
+    | _ => false
+    };
+  let is_ext_or_arrow = (t: Typ.t) =>
+    switch (t.term) {
+    | Arrow(_) => true
+    | _ => is_ext(t)
+    };
+  let f_typ = (continue, t: Typ.t) => {
+    switch (t.term) {
+    | Sum([_, _, ..._]) => found := true
+    | ProdExtension(t1, t2) when is_ext_or_arrow(t1) || is_ext_or_arrow(t2) =>
+      found := true
+    | Arrow(t1, t2) when is_ext(t1) || is_ext(t2) => found := true
+    /* only the forms above are looked for */
+    | _ => ()
+    };
+    continue(t);
+  };
+  let rec has_ascription = (p: Pat.t) =>
+    switch (p.term) {
+    | Asc(_) => true
+    | Cons(p1, p2) => has_ascription(p1) || has_ascription(p2)
+    /* any other form is atomic or has delimiters around its parts */
+    | _ => false
+    };
+  let bad_parameter = (p: Pat.t) =>
+    switch (p.term) {
+    | Asc(p, _) => has_ascription(p)
+    | _ => has_ascription(p)
+    };
+  let f_exp = (continue, e: Exp.t) => {
+    switch (e.term) {
+    | Fun(p, _, _, _)
+    | FixF(p, _, _) when bad_parameter(p) => found := true
+    | _ => ()
+    };
+    continue(e);
+  };
+  let _: Exp.t = Exp.map_term(~f_exp, ~f_typ, exp);
+  found^;
+};
+
 /**
  * Render a type as editable syntax, for QCheck counterexamples and Alcotest
  * failure output. The `Typ.show` deriver prints the whole IdTagged record,

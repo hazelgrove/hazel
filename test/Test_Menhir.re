@@ -134,7 +134,9 @@ let qcheck_menhir_maketerm_equivalent_test =
     ~name="Menhir and maketerm are equivalent",
     ~count=1000,
     QCheck_Util.arb_exp(~minimal_idents=false, 7),
-    core_exp => {
+    core_exp =>
+    QCheck_Util.outside_menhir_grammar(core_exp)
+    || {
       let segment =
         Haz3lcore.ExpToSegment.(
           exp_to_segment(~settings=Settings.editable(~inline=true), core_exp)
@@ -172,14 +174,10 @@ let qcheck_menhir_maketerm_equivalent_test =
       | exception (Failure(msg)) =>
         print_endline("Error: " ++ msg);
         print_endline("Serialized: " ++ serialized);
-        /* Menhir grammar gap: bare sums with hole entries
-           (`? + Lka(X)`). The id-faithful printer emits the bare form
-           for single-id (evaluator-built) sums; tylr parses it back,
-           menhir does not. */
-        String.equal(msg, "Sum type has non-unique constructors")
-        || String.is_prefix(~prefix="Exception MenhirParser", msg);
+        /* Conversion's check, which the editor's parser does not make */
+        String.equal(msg, "Sum type has non-unique constructors");
       };
-    },
+    }
   );
 
 /**
@@ -225,11 +223,9 @@ let qcheck_menhir_serialized_equivalent_test =
         );
       let serialized = Haz3lcore.Printer.of_segment(~holes="?", segment);
       switch (Interface.parse_program(serialized)) {
-      | exception (Failure(msg))
-          when String.is_prefix(~prefix="Exception MenhirParser", msg) =>
-        /* Menhir grammar gap (see above): bare sums with hole entries */
-        print_endline("Skipping menhir grammar gap: " ++ serialized);
-        true;
+      | exception (Failure(_))
+          when QCheck_Util.outside_menhir_grammar(core_exp) =>
+        true
       | menhir_parsed =>
         /* The random AST generator (AST.arb_exp) can produce non-canonical
            forms that get normalized during the Conversion round-trip. In
@@ -463,6 +459,30 @@ let concave_marker_tests = [
     "let f : poly a " ++ h ++ " b -> Int = 1 in 2",
   ),
 ];
+
+/* Every way to write a label in each sort */
+let label_tests =
+  List.map(
+    [
+      {|(1, _=1)|},
+      {|(?=1, 2)|},
+      {|(_=1)|},
+      {|f(_=1)|},
+      {|f(?=1)|},
+      {|A(a=1)|},
+      {|let (_, _=x) = (1, 2) in x|},
+      {|let (?=x) = 1 in x|},
+      {|fun _=x -> x|},
+      {|fun ?=x, y -> x|},
+      {|case x | A(a=p) => p | A(_=p) => p | A(?=p) => p end|},
+      {|case x | a=p => p | _=p => p end|},
+      {|case x | a=p, b=q => p end|},
+      {|type T = (?=Int, _=Int) in ()|},
+      {|type T = + A(a=Int) + B(_=Int) + C(?=Int) in ()|},
+    ],
+    ~f=source =>
+    menhir_maketerm_equivalent_test("Labels: " ++ source, source)
+  );
 
 let tests =
   Fresh.(
@@ -1780,6 +1800,7 @@ let shrink_and_convert_group = {
           of_core(Typ.fresh(Unknown(Hole(Invalid("@"))))),
         )
       ),
-    ],
+    ]
+    @ label_tests,
   );
 };

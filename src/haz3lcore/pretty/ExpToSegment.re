@@ -822,7 +822,34 @@ let rec parenthesize =
       ),
     )
     |> rewrap
-  | Module(_) => exp /* Phase 1.2: proper module parenthesization */
+  | Module(items) =>
+    Module(
+      List.map(
+        items,
+        ~f=(item: Mod.t) => {
+          let rewrap = (term: Mod.term): Mod.t => {
+            ...item,
+            term,
+          };
+          switch (item.term) {
+          | ModLet(p, e) =>
+            rewrap(
+              ModLet(
+                parenthesize_pat(p) |> paren_pat_at(Precedence.min),
+                parenthesize(e),
+              ),
+            )
+          | ModType(tp, t) => rewrap(ModType(tp, parenthesize_typ(t)))
+          | ModExp(e) => rewrap(ModExp(parenthesize(e)))
+          | ModuleMod(mp, e) => rewrap(ModuleMod(mp, parenthesize(e)))
+          | EmptyHole
+          | Invalid(_)
+          | MultiHole(_) => item
+          };
+        },
+      ),
+    )
+    |> rewrap
   | ModuleExp(_) => exp
   };
 }
