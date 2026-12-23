@@ -549,7 +549,10 @@ module M: Projector = {
         UserLivelit.at_type(
           ~name=llname,
           ~id=ll.id,
-          ~ty=Option.map(ty, ~f=Typ.normalize(ctx)),
+          ~ty=
+            Option.map(ty, ~f=ty =>
+              Typ.normalize(ctx, Typ.resolve_vars(ctx, ty))
+            ),
           ll,
         ),
         ~f=ll =>
