@@ -430,8 +430,12 @@ and pat =
   | WildPat
   | AtomPat([@gen gen_ppx_atom] Language.Atom.t)
   | VarPat([@gen Var.gen] string)
-  /* Constructor type payloads are not printed. */
-  | ConstructorPat([@gen Constructor.gen] string, option(option(typ)))
+  /* No type, as in a program a user types: statics looks the name up only if
+     there is none. */
+  | ConstructorPat(
+      [@gen Constructor.gen] string,
+      [@gen QCheck.Gen.pure(None)] option(option(typ)),
+    )
   | TuplePat(
       [@gen
         gen_tuple_fields(
@@ -465,8 +469,12 @@ and exp =
   | Atom([@gen gen_ppx_atom] Language.Atom.t)
   | Var([@gen Var.gen] string)
   | LivelitName([@gen gen_ppx_livelit_ident] string) /* lexeme with the leading caret */
-  /* Constructor type payloads are not printed. */
-  | Constructor([@gen Constructor.gen] string, option(option(typ)))
+  /* No type, as for `ConstructorPat`. A variable of the same name, such as a
+     module, is found only this way. */
+  | Constructor(
+      [@gen Constructor.gen] string,
+      [@gen QCheck.Gen.pure(None)] option(option(typ)),
+    )
   | ListExp([@gen gen_ppx_list(gen_exp_sized(n / 2))] list(exp))
   | TupleExp(
       [@gen
@@ -484,8 +492,9 @@ and exp =
   | Theorem(pat, exp, exp)
   /* Not generated, for the same reason as `ProofOfType`. */
   | [@weight 0] ProofObject([@gen not_generated] exp)
-  /* Named funs print as plain `fun`. */
-  | Fun(pat, exp, [@gen QCheck.Gen.option(Var.gen)] option(string))
+  /* No name, as in a program a user types: `fun` has no syntax for one, and
+     elaboration names a function after its `let` binder. */
+  | Fun(pat, exp, [@gen QCheck.Gen.pure(None)] option(string))
   | ForallExp(pat, exp)
   | CaseExp(
       exp,
@@ -674,10 +683,9 @@ let gen_label: QCheck.Gen.t(string) = gen_ident(~minimal_idents=false);
  *
  * This function is currently used for property tests between MakeTerm and the Menhir parser,
  * so it's not currently set up to generate every possible expression.
- * It does not generate concave grout (BinHole and friends): ExpToSegment
- * parenthesizes a MultiHole's operands without regard to the hole's
- * precedence, so `(if a then b else c) ⧖ d` prints without its parens
- * and reparses with the hole in the else branch.
+ * It does not generate concave grout (BinHole and friends): most of the
+ * properties using it print concave grout as whitespace (Printer's
+ * default ~concave_holes), which does not reparse as an operator hole.
  */
 let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
   open QCheck.Gen;
