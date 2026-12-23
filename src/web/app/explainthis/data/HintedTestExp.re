@@ -29,7 +29,8 @@ let hinted_test_exp = (~hint_id: Id.t, ~body_id: Id.t): form => {
   expandable_id: None,
   explanation:
     sprintf(
-      "If the [*body*](%s) of the test evaluates to `true`, the test passes. If it evaluates to `false`, the test fails. If it cannot be evaluated, for instance because of a hole, it does neither.",
+      "The [*hint*](%s) has to be a string literal. If the [*body*](%s) of the test evaluates to `true`, the test passes. If it evaluates to `false`, the test fails. If it cannot be evaluated, for instance because of a hole, it does neither.",
+      Id.to_string(hint_id),
       Id.to_string(body_id),
     ),
   examples: [hinted_test_true_ex, hinted_test_false_ex],
