@@ -191,16 +191,15 @@ let M = { let x = 1 } in M.x      -- WRONG: M parsed as Constructor pattern
 
 The statics has a fallback: if a capitalized name isn't a known constructor, it checks variable bindings. So `M.x` works in the body.
 
-### Type declarations in signatures don't work
+### Type declarations in signatures are not checked against the module
 
-Sig-level `type T = Int` entries are parsed but ignored during desugaring to labeled tuples. Only `let` entries in signatures contribute to the desugared type. This means:
+The items of a signature can name the types declared above them, and stand for the definition:
 
 ```
--- This doesn't check T properly:
-let m : { type T = Int; let x : T } = { type T = Int; let x = 1 }
+let m : { type T = Int; let x : T } = { let x = 1 }   -- m.x is an Int
 ```
 
-The `type T = Int` in the signature is simply dropped.
+The declaration is not a part of the labeled tuple that the signature stands for, so nothing says whether the module declares a `T`, or the same one. `m.T` is the module's own.
 
 ### Labeled tuple edge cases
 
@@ -318,7 +317,7 @@ For this resolution to work, `dot` precedence (10) must be tighter than `type_su
 **Known limitations** (require TypeMember enrichment — see `plans/module-future-work.md`):
 - Module-typed function parameters: `fun (m : { type T; let x : T }) -> m.T`
 - Function return values: `let m = some_fn() in m.T`
-- Signature type preservation: `SigType` entries dropped by `desugar_sig`
+- Signature type preservation: `desugar_sig` puts the definition of a `SigType` in for its name, and drops the entry
 
 ### Sort Fallback Patterns
 

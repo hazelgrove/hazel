@@ -985,6 +985,32 @@ let test_sig_type_members_by_definition =
     })
   );
 
+/* No [T] is outside, so it is the member or nothing; [L] names itself. */
+let test_sig_items_name_types_above =
+  reports_errors(
+    0,
+    "A signature's items name the types declared above them",
+    {|let m : {
+  type T = Bool;
+  type P(a) = (a, T);
+  type L = + Nil + Cons(L);
+  let x : P(Int);
+  let n : {let l : L}
+} = {
+  type L = + Nil + Cons(L);
+  let x = (1, true);
+  let n = {let l = Cons(Nil)}
+} in
+m.x|},
+  );
+
+let test_sig_items_do_not_name_types_below =
+  reports_errors(
+    1,
+    "A signature's item does not name a type declared below it",
+    {|type S = {let x : T; type T = Bool} in 1|},
+  );
+
 /* Modules still capture type names in the ways below (known gaps, #2732):
    a module's name is bound as a type alias as well as a value, and that
    alias is not renamed when it shadows. Modules-ii part 1 (#2493) binds a
@@ -1252,6 +1278,8 @@ let tests = (
     test_sig_item_names_its_own_type_member,
     test_sig_item_type_member_is_no_other_type,
     test_sig_type_members_by_definition,
+    test_sig_items_name_types_above,
+    test_sig_items_do_not_name_types_below,
     test_module_shadowing_tvar_keeps_variable_types,
     test_module_shadowing_module_keeps_expected_type,
     test_nested_module_type_keeps_enclosing_item,

@@ -116,6 +116,13 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
        };
      });
 
+let bind_item = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): Ctx.t =>
+  switch (resolve(ctx, tpat, def)) {
+  | Some(decl) when !Ctx.is_base_typ(decl.written) => bind(ctx, decl)
+  | Some(_)
+  | None => ctx
+  };
+
 /* The constructors, each with its argument type, and the groups of
    parameters that quantify them. Every binder on the way is abstract in ctx,
    so a definition that leads back to itself ends at a variable. */

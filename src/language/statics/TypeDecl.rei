@@ -28,6 +28,10 @@ let resolve: (Ctx.t, TPat.t, Typ.t) => option(t);
    own meaning. */
 let bind: (~kind: Ctx.kind=?, Ctx.t, t) => Ctx.t;
 
+/* [ctx] where a signature's item `type tpat = def` is in scope: in [def], and
+   in the items below it. A base type's name binds nothing. */
+let bind_item: (Ctx.t, TPat.t, Typ.t) => Ctx.t;
+
 /* [ctx], where the alias is bound, extended with the constructors the
    declaration brings into scope: those of the sum its definition leads to
    through names, projections, parentheses and `rec` only. A type application

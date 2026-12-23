@@ -5047,10 +5047,10 @@ and resolved_utyp_to_info_map =
       add(~typ_kind, m);
     };
   | Sig(items) =>
-    let m =
+    let (_, m) =
       List.fold_left(
         ~f=
-          (m, item: Sig.t) => {
+          ((ctx, m), item: Sig.t) => {
             let (_, _, m) =
               any_to_info_map(
                 ~ctx,
@@ -5058,9 +5058,17 @@ and resolved_utyp_to_info_map =
                 Sig(item),
                 m,
               );
-            m;
+            let ctx =
+              switch (item.term) {
+              | SigType(tp, t) => TypeDecl.bind_item(ctx, tp, t)
+              | SigLet(_)
+              | Invalid(_)
+              | EmptyHole
+              | MultiHole(_) => ctx
+              };
+            (ctx, m);
           },
-        ~init=m,
+        ~init=(ctx, m),
         items,
       );
     add(~typ_kind=TypKind.Type, m);
@@ -5455,9 +5463,8 @@ and mod_to_info_map =
   };
 }
 /* The item `type tp = t` of a signature, or of a module that is not properly
-   positioned. [tp] is the head of a type alias, whose parameters [t] may
-   mention, and [t] may be a type function. The alias is not in scope
-   (docs/modules.md, "Type declarations in signatures don't work"). */
+   positioned. [tp] is the head of a type alias. [t] may mention the alias and
+   its parameters, and may be a type function. */
 and type_item_to_info_map =
     (~ctx, ~ancestors, tp: TPat.t, t: Typ.t, m: Map.t): Map.t => {
   let m =
@@ -5480,7 +5487,7 @@ and type_item_to_info_map =
     | MultiHole(_) => []
     };
   utyp_to_info_map(
-    ~ctx=TypeDecl.bind_params(ctx, params),
+    ~ctx=TypeDecl.bind_params(TypeDecl.bind_item(ctx, tp, t), params),
     ~ancestors,
     ~expects=TypExpectation.AnyKindExpected,
     t,
