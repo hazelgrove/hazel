@@ -424,6 +424,12 @@ Asc(Ap(TypAp(A, TypTuple([Int, Bool])), 3), Either(Int, Bool))
 Single-argument cases (`Some(3) : Option(Int)`) keep a bare
 `TypAp(Some, Int)` without a `TypTuple` wrapper.
 
+A constructor that takes an argument is a function. Where a more precise type
+is expected of it, it keeps its own type and is ascribed the other, so that
+the argument is cast when it is applied. At runtime a constructor ascribed a
+more precise type takes that type on: `None : Option(?)` at
+`Option(Int -> Int)` holds functions from there on.
+
 The inner `Constructor` node keeps its *polymorphic schema* as its type
 ascription, fully normalized so no alias names leak into the elab. For
 `Cons` the annotation is the `poly`-quantified form of the result sum

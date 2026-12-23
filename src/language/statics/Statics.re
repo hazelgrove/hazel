@@ -1728,7 +1728,12 @@ and uexp_to_info_map =
           | None => fixed_typ(ctx, ana, ty)
           | Some(_) => ty
           };
-        let ctor_ty = refined(syn_res);
+        /* One that takes an argument is a function, and what ana says of its
+           argument has to be a cast on it, as on any other function: it is to
+           reach the argument. It keeps its own type under that cast. */
+        let takes_argument =
+          Typ.is_arrow(Typ.weak_head_normalize(ctx, syn_res));
+        let ctor_ty = takes_argument ? syn_res : refined(syn_res);
         let ctor_ty_for_ann = embedded_typ(ctx, ctor_ty) |> Typ.all_ids_temp;
         /* The annotation the elaborated `Constructor` carries:
            - Polymorphic ctx-schema constructors carry the schema
@@ -1797,6 +1802,10 @@ and uexp_to_info_map =
            and settles on `ana` with an ascription. */
         let (syn_ty, _) =
           ConstructorStaticsHelpers.exp_typ(ctx, ctr, ana, ty);
+        let elab_term =
+          Typ.is_arrow(Typ.weak_head_normalize(ctx, syn_ty))
+            ? ascribe(ctx, elab_term, syn_ty, Some(refined(syn_ty)))
+            : elab_term;
         /* The elaboration carries the type normalized; the recorded type
            keeps the aliases written, so messages name them. */
         add(
