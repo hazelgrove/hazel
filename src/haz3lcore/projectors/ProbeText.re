@@ -63,8 +63,9 @@ type part =
   | Number(string);
 
 /* A tile is its shards and children in turn, as `Base.tile_to_string` prints
-   it; the printer prints every other piece. Digits in a string or a name are
-   part of another token, so they are no number. */
+   it, and a projector is its invocation, as `Printer` prints it: a function's
+   value prints folded, so its numbers are in one. Digits in a string or a name
+   are part of another token, so they are no number. */
 let rec parts = (seg: Segment.t): list(part) =>
   List.concat_map(seg, ~f=(piece: Base.piece) =>
     switch (piece) {
@@ -78,9 +79,9 @@ let rec parts = (seg: Segment.t): list(part) =>
         |> Aba.join(i => [Text(List.nth_exn(label, i))], parts)
         |> List.concat
       }
+    | Projector(p) => parts(Triggers.projector_to_invoke(p))
     | Grout(_)
-    | Secondary(_)
-    | Projector(_) => [Text(Printer.of_segment(~holes="?", [piece]))]
+    | Secondary(_) => [Text(Printer.of_segment(~holes="?", [piece]))]
     }
   );
 

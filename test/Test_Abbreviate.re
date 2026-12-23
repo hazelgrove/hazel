@@ -1174,6 +1174,47 @@ let probe_text_tests = [
     },
   ),
   test_case(
+    "a number cut inside a projector shows its size",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar;
+      /* a function prints folded, so its whole text is in a projector */
+      let fun_of = body => Exp.fn(Pat.var("x"), body, None, None);
+      let large =
+        Exp.bin_op(
+          Int(Plus),
+          Exp.var("x"),
+          Exp.big_int(
+            Util.Bigint.of_string("123456789012345678901234567890"),
+          ),
+        );
+      let nested =
+        IdTagged.fresh(
+          Projector(
+            {
+              kind: ProjectorKind.Fold,
+              model: "",
+            },
+            large,
+          ): Language.Exp.term,
+        );
+      List.iter(
+        [
+          (
+            fun_of(
+              Exp.bin_op(Float(Plus), Exp.var("x"), Exp.float(1e100)),
+            ),
+            "^^fold(fun x -> x +. 1e100)",
+          ),
+          (fun_of(large), "^^fold(fun x -> x + 1.23456789012…e29..."),
+          (fun_of(nested), "^^fold(fun x -> ^^fold(x + 1.2345…e29..."),
+        ],
+        ~f=((value, expected)) =>
+        check(string, expected, expected, probe_text(40, value))
+      );
+    },
+  ),
+  test_case(
     "a string's own text does not move where probe text is cut",
     `Quick,
     () => {
@@ -1325,7 +1366,7 @@ let colour_tests = [
           DynamicErrorHole(
             IdTagged.FreshGrammar.Exp.int(1),
             InvalidOperationError.DivideByZero,
-          ): Exp.term,
+          ): Language.Exp.term,
         );
       check(int, "failed operation", 1, List.length(red_at(40, error)));
     },
