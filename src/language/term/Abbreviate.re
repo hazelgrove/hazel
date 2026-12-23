@@ -435,13 +435,15 @@ let shorten_number = (~width: int, text: string): string => {
       if (String.length(exact) <= width) {
         exact;
       } else {
-        let columns = n =>
-          String.length(mantissa(n)) + ellipsis_cost + String.length(power);
-        List.range(~stride=-1, count - 1, 0)
-        |> List.find(~f=n => columns(n) <= width)
-        |> Option.value_map(~default=flat_ellipses, ~f=n =>
-             mantissa(n) ++ flat_ellipses ++ power
-           );
+        /* The columns left for a mantissa: one digit takes one, and `n` of
+           them take `n + 1`, for the point. */
+        let room =
+          width - ellipsis_cost - String.length(power) - String.length(sign);
+        room >= 1 && count >= 2
+          ? mantissa(min(count - 1, max(1, room - 1)))
+            ++ flat_ellipses
+            ++ power
+          : flat_ellipses;
       };
     };
   };
