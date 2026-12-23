@@ -2,7 +2,7 @@ open Example;
 open ExplainThisForm;
 open Haz3lcore;
 let empty_hole_pat: form = {
-  let explanation = "This pattern is still empty. Until it is filled, it matches any value.";
+  let explanation = "This pattern is still empty. Until it is filled, it is not known whether a value matches it, so evaluation stops here.";
   {
     id: EmptyHolePat,
     syntactic_form: [
@@ -19,7 +19,7 @@ let empty_hole_pat: form = {
 };
 
 let multi_hole_pat: form = {
-  let explanation = "This pattern is not valid. Until it is corrected, it matches any value.";
+  let explanation = "This pattern is not valid. Until it is corrected, it is not known whether a value matches it, so evaluation stops here.";
   {
     id: MultiHolePat,
     syntactic_form: [pat("Invalid")],

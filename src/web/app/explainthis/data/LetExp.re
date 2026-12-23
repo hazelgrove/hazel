@@ -160,7 +160,7 @@ let let_empty_hole_exp = (~pat_id: Id.t, ~def_id: Id.t): form => {
   expandable_id: Some((Piece.id(p), [let_empty_hole_exp_expandable])),
   explanation:
     sprintf(
-      "This [*pattern*](%s) is still empty. Until it is filled, it matches any value, including that of the [*definition*](%s).",
+      "This [*pattern*](%s) is still empty. Until it is filled, it is not known whether the value of the [*definition*](%s) matches it, so evaluation stops here and the body is not evaluated.",
       Id.to_string(pat_id),
       Id.to_string(def_id),
     ),
@@ -183,7 +183,7 @@ let let_multi_hole_exp = (~pat_id: Id.t, ~def_id: Id.t): form => {
   expandable_id: Some((Piece.id(p), [pat("INVALID")])),
   explanation:
     sprintf(
-      "This [*pattern*](%s) is not valid. Until it is corrected, it matches any value, including that of the [*definition*](%s).",
+      "This [*pattern*](%s) is not valid. Until it is corrected, it is not known whether the value of the [*definition*](%s) matches it, so evaluation stops here and the body is not evaluated.",
       Id.to_string(pat_id),
       Id.to_string(def_id),
     ),

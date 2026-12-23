@@ -16,7 +16,7 @@ let typann_pat = (~pat_id: Id.t, ~typ_id: Id.t): form => {
   expandable_id: None,
   explanation:
     sprintf(
-      "Says that the values matched by the [pattern](%s) have the [type](%s). An expression of another type is reported as a type error.",
+      "Says that the values matched by the [pattern](%s) have the [type](%s). An expression known to have another type is reported as a type error.",
       Id.to_string(pat_id),
       Id.to_string(typ_id),
     ),

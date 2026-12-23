@@ -792,19 +792,19 @@ let explanations = [
     "pattern hole",
     "fun ? -> 1",
     "?",
-    "This pattern is still empty. Until it is filled, it matches any value.",
+    "This pattern is still empty. Until it is filled, it is not known whether a value matches it, so evaluation stops here.",
   ),
   (
     "function of a pattern hole",
     "fun ? -> 1",
     "fun ? -> 1",
-    "This [*argument pattern*](?) is still empty. Until it is filled, it matches any value. When applied to an argument, evaluates to the function [*body*](1).",
+    "This [*argument pattern*](?) is still empty. Until it is filled, it is not known whether an argument matches it. Evaluation stops when the function is applied, and the [*body*](1) is not evaluated.",
   ),
   (
     "let of a pattern hole",
     "let ? = 1 in 2",
     "let ? = 1 in 2",
-    "This [*pattern*](?) is still empty. Until it is filled, it matches any value, including that of the [*definition*](1).",
+    "This [*pattern*](?) is still empty. Until it is filled, it is not known whether the value of the [*definition*](1) matches it, so evaluation stops here and the body is not evaluated.",
   ),
   (
     "unlabeled entry in a type",

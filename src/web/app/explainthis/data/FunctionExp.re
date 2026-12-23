@@ -150,7 +150,7 @@ let function_empty_hole_exp = (~pat_id: Id.t, ~body_id: Id.t): form => {
   expandable_id: Some((Piece.id(p), [function_empty_hole_exp_expandable])),
   explanation:
     sprintf(
-      "This [*argument pattern*](%s) is still empty. Until it is filled, it matches any value. When applied to an argument, evaluates to the function [*body*](%s).",
+      "This [*argument pattern*](%s) is still empty. Until it is filled, it is not known whether an argument matches it. Evaluation stops when the function is applied, and the [*body*](%s) is not evaluated.",
       Id.to_string(pat_id),
       Id.to_string(body_id),
     ),
@@ -173,7 +173,7 @@ let function_multi_hole_exp = (~pat_id: Id.t, ~body_id: Id.t): form => {
   expandable_id: Some((Piece.id(p), [pat("INVALID")])),
   explanation:
     sprintf(
-      "This [*argument pattern*](%s) is not valid. Until it is corrected, it matches any value. When applied to an argument, evaluates to the function [*body*](%s).",
+      "This [*argument pattern*](%s) is not valid. Until it is corrected, it is not known whether an argument matches it. Evaluation stops when the function is applied, and the [*body*](%s) is not evaluated.",
       Id.to_string(pat_id),
       Id.to_string(body_id),
     ),
