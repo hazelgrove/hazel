@@ -91,6 +91,9 @@ let strip_wrappers: t => t;
 /* What a product entry says about its label (TupleEntry.claim) */
 let label_claim: TupleEntry.t(t) => TupleEntry.claim;
 
+/* The entry, taking no label if that is asked: a bare `?` becomes `(?)`. */
+let closed_if: (bool, TupleEntry.t(t)) => TupleEntry.t(t);
+
 /* Whether two product entries' labels agree, or may once their label holes
    are filled (TupleEntry.line_up) */
 let may_line_up: (TupleEntry.t(t), TupleEntry.t(t)) => bool;

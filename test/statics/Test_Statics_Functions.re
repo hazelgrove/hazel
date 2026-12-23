@@ -123,7 +123,7 @@ let tests = (
       {|?(1, _, _)|},
       Some(
         arrow(
-          prod([unknown(Internal), unknown(Internal)]),
+          prod([parens(unknown(Internal)), parens(unknown(Internal))]),
           unknown(Internal),
         ),
       ),
@@ -155,7 +155,7 @@ let tests = (
       annotated_tree_test(
         {|(? : (? -> ?))(1, _, _)|},
         arrow(
-          prod([unknown(Internal), unknown(Internal)]),
+          prod([parens(unknown(Internal)), parens(unknown(Internal))]),
           unknown(Internal),
         ),
         FIError.(

@@ -156,6 +156,29 @@ module LetPatternLabels = {
       "A long chain of dots on an unknown",
       "fun r -> r" ++ String.concat(List.init(40, ~f=_ => ".a")),
     ),
+    /* 2782/F105: what a partial application leaves is given by position. */
+    marks(
+      "A label on an argument left by a partial application",
+      "let f = fun (x, y) -> x in f(_, _)(a=1, 2)",
+      ["Unexpected label a; no labels were expected"],
+    ),
+    marks(
+      "Also where the parameter has it",
+      "let f = fun (a=x, b=y) -> x - y in f(a=_, b=_)(a=10, b=3)",
+      [
+        "Unexpected label a; no labels were expected",
+        "Unexpected label b; no labels were expected",
+      ],
+    ),
+    marks(
+      "Also where only one parameter is of unknown type",
+      "let f = fun (x : Int, y : ?) -> x in f(_, _)(1, b=2)",
+      ["Unexpected label b; no labels were expected"],
+    ),
+    no_marks(
+      "And without labels there is none",
+      "let f = fun (a=x, b=y) -> x - y in f(b=_, a=_)(10, 3)",
+    ),
     /* A partial application's single argument misfits as a full one's does. */
     marks(
       "A _ alone is no tuple",
