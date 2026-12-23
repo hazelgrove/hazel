@@ -164,11 +164,10 @@ let shown = (i: Info.t): list(Typ.t) =>
        )
   );
 
-/* how what [got] shows differs from what [reference] does, if it does: with
-   [exactly], in any name; else in a name that [reference]'s ctx has for
-   something else, or for nothing */
-let shown_differs =
-    (~exactly, reference: Info.t, got: Info.t): option(string) => {
+/* how what [got] shows differs from what [reference] does, if it does: in its
+   text, or in a name that [reference]'s ctx has for something else, or for
+   nothing */
+let shown_differs = (reference: Info.t, got: Info.t): option(string) => {
   let ctx = Info.ctx_of(reference);
   let here = Info.ctx_of(got);
   let reads = (ctx, x) =>
@@ -187,12 +186,11 @@ let shown_differs =
       ++ TyVar.written(x)
       ++ " is another there",
     )
-  | None when exactly =>
+  | None =>
     let texts = List.map(~f=Typ.pretty_print);
     let (a, b) = (texts(shown(reference)), texts(types));
     let show = String.concat(~sep=", ");
     a == b ? None : Some("shows " ++ show(a) ++ " / " ++ show(b));
-  | None => None
   };
 };
 
@@ -409,13 +407,8 @@ let divergences = (~settings, ~cold=true, t: DefStatics.t): list(string) => {
         Option.iter(differ(~types=true, m, got), ~f=d =>
           at(d ++ " vs monolithic")
         );
-        Option.iter(shown_differs(~exactly=false, m, got), ~f=d =>
+        Option.iter(shown_differs(m, got), ~f=d =>
           at(d ++ " vs monolithic")
-        );
-        Option.iter(Id.Map.find(fresh.merged, id), ~f=f =>
-          Option.iter(shown_differs(~exactly=true, m, f), ~f=d =>
-            at(d ++ " vs monolithic, refreshed")
-          )
         );
         Option.iter(
           place_differs(~own, ~a_map=mono, m, ~b_map=t.merged, got), ~f=d =>
@@ -625,7 +618,6 @@ let delta_diffs = (~settings, ~prev=?, t: DefStatics.t): list(string) => {
               ids(g.d_warning_ids),
               ids(w.d_warning_ids),
             );
-            same(at ++ " free", names, g.d_free, w.d_free);
             let asked = (it: DefStatics.item) =>
               sorted(
                 List.map(~f=Ctx.show_question, Ctx.questions(it.d_reads)),

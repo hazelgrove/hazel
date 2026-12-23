@@ -1691,6 +1691,55 @@ let edits = (p: t): list(edit) => {
   inserts @ List.concat_map(~f=of_item, ps);
 };
 
+/* an item's uid and its members' */
+let rec uids = (i: item): list(int) => [
+  i.uid,
+  ...switch (i.node) {
+     | Module(_, _, Body(ms))
+     | Let(_, _, Body(ms)) => List.concat_map(~f=uids, ms)
+     | Module(_)
+     | Let(_)
+     | Type(_)
+     | Use(_) => []
+     },
+];
+
+/* whether each item of [p] names something of the one before it. Items that
+   don't are as well tried in a smaller program */
+let chained = (p: t): bool => {
+  let g = graph(p);
+  let equal = Int.equal;
+  let names = (i, j) =>
+    List.exists(uids(i), ~f=uid =>
+      List.exists(
+        Option.value(~default=[], List.Assoc.find(g.uses, uid, ~equal)),
+        ~f=((_, used)) =>
+        List.mem(uids(j), used, ~equal)
+      )
+    );
+  switch (p.items) {
+  | [] => true
+  | [first, ...rest] =>
+    snd(
+      List.fold_left(rest, ~init=(first, true), ~f=((before, ok), i) =>
+        (i, ok && names(i, before))
+      ),
+    )
+  };
+};
+
+/* the edits of [p]'s first item, or of what is in it */
+let first_edits = (p: t): list(edit) =>
+  switch (p.items) {
+  | [] => []
+  | [first, ..._] =>
+    List.filter(edits(p), ~f=e =>
+      List.exists(e.targets, ~f=uid =>
+        List.mem(uids(first), uid, ~equal=Int.equal)
+      )
+    )
+  };
+
 /* the table's cells [e] fills on a program of graph [g]: how a use
    reaches what it changes, before or after */
 let cells = (g: graph, e: edit): list((string, hop)) => {
@@ -1719,11 +1768,31 @@ let choices = (scope: scope): list(node) => {
   let tys = [Base("Int"), ...plain];
   let ns = pool(type_names, scope.s_types);
   let types = List.concat_map(ns, ~f=n => List.map(tys, ~f=t => Type(n, t)));
+  /* `x + 1` goes wrong when x's type does, which `x` doesn't show */
+  let used = (v: ex) =>
+    switch (v) {
+    | Var(x) when List.mem(val_names, x, ~equal=String.equal) =>
+      Plus(v, Lit("1"))
+    | Var(_)
+    | Get(_)
+    | Lit(_)
+    | Plus(_)
+    | Body(_)
+    | Fun(_)
+    | Call(_)
+    | Two
+    | Case(_)
+    | Proof_object(_)
+    | Truth
+    | Quote(_)
+    | Tupled(_)
+    | Arm(_) => v
+    };
   let lets =
     List.concat_map(pool(val_names, scope.s_vals), ~f=x =>
       [Let(x, None, Lit("1"))]
       @ List.map(plain, ~f=t => Let(x, Some(t), Lit("1")))
-      @ List.map(vals, ~f=v => Let(x, None, v))
+      @ List.map(vals, ~f=v => Let(x, None, used(v)))
       @ List.concat_map(List.take(plain, 1), ~f=t =>
           List.map(List.take(vals, 1), ~f=v => Let(x, Some(t), v))
         )
@@ -1780,14 +1849,19 @@ let choices = (scope: scope): list(node) => {
         },
       )
     );
-  /* sealed by the same type written otherwise */
+  /* sealed by the same type written otherwise. The member's name is not the
+     alias's: an item that has a changed name is checked again for that */
   let sealed =
-    List.map(plain, ~f=t =>
-      Module(
-        "M",
-        Some(Sg([SType("T", t)])),
-        Body([member(0, Type("T", Base("Int")))]),
-      )
+    List.map(
+      plain,
+      ~f=t => {
+        let n = t == Name("T") ? "U" : "T";
+        Module(
+          "M",
+          Some(Sg([SType(n, t)])),
+          Body([member(0, Type(n, Base("Int")))]),
+        );
+      },
     );
   let mods = List.map(~f=fst, scope.s_shapes);
   let once = List.dedup_and_sort(~compare=String.compare);
@@ -1935,7 +2009,7 @@ let more_choices = (scope: scope): list(node) => {
         Type("U", Proof(x)),
         Let("f", Some(Proof(x)), Proof_object(x)),
         Let("y", None, Proof_object(x)),
-        Let("y", None, Plus(Var(x), Lit("1"))),
+        Let("y", None, Var(x)),
       ]
     )
   @ [
@@ -1998,7 +2072,7 @@ let build = (~root: Sort.t, nodes: list(node)): t => {
               Arm(_) |
               Proof_object(_),
             ) =>
-            Var(x)
+            Plus(Var(x), Lit("1"))
           | Use(_) => Plus(Lit("1"), Lit("2"))
           | Let(_)
           | Type(_)

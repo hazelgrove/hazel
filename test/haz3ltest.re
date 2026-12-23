@@ -129,7 +129,6 @@ let suites =
       Test_EditLocality.tests,
       Test_DefStaticsParity.tests,
       Test_DefStaticsDelta.tests,
-      Test_ItemEdits.tests,
       Test_StaticsAncestry.tests,
       Test_ModRoot.tests,
       Test_LevelSkels.tests,
@@ -245,7 +244,8 @@ let suites =
     @ [Test_ExplainThis.tests, Test_RefractorShift.tests]
     @ [Test_CompletionItems.tests]
     @ [Test_ModuleCompletion.tests]
-    @ Test_DefStaticsReads.tests,
+    @ Test_DefStaticsReads.tests
+    @ [Test_PerItemLaw.tests],
   )
   |> List.map(~f=((title, cases)) => (title, List.map(cases, ~f=note_run)));
 

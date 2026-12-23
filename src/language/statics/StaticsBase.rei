@@ -67,8 +67,7 @@ let expectation_mismatch_mark:
   (~written_size: int=?, ~met: option(Typ.t), Typ.t, Typ.t) => option(Mark.t);
 let mark_misfit_ascription:
   (Ctx.t, ~ann: Typ.t, ~ana: Typ.t, Map.t) => (bool, Map.t);
-let prepend_pat_mark:
-  (Info.pat, Mark.t, ~warnings: list(Warning.list_item)=?, unit) => Info.pat;
+let prepend_pat_mark: (Info.pat, Mark.t) => Info.pat;
 let embedded_typ: (Ctx.t, Typ.t) => Typ.t;
 let ascribe: (Ctx.t, Exp.t, Typ.t, option(Typ.t)) => Exp.t;
 let coerced: (Ctx.t, Exp.t, Typ.t, Typ.coercion) => Exp.t;

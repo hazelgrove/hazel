@@ -1141,17 +1141,8 @@ let mark_misfit_ascription =
 };
 
 /* Lightweight pat update: prepend a mark and update dependent fields. */
-let prepend_pat_mark =
-    (
-      info: Info.pat,
-      mark: Mark.t,
-      ~warnings: list(Warning.list_item)=info.warnings,
-      (),
-    )
-    : Info.pat => {
+let prepend_pat_mark = (info: Info.pat, mark: Mark.t): Info.pat => {
   let marks = [mark, ...info.marks];
-  let warning_acc =
-    warnings @ Warning.pat_is_unused(info.co_ctx, info.user_term);
   let constraint_ =
     switch (info.constraint_) {
     | Coverage.Constraint.Hole(_) => info.constraint_
@@ -1161,7 +1152,6 @@ let prepend_pat_mark =
     ...info,
     marks,
     message: Message.Pat(Message.Default),
-    warnings: warning_acc,
     constraint_,
   };
 };

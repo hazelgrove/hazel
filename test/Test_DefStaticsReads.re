@@ -713,7 +713,7 @@ let poisoning = (f: unit => unit): (int, list(string)) => {
               Option.iter(DefStaticsCheck.differ(~types=true, a, b), ~f=at);
               Option.iter(
                 Ctx.untraced(() =>
-                  DefStaticsCheck.shown_differs(~exactly=false, b, a)
+                  DefStaticsCheck.shown_differs(b, a)
                 ),
                 ~f=at,
               );
