@@ -155,6 +155,12 @@ let go =
     };
   };
 
+/* What a key that was typed and settled sets off: a projector or a probe that is
+ * now written out. That reads the terms in the code it takes, so it comes when
+ * they are settled, and is settled itself. */
+let trigger = (~ci=None, z: Zipper.t, ~root): Zipper.t =>
+  go(~was=z, Triggers.insert(~ci, z), ~root);
+
 /* Type the characters `cs` one by one, as the user would. `was` is the settled
  * code before, if some of it is gone since. */
 let type_text =
@@ -163,7 +169,7 @@ let type_text =
   OptUtil.fold_left_opt(
     (z, c) =>
       Insert.go(~auto_indent, c, z, ~root)
-      |> Option.map(~f=go(~was=z, ~root)),
+      |> Option.map(~f=z' => trigger(go(~was=z, z', ~root), ~root)),
     cs,
     Option.value_map(was, ~default=z, ~f=was => go(~was, z, ~root)),
   );

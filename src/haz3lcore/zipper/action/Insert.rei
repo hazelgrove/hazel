@@ -34,11 +34,4 @@ let try_wrap_selection:
   (~auto_indent: bool=?, string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
 /* What it leaves is not settled: see Settle. */
 let go:
-  (
-    ~auto_indent: bool=?,
-    ~ci: option(Language.Info.t)=?,
-    string,
-    Zipper.t,
-    ~root: Sort.t
-  ) =>
-  option(Zipper.t);
+  (~auto_indent: bool=?, string, Zipper.t, ~root: Sort.t) => option(Zipper.t);

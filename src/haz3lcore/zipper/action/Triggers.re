@@ -247,13 +247,11 @@ let expand_livelit = (~ctx, z: t): option(t) =>
   | _ => None
   };
 
-/* This is a wrapper intended to effectuate after-insertion conditional
- * operations. This is done here as opposed to in Perform in order to
- * reflect operations we want performed by the parser, which uses
- * Insert.go as its primary driver. Triggers should be zipper to zipper
- * functions which conditionally perform a syntax operation which may
- * (or may not) take caret position into account. Morally these should
- * be mutually exclusive; otherwise the order below is load-bearing. */
+/* Conditional operations after an insertion, for the user and for the parser
+ * alike (Settle.trigger). Triggers should be zipper to zipper functions which
+ * conditionally perform a syntax operation which may (or may not) take caret
+ * position into account. Morally these should be mutually exclusive;
+ * otherwise the order below is load-bearing. */
 let insert = (~ci: option(Language.Info.t), z: t): t => {
   let ctx =
     Option.value_map(

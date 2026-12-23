@@ -1864,6 +1864,19 @@ let kept = {
       },
     ),
     Alcotest.test_case(
+      "a probe typed around an unfinished operand",
+      `Quick,
+      () => {
+        let z = enter(Typed, Zipper.init(), "^^probe(a +)");
+        Alcotest.(check(string))("text", "a +", String.strip(text(z)));
+        Alcotest.(check(int))(
+          "probes",
+          1,
+          List.length(z.refractors.manuals),
+        );
+      },
+    ),
+    Alcotest.test_case(
       "selected when a projector whose code ends in a hole is removed",
       `Quick,
       () => {

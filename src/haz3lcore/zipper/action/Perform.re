@@ -701,10 +701,7 @@ let act =
       | None => Destruct.go(d, z, ~root) |> return(Cant_destruct)
       };
     };
-  | Insert(char) =>
-    z
-    |> Insert.go(char, ~ci=Indicated.ci_of(z, statics.info_map), ~root)
-    |> return(Cant_insert)
+  | Insert(char) => z |> Insert.go(char, ~root) |> return(Cant_insert)
   | ApplyCompletion(Next) =>
     switch (
       CompletionQuery.chip_at_caret(z)
@@ -880,7 +877,15 @@ let reformat =
 };
 
 /* What `a` made of the settled `was`, settled */
-let settle = (~was: Zipper.t, ~root, a: Action.t, z: Zipper.t): Zipper.t =>
+let settle =
+    (
+      ~statics: CachedStatics.t,
+      ~was: Zipper.t,
+      ~root,
+      a: Action.t,
+      z: Zipper.t,
+    )
+    : Zipper.t =>
   switch (a) {
   /* Settled there already, to compute its statics */
   | Structural(_) => z
@@ -902,7 +907,13 @@ let settle = (~was: Zipper.t, ~root, a: Action.t, z: Zipper.t): Zipper.t =>
         Left
       | _ => Right
       };
-    Settle.go(~was, ~d, ~reassociate=Reassociate.go(~root), z, ~root);
+    let z =
+      Settle.go(~was, ~d, ~reassociate=Reassociate.go(~root), z, ~root);
+    switch (a) {
+    | Insert(_) =>
+      Settle.trigger(~ci=Indicated.ci_of(was, statics.info_map), z, ~root)
+    | _ => z
+    };
   };
 
 let go =
@@ -921,5 +932,5 @@ let go =
       zipper: z,
     },
   )
-  |> Result.map(~f=z' => settle(~was=z, ~root, a, z') |> reformat);
+  |> Result.map(~f=z' => settle(~statics, ~was=z, ~root, a, z') |> reformat);
 };

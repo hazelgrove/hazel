@@ -672,19 +672,10 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
   };
 };
 
-/* This is a wrapper intended to effectuate after-insertion conditional
- * operations. See Triggers.re for more details. What it leaves is not settled:
- * see Settle. */
-let go =
-    (
-      ~auto_indent: bool=true,
-      ~ci: option(Language.Info.t)=None,
-      char: string,
-      z: t,
-      ~root,
-    )
-    : option(t) => {
+/* What it leaves is not settled, and may trigger something then: see
+ * Settle.trigger. */
+let go = (~auto_indent: bool=true, char: string, z: t, ~root): option(t) => {
   /* Grapheme segmentation keeps a CRLF pair together during paste. */
   let char = char == "\r\n" ? "\n" : char;
-  go(~auto_indent, char, z, ~root) |> Option.map(~f=Triggers.insert(~ci));
+  go(~auto_indent, char, z, ~root);
 };
