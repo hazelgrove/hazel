@@ -3561,9 +3561,7 @@ and meet_terms =
           switch (met, Hashtbl.find(known.settled, question)) {
           | (Some({ left: true, right: true, on, _ }), Some(Some(answer)))
               when answer.left || answer.right =>
-            /* An answer that rests on a pair further out may rest on this one
-               as well, and so on what this one does. */
-            let on = answer.on >= place ? on : min(answer.on, on);
+            let on = answer.on >= place ? on : answer.on;
             Hashtbl.set(
               known.settled,
               ~key=question,
