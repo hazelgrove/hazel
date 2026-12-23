@@ -1114,7 +1114,7 @@ and uexp_to_info_map =
       /* A label hole could still be filled with a label inferred for another
          entry, which then has it only in its type. */
       let labels_known = !List.exists(es, ~f=TupleEntry.label_unknown);
-      let repeated = LabeledTupleStaticsHelpers.repeated_labels(es);
+      let first_labels = LabeledTupleStaticsHelpers.first_labels(es);
       let (inferred_es, ana_tys, fits_without_unexpected) =
         LabeledTupleStaticsHelpers.match_entries(
           ctx,
@@ -1184,7 +1184,7 @@ and uexp_to_info_map =
                 let marks =
                   LabeledTupleStaticsHelpers.check_label(
                     ~expected_labels,
-                    ~repeated,
+                    ~first_labels,
                     l,
                   );
                 let (label_co_ctx, l_elab, m) =
@@ -1739,7 +1739,7 @@ and uexp_to_info_map =
       let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
       let expected_labels =
         LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ty_in, args);
-      let repeated = LabeledTupleStaticsHelpers.repeated_labels(args);
+      let first_labels = LabeledTupleStaticsHelpers.first_labels(args);
       /* The arguments with their labels elaborated */
       let ((label_co_ctxs, m), args) =
         List.fold_map(args, ~init=([], m), ~f=((co_ctxs, m), arg) =>
@@ -1748,7 +1748,7 @@ and uexp_to_info_map =
             let marks =
               LabeledTupleStaticsHelpers.check_label(
                 ~expected_labels,
-                ~repeated,
+                ~first_labels,
                 l,
               );
             let (co_ctx, l_elab, m) =
@@ -3454,7 +3454,7 @@ and upat_to_info_map =
       let original_labels = List.map(~f=TupleEntry.known_label_name, ps);
       /* As for expressions */
       let labels_known = !List.exists(ps, ~f=TupleEntry.label_unknown);
-      let repeated = LabeledTupleStaticsHelpers.repeated_labels(ps);
+      let first_labels = LabeledTupleStaticsHelpers.first_labels(ps);
       let (inferred_ps, modes, fits_without_unexpected) =
         LabeledTupleStaticsHelpers.match_entries(
           ctx,
@@ -3518,7 +3518,7 @@ and upat_to_info_map =
                 let marks =
                   LabeledTupleStaticsHelpers.check_label(
                     ~expected_labels,
-                    ~repeated,
+                    ~first_labels,
                     l,
                   );
                 let (_, l_elab, m) =
@@ -4033,7 +4033,7 @@ and resolved_utyp_to_info_map =
     let m = go(t2, m) |> snd;
     add(m);
   | Prod(ts) =>
-    let repeated = LabeledTupleStaticsHelpers.repeated_labels(ts);
+    let first_labels = LabeledTupleStaticsHelpers.first_labels(ts);
     let m =
       List.fold(
         ts,
@@ -4045,7 +4045,7 @@ and resolved_utyp_to_info_map =
               let marks =
                 LabeledTupleStaticsHelpers.check_label(
                   ~expected_labels=None,
-                  ~repeated,
+                  ~first_labels,
                   l,
                 );
               label_to_info_map(

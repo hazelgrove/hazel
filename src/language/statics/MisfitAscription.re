@@ -172,7 +172,7 @@ let rec misfits = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t): option(misfits) =>
               LabeledTupleStaticsHelpers.check_label(
                 ~expected_labels,
                 /* marked by the type's own statics */
-                ~repeated=[],
+                ~first_labels=LabeledTupleStaticsHelpers.no_labels,
                 l,
               )
               |> List.map(~f=mark => (l, mark)),
@@ -190,8 +190,7 @@ let rec misfits = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t): option(misfits) =>
             ctx,
             ~ana,
             ~written=List.length(entries),
-            ~distinct=
-              List.length(entries) - List.length(repeated_labels(entries)),
+            ~distinct=count_distinct(entries),
           )
         );
       let parts =

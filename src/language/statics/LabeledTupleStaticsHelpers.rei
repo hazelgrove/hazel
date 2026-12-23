@@ -1,20 +1,24 @@
 module Map = StaticsBase.Map;
 module Info = StaticsBase.Info;
-/* The written labels that repeat an earlier entry's, which are the ones marked
-   as repeated */
-let repeated_labels: list(TupleEntry.t('e)) => list(Label.t);
+/* The first label a tuple has of each name: a later one of the same name repeats
+   it, and is the one marked */
+type first_labels;
+let no_labels: first_labels;
+let first_labels: list(TupleEntry.t('e)) => first_labels;
+/* How many of a tuple's entries repeat no label */
+let count_distinct: list(TupleEntry.t('e)) => int;
 /* The labels a tuple may have, in the order of its type and as a set */
 type expected_labels = {
   names: list(string),
   set: String.Set.t,
 };
 /* The error on a tuple entry's label, if it has one that can be seen only
-   from its tuple: the analyzed type lacks it, or it is among the tuple's
-   `repeated` labels */
+   from its tuple: the analyzed type lacks it, or it repeats one of the tuple's
+   `first_labels` */
 let check_label:
   (
     ~expected_labels: option(expected_labels),
-    ~repeated: list(Label.t),
+    ~first_labels: first_labels,
     Label.t
   ) =>
   list(Mark.t);

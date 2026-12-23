@@ -3,28 +3,39 @@
 module Map = StaticsBase.Map;
 module Info = StaticsBase.Info;
 
-/* The written labels that repeat an earlier entry's. The earlier one has the
-   label's place in the tuple, so these are the ones marked. */
-let repeated_labels = (entries: list(TupleEntry.t('e))): list(Label.t) => {
-  let (_, repeated) =
-    List.fold(
-      entries, ~init=(String.Set.empty, []), ~f=((seen, repeated), entry) =>
-      switch (entry) {
-      | Grammar.Labeled(_, { term: Label(name), _ } as l, _) =>
-        Set.mem(seen, name)
-          ? (seen, [l, ...repeated]) : (Set.add(seen, name), repeated)
-      | Labeled(
-          _,
-          {
-            term: ExplicitNonlabel | EmptyHole | Invalid(_) | MultiHole(_),
-            _,
-          },
-          _,
-        )
-      | Unlabeled(_) => (seen, repeated)
-      }
-    );
-  repeated;
+/* The first label a tuple has of each name. A later one of the name repeats it.
+   The first has the label's place in the tuple, so the later ones are marked. */
+type first_labels = String.Map.t(Label.t);
+let no_labels: first_labels = String.Map.empty;
+let first_labels = (entries: list(TupleEntry.t('e))): first_labels =>
+  List.fold(entries, ~init=no_labels, ~f=(first, entry) =>
+    switch (entry) {
+    | Grammar.Labeled(_, { term: Label(name), _ } as l, _) =>
+      Core.Map.mem(first, name)
+        ? first : Core.Map.set(first, ~key=name, ~data=l)
+    | Labeled(
+        _,
+        { term: ExplicitNonlabel | EmptyHole | Invalid(_) | MultiHole(_), _ },
+        _,
+      )
+    | Unlabeled(_) => first
+    }
+  );
+/* Told by the label itself, as the labels of a type may have no ids of their
+   own */
+let is_repeated = (first: first_labels, l: Label.t): bool =>
+  Label.name(l)
+  |> Option.bind(~f=Core.Map.find(first))
+  |> Option.exists(~f=l' => !phys_equal(l, l'));
+/* How many of the entries repeat no label */
+let count_distinct = (entries: list(TupleEntry.t('e))): int => {
+  let first = first_labels(entries);
+  List.count(entries, ~f=entry =>
+    switch (entry) {
+    | Labeled(_, l, _) => !is_repeated(first, l)
+    | Unlabeled(_) => true
+    }
+  );
 };
 
 /* The labels a tuple may have, in the order of its type, and as a set, as each
@@ -39,12 +50,12 @@ let expected_labels = (names: list(string)): expected_labels => {
 };
 
 /* The errors on a tuple entry's label, one at most: that the analyzed type
-   lacks it, or else that it is one of the tuple's `repeated` labels. The
+   lacks it, or else that it repeats one of the tuple's `first_labels`. The
    tuple's own marks say what that does to its shape. */
 let check_label =
     (
       ~expected_labels: option(expected_labels),
-      ~repeated: list(Label.t),
+      ~first_labels: first_labels,
       l: Label.t,
     )
     : list(Mark.t) =>
@@ -56,7 +67,7 @@ let check_label =
       ]
     | Some(_)
     | None =>
-      List.mem(repeated, l, ~equal=phys_equal)
+      is_repeated(first_labels, l)
         ? [DuplicateLabel(name, Label(name) |> Typ.temp)] : []
     }
   | ExplicitNonlabel
@@ -353,13 +364,13 @@ let match_entries =
         list(TupleEntry.t(Typ.t)),
         bool,
       ) => {
-  let repeated =
+  let first_labels =
     Option.is_some(product_labels(ctx, ana))
-      ? repeated_labels(entries) : [];
+      ? first_labels(entries) : no_labels;
   let unexpected = (entry: TupleEntry.t('e)) =>
     switch (entry) {
     | Labeled(_, l, _) =>
-      !List.is_empty(check_label(~expected_labels, ~repeated, l))
+      !List.is_empty(check_label(~expected_labels, ~first_labels, l))
     | Unlabeled(_) => false
     };
   /* What an entry is matched by. A repeated label is matched like one that
@@ -367,7 +378,7 @@ let match_entries =
      label has. */
   let claim = (entry: TupleEntry.t('e)): TupleEntry.claim =>
     switch (entry) {
-    | Labeled(eq, l, _) when List.mem(repeated, l, ~equal=phys_equal) =>
+    | Labeled(eq, l, _) when is_repeated(first_labels, l) =>
       Written(eq, Label.temp(Label("")))
     | Labeled(_)
     | Unlabeled(_) => TupleEntry.term_claim(entry)

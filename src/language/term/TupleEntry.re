@@ -144,6 +144,13 @@ type some_labels = {
   a_hole: bool,
 };
 
+/* Whether one of the names is the given one, asked of many: they are put in a
+   set once the first is asked for */
+let is_one_of = (names: unit => list(LabeledTuple.label)) => {
+  let set = lazy(String.Set.of_list(names()));
+  (name: LabeledTuple.label) => Set.mem(Lazy.force(set), name);
+};
+
 /* Whether some valid fill of the label holes makes one of the first tuple's
    labels the same as one of the second's. A fill may not repeat a label of
    its own tuple (has_name). So a hole may be the same only as another hole,
@@ -171,16 +178,14 @@ type all_lined_up =
   | Misfit;
 
 let line_up_all = (cs1: list(claim), cs2: list(claim)): all_lined_up => {
-  let has_name = (claims, name) =>
-    List.exists(claims, ~f=c =>
-      Option.exists(claimed_name(c), ~f=LabeledTuple.equal_label(name))
-    );
+  let has_name1 = is_one_of(() => List.filter_map(cs1, ~f=claimed_name));
+  let has_name2 = is_one_of(() => List.filter_map(cs2, ~f=claimed_name));
   /* A label hole cannot be a name another entry of its own tuple has. */
-  let ruled_out = (own: list(claim), hole: claim, across: claim): bool =>
+  let ruled_out = (own_has_name, hole: claim, across: claim): bool =>
     switch (hole, across) {
     | (Written(_, l), Written(_, l')) =>
       switch (Label.status(l), Label.status(l')) {
-      | (UnknownLabel, Named(name)) => has_name(own, name)
+      | (UnknownLabel, Named(name)) => own_has_name(name)
       | (UnknownLabel, NoLabel | UnknownLabel)
       | (Named(_) | NoLabel, _) => false
       }
@@ -221,13 +226,7 @@ let line_up_all = (cs1: list(claim), cs2: list(claim)): all_lined_up => {
       if (repeats) {
         Misfit;
       } else if (all_known
-                 && !
-                      may_share_label(
-                        ~has_name1=has_name(cs1),
-                        given1,
-                        ~has_name2=has_name(cs2),
-                        given2,
-                      )) {
+                 && !may_share_label(~has_name1, given1, ~has_name2, given2)) {
         Fit(List.rev(slots));
       } else {
         MayFit(List.rev(slots));
@@ -246,7 +245,7 @@ let line_up_all = (cs1: list(claim), cs2: list(claim)): all_lined_up => {
       | Differ => Misfit
       | Agree(slot) => go(~slots=[slot, ...slots], ~all_known)
       | NotKnownYet(slot) =>
-        ruled_out(cs1, c1, c2) || ruled_out(cs2, c2, c1)
+        ruled_out(has_name1, c1, c2) || ruled_out(has_name2, c2, c1)
           ? Misfit : go(~slots=[slot, ...slots], ~all_known=false)
       };
     };
@@ -368,18 +367,11 @@ let arrange =
   | Misfit =>
     /* Entries go to the places of their names first. */
     let by_name =
-      List.foldi(
-        List.zip_exn(entry_claims, entries),
-        ~init=String.Map.empty,
-        ~f=(i, by_name, (claim, e)) =>
-        switch (claimed_name(claim)) {
-        | Some(name) =>
-          Map.update(by_name, name, ~f=found =>
-            Option.value(found, ~default=[]) @ [(i, e)]
-          )
-        | None => by_name
-        }
-      );
+      List.zip_exn(entry_claims, entries)
+      |> List.filter_mapi(~f=(i, (claim, e)) =>
+           claimed_name(claim) |> Option.map(~f=name => (name, (i, e)))
+         )
+      |> String.Map.of_alist_multi;
     let (_, named) =
       List.fold_map(place_claims, ~init=by_name, ~f=(by_name, claim) =>
         switch (
@@ -568,8 +560,7 @@ let extension_may_collide =
     names: List.filter_map(entries, ~f=known_label_name),
     a_hole: List.exists(entries, ~f=label_unknown),
   };
-  let has_name = (labels, name) =>
-    List.mem(labels.names, name, ~equal=LabeledTuple.equal_label);
+  let has_name = labels => is_one_of(() => labels.names);
   let (left, right) = (labels(left), labels(right));
   may_share_label(
     ~has_name1=has_name(left),
