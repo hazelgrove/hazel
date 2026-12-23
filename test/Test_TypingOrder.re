@@ -1460,6 +1460,8 @@ let edits = [
   /* Part of a token, and of a form, found by the random check. */
   ("1a", Wrap(1, 2, "(")),
   ("{let x  1; 1}", Wrap(11, 12, "(")),
+  /* A hole is no space of the text in quotes. */
+  ("1 a", Over(Typed, 0, 3, "\"")),
 ];
 
 /* 2888/F31: the `rec` is no derivation's any more, and its child neither. */

@@ -614,18 +614,24 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
   };
 };
 
-/* Get the text of a segment for quote wrapping validation */
-let segment_text = (content: Segment.t): string =>
+/* Get the text of a segment for wrapping in the given quote. A string's or a
+ * label's is what was typed, with nothing for a hole; a comment has a space
+ * for each hole. */
+let segment_text = (delim: string, content: Segment.t): string => {
+  let hole = Token.is_comment_delim(delim) ? " " : "";
   Segment.to_string(
+    ~holes=hole,
+    ~concave_holes=hole,
     ~refractor_seg_to_seg=Triggers.refractor_seg_to_seg,
     ~projector_to_segment=Triggers.projector_to_invoke,
     content,
   );
+};
 
 /* Text actually covered by the selection: a char-level selection keeps whole
  * boundary pieces in `selection.content`, so trim their unselected parts. */
-let selected_text = (z: t): string =>
-  Zipper.trim_selected_text(z, segment_text(z.selection.content));
+let selected_text = (delim: string, z: t): string =>
+  Zipper.trim_selected_text(z, segment_text(delim, z.selection.content));
 
 /* Check if text is valid for wrapping in the given delimiter.
  * Comments allow linebreaks; strings and labels remain single-line. */
@@ -637,7 +643,7 @@ let is_valid_quote_content = (delim: string, text: string): bool =>
  * Returns None if the text contains invalid characters, causing
  * fallthrough to normal insert behavior (selection replacement). */
 let wrap_quote = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
-  let text = selected_text(z);
+  let text = selected_text(char, z);
   if (!is_valid_quote_content(char, text)) {
     None;
   } else {

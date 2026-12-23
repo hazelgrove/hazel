@@ -261,7 +261,12 @@ let tests = (
           z,
         )
         |> Option.value_exn;
-      check(string, "copied text", "irst\n  sec", Insert.selected_text(z));
+      check(
+        string,
+        "copied text",
+        "irst\n  sec",
+        Insert.selected_text("#", z),
+      );
       let rows =
         Web.Highlight.rows_of_segment(
           ~measured=measure(z),
@@ -351,7 +356,12 @@ let tests = (
         printed(z),
       );
       check_point(2, 5, z);
-      check(string, "selection", "cond\n  thi", Insert.selected_text(z));
+      check(
+        string,
+        "selection",
+        "cond\n  thi",
+        Insert.selected_text("#", z),
+      );
     }),
     run("toggle from an interior row unwraps the entire comment", () => {
       let z = at("#1 +\n2#", 1, 1) |> perform(_, [ToggleLineComment]);
