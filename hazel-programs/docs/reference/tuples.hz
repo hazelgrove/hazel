@@ -19,6 +19,18 @@ type Person = (String, age=Int, favorite_color=String) in
 let alice : Person = ("Alice", 22, "Blue") in
 test alice.age == 22 end;
 
+# Where a tuple with a single label is expected, a value without that label is put into one #
+let origin = (x=0, y=0) in
+let start : (point=(x=Int, y=Int)) = origin in
+test start.point.x == 0 end;
+
+# But a tuple written there with labels of its own must have the expected label: #
+# (x=0, y=0) in place of origin is an error, as the label point is missing #
+let end_point : (point=(x=Int, y=Int)) = (point=(x=3, y=4)) in
+# So labels are inferred for tuples as they are written, where a type is expected. #
+# Giving such a tuple a name can change whether it is accepted. #
+# The same is true of the constructors of a sum type. #
+
 # Explicitly Labeled elements are automatically reordered #
 let bob : Person = (age=25, favorite_color="Red", "Bob") in
 
@@ -135,6 +147,7 @@ let ^^statics(i) =
   let incorrect_sort = (1="hello") in
   let extra_label : (a=String, b=Int, Float) = (a="hello", b=3, c=1.) in
   let bad_projection = extra_label.d in
+  let missing_single_label : (point=(x=Int, y=Int)) = (x=0, y=0) in
   
   let missing_labels =
     select_labels((a=1, b=2, c=3), `a`, `z`);

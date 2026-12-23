@@ -218,55 +218,6 @@ let positional_arguments =
     (entries: list(TupleEntry.t(Exp.t))): list(Exp.t) =>
   List.map(~f=TupleEntry.value, entries);
 
-let argument_entries = (arg: Exp.t): option(list(TupleEntry.t(Exp.t))) =>
-  switch (arg.term) {
-  | Tuple(entries) => Some(entries)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Fun(_)
-  | TypFun(_)
-  | LabelLit(_)
-  | Dot(_)
-  | LivelitName(_)
-  | Var(_)
-  | Let(_)
-  | Theorem(_)
-  | ProofObject(_)
-  | Forall(_)
-  | FixF(_)
-  | TyAlias(_)
-  | Use(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Closure(_)
-  | Cons(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | BuiltinFun(_)
-  | Match(_)
-  | TupleExtension(_)
-  | Asc(_)
-  | Module(_)
-  | ModuleExp(_)
-  | Parens(_)
-  | Projector(_) => None
-  };
-
 /* A builtin's `Ap` has from its children what any `Ap` has: their
    elaborations, co-contexts and probe targets. `arg_info` is the whole
    argument's, labels included.
@@ -320,7 +271,7 @@ let keep_malformed_labels =
 /* The same for a full application's argument, a tuple */
 let keep_malformed_labels_in =
     (args: list(Exp.t), arg_info: Info.exp): Info.exp =>
-  switch (argument_entries(arg_info.elab_term)) {
+  switch (LabeledTupleStaticsHelpers.literal_entries(arg_info.elab_term)) {
   | Some(entries) => {
       ...arg_info,
       elab_term: {
@@ -423,7 +374,7 @@ let handle_tuple_operation =
       arg: Exp.t,
     ) => {
   S.(
-    let entries = argument_entries(arg);
+    let entries = LabeledTupleStaticsHelpers.literal_entries(arg);
     switch (Option.map(~f=positional_arguments, entries)) {
     | Some([tup, lab, ...labs]) =>
       let labs = [lab, ...labs];
@@ -607,7 +558,7 @@ let group_by_label_statics =
       arg: Exp.t,
     ) => {
   S.(
-    let entries = argument_entries(arg);
+    let entries = LabeledTupleStaticsHelpers.literal_entries(arg);
     switch (Option.map(~f=positional_arguments, entries)) {
     | Some([table, pivot_label]) =>
       let (arg_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
@@ -934,7 +885,10 @@ let custom_statics_ap =
     elab,
     mark_argument_labels_of(
       kind,
-      Option.value(argument_entries(arg), ~default=[]),
+      Option.value(
+        LabeledTupleStaticsHelpers.literal_entries(arg),
+        ~default=[],
+      ),
       m,
     ),
   );

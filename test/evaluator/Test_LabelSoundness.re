@@ -2085,9 +2085,9 @@ let tests = (
               snd(
                 statics(
                   parse_exp(
-                    "let t : "
+                    "let v = (b=1) in let t : "
                     ++ ty
-                    ++ " = (b=1) in case t | (a=x) => 0 | (b=y) => y end",
+                    ++ " = v in case t | (a=x) => 0 | (b=y) => y end",
                   ),
                 ),
               ),

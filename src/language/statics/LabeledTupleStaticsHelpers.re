@@ -180,6 +180,174 @@ let mislabels_sole_field =
     (ctx: Ctx.t, ~field: Typ.t, entry: TupleEntry.t(Typ.t)): bool =>
   Option.is_some(Typ.match_tup_label(entry)) && is_no_tuple(ctx, field);
 
+/* The parts of `e` that give its value, and so are expected to be of the type
+   that `e` is: the branches of an if or a case, the end of a let. */
+let value_positions = (e: Exp.t): list(Exp.t) =>
+  switch (e.term) {
+  | If(_, e1, e2) => [e1, e2]
+  | Match(_, rules) => List.map(~f=snd, rules)
+  | Parens(e)
+  | Projector(_, e)
+  | Let(_, _, e)
+  | Theorem(_, _, e)
+  | TyAlias(_, _, e)
+  | Use(_, e)
+  | Seq(_, e)
+  | Filter(_, e)
+  | ModuleExp(_, _, e) => [e]
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | Test(_)
+  | HintedTest(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_) => []
+  };
+
+/* The entries of a tuple literal */
+let literal_entries = (e: Exp.t): option(list(TupleEntry.t(Exp.t))) =>
+  switch (e.term) {
+  | Tuple(entries) => Some(entries)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_)
+  | ModuleExp(_)
+  | Parens(_)
+  | Projector(_) => None
+  };
+
+/* The entries of `e` if it is a tuple literal with labels of its own. Where a
+   tuple type of one label is expected, such a literal must have that label. Any
+   other expression whose value is not of the type is put into the tuple
+   instead, whatever labels its value has:
+
+     let y : (c=(a=Int, b=Int)) = (a=1, b=2) in y                    error
+     let x = (a=1, b=2) in let y : (c=(a=Int, b=Int)) = x in y       (c=x)
+
+   Labels are inferred for literals where a type is expected. This is not stable
+   under giving the value a name, as constructor inference for sum types is not
+   either.
+
+   An entry has a label of its own only if it has a name: `(1, 2)` has none, and
+   neither has `(_=1)`, whose `_` says so. A label that is still a hole may yet
+   be filled with `_`. */
+let labeled_literal = (e: Exp.t): option(list(TupleEntry.t(Exp.t))) =>
+  literal_entries(Exp.strip_wrappers(e))
+  |> Option.filter(
+       ~f=
+         List.exists(~f=entry =>
+           Option.is_some(TupleEntry.known_label_name(entry))
+         ),
+     );
+
+/* A literal in a branch is as much written where the type is expected as one
+   that is the whole expression. */
+let rec gives_labeled_literal = (e: Exp.t): bool =>
+  Option.is_some(labeled_literal(e))
+  || List.exists(value_positions(e), ~f=gives_labeled_literal);
+
+/* The labels that are missing around a literal with these entries for it to be
+   of type `ana`, outermost first, and the type expected within them: `c` and `d`
+   for (a=1, b=2) where (c=(d=(a=Int, b=Int))) is expected. No labels if the
+   literal is to be read against `ana` itself. None if labels around it would not
+   help: where no tuple is expected within them, or none with the label of the
+   literal's one entry. In (b=(x=1, y=2)) for (a=(x=Int, y=Int)), b is written
+   for a. */
+let rec labels_missing_around =
+        (ctx: Ctx.t, ana: Typ.t, entries: list(TupleEntry.t(Exp.t)))
+        : option((list(LabeledTuple.label), Typ.t)) => {
+  let is_only_entry_for = field =>
+    switch (entries) {
+    | [entry] =>
+      TupleEntry.may_line_up(
+        Typ.label_claim(field),
+        TupleEntry.term_claim(entry),
+      )
+    | []
+    | [_, _, ..._] => false
+    };
+  switch (sole_labeled_field(ctx, ana)) {
+  | Some((field, _, _)) when is_only_entry_for(field) => Some(([], ana))
+  | Some((_, label, ty)) =>
+    labels_missing_around(ctx, ty, entries)
+    |> Option.map(~f=((labels, ty)) => ([label, ...labels], ty))
+  | None =>
+    let may_be_read =
+      switch (Typ.tuple_type(MatchedTyp.head(ctx, ana)), entries) {
+      | (NoTuple, _) => false
+      | (MayBeTuple, _) => true
+      | (Entries(fields), [_]) => List.exists(fields, ~f=is_only_entry_for)
+      | (Entries(_), [] | [_, _, ..._]) => true
+      };
+    may_be_read ? Some(([], ana)) : None;
+  };
+};
+
 /* The labels a tuple with these entries, analyzed against [ana], may have,
    if they are known. An open entry of [ana] may take a label [ana] lacks:
    while the tuple has no more such labels than [ana] has open entries, this
