@@ -1681,10 +1681,9 @@ let roundtrip_incomplete_tests = (
       {|Module: type item missing = keeps every token|},
       {|{ type ? x Nat w }|},
     ),
-    roundtrip_incomplete_test(
-      {|Sig: type item missing = keeps every token|},
-      {|1 : { type ? x Nat w }|},
-    ),
+    /* No Sig counterpart since modules II part 3: in a signature, `type ?`
+       is a whole abstract member, so the tokens after it are items of
+       their own and print with separators between them. */
     /* a stranded prefix operator in the type-pattern position */
     roundtrip_incomplete_test(
       ~mold_sorts=false,

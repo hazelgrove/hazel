@@ -46,7 +46,7 @@ let typ_constructors = {
       ++ "UnknownType(EmptyHole) TupleType ArrayType ArrowType TypVar "
       ++ "InvalidTyp PolyType RecType LabelType TupLabelType IndicationTyp "
       ++ "ProdProjection ProdExtension Sig Variant BadEntry InvalidTPat "
-      ++ "VarTPat SigItemLet SigItemType SigItemModule ParenPat AscPat AtomPat VarPat "
+      ++ "VarTPat SigItemLet SigItemType SigItemTypeAbstract SigItemModule ParenPat AscPat AtomPat VarPat "
       ++ "ConstructorPat TuplePat ConsPat ListPat ApPat InvalidPat "
       ++ "TupLabelPat LabelPat IndicationPat",
     ),
