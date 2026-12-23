@@ -108,6 +108,41 @@ let tests = [
         },
       ),
       test_case(
+        "Dot with the same known label",
+        `Quick,
+        match_check("(a=1).a", "(a=1).a", Some([])),
+      ),
+      test_case(
+        "Dot with different labels",
+        `Quick,
+        match_check("(a=1).a", "(a=1).b", None),
+      ),
+      test_case(
+        "Dot with an unknown label against _",
+        `Quick,
+        match_check("(a=1).?", "(a=1)._", None),
+      ),
+      test_case(
+        "Dot with _ on both sides projects nothing",
+        `Quick,
+        match_check("(a=1)._", "(a=1)._", None),
+      ),
+      test_case(
+        "Dot with unknown labels on both sides",
+        `Quick,
+        match_check("(a=1).?", "(a=1).?", None),
+      ),
+      test_case(
+        "A label hole is not an absent label",
+        `Quick,
+        match_check("(?=1, b=2)", "(1, b=2)", None),
+      ),
+      test_case(
+        "Two unknown labels do not establish a rule match",
+        `Quick,
+        match_check("(?=1)", "(?=1)", None),
+      ),
+      test_case(
         "Match a variable",
         `Quick,
         match_check(

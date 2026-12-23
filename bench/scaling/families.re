@@ -76,6 +76,15 @@ let nested_lets = (n: int): string =>
        },
      );
 
+/* (l0=1000, l1=1001, ...) */
+let labeled_tuple = (n: int): string =>
+  "("
+  ++ String.concat(
+       ", ",
+       List.init(n, i => Printf.sprintf("l%d=%s", i, lit(i))),
+     )
+  ++ ")";
+
 /* let f0 = fun x : Int -> BODY in f0(1), where BODY(0, inner) holds the same
    for f1 as INNER, and so on. DEF is given each function's text. */
 let nested_called =
@@ -227,6 +236,12 @@ let all: list(t) = [
     text: EditorWork.items("(", ")"),
     edit_after: n => Printf.sprintf(", %d", n / 2),
     largest: 64,
+  },
+  {
+    name: "labeled tuple",
+    text: labeled_tuple,
+    edit_after: middle_lit,
+    largest: 256,
   },
   {
     name: "nested recursive",

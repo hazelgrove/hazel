@@ -157,15 +157,26 @@ module Ctr = {
       | None => Unknown
       | Some(ty') => all_ctrs_of_typ(ty')
       }
+    /* An entry that takes no label may be `(?)`, also when normalized. */
     | Prod(elts) =>
-      Finite(Map.singleton(tuple_ctr(List.length(elts)), elts))
+      Finite(
+        Map.singleton(
+          tuple_ctr(List.length(elts)),
+          List.map(
+            ~f=entry => Typ.strip_wrappers(TupleEntry.value(entry)),
+            elts,
+          ),
+        ),
+      )
     | ProofOf(_) => Infinite
-    | TupLabel(_, ty) => Finite(Map.singleton(tuple_ctr(1), [ty]))
     | List(elt_ty) =>
       Finite(
         Map.of_alist_exn([
           (nil_ctr, []),
-          (cons_ctr, [Prod([elt_ty, ty]) |> Typ.temp]),
+          (
+            cons_ctr,
+            [Prod([Unlabeled(elt_ty), Unlabeled(ty)]) |> Typ.temp],
+          ),
         ]),
       )
     | Atom(Bool) =>
@@ -176,18 +187,15 @@ module Ctr = {
     | Atom(Float)
     | Atom(Nat)
     | Atom(String)
+    /* It has one value, but no pattern for it: a label is no pattern of its
+       own, so only a wildcard or a variable covers it */
+    | Label(_)
     | DrvQuoteTy(_)
     | Arrow(_)
     | Poly(_)
     | ProdProjection(_)
     | ProdExtension(_)
-    | Var(_)
-    /* Quoted-label patterns synthesize type Label(name); treat like other
-       non-sum forms — not a constructor-exhaustion problem. Likewise a bare
-       ExplicitNonlabel (e.g. from a pattern ascribed `(_)`) survives
-       normalization. */
-    | Label(_)
-    | ExplicitNonlabel => Infinite
+    | Var(_) => Infinite
     | Parens(_)
     | Projector(_)
     | Sig(_) =>
@@ -378,21 +386,16 @@ module UnseenPatternList: UnseenPatternList = {
             | [arg, ..._] => ap(pat_ctr, arg)
           ),
         );
-      | Prod(_) => Some(elts => tuple(elts))
-      | TupLabel(label_pos, _) =>
-        let entry =
-          switch (IdTagged.term_of(label_pos)) {
-          | Label(name) => (value => tup_label(label(name), value))
-          // Only `Label` names a label. Without a name to show, whatever the
-          // type there is, the entry's value alone stands for the column.
-          | _ => (value => value)
+      | Prod(fields) =>
+        /* Each entry has its field's label, if that is known. One without a
+           label matches a field whose label is not, or that has none. */
+        let entry = (field, value) =>
+          switch (Typ.match_tup_label(field)) {
+          | Some((name, _)) => labeled(name, value)
+          | None => Grammar.Unlabeled(value)
           };
         Some(
-          (
-            fun
-            | [] => wild()
-            | [value, ..._] => entry(value)
-          ),
+          values => tuple_entries(List.map2_exn(fields, values, ~f=entry)),
         );
       | List(_) =>
         Some(
@@ -401,7 +404,7 @@ module UnseenPatternList: UnseenPatternList = {
             | [] => list_lit([])
             | [arg, ..._] =>
               switch (IdTagged.term_of(arg)) {
-              | Tuple([hd, tl]) => cons(hd, tl)
+              | Tuple([Unlabeled(hd), Unlabeled(tl)]) => cons(hd, tl)
               // Only a pair names a head and a tail. Whatever else stands for
               // the two, `_ :: _` is the list it is an example of.
               | _ => cons(wild(), wild())
@@ -427,8 +430,7 @@ module UnseenPatternList: UnseenPatternList = {
       | ProofOf(_)
       | DrvQuoteTy(_)
       | Var(_)
-      | Label(_)
-      | ExplicitNonlabel => hidden
+      | Label(_) => hidden
       | Parens(_)
       | Projector(_)
       | ProdProjection(_)
@@ -511,9 +513,8 @@ module UnseenPatternList: UnseenPatternList = {
           rest,
         )
       }
-    // these have one constructor, whose arguments hold what is unseen
-    | Prod(_)
-    | TupLabel(_) => cons_ctr(col_ctr, col_type, all_ctrs, unseen_pattern)
+    // it has one constructor, whose arguments hold what is unseen
+    | Prod(_) => cons_ctr(col_ctr, col_type, all_ctrs, unseen_pattern)
     | Atom(Int)
     | Atom(Nat) =>
       let rec first_unused_bigint = n => {
@@ -551,8 +552,7 @@ module UnseenPatternList: UnseenPatternList = {
     | ProofOf(_)
     | DrvQuoteTy(_)
     | Var(_)
-    | Label(_)
-    | ExplicitNonlabel => cons_wild(rest)
+    | Label(_) => cons_wild(rest)
     | Parens(_)
     | Projector(_)
     | ProdProjection(_)
@@ -588,8 +588,7 @@ module UnseenPatternList: UnseenPatternList = {
         )
       }
     | Atom(Bool) => cons_new_ctr(Ctr.false_ctr, col_type, all_ctrs, rest)
-    | Prod(_)
-    | TupLabel(_) => cons_ctr(col_ctr, col_type, all_ctrs, unseen_pattern)
+    | Prod(_) => cons_ctr(col_ctr, col_type, all_ctrs, unseen_pattern)
     | List(_)
     | Unknown(_)
     | Atom(Int | Nat | SInt | Float | String)
@@ -599,8 +598,7 @@ module UnseenPatternList: UnseenPatternList = {
     | ProofOf(_)
     | DrvQuoteTy(_)
     | Var(_)
-    | Label(_)
-    | ExplicitNonlabel => cons_wild(rest)
+    | Label(_) => cons_wild(rest)
     | Parens(_)
     | Projector(_)
     | ProdProjection(_)
