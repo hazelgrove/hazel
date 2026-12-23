@@ -227,6 +227,27 @@ let tests = (
       },
     ),
     test_case(
+      "Numeric columns: a number is one in parentheses or with a type, too",
+      `Quick,
+      () => {
+        let columns = (msg, src) =>
+          assert_numeric_columns(
+            msg,
+            [false, true],
+            elaborate_and_find_list(src),
+          );
+        columns(
+          "parentheses",
+          {|type Row = (name=String, age=Int) in
+            let t : [Row] = [("a", (5)), ("b", 2)] in t|},
+        );
+        columns(
+          "a type",
+          "let t = [(name=\"a\", age=(-5 : Int)), (name=\"b\", age=2)] in t",
+        );
+      },
+    ),
+    test_case(
       "Numeric columns: negation of a non-literal is not numeric",
       `Quick,
       () => {

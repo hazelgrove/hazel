@@ -54,11 +54,13 @@ let of_probe = (probe: Id.t): option((string, Menu.state)) =>
 let set = (owner: owner, menu: Menu.t): unit =>
   current := Option.map(~f=state => (owner, state), menu);
 
-/* The menu that was open when the latest press began. A press outside a menu
+/* The menu that was open when the latest press began, if that was in its cell:
+ * in another cell, the same menu is still to be opened. A press outside a menu
  * closes it before the pressed element hears of it, which for a menu's own
  * sample would then open it again. */
 let at_press: ref(option(owner)) = ref(None);
-let press = (): unit => at_press := Option.map(~f=fst, current^);
+let press = (~in_its_cell: bool): unit =>
+  at_press := in_its_cell ? Option.map(~f=fst, current^) : None;
 
 let toggle = (owner: owner): Effect.t(unit) =>
   Effect.bind(
