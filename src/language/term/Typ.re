@@ -54,7 +54,11 @@ let all_ids_temp = {
       annotation: IdTagged.IdTag.temp(),
     }
     |> continue;
-  ty => map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, ty);
+  /* One object stays one object, wherever the type holds it. */
+  let table = TypHash.table();
+  let f_typ = (continue, ty) =>
+    TypHash.find_or_add(table, ty, () => f(continue, ty));
+  ty => map_term(~f_exp=f, ~f_pat=f, ~f_typ, ~f_tpat=f, ~f_rul=f, ty);
 };
 
 let replace_temp = {
@@ -1624,15 +1628,42 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
   };
 };
 
-let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t => {
-  let normalize = normalize(~rec_counter=rec_counter + 1, ~expand);
+/* The normal forms [normalize] has found, by the type object: what a name
+   stands for is one object, so its normal form is one too, at every use. */
+type normal_forms = TypHash.table(t);
+let new_normal_forms = (): normal_forms => TypHash.table();
+
+let rec normalize =
+        (
+          ~rec_counter=0,
+          ~expand=_ => true,
+          ~forms: option(normal_forms)=?,
+          ctx: Ctx.t,
+          ty: t,
+        )
+        : t => {
+  let normalize_with = normalize(~rec_counter=rec_counter + 1, ~expand);
+  let normalize = normalize_with(~forms?);
+  /* The names of a binder's body mean something else than those around it, so
+     what is found in one is not used in the other. */
+  let normalize_body = (ctx, ty) =>
+    normalize_with(
+      ~forms=?Option.map(forms, ~f=_ => new_normal_forms()),
+      ctx,
+      ty,
+    );
   let (term, rewrap) = unwrap(ty);
   switch (term) {
   /* as in weak_head_normalize */
   | _ when rec_counter > 1000 => ty
   | Var(x) when expand(x) =>
     switch (Ctx.lookup_alias(ctx, x)) {
-    | Some(ty) => normalize(ctx, ty)
+    | Some(ty) =>
+      let find = () => normalize(ctx, ty);
+      switch (forms) {
+      | Some(forms) => TypHash.find_or_add(forms, ty, find)
+      | None => find()
+      };
     | None => ty
     }
   | Var(_) => ty
@@ -1666,10 +1697,10 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
        as in current implementation Recs do not occur in the
        surface syntax, so we won't try to jump to them. */
     let (ctx, tpat, ty) = under_binder(ctx, tpat, ty);
-    Rec(tpat, normalize(ctx, ty)) |> rewrap;
+    Rec(tpat, normalize_body(ctx, ty)) |> rewrap;
   | Poly(tpat, ty) =>
     let (ctx, tpat, ty) = under_binder(ctx, tpat, ty);
-    Poly(tpat, normalize(ctx, ty)) |> rewrap;
+    Poly(tpat, normalize_body(ctx, ty)) |> rewrap;
   | ProofOf(_) => ty // Todo: should we normalize this?
   | Sig(items) =>
     /* Desugar signature to labeled tuple type:

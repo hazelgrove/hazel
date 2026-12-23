@@ -475,7 +475,7 @@ and uexp_to_info_map =
           ? mark_misfit_ascription(ctx, ~ann=t.user_term, ~ana, m)
           : (false, m);
       add(
-        ~elab_term=Asc(e_elab, Typ.normalize(ctx, t.user_term)) |> rewrap,
+        ~elab_term=Asc(e_elab, embedded_typ(ctx, t.user_term)) |> rewrap,
         ~elab_syn_ty=t_ty,
         ~marks=[],
         ~mark_mismatch=!marked_in_type,
@@ -650,13 +650,11 @@ and uexp_to_info_map =
         Typ.match_synswitch(ana, List(hd.elab_syn_ty) |> Typ.temp);
       let (tl, tl_elab, m) = go(~ana=tail_ana_ty, tl, m);
       /* The head's elab syn type is the element type: it is already settled
-         against the element-level ana. normalize_ctr_type, not full
-         normalize: a compact builtin alias (Var("HTML")) must stay compact
-         here — full normalization expanded the whole recursive sum PER CONS
-         CELL and embedded it in the ascriptions, making every list of
-         HTML/Attr elements quadratically expensive downstream (the
-         large-sum-types contract: consumers weak_head_normalize on
-         demand). */
+         against the element-level ana. It is recorded beside the term and
+         read in ctx, so it keeps the names of aliases: expanding them here
+         would copy a large sum for every cons cell. Only a cast on the tail,
+         inserted where the types differ, holds the expanded type (see
+         StaticsBase.embedded_typ). */
       let inner_elab_syn_ty =
         hd.elab_syn_ty |> Typ.canonicalize(ctx) |> Typ.all_ids_temp;
       let elab_term =
@@ -1762,7 +1760,7 @@ and uexp_to_info_map =
            keeps the aliases written, so messages name them. */
         add(
           ~elab_term=
-            Constructor(ctr, Some(Some(Typ.normalize(ctx, ctor_ty))))
+            Constructor(ctr, Some(Some(embedded_typ(ctx, ctor_ty))))
             |> rewrap,
           ~elab_syn_ty=ctor_ty,
           ~syn_ty=syn_res,
@@ -1922,7 +1920,7 @@ and uexp_to_info_map =
           m,
         );
       let utyp = utyp_info.user_term;
-      let elab_term = TypAp(fn_elab, Typ.normalize(ctx, utyp)) |> rewrap;
+      let elab_term = TypAp(fn_elab, embedded_typ(ctx, utyp)) |> rewrap;
       let (option_name, ty_body) =
         MatchedTyp.poly_pair_tolerant(ctx, fn.elab_syn_ty);
       switch (option_name) {
@@ -4040,8 +4038,8 @@ and upat_to_info_map =
           ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, ctr),
           Ctx.lookup_ctr(ctx, ctr),
         ) {
-        | (Some(ana_ty), _) => Some(Typ.normalize(ctx, ana_ty))
-        | (_, Some({ typ, _ })) => Some(Typ.normalize(ctx, typ))
+        | (Some(ana_ty), _) => Some(embedded_typ(ctx, ana_ty))
+        | (_, Some({ typ, _ })) => Some(embedded_typ(ctx, typ))
         | (None, None) => None
         };
       add(
@@ -4132,7 +4130,7 @@ and upat_to_info_map =
           ? mark_misfit_ascription(ctx, ~ann=ann.user_term, ~ana, m)
           : (false, m);
       add(
-        ~elab_term=Asc(p_elab, Typ.normalize(ctx, ann.user_term)) |> rewrap,
+        ~elab_term=Asc(p_elab, embedded_typ(ctx, ann.user_term)) |> rewrap,
         ~rule_ty=ann_ty,
         ~marks=[],
         ~mark_mismatch=!marked_in_type,

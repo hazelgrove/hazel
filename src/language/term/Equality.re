@@ -131,6 +131,32 @@ let equality =
     ();
   };
 
+  /* For each type, one it was found equal to, by the objects. A type that many
+     casts and lists hold is one object at all of them (StaticsBase.embedded_typ),
+     so two programs that hold it are compared in it once. */
+  let found_equal: TypHash.table(Typ.t) = TypHash.table();
+  /* `compare()`, which says whether two types are equal, unless they are one
+     object or were found equal before. That must not depend on where they are:
+     a type with a hash holds no expression, so no `alphas_exp` or environment
+     matters to it, and `alphas_typ` does not where it pairs each name with
+     itself. */
+  let equal_objects =
+      (alphas_typ: Alphas.t(TyVar.t), t1: Typ.t, t2: Typ.t, compare) =>
+    if (List.for_all(alphas_typ, ~f=((x, y)) => TyVar.equal(x, y))
+        && Option.is_some(TypHash.hash(t1))) {
+      phys_equal(t1, t2)
+      || Option.exists(TypHash.find(found_equal, t1), ~f=phys_equal(t2))
+      || {
+        let equal = compare();
+        if (equal) {
+          TypHash.set(found_equal, t1, t2);
+        };
+        equal;
+      };
+    } else {
+      compare();
+    };
+
   let rec exp =
           (
             alphas_exp: Alphas.t(string),
@@ -666,12 +692,19 @@ let equality =
     | (Projector(_), _) => false
 
     // Forms with type binders
-    | (Rec(tp1, t1), Rec(tp2, t2)) =>
-      switch (tpat'(tp1, tp2)) {
-      | Some(alphas_typ') =>
-        typ(alphas_exp, Alphas.combine(alphas_typ', alphas_typ), t1, t2)
-      | None => false
-      }
+    | (Rec(tp1, body1), Rec(tp2, body2)) =>
+      equal_objects(alphas_typ, t1, t2, () =>
+        switch (tpat'(tp1, tp2)) {
+        | Some(alphas_typ') =>
+          typ(
+            alphas_exp,
+            Alphas.combine(alphas_typ', alphas_typ),
+            body1,
+            body2,
+          )
+        | None => false
+        }
+      )
     | (Rec(_, _), _) => false
     | (Poly(tp1, t1), Poly(tp2, t2)) =>
       switch (tpat'(tp1, tp2)) {
@@ -714,14 +747,16 @@ let equality =
     | (List(ty1), List(ty2)) => typ'(ty1, ty2)
     | (List(_), _) => false
     | (Prod(tys1), Prod(tys2)) when List.length(tys1) == List.length(tys2) =>
-      List.equal(typ', tys1, tys2)
+      equal_objects(alphas_typ, t1, t2, () => List.equal(typ', tys1, tys2))
     | (Prod(_), _) => false
     | (Arrow(t11, t12), Arrow(t21, t22)) =>
       typ'(t11, t21) && typ'(t12, t22)
     | (Arrow(_, _), _) => false
     | (Sum(variants1), Sum(variants2)) =>
       /* Does not normalize the types. */
-      ConstructorMap.equal(typ', variants1, variants2)
+      equal_objects(alphas_typ, t1, t2, () =>
+        ConstructorMap.equal(typ', variants1, variants2)
+      )
     | (Sum(_), _) => false
     | (TupLabel(label1, t1'), TupLabel(label2, t2')) =>
       typ'(label1, label2) && typ'(t1', t2')
@@ -1000,42 +1035,78 @@ let ignoring_ascriptions =
    comparing traces detects lexeme-only edits (e.g. @@ -> @@@) and
    tile-completion-only edits (e.g. typing `)` in `Water(5`, `[x`, `[Int`)
    for every sort. */
-let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
-  let acc = ref([]);
-  let f = (continue, t: IdTagged.t(_)) => {
-    acc := [IdTagged.annotation_entry_of(t), ...acc^];
-    continue(t);
-  };
-  let f_any = (continue, a: Any.t) =>
-    switch (a) {
-    | Drv(d) =>
-      let _ =
-        DrvTermBase.Any.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, d);
-      a;
-    | Exp(_)
-    | Pat(_)
-    | Typ(_)
-    | TPat(_)
-    | Rul(_)
-    | Mod(_)
-    | Sig(_)
-    | MPat(_)
-    | Any () => continue(a)
+let annotation_trace: Any.t => list(IdTagged.annotation_entry) = {
+  /* The part of the trace each type gives, by the object: found once for a
+     type that many casts and lists hold. */
+  let of_types: TypHash.table(list(IdTagged.annotation_entry)) =
+    TypHash.table();
+  any => {
+    let acc = ref([]);
+    let f = (continue, t: IdTagged.t(_)) => {
+      acc := [IdTagged.annotation_entry_of(t), ...acc^];
+      continue(t);
     };
-  let _ =
-    TermBase.Any.map_term(
-      ~f_exp=f,
-      ~f_pat=f,
-      ~f_typ=f,
-      ~f_tpat=f,
-      ~f_rul=f,
-      ~f_mod=f,
-      ~f_sig=f,
-      ~f_mpat=f,
-      ~f_any,
-      any,
-    );
-  acc^;
+    /* Only a whole type is kept, not the types in it. */
+    let in_type = ref(false);
+    let f_typ = (continue, ty: Typ.t) =>
+      if (in_type^) {
+        f(continue, ty);
+      } else {
+        let entries =
+          TypHash.find_or_add(
+            of_types,
+            ty,
+            () => {
+              let before = acc^;
+              acc := [];
+              in_type := true;
+              let _ = f(continue, ty);
+              in_type := false;
+              let entries = acc^;
+              acc := before;
+              entries;
+            },
+          );
+        acc := entries @ acc^;
+        ty;
+      };
+    let f_any = (continue, a: Any.t) =>
+      switch (a) {
+      | Drv(d) =>
+        let _ =
+          DrvTermBase.Any.map_term(
+            ~f_exp=f,
+            ~f_pat=f,
+            ~f_typ=f,
+            ~f_tpat=f,
+            d,
+          );
+        a;
+      | Exp(_)
+      | Pat(_)
+      | Typ(_)
+      | TPat(_)
+      | Rul(_)
+      | Mod(_)
+      | Sig(_)
+      | MPat(_)
+      | Any () => continue(a)
+      };
+    let _ =
+      TermBase.Any.map_term(
+        ~f_exp=f,
+        ~f_pat=f,
+        ~f_typ,
+        ~f_tpat=f,
+        ~f_rul=f,
+        ~f_mod=f,
+        ~f_sig=f,
+        ~f_mpat=f,
+        ~f_any,
+        any,
+      );
+    acc^;
+  };
 };
 
 /* Lift any Equality.equality record so every sort also compares
