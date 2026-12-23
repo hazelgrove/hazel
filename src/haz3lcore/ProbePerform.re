@@ -14,7 +14,8 @@ let caret_line = (~syntax: CachedSyntax.t, z: Zipper.t): option(Id.t) => {
     |> Option.exists(~f=((_, end_pt: Point.t)) => end_pt.row == row);
   Option.first_some(
     List.find(SampleFocusPerform.probes(z), ~f=is_on_row),
-    Indicated.index(z) |> Option.filter(~f=id => SampleFocusPerform.has_probe(id, z)),
+    Indicated.index(z)
+    |> Option.filter(~f=id => SampleFocusPerform.has_probe(id, z)),
   );
 };
 
@@ -164,7 +165,10 @@ let add_manual_targets =
       target_ids,
     );
 
-  SampleFocusPerform.set_pending_probe(sort_ids_lexically(~syntax, target_ids), z);
+  SampleFocusPerform.set_pending_probe(
+    sort_ids_lexically(~syntax, target_ids),
+    z,
+  );
 };
 
 let add_manual =
@@ -299,7 +303,10 @@ let changing_probes =
     : Zipper.t => {
   let changed = change(z);
   let has = (id, z) =>
-    SampleFocusPerform.has_probe(id, add_ids_from_multi_term(~syntax, ~info_map, z));
+    SampleFocusPerform.has_probe(
+      id,
+      add_ids_from_multi_term(~syntax, ~info_map, z),
+    );
   phys_equal(changed, z)
     ? z
     : SampleFocusPerform.update_pinned_call(

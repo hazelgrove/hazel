@@ -606,8 +606,23 @@ module Live = {
     };
   };
 
+  /* Pin the call that the k-th sample of a row is the result of */
+  let pin_call = (row, k, t) => {
+    let ed = editor(t);
+    let id = probe_on_row(ed, row);
+    let sample = List.nth_exn(samples_of(ed, id), k);
+    let call = CallStack.extend(~callee=sample.frame, id, sample.call_stack);
+    act(Probe(Pin(call, id)), t);
+  };
+
   let focus = (t): Sample.Focus.t =>
     cell_zipper(t.cell).refractors.sample_focus;
+
+  let unpin = t =>
+    switch (focus(t).pinned_stack) {
+    | Some(pinned) => act(Project(SampleFocus(TogglePin(pinned))), t)
+    | None => fail("no pin")
+    };
 
   let request = (t): option(Haz3lcore.Refractors.pending_probe_cursor) =>
     cell_zipper(t.cell).refractors.pending_probe_cursor;
@@ -673,7 +688,8 @@ let run_then_edit = (~queued) => {
         " + f(2)",
       )
     ) {
-    | Some(z) => Haz3lcore.SampleFocusPerform.set_pending_probe([probe_id], z)
+    | Some(z) =>
+      Haz3lcore.SampleFocusPerform.set_pending_probe([probe_id], z)
     | None => fail("Failed to edit")
     };
   /* the edit keeps the cell's statics, as typing does until they refresh */
@@ -1138,7 +1154,10 @@ let tests = (
         let z =
           ed.z
           |> Haz3lcore.SampleFocusPerform.set_pending_probe([id3])
-          |> Haz3lcore.SampleFocusPerform.set_pending_probe(~kind=Fill_gap, [id4]);
+          |> Haz3lcore.SampleFocusPerform.set_pending_probe(
+               ~kind=Fill_gap,
+               [id4],
+             );
         check(
           bool,
           "explicit request kept",
@@ -2201,17 +2220,11 @@ let tests = (
           Option.is_some(Live.focus(t).pinned_stack),
         );
         let t = Live.caret_to(4, 7, t);
-        let unpin = t =>
-          switch (Live.focus(t).pinned_stack) {
-          | Some(pinned) =>
-            Live.act(Project(SampleFocus(TogglePin(pinned))), t)
-          | None => fail("no pin")
-          };
-        let t = unpin(t);
+        let t = Live.unpin(t);
         Live.shows(t, [(0, "-45"), (4, "0"), (5, "⊖")]);
         /* a focus that is not lost stays */
         let t = t |> Live.click(0, 1) |> Live.pin_enclosing_call(0, 1);
-        let unpinned = unpin(t);
+        let unpinned = Live.unpin(t);
         Live.shows(unpinned, [(0, "92"), (4, "⊖")]);
         check(
           bool,
@@ -2928,6 +2941,282 @@ classify(5)|},
           ),
         );
         Live.shows(Live.finish(t), [(0, "-45"), (4, "7")]);
+      },
+    ),
+    test_case(
+      "What a run settles, in every combination of pin, focus, request and caret",
+      `Quick,
+      () => {
+        /* THE LIFE OF ... and WHEN A RUN ENDS, for a run without clamp(150).
+           The three calls are on rows 7 to 9; each reaches these rows: */
+        let ed = load(clamp);
+        let gone = 7;
+        let reached =
+          fun
+          | 7 => [0, 1, 2]
+          | 8 => [0, 1, 3, 4]
+          | _ => [0, 1, 3, 5];
+        let mem = (l, row) => List.mem(l, row, ~equal=Int.equal);
+        let gone_id = probe_on_row(ed, gone);
+        let dynamics =
+          Id.Map.map(ed.dynamics, ~f=samples =>
+            List.filter(samples, ~f=(s: Sample.t) =>
+              !Id.equal(s.syntax_id, gone_id)
+              && !
+                   List.exists(s.call_stack, ~f=(f: CallStack.frame) =>
+                     Id.equal(f.id, gone_id)
+                   )
+            )
+          );
+        let ran = row => mem(reached(8) @ reached(9), row);
+        let stack_of = call => {
+          let k = call - 7;
+          List.nth_exn(samples_of(ed, probe_on_row(ed, 0)), k).call_stack;
+        };
+        let set = (z, f) => Haz3lcore.Zipper.update_refractors(z, f);
+        let off_the_lines = 6;
+        List.iter(
+          [
+            (`No_focus, None),
+            (`In(8), Some(8)),
+            (`In(gone), Some(gone)),
+            /* at the top level, with the call that is gone remembered */
+            (`Above(gone), None),
+          ],
+          ~f=((focus, focused)) =>
+          List.iter([None, Some(8), Some(gone)], ~f=pin =>
+            List.iter(
+              [
+                None,
+                ...List.concat_map(
+                     [Haz3lcore.Refractors.Explicit, Fill_gap, If_lost],
+                     ~f=kind =>
+                     [Some((kind, 0)), Some((kind, 2)), Some((kind, 4))]
+                   ),
+              ],
+              ~f=request =>
+              List.iter([5, 2, off_the_lines], ~f=caret =>
+                List.iter(
+                  [Dynamics.Finished(ed.targets), Stopped, Unsettled],
+                  ~f=run => {
+                    let reachable =
+                      switch (pin, request) {
+                      /* under a pin only the user requests */
+                      | (Some(_), Some((Fill_gap | If_lost, _))) => false
+                      | (Some(_), Some((Explicit, _)) | None)
+                      | (None, _) => true
+                      };
+                    if (reachable) {
+                      let z =
+                        switch (
+                          Haz3lcore.Move.to_point(
+                            ~measured=ed.syntax.measured,
+                            ~goal=Live.point(caret, 1),
+                            ed.z,
+                          )
+                        ) {
+                        | Some(z) => z
+                        | None => fail("no caret")
+                        };
+                      let z =
+                        switch (focus) {
+                        | `No_focus => z
+                        | `In(call) => click(ed, z, 0, call - 7)
+                        | `Above(call) => bar(click(ed, z, 0, call - 7), -1)
+                        };
+                      let z =
+                        set(z, r =>
+                          {
+                            ...r,
+                            sample_focus: {
+                              ...r.sample_focus,
+                              pinned_stack: Option.map(pin, ~f=stack_of),
+                            },
+                            pending_probe_cursor:
+                              Option.map(
+                                request,
+                                ~f=((kind, row)): Haz3lcore.Refractors.pending_probe_cursor =>
+                                {
+                                  ids: [probe_on_row(ed, row)],
+                                  kind,
+                                }
+                              ),
+                          }
+                        );
+                      let before = z.refractors.sample_focus;
+                      let (finished, ended) =
+                        switch (run) {
+                        | Finished(_) => (true, true)
+                        | Stopped => (false, true)
+                        | Unsettled => (false, false)
+                        };
+                      let is_gone = Option.equal(Int.equal, Some(gone));
+                      /* 1 */
+                      let pin' = finished && is_gone(pin) ? None : pin;
+                      /* 2 */
+                      let had = !Poly.equal(focus, `No_focus);
+                      let dies =
+                        had && !Option.equal(Int.equal, focused, Some(8));
+                      let focus' =
+                        finished && dies
+                          ? Option.is_some(pin') ? `Pinned : `None
+                          : had ? `Same : `None;
+                      let lost =
+                        Poly.equal(focus', `None) || is_gone(focused);
+                      /* 3 */
+                      let shown = row =>
+                        ran(row)
+                        && Option.for_all(pin', ~f=pin =>
+                             pin != gone && mem(reached(pin), row)
+                           );
+                      let (focus', waits) =
+                        switch (request) {
+                        | None => (focus', false)
+                        | Some(_) when !ended => (focus', true)
+                        | Some((Explicit, row)) =>
+                          shown(row)
+                            ? (`Line(row), false) : (focus', !finished)
+                        | Some((Fill_gap, _)) when !finished => (
+                            focus',
+                            true,
+                          )
+                        | Some((Fill_gap, row)) =>
+                          let is_gap =
+                            Poly.equal(focus', `None)
+                            || !mem(reached(8), row);
+                          (
+                            shown(row) && is_gap ? `Line(row) : focus',
+                            false,
+                          );
+                        | Some((If_lost, row)) =>
+                          lost
+                            ? (ran(row) ? `Line(row) : `None, false)
+                            : (focus', false)
+                        };
+                      /* 4 */
+                      let focus' =
+                        finished
+                        && had
+                        && !waits
+                        && Poly.equal(focus', `None)
+                        && caret != off_the_lines
+                        && ran(caret)
+                          ? `Line(caret) : focus';
+                      let z = effects(~run, ~dynamics, ed, z);
+                      let after = z.refractors.sample_focus;
+                      let msg =
+                        sprintf(
+                          "focus %s, pin %s, request %s, caret %d, %s",
+                          switch (focus) {
+                          | `No_focus => "none"
+                          | `In(n) => sprintf("in %d", n)
+                          | `Above(n) => sprintf("above %d", n)
+                          },
+                          Option.value_map(
+                            pin,
+                            ~default="none",
+                            ~f=Int.to_string,
+                          ),
+                          switch (request) {
+                          | None => "none"
+                          | Some((kind, row)) =>
+                            sprintf(
+                              "%s %d",
+                              Haz3lcore.Refractors.show_request_kind(kind),
+                              row,
+                            )
+                          },
+                          caret,
+                          finished
+                            ? "finished" : ended ? "stopped" : "running",
+                        );
+                      let stack_ids = CallStack.ids_of_stack;
+                      check(
+                        option(list(testable(Id.pp, Id.equal))),
+                        msg ++ ": the pin",
+                        Option.map(pin', ~f=p => stack_ids(stack_of(p))),
+                        Option.map(after.pinned_stack, ~f=stack_ids),
+                      );
+                      check(
+                        bool,
+                        msg ++ ": a request waits",
+                        waits,
+                        Option.is_some(z.refractors.pending_probe_cursor),
+                      );
+                      let has_focus =
+                        Option.is_some(after.anchor)
+                        || !List.is_empty(after.call_stack);
+                      check(
+                        string,
+                        msg ++ ": the focus",
+                        switch (focus') {
+                        | `None => "none"
+                        | `Same => "same"
+                        | `Pinned => "the pinned call"
+                        | `Line(row) => sprintf("on row %d", row)
+                        },
+                        switch (focus', after.anchor) {
+                        | (`Line(_), Some(anchor)) =>
+                          List.find([0, 2, 4, 5], ~f=row =>
+                            Id.equal(probe_on_row(ed, row), anchor.probe_id)
+                          )
+                          |> Option.value_map(
+                               ~default="elsewhere",
+                               ~f=sprintf("on row %d"),
+                             )
+                        | (_, None) when !has_focus => "none"
+                        | (`Pinned, None)
+                            when
+                              Option.equal(
+                                List.equal(Id.equal),
+                                Option.map(after.pinned_stack, ~f=stack_ids),
+                                Some(stack_ids(after.call_stack)),
+                              ) => "the pinned call"
+                        | (_, anchor)
+                            when
+                              Option.equal(
+                                Sample.equal_span_ref,
+                                anchor,
+                                before.anchor,
+                              )
+                              && List.equal(
+                                   Id.equal,
+                                   stack_ids(after.call_stack),
+                                   stack_ids(before.call_stack),
+                                 ) => "same"
+                        | _ => "elsewhere"
+                        },
+                      );
+                    };
+                  },
+                )
+              )
+            )
+          )
+        );
+      },
+    ),
+    test_case(
+      "Unpinned during a run, the line the caret was on then takes the focus",
+      `Quick,
+      () => {
+        let t =
+          Live.load(
+            "let f(x) = x + 1 in\n\nlet a = f(1) in\nlet b = f(2) in\n(a, b)",
+          )
+          |> Live.click(2, 0)
+          |> Live.pin_call(2, 0)
+          |> Live.retype(~row=2, ~from=8, ~until=12, "0")
+          |> Live.caret_to(3, 9)
+          |> Live.unpin
+          |> Live.caret_to(1, 0)
+          |> Live.finish;
+        check(
+          option(testable(Id.pp, Id.equal)),
+          "the focus is on f(2)",
+          Some(probe_on_row(Live.editor(t), 3)),
+          Option.map(Live.focus(t).anchor, ~f=a => a.probe_id),
+        );
       },
     ),
   ],

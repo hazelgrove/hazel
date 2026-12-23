@@ -89,8 +89,8 @@
  * And a third (If_lost), set by unpinning, for the caret's line. The first
  * run, finished or stopped, ends it, which is at once unless one is under
  * way: no other run need follow an unpinning. The line takes the focus only
- * if that run has no sample of the focused call. By hand it ends as the
- * others do, and any later one replaces it.
+ * if there is none, or that run has no sample of the focused call. By hand it
+ * ends as the others do, and any later one replaces it.
  *
  * All requests are for probes: focusing a fold or a slider sets none.
  *
@@ -103,6 +103,17 @@
  * A run counts only if it is of the program as it now is (Dynamics.run), not
  * while it is running or yet to start. One that stopped is not finished: a
  * sample missing from it says nothing, and it realigns no focus by itself.
+ *
+ * WHEN A RUN ENDS, these are settled in this order, each by its table and by
+ * what the ones before have left:
+ *
+ *   1. the pin     | finished runs only
+ *   2. the focus   | finished runs only. If its call is gone, the pinned call
+ *                  | becomes the focus if a pin is left; else there is none
+ *   3. the request | so one that asks for a gap, or for a focus that is lost,
+ *                  | finds that there is none
+ *   4. the caret's | if the focus ended in 2, 3 has not set another, and no
+ *      line        | request waits: now it asks for the focus
  *
  * Only what changes the program is an edit (Action.is_program_edit): not
  * pinning, unpinning, stepping into a call or changing probes; and not undo
@@ -319,7 +330,7 @@ let resolve_pending_probe_cursor =
         }
       );
     switch (first_with_samples, kind) {
-    | (_, If_lost) when !has_focus(z) || !is_focus_lost(~dynamics, z) =>
+    | (_, If_lost) when has_focus(z) && !is_focus_lost(~dynamics, z) =>
       clear(z)
     | (None, If_lost) => SampleFocusPerform.reset(z)
     | (Some((probe_id, samples)), Explicit | If_lost) =>
@@ -377,7 +388,8 @@ let request_if_lost = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
   switch (z.refractors.pending_probe_cursor) {
   | Some({ kind: If_lost, ids: [] }) =>
     switch (ProbePerform.caret_line(~syntax, z)) {
-    | Some(id) => SampleFocusPerform.set_pending_probe(~kind=If_lost, [id], z)
+    | Some(id) =>
+      SampleFocusPerform.set_pending_probe(~kind=If_lost, [id], z)
     | None => z
     }
   | Some({ kind: If_lost | Explicit | Fill_gap, _ })
@@ -422,9 +434,7 @@ let drop_dead_pin = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
 /* See THE LIFE OF A FOCUS, above. A call that is gone must also leave the
  * remembered part of the path: calls on the path count as shown, so its
  * function's lines would all show ⊖. */
-let drop_dead_focus =
-    (~dynamics: Dynamics.Map.t, ~syntax: CachedSyntax.t, z: Zipper.t)
-    : Zipper.t => {
+let drop_dead_focus = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t => {
   let focus = z.refractors.sample_focus;
   let n_path = sampled_depth(~dynamics, focus.call_stack);
   let n_dead = List.length(focus.call_stack) - n_path;
@@ -432,44 +442,44 @@ let drop_dead_focus =
     z;
   } else {
     let path = List.drop(focus.call_stack, n_dead);
+    let is_anchored =
+      Option.exists(focus.anchor, ~f=anchor =>
+        List.is_suffix(
+          path,
+          ~suffix=anchor.stack,
+          ~equal=CallStack.equal_frame,
+        )
+      );
+    /* at the top level with nothing left on the path, there is no focus either */
+    let is_lost =
+      n_path < List.length(Sample.Focus.focused_call(focus))
+      || n_path == 0
+      && !is_anchored;
     let kept: Sample.Focus.t =
-      if (n_path >= List.length(Sample.Focus.focused_call(focus))) {
-        let anchored =
-          Option.exists(focus.anchor, ~f=anchor =>
-            List.is_suffix(
-              path,
-              ~suffix=anchor.stack,
-              ~equal=CallStack.equal_frame,
-            )
-          );
-        let focus = {
+      switch (is_lost, focus.pinned_stack) {
+      | (true, Some(pinned)) =>
+        SampleFocusPerform.focus_on_pinned(pinned, focus)
+      | (true, None) => {
+          ...Sample.Focus.init,
+          pending_focus: focus.pending_focus,
+        }
+      | (false, _) when is_anchored => {
           ...focus,
           call_stack: path,
-        };
-        anchored
-          ? focus
-          : {
-            ...focus,
-            anchor: None,
-            time: None,
-            step_range: None,
-          };
-      } else {
-        switch (focus.pinned_stack) {
-        | None => {
-            ...Sample.Focus.init,
-            pending_focus: focus.pending_focus,
-          }
-        | Some(pinned) => SampleFocusPerform.focus_on_pinned(pinned, focus)
-        };
+        }
+      | (false, _) => {
+          ...focus,
+          call_stack: path,
+          anchor: None,
+          time: None,
+          step_range: None,
+        }
       };
-    let z = SampleFocusPerform.update(z, _ => kept);
-    has_focus(z) ? z : request_caret_line(~syntax, z);
+    SampleFocusPerform.update(z, _ => kept);
   };
 };
 
-/* What only the samples of the program as it now is can decide: whether the
- * pin and the focus still stand, and focus requests. */
+/* See WHEN A RUN ENDS, above. */
 let settle =
     (
       ~run: Dynamics.run,
@@ -484,11 +494,12 @@ let settle =
   | Unsettled => z
   | Stopped => resolve(z)
   | Finished(_) =>
-    z
-    /* first: under a pin, a dead focus falls back to the pinned call */
-    |> drop_dead_pin(~dynamics)
-    |> drop_dead_focus(~dynamics, ~syntax)
-    |> resolve
+    let settled =
+      z |> drop_dead_pin(~dynamics) |> drop_dead_focus(~dynamics) |> resolve;
+    has_focus(z)
+    && !has_focus(settled)
+    && Option.is_none(settled.refractors.pending_probe_cursor)
+      ? settled |> request_caret_line(~syntax) |> resolve : settled;
   };
 };
 
