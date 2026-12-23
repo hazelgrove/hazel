@@ -1,0 +1,220 @@
+# ADVENT OF PROOF 2026, Q7: PERFECTLY BALANCED (AS ALL THINGS SHOULD BE) #
+# Problem by Kanish H R, University of Edinburgh, for TypeSig's #
+# Advent of Proof 2026: https://typesig.tardis.ac/aop-2026/ #
+
+# Balanced ternary digits: N, Z and P stand for -1, 0 and 1. #
+type Tern = + N + Z + P in
+
+# Gates: addition mod 3, consensus, and saturating addition. #
+let sum = fun (a, b) ->
+  case a
+  | N => case b | N => P | Z => N | P => Z end
+  | Z => b
+  | P => case b | N => Z | Z => P | P => N end
+  end
+in
+let cons = fun (a, b) ->
+  case a
+  | N => case b | N => N | Z => Z | P => Z end
+  | Z => Z
+  | P => case b | N => Z | Z => Z | P => P end
+  end
+in
+let any = fun (a, b) ->
+  case a
+  | N => case b | N => N | Z => N | P => Z end
+  | Z => b
+  | P => case b | N => Z | Z => P | P => P end
+  end
+in
+
+let to_int = fun d -> case d | N => -1 | Z => 0 | P => 1 end in
+
+# The value of a number, least significant digit first. #
+let val = fun ds -> case ds | [] => 0 | d :: t => to_int(d) + 3 * val(t) end in
+
+let fst = fun (x, y) -> x in
+let snd = fun (x, y) -> y in
+
+# Adders: (sum digit, carry). #
+let half_add = fun (a, b) -> (sum(a, b), cons(a, b)) in
+let full_add = fun (a, b, c) ->
+  let (s1, c1) = half_add(a, b) in
+  let (s2, c2) = half_add(s1, c) in
+  (s2, any(c1, c2))
+in
+
+# Ripple-carry addition with carry-in c; a missing digit counts as Z. #
+let add = fun (c, xs, ys) ->
+  case xs
+  | [] =>
+    case ys
+    | [] => [c]
+    | y :: yt => fst(full_add(Z, y, c)) :: add(snd(full_add(Z, y, c)), [], yt)
+    end
+  | x :: xt =>
+    case ys
+    | [] => fst(full_add(x, Z, c)) :: add(snd(full_add(x, Z, c)), xt, [])
+    | y :: yt => fst(full_add(x, y, c)) :: add(snd(full_add(x, y, c)), xt, yt)
+    end
+  end
+in
+
+theorem half_add_correct = forall a: Tern -> forall b: Tern ->
+  to_int(a) + to_int(b) == to_int(fst(half_add(a, b))) + 3 * to_int(snd(half_add(a, b))) proof
+  cases a
+  | N => cases b | N => evaluate | Z => evaluate | P => evaluate end
+  | Z => cases b | N => evaluate | Z => evaluate | P => evaluate end
+  | P => cases b | N => evaluate | Z => evaluate | P => evaluate end
+  end
+in
+
+# Stated for the sum digit, so a proof can rewrite with it. #
+theorem full_add_correct = forall a: Tern -> forall b: Tern -> forall c: Tern ->
+  to_int(fst(full_add(a, b, c))) == to_int(a) + to_int(b) + to_int(c) - 3 * to_int(snd(full_add(a, b, c))) proof
+  cases a
+  | N =>
+    cases b
+    | N => cases c | N => evaluate | Z => evaluate | P => evaluate end
+    | Z => cases c | N => evaluate | Z => evaluate | P => evaluate end
+    | P => cases c | N => evaluate | Z => evaluate | P => evaluate end
+    end
+  | Z =>
+    cases b
+    | N => cases c | N => evaluate | Z => evaluate | P => evaluate end
+    | Z => cases c | N => evaluate | Z => evaluate | P => evaluate end
+    | P => cases c | N => evaluate | Z => evaluate | P => evaluate end
+    end
+  | P =>
+    cases b
+    | N => cases c | N => evaluate | Z => evaluate | P => evaluate end
+    | Z => cases c | N => evaluate | Z => evaluate | P => evaluate end
+    | P => cases c | N => evaluate | Z => evaluate | P => evaluate end
+    end
+  end
+in
+
+theorem add_nil_correct = forall ys: [Tern] -> forall c: Tern ->
+  val(add(c, [], ys)) == to_int(c) + val([]) + val(ys) proof
+  generalize c =>
+  induction ys
+  | [] => forall c =>
+    at add(c, [], []) do step end;
+    at val([c]) do step end;
+    at val([]) do step end;
+    at val([]) do step end;
+    at val([]) do step end;
+    algebra true end
+  | y :: yt => forall c =>
+    at add(c, [], y :: yt) do step end;
+    at val(fst(full_add(Z, y, c)) :: add(snd(full_add(Z, y, c)), [], yt)) do step end;
+    at val(add(snd(full_add(Z, y, c)), [], yt)) do rewrite ih_yt end end;
+    at val(y :: yt) do step end;
+    at val([]) do step end;
+    at val([]) do step end;
+    at to_int(fst(full_add(Z, y, c))) do rewrite full_add_correct end end;
+    at to_int(Z) do step end;
+    algebra true end
+  end
+in
+
+# Challenge: the ripple-carry adder is correct. #
+theorem add_correct = forall c: Tern -> forall xs: [Tern] -> forall ys: [Tern] ->
+  val(add(c, xs, ys)) == to_int(c) + val(xs) + val(ys) proof
+  generalize ys => generalize c =>
+  induction xs
+  | [] => forall c => forall ys => rewrite add_nil_correct end
+  | x :: xt => forall c => forall ys =>
+    cases ys
+    | [] =>
+      at add(c, x :: xt, []) do step end;
+      at val(fst(full_add(x, Z, c)) :: add(snd(full_add(x, Z, c)), xt, [])) do step end;
+      at val(add(snd(full_add(x, Z, c)), xt, [])) do rewrite ih_xt end end;
+      at to_int(fst(full_add(x, Z, c))) do rewrite full_add_correct end end;
+      at to_int(Z) do step end;
+      at val(x :: xt) do step end;
+      at val([]) do step end;
+      at val([]) do step end;
+      algebra true end
+    | y :: yt =>
+      at add(c, x :: xt, y :: yt) do step end;
+      at val(fst(full_add(x, y, c)) :: add(snd(full_add(x, y, c)), xt, yt)) do step end;
+      at val(add(snd(full_add(x, y, c)), xt, yt)) do rewrite ih_xt end end;
+      at to_int(fst(full_add(x, y, c))) do rewrite full_add_correct end end;
+      at val(x :: xt) do step end;
+      at val(y :: yt) do step end;
+      algebra true end
+    end
+  end
+in
+
+# Circuits from the inputs A and B through the gates. #
+type Circuit =
+  + A
+  + B
+  + Sum(Circuit, Circuit)
+  + Cons(Circuit, Circuit)
+  + Any(Circuit, Circuit)
+in
+let output = fun (u, v, c) ->
+  case c
+  | A => u
+  | B => v
+  | Sum(x, y) => sum(output(u, v, x), output(u, v, y))
+  | Cons(x, y) => cons(output(u, v, x), output(u, v, y))
+  | Any(x, y) => any(output(u, v, x), output(u, v, y))
+  end
+in
+let sum_free = fun c ->
+  case c
+  | A => true
+  | B => true
+  | Sum(x, y) => false
+  | Cons(x, y) => sum_free(x) && sum_free(y)
+  | Any(x, y) => sum_free(x) && sum_free(y)
+  end
+in
+
+# Without sum, P and P give P. #
+theorem sum_free_keeps_p = forall c: Circuit -> sum_free(c) ==> output(P, P, c) == P proof
+  induction c
+  | A => evaluate
+  | B => evaluate
+  | Sum(x, y) => at sum_free(Sum(x, y)) do step end; rewrite false_impl end
+  | Cons(x, y) =>
+    at sum_free(Cons(x, y)) do step end;
+    algebra sum_free(x) ==> sum_free(y) ==> output(P, P, Cons(x, y)) == P end;
+    assume hx = sum_free(x) =>
+    assume hy = sum_free(y) =>
+    at output(P, P, Cons(x, y)) do step end;
+    at output(P, P, x) do rewrite ih_x end end;
+    at output(P, P, y) do rewrite ih_y end end;
+    evaluate
+  | Any(x, y) =>
+    at sum_free(Any(x, y)) do step end;
+    algebra sum_free(x) ==> sum_free(y) ==> output(P, P, Any(x, y)) == P end;
+    assume hx = sum_free(x) =>
+    assume hy = sum_free(y) =>
+    at output(P, P, Any(x, y)) do step end;
+    at output(P, P, x) do rewrite ih_x end end;
+    at output(P, P, y) do rewrite ih_y end end;
+    evaluate
+  end
+in
+
+# Challenge: no circuit without sum computes sum, since sum(P, P) is N. #
+theorem sum_not_buildable =
+  (exists c: Circuit -> sum_free(c) && (forall u: Tern -> forall v: Tern -> output(u, v, c) == sum(u, v)))
+  ==> false proof
+  assume h = exists c: Circuit -> sum_free(c) && (forall u: Tern -> forall v: Tern -> output(u, v, c) == sum(u, v)) =>
+  obtain c with hc = h =>
+  revert hc =>
+  algebra sum_free(c) ==> (forall u: Tern -> forall v: Tern -> output(u, v, c) == sum(u, v)) ==> false end;
+  assume free = sum_free(c) =>
+  assume computes = forall u: Tern -> forall v: Tern -> output(u, v, c) == sum(u, v) =>
+  have pp = output(P, P, c) == sum(P, P) proof rewrite computes end =>
+  revert pp =>
+  at output(P, P, c) do rewrite sum_free_keeps_p end end;
+  evaluate
+in
+add(Z, [N, N, P], [P, P])
