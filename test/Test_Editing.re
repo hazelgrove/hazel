@@ -7076,6 +7076,9 @@ let goto_uses_tests = [
       from_selection("let x = 1 in §x + ¦x + x", "¦x");
       from_selection("let x = 1 in x + x + §x¦", "x¦");
     },
+  ),
+];
+
 /* Probe the term ending at the caret, edit it, and check what the probe is
  * on afterwards: ProbeText brackets that code as ⟦code⟧. */
 let probe_survives = (name, ~start, ~edit, ~expected) =>
