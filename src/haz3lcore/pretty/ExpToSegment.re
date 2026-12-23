@@ -2249,6 +2249,19 @@ let concat_segment =
     }
   };
 
+/* As above, for what is written without a space (`a=1`, `-x`), except where the
+   two would read as one operator (`f@<a> =x`, `- -x`). */
+let concat_tight =
+    (
+      ~secondary: Settings.secondary_handling,
+      seg1: Segment.t,
+      seg2: Segment.t,
+    )
+    : Segment.t =>
+  Token.is_potential_operator(Segment.last_string(seg1))
+  && Token.is_potential_operator(Segment.first_string(seg2))
+    ? concat_segment(~secondary, seg1, seg2) : list_append(seg1, seg2);
+
 /* Default @ uses AutoFormat for backward compatibility */
 let (@) = (seg1: Segment.t, seg2: Segment.t): Segment.t =>
   concat_segment(~secondary=AutoFormat, seg1, seg2);
@@ -2961,7 +2974,8 @@ let hole_pieces =
     : Segment.t => {
   let (@) = concat_segment(~secondary);
   switch (op_lexeme(ann), segs) {
-  | (Some(op), [x]) => [pre_op_tile(rep_id, sort, op), ...x]
+  | (Some(op), [x]) =>
+    concat_tight(~secondary, [pre_op_tile(rep_id, sort, op)], x)
   | (Some(op), [l, r]) => l @ [op_tile(rep_id, sort, op)] @ r
   /* A type binder's lone piece with no operator before it was inside a tile
      the term does not keep, `(a !!! b)`: bare, the hole would read back as
@@ -3301,29 +3315,32 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
 
     wrap(
       exp,
-      List.concat([
+      concat_tight(
+        ~secondary=settings.secondary,
         l,
-        [
-          Tile({
-            id: exp |> Exp.rep_id,
-            form: Form.Compound(TupleLabeled),
-            sort: Sort.Exp,
-            shards: [0],
-            children: [],
-          }),
-        ],
-        switch (settings.secondary) {
-        | AutoFormat =>
-          let first = Segment.first_string(e);
-          if (Token.begins_with_potential_operator(first)
-              && !String.is_prefix(first, ~prefix="…")) {
-            [Secondary(mk_space(Id.mk())), ...e];
-          } else {
-            e;
-          };
-        | PreserveExact => e
-        },
-      ]),
+        List.concat([
+          [
+            Tile({
+              id: exp |> Exp.rep_id,
+              form: Form.Compound(TupleLabeled),
+              sort: Sort.Exp,
+              shards: [0],
+              children: [],
+            }),
+          ],
+          switch (settings.secondary) {
+          | AutoFormat =>
+            let first = Segment.first_string(e);
+            if (Token.begins_with_potential_operator(first)
+                && !String.is_prefix(first, ~prefix="…")) {
+              [Secondary(mk_space(Id.mk())), ...e];
+            } else {
+              e;
+            };
+          | PreserveExact => e
+          },
+        ]),
+      ),
     );
   | Dot(e, l) =>
     let* e = go(e)
