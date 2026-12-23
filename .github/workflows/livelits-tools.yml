@@ -15,6 +15,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-hazel-toolchain
+      - name: Quick tests in one process, whole output
+        run: |
+          eval $(opam env)
+          HAZEL_TEST_SHARDS=1 dune build @test-quick --profile dev > $RUNNER_TEMP/tests.txt 2>&1 || true
+          grep -a -B2 -A40 "\[FAIL\]" $RUNNER_TEMP/tests.txt | tail -c 2000000 > $RUNNER_TEMP/fails.txt || true
       - name: Generate .rei starters
         run: |
           eval $(opam env)
@@ -35,3 +40,5 @@ jobs:
           path: |
             ${{ runner.temp }}/rei.patch
             ${{ runner.temp }}/refmt.patch
+            ${{ runner.temp }}/tests.txt
+            ${{ runner.temp }}/fails.txt
