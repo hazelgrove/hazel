@@ -1351,6 +1351,7 @@ module type ExpressionStatics = {
       ~label_sort: bool=?,
       ~dot_labels: list(string)=?,
       ~mark_mismatch: bool=?,
+      ~refined_by_ana: bool=?,
       ~written_size: int=?,
       Map.t
     ) =>

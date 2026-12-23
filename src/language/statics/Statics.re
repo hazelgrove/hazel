@@ -230,6 +230,9 @@ and uexp_to_info_map =
            the rule's own marks already say why it does not fit; it settles
            on ana either way. */
         ~mark_mismatch=true,
+        /* Whether the node settles on what ana says beyond [elab_syn_ty], as a
+           constructor does. */
+        ~refined_by_ana=false,
         /* How many entries a tuple is written with, for that mark. */
         ~written_size: option(int)=?,
         m: Map.t,
@@ -258,17 +261,27 @@ and uexp_to_info_map =
           }
       );
     let cls = Cls.Exp(Exp.cls_of_term(uexp.term));
-    /* The rule's elab syn type, unless it fails ana (marked here): then ana,
-       so the failure goes no further up, and the elaboration is ascribed
-       with it so it still synthesizes its elab syn type on its own. A
-       synthetic ana, such as a function position's, leaves the rule's type
-       as it is. */
+    /* INVARIANT: the type recorded is the one the elaboration has. A rule gives
+       both, and builds the type from those of the parts, as they are. Here only
+       can the node settle on another, and then the elaboration is cast to it.
+       A rule that says more than it built has a value go on under a type it
+       knows nothing of. test/statics/Test_Statics_ElabTypes.re checks this.
+
+       The type is the rule's, unless it fails ana (marked here): then ana, so
+       the failure goes no further up. A synthetic ana, such as a function
+       position's, leaves the rule's type as it is. */
+    let settled =
+      switch (mismatch, met) {
+      | (Some(_), _) when !Typ.is_syn_plus(ana) =>
+        Some(ana_skip_explicit_nonlabel(ana))
+      | (None, Some(met)) when refined_by_ana => Some(met)
+      | (Some(_), _)
+      | (None, _) => None
+      };
     let (elab_syn_ty, elab_term) =
-      switch (mismatch) {
-      | Some(_) when !Typ.is_syn_plus(ana) =>
-        let settled = ana_skip_explicit_nonlabel(ana);
-        (settled, ascribe(ctx, elab_term, elab_syn_ty, Some(settled)));
-      | _ => (elab_syn_ty, elab_term)
+      switch (settled) {
+      | Some(ty) => (ty, ascribe(ctx, elab_term, elab_syn_ty, settled))
+      | None => (elab_syn_ty, elab_term)
       };
     let self_id = Exp.rep_id(user_term);
     let probe_targets =
@@ -1723,21 +1736,7 @@ and uexp_to_info_map =
           );
         }
       | _ =>
-        /* The constructor's type, refined by ana where the two agree.
-           Where they do not, it keeps its own type, so that add marks the
-           mismatch and settles on ana with an ascription, as for any other
-           term. Preserving parameterized alias form (`TypParamAp(Var("List"), Int)`)
-           lets the surrounding `Ap` propagate it into nested constructor
-           analyses for implicit instantiation. */
-        let refined = ty =>
-          Option.value(Typ.meet(ctx, ana, ty), ~default=ty);
-        /* One that takes an argument is a function, and what ana says of its
-           argument has to be a cast on it, as on any other function: it is to
-           reach the argument. It keeps its own type under that cast. */
-        let takes_argument =
-          Typ.is_arrow(Typ.weak_head_normalize(ctx, syn_res));
-        let ctor_ty = takes_argument ? syn_res : refined(syn_res);
-        let ctor_ty_for_ann = embedded_typ(ctx, ctor_ty) |> Typ.all_ids_temp;
+        let ctor_ty_for_ann = embedded_typ(ctx, syn_res) |> Typ.all_ids_temp;
         /* The annotation the elaborated `Constructor` carries:
            - Polymorphic ctx-schema constructors carry the schema
              *normalized* — a `Poly` whose body exposes the
@@ -1796,30 +1795,15 @@ and uexp_to_info_map =
               elab_type_args,
             );
           };
-        /* When the elaboration wraps the constructor in
-           `TypAp(_, type_args)`, the resulting expression's syn
-           type is the schema's body with the args substituted —
-           not the schema itself. Where it agrees with `ana`, refine
-           by `ana` so parameterized alias forms propagate; where it
-           does not, keep its own type so `add` marks the mismatch
-           and settles on `ana` with an ascription. */
+        /* The type the annotation gives it, at the type arguments. add refines it
+           by ana, which keeps names written there, `List(Int)`, for messages and
+           for the surrounding `Ap` to pass on to nested constructors. */
         let (syn_ty, _) =
           ConstructorStaticsHelpers.exp_typ(ctx, ctr, ana, ty);
-        let elab_syn_ty = refined(syn_ty);
-        /* The constructor alone, not applied and not at type arguments, carries
-           the refined type itself. At type arguments it is of its schema's type
-           at them, and that is all its value knows: what ana says beyond it has
-           to be a cast. */
-        let elab_term =
-          !List.is_empty(type_args)
-          || Typ.is_arrow(Typ.weak_head_normalize(ctx, syn_ty))
-            ? ascribe(ctx, elab_term, syn_ty, Some(elab_syn_ty)) : elab_term;
-        /* The elaboration carries the type normalized; the recorded type
-           keeps the aliases written, so messages name them. */
         add(
           ~elab_term,
-          ~elab_syn_ty,
-          ~syn_ty,
+          ~elab_syn_ty=syn_ty,
+          ~refined_by_ana=true,
           ~marks=marks_res,
           ~co_ctx=CoCtx.empty,
           m,
