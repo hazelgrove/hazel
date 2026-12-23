@@ -5513,6 +5513,9 @@ and print_written_label = (l: Label.t): string =>
 and print_written_entry = (entry: TupleEntry.t(t)): string =>
   switch (entry) {
   | Labeled(_, l, t) => print_written_label(l) ++ "=" ++ print_written(t)
+  /* `(?)` takes no label, and `?` may. */
+  | Unlabeled(t)
+      when is_unknown(strip_wrappers(t)) && TupleEntry.type_is_closed(entry) => "(?)"
   | Unlabeled(t) => print_written(t)
   };
 

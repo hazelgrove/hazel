@@ -2926,6 +2926,7 @@ let type_function_tests = {
             "M.N.T",
             "F(Int).l",
             "(l=Int, m=Bool).l",
+            "((?), ?, _=?, l=?)",
           ],
         )
       ),
@@ -2947,6 +2948,12 @@ let type_function_tests = {
             ("(abs a, b -> (a, b))(Int, _)", "abs d -> (Int, d)"),
             ("(abs a, b -> (a, b))(Int, _)(Bool)", "(Int, Bool)"),
             ("(abs a -> M.T(a))(Int)", "M.T(Int)"),
+            (
+              "(abs a -> (l=a, a))((m=Int, Bool))",
+              "(l=(m=Int, Bool), (m=Int, Bool))",
+            ),
+            /* An entry that is a parameter takes no label, whatever it is. */
+            ("(abs a -> (a, ?, _=a, l=a))(?)", "((?), ?, _=?, l=?)"),
             ("(abs a -> F)(Int)(_)", "abs d -> F(d)"),
             /* No name is expanded, and no other application changes. */
             ("F(Int)", "F(Int)"),
