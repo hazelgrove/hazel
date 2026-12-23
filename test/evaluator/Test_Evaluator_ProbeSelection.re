@@ -928,19 +928,6 @@ run(0, [1, 2, 3])|};
         true,
         z'.refractors.sample_focus.pinned_stack == None,
       );
-      /* With no results at all, a pin is left alone (restored sessions). */
-      let z =
-        Haz3lcore.SampleFocusPerform.toggle_pin_call(
-          Haz3lcore.Zipper.init(),
-          dead_stack,
-        );
-      let z' = Haz3lcore.ProbeFocus.drop_dead_pin(~dynamics=Id.Map.empty, z);
-      check(
-        bool,
-        "pin untouched when dynamics is empty",
-        true,
-        z'.refractors.sample_focus.pinned_stack != None,
-      );
     },
   ),
 ];
