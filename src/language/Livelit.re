@@ -19,6 +19,8 @@ module Slider: BuiltinLivelit = {
   let model_from_hazel: model_exp => option(model_t) = (x: model_exp) => {
     switch (x.term) {
     | Atom(Int(n)) => Some(n)
+    /* A negative number as typed: a minus sign applied to a literal. */
+    | UnOp(Int(Minus), { term: Atom(Int(n)), _ }) => Some(Bigint.neg(n))
     | _ => None
     };
   };
@@ -113,6 +115,8 @@ module Emotion: BuiltinLivelit = {
   let model_from_hazel: model_exp => option(model_t) = (x: model_exp) =>
     switch (x.term) {
     | Atom(Int(n)) => Some(n)
+    /* A negative number as typed: a minus sign applied to a literal. */
+    | UnOp(Int(Minus), { term: Atom(Int(n)), _ }) => Some(Bigint.neg(n))
     | _ => None
     };
 

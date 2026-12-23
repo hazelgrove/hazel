@@ -43,5 +43,14 @@ let tests = (
     test_case("emotion of a number past the machine integers", `Quick, () =>
       parse_and_evaluate_test({|"happy"|}, "^emotion(12345678901)")
     ),
+    test_case(
+      "livelits of a negative number",
+      `Quick,
+      () => {
+        parse_and_evaluate_test({|"sad"|}, "^emotion(-5)");
+        parse_and_evaluate_test({|"sad"|}, "^emotion(-12345678901)");
+        parse_and_evaluate_test("0", "^slider(-5) + 5");
+      },
+    ),
   ],
 );
