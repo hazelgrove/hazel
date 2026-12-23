@@ -2872,11 +2872,11 @@ let tests = (
       "A value of another label is not put into a parameter's field",
       "let v : ? = (b=2) in let f = fun (a=(_ : Int)) -> 42 in f(v)",
     ),
-    stops(
+    waits(
       "Nor if the function is ascribed `?`",
       "let v : ? = (b=2) in let f = fun (a=(_ : Int)) -> 42 in (f : ?)(v)",
     ),
-    stops(
+    waits(
       "Nor where the field is used",
       "let v : ? = (b=2) in let f = fun (a=y : Int) -> y in (f : ?)(v)",
     ),
@@ -3074,6 +3074,79 @@ let tests = (
               true,
               Float.(elapsed < 5000.),
             );
+          },
+        );
+      },
+    ),
+    /* 2782/F143: these did not end */
+    test_case(
+      "A stuck if or case as argument is not cast without end", `Quick, () =>
+      List.iter(
+        [
+          "g(if ? then (a=10, b=3) else (a=0, b=0))",
+          "g(case ? | 1 => (a=10, b=3) | _ => (a=0, b=0) end)",
+        ],
+        ~f=call =>
+        if (Option.is_none(
+              result(
+                "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g : ? = sub in "
+                ++ call,
+              ),
+            )) {
+          failf("`%s` has errors", call);
+        }
+      )
+    ),
+    /* 2782/F147: these stopped without a word, as a tuple of one entry, or one
+       without labels around those asked for, was not cast */
+    holds("A cast at a call gives the labels asked for further in", () =>
+      gives_the_same(
+        "1",
+        "let f = fun (a=(b=x : Int)) -> x in case map([(b=1)], f) | [x] => x | _ => 0 end",
+      )
+    ),
+    holds("Also in a tuple without labels", () =>
+      gives_the_same(
+        "3",
+        "let f = fun ((a=x : Int), y : Int) -> x + y in case map([(1, 2)], f) | [x] => x | _ => 0 end",
+      )
+    ),
+    test_case(
+      "A tuple of one entry shows the labels that it lacks", `Quick, () =>
+      List.iter(["[(a=1)]", "[(b=1)]"], ~f=l =>
+        switch (
+          result(
+            "let sub = fun (a=x : Int, b=y : Int) -> x - y in map("
+            ++ l
+            ++ ", sub)",
+          )
+        ) {
+        | None => failf("%s has errors", l)
+        | Some(v) =>
+          check(bool, l ++ " gives " ++ show(v), true, shows_why(v))
+        }
+      )
+    ),
+    /* The cast goes through, and the call is stuck as before. Such a parameter
+       has a mark, and the program runs all the same. */
+    test_case(
+      "A call that no cast helps ends",
+      `Quick,
+      () => {
+        let is_call = v =>
+          switch (Exp.strip_wrappers(v).term) {
+          | Ap(_, _, arg) => !shows_why(arg)
+          | _ => false
+          };
+        List.iter(
+          [
+            "let f = fun (a=1, b=y : Int) -> y in let g : ? = f in g((a=2, b=3))",
+            "let f = fun (a=1, b=h : (Int -> Int)) -> h(1) in let g : ? = f in g((a=2, b=fun x -> x))",
+            "let f = fun (a=[1]) -> 0 in let g : ? = f in g([2])",
+          ],
+          ~f=src => {
+            let v = evaluate(snd(statics(parse_exp(src))));
+            check(bool, src ++ " gives " ++ show(v), true, is_call(v));
           },
         );
       },

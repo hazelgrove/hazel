@@ -1996,8 +1996,7 @@ and uexp_to_info_map =
         };
       /* As in any cast, evaluation has no context to look an alias up in. */
       let input_ty =
-        LabeledTupleStaticsHelpers.labels_of_ana(ctx, p.ty)
-        |> Option.exists(~f=names => !List.is_empty(names))
+        LabeledTupleStaticsHelpers.asks_for_labels(ctx, p.ty)
           ? Typ.normalize(ctx, p.ty) : p.ty;
       let elab_term = Fun(p_elab, e_elab, Some(input_ty), n) |> rewrap;
       add(

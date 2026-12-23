@@ -516,7 +516,8 @@ module Transition = (EV: EV_MODE) => {
       | `Substitution => f()
       };
 
-    /* If the call is stuck and its argument lacks a label, the cast shows it. */
+    /* If the call is stuck and asks for labels, a cast of its argument may give
+       them, and else shows them. */
     let (let.show_labels) = ((dir, d1, d2), f: unit => rule) =>
       switch (f()) {
       | Indet =>
