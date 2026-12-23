@@ -1887,6 +1887,7 @@ and shrink_sig_item: QCheck.Shrink.t(sig_item) =
         | SigItemLet(p) => shrink_pat(p) >|= ((p: pat) => SigItemLet(p))
         | SigItemType(tpat, t) =>
           shrink_typ(t) >|= ((t: typ) => SigItemType(tpat, t))
+        | SigItemTypeAbstract(_)
         | SigItemModule(_) => Iter.empty
         }
       )
