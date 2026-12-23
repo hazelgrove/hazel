@@ -59,6 +59,7 @@ let rec target_subterm_ids =
       | ModType(_)
       | ModExp(_)
       | ModuleMod(_)
+      | ModRenamed(_)
       | ModVal(_) => target_subterm_ids(IdTagged.rep_id(def), info_map)
       }
     | Some(

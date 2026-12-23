@@ -1446,7 +1446,9 @@ module Transition = (EV: EV_MODE) => {
           | Matches(env') =>
             let prefix' =
               List.fold_left(
-                ~f=(prefix, (x, v)) => Mod.add_modval(prefix, x, v),
+                ~f=
+                  (prefix, (x, v)) =>
+                    Mod.add_modval(prefix, Mod.label(item, x), v),
                 ~init=prefix,
                 env',
               );
@@ -1460,7 +1462,9 @@ module Transition = (EV: EV_MODE) => {
             ];
             let kind =
               ModuleBind(
-                env' |> List.map(~f=fst) |> String.concat(~sep=", "),
+                env'
+                |> List.map(~f=((x, _)) => Mod.label(item, x))
+                |> String.concat(~sep=", "),
               );
             if (is_last) {
               Step({
@@ -1516,7 +1520,8 @@ module Transition = (EV: EV_MODE) => {
             /* The item is rendered as its expression. */
             at: Some(DHExp.rep_id(d1')),
           });
-        | ModLet(dp, d1) => bind(dp, d1)
+        | ModLet(dp, d1)
+        | ModRenamed(_, dp, d1) => bind(dp, d1)
         /* Elaboration turns a `module` item into a `let` item, as
            ModuleExp into Let. Type items are skipped by split_pending. */
         | ModuleMod(_, _)

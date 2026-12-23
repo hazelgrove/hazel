@@ -173,6 +173,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         | EmptyHole
         | MultiHole(_)
         | ModLet(_)
+        | ModRenamed(_)
         | ModExp(_)
         | ModuleMod(_)
         | ModVal(_) => None
@@ -252,6 +253,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
             | EmptyHole
             | MultiHole(_)
             | ModLet(_)
+            | ModRenamed(_)
             | ModExp(_)
             | ModuleMod(_) => ([item, ...items], dropped)
             };

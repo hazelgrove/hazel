@@ -162,7 +162,7 @@ let exp_refs = (ctx: Ctx.t, m: StaticsBase.Map.t, e: Exp.t): CoCtx.t => {
   };
 };
 
-/* What an item exports. */
+/* What an item exports, by its labels. */
 type exported = {
   values: list(Var.t),
   type_: option(Var.t),
@@ -178,7 +178,7 @@ let exported_names = (items: list(Mod.t)): Id.Map.t(exported) =>
     items,
     ~init=(Id.Map.empty, String.Set.empty, String.Set.empty),
     ~f=(item: Mod.t, (by_item, values_after, types_after)) => {
-      let values = Mod.bound_names(item);
+      let values = Mod.labels(item);
       let type_ =
         switch (item.term) {
         | ModType(tpat, _) =>
@@ -187,6 +187,7 @@ let exported_names = (items: list(Mod.t)): Id.Map.t(exported) =>
         | EmptyHole
         | MultiHole(_)
         | ModLet(_)
+        | ModRenamed(_)
         | ModExp(_)
         | ModuleMod(_)
         | ModVal(_) => None
@@ -408,6 +409,7 @@ let has_hole_binder = (items: list(Mod.t)): bool =>
         | EmptyHole
         | MultiHole(_) => true
         | ModLet(pat, _) => Pat.has_hole_binder(Pat.binder(pat))
+        | ModRenamed(_, pat, _) => Pat.has_hole_binder(pat)
         | ModuleMod(mp, _) => MPat.has_hole(mp)
         | ModType({ term: EmptyHole | MultiHole(_), _ }, _) => true
         | ModType(_)

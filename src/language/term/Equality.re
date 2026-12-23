@@ -533,6 +533,18 @@ let equality =
       | Some(_)
       | None => None
       };
+    let renamed = ((labels1, p1), (labels2, p2)) => {
+      let label = (labels, x) =>
+        Util.ListUtil.assoc_opt_by(String.equal, x, labels)
+        |> Option.value(~default=x);
+      pat(alphas_exp, alphas_typ, p1, p2)
+      |> Option.filter(
+           ~f=
+             List.for_all(~f=((x1, x2)) =>
+               String.equal(label(labels1, x1), label(labels2, x2))
+             ),
+         );
+    };
     switch (m1 |> Annotated.term_of, m2 |> Annotated.term_of) {
     | (EmptyHole, EmptyHole) => binds_nothing(true)
     | (EmptyHole, _) => None
@@ -556,6 +568,14 @@ let equality =
     | (ModVal(x1, e1), ModVal(x2, e2)) =>
       String.equal(x1, x2)
         ? binds(Some(Alphas.singleton(x1, x1)), e1, e2) : None
+    /* A renamed binder compares as the member it is: under the same label. */
+    | (ModRenamed(ls1, p1, e1), ModRenamed(ls2, p2, e2)) =>
+      binds(renamed((ls1, p1), (ls2, p2)), e1, e2)
+    | (ModRenamed(ls1, p1, e1), ModLet(p2, e2)) =>
+      binds(renamed((ls1, p1), ([], p2)), e1, e2)
+    | (ModLet(p1, e1), ModRenamed(ls2, p2, e2)) =>
+      binds(renamed(([], p1), (ls2, p2)), e1, e2)
+    | (ModRenamed(_, _, _), _) => None
     | (ModVal(_, _), _) => None
     | (ModLet(_, _), _) => None
     | (ModType(tp1, t1), ModType(tp2, t2)) =>

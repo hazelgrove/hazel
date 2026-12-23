@@ -3338,7 +3338,7 @@ and uexp_to_info_map =
           (
             ~ctx,
             ~siblings,
-            ~member: (Ctx.var_entry, Typ.t) => Sig.t,
+            ~member: (~label: string, Ctx.var_entry, Typ.t) => Sig.t,
             ~go_rest,
             item: Mod.t,
             p: Pat.t,
@@ -3346,14 +3346,24 @@ and uexp_to_info_map =
             m,
           )
           : (let_finished, checked_items, Map.t) => {
-        let exported = exported_by(item).values;
+        /* The names it binds, each with the label of its member, of the
+           members it exports. */
+        let labels =
+          List.map(~f=x => (x, Mod.label(item, x)), Pat.bound_vars(p));
+        let exported =
+          List.filter(labels, ~f=((_, label)) =>
+            List.mem(exported_by(item).values, label, ~equal=String.equal)
+          );
         let expected =
-          List.filter(
+          List.concat_map(
             ~f=
               (m: Sig.member) =>
                 switch (m) {
-                | Val(x, _) => List.exists(~f=String.equal(x), exported)
-                | TypeManifest(_) => true
+                | Val(l, ty) =>
+                  List.filter_map(exported, ~f=((x, label)) =>
+                    String.equal(l, label) ? Some(Sig.Val(x, ty)) : None
+                  )
+                | TypeManifest(_) => [m]
                 },
             expected,
           );
@@ -3367,19 +3377,19 @@ and uexp_to_info_map =
         let checked =
           Option.value_map(
             expectation, ~default=[], ~f=(e: ModuleHelpers.pat_expectation) =>
-            e.names
+            List.map(~f=Mod.label(item), e.names)
           );
         let (b, m) = let_binding(~ctx, ~ancestors, ~ana_pat, p, def, m);
         let new_siblings =
-          List.filter_map(exported, ~f=x =>
+          List.filter_map(exported, ~f=((x, label)) =>
             Ctx.lookup_var(b.ctx_scope, x)
-            |> Option.map(~f=(entry: Ctx.var_entry) => (entry.name, x))
+            |> Option.map(~f=(entry: Ctx.var_entry) => (entry.name, label))
           );
         let (c, m) =
           go_rest(~ctx=b.ctx_scope, ~siblings=new_siblings @ siblings, m);
         let export_uses =
           exported
-          |> List.map(~f=name =>
+          |> List.map(~f=((name, _)) =>
                CoCtx.singleton(
                  name,
                  Exp.rep_id(uexp),
@@ -3395,13 +3405,16 @@ and uexp_to_info_map =
             m,
           );
         let members =
-          Pat.bound_vars(p)
-          |> List.filter_map(~f=x =>
-               Ctx.lookup_var(b.ctx_scope, x)
-               |> Option.map(~f=(entry: Ctx.var_entry) =>
-                    member(entry, export(~siblings, b.ctx_scope, entry.typ))
-                  )
-             );
+          List.filter_map(labels, ~f=((x, label)) =>
+            Ctx.lookup_var(b.ctx_scope, x)
+            |> Option.map(~f=(entry: Ctx.var_entry) =>
+                 member(
+                   ~label,
+                   entry,
+                   export(~siblings, b.ctx_scope, entry.typ),
+                 )
+               )
+          );
         let m =
           add_item(
             ~ctx,
@@ -3462,8 +3475,7 @@ and uexp_to_info_map =
                 ~ctx,
                 ~siblings,
                 ~member=
-                  (entry, ty) =>
-                    Sig.item_of_member(Val(TyVar.written(entry.name), ty)),
+                  (~label, _, ty) => Sig.item_of_member(Val(label, ty)),
                 ~go_rest,
                 item,
                 binder,
@@ -3472,18 +3484,31 @@ and uexp_to_info_map =
               );
             let m = FunctionSugar.add_binder_infos(m, ~user_pat=p);
             (with_item(c, item, ModLet(f.p_elab, f.def_elab)), m);
+          | ModRenamed(labels, p, def) =>
+            let (f, c, m) =
+              binding_item(
+                ~ctx,
+                ~siblings,
+                ~member=
+                  (~label, _, ty) => Sig.item_of_member(Val(label, ty)),
+                ~go_rest,
+                item,
+                p,
+                def,
+                m,
+              );
+            (
+              with_item(c, item, ModRenamed(labels, f.p_elab, f.def_elab)),
+              m,
+            );
           | ModuleMod(mp, def) =>
             let (f, c, m) =
               binding_item(
                 ~ctx,
                 ~siblings,
                 ~member=
-                  (entry, ty) =>
-                    Sig.module_item(
-                      ~id=entry.id,
-                      TyVar.written(entry.name),
-                      ty,
-                    ),
+                  (~label, entry, ty) =>
+                    Sig.module_item(~id=entry.id, label, ty),
                 ~go_rest,
                 item,
                 MPat.to_pat(mp),
@@ -6279,7 +6304,8 @@ and mod_to_info_map =
   | MultiHole(tms) =>
     let (co_ctxs, _, m) = multi(~ctx, ~ancestors, ~probe_ids, m, tms);
     (CoCtx.union(co_ctxs), Mod(m_term), add_mod_info(m));
-  | ModLet(p, e) =>
+  | ModLet(p, e)
+  | ModRenamed(_, p, e) =>
     let (co_ctx_e, _, m) =
       any_to_info_map(~ctx, ~ancestors, ~probe_ids, Exp(e), m);
     let (co_ctx_p, _, m) =

@@ -104,10 +104,10 @@ let tests = (
         check(exp, "f -> g, g -> h in fix f. f", expected, result);
       },
     ),
-    /* A member's name is its label: substitution shadows it instead of
-       renaming it. */
+    /* A binder that would capture is renamed, and the member keeps its
+       label. */
     test_case(
-      "a module member is shadowed, not renamed",
+      "a module member's binder is renamed, its label is not",
       `Quick,
       () => {
         let env =
@@ -120,10 +120,22 @@ let tests = (
         let result = Substitution.in_exp(env, expr);
         let expected =
           Exp.module_([
-            Mod.mod_let(Pat.var("x"), Exp.int(1)),
+            Language.Mod.fresh(
+              ModRenamed([("x'", "x")], Pat.var("x'"), Exp.int(1)),
+            ),
             Mod.mod_let(Pat.var("z"), Exp.var("x")),
           ]);
-        check(exp, "member x keeps its name", expected, result);
+        check(exp, "the outer x is not captured", expected, result);
+        check(
+          list(string),
+          "the member is still x",
+          ["x", "z"],
+          switch (result.term) {
+          | Module(items) => List.concat_map(~f=Language.Mod.labels, items)
+          /* Substitution keeps the form. */
+          | _ => []
+          },
+        );
       },
     ),
     /* And a later item sees the member, not the substitution. */
