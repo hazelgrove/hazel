@@ -338,6 +338,16 @@ let labeled_pattern = (p: Pat.t): option(list(TupleEntry.t(Pat.t))) =>
   | Asc(_) => None
   };
 
+let type_of_unlabeled = (e: Exp.t, ty: Typ.t): TupleEntry.t(Typ.t) => {
+  let is_hole =
+    switch (Exp.strip_wrappers(e).term) {
+    | EmptyHole => true
+    /* anything else is written */
+    | _ => false
+    };
+  Typ.closed_if(!is_hole, Unlabeled(ty));
+};
+
 /* A literal in a branch is as much written where the type is expected as one
    that is the whole expression. */
 let rec gives_labeled_literal = (e: Exp.t): bool =>

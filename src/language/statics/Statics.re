@@ -1172,10 +1172,15 @@ and uexp_to_info_map =
                   Labeled(IdTagged.IdTag.temp(), l, value_info.elab_syn_ty),
                   Labeled(IdTagged.IdTag.temp(), l, value_info.syn_ty),
                 )
-              | None => (
-                  Unlabeled(value_info.elab_syn_ty),
-                  Unlabeled(value_info.syn_ty),
-                )
+              | None =>
+                let type_of_unlabeled =
+                  LabeledTupleStaticsHelpers.type_of_unlabeled(
+                    TupleEntry.value(entry),
+                  );
+                (
+                  type_of_unlabeled(value_info.elab_syn_ty),
+                  type_of_unlabeled(value_info.syn_ty),
+                );
               };
             let (entry_tys, elab, label_co_ctx, m) =
               switch (entry) {

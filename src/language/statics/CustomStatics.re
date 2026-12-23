@@ -632,22 +632,8 @@ let group_by_label_statics =
   );
 };
 
-/* Whether an entry of the tuple written for to_lvs has no label. It has none
-   when the program runs either, whatever its value is: a type may leave the
-   label open only of a tuple that is not written here. A hole is yet to be
-   written. */
-let lacks_a_label = (entries: list(TupleEntry.t(Exp.t))): bool =>
-  List.exists(entries, ~f=entry =>
-    switch (
-      TupleEntry.label_status(entry),
-      Exp.strip_wrappers(TupleEntry.value(entry)).term,
-    ) {
-    | (NoLabel, EmptyHole) =>
-      Option.is_none(TupleEntry.unlabeled_value(entry))
-    | (NoLabel, _) => true
-    | (Named(_) | UnknownLabel, _) => false
-    }
-  );
+/* The entries' labels, where known, and types; None if one has no label */
+let entries_with_labels = Util.OptUtil.traverse(Typ.match_tup_optional_label);
 
 let to_lvs_statics =
     (
@@ -666,13 +652,7 @@ let to_lvs_statics =
 
   switch (Typ.tuple_type(MatchedTyp.head(ctx, arg_ty))) {
   | Entries(entries) =>
-    let entries =
-      switch (Exp.strip_wrappers(arg).term) {
-      | Tuple(written) when lacks_a_label(written) => None
-      /* a tuple whose entries' labels its type says */
-      | _ => Util.OptUtil.traverse(Typ.match_tup_optional_label, entries)
-      };
-    switch (entries) {
+    switch (entries_with_labels(entries)) {
     | Some(entries) =>
       let val_typs = List.map(~f=snd, entries);
       let joined_typ =
@@ -702,7 +682,7 @@ let to_lvs_statics =
         ~marks=[BuiltinError(ToLvsMissingLabelsOnTuple(ty_out))],
         m,
       )
-    };
+    }
   | MayBeTuple => add(~elab_syn_ty=ty_out, ~marks=[], m)
   | NoTuple =>
     add(
@@ -792,6 +772,15 @@ let custom_statics_deferred_ap =
     | (ProjectLabels | SelectLabels | OmitLabels, _) =>
       List.map(written, ~f=_ => Grammar.Unlabeled(unknown))
     };
+  /* The types of the entries of the whole tuple */
+  let entry_tys =
+    List.map(entries, ~f=entry =>
+      switch (entry) {
+      | Unlabeled(e) =>
+        LabeledTupleStaticsHelpers.type_of_unlabeled(e, unknown)
+      | Labeled(_) => TupleEntry.map(_ => unknown, entry)
+      }
+    );
   let partial =
     LabeledTupleStaticsHelpers.partial_application(
       ctx,
@@ -826,7 +815,8 @@ let custom_statics_deferred_ap =
     | (ToLvs | OmitAllLabels, _) => (
         Arrow(partial.left, unknown) |> Typ.temp,
         switch (kind, entries) {
-        | (ToLvs, [] | [_, _, ..._]) when lacks_a_label(entries) => [
+        | (ToLvs, [] | [_, _, ..._])
+            when Option.is_none(entries_with_labels(entry_tys)) => [
             Mark.BuiltinError(
               ToLvsMissingLabelsOnTuple(
                 snd(MatchedTyp.arrow_tolerant(ctx, fn_info.elab_syn_ty)),

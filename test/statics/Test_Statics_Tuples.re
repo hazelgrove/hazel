@@ -229,6 +229,31 @@ module LetPatternLabels = {
       "let (a=x, a=y) = (a=1, a=2) in x",
       ["Duplicate label", "Duplicate label"],
     ),
+    /* 2782/F133: this stopped as it ran */
+    marks(
+      "An entry written without a label has none, though its type is unknown",
+      "let v : ? = 2 in let p = (a=1, v) in let f = fun (a=x : Int, b=y : Int) -> x + y in f(p)",
+      ["Missing label b; expecting labels a, b"],
+    ),
+    no_marks(
+      "But it takes one where it is written",
+      "let v : ? = 2 in let f = fun (a=x : Int, b=y : Int) -> x + y in f(a=1, v)",
+    ),
+    /* 2782/F134 */
+    marks(
+      "Also for to_lvs, wherever the tuple is written",
+      "let v : ? = 2 in to_lvs(let x = 1 in (a=x, v))",
+      [
+        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
+      ],
+    ),
+    marks(
+      "And in its partial application",
+      "to_lvs(_=?, a=_)",
+      [
+        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
+      ],
+    ),
     /* 2782/F122: what is said of the programs of its review */
     marks(
       "A pattern has another label than its own type",

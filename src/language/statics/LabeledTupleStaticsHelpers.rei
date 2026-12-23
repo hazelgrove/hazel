@@ -71,6 +71,11 @@ let shape_mismatch_message:
    them are `distinct`, those its type has */
 let repeats_explain_misfit:
   (Ctx.t, ~ana: Typ.t, ~written: int, ~distinct: int) => bool;
+/* The type of a tuple's entry that is written without a label, given its value
+   and that value's type. It has none when the program runs either, so none may
+   be expected of it, unless it is a hole, which may be filled with one. */
+let type_of_unlabeled: (Exp.t, Typ.t) => TupleEntry.t(Typ.t);
+
 type partial_application = {
   /* The function's fields, each with the argument or deferral that goes there,
      labeled as it is inferred to be. A deferral has the number of the argument it
