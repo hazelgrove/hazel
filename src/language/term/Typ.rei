@@ -360,8 +360,6 @@ let find_declared: (list(item_scope), list(string)) => option(item_scope);
    other type. */
 let name_of: t => option(t);
 
-let is_unknown: t => bool;
-
 /* For types shown together, [tys], where [ctx] is in scope: how each type
    variable in one of them shows, by the id of each use and each binder. A
    use is read as written where it occurs, under ctx and the binders of the
@@ -825,6 +823,7 @@ let get_sum_constructors: (Ctx.t, t) => option(sum_map);
 let is_syn: t => bool;
 /* Exactly Unknown(SynSwitch), without is_syn's look-through. */
 let is_syn_switch: t => bool;
+let is_unknown: t => bool;
 
 let is_ana_atom: t => option(Atom.cls);
 

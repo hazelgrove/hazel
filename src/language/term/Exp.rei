@@ -88,6 +88,8 @@ let replace_all_ids: t => t;
 let replace_all_ids_typ: Typ.t => Typ.t;
 let unfix: (t, Pat.t) => Grammar.exp_t(IdTagged.IdTag.t);
 let get_fn_name: t => option(Var.t);
+/* The constructor that a function made by statics stands for. */
+let as_constructor: t => option(t);
 let map_fn_name: (option(Var.t) => option(Var.t), t) => t;
 let get_fn_def_id: t => option(Id.t);
 let to_tuple: list(t) => t;

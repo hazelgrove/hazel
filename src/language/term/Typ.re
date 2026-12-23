@@ -6151,10 +6151,8 @@ let lists_all = (side: t, met: t): bool =>
           | ConstructorMap.Variant(c, _, _) => Some(c)
           | BadEntry(_) => None,
       );
-    let entries_named = names(entries);
-    List.for_all(names(met), ~f=c =>
-      List.mem(entries_named, c, ~equal=Constructor.equal)
-    )
+    let entries_named = String.Set.of_list(names(entries));
+    List.for_all(names(met), ~f=Set.mem(entries_named))
     && Bool.equal(
          ConstructorMap.has_bad_entry(entries),
          ConstructorMap.has_bad_entry(met),
