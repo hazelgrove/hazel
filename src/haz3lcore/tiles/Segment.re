@@ -225,66 +225,68 @@ let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t) =>
   | Sig => remold_sig(shape, seg)
   | MPat => remold_mpat(shape, seg)
   }
-/* A child is remolded only when its sort changes: whoever puts a form together
-   has molded what is now inside it for that form (see settle_children). */
+/* `t` with another form or sort, and those of its children whose sort that
+   changes remolded. The others are molded for the form already: whoever puts
+   one together sees to that (see settle_children). */
+and with_form = (t: Tile.t, form: Form.t, sort: Sort.t): Tile.t => {
+  let remolded = {
+    ...t,
+    form,
+    sort,
+  };
+  let sort_in = (t: Tile.t) => Mold.child_sort(Tile.mold(t));
+  {
+    ...remolded,
+    children:
+      List.mapi(
+        t.children,
+        ~f=(i, child) => {
+          let shard = List.nth_exn(t.shards, i);
+          let expected = sort_in(remolded, shard);
+          Sort.equal(sort_in(t, shard), expected)
+            ? child : remold(child, expected);
+        },
+      ),
+  };
+}
 and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
   open OptUtil.Syntax;
   incr(tiles_remolded);
-  let+ remolded =
+  let+ (form, sort) =
     switch (Form.remold_candidates(Tile.label(t), s)) {
     | [] => None
     | forms =>
       forms
-      |> List.map(~f=((form, sort)) =>
-           {
-             ...t,
-             form,
-             sort,
-           }
-         )
       |> (
         fun
-        | [_] as ts => ts
-        | ts =>
+        | [_] as forms => forms
+        | forms =>
           /* Shape picks among candidates (a prefix or an infix `-`, parens
              or an application). When none fits, regrouting adds a hole
              either way, so take the first, as for a lone candidate; the
              tile's old mold would make its sort depend on whether that hole
              is written. */
           switch (
-            List.filter(ts, ~f=t =>
-              Nib.Shape.fits(shape, fst(Tile.shapes(t)))
+            List.filter(forms, ~f=((form, sort)) =>
+              Nib.Shape.fits(
+                shape,
+                fst(
+                  Tile.shapes({
+                    ...t,
+                    form,
+                    sort,
+                  }),
+                ),
+              )
             )
           ) {
-          | [] => ts
+          | [] => forms
           | fitting => fitting
           }
       )
       |> List.hd
     };
-  let remolded_mold = Tile.mold(remolded);
-  let orig_mold = Tile.mold(t);
-  let children =
-    List.fold_right(
-      ~f=
-        ((l, child, r), children) => {
-          let child =
-            if (l + 1 == r) {
-              let expected = List.nth_exn(remolded_mold.in_, l);
-              Sort.equal(List.nth_exn(orig_mold.in_, l), expected)
-                ? child : remold(child, expected);
-            } else {
-              child;
-            };
-          [child, ...children];
-        },
-      Aba.aba_triples(Aba.mk(remolded.shards, remolded.children)),
-      ~init=[],
-    );
-  {
-    ...remolded,
-    children,
-  };
+  with_form(t, form, sort);
 }
 and subsort_of = (sort: Sort.t): list(Sort.t) =>
   switch (sort) {
@@ -311,11 +313,7 @@ and remold_stray = (shape, t: Tile.t): Tile.t =>
   | Some(t) => t
   | None =>
     let (form, sort) = Form.classify_label(Exp, Tile.label(t));
-    {
-      ...t,
-      form,
-      sort,
-    };
+    with_form(t, form, sort);
   }
 /* What follows an unfinished stray form is its child, as after any other
    unfinished form: `x - 1` in `fun x if y then x - 1 else 2` subtracts, and
