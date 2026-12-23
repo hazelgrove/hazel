@@ -15,3 +15,5 @@ let shorten_number: (~width: int, string) => string;
 module AbbrevBudget: {
   let split_evenly: (~total: int, ~parts: int) => list(int);
 };
+/* What stands for something left out, alone or before a count. */
+let flat_ellipses: string;
