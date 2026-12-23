@@ -689,9 +689,51 @@ in f(y)|};
     },
   );
 
+/* A member's written type is checked when the program runs, as any annotation
+   is: a value of unknown type that is not of it stops where it is given, by both
+   the evaluator and the stepper. */
+let test_member_annotation_is_checked =
+  test_case("A member's annotation is checked at run time", `Quick, () =>
+    List.iter(
+      ~f=
+        code => {
+          check(
+            string,
+            code,
+            "true:Int + 1",
+            printed_with_ascriptions(parse_and_evaluate(code)),
+          );
+          switch (full_small_step_reduction(elaborate(parse_exp(code)))) {
+          | LimitedCompleted((result, _)) =>
+            check(
+              string,
+              "step by step, " ++ code,
+              "true:Int + 1",
+              printed_with_ascriptions(result),
+            )
+          | StepLimitExceeded => Alcotest.fail("step limit exceeded")
+          };
+        },
+      [
+        {|module M = { let x : Int = (true : ?) } in M.x + 1|},
+        {|let m = { let x : Int = (true : ?) } in m.x + 1|},
+        {|module M : { let x : Int } = { let x : Int = (true : ?) } in M.x + 1|},
+        {|module M : { let x : Int } = { let x = (true : ?) } in M.x + 1|},
+        {|module M = { module N = { let x : Int = (true : ?) } } in M.N.x + 1|},
+        {|module M : { module N : { let x : Int } } = { module N = { let x : Int = (true : ?) } } in M.N.x + 1|},
+        {|module M = { module N : { let x : Int } = ({ let x = true } : ?) } in M.N.x + 1|},
+        {|module M : { type T; let x : T; let f : T -> Int } = { type T = Int; let x : T = (true : ?); let f = fun (x : T) -> x + 1 } in M.f(M.x)|},
+        {|module M = { let (x : Int, y) = ((true : ?), 1) } in M.x + 1|},
+        {|module M = { let f (x : Int) : Int = (true : ?) } in M.f(1) + 1|},
+        {|module M = { let x : Int = (true : ?); let y = x + 1 } in M.y|},
+      ],
+    )
+  );
+
 let tests = (
   "Evaluator.Modules",
   [
+    test_member_annotation_is_checked,
     retained_type_stepper_regression,
     retained_type_visibility,
     QCheck_alcotest.to_alcotest(retained_module_property),
