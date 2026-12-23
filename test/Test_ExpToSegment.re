@@ -1360,6 +1360,8 @@ end|}),
 let roundtrip_defensive_paren_tests = (
   "Round-Trip: Defensive Parenthesization Forms",
   [
+    roundtrip_test("Comment in a function's parens", "( # c # fun x -> x )"),
+    roundtrip_test("Space in a fixpoint's parens", "( fix f -> f )"),
     /* Rec types after type annotation - previously got wrapped in parens
        with Defensive mode. With Structural mode, round-trips correctly. */
     roundtrip_test({|Rec type after ascription|}, {|1 : rec t -> t|}),

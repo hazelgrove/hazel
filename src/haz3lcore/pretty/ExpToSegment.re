@@ -3087,7 +3087,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
         name;
       };
     let name = "<" ++ name ++ ">";
-    let fun_form = [mk_form(Fun, id, [p])] @ e;
+    let fun_form = wrap(inner_exp, [mk_form(Fun, id, [p])] @ e);
     wrap(
       exp,
       [mk_form(Parens, exp |> Exp.rep_id, [fun_form])]
@@ -3099,7 +3099,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     and+ e = go(e);
     let name =
       "<" ++ (Exp.get_fn_name(exp) |> Option.value(~default="fun")) ++ ">";
-    let fix_form = [mk_form(Fix, id, [p])] @ e;
+    let fix_form = wrap(inner_exp, [mk_form(Fix, id, [p])] @ e);
     wrap(
       exp,
       [mk_form(Parens, exp |> Exp.rep_id, [fix_form])]
