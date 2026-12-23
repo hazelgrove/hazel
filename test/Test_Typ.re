@@ -1128,6 +1128,7 @@ let unshadow_tests = {
                 id: m,
                 typ: Unknown(Internal) |> Typ.temp,
                 custom_statics: None,
+                stands_for: None,
               }),
             );
           let root = Id.mk();
@@ -3729,6 +3730,7 @@ let binder_property_tests = {
       List.filter_map(Sig.items(s), ~f=item =>
         switch (Sig.member_of_item(item)) {
         | Some(Val(_, ty) | TypeManifest(_, ty)) => Some(ty)
+        | Some(TypeAbstract(_))
         | None => None
         }
       )

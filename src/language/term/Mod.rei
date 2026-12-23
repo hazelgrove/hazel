@@ -42,8 +42,10 @@ let renamed_as_written:
 let with_def: (t, TermBase.Exp.t) => t;
 /* Type declarations are inert; split at the first pending value item. */
 let split_pending: list(t) => (list(t), option((t, list(t))));
+/* The values of the evaluated bindings, in order, each without the type a
+   signature gave the member, which may say less than the value (`v : ?`). */
 let modval_defs: list(t) => list(TermBase.Exp.t);
-/* Replace the definitions of the evaluated bindings, in order. */
+/* Replace the values of the evaluated bindings, in order. */
 let with_modval_defs: (list(t), list(TermBase.Exp.t)) => list(t);
 /* The value bindings of a module: ignore retained type declarations and
    return None while any value item is still pending. */

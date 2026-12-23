@@ -24,6 +24,12 @@ type var_entry = {
   id: Id.t,
   typ: TermBase.typ_t,
   custom_statics: option(custom_statics),
+  /* The module this name is another name for, by its path (`module B = A`
+     and `let b = P.Inner` are); None for a module of its own, and for a
+     value that is no module. A hidden type of the one is that of the other,
+     so a path rooted here is read as one rooted there
+     (Typ.canonical_path). The module is bound where this name is. */
+  stands_for: option(TermBase.typ_t),
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -398,13 +404,13 @@ let entry_equal = (a: entry, b: entry): bool => {
            },
          a.custom_statics,
          b.custom_statics,
-       );
+       )
+    /* `module B = A` and a copy of A with the same signature differ in
+       nothing else. */
+    && Option.equal(Equality.syntactic.typ, a.stands_for, b.stands_for);
   phys_equal(a, b)
   || (
     switch (a, b) {
-    /* Whether a name stands for another module will be told by its entry,
-       and compared by [var_equal]: `module B = A` and a copy of A with the
-       same signature differ in nothing else. */
     | (VarEntry(a), VarEntry(b))
     | (ConstructorEntry(a), ConstructorEntry(b)) => var_equal(a, b)
     | (TVarEntry(a), TVarEntry(b)) =>
@@ -641,6 +647,7 @@ let poisoned = (ctx: t, reads: reads, ~decoys: list(string)): t => {
     id: Id.mk(),
     typ: bad,
     custom_statics: None,
+    stands_for: None,
   };
   let answer =
     List.concat_map(reads.asked, ~f=((q, _)) => find(q, ctx.entries));
@@ -991,6 +998,7 @@ let add_ctrs_with_params =
                 id: ctr_id,
                 typ: quantify_params(List.concat(param_groups), typ),
                 custom_statics: None,
+                stands_for: None,
               }),
             );
           }
@@ -1029,6 +1037,36 @@ let added = (ctx_after: t, ctx_before: t): list(entry) => {
   };
   added;
 };
+
+/* The entries of [scope] bound since [ctx] are the computation's own, so to
+   note something on one of them reads nothing of the outside. */
+let note_modules =
+    (~notes: list((TyVar.t, TermBase.typ_t)), ~ctx: t, scope: t): t =>
+  List.is_empty(notes)
+    ? scope
+    : {
+      ...
+        prepend_entries(
+          ctx,
+          List.map(added(scope, ctx), ~f=entry =>
+            switch (entry) {
+            | VarEntry(entry) =>
+              switch (List.Assoc.find(notes, entry.name, ~equal=TyVar.equal)) {
+              | Some(module_) =>
+                VarEntry({
+                  ...entry,
+                  stands_for: Some(module_),
+                })
+              | None => VarEntry(entry)
+              }
+            | ConstructorEntry(_)
+            | TVarEntry(_)
+            | LivelitEntry(_) => entry
+            }
+          ),
+        ),
+      use_mode: scope.use_mode,
+    };
 
 /* Removes shadowed variables from the context. A type variable is shadowed
    by a later one with the same written name, whatever site binds it. */

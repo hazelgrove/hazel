@@ -22,6 +22,12 @@ type var_entry = {
   id: Id.t,
   typ: TermBase.typ_t,
   custom_statics: option(custom_statics),
+  /* The module this name is another name for, by its path (`module B = A`
+     and `let b = P.Inner` are); None for a module of its own, and for a
+     value that is no module. A hidden type of the one is that of the other,
+     so a path rooted here is read as one rooted there
+     (Typ.canonical_path). The module is bound where this name is. */
+  stands_for: option(TermBase.typ_t),
 };
 
 type tvar_entry = {
@@ -187,6 +193,9 @@ let subtract_prefix: (t, t) => option(t);
 /* [added(ctx_after, ctx_before)]: what was bound since, newest first.
    ctx_after must extend ctx_before. */
 let added: (t, t) => list(entry);
+/* [scope], which extends [ctx], with the module each of these variables bound
+   since stands for noted on its entry (var_entry's stands_for). */
+let note_modules: (~notes: list((TyVar.t, TermBase.typ_t)), ~ctx: t, t) => t;
 /* Everything in scope, newest first: a read of the whole ctx, so an item
    whose check does this is never reused in another. */
 let entries: t => list(entry);

@@ -2080,7 +2080,7 @@ let clippable_guard_tests = {
            value-level `typfun` (Exp) from the type-level `abs` (now Typ),
            and gave tpats comma and application molds (`T(a, b)`).
            89 -> 90, +1 at Exp/Pat/Typ/TPat: SigModule's `module` label. */
-        "Exp 68/90 | Pat 10/90 | Typ 17/90 | TPat 6/90 | Rul 1/90",
+        "Exp 69/91 | Pat 11/91 | Typ 18/91 | TPat 7/91 | Rul 1/91",
         table,
       )
     ),

@@ -457,6 +457,8 @@ module FreshGrammar: {
     let sig_type:
       (~ann: IdTag.t=?, Grammar.tpat_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
       Grammar.sig_t(IdTag.t);
+    let sig_type_abstract:
+      (~ann: IdTag.t=?, Grammar.tpat_t(IdTag.t)) => Grammar.sig_t(IdTag.t);
     let sig_module:
       (~ann: IdTag.t=?, Grammar.mpat_t(IdTag.t)) => Grammar.sig_t(IdTag.t);
   };

@@ -78,6 +78,13 @@ let closed_of_scopes = (scopes: list(sig_item_scope)): ClosedSig.t(Sig.t) =>
      )
   |> ClosedSig.of_items;
 
+let type_function = (params: list(TPat.t), body: Typ.t): Typ.t =>
+  switch (params) {
+  | [] => body
+  | [param] => TypAbs(param, body) |> Typ.temp
+  | [_, ..._] => TypAbs(TPat.fresh(Tuple(params)), body) |> Typ.temp
+  };
+
 let rec resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
   TPat.alias_head(tpat)
   |> Option.map(~f=((written, head, params)) => {
@@ -119,12 +126,7 @@ let rec resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
            params,
          );
        let body = Kinding.erase_kind_errors(~any_kind=true, ctx_def, closed);
-       let typ_fun =
-         switch (params) {
-         | [] => body
-         | [param] => TypAbs(param, body) |> Typ.temp
-         | [_, ..._] => TypAbs(TPat.fresh(Tuple(params)), body) |> Typ.temp
-         };
+       let typ_fun = type_function(params, body);
        let meaning = Typ.recursive_def(binder, typ_fun);
        let typ =
          switch (meaning) {
@@ -193,7 +195,8 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
   let members =
     List.filter_map(declarations, ~f=((item: Sig.t, declares)) =>
       switch (item.term) {
-      | SigType(_) => Option.map(declares, ~f=fst)
+      | SigType(_)
+      | SigTypeAbstract(_) => Option.map(declares, ~f=fst)
       | SigLet(_)
       | SigModule(_)
       | Invalid(_)
@@ -236,7 +239,7 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
             Typ.bind_var(ctx, ~name, ~id=Sig.rep_id(written), ~typ, ())
             |> fst
           | (Some(Val(_)), None)
-          | (Some(TypeManifest(_)) | None, _) => ctx
+          | (Some(TypeManifest(_) | TypeAbstract(_)) | None, _) => ctx
           };
         (
           after(ctx_after),
@@ -278,6 +281,43 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
                     })
                   : Duplicate(TypeManifest(TyVar.written(label), typ)),
               /* A type's name is in scope in its own definition. */
+              ctx: ctx_after,
+            },
+          );
+        }
+      | SigTypeAbstract(tp) =>
+        switch (TPat.alias_head(tp)) {
+        | None => value()
+        | Some((written_name, head, params)) =>
+          let label = TyVar.written(written_name);
+          let hidden =
+            Sig.abstract_item(
+              TPat.rename(TyVar.of_written(label), head),
+              params,
+            );
+          let ctx_after =
+            switch (declares) {
+            | Some((_, name)) =>
+              Typ.bind_named(
+                ctx,
+                ~name,
+                ~typ_kind=Sig.hidden_kind(params),
+                head,
+                Abstract,
+              )
+            | None => ctx
+            };
+          (
+            after(ctx_after),
+            {
+              written,
+              closed:
+                Option.is_some(declares)
+                  ? Item({
+                      ...written,
+                      term: hidden.term,
+                    })
+                  : Duplicate(TypeAbstract(label, params)),
               ctx: ctx_after,
             },
           );

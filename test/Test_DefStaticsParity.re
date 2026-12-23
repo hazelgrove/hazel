@@ -1109,12 +1109,13 @@ let sealed_modules = [
       [token("180", "181") |> analyzed(1)],
     ),
   ),
+  /* it is left out, and the module and the member are checked as others are */
   test_case(
     "a member the signature lacks",
     `Quick,
     sealed(
       "module M : {let x : Int} = {\n  let x = 1;\n  let y = 180\n} in\nM.x",
-      [token("180", "181") |> analyzed(1)],
+      [token("180", "181") |> analyzed(2)],
     ),
   ),
   /* by a type member's definition: the module item and its members,

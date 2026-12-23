@@ -1095,7 +1095,8 @@ module Transition = (EV: EV_MODE) => {
         switch (Mod.member(items, name)) {
         | Some(v) =>
           Step({
-            expr: v,
+            /* With the cast to the type a signature gave it done. */
+            expr: Ascriptions.transition_multiple(v),
             side_effects: [],
             kind: Dot,
             is_value: true,

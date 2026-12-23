@@ -2,12 +2,11 @@ include (module type of StaticsBase);
 
 /* What checking one item of a module alone needs of the rest of it: what the
    signature expects of the members it exports, the names it exports, what the
-   names its context has are to the module, and a hole standing for the items
-   after it. */
+   items before it bind, and a hole standing for the items after it. */
 type mod_segment = {
-  seg_expected: list(Sig.member),
+  seg_expected: ModuleHelpers.expected,
   seg_exported: ModuleHelpers.exported,
-  seg_standing: TyVar.t => ModuleHelpers.standing,
+  seg_siblings: ModuleHelpers.siblings,
   seg_tail: Exp.t,
 };
 let multi:
@@ -27,6 +26,7 @@ let uexp_to_info_map:
     ~ancestors: Info.ancestors,
     ~probe_ids: Util.Id.Map.t(unit)=?,
     ~segment: option(mod_segment)=?,
+    ~fit: fit=?,
     Exp.t,
     Map.t
   ) =>

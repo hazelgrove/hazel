@@ -43,7 +43,10 @@ let rec kind_with =
         },
       );
     switch (resolved.term) {
-    | ProdProjection(_) => type_
+    /* The path of a hidden type. */
+    | ProdProjection(_) =>
+      Typ.hidden_type_params(ctx, resolved)
+      |> Option.value_map(~default=type_, ~f=Sig.hidden_kind)
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)

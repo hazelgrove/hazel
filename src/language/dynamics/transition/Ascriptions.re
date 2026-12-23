@@ -87,7 +87,20 @@ let refinement = (ty_con: Typ.t, ty: Typ.t): option(refinement) => {
 let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool =>
   Option.is_some(refinement(ty_con, ty));
 
-let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
+let rec transition_multiple = (d: DHExp.t): DHExp.t => {
+  switch (transition(~recursive=true, d)) {
+  | Some(d'') => transition_multiple(d'')
+  | None => d
+  };
+}
+/* The member [v] of a module given the type [ty] by a signature, the cast to it
+   done. What the cast leaves no trace of, that part of the type is unknown, is
+   kept beside the value (Mod's ModVal). */
+and sealed_member = (v: DHExp.t, ty: Typ.t): DHExp.t => {
+  let v = transition_multiple(Asc(v, ty) |> DHExp.fresh);
+  Typ.has_unknown(ty) ? Asc(v, ty) |> DHExp.fresh : v;
+}
+and transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   let recur = (d: DHExp.t): DHExp.t =>
     if (recursive) {
       transition(~recursive, d) |> Option.value(~default=d);
@@ -101,11 +114,18 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     switch (DHExp.term_of(e), Typ.term_of(t_unrolled)) {
     // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
     | (Asc(e', t'), _) =>
-      let* t' = unroll(t');
-      let+ t = Typ.meet(Ctx.empty, t_unrolled, t');
-      recur(
-        IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', t) |> DHExp.fresh),
-      );
+      if (Typ.has_signature(t)) {
+        /* Two signatures are two steps, of which the second may leave out or
+           hide what the first has: their meet would show it again. */
+        transition(~recursive, e)
+        |> Option.map(~f=e => recur(Asc(e, t) |> DHExp.fresh));
+      } else {
+        let* t' = unroll(t');
+        let+ t = Typ.meet(Ctx.empty, t_unrolled, t');
+        recur(
+          IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', t) |> DHExp.fresh),
+        );
+      }
     | (_, Parens(t)) =>
       /* An impossible case: types are normalized before they come to
          transitions. e as it is, not a fresh copy: its id is kept, as
@@ -150,7 +170,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         |> List.filter_map(~f=(m: Sig.member) =>
              switch (m) {
              | Val(x, ty) => Some((x, ty))
-             | TypeManifest(_) => None
+             | TypeManifest(_)
+             | TypeAbstract(_) => None
              }
            );
       /* A type item sealing drops, one shadowed by a later item of its name
@@ -161,7 +182,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       let is_type_member = name =>
         List.exists(Typ.sig_members(s), ~f=(m: Sig.member) =>
           switch (m) {
-          | TypeManifest(member, _) => String.equal(member, name)
+          | TypeManifest(member, _)
+          | TypeAbstract(member, _) => String.equal(member, name)
           | Val(_) => false
           }
         );
@@ -281,7 +303,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
                             bindings,
                           )
                         ) {
-                        | Some(v) => recur(Asc(v, ty) |> DHExp.fresh)
+                        | Some(v) => sealed_member(v, ty)
                         | None => DHExp.fresh(EmptyHole)
                         };
                       Mod.fresh(ModVal(x, d));
@@ -298,18 +320,19 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
                         )
                      |> List.map(~f=((x, v)) => Mod.fresh(ModVal(x, v)))
                    : [];
+               let type_member = (name, ty) =>
+                 Mod.fresh(
+                   ModType(TPat.fresh(Var(TyVar.of_written(name))), ty),
+                 );
                let type_members =
                  Typ.sig_members(s)
                  |> List.filter_map(~f=(m: Sig.member) =>
                       switch (m) {
                       | TypeManifest(name, ty) =>
+                        Some(type_member(name, ty))
+                      | TypeAbstract(name, _) =>
                         Some(
-                          Mod.fresh(
-                            ModType(
-                              TPat.fresh(Var(TyVar.of_written(name))),
-                              ty,
-                            ),
-                          ),
+                          type_member(name, Unknown(Internal) |> Typ.temp),
                         )
                       | Val(_) => None
                       }
@@ -630,12 +653,5 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (ModuleExp(_), _) => None
     };
   | _ => None
-  };
-};
-
-let rec transition_multiple = (d: DHExp.t): DHExp.t => {
-  switch (transition(~recursive=true, d)) {
-  | Some(d'') => transition_multiple(d'')
-  | None => d
   };
 };

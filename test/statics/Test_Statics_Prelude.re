@@ -138,8 +138,8 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
     ) =>
     String.equal(n1, n2) && typ_equal(t1, t2)
   | (TypFreePathRoot(n1), TypFreePathRoot(n2)) => String.equal(n1, n2)
-  | (ModuleExtraMembers(ns1), ModuleExtraMembers(ns2)) =>
-    List.equal(String.equal, ns1, ns2)
+  | (TypAbstractMemberOfSignature(n1), TypAbstractMemberOfSignature(n2)) =>
+    String.equal(n1, n2)
   | (
       ModuleTypeMemberMismatch({ name: n1, expected: e1, actual: a1 }),
       ModuleTypeMemberMismatch({ name: n2, expected: e2, actual: a2 }),
@@ -206,7 +206,6 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
       ModuleMissingMembers(_) |
-      ModuleExtraMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       SigDuplicateMember(_) |
@@ -238,6 +237,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       ModuleTypeMemberNotFound(_) |
       TypWantModule(_) |
       TypFreePathRoot(_) |
+      TypAbstractMemberOfSignature(_) |
       TypWantConstructorFoundType(_) |
       TypWantConstructorFoundAp |
       TypParseFailure |
@@ -623,6 +623,7 @@ let open_signatures_of = (term: Exp.t): list(string) => {
       switch (member) {
       | Some(Val(_, ty) | TypeManifest(_, ty)) =>
         check("signature member", ty)
+      | Some(TypeAbstract(_))
       | None => ()
       };
       check_ctx("signature item", ctx);

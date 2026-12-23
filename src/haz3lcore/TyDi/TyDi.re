@@ -75,7 +75,10 @@ let suggest =
   | InfoTyp({
       expects:
         TypExpectation.LabelProjectionExpected(Some(labels)) |
-        TypExpectation.ModuleMemberExpected(_, { listed: labels, _ }),
+        TypExpectation.ModuleMemberExpected(
+          _,
+          { listed: labels, unnameable: [], _ },
+        ),
       _,
     })
       when !List.is_empty(labels) =>
@@ -88,6 +91,26 @@ let suggest =
           },
       labels,
     )
+  /* A hidden member reached through a signature alias is not offered: nothing
+     names it there. */
+  | InfoTyp({
+      expects:
+        TypExpectation.ModuleMemberExpected(_, { listed, unnameable, _ }),
+      _,
+    })
+      when
+        List.exists(
+          ~f=l => !List.mem(unnameable, l, ~equal=String.equal),
+          listed,
+        ) =>
+    listed
+    |> List.filter(~f=l => !List.mem(unnameable, l, ~equal=String.equal))
+    |> List.map(~f=label =>
+         TyDiSuggestion.{
+           content: label,
+           strategy: Typ(FromCtx),
+         }
+       )
   | InfoExp({ label_sort: true, _ })
   | InfoPat({ label_sort: true, _ })
   | InfoExp({ cls: Exp(Label), _ })

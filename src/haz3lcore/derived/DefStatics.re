@@ -14,8 +14,27 @@ open Poly;
 module SSet = Stdlib.Set.Make(String);
 module SMap = Stdlib.Map.Make(String);
 
-/* what the names in a module's body are to it (ModuleHelpers.standing) */
-module Standings = Stdlib.Map.Make(TyVar);
+/* what the members before one bind, by name and by label */
+module Names = Stdlib.Map.Make(TyVar);
+module Labels =
+  Stdlib.Map.Make({
+    type t = (bool, string);
+    let compare = compare;
+  });
+type bound = {
+  b_standing: Names.t(ModuleHelpers.standing),
+  b_member: Labels.t(TyVar.t),
+};
+let none_bound: bound = {
+  b_standing: Names.empty,
+  b_member: Labels.empty,
+};
+let siblings_of = ({ b_standing, b_member }: bound): ModuleHelpers.siblings => {
+  standing: x =>
+    Names.find_opt(x, b_standing)
+    |> Option.value(~default=ModuleHelpers.Outside),
+  member: (~is_type, label) => Labels.find_opt((is_type, label), b_member),
+};
 
 type item = {
   d_id: Id.t, /* the item's rep id (the outline id domain) */
@@ -94,16 +113,22 @@ and memo = {
 and stands = Id.Map.t((Mod.t, Exp.t))
 /* what a member's analysis reads from its module beyond its ctx: the
    module's ids (its parent), the names it exports (those no later member
-   rebinds), and the signature's expectations of these */
+   rebinds), and the signature's expectations of these. whether a module it
+   binds is sealed or only narrowed (StaticsBase.fit) follows from these and
+   its own pattern, so is no input of its own */
 and member_input = {
   i_module: list(Id.t),
   i_exported: ModuleHelpers.exported,
-  i_expected: list(Sig.member),
+  i_expected: ModuleHelpers.expected,
 }
-/* and the names in the types it exports whose standing it asked for, with
-   the answers: a later member that declares a name again changes what the
-   earlier one is, for the members that mention it only */
-and asked = list((TyVar.t, ModuleHelpers.standing))
+/* and what it asked of the members before it, with the answers: the standing
+   of names in the types it exports (a later member that declares a name again
+   changes what the earlier one is), and the names bound for the labels that
+   its expectations await */
+and asked = {
+  a_standing: list((TyVar.t, ModuleHelpers.standing)),
+  a_member: list(((bool, string), option(TyVar.t))),
+}
 /* the module item's surrogate analysis, with its inputs */
 and sur = {
   u_settings: CoreSettings.t,
@@ -111,10 +136,14 @@ and sur = {
   u_hollow: Exp.t, /* the item's head on the surrogate */
   u_def: Id.t,
   u_ty: Typ.t,
+  u_ana: option(Typ.t), /* the signature it is checked against */
   u_probes: Id.Map.t(unit),
   u_input: option(member_input), /* a member's */
   u_map: Statics.Map.t, /* scaffolding removed */
   u_elab: Exp.t,
+  /* whether a module of type [u_ty] can be given type [u_ana]: if not, the
+     whole check marks it */
+  u_fits: bool,
   u_reads: Ctx.reads,
   u_asked: asked,
   u_ctx_out: Ctx.t,
@@ -1115,15 +1144,19 @@ let nest_map =
    member is expected to be what the signature says of the names it exports
    ([expected], read in the module's ctx) */
 let member_inputs =
-    (~expected: list(Sig.member), module_: Exp.t, members: list(Mod.t))
+    (~expected: ModuleHelpers.expected, module_: Exp.t, members: list(Mod.t))
     : list(member_input) => {
   /* the expectations by name (a signature declares each member once) */
   let (vals, types) =
     List.fold(
-      expected, ~init=(SMap.empty, SMap.empty), ~f=((vs, ts), m: Sig.member) =>
+      expected.members,
+      ~init=(SMap.empty, SMap.empty),
+      ~f=((vs, ts), m: Sig.member) =>
       switch (m) {
       | Val(x, _) => (SMap.add(x, m, vs), ts)
       | TypeManifest(t, _) => (vs, SMap.add(t, m, ts))
+      /* any definition of a hidden type is as expected */
+      | TypeAbstract(_) => (vs, ts)
       }
     );
   let exports = ModuleHelpers.exported_names(members);
@@ -1133,15 +1166,30 @@ let member_inputs =
       let i_exported =
         Id.Map.find(exports, Mod.rep_id(item))
         |> Option.value(~default=ModuleHelpers.exports_nothing);
+      let of_values =
+        List.filter_map(i_exported.values, ~f=x => SMap.find_opt(x, vals));
+      let of_type =
+        Option.bind(i_exported.type_, ~f=t => SMap.find_opt(t, types))
+        |> Option.to_list;
+      let expected_here = of_values @ of_type;
       {
         i_module: IdTagged.ids(module_),
         i_exported,
-        i_expected:
-          List.filter_map(i_exported.values, ~f=x => SMap.find_opt(x, vals))
-          @ (
-            Option.bind(i_exported.type_, ~f=t => SMap.find_opt(t, types))
-            |> Option.to_list
-          ),
+        i_expected: {
+          members: expected_here,
+          awaited:
+            List.filter(expected.awaited, ~f=({ stand_in, _ }) =>
+              List.exists(
+                expected_here,
+                ~f=
+                  fun
+                  | Val(_, ty)
+                  | TypeManifest(_, ty) =>
+                    List.mem(Typ.free_vars(ty), stand_in, ~equal=TyVar.equal)
+                  | TypeAbstract(_) => false,
+              )
+            ),
+        },
       };
     },
   );
@@ -1154,21 +1202,23 @@ let input_equal = (a: member_input, b: member_input): bool => {
     | (Val(n1, t1), Val(n2, t2))
     | (TypeManifest(n1, t1), TypeManifest(n2, t2)) =>
       String.equal(n1, n2) && Equality.syntactic.typ(t1, t2)
-    | (Val(_) | TypeManifest(_), _) => false
+    /* member_inputs leaves hidden types out */
+    | (Val(_) | TypeManifest(_) | TypeAbstract(_), _) => false
     };
   List.equal(Id.equal, a.i_module, b.i_module)
   && names(a.i_exported.values, b.i_exported.values)
   && Option.equal(String.equal, a.i_exported.type_, b.i_exported.type_)
-  && List.equal(member, a.i_expected, b.i_expected);
+  && List.equal(member, a.i_expected.members, b.i_expected.members)
+  && List.equal(Typ.awaited_equal, a.i_expected.awaited, b.i_expected.awaited);
 };
 
 /* the module a member chain belongs to: its literal, whose ids are the
-   members' parent, each member's input by rep id, and what the names bound
-   by the members before the one being computed are to the module */
+   members' parent, each member's input by rep id, and what the members before
+   the one being computed bind */
 type member_level = {
   mc_module: Exp.t,
   mc_inputs: Id.Map.t(member_input),
-  mc_standing: TyVar.t => ModuleHelpers.standing,
+  mc_siblings: ModuleHelpers.siblings,
 };
 
 let input_of = (mc: member_level, item: Mod.t): member_input =>
@@ -1176,29 +1226,100 @@ let input_of = (mc: member_level, item: Mod.t): member_input =>
   /* mc_inputs has one for each member of the level */
   |> Option.value_exn;
 
+let nothing_asked: asked = {
+  a_standing: [],
+  a_member: [],
+};
+
 /* [f], given [mc] with its answers noted, and what it asked */
 let noting = (mc: member_level, f: member_level => 'a): ('a, asked) => {
-  let table = Hashtbl.create((module TyVar));
-  let mc_standing = x =>
-    Hashtbl.find_or_add(table, x, ~default=() => mc.mc_standing(x));
+  let standings = Hashtbl.create((module TyVar));
+  let labelled = ref(Labels.empty);
+  let siblings: ModuleHelpers.siblings = {
+    standing: x =>
+      Hashtbl.find_or_add(standings, x, ~default=() =>
+        mc.mc_siblings.standing(x)
+      ),
+    member: (~is_type, label) =>
+      switch (Labels.find_opt((is_type, label), labelled^)) {
+      | Some(name) => name
+      | None =>
+        let name = mc.mc_siblings.member(~is_type, label);
+        labelled := Labels.add((is_type, label), name, labelled^);
+        name;
+      },
+  };
   let v =
     f({
       ...mc,
-      mc_standing,
+      mc_siblings: siblings,
     });
-  (v, Hashtbl.to_alist(table));
+  (
+    v,
+    {
+      a_standing: Hashtbl.to_alist(standings),
+      a_member: Labels.bindings(labelled^),
+    },
+  );
 };
 
 /* whether a member that asked this gets the same answers */
 let answered_same = (mc: member_level, asked: asked): bool =>
-  List.for_all(asked, ~f=((x, was)) => mc.mc_standing(x) == was);
+  List.for_all(asked.a_standing, ~f=((x, was)) =>
+    mc.mc_siblings.standing(x) == was
+  )
+  && List.for_all(asked.a_member, ~f=(((is_type, label), was)) =>
+       Option.equal(TyVar.equal, mc.mc_siblings.member(~is_type, label), was)
+     );
+
+/* what a reused result asked is asked by whatever reuses it */
+let ask_again = (mc: member_level, asked: asked): unit => {
+  List.iter(asked.a_standing, ~f=((x, _)) =>
+    ignore(mc.mc_siblings.standing(x))
+  );
+  List.iter(asked.a_member, ~f=(((is_type, label), _)) =>
+    ignore(mc.mc_siblings.member(~is_type, label))
+  );
+};
+
+/* [bound] and what [it], a member of the level, binds */
+let binding_also = (mc: member_level, it: item, bound: bound): bound =>
+  switch (Id.Map.find(mc.mc_inputs, it.d_id)) {
+  | None => bound
+  | Some(input) =>
+    List.fold(
+      /* only evaluation renames a member's binder */
+      ModuleHelpers.bound_by(~label=Fn.id, input.i_exported, it.d_exports),
+      ~init=bound,
+      ~f=({ b_standing, b_member }, { name, is_type, standing }) =>
+      {
+        b_standing: Names.add(name, standing, b_standing),
+        b_member:
+          switch (standing) {
+          | Exported(label) => Labels.add((is_type, label), name, b_member)
+          | Outside
+          | Local => b_member
+          },
+      }
+    )
+  };
+
+/* what the signature expects of a member, where [ctx] is in scope at it */
+let expected_here =
+    (~ctx: Ctx.t, mc: member_level, input: member_input): list(Sig.member) =>
+  ModuleHelpers.expected_members(
+    ~ctx,
+    ~siblings=mc.mc_siblings,
+    ~select=m => [m],
+    input.i_expected,
+  );
 
 /* a module's members as chain nodes, reusing [prev]'s for members it
    holds unchanged */
 let member_level =
     (
       ~prev: option(stands),
-      ~expected: list(Sig.member),
+      ~expected: ModuleHelpers.expected,
       module_: Exp.t,
       members: list(Mod.t),
     ) => {
@@ -1229,7 +1350,7 @@ let member_level =
           ~f=(inputs, m, input) =>
           Id.Map.set(inputs, ~key=Mod.rep_id(m), ~data=input)
         ),
-      mc_standing: _ => Outside,
+      mc_siblings: ModuleHelpers.no_siblings,
     },
   );
 };
@@ -1244,6 +1365,13 @@ let sig_type = (~prev: option(Typ.t), sig_items: list(Sig.t)): Typ.t => {
   | _ => ty
   };
 };
+
+/* what a module's members export, as read outside it (Statics' `Module` arm).
+   [inner] is in scope after the last of them */
+let exported_items =
+    (~inner: Ctx.t, ~outer: Ctx.t, items: list(item)): list(Sig.t) =>
+  ModuleHelpers.exports(List.concat_map(~f=it => it.d_sig, items))
+  |> ModuleHelpers.own_hidden(~inner, ~outer);
 
 /* whether a member's type member is defined otherwise than the
    signature's, which the whole check marks on the module's type too */
@@ -1274,49 +1402,60 @@ let type_member_unmet = (it: item): bool =>
 /* the members checked against the signature on their own item, whose
    types the sealed module takes from it (ModuleHelpers.sealed) */
 let checked_names =
-    (
-      ~inputs: Id.Map.t(member_input),
-      items: list(item),
-      members: list(Mod.t),
-    )
-    : list(Var.t) =>
-  List.concat(
-    List.map2_exn(
+    (~mc: member_level, items: list(item), members: list(Mod.t))
+    : list(Var.t) => {
+  let of_member = (mc, it: item, m: Mod.t) => {
+    let binder =
+      switch (m.term) {
+      | ModLet(p, def) => Some(fst(FunctionSugar.binding(p, def)))
+      | ModuleMod(mp, _) => Some(MPat.to_pat(mp))
+      | ModType(_)
+      | ModExp(_)
+      /* only evaluation makes these two */
+      | ModRenamed(_)
+      | ModVal(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => None
+      };
+    switch (binder) {
+    | Some(p) =>
+      ModuleHelpers.expected_pat_type(
+        ~ctx=it.d_ctx_in,
+        expected_here(~ctx=it.d_ctx_in, mc, input_of(mc, m)),
+        p,
+      )
+      |> Option.value_map(~default=[], ~f=(e: ModuleHelpers.pat_expectation) =>
+           e.names
+         )
+    | None => []
+    };
+  };
+  let (_, names) =
+    List.fold2_exn(
       items,
       members,
-      ~f=(it: item, m: Mod.t) => {
-        let binder =
-          switch (m.term) {
-          | ModLet(p, def) => Some(fst(FunctionSugar.binding(p, def)))
-          | ModuleMod(mp, _) => Some(MPat.to_pat(mp))
-          | ModType(_)
-          | ModExp(_)
-          /* only evaluation makes these two */
-          | ModRenamed(_)
-          | ModVal(_)
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) => None
-          };
-        switch (binder, Id.Map.find(inputs, Mod.rep_id(m))) {
-        | (Some(p), Some(input)) =>
-          ModuleHelpers.expected_pat_type(
-            ~ctx=it.d_ctx_in,
-            input.i_expected,
-            p,
-          )
-          |> Option.value_map(
-               ~default=[], ~f=(e: ModuleHelpers.pat_expectation) =>
-               e.names
-             )
-        | _ => []
+      ~init=(none_bound, []),
+      ~f=((bound, names), it, m) => {
+        let mc = {
+          ...mc,
+          mc_siblings: siblings_of(bound),
         };
+        (binding_also(mc, it, bound), [of_member(mc, it, m), ...names]);
       },
-    ),
-  );
+    );
+  List.concat(List.rev(names));
+};
 
-/* whether [items] define just the members of [expected] by name: none
-   missing and none extra. a module's member names are syntactic */
+/* a signature a module literal is checked against, and what it expects of the
+   members */
+type against = {
+  signature: Typ.t,
+  expected: ModuleHelpers.expected,
+};
+
+/* whether [items] define all the members of [expected] by name (those it has
+   beyond them are dropped). a module's member names are syntactic */
 let names_meet = (~expected: list(Sig.member), items: list(Mod.t)): bool => {
   let (values, types) =
     List.fold_left(
@@ -1352,8 +1491,8 @@ let names_meet = (~expected: list(Sig.member), items: list(Mod.t)): bool => {
       ~init=(SSet.empty, SSet.empty),
       items,
     );
-  SSet.equal(values, SSet.of_list(Sig.value_names(expected)))
-  && SSet.equal(types, SSet.of_list(Sig.type_names(expected)));
+  SSet.subset(SSet.of_list(Sig.value_names(expected)), values)
+  && SSet.subset(SSet.of_list(Sig.type_names(expected)), types);
 };
 
 /* where a module literal is bound: a top-level item, given as its
@@ -1370,7 +1509,7 @@ let segment = (mc: member_level, item: Mod.t, tail): Statics.mod_segment => {
   {
     seg_expected: input.i_expected,
     seg_exported: input.i_exported,
-    seg_standing: mc.mc_standing,
+    seg_siblings: mc.mc_siblings,
     seg_tail: tail,
   };
 };
@@ -1413,6 +1552,8 @@ let surrogate =
       ~ctx_in: Ctx.t,
       ~site: binding_site,
       ~def: Exp.t,
+      /* the signature it is checked against */
+      ~ana: option(Typ.t),
       ty: Typ.t,
       node: Exp.t,
     )
@@ -1434,6 +1575,7 @@ let surrogate =
   | Some(u)
       when
         phys_equal(u.u_ty, ty)
+        && Option.equal(Equality.syntactic.typ, u.u_ana, ana)
         && phys_equal(u.u_ctx, ctx_in)
         && (phys_equal(u.u_settings, settings) || u.u_settings == settings)
         && Id.equal(u.u_def, Exp.rep_id(def))
@@ -1443,8 +1585,7 @@ let surrogate =
     Ctx.replay(ctx_in, u.u_reads);
     switch (site) {
     | Top(_) => ()
-    | Member(mc, _) =>
-      List.iter(u.u_asked, ~f=((x, _)) => ignore(mc.mc_standing(x)))
+    | Member(mc, _) => ask_again(mc, u.u_asked)
     };
     u;
   | _ =>
@@ -1458,55 +1599,65 @@ let surrogate =
         Exp.fresh(Asc(sur_hole, ty_copy)),
       );
     let body_hole = Exp.fresh(EmptyHole);
-    let ((hollow, map, elab, scaffold, u_asked), u_reads) =
-      Ctx.recording(ctx_in, () =>
-        switch (site) {
-        | Top(rebuild) =>
-          let hollow = {
-            ...node,
-            term: rebuild(sur_def, body_hole),
-          };
-          let (map, elab) =
-            Statics.mk_unmemoized(~probe_ids, settings, ctx_in, hollow);
-          (hollow, map, elab, [], []);
-        | Member(mc, item) =>
-          let term: Mod.term =
-            switch (item.term) {
-            | ModuleMod(mp, _) => ModuleMod(mp, sur_def)
-            | ModLet(p, _) => ModLet(p, sur_def)
-            /* member_module makes a member site of these only */
-            | ModType(_)
-            | ModRenamed(_)
-            | ModExp(_)
-            | ModVal(_)
-            | Invalid(_)
-            | EmptyHole
-            | MultiHole(_) =>
-              failwith("DefStatics.surrogate: member not a binding")
+    let fits = () =>
+      Option.for_all(ana, ~f=ana =>
+        Option.is_some(Typ.coerce(ctx_in, ~seal=true, ~from=ty, ana))
+      );
+    let ((u_fits, (hollow, map, elab, scaffold, u_asked)), u_reads) =
+      Ctx.recording(
+        ctx_in,
+        () => {
+          let fits = fits();
+          let analyzed =
+            switch (site) {
+            | Top(rebuild) =>
+              let hollow = {
+                ...node,
+                term: rebuild(sur_def, body_hole),
+              };
+              let (map, elab) =
+                Statics.mk_unmemoized(~probe_ids, settings, ctx_in, hollow);
+              (hollow, map, elab, [], nothing_asked);
+            | Member(mc, item) =>
+              let term: Mod.term =
+                switch (item.term) {
+                | ModuleMod(mp, _) => ModuleMod(mp, sur_def)
+                | ModLet(p, _) => ModLet(p, sur_def)
+                /* member_module makes a member site of these only */
+                | ModType(_)
+                | ModRenamed(_)
+                | ModExp(_)
+                | ModVal(_)
+                | Invalid(_)
+                | EmptyHole
+                | MultiHole(_) =>
+                  failwith("DefStatics.surrogate: member not a binding")
+                };
+              let module_ = {
+                ...mc.mc_module,
+                term: (
+                  Module([
+                    {
+                      ...item,
+                      term,
+                    },
+                  ]): Exp.term
+                ),
+              };
+              let ((map, elab), asked) =
+                noting(mc, mc =>
+                  Statics.mk_segment(
+                    ~probe_ids,
+                    settings,
+                    ctx_in,
+                    ~segment=segment(mc, item, body_hole),
+                    module_,
+                  )
+                );
+              (node, map, elab, IdTagged.ids(mc.mc_module), asked);
             };
-          let module_ = {
-            ...mc.mc_module,
-            term: (
-              Module([
-                {
-                  ...item,
-                  term,
-                },
-              ]): Exp.term
-            ),
-          };
-          let ((map, elab), asked) =
-            noting(mc, mc =>
-              Statics.mk_segment(
-                ~probe_ids,
-                settings,
-                ctx_in,
-                ~segment=segment(mc, item, body_hole),
-                module_,
-              )
-            );
-          (node, map, elab, IdTagged.ids(mc.mc_module), asked);
-        }
+          (fits, analyzed);
+        },
       );
     /* surrogate scaffolding ids (inner hole, the signature annotation,
        which may carry member annotations' ids), minus the def's rep id,
@@ -1560,10 +1711,12 @@ let surrogate =
       u_hollow: hollow,
       u_def: Exp.rep_id(def),
       u_ty: ty,
+      u_ana: ana,
       u_probes: probe_ids,
       u_input: input,
       u_map: map,
       u_elab: elab,
+      u_fits,
       u_reads,
       u_asked,
       u_ctx_out: ctx_out,
@@ -1644,7 +1797,7 @@ let rec calc_item =
       );
     let (((it, touched), d_reads), d_asked) =
       switch (member) {
-      | None => (run(None), [])
+      | None => (run(None), nothing_asked)
       | Some(mc) => noting(mc, mc => run(Some(mc)))
       };
     (
@@ -1692,7 +1845,7 @@ and calc_item_in =
   switch (member, Option.bind(member, ~f=_ => member_of(node))) {
   | (Some(mc), Some(item)) =>
     switch (member_chain(item), member_module(~ctx=ctx_in, ~mc, item)) {
-    | (_, Some((binder, def, members, expected))) =>
+    | (_, Some((binder, def, members, against))) =>
       calc_module_item(
         ~settings,
         ~probe_ids,
@@ -1703,7 +1856,7 @@ and calc_item_in =
         ~binder,
         ~def,
         ~members,
-        ~expected,
+        ~against,
         node,
       )
     | (Some(e), None) =>
@@ -1725,7 +1878,7 @@ and calc_item_in =
     }
   | _ =>
     switch (module_literal_members(~ctx=ctx_in, node)) {
-    | Some((rebuild, binder, def, members, expected)) =>
+    | Some((rebuild, binder, def, members, against)) =>
       calc_module_item(
         ~settings,
         ~probe_ids,
@@ -1736,7 +1889,7 @@ and calc_item_in =
         ~binder,
         ~def,
         ~members,
-        ~expected,
+        ~against,
         node,
       )
     | None => (calc_plain_item(~settings, ~probe_ids, ~ctx_in, node), None)
@@ -1841,7 +1994,7 @@ and calc_plain_item =
     /* calc_item's, once it is known */
     d_reads: Ctx.no_reads,
     d_input: None,
-    d_asked: [],
+    d_asked: nothing_asked,
     d_map: map,
     d_error_ids: Statics.Map.error_ids(map),
     d_warning_ids: Statics.Map.warning_ids(map),
@@ -1952,7 +2105,7 @@ and calc_member =
     /* calc_item's, once it is known */
     d_reads: Ctx.no_reads,
     d_input: None,
-    d_asked: [],
+    d_asked: nothing_asked,
     d_map: map,
     d_error_ids: Statics.Map.error_ids(map),
     d_warning_ids: Statics.Map.warning_ids(map),
@@ -1971,9 +2124,9 @@ and calc_member =
 
 /* member granularity for a module literal bound to a name, plain or
    ascribed with a signature whose members it defines (and against whose
-   items the members are checked, as the whole check does). one missing
-   or extra is reported on the module, as the whole check does: such an
-   item is analyzed whole. with the binding rebuilt around a given
+   items the members are checked, as the whole check does). one missing is
+   reported on the module, as the whole check does: such an item is analyzed
+   whole. with the binding rebuilt around a given
    definition and body (the surrogate's), as split_body's rebuild */
 and module_literal_members =
     (~ctx: Ctx.t, node: Exp.t)
@@ -1983,13 +2136,13 @@ and module_literal_members =
           Pat.t,
           Exp.t,
           list(Mod.t),
-          option(list(Sig.member)),
+          option(against),
         ),
       ) => {
   let literal = (rebuild, p, def: Exp.t) =>
     Option.map(
-      bound_literal(~ctx, ~expected=None, p, def), ~f=((members, expected)) =>
-      (rebuild, p, def, members, expected)
+      bound_literal(~ctx, ~expected=None, p, def), ~f=((members, against)) =>
+      (rebuild, p, def, members, against)
     );
   switch (node.term) {
   | Let(p, def, _) => literal((d, b): Exp.term => Let(p, d, b), p, def)
@@ -2001,20 +2154,24 @@ and module_literal_members =
 
 /* a module literal [def] bound to [p], a name plain or ascribed (or, a
    member's, given a type by its module's signature, [expected]): its
-   members, and those of the signature they are checked against, each read
-   on its own */
+   members, and the signature they are checked against */
 and bound_literal =
     (~ctx: Ctx.t, ~expected: option(Typ.t), p: Pat.t, def: Exp.t)
-    : option((list(Mod.t), option(list(Sig.member)))) => {
+    : option((list(Mod.t), option(against))) => {
   let simple = (p: Pat.t): bool =>
     switch (p.term) {
     | Var(_)
     | Wild => true
     | _ => false
     };
-  let sig_of = ty =>
-    Typ.as_sig(ctx, ty)
-    |> Option.map(~f=items => Some(Sig.members(ClosedSig.items(items))));
+  let sig_of = signature =>
+    ModuleHelpers.expected_of(ctx, signature)
+    |> Option.map(~f=expected =>
+         Some({
+           signature,
+           expected,
+         })
+       );
   let ana =
     switch (p.term, expected) {
     | (_, None) when simple(p) => Some(None)
@@ -2026,9 +2183,9 @@ and bound_literal =
     };
   switch (def.term, ana) {
   | (Module(members), Some(None)) => Some((members, None))
-  | (Module(members), Some(Some(expected)))
-      when names_meet(~expected, members) =>
-    Some((members, Some(expected)))
+  | (Module(members), Some(Some(against)))
+      when names_meet(~expected=against.expected.members, members) =>
+    Some((members, Some(against)))
   | _ => None
   };
 }
@@ -2036,16 +2193,20 @@ and bound_literal =
 /* a member binding a module literal, as module_literal_members */
 and member_module =
     (~ctx: Ctx.t, ~mc: member_level, item: Mod.t)
-    : option((Pat.t, Exp.t, list(Mod.t), option(list(Sig.member)))) => {
+    : option((Pat.t, Exp.t, list(Mod.t), option(against))) => {
   let literal = (p: Pat.t, def: Exp.t) => {
     let expected =
       Option.bind(Id.Map.find(mc.mc_inputs, Mod.rep_id(item)), ~f=input =>
-        ModuleHelpers.expected_pat_type(~ctx, input.i_expected, p)
+        ModuleHelpers.expected_pat_type(
+          ~ctx,
+          expected_here(~ctx, mc, input),
+          p,
+        )
       )
       |> Option.map(~f=(e: ModuleHelpers.pat_expectation) => e.ty);
     Option.map(
-      bound_literal(~ctx, ~expected, p, def), ~f=((members, expected)) =>
-      (p, def, members, expected)
+      bound_literal(~ctx, ~expected, p, def), ~f=((members, against)) =>
+      (p, def, members, against)
     );
   };
   switch (item.term) {
@@ -2071,8 +2232,8 @@ and calc_module_item =
       ~binder: Pat.t,
       ~def: Exp.t,
       ~members: list(Mod.t),
-      /* the members of the signature it has to have */
-      ~expected: option(list(Sig.member)),
+      /* the signature it is checked against */
+      ~against: option(against),
       node: Exp.t,
     )
     : (item, option(list(Id.t))) => {
@@ -2091,7 +2252,10 @@ and calc_module_item =
   let (nodes, stands, mc) =
     member_level(
       ~prev=Option.map(memo, ~f=m => m.m_stands),
-      ~expected=Option.value(expected, ~default=[]),
+      ~expected=
+        Option.value_map(against, ~default=ModuleHelpers.expects_nothing, ~f=a =>
+          a.expected
+        ),
       def,
       members,
     );
@@ -2114,19 +2278,19 @@ and calc_module_item =
     },
     None,
   );
-  let checked = checked_names(~inputs=mc.mc_inputs, items_m, members);
+  let checked = checked_names(~mc, items_m, members);
   /* a member defined otherwise than the signature says, a type or a value
      whose pattern its type cannot be expected of, marks the module's type
      too, as only the whole check does: the item is analyzed whole, so
      nothing past the members' chain is built */
   let unmet =
-    switch (expected) {
+    switch (against) {
     | None => false
-    | Some(expected) =>
+    | Some({ expected, _ }) =>
       List.exists(~f=type_member_unmet, items_m)
       || !
            SSet.subset(
-             SSet.of_list(Sig.value_names(expected)),
+             SSet.of_list(Sig.value_names(expected.members)),
              SSet.of_list(checked),
            )
     };
@@ -2144,14 +2308,31 @@ and calc_module_item =
       );
     let top = top_sum(sums);
     let have =
-      ModuleHelpers.exports(List.concat_map(~f=it => it.d_sig, items_m));
+      exported_items(
+        ~inner=
+          Option.value_map(List.last(items_m), ~default=ctx_in, ~f=it =>
+            it.d_ctx_out
+          ),
+        ~outer=ctx_in,
+        items_m,
+      );
     let sig_items =
-      switch (expected) {
+      switch (against) {
       | None => have
-      | Some(expected) =>
+      | Some({ signature, _ }) =>
+        /* as Statics' `Module` arm seals it */
         ModuleHelpers.sealed(
           ~ctx=ctx_in,
-          ~expected,
+          ~expected=
+            Typ.fill_hidden(
+              ctx_in,
+              ~from=Typ.temp(Sig(Closed(ClosedSig.of_items(have)))),
+              signature,
+            )
+            |> Typ.as_sig(ctx_in)
+            |> Option.value_map(~default=[], ~f=s =>
+                 Sig.members(ClosedSig.items(s))
+               ),
           ~checked,
           ~mismatched_types=[],
           have,
@@ -2166,12 +2347,31 @@ and calc_module_item =
         ~ctx_in,
         ~site,
         ~def,
+        ~ana=Option.map(against, ~f=a => a.signature),
         sig_ty,
         node,
       );
     let ctx_out = sur.u_ctx_out;
     /* member elabs in order, as Statics' `Module` arm builds the value */
     let module_value = module_elab(def, Option.bind(top, ~f=s => s.s_elab));
+    /* the value under the casts to the signature that the surrogate def's
+       elaboration has around it (StaticsBase.coerced): None on an unexpected
+       shape */
+    let rec cast_value = (e: Exp.t): option(Exp.t) =>
+      if (Id.equal(Exp.rep_id(e), rep)) {
+        Some(module_value);
+      } else {
+        switch (e.term) {
+        | Asc(inner, ty) =>
+          Option.map(cast_value(inner), ~f=inner =>
+            {
+              ...e,
+              term: (Asc(inner, ty): Exp.term),
+            }
+          )
+        | _ => None
+        };
+      };
     /* the members' co_ctx/witnesses, which the surrogate def lacks */
     let with_members = (raw: Info.exp): Info.exp => {
       let co = without_uses(sur.u_scaffold, raw.co_ctx);
@@ -2199,7 +2399,8 @@ and calc_module_item =
             /* the surrogate's are an ascription's */
             user_term: def,
             cls: Cls.Exp(Exp.cls_of_term(def.term)),
-            elab_term: module_value,
+            elab_term:
+              Option.value(cast_value(raw.elab_term), ~default=module_value),
           });
         List.fold_left(
           ~f=(m, id) => Id.Map.set(m, ~key=id, ~data=info),
@@ -2254,26 +2455,32 @@ and calc_module_item =
        elaborates it */
     let elab =
       switch (sur.u_elab.term) {
-      | Let(p, _, body) =>
-        Some({
-          ...sur.u_elab,
-          term: (Let(p, module_value, body): Exp.term),
-        })
-      | Module([{ term: ModLet(p, _), _ } as b]) =>
-        Some({
-          ...sur.u_elab,
-          term:
-            Module([
-              {
-                ...b,
-                term: ModLet(p, module_value),
-              },
-            ]),
-        })
+      | Let(p, d, body) =>
+        Option.map(cast_value(d), ~f=d =>
+          {
+            ...sur.u_elab,
+            term: (Let(p, d, body): Exp.term),
+          }
+        )
+      | Module([{ term: ModLet(p, d), _ } as b]) =>
+        Option.map(cast_value(d), ~f=d =>
+          {
+            ...sur.u_elab,
+            term: (
+              Module([
+                {
+                  ...b,
+                  term: ModLet(p, d),
+                },
+              ]): Exp.term
+            ),
+          }
+        )
       | _ => None
       };
-    switch (elab) {
-    /* an elab shape gap: the whole item, as the member chain's */
+    switch (sur.u_fits ? elab : None) {
+    /* the module's type does not fit, or an elab shape gap: the whole item,
+       as the member chain's */
     | None => whole()
     | Some(d_elab) => (
         {
@@ -2284,7 +2491,7 @@ and calc_module_item =
           /* calc_item's, once it is known */
           d_reads: Ctx.no_reads,
           d_input: None,
-          d_asked: [],
+          d_asked: nothing_asked,
           d_map,
           d_error_ids: errors @ sur.u_errors,
           /* members' unused bindings (a shadowed one), as the top chain's */
@@ -2386,7 +2593,7 @@ and calc_member_chain =
         /* calc_item's, once it is known */
         d_reads: Ctx.no_reads,
         d_input: None,
-        d_asked: [],
+        d_asked: nothing_asked,
         d_map,
         d_error_ids: s.s_errors,
         /* the links' binders are own_unused's call, as the top chain's */
@@ -2484,32 +2691,19 @@ and calc_chain =
                d_ctx_in: ctx,
              },
          );
-  let step = ((acc, ctx, olds, changes, standings), n) => {
+  let step = ((acc, ctx, olds, changes, bound), n) => {
     let member =
       Option.map(member, ~f=mc =>
         {
           ...mc,
-          mc_standing: x =>
-            Standings.find_opt(x, standings)
-            |> Option.value(~default=ModuleHelpers.Outside),
+          mc_siblings: siblings_of(bound),
         }
       );
     /* with what the item binds */
-    let standing_after = (it: item) =>
-      Option.bind(member, ~f=mc => Id.Map.find(mc.mc_inputs, it.d_id))
-      |> Option.value_map(~default=standings, ~f=input =>
-           List.fold(
-             /* only evaluation renames a member's binder */
-             ModuleHelpers.bound_by(
-               ~label=Fn.id,
-               input.i_exported,
-               it.d_exports,
-             ),
-             ~init=standings,
-             ~f=(standings, (x, standing)) =>
-             Standings.add(x, standing, standings)
-           )
-         );
+    let bound_after = (it: item) =>
+      Option.value_map(member, ~default=bound, ~f=mc =>
+        binding_also(mc, it, bound)
+      );
     let nid = Exp.rep_id(n);
     let prev = Id.Map.find(olds, nid);
     /* each version is used once, were an id ever to repeat */
@@ -2527,7 +2721,7 @@ and calc_chain =
             d_ctx_in: ctx,
             d_ctx_out: Ctx.prepend_entries(ctx, q.d_exports),
           };
-      ([it, ...acc], it.d_ctx_out, olds, changes, standing_after(it));
+      ([it, ...acc], it.d_ctx_out, olds, changes, bound_after(it));
     | _ =>
       let (it, touched) =
         calc_item(
@@ -2563,14 +2757,14 @@ and calc_chain =
         it.d_ctx_out,
         olds,
         [(it.d_id, delta), ...changes],
-        standing_after(it),
+        bound_after(it),
       );
     };
   };
   let (items, _, _, changes, _) =
     List.fold_left(
       ~f=step,
-      ~init=([], ctx_in, olds, dropped, Standings.empty),
+      ~init=([], ctx_in, olds, dropped, none_bound),
       nodes,
     );
   (List.rev(items), changes);
@@ -2591,7 +2785,7 @@ let chain_root = (~prev: option(t), e: Exp.t) =>
     let (nodes, stands, mc) =
       member_level(
         ~prev=Option.bind(prev, ~f=(p: t) => p.stands),
-        ~expected=[],
+        ~expected=ModuleHelpers.expects_nothing,
         e,
         members,
       );
@@ -2684,8 +2878,13 @@ let calc =
           Sig(
             Closed(
               ClosedSig.of_items(
-                ModuleHelpers.exports(
-                  List.concat_map(~f=(it: item) => it.d_sig, items),
+                exported_items(
+                  ~inner=
+                    Option.value_map(List.last(items), ~default=ctx0, ~f=it =>
+                      it.d_ctx_out
+                    ),
+                  ~outer=ctx0,
+                  items,
                 ),
               ),
             ),

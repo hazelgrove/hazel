@@ -118,11 +118,6 @@ let module_missing_members_parts = (names: list(Var.t)): list(part) => [
   ...codes(names),
 ];
 
-let module_extra_members_parts = (names: list(Var.t)): list(part) => [
-  Text("Module has members its signature does not declare: "),
-  ...codes(names),
-];
-
 /* A labeled tuple, in a term or a type, lacking the label projected. */
 let label_not_found_parts =
     (name: LabeledTuple.label, labels: list(LabeledTuple.label)): list(part) =>
@@ -291,7 +286,6 @@ let core_mark_string =
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
   | ModuleMissingMembers(_)
-  | ModuleExtraMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | SigDuplicateMember(_)
@@ -318,6 +312,7 @@ let core_mark_string =
   | ModuleTypeMemberNotFound(_)
   | TypWantModule(_)
   | TypFreePathRoot(_)
+  | TypAbstractMemberOfSignature(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -394,8 +389,6 @@ let exp_mark_to_string =
     string_of_parts(label_not_found_parts(name, labels))
   | ModuleMissingMembers(names) =>
     string_of_parts(module_missing_members_parts(names))
-  | ModuleExtraMembers(names) =>
-    string_of_parts(module_extra_members_parts(names))
   | ModuleMemberNotFound(not_found) =>
     member_not_found_string("member", not_found)
   | ModuleMemberIsType(name) =>
@@ -426,6 +419,7 @@ let exp_mark_to_string =
   | ModuleTypeMemberNotFound(_)
   | TypWantModule(_)
   | TypFreePathRoot(_)
+  | TypAbstractMemberOfSignature(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -492,6 +486,12 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
     )
   | DuplicateLabel(name, _) => prn("Type %s is already defined", name)
   | TypWantProduct(ty) => string_of_parts(want_product_parts(ty))
+  | TypAbstractMemberOfSignature(name) =>
+    prn(
+      "The signature hides %s, so only a module has it; name it through a module of that signature, as M.%s",
+      name,
+      name,
+    )
   | ModuleTypeMemberNotFound(member, not_found) =>
     member_not_found_string(
       TypExpectation.module_member_to_string(member),
@@ -556,7 +556,6 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | IsMulti
   | SigLetNotAName
   | ModuleMissingMembers(_)
-  | ModuleExtraMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | SigDuplicateMember(_)
@@ -569,7 +568,8 @@ let sig_mark_string: Mark.t => string =
       let (kind, name) =
         switch (member) {
         | Val(name, _) => ("Member", name)
-        | TypeManifest(name, _) => ("Type member", name)
+        | TypeManifest(name, _)
+        | TypeAbstract(name, _) => ("Type member", name)
         };
       prn("%s %s is declared more than once in this signature", kind, name);
     }
@@ -584,7 +584,6 @@ let sig_mark_string: Mark.t => string =
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
   | ModuleMissingMembers(_)
-  | ModuleExtraMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | BadOperator(_)
@@ -614,6 +613,7 @@ let sig_mark_string: Mark.t => string =
   | ModuleTypeMemberNotFound(_)
   | TypWantModule(_)
   | TypFreePathRoot(_)
+  | TypAbstractMemberOfSignature(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure

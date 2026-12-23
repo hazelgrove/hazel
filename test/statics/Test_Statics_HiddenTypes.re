@@ -1,0 +1,984 @@
+open Alcotest;
+open Language;
+open Haz3lcore;
+open Test_Statics_Prelude;
+open Test_Evaluator_Prelude;
+
+/* Types a signature hides (`type T`): what the checker makes of them, and what
+   becomes of them when the program runs. */
+
+type outcome =
+  /* No marks, and it evaluates to this. */
+  | Value(string)
+  /* No marks, whatever its value. */
+  | Accepted
+  /* No marks, and a value of unknown type turns out to be of the wrong one. */
+  | FailedCast
+  /* The type two things have and the one they should have, both as printed. */
+  | Mismatch(string, string)
+  /* Some other mark. */
+  | Marked;
+
+/* A program is written once and tried four ways. `$A` is a module, bound by
+   `module A` or by `let a`; `def $A` binds it. `%Counter` is a signature, written
+   where it is used or by its name. */
+type variant = {
+  named: bool,
+  by_let: bool,
+};
+
+let variants =
+  List.concat_map([false, true], ~f=named =>
+    List.map([false, true], ~f=by_let =>
+      {
+        named,
+        by_let,
+      }
+    )
+  );
+
+let show_variant = ({ named, by_let }) =>
+  (named ? "a named signature" : "a signature in place")
+  ++ (by_let ? ", let" : ", module");
+
+let counter = "{ type T; let start : T; let next : T -> T; let read : T -> Int }";
+
+let modules = ["A", "O", "B", "C", "P", "Q"];
+
+let instantiate = ({ named, by_let }, source: string): string => {
+  let replace = (pattern, with_, s) =>
+    String.substr_replace_all(s, ~pattern, ~with_);
+  let source =
+    List.fold(
+      modules,
+      ~init=source,
+      ~f=(source, name) => {
+        let bound = by_let ? String.lowercase(name) : name;
+        source
+        |> replace("def $" ++ name, (by_let ? "let " : "module ") ++ bound)
+        |> replace("$" ++ name, bound);
+      },
+    );
+  named
+    ? "type Counter = "
+      ++ counter
+      ++ " in "
+      ++ replace("%Counter", "Counter", source)
+    : replace("%Counter", counter, source);
+};
+
+/* A counter that hides Int, and one that hides Bool. */
+let int_counter = "{ type T = Int; let start = 0; let next(n) = n + 1; let read(n) = n }";
+let bool_counter = "{ type T = Bool; let start = true; let next(b) = !b; let read(b) = 5 }";
+let a = "def $A : %Counter = " ++ int_counter ++ " in ";
+let o = "def $O : %Counter = " ++ bool_counter ++ " in ";
+
+let marks = (map: Statics.Map.t): list(Mark.t) =>
+  errors(map) |> List.concat_map(~f=snd);
+
+let show_marks = (marks: list(Mark.t)): string =>
+  List.map(
+    marks,
+    ~f=
+      fun
+      | Mark.ExpectationMismatch({ ana, syn, _ }) =>
+        "expected "
+        ++ Typ.pretty_print(ana)
+        ++ ", found "
+        ++ Typ.pretty_print(syn)
+      /* The rest are short. */
+      | mark => Mark.show(mark),
+  )
+  |> String.concat(~sep="\n");
+
+/* Typing a program in, as the other tests do, takes longer than all the rest. */
+let fast_parse = (source: string): option(Exp.t) =>
+  FastParse.of_text(
+    ~materialize=Triggers.invoked_projector,
+    ~collect_refractors=true,
+    ~root=Sort.Exp,
+    source,
+  )
+  |> Option.map(~f=seg => MakeTerm.go(seg).term);
+
+/* A module is bound by a `let` once elaborated, and its capitalized name would
+   be read as a constructor there. */
+let capitalized_let = Str.regexp("let \\([A-Z]\\)");
+
+/* [e], a step of a program of type [ty], printed and read again. The fast parser
+   does not take a function whose parameter is cast twice (`fun n : Int : ? ->`),
+   and typing it in takes too long for every step: the term is checked again as it
+   is. */
+let check_step = (~program, ~ty: Typ.t, e: Exp.t): unit => {
+  let printed =
+    QCheck_Util.show_core_exp(e)
+    |> Str.global_replace(capitalized_let, "module \\1");
+  let read = Option.value(fast_parse(printed), ~default=e);
+  let map = statics(read);
+  switch (marks(map)) {
+  | [] => ()
+  | marks =>
+    fail(
+      "A step has marks\nof: "
+      ++ program
+      ++ "\nstep: "
+      ++ printed
+      ++ "\nmarks: "
+      ++ show_marks(marks),
+    )
+  };
+  switch (Statics.Map.lookup_exp(Exp.rep_id(read), map)) {
+  | Some({ ctx, elab_syn_ty, _ }) =>
+    if (!Typ.is_consistent(ctx, Typ.erase_hidden(ctx, elab_syn_ty), ty)) {
+      fail(
+        "A step has another type\nof: "
+        ++ program
+        ++ "\nstep: "
+        ++ printed
+        ++ "\ntype: "
+        ++ Typ.pretty_print(elab_syn_ty)
+        ++ "\nbefore: "
+        ++ Typ.pretty_print(ty),
+      );
+    }
+  | None => fail("No info for " ++ printed)
+  };
+};
+
+/* Each step of the elaborated program [e], read again, and its value. */
+let run = (~reread, ~program, ~ty: Typ.t, e: Exp.t): Exp.t => {
+  let rec steps = (fuel, e) => {
+    check_step(~program, ~ty, e);
+    switch (single_step(e)) {
+    | None => ()
+    | Some(_) when fuel == 0 => fail("Stepping did not finish: " ++ program)
+    | Some(e) => steps(fuel - 1, e)
+    };
+  };
+  if (reread) {
+    steps(200, e);
+  };
+  evaluate(e);
+};
+
+let check_program = (~reread, program: string, outcome: outcome): unit => {
+  let exp =
+    switch (fast_parse(program)) {
+    | Some(exp) => exp
+    | None => parse_exp(program)
+    };
+  let (map, elab) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+  let run = () => {
+    switch (marks(map)) {
+    | [] => ()
+    | marks => fail(program ++ "\nhas marks:\n" ++ show_marks(marks))
+    };
+    switch (Statics.Map.lookup_exp(Exp.rep_id(exp), map)) {
+    | Some({ ctx, elab_syn_ty, _ }) =>
+      run(~reread, ~program, ~ty=Typ.erase_hidden(ctx, elab_syn_ty), elab)
+    | None => fail("No info for " ++ program)
+    };
+  };
+  switch (outcome) {
+  | Accepted => ignore(run(): Exp.t)
+  | Value(value) => check(dhexp_typ, program, parse_exp(value), run())
+  | FailedCast =>
+    let value = run();
+    check(
+      bool,
+      program
+      ++ "\nends in a failed cast: "
+      ++ QCheck_Util.show_core_exp(value),
+      true,
+      has_failed_cast(value),
+    );
+  | Marked =>
+    check(bool, program ++ "\nhas a mark", false, List.is_empty(marks(map)))
+  | Mismatch(have, want) =>
+    let mismatches =
+      List.filter_map(
+        marks(map),
+        ~f=
+          fun
+          | Mark.ExpectationMismatch({ ana, syn, _ }) =>
+            Some((Typ.pretty_print(syn), Typ.pretty_print(ana)))
+          /* Only that mark is sought. */
+          | _ => None,
+      )
+      |> List.dedup_and_sort(~compare=Poly.compare);
+    check(
+      list(pair(string, string)),
+      program,
+      [(have, want)],
+      mismatches,
+    );
+  };
+};
+
+/* [reread]: whether each step is printed and read again. A value cast to `?`
+   leaves no trace of it, with hidden types as without, so a step of a program
+   that puts it where another type is expected has a mark. A constructor of a
+   type declared in the program is printed without its declaration, which is gone
+   once elaborated. */
+let program = (~reread=true, name, source, outcome: variant => outcome) =>
+  test_case(name, `Quick, () =>
+    List.iter(variants, ~f=variant
+      /* A signature is written out in the elaboration, named or not. */
+      =>
+        try(
+          check_program(
+            ~reread=reread && !variant.named,
+            instantiate(variant, source),
+            outcome(variant),
+          )
+        ) {
+        | e =>
+          Stdio.print_endline("With " ++ show_variant(variant));
+          raise(e);
+        }
+      )
+  );
+
+let always = (outcome, _) => outcome;
+
+/* `A.T`, as the module is named. */
+let mismatch = (have, want, { by_let, _ }) => {
+  let named = ty =>
+    String.chop_prefix(ty, ~prefix="$")
+    |> Option.value_map(~default=ty, ~f=path =>
+         by_let
+           ? String.lowercase(String.prefix(path, 1))
+             ++ String.drop_prefix(path, 1)
+           : path
+       );
+  Mismatch(named(have), named(want));
+};
+
+let same_module = [
+  program(
+    "module B = A is the same module",
+    a ++ "module B = $A in B.read($A.next(B.start))",
+    always(Value("1")),
+  ),
+  program(
+    "let b = A is the same module",
+    a ++ "let b = $A in b.read($A.next(b.start))",
+    always(Value("1")),
+  ),
+  program(
+    "A name for a name",
+    a ++ "def $B = $A in def $C = $B in $A.read($C.start)",
+    always(Value("0")),
+  ),
+  program(
+    "In parentheses",
+    a ++ "def $B = ($A) in $A.read($B.start)",
+    always(Value("0")),
+  ),
+  program(
+    "The result of a block",
+    a ++ "def $B = (let c = $A in c) in $A.read($B.start)",
+    always(Value("0")),
+  ),
+  program(
+    "A part of a tuple",
+    a ++ "let (b, n) = ($A, 1) in $A.read(b.start) + n",
+    always(Value("1")),
+  ),
+  program(
+    "A sub-module",
+    a ++ "def $P = { module Inner = $A } in $A.read($P.Inner.start)",
+    always(Value("0")),
+  ),
+  program(
+    "A sub-module bound by let",
+    a ++ "def $P = { let inner = $A } in $A.read($P.inner.start)",
+    always(Value("0")),
+  ),
+  program(
+    "Beside a sub-module",
+    a
+    ++ "def $P = { module Inner = $A; let x = $A.start } in $P.Inner.read($P.x)",
+    always(Value("0")),
+  ),
+  program(
+    "A sub-module that a later one shadows",
+    "def $P = { module A : %Counter = "
+    ++ int_counter
+    ++ "; module B = A; let x = A.start; module A = { let q = 1 } } in $P.B.read($P.x)",
+    always(Value("0")),
+  ),
+  program(
+    "A type of a module written",
+    a ++ "let x : $A.T = $A.start in $A.read(x)",
+    always(Value("0")),
+  ),
+  program(
+    "A name that goes out of scope",
+    a ++ "let x = (module B = $A in B.start) in $A.read(x)",
+    always(Value("0")),
+  ),
+  program(
+    "Two modules with one sub-module agree",
+    a
+    ++ "def $P = { module Inner = $A } in def $Q = { module Inner = $A } in [$P, $Q]",
+    always(Accepted),
+  ),
+];
+
+let hidden = [
+  program(
+    "A hidden type is not its definition",
+    a ++ "$A.start + 1",
+    mismatch("$A.T", "Int"),
+  ),
+  program(
+    "The definition is not the hidden type",
+    a ++ "let x : $A.T = 1 in $A.read(x)",
+    mismatch("Int", "$A.T"),
+  ),
+  program(
+    "Two modules hide two types",
+    a ++ o ++ "$A.read($O.start)",
+    mismatch("$O.T", "$A.T"),
+  ),
+  program(
+    "An annotation hides again",
+    a ++ "def $B : %Counter = $A in $A.read($B.start)",
+    mismatch("$B.T", "$A.T"),
+  ),
+  program(
+    "Two modules with different sub-modules do not agree",
+    a
+    ++ o
+    ++ "def $P = { module Inner = $A } in def $Q = { module Inner = $O } in [$P, $Q]",
+    always(Marked),
+  ),
+  program(
+    "A signature that hides more is not another signature",
+    a ++ "let f = fun (m : { let start : ? }) -> m.start in f($A)",
+    always(Marked),
+  ),
+  program(
+    "A hidden type with a parameter",
+    "def $A : { type T(a); let one : T(Int); let all : T(Int) -> [Int] } = { type T(a) = [a]; let one = [1]; let all(l) = 0 :: l } in $A.all($A.one)",
+    always(Value("[0, 1]")),
+  ),
+  program(
+    "A hidden type with a parameter is not at another argument",
+    "def $A : { type T(a); let one : T(Int); let all : T(Bool) -> Int } = { type T(a) = [a]; let one = [1]; let all(l) = 0 } in $A.all($A.one)",
+    mismatch("$A.T(Int)", "$A.T(Bool)"),
+  ),
+  program(
+    "A definition with other parameters does not fit",
+    "def $A : { type T(a); let x : T(Int) } = { type T = [Int]; let x = [1] } in $A.x",
+    always(Marked),
+  ),
+  program(
+    "A module without the type does not fit",
+    "def $A : { type T; let x : Int } = { let x = 1 } in $A.x",
+    always(Marked),
+  ),
+  program(
+    "A member that does not fit the hidden type's definition",
+    "def $A : { type T; let x : T } = { type T = Int; let x = true } in $A.x",
+    mismatch("Bool", "T"),
+  ),
+];
+
+/* A module without a name has no path, so what it hides is unknown. */
+let nameless = [
+  program(
+    "A call's hidden type",
+    a ++ "let id : %Counter -> %Counter = fun m -> m in id($A).start + 1",
+    always(Value("1")),
+  ),
+  program(
+    "A call's result, named",
+    a
+    ++ "let id : %Counter -> %Counter = fun m -> m in def $B = id($A) in def $C = $B in $B.read($C.start)",
+    always(Value("0")),
+  ),
+  program(
+    "A call's result is not its argument",
+    a
+    ++ "let id : %Counter -> %Counter = fun m -> m in def $B = id($A) in $A.read($B.start)",
+    mismatch("$B.T", "$A.T"),
+  ),
+  program(
+    "A function of a module",
+    a ++ "let f = fun (m : %Counter) -> m.read(m.next(m.start)) in f($A)",
+    always(Value("1")),
+  ),
+  program(
+    "A name for a parameter",
+    a ++ "let f = fun (m : %Counter) -> let n = m in m.read(n.start) in f($A)",
+    always(Value("0")),
+  ),
+  program(
+    "The branches of an if",
+    a ++ o ++ "def $B = if true then $A else $O in $B.read($B.start)",
+    always(Value("0")),
+  ),
+  program(
+    "The branches of an if are neither module",
+    a ++ o ++ "def $B = if true then $A else $O in $A.read($B.start)",
+    mismatch("$B.T", "$A.T"),
+  ),
+  program("A list", a ++ o ++ "[$A, $O]", always(Accepted)),
+  program(
+    "A module goes out of scope with its type",
+    "let x = (" ++ a ++ "$A.start) in x",
+    always(Value("0")),
+  ),
+  program(
+    "What is left of a module out of scope has its type",
+    "def $P = ("
+    ++ a
+    ++ "{ module X = $A; module Y = $A; let z = $A.start }) in $P.X.read($P.Y.next($P.z))",
+    always(Value("1")),
+  ),
+  program(
+    "Names of a module out of scope are one module",
+    "let (b, c) = (" ++ a ++ "($A, $A)) in b.read(c.start)",
+    always(Value("0")),
+  ),
+];
+
+/* A value of unknown type is checked where a module is sealed. */
+let start = "let start = fun (m : %Counter) -> m.start in ";
+let sealing = [
+  program(
+    ~reread=false,
+    "A value of another module does no harm unread",
+    "def $A : %Counter = { type T = Int; let start = 0; let next(n) = n + 1; let read(n) = 7 } in "
+    ++ o
+    ++ start
+    ++ "$A.read(start($O))",
+    always(Value("7")),
+  ),
+  program(
+    ~reread=false,
+    "A value of another module fails where it is read",
+    a ++ o ++ start ++ "$A.next(start($O))",
+    always(FailedCast),
+  ),
+  program(
+    ~reread=false,
+    "A value of another module fails through a second name",
+    a ++ o ++ start ++ "def $B : %Counter = $A in $B.next(start($O))",
+    always(FailedCast),
+  ),
+  program(
+    "A module's own value passes",
+    a ++ start ++ "$A.read($A.next(start($A)))",
+    always(Value("1")),
+  ),
+  program(
+    "A member is cut to the hidden definition",
+    "def $A : { type T; let start : T } = { type T = { let x : Int }; let start = { let x = 1; let y = 2 } } in $A.start",
+    always(Value("{ let x = 1 }")),
+  ),
+];
+
+let narrowing = [
+  program(
+    "An annotation drops a member",
+    "def $B = { let x = 1; let y = 2 } in def $A : { let x : Int } = $B in $A",
+    always(Value("{ let x = 1 }")),
+  ),
+  program(
+    "An ascription drops a member",
+    "def $B = { let x = 1; let y = 2 } in ($B : { let x : Int })",
+    always(Value("{ let x = 1 }")),
+  ),
+  program(
+    "An annotation drops a member of a sub-module",
+    "def $B = { module I = { let x = 1; let y = 2 } } in def $A : { module I : { let x : Int } } = $B in $A.I",
+    always(Value("{ let x = 1 }")),
+  ),
+  program(
+    "An annotation drops members of the parts of a tuple",
+    "def $B = { let x = 1; let y = 2 } in let t = ($B, 3) in let (m, n) : ({ let x : Int }, Int) = t in (m, n)",
+    always(Value("({ let x = 1 }, 3)")),
+  ),
+  program(
+    "An annotation drops members of either branch",
+    "def $B = { let x = 1; let y = 2 } in def $A : { let x : Int } = if true then $B else { let x = 2 } in $A",
+    always(Value("{ let x = 1 }")),
+  ),
+  program(
+    "A literal argument is checked against the signature expected",
+    "let f = fun (m : { let x : Int }) -> m.x in f({ let x = 1; let y = 2 })",
+    always(Value("1")),
+  ),
+  program(
+    "A literal argument is sealed",
+    "let f = fun (m : %Counter) -> m.read(m.next(m.start)) in f("
+    ++ int_counter
+    ++ ")",
+    always(Value("1")),
+  ),
+  program(
+    "An argument with another member does not agree",
+    "def $B = { let x = 1; let y = 2 } in let f = fun (m : { let x : Int }) -> m.x in f($B)",
+    mismatch("{ let x : Int; let y : Int }", "{ let x : Int }"),
+  ),
+  program(
+    "A member of a list does not agree",
+    "def $B = { let x = 1; let y = 2 } in let l : [{ let x : Int }] = [$B] in l",
+    mismatch("{ let x : Int; let y : Int }", "{ let x : Int }"),
+  ),
+  program(
+    "A dropped member is not there",
+    "def $B = { let x = 1; let y = 2 } in def $A : { let x : Int } = $B in $A.y",
+    always(Marked),
+  ),
+  program(
+    "A sub-module that is another module keeps its types in a literal",
+    a
+    ++ "def $P : { module I : %Counter; let x : I.T } = { module I = $A; let x = $A.start } in $P.I.read($P.x)",
+    always(Value("0")),
+  ),
+];
+
+/* Parameterized types, module paths and hidden types together. */
+let boxes = "type Box(a, b) = + E + K(a, Box(a, b))";
+let together = [
+  program(
+    ~reread=false,
+    "A parameter that does not matter, at a hidden type by two names",
+    a
+    ++ o
+    ++ "def $P = { module Inner = $A; "
+    ++ boxes
+    ++ " } in let b : $P.Box($A.T, Int) = K($P.Inner.start, E) in (b : $P.Box($P.Inner.T, Bool))",
+    always(Accepted),
+  ),
+  program(
+    "A parameter that matters, at two hidden types",
+    a
+    ++ o
+    ++ "def $P = { module Inner = $A; "
+    ++ boxes
+    ++ " } in let b : $P.Box($A.T, Int) = K($P.Inner.start, E) in (b : $P.Box($O.T, Int))",
+    always(Marked),
+  ),
+];
+
+/* From the reviews of the design. */
+let reviews = [
+  program(
+    "Two hidden types that correspond are one type to both signatures",
+    "type S1 = { type T; type U = T; let x : U } in type S2 = { type U = Int; type T; let x : U } in def $O : S1 = { type T = Bool; type U = Bool; let x = true } in (fun (m : S1) -> (fun (n : S2) -> n.x + 1)(m))($O)",
+    always(Marked),
+  ),
+  program(
+    "Two hidden types that correspond, the other way round",
+    "type S1 = { type T; type U = T; let x : U } in type S2 = { type U = Int; type T; let x : U } in def $O : S2 = { type T = Bool; type U = Int; let x = 1 } in (fun (m : S2) -> (fun (n : S1) -> n.x)(m))($O)",
+    always(Marked),
+  ),
+  program(
+    "A sub-module of a module out of scope takes no other type",
+    "def $P = ("
+    ++ a
+    ++ "{ module I1 = $A; module I2 = $A }) in $P.I1.read(true)",
+    mismatch("Bool", "$P.I1.T"),
+  ),
+  program(
+    "The sub-modules of a module out of scope are one module",
+    "def $P = ("
+    ++ a
+    ++ "{ module I1 = $A; module I2 = $A }) in "
+    ++ o
+    ++ "let (b, a) = ($P.I1, $O) in $P.I2.read(b.start)",
+    always(Value("0")),
+  ),
+  program(
+    "A name bound beside another module of its name",
+    "def $P = ("
+    ++ a
+    ++ "{ module I1 = $A; module I2 = $A }) in "
+    ++ o
+    ++ "let (b, a) = ($P.I1, $O) in a.read(b.start)",
+    always(Marked),
+  ),
+  program(
+    "A member type through a type function",
+    "type MakeS(a) = { module I : { type T = a; let x : T }; let y : (Bool, I.T) } in let id : MakeS(Int) -> MakeS(Int) = fun m -> m in fun (p : MakeS(Int)) -> ((p.y : (Bool, Int)), id(p).y)",
+    always(Accepted),
+  ),
+  program(
+    "A member type through a type function is known",
+    "type MakeS(a) = { module I : { type T = a; let x : T }; let y : (Bool, I.T) } in fun (p : MakeS(Int)) -> (p.y : (Bool, String))",
+    always(Marked),
+  ),
+  program(
+    ~reread=false,
+    "A type of a module that another shadows",
+    "type Box(a, b) = + E + K(a, Box(a, b)) in "
+    ++ a
+    ++ "let x : Box(Int, $A.T) = E in def $A : %Counter = "
+    ++ bool_counter
+    ++ " in let y : Box(Int, $A.T) = x in 1",
+    always(Value("1")),
+  ),
+  program(
+    "A type of a module that another shadows is not the other's",
+    a
+    ++ "let x = $A.start in def $A : %Counter = "
+    ++ bool_counter
+    ++ " in $A.read(x)",
+    always(Marked),
+  ),
+  program(
+    "A type of a module in parentheses",
+    a ++ "let x : ($A).T = $A.start in $A.read(x)",
+    always(Value("0")),
+  ),
+  program(
+    "A function that uses two modules' types",
+    a
+    ++ o
+    ++ "let f = fun (m : %Counter) -> fun (z : ?) -> m.next(z) in (f($A)(1), f($O)(true))",
+    always(Value("(2, false)")),
+  ),
+];
+
+/* A program that is about no way to write a module or a signature. */
+let once = (name, source, outcome) =>
+  test_case(name, `Quick, () =>
+    check_program(~reread=false, source, outcome)
+  );
+
+let missing = (names, mark: Mark.t) =>
+  switch (mark) {
+  | ModuleMissingMembers(ms) => List.equal(String.equal, ms, names)
+  /* Only that mark is sought. */
+  | _ => false
+  };
+/* The missing members are the only thing wrong. */
+let only_missing = (name, source, names) =>
+  test_case(name, `Quick, () =>
+    check(
+      bool,
+      name,
+      true,
+      switch (marks(statics(parse_exp(source)))) {
+      | [mark] => missing(names, mark)
+      | []
+      | [_, _, ..._] => false
+      },
+    )
+  );
+
+let sealed_m = "module M : { type T; let x : T } = { type T = Int; let x = 1 } in ";
+
+let one_way = [
+  once(
+    "A signature may declare a hidden type member",
+    {|type S = { type T; let x : T } in 1|},
+    Accepted,
+  ),
+  once(
+    "A sealed module names its hidden member by the path M.T",
+    sealed_m ++ {|M|},
+    Accepted,
+  ),
+  once(
+    "Sealing hides the representation",
+    sealed_m ++ {|M.x + 1|},
+    Mismatch("M.T", "Int"),
+  ),
+  once(
+    "Values of hidden type flow through the module's own functions",
+    {|module C : { type T; let zero : T; let get : T -> Int } = { type T = Int; let zero = 0; let get = fun t -> t } in C.get(C.zero)|},
+    Accepted,
+  ),
+  once(
+    "A hidden path annotates a binding; it does not leave M's scope",
+    sealed_m ++ {|let q : M.T = M.x in q|},
+    Accepted,
+  ),
+  once(
+    "Separately sealed modules have distinct hidden types",
+    sealed_m
+    ++ {|module N : { type T; let x : T } = { type T = Int; let x = 1 } in let y : N.T = M.x in y|},
+    Mismatch("M.T", "N.T"),
+  ),
+  once(
+    "Two modules sealed by the same signature alias are distinct",
+    {|type S = { type T; let x : T } in module M : S = { type T = Int; let x = 1 } in module N : S = { type T = Int; let x = 1 } in let y : N.T = M.x in y|},
+    Mismatch("M.T", "N.T"),
+  ),
+  once(
+    "module N = M shares M's hidden type",
+    sealed_m ++ {|module N = M in let y : N.T = M.x in y|},
+    Accepted,
+  ),
+  once(
+    "let m = M shares M's hidden type",
+    sealed_m ++ {|let m = M in let z : m.T = m.x in z|},
+    Accepted,
+  ),
+  once(
+    "A hidden member is not an outer alias of its name",
+    {|type T = Int in fun (f : { type T; let x : T } -> Int) -> (f : { type T; let x : Int } -> Int)|},
+    Mismatch(
+      "{ type T; let x : T } -> Int",
+      "{ type T; let x : Int } -> Int",
+    ),
+  ),
+  once(
+    "A member of a module parameter is not the outer module's of its name",
+    {|type SHOW = { type T; let show : T -> String } in module s = { type T = Bool; let show = fun b -> "b" } in let g = fun (s : SHOW) -> fun (x : s.T) -> s.show(x) in "ok"|},
+    Accepted,
+  ),
+  once(
+    "A member of a sealed module is not the older module's of its name",
+    {|type SHOW = { type T; let show : T -> String } in module S = { type T = Bool; let show = fun b -> "b" } in module S : SHOW = { type T = Int; let show = string_of_int } in let f = fun (x : S.T) -> S.show(x) in "ok"|},
+    Accepted,
+  ),
+  once(
+    "A sealed body's hidden member is its own, not an outer alias of its name",
+    {|type T = Bool in module M : { type T; type U = T; let x : U; let f : T -> Int } = { type T = Int; type U = T; let x : U = 1; let f = fun (y : T) -> y + 1 } in M.f(M.x)|},
+    Accepted,
+  ),
+  once(
+    "A sealed member named like an outer alias is not that alias",
+    {|type T = Bool in module M : { type T; let x : T } = { type T = Int; let x : T = 1 } in (M.x : Bool)|},
+    Mismatch("M.T", "Bool"),
+  ),
+  once(
+    "A manifest type member is transparent",
+    {|module M : { type T = Int; let x : T } = { type T = Int; let x = 1 } in M.x + 1|},
+    Accepted,
+  ),
+  once(
+    "An unsealed module's type members are transparent",
+    {|module M = { type T = Int; let x = 1 : T } in M.x + 1|},
+    Accepted,
+  ),
+  once(
+    "A sealed `type U = T` is as hidden as T",
+    {|module M : { type T; type U = T; let x : U } = { type T = Int; type U = T; let x = 1 } in let b : Bool = M.x in b|},
+    Mismatch("M.U", "Bool"),
+  ),
+  once(
+    "let t = s shares s's hidden type",
+    {|type S = { type T; let x : T; let f : T -> Int } in let s : S = { type T = Int; let x = 1; let f = fun y -> y } in let t = s in s.f(t.x)|},
+    Accepted,
+  ),
+  once(
+    "A module variable fits a signature naming its own hidden type",
+    {|type S = { type T; let x : T; let f : T -> Int } in let s : S = { type T = Int; let x = 1; let f = fun y -> y } in let u : { type T = s.T; let x : T } = s in s.f(u.x)|},
+    Accepted,
+  ),
+  once(
+    "A signature member may be typed by a sibling module member's type",
+    {|type S = { module Inner : { type T }; let y : Inner.T } in 1|},
+    Accepted,
+  ),
+  once(
+    "A signature member may be typed by a sibling value member's type",
+    {|type S = { let inner : { type T = Int }; let y : inner.T } in 1|},
+    Accepted,
+  ),
+  once(
+    "A module matches a signature whose member is typed through a sibling",
+    {|module M : { module Inner : { type T; let x : T }; let y : Inner.T } = { module Inner = { type T = Int; let x = 1 }; let y = Inner.x } in 1|},
+    Accepted,
+  ),
+  once(
+    "A value member does not satisfy a type member of the same name",
+    {|module M : { type x } = { let x = 1 } in M|},
+    Marked,
+  ),
+  once(
+    "Signature members cannot mention a later type member",
+    {|type S = { let x : T; type T } in 1|},
+    Marked,
+  ),
+  once(
+    "A member typed by a hidden member is checked against the body's definition",
+    {|let m : { type T; let x : T } = { type T = Int; let x = true } in m|},
+    Mismatch("Bool", "T"),
+  ),
+  once(
+    "A module may realize its hidden type by another module's path",
+    sealed_m
+    ++ {|module N : { type U; let y : U } = { type U = M.T; let y = M.x } in N.y|},
+    Accepted,
+  ),
+  once(
+    "A hidden member cannot be named through a signature alias",
+    {|type S = { type T; let x : T } in let y : S.T = 1 in y|},
+    Marked,
+  ),
+  once(
+    "The alias error is reported even when a module of that signature exists",
+    {|type S = { type T; let x : T } in module M : S = { type T = Int; let x = 1 } in let y : S.T = M.x in 1|},
+    Marked,
+  ),
+  once(
+    "A manifest member is named through a signature alias",
+    {|type S = { type T = Int; let x : T } in let y : S.T = 1 in y + 0|},
+    Accepted,
+  ),
+  once(
+    "A hidden member is named through a module of the alias's signature",
+    {|type S = { type T; let x : T } in module M : S = { type T = Int; let x = 1 } in let y : M.T = M.x in 1|},
+    Accepted,
+  ),
+  once(
+    "A missing type member through an alias is still a missing member",
+    {|type S = { type T; let x : T } in let y : S.Fake = 1 in y|},
+    Marked,
+  ),
+  once(
+    "A hidden member projected from a non-path is unknown",
+    sealed_m ++ {|(M : { type T; let x : T }).x|},
+    Accepted,
+  ),
+  once(
+    "A member absent from the sealing signature is not accessible",
+    sealed_m ++ {|M.y|},
+    Marked,
+  ),
+  once(
+    "Matching on a member of hidden type is checked for coverage",
+    {|fun (m : { type T; let x : T }) -> case m.x | y => 1 end|},
+    Accepted,
+  ),
+  once(
+    "Matching on a list of a hidden type is checked for coverage",
+    {|fun (m : { type T; let xs : [T] }) -> case m.xs | [] => 0 | y::rest => 1 end|},
+    Accepted,
+  ),
+  /* From the reviews of the design. */
+  once(
+    "A recursive type that hides a type at each level",
+    {|type P1(a) = + E + S({ type T; let f : a -> T; let r : P1(T) }) in let x : P1(Int) = E in (x : P1(Int))|},
+    Accepted,
+  ),
+  once(
+    "Hidden types of two levels are two types",
+    {|type P1(a) = + E + S({ type T; let f : a -> T; let r : P1(T) }) in type P2(a) = + E + S({ type T; let f : T -> T; let r : P2(T) }) in let x : P1(Int) = E in (x : P2(Int))|},
+    Marked,
+  ),
+  once(
+    "A path into a sub-module beside another",
+    {|type Q = { module I : { type T }; module Sub : { let y : I.T } } in fun (p : Q) -> (p.Sub.y : Int)|},
+    Mismatch("p.I.T", "Int"),
+  ),
+  once(
+    "A sub-module's function takes what the sub-module beside it has",
+    {|type Q = { module I : { type T; let f : T -> Int }; module Sub : { let y : I.T } } in fun (p : Q) -> p.I.f(p.Sub.y)|},
+    Accepted,
+  ),
+  once(
+    "A parameter's member of a sub-module's type",
+    {|type R = { module I : { type T; let x : T }; let y : I.T } in fun (p : R) -> p.y + 1|},
+    Mismatch("p.I.T", "Int"),
+  ),
+  once(
+    "Modules with two sub-modules are not of one type",
+    {|type S = { type T; let start : T } in module A : S = { type T = Int; let start = 1 } in module Other : S = { type T = Bool; let start = true } in module P = { module Inner = A } in module Q = { module Inner = Other } in [P,Q]|},
+    Marked,
+  ),
+  once(
+    "Two modules of a signature are",
+    {|type S = { type T; let start : T } in module A : S = { type T = Int; let start = 1 } in module Other : S = { type T = Bool; let start = true } in [A, Other]|},
+    Accepted,
+  ),
+  once(
+    "Modules sealed with a signature that hides the sub-module's type are",
+    {|type S = { type T; let start : T } in module A : S = { type T = Int; let start = 1 } in module Other : S = { type T = Bool; let start = true } in type R = { module Inner : S } in module P : R = { module Inner = A } in module Q : R = { module Inner = Other } in [P,Q]|},
+    Accepted,
+  ),
+  once(
+    "What a module without a name hides is unknown, and a cast to a hidden type does nothing",
+    {|type S = { type T; let start : T } in module A : S = { type T = { let x : Int }; let start = { let x = 1 } } in module B : S = { type T = { let x : Int; let y : Int }; let start = { let x = 2; let y = 3 } } in let id : S -> S = fun m -> m in (id(B).start : A.T)|},
+    Value("{ let x = 2; let y = 3 }"),
+  ),
+  once(
+    "A family that does not use its parameter, at two hidden types",
+    {|type S = { type T; let start : T } in module A : S = { type T = Int; let start = 1 } in module Other : S = { type T = Bool; let start = true } in type F(a) = Int in module M = { module N = { type L(a) = + Z + C(F(a),L(a)) } } in let x : M.N.L(A.T) = Z in (x : M.N.L(Other.T))|},
+    Accepted,
+  ),
+  once(
+    "A family that uses it",
+    {|type S = { type T; let start : T } in module A : S = { type T = Int; let start = 1 } in module Other : S = { type T = Bool; let start = true } in type F(a) = a in module M = { module N = { type L(a) = + Z + C(F(a),L(a)) } } in let x : M.N.L(A.T) = Z in (x : M.N.L(Other.T))|},
+    Marked,
+  ),
+  once(
+    "A family at two names of a module",
+    {|type S = { type T; let start : T } in module A : S = { type T = Int; let start = 1 } in module Other : S = { type T = Bool; let start = true } in type F(a) = a in module M = { module N = { type L(a) = + Z + C(F(a),L(a)) } } in module B = A in let x : M.N.L(B.T) = Z in (x : M.N.L(A.T))|},
+    Accepted,
+  ),
+  once(
+    "A family at the name of another module",
+    {|type S = { type T; let start : T } in module A : S = { type T = Int; let start = 1 } in module Other : S = { type T = Bool; let start = true } in type F(a) = a in module M = { module N = { type L(a) = + Z + C(F(a),L(a)) } } in module B = Other in let x : M.N.L(B.T) = Z in (x : M.N.L(A.T))|},
+    Marked,
+  ),
+  once(
+    "An unknown value at a hiding signature",
+    {|let h : ? = { let x = 1 } in let m : { type T; let x : T } = h in m.x|},
+    Value("1"),
+  ),
+  once(
+    "A value of a module without a name fails in another module's function",
+    {|type Counter = { type T; let start : T; let next : T -> T; let read : T -> Int } in module A : Counter = { type T = Int; let start = 0; let next(n) = n + 1; let read(n) = n } in module O : Counter = { type T = Bool; let start = true; let next(b) = !b; let read(b) = 5 } in let start = fun (m : Counter) -> m.start in let id : Counter -> Counter = fun m -> m in A.next(start(O))|},
+    FailedCast,
+  ),
+  once(
+    "A function that casts to its argument's hidden type",
+    {|type S = { type T; let x : T; let get : T -> Int } in module A : S = { type T = Int; let x = 0; let get(n) = n } in let f = fun (m : S) -> fun (z : ?) -> (z : m.T) in let g = f(A) in g(1)|},
+    Value("1"),
+  ),
+  once(
+    "A module made by a function has the types of the module in it",
+    {|type Counter = { type T; let start : T; let read : T -> Int } in module A : Counter = { type T = Int; let start = 0; let read(n) = n } in let get = fun (_ : Int) -> { module Inner = A } in let p = get(0) in A.read(p.Inner.start)|},
+    Value("0"),
+  ),
+  once(
+    "A recursive family of a module at a hidden type",
+    {|module P0 = { let x = 1 } in type Counter = { type T; let start : T; let next : T -> T; let read : T -> Int } in module A : Counter = { type T = Int; let start = 0; let next(n) = n + 1; let read(n) = n } in module O : Counter = { type T = Bool; let start = true; let next(b) = !b; let read(b) = 5 } in module P = { module Inner = A; type Box(a, b) = + E + K(a, Box(a, b)) } in let b : P.Box(A.T, Int) = K(P.Inner.start, E) in (b : P.Box(P.Inner.T, Bool))|},
+    Accepted,
+  ),
+  once(
+    "A recursive family of a module at another module's hidden type",
+    {|type Counter = { type T; let start : T; let next : T -> T; let read : T -> Int } in module A : Counter = { type T = Int; let start = 0; let next(n) = n + 1; let read(n) = n } in module O : Counter = { type T = Bool; let start = true; let next(b) = !b; let read(b) = 5 } in module P = { module Inner = A; type Box(a, b) = + E + K(a, Box(a, b)) } in let b : P.Box(A.T, Int) = K(P.Inner.start, E) in (b : P.Box(O.T, Int))|},
+    Marked,
+  ),
+  only_missing(
+    "A missing hidden type is the module's only error",
+    {|module M : { type T; let x : T } = { let x = 1 } in M|},
+    ["T"],
+  ),
+  only_missing(
+    "A missing hidden type with a parameter is the module's only error",
+    {|module M : { type T(a); let x : T(Int) } = { let x = 1 } in M|},
+    ["T"],
+  ),
+  only_missing(
+    "A missing sub-module that hides a type is the only error",
+    {|module M : { module Inner : { type T }; let y : Inner.T } = { let y = 1 } in M|},
+    ["Inner"],
+  ),
+];
+
+let tests = (
+  "Statics.HiddenTypes",
+  List.concat([
+    same_module,
+    hidden,
+    nameless,
+    sealing,
+    narrowing,
+    together,
+    reviews,
+    one_way,
+  ]),
+);

@@ -297,6 +297,14 @@ let type_args = (tpat: TPat.t, tau: Typ.t): (list(TPat.t), list(Typ.t)) => {
 let same_atom_class = (t1: Atom.t, t2: Atom.t): bool =>
   Atom.equal_cls(Atom.cls_of_t(t1), Atom.cls_of_t(t2));
 
+/* A member of a module without the type a signature gave it, where that is
+   unknown (Mod's ModVal). Any other cast on a value is one that failed. */
+let member_value = (d: t): t =>
+  switch (term_of(d)) {
+  | Asc(v, ty) when Typ.has_unknown(ty) => v
+  | _ => d
+  };
+
 let rec ty_comparable = (d1, d2) => {
   switch (term_of(d1), term_of(d2)) {
   | (Invalid(_), _)
@@ -399,7 +407,11 @@ let rec ty_comparable = (d1, d2) => {
   | (Module(items1), Module(items2)) =>
     switch (Mod.paired_bindings(items1, items2)) {
     | Some(pairs) =>
-      List.for_all(~f=((v1, v2)) => ty_comparable(v1, v2), pairs)
+      List.for_all(
+        ~f=
+          ((v1, v2)) => ty_comparable(member_value(v1), member_value(v2)),
+        pairs,
+      )
     | None => false
     }
   | (Module(_), _) => false
@@ -504,7 +516,7 @@ let rec poly_equal = (d1, d2): option(bool) => {
       ~f=
         (eq, (v1, v2)) => {
           let* eq = eq;
-          let+ v_eq = poly_equal(v1, v2);
+          let+ v_eq = poly_equal(member_value(v1), member_value(v2));
           eq && v_eq;
         },
       ~init=Some(true),

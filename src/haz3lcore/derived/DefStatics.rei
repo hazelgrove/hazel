@@ -85,16 +85,22 @@ and memo = {
 and stands = Id.Map.t((Mod.t, Exp.t))
 /* what a member's analysis reads from its module beyond its ctx: the
    module's ids (its parent), the names it exports (those no later member
-   rebinds), and the signature's expectations of these */
+   rebinds), and the signature's expectations of these. whether a module it
+   binds is sealed or only narrowed (StaticsBase.fit) follows from these and
+   its own pattern, so is no input of its own */
 and member_input = {
   i_module: list(Id.t),
   i_exported: ModuleHelpers.exported,
-  i_expected: list(Sig.member),
+  i_expected: ModuleHelpers.expected,
 }
-/* and the names in the types it exports whose standing it asked for, with
-   the answers: a later member that declares a name again changes what the
-   earlier one is, for the members that mention it only */
-and asked = list((TyVar.t, ModuleHelpers.standing))
+/* and what it asked of the members before it, with the answers: the standing
+   of names in the types it exports (a later member that declares a name again
+   changes what the earlier one is), and the names bound for the labels that
+   its expectations await */
+and asked = {
+  a_standing: list((TyVar.t, ModuleHelpers.standing)),
+  a_member: list(((bool, string), option(TyVar.t))),
+}
 /* the module item's surrogate analysis, with its inputs */
 and sur = {
   u_settings: CoreSettings.t,
@@ -102,10 +108,14 @@ and sur = {
   u_hollow: Exp.t, /* the item's head on the surrogate */
   u_def: Id.t,
   u_ty: Typ.t,
+  u_ana: option(Typ.t), /* the signature it is checked against */
   u_probes: Id.Map.t(unit),
   u_input: option(member_input), /* a member's */
   u_map: Statics.Map.t, /* scaffolding removed */
   u_elab: Exp.t,
+  /* whether a module of type [u_ty] can be given type [u_ana]: if not, the
+     whole check marks it */
+  u_fits: bool,
   u_reads: Ctx.reads,
   u_asked: asked,
   u_ctx_out: Ctx.t,
