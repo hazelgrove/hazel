@@ -1361,7 +1361,7 @@ let show_vars_in_tests = {
         ctx,
         {
           name,
-          in_term: name,
+          in_term: TyVar.of_written(TyVar.written(name)),
           id: Id.mk(),
           kind: Abstract,
           typ_kind: TypKind.Type,

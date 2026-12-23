@@ -176,12 +176,21 @@ let rec type_of =
       Arrow(ty, out) |> temp;
     | TypFun(tp, body, _) =>
       /* One that implicit quantification put around a term is part of what
-         statics records of that term (Statics.uexp_to_info_map). */
+         statics records of that term (Statics.uexp_to_info_map), as is each of
+         several. */
+      let rec wrapped = (e: Exp.t): Exp.t =>
+        switch (e.term) {
+        | TypFun(tp, body, _)
+            when ImplicitQuantification.is_implicit_tpat(tp) =>
+          wrapped(body)
+        /* the term itself, of whatever form */
+        | _ => e
+        };
       let at = (e, said) =>
         switch (said) {
         | Type(ty)
             when
-              phys_equal(e, body)
+              phys_equal(e, wrapped(body))
               && ImplicitQuantification.is_implicit_tpat(tp) =>
           at(e, Type(Poly(tp, ty) |> temp))
         | Type(_)
