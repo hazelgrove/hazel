@@ -176,6 +176,8 @@ let effects =
     (~run=?, ~dynamics, ed: editor, z: Haz3lcore.Zipper.t)
     : Haz3lcore.Zipper.t =>
   Haz3lcore.ProbeFocus.editor_effects(
+    /* load places the probes */
+    ~autoprobe_mode=Off,
     ~run=Option.value(run, ~default=Dynamics.Finished(ed.targets)),
     ~syntax=ed.syntax,
     ~info_map=ed.info_map,
@@ -1977,6 +1979,37 @@ let tests = (
         check(bool, "none", true, Option.is_none(Live.request(t)));
         let t = t |> Live.pin_enclosing_call(0, 0) |> Live.finish;
         Live.shows(t, [(0, "150"), (4, "⊖")]);
+      },
+    ),
+    test_case(
+      "An edit that changes the program's root keeps the pin and the focus",
+      `Quick,
+      () => {
+        /* pin clamp(150), then type 1; in front of the program */
+        let before =
+          Live.load(clamp)
+          |> Live.click(7, 0)
+          |> Live.pin_enclosing_call(0, 0)
+          |> Live.click(0, 0);
+        let t = before |> Live.caret_to(0, 0);
+        let t =
+          List.fold(["1", ";"], ~init=t, ~f=(t, c) =>
+            Live.act(Insert(c), t)
+          );
+        check(
+          bool,
+          "the root is another",
+          false,
+          List.equal(
+            Id.equal,
+            cell_zipper(before.cell).refractors.autoprobe_target,
+            cell_zipper(t.cell).refractors.autoprobe_target,
+          ),
+        );
+        Live.same_focus("before the run", before, t);
+        let t = Live.finish(t);
+        Live.same_focus("after it", before, t);
+        Live.shows(t, [(2, "100"), (4, "⍟")]);
       },
     ),
     test_case(

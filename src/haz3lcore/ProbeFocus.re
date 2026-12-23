@@ -17,10 +17,10 @@
  *
  * THE LIFE OF A PIN (sample_focus.pinned_stack)
  *
- * Set by the user: Pin, or Step into. Ends when the user unpins it or removes
- * the probe of the pinned call, or when a finished run has no sample of the
- * pinned call. While it lasts, only its samples are shown, and "where you
- * are" is never above the pinned call (Sample.Focus.shown_stack).
+ * Set by the user: Pin, or Step into. Ends when the user unpins it, clears the
+ * focus or removes the probe of the pinned call, or when a finished run has no
+ * sample of the pinned call. While it lasts, only its samples are shown, and
+ * "where you are" is never above the pinned call (Sample.Focus.shown_stack).
  *
  * THE LIFE OF A REQUEST to move the focus (Refractors.pending_probe_cursor)
  *
@@ -241,9 +241,24 @@ let request_edited_line = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
          )
     : z;
 
+/* Auto Probe's lines, and what they request. */
 let update_auto_lines =
-    (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
+    (
+      ~autoprobe_mode: AutoProbe.t,
+      ~syntax: CachedSyntax.t,
+      ~info_map: Statics.Map.t,
+      z: Zipper.t,
+    )
+    : Zipper.t =>
   z
+  |> (
+    switch (autoprobe_mode) {
+    | Off => Fn.id
+    | (Caret | All) as mode =>
+      /* first, so that the lines of an anchor that is gone keep their state */
+      AutoProbePerform.update_autoprobe(~mode, ~syntax, ~info_map)
+    }
+  )
   |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)
   |> request_edited_line(~syntax)
   |> ProbePerform.new_lines_join_request(
@@ -408,6 +423,7 @@ let settle =
 
 let editor_effects =
     (
+      ~autoprobe_mode: AutoProbe.t,
       ~run: Dynamics.run,
       ~syntax: CachedSyntax.t,
       ~info_map: Statics.Map.t,
@@ -417,7 +433,7 @@ let editor_effects =
     : Zipper.t =>
   z
   |> ProbePerform.remove_colliding_probes(~syntax)
-  |> update_auto_lines(~syntax, ~info_map)
+  |> update_auto_lines(~autoprobe_mode, ~syntax, ~info_map)
   |> resolve_pending_focus(~dynamics)
   |> settle(~run, ~dynamics, ~syntax, ~info_map)
   |> ProbePerform.maybe_reset_cursor;

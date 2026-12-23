@@ -261,11 +261,10 @@ let update_autoprobe =
       (anchors, add);
     };
   let prev_anchors = z.refractors.autoprobe_target;
-  let before = z.refractors.multis.ephemerals;
   /* An edit changed the anchor of the same code, rather than the caret or the
      mode choosing other code: the old anchor is gone, or lies in the new one.
      This can be long after the edit, when statics are refreshed, so its lines
-     only join the edit's request (new_lines_join_request). */
+     only join the edit's request (ProbePerform.new_lines_join_request). */
   let same_code =
     switch (prev_anchors, current_anchors) {
     | ([prev, ..._], [current, ..._]) =>
@@ -288,28 +287,22 @@ let update_autoprobe =
   if (List.equal(Id.equal, current_anchors, prev_anchors) && anchors_intact) {
     z;
   } else {
-    /* drill=false to match how they were added. */
-    let z =
-      List.fold_left(
-        ~f=
-          (z, old_id) =>
-            ProbePerform.rm_multi(
-              ~drill=false,
-              ~syntax,
-              ~info_map,
-              old_id,
-              z,
-            ),
-        ~init=z,
-        prev_anchors,
+    /* The old anchors go without ProbePerform.rm_multi: the user removes no
+       probe here, so the focus, the pin and each line's own state stay. */
+    let without_prev =
+      Zipper.update_refractors(z, r =>
+        {
+          ...r,
+          multis: {
+            ...r.multis,
+            ids:
+              Id.Map.filter_keys(r.multis.ids, ~f=id =>
+                !List.mem(prev_anchors, id, ~equal=Id.equal)
+              ),
+          },
+        }
       );
-
-    /* Regenerate ephemerals: rm_multi(~drill=false) drops only the anchor id, not its expanded ephemerals; without this they'd persist a frame when transitioning to no-def. */
-    let z = ProbePerform.add_ids_from_multi_term(~syntax, ~info_map, z);
-
-    let z =
-      add_new(~set_pending_cursor=!same_code, z)
-      |> ProbePerform.new_lines_join_request(~syntax, ~before);
+    let z = add_new(~set_pending_cursor=!same_code, without_prev);
     Zipper.update_refractors(z, r =>
       {
         ...r,

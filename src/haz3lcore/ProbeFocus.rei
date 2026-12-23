@@ -8,23 +8,14 @@ let resolve_pending_probe_cursor:
     Zipper.t
   ) =>
   Zipper.t;
-/* Drops a pin and a focus whose calls have no sample in a finished run, and
-   resolves focus requests; none of it while the run is Unsettled, when the
-   dynamics are not the current program's. */
-let settle:
-  (
-    ~run: Language.Dynamics.run,
-    ~dynamics: Language.Dynamics.Map.t,
-    ~syntax: CachedSyntax.t,
-    ~info_map: Language.Statics.Map.t,
-    Zipper.t
-  ) =>
-  Zipper.t;
 /* Drops a pin whose call has no sample in these dynamics, which must be a
-   finished run's (see settle). */
+   finished run's (see THE LIFE OF A PIN). */
 let drop_dead_pin: (~dynamics: Language.Dynamics.Map.t, Zipper.t) => Zipper.t;
+/* Auto Probe's lines, unless it is Off; then the pin, the focus and requests,
+   each judged only by a run that can (THE LIFE OF ...). */
 let editor_effects:
   (
+    ~autoprobe_mode: AutoProbe.t,
     ~run: Language.Dynamics.run,
     ~syntax: CachedSyntax.t,
     ~info_map: Language.Statics.Map.t,
