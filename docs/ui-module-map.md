@@ -8,11 +8,11 @@ changes.
 | UI feature | Rendering / view | State / update |
 | --- | --- | --- |
 | Page shell, top bar, mode switching | `src/web/app/Page.re`, `src/web/view/EditorModeView.re`, `src/web/view/NutMenu.re` | `src/web/app/Page.re` |
-| Scratch mode | `src/web/view/ScratchMode.re` | `src/web/app/editors/EditorMode.re` |
-| Code exercise mode | `src/web/view/CodeExerciseMode.re` | `src/web/app/editors/EditorMode.re` |
-| Tutorial mode | `src/web/view/TutorialMode.re` | `src/web/app/editors/EditorMode.re` |
-| Theorem exercise mode | `src/web/view/TheoremExerciseMode.re` | `src/web/app/editors/EditorMode.re` |
-| Derivation exercise mode | `src/web/view/DerivationExerciseMode.re` | `src/web/app/editors/EditorMode.re` |
+| Scratch mode | `src/web/view/ScratchMode.re` | `src/web/view/ScratchMode.re` |
+| Code exercise mode | `src/web/view/CodeExerciseMode.re` | `src/web/view/CodeExerciseMode.re` |
+| Tutorial mode | `src/web/view/TutorialMode.re` | `src/web/view/TutorialMode.re` |
+| Theorem exercise mode | `src/web/view/TheoremExerciseMode.re` | `src/web/view/TheoremExerciseMode.re` |
+| Derivation exercise mode | `src/web/view/DerivationExerciseMode.re` | `src/web/view/DerivationExerciseMode.re` |
 | Code editor input and rendering | `src/web/app/editors/code/CodeEditable.re`, `src/web/app/editors/code/Code.re`, `src/web/app/editors/code/CodeWithStatics.re` | `src/web/app/editors/code/CodeEditable.re`, `src/web/app/editors/code/Code.re` |
 | Code editor context menu | `src/web/app/editors/code/ContextMenu.re` | `src/web/app/editors/code/ContextMenu.re` |
 | Editor decorations (carets, holes, highlights) | `src/web/app/editors/decoration/` | `src/web/app/editors/decoration/` |
@@ -28,5 +28,5 @@ changes.
 | Keyboard shortcuts | `src/web/Keyboard.re` | `src/web/Keyboard.re`, `src/web/app/input/ShortcutAction.re` |
 | Contextual actions | `src/web/app/input/ContextualAction.re` | `src/web/app/input/ContextualAction.re` |
 | Command palette | `src/web/NinjaKeys.re` | `src/web/NinjaKeys.re` |
-| Settings modal | `src/web/app/editors/SettingsModal.re` | `src/web/app/editors/SettingsModal.re` |
-| AI assistant | `src/web/view/agentView/AgentView.re`, `src/web/view/agentView/ChatView.re`, `src/web/view/agentView/WorkbenchView.re` | `src/web/view/agentView/` |
+| Settings modal | `src/web/app/editors/SettingsModal.re` | `src/web/Settings.re` |
+| AI assistant | `src/web/view/agentView/AgentView.re`, `src/web/view/agentView/ChatView.re`, `src/web/view/agentView/WorkbenchView.re` | `src/web/view/agentView/`, `src/web/view/agentCore/AgentModel.re`, `src/web/view/agentCore/AgentUpdate.re` |
