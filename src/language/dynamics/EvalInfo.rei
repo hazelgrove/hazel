@@ -1,7 +1,7 @@
+/* The probe targets inside an expression of the program, and what the samples
+   there capture */
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type probe_targets =
-  | ProbeAll
-  | ProbeTargets(SubexpProbeTargets.t);
+type probe_targets;
 let equal_probe_targets: (probe_targets, probe_targets) => bool;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
@@ -24,12 +24,6 @@ let of_targets: Sample.targets => t;
 /* The eval info of `program`, the program to evaluate, from the info map of
    the statics that elaborated it. The one place that says which term each id
    stands for. An id that is not in `program`, or that two different
-   expressions of it share, has no entry. */
+   expressions of it share, has no entry. `targets` are the ids to sample. */
 let of_info_map:
-  (
-    ~probe_all: bool,
-    ~targets: Sample.targets,
-    ~program: Exp.t,
-    StaticsBase.Map.t
-  ) =>
-  t;
+  (~targets: Sample.targets, ~program: Exp.t, StaticsBase.Map.t) => t;

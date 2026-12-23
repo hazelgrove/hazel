@@ -284,7 +284,6 @@ module Update = {
      * entries contain OCaml closures. */
     let eval_info_map =
       EvalInfo.of_info_map(
-        ~probe_all=Calc.get_value(settings).probe_all,
         ~targets=Calc.get_value(targets),
         ~program=statics.elaborated,
         statics.info_map,

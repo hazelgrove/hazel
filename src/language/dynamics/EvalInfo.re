@@ -1,19 +1,12 @@
 open Util;
 
-/* Witness for incremental-eval cache invalidation when probing changes.
- * `ProbeAll` means every probeable subexpression is targeted (settings.probe_all). */
+/* The probe targets inside an expression of the program, itself included,
+   each with what a sample there captures: what a reused result has samples
+   of. With every probe on (settings.probe_all) these are nearly all its ids. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type probe_targets =
-  | ProbeAll
-  | ProbeTargets(SubexpProbeTargets.t);
+type probe_targets = MerkleSet.t((Id.t, Sample.capture_spec));
 
-let equal_probe_targets = (a: probe_targets, b: probe_targets): bool =>
-  switch (a, b) {
-  | (ProbeAll, ProbeAll) => true
-  | (ProbeTargets(a), ProbeTargets(b)) => SubexpProbeTargets.equal(a, b)
-  | (ProbeAll, ProbeTargets(_))
-  | (ProbeTargets(_), ProbeAll) => false
-  };
+let equal_probe_targets: (probe_targets, probe_targets) => bool = MerkleSet.equal;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
@@ -58,71 +51,93 @@ let of_targets = (targets: Sample.targets): t => {
   targets,
 };
 
+/* The probe targets inside each expression of `program`, by its id, from the
+   ids that `program` has. Not from the statics of what the user wrote: a probed
+   expression can be missing here, as relabeling a tuple gives its fields new
+   ids. Terms are compared without their ids, so this is what tells that one is
+   back. None at an id that expressions with different targets share. */
+let probe_targets_in =
+    (~targets: Sample.targets, program: Exp.t)
+    : Id.Map.t(option(probe_targets)) => {
+  let found = ref(Id.Map.empty);
+  /* The targets found so far in the term being walked. */
+  let inside = ref(MerkleSet.empty);
+  let walk = (id, continue, t) => {
+    let outside = inside^;
+    inside := MerkleSet.empty;
+    let t = continue(t);
+    switch (Id.Map.find(targets, id)) {
+    | Some(spec) =>
+      inside := MerkleSet.union(MerkleSet.singleton((id, spec)), inside^)
+    | None => ()
+    };
+    let here = inside^;
+    inside := MerkleSet.union(outside, here);
+    (here, t);
+  };
+  let f_exp = (continue, e: Exp.t) => {
+    let id = Exp.rep_id(e);
+    let (here, e) = walk(id, continue, e);
+    let data =
+      switch (Id.Map.find(found^, id)) {
+      | None => Some(here)
+      | Some(Some(other)) when equal_probe_targets(other, here) =>
+        Some(other)
+      | Some(Some(_) | None) => None
+      };
+    found := Id.Map.set(found^, ~key=id, ~data);
+    e;
+  };
+  let f_pat = (continue, p: Pat.t) =>
+    snd(walk(Pat.rep_id(p), continue, p));
+  ignore(Exp.map_term(~f_exp, ~f_pat, program));
+  found^;
+};
+
 let of_info_map =
-    (
-      ~probe_all: bool,
-      ~targets: Sample.targets,
-      ~program: Exp.t,
-      info_map: StaticsBase.Map.t,
-    )
+    (~targets: Sample.targets, ~program: Exp.t, info_map: StaticsBase.Map.t)
     : t => {
   /* None at an id that two different expressions share: no one term is
      evaluated there. */
-  let entries: ref(Id.Map.t(option((Exp.t, String.Set.t, Info.exp)))) =
+  let terms: ref(Id.Map.t(option((Exp.t, String.Set.t)))) =
     ref(Id.Map.empty);
   Exp.iter_with_free_vars(
     program,
     ~f=(program_term, names) => {
       let id = Exp.rep_id(program_term);
-      switch (StaticsBase.Map.lookup_exp(id, info_map)) {
-      | None => ()
-      | Some(info) =>
-        let entry =
-          switch (Id.Map.find(entries^, id)) {
-          | None => Some((program_term, names, info))
-          | Some(Some((other, _, _)) as entry)
-              when Exp.fast_equal_with_annotations(other, program_term) => entry
+      if (Option.is_some(StaticsBase.Map.lookup_exp(id, info_map))) {
+        let data =
+          switch (Id.Map.find(terms^, id)) {
+          | None => Some((program_term, names))
+          | Some(Some((other, _)) as term)
+              when Exp.fast_equal_with_annotations(other, program_term) => term
           | Some(Some(_) | None) => None
           };
-        entries := Id.Map.set(entries^, ~key=id, ~data=entry);
+        terms := Id.Map.set(terms^, ~key=id, ~data);
       };
     },
   );
-  /* A probed expression can be missing from the program: relabeling a tuple
-     gives its fields new ids. Terms are compared without their ids, so
-     whether it is there has to be part of what is compared, or a result
-     without its sample is reused where it is back. */
-  let missing_targets =
-    Id.Map.fold(
-      targets,
-      ~init=SubexpProbeTargets.empty,
-      ~f=(~key as id, ~data as _, missing) => {
-        let is_missing =
-          Option.is_some(StaticsBase.Map.lookup_exp(id, info_map))
-          && !Id.Map.mem(entries^, id);
-        SubexpProbeTargets.add_self(~is_probed=is_missing, id, missing);
-      },
-    );
+  /* [PERF] Mostly there are no probes, and so no second walk. */
+  let probe_targets_at =
+    if (Id.Map.is_empty(targets)) {
+      _ => Some(MerkleSet.empty);
+    } else {
+      let found = probe_targets_in(~targets, program);
+      id => Option.join(Id.Map.find(found, id));
+    };
   {
     statics:
-      Id.Map.filter_map(
-        entries^,
-        ~f=
-          Option.map(~f=((program_term, names, info: Info.exp)) =>
-            {
-              program_term,
-              free_vars: Set.to_list(names),
-              probe_targets:
-                probe_all
-                  ? ProbeAll
-                  : ProbeTargets(
-                      SubexpProbeTargets.union_all([
-                        missing_targets,
-                        info.probe_targets,
-                      ]),
-                    ),
-            }
-          ),
+      Id.Map.filter_mapi(terms^, ~f=(~key as id, ~data as term) =>
+        Option.map2(
+          term,
+          probe_targets_at(id),
+          ~f=((program_term, names), probe_targets) =>
+          {
+            program_term,
+            free_vars: Set.to_list(names),
+            probe_targets,
+          }
+        )
       ),
     targets,
   };
