@@ -207,7 +207,9 @@ It holds steps and nodes for:
 
 It also counts the tiles the editor remolds (`Segment.tiles_remolded`) while
 typing in an unfinished form and while closing one, which must not grow with the
-code around it, and while the caret moves, which remolds none.
+code around it, and while the caret moves, which remolds none. And it counts the
+pieces that `Segment.rescan` searches (`Segment.pieces_searched`) at a key after
+many unfinished forms, which must grow with their number and not its square.
 
 Each budget is a ratchet, and the failure message says which way it tripped:
 

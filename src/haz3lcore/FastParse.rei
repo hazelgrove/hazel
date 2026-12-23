@@ -5,6 +5,8 @@ type tok = {
   text: string,
 };
 type materialize = (string, Segment.t) => option(Piece.t);
+/* Whether two float tokens spell the same float */
+let float_equal_toks: (string, string) => bool;
 type parsed = {
   segment: Segment.t,
   refractors: list((Util.Id.t, string)),
