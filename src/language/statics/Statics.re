@@ -310,7 +310,13 @@ and uexp_to_info_map =
       )
       : (Info.exp, Exp.t, Map.t) => {
     let mismatch =
-      expectation_mismatch_mark(~coercible, ~written_size?, ctx, ana, elab_syn_ty);
+      expectation_mismatch_mark(
+        ~coercible,
+        ~written_size?,
+        ctx,
+        ana,
+        elab_syn_ty,
+      );
     let marks =
       switch (mismatch) {
       | None => marks
@@ -323,7 +329,9 @@ and uexp_to_info_map =
       Option.value_or_thunk(message, ~default=() =>
         Typ.is_syn_switch(ana)
           ? Message.Exp(Default)
-          : Message.Exp(Common(syn_ana_ok_common(~coercible, ctx, ana, syn_ty)))
+          : Message.Exp(
+              Common(syn_ana_ok_common(~coercible, ctx, ana, syn_ty)),
+            )
       );
     /* The rule's elab syn type, unless it fails ana (marked here): then ana,
        so the failure goes no further up, and the elaboration is ascribed
@@ -506,7 +514,8 @@ and uexp_to_info_map =
        is_rec, and so the elaboration (requires_fixf in let_finish), is
        unchanged. The probe starts from an empty info map, so that its map
        holds exactly the infos it added. */
-    let probe = lazy(go(~ctx=p_syn.ctx, ~ana=def_ana, ~coercible=true, def, Map.empty));
+    let probe =
+      lazy(go(~ctx=p_syn.ctx, ~ana=def_ana, ~coercible=true, def, Map.empty));
     let is_rec =
       fn_shaped
       && {
@@ -588,7 +597,8 @@ and uexp_to_info_map =
              final analysis. */
           (def, def_elab, def_base.elab_syn_ty, m)
         | None =>
-          let (def_base2, _, _) = go(~ctx=def_ctx, ~ana=def_ana, ~coercible=true, def, m);
+          let (def_base2, _, _) =
+            go(~ctx=def_ctx, ~ana=def_ana, ~coercible=true, def, m);
           let ana_ty_fn = ((ty_fn1, ty_fn2), ty_p) =>
             Typ.is_syn_switch(ty_p) && !Typ.equal(ty_fn1, ty_fn2)
               ? ty_fn1 : ty_p;
@@ -614,7 +624,8 @@ and uexp_to_info_map =
                 def_ana,
               )
             };
-          let (def, def_elab, m) = go(~ctx=def_ctx, ~ana, ~coercible=true, def, m);
+          let (def, def_elab, m) =
+            go(~ctx=def_ctx, ~ana, ~coercible=true, def, m);
           /* The pattern is bound at the definition's type with the pattern at
              its own type; the analysis under the recursive binding places the
              definition's marks and elaborates it. */

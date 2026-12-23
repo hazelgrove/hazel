@@ -3191,9 +3191,9 @@ let rec coercion = (ctx: Ctx.t, ~from: t, ~to_: t): option(t) =>
     ) {
     | (Parens(f), _) => coercion(ctx, ~from=f, ~to_)
     | (_, Parens(t)) => coercion(ctx, ~from, ~to_=t)
-    | (TupLabel({term: ExplicitNonlabel, _}, f), _) =>
+    | (TupLabel({ term: ExplicitNonlabel, _ }, f), _) =>
       coercion(ctx, ~from=f, ~to_)
-    | (_, TupLabel({term: ExplicitNonlabel, _}, t)) =>
+    | (_, TupLabel({ term: ExplicitNonlabel, _ }, t)) =>
       coercion(ctx, ~from, ~to_=t)
     | (Sig(Closed(f)), Sig(Closed(t))) =>
       sig_sub(ctx, ~from=f, ~to_=t) ? Some(to_) : None

@@ -668,7 +668,13 @@ let syn_ana_ok_common =
 };
 
 let expectation_mismatch_mark =
-    (~coercible=false, ~written_size=?, ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t)
+    (
+      ~coercible=false,
+      ~written_size=?,
+      ctx: Ctx.t,
+      ana: Typ.t,
+      elab_syn_ty: Typ.t,
+    )
     : option(Mark.t) => {
   let ana' = ana_skip_explicit_nonlabel(ana);
   let syn' = ana_skip_explicit_nonlabel(elab_syn_ty);
