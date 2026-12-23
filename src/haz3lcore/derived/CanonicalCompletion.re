@@ -886,9 +886,10 @@ let insert_openers =
          (at, idx, leading_shards(t), t.id, act)
        );
   let absorbed = ref([]);
-  let rec splice = (i, ps, sched) =>
+  /* [acc] is the result so far, reversed: a tail call for each piece */
+  let rec splice = (acc, i, ps, sched) =>
     switch (sched) {
-    | [] => ps
+    | [] => List.rev_append(acc, ps)
     | [(at, _, openers, tid, act), ...rest] when at == i =>
       switch (act) {
       | ReplaceJunction
@@ -908,19 +909,24 @@ let insert_openers =
             ReplaceWitness({ debris: Some(_), _ }),
             [_, Piece.Grout({ shape: Concave, _ }), ...ptl],
           ) =>
-          openers @ splice(i + 2, ptl, rest)
-        | (_, [_, ...ptl]) => openers @ splice(i + 1, ptl, rest)
-        | (_, []) => openers @ splice(i, ps, rest)
+          splice(List.rev_append(openers, acc), i + 2, ptl, rest)
+        | (_, [_, ...ptl]) =>
+          splice(List.rev_append(openers, acc), i + 1, ptl, rest)
+        | (_, []) => splice(List.rev_append(openers, acc), i, ps, rest)
         };
-      | Splice => openers @ splice(i, ps, rest)
+      | Splice => splice(List.rev_append(openers, acc), i, ps, rest)
       }
     | _ =>
       switch (ps) {
-      | [] => List.concat_map(~f=((_, _, o, _, _)) => o, sched)
-      | [p, ...ptl] => [p, ...splice(i + 1, ptl, sched)]
+      | [] =>
+        List.rev_append(
+          acc,
+          List.concat_map(~f=((_, _, o, _, _)) => o, sched),
+        )
+      | [p, ...ptl] => splice([p, ...acc], i + 1, ptl, sched)
       }
     };
-  let seg = splice(0, subseg, scheduled);
+  let seg = splice([], 0, subseg, scheduled);
   (seg, absorbed^);
 };
 
@@ -1318,17 +1324,18 @@ let splice_at_indices =
     (seg: Segment.t, inserts: list((int, Piece.t))): Segment.t => {
   let sorted =
     List.sort(~compare=((a, _), (b, _)) => compare(a, b), inserts);
-  let rec go = (i, ps, sched) =>
+  let rec go = (acc, i, ps, sched) =>
     switch (sched) {
-    | [] => ps
-    | [(at, piece), ...rest] when at == i => [piece, ...go(i, ps, rest)]
+    | [] => List.rev_append(acc, ps)
+    | [(at, piece), ...rest] when at == i =>
+      go([piece, ...acc], i, ps, rest)
     | _ =>
       switch (ps) {
-      | [] => List.map(~f=snd, sched)
-      | [p, ...ptl] => [p, ...go(i + 1, ptl, sched)]
+      | [] => List.rev_append(acc, List.map(~f=snd, sched))
+      | [p, ...ptl] => go([p, ...acc], i + 1, ptl, sched)
       }
     };
-  go(0, seg, sorted);
+  go([], 0, seg, sorted);
 };
 
 let case_wrap_shards = (id: Id.t): (Piece.t, Piece.t) => {
