@@ -72,6 +72,153 @@ let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool => {
   };
 };
 
+/* Whether a cast to `last` after a cast to `first` gives a list an element
+   type that one cast to their meet would not. A list's element type is what
+   its elements were last cast to, so it does where `last` has a list of less:
+   `([] : [Int]) : [?]` is a list of `?`, and `[] : [Int]` is not. A `?` leaves
+   a list as it is. A function's argument goes through the casts the other way
+   round. The two types are consistent. Where the answer is not plain it is
+   yes: casts taken one by one are always right. */
+let rec overrides = (~first: Typ.t, ~last: Typ.t): bool =>
+  !Typ.fast_equal(first, last)
+  && (
+    switch (Typ.term_of(first), Typ.term_of(last)) {
+    | (Unknown(_), _)
+    | (_, Unknown(_)) => false
+    | (List(a), List(b)) =>
+      !Typ.is_more_precise(Ctx.empty, b, a) || overrides(~first=a, ~last=b)
+    | (Arrow(a1, r1), Arrow(a2, r2)) =>
+      overrides(~first=a2, ~last=a1) || overrides(~first=r1, ~last=r2)
+    | (Prod(tys1), Prod(tys2)) when List.length(tys1) == List.length(tys2) =>
+      List.exists2_exn(tys1, tys2, ~f=(first, last) =>
+        overrides(~first, ~last)
+      )
+    | (TupLabel(_, first), TupLabel(_, last))
+    | (Rec(_, first), Rec(_, last))
+    | (Poly(_, first), Poly(_, last)) => overrides(~first, ~last)
+    | (Sum(m1), Sum(m2)) =>
+      List.exists(m1, ~f=entry =>
+        switch (entry) {
+        | ConstructorMap.Variant(name, _, Some(first)) =>
+          switch (ConstructorMap.get_entry(name, m2)) {
+          | Some(Some(last)) => overrides(~first, ~last)
+          | Some(None)
+          | None => false
+          }
+        | Variant(_, _, None)
+        | BadEntry(_) => false
+        }
+      )
+    /* Consistent, so a recursive type's unrolling has the other's form. */
+    | (Rec(_), _) =>
+      Option.for_all(Typ.unroll(first), ~f=first => overrides(~first, ~last))
+    | (_, Rec(_)) =>
+      Option.for_all(Typ.unroll(last), ~f=last => overrides(~first, ~last))
+    /* Bound by the two types' binders, or equal: neither holds a list. */
+    | (Var(_), Var(_))
+    | (Atom(_), Atom(_)) => false
+    | _ => true
+    }
+  );
+
+/* The meet of two casts in a row. A self-loop has none. */
+let meet_of_casts = (t1: Typ.t, t2: Typ.t): option(Typ.t) =>
+  if (Typ.fast_equal(t1, t2)) {
+    Some(t2);
+  } else {
+    let* _ = Typ.unroll(t1);
+    let* _ = Typ.unroll(t2);
+    Typ.meet(Ctx.empty, t1, t2);
+  };
+
+/* `d` under one more cast, where `d` is not evaluated yet and may be never:
+   the body and the parameter of a function that is cast. Casts that are one
+   become one; of others in a row, a type is kept only where it is first and
+   where it is last, since what it checks between the two is checked, and
+   what it says of a list's elements is said again. So however often a
+   function is cast, it holds no more than two casts to each type.
+   `split` takes the outermost cast off; `recast(d, d', t)` is `d`, a cast,
+   with another operand and type, and `d`'s id, which a probe may be on.
+   `inner_first` is the order in which the casts apply: a parameter's go from
+   the outside in. */
+let add_cast =
+    (
+      ~split: 'd => option(('d, Typ.t)),
+      ~cast: ('d, Typ.t) => 'd,
+      ~recast: ('d, 'd, Typ.t) => 'd,
+      ~inner_first: bool,
+      d: 'd,
+      t: Typ.t,
+    )
+    : 'd => {
+  let rec has = (t, d) =>
+    switch (split(d)) {
+    | Some((d, t')) => Typ.fast_equal(t', t) || has(t, d)
+    | None => false
+    };
+  let rec without_middle = (t, d) =>
+    switch (split(d)) {
+    | Some((d', t')) when has(t, d') =>
+      let rest = without_middle(t, d');
+      Typ.fast_equal(t', t) ? rest : recast(d, rest, t');
+    | Some(_)
+    | None => d
+    };
+  let apart = () => cast(without_middle(t, d), t);
+  switch (split(d)) {
+  | Some((d', t')) =>
+    let (first, last) = inner_first ? (t', t) : (t, t');
+    switch (meet_of_casts(t', t)) {
+    | Some(met) when !overrides(~first, ~last) =>
+      recast(d, without_middle(met, d'), met)
+    | Some(_)
+    | None => apart()
+    };
+  | None => apart()
+  };
+};
+
+let add_cast_exp: (DHExp.t, Typ.t) => DHExp.t =
+  add_cast(
+    ~split=
+      d =>
+        switch (DHExp.term_of(d)) {
+        | Asc(d, t) => Some((d, t))
+        | _ => None
+        },
+    ~cast=(d, t) => Asc(d, t) |> DHExp.fresh,
+    ~recast=
+      (d, d', t) =>
+        IdTagged.fast_copy(DHExp.rep_id(d), Asc(d', t) |> DHExp.fresh),
+    ~inner_first=true,
+  );
+
+let add_cast_pat: (DHPat.t, Typ.t) => DHPat.t =
+  add_cast(
+    ~split=
+      p =>
+        switch (DHPat.term_of(p)) {
+        | Asc(p, t) => Some((p, t))
+        | _ => None
+        },
+    ~cast=IdTagged.FreshGrammar.Pat.asc,
+    ~recast=
+      (p, p', t) =>
+        IdTagged.fast_copy(
+          DHPat.rep_id(p),
+          IdTagged.FreshGrammar.Pat.asc(p', t),
+        ),
+    ~inner_first=false,
+  );
+
+/* What `d`, stuck under casts, was before it was cast on from `t`. */
+let rec back_to = (t: Typ.t, d: DHExp.t): option(DHExp.t) =>
+  switch (DHExp.term_of(d)) {
+  | Asc(_, t') when Typ.fast_equal(t', t) => Some(d)
+  | Asc(d, _) => back_to(t, d)
+  | _ => None
+  };
+
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   let recur = (d: DHExp.t): DHExp.t =>
     if (recursive) {
@@ -84,15 +231,19 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     /* A self-loop ascribes nothing, so the ascription is stuck. */
     let* t_unrolled = Typ.unroll(t);
     switch (DHExp.term_of(e), Typ.term_of(t_unrolled)) {
-    /* Two casts are one where the outer type says all that the inner one
-       does. Otherwise the inner goes first: `([] : [Int]) : [?]` is a list
-       of `?`, and one cast to their meet would leave a list of `Int`. Unless
-       ~recursive, that is for the evaluator to do, which evaluates the
-       operand of a cast that is stuck here. */
+    /* What is cast to `?` stays as it is. */
+    | (_, Unknown(_)) => Some(e)
+    /* Two casts are one, to the meet of their types, unless the second gives
+       a list another element type than the meet's: then the first has to be
+       taken first. Unless ~recursive, that is for the evaluator to do, which
+       evaluates the operand of a cast that is stuck here. An operand that is
+       stuck for good has no elements to cast, so its casts are one after
+       all; and if their types do not meet, casting it back to a type it was
+       stuck at before gives it back as it was then. So a stuck value holds
+       no two casts to one type, and none in a row that agree. */
     | (Asc(e', t'), _) =>
-      let* t'_unrolled = Typ.unroll(t');
-      let* met = Typ.meet(Ctx.empty, t_unrolled, t'_unrolled);
-      if (Typ.fast_equal(met, t_unrolled)) {
+      let met = meet_of_casts(t', t);
+      let merged = met =>
         Some(
           recur(
             IdTagged.fast_copy(
@@ -101,11 +252,16 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
             ),
           ),
         );
-      } else if (recursive) {
-        let+ e = transition(~recursive, e);
-        recur(Asc(e, t) |> DHExp.fresh);
-      } else {
-        None;
+      switch (met) {
+      | Some(met) when !overrides(~first=t', ~last=t) => merged(met)
+      | Some(_)
+      | None when !recursive => None
+      | _ =>
+        switch (transition(~recursive, e), met) {
+        | (Some(e), _) => Some(recur(Asc(e, t) |> DHExp.fresh))
+        | (None, Some(met)) => merged(met)
+        | (None, None) => back_to(t, e')
+        }
       };
     | (_, Parens(t)) =>
       /* An impossible case: types are normalized before they come to
@@ -120,9 +276,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          IdTagged.FreshGrammar.(
-            Exp.(fn(Pat.(asc(p, t1)), asc(body, t2), closure_ty, name))
-          ),
+          Fun(add_cast_pat(p, t1), add_cast_exp(body, t2), closure_ty, name)
+          |> DHExp.fresh,
         ),
       )
     | (TupLabel({ term: ExplicitNonlabel, _ }, inner), _) =>
@@ -148,7 +303,6 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         : Some(
             IdTagged.fast_copy(DHExp.rep_id(e), Tuple(es') |> DHExp.fresh),
           );
-    | (_, Unknown(_)) => Some(e)
     | (Atom(value), Atom(typ)) =>
       switch (value, typ) {
       | (Int(_), Int)
@@ -194,11 +348,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          TypFun(
-            tp,
-            recur(Asc(body, Typ.subst(new_ty, tp', t')) |> DHExp.fresh),
-            name,
-          )
+          TypFun(tp, add_cast_exp(body, Typ.subst(new_ty, tp', t')), name)
           |> DHExp.fresh,
         ),
       );

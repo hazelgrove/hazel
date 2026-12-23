@@ -12,7 +12,8 @@ type ty =
   | Int
   | String
   | Hole
-  | List(ty);
+  | List(ty)
+  | Pair(ty, ty);
 
 let rec print_ty = (ty: ty): string =>
   switch (ty) {
@@ -20,15 +21,19 @@ let rec print_ty = (ty: ty): string =>
   | String => "String"
   | Hole => "?"
   | List(ty) => "[" ++ print_ty(ty) ++ "]"
+  | Pair(a, b) => "(" ++ print_ty(a) ++ ", " ++ print_ty(b) ++ ")"
   };
 
 let below = (n, rs) => Stdlib.Random.State.int(rs, n);
 
 let rec random_ty = (~depth=2, rs): ty =>
-  switch (below(depth == 0 ? 3 : 4, rs)) {
+  switch (below(depth == 0 ? 3 : 6, rs)) {
   | 0 => Int
   | 1 => String
   | 2 => Hole
+  | 3 =>
+    let part = () => random_ty(~depth=depth - 1, rs);
+    Pair(part(), part());
   | _ => List(random_ty(~depth=depth - 1, rs))
   };
 
@@ -39,6 +44,7 @@ let rec less = (ty: ty, rs): ty =>
     : (
       switch (ty) {
       | List(ty) => List(less(ty, rs))
+      | Pair(a, b) => Pair(less(a, rs), less(b, rs))
       | Int
       | String
       | Hole => ty
@@ -60,6 +66,9 @@ let rec exp = (~size: int, ty: ty, rs): string => {
   | Int => size == 0 ? "1" : any()
   | String => size == 0 ? "\"a\"" : any()
   | Hole => exp(~size, random_ty(~depth=1, rs), rs)
+  | Pair(a, b) =>
+    let sub = ty => exp(~size=max(0, size - 1), ty, rs);
+    size == 0 || below(2, rs) == 0 ? f("(%s, %s)", sub(a), sub(b)) : any();
   | List(elem) when size == 0 =>
     below(2, rs) == 0
       ? f("([] : %s)", print_ty(ty)) : f("[%s]", exp(~size=0, elem, rs))
@@ -127,6 +136,63 @@ let keeps_type = (src: string): bool => {
   };
 };
 
+/* The types of the casts in a row on `e`, outermost first. */
+let rec casts = (e: Exp.t): list(Typ.t) =>
+  switch (e.term) {
+  | Asc(e, ty) => [ty, ...casts(e)]
+  | _ => []
+  };
+/* The rows of two casts or more in `value`: a part's own row begins below it,
+   so the tail of a row is not one. */
+let rows = (value: Exp.t): list(list(Typ.t)) => {
+  let found = ref([]);
+  let rec skip = (e: Exp.t) =>
+    switch (e.term) {
+    | Asc(e, _) => skip(e)
+    | _ => e
+    };
+  let rec go = (e: Exp.t): Exp.t =>
+    TermBase.Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (casts(e)) {
+          | [_, _, ..._] as row =>
+            found := [row, ...found^];
+            go(skip(e));
+          | _ => continue(e)
+          },
+      e,
+    );
+  ignore(go(value): Exp.t);
+  found^;
+};
+
+/* A value sent through any casts, each of its type or behind `?`. */
+let cast_often = (rs): string => {
+  let operand =
+    switch (below(6, rs)) {
+    | 0 => "?"
+    | 1 => "(?)(1)"
+    | 2 => "1"
+    | 3 => "[]"
+    | 4 => "(1, [?])"
+    | _ => exp(~size=1, random_ty(rs), rs)
+    };
+  /* Few types, so that they come back. */
+  let tys = List.init(1 + below(3, rs), ~f=_ => random_ty(rs));
+  let often = List.init(1 + below(8, rs), ~f=_ => below(3, rs));
+  List.fold(
+    often,
+    ~init=operand,
+    ~f=(e, i) => {
+      let ty = print_ty(List.nth_exn(tys, i % List.length(tys)));
+      below(2, rs) == 0
+        ? Printf.sprintf("((%s : %s) : ?)", e, ty)
+        : Printf.sprintf("(fun (x : %s) -> (x : ?))(%s : ?)", ty, e);
+    },
+  );
+};
+
 let random = (~speed_level, ~count, name) =>
   QCheck_alcotest.to_alcotest(
     ~speed_level,
@@ -140,6 +206,44 @@ let random = (~speed_level, ~count, name) =>
         ~print=Fn.id,
       ),
       keeps_type,
+    ),
+  );
+
+/* A row on a value holds a type once, and no two casts in a row that agree:
+   those are one. */
+let short_rows = (src: string): bool => {
+  let (_, elab) =
+    StandaloneProgram.statics_and_elab(
+      Test_Evaluator_Prelude.parse_exp(src),
+    );
+  let rec apart = (row: list(Typ.t)) =>
+    switch (row) {
+    | [a, ...[b, ..._] as rest] =>
+      !Typ.is_consistent(Ctx.empty, a, b)
+      && !List.mem(rest, a, ~equal=Typ.fast_equal)
+      && apart(rest)
+    | [_]
+    | [] => true
+    };
+  rows(Test_Evaluator_Prelude.evaluate(elab))
+  |> List.for_all(~f=row =>
+       apart(row)
+       || QCheck.Test.fail_reportf(
+            "%s\nholds the casts: %s",
+            src,
+            String.concat(~sep=", ", List.map(row, ~f=Typ.pretty_print)),
+          )
+     );
+};
+
+let random_casts = (~speed_level, ~count, name) =>
+  QCheck_alcotest.to_alcotest(
+    ~speed_level,
+    QCheck.Test.make(
+      ~name,
+      ~count,
+      QCheck.make(cast_often, ~print=Fn.id),
+      short_rows,
     ),
   );
 
@@ -170,6 +274,8 @@ let tests = (
     one("case enumerate([1]) | _ :: xs => xs | [] => [] end"),
     one("remove_assoc([], 1)"),
     one({|case string_split("", "a") | _ :: xs => xs | [] => [] end|}),
+    random_casts(~speed_level=`Quick, ~count=300, "random casts in a row"),
+    random_casts(~speed_level=`Slow, ~count=2000, "random casts, more"),
     random(~speed_level=`Quick, ~count=100, "a random list"),
     random(~speed_level=`Slow, ~count=2000, "a random list, more"),
   ],

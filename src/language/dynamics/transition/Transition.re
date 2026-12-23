@@ -1275,8 +1275,12 @@ module Transition = (EV: EV_MODE) => {
       | None =>
         let. _ = otherwise(env, d => Asc(d, t) |> rewrap)
         and. d' = req_final(req(env), d => Asc(d, t) |> wrap_ctx, d');
-        switch (Ascriptions.transition(Asc(d', t) |> rewrap)) {
-        | Some(_) =>
+        /* ~recursive, since the operand is evaluated: a cast in it is stuck
+           for good. */
+        switch (
+          Ascriptions.transition(~recursive=true, Asc(d', t) |> rewrap)
+        ) {
+        | Some(d'') =>
           /* Use transition_multiple to fully resolve all Asc layers in one
            * step, and is_value: true to prevent re-evaluation. This is critical
            * because d' was already fully evaluated by req_final above — probes
@@ -1285,7 +1289,7 @@ module Transition = (EV: EV_MODE) => {
            * probe targets a second time with a different (shorter) call_stack,
            * producing duplicate samples that bypass dedup. */
           Step({
-            expr: Ascriptions.transition_multiple(Asc(d', t) |> rewrap),
+            expr: Ascriptions.transition_multiple(d''),
             side_effects: [],
             kind: Ascription,
             is_value: true,
