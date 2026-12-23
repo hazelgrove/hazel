@@ -3159,20 +3159,12 @@ and uexp_to_info_map =
           m,
         ) =
           go(~ctx=a.ctx_scope, ~ana, body, m);
-        /* Make sure types don't escape their scope: elaboration drops the
-           alias, so neither its type nor its elaborated body may mention it.
-           Left in the body, a mention would read as whatever binds the name
-           where the body ends up. */
-        let ty_escape = Typ.subst(decl.typ, decl.binder, ty_body);
+        /* Elaboration drops the alias. The body's elaboration names it
+           nowhere, its types being written out (embedded_typ); the types the
+           body synthesizes may, and must not leave the alias's scope so. */
         add(
-          ~elab_term=
-            DHExp.ty_subst(
-              ~into_closures=false,
-              decl.typ,
-              decl.binder,
-              body_elab,
-            ),
-          ~elab_syn_ty=ty_escape,
+          ~elab_term=body_elab,
+          ~elab_syn_ty=Typ.subst(decl.typ, decl.binder, ty_body),
           ~syn_ty=Typ.subst(decl.typ, decl.binder, syn_ty_body),
           ~marks=[],
           ~co_ctx,

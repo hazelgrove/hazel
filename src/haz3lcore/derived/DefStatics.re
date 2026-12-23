@@ -686,19 +686,7 @@ let summarize =
           ): Exp.term
         ),
       })
-    | (None, Some(h), Some(below)) =>
-      let below =
-        switch (split_body(it.d_node)) {
-        | Some((_, _, Aliases)) =>
-          switch (alias_of(it)) {
-          | Some((def, binder)) =>
-            DHExp.ty_subst(~into_closures=false, def, binder, below)
-          | None => below
-          }
-        | Some((_, _, Binds | Plain))
-        | None => below
-        };
-      Exp.graft_spine(h, below, it.d_elab);
+    | (None, Some(h), Some(below)) => Exp.graft_spine(h, below, it.d_elab)
     | (None, None, _) => Some(it.d_elab)
     | (None, Some(_), None) => None
     };

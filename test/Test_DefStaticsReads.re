@@ -480,6 +480,15 @@ let poison_is_found = () => {
 
 exception Differs(string);
 
+/* the aliases a program's elaboration names: none, as elaboration writes its
+   types out. A name bound nowhere has no site */
+let named_aliases = (t: DefStatics.t): list(string) =>
+  Option.value_map(t.program_elab, ~default=[], ~f=elab =>
+    EmbeddedTypes.unresolved(elab)
+    |> List.filter(~f=x => Option.is_some(TyVar.site(x)))
+    |> List.map(~f=x => "the elaboration names " ++ TyVar.written(x))
+  );
+
 let session = (~edits, ~poison, seed): unit => {
   let r = Random.State.make([|seed|]);
   let compare_to_fresh = (~prev=?, was, p: EditSession.program) => {
@@ -488,6 +497,7 @@ let session = (~edits, ~poison, seed): unit => {
       switch (
         DefStaticsCheck.delta_diffs(~settings, ~prev?, t)
         @ DefStaticsCheck.divergences(~settings, ~cold=false, t)
+        @ named_aliases(t)
       ) {
       | [] => []
       | diffs => List.take(diffs, 6)
