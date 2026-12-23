@@ -1,0 +1,280 @@
+# ADVENT OF PROOF 2026, Q9: (MEMORY) SAFETY FIRST! #
+# Problem by Izzy Gupta, University of Edinburgh, for TypeSig's #
+# Advent of Proof 2026: https://typesig.tardis.ac/aop-2026/ #
+
+# A store tags each address u(p) unique or aliased, and may hold a #
+# reference r(m) from one address to another. The store is unique when #
+# no two addresses refer to the same unique-tagged address: #
+#   forall a -> forall b -> forall p -> #
+#     u(p) == Unique ==> r(a) == Ptr(p) ==> r(b) == Ptr(p) ==> a == b #
+type Tag = + Unique + Aliased in
+type Ref = + Null + Ptr(Int) in
+
+let update = fun (f, m, v) -> fun n -> if m == n then v else f(n) in
+
+theorem update_hit = forall f -> forall k: Int -> forall v -> forall j: Int ->
+  (k == j) == true ==> update(f, k, v)(j) == v proof
+  assume same = (k == j) == true =>
+  evaluate;
+  at k == j do rewrite same end end;
+  evaluate;
+  rewrite refl end
+in
+
+theorem update_miss = forall f -> forall k: Int -> forall v -> forall j: Int ->
+  (k == j) == false ==> update(f, k, v)(j) == f(j) proof
+  assume other = (k == j) == false =>
+  evaluate;
+  at k == j do rewrite other end end;
+  evaluate;
+  rewrite refl end
+in
+
+# Challenges #
+
+# Turning a cell aliased keeps the store unique #
+theorem alias_unique = forall u: (Int -> Tag) -> forall r: (Int -> Ref) -> forall m: Int ->
+  (forall a: Int -> forall b: Int -> forall p: Int ->
+    u(p) == Unique ==> r(a) == Ptr(p) ==> r(b) == Ptr(p) ==> a == b) ==>
+  forall a: Int -> forall b: Int -> forall p: Int ->
+    update(u, m, Aliased)(p) == Unique ==> r(a) == Ptr(p) ==> r(b) == Ptr(p) ==> a == b proof
+  assume uniq = forall a: Int -> forall b: Int -> forall p: Int ->
+    u(p) == Unique ==> r(a) == Ptr(p) ==> r(b) == Ptr(p) ==> a == b =>
+  forall a => forall b => forall p =>
+  assume tag = update(u, m, Aliased)(p) == Unique =>
+  assume to_a = r(a) == Ptr(p) =>
+  assume to_b = r(b) == Ptr(p) =>
+  cases m == p
+  | true =>
+    have aliased = update(u, m, Aliased)(p) == Aliased proof
+      at update(u, m, Aliased)(p) do rewrite update_hit end end; rewrite refl end =>
+    revert tag =>
+    at update(u, m, Aliased)(p) do rewrite aliased end end;
+    at Aliased == Unique do step end;
+    rewrite false_impl end
+  | false =>
+    have old = update(u, m, Aliased)(p) == u(p) proof
+      at update(u, m, Aliased)(p) do rewrite update_miss end end; rewrite refl end =>
+    have unique = u(p) == Unique proof
+      at u(p) do rewriteleft old end end; rewrite tag end =>
+    revert to_b => revert to_a => revert unique =>
+    rewrite uniq end
+  end
+in
+
+# Allocating a cell nothing points to keeps the store unique #
+theorem alloc_unique = forall u: (Int -> Tag) -> forall r: (Int -> Ref) -> forall n: Int ->
+  (forall a: Int -> forall b: Int -> forall p: Int ->
+    u(p) == Unique ==> r(a) == Ptr(p) ==> r(b) == Ptr(p) ==> a == b) ==>
+  (forall k: Int -> !(r(k) == Ptr(n))) ==>
+  forall a: Int -> forall b: Int -> forall p: Int ->
+    update(u, n, Unique)(p) == Unique ==> update(r, n, Null)(a) == Ptr(p) ==>
+    update(r, n, Null)(b) == Ptr(p) ==> a == b proof
+  assume uniq = forall a: Int -> forall b: Int -> forall p: Int ->
+    u(p) == Unique ==> r(a) == Ptr(p) ==> r(b) == Ptr(p) ==> a == b =>
+  assume fresh = forall k: Int -> !(r(k) == Ptr(n)) =>
+  forall a => forall b => forall p =>
+  assume tag = update(u, n, Unique)(p) == Unique =>
+  assume to_a = update(r, n, Null)(a) == Ptr(p) =>
+  assume to_b = update(r, n, Null)(b) == Ptr(p) =>
+  have old_a = r(a) == Ptr(p) proof
+    cases n == a
+    | true =>
+      have null = update(r, n, Null)(a) == Null proof
+      at update(r, n, Null)(a) do rewrite update_hit end end; rewrite refl end =>
+      revert to_a =>
+      at update(r, n, Null)(a) do rewrite null end end;
+      at Null == Ptr(p) do step end;
+      rewrite false_impl end
+    | false =>
+      have old = update(r, n, Null)(a) == r(a) proof
+      at update(r, n, Null)(a) do rewrite update_miss end end; rewrite refl end =>
+      at r(a) do rewriteleft old end end; rewrite to_a end
+    end =>
+  have old_b = r(b) == Ptr(p) proof
+    cases n == b
+    | true =>
+      have null = update(r, n, Null)(b) == Null proof
+      at update(r, n, Null)(b) do rewrite update_hit end end; rewrite refl end =>
+      revert to_b =>
+      at update(r, n, Null)(b) do rewrite null end end;
+      at Null == Ptr(p) do step end;
+      rewrite false_impl end
+    | false =>
+      have old = update(r, n, Null)(b) == r(b) proof
+      at update(r, n, Null)(b) do rewrite update_miss end end; rewrite refl end =>
+      at r(b) do rewriteleft old end end; rewrite to_b end
+    end =>
+  cases n == p
+  | true =>
+    have same = n == p proof rewrite case_eq end =>
+    have not_a = !(r(a) == Ptr(n)) proof rewrite fresh end =>
+    revert not_a =>
+    at n do rewrite same end end;
+    at r(a) do rewrite old_a end end;
+    at Ptr(p) == Ptr(p) do rewrite refl end end;
+    at !true do step end;
+    rewrite false_impl end
+  | false =>
+    have old = update(u, n, Unique)(p) == u(p) proof
+      at update(u, n, Unique)(p) do rewrite update_miss end end; rewrite refl end =>
+    have unique = u(p) == Unique proof
+      at u(p) do rewriteleft old end end; rewrite tag end =>
+    revert old_b => revert old_a => revert unique =>
+    rewrite uniq end
+  end
+in
+
+# Pointing m at n keeps the store unique when n is aliased, or unique #
+# with nothing pointing to it #
+theorem write_unique = forall u: (Int -> Tag) -> forall r: (Int -> Ref) ->
+  forall m: Int -> forall n: Int ->
+  (forall a: Int -> forall b: Int -> forall p: Int ->
+    u(p) == Unique ==> r(a) == Ptr(p) ==> r(b) == Ptr(p) ==> a == b) ==>
+  (u(n) == Unique ==> forall k: Int -> !(r(k) == Ptr(n))) ==>
+  forall a: Int -> forall b: Int -> forall p: Int ->
+    u(p) == Unique ==> update(r, m, Ptr(n))(a) == Ptr(p) ==>
+    update(r, m, Ptr(n))(b) == Ptr(p) ==> a == b proof
+  assume uniq = forall a: Int -> forall b: Int -> forall p: Int ->
+    u(p) == Unique ==> r(a) == Ptr(p) ==> r(b) == Ptr(p) ==> a == b =>
+  assume owned = u(n) == Unique ==> forall k: Int -> !(r(k) == Ptr(n)) =>
+  forall a => forall b => forall p =>
+  assume tag = u(p) == Unique =>
+  assume to_a = update(r, m, Ptr(n))(a) == Ptr(p) =>
+  assume to_b = update(r, m, Ptr(n))(b) == Ptr(p) =>
+  cases m == a
+  | true =>
+    alias at_a = case_eq =>
+    have hit_a = update(r, m, Ptr(n))(a) == Ptr(n) proof
+      at update(r, m, Ptr(n))(a) do rewrite update_hit end end; rewrite refl end =>
+    have np = n == p proof
+      revert to_a =>
+      at update(r, m, Ptr(n))(a) do rewrite hit_a end end;
+      at Ptr(n) == Ptr(p) do step end;
+      assume h = n == p => rewrite h end =>
+    cases m == b
+    | true =>
+      have ma = m == a proof rewrite at_a end =>
+      have mb = m == b proof rewrite case_eq end =>
+      at a do rewriteleft ma end end;
+      at b do rewriteleft mb end end;
+      rewrite refl end
+    | false =>
+      have old_b = update(r, m, Ptr(n))(b) == r(b) proof
+      at update(r, m, Ptr(n))(b) do rewrite update_miss end end; rewrite refl end =>
+      have r_b = r(b) == Ptr(p) proof
+        at r(b) do rewriteleft old_b end end; rewrite to_b end =>
+      have tag_n = u(n) == Unique proof at n do rewrite np end end; rewrite tag end =>
+      have nobody = forall k: Int -> !(r(k) == Ptr(n)) proof rewrite owned end =>
+      have not_b = !(r(b) == Ptr(n)) proof rewrite nobody end =>
+      revert not_b =>
+      at n do rewrite np end end;
+      at r(b) do rewrite r_b end end;
+      at Ptr(p) == Ptr(p) do rewrite refl end end;
+      at !true do step end;
+      rewrite false_impl end
+    end
+  | false =>
+    have old_a = update(r, m, Ptr(n))(a) == r(a) proof
+      at update(r, m, Ptr(n))(a) do rewrite update_miss end end; rewrite refl end =>
+    have r_a = r(a) == Ptr(p) proof
+      at r(a) do rewriteleft old_a end end; rewrite to_a end =>
+    cases m == b
+    | true =>
+      have hit_b = update(r, m, Ptr(n))(b) == Ptr(n) proof
+      at update(r, m, Ptr(n))(b) do rewrite update_hit end end; rewrite refl end =>
+      have np = n == p proof
+        revert to_b =>
+        at update(r, m, Ptr(n))(b) do rewrite hit_b end end;
+        at Ptr(n) == Ptr(p) do step end;
+        assume h = n == p => rewrite h end =>
+      have tag_n = u(n) == Unique proof at n do rewrite np end end; rewrite tag end =>
+      have nobody = forall k: Int -> !(r(k) == Ptr(n)) proof rewrite owned end =>
+      have not_a = !(r(a) == Ptr(n)) proof rewrite nobody end =>
+      revert not_a =>
+      at n do rewrite np end end;
+      at r(a) do rewrite r_a end end;
+      at Ptr(p) == Ptr(p) do rewrite refl end end;
+      at !true do step end;
+      rewrite false_impl end
+    | false =>
+      have old_b = update(r, m, Ptr(n))(b) == r(b) proof
+      at update(r, m, Ptr(n))(b) do rewrite update_miss end end; rewrite refl end =>
+      have r_b = r(b) == Ptr(p) proof
+        at r(b) do rewriteleft old_b end end; rewrite to_b end =>
+      revert r_b => revert r_a => revert tag =>
+      rewrite uniq end
+    end
+  end
+in
+
+# The language's operations, each with the condition it may run under #
+type Op = + Alias(Int) + Alloc(Int) + Write(Int, Int) in
+
+let next_tags = fun (op, u) ->
+  case op
+  | Alias(m) => update(u, m, Aliased)
+  | Alloc(n) => update(u, n, Unique)
+  | Write(m, n) => u
+  end
+in
+
+let next_refs = fun (op, r) ->
+  case op
+  | Alias(m) => r
+  | Alloc(n) => update(r, n, Null)
+  | Write(m, n) => update(r, m, Ptr(n))
+  end
+in
+
+# Every operation keeps the store unique #
+theorem preservation = forall u: (Int -> Tag) -> forall r: (Int -> Ref) -> forall op: Op ->
+  (case op
+   | Alias(m) => true
+   | Alloc(n) => (forall k: Int -> !(r(k) == Ptr(n)))
+   | Write(m, n) => (u(n) == Unique ==> forall k: Int -> !(r(k) == Ptr(n)))
+   end) ==>
+  (forall a: Int -> forall b: Int -> forall p: Int ->
+    u(p) == Unique ==> r(a) == Ptr(p) ==> r(b) == Ptr(p) ==> a == b) ==>
+  forall a: Int -> forall b: Int -> forall p: Int ->
+    next_tags(op, u)(p) == Unique ==> next_refs(op, r)(a) == Ptr(p) ==>
+    next_refs(op, r)(b) == Ptr(p) ==> a == b proof
+  cases op
+  | Alias(m) =>
+    step;
+    at next_tags(Alias(m), u) do step end;
+    at next_refs(Alias(m), r) do step end;
+    at next_refs(Alias(m), r) do step end;
+    assume uniq = forall a: Int -> forall b: Int -> forall p: Int ->
+      u(p) == Unique ==> r(a) == Ptr(p) ==> r(b) == Ptr(p) ==> a == b =>
+    rewrite alias_unique end
+  | Alloc(n) =>
+    at case Alloc(n)
+      | Alias(m) => true
+      | Alloc(n) => (forall k: Int -> !(r(k) == Ptr(n)))
+      | Write(m, n) => (u(n) == Unique ==> forall k: Int -> !(r(k) == Ptr(n)))
+      end do step end;
+    at next_tags(Alloc(n), u) do step end;
+    at next_refs(Alloc(n), r) do step end;
+    at next_refs(Alloc(n), r) do step end;
+    assume fresh = forall k: Int -> !(r(k) == Ptr(n)) =>
+    assume uniq = forall a: Int -> forall b: Int -> forall p: Int ->
+      u(p) == Unique ==> r(a) == Ptr(p) ==> r(b) == Ptr(p) ==> a == b =>
+    rewrite alloc_unique end
+  | Write(m, n) =>
+    at case Write(m, n)
+      | Alias(m) => true
+      | Alloc(n) => (forall k: Int -> !(r(k) == Ptr(n)))
+      | Write(m, n) => (u(n) == Unique ==> forall k: Int -> !(r(k) == Ptr(n)))
+      end do step end;
+    at next_tags(Write(m, n), u) do step end;
+    at next_refs(Write(m, n), r) do step end;
+    at next_refs(Write(m, n), r) do step end;
+    assume owned = u(n) == Unique ==> forall k: Int -> !(r(k) == Ptr(n)) =>
+    assume uniq = forall a: Int -> forall b: Int -> forall p: Int ->
+      u(p) == Unique ==> r(a) == Ptr(p) ==> r(b) == Ptr(p) ==> a == b =>
+    rewrite write_unique end
+  end
+in
+
+preservation
