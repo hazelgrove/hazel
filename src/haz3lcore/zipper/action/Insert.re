@@ -52,8 +52,9 @@ let expansion = (sort: Sort.t, t: Token.t, z: t): (Label.t, Direction.t) => {
    Default: local-first (try local sort, fall back to parent).
    Special cases:
    - Semicolon with Mod parent prefers Mod (for ModSeq over CellJoin)
-   - Mod context (local, or the parent's when Mod can't expand the token)
-     falls back to Exp since bare expressions are valid module items */
+   - Mod or Sig context (local, or the parent's when it can't expand the
+     token) falls back to Exp: bare expressions are module items, and read as
+     expressions between the braces of a signature too */
 let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
   let local_sort = Relatives.sort(~root, z.relatives);
   let parent_sort = Ancestors.sort(root, z.relatives.ancestors);
@@ -67,16 +68,16 @@ let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
     switch (Form.Expansion.try_get(local_sort, t)) {
     | Some(_) => local_sort
     | None =>
-      /* In Mod context, here or the parent's, try Exp since bare
-         expressions are valid module items. This mirrors remold_mod
-         which also falls back to Exp. With a Mod parent, Mod's own
-         expansions (`let`, `type`, `module`) still win over Exp's. */
-      let local_mod = local_sort == Sort.Mod;
-      let parent_mod_no_expansion =
-        parent_sort == Sort.Mod
-        && Option.is_none(Form.Expansion.try_get(Sort.Mod, t));
+      /* In Mod or Sig context, here or the parent's, try Exp. This mirrors
+         remold_mod and remold_sig, which also fall back to Exp. With such a
+         parent, its own expansions (`let`, `type`, `module`) still win over
+         Exp's. */
+      let has_items = (sort: Sort.t) => sort == Mod || sort == Sig;
+      let parent_no_expansion =
+        has_items(parent_sort)
+        && Option.is_none(Form.Expansion.try_get(parent_sort, t));
       switch (
-        local_mod || parent_mod_no_expansion
+        has_items(local_sort) || parent_no_expansion
           ? Form.Expansion.try_get(Exp, t) : None
       ) {
       | Some(_) => Exp
