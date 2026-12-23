@@ -15,7 +15,8 @@
  (js_of_ocaml
   (javascript_files basement_stubs.js))
  (instrumentation
-  (backend bisect_ppx))
+  (backend bisect_ppx --exclusions scripts/bisect.exclude)
+  (deps %{project_root}/scripts/bisect.exclude))
  (preprocess
   (pps
    ppx_fuse_fun

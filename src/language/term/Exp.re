@@ -122,10 +122,20 @@ let strip_projectors =
    that inspects the head or shape of an expression must look through them.
    Asc is NOT stripped here; whether an ascription is transparent depends on
    the call site. */
-let rec strip_wrappers = (e: t): t =>
+let rec split_wrappers = (e: t): (t, t => t) => {
+  let under = (inner: t, layer: t => term) => {
+    let (core, rewrap) = split_wrappers(inner);
+    (
+      core,
+      replacement => {
+        ...e,
+        term: layer(rewrap(replacement)),
+      },
+    );
+  };
   switch (e.term) {
-  | Parens(e)
-  | Projector(_, e) => strip_wrappers(e)
+  | Parens(inner) => under(inner, x => Parens(x))
+  | Projector(data, inner) => under(inner, x => Projector(data, x))
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -170,8 +180,11 @@ let rec strip_wrappers = (e: t): t =>
   | TupleExtension(_)
   | Asc(_)
   | Module(_)
-  | ModuleExp(_) => e
+  | ModuleExp(_) => (e, (replacement => replacement))
   };
+};
+
+let strip_wrappers = (e: t): t => fst(split_wrappers(e));
 
 let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
   fun
