@@ -20,6 +20,7 @@ type bug =
   | Hole_ids
   | Sum_in_signature
   | Parens
+  | Nested_function
   | Proof
   | Derivation
   | Wrapped_root
@@ -37,6 +38,7 @@ let name =
   | Hole_ids => "an undo gives a multi-hole's second join a new id: the item, kept by its first, has no info at the new one (head_equal doesn't compare the item's own ids)"
   | Sum_in_signature => "a sum in the signature of a module whose members are checked one by one: its constructors have no info (surrogate copies the type with new ids for all but them, and drops the copy's ids)"
   | Parens => "parentheses put around an alias's type or taken away: what a use of the alias shows (`T` or `Int`) is as it was (Typ.fast_equal ignores them)"
+  | Nested_function => "a function's binder inside a pattern, as in `let (y, f(x)) = ...`: the unused variable's warning is not on the binder too (fun_wrapper_ids looks at the whole pattern only)"
   | Proof => "#2939 5: a value changed that an expression in a type names, or in a proof_object (co_ctx)"
   | Derivation => "#2939 6: a value changed that a derivation quotes (co_ctx)"
   | Wrapped_root => "#2939 7: the whole program a module literal in parentheses (chain_root)"
@@ -300,6 +302,38 @@ let shapes = (e: Exp.t): list(bug) => {
   out^;
 };
 
+/* whether [e] has a function's binder that is not a `let`'s whole pattern */
+let nested_function = (e: Exp.t): bool => {
+  let found = ref(false);
+  let rec is_ap = (p: Pat.t) =>
+    switch (p.term) {
+    | Ap(_) => true
+    | Asc(p, _) => is_ap(p)
+    | _ => false
+    };
+  let rec names_one = (p: Pat.t) =>
+    switch (p.term) {
+    | Var(_) => true
+    | Ap(f, _) => names_one(f)
+    | _ => false
+    };
+  let f_pat = (cont, p: Pat.t) => {
+    switch (p.term) {
+    | Ap(f, _) when !names_one(f) => found := true
+    | Tuple(ps)
+    | ListLit(ps) when List.exists(~f=is_ap, ps) => found := true
+    | Parens(p)
+    | TupLabel(_, p) when is_ap(p) => found := true
+    | Cons(p, q) when is_ap(p) || is_ap(q) => found := true
+    /* an ascription is the whole pattern's; the rest hold no pattern */
+    | _ => ()
+    };
+    cont(p);
+  };
+  ignore(Exp.map_term(~f_pat, e));
+  found^;
+};
+
 let rec all_items = (items: list(DefStatics.item)) =>
   List.concat_map(items, ~f=it => [it, ...all_items(it.d_members)]);
 
@@ -343,6 +377,18 @@ let reads_of = (~from, it: DefStatics.item): list(bug) => {
 let explain =
     (~apart=false, t: DefStatics.t, r: LayerCheck.statics)
     : Result.t(list(bug), string) => {
+  let is_warning = ((layer, _)) => layer == LayerCheck.Warnings;
+  let nested =
+    List.exists(~f=is_warning, r.diffs) && nested_function(t.term)
+      ? [Nested_function] : [];
+  let r =
+    nested == []
+      ? r
+      : {
+        ...r,
+        diffs: List.filter(~f=d => !is_warning(d), r.diffs),
+        at: List.filter(~f=d => !is_warning(d), r.at),
+      };
   let wrapped =
     switch (t.term.term, DefStatics.strip(t.term).term) {
     | (Module(_), _) => []
@@ -578,10 +624,11 @@ let explain =
     /* those above it have its type */
     && List.exists(left^, ~f=names_one);
   };
-  let bugs = left_scope ? [Left_scope, ...bugs] : bugs;
+  let bugs = (left_scope ? [Left_scope] : []) @ nested @ bugs;
   let rest = bugs == [] ? left^ : List.filter(left^, ~f=id => !is_root(id));
   switch (rest, r.at, bugs) {
   | (_, _, _) when wrapped != [] => Ok(wrapped)
+  | ([], [], _) when nested != [] && r.diffs == [] => Ok(nested)
   | ([], [_, ..._], _) =>
     Ok(List.dedup_and_sort(~compare=Poly.compare, bugs))
   /* differences only in what derivations report, whose ids are not infos'

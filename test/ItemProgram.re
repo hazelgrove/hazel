@@ -1530,11 +1530,29 @@ let choices = (scope: scope): list(node) => {
   let tys = [Base("Int"), ...plain];
   let ns = pool(type_names, scope.s_types);
   let types = List.concat_map(ns, ~f=n => List.map(tys, ~f=t => Type(n, t)));
+  /* `x + 1` goes wrong when x's type does, which `x` doesn't show */
+  let used = (v: ex) =>
+    switch (v) {
+    | Var(x) when List.mem(val_names, x, ~equal=String.equal) =>
+      Plus(v, Lit("1"))
+    | Var(_)
+    | Get(_)
+    | Lit(_)
+    | Plus(_)
+    | Body(_)
+    | Fun(_)
+    | Call(_)
+    | Two
+    | Case(_)
+    | Proof_object(_)
+    | Truth
+    | Quote(_) => v
+    };
   let lets =
     List.concat_map(pool(val_names, scope.s_vals), ~f=x =>
       [Let(x, None, Lit("1"))]
       @ List.map(plain, ~f=t => Let(x, Some(t), Lit("1")))
-      @ List.map(vals, ~f=v => Let(x, None, v))
+      @ List.map(vals, ~f=v => Let(x, None, used(v)))
       @ List.concat_map(List.take(plain, 1), ~f=t =>
           List.map(List.take(vals, 1), ~f=v => Let(x, Some(t), v))
         )
@@ -1700,7 +1718,7 @@ let more_choices = (scope: scope): list(node) => {
         Type("U", Proof(x)),
         Let("f", Some(Proof(x)), Proof_object(x)),
         Let("y", None, Proof_object(x)),
-        Let("y", None, Plus(Var(x), Lit("1"))),
+        Let("y", None, Var(x)),
       ]
     )
   @ [
@@ -1759,7 +1777,7 @@ let build = (~root: Sort.t, nodes: list(node)): t => {
               Quote(_) |
               Proof_object(_),
             ) =>
-            Var(x)
+            Plus(Var(x), Lit("1"))
           | Use(_) => Plus(Lit("1"), Lit("2"))
           | Let(_)
           | Type(_)

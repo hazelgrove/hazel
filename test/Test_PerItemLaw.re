@@ -341,6 +341,12 @@ let known_bugs = [
     [To("type T = (Int) in let x : T = 1 in x")],
   ),
   known_bug(
+    Stale(Nested_function),
+    "f's binder in a tuple has no unused warning of its own",
+    "let (y, f(x)) = 1 in 0",
+    [],
+  ),
+  known_bug(
     Alias_in_request,
     "x's annotation goes to the evaluator as T, not Int",
     "type T = Int in let x : T = true in x",
@@ -790,6 +796,62 @@ let every_way = (~times, ()) => {
   };
 };
 
+/* ---- the rules few programs need ---- */
+
+/* a program and what it is edited to, for each rule of DefStatics that says
+   an item is to be analyzed again and that small programs seldom need: with
+   the rule taken out the use below keeps what it was */
+let by_rule = [
+  (
+    "a type is read by its binder where its name means another by then (site_key, tshadow)",
+    "type T = Int in let x : T = 1 in type T = Bool in x + 1",
+    "type T = String in let x : T = 1 in type T = Bool in x + 1",
+  ),
+  (
+    "a type alias doesn't hide the module of its name (shadow_filter)",
+    "module M = { let x = 1 } in type M = Int in M.x + 1",
+    "module M = { let x = true } in type M = Int in M.x + 1",
+  ),
+  (
+    "a pattern names a constructor (tfree_of_item)",
+    "type S = B in let f = fun A -> 1 in f",
+    "type S = A + B in let f = fun A -> 1 in f",
+  ),
+  (
+    "a value is of an alias of the type (tfree_of_item, ttransit)",
+    "type A = Int in type B = A in let x : B = 1 in if x then 1 else 2",
+    "type A = Bool in type B = A in let x : B = 1 in if x then 1 else 2",
+  ),
+  (
+    "a member after x takes the name of x's type (input_equal's i_declared)",
+    "type T = Int in module M = { let x : T = 1; type U = Bool } in M.x + 1",
+    "type T = Int in module M = { let x : T = 1; type T = Bool } in M.x + 1",
+  ),
+];
+
+let each_rule = () =>
+  S.watched(() =>
+    List.iter(
+      by_rule,
+      ~f=((rule, a, b)) => {
+        /* an ill-typed binding's annotation in the request is another
+           matter */
+        let agrees = s => {
+          let diffs = S.check(~eval=true, s);
+          switch (excuse(s, diffs)) {
+          | ([] | [Alias_in_request], []) => s
+          | _ =>
+            fail(
+              rule ++ "\n" ++ S.text(s) ++ "\n" ++ LayerCheck.show(diffs),
+            )
+          };
+        };
+        let there = agrees(S.write(b, S.load(~root=Exp, a)));
+        ignore(agrees(S.write(a, there)));
+      },
+    )
+  );
+
 /* ---- random sessions ---- */
 
 type session = {
@@ -968,9 +1030,9 @@ let session = ((mod_root, (picks, ops))): bool =>
     true;
   });
 
-let sessions = (~count, ~items, ~steps) =>
+let sessions = (~speed_level, ~count, ~items, ~steps) =>
   QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
+    ~speed_level,
     QCheck.Test.make(
       ~name="random sessions keep what is computed from nothing",
       ~count,
@@ -998,6 +1060,7 @@ let tests = (
   known_bugs
   @ other_bugs
   @ [
+    test_case("an edit for each rule few programs need", `Quick, each_rule),
     test_case(
       "every kind of edit, each way a use reaches it",
       `Quick,
@@ -1029,6 +1092,8 @@ let tests = (
       `Slow,
       every_edit(~stride=long ? 97 : 1999, 3),
     ),
-    sessions(~count=4, ~items=long ? 6 : 4, ~steps=long ? 40 : 10),
+    sessions(~speed_level=`Quick, ~count=4, ~items=4, ~steps=10),
+    /* the bugs of unfinished programs take many keys to come by */
+    sessions(~speed_level=`Slow, ~count=24, ~items=6, ~steps=40),
   ],
 );
