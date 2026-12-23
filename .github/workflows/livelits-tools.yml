@@ -18,7 +18,16 @@ jobs:
           eval $(opam env)
           dune build @fmt --auto-promote --profile dev >/dev/null 2>&1 || true
           git diff > $RUNNER_TEMP/refmt.patch || true
+      - name: UserLivelits tests, output kept
+        run: |
+          eval $(opam env)
+          dune build test/haz3ltest.bc.js --profile dev 2>&1 | tail -30 > $RUNNER_TEMP/ul.txt || true
+          bash test/run_node.sh test UserLivelits >> $RUNNER_TEMP/ul.txt 2>&1 || true
+          cat _build/_tests/run/HazelTests/*/UserLivelits*.output >> $RUNNER_TEMP/ul.txt 2>/dev/null || true
+          find _build/_tests -name '*UserLivelits*' -exec cat {} + >> $RUNNER_TEMP/ul.txt 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         with:
           name: patches
-          path: ${{ runner.temp }}/refmt.patch
+          path: |
+            ${{ runner.temp }}/refmt.patch
+            ${{ runner.temp }}/ul.txt

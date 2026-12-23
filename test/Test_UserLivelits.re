@@ -1223,9 +1223,7 @@ let foreign_store_round_trip = () => {
   );
   let r = "ForeignRef(\"" ++ id ++ "\", 1)";
   let (_, got) =
-    ref_of(
-      "do v <- foreign_get(" ++ r ++ ") in Pure(ForeignRef(\"x\", v))",
-    );
+    ref_of("do v <- foreign_get(" ++ r ++ ") in Pure(ForeignRef(\"x\", v))");
   check(dhexp_typ, "foreign_get reads the store", run("5"), got);
   check(
     dhexp_typ,
